@@ -16,6 +16,8 @@ import collections, json, os, re, struct, sys
 # C15's events carry bignums up to the 65535-limb limit (~1.26M decimal digits)
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import procroots  # noqa: E402
 
 REGNO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi",
          8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
@@ -54,6 +56,139 @@ def c18_check(e, stats, add_fail):
                  (c18q["bad_count"], ", ".join("SP%+d %s->%s" % (o - 8, a, b) for o, a, b in c18q["bad"][:4])))
 
 
+def evacuated(w, before, after):
+    """The block ("young", "old") a collection evacuated that the word `w` points into, else None. `before`, `after`: the
+    heap's bounds at both ends (frames.py heap_bounds); an old block that is there after it was not collected."""
+    (ylo, yhi), old = before
+    if ylo <= w < yhi:
+        return "young"
+    return "old" if old is not None and old != (after[1] if after else None) and old[0] <= w < old[1] else None
+
+
+# What a builtin writes in the process dictionary itself, so that its slots are not compared across it.
+DICT_WRITERS = ("erlang:put/2", "erlang:erase/0", "erlang:erase/1")
+# With `flush` it takes the monitor's 'DOWN' out of the mailbox: one message, from anywhere in it.
+MESSAGE_TAKER = "erlang:demonitor/2"
+
+
+def without_taken(entries, now):
+    """The mailbox `entries` less the first message that is not at its place in `now`, the ones behind it a place further
+    on; None when all are there, or that place was not read. The last of a lane is not told from one that changed."""
+    for key, (_, f) in entries.items():
+        if key not in now or now[key][1] != f:
+            if key in now and now[key][1] is None:
+                return None
+            lane, i = key.split()
+            behind = lambda k: k.split()[0] == lane and int(k.split()[1]) > int(i)
+            return {"%s %d" % (lane, int(k.split()[1]) - 1) if behind(k) else k: v for k, v in entries.items() if k != key}
+    return None
+
+
+def c36_check(e, mfa, stats, add_fail):
+    """C36 (`Relocated`'s `WordsKeep` over `proc.mailbox`, `proc.dict` and `proc.peers`, MachEv.lean): the terms a
+    process holds outside its stack and ctx (procroots.py), across a collecting call: a message is at its place in its
+    lane (others may arrive behind it; `demonitor/2` may take one out), a key and a value of the dictionary in their
+    slot (but where the builtin `mfa` writes it), a link's and a monitor's process with its entry; each is the same term, and after a collection of this
+    process not a word into a block it evacuated. A signal taken during the call may end a link or a monitor: an entry
+    that is gone is counted, whatever ended it. Links have no name of their own, and the last takes the place of one that
+    ends (`swap_remove`): where their number is another, or the process was switched out in the call, each term is looked
+    for in the whole list. Only in a call that switched it out may some end and others begin."""
+    c, pre, post = e["callee"], e["pre"].get("c36"), e["post"].get("c36")
+    if pre is None or post is None:
+        if pre is not None:
+            add_fail("C36 not readable", "the process's lists were read before the call, not after")
+        else:
+            stats[(c, "c36-undecided")] += 1
+        return
+    stats[(c, "c36")] += 1
+    hb, hb_post = e["pre"].get("c36_heap"), e["post"].get("c36_heap")
+    switches = [(e[s].get("rt") or {}).get("context_switches") for s in ("pre", "post")]
+    waited = None not in switches and switches[0] != switches[1]
+
+    def ended(name, key, w0):
+        # a heap check takes no signal and runs no builtin (exports.rs `gc_alloc_impl`): nothing there ends one
+        if c == "rt.GcAlloc":
+            add_fail("C36 %s" % name, "%s: %#x is gone after a heap check" % (key, w0))
+        else:
+            stats[(c, "c36-ended:" + name)] += 1
+
+    for name, entries in pre.items():
+        now = post[name]
+        if name == "dictionary" and mfa in DICT_WRITERS:
+            stats[(c, "c36-dictionary-written")] += 1
+            continue
+        if name == "mailbox" and mfa == MESSAGE_TAKER:
+            rest = without_taken(entries, now)
+            if rest is not None:
+                stats[(c, "c36-taken:mailbox")] += 1
+                entries = rest
+        if name == "links" and (len(now) != len(entries) or waited and [f for _, f in now.values()] != [f for _, f in entries.values()]):
+            for key, (w1, _) in now.items():
+                if e["post"].get("c36_collected") and hb and w1 & 3 in (1, 2) and evacuated(w1, hb, hb_post):
+                    add_fail("C36 links", "%s: %#x points into the %s block a collection evacuated" % (key, w1, evacuated(w1, hb, hb_post)))
+                if now[key][1] is None:
+                    add_fail("C36 links", "%s: %#x not readable after" % (key, w1))
+            left = collections.Counter(f for _, f in now.values())
+            before = collections.Counter(f for _, f in entries.values())
+            begun = sum((left - before).values())
+            # as many may be new as there are more now, and as could not be read before
+            if not waited and begun > max(0, len(now) - len(entries)) + before[None]:
+                add_fail("C36 links", "%d before, %d after, %d of these not there before" % (len(entries), len(now), begun))
+            for key, (w0, f) in entries.items():
+                if f is None or (e["post"].get("c36_collected") and not hb):
+                    stats[(c, "c36-undecided")] += 1
+                elif left[f]:
+                    stats[(c, "c36-compared:links")] += 1
+                    left[f] -= 1
+                else:
+                    ended(name, key, w0)
+            continue
+        if name == "dictionary" and now.keys() != entries.keys():
+            add_fail("C36 dictionary", "slots in use: %s before, %s after" % (sorted(entries), sorted(now)))
+        for key, (w0, f0) in entries.items():
+            if key not in now:
+                if name == "monitors":
+                    ended(name, key, w0)
+                elif name != "dictionary":
+                    add_fail("C36 %s" % name, "%s: %#x is gone" % (key, w0))
+                continue
+            w1, f1 = now[key]
+            stats[(c, "c36-compared:" + name)] += 1
+            if f0 is None or (e["post"].get("c36_collected") and not hb):
+                stats[(c, "c36-undecided")] += 1
+            elif f0 != f1:
+                add_fail("C36 %s" % name, "%s: %#x -> %#x, %s" % (key, w0, w1, "not readable after" if f1 is None else "term changed"))
+            elif w0 != w1:
+                stats[(c, "c36-moved:" + name)] += 1
+            elif e["post"].get("c36_collected") and w0 & 3 in (1, 2) and evacuated(w0, hb, hb_post):
+                add_fail("C36 %s" % name, "%s: %#x still points into the %s block a collection evacuated (stale root)" % (key, w0, evacuated(w0, hb, hb_post)))
+
+
+def c36_line(stats):
+    n = lambda k: sum(v for (_, x), v in stats.items() if x == k)
+
+    def ended(k):
+        by = sorted((c, v) for (c, x), v in stats.items() if x == "c36-ended:" + k)
+        return ", %d ended%s" % (sum(v for _, v in by), by and " at " + " / ".join("%s %d" % cv for cv in by) or "") if k in ("links", "monitors") else ""
+    return "C36 terms held outside the stack and ctx: %d calls, %d undecided; %s; dictionary written by its builtin in %d calls, a message taken by demonitor/2 in %d" % (
+        n("c36"), n("c36-undecided"), ", ".join("%s %d (%d moved%s)" % (k, n("c36-compared:" + k), n("c36-moved:" + k), ended(k))
+                                                for k in (*procroots.LISTS, "roots")), n("c36-dictionary-written"), n("c36-taken:mailbox"))
+
+
+def walk_cut(stats):
+    """The roots of every frame are read, up to the last compiled one: a walk that ends before is no measurement, nor is a
+    root whose term was not (larger than PROBE_DECODE_LIMIT nodes, or not readable)."""
+    n = {k: sum(v for (_, x), v in stats.items() if x == k) for k in ("c10-undecided", "c18-undecided", "c18-truncated", "c18-chain-incomplete", "c21-undecided", "c21-truncated")}
+    return ["%s in %d calls" % (k, v) if k not in ("c10-undecided", "c21-undecided") else "%s: %d roots" % (k, v) for k, v in n.items() if v]
+
+
+def root_stack_held(stats):
+    """`Process.roots` is empty at every call the programs here make of a row that collects, and TCB_UNTESTED says so: a
+    term there is compared like the others, but the run is no measurement until that text is true again."""
+    n = sum(v for (_, k), v in stats.items() if k == "c36-compared:roots")
+    return ["C36 the runtime's root stack held %d terms, and is said to be empty" % n] if n else []
+
+
 def c10_check(e, stats, add_fail):
     """C10 on one event: each caller CSR root in a younger frame's save slot (see main)."""
     c = e["callee"]
@@ -82,13 +217,10 @@ def c10_check(e, stats, add_fail):
             if not hb:
                 stats[(c, "c10-undecided")] += 1
                 continue
-            (ylo, yhi), old = hb
-            old_post = hb_post[1] if hb_post else None
-            in_young = ylo <= w0 < yhi
-            in_old = old is not None and old != old_post and old[0] <= w0 < old[1]
-            if in_young or in_old:
+            left = evacuated(w0, hb, hb_post)
+            if left:
                 add_fail("C10 R-GC-CSR", "%s: %#x still points into the %s block a collection evacuated (stale root)" %
-                         (where, w0, "young" if in_young else "old"))
+                         (where, w0, left))
                 continue
             stats[(c, "c10-kept")] += 1
 
@@ -148,13 +280,10 @@ def c21_check(e, stats, add_fail, ctx_roots=()):
             if not hb:
                 stats[(c, "c21-undecided")] += 1
                 continue
-            (ylo, yhi), old = hb
-            old_post = hb_post[1] if hb_post else None
-            in_young = ylo <= w0 < yhi
-            in_old = old is not None and old != old_post and old[0] <= w0 < old[1]
-            if in_young or in_old:
+            left = evacuated(w0, hb, hb_post)
+            if left:
                 add_fail("C21 R-GC-1", "%s: %#x still points into the %s block a collection evacuated (stale root)" %
-                         (where, w0, "young" if in_young else "old"))
+                         (where, w0, left))
                 continue
             stats[(c, "c21-kept")] += 1
     # RelocFn (Relocated, U-RELOC-FN): one word-level function per call: roots that held the same
@@ -264,10 +393,47 @@ def restore_check(r, stats, fail):
 
 
 C5_EXC = ("excReason", "excTrace")
+# an x register that differs after a call that may collect: listed as not decided by frame_check. A live one is a root
+# (live_x), judged as a term, as C5 does the exception fields, and by C8 and C21; RtWritable has a thunk write no other
+X_MOVED = "C5 ctxFrame-relocatable (collects; Relocated is v2)"
+
+
+def live_x(callee, args, row):
+    """How many x registers are the row's roots (`liveX`, MachEv.lean `rowOf`): the arity, packed in argument 1, or
+    ApplyFun's argument 2 or ApplyMfa's 3 (`liveXAtArity3` has argument 1's only). `args`: argument 1 and on."""
+    if callee in ("rt.ApplyFun", "rt.ApplyMfa"):
+        return args[1 if callee == "rt.ApplyFun" else 2]
+    return (args[0] >> 32) & 0xFFFF if row.get("liveXAtArity3", 0) == 3 else 0
+
+
+def x_moved(callee, live, stats, fail):
+    """`fail` for frame_check: an x register that moved is counted, by whether it is one of the `live` first."""
+    def add(clause, msg):
+        if clause == X_MOVED:
+            stats[(callee, "x-moved-live" if int(msg.split()[0][1:]) < live else "x-moved-not-live")] += 1
+        else:
+            fail(clause, msg)
+    return add
+
+
+def ctx_roots_check(e, row, rows, live, outside, stats, fail):
+    """What a collecting row leaves of its roots in ctx: C8 the immediates, C5 the live x registers as terms (the
+    exception fields are frame_check's), and C21 over them and the stack's."""
+    # ctx_roots reads liveX packed in one argument: the row's own, given that way
+    packed, by_arity = live << 32, dict(row, liveXAtArity3=3)
+    stats[(e["callee"], "c8")] += c8_check(e, by_arity, rows, packed, outside, stats, fail)
+    ca, cb = (words(s["ctx"]) for s in (e["pre"], e["post"]))
+    at = lambda f: rows["abi"]["ctxOff"][f] // 8
+    roots = ctx_roots(e, by_arity, rows, packed, outside, "c21", stats)[0]
+    xs = [f for f in roots if f not in C5_EXC]
+    stats[(e["callee"], "x-live")] += len(xs)
+    c5_relocated_check(e, xs, stats, fail)
+    c21_check(e, stats, fail, [(ca[at(f)], cb[at(f)], "ctx " + f) for f in roots])
+
 
 def c5_relocated_check(e, fields, stats, add_fail):
-    """C5 Relocated (R-GC-1) for the ctx exception fields of a collecting row: probe.py fingerprints
-    `excReason` / `excTrace` as terms at the call and at its return. Moved: the same term (counted,
+    """C5 Relocated (R-GC-1) for the ctx exception fields of a collecting row, and its live x registers: the probe
+    fingerprints them as terms at the call and at its return. Moved: the same term (counted,
     `~` fingerprints separately: compared by kind and size only); changed: red; readable before and
     not after: red (C21's dangling-pointer test); not moved after a collection of this process: a
     boxed word still pointing into the evacuated block is red (stale root, as C21)."""
@@ -305,13 +471,10 @@ def c5_relocated_check(e, fields, stats, add_fail):
             if not hb:
                 stats[(c, "c5-undecided:" + f)] += 1
                 continue
-            (ylo, yhi), old = hb
-            old_post = hb_post[1] if hb_post else None
-            in_young = ylo <= w0 < yhi
-            in_old = old is not None and old != old_post and old[0] <= w0 < old[1]
-            if in_young or in_old:
+            left = evacuated(w0, hb, hb_post)
+            if left:
                 add_fail("C5 ctxFrame-relocatable (stale)", "%s %#x still points into the %s block a collection evacuated" %
-                         (f, w0, "young" if in_young else "old"))
+                         (f, w0, left))
                 continue
             stats[(c, "c5-kept:" + f)] += 1
 
@@ -348,7 +511,7 @@ def frame_check(e, row, rows, regno, stats, fail):
             if row["collects"] and f in C5_EXC:
                 continue  # c5_relocated_check below, moved or not
             if row["collects"] and f in relocatable:
-                fail("C5 ctxFrame-relocatable (collects; Relocated is v2)",
+                fail(X_MOVED,
                      "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
             else:
                 fail("C5 ctxFrame", "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
@@ -1802,7 +1965,7 @@ def c24_check(callee, pre, post, stats, fail):
 # The clauses a `probe:` verdict of hv_probe.py cites, and B1 and C34: a failure of one is red in
 # report mode too (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
 # allows and the probe does not follow (C5: an x register of a collecting row), never red.
-GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 C35 F1".split())
+GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 C35 C36 F1".split())
 
 # What a clause of GATED counts when it compared a call, and when it could not: on a run that is there to
 # measure it (sfrows, `--entity-rows`) the first must not be 0 and the second must be. The others a verdict
@@ -1822,13 +1985,23 @@ OBSERVED = {
     "C27": (("c27",), ("c27-undecided",)),
     "C28": (("c28",), ("c28-undecided",)),
     "C35": (("c35",), ("c35-undecided",)),
+    "C36": (("c36", *("c36-moved:" + k for k in procroots.LISTS)), ("c36-undecided",)),
 }
 
-def not_observed(stats, counted=True):
-    """The clauses of OBSERVED the run left without a call compared (`counted`) or with one undecided."""
+X_LIVE = ("rt.ApplyFun", "rt.ApplyMfa", "thunk.applyMfaPacked")  # the rows with a live x register (live_x)
+
+
+def x_live_moved(stats, callee):
+    """How many terms in live x registers a collection moved in the calls of `callee` (sfrows:live_x_rows/1)."""
+    return sum(v for (c, k), v in stats.items() if c == callee and k.startswith("c5-relocated:x"))
+
+
+def not_observed(stats, counted=True, clauses=tuple(OBSERVED), without=()):
+    """The clauses of OBSERVED the run left without a call compared (`counted`) or with one undecided. `without`: counts
+    this run has not."""
     n = lambda ks: sum(v for (_, k), v in stats.items() if k in ks)
-    return ["%s compared %d, undecided %d" % (c, n(ks), n(us)) for c, (ks, us) in OBSERVED.items()
-            if n(us) or (counted and any(not n((k,)) for k in ks))]
+    return ["%s compared %d, undecided %d" % (c, n(ks), n(us)) for c, (ks, us) in OBSERVED.items() if c in clauses
+            if n(us) or (counted and any(not n((k,)) for k in ks if k not in without))]
 
 def is_gate(cl):
     return "GATE" in cl or (cl.split()[0] in GATED and "v2" not in cl)
@@ -2106,7 +2279,6 @@ def main():
                 noret[e["callee"]] += 1
                 continue
             c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
-            c21_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             sep_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if "bins" in e["post"]:
                 c31_check(e["post"].get("regions"), e["post"]["bins"], stats,
@@ -2120,8 +2292,9 @@ def main():
             # erlang:apply/2,3 it unwraps writes the target's arguments (C22's apply_unwrap)
             fi22 = e["pre"].get("fun_in") or {}
             roots22 = max(0, min(fi22.get("a3", 0), 256) - 16) if e["callee"] == "rt.ApplyMfa" else 0
-            unwrap22 = e["callee"] == "rt.ApplyMfa" and atoms is not None and all(
-                w & 0x3F == 0x0B and (w >> 6) < len(atoms) for w in (fi22.get("a1", 0), fi22.get("a2", 0))) and (
+            named22 = e["callee"] == "rt.ApplyMfa" and atoms is not None and all(
+                w & 0x3F == 0x0B and (w >> 6) < len(atoms) for w in (fi22.get("a1", 0), fi22.get("a2", 0)))
+            unwrap22 = named22 and (
                 atoms[fi22["a1"] >> 6], atoms[fi22["a2"] >> 6], fi22.get("a3")) in (("erlang", "apply", 2), ("erlang", "apply", 3))
             xextra_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                          buf_roots=roots22, apply_unwrap=unwrap22)
@@ -2135,10 +2308,17 @@ def main():
             if e["callee"] in others:
                 other = others[e["callee"]]
                 flx = lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg))
-                frame_check(e, other, rows, REGNO, stats, flx)
-                for r in arch["csrs"]:
-                    if not other["collects"] and ga[REGNO[r]] != gb[REGNO[r]]:
-                        flx("C3 csrs", "%s %#x -> %#x" % (REGNO[r], ga[REGNO[r]], gb[REGNO[r]]))
+                live = live_x(e["callee"], [ga[r] for r in args[1:]], other)
+                frame_check(e, other, rows, REGNO, stats, x_moved(e["callee"], live, stats, flx))
+                csr_check(e, other, arch, REGNO, (lambda: csr_roots(e)) if sm is not None else None, stats, flx)
+                if other["collects"]:
+                    mfa22 = "%s:%s/%d" % (atoms[fi22["a1"] >> 6], atoms[fi22["a2"] >> 6], fi22["a3"]) if named22 else None
+                    c36_check(e, mfa22, stats, flx)
+                    ctx_roots_check(e, other, rows, live, outside_row(mfa22, (e["post"].get("fun_out") or {}).get("rax_sym")) if named22 else None, stats, flx)
+                else:
+                    c21_check(e, stats, flx)
+            else:
+                c21_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
@@ -2203,7 +2383,8 @@ def main():
         gcroom_check(e, stats, fail)
         if not row["collects"]:
             c28_check(e, stats, fail)
-        frame_check(e, row, rows, REGNO, stats, fail)
+        live = live_x(e["callee"], [a[r] for r in args[1:]], row)
+        frame_check(e, row, rows, REGNO, stats, x_moved(e["callee"], live, stats, fail))
         c24_check(e["callee"], a[heapr], b[heapr], stats, fail)
         csr_check(e, row, arch, REGNO, (lambda: csr_roots(e)) if sm is not None else None, stats, fail)
         # C29 (U-RT-BIFCMP): RowSem.termCmp's result word and operands, the stack and ctx kept
@@ -2235,8 +2416,6 @@ def main():
                          (cw(cb, "excClass"), cw(cb, "excReason"), cls, rsn))
                 if cw(cb, "excTrace") != nil:
                     fail("C6 raise", "excTrace %#x != NIL" % cw(cb, "excTrace"))
-        if row["collects"]:
-            c8_check(e, row, rows, a[args[1]], outside, stats, fail)
         # C9 the result is a FullRepr (RowSem bifDirect / applyMfa, MachEv.lean): bifDirect returned
         # -> rax, raised (rax = theNonValue) -> excReason; applyMfa builtin returned (rax = xret) ->
         # x0, raised (rax = 0) -> excReason, export (rax = a function's entry) -> no result.
@@ -2379,12 +2558,14 @@ def main():
         # as a non-moving witness, not a pass of the moving case.
         c10_check(e, stats, fail)
         c18_check(e, stats, fail)
+        if row["collects"]:
+            c36_check(e, mfa_of(e, row, a)[0] if row["sem"] in ("bifDirect", "applyMfa") else None, stats, fail)
         # C21 R-GC-1: every StackSlot root of every frame, the same term after a collecting call;
         # RelocFn over all of machRoots, the row's ctx roots included (as C8 reads them)
-        croots = []
-        if row["collects"] and ca and cb:
-            croots = ctx_roots(e, row, rows, a[args[1]], outside, "c21", stats)[0]
-        c21_check(e, stats, fail, [(cw(ca, f), cw(cb, f), "ctx " + f) for f in croots])
+        if row["collects"]:
+            ctx_roots_check(e, row, rows, live, outside, stats, fail)
+        else:
+            c21_check(e, stats, fail)
         # ROWPRE-NONDEGENERATE (META-RT, #1873): an applyMfa call whose state meets the row's
         # precondition (the packed key unpacks to atoms of the image, arity <= xRegs, an admitted
         # builtin, x0..x(n-1) FullRepr) and that returned through beamc_xret: a witness on this run
@@ -2481,15 +2662,15 @@ def main():
     # sfxx (`--packed-args`): the packed export arm, entry and every argument
     c25u = {k: cs(k) for k in ("c25-undecided", "c25-x-undecided", "c25-root-undecided", "c26-packed-export-args-undecided", "c26-packed-listed-undef",
                                 "c17-export-listed-undef", "c26-export-listed-undef", "c17-export-addr-undecided", "c26-export-addr-undecided", "c26-packed-export-addr-undecided")}
-    if "--packed-args" in sys.argv and (any(c25u.values()) or not cs("c25-export") or not cs("c26-packed-export-entry")):
+    if "--packed-args" in sys.argv and (any(c25u.values()) or walk_cut(stats) or not cs("c25-export") or not cs("c26-packed-export-entry")):
         print("C25 not observed: probe error (export arm %d, entries compared %d; %s)" % (
-            cs("c25-export"), cs("c26-packed-export-entry"), ", ".join("%s %d" % kv for kv in c25u.items())))
+            cs("c25-export"), cs("c26-packed-export-entry"), ", ".join(["%s %d" % kv for kv in c25u.items()] + walk_cut(stats))))
     print("- C9 arguments of direct calls: every argument's FullRepr judged at %d calls of admitted builtins (undecided %d) and %d of others (not read %d)" % (
         cs("c9-args"), cs("c9-args-undecided"), cs("c9-args-not-admitted"), cs("c9-args-unread-not-admitted")))
     print("- C9 arguments of rt.Send: destination and message judged at %d calls (undecided %d)" % (cs("c9-send"), cs("c9-send-undecided")))
     c21 = lambda k: sum(v for (c, kk), v in stats.items() if kk == k)
-    print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose frame chain went past %d frames (deeper roots not checked) %d" %
-          (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), 4096, c21("c21-truncated")))
+    print("- C21 roots checked: stack slots %d (at a call that collected %d), CSR roots held in their register %d (at a call that collected %d); moved %d, kept outside the evacuated block %d, undecided %d; raw heap pointers / match bases not compared %d; calls whose walk of the frames was cut short %d" %
+          (c21("c21-slots"), c21("c21-slots-collected"), c21("c21-regs"), c21("c21-regs-collected"), c21("c21-moved"), c21("c21-kept"), c21("c21-undecided"), c21("c21-other"), c21("c21-truncated")))
     print("- C21 RelocFn (U-RELOC-FN): roots grouped: stack slots %d, CSRs in their register %d, CSRs in a save slot %d, ctx (excReason / excTrace / live x) %d; distinct root words before a call %d, of them held by more than one root %d (at a call that collected %d, moved by it %d), held by roots of more than one kind %d (moved by a collection %d)" %
           (c21("c21-relocfn-roots-c21-slots"), c21("c21-relocfn-roots-c21-regs"), c21("c21-relocfn-roots-c10-saved"), c21("c21-relocfn-roots-ctx"),
            c21("c21-relocfn-words"), c21("c21-relocfn-shared"), c21("c21-relocfn-shared-collected"), c21("c21-relocfn-shared-moved"),
@@ -2587,8 +2768,12 @@ def main():
     # sfrows compares every clause of OBSERVED; sfrecv leaves none undecided (it raises, makes a fun, .. or not)
     if "--entity-rows" in sys.argv or "--recv-rows" in sys.argv:
         blind = not_observed(stats, "--entity-rows" in sys.argv)
+        blind += root_stack_held(stats) + walk_cut(stats)
+        if "--entity-rows" in sys.argv:
+            blind += ["C5 no term moved in a live x register of %s" % c for c in X_LIVE if not x_live_moved(stats, c)]
         if blind:
             print("GATED not observed: probe error (%s)" % "; ".join(blind))
+    print("- " + c36_line(stats))
     c35 = lambda k: stats[("thunk.bifDirect", k)] + stats[("thunk.applyMfaPacked", k)]
     print("- C35 builtin entries: direct %d, packed %d; undecided %d; %s %d; failures %d" % (
         stats[("thunk.bifDirect", "c35")], stats[("thunk.applyMfaPacked", "c35")], c35("c35-undecided"),

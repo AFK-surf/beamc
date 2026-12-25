@@ -6,6 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keycanon  # noqa: E402  (map keys as values, `ks.Nodup`; no gdb, unit-tested)
 import cmpval  # noqa: E402  (C29: BifCmp operands as values, compareTerm / exactEq; no gdb, unit-tested)
 import mqstate  # noqa: E402  (C34: the message queue; no gdb)
+import procroots  # noqa: E402  (C36: the roots outside the stack and ctx; no gdb)
 # C15 decodes bignums up to the 65535-limb limit (~1.26M decimal digits)
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
@@ -57,11 +58,9 @@ SYMS.update({sym: callee for callee, sym in _NCB.values()})
 NC_STAR = {callee for callee, _ in _NCB.values()}
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
-CTX_BYTES = 0x68 + 8 * 16
-# C22 (XEXTRA-PIN-PROBE): ProcessCtx.x_extra, the word after the x registers (abi.rs
-# CTX_OFF_X_EXTRA = 0x68 + CTX_X_REG_COUNT * 8), and its buffer of CTX_X_EXTRA_COUNT words
-CTX_OFF_X_EXTRA = CTX_BYTES
-X_EXTRA_COUNT = 240
+import funcells  # noqa: E402  (C16 / C17 / C25 / C26: what the calls on funs read; no gdb)
+# C22 (XEXTRA-PIN-PROBE): ProcessCtx.x_extra and its buffer (funcells.py)
+from funcells import CTX_BYTES, CTX_OFF_X_EXTRA, CTX_X_MAX_ARGS, FUN_ROWS, HDR, X_EXTRA_COUNT, fun_regions, value, xx_state  # noqa: E402
 
 def xextra_state(ctx):
     """The x_extra pin and a digest of its 240-word buffer, with the Process's stack_lo (layout.py)."""
@@ -70,19 +69,6 @@ def xextra_state(ctx):
     lo = rd64(ctx + LAYOUT["stack_lo"]) if LAYOUT is not None and "stack_lo" in LAYOUT else None
     buf = rd(xe, 8 * X_EXTRA_COUNT) if xe else None
     return {"x_extra": xe, "stack_lo": lo, "buf": hashlib.sha1(buf).hexdigest() if buf is not None else None}
-# C25 (U-APPLY-MFA-XEXTRA): an ApplyMfaPacked call of packed arity past x15. RowSem.applyMfa
-# (MachEv.lean `applyMfa`) reads argument j through `xWord` (j >= xRegs: `x_extra[j - 16]`) and the
-# row roots `x_extra[0..arity-16)` (liveX = arity) and writes no buffer word (bufWrites false).
-# The probe keeps the 240 buffer words, the terms of x0..arity-1 and a fingerprint of each rooted
-# buffer word, at the call and at its return.
-def xx_state(ctx_addr, arity, ctx_hex, word=None, fp_cache=None):
-    xe = rd64(ctx_addr + CTX_OFF_X_EXTRA)
-    raw = rd(xe, 8 * X_EXTRA_COUNT) if xe else None
-    words = list(struct.unpack("<%dQ" % X_EXTRA_COUNT, raw)) if raw is not None else None
-    n = max(0, min(arity, CTX_X_MAX_ARGS) - 16)
-    fps = None if words is None else [fingerprint(w, word, fp_cache) if (w & 3) in (1, 2) else None for w in words[:n]]
-    return {"arity": arity, "x_extra": xe, "words": words, "fp": fps,
-            "x": x_values(ctx_hex, min(arity, CTX_X_MAX_ARGS), ctx_addr)}
 _ROWS = json.load(open(os.environ.get("PROBE_ROWS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows.json"))))
 CTXOFF = _ROWS["abi"]["ctxOff"]
 STACK_BYTES = int(os.environ.get("PROBE_STACK", "512"))
@@ -138,10 +124,6 @@ def where(pc):
 # RowExport.lean exports; kinds no constructor covers (map, fun, other headers, other
 # immediates) are their own names.
 DEC_LIMIT = int(os.environ.get("PROBE_DECODE_LIMIT", "20000"))
-HDR = {0x00: "tuple", 0x04: "resourcebin", 0x08: "bignum", 0x0C: "bignum", 0x10: "ref", 0x14: "fun",
-       0x18: "float", 0x1C: "export", 0x20: "refcbin", 0x24: "heapbin", 0x28: "subbin", 0x2C: "map",
-       0x30: "nativerecord", 0x34: "extpid", 0x38: "extport", 0x3C: "extref"}  # abi.rs HDR_*
-
 def rd64(a):
     b = rd(a, 8)
     return None if b is None else struct.unpack("<Q", b)[0]
@@ -398,84 +380,13 @@ RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked"}
 # the final return, as full values (not kinds): check.py's C15 renders them as sfterm lines and
 # compares with `Prim.eval` (proofs/SpecFuzz/Main.lean), never with a Python rewrite of the rule.
 SPEC_ROWS = {"rt.BifAdd": "add", "rt.BifSub": "sub", "rt.BifMul": "mul"}
-FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun", "rt.ApplyMfa"}
-
-def value(w):
-    """The value of term `w` as a JSON tree: ["int", n] (small or bignum), ["float", bits],
-    ["atom", index], ["nil"], ["cons", h, t], ["tuple", [..]], ["other", kind] for every other node
-    (binaries, maps, funs, pids, ...: an arithmetic operand of such a kind is a non-number, and
-    `Prim.eval .add` raises `badarith` on any non-number whatever it holds,
-    `mixedArithmetic_none_of_nonNumber`), None when truncated or unreadable. Iterative (explicit
-    work stack, DEC_LIMIT nodes)."""
-    word = term_reader()
-    root = [None]
-    work, n = [(w, root, 0)], 0
-    while work:
-        w, slot, i = work.pop()
-        n += 1
-        if n > DEC_LIMIT:
-            return None
-        t = w & 3
-        if t == 3:
-            if w & 0xF == 0xF:
-                v = w if w < 1 << 63 else w - (1 << 64)
-                slot[i] = ["int", v >> 4]
-            elif w == 0x1B:
-                slot[i] = ["nil"]
-            elif w & 0x3F == 0x0B:
-                slot[i] = ["atom", w >> 6]
-            else:
-                slot[i] = ["other", "immediate"]
-            continue
-        if t == 0:
-            return None
-        p = w - t
-        if t == 1:
-            hd, tl = word(p), word(p + 8)
-            if hd is None or tl is None:
-                return None
-            node = ["cons", None, None]
-            slot[i] = node
-            work += [(tl, node, 2), (hd, node, 1)]
-            continue
-        hw = word(p)
-        if hw is None:
-            return None
-        k = HDR.get(hw & 0x3F)
-        ar = hw >> 6
-        if k == "tuple":
-            es = [None] * ar
-            slot[i] = ["tuple", es]
-            for j in range(ar - 1, -1, -1):
-                e = word(p + 8 + 8 * j)
-                if e is None:
-                    return None
-                work.append((e, es, j))
-        elif k == "bignum":
-            raw = rd(p + 8, 8 * ar) if ar else b""
-            if raw is None:
-                # Preserve the word-wise result if the bulk read failed.
-                limbs = [word(p + 8 + 8 * j) for j in range(ar)]
-                if any(limb is None for limb in limbs):
-                    return None
-                raw = struct.pack("<%dQ" % ar, *limbs)
-            mag = int.from_bytes(raw, "little")
-            slot[i] = ["int", -mag if hw & 0x3F == 0x0C else mag]
-        elif k == "float":
-            b = word(p + 8)
-            if b is None:
-                return None
-            slot[i] = ["float", b]
-        else:
-            slot[i] = ["other", k or "header"]
-    return root[0]
 
 def yield_reason(ctx):
     """`Process::yield_reason` of the process whose ctx is `ctx` (`from_ctx`: same address)."""
     if LAYOUT is None or "yield_reason" not in LAYOUT:
         return None
     return rd64(ctx + LAYOUT["yield_reason"])
-COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAlloc", "rt.RecvWait"}
+COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {k for k, v in _ROWS["others"].items() if v["collects"]}
 
 import termfp  # noqa: E402
 from termfp import fingerprint, term_reader  # noqa: E402
@@ -529,7 +440,8 @@ class GcCount(gdb.Breakpoint):
         return False
 
 LAYOUT = json.load(open(os.environ["PROBE_LAYOUT"])) if os.environ.get("PROBE_LAYOUT") else None
-FRAMES.LAYOUT = LAYOUT
+FRAMES.LAYOUT = funcells.LAYOUT = LAYOUT
+funcells.rd, funcells.rd64, funcells.where, funcells.decode, funcells.CTXOFF, funcells.DEC_LIMIT = rd, rd64, where, decode, CTXOFF, DEC_LIMIT
 
 heap_bounds = FRAMES.heap_bounds
 
@@ -624,6 +536,9 @@ def mbox_frag_tails(ctx):
 
 def mq_state(ctx, word=None, fp_cache=None):
     return mqstate.mq_state(ctx, LAYOUT, rd, rd64, THE_NON_VALUE, C28_MAX, lambda w: fingerprint(w, word, fp_cache))
+
+def lists_of(ctx, word, fp_cache):
+    return None if LAYOUT is None else procroots.read(ctx, LAYOUT, rd, rd64, THE_NON_VALUE, lambda w: fingerprint(w, word, fp_cache))
 
 def nc_view(ctx, hp):
     """The heap view's ranges and binaries at this stop, each with its SHA-1; None when any part
@@ -913,85 +828,6 @@ def args_of(ctx_hex, n, ctx_addr, eid=None):
     return out
 
 
-# C16 / C17: a fun term's cell (`heap::make_fun_from_x`): header `1 + nfree` with subtag
-# HDR_FUN, the interned `FunEntry` pointer, the captures; the descriptor's words at the offsets
-# `program.rs:209-217` asserts (code +0, module +8, name +16, arity u32 +24, num_free u32 +28,
-# index u32 +32, uniq u32 +36: `FullRepr.closure` reads the index from the low half).
-def fun_cell(w):
-    t = w & 3
-    if t != 2:
-        return {"kind": "immediate" if t == 3 else "list" if t == 1 else "header-word"}
-    p = w - 2
-    hw = rd64(p)
-    if hw is None:
-        return {"kind": "unreadable"}
-    sub = hw & 0x3F
-    if sub == 0x1C:
-        # HDR_EXPORT (`term.rs:17`, `heap.rs` `make_export`): header arity 3, the module atom, the
-        # function atom, the arity as a small (FullRepr.exportFun)
-        return {"kind": "export", "cell": p, "header_arity": hw >> 6, "m": rd64(p + 8),
-                "f": rd64(p + 16), "arity_word": rd64(p + 24)}
-    if sub != 0x14:
-        return {"kind": HDR.get(sub, "header?%#x" % sub)}
-    ar = hw >> 6
-    e = rd64(p + 8)
-    cw_ = [rd64(p + 16 + 8 * i) for i in range(max(ar - 1, 0))]
-    caps = [value(w) for w in cw_]
-    # ROW-REPR: each capture's node kinds (check.py judges them with fr_allows)
-    caps_dec = [{"kinds": [], "truncated": True} if w is None else decode(w) for w in cw_]
-    fe = None
-    if e is not None:
-        raw = rd(e, 40)
-        if raw is not None:
-            code, module, name, arity, nfree, index, uniq = struct.unpack("<QQQIIII", raw)
-            fe = {"addr": e, "code": code, "module": module, "name": name, "arity": arity,
-                  "num_free": nfree, "index": index, "uniq": uniq, "code_sym": where(code) if code else None}
-    return {"kind": "fun", "cell": p, "header_arity": ar, "entry": fe, "caps": caps, "caps_dec": caps_dec}
-
-def tuple_elem(w, i, arity):
-    """Word i of the boxed tuple w when w is a tuple of that arity, else None."""
-    if w is None or w & 3 != 2:
-        return None
-    hw = rd64(w - 2)
-    if hw is None or hw & 0x3F != 0x00 or hw >> 6 != arity:
-        return None
-    return rd64(w - 2 + 8 + 8 * i)
-
-def fun_regions(ctx):
-    """The allocations OffSeparated keeps a FunEntry apart from (R-RT-SEPARATED): `ctx` itself, the
-    young block and the old block (layout.py offsets) and the process stack reservation
-    `[Process.stack_lo, Process.stack_hi)`."""
-    out = {"ctx": [ctx, ctx + CTX_BYTES]}
-    hb = heap_bounds(ctx)
-    if hb is not None:
-        yw = rd64(ctx + LAYOUT["young_words"])
-        out["young"] = [hb[0][0], hb[0][0] + 8 * yw] if yw else list(hb[0])
-        if hb[1] is not None:
-            out["old"] = list(hb[1])
-    if LAYOUT is not None and "stack_lo" in LAYOUT:
-        lo, hi = rd64(ctx + LAYOUT["stack_lo"]), rd64(ctx + LAYOUT["stack_hi"])
-        if lo is not None and hi is not None:
-            out["stack"] = [lo, hi]
-    return out
-
-# `ctx.x_extra` (CTX_OFF_X_EXTRA above, the word after the x registers, outside the CTX_BYTES
-# snapshot): the x registers from 16 on, as `Process::x` reads them (process.rs:1132-1140;
-# MachEv `xWord` / `xExtraWord`); null until a process first needs them (`beamrt_ensure_x_extra`).
-# The pin is read from the live ctx (it is never written again once set, XExtraSep).
-CTX_X_MAX_ARGS = 256
-
-def x_values(ctx_hex, n, ctx_addr=None):
-    ctx = bytes.fromhex(ctx_hex)
-    extra = (rd64(ctx_addr + CTX_OFF_X_EXTRA) or 0) if n > 16 and ctx_addr is not None else 0
-    def x(i):
-        if i < 16:
-            return value(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0])
-        if not extra:
-            return None
-        w = rd64(extra + 8 * (i - 16))
-        return None if w is None else value(w)
-    return [x(i) for i in range(n)]
-
 ret_misses = collections.Counter()
 class Ret(gdb.Breakpoint):
     def __init__(self, addr):
@@ -1032,7 +868,9 @@ class Ret(gdb.Breakpoint):
                     s["c5_heap"] = heap_bounds(s["regs"]["r15"])
                 sp_pre = s["regs"]["rsp"] - 8  # SP is 8 higher after the return
                 s.update(FRAMES.roots_leave(pre, sp_pre, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
-                for c21 in [k for k in ("c21", "c10") if k in s]:
+                if "c36" in pre:
+                    s["c36"] = procroots.stale(pre["c36"], lists_of(s["regs"]["r15"], fp_word, fp_cache))
+                for c21 in [k for k in ("c21", "c10", "c36") if k in s]:
                     s[c21 + "_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get(c21 + "_gc", 0)
                     s[c21 + "_heap"] = heap_bounds(s["regs"]["r15"])
                 for c, cq in zip(pre.get("c10") or [], s.get("c10") or []):
@@ -1049,25 +887,8 @@ class Ret(gdb.Breakpoint):
                         s["spec_out"] = {"value": value(rax)}
                     s["spec_blocks"] = spec_blocks.pop(s["regs"]["r15"], [])
                 if sym in FUN_ROWS and s["ctx"]:
-                    ctx = bytes.fromhex(s["ctx"])
-                    fi = pre.get("fun_in", {})
-                    nx = fi.get("n", 0)
-                    if sym == "rt.ApplyFun" and fi.get("fun", {}).get("kind") == "fun":
-                        nx += max(fi["fun"]["header_arity"] - 1, 0)
-                    s["fun_out"] = {"rax": s["regs"]["rax"], "rax_sym": where(s["regs"]["rax"]) if s["regs"]["rax"] else None,
-                                    "x": x_values(s["ctx"], min(nx, CTX_X_MAX_ARGS), s["regs"]["r15"]),
-                                    "excClass": struct.unpack_from("<Q", ctx, CTXOFF["excClass"])[0],
-                                    "excReason": value(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0]),
-                                    "heap_top": s["regs"]["r13"],
-                                    "gc": gc_hits.get(s["regs"]["r15"], 0),
-                                    "regions": fun_regions(s["regs"]["r15"]), "lit": LIT[0]}
-                    if sym == "rt.MakeFun":
-                        s["fun_out"]["fun"] = fun_cell(s["regs"]["rax"])
-                    else:
-                        # {badarity, {Fun, Args}}: the Fun in the reason read as a cell (the decoder
-                        # renders funs by kind only), compared with the applied one by C17
-                        fw = tuple_elem(tuple_elem(struct.unpack_from("<Q", ctx, CTXOFF["excReason"])[0], 1, 2), 0, 2)
-                        s["fun_out"]["reason_fun"] = fun_cell(fw) if fw is not None else None
+                    s["fun_out"] = funcells.fun_out(sym, pre.get("fun_in", {}), s["regs"]["rax"], s["regs"]["r15"], s["ctx"],
+                                                    s["regs"]["r13"], gc_hits.get(s["regs"]["r15"], 0), LIT[0])
                 # C22 (XEXTRA-PIN-PROBE) at the return; C23 (RowSem.gcAlloc.3) the room GcAlloc leaves
                 s["xextra"] = xextra_state(s["regs"]["r15"])
                 if pre.get("xx") and s["ctx"]:
@@ -1260,23 +1081,10 @@ class Entry(gdb.Breakpoint):
                 if ar > 16:
                     s["xx"] = xx_state(s["regs"]["r15"], ar, s["ctx"], fp_word, fp_cache)
         if self.callee in FUN_ROWS and s["ctx"]:
-            a1, a2, a3 = s["regs"]["rsi"], s["regs"]["rdx"], s["regs"]["rcx"]
-            # MakeFun(ctx, xentry, arity, nfree): nfree captures; ApplyFun(ctx, Fun, Arity);
-            # ApplyMfa(ctx, M, F, Arity): x0..x(Arity-1)
-            n = a3 if self.callee in ("rt.MakeFun", "rt.ApplyMfa") else a2
-            s["fun_in"] = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(s["ctx"], min(n, CTX_X_MAX_ARGS), s["regs"]["r15"]),
-                           # the heap top is the heap register (r13, `arch.heapReg`) at the call and at
-                           # the return, as the row reads it: ctx.heapTop is only what the last runtime
-                           # call stored back, so compiled-code allocations since then would read as the
-                           # row's own
-                           "n": n, "heap_top": s["regs"]["r13"],
-                           "gc": gc_hits.get(s["regs"]["r15"], 0), "a1_sym": where(a1) if self.callee == "rt.MakeFun" else None}
+            s["fun_in"] = funcells.fun_in(self.callee, [s["regs"][r] for r in ("rsi", "rdx", "rcx")], s["regs"]["r15"], s["ctx"],
+                                          s["regs"]["r13"], gc_hits.get(s["regs"]["r15"], 0))
             if self.callee == "rt.ApplyFun":
-                s["fun_in"]["fun"] = fun_cell(a1)
-                s["fun_in"]["args_dec"] = args_of(s["ctx"], a2, s["regs"]["r15"])
-                s["fun_in"]["fun_value"] = value(a1)
-            if self.callee == "rt.ApplyMfa":
-                s["fun_in"]["m_value"], s["fun_in"]["f_value"] = value(a1), value(a2)
+                s["fun_in"]["args_dec"] = args_of(s["ctx"], s["regs"]["rdx"], s["regs"]["r15"])
         if self.callee == "rt.BifCmp":
             # C29 (U-RT-BIFCMP): beamrt_bif_cmp_thunk(ctx, a, b, exact): the operands as values
             # (cmpval.py, compared with compareTerm / exactEq at the return) and as node kinds
@@ -1292,11 +1100,13 @@ class Entry(gdb.Breakpoint):
         s["xextra"] = xextra_state(s["regs"]["r15"])
         walk = None
         if self.callee in COLLECTING:
-            # C5 relocated: the ctx exception fields a collection may move, compared as terms
+            # C5 relocated: the ctx fields a collection may move (the exception's, the live x registers), compared as terms
             if s["ctx"]:
                 ctx = bytes.fromhex(s["ctx"])
                 c5 = {}
-                for f in ("excReason", "excTrace"):
+                r = s["regs"]
+                live = {"rt.ApplyFun": r["rdx"], "rt.ApplyMfa": r["rcx"], "thunk.applyMfaPacked": (r["rsi"] >> 32) & 0xFFFF}.get(self.callee, 0)
+                for f in ("excReason", "excTrace", *("x%d" % i for i in range(min(live, 16)))):
                     w = struct.unpack_from("<Q", ctx, CTXOFF[f])[0]
                     c5[f] = {"word": w, "fp": fingerprint(w, fp_word, fp_cache)}
                 s["c5"] = c5
@@ -1305,7 +1115,8 @@ class Entry(gdb.Breakpoint):
             sp0 = rsp
             walk = FRAMES.walk_frame_chain(ra, lambda o: fp_word(sp0 + o), 8, max(FRAMES.FRAME_CAP + 1, FRAMES.C18_DEPTH))
             s.update(FRAMES.roots_enter(walk, sp0, lambda k: s["regs"][CSR_REGS[k]], fp_word, lambda w: fingerprint(w, fp_word, fp_cache)))
-            for c21 in [k for k, has in (("c21", "c21" in s or "c21r" in s), ("c10", "c10" in s)) if has]:
+            s["c36"] = lists_of(s["regs"]["r15"], fp_word, fp_cache)
+            for c21 in [k for k, has in (("c21", "c21" in s or "c21r" in s), ("c10", "c10" in s), ("c36", True)) if has]:
                 # tagged-term slots are compared as terms; raw heap pointers and match bases counted
                 s[c21 + "_heap"] = heap_bounds(s["regs"]["r15"])
                 s[c21 + "_gc"] = gc_hits.get(s["regs"]["r15"], 0)

@@ -81,6 +81,7 @@ rm -f "$out/pytests.log" "$out/calltypes.txt"
   python3 "$here/test_exporttab.py"
   python3 "$here/test_c18_check.py"
   python3 "$here/test_frames.py"
+  python3 "$here/test_c36_check.py"
   python3 "$here/test_c5_check.py"
   python3 "$here/test_c24_check.py"
   python3 "$here/test_c26_check.py"
@@ -284,11 +285,13 @@ erlc -o "$out/sfrecv" "$here/sfrecv.erl"
   -o "$out/sfrecv/sfrecv.exe" "$out/sfrecv/sfrecv.beam"
 (cd "$out/sfrecv" && ./sfrecv.exe) | tee "$out/sfrecv/out.txt"
 python3 "$here/globals.py" "$out/sfrecv/sfrecv.exe" "$out/sfrecv/globals.json" "$out/sfrecv/atoms.bin"
-(cd "$out/sfrecv" && PROBE_OUT="$out/sfrecv/events.jsonl" PROBE_ERR="$out/sfrecv/probe.err" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/sfrecv/globals.json" PROBE_STACK=4096 \
+python3 "$here/sm-extract.py" "$out/sfrecv/sfrecv.exe" "$out/sfrecv/sm.bin" > /dev/null
+"$target/release/sm-dump" "$out/sfrecv/sm.bin" > "$out/sfrecv/sm.json"
+(cd "$out/sfrecv" && PROBE_OUT="$out/sfrecv/events.jsonl" PROBE_ERR="$out/sfrecv/probe.err" PROBE_SM="$out/sfrecv/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/sfrecv/globals.json" PROBE_STACK=4096 PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} \
   gdb -q -batch -x "$here/probe.py" --args "$out/sfrecv/sfrecv.exe" > "$out/sfrecv/gdb.log" 2>&1)
 if [ -s "$out/sfrecv/probe.err" ]; then cat "$out/sfrecv/probe.err"; exit 2; fi
-st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfrecv/events.jsonl" --atoms "$out/sfrecv/atoms.bin" --globals "$out/sfrecv/globals.json" --recv-rows > "$out/sfrecv/check.txt" || st=$?
-grep -E '^- B1|^- C34|^- FRAME|^- exit clause|(A1|B1|C34|FRAME|GATED) not observed|GATE|^## ' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
+st=0; python3 "$here/check.py" "$here/rows.json" "$out/sfrecv/events.jsonl" --stackmap "$out/sfrecv/sm.json" --atoms "$out/sfrecv/atoms.bin" --globals "$out/sfrecv/globals.json" --recv-rows > "$out/sfrecv/check.txt" || st=$?
+grep -E '^- B1|^- C18|^- C21 roots|^- C34|^- C36|^- FRAME|^- exit clause|(A1|B1|C34|FRAME|GATED) not observed|GATE|^## ' "$out/sfrecv/check.txt" | sed 's/^/sfrecv: /'
 if grep -Eq "(A1|B1|C34|FRAME|GATED) not observed" "$out/sfrecv/check.txt"; then
   echo "::error title=MachEv row check::sfrecv $(grep -Eo '(A1|B1|C34|FRAME|GATED) not observed: .*' "$out/sfrecv/check.txt")"
   exit 2

@@ -3,7 +3,8 @@ events (`fun-fixture.jsonl`, the fields the clauses read) passes them, and turns
 each altered copy. No gdb: `python3 tools/machev-probe/test_fun_check.py` (run.sh runs it first)."""
 import collections, copy, json, os, sys
 
-sys.set_int_max_str_digits(0)
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import check  # noqa: E402
@@ -242,5 +243,7 @@ for name, rax, reason in (("system_limit returning an entry", 0x1234, ["atom", 9
 
 for e in errors:
     print("FAIL", e)
-print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(EXPORT_ALTERATIONS) + len(COUNTED) + 8, "ok" if not errors else "%d failed" % len(errors)))
-sys.exit(1 if errors else 0)
+if __name__ == "__main__":
+    print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(EXPORT_ALTERATIONS) + len(COUNTED) + 8, "ok" if not errors else "%d failed" % len(errors)))
+if errors or __name__ == "__main__":
+    sys.exit(1 if errors else 0)
