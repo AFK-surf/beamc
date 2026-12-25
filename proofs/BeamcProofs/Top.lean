@@ -157,8 +157,9 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   fail-stop marks to relocated runtime thunks, and (Q5 `EnvEndScope`) process-end marks (`envEndAt`, where
   `progress` likewise holds trivially and nothing bounds when) to relocated calls to the grow
   thunk (stack exhaustion) or to a thunk whose row may exit while the runtime holds a pending
-  exit for the process (a kill by a fetched exit signal, ENV-END), and (Q2 `ReturnLanding`) makes `bootRet` mark
-  exactly the process's result or exit;
+  exit for the process (a kill by a fetched exit signal, ENV-END), or to `bootRet` while the process
+  holds an exit signal it has fetched, and (Q2 `ReturnLanding`) makes `bootRet` mark exactly the
+  process's result, its exit or that kill;
 * `link` is not the compiler's atom table: the source program's atoms mean something else (an
   empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`;
 * the runtime's ids of its well-known atoms name other atoms of the program: caller-sensitive

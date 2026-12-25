@@ -183,7 +183,7 @@ theorem instanceOf_f0 : InstanceOf .LinuxX86_64 stF0 imgF0 iF0 where
 
 /-! ## The boot state of `module_info/0` (function 1) -/
 
-open BeamcProofs.Sim.F0.Witness (sp0 ctx0 young0 lim0 proc0 xe0)
+open BeamcProofs.Sim.F0.Witness (sp0 ctx0 young0 lim0 xe0)
 open BeamcProofs.Sim.F0 (apart_of_sep read64_write64_apart)
 
 /-- The boot memory: the boot frame's return word `bootRetBV` at `rsp`, `ctx.heap_limit` and
@@ -196,8 +196,23 @@ def memR : Memory :=
 def regsR (r : Nat) : BitVec 64 :=
   if r = 4 then sp0 else if r = 15 then ctx0 else if r = 13 then young0 else 0
 
+/-- `Witness.proc0` over `modelLive`'s worlds: no exit has been fetched (`false`). -/
+def procB : Proc Bool where
+  ctxAddr := ctx0
+  youngLo := young0
+  off _ := none
+  bins _ := none
+  excTrace := []
+  mbox := {}
+  pid := ⟨0, 0, 0, 0⟩
+  dict := []
+  peers := []
+  pendingExit := none
+  liveX := 0
+  world := false
+
 /-- The `MachEv` boot state of `module_info/0` (function 1 of the run). -/
-def sR : MachEv.State Unit where
+def sR : MachEv.State Bool where
   m := { pc := 0, regs := regsR, flags := none, mem := memR, env := progR.consts 1 }
   func := 1
   frames := []
@@ -205,7 +220,7 @@ def sR : MachEv.State Unit where
   stackTop := sp0 + 8
   stackLo := 0x100000000
   entered := false
-  proc := proc0
+  proc := procB
 
 theorem readR_hl : memR.read64 (ctx0 + BitVec.ofNat 64 8) = young0 :=
   Memory.read64_write64_same _ _ _
@@ -266,8 +281,8 @@ theorem readR_xe : memR.read64 (ctx0 + BitVec.ofNat 64 232) = xe0 := by
 (as `Witness.xsep0`). -/
 theorem xsepR : XExtraSep F0.AbiWitness.abiReal progR sR := by
   refine ⟨?_, .inl (by decide), ?_, fun _ _ h => by
-    simp [sR, proc0, show ∀ a, progR.literals a = none from fun _ => rfl] at h,
-    fun _ _ h => by simp [sR, proc0] at h⟩
+    simp [sR, procB, show ∀ a, progR.literals a = none from fun _ => rfl] at h,
+    fun _ _ h => by simp [sR, procB] at h⟩
   · show (memR.read64 (ctx0 + BitVec.ofNat 64 232)).toNat + 8 * (256 - 16) =
       (0x100000000 : BitVec 64).toNat
     rw [readR_xe]; decide
@@ -288,10 +303,10 @@ theorem xsepR : XExtraSep F0.AbiWitness.abiReal progR sR := by
 
 theorem offR : OffInMem progR sR ∧ OffSeparated F0.AbiWitness.abiReal progR sR :=
   have hl : ∀ a, progR.literals a = none := fun _ => rfl
-  ⟨fun _ _ h => by simp [sR, proc0, hl] at h, fun _ h => by simp [sR, proc0, hl] at h⟩
+  ⟨fun _ _ h => by simp [sR, procB, hl] at h, fun _ h => by simp [sR, procB, hl] at h⟩
 
 theorem binsR : BinsInMem sR ∧ BinsSeparated F0.AbiWitness.abiReal sR :=
-  ⟨fun _ _ h => by simp [sR, proc0] at h, fun _ _ h => by simp [sR, proc0] at h⟩
+  ⟨fun _ _ h => by simp [sR, procB] at h, fun _ _ h => by simp [sR, procB] at h⟩
 
 /-- **`MachEv.Init`** of `module_info/0` at `sR`. -/
 theorem initR : Init Arch.x86 F0.AbiWitness.abiReal progR 1 sR := by
@@ -307,7 +322,8 @@ theorem initR : Init Arch.x86 F0.AbiWitness.abiReal progR 1 sR := by
 /-- The call: `f0:module_info()` (module 31, function 33, no argument). -/
 def callMI : BeamcProofs.Opt.FullPassSound.ExportedCall := ⟨31, 33, []⟩
 
-abbrev processMI : Process Unit := BeamcProofs.Sim.F0.Witness.process0
+/-- The booted process: an empty mailbox, in the world where no exit has been fetched. -/
+abbrev processMI : Process Bool := ⟨⟨0, 0, 0, 0⟩, 0, #[], {}, false⟩
 
 /-- **`MachBoot`** of `module_info/0`: `Init` at the function the export names, no argument, the
 empty mailbox. -/
@@ -459,9 +475,9 @@ theorem exitBuiltin : loweredLive.exports 25 21 1 = .builtin := by
   simp [BeamcProofs.Top.linkExternal, exit_builtin]
 
 open FullSsa in
-theorem safeLive (runtime : Runtime Unit) :
+theorem safeLive (runtime : Runtime Bool) :
     SafeFrom (FullSsa.step runtime loweredLive) (State.initial ⟨31, 4⟩ processMI []) := by
-  set t0 : FullMachine.State Unit := State.initial ⟨31, 4⟩ processMI [] with ht0
+  set t0 : FullMachine.State Bool := State.initial ⟨31, 4⟩ processMI [] with ht0
   obtain ⟨tr1, t1, h0, -, hp1, -, hh1, -, hs1, -, -⟩ := step_reds runtime loweredLive t0 BeamcProofs.Sim.F0.Witness.row4
   have r5' : (loweredLive.blocks t1.frame.point.modAtom)[t1.frame.point.pc]? =
       some (.control (.condBr (.constant (.bool true)) ⟨6, []⟩ ⟨6, []⟩)) := by
@@ -567,7 +583,7 @@ theorem compose_inhabited_f0 :
     LoadsImageX86 (obj := objF0) ThunkReturnLive.modelLive LoadsImageWitness.noFuns bootRetBV
         noLiterals ∧
       InstanceOf .LinuxX86_64 stF0 imgF0 iF0 ∧ iF0.prog.entryRet = bootRetBV ∧
-      ProgOfImage iF0.arch objF0 noLiterals bootRetBV iF0.prog (iF0.tbl Unit) ∧
+      ProgOfImage iF0.arch objF0 noLiterals bootRetBV iF0.prog (iF0.tbl Bool) ∧
       programExt (funIndex := none) (lowOf stF0) (BeamcProofs.Top.linkExternal ThunkReturnLive.modelLive.link) =
         some loweredLive ∧
       (∃ native, ThunkReturnLive.modelLive.boot objF0 callMI processMI native) ∧
@@ -577,7 +593,7 @@ theorem compose_inhabited_f0 :
       MachBoot iF0 stF0 callMI processMI sR ∧
       DriverAgrees objF0 imgF0 ∧ objRows iF0.arch objF0 bootRetBV.toNat = none :=
   ⟨ThunkReturnLive.loadsImage_live, instanceOf_f0, rfl,
-    by rw [tbl_eq]; exact progOfImage_r Unit, loweredLive_eq, callMI_boots, callMI_entry,
+    by rw [tbl_eq]; exact progOfImage_r Bool, loweredLive_eq, callMI_boots, callMI_entry,
     safeLive _, machBoot_r, EncodedRows.f0_obj_driverAgrees, entryNoRow_f0⟩
 
 end BeamcProofs.Top.F0.ComposeWitness

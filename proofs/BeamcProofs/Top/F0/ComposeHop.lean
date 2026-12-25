@@ -317,7 +317,7 @@ theorem fcR_entry : fcR.entry = [] := by
   simp only [fcR, toFuncCert, fx1_f]
   rfl
 
-theorem bootR (runtime : Runtime Unit) : BootOk iF0.arch iF0.abi iF0.prog runtime sR fcR processMI [] where
+theorem bootR (runtime : Runtime Bool) : BootOk iF0.arch iF0.abi iF0.prog runtime sR fcR processMI [] where
   count := by rw [fcR_entry]; rfl
   argsRepr _ _ _ _ hv := by simp at hv
   typed id x h := by
@@ -334,18 +334,18 @@ open BeamcProofs.Sim.F0.WitnessStF0 (opsB)
 
 /-- From `sR` to `CallRt Yield` (op 15 of function 1): `FrameEnter 8`, the reductions `Sub` (the
 boot state has none left), the `Jcc Le` to the cold path, its `Label`, and `MovRR 7 15`. -/
-theorem path_to_yield (runtime : Runtime Unit) : ∃ s5 : MachEv.State Unit,
-    RelSeg (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime) sR 5 [] s5 ∧
+theorem path_to_yield (runtime : Runtime Bool) : ∃ s5 : MachEv.State Bool,
+    RelSeg (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime) sR 5 [] s5 ∧
     s5.func = 1 ∧ s5.m.pc = 15 ∧ s5.outcome = .running := by
   obtain ⟨m1, post⟩ := Sim.F0.frameEnterTotal_x86 (WitnessStF0.frameFitsS (er := bootRetBV) (lits := noLiterals)) 1 sR.m
     (by decide)
   have pc1 : m1.pc = 1 := post.2.2.2.2.2.1
   have r14 : m1.regs 14 = 0 := by rw [post.2.1 14 (by decide)]; rfl
-  let s1 : MachEv.State Unit := { sR with m := m1, entered := true }
-  have st1 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime sR [] s1 :=
+  let s1 : MachEv.State Bool := { sR with m := m1, entered := true }
+  have st1 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime sR [] s1 :=
     .frameEnter rfl opR (by decide) (by decide) post
   let m2 := (m1.alu .Sub 14 (m1.regs 14) ((1#i32 : Std.I32).bv.signExtend 64)).adv
-  have st2 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime s1 [] { s1 with m := m2 } :=
+  have st2 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime s1 [] { s1 with m := m2 } :=
     .localOp rfl opsR (.aluRI (op := .Sub) (d := 14#u8) (imm := 1#i32) (by rw [pc1]; rfl) (by unfold IsGpr; decide))
       (HeapLimitKept.of_mem rfl)
   have pc2 : m2.pc = 2 := by simp [m2, MState.adv, pc1]
@@ -354,16 +354,16 @@ theorem path_to_yield (runtime : Runtime Unit) : ∃ s5 : MachEv.State Unit,
     simp only [m2, MState.condition, MState.adv, MState.alu, MState.set, MState.setFlags, aluFlags,
       r14]
     decide
-  have st3 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m2 } []
+  have st3 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime { s1 with m := m2 } []
       { s1 with m := m3 } :=
     .localOp rfl opsR (.jccTaken (c := .Le) (l := 5#u32) (by rw [pc2]; rfl) cond rfl)
       (HeapLimitKept.of_mem rfl)
   let m4 := m3.adv
-  have st4 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m3 } []
+  have st4 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime { s1 with m := m3 } []
       { s1 with m := m4 } :=
     .localOp rfl opsR (.label (l := 5#u32) rfl) (HeapLimitKept.of_mem rfl)
   let m5 := (m4.set 7 (m4.regs 15)).adv
-  have st5 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m4 } []
+  have st5 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime { s1 with m := m4 } []
       { s1 with m := m5 } :=
     .localOp rfl opsR (.movRR (d := 7#u8) (s := 15#u8) rfl (by unfold IsGpr; decide) (by unfold IsGpr; decide))
       (HeapLimitKept.of_mem rfl)
@@ -371,9 +371,9 @@ theorem path_to_yield (runtime : Runtime Unit) : ∃ s5 : MachEv.State Unit,
     rfl, rfl, rfl⟩
 
 /-- Op 15 of function 1 is a collecting runtime call: `CallRt Yield`. -/
-theorem callee15 : (iF0.tbl Unit).calleeAt iF0.prog 1 15 = some (.rt .Yield) := rfl
+theorem callee15 : (iF0.tbl Bool).calleeAt iF0.prog 1 15 = some (.rt .Yield) := rfl
 
-theorem yield_collects : ((iF0.tbl Unit).row (.rt .Yield)).collects = true := rfl
+theorem yield_collects : ((iF0.tbl Bool).row (.rt .Yield)).collects = true := rfl
 
 end path
 
@@ -385,33 +385,33 @@ From the `MachBoot` state `sR` (`machBoot_r`), related to the source's initial s
 object's rows, and a related state that neither steps, ends nor is a permitted middle stop has a
 stuck source. No `CertifiedRun`. Since #1947 the hop takes the runtime's `ArrivalsOk` on the F0
 admission set (`machSim_live_glc`; the machine may be fetches ahead of the source). -/
-theorem compose_hop_f0 (runtime : Runtime Unit)
+theorem compose_hop_f0 (runtime : Runtime Bool)
     (applyFree : BeamcProofs.Sim.F0.F0ApplyFree runtime iF0.prog)
     (exportsFree : BeamcProofs.Sim.F0.ExportsApplyFree runtime loweredLive)
     (arrivals : runtime.ArrivalsOk iF0.prog.f0Adm) :
     ∃ hop : RankedSimulationRel
-        (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime)
-        (MachEv.Ends iF0.arch iF0.abi iF0.prog (iF0.tbl Unit))
+        (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime)
+        (MachEv.Ends iF0.arch iF0.abi iF0.prog (iF0.tbl Bool))
         (stepEdge (resumeStep (FullSsa.step runtime loweredLive)))
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime loweredLive)))),
       hop.related sR (State.initial ⟨31, 4⟩ processMI []) [] ∧
       (∀ {m s owed}, hop.related m s owed →
-        GuardLC iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) (objRows iF0.arch objF0) m) ∧
+        GuardLC iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) (objRows iF0.arch objF0) m) ∧
       (∀ {m s owed}, hop.related m s owed →
-        (¬ ∃ trace m', MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime m trace m') →
-        (¬ ∃ last final, MachEv.Ends iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) m last final) →
-        ¬ MidStop iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) m →
+        (¬ ∃ trace m', MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) runtime m trace m') →
+        (¬ ∃ last final, MachEv.Ends iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) m last final) →
+        ¬ MidStop iF0.arch iF0.abi iF0.prog (iF0.tbl Bool) m →
         ∃ n trace s', Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime loweredLive))
           s n trace s' ∧ FullSsa.step runtime loweredLive s' = .stuck) ∧
       ∃ m s owed, hop.related m s owed ∧ m.outcome = .running ∧
-        (iF0.tbl Unit).calleeAt iF0.prog m.func m.m.pc = some (.rt .Yield) ∧
-        ((iF0.tbl Unit).row (.rt .Yield)).collects = true := by
+        (iF0.tbl Bool).calleeAt iF0.prog m.func m.m.pc = some (.rt .Yield) ∧
+        ((iF0.tbl Bool).row (.rt .Yield)).collects = true := by
   have safe : SafeFrom (FullSsa.step runtime loweredLive)
       (State.initial ⟨fcR.modAtom, fcR.base⟩ processMI []) := by
     rw [fcR_point]; exact safeLive runtime
-  have h := machSim_live_glc (W := Unit) (runtime := runtime) instanceOf_f0
-    (by rw [tbl_eq]; exact progOfImage_r Unit) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩ applyFree exportsFree
-    inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sR 1 fcR processMI []
+  have h := machSim_live_glc (W := Bool) (runtime := runtime) instanceOf_f0
+    (by rw [tbl_eq]; exact progOfImage_r Bool) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩ applyFree exportsFree
+    inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Bool) sR 1 fcR processMI []
     initR hfcR (bootR runtime) arrivals safe
   rw [fcR_point] at h
   obtain ⟨hop, h0, hg, hd⟩ := h

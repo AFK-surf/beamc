@@ -117,7 +117,7 @@ private theorem returnEdge (runtime : Runtime Unit) (hit : Bool) :
 
 private theorem terminal (hit : Bool) :
     EventFinal abi ⟨(written hit).ret, ()⟩ [.evReturn (.int (answer hit))] (.returned (.int (answer hit))) :=
-  .returned ⟨answer hit, rfl, by cases hit <;> with_unfolding_all rfl, by cases hit <;> with_unfolding_all rfl⟩
+  .returned ⟨answer hit, rfl, by cases hit <;> with_unfolding_all rfl, by cases hit <;> with_unfolding_all rfl⟩ id
 
 private theorem groupPath (runtime : Runtime Unit) (hit : Bool) (i : Nat) (inside : i < 4) :
     EventPath (Edge runtime) (state hit i) [] (state hit (i + 1)) := by
