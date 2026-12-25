@@ -5447,11 +5447,10 @@ mod path_check {
     /// a BEAM argument location the contract format can name (register or process-context x
     /// register).
     pub const CUT_ABI: u8 = 72;
-    /// Refusal code of `check_program_cut` when the function takes a literal-pool address
-    /// (`LeaSym _ (Literal _)`, `mach_verify::cert::no_literal_lea`, the strict route's reason 69).
-    /// Route B proves only that the symbol `beamc_lit_n` is loaded, not that the object there is
-    /// literal `n` (ISA-DATA-RELOC); until that is proved, the certified build refuses it here too
-    /// (CUT-NO-LITERAL-LEA).
+    /// Refusal code of `check_program_cut` when the function takes a literal-pool address the
+    /// certified build does not admit (`mach_verify::cert::literal_lea_ok`, the strict route's
+    /// reason 69): off x86-64 every one, on x86-64 a literal whose kinds the value proof does not
+    /// cover (`lit_admitted` is not 0, for example 82 for one that reaches an exported fun).
     pub const CUT_LITERAL_LEA: u8 = 73;
     /// Refusal code of `check_program_cut` when the function fails the structural checks the
     /// strict route makes (`mach_verify::cert::check_func_struct`: parameter count, labels, frame
@@ -5684,7 +5683,7 @@ mod path_check {
         if fi >= certs.len() {
             return CUT_NO_CERT;
         }
-        if !crate::mach_verify::cert::no_literal_lea(mf) {
+        if !crate::mach_verify::cert::literal_lea_ok(low, target, mf) {
             return CUT_LITERAL_LEA;
         }
         match crate::mach_verify::cert::check_func_struct(low, fi, target, mf) {
