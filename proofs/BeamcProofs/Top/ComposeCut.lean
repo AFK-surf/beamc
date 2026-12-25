@@ -80,7 +80,7 @@ theorem composeCut_of
         ∃ call native, model.boot obj call process native) :
     Stmt.composeCut := by
   intro World prod raw witness st img obj model funs bootRet literals run parts env agrees coherent law
-  obtain ⟨final, out, w, sites, steps, rets, enc, -, -, -, progOf, -, outer, boot, local_⟩ :=
+  obtain ⟨final, out, w, sites, steps, rets, enc, -, -, -, progOf, -, outer, boot, local_, -⟩ :=
     nativeMachEv_x86_cut run (selStructX86_of_run run)
       (hguard World prod raw witness st img obj model funs bootRet literals run env agrees coherent law)
       (hheap World prod raw witness st img obj model funs bootRet literals run env agrees coherent law)

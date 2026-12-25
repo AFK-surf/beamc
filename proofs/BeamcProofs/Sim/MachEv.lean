@@ -919,9 +919,10 @@ inductive RowSem where
   /-- `CallRt RecvRemove` (`scheduler::recv_remove`): remove the peeked message and return its
   word; the event `evRecv pid msg`. -/
   | recvRemove
-  /-- `CallRt RecvWait` (`scheduler::recv_wait_body`), as `Spec.waitTimeout`: timeout
-  `0` resets the scan and returns `1`; with an unexamined message `0` (scan again); else the
-  runtime's `wait` (`Runtime.wait`): arrivals (scan again, `0`), a timeout (reset, `1`). Blocking
+  /-- `CallRt RecvWait` (`scheduler::recv_wait_body`), as `Spec.waitTimeout`: the fetches made
+  outside the poll, then the poll's own one (`Runtime.Drains`). Timeout `0` resets the scan and
+  returns `1`; with an unexamined message `0` (scan again); else a timeout (`Runtime.expired` in the
+  world that fetch leaves: reset, `1`) or blocking. Blocking
   (`BLOCK`, a suspended process) returns to the call site (`Resume.poll`) with the scheduler event:
   the process polls again when the scheduler resumes it, as the resumed source re-steps its
   suspended state. -/

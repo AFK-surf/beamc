@@ -274,9 +274,18 @@ structure Runtime (World : Type) where
   through no admitted builtin; Fable 12-18). The world is the runtime as that process
   sees it (`Spec/WorldParts.lean`), so no pid is needed to say whose it is (this replaces
   `EventABI.self`, E 12-16 P2-1). It differs from `MachEv`'s ghost `proc.pendingExit` by design:
-  the ghost is what has been fetched, this is what has arrived and is not fetched yet.
+  the ghost is what has been fetched, this is what has arrived and is not fetched yet (`none` once an
+  exit is fetched: beamrt drops any later exit signal, `scheduler.rs` `handle_signal`).
   `EnvEndScope` reads it for the `killed` end. Default: none. -/
   pendingExit : World → Option FullVal := fun _ => none
+  /-- R-RT-FETCH (`TCB-ORACLE`), `SCOPE-LANDING-PENDING`: the exit signal the process has fetched and
+  not acted on yet, in world `w` (beamrt's `Process.pending_exit`). `pendingExit` is what has arrived
+  and is not fetched, this is what is fetched; `MachEv`'s ghost `proc.pendingExit` is its machine-side
+  copy. A `pending_exit` that no signal set (`max_heap_size`, stack exhaustion, see `pendingExit`) is
+  not in it. The boot landing reads it: `exit_reason_at_exit` (`scheduler.rs`) ends a returned process with
+  a fetched exit and does not fetch, so an exit that is only queued does not count there. How a fetch
+  moves it is the law `ArrivalsOk.exitKept`. Default: none. -/
+  fetchedExit : World → Option FullVal := fun _ => none
 
 /-- `loop_rec`'s arrivals: the messages fetched up to this look enter the mailbox. -/
 def Runtime.lookIn (runtime : Runtime World) (process : Process World) : Process World :=
@@ -378,11 +387,12 @@ inductive Runtime.Fetches (runtime : Runtime World) (pid : EntityId) :
       Runtime.Fetches runtime pid w (f.messages ++ msgs) (f.exit.orElse fun _ => exit) w'
 
 /-- The one-process runtime: every `fetch` is empty, in every world, for every pid, and no exit is
-ever pending. No statement takes it as a premise since F2 step 5 (`ArrivalsOk` replaced it,
+ever pending or held. No statement takes it as a premise since F2 step 5 (`ArrivalsOk` replaced it,
 `OneProcess.arrivalsOk`); the witnesses whose runs have no arrival (F0, objF0) build their premise
 from it. -/
 def Runtime.OneProcess (runtime : Runtime World) : Prop :=
-  (∀ w pid, runtime.fetch w pid = ({}, w)) ∧ ∀ w, runtime.pendingExit w = none
+  (∀ w pid, runtime.fetch w pid = ({}, w)) ∧ (∀ w, runtime.pendingExit w = none) ∧
+    ∀ w, runtime.fetchedExit w = none
 
 theorem Runtime.Fetches.of_oneProcess {runtime : Runtime World} (one : runtime.OneProcess)
     {pid : EntityId} {w w' : World} {msgs : List (Bool × FullVal)} {exit : Option FullVal}
@@ -397,11 +407,13 @@ theorem Runtime.Fetches.of_oneProcess {runtime : Runtime World} (one : runtime.O
     exact ⟨rfl, rfl, rfl⟩
 
 /-- **`NO-EXIT-SIGNAL`**, now only the A64 half's premise (paused; lead 12-18 12:30): no fetch
-ever delivers an exit and no world holds a pending exit. The x86-64 headline no longer takes it:
+ever delivers an exit, and in no world is one on its way (`pendingExit`) or held
+(`fetchedExit`). The x86-64 headline no longer takes it:
 there the certified runtime calls end the process themselves on a fetched exit (`RowSat`'s and
 `THUNK-RETURN`'s per-row exit clause), so no exit ever reaches compiled code. -/
 def Runtime.NoExitSignal (runtime : Runtime World) : Prop :=
-  (∀ w pid, (runtime.fetch w pid).1.exit = none) ∧ ∀ w, runtime.pendingExit w = none
+  (∀ w pid, (runtime.fetch w pid).1.exit = none) ∧ (∀ w, runtime.pendingExit w = none) ∧
+    ∀ w, runtime.fetchedExit w = none
 
 theorem Runtime.OneProcess.noExitSignal {runtime : Runtime World} (one : runtime.OneProcess) :
     runtime.NoExitSignal := ⟨fun w pid => by rw [one.1], one.2⟩
@@ -590,11 +602,47 @@ structure Runtime.ArrivalsOk (runtime : Runtime World) (admitted : Nat → Nat �
   the ghost is `none` at every certified call, so the oracle at a call is exactly "an exit has
   reached the process", and the call's fetch brings it (`EnvEndScope.killed_fetched`). -/
   exitFetched : ∀ w pid e, runtime.pendingExit w = some e → (runtime.fetch w pid).1.exit = some e
+  /-- **A fetched exit stays with the process** (`SCOPE-LANDING-PENDING`, R-RT-FETCH, `TCB-ORACLE`):
+  after a fetch the process holds the exit it held before, else the one the fetch brought (the same
+  update as `RowSat`'s of the ghost `proc.pendingExit`). -/
+  exitKept : ∀ w pid, runtime.fetchedExit (runtime.fetch w pid).2 =
+    (runtime.fetchedExit w).orElse fun _ => (runtime.fetch w pid).1.exit
+  /-- **An admitted BIF moves no fetched exit** (`SCOPE-LANDING-PENDING`, `TCB-ORACLE`), whether it
+  returns or raises: no row of `ADMITTED` (`mach_verify/linear/table.rs`) writes `pending_exit`, sets
+  a heap limit, or fetches signals and then returns. False for `process_flag/2` and the other
+  setters of `max_heap_size`, and for BIFs that suspend: they are outside the admission set. -/
+  bifKeepsExit : ∀ w callerMod modAtom funAtom args, admitted modAtom funAtom args.length →
+    runtime.fetchedExit (runtime.bifStep w callerMod modAtom funAtom args).2.1 =
+      runtime.fetchedExit w
+  /-- **A send moves no fetched exit of the sender** (`SCOPE-LANDING-PENDING`, `TCB-ORACLE`): beamrt's
+  `send_impl` neither fetches nor writes `pending_exit`. A message to itself is only queued. -/
+  sendKeepsExit : ∀ w pid destination message,
+    runtime.fetchedExit (runtime.send w pid destination message).2 = runtime.fetchedExit w
 
-/-- The one-process runtime (nothing ever arrives) gives both, for any admission set. -/
+/-- **The exit held after a chain of fetches** (`ArrivalsOk.exitKept`): the one held before, else the
+first one the chain brought. -/
+theorem Runtime.Fetches.fetchedExit {runtime : Runtime World} {admitted : Nat → Nat → Nat → Prop}
+    (arr : runtime.ArrivalsOk admitted) {pid : EntityId} {w w' : World}
+    {msgs : List (Bool × FullVal)} {exit : Option FullVal}
+    (h : runtime.Fetches pid w msgs exit w') :
+    runtime.fetchedExit w' = (runtime.fetchedExit w).orElse fun _ => exit := by
+  induction h with
+  | done w => cases runtime.fetchedExit w <;> rfl
+  | @fetch w w₁ w' f msgs exit drains _ _ ih =>
+    have kept := arr.exitKept w pid
+    rw [drains.1] at kept
+    simp only at kept
+    rw [ih, kept]
+    cases runtime.fetchedExit w <;> rfl
+
+/-- The one-process runtime (nothing ever arrives, no exit is held) gives all of them, for any
+admission set. -/
 theorem Runtime.OneProcess.arrivalsOk {runtime : Runtime World} (one : runtime.OneProcess)
     {admitted : Nat → Nat → Nat → Prop} : runtime.ArrivalsOk admitted where
-  exitFetched w _ _ h := by rw [one.2 w] at h; cases h
+  exitFetched w _ _ h := by rw [one.2.1 w] at h; cases h
+  exitKept w pid := by rw [one.1 w pid, one.2.2 w]; rfl
+  bifKeepsExit _ _ _ _ _ _ := by rw [one.2.2, one.2.2]
+  sendKeepsExit _ _ _ _ := by rw [one.2.2, one.2.2]
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ h
     obtain ⟨-, -, rfl⟩ := Runtime.Fetches.of_oneProcess one h
@@ -617,6 +665,11 @@ def Runtime.arrivalWitness : Runtime Bool where
 theorem Runtime.arrivalWitness_arrivalsOk {admitted : Nat → Nat → Nat → Prop} :
     Runtime.arrivalWitness.ArrivalsOk admitted where
   exitFetched _ _ _ h := by cases h
+  exitKept w _ := by cases w <;> rfl
+  bifKeepsExit w callerMod modAtom funAtom args _ := by
+    unfold Runtime.bifStep
+    cases pureOutcome Runtime.arrivalWitness.atomNames modAtom funAtom args <;> rfl
+  sendKeepsExit _ _ _ _ := rfl
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep
@@ -625,6 +678,13 @@ theorem Runtime.arrivalWitness_arrivalsOk {admitted : Nat → Nat → Nat → Pr
 theorem Runtime.expiryWitness_arrivalsOk {admitted : Nat → Nat → Nat → Prop} :
     Runtime.expiryWitness.ArrivalsOk admitted where
   exitFetched := Runtime.expiryWitness_exitFetched
+  exitKept w _ := by
+    simp only [Runtime.expiryWitness]
+    split <;> rfl
+  bifKeepsExit w callerMod modAtom funAtom args _ := by
+    unfold Runtime.bifStep
+    cases pureOutcome Runtime.expiryWitness.atomNames modAtom funAtom args <;> rfl
+  sendKeepsExit _ _ _ _ := rfl
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep
@@ -638,7 +698,7 @@ theorem Runtime.arrivalWitness_not_oneProcess (pid : EntityId) :
   simp [Runtime.arrivalWitness] at h
 
 /-- A runtime where an exit signal does arrive: world `0` holds an undelivered `kill`, the first
-fetch delivers it and leaves world `1`, where it is pending for good. -/
+fetch delivers it, and in every later world it is held for good. -/
 def Runtime.exitWitness : Runtime Nat where
   atoms := ⟨0, 0⟩
   tryClauseAtom := 0
@@ -649,9 +709,10 @@ def Runtime.exitWitness : Runtime Nat where
   invokeBif w _ := (.returned .nil, w)
   send w _ _ _ := (.returned .nil, w)
   fetch w _ := if w = 0 then ({ exit := some .nil }, 1) else ({}, w)
-  -- the kill is queued in world 0; once fetched (world 1) it is the process's own (the ghost), not
-  -- the oracle's
+  -- the kill is queued in world 0; once fetched (any other world) it is the process's own
+  -- (`fetchedExit`, and the ghost), no longer on its way
   pendingExit w := if w = 0 then some .nil else none
+  fetchedExit w := if w = 0 then none else some .nil
 
 /-- `ArrivalsOk` holds of a runtime whose fetch delivers an exit, which `NO-EXIT-SIGNAL` (no longer
 one of its conjuncts) excludes. Only the premise: no joint witness (a model instance whose run
@@ -664,6 +725,15 @@ theorem Runtime.exitWitness_arrivalsOk {admitted : Nat → Nat → Nat → Prop}
     split at h
     · subst_vars; simp_all
     · cases h
+  exitKept w _ := by
+    simp only [Runtime.exitWitness]
+    by_cases h0 : w = 0
+    · subst h0; rfl
+    · simp [h0]
+  bifKeepsExit w callerMod modAtom funAtom args _ := by
+    unfold Runtime.bifStep
+    cases pureOutcome Runtime.exitWitness.atomNames modAtom funAtom args <;> rfl
+  sendKeepsExit _ _ _ _ := rfl
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep

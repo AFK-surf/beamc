@@ -42,7 +42,7 @@ theorem compose_x86_first {World : Type} {obj : Image} {st : Stages} {prod : Pro
   compose_x86_narrow run parts
     (fun i => GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) env agrees coherent
     (fun booting marks => by
-      obtain ⟨i, inst, ret, -, progOf, litSees, outer, boot, local_⟩ :=
+      obtain ⟨i, inst, ret, -, progOf, litSees, outer, boot, local_, -⟩ :=
         nativeMachEv_all World obj model prod raw witness st img funs bootRet literals run agrees
           coherent booting marks env.loads env.otpBifTableN env.interned env.thunkReturn litRun env.arrivals
       exact ⟨i, inst, ret, progOf, litSees, outer, boot, local_⟩)

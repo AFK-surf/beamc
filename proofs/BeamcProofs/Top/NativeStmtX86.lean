@@ -167,7 +167,7 @@ theorem nativeMachEv_x86_enc {World : Type} {obj : Image}
     have ag := agrees
     obtain ⟨⟨pad, hpad⟩, -⟩ := ag
     intro s hs
-    refine (codeQuietX86_of marks.quiet marks.envEndScope
+    refine (codeQuietX86_of marks.quiet marks.envEndScope marks.landing.outside
       (Nat.le_trans (Nat.le_of_lt boots.2) (Nat.le_of_lt bootRet.isLt))) s ?_
     rw [hpad, List.length_append, etext]; omega
   have hLea := LeaSymInstX86.leaSym_instX86 (dataAddr := model.link.dataAddr) (img := Image.ofProgram final) (bootRet := bootRet)

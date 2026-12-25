@@ -87,8 +87,10 @@ structure ReturnLandingX86 (code : List Std.U8) (abi : EventABI X86St W) (mabi :
   noBif : ∀ s : X86St, s.pc = ret → abi.bifAt s = none
   noGc : ∀ s : X86St, s.pc = ret → ∀ words t, ¬ abi.gcAt s words t
   noOther : ∀ s : X86St, s.pc = ret → ∀ event world next t, ¬ abi.otherEvent s event world next t
-  /-- Used by the landing's progress: at the landing the runtime returns some value or exits. -/
-  done : ∀ s : X86St, s.pc = ret → (∃ value, abi.returnAt s value) ∨ (∃ e, abi.exitAt s e)
+  /-- Used by the landing's progress: at the landing the runtime returns some value, exits, or ends
+  the process with an exit signal it has fetched (`SCOPE-LANDING-PENDING`). -/
+  done : ∀ (s : X86St) (world : W), s.pc = ret → (∃ value, abi.returnAt s value) ∨ (∃ e, abi.exitAt s e) ∨
+    abi.envEndAt s world .killed
   /-- Used by `finished`: the runtime never returns `THE_NON_VALUE` (it is no term). -/
   nonValue : ∀ (s : X86St) value, abi.returnAt s value → s.r 0 ≠ theNonValue
   /-- Used by `finished`: a value `rax` represents in a sub-view is the returned one. -/
@@ -371,8 +373,9 @@ def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
       IsaMachEvRelX86 mabi prog ms t.cpu ∧ TopRet mabi dep prog ms ∧ TopFacts dep prog ms ∧
       start ms.func ms.m.pc = true ∧ t.world = ms.proc.world) ∨
    (∃ w, ms.outcome = .returned w ∧ ms.proc.pendingExit = none ∧ t.cpu.pc = ret ∧
-      t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem ∧ t.cpu.r 15 = ms.proc.ctxAddr) ∨
-   (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8]) ∨
+      t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem ∧ t.cpu.r 15 = ms.proc.ctxAddr ∧
+      t.world = ms.proc.world) ∨
+   (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8] ∧ t.world = ms.proc.world) ∨
    (ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ TopRet mabi dep prog ms ∧
       TopFacts dep prog ms ∧ start ms.func ms.m.pc = true ∧ t.world = ms.proc.world ∧
       ∃ hi y, X86PlainZone code relocs costs t.cpu.pc hi ∧
@@ -412,7 +415,7 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
     X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
   simp only at atRet rax mem ctx
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inr (.inl ?_))⟩
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inr ?_)⟩
   · exfalso
     have stepped : EventEdge (x86LTSR code relocs dataAddr) abi runtime reds costs ⟨cpu, world⟩ out v :=
       stepped
@@ -441,9 +444,12 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
       obtain ⟨v', r'⟩ := (lval w returned pending).1 nv
       obtain rfl := land.repr ms cpu value at_ (ghostSub_of off mem) bins mem ctx (by rw [rax]; exact returned) v' (by rw [rax]; exact r')
       exact ⟨0, [], ms, [.evReturn v'], .nil ms, BeamcProofs.Top.EndsUpTo.exact (MachEv.Ends.returned returned pending r'), rfl⟩
-  · rcases land.done cpu atRet with ⟨value, returns⟩ | ⟨e, exits⟩
-    · exact ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns⟩
-    · exact ⟨_, _, EventFinal.exited (s := ⟨cpu, world⟩) exits⟩
+  · by_cases killed : abi.envEndAt cpu world .killed
+    · exact .inr (.inr ⟨_, killed⟩)
+    · rcases land.done cpu world atRet with ⟨value, returns⟩ | ⟨e, exits⟩ | dead
+      · exact .inl ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns killed⟩
+      · exact .inl ⟨_, _, EventFinal.exited (s := ⟨cpu, world⟩) exits killed⟩
+      · exact absurd dead killed
 
 /-- **A `ud2` after a `Trap` is a terminal block**: no native edge leaves it and it does not end;
 its middle state is a `fault` (the exit's `stuck` disjunct, excluded by `NoFaultAhead`). -/
@@ -506,15 +512,15 @@ theorem single_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
 `retTop` edge, and the landing block with `rax` returned. -/
 theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
-    (pending : ms.proc.pendingExit = none) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
-    (hop : prog.opAt ms.func ms.m.pc = some .Ret) (frames : ms.frames = [])
+    (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (hop : prog.opAt ms.func ms.m.pc = some .Ret) (frames : ms.frames = [])
     (landing : prog.entryRet.toNat = ret)
     (hra : ms.m.mem.read64 (ms.m.regs Arch.x86.spReg) = prog.entryRet)
     (hb : X86BytesAt code t.cpu.pc retBytes) (notExtern : ¬ X86ExternAt code relocs t.cpu.pc)
     (noReloc : X86NoRelocAt code relocs t.cpu.pc) (noSite : costs t.cpu.pc = none) :
     X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨x, world⟩ := t
-  simp only at rel hb notExtern noReloc noSite
+  simp only at rel hw hb notExtern noReloc noSite
   have decoded : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by
     decide
   have step : (x86LTSR code relocs dataAddr).step x none x.ret :=
@@ -531,7 +537,7 @@ theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     MachEvStep.retTop running hop frames hra
   refine single_exit quiet pcOf (by unfold retBytes at hb; exact hb.lt_length) noSite det step (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) ⟨rfl, Or.inr (Or.inl ⟨ms.m.regs Arch.x86.retReg, rfl, pending,
-      ?_, ?_, ?_, ?_⟩)⟩
+      ?_, ?_, ?_, ?_, hw⟩)⟩
   · show (x.mem.read64 (x.r 4)).toNat = ret
     rw [regs.mem, sp, ← landing]
     exact congrArg BitVec.toNat hra
@@ -918,7 +924,7 @@ def x86Cover (inv : State W → Prop)
       (X86Stuck code costs) (fun ms => GuardHopL Arch.x86 mabi prog tbl ms ∧ C ms) where
   Block t ms owed := X86Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
-    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem, ctx⟩ | ⟨faulted, ud2⟩ |
+    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem, ctx, -⟩ | ⟨faulted, ud2, -⟩ |
       ⟨outcome, pending, top, facts, starts, hw, hi, y, zone, run, related⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
       obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded.1.1 guarded.2
@@ -937,6 +943,11 @@ def x86Cover (inv : State W → Prop)
   realize := by
     rintro t ms owed ⟨⟨rfl, -⟩, -⟩ _ nonempty
     exact absurd rfl nonempty
+  Keeps t ms := t.world = ms.proc.world
+  keepsStart := by
+    rintro t ms owed ⟨⟨-, ⟨-, -, -, -, -, -, hw⟩ | ⟨-, -, -, -, -, -, -, hw⟩ | ⟨-, -, hw⟩ |
+      ⟨-, -, -, -, -, hw, -⟩⟩, -⟩ <;> exact hw
+  keepsQuiet := fun hw stepped => (EventEdge.world_of_silent stepped).trans hw
 
 /-- **The first hop on x86-64**: the ranked simulation of the blocks. -/
 noncomputable def x86FirstHop (inv : State W → Prop)
