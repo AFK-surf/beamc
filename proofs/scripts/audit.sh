@@ -42,6 +42,10 @@
 #   - `Top/R10/Accepted.lean`, `Top/R10/SrcChecked.lean`: the same two of the second sample (`r10.erl`), which has a
 #     call that may raise, a raise, a stack growth and a direct builtin call (ruled 2026-12-25 05:22Z, on the
 #     terms above and `maxHeartbeats` at most 3M).
+#   - `CertCheck/RaiseData.lean`, `RaiseEvalG.lean`, `RaisePathF0.lean`, `RaisePathF1.lean`, `RaiseEvalF.lean` and
+#     `RaiseAccepted.lean`, with the rules of `CertCheck/VecFold.lean` (vectors; bound proofs as lemmas), and
+#     `Top/RaiseWitness.lean` (CUT-WITNESS: STEP-RAISED, WHOLE-STEP, lead 2026-12-25): the same of
+#     `g(a) -> a. f(X) -> g(X), ok.`, whose run on `f(error)` raises.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
