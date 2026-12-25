@@ -5616,8 +5616,8 @@ mod path_check {
     /// **CUT-SWITCH**: the certified build's Route B acceptance of the selected program `mach`
     /// (of the lowered program `low`). For every function `fi`, its segments are made **here**,
     /// by E2 (`mach_verify::segprod::produce`) from `mach.functions[fi]`, never taken from the
-    /// witness (RULES.md, E2-ROOM wiring gate); the untrusted certificate `certs[fi]` must name
-    /// exactly the producer's cut labels, and `check_mach` must return `VALID`.
+    /// witness (RULES.md, E2-ROOM wiring gate); the untrusted certificate `certs[fi]` chooses which
+    /// block labels are cuts and must name exactly the ones the producer took, and `check_mach` must return `VALID`.
     ///
     /// `(fi, code)` of the first function refused (`code` a `check_mach` code or one of
     /// `CUT_LITERAL_LEA` / `CUT_LITERAL_UNLINKED` / `CUT_STRUCT` / `CUT_NO_SEGMENTS` / `CUT_NO_CERT` / `CUT_ABI` / `CUT_HEADER` /
@@ -5778,7 +5778,7 @@ mod path_check {
         }
         let cert = &certs[fi];
         let mut ar = Arena::new();
-        let out = match crate::mach_verify::segprod::produce(&mut ar, mf, target, f.blocks.len(), sigs, &low.atom_table) {
+        let out = match crate::mach_verify::segprod::produce(&mut ar, mf, target, f.blocks.len(), &cert.cut.cuts, sigs, &low.atom_table) {
             Ok(out) => out,
             Err(_) => return CUT_NO_SEGMENTS,
         };
