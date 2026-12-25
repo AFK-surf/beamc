@@ -177,7 +177,7 @@ theorem row_run (S : ProgStat P mabi row sigs) (r : RunStat R) {g : Nat} (hg : g
     (run : BranchRun P R.T.st k.1) {pin : EntryPin} {ci : Usize} {y : WState}
     (ht : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y) {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (hc : (P.W g).C ci y.2.2.1.step.val = some cl) {cal : MachEv.Callee}
-    (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked) :
+    (hcal : P.tbl.calleeAt P.prog g cl.pos.val = some cal) (nres : ¬ CutWhole.ResolverCallee cal) :
     ∃ i tr, k.1 ≤ i ∧ k' = (i + 1, 0) ∧ InLen R.T.len (i + 1) ∧ R.T.st i = movePc (R.T.st k.1) cl.pos.val ∧
       P.tbl.calleeAt P.prog (movePc (R.T.st k.1) cl.pos.val).func (movePc (R.T.st k.1) cl.pos.val).m.pc = some cal ∧
       MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals (P.tbl.row cal) (movePc (R.T.st k.1) cl.pos.val) tr
@@ -288,7 +288,7 @@ include S r x86 hg hop hb sT hk hs in
 collecting, or a `GrowStack`. -/
 theorem inline_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : StayOp cl.op) :
     ∃ cal i tr, k.1 ≤ i ∧ k' = (i + 1, 0) ∧ InLen R.T.len (i + 1) ∧ R.T.st i = movePc (R.T.st k.1) cl.pos.val ∧
-      P.tbl.calleeAt P.prog g cl.pos.val = some cal ∧ cal ≠ .thunk .applyMfaPacked ∧
+      P.tbl.calleeAt P.prog g cl.pos.val = some cal ∧ ¬ CutWhole.ResolverCallee cal ∧
       P.tbl.calleeAt P.prog (movePc (R.T.st k.1) cl.pos.val).func (movePc (R.T.st k.1) cl.pos.val).m.pc = some cal ∧
       (P.tbl.row cal).resumes = .next ∧ (∀ m, (P.tbl.row cal).writtenSlots m = []) ∧
       (∀ m, ¬ (P.tbl.row cal).TouchesBuf mabi m) ∧
@@ -320,12 +320,12 @@ theorem inline_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : St
       obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
         -, -, -, -, -, -, -, -, _, -, -, -, -, _, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_bifCmp e
       cases ho
-  have nres : cal ≠ .thunk .applyMfaPacked := by rcases hq with rfl | rfl | rfl <;> nofun
+  have nres : ¬ CutWhole.ResolverCallee cal := by rcases hq with rfl | rfl | rfl <;> (rintro (h | h) <;> cases h)
   obtain ⟨i, tr, h1, h2, h3, h4, h5, h6, -⟩ := row_run S r hg hop he run tpc sT.call hcal nres
   exact ⟨cal, i, tr, h1, h2, h3, h4, hcal, nres, h5, by rw [htbl]; rcases hq with rfl | rfl | rfl <;> rfl,
     fun m => by rw [htbl]; rcases hq with rfl | rfl | rfl <;> rfl,
-    fun m => noBuf S cal m (by rcases hq with rfl | rfl | rfl <;> nofun) nres
-      (by rcases hq with rfl | rfl | rfl <;> nofun), h6, op⟩
+    fun m => noBuf S cal m (by rcases hq with rfl | rfl | rfl <;> nofun) (fun h => nres (.inl h))
+      (fun h => nres (.inr h)), h6, op⟩
 
 include S hg G hr hpc hs hT hb hi hte fa2 sT hk in
 /-- **`StayTgt.gc` from the collection's site**, the entry words after the step those at the homes. -/

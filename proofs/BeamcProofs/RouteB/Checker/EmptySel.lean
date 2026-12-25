@@ -44,8 +44,9 @@ section Producer
 variable {W : SegCalls} {ci : Usize} {steps : List SymStep} {c : Call W.mf W.sigs W.atoms}
 
 theorem lead_notTail (h : LeadCall c) : ¬ TailRes W c := by
-  rintro ⟨-, _, _, _, _, -, hop, -⟩
-  rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> (rw [hop] at h; cases h)
+  rintro ⟨-, ho, -⟩
+  rcases ho with ⟨_, _, -, hop⟩ | ⟨_, hop⟩ <;>
+    rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> (rw [hop] at h; cases h)
 
 /-- Its first step is no `End Edge`. -/
 theorem lead_notEdge (h : LeadCall c) : ¬ EdgeStep W c c.pB.steps.val.length := by
@@ -196,7 +197,7 @@ theorem tail_noLeads {st : Nat → MachEv.State World} {len : Option Nat} {g k :
     (hf : (st k).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (tl : TailAt (P.W g) c (st k) d y) : ¬ Leads P st len k := by
   rintro ⟨-, j, hkj, hin, no, -, -, hop⟩
-  obtain ⟨⟨-, _, _, _, n, -, -, -, -, h3, h4⟩, h⟩ := tl
+  obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, h⟩ := tl
   have opk : ∀ {s : MachEv.State World} {p : Nat} {op}, s.func = g → s.m.pc = p →
       (P.W g).mf.ops.val[p]? = some op → opOf P s = some op := by
     intro s p op h1 h2 h3
@@ -332,7 +333,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         · have := tl h
           omega
       · exfalso
-        obtain ⟨⟨-, _, _, _, _, -, -, -, -, h3, h4⟩, ⟨-, hp', -⟩ | ⟨-, hp', -⟩⟩ := tl
+        obtain ⟨⟨-, -, _, _, -, -, h3, h4⟩, ⟨-, hp', -⟩ | ⟨-, hp', -⟩⟩ := tl
         · obtain ⟨l', hl'⟩ := g1 (by omega)
           rw [hp', h3] at hl'
           cases hl'

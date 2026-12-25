@@ -346,7 +346,7 @@ variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFuncti
 /-- The runtime symbols without a rule of their own in `one_op`: their `CallRt` is
 `rt_row_call`. -/
 def RowSym : beamc_core.mach.RtSym → Prop
-  | .ApplyMfa | .RecvPeek | .RecvWait | .RecvRemove | .BifAdd | .BifSub | .BifMul | .BifDiv
+  | .RecvPeek | .RecvWait | .RecvRemove | .BifAdd | .BifSub | .BifMul | .BifDiv
   | .BifRem | .ApplyFun | .MakeFun | .Prim | .BsStartMatch | .BsMatch => True
   | _ => False
 

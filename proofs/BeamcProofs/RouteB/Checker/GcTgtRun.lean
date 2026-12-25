@@ -100,9 +100,13 @@ theorem handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.
     rcases ops with ⟨_, _, e, -⟩ | ⟨_, e⟩ <;> cases h.symm.trans e
   have ops' : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       ∃ f n, c.op = .CallFunc f n := ops.imp_right .inl
-  rcases rt_step S I ne ops' with ⟨kind, ws, hr⟩ | ⟨-, f, n, -, h⟩
+  rcases rt_step S I ne ops' with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
   swap
-  · exact absurd h (notF f n)
+  · -- a tail resolver pushes no collection
+    obtain ⟨-, -, -, a', ha', h⟩ := tail_steps I S.call (c := c) ⟨hr, ho⟩
+    rw [S.at_] at ha'
+    cases ha'
+    rcases h with ⟨-, _, _, _, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> cases hk.symm.trans h
   have l := lastOf_callee S I hr (ops'.imp_left fun ⟨sym, k, h, _⟩ => ⟨sym, k, h⟩) fun f n _ h =>
     absurd h (notF f n)
   refine ⟨⟨ws, ?_⟩, l⟩

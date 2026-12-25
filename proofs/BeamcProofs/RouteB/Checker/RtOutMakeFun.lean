@@ -298,7 +298,9 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
     rfl
   obtain ⟨σ1, tr1, run, -, -, md, stop, safe, arms⟩ :=
     bar_pair R0 CutStepGlue.gcGrows H.path.2.1 H.tgt H.hpc hs H.iter H.event
-      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six))) H.body seenA H.facts H.noNew
+      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six)))
+      (fun e => absurd (e.symm.trans (hopE.trans six)) (by
+        unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf hres nn (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx))
@@ -365,10 +367,10 @@ theorem runs_makeFun (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
         RegHolds st2 q r.val →
           (Reads.ofState (seen (P.X g) (P.W g) ci σb (restart ar2 st2 cur2)).m).reg q = ret) :
     CallRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs σt σb
-      (Answered (P.X g) Stack ks σb ev) := by
-  have hQ : Answered (P.X g) Stack ks σb ev σ1 σ' :=
+      (Answered P mabi (P.X g) Stack ks σb ev) := by
+  have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
     Or.inl ⟨not_atTail hb hins pcs, ⟨[], hs1, congrArg eraseInternalEvents hev.symm⟩, after⟩
-  exact runs_core (Q := Answered (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
+  exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
     (fun R' st2 res held => .inl (callBack_row hb pcs hins rfl ty held land ⟨v, val, hv⟩)) tgt
 
 end Here
@@ -458,7 +460,8 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     exact cl.atOp.trans (congrArg some hcop)
   have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.rt .MakeFun) := by
     simp [MachEv.AbiTable.calleeAt, hopP]
-  obtain ⟨j, tr, hkj, hk', hinj, hsj, hcal', sat, hev⟩ := row_run S r hg hop he br A.pos A.call hcal (by nofun)
+  obtain ⟨j, tr, hkj, hk', hinj, hsj, hcal', sat, hev⟩ := row_run S r hg hop he br A.pos A.call hcal
+    (by rintro (h | h) <;> cases h)
   have hk0 : k' = (k'.1, 0) := by rw [hk']
   have hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
@@ -503,7 +506,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   -- where it lands
   have nf : ¬ AtFail P (R.T.st k'.1) := noFail_makeFun fE pE (cl.atOp.trans (congrArg some hcop))
   have land : Landed R g k k' := landed_next r.B r.frames r.pc S.thunk F.table S.shared
-    (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by nofun) next
+    (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by rintro (h | h) <;> cases h) next
     (fun j' h _ => not_bifRaised (h := heapView P.arch P.prog (R.T.st k'.1)) (v := .fn target vs)
       (by rw [← h]; exact hv))
     (fun sp h => by rw [hcop] at h; cases h) nf
