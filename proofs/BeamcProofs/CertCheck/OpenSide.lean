@@ -207,6 +207,7 @@ structure CallTgt (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (p
     (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (st2 : certcheck_mach.MState) (cur2 : certcheck_mach.Cursor) : Prop where
   ctxAddr : σt'.proc.ctxAddr = σt.proc.ctxAddr
   pc : TgtPc X W pin ci σt' (restart ar2 st2 cur2)
+  mv : MovedCross X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps'
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
 
@@ -238,6 +239,7 @@ theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr ent
   obtain ⟨n1, n2⟩ := BeamcProofs.CertCheck.NoNewValue.event_noNew R hA ct hlt ht hpc hsg hi hte
   exact
     { op := ⟨pf2, al2, P.ctxAddr, P.pc⟩
+      mv := P.mv
       sia := sia
       nnv := n1
       nnv2 := n2

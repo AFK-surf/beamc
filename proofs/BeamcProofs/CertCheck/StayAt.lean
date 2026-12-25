@@ -75,6 +75,6 @@ theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCt
   have e := eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
     (runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa)
   exact invBody_event gcG bgc hr.2.1 ht hpc hs hb hi hte fa e.nobad e.nofail lk lf
-    BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.gc e.bar
+    BeamcProofs.CertCheck.BootShape.termLane sm e.br e.op e.mv e.gc e.bar
 
 end BeamcProofs.CertCheck.CallMove

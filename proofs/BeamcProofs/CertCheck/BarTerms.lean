@@ -319,7 +319,7 @@ theorem tgtEvent_termRes {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     peel_bind h
     peel_bind h
     peel_bind h
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vals⟩ with h0
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vmv, vps, vsd, vals⟩ with h0
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
     change (Std.bind _ _) = _ at h

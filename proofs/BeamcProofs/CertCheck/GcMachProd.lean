@@ -98,7 +98,8 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
     (roots saved : Slice opt_verify.seg.Loc)
     (ar1 : Arena) (st1 st' : Coh.MState) (csrW : Nat → BitVec 64) (en : Bool)
     (P P' : WEnv → Prop) : Prop where
-  /-- The roots move by one word-level function `g`, keeping their values (in a new view);
+  /-- The roots move by one word-level function `g`, keeping their values (in a new view), those of
+  objects built in the epoch that closes too: what a root represents is read in the machine's view `hv`;
   immediates are fixed; the term words the collected state names lie in the new heap zone.
   `g` is claimed only for a root word that is an immediate or represents a value (`RelocFn`):
   an untagged raw heap pointer root moves by its own rule (`gc.rs:2203-2210`). For the walk's
@@ -115,14 +116,14 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
       (∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
         ((R.reg r.val &&& 3#64 = 3#64 ∨ ∃ v, BeamcProofs.Sim.FullRepr E.view (R.reg r.val) v) →
           R'.reg r.val = g (R.reg r.val)) ∧
-        ∀ v, BeamcProofs.Sim.FullRepr E.view (R.reg r.val) v →
+        ∀ v, BeamcProofs.Sim.FullRepr hv (R.reg r.val) v →
           BeamcProofs.Sim.FullRepr view' (R'.reg r.val) v) ∧
       (∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
         ((R.mem.read64 (evalC (wArena ar1) E ρ R ad.val) &&& 3#64 = 3#64 ∨
             ∃ v, BeamcProofs.Sim.FullRepr E.view (R.mem.read64 (evalC (wArena ar1) E ρ R ad.val)) v) →
           R'.mem.read64 (evalC (wArena ar1) E ρ R ad.val) =
             g (R.mem.read64 (evalC (wArena ar1) E ρ R ad.val))) ∧
-        ∀ v, BeamcProofs.Sim.FullRepr E.view (R.mem.read64 (evalC (wArena ar1) E ρ R ad.val)) v →
+        ∀ v, BeamcProofs.Sim.FullRepr hv (R.mem.read64 (evalC (wArena ar1) E ρ R ad.val)) v →
           BeamcProofs.Sim.FullRepr view' (R'.mem.read64 (evalC (wArena ar1) E ρ R ad.val)) v) ∧
       (∀ w v, w &&& 3#64 = 3#64 → BeamcProofs.Sim.FullRepr E.view w v →
         BeamcProofs.Sim.FullRepr view' w v) ∧
@@ -219,7 +220,11 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
   classical
   intro fa ba rb E ρ φ hc hP _ evn ema opq cv lt ll vw
   obtain ⟨g, view', vle', hP', gImm, gReg, gSlot, gImmV, gZone⟩ := site.move E ρ φ hc hP evn cv vw
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, hl2, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ,
+  replace gReg := fun r hr => And.intro (gReg r hr).1
+    fun v h => (gReg r hr).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
+  replace gSlot := fun ad w hm => And.intro (gSlot ad w hm).1
+    fun v h => (gSlot ad w hm).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, ⟨hl2, -⟩, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ,
     her, hep, -⟩ := out
   obtain ⟨wf2, fu2, no2, sm2, -⟩ := fa
   have pre : ar1.nodes.val <+: ar2.nodes.val := g12.1

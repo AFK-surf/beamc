@@ -152,7 +152,7 @@ theorem applyGc_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {st stF 
     {roots kept : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
     fixedPart stF = fixedPart st := by
-  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, -, -, hst2, -, ch, -, -, -, -,
+  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, hst2, -, ch, -, -, -, -,
     -, -, -, -, -, -, -, hfin⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   have eh1 : fixedPart st1 = fixedPart st := step_fixed (a := (ar, st)) (b := (ar1, st1)) ch.1
@@ -236,7 +236,7 @@ theorem barrierGcStep_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {s
       obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
           (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-        ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, rfl, -, ch, -⟩
+        ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, -, ch, -⟩
       · rfl
       · exact step_fixed (a := (ar, st)) (b := (arA, stA)) ch.1
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
@@ -483,7 +483,7 @@ theorem tgt_event_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
     peel_bind h as i
     peel_bind h as ss
     peel_bind h as nres
-    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vals⟩
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals⟩
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩ with hl
     change (Std.bind _ _) = _ at h
@@ -644,7 +644,7 @@ theorem gcBaseHomes_of_inv {R : BeamcProofs.SsaSym.W.Reads} {lits : certcheck_wo
       (wArena ar1)[y]? = some w → isValueNode w = false := by
   obtain ⟨h1, -⟩ := homesInv_gc out h
   have no1 : ar1.overflow = false := by
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, g12, -⟩ := out
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, g12, -⟩ := out
     exact BeamcProofs.CertCheck.WalkGcStep.no_back g12.2.1 no2
   exact ⟨homesStable_of_inv h1 no1,
     BeamcProofs.CertCheck.SlotAddrNoVal.addrNoVal_of_out out (homesSp_of_inv h1 no1)⟩

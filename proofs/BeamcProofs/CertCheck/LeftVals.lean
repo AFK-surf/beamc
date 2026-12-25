@@ -68,7 +68,7 @@ open BeamcProofs.CertCheck.Walk (Facts InArena)
 open BeamcProofs.CertCheck.XretVals (xret_at xret_end_at)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.RouteB.Checker.ExitFrame (fr_down)
-open BeamcProofs.RouteB.Checker.ExitWords (exit_ok_run words_equal_runs)
+open BeamcProofs.RouteB.Checker.ExitWords (exit_ok_run exit_word_ok_run words_equal_runs)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym.Ext (absArena ext_prefix)
@@ -154,7 +154,7 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
     walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
-  obtain ⟨Zn, vn, npin, coh, zin, -, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   obtain ⟨_, _, _, _, arS, _, _, _, _, _, rs, r, Es, v, -, -, -, hrs, -, -, -, -, -, -, -, ⟨k, hk⟩, hrv, gone, envT,
     hlit, ⟨link, vin⟩, -, -, safe, hnames, hend⟩ := srcPart_left hA L hs src
@@ -164,10 +164,10 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have g : Fr arE arF := PathGrows.gt_exit_ok _ hex
   have nov := fF.1.2.2.1
   have bd := bound_of fF
-  obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk nb
+  obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk nb
     rfl g fF envT hlit hnames link vin hreg hret al8
   -- the epoch of the end's words is the walk's
-  obtain ⟨_, -, hepS, -, preY, nn⟩ := src_end_st R gcG ht hs hpc hsg hi
+  obtain ⟨_, -, hepS, -, preY, nn, -⟩ := src_end_st R gcG ht hs hpc hsg hi
   obtain ⟨hlog, -, -, -⟩ := end_epochs R ht hs hpc hsg hi
   have g0 : Fr arS0 arF := (PathGrows.gt_src_walk _ hwalk).trans g
   have fa0 : Facts arS0 := (PathGrows.endFacts_down g0 fF).1
@@ -182,14 +182,23 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     simp only [alloc.vec.Vec.deref, Slice.from_val] at hl runs
     have hl : rs.val.length = vals.val.length := hl
     have h0 : 0 < rs.val.length := by rw [hrs]; exact Nat.zero_lt_one
-    obtain ⟨_, hv0, a0, a1, w1, w2, f0, run, ne, f1⟩ := runs 0 h0
+    obtain ⟨_, hv0, a0, a1, w1, w2, f0, run, f1⟩ := runs 0 h0
     have hv0 : 0 < vals.val.length := hv0
-    have run : certcheck_mach.path_check.vword a0 psE rs.val[0] w1 = ok (vals.val[0], a1, w2) := run
+    have run : certcheck_mach.path_check.exit_word_ok a0 psE rs.val[0] vals.val[0] w1 = ok (true, a1, w2) := run
     have hr0 : rs.val[0] = r := by simp [hrs]
     rw [hr0] at run
-    have f0F : Fr a0 arF := (PathGrows.gt_vword _ run).trans f1
+    have f0F : Fr a0 arF := (BeamcProofs.RouteB.Checker.ExitFrame.gt_exit_word_ok _ run).trans f1
     obtain ⟨nov0, p0⟩ := fr_down f0F nov bd
     have pE := f0.2 nov0 (lt_of_le_of_lt p0.length_le bd)
+    -- a call's result has no moved word
+    obtain ⟨run, ne⟩ : certcheck_mach.path_check.vword a0 psE r w1 = ok (vals.val[0], a1, w2) ∧
+        vals.val[0] ≠ ssa_sym.sym.NONE := by
+      rcases exit_word_ok_run run with h | ⟨aW, wW, fW, hm⟩
+      · exact h
+      · obtain ⟨novW, pW⟩ := fr_down ((BeamcProofs.RouteB.Checker.MovedFrame.gt_moved_is _ hm).trans f1) nov bd
+        have pW0 := fW.2 novW (lt_of_le_of_lt pW.length_le bd)
+        exact absurd (BeamcProofs.RouteB.Cut.Wexpand.prefix_get (ext_prefix (pE.trans pW0)) hk)
+          ((BeamcProofs.RouteB.Checker.MovedFrame.moved_is_leaf hm).2.2 _).2
     obtain ⟨hw0, alv, halv, hm⟩ := vword_fresh run ne
       (BeamcProofs.RouteB.Cut.Wexpand.prefix_get (ext_prefix pE) hk)
     have epE : psE.epoch = y.2.1.epoch :=

@@ -99,21 +99,30 @@ theorem valWord_eq {locs : List (BeamcCore.Opt.certfmt.MachLoc × BeamcCore.Opt.
   obtain rfl : u' = u := UScalar.eq_of_val_eq e
   exact one _ _ _ _ _ h' h
 
-/-- `want_word` reads the walk's environment at a named value. -/
+/-- The word of a named value is found from the walk's environment at the value. -/
 theorem want_word_env {a a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    {ps : certcheck_mach.path_check.P} {lane : U8} {u ep w : U32} {k k1 : U64}
-    (h : certcheck_mach.path_check.want_word a f ps (.Val lane (.Val u)) ep k = ok (w, a1, k1))
+    {ps : certcheck_mach.path_check.P} {lane : U8} {u ep w : U32}
+    (h : BeamcProofs.RouteB.Checker.EndLoc.WantRun f ps (.Val lane (.Val u)) ep w a a1)
     (ne : w ≠ ssa_sym.sym.NONE) : ∃ i, (envOf ps)[u.val]? = some i := by
-  unfold certcheck_mach.path_check.want_word at h
-  dsimp only at h
-  obtain ⟨⟨arA, vn⟩, hv0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  try simp only [uncurry_apply_pair] at h
-  obtain ⟨⟨vn', arA'⟩, hs, hv0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv0
-  cases Result.ok_injective hv0
-  split at h
-  · cases Result.ok_injective h; exact absurd rfl ne
-  rename_i vne
-  rcases EdgeEnd.src_val_cases hs vne with ⟨h1, -⟩ | ⟨h1, -⟩ <;> exact ⟨_, h1⟩
+  have of_src : ∀ {a arA : BeamcCore.Opt.ssa_sym.sym.Arena} {vn : U32},
+      certcheck_mach.path_check.src_val a f ps u = ok (vn, arA) → vn ≠ ssa_sym.sym.NONE →
+      ∃ i, (envOf ps)[u.val]? = some i := fun hs vne => by
+    rcases EdgeEnd.src_val_cases hs vne with ⟨h1, -⟩ | ⟨h1, -⟩ <;> exact ⟨_, h1⟩
+  cases h with
+  | moved hm _ hs h =>
+    cases hm
+    exact of_src hs (BeamcProofs.RouteB.Checker.MovedFrame.moved_is_leaf h).1
+  | word h =>
+    unfold certcheck_mach.path_check.want_word at h
+    dsimp only at h
+    obtain ⟨⟨arA, vn⟩, hv0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    try simp only [uncurry_apply_pair] at h
+    obtain ⟨⟨vn', arA'⟩, hs, hv0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hv0
+    cases Result.ok_injective hv0
+    split at h
+    · cases Result.ok_injective h; exact absurd rfl ne
+    rename_i vne
+    exact of_src hs vne
 
 /-- **The words of a cut's contract where a path ends**: every location holds its meaning's word, and a named value's
 word represents the value the source's register holds, in its declared lane. -/
@@ -134,8 +143,8 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
           BeamcProofs.Sim.LaneRepr hv t (valWord locs RT E.spEntry E.ctx u.val) x := by
   have words := EdgeEnd.endLocs_words ev fF h (Fr.refl arF)
   have one : OneWord locs RT E.spEntry E.ctx := fun l1 l2 lane1 lane2 u h1 h2 => by
-    obtain ⟨_, _, _, _, _, -, -, -, -, e1, o1⟩ := words _ h1
-    obtain ⟨_, _, _, _, _, -, -, -, -, e2, o2⟩ := words _ h2
+    obtain ⟨_, _, _, -, -, -, -, e1, o1⟩ := words _ h1
+    obtain ⟨_, _, _, -, -, -, -, e2, o2⟩ := words _ h2
     dsimp only at e1 e2
     rw [e1, e2, o1 _ _ rfl, o2 _ _ rfl]
   have named : ∀ v, Named locs v → BoundOrReadable psF v := by
@@ -145,7 +154,7 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
   · obtain ⟨l, m⟩ := e
     rcases hk _ he with ⟨lane, u, hm⟩ | ⟨reg, hm⟩ <;> dsimp only at hm <;> subst hm
     · exact (valWord_eq one he).symm
-    · obtain ⟨a, a1, w, w1, want, -, hw, -, g1, e, -⟩ := words _ he
+    · obtain ⟨a, a1, want, -, hw, -, g1, e, -⟩ := words _ he
       dsimp only at hw e
       rw [e]
       exact EdgeEnd.want_word_entry ev fF hw g1
@@ -153,7 +162,7 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
     obtain rfl : u' = u := UScalar.eq_of_val_eq hu'
     have hu : Named locs u'.val := ⟨l, lane, u', he, rfl⟩
     obtain ⟨t, ht⟩ := typd _ hu
-    obtain ⟨a, a1, w, w1, want, g, hw, ne, g1, e, -⟩ := words _ he
+    obtain ⟨a, a1, want, g, hw, ne, g1, e, -⟩ := words _ he
     dsimp only at hw e
     -- the register's value, in its lane
     obtain ⟨x, hx, lv⟩ : ∃ x, σ1.frame.regs (slot X.entry u') = some x ∧ LaneValue t x := by
@@ -164,10 +173,10 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
           rcases S.defined u' i hu hi hne with ⟨x, hx⟩ | leaf
           · exact ⟨x, d.trans hx⟩
           · -- bound to its own leaf: the leaf's word exists, so it is alive
-            obtain ⟨x, hx⟩ := EdgeEnd.want_word_leaf ev fF hep hw ne g1 (fun vn arA hs vne nov bd => by
+            obtain ⟨x, hx⟩ := EdgeEnd.want_word_leaf ev fF hep hw ne g1 (fun vn a' arA g' hs vne nov bd => by
               rcases EdgeEnd.src_val_cases hs vne with ⟨h1, -, rfl⟩ | ⟨h1, -⟩
               · rw [← Option.some.inj (hi.symm.trans h1)]
-                exact BeamcProofs.RouteB.Cut.Wexpand.prefix_get (BeamcProofs.SsaSym.Ext.ext_prefix (g.2 nov bd)) leaf
+                exact BeamcProofs.RouteB.Cut.Wexpand.prefix_get (BeamcProofs.SsaSym.Ext.ext_prefix ((g.trans g').2 nov bd)) leaf
               · exact absurd (Option.some.inj (hi.symm.trans h1)) hne)
             have node : (absArena arE)[i]? = some (.val u'.val) := by
               simp only [absArena, List.getElem?_map, leaf, Option.map_some]; rfl
@@ -176,7 +185,7 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
             exact hx
         refine ⟨x, d.symm.trans dx, ?_⟩
         have pre : absArena arE <+: absArena arF :=
-          ((g.trans (PathGrows.gt_want_word _ hw)).trans g1).2 fF.1.2.2.1 (EdgeEnd.bound_of fF)
+          ((g.trans hw.fr).trans g1).2 fF.1.2.2.1 (EdgeEnd.bound_of fF)
         have ln := S.lane u' i hu hi hne
         rw [show valType X.f u' = some t from ht] at ln
         obtain ⟨t', hl, et⟩ := Option.map_eq_some_iff.mp ln
@@ -258,7 +267,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   have hregs : σt'.m.regs = σt.m.regs := by rw [hm]
   have hmem : σt'.m.mem = σt.m.mem := by rw [hm]
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨hctx, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨hctx, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   -- the walk's end is an edge
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e', hs, hwalk, hte, hp, -, hedge⟩ := src_walk_end hA
@@ -299,7 +308,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   refine ⟨σ1, tr, S.run, S.er, S.pk, plus, ?_⟩
   -- the end checks' valuation
   have g : Fr arE arF := EdgeEnd.endLocs_fr hl
-  obtain ⟨st4, E, ρ, er, ev, -, esp, ectx⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk
+  obtain ⟨st4, E, ρ, er, ev, -, esp, ectx⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk
     (fun _ h => by cases h) (psF := { psE with env := v16 }) rfl g fF S.envT S.lit S.names S.link S.vin
     hreg hret al8
   obtain ⟨-, rfl⟩ := EdgeEnd.endRead_of_endSt hes er

@@ -603,6 +603,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     (G : MoveStat P g) (K : Keys P unpack exportOf)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
     {f n : U32} (hop : cl.op = .CallFunc f n) (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
+    (al8 : (σt.m.regs P.arch.heapReg).toNat % 8 = 0)
     (key1 : ∀ (a1 : U8) (k : U64), cl.pB.ri.args.val[1]? = some a1 →
       mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some k) → P.arch.arg σt.m 1 = k.bv) :
     ∃ (a : SymStep) (imm0 : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (ro : alloc.vec.Vec opt_verify.seg.Loc)
@@ -638,7 +639,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     exact h
   obtain ⟨σ1, tr1, m', fn', vs, own, run, -, -, md, stop, safe, him, bifRow, -, resTy, repr⟩ :=
     bif_pair R0 CutStepGlue.gcGrows H.path.2.1 H.tgt H.hpc hs H.iter H.event hopE H.body seenA H.facts H.noNew
-      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf hres nn (argWord := fun j => xWord mabi σt j)
+      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx))
   have e := him.symm.trans (hii.trans himm)
@@ -763,6 +764,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     have h := here j hinj (by rw [hsj]; exact stack.1.1)
     rwa [hsj] at h
   -- both sides at the call
+  have al8 := (r.mem k.1 (hin'.le (Nat.le_of_lt hlt))).al8
   have key1 : ∀ (a1 : U8) (kk : U64), cl.pB.ri.args.val[1]? = some a1 →
       mach_verify.segprod.const_before (P.W g).mf cl.pos a1 = ok (some kk) →
       P.arch.arg (R.T.st k.1).m 1 = kk.bv := by
@@ -775,7 +777,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨a, immB, xs, ro, σ1', tr1', m, fn, nr, vs, ha, BS, run', stop', md, safe, bifRow, -, key, adm, h16, same⟩ :=
-    resolver_pair R0 S hg G K H hcop hf key1
+    resolver_pair R0 S hg G K H hcop hf al8 key1
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at md safe bifRow
   have key : unpack (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1) = some (m.val, fn.val, nr.val) := key
@@ -942,7 +944,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
             ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0) := by
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -, -, -, -⟩ :=
-      resolver_pair R0 S hg G K H hcop hf key1
+      resolver_pair R0 S hg G K H hcop hf al8 key1
     have hs := H.hs
     have I := F.table.inv ci hs
     have hy := BeamcProofs.RouteB.Checker.Walk.iter_running H.iter

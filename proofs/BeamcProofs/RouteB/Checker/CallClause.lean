@@ -246,7 +246,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i)
-    (hk : P.kind g p i = .call) {ks : List (Kont World)}
+    (hk : P.kind g p i = .call) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr)
     (rs : ∀ q f n, AtDirect P g (R.T.st k.1) q f n → RunSite P.arch P.prog (movePc (R.T.st k.1) q))
@@ -296,7 +296,7 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   obtain ⟨σ1, tr1, b, j, sb, ds, us, tm, ps, rts, run, er, pk, md, stop, hpcs, hsb, hins, low, hstep, safe, hps, hrets,
     tyd, one, -, reads⟩ := BeamcProofs.CertCheck.CallVals.call_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.event
       H.body H.facts H.noNew CS.lk CS.lf S.stat (T.inv ci H.hs) (T.noErr ci H.hs) no
-      (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.call hf H.direct S.wf
+      (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.call hf H.direct S.wf S.heap (by rw [e1]; exact al8)
   obtain ⟨cf, pc, vs, hcal, -, hread, hex⟩ := BeamcProofs.CertCheck.CallVals.call_run (runtime := (P.X g).runtime)
       (code := (P.X g).code) low (md.trans L.self)
     (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2)

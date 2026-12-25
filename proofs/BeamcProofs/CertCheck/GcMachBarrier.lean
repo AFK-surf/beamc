@@ -92,14 +92,14 @@ structure BarSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.Heap
       (∀ r : U32, certcheck_mach.loc_in roots (.Reg r) = ok true →
         ((R.reg r.val &&& 3#64 = 3#64 ∨ ∃ v, BeamcProofs.Sim.FullRepr E.view (R.reg r.val) v) →
           R'.reg r.val = g (R.reg r.val)) ∧
-        ∀ v, BeamcProofs.Sim.FullRepr E.view (R.reg r.val) v →
+        ∀ v, BeamcProofs.Sim.FullRepr hv (R.reg r.val) v →
           BeamcProofs.Sim.FullRepr view' (R'.reg r.val) v) ∧
       (∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
         ((R.mem.read64 (evalC (wArena arB) E ρ R ad.val) &&& 3#64 = 3#64 ∨
             ∃ v, BeamcProofs.Sim.FullRepr E.view (R.mem.read64 (evalC (wArena arB) E ρ R ad.val)) v) →
           R'.mem.read64 (evalC (wArena arB) E ρ R ad.val) =
             g (R.mem.read64 (evalC (wArena arB) E ρ R ad.val))) ∧
-        ∀ v, BeamcProofs.Sim.FullRepr E.view (R.mem.read64 (evalC (wArena arB) E ρ R ad.val)) v →
+        ∀ v, BeamcProofs.Sim.FullRepr hv (R.mem.read64 (evalC (wArena arB) E ρ R ad.val)) v →
           BeamcProofs.Sim.FullRepr view' (R'.mem.read64 (evalC (wArena arB) E ρ R ad.val)) v) ∧
       (∀ w v, w &&& 3#64 = 3#64 → BeamcProofs.Sim.FullRepr E.view w v →
         BeamcProofs.Sim.FullRepr view' w v) ∧
@@ -185,8 +185,12 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   intro fa ba rb E ρ φ hc hP hpin hvn ema opq cv lt ll vw
   have evn := hvn
   obtain ⟨g, view', vle', hP', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hP hpin hvn cv vw
+  replace gReg := fun r hr => And.intro (gReg r hr).1
+    fun v h => (gReg r hr).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
+  replace gSlot := fun ad w hm => And.intro (gSlot ad w hm).1
+    fun v h => (gSlot ad w hm).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
   obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, hl2w, srtA, -⟩ := run
-  obtain ⟨vv, T, G, Z, hstA, hl2, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, hstA, ⟨hl2, -⟩, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi

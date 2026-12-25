@@ -166,19 +166,21 @@ theorem awl0_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
     {i5 i6 : Std.U32} {i7 : Std.I64}
     {v6 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)} {v7 : alloc.vec.Vec (Std.U32 × Bool)}
     {v8 v9 : alloc.vec.Vec Std.U32} {v10 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
+    {v11 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)} {v12 : alloc.vec.Vec certcheck_mach.Past}
+    {v13 : alloc.vec.Vec (Std.U32 × Std.U32)}
     {work work2 : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop0 ar v v1 l v2 ve v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
-      v7 v8 v9 v10 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
+      v7 v8 v9 v10 v11 v12 v13 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-      v6, v7, v8, v9, v10⟩ want size found ar3) := by
+      v6, v7, v8, v9, v10, v11, v12, v13⟩ want size found ar3) := by
   unfold certcheck_mach.path_check.alloc_word_loop0 at run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => Fr ar x.1 ∧
       (x.2.2.1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, v10⟩ want size x.2.2.1 x.1))
+        v6, v7, v8, v9, v10, v11, v12, v13⟩ want size x.2.2.1 x.1))
     (fun (y : Arena × Std.U64 × Std.U32) => Fr ar y.1 ∧
       (y.2.2 ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, v10⟩ want size y.2.2 y.1))
+        v6, v7, v8, v9, v10, v11, v12, v13⟩ want size y.2.2 y.1))
     ?_ ?_ _ _ ⟨Fr.refl _, Or.inl rfl⟩ run
   · rintro ⟨arX, wk, fnd, c⟩ ⟨arY, wkY, fndY, cY⟩ ⟨f0, inv⟩ step
     dsimp only at f0 inv step
@@ -199,7 +201,7 @@ theorem awl0_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
         -- the no-change outcome
         have same : (ar1, found1) = (arX, fnd) → Fr ar ar1 ∧
             (found1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-              v6, v7, v8, v9, v10⟩ want size found1 ar1) := by
+              v6, v7, v8, v9, v10, v11, v12, v13⟩ want size found1 ar1) := by
           intro e; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e; exact ⟨f0, Or.inl hnone⟩
         split at hsel
         · obtain ⟨i9, -, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
@@ -296,7 +298,8 @@ theorem awl0_found {ar ar3 : Arena} {ps : certcheck_mach.path_check.P} {work wor
     {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop0 ar ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive work want size ssa_sym.sym.NONE 0#usize
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive ps.moved ps.past ps.seed
+      work want size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ps want size found ar3) :=
   awl0_found_gen run
@@ -309,19 +312,21 @@ theorem awl1_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
     {i5 i6 : Std.U32} {i7 : Std.I64}
     {v6 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)} {v7 : alloc.vec.Vec (Std.U32 × Bool)}
     {v8 v9 : alloc.vec.Vec Std.U32} {v10 : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
+    {v11 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)} {v12 : alloc.vec.Vec certcheck_mach.Past}
+    {v13 : alloc.vec.Vec (Std.U32 × Std.U32)}
     {work work2 : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop1 ar v v1 l v2 ve v3 i i1 i2 i3 i4 v4 v5 i5 i6 i7 v6
-      v7 v8 v9 v10 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
+      v7 v8 v9 v10 v11 v12 v13 work want size ssa_sym.sym.NONE 0#usize = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-      v6, v7, v8, v9, v10⟩ want size found ar3) := by
+      v6, v7, v8, v9, v10, v11, v12, v13⟩ want size found ar3) := by
   unfold certcheck_mach.path_check.alloc_word_loop1 at run
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => Fr ar x.1 ∧
       (x.2.2.1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, v10⟩ want size x.2.2.1 x.1))
+        v6, v7, v8, v9, v10, v11, v12, v13⟩ want size x.2.2.1 x.1))
     (fun (y : Arena × Std.U64 × Std.U32) => Fr ar y.1 ∧
       (y.2.2 ≠ ssa_sym.sym.NONE → Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-        v6, v7, v8, v9, v10⟩ want size y.2.2 y.1))
+        v6, v7, v8, v9, v10, v11, v12, v13⟩ want size y.2.2 y.1))
     ?_ ?_ _ _ ⟨Fr.refl _, Or.inl rfl⟩ run
   · rintro ⟨arX, wk, fnd, c⟩ ⟨arY, wkY, fndY, cY⟩ ⟨f0, inv⟩ step
     dsimp only at f0 inv step
@@ -342,7 +347,7 @@ theorem awl1_found_gen {ar ar3 : Arena} {v : alloc.vec.Vec Std.U32} {v1 : alloc.
         -- the no-change outcome
         have same : (ar1, found1) = (arX, fnd) → Fr ar ar1 ∧
             (found1 = ssa_sym.sym.NONE ∨ Found ⟨v, v1, l, v2, ve, v3, i, i1, i2, i3, i4, v4, v5, i5, i6, i7,
-              v6, v7, v8, v9, v10⟩ want size found1 ar1) := by
+              v6, v7, v8, v9, v10, v11, v12, v13⟩ want size found1 ar1) := by
           intro e; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e; exact ⟨f0, Or.inl hnone⟩
         split at hsel
         · obtain ⟨i9, -, hsel⟩ := (bind_eq_ok _ _ _).mp hsel
@@ -439,7 +444,8 @@ theorem awl1_found {ar ar3 : Arena} {ps : certcheck_mach.path_check.P} {work wor
     {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32}
     (run : certcheck_mach.path_check.alloc_word_loop1 ar ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive work want size ssa_sym.sym.NONE 0#usize
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive ps.moved ps.past ps.seed
+      work want size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work2, found)) :
     Fr ar ar3 ∧ (found ≠ ssa_sym.sym.NONE → Found ps want size found ar3) :=
   awl1_found_gen run
@@ -586,22 +592,31 @@ theorem list_items_heads {ar T : Arena} {l : Std.U32} {items : alloc.vec.Vec Std
 
 open BeamcProofs.SsaSym.W (WEnv)
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
-open BeamcProofs.RouteB.Cut.Word (WexpandSoundThm SideT ArenaWF ValSem LitsTrue)
+open BeamcProofs.RouteB.Cut.Word (ValSem)
 open BeamcProofs.Sim (HeapView FullRepr LaneRepr)
+
+/-- An accepted `wexpand_from` of the record's epoch, from its own seed, gives a word representing the node's value
+in the epoch's view. -/
+def FromSound (V : BeamcProofs.SsaSym.Env) (Ew : WEnv) (ρ : Nat → BitVec 64) (ar' : Arena)
+    (ps : certcheck_mach.path_check.P) : Prop :=
+  ∀ alv, certcheck_mach.path_check.alive_at ps ps.epoch = ok alv → ∀ (ar arW : Arena) (u w : Std.U32)
+    (work work1 : Std.U64), certcheck_word.wexpand_from ar ps.lits (alloc.vec.Vec.deref alv)
+      (alloc.vec.Vec.deref ps.seed) u ps.epoch work = ok (w, arW, work1) → w ≠ ssa_sym.sym.NONE →
+    arW.nodes.val <+: ar'.nodes.val → arW.overflow = false →
+    ∀ x, denote (BeamcProofs.SsaSym.Ext.absArena ar') V u.val = some x →
+      LaneRepr Ew.view (BeamcProofs.SsaSym.valLane x) (ρ w.val) x
 
 /-- Everything `alloc_word`'s soundness uses about the run at the exit: the run's facts (as
 `vword_sound`'s), the exit memory and the view reading it on `[heap0, heap)`. -/
-structure Ctx (Side : SideT) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
+structure Ctx (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (Ew : WEnv) (ρ : Nat → BitVec 64) (ar' : Arena) (ps : certcheck_mach.path_check.P)
     (hv : HeapView) (M : BeamcProofs.Sim.Memory) : Prop where
-  wsound : WexpandSoundThm Side
   nov : ar'.overflow = false
   bd : (BeamcProofs.SsaSym.Ext.absArena ar').length < NONE
   pv : PathVal (wArena ar') Ew ρ
-  hep : Ew.epoch = ps.epoch.val
+  small : ar'.nodes.val.length ≤ 4294967295
   vsem : ValSem f V ar' Ew
-  lt : LitsTrue ρ ps.lits
-  ws : BeamcProofs.RouteB.Checker.ExitWords.WSide Side f V Ew ρ ar' ps ps.epoch
+  wfrom : FromSound V Ew ρ ar' ps
   vle : Ew.view.Le hv
   mem8 : ∀ x : BeamcProofs.RouteB.Checker.AllocAt.Write, x ∈ ps.mem.val → x.2.1 = 8#u8
   hroom : ps.room.val < 2 ^ 63 - 1
@@ -611,18 +626,18 @@ structure Ctx (Side : SideT) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProof
     hv.stable a = BeamcProofs.Sim.Memory.words
       (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M ps.mem.val) a
 
-variable {Side : SideT} {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+variable {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
   {Ew : WEnv} {ρ : Nat → BitVec 64} {ar' : Arena} {ps : certcheck_mach.path_check.P}
   {hv : HeapView} {M : BeamcProofs.Sim.Memory}
 
 /-- The arena of the run is a raw extension of every arena framed in it. -/
-theorem Ctx.prefix (C : Ctx Side f V Ew ρ ar' ps hv M) {a : Arena} (fr : Fr a ar') :
+theorem Ctx.prefix (C : Ctx f V Ew ρ ar' ps hv M) {a : Arena} (fr : Fr a ar') :
     a.nodes.val <+: ar'.nodes.val ∧ a.overflow = false :=
   have h := BeamcProofs.RouteB.Checker.ExitFrame.fr_down fr C.nov C.bd
   ⟨BeamcProofs.SsaSym.Ext.ext_prefix h.2, h.1⟩
 
 /-- `alloc_word` at depth `d` gives words representing the node's value. -/
-def AWS (C : Ctx Side f V Ew ρ ar' ps hv M) (d : Std.U32) : Prop :=
+def AWS (C : Ctx f V Ew ρ ar' ps hv M) (d : Std.U32) : Prop :=
   ∀ (ar a1 : Arena) (v w : Std.U32) (work work1 : Std.U64),
     certcheck_mach.path_check.alloc_word ar ps v d work = ok (w, a1, work1) →
     w ≠ ssa_sym.sym.NONE → Fr a1 ar' →
@@ -630,7 +645,7 @@ def AWS (C : Ctx Side f V Ew ρ ar' ps hv M) (d : Std.U32) : Prop :=
 
 /-- **`field_word`** at depth `d`, given `alloc_word` one deeper: a word of a term-lane node
 represents its value. -/
-theorem fw_sound (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
+theorem fw_sound (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
     (ih : AWS C d1) {ar a1 : Arena} {u w : Std.U32} {work work1 : Std.U64}
     (run : certcheck_mach.path_check.field_word ar ps u d work = ok (w, a1, work1))
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 ar')
@@ -648,10 +663,7 @@ theorem fw_sound (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d +
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
     obtain ⟨pW, oW⟩ := C.prefix fin
-    have live := BeamcProofs.RouteB.Cut.Wexpand.liveVals_of_alive (E := Ew) C.ws.1.2 hw ne
-      ⟨pW, fun h => absurd (oW.symm.trans h) Bool.false_ne_true⟩ (C.ws.2 _ halv).2
-    have r := C.wsound f V Ew ρ ar' ps.lits _ ps.epoch C.nov C.pv C.hep C.vsem C.lt C.ws.1
-      (C.ws.2 _ halv).1 ar u work _ _ _ hw ne pW oW live x dx
+    have r := C.wfrom _ halv _ _ _ _ _ _ hw ne pW oW x dx
     have hl := C.vsem.denoteTyped u.val _ x lane dx
     rw [hl] at r
     exact FullRepr.mono C.vle r
@@ -664,7 +676,7 @@ theorem fw_sound (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d +
 
 /-- **`field_words`** at depth `d`: the words appended after `want` represent the items' values,
 one per item from `i`. -/
-theorem fws_sound (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
+theorem fws_sound (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
     (ih : AWS C d1) :
     ∀ (n : Nat) (ar a1 : Arena) (items : Slice Std.U32) (i : Std.Usize) (want out : alloc.vec.Vec Std.U32)
       (work work1 : Std.U64), items.val.length - i.val ≤ n →
@@ -819,17 +831,17 @@ theorem elems_of {hview : HeapView} :
 
 /-! ## The cons case -/
 
-theorem Ctx.sumVal (C : Ctx Side f V Ew ρ ar' ps hv M) : SumVal ρ ar' :=
-  BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal C.pv C.ws.1.2
+theorem Ctx.sumVal (C : Ctx f V Ew ρ ar' ps hv M) : SumVal ρ ar' :=
+  BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal C.pv C.small
 
-theorem Ctx.denote_none (C : Ctx Side f V Ew ρ ar' ps hv M) {x : BeamcProofs.Spec.FullVal}
+theorem Ctx.denote_none (C : Ctx f V Ew ρ ar' ps hv M) {x : BeamcProofs.Spec.FullVal}
     (h : denote (BeamcProofs.SsaSym.Ext.absArena ar') V NONE = some x) : False := by
   have hb := C.bd
   rw [denote, List.getElem?_eq_none (by omega)] at h
   simp at h
 
 /-- **A cons**: the word of a fresh cons `[a | b]` whose fields' words represent the operands. -/
-theorem aw_cons_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
+theorem aw_cons_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
     (ih : AWS C d1) {ar ar1 ar2 ar3 ar4 ar5 : Arena} {v l n1 a b found t i2 : Std.U32}
     {work work1 work2 work3 : Std.U64} {want1 : alloc.vec.Vec Std.U32} {size : Std.I64}
     (hget : ssa_sym.sym.Arena.get ar v = ok (.Op 15#u16 l n1))
@@ -839,7 +851,8 @@ theorem aw_cons_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd :
     (hwant : want1.val = [a, b]) (hsz : size.val = 16)
     (hl1 : certcheck_mach.path_check.alloc_word_loop1 ar2 ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive work2 want1 size ssa_sym.sym.NONE 0#usize
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive ps.moved ps.past ps.seed
+      work2 want1 size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work3, found))
     (hfound : found ≠ ssa_sym.sym.NONE)
     (himm : ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_LIST = ok (t, ar4))
@@ -957,7 +970,7 @@ theorem make_header_bridge (s a : Std.U64) :
 
 /-- **A tuple**: the word of a fresh tuple whose header and fields' words represent its arity and
 elements. -/
-theorem aw_tuple_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
+theorem aw_tuple_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
     (ih : AWS C d1) {ar ar1 ar2 ar3 ar4 ar5 : Arena} {v l n1 i7 found t i10 : Std.U32} {k : Std.I64}
     {work work1 work2 : Std.U64} {items want ws : alloc.vec.Vec Std.U32} {i5 i6 : Std.U64} {size : Std.I64}
     (hget : ssa_sym.sym.Arena.get ar v = ok (.Op 14#u16 l n1))
@@ -971,7 +984,8 @@ theorem aw_tuple_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd 
     {i9 : Std.I64} (hi9 : UScalar.hcast .I64 (alloc.vec.Vec.len ws) = i9) (hmul : 8#i64 * i9 = ok size)
     (hl0 : certcheck_mach.path_check.alloc_word_loop0 ar2 ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars
       ps.next_bar ps.next_pair ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room
-      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive work1 ws size ssa_sym.sym.NONE 0#usize
+      ps.bar_res ps.decided ps.term_res ps.gc_epochs ps.alive ps.moved ps.past ps.seed
+      work1 ws size ssa_sym.sym.NONE 0#usize
       = ok (ar3, work2, found))
     (hfound : found ≠ ssa_sym.sym.NONE)
     (himm : ssa_sym.sym.Arena.imm ar3 abi.TAG_PRIMARY_BOXED = ok (t, ar4))
@@ -1081,7 +1095,7 @@ theorem aw_tuple_core (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd 
   exact BeamcProofs.Sim.FullRepr.tuple hal (ρ found.val).isLt (by omega) hhead helems
 
 /-- `alloc_word` at depth `d` gives words representing the node's value, a term-lane value. -/
-def AWS2 (C : Ctx Side f V Ew ρ ar' ps hv M) (d : Std.U32) : Prop :=
+def AWS2 (C : Ctx f V Ew ρ ar' ps hv M) (d : Std.U32) : Prop :=
   ∀ (ar a1 : Arena) (v w : Std.U32) (work work1 : Std.U64),
     certcheck_mach.path_check.alloc_word ar ps v d work = ok (w, a1, work1) →
     w ≠ ssa_sym.sym.NONE → Fr a1 ar' →
@@ -1090,7 +1104,7 @@ def AWS2 (C : Ctx Side f V Ew ρ ar' ps hv M) (d : Std.U32) : Prop :=
 
 set_option maxHeartbeats 3000000 in
 /-- **One depth of `alloc_word`**: its tuple and cons blocks, given `alloc_word` one deeper. -/
-theorem aw_step (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
+theorem aw_step (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32 = ok d1)
     (ih : AWS C d1) : AWS2 C d := by
   intro ar a1 v w work work1 run ne fin x dx
   have none_of : ∀ {b : Arena} {c : Std.U64}, ok (ssa_sym.sym.NONE, b, c) = ok (w, a1, work1) → False :=
@@ -1225,7 +1239,7 @@ theorem aw_step (C : Ctx Side f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 
   exact aw_cons_core C hd ih hget fa fb hna hnb hwant hsz hl1 hf himm hadd fin x dx
 
 /-- Past depth 8 `alloc_word` gives no word. -/
-theorem aws2_big (C : Ctx Side f V Ew ρ ar' ps hv M) {d : Std.U32} (hd : d > 8#u32) : AWS2 C d := by
+theorem aws2_big (C : Ctx f V Ew ρ ar' ps hv M) {d : Std.U32} (hd : d > 8#u32) : AWS2 C d := by
   intro ar a1 v w work work1 run ne
   unfold certcheck_mach.path_check.alloc_word at run
   rw [if_pos hd] at run
@@ -1233,11 +1247,11 @@ theorem aws2_big (C : Ctx Side f V Ew ρ ar' ps hv M) {d : Std.U32} (hd : d > 8#
   simp only [Prod.mk.injEq] at e
   exact absurd e.1.symm ne
 
-theorem aws_of (C : Ctx Side f V Ew ρ ar' ps hv M) {d : Std.U32} (h : AWS2 C d) : AWS C d :=
+theorem aws_of (C : Ctx f V Ew ρ ar' ps hv M) {d : Std.U32} (h : AWS2 C d) : AWS C d :=
   fun ar a1 v w work work1 run ne fin x dx => (h ar a1 v w work work1 run ne fin x dx).1
 
 /-- Every depth, by induction on `9 - depth`. -/
-theorem aws2_all (C : Ctx Side f V Ew ρ ar' ps hv M) (k : Nat) :
+theorem aws2_all (C : Ctx f V Ew ρ ar' ps hv M) (k : Nat) :
     ∀ (d : Std.U32), 9 - d.val ≤ k → AWS2 C d := by
   induction k with
   | zero =>
@@ -1258,7 +1272,7 @@ theorem aws2_all (C : Ctx Side f V Ew ρ ar' ps hv M) (k : Nat) :
 
 /-- **`W-ALLOC-SOUND`**: under the run's facts, the exit memory and `hv` reading it on the epoch's
 region, an accepted `alloc_word` word represents the node's value. -/
-theorem AllocWordSoundThm (C : Ctx Side f V Ew ρ ar' ps hv M) :
+theorem AllocWordSoundThm (C : Ctx f V Ew ρ ar' ps hv M) :
     BeamcProofs.RouteB.Checker.ExitWords.AllocWordSound V Ew ps ρ ar' hv := by
   intro ar a1 v w work work1 run ne fin x dx
   obtain ⟨r, hl⟩ := aws2_all C 9 0#u32 (by simp) ar a1 v w work work1 run ne fin x dx
