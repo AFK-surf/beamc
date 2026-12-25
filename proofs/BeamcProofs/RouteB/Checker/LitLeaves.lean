@@ -93,6 +93,19 @@ theorem lit_leaves_ok_sound {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {lits : Slice
 def TakesLit (mf : BeamcCore.Mach.mach.PhysMachFunction) (n : Std.U32) : Prop :=
   ∃ d, beamc_core.mach.MachOp.LeaSym d (.Literal n) ∈ mf.ops.val
 
+/-- Whether an op takes the address of a literal. -/
+def litLea : beamc_core.mach.MachOp → Bool
+  | .LeaSym _ (.Literal _) => true
+  | _ => false
+
+/-- A function of a program none of whose ops takes a literal's address. -/
+theorem not_takesLit_of {fs : List BeamcCore.Mach.mach.PhysMachFunction}
+    (h : ∀ f ∈ fs, ∀ op ∈ f.ops.val, litLea op = false) {g : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (hf : fs[g]? = some mf) (n : Std.U32) : ¬ TakesLit mf n := by
+  rintro ⟨d, hm⟩
+  have e : true = false := h mf (List.mem_of_getElem? hf) _ hm
+  cases e
+
 theorem push_literal_lea_sound {op : beamc_core.mach.MachOp} {out out' : alloc.vec.Vec Std.U32}
     (h : mach_verify.cert.push_literal_lea op out = ok out') :
     ∀ n ∈ out'.val, n ∈ out.val ∨ ∃ d, op = .LeaSym d (.Literal n) := by
