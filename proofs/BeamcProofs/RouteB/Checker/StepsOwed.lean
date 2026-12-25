@@ -22,15 +22,16 @@ import BeamcProofs.RouteB.E2.T14MakeFun
 and the static facts of the program; `StubRun.runsOwe_of` takes it as `steps`. By field:
 
 * `keep`: `StepsRun.keep_run`;
-* `ExitFacts`: `runs` is `StayRunsOf.runs_of`, `stub` is `StubStaysRun.stubStays_run`, `next` is `PlainLand.next_run`;
-* `StepFacts`: `regions`, `homes` are `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`,
+* `ExitFacts`: `runs` is `StayRunsOf.runs_of`, `stub` is `StubStaysRun.stubStays_run`, `next` is `PlainLand.next_run`,
+  `regions` is `StepsRun.regions_run`;
+* `StepFacts`: `homes` is `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`,
   `resume` is `BarTgtRun.resume_run`, `out` at a direct builtin call is `RtOutRun.out_direct`, at a
   packed resolver's `RtOutResolver.out_resolver`.
 
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`); `prop`
 (RAISE-PROP-CODE: `CutPropCode.raise_code`); `CallersStat`, what the frames below a raise ask of the program
 (`CutCallers.callersStat_of`); `BifLink`, `BifKeys` and `Keys` (BIF-KEY); and `StepOpen`, `out` at a runtime entry's
-call (MAKEFUN-CALL-RUN).
+call (MAKEFUN-CALL-RUN, TAIL-APPLY-RUN).
 
 `RtOps`: of a program whose `CallRt`s are `Yield`, `Raise` and `GrowStack` (`Top/CutRtOps.lean`, a finished encoding's),
 there is no such call (`rt_absurd`): the producer ends a segment at a `Raise`, so its step is no barrier
