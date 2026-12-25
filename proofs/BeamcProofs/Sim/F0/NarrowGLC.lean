@@ -17,8 +17,7 @@ from boot) whose related states satisfy K2's `GuardLC` over the object's stack-m
     stack roots (`CallSiteOk`); a call with stack roots has a safepoint (`safepointOf`);
   * `CurRootsInStack`: the StackMap slots lie in the frame (`RootsInFrame`), below `E`.
 
-Program facts, named premises until their rules land: `noCmp` (no call site's callee is
-`CallRt BifCmp`: E1's certified relocations, CERT-RT-RELOCS), `inFrame` (V2's function-level
+Program facts, named premises until their rules land: `inFrame` (V2's function-level
 `roots_in_frame`), `safepointOf` (a call with stack roots has a safepoint: the instance's
 `machStackRoots`).
 -/
@@ -154,8 +153,6 @@ theorem machSim_narrow_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.Cor
     (traces : TraceReprTotal abi)
     (agree : RowsAgree prog (abiTable (W := W) Arch.x86 thunkOf unpack exportOf) rows)
     (entryNoRow : rows prog.entryRet.toNat = none)
-    (noCmp : ∀ g k, (abiTable (W := W) Arch.x86 thunkOf unpack exportOf).calleeAt prog g k ≠
-      some (.rt .BifCmp))
     (inFrame : ∀ g, RootsInFrame Arch.x86 prog g)
     (safepointOf : ∀ g k, (prog.stackRoots g (k + 1)).isSome →
       (∃ c, (abiTable (W := W) Arch.x86 thunkOf unpack exportOf).calleeAt prog g k = some c) →
@@ -188,7 +185,7 @@ theorem machSim_narrow_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.Cor
   obtain ⟨g, -, hereF, -, om, bm, xs, lim, lv⟩ := rel related
   refine ⟨⟨g, lv⟩, ?_, fun running ops hops c hc =>
     preHere_of_related hop (fun r => (rel r).2.2.2.1) _ related ops hops rfl running c hc, ⟨om, bm, xs⟩, lim⟩
-  refine chainHere_of_chainHereF agree entryNoRow rfl noCmp
+  refine chainHere_of_chainHereF agree entryNoRow rfl abiTable_bifCmp_noCollect
     (collectsAt_of_related hop (fun r => (rel r).1) safepointOf related)
     (hereF rfl) (fun q rs hq off hoff => ?_)
   have := inFrame m.func q rs hq _ hoff off rfl

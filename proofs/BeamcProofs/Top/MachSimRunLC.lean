@@ -4,7 +4,6 @@ import BeamcProofs.Top.MachSimBoot
 import BeamcProofs.Top.NativeFinish
 import BeamcProofs.Top.CertifiedSame
 import BeamcProofs.EncodeVerifyRows
-import BeamcProofs.Top.CertifiedRtCalls
 
 /-!
 # The second hop's guard in K2's instance: `GuardLC` over the object's rows (G4-try)
@@ -19,7 +18,6 @@ from every boot state of a certified function, whose related states satisfy K2's
 * `entryNoRow`: the boot landing has no row (V5's `stackMapOf_in_text`, `text.length < bootRet`);
 * `inFrame` (`inFrame_of_run`: V2's function-level `roots_in_frame`, #1521);
 * `entryNoRow` (`entryNoRow_of_run`);
-* `noCmp` (`certified_noCmp`: E1's CERT-RT-RELOCS and no defined thunk names, #1500/#1519/#1528);
 * `safepointOf` (`safepointOf_machStackRoots`) (a call with stack roots has a safepoint: `machStackRoots`
   skipping `NO_SAFEPOINT`, K2).
 -/
@@ -171,7 +169,6 @@ theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
     (linked : ∃ e, Opt.Extracted.CoreToFullSsa.programExt (lowOf st) e funIndex = some lowered)
     (applyFree : Sim.F0.F0ApplyFree runtime i.prog)
     (exportsFree : Sim.F0.ExportsApplyFree runtime lowered)
-    (noCmp : ∀ g k, (i.tbl W).calleeAt i.prog g k ≠ some (.rt .BifCmp))
     (inFrame : ∀ g, RootsInFrame i.arch i.prog g)
     (safepointOf : ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
       (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k) :
@@ -207,7 +204,7 @@ theorem machSim_live_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
   simp only at harch habi
   subst harch habi
   exact machSim_narrow_live_glc (archOk_of (.inl rfl)) AbiWitness.abiOk_real xne chk
-    xn0 linked applyFree exportsFree traces agree noRow noCmp inFrame safepointOf init hfc boot one safe
+    xn0 linked applyFree exportsFree traces agree noRow inFrame safepointOf init hfc boot one safe
 
 
 /-- **`MachSimAtBoot` with K2's first-hop guard** (x86-64): `compose_x86_first`'s `mach` for an
@@ -232,7 +229,7 @@ theorem machSimAtBoot_glc {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
   obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table litSees
   refine machSimAtBoot_of_live wiring ?_
   intro s0 f init fc hfc process args boot one safe
-  exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ applyFree exportsFree (certified_noCmp run inst)
+  exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ applyFree exportsFree
     (inFrame_of_run run inst built table litSees) (safepointOf_machStackRoots inst) cert chk
     s0 f fc process args init hfc boot one safe
 

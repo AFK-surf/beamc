@@ -64,10 +64,11 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 
 /-! ## The walk at the call -/
 
-/-- **A `.rtcall` step is a barrier of another kind than a direct call's.** -/
+/-- **A `.rtcall` step is a barrier of another kind than a direct call's**, and not the term comparison's
+(`B_BIFCMP`, a plain step). -/
 theorem rt_kind {s : opt_verify.seg.Segment} {n : Nat} (h : kindOfStep s n = .rtcall) :
     ∃ a b imm args roots, s.steps.val[n]? = some a ∧ a.kind = .Barrier b imm args roots ∧
-      b ≠ mach_verify.segprod.B_CALL_DIRECT := by
+      b ≠ mach_verify.segprod.B_CALL_DIRECT ∧ b ≠ mach_verify.segprod.B_BIFCMP := by
   unfold kindOfStep at h
   cases hs : s.steps.val[n]? with
   | none => rw [hs] at h; cases h
@@ -83,7 +84,9 @@ theorem rt_kind {s : opt_verify.seg.Segment} {n : Nat} (h : kindOfStep s n = .rt
         have e : certcheck_mach.path_check.B_CALL_DIRECT = mach_verify.segprod.B_CALL_DIRECT := by
           unfold certcheck_mach.path_check.B_CALL_DIRECT mach_verify.segprod.B_CALL_DIRECT
           rfl
-        exact ⟨stp, b, r1, r2, v, rfl, hk, fun h2 => h1 (h2.trans e.symm)⟩
+        split at h
+        · cases h
+        · next h3 => exact ⟨stp, b, r1, r2, v, rfl, hk, fun h2 => h1 (h2.trans e.symm), h3⟩
     | End =>
       simp only [hk] at h
       split at h <;> cases h
@@ -98,7 +101,7 @@ structure RtAt (P : WProg World) (g : Nat) (pin : EntryPin) (σt : MachEv.State 
   bar : ∃ (hs : ci.val < (P.X g).segs.val.length) (a : opt_verify.seg.SymStep) (b : U32) (imm : alloc.vec.Vec U64)
     (args : alloc.vec.Vec U32) (roots : alloc.vec.Vec opt_verify.seg.Loc),
     (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a ∧ a.kind = .Barrier b imm args roots ∧
-    b ≠ mach_verify.segprod.B_CALL_DIRECT
+    b ≠ mach_verify.segprod.B_CALL_DIRECT ∧ b ≠ mach_verify.segprod.B_BIFCMP
   op : (∃ f n, cl.op = .CallFunc f n) ∨ ∃ s n, cl.op = .CallRt s n ∧ s ≠ .Yield ∧ s ≠ .GcAlloc
 
 /-- **At a `.rtcall` step the walk is at a runtime call's barrier.** -/
