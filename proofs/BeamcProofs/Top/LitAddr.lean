@@ -17,10 +17,8 @@ From `LitSeesOfRun` (`litSees_of_spec`, any certified mode):
 **The kinds premise on the cut route.** `LeaLit` asks that the literal's kinds are covered
 (`LitKindsCovered`: no external fun, no native record). On the strict route reason 69
 (`literal_lea_ok`) checks it for every `LeaSym` (`litKinds_of_strict`). The cut route
-(`certcheck_mach::check_function_cut`) today refuses every function that takes a literal's address
-(`CUT_LITERAL_LEA`, 73), so there it holds only because there is no such `LeaSym`
-(`litKinds_of_cut`, the one place that reads code 73). The change that lifts 73 must check
-each literal's kinds in its place, as reason 69 does; without that check the premise is false for a
+(`certcheck_mach::check_function_cut`) runs the same check under `CUT_LITERAL_LEA`, 73
+(`litKinds_of_cut`, the one place that reads code 73). Without that check the premise is false for a
 literal of an uncovered kind. `litAddr` is then `none` for that literal, so `LitFacts` still holds; what fails is
 LITS-IN (`litAddr_isSome` asks for `LeaLit`) and `LitKindsX86`.
 -/
