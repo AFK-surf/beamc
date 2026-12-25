@@ -120,7 +120,7 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
   obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
-  rcases callFunc_inv hq (by rw [deref_val]; exact hop) with h1 | h1 | ⟨v, hv, h1⟩
+  rcases callFunc_inv hq (by rw [deref_val]; exact hop) with h1 | h1 | ⟨v, hv, h1⟩ | h1
   · have h2 := (List.getElem?_eq_some_iff.mp h1).1
     rw [C.ntLen] at h2
     omega
@@ -137,6 +137,11 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
     have e := BeamcProofs.RouteB.Checker.EventAt.packed_val hi
     rw [hi]
     exact congrArg ok (UScalar.eq_of_val_eq (by omega))
+  · obtain ⟨⟨f', n', ho', hb⟩, -⟩ := ownChecked_inv h1
+    rw [deref_val, hop] at ho'
+    cases ho'
+    have := (thunk_bifDirect hb).1
+    omega
 
 /-- **`CallChecks.stackOk_of`'s premises `nt`, `site` and `ind`** of the whole program of an accepted
 `check_program_cut`. -/

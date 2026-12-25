@@ -233,7 +233,7 @@ theorem pair_results_fresh {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
       ∀ vs, r.1 = core.result.Result.Ok (some vs) → ∀ t ∈ vs.val, FreshVal seen0 r.2.1 t := by
   unfold certcheck_mach.path_check.pair_results at h
   peel_bind h as o
-  rcases o with _ | ⟨b, k⟩
+  rcases o with _ | ⟨b, k, left⟩
   · ok_inj h; subst h; exact ⟨grows_refl ar, hs, by intro vs hv; simp at hv⟩
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
@@ -246,7 +246,16 @@ theorem pair_results_fresh {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · ok_inj h; subst h; exact ⟨grows_refl ar, hs, by intro vs hv; simp at hv⟩
-      · peel_bind h as defs
+      · rw [ite_eq_iff] at h
+        rcases h with ⟨-, h⟩ | ⟨-, h⟩
+        · -- the row raised: no value is paired
+          ok_inj h; subst h
+          refine ⟨grows_refl ar, hs, ?_⟩
+          intro vs' hv t ht
+          simp at hv
+          subst hv
+          simp [alloc.vec.Vec.new] at ht
+        peel_bind h as defs
         peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
         obtain ⟨g, hs1, hv1⟩ := pair_results_loop_fresh hl hs
           (by intro t ht; simp [alloc.vec.Vec.new] at ht)
@@ -447,7 +456,7 @@ theorem pair_results_nodup {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
     ∀ vs, r.1 = core.result.Result.Ok (some vs) → r.2.1.overflow = false → vs.val.Nodup := by
   unfold certcheck_mach.path_check.pair_results at h
   peel_bind h as o
-  rcases o with _ | ⟨b, k⟩
+  rcases o with _ | ⟨b, k, left⟩
   · ok_inj h; subst h; intro vs hv; simp at hv
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
@@ -460,7 +469,15 @@ theorem pair_results_nodup {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · ok_inj h; subst h; intro vs hv; simp at hv
-      · peel_bind h as defs
+      · rw [ite_eq_iff] at h
+        rcases h with ⟨-, h⟩ | ⟨-, h⟩
+        · -- the row raised: no value is paired
+          ok_inj h; subst h
+          intro vs' hv _
+          simp at hv
+          subst hv
+          simp [alloc.vec.Vec.new]
+        peel_bind h as defs
         peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
         have N := pair_results_loop_nodup hl (fun _ => ⟨by simp [alloc.vec.Vec.new],
           by intro t ht; simp [alloc.vec.Vec.new] at ht⟩)

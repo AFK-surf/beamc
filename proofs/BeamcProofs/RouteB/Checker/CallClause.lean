@@ -155,7 +155,7 @@ theorem call_here (R0 : Reads) (gcG : GcGrows) {g c k0 i : Nat} (F : FnFacts P g
   have ip : InvPath (P.X g) c π i pi ci ar0 w0 t :=
     ⟨cst.symm.trans hc0, hA, ct, by omega, fun j hj => by rw [← chp]; exact hch j hj⟩
   have e : p.shape.src i = BeamcProofs.CertCheck.CutShape.srcAt (P.X g).segs.val[ci.val] t
-      (CutPathsOf.movesOf (P.X g).cert.cut.paths.val[pi.val]) i := by rw [hpe]; rfl
+      (CutPathsOf.movesOf (P.X g).f (P.X g).segs.val[ci.val] t (P.X g).cert.cut.paths.val[pi.val]) i := by rw [hpe]; rfl
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hy, fa, vu, hi, hte, fa2⟩ :=
     barrier_of_src hA ct (by omega) hxp hsg (e.symm.trans hsrc)
   obtain ⟨hci, -, -, hit, hch'⟩ := id ip

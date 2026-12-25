@@ -847,7 +847,7 @@ noncomputable def pathsOf (X : CutCtx World) : List CPath := by
   exact X.cert.cut.paths.val.zipIdx.flatMap fun pcx =>
     X.segs.val.zipIdx.filterMap fun sci =>
       if h : ∃ tr, PathOfCut X.cert.cut pcx.2 sci.2 ∧ ArmRun sci.1 0 pcx.1.g_arms.val tr then
-        some (cpathOf X.cert.cut sci.1 pcx.1 sci.2 h.choose)
+        some (cpathOf X.f X.cert.cut sci.1 pcx.1 sci.2 h.choose)
       else none
 
 /-- **PATHS-OF-EXISTS**: `pathsOf X` are exactly the certificate's paths (`PathsOf`). -/
