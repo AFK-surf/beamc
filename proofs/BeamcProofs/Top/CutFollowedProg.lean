@@ -29,8 +29,8 @@ At a finished encoding no step calls a runtime entry other than the safepoints (
 encoder admits no such row, so `StepsOwed`'s premise `StepOpen` holds of every step.
 
 Proved here from the run: the static facts of every function (`ProgStat`, `MoveStat`, `StubStat`, `BifStat`, `SegStat`,
-`CallersStat`), the resolver's and the builtins' keys (`KeysOf.keys_of`, P4; `bifKeys_of`), the propagation codes, and what every
-run from a boot state owes (`StubRun.runsOwe_of`, `StepsOwed.steps_owed`).
+`CallersStat`), the resolver's and the builtins' keys (`KeysOf.keys_of`, P4; `bifKeys_of`), the propagation codes, and
+what every run from a boot state owes (`StubRun.runsOwe_of`, `StepsOwed.steps_owed`).
 
 Premises of the runtime and the loader (fields of `NativeModel.LoadsImage`): `loads`, `bifTable`, `interned`,
 `arrivals`. R-RT-FETCH-COMMUTE (TCB-ORACLE), a law of the runtime stated at a process's pid, is not asked of every
