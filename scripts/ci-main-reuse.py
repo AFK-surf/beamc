@@ -146,8 +146,8 @@ MODE_SPECS: dict[str, tuple[str, dict[str, dict[str, Any]]]] = {
 # manifests, the toolchain, the Cargo configuration, and (check jobs) the files outside
 # crates/ that crate sources `include_bytes!`/`include_str!` (by a literal path or by
 # `concat!(env!("CARGO_MANIFEST_DIR"), "...")`) or tests read via a manifest-relative path:
-# test-ci-main-reuse.py checks this list against the sources. The wasm job builds no
-# test target: the paths its `wasm-paths` step ignores are not its inputs.
+# test-ci-main-reuse.py checks this list against the sources. The wasm job builds one
+# test target, WASM_TEST_FILE: the other paths its `wasm-paths` step ignores are not its inputs.
 RUST_INPUT_PREFIXES: tuple[str, ...] = ("crates/", ".cargo/")
 RUST_INPUT_FILES: tuple[str, ...] = (
     "Cargo.toml",
@@ -172,6 +172,7 @@ CHECK_EXTRA_INPUT_FILES: tuple[str, ...] = (
     "tests/fixtures/f0/f0.beam",
     "tests/fixtures/proc_ring.beam",
 )
+WASM_TEST_FILE = "crates/beamc-oracle/tests/overflow_checks.rs"
 WASM_IGNORED_PREFIXES: tuple[str, ...] = (
     "crates/beamc-bench/",
     "crates/beamc-core/tests/",
@@ -310,6 +311,8 @@ def is_unit_test_rs(path: str) -> bool:
 
 def outside_wasm(path: str) -> bool:
     """Conservative subset of wasm-paths. Unknown files (including new scripts) run."""
+    if path == WASM_TEST_FILE:
+        return False
     if is_unit_test_rs(path):
         return True
     return path.startswith((*WASM_IGNORED_PREFIXES, "tools/machev-probe/", "docs/", "proofs/",
@@ -326,7 +329,7 @@ def outside_wasm(path: str) -> bool:
 
 def is_rust_input(path: str, inputs: str) -> bool:
     """Whether a change to `path` makes the `inputs` ("check" or "wasm") Cargo cache stale."""
-    if inputs == "wasm" and (path.startswith(WASM_IGNORED_PREFIXES) or is_unit_test_rs(path)):
+    if inputs == "wasm" and path != WASM_TEST_FILE and (path.startswith(WASM_IGNORED_PREFIXES) or is_unit_test_rs(path)):
         return False
     if path.startswith(RUST_INPUT_PREFIXES) or path in RUST_INPUT_FILES:
         return True

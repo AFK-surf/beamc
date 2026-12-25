@@ -476,13 +476,19 @@ def main():
         noticed = [n for i, n in enumerate(checked) if i in (ext, thunk, placed_in) or n in slots[slot]]
         tamper = [[ranges[3 + ext][0] + ext_at, 1], [ranges[3 + thunk][0] + bodies[called[thunk]][2][0][0], 1],
                   [ranges[3 + placed_in][0] + next(r[0] for r in bodies[checked[placed_in]][3] if not r[1]), 1], [slot, 1]]
-    ro_flip = next(i for i in range(len(ro) // 2, len(ro)) if i not in ro_masks)
     word = rel_relocs[len(rel_relocs) // 2][0]
     with tempfile.TemporaryDirectory(prefix="linkimage-") as tmp:
         open(f"{tmp}/table", "wb").write(ro[table[0][1]:])
         atoms = atom_names(f"{tmp}/table")
         if not atoms:
             fail("the object's beamc_atom_table does not decode")
+        # a byte that no name is read from: the runtime's names point into this table, and `atom` has its own change
+        def names_with(i):
+            open(f"{tmp}/table", "wb").write((ro[:i] + bytes([ro[i] ^ 1]) + ro[i + 1:])[table[0][1]:])
+            return atom_names(f"{tmp}/table")
+        ro_flip = next((i for i in [*range(len(ro) // 2, len(ro)), *range(len(ro) // 2)] if i not in ro_masks and names_with(i) == atoms), None)
+        if ro_flip is None:
+            fail("every byte of .rodata belongs to an atom's name: the control has none to change")
         control = {"code": [flip], "target": [site], "extern": noticed,
                    "table": [f".rodata+{ro_flip:#x}", f".data.rel.ro+{word:#x}"], "atom": [len(atoms) // 2]}
         json.dump({"main": image_symbol("main"), "ranges": ranges,

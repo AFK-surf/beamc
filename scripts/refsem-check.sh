@@ -103,12 +103,12 @@ spec_part() {
 module_part() {
   echo "== refsem module: diff_beam.py, OTP $otp_version at $otp_bin"
   local rc=0
-  building cargo build --release -q -p beamc-driver -p beamrt-static || rc=$?
+  { building cargo build --release -q -p beamc-driver && building cargo build --profile runtime -q -p beamrt-static; } || rc=$?
   [ "$rc" -eq 0 ] || { echo "refsem module: $(why $rc "cargo build")"; return 1; }
   building lake -d proofs build -q BeamcProofs.DiffFuzz.BeamRunner > "$out/module-build.log" 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || { echo "refsem module: $(why $rc "lake build BeamcProofs.DiffFuzz.BeamRunner")"; tail -5 "$out/module-build.log"; return 1; }
   local args=(--count 1080 --v1-count 240 --otp-bin "$otp_bin" --beamc-bin target/release/beamc
-              --beamrt-lib target/release/libbeamrt.a)
+              --beamrt-lib target/runtime/libbeamrt.a)
   # the first pass only writes the decoded stream: without --lean-out / --lean-runner diff_beam.py
   # stops right after it ("--lean-runner or --lean-out is required", a wording diff_beam.py keeps
   # for this), before running beamc; any other failure lacks that line and fails here
@@ -139,21 +139,21 @@ module_part() {
 bif_part() {
   echo "== refsem bif: beamrt against inlineBifOutcome and the BIF oracle, OTP $otp_version at $otp_bin"
   local rc=0
-  building cargo build --release -q -p beamc-driver -p beamrt-static || rc=$?
+  { building cargo build --release -q -p beamc-driver && building cargo build --profile runtime -q -p beamrt-static; } || rc=$?
   [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "cargo build")"; return 1; }
   # a separate command: `--bin` would narrow the build above to that one binary
   building cargo build --release -q -p beamc-bench --bin bif-resolution-dump || rc=$?
   [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "cargo build bif-resolution-dump")"; return 1; }
   building lake -d proofs build -q BeamcProofs.Opt.FullPassSound.Fold.InlineBifOutcome BeamcProofs.Spec.FullPrim > "$out/bif-build.log" 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "lake build InlineBifOutcome")"; tail -5 "$out/bif-build.log"; return 1; }
-  within scripts/specfuzz/inlinebif.sh "$otp_root" --beamrt "$root/target/release" > "$out/bif-inline.txt" 2>&1 || rc=$?
+  within scripts/specfuzz/inlinebif.sh "$otp_root" --beamrt "$root/target/release" "$root/target/runtime/libbeamrt.a" > "$out/bif-inline.txt" 2>&1 || rc=$?
   grep '^#' "$out/bif-inline.txt"
   [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "inlinebif.sh --beamrt")"; grep -v '^#' "$out/bif-inline.txt" | tail -20; return 1; }
   local answers=($corpus/bif_answers.txt)
   [ ! -s "$out/answers.txt" ] || answers+=("$out/answers.txt")
   python3 scripts/specfuzz/bifrt_reqs.py answers "${answers[@]}" "$out/oracle.reqs" "$out/oracle.expect"
   within python3 scripts/specfuzz/bifrt.py "$out/oracle.reqs" -o "$out/oracle.tsv" --otp "$otp_root" \
-    --build target/release --runtime target/release/libbeamrt.a > "$out/bif-oracle.log" 2>&1 || rc=$?
+    --build target/release --runtime target/runtime/libbeamrt.a > "$out/bif-oracle.log" 2>&1 || rc=$?
   [ "$rc" -eq 0 ] || { echo "refsem bif: $(why $rc "bifrt.py on the oracle's requests")"; tail -5 "$out/bif-oracle.log"; return 1; }
   python3 scripts/specfuzz/bifrt_compare.py "$out/oracle.reqs" "$out/oracle.expect" "$out/oracle.tsv" > "$out/bif-oracle.txt" || rc=$?
   grep '^#' "$out/bif-oracle.txt"
