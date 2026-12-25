@@ -366,7 +366,7 @@ theorem running_zero {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa
 (`off`) are the cut's (`CutFrame.CutHeap`), the contract's locations (`sorted`) the acceptance's. Left: the preamble's
 reads (`reads`, START-NODES). -/
 theorem startFacts_run (R : WRun P mabi) {g c k : Nat} {pin : EntryPin}
-    (sees : ∀ x w, (P.X g).prog.literals x = some w → pin.view.stable x = some w)
+    (sees : pin.view.Sees (P.X g).prog.literals)
     (off : MachEv.OffInMem (P.X g).prog (R.T.st k))
     (sorted : ∀ ct, (P.X g).cert.contracts.val[c]? = some ct → certcheck_mach.path_check.locs_sorted ct = ok true)
     (reads : BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c) : StartFacts (withRun R) g c pin k where
