@@ -164,7 +164,8 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
 
 /-- **They hold together** on the accepted sample, whatever data the checker's acceptance gives. -/
 theorem stats_of_data {k : Usize}
-    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs = ok (k, opt_verify.VALID))
+    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs =
+      ok (k, BeamcCore.CertCheck.opt_verify.VALID))
     (names : runtime.atomNames = stF0.mach.atom_table.val)
     (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W) :
     Stats (progF0 runtime D W) calleeRow (sigsOf (lowOf stF0)) iF0.exportOf := by
@@ -186,7 +187,8 @@ end
 
 /-- **R10 of the CUT build's static facts**: an accepted sample has a whole program with all of them. -/
 theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
-    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs = ok (k, opt_verify.VALID)) :
+    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs =
+      ok (k, BeamcCore.CertCheck.opt_verify.VALID)) :
     ∃ (P : WProg Unit) (exportOf : Nat → Nat → Nat → Option (BitVec 64)),
       P.prog.funcs = stF0.mach.functions.val.map (·.ops.val) ∧ P.nfun = 3 ∧
         Stats P calleeRow (sigsOf (lowOf stF0)) exportOf := by
