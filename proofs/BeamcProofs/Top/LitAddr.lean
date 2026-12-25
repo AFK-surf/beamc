@@ -18,9 +18,9 @@ From `LitSeesOfRun` (`litSees_of_spec`, any certified mode):
 (`LitKindsCovered`: no external fun, no native record). On the strict route reason 69
 (`literal_lea_ok`) checks it for every `LeaSym` (`litKinds_of_strict`). The cut route
 (`certcheck_mach::check_function_cut`) today refuses every function that takes a literal's address
-(`CUT_LITERAL_LEA`, 73), so there it holds only because there is no such `LeaSym`. Whoever lifts 73
-must check each literal's kinds in its place, as reason 69 does; without that check the premise is
-false for a literal of an uncovered kind.
+(`CUT_LITERAL_LEA`, 73), so there it holds only because there is no such `LeaSym`
+(`litKinds_of_cut`, the one place that reads code 73). The change that lifts 73 must
+check each literal's kinds in its place, as reason 69 does; without that check the premise is false for a literal of an uncovered kind.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -111,5 +111,16 @@ theorem litAddr_repr {st : Stages} {dataAddr : String → Option (BitVec 64)} {l
       (loweredProgram st.optimized st.low))[n.val]? with
   | none => rw [e] at val; cases val
   | some o => rw [e] at val; simp at val; rw [val]
+
+/-- **LIT-NONIMM of a run**: the linked address of every literal the code names, its kinds covered, is a list or
+boxed pointer. `LitSees.litAt_of_spec` gives it with `LitSeesOfRun`. -/
+def LitPtrOfRun (st : Stages) (dataAddr : String → Option (BitVec 64)) : Prop :=
+  ∀ (n : Std.U32) (a : BitVec 64), LeaLit st n →
+    dataAddr (Sim.symRefName st.mach (.Literal n)) = some a → a &&& 3#64 ≠ 3#64
+
+/-- **A literal's address is no immediate** (`CutCtx.LitFacts.ptr`). -/
+theorem litAddr_ptr {st : Stages} {dataAddr : String → Option (BitVec 64)} (run : LitPtrOfRun st dataAddr)
+    {n : Std.U32} {a : BitVec 64} (h : litAddr st dataAddr n.val = some a) : a &&& 3#64 ≠ 3#64 :=
+  run n a (litAddr_some h).1 (litAddr_some h).2
 
 end BeamcProofs.Top.General
