@@ -67252,6 +67252,69 @@ def mach_verify.segprod.prim_query_call
           mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
       ok (r1, ar1)
 
+/-- [beamc_core::mach_verify::segprod::copy_src]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.copy_src
+  (op : beamc_core.mach.MachOp) (r : Std.U8) : Result (Option Std.U8) := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok none
+  | beamc_core.mach.MachOp.MovRR dst src => if dst = r
+                                            then ok (some src)
+                                            else ok none
+  | beamc_core.mach.MachOp.MovRI _ _ => ok none
+  | beamc_core.mach.MachOp.Load _ _ _ => ok none
+  | beamc_core.mach.MachOp.Store _ _ _ => ok none
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok none
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok none
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok none
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok none
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok none
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok none
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok none
+  | beamc_core.mach.MachOp.SetCC _ _ => ok none
+  | beamc_core.mach.MachOp.Jmp _ => ok none
+  | beamc_core.mach.MachOp.Jcc _ _ => ok none
+  | beamc_core.mach.MachOp.DivRem _ => ok none
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok none
+  | beamc_core.mach.MachOp.CallRt _ _ => ok none
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok none
+  | beamc_core.mach.MachOp.GrowStack _ => ok none
+  | beamc_core.mach.MachOp.FrameEnter _ => ok none
+  | beamc_core.mach.MachOp.FrameExit _ => ok none
+  | beamc_core.mach.MachOp.Ret => ok none
+  | beamc_core.mach.MachOp.Trap => ok none
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok none
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok none
+  | beamc_core.mach.MachOp.CallInd _ _ => ok none
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok none
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok none
+  | beamc_core.mach.MachOp.Bswap _ _ => ok none
+  | beamc_core.mach.MachOp.RorRI _ _ => ok none
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok none
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok none
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok none
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok none
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok none
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok none
+
+/-- [beamc_core::mach_verify::segprod::count_before]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.count_before
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize) (r : Std.U8) :
+  Result (Option Std.U64)
+  := do
+  if pos = 0#usize
+  then ok none
+  else
+    let i ← pos - 1#usize
+    let mo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+        mf.ops i
+    let o ← mach_verify.segprod.copy_src mo r
+    match o with
+    | none => mach_verify.segprod.const_before mf pos r
+    | some src => mach_verify.segprod.const_before mf i src
+
 /-- [beamc_core::mach_verify::segprod::rt_row_call]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.rt_row_call
@@ -67299,7 +67362,7 @@ def mach_verify.segprod.rt_row_call
                 let i2 ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                     Std.U8) p.ri.args na
-                let o2 ← mach_verify.segprod.const_before mf pos i2
+                let o2 ← mach_verify.segprod.count_before mf pos i2
                 match o2 with
                 | none =>
                   ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p,
@@ -67389,7 +67452,7 @@ def mach_verify.segprod.rt_row_call
                   let i2 ←
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                       Std.U8) p.ri.args na
-                  let o3 ← mach_verify.segprod.const_before mf pos i2
+                  let o3 ← mach_verify.segprod.count_before mf pos i2
                   match o3 with
                   | none =>
                     ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT,
