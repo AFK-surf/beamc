@@ -175,20 +175,20 @@ theorem selHopX86_cut {prod : Production} {raw : List (Slice Std.U8)} {wit : wit
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea} {lowered : FullSsa.Program}
     (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
     (built : programExt (lowOf st) (linkExternal model.link) (some st.funIndex) = some lowered)
-    (env : LoadsImageX86 model funs bootRet literals) (law : FetchCommuteAtBoot model) :
+    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) (law : FetchCommuteAtBoot model) :
     SelHopX86 obj model st bootRet literals lowered fun process =>
       ∃ call native, model.boot obj call process native := by
   intro final out w sites steps rets enc
   have B := bootFacts_of_run run
   intro call process s0 mb
   obtain ⟨g, hg, -⟩ := mb.init
-  obtain ⟨P, row, sigs, F, -⟩ := followed_of_run run env final out w sites steps rets enc lowered built
+  obtain ⟨P, row, sigs, F, -⟩ := followed_of_run run env agrees final out w sites steps rets enc lowered built
     (Nat.zero_lt_of_lt (machFuncOfExport_lt hg))
   exact machSimAtBootOf_of_followed F RecvTotal.retApart_x86
     (fun process ⟨call, native, b⟩ => law call process native b)
     (fun call process s0 mb point entered => CutMachBoot.machBoot_wiring_cut built B.ids B.sameLen B.selId
       B.lowExports B.machExports B.exportArity B.ne B.terms call process s0 mb point entered)
-    (fun call process s0 mb pr point entered safe => guardRunsX86_cut run env law final out w sites steps rets
+    (fun call process s0 mb pr point entered safe => guardRunsX86_cut run env agrees law final out w sites steps rets
       enc call process s0 lowered point pr built entered safe mb) call process s0 mb
 
 end BeamcProofs.Top.CutSelHop
@@ -200,9 +200,9 @@ open BeamcProofs.Top.CutHeapRow BeamcProofs.Top.CutSelHop
 /-- **The CUT backend composition** (`CUT-NATIVE` + `CUT-COMPOSE`), proved. -/
 theorem composeCut_all : Stmt.composeCut :=
   ComposeX86.composeCut_of
-    (fun _ _ _ _ _ _ _ _ _ _ _ run env _ _ law => guardRunsX86_cut run env law)
-    (fun _ _ _ _ _ _ _ _ _ _ _ run env _ _ law => heapAheadX86_cut run env law)
-    (fun _ _ _ _ _ _ _ _ _ _ _ run parts env _ _ law => selHopX86_cut run parts.lowLinks env law)
+    (fun _ _ _ _ _ _ _ _ _ _ _ run env agrees _ law => guardRunsX86_cut run env agrees law)
+    (fun _ _ _ _ _ _ _ _ _ _ _ run env agrees _ law => heapAheadX86_cut run env agrees law)
+    (fun _ _ _ _ _ _ _ _ _ _ _ run parts env agrees _ law => selHopX86_cut run parts.lowLinks env agrees law)
 
 /-- **The headline for the CUT build** (`SCOPE-CUTSWITCH`): its stage interfaces `CutObligations`, proved. -/
 theorem endToEndCut_all : Stmt.endToEndCut :=

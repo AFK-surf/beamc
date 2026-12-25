@@ -46,13 +46,14 @@ theorem fnFacts_of {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCor
     (hX : P.X g = cutCtxOf E p t g d) (hprog : P.prog = E.prog) (hpaths : P.paths g = pathsOf (P.X g))
     (hW : CallsOf (P.X g) target (P.W g)) (ops : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
     (link : (P.X g).LinkOk) (lits : (P.X g).LitFacts)
+    (takes : ∀ n, BeamcProofs.RouteB.Checker.LitLeaves.TakesLit d.mf n → (E.litAddr n.val).isSome = true)
     (stat : ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
       (P.X g).SrcNames Es → Statics (P.X g) Es) : FnFacts P g where
   func := by rw [hX]; rfl
   prog := by rw [hX, hprog]; rfl
   code := ops
   paths := by rw [hpaths]; exact pathsOf_spec _
-  acc := by rw [hX]; exact acc_cutCtxOf hd E p t
+  acc := by rw [hX]; exact acc_cutCtxOf hd E p t takes
   ends := hW.ends
   cutLabel := hW.cutLabel
   edgeCut := hW.edgeCut
