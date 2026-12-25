@@ -76,7 +76,7 @@ theorem viewFacts_barrier {f : BeamcCore.Opt.ssa.SsaFunction} {Zn Zn' : BeamcPro
         BeamcProofs.CertCheck.FactDefs.ObjFacts st2 t x) :
     ViewFacts f Zn' npin' ar2 st2 view' := by
   obtain ⟨-, -, hst2, hvt, wi, ⟨v1, -, est'⟩, -⟩ := run
-  obtain ⟨vv, T, G, Z, hstA, -, ch, -, -, -, g12, -, -, -, hT, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, -, -, -, g12, -, -, -, hT, -⟩ := out
   obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg2, est3, -⟩ := wi
   have pRB : arR.nodes.val <+: arB.nodes.val := ch.1.1.1

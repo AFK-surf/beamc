@@ -36,7 +36,7 @@ def SameAlloc (st st' : certcheck_mach.MState) : Prop :=
 
 theorem sameAlloc_of_regionSame {st st' : certcheck_mach.MState} (h : RegionSame st st') :
     SameAlloc st st' :=
-  ⟨h.2.2.2.2.2.1, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2⟩
+  ⟨h.2.2.2.2.2.1, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2.1⟩
 
 theorem sameAlloc_of_step {a b : Arena × MState} (h : Step a b) : SameAlloc a.2 b.2 :=
   sameAlloc_of_regionSame h.2.2.2.2.2

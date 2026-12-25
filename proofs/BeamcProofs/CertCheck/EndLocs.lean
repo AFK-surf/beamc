@@ -6,7 +6,7 @@ import BeamcProofs.Ssa.VerifyCommon
 # The contract checks at a cut's end, one location at a time (CUT-P-ENDS; LV)
 
 At an `Edge` end `path` runs `end_loc` over the end cut's contract. `EndLocs` is that run read off the extracted loop:
-for each location the wanted node and the read that returned it (`EndLoc.end_loc_run`), that a named value is bound or
+for each location the node it holds and how that is its meaning's word (`EndLoc.end_loc_run`), that a named value is bound or
 readable (`BoundOrReadable`, CUT-NAMED-DEFINED), and that the locations of one value were compared with one node (`wd`,
 CUT-ONE-WORD). The rest of the proof reads `EndLocs` only, not the loop. Consumer: `EndReady.EdgeCheck`, for the run
 clause of `CutContract` at a path's last step.
@@ -188,13 +188,13 @@ the one node each named value's locations were compared with. -/
 inductive EndLocs (f : BeamcCore.Opt.ssa.SsaFunction) (ps : certcheck_mach.path_check.P) (wd : U32 → U32) :
     List (MachLoc × LocMeaning) → Arena → certcheck_mach.MState → Arena → Prop
   | nil (ar st) : EndLocs f ps wd [] ar st ar
-  | cons {l m ls ar ar1 ar2 arF st st2 w w1 want}
+  | cons {l m ls ar ar1 ar2 arF st got}
       (named : ∀ lane u, m = .Val lane (.Val u) → BoundOrReadable ps u.val)
-      (wanted : certcheck_mach.path_check.want_word ar f ps m st.epoch w = ok (want, ar1, w1))
-      (ne : want ≠ ssa_sym.sym.NONE)
-      (read : BeamcProofs.RouteB.Checker.EndLoc.EndRead ar1 st l want ar2 st2)
-      (one : ∀ lane u, m = .Val lane (.Val u) → want = wd u)
-      (rest : EndLocs f ps wd ls ar2 st2 arF) : EndLocs f ps wd ((l, m) :: ls) ar st arF
+      (read : BeamcProofs.RouteB.Checker.EndLoc.EndRead ar st l got ar1)
+      (ne : got ≠ ssa_sym.sym.NONE)
+      (wanted : BeamcProofs.RouteB.Checker.EndLoc.WantRun f ps m st.epoch got ar1 ar2)
+      (one : ∀ lane u, m = .Val lane (.Val u) → got = wd u)
+      (rest : EndLocs f ps wd ls ar2 st arF) : EndLocs f ps wd ((l, m) :: ls) ar st arF
 
 /-- Every value an accepted contract names is bound or readable. -/
 theorem EndLocs.named_of {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P} {wd : U32 → U32}
@@ -219,20 +219,21 @@ theorem loop2_eq : @certcheck_mach.path_check.path_loop2 = @certcheck_mach.path_
 theorem endLocs_of_loop {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P}
     {ek : BeamcCore.Opt.certfmt.ContractExt} {ar arF : Arena} {st : certcheck_mach.MState} {w wF : U64}
     (h : certcheck_mach.path_check.path_loop5 ar f.id f.mod_atom f.fun_atom f.arity f.conv f.param_types f.ret_types
-      f.blocks f.val_types w st ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
+      f.blocks f.val_types w st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed
+      st.tags st.sizes st.heap_reg st.heap0 st.room st.csr_homes st.mem_facts st.moved st.past ps.env ps.readable ps.lits ps.lit_at ps.lits_ep ps.bars ps.next_bar ps.next_pair
       ps.next_dec ps.step ps.epoch ps.bifs ps.mem ps.heap ps.heap0 ps.room ps.bar_res ps.decided ps.term_res
-      ps.gc_epochs ps.alive ek (alloc.vec.Vec.new (U32 × U32)) opt_verify.VALID 0#usize =
+      ps.gc_epochs ps.alive ps.moved ps.past ps.seed ek (alloc.vec.Vec.new (U32 × U32)) opt_verify.VALID 0#usize =
         ok (opt_verify.VALID, arF, wF)) :
     ∃ wd, EndLocs f ps wd ek.mach_locs.val ar st arF := by
   classical
   unfold certcheck_mach.path_check.path_loop5 at h
   refine loop_success _
-    (fun x => x.2.2.2.2.1 = opt_verify.VALID → HeldOk x.2.2.2.1 ∧ ∀ wd a, HeldBy wd x.2.2.2.1 →
-      EndLocs f ps wd (ek.mach_locs.val.drop x.2.2.2.2.2.val) x.1 x.2.2.1 a → EndLocs f ps wd ek.mach_locs.val ar st a)
+    (fun x => x.2.2.2.1 = opt_verify.VALID → HeldOk x.2.2.1 ∧ ∀ wd a, HeldBy wd x.2.2.1 →
+      EndLocs f ps wd (ek.mach_locs.val.drop x.2.2.2.2.val) x.1 st a → EndLocs f ps wd ek.mach_locs.val ar st a)
     (fun y => y.1 = opt_verify.VALID → ∃ wd, EndLocs f ps wd ek.mach_locs.val ar st y.2.1) ?_ ?_
-    (ar, w, st, alloc.vec.Vec.new (U32 × U32), opt_verify.VALID, 0#usize) _
+    (ar, w, alloc.vec.Vec.new (U32 × U32), opt_verify.VALID, 0#usize) _
     (fun _ => ⟨⟨fun p hp => by simp at hp, fun p hp => by simp at hp⟩, fun _ a _ ha => by simpa using ha⟩) h rfl
-  · rintro ⟨ar1, w1, st1, held1, code, i⟩ x' inv step
+  · rintro ⟨ar1, w1, held1, code, i⟩ x' inv step
     unfold certcheck_mach.path_check.path_loop5.body at step
     dsimp only at step inv
     split at step
@@ -244,14 +245,14 @@ theorem endLocs_of_loop {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach
     · cases Result.ok_injective step
     rename_i hv
     obtain ⟨⟨l, m⟩, hp, step⟩ := (bind_eq_ok _ _ _).mp step
-    obtain ⟨⟨c2, ar2, st2, held2, w2⟩, he, step⟩ := (bind_eq_ok _ _ _).mp step
+    obtain ⟨⟨c2, ar2, held2, w2⟩, he, step⟩ := (bind_eq_ok _ _ _).mp step
     obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
     cases Result.ok_injective step
     dsimp only
     intro hc
     subst hc
     obtain ⟨hl, hp'⟩ := vidx_ok _ _ _ hp
-    obtain ⟨hn, want, arW, wW, h1, h2, h3, h4⟩ := EndLoc.end_loc_run he
+    obtain ⟨hn, got, arW, h1, h2, h3, h4⟩ := EndLoc.end_loc_run he
     have hi2' := BeamcProofs.Ssa.add1_ok _ _ hi2
     obtain ⟨hok, inv⟩ := inv hv
     obtain ⟨hok2, sub, mem⟩ := one_word_run hok h2 h4
@@ -260,7 +261,7 @@ theorem endLocs_of_loop {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach
     rw [List.drop_eq_getElem_cons hl, ← hp']
     exact .cons (fun lane u e => end_named_val (lane := lane) (e ▸ hn)) h1 h2 h3
       (fun lane u e => (by2 _ (mem lane u e)).symm) ha
-  · rintro ⟨ar1, w1, st1, held1, code, i⟩ y inv step
+  · rintro ⟨ar1, w1, held1, code, i⟩ y inv step
     unfold certcheck_mach.path_check.path_loop5.body at step
     dsimp only at step inv
     split at step

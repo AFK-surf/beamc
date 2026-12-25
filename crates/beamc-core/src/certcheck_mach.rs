@@ -203,6 +203,24 @@ pub struct MState {
     /// into this epoch. They already hold in `memAt epoch`, so applying them changes nothing,
     /// and a read at any other address still reads the entry memory (`mem_read`).
     pub mem_facts: usize,
+    /// MOVED-OK: `(e, w, k)`: the collection that opened epoch `e` had a root holding the word
+    /// `w` (a node of epoch `e - 1`), and `k` is that location's word after it. A term `w`
+    /// represents at the end of epoch `e - 1` is represented by `k` in epoch `e` (`moved_words`).
+    pub moved: Vec<(u32, u32, u32)>,
+    /// What `W_ALLOC` reads of the epochs a collection closed (`gc_boundary`).
+    pub past: Vec<Past>,
+}
+
+/// The end of an epoch a collection closed: its writes, the heap-top register's node, and its
+/// fresh young-heap region (`heap0 == NONE` / `room == 0`: none), as `P` has them of the path's
+/// last epoch.
+#[derive(Debug, Clone)]
+pub struct Past {
+    pub epoch: u32,
+    pub mem: Vec<(u32, u8, u32)>,
+    pub heap: u32,
+    pub heap0: u32,
+    pub room: i64,
 }
 
 impl MState {
@@ -224,6 +242,8 @@ impl MState {
             room: 0,
             csr_homes: Vec::new(),
             mem_facts: 0,
+            moved: Vec::new(),
+            past: Vec::new(),
         }
     }
 }
@@ -240,6 +260,16 @@ fn find_reg(regs: &[(u32, u32)], r: u32) -> usize {
         }
     }
     lo
+}
+
+/// The node register `r` holds, `NONE` where the path never bound it.
+fn reg_held(st: &MState, r: u32) -> u32 {
+    let i = find_reg(&st.regs, r);
+    if i < st.regs.len() && st.regs[i].0 == r {
+        st.regs[i].1
+    } else {
+        NONE
+    }
 }
 
 /// The node register `r` holds; a register the path never bound gets a fresh node (recorded,
@@ -1674,7 +1704,7 @@ fn term_result_op(op: u16) -> bool {
         || op == OP_BOX_BOOL
 }
 
-fn loc_in(ls: &[Loc], l: &Loc) -> bool {
+pub(crate) fn loc_in(ls: &[Loc], l: &Loc) -> bool {
     let mut found = false;
     let mut i = 0;
     while i < ls.len() {
@@ -1723,6 +1753,9 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
 ///   collector rewrites a root's word as a term, so a GC-stable word that may be a heap pointer,
 ///   `Load(p, e_old)`, is not kept); a saved register that is not a root keeps a GC-stable word.
 ///   Every other register is bound to a fresh node.
+/// * **Names** (MOVED-OK): the fresh node of a root register is recorded with the word the register
+///   held (`record_moved`). A name is never shared, even by two roots that hold one word, and says
+///   nothing else: it is in no fact list. A root slot whose word is not carried gets no name.
 /// * The facts about nodes the collection may free are dropped (`gc_filter_facts`).
 ///
 /// The carried slots, or `None` when refused.
@@ -1776,6 +1809,8 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
         }
         h += 1;
     }
+    let closed = closed_epoch(st);
+    let old = st.regs.clone();
     let mut r = 0;
     while r < st.regs.len() {
         let l = Loc::Reg(st.regs[r].0);
@@ -1787,10 +1822,37 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
         r += 1;
     }
     gc_filter_facts(ar, st, roots, &carry);
+    record_moved(st, closed, roots, &old);
     if ok {
         Some(carry)
     } else {
         None
+    }
+}
+
+/// The epoch a collection is about to end (`MState.past`).
+fn closed_epoch(st: &MState) -> Past {
+    let i = find_reg(&st.regs, st.heap_reg);
+    let heap = if i < st.regs.len() && st.regs[i].0 == st.heap_reg { st.regs[i].1 } else { NONE };
+    if st.heap_reg == NONE || st.room <= 0 {
+        Past { epoch: st.epoch, mem: st.mem.clone(), heap, heap0: NONE, room: 0 }
+    } else {
+        Past { epoch: st.epoch, mem: st.mem.clone(), heap, heap0: st.heap0, room: st.room }
+    }
+}
+
+/// Record a collection: the epoch it ends, and the new node of each root register whose word it
+/// did not keep (`old`: the registers before it, `st.regs` after it), a name of the next epoch.
+fn record_moved(st: &mut MState, closed: Past, roots: &[Loc], old: &[(u32, u32)]) {
+    st.past.push(closed);
+    let mut i = 0;
+    while i < old.len() && i < st.regs.len() {
+        let (r, w) = old[i];
+        let k = st.regs[i].1;
+        if w != NONE && w != k && loc_in(roots, &Loc::Reg(r)) {
+            st.moved.push((st.epoch + 1, w, k));
+        }
+        i += 1;
     }
 }
 
@@ -4717,7 +4779,7 @@ pub use path_check::{
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{is_small, no_ovf, says_eq, type_shape, value_leaves_kept, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
+    use crate::certcheck_word::{collect_nodes, is_small, no_ovf, says_eq, type_shape, value_leaves_kept, wexpand, wexpand_from, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
@@ -5051,6 +5113,12 @@ mod path_check {
         /// path (`wexpand`'s `alive`). Epoch 0: the leaves of the start contract's values
         /// (`start_alive`); each boundary: `boundary_alive`.
         alive: Vec<(u32, Vec<u32>)>,
+        /// The target walk's `MState.moved` and `MState.past`.
+        moved: Vec<(u32, u32, u32)>,
+        past: Vec<Past>,
+        /// `(node, word)`, sorted: the value nodes whose word in `epoch` the record gives. Empty
+        /// on the path's own `P`; filled in the view of one epoch (`epoch_view`).
+        seed: Vec<(u32, u32)>,
     }
 
     /// The leaves alive in epoch `ep` of this path (empty when the epoch is unknown: no leaf
@@ -6066,6 +6134,9 @@ mod path_check {
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
             alive: Vec::new(),
+            moved: Vec::new(),
+            past: Vec::new(),
+            seed: Vec::new(),
         };
         ps.alive.push((0, alive0));
         ps.env.resize(f.val_types.len(), NONE);
@@ -6109,6 +6180,8 @@ mod path_check {
         ps.heap = if heap_reg == NONE { NONE } else { reg_get(ar, &mut st, heap_reg) };
         ps.heap0 = if heap_reg == NONE || st.room <= 0 { NONE } else { st.heap0 };
         ps.room = if ps.heap0 == NONE { 0 } else { st.room };
+        ps.moved = st.moved.clone();
+        ps.past = st.past.clone();
         // 2. The src walk.
         let fo = src_walk(ar, f, cert, ci, px, pc, &mut ps, work);
         let (tb, targs) = match fo {
@@ -6184,7 +6257,7 @@ mod path_check {
         let mut code = VALID;
         let mut i = 0;
         while i < ek.mach_locs.len() && code == VALID {
-            code = end_loc(ar, f, &ps, &mut st, &ek.mach_locs[i], &mut held, work);
+            code = end_loc(ar, f, &ps, &st, &ek.mach_locs[i], &mut held, work);
             i += 1;
         }
         code
@@ -6698,23 +6771,24 @@ mod path_check {
     }
 
     /// The end contract's location `e.0` holds the word of meaning `e.1` in the end state, the
-    /// same word as every earlier location of that value (`held`, `one_word`).
-    fn end_loc(ar: &mut Arena, f: &SsaFunction, ps: &P, st: &mut MState, e: &(MachLoc, LocMeaning), held: &mut Vec<(u32, u32)>, work: &mut u64) -> u8 {
+    /// same word as every earlier location of that value (`held`, `one_word`). A register the path
+    /// never bound holds no known word and is refused.
+    fn end_loc(ar: &mut Arena, f: &SsaFunction, ps: &P, st: &MState, e: &(MachLoc, LocMeaning), held: &mut Vec<(u32, u32)>, work: &mut u64) -> u8 {
         let (l, mng) = e;
         if !end_named(ps, mng) {
             return CC_UNDEF;
         }
-        let want = want_word(ar, f, ps, mng, st.epoch, work);
-        if want == NONE {
-            return CC_UNDEF;
-        }
         let got = match l {
-            MachLoc::Reg(r) => reg_get(ar, st, *r),
+            MachLoc::Reg(r) => reg_held(st, *r),
             _ => match loc_node(ar, l) {
                 Some((a, wd)) => mem_read(ar, st, a, wd),
                 None => NONE,
             },
         };
+        let want = end_want(ar, f, ps, mng, st.epoch, got, work);
+        if want == NONE {
+            return CC_UNDEF;
+        }
         let code = end_word_code(ar, got, want);
         if code == VALID {
             one_word(held, mng, got)
@@ -6790,6 +6864,26 @@ mod path_check {
             CC_END
         } else {
             VALID
+        }
+    }
+
+    /// The word an end contract's meaning wants at a location holding `got`: `want_word`, or
+    /// `got` where the record says it is a word of the value (`moved_is`).
+    fn end_want(ar: &mut Arena, f: &SsaFunction, ps: &P, mng: &LocMeaning, epoch: u32, got: u32, work: &mut u64) -> u32 {
+        let want = want_word(ar, f, ps, mng, epoch, work);
+        if want == got {
+            return want;
+        }
+        match mng {
+            LocMeaning::Val { e: ValExpr::Val(u), .. } => {
+                let v = src_val(ar, f, ps, *u);
+                if moved_is(ar, ps, v, epoch, got, work) {
+                    got
+                } else {
+                    want
+                }
+            }
+            _ => want,
         }
     }
 
@@ -8190,11 +8284,21 @@ mod path_check {
         let mut ok = true;
         let mut i = 0;
         while i < vs.len() && ok {
-            let w = arg_word(ar, f, ps, vs[i].0, epoch, work);
-            ok = w != NONE && w == ps.bars[ps.next_bar].args[i];
+            ok = arg_ok(ar, f, ps, vs[i].0, epoch, ps.bars[ps.next_bar].args[i], work);
             i += 1;
         }
         ok
+    }
+
+    /// `got` is the word of the src value `u` in `epoch`: `arg_word`, or a word the record gives.
+    fn arg_ok(ar: &mut Arena, f: &SsaFunction, ps: &P, u: u32, epoch: u32, got: u32, work: &mut u64) -> bool {
+        let w = arg_word(ar, f, ps, u, epoch, work);
+        if w != NONE && w == got {
+            true
+        } else {
+            let v = src_val(ar, f, ps, u);
+            moved_is(ar, ps, v, epoch, got, work)
+        }
     }
 
     fn arg_word(ar: &mut Arena, f: &SsaFunction, ps: &P, u: u32, epoch: u32, work: &mut u64) -> u32 {
@@ -8664,6 +8768,235 @@ mod path_check {
         }
     }
 
+    // ---- MOVED-OK: a value's word after a collection moved it ----
+
+    /// The words the record gives the value nodes of one query in one epoch, sorted by node.
+    /// `first`: every node a collection named; `last`: only those with no word of their own there
+    /// (a named value may also be read afresh, `Load`, and the target may use either word).
+    struct Moves {
+        first: Vec<(u32, u32)>,
+        last: Vec<(u32, u32)>,
+    }
+
+    /// Did a collection that named a root open epoch `ep`?
+    fn has_moved(ps: &P, ep: u32) -> bool {
+        let mut found = false;
+        let mut i = 0;
+        while i < ps.moved.len() && !found {
+            found = ps.moved[i].0 == ep;
+            i += 1;
+        }
+        found
+    }
+
+    /// The first epoch of the run of collections that ends at `ep`: each epoch after it, up to
+    /// `ep`, was opened by one that named a root. Goes down by one epoch at a time.
+    fn moved_start(ps: &P, ep: u32) -> u32 {
+        let mut e = ep;
+        while e > 0 && has_moved(ps, e) {
+            e -= 1;
+        }
+        e
+    }
+
+    /// The names in epoch `ep` of value node `v` and the value nodes it reads (`collect_nodes`),
+    /// one epoch after the other from `moved_start`: a node's name in epoch `e + 1` is what the
+    /// collection between them made of its word in epoch `e`.
+    fn moved_words(ar: &mut Arena, ps: &P, v: u32, ep: u32, work: &mut u64) -> Moves {
+        let mut m = Moves { first: Vec::new(), last: Vec::new() };
+        let mut e = moved_start(ps, ep);
+        if e == ep {
+            return m;
+        }
+        let mut nodes: Vec<u32> = Vec::new();
+        if !collect_nodes(ar, v, NONE, true, &mut nodes) {
+            return m;
+        }
+        let nodes = sorted(&nodes);
+        while e < ep {
+            m = moved_step(ar, ps, &m, &nodes, e, work);
+            e += 1;
+        }
+        m
+    }
+
+    /// `xs` in increasing order: an operand is before the nodes that read it.
+    fn sorted(xs: &[u32]) -> Vec<u32> {
+        let mut out: Vec<(u32, u32)> = Vec::new();
+        let mut i = 0;
+        while i < xs.len() {
+            memo_put(&mut out, xs[i], 0);
+            i += 1;
+        }
+        let mut v: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < out.len() {
+            v.push(out[i].0);
+            i += 1;
+        }
+        v
+    }
+
+    /// The names in epoch `e + 1`, from those in epoch `e`.
+    fn moved_step(ar: &mut Arena, ps: &P, m: &Moves, nodes: &[u32], e: u32, work: &mut u64) -> Moves {
+        let last = epoch_view(ps, e, &m.last);
+        let first = epoch_view(ps, e, &m.first);
+        let lits = lits_at(ps, e + 1);
+        let alive = alive_at(ps, e + 1);
+        let mut out = Moves { first: Vec::new(), last: Vec::new() };
+        let mut i = 0;
+        while i < nodes.len() {
+            let n = nodes[i];
+            let k = moved_name(ar, ps, &last, &first, n, work);
+            if k != NONE {
+                memo_put(&mut out.first, n, k);
+                if wexpand_from(ar, &lits, &alive, &out.last, n, e + 1, work) == NONE {
+                    memo_put(&mut out.last, n, k);
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The name the collection that ends the epoch of the views `last` / `first` gave a word of
+    /// `n` there. Only a term is moved with its value (`Relocated` keeps `FullRepr`); a raw-lane
+    /// result has no name.
+    fn moved_name(ar: &mut Arena, ps: &P, last: &P, first: &P, n: u32, work: &mut u64) -> u32 {
+        if !moves(ar, n) {
+            return NONE;
+        }
+        let k = view_name(ar, ps, last, n, work);
+        if k != NONE || first.seed.is_empty() {
+            k
+        } else {
+            view_name(ar, ps, first, n, work)
+        }
+    }
+
+    /// Is `n`'s result a term by its node alone (`LitC`, `term_result_op`)? A `Val` leaf needs no
+    /// name: a collection keeps its node (`is_term_value`).
+    fn moves(ar: &Arena, n: u32) -> bool {
+        match ar.get(n) {
+            Node::Op(op, _, _) => term_result_op(op),
+            Node::LitC(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The name of `n`'s word in the view `q`: of the word the rows give, else of the object built.
+    fn view_name(ar: &mut Arena, ps: &P, q: &P, n: u32, work: &mut u64) -> u32 {
+        let alive = alive_at(q, q.epoch);
+        let w = wexpand_from(ar, &q.lits, &alive, &q.seed, n, q.epoch, work);
+        let k = name_of(ps, q.epoch + 1, w);
+        if k != NONE {
+            k
+        } else {
+            let o = alloc_word(ar, q, n, 0, work);
+            name_of(ps, q.epoch + 1, o)
+        }
+    }
+
+    /// The name the collection that opened epoch `ep` gave a root holding `w`, `NONE` without one.
+    fn name_of(ps: &P, ep: u32, w: u32) -> u32 {
+        let mut out = NONE;
+        let mut i = 0;
+        while i < ps.moved.len() && out == NONE {
+            if w != NONE && ps.moved[i].0 == ep && ps.moved[i].1 == w {
+                out = ps.moved[i].2;
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The path's record as epoch `ep` left it, with the names `seed`: what `wexpand_from` and
+    /// `alloc_word` read of it. An epoch no collection closed (before a `B_BIFCMP` boundary) has
+    /// no allocation (fail-closed).
+    fn epoch_view(ps: &P, ep: u32, seed: &[(u32, u32)]) -> P {
+        let mut q = P {
+            env: Vec::new(),
+            readable: Vec::new(),
+            lits: lits_at(ps, ep),
+            lit_at: Vec::new(),
+            lits_ep: Vec::new(),
+            bars: Vec::new(),
+            next_bar: 0,
+            next_pair: 0,
+            next_dec: 0,
+            step: 0,
+            epoch: ep,
+            bifs: Vec::new(),
+            mem: Vec::new(),
+            heap: NONE,
+            heap0: NONE,
+            room: 0,
+            bar_res: Vec::new(),
+            decided: Vec::new(),
+            term_res: Vec::new(),
+            gc_epochs: Vec::new(),
+            alive: Vec::new(),
+            moved: Vec::new(),
+            past: Vec::new(),
+            seed: seed.to_vec(),
+        };
+        q.alive.push((ep, alive_at(ps, ep)));
+        if ep == ps.epoch {
+            q.mem = ps.mem.clone();
+            q.heap = ps.heap;
+            q.heap0 = ps.heap0;
+            q.room = ps.room;
+        } else {
+            let mut i = 0;
+            while i < ps.past.len() {
+                if ps.past[i].epoch == ep {
+                    q.mem = ps.past[i].mem.clone();
+                    q.heap = ps.past[i].heap;
+                    q.heap0 = ps.past[i].heap0;
+                    q.room = ps.past[i].room;
+                }
+                i += 1;
+            }
+        }
+        q
+    }
+
+    /// Is `got` a word of value node `v` in epoch `ep` by the record: its name there, a word that
+    /// reads named values, or the object the epoch built? A value or a call's result that is not
+    /// computed from others has no word but its own, which the caller compared.
+    fn moved_is(ar: &mut Arena, ps: &P, v: u32, ep: u32, got: u32, work: &mut u64) -> bool {
+        if v == NONE || got == NONE || src_leaf(ar, v) {
+            return false;
+        }
+        let m = moved_words(ar, ps, v, ep, work);
+        if view_is(ar, ps, &m.last, v, ep, got, work) {
+            true
+        } else if m.first.is_empty() {
+            false
+        } else {
+            view_is(ar, ps, &m.first, v, ep, got, work)
+        }
+    }
+
+    /// Is `v` a source value's own leaf, or a call's result?
+    fn src_leaf(ar: &Arena, v: u32) -> bool {
+        match ar.get(v) {
+            Node::Val(_) => true,
+            Node::Fresh(_) => true,
+            _ => false,
+        }
+    }
+
+    fn view_is(ar: &mut Arena, ps: &P, seed: &[(u32, u32)], v: u32, ep: u32, got: u32, work: &mut u64) -> bool {
+        let q = epoch_view(ps, ep, seed);
+        let alive = alive_at(&q, ep);
+        if wexpand_from(ar, &q.lits, &alive, &q.seed, v, ep, work) == got {
+            true
+        } else {
+            alloc_word(ar, &q, v, 0, work) == got
+        }
+    }
+
     /// **`W_ALLOC`**: the word of a fresh `MakeTuple(vs)` (`Op(OP_MAKE_TUPLE, list, Int(n))`) or
     /// `MakeCons(h, t)` value, read off the target's writes of the last epoch (`ps.mem`). There
     /// must be a base `h` such that, at `h`, the epoch wrote (8 bytes each, exactly once, no
@@ -8775,7 +9108,7 @@ mod path_check {
     /// `vword` of a field, one allocation level deeper.
     fn field_word(ar: &mut Arena, ps: &P, x: u32, depth: u32, work: &mut u64) -> u32 {
         let alive = alive_at(ps, ps.epoch);
-        let w = wexpand(ar, &ps.lits, &alive, x, ps.epoch, work);
+        let w = wexpand_from(ar, &ps.lits, &alive, &ps.seed, x, ps.epoch, work);
         if w != NONE {
             w
         } else {
@@ -8851,12 +9184,21 @@ mod path_check {
         ok
     }
 
+    /// `got` is the word of value node `v` where the path ends: `vword`, or a word the record gives.
+    fn exit_word_ok(ar: &mut Arena, ps: &P, v: u32, got: u32, work: &mut u64) -> bool {
+        let w = vword(ar, ps, v, work);
+        if w != NONE && w == got {
+            true
+        } else {
+            moved_is(ar, ps, v, ps.epoch, got, work)
+        }
+    }
+
     fn words_equal(ar: &mut Arena, ps: &P, vals: &[u32], words: &[u32], work: &mut u64) -> bool {
         let mut ok = vals.len() == words.len();
         let mut i = 0;
         while ok && i < vals.len() {
-            let w = vword(ar, ps, vals[i], work);
-            ok = w != NONE && w == words[i];
+            ok = exit_word_ok(ar, ps, vals[i], words[i], work);
             i += 1;
         }
         ok
@@ -9512,6 +9854,9 @@ mod path_check {
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
                 alive: Vec::new(),
+                moved: Vec::new(),
+                past: Vec::new(),
+                seed: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -9581,6 +9926,9 @@ mod path_check {
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
                 alive: Vec::new(),
+                moved: Vec::new(),
+                past: Vec::new(),
+                seed: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
@@ -10371,6 +10719,110 @@ mod path_check {
             assert!(resolve_end(&mut ar, &mut st, &SegEnd::Return { vals: alloc::vec![r1] }).is_some());
         }
 
+        /// MOVED-OK: two roots holding one word get two names, no fact names either, and a
+        /// register that is no root, or keeps its word, gets no entry.
+        #[test]
+        fn names_are_per_root_and_say_nothing() {
+            let mut ar = Arena::new();
+            let mut st = MState::new();
+            let t = ar.val(0);
+            let six = ar.imm(6);
+            let a = ar.add(t, six, false);
+            let x = ar.intern(Node::Load(a, 0));
+            let c = ar.imm(crate::abi::TERM_NIL);
+            st.tags.push((x, crate::abi::TAG_PRIMARY_BOXED));
+            st.terms.push(x);
+            reg_set(&mut st, 1, x);
+            reg_set(&mut st, 2, x);
+            reg_set(&mut st, 4, x);
+            reg_set(&mut st, 5, c);
+            assert!(gc_boundary(&mut ar, &mut st, &[Loc::Reg(1), Loc::Reg(2), Loc::Reg(5)], &[], true).is_some());
+            let k1 = reg_get(&mut ar, &mut st, 1);
+            let k2 = reg_get(&mut ar, &mut st, 2);
+            assert_eq!(st.moved, alloc::vec![(1, x, k1), (1, x, k2)]);
+            assert!(k1 != k2 && k1 != x && k2 != x);
+            assert!(st.tags.is_empty() && st.terms.is_empty() && st.sizes.is_empty());
+        }
+
+        /// MOVED-OK: a term's name is its word in the epoch its collection opened, through
+        /// one collection after another; a wrong name, a name of another epoch, a raw-lane
+        /// result, and an epoch no collection opened are refused.
+        #[test]
+        fn a_name_is_the_word_of_the_moved_term() {
+            use crate::ssa_sym::ssa::{OP_CONS_HEAD, OP_TUPLE_GET};
+            let mut ar = Arena::new();
+            let mut w = 0u64;
+            let t = ar.val(0);
+            let i0 = ar.intern(Node::Int(0));
+            let get = ar.intern(Node::Op(OP_TUPLE_GET, t, i0));
+            let hd = ar.intern(Node::Op(OP_CONS_HEAD, get, NONE));
+            let raw = ar.intern(Node::Op(OP_UNBOX_I64, get, NONE));
+            let six = ar.imm(6);
+            let a = ar.add(t, six, false);
+            let x = ar.intern(Node::Load(a, 0));
+            let (k1, k2, k3) = (ar.fresh(), ar.fresh(), ar.fresh());
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.epoch = 3;
+            ps.alive.push((0, alloc::vec![t]));
+            // Epoch 1 and 2: opened by collections; epoch 3: by a term comparison.
+            ps.moved = alloc::vec![(1, x, k1), (2, k1, k2), (2, x, k3)];
+            assert!(moved_is(&mut ar, &ps, get, 0, x, &mut w));
+            assert!(moved_is(&mut ar, &ps, get, 1, k1, &mut w));
+            assert!(moved_is(&mut ar, &ps, get, 2, k2, &mut w));
+            assert!(!moved_is(&mut ar, &ps, get, 1, k2, &mut w));
+            assert!(!moved_is(&mut ar, &ps, get, 2, k1, &mut w));
+            assert!(!moved_is(&mut ar, &ps, get, 2, k3, &mut w));
+            assert!(!moved_is(&mut ar, &ps, get, 3, k2, &mut w));
+            // A value that reads it: the head of the cons `k2` points to.
+            let m1 = ar.imm(1u64.wrapping_neg());
+            let b = ar.add(k2, m1, false);
+            let h = ar.intern(Node::Load(b, 2));
+            assert!(moved_is(&mut ar, &ps, hd, 2, h, &mut w));
+            let old = ar.intern(Node::Load(b, 1));
+            assert!(!moved_is(&mut ar, &ps, hd, 2, old, &mut w));
+            // The result of `UnboxI64` is no term: a collection's name is never its word.
+            assert!(!moves(&ar, raw) && !moves(&ar, t) && moves(&ar, get));
+        }
+
+        /// MOVED-OK: the name of an object the closed epoch built (`MState.past`, `W_ALLOC`).
+        #[test]
+        fn a_built_object_has_a_name_after_the_collection() {
+            use crate::ssa_sym::ssa::OP_MAKE_CONS;
+            let mut ar = Arena::new();
+            let mut w = 0u64;
+            let h = ar.val(0);
+            let nil = ar.intern(Node::NilC);
+            let cons = ar.intern(Node::Op(OP_MAKE_CONS, h, nil));
+            let mut st = MState::new();
+            st.heap_reg = 9;
+            let top = ar.fresh();
+            reg_set(&mut st, 9, top);
+            st.heap0 = top;
+            st.room = 16;
+            let k8 = ar.imm(8);
+            let k16 = ar.imm(16);
+            let one = ar.imm(crate::abi::TAG_PRIMARY_LIST);
+            let a1 = ar.add(top, k8, false);
+            let end = ar.add(top, k16, false);
+            let ptr = ar.add(top, one, false);
+            let nilw = ar.imm(crate::abi::TERM_NIL);
+            st.mem = alloc::vec![(top, 8, h), (a1, 8, nilw)];
+            reg_set(&mut st, 9, end);
+            reg_set(&mut st, 1, ptr);
+            assert!(gc_boundary(&mut ar, &mut st, &[Loc::Reg(1)], &[], true).is_some());
+            new_epoch(&mut st);
+            let k = reg_get(&mut ar, &mut st, 1);
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.epoch = st.epoch;
+            ps.moved = st.moved.clone();
+            ps.past = st.past.clone();
+            ps.alive.push((0, alloc::vec![h]));
+            assert!(moved_is(&mut ar, &ps, cons, 1, k, &mut w));
+            // A field written wrong: no object, no name.
+            ps.past[0].mem[1].2 = h;
+            assert!(!moved_is(&mut ar, &ps, cons, 1, k, &mut w));
+        }
+
         /// A path's src state in epoch 0, before any step.
         fn start_p(env: Vec<u32>, readable: Vec<bool>) -> P {
             P {
@@ -10395,6 +10847,9 @@ mod path_check {
                 term_res: Vec::new(),
                 gc_epochs: Vec::new(),
                 alive: Vec::new(),
+                moved: Vec::new(),
+                past: Vec::new(),
+                seed: Vec::new(),
             }
         }
 
@@ -10423,20 +10878,21 @@ mod path_check {
             reg_set(&mut st, 4, x);
             let at = |r: u32, u: u32| (MachLoc::Reg(r), LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) });
             let mut held: Vec<(u32, u32)> = Vec::new();
-            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(3, 0), &mut held, &mut work), VALID);
-            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(4, 0), &mut held, &mut work), VALID);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(3, 0), &mut held, &mut work), VALID);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(4, 0), &mut held, &mut work), VALID);
             assert_eq!(held, alloc::vec![(0, x)]);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(6, 0), &mut held, &mut work), CC_END, "no word is known in it");
             let mut other = alloc::vec![(0u32, c)];
-            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(3, 0), &mut other, &mut work), CC_END);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(3, 0), &mut other, &mut work), CC_END);
             // The register holds the word the end contract would want of `u1`, had its row run.
             let mut ran = start_p(alloc::vec![NONE, c], alloc::vec![true, false]);
             ran.alive.push((0, alloc::vec![x]));
             let w = want_word(&mut ar, &f, &ran, &at(5, 1).1, 0, &mut work);
             reg_set(&mut st, 5, w);
             let mut held: Vec<(u32, u32)> = Vec::new();
-            assert_eq!(end_loc(&mut ar, &f, &ran, &mut st, &at(5, 1), &mut held, &mut work), VALID);
+            assert_eq!(end_loc(&mut ar, &f, &ran, &st, &at(5, 1), &mut held, &mut work), VALID);
             let mut held: Vec<(u32, u32)> = Vec::new();
-            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(5, 1), &mut held, &mut work), CC_UNDEF);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(5, 1), &mut held, &mut work), CC_UNDEF);
         }
 
         /// CUT-ONE-WORD: two locations of one end contract that name the same value hold one node;
@@ -10781,8 +11237,9 @@ mod path_check {
                 let placeholder = ar.imm(0);
                 Segment {
                     steps: alloc::vec![
-                        // The returned register is a safepoint root (the send may collect).
-                        st(StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![pa, pb], roots: alloc::vec![Loc::Reg(ret_reg)] }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }], 1),
+                        // The returned register is a safepoint root (the send may collect), unless the
+                        // barrier writes it (ROOTS-UNWRITTEN).
+                        st(StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![pa, pb], roots: if ret_reg == 0 { Vec::new() } else { alloc::vec![Loc::Reg(ret_reg)] } }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }], 1),
                         st(StepKind::End, Vec::new(), NONE),
                     ],
                     ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
@@ -11049,6 +11506,22 @@ mod path_check {
             };
             assert!(check_segment(&ar, &bar(alloc::vec![Loc::Reg(3)])));
             assert!(!check_segment(&ar, &bar(alloc::vec![Loc::Reg(NONE)])));
+        }
+
+        /// ROOTS-UNWRITTEN: `check_segment` refuses a barrier that writes one of its roots.
+        #[test]
+        fn segment_refuses_a_written_root() {
+            use crate::opt_verify::seg::check_segment;
+            let ar = Arena::new();
+            let bar = |root: u32, written: u32| Segment {
+                steps: alloc::vec![
+                    st(StepKind::Barrier { op: 0, imm: Vec::new(), args: Vec::new(), roots: alloc::vec![Loc::Reg(root)] }, alloc::vec![Write { loc: Loc::Flags, val: NONE }, Write { loc: Loc::Reg(written), val: NONE }], 1),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![(1, SegEnd::Unreachable)],
+            };
+            assert!(check_segment(&ar, &bar(3, 0)));
+            assert!(!check_segment(&ar, &bar(3, 3)));
         }
 
         /// The src walk starts at the start cut's src block: a certificate whose src path starts

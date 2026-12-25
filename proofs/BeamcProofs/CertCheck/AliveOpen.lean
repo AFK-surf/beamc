@@ -47,7 +47,7 @@ theorem gcOut_after {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF : A
     {roots kept saved : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) :
     stF.epoch = st2.epoch ∧ stF.terms = st2.terms ∧ ar2.nodes.val <+: arF.nodes.val := by
-  obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hF⟩ := out
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hF⟩ := out
   rcases hF with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, -, rfl⟩
   · exact ⟨rfl, rfl, List.prefix_refl _⟩
   · obtain ⟨w, rfl⟩ := BeamcProofs.CertCheck.PendCollect.regGet_regs hg
@@ -65,7 +65,7 @@ theorem viewFacts_gc {f : BeamcCore.Opt.ssa.SsaFunction} {Zn Zn' : BeamcProofs.C
     (zone : ∀ a x, view'.stable a = some x → Zn'.heap a 8) :
     ViewFacts f Zn' npin' arF stF view' := by
   obtain ⟨-, eT, p2F⟩ := gcOut_after out
-  obtain ⟨_, _, _, _, _, T, _, _, -, -, est2, -, ch, -, -, -, g12, -, -, -, hT, -⟩ := out
+  obtain ⟨_, _, _, _, _, T, _, _, _, _, -, -, est2, -, ch, -, -, -, g12, -, -, -, hT, -⟩ := out
   have p02 : ar.nodes.val <+: ar2.nodes.val := ch.1.1.1.trans g12.1
   have hB : st1.terms = st.terms := ch.1.2.2.2.2.2.2.2.1
   refine ⟨zone, fun t ht => ?_⟩
