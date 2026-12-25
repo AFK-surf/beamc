@@ -145,7 +145,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     ⟨BL.atoms, BL.exports, BL.notApply, BL.fetch, BL.commute, BL.code, BL.res, BL.xret0⟩
   have pids : ∀ m, InLen τ.len m → (τ.st m).proc.pid = σ0.process.pid := fun m hin =>
     (PidRun.run_pid τ m hin).trans b.ahead.pid.symm
-  have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg⟩
+  have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg,
+    fun g hg => BK.atoms g hg⟩
   have K1 : ResolverKey.Keys (selfProg τ) unpack exportOf := ⟨K.sem, K.unpack, fun g hg => K.atoms g hg, K.uniq⟩
   have callers : ∀ m pc cal, InLen τ.len m → P.tbl.calleeAt P.prog (τ.st m).func pc = some cal →
       ¬ CallChecks.Quiet cal → ∀ fr ∈ (τ.st m).frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
