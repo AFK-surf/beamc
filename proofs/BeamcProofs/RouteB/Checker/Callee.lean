@@ -3,8 +3,8 @@ import BeamcProofs.RouteB.Checker.CallContract
 /-!
 # What a callee's run keeps of its caller (P1)
 
-The machine half of the callee contract `CalleeOk` (`Checker/CallContract.lean`), from a call edge out of a
-state `s` (`CallSite`) to the op after the call:
+From a call edge out of a state `s` (`CallSite`) to the op after the call, where the call is a `CallBack`
+(`Checker/CallContract.lean`):
 
 * `SoFar s t`: what the callee's state `t` has kept of its caller at `s`: `ctx`, the caller's live stack, the roots of
   every caller level, the process parts, the caller's non-root CSRs and the stack bound;
@@ -54,31 +54,6 @@ theorem callSite_step {s : State W} {tr : Trace} {s₁ : State W} (site : CallSi
     · rw [hop] at hop'; cases hop'; exact hfn (by rw [hx]; exact hnone)
   | _ => exfalso; rcases site with ⟨f, sp, hop, -⟩ | ⟨r, sp, hop, -⟩ <;> simp_all
 
-/-- **What an edge does to the frames**: keeps them, pushes one, pops the top one (resuming at its
-return op), or (a restart row) empties them at op `0`. -/
-theorem frames_step {s : State W} {tr : Trace} {s' : State W}
-    (e : MachEvStep arch abi prog tbl runtime s tr s') :
-    s'.frames = s.frames ∨ (∃ fr, s'.frames = fr :: s.frames) ∨
-      (∃ fr, s.frames = fr :: s'.frames ∧ s'.func = fr.func ∧ s'.m.pc = fr.retOp) ∨
-      (s'.frames = [] ∧ s'.m.pc = 0 ∧
-        ∃ c, tbl.calleeAt prog s.func s.m.pc = some c ∧ (tbl.row c).resumes = .restart) := by
-  cases e with
-  | rtCall _ hc _ h =>
-    unfold RowSat at h
-    obtain ⟨hres, -⟩ := h
-    split at hres
-    · exact .inl hres.2.2.1
-    · exact .inl hres.2.2.1
-    · exact .inr (.inr (.inr ⟨hres.2.1, hres.1, _, hc, ‹_›⟩))
-  | callFunc => exact .inr (.inl ⟨_, rfl⟩)
-  | callInd => exact .inr (.inl ⟨_, rfl⟩)
-  | ret _ _ hfr _ _ post => exact .inr (.inr (.inl ⟨_, hfr, rfl, post.2.2.2.1⟩))
-  | xret _ _ _ hfr _ _ post => exact .inr (.inr (.inl ⟨_, hfr, rfl, post.2.2.2.1⟩))
-  | _ => exact .inl rfl
-
-/-- **Leaving a deeper call** (well-bracketed runs): a run inside depth `d` from a state whose frames
-end in `base` (`d' + 1` frames) to a state of at most `d'` frames first reaches `d'` frames or fewer
-at a state `u` that popped `base`'s top frame (at its return op) or that a restart row emptied. -/
 /-! ## What the callee has kept of its caller -/
 
 /-- The roots row of level `i` of `s`'s activations (`0`: the current one at the op after its
