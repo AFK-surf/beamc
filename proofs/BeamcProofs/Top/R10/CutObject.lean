@@ -23,9 +23,7 @@ that `LoadsImage.thunkReturn` is not about an empty range.
 * The model is `LoadsImageWitness.modelF0`'s, over this object: no BIF, GC or message events, and a fail-stop at every
   runtime entry. So `THUNK-RETURN` holds because the instance stops there, not because a runtime call returns, and
   nothing here is evidence that beamrt satisfies the premises (`META-RT`, `TCB-ORACLE`, `CUT-RT-EVIDENCE`).
-  Nor is `THUNK-RETURN`'s returning branch shown satisfiable on a CUT object: `ThunkReturnLive.loadsImage_live` has
-  runtime calls that return (`ApplyMfaPacked` and `Yield`), but on the F0 object. A model of this object whose runtime
-  returns is owed before `Stmt.endToEnd` takes the CUT conjunct (V5, `SCOPE-CUTSWITCH`).
+  `Top/R10/CutObjectLive.lean` has a model of this object whose `ApplyMfaPacked` and `Yield` calls return.
 * Nothing arrives in the model's world, which has one state, so `FetchCommuteAtBoot` holds for that reason;
   `Spec/FetchCommute.lean` has a runtime where a message does arrive.
 * The two premises on the driver are not in `premises_r10`. `FixedModelCut` is satisfiable
