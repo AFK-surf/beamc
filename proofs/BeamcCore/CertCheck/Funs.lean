@@ -29701,7 +29701,10 @@ def certcheck_mach.runtime_left_leaf
     ok (¬ b)
   | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
-  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ =>
+    let s := alloc.vec.Vec.deref st.terms
+    let b ← certcheck_mach.contains s n
+    ok (¬ b)
   | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
@@ -76420,7 +76423,12 @@ def mach_verify.cert.cut_shape_why
                         then
                           let b11 ← mach_verify.cert.reg_roots_saved fx.mf
                           if b11
-                          then ok 0#u16
+                          then
+                            let b12 ←
+                              alloc.vec.Vec.is_empty fx.mf.jump_tables
+                            if b12
+                            then ok 0#u16
+                            else ok 116#u16
                           else ok 115#u16
                         else ok 114#u16
                     else ok 112#u16

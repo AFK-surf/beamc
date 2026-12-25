@@ -80,7 +80,7 @@ pub struct CertReject {
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
 /// `"unknown"` outside its codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
-/// array, which Aeneas does not translate. The cut route's own codes (102 to 115,
+/// array, which Aeneas does not translate. The cut route's own codes (102 to 116,
 /// `check_func_struct`) have no text here: that route answers `CUT_STRUCT` only.
 pub fn why_text(why: u16) -> &'static str {
     match why {
@@ -2683,7 +2683,7 @@ fn row_step(n: u32, add: usize) -> (u32, bool) {
 
 /// **CUT-STRUCT-UNCHECKED**: the structural part of [`check_func_cert`], every check that reads
 /// neither the certificate's rows nor the selection's equivalence with the source (reason codes
-/// 51, 52, 59, 64, 67, 68, 69, 60, 58, 54, 55, 57, 65, 70, 71, then 61, 62, 63, 66, and 102, 103, 105 to 115). The cut route
+/// 51, 52, 59, 64, 67, 68, 69, 60, 58, 54, 55, 57, 65, 70, 71, then 61, 62, 63, 66, and 102, 103, 105 to 116). The cut route
 /// (`certcheck_mach::check_function_cut`) runs it before the segment producer; the strict route runs the
 /// same checks inside `check_func_cert`. Both call the same named predicates; only the inline
 /// comparisons of the prelude appear twice (ids, module, parameter count, op count, the label
@@ -2829,7 +2829,7 @@ fn classes_ok_cut(fx: &Fx) -> bool {
     fx.a.lr || float_neg_xmm(&fx.mf.ops)
 }
 
-/// The checks only the cut route makes (102, 103, 105 to 115): the reason code of the first that
+/// The checks only the cut route makes (102, 103, 105 to 116): the reason code of the first that
 /// fails, 0 when all pass. `nfuncs`: the program's functions.
 fn cut_shape_why(target: Target, nfuncs: usize, fx: &Fx) -> u16 {
     if !call_frames_ok(target, fx) {
@@ -2870,6 +2870,10 @@ fn cut_shape_why(target: Target, nfuncs: usize, fx: &Fx) -> u16 {
     }
     if !reg_roots_saved(&fx.mf) {
         return 115;
+    }
+    // MACHEV-JUMP-TABLE: the machine model has no table dispatch, so no function has a table.
+    if !fx.mf.jump_tables.is_empty() {
+        return 116;
     }
     0
 }
@@ -4292,6 +4296,23 @@ mod struct_tests {
             regalloc_source: RegAllocSource::Baseline,
             prims: alloc::vec::Vec::new(),
         }
+    }
+
+    /// MACHEV-JUMP-TABLE (116): a function with a jump table is refused, whether nothing dispatches
+    /// through the table (116) or an indirect jump does (105, which runs first).
+    #[test]
+    fn a_jump_table_is_refused() {
+        let p = low();
+        let why = |ops: alloc::vec::Vec<MachOp>, tables| {
+            let mut m = mf(ops, 1);
+            m.jump_tables = tables;
+            check_func_struct(&p, 0, Target::LinuxX86_64, &m).map_err(|e| e.why)
+        };
+        let table = || alloc::vec![crate::mach::JumpTable::dense(0, alloc::vec![0])];
+        let plain = || alloc::vec![MachOp::Label(0), MachOp::Trap];
+        assert_eq!(why(plain(), alloc::vec::Vec::new()), Ok(()));
+        assert_eq!(why(plain(), table()), Err(116));
+        assert_eq!(why(alloc::vec![MachOp::Label(0), MachOp::TailJmpInd { reg: 0 }], table()), Err(105));
     }
 
     /// CUT-STRUCT-UNCHECKED: a well-formed function passes; a wrong parameter count (64), a label
