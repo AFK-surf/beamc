@@ -46,13 +46,14 @@ fn missing_or_mislabelled_certificates_are_refused() {
     assert_eq!(stage(&w), Err("cut_check"));
 }
 
-/// CUT-NO-LITERAL-LEA: Route B proves only that a literal's symbol `beamc_lit_n` is loaded, not
-/// that the object there is literal `n` (ISA-DATA-RELOC), so a function that takes a literal-pool
-/// address (`LeaSym _ (Literal _)`) is refused (`CUT_LITERAL_LEA`), as the strict route refuses
-/// it (reason 69). F0's selection with a dead scratch write put before a `Ret`: as a `MovRI` it is
-/// accepted, as a literal's `LeaSym` it is refused.
+/// LITERAL-ADDR-73: a function that takes the address of a literal (`LeaSym _ (Literal n)`) is
+/// accepted only when the literal proof covers literal `n` (`cert::literal_lea_ok`); a number
+/// that is no literal of the program is not covered, and is refused (`CUT_LITERAL_LEA`), as the
+/// strict route refuses it (reason 69). F0 has no literals: its selection with a dead scratch
+/// write put before a `Ret` is accepted as a `MovRI` and refused as the `LeaSym` of literal 0.
+/// (Compiled functions that take a covered or an uncovered literal: `cut_literal.rs`.)
 #[test]
-fn a_literal_pool_address_is_refused_by_route_b() {
+fn the_address_of_no_literal_of_the_program_is_refused_by_route_b() {
     use beamc_core::certcheck_mach::{check_function_cut, CUT_LITERAL_LEA};
     use beamc_core::mach::{MachOp, SymRef};
     let (low, mach) = beamc_core::certified_selection(&[F0], X86, &ProgramWitness::default()).expect("certified selection");
@@ -117,18 +118,23 @@ fn the_driver_builds_what_route_b_accepts_and_nothing_else() {
     other.text[0] ^= 1;
     assert!(beamc_driver::write_object_with(&other, built.certified.as_ref()).is_err(), "other code than core's");
 
-    // f0lit takes a literal-pool address, which Route B refuses (`CUT_LITERAL_LEA`) and the strict
-    // route accepts: no strict build in its place.
+    // Route B refuses `cv_switch` and the strict route accepts it: no strict build in its place.
+    // (When Route B comes to accept it, take another program it refuses.)
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let lit = std::fs::read(root.join("../../tests/fixtures/f0lit/f0lit.beam")).expect("fixture");
-    let e = build(&lit).map(|_| ()).expect_err("Route B refuses f0lit");
-    assert_eq!(e.stage, "cut_check");
-    assert!(e.message.contains("f0lit:"), "the refusal names the function: {}", e.message);
-    // Where both routes accept, the images are equal.
-    let both = std::fs::read(root.join("tests/e2e_fixtures/e2e_family_none.beam")).expect("fixture");
-    let b = build(&both).expect("Route B accepts it").program;
+    let refused = std::fs::read(root.join("../../tests/fixtures/stage/cv_switch.beam")).expect("fixture");
+    let e = build(&refused).map(|_| ()).expect_err("Route B refuses cv_switch");
+    assert_eq!(e.stage, "cut_cert");
+    assert!(e.message.contains("cv_switch:"), "the refusal names the function: {}", e.message);
+    // Where both routes accept, the images are equal; `f0lit` takes a literal's address.
+    let both: Vec<Vec<u8>> = ["tests/e2e_fixtures/e2e_family_none.beam", "../../tests/fixtures/f0lit/f0lit.beam"]
+        .iter()
+        .map(|p| std::fs::read(root.join(p)).expect("fixture"))
+        .collect();
+    let b: Vec<_> = both.iter().map(|raw| build(raw).expect("Route B accepts it").program).collect();
     beamc_driver::set_cut_switch(false);
-    build(&lit).expect("the strict route accepts f0lit");
-    assert_eq!(build(&both).expect("the strict route accepts it").program, b);
+    build(&refused).expect("the strict route accepts cv_switch");
+    for (raw, b) in both.iter().zip(&b) {
+        assert_eq!(&build(raw).expect("the strict route accepts it").program, b);
+    }
     beamc_driver::set_certified_build(false);
 }

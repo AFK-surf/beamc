@@ -19,7 +19,7 @@ open BeamcCore.Opt BeamcCore.Mach
 open BeamcProofs.Top
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok add1_ok)
 
-/-- Induction over an Aeneas `loop` on a measure (as `NoLiteralLeaCut`'s). -/
+/-- Induction over an Aeneas `loop` on a measure (as `CutCtxOf`'s). -/
 private theorem loop_ind {α β} (body : α → Result (ControlFlow α β)) (μ : α → Nat) (I : α → Prop)
     (Q : β → Prop)
     (hstep : ∀ x, I x → (∀ y, body x = ok (done y) → Q y) ∧
