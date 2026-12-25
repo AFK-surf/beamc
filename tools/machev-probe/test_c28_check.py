@@ -11,7 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
 
 PRE = {"young_lo": 0x1000, "hp": 0x1100, "mso_other": 0,
-       "ranges": [["young", 0x1000, 0x100, "y"], ["old", 0x9000, 0x80, "o"], ["frags", 0x5018, 0x40, "f"]],
+       "ranges": [["young", 0x1000, 0x100, "y"], ["old", 0x9000, 0x80, "o"], ["frags", 0x5018, 0x40, "f"],
+                  ["pterm", 0x6818, 0x40, "p"]],
        "bins": [[0x7000, 0x8000, 100, "b"]], "cells": [[0x1010, 0x7000, 64]]}
 
 def ev(post_edit=None, rehash_edit=None, gc=0):
@@ -42,6 +43,10 @@ CASES = [  # (name, event, red?, undecided?)
     ("young start moved", ev(post_edit=setk("young_lo", 0x2000)), True, False),
     ("old top lowered", ev(post_edit=lambda p: p["ranges"].__setitem__(1, ["old", 0x9000, 0x40, "o"])), True, False),
     ("fragment chunk freed", ev(post_edit=lambda p: p["ranges"].pop(2)), True, False),
+    ("persistent_term slab replaced or erased by another process (retired, still there)",
+     ev(post_edit=lambda p: p["ranges"].__setitem__(3, ["pterm-retired", 0x6818, 0x40, "p"])), False, False),
+    ("persistent_term word changed", ev(rehash_edit=lambda r: r["ranges"].__setitem__(3, "p!")), True, False),
+    ("persistent_term slab dropped", ev(post_edit=lambda p: p["ranges"].pop(3)), True, False),
     ("binary left the MSO list", ev(post_edit=setk("bins", [])), True, False),
     ("collection inside the call", ev(gc=1), True, False),
     ("binary used lowered", ev(post_edit=lambda p: p["bins"].__setitem__(0, [0x7000, 0x8000, 60, "b"])), True, False),
@@ -65,4 +70,4 @@ for name, e, red, und in CASES:
 if errors:
     print("C28 negative control FAILED:\n  " + "\n  ".join(errors))
     sys.exit(1)
-print("C28 negative control: %d cases ok (4 kept views pass, 12 shrunk views red, 3 unreadable undecided)" % len(CASES))
+print("C28 negative control: %d cases ok (5 kept views pass, 14 shrunk views red, 3 unreadable undecided)" % len(CASES))

@@ -1,6 +1,6 @@
 # Extracted functions no program of scripts/stage-programs*.txt executes; written by scripts/stage-cover.py, which says
 # what the columns are. Constants and derived impls are not listed.
-# Measured on the git trees: crates/beamc-core f6b96bccee2c60d217489be098eed6c6f82ef515, proofs/BeamcCore 0066534fe4a6beb1adb2efb645adb14cf941f8bb
+# Measured on the git trees: crates/beamc-core 53a76fd1d7a6e09a5d0723ef9cd639aa35e4cee2, proofs/BeamcCore 46bdac7889e09d22ecd41dc793255134d34493f9
 slice	state	scope	function
 Attach	orch-diff	certified	beamc_core::module_reflection::link_reflection
 CertCheck	not executed	cut	<beamc_core::certcheck_word::Lits>::has
@@ -23,18 +23,12 @@ CertCheck	not executed	cut	beamc_core::certcheck_derive::words_eq
 CertCheck	not executed	cut	beamc_core::certcheck_mach::addr_tree
 CertCheck	not executed	cut	beamc_core::certcheck_mach::addr_tree_node
 CertCheck	not executed	cut	beamc_core::certcheck_mach::is_immediate_word
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::after_reduction_header
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::binary_rule
 CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::const_node
 CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::defines_const
 CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::fix_lit
 CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::fixnum_fact
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::handler_at
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::hdr_none_of
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::hdr_says
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::lands_on
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::masked_word
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::masked_word_says
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::is_call_bif
+CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::loc_node
 CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::same_val_type
 CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::unborn_results
 CertCheck	not executed	cut	beamc_core::certcheck_mach::slot_carries
@@ -42,6 +36,8 @@ CertCheck	not executed	cut	beamc_core::certcheck_mach::term_result_op
 CertCheck	not executed	cut	beamc_core::certcheck_word::eq_lit
 CertCheck	not executed	cut	beamc_core::certcheck_word::is_small
 CertCheck	not executed	cut	beamc_core::certcheck_word::no_ovf
+CertCheck	not executed	cut	beamc_core::encode::bs_kind_code
+CertCheck	not executed	cut	beamc_core::encode::put_bytes_padded
 CertCheck	not executed	cut	beamc_core::mach_verify::cert::float_commutes
 CertCheck	not executed	cut	beamc_core::mach_verify::cert::int_cond
 CertCheck	not executed	cut	beamc_core::mach_verify::linear::table::admitted_prim_at
@@ -49,6 +45,7 @@ CertCheck	not executed	cut	beamc_core::mach_verify::linear::table::prim_fail_sen
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::call_ind
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::float_un
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::four
+CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_desc_before
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_exc_value
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_query_call
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::rt_exc_value
@@ -434,6 +431,8 @@ Orch	orch-diff	certified	beamc_core::reflection_etf::u32_at
 Orch	orch-diff	certified	beamc_core::reflection_etf::u8_at
 Orch	orch-diff	certified	beamc_core::same_exports
 Orch	orch-diff	certified	beamc_core::same_strings
+Verify	guarded	certified	beamc_core::encode::bs_kind_code
+Verify	guarded	certified	beamc_core::encode::put_bytes_padded
 Verify	guarded	certified	beamc_core::encode::verify::a64::branch_target
 Verify	guarded	certified	beamc_core::encode::verify::a64::local_target
 Verify	guarded	certified	beamc_core::encode::verify::a64::sext

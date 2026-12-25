@@ -51,7 +51,11 @@ CONTROL_DIFFERS = {"cert.x86.select", "cert.x86.verify", "cert.a64.select", "pro
 # answers yes or no also refused at least once.
 ODD_SELECTS = ["key_unsigned_wide", "key_int_wide", "key_literal", "label_zero", "label_kind", "no_pair", "one_pair", "odd_items", "fail_zero", "subject_y", "subject_typed_y", "no_list", "two_operands"]
 # The programs `mutants.rs` changes for one check of the cut route each, and the code that check refuses with.
-ODD_CUTS = {"cert.x86.cut_csr_base": 60, "cert.x86.cut_jump_table": 74, "cert.x86.cut_bif_cmp_raw": 60, "cert.x86.cut_heap_check": 60, "cert.x86.cut_stub_words": 60}
+ODD_CUTS = {"cert.x86.cut_csr_base": 60, "cert.x86.cut_jump_table": 74, "cert.x86.cut_bif_cmp_raw": 60, "cert.x86.cut_heap_check": 60, "cert.x86.cut_stub_words": 60, "cert.x86.cut_exc_key": 42}
+# The programs with a tail call while a `try` of its frame is open, one for each of the five opcodes: the extracted lifter has the check once for each.
+OPEN_TAILS = [f"cert.lift@cv_tail_{call}.changed" for call in ("call", "only", "ext", "ext_only", "apply")]
+# The program whose cut the check refuses only for direct calls of builtins outside `ADMITTED` (#2384), and the code of any refusal by the producer.
+NOT_ADMITTED = ("cert.x86.cut@otp:KEMAlgorithmInformation-2023", 70)
 ISAS = [f"{route}.{isa}" for route in ("cert", "prod") for isa in ("x86", "a64")]
 ACCEPTS = ["bif_table", "inflate", "cert.macho.tables", "library_ints", "library_texts", "library_pairs", "sort", "strict_table", "object_tables", "object_tables_deflated", "cert.x86.packed_tables", "cert.x86.plain_verify", "prod.x86.plain_verify", "cert.ssa_lift", "cert.ssa_verify", "cert.ssa_wf", "cert.ssa_narrow", "cert.ssa_lower", "cert.ssa_prod_lower", "cert.odd_select.key_unsigned", "cert.odd_select.subject_typed", "cert.ssa_made.x86.select", "cert.ssa_made.x86.strict", "cert.ssa_changed.x86.select",
            "cert.x86.glued_tables", "cert.x86.glued_literals", "decode", "strip", "fragment", "cert.lift", "cert.narrow", "cert.wf", "cert.lower", "prod.lift", "prod.optimize", "prod.lower",
@@ -173,6 +177,8 @@ def compare(rust, lean):
                 if isinstance(r["stages"][name], dict) and "Err" in r["stages"][name]:
                     for at in (kind(name), f"{kind(name)}@{r['id']}"):
                         refusals[at].add(r["stages"][name]["Err"])
+                if name == "cert.x86.cut" and isinstance(r["stages"][name], dict):
+                    refusals[f"{name}@{r['id']}"].add(r["stages"][name]["Ok"][1])
                 # A program the cut check refuses unchanged does not show which check refuses the changed one.
                 if name in ODD_CUTS and outcome(name, r["stages"][name]) == "Err" and outcome("cert.x86.cut", r["stages"].get("cert.x86.cut")) == "Ok":
                     refusals[name].add(r["stages"][name]["Ok"][1])
@@ -208,6 +214,8 @@ def self_test():
         cut = {"id": "m", "stages": {"cert.x86.cut": {"Ok": [3, code]}, "cert.x86.cut_csr_base": {"Ok": [0, 60]}, "cert.x86.cut_jump_table": {"Ok": [3, 0]}}}
         _, table, refusals = compare([cut], iter([cut]))
         assert table["cert.x86.cut_csr_base"]["Err"] == table["cert.x86.cut_jump_table"]["Ok"] == 1 and refusals["cert.x86.cut_csr_base"] == counted
+    panics = {"id": "m", "stages": {"cert.x86.cut": "Panic"}}
+    assert not compare([panics], iter([panics]))[0]
     print("stage-diff self-test: ok")
 
 
@@ -252,6 +260,8 @@ def main():
         missing = [f"{k}: never accepted" for k in ACCEPTS if not table[k]["Ok"]] + [f"{k}: never refused" for k in REFUSES if not table[k]["Err"]]
         missing += [f"{at}: never refused with '{message}'" for _, at, message, _ in guarded() if at != "-" and not any(message in m for m in refusals[at])]
         missing += [f"{k}: never refused with code {code}" for k, code in ODD_CUTS.items() if code not in refusals[k]]
+        missing += [f"{at}: not refused for the open handler" for at in OPEN_TAILS if not any("tail call inside an exception handler region" in m for m in refusals[at])]
+        missing += [f"{NOT_ADMITTED[0]}: not refused with {NOT_ADMITTED[1]}"] if NOT_ADMITTED[1] not in refusals[NOT_ADMITTED[0]] else []
         if missing:
             print("stage-diff: not every stage was compared: " + "; ".join(missing))
             sys.exit(2)

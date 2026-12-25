@@ -333,9 +333,12 @@ structure Proc (W : Type) where
   youngLo : BitVec 64
   /-- Heap words outside the young generation: the old generation, `ProcHeap.overflow`
   (`HeapFrag`, where runtime allocation goes when the young generation is full), the GC survivor
-  fragments `ProcHeap.survivors` (survivors that did not fit the new young block) and the message
-  fragments (attached, `ProcHeap.frags`, and still queued in the mailbox). Only grows, except
-  under a collection. -/
+  fragments `ProcHeap.survivors` (survivors that did not fit the new young block), the message
+  fragments (attached, `ProcHeap.frags`, and still queued in the mailbox) and the `persistent_term`
+  slabs the process has borrowed a value from (`ets/pterm.rs`, `persistent_term:get`): shared with
+  other processes, never written after they are published. Only grows, except under a collection of
+  this process: replacing or erasing the value, by this process or another, does not free a slab
+  still borrowed. -/
   off : Mem
   /-- Off-heap binary payloads up to their published length. Only grows. -/
   bins : Nat → Option (List UInt8)

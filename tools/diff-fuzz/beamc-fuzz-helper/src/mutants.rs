@@ -1078,10 +1078,10 @@ pub fn image(image: &CompiledProgram, seed: u64) -> CompiledProgram {
 
 /// `m` changed in one place each, for one check of the cut route each. Some program of `scripts/stage-programs.txt` is refused
 /// only by that check: without it the changed program is accepted (`f0` for `csr_base` and `jump_table`,
-/// `KEMAlgorithmInformation-2023` for `bif_cmp_raw`, `oracle_world_info` for the others). The certificates of `m` still fit.
+/// `call_exc` for `bif_cmp_raw` and `exc_key`, `oracle_world_info` for the others). The certificates of `m` still fit.
 pub fn odd_cuts(m: &PhysMachProgram) -> Vec<(&'static str, PhysMachProgram)> {
     let mut out = Vec::new();
-    for (what, change) in [("csr_base", csr_base as fn(&mut PhysMachProgram) -> Option<()>), ("jump_table", jump_table), ("bif_cmp_raw", bif_cmp_raw), ("heap_check", heap_check), ("stub_words", stub_words)] {
+    for (what, change) in [("csr_base", csr_base as fn(&mut PhysMachProgram) -> Option<()>), ("jump_table", jump_table), ("bif_cmp_raw", bif_cmp_raw), ("heap_check", heap_check), ("stub_words", stub_words), ("exc_key", exc_key)] {
         let mut p = m.clone();
         if change(&mut p).is_some() {
             out.push((what, p));
@@ -1156,4 +1156,31 @@ fn stub_words(m: &mut PhysMachProgram) -> Option<()> {
     let at = f.ops.iter().position(gc_alloc)?;
     f.ops.insert(at, MachOp::MovRR { dst: words, src: beamc_core::mach::X86_ARGS[0] });
     Some(())
+}
+
+/// A builtin call in a `try` whose exception leaves the function: before the branch to the handler, one to a block that returns
+/// THE_NON_VALUE. The producer folds it, so the steps stay the same, and only the call's barrier key differs (U1-EXC-KEY,
+/// `segprod::own_check`).
+fn exc_key(m: &mut PhysMachProgram) -> Option<()> {
+    let cret = beamc_core::mach::X86_REGS.cret;
+    let non_value = beamc_core::abi::TERM_THE_NON_VALUE;
+    for f in m.functions.iter_mut().filter(|f| f.frame_size > 0) {
+        // Its own check: the branch after a direct builtin call goes to code that does not answer THE_NON_VALUE.
+        let own = |w: &[MachOp]| match w {
+            [MachOp::CallFunc { func, .. }, MachOp::CmpRI { a, imm }, MachOp::Jcc { cond: Cond::Eq, label }] => {
+                let at = f.ops.iter().position(|o| *o == MachOp::Label(*label)).unwrap_or(f.ops.len());
+                let first = f.ops[at..].iter().find(|o| !matches!(o, MachOp::Label(_)));
+                *func == u32::MAX - 4 && *a == cret && *imm as i64 as u64 == non_value && first != Some(&MachOp::MovRI { dst: cret, imm: non_value })
+            }
+            _ => false,
+        };
+        let Some(at) = f.ops.windows(3).position(own) else { continue };
+        let Some(exit) = f.ops.iter().find(|o| matches!(o, MachOp::FrameExit { .. })).cloned() else { continue };
+        let label = f.num_labels;
+        f.num_labels += 1;
+        f.ops.insert(at + 2, MachOp::Jcc { cond: Cond::Eq, label });
+        f.ops.extend([MachOp::Label(label), MachOp::MovRI { dst: cret, imm: non_value }, exit, MachOp::Ret]);
+        return Some(());
+    }
+    None
 }

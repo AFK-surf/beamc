@@ -117,7 +117,7 @@ def back (broken : Bool) (c : Case) (route : String) (cert : Bool) (low : BeamcC
       if let some certs ← input (α := alloc.vec.Vec BeamcCore.Opt.certfmt.Cert) c s!"{route}.{isa}.cut_certs" then
         let _ ← total s!"{route}.{isa}.cut"
           (BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut low target m certs.deref)
-        for what in ["csr_base", "jump_table", "bif_cmp_raw", "heap_check", "stub_words"] do
+        for what in ["csr_base", "jump_table", "bif_cmp_raw", "heap_check", "stub_words", "exc_key"] do
           if let some changed ← input (α := BeamcCore.Mach.mach.PhysMachProgram) c s!"{route}.{isa}.odd_{what}" then
             let _ ← total s!"{route}.{isa}.cut_{what}"
               (BeamcCore.CertCheck.certcheck_mach.path_check.check_program_cut low target changed certs.deref)

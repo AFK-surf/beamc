@@ -1148,7 +1148,7 @@ fn builtins_answer_through_the_thunks() {
         let map = crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))]);
         // The answer (`_`: a number), or what it raises.
         type Case<'a> = (&'a str, &'a str, Vec<Eterm>, Result<&'a str, (u64, &'a str)>);
-        let cases: [Case; 19] = [
+        let cases: [Case; 21] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1168,6 +1168,8 @@ fn builtins_answer_through_the_thunks() {
             ("persistent_term", "put", vec![Eterm::OK, Eterm::OK], Ok("ok")),
             ("ets", "lookup", vec![table, Eterm::OK], Ok("[{ok,1}]")),
             ("ets", "lookup_element", vec![table, Eterm::OK, Eterm::small(2)], Ok("1")),
+            ("persistent_term", "get", vec![Eterm::OK], Ok("ok")),
+            ("persistent_term", "get", vec![Eterm::small(8), Eterm::TRUE], Ok("true")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1478,6 +1480,106 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
         assert_eq!(parts.overlaps(p), [""; 0]);
         heap::register_literal_area(at, 8);
         assert_eq!(parts.overlaps(p).len(), 1);
+    });
+}
+
+/// A value that `persistent_term:get/1` hands out is the stored words themselves. Here another thread replaces and
+/// erases them all the time, also while the process asks and while it collects: what the process holds stays word
+/// for word where it was until it collects, and equal after that.
+#[test]
+fn a_borrowed_term_stays_while_another_replaces_it() {
+    const ROUNDS: usize = 600;
+    const HELD: usize = 6;
+    in_a_process_alone("rt_calls::tests::a_borrowed_term_stays_while_another_replaces_it", |p| {
+        bif::link_all_bif_families();
+        let key = crate::atom!("lent");
+        // What the other thread stores: terms of its own, which no collection here moves.
+        let stored = ["lent_0", "lent_1", "lent_2", "lent_3"].map(|name| {
+            let name = crate::atom::atom(name);
+            borrow(p, name, name.0 as u8);
+            crate::ets::pterm::get(name.0).unwrap()
+        });
+        let shown = stored.each_ref().map(|slab| show(Eterm(slab.term())));
+        let slots: [Eterm; HELD] = core::array::from_fn(|i| Eterm::small(i as i64));
+        let get = direct_key("persistent_term", "get", 1).unwrap();
+        // (Not on this stack, every word of which `call` compares.)
+        let allowed = &*Box::new(AtomicUsize::new(0));
+        let [begun, changed, begun_before, changed_after, changed_before, begun_after] = &MEANWHILE;
+        // How often a change began or ended while a thunk ran: of get, of a collection.
+        let (mut in_get, mut in_collection, mut answers, mut moved) = (0, 0, std::collections::BTreeSet::new(), 0);
+        let mut held: [Option<usize>; HELD] = [None; HELD];
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                for i in 0.. {
+                    // A few changes at a time, or what is retired would only grow.
+                    while i >= allowed.load(Ordering::SeqCst) {
+                        std::hint::spin_loop();
+                    }
+                    if allowed.load(Ordering::SeqCst) == usize::MAX {
+                        break;
+                    }
+                    begun.fetch_add(1, Ordering::SeqCst);
+                    if i % 5 == 4 {
+                        crate::ets::pterm::erase_term(None, key);
+                    } else {
+                        crate::ets::pterm::put_term(None, key, Eterm(stored[i % 5].term()), false);
+                    }
+                    changed.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+            // The other thread ends also when a check here fails.
+            struct Over<'a>(&'a AtomicUsize);
+            impl Drop for Over<'_> {
+                fn drop(&mut self) {
+                    self.0.store(usize::MAX, Ordering::SeqCst);
+                }
+            }
+            let _over = Over(allowed);
+            let differ = |a: &AtomicUsize, b: &AtomicUsize| a.load(Ordering::SeqCst) != b.load(Ordering::SeqCst);
+            let meanwhile = || usize::from(differ(begun_before, begun_after) || differ(changed_before, changed_after));
+            for r in 0..ROUNDS {
+                allowed.fetch_add(3, Ordering::SeqCst);
+                let answer = Eterm(call(p, beamrt_call_bif_direct as *const (), [get, key.0, 0, 0]));
+                in_get += meanwhile();
+                if answer == Eterm::THE_NON_VALUE {
+                    assert_eq!(raised(p).0, abi::EXC_ERROR);
+                } else {
+                    let what = shown.iter().position(|text| *text == show(answer)).expect("one of those stored");
+                    p.dict.put(slots[r % HELD], answer);
+                    held[r % HELD] = Some(what);
+                    answers.insert(what);
+                }
+                let parts = HeapParts::now(p);
+                // What is lent is listed: a borrow that was not recorded would show here.
+                let lent = |(what, start, words): &(&str, usize, Vec<u64>)| {
+                    *what == "a persistent term" && (*start..start + 8 * words.len()).contains(&answer.ptr_addr())
+                };
+                assert!(answer == Eterm::THE_NON_VALUE || parts.words.iter().any(lent), "round {r}");
+                (0..200).for_each(|_| std::hint::spin_loop());
+                crate::ets::pterm::request_reap();
+                crate::ets::pterm::reap();
+                assert_eq!(HeapParts::now(p).lost_since(&parts), [""; 0]);
+                assert_eq!(parts.overlaps(p), [""; 0]);
+                if r % 4 == 3 {
+                    scheduler::fetch_signals(p);
+                    let before = slots.map(|slot| p.dict.get(slot));
+                    // Full, so that a word is enough to collect. (Asking for more than is free grows the heap each time.)
+                    let top = p.ctx.heap_top();
+                    p.ctx.set_heap_limit(top);
+                    allowed.fetch_add(8, Ordering::SeqCst);
+                    call(p, beamrt_gc_alloc_thunk as *const (), [1, 0, 0]);
+                    in_collection += meanwhile();
+                    moved += slots.iter().zip(before).filter(|(slot, before)| p.dict.get(**slot) != *before).count();
+                }
+                for (slot, what) in slots.iter().zip(&held) {
+                    if let Some(what) = what {
+                        assert_eq!(show(p.dict.get(*slot).unwrap()), shown[*what], "round {r}");
+                    }
+                }
+            }
+        });
+        println!("changes {changed:?}: during {in_get} gets, {in_collection} collections; answers {answers:?}; {moved} terms moved");
+        assert!(in_get > 0 && in_collection > 0 && answers.len() == stored.len() && moved > 0);
     });
 }
 
@@ -2389,7 +2491,7 @@ fn while_another_sends<R>(
     // Not on this stack, every word of which `call` compares.
     let shared = Box::new((AtomicBool::new(false), AtomicBool::new(false)));
     let (go, over) = &*shared;
-    let [begun, sent, from, to] = &MEANWHILE;
+    let [begun, sent, from, to, ..] = &MEANWHILE;
     let (result, meanwhile) = std::thread::scope(|threads| {
         threads.spawn(|| {
             for i in 0..ALL {
