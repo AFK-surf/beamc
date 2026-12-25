@@ -4,6 +4,9 @@ import BeamcProofs.Top.Narrow
 /-! **`liftHop_f0_wired` (LV, for V5's top assembly).** `liftHop_f0_closed` with the inputs the
 narrow certified build gives taken from its run, so that only the runtime's BIF table remains.
 
+The headline no longer uses it: `General.liftHop_all` is `liftHop_of_shape` at the run. It is kept as the
+hop over the admission table alone (`LiftAdmit.admittedSpecs`) until an opcode outside that table is admitted.
+
 | `liftHop_f0_closed` input | here |
 |---|---|
 | `narrow` | `CompileSpec certifiedMode`'s `narrow` field (`check_narrow` in the certified build), at `real.beam = st.beam` |
