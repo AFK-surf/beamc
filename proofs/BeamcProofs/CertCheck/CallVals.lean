@@ -432,7 +432,9 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci))
     (no : W.arF.overflow = false) (pre : W.arF.nodes.val <+: y.1.nodes.val)
     {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) {func n : U32}
-    (hop : cl.op = .CallFunc func n) (direct : func.val < 4294967040) {sigs : Sigs} (wf : WfTyped sigs X.f) :
+    (hop : cl.op = .CallFunc func n) (direct : func.val < 4294967040) {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) :
     ∃ (σ1 : State World) (tr : BeamcProofs.Spec.Trace) (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
       (ds us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (t : FullSsa.Term) (ps rs : List BeamcCore.Opt.ssa.ValType),
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
@@ -454,7 +456,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
           LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ps[j]
             (argAt cl.pB.ri.args.val pin σt.m j) vs[j] := by
   obtain ⟨np, nr, xs, arW, hopE, himm, haw, gW, hres, nn⟩ := call_words I ne hc hop direct hi
-  obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, hT⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, hT⟩ := hb
   obtain ⟨hseen, hctx, hsp⟩ := callOp_at hT hc hop direct
   rw [hseen] at coh
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -605,6 +607,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd, mvs⟩ := bar_val coh1 fa preA fF
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt envT hnames.2
     (fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v (lt_of_lt_of_le hj preA.length_le) h)
+    (heapTop_at (kept_stop R gcG ht hpc hsg hi (fun _ h => by cases h) fa) zin hreg al8)
   obtain ⟨-, rec2, rec3⟩ := id (hrec psz logZ)
   obtain ⟨bar2, hb2, runs⟩ := SameArgs.pair_barrier_runs hpb
   rw [hbz] at hb2
@@ -612,7 +615,10 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   rw [hkus] at runs
   obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom envT fF.2.2.1 tys
     (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec psz logZ).1 ls hls)) vle
-    (mvs psz (recAt_barrier R gcG ht hy hs hpc hsg hi hte coh1.1 nov0 heldZ)) reads
+    (mvs psz (recAt_barrier R gcG ht hy hs hpc hsg hi hte coh1.1 nov0 heldZ)
+      (past_stop R hi (fun _ h => by cases h) hep mvi hs fF (p3.trans (ext_prefix (p02.trans pc2))) heldZ envT hlit
+        hnames fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v
+          (lt_of_lt_of_le hj (preY.trans preA).length_le) h)) reads
   have l2 : vs.length ≤ args.val.length := l2
   -- the machine's argument locations
   obtain ⟨hlx, wruns⟩ := argWords_runs haw

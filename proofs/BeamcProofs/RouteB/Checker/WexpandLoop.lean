@@ -169,8 +169,7 @@ theorem to_vec_val {α} {s : Slice α} {v : alloc.vec.Vec α}
     (h : alloc.slice.Slice.to_vec (BuiltinClone α) s = ok v) : v.val = s.val := by
   have sp := alloc.slice.Slice.to_vec_spec (BuiltinClone α) s (fun _ _ => rfl)
   rw [h] at sp
-  have e := (Aeneas.Std.WP.spec_ok _).mp sp
-  rw [← e]
+  exact (congrArg Slice.val ((Aeneas.Std.WP.spec_ok v).mp sp)).symm
 
 /-- **`wexpand` is `wexpand_from` with nothing seeded.** -/
 theorem wexpand_eq {ar ar' : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {n ep r : U32} {work work' : U64}

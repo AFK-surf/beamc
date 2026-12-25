@@ -5,6 +5,7 @@ import BeamcProofs.CertCheck.PendFreeStart
 import BeamcProofs.CertCheck.AliveStart
 import BeamcProofs.CertCheck.StartTerms
 import BeamcProofs.CertCheck.TagsWalk
+import BeamcProofs.CertCheck.StartNodes
 
 /-!
 # `Inv` at index 0 (`StartOb`)
@@ -230,10 +231,17 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
       (fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem sd.off a x (vw.1 a x hx))
       (fun x w hx => by rw [hE.2, hvw', hvw]; exact sd.sees x w hx) (hsl E.live cv)
         ⟨fun a x hx => hzi.view a x (vw.1 a x hx), fun t ht => .inl (hst t ht)⟩⟩
+  -- nothing is moved yet
+  have hmv : ∀ {vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {hv' : BeamcProofs.Sim.HeapView},
+      MovedInv X pi ci ar0 w0 vn' ar4 st.moved.val st.epoch npin hv' (ma pi ar0 w0) :=
+    fun m _ _ _ _ _ a q Es' _ _ _ _ _ _ _ => by
+      rw [(BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr).2.1]
+      exact BeamcProofs.CertCheck.MovedWords.pastVal_nil E'
+        (BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr g hov4).epoch
   refine ⟨Zn, _, npin, (by rw [seen_zero (by first | rfl | simp)]; exact hcoS), hzi.zin,
     ⟨hpctx, BeamcProofs.CertCheck.PendFreeStart.vnLane_ret (by rw [hval]; exact hvl), hsl0,
       BeamcProofs.CertCheck.FactDefs.NodeFacts.nil (BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr).1.1
-        (BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr).1.2⟩, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
+        (BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr).1.2, hmv⟩, hpp, ⟨hpf, hsa⟩, ?_, htpc⟩
   intro arS0 psS0 wS0 hs
   obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,
@@ -254,7 +262,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
   refine .inl ⟨cutBlock X ci.val, 0, arS0,
     { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
-      moved := st3.moved, past := st3.past },
+              moved := st3.moved, past := st3.past },
     BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi ar0 w0) (startP env rd lits bf br tr al') ar4 Es,
     ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
     BeamcProofs.CertCheck.PendFreeStart.retEnv_typed (pwT pi ar0 w0) htyped, hlit, hnames, ?_, ?_, ?_, hreach,
@@ -268,7 +276,7 @@ theorem inv0 {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} 
     rw [knp]
     rfl
   · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
-      moved := st3.moved, past := st3.past }
+                              moved := st3.moved, past := st3.past }
       (by simp only; exact kenv) (by simp only; exact krd)
     have hq : ∀ i ∈ ps.env.val, i = ssa_sym.sym.NONE := by
       rw [kenv]

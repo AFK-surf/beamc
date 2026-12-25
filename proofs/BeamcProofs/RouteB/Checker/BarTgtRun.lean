@@ -596,15 +596,20 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
   have I := F.table.inv ci hs
   have ne := F.table.noErr ci hs
   have fwd := F.fwd ci hs
-  obtain ⟨-, -, -, e4, e5, -⟩ := S.shared g hg
+  obtain ⟨eA, -, -, e4, e5, -⟩ := S.shared g hg
   have hA := H.path.2.1
   have ct := H.path.2.2.1
   have pre := F.grow i pi ci ar0 w0 y psT lits hA H.tgt
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) H.event
+  have hin0 : InLen R.T.len k.1 := fun m hm => by
+    have h1 := ret.2.1
+    have h2 := ret.2.2.2.2.2 (kr - 1) (by omega) m hm
+    omega
   -- the source's row there gives one term
   obtain ⟨σ1, tr1, b, j, sb, ds, us, tm, ps, rts, -, -, -, md, -, -, -, -, low, hstep, safe, -, hrets, tyd, -,
     ⟨arS0, psS0, wS0, hsS, preS, rowD⟩, -⟩ := call_vals R0 gcG hA H.tgt H.hpc hs H.iter H.event H.body H.facts H.noNew
-      F.call.lk F.call.lf F.edge.stat I ne F.room pre H.call H.isCall H.direct F.edge.wf
+      F.call.lk F.call.lf F.edge.stat I ne F.room pre H.call H.isCall H.direct F.edge.wf F.edge.heap
+      (by rw [eA]; exact (r.mem k.1 hin0).al8)
   have L := F.callees
   obtain ⟨cf, pcf, vs, hcal, -, -, -⟩ := call_run (runtime := (P.X g).runtime) (code := (P.X g).code) low
     (md.trans L.self) (fun m n a id cf pc h1 h2 => by rw [e4, e5]; exact L.export_ m n a id cf pc h1 h2)

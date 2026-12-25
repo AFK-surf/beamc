@@ -346,7 +346,10 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (fa : Facts ar)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)) (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    {sigs : Sigs} (wf : WfTyped sigs X.f) {xs : Slice U32}
+    {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    {xs : Slice U32}
     (hres : certcheck_mach.resolve_all y.1 y.2.1 xs = ok (args, ar, st))
     (nn : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) {argWord : Nat → BitVec 64}
     (words : ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState},
@@ -362,7 +365,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
           ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∧
       ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs := by
-  obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   rw [hseen] at coh
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hep : st.epoch = y.2.1.epoch := by
@@ -439,6 +442,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd, mvs⟩ := bar_val coh1 fa preA fF
       BeamcProofs.CertCheck.BootShape.termLane side aliveLt envT hnames.2
       (fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v (lt_of_lt_of_le hj preA.length_le) h)
+      (heapTop_at (kept_stop R gcG ht hpc hsg hi (fun _ h => by cases h) fa) zin hreg al8)
     obtain ⟨-, -, rec3⟩ := id (hrec z.2.1 logZ)
     obtain ⟨bar2, hb2, runs⟩ := SameArgs.pair_barrier_runs hpb
     rw [hbz] at hb2
@@ -454,7 +458,10 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       simpa using h
     obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom envT fF.2.2.1 tys
       (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec z.2.1 logZ).1 ls hls)) vle
-      (mvs z.2.1 (recAt_barrier R gcG ht hy hs hpc hsg hi hte coh1.1 nov0 heldZ)) reads
+      (mvs z.2.1 (recAt_barrier R gcG ht hy hs hpc hsg hi hte coh1.1 nov0 heldZ)
+        (past_stop R hi (fun _ h => by cases h) hep mvi hs fF (p3.trans (ext_prefix (p02.trans pc2))) heldZ envT hlit
+          hnames fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v
+            (lt_of_lt_of_le hj (preY.trans preA).length_le) h)) reads
     rw [List.length_replicate] at l1
     have l2 : vs.length ≤ args.val.length := l2
     unfold ArgsRepr
@@ -614,7 +621,10 @@ theorem bif_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (fa : Facts ar)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)) (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    {sigs : Sigs} (wf : WfTyped sigs X.f) {xs : Slice U32}
+    {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    {xs : Slice U32}
     (hres : certcheck_mach.resolve_all y.1 y.2.1 xs = ok (args, ar, st))
     (nn : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) {argWord : Nat → BitVec 64}
     (words : ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState},
@@ -622,7 +632,7 @@ theorem bif_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         ∀ j (hj : j < args.val.length), ρ args.val[j].val = argWord j) :
     ∃ vs, ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs := by
   obtain ⟨_, _, _, _, vs, -, -, -, -, -, -, -, -, -, h⟩ := bif_pair R gcG hA ht hpc hsg hi hte hopE hb hseen fa
-    nnv lk lf stat wf hres nn words
+    nnv lk lf stat wf hreg al8 hres nn words
   exact ⟨vs, h⟩
 
 end BeamcProofs.CertCheck.BifVals

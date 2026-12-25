@@ -173,7 +173,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
       certcheck_mach.path_check.src_walk ar7 f cert ci cert.paths.val[pi.val]
         cert.cut.paths.val[pi.val]
         { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
-          moved := mv, past := pst } w2 =
+                  moved := mv, past := pst } w2 =
         ok (fo, ar8, ps1, w3) ∧
       ((∃ t, fo = .Exit t) ∨ (∃ c r, fo = .Raise c r) ∨ fo = .Bad opt_verify.VALID ∨
        ∃ t a, fo = .Edge t a ∧ cert.cut.paths.val[pi.val].«end» = .Block t ∧

@@ -257,7 +257,7 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
   obtain ⟨a1, a2, cls0, rsn, vc, vr, ar1, arC, stC, h1, h2, rfl, r1, r2, gr, s1, s2, n1, n2⟩ :=
     raise_end_at hsg I en hc hop hy hi
   obtain ⟨hpx, arS0, psS0, wS0, cl, r, arE, psE, wE, arF, wF, hs, hwalk, hra, fF⟩ := walk_raise hA ht hpc hsg hi
-  obtain ⟨Zn, vn, npin, coh, zin, -, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   obtain ⟨Es, arT, σ1, tr, bu, sb, t, A⟩ := src_end R gcG hA ht hpc hsg hi coh al src nl fa lk lf
     BeamcProofs.CertCheck.BootShape.termLane stat (fun _ h => by cases h) (fun _ _ h => by cases h) hs hpx hwalk
   obtain ⟨cls, o, x, hcls, hrow, hread, hden, hln⟩ := src_raise A wf
@@ -265,7 +265,7 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
   have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
     simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
     have := fF.2.1; omega
-  obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk (fun _ h => by cases h)
+  obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk (fun _ h => by cases h)
     rfl g fF
     A.envT A.lit A.names A.link A.vin hreg hret al8
   -- the two words are the registers'

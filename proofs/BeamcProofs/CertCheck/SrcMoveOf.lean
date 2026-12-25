@@ -207,6 +207,7 @@ theorem eventPrem_stay (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {paths : 
       nofail := P.nofail
       br := P.br
       op := P.op
+      mv := P.mv
       gc := fun k hk => ⟨rfl, P.gc k hk⟩
       bar := fun a b d e he => absurd he (nbar a b d e) }
 

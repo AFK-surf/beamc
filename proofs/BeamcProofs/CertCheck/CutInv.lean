@@ -6,6 +6,7 @@ import BeamcProofs.CertCheck.PendPin
 import BeamcProofs.CertCheck.FactDefs
 import BeamcProofs.CertCheck.WalkSide
 import BeamcProofs.CertCheck.RegsIn
+import BeamcProofs.CertCheck.MovedDefs
 import BeamcProofs.RouteB.Checker.EpochOk
 import BeamcProofs.RouteB.Checker.SrcSilent
 import BeamcProofs.RouteB.Checker.SideOf
@@ -129,7 +130,7 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
       Result.ok (st6, (room : Std.I64)) ∧
     arS0 = ar6 ∧
     psS0 = { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
-      moved := st3.moved, past := st3.past }
+                       moved := st3.moved, past := st3.past }
 
 /-- **The src walk of path `pi` at a row boundary**: after `src_walk`'s start `(arS0, psS0, wS0)`
 (the run's, from `path`), blocks `0 … bi-1` and rows `0 … k-1` of block `bi`, in state
@@ -435,6 +436,16 @@ theorem ViewFacts.keep {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.Cer
   · exact .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hu, ty⟩
   · exact .inr ⟨⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩, w, x, (hp _).trans hw, hr, ho.keep hf⟩
 
+/-- `ViewFacts` under more pins. -/
+theorem ViewFacts.pins {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.CertCheck.Region.Zones}
+    {npin npin' : Nat → Option (BitVec 64)} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
+    {v : BeamcProofs.Sim.HeapView} (h : ViewFacts f Zn npin ar st v)
+    (more : ∀ x w, npin x = some w → npin' x = some w) : ViewFacts f Zn npin' ar st v := by
+  refine ⟨h.1, fun t hm => ?_⟩
+  rcases h.2 t hm with h | ⟨k, w, x, hw, hr⟩
+  · exact .inl h
+  · exact .inr ⟨k, w, x, more _ _ hw, hr⟩
+
 /-- **What the walk's environment satisfies** at the walk state `y` (record `psT`) of an activation
 (`WalkEnvS`): the activation's words, and the facts of `y`'s epoch: the run's memories `ma`, a view held
 by the epoch's memory that reads the constant area, what is known of that view (`Vw`: `ViewFacts`), and the
@@ -459,6 +470,35 @@ def SlotMem (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (st : certcheck
     (σt : BeamcProofs.Sim.MachEv.State World) : Prop :=
   cm st.epoch.val st.mem.val.length = some σt.m.mem
 
+/-- **What the walk knows of the values its collections moved** (MOVED-OK) at a state of epoch `cur` whose names are
+`mv`, in the machine's view `hv`: at every arena the src walk of this run goes on in, with the record it carries, the
+closed epochs have valuations at which the names are right (`PastVal`), the epoch's own at the pins. Its view is `hv`
+where it reads the epoch's memory (`trim`). -/
+def MovedInv (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (mv : List (Std.U32 × Std.U32 × Std.U32)) (cur : Std.U32) (npin : Nat → Option (BitVec 64))
+    (hv : BeamcProofs.Sim.HeapView) (ma : Nat → Option BeamcProofs.Sim.Memory) : Prop :=
+  ∀ m, ma cur.val = some m → ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
+    ∀ (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) (Es : Env), EndFacts X.f X.linked a →
+      arS0.nodes.val <+: a.nodes.val → BeamcProofs.SsaSym.Ext.Held q = BeamcProofs.SsaSym.Ext.Held psS0 →
+      EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → ValLinkV ar a vn Es →
+      BeamcProofs.CertCheck.MovedWords.PastVal X.f Es a q mv cur npin
+        (BeamcProofs.CertCheck.MovedWords.trim hv m)
+
+/-- `MovedInv` moves inside an epoch: the arena and the view grow, the names and the pins stay. -/
+theorem MovedInv.keep {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {mv mv' : List (Std.U32 × Std.U32 × Std.U32)} {cur cur' : Std.U32}
+    {npin npin' : Nat → Option (BitVec 64)} {hv hv' : BeamcProofs.Sim.HeapView}
+    {ma : Nat → Option BeamcProofs.Sim.Memory} (h : MovedInv X pi ci ar0 w0 vn ar mv cur npin hv ma)
+    (pre : ar.nodes.val <+: ar'.nodes.val) (em : mv' = mv) (ec : cur' = cur) (hp : ∀ x, npin' x = npin x)
+    (le : hv.Le hv') : MovedInv X pi ci ar0 w0 vn ar' mv' cur' npin' hv' ma := by
+  subst em ec
+  intro m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names link
+  exact (h m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names
+    fun i t v hi hv => link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv).keep hp
+      (BeamcProofs.CertCheck.MovedWords.trim_mono le)
+
 /-- **`Inv`'s conclusion at one walk state** `y` (record `psT`) of path `pi`, with the literals the
 record holds (`psT.lits`: those the branches taken so far gave, less the ones a collection dropped; the
 start contract's own are empty on an accepted certificate, `check_mach_listed` refuses facts):
@@ -468,7 +508,8 @@ the run's prophecies `cm pi ar0 w0` / `ma pi ar0 w0` of path `pi` from the start
 BAR-RES-REPR, LV / P1), no state node or literal reaching a pending result (`PendFree`, LV; P1's
 `PendOK` at a collection) and none alive (`AliveIn`), the zones the machine's (`ZonesIn`) and the pinned `ctx` word its `ctx`
 address, the src side reading the same `vn`, whose lane tags are the values' own (`VnLane`, P1), the prophecy `cm` right
-at the state's own slot (`SlotMem`), the tag and size facts true of the values `vn` gives (`NodeFacts`, BRANCH-FACTS), and the machine position (`TgtPc`, last). -/
+at the state's own slot (`SlotMem`), the tag and size facts true of the values `vn` gives (`NodeFacts`, BRANCH-FACTS), the names of moved values right
+(`MovedInv`, MOVED-OK), and the machine position (`TgtPc`, last). -/
 abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
@@ -485,7 +526,9 @@ abbrev InvBody (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin
       (y.1, y.2.1) ∧
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn ∧
     (pin.ctx = σt.proc.ctxAddr ∧ BeamcProofs.CertCheck.VnLane.VnLane vn ∧ SlotMem (cm pi ar0 w0) y.2.1 σt ∧
-      BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn) ∧
+      BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn ∧
+      MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (ma pi ar0 w0)) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin ∧
     (BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) ∧
       BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch) ∧

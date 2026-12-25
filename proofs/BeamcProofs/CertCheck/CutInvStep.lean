@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.CutInv0
 import BeamcProofs.RouteB.Checker.Walk
 import BeamcProofs.CertCheck.WalkRecord
+import BeamcProofs.CertCheck.WalkEpoch
 import BeamcProofs.CertCheck.HeapRegFrom
 import BeamcProofs.CertCheck.CovIter
 import BeamcProofs.CertCheck.SlotIter
@@ -155,6 +156,28 @@ def PendFreeIter (X : CutCtx World) : Prop :=
     y'.2.2.2.2 = true → BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1) →
     BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y.1, y.2.1) →
     BeamcProofs.CertCheck.PendPin.PendFree psT psT.lits (y'.1, y'.2.1)
+
+/-- **A silent iteration keeps the names of moved values**: only a collection adds any, and it opens an epoch. -/
+theorem iter_silent_moved (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {y y' : BeamcProofs.RouteB.Checker.Walk.WState} (hi : Iter s choices y y') (hr' : y'.2.2.2.2 = true)
+    (hep : y'.2.1.epoch = y.2.1.epoch) : y'.2.1.moved = y.2.1.moved := by
+  have hr := iter_running hi
+  obtain ⟨ar, st, cur, ev, run⟩ := y
+  obtain ⟨ar', st', cur', ev', run'⟩ := y'
+  simp only at hr hr' hep
+  subst hr hr'
+  unfold Iter at hi
+  rcases hs : s.steps.val[cur.step.val]? with _ | stp
+  · have e : st' = st := (iter_nostep hi hs).2
+    show st'.moved = st.moved
+    rw [e]
+  · rcases BeamcProofs.CertCheck.TagsWalk.iter_facts R s choices stp hi hs (fun hf => by cases hf) with
+      ⟨-, k | ⟨_, _, _, _, hg⟩⟩ | ⟨k, -⟩
+    · exact k.1
+    · have := BeamcProofs.CertCheck.WalkEpoch.applyGc_epoch R hg
+      rw [hep] at this
+      omega
+    · exact k.1
 
 /-- **A silent iteration keeps the state's terms**: it is one accepted `apply_writes`, which keeps every region
 field (`applyWrites_regionSame`). -/
@@ -346,6 +369,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     (hseg : X.segs.val[ci.val]? = some s) (hr' : y'.2.2.2.2 = true)
     (pre : y.1.nodes.val <+: y'.1.nodes.val) (terms : y'.2.1.terms = y.2.1.terms)
     (kept : BeamcProofs.CertCheck.FactDefs.FactsKept y.2.1 y'.2.1) (hep : y'.2.1.epoch.val = y.2.1.epoch.val)
+    (moved : y'.2.1.moved.val = y.2.1.moved.val)
     (hb : InvBody X entryCsr pin c cm ma pw W σs σt pi ci ar0 w0 y psT)
     (hop : ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) s choices y y')
     (pf : ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) s choices y y' →
@@ -369,7 +393,8 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     have h2 := h.2.mono (Av' := BeamcProofs.CertCheck.Walk.AliveVal y'.1 psT y.2.1.epoch)
       fun u hu => hu.back hfr.2 pre
     exact ⟨h2.epoch, h2.mem, h2.view, h2.sees, h2.live, h2.known.keep pre terms hkeep kept⟩
-  refine ⟨Zn, vn, npin', hco2, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm, hpc.2.2.2.keep kept pre⟩, hpp.keep pre
+  refine ⟨Zn, vn, npin', hco2, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm,
+      hpc.2.2.2.1.keep kept pre, hpc.2.2.2.2.keep pre moved he hkeep ((hop Zn).prem hr').choose_spec.2.2.2⟩, hpp.keep pre
       (fun x _ => hkeep x), ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
       by rw [he]; exact hfr.2.mono pre⟩,
     ?_, (hop Zn).tgt pin hr' htp⟩
@@ -460,7 +485,8 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
     exact invBody_silent (List.getElem?_eq_getElem hsg) hrun' g.1
       (iter_silent_terms (Reads.ofState σt.m) hi hrun' (fun _ => ba) fa'.2.2.1)
       (BeamcProofs.CertCheck.TagsWalk.iter_factsKept (Reads.ofState σt.m) hi
-        (fun hf => by rw [hrun'] at hf; cases hf) (fun hf => by rw [hrun'] at hf; cases hf)) hep hb
+        (fun hf => by rw [hrun'] at hf; cases hf) (fun hf => by rw [hrun'] at hf; cases hf)) hep
+      (congrArg (·.val) (iter_silent_moved (Reads.ofState σt.m) hi hrun' hep)) hb
       h0
       (fun Zn h hr2 hbw => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h hr2 hbw) sm
   · -- an event restart

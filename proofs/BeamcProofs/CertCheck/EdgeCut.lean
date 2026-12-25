@@ -266,7 +266,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   have hregs : σt'.m.regs = σt.m.regs := by rw [hm]
   have hmem : σt'.m.mem = σt.m.mem := by rw [hm]
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-  obtain ⟨Zn, vn, npin, coh, zin, ⟨hctx, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨hctx, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   -- the walk's end is an edge
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e', hs, hwalk, hte, hp, -, hedge⟩ := src_walk_end hA
   obtain rfl := hte.of_iter ht hpc hsg hi
@@ -306,7 +306,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   refine ⟨σ1, tr, S.run, S.er, S.pk, plus, ?_⟩
   -- the end checks' valuation
   have g : Fr arE arF := EdgeEnd.endLocs_fr hl
-  obtain ⟨st4, E, ρ, er, ev, -, esp, ectx⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk
+  obtain ⟨st4, E, ρ, er, ev, -, esp, ectx⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk
     (fun _ h => by cases h) (psF := { psE with env := v16 }) rfl g fF S.envT S.lit S.names S.link S.vin
     hreg hret al8
   obtain ⟨-, rfl⟩ := EdgeEnd.endRead_of_endSt hes er

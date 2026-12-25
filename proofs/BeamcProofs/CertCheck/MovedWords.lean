@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.GcTgtWalk
+import BeamcProofs.CertCheck.MovedDefs
 import BeamcProofs.CertCheck.AliveStep
 import BeamcProofs.CertCheck.SubstMemo
 import BeamcProofs.RouteB.Checker.AllocWord
@@ -39,42 +40,7 @@ open BeamcProofs.RouteB.Checker.Rule6Args (MovedIsSound)
 open BeamcProofs.RouteB.Checker.MovedFrame
 open BeamcProofs.Opt.Escape (loop_success)
 
-abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
-abbrev P := certcheck_mach.path_check.P
-
-/-! ## One epoch -/
-
-/-- Every pair `(n, k)` of the seed: word node `k` represents the value node `n` in the epoch's view. -/
-def SeedOK (V : Env) (Ew : WEnv) (ρ : Nat → BitVec 64) (a : Arena) (seed : List (U32 × U32)) : Prop :=
-  ∀ p ∈ seed, ∀ v, denote (absArena a) V p.1.val = some v → LaneRepr Ew.view (valLane v) (ρ p.2.val) v
-
-theorem seedOK_nil {V : Env} {Ew : WEnv} {ρ : Nat → BitVec 64} {a : Arena} : SeedOK V Ew ρ a [] :=
-  fun _ h => absurd h List.not_mem_nil
-
-/-- The epoch's allocations, if it has any: its writes `mem` over its memory `M`, from `heap0` up to `heap`, are what
-the machine's view `hv` reads there. -/
-def RegionOK (ρ : Nat → BitVec 64) (hv : HeapView) (M : BeamcProofs.Sim.Memory) (mem : List (U32 × U8 × U32))
-    (heap heap0 : U32) (room : I64) : Prop :=
-  heap ≠ ssa_sym.sym.NONE → heap0 ≠ ssa_sym.sym.NONE → 0 < room.val →
-    (∀ x ∈ mem, x.2.1 = 8#u8) ∧ room.val < 2 ^ 63 - 1 ∧ (ρ heap0.val).toNat ≤ (ρ heap.val).toNat ∧
-      (ρ heap0.val).toNat % 8 = 0 ∧ ∀ x, (ρ heap0.val).toNat ≤ x → x + 8 ≤ (ρ heap.val).toNat →
-        hv.stable x = BeamcProofs.Sim.Memory.words (applyWrites ρ M mem) x
-
-/-- **What the search uses of epoch `e`** of the record `ps`, at the final arena `a`: a valuation `(Ew, ρ)` of it, the
-view `hv` where the epoch ended and the memory `M` it began with. -/
-structure EpochAt (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (ps : P) (e : U32) (Ew : WEnv)
-    (ρ : Nat → BitVec 64) (hv : HeapView) (M : BeamcProofs.Sim.Memory) : Prop where
-  pv : PathVal (wArena a) Ew ρ
-  vsem : ValSem f V a Ew
-  vle : Ew.view.Le hv
-  wfrom : ∀ lits alv, certcheck_mach.path_check.lits_at ps e = ok lits →
-    certcheck_mach.path_check.alive_at ps e = ok alv → ∀ seed : Slice (U32 × U32), SeedOK V Ew ρ a seed.val →
-    ∀ (ar arW : Arena) (u w : U32) (work work1 : U64), certcheck_word.wexpand_from ar lits
-      (alloc.vec.Vec.deref alv) seed u e work = ok (w, arW, work1) → w ≠ ssa_sym.sym.NONE →
-    arW.nodes.val <+: a.nodes.val → arW.overflow = false →
-    ∀ x, denote (absArena a) V u.val = some x → LaneRepr Ew.view (valLane x) (ρ w.val) x
-  now : e = ps.epoch → RegionOK ρ hv M ps.mem.val ps.heap ps.heap0 ps.room
-  past : e ≠ ps.epoch → ∀ p ∈ ps.past.val, p.epoch = e → RegionOK ρ hv M p.mem.val p.heap p.heap0 p.room
+/-! ## The epochs up to a look's -/
 
 /-- **The epochs a look reads**, those up to `ep`, and the record between them: what an entry's old word represented
 where the epoch before ended, its name represents where its epoch opened. -/
@@ -591,5 +557,49 @@ theorem moved_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) : MovedIsSound V (rv
     · exact view_is_sound G (by rw [BeamcProofs.Ssa.deref_val]; exact sf) h gne fr hx
 
 end Look
+
+/-! ## From what the walk knows -/
+
+/-- **The epochs a look at the end of `ep` reads**, from what the walk knows of the closed ones (`PastVal`) and `ep`'s
+own valuation. -/
+theorem epochs_of {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a : Arena} {q : P} {mv : List (U32 × U32 × U32)}
+    {ep : U32} {npin : Nat → Option (BitVec 64)} {v hvc : HeapView} (h : PastVal f V a q mv ep npin v)
+    (nov : a.overflow = false) (bd : (absArena a).length < NONE) (small : a.nodes.val.length ≤ 4294967295) {E : WEnv}
+    {ρ : Nat → BitVec 64} {M : BeamcProofs.Sim.Memory} (hE : EpochAt f V a q ep E ρ hvc M) (le : v.Le E.view)
+    (pins : ∀ x w, npin x = some w → ρ x = w) (sub : ∀ m ∈ q.moved.val, m.1.val ≤ ep.val → m ∈ mv) :
+    ∃ Ev rv hv Mv, Epochs f V a q ep Ev rv hv Mv ∧ rv ep.val = ρ ∧ hv ep.val = hvc := by
+  obtain ⟨Ev, rv, hv, Mv, hP, hm⟩ := h
+  refine ⟨fun n => if n = ep.val then E else Ev n, fun n => if n = ep.val then ρ else rv n,
+    fun n => if n = ep.val then hvc else hv n, fun n => if n = ep.val then M else Mv n,
+    ⟨nov, bd, small, fun e he => ?_, fun m hmem h0 hle x hx => ?_⟩, by simp only [if_true], by simp only [if_true]⟩
+  · by_cases hx : e.val = ep.val
+    · obtain rfl : e = ep := UScalar.eq_of_val_eq hx
+      simp only [if_true]
+      exact hE
+    · simp only [if_neg hx]
+      exact hP e (by omega)
+  · have hm0 := sub m hmem hle
+    have n1 : ¬ m.1.val - 1 = ep.val := by omega
+    simp only [if_neg n1] at hx
+    by_cases hc1 : m.1.val = ep.val
+    · obtain ⟨b, hb, r⟩ := (hm m hm0 h0).2 hc1
+      simp only [if_pos hc1]
+      rw [pins _ _ hb]
+      rw [hc1] at hx
+      exact FullRepr.mono le (r x hx)
+    · simp only [if_neg hc1]
+      exact (hm m hm0 h0).1 (by omega) x hx
+
+/-- **`MovedIsSound`** from the same. -/
+theorem movedIsSound_of {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a : Arena} {q : P}
+    {mv : List (U32 × U32 × U32)} {ep : U32} {npin : Nat → Option (BitVec 64)} {v hvc : HeapView}
+    (h : PastVal f V a q mv ep npin v) (nov : a.overflow = false) (bd : (absArena a).length < NONE)
+    (small : a.nodes.val.length ≤ 4294967295) {E : WEnv} {ρ : Nat → BitVec 64} {M : BeamcProofs.Sim.Memory}
+    (hE : EpochAt f V a q ep E ρ hvc M) (le : v.Le E.view) (pins : ∀ x w, npin x = some w → ρ x = w)
+    (sub : ∀ m ∈ q.moved.val, m.1.val ≤ ep.val → m ∈ mv) : MovedIsSound V ρ a q ep hvc := by
+  obtain ⟨Ev, rv, hv, Mv, G, e1, e2⟩ := epochs_of h nov bd small hE le pins sub
+  have r := moved_is_sound G
+  rw [e1, e2] at r
+  exact r
 
 end BeamcProofs.CertCheck.MovedWords

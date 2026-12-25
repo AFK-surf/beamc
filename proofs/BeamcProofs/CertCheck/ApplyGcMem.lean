@@ -57,7 +57,7 @@ theorem Step.homes {a b : Arena × MState} (h : Step a b) : b.2.csr_homes = a.2.
 
 /-- A move keeps the state's heap register name. -/
 theorem Step.heapReg {a b : Arena × MState} (h : Step a b) : b.2.heap_reg = a.2.heap_reg := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hr⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hr, -⟩ := h
   exact hr
 
 /-- **A move with fresh bookkeeping keeps `CohAt`.** -/

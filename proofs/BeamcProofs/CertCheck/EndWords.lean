@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.PathExit
 import BeamcProofs.CertCheck.NoNewValue
 import BeamcProofs.CertCheck.HeapRegFrom
+import BeamcProofs.CertCheck.EpochVal
 import BeamcProofs.CertCheck.ApplyGcMem
 import BeamcProofs.CertCheck.WalkGcStep
 import BeamcProofs.RouteB.Checker.SideOf
@@ -105,7 +106,7 @@ theorem endRead_of {hreg : Std.U32} {ar arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
   omega
 
 /-- **The src walk starts where the target walk stopped**: `SrcStart`'s arena and record are the target walk's last
-state once `path` has read the heap register, with its epoch and writes; and the target step that raises the `End`
+state once `path` has read the heap register, with its epoch, writes and names; and the target step that raises the `End`
 interns no value node. -/
 theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
@@ -118,7 +119,7 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .End stp e, false)) :
     ∃ st4, EndRead X.abi.heap_reg ar st arS0 st4 psS0 ∧ psS0.epoch = st.epoch ∧ psS0.mem.val = st.mem.val ∧
-      y.1.nodes.val <+: ar.nodes.val ∧ NoNewVal (wArena y.1) (wArena ar) := by
+      y.1.nodes.val <+: ar.nodes.val ∧ NoNewVal (wArena y.1) (wArena ar) ∧ psS0.moved = st.moved := by
   have prey : y.1.nodes.val <+: ar.nodes.val :=
     rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.End stp e, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
@@ -145,7 +146,7 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
   have g0 := (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
   exact ⟨st4, endRead_of hh1 hh2 hrm, rfl, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hmem, prey,
     (BeamcProofs.CertCheck.NoNewValue.path_loop1_noNew R hloop).2.right
-      (BeamcProofs.CertCheck.Coh.wArena_prefix g0).length_le⟩
+      (BeamcProofs.CertCheck.Coh.wArena_prefix g0).length_le, rfl⟩
 
 /-- **The src walk keeps what `path` handed it.** -/
 theorem src_walk_held {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -267,8 +268,8 @@ theorem EndCoh.mono {P Q : WEnv → Prop} {RT : Reads} {arS0 : BeamcCore.Opt.ssa
 
 /-- **The end checks' valuation.** `coh` is the walk's coherence at the src walk's start (`coh_end_st`). Of the
 machine it asks that the heap view reads memory from `yl` up to the heap register (`stab`) and that the register is
-word aligned (`al8`); of the walk's state, where the heap register is (`HeapRegFrom`) and the epoch's allocation zone
-(`AllocAbove`). -/
+word aligned (`al8`); of the walk's state, where the heap register is (`HeapRegFrom`), the epoch's allocation zone
+(`AllocAbove`) and the names of moved values (`mvi`, `sub`: MOVED-OK). -/
 theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
     {arS0 arF : BeamcCore.Opt.ssa_sym.sym.Arena} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st4 : certcheck_mach.MState} {psT psS0 psE : certcheck_mach.path_check.P}
@@ -292,7 +293,12 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     {yl : Nat} (hH : HeapRegFrom ar st) (hA : AllocAbove Zn yl st) (hhr : st.heap_reg = X.abi.heap_reg)
     (al8 : X.abi.heap_reg ≠ ssa_sym.sym.NONE → (RT.reg X.abi.heap_reg.val).toNat % 8 = 0)
     (stab : X.abi.heap_reg ≠ ssa_sym.sym.NONE → ∀ a, yl ≤ a → a + 8 ≤ (RT.reg X.abi.heap_reg.val).toNat →
-      hv.stable a = BeamcProofs.Sim.Memory.words RT.mem a) :
+      hv.stable a = BeamcProofs.Sim.Memory.words RT.mem a)
+    (litsE : ∀ ls, certcheck_mach.path_check.lits_at psE st.epoch = ok ls → ls.v.val = psT.lits.v.val)
+    {mv : List (Std.U32 × Std.U32 × Std.U32)}
+    (mvi : ∀ m, ma st.epoch.val = some m → BeamcProofs.CertCheck.MovedWords.PastVal X.f Es arF psE mv st.epoch npin
+      (BeamcProofs.CertCheck.MovedWords.trim hv m))
+    (sub : ∀ m ∈ psE.moved.val, m.1.val ≤ st.epoch.val → m ∈ mv) :
     ∃ E ρ, EndVal X Es hv RT ma npin entryCsr st4 arF psE E ρ ∧ EndCoh P RT arS0 st4 ρ ∧
       ∀ sp ctx, (∀ E0, P E0 → E0.spEntry = sp ∧ E0.ctx = ctx) → E.spEntry = sp ∧ E.ctx = ctx := by
   have hs := er.step.1
@@ -337,8 +343,37 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     rw [lts]; exact fun p hp => (one p hp).2.2.2
   obtain ⟨M, hM, hMr⟩ := hc.hm.mem
   have hMe : ma psE.epoch.val = some M := by rw [ep, ← e4, ← ema]; exact hM
+  have hH4 : HeapRegFrom arS0 st4 := heapRegFrom_step (a := (ar, st)) (b := (arS0, st4)) hs srt.1 hH
+  have hA4 : AllocAbove Zn yl st4 := by
+    have sa : SameAlloc st st4 := sameAlloc_of_step (a := (ar, st)) (b := (arS0, st4)) hs
+    exact allocAbove_keep hA sa.1 sa.2.1
+  have hr4 : st4.heap_reg = X.abi.heap_reg := by
+    rw [← hhr]; exact hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
+    simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
+    have := fF.2.1; omega
   have moved : MovedIsSound Es ρ' arF psE psE.epoch hv := by
-    sorry -- WIP(MOVED-OK)
+    have top : BeamcProofs.CertCheck.MovedWords.HeapTop RT hv Zn yl arS0 st4 :=
+      ⟨hH4, hA4, fun hn => by rw [hr4] at hn ⊢; exact al8 hn, fun hn => by rw [hr4] at hn ⊢; exact stab hn⟩
+    have rcd : BeamcProofs.CertCheck.MovedWords.RecOf psT st4 psE := by
+      refine ⟨by rw [e4]; exact litsE, fun alv ha => by rw [ale] at ha; exact ha, fun _ => ⟨mp, ?_⟩,
+        fun ne => absurd (e4.trans ep.symm) ne⟩
+      by_cases h0 : psE.heap0 = ssa_sym.sym.NONE
+      · exact .inl h0
+      obtain ⟨hn, e0, er4, -, hold⟩ := er.heap (by rw [← hheap0]; exact h0)
+      refine .inr ⟨hheap0.trans e0, hroom.trans er4, by rw [hr4]; exact hn, .inr fun h hh => ?_⟩
+      rw [hr4] at hh
+      rw [hheap]
+      exact regHolds_unique srt.1 hh hold
+    obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv'
+      (by rw [e4]; exact hep') vs es' (by rw [e4]; exact al') (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old vle'
+      memAt' hM src top rcd
+    have r := BeamcProofs.CertCheck.MovedWords.movedIsSound_of
+      (by rw [e4]; exact mvi M (by rw [← e4, ← ema]; exact hM)) fF.1.2.2.1 bdF fF.1.2.2.2.1 hEw
+      (by rw [vw']; exact BeamcProofs.Sim.HeapView.Le.refl _)
+      (fun x w h => by obtain ⟨h1, h2⟩ := pn x w h; rw [old x h1]; exact h2) (by rw [e4]; exact sub)
+    rw [ep, ← e4]
+    exact r
   have hMr' : RT.mem = applyWrites ρ' M psE.mem.val := hMr.trans (memw M).symm
   refine ⟨E', ρ', ⟨pv', hepE', vs, ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
     fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_, moved, srt.1, ?_⟩, ⟨Zn, E, ρ, φ, hP, hc, old⟩,
@@ -360,13 +395,6 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   intro a a1 v w work work1 run ne fr x hx
   have h0 : psS0.heap0 ≠ ssa_sym.sym.NONE := by rw [← hheap0]; exact alloc_word_heap0 run ne
   obtain ⟨hn, e0, er4, rpos, hold⟩ := er.heap h0
-  have rs := hs.2.2.2.2.2
-  have hH4 : HeapRegFrom arS0 st4 := heapRegFrom_step (a := (ar, st)) (b := (arS0, st4)) hs srt.1 hH
-  have hA4 : AllocAbove Zn yl st4 := by
-    have sa : SameAlloc st st4 := sameAlloc_of_step (a := (ar, st)) (b := (arS0, st4)) hs
-    exact allocAbove_keep hA sa.1 sa.2.1
-  have hr4 : st4.heap_reg = X.abi.heap_reg := by
-    rw [← hhr]; exact rs.2.2.2.2.2.2.2.2.2.2.2.1
   rw [e0] at h0
   have hold' : RegHolds st4 st4.heap_reg.val psS0.heap.val := by rw [hr4]; exact hold
   have hn' : st4.heap_reg ≠ ssa_sym.sym.NONE := by rw [hr4]; exact hn
@@ -380,9 +408,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   have hreg : (RT.reg X.abi.heap_reg.val) = ρ psS0.heap.val := hc.hm.regs _ _ hold
   have C : BeamcProofs.RouteB.Checker.AllocWord.Ctx X.f Es E' ρ' arF psE hv M := {
     nov := fF.1.2.2.1
-    bd := by
-      simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
-      have := fF.2.1; omega
+    bd := bdF
     pv := pv'
     small := fF.1.2.2.2.1
     vsem := vs

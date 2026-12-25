@@ -153,7 +153,7 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
     walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
-  obtain ⟨Zn, vn, npin, coh, zin, -, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   obtain ⟨_, _, _, _, arS, _, _, _, _, _, rs, r, Es, v, -, -, -, hrs, -, -, -, -, -, -, -, ⟨k, hk⟩, hrv, gone, envT,
     hlit, ⟨link, vin⟩, -, -, safe, hnames, hend⟩ := srcPart_left hA L hs src
   obtain ⟨h1, rfl⟩ := hend hpc _ _ _ _ hwalk
@@ -162,10 +162,10 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have g : Fr arE arF := PathGrows.gt_exit_ok _ hex
   have nov := fF.1.2.2.1
   have bd := bound_of fF
-  obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk nb
+  obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk nb
     rfl g fF envT hlit hnames link vin hreg hret al8
   -- the epoch of the end's words is the walk's
-  obtain ⟨_, -, hepS, -, preY, nn⟩ := src_end_st R gcG ht hs hpc hsg hi
+  obtain ⟨_, -, hepS, -, preY, nn, -⟩ := src_end_st R gcG ht hs hpc hsg hi
   obtain ⟨hlog, -, -, -⟩ := end_epochs R ht hs hpc hsg hi
   have g0 : Fr arS0 arF := (PathGrows.gt_src_walk _ hwalk).trans g
   have fa0 : Facts arS0 := (PathGrows.endFacts_down g0 fF).1
