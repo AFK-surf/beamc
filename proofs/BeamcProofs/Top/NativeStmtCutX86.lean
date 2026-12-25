@@ -2,6 +2,7 @@ import BeamcProofs.Top.NativeStmtX86
 import BeamcProofs.Top.CutStmt
 import BeamcProofs.Top.CutNparams
 import BeamcProofs.Top.LitKindsCut
+import BeamcProofs.Top.LitTables
 import BeamcProofs.Top.LitAddr
 import BeamcProofs.Top.LitSees
 import BeamcProofs.RouteB.Checker.CutGuardOf
@@ -15,8 +16,8 @@ certified build reads off it come from elsewhere (`nativeMachEv_x86_enc` takes t
 Proved here from the run's own check (`CompileSpec.cutChecked`, `check_program_cut`):
 
 * `SelFactsX86.nparams`: at most 256 parameters (`CutNparams.nparams_le_max_of_compileSpec`);
-* `LitKindsX86`: an accepted program has no literal `LeaSym` (`litKinds_of_cut`, `CUT_LITERAL_LEA`), so it holds
-  with nothing to show; it is the only fact here that rests on that refusal;
+* `LitKindsX86`: an accepted program names only literals of admitted kinds (`litKinds_of_cut`, `literal_lea_ok`
+  under `CUT_LITERAL_LEA`);
 * `LitSeesOfRun` and `LitPtrOfRun`: from the run's own literal checks and the loader's clauses, whatever literals the
   code names (`LitSees.litAt_of_spec`).
 
@@ -60,7 +61,8 @@ theorem litKinds_of_cutRun {prod : Production} {raw : List (Slice Std.U8)}
     | rfl
     | (unfold BeamcCore.Orch.opt_verify.VALID BeamcCore.CertCheck.opt_verify.VALID <;> rfl)
   subst e
-  exact litKinds_of_cut h
+  obtain ⟨_, _, _, cs, -, -⟩ := run
+  exact litKinds_of_cut h (LitTables.lower_literals cs.lowered)
 
 section
 variable {World : Type} {obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
