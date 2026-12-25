@@ -1,0 +1,220 @@
+import BeamcProofs.Sim.BeamToSsa.LiftF0EmitData
+import BeamcProofs.Sim.BeamToSsa.LiftHandlerStack
+
+/-! The lifter's emitters on the comparisons, `trim` and the opcodes that raise `error`: every row is
+an F0 row whatever the operands are, so `EmitOk` holds for any operand shape. -/
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftF0Rows
+
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 2048
+
+open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
+open BeamcCore.Lift
+open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
+open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post)
+open BeamcProofs.Sim.BeamToSsa.LiftF0Compact (F0Emit F0TermOk RowsOk)
+open BeamcProofs.Sim.BeamToSsa.LiftAdmit
+
+variable {direct made : ssa.FuncId → Nat → Prop}
+
+/-! ## Comparisons (39–44, `lift_guard`) -/
+
+def compareOps : List U16 := [39#u16, 40#u16, 41#u16, 42#u16, 43#u16, 44#u16]
+
+/-- Two reads, a `Bool` comparison row and `branch_on`. -/
+theorem lift_compare_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    {op : U16} (idx : Usize) (mem : op ∈ compareOps) (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_guard s input a op idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_guard at run
+  simp only [compareOps, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals
+    reduce_at run
+    obtain ⟨cop, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have first := read_steps s input _ idx good _ readRun
+    try_ok r x else first.lifted
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r1, s2⟩, readRun1, run⟩ := (bind_eq_ok _ _ _).mp run
+    have second := first.trans (read_steps s1 input _ idx first.1 _ readRun1)
+    try_ok r1 y else second.lifted
+    obtain ⟨⟨cond, s3⟩, newRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have third := second.trans (new_val_steps s2 _ second.1 _ newRun)
+    obtain ⟨si, siRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨dsts, args, rfl, _, _⟩ := BeamcProofs.Opt.Extracted.LiftCompare.comparison_emission siRun
+    obtain ⟨s4, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have fourth := third.trans (emit_f0 s3 _ (by trivial) third.1 s4 emitRun)
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r2, s5⟩, branchRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have fifth := fourth.then_lifted (branch_on_f0 s4 input _ _ idx fourth.1 _ branchRun)
+    try_ok r2 _u else fifth
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact fifth
+
+/-! ## `trim` (136, `lift_stack`) -/
+
+/-- `apply_hstack` changes only the handler stack. -/
+theorem apply_hstack_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx : Usize)
+    (good : Good direct made avoid rows s) :
+    Post (FnLift.apply_hstack s input idx) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.apply_hstack at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨fits, st1⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases fits
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact Steps.refl good
+  · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+
+/-- `trim` renames the Y registers and appends no row. -/
+theorem lift_trim_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_stack s input a 136#u16 idx) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_stack at run
+  reduce_at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨regs, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  have moved : Steps direct made avoid rows s { s with regs := regs } :=
+    ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+  obtain ⟨⟨r, s1⟩, stackRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := moved.trans (apply_hstack_steps _ input idx moved.1 _ stackRun)
+  try_ok r _u else step
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact step
+
+/-! ## Opcodes that raise `error` (72, 73, 74, 180, `lift_exception`) -/
+
+/-- `raise_error` with no handler open closes the open row with `Raise EXC_ERROR`. -/
+theorem raise_error_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (reason : ssa.ValId) (idx : Usize)
+    (good : Good direct made avoid rows s) (noHandler : s.hstack.val = []) :
+    Post (FnLift.raise_error s input reason idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.raise_error at run
+  rw [exc_edge_empty s input idx noHandler, bind_ok] at run
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+  obtain rfl := Result.ok_injective cfRun
+  reduce_at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨⟨s2, o⟩, finRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  unfold ssa.lift.finish_raise at finRun
+  obtain ⟨goodOut, closed⟩ := close_steps good _ (fun _ _ => by exact rfl) finRun
+  exact ⟨goodOut, ⟨rfl, rfl, rfl, rfl, rfl⟩, .inl closed⟩
+
+/-- `raise_tagged`: read the value, build `{Tag, Value}` and raise it. -/
+theorem raise_tagged_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (tag : U32) (a : beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) (noHandler : s.hstack.val = []) :
+    Post (FnLift.raise_tagged s input tag a idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.raise_tagged at run
+  obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := read_steps s input a idx good _ readRun
+  have stack1 : s1.hstack = s.hstack := LiftStackFields.Worker.read s input a idx _ readRun
+  try_ok r val else first.lifted
+  obtain ⟨⟨t, s2⟩, atomRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have second := first.trans (const_atom_g_f0 s1 tag first.1 _ atomRun)
+  have stack2 : s2.hstack = s1.hstack := LiftStackFields.Worker.const_atom_g s1 tag _ atomRun
+  obtain ⟨⟨d, s3⟩, newRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have third := second.trans (new_val_steps s2 _ second.1 _ newRun)
+  have stack3 : s3.hstack = s2.hstack := LiftStackFields.Worker.new_val s2 _ _ newRun
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨s4, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have fourth := third.trans (emit_f0 s3 _ (by trivial) third.1 s4 emitRun)
+  have stack4 : s4.hstack = s3.hstack := LiftStackFields.Worker.emit s3 _ _ emitRun
+  exact fourth.then_lifted (raise_error_f0 s4 input d idx fourth.1
+    (by rw [stack4, stack3, stack2, stack1]; exact noHandler) _ run)
+
+/-- `badmatch` (72), `case_end` (74) and `badrecord` (180). -/
+theorem lift_tagged_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    {op : U16} (idx : Usize) (opIs : op = 72#u16 ∨ op = 74#u16 ∨ op = 180#u16)
+    (good : Good direct made avoid rows s) (noHandler : s.hstack.val = []) :
+    Post (FnLift.lift_exception s input a op idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_exception at run
+  rcases opIs with rfl | rfl | rfl
+  all_goals
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s1⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step := raise_tagged_f0 s input _ _ idx good noHandler _ raiseRun
+    try_ok r _u else step
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact step
+
+/-- `if_end` (73). -/
+theorem lift_ifEnd_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) (noHandler : s.hstack.val = []) :
+    Post (FnLift.lift_exception s input a 73#u16 idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_exception at run
+  reduce_at run
+  obtain ⟨⟨t, s1⟩, atomRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := const_atom_g_f0 s _ good _ atomRun
+  have stack1 : s1.hstack = s.hstack := LiftStackFields.Worker.const_atom_g s _ _ atomRun
+  obtain ⟨⟨r, s2⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := first.then_lifted (raise_error_f0 s1 input t idx first.1 (by rw [stack1]; exact noHandler) _ raiseRun)
+  try_ok r _u else step
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact step
+
+/-! ## The `emits` field, for any operand shape -/
+
+theorem emit_compare {code : U16} {operands : beam.BeamInstr → Prop} (mem : code ∈ compareOps) :
+    EmitOk ⟨code.val, operands⟩ := by
+  emit_start
+  have h : ins.opcode = code := UScalar.eq_of_val_eq op
+  rw [h] at run
+  have test := lift_compare_f0 s input (alloc.vec.Vec.deref ins.args) idx mem good
+  simp only [compareOps, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl
+  all_goals
+    reduce_at run
+    obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step := test _ guardRun
+    forward_state <;> exact step
+
+theorem emit_trim {operands : beam.BeamInstr → Prop} : EmitOk ⟨136, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 136#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, stackRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_trim_steps s input _ idx good _ stackRun
+  forward_state <;> exact step.lifted
+
+theorem emit_tagged {code : U16} {operands : beam.BeamInstr → Prop}
+    (opIs : code = 72#u16 ∨ code = 74#u16 ∨ code = 180#u16) : EmitOk ⟨code.val, operands⟩ := by
+  emit_start
+  have h : ins.opcode = code := UScalar.eq_of_val_eq op
+  rw [h] at run
+  have raised := lift_tagged_f0 s input (alloc.vec.Vec.deref ins.args) idx opIs good noHandler
+  rcases opIs with rfl | rfl | rfl
+  all_goals
+    reduce_at run
+    obtain ⟨⟨r, s1⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step := raised _ raiseRun
+    forward_state <;> exact step
+
+theorem emit_ifEnd {operands : beam.BeamInstr → Prop} : EmitOk ⟨73, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 73#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_ifEnd_f0 s input _ idx good noHandler _ raiseRun
+  forward_state <;> exact step
+
+end BeamcProofs.Sim.BeamToSsa.LiftF0Rows
