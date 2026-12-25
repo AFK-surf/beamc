@@ -190,7 +190,8 @@ theorem owes_of
     (K : Keys (wprog E p t mach'.functions.val.length D W rd) unpack exportOf)
     (BL : ∀ pid, E.runtime.F0FetchCommute pid names →
       BifLink (wprog E p t mach'.functions.val.length D W rd) names pid)
-    (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack) :
+    (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack) :
     ∀ s0 σ0, Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0 →
       E.runtime.F0FetchCommute σ0.process.pid names →
       RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0 := by
@@ -213,9 +214,9 @@ theorem owes_of
     (fun g hg ci m cl hC n hop => CutCallers.raiseCode_of h L A U hg hC hop) so
     (CutCallers.callersStat_of h L A U) (BL _ commute) BK K
     fun g eC pin c π i σs k ev k' ks k0 hg _ _ _ _ _ _ p _ _ _ =>
-      ⟨fun _ ci y cl _ _ A _ _ _ _ _ _ _ _ hop hY _ =>
+      ⟨fun _ ci y cl _ _ A _ _ _ _ _ _ _ _ hop hY hG =>
         (RtOps.rt_absurd ((show ProgStat (selfProg τ) abiReal row ssigs from S _ _ _).fn g hg).table A rt hop
-          hY).elim⟩
+          hY hG).elim⟩
 
 /-- **What the guard takes of a run from a boot state** (`CutGuardX86.WalkAt`, CUT-P-GUARD): the walk's facts at the
 running states, for every depth table with `CodeStatic`, and the landing value at every state. GUARD-PRE's runtime
@@ -228,7 +229,8 @@ theorem walk_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t
     (BK : BifKeys (wprog E p t mach'.functions.val.length D W rd))
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys (wprog E p t mach'.functions.val.length D W rd) unpack exportOf)
-    (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack)
+    (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack)
     {s0 : MachEv.State World} {σ0 : FullMachine.State World}
     (b : Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0)
     (O : RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0) :
