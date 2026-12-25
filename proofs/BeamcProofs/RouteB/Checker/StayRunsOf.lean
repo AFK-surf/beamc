@@ -608,7 +608,7 @@ theorem runs_of (SS : SegStat P g) (hopRun : HopRun R g k k') :
     fun pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi hy' => silent hr hpc hs hT hi hy',
     fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev1 ps' ar2 st2 cur2 hT hb hi hte fa2 nbar =>
       (event hr hpc hs hT hb hi hte fa2 nbar).1⟩, fun ent => ?_⟩
-  · exact HopMachOf.stay_hop R0 S r hg SS trav ep hI hop (fun _ => run) (fun _ => r.noStub S trav hop) hopRun
+  · exact HopMachOf.stay_hop R0 S r hg SS trav ep hI hop ⟨p, hp, hx⟩ hopRun
       (p.choice i) pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa hy' Zn
   · -- the path itself is an accepted run
     obtain ⟨pi, ci, ar0, w0, tr, hr⟩ := EmptyWire.runAt_of (S.facts g hg) hp hx hl
@@ -618,8 +618,8 @@ theorem runs_of (SS : SegStat P g) (hopRun : HopRun R g k k') :
       obtain ⟨Zn, _, _, -, -, -, -, -, -, tpc⟩ := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1
         (by have := hr.2.2.2.1; omega) (fun j hj => (hr.2.2.2.2 j (by omega)).trans (push_same j hj)) y psT lits hT fa
         vu hy
-      obtain ⟨_, -, -, -, view⟩ := (HopMachOf.stay_hop R0 S r hg SS trav ep hI hop (fun _ => run)
-        (fun _ => r.noStub S trav hop) hopRun (p.choice i) pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' hy'
+      obtain ⟨_, -, -, -, view⟩ := (HopMachOf.stay_hop R0 S r hg SS trav ep hI hop ⟨p, hp, hx⟩
+        hopRun (p.choice i) pi ci ar0 w0 tr hr hpc hs y psT lits y' hT hi fa' hy'
         Zn).prem hy'
       obtain ⟨eA, eP, -⟩ := S.shared g hg
       rw [eA, eP] at view
