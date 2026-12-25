@@ -32,11 +32,12 @@ Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`
 (`CutCallers.callersStat_of`); `BifLink`, `BifKeys` and `Keys` (BIF-KEY); and `StepOpen`, `out` at a runtime entry's
 call (MAKEFUN-CALL-RUN: at a `MakeFun` it is `RtOutMakeFun.out_makeFun`, to be wired in when the symbol is admitted).
 
-`RtOps`: of a program whose `CallRt`s are `Yield`, `Raise` and `GrowStack` (`Top/CutRtOps.lean`, a finished encoding's),
+`RtOps`: of a program whose `CallRt`s are `Yield`, `GcAlloc`, `Raise` and `GrowStack` (`Top/CutRtOps.lean`, a finished
+encoding's),
 there is no such call (`rt_absurd`): the producer ends a segment at a `Raise`, so its step is no barrier
 (`raise_new_end`), and refuses `CallRt GrowStack` (`grow_refused`). For the same reason the guard asks nothing of a
-`CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield` and `Raise` have no condition, and a followed run is at no
-`CallRt GrowStack`. `BifCmp`'s case is `CmpOperandsRun.rtPre_bifCmp` (TERMCMP-OPERAND-WORDS),
+`CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield`, `GcAlloc` and `Raise` have no condition, and a followed run is
+at no `CallRt GrowStack`. `BifCmp`'s case is `CmpOperandsRun.rtPre_bifCmp` (TERMCMP-OPERAND-WORDS),
 to be applied here when its row is admitted.
 -/
 
@@ -366,13 +367,15 @@ end Producer
 
 /-! ## The `.rtcall` step -/
 
-/-- **No runtime entry other than `Yield` is called at a `.rtcall` step** of a program whose `CallRt`s are `Yield`,
-`Raise` and `GrowStack`. -/
+/-- **No runtime entry other than `Yield` and `GcAlloc` is called at a `.rtcall` step** of a program whose `CallRt`s are
+`Yield`, `GcAlloc`, `Raise` and `GrowStack`. -/
 theorem rt_absurd {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     {σt : BeamcProofs.Sim.MachEv.State World} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (A : RtAt P g pin σt ci y cl)
-    (ops : ∀ f pc s sp, (P.X g).prog.opAt f pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack)
-    {sym : beamc_core.mach.RtSym} {n : U32} (hop : cl.op = .CallRt sym n) (hY : sym ≠ .Yield) : False := by
+    (ops : ∀ f pc s sp, (P.X g).prog.opAt f pc = some (.CallRt s sp) →
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack)
+    {sym : beamc_core.mach.RtSym} {n : U32} (hop : cl.op = .CallRt sym n) (hY : sym ≠ .Yield)
+    (hG : sym ≠ .GcAlloc) : False := by
   obtain ⟨hs, a, b, imm, args, roots, ha, hk, -⟩ := A.bar
   obtain ⟨-, _, _, _, hfn, hI, -⟩ := A.pos
   have hat : (P.X g).prog.opAt (P.X g).func cl.pos.val = some (.CallRt sym n) := by
@@ -380,8 +383,9 @@ theorem rt_absurd {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     exact hop ▸ cl.atOp
   have eq := cl.eq
   rw [hop] at eq
-  rcases ops _ _ _ _ hat with rfl | rfl | rfl
+  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl
   · exact hY rfl
+  · exact hG rfl
   · obtain ⟨c', hc', o, -⟩ := hI.get _ a ha
     have ec : cl = c' := Option.some.inj (A.call.symm.trans hc')
     rw [← ec] at o
@@ -467,14 +471,15 @@ theorem current_grow {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Us
     · rw [← hpc, hop'] at h
       cases h
 
-/-- **GUARD-PRE at the runtime entries** (`GuardPreRun.RtPre`) of a program whose `CallRt`s are `Yield`, `Raise` and
-`GrowStack`: a followed run is at no `CallRt GrowStack`, and the other two rows have no condition. -/
+/-- **GUARD-PRE at the runtime entries** (`GuardPreRun.RtPre`) of a program whose `CallRt`s are `Yield`, `GcAlloc`,
+`Raise` and `GrowStack`: a followed run is at no `CallRt GrowStack`, and the other three rows have no condition. -/
 theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ0 : State World} {cert : MachRel.Cert}
     {row : BeamcProofs.Sim.MachEv.AbiRow} {sigs : Sigs} (b : Boot P abiReal cert s0 σ0)
     (S : ProgStat P abiReal row sigs)
-    (ops : ∀ f pc s sp, P.prog.opAt f pc = some (.CallRt s sp) → s = .Yield ∨ s = .Raise ∨ s = .GrowStack) :
+    (ops : ∀ f pc s sp, P.prog.opAt f pc = some (.CallRt s sp) →
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack) :
     RtPre P σ0 s0 := by
-  intro τ n hin run so H sym nY _ nR _ _ hc
+  intro τ n hin run so H sym nY nG nR _ _ hc
   obtain ⟨k, hop⟩ : ∃ k, P.prog.opAt (τ.st n).func (τ.st n).m.pc = some (.CallRt sym k) := by
     have h := hc
     unfold BeamcProofs.Sim.MachEv.AbiTable.calleeAt at h
@@ -488,8 +493,9 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
       | none => rw [ht] at h; cases h
       | some t => rw [ht] at h; cases h
     · cases h
-  rcases ops _ _ _ _ hop with rfl | rfl | rfl
+  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl
   · exact absurd rfl nY
+  · exact absurd rfl nG
   · exact absurd rfl nR
   exfalso
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
