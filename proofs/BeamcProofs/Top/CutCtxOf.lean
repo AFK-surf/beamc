@@ -6,7 +6,6 @@ import BeamcProofs.RouteB.E2.SigsOf
 import BeamcProofs.CertCheck.StructProg
 import BeamcProofs.CertCheck.TypedOpsOk
 import BeamcProofs.RouteB.Checker.LitLeaves
-import BeamcProofs.Top.NoLiteralLeaCut
 
 /-!
 # One checked function of a CUT build as a `CutCtx` (BOOT-FCLINK, CUT-SELHOP's per-function part; G7)
@@ -462,7 +461,6 @@ structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target :
   lf : low.functions.val[g]? = some d.lf
   mf : mach.functions.val[g]? = some d.mf
   cert : certs.val[g]? = some d.cert
-  noLit : mach_verify.cert.no_literal_lea d.mf = ok true
   /-- CUT-STRUCT-UNCHECKED: its structural checks passed. -/
   struct : ∃ fi : Std.Usize, fi.val = g ∧
     mach_verify.cert.check_func_struct low fi target d.mf = ok (.Ok ())
@@ -506,7 +504,7 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
   try dsimp only at h
   split at h
   · exact absurd (Result.ok_injective h) valid_ne_noCert
-  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   swap
   · exact absurd (Result.ok_injective h) valid_ne_literalLea
@@ -566,7 +564,6 @@ theorem accepts_of_checkFunctionCut {low : BeamcCore.Mach.lower_rt.LowProgram} {
     lf := by rw [List.getElem?_eq_getElem hil, el]
     mf := by rw [List.getElem?_eq_getElem him, em]
     cert := by rw [List.getElem?_eq_getElem hic, ec]
-    noLit := hb
     struct := ⟨fi, rfl, hrs⟩
     segs := ⟨ar, out, hnew, hprod, rfl, hb1⟩
     nparams := hnp
@@ -798,28 +795,17 @@ theorem typedRun_of {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCo
     BeamcProofs.SsaSym.TypedOps d.lf.ssa (BeamcProofs.SsaSym.Ext.absArena d.arE) :=
   BeamcProofs.CertCheck.TypedOpsOk.typedOps_of_checkMach hd.checked
 
-/-- An accepted function's code takes no literal's address (refusal code 73). -/
-theorem not_takesLit {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
-    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
-    {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
-    (hd : d.Accepts low target mach certs sigs g) (n : Std.U32) :
-    ¬ BeamcProofs.RouteB.Checker.LitLeaves.TakesLit d.mf n := by
-  rintro ⟨r, hm⟩
-  obtain ⟨j, hj, e⟩ := List.getElem_of_mem hm
-  exact BeamcProofs.Top.NoLiteralLeaCut.no_literal_lea_true hd.noLit j hj r n e
-
 /-- **LITS-IN of an accepted function**: the arena its accepted `check_mach` run ends in has only literal
-addresses `S` holds of, for any `S`: `LitLeaves.litsIn_of_check` leaves the premise that `S` holds of every
-literal whose address the code takes, and an accepted function takes none (`not_takesLit`). Whoever lifts 73
-gives that premise from `Top/LitAddr.lean`'s `litAddr_isSome` (at `LeaLit`: each such literal's kinds covered). -/
+addresses `S` holds of, when `S` holds of every literal whose address the code takes (`takes`;
+`CutInst.takes_inst`, from `Top/LitAddr.lean`'s `litAddr_isSome`). -/
 theorem litsIn_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData}
-    (hd : d.Accepts low target mach certs sigs g) (S : Nat → Prop) :
+    (hd : d.Accepts low target mach certs sigs g) {S : Nat → Prop}
+    (takes : ∀ n, BeamcProofs.RouteB.Checker.LitLeaves.TakesLit d.mf n → S n.val) :
     BeamcProofs.RouteB.Cut.Word.LitsIn S d.arE := by
   obtain ⟨v, hv, hl⟩ := hd.lits
-  exact BeamcProofs.RouteB.Checker.LitLeaves.litsIn_of_check hv hl
-    (fun n hn => absurd hn (not_takesLit hd n)) (List.prefix_refl _)
+  exact BeamcProofs.RouteB.Checker.LitLeaves.litsIn_of_check hv hl takes (List.prefix_refl _)
 
 /-- **Every path of a cut of `X_g` has an accepted run** (`acc_of_checkMach` with its inputs from
 the acceptance). -/
@@ -827,13 +813,15 @@ theorem acc_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcC
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {sigs : Slice (Std.U32 × Std.U32)}
     {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g)
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
-    (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) :
+    (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
+    (takes : ∀ n, BeamcProofs.RouteB.Checker.LitLeaves.TakesLit d.mf n → (E.litAddr n.val).isSome = true) :
     ∀ x ci, ci < (cutCtxOf E p t g d).segs.val.length →
       PathOfCut (cutCtxOf E p t g d).cert.cut x ci →
       ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
         pi.val = x ∧ ci'.val = ci ∧ Accepted (cutCtxOf E p t g d) pi ci' ar0 w0 := by
   exact BeamcProofs.CertCheck.CheckMachAll.acc_of_checkMach BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
-    (X := cutCtxOf E p t g d) (vals := d.vals) hd.listed rfl hd.bifs hd.facts (typedRun_of hd) (litsIn_of_accepts hd _)
+    (X := cutCtxOf E p t g d) (vals := d.vals) hd.listed rfl hd.bifs hd.facts (typedRun_of hd)
+    (litsIn_of_accepts hd takes)
     (fun i n r hn hl => ⟨r, BeamcProofs.CertCheck.RegRoles.checkMach_leaves hd.checked i n r hn hl, rfl⟩) rfl
     (segs_le_cutCtxOf hd E p t)
 
