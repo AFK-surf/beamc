@@ -47,7 +47,7 @@ theorem abiTable_next {W : Type} (arch : MachEv.Arch) (thunkOf : Nat → Option 
       (c = .rt .RecvWait ∧ ((MachEv.abiTable (W := W) arch thunkOf unpack exportOf).row c).resumes = .poll) := by
   rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;> first | exact .inl rfl | exact .inr ⟨rfl, rfl⟩
 
-/-- **No row restarts the process** (`nr` of `OpenTgtOf.tgtPc_returns`). -/
+/-- **No row restarts the process**. -/
 theorem abiTable_noRestart {W : Type} (arch : MachEv.Arch) (thunkOf : Nat → Option MachEv.ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat)) (exportOf : Nat → Nat → Nat → Option (BitVec 64))
     (c : MachEv.Callee) : ((MachEv.abiTable (W := W) arch thunkOf unpack exportOf).row c).resumes ≠ .restart := by

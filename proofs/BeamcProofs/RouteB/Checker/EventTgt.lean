@@ -11,8 +11,7 @@ step's call (`SegprodEvent.event_op`):
 * the packed resolver, `tgtPc_tailResolver` when its call ended the walk (`tailRes_of`), `tgtPc_resolver` when not;
 * any other runtime call: `tgtPc_row`.
 
-A compiled function's call is no macro step but a `Returns`: `OpenTgtOf.tgtPc_returns`, whose step the call hands back
-(`callee_step`).
+A compiled function's call is no macro step but a `Returns`: `BarTgtRun.callTgt_run`.
 
 The event's call was not refused: the function was accepted (`TableOf.noErr`, `SegprodErr`).
 
@@ -309,8 +308,8 @@ variable {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0) 
 include h0 hz hP T Sh hg
 
 /-- **`TgtPc` at the restart after an event at a macro step** (`StayTgt.pc` / `CallTgt.pc`): `k` to the next boundary
-`k'`. `nc`: the event's call is no compiled function's (`tgtPc_returns`). `next`: its row resumes at the next op (all
-but the receive wait's, `ResolverTgt.abiTable_next`). `stub`: a cold stub's own run is back at its label. -/
+`k'`. `nc`: the event's call is no compiled function's (`BarTgtRun.callTgt_run`). `next`: its row resumes at the next
+op (all but the receive wait's, `ResolverTgt.abiTable_next`). `stub`: a cold stub's own run is back at its label. -/
 theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retReg ≠ P.arch.ctxReg)
     (hrh : P.arch.retReg ∉ P.arch.havoc) {len : Nat} (RO : ResolverOk P τ.st len) (CL : CutLabels P g)
     (uniq : ∀ f : U32, P.tbl.thunkOf f.val = some .applyMfaPacked → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
@@ -362,19 +361,5 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
       exact h
 
 end Run
-
-/-- **A compiled function's call with an event step hands it back** (`hr` of `OpenTgtOf.tgtPc_returns`). -/
-theorem callee_step {g : Nat} {ci : Usize} {s : opt_verify.seg.Segment} {y y' : WState} {a : SymStep}
-    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (S : StepTo (P.W g) ci s y y' a c)
-    (I : Inv (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 s.steps.val (P.W g).arF ((P.W g).C ci))
-    (ne : NoErr ((P.W g).C ci))
-    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
-    {f n : U32} (hop : c.op = .CallFunc f n) (hth : P.tbl.thunkOf f.val = none) :
-    ∃ kind ws, c.r = .Ok (.Step kind ws) := by
-  rcases rt_step S I ne (.inr (.inr ⟨f, n, hop⟩)) with h | ⟨-, f', n', htt, hop'⟩
-  · exact h
-  · cases hop.symm.trans hop'
-    rw [thunk _ htt] at hth
-    cases hth
 
 end BeamcProofs.RouteB.Checker.EventTgt
