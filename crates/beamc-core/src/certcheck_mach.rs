@@ -5402,7 +5402,7 @@ mod path_check {
         if fi >= certs.len() {
             return CUT_NO_CERT;
         }
-        if !crate::mach_verify::cert::no_literal_lea(mf) {
+        if !crate::mach_verify::cert::literal_lea_ok(low, target, mf) {
             return CUT_LITERAL_LEA;
         }
         match crate::mach_verify::cert::check_func_struct(low, fi, target, mf) {

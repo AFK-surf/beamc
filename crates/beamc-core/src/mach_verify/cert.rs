@@ -2721,7 +2721,7 @@ pub fn check_func_struct(
     if !export_arities_ok(prog, f) {
         return Err(CertReject { why: 68, row: 0 });
     }
-    if !no_literal_lea(mf) {
+    if !literal_lea_ok(prog, target, mf) {
         return Err(CertReject { why: 69, row: 0 });
     }
     let mut block_row = alloc::vec::Vec::new();
