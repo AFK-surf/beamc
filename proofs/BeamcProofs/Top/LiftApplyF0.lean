@@ -80,7 +80,7 @@ theorem apply_tail_values {state after : FnLift} {input : LiftInput} {index bloc
     rw [upd4, List.length_set]
     exact (List.getElem?_eq_some_iff.mp found4).1
   obtain ⟨after', ran, _, _, types⟩ := LiftCall.external_tail_dispatch state resolved input index block found
-    opcode a0 a1 readArgs imported selected c4 (List.getElem?_eq_getElem inside)
+    opcode (LiftTailDispatch.tail_dispatch_empty found (opcode.elim (.inr ∘ .inr ∘ .inl) (.inr ∘ .inr ∘ .inr ∘ .inl)) run) a0 a1 readArgs imported selected c4 (List.getElem?_eq_getElem inside)
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective (run.symm.trans ran))
   rw [types, t4, l3, t2, l1]
 

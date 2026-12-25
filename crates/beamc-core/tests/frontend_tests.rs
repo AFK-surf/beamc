@@ -845,6 +845,72 @@ fn wait_timeout_inside_try_reaches_local_handler() {
     )));
 }
 
+/// A tail call leaves the frame, so an exception in the callee goes to the caller of this function,
+/// while a handler still open on this frame would have to catch it. OTP's validator refuses it when the
+/// callee may return (`beam_validator` `unfinished_catch_try`); the lifter refuses it for every callee.
+/// See `docs/OTP29_CONFORMANCE.md`; no module of the OTP 29 library has one.
+#[test]
+fn tail_call_inside_a_handler_region_is_rejected() {
+    let base = load(&local_fixture("features.beam"));
+    // `tout/1`: `try` ... `wait_timeout` ... `try_end`, `deallocate`, `return`, with x0 defined.
+    let tout = base.atoms.iter().position(|a| a == "tout").unwrap() as u32;
+    let next = |from: usize, opcode: u16| {
+        (from..base.code.len()).find(|&i| base.code[i].opcode == opcode).unwrap()
+    };
+    let info = (0..base.code.len())
+        .find(|&i| {
+            base.code[i].opcode == opcodes::OP_FUNC_INFO
+                && base.code[i].args[1] == BeamArg::Atom(tout)
+        })
+        .unwrap();
+    let end = next(next(info, opcodes::OP_TRY), opcodes::OP_TRY_END);
+    assert!(end < next(info + 1, opcodes::OP_FUNC_INFO));
+    assert_eq!(base.code[info + 1].opcode, opcodes::OP_LABEL);
+    let BeamArg::Unsigned(entry) = base.code[info + 1].args[0] else {
+        panic!("label number")
+    };
+    let import = base.imports.iter().position(|i| i.arity == 1).unwrap();
+    let num = BeamArg::Unsigned;
+    let this = BeamArg::Label(entry as u32);
+    let tails = [
+        (opcodes::OP_CALL_LAST, vec![num(1), this.clone(), num(2)]),
+        (opcodes::OP_CALL_ONLY, vec![num(1), this]),
+        (opcodes::OP_CALL_EXT_LAST, vec![num(1), num(import as u64), num(2)]),
+        (opcodes::OP_CALL_EXT_ONLY, vec![num(1), num(import as u64)]),
+        (opcodes::OP_APPLY_LAST, vec![num(0), num(2)]),
+    ];
+    for (opcode, args) in tails {
+        let name = OPCODES[opcode as usize].name;
+        let with_tail_at = |at: usize| {
+            let mut m = base.clone();
+            // `apply_last 0` reads the module in x0 and the function in x1.
+            let set_x1 = BeamInstr {
+                opcode: opcodes::OP_MOVE,
+                args: vec![BeamArg::XReg(0), BeamArg::XReg(1)],
+            };
+            let tail = BeamInstr { opcode, args: args.clone() };
+            m.code.splice(at..at, [set_x1, tail]);
+            lift_program(&BeamProgram { modules: vec![m] })
+        };
+        let Err(e) = with_tail_at(end) else {
+            panic!("{name} before `try_end` is rejected");
+        };
+        assert_eq!(e.stage, "ssa_lift");
+        assert!(
+            e.message.contains("tail call inside an exception handler region"),
+            "{name}: {}",
+            e.message
+        );
+        // The same call right after `try_end` leaves no handler open.
+        let p = with_tail_at(end + 1).unwrap_or_else(|e| panic!("{name} after `try_end`: {e:?}"));
+        let tail_calls = |p: &SsaProgram| {
+            let f = func(p, "features", "tout", 1);
+            f.blocks.iter().filter(|b| term_kind(&b.term).starts_with("TailCall")).count()
+        };
+        assert_eq!(tail_calls(&p), 1, "{name}");
+    }
+}
+
 /// Replace or remove chunk `id` in a BEAM file, rebuilding the IFF sizes.
 fn replace_chunk(beam: &[u8], id: &[u8; 4], data: Option<&[u8]>) -> Vec<u8> {
     let mut out = b"FOR1\0\0\0\0BEAM".to_vec();

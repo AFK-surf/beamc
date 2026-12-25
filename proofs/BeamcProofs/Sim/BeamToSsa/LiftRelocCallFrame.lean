@@ -160,7 +160,7 @@ private theorem lift_fun_call_eq (input : LiftInput) (operands : Slice beam.Beam
       | (apply bind_cont_congr; intro value)
       | split
 
-private def applyIndirect (input : LiftInput) (operands : Slice beam.BeamArg)
+private def readIndirect (input : LiftInput) (operands : Slice beam.BeamArg)
     (tail : Bool) (index : Usize) (state : FnLift) : LiftResult Unit := do
   let arityArg ← Slice.index_usize operands 0#usize
   let arity ← BeamcCore.Lift.ssa.lift.uval arityArg
@@ -174,10 +174,22 @@ private def applyIndirect (input : LiftInput) (operands : Slice beam.BeamArg)
           ok (.Ok (), closed)
         else keepIndirect ready input (.Apply modVal funVal) args index ()
 
-private theorem apply_indirect_relocates {base delta : U32} {input shiftedInput : LiftInput}
+/-- The explicit apply forms; the tail form is refused while a handler is open. -/
+private def applyIndirect (input : LiftInput) (operands : Slice beam.BeamArg)
+    (tail : Bool) (index : Usize) (state : FnLift) : LiftResult Unit :=
+  match tail with
+  | false => readIndirect input operands false index state
+  | true => do
+    let empty ← alloc.vec.Vec.is_empty state.hstack
+    if empty then readIndirect input operands true index state
+    else do
+      let error ← FnLift.err state input (toStr "tail call inside an exception handler region") index
+      ok (.Err error, state)
+
+private theorem read_indirect_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (operands : Slice beam.BeamArg) (tail : Bool) (index : Usize) :
-    RelocatingStep base delta (applyIndirect input operands tail index) (applyIndirect shiftedInput operands tail index) := by
-  unfold applyIndirect
+    RelocatingStep base delta (readIndirect input operands tail index) (readIndirect shiftedInput operands tail index) := by
+  unfold readIndirect
   apply relocating_bind; intro arityArg
   apply relocating_bind; intro arity
   let n := UScalar.cast .U32 arity
@@ -205,6 +217,24 @@ private theorem apply_indirect_relocates {base delta : U32} {input shiftedInput 
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective movedRun)
     exact ⟨rfl, terminate_same_relocated paired closed movedClosed⟩
 
+private theorem apply_indirect_relocates {base delta : U32} {input shiftedInput : LiftInput}
+    (sameCode : input.m = shiftedInput.m) (operands : Slice beam.BeamArg) (tail : Bool) (index : Usize) :
+    RelocatingStep base delta (applyIndirect input operands tail index) (applyIndirect shiftedInput operands tail index) := by
+  cases tail
+  · exact read_indirect_relocates sameCode operands false index
+  · intro state moved _ _ _ _ paired run movedRun
+    have stack := congrArg FnLift.hstack paired.fields
+    change moved.hstack = state.hstack at stack
+    simp only [applyIndirect, stack] at run movedRun
+    obtain ⟨empty, inspected, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [inspected, bind_ok] at movedRun
+    cases empty
+    · simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    · simp only [↓reduceIte] at run movedRun
+      exact read_indirect_relocates sameCode operands true index paired run movedRun
+
 private def applyOpcode (tail : Bool) : U16 := if tail then 113#u16 else 112#u16
 
 private theorem lift_apply_eq (input : LiftInput) (operands : Slice beam.BeamArg)
@@ -213,7 +243,7 @@ private theorem lift_apply_eq (input : LiftInput) (operands : Slice beam.BeamArg
       applyIndirect input operands tail index state := by
   cases tail <;> simp only [applyOpcode, Bool.false_eq_true, ite_false, ite_true] <;>
     unfold FnLift.lift_apply_or_make_fun <;> beamc_lift_reduce_head <;>
-    simp only [applyIndirect, checkedStep, continueLift, keepIndirect, keepResult, keepX0,
+    simp only [applyIndirect, readIndirect, checkedStep, continueLift, keepIndirect, keepResult, keepX0,
       ssa.lift.call_instr, Std.bind_assoc, bind_ok, lift, Bool.false_eq_true, ite_false, ite_true]
   all_goals repeat' first
     | rfl

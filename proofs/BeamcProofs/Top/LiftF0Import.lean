@@ -93,6 +93,7 @@ theorem call_ext_only_resolves {state after : FnLift} {input : LiftInput} {index
     simp [Slice.index_usize, operands]
   have readImport : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok (.Unsigned i) := by
     simp [Slice.index_usize, operands]
+  have flag := LiftTailDispatch.no_handler (LiftTailDispatch.tail_dispatch_empty found (.inr (.inr (.inr (.inl opcode)))) run)
   unfold FnLift.lift_instr at run
   rw [indexed, bind_ok, opcode] at run
   change (do
@@ -106,7 +107,7 @@ theorem call_ext_only_resolves {state after : FnLift} {input : LiftInput} {index
       ok (err, next)) = _ at run
   obtain ⟨⟨r, next⟩, named, run⟩ := (bind_eq_ok _ _ _).mp run
   unfold FnLift.lift_named_call at named
-  simp only [readArity, BeamcCore.Lift.ssa.lift.uval, bind_ok, lift] at named
+  simp only [flag, ↓reduceIte, readArity, BeamcCore.Lift.ssa.lift.uval, bind_ok, lift] at named
   obtain ⟨result, _, named⟩ := (bind_eq_ok _ _ _).mp named
   cases result with
   | Ok ids =>
@@ -141,6 +142,7 @@ theorem call_ext_only_closes_apply {state after : FnLift} {input : LiftInput} {i
     rw [l]; exact (List.getElem?_eq_some_iff.mp rowAt).1
   obtain ⟨after', ran, closed, outputAt, -⟩ :=
     LiftCall.external_tail_dispatch state resolved input index block found (.inr opcode)
+      (LiftTailDispatch.tail_dispatch_empty found (.inr (.inr (.inr (.inl opcode)))) run)
       (by simp [operands]) (by simp [operands]) readArgs imported selected (c.trans active)
       (List.getElem?_eq_getElem inside)
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective (run.symm.trans ran))

@@ -226,7 +226,11 @@ theorem apply_last_parts {state after : FnLift} {input : LiftInput} {args : Slic
       n + 1#u32 = ok n1 ∧
       FnLift.reg_val state input n1 index = ok (.Ok funV) ∧
       FnLift.terminate state (ssa.SsaTerm.TailCallApply modV funV vals) = ok after := by
+  have flag := LiftTailDispatch.no_handler (LiftTailDispatch.apply_last_empty run)
   unfold FnLift.lift_apply_or_make_fun at run
+  obtain ⟨empty, inspected, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := Result.ok_injective (flag.symm.trans inspected)
+  simp only [↓reduceIte] at run
   obtain ⟨arityArg, harg, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨i, hi, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨n, hn, run⟩ := (bind_eq_ok _ _ _).mp run

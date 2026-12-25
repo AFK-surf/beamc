@@ -584,6 +584,22 @@ An integer operand with no bytes is rejected (`empty integer operand`). The comp
 format cannot encode one, so no `.beam` file that OTP loads is affected; the check makes every
 decoded integer operand a value of the reference semantics.
 
+The lifter refuses a tail call (`call_last` 5, `call_only` 6, `call_ext_last` 8, `call_ext_only` 78,
+`apply_last` 113) reached while a `try` / `catch` handler of its own frame is still open (`ssa/lift.rs`:
+`tail call inside an exception handler region`). The tail call leaves the frame, so an exception in the
+callee would skip that handler.
+
+- The validator rejects the shape when the callee may return: `validate_tail_call`
+  (`beam_validator.erl:1204-1224`) ends in `verify_return` (`unfinished_catch_try`). It admits it when the
+  callee never returns (`erlang:error/1`, a local function known to fail), and there the lifter is stricter.
+- No case that `erlc` 29.1.2 produces is known. None of the 1,366 modules of the OTP library has one. The
+  one place found that emits a tail call without a return in the source is an exact map update of a value
+  known not to be a map (`beam_ssa_codegen.erl:2338-2349`, GH-7283: `call_ext_last` of `erlang:error/1`). A probe
+  (12-25) compiled such updates inside `try` and `catch`, the issue's own example among them, under the
+  default options and `+no_ssa_opt`, `+no_copt`, `+no_type_opt`: each became a plain `call_ext`. The
+  compiler's own test suites (51 modules) have none either. This is evidence, not a proof: a module with
+  one would be refused with the error above, not miscompiled.
+
 The lifter refuses a `put_record` (189) whose record `Id` is neither an atom nor a literal
 `{atom, atom}` pair (`ssa/lift.rs` `record_ref`, called by `lift_put_record` for creations and
 updates alike: `invalid native record id literal` for another literal, `invalid native record id`

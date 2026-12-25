@@ -2,6 +2,7 @@ import BeamcCore.Lift.Funs
 import BeamcProofs.Opt.Extracted.LiftBridge
 import BeamcProofs.Opt.Extracted.LiftLayout
 import BeamcProofs.Opt.FullPassSound.Gvn.ReferenceLink
+import BeamcProofs.Sim.BeamToSsa.LiftTailDispatch
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftRegisters
 
@@ -678,7 +679,7 @@ theorem local_tail_dispatch (state : LiftState) (input : LiftInput) (index block
     {ins : beam.BeamInstr} {label current : U32} {n : U64} {arity : beam.BeamArg}
     {callee : ssa.FuncId} {args : alloc.vec.Vec ssa.ValId}
     (atIndex : input.m.code.val[index.val]? = some ins)
-    (opcode : ins.opcode = 5#u16 ∨ ins.opcode = 6#u16)
+    (opcode : ins.opcode = 5#u16 ∨ ins.opcode = 6#u16) (handlers : state.hstack.val = [])
     (arityOperand : ins.args.val[0]? = some arity)
     (decodedArity : BeamcCore.Lift.ssa.lift.uval arity = ok n)
     (labelOperand : ins.args.val[1]? = some (.Label label))
@@ -713,31 +714,37 @@ theorem local_tail_dispatch (state : LiftState) (input : LiftInput) (index block
       rcases opcode with op | op <;> rw [op]
       all_goals
         change (do
-          let count ← Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize
-          let raw ← BeamcCore.Lift.ssa.lift.uval count
-          let arity ← lift (UScalar.cast .U32 raw)
-          let operand ← Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize
-          let label ← BeamcCore.Lift.ssa.lift.label_of operand
-          let calleeResult ← FnLift.local_callee state input label index
-          let flow ← core.result.Result.Insts.CoreOpsTry.branch calleeResult
-          match flow with
-          | .Continue callee =>
-            let argsResult ← FnLift.x_args state input arity index
-            let flow ← core.result.Result.Insts.CoreOpsTry.branch argsResult
-            match flow with
-            | .Continue args =>
-              let (blocks, restore) ← lift (alloc.vec.Vec.deref_mut state.blocks)
-              let (newBlocks, current) ← ssa.lift.finish_tail_call blocks state.cur (.Direct callee) args
-              ok (core.result.Result.Ok (), { state with blocks := restore newBlocks, cur := current })
-            | .Break residual =>
-              let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame CompileError) residual
-              ok (err, state)
-          | .Break residual =>
-            let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Unit (core.convert.FromSame CompileError) residual
-            ok (err, state)) = _
-        simp [readArity, readLabel, decodedArity, lift, BeamcCore.Lift.ssa.lift.label_of, resolved, arguments,
+          let empty ← alloc.vec.Vec.is_empty state.hstack
+          if empty then do
+              let count ← Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize
+              let raw ← BeamcCore.Lift.ssa.lift.uval count
+              let arity ← lift (UScalar.cast .U32 raw)
+              let operand ← Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize
+              let label ← BeamcCore.Lift.ssa.lift.label_of operand
+              let calleeResult ← FnLift.local_callee state input label index
+              let flow ← core.result.Result.Insts.CoreOpsTry.branch calleeResult
+              match flow with
+              | .Continue callee =>
+                let argsResult ← FnLift.x_args state input arity index
+                let flow ← core.result.Result.Insts.CoreOpsTry.branch argsResult
+                match flow with
+                | .Continue args =>
+                  let (blocks, restore) ← lift (alloc.vec.Vec.deref_mut state.blocks)
+                  let (newBlocks, current) ← ssa.lift.finish_tail_call blocks state.cur (.Direct callee) args
+                  ok (core.result.Result.Ok (), { state with blocks := restore newBlocks, cur := current })
+                | .Break residual =>
+                  let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame CompileError) residual
+                  ok (err, state)
+              | .Break residual =>
+                let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+                ok (err, state)
+          else do
+              let error ← FnLift.err state input (toStr "tail call inside an exception handler region") index
+              ok (core.result.Result.Err error, state)) = _
+        simp [LiftTailDispatch.no_handler handlers, readArity, readLabel, decodedArity, lift,
+          BeamcCore.Lift.ssa.lift.label_of, resolved, arguments,
           core.result.Result.Insts.CoreOpsTry.branch, ssa.lift.finish_tail_call,
           alloc.vec.Vec.deref_mut, active, terminated, after]
     have dispatch (op : ins.opcode = 5#u16 ∨ ins.opcode = 6#u16) :
@@ -832,7 +839,9 @@ theorem local_tail_dispatch_linked {p : ssa.SsaProgram} {external : Exports}
       (program.blocks f.mod_atom.val)[CoreToFullSsa.blockPc f base dense.val + final.instrs.val.length]? =
         some (.control (.callDirect calleePc (args.val.map (CoreToFullSsa.operand entry)) .tail)) := by
   obtain ⟨after, output, dispatch, _, row, tail, _⟩ := local_tail_dispatch
-    state input index block atIndex opcode arityOperand decodedArity labelOperand active inside
+    state input index block atIndex opcode
+    (LiftTailDispatch.tail_dispatch_empty atIndex (opcode.elim .inl (.inr ∘ .inl)) dispatched)
+    arityOperand decodedArity labelOperand active inside
     resolved arguments
   have same : after = emitted := congrArg Prod.snd (Result.ok_injective (dispatch.symm.trans dispatched))
   subst after
