@@ -76423,7 +76423,11 @@ def mach_verify.cert.cut_shape_why
                         then
                           let b11 ← mach_verify.cert.reg_roots_saved fx.mf
                           if b11
-                          then ok 0#u16
+                          then
+                            let b12 ← alloc.vec.Vec.is_empty fx.mf.jump_tables
+                            if b12
+                            then ok 0#u16
+                            else ok 116#u16
                           else ok 115#u16
                         else ok 114#u16
                     else ok 112#u16
