@@ -481,6 +481,7 @@ theorem tail_ext_run {state after : FnLift} {input : LiftInput} {index block ski
     simp [Slice.index_usize, a0]
   have readImport : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok (.Unsigned i) := by
     simp [Slice.index_usize, a1]
+  have flag := LiftTailDispatch.no_handler (LiftTailDispatch.tail_dispatch_empty found (opcode.elim (.inr ∘ .inr ∘ .inl) (.inr ∘ .inr ∘ .inr ∘ .inl)) run)
   rcases opcode with h | h
   · have h' : ins.opcode = 8#u16 := h
     unfold FnLift.lift_instr at run
@@ -496,7 +497,7 @@ theorem tail_ext_run {state after : FnLift} {input : LiftInput} {index block ski
         ok (err, next)) = _ at run
     obtain ⟨⟨r, next⟩, named, run⟩ := (bind_eq_ok _ _ _).mp run
     unfold FnLift.lift_named_call at named
-    simp only [readArity, BeamcCore.Lift.ssa.lift.uval, bind_ok, lift] at named
+    simp only [flag, ↓reduceIte, readArity, BeamcCore.Lift.ssa.lift.uval, bind_ok, lift] at named
     obtain ⟨result, xr, named⟩ := (bind_eq_ok _ _ _).mp named
     cases result with
     | Ok ids =>
@@ -524,7 +525,7 @@ theorem tail_ext_run {state after : FnLift} {input : LiftInput} {index block ski
         ok (err, next)) = _ at run
     obtain ⟨⟨r, next⟩, named, run⟩ := (bind_eq_ok _ _ _).mp run
     unfold FnLift.lift_named_call at named
-    simp only [readArity, BeamcCore.Lift.ssa.lift.uval, bind_ok, lift] at named
+    simp only [flag, ↓reduceIte, readArity, BeamcCore.Lift.ssa.lift.uval, bind_ok, lift] at named
     obtain ⟨result, xr, named⟩ := (bind_eq_ok _ _ _).mp named
     cases result with
     | Ok ids =>
@@ -629,6 +630,8 @@ theorem ApplyTailCursor.placed {runtime : Runtime World} {source : LiftGuard.Sou
     rw [upd4, rows3, upd2, List.set_set, List.getElem?_set_self inside]
   obtain ⟨after', ran', closed, closedAt, -⟩ := LiftCall.external_tail_dispatch site.state resolved
     site.lifted.input site.bytecode site.block cursor.bytecode cursor.opcode
+    (LiftTailDispatch.tail_dispatch_empty cursor.bytecode
+      (cursor.opcode.elim (.inr ∘ .inr ∘ .inl) (.inr ∘ .inr ∘ .inr ∘ .inl)) dispatch)
     cursor.arityArg cursor.importArg readArgs cursor.imported selected c4 rowAt
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective (dispatch.symm.trans ran'))
   -- the placement's original row is the closed row

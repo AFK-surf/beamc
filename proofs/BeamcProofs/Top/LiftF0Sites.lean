@@ -859,6 +859,7 @@ theorem call_ext_only_args {state after : FnLift} {input : LiftInput} {index blo
     simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, found]
   have readArity : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok (.Unsigned n) := by
     simp [Slice.index_usize, operands]
+  have flag := LiftTailDispatch.no_handler (LiftTailDispatch.tail_dispatch_empty found (.inr (.inr (.inr (.inl opcode)))) run)
   unfold FnLift.lift_instr at run
   rw [indexed, bind_ok, opcode] at run
   change (do
@@ -872,7 +873,7 @@ theorem call_ext_only_args {state after : FnLift} {input : LiftInput} {index blo
       ok (err, next)) = _ at run
   obtain ⟨⟨r, next⟩, named, run⟩ := (bind_eq_ok _ _ _).mp run
   unfold FnLift.lift_named_call at named
-  simp only [readArity, BeamcCore.Lift.ssa.lift.uval, bind_ok, lift] at named
+  simp only [flag, ↓reduceIte, readArity, BeamcCore.Lift.ssa.lift.uval, bind_ok, lift] at named
   obtain ⟨result, xr, named⟩ := (bind_eq_ok _ _ _).mp named
   cases result with
   | Ok ids => exact ⟨ids, xr⟩
@@ -911,6 +912,7 @@ theorem call_ext_only_closes {state after : FnLift} {input : LiftInput} {index b
     | Apply m f => exact absurd rfl (notApply m f)
   obtain ⟨after', ran, closed, outputAt, -⟩ :=
     LiftCall.external_tail_dispatch state state input index block found (.inr opcode)
+      (LiftTailDispatch.tail_dispatch_empty found (.inr (.inr (.inr (.inl opcode)))) run)
       (by simp [operands]) (by simp [operands]) readArgs imported selected active rowAt
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective (run.symm.trans ran))
   refine ⟨ids, readArgs, closed, ?_⟩
@@ -1134,6 +1136,8 @@ theorem local_tail_closes {state after : FnLift} {input : LiftInput} {index bloc
     simp [Slice.index_usize, arg0]
   have readLabel : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok (.Label lab) := by
     simp [Slice.index_usize, arg1]
+  have handlers := LiftTailDispatch.tail_dispatch_empty found (opcode.elim .inl (.inr ∘ .inl)) run
+  have flag := LiftTailDispatch.no_handler handlers
   obtain ⟨callee, ids, resolved, collected⟩ : ∃ callee ids,
       FnLift.local_callee state input lab index = ok (.Ok callee) ∧
       FnLift.x_args state input (UScalar.cast .U32 n) index = ok (.Ok ids) := by
@@ -1151,7 +1155,7 @@ theorem local_tail_closes {state after : FnLift} {input : LiftInput} {index bloc
           ok (err, next)) = _ at run
       obtain ⟨⟨r, next⟩, named, run⟩ := (bind_eq_ok _ _ _).mp run
       unfold FnLift.lift_named_call at named
-      simp only [readArity, readLabel, BeamcCore.Lift.ssa.lift.uval, BeamcCore.Lift.ssa.lift.label_of,
+      simp only [flag, ↓reduceIte, readArity, readLabel, BeamcCore.Lift.ssa.lift.uval, BeamcCore.Lift.ssa.lift.label_of,
         bind_ok, lift] at named
       obtain ⟨rc, resolvedRun, named⟩ := (bind_eq_ok _ _ _).mp named
       cases rc with
@@ -1174,7 +1178,7 @@ theorem local_tail_closes {state after : FnLift} {input : LiftInput} {index bloc
         | Ok ids => exact ⟨callee, ids, resolvedRun, xRun⟩
   have inside := (List.getElem?_eq_some_iff.mp rowAt).1
   obtain ⟨after', output, ran, closed, outAt, _, outRow⟩ := LiftRegisters.local_tail_dispatch state input index
-    block found opcode arg0 rfl arg1 active inside resolved collected
+    block found opcode handlers arg0 rfl arg1 active inside resolved collected
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective (run.symm.trans ran))
   refine ⟨callee, ids, resolved, collected, closed, ?_⟩
   rw [outAt, outRow row rowAt]
