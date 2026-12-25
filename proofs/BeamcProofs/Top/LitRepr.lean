@@ -24,7 +24,7 @@ open BeamcProofs.Opt.Extracted BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 /-- `CoreToFullSsa.literalNode` (private there), restated: `literalTable_eq` checks by `rfl` that
 the table is built with exactly this function. -/
-def litNodeVal (records : List ssa.SsaRecordDef) (earlier : Array (Option FullVal)) :
+def litNodeVal (earlier : Array (Option FullVal)) :
     ssa.LitNode → Option FullVal :=
   let child := fun id : U32 => earlier[id.val]?.join
   fun node => do
@@ -47,18 +47,17 @@ def litNodeVal (records : List ssa.SsaRecordDef) (earlier : Array (Option FullVa
       return .map (FullVal.canonPairs (← (keys.val.zip values.val).mapM fun (key, value) => do
         return (← child key, ← child value)))
     | .ExternalFun m n arity => return .fn (.exported m.val n.val arity.val) []
-    | .NativeRecord m n _ names values =>
-      let layout ← records.find? fun r => r.mod_atom == m && r.name_atom == n
+    | .NativeRecord m n exported names values =>
       if names.val.length ≠ values.val.length then
         none
       else
         let fields ← (names.val.zip values.val).mapM fun (fieldId, value) => do
           return (fieldId.val, ← child value)
-        let visibility := if layout.exported then RecordVisibility.exportedFields else .privateFields
+        let visibility := if exported then RecordVisibility.exportedFields else .privateFields
         return .record m.val n.val visibility fields
 
 theorem literalTable_eq (p : ssa.SsaProgram) : literalTable p =
-    p.literals.val.foldl (fun values node => values.push (litNodeVal p.records.val values node)) #[] :=
+    p.literals.val.foldl (fun values node => values.push (litNodeVal values node)) #[] :=
   rfl
 
 /-! ## The literal kinds (1) covers -/
@@ -110,13 +109,13 @@ below `j` and empty from `j` on. -/
 theorem literalTable_at (p : ssa.SsaProgram) {j : Nat} {node : ssa.LitNode}
     (hj : p.literals.val[j]? = some node) :
     ∃ E : Array (Option FullVal), (∀ c, E[c]? = if c < j then (literalTable p)[c]? else none) ∧
-      (literalTable p)[j]? = some (litNodeVal p.records.val E node) := by
-  let F := fun (es : Array (Option FullVal)) (nd : ssa.LitNode) => es.push (litNodeVal p.records.val es nd)
+      (literalTable p)[j]? = some (litNodeVal E node) := by
+  let F := fun (es : Array (Option FullVal)) (nd : ssa.LitNode) => es.push (litNodeVal es nd)
   have key : ∀ (nodes : List ssa.LitNode) (acc : Array (Option FullVal)),
       (∀ i, i < acc.size → (nodes.foldl F acc)[i]? = acc[i]?) ∧
       (∀ k nd, nodes[k]? = some nd → ∃ E : Array (Option FullVal),
         (∀ c, E[c]? = if c < acc.size + k then (nodes.foldl F acc)[c]? else none) ∧
-        (nodes.foldl F acc)[acc.size + k]? = some (litNodeVal p.records.val E nd)) := by
+        (nodes.foldl F acc)[acc.size + k]? = some (litNodeVal E nd)) := by
     intro nodes
     induction nodes with
     | nil => intro acc; exact ⟨fun _ _ => rfl, fun k nd h => by simp at h⟩

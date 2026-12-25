@@ -27,7 +27,7 @@ theorem functionExt_link_congr {l1 l2 : Link} (a : LinkAgree l1 l2) (ctx : ExtCt
 
 theorem ctx_eq {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : TwinProgs g u pg pu)
     (atoms : pu.atom_table = pg.atom_table) : ExtCtx.ofProgram pu = ExtCtx.ofProgram pg := by
-  simp only [ExtCtx.ofProgram, atoms, t.records, literalTable_congr t.literals t.records]
+  simp only [ExtCtx.ofProgram, atoms, t.records, literalTable_congr t.literals]
 
 /-- **The rows of the twin `programExt`s**: equal outside the twin placement, and inside it the
 rows of `g`'s and `u`'s full-form code at the same base. -/

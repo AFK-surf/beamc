@@ -17,9 +17,9 @@ program literal whose linked value is the placement context's literal `i`
   decoder's post-ordered arena, the linked names being the lifter's duplicate-free atom names
   (`RealLift.linkNames`, `AtomSort.finish_ids`).
 
-The one premise is `RecordFreeLiterals real.beam`: no decoded literal chunk holds a native record
-(the narrow check refuses them, E1); the two sides disagree on a native record's visibility
-(`SPEC_MISMATCH LIT-NATIVE-RECORD-VIS`).
+Native record literals are covered: both sides give one the visibility of its own flags byte. The
+narrow check still refuses them (`record_free`), for the machine side, which has no representation of
+a native record (`LIT-VALUE-KINDS-NATIVE-RECORD`).
 -/
 import BeamcProofs.Top.LiftAtomSite
 import BeamcProofs.Sim.BeamToSsa.LiftLiteralValue
@@ -65,7 +65,6 @@ theorem placement_literals {World : Type} {runtime : Runtime World} {core : Beam
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {s t : Frame}
     (setting : Setting runtime core real lifted folded) (site : LiftMixed.FramePlacement core s t)
-    (recordFree : LiftLiteralValue.RecordFreeLiterals real.beam)
     {i : Nat} {id : U32} {v : FullVal} (mapped : site.lifted.input.mc.lit_map.val[i]? = some id)
     (resolved : site.context.literals[i]? = some (some v)) :
     (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v := by
@@ -129,7 +128,6 @@ theorem placement_literals {World : Type} {runtime : Runtime World} {core : Beam
     rw [baseVal, Nat.mod_eq_of_lt startFits]
   have value := LiftLiteralValue.placed_value (p := core) (link := real.link) names nodup baseStart
     (LiftLiteralArena.decoded_children_ordered decodes)
-    (recordFree _ (List.mem_of_getElem? atM) _ (List.mem_of_getElem? atBytes) _ decodes)
     (fun k inside => (nodes k inside).imp fun _ found =>
       ⟨found.1, LiftLiteralArena.prefix_getElem? grown found.2⟩)
     _ _ _ reference
@@ -141,12 +139,12 @@ theorem constLiterals :
     ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
       [LiftMixed.ProgOf core] (real : RealLift core)
       (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
-      Setting runtime core real lifted folded → LiftLiteralValue.RecordFreeLiterals real.beam →
+      Setting runtime core real lifted folded →
       (site : LiftMixed.FramePlacement core s t) →
       ∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
         site.context.literals[i]? = some (some v) →
         (CoreToFullSsa.programLink (funIndex := none) core).literal id.val = some v :=
-  fun _ _ _ _ _ _ _ _ setting recordFree site _ _ _ mapped resolved =>
-    placement_literals setting site recordFree mapped resolved
+  fun _ _ _ _ _ _ _ _ setting site _ _ _ mapped resolved =>
+    placement_literals setting site mapped resolved
 
 end BeamcProofs.Top.LiftLiteralSite

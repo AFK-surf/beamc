@@ -244,24 +244,22 @@ theorem placed_at_exec (piecesDecode : PlacementPieces)
 
 /-! ## The program's side conditions, read off its bytecode -/
 
-/-- What the placement facts need of the program: its size and its literals. The rest is given by the
+/-- What the placement facts need of the program: its size. The rest is given by the
 decoder (`DecoderFacts`: registers, implicit X counts, frames). -/
 structure PlainBytecode (prog : BeamcCore.Lift.beam.BeamProgram) : Prop where
   /-- At most `u32::MAX` modules, each with at most `u32::MAX` instructions. -/
   modulesFit : prog.modules.val.length ≤ 2 ^ 32 - 1
   codeFits : ∀ m ∈ prog.modules.val, m.code.val.length ≤ U32.max
-  /-- No module literal holds a native record. -/
-  recordFree : LiftLiteralValue.RecordFreeLiterals prog
 
-/-- The immediates of a placed function are linked, in a program without native record literals. -/
+/-- The immediates of a placed function are linked. -/
 theorem placed_immediates
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded)
-    (recordFree : LiftLiteralValue.RecordFreeLiterals real.beam) {s t : Frame} (site : FramePlacement core s t) :
+    {s t : Frame} (site : FramePlacement core s t) :
     ImmediatesLinked core site.context site.lifted.input site.lifted.emitted :=
   ⟨fun _ _ mapped => LiftAtomSite.placement_atoms setting site mapped,
-    fun _ _ _ mapped resolved => LiftLiteralSite.placement_literals setting site recordFree mapped resolved,
+    fun _ _ _ mapped resolved => LiftLiteralSite.placement_literals setting site mapped resolved,
     site.lifted.pushed⟩
 
 /-- The register areas of a placed function are inside the register files. -/

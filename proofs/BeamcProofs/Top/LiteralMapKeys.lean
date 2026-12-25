@@ -59,7 +59,7 @@ def SameErased (p : ssa.SsaProgram) (a b : Nat) : Prop :=
 /-- Slot `i` is node `i` translated against the slots before it. -/
 theorem slot {p : ssa.SsaProgram} {i : Nat} {node : ssa.LitNode} (h : p.literals.val[i]? = some node) :
     ∃ pre : Array (Option FullVal), pre.size = i ∧ (∀ j < i, pre[j]?.join = litVal p j) ∧
-      litVal p i = literalNodeSpec p.records.val pre node := by
+      litVal p i = literalNodeSpec pre node := by
   obtain ⟨pre, size, agree, eq⟩ := programLink_literal_slot h
   exact ⟨pre, size, agree, eq⟩
 
@@ -309,33 +309,33 @@ theorem children_push_spec {xs ys : Slice U32} {x y : U32} {work w : alloc.vec.V
 /-! ## The value of a node, by its constructor -/
 
 section Inversions
-variable {r : List ssa.SsaRecordDef} {pre : Array (Option FullVal)} {v : FullVal}
+variable {pre : Array (Option FullVal)} {v : FullVal}
 
-theorem spec_small {n : I64} (h : literalNodeSpec r pre (.Small n) = some v) : v = .int n.val := by
+theorem spec_small {n : I64} (h : literalNodeSpec pre (.Small n) = some v) : v = .int n.val := by
   simp [literalNodeSpec] at h; exact h.symm
 
 theorem spec_bigInt {neg : Bool} {bytes : alloc.vec.Vec U8}
-    (h : literalNodeSpec r pre (.BigInt neg bytes) = some v) : ∃ z, v = .int z := by
+    (h : literalNodeSpec pre (.BigInt neg bytes) = some v) : ∃ z, v = .int z := by
   simp [literalNodeSpec] at h; exact ⟨_, h.symm⟩
 
-theorem spec_atom {id : U32} (h : literalNodeSpec r pre (.Atom id) = some v) : v = .atom id.val := by
+theorem spec_atom {id : U32} (h : literalNodeSpec pre (.Atom id) = some v) : v = .atom id.val := by
   simp [literalNodeSpec] at h; exact h.symm
 
-theorem spec_nil (h : literalNodeSpec r pre .Nil = some v) : v = .nil := by
+theorem spec_nil (h : literalNodeSpec pre .Nil = some v) : v = .nil := by
   simp [literalNodeSpec] at h; exact h.symm
 
-theorem spec_floatBits {b : U64} (h : literalNodeSpec r pre (.FloatBits b) = some v) :
+theorem spec_floatBits {b : U64} (h : literalNodeSpec pre (.FloatBits b) = some v) :
     v = .floatBits (UInt64.ofNat b.val) := by
   simp [literalNodeSpec] at h; exact h.symm
 
-theorem spec_tuple {ids : alloc.vec.Vec U32} (h : literalNodeSpec r pre (.Tuple ids) = some v) :
+theorem spec_tuple {ids : alloc.vec.Vec U32} (h : literalNodeSpec pre (.Tuple ids) = some v) :
     ∃ cs, ids.val.mapM (fun id : U32 => pre[id.val]?.join) = some cs ∧ v = .tuple cs := by
   dsimp only [literalNodeSpec] at h
   cases hc : ids.val.mapM (fun id : U32 => pre[id.val]?.join) with
   | none => simp [hc] at h
   | some cs => simp [hc] at h; exact ⟨cs, rfl, h.symm⟩
 
-theorem spec_cons {hd tl : U32} (h : literalNodeSpec r pre (.Cons hd tl) = some v) :
+theorem spec_cons {hd tl : U32} (h : literalNodeSpec pre (.Cons hd tl) = some v) :
     ∃ a b, pre[hd.val]?.join = some a ∧ pre[tl.val]?.join = some b ∧ v = .cons a b := by
   dsimp only [literalNodeSpec] at h
   cases ha : pre[hd.val]?.join with
@@ -346,7 +346,7 @@ theorem spec_cons {hd tl : U32} (h : literalNodeSpec r pre (.Cons hd tl) = some 
     | some b => simp [ha, hb] at h; exact ⟨a, b, rfl, rfl, h.symm⟩
 
 theorem spec_binary {bytes : alloc.vec.Vec U8} {size : U64}
-    (h : literalNodeSpec r pre (.Binary bytes size) = some v) :
+    (h : literalNodeSpec pre (.Binary bytes size) = some v) :
     ∃ s, (BitSlice.ofBytes (bytes.val.map fun byte => UInt8.ofNat byte.val)).extract 0 size.val = some s ∧
       v = .bitstring s := by
   dsimp only [literalNodeSpec] at h
@@ -354,7 +354,7 @@ theorem spec_binary {bytes : alloc.vec.Vec U8} {size : U64}
   | none => simp [hs] at h
   | some s => simp [hs] at h; exact ⟨s, rfl, h.symm⟩
 
-theorem spec_map {keys values : alloc.vec.Vec U32} (h : literalNodeSpec r pre (.Map keys values) = some v) :
+theorem spec_map {keys values : alloc.vec.Vec U32} (h : literalNodeSpec pre (.Map keys values) = some v) :
     ∃ es, v = .map es := by
   dsimp only [literalNodeSpec] at h
   split at h
@@ -362,7 +362,7 @@ theorem spec_map {keys values : alloc.vec.Vec U32} (h : literalNodeSpec r pre (.
   · obtain ⟨es, -, hv⟩ := Option.bind_eq_some_iff.mp h
     exact ⟨_, (Option.some.inj hv).symm⟩
 
-theorem spec_fun {m n a : U32} (h : literalNodeSpec r pre (.ExternalFun m n a) = some v) :
+theorem spec_fun {m n a : U32} (h : literalNodeSpec pre (.ExternalFun m n a) = some v) :
     v = .fn (.exported m.val n.val a.val) [] := by
   simp [literalNodeSpec] at h; exact h.symm
 
@@ -383,8 +383,8 @@ private def nodeKind : ssa.LitNode → Nat
   | .NativeRecord _ _ _ _ _ => 9
 
 /-- What a node's value has for `kind`, by its constructor (a native record is outside the pool). -/
-private theorem kind_of_spec {r : List ssa.SsaRecordDef} {pre : Array (Option FullVal)} {v : FullVal}
-    {node : ssa.LitNode} {k : Nat} (ok : PoolNodeOk node k) (h : literalNodeSpec r pre node = some v) :
+private theorem kind_of_spec {pre : Array (Option FullVal)} {v : FullVal}
+    {node : ssa.LitNode} {k : Nat} (ok : PoolNodeOk node k) (h : literalNodeSpec pre node = some v) :
     kind v = nodeKind node := by
   cases node with
   | Small n => rw [spec_small h]; rfl
@@ -427,7 +427,7 @@ structure PoolOk (p : ssa.SsaProgram) : Prop where
 /-- Node `i`'s value, computed against the earlier slots. -/
 private theorem node_value {p : ssa.SsaProgram} (pool : PoolOk p) {i : Nat} (hi : i < p.literals.val.length) :
     ∃ v pre, litVal p i = some v ∧ pre.size = i ∧ (∀ j < i, pre[j]?.join = litVal p j) ∧
-      literalNodeSpec p.records.val pre p.literals.val[i] = some v := by
+      literalNodeSpec pre p.literals.val[i] = some v := by
   obtain ⟨v, hv⟩ := pool.values i hi
   obtain ⟨pre, size, agree, eq⟩ := slot (p := p) (List.getElem?_eq_getElem hi)
   exact ⟨v, pre, hv, size, agree, eq ▸ hv⟩
@@ -906,9 +906,9 @@ private theorem canonPairs_nodup_of {es : List (FullVal × FullVal)} {f : FullVa
   exact Spec.FullVal.keyLt_irrefl _ lt
 
 /-- A map node's value: the canonical form of one binding per key, the key's slot value first. -/
-private theorem spec_map_keys {r : List ssa.SsaRecordDef} {pre : Array (Option FullVal)}
+private theorem spec_map_keys {pre : Array (Option FullVal)}
     {keys values : alloc.vec.Vec U32} {es : List (FullVal × FullVal)}
-    (h : literalNodeSpec r pre (.Map keys values) = some (.map es)) :
+    (h : literalNodeSpec pre (.Map keys values) = some (.map es)) :
     ∃ es', es = FullVal.canonPairs es' ∧ es'.length = keys.val.length ∧
       ∀ i (hi : i < es'.length) (hk : i < keys.val.length),
         pre[(keys.val[i]'hk).val]?.join = some (es'[i]'hi).1 := by

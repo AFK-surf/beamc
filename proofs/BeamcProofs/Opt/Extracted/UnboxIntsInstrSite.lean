@@ -794,8 +794,7 @@ theorem unboxInts_site_aligned_instr (runtime : Runtime World) (env : UnboxIntsE
         obtain ⟨valT, hlitT, hblkT⟩ := CoreToFullSsa.instr_literal_resolved hprojT
         have htabEq : CoreToFullSsa.literalTable q = CoreToFullSsa.literalTable p := by
           have h1 : q.literals = p.literals := by rw [edit.install]
-          have h2 : q.records = p.records := by rw [edit.install]
-          exact CoreToFullSsa.literalTable_congr h1 h2
+          exact CoreToFullSsa.literalTable_congr h1
         rw [htabEq, hlitS] at hlitT
         cases Option.some.inj (Option.some.inj hlitT)
         exact hprimS _ _ [dst] hblkS hblkT rfl rfl rfl rfl (by simp [verifierDestinations])

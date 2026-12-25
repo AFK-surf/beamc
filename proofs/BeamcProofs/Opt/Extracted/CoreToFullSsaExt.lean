@@ -214,7 +214,7 @@ def ExtCtx.ofProgram (p : ssa.SsaProgram) : ExtCtx :=
   ⟨p.atom_table.val, p.records.val, literalTable p⟩
 
 /-- The declaration of record `(modAtom, nameAtom)` as a runtime layout, from the program's
-`Recs` chunks (`SsaProgram.records`), as `literalNode` reads a native record literal:
+`Recs` chunks (`SsaProgram.records`):
 `some none` when no module declares it, `none` when a default value is not a translatable
 literal. -/
 def ExtCtx.layout (ctx : ExtCtx) (modAtom nameAtom : Nat) : Option (Option RecordLayout) :=
