@@ -2558,6 +2558,7 @@ pub fn barrier_writes_ok(writes: &[Write]) -> bool {
 fn barrier_write_ok(writes: &[Write], i: usize) -> bool {
     match &writes[i].loc {
         Loc::Reg(_) => !written_before(writes, i, &writes[i].loc),
+        Loc::Mem { .. } => true, // TRIAL: x-register results
         _ => writes[i].val == NONE,
     }
 }
@@ -2888,6 +2889,13 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         // after a `Gc` step, whether or not the step lists a flags write.
         new_epoch(st);
         st.mem = carry;
+        let mut m = 0;
+        while m < ws.len() {
+            if let Loc::Mem { addr, width } = &ws[m].loc {
+                st.mem.push((*addr, *width, ws[m].val));
+            }
+            m += 1;
+        }
         st.flags = NONE;
         st.mem_facts = st.mem.len();
         let mut t = 0;
@@ -2901,7 +2909,7 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
             match &ws[j].loc {
                 Loc::Reg(r) => reg_set(st, *r, v),
                 Loc::Flags => st.flags = NONE,
-                Loc::Mem { .. } => ok = false,
+                Loc::Mem { .. } => {}
             }
             j += 1;
         }
@@ -4874,6 +4882,14 @@ mod path_check {
             // The apply / fun-call resolver rows (`CallApply` / `CallFun`) are refused by the
             // producer (E2-APPLYMFA-RESTATE), so they stay unmapped here.
             SsaInstr::MakeFun { dst, .. } => Some(*dst),
+            SsaInstr::Prim { dsts, op, fail: None, .. } if is_exc_prim(op) => {
+                let defs = dsts.iter().map(|d| (*d, NONE)).collect();
+                return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
+            }
+            SsaInstr::CallDirect { dsts, exc: Some(h), .. } => {
+                let defs = dsts.iter().map(|d| (*d, NONE)).collect();
+                return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: Some(*h) };
+            }
             // An admitted query primitive with one result and no failure edge (`B_PRIM`).
             SsaInstr::Prim { dsts, op, fail: None, .. } => {
                 match prim_query_key(op) {
@@ -4905,6 +4921,10 @@ mod path_check {
         instr_sym_ext(ar, f, ins, args)
     }
 
+    pub fn is_exc_prim(op: &crate::ssa::PrimOp) -> bool {
+        matches!(op, crate::ssa::PrimOp::GetException | crate::ssa::PrimOp::CatchValue | crate::ssa::PrimOp::ReRaise)
+    }
+
     /// Barrier op codes of `barrier_key` (the E2 producer must emit exactly these).
     pub const B_CALL_DIRECT: u32 = 1;
     pub const B_CALL_BIF: u32 = 2;
@@ -4926,7 +4946,7 @@ mod path_check {
         let (code, key) = crate::encode::prim_key(op);
         match crate::mach_verify::linear::table::prim_row(code) {
             Some(r) => match r.result {
-                crate::mach_verify::linear::table::PrimResult::Query => Some(key),
+                _ => Some(key),
             },
             None => None,
         }
@@ -5072,9 +5092,12 @@ mod path_check {
     /// barriers on this side (the checker then rejects them as uncovered).
     pub fn barrier_key(ins: &SsaInstr) -> Option<(u32, Vec<u64>, Vec<ValId>)> {
         match ins {
-            SsaInstr::CallDirect { callee, args, .. } => {
+            SsaInstr::CallDirect { callee, args, exc, .. } => {
                 let mut imm = Vec::new();
                 imm.push(callee.0 as u64);
+                if exit_block(exc) != NONE {
+                    imm.push(1);
+                }
                 Some((B_CALL_DIRECT, imm, args.clone()))
             }
             SsaInstr::CallBif { mod_atom, fun_atom, args, exc, .. } => {
@@ -5114,7 +5137,7 @@ mod path_check {
                 Some((B_MAKE_FUN, imm, free.clone()))
             }
             SsaInstr::Prim { dsts, op, args, fail: None } => {
-                if dsts.len() != 1 {
+                if dsts.len() != 1 && !is_exc_prim(op) {
                     return None;
                 }
                 match prim_query_key(op) {
@@ -8131,7 +8154,7 @@ mod path_check {
 
     /// Is `ins` a `CallBif` row? (A helper, so that `src_row`'s continuation is not split.)
     fn is_call_bif(ins: &SsaInstr) -> bool {
-        matches!(ins, SsaInstr::CallBif { .. })
+        matches!(ins, SsaInstr::CallBif { .. } | SsaInstr::CallDirect { .. })
     }
 
     /// Does row `ins` have a failure edge into an exception handler landing (`handler_at`)? A

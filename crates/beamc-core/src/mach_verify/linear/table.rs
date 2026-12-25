@@ -296,6 +296,8 @@ pub enum PrimResult {
     /// event (Lean: the primitive's `RowSem` query arm, `tr = []`, `w₁ = world`). The result is
     /// `cret` alone (no x-register results); the barrier's result.
     Query,
+    /// `n` terms in `ctx.x_regs[0..n]`, `cret` = 1; `cret` = 0 with an exception pending when it raises.
+    XRegs(u32),
 }
 
 /// The source barriers a producer row stands for (`certcheck_mach::path_check::B_*`).
@@ -531,7 +533,10 @@ pub struct AdmittedPrim {
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
-pub const ADMITTED_PRIMS: [AdmittedPrim; 0] = [
+pub const ADMITTED_PRIMS: [AdmittedPrim; 3] = [
+    AdmittedPrim { code: 18, result: PrimResult::XRegs(3), collects: true, barrier: BAR_PRIM }, // GetException
+    AdmittedPrim { code: 19, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM }, // CatchValue
+    AdmittedPrim { code: 22, result: PrimResult::XRegs(0), collects: true, barrier: BAR_PRIM }, // ReRaise
     // AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM },
     //   // PrimOp::IsFunctionArity (example row, not admitted)
 ];
@@ -572,6 +577,7 @@ pub fn prim_admitted(code: u32) -> bool {
 pub fn prim_fail_sentinel(r: AdmittedPrim) -> Option<u64> {
     match r.result {
         PrimResult::Query => None,
+        PrimResult::XRegs(_) => Some(0),
     }
 }
 
