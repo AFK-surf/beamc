@@ -126,17 +126,17 @@ theorem EndHere.pos (H : EndHere P g c k0 π i eC pin σs σt kd pi ci ar0 w0 t 
   obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := H.body
   exact h
 
-/-- **At an op that is no function call and no branch the machine is on the absorbed ops before it.** -/
+/-- **At an op that is no resolver's call and no branch the machine is on the absorbed ops before it.** -/
 theorem absorb_here {X : CutCtx World} {W : SegCalls} {y : WState} (hT : TgtPc X W pin ci σt y)
-    {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) (nf : ∀ f k, cl.op ≠ .CallFunc f k)
+    {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) (nf : ¬ BeamcProofs.RouteB.E2.ResOp cl.op)
     (nj : ∀ cond l, cl.op ≠ .Jcc cond l) :
     ∃ d, Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) cl.entry := by
   obtain ⟨-, _, c0, d, -, -, hc0, ha, -⟩ := hT
   rw [hc] at hc0
   cases hc0
-  rcases ha with ⟨h, -⟩ | ⟨⟨-, f, k, _, _, -, hop, -⟩, -⟩ | ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩
+  rcases ha with ⟨h, -⟩ | ⟨⟨-, ho, -⟩, -⟩ | ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩
   · exact ⟨d, h⟩
-  · exact (nf f k hop).elim
+  · exact (nf ho).elim
   · exact (nj _ _ hop).elim
 
 end Here
@@ -273,7 +273,8 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
-  obtain ⟨d, ab⟩ := absorb_here H.pos H.call (fun _ _ h => nop h nofun) fun _ _ h => nop h nofun
+  obtain ⟨d, ab⟩ := absorb_here H.pos H.call
+    (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg
   have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
   have rc := hs.1.2.2.2.1

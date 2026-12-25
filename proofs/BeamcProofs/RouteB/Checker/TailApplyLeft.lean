@@ -23,7 +23,7 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.WalkRecord
 open BeamcProofs.RouteB.Checker.EmptyInner (armRun_succ next_step)
 open BeamcProofs.RouteB.Checker.EmptyMoved (armRun_head)
-open BeamcProofs.RouteB.Checker.Walk (WState Iter iter_running)
+open BeamcProofs.RouteB.Checker.Walk (WState Iter)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -45,7 +45,7 @@ theorem barrierEv_is {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {y :
     (hs : s.steps.val[y.2.2.1.step.val]? = some stp) {op' imm' args' roots'}
     (hk : stp.kind = .Barrier op' imm' args' roots') : op = op' := by
   obtain ⟨ar, st, cur, ev, run⟩ := y
-  have hr : run = true := iter_running h
+  have hr : run = true := BeamcProofs.RouteB.Checker.Walk.iter_running h
   subst hr
   obtain ⟨⟨rfl, -⟩, h2⟩ := BeamcProofs.CertCheck.CutEndLabel.body_barrier' h rfl
   exact (h2 stp hs _ _ _ _ hk).2.symm
@@ -63,7 +63,7 @@ theorem tail_lastBar (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Acce
       W.C ci y.2.2.1.step.val = some cl → cl.pB.steps.val.length < y.2.2.1.step.val →
       ∃ bar, psT.bars.val[psT.bars.val.length - 1]? = some bar ∧
         bar.op = BeamcProofs.RouteB.E2.tailBar cl.op := by
-  obtain ⟨-, -, harm⟩ := id ct
+  obtain ⟨_, _, harm⟩ := id ct
   have tc := tailCall_of_tailRes tl
   intro i
   induction i with
@@ -128,7 +128,7 @@ theorem tail_lastBar (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Acce
           cases h1
         have eb : psT.bars = ps0.bars := by
           cases tgt_event_rec R hte with
-          | same _ _ _ e => exact e
+          | same _ _ _ e => rw [e]
           | lit _ _ _ _ _ _ _ _ _ e _ => exact e
           | gc _ _ _ _ _ _ _ _ e _ _ => exact e
           | barrier => exact absurd ⟨_, _, _, _, rfl⟩ hnB

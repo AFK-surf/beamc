@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.EmptyWire
 import BeamcProofs.RouteB.Checker.OpenTgtOf
+import BeamcProofs.RouteB.Checker.ResolverOp
 
 /-!
 # The macro step at a runtime call (EMPTY-STEPS, UNW-BOUNDARY; LV)
@@ -64,12 +65,10 @@ theorem absorb_of_callee {X : CutCtx World} {g : Nat} {pin : EntryPin} {ci : Usi
   cases hc0
   rcases ha with ⟨h, -⟩ | h | h
   · exact ⟨d, h⟩
-  · obtain ⟨⟨-, f, _, _, _, htt, hop, -⟩, -⟩ := h
-    refine absurd (Or.inl ?_) nres
-    unfold MachEv.AbiTable.calleeAt at hcal
-    rw [hopc, hop] at hcal
-    simp only [thunk _ htt, Option.map_some, Option.some.injEq] at hcal
-    exact hcal.symm
+  · obtain ⟨⟨-, ho, -⟩, -⟩ := h
+    obtain ⟨cal', h1, h2⟩ := ResolverOp.callee_of_resOp thunk ho hopc
+    cases hcal.symm.trans h1
+    exact absurd h2 nres
   · obtain ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩ := h
     rcases callee_op hopc hcal with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases hop.symm.trans e
 
