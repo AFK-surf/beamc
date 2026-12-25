@@ -49,8 +49,8 @@ section Walk
 variable {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Usize} {σt : MachEv.State World} {y : WState}
 
 /-- **At a `CallRt` the machine is at the walk's current call**, and is read as it is (`GuardPreRun.current_call` for
-the runtime symbols). -/
-theorem current_rt (h : TgtPc X W pin ci σt y) {sym : beamc_core.mach.RtSym} {k : U32}
+the runtime symbols but `ApplyMfa`, whose op may be a tail resolver's). -/
+theorem current_rt (h : TgtPc X W pin ci σt y) {sym : beamc_core.mach.RtSym} {k : U32} (na : sym ≠ .ApplyMfa)
     (hop : X.prog.opAt σt.func σt.m.pc = some (.CallRt sym k)) :
     ∃ (hs : ci.val < X.segs.val.length) (c : Call W.mf W.sigs W.atoms),
       BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci) ∧
@@ -74,8 +74,8 @@ theorem current_rt (h : TgtPc X W pin ci σt y) {sym : beamc_core.mach.RtSym} {k
       rintro ⟨c2, hc2, t, -⟩
       rw [hc] at hc2
       cases hc2
-      obtain ⟨-, func, k, l, n, -, hcall, -⟩ := t
-      cases hcop.symm.trans hcall
+      rcases t.2.1 with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases hcop.symm.trans h
+      exact na rfl
     | goto ca hx' hr np lp rest =>
       exfalso
       have e := at_op ca (congrArg Prod.fst (hx.trans hx'.symm))
@@ -164,7 +164,7 @@ theorem cmp_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).ar
     ∀ j, j < 2 → ∃ v, FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m (1 + j)) v := by
   obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
   obtain ⟨_, _, _, -, -, -, -, -, -, tp⟩ := id hb
-  obtain ⟨hs, c, I, hc, hcop, hseen, rc, rs⟩ := current_rt tp (by rw [F.prog]; exact hop)
+  obtain ⟨hs, c, I, hc, hcop, hseen, rc, rs⟩ := current_rt tp (by nofun) (by rw [F.prog]; exact hop)
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
