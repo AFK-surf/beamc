@@ -35,6 +35,10 @@
 #   - `CertCheck/IdProgram.lean` with its table rules `CertCheck/ArenaTab.lean`, and `Top/MacroFactsWitness.lean`
 #     (MACRO-FACTS, lead 2026-12-25): `check_program_cut` and its parts evaluated on `f(a) = a` on x86-64, and
 #     `verify_code` on `f`.
+#   - `CertCheck/RaiseData.lean`, `RaiseEvalG.lean`, `RaisePathF0.lean`, `RaisePathF1.lean`, `RaiseEvalF.lean` and
+#     `RaiseAccepted.lean`, with the rules of `CertCheck/VecFold.lean` (vectors; bound proofs as lemmas), and
+#     `Top/RaiseWitness.lean` (CUT-WITNESS: STEP-RAISED, WHOLE-STEP, lead 2026-12-25): the same of
+#     `g(a) -> a. f(X) -> g(X), ok.`, whose run on `f(error)` raises.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
