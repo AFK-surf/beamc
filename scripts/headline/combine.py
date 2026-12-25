@@ -264,6 +264,8 @@ for line in open(b2_p):
         b2_finish = c[1]
     elif c[0] == "#check":
         b2_check = c[1]
+    elif c[0] == "#cut":
+        sys.exit("combine: b2.tsv was measured with B2_CUT_SWITCH=1 (Route B), not the headline's certified build")
 for k in ("functions", "b2", "fn_only"):
     if k not in b2_counts:
         sys.exit(f"combine: b2.tsv has no #count {k}")

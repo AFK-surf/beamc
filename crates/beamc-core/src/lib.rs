@@ -558,7 +558,7 @@ pub fn certified_selection(
     beam::check_fragment(&modules, true)?;
     certified_no_on_load(&modules, mode)?;
     let beam_prog = beam::BeamProgram { modules };
-    let core_ssa = ssa::program::lift_program(&beam_prog)?;
+    let core_ssa = ssa::program::lift_program_mode(&beam_prog, mode)?;
     ssa::program::check_narrow(&beam_prog, &core_ssa, true)?;
     opt::wf::check_program(&core_ssa)?;
     let low_ssa = lower_rt::lower_program_mode(&core_ssa, target, mode)?;
@@ -707,14 +707,27 @@ mod certified_build_tests {
     /// so the two cannot drift apart unnoticed (V1b, #1977 P2-2).
     #[test]
     fn certified_selection_is_the_pipelines() {
-        let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
+        // `code:ensure_loaded/1` is an export only the certified build shadows: lifted in another
+        // mode, the selection has a row more.
+        let samples: [&[u8]; 2] = [
+            include_bytes!("../../../tests/fixtures/f0/f0.beam"),
+            include_bytes!("../../../tests/fixtures/certified_shadowed/code.beam"),
+        ];
         let w = witness::ProgramWitness::default();
-        let (_, selected) = certified_selection(&raws, Target::LinuxX86_64, &w).expect("certified selection");
-        let mut ends = SelEnds { inner: ProductionEnds { reflection: Vec::new(), plain: true }, mach: None };
-        let stopped =
-            compile_program_with(&SliceModules(&raws), Target::LinuxX86_64, &w, build_mode::CERTIFIED_BUILD, &mut ends);
-        assert!(stopped.is_err_and(|e| e.message == "stop after selection"));
-        assert_eq!(ends.mach.expect("certified build selects"), selected);
+        for raw in samples {
+            let raws = [raw];
+            let (_, selected) = certified_selection(&raws, Target::LinuxX86_64, &w).expect("certified selection");
+            let mut ends = SelEnds { inner: ProductionEnds { reflection: Vec::new(), plain: true }, mach: None };
+            let stopped = compile_program_with(
+                &SliceModules(&raws),
+                Target::LinuxX86_64,
+                &w,
+                build_mode::CERTIFIED_BUILD,
+                &mut ends,
+            );
+            assert!(stopped.is_err_and(|e| e.message == "stop after selection"));
+            assert_eq!(ends.mach.expect("certified build selects"), selected);
+        }
     }
 
     /// CUT-SWITCH (#1651): the strict certified mode never has the bit; only

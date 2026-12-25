@@ -167,6 +167,7 @@ CHECK_EXTRA_INPUT_FILES: tuple[str, ...] = (
     "proofs/BeamcProofs/Top/F0/CompiledData.lean",
     "proofs/BeamcProofs/Top/F0/CompiledDataLit.lean",
     "tests/fixtures/arith.beam",
+    "tests/fixtures/certified_shadowed/code.beam",
     "tests/fixtures/data_ops.beam",
     "tests/fixtures/f0/f0.beam",
     "tests/fixtures/proc_ring.beam",

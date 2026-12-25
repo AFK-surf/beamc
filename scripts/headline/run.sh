@@ -127,7 +127,8 @@ while read -r m; do
   [ ${#f[@]} -eq 1 ] || not_measured "hello88: ${#f[@]} files for module $m under $OTP/lib/*/ebin" 2
   h88+=("${f[0]}")
 done < "$here/hello88.txt"
-cargo run --release -q -p beamc-bench --bin b2-census -- "${h88[@]}" > "$out/b2.tsv"
+# `B2_CUT_SWITCH=1` would measure Route B's checker, not the certified build of the headline.
+env -u B2_CUT_SWITCH cargo run --release -q -p beamc-bench --bin b2-census -- "${h88[@]}" > "$out/b2.tsv"
 stage="reading (b1): hello88's certified binary run against erl (b1.py)"
 # b1 = binary ∧ exit 0 ∧ stdout == erl ∧ gate 0 (lead 12-15), the first condition that fails named.
 python3 "$here/b1.py" "$root/target/release/beamc" "$rt" "$OTP" "$out/b1" "$sha" "${h88[@]}"

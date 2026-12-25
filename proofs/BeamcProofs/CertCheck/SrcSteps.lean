@@ -23,7 +23,7 @@ open BeamcProofs.CertCheck.WalkRecord
 open BeamcProofs.CertCheck.RegRoles (add1 sub32)
 open BeamcProofs.Opt.Escape (loop_success)
 open BeamcProofs.SsaSym.Ext (iteB_f iteB_t iteP_f iteP_t cast_usize_val src_row_pair src_row_taken_ne_next
-  src_row_not_left src_taken_keep src_term_pair)
+  src_row_not_left src_row_taken src_term_pair next_dec_shape pair_barrier_next pair_barrier_next_bar exc_decide_shape)
 
 variable {World : Type}
 
@@ -163,7 +163,8 @@ theorem src_row_at_term {ss : Std.U32} {BI S : Nat} (cS : Cnt f pc BI S) {i arm 
     {sb : BeamcCore.Opt.ssa.SsaBlock} (h1 : pc.f_blocks.val[BI]? = some i) (h2 : f.blocks.val[i.val]? = some sb)
     (h3 : pc.f_arms.val[BI]? = some arm) (h4 : opt_verify.cut.failure_row sb arm = ok ssa_sym.sym.NONE)
     (hss : ss.val = S + sb.instrs.val.length) (fit : ss.val + 1 < 4294967296)
-    {o : Option (Std.Usize × Std.Usize)} (h : certcheck_mach.path_check.src_row_at f pc ss = ok o) : o = none := by
+    {o : Option (Std.Usize × Std.Usize × Bool)} (h : certcheck_mach.path_check.src_row_at f pc ss = ok o) :
+    o = none := by
   unfold certcheck_mach.path_check.src_row_at at h
   peel_bind h as ⟨out, bad⟩ with hl
   have post : bad = true ∨ out = none := by
@@ -305,8 +306,9 @@ theorem src_row_at_term {ss : Std.U32} {BI S : Nat} (cS : Cnt f pc BI S) {i arm 
     · rintro ⟨st, ou, bd, bi⟩ ⟨o1, b1⟩ inv step
       unfold certcheck_mach.path_check.src_row_at_loop.body at step
       dsimp only at step inv ⊢
-      have fin : (ok (done (ou, bd)) : Result (ControlFlow (Std.U32 × Option (Std.Usize × Std.Usize) × Bool ×
-          Std.Usize) (Option (Std.Usize × Std.Usize) × Bool))) = ok (done (o1, b1)) → b1 = true ∨ o1 = none := by
+      have fin : (ok (done (ou, bd)) : Result (ControlFlow (Std.U32 × Option (Std.Usize × Std.Usize × Bool) × Bool ×
+          Std.Usize) (Option (Std.Usize × Std.Usize × Bool) × Bool))) = ok (done (o1, b1)) →
+          b1 = true ∨ o1 = none := by
         intro e
         have e := ControlFlow.done.inj (Result.ok_injective e)
         simp only [Prod.mk.injEq] at e
@@ -351,23 +353,24 @@ theorem pair_results_row {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
 set_option maxHeartbeats 2000000 in
 /-- **An entry with results comes from a pair whose src step names a row.** -/
 theorem paired_results_from {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {px : BeamcCore.Opt.certfmt.PathExt}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {px : BeamcCore.Opt.certfmt.PathExt}
     {rd : Slice Bool} {out : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     (h : certcheck_mach.path_check.paired_results ar f pc px rd = ok (some out, ar')) :
-    ∀ e ∈ out.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (x : Std.Usize × Std.Usize), px.pairs.val[i]? = some p ∧
-      e.1 = p.1 ∧ certcheck_mach.path_check.src_row_at f pc p.2 = ok (some x) := by
+    ∀ e ∈ out.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (x : Std.Usize × Std.Usize × Bool),
+      px.pairs.val[i]? = some p ∧ e.1 = p.1 ∧ certcheck_mach.path_check.src_row_at f pc p.2 = ok (some x) := by
   unfold certcheck_mach.path_check.paired_results at h
   peel_bind h as seen0 with hsn
   peel_bind h as ⟨ar1, out1, ok1⟩ with hl
-  have inv : ∀ e ∈ out1.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (x : Std.Usize × Std.Usize),
+  have inv : ∀ e ∈ out1.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (x : Std.Usize × Std.Usize × Bool),
       px.pairs.val[i]? = some p ∧ e.1 = p.1 ∧
         certcheck_mach.path_check.src_row_at f pc p.2 = ok (some x) := by
     unfold certcheck_mach.path_check.paired_results_loop at hl
     refine loop_success _
-      (fun s => ∀ e ∈ s.2.1.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (x : Std.Usize × Std.Usize),
+      (fun s => ∀ e ∈ s.2.1.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (x : Std.Usize × Std.Usize × Bool),
         px.pairs.val[i]? = some p ∧ e.1 = p.1 ∧
           certcheck_mach.path_check.src_row_at f pc p.2 = ok (some x))
-      (fun s => ∀ e ∈ s.2.1.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (x : Std.Usize × Std.Usize),
+      (fun s => ∀ e ∈ s.2.1.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (x : Std.Usize × Std.Usize × Bool),
         px.pairs.val[i]? = some p ∧ e.1 = p.1 ∧
           certcheck_mach.path_check.src_row_at f pc p.2 = ok (some x))
       ?_ ?_ _ _ (fun e he => by simp [alloc.vec.Vec.new] at he) hl
@@ -486,12 +489,41 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
     Paired px ps' := by
   obtain ⟨hh, ⟨c1, c2⟩ | ⟨c1, c2⟩⟩ := src_row_pair h
   · exact hp.keep (congrArg (·.1.1.1) hh) c1 c2
-  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, -, key, psp, arc, rr, -, hpb, -⟩ :=
+  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, -, key, psp, arp, rr, w1p, psq, arc, -, hpb,
+    -⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier h (fun e => by rw [e] at c1; omega)
   obtain ⟨bar, hb, hq⟩ := pair_barrier_pairs hpb
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1
   refine ⟨by omega, fun i hi => ?_⟩
+  rw [eb]
+  by_cases hin : i = ps.next_pair.val
+  · subst hin
+    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl⟩
+  · exact hp.2 i (by omega)
+
+/-- **A row that leaves its block along an edge** keeps the counter, and `Paired`: a fallible row's edge consumes no
+pair, a raised call's its own. -/
+theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P} {b k : Std.Usize}
+    {w w' : Std.U64} {t : Std.U32} {a : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
+    ps'.step.val = ps.step.val ∧ (Paired px ps → Paired px ps') := by
+  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, tk, -⟩ := src_row_taken h
+  rcases tk with tk | tk
+  · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
+    obtain ⟨n', rfl⟩ := next_dec_shape hnd
+    exact ⟨rfl, fun hp => hp.keep rfl rfl rfl⟩
+  obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hpb, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+  have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
+  obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
+  obtain ⟨n, rfl⟩ := exc_decide_shape hex
+  refine ⟨congrArg (·.2.val) hh, fun hp => ?_⟩
+  obtain ⟨bar, hb, hq⟩ := pair_barrier_pairs hpb
+  have eb : ps1.bars = ps.bars := congrArg (·.1.1.1) hh
+  have e0 := hp.1
+  refine ⟨show ps1.next_bar.val = ps1.next_pair.val by omega, fun i hi => ?_⟩
+  have hi' : i < ps1.next_pair.val := hi
+  show ∃ q b, px.pairs.val[i]? = some q ∧ ps1.bars.val[i]? = some b ∧ q.1 = b.step
   rw [eb]
   by_cases hin : i = ps.next_pair.val
   · subst hin
@@ -540,11 +572,10 @@ theorem rows_count {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {x y : BState}
       | true =>
         simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
         subst hleft
-        have kp := src_taken_keep hrow
-        have ks : ps1.step.val = ps.step.val := congrArg (·.2.2.2.val) kp
+        obtain ⟨ks, kp⟩ := taken_count hrow
         obtain ⟨h1, h2⟩ := htk.mp rfl
         refine ⟨by omega, fun h => by simp at h, fun _ => ⟨h1, by omega⟩, fun hp => ?_⟩
-        exact (i4 hp).keep (congrArg (·.2.2.1.1.1) kp) (congrArg (·.1) kp) (congrArg (·.2.1) kp)
+        exact (kp (i4 hp)).keep rfl rfl rfl
     | Bad e =>
       simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
       subst hleft

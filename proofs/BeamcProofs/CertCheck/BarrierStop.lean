@@ -1,5 +1,5 @@
 import BeamcProofs.CertCheck.CallReturned
-import BeamcProofs.CertCheck.LeftAt
+import BeamcProofs.CertCheck.RaisedRow
 
 /-!
 # Where the source stops for a paired barrier (SRC-MOVE; LV)
@@ -95,15 +95,26 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
   suffices h : AtBarrier X.f X.base σ1 ∧ (AtTail X σ1 ↔ LeftAt X c pi ci ar0 w0 (psT.bars.val.length + 1)) from
     ⟨σ1, tr1, st1, er1, h.1, pk, h.2⟩
-  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, -, -, -, -, -, m, fn, args, hterm, -⟩
-  swap
+  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, -, -, -, -, -, m, fn, args, hterm, -⟩ | hrais
+  rotate_left 2
+  · -- a builtin's row that raised: an instruction's row, and the walk goes on
+    obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
+    have hz := (List.getElem?_eq_some_iff.mp hins).1
+    have nt : ¬ AtTail X σ1 := by
+      rintro ⟨b2, sb2, hb2, pc2, -⟩
+      obtain ⟨rfl, h⟩ := pos_uniq h2.hsb hb2 (Nat.le_of_lt hz) (Nat.le_refl _) (at1.pc.symm.trans pc2)
+      omega
+    refine ⟨at1.atRow h2.hsb hins hkey, fun h => absurd h nt, fun L => ?_⟩
+    have := raised_ahead (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais L
+    omega
+  rotate_left
   · have hpcT : σ1.frame.point.pc =
         BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b' + sb.instrs.val.length := by rw [at1.pc, hidx]
     refine ⟨⟨b', sb, h2.hsb, .inr ⟨hpcT, m, fn, args, hterm⟩⟩, fun _ => ?_,
       fun _ => ⟨b', sb, h2.hsb, hpcT, m, fn, args, hterm⟩⟩
     refine ⟨_, _, _, hs, b', sb, z.1, z.2.1, h2.hsb, ⟨m, fn, args, hterm⟩, ?_, by omega, fun _ he => ?_⟩
     · rw [← hidx]
-      exact srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
+      exact srcRows_row (hpc := hpc) (hpx := hpx) h1 h2
     · have := h2.blk
       rw [he] at this
       simp at this
@@ -135,7 +146,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
     simp only at hq
-    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, -, -, -, -, -, key, -, -, -, hkey, -⟩ :=
+    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, -, -, -, -, -, key, -, -, -, -, -, -, hkey, -⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rw [hbu, hsb] at hb
     cases hb
