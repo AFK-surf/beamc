@@ -68,17 +68,47 @@ theorem gt_want_word {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
     {ps : certcheck_mach.path_check.P} {mng : BeamcCore.Opt.certfmt.LocMeaning} {epoch : Std.U32} {work : Std.U64} :
     BeamcProofs.RouteB.Checker.ArenaFrame.GT ar (certcheck_mach.path_check.want_word ar f ps mng epoch work)
       (fun x => x.2.1) := by
-  have j0 := @BeamcProofs.RouteB.Checker.ExitFrame.gt_vword_at
-  have j1 := @gt_src_val
-  have j2 : ∀ {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {u : Std.U32},
-      BeamcProofs.RouteB.Checker.ArenaFrame.GT ar (certcheck_mach.path_check.const_node ar f u) (fun x => x.2) := by
-    intro ar f u
-    rintro ⟨_, ar'⟩ h
-    have g := BeamcProofs.CertCheck.StartGrows.constNode_grows h
-    exact Fr.of_grows ⟨g.1, g.2⟩
-  have j3 := @BeamcProofs.RouteB.Checker.ArenaFrame.gt_wexpand
-  unfold certcheck_mach.path_check.want_word certcheck_mach.path_check.vword
-  kcrawl
+  rintro ⟨w, arW, wW⟩ h
+  unfold certcheck_mach.path_check.want_word at h
+  have tail : ∀ {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {v : Std.U32}, Fr ar ar1 →
+      (if v = ssa_sym.sym.NONE then ok (ssa_sym.sym.NONE, ar1, work)
+        else if epoch = ps.epoch then certcheck_mach.path_check.vword ar1 ps v work
+        else do
+          let alive ← certcheck_mach.path_check.alive_at ps epoch
+          certcheck_word.wexpand ar1 ps.lits (alloc.vec.Vec.deref alive) v epoch work) = ok (w, arW, wW) →
+      Fr ar arW := by
+    intro ar1 v f1 h
+    split at h
+    · cases Result.ok_injective h; exact f1
+    split at h
+    · unfold certcheck_mach.path_check.vword at h
+      exact f1.trans (BeamcProofs.RouteB.Checker.ExitFrame.gt_vword_at _ h)
+    · obtain ⟨alive, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      exact f1.trans (BeamcProofs.RouteB.Checker.ArenaFrame.gt_wexpand _ h)
+  cases mng with
+  | Val lane e =>
+    try dsimp only at h
+    obtain ⟨⟨ar1, v⟩, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    refine tail ?_ h
+    cases e with
+    | Val u =>
+      try dsimp only at h0
+      obtain ⟨⟨v', a'⟩, hs, h0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h0
+      cases Result.ok_injective h0
+      exact gt_src_val _ hs
+    | Const u =>
+      try dsimp only at h0
+      obtain ⟨⟨v', a'⟩, hs, h0⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h0
+      cases Result.ok_injective h0
+      have g := BeamcProofs.CertCheck.StartGrows.constNode_grows hs
+      exact Fr.of_grows ⟨g.1, g.2⟩
+    | _ => cases Result.ok_injective h0; exact Fr.refl _
+  | EntryWord r =>
+    try dsimp only at h
+    obtain ⟨k, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨i1, a1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+    exact BeamcProofs.RouteB.Checker.ArenaFrame.gt_intern _ hi
 
 theorem WantRun.fr {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P}
     {mng : BeamcCore.Opt.certfmt.LocMeaning} {ep got : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -104,6 +134,7 @@ theorem end_want_run {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
     exact .word hw
   split at h
   · exact same h
+  rename_i wne
   cases mng with
   | EntryWord r => exact same h
   | Val lane e =>
@@ -118,9 +149,8 @@ theorem end_want_run {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
         cases Result.ok_injective h
         subst hb
         exact .moved rfl (gt_want_word _ hw) hv hm
-      · rename_i ne _
-        cases Result.ok_injective h
-        exact absurd rfl ne
+      · cases Result.ok_injective h
+        exact absurd rfl wne
     | _ => exact same h
 
 /-- **`end_loc` answering `VALID`**: the meaning's value is bound or readable (`end_named`), the location holds a node,
@@ -163,12 +193,11 @@ theorem end_loc_run {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
   by_cases hc : (got != want) = true
   · simp only [hc, ↓reduceIte] at hcode
     exact absurd (Result.ok_injective hcode).symm valid_ne_end''
-  have gw : got = want := by simpa using hc
+  have gw : got = want := UScalar.eq_of_val_eq (by simpa using hc)
   subst gw
   refine ⟨got, ar1, ?_, wn, end_want_run hw, h1w⟩
-  cases l
-  case Reg r =>
-    obtain ⟨g1, hg, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
+  rcases l with r | s | s
+  · obtain ⟨g1, hg, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
     cases Result.ok_injective hr
     exact .inl ⟨r, rfl, rfl, hg⟩
   all_goals
@@ -202,11 +231,11 @@ theorem want_val_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (msound : MovedIsSound V ρ ar' ps ep hv) (ws : WSide Side f V Ew ρ ar' ps ep) :
     ∀ x, vx = some x → LaneRepr hv (valLane x) (ρ w.val) x := by
   cases run with
-  | moved hm fW hs h =>
+  | @moved lane' u' v aW aV w0 w1 hm fW hs h =>
     cases hm
     have fA := (BeamcProofs.RouteB.Checker.MovedFrame.gt_moved_is _ h).trans fin
     obtain ⟨novA, preA⟩ := fr_down fA nov bd
-    have vne' := fun e => (BeamcProofs.RouteB.Checker.MovedFrame.moved_is_leaf h).1
+    have vne' : v.val ≠ NONE := fun e => (BeamcProofs.RouteB.Checker.MovedFrame.moved_is_leaf h).1
       (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
     obtain ⟨inA, den⟩ := sv _ _ _ fW hs novA (Nat.lt_of_le_of_lt preA.length_le bd) vne'
     intro x hx
@@ -326,8 +355,8 @@ theorem reg_held_holds {st : certcheck_mach.MState} {r got : Std.U32}
     simp only [uncurry_apply_pair] at h
     split at h
     · rename_i hk
-      cases Result.ok_injective h
-      exact ⟨(k, v), by rw [hkv]; exact List.getElem_mem hl, by rw [hk], rfl⟩
+      exact ⟨(k, v), by rw [hkv]; exact List.getElem_mem hl, by rw [hk],
+        congrArg (fun x : Std.U32 => x.val) (Result.ok_injective h)⟩
     · exact absurd (Result.ok_injective h).symm ne
   · exact absurd (Result.ok_injective h).symm ne
 

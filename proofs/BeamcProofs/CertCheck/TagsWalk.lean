@@ -488,11 +488,12 @@ theorem iter_facts (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     by_cases h80 : i8 = 0#u32 <;> simp only [h80, ↓reduceIte] at h <;>
     · have e := Result.ok_injective h
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, -, rfl, er⟩ := e
-      have hb' : certcheck_mach.branch_facts ar1 st1 cc _ = ok (ar', st') := by simpa [h80] using hb
+      obtain ⟨ea, es, -, rfl, er⟩ := e
+      have hb' : certcheck_mach.branch_facts ar1 st1 cc (decide (i8 = 0#u32)) = ok (ar', st') := by
+        rw [ea, es] at hb; exact hb
       obtain ⟨-, t, z, e3⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb'
       have k := (step_facts (substS R hs).1.1).2
-      exact ⟨by rw [e3]; exact k, _, _, _, rfl, er.symm, cond, ar1, st1, hs, hb'⟩
+      exact ⟨by rw [e3]; exact k, cur.step, cc, decide (i8 = 0#u32), by simp [h80], er.symm, cond, ar1, st1, hs, hb'⟩
   case h_6 hk =>
     -- Join
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
