@@ -25896,7 +25896,7 @@ def certcheck_mach.find_reg
   certcheck_mach.find_reg_loop regs r 0#usize hi
 
 /-- [beamc_core::certcheck_mach::reg_held]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 266:0-273:1 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.reg_held
   (st : certcheck_mach.MState) (r : Std.U32) : Result Std.U32 := do
   let s := alloc.vec.Vec.deref st.regs
@@ -40557,6 +40557,47 @@ def opt_verify.seg.loc_tree_ok
     else ok false
   | opt_verify.seg.Loc.Flags => ok true
 
+/-- [beamc_core::opt_verify::seg::roots_unwritten]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop_body]
+def opt_verify.seg.roots_unwritten_loop.body
+  (roots : Slice opt_verify.seg.Loc) (ws : Slice opt_verify.seg.Write)
+  (g : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len ws
+  if i < i1
+  then
+    if g
+    then
+      let w ← Slice.index_usize ws i
+      let b ← certcheck_mach.loc_in roots w.loc
+      let i2 ← i + 1#usize
+      ok (cont (¬ b, i2))
+    else ok (done g)
+  else ok (done g)
+
+/-- [beamc_core::opt_verify::seg::roots_unwritten]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop]
+def opt_verify.seg.roots_unwritten_loop
+  (roots : Slice opt_verify.seg.Loc) (ws : Slice opt_verify.seg.Write)
+  (g : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (g1, i1) => opt_verify.seg.roots_unwritten_loop.body roots ws g1 i1)
+    (g, i)
+
+/-- [beamc_core::opt_verify::seg::roots_unwritten]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[reducible]
+def opt_verify.seg.roots_unwritten
+  (roots : Slice opt_verify.seg.Loc) (ws : Slice opt_verify.seg.Write) :
+  Result Bool
+  := do
+  opt_verify.seg.roots_unwritten_loop roots ws true 0#usize
+
 /-- [beamc_core::opt_verify::seg::reg_named]:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
 def opt_verify.seg.reg_named (l : opt_verify.seg.Loc) : Result Bool := do
@@ -40765,47 +40806,6 @@ def opt_verify.seg.step_tree_ok_loop
     (fun (ok2, w1) => opt_verify.seg.step_tree_ok_loop.body ar sk v i i1 i2 ok2
       w1)
     (ok1, w)
-
-/-- [beamc_core::opt_verify::seg::roots_unwritten]: loop body 0:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop_body]
-def opt_verify.seg.roots_unwritten_loop.body
-  (roots : Slice opt_verify.seg.Loc) (ws : Slice opt_verify.seg.Write)
-  (g : Bool) (i : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i1 := Slice.len ws
-  if i < i1
-  then
-    if g
-    then
-      let w ← Slice.index_usize ws i
-      let b ← certcheck_mach.loc_in roots w.loc
-      let i2 ← i + 1#usize
-      ok (cont (¬ b, i2))
-    else ok (done g)
-  else ok (done g)
-
-/-- [beamc_core::opt_verify::seg::roots_unwritten]: loop 0:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop]
-def opt_verify.seg.roots_unwritten_loop
-  (roots : Slice opt_verify.seg.Loc) (ws : Slice opt_verify.seg.Write)
-  (g : Bool) (i : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (g1, i1) => opt_verify.seg.roots_unwritten_loop.body roots ws g1 i1)
-    (g, i)
-
-/-- [beamc_core::opt_verify::seg::roots_unwritten]:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[reducible]
-def opt_verify.seg.roots_unwritten
-  (roots : Slice opt_verify.seg.Loc) (ws : Slice opt_verify.seg.Write) :
-  Result Bool
-  := do
-  opt_verify.seg.roots_unwritten_loop roots ws true 0#usize
 
 /-- [beamc_core::opt_verify::seg::step_tree_ok]:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
@@ -42095,7 +42095,7 @@ def certcheck_mach.path_check.view_is
     ok (i1 = got, ar2, work2)
 
 /-- [beamc_core::certcheck_mach::path_check::src_leaf]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs', lines 8682:4-8688:5 -/
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.src_leaf
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : Std.U32) : Result Bool := do
   let n ← ssa_sym.sym.Arena.get ar v
@@ -62572,18 +62572,18 @@ def certcheck_mach.path_check.path
                                         (core.slice.index.SliceIndexUsizeSlice
                                         BeamcCore.Opt.certfmt.ContractExt) cert.contracts i19
                                     certcheck_mach.path_check.path_loop3 ar9
-                                      f.id f.mod_atom f.fun_atom f.arity 
-                                      f.conv f.param_types f.ret_types 
+                                      f.id f.mod_atom f.fun_atom f.arity
+                                      f.conv f.param_types f.ret_types
                                       f.blocks f.val_types work3 st6.regs
                                       st6.flags st6.mem st6.epoch
                                       st6.epoch_regs st6.stack_lo st6.stack_hi
-                                      st6.terms st6.unboxed st6.tags 
-                                      st6.sizes st6.heap_reg st6.heap0 
+                                      st6.terms st6.unboxed st6.tags
+                                      st6.sizes st6.heap_reg st6.heap0
                                       st6.room st6.csr_homes st6.mem_facts
                                       st6.moved st6.past v18 ps1.readable
-                                      ps1.lits ps1.lit_at ps1.lits_ep 
+                                      ps1.lits ps1.lit_at ps1.lits_ep
                                       ps1.bars ps1.next_bar ps1.next_pair
-                                      ps1.next_dec ps1.step ps1.epoch 
+                                      ps1.next_dec ps1.step ps1.epoch
                                       ps1.bifs ps1.mem ps1.heap ps1.heap0
                                       ps1.room ps1.bar_res ps1.decided
                                       ps1.term_res ps1.gc_epochs ps1.alive
@@ -62609,9 +62609,9 @@ def certcheck_mach.path_check.path
                                     alloc.vec.Vec.index
                                       (core.slice.index.SliceIndexUsizeSlice
                                       BeamcCore.Opt.certfmt.ContractExt) cert.contracts i16
-                                  certcheck_mach.path_check.path_loop5 ar9 
-                                    f.id f.mod_atom f.fun_atom f.arity 
-                                    f.conv f.param_types f.ret_types 
+                                  certcheck_mach.path_check.path_loop5 ar9
+                                    f.id f.mod_atom f.fun_atom f.arity
+                                    f.conv f.param_types f.ret_types
                                     f.blocks f.val_types work3 st6.regs
                                     st6.flags st6.mem st6.epoch st6.epoch_regs
                                     st6.stack_lo st6.stack_hi st6.terms
