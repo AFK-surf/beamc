@@ -56,8 +56,8 @@ theorem lit_kinds_of_admitted {lits : Slice ssa.LitNode} {atoms : Slice String} 
 
 /-- **The kinds of every literal a `LeaSym` of the selected program names are covered**: what the
 literal lemmas below read of the run's check. The certified build has it from the strict check
-(`litKinds_of_strict`); a CUT build has no literal `LeaSym` (`NoLiteralLeaCut`), so it holds there
-too (`NativeStmtCutX86`). -/
+(`litKinds_of_strict`), a CUT build from the same check in `check_function_cut` (`litKinds_of_cut`,
+`NativeStmtCutX86`). -/
 def LitKindsX86 (st : Stages) : Prop :=
   ∀ (g : Nat) (mf : mach.PhysMachFunction), st.mach.functions.val[g]? = some mf →
     ∀ (k : Nat) (d : Std.U8) (lit : Std.U32), mf.ops.val[k]? = some (.LeaSym d (.Literal lit)) →

@@ -15,7 +15,8 @@ import BeamcProofs.Top.R10.SrcChecked
   shown, not the producer's call at it.
 
 What it does not have is a heap allocation, so `StubStat.roomRegs` still holds of no op: the certified encoding refuses
-a call of the collector, and `Stats.rt` is false of a program with one.
+a call of the collector, and `Stats.rt` is false of a program with one. Nor does it take a literal's address
+(`noLit_r10`), and no literal has one here: `FnOwes.takes` and `lits` hold vacuously.
 
 The linked program is the model's (`linkR`): its code, frames, roots and names are the selected program's; the addresses
 of its functions are chosen here, no object is read. As at F0 the whole program is taken without a function-value table.

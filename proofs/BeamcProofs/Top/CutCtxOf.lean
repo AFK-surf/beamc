@@ -39,8 +39,7 @@ reads that data off the acceptance and builds `X_g`:
   function of the arms), so the listed paths are a finite list over the certificate's paths and
   segments.
 
-`loop_ind` and `loop1_valid` are LV's (#1931 `ef3a66273`, `Top/NoLiteralLeaCut.lean:25 / :148`),
-moved here so this file builds on main; #1931 drops its copies when it lands.
+`loop_ind` and `loop1_valid` are LV's (#1931 `ef3a66273`).
 
 Not here: the whole-program `Checked` instance over calls between functions (CUT-SELHOP, LV), and
 the link from `CertifiedRunCut` (#1931) to the acceptance `accepts_of_checkProgramCut` reads.
@@ -65,7 +64,7 @@ variable {World : Type}
 
 /-! ## `check_program_cut` accepts every function -/
 
-/-- Induction over an Aeneas `loop` on a measure (LV, #1931 `NoLiteralLeaCut.lean:25`). -/
+/-- Induction over an Aeneas `loop` on a measure (LV, #1931). -/
 private theorem loop_ind {α β} (body : α → Result (ControlFlow α β)) (μ : α → Nat) (I : α → Prop)
     (Q : β → Prop)
     (hstep : ∀ x, I x → (∀ y, body x = ok (done y) → Q y) ∧
@@ -86,7 +85,7 @@ private theorem loop_ind {α β} (body : α → Result (ControlFlow α β)) (μ 
       exact ih (μ x') (h ▸ hμ) x' rfl y hi hl
 
 /-- `check_program_cut`'s second loop accepting: every function below `n` is accepted by
-`check_function_cut` (LV, #1931 `NoLiteralLeaCut.lean:148`). -/
+`check_function_cut` (LV, #1931). -/
 theorem loop1_valid {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {n : Std.Usize}
     {sigs : alloc.vec.Vec (Std.U32 × Std.U32)} {r : Std.Usize × Std.U8}
