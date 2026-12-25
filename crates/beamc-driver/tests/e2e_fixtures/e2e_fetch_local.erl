@@ -57,6 +57,15 @@ main() ->
         {ets_lookup_2_badarg, fun() -> ets:lookup(id(not_a_table), l) end},
         {ets_lookup_element_3, fun() -> ets:lookup_element(id(e2e_fl_tab), l, 2) end},
         {ets_lookup_element_3_badarg, fun() -> ets:lookup_element(id(e2e_fl_tab), l, 9) end},
+        {error_1, fun() -> erlang:error(id({reason, 3})) end},
+        {error_2, fun() -> erlang:error(id({reason, 3}), [id(a), 1]) end},
+        {error_2_none, fun() -> erlang:error(id({reason, 3}), none) end},
+        {error_3, fun() -> erlang:error(id({reason, 3}), [id(a)], [{error_info, #{cause => id(c)}}]) end},
+        {throw_1, fun() -> erlang:throw(id({ball, 1})) end},
+        {atom_to_list_1, fun() -> erlang:atom_to_list(id('an atom')) end},
+        {atom_to_list_1_badarg, fun() -> erlang:atom_to_list(id("no atom")) end},
+        {eqx_2, fun() -> {erlang:'=:='(large(40, #{}), large(40, #{})), erlang:'=:='(id([1, {2.0}]), id([1, {2}]))} end},
+        {nex_2, fun() -> {erlang:'=/='(large(40, #{}), large(40, #{})), erlang:'=/='(id([1, {2.0}]), id([1, {2}]))} end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the

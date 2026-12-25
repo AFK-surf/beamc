@@ -15,3 +15,5 @@ scope	{"ets:safe_fixtable/2",private,s}	{r,true}	the access rights of the table 
 scope	{"ets:safe_fixtable/2",private,t}	{r,true}	the access rights of the table are not looked at, on purpose
 scope	{"ets:safe_fixtable/2",private,a}	{r,true}	the access rights of the table are not looked at, on purpose
 scope	{"ets:safe_fixtable/2",recorded,all}	{true,false,false}	nothing is recorded, on purpose: a traversal is safe without
+scope	{"erlang:error/2",{trace,improper},s}	{top,true,{oracle_world,s,2,[]}}	arguments that are no proper list are not put in the frame, which keeps its arity
+scope	{"erlang:error/2",{trace,improper},t}	{top,true,{oracle_world,t,2,[]}}	arguments that are no proper list are not put in the frame, which keeps its arity

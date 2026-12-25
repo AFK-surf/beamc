@@ -957,6 +957,13 @@ def arg_row_match(rows, mfa, argw, atoms):
             und = True
     return "undecided" if und else None
 
+def arg_row_no_return(rows, mfa, argw, atoms):
+    """What a call of `mfa` that does not return counts as among the argument rows: None when it matches none
+    of them, else a name to print. The clauses AR holds a row's call to are read at its return, so such a call
+    is undecided, never passed."""
+    row = arg_row_match(rows, mfa, argw, atoms)
+    return None if row is None else "%s row %s" % (mfa, "?" if row == "undecided" else row)
+
 def suspend_keys():
     """NativeThunk keys of the RT_ENTRIES rows with `suspends: true`
     (crates/beamc-core/src/mach_verify/linear/table.rs); None when the table has no RT_ENTRIES."""
@@ -2342,6 +2349,11 @@ def main():
                            lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e["site"], msg)))
         if e["post"] is None:
             noret[e["callee"]] += 1
+            if argrows and row["sem"] in ("bifDirect", "applyMfa"):
+                name = arg_row_no_return(argrows, mfa_of(e, row, e["pre"]["regs"])[0], e["pre"].get("argw"), atoms)
+                if name:
+                    argrow_n["undecided"] += 1
+                    print("ARG row call without a return: event %s, %s" % (e["id"], name))
             n32 = len(c32_sides)
             c32_args(e, row, e["pre"]["regs"], lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e["site"], msg)))
             stats[("c32", "no-return")] += len(c32_sides) - n32

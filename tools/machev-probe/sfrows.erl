@@ -194,7 +194,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows6()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -237,6 +237,27 @@ bif_direct_rows4() ->
     {bif_direct_rows4, L, E}.
 ets_lookup_tail(T, K) -> ets:lookup(T, K).
 ets_lookup_element_tail(T, K, P) -> ets:lookup_element(T, K, P).
+%% erlang:error/1,2,3 and throw/1 (they raise; error/2,3 build the stack trace at the call, with the arguments and the
+%% error_info given in it), atom_to_list/1, =:=/2 and =/=/2 (two equal words or an immediate: decided in the thunk; terms
+%% on the heap: by the builtin; in a value context erlc calls the BIF), each in a tail position
+bif_direct_rows6() ->
+    H = bd_map(40, #{}), T = id({a, [1, 2.5], <<0:800>>, H}), F = fun(X) -> {X, T} end,
+    %% try without the stacktrace (error/3's holds a map)
+    E = [try error_tail(As) catch error:R -> R =:= hd(As) end
+         || As <- [[undef], [T], [F], [badarg, [T, F]], [badarg, []], [T, none], [badarg, [T | x]], [badarg, [T], [{error_info, #{cause => H}}]], [T, none, []]]],
+    B = [try throw_tail(X) catch throw:Y -> X =:= Y end || X <- [ball, T, F]],
+    L = [length(atom_to_list_tail(id(A))) || A <- ['', sf_rows, '\x{3b1}\x{4e2d}']],
+    N = try atom_to_list_tail(id("no atom")) catch error:W -> W end,
+    Ts = [a, b, 1, 1 bsl 70, 2.5, [], [1, 2], T, H, <<0:800>>, F, self()],
+    Q = [{eqx_tail(X, Y), nex_tail(X, Y)} || X <- Ts, Y <- [X, setelement(1, T, a), bd_map(40, #{}), <<0:800>>, 1 bsl 70, a]],
+    {bif_direct_rows6, E, B, L, N, length([x || {true, false} <- Q]), length([x || {false, true} <- Q])}.
+error_tail([R]) -> erlang:error(R);
+error_tail([R, As]) -> erlang:error(R, As);
+error_tail([R, As, O]) -> erlang:error(R, As, O).
+throw_tail(T) -> erlang:throw(T).
+atom_to_list_tail(A) -> erlang:atom_to_list(A).
+eqx_tail(X, Y) -> X =:= Y.
+nex_tail(X, Y) -> X =/= Y.
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.

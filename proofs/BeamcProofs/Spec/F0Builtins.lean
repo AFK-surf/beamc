@@ -193,6 +193,28 @@ covers their answers is `StartsApplyFree`; `fetch_commutes`: SF's audit 12-22 (#
   rt-rows: as `ets:lookup/2`.
 Not admitted: `persistent_term:get/1,2` (it returns the stored words themselves: `MachEv`'s `proc.off`
 does not list them yet; Fable 12-22), `ets:delete/2` (rt-rows suspends trap).
+Sixth batch (exceptions, `atom_to_list/1`, exact equality; lead 12-25): builtins that #2384's check of
+direct calls refuses, calls in any position. None puts a signal in its caller's queue or reads it, and none
+reads or writes the world. Probe evidence: `sfrows.erl` `bif_direct_rows6/0`; answers against OTP 29.1.2:
+`oracle_world` (one difference: `error/2` with an improper list, below). Read for each: it writes no
+`pending_exit`, sets no heap limit and fetches no signals (`bifKeepsExit`, above); it does not yield.
+* `erlang:error/1` (`b_error`) and `erlang:throw/1` (`b_throw`): always `Err`, an exception of the calling
+  process with the argument as its reason, by reference, no frame of the builtin's own
+  (`bif_frame_on_error`); the trace stays raw. They allocate nothing.
+* `erlang:error/2,3` (`b_error`, then `exports.rs` `attach_bif_stacktrace`): the same exception, but the trace
+  is built at the call (`gc::build_stacktrace`, a list on the process heap): the top frame has the second
+  argument in place of the arity when it is a proper list (OTP: any list) and, for `error/3`, the
+  `{error_info, Map}` of the options beside its location. It reaches the model only through
+  `abi.traceRepr`, as `nif_error/1`'s frame. The heap grows without a collection.
+* `erlang:atom_to_list/1` (`b_atom_to_list`): the code points of the atom's name, at most 255, built on the heap;
+  `badarg` on another term.
+* `erlang:'=:='/2`, `erlang:'=/='/2` (`b_eqx`, `b_nex`, `term::eq_exact`): a boolean, never raised; they read both
+  terms, maps included (`HEAPWF`), without recursion on their depth and allocate nothing on the process heap.
+  `beamrt_call_bif_direct` decides two equal words and an immediate against any word itself, before the
+  runtime gate and without an entry into the runtime (it charges the same reduction and writes only the
+  return register and scratch registers).
+Not admitted: `++/2`, `lists:member/2`, `lists:reverse/2`, `lists:keyfind/3`, `length/1`, `integer_to_list/1` (they yield
+part-way on a long list or a large integer).
 Port family (family 11; lead ruling 12-17 12:08 (a), RC): **audited, not admitted.** `hello`'s OTP boot
 makes 13 port calls (hello88, measured 12-16): `erlang:open_port/2` ×2, `erts_internal:port_control/3`
 ×7, `erts_internal:port_command/3` ×1, `erlang:port_close/1` ×1, `erlang:port_set_data/2` ×1,
@@ -255,7 +277,9 @@ def f0Builtins : List (String × String × Nat) :=
     ("ets", "whereis", 1), ("ets", "safe_fixtable", 2), ("erlang", "alias", 1),
     ("os", "system_time", 1),
     ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2),
-    ("ets", "lookup", 2), ("ets", "lookup_element", 3)]
+    ("ets", "lookup", 2), ("ets", "lookup_element", 3),
+    ("erlang", "error", 1), ("erlang", "error", 2), ("erlang", "error", 3), ("erlang", "throw", 1),
+    ("erlang", "atom_to_list", 1), ("erlang", "=:=", 2), ("erlang", "=/=", 2)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where
