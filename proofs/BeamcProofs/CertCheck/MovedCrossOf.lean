@@ -6,8 +6,8 @@ import BeamcProofs.RouteB.Checker.ViewMem
 # The names of moved values where an epoch opens (`MovedCross`, MOVED-OK; G7)
 
 An event that opens an epoch closes the one behind it at the walk's own valuation there (`movedInv_close`), and the
-names it gives are right: a named word was in a root register at the collection's base, the machine moves that register's word
-to one that represents the same value, and the register holds the new name after the event (`names_new`).
+names it gives are right: a named word was in a root register at the collection's base, the machine moves that
+register's word to one that represents the same value, and the register holds the new name after the event (`names_new`).
 
 * `movedCross_gc`: a collection step, from the collection's site (`GcTgtWalk.gcTgt_walk`'s `mach`);
 * `movedCross_bifcmp`: a term comparison opens an epoch and names nothing;
@@ -60,7 +60,8 @@ theorem movedInv_close {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {ent
     {psT : certcheck_mach.path_check.P} {arB : BeamcCore.Opt.ssa_sym.sym.Arena} {stB : certcheck_mach.MState} {yl : Nat}
     (al : AliveIn y.1 psT y.2.1.epoch)
     (coh : CohAtP (CutEnvV X entryCsr pin ma Zn npin y psT) Zn RT hv cm ma vn npin psT.lits (arB, stB))
-    (faB : Facts arB) (preB : y.1.nodes.val <+: arB.nodes.val) (hep : stB.epoch = y.2.1.epoch) (preN : arB.nodes.val <+: y'.1.nodes.val)
+    (faB : Facts arB) (preB : y.1.nodes.val <+: arB.nodes.val) (hep : stB.epoch = y.2.1.epoch)
+    (preN : arB.nodes.val <+: y'.1.nodes.val)
     (mvi : MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin hv ma) (top : HeapTop RT hv Zn yl arB stB)
     (nxt : y'.2.1.epoch.val = y.2.1.epoch.val + 1)
     (rec : ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → y'.1.nodes.val <+: arS0.nodes.val ∧
@@ -337,8 +338,8 @@ theorem movedCross_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : N
       ∀ x, FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt)
           ((Reads.ofState (seen X W ci σt y).m).reg r.val) x →
         FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt')
-          ((Reads.ofState
-            (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m).reg r.val) x := by
+          ((Reads.ofState (seen X W ci σt'
+            (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m).reg r.val) x := by
     obtain ⟨-, -, -, -, E, ρ, φ, hc, -, cov, -, -, vw, -, -, -, evn, -, hP⟩ := c1
     obtain ⟨_, view', vle, -, -, mr, -⟩ := site.move E ρ φ hc hP evn cov vw
     exact fun r hr x hx => FullRepr.mono vle ((mr r hr).2 x hx)
@@ -412,8 +413,8 @@ theorem movedCross_bifcmp (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr'
     (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
   refine movedInv_close (y' := (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) lk lf al coh fy
     (List.prefix_refl _) rfl (by show y.1.nodes.val <+: ar2.nodes.val; rw [e1]; exact gy.1) mvi
-    (heapTop_seen (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt (Reads.ofState σt.m) gcG ht (.inl hr) fy) hzi hreg hret
-      al8)
+    (heapTop_seen (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt (Reads.ofState σt.m) gcG ht (.inl hr) fy) hzi hreg
+      hret al8)
     nxt
     (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) coh.1.1 rfl nxt (fun p hp => .inl ?_)
       fun arS0 psS0 wS0 hs q hq => ?_)
@@ -575,8 +576,8 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
   have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) g2 fa2
   have fy : Facts y.1 := BeamcProofs.CertCheck.Walk.facts_back' (a := (y.1, y.2.1)) (b := (ar, st))
     (iter_grow hi (good_of_event hte)) fa
-  obtain ⟨nny, nn2⟩ := BeamcProofs.CertCheck.NoNewValue.event_noNew (Reads.ofState (seen X W ci σt y).m) hA ct hlt ht hpc
-    hsg hi hte
+  obtain ⟨nny, nn2⟩ := BeamcProofs.CertCheck.NoNewValue.event_noNew (Reads.ofState (seen X W ci σt y).m) hA ct hlt ht
+    hpc hsg hi hte
   have ss := BeamcProofs.CertCheck.CallMove.stop_sstep (Reads.ofState (seen X W ci σt y).m) hi
   have cs := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi fa nny coh
   -- the event's parts, and the collection's base
