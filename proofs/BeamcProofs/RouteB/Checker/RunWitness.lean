@@ -18,8 +18,8 @@ reaches, on both sides of the stack check, and the returned state; `on_step` fol
 `guardRuns_witness` is `GuardRuns` for that boot state.
 
 Not exercised: the program has no indirect jump and no `Store`, so `IndStatic`, `CodeStatic.spStore`,
-`ResolverRows.entries` (it exports nothing) and `WalkFacts.store` hold vacuously here. That real code meets them is what V1b's
-`struct_tests` (accepted functions) show for the checker.
+`ResolverRows.entries` (it exports nothing) and `WalkFacts.store` hold vacuously here. That real code meets them is what
+V1b's `struct_tests` (accepted functions) show for the checker.
 -/
 
 namespace BeamcProofs.RouteB.Checker.RunWitness

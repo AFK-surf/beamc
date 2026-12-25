@@ -257,7 +257,8 @@ theorem stepWritesKeep_of_walk {s : MachEv.State World} (cs : CodeStatic prog tb
 
 /-- **Every running state a run from boot reaches has its frames and its separations.** -/
 theorem runInv {f : Nat} {s0 : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
-    (tf : TblFacts tbl) (lf : LimFacts tbl) (pr : ResolverRows prog tbl unpack exportOf) (entry : f < prog.funcs.length) (init : MachEv.Init Arch.x86 abiReal prog f s0)
+    (tf : TblFacts tbl) (lf : LimFacts tbl) (pr : ResolverRows prog tbl unpack exportOf)
+    (entry : f < prog.funcs.length) (init : MachEv.Init Arch.x86 abiReal prog f s0)
     (walk : ∀ t, ReachFromM Arch.x86 abiReal prog tbl runtime s0 t → t.outcome = .running →
       WalkFacts prog tbl dep t) {t : MachEv.State World}
     (reach : ReachFromM Arch.x86 abiReal prog tbl runtime s0 t) (run : t.outcome = .running) :
@@ -426,7 +427,8 @@ theorem limitOk_of_probe {s : MachEv.State World} (P : ProbeInv prog tbl dep s)
 /-- **`GuardRuns` from the walk's facts**: the guard's six K2 facts, with SITE, STEP, FRAMES
 and DENSE discharged from static facts. `landing` (LV) is owed of stopped states too. -/
 theorem guardRuns_of_walk (ro : RowsOf prog rows) {f : Nat} {s0 : MachEv.State World}
-    (cs : CodeStatic prog tbl dep fl) (tf : TblFacts tbl) (lf : LimFacts tbl) (pr : ResolverRows prog tbl unpack exportOf) (entry : f < prog.funcs.length)
+    (cs : CodeStatic prog tbl dep fl) (tf : TblFacts tbl) (lf : LimFacts tbl) (pr : ResolverRows prog tbl unpack exportOf)
+    (entry : f < prog.funcs.length)
     (init : MachEv.Init Arch.x86 abiReal prog f s0)
     (walk : ∀ t, ReachFromM Arch.x86 abiReal prog tbl runtime s0 t → t.outcome = .running →
       WalkFacts prog tbl dep t)
