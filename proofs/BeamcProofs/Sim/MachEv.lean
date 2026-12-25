@@ -1929,7 +1929,7 @@ def entryOf : Callee → Option RtEntry
   -- (whose thunk tail-jumps into it), so its columns; kind `resolver` (`sel_dyn_call` /
   -- `sel_dyn_tail`); not admitted.
   | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, false⟩
-  | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, false⟩
+  | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, true⟩
   -- The send and receive rows (Front C #1704; R-RT-SEND, R-RT-MAILBOX): not admitted (CUT-UNADMITTED-ROWS).
   | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld ||| fpMailbox, false, excFields, false, false, false⟩
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩

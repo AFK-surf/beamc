@@ -197,8 +197,7 @@ theorem cmp_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).ar
 end Machine
 
 /-- **GUARD-PRE at `CallRt BifCmp`** (`GuardPreRun.RtPre` for that symbol): at every runtime
-comparison of a followed run the row's domain holds: both operands are terms. No certified build has
-such a call today (`BifCmp` is not admitted), so this has no user and no witness on a real program yet. -/
+comparison of a followed run the row's domain holds: both operands are terms. Used by `RtOps.rtPre_of`. -/
 theorem rtPre_bifCmp {P : WProg World} {s0 : MachEv.State World} {σ0 : State World} {row : MachEv.AbiRow} {sigs : Sigs}
     {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
     (x86 : P.arch = MachEv.Arch.x86) {τ : Traj (edgeW P abiReal) s0} {n : Nat} (hin : InLen τ.len n)

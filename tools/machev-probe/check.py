@@ -1930,6 +1930,8 @@ def c29_check(e, names, off, stats, fail):
       `termCmpCanon` of it (the clause's sign, zero and canonical conjuncts);
     - exact != 0: the word is 0 or 1 and, where `exactEq a b` is decided, 0 exactly when they are
       equal (`if va.exactEq vb then 0 else 1`);
+    - two maps are counted by layout: `=:=` between them is decided, the order only where they are
+      one value (`compareTerm` leaves it undefined otherwise);
     - the stack at and above the call's SP (the words from the return address up, PROBE_STACK
       bytes) reads the same after the call: no stack word of the caller is written;
     - every `ProcessCtx` word but the four the slow path stores (`C29_CTX`) is unchanged.
@@ -1941,6 +1943,9 @@ def c29_check(e, names, off, stats, fail):
         stats[(e["callee"], "c29-undecided(no operands)")] += 1
         return
     r = e["post"]["regs"]["rax"]
+    # two maps of one layout and one size: what beamrt reads both of in full
+    maps = [x for x in (c["a"], c["b"]) if x is not None and x[0] == "map"]
+    lay = maps[0][2] if len(maps) == 2 and maps[0][2] == maps[1][2] and len(maps[0][1]) == len(maps[1][1]) else None
     if c["exact"] == 0:
         stats[(e["callee"], "c29-order")] += 1
         if r not in (0, 1, (1 << 64) - 1):
@@ -1950,6 +1955,8 @@ def c29_check(e, names, off, stats, fail):
             stats[(e["callee"], "c29-order-undecided")] += 1
         else:
             stats[(e["callee"], "c29-order-" + o)] += 1
+            if lay:
+                stats[(e["callee"], "c29-map-order-%s-%s" % (lay, o))] += 1
             if r != cmpval.canon(o):
                 fail("C29 GATE compareTerm", "result %#x, compareTerm says %s (%#x)" % (r, o, cmpval.canon(o)))
     else:
@@ -1961,6 +1968,8 @@ def c29_check(e, names, off, stats, fail):
             stats[(e["callee"], "c29-exact-undecided")] += 1
         else:
             stats[(e["callee"], "c29-exact-%s" % ("eq" if q else "ne"))] += 1
+            if lay:
+                stats[(e["callee"], "c29-map-exact-%s-%s" % (lay, "eq" if q else "ne"))] += 1
             if (r == 0) != q:
                 fail("C29 GATE exactEq", "result %#x, exactEq says %s" % (r, q))
     sa, sb = e["pre"].get("stack"), e["post"].get("stack")
@@ -2868,6 +2877,11 @@ def main():
     if "--entity-rows" in sys.argv:
         g = lambda k: sum(stats[(c, k)] for c in tc)
         need = ["c29-order-lt", "c29-order-eq", "c29-order-gt", "c29-exact-eq", "c29-exact-ne", "c29-slow"]
+        # two maps of one size, flat and HAMT, equal and unequal
+        two = ["c29-map-exact-flat-eq", "c29-map-exact-flat-ne", "c29-map-exact-hamt-eq", "c29-map-exact-hamt-ne",
+               "c29-map-order-flat-eq", "c29-map-order-hamt-eq"]
+        print("- C29 two maps of one size: %s" % ", ".join("%s %d" % (k[8:], g(k)) for k in two))
+        need += two
         missing = [k[4:] for k in need if not g(k)]
         if not tc:
             print("C29 not observed: probe error (rows.json has no termCmp row)")

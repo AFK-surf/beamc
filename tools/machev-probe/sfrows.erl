@@ -96,6 +96,14 @@ map_wf_rows() ->
     Ms = [#{}, Mixed, MixedBig, Grown, Shrunk, Edge, Updated, Lit, LitBig, AtRun, maps:remove(id(33), Edge)],
     %% operands of beamrt_bif_cmp, which reads both maps
     _ = [cmpb(id(A), id(B)) || {A, B} <- [{Mixed, Shrunk}, {MixedBig, Grown}, {Grown, Updated}, {Lit, Edge}]],
+    %% C29: two maps of one size, flat and HAMT: one value built in another order (=:= and ==), a
+    %% value changed, a key changed, 1 against 1.0 as a key and as a value (no map inside a key: C29
+    %% and C9 leave such an operand undecided, keycanon.py; test_c29_check.py compares two)
+    Flat = maps:from_list(id([{K, {K}} || K <- seq(12)])), Hamt = maps:from_list(id([{K, {K}} || K <- seq(200)])),
+    [{exact, same}, {exact, same}] = [{cmpb(id(A), id(B)), eqb(id(A), id(B))} || {A, B} <- [{Flat, regrow(12)}, {Hamt, regrow(200)}]],
+    _ = [cmpb(id(A), id(B)) || {A, B} <- [{Flat, Flat#{id(7) := x}}, {Hamt, Hamt#{id(70) := x}},
+             {Flat, (maps:remove(id(7), Flat))#{id(70) => {7}}}, {Hamt, (maps:remove(id(70), Hamt))#{id(700) => {70}}},
+             {#{a => id(1)}, #{a => id(1.0)}}, {#{id(1) => a}, #{id(1.0) => a}}]],
     %% the control for terms the probe cannot decide: a map as a key, to a builtin that is not admitted
     _ = erlang:phash2(id(#{id(#{}) => 1, a => 2})),
     [begin
@@ -109,6 +117,12 @@ map_wf_rows() ->
          map_size(M)
      end || M <- Ms].
 unmatched(M) -> {ok, X} = id(M), X.
+%% the keys 1..N bound to {K}, put one at a time from the largest down, over a map one key larger
+regrow(N) -> maps:remove(id(N + 1), regrow(N + 1, #{})).
+regrow(0, M) -> M;
+regrow(K, M) -> regrow(K - 1, M#{K => {K}}).
+eqb(A, B) when A == B -> same;
+eqb(_, _) -> differ.
 grow([], M) -> M;
 grow([K | Ks], M) -> grow(Ks, maps:put(K, {K}, M)).
 shrink([], M) -> M;
