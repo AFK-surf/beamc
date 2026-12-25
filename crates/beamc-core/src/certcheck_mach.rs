@@ -7945,6 +7945,23 @@ mod path_check {
         }
     }
 
+    /// On the raised outcome a call defines nothing: its defs are cleared and no longer readable
+    /// from the start contract, so a later read of one (a loop back to a cut after the call) is
+    /// refused instead of taking the start node `Val(dst)` or an earlier round's, and no end
+    /// mapping can match a def through it (fail-closed). A helper, so that `src_row`'s extraction
+    /// does not copy this loop per instruction kind.
+    fn clear_defs(ps: &mut P, defs: &[(ValId, u32)]) {
+        let mut d = 0;
+        while d < defs.len() {
+            let u = defs[d].0 .0 as usize;
+            ps.env[u] = NONE;
+            if u < ps.readable.len() {
+                ps.readable[u] = false;
+            }
+            d += 1;
+        }
+    }
+
     fn src_row(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, k: usize, takes: bool, work: &mut u64) -> RowOut {
         let ins = &f.blocks[b].instrs[k];
         let mut uses: Vec<ValId> = Vec::new();
@@ -8068,20 +8085,7 @@ mod path_check {
                 // that `src_row`'s continuation is not duplicated per outcome).
                 let ex = exc_decide(ar, ps, px, &res, handler, takes, work);
                 if ex == EXC_RAISED {
-                    // On the raised outcome the call defines nothing: its defs are cleared and
-                    // no longer readable from the start contract, so a later read of one (a loop
-                    // back to a cut after the call) is refused instead of taking the start
-                    // node `Val(dst)` or an earlier round's, and no end mapping can match a def
-                    // through it (fail-closed; review of #1792, item 3).
-                    let mut d = 0;
-                    while d < s.defs.len() {
-                        let u = s.defs[d].0 .0 as usize;
-                        ps.env[u] = NONE;
-                        if u < ps.readable.len() {
-                            ps.readable[u] = false;
-                        }
-                        d += 1;
-                    }
+                    clear_defs(ps, &s.defs);
                     return RowOut::Left(handler, Vec::new());
                 }
                 if ex != VALID {

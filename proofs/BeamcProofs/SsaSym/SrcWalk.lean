@@ -1481,8 +1481,8 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     try simp only at h3v
     have h2 := loop_keeps_pair (β := BeamcCore.CertCheck.certcheck_mach.path_check.P) _ (fun st rr hs => by
       rcases st with ⟨p1, d1⟩
-      change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body s3.defs r p1 d1 = ok rr at hs
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body at hs
+      change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body s3.defs r p1 d1 = ok rr at hs
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body at hs
       by_cases hlt : d1 < alloc.vec.Vec.len s3.defs
       · replace hs := iteP_t hlt hs
         bindv hs as a with ha
@@ -1530,8 +1530,8 @@ theorem srcTail_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     try simp only at h3v
     have h2 := loop_keeps_pair (β := BeamcCore.CertCheck.certcheck_mach.path_check.P) _ (fun st rr hs => by
       rcases st with ⟨p1, d1⟩
-      change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop3.body s3.defs r p1 d1 = ok rr at hs
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop3.body at hs
+      change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body s3.defs r p1 d1 = ok rr at hs
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body at hs
       by_cases hlt : d1 < alloc.vec.Vec.len s3.defs
       · replace hs := iteP_t hlt hs
         bindv hs as a with ha
@@ -1757,13 +1757,13 @@ theorem cleared_set {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {u : 
     simp only [envOf, List.getElem?_map]
     rw [he, List.getElem?_set_ne hne]
 
-theorem clear_body {v : alloc.vec.Vec (ssa.ValId × U32)} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+theorem clear_body {v : Slice (ssa.ValId × U32)} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {d : Usize} {r : ControlFlow (BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize)
       BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    (hs : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body v ps d = ok r) :
+    (hs : BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body v ps d = ok r) :
     (∀ st, r = .cont st → Cleared ps st.1) ∧ (∀ p, r = .done p → p = ps) := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body at hs
-  by_cases hlt : d < alloc.vec.Vec.len v
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body at hs
+  by_cases hlt : d < Slice.len v
   · replace hs := iteP_t hlt hs
     bindv hs as ⟨vi, x⟩ with hvi
     bindv hs as u with hu
@@ -1793,29 +1793,21 @@ theorem clear_body {v : alloc.vec.Vec (ssa.ValId × U32)} {ps : BeamcCore.CertCh
     cases Result.ok_injective hs
     exact ⟨fun st e => (by cases e), fun p e => by cases e; rfl⟩
 
-/-- U1's raised path: `src_row`'s clearing loop (`src_row_loop0`) only forgets lanes. -/
-theorem clear_loop0 {v : alloc.vec.Vec (ssa.ValId × U32)} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0 ps v 0#usize = ok ps') :
+/-- U1's raised path: `clear_defs` only forgets lanes. -/
+theorem clear_defs_ok {v : Slice (ssa.ValId × U32)} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs ps v = ok ps') :
     Cleared ps ps' := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0 at h
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs
+    BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun x => Cleared ps x.1) (fun y => Cleared ps y)
     (fun x x' hx hs => ?_) (fun x y hx hs => ?_) _ _ (Cleared.refl ps) h
   · rcases x with ⟨p1, d1⟩
-    change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body v p1 d1 = ok _ at hs
+    change BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body v p1 d1 = ok _ at hs
     exact hx.trans ((clear_body hs).1 x' rfl)
   · rcases x with ⟨p1, d1⟩
-    change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body v p1 d1 = ok _ at hs
+    change BeamcCore.CertCheck.certcheck_mach.path_check.clear_defs_loop.body v p1 d1 = ok _ at hs
     rw [(clear_body hs).2 y rfl]
     exact hx
-
-/-- The `Effect` arm's copy of the clearing loop (`src_row_loop2`) is `src_row_loop0`. -/
-theorem clear_loop2 {v : alloc.vec.Vec (ssa.ValId × U32)} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop2 ps v 0#usize = ok ps') :
-    Cleared ps ps' :=
-  clear_loop0 (v := v) (by
-    have e : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop2 ps v 0#usize =
-        BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0 ps v 0#usize := rfl
-    rw [← e]; exact h)
 
 /-- U1: a BIF call with an exception edge `t` whose exception check decided it raised: the
 row paired its barrier (rule 6), its result is a fresh word (`results_named`),
@@ -1927,7 +1919,7 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
               BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED at h0
             revert h0; decide
         | some e => rw [hs] at hh; cases Result.ok_injective hh; rfl
-      refine ⟨Or.inr ⟨Or.inl hk, hx, key, r, ar3, ps1, w1, ps2, ho, hp, hov3, ?_, hres, hex, clear_loop0 hcl⟩, rfl⟩
+      refine ⟨Or.inr ⟨Or.inl hk, hx, key, r, ar3, ps1, w1, ps2, ho, hp, hov3, ?_, hres, hex, clear_defs_ok hcl⟩, rfl⟩
       simpa using hlr
     · replace h := iteP_f hr h
       bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in h
@@ -1971,7 +1963,7 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
               BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED at h0
             revert h0; decide
         | some e => rw [hs] at hh; cases Result.ok_injective hh; rfl
-      refine ⟨Or.inr ⟨Or.inr hk, hx, key, r, ar3, ps1, w1, ps2, ho, hp, hov3, ?_, hres, hex, clear_loop2 hcl⟩, rfl⟩
+      refine ⟨Or.inr ⟨Or.inr hk, hx, key, r, ar3, ps1, w1, ps2, ho, hp, hov3, ?_, hres, hex, clear_defs_ok hcl⟩, rfl⟩
       simpa using hlr
     · replace h := iteP_f hr h
       bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in h

@@ -230,15 +230,15 @@ theorem binds_of_loop {vs : List ssa.ValId} {rs : List U32}
       rw [e1, e2, e3]
   · exact ⟨by simp, rfl⟩
 
-theorem row_loop1_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+theorem row_loop0_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {defs : alloc.vec.Vec (ssa.ValId × U32)} {r : alloc.vec.Vec U32}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1 ps defs r 0#usize = ok ps') :
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0 ps defs r 0#usize = ok ps') :
     Binds ps ps' (defs.val.map (·.1)) r.val := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1 at h
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0 at h
   refine binds_of_loop _ (fun st rr hs => ?_) h
   rcases st with ⟨p1, d1⟩
-  change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body defs r p1 d1 = ok rr at hs
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body at hs
+  change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body defs r p1 d1 = ok rr at hs
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body at hs
   by_cases hlt : d1 < alloc.vec.Vec.len defs
   · replace hs := iteP_t hlt hs
     bindv hs as a with ha
@@ -259,15 +259,15 @@ theorem row_loop1_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.
     cases Result.ok_injective hs
     exact ⟨rfl, by simp only [List.length_map]; have h' : ¬ (d1.val < defs.val.length) := hlt; omega⟩
 
-theorem row_loop3_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+theorem row_loop1_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {defs : alloc.vec.Vec (ssa.ValId × U32)} {r : alloc.vec.Vec U32}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop3 ps defs r 0#usize = ok ps') :
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1 ps defs r 0#usize = ok ps') :
     Binds ps ps' (defs.val.map (·.1)) r.val := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop3 at h
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1 at h
   refine binds_of_loop _ (fun st rr hs => ?_) h
   rcases st with ⟨p1, d1⟩
-  change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop3.body defs r p1 d1 = ok rr at hs
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop3.body at hs
+  change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body defs r p1 d1 = ok rr at hs
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body at hs
   by_cases hlt : d1 < alloc.vec.Vec.len defs
   · replace hs := iteP_t hlt hs
     bindv hs as a with ha
@@ -363,7 +363,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
     exact ⟨.inl hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, .inr ⟨_, hh, hex⟩,
-      .results ns (row_loop1_binds hl) rfl
+      .results ns (row_loop0_binds hl) rfl
       fun _ _ hd hr => results_are_dsts_one hb3 (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
         (by rw [BeamcProofs.Ssa.deref_val]; exact hr)⟩
   · -- Effect
@@ -395,7 +395,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       simp only [bne_eq_false_iff_eq] at hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
     exact ⟨.inr hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, .inr ⟨_, hh, hex⟩,
-      .results ns (row_loop3_binds hl) rfl
+      .results ns (row_loop1_binds hl) rfl
       fun _ _ hd hr => results_are_dsts_one hb3 (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
         (by rw [BeamcProofs.Ssa.deref_val]; exact hr)⟩
   · -- Marker

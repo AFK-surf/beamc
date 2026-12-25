@@ -181,8 +181,8 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨-, rfl, -⟩ := ok_next h
     have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, RowHeld p)) (fun st rr hs => by
       rcases st with ⟨p1, d1⟩
-      change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body s3.defs r p1 d1 = ok rr at hs
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body at hs
+      change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body s3.defs r p1 d1 = ok rr at hs
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop0.body at hs
       by_cases hlt : d1 < alloc.vec.Vec.len s3.defs
       · replace hs := iteP_t hlt hs
         bindv hs as a with ha
@@ -228,8 +228,8 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨-, rfl, -⟩ := ok_next h
     have h2 := loop_keeps_field _ (fun p => (p.next_pair, p.next_bar, RowHeld p)) (fun st rr hs => by
       rcases st with ⟨p1, d1⟩
-      change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop3.body s3.defs r p1 d1 = ok rr at hs
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop3.body at hs
+      change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body s3.defs r p1 d1 = ok rr at hs
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop1.body at hs
       by_cases hlt : d1 < alloc.vec.Vec.len s3.defs
       · replace hs := iteP_t hlt hs
         bindv hs as a with ha

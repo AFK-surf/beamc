@@ -167,9 +167,8 @@ def certcheck_mach.path_check.srcTail
                         handler takes work1
                     if ex = certcheck_mach.path_check.EXC_RAISED
                     then
-                      let ps3 ←
-                        certcheck_mach.path_check.src_row_loop0 ps2
-                          s3.defs 0#usize
+                      let s7 := alloc.vec.Vec.deref s3.defs
+                      let ps3 ← certcheck_mach.path_check.clear_defs ps2 s7
                       ok (certcheck_mach.path_check.RowOut.Left handler
                         (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                     else
@@ -179,7 +178,7 @@ def certcheck_mach.path_check.srcTail
                           ps2, work2)
                       else
                         let ps3 ←
-                          certcheck_mach.path_check.src_row_loop1 ps2
+                          certcheck_mach.path_check.src_row_loop0 ps2
                             s3.defs r 0#usize
                         ok (certcheck_mach.path_check.RowOut.Next, ar4,
                           ps3, work2)
@@ -232,9 +231,8 @@ def certcheck_mach.path_check.srcTail
                         handler takes work1
                     if ex = certcheck_mach.path_check.EXC_RAISED
                     then
-                      let ps3 ←
-                        certcheck_mach.path_check.src_row_loop2 ps2
-                          s3.defs 0#usize
+                      let s7 := alloc.vec.Vec.deref s3.defs
+                      let ps3 ← certcheck_mach.path_check.clear_defs ps2 s7
                       ok (certcheck_mach.path_check.RowOut.Left handler
                         (alloc.vec.Vec.new Std.U32), ar4, ps3, work2)
                     else
@@ -244,7 +242,7 @@ def certcheck_mach.path_check.srcTail
                           ps2, work2)
                       else
                         let ps3 ←
-                          certcheck_mach.path_check.src_row_loop3 ps2
+                          certcheck_mach.path_check.src_row_loop1 ps2
                             s3.defs r 0#usize
                         ok (certcheck_mach.path_check.RowOut.Next, ar4,
                           ps3, work2)
