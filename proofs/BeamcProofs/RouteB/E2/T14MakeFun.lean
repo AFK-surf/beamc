@@ -176,16 +176,16 @@ variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFun
   {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {o : mach_verify.segprod.Op}
 
 /-- **T14-MAKEFUN, the producer half**: a successful `one_op` on `CallRt MakeFun` read the callee `f`
-off `LeaSym args[1], XEntry(f)` (`xentry_before`), the free-variable count `n` off `args[3]` and the
-user arity `k` off `args[2]` (`const_before`), checked `k = np − n` against the callee's parameter
-count `np` (`sigs[f]`), and emitted `Barrier{BAR_MAKE_FUN, [f], xreg_words n, roots}`, the producer
+off `LeaSym args[1], XEntry(f)` (`xentry_before`), the free-variable count `n` off `args[3]`
+(`count_before`) and the user arity `k` off `args[2]` (`const_before`), checked `k = np − n` against
+the callee's parameter count `np` (`sigs[f]`), and emitted `Barrier{BAR_MAKE_FUN, [f], xreg_words n, roots}`, the producer
 state unchanged. `MakeFun`'s row (three arguments, `BAR_MAKE_FUN`) is `rt_row_makeFun_row`. -/
 theorem t14_makeFun {safepoint}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .MakeFun safepoint) pos sp start on_path
       first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub')) :
     p' = p ∧ sp' = sp ∧
     ∃ a1 f, p.ri.args.val[1]? = some a1 ∧ mach_verify.segprod.xentry_before mf pos a1 = ok (some f) ∧
-    ∃ a3 n, p.ri.args.val[3]? = some a3 ∧ mach_verify.segprod.const_before mf pos a3 = ok (some n) ∧
+    ∃ a3 n, p.ri.args.val[3]? = some a3 ∧ mach_verify.segprod.count_before mf pos a3 = ok (some n) ∧
       n.val ≤ 65535 ∧
     ∃ a2 k, p.ri.args.val[2]? = some a2 ∧ mach_verify.segprod.const_before mf pos a2 = ok (some k) ∧
     ∃ np fv, sigs.val[f.val]? = some (np, fv) ∧ n.val ≤ np.val ∧ k.val = np.val - n.val ∧
