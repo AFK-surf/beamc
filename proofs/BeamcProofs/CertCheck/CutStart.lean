@@ -131,7 +131,8 @@ theorem reg_get_moved {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certc
 theorem past_clone (p : certcheck_mach.Past) : certcheck_mach.Past.Insts.CoreCloneClone.clone p = ok p := by
   unfold certcheck_mach.Past.Insts.CoreCloneClone.clone
   rw [BeamcProofs.CertCheck.BootRun.vec_clone_id (fun _ => rfl)]
-  rfl
+  cases p
+  simp only [Aeneas.Std.lift, core.clone.impls.CloneU32.clone, core.clone.impls.CloneI64.clone, Aeneas.Std.bind_ok]
 
 /-- **What `path` hands the src walk of the collections' names**: the target walk's last state's, which reading the
 heap register keeps. -/
