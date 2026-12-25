@@ -374,7 +374,8 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       by rw [he]; exact hfr.2.mono pre⟩,
     ?_, (hop Zn).tgt pin hr' htp⟩
   rw [hep]
-  refine hsrc.mono_rv fun r v h => ?_
+  refine hsrc.imp (fun h => h.mono_rv fun r v h => ?_)
+    fun h => h.mono_pin fun x w hx => (hkeep x).trans hx
   obtain ⟨w, hw, hrep⟩ := h
   obtain ⟨-, -, -, -, vle⟩ := (hop Zn).prem hr'
   exact ⟨w, (hkeep r.val).trans hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle hrep⟩

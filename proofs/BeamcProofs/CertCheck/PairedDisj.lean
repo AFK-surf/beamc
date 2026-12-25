@@ -113,7 +113,7 @@ theorem pair_results_disj {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
       ∀ vs, r.1 = core.result.Result.Ok (some vs) → NInv r.2.1 r.2.2.val (U ++ vs.val) := by
   unfold certcheck_mach.path_check.pair_results at h
   peel_bind h as o
-  rcases o with _ | ⟨b, k⟩
+  rcases o with _ | ⟨b, k, left⟩
   · ok_inj h; subst h; exact ⟨hU, by intro vs hv; simp at hv⟩
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
@@ -126,7 +126,16 @@ theorem pair_results_disj {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · ok_inj h; subst h; exact ⟨hU, by intro vs hv; simp at hv⟩
-      · peel_bind h as defs
+      · rw [ite_eq_iff] at h
+        rcases h with ⟨-, h⟩ | ⟨-, h⟩
+        · -- the row raised: no value is paired
+          ok_inj h; subst h
+          refine ⟨hU, ?_⟩
+          intro vs' hv
+          simp at hv
+          subst hv
+          simpa [alloc.vec.Vec.new] using hU
+        peel_bind h as defs
         peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
         have N := pair_results_loop_disj (U := U) hl (by simpa [alloc.vec.Vec.new] using hU)
         change (ite _ _ _) = _ at h
