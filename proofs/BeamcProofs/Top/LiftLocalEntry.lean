@@ -1,5 +1,6 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftCalleeEntry
+import BeamcProofs.Top.LiftCalleeIndirect
 import BeamcProofs.Top.LiftHopF0ExportEntry
 import BeamcProofs.Top.LiftHopF0Decodes
 import BeamcProofs.Top.LiftF0Sites
@@ -13,7 +14,7 @@ resolves it through the module's label table to a boxed function of the module, 
 resolves the same label (`Frontend.target`) to the instruction after a `func_info` of the call's
 arity (`LocalCallDecoded`); labels are unique (`LabelsUniqueF0`), so both name the same `func_info`,
 the source enters the PC of that label and the callee's arity is the call's; its entry is a callee
-entry (`calleeEntry_of_function`). -/
+entry (`calleeEntry_of_label`). Nothing here needs an F0 program. -/
 
 namespace BeamcProofs.Top.LiftHopGeneric
 
@@ -26,9 +27,9 @@ open private local_callee_row from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
 set_option maxHeartbeats 3000000 in
 /-- **`LOCAL-ENTRY-F0`.** -/
-theorem localCalleeEntryF0 (facts : EntryLiftF0) (unique : UniqueIds) (labels : LabelsUniqueF0) :
+theorem localCalleeEntryF0 (unique : UniqueIds) (labels : LabelsUniqueF0) :
     LiftF0Sites.LocalCalleeEntryF0 := by
-  intro World runtime core _ real lifted folded s t site lab callee n spc setting allowed codeFits resolved decoded byte
+  intro World runtime core _ real lifted folded s t site lab callee n spc setting codeFits resolved decoded byte
   obtain ⟨labelAt, named⟩ := local_callee_row resolved
   -- the placed module, its plan row and its context
   obtain ⟨plan, info0, prep, _, atM, atMc, -⟩ := site.lifted.origin _ setting.prog
@@ -40,7 +41,7 @@ theorem localCalleeEntryF0 (facts : EntryLiftF0) (unique : UniqueIds) (labels : 
     exact e.symm
   subst planEq
   change real.beam.modules.val[info0.module.val]? = some site.lifted.input.m at atM
-  obtain ⟨allF0, ctxModule, offsetsEq, ctxAtom, -⟩ := placement_module_source setting allowed site
+  obtain ⟨ctxModule, -, ctxAtom, -⟩ := placement_module_pieces setting site
   obtain ⟨i', atM', ctxRun⟩ := site.contextOrigin _ setting.prog
   change real.beam.modules.val[i']? = some site.lifted.input.m at atM'
   change Frontend.moduleContext real.link site.lifted.input.m
@@ -85,12 +86,8 @@ theorem localCalleeEntryF0 (facts : EntryLiftF0) (unique : UniqueIds) (labels : 
   have literalsEq := moduleLiterals_congr (link := real.link) atM' atM
   rw [literalsEq] at ctxRun
   refine ⟨g, tpc, calleeAt, gMod.trans fnMod.symm, boxed, by rw [params, arity], fun values width => ?_⟩
-  have entered := calleeEntry_of_function facts unique setting allowed codeFits
-    (by rw [gid]; exact calleeAt) (by rw [gid]; exact fj)
-    (by rw [modK']; exact atM) (by rw [modK']; exact ctxRun) (ctxAtom.trans gMod.symm) spcAt
-    (by have := (List.getElem?_eq_some_iff.mp nextAt).1; rw [mEq]; exact this)
-    ⟨ins1, by rw [mEq]; exact nextAt, opL⟩ arity values width
-  rw [gMod, ← fnMod] at entered
-  exact entered
+  exact calleeEntry_of_label setting codeFits unique (by rw [gid]; exact calleeAt) (gMod.trans fnMod.symm)
+    (by rw [gid]; exact fj) (by rw [modK']; exact atM) (by rw [modK']; exact ctxRun) (ctxAtom.trans gMod.symm) spcAt
+    ⟨ins1, by rw [mEq]; exact nextAt, opL⟩ arity (by omega) values width
 
 end BeamcProofs.Top.LiftHopGeneric

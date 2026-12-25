@@ -122,7 +122,7 @@ theorem placement (plan : LiftPlan) (mc : ssa.program.ModCtx)
     targetPc := by cases tag <;> with_unfolding_all rfl
     registers := ?_
     registerWidth := by cases tag <;> exact ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-    handlers := by cases tag <;> exact ⟨.nil, rfl, rfl⟩
+    handlers := by cases tag <;> exact ⟨.nil, rfl, rfl, rfl⟩
     contextOrigin := fun _ h => nomatch h }, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl,
       emittedEq, inputEq, emission⟩
   swap

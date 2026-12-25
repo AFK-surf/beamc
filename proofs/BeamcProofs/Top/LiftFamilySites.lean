@@ -7,8 +7,8 @@ import BeamcProofs.Top.NarrowSends
 `FamilySites fam` is the obligation of one family of `LiftHopGeneric.Family`, and `continuing_of_families`
 the `continuing` part of the coverage from all of them.
 
-The entry is a booted call's (`CleanEntry`, `ExportedEntry`). An entry pair that already carries a caught
-exception unrelated to the program agrees without a placement (`PendingLanding`), so the claim fails there.
+The entry is a booted call's (`CleanEntry`, `ExportedEntry`). An agreeing entry pair may also stand at a
+handler with an exception already caught (`CaughtLanding`); nothing is claimed from such an entry.
 
 `ProgramShape` is what the sites proved so far need of the program: its size, its literals, its tables, its
 labels, its BIF imports, the operands of `bs_match`, the keys of selects, the function extents, the exported
