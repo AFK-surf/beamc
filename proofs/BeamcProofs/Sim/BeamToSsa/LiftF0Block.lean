@@ -81,16 +81,25 @@ structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (
     ins.opcode ≠ 2#u16
   /-- The handler analysis recorded no handler at any block entry (F0 code has no `try`/`catch`). -/
   noHandlers : ∀ (k : Nat) st, state.entry_state.val[k]? = some (some st) → st.val = []
+  /-- The analysed effects push no handler. -/
+  noPush : LiftHandlerOrigin.PushOk (fun _ => False) state
   /-- Block 0 holds only line annotations before `func_info` (at `n`), and `func_info` only at `n`
   (`F0Function.headLines` / `infoOnly`): the open row stays at the block start until it raises. -/
   head : ∃ n : Nat, b.val = 0 → ∀ (i : Nat) (p q : Usize) ins, state.bstart.val[0]? = some p →
     state.bend.val[0]? = some q → p.val < i → i < q.val → input.m.code.val[i]? = some ins →
     (i < n → LineOp ins.opcode) ∧ (ins.opcode = 2#u16 → i ≤ n)
 
-/-- No admitted opcode opens or closes a handler (`try` / `catch` and their ends): an opcode-only
-fact, `decide` on each admitted opcode. -/
+/-- No admitted opcode opens a handler (`catch` 62, `try` 104): an opcode-only fact, `decide` on each
+admitted opcode. -/
+theorem admitted_not_push {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) :
+    ins.opcode ≠ 62#u16 ∧ ins.opcode ≠ 104#u16 := by
+  have member := h.opcode_mem
+  rw [LiftAdmit.opcodes_eq] at member
+  constructor <;> intro e <;> rw [e] at member <;> exact absurd member (by decide)
+
+/-- An admitted opcode touches no handler, or is `trim` (136), which renumbers the open ones. -/
 theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) :
-    LiftEffectFields.handlerOpcode ins.opcode = false := by
+    LiftEffectFields.handlerOpcode ins.opcode = false ∨ ins.opcode = 136#u16 := by
   rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
 
 /-- The only admitted line annotation is `line` (153). -/
@@ -104,18 +113,61 @@ theorem admitted_line {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) (line 
     rw [LiftAdmit.opcodes_eq, l] at member
     exact absurd member (by decide)
 
-/-- An F0 instruction opens or closes no handler: the dispatcher keeps the handler stack. -/
-theorem f0_keeps_stack {state after : FnLift} {input : LiftInput} {index block : Usize}
-    {out : core.result.Result Usize CompileError} (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins)
-    (run : FnLift.lift_instr state input index block = ok (out, after)) : after.hstack = state.hstack := by
+/-- With no handler open and no analysed effect that pushes one, `trim` leaves no handler open. -/
+theorem trim_keeps_empty {state after : FnLift} {input : LiftInput} {index block skip : Usize}
+    {ins : beam.BeamInstr} (atIndex : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 136#u16)
+    (noPush : LiftHandlerOrigin.PushOk (fun _ => False) state) (empty : state.hstack.val = [])
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) : after.hstack.val = [] := by
+  rw [LiftHandlerStack.dispatch_trim_stack atIndex opcode run]
+  have held : LiftHandlerOrigin.RowsOk (fun _ => False) (LiftHandlerStack.stepStack state state.hstack index) :=
+    LiftHandlerOrigin.stepStack_ok noPush (fun r member => by rw [empty] at member; cases member)
+  exact List.eq_nil_iff_forall_not_mem.mpr fun r member => held r member
+
+/-- `PushOk` reads only the effect table and its base index. -/
+theorem pushOk_congr {Q : U32 × Bool → Prop} {s t : FnLift} (held : LiftHandlerOrigin.PushOk Q s)
+    (base : t.fi.start = s.fi.start) (effs : t.effs = s.effs) : LiftHandlerOrigin.PushOk Q t := by
+  intro i e read
+  refine held i e ?_
+  unfold FnLift.eff at read ⊢
+  rw [← base, ← effs]
+  exact read
+
+/-- An F0 instruction that succeeds with no handler open leaves none open. -/
+theorem f0_keeps_empty {state after : FnLift} {input : LiftInput} {index block skip : Usize}
+    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins)
+    (noPush : LiftHandlerOrigin.PushOk (fun _ => False) state) (empty : state.hstack.val = [])
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) : after.hstack.val = [] := by
   have run' := run
   unfold FnLift.lift_instr at run'
   obtain ⟨ins, indexed, _⟩ := (bind_eq_ok _ _ _).mp run'
   obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
   have atIndex : input.m.code.val[index.val]? = some ins := by
     rw [insEq]; exact List.getElem?_eq_getElem inside
-  exact LiftHandlerStack.dispatch_keeps_stack atIndex
-    (admitted_not_handler (code ins (insEq ▸ List.getElem_mem inside))) run
+  rcases admitted_not_handler (code ins (insEq ▸ List.getElem_mem inside)) with other | trim
+  · rw [LiftHandlerStack.dispatch_keeps_stack atIndex other run]; exact empty
+  · exact trim_keeps_empty atIndex trim noPush empty run
+
+/-- **The analysed effects of an F0 function push no handler**: a push comes from a `try` or a
+`catch` of the module (`LiftHandlerOrigin.pushOk_of_computed`), and F0 code has neither. -/
+theorem prepared_no_push {input : LiftInput} {info : ssa.program.FuncInfo} {ready : FnLift}
+    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins) :
+    LiftHandlerOrigin.PushOk (fun _ => False) ready := by
+  obtain ⟨labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, computed, prune,
+    handlerRun, liveness⟩ := prepared
+  have splitEmpty : split.effs.val = [] := by
+    unfold FnLift.split_blocks at splitRun
+    obtain ⟨⟨_, _, _, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp splitRun
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+    rfl
+  have layoutEmpty : layout.effs.val = [] := by
+    rw [LiftEmissionGrowth.Worker.compute_layout_shape split input _ layoutRun]; exact splitEmpty
+  have rows := LiftHandlerOrigin.pushOk_of_computed layoutEmpty computed
+    ((LiftLiteral.liveness_handler_effects liveness).trans
+      ((LiftLiteral.handler_analysis_effects handlerRun).trans (LiftLiteral.guard_pruning_handler_effects prune)))
+  intro i e read p pushed
+  obtain ⟨j, ins, _, atJ, op, _⟩ := rows i e read p pushed
+  have other := admitted_not_push (code ins (List.mem_of_getElem? atJ))
+  exact op.elim other.2 other.1
 
 set_option hygiene false in
 /-- The fall-through jump to the next block, in either position of the loop body. -/
@@ -200,10 +252,11 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun (cursor : FnLift × Usize) => Good direct made avoid rows cursor.1 ∧ Frame self cursor.1 ∧
       (b.val = 0 → cursor.2.val ≤ n → cursor.1.cur = none ∨ cursor.1.cur = some i3) ∧ i4.val < cursor.2.val ∧
-      cursor.1.hstack.val = [])
+      cursor.1.hstack.val = [] ∧ LiftHandlerOrigin.PushOk (fun _ => False) cursor.1)
     (fun (out : core.result.Result Unit CompileError × FnLift) => Good direct made avoid rows out.2 ∧ Frame self out.2)
-    ?_ ?_ _ _ ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ => .inr rfl, by show i4.val < i5.val; omega, stEmpty⟩ run
-  · rintro ⟨current, i⟩ next ⟨kept, frame, opened, low, noHandler⟩ step
+    ?_ ?_ _ _ ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ => .inr rfl, by show i4.val < i5.val; omega, stEmpty,
+      pushOk_congr facts.noPush rfl rfl⟩ run
+  · rintro ⟨current, i⟩ next ⟨kept, frame, opened, low, noHandler, noPush⟩ step
     change i4.val < i.val at low
     simp only [FnLift.lift_block_loop2.body] at step
     obtain ⟨q, qRun, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -235,7 +288,9 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
           obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
           have grow := usize_add_val i3Run'
           have consumedVal := usize_add_val i2Run
-          refine ⟨lifted.1, frame.trans lifted.2.1, fun first before => ?_, by show i4.val < i3'.val; omega, ?_⟩
+          refine ⟨lifted.1, frame.trans lifted.2.1, fun first before => ?_, by show i4.val < i3'.val; omega, ?_,
+            pushOk_congr noPush (LiftEmissionEffects.lift_instr_effect_table instrRun).1
+              (LiftEmissionEffects.lift_instr_effect_table instrRun).2⟩
           · -- before `func_info` block 0 holds only `line`, which keeps the cursor
             have one : (1#usize).val = 1 := by simp
             have iLt : i.val < n := by
@@ -247,7 +302,7 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
                   iLt)) kept _ instrRun
             rw [still.2.2]
             exact opened first (by show i.val ≤ n; omega)
-          · rw [f0_keeps_stack facts.code instrRun]; exact noHandler
+          · exact f0_keeps_empty facts.code noPush noHandler instrRun
         · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
           obtain rfl := Result.ok_injective cfRun
           reduce_at step
@@ -272,7 +327,7 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
             · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
               cases Result.ok_injective step
       · cases Result.ok_injective step
-  · rintro ⟨current, i⟩ out ⟨kept, frame, opened, low, noHandler⟩ step
+  · rintro ⟨current, i⟩ out ⟨kept, frame, opened, low, noHandler, noPush⟩ step
     change i4.val < i.val at low
     simp only [FnLift.lift_block_loop2.body] at step
     obtain ⟨q, qRun, step⟩ := (bind_eq_ok _ _ _).mp step
