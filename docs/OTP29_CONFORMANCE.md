@@ -159,7 +159,7 @@ Before `erl_init`, the runtime starts `erts_code_purger:start/0` as a system pro
 
 - ERTS also starts `erts_literal_area_collector`, `erts_dirty_process_signal_handler` and `erts_trace_cleaner` as system processes before its first process. beamrt does not start them: their BIFs are `notsup`, and the runtime does their work without them (literal areas, dirty signal handling, trace cleanup).
 - `prim_file`'s helper process starts and waits, but receives nothing. OTP sends it `{close, Ref}` for a file whose owner died, and it calls `delayed_close_nif`; beamrt closes such a file itself.
-- **A program not booted by OTP** (any other entry) has no `erl_init`; OTP has no such mode. The runtime calls the `on_load/0` of steps 1 and 2, in `erl_init`'s order, for each of those modules the program links (`exports.rs`, `ERL_INIT_ON_LOADS`). Unlike `erl_init`, it calls `prim_net:on_load/0` when the program links `prim_net` without `prim_socket`: in ERTS a missing `prim_socket` means no socket support, here it means tree shaking dropped it (a program that calls only `net:gethostname/0`, say), and `prim_net`'s library still serves the program. A program that links `prim_file` therefore runs `prim_file`'s helper process, as OTP does. Then come the program's own on-load functions (see "On-load functions of a standalone program"), then its entry.
+- **A program not booted by OTP** (any other entry) has no `erl_init`; OTP has no such mode. The runtime calls the `on_load/0` of steps 1 and 2, in `erl_init`'s order, for each of those modules the program links (`exports.rs`, `ERL_INIT_ON_LOADS`). Unlike `erl_init`, it calls `prim_net:on_load/0` when the program links `prim_net` without `prim_socket`: in ERTS a missing `prim_socket` means no socket support, here it means tree shaking dropped it (a program that calls only `net:gethostname/0`, say), and `prim_net`'s library still serves the program. A program that links `prim_file` therefore runs `prim_file`'s helper process, as OTP does. Then come the program's own on-load functions (see "On-load functions of a standalone program"), then its entry. A certified executable (`--certified`) runs only its entry: the build refuses the modules and functions that would come before it.
 
 ## On-load functions of a standalone program
 
@@ -430,7 +430,9 @@ ends the node:
 - **A fatal line is best effort**: it is written only when stderr can take it at once; when
   stderr is not writable (a full pipe nobody reads, for one) it is skipped and the instance
   ends immediately, with the same status. When stderr says it can take the line but the write
-  waits all the same, the instance ends the same way after at most one second.
+  waits all the same, the instance ends the same way after at most one second, unless a signal
+  cannot interrupt the write (a file on a network disk that does not answer) or the program
+  calls `os:set_signal(sigalrm, _)` within that second.
 - **An OS stack overflow** of a scheduler thread hits the thread's guard page and ends the
   native program with `SIGSEGV`. Process stacks are checked by the runtime itself.
 

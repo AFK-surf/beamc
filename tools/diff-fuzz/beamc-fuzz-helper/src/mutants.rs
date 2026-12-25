@@ -1076,13 +1076,26 @@ pub fn image(image: &CompiledProgram, seed: u64) -> CompiledProgram {
     p
 }
 
-/// `m` with code put in before the first `Ret` of its first function without a frame: it reads one word twice through a
-/// callee-saved register that still holds what the function was entered with, and adds the difference to the result. Only a
-/// check that takes both reads for the same word accepts it (CSR-BASE, `certcheck_mach::runtime_left_leaf`).
-pub fn csr_base(m: &PhysMachProgram) -> Option<PhysMachProgram> {
+/// `m` changed in one place each, for one check of the cut route each. Some program of `scripts/stage-programs.txt` is refused
+/// only by that check: without it the changed program is accepted (`f0` for `csr_base` and `jump_table`,
+/// `KEMAlgorithmInformation-2023` for `bif_cmp_raw`, `oracle_world_info` for the others). The certificates of `m` still fit.
+pub fn odd_cuts(m: &PhysMachProgram) -> Vec<(&'static str, PhysMachProgram)> {
+    let mut out = Vec::new();
+    for (what, change) in [("csr_base", csr_base as fn(&mut PhysMachProgram) -> Option<()>), ("jump_table", jump_table), ("bif_cmp_raw", bif_cmp_raw), ("heap_check", heap_check), ("stub_words", stub_words)] {
+        let mut p = m.clone();
+        if change(&mut p).is_some() {
+            out.push((what, p));
+        }
+    }
+    out
+}
+
+/// One word read twice through a callee-saved register that still holds what the function was entered with, the difference
+/// added to the result. Only a check that takes both reads for the same word accepts it (CSR-BASE,
+/// `certcheck_mach::runtime_left_leaf`).
+fn csr_base(m: &mut PhysMachProgram) -> Option<()> {
     let x86 = beamc_core::mach::X86_REGS;
     let base = beamc_core::mach::X86_CSR[0];
-    let mut m = m.clone();
     let f = m.functions.iter_mut().find(|f| f.frame_size == 0 && f.nrets == 1 && f.ops.contains(&MachOp::Ret))?;
     let at = f.ops.iter().position(|o| *o == MachOp::Ret)?;
     f.ops.splice(at..at, [
@@ -1091,5 +1104,56 @@ pub fn csr_base(m: &PhysMachProgram) -> Option<PhysMachProgram> {
         MachOp::AluRR { op: AluOp::Sub, dst: x86.s0, src: x86.s1 },
         MachOp::AluRR { op: AluOp::Add, dst: 0, src: x86.s0 },
     ]);
-    Some(m)
+    Some(())
+}
+
+/// A jump table nothing dispatches through (MACHEV-JUMP-TABLE, reason 116 of `cert::cut_shape_why`).
+fn jump_table(m: &mut PhysMachProgram) -> Option<()> {
+    m.functions.first_mut()?.jump_tables.push(beamc_core::mach::JumpTable::dense(0, vec![0]));
+    Some(())
+}
+
+/// A term comparison of a word that is no term, its result unused (CMP-OPERANDS, `certcheck_mach::cmp_operands_ok`).
+fn bif_cmp_raw(m: &mut PhysMachProgram) -> Option<()> {
+    for f in m.functions.iter_mut().filter(|f| f.frame_size > 0) {
+        let Some(at) = f.ops.windows(3).position(|w| matches!(w, [MachOp::MovRI { dst: 0, .. }, MachOp::FrameExit { .. }, MachOp::Ret])) else { continue };
+        let safepoint = f.safepoints.len() as u32;
+        f.safepoints.push(beamc_core::mach::MachSafepoint { line: 0, roots: Vec::new() });
+        f.ops.splice(at..at, [
+            MachOp::MovRR { dst: 7, src: 15 },
+            MachOp::MovRI { dst: 6, imm: 0x1234_5678 },
+            MachOp::MovRI { dst: 2, imm: beamc_core::abi::TERM_NIL },
+            MachOp::MovRI { dst: 1, imm: 0 },
+            MachOp::CallRt { sym: beamc_core::mach::RtSym::BifCmp, safepoint },
+        ]);
+        return Some(());
+    }
+    None
+}
+
+/// An inline heap check that compares the heap limit with itself (`segprod::heap_check_regs`).
+fn heap_check(m: &mut PhysMachProgram) -> Option<()> {
+    let limit = beamc_core::abi::CTX_OFF_HEAP_LIMIT as i32;
+    for f in &mut m.functions {
+        for i in 1..f.ops.len().saturating_sub(1) {
+            let (MachOp::Lea { dst: top, .. }, MachOp::Load { dst, off, .. }, MachOp::CmpRR { a, b }) = (f.ops[i - 1].clone(), f.ops[i].clone(), f.ops[i + 1].clone()) else { continue };
+            if off == limit && a == top && b == dst {
+                let MachOp::Load { base, .. } = f.ops[i] else { continue };
+                f.ops[i] = MachOp::Load { dst: top, base, off };
+                f.ops[i + 1] = MachOp::CmpRR { a: top, b: top };
+                return Some(());
+            }
+        }
+    }
+    None
+}
+
+/// A move into the word count of an allocation stub after its immediate (`segprod::stub_scan_op`).
+fn stub_words(m: &mut PhysMachProgram) -> Option<()> {
+    let words = beamc_core::mach::X86_ARGS[1];
+    let gc_alloc = |o: &MachOp| matches!(o, MachOp::CallRt { sym: beamc_core::mach::RtSym::GcAlloc, .. });
+    let f = m.functions.iter_mut().find(|f| f.ops.iter().any(gc_alloc))?;
+    let at = f.ops.iter().position(gc_alloc)?;
+    f.ops.insert(at, MachOp::MovRR { dst: words, src: beamc_core::mach::X86_ARGS[0] });
+    Some(())
 }

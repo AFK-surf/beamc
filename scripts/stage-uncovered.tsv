@@ -1,6 +1,6 @@
 # Extracted functions no program of scripts/stage-programs*.txt executes; written by scripts/stage-cover.py, which says
 # what the columns are. Constants and derived impls are not listed.
-# Measured on the git trees: crates/beamc-core 1bf225da83614ade56b7228f42871b7942dadd0a, proofs/BeamcCore 0d41cc83d22d75a06a5aa9fa069e1042c50ef359
+# Measured on the git trees: crates/beamc-core f6b96bccee2c60d217489be098eed6c6f82ef515, proofs/BeamcCore 0066534fe4a6beb1adb2efb645adb14cf941f8bb
 slice	state	scope	function
 Attach	orch-diff	certified	beamc_core::module_reflection::link_reflection
 CertCheck	not executed	cut	<beamc_core::certcheck_word::Lits>::has
@@ -47,12 +47,10 @@ CertCheck	not executed	cut	beamc_core::mach_verify::cert::int_cond
 CertCheck	not executed	cut	beamc_core::mach_verify::linear::table::admitted_prim_at
 CertCheck	not executed	cut	beamc_core::mach_verify::linear::table::prim_fail_sentinel
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::call_ind
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::compared_next
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::float_un
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::four
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_exc_value
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_query_call
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::resolver_call_at
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::rt_exc_value
 CertCheck	not executed	cut	beamc_core::mach_verify::segprod::setcc_cond_ok
 CertCheck	not executed	cut	beamc_core::ssa_sym::ssa::all3
