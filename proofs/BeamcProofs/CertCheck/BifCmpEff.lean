@@ -607,8 +607,8 @@ variable {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : BeamcProofs.Sim.HeapVie
 open BeamcProofs.CertCheck.Walk in
 set_option maxHeartbeats 2000000 in
 /-- **BIFCMP-WALK at the producer's step**: an accepted `B_BIFCMP` iteration on the step `one_op`
-makes of `CallRt BifCmp` keeps `CohAtP (WalkEnv …)` from the reads before the runtime's comparison to
-those after it. `cohAtP_bifcmp` with `eff` (`eff_bifCmp`) and `regs1` (`regs1_of_roles`) discharged.
+makes of `CallRt BifCmp` keeps `CohAtP Q0`, `Q0` within the walk's `WalkEnv …`, from the reads before the runtime's
+comparison to those after it. `cohAtP_bifcmp` with `eff` (`eff_bifCmp`) and `regs1` (`regs1_of_roles`) discharged.
 What is left, by row: `swf` (`segWF_of_check_segment`), `cmp` (CMPMEM-PROPHECY),
 `kept` (FRAME-KEPT, BIFCMP-SP-ARG), `memOpen` (`cohAtP_bifcmp_run`),
 `h3` (`const_before`'s constant is in its register at the call: a fact of the straight-line run into
@@ -621,6 +621,8 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
     {runtime : BeamcProofs.Spec.Runtime W} {m m' : BeamcProofs.Sim.MachEv.State W}
     {tr : BeamcProofs.Spec.Trace} {w₁ : W}
     {entryCsr : Nat → BitVec 64} {spE ctxE : BitVec 64} {Y : Syms}
+    -- the walk's predicate on its environment
+    {Q0 : WEnv → Prop} (hQ0 : FrameStable Q0) (walk : ∀ E, Q0 E → WalkEnv entryCsr spE ctxE Y E)
     -- the iteration
     (s : opt_verify.seg.Segment) (choices : Slice U32)
     {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
@@ -630,7 +632,7 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
-    (c : CohAtP (WalkEnv entryCsr spE ctxE Y) Zn (Reads.ofState m.m) hv cm ma vn pin lits (ar, st))
+    (c : CohAtP Q0 Zn (Reads.ofState m.m) hv cm ma vn pin lits (ar, st))
     (fa : Facts ar') (sia : InArena (ar', st'))
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar'))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
@@ -671,10 +673,10 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
       ∀ E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn
           { Reads.ofState m'.m with mem := (Reads.ofState m.m).mem } A S E ρ φ →
-        WalkEnv entryCsr spE ctxE Y E → ∀ e ∈ carry.val,
+        Q0 E → ∀ e ∈ carry.val,
         (Reads.ofState m'.m).mem.read64 (ρ e.1.val) = (Reads.ofState m.m).mem.read64 (ρ e.1.val))
     (memOpen : ma st'.epoch.val = some (Reads.ofState m'.m).mem) :
-    CohAtP (WalkEnv entryCsr spE ctxE Y) Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
+    CohAtP Q0 Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
   obtain ⟨a, A0, S0, S1, hr, hw⟩ := bifcmp_inv h hstp hk nobad
   have g2 := applyWrites_grows (Reads.ofState m.m) hw
   have fa0 : Facts A0 := facts_back' (a := (A0, S0)) (b := (ar', S1)) g2 fa
@@ -682,17 +684,18 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
   have g1 : Grows ar A0 :=
     (BeamcProofs.CertCheck.RegsIn.ks_resolveAll (fun _ => True) (Reads.ofState m.m) hr).1
   -- the environment's view stays below the call's
-  have cv : CohAtP (fun E => WalkEnv entryCsr spE ctxE Y E ∧ E.view.Le hv) Zn (Reads.ofState m.m) hv cm ma
+  have cv : CohAtP (fun E => Q0 E ∧ E.view.Le hv) Zn (Reads.ofState m.m) hv cm ma
       vn pin lits (ar, st) := by
     obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cov, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
     exact ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cov, lt, ll, vw, ci, ecm, ema, evn, pn, hp, vw⟩
-  have hP : FrameStable (fun E => WalkEnv entryCsr spE ctxE Y E ∧ E.view.Le hv) :=
-    fun E E' a h => ⟨frameStable_walkEnv entryCsr spE ctxE Y E E' a h.1, by rw [a.2.1]; exact h.2⟩
+  have hP : FrameStable (fun E => Q0 E ∧ E.view.Le hv) :=
+    fun E E' a h => ⟨hQ0 E E' a h.1, by rw [a.2.1]; exact h.2⟩
   refine CohAtP.imp (fun _ h => h.1) (cohAtP_bifcmp hP (Reads.ofState m.m)
     (Reads.ofState m'.m) s choices stp h hstp hk cv fa sia nnv nobad ?_ ?_ swf cmp
     (fun a A0 S0 A S carry hr hw hcar E ρ φ hc hp => kept a A0 S0 A S carry hr hw hcar E ρ φ hc hp.1)
     memOpen)
-  · rintro Zn' A S ⟨a', A', S', hr', rfl, rfl⟩ E ρ φ hc ⟨⟨⟨-, hsE, hcE⟩, hYE⟩, vE⟩
+  · rintro Zn' A S ⟨a', A', S', hr', rfl, rfl⟩ E ρ φ hc ⟨hE, vE⟩
+    obtain ⟨⟨-, hsE, hcE⟩, hYE⟩ := walk E hE
     rw [hr] at hr'
     have e := Result.ok_injective hr'
     simp only [Prod.mk.injEq] at e

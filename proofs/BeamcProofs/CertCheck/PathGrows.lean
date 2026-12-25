@@ -288,17 +288,22 @@ theorem typedOps_down {f : BeamcCore.Opt.ssa.SsaFunction} {A A' : BeamcProofs.Ss
       BeamcProofs.SsaSym.Ext.laneOf_none (A := A') bd]
   · exact BeamcProofs.SsaSym.Ext.laneOf_prefix pre (by omega)
 
+/-- **The arena a run grew into one with end facts** has that one's nodes. -/
+theorem prefix_down {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {a e : Arena} (g : Fr a e)
+    (h : EndFacts f S e) : a.nodes.val <+: e.nodes.val := by
+  obtain ⟨fa, bd, -⟩ := h
+  have hlen : (BeamcProofs.SsaSym.Ext.absArena e).length = e.nodes.val.length := by
+    simp [BeamcProofs.SsaSym.Ext.absArena]
+  refine BeamcProofs.SsaSym.Ext.ext_prefix (g.2 fa.2.2.1 ?_)
+  rw [hlen]
+  simp only [BeamcProofs.SsaSym.NONE]
+  omega
+
 /-- An arena that grew into a well formed, typed one is well formed and typed (`EndFacts`). -/
 theorem endFacts_down {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {a e : Arena} (g : Fr a e)
     (h : EndFacts f S e) : EndFacts f S a := by
+  have pre := prefix_down g h
   obtain ⟨fa, bd, ty, vu, li⟩ := h
-  have hlen : (BeamcProofs.SsaSym.Ext.absArena e).length = e.nodes.val.length := by
-    simp [BeamcProofs.SsaSym.Ext.absArena]
-  have pre : a.nodes.val <+: e.nodes.val := by
-    refine BeamcProofs.SsaSym.Ext.ext_prefix (g.2 fa.2.2.1 ?_)
-    rw [hlen]
-    simp only [BeamcProofs.SsaSym.NONE]
-    omega
   have hst : ∃ st : certcheck_mach.MState, certcheck_mach.MState.new = ok st := by
     unfold certcheck_mach.MState.new
     exact ⟨_, rfl⟩

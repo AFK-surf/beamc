@@ -44,7 +44,7 @@ variable {World : Type} {P : WProg World} {s0 : MachEv.State World} {σ0 : State
 
 /-- **GUARD-PRE** (named premise): at a runtime call of a followed run the called row's domain holds. -/
 def GuardPre (P : WProg World) (σ0 : State World) (s0 : MachEv.State World) : Prop :=
-  ∀ (τ : Traj (edgeW P abiReal) s0) n, InLen τ.len n → (τ.st n).outcome = .running → SoFar τ → FollowedTo σ0 τ n →
+  ∀ (τ : Traj (edgeW P abiReal) s0) n, InLen τ.len n → (τ.st n).outcome = .running → SoFar σ0 τ → FollowedTo σ0 τ n →
     ∀ c, P.tbl.calleeAt P.prog (τ.st n).func (τ.st n).m.pc = some c →
       (P.tbl.row c).sem.pre MachEv.Arch.x86 abiReal P.prog (τ.st n)
 
@@ -66,7 +66,7 @@ theorem walkFacts_run {k : Nat} {tr : Trace} {t : MachEv.State World} (path : Re
   have S0 : ProgStat P abiReal row sigs := S P.cm P.ma P.pw
   obtain ⟨τ, hl, rfl, -⟩ := exists_traj path
   have hin : InLen τ.len k := fun n e => by rw [hl] at e; cases e; exact Nat.le_refl _
-  have so : SoFar τ := soFar_all R0 S ulens hne hX hcert b O τ
+  have so : SoFar σ0 τ := soFar_all R0 S ulens hne hX hcert b O τ
   have H : FollowedTo σ0 τ k := followedTo_of R0 S ulens hne hX hcert b O τ so hin run
   have runs : ∀ j, j ≤ k → (τ.st j).outcome = .running := by
     intro j hj

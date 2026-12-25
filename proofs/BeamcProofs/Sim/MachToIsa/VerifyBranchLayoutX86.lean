@@ -1139,4 +1139,21 @@ theorem local_jcc_label {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   obtain ⟨-, -, -, -, -, -, -, h3⟩ := branch_at ht h hw hbk hf hop rfl
   exact h3
 
+/-- A `Jmp l` op's label exists: `check_branches` refuses an unbound target
+(`verify_encoded_layout_labels`). -/
+theorem local_jmp_label {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets)))
+    (hw : NarrowWit prog wit) (hbk : BranchKind prog wit) :
+    ∀ i, i < prog.functions.val.length → ∀ (k : Nat) (l : Std.U32),
+      (fnOps prog i)[k]? = some (mach.MachOp.Jmp l) → ∃ k', LabelAt (fnOps prog i) l k' := by
+  intro i hi k l hop
+  obtain ⟨fi, rfl⟩ := fn_usize hi
+  have hf : prog.functions.val[fi.val]? = some prog.functions.val[fi.val] :=
+    List.getElem?_eq_getElem hi
+  rw [fnOps_of hf] at hop ⊢
+  obtain ⟨-, -, -, -, -, -, -, h3⟩ := branch_at ht h hw hbk hf hop rfl
+  exact h3
+
 end BeamcProofs.Sim.VerifyBranchLayoutX86

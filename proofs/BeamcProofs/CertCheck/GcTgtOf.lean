@@ -137,7 +137,7 @@ theorem gcPremPin_of_site {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' : 
 machine's half `mach` (P3's `SegprodGcSite.gcSite_collect*` / `gcSite_keep`, `HeapZoneOf.heapZone_*`,
 `GcOpening.heapPrem_zonesOf`). -/
 theorem gcTgt_of_site {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) → (Nat → Option (BitVec 64)) → Prop}
-    {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {W : SegCalls} {ci : Std.Usize}
+    {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pin : EntryPin} {W : SegCalls} {ci : Std.Usize}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
@@ -170,13 +170,13 @@ theorem gcTgt_of_site {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVa
           (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') vn
           (alloc.vec.Vec.deref ro) saved ar1 st1 st3 csrW (sp != ssa_sym.sym.NONE)
           (CutEnvV X entryCsr pin ma Zn npin y psT)
-          (CutEnvV X entryCsr pin ma Zn' (gcPin ps' npin)
+          (CutEnvV X entryCsr' pin ma Zn' (gcPin ps' npin)
             (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')) ∧
         ((st1.heap_reg != ssa_sym.sym.NONE) = true → rm > 0#u32 →
           ∀ i6 st4, certcheck_mach.reg_get ar3 st3 st1.heap_reg = ok (i6, ar, st4) → HeapPrem Zn'
             (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
             ar st4 st)) :
-    GcTgt Vo X entryCsr pin W ci cm ma σt σt' y
+    GcTgt Vo X entryCsr entryCsr' pin W ci cm ma σt σt' y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT ps' := by
   have sub := (gc_event_same (Reads.ofState (seen X W ci σt y).m) hte).2.2
   refine gcTgt_step hi hte hstp hk fa nnv sia (fun Zn vn npin vo hz => ?_)

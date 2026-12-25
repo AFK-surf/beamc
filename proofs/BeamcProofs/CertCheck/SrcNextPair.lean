@@ -600,7 +600,7 @@ theorem Sync2.log {p q : certcheck_mach.path_check.P} (h : Sync2 p q) :
 
 theorem cursors_step {p q : certcheck_mach.path_check.P} (h : BeamcProofs.SsaSym.Ext.Cursors p q) :
     Sync2 p q := by
-  refine ⟨h.1, fun e => ?_⟩
+  refine ⟨congrArg (·.1) h.1, fun e => ?_⟩
   rcases h.2 with ⟨h1, h2⟩ | ⟨h1, h2⟩
   · rw [h1, h2]; exact e
   · omega
@@ -665,7 +665,7 @@ theorem walk_cursors {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBod
         · exact cursors_step (q := ps3) ⟨h3, .inr ⟨h1, h2⟩⟩
     refine h2.trans ?_
     rcases after with ⟨t, a, -, ⟨-, -, -, hbp⟩ | ⟨-, -, rfl⟩⟩ | ⟨-, -, rfl⟩
-    · exact ⟨BeamcProofs.SsaSym.Ext.bind_params_held hbp, fun e => by
+    · exact ⟨congrArg (·.1) (BeamcProofs.SsaSym.Ext.bind_params_held hbp), fun e => by
         show ps1.next_bar.val = ps1.next_pair.val
         rw [bind_params_bar hbp, bind_params_pair hbp]; exact e⟩
     · exact ⟨rfl, id⟩

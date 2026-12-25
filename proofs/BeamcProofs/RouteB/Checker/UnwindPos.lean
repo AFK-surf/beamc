@@ -421,7 +421,7 @@ theorem enter_of
   refine b_check hop site.2.1 (fun h => ?_) ?_ (fun h => ?_) fun i h hres => ?_
   · obtain ⟨op, ho, hs⟩ := ops k (hin.le (by omega)) h
     cases Option.some.inj (ho.symm.trans hr)
-    exact hs.2.2.2.2 (by simp [EndOp])
+    exact hs.2.2.2.2.1 (by simp [EndOp])
   · rintro sb ⟨_, _, h, -⟩
     cases hr.symm.trans h
   · have hc := h.1

@@ -419,7 +419,8 @@ theorem stepOb_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi} {paths
     have hm : T.astep B E k ev k' := hstep
     refine ⟨k0, eC, pin, ?_, (hnc hlt).2, inv_step hI' gcG pfI
       (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa _ => hhop pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi fa)
-      sil opens evt, hA'⟩
+      (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
+        ⟨sil pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy', rfl⟩) opens evt, hA'⟩
     rcases hm with hm | ⟨kr, hr, rfl, -⟩
     · exact .hop htv hm (hnc hlt).1
     · exact .call htv hr (hnc hlt).1

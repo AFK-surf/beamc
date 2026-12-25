@@ -1,7 +1,7 @@
 import BeamcProofs.RouteB.Checker.CutExitGlue
 import BeamcProofs.RouteB.Checker.CutDepth
 import BeamcProofs.RouteB.Checker.CutPathsOf
-import BeamcProofs.RouteB.Checker.CallContract
+import BeamcProofs.RouteB.Checker.Callee
 import BeamcProofs.CertCheck.CutFrame
 import BeamcProofs.CertCheck.LeftAt
 import BeamcProofs.Sim.MachEvLanding
@@ -729,16 +729,34 @@ def StackL (P : WProg World) (Stack : List (Kont World) → State World → Mach
     (ks : List (Kont World)) (σs : State World) (σt : MachEv.State World) : Prop :=
   ∃ pr, Stack ks { σs with process := pr } σt ∧ ∀ tr σ', low P.runtime P.code σs = .next tr σ' → σ'.process = pr
 
-/-- **The entry words of the running activation and its callers are the call sites' registers** (the caller's half
-of the callee-saved registers, CUT-P-ENDS): `eC` holds, for each callee-saved register that is no root at the
-innermost pending call, what the register held at that call; and so on outward. The end check (`csr_exit_ok`) brings
-the registers back to `eC` at the return, where the caller needs what it held at its call. A register that is a root
-there moves with its value (CSR-PHYSREG-ROOT). -/
-def EntryCsr (P : WProg World) (mabi : MachEv.Abi) : (Nat → BitVec 64) → List (Kont World) → Prop
-  | _, [] => True
-  | eC, k :: ks => (∀ r ∈ P.arch.csrs,
-      MachEv.Loc.reg r ∉ MachEv.machRoots P.arch mabi P.prog k.call (k.call.m.pc + 1) 0 (fun _ => true) →
-        eC r = k.call.m.regs r) ∧ EntryCsr P mabi k.entryCsr ks
+/-- **The word that a location of the caller at its call holds at `t`**, in the activation with entry words `eC`: a
+stack word in place, a callee-saved register's as its entry word. -/
+def entryWord (eC : Nat → BitVec 64) (t : MachEv.State World) : MachEv.Loc → BitVec 64
+  | .slot b => t.m.mem.read64 b
+  | .reg r => eC r
+
+/-- **What the entry words `eC` of the activation called at `s` say at its state `t`** (the caller's half of the
+callee-saved registers, CUT-P-ENDS). A register that is no root at the call holds what it held there (`keep`). One
+that is a root of a level of `s` not yet in a younger frame's save slot represents what it did there (`root`): a
+collection in the activation moves it with its value (CSR-PHYSREG-ROOT). `move`: the words the roots of `s`'s levels
+have become, in the stack or as entry words, are one function of what they were (RELOC-FN across the activation;
+BAR-TGT's `BarSite.move` at the return). -/
+structure EntryHalf (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (eC : Nat → BitVec 64)
+    (s t : MachEv.State World) : Prop where
+  keep : ∀ r ∈ arch.csrs,
+    MachEv.Loc.reg r ∉ MachEv.machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) → eC r = s.m.regs r
+  root : ∀ i r v, i ≤ s.frames.length → r ∈ arch.csrs → MachEv.FLoc.reg r ∈ Callee.rowAt prog s i →
+    Callee.lvlLoc arch prog s 0 i (.reg r) = .reg r →
+    FullRepr (MachEv.heapView arch prog s) (s.m.regs r) v → FullRepr (MachEv.heapView arch prog t) (eC r) v
+  move : Callee.RootsMoved arch prog s fun i x => entryWord eC t (Callee.lvlLoc arch prog s 0 i x)
+
+/-- **The entry words of the running activation, at `t`, and of its callers** (`EntryHalf`), innermost first, each
+caller at its call. The end check (`csr_exit_ok`) brings the registers back to `eC` at the return, where the caller
+needs what it held at its call, its roots moved with their values. -/
+def EntryCsr (P : WProg World) (mabi : MachEv.Abi) :
+    (Nat → BitVec 64) → List (Kont World) → MachEv.State World → Prop
+  | _, [], _ => True
+  | eC, k :: ks, t => EntryHalf P.arch mabi P.prog eC k.call t ∧ EntryCsr P mabi k.entryCsr ks k.call
 
 /-- **The call step at the walk boundary `x` is still running at `k`**: `WRun.Returns` up to now. The machine took the
 ops the producer absorbs up to the call at `kc` and is deeper at every index since. -/
@@ -760,7 +778,7 @@ def Pend (P : WProg World) {mabi : MachEv.Abi} (R : WRun P mabi) : List (Kont Wo
 def Stacked (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (eC : Nat → BitVec 64)
     (ks : List (Kont World)) (σs : State World) (k : Nat × Nat) : Prop :=
-  Stack ks σs (R.T.st k.1) ∧ EntryCsr P mabi eC ks ∧ Pend P R ks k.1
+  Stack ks σs (R.T.st k.1) ∧ EntryCsr P mabi eC ks (R.T.st k.1) ∧ Pend P R ks k.1
 
 /-- **Cut `c` of function `g` on both sides**: the cut's contract, and two facts of the run that the contract does not
 say and the start of a path from the cut reads: the machine's frame there (`CutFrame.tgtPc_start`), and its heap, with
@@ -2579,19 +2597,21 @@ is the program's, and back at the op after its call on both sides with the retur
 representing the returned value (`RetRepr`: none, or one of its type's lane), the caller's `Inv` holds at the resume
 index. It is asked where the run returns only (`WRun.Returns` from the call step `kc`): `Inv` is at the prophecies of
 the run's traversal from `k0`, which name the machine's memory and result word there; and of a source that is safe, as
-`Inv` says of its state. The call is no tail BIF (`LeftNone`: a
-pushed continuation is a source call that comes back). The exceptional
+`Inv` says of its state. Its entry words there are the ones at the callee-saved registers' homes (`Callee.homeCsr`):
+the callee may have collected, and they are the entry words at the call too (the checker's `csr_homes_ok`). The call
+is no tail BIF (`LeftNone`: a pushed continuation is a source call that comes back). The exceptional
 return (a raised outcome: the caller's exception arm, or, for a caller without a handler, a source
 that unwinds past it while the target returns frame by frame) is EXC-UNWIND-MULTI, open: it is the
 second disjunct `CalleeOk` already allows and is not covered here yet. -/
 def ResumeOk (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow) (k : Kont World) : Prop :=
   WCut.resume k.g k.c k.ch ∈ resumes P ∧ LeftNone (P.X k.g) k.c (shiftCh k.ch (fun _ => 0)) k.ch.length ∧
+  (∀ r ∈ P.arch.csrs, Callee.homeCsr P.arch P.prog k.call r = k.entryCsr r) ∧
   ∀ kr, R.Returns k.kc kr → R.Trav k.g k.c k.k0 k.ch.length (kr, 0) →
   ∀ rest ts vs σs', SrcBack k rest vs σs' → SafeFrom (FullSsa.step P.runtime P.code) σs' →
     TgtBack P mabi row k (R.T.st kr) → ResTys P k ts →
     RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
-    Inv (P.X k.g) k.entryCsr k.pin (P.cm k.g k.k0) (P.ma k.g k.k0) (P.pw k.g k.k0) (P.W k.g) k.c
-      (shiftCh k.ch (fun _ => 0)) k.ch.length σs' (R.T.st kr)
+    Inv (P.X k.g) (Callee.homeCsr P.arch P.prog (R.T.st kr)) k.pin (P.cm k.g k.k0) (P.ma k.g k.k0) (P.pw k.g k.k0)
+      (P.W k.g) k.c (shiftCh k.ch (fun _ => 0)) k.ch.length σs' (R.T.st kr)
 
 /-- **The stack relation, frame by frame**: the pending activations `ks` are the target's frames
 (each pushed by its call: the caller's function and the op after the call, the frames below as at

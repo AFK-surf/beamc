@@ -8,10 +8,14 @@ import BeamcProofs.Sim.OffKeep
 The two premises of `CalleeRun.stackK_pop` that are the frames' alone:
 
 * `kept_exit`: the return edge out of a frame that has kept its caller gives the call's `CallBack`
-  and stack bound (`exit_geo`, `exit_callBack`), once the caller's CSRs are back (`csrBack`, from the walk's exit);
+  and stack bound (`exit_geo`, `exit_callBack`), once the CSRs hold the activation's entry words again (the walk's
+  exit), which are what the caller held at the call, a root's moved with its value (`CutWhole.EntryHalf`);
 * `kept_call`: a `CallBack` of the call at `t` keeps what `t` had kept of its own caller `s`
-  (`callGeo_of`, `soFar_callBack`), given where `t` is at that call (`AtCall`, from the walk:
+  (`callGeo_of`, `stack_callBack`), given where `t` is at that call (`AtCall`, from the walk:
   `atCall_of_offset`), the activation chain at `s` (`ChainUp`) and the machine separated at `t`.
+
+* `entry_back`: across that `CallBack` the words at the CSRs' homes are entry words of the activation again, a root's
+  moved with its value. Where nothing moves the entry words stay (`EntryCsrOf.entryCsr_congr`).
 
 `ChainUp` is carried from call to call by `chain_callee`. The callee's outcome (returned or raised)
 is not here: it is the walk's at its end (`CUT-P-ENDS`).
@@ -23,6 +27,7 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Spec (Runtime Trace)
 open BeamcProofs.RouteB.Checker.CallContract
 open BeamcProofs.RouteB.Checker.Callee
+open BeamcProofs.RouteB.Checker.CutWhole (EntryHalf)
 
 variable {World : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
   {tbl : MachEv.AbiTable World} {runtime : Runtime World} {row : MachEv.AbiRow}
@@ -35,23 +40,51 @@ structure CalleeRow (row : MachEv.AbiRow) : Prop where
   noSlots : ∀ m, row.writtenSlots m = []
   noX : ∀ m, row.liveX m = 0
 
-/-- **`exit`**: the return edge gives the call's `CallBack` and the stack bound. `csrBack`: at the exit
-the callee holds the caller's CSRs again (the walk's, `exit_ok`: every CSR is its entry word). -/
+/-- **`exit`**: the return edge gives the call's `CallBack` and the stack bound. `back`: at the exit the CSRs hold the
+activation's entry words (the walk's, `exit_ok`); `ent`: what those are at the call. -/
 theorem kept_exit (hr : CalleeRow row) (c : FrameCert arch prog) (k : RetKeeps arch)
     (rs : arch.spReg ≠ arch.retReg) {s t t' : MachEv.State World} {tr : Trace}
-    (sup : FrameUp arch prog s) (h : Kept arch abi prog s t)
-    (csrBack : ∀ r ∈ arch.csrs,
-      Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) → t.m.regs r = s.m.regs r)
+    (sup : FrameUp arch prog s) (h : Kept arch abi prog s t) {eC : Nat → BitVec 64}
+    (ent : EntryHalf arch abi prog eC s t) (back : ∀ r ∈ arch.csrs, t.m.regs r = eC r)
     (e : MachEvStep arch abi prog tbl runtime t tr t') (hf : t'.frames = s.frames)
     (hpc : t'.m.pc = s.m.pc + 1) :
     CallBack arch abi prog row s t' ∧ StackLim abi s t' := by
-  obtain ⟨down, g⟩ := exit_geo c k e h.frames hf hpc
-  have sfd : KeptSoFar arch abi prog s (frameView (spUp arch s t) t) := h.soFar
-  rw [down] at sfd
-  have sf : SoFar arch abi prog s { t with entered := false } :=
-    KeptSoFar.withCsr (by simpa [frameView] using sfd) fun r hrc hn => by
-      rw [← csrBack r hrc hn]
-      simp [homeCsr, frameLoc, youngerFrames, State.read]
+  obtain ⟨-, g⟩ := exit_geo c k e h.frames hf hpc
+  have hsp : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 arch.raPush =
+      s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
+  have hreg : ∀ r, homeCsr arch prog { t with entered := false } r = t.m.regs r := fun r => by
+    simp [homeCsr, frameLoc, youngerFrames, State.read]
+  have sf : SoFar arch abi prog s { t with entered := false } := by
+    refine ⟨h.ctx, h.ctxAddr, h.stack, fun i x v hi hx hv => ?_, h.procs, fun r hrc hn => ?_, h.slim,
+      ent.move.congr fun i x hi hx => ?_⟩
+    rotate_left 2
+    · show State.read { t with entered := false } (lvlLoc arch prog { t with entered := false } 1 i x) =
+        CutWhole.entryWord eC t (lvlLoc arch prog s 0 i x)
+      cases hl : lvlLoc arch prog s 0 i x with
+      | slot b =>
+        rw [lvlLoc_slot (t := { t with entered := false }) h.frames sup hsp hi hl]
+        rfl
+      | reg r =>
+        obtain rfl := lvlLoc_reg hl
+        rw [lvlLoc_home (t := { t with entered := false }) h.frames sup hsp hl]
+        exact (hreg r).trans (back r (regRoot_csr c hx))
+    · cases hl : lvlLoc arch prog s 0 i x with
+      | slot b =>
+        rw [hl] at hv
+        rw [lvlLoc_slot (t := { t with entered := false }) h.frames sup hsp hi hl]
+        exact h.roots i x v b hi hx hl hv
+      | reg r =>
+        obtain rfl := lvlLoc_reg hl
+        have hrc := regRoot_csr c hx
+        have h1 := ent.root i r v hi hrc hx hl (by rw [hl] at hv; exact hv)
+        rw [← back r hrc] at h1
+        rw [lvlLoc_home (t := { t with entered := false }) h.frames sup hsp hl]
+        have h2 : State.read { t with entered := false } (frameLoc arch prog { t with entered := false } 0 0 (.reg r)) =
+          t.m.regs r := hreg r
+        rw [h2]
+        exact h1
+    · rw [hreg, back r hrc]
+      exact ent.keep r hrc hn
   exact exit_callBack hr.collects hr.ctxWrites hr.noX h.frames sup (u := { t with entered := false })
     rfl rfl rfl rfl rfl sf e hf (by omega) rs g
 
@@ -66,17 +99,89 @@ theorem kept_call (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m = 
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
     (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo) : Kept arch abi prog s t' := by
   have g : CallGeo arch abi prog row s t := callGeo_of lay c chain sup h.frames at_ sep lo
-  have up := spUp_call c at_
-  have sft : KeptSoFar arch abi prog s t := (keptSoFar_frameView up).mp h.soFar
   have hsp : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 arch.raPush =
       s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
-  refine ⟨cb.frames.trans h.frames, ?_, lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
-  show KeptSoFar arch abi prog s (frameView (spUp arch s t') t')
-  rw [spUp_congr cb.sp]
-  exact (keptSoFar_frameView (up.imp_right fun x => by rw [cb.func]; exact x)).mpr
-    (keptSoFar_callBack hc h.frames g.ten sft cb sl
-      (stack_callBack (fun f hf _ => ctxApart_of_sep sep lo f hf) noW h.frames sup hsp g.inT g.own
-        g.save sft cb))
+  have hh := cb.heap
+  simp only [hc, ite_true] at hh
+  obtain ⟨⟨rel, mb, d1, d2, pe, -⟩, -⟩ := hh
+  refine ⟨cb.frames.trans h.frames, cb.ctx.trans h.ctx, cb.ctxAddr.trans h.ctxAddr,
+    stack_callBack (fun f hf _ => ctxApart_of_sep sep lo f hf) noW h.frames sup hsp g.inT g.own g.save h.stack cb,
+    fun i x v b hi hx hl hv => ?_, ⟨wordsKeep_trans h.procs.1 mb, wordsKeep_trans h.procs.2.1 d1,
+      wordsKeep_trans h.procs.2.2.1 d2, wordsKeep_trans h.procs.2.2.2 pe⟩, stackLim_trans h.slim sl,
+    lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
+  have loc := lvlLoc_slot (t := t) h.frames sup hsp hi hl
+  have h1 := rel _ (lvlLoc_mem_machRoots (abi := abi) (k := t.m.pc + 1) (liveX := row.liveX t.m)
+    (written := row.ctxWrites) h.frames hi hx) v (by rw [loc]; exact h.roots i x v b hi hx hl hv)
+  rw [loc] at h1
+  exact h1
+
+/-- **The entry words across a collection** in the activation called at `s`: the words at the CSRs' homes. At `t` those
+are the entry words (`homes`; the checker's `csr_homes_ok` at every collection). A CSR that is no root of the caller's
+levels is kept there (`csr_callBack`); one that is is a root at `t` too, and moves with its value. -/
+theorem entry_back (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m = [])
+    (lay : SaveLayout arch) (c : FrameCert arch prog)
+    {s t t' : MachEv.State World} (chain : ChainUp arch prog s) (sup : FrameUp arch prog s)
+    (h : Kept arch abi prog s t) (at_ : AtCall arch prog s t) (sep : Separated arch abi t)
+    (lo : t.stackLo.toNat ≤ (t.m.regs arch.spReg).toNat) (cb : CallBack arch abi prog row t t')
+    {eC : Nat → BitVec 64} (ent : EntryHalf arch abi prog eC s t)
+    (homes : ∀ r ∈ arch.csrs, homeCsr arch prog t r = eC r) :
+    EntryHalf arch abi prog (homeCsr arch prog t') s t' := by
+  have g : CallGeo arch abi prog row s t := callGeo_of lay c chain sup h.frames at_ sep lo
+  have hsp : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 arch.raPush =
+      s.m.regs arch.spReg := BitVec.sub_add_cancel _ _
+  have hh := cb.heap
+  simp only [hc, ite_true] at hh
+  have rel := hh.1.1
+  have same : ∀ r, frameLoc arch prog t' 0 0 (.reg r) = frameLoc arch prog t 0 0 (.reg r) := fun r =>
+    lvlLoc_congr (arch := arch) (prog := prog) cb.frames cb.func cb.sp
+      (g.ten.imp_left fun h => (cb.entered h).trans h.symm) 1 0 (.reg r)
+  refine ⟨fun r hr hn => ?_, fun i r v hi hr hx hl hv => ?_,
+    ent.move.trans (H := heapView arch prog t) (fun i x v hi hx hv => ?_) ?_⟩
+  · rw [csr_callBack hc noW h.frames sup hsp g.ten g.ownCsr g.saveIn g.saveNotRoot cb r hr hn, homes r hr]
+    exact ent.keep r hr hn
+  · have loc := lvlLoc_home (t := t) h.frames sup hsp hl
+    have h1 := ent.root i r v hi hr hx hl hv
+    rw [← homes r hr] at h1
+    have h2 := rel _ (lvlLoc_mem_machRoots (abi := abi) (k := t.m.pc + 1) (liveX := row.liveX t.m)
+      (written := row.ctxWrites) h.frames hi hx) v (by rw [loc]; exact h1)
+    rw [loc] at h2
+    show FullRepr (heapView arch prog t') (t'.read (frameLoc arch prog t' 0 0 (.reg r))) v
+    rw [same r]
+    exact h2
+  · show FullRepr (heapView arch prog t) (CutWhole.entryWord eC t (lvlLoc arch prog s 0 i x)) v
+    cases hl : lvlLoc arch prog s 0 i x with
+    | slot b =>
+      rw [hl] at hv
+      exact h.roots i x v b hi hx hl hv
+    | reg r =>
+      obtain rfl := lvlLoc_reg hl
+      rw [hl] at hv
+      exact ent.root i r v hi (regRoot_csr c hx) hx hl hv
+  · obtain ⟨g', g3, gw⟩ := cb.move hc
+    refine ⟨g', g3, fun i x hi hx hv => ?_⟩
+    have mem := lvlLoc_mem_machRoots (arch := arch) (abi := abi) (k := t.m.pc + 1) (liveX := row.liveX t.m)
+      (written := row.ctxWrites) h.frames hi hx
+    replace hv : CutWhole.entryWord eC t (lvlLoc arch prog s 0 i x) &&& 3#64 = 3#64 ∨
+      ∃ v, FullRepr (heapView arch prog t) (CutWhole.entryWord eC t (lvlLoc arch prog s 0 i x)) v := hv
+    show CutWhole.entryWord (homeCsr arch prog t') t' (lvlLoc arch prog s 0 i x) =
+      g' (CutWhole.entryWord eC t (lvlLoc arch prog s 0 i x))
+    cases hl : lvlLoc arch prog s 0 i x with
+    | slot b =>
+      rw [hl] at hv
+      rw [lvlLoc_slot (t := t) h.frames sup hsp hi hl] at mem
+      exact gw _ mem hv
+    | reg r =>
+      obtain rfl := lvlLoc_reg hl
+      rw [hl] at hv
+      rw [lvlLoc_home (t := t) h.frames sup hsp hl] at mem
+      have e := homes r (regRoot_csr c hx)
+      have hv' : homeCsr arch prog t r &&& 3#64 = 3#64 ∨
+          ∃ v, FullRepr (heapView arch prog t) (homeCsr arch prog t r) v := by rw [e]; exact hv
+      show homeCsr arch prog t' r = g' (eC r)
+      rw [← e]
+      show t'.read (frameLoc arch prog t' 0 0 (.reg r)) = g' (t.read (frameLoc arch prog t 0 0 (.reg r)))
+      rw [same r]
+      exact gw _ mem hv'
 
 /-- A byte of a word read. -/
 theorem byte_of_read64 (m : Memory) (p : BitVec 64) {i : Nat} (hi : i < 8) :
@@ -133,14 +238,39 @@ theorem read64_of_aligned {m m' : Memory} {lo hi : Nat} (h64 : hi ≤ 2 ^ 64) (l
   rw [e, ← byte_of_read64 m' _ hj, ← byte_of_read64 m _ hj,
     word (b + i - (b + i) % 8) (by omega) (by omega) (by omega)]
 
-/-- **`call` for a row that does not collect** (a runtime call): the stack and every representation
-are kept, so the caller's roots, all slots (`noReg`, a named premise: CSR-PHYSREG-ROOT, a root may be in a saved CSR), read the same. Its `CallBack` does
-not speak of the process parts (`procs`: from `RowSat`), and of the stack only its aligned words; a
-StackMap slot, which no check aligns, lies in a frame whose ends are aligned (`read64_of_aligned`). -/
+/-- An aligned word of the caller's live stack across a row that does not collect. -/
+theorem word_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = []) {s t t' : MachEv.State World}
+    (top : t.stackTop = s.stackTop) (below : (t.m.regs arch.spReg).toNat ≤ (s.m.regs arch.spReg).toNat)
+    (cb : CallBack arch abi prog row t t') : ∀ a, InStack arch s a → a % 8 = 0 →
+      t'.m.mem.read64 (BitVec.ofNat 64 a) = t.m.mem.read64 (BitVec.ofNat 64 a) := by
+  intro a ha h8
+  rcases cb.stack a ⟨by have := ha.1; omega, by rw [top]; exact ha.2⟩ h8 with ⟨base, len, hw, -⟩ | e | ⟨hc', -⟩
+  · simp [noW] at hw
+  · exact e
+  · rw [hc] at hc'; cases hc'
+
+/-- **The caller's slot roots across a row that does not collect** read the same. `CallBack` speaks of the stack's
+aligned words only; a StackMap slot, which no check aligns, lies in a frame whose ends are aligned (`slotRoot_in`,
+`read64_of_aligned`). -/
+theorem sameRoots_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = [])
+    (lay : SaveLayout arch) (c : FrameCert arch prog) {s t t' : MachEv.State World} (chain : ChainUp arch prog s)
+    (top : t.stackTop = s.stackTop) (below : (t.m.regs arch.spReg).toNat ≤ (s.m.regs arch.spReg).toNat)
+    (cb : CallBack arch abi prog row t t') : SameRoots arch prog s t t' := by
+  intro i x b hi hx hl
+  have htz := s.stackTop.isLt
+  obtain ⟨hi', h1b, h2b, hi8, htop⟩ := slotRoot_in lay c chain hi hx hl
+  have w := read64_of_aligned (m := t.m.mem) (m' := t'.m.mem) (by omega) chain.1 hi8
+    (fun a ha1 ha2 ha8 => word_nc hc noW top below cb a ⟨ha1, by omega⟩ ha8) h1b h2b
+  rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at w
+  exact w
+
+/-- **`call` for a row that does not collect** (a runtime call, the frame up or, at the growth, down): the
+stack and every representation are kept, so the caller's roots in the stack read the same (`sameRoots_nc`). Its
+`CallBack` does not speak of the process parts (`procs`: from `RowSat`). -/
 theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = [])
     (lay : SaveLayout arch) (c : FrameCert arch prog)
-    {s t t' : MachEv.State World} (noReg : ∀ i r, FLoc.reg r ∉ rowAt prog s i) (chain : ChainUp arch prog s)
-    (h : Kept arch abi prog s t) (at_ : AtCall arch prog s t)
+    {s t t' : MachEv.State World} (chain : ChainUp arch prog s)
+    (h : Kept arch abi prog s t) (below : (t.m.regs arch.spReg).toNat ≤ (s.m.regs arch.spReg).toNat)
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
     (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo)
     (procs : WordsKeep (heapView arch prog t) (heapView arch prog t') t.proc.mailbox t'.proc.mailbox ∧
@@ -148,86 +278,16 @@ theorem kept_call_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
       WordsKeep (heapView arch prog t) (heapView arch prog t') (t.proc.dict.map Prod.snd) (t'.proc.dict.map Prod.snd) ∧
       WordsKeep (heapView arch prog t) (heapView arch prog t') t.proc.peers t'.proc.peers) :
     Kept arch abi prog s t' := by
-  have up := spUp_call c at_
-  have sft : KeptSoFar arch abi prog s t := (keptSoFar_frameView up).mp h.soFar
-  have hsz := (s.m.regs arch.spReg).isLt
-  have htz := s.stackTop.isLt
-  have asp := at_.sp
-  have ra8 := lay.ra8
   have hh := cb.heap
   simp only [hc, Bool.false_eq_true, ↓reduceIte] at hh
   obtain ⟨-, -, repr, -⟩ := hh
-  have same := lvlLoc_congr (arch := arch) (prog := prog) cb.frames cb.func cb.sp
-    (at_.up.imp_left fun x => (cb.entered x).trans x.symm)
-  -- an aligned word of the caller's live stack is kept
-  have word : ∀ a, InStack arch s a → a % 8 = 0 →
-      t'.m.mem.read64 (BitVec.ofNat 64 a) = t.m.mem.read64 (BitVec.ofNat 64 a) := by
-    intro a ha h8
-    rcases cb.stack a ⟨by have := ha.1; omega, by rw [at_.top]; exact ha.2⟩ h8 with
-      ⟨base, len, hw, -⟩ | e | ⟨hc', -⟩
-    · simp [noW] at hw
-    · exact e
-    · rw [hc] at hc'; cases hc'
-  refine ⟨cb.frames.trans h.frames, ?_, lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
-  show KeptSoFar arch abi prog s (frameView (spUp arch s t') t')
-  rw [spUp_congr cb.sp]
-  refine (keptSoFar_frameView (up.imp_right fun x => by rw [cb.func]; exact x)).mpr
-    ⟨cb.ctx.trans sft.ctx, cb.ctxAddr.trans sft.ctxAddr, fun a ha h8 => ?_, fun i x v hi hx hv => ?_,
-      ⟨wordsKeep_trans sft.procs.1 procs.1, wordsKeep_trans sft.procs.2.1 procs.2.1,
-        wordsKeep_trans sft.procs.2.2.1 procs.2.2.1, wordsKeep_trans sft.procs.2.2.2 procs.2.2.2⟩,
-      stackLim_trans sft.slim sl⟩
-  · rw [word a ha h8]; exact sft.stack a ha h8
-  · have h1 := repr _ v (sft.roots i x v hi hx hv)
-    rw [same]
-    cases x with
-    | reg r => exact (noReg i r hx).elim
-    | slot off =>
-      -- the root's address `b`: the caller level's body SP plus the offset, in that level's frame
-      obtain ⟨b, hi', hb, h1b, h2b, hi8, htop⟩ : ∃ (b : BitVec 64) (hi' : Nat),
-          lvlLoc arch prog t 1 i (.slot off) = .slot b ∧ (s.m.regs arch.spReg).toNat ≤ b.toNat ∧
-          b.toNat + 8 ≤ hi' ∧ hi' % 8 = 0 ∧ hi' ≤ s.stackTop.toNat := by
-        cases i with
-        | zero =>
-          have le := chain_le chain.2
-          have f8 := c.frame8 s.func
-          have al := chain.1
-          cases hrs : prog.stackRoots s.func (s.m.pc + 1) with
-          | none => simp [rowAt, hrs] at hx
-          | some rs =>
-            have sz := c.slots _ _ rs hrs _ (by simpa [rowAt, hrs] using hx) off rfl
-            refine ⟨s.m.regs arch.spReg + BitVec.ofNat 64 off,
-              (s.m.regs arch.spReg).toNat + prog.frameSize s.func, ?_, ?_, ?_, by omega, by omega⟩
-            · simp [lvlLoc, frameLoc, h.frames, frameOf, BitVec.sub_add_cancel]
-            · rw [toNat_add_ofNat (by omega)]; omega
-            · rw [toNat_add_ofNat (by omega)]; omega
-        | succ j =>
-          obtain ⟨fr, hj⟩ : ∃ fr, s.frames[j]? = some fr :=
-            ⟨_, List.getElem?_eq_getElem (by omega)⟩
-          have hx' : FLoc.slot off ∈ (prog.stackRoots fr.func fr.retOp).getD [] := by
-            simpa [rowAt, hj] using hx
-          obtain ⟨m1, m2⟩ := chain_mem chain.2 fr (List.mem_of_getElem? hj)
-          have al := chain_mem8 lay c (by have := chain.1; have := c.frame8 s.func; omega) chain.2 fr
-            (List.mem_of_getElem? hj)
-          have f8 := c.frame8 fr.func
-          cases hrs : prog.stackRoots fr.func fr.retOp with
-          | none => rw [hrs] at hx'; simp at hx'
-          | some rs =>
-            have hm : FLoc.slot off ∈ rs := by rw [hrs] at hx'; simpa using hx'
-            have sz := c.slots _ _ rs hrs _ hm off rfl
-            refine ⟨fr.sp + BitVec.ofNat 64 arch.raPush + BitVec.ofNat 64 off,
-              fr.sp.toNat + arch.raPush + prog.frameSize fr.func, ?_, ?_, ?_, by omega, m2⟩
-            · simp [lvlLoc, frameLoc, h.frames, hj]
-            · rw [toNat_add_ofNat (by rw [toNat_add_ofNat (by omega)]; omega),
-                toNat_add_ofNat (by omega)]
-              omega
-            · rw [toNat_add_ofNat (by rw [toNat_add_ofNat (by omega)]; omega),
-                toNat_add_ofNat (by omega)]
-              omega
-      have w := read64_of_aligned (m := t.m.mem) (m' := t'.m.mem) (by omega) chain.1 hi8
-        (fun a ha1 ha2 ha8 => word a ⟨ha1, by omega⟩ ha8) h1b h2b
-      rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at w
-      rw [hb] at h1 ⊢
-      simpa [State.read, w] using h1
+  refine ⟨cb.frames.trans h.frames, cb.ctx.trans h.ctx, cb.ctxAddr.trans h.ctxAddr, fun a ha h8 => ?_,
+    fun i x v b hi hx hl hv => ?_, ⟨wordsKeep_trans h.procs.1 procs.1, wordsKeep_trans h.procs.2.1 procs.2.1,
+      wordsKeep_trans h.procs.2.2.1 procs.2.2.1, wordsKeep_trans h.procs.2.2.2 procs.2.2.2⟩,
+    stackLim_trans h.slim sl, lims.1.trans h.lims.1, lims.2.trans h.lims.2⟩
+  · rw [word_nc hc noW h.lims.1 below cb a ha h8]; exact h.stack a ha h8
+  · rw [sameRoots_nc hc noW lay c chain h.lims.1 below cb i x b hi hx hl]
+    exact repr _ v (h.roots i x v b hi hx hl hv)
 
 /-! ## What the call edge asks of the caller's roots (`CalleeEntry.kept_callFunc`; LV) -/
 
@@ -236,23 +296,8 @@ theorem slotsIn_of (lay : SaveLayout arch) (c : FrameCert arch prog) {s : MachEv
     (g : ChainUp arch prog s) : ∀ i x b, i ≤ s.frames.length → x ∈ rowAt prog s i →
       lvlLoc arch prog s 0 i x = .slot b → InStack arch s b.toNat := by
   intro i x b hi hx hl
-  cases i with
-  | zero =>
-    cases x with
-    | reg r => simp [lvlLoc, FLoc.at] at hl
-    | slot off =>
-      have hb : s.m.regs arch.spReg + BitVec.ofNat 64 off = b := by
-        simpa [lvlLoc, FLoc.at] using hl
-      subst hb
-      have h := curRoots_of c g off hx
-      have ht := s.stackTop.isLt
-      unfold InStack
-      rw [toNat_add_ofNat (by omega)]
-      omega
-  | succ j =>
-    obtain ⟨fr, hj⟩ : ∃ fr, s.frames[j]? = some fr := ⟨_, List.getElem?_eq_getElem (by omega)⟩
-    exact callerRoots_of lay c g (fr, j) (List.mem_zipIdx_iff_getElem?.mpr hj) x
-      (by simpa [rowAt, hj] using hx) b (by simpa [lvlLoc, hj] using hl)
+  obtain ⟨hi', h1, h2, -, h4⟩ := slotRoot_in lay c g hi hx hl
+  exact ⟨h1, by omega⟩
 
 /-- The registers the caller keeps things in survive a call edge. -/
 def CallKeeps (arch : MachEv.Arch) : Prop :=
@@ -276,25 +321,11 @@ theorem regsOk_of (c : FrameCert arch prog) (k : CallKeeps arch) (s : MachEv.Sta
     ∀ r, (r ∈ arch.csrs ∨ r = arch.ctxReg ∨ r = arch.heapReg ∨ ∃ i, FLoc.reg r ∈ rowAt prog s i) →
       r ∉ arch.havoc ∧ r ≠ arch.spReg ∧ arch.raReg ≠ some r := by
   intro r h
-  have row : ∀ g p, FLoc.reg r ∈ (prog.stackRoots g p).getD [] → r ∈ arch.csrs := by
-    intro g p hr
-    cases hrs : prog.stackRoots g p with
-    | none => rw [hrs] at hr; simp at hr
-    | some rs =>
-      rw [hrs] at hr
-      exact (BeamcProofs.Sim.F0.savedCsrs_sublist _ _).subset
-        (c.regs _ _ rs hrs r (by simpa using hr))
   rcases h with h | h | h | ⟨i, h⟩
   · exact k r (.inl h)
   · exact k r (.inr (.inl h))
   · exact k r (.inr (.inr h))
-  · refine k r (.inl ?_)
-    cases i with
-    | zero => exact row _ _ h
-    | succ j =>
-      cases hj : s.frames[j]? with
-      | none => simp [rowAt, hj] at h
-      | some fr => exact row fr.func fr.retOp (by simpa [rowAt, hj] using h)
+  · exact k r (.inl (regRoot_csr c h))
 
 /-! ## What a pending call's state carries -/
 
@@ -307,14 +338,16 @@ structure SiteOk (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
   sep : Separated arch abi s
   lo : s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat
 
-/-- `kept_call` from the two layers' `SiteOk` and the position between them. -/
+/-- `kept_call` and `entry_back` from the two layers' `SiteOk` and the position between them. -/
 theorem kept_call_site (hc : row.collects = true) (noW : ∀ m, row.writtenSlots m = [])
     (lay : SaveLayout arch) (c : FrameCert arch prog)
     {s t t' : MachEv.State World} (hs : SiteOk arch abi prog s) (h : Kept arch abi prog s t)
     (at_ : AtCall arch prog s t) (ht : SiteOk arch abi prog t)
     (cb : CallBack arch abi prog row t t') (sl : StackLim abi t t')
-    (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo) : Kept arch abi prog s t' :=
-  kept_call hc noW lay c hs.chain hs.up h at_ ht.sep ht.lo cb sl lims
+    (lims : t'.stackTop = t.stackTop ∧ t'.stackLo = t.stackLo) :
+    Kept arch abi prog s t' ∧ EntryBack arch abi prog s t t' :=
+  ⟨kept_call hc noW lay c hs.chain hs.up h at_ ht.sep ht.lo cb sl lims, fun _ ent homes =>
+    entry_back hc noW lay c hs.chain hs.up h at_ ht.sep ht.lo cb ent homes⟩
 
 /-- **Inward**: a callee's own call site, from its caller's and the position between them. -/
 theorem site_callee (lay : SaveLayout arch) (c : FrameCert arch prog) {s t t₁ : MachEv.State World}
@@ -343,12 +376,11 @@ theorem site_top (lay : SaveLayout arch) (c : FrameCert arch prog) {f : Nat}
 theorem kept_exit_site (hr : CalleeRow row) (c : FrameCert arch prog) (k : RetKeeps arch)
     (rs : arch.spReg ≠ arch.retReg) {s t t' : MachEv.State World} {tr : Trace}
     (hs : SiteOk arch abi prog s) (h : Kept arch abi prog s t)
-    (csrBack : ∀ r ∈ arch.csrs,
-      Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) 0 (fun _ => true) → t.m.regs r = s.m.regs r)
+    {eC : Nat → BitVec 64} (ent : EntryHalf arch abi prog eC s t) (back : ∀ r ∈ arch.csrs, t.m.regs r = eC r)
     (e : MachEvStep arch abi prog tbl runtime t tr t') (hf : t'.frames = s.frames)
     (hpc : t'.m.pc = s.m.pc + 1) :
     CallBack arch abi prog row s t' ∧ StackLim abi s t' :=
-  kept_exit hr c k rs hs.up h csrBack e hf hpc
+  kept_exit hr c k rs hs.up h ent back e hf hpc
 
 open BeamcProofs.RouteB.Checker.CutWhole in
 /-- **A return edge pops the stack relation** (`stackK_pop` with its `exit` and `call` proved): what is
@@ -359,14 +391,14 @@ theorem stackK_return {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} (h
     {σs σs' : BeamcProofs.Spec.FullMachine.State World} {σt σt' : MachEv.State World} {tr : Trace}
     (h : StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) (k :: ks) σs σt)
     (hs : σs.stack = k.cont :: σs'.stack)
-    (csrBack : ∀ r ∈ P.arch.csrs,
-      Loc.reg r ∉ machRoots P.arch mabi P.prog k.call (k.call.m.pc + 1) 0 (fun _ => true) →
-        σt.m.regs r = k.call.m.regs r)
+    {eC : Nat → BitVec 64} (ent : EntryHalf P.arch mabi P.prog eC k.call σt)
+    (back : ∀ r ∈ P.arch.csrs, σt.m.regs r = eC r)
     (e : MachEvStep P.arch mabi P.prog tbl runtime σt tr σt') (hf : σt'.frames = k.call.frames)
     (hpc : σt'.m.pc = k.call.m.pc + 1) :
     TgtBack P mabi row k σt' ∧ ResumeOk P mabi R row k ∧
-      StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs' σt' :=
-  stackK_pop h hs (stack_step e) (fun kp st => kept_exit_site hr c rk rs st kp csrBack e hf hpc)
+      StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs' σt' ∧
+      (EntryCsr P mabi k.entryCsr ks k.call → EntryCsr P mabi (homeCsr P.arch P.prog σt') ks σt') :=
+  stackK_pop h hs (stack_step e) (fun kp st => kept_exit_site hr c rk rs st kp ent back e hf hpc)
     (fun _ kp ss at_ st cb sl lm => kept_call_site hr.collects hr.noSlots lay c ss kp at_ st cb sl lm)
 
 end BeamcProofs.RouteB.Checker.CalleeRun

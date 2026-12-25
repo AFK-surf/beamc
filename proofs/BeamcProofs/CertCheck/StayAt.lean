@@ -28,8 +28,8 @@ open BeamcProofs.Spec FullMachine
 variable {World : Type}
 
 /-- **What the machine owes at a step where the source stays**, over the step's accepted runs: each one's silent step is
-realized (`hop`), and each one's event has its target half (`event`). -/
-structure StayRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+realized (`hop`) and keeps the entry words (`csr`), and each one's event has its target half (`event`). -/
+structure StayRuns (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls) (π' : Nat → Nat) (i : Nat)
@@ -38,8 +38,13 @@ structure StayRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
     TgtAt X pi ci ar0 w0 i y psT lits →
     Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' → Facts y'.1 →
-    y'.2.2.2.2 = true → ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0) X.segs.val[ci.val]
-      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y'
+    y'.2.2.2.2 = true → ∀ Zn, Hop X W ci σt σt' Zn psT.lits psT (cm pi ar0 w0) (ma pi ar0 w0)
+      X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y'
+  csr : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
+    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
+    TgtAt X pi ci ar0 w0 i y psT lits →
+    Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' → y'.2.2.2.2 = true →
+      entryCsr' = entryCsr
   event : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length)
       y psT lits ar st cur ev ps' ar2 st2 cur2,
@@ -47,23 +52,25 @@ structure StayRuns (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entr
     Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, ev, false) →
     certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2) → Facts ar2 → (∀ a b d e, ev ≠ .Barrier a b d e) →
-    StayTgt X entryCsr pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val]
+    StayTgt X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val]
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y psT ps' ev ar2 st2 cur2
 
 /-- **`Inv` after a step at which the source stays**, before the listed path's last step. -/
 theorem inv_stay (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) {X : CutCtx World} (lk : X.LinkOk)
     (lf : X.LitFacts) {paths : List CPath} (hP : PathsOf X paths) {p : CPath} (hp : p ∈ paths) {c : Nat}
-    {π : Nat → Nat} {i : Nat} (hext : Extends p c π i) (hsrc : p.shape.src i = false) {entryCsr : Nat → BitVec 64}
+    {π : Nat → Nat} {i : Nat} (hext : Extends p c π i) (hsrc : p.shape.src i = false)
+      {entryCsr entryCsr' : Nat → BitVec 64}
     {pin : EntryPin} {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
-    (runs : StayRuns X entryCsr pin c cm ma pw W (push π i (p.choice i)) i σs σt σt')
+    (runs : StayRuns X entryCsr entryCsr' pin c cm ma pw W (push π i (p.choice i)) i σs σt σt')
     (opens : SlotOpens X c cm (push π i (p.choice i)) i σt') :
-    Inv X entryCsr pin cm ma pw W c (push π i (p.choice i)) (i + 1) σs σt' := by
+    Inv X entryCsr' pin cm ma pw W c (push π i (p.choice i)) (i + 1) σs σt' := by
   refine inv_step (inv_congr hI fun j hj => by unfold push; rw [if_neg (by omega)]) gcG
-    (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X) runs.hop (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl)
-    opens ?_
+    (BeamcProofs.CertCheck.PendFreeIter.pendFree_iter X) runs.hop
+    (fun pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy' =>
+      ⟨rfl, runs.csr pi ci ar0 w0 tr hr hpc hs y psT lits y' ht hi hy'⟩) opens ?_
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa sm
   have e := eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
     (runs.event pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hb hi hte fa)
