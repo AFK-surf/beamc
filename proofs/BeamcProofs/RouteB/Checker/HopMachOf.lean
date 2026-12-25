@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.InArenaWalk
 import BeamcProofs.CertCheck.NoNewValue
 import BeamcProofs.CertCheck.SegCheckSound
+import BeamcProofs.CertCheck.ViewGrow
 import BeamcProofs.CertCheck.WalkNext
 import BeamcProofs.RouteB.Checker.OneStepOf
 import BeamcProofs.RouteB.Checker.SilentEff
@@ -19,14 +20,15 @@ whole program's run. `hop_of_run` gives it, from `StepHopOf.hop_of_hopMach`:
   resolver's at its `FrameExit`.
 
 `HopMach`'s parts: `eff` by `SilentEff.eff_silent`, `sia` by `InArenaWalk`, `nnv` by `NoNewValue`, `swf` by
-`check_segment`, `cmp` by `Inv`'s `SlotMem`, `quiet` over the positions the producer goes over. The position after the
-step (`Hop.tgt`) is `EmptySel.tgtSel_empty`'s, `callLand_of`'s or `tailLand_of`'s.
+`check_segment`, `cmp` by `Inv`'s `SlotMem`, `vle` by `ViewGrow.heapView_le_step` (`view_of`, STORE-REGION), `quiet`
+over the positions the producer goes over. The position after the step (`Hop.tgt`) is `EmptySel.tgtSel_empty`'s,
+`callLand_of`'s or `tailLand_of`'s.
 
-Named premises. Of the program and its certificate, `SegStat`: `nw` / `free` (FRAME-STEP-PIN) and `csrs`, which
-`RolesFree.nw_of_roles`, `FreeAccepted.free_of_accepted` and `SegprodOpPrem` prove but nobody supplies here yet; and,
-read off the acceptance and the linked program, `arch`, `chk`, `keep` (check 62's cut form), `logic`. Of a silent
-step, `HopRun`: `env` (`E2.envOk_run` from the boot), `lim` (LV's `limit_run`), `view` (STORE-REGION,
-`ViewGrow.heapView_le_step`), `bnd` (`ExitFacts.bnd`). No Lean instance shows them met together yet.
+Named premises. Of the program and its certificate, `SegStat`: `nw` / `free` (FRAME-STEP-PIN, P4:
+`segprod::reg_roles` lists neither SP nor `ctx`, `RolesFree`), `csrs` (#2077), and, read
+off the acceptance and the linked program, `arch`, `real`, `hreg`, `chk`, `keep` (check 62's cut form), `logic`. Of a
+step of the run, `HopRun`: `env` and `lim`, which `HopLimit.hopRun_of` gives on a followed run. No Lean instance shows
+them met together yet.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -57,7 +59,7 @@ open BeamcProofs.RouteB.Checker.StepHopOf
 open BeamcProofs.RouteB.Checker.Walk (WState Iter)
 open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
 open BeamcProofs.RouteB.Checker.WalkReach (AbsorbedAt)
-open BeamcProofs.RouteB.Checker.WholeStep (FnStat)
+open BeamcProofs.RouteB.Checker.WholeStep (FnStat MemHere)
 open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.Top (InLen RelSeg)
 open BeamcProofs.Spec FullMachine
@@ -138,11 +140,66 @@ theorem cmpAt_of {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ : MachEv.Sta
   rw [seen_mem]
   exact sm
 
+/-- **The heap view only grows** over a silent step (`HopMach.vle`; STORE-REGION, `ViewGrow.heapView_le_step`): the
+walk reads the machine through `seen` and leaves SP and `ctx` to `PinInv`, and neither touches the memory or the heap
+register. -/
+theorem view_of {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ σ' : MachEv.State World}
+    {s : opt_verify.seg.Segment} {choices : Slice U32} {y y' : WState} (hi : Iter s choices y y')
+    (hy' : y'.2.2.2.2 = true) {stp : SymStep} (hstp : s.steps.val[y.2.2.1.step.val]? = some stp)
+    {Q : BeamcProofs.SsaSym.W.WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : HeapView}
+    {cm : Nat → Nat → Option Memory} {ma : Nat → Option Memory}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {npin : Nat → Option (BitVec 64)}
+    {lits : certcheck_word.Lits} {spR ctxR : Nat} (arch : X.arch = MachEv.Arch.x86)
+    (real : X.mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal) (hsp : spR = X.arch.spReg) (hctx : ctxR = X.arch.ctxReg)
+    (c : BeamcProofs.CertCheck.Walk.CohAtP Q Zn (Reads.ofState (seen X W ci σ y).m) hv cm ma vn npin lits (y.1, y.2.1))
+    (fa : Facts y'.1) (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena y'.1))
+    (nw : ∀ r : U32, r.val = spR ∨ r.val = ctxR → NoWrite (alloc.vec.Vec.deref stp.writes).val (.Reg r))
+    (eff : ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} E ρ φ,
+      BeamcProofs.CertCheck.Coh.Coh Zn (Reads.ofState (seen X W ci σ y).m) y.1 y.2.1 E ρ φ → Q E →
+      BeamcProofs.CertCheck.SegprodSound.StepEffectPin (wArena y.1) E (Reads.ofState (seen X W ci σ y).m)
+        (Reads.ofState (seen X W ci σ' y').m) (alloc.vec.Vec.deref stp.writes).val spR ctxR)
+    (swf : SegWF (wArena y.1) (alloc.vec.Vec.deref stp.writes))
+    (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (Reads.ofState (seen X W ci σ y).m) y.2.1)
+    (hH : BeamcProofs.CertCheck.YoungBelowHeap0.HeapRegFrom y.1 y.2.1) (hr : y.2.1.heap_reg.val = X.arch.heapReg)
+    (proc : σ'.proc = σ.proc) (hE : ∀ E, Q E → E.ctx = σ.proc.ctxAddr)
+    (z : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σ Zn) (sep : MachEv.Separated X.arch X.mabi σ)
+    (os : MachEv.OffSeparated X.mabi X.prog σ) :
+    (MachEv.heapView X.arch X.prog σ).Le (MachEv.heapView X.arch X.prog σ') := by
+  have reg : ∀ τ z, (seen X W ci τ z).m.regs X.arch.heapReg = τ.m.regs X.arch.heapReg := by
+    intro τ z
+    exact seen_reg (by rw [arch]; decide)
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  have hn : y.2.1.heap_reg ≠ ssa_sym.sym.NONE := by
+    intro h
+    rw [h, arch] at hr
+    revert hr
+    unfold ssa_sym.sym.NONE
+    decide
+  have hw : certcheck_mach.apply_writes y.1 y.2.1 (alloc.vec.Vec.deref stp.writes) = ok (true, y'.1, y'.2.1) := by
+    obtain ⟨ar, st, cur, e, r⟩ := y
+    obtain ⟨ar', st', cur', e', r'⟩ := y'
+    simp only at hy hy' hstp
+    subst hy hy'
+    exact silent_writes _ _ stp hi hstp
+  rw [real] at z sep os
+  refine BeamcProofs.CertCheck.ViewGrow.heapView_le_step (Reads.ofState (seen X W ci σ y).m)
+    (BeamcProofs.CertCheck.FrameCoh.pinned (Reads.ofState (seen X W ci σ y).m) (Reads.ofState (seen X W ci σ' y').m)
+      spR ctxR) hw c fa nnv
+    (fun E ρ φ co q => (eff E ρ φ co q).pinned nw) swf (fun _ => cmp) hH hn hr seen_mem seen_mem
+    (reg σ y) ?_ proc hE z sep os
+  show (if X.arch.heapReg = spR ∨ X.arch.heapReg = ctxR then _ else (seen X W ci σ' y').m.regs X.arch.heapReg) = _
+  rw [if_neg (by rw [hsp, hctx, arch]; decide)]
+  exact reg σ' y'
+
 /-! ## The premises -/
 
 /-- **What the machine half asks of function `g`'s segments** (named premises; owners in the module doc). -/
 structure SegStat (P : WProg World) (g : Nat) : Prop where
   arch : P.arch = MachEv.Arch.x86
+  /-- The offsets of the compiler's own ABI (`store_region_ok` has them), -/
+  real : (P.X g).mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal
+  /-- and its heap register (`CutFnStat`). -/
+  hreg : (P.X g).abi.heap_reg.val = P.arch.heapReg
   /-- `check_segment` accepts each segment in the producer's arena. -/
   chk : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length),
     opt_verify.seg.check_segment (P.W g).arF (P.X g).segs.val[ci.val] = ok true
@@ -164,17 +221,12 @@ structure SegStat (P : WProg World) (g : Nat) : Prop where
       (P.X g).prog.saved (P.X g).arch (P.X g).func = sv.val.map (·.val) ∧ 8 * sv.val.length ≤ f.val ∧
         f.val % 8 = 0 ∧ ∀ r ∈ sv.val, r.val < 65536
 
-/-- **What the machine half asks of a step of the run** (named premises; owners in the module doc). To be given at a
-silent step only (`y'` still runs, `hy'`): a collection that moves the heap has no `view`. -/
+/-- **What the machine half asks of a step of the run**: given on a followed run (`HopLimit.hopRun_of`). -/
 structure HopRun {P : WProg World} {mabi : MachEv.Abi} (R : WRun P mabi) (g : Nat) (k k' : Nat × Nat) : Prop where
   env : (R.T.st k.1).m.env = (P.X g).prog.consts (P.X g).func
   /-- A step at no runtime call keeps the heap limit. -/
   lim : ∀ m, k.1 ≤ m → m < k'.1 → P.tbl.calleeAt P.prog (R.T.st m).func (R.T.st m).m.pc = none →
     MachEv.ctxWord mabi (R.T.st (m + 1)) .heapLimit = MachEv.ctxWord mabi (R.T.st m) .heapLimit
-  /-- The heap view only grows. -/
-  view : k.2 = R.E k.1 → (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1))
-  bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
-    (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1)
 
 /-! ## The run of a hop -/
 
@@ -218,7 +270,8 @@ variable (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi} (hRB : R.B =
   {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets}
   (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin cm ma pw (P.W g) c π i σs (R.T.st k.1))
   (same : ∀ j < i, π' j = π j) (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1) (H : HopRun R g k k')
-include fn hRB hC hE h0 hz thunk abs hP Sh hg S G hop stubB trav ep hI same run H
+  (M : MemHere P.arch mabi P.prog (R.T.st k.1))
+include fn hRB hC hE h0 hz thunk abs hP Sh hg S G hop stubB trav ep hI same run H M
 
 set_option maxHeartbeats 800000 in
 /-- **`CUT-P-STEP-HOP` at a silent step of the whole program's run** (`StayRuns.hop`). -/
@@ -288,7 +341,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
   have sia : BeamcProofs.CertCheck.Walk.InArena (y'.1, y'.2.1) :=
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT' (.inl hy') fa').1
   have nnv := BeamcProofs.CertCheck.NoNewValue.tgtAt_noNew R0 hA ht (by omega) hlt hT hT' hy hy' growY
-  have cmp := cmpAt_of (W := P.W g) (X := P.X g) (ci := ci) sm
+  have cmp := cmpAt_of (W := P.W g) (X := P.X g) (ci := ci) sm.1
   have stepOf : AdvOp cl.op = true → ∃ kind ws, cl.r = .Ok (.Step kind ws) := fun a =>
     (advOf (fun l => leadN l a) fun t => by
       obtain ⟨-, _, _, _, _, -, h, -⟩ := t
@@ -316,17 +369,39 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         OneStep (P.X g) mabi (P.W g) (R.T.st k.1) (R.T.st k'.1) cl) ∧
       (TailRes (P.W g) cl → (R.T.st k.1).m.pc = cl.pos.val + 3 → R.B (k.1 + 1))) ∧
       (∃ n tr, RelSeg (QuietStep (P.X g)) (R.T.st k.1) n tr (R.T.st k'.1)) ∧
-      (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st k'.1)) ∧
       ∀ pin, TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y → TgtPc (P.X g) (P.W g) pin ci (R.T.st k'.1) y' by
-    obtain ⟨⟨mac, stay, one, bnd⟩, quiet, view, tgt⟩ := key
+    obtain ⟨⟨mac, stay, one, bnd⟩, quiet, tgt⟩ := key
+    have eff' : ∀ entryCsr (pin : EntryPin), TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y →
+        ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} E ρ φ, BeamcProofs.CertCheck.Coh.Coh Zn
+          (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k.1) y).m) y.1 y.2.1 E ρ φ →
+          BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx (P.X g).syms E →
+          BeamcProofs.CertCheck.SegprodSound.StepEffectPin (wArena y.1) E
+            (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k.1) y).m)
+            (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) y').m) (alloc.vec.Vec.deref stp.writes).val
+            P.arch.spReg P.arch.ctxReg := by
+      intro entryCsr pin tp Zn E ρ φ co we
+      have h := eff mac stay one bnd entryCsr pin tp E ρ φ co we
+      rw [spR, ctxR] at h
+      exact h
+    have view : (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)).Le
+        (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by
+      obtain ⟨Zn, vn, npin, co, z, ⟨pc, -, -⟩, -⟩ := id hb
+      obtain ⟨_, _, q⟩ := quiet
+      have hh := BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hT (.inl hy) fa
+      refine view_of hi hy' hstp (eA.trans G.arch) G.real (congrArg MachEv.Arch.spReg eA).symm
+        (congrArg MachEv.Arch.ctxReg eA).symm co fa' nnv (G.nw ci hs _ stp hstp)
+        (fun E ρ φ co we => eff' _ pin tpc E ρ φ co we.1) swf cmp hh.2.1 ?_ (quiet_ghost q).1 (fun E we => ?_) z ?_ ?_
+      · rw [hh.2.2, eA]
+        exact G.hreg
+      · rw [← pc]
+        exact we.1.1.2.2
+      · rw [eA, S.mabi]
+        exact M.sep
+      · rw [eP, S.mabi]
+        exact M.osep
     refine hop_of_hopMach hi fa' (fun pin _ => tgt pin) ⟨fun _ => ?_, fun _ => quiet⟩
     · refine ⟨stp, hstp, sia, swf, nnv, P.arch.spReg, P.arch.ctxReg, G.nw ci hs _ stp hstp,
-        G.free pi ci ar0 w0 (i + 1) y' psT lits hA hT' hy', fun entryCsr pin tp _ E ρ φ co we => ?_, fun _ => cmp, ?_⟩
-      · have h := eff mac stay one bnd entryCsr pin tp E ρ φ co we
-        rw [spR, ctxR] at h
-        exact h
-      · rw [eA, eP]
-        exact view
+        G.free pi ci ar0 w0 (i + 1) y' psT lits hA hT' hy', eff', fun _ => cmp, view⟩
   by_cases he : k.2 = R.E k.1
   swap
   · -- an empty step: the machine stays
@@ -354,7 +429,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
         omega
     have nt := EmptySel.lead_notTail lc
     refine ⟨⟨fun t => absurd t nt, fun _ => rfl, fun a _ => absurd a (leadN lc), fun t => absurd t nt⟩,
-      ⟨0, [], .nil _⟩, HeapView.Le.refl _, fun pin' tp => ?_⟩
+      ⟨0, [], .nil _⟩, fun pin' tp => ?_⟩
     have sel := EmptySel.tgtSel_empty fn hRB hC hE abs hg CL stubB S.fwd trav hlt' hI ep same hr hs hT hi
       (toM R.T Sh hg) pin' (k, e + 1) hy'
     obtain ⟨ss, nt'⟩ := sel.1 hlt'
@@ -393,14 +468,15 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
       rcases tailAt.2 with ⟨-, h, -⟩ | ⟨h, -⟩
       · exact h
       · omega
-    have bnd : (R.T.st k.1).m.pc = cl.pos.val + 3 → R.B (k.1 + 1) := fun hp => by
+    have bnd : (R.T.st k.1).m.pc = cl.pos.val + 3 → R.B (k.1 + 1) := fun _ => by
       rw [hRB]
-      exact H.bnd cl d y tailAt hp
+      exact AbsorbedOf.tail_of (τ := EmptyWire.trajOf R) hP h0 hz (EmptyWire.hop_succ hop he) thunk T.code hf
+        (I.ok _ _ hc) tailAt
     have hk' : k'.1 = k.1 + 1 := by
       have := BeamcProofs.CertCheck.SegprodLand.macro_end (n := 0) hm (bnd hpc3) fun j h1 h2 => by omega
       exact this
     refine ⟨⟨fun _ => hm, fun h => absurd nt (EmptySel.lead_notTail h.1), fun a _ => absurd a na, fun _ => bnd⟩,
-      ?_, H.view he, fun pin' tp => ?_⟩
+      ?_, fun pin' tp => ?_⟩
     · have hopx : P.prog.opAt (R.T.st k.1).func (R.T.st k.1).m.pc = some (.FrameExit (P.W g).mf.frame_size) := by
         obtain ⟨-, h, -⟩ := BeamcProofs.CertCheck.SegprodTrace.tail_steps I hc (tailCall_of_tailRes nt)
         unfold MachEv.Prog.opAt
@@ -440,7 +516,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
     · exact absurd l nlead
     · exact absurd t nt
   have ms := moveSel_stepped I sf hi hy' hnx hstp hk hc hj
-  refine ⟨⟨fun t => absurd t nt, fun h => absurd h.1 nlead, fun _ _ => one, fun t => absurd t nt⟩, ?_, H.view he,
+  refine ⟨⟨fun t => absurd t nt, fun h => absurd h.1 nlead, fun _ _ => one, fun t => absurd t nt⟩, ?_,
     fun pin' tp => ?_⟩
   · obtain ⟨j, hkj, hk', hin, hsj, pass⟩ :=
       macro_op hRB h0 hz thunk T hg hop he run hP F S.entry hf hs hc adv nl ha
@@ -469,9 +545,8 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
 
 end Run
 
-/-- **`StayRuns.hop` where `StepsOwe.step` / `.left` are asked**: from their premises, the step's `StepRun`
-(`StepsOwe.run` / `.runL`), `stubB` (`ExitFacts`) and the named `SegStat` / `HopRun`, the latter where the walk goes
-on. -/
+/-- **`StayRuns.hop` where `StepsOwe.step` / `.left` are asked**: from their premises, the step's
+`BranchRun`, `stubB` (`ExitFacts`) and the named `SegStat` / `HopRun`. -/
 theorem stay_hop (R0 : Reads) {row : MachEv.AbiRow} {sigs : BeamcProofs.SsaSym.Sigs}
     (S : BeamcProofs.RouteB.Checker.WholeStep.ProgStat P mabi row sigs) {R : WRun P mabi}
     (r : BeamcProofs.RouteB.Checker.WholeStep.RunStat R) {g : Nat} (hg : g < P.nfun) (G : SegStat P g)
@@ -481,19 +556,19 @@ theorem stay_hop (R0 : Reads) {row : MachEv.AbiRow} {sigs : BeamcProofs.SsaSym.S
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1))
     (hop : R.T.hop R.B R.E k ev k')
-    (run : k.2 = R.E k.1 → BeamcProofs.RouteB.Checker.WholeStep.StepRun P R.T.st k.1)
-    (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (b : Nat) :
+    (run : k.2 = R.E k.1 → BranchRun P R.T.st k.1)
+    (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (H : HopRun R g k k') (b : Nat) :
     ∀ pi ci ar0 w0 tr, RunAt (P.X g) c (BeamcProofs.RouteB.Checker.push π i b) i pi ci ar0 w0 tr →
     ∀ (hpc : pi.val < (P.X g).cert.cut.paths.val.length) (hs : ci.val < (P.X g).segs.val.length) y psT lits y',
     TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
     Iter (P.X g).segs.val[ci.val] (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y y' →
-    Facts y'.1 → y'.2.2.2.2 = true → HopRun R g k k' → ∀ Zn,
+    Facts y'.1 → y'.2.2.2.2 = true → ∀ Zn,
     Hop (P.X g) (P.W g) ci (R.T.st k.1) (R.T.st k'.1) Zn psT.lits psT
       (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0) (P.X g).segs.val[ci.val]
       (alloc.vec.Vec.deref (P.X g).cert.cut.paths.val[pi.val].g_arms) y y' :=
-  fun _ _ _ _ _ hr hpc hs _ _ _ _ hT hi fa hy H Zn =>
+  fun _ _ _ _ _ hr hpc hs _ _ _ _ hT hi fa hy Zn =>
     hop_of_run S.facts r.B r.Cut r.E r.frames r.pc S.thunk r.abs S.prod S.shared hg (S.fn g hg) G hop stubB trav ep hI
       (fun j hj => by unfold BeamcProofs.RouteB.Checker.push; rw [if_neg (by omega)])
-      (fun he => BeamcProofs.RouteB.Checker.WholeStep.StepRun.branch r trav (run he)) H R0 hr hpc hs hT hi fa hy Zn
+      run H (r.mem k.1 (WTrace.hop_in hop).1) R0 hr hpc hs hT hi fa hy Zn
 
 end BeamcProofs.RouteB.Checker.HopMachOf
