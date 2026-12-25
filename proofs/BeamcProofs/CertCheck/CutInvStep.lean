@@ -175,8 +175,8 @@ theorem iter_silent_moved (R : Reads) {s : opt_verify.seg.Segment} {choices : Sl
   · rcases BeamcProofs.CertCheck.TagsWalk.iter_facts R s choices stp hi hs (fun hf => by cases hf) with
       ⟨-, k | ⟨_, _, _, _, -, hg⟩⟩ | ⟨k, -⟩
     · exact k.1
-    · have := BeamcProofs.CertCheck.WalkEpoch.applyGc_epoch R hg
-      omega
+    · have h1 : st'.epoch.val = st.epoch.val + 1 := BeamcProofs.CertCheck.WalkEpoch.applyGc_epoch R hg
+      exact absurd (h1.symm.trans he) (Nat.succ_ne_self st.epoch.val)
     · exact k.1
 
 /-- **A silent iteration keeps the state's terms**: it is one accepted `apply_writes`, which keeps every region
