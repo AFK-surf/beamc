@@ -217,9 +217,10 @@ structure WProg (World : Type) where
   at the block's start is one step more. -/
   ulens : List Nat
   /-- **The unwinding relation** at step `j` of an `L`-step propagation code (EXC-UNWIND-MULTI):
-  the source stopped at its raise, its stack intact (on the cut route no compiled call has an
-  exception handler, `tgt_cover`'s `CC_COVER`, so the exception leaves every compiled frame and the
-  source unwinds once, at the run's end); the target at step `j` of the propagation code of a frame
+  the source stopped at its raise, its stack intact (on the cut route no barrier has an
+  exception handler, `tgt_cover`'s `CC_COVER`, so an exception that leaves its frame leaves every
+  compiled frame and the source unwinds once, at the run's end; a BIF call whose own code checks
+  for the exception, U1, goes on in its frame and is not related here); the target at step `j` of the propagation code of a frame
   it returns from, the returned word the non-value and the exception words the source's exception.
   Its step obligations are `UnwStep`. -/
   unw : Nat → Nat → State World → MachEv.State World → Prop

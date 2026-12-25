@@ -6,8 +6,9 @@ import BeamcProofs.RouteB.Checker.CutWhole
 `CutWhole`'s instance relates a target running a frame's propagation code to a source stopped at
 its raise through `WProg.unw L j`. This file gives that relation (`unwW`), read off the code.
 
-**The code.** On the cut route the exception leaves every compiled frame (`tgt_cover` refuses a
-call with an exception handler, `CC_COVER`). After a raise (`mach.rs`, `SsaTerm::Raise`) the
+**The code.** On the cut route an exception that leaves its frame leaves every compiled frame
+(`tgt_cover` refuses a barrier with an exception handler, `CC_COVER`). A BIF call whose own code
+checks for the exception (U1) goes on in its frame and does not come here. After a raise (`mach.rs`, `SsaTerm::Raise`) the
 frame runs `CallRt Raise; Jmp propagate`, after a call that returned the non-value it runs the
 folded check `CmpRI retReg, NV; Jcc Eq propagate` (T11, E2-PPROP), and `propagate` is exactly
 `MovRI retReg, NV; [FrameExit frame]; Ret` (`segprod.rs` `prop_block`), with non-cut labels
