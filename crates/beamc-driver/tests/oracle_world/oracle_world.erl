@@ -21,7 +21,7 @@ main() ->
                                              nif_error_cases(), exit_cases(), error_cases(), throw_cases(), atom_to_list_cases(), exact_cases(), monotonic_time_cases(),
                                              table_cases(), alias_cases(), system_time_cases(),
                                              remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), get_cases(),
-                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), send_cases(), wait_cases()
+                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), yielding_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -34,7 +34,11 @@ id(X) -> X.
 bif(F, As, s) -> R = s(F, As), {r, R};
 bif(F, As, t) -> {r, t(F, As)};
 bif({M, F}, As, a) -> {r, apply(id(M), id(F), As)};
-bif(F, As, a) -> {r, apply(id(module(F)), id(F), As)}.
+bif(F, As, a) -> {r, apply(id(module(F)), id(name(F)), As)}.
+
+%% (`member` is `ets:member/2`)
+name(list_member) -> member;
+name(F) -> F.
 
 module(whereis) -> ets;
 module(safe_fixtable) -> ets;
@@ -46,6 +50,9 @@ module(lookup) -> ets;
 module(get) -> persistent_term;
 module(lookup_element) -> ets;
 module(put) -> persistent_term;
+module(list_member) -> lists;
+module(reverse) -> lists;
+module(keyfind) -> lists;
 module(_) -> erlang.
 
 s(get_module_info, [M]) -> R = erlang:get_module_info(M), id(R);
@@ -81,7 +88,13 @@ s({erlang, nodes}, []) -> R = erlang:nodes(), id(R);
 s({erlang, node}, [T]) -> R = erlang:node(T), id(R);
 s({erlang, 'band'}, [X, Y]) -> R = erlang:'band'(X, Y), id(R);
 s({erlang, 'bor'}, [X, Y]) -> R = erlang:'bor'(X, Y), id(R);
-s({erlang, 'bxor'}, [X, Y]) -> R = erlang:'bxor'(X, Y), id(R).
+s({erlang, 'bxor'}, [X, Y]) -> R = erlang:'bxor'(X, Y), id(R);
+s('++', [A, B]) -> R = erlang:'++'(A, B), id(R);
+s(list_member, [X, L]) -> R = lists:member(X, L), id(R);
+s(reverse, [L, T]) -> R = lists:reverse(L, T), id(R);
+s(keyfind, [K, N, L]) -> R = lists:keyfind(K, N, L), id(R);
+s(length, [L]) -> R = erlang:length(L), id(R);
+s(integer_to_list, [I]) -> R = erlang:integer_to_list(I), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -116,7 +129,13 @@ t({erlang, nodes}, []) -> erlang:nodes();
 t({erlang, node}, [T]) -> erlang:node(T);
 t({erlang, 'band'}, [X, Y]) -> erlang:'band'(X, Y);
 t({erlang, 'bor'}, [X, Y]) -> erlang:'bor'(X, Y);
-t({erlang, 'bxor'}, [X, Y]) -> erlang:'bxor'(X, Y).
+t({erlang, 'bxor'}, [X, Y]) -> erlang:'bxor'(X, Y);
+t('++', [A, B]) -> erlang:'++'(A, B);
+t(list_member, [X, L]) -> lists:member(X, L);
+t(reverse, [L, T]) -> lists:reverse(L, T);
+t(keyfind, [K, N, L]) -> lists:keyfind(K, N, L);
+t(length, [L]) -> erlang:length(L);
+t(integer_to_list, [I]) -> erlang:integer_to_list(I).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -340,6 +359,76 @@ system_time_cases() ->
             end)
      || U <- [second, millisecond, microsecond, nanosecond, native, 1, 10, 1000, 1000000007], Form <- [s, t, a]],
     bifs(N, system_time, [{bad_atom, [fortnight]}, {zero, [0]}, {negative, [-1]}, {float, [1.0]}, {string, ["second"]}, {neg_big, [-(1 bsl 70)]}]).
+
+%% The builtins that yield part-way: short arguments; long ones, of which the answer's length, a hash of its elements and
+%% its tail are printed; the same while another process sends messages and asks for collections; and a process that
+%% is ended by an exit signal in the middle of them.
+yielding_cases() ->
+    Map = map(40, #{}), Big = 1 bsl 70,
+    bifs("erlang:++/2", '++',
+         [{two, [[1, 2], [{3}]]}, {left_nil, [[], [1]]}, {right_nil, [[1, a], []]}, {both_nil, [[], []]}, {right_atom, [[1, 2], x]}, {left_nil_right_tuple, [[], {a}]},
+          {improper, [[1 | 2], [3]]}, {improper_right_nil, [[1 | 2], []]}, {atom, [a, [1]]}, {atom_right_nil, [a, []]}, {tuple, [{1}, [1]]}]),
+    bifs("lists:member/2", list_member,
+         [{there, [b, [a, b, c]]}, {not_there, [d, [a, b, c]]}, {nil, [a, []]}, {equal_not_same, [1.0, [1, 2]]}, {big, [Big, [1, 1 bsl 70]]}, {map, [Map, [a, map(40, #{})]]},
+          {improper_there, [1, [1 | 2]]}, {improper_not_there, [2, [1 | 2]]}, {atom, [a, a]}, {tuple, [1, {1}]}]),
+    bifs("lists:reverse/2", reverse,
+         [{two, [[1, 2], [{3}]]}, {nil, [[], [1]]}, {nil_atom, [[], x]}, {to_atom, [[1, 2], x]}, {improper, [[1 | 2], []]}, {atom, [a, []]}, {tuple, [{1}, []]}]),
+    Rows = [{a, 1}, x, {}, {b}, {b, 2}, {1, 2.0}],
+    bifs("lists:keyfind/3", keyfind,
+         [{first, [a, 1, Rows]}, {second_element, [2, 2, Rows]}, {short_tuples, [b, 1, Rows]}, {equal_not_same, [1.0, 1, Rows]}, {not_there, [c, 1, Rows]}, {past_every_tuple, [a, 1 bsl 40, Rows]},
+          {nil, [a, 1, []]}, {map, [#{a => 1.0}, 2, [{1, #{a => 1}}, {2, #{a => id(1.0)}}]]}, {zero, [a, 0, Rows]}, {negative, [a, -1, Rows]}, {float, [a, 1.0, Rows]}, {big, [a, Big, Rows]},
+          {atom_position, [a, a, Rows]}, {zero_of_nil, [a, 0, []]}, {improper_there, [a, 1, [{a} | b]]}, {improper_not_there, [c, 1, [{a} | b]]}, {atom, [a, 1, a]}]),
+    bifs("erlang:length/1", length, [{three, [[a, b, c]]}, {nil, [[]]}, {improper, [[a | b]]}, {atom, [a]}, {tuple, [{1}]}, {map, [Map]}]),
+    bifs("erlang:integer_to_list/1", integer_to_list,
+         [{I, [I]} || I <- [0, 7, -7, 1 bsl 59 - 1, 1 bsl 59, -(1 bsl 59), -(1 bsl 59) - 1, 1 bsl 64 - 1, 1 bsl 64, -(1 bsl 64), 9999999999999999999, 10000000000000000000, 1 bsl 200]]
+         ++ [{zeros, [list_to_integer([$1 | lists_dup(57, $0)])]}, {float, [1.0]}, {atom, [a]}, {string, ["1"]}]),
+    L = seq(1, 200000), Improper = improper(200000, x), Keys = with_tail(L, [{k, 7}]), Long = 1 bsl 100000 - 1,
+    Cases = [{"erlang:++/2", '++', [{long, [L, [a]]}, {long_atom, [L, x]}, {long_nil, [L, []]}, {long_improper, [Improper, [a]]}, {long_improper_nil, [Improper, []]}]},
+             {"lists:member/2", list_member, [{long, [200000, L]}, {long_not_there, [a, L]}, {long_improper, [a, Improper]}]},
+             {"lists:reverse/2", reverse, [{long, [L, [a]]}, {long_atom, [L, x]}, {long_improper, [Improper, []]}]},
+             {"lists:keyfind/3", keyfind, [{long, [7, 2, Keys]}, {long_not_there, [a, 1, Keys]}, {long_improper, [a, 1, Improper]}]},
+             {"erlang:length/1", length, [{long, [L]}, {long_improper, [Improper]}]},
+             {"erlang:integer_to_list/1", integer_to_list, [{long, [Long]}, {long_negative, [-Long]}]}],
+    [record({N, Label, Form}, fun() -> {r, R} = bif(F, As, Form), {r, digest(R)} end) || {N, F, LAs} <- Cases, {Label, As} <- LAs, Form <- [s, t, a]],
+    [begin
+         record({N, signals_meanwhile, Form},
+                fun() ->
+                        S = self(),
+                        {P, Ref} = spawn_monitor(fun() -> bother(S, 1) end),
+                        {r, R} = bif(F, As, Form),
+                        receive {'DOWN', Ref, process, P, normal} -> ok end,
+                        {r, digest(R), flush() =:= [{m, I} || I <- seq(1, 100)]}
+                end),
+         [record({N, {ended_meanwhile, Reason}, Form},
+                 fun() ->
+                         S = self(),
+                         {P, Ref} = spawn_monitor(fun() -> S ! {started, self()}, without_end(F, As, Form) end),
+                         receive {started, P} -> ok end,
+                         exit(P, Reason),
+                         receive {'DOWN', Ref, process, P, Why} -> {ended, Why} end
+                 end) || Reason <- [kill, bye]]
+     end || {N, F, [{long, As} | _]} <- Cases, Form <- [s, t, a]].
+
+digest([_ | _] = L) -> digest(L, 0, 0);
+digest(T) -> T.
+digest([X | L], N, H) -> digest(L, N + 1, (H * 31 + case is_integer(X) of true -> X; false -> 7 end) rem 1000000007);
+digest(Tail, N, H) -> {elements, N, hash, H, tail, Tail}.
+
+improper(0, Tail) -> Tail;
+improper(N, Tail) -> improper(N - 1, [N | Tail]).
+with_tail([], Tail) -> Tail;
+with_tail([X | L], Tail) -> [X | with_tail(L, Tail)].
+
+bother(_, 101) -> [receive {garbage_collect, I, true} -> ok end || I <- seq(1, 100)];
+bother(P, I) ->
+    P ! {m, I},
+    async = erlang:garbage_collect(P, [{async, I}]),
+    erlang:yield(),
+    bother(P, I + 1).
+
+without_end(F, As, Form) ->
+    id(bif(F, As, Form)),
+    without_end(F, As, Form).
 
 %% `#{1 => {1}, ..., N => {N}}` over `M`
 map(0, M) -> M;
