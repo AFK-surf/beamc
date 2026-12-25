@@ -536,7 +536,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     exact cl.atOp.trans (congrArg some hcop)
   have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.thunk .bifDirect) := by
     simp [MachEv.AbiTable.calleeAt, hopP, hth]
-  obtain ⟨j, tr, hkj, hk', hinj, hsj, hcal', sat, hev⟩ := row_run S r hg hop he br A.pos A.call hcal (by nofun)
+  obtain ⟨j, tr, hkj, hk', hinj, hsj, hcal', sat, hev⟩ := row_run S r hg hop he br A.pos A.call hcal
+    (by rintro (h | h) <;> cases h)
   have hk0 : k' = (k'.1, 0) := by rw [hk']
   have hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
@@ -585,7 +586,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     own_ctx S hg BL (s := movePc (R.T.st k.1) cl.pos.val) md A.pos.1 ah1 adm vlen same
   cases outcome with
   | raised e =>
-    refine .bif ⟨⟨_, hcal', by nofun, next, sem⟩, ?_, ?_⟩
+    refine .bif ⟨⟨_, hcal', (by rintro (h | h) <;> cases h), next, sem⟩, ?_, ?_⟩
     · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.code g cl.pos.val f n hopP hth
       refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
       · show P.prog.funcs[(R.T.st k.1).func]? = some ops
@@ -628,7 +629,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       rw [hreg, h6 _ _ ho] at hv'
       exact FullRepr.not_theNonValue hv'
     have land : Landed R g k k' := landed_next r.B r.frames r.pc S.thunk F.table S.shared
-      (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by nofun) next
+      (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by rintro (h | h) <;> cases h) next
       (fun j' h _ => not_bifRaised (h := heapView P.arch P.prog (R.T.st k'.1)) (v := v) (by rw [← h]; exact hv))
       (fun sp h => by rw [hcop] at h; cases h) nf
     have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by

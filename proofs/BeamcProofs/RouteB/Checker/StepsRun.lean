@@ -123,7 +123,7 @@ theorem raise_run {mabi : MachEv.Abi} (real : mabi = abiReal) (S : ProgStat P ma
       CutUnwind.RetSite P fr.func fr.retOp) : RaiseClause.RaiseSite P mabi g s s' := by
   subst real
   obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
-  refine ⟨⟨.rt .Raise, ?_, nofun, ?_, ?_, ?_, fun h => absurd h ?_⟩, prop, quiet, callers, ⟨.nil, rfl⟩⟩
+  refine ⟨⟨.rt .Raise, ?_, (by rintro (h | h) <;> cases h), ?_, ?_, ?_, fun h => absurd h ?_⟩, prop, quiet, callers, ⟨.nil, rfl⟩⟩
   · unfold MachEv.AbiTable.calleeAt
     rw [hop]
   · rw [htbl]; rfl
