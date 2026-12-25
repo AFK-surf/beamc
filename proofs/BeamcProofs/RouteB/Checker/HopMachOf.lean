@@ -27,8 +27,8 @@ over the positions the producer goes over. The position after the step (`Hop.tgt
 Named premises. Of the program and its certificate, `SegStat`: `nw` / `free` (FRAME-STEP-PIN, P4:
 `segprod::reg_roles` lists neither SP nor `ctx`, `RolesFree`), `csrs` (#2077), and, read
 off the acceptance and the linked program, `arch`, `real`, `hreg`, `chk`, `keep` (check 62's cut form), `logic`. Of a
-step of the run, `HopRun`: `env` and `lim`, which `HopLimit.hopRun_of` gives on a followed run. No Lean instance shows
-them met together yet.
+step of the run, `HopRun`: `env` and `lim`, which `HopLimit.hopRun_of` gives on a followed run.
+`HopMachWitness.segStat_hopRun` meets both on one program (`max(a, b)`, no frame), at its first step.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
