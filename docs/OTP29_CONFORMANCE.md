@@ -412,6 +412,7 @@ OTP 29.1.2. Where OTP 29.1.2 itself does not hold the limit, beamc does:
 | --- | --- | --- |
 | `binary:decode_unsigned(<<1, 0:W>>)` | an integer of 65536 digits (it prints and compares, but `X band X` is `[]` and `binary_to_term(term_to_binary(X))` is `badarg`) | `system_limit` |
 | `(-Max) band -2` | a malformed term (`X < 0` is `false`) | `system_limit` |
+| `(-Max) band -(1 bsl (W - 1))` | `badarith` | `system_limit` |
 | `<<X:(W + 1)>> = <<1:1, 0:W>>` | segmentation fault | the match fails |
 
 ## Runtime failures (panics, stack overflow)

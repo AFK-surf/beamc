@@ -62,6 +62,20 @@ main() ->
         {pt_get_1_badarg, fun() -> persistent_term:get(id(e2e_fl_no_key)) end},
         {pt_get_2, fun() -> persistent_term:get(id(e2e_fl_get), none) end},
         {pt_get_2_default, fun() -> persistent_term:get(id(e2e_fl_no_key), id({none, 1})) end},
+        {whereis_1, fun() -> erlang:whereis(id(e2e_fl_name)) =:= self() end},
+        {whereis_1_none, fun() -> erlang:whereis(id(e2e_fl_no_name)) end},
+        {whereis_1_badarg, fun() -> erlang:whereis(id("e2e_fl_name")) end},
+        {get_1, fun() -> put(e2e_fl_dict, {d, large(40, #{}), [<<0:800>>, 1.5]}), erlang:get(id(e2e_fl_dict)) end},
+        {get_1_map_key, fun() -> put(large(40, #{}), {d, 2}), erlang:get(large(40, #{})) end},
+        {get_1_none, fun() -> erlang:get(id(e2e_fl_no_key)) end},
+        {node_0, fun() -> erlang:node() end},
+        {nodes_0, fun() -> erlang:nodes() end},
+        {node_1, fun() -> {erlang:node(id(self())), erlang:node(make_ref())} end},
+        {node_1_badarg, fun() -> erlang:node(id(not_a_pid)) end},
+        {band_2, fun() -> {erlang:'band'(id(6), id(3)), erlang:'band'(id(1 bsl 100), id(-1))} end},
+        {bor_2, fun() -> {erlang:'bor'(id(6), id(3)), erlang:'bor'(id(1 bsl 100), id(1))} end},
+        {bxor_2, fun() -> {erlang:'bxor'(id(6), id(3)), erlang:'bxor'(id(1 bsl 100), id(-1))} end},
+        {bxor_2_badarith, fun() -> erlang:'bxor'(id(6), id(1.0)) end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the
@@ -70,6 +84,7 @@ main() ->
         {process_flag_2_message_queue_data, fun() -> flag_and_back(message_queue_data, off_heap) end}
     ],
     e2e_fl_tab = ets:new(e2e_fl_tab, [named_table, public, set]),
+    true = register(e2e_fl_name, self()),
     run(Cases, 0).
 
 run([], N) ->

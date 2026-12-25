@@ -7798,6 +7798,7 @@ mod tests {
                 ("nif_error", 1) => vec![Eterm::small(7)],
                 ("exit", 1) => vec![Eterm::small(7)],
                 ("monotonic_time", 1) => vec![crate::atom::atom("not_a_unit")],
+                ("whereis", 1) if row.module == "erlang" => vec![crate::atom::atom("not_a_name")],
                 ("whereis", 1) => vec![crate::atom::atom("not_a_table")],
                 ("safe_fixtable", 2) => vec![crate::atom::atom("not_a_table"), Eterm::TRUE],
                 ("alias", 1) => vec![Eterm::NIL],
@@ -7808,8 +7809,12 @@ mod tests {
                 ("put", 2) => vec![crate::atom::atom("fetch_local_key"), Eterm::small(4)],
                 ("lookup", 2) => vec![crate::atom::atom("not_a_table"), Eterm::small(1)],
                 ("lookup_element", 3) => vec![crate::atom::atom("not_a_table"), Eterm::small(1), Eterm::small(1)],
+                ("get", 1) if row.module == "erlang" => vec![crate::atom::atom("not_a_key")],
                 ("get", 1) => vec![crate::atom::atom("fetch_local_key")],
                 ("get", 2) => vec![crate::atom::atom("fetch_local_no_key"), Eterm::small(5)],
+                ("node" | "nodes", 0) => vec![],
+                ("node", 1) => vec![Eterm::from_pid(990_001)],
+                ("band" | "bor" | "bxor", 2) => vec![Eterm::small(6), Eterm::small(3)],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
