@@ -173,7 +173,8 @@ def compare(rust, lean):
                 if isinstance(r["stages"][name], dict) and "Err" in r["stages"][name]:
                     for at in (kind(name), f"{kind(name)}@{r['id']}"):
                         refusals[at].add(r["stages"][name]["Err"])
-                if name in ODD_CUTS and outcome(name, r["stages"][name]) == "Err":
+                # A program the cut check refuses unchanged does not show which check refuses the changed one.
+                if name in ODD_CUTS and outcome(name, r["stages"][name]) == "Err" and outcome("cert.x86.cut", r["stages"].get("cert.x86.cut")) == "Ok":
                     refusals[name].add(r["stages"][name]["Ok"][1])
                 if w:
                     bad.append(f"{r['id']}: {name}: Rust / Lean differ at {w}")
@@ -203,9 +204,10 @@ def self_test():
     dropped = {k: v for k, v in same["stages"].items() if k != "cert.narrow"}
     assert compare([row], iter([{"id": "m", "stages": dropped}]))[0]
     assert compare([row], iter([]))[0] and compare([], iter([same]))[0]
-    cut = {"id": "m", "stages": {"cert.x86.cut_csr_base": {"Ok": [0, 60]}, "cert.x86.cut_jump_table": {"Ok": [3, 0]}}}
-    _, table, refusals = compare([cut], iter([cut]))
-    assert table["cert.x86.cut_csr_base"]["Err"] == table["cert.x86.cut_jump_table"]["Ok"] == 1 and refusals["cert.x86.cut_csr_base"] == {60}
+    for code, counted in ((0, {60}), (60, set())):
+        cut = {"id": "m", "stages": {"cert.x86.cut": {"Ok": [3, code]}, "cert.x86.cut_csr_base": {"Ok": [0, 60]}, "cert.x86.cut_jump_table": {"Ok": [3, 0]}}}
+        _, table, refusals = compare([cut], iter([cut]))
+        assert table["cert.x86.cut_csr_base"]["Err"] == table["cert.x86.cut_jump_table"]["Ok"] == 1 and refusals["cert.x86.cut_csr_base"] == counted
     print("stage-diff self-test: ok")
 
 
