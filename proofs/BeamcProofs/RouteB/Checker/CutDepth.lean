@@ -11,17 +11,16 @@ composition with the measure `(depth σt, C.μ x)` ordered lexicographically (`L
 source does not match either lowers the target's depth (`depth`, at the whole-program instance the
 number of `MachEv` frames) or keeps it and lowers `C.μ`.
 
-New names only (`StepObD`, `ObligationsD`, `CertSimMD`, `certSimMD_of_obligationsD`, `CutSoundD`,
-`machSim_cut_runD`, `CutPremisesD`, `cutSoundD_of`); `Sim.lean`, `FunSim.lean` and
-`CutCompose.lean` are unchanged (P1 on #2044).
+New names only (`StepObD`, `ObligationsD`, `CertSimMD`, `certSimMD_of_obligationsD`); `Sim.lean` and `FunSim.lean`
+are unchanged (P1 on #2044).
 
 **Owed events** (lead 12-20 23:20). A runtime call that raises with no handler anywhere emits its
 `evBif` on the target while the source's matching step is the run's last (`.done`, the BIF's event
 then the exit): the target is ahead of the source by events the source emits only when it ends.
 `RankedSimulationRel` carries exactly this lag (`owed`, `Realized`'s ends arm). Here it is a
-function `owe` of an index's cut (`cutOf`, `none` at the exit) and the two states: the step,
-end and boot obligations compare the erased events with what is owed before and after
-(`StepObD`, `EndsObD`, `BootObD`), and `RealizeOb` says the source emits what is owed.
+function `owe` of an index's cut (`cutOf`, `none` at the exit) and the two states: the step obligation compares the erased
+events with what is owed before and after (`StepObD`). On a run, the ends and that the source emits what is owed are
+`CutWhole.EndsObW` and `CutWhole.RealizeObW`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.CutDepth
@@ -186,155 +185,5 @@ theorem certSimMD_of_obligationsD {S : Sem} (C : Checked S) (depth : S.Tgt → N
       simp only at h3 ⊢
       omega
   | .exit, hx => exact absurd hstep (ob.exit_final σs σt ev σt' hx)
-
-variable {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} {tbl : MachEv.AbiTable World}
-  {runtime : Runtime World} {code : FullSsa.Program}
-
-/-- **`ends` with what is owed**: an end of a related target is matched by the source's run to an
-end, the owed events first. -/
-def EndsObD (C : Checked (machSem arch abi prog tbl runtime code))
-    (owe : Option Nat → State World → MachEv.State World → Trace) : Prop :=
-  ∀ x σs σt output final, RelI C x σs σt → MachEv.Ends arch abi prog tbl σt output final →
-    ∃ k before σs' last, RelSeg (stepEdge (low runtime code)) σs k before σs' ∧
-      EndsUpTo (stepEnds (low runtime code)) σs' last final ∧
-      eraseInternalEvents (before ++ last) = eraseInternalEvents (owe (cutOf x) σs σt ++ output)
-
-/-- **The boot, owing nothing**: `BootOb` at an index with nothing owed. -/
-def BootObD (cert : MachRel.Cert) (C : Checked (machSem arch abi prog tbl runtime code))
-    (owe : Option Nat → State World → MachEv.State World → Trace) : Prop :=
-  ∀ (s0 : MachEv.State World) (f : Nat) (fc : MachRel.FuncCert) (process : Process World)
-    (args : List FullVal), MachEv.Init arch abi prog f s0 → cert.funcs s0.func = some fc →
-    Sim.F0.BootOk arch abi prog runtime s0 fc process args →
-    SafeFrom (FullSsa.step runtime code) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
-    ∃ x, RelI C x (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 ∧
-      owe (cutOf x) (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 = []
-
-/-- **What is owed is emitted**: the source emits it (`Realized`: in its run, or as it ends). -/
-def RealizeOb (C : Checked (machSem arch abi prog tbl runtime code))
-    (owe : Option Nat → State World → MachEv.State World → Trace) : Prop :=
-  ∀ x σs σt, RelI C x σs σt → owe (cutOf x) σs σt ≠ [] →
-    Realized (stepEdge (low runtime code)) (EndsUpTo (stepEnds (low runtime code))) σs
-      (owe (cutOf x) σs σt)
-
-open Classical in
-/-- The least measure over the indices relating `σs` and `σt` that owe `owed` (0 when none). -/
-noncomputable def rankOfO {S : Sem} (C : Checked S) (owe : Option Nat → S.Src → S.Tgt → List S.Ev)
-    (σs : S.Src) (σt : S.Tgt) (owed : List S.Ev) : Nat :=
-  if h : ∃ n x, RelI C x σs σt ∧ owe (cutOf x) σs σt = owed ∧ C.μ x = n then Nat.find h else 0
-
-open Classical in
-theorem rankOfO_spec {S : Sem} {C : Checked S} {owe : Option Nat → S.Src → S.Tgt → List S.Ev}
-    {x : Idx} {σs : S.Src} {σt : S.Tgt} {owed : List S.Ev} (hx : RelI C x σs σt)
-    (ho : owe (cutOf x) σs σt = owed) :
-    (∃ x0, RelI C x0 σs σt ∧ owe (cutOf x0) σs σt = owed ∧ C.μ x0 = rankOfO C owe σs σt owed) ∧
-      ∀ y, RelI C y σs σt → owe (cutOf y) σs σt = owed → rankOfO C owe σs σt owed ≤ C.μ y := by
-  have h : ∃ n x, RelI C x σs σt ∧ owe (cutOf x) σs σt = owed ∧ C.μ x = n := ⟨_, x, hx, ho, rfl⟩
-  unfold rankOfO
-  rw [dif_pos h]
-  refine ⟨?_, fun y hy hyo => Nat.find_min' h ⟨y, hy, hyo, rfl⟩⟩
-  obtain ⟨x0, h1, h2, h3⟩ := Nat.find_spec h
-  exact ⟨x0, h1, h2, h3⟩
-
-/-- **What an accepted certificate gives**, with the depth-lexicographic step and what is owed. -/
-structure CutSoundD (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
-    (tbl : MachEv.AbiTable World) (runtime : Runtime World) (code : FullSsa.Program)
-    (cert : MachRel.Cert) (depth : MachEv.State World → Nat)
-    (owe : Option Nat → State World → MachEv.State World → Trace) : Prop where
-  sound : accepted → ∃ C : Checked (machSem arch abi prog tbl runtime code),
-    ObligationsD C depth owe ∧ EndsObD C owe ∧ BootObD cert C owe ∧
-    DeadOb arch abi prog tbl runtime code C ∧ GuardOb arch abi prog tbl runtime code C ∧
-    RealizeOb C owe
-
-/-- **The cut hop with a target depth, in `machSim_run`'s shape**: an accepted certificate (through
-`CutSoundD`) gives, from every boot state of a certified function, a ranked simulation of `MachEv`
-into the resumed lowered program, ends up to exit stack traces, related at the boot state with the
-lowered initial state owing nothing, every related state guarded, and a related dead end matched
-by a stuck lowered run. A related state owes `owe` at its index's cut. -/
-theorem machSim_cut_runD {accepted : Prop} {cert : MachRel.Cert}
-    {depth : MachEv.State World → Nat} {owe : Option Nat → State World → MachEv.State World → Trace}
-    (snd : CutSoundD accepted arch abi prog tbl runtime code cert depth owe) (acc : accepted)
-    {s0 : MachEv.State World} {f : Nat} (init : MachEv.Init arch abi prog f s0)
-    {fc : MachRel.FuncCert} (hfc : cert.funcs s0.func = some fc) {process : Process World}
-    {args : List FullVal} (boot : Sim.F0.BootOk arch abi prog runtime s0 fc process args)
-    (safe : SafeFrom (FullSsa.step runtime code) (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
-    ∃ hop : RankedSimulationRel (MachEvStep arch abi prog tbl runtime) (MachEv.Ends arch abi prog tbl)
-        (stepEdge (low runtime code)) (EndsUpTo (stepEnds (low runtime code))),
-      hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
-      (∀ {m s owed}, hop.related m s owed → MachEv.Guard arch abi prog tbl m) ∧
-      ∀ {m s owed}, hop.related m s owed →
-        (¬ ∃ trace m', MachEvStep arch abi prog tbl runtime m trace m') →
-        (¬ ∃ last final, MachEv.Ends arch abi prog tbl m last final) →
-        ¬ Sim.F0.MidStop arch abi prog tbl m →
-        ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (low runtime code) s n trace s' ∧
-          FullSsa.step runtime code s' = .stuck := by
-  obtain ⟨C, ob, ends, start, dead, guarded, realize⟩ := snd.sound acc
-  have sim := certSimMD_of_obligationsD C depth owe ob
-  obtain ⟨x0, hx0, ho0⟩ := start s0 f fc process args init hfc boot safe
-  refine ⟨{ related := fun t σs owed => ReachFromM arch abi prog tbl runtime s0 t ∧
-              ∃ x, RelI C x σs t ∧ owe (cutOf x) σs t = owed
-            Rank := Nat × Nat
-            lt := LexLt
-            wf := (Prod.lex Nat.lt_wfRel Nat.lt_wfRel).wf
-            trans := lexLt_trans
-            total := lexLt_total
-            rank := fun t σs owed => (depth t, rankOfO C owe σs t owed)
-            continuing := ?_
-            finished := ?_
-            realize := ?_ }, ⟨⟨0, [], .nil s0⟩, x0, hx0, ho0⟩, ?_, ?_⟩
-  · rintro t σs owed ⟨⟨k0, tr0, reach⟩, x, hx, rfl⟩ - output t' step
-    obtain ⟨⟨x1, hx1, ho1, hμ1⟩, -⟩ := rankOfO_spec (owe := owe) hx rfl
-    obtain ⟨x', σs', evs, herase, hrel', hmv⟩ := sim x1 σs t output t' hx1 step
-    unfold OweStep at herase
-    rw [ho1] at herase
-    have reach' : ReachFromM arch abi prog tbl runtime s0 t' :=
-      ⟨k0 + 1, tr0 ++ output, by simpa using reach.append (.cons step (.nil t'))⟩
-    rcases hmv with hplus | ⟨rfl, rfl, hlt⟩
-    · obtain ⟨s1, e, es, h1, h2, rfl⟩ := hplus
-      obtain ⟨k, path⟩ := srcSteps_relSeg h2
-      refine ⟨k + 1, e ++ es, σs', _, .cons h1 path, ⟨reach', x', hrel', rfl⟩, ?_,
-        fun hk => absurd hk (Nat.succ_ne_zero k)⟩
-      exact herase
-    · refine ⟨0, [], _, _, .nil _, ⟨reach', x', hrel', rfl⟩, herase, ?_⟩
-      intro _
-      have hle := (rankOfO_spec (owe := owe) hrel' rfl).2 x' hrel' rfl
-      show LexLt (depth t', rankOfO C owe _ t' _) (depth t, rankOfO C owe _ t _)
-      unfold LexLt at hlt ⊢
-      rw [Prod.lex_def] at hlt ⊢
-      simp only at hlt ⊢
-      omega
-  · rintro t σs owed ⟨-, x, hx, rfl⟩ - output final ended
-    exact ends x σs t output final hx ended
-  · rintro t σs owed ⟨-, x, hx, rfl⟩ - nonempty
-    exact realize x σs t hx nonempty
-  · rintro m s owed ⟨reach, x, hx, -⟩
-    exact guarded s0 m s x reach hx
-  · rintro m s owed ⟨-, x, hx, -⟩ noStep noEnd noStop
-    exact dead x s m hx noStep noEnd noStop
-
-/-- **The named premises of the cut hop with a target depth** (`CutPremises` with `StepObD`, and
-what is owed: `EndsObD`, `BootObD`, `RealizeOb`). -/
-structure CutPremisesD (accepted : Prop) (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
-    (tbl : MachEv.AbiTable World) (runtime : Runtime World) (code : FullSsa.Program)
-    (cert : MachRel.Cert) (depth : MachEv.State World → Nat)
-    (owe : Option Nat → State World → MachEv.State World → Trace)
-    (C : Checked (machSem arch abi prog tbl runtime code)) : Prop where
-  rank : accepted → RankOb C
-  determined : accepted → DeterminedOb C
-  start : accepted → StartOb C
-  step : accepted → StepObD C depth owe
-  exit_final : accepted → ExitFinalOb C
-  ends : accepted → EndsObD C owe
-  boot : accepted → BootObD cert C owe
-  dead : accepted → DeadOb arch abi prog tbl runtime code C
-  guard : accepted → GuardOb arch abi prog tbl runtime code C
-  realize : accepted → RealizeOb C owe
-
-theorem cutSoundD_of {accepted : Prop} {cert : MachRel.Cert} {depth : MachEv.State World → Nat}
-    {owe : Option Nat → State World → MachEv.State World → Trace}
-    {C : Checked (machSem arch abi prog tbl runtime code)}
-    (P : CutPremisesD accepted arch abi prog tbl runtime code cert depth owe C) :
-    CutSoundD accepted arch abi prog tbl runtime code cert depth owe :=
-  ⟨fun acc => ⟨C, ⟨P.rank acc, P.start acc, P.determined acc, P.step acc, P.exit_final acc⟩,
-    P.ends acc, P.boot acc, P.dead acc, P.guard acc, P.realize acc⟩⟩
 
 end BeamcProofs.RouteB.Checker.CutDepth

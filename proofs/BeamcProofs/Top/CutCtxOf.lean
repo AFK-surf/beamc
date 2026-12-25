@@ -24,7 +24,7 @@ reads that data off the acceptance and builds `X_g`:
   lowered code, arch, linked program, runtime table, literal addresses: `CutEnv`) fixed by the
   composition, the link the lowered program's (`programLink p t`), the module and base the strict
   route's (`certOf`: `mod_atom`, `baseOf`), the entry list the entry block's parameters (`entryOf`);
-* `certCut low p`: the CUT build's whole-program `MachRel.Cert` (`machSim_cut_run_of`'s `cert`): the
+* `certCut low p`: the CUT build's whole-program `MachRel.Cert`: the
   function record of each lowered function, its row maps empty (the cut walk relates states through
   `CutContract`, not through `FuncCert` rows);
 * **BOOT-FCLINK** (`fcLink_cutCtxOf`): `FcLink X_g fc` for `fc = certCut.funcs g`, by construction;
