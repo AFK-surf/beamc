@@ -1045,7 +1045,7 @@ def main(obligations_file):
          % (len(open_deliver), " ".join(sorted(proved_deliver)) or "-"),
          sum(weight(f[1]) for f in open_deliver),
          "fields mechanical, weights from WEIGHTS; the proved set is marked by hand (lead 12-18 10:21) and checked to be [D] fields"),
-        ("SCOPE-CUTSWITCH: what the CUT headline still lacks (premises of Stmt.endToEndCut's proof)",
+        ("CUT-COMPOSE: what the CUT half of the headline still lacks (premises of Stmt.endToEndCut's proof)",
          len(CUT_COMPOSE_PREMISES), "non-mechanical"),
         ("BACKEND-COMPOSE: premises not statable on main", len(COMPOSE_PREMISES), "non-mechanical"),
         ("ENCODE: EffectOp ops x ISA without a block lemma (%s)" % ", ".join(
@@ -1202,7 +1202,7 @@ def main(obligations_file):
         big = LARGE.get(f[1])
         w, why = WEIGHTS.get(f[1], (1, ""))
         if f[1] in proved_deliver:
-            w, why = 0, "proved by compose_all on the F0 route; the CUT build owes it again: SCOPE-CUTSWITCH premises"
+            w, why = 0, "proved by compose_all on the F0 route; the CUT build owes it again: CUT_COMPOSE_PREMISES"
         print("    %-18s %-24s weight %d%s%s" % (f[1], f[3], w, (" (" + why + ")") if why else "",
                                                 ("  LARGE: " + big) if big else ""))
     print("  evidence (witnessed / on-path; 'no' = not shown):")
@@ -1257,7 +1257,7 @@ def main(obligations_file):
     print("  SPEC-MISMATCH items:")
     for p in SPEC_MISMATCH:
         print("    " + p)
-    print("  SCOPE-CUTSWITCH: what the CUT headline still lacks:")
+    print("  CUT-COMPOSE: what the CUT half of the headline still lacks:")
     for p in CUT_COMPOSE_PREMISES:
         print("    " + p)
     print("  FAILSTOP items:")

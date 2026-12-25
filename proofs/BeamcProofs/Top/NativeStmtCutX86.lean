@@ -31,7 +31,7 @@ The three premises:
 
 The conclusion is under `GuardHopLC`, not the headline's `GuardLC`: `GuardLC` is false at the T8
 call's `CallInd`, which the cut checker accepts. `thunks` has the certified theorem's text, but on a
-CUT object it trusts runtime rows the strict route never reaches (`CUT-RT-EVIDENCE`).
+CUT object it trusts runtime rows the strict route never reaches (measured: `tools/machev-probe/cutrt.md`).
 -/
 
 namespace BeamcProofs.Top.General

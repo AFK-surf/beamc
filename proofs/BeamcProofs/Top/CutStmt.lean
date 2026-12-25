@@ -1,14 +1,12 @@
-import BeamcProofs.Spec.FetchCommute
 import BeamcProofs.Top.General
 
 /-!
-# The headline for the CUT build (`SCOPE-CUTSWITCH`; statement and `CUT-FRONT` V5, `CUT-NATIVE` / `CUT-COMPOSE` LV)
+# The headline for the CUT build (statement and `CUT-FRONT` V5, `CUT-NATIVE` / `CUT-COMPOSE` LV)
 
-`Stmt.endToEnd` speaks about `certifiedMode` only, whose `CUT_SWITCH` bit is 0
+`Stmt.endToEndStrict` speaks about `certifiedMode` only, whose `CUT_SWITCH` bit is 0
 (`cutSwitch_certifiedMode`): a build with `--certified --cut-switch` (selection accepted by Route B,
-`certcheck_mach::check_program_cut`, instead of the strict linear checker) is outside it
-(SCOPE `SCOPE-CUTSWITCH`). This file states the same conclusion for that build, `Stmt.endToEndCut`,
-and proves it from two stage interfaces, `CutObligations`:
+`certcheck_mach::check_program_cut`, instead of the strict linear checker) is outside it. `Top/General.lean` states the same conclusion for that build, `Stmt.endToEndCut`,
+the second conjunct of the headline `Stmt.endToEnd`; this file proves it from two stage interfaces, `CutObligations`:
 
 * `front` (`Stmt.openCut`, `CUT-FRONT`, V5): every stage obligation of a CUT run but the backend composition,
   i.e. what `openObligations_general` gives a certified run, at `cutMode`. Every one of those stages
@@ -33,19 +31,17 @@ and proves it from two stage interfaces, `CutObligations`:
   output is the certified build's (`LiftExportShadowed.lift_program_mode_certified`).
 
 Both are proved (`openCut_all`, `Top/CutFront.lean`; `composeCut_all`, `Top/CutSelHop.lean`), and so is
-`Stmt.endToEndCut` (`endToEndCut_all`, `Top/CutSelHop.lean`). `Stmt.endToEnd` (the pinned headline) does not mention this file.
+`Stmt.endToEndCut` (`endToEndCut_all`, `Top/CutSelHop.lean`). `Stmt.endToEnd` (the pinned headline)
+takes it as its second conjunct (`endToEnd_all`, `Top/Headline.lean`).
 `CutObligations` is proved, and V1b's `CUT-STRUCT-UNCHECKED` is closed (`check_function_cut` refuses on failure, no
-structural premise left). `SCOPE-CUTSWITCH` closes when `Stmt.endToEnd` takes
-`Stmt.endToEndCut` as a conjunct (new pin, statement review, closure diff), and, since a CUT image
-reaches rows the strict route never does (framed calls, collecting rows, `ProgOfImage`'s stack-map and
-saved-register clauses) under the same `ThunkReturnAllX86` / `LoadsImage` premises:
-1. `CUT-RT-EVIDENCE` (SF): the trusted runtime rows those premises use have their evidence on a CUT
-   image (machev-probe / xprobe runs on a `--cut-switch` build);
-2. `CUT-WITNESS` (LV): a CUT build has a non-vacuity witness (a real `--cut-switch` object satisfying
-   the premises).
-With `Stmt.endToEndCut` as a conjunct, `FetchCommuteAtBoot` enters the pinned headline, and the `TCB-ORACLE` row, which says
-it is not in it, changes in the same PR.
-The premises of `Stmt.endToEndCut` are those of `Stmt.endToEnd`'s x86-64 conjunct, with
+structural premise left).
+
+A CUT image reaches runtime rows the strict route never does (framed calls, collecting rows, `ProgOfImage`'s
+stack-map and saved-register clauses) under the same `ThunkReturnAllX86` / `LoadsImage` premises. Those rows are
+measured on `--cut-switch` images (`tools/machev-probe/cutrt.sh`; what was and was not compared: `cutrt.md`).
+What holds only because an operation is not admitted is counted by `CUT-UNADMITTED-ROWS`.
+
+The premises of `Stmt.endToEndCut` are those of `Stmt.endToEndStrict`'s x86-64 conjunct, with
 `FixedModelCut` (the `--cut-switch` driver returns what `compile_program_with` returns at `cutMode`)
 for `FixedModel`, and one more, `FetchCommuteAtBoot` (R-RT-FETCH-COMMUTE): on this build a BIF call may
 return into compiled code, on the strict one every BIF call is a tail call.
@@ -64,12 +60,6 @@ open BeamcProofs.Opt.Extracted
 
 variable {World : Type}
 
-/-- **The CUT build mode**, `build_mode::CERTIFIED_BUILD | build_mode::CUT_SWITCH`: the mode
-`compile_program_certified_cut` (`crates/beamc-core/src/lib.rs`) passes; the driver
-calls it for `--certified --cut-switch` only. -/
-def cutMode : Std.U64 :=
-  BeamcCore.Orch.build_mode.CERTIFIED_BUILD ||| BeamcCore.Orch.build_mode.CUT_SWITCH
-
 theorem certified_cutMode : certified cutMode = true := by
   unfold certified cutMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD
     BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
@@ -81,16 +71,6 @@ theorem cutSwitch_cutMode : cutSwitch cutMode = true := by
     BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
     BeamcCore.Orch.build_mode.CUT_SWITCH
   decide
-
-/-- **The fixed premise of the CUT build** (`META-DRIVER`, as `FixedModel.driverChecked`): when the
-driver run with `--certified --cut-switch` returns an object, it is what the certified orchestration
-returns at `cutMode`, as loaded (`witness` holds the Route B certificates the driver put in). Satisfiable
-as `FixedModel` is (the driver that
-returns exactly `compileProgram cutMode`). -/
-structure FixedModelCut (prod : Production) (target : Target) : Prop where
-  driverChecked : ∀ raw witness obj, prod.driver raw target witness = some obj →
-    ∃ img, prod.compileProgram cutMode (prod.canonicalOrder raw) target witness = some img ∧
-      DriverAgrees obj img
 
 /-- The driver that returns exactly what the certified orchestration returns at `cutMode`. -/
 noncomputable def checkedDriverCut (prod : Production) : Production :=
@@ -120,13 +100,6 @@ theorem CertifiedRunCut.cutChecked {prod : Production} {raw : List (Slice Std.U8
         (code != BeamcCore.Orch.opt_verify.VALID) = false := by
   obtain ⟨_, extra, _, spec, _, _⟩ := run
   exact ⟨_, spec, spec.cutChecked certified_cutMode cutSwitch_cutMode⟩
-
-/-- **R-RT-FETCH-COMMUTE where the CUT statement takes it**: `Runtime.F0FetchCommute` at the pid of every
-process the model boots, under the linked atom names. Not at every pid: the clause speaks of the caller's own
-queue and may be false of another's (`Spec/FetchCommute.lean`). The strict statement does not take it. -/
-def FetchCommuteAtBoot {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World) : Prop :=
-  ∀ call process native, model.boot obj call process native →
-    model.runtime.F0FetchCommute process.pid model.link.names
 
 /-- **The CUT backend composition** (`CUT-NATIVE` + `CUT-COMPOSE`, owner LV): `Stmt.compose` at a CUT
 run, without its `LitSeesOfRun` premise: the prover derives that fact from the run itself
@@ -205,25 +178,6 @@ theorem compilation_sound_at {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBa
   exact resumable_refines_safe_obs hop safe
     (sim.simulates call process native booted point lowEntry)
     (sim.progress call process native booted point lowEntry)
-
-/-- **The headline for the CUT build** (`SCOPE-CUTSWITCH`): `Stmt.endToEnd`'s x86-64 conjunct with
-`FixedModelCut` for `FixedModel` and R-RT-FETCH-COMMUTE at the booted processes (`FetchCommuteAtBoot`). AArch64 is refused by the certified orchestration in both modes
-(`CERT-X86-ONLY`). -/
-def Stmt.endToEndCut : Prop :=
-  ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
-      (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
-      (bootRet : BitVec 64) (literals : ConstArea),
-    FixedModelCut prod .LinuxX86_64 →
-    model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
-      (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
-      x86View (RelocAtX86 obj.relocs) .x86 literals (ThunkReturnAllX86 model bootRet literals) →
-    FetchCommuteAtBoot model →
-    prod.driver raw .LinuxX86_64 witness = some obj →
-    (∀ call process entry, BootArgs obj.funs call.args process →
-      obj.entries call.modAtom call.funAtom call.args.length = some entry →
-      ∃ native, model.boot obj call process native) ∧
-    ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
-      EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source
 
 /-- linux-x86_64, CUT build: a `--cut-switch` driver run refines the source. -/
 theorem endToEndCut_x86 {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World)

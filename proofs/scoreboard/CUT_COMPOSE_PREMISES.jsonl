@@ -7,6 +7,6 @@
 # Closed: CUT-STRUCT-UNCHECKED (#2382); with #2359: CUT-HEAP-BUMP, CUT-SELHOP, CUT-P-START,
 # CUT-P-STEP-HOP, CSR-PHYSREG-ROOT, CUT-P-STEP-SRC, CUT-P-ENDS, CUT-P-BOOT, CUT-P-DEAD, CUT-P-GUARD.
 # What holds only because the certified build does not admit an operation is counted by CUT-UNADMITTED-ROWS (SCOPE_VERIFY.jsonl).
-# Not counted: CUT-WITNESS (non-vacuity), CUT-RT-EVIDENCE (test evidence of trusted rows), BIFCMP-ROW-TRUSTED (a trusted assertion).
+# Not counted: BIFCMP-ROW-TRUSTED (a trusted assertion).
 # The file stays: a new premise of the CUT headline is a row here.
 #kind list keyed
