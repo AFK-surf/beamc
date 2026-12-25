@@ -470,8 +470,8 @@ pub struct CertifiedProgram {
 
 /// The certified build (the mode the top theorems are stated at, `certifiedMode` in
 /// `proofs/BeamcProofs/Top/Pipeline.lean`): `compile_program_with` with the production ends in
-/// mode `CERTIFIED_BUILD`: the one public entry of the certified build, which the driver's
-/// certified path (`--certified`) calls. The orchestration and its
+/// mode `CERTIFIED_BUILD`: the entry the driver's certified path (`--certified`) calls, unless
+/// `--cut-switch` selects `compile_program_certified_cut`. The orchestration and its
 /// ends are crate-private, so no caller can substitute other ends. With the image it returns the
 /// image's literal snapshot (`CertifiedProgram`); a snapshot that cannot be taken fails the build.
 pub fn compile_program_certified(
@@ -479,14 +479,19 @@ pub fn compile_program_certified(
     target: Target,
     program_witness: &witness::ProgramWitness,
 ) -> Result<CertifiedProgram, CompileError> {
+    certified_program(raw_modules, target, program_witness, build_mode::CERTIFIED_BUILD)
+}
+
+/// `compile_program_with` at the production ends in the certified mode `mode`, with the literal
+/// snapshot of the image it returned: the body of both certified entries.
+fn certified_program(
+    raw_modules: &[&[u8]],
+    target: Target,
+    program_witness: &witness::ProgramWitness,
+    mode: u64,
+) -> Result<CertifiedProgram, CompileError> {
     let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
-    match compile_program_with(
-        &SliceModules(raw_modules),
-        target,
-        program_witness,
-        build_mode::CERTIFIED_BUILD,
-        &mut ends,
-    ) {
+    match compile_program_with(&SliceModules(raw_modules), target, program_witness, mode, &mut ends) {
         Ok(program) => {
             let literals = encode::verify::objlits::snapshot(&program)?;
             Ok(CertifiedProgram { program, literals })
@@ -500,21 +505,18 @@ pub fn compile_program_certified(
 /// accepted by Route B (`certcheck_mach::check_program_cut` on `program_witness.cut_certs`)
 /// instead of the strict linear checker. A feature switch until the Lean composition states the
 /// top theorems at this mode (CUT-SWITCH page §1); then it becomes `compile_program_certified`.
-/// Test-only until #1651(b) (the driver's `--cut-switch`, behind its own gates): no
-/// production build calls it.
-#[cfg(test)]
-pub(crate) fn compile_program_certified_cut(
+/// The driver calls it only for `--certified --cut-switch`. As the strict entry, it returns the
+/// image with its literal snapshot, so the driver checks the written object the same way.
+pub fn compile_program_certified_cut(
     raw_modules: &[&[u8]],
     target: Target,
     program_witness: &witness::ProgramWitness,
-) -> Result<encode::CompiledProgram, CompileError> {
-    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
-    compile_program_with(
-        &SliceModules(raw_modules),
+) -> Result<CertifiedProgram, CompileError> {
+    certified_program(
+        raw_modules,
         target,
         program_witness,
         build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD),
-        &mut ends,
     )
 }
 
@@ -715,12 +717,12 @@ mod certified_build_tests {
         assert_eq!(ends.mach.expect("certified build selects"), selected);
     }
 
-    /// CUT-SWITCH (#1651c-(a)): the production certified mode never has the bit; only the
-    /// test-only `with_cut_switch` sets it, and then the selection must be accepted by Route B:
+    /// CUT-SWITCH (#1651): the strict certified mode never has the bit; only
+    /// `with_cut_switch` sets it, and then the selection must be accepted by Route B:
     /// with no certificates (the default witness) it is refused at `cut_check`, fail closed,
     /// where the strict route accepts the same program.
     #[test]
-    fn cut_switch_is_test_only_and_fails_closed() {
+    fn cut_switch_is_off_in_the_strict_mode_and_fails_closed() {
         assert_eq!(build_mode::CERTIFIED_BUILD & build_mode::CUT_SWITCH, 0);
         let cut_mode = build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD);
         assert_ne!(cut_mode & build_mode::CUT_SWITCH, 0);

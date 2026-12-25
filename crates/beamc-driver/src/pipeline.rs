@@ -1887,6 +1887,32 @@ pub fn certified_build() -> bool {
     CERTIFIED_BUILD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static CUT_ROUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// CUT-SWITCH (`--certified --cut-switch`, default off): Route B accepts the certified build's
+/// selection (core `compile_program_certified_cut`, on `beamc-oracle::cut_cert`'s certificates)
+/// instead of the strict linear checker; see `compile_cut` in `lib.rs`. The headline theorem is
+/// stated for the switch off.
+pub fn set_cut_switch(on: bool) {
+    CUT_ROUTE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn cut_switch() -> bool {
+    CUT_ROUTE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The switch chooses a certified build's checker, so without `--certified` it is an error, never
+/// a build that ignores it.
+pub fn cut_switch_check() -> Result<(), crate::CompileError> {
+    if cut_switch() && !certified_build() {
+        return Err(crate::CompileError::new(
+            "cut_switch",
+            "--cut-switch chooses the certified build's checker: add --certified".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A certified build uses no build cache: every cached artifact (IRC witnesses, whole-program
 /// and pre-tree-shake objects, link cache, `v3_cache`, `backend_cache`, Wasm modules) lives in
 /// one `cas::Cas`, so a certified build with a cache is an error, never a silent cache bypass.

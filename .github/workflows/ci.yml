@@ -262,9 +262,9 @@ jobs:
       - name: Boxed-layout SSOT gate (beamrt)
         if: steps.check-paths.outputs.skip != 'true'
         run: bash scripts/check-beamrt-ssot.sh
-      - name: CUT-SWITCH is set only in tests (beamc-core)
+      - name: CUT-SWITCH is set only by --certified --cut-switch
         if: steps.check-paths.outputs.skip != 'true'
-        run: bash scripts/check-cut-switch-unset.sh
+        run: bash scripts/check-cut-switch-unset.sh --self-test
       - name: Test CI main reuse planner
         if: steps.check-paths.outputs.skip != 'true'
         run: |

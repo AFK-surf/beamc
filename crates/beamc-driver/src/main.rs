@@ -26,7 +26,7 @@ const VERSION: &str = env!("BEAMC_VERSION");
 
 const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aarch64|openbsd-x86_64|openbsd-aarch64|wasm32-wasip1|wasm32-unknown-unknown] [-o out] \
 [--emit obj|exe] [--entry mod:fun[/1]] [--tree-shake|--no-tree-shake] [--no-prune-functions] [--keep-module mod[,...]]... \
-[--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--certified] [--cache-dir DIR] [--runtime libbeamrt.a]... \
+[--keep-app app[,...]]... [--app-dir DIR]... [--keep-boot file.boot]... [--no-opt] [--certified [--cut-switch]] [--cache-dir DIR] [--runtime libbeamrt.a]... \
 [--link-extra file]... [--embed app/priv=DIR]... [--boot-arg ARG]... [--timings] [--verify-encoded] [--opt-verify] [--strict-opt-verify] [-V|--version] <module.beam>...
        beamc cache gc --cache-dir DIR --used-since UNIX_SECONDS [--dry-run] [--json] [--force]
 
@@ -115,6 +115,12 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                against the compiled program's tables (verify_object_tables; for
                                an executable the descriptor comes from the driver's entry
                                glue); its other tables and the linker are trusted
+  --cut-switch                 with --certified: Route B's check (certificates the oracle
+                               searches for, checked in core by check_program_cut) accepts the
+                               selected code instead of the strict linear checker; a refusal is
+                               an error, never a strict build. The headline theorem is stated
+                               for the switch off; the one for this build
+                               (Stmt.endToEndCut, x86-64 only) is not part of it yet
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the
@@ -270,6 +276,10 @@ fn main() {
                 beamc_driver::set_certified_build(true);
                 i += 1;
             }
+            "--cut-switch" => {
+                beamc_driver::set_cut_switch(true);
+                i += 1;
+            }
             "--no-opt" => {
                 use_oracle = false;
                 i += 1;
@@ -357,6 +367,7 @@ fn main() {
             }
         }
     }
+    beamc_driver::cut_switch_check().unwrap_or_else(|e| fail(e.message));
     if beamc_driver::certified_build() {
         // Only the `.beam` inputs, the boot data and the baked runtime shape a certified image
         // (CERTIFIED-CLOSED-INPUTS): any other option or environment variable is refused.

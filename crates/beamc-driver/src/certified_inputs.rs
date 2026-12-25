@@ -14,9 +14,11 @@ use std::path::PathBuf;
 /// `.beam` files take part; `--keep-boot` / `--boot-arg` are OTP boot data (V5 12-14 13:18; the
 /// applications' `.app` specs come from the boot script, never from directories: no `--app-dir`,
 /// no `--keep-app`, no `.app` beside the inputs). There is no `--runtime`: the archive is baked
-/// against the baked SHA-256.
+/// against the baked SHA-256. `--cut-switch` only chooses which checker accepts the selection
+/// (default: the strict one).
 pub const ACCEPTED_OPTIONS: &[&str] = &[
     "--certified",
+    "--cut-switch",
     "--target",
     "--emit",
     "--entry",

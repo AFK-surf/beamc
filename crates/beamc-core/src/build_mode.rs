@@ -16,12 +16,12 @@ pub const CERTIFIED_BUILD: u64 = CERTIFIED | OPT_VERIFY;
 /// checker (`mach_verify::linear::check_program_strict`); never both, never either.
 pub const CUT_SWITCH: u64 = 4;
 
-/// `mode` with CUT-SWITCH set: the **only** place a mode gets `CUT_SWITCH`, and test-only
-/// (`#[cfg(test)]`): a non-test build has no way to set the bit through this crate, so no
-/// production build reaches the Route B branch of `compile_program_with`
-/// (`scripts/check-cut-switch-unset.sh` keeps every other mention of `CUT_SWITCH` a read).
-#[cfg(test)]
-pub const fn with_cut_switch(mode: u64) -> u64 {
+/// `mode` with CUT-SWITCH set: the **only** place a mode gets `CUT_SWITCH`. Crate-private, and
+/// its only non-test caller is `compile_program_certified_cut`, which the driver calls only for
+/// `--certified --cut-switch`: no other build reaches the Route B branch of `compile_program_with`
+/// (`scripts/check-cut-switch-unset.sh` checks the callers and keeps every other mention of
+/// `CUT_SWITCH` a read).
+pub(crate) const fn with_cut_switch(mode: u64) -> u64 {
     mode | CUT_SWITCH
 }
 

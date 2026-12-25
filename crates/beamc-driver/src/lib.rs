@@ -36,9 +36,9 @@ pub use cabi_scan::{
     wasm_link_extra_static_nifs,
 };
 pub use pipeline::{
-    certified_build, checked_objects, fresh_build_required, opt_verify_enabled, opt_verify_report, set_certified_build,
-    set_opt_verify, set_strict_opt_verify, set_verify_encoded, verified_outputs, verify_encoded_enabled,
-    Timings,
+    certified_build, checked_objects, cut_switch, cut_switch_check, fresh_build_required, opt_verify_enabled,
+    opt_verify_report, set_certified_build, set_cut_switch, set_opt_verify, set_strict_opt_verify, set_verify_encoded,
+    verified_outputs, verify_encoded_enabled, Timings,
 };
 
 use std::borrow::Cow;
@@ -683,6 +683,7 @@ impl<T> Drop for JoinOnDrop<T> {
 /// Certified build (`--certified`, lead ruling DRIVER-PIPELINE 2026-12-10): the image is exactly
 /// what core `compile_program_certified` returns, the function the top theorems are stated over
 /// (decode, lift, lower, select, encode, attach; the certified build does not run the optimizer).
+/// With `--cut-switch` it is what `compile_program_certified_cut` returns ([`compile_cut`]).
 /// The driver only inflates gzip inputs, puts the modules in [`canonical_module_order`] and
 /// computes the oracle witness, which core validates (untrusted, as everywhere). None of the
 /// driver's own parallel pipeline runs: no function masks (tree-shake keeps whole modules), no
@@ -714,7 +715,11 @@ fn compile_certified(
         ProgramWitness::default()
     };
     t.mark("certified.witness");
-    let certified = beamc_core::compile_program_certified(&inputs, target, &witness)?;
+    let certified = if pipeline::cut_switch() {
+        refused_if_it_panics(|| compile_cut(&inputs, target, witness, t))?
+    } else {
+        beamc_core::compile_program_certified(&inputs, target, &witness)?
+    };
     let (mut program, image) = CertifiedImage::split(certified);
     t.mark("certified.compile_program");
     if defer_on_load {
@@ -732,6 +737,77 @@ fn compile_certified(
     })
 }
 
+/// `--certified --cut-switch`: the oracle's Route B certificates for the selection core makes,
+/// then core's certified build on the same inputs and witness, which accepts the selection only
+/// if `certcheck_mach::check_program_cut` accepts every function's certificate on the segments
+/// core produces itself. The certificates are untrusted. Every refusal is the build's error: there
+/// is no second try with the strict checker.
+fn compile_cut(
+    inputs: &[&[u8]],
+    target: Target,
+    mut witness: ProgramWitness,
+    t: &mut Timings,
+) -> Result<beamc_core::CertifiedProgram, CompileError> {
+    let (low, mach) = beamc_core::certified_selection(inputs, target, &witness)?;
+    let (certs, why) = beamc_oracle::cut_cert::cut_certs_any(&low, &mach);
+    let name = |i: usize| {
+        let atom = |a: u32| mach.atom_table.get(a as usize).map_or("?", |s| s.as_str());
+        mach.functions
+            .get(i)
+            .map_or_else(|| "?".to_string(), |f| format!("{}:{}/{}", atom(f.mod_atom), atom(f.fun_atom), f.arity))
+    };
+    if let Some((i, reason)) = why.iter().enumerate().find_map(|(i, w)| Some((i, w.as_ref()?))) {
+        return Err(CompileError::new(
+            "cut_cert",
+            format!(
+                "--cut-switch: no Route B certificate for {} ({reason}); {} of {} functions have none",
+                name(i),
+                why.iter().flatten().count(),
+                why.len()
+            ),
+        ));
+    }
+    witness.cut_certs = certs;
+    t.mark("certified.cut_certs");
+    beamc_core::compile_program_certified_cut(inputs, target, &witness).map_err(|mut e| {
+        // Core's refusal names no function: run its check again for the message only.
+        if e.stage == "cut_check" {
+            let (i, code) = beamc_core::certcheck_mach::check_program_cut(&low, target, &mach, &witness.cut_certs);
+            e.message = format!("{}: {} (code {code})", e.message, name(i));
+        }
+        e
+    })
+}
+
+/// `build`'s result, or a refusal if it panics: the Route B check may stop on a certificate it
+/// does not expect (a bound it reads past), which refuses the program and makes no image.
+fn refused_if_it_panics<T>(build: impl FnOnce() -> Result<T, CompileError>) -> Result<T, CompileError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_or_else(|payload| {
+        let what = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("no message");
+        Err(CompileError::new("cut_check", format!("--cut-switch: refused, the Route B check panicked: {what}")))
+    })
+}
+
+#[cfg(test)]
+mod cut_switch_panic_tests {
+    use super::{refused_if_it_panics, CompileError};
+
+    #[test]
+    fn a_panic_in_the_route_b_check_is_a_refusal() {
+        let refused = refused_if_it_panics(|| -> Result<(), CompileError> { panic!("index {} out of bounds", 7) });
+        let e = refused.expect_err("a panic makes no image");
+        assert_eq!(e.stage, "cut_check");
+        assert!(e.message.contains("index 7 out of bounds"), "{}", e.message);
+        assert!(refused_if_it_panics(|| Ok(())).is_ok());
+        let own = refused_if_it_panics(|| -> Result<(), _> { Err(CompileError::new("lower", "own".into())) });
+        assert_eq!(own.map_err(|e| e.stage), Err("lower"));
+    }
+}
+
 /// `compile_beams_timed` whose cache writes may still be running: the caller joins the
 /// returned threads (Track 11B-2: they overlap with writing the object).
 #[allow(clippy::too_many_arguments)]
@@ -747,6 +823,7 @@ fn compile_beams_deferred(
     t: &mut Timings,
 ) -> Result<(BuildOutput, Vec<std::thread::JoinHandle<()>>), CompileError> {
     pipeline::certified_cache_check(cache.is_some())?;
+    pipeline::cut_switch_check()?;
     if pipeline::certified_build() {
         return Ok((
             compile_certified(raw, target, use_oracle, defer_on_load, predecoded, t)?,
