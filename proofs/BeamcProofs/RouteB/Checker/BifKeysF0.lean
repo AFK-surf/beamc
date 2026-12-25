@@ -16,7 +16,8 @@ the fact is the certificate's, at each site.
 **Scope**: both premises come from the strict linear checker's acceptance (Narrow's `Checked`), which a
 CUT build (`--certified --cut-switch`) does not run, although `bif_keys` is the CUT checker's own
 function. So `f0Builtin_of_hasKey` does not apply to a CUT run as is: there the fact has to be derived
-from `check_program_cut`'s acceptance.
+from `check_program_cut`'s acceptance. At a direct call it is: `segprod` refuses any other target
+(`E2.call_bif_direct_admitted`, read by `RtOutRun.direct_pair`).
 -/
 
 open Aeneas Aeneas.Std Result
