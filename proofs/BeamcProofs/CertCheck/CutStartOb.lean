@@ -290,7 +290,8 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   · simp only
     rw [knp]
     rfl
-  · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room }
+  · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
+                              moved := st3.moved, past := st3.past }
       (by simp only; exact kenv) (by simp only; exact krd)
     refine envDenote_unbound e0 ?_
     simp only

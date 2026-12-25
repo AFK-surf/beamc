@@ -232,10 +232,10 @@ theorem gcSite_collect_at {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Run
     fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv le g gImm gRoots⟩
   · obtain ⟨l, hm, e, e'⟩ := regAt r hr
     rw [e, e']
-    exact ⟨fun h => gRoots _ hm (guard h), fun v hv => hrep _ hm v (FullRepr.mono le hv)⟩
+    exact ⟨fun h => gRoots _ hm (guard h), fun v hv => hrep _ hm v hv⟩
   · obtain ⟨l, hm', e, e'⟩ := slotAt E ρ φ coh hP ad w hm
     rw [e, e']
-    exact ⟨fun h => gRoots _ hm' (guard h), fun v hv => hrep _ hm' v (FullRepr.mono le hv)⟩
+    exact ⟨fun h => gRoots _ hm' (guard h), fun v hv => hrep _ hm' v hv⟩
 
 /-- **`GcSite` at a collecting row, from root membership**: the machine's step satisfies a
 collecting row that resumes at `pc + 1`, and every producer root is a root of that row
@@ -355,7 +355,7 @@ theorem gcSite_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.
   refine ⟨fun _ => e, fun v hv => ?_⟩
   show FullRepr _ (s'.m.regs r.val) v
   rw [e]
-  exact rk.1 _ _ (FullRepr.mono le hv)
+  exact rk.1 _ _ hv
 
 /-! ## The producer's registers are x86-64's (`ri` ↔ `Arch.x86`) -/
 

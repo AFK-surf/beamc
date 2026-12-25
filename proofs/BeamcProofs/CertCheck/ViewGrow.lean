@@ -327,7 +327,7 @@ theorem storeAbove_of_writeOk {Zn : Zones} {R : Reads} {ar : Arena} {st : MState
     have rs : RegionSame st2 st := hs.1.2.2.2.2.2
     have e0 : st.heap0 = st2.heap0 := rs.2.2.2.2.2.1
     have er : st.room = st2.room := rs.2.2.2.2.2.2.1
-    have eh : st.heap_reg = st2.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2
+    have eh : st.heap_reg = st2.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2.1
     have ec : ρ cur.val = ρ st2.heap0.val + kc.bv := base_off_sound (ρ := fun u => ρ u.val) val hcb
     have hold : RegHolds st st.heap_reg.val cur.val := by
       rw [eh]; exact hs.1.2.1 _ _ (heap_now_holds hcur hcn)
@@ -383,7 +383,7 @@ theorem rises_of_writeOk {Zn : Zones} {R : Reads} {ar : Arena} {st : MState} {E 
   have rs : RegionSame st2 st := hs.1.2.2.2.2.2
   have e0 : st.heap0 = st2.heap0 := rs.2.2.2.2.2.1
   have er : st.room = st2.room := rs.2.2.2.2.2.2.1
-  have eh : st.heap_reg = st2.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2
+  have eh : st.heap_reg = st2.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2.1
   unfold certcheck_mach.heap_reg_rises at h
   rw [hl] at h
   simp only at h
@@ -450,7 +450,7 @@ theorem writes_above {P : WEnv → Prop} {Zn : Zones} {hv : BeamcProofs.Sim.Heap
     rw [← e.2.2]; exact h1
   obtain ⟨-, ⟨hep, rs1⟩, -, hmem, hreg, -⟩ := loop1_spec b1.1 hlv hla h1
   have rs0 : RegionSame st st1 := s01.1.2.2.2.2.2
-  have eh1 : st1.heap_reg = st.heap_reg := rs0.2.2.2.2.2.2.2.2.2.2.2
+  have eh1 : st1.heap_reg = st.heap_reg := rs0.2.2.2.2.2.2.2.2.2.2.2.1
   have hn1 : st1.heap_reg ≠ ssa_sym.sym.NONE := by rw [eh1]; exact hn
   have hH1 : HeapRegFrom ar' st1 := heapRegFrom_step s01.1 b1.1 hH
   rw [← eh1]
@@ -491,7 +491,7 @@ theorem writes_above {P : WEnv → Prop} {Zn : Zones} {hv : BeamcProofs.Sim.Heap
       obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hw
       exact ⟨k, hk, by rw [eh1]; exact hl⟩
     obtain ⟨n0, nr, -, -⟩ := rises_of_writeOk coh1 hL below hn1 hl0 (ok1 k0 (by omega) (by omega) hk0)
-    have eh' : st'.heap_reg = st1.heap_reg := rs1.2.2.2.2.2.2.2.2.2.2.2
+    have eh' : st'.heap_reg = st1.heap_reg := rs1.2.2.2.2.2.2.2.2.2.2.2.1
     have e0' : st'.heap0 = st1.heap0 := rs1.2.2.2.2.2.1
     have er' : st'.room = st1.room := rs1.2.2.2.2.2.2.1
     obtain ⟨⟨y, hy⟩, -⟩ := hH'.2.2 (by rw [e0']; exact n0) (by rw [er']; exact nr) (by rw [eh']; exact hn1)

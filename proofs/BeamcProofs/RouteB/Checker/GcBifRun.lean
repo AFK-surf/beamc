@@ -359,14 +359,16 @@ theorem entry_bif (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : Sta
 
 include S r x86 hg G B frame hop hr hpc hs hT hb hi hte fa2 sT hk cs here in
 set_option maxHeartbeats 3000000 in
-/-- **`StayTgt.gc` at the comparison's step**: the entry words are unchanged. -/
+/-- **`StayTgt.gc` and `.mv` at the comparison's step**: the entry words are unchanged. -/
 theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') {f0 : Nat}
     (init : MachEv.Init P.arch abiReal P.prog f0 (R.T.st 0)) (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1)
     (st' : StayOp cl.op) :
     GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC eC pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0) (R.T.st k.1) (R.T.st k'.1) y
-      (restart ar2 st2 cur2) psT ps' := by
+      (restart ar2 st2 cur2) psT ps' ∧
+    MovedCross (P.X g) eC eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
+      (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps' := by
   have view := view_bif S r x86 hg hop hs hb sT hk here he run st'
   have hmem := memOpen_run hr hpc hs hT hi hte R0 epo ha
   have F := S.fn g hg
@@ -471,6 +473,8 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
   have h := hi
   unfold Iter at h
   rw [hy] at h
+  refine ⟨?_, movedCross_bifcmp CutStepGlue.gcGrows hT hpc hs alive hi hte fa2 sT.at_ hk F.call.lk F.call.lf F.edge.heap
+    F.edge.ret (by rw [eA]; exact (r.mem k.1 (WTrace.hop_in hop).1).al8)⟩
   refine gcTgt_bifcmp CutStepGlue.gcGrows hi hte (by rw [ej]; exact bifcmp_step_true sT.at_ hk)
     (by rw [← e2, hep]) terms alive ?_ (by rw [eA, eP]; exact view) (by rw [eP]; exact M.omem)
     (by rw [← e2]; exact hmem) room ?_

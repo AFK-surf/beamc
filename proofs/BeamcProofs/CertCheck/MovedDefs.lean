@@ -1,0 +1,170 @@
+import BeamcProofs.RouteB.Checker.SideOf
+
+/-!
+# What the walk knows of the values its collections moved (MOVED-OK; G7)
+
+`MState.moved` names, for each epoch a collection opened, the words of root registers there. That a name represents what
+its old word represented is a fact between two epochs, so the walk keeps it as `PastVal`: each closed epoch has a
+valuation of the final arena (`EpochAt`), at which the entries between closed epochs rename right; the entries of the
+current epoch, whose valuation is still open, rename right at the word each name is pinned to.
+
+* `trim hv m`: the machine's view `hv` where it reads the memory `m` its epoch opened with. A closed epoch's valuation
+  takes it as its view: it is the largest view the epoch's loads agree with, so no valuation has to be named.
+* `EpochAt`: what a look (`MovedWords`) uses of one epoch; `PastVal`: of every closed one, and the names so far.
+* `PastVal.close`: the current epoch closes; `PastVal.keep`: a step inside it.
+-/
+
+open Aeneas Aeneas.Std Result ControlFlow
+
+namespace BeamcProofs.CertCheck.MovedWords
+
+open BeamcCore.CertCheck
+open BeamcProofs.Sim (HeapView FullRepr LaneRepr Memory)
+open BeamcProofs.SsaSym (Env denote valLane)
+open BeamcProofs.SsaSym.Ext (absArena)
+open BeamcProofs.SsaSym.W
+open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal applyWrites)
+open BeamcProofs.RouteB.Cut.Word (ValSem)
+
+abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
+abbrev P := certcheck_mach.path_check.P
+
+/-! ## One epoch -/
+
+/-- Every pair `(n, k)` of the seed: word node `k` represents the value node `n` in the epoch's view. -/
+def SeedOK (V : Env) (Ew : WEnv) (ρ : Nat → BitVec 64) (a : Arena) (seed : List (U32 × U32)) : Prop :=
+  ∀ p ∈ seed, ∀ v, denote (absArena a) V p.1.val = some v → LaneRepr Ew.view (valLane v) (ρ p.2.val) v
+
+theorem seedOK_nil {V : Env} {Ew : WEnv} {ρ : Nat → BitVec 64} {a : Arena} : SeedOK V Ew ρ a [] :=
+  fun _ h => absurd h List.not_mem_nil
+
+/-- The epoch's allocations, if it has any: its writes `mem` over its memory `M`, from `heap0` up to `heap`, are what
+the machine's view `hv` reads there. -/
+def RegionOK (ρ : Nat → BitVec 64) (hv : HeapView) (M : BeamcProofs.Sim.Memory) (mem : List (U32 × U8 × U32))
+    (heap heap0 : U32) (room : I64) : Prop :=
+  heap ≠ ssa_sym.sym.NONE → heap0 ≠ ssa_sym.sym.NONE → 0 < room.val →
+    (∀ x ∈ mem, x.2.1 = 8#u8) ∧ room.val < 2 ^ 63 - 1 ∧ (ρ heap0.val).toNat ≤ (ρ heap.val).toNat ∧
+      (ρ heap0.val).toNat % 8 = 0 ∧ ∀ x, (ρ heap0.val).toNat ≤ x → x + 8 ≤ (ρ heap.val).toNat →
+        hv.stable x = BeamcProofs.Sim.Memory.words (applyWrites ρ M mem) x
+
+/-- **What the search uses of epoch `e`** of the record `ps`, at the final arena `a`: a valuation `(Ew, ρ)` of it, the
+view `hv` where the epoch ended and the memory `M` it began with. -/
+structure EpochAt (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (ps : P) (e : U32) (Ew : WEnv)
+    (ρ : Nat → BitVec 64) (hv : HeapView) (M : BeamcProofs.Sim.Memory) : Prop where
+  pv : PathVal (wArena a) Ew ρ
+  vsem : ValSem f V a Ew
+  vle : Ew.view.Le hv
+  wfrom : ∀ lits alv, certcheck_mach.path_check.lits_at ps e = ok lits →
+    certcheck_mach.path_check.alive_at ps e = ok alv → ∀ seed : Slice (U32 × U32), SeedOK V Ew ρ a seed.val →
+    ∀ (ar arW : Arena) (u w : U32) (work work1 : U64), certcheck_word.wexpand_from ar lits
+      (alloc.vec.Vec.deref alv) seed u e work = ok (w, arW, work1) → w ≠ ssa_sym.sym.NONE →
+    arW.nodes.val <+: a.nodes.val → arW.overflow = false →
+    ∀ x, denote (absArena a) V u.val = some x → LaneRepr Ew.view (valLane x) (ρ w.val) x
+  now : e = ps.epoch → RegionOK ρ hv M ps.mem.val ps.heap ps.heap0 ps.room
+  past : e ≠ ps.epoch → ∀ p ∈ ps.past.val, p.epoch = e → RegionOK ρ hv M p.mem.val p.heap p.heap0 p.room
+
+/-! ## The machine's view where it reads the epoch's memory -/
+
+/-- **`hv` where it reads `m`**: the words of `hv` that `m` holds. -/
+def trim (hv : HeapView) (m : Memory) : HeapView :=
+  { hv with stable := fun a => if hv.stable a = Memory.words m a then hv.stable a else none }
+
+theorem trim_le {hv : HeapView} {m : Memory} : (trim hv m).Le hv := by
+  refine ⟨fun a x h => ?_, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩, rfl⟩
+  simp only [trim] at h
+  split at h
+  · exact h
+  · cases h
+
+theorem trim_mem {hv : HeapView} {m : Memory} {a : Nat} {x : UInt64} (h : (trim hv m).stable a = some x) :
+    Memory.words m a = some x := by
+  simp only [trim] at h
+  split at h
+  · rename_i e; rw [← e]; exact h
+  · cases h
+
+/-- Every view below `hv` that `m` holds is below `trim hv m`. -/
+theorem le_trim {v hv : HeapView} {m : Memory} (le : v.Le hv)
+    (hm : ∀ a x, v.stable a = some x → Memory.words m a = some x) : v.Le (trim hv m) := by
+  refine ⟨fun a x h => ?_, le.2.1, le.2.2⟩
+  have e : hv.stable a = Memory.words m a := by rw [le.1 a x h, hm a x h]
+  simp only [trim]
+  rw [if_pos e]
+  exact le.1 a x h
+
+theorem trim_mono {hv hv' : HeapView} {m : Memory} (le : hv.Le hv') : (trim hv m).Le (trim hv' m) :=
+  le_trim ⟨fun a x h => le.1 a x (trim_le.1 a x h), le.2.1, le.2.2⟩ fun _ _ h => trim_mem h
+
+/-! ## The closed epochs -/
+
+/-- **What the walk knows of its closed epochs**, those before `cur`, at the final arena `a` of the record `q`: each has
+a valuation (`EpochAt`), and an entry `(e, w, k)` of `mv` renames right: what `w` represented where epoch `e - 1` ended,
+`k` represents where `e` opened. For the open epoch `cur` this is said at the word `k` is pinned to, in its view `v`. -/
+def PastVal (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (q : P) (mv : List (U32 × U32 × U32)) (cur : U32)
+    (npin : Nat → Option (BitVec 64)) (v : HeapView) : Prop :=
+  ∃ (Ev : Nat → WEnv) (rv : Nat → Nat → BitVec 64) (hv : Nat → HeapView) (Mv : Nat → Memory),
+    (∀ e : U32, e.val < cur.val → EpochAt f V a q e (Ev e.val) (rv e.val) (hv e.val) (Mv e.val)) ∧
+    ∀ m ∈ mv, 0 < m.1.val →
+      (m.1.val < cur.val → ∀ x, FullRepr (hv (m.1.val - 1)) (rv (m.1.val - 1) m.2.1.val) x →
+        FullRepr (Ev m.1.val).view (rv m.1.val m.2.2.val) x) ∧
+      (m.1.val = cur.val → ∃ b, npin m.2.2.val = some b ∧
+        ∀ x, FullRepr (hv (cur.val - 1)) (rv (cur.val - 1) m.2.1.val) x → FullRepr v b x)
+
+section Past
+variable {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {a : Arena} {q : P} {mv : List (U32 × U32 × U32)} {cur : U32}
+  {npin npin' : Nat → Option (BitVec 64)} {v v' : HeapView}
+
+/-- At the walk's start: no epoch is closed, nothing is named. -/
+theorem pastVal_nil (E0 : WEnv) (h : cur.val = 0) : PastVal f V a q [] cur npin v := by
+  refine ⟨fun _ => E0, fun _ _ => 0, fun _ => v, fun _ => fun _ => 0, fun e he => ?_, fun _ hm => ?_⟩
+  · omega
+  · cases hm
+
+/-- **A step inside the epoch**: the pins stay and the view grows. -/
+theorem PastVal.keep (h : PastVal f V a q mv cur npin v) (hp : ∀ x, npin' x = npin x) (le : v.Le v') :
+    PastVal f V a q mv cur npin' v' := by
+  obtain ⟨Ev, rv, hv, Mv, hE, hm⟩ := h
+  refine ⟨Ev, rv, hv, Mv, hE, fun m hmem h0 => ⟨(hm m hmem h0).1, fun e => ?_⟩⟩
+  obtain ⟨b, hb, r⟩ := (hm m hmem h0).2 e
+  exact ⟨b, (hp _).trans hb, fun x hx => FullRepr.mono le (r x hx)⟩
+
+/-- **The epoch closes** at a valuation `(E, ρ)` that has the pinned words, in a view above the one the names were
+right in, and the next one opens with the names `nw`. -/
+theorem PastVal.close (h : PastVal f V a q mv cur npin v) {cur' : U32} (hc : cur'.val = cur.val + 1) {E : WEnv}
+    {ρ : Nat → BitVec 64} {hvc : HeapView} {M : Memory} (hE : EpochAt f V a q cur E ρ hvc M) (le : v.Le E.view)
+    (pins : ∀ x w, npin x = some w → ρ x = w) (up : ∀ m ∈ mv, m.1.val ≤ cur.val) {nw : List (U32 × U32 × U32)}
+    (new : ∀ m ∈ nw, m.1.val = cur'.val ∧ ∃ b, npin' m.2.2.val = some b ∧
+      ∀ x, FullRepr hvc (ρ m.2.1.val) x → FullRepr v' b x) :
+    PastVal f V a q (mv ++ nw) cur' npin' v' := by
+  obtain ⟨Ev, rv, hv, Mv, hP, hm⟩ := h
+  refine ⟨fun n => if n = cur.val then E else Ev n, fun n => if n = cur.val then ρ else rv n,
+    fun n => if n = cur.val then hvc else hv n, fun n => if n = cur.val then M else Mv n, fun e he => ?_,
+    fun m hmem h0 => ?_⟩
+  · by_cases hx : e.val = cur.val
+    · obtain rfl : e = cur := UScalar.eq_of_val_eq hx
+      simp only [if_true]
+      exact hE
+    · simp only [if_neg hx]
+      exact hP e (by omega)
+  · rcases List.mem_append.mp hmem with hm0 | hm0
+    · have u := up m hm0
+      refine ⟨fun _ x hx => ?_, fun e => by omega⟩
+      have n1 : ¬ m.1.val - 1 = cur.val := by omega
+      simp only [if_neg n1] at hx
+      by_cases hc1 : m.1.val = cur.val
+      · obtain ⟨b, hb, r⟩ := (hm m hm0 h0).2 hc1
+        simp only [if_pos hc1]
+        rw [pins _ _ hb]
+        rw [hc1] at hx
+        exact FullRepr.mono le (r x hx)
+      · simp only [if_neg hc1]
+        exact (hm m hm0 h0).1 (by omega) x hx
+    · obtain ⟨e1, b, hb, r⟩ := new m hm0
+      refine ⟨fun lt => by omega, fun _ => ⟨b, hb, fun x hx => r x ?_⟩⟩
+      have n1 : cur'.val - 1 = cur.val := by omega
+      simp only [n1, if_true] at hx
+      exact hx
+
+end Past
+
+end BeamcProofs.CertCheck.MovedWords

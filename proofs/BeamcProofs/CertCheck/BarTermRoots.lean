@@ -40,7 +40,7 @@ theorem termLane_of_boundary {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar
     (out : BoundaryOut R lits ar st roots saved en carry true ar1 st1 ar2 stA) (no2 : ar2.overflow = false)
     (term : ∀ x, TermVal ar2 st1.terms.val x → ∀ t v, vn x.val = some (t, v) → t = .Term) :
     TermLane ar2 roots stA.regs.val carry.val vn := by
-  obtain ⟨v, T, G, Z, rfl, -, -, -, -, hcar, g12, hlen, hreg, -⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, rfl, -, -, -, -, hcar, g12, hlen, hreg, -⟩ := out
   have no1 := BeamcProofs.CertCheck.WalkGcStep.no_back g12.2.1 no2
   have nov : ∀ {i : Nat} {w : WNode} {G : Prop}, (wArena ar2)[i]? = some w → isValueNode w = false →
       ((wArena ar2)[i]?.any isValueNode) = true → G := by
@@ -83,7 +83,7 @@ theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : Sta
     · exact .inl h
     · exact .inr h
   have grow : y.1.nodes.val <+: ar2.nodes.val ∧ st1.terms = y.2.1.terms := by
-    obtain ⟨_, _, _, _, -, -, ch, -, -, -, g12, -⟩ := out
+    obtain ⟨_, _, _, _, _, _, -, -, ch, -, -, -, g12, -⟩ := out
     exact ⟨pre.trans (ch.1.1.1.trans g12.1), ch.1.2.2.2.2.2.2.2.1.trans hterms⟩
   exact termLane_of_boundary out no2 fun x hx t v hvn =>
     termVal_lane envT typed link vo.2.2.2.1 preS leaf

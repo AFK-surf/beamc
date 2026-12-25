@@ -164,6 +164,9 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
   pb h as ⟨ar7, stH, hpv⟩ with hh1
   pb h as ⟨stH2, hp0⟩ with hh2
   pb h as ⟨stH3, rm⟩ with hh3
+  pb h as mv with hmv
+  pb h as pst with hpst
+  obtain ⟨rfl, rfl⟩ := handed_moved hh1 hh2 hh3 hmv hpst
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   have hstart : StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 work1 ar40
       { st2 with epoch_regs := v11 } v13 v15 l1 :=

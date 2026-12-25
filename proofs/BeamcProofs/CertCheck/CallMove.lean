@@ -113,6 +113,7 @@ structure CallPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (
     (st : certcheck_mach.MState) (cur : certcheck_mach.Cursor) (step : Std.U32)
     (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (st2 : certcheck_mach.MState) (cur2 : certcheck_mach.Cursor) : Prop where
   op : OpenPrem X W pin ci σt σt' (restart ar2 st2 cur2) ps'
+  mv : MovedCross X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps'
   sia : BeamcProofs.CertCheck.Walk.InArena (ar2, st2)
   nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)
   nnv2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2)
@@ -155,6 +156,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
   nofail := fun _ _ _ h => by cases h
   br := fun _ _ _ h => by cases h
   op := fun _ => P.op
+  mv := fun _ => P.mv
   gc := fun _ h => by cases h
   bar := by
     intro step' o' imm' args' e

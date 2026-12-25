@@ -66,6 +66,8 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (coh : CohAtP (CutEnvV X entryCsr pin ma Zn npin y psT) Zn (Reads.ofState (seen X W ci σt y).m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin psT.lits (y.1, y.2.1))
     (zin : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn) (al : AliveIn y.1 psT y.2.1.epoch)
+    (mvi : MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ma)
     (lk : X.LinkOk) (lf : X.LitFacts)
     {arS0 arE arF : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psE : certcheck_mach.path_check.P} {wS0 wE : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) {hpx : pi.val < X.cert.paths.val.length}
@@ -83,8 +85,8 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
         entryCsr st4 arF psF E ρ ∧
       EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ ∧
       E.spEntry = pin.sp ∧ E.ctx = pin.ctx := by
-  obtain ⟨st4, er, hepS, hmem, preY, nn⟩ := src_end_st R gcG ht hs hpc hsg hi
-  obtain ⟨hlog, -, -, -⟩ := end_epochs R ht hs hpc hsg hi
+  obtain ⟨st4, er, hepS, hmem, preY, nn, hmv⟩ := src_end_st R gcG ht hs hpc hsg hi
+  obtain ⟨hlog, -, rk, -⟩ := end_epochs R ht hs hpc hsg hi
   have g0 : Fr arS0 arF := (PathGrows.gt_src_walk _ hwalk).trans g
   have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
     simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
@@ -109,7 +111,17 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     obtain ⟨-, h4, h5⟩ := h3 a w hz
     exact ⟨h1.trans h4, lt_of_le_of_lt h5 (BitVec.isLt _)⟩
   have linkF := (ValLinkV.grow preE vin link).1
-  obtain ⟨E, ρ, ev, ec, spc⟩ := end_val er hepS hmem hlog (hF.trans (src_walk_held hwalk nb)) coh4 fa0 pre0 fF
+  have hh : Held psF = Held psS0 := hF.trans (src_walk_held hwalk nb)
+  have hL : BeamcProofs.SsaSym.Ext.Log psF = BeamcProofs.SsaSym.Ext.Log psT := (congrArg Prod.fst hh).trans hlog
+  simp only [BeamcProofs.SsaSym.Ext.Log, Prod.mk.injEq] at hL
+  have hmF : psF.moved.val = y.2.1.moved.val := by
+    have e1 : psF.moved = psS0.moved := congrArg (fun x => x.2.2.2.2.2.2.1) hh
+    have k1 := (BeamcProofs.CertCheck.TagsWalk.step_facts er.step.1).2.1
+    have k2 := (BeamcProofs.CertCheck.TagsWalk.step_facts cs).2.1
+    simp only at k1 k2
+    rw [e1, hmv, ← k1, k2]
+  obtain ⟨E, ρ, ev, ec, spc⟩ := end_val er hepS hmem hlog hh
+    (srcStart_seed hs) coh4 fa0 pre0 fF
     BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h k => congrFun h.1.1.1 k) envT hnames.2
     (fun j t v hj h => linkF j t v (lt_of_lt_of_le hj pre0.length_le) h) hH hA hhr
     (fun hn => by rw [hreg' hn]; exact al8)
@@ -119,6 +131,18 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
       rw [if_pos ⟨h1, h2⟩]
       show _ = BeamcProofs.Sim.Memory.words (seen X W ci σt y).m.mem a
       rw [seen_mem])
+    (fun ls h => by
+      rw [BeamcProofs.CertCheck.WalkRecord.lits_at_val h, hL.2.2.2.1, hL.2.1]
+      refine congrArg (·.val) (BeamcProofs.CertCheck.WalkRecord.lastOf_none fun x hx hh => ?_)
+      have := rk.2.1 x hx
+      rw [hh, hep] at this
+      omega)
+    (mv := y.2.1.moved.val)
+    (by
+      rw [hep]
+      exact fun m hm => mvi m hm arS0 psS0 wS0 hs arF psF Es fF pre0 hh envT hlit hnames fun j t v hj h =>
+        linkF j t v (lt_of_lt_of_le hj (pre4.trans pre0).length_le) h)
+    (fun m hm _ => by rw [← hmF]; exact hm)
   exact ⟨st4, E, ρ, er, ev, ec.mono fun E h => ⟨h.1.1.2.2, h.1.1.2.1⟩,
     spc _ _ fun E h => ⟨h.1.1.2.1, h.1.1.2.2⟩⟩
 
@@ -166,17 +190,17 @@ theorem path_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi c
         npin entryCsr st4 arF psE E ρ ∧
       EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ ∧
       ExitMatch Es arF ρ (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ts e := by
-  obtain ⟨Zn, vn, npin, coh, zin, -, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   obtain ⟨Es, arT, σ1, tr, t, envT, hlit, hnames, link, vin, st1, er1, pk1, frT, finE, hstep, safe, sound, ety⟩ :=
     src_exit R gcG hA ht hpc hsg hi coh al src nl fa lk lf BeamcProofs.CertCheck.BootShape.termLane stat hs hpx hwalk
   have g : Fr arE arF := PathGrows.gt_exit_ok _ hex
   have bdF : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
     simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
     have := fF.2.1; omega
-  obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al lk lf hs hwalk (fun _ h => by cases h)
+  obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk (fun _ h => by cases h)
     rfl g fF envT hlit hnames link vin hreg hret al8
   exact ⟨npin, Es, arT, σ1, tr, t, st4, E, ρ, envT, st1, er1, pk1, hstep, safe, frT, finE, g.2 fF.1.2.2.1 bdF, sound,
     ety, er, ev, ec, exit_ok_sound BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm hex fF.1.2.2.1 bdF ev.pv ev.hep
-      ev.vsem ev.lt ev.vle ev.asound ev.ws⟩
+      ev.vsem ev.lt ev.vle ev.asound ev.moved ev.ws⟩
 
 end BeamcProofs.CertCheck.CutWalk
