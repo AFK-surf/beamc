@@ -5,6 +5,7 @@ import BeamcProofs.Top.CutEntryTerms
 import BeamcProofs.Top.CutProg
 import BeamcProofs.Top.EntriesRun
 import BeamcProofs.Top.ImageFuns
+import BeamcProofs.Top.LitAddr
 import BeamcProofs.Top.NativeAheadInstX86
 import BeamcProofs.Top.NativeXRetFactsX86
 
@@ -16,11 +17,11 @@ import BeamcProofs.Top.NativeXRetFactsX86
 
 * `instEnv`, `linkedX86_inst`: the environment, and `LinkedX86` of it;
 * `hp_lowOf`, `wfTyped_lowOf`, `exports_lowOf`: `progStat_of`'s facts of the source program;
-* `ver_of_accepts`, `fits_of_accepts`, `linkOk_inst`, `litFacts_inst`: the fields of `FnOwes` of the same names;
+* `ver_of_accepts`, `fits_of_accepts`, `linkOk_inst`, `litFacts_inst`, `takes_inst`: the fields
+  of `FnOwes` of the same names;
 * `packedSem_inst`, `unpackMfa_fields`, `atomName_inst`: the fields `sem`, `unpack` and `atoms` of `ResolverKey.Keys`.
 
-The environment gives no literal an address: the cut route refuses every literal `LeaSym` (reason 73,
-`CUT_LITERAL_LEA`).
+The environment gives each literal the code names its linked address (`General.litAddr`).
 Premise of `exports_lowOf`: the runtime reads the lowered program's atom names (`names`), which the composition has
 from the loader (`RuntimeAtomsAgree.names`, as `compose_all`).
 -/
@@ -211,48 +212,63 @@ end
 
 /-! ## The instance's environment -/
 
-/-- **The environment of the instance `i`'s whole program**: the lowered program's names, no literal address. When the
-cut route admits literal addresses, `litAddr` becomes the linked one (`General.litAddr`) and `litFacts_inst` its
-facts; `CutHeapAhead.FollowedProg` does not name it, so no statement there changes. -/
-noncomputable def instEnv (i : MachEvInst) (runtime : Runtime World) (lowered : FullSsa.Program) (st : Stages) :
-    CutEnv World where
+/-- **The environment of the instance `i`'s whole program**: the lowered program's names, and the linked addresses of
+the literals the code names (`General.litAddr`). -/
+noncomputable def instEnv (i : MachEvInst) (runtime : Runtime World) (lowered : FullSsa.Program) (st : Stages)
+    (dataAddr : String → Option (BitVec 64)) : CutEnv World where
   runtime := runtime
   code := lowered
   names := ExtCtx.ofProgram (lowOf st)
   arch := i.arch
   prog := i.prog
   tbl := i.tbl World
-  litAddr := fun _ => none
+  litAddr := litAddr st dataAddr
 
 section
 variable {i : MachEvInst} {runtime : Runtime World} {lowered : FullSsa.Program} {st : Stages}
-  {p : ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+  {dataAddr : String → Option (BitVec 64)}
+  {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
-/-- `FnOwes.link`: only the module is left to show, no literal having an address. -/
+/-- `FnOwes.link`: the module, and the word a literal's `LeaSym` writes (`litAddr_syms` at `instX86`). -/
 theorem linkOk_inst (mod : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0)
+    (syms : ∀ g (n : U32) a, litAddr st dataAddr n.val = some a → (i.prog.consts g).syms (.Literal n) = a)
+    {p : ssa.SsaProgram}
     {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Target} {certs : Slice certfmt.Cert}
     {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData} (hd : d.Accepts low target st.mach certs sigs g) :
-    (cutCtxOf (instEnv i runtime lowered st) p t g d).LinkOk where
+    (cutCtxOf (instEnv i runtime lowered st dataAddr) p t g d).LinkOk where
   modm := by
     show i.prog.modAtom g = d.lf.ssa.mod_atom.val
     rw [mod, hd.mf, ← modAtom_of_accepts hd]
     rfl
-  lit := fun _ _ h => by cases h
+  lit := fun n a h => syms g n a h
 
-/-- `FnOwes.lits`: no literal has an address. -/
-theorem litFacts_inst {g : Nat} {d : CutFnData} :
-    (cutCtxOf (instEnv i runtime lowered st) p t g d).LitFacts where
-  index := fun _ h => by cases h
-  repr := fun _ _ _ h => by cases h
-  ptr := fun _ _ h => by cases h
+/-- `FnOwes.lits`: the run's own literal facts (`LitSeesOfRun`, `LitPtrOfRun`). -/
+theorem litFacts_inst {literals : ConstArea} (area : i.prog.literals = literals)
+    (sees : LitSeesOfRun st dataAddr literals) (ptr : LitPtrOfRun st dataAddr) {g : Nat} {d : CutFnData} :
+    (cutCtxOf (instEnv i runtime lowered st dataAddr) (lowOf st) t g d).LitFacts where
+  index := fun _ h => litAddr_lt h
+  repr := fun _ _ _ h val _ view => litAddr_repr sees h (by rw [← area]; exact view) val
+  ptr := fun _ _ h => litAddr_ptr ptr h
+
+/-- `FnOwes.takes`: every literal the code takes the address of is linked, its kinds covered. -/
+theorem takes_inst {literals : ConstArea} (kinds : LitKindsX86 st) (sees : LitSeesOfRun st dataAddr literals)
+    {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Target} {certs : Slice certfmt.Cert}
+    {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData} (hd : d.Accepts low target st.mach certs sigs g) (n : U32)
+    (h : BeamcProofs.RouteB.Checker.LitLeaves.TakesLit d.mf n) :
+    ((instEnv i runtime lowered st dataAddr).litAddr n.val).isSome = true := by
+  obtain ⟨r, hm⟩ := h
+  obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp hm
+  exact litAddr_isSome sees ⟨⟨g, d.mf, k, r, hd.mf, hk⟩, kinds g d.mf hd.mf k r n hk⟩
 
 end
 
 /-! ## The resolver's row and names (`ResolverKey.Keys`) -/
 
 /-- `Keys.sem`: the packed resolver's row reads the instance's own decoding and exports. -/
-theorem packedSem_inst (i : MachEvInst) (runtime : Runtime World) (lowered : FullSsa.Program) (st : Stages) :
-    ((instEnv i runtime lowered st).tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed i.unpack) i.exportOf :=
+theorem packedSem_inst (i : MachEvInst) (runtime : Runtime World) (lowered : FullSsa.Program) (st : Stages)
+    (dataAddr : String → Option (BitVec 64)) :
+    ((instEnv i runtime lowered st dataAddr).tbl.row (.thunk .applyMfaPacked)).sem =
+      .applyMfa (.packed i.unpack) i.exportOf :=
   rfl
 
 /-- `Keys.unpack`, at `instX86`'s decoding. -/
@@ -275,7 +291,7 @@ theorem linkedX86_inst {obj : Image} {st : Stages} {bootRet : BitVec 64} {litera
     (enc : EncodedRunX86 World obj st bootRet literals addrOf final out w sites steps rets)
     (runtime : Runtime World) (lowered : FullSsa.Program) :
     LinkedX86 (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
-      runtime lowered st) st.mach where
+      runtime lowered st addrOf) st.mach where
   arch := rfl
   funcs := rfl
   frame := fun _ => rfl
