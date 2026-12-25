@@ -2950,6 +2950,9 @@ impl FnLift {
                 self.regs[0] = Some(d);
             }
             OP_CALL_LAST | OP_CALL_ONLY => {
+                if !self.hstack.is_empty() {
+                    return Err(self.err(input, "tail call inside an exception handler region", idx));
+                }
                 let n = uval(&a[0]) as u32;
                 let callee = self.local_callee(input, label_of(&a[1]), idx)?;
                 let args = self.x_args(input, n, idx)?;
@@ -2971,6 +2974,9 @@ impl FnLift {
                 self.regs[0] = Some(d);
             }
             OP_CALL_EXT_LAST | OP_CALL_EXT_ONLY => {
+                if !self.hstack.is_empty() {
+                    return Err(self.err(input, "tail call inside an exception handler region", idx));
+                }
                 let n = uval(&a[0]) as u32;
                 let args = self.x_args(input, n, idx)?;
                 let target = self.call_target(self.import(input, &a[1]));
@@ -3456,6 +3462,9 @@ impl FnLift {
                 self.regs[0] = Some(d);
             }
             OP_APPLY_LAST => {
+                if !self.hstack.is_empty() {
+                    return Err(self.err(input, "tail call inside an exception handler region", idx));
+                }
                 let n = uval(&a[0]) as u32;
                 let args = self.x_args(input, n, idx)?;
                 let mv = self.reg_val(input, n, idx)?;

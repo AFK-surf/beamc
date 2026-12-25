@@ -433,6 +433,15 @@ theorem lift_named_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_named_call at run
   reduce_at run
+  -- refused while a handler is open
+  obtain ⟨empty, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases empty
+  case false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact (Steps.refl good).lifted
+  simp only [↓reduceIte] at run
   obtain ⟨a0, a0Run, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨n, nRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨n32, n32Run, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -513,7 +522,15 @@ theorem lift_local_tail_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_named_call at run
   rcases isLocal with rfl | rfl <;> reduce_at run <;>
-  · obtain ⟨a0, a0Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  · obtain ⟨empty, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases empty
+    case false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact (Steps.refl good).lifted
+    simp only [↓reduceIte] at run
+    obtain ⟨a0, a0Run, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨n, nRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨n32, n32Run, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨a1, a1Run, run⟩ := (bind_eq_ok _ _ _).mp run

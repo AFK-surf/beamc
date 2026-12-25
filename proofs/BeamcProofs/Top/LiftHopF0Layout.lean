@@ -349,6 +349,8 @@ theorem call_ext_only_regs {s after : FnLift} {input : LiftInput} {idx b skip : 
     (first : ins.args.val[0]? = some (.Unsigned n))
     (run : FnLift.lift_instr s input idx b = ok (.Ok skip, after)) :
     (UScalar.cast .U32 n).val ≤ s.regs.val.length := by
+  have flag := LiftTailDispatch.no_handler
+    (LiftTailDispatch.tail_dispatch_empty atIdx (.inr (.inr (.inr (.inl op)))) run)
   unfold FnLift.lift_instr at run
   obtain ⟨ins', indexed, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨inside, insEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ indexed
@@ -365,6 +367,8 @@ theorem call_ext_only_regs {s after : FnLift} {input : LiftInput} {idx b skip : 
   | Ok _ =>
     unfold FnLift.lift_named_call at callRun
     reduce_at callRun
+    rw [flag, bind_ok] at callRun
+    simp only [↓reduceIte] at callRun
     obtain ⟨ba, baRun, callRun⟩ := (bind_eq_ok _ _ _).mp callRun
     obtain ⟨_, baAt⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ baRun
     have baEq : ba = .Unsigned n := by

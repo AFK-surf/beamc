@@ -3913,9 +3913,16 @@ private theorem named_tail_relocated {base delta : U32} {source shifted after mo
     obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2
     obtain rfl := (Prod.mk.inj (Result.ok_injective other)).2
     exact terminate_same_relocated pair ended movedEnded
+  have flag := LiftTailDispatch.no_handler (LiftTailDispatch.named_tail_empty which run)
+  have movedFlag := LiftTailDispatch.no_handler (LiftTailDispatch.named_tail_empty which other)
   rcases which with h | h | h | h
   all_goals rw [h] at run other
   all_goals unfold FnLift.lift_named_call at run other
+  all_goals
+    change Std.bind (alloc.vec.Vec.is_empty _) _ = _ at run other
+    rw [flag, bind_ok] at run
+    rw [movedFlag, bind_ok] at other
+    simp only [↓reduceIte] at run other
   all_goals
     change Std.bind (Slice.index_usize args 0#usize) _ = _ at run other
     obtain ⟨_, nArg, run⟩ := (bind_eq_ok _ _ _).mp run

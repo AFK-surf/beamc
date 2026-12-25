@@ -21,7 +21,7 @@ theorem external_tail_dispatch (state resolvedState : FnLift) (input : LiftInput
     {callee : ssa.program.Callee} {target : ssa.lift.CallTarget}
     {args : alloc.vec.Vec ssa.ValId} {current : U32} {row : ssa.SsaBlock}
     (atIndex : input.m.code.val[index.val]? = some ins)
-    (opcode : ins.opcode = 8#u16 ∨ ins.opcode = 78#u16)
+    (opcode : ins.opcode = 8#u16 ∨ ins.opcode = 78#u16) (handlers : state.hstack.val = [])
     (arityOperand : ins.args.val[0]? = some (.Unsigned arity))
     (importOperand : ins.args.val[1]? = some imported)
     (readArgs : FnLift.x_args state input (UScalar.cast .U32 arity) index = ok (.Ok args))
@@ -59,24 +59,29 @@ theorem external_tail_dispatch (state resolvedState : FnLift) (input : LiftInput
       rcases opcode with op | op <;> rw [op]
       all_goals
         change (do
-          let raw ← Slice.index_usize operands 0#usize
-          let arity ← BeamcCore.Lift.ssa.lift.uval raw
-          let arity32 ← lift (UScalar.cast .U32 arity)
-          let result ← FnLift.x_args state input arity32 index
-          let flow ← core.result.Result.Insts.CoreOpsTry.branch result
-          match flow with
-          | .Continue args =>
-            let imp ← Slice.index_usize operands 1#usize
-            let callee ← FnLift.import state input imp
-            let (selected, withAtoms) ← FnLift.call_target state callee
-            let (blocks, restore) ← lift (alloc.vec.Vec.deref_mut withAtoms.blocks)
-            let (output, current) ← ssa.lift.finish_tail_call blocks withAtoms.cur selected args
-            ok (core.result.Result.Ok (), { withAtoms with blocks := restore output, cur := current })
-          | .Break residual =>
-            let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Unit (core.convert.FromSame CompileError) residual
-            ok (err, state)) = _
-        simp [readArity, readImport, readArgs, resolved, selected, finish, lift,
+          let empty ← alloc.vec.Vec.is_empty state.hstack
+          if empty then do
+              let raw ← Slice.index_usize operands 0#usize
+              let arity ← BeamcCore.Lift.ssa.lift.uval raw
+              let arity32 ← lift (UScalar.cast .U32 arity)
+              let result ← FnLift.x_args state input arity32 index
+              let flow ← core.result.Result.Insts.CoreOpsTry.branch result
+              match flow with
+              | .Continue args =>
+                let imp ← Slice.index_usize operands 1#usize
+                let callee ← FnLift.import state input imp
+                let (selected, withAtoms) ← FnLift.call_target state callee
+                let (blocks, restore) ← lift (alloc.vec.Vec.deref_mut withAtoms.blocks)
+                let (output, current) ← ssa.lift.finish_tail_call blocks withAtoms.cur selected args
+                ok (core.result.Result.Ok (), { withAtoms with blocks := restore output, cur := current })
+              | .Break residual =>
+                let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame CompileError) residual
+                ok (err, state)
+          else do
+              let error ← FnLift.err state input (toStr "tail call inside an exception handler region") index
+              ok (core.result.Result.Err error, state)) = _
+        simp [LiftTailDispatch.no_handler handlers, readArity, readImport, readArgs, resolved, selected, finish, lift,
           BeamcCore.Lift.ssa.lift.uval, core.result.Result.Insts.CoreOpsTry.branch,
           alloc.vec.Vec.deref_mut, after]
     unfold FnLift.lift_instr

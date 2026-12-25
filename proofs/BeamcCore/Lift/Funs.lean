@@ -20690,41 +20690,49 @@ def ssa.lift.FnLift.lift_apply_or_make_fun
           Unit (core.convert.FromSame CompileError) residual
       ok (r1, self)
   | 113#uscalar =>
-    let ba ← Slice.index_usize a 0#usize
-    let i ← ssa.lift.uval ba
-    let n ← lift (UScalar.cast .U32 i)
-    let r ← ssa.lift.FnLift.x_args self input n idx
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let r1 ← ssa.lift.FnLift.reg_val self input n idx
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let i1 ← n + 1#u32
-        let r2 ← ssa.lift.FnLift.reg_val self input i1 idx
-        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        match cf2 with
-        | core.ops.control_flow.ControlFlow.Continue val2 =>
-          let self1 ←
-            ssa.lift.FnLift.terminate self (ssa.SsaTerm.TailCallApply val1 val2
-              val)
-          ok (core.result.Result.Ok (), self1)
+    let b ← alloc.vec.Vec.is_empty self.hstack
+    if b
+    then
+      let ba ← Slice.index_usize a 0#usize
+      let i ← ssa.lift.uval ba
+      let n ← lift (UScalar.cast .U32 i)
+      let r ← ssa.lift.FnLift.x_args self input n idx
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let r1 ← ssa.lift.FnLift.reg_val self input n idx
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let i1 ← n + 1#u32
+          let r2 ← ssa.lift.FnLift.reg_val self input i1 idx
+          let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+          match cf2 with
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let self1 ←
+              ssa.lift.FnLift.terminate self (ssa.SsaTerm.TailCallApply val1
+                val2 val)
+            ok (core.result.Result.Ok (), self1)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r3 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame CompileError) residual
+            ok (r3, self)
         | core.ops.control_flow.ControlFlow.Break residual =>
-          let r3 ←
+          let r2 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               Unit (core.convert.FromSame CompileError) residual
-          ok (r3, self)
+          ok (r2, self)
       | core.ops.control_flow.ControlFlow.Break residual =>
-        let r2 ←
+        let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
-        ok (r2, self)
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame CompileError) residual
-      ok (r1, self)
+        ok (r1, self)
+    else
+      let ce ←
+        ssa.lift.FnLift.err self input (toStr
+          "tail call inside an exception handler region") idx
+      ok (core.result.Result.Err ce, self)
   | 171#uscalar =>
     let ba ← Slice.index_usize a 0#usize
     let i ← ssa.lift.uval ba
@@ -24171,65 +24179,83 @@ def ssa.lift.FnLift.lift_named_call
           Unit (core.convert.FromSame CompileError) residual
       ok (r1, self)
   | 5#uscalar =>
-    let ba ← Slice.index_usize a 0#usize
-    let i ← ssa.lift.uval ba
-    let n ← lift (UScalar.cast .U32 i)
-    let ba1 ← Slice.index_usize a 1#usize
-    let i1 ← ssa.lift.label_of ba1
-    let r ← ssa.lift.FnLift.local_callee self input i1 idx
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let r1 ← ssa.lift.FnLift.x_args self input n idx
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut self.blocks)
-        let (s1, o) ←
-          ssa.lift.finish_tail_call s self.cur (ssa.lift.CallTarget.Direct val)
-            val1
-        let v := deref_mut_back s1
-        ok (core.result.Result.Ok (), { self with blocks := v, cur := o })
+    let b ← alloc.vec.Vec.is_empty self.hstack
+    if b
+    then
+      let ba ← Slice.index_usize a 0#usize
+      let i ← ssa.lift.uval ba
+      let n ← lift (UScalar.cast .U32 i)
+      let ba1 ← Slice.index_usize a 1#usize
+      let i1 ← ssa.lift.label_of ba1
+      let r ← ssa.lift.FnLift.local_callee self input i1 idx
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let r1 ← ssa.lift.FnLift.x_args self input n idx
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let (s, deref_mut_back) ←
+            lift (alloc.vec.Vec.deref_mut self.blocks)
+          let (s1, o) ←
+            ssa.lift.finish_tail_call s self.cur (ssa.lift.CallTarget.Direct
+              val) val1
+          let v := deref_mut_back s1
+          ok (core.result.Result.Ok (), { self with blocks := v, cur := o })
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+          ok (r2, self)
       | core.ops.control_flow.ControlFlow.Break residual =>
-        let r2 ←
+        let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
-        ok (r2, self)
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame CompileError) residual
-      ok (r1, self)
+        ok (r1, self)
+    else
+      let ce ←
+        ssa.lift.FnLift.err self input (toStr
+          "tail call inside an exception handler region") idx
+      ok (core.result.Result.Err ce, self)
   | 6#uscalar =>
-    let ba ← Slice.index_usize a 0#usize
-    let i ← ssa.lift.uval ba
-    let n ← lift (UScalar.cast .U32 i)
-    let ba1 ← Slice.index_usize a 1#usize
-    let i1 ← ssa.lift.label_of ba1
-    let r ← ssa.lift.FnLift.local_callee self input i1 idx
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let r1 ← ssa.lift.FnLift.x_args self input n idx
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut self.blocks)
-        let (s1, o) ←
-          ssa.lift.finish_tail_call s self.cur (ssa.lift.CallTarget.Direct val)
-            val1
-        let v := deref_mut_back s1
-        ok (core.result.Result.Ok (), { self with blocks := v, cur := o })
+    let b ← alloc.vec.Vec.is_empty self.hstack
+    if b
+    then
+      let ba ← Slice.index_usize a 0#usize
+      let i ← ssa.lift.uval ba
+      let n ← lift (UScalar.cast .U32 i)
+      let ba1 ← Slice.index_usize a 1#usize
+      let i1 ← ssa.lift.label_of ba1
+      let r ← ssa.lift.FnLift.local_callee self input i1 idx
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let r1 ← ssa.lift.FnLift.x_args self input n idx
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let (s, deref_mut_back) ←
+            lift (alloc.vec.Vec.deref_mut self.blocks)
+          let (s1, o) ←
+            ssa.lift.finish_tail_call s self.cur (ssa.lift.CallTarget.Direct
+              val) val1
+          let v := deref_mut_back s1
+          ok (core.result.Result.Ok (), { self with blocks := v, cur := o })
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+          ok (r2, self)
       | core.ops.control_flow.ControlFlow.Break residual =>
-        let r2 ←
+        let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
-        ok (r2, self)
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame CompileError) residual
-      ok (r1, self)
+        ok (r1, self)
+    else
+      let ce ←
+        ssa.lift.FnLift.err self input (toStr
+          "tail call inside an exception handler region") idx
+      ok (core.result.Result.Err ce, self)
   | 7#uscalar =>
     let ba ← Slice.index_usize a 0#usize
     let i ← ssa.lift.uval ba
@@ -24265,45 +24291,61 @@ def ssa.lift.FnLift.lift_named_call
           Unit (core.convert.FromSame CompileError) residual
       ok (r1, self)
   | 8#uscalar =>
-    let ba ← Slice.index_usize a 0#usize
-    let i ← ssa.lift.uval ba
-    let n ← lift (UScalar.cast .U32 i)
-    let r ← ssa.lift.FnLift.x_args self input n idx
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let ba1 ← Slice.index_usize a 1#usize
-      let c ← ssa.lift.FnLift.import self input ba1
-      let (target, self1) ← ssa.lift.FnLift.call_target self c
-      let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut self1.blocks)
-      let (s1, o) ← ssa.lift.finish_tail_call s self1.cur target val
-      let v := deref_mut_back s1
-      ok (core.result.Result.Ok (), { self1 with blocks := v, cur := o })
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame CompileError) residual
-      ok (r1, self)
+    let b ← alloc.vec.Vec.is_empty self.hstack
+    if b
+    then
+      let ba ← Slice.index_usize a 0#usize
+      let i ← ssa.lift.uval ba
+      let n ← lift (UScalar.cast .U32 i)
+      let r ← ssa.lift.FnLift.x_args self input n idx
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let ba1 ← Slice.index_usize a 1#usize
+        let c ← ssa.lift.FnLift.import self input ba1
+        let (target, self1) ← ssa.lift.FnLift.call_target self c
+        let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut self1.blocks)
+        let (s1, o) ← ssa.lift.finish_tail_call s self1.cur target val
+        let v := deref_mut_back s1
+        ok (core.result.Result.Ok (), { self1 with blocks := v, cur := o })
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+        ok (r1, self)
+    else
+      let ce ←
+        ssa.lift.FnLift.err self input (toStr
+          "tail call inside an exception handler region") idx
+      ok (core.result.Result.Err ce, self)
   | 78#uscalar =>
-    let ba ← Slice.index_usize a 0#usize
-    let i ← ssa.lift.uval ba
-    let n ← lift (UScalar.cast .U32 i)
-    let r ← ssa.lift.FnLift.x_args self input n idx
-    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-    match cf with
-    | core.ops.control_flow.ControlFlow.Continue val =>
-      let ba1 ← Slice.index_usize a 1#usize
-      let c ← ssa.lift.FnLift.import self input ba1
-      let (target, self1) ← ssa.lift.FnLift.call_target self c
-      let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut self1.blocks)
-      let (s1, o) ← ssa.lift.finish_tail_call s self1.cur target val
-      let v := deref_mut_back s1
-      ok (core.result.Result.Ok (), { self1 with blocks := v, cur := o })
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      let r1 ←
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame CompileError) residual
-      ok (r1, self)
+    let b ← alloc.vec.Vec.is_empty self.hstack
+    if b
+    then
+      let ba ← Slice.index_usize a 0#usize
+      let i ← ssa.lift.uval ba
+      let n ← lift (UScalar.cast .U32 i)
+      let r ← ssa.lift.FnLift.x_args self input n idx
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue val =>
+        let ba1 ← Slice.index_usize a 1#usize
+        let c ← ssa.lift.FnLift.import self input ba1
+        let (target, self1) ← ssa.lift.FnLift.call_target self c
+        let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut self1.blocks)
+        let (s1, o) ← ssa.lift.finish_tail_call s self1.cur target val
+        let v := deref_mut_back s1
+        ok (core.result.Result.Ok (), { self1 with blocks := v, cur := o })
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame CompileError) residual
+        ok (r1, self)
+    else
+      let ce ←
+        ssa.lift.FnLift.err self input (toStr
+          "tail call inside an exception handler region") idx
+      ok (core.result.Result.Err ce, self)
   | 9#uscalar =>
     let ba ← Slice.index_usize a 0#usize
     let r ← ssa.lift.FnLift.bif_mfa self input ba idx
