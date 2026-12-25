@@ -271,6 +271,12 @@ inductive RaiseSource (runtime : Runtime World) (source : LiftGuard.SourceProgra
       args.mapM (FullBeam.Src.read s.frame.regs) = some values →
       op.eval runtime s.currentModule s.process values = .failed exc s.process [] →
       RaiseSource runtime source s exc
+  /-- An instruction that names the class, the reason and the stack trace itself (`func_info`). -/
+  | explicit {cls : ExcClass} {reasonOp traceOp : FullBeam.Src} {reason trace : FullVal} :
+      source.fetch s.frame.point = some (.reference (.raise cls reasonOp traceOp)) →
+      reasonOp.read s.frame.regs = some reason →
+      traceOp.read s.frame.regs = some trace →
+      RaiseSource runtime source s ⟨cls, reason, trace⟩
 
 theorem RaiseSource.run {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {s : State World} {exception : Exception} (site : RaiseSource runtime source s exception) :
@@ -287,6 +293,9 @@ theorem RaiseSource.run {runtime : Runtime World} {source : LiftGuard.SourceProg
     rw [LiftGuard.source_fetch_reference runtime source s fetched]
     simp only [FullBeam.exec, read, failed]
     cases s.raise exception <;> rfl
+  | explicit fetched reasonRead traceRead =>
+    rw [LiftGuard.source_fetch_reference runtime source s fetched]
+    simp only [FullBeam.exec, reasonRead, traceRead]
 
 /-- A linked raise instruction faults with its real operands. An exception
 edge is present precisely on the protected forms supported here. -/
@@ -330,22 +339,5 @@ theorem RaiseInstruction.run {runtime : Runtime World} {program : LiftSsaExt.Pro
   | caught fetched read failed =>
     rw [LiftSsaExt.caught_primitive_step runtime program s fetched read failed]
     rfl
-
-/-- A raise may first materialize its arguments. The resulting exception
-either enters a linked local handler or uses the shared saved-frame unwind. -/
-inductive RaiseTarget (runtime : Runtime World) (program : LiftSsaExt.Program)
-    (s t : State World) (exception : Exception) : Prop
-  | saved {ready : State World} {setupEvents : Trace} :
-      Prefix runtime program t ready setupEvents →
-      s.frame.handlers = [] → t.frame.handlers = [] →
-      RaiseInstruction runtime program ready exception none →
-      RaiseTarget runtime program s t exception
-  | current {ready : State World} {setupEvents : Trace}
-      {handler : Handler} {outer : List Handler} {edge : LiftSsaExt.ExceptionTarget} :
-      Prefix runtime program t ready setupEvents →
-      s.frame.handlers = handler :: outer → t.frame.handlers = [] →
-      RaiseInstruction runtime program ready exception (some edge) →
-      handler.kind = edge.kind →
-      RaiseTarget runtime program s t exception
 
 end BeamcProofs.Sim.BeamToSsa.LiftBranchTrace

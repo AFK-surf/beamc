@@ -1,7 +1,7 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftB0BifTrampoline
 import BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
-import BeamcProofs.Top.ExcEdgeLanding
+import BeamcProofs.Top.LiftHandlerLanding
 
 /-! # BIF calls inside a `try`/`catch`, lift side (the caught route)
 
@@ -343,9 +343,10 @@ theorem bif_caught_site
     rw [← Nat.add_sub_cancel' grown]; exact callAt
   have op : ExcEdgeOp site (site.offset + (rowF.instrs.val.length - site.prefixRow.instrs.val.length)) :=
     ⟨ready, edged, after, site.bytecode, site.block, next, old, rowF.instrs.val.length, _, excRun, growsRead,
-      hstackR, labelsR, readyActive, growsTail, emission, callAtJ, rfl, by rw [site.offsetEq]; omega⟩
-  obtain ⟨target, caught, kindEq⟩ := exc_edge_row_landing setting codeFits site op keptCall
-    (ordinary := .CallBif d mg fg vals none) (edge := new) rfl sourceHandler uncaught
+      regsR, hstackR, labelsR, readyActive, growsTail, emission, callAtJ, rfl, by rw [site.offsetEq]; omega⟩
+  obtain ⟨target, caught, -, meet⟩ := exc_edge_row_meets setting codeFits site op keptCall (edge := new) rfl
+    sourceHandler (tgt := readyT.frame)
+    (by have moved := congrArg Point.modAtom doneT.point; exact moved) doneT.startRegisters
   rw [lower_call_bif_caught caught lowered] at atCode
   have targetAt : program.fetch readyT.frame.point = some (.caughtCall (.callImport mg.val fg.val
       (vals.val.map (CoreToFullSsa.operand site.entry.params.val))
@@ -376,7 +377,7 @@ theorem bif_caught_site
     omega
   have freshD : ready.val_types.val.length ≤ d.val := by rw [dVal]; exact typesLe
   exact .bifImportCaught fetched srcsRead runs setup targetAt targetRead sameModule targetBuiltin sourceHandler
-    site.handlers.2.1 kindEq invoked (fun value _ =>
+    site.handlers.2.1 meet invoked (fun value _ =>
       ⟨s.frame.regs.write dst.beamSlot value, rfl,
         LiftPrimDispatchSites.FramePlacement.prim_write_successor (value := value) site doneT stopAt
           within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc) targetPcA dstRange

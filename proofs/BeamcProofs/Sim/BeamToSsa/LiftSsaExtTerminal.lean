@@ -82,7 +82,10 @@ private theorem finish_tail_terminal (p : Program) (s : State World) (returns : 
 private theorem reference_terminal (runtime : Runtime World) (p : Program) (s : State World)
     (block : FullSsa.Block) : MarksFinal (exec runtime p s (.reference block)) := by
   cases block with
-  | ext body => simpa only [exec] using exec_terminal runtime p.tables s (.ext body)
+  | ext body =>
+    cases body with
+    | nifStart => exact finish_tail_terminal _ _ _ _ (exec_terminal runtime p.tables s _)
+    | _ => simpa only [exec] using exec_terminal runtime p.tables s _
   | prim body => simpa only [exec] using exec_terminal runtime p.tables s (.prim body)
   | control term =>
     cases term with

@@ -373,7 +373,7 @@ theorem handler_prim_site_rel
     · obtain rfl := failKeeps _ good _ _ _ _ (.inl outcome)
       obtain rfl := failKeeps _ good _ _ _ _ (.inr ran)
       exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
-        (LiftBranchTrace.RaiseTarget.saved setup sourceClear site.handlers.2.1
+        (LiftMixed.RaiseTarget.saved setup sourceClear site.handlers.2.1
           (LiftBranchTrace.RaiseInstruction.primitive targetAtPc shape targetRead (evalT.trans ran)))
     · exact absurd bad safe
   | some old =>
@@ -399,9 +399,11 @@ theorem handler_prim_site_rel
       rw [← Nat.add_sub_cancel' grown]; exact primAt
     have excOp : ExcEdgeOp site (site.offset + (rowF.instrs.val.length - site.prefixRow.instrs.val.length)) :=
       ⟨readState, edged, after, site.bytecode, site.block, next, old, rowF.instrs.val.length, _, excRun,
-        growsRead, hstackR, labelsR, readyActive, growsTail, emission, primAtJ, rfl, by rw [site.offsetEq]; omega⟩
-    obtain ⟨target, caught, kindEq⟩ := exc_edge_row_landing_of_edge setting codeFits site excOp keptPrim
-      (edge := new) rfl sourceHandler uncaught
+        growsRead, regsR, hstackR, labelsR, readyActive, growsTail, emission, primAtJ, rfl,
+        by rw [site.offsetEq]; omega⟩
+    obtain ⟨target, caught, -, meet⟩ := exc_edge_row_meets setting codeFits site excOp keptPrim (edge := new) rfl
+      sourceHandler (tgt := ready.frame)
+      (by have moved := congrArg Point.modAtom done.point; exact moved) done.startRegisters
     have rowEq := (lowerOf _ _ _ lowered).2 new target rfl caught
     rw [writes] at rowEq
     have caughtAt : program.fetch ready.frame.point = some (.caughtPrimitive (.reference top) tops
@@ -414,8 +416,8 @@ theorem handler_prim_site_rel
     · obtain rfl := failKeeps _ good _ _ _ _ (.inl outcome)
       obtain rfl := failKeeps _ good _ _ _ _ (.inr ran)
       exact .raises (LiftBranchTrace.RaiseSource.primitive fetched srcsRead outcome)
-        (LiftBranchTrace.RaiseTarget.current setup sourceHandler site.handlers.2.1
-          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead (evalT.trans ran)) kindEq)
+        (LiftMixed.RaiseTarget.current setup sourceHandler site.handlers.2.1
+          (LiftBranchTrace.RaiseInstruction.caught caughtAt targetRead (evalT.trans ran)) meet)
     · exact absurd bad safe
 
 /-- `handler_prim_site_rel` for a row that holds the source primitive on operands that read the source values. -/

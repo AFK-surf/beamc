@@ -1,5 +1,6 @@
 import BeamcProofs.Top.LiftB0FunCalls
 import BeamcProofs.Top.LiftB0Resolve
+import BeamcProofs.Top.LiftExecOutcome
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Sim.BeamToSsa.LiftStopSites
 import BeamcProofs.Top.LiftHopF0Layout
@@ -7,8 +8,8 @@ import BeamcProofs.Top.LiftHopF0Layout
 /-! # funs/apply: the fault end of a closure call is a stop site (`call_fun` 75, `call_fun2` 178)
 
 A closure call whose dispatch fails (`badfun`, `badarity`, an undefined exported closure:
-`LiftIndirect.Resolution … (.fault exc)`) raises at the call. With no handler in the frame and none
-saved on the stack (`F0Unhandled`), the raise unwinds to a process exit. The target faults alike
+`LiftIndirect.Resolution … (.fault exc)`) raises at the call. When the step does not continue, no handler
+catches the raise, in the frame or on the stack, and it unwinds to a process exit. The target faults alike
 (`LiftB0Resolve.resolution_transfer_fault`: the faults depend only on the callee's shape, the arity
 and the export table's classification) and exits with the same exception
 (`LiftReverse.StopSite.indirect_fault_exit`). This gives `PlacedOk`'s stop half for the closure
@@ -25,14 +26,36 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 variable {World : Type}
 
-/-- A raise from a handler-free frame over a handler-free stack exits the process. -/
-theorem raise_exits {runtime : Runtime World} (s : State World) (exc : Exception)
-    (clear : s.frame.handlers = [])
-    (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = []) :
-    ∃ tr final, ((s.charge runtime 1).2.raise exc) = .done tr final := by
-  obtain ⟨tr, final, done⟩ :=
-    LiftF0Sites.unwind_done (s.charge runtime 1).2.process exc s.stack s.frame clear stackClear
-  exact ⟨tr, final, by simpa [State.raise, State.charge] using done⟩
+theorem next_prepend {step : TracedStep (State World)} {events : Trace} {s' : State World}
+    (next : step = .next events s') (pre : Trace) : step.prepend pre = .next (pre ++ events) s' := by
+  rw [next]
+  rfl
+
+/-- A faulting dispatch that does not continue ends the run: its raise found no handler. -/
+theorem fault_exits {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s t : State World}
+    {values : List FullVal} {sourceMode targetMode : CallMode} {callee : LiftIndirect.Callee}
+    {call : FullSsa.Term} {exc : Exception}
+    (pair : LiftIndirect.CallPair source s t values sourceMode targetMode callee call)
+    (beamFault : LiftIndirect.Resolution runtime source.tables.exports source.tables.funs values callee (.fault exc))
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') :
+    ∃ tr final, unwind (s.charge runtime 1).2.process exc s.frame s.stack = .done tr final := by
+  rcases LiftExecOutcome.unwind_cases (s.charge runtime 1).2.process exc s.stack s.frame with
+    ⟨events, s', next⟩ | done
+  · exact (noNext _ s' ((pair.source_fault beamFault).trans (next_prepend next _))).elim
+  · exact done
+
+/-- A builtin that raises at a call that does not continue ends the run. -/
+theorem builtin_raise_exits {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s : State World}
+    {exc : Exception} {world : World} {bifTrace events : Trace}
+    (src : LiftGuard.sourceStep runtime source s = (((State.raise ({ (s.charge runtime 1).2 with
+      process := { (s.charge runtime 1).2.process with world } }) exc).prepend bifTrace).prepend events).prepend
+        (s.charge runtime 1).1)
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') :
+    ∃ tr final, unwind { (s.charge runtime 1).2.process with world } exc s.frame s.stack = .done tr final := by
+  rcases LiftExecOutcome.unwind_cases { (s.charge runtime 1).2.process with world } exc s.stack s.frame with
+    ⟨tr, s', next⟩ | done
+  · exact (noNext _ s' (src.trans (next_prepend (next_prepend (next_prepend next _) _) _))).elim
+  · exact done
 
 /-- **A faulting closure dispatch is a stop site.** The call pair and the target's call row at
 `t`, the source's fault, the export tables classifying alike, and no handler on either side. -/
@@ -48,11 +71,13 @@ theorem fault_stop {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     (reverse : ∀ m index e', program.tables.funs m index = some e' →
       ∃ e, source.tables.funs m index = some e ∧ e.signature = e'.signature)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s')
     (agree : StatesAgree core program s t) :
     LiftReverse.StopSite runtime program t (LiftGuard.sourceStep runtime source s) := by
   have ssaFault := LiftB0Resolve.resolution_transfer_fault (tgtFuns := program.tables.funs) beamFault classes reverse
-  obtain ⟨tr, final, done⟩ := raise_exits (runtime := runtime) s exc sourceClear stackClear
+  obtain ⟨tr, final, beam⟩ := fault_exits pair beamFault noNext
+  have done : (s.charge runtime 1).2.raise exc = .done tr final := by
+    simpa [State.raise, State.charge] using beam
   have exits : LiftGuard.sourceStep runtime source s =
       .done (callee.faultTrace runtime s values ++ tr) final := by
     rw [pair.source_fault beamFault, done]
@@ -121,7 +146,6 @@ theorem unwrapped_stop {runtime : Runtime World} {source : LiftGuard.SourceProgr
     (reverse : ∀ m index e', program.tables.funs m index = some e' →
       ∃ e, source.tables.funs m index = some e ∧ e.signature = e'.signature)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
     (agree : StatesAgree core program s t) (sameModule : s.currentModule = t.currentModule)
     (noNext : ∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s')
     (notStuck : LiftGuard.sourceStep runtime source s ≠ .stuck)
@@ -141,7 +165,13 @@ theorem unwrapped_stop {runtime : Runtime World} {source : LiftGuard.SourceProgr
   | fault exc =>
     have ssaFault := LiftB0Resolve.resolution_transfer_unwrapped_other (tgtFuns := program.tables.funs)
       (by intro _ _ h; cases h) unwrapped classes reverse
-    obtain ⟨tr, final, done⟩ := LiftF0Sites.unwind_done ((s.charge runtime 1).2.charge runtime cost).2.process exc s.stack s.frame sourceClear stackClear
+    obtain ⟨tr, final, done⟩ : ∃ tr final,
+        unwind ((s.charge runtime 1).2.charge runtime cost).2.process exc s.frame s.stack = .done tr final := by
+      rcases LiftExecOutcome.unwind_cases ((s.charge runtime 1).2.charge runtime cost).2.process exc s.stack
+        s.frame with ⟨tr, s', next⟩ | done
+      · exact (noNext _ s' (step.trans
+          (next_prepend (next_prepend (next_prepend (next_prepend next _) _) _) _))).elim
+      · exact done
     have exits : LiftGuard.sourceStep runtime source s =
         .done ((s.charge runtime 1).1 ++ (callee.events values ++ (((s.charge runtime 1).2.charge runtime cost).1 ++ (evs ++ tr)))) final := by
       rw [step]
@@ -162,8 +192,16 @@ theorem unwrapped_stop {runtime : Runtime World} {source : LiftGuard.SourceProgr
           (outcome, { ((s.charge runtime 1).2.charge runtime cost).2.process with world }, bifTrace) := Runtime.callBif_of_bifStep invoked
       cases outcome with
       | raised exc =>
-        obtain ⟨events, final, exits⟩ :=
-          LiftF0Sites.unwind_done { ((s.charge runtime 1).2.charge runtime cost).2.process with world } exc s.stack s.frame sourceClear stackClear
+        simp only [LiftIndirect.Outcome.exec] at step
+        rw [sourceCall] at step
+        obtain ⟨events, final, exits⟩ : ∃ events final, unwind
+            { ((s.charge runtime 1).2.charge runtime cost).2.process with world } exc s.frame s.stack =
+              .done events final := by
+          rcases LiftExecOutcome.unwind_cases { ((s.charge runtime 1).2.charge runtime cost).2.process with world }
+            exc s.stack s.frame with ⟨tr, s', next⟩ | done
+          · exact (noNext _ s' (step.trans (next_prepend (next_prepend (next_prepend (next_prepend
+              (next_prepend next _) _) _) _) _))).elim
+          · exact done
         exact LiftReverse.StopSite.indirect_unwrapped_builtin_raise pair fetched unwrapped ssaBuiltin agree
           sameModule sourceClear targetClear invoked exits
       | returned value =>
@@ -231,7 +269,6 @@ theorem keep_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
     (reverse : ∀ m index e', program.tables.funs m index = some e' →
       ∃ e, source.tables.funs m index = some e ∧ e.signature = e'.signature)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
     (agree : StatesAgree core program s t) (sameModule : s.currentModule = t.currentModule)
     (noNext : ∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s')
     (notStuck : LiftGuard.sourceStep runtime source s ≠ .stuck) :
@@ -247,7 +284,7 @@ theorem keep_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
       rw [step, enters.execute]
       simp [enterCall, TracedStep.prepend]
     exact noNext e s' h
-  · exact fault_stop pair fetched fault classes reverse sourceClear targetClear stackClear agree
+  · exact fault_stop pair fetched fault classes reverse sourceClear targetClear noNext agree
   · cases target with
     | closure m f captures =>
       have targetBuiltin : program.tables.exports m f values.length = .builtin := by
@@ -269,13 +306,15 @@ theorem keep_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
             rw [src]; simp [returnCall, TracedStep.prepend]
           exact noNext e s' h
         | raised exc =>
-          obtain ⟨events, final, exits⟩ :=
-            LiftF0Sites.unwind_done { (s.charge runtime 1).2.process with world } exc s.stack s.frame
-              sourceClear stackClear
+          have src := step.trans ((LiftIndirect.ExportTarget.closure (values := values) m f captures).execute
+            runtime source.tables.exports source.tables.funs s (.keep 0))
+          rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, exported,
+            show (s.charge runtime 1).2.currentModule = s.currentModule from rfl, called] at src
+          obtain ⟨events, final, exits⟩ := builtin_raise_exits src noNext
           exact LiftReverse.StopSite.export_builtin_raise
             (.closure funArg funOp args operands captures sourceAt valuesRead targetRead fnRead funRead notApply)
             fetched agree sameModule exported targetBuiltin sourceClear targetClear invoked rfl exits
-  · exact unwrapped_stop pair fetched unwrapped classes reverse sourceClear targetClear stackClear agree sameModule
+  · exact unwrapped_stop pair fetched unwrapped classes reverse sourceClear targetClear agree sameModule
       noNext notStuck (fun h => nomatch h)
 
 /-- **A closure tail call (the folded `tailClosure`) that does not continue is a stop site.** The
@@ -296,7 +335,6 @@ theorem tail_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
     (reverse : ∀ m index e', program.tables.funs m index = some e' →
       ∃ e, source.tables.funs m index = some e ∧ e.signature = e'.signature)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
     (agree : StatesAgree core program s t) (sameModule : s.currentModule = t.currentModule)
     (noNext : ∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s')
     (notStuck : LiftGuard.sourceStep runtime source s ≠ .stuck) :
@@ -313,7 +351,7 @@ theorem tail_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
       rw [step, enters.execute]
       simp [enterCall, TracedStep.prepend]
     exact noNext e s' h
-  · exact fault_stop pair fetched fault classes reverse sourceClear targetClear stackClear agree
+  · exact fault_stop pair fetched fault classes reverse sourceClear targetClear noNext agree
   · cases target with
     | closure m f captures =>
       have exportTarget : LiftIndirect.ExportTarget values
@@ -349,12 +387,14 @@ theorem tail_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
                 simp [returnCall, returnValue, returnValues, chargedStack, stack, writes, TracedStep.prepend]
               exact noNext e s' h
         | raised exc =>
-          obtain ⟨events, final, exits⟩ :=
-            LiftF0Sites.unwind_done { (s.charge runtime 1).2.process with world } exc s.stack s.frame
-              sourceClear stackClear
+          have src := step.trans (exportTarget.execute
+            runtime source.tables.exports source.tables.funs s .tail)
+          rw [invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, exported,
+            show (s.charge runtime 1).2.currentModule = s.currentModule from rfl, called] at src
+          obtain ⟨events, final, exits⟩ := builtin_raise_exits src noNext
           exact LiftReverse.StopSite.indirect_tail_raise pair exportTarget fetched exported targetBuiltin
             notApply invoked agree sameModule sourceClear targetClear exits
-  · exact unwrapped_stop pair fetched unwrapped classes reverse sourceClear targetClear stackClear agree sameModule
+  · exact unwrapped_stop pair fetched unwrapped classes reverse sourceClear targetClear agree sameModule
       noNext notStuck (fun _ => rfl)
 
 /-! ## Shared facts at a placed closure call (also used by the continuing half) -/
@@ -972,12 +1012,11 @@ theorem fault_stop_behind {runtime : Runtime World} {source : LiftGuard.SourcePr
     (reverse : ∀ m index e', program.tables.funs m index = some e' →
       ∃ e, source.tables.funs m index = some e ∧ e.signature = e'.signature)
     (sourceClear : s.frame.handlers = []) (targetClear : t.frame.handlers = [])
-    (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (noNext : ∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s')
     (agree : StatesAgree core program s t) :
     LiftReverse.StopSite runtime program t (LiftGuard.sourceStep runtime source s) := by
   have ssaFault := LiftB0Resolve.resolution_transfer_fault (tgtFuns := program.tables.funs) beamFault classes reverse
-  obtain ⟨tr, final, beam⟩ :=
-    LiftF0Sites.unwind_done (s.charge runtime 1).2.process exc s.stack s.frame sourceClear stackClear
+  obtain ⟨tr, final, beam⟩ := fault_exits pair beamFault noNext
   have done : ((s.charge runtime 1).2.raise exc) = .done tr final := by
     simpa [State.raise, State.charge] using beam
   have uClear : u.frame.handlers = [] := prelude.handlers.trans targetClear

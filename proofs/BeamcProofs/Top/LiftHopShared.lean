@@ -176,20 +176,20 @@ def PlacementCaughtKind : Prop :=
       CaughtKindAt site after
 
 /-- **`production_try_case_successor`, generalized (G4-try).** `try_case` (opcode 106) on any Y
-operand, inside its block, with a caught source frame: the lifter's next state reads the
-exception into three fresh, increasing values in X0–X2, clears the try slot and the caught mark,
+operand, inside its block, with an open handler (the frame before the unwind, `caughtFrame`): the lifter's next state reads the
+exception into three fresh, increasing values in X0–X2, clears the try slot, pops the handler,
 and keeps the layout; `3 ≤ nx` (`LayoutWide`) is part of the conclusion. -/
 def TryCaseSuccessor : Prop :=
   ∀ {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame} (site : LiftMixed.FramePlacement core s t)
     {after : BeamcCore.Lift.ssa.lift.FnLift}
     {ins : beamc_core.beam.BeamInstr} {a : beamc_core.beam.BeamArg} {y : U32} {handler : Handler}
-    {exc : Exception} {stop : Usize},
+    {rest : List Handler} {stop : Usize},
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode = 106#u16 →
     ins.args.val[0]? = some a → (a = .YReg y ∨ ∃ t, a = .TypedReg y true t) →
     BeamcCore.Lift.ssa.lift.FnLift.lift_instr site.state site.lifted.input site.bytecode site.block =
       ok (.Ok 0#usize, after) →
     site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
-    s.caught = some (handler, exc) →
+    s.handlers = handler :: rest →
     3 ≤ site.state.lay.nx.val ∧
     ∃ (next : Usize) (dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (cls reason trace : BeamcCore.Opt.ssa.ValId)
       (prefixRow : BeamcCore.Opt.ssa.SsaBlock) (regs : alloc.vec.Vec (Option BeamcCore.Opt.ssa.ValId))
@@ -209,7 +209,7 @@ def TryCaseSuccessor : Prop :=
         regs.val[i]? = (site.state.regs.val.set clearedSlot.val none)[i]?) ∧
       (∀ i, 3 ≤ i → site.state.lay.nx.val ≤ i →
         after.regs.val[i]? = (site.state.regs.val.set clearedSlot.val none)[i]?) ∧
-      LiftMixed.FrameHandlersAgree site.context after { s with caught := none } { t with caught := none } ∧
+      LiftMixed.FrameHandlersAgree site.context after { s with handlers := rest } t ∧
       after.cur = some site.current ∧
       LiftEmissionGrowth.count site.state ≤ cls.val ∧ cls.val < reason.val ∧ reason.val < trace.val
 

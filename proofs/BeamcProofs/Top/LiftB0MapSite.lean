@@ -262,14 +262,12 @@ theorem write_element_dsts_frame {emitted after : FnLift} {input : LiftInput} {e
     · obtain ⟨_, rfl⟩ := Prod.mk.inj (ControlFlow.done.inj (Result.ok_injective step))
       exact held
 
-open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed in
 /-- The handler relation reads only the target frame's handlers and pending exception. -/
 theorem handlers_of_same {ctx : Frontend.Context} {state : FnLift} {source target target' : Frame}
     (agree : FrameHandlersAgree ctx state source target) (handlers : target'.handlers = target.handlers)
     (caught : target'.caught = target.caught) : FrameHandlersAgree ctx state source target' := by
-  obtain ⟨rows, empty, payload⟩ := agree
-  refine ⟨rows, handlers.trans empty, payload.trans ?_⟩
-  simp only [caughtPayload, caught]
+  obtain ⟨rows, empty, sourceFree, targetFree⟩ := agree
+  exact ⟨rows, handlers.trans empty, sourceFree, caught.trans targetFree⟩
 
 open BeamcProofs.Top.LiftHopGeneric in
 /-- **The `get_map_elements` (158) local step.** A placed `get_map_elements Fail Map Pairs` whose
