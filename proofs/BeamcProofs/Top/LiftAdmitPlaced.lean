@@ -312,7 +312,7 @@ theorem placed_move : PlacedOk LiftAdmit.specMove := by
           rcases hr with hx | ⟨_, notLit⟩
           · rw [same] at hx; cases hx
           · exact notLit i rfl
-        exact LiftB0Literal.move_literal_ref_f0 pi.inputs pi.consts setting allowed tailBif.recordFree site
+        exact LiftB0Literal.move_literal_ref_f0 pi.inputs pi.consts setting allowed site
           fetched found op args srcOk dstOk dstX lowered rfl
       · exact move_literal_f0 pi.inputs pi.consts setting allowed site fetched family moves found op args f0src
           immediate immediateY (fun i same => literal ⟨i, same⟩) xNarrow srcOk dstOk lowered rfl

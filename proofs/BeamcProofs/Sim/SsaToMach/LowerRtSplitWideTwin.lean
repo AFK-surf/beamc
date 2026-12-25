@@ -166,7 +166,7 @@ theorem TwinProgs.link {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : Twi
         t.findEntry_eq]
   literal := by
     funext id
-    simp only [programLink, literalTable_congr t.literals t.records]
+    simp only [programLink, literalTable_congr t.literals]
   none_iff := by
     intro id
     simp only [programLink]

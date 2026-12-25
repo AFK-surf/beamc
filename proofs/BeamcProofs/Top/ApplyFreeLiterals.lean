@@ -57,10 +57,10 @@ private theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} :
     · obtain ⟨a, ha, r⟩ := forall₂_mem_right rest b hb
       exact ⟨a, List.mem_cons_of_mem _ ha, r⟩
 
-theorem literalNodeSpec_applyFree (records : List ssa.SsaRecordDef) {pre : Array (Option FullVal)}
+theorem literalNodeSpec_applyFree {pre : Array (Option FullVal)}
     (hpre : ∀ (j : Nat) (w : FullVal), pre[j]?.join = some w → w.ApplyFree names) {node : ssa.LitNode}
     (hnode : ∀ m f a, node = .ExternalFun m f a → ¬ IsApplyName names m.val f.val a.val)
-    {v : FullVal} (h : literalNodeSpec records pre node = some v) : v.ApplyFree names := by
+    {v : FullVal} (h : literalNodeSpec pre node = some v) : v.ApplyFree names := by
   have child : ∀ (id : U32) (w : FullVal), pre[id.val]?.join = some w → w.ApplyFree names :=
     fun id w hw => hpre _ w hw
   cases node with
@@ -113,8 +113,6 @@ theorem literalNodeSpec_applyFree (records : List ssa.SsaRecordDef) {pre : Array
     exact .exportedFn (hnode m f a rfl) (fun _ hx => by cases hx)
   | NativeRecord m n _ fnames values =>
     simp only [literalNodeSpec] at h
-    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-    obtain ⟨layout, -, h⟩ := h
     split at h
     · cases h
     · simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
@@ -149,7 +147,7 @@ theorem literal_applyFree {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.S
       rw [slot] at hv
       have hk : i < core.literals.val.length := (List.getElem?_eq_some_iff.mp hnode).1
       have hna := pool_no_apply_of_narrow narrow i hk
-      refine literalNodeSpec_applyFree core.records.val (fun j w hw => ?_) (fun m f a he => ?_) hv
+      refine literalNodeSpec_applyFree (fun j w hw => ?_) (fun m f a he => ?_) hv
       · by_cases hj : j < i
         · rw [agree j hj] at hw
           exact ih j hj w hw

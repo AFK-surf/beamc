@@ -41,9 +41,9 @@ private theorem bind_mapM_some {α β γ : Type} {xs : List α} (G : α → Opti
   exact ⟨k ys, by simp [hys]⟩
 
 /-- A node the narrow check accepts converts once the entries before it are values. -/
-theorem literalNode_some (records : List ssa.SsaRecordDef) {values : Array (Option FullVal)}
+theorem literalNode_some {values : Array (Option FullVal)}
     (all : AllValues values) {node : ssa.LitNode} (ok : PoolNodeOk node values.size) :
-    ∃ v, literalNode records values node = some v := by
+    ∃ v, literalNode values node = some v := by
   cases node with
   | Tuple ids =>
     dsimp only [literalNode]
@@ -74,16 +74,16 @@ theorem literalNode_some (records : List ssa.SsaRecordDef) {values : Array (Opti
   | FloatBits bits => simp [literalNode]
   | ExternalFun m n arity => simp [literalNode]
 
-private theorem fold_values (records : List ssa.SsaRecordDef) :
+private theorem fold_values :
     ∀ (nodes : List ssa.LitNode) (values : Array (Option FullVal)), AllValues values →
       (∀ i (hi : i < nodes.length), PoolNodeOk nodes[i] (values.size + i)) →
-      AllValues (nodes.foldl (fun es node => es.push (literalNode records es node)) values)
+      AllValues (nodes.foldl (fun es node => es.push (literalNode es node)) values)
   | [], values, all, _ => all
   | node :: rest, values, all, ok => by
     simp only [List.foldl_cons]
-    apply fold_values records rest
+    apply fold_values rest
     · have ok0 : PoolNodeOk node values.size := ok 0 (by simp)
-      obtain ⟨v, hv⟩ := literalNode_some records all ok0
+      obtain ⟨v, hv⟩ := literalNode_some all ok0
       intro j hj
       rw [Array.size_push] at hj
       rcases Nat.lt_or_ge j values.size with lt | ge
@@ -104,7 +104,7 @@ theorem literalTable_values {p : ssa.SsaProgram}
     ∀ k, k < p.literals.val.length → ∃ v, (programLink (funIndex := none) p).literal k = some v := by
   intro k hk
   have all : AllValues (literalTable p) :=
-    fold_values p.records.val p.literals.val #[] (fun j hj => by simp at hj)
+    fold_values p.literals.val #[] (fun j hj => by simp at hj)
       (fun i hi => by simpa using ok i hi)
   obtain ⟨v, hv⟩ := all k (by rw [literalTable_size]; exact hk)
   exact ⟨v, by simp [programLink, hv]⟩

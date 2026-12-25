@@ -324,14 +324,14 @@ theorem stitch_programLink_prepared_literal {expected : Usize} {functions stitch
     (run : ssa.program.stitch_lifted_functions expected functions initial newLits =
       ok (.Ok (stitched, pool)))
     (preparedPool : prepared.literals = initial) (finalPool : final.literals = pool)
-    (records : final.records = prepared.records) (index : Nat)
+    (index : Nat)
     (inside : index < initial.val.length) :
     (CoreToFullSsa.programLink (funIndex := none) final).literal index =
       (CoreToFullSsa.programLink (funIndex := none) prepared).literal index := by
   have contents := (stitch_lifted_functions_spec run).2.1
   have extension : final.literals.val = prepared.literals.val ++ newLits.val.flatMap (·.val) := by
     simpa only [finalPool, preparedPool, poolPrefix, List.take_length] using contents
-  exact congrArg Option.join (RebaseLiterals.literalTable_append extension records
+  exact congrArg Option.join (RebaseLiterals.literalTable_append extension
     (by rwa [preparedPool]))
 
 /-- In a representable pool the exact Rust subtraction is the size of the

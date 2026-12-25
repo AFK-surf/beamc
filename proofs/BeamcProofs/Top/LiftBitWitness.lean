@@ -81,17 +81,15 @@ def base10Code : List BeamInstr := [
     ⟨64#u16, vec [.YReg 0#u32, .XReg 0#u32]⟩,
     ⟨5#u16, vec [.Unsigned 2#u64, .Label 697#u32, .Unsigned 1#u64]⟩]
 
-/-- **R10**: a program whose modules carry the three functions, and no native record literal, meets
+/-- **R10**: a program whose modules carry the three functions meets
 `PlainBytecode`. -/
 theorem bits_bytecode {prog : BeamcCore.Lift.beam.BeamProgram} (few : prog.modules.val.length ≤ 2 ^ 32 - 1)
-    (code : ∀ m ∈ prog.modules.val, m.code.val = makeFloatCode ++ usasciiCode ++ base10Code)
-    (recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals prog) : PlainBytecode prog where
+    (code : ∀ m ∈ prog.modules.val, m.code.val = makeFloatCode ++ usasciiCode ++ base10Code) : PlainBytecode prog where
   modulesFit := few
   codeFits := fun m member => by
     rw [code m member]
     simp only [makeFloatCode, usasciiCode, base10Code, List.length_append, List.length_cons, List.length_nil]
     scalar_tac
-  recordFree := recordFree
 
 /-- The three instructions the witness is about. -/
 theorem bits_present :

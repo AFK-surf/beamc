@@ -62,7 +62,7 @@ def OpcodeStops (fam : Family) (op : Nat) : Prop :=
 (`MatchPiecePlacement.stops`). The later piece of `loop_rec_end` is a `jump`. -/
 theorem pending_stop {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    {entry s t : State World} (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
+    {entry s t : State World} (setting : Setting runtime core real lifted folded) (_shape : ProgramShape real.beam)
     (clean : CleanEntry entry) (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (agree : StatesAgree core lifted s t) {op : Prim} {a : List FullBeam.Src} {w : List Nat} {fl : Option Nat}
     (fetched : folded.fetch s.frame.point = some (.reference (.exec op a w fl)))
@@ -88,7 +88,7 @@ theorem pending_stop {World : Type} {runtime : Runtime World} {core : ssa.SsaPro
     have wrong : LiftGuard.SourceInstruction.reference (.exec op a w fl) = .reference (.jump jumpTo) := image
     cases wrong
   · exact piece.stops placementPieces placementInsideAll uniqueIds placementFits registersBelow setting agree
-      (placed_immediates setting shape.recordFree piece.site) (caughtInv_reachable setting clean reached) ends
+      (placed_immediates setting piece.site) (caughtInv_reachable setting clean reached) ends
 
 /-! ## The end of a run at one opcode -/
 
