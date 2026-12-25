@@ -166,7 +166,6 @@ theorem cutAbi_ok :
     certcheck_mach.path_check.cut_abi .LinuxX86_64 atomsX 0#u32 2#usize 0#u8 = ok abiX :=
   System.Platform.numBits_eq.elim cutAbi_ok_32 cutAbi_ok_64
 
-
 theorem path0_32 (h : System.Platform.numBits = 32) :
     certcheck_mach.path_check.path arPre maxFn segsX certX 0#usize 0#usize bifsMax abiX 9#u64 =
       ok (0#u8, arMid, 16#u64) := by
@@ -183,7 +182,6 @@ theorem path0 :
     certcheck_mach.path_check.path arPre maxFn segsX certX 0#usize 0#usize bifsMax abiX 9#u64 =
       ok (0#u8, arMid, 16#u64) :=
   System.Platform.numBits_eq.elim path0_32 path0_64
-
 
 theorem path1_32 (h : System.Platform.numBits = 32) :
     certcheck_mach.path_check.path arMid maxFn segsX certX 1#usize 0#usize bifsMax abiX 25#u64 =
@@ -202,23 +200,13 @@ theorem path1 :
       ok (0#u8, arEnd, 32#u64) :=
   System.Platform.numBits_eq.elim path1_32 path1_64
 
-
 section Listed
 attribute [local cbv_opaque] certcheck_mach.path_check.path
 
 theorem listed_ok_32 (h : System.Platform.numBits = 32) :
     certcheck_mach.path_check.check_mach_listed arPre maxFn anyVals segsX certX abiX = ok (0#u8, arEnd) := by
-  have h0 := path0_
-
-theorem listed_ok_64 (h : System.Platform.numBits = 64) :
-    certcheck_mach.path_check.check_mach_listed arPre maxFn anyVals segsX certX abiX = ok (0#u8, arEnd) := by
-  have h0 := path0_
-
-theorem listed_ok :
-    certcheck_mach.path_check.check_mach_listed arPre maxFn anyVals segsX certX abiX = ok (0#u8, arEnd) :=
-  System.Platform.numBits_eq.elim listed_ok_32 listed_ok_64
-b h
-  have h1 := path1_@b h
+  have h0 := path0_32 h
+  have h1 := path1_32 h
   conv at h0 => lhs; cbv
   conv at h1 => lhs; cbv
   conv_lhs => cbv
@@ -226,7 +214,24 @@ b h
   conv_lhs => cbv
   rw [h1]
   conv_lhs => cbv
-  rfl@
+  rfl
+
+theorem listed_ok_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.path_check.check_mach_listed arPre maxFn anyVals segsX certX abiX = ok (0#u8, arEnd) := by
+  have h0 := path0_64 h
+  have h1 := path1_64 h
+  conv at h0 => lhs; cbv
+  conv at h1 => lhs; cbv
+  conv_lhs => cbv
+  rw [h0]
+  conv_lhs => cbv
+  rw [h1]
+  conv_lhs => cbv
+  rfl
+
+theorem listed_ok :
+    certcheck_mach.path_check.check_mach_listed arPre maxFn anyVals segsX certX abiX = ok (0#u8, arEnd) :=
+  System.Platform.numBits_eq.elim listed_ok_32 listed_ok_64
 
 end Listed
 
@@ -253,7 +258,6 @@ theorem keysMid :
     certcheck_mach.val_keys_distinct arMid = ok true :=
   System.Platform.numBits_eq.elim keysMid_32 keysMid_64
 
-
 theorem keysEnd_32 (h : System.Platform.numBits = 32) :
     certcheck_mach.val_keys_distinct arEnd = ok true := by
   obtain ⟨rest, p, hb⟩ := BeamcProofs.CertCheck.Witness.bitmap_new 16385#usize (by scalar_tac)
@@ -274,50 +278,59 @@ theorem keysEnd :
     certcheck_mach.val_keys_distinct arEnd = ok true :=
   System.Platform.numBits_eq.elim keysEnd_32 keysEnd_64
 
-
 attribute [local cbv_opaque] certcheck_mach.val_keys_distinct
 
 theorem factsMid_32 (h : System.Platform.numBits = 32) :
     certcheck_mach.arena_facts_ok arMid = ok true := by
   obtain ⟨rest, p, hb⟩ := BeamcProofs.CertCheck.Witness.bitmap_new 16385#usize (by scalar_tac)
-  have hv := keysMid_
+  have hv := keysMid_32 h
+  conv at hb => lhs; cbv
+  conv at hv => lhs; cbv
+  conv_lhs => cbv
+  rw [hb]
+  conv_lhs => cbv
+  rw [hv]
 
 theorem factsMid_64 (h : System.Platform.numBits = 64) :
     certcheck_mach.arena_facts_ok arMid = ok true := by
   obtain ⟨rest, p, hb⟩ := BeamcProofs.CertCheck.Witness.bitmap_new 16385#usize (by scalar_tac)
-  have hv := keysMid_
+  have hv := keysMid_64 h
+  conv at hb => lhs; cbv
+  conv at hv => lhs; cbv
+  conv_lhs => cbv
+  rw [hb]
+  conv_lhs => cbv
+  rw [hv]
 
 theorem factsMid :
     certcheck_mach.arena_facts_ok arMid = ok true :=
   System.Platform.numBits_eq.elim factsMid_32 factsMid_64
-b h
-  conv at hb => lhs; cbv
-  conv at hv => lhs; cbv
-  conv_lhs => cbv
-  rw [hb]
-  conv_lhs => cbv
-  rw [hv]@
 
 theorem factsEnd_32 (h : System.Platform.numBits = 32) :
     certcheck_mach.arena_facts_ok arEnd = ok true := by
   obtain ⟨rest, p, hb⟩ := BeamcProofs.CertCheck.Witness.bitmap_new 16385#usize (by scalar_tac)
-  have hv := keysEnd_
-
-theorem factsEnd_64 (h : System.Platform.numBits = 64) :
-    certcheck_mach.arena_facts_ok arEnd = ok true := by
-  obtain ⟨rest, p, hb⟩ := BeamcProofs.CertCheck.Witness.bitmap_new 16385#usize (by scalar_tac)
-  have hv := keysEnd_
-
-theorem factsEnd :
-    certcheck_mach.arena_facts_ok arEnd = ok true :=
-  System.Platform.numBits_eq.elim factsEnd_32 factsEnd_64
-b h
+  have hv := keysEnd_32 h
   conv at hb => lhs; cbv
   conv at hv => lhs; cbv
   conv_lhs => cbv
   rw [hb]
   conv_lhs => cbv
-  rw [hv]@
+  rw [hv]
+
+theorem factsEnd_64 (h : System.Platform.numBits = 64) :
+    certcheck_mach.arena_facts_ok arEnd = ok true := by
+  obtain ⟨rest, p, hb⟩ := BeamcProofs.CertCheck.Witness.bitmap_new 16385#usize (by scalar_tac)
+  have hv := keysEnd_64 h
+  conv at hb => lhs; cbv
+  conv at hv => lhs; cbv
+  conv_lhs => cbv
+  rw [hb]
+  conv_lhs => cbv
+  rw [hv]
+
+theorem factsEnd :
+    certcheck_mach.arena_facts_ok arEnd = ok true :=
+  System.Platform.numBits_eq.elim factsEnd_32 factsEnd_64
 
 end Facts
 
@@ -353,7 +366,6 @@ theorem check_ok_64 (h : System.Platform.numBits = 64) :
 theorem check_ok :
     certcheck_mach.path_check.check_mach arPre maxFn anyVals segsX certX abiX = ok (0#u8, arEnd) :=
   System.Platform.numBits_eq.elim check_ok_32 check_ok_64
-
 
 end Check
 
@@ -544,7 +556,7 @@ def s1 (w : World) : MachEv.State World :=
 
 /-- **The compare is a machine step** from `RunWitness.s0`. -/
 theorem step0 (runtime : Runtime World) (w : World) :
-    MachEv.MachEvStep MachEv.Arch.x86 abiReal prog RunWitness.tbl runtime (RunWitness.s0 w) [] (s1 w) :=
+    MachEvStep MachEv.Arch.x86 abiReal prog RunWitness.tbl runtime (RunWitness.s0 w) [] (s1 w) :=
   .localOp (ops := opsX) rfl rfl (MachStep.cmpRR (a := 7#u8) (b := 6#u8) rfl
     (by show (7#u8 : Std.U8).val < 32; decide) (by show (6#u8 : Std.U8).val < 32; decide)) (.of_mem rfl)
 
