@@ -371,7 +371,8 @@ theorem closure_call_site {runtime : Runtime World} {source : LiftGuard.SourcePr
       widthR nextAt (by simpa using nextBody) kept xRegs yRegs newer resumePc (by omega) (fun _ _ => rfl) value
   have saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       ⟨t.advance.frame, CoreToFullSsa.slot site.entry.params.val d, none, none⟩ := by
-    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .unprotected plain clear rfl rfl⟩
+    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .clear plain,
+      .unprotected plain clear rfl rfl⟩
     intro value
     rw [LiftSsaExt.Program.returnCaller_clear program _ clear]
     exact resume value
@@ -497,7 +498,8 @@ theorem closure2_call_site {runtime : Runtime World} {source : LiftGuard.SourceP
       widthR nextAt (by simpa using nextBody) kept xRegs yRegs newer resumePc (by omega) (fun _ _ => rfl) value
   have saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       ⟨t.advance.frame, CoreToFullSsa.slot site.entry.params.val d, none, none⟩ := by
-    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .unprotected plain clear rfl rfl⟩
+    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .clear plain,
+      .unprotected plain clear rfl rfl⟩
     intro value
     rw [LiftSsaExt.Program.returnCaller_clear program _ clear]
     exact resume value
@@ -627,7 +629,8 @@ theorem apply_call_site {runtime : Runtime World} {source : LiftGuard.SourceProg
       widthR nextAt (by simpa using nextBody) kept xRegs yRegs newer resumePc (by omega) (fun _ _ => rfl) value
   have saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       ⟨t.advance.frame, CoreToFullSsa.slot site.entry.params.val d, none, none⟩ := by
-    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .unprotected plain clear rfl rfl⟩
+    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, .clear plain,
+      .unprotected plain clear rfl rfl⟩
     intro value
     rw [LiftSsaExt.Program.returnCaller_clear program _ clear]
     exact resume value
@@ -960,7 +963,8 @@ theorem closure_call_caught_site {runtime : Runtime World} {source : LiftGuard.S
     {handler : Handler} {outer : List Handler} (handlers : s.frame.handlers = handler :: outer)
     (uncaught : s.frame.caught = none)
     (landing : ∀ edge (target : LiftSsaExt.ExceptionTarget),
-      LiftSsaExt.exceptionTarget site.fn site.base edge = some target → handler.kind = target.kind)
+      LiftSsaExt.exceptionTarget site.fn site.base edge = some target →
+      HandlersMeet core program handler outer target.handler s.frame t.frame)
     {m index : Nat} {captures : List FullVal} {values : List FullVal}
     (fnRead : s.frame.regs n.val = some (.fn (.local m index values.length) captures))
     (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
@@ -1052,8 +1056,9 @@ theorem closure_call_caught_site {runtime : Runtime World} {source : LiftGuard.S
       widthR nextAt (by simpa using nextBody) kept xRegs yRegs newer resumePc (by omega) (fun _ _ => rfl) value
   have saved : SavedFramesAgree core program ⟨s.advance.frame, 0, none, none⟩
       (LiftSsaExt.protectedContinuation t target (CoreToFullSsa.slot site.entry.params.val d) none) := by
-    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_,
-      .guarded handler target.handler outer handlers rfl (landing _ _ targetAt) rfl rfl⟩
+    have meet := landing _ _ targetAt
+    refine ⟨CoreToFullSsa.slot site.entry.params.val d, rfl, rfl, rfl, ?_, meet.saved handlers rfl,
+      .guarded handler target.handler outer handlers rfl meet.1 rfl rfl⟩
     intro value
     rw [LiftSsaExt.returnCaller_protected program t _ none fetched clear]
     exact resume value

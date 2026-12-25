@@ -161,28 +161,22 @@ theorem image_binary {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core
     | exact image
     | (cases binary; done)
 
-/-- **A reachable agreeing pair is a frame placement, a pending block label or a later piece of a `bs_match`**,
-and nothing is caught there, unless its instruction is a `jump`, a `try_case` or a `catch_end`.
-`CAUGHT-AT-HEAD` rules out a handler landing; the later piece of `loop_rec_end` is a `jump`. -/
-theorem placed_or_piece (piecesDecode : PlacementPieces)
+/-- **An agreeing pair where nothing is caught is a frame placement, a pending block label or a later piece of a
+`bs_match`**, unless its instruction is a `jump`: the later piece of `loop_rec_end` is one. -/
+theorem uncaught_placed_or_piece (piecesDecode : PlacementPieces)
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) {s t : State World}
-    (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
+    (uncaught : s.frame.caught = none) (agree : StatesAgree core lifted s t)
     {instruction : LiftGuard.SourceInstruction}
     (fetched : folded.fetch s.frame.point = some instruction)
-    (notJump : ∀ pc, instruction ≠ .reference (.jump pc))
-    (notLanding : ∀ slot, instruction ≠ .reference (.tryCase slot) ∧
-      instruction ≠ .reference (.catchEnd slot)) :
-    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
+    (notJump : ∀ pc, instruction ≠ .reference (.jump pc)) :
+    FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
       (Nonempty (MatchPiecePlacement core s.frame t.frame) ∧ ∃ op a w fl,
-        instruction = .reference (.exec op a w fl) ∧ MatchPiecePrim op)) := by
-  have uncaught : s.frame.caught = none :=
-    LiftCaughtAtHead.uncaught_of_fetch inv fetched notJump notLanding
-  refine ⟨uncaught, ?_⟩
+        instruction = .reference (.exec op a w fl) ∧ MatchPiecePrim op) := by
   rcases agree.active with placed | landing | label | pieces
   · exact .inl placed
-  · obtain ⟨_, _, _, caughtAt, _⟩ := landing
+  · obtain ⟨_, _, _, caughtAt, _⟩ := landing.1
     rw [uncaught] at caughtAt
     cases caughtAt
   · exact .inr (.inl label)
@@ -210,6 +204,26 @@ theorem placed_or_piece (piecesDecode : PlacementPieces)
       obtain rfl := Option.some.inj (fetched.symm.trans fetchedPiece)
       obtain ⟨op', _, _, _, rfl, matchPiece⟩ := bsMatchPiece_binary lowerRun
       exact ⟨⟨piece⟩, op', _, _, _, image_binary matchPiece.binary image, matchPiece⟩
+
+/-- **A reachable agreeing pair is a frame placement, a pending block label or a later piece of a `bs_match`**,
+and nothing is caught there, unless its instruction is a `jump`, a `try_case` or a `catch_end`.
+`CAUGHT-AT-HEAD` rules out a handler landing; the later piece of `loop_rec_end` is a `jump`. -/
+theorem placed_or_piece (piecesDecode : PlacementPieces)
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : State World}
+    (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
+    {instruction : LiftGuard.SourceInstruction}
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (notJump : ∀ pc, instruction ≠ .reference (.jump pc))
+    (notLanding : ∀ slot, instruction ≠ .reference (.tryCase slot) ∧
+      instruction ≠ .reference (.catchEnd slot)) :
+    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
+      (Nonempty (MatchPiecePlacement core s.frame t.frame) ∧ ∃ op a w fl,
+        instruction = .reference (.exec op a w fl) ∧ MatchPiecePrim op)) := by
+  have uncaught : s.frame.caught = none :=
+    LiftCaughtAtHead.uncaught_of_fetch inv fetched notJump notLanding
+  exact ⟨uncaught, uncaught_placed_or_piece piecesDecode setting uncaught agree fetched notJump⟩
 
 /-- **A reachable agreeing pair at a primitive that no `bs_match` command lowers to is a frame
 placement or a pending block label**, and nothing is caught there (`placed_or_piece`). -/

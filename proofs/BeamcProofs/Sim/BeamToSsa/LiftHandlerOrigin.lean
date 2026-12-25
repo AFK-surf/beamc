@@ -324,8 +324,11 @@ theorem apply_stack_rows {Q : U32 × Bool → Prop} {st st' : Rows} {e : BeamcCo
 
 open LiftHandlerAnalysis (Stack Recorded)
 
+/-- Every recorded entry stack satisfies `P`. -/
+def RecP (P : Rows → Prop) (s : FnLift) : Prop := ∀ b st, Recorded s b st → P st
+
 /-- Every recorded entry stack's rows satisfy `Q`. -/
-def RecOk (Q : U32 × Bool → Prop) (s : FnLift) : Prop := ∀ b st, Recorded s b st → RowsOk Q st
+def RecOk (Q : U32 × Bool → Prop) (s : FnLift) : Prop := RecP (RowsOk Q) s
 
 /-- `t` is `s` with other entry stacks: the analysis changes nothing else. -/
 def Same (s t : FnLift) : Prop := t = { s with entry_state := t.entry_state }
@@ -380,10 +383,10 @@ theorem clone_eff (effect : BeamcCore.Lift.ssa.lift.Eff) :
   simp only [BeamcCore.Lift.ssa.lift.Eff.Insts.CoreCloneClone.clone, vec, pair, handler, slot, lift, bind_ok]
 
 /-- `propagate` records `st` or nothing. -/
-theorem propagate_ok {Q : U32 × Bool → Prop} {self : FnLift} {input : LiftInput} {work : alloc.vec.Vec U32}
+theorem propagate_rec {P : Rows → Prop} {self : FnLift} {input : LiftInput} {work : alloc.vec.Vec U32}
     {b : Usize} {st : Rows} {«at» : Usize} {out}
-    (run : FnLift.propagate self input work b st «at» = ok out) (held : RecOk Q self) (rows : RowsOk Q st) :
-    RecOk Q out.2.1 ∧ Same self out.2.1 := by
+    (run : FnLift.propagate self input work b st «at» = ok out) (held : RecP P self) (rows : P st) :
+    RecP P out.2.1 ∧ Same self out.2.1 := by
   unfold FnLift.propagate at run
   obtain ⟨old, read, run⟩ := (bind_eq_ok _ _ _).mp run
   cases old with
@@ -414,15 +417,15 @@ theorem propagate_ok {Q : U32 × Bool → Prop} {self : FnLift} {input : LiftInp
     · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain rfl := (Result.ok_injective run).symm; exact ⟨held, rfl⟩
 
-theorem propagate_edges_ok {Q : U32 × Bool → Prop} {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
+theorem propagate_edges_rec {P : Rows → Prop} {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
     {bm : beam.BeamModule} {mc : ssa.program.ModCtx} {s1 : Slice ssa.LitNode} {work : alloc.vec.Vec U32}
     {edges : Slice U32} {st : Rows} {«at» k : Usize} {out}
     (run : FnLift.propagate_edges_loop self s a bm mc s1 work edges st «at» k = ok out)
-    (held : RecOk Q self) (rows : RowsOk Q st) : RecOk Q out.2.1 ∧ Same self out.2.1 := by
+    (held : RecP P self) (rows : P st) : RecP P out.2.1 ∧ Same self out.2.1 := by
   unfold FnLift.propagate_edges_loop at run
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun c : FnLift × alloc.vec.Vec U32 × Usize => RecOk Q c.1 ∧ Same self c.1)
-    (fun o : (core.result.Result Unit CompileError) × FnLift × alloc.vec.Vec U32 => RecOk Q o.2.1 ∧ Same self o.2.1)
+    (fun c : FnLift × alloc.vec.Vec U32 × Usize => RecP P c.1 ∧ Same self c.1)
+    (fun o : (core.result.Result Unit CompileError) × FnLift × alloc.vec.Vec U32 => RecP P o.2.1 ∧ Same self o.2.1)
     ?_ ?_ (self, work, k) out ⟨held, rfl⟩ run
   · rintro ⟨cur, curWork, i⟩ ⟨next, nextWork, i'⟩ ⟨inv, same⟩ step
     simp only [FnLift.propagate_edges_loop.body] at step
@@ -436,7 +439,7 @@ theorem propagate_edges_ok {Q : U32 × Bool → Prop} {self : FnLift} {s : Slice
       | Ok target =>
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
         obtain ⟨⟨r1, s2, w2⟩, prop, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨ok2, same2⟩ := propagate_ok prop inv rows
+        obtain ⟨ok2, same2⟩ := propagate_rec prop inv rows
         cases r1 with
         | Err _ =>
           simp [bind_ok, core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
@@ -461,7 +464,7 @@ theorem propagate_edges_ok {Q : U32 × Bool → Prop} {self : FnLift} {s : Slice
       | Ok target =>
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
         obtain ⟨⟨r1, s2, w2⟩, prop, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨ok2, same2⟩ := propagate_ok prop inv rows
+        obtain ⟨ok2, same2⟩ := propagate_rec prop inv rows
         cases r1 with
         | Err _ =>
           simp [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
@@ -474,6 +477,18 @@ theorem propagate_edges_ok {Q : U32 × Bool → Prop} {self : FnLift} {s : Slice
           cases Result.ok_injective step
     · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       exact ⟨inv, same⟩
+
+theorem propagate_ok {Q : U32 × Bool → Prop} {self : FnLift} {input : LiftInput} {work : alloc.vec.Vec U32}
+    {b : Usize} {st : Rows} {«at» : Usize} {out}
+    (run : FnLift.propagate self input work b st «at» = ok out) (held : RecOk Q self) (rows : RowsOk Q st) :
+    RecOk Q out.2.1 ∧ Same self out.2.1 := propagate_rec run held rows
+
+theorem propagate_edges_ok {Q : U32 × Bool → Prop} {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
+    {bm : beam.BeamModule} {mc : ssa.program.ModCtx} {s1 : Slice ssa.LitNode} {work : alloc.vec.Vec U32}
+    {edges : Slice U32} {st : Rows} {«at» k : Usize} {out}
+    (run : FnLift.propagate_edges_loop self s a bm mc s1 work edges st «at» k = ok out)
+    (held : RecOk Q self) (rows : RowsOk Q st) : RecOk Q out.2.1 ∧ Same self out.2.1 :=
+  propagate_edges_rec run held rows
 
 theorem handler_instruction_ok {Q : U32 × Bool → Prop} {self : FnLift} {input : LiftInput}
     {work : alloc.vec.Vec U32} {st : Rows} {i : Usize} {out}
@@ -530,6 +545,59 @@ theorem handler_instruction_ok {Q : U32 × Bool → Prop} {self : FnLift} {input
             simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
             obtain rfl := (Result.ok_injective run).symm
             exact ⟨ok2, rows1, same1.trans same2⟩
+
+/-- One analysed instruction records its own resulting stack or nothing, when it succeeds. -/
+theorem handler_instruction_rec {P : Rows → Prop} {self : FnLift} {input : LiftInput}
+    {work : alloc.vec.Vec U32} {st : Rows} {i : Usize} {out} {live : Bool}
+    (run : FnLift.handler_instruction self input work st i = ok out) (success : out.1 = .Ok live)
+    (held : RecP P self) (rows : P out.2.2.2) : RecP P out.2.1 := by
+  unfold FnLift.handler_instruction at run
+  obtain ⟨e, read, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [clone_eff, bind_ok] at run
+  obtain ⟨⟨fits, st1⟩, apply, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases fits with
+  | false =>
+    simp only at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := (Result.ok_injective run).symm
+    exact held
+  | true =>
+    simp only at run
+    obtain ⟨⟨r, self1, work1⟩, edgesRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      subst run
+      cases success
+    | Ok _ =>
+      simp only [Aeneas.Std.uncurry_apply_pair, core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      cases push : e.push with
+      | none =>
+        simp only [push] at run
+        obtain rfl := (Result.ok_injective run).symm
+        exact (propagate_edges_rec edgesRun held rows).1
+      | some handler =>
+        obtain ⟨y, lab, isCatch⟩ := handler
+        simp only [push] at run
+        obtain ⟨result, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases result with
+        | Err _ =>
+          simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+          subst run
+          cases success
+        | Ok target =>
+          simp only [bind_ok] at run
+          obtain ⟨⟨r2, self2, work2⟩, prop, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases r2 with
+          | Err _ =>
+            simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+            subst run
+            cases success
+          | Ok _ =>
+            simp only [Aeneas.Std.uncurry_apply_pair, bind_ok] at run
+            obtain rfl := (Result.ok_injective run).symm
+            exact (propagate_rec prop (propagate_edges_rec edgesRun held rows).1 rows).1
 
 theorem reaches_ok {Q : U32 × Bool → Prop} {self : FnLift} {s : Slice String} {a : Array U32 7#usize}
     {bm : beam.BeamModule} {mc : ssa.program.ModCtx} {s1 : Slice ssa.LitNode} {work : alloc.vec.Vec U32}

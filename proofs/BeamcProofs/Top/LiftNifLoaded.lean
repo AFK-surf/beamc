@@ -20,8 +20,8 @@ those arguments (`CoreToFullSsa.nifArgs`). So:
   of `loaded`, `nifArgs_placed`), and the `x_args` read the registers the placement relates
   (`LiftReachableFrames.collected_reads`);
 * after the query's three constant moves, both sides run `nifCall` on the same values
-  (`LiftNifCall`): a builtin returning to a caller is `ContinuingSite.nifLoaded`, a return to an
-  empty stack or a raise is a stop site.
+  (`LiftNifCall`): a return to a caller, or a raise to a caller's handler, is `ContinuingSite.nifLoaded`;
+  a return to an empty stack, or a raise nobody handles, is a stop site.
 -/
 
 namespace BeamcProofs.Top.LiftNifLoaded
@@ -187,36 +187,37 @@ private theorem widen_back (id : Std.U32) : UScalar.cast .U32 (UScalar.cast .U64
   rw [widened]
   exact Nat.mod_eq_of_lt (show id.val < 2 ^ 32 from id.bv.isLt)
 
-/-- **NIFSTART-PLACED (c), `nif_start` with its NIF loaded.** After the query's three constant moves
-the target's `nifStart` row reads the stub's arguments the source reads (`nifArgs_placed`,
-`collected_reads`) and both sides run the loaded NIF's call: continuing (`ContinuingSite.nifLoaded`,
-`LiftNifCall.nif_loaded_continue`) or stopping (`LiftNifCall.nif_loaded_stop`); unreadable
-arguments leave both stuck. -/
-theorem nifStartLoadedF0 : NifStartLoadedF0 := by
-  intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers
-    uncaught empty safe s t reached agree site ins m f args found op noArgs ref fetched loadedSrc
-  have opcode16 : ins.opcode = 179#u16 := UScalar.eq_of_val_eq (by simpa using op)
-  obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
-    (by rw [opcode16]; with_unfolding_all decide)
-  obtain ⟨sClear, stackClear⟩ :=
-    f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
-  have sUncaught : s.frame.caught = none := f0_uncaught setting allowed noHandlers uncaught empty reached
-  have noHandler : site.state.hstack.val = [] := by
-    have rows := site.handlers.1
-    rw [sUncaught, sClear] at rows
-    simp only [Option.map_none, Option.toList_none, List.append_nil, List.forall₂_nil_left_iff,
-      List.reverse_eq_nil_iff] at rows
-    exact rows
-  obtain ⟨mEq, fEq, lenEq, narrow, valsFit, rowsFit⟩ :=
-    nifStartSiteF0 runtime core real lifted folded s.frame t.frame ins m f args setting allowed tailBif site
-      found op noArgs ref stop stopAt within noHandler
+/-- **NIFSTART-PLACED (c), `nif_start` with its NIF loaded**, where no handler is open. After the query's three
+constant moves the target's `nifStart` row reads the stub's arguments the source reads (`nifArgs_placed`,
+`collected_reads`) and both sides run the loaded NIF's call (`LiftNifCall`), whatever handlers the callers have. -/
+theorem nif_loaded_placed {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t : State World}
+    (setting : Setting runtime core real lifted folded) (agree : StatesAgree core lifted s t)
+    (site : FramePlacement core s.frame t.frame) {ins : beam.BeamInstr} {m f : Nat} {args : List FullBeam.Src}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode16 : ins.opcode = 179#u16)
+    (noArgs : ins.args.val = [])
+    (ref : Frontend.lowerInstruction site.context s.frame.point.pc ins = some [.nifStart m f args]) {stop : Usize}
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (noHandler : site.state.hstack.val = []) (sClear : s.frame.handlers = [])
+    (facts : m = site.lifted.input.mc.mod_atom.val ∧ f = site.state.fi.fun_atom.val ∧
+      args.length = site.state.fi.arity.val ∧ site.state.fi.arity.val < 256 ∧
+      site.state.val_types.val.length + 4 < 2 ^ 32 ∧ site.state.blocks.val.length + 2 < 2 ^ 32)
+    (fetched : folded.fetch s.frame.point = some (.reference (.nifStart m f args)))
+    (loadedSrc : nifLoadedAt runtime s.process.world (.atom m) (.atom f) (.int args.length) = true)
+    (notStuck : LiftGuard.sourceStep runtime folded s ≠ .stuck) :
+    (∀ trace s', LiftGuard.sourceStep runtime folded s = .next trace s' →
+      ∃ raw t', ObservedSteps core runtime folded lifted s t trace raw s' t' ∧
+        EmissionSpan (LiftSsaExt.step runtime lifted) t raw t' ∧ StatesAgree core lifted s' t') ∧
+    ((∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
+      LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s)) := by
+  obtain ⟨mEq, fEq, lenEq, narrow, valsFit, rowsFit⟩ := facts
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, lenArity, regsArgs⟩ :=
-    LiftNifStartSite.lowered_nif_start_at op noArgs ref
+    LiftNifStartSite.lowered_nif_start_at (by rw [opcode16]; rfl) noArgs ref
   have argsRegs : args = (List.range site.state.fi.arity.val).map FullBeam.Src.reg := by
     rw [regsArgs, ← lenArity, lenEq]
   subst mEq fEq
   -- the rows
-  have fits := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
+  have fits := site.lifted.rows
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
     rw [BeamcProofs.Ssa.none_val] at this
@@ -237,7 +238,7 @@ theorem nifStartLoadedF0 : NifStartLoadedF0 := by
     exact h
   have avTerm := typeAt av.val .Term (by rw [typesEq, avEq, mvEq]; simp)
   have loadedBool := typeAt loaded.val .Bool (by rw [typesEq, loadedEq, mvEq]; simp)
-  have unique := pi.inputs.uniqueIds core real
+  have unique := uniqueIds core real
   obtain ⟨f0, f1, f2, f3⟩ :=
     LiftNifStart.placed_fetch site setting.links unique fits dstsEq argsEq instrsEq shape avTerm loadedBool
   -- the stub's arguments of the query row are the lifter's `x_args`
@@ -323,27 +324,46 @@ theorem nifStartLoadedF0 : NifStartLoadedF0 := by
     rw [LiftGuard.source_fetch_reference runtime folded s fetched]
     cases read : args.mapM (FullBeam.Src.read s.frame.regs) <;>
       simp [FullBeam.exec, loadedSrc, sClear, nifTarget, read]
-  have targetStep : LiftSsaExt.step runtime lifted t3 =
-      match args.mapM (FullBeam.Src.read s.frame.regs) with
-      | some values => nifCall runtime t3 site.lifted.input.mc.mod_atom.val site.state.fi.fun_atom.val values
-      | none => .stuck := by
-    rw [LiftSsaExt.step_of_fetch runtime lifted t3 queryAt]
-    cases read : args.mapM (FullBeam.Src.read s.frame.regs) <;>
-      simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execExt, FullSsa.execNifStart, readM, readF, readA,
-        loadedT, targetClear, nifTarget, targetArgs, read, mA, fA]
   cases read : args.mapM (FullBeam.Src.read s.frame.regs) with
-  | none =>
-    rw [read] at sourceStep targetStep
-    refine ⟨fun events s' step => (by rw [sourceStep] at step; cases step), fun _ => ?_⟩
-    rw [sourceStep]
-    exact .stuck silentSteps rfl targetStep
+  | none => exact (notStuck (by rw [sourceStep, read])).elim
   | some values =>
-    rw [read] at sourceStep targetStep
-    refine ⟨fun _ _ _ => ⟨none, .nifLoaded fetched fun trace s' step =>
-        LiftNifCall.nif_loaded_continue sourceStep prelude targetStep agree sameModule sClear stackClear step⟩,
-      fun noNext => ?_⟩
-    exact LiftNifCall.nif_loaded_stop sourceStep prelude targetStep agree sameModule sClear stackClear
-      targetClear noNext
+    rw [read] at sourceStep targetArgs
+    have ran : FullSsa.exec runtime lifted.tables t3 (.ext (.nifStart
+        (CoreToFullSsa.operand entryP mv) (CoreToFullSsa.operand entryP fv) (CoreToFullSsa.operand entryP av)
+        (ids.val.map (CoreToFullSsa.operand entryP)) [CoreToFullSsa.slot entryP loaded] false)) =
+        nifCall runtime t3 site.lifted.input.mc.mod_atom.val site.state.fi.fun_atom.val values := by
+      simp [FullSsa.exec, FullSsa.execExt, FullSsa.execNifStart, readM, readF, readA, loadedT, targetClear, nifTarget,
+        targetArgs, mA, fA]
+    have targetRun : LiftSsaExt.step runtime lifted t3 = lifted.finishTailCall t3
+        (LiftSsaExt.builtinReturns runtime nifExports (t3.charge runtime 1).2 site.lifted.input.mc.mod_atom.val
+          site.state.fi.fun_atom.val values)
+        (nifCall runtime t3 site.lifted.input.mc.mod_atom.val site.state.fi.fun_atom.val values) := by
+      rw [LiftSsaExt.step_of_fetch runtime lifted t3 queryAt]
+      simp only [LiftSsaExt.exec, ran, LiftSsaExt.nifReturns, readM, readF, targetArgs, mA, fA]
+    exact ⟨fun _ _ step => LiftNifCall.nif_loaded_continue sourceStep prelude targetRun agree sameModule sClear
+        site.handlers.2.1 step,
+      fun noNext => LiftNifCall.nif_loaded_stop sourceStep prelude targetRun agree sameModule sClear
+        site.handlers.2.1 noNext notStuck⟩
+
+/-- **`nif_start` with its NIF loaded, in F0**: `ContinuingSite.nifLoaded`, or a stop site. -/
+theorem nifStartLoadedF0 : NifStartLoadedF0 := by
+  intro pi World runtime core _inst real lifted folded entry setting allowed noApply tailBif noHandlers
+    uncaught empty safe s t reached agree site ins m f args found op noArgs ref fetched loadedSrc
+  have opcode16 : ins.opcode = 179#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  obtain ⟨stop, stopAt, within⟩ := pi.inputs.inside runtime core real lifted folded s t setting site ins found
+    (by rw [opcode16]; with_unfolding_all decide)
+  have sClear := (f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached).1
+  have sUncaught : s.frame.caught = none := f0_uncaught setting allowed noHandlers uncaught empty reached
+  have noHandler : site.state.hstack.val = [] := by
+    have rows := site.handlers.1
+    rw [sUncaught, sClear] at rows
+    simp only [Option.map_none, Option.toList_none, List.append_nil, List.forall₂_nil_left_iff,
+      List.reverse_eq_nil_iff] at rows
+    exact rows
+  have both := nif_loaded_placed setting agree site found opcode16 noArgs ref stopAt within noHandler sClear
+    (nifStartSiteF0 runtime core real lifted folded s.frame t.frame ins m f args setting allowed tailBif site
+      found op noArgs ref stop stopAt within noHandler) fetched loadedSrc (safe_not_stuck safe reached)
+  exact ⟨fun _ _ _ => ⟨none, .nifLoaded fetched both.1⟩, both.2⟩
 
 /-- **`nif_start` (179) at a placement, both branches proved** (NIFSTART-PLACED): unloaded
 (`LiftNifStart.placed_unloaded`), loaded (`nifStartLoadedF0`), the site facts `nifStartSiteF0`. -/

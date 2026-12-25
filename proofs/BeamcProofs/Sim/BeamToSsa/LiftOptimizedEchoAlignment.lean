@@ -323,7 +323,7 @@ theorem echoBodySite (plan : LiftPlan) (mc : ssa.program.ModCtx)
     targetPc := by with_unfolding_all rfl
     registers := echoRegisterAgreement plan mc
     registerWidth := ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-    handlers := ⟨.nil, rfl, rfl⟩
+    handlers := ⟨.nil, rfl, rfl, rfl⟩
     contextOrigin := fun _ h => nomatch h }⟩
 
 def echoCall : ExportedCall := ⟨31, 32, [.int 27]⟩
