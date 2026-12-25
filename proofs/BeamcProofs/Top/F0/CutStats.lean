@@ -72,7 +72,8 @@ set_option maxRecDepth 100000
 variable {World : Type}
 
 /-- The sample's environment: its linked program, and its lowered program under the model's linkage. -/
-noncomputable def envF0 (runtime : Runtime World) : CutEnv World := instEnv iF0 runtime loweredLive stF0
+noncomputable def envF0 (runtime : Runtime World) : CutEnv World :=
+  instEnv iF0 runtime loweredLive stF0 fun _ => none
 
 /-- The sample's whole program of the checker's data. -/
 noncomputable def progF0 (runtime : Runtime World) (D : Nat → CutFnData) (W : Nat → SegCalls) : WProg World :=
@@ -143,6 +144,15 @@ section
 variable {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {runtime : Runtime Unit} {D : Nat → CutFnData}
   {W : Nat → SegCalls}
 
+/-- No op takes a literal's address. -/
+theorem noLit_f0 : ∀ f ∈ stF0.mach.functions.val, ∀ op ∈ f.ops.val, LitLeaves.litLea op = false := by
+  decide +kernel
+
+/-- No literal has an address. -/
+theorem noAddr_f0 (n : Nat) : litAddr stF0 (fun _ => none) n = none := by
+  unfold litAddr
+  split <;> rfl
+
 /-- `FnOwes` of each function. -/
 theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W) (g : Nat)
     (hg : g < stF0.mach.functions.val.length) : FnOwes (envF0 runtime) (lowOf stF0) none g (D g) := by
@@ -153,8 +163,13 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
       ret := by
         show (D g).lf.ssa.ret_types.val = _
         rcases fn_cases row with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> rw [e] <;> rfl
-      link := linkOk_inst instanceOf_f0.modAtom (A.acc g hg)
-      lits := litFacts_inst
+      link := linkOk_inst instanceOf_f0.modAtom
+        (fun _ n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun) (A.acc g hg)
+      lits :=
+        { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
+          repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
+          ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun }
+      takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_f0 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of loweredLive_eq rfl idsF0 row (ver_f0 row)
         (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
 

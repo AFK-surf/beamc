@@ -192,6 +192,10 @@ variable {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {D : Nat → C
 
 theorem low_ssa : progR.functions.val = lowR.functions.val.map (·.ssa) := functions_low
 
+/-- No op takes a literal's address. -/
+theorem noLit_r10 : ∀ f ∈ machR.functions.val, ∀ op ∈ f.ops.val, LitLeaves.litLea op = false := by
+  decide +kernel
+
 /-- `FnOwes` of each function. -/
 theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : Nat)
     (hg : g < machR.functions.val.length) : FnOwes envR progR none g (D g) := by
@@ -213,6 +217,7 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
           ptr := fun _ _ h => by cases h }
+      takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_r10 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of codeR_eq rfl ids_r10 row (ver_r10 row)
         (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
 

@@ -63,7 +63,7 @@ structure EpochEnv (con : BeamcProofs.Spec.Mem) (Av : Nat → Prop) (e : Nat)
   epoch : E.epoch = e
   mem : E.memAt = ma
   view : ViewMem E
-  sees : ∀ x w, con x = some w → E.view.stable x = some w
+  sees : E.view.Sees con
   live : ∀ u, Av u → E.live u
   known : Vw E.view
 
@@ -84,7 +84,7 @@ theorem EpochEnv.opens {con : BeamcProofs.Spec.Mem} {Av : Nat → Prop} {e : Nat
     {ma : Nat → Option BeamcProofs.Sim.Memory} {Vw : BeamcProofs.Sim.HeapView → Prop} {E : WEnv} {m : BeamcProofs.Sim.Memory}
     (ema : E.memAt = ma) (hm : ma e = some m)
     (view : ∀ a x, E.view.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x)
-    (sees : ∀ x w, con x = some w → E.view.stable x = some w) (live : ∀ u, Av u → E.live u)
+    (sees : E.view.Sees con) (live : ∀ u, Av u → E.live u)
     (known : Vw E.view) :
     EpochEnv con Av e ma Vw { E with epoch := e } :=
   ⟨rfl, ema, ⟨m, by show E.memAt e = some m; rw [ema]; exact hm, view⟩, sees, live, known⟩

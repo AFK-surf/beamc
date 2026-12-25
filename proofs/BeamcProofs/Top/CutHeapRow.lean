@@ -76,7 +76,7 @@ theorem followed_of_run {prod : Production} {raw : List (Slice Std.U8)} {wit : w
     {st : Stages} {img obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
-    (env : LoadsImageX86 model funs bootRet literals) :
+    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) :
     ∀ (final out : BeamcCore.Verify.encode.CompiledProgram) (w : BeamcCore.Verify.encode.EncodeWitness)
       sites steps rets, EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets →
       ∀ lowered : FullSsa.Program,
@@ -89,22 +89,25 @@ theorem followed_of_run {prod : Production} {raw : List (Slice Std.U8)} {wit : w
             model.runtime.F0FetchCommute σ0.process.pid model.link.names →
             WalkAt (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
               model.link.dataAddr) model.runtime s0 := by
+  have litSees := litSeesOfRun_of_cut run agrees env.linkData env.litLoaded
+  have litPtr := litPtrOfRun_of_cut run agrees env.linkData env.litLoaded
   obtain ⟨_, _, _, cs, -, -⟩ := run
   intro final out w sites steps rets enc lowered built pos
   exact followedProg_of cs cutSwitch_cutMode enc built pos env.loads env.otpBifTableN env.interned env.arrivals
+    litSees litPtr
 
 /-- **CUT-HEAP-BUMP at a CUT run** (`composeCut_of`'s `hheap`). -/
 theorem heapAheadX86_cut {prod : Production} {raw : List (Slice Std.U8)} {wit : witness.ProgramWitness}
     {st : Stages} {img obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
-    (env : LoadsImageX86 model funs bootRet literals) (law : FetchCommuteAtBoot model) :
+    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) (law : FetchCommuteAtBoot model) :
     HeapAheadX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native := by
   have B := bootFacts_of_run run
   refine HeapAheadX86.mono (heapAheadX86_of_followed (fun final out w sites steps rets enc lowered built pos => ?_)
     B.ids B.sameLen B.selId B.lowExports B.machExports B.exportArity B.ne B.terms)
     fun process ⟨call, native, b⟩ => law call process native b
-  obtain ⟨P, row, sigs, F, -⟩ := followed_of_run run env final out w sites steps rets enc lowered built pos
+  obtain ⟨P, row, sigs, F, -⟩ := followed_of_run run env agrees final out w sites steps rets enc lowered built pos
   exact ⟨P, row, sigs, F⟩
 
 /-- **CUT-P-GUARD at a CUT run** (`composeCut_of`'s `hguard`). -/
@@ -112,10 +115,10 @@ theorem guardRunsX86_cut {prod : Production} {raw : List (Slice Std.U8)} {wit : 
     {st : Stages} {img obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
-    (env : LoadsImageX86 model funs bootRet literals) (law : FetchCommuteAtBoot model) :
+    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) (law : FetchCommuteAtBoot model) :
     GuardRunsX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native := by
   have B := bootFacts_of_run run
-  exact GuardRunsX86.mono (guardRunsX86_of_walk run (CutWalkX86.walkX86_of_followed (followed_of_run run env)
+  exact GuardRunsX86.mono (guardRunsX86_of_walk run (CutWalkX86.walkX86_of_followed (followed_of_run run env agrees)
     B.ids B.sameLen B.selId B.lowExports B.machExports B.exportArity B.ne B.terms))
     fun process ⟨call, native, b⟩ => law call process native b
 
