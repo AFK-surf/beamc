@@ -46,8 +46,9 @@ open BeamcProofs.Top
 structural facts (`SelFactsX86`), its literals' kinds (`LitKindsX86`) and the boot guard
 (`AheadX86`), under the first hop's own guard `GuardHopLC`: the certified build takes the three from
 its strict check (`nativeMachEv_x86`), the CUT build from `check_program_cut`, its structural check
-and `GuardRuns` (`nativeMachEv_x86_cut`). -/
-theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
+and `GuardRuns` (`nativeMachEv_x86_cut`). The instance is `instX86` at the encoding the run's
+`finish_checked` validated: the CUT build's second hop is asked there (`SelHopX86`). -/
+theorem nativeMachEv_x86_enc {World : Type} {obj : Image}
     {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
     {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
@@ -73,9 +74,12 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
         (objRows Arch.x86 obj))
     (litRun : LitSeesOfRun st model.link.dataAddr literals)
     (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)) :
-    NativeMachEvConclAt (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
-      st img obj bootRet literals
-      (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) := by
+    ∃ (final out : encode.CompiledProgram) (w : encode.EncodeWitness), ∃ sites steps rets,
+      EncodedRunX86 World obj st bootRet literals model.link.dataAddr final out w sites steps rets ∧
+      NativeMachEvConclFor (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model
+        .LinuxX86_64 st img obj bootRet literals
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr)
+        (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
   have csrRows : ProgOfImageX86.CsrMaskRows st.mach := sf.csrRows
   rw [hc] at hfin
@@ -191,6 +195,7 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
       ProgOfImageX86.instX86_progOfImage (W := World) ht hl hsmaps hatoms hfun hsyms agrees
         (EncInX86.narrowWit_of_certified hv) (ExportsX86Cert.xentries_of_certified hv)
         EncodeVerify.Rows.encodedRowsSound hwalk csrRows hfits rfl⟩
+  refine ⟨final, out, w, sites, steps, rets, enc, ?_⟩
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
     hatoms hsyms agrees EncodeVerify.Rows.encodedRowsSound
     hwalk hxr.1 hxr.2 hfits D P F (by rw [etext, erelocs, hsites]; exact hLea)
@@ -199,6 +204,40 @@ theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
       ahead _ _ _ _ _ _ enc call process s0 lowered point (booted call process native b))
     (fun call process s0 lowered point ⟨native, b⟩ =>
       heapAhead _ _ _ _ _ _ enc call process s0 lowered point (booted call process native b)) litSees
+
+/-- `nativeMachEv_x86_enc`, the instance forgotten. -/
+theorem nativeMachEv_x86_sel {World : Type} {obj : Image}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World} {prod : Production}
+    {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
+    {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
+    {mode : Std.U64} (hc : certified mode = true)
+    (run : ∃ (eR : prod.Ends) (extra : alloc.vec.Vec BeamcCore.Opt.ssa.FuncId) (e1 : prod.Ends),
+      CompileSpec mode (prod.canonicalOrder raw) .LinuxX86_64 witness (alloc.vec.Vec.deref extra) st ∧
+      prod.ends.extra_external eR st.low = ok extra ∧
+      prod.Finished mode eR st.beam st.mach .LinuxX86_64 img e1)
+    (sf : SelFactsX86 st.mach) (kinds : LitKindsX86 st)
+    {Pr : Process World → Prop} (ahead : AheadX86 obj model st bootRet literals Pr)
+    (heapAhead : HeapAheadX86 obj model st bootRet literals Pr)
+    (booted : ∀ call process native, model.boot obj call process native → Pr process)
+    (agrees : DriverAgrees obj img)
+    (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+      (fun _ args process s =>
+        BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
+      obj.text.length)
+    (marks : model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
+      literals obj.text.length bootRet.toNat)
+    (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
+      ThunkReturnX86 obj.text obj.relocs model.link.dataAddr model.abi model.runtime (x86RedsBackend obj.text)
+        obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
+        (objRows Arch.x86 obj))
+    (litRun : LitSeesOfRun st model.link.dataAddr literals)
+    (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names)) :
+    NativeMachEvConclAt (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
+      st img obj bootRet literals
+      (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) :=
+  let ⟨_, _, _, _, _, _, _, h⟩ := nativeMachEv_x86_enc hc run sf kinds ahead heapAhead booted agrees boots marks
+    thunks litRun arr
+  h.at
 
 /-- **The certified build's heap register half** (`HeapAheadX86`): the strict check's `PINNED-SAFE`
 keeps the heap register at every local step (`x86HeapAhead_of_pinned`). -/
