@@ -546,10 +546,12 @@ theorem LiveObj.textLe {obj : Image} {xr : Nat} (lo : LiveObj obj xr) :
   unfold bootRetNat at this
   omega
 
-/-- The runtime: the object's atoms are its names, and a BIF outside the pure ones answers `gmiOut`. -/
+/-- The runtime: the object's atoms are its names, a BIF outside the pure ones answers `gmiOut`, and no
+NIF is loaded. -/
 structure LiveRt (obj : Image) (R : Runtime Unit) : Prop where
   names : R.atomNames = obj.atoms
   invoke : R.invokeBif = fun w req => (gmiOut (req.args.headD .nil), w)
+  noNif : ∀ w m f a, R.nifLoaded w m f a = false
 
 variable {obj : Image} {xr : Nat} {R : Runtime Unit} {ends : X86St → Unit → EnvEnd → Prop}
 
@@ -612,23 +614,20 @@ theorem bifStep_gmi (rt : LiveRt obj R) {m f : Nat} (hm : obj.atoms[m]? = some "
     (hf : obj.atoms[f]? = some "get_module_info") (w : Unit) (cm : Nat) (v : FullVal) :
     R.bifStep w cm m f [v] =
       (gmiOut v, w, [(BifRequest.at R.atoms cm m f [v]).event (gmiOut v)]) := by
-  obtain ⟨names, invoke⟩ := rt
-  cases R
-  simp only at names invoke
-  subst names invoke
-  have hp : pureBif _ m f 1 = none := by
+  have hp : pureBif R.atomNames m f [v].length = none := by
+    rw [rt.names]
     change pureBif obj.atoms m f 1 = none
     unfold pureBif
     rw [hm, hf]
     decide
-  have ht : pureTyped _ m f 1 = none := by
+  have ht : pureTyped R.atomNames m f [v].length = none := by
+    rw [rt.names]
     change pureTyped obj.atoms m f 1 = none
     unfold pureTyped
     rw [hm, hf]
     decide
   unfold Runtime.bifStep
-  rw [pureOutcome_eq_none hp (pureArith_of_arity (by simp)) ht]
-  rfl
+  rw [pureOutcome_eq_none hp (pureArith_of_arity (by simp)) ht, rt.invoke] <;> rfl
 
 theorem bifStep_callerMod {m f : Nat} (w : Unit) (a b : Nat) (v : FullVal) :
     R.bifStep w a m f [v] = R.bifStep w b m f [v] := by
@@ -1467,7 +1466,7 @@ theorem live_thunk (lo : LiveObj obj xr) (rt : LiveRt obj R) (prog : Prog) (tbl 
       rw [← treg 6 (by decide) (by decide), unpackMfa_eq, hgmi.2.2]
     -- arity 1 is below `resolve_call`'s `undef` bound (`xMax`)
     rw [if_pos (show (1 : Nat) < abiReal.xMax by decide)]
-    refine ⟨rfl,
+    refine ⟨rt.noNif _ _ _ _,
       (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide), ?_⟩
     · rw [if_pos (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide)]
       refine ⟨[v0], gmiOut v0, ?_, ?_, ?_⟩
@@ -1784,7 +1783,7 @@ theorem liveObj_f0 : LiveObj objF0 xretOffF0 where
   xret := objF0_xret
   below := text_below_landing
 
-theorem liveRt_f0 : LiveRt objF0 runtimeLive := ⟨rfl, rfl⟩
+theorem liveRt_f0 : LiveRt objF0 runtimeLive := ⟨rfl, rfl, fun _ _ _ _ => rfl⟩
 
 /-! ## The witness -/
 

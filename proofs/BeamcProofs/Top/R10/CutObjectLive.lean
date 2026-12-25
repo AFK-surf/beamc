@@ -76,7 +76,7 @@ theorem liveObj_r10 : LiveObj objR10 672 where
 noncomputable def runtimeR10Live : Runtime Unit :=
   { runtimeR10 with invokeBif := fun w req => (gmiOut (req.args.headD .nil), w) }
 
-theorem liveRt_r10 : LiveRt objR10 runtimeR10Live := ⟨rfl, rfl⟩
+theorem liveRt_r10 : LiveRt objR10 runtimeR10Live := ⟨rfl, rfl, fun _ _ _ _ => rfl⟩
 
 theorem runtimeR10Live_agrees : RuntimeAtomsAgree objR10.atoms runtimeR10Live where
   erlang := runtimeR10_agrees.erlang
