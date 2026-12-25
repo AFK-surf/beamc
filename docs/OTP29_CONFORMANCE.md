@@ -429,7 +429,8 @@ ends the node:
   `{rust_panic, Message}`: it ends the instance too.
 - **A fatal line is best effort**: it is written only when stderr can take it at once; when
   stderr is not writable (a full pipe nobody reads, for one) it is skipped and the instance
-  ends immediately, with the same status.
+  ends immediately, with the same status. When stderr says it can take the line but the write
+  waits all the same, the instance ends the same way after at most one second.
 - **An OS stack overflow** of a scheduler thread hits the thread's guard page and ends the
   native program with `SIGSEGV`. Process stacks are checked by the runtime itself.
 

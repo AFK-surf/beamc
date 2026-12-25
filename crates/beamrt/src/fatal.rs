@@ -13,7 +13,7 @@
 //! ([`install_panic_hook`]) ends the instance as [`collection_short`] does.
 //!
 //! The exit allocates nothing and does not unwind. It writes one fixed line to stderr, best
-//! effort (only if stderr can take it without blocking, see [`report`]): the
+//! effort (it holds up the exit for a second at most, see [`write_or_end`] for the limits): the
 //! native write first sets `SIGPIPE` to be ignored (a `std::sync::Once`, already done by
 //! then on any program that wrote output), and the WASI one goes through `std`'s stderr
 //! lock, which nothing holds across an allocation. Then:
@@ -84,7 +84,7 @@ pub fn out_of_memory(bytes: usize) -> ! {
         line.push(b"beamrt: fatal: out of memory: cannot allocate ");
         line.push_decimal(bytes as u64);
         line.push(b" bytes\n");
-        report(line.as_bytes());
+        report(line.as_bytes(), End::Exit(EXIT_OUT_OF_MEMORY));
     }
     #[cfg(not(target_arch = "wasm32"))]
     // SAFETY: `_exit` ends the process at once; nothing runs after it.
@@ -121,7 +121,7 @@ pub fn gated(what: &str, module: &str, name: &str, arity: Option<u32>) -> ! {
             line.push_decimal(u64::from(arity));
         }
         line.push_end(b" is not admitted\n");
-        report(line.as_bytes());
+        report(line.as_bytes(), End::Exit(EXIT_GATED));
     }
     #[cfg(not(target_arch = "wasm32"))]
     // SAFETY: `_exit` ends the process at once; nothing runs after it.
@@ -145,7 +145,7 @@ pub fn unmap_failed(bytes: usize) -> ! {
         line.push(b"beamrt: fatal: out of memory: cannot unmap ");
         line.push_decimal(bytes as u64);
         line.push(b" bytes\n");
-        report(line.as_bytes());
+        report(line.as_bytes(), End::Exit(EXIT_OUT_OF_MEMORY));
     }
     // SAFETY: `_exit` ends the process at once; nothing runs after it.
     unsafe { libc::_exit(EXIT_OUT_OF_MEMORY) }
@@ -166,7 +166,7 @@ pub fn stack_too_low(lo: usize) -> ! {
         line.push(b", below the lowest address compiled code supports (");
         line.push_decimal(crate::asm_ctx::MIN_STACK_LO as u64);
         line.push(b")\n");
-        report(line.as_bytes());
+        report(line.as_bytes(), End::Exit(EXIT_OUT_OF_MEMORY));
     }
     // SAFETY: `_exit` ends the process at once; nothing runs after it.
     unsafe { libc::_exit(EXIT_OUT_OF_MEMORY) }
@@ -185,7 +185,7 @@ pub(crate) fn report_stack_overflow(pid: u64, kib: u64) {
     line.push(b".0> overflowed its ");
     line.push_decimal(kib);
     line.push_end(b" KiB stack reservation\n");
-    report(line.as_bytes());
+    report(line.as_bytes(), End::Abort);
 }
 
 /// Ends the runtime instance: a collection left `free` words where the heap check that asked
@@ -203,7 +203,7 @@ pub fn collection_short(free: usize, need: usize) -> ! {
         line.push(b" of ");
         line.push_decimal(need as u64);
         line.push(b" words needed\n");
-        report(line.as_bytes());
+        report(line.as_bytes(), End::Abort);
     }
     #[cfg(not(target_arch = "wasm32"))]
     std::process::abort();
@@ -239,7 +239,7 @@ pub fn panicked(info: &std::panic::PanicHookInfo<'_>) -> ! {
             line.push(message.as_bytes());
         }
         line.push_end(b"\n");
-        report(line.as_bytes());
+        report(line.as_bytes(), End::Abort);
     }
     #[cfg(not(target_arch = "wasm32"))]
     std::process::abort();
@@ -254,35 +254,81 @@ pub fn install_panic_hook() {
 }
 
 /// Writes the fatal line to stderr, best effort: it may not hold up the exit. Native: one
-/// `write` only when `poll` (timeout 0) reports stderr writable; the line is shorter than
-/// `PIPE_BUF`, so on a pipe (`POLLOUT`: at least that much room) the write does not block.
-/// Not writable (a full pipe nobody reads, a terminal stopped by flow control) or an error:
-/// the line is skipped. Wasm: the host's `fd_write` cannot block the instance on its own.
-///
-/// Known corners, accepted because the inherited fd 2 must not be switched to `O_NONBLOCK`
-/// (that would change it for every process sharing it): another thread may fill the pipe
-/// between `poll` and `write`, and a terminal stopped by flow control with less room than the
-/// line can still make the `write` wait.
-fn report(line: &[u8]) {
+/// `write`, only when `poll` (timeout 0) reports stderr writable, and at most a second long
+/// ([`write_or_end`]). Not writable (a full pipe nobody reads, a terminal stopped by flow
+/// control) or an error: the line is skipped. Wasm: the host's `fd_write` cannot block the
+/// instance on its own.
+fn report(line: &[u8], end: End) {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        const _: () = assert!(LINE_CAPACITY <= 512); // POSIX `PIPE_BUF` is at least 512
         let mut fd = libc::pollfd {
             fd: 2,
             events: libc::POLLOUT,
             revents: 0,
         };
-        // SAFETY: plain libc calls on a local `pollfd` and the line's bytes; SIGPIPE is
-        // ignored first, so a closed pipe makes the write fail instead of killing the process.
+        // SIGPIPE is ignored first, so a closed pipe makes the write fail instead of killing
+        // the process.
         crate::sys::fd::ignore_sigpipe();
-        unsafe {
-            if libc::poll(&mut fd, 1, 0) == 1 && fd.revents & libc::POLLOUT != 0 {
-                let _ = libc::write(2, line.as_ptr().cast(), line.len());
-            }
+        // SAFETY: a plain libc call on a local `pollfd`.
+        if unsafe { libc::poll(&mut fd, 1, 0) } == 1 && fd.revents & libc::POLLOUT != 0 {
+            write_or_end(line, end);
         }
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = crate::sys::fd::write_fd_all(2, line);
+    let _ = (end, crate::sys::fd::write_fd_all(2, line));
+}
+
+/// How the instance ends once the line is written: `_exit` with a status, or `abort()`.
+#[derive(Clone, Copy)]
+enum End {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Exit(i32),
+    Abort,
+}
+
+/// The [`End`] for the signal handler: an exit status, or 0 for `abort()`.
+#[cfg(not(target_arch = "wasm32"))]
+static OVERDUE: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+
+/// Writes `line` to stderr; if that takes a second, ends the instance as `end` says. `poll` does
+/// not promise that the write returns: another thread or process may fill the pipe first, and a
+/// terminal stopped by flow control may have room for a part of the line only. `O_NONBLOCK` would
+/// do, but it changes the descriptor for every process that shares it.
+///
+/// `SIGALRM` is process-wide and every scheduler thread blocks it (`os_signals`), so its handler
+/// runs here or on another thread that is on its OS stack, never in compiled code. A handler, not
+/// the default action, which the kernel does not take for the first process of a container.
+///
+/// Two limits. An `os:set_signal(sigalrm, _)` on another thread within that second would undo the
+/// handler; a certified image has none, as `os:set_signal/2` is not in its `ADMITTED` list and ends the
+/// instance ([`gated`]). And the write must be one a signal interrupts, as one to a pipe, a socket or a
+/// terminal is; one to a file on a network disk that does not answer may not be.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_or_end(line: &[u8], end: End) {
+    extern "C" fn overdue(_: i32) {
+        match OVERDUE.load(Ordering::Acquire) {
+            0 => std::process::abort(),
+            // SAFETY: `_exit` ends the process at once.
+            status => unsafe { libc::_exit(status) },
+        }
+    }
+    OVERDUE.store(if let End::Exit(status) = end { status } else { 0 }, Ordering::Release);
+    // SAFETY: libc calls on local, initialized values and the line's bytes; the handler only
+    // reads an atomic and ends the process.
+    unsafe {
+        let mut action: libc::sigaction = core::mem::zeroed();
+        action.sa_sigaction = overdue as extern "C" fn(i32) as usize;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(libc::SIGALRM, &action, core::ptr::null_mut());
+        let mut alarm: libc::sigset_t = core::mem::zeroed();
+        libc::sigemptyset(&mut alarm);
+        libc::sigaddset(&mut alarm, libc::SIGALRM);
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &alarm, core::ptr::null_mut());
+        libc::alarm(1);
+        let _ = libc::write(2, line.as_ptr().cast(), line.len());
+        // An `abort()` may take longer than that to write its core dump.
+        libc::alarm(0);
+    }
 }
 
 const LINE_CAPACITY: usize = 256;
@@ -632,16 +678,28 @@ mod tests {
     }
 
     /// Runs `test` in a child process of this test binary, where `child` ends it.
+    /// `SIGALRM` is blocked in all its threads and ignored, as a scheduler thread, `os:set_signal/2` or
+    /// the program that started this one may leave it.
     fn in_child(test: &str, child: fn() -> !) -> std::process::Output {
+        use std::os::unix::process::CommandExt;
         if std::env::var_os("BEAMRT_FATAL_CHILD").is_some() {
             child();
         }
         let exe = std::env::current_exe().unwrap();
-        std::process::Command::new(exe)
-            .args(["--exact", test, "--nocapture", "--test-threads=1"])
-            .env("BEAMRT_FATAL_CHILD", "1")
-            .output()
-            .unwrap()
+        let mut command = std::process::Command::new(exe);
+        command.args(["--exact", test, "--nocapture", "--test-threads=1"]).env("BEAMRT_FATAL_CHILD", "1");
+        // SAFETY: async-signal-safe calls on a local set.
+        unsafe {
+            command.pre_exec(|| {
+                let mut alarm: libc::sigset_t = core::mem::zeroed();
+                libc::sigemptyset(&mut alarm);
+                libc::sigaddset(&mut alarm, libc::SIGALRM);
+                libc::sigprocmask(libc::SIG_BLOCK, &alarm, core::ptr::null_mut());
+                libc::signal(libc::SIGALRM, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+        command.output().unwrap()
     }
 
     #[test]
@@ -666,5 +724,45 @@ mod tests {
             stderr.contains("beamrt: fatal: internal error: a collection left 1 of 2 words needed\n"),
             "{stderr}"
         );
+    }
+
+    /// stderr, a pipe with no room that nobody reads; `poll` said otherwise a moment ago.
+    fn write_to_a_full_pipe(end: super::End) -> ! {
+        // SAFETY: plain libc calls on descriptors and values this process owns.
+        unsafe {
+            let mut fds = [0; 2];
+            assert_eq!(libc::pipe(fds.as_mut_ptr()), 0);
+            let flags = libc::fcntl(fds[1], libc::F_GETFL);
+            libc::fcntl(fds[1], libc::F_SETFL, flags | libc::O_NONBLOCK);
+            while libc::write(fds[1], [b'x'; 4096].as_ptr().cast(), 4096) > 0 {}
+            while libc::write(fds[1], b"x".as_ptr().cast(), 1) > 0 {}
+            libc::fcntl(fds[1], libc::F_SETFL, flags);
+            libc::dup2(fds[1], 2);
+            // A write that waits for good fails the test instead of holding it up.
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                libc::_exit(1)
+            });
+        }
+        super::write_or_end(b"line\n", end);
+        // SAFETY: ends the process; the write did not wait.
+        unsafe { libc::_exit(2) }
+    }
+
+    #[test]
+    fn a_write_that_waits_ends_with_the_exit_status() {
+        let out = in_child("fatal::tests::a_write_that_waits_ends_with_the_exit_status", || {
+            write_to_a_full_pipe(super::End::Exit(super::EXIT_GATED))
+        });
+        assert_eq!(out.status.code(), Some(super::EXIT_GATED), "{:?}", out.status);
+    }
+
+    #[test]
+    fn a_write_that_waits_ends_with_an_abort() {
+        use std::os::unix::process::ExitStatusExt;
+        let out = in_child("fatal::tests::a_write_that_waits_ends_with_an_abort", || {
+            write_to_a_full_pipe(super::End::Abort)
+        });
+        assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{:?}", out.status);
     }
 }

@@ -824,7 +824,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("exports.rs", "EXPORT_CACHE EXPORT_SNAPSHOT FUN_CACHE PUB_FUN_CACHE", CACHE),
     ("exports.rs", "FUN_ENTRIES", Inside("the identities of lambdas, by first use: `lambdas_are_the_same_whichever_is_first`")),
     ("exports.rs", "READY XRET", FIXED),
-    ("fatal.rs", "ENTERED MARK TRYING", Inside("how far a fail-stop has come: the instance is ending")),
+    ("fatal.rs", "ENTERED MARK OVERDUE TRYING", Inside("how far a fail-stop has come: the instance is ending")),
     ("fatal.rs", "FATAL", Inside("Wasm only")),
     ("fatal.rs", "AT_LEAST GLOBAL", Inside("tests only")),
     ("gc.rs", "CODE_GEN", WORD),
@@ -965,8 +965,8 @@ fn statics_in_the_sources() -> Vec<(String, String)> {
 /// Where the runtime ends the whole instance by itself, how often a file does it so, and when: META-RT's list of what
 /// `abi.failStopAt` marks. A panic is one more way (`fatal::panicked`, the hook of every program).
 const ENDS: &[(&str, &str, usize, &str)] = &[
-    ("fatal.rs", "libc::_exit(", 4, "no memory, no unmapping, a stack mapped too low; a call a certified image does not admit"),
-    ("fatal.rs", "std::process::abort(", 2, "a collection that left too little room; a panic"),
+    ("fatal.rs", "libc::_exit(", 5, "no memory, no unmapping, a stack mapped too low; a call a certified image does not admit; its line waits over a second"),
+    ("fatal.rs", "std::process::abort(", 3, "a collection that left too little room; a panic; its line waits over a second"),
     ("bif.rs", "std::process::exit(", 2, "erlang:halt/2"),
     ("bif.rs", "std::process::abort(", 1, "erlang:halt/2 with abort"),
     ("scheduler.rs", "std::process::abort(", 2, "a stack that overflowed its reservation; a panic in a Rust host without the hook"),
