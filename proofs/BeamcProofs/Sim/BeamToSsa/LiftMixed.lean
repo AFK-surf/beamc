@@ -4511,6 +4511,26 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       PendingBlockLabel core
         (s.atPc (LiftSsaExt.selectDestination instruction.kind value cases instruction.fallback)).frame landing →
       LocalStepSite runtime source program s t site (some (count + 1))
+  /-- As `selectToLabel`, after a silent prefix that reads the subject (a literal subject is one `move`). -/
+  | selectAfterRead {instruction : LiftGuard.SourceSelect} {value : FullVal} {cases : List (FullVal × Nat)}
+      {ready : State World} {events : Trace} {selector : FullSsa.Operand}
+      {targetCases : List (FullVal × FullSsa.Edge)} {fallback : FullSsa.Edge} {writes : List (Nat × FullVal)}
+      {landing : Frame} {count : Nat} :
+      source.fetch s.frame.point = some (.select instruction) →
+      instruction.operand.read s.frame.regs = some value →
+      instruction.readCases s.frame.regs = some cases →
+      LiftBranchTrace.Prefix runtime program t ready events →
+      program.fetch ready.frame.point = some (.select instruction.kind selector targetCases fallback) →
+      selector.read ready.frame.regs = some value →
+      List.Forall₂ (fun (beam : FullVal × Nat) (ssa : FullVal × FullSsa.Edge) => beam.1 = ssa.1)
+        cases targetCases →
+      LiftBranchTrace.EdgeWrites ready
+        (LiftSsaExt.selectDestination instruction.kind value targetCases fallback) writes →
+      LandingPrefixAt program ((LiftBranchTrace.writeEdge ready writes).atPc
+        (LiftSsaExt.selectDestination instruction.kind value targetCases fallback).target).frame landing count →
+      PendingBlockLabel core
+        (s.atPc (LiftSsaExt.selectDestination instruction.kind value cases instruction.fallback)).frame landing →
+      LocalStepSite runtime source program s t site
   | jumpToLabel {pc : Nat} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} {landing : Frame}
       {count : Nat} :
       source.fetch s.frame.point = some (.reference (.jump pc)) →
@@ -4951,6 +4971,24 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨right, after, observed, .emitted span, agrees, count⟩
+  | @selectAfterRead instruction value cases ready setupEvents selector targetCases fallback writes landing width
+      atSource read keys setup fetched operand _ bound landingPath destination =>
+    have targetStep : LiftSsaExt.step runtime program ready =
+        FullSsa.execEdge runtime ready
+          (LiftSsaExt.selectDestination instruction.kind value targetCases fallback) := by
+      rw [LiftSsaExt.step_of_fetch runtime program _ fetched]
+      simp only [LiftSsaExt.exec, operand]
+    obtain ⟨raw, next, path, frame, ranTarget⟩ := LiftBranchTrace.edge_execution bound targetStep
+    rw [← frame] at landingPath
+    obtain ⟨events, finish, landed, finishFrame, segment, silent⟩ := prefix_landing path landingPath
+    obtain ⟨_, right, _, after, ran, observed, span, agrees, -⟩ := matched_select_path (width := none)
+      atSource read keys
+      ⟨setupEvents ++ (raw ++ events), finish, setup.append landed, finishFrame,
+        .before setup.steps setup.silent (.emit ranTarget (steps_of_segment segment) silent), trivial⟩
+      (.inr destination) agreement
+    rw [ran] at step
+    cases step
+    exact ⟨right, after, observed, .emitted span, agrees, trivial⟩
   | jumpToLabel sourceAt targetAt arguments path destination =>
     obtain ⟨_, raw, _, after, ran, observed, span, agrees, length⟩ :=
       matched_jump_landing sourceAt targetAt arguments path destination agreement
