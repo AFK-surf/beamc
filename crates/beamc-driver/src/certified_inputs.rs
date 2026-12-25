@@ -79,6 +79,15 @@ pub fn refused_env<'a>(vars: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> 
         .collect()
 }
 
+/// The modules among `linked` whose `on_load/0` the runtime calls before the entry of a program
+/// that does not boot OTP (`beamrt` `exports::Boot`), each call an entry into compiled code of
+/// its own. A certified executable without OTP's boot links none of them, so its first process
+/// enters compiled code once (SCOPE_REJECT `CERTIFIED-NO-BOOT-SEGMENTS`); `-on_load` hooks, the
+/// runtime's other calls before the entry, are refused by core (`CERTIFIED-NO-ON-LOAD`).
+pub fn boot_segments<'a>(linked: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    linked.into_iter().filter(|m| beamc_core::abi_names::ERL_INIT_ON_LOADS.contains(m)).collect()
+}
+
 fn baked(value: &'static str) -> Option<&'static str> {
     Some(value).filter(|v| !v.is_empty())
 }

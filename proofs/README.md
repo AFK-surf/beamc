@@ -203,22 +203,21 @@ Reservations, each with its row:
    has no `erlang:apply/2,3` entry, derived (`bootExported_narrow`, `source_export_not_apply`); the
    sentence itself is trusted (META-LOAD; tested against OTP by `e2e_spawn_apply_enters_the_export_with_otp_preloaded_erlang`). A run ends when compiled code returns to the runtime, which is not a process
    exit: the same process can be entered again (a restart after `hibernate/3`, `stdio::user_entry`,
-   the boot segments below), each entry its own `entered` state. The certified build refuses every module with an
-   `-on_load` hook (SCOPE_REJECT CERTIFIED-NO-ON-LOAD, #1546), so no `-on_load` hook runs; the exported
-   `on_load/0` calls of the boot segments are entries like any other.
+   the boot segments below, which no certified executable has), each entry its own `entered` state. The certified build refuses every module with an
+   `-on_load` hook (SCOPE_REJECT CERTIFIED-NO-ON-LOAD, #1546), so no `-on_load` hook runs.
 6. **Per process.** The theorem is about one process at a time: each process's native run refines
    its source run under the same runtime answers. Assumed of the runtime (TCB), not proved:
    interleaving, message delivery, scheduling, and the isolation of processes. Not in the
-   theorem, each an OPEN row (PER-PROCESS):
+   theorem, each an OPEN row (PER-PROCESS) but the first, which the certified build keeps out:
    - a run ends when compiled code returns to the runtime (the boot trampoline), not at process
      exit. An OTP boot is one entry, the compiled `erl_init:start/2` (#1555: it loads ERTS's static
      NIF libraries through the preloaded modules' `on_load/0` and calls `init:boot/1` itself), so
-     it has no boot segments. A program without OTP's boot still has them: beamrt runs the same
+     it has no boot segments. For a program without OTP's boot, beamrt runs the same
      `erl_init` steps for the modules it links (`ERL_INIT_ON_LOADS`: zlib, erl_tracer, prim_buffer,
      prim_file, and prim_socket / prim_net when linked), then the compiler-linked on-load functions, then the entry (`Boot::advance`), each
-     its own entry; that the init process's state carries over between them is not a conclusion,
-     and an on-load function that does not return `ok` ends the program before its entry, as OTP's
-     `init:run_on_load_handler/2` does (PROC-BOOT-CONTINUITY, narrowed to such programs, RC);
+     its own entry, and that the init process's state carries over between them is not a conclusion.
+     A certified executable has the entry only: the driver refuses one without OTP's boot that links
+     such a module (SCOPE_REJECT CERTIFIED-NO-BOOT-SEGMENTS), and core refuses every `-on_load` hook;
    - that the runtime answers of different processes agree (the message A receives is the one B
      sent; pids, links, exit signals, ETS, registered names), so no whole-system property follows
      (PROC-ORACLE-AGREE, F2);
@@ -229,8 +228,8 @@ Reservations, each with its row:
    - which exit ends the VM and its exit status (PROC-TERMINATION).
    An OTP boot runs OTP's own `erl_init:start/2`, compiled; a program without OTP's boot runs its
    `on_load/0` steps from the table `ERL_INIT_ON_LOADS` (`beamc_core::abi_names`, shared by the driver
-   and beamrt), for the modules it links: that this table is OTP 29's `erl_init` order is trusted,
-   not checked.
+   and beamrt), for the modules it links (none in a certified executable): that this table is OTP
+   29's `erl_init` order is trusted, not checked.
    **Signal arrival (SIGNAL-FETCH-COMMUTE, message half since F2 step 5; `LoadsImage.arrivals`).**
    Messages may reach the process: the machine fetches them (R-RT-FETCH) at rows the source has
    no counterpart for (Yield), so `MachRel.ahead` lets the machine be fetches ahead of the source

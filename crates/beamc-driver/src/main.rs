@@ -518,16 +518,6 @@ fn main() {
         if emit_exe && !standalone {
             fail("--certified --emit exe needs an entry (--entry) (CERTIFIED-CLOSED-INPUTS)");
         }
-        if emit_exe {
-            use beamc_driver::certified_inputs as ci;
-            // The runtime archive from its usual place (or `--runtime`), read once and checked
-            // against the baked SHA-256; the link uses this copy.
-            let path = find_runtime(target, runtime_libs.first().map(PathBuf::as_path), None).unwrap_or_else(|e| fail(e));
-            certified_runtime_bytes =
-                Some(ci::load_checked(&path, ci::baked_runtime_sha256(), "runtime archive").unwrap_or_else(|e| fail(e)));
-            let linker = ci::baked_linker().unwrap_or_else(|e| fail(e));
-            link_config.certified_linker = Some((linker.0, linker.1, PathBuf::new()));
-        }
         // The certified build always runs the linear checker in strict mode (core
         // `compile_program_with`, `mach_verify::linear::check_program_strict`), so
         // `BEAMC_LINEAR_CHECK` is redundant there and any value is accepted. The gate report
@@ -777,6 +767,33 @@ fn main() {
                 );
             }
         }
+    }
+    if beamc_driver::certified_build() && emit_exe {
+        use beamc_driver::certified_inputs as ci;
+        if !defer_on_load {
+            // Of the modules that are linked, after tree-shaking, by their own names (not the files').
+            let modules = predecoded.take().unwrap_or_else(|| {
+                slices
+                    .iter()
+                    .map(|b| decode_beam(b).unwrap_or_else(|e| fail(format!("compile error [{}]: {}", e.stage, e.message))))
+                    .collect()
+            });
+            let refused = ci::boot_segments(modules.iter().map(|m| m.name.as_str()));
+            if !refused.is_empty() {
+                fail(format!(
+                    "--certified --emit exe: a program that does not boot OTP (--entry init:boot/1) cannot link {}: the runtime would call on_load/0 there before the entry (CERTIFIED-NO-BOOT-SEGMENTS)",
+                    refused.join(", ")
+                ));
+            }
+            predecoded = Some(modules);
+        }
+        // The runtime archive from its usual place (or `--runtime`), read once and checked
+        // against the baked SHA-256; the link uses this copy.
+        let path = find_runtime(target, runtime_libs.first().map(PathBuf::as_path), None).unwrap_or_else(|e| fail(e));
+        certified_runtime_bytes =
+            Some(ci::load_checked(&path, ci::baked_runtime_sha256(), "runtime archive").unwrap_or_else(|e| fail(e)));
+        let linker = ci::baked_linker().unwrap_or_else(|e| fail(e));
+        link_config.certified_linker = Some((linker.0, linker.1, PathBuf::new()));
     }
     // Compile the closed-world program. With `--cache-dir` we route through
     // `compile_beams_cas`: whole-program key short-circuits the entire pipeline on an
