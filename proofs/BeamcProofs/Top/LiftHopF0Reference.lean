@@ -157,7 +157,7 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       rcases prims b member d op args exc inside with query | ⟨⟨k, rfl⟩, rfl⟩
       · exact .inr (.inl query)
       · obtain ⟨dd, hd, ty⟩ := cmps b member d k args inside
-        exact .inr (.inr (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty]))
+        exact .inr (.inr (.inl (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty])))
     all_goals refine .inl ?_
     all_goals try simp only [LiftF0Compact.F0Emit] at emit
     all_goals try simp only [CoreToFullSsa.RefInstr]
