@@ -769,13 +769,19 @@ theorem edge_label_landing (argsRead : EdgeArgsRead) (enteredAll : PlacementEnte
     edgeAt stackAt startAt code op pcAt nextAt regs kept
   exact ⟨pc, destination, final, dense, writes, resolved, rest⟩
 
-/-- **`FALLTHROUGH-SITE-F0`** (the fall-through edge, over `edge_label_core`). A placement on its
+/-- **The fall-through site** (the fall-through edge, over `edge_label_core`). A placement on its
 block end runs the row's `Jump next edge_args` (`FramePlacement.stop_fetch_landing` for the fetched
 jump), then lands at the next block's label, which is the site's own instruction. -/
-theorem fallthroughSiteF0 (argsRead : EdgeArgsRead) (enteredAll : PlacementEntered) :
-    FallthroughSiteF0 := by
-  intro World runtime core _ real lifted folded s t ins stop setting allowed codeFits site code op stopAt atEnd
-    fetched agree
+theorem fallthrough_site (argsRead : EdgeArgsRead) (enteredAll : PlacementEntered) {World : Type}
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t : State World}
+    {ins : beamc_core.beam.BeamInstr} {stop : Usize} (setting : Setting runtime core real lifted folded)
+    (codeFits : F0CodeFits real) (site : LiftMixed.FramePlacement core s.frame t.frame)
+    (code : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (op : ins.opcode.val = 1)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (atEnd : site.bytecode.val = stop.val)
+    (fetched : folded.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))))
+    (next : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)) :
+    ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width := by
   have rows := site.lifted.rows
   have rows32 : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have : ssa.verify.NONE.val < 2 ^ 32 := by with_unfolding_all decide
@@ -794,28 +800,17 @@ theorem fallthroughSiteF0 (argsRead : EdgeArgsRead) (enteredAll : PlacementEnter
   have width := site.bstart_width (codeFits _ moduleMem)
   obtain ⟨st0, entered⟩ := enteredAll core site
   have stack := fallthrough_stack site width entered stopAt atEnd roomBlock
-  have next := site.next_start stopAt roomBlock
-  -- the source side: F0 offsets are the identity
-  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted ins := allowed _ moduleMem
-  obtain ⟨i, modAt, ctxRun⟩ := site.contextOrigin _ setting.prog
-  have offsets := moduleContext_offsets ctxRun
-  have inside : site.bytecode.val < site.lifted.input.m.code.val.length :=
-    (List.getElem?_eq_some_iff.mp code).1
-  have pcEq : s.frame.point.pc = site.bytecode.val := by
-    have pc := site.sourcePc
-    rw [offsets, f0_offsets codeF0 (by omega)] at pc
-    exact (Option.some.inj pc).symm
+  have nextStart := site.next_start stopAt roomBlock
   have labelPc : site.context.offsets[stop.val]? = some s.frame.point.pc := by
     rw [← atEnd]; exact site.sourcePc
-  have nextPc : site.context.offsets[stop.val + 1]? = some (s.frame.point.pc + 1) := by
-    rw [offsets, f0_offsets codeF0 (by omega), pcEq, atEnd]
+  have nextPc : site.context.offsets[stop.val + 1]? = some (s.frame.point.pc + 1) := by rw [← atEnd]; exact next
   have labelCode : site.lifted.input.m.code.val[stop.val]? = some ins := by rw [← atEnd]; exact code
   have labelOp : ins.opcode = 1#u16 := UScalar.eq_of_val_eq (by rw [op]; rfl)
   have edgeAt : (LiftMixed.termEdges site.original.term)[0]? = some (id, arguments) := by
     simp [shape, LiftMixed.termEdges]
   obtain ⟨destination', final, dense, writes, destRow', _, rankD, finalRow, _, _, readOk, path, pending⟩ :=
     edge_label_core argsRead setting site idAt named edge edgeAt (by rw [destV]; exact stack)
-      (by rw [destV]; exact next) labelCode labelOp labelPc nextPc t.frame.regs (fun _ _ => rfl)
+      (by rw [destV]; exact nextStart) labelCode labelOp labelPc nextPc t.frame.regs (fun _ _ => rfl)
   obtain rfl := Option.some.inj (destRow'.symm.trans destRow)
   have denseEq : dense = dest' := UScalar.eq_of_val_eq (by rw [rankD, rankEq])
   subst denseEq
@@ -831,6 +826,24 @@ theorem fallthroughSiteF0 (argsRead : EdgeArgsRead) (enteredAll : PlacementEnter
       (Or.inl ⟨site'⟩))⟩
   convert path _ startAt using 2
   all_goals simp only [State.atPc, State.withRegs]
+
+/-- **`FALLTHROUGH-SITE-F0`**: `fallthrough_site`, where the offsets of F0 code are the identity. -/
+theorem fallthroughSiteF0 (argsRead : EdgeArgsRead) (enteredAll : PlacementEntered) :
+    FallthroughSiteF0 := by
+  intro World runtime core _ real lifted folded s t ins stop setting allowed codeFits site code op stopAt atEnd
+    fetched _
+  have moduleMem := placement_module_mem setting site
+  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted ins := allowed _ moduleMem
+  obtain ⟨i, modAt, ctxRun⟩ := site.contextOrigin _ setting.prog
+  have offsets := moduleContext_offsets ctxRun
+  have inside : site.bytecode.val < site.lifted.input.m.code.val.length :=
+    (List.getElem?_eq_some_iff.mp code).1
+  have pcEq : s.frame.point.pc = site.bytecode.val := by
+    have pc := site.sourcePc
+    rw [offsets, f0_offsets codeF0 (by omega)] at pc
+    exact (Option.some.inj pc).symm
+  exact fallthrough_site argsRead enteredAll setting codeFits site code op stopAt atEnd fetched
+    (by rw [offsets, f0_offsets codeF0 (by omega), pcEq])
 
 /-- **`PLACEMENT-ENTERED`.** A placement's block was entered by the handler analysis. The block was
 started on the schedule (`emitsIn`), and the block start reads the block's row at its number, so the

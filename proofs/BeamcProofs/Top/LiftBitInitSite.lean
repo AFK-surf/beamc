@@ -61,21 +61,33 @@ theorem lower_init_writable_row {program : LiftSsaExt.Program} {core : ssa.SsaPr
       LiftSsaExt.rawFailure, LiftSsaExt.callEdge] at lowered
     exact lowered.symm
 
-/-- **`bs_init_writable` (133) at a frame placement.** Every layout holds `x0` (`layoutWide`). -/
-theorem init_writable_decoded
+/-- **A row that rewrites `x0`** (`rewriteX0`) at a frame placement: the lifter reads `x0`, emits one primitive on it,
+forgets every X register and binds `x0` to the result. Every layout holds `x0` (`layoutWide`). -/
+theorem rewrite_x0_site
     {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
     {real : RealLift core} {s t : State World}
     (setting : Setting runtime core real program source)
     (site : FramePlacement core s.frame t.frame)
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
-    (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
-    (op : ins.opcode.val = 133)
-    {f : FullBeam.Instr} {l : List FullBeam.Instr}
-    (low : Frontend.lowerInstruction site.context s.frame.point.pc ins = some (f :: l))
-    (fetched : source.fetch s.frame.point = some (.reference f))
-    (nextOf : l = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (within : site.bytecode < stop) {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (skipZero : skip = 0#usize) {op : ssa.PrimOp}
+    (body : rewriteX0 site.state site.lifted.input op site.bytecode = ok (.Ok (), after))
+    {top : Prim} {tops : ssa.ValId → List FullSsa.Operand}
+    (lowerOf : ∀ (v : ssa.ValId) (dsts : alloc.vec.Vec ssa.ValId) (rowBody : LiftSsaExt.Block),
+      program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val
+        (.Prim dsts op (LiftLiteral.oneValue v) none) (CoreToFullSsa.programLink core real.funTable) = some rowBody →
+      rowBody = .reference (.prim ⟨top, tops v, dsts.val.map (CoreToFullSsa.slot site.entry.params.val), none⟩))
+    {sop : Prim} {srcs : List FullBeam.Src} {values : List FullVal} {value : FullVal}
+    (fetched : source.fetch s.frame.point = some (.reference (.exec sop srcs [0] none)))
+    (srcsRead : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (evalS : sop.eval runtime s.currentModule s.process values = .values [value] s.process [])
+    (targetReads : ∀ v : ssa.ValId, site.state.regs.val[0]? = some (some v) →
+      ∃ tvalues, (tops v).mapM (FullSsa.Operand.read t.frame.regs) = some tvalues ∧
+        (LiftSsaExt.Primitive.reference top).eval runtime t.currentModule t.process tvalues =
+          .values [value] t.process [])
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
     (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
     ExecOutcome runtime source program core s t := by
   have projected := setting.links
@@ -84,22 +96,12 @@ theorem init_writable_decoded
   have located := LiftSsaExt.module_function_at_of_callee unique site.linked
   have oneX : 0 < site.state.lay.nx.val := lt_of_lt_of_le (show 0 < 3 by decide)
     (layoutWide runtime core real program source s.frame t.frame setting site)
-  obtain ⟨-, e⟩ := lower_init_writable op low
-  obtain ⟨rfl, rfl⟩ := List.cons.inj e
-  have opcode : ins.opcode = LiftLiteral.miscOpcode .initWritable := UScalar.eq_of_val_eq (by rw [op]; rfl)
-  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
-  have run := dispatch
-  rw [misc_dispatch_eq .initWritable site.state site.lifted.input found opcode (fun h => by cases h)] at run
-  simp only [miscBody, miscUnit] at run
-  obtain ⟨⟨⟩, final, body, finished⟩ := LiftLiteral.lift_continue_success run
-  obtain ⟨skipEq, finalEq⟩ := Prod.mk.inj (Result.ok_injective finished)
-  subst final
-  have skipZero : skip = 0#usize := by cases skipEq; rfl
   unfold rewriteX0 at body
   obtain ⟨vId, st1, valueRun, body⟩ := LiftLiteral.lift_continue_success body
   unfold LiftLiteral.checkedStep at valueRun
   obtain ⟨status, valueRead, valueRun⟩ := (bind_eq_ok _ _ _).mp valueRun
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective valueRun)
+  obtain ⟨tvalues, targetRead, evalT⟩ := targetReads vId (reg_val_binding valueRead)
   obtain ⟨⟨d, emitted⟩, primRun, keepRun⟩ := (bind_eq_ok _ _ _).mp body
   obtain ⟨cleared, clearRun, writeShape⟩ := keep_x0_parts keepRun
   -- the primitive, as `new_val` then one row
@@ -158,13 +160,13 @@ theorem init_writable_decoded
     have sameCur : after.cur = emitted'.cur := by rw [writeShape, clearShape]
     rw [sameCur, emitShape]; exact allocCur
   have instrsVal : instrsN.val = site.prefixRow.instrs.val ++
-      [.Prim dsts .BsInitWritable (LiftLiteral.oneValue vId) none] :=
+      [.Prim dsts op (LiftLiteral.oneValue vId) none] :=
     instrsEq
   obtain ⟨next, nextIdx, emission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
   obtain ⟨final, atFinal, _, finalBody⟩ := (site.lifted.emitsIn_retained emission).1 _ _ nextAt
   obtain rfl := Option.some.inj (site.originalAt.symm.trans atFinal)
   have primAt : site.original.instrs.val[site.prefixRow.instrs.val.length + 0]? =
-      some (.Prim dsts .BsInitWritable (LiftLiteral.oneValue vId) none) := by
+      some (.Prim dsts op (LiftLiteral.oneValue vId) none) := by
     obtain ⟨suffix, complete⟩ := finalBody
     rw [Nat.add_zero, ← complete]
     change (instrsN.val ++ suffix)[site.prefixRow.instrs.val.length]? = _
@@ -173,12 +175,12 @@ theorem init_writable_decoded
   obtain ⟨ids, updated, rowBody, step, _, lowered, atCode⟩ :=
     LiftB0BifCaught.FramePlacement.installed_at site projected located fits primAt
   obtain rfl := set_instr_edge_prim_none step
-  have shape := lower_init_writable_row lowered
+  have shape := lowerOf _ _ _ lowered
   rw [show dsts.val.map (CoreToFullSsa.slot site.entry.params.val) =
     [CoreToFullSsa.slot site.entry.params.val d'] by rw [dstsVal]; rfl] at shape
   subst shape
-  have targetAtPc : program.fetch t.frame.point = some (.reference (.prim ⟨.bsCreateBin [],
-      [], [CoreToFullSsa.slot site.entry.params.val d'], none⟩)) := by
+  have targetAtPc : program.fetch t.frame.point = some (.reference (.prim ⟨top,
+      tops vId, [CoreToFullSsa.slot site.entry.params.val d'], none⟩)) := by
     simpa only [Nat.add_zero] using atCode
   -- the registers: the X bank is dropped, then `x0` holds the new value
   let dropped : FnLift := { site.state with regs := cleared.regs }
@@ -212,20 +214,21 @@ theorem init_writable_decoded
   have layoutA : after.lay = dropped.lay := by
     have : after.lay = emitted'.lay := by rw [writeShape, clearShape]
     rw [this]; exact emittedLay
-  have writtenRegs : after.regs.val = dropped.regs.val.set ((LiftFrame.Register.x 0#u32).liftSlot dropped) (some d') := by
+  have writtenRegs :
+      after.regs.val = dropped.regs.val.set ((LiftFrame.Register.x 0#u32).liftSlot dropped) (some d') := by
     rw [writeShape]
     simp [dropped, LiftFrame.Register.liftSlot]
   have stackA : after.hstack = site.state.hstack := by
     have : after.hstack = emitted'.hstack := by rw [writeShape, clearShape]
     rw [this, emitShape, allocFields]
   have freshD : dropped.val_types.val.length ≤ d'.val := by rw [dVal]
-  let value : FullVal := .bitstring ⟨[]⟩
   have agree := LiftPrimDispatchSites.registers_write_fresh (value := value) (dst := .x 0#u32)
     (show (LiftFrame.Register.x 0#u32).inRange dropped by
       show (0#u32 : U32).val < site.state.lay.nx.val; exact oneX)
     (by simp [LiftFrame.Register.unaliased]) layoutA writtenRegs droppedSized droppedBelow freshD droppedAgree
   have targetPcA : t.advance.frame.point =
-      { t.frame.point with pc := t.frame.point.pc + (nextRow.instrs.val.length - site.prefixRow.instrs.val.length) } := by
+      { t.frame.point with
+        pc := t.frame.point.pc + (nextRow.instrs.val.length - site.prefixRow.instrs.val.length) } := by
     have lenN : nextRow.instrs.val.length = site.prefixRow.instrs.val.length + 1 := by
       change instrsN.val.length = _; rw [instrsVal]; simp
     show { t.frame.point with pc := t.frame.point.pc + 1 } = _
@@ -239,16 +242,44 @@ theorem init_writable_decoded
     rw [writtenRegs, List.length_set, layoutA]; exact w
   have resume : FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
       (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot site.entry.params.val d') value)).frame :=
-    ⟨site.advance stopAt within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextOf rfl)
+    ⟨site.advance stopAt within dispatch nextIdx afterActive nextAt (by rw [nextIdx, skipZero]; exact nextPc)
       rfl targetPcA agree sizedA (LiftPrimDispatchSites.handlers_advance site.handlers stackA)⟩
-  have srcsRead : [FullBeam.Src.lit value].mapM (FullBeam.Src.read s.frame.regs) = some [value] := rfl
-  have evalS : Prim.move.eval runtime s.currentModule s.process [value] = .values [value] s.process [] := by
-    simp [Prim.eval, evalIndependent]
-  have evalT : (LiftSsaExt.Primitive.reference (.bsCreateBin [])).eval runtime t.currentModule t.process [] =
-      .values [value] t.process [] := by
-    simp [LiftSsaExt.Primitive.eval, Prim.eval, evalIndependent, BinSegment.build, value]
-  exact .ofValues fetched srcsRead evalS rfl ⟨_, .placed site (.fallibleValues fetched srcsRead evalS rfl (LiftBranchTrace.Prefix.refl runtime program t)
-    targetAtPc (.inl ⟨none, .reference _ _ _ _⟩) (show ([] : List FullSsa.Operand).mapM _ = some [] from rfl) evalT
+  exact .ofValues fetched srcsRead evalS rfl ⟨_, .placed site (.fallibleValues fetched srcsRead evalS rfl
+    (LiftBranchTrace.Prefix.refl runtime program t) targetAtPc (.inl ⟨none, .reference _ _ _ _⟩) targetRead evalT
     rfl process (by simp [FullSsa.bindResults]) resume)⟩
+
+/-- **`bs_init_writable` (133) at a frame placement.** -/
+theorem init_writable_decoded
+    {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core]
+    {real : RealLift core} {s t : State World}
+    (setting : Setting runtime core real program source)
+    (site : FramePlacement core s.frame t.frame)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (op : ins.opcode.val = 133)
+    {f : FullBeam.Instr} {l : List FullBeam.Instr}
+    (low : Frontend.lowerInstruction site.context s.frame.point.pc ins = some (f :: l))
+    (fetched : source.fetch s.frame.point = some (.reference f))
+    (nextOf : l = [] → site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (process : { s.process with reds := 0 } = { t.process with reds := 0 }) :
+    ExecOutcome runtime source program core s t := by
+  obtain ⟨-, e⟩ := lower_init_writable op low
+  obtain ⟨rfl, rfl⟩ := List.cons.inj e
+  have opcode : ins.opcode = LiftLiteral.miscOpcode .initWritable := UScalar.eq_of_val_eq (by rw [op]; rfl)
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  have run := dispatch
+  rw [misc_dispatch_eq .initWritable site.state site.lifted.input found opcode (fun h => by cases h)] at run
+  simp only [miscBody, miscUnit] at run
+  obtain ⟨⟨⟩, final, body, finished⟩ := LiftLiteral.lift_continue_success run
+  obtain ⟨skipEq, finalEq⟩ := Prod.mk.inj (Result.ok_injective finished)
+  subst final
+  have skipZero : skip = 0#usize := by cases skipEq; rfl
+  let value : FullVal := .bitstring ⟨[]⟩
+  exact rewrite_x0_site setting site stopAt within dispatch skipZero body (tops := fun _ => [])
+    (fun _ _ _ lowered => lower_init_writable_row lowered) (srcs := [.lit value]) (values := [value]) (value := value)
+    fetched rfl (by simp [Prim.eval, evalIndependent]) (fun _ _ => ⟨[], rfl, by
+      simp [LiftSsaExt.Primitive.eval, Prim.eval, evalIndependent, BinSegment.build, value]⟩) (nextOf rfl) process
 
 end BeamcProofs.Top.LiftBitInitSite

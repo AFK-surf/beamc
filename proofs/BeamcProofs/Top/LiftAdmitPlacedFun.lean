@@ -102,7 +102,7 @@ theorem placed_makeFun : PlacedOk LiftAdmit.specMakeFun := by
   obtain ⟨dstSmall, dEq⟩ := hreg
   subst dEq
   -- the source image: the closure of the entry's own index, or a missing closure
-  have namesAt := placement_module_names setting allowed site
+  have namesAt := placement_module_names setting site
   have imageCases : instruction = .reference (.exec (.makeFun (.local site.context.modAtom f.index.val
       (f.arity.val - f.num_free.val))) srcs [r.val]) ∨ instruction = .missingClosure := by
     rw [image]
@@ -137,7 +137,7 @@ theorem placed_makeFun : PlacedOk LiftAdmit.specMakeFun := by
     have sameModule := site.sameModule
     refine ⟨none, .placed site ?_⟩
     exact LiftB0Funs.make_fun3_site (dst := .x r) site setting.links (pi.inputs.uniqueIds core real)
-      (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) agree moves found op
+      (pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site) agree moves (.x r) found op
       argsEq srcsEq fetched
       (fun a member => argInRange_of_itemBelow (listBelow a member)) linked dstBelow dstSmall
       (fun _ h => by cases h) stopAt within offset

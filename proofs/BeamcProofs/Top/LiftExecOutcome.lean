@@ -26,7 +26,7 @@ inductive ExecOutcome (runtime : Runtime World) (source : LiftGuard.SourceProgra
       ExecOutcome runtime source program core s t
   /-- It raises, and so does the target. -/
   | raises {exception : Exception} : LiftBranchTrace.RaiseSource runtime source s exception →
-      LiftBranchTrace.RaiseTarget runtime program s t exception → ExecOutcome runtime source program core s t
+      LiftMixed.RaiseTarget runtime program core s t exception → ExecOutcome runtime source program core s t
 
 /-- Either way the pair is a continuing site: a caught raise lands in its handler. -/
 theorem ExecOutcome.continuing {runtime : Runtime World} {source : LiftGuard.SourceProgram}

@@ -1,6 +1,6 @@
 import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftHop.BsMatchTry
-import BeamcProofs.Top.ExcEdgeLanding
+import BeamcProofs.Top.LiftHandlerLanding
 import BeamcProofs.Sim.BeamToSsa.LiftBinaryFlags
 import BeamcProofs.Top.NarrowRegisters
 import BeamcProofs.Top.LiftAtomSite
@@ -309,9 +309,9 @@ theorem MatchPiecePlacement.source_handler {core : ssa.SsaProgram} [ProgOf core]
 
 open BeamcProofs.Top.LiftHopGeneric in
 /-- **`EdgeLandsFrom` at a piece** (`exc_edge_landing_at`): for a lifter state `st` that grew from the
-piece's, keeps its handler stack, label table and cursor, and whose `exc_edge` state grows into the
-command's final state, the edge's row fits, and once reached is retained and named by a handler of
-the kind of the source's innermost handler. The function end is `FramePlacement.fi_end`. -/
+piece's, keeps its registers, handler stack, label table and cursor, and whose `exc_edge` state grows into the
+command's final state, the edge's row fits, and once reached is retained and named by a handler that
+meets the source's innermost one. The function end is `FramePlacement.fi_end`. -/
 theorem MatchPiecePlacement.edge_lands_from {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
     [ProgOf core] {real : RealLift core} {program : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real program folded) (codeFits : F0CodeFits real)
@@ -323,13 +323,13 @@ theorem MatchPiecePlacement.edge_lands_from {World : Type} {runtime : Runtime Wo
     {k' : Usize} {next : FnLift}
     (commandRun : FnLift.lift_bs_match_command piece.state piece.site.lifted.input piece.commands piece.cursor
       piece.context piece.fail piece.site.bytecode = ok (.Ok k', next))
-    {st : FnLift} (grownSt : LiftEmissionGrowth.Grows piece.state st)
+    {st : FnLift} (grownSt : LiftEmissionGrowth.Grows piece.state st) (stRegs : st.regs = piece.state.regs)
     (stStack : st.hstack = piece.state.hstack) (stLabels : st.label_block = piece.state.label_block)
     (stCur : st.cur = some piece.current)
     (toNext : ∀ {st' : FnLift} {raw : ssa.BlockId},
       FnLift.exc_edge st piece.site.lifted.input piece.site.bytecode = ok (.Ok (some raw), st') →
       LiftEmissionGrowth.Grows st' next) :
-    piece.EdgeLandsFrom st handler := by
+    piece.EdgeLandsFrom program st handler := by
   intro st' raw excRun
   obtain ⟨k'', next', after, r, k, commandRun', rest, _, dispatch⟩ := piece.next_command stopAt within
   rw [commandRun] at commandRun'
@@ -358,10 +358,31 @@ theorem MatchPiecePlacement.edge_lands_from {World : Type} {runtime : Runtime Wo
     exc_edge_landing_at setting codeFits piece.site excRun (piece.grows.trans grownSt)
       (stStack.trans tables.2.2.2.2.2) (stLabels.trans tables.1) stCur currentIn grown emission reached agree
       active uncaught
-  refine ⟨rAt, fun dense' rank' => ⟨target, ?_, kind⟩⟩
-  have same : dense' = dense := UScalar.eq_of_val_eq (by rw [rank', rank])
-  rw [same]
-  exact found
+  refine ⟨rAt, fun dense' rank' => ⟨target, ?_, fun outer' active' tgt tgtMod registers => ⟨kind, ?_⟩⟩⟩
+  · have same : dense' = dense := UScalar.eq_of_val_eq (by rw [rank', rank])
+    rw [same]
+    exact found
+  obtain rfl := (List.cons.inj (active.symm.trans active')).2
+  have grownSite := piece.grows.trans grownSt
+  have edged : LiftEmissionGrowth.Grows st st' := LiftEmissionGrowth.grows_of_keeps fun _ held =>
+    (LiftEmissionGrowth.Worker.exc_edge _ _ _ held _ excRun).1
+  have edgedTypes := edged.types.length_le
+  have sized : LiftFrame.RegistersSized st := by
+    have w := piece.registerWidth
+    unfold LiftFrame.RegistersSized at w ⊢
+    rw [stRegs, grownSt.lay]
+    exact w
+  obtain ⟨dense', target', rank', found', _, lands⟩ :=
+    exc_edge_handler_lands setting codeFits piece.site (src := s) (tgt := { t with regs := tgt.regs }) excRun grownSite
+      (stStack.trans tables.2.2.2.2.2) (stLabels.trans tables.1) grownSite.params grownSite.lay stCur currentIn grown
+      emission reached ((congrArg Point.modAtom piece.sourcePoint).trans piece.site.sourceMod)
+      (congrArg Point.modAtom piece.targetPc) (registers.transport (by rw [stRegs]) grownSt.lay) sized
+      (fun i id bound => lt_of_lt_of_le (piece.bindingsBelow i id (by rw [← stRegs]; exact bound))
+        grownSt.types.length_le) (by omega) agree active uncaught
+  obtain rfl : dense = dense' := UScalar.eq_of_val_eq (by rw [rank', rank])
+  rw [found] at found'
+  obtain rfl := Option.some.inj found'
+  exact lands.of_same rfl rfl tgtMod rfl
 
 /-- A `bs_match` size flag is `0` (#1039): `bs_match` sizes are words, so the lifter gives no
 default size there (`default = none`); a literal `all` / `undefined` is a compile error, not a
@@ -690,12 +711,13 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
         obtain ⟨_, afterRead, afterExc, exc', _, readRun, excRun, _, primRun, _⟩ := skip_parts tagAt named sizeAt commandRun
         obtain ⟨raw, rfl⟩ := LiftExcEdge.exc_edge_some
           (by rw [(BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1]; exact empty) excRun
-        have lands : piece.EdgeLands size handler := by
+        have lands : piece.EdgeLands program size handler := by
           intro v' st' readRun'
           rw [readRun] at readRun'
           obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective readRun')
           exact piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
-            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
+            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.1
+            (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
             ((BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.1.trans piece.active)
             (fun excRun' => by
               rw [excRun] at excRun'
@@ -720,12 +742,13 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
         obtain ⟨_, afterRead, afterExc, exc', _, readRun, excRun, _, primRun, _⟩ := skip_parts tagAt named sizeAt commandRun
         obtain ⟨raw, rfl⟩ := LiftExcEdge.exc_edge_some
           (by rw [(BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1]; exact empty) excRun
-        have lands : piece.EdgeLands size handler := by
+        have lands : piece.EdgeLands program size handler := by
           intro v' st' readRun'
           rw [readRun] at readRun'
           obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective readRun')
           exact piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
-            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
+            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.1
+            (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
             ((BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.1.trans piece.active)
             (fun excRun' => by
               rw [excRun] at excRun'
@@ -783,9 +806,9 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
     · obtain ⟨handler, outer, sourceActive⟩ := piece.source_handler empty (uncaught empty)
       have dstAt : piece.commands.val[piece.cursor.val + 3]? = some dst := by simpa using at_ 3
       obtain ⟨_, _, _, _, excRunT, primRunT, writeRunT, _⟩ := LiftLiteral.tail_parts tagAt named dstAt commandRun
-      have landsTail : piece.EdgeLandsFrom piece.state handler :=
+      have landsTail : piece.EdgeLandsFrom program piece.state handler :=
         piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
-          (LiftEmissionGrowth.Grows.refl _) rfl rfl piece.active
+          (LiftEmissionGrowth.Grows.refl _) rfl rfl rfl piece.active
           (fun excRun' => by
             rw [excRunT] at excRun'
             obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective excRun')
@@ -846,12 +869,13 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
           unitFits⟩ := binary_parts tagAt (by simpa using named) flagsAt sizeAt unitAt dstAt commandRun
         obtain ⟨raw, rfl⟩ := LiftExcEdge.exc_edge_some
           (by rw [(BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1]; exact empty) excRun
-        have lands : piece.EdgeLands sizeArg handler := by
+        have lands : piece.EdgeLands program sizeArg handler := by
           intro v' st' readRun'
           rw [readRun] at readRun'
           obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective readRun')
           exact piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
-            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
+            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.1
+            (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
             ((BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.1.trans piece.active)
             (fun excRun' => by
               rw [excRun] at excRun'
@@ -944,12 +968,13 @@ theorem MatchPiecePlacement.command_step (piecesDecode : PlacementPieces)
           primRun, writeRun, _, unitFits⟩ := integer_parts tagAt (by simpa using named) flagsAt sizeAt unitAt dstAt commandRun
         obtain ⟨raw, rfl⟩ := LiftExcEdge.exc_edge_some
           (by rw [(BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1]; exact empty) excRun
-        have lands : piece.EdgeLands sizeArg handler := by
+        have lands : piece.EdgeLands program sizeArg handler := by
           intro v' st' readRun'
           rw [readRun] at readRun'
           obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective readRun')
           exact piece.edge_lands_from setting codeFits stopAt within sourceActive (uncaught empty) commandRun
-            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
+            (read_grows readRun) (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.1
+            (BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.2.2.1 (read_labels readRun)
             ((BeamcProofs.Top.LiftReadPrefix.read_mono readRun piece.active).fields.2.2.1.trans piece.active)
             (fun excRun' => by
               rw [excRun] at excRun'

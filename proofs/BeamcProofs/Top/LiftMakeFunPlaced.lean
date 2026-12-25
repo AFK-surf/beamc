@@ -16,21 +16,24 @@ namespace BeamcProofs.Top.LiftHopGeneric
 open Aeneas Aeneas.Std Result
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Opt.Extracted
+open BeamcProofs.Spec (Runtime)
+open BeamcProofs.Spec.FullMachine (Frame)
 open BeamcProofs.Top.LiftFunIndex (funIndexOf)
 
 open private local_callee_row from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
 set_option maxHeartbeats 1600000 in
-/-- **`MAKE-FUN-LINK` from the narrow check**: a `MakeFun` of the function the label of a FunT entry
+/-- **`MAKE-FUN-LINK` from the program's tables**: a `MakeFun` of the function the label of a FunT entry
 `fe` of module `k` names, capturing `fe.num_free` values, translates under the plan's FunT index
 table to the closure of `fe`'s index. -/
-theorem makeFun_instr_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem makeFun_instr_of_tabled {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ()))
+    (untabled : ∀ i (hi : i < beam.modules.val.length), DecodeProj.Untabled beam.modules.val i hi)
+    (few : beam.modules.val.length ≤ 2 ^ 32 - 1) (ranges : ∀ m ∈ beam.modules.val, LiftFuncRows.FunctionRanges m)
     {k : Nat} {m : beamc_core.beam.BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}
     (atModule : beam.modules.val[k]? = some m) (atMc : plan.ctx.mods.val[k]? = some mc)
     {fe : beamc_core.beam.FunEntry} (entry : fe ∈ m.funs.val)
@@ -45,10 +48,8 @@ theorem makeFun_instr_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core :
         free.val.map (CoreToFullSsa.operand entryParams), [CoreToFullSsa.slot entryParams d], none⟩) := by
   have mMem := List.mem_of_getElem? atModule
   have hk := (List.getElem?_eq_some_iff.mp atModule).1
-  obtain ⟨_, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
-  obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' narrow
   have tab : DecodeProj.TablesNarrow m := by
-    have := (DecodeProj.first_untabled_module_ok ht tge k hk).1
+    have := (untabled k hk).1
     rwa [(List.getElem?_eq_some_iff.mp atModule).2] at this
   have freeFits := tab.funFree fe entry
   obtain ⟨bytes, dm, decodedRun, rfl⟩ := decoded _ mMem
@@ -65,7 +66,7 @@ theorem makeFun_instr_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core :
     rw [← labelOf]; rfl
   obtain ⟨callee', g, calleeAt, _, row, same, module, boxed, params⟩ :=
     LiftFunTEntry.funT_entry_function lifts prepares (LiftFunctionCount.lift_program_ids_nodup lifts)
-      atModule atMc (by omega) defsD (ranges _ mMem).1 insAt fop arg2 next labelOfStrip
+      atModule atMc (by omega) defsD (ranges _ mMem) insAt fop arg2 next labelOfStrip
       (by rw [wv]; exact fe.arity.hBounds)
   rw [lv, labelAt] at calleeAt
   obtain rfl := Option.some.inj calleeAt
@@ -80,19 +81,35 @@ theorem makeFun_instr_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core :
       mc'.mod_atom.val ≠ mc.mod_atom.val := by
     intro j lt m' mc' atJ sameAtom
     rw [List.getElem?_zip_eq_some, planProg] at atJ
-    have := mod_atoms_distinct lifts prepares narrow atJ.1 atModule atJ.2 atMc sameAtom
+    have := mod_atoms_distinct_of_tabled lifts prepares untabled atJ.1 atModule atJ.2 atMc sameAtom
     omega
   exact LiftMakeFunLink.makeFun_linked atK first labelsDistinct indicesDistinct
     (label_func_injective lifts prepares atMc) entry labelAt real row same (congrArg UScalar.val module)
     boxed (by rw [params, wv]) freeFits captures
 
 set_option maxHeartbeats 1600000 in
-/-- **`MAKE-FUN-LINK` at a placement** on the narrow build. -/
-theorem makeFunLinkedF0 : LiftF0Sites.MakeFunLinkedF0 := by
-  intro World runtime core _ real lifted folded s t setting allowed tailBif site ins i dst items fe callee d vs
-    found op argsEq feList calleeRun vsLen
-  have narrow := tailBif.narrow
-  obtain ⟨-, -, -, ctxAtom, -⟩ := placement_module_source setting allowed site
+/-- **`MAKE-FUN-LINK` at a placement**, from the program's tables. -/
+theorem makeFun_linked_at {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    {s t : Frame} (setting : Setting runtime core real lifted folded)
+    (untabled : ∀ i (hi : i < real.beam.modules.val.length), DecodeProj.Untabled real.beam.modules.val i hi)
+    (few : real.beam.modules.val.length ≤ 2 ^ 32 - 1)
+    (ranges : ∀ m ∈ real.beam.modules.val, LiftFuncRows.FunctionRanges m)
+    (site : LiftMixed.FramePlacement core s t) {ins : beamc_core.beam.BeamInstr} {i : Std.U64}
+    {dst : beamc_core.beam.BeamArg} {items : alloc.vec.Vec beamc_core.beam.BeamArg} {fe : beamc_core.beam.FunEntry}
+    {callee : BeamcCore.Opt.ssa.FuncId} {d : BeamcCore.Opt.ssa.ValId} {vs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (op : ins.opcode.val = 171)
+    (argsEq : ins.args.val = [.Unsigned i, dst, .List items])
+    (feList : site.lifted.input.m.funs.val[(UScalar.cast .Usize i).val]? = some fe)
+    (calleeRun : BeamcCore.Lift.ssa.lift.FnLift.local_callee site.state site.lifted.input fe.label site.bytecode =
+      ok (.Ok callee))
+    (vsLen : vs.val.length = items.val.length) :
+    CoreToFullSsa.instr site.fn site.base site.entry.params.val (.MakeFun d callee vs)
+        (CoreToFullSsa.programLink core real.funTable) =
+      some (.prim ⟨.makeFun (.local site.context.modAtom fe.index.val (fe.arity.val - fe.num_free.val)),
+        vs.val.map (CoreToFullSsa.operand site.entry.params.val),
+        [CoreToFullSsa.slot site.entry.params.val d], none⟩) := by
+  obtain ⟨-, -, ctxAtom, -⟩ := placement_module_pieces setting site
   obtain ⟨plan', info, prep', _, atM, atMc, -⟩ := site.lifted.origin _ setting.prog
   have planEq : plan' = real.plan := by
     have h : BeamcCore.Lift.ssa.program.lift_prepare real.beam = ok (.Ok plan') := prep'
@@ -106,9 +123,8 @@ theorem makeFunLinkedF0 : LiftF0Sites.MakeFunLinkedF0 := by
   have entry : fe ∈ site.lifted.input.m.funs.val := List.mem_of_getElem? feList
   -- the captured values are the FunT entry's
   have hk := (List.getElem?_eq_some_iff.mp atM).1
-  obtain ⟨_, _, t', ht, tge, -⟩ := Narrow.check_narrow_ok' narrow
   have tab : DecodeProj.TablesNarrow site.lifted.input.m := by
-    have := (DecodeProj.first_untabled_module_ok ht tge _ hk).1
+    have := (untabled _ hk).1
     rwa [(List.getElem?_eq_some_iff.mp atM).2] at this
   obtain ⟨fe', fe'At, captured⟩ := tab.makeFunFits ins (List.mem_of_getElem? found) op i dst items argsEq
   have castEq : (UScalar.cast .Usize i).val = i.val := by
@@ -118,11 +134,20 @@ theorem makeFunLinkedF0 : LiftF0Sites.MakeFunLinkedF0 := by
     exact Nat.mod_eq_of_lt (by have := Usize.max_def; scalar_tac)
   rw [castEq, fe'At] at feList
   obtain rfl := Option.some.inj feList
-  have lowered := makeFun_instr_of_narrow (f := site.fn) (base := site.base)
+  have lowered := makeFun_instr_of_tabled (f := site.fn) (base := site.base)
     (entryParams := site.entry.params.val) (d := d) (free := vs)
-    real.lifts real.prepares real.decoded narrow atM atMc entry labelAt realC (by rw [vsLen, captured])
+    real.lifts real.prepares real.decoded untabled few ranges atM atMc entry
+    labelAt realC (by rw [vsLen, captured])
   rw [ctxAtom]
   exact lowered
+
+/-- **`MAKE-FUN-LINK` at a placement** on the narrow build. -/
+theorem makeFunLinkedF0 : LiftF0Sites.MakeFunLinkedF0 := by
+  intro World runtime core _ real lifted folded s t setting _ tailBif site ins i dst items fe callee d vs
+    found op argsEq feList calleeRun vsLen
+  obtain ⟨⟨-, -, few, ranges⟩, _, t', ht, tge, -⟩ := Narrow.check_narrow_ok' tailBif.narrow
+  exact makeFun_linked_at setting (DecodeProj.first_untabled_module_ok ht tge) few
+    (fun m member => (ranges m member).1) site found op argsEq feList calleeRun vsLen
 
 /-- **`READ-IMM-LINK` on the narrow build.** -/
 theorem immediatesF0 : LiftF0Sites.ImmediatesF0 := by

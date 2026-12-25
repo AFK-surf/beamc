@@ -30,7 +30,6 @@ variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTabl
 
 open private native_call_dispatch_parts named_bif_parts named_bif_operands select_bif_arithmetic
   emit_bif_result from BeamcProofs.Sim.BeamToSsa.LiftLiteral
-open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 /-! ### The lifter side -/
 
@@ -397,11 +396,7 @@ theorem bif_import_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     have h := site.handlers
     obtain ⟨readHandlers, readCaught⟩ := doneT.handlersTarget
     unfold FrameHandlersAgree at h ⊢
-    refine ⟨h.1, by rw [readHandlers]; exact h.2.1, ?_⟩
-    have h3 := h.2.2
-    simp only [caughtPayload] at h3 ⊢
-    rw [readCaught]
-    exact h3
+    exact ⟨h.1, readHandlers.trans h.2.1, h.2.2.1, readCaught.trans h.2.2.2⟩
   have layoutA : after.lay = site.state.lay := by rw [writeShape]; exact emittedLay
   have liftSame : dst.liftSlot emitted = dst.liftSlot site.state := by
     cases dst <;> simp only [LiftFrame.Register.liftSlot, emittedLay]

@@ -74,6 +74,19 @@ private theorem lifted_catches (value : FullVal) (extra : Nat) :
   rw [show site.targetCaller = targetCaller .lifted value from selected_singleton site.targetShape] at targetRegs
   exact ⟨reached, agreement, (congrFun sourceRegs 1024).trans rfl, (congrFun targetRegs 2).trans rfl⟩
 
+/-- **Both sides have landed with the same exception**, at handlers of one kind, with nothing left on the stacks and
+equal processes up to the reduction count. This is what an optimised stage keeps: its core has no lifter placement, so
+the full agreement is claimed for the lifted stage only. -/
+def LandedTogether (s t : State Unit) : Prop :=
+  LiftMixed.PendingLanding s.frame t.frame ∧ s.stack = [] ∧ t.stack = [] ∧
+    { s.process with reds := 0 } = { t.process with reds := 0 }
+
+/-- The full agreement at the lifted stage: the handler row leads to the label of the caller's `try`. -/
+theorem lifted_agrees (value : FullVal) (extra : Nat) :
+    LiftMixed.StatesAgree Stage.lifted.core Stage.lifted.code (beamCaught value extra)
+      (ssaCaught .lifted value extra) :=
+  (lifted_catches value extra).2.1
+
 /-- The original emission uses a catch trampoline. The optimized programs
 unwind to the relocated landing instruction and retain the entry parameter
 in the saved caller. -/
@@ -81,17 +94,19 @@ theorem caught_restores_y (stage : Stage) (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime stage.code)
       (sourceState value extra 0) (ssaPrefix stage value extra 0)
       (beamCaught value extra) (ssaCaught stage value extra) ∧
-    LiftMixed.StatesAgree stage.core stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
+    LandedTogether (beamCaught value extra) (ssaCaught stage value extra) ∧
     (beamCaught value extra).frame.regs 1024 = some value ∧
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value := by
   cases stage
-  · exact lifted_catches value extra
+  · have caught := lifted_catches value extra
+    exact ⟨caught.1,
+      ⟨⟨sourceHandler, (Stage.callEdge _).handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩, rfl, rfl,
+      rfl⟩, caught.2.2⟩
   all_goals
     refine ⟨(reached_fault _ value extra).extend
       (.next (source_steps value extra 7 (by decide)) (.refl _))
       (.next (target_unwinds _ value extra) (.refl _)) rfl, ?_, rfl, rfl⟩
-    exact ⟨.inr (.inl ⟨sourceHandler, (Stage.callEdge _).handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩),
-      .nil, rfl⟩
+    exact ⟨⟨sourceHandler, (Stage.callEdge _).handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
 
 private theorem source_after_catch (value : FullVal) (extra : Nat) :
     Steps (sourceStep runtime raw) (beamCaught value extra) [] (sourceState value extra 12) :=

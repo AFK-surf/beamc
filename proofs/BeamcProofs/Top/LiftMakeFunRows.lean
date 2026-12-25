@@ -47,17 +47,15 @@ private def coreLink (core : BeamcCore.Opt.ssa.SsaProgram) : Frontend.Linkage :=
 /-- **The certified build's modules have distinct atoms**: two modules with one atom have one name
 (the atom is the global id of the module's atom 0, its name), and `first_untabled_module` refuses
 two modules with one name. -/
-theorem mod_atoms_distinct {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem mod_atoms_distinct_of_tabled {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
     (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ()))
+    (untabled : ∀ i (hi : i < beam.modules.val.length), DecodeProj.Untabled beam.modules.val i hi)
     {i j : Nat} {m m' : beamc_core.beam.BeamModule} {mc mc' : BeamcCore.Opt.ssa.program.ModCtx}
     (atI : beam.modules.val[i]? = some m) (atJ : beam.modules.val[j]? = some m')
     (mcI : plan.ctx.mods.val[i]? = some mc) (mcJ : plan.ctx.mods.val[j]? = some mc')
     (same : mc.mod_atom.val = mc'.mod_atom.val) : i = j := by
-  obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' narrow
-  have untabled := DecodeProj.first_untabled_module_ok ht tge
   have hi := (List.getElem?_eq_some_iff.mp atI).1
   have hj := (List.getElem?_eq_some_iff.mp atJ).1
   have mEq : beam.modules.val[i] = m := (List.getElem?_eq_some_iff.mp atI).2
@@ -88,6 +86,19 @@ theorem mod_atoms_distinct {beam : BeamcCore.Lift.beam.BeamProgram} {core : Beam
   · have := (untabled j hj).2 i hi gt
     rw [mEq, m'Eq] at this
     exact this names.symm
+
+/-- `mod_atoms_distinct_of_tabled` in the certified build. -/
+theorem mod_atoms_distinct {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ()))
+    {i j : Nat} {m m' : beamc_core.beam.BeamModule} {mc mc' : BeamcCore.Opt.ssa.program.ModCtx}
+    (atI : beam.modules.val[i]? = some m) (atJ : beam.modules.val[j]? = some m')
+    (mcI : plan.ctx.mods.val[i]? = some mc) (mcJ : plan.ctx.mods.val[j]? = some mc')
+    (same : mc.mod_atom.val = mc'.mod_atom.val) : i = j := by
+  obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' narrow
+  exact mod_atoms_distinct_of_tabled lifts prepares (DecodeProj.first_untabled_module_ok ht tge) atI atJ mcI mcJ same
 
 /-- **The label table names each function from one label at most**: the function's plan row
 records the label after its `func_info` (`PrepareExports.Shaped`). -/
