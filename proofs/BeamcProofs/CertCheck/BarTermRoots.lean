@@ -61,7 +61,8 @@ theorem termLane_of_boundary {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar
     · exact nov (prefix_getElem? (wArena_prefix g12.1) (hn no1)) rfl hv
 
 /-- **TERM-ROOTS at a collecting barrier of an accepted path**: the boundary starts at `(ar, st)`, which names the terms
-of the walk's state `y`, over an arena that grew from `y`'s by no value node. -/
+of the walk's state `y`, over an arena that grew from `y`'s by no value node. `vn'`: any value map that agrees with the
+walk's on the term values kept (`CutWalk.excVn`). -/
 theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World}
     {hv : BeamcProofs.Sim.HeapView} {pi ci : Usize} {ar0 : Arena} {w0 : U64} {i : Nat} {y : WState}
     {psT : certcheck_mach.path_check.P} {litsT : certcheck_word.Lits} (hA : Accepted X pi ci ar0 w0)
@@ -73,8 +74,10 @@ theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : Sta
     (hterms : st.terms = y.2.1.terms) (pre : y.1.nodes.val <+: ar.nodes.val) {R : Reads} {lits : certcheck_word.Lits}
     {roots saved : Slice opt_verify.seg.Loc} {en : Bool} {carry : alloc.vec.Vec (U32 × U8 × U32)}
     (out : BoundaryOut R lits ar st roots saved en carry true ar1 st1 ar2 stA)
-    (nnv : NoNewVal (wArena y.1) (wArena ar2)) (no2 : ar2.overflow = false) :
-    TermLane ar2 roots stA.regs.val carry.val vn := by
+    (nnv : NoNewVal (wArena y.1) (wArena ar2)) (no2 : ar2.overflow = false)
+    {vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    (same : ∀ x : U32, TermVal ar2 st1.terms.val x → vn' x.val = vn x.val) :
+    TermLane ar2 roots stA.regs.val carry.val vn' := by
   obtain ⟨arS, Es, preS, typed, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hy vo.1
   have leaf : ∀ b ∈ y.2.1.terms.val, (∃ u, y.1.nodes.val[b.val]? = some (.Val u) ∧
       X.f.val_types.val[u.val]? = some .Term) ∨ ∃ k, y.1.nodes.val[b.val]? = some (.Fresh k) := by
@@ -87,7 +90,7 @@ theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : Sta
     exact ⟨pre.trans (ch.1.1.1.trans g12.1), ch.1.2.2.2.2.2.2.2.1.trans hterms⟩
   exact termLane_of_boundary out no2 fun x hx t v hvn =>
     termVal_lane envT typed link vo.2.2.2.1 preS leaf
-      (termVal_back nnv grow.1 List.prefix_rfl (grow.2 ▸ hx)) hvn
+      (termVal_back nnv grow.1 List.prefix_rfl (grow.2 ▸ hx)) ((same x hx).symm.trans hvn)
 
 /-- **`gcMach_of_barrier`'s `termRoots`** from `TermLane` at the pinned value map. -/
 theorem termRoots_of_lane {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {arB arA : Arena}

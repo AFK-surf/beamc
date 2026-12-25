@@ -92,6 +92,7 @@ omit hW in
 non-value on. -/
 theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[s.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
+    (remote : ¬ LocalCheck P s.func s.m.pc)
     (hsem : (P.tbl.row cal).sem = .bifDirect) (hz0 : mabi.excClassOf 0 = none)
     (hraised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
       P.prog.bifOfKey (P.arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) →
@@ -111,7 +112,7 @@ theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
     exact hcal
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := bif_lands (Stack := Stack) hP hA hRB hE hin hci hL hops hpc h0 hpend hfr hk hres nres hj0 hc0
-    hsem hz0 hraised 0
+    remote hsem hz0 hraised 0
   exact ⟨h1, depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
 end Arm

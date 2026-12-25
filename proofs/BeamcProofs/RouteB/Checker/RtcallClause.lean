@@ -128,7 +128,7 @@ theorem rt_here {g c k0 i : Nat} (F : FnFacts P g) (T : TableOf P g) (tr : P.Tra
     · next h => rw [h]
     · exact hch j (by omega)
   have e : p.shape.src i = BeamcProofs.CertCheck.CutShape.srcAt (P.X g).segs.val[ci.val] t
-      (CutPathsOf.movesOf (P.X g).cert.cut.paths.val[pi.val]) i := by rw [hpe]; rfl
+      (CutPathsOf.movesOf (P.X g).f (P.X g).segs.val[ci.val] t (P.X g).cert.cut.paths.val[pi.val]) i := by rw [hpe]; rfl
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hy, fa, vu, hi, hte, fa2⟩ :=
     barrier_of_src hA ct (by omega) hxp hsg (e.symm.trans hsrc)
   obtain ⟨hci, -, -, hit, hch'⟩ := id ip
@@ -363,6 +363,8 @@ structure BifSite (P : WProg World) (s : MachEv.State World) (ev : Trace) (σ1 :
     (P.tbl.row cal).resumes = .next ∧ (P.tbl.row cal).sem = .bifDirect
   prop : ∃ ops pcs, PropAfter P s ops pcs ∧ (∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l)) ∧
     ∀ a imm, ops[s.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue
+  /-- the exception leaves the frame: the code does not take it itself (U1) -/
+  remote : ¬ LocalCheck P s.func s.m.pc
   raised : ∀ (modAtom funAtom arity : Nat) (vals : List FullVal) (outcome : BifOutcome) (w₁ : World),
     P.prog.bifOfKey (P.arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) →
     MachEv.ArgsRepr (MachEv.heapView P.arch P.prog s) ((List.range arity).map (fun j => P.arch.arg s.m (2 + j))) vals →
@@ -485,7 +487,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       rwa [hfg] at h
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.bif_arm (Stack := Stack) hP hA hRB hE CL h0 hz thunk Sh T
       hg hop he (br he) A.pos A.call hcal' nres rfl pa.len pa.code pa.block pa.first pa.quiet pa.callers keep next hj0
-      hc0 hsem hz0 site.raised)))
+      hc0 site.remote hsem hz0 site.raised)))
   · -- a packed resolver's builtin raised
     obtain ⟨ops, pcs, pa, hload, r, imm, hcmp, himm⟩ := site.prop
     obtain ⟨unpack, exportOf, hsem, hb, hraised⟩ := site.raised

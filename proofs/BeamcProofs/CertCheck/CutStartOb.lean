@@ -109,7 +109,7 @@ theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
     (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r) : Grows ar r.2.1 := by
   unfold certcheck_mach.path_check.pair_results at h
   peel_bind h as o
-  rcases o with _ | ⟨b, k⟩
+  rcases o with _ | ⟨b, k, left⟩
   · ok_inj h; subst h; exact grows_refl ar
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
@@ -122,7 +122,11 @@ theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · ok_inj h; subst h; exact grows_refl ar
-      · peel_bind h as defs
+      · rw [ite_eq_iff] at h
+        rcases h with ⟨-, h⟩ | ⟨-, h⟩
+        · -- the row raised: no value is paired
+          ok_inj h; subst h; exact grows_refl ar
+        peel_bind h as defs
         peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
         have g := pair_results_loop_grow hl rfl
         change (ite _ _ _) = _ at h
@@ -281,7 +285,7 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   obtain ⟨kenv, krd, knp, -⟩ := WalkRun.keep hw
   have henvr := CutWalk.StartRun.env_eq hsr
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
-  refine ⟨Es, ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_, htyped, hlit, hnames, hreach, hsafe⟩
+  refine ⟨Es, .inl ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_, htyped, hlit, hnames, hreach, hsafe⟩
   · rcases hfb : X.cert.cut.paths.val[pi.val].f_blocks.val with _ | ⟨b, rest⟩
     · exact .inl ⟨rfl, rfl, rfl, rfl, rfl⟩
     · refine .inr ⟨arS0, _, wS0, _, 0#usize, .refl, ?_, .inl ⟨rfl, rfl, rfl⟩⟩

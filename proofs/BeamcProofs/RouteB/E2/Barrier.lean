@@ -16,7 +16,8 @@ The producer half of the E2 lemmas for the barrier patterns (P1's rule 6 interfa
   `term_cmp_seg exact a b`, `exact ∈ {0, 1}` the constant the op before loads into `ri.args[3]`
   (`const_before`), `e` that register's node.
 * **T8 `CallFunc` on the direct-BIF thunk** (`one_op_callBifDirect`, `call_bif_direct_ok`): one
-  `Barrier B_CALL_BIF [m, f] args` step, `(m, f, n)` the `direct_bif_fun` entry of the key loaded
+  `Barrier B_CALL_BIF [m, f] args` step (`[m, f, 1]` if the function checks the call's exception itself, U1),
+  `(m, f, n)` the `direct_bif_fun` entry of the key loaded
   into `ri.args[1]`, `args` the `n` nodes of argument registers `2 ..` with their arena chain (`BifArgs`). The
   `ApplyMfaPacked` + `CallInd` / `TailMfa` forms follow with P1's narrow-only ruling.
 * **T7 `CallFunc f`** (a compiled function, no thunk): one `Barrier B_CALL_DIRECT [f] args` step,
@@ -48,6 +49,26 @@ theorem two_val {T} {a b : T} {v : alloc.vec.Vec T} (h : mach_verify.segprod.two
   obtain ⟨w, hw, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [vec_push_val h, vec_push_val hw]
   rfl
+
+/-- **A builtin barrier's immediates** (`bif_imm`, U1): the module and function atoms, then `1` if the function
+checks the call's exception itself (`own`). -/
+theorem bif_imm_val {m f : Std.U32} {own : Bool} {v : alloc.vec.Vec Std.U64}
+    (h : mach_verify.segprod.bif_imm m f own = ok v) :
+    v.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ++ (if own then [1#u64] else []) := by
+  unfold mach_verify.segprod.bif_imm at h
+  obtain ⟨i, hi, h1⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := Result.ok_injective hi
+  obtain ⟨i1, hi1, h2⟩ := (bind_eq_ok _ _ _).mp h1
+  obtain rfl := Result.ok_injective hi1
+  obtain ⟨w, hw, h3⟩ := (bind_eq_ok _ _ _).mp h2
+  cases own with
+  | true =>
+    rw [if_pos rfl] at h3
+    simp [vec_push_val h3, two_val hw]
+  | false =>
+    rw [if_neg Bool.false_ne_true] at h3
+    obtain rfl := Result.ok_injective h3
+    simp [two_val hw]
 
 variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -534,7 +555,8 @@ theorem direct_bif_fun_atoms {atoms : Slice String} {key : Std.U32} {r : Std.U32
 
 /-- **T8 `call_bif_direct`**: the key is the constant loaded into `ri.args[1]` before the call
 (`const_before`), `direct_bif_fun` maps it to `(m, f, n)`, and the step is one
-`Barrier B_CALL_BIF [m, f] args` with `args` the `n` nodes read from argument registers
+`Barrier B_CALL_BIF (bif_imm m f own) args`, `own` whether the function checks the call's exception itself
+(`own_check`, U1; `bif_imm_val`: `[m, f]`, or `[m, f, 1]`), with `args` the `n` nodes read from argument registers
 `2 .. 2 + n` with their arena chain from `ar` (`BifArgs`) and the clobbers of a call returning in `cret`. -/
 theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize}
@@ -547,7 +569,7 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     ∃ ws ar2 roots imm, mach_verify.segprod.call_clobbers p ar1
         (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar2) ∧
       mach_verify.segprod.call_roots p mf ar2 pos s = ok (roots, ar') ∧
-      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧
+      (∃ own, mach_verify.segprod.own_check p mf pos = ok own ∧ mach_verify.segprod.bif_imm m f own = ok imm) ∧
       o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args roots) ws := by
   unfold mach_verify.segprod.call_bif_direct at h
   obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -596,8 +618,7 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
   try dsimp only at h
   obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨own, hown, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
@@ -608,14 +629,10 @@ theorem call_bif_direct_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
   have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
     first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
-  have e4 : UScalar.cast .U64 m = i4 := by
-    first | exact Result.ok_injective hi4 | (simp only [lift] at hi4; exact Result.ok_injective hi4)
-  have e5 : UScalar.cast .U64 f = i5 := by
-    first | exact Result.ok_injective hi5 | (simp only [lift] at hi5; exact Result.ok_injective hi5)
-  subst ekey ec es e4 e5
+  subst ekey ec es
   obtain ⟨hlen, hall⟩ := call_bif_direct_loop_ok hl
   exact ⟨a1, k, vidx_some ha1, hk, m, f, n, hr, guard, args, ar1, hlen, hall, ws, ar2, roots, v, hws, hroots,
-    two_val hv, rfl⟩
+    ⟨own, hown, hv⟩, rfl⟩
 
 /-- **T8, dispatch**: `CallFunc` on the direct-BIF thunk id is `call_bif_direct`'s step, the
 producer otherwise unchanged. -/
