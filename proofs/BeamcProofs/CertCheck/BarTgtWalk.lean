@@ -25,6 +25,8 @@ zones, the registers no result is in, one function `g` that moves every root's w
 * `written_result`: a node a register holds only after the barrier is one of its results;
 * `barSite_of`: `BarSite`, from the machine's half;
 * `barPrem_walk` / `barTgt_walk`: `CPrem`, and `BarTgt`.
+
+x86-64 only: `BarMach.saved` and `barSite_of` name `Arch.x86`, the one architecture whose runs supply them.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
