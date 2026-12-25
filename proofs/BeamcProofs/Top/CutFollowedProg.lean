@@ -25,7 +25,7 @@ import BeamcProofs.Top.StubStatOf
 `CutProg.wprog` of the data the accepted `check_program_cut` gives (`CutProg.exists_data`). It gives with it
 what the guard takes of the same runs (`CutGuardX86.WalkAt`, CUT-P-GUARD): the walk's facts and the landing value.
 
-At a finished encoding no step calls a runtime entry other than the safepoints (`CutRtOps.rt_absurd`): the certified
+At a finished encoding no step calls a runtime entry other than the safepoints (`RtOps.rt_absurd`): the certified
 encoder admits no such row, so `StepsOwed`'s premise `StepOpen` holds of every step.
 
 Proved here from the run: the static facts of every function (`ProgStat`, `MoveStat`, `StubStat`, `BifStat`, `SegStat`,
@@ -207,12 +207,12 @@ theorem owes_of
     (CutCallers.callersStat_of h L A U) (BL _ commute) BK K
     fun g eC pin c π i σs k ev k' ks k0 hg _ _ _ _ _ _ p _ _ _ =>
       ⟨fun _ ci y cl _ _ A _ _ _ _ _ _ _ _ hop hY _ =>
-        (CutRtOps.rt_absurd ((show ProgStat (selfProg τ) abiReal row ssigs from S _ _ _).fn g hg).table A rt hop
+        (RtOps.rt_absurd ((show ProgStat (selfProg τ) abiReal row ssigs from S _ _ _).fn g hg).table A rt hop
           hY).elim⟩
 
 /-- **What the guard takes of a run from a boot state** (`CutGuardX86.WalkAt`, CUT-P-GUARD): the walk's facts at the
 running states, for every depth table with `CodeStatic`, and the landing value at every state. GUARD-PRE's runtime
-entries ask nothing (`CutRtOps.rtPre_of`). -/
+entries ask nothing (`RtOps.rtPre_of`). -/
 theorem walk_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
     (S : ∀ cm ma pw, ProgStat (withProph (wprog E p t mach'.functions.val.length D W rd) cm ma pw) abiReal row ssigs)
     (ulens : ∀ L ∈ rd.ulens, 0 < L) (hne : ∃ L, L ∈ rd.ulens)
@@ -241,7 +241,7 @@ theorem walk_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t
   · obtain ⟨k, tr, h⟩ := ht
     exact GuardRun.walkFacts_run (Reads.ofState s0.m) S ulens hne hX hcert b O
       (fun g hg => MoveStatOf.moveStat_of L A hg) cs x86 (fun g hg => (StubStatOf.mfIn_of L A hg).frame)
-      (StubRun.stubStore_of S0 x86) K (GuardPreRun.guardPre_of b S0 x86 K BK (CutRtOps.rtPre_of b S0 rt)) (path h) run
+      (StubRun.stubStore_of S0 x86) K (GuardPreRun.guardPre_of b S0 x86 K BK (RtOps.rtPre_of b S0 rt)) (path h) run
   · obtain ⟨k, tr, h⟩ := ht
     have l : MachEv.LandingVal E.arch abiReal E.prog t :=
       GuardRun.landing_run (Reads.ofState s0.m) S ulens hne hX hcert b O (path h)
