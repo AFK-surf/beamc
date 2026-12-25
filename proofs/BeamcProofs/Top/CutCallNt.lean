@@ -165,8 +165,7 @@ theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
     · obtain ⟨-, l, hck⟩ := checkAt_of st A C hlf hmf hl ho hv hc
       exact ⟨q, l, rfl, hck⟩
   · obtain ⟨mf, hmf, ho⟩ := codeOf L g pc _ hop
-    obtain ⟨hr, j, rfl, R⟩ := st.callInd (progIn_of L) g mf.ops.val pc r sf (ops_of L hmf) ho
-    obtain ⟨f, n, o0, hf⟩ := R.call
+    obtain ⟨hr, j, rfl, R, f, n, o0, hf⟩ := st.callInd (progIn_of L) g mf.ops.val pc r sf (ops_of L hmf) ho
     obtain ⟨hth, em, q, l, rfl, hb, o2, imm, v, o1, -⟩ := resolver_checked h A C hmf o0 hf
     have hc : (W g).p0.ri.cret = 0#u8 := UScalar.eq_of_val_eq ((A.cret g).trans rfl)
     refine ⟨q, f, n, rfl, hth, ?_, ?_⟩

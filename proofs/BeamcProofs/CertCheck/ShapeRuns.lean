@@ -5,8 +5,8 @@ import BeamcProofs.CertCheck.ShapeOps
 
 * 102 (`ShapeAcc.frameless`, `ShapeAcc.callRt_up`): a function with no frame has no op that needs one;
   in a function with a frame every runtime call has it up (`depthB`, the table of 61).
-* 105 (`ShapeAcc.callInd`, `ShapeAcc.tailInd`): an indirect call or jump ends the packed resolver's
-  call `CallFunc ApplyMfaPacked; CmpRI cret, 0; Jcc Eq _`.
+* 105 (`ShapeAcc.callInd`, `ShapeAcc.tailInd`): an indirect call ends the packed resolver's call
+  `CallFunc ApplyMfaPacked; CmpRI cret, 0; Jcc Eq _`, an indirect jump that or `CallRt ApplyMfa`'s.
 * 112 (`ShapeAcc.spStore`): a store off SP has the frame up and lies in it.
 -/
 
@@ -31,16 +31,22 @@ structure ResolverAt (ops : List mach.MachOp) (cret : U8) (j : Nat) : Prop where
   cmp : ops[j + 1]? = some (.CmpRI cret 0#i32)
   jcc : ∃ l, ops[j + 2]? = some (.Jcc .Eq l)
 
+theorem packed_ok {op : mach.MachOp}
+    (h : BeamcCore.CertCheck.mach_verify.cert.is_packed_call op = ok true) :
+    ∃ f n, op = .CallFunc f n ∧ f.val = 2 ^ 32 - 4 := by
+  cases op with
+  | CallFunc f n =>
+    unfold BeamcCore.CertCheck.mach_verify.cert.is_packed_call at h
+    dsimp only at h
+    rw [id_applyMfaPacked, bind_ok] at h
+    have e : f = 4294967292#u32 := of_decide_eq_true (Result.ok_injective h)
+    exact ⟨f, n, rfl, by rw [e]; rfl⟩
+  | _ => cases Result.ok_injective h
+
 theorem resolver_ok {op : mach.MachOp}
     (h : BeamcCore.CertCheck.mach_verify.cert.is_resolver_call op = ok true) :
     (∃ f n, op = .CallFunc f n ∧ f.val = 2 ^ 32 - 4) ∨ ∃ n, op = .CallRt .ApplyMfa n := by
   cases op with
-  | CallFunc f n =>
-    unfold BeamcCore.CertCheck.mach_verify.cert.is_resolver_call at h
-    dsimp only at h
-    rw [id_applyMfaPacked, bind_ok] at h
-    have e : f = 4294967292#u32 := of_decide_eq_true (Result.ok_injective h)
-    exact .inl ⟨f, n, rfl, by rw [e]; rfl⟩
   | CallRt sym n =>
     refine .inr ⟨n, ?_⟩
     unfold BeamcCore.CertCheck.mach_verify.cert.is_resolver_call
@@ -50,7 +56,7 @@ theorem resolver_ok {op : mach.MachOp}
       | (exfalso
          revert h
          simp (config := { decide := true }) [read_discriminant, beamc_core.mach.RtSym.read_discriminant])
-  | _ => cases Result.ok_injective h
+  | _ => exact .inl (packed_ok h)
 
 theorem cmp_zero_ok {op : mach.MachOp} {r : U8}
     (h : BeamcCore.CertCheck.mach_verify.cert.is_cmp_zero op r = ok true) : op = .CmpRI r 0#i32 := by
@@ -173,7 +179,8 @@ theorem ShapeAcc.indAt {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAc
 /-- 105: a `CallInd` ends a packed resolver's call. -/
 theorem ShapeAcc.callInd {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc target nfuncs x)
     {q : Nat} {r : U8} {n : U32} (hk : x.mf.ops.val[q]? = some (.CallInd r n)) :
-    r = x.a.ret ∧ ∃ j, q = j + 3 ∧ ResolverAt x.mf.ops.val x.a.ret j := by
+    r = x.a.ret ∧ ∃ j, q = j + 3 ∧ ResolverAt x.mf.ops.val x.a.ret j ∧
+      ∃ f n, x.mf.ops.val[j]? = some (.CallFunc f n) ∧ f.val = 2 ^ 32 - 4 := by
   obtain ⟨k, rfl, h⟩ := a.indAt q (List.getElem?_eq_some_iff.mp hk).1
   unfold BeamcCore.CertCheck.mach_verify.cert.ind_jump_ok at h
   obtain ⟨mo, hmo, h⟩ := bind_ok_iff.mp h
@@ -190,11 +197,18 @@ theorem ShapeAcc.callInd {target : Target} {nfuncs : Usize} {x : RFx} (a : Shape
   · simp at h
   obtain ⟨i, hi, h⟩ := bind_ok_iff.mp h
   have hiv : i.val + 3 = k.val := by simpa using usub_eq hi
+  obtain ⟨mo1, hmo1, h⟩ := bind_ok_iff.mp h
+  obtain ⟨b, hb, h⟩ := bind_ok_iff.mp h
+  cases b
+  · simp at h
+  rw [if_pos rfl] at h
   have rv := resolver_head_ok h
-  rw [BeamcProofs.Ssa.deref_val] at rv
-  exact ⟨hr, i.val, hiv.symm, rv⟩
+  obtain ⟨f, m, rfl, hf⟩ := packed_ok hb
+  have pk := at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo1) rfl
+  rw [BeamcProofs.Ssa.deref_val] at rv pk
+  exact ⟨hr, i.val, hiv.symm, rv, f, m, pk, hf⟩
 
-/-- 105: a `TailJmpInd` ends a packed resolver's call, right after the frame's exit. -/
+/-- 105: a `TailJmpInd` ends a resolver's call, right after the frame's exit. -/
 theorem ShapeAcc.tailInd {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc target nfuncs x)
     {q : Nat} {r : U8} (hk : x.mf.ops.val[q]? = some (.TailJmpInd r)) :
     r = x.a.ret ∧ ∃ j, q = j + 4 ∧ (∃ fr, x.mf.ops.val[j + 3]? = some (.FrameExit fr)) ∧

@@ -75941,9 +75941,9 @@ def mach_verify.cert.is_cmp_zero
   | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
   | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
 
-/-- [beamc_core::mach_verify::cert::is_resolver_call]:
+/-- [beamc_core::mach_verify::cert::is_packed_call]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-def mach_verify.cert.is_resolver_call (op : beamc_core.mach.MachOp) : Result Bool := do
+def mach_verify.cert.is_packed_call (op : beamc_core.mach.MachOp) : Result Bool := do
   match op with
   | beamc_core.mach.MachOp.Label _ => ok false
   | beamc_core.mach.MachOp.MovRR _ _ => ok false
@@ -75966,8 +75966,7 @@ def mach_verify.cert.is_resolver_call (op : beamc_core.mach.MachOp) : Result Boo
       abi_names.native_thunk.NativeThunk.func_id
         BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyMfaPacked
     ok (func = i)
-  | beamc_core.mach.MachOp.CallRt sym _ =>
-    mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym beamc_core.mach.RtSym.ApplyMfa
+  | beamc_core.mach.MachOp.CallRt _ _ => ok false
   | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
   | beamc_core.mach.MachOp.GrowStack _ => ok false
   | beamc_core.mach.MachOp.FrameEnter _ => ok false
@@ -75987,6 +75986,49 @@ def mach_verify.cert.is_resolver_call (op : beamc_core.mach.MachOp) : Result Boo
   | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
   | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
   | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::mach_verify::cert::is_resolver_call]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.is_resolver_call (op : beamc_core.mach.MachOp) : Result Bool := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.MovRR _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.MovRI _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Load _ _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Store _ _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Lea _ _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.AluRR _ _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.AluRI _ _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.MulOvf _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Shift _ _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.CmpRR _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.CmpRI _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.SetCC _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Jmp _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Jcc _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.DivRem _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.CallFunc _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.CallRt sym _ =>
+    mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq sym beamc_core.mach.RtSym.ApplyMfa
+  | beamc_core.mach.MachOp.TailJmpFunc _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.GrowStack _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.FrameEnter _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.FrameExit _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Ret => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Trap => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.LeaSym _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.PrimDesc _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.CallInd _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.TailJmpInd _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Bswap _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.RorRI _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.FloatNeg _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.IntToFloat _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.FloatToInt _ _ => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.FloatCmp _ _ => mach_verify.cert.is_packed_call op
 
 /-- [beamc_core::mach_verify::cert::resolver_head]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
@@ -76088,8 +76130,13 @@ def mach_verify.cert.ind_jump_ok
     if reg = cret
     then
       if k >= 3#usize
-      then let i ← k - 3#usize
-           mach_verify.cert.resolver_head ops cret i
+      then
+        let i ← k - 3#usize
+        let mo1 ← Slice.index_usize ops i
+        let b ← mach_verify.cert.is_packed_call mo1
+        if b
+        then mach_verify.cert.resolver_head ops cret i
+        else ok false
       else ok false
     else ok false
   | beamc_core.mach.MachOp.TailJmpInd reg =>

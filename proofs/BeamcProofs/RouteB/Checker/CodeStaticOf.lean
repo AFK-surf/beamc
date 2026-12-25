@@ -284,7 +284,7 @@ theorem codeStatic_of_progStruct (h : ProgStruct low mach) (hin : ProgIn mach P)
     constructor
     · intro g k r n hop
       obtain ⟨ops, hf, hk⟩ := BeamcProofs.Sim.F0.CertCheck.opAt_ops hop
-      obtain ⟨rfl, j, rfl, hr⟩ := h.callInd hin g ops k r n hf hk
+      obtain ⟨rfl, j, rfl, hr, -⟩ := h.callInd hin g ops k r n hf hk
       exact ⟨rfl, j, rfl, resolver_of rfl hf hr (.inl ⟨n, hop⟩)⟩
     · intro g k r hop
       obtain ⟨ops, hf, hk⟩ := BeamcProofs.Sim.F0.CertCheck.opAt_ops hop
