@@ -6,8 +6,8 @@ import BeamcProofs.Spec.FetchCommute
 
 `Ahead.row`: one lemma for every row of the ABI table that does not move the mailbox itself. Such a row
 does its own effect, then fetches (`RowSat`'s arrivals): the fetched messages join `pending`. What its own
-effect did to the two worlds is `EffectAhead`: nothing on either side, or one builtin call on each side,
-which returned (`Runtime.FetchCommute`). `RowSem.holds_world` reads off the machine side of it.
+effect did to the two worlds is `EffectAhead`: nothing on either side, or one builtin call on each side
+(`Runtime.FetchCommute`). `RowSem.holds_world` reads off the machine side of it.
 
 Not covered: `Send` (its effect is neither of the two) and the receive rows. No admitted row is one.
 -/
@@ -103,14 +103,13 @@ theorem MboxRepr.arrive {h h' : HeapView} {mbw mbw' : MailboxW} {mb : Mailbox}
 /-! ## The row's own effect on the two worlds -/
 
 /-- **What a call did to the two worlds before it fetched**, the machine's from `w` to `w₁`: nothing on either
-side, or one and the same builtin call on each, which returned on the source's. The source fetches nothing. -/
+side, or one and the same builtin call on each. The source fetches nothing. -/
 structure EffectAhead (runtime : Runtime World) (commutes : Nat → Nat → Nat → Prop)
     (σs σs' : State World) (w w₁ : World) : Prop where
   pid : σs'.process.pid = σs.process.pid
   mailbox : σs'.process.mailbox = σs.process.mailbox
   world : (w₁ = w ∧ σs'.process.world = σs.process.world) ∨
-    ∃ callerMod modAtom funAtom args v, commutes modAtom funAtom args.length ∧
-      (runtime.bifStep σs.process.world callerMod modAtom funAtom args).1 = .returned v ∧
+    ∃ callerMod modAtom funAtom args, commutes modAtom funAtom args.length ∧
       σs'.process.world = (runtime.bifStep σs.process.world callerMod modAtom funAtom args).2.1 ∧
       w₁ = (runtime.bifStep w callerMod modAtom funAtom args).2.1
 
@@ -119,9 +118,9 @@ theorem EffectAhead.fetches {runtime : Runtime World} {commutes : Nat → Nat �
     (e : EffectAhead runtime commutes σs σs' w w₁) {pending : List (Bool × FullVal)}
     (f : runtime.Fetches pid σs.process.world pending none w) :
     runtime.Fetches pid σs'.process.world pending none w₁ := by
-  rcases e.world with ⟨rfl, hs⟩ | ⟨callerMod, modAtom, funAtom, args, v, adm, ret, hs, rfl⟩
+  rcases e.world with ⟨rfl, hs⟩ | ⟨callerMod, modAtom, funAtom, args, adm, hs, rfl⟩
   · rw [hs]; exact f
-  · rw [hs]; exact fc _ _ _ callerMod _ _ _ v adm f ret
+  · rw [hs]; exact fc _ _ _ callerMod _ _ _ adm f
 
 /-- **A runtime call keeps the machine some fetches ahead**, for every row that does not move the mailbox
 itself. `own` is the row's own effect; the clause is taken at the calling process, the source's pid; `guard` is

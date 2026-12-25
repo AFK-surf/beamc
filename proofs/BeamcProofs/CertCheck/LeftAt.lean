@@ -34,7 +34,7 @@ def LeftAt (X : CutCtx World) (c : Nat) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt
     ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (arZ : BeamcCore.Opt.ssa_sym.sym.Arena)
       (psZ : certcheck_mach.path_check.P), X.f.blocks.val[b]? = some sb ∧
       (∃ m fn args, sb.term = .TailCallBif m fn args) ∧
-      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b sb.instrs.val.length arZ psZ ∧ psZ.next_pair.val + 1 = n ∧
+      SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b sb.instrs.val.length arZ psZ ∧ psZ.next_pair.val + 1 = n ∧
       ∀ hpc : pi.val < X.cert.cut.paths.val.length, X.cert.cut.paths.val[pi.val].f_blocks.val ≠ []
 
 section Walk
@@ -42,11 +42,11 @@ section Walk
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
   {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
 
-/-- **From a `TailCallBif` the source walk does not go on.** -/
+/-- **From a `TailCallBif` the source walk does not go on**: it exits. -/
 theorem tail_step_ends {x y : WSt} (hs : ContStep (walkBody f px pc) x y) (nb1 : ∀ e, y.2.2.2.1 ≠ .Bad e)
     {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
     (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn args}
-    (hbif : sb.term = .TailCallBif m fn args) : y.2.2.2.2.2 = false := by
+    (hbif : sb.term = .TailCallBif m fn args) : y.2.2.2.2.2 = false ∧ ∃ ts, y.2.2.2.1 = .Exit ts := by
   have hbk := h2.blk
   rw [← h2.hbu] at hbk
   have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -81,7 +81,7 @@ theorem tail_step_ends {x y : WSt} (hs : ContStep (walkBody f px pc) x y) (nb1 :
   obtain ⟨ts, rfl⟩ := term_bif_exit ht nb1 hsb hbif
   rcases after with ⟨t, a, h, -⟩ | ⟨-, hm, -⟩
   · cases h
-  · exact hm
+  · exact ⟨hm, ts, rfl⟩
 
 /-- In one block, no row is past its terminator. -/
 theorem row_pair_le_end {x : WSt} {b1 b2 : Nat} {sb1 sb2 : BeamcCore.Opt.ssa.SsaBlock} {bu1 bu2 : Std.Usize}
@@ -163,7 +163,7 @@ theorem walk_pair_le_tail {x0 x1 x2 xe : WSt} (c1 : Relation.ReflTransGen (ContS
     rcases Relation.ReflTransGen.cases_head h with rfl | ⟨y, hs, rest⟩
     · exact row_pair_le_end r1 r2 hk
     exfalso
-    have hy := tail_step_ends hs (step_nb hs (rest.trans (rtg_to_last c1 chE last)) nb) r2 hk hbif
+    have hy := (tail_step_ends hs (step_nb hs (rest.trans (rtg_to_last c1 chE last)) nb) r2 hk hbif).1
     rcases Relation.ReflTransGen.cases_head rest with rfl | ⟨u, hu, -⟩
     · have := r1.going
       rw [hy] at this
@@ -196,9 +196,9 @@ theorem walk_last_of (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_sy
   obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb hne
   exact ⟨_, _, chE, last, nb⟩
 
-/-- **A sync point of an accepted path is a row of its walk.** -/
+/-- **A row boundary of an accepted path is a row of its walk.** -/
 theorem row_of_sync {b0 b k : Nat} {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 psS : certcheck_mach.path_check.P}
-    {wS0 : Std.U64} (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS) (hpc : pi.val < X.cert.cut.paths.val.length)
+    {wS0 : Std.U64} (sy : SrcRows X pi b0 arS0 psS0 wS0 b k arS psS) (hpc : pi.val < X.cert.cut.paths.val.length)
     (hpx : pi.val < X.cert.paths.val.length) (hne : X.cert.cut.paths.val[pi.val].f_blocks.val ≠ []) {xe : WSt} {ye}
     (chE : Relation.ReflTransGen
       (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
@@ -233,6 +233,24 @@ theorem left_ahead {c n : Nat} (hA : Accepted X pi ci ar0 w0) {arS0 arS : BeamcC
     (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS) (L : LeftAt X c pi ci ar0 w0 n) : psS.next_pair.val < n := by
   obtain ⟨_, _, _, hs', b2, sb2, arZ, psZ, hb2, ⟨m, fn, args, hbif⟩, sy2, hn, hne⟩ := L
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
+  rcases sy with sy | ⟨hpc, hpx, w, t, a, bi, going, ch, last, -, hr, -⟩
+  swap
+  · -- a walk that is over by a raise ended along an edge; one with a tail BIF ends at its exit
+    exfalso
+    have nb : ∀ e, certcheck_mach.path_check.SrcOut.Edge t a ≠ .Bad e := fun _ h => by cases h
+    obtain ⟨x2, sb, _, _, z2, c2, r2, -, -, hk⟩ := row_of_sync sy2 hpc hpx hr.ne ch last nb
+    obtain rfl : sb2 = sb := Option.some.inj (hb2.symm.trans r2.hsb)
+    rcases Relation.ReflTransGen.cases_head (rtg_to_last c2 ch last) with e | ⟨y, hs1, rest⟩
+    · subst e
+      exact last_not_going last r2.going r2.blk
+    obtain ⟨hy, ts, ho⟩ := tail_step_ends hs1 (step_nb hs1 rest nb) r2 hk hbif
+    rcases Relation.ReflTransGen.cases_head rest with e | ⟨u, hu, -⟩
+    · subst e
+      cases ho
+    · obtain ⟨ar, ps, w, out, bi, going⟩ := y
+      simp only at hy
+      subst hy
+      cases (walk_cont hu).1
   obtain ⟨hpc, hpx, -⟩ := id sy
   obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx (hne hpc)
   obtain ⟨x1, _, _, _, z1, c1, r1, -, rfl, -⟩ := row_of_sync sy hpc hpx (hne hpc) chE last nb

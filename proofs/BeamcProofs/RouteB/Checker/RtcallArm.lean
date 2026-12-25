@@ -68,7 +68,7 @@ theorem src_of_kind {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk 
   have hit : i < t.length := by omega
   have k := kind_at tr segs hp hsg (by rw [hpe]; rfl) harm (fun j => by rw [hpe]; rfl) hl hit
   have e : p.shape.src i = BeamcProofs.CertCheck.CutShape.srcAt (P.X g).segs.val[c'] t
-      (CutPathsOf.movesOf (P.X g).cert.cut.paths.val[xp]) i := by rw [hpe]; rfl
+      (CutPathsOf.movesOf (P.X g).f (P.X g).segs.val[c'] t (P.X g).cert.cut.paths.val[xp]) i := by rw [hpe]; rfl
   rw [e]
   unfold BeamcProofs.CertCheck.CutShape.srcAt
   rw [List.getElem?_eq_getElem hit]

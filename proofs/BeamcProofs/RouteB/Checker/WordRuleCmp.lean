@@ -749,6 +749,7 @@ theorem rule_sound_W_EXACT_EQ_IMM {Side : SideT} (hwx : WexpandSoundThm Side) :
   rw [c11] at h
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n18, n20, n23, n26, n27, n28,
+    W_LIT_SAME_eq, (eq_false (by decide) : ((11#u16 : Std.U16) = 29#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨n, hn, h⟩ := h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -831,6 +832,7 @@ theorem rule_sound_W_TERM_CMP {Side : SideT} (hwx : WexpandSoundThm Side) :
   rw [c28] at h
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n27,
+    W_LIT_SAME_eq, (eq_false (by decide) : ((28#u16 : Std.U16) = 29#u16) = False),
     if_false, ite_false, ↓reduceIte] at h
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨n, hn, h⟩ := h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn

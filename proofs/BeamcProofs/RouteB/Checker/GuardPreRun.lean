@@ -191,7 +191,8 @@ theorem kind_of_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (hc
     cases hr'
     exact ⟨kind_of_skel same.1 (fun _ _ _ h => by cases h), pre, same.2.1⟩
 
-/-- **The step of a direct builtin call**: the key it read, and its barrier on the C argument registers `2, 3, …`. -/
+/-- **The step of a direct builtin call**: the key it read, and its barrier on the C argument registers `2, 3, …`.
+`own`: the function checks the call's exception itself, and then the barrier's immediate has a third word. -/
 theorem direct_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci))
     (hc : W.C ci j = some c) {f k0 : U32} (hf : mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f)
     (hop : c.op = .CallFunc f k0) (ha : steps[j]? = some a) :
@@ -201,7 +202,9 @@ theorem direct_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne 
       mach_verify.segprod.direct_bif_fun W.atoms (UScalar.cast .U32 k) = ok (.Ok (m, fn, n)) ∧
       2 + n.val ≤ c.pB.ri.args.val.length ∧ xs.val.length = n.val ∧ BifArgs c.pB c.sp c.arB ar1 xs.val ∧
       Grows ar1 W.arF ∧ a.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm xs roots ∧
-      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ∧ Grows c.arA W.arF ∧
+      (∃ own, mach_verify.segprod.own_check c.pB W.mf c.pos = ok own ∧
+        imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ++ (if own then [1#u64] else [])) ∧
+      Grows c.arA W.arF ∧
       ∃ ar2,
         mach_verify.segprod.call_clobbers c.pB ar1
           (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 c.pB.ri.cret])) = ok (a.writes, ar2) ∧
@@ -213,12 +216,13 @@ theorem direct_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne 
   have e := c.eq
   rw [hr, hop] at e
   obtain ⟨hp, -, hcb⟩ := BeamcProofs.RouteB.E2.one_op_callBifDirect hf e
-  obtain ⟨a1, k, h1, h2, m, fn, n, h3, h4, xs, ar1, h5, h6, ws, ar2, roots, imm, hcc, hcr, him, ho⟩ :=
+  obtain ⟨a1, k, h1, h2, m, fn, n, h3, h4, xs, ar1, h5, h6, ws, ar2, roots, imm, hcc, hcr, ⟨own, hown, him⟩, ho⟩ :=
     BeamcProofs.RouteB.E2.call_bif_direct_ok hcb
   rw [ho] at hr
   obtain ⟨hk, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
   exact ⟨o, a1, k, m, fn, n, imm, xs, roots, ar1, hcb, h1, h2, h3, h4, h5, h6,
-    ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g, hk, him, g, ar2, by rw [← hw]; exact hcc, hcr⟩
+    ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g, hk,
+    ⟨own, hown, BeamcProofs.RouteB.E2.bif_imm_val him⟩, g, ar2, by rw [← hw]; exact hcc, hcr⟩
 
 /-- **The first step of a packed resolver's call**, tail or not: the key it read, and its barrier on the first x
 registers; the locations it writes and roots, `q` the producer after the check of the call's shape. -/
@@ -438,7 +442,7 @@ theorem vals_here (R0 : Reads) (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X 
     have := (BeamcProofs.CertCheck.SameArgs.resolveAll_good R0 hres).1
     rwa [BeamcProofs.Ssa.deref_val] at this
   obtain ⟨vs, h⟩ := BeamcProofs.CertCheck.BifVals.bif_vals R0 CutStepGlue.gcGrows hA ht hpc hsg hi hte hop hb hseen fa
-    nnv CS.lk CS.lf CS.stat wf hres nn (argWord := argWord)
+    nnv CS.lk CS.lf CS.stat CS.small wf hres nn (argWord := argWord)
     (fun coh h1 h2 => words hres nn fa pre coh h1 h2)
   rw [hl] at h
   exact ⟨vs, h⟩

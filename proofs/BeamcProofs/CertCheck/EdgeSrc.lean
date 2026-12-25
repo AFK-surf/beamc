@@ -463,12 +463,15 @@ structure SrcAtEdge (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.V
   defined : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), N v.val → (envOf psF)[v.val]? = some i → i ≠ NONE →
     (∃ x, σ1.frame.regs (slot X.entry v) = some x) ∨ arE.nodes.val[i]? = some (.Val v)
 
-/-- **How the source runs over a path's last step**: not at all when the path has no source block, else with at least
-one step (`movesOf`: what `StepW` asks at a path's last step). -/
+/-- **How the source runs over a path's last step**: not at all when the path has no source block, or when a raise left
+its last one (the source is past it already, `SrcOver`), else with at least one step (`movesOf`: what `StepW` asks at a
+path's last step). -/
 def EdgeRun (X : CutCtx World) (pi : Std.Usize) (σs σ1 : State World) (tr : BeamcProofs.Spec.Trace) : Prop :=
   ∀ hpc : pi.val < X.cert.cut.paths.val.length,
-    ((X.cert.cut.paths.val[pi.val]).f_blocks.val = [] ∧ σ1 = σs ∧ tr = []) ∨
-      ((X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] ∧ ResPlus (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1)
+    (((X.cert.cut.paths.val[pi.val]).f_blocks.val = [] ∨ RaiseEnd X.f X.cert.cut.paths.val[pi.val]) ∧
+      σ1 = σs ∧ tr = []) ∨
+      ((X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] ∧ ¬ RaiseEnd X.f X.cert.cut.paths.val[pi.val] ∧
+        ResPlus (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1)
 
 /-- An environment that denotes the registers gives the values of any contract. -/
 theorem srcVals_of_env {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
@@ -531,6 +534,27 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   obtain ⟨linkE, vinE⟩ := ValLinkV.grow
     (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin link
   have bind := bind_of_loop4 hsb hlen h4
+  rcases sy with sy | ov
+  swap
+  · -- a raise left the path's last block: the source is in the edge's block already, which binds no parameter
+    obtain ⟨t', a', he, ha, hr, har, hps, hb, hk⟩ := src_over_end ov hwalk nb
+    cases he
+    rw [har, hps, hb, hk] at env
+    rw [hb, hk] at hpcσ reach
+    have old : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), (envOf { psE with env := v16 })[v.val]? = some i →
+        (envOf psE)[v.val]? = some i := by
+      intro v i hv
+      rcases bound_cases S.uniq hsb bind hv with ⟨-, h⟩ | ⟨q, x, -, hx, -⟩
+      · exact h
+      · rw [ha] at hx
+        simp at hx
+    exact ⟨Es, σs, [],
+      { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := .refl _, er := rfl,
+        pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
+        vals := ⟨fun v i _ hv hn => env.1 v i (old v i hv) hn, fun v _ hv hr => env.2.1 v (old v _ hv) hr⟩,
+        lane := fun v i _ hv hn => env.2.2.2.1 v i (old v i hv) hn, const := env.2.2.1,
+        defined := fun v i _ hv hn => .inl (env.2.2.2.2 v i (old v i hv) hn) },
+      fun _ => .inl ⟨.inr hr, rfl, rfl⟩⟩
   by_cases hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val = []
   · -- no source block: the source stays at the start cut's block
     obtain ⟨⟨hc, hct⟩, hbp, rfl⟩ := src_walk_empty_edge hwalk hne
@@ -548,10 +572,10 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         vals := ⟨fun v i _ hv hn => envF.1 v i hv hn, fun v _ hv hr => envF.2.1 v hv hr⟩,
         lane := fun v i _ hv hn => envF.2.2.2.1 v i hv hn, const := envF.2.2.1,
         defined := fun v i _ hv hn => envF.2.2.2.2 v i hv hn },
-      fun _ => .inl ⟨hne, rfl, rfl⟩⟩
+      fun _ => .inl ⟨.inl hne, rfl, rfl⟩⟩
   rcases last_ready R gcG hA ht nb hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
-    reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy) hne
-    with ⟨nedge, -⟩ | ⟨t', a', wS, kk, bi, gE, hfo, hk, h, -, at0⟩
+    reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ (.inl sy)) hne
+    with ⟨nedge, -⟩ | ⟨t', a', wS, kk, bi, gE, hfo, hk, nr, h, -, at0⟩
   · exact absurd rfl (nedge t a)
   cases hfo
   subst hk
@@ -568,7 +592,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         fin := finE, md := at1.md, pc := at1.pc, safe := at1.safe, reach := at1.reach,
         vals := srcVals_of_env at1.env N, lane := fun v i _ hv hn => at1.env.2.2.2.1 v i hv hn,
         const := at1.env.2.2.1, defined := fun v i _ hv hn => .inl (at1.env.2.2.2.2 v i hv hn) },
-      fun _ => .inr ⟨hne, run⟩⟩
+      fun _ => .inr ⟨hne, nr, run⟩⟩
   · -- the direct tail call to the function itself
     simp only at hsil hst hps
     obtain ⟨σ1, tr, run, er, at1, pk⟩ := sil_quiet S hsil σs at0
@@ -627,6 +651,6 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         const := by
           rw [ht1]
           exact BeamcProofs.RouteB.Checker.CutBoot.constRegs_entry S.uniq _ _ _
-        defined := fun v i hNv hv _ => .inl (defined v i hNv hv) }, fun _ => .inr ⟨hne, run'⟩⟩
+        defined := fun v i hNv hv _ => .inl (defined v i hNv hv) }, fun _ => .inr ⟨hne, nr, run'⟩⟩
 
 end BeamcProofs.CertCheck.EdgeSrc

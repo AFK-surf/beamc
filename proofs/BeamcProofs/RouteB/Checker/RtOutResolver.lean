@@ -515,9 +515,8 @@ theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {
     (PP : Past P.prog s1 s') (own : ∀ a, SiteOk P.arch abiReal P.prog a → Kept P.arch abiReal P.prog a t →
       Kept P.arch abiReal P.prog a s') {ks : List (Kont World)} {σs σ1 σ' : State World}
     (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ1) (sstack : σ'.stack = σ1.stack)
-    (shand : σ'.frame.handlers = σ1.frame.handlers) {m fn nr : Nat} {vs : List FullVal} {v : FullVal}
+    (shand : σ1.frame.handlers = [] → σ'.frame.handlers = []) {m fn nr : Nat} {vs : List FullVal}
     (called : Called P.runtime σ1 σ' m fn vs)
-    (ret : (P.runtime.bifStep σ1.process.world σ1.currentModule m fn vs).1 = .returned v)
     (hmod : P.prog.modAtom t.func = σ1.currentModule) (key : unpack (P.arch.arg t.m 1) = some (m, fn, nr))
     (small : nr < abiReal.xMax) (adm : F0Builtin (P.prog.atomName m) (P.prog.atomName fn) nr)
     (same : ArgsRepr (heapView P.arch P.prog t) ((List.range nr).map fun j => xWord abiReal t j) vs) :
@@ -550,13 +549,13 @@ theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {
       obtain ⟨-, -, hh⟩ := hh
       rw [if_pos adm] at hh
       obtain ⟨us, outcome, repr, step, -⟩ := hh
-      exact effect_of_call pk called ret
+      exact effect_of_call pk called
         ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, step⟩ hmod same BL.atoms
     exact a1.keep rfl rfl rfl (by rw [PP.proc]) (by rw [PP.proc]) (by rw [PP.proc])
       (by rw [view]; exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _)
   · rw [fn']
     exact rc
-  · exact (nh.keep pk.handlers pk.stack).keep (fun h => shand.trans h) sstack
+  · exact (nh.keep pk.handlers pk.stack).keep shand sstack
 
 /-- **The entry words after a resolver that returned** (`GcRun.entry_inline`), at `s'`, which the walk reads as
 `asBack`. -/
@@ -612,7 +611,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
       BarStep P g ci y.2.2.1.step.val cl a mach_verify.segprod.B_CALL_BIF imm0 xs ro ∧
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 ∧
       AtBarrier (P.X g).f (P.X g).base σ1 ∧ σ1.currentModule = (P.X g).m ∧
-      BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧ BifRow (P.X g) σ1 m fn vs ∧
+      BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧ BifRow (P.X g) σ1 m fn vs false ∧
       (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
         ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
       unpack (P.arch.arg σt.m 1) = some (m.val, fn.val, nr.val) ∧
@@ -637,16 +636,21 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
   have hctx : pin.ctx = σt.proc.ctxAddr := by
     obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id H.body
     exact h
-  obtain ⟨σ1, tr1, m', fn', vs, run, -, -, md, stop, safe, him, bifRow, resTy, repr⟩ :=
+  obtain ⟨σ1, tr1, m', fn', vs, own, run, -, -, md, stop, safe, him, bifRow, -, resTy, repr⟩ :=
     bif_pair R0 CutStepGlue.gcGrows H.path.2.1 H.tgt H.hpc hs H.iter H.event hopE H.body seenA H.facts H.noNew
-      F.call.lk F.call.lf F.call.stat F.edge.wf hres nn (argWord := fun j => xWord mabi σt j)
+      F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf hres nn (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx))
   have e := him.symm.trans (hii.trans himm)
-  simp only [List.cons.injEq, and_true] at e
+  simp only [List.cons_append, List.nil_append, List.cons.injEq] at e
   have em : m' = m := cast64_inj e.1
-  have ef : fn' = fn := cast64_inj e.2
-  rw [em, ef] at bifRow
+  have ef : fn' = fn := cast64_inj e.2.1
+  have eo : own = false := by
+    have h := e.2.2
+    revert h
+    clear * -
+    cases own <;> simp
+  rw [em, ef, eo] at bifRow
   rw [hlen, eA, eP] at repr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
@@ -978,7 +982,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       rw [x86]
       exact asBack_view.symm
     refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H hcop named ha BS (Nat.le_of_lt hlt)
-      hin' trav' S.ret.row.collects pc cbV seenV vV rfl (v := v) (by rw [e0, asBack_ret]; exact hv) resTy,
+      hin' trav' S.ret.row.collects pc cbV seenV vV rfl (.inl ⟨v, by rw [e0, asBack_ret]; exact hv⟩) resTy,
       fun bar hbar => ?_⟩
     rw [seenV]
     have hr0 : (asBack (R.T.st k'.1) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) (cl.pos.val + 1)).m.regs
@@ -1002,16 +1006,14 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) m.val fn.val nr.val us v := by
     rw [eA, eP, e4]
     exact back
-  obtain ⟨-, pending, f1, -⟩ := id ah1
-  obtain ⟨-, ans1⟩ := back.answer BL.fetch adm f1 hmod same
   have own1 : ∀ a, SiteOk P.arch abiReal P.prog a → Kept P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val) →
       Kept P.arch abiReal P.prog a (R.T.st k'.1) := fun a sa ka => by
     have h := (own a sa ka).1
     rw [x86] at h ⊢
     exact kept_asBack h
-  have after : ∀ σ', σ'.stack = σ1.stack → σ'.frame.handlers = σ1.frame.handlers →
+  have after : ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
       Called P.runtime σ1 σ' m.val fn.val vs → StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 =>
-    stack_past S x86 BL (hpid k.1 hin) rfl hereS next K.sem sat PP own1 stack pk h1 h2 h3 ans1 hmod key small adm same
+    stack_past S x86 BL (hpid k.1 hin) rfl hereS next K.sem sat PP own1 stack pk h1 h2 h3 hmod key small adm same
   refine .returned land (homeCsr P.arch P.prog
     (asBack (R.T.st k'.1) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) (cl.pos.val + 1))) ?_ fun ent =>
       entry_past x86 (t0 := R.T.st k.1) rfl (fun a sa ka => (own a sa ka).2) homes stack.2.1 ent
