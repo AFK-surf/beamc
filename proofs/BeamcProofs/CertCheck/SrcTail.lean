@@ -331,7 +331,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn) (pend : PendVal pw z.1 psT vn Es)
     {rv : Std.U32 → FullVal → Prop}
     -- the call's return
-    (gone : ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+    (gone : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧ SrcLeaves X σ' fun v =>
       ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv r v) :
     SrcLeft X c σ' pi ci arS0 psS0 wS0 ps' vn pw st2.epoch.val rv := by
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -380,17 +380,17 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   obtain ⟨kids1, wf1⟩ := finE.2.2 _ (List.prefix_refl _)
   have typed1 : BeamcProofs.SsaSym.TypedOps X.f (absArena arE) := endE.2.2.1
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
-  obtain ⟨v, hgone, safe, hrv⟩ := gone
+  obtain ⟨safe, hgone⟩ := gone
   -- the exit's symbol
   obtain ⟨rs, rfl, hrs⟩ : ∃ rs, ts = .Return rs ∧ rs.val = [r] := by
     cases ts <;> simp only [absTermSym, reduceCtorEq, BeamcProofs.SsaSym.TermSym.ret.injEq] at hts
     rename_i rs
     obtain ⟨a, ha, hav⟩ := List.map_eq_singleton_iff.mp hts
     exact ⟨rs, rfl, by rw [ha, UScalar.eq_of_val_eq hav]⟩
-  refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, v, hsb, ?_, hst, hrs, by omega, ?_,
+  refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1,
-    tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr, fun _ =>
-      hrv _ r hbar' hr, hgone, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
+    tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr, hgone.imp fun _ h _ =>
+      h _ r hbar' hr, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
     fun _ _ _ _ _ hw => ?_⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩
   · have e4 : ps1.next_bar.val = ps1.bars.val.length := by

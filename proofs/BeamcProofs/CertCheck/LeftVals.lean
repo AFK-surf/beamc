@@ -148,13 +148,13 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       EndCoh (AtEntry pin) (Reads.ofState (seen X W ci σt y).m) arS0 st4 ρ →
       ∀ h0 : 0 < vals.val.length, ρ vals.val[0].val = w)
     (csrs : ∀ r ∈ X.arch.csrs, r ∈ ([3, 5, 12] : List Nat) ∧ r ≠ X.arch.retReg) :
-    ∃ v, SrcGone X σs v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
-      BeamcProofs.Sim.FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) w v ∧
+    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
+      SrcLeaves X σs (BeamcProofs.Sim.FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) w) ∧
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨hpx, arS0, psS0, wS0, ts, arE, psE, wE, arF, wF, hs, hwalk, hex, fF, hcsr⟩ :=
     walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
   obtain ⟨Zn, vn, npin, coh, zin, -, -, ⟨-, al⟩, src, -⟩ := hb
-  obtain ⟨_, _, _, _, arS, _, _, _, _, _, rs, r, Es, v, -, -, -, hrs, -, -, -, -, -, -, -, ⟨k, hk⟩, hrv, gone, envT,
+  obtain ⟨_, _, _, _, arS, _, _, _, _, _, rs, r, Es, -, -, -, hrs, -, -, -, -, -, -, -, ⟨k, hk⟩, gone, envT,
     hlit, ⟨link, vin⟩, -, -, safe, hnames, hend⟩ := srcPart_left hA L hs src
   obtain ⟨h1, rfl⟩ := hend hpc _ _ _ _ hwalk
   cases h1
@@ -194,13 +194,13 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       ((congrArg (fun x => x.2.1) held).trans hepS).trans hep
     have alE : psT.alive = psE.alive :=
       ((congrArg (fun x => x.1.2.2.2.2.1) held).trans (congrArg (fun x => x.2.2.2.2.1) hlog)).symm
-    obtain ⟨w', hp, hrep⟩ := hrv ⟨psE.epoch, alv, congrArg UScalar.val epE,
-      (BeamcProofs.RouteB.Cut.Word.alive_at_congr alE _).trans halv, hm⟩
-    refine ⟨v, gone, safe, ?_, fun q hq => ?_⟩
+    refine ⟨safe, gone.imp fun v hrv => ?_, fun q hq => ?_⟩
     swap
     · obtain ⟨hq3, hne⟩ := csrs q hq
       rw [← seen_reg (W := W) (ci := ci) (y := y) (σ := σt) hne]
       exact CsrWords.exit_csrs R gcG ht hpc hsg hi hcsr (.inl ⟨_, rfl⟩) er fa0 (ext_prefix (g0.2 nov bd)) ev hq3
+    obtain ⟨w', hp, hrep⟩ := hrv ⟨psE.epoch, alv, congrArg UScalar.val epE,
+      (BeamcProofs.RouteB.Cut.Word.alive_at_congr alE _).trans halv, hm⟩
     have h1 := hw arS0 st4 psS0 ρ preY er fa0 ec hv0
     rw [hw0, ev.pins _ _ hp] at h1
     rw [← h1]
@@ -228,8 +228,9 @@ theorem left_ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) (hop : cl.op = .Ret)
     (rets0 : ∃ r, cl.pB.ri.rets.val[0]? = some r ∧ r.val = X.arch.retReg)
     (csrs : ∀ r ∈ X.arch.csrs, r ∈ ([3, 5, 12] : List Nat) ∧ r ≠ X.arch.retReg) :
-    ∃ v, SrcGone X σs v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
-      BeamcProofs.Sim.FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (σt.m.regs X.arch.retReg) v ∧
+    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
+      SrcLeaves X σs (BeamcProofs.Sim.FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt)
+        (σt.m.regs X.arch.retReg)) ∧
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨xs, vals, rfl, hrw, gr, hres, nn⟩ := ret_end_at hsg I en hc hop hy hi
   obtain ⟨hseen, hctx, hsp⟩ := endOp_at hT hc (.inl hop)
@@ -267,9 +268,9 @@ theorem left_xret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0
     (last : y.2.2.1.step.val = cl.pB.steps.val.length + 2)
     (rets0 : ∃ r, cl.pB.ri.rets.val[0]? = some r ∧ r.val = X.arch.retReg ∧ r ≠ cl.pB.ri.ctx ∧ r ≠ cl.pB.ri.sp)
     (csrs : ∀ r ∈ X.arch.csrs, r ∈ ([3, 5, 12] : List Nat) ∧ r ≠ X.arch.retReg) :
-    ∃ v, SrcGone X σs v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
-      BeamcProofs.Sim.FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt)
-        (BeamcProofs.Sim.MachEv.ctxWord X.mabi σt (.xReg 0)) v ∧
+    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
+      SrcLeaves X σs (BeamcProofs.Sim.FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt)
+        (BeamcProofs.Sim.MachEv.ctxWord X.mabi σt (.xReg 0))) ∧
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨r, hr, hr', nctx, nsp⟩ := rets0
   obtain ⟨xs, vals, rfl, runs, gr, hres, nn⟩ := xret_end_at hsg I en hc tl last hy hi hr nctx nsp
