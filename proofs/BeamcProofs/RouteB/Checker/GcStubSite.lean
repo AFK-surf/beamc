@@ -239,7 +239,7 @@ theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.
     · exact ⟨_, h⟩
   have h := c.eq
   rw [hr, ho] at h
-  obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodGcSiteDispatch.one_op_jcc h
+  obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodGcSiteDispatch.one_op_jcc c.noArith h
   obtain ⟨roots, kept, ⟨q, -, -, sg, hsg, room, hroom, hsk, uniq⟩, hroots, hsok, hrow, hgo⟩ := jcc_stub_gc hst hj
   -- the walk's step is that one
   obtain ⟨lo, b, hb, same⟩ := pushed S.at_ S.call

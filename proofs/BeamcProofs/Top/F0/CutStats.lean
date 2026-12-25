@@ -310,7 +310,7 @@ theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
         ∀ cert s0 σ0, FollowRun.Boot P abiReal cert s0 σ0 → FollowStub.RunsOwe P abiReal calleeRow σ0 s0 := by
   have names : ThunkReturnLive.runtimeLive.atomNames = stF0.mach.atom_table.val := ComposeWitness.atoms_eq
   obtain ⟨sigs, D, W, -, A⟩ := exists_data h (linked_f0 ThunkReturnLive.runtimeLive) (lowOf stF0) none
-    (by rw [funcs_len3]; decide)
+    (by rw [funcs_len3]; decide) (rt_of_all rt_f0)
   exact ⟨progF0 ThunkReturnLive.runtimeLive D W, _, instanceOf_f0.funcs, funcs_len3,
     stats_of_data h names A, owes_of_data h names A⟩
 

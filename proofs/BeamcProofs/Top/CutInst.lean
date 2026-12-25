@@ -1,4 +1,6 @@
+import BeamcProofs.CertCheck.ArithFrom
 import BeamcProofs.CertCheck.StructFacts
+import BeamcProofs.RouteB.Checker.EmptyArrive
 import BeamcProofs.Sim.F0.TailDirectRow
 import BeamcProofs.Top.CertifiedSame
 import BeamcProofs.Top.CutEntryTerms
@@ -229,18 +231,31 @@ variable {i : MachEvInst} {runtime : Runtime World} {lowered : FullSsa.Program} 
   {dataAddr : String → Option (BitVec 64)}
   {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
-/-- `FnOwes.link`: the module, and the word a literal's `LeaSym` writes (`litAddr_syms` at `instX86`). -/
+/-- `FnOwes.link`: the module, the word a literal's `LeaSym` writes (`litAddr_syms` at `instX86`), and `noArith`:
+the producer's calls (`W`) make no arithmetic barrier (`arith_from`). -/
 theorem linkOk_inst (mod : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0)
     (syms : ∀ g (n : U32) a, litAddr st dataAddr n.val = some a → (i.prog.consts g).syms (.Literal n) = a)
     {p : ssa.SsaProgram}
     {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Target} {certs : Slice certfmt.Cert}
-    {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData} (hd : d.Accepts low target st.mach certs sigs g) :
+    {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData} (hd : d.Accepts low target st.mach certs sigs g)
+    {tg : Target} {W : SegCalls}
+    (hW : CutCalls.CallsOf (cutCtxOf (instEnv i runtime lowered st dataAddr) p t g d) tg W) :
     (cutCtxOf (instEnv i runtime lowered st dataAddr) p t g d).LinkOk where
   modm := by
     show i.prog.modAtom g = d.lf.ssa.mod_atom.val
     rw [mod, hd.mf, ← modAtom_of_accepts hd]
     rfl
   lit := fun n a h => syms g n a h
+  noArith := by
+    intro s hs a ha b imm args roots hk
+    obtain ⟨n, hn, rfl⟩ := List.getElem_of_mem hs
+    obtain ⟨j, hj⟩ := List.getElem?_of_mem ha
+    have hcap : (cutCtxOf (instEnv i runtime lowered st dataAddr) p t g d).segs.val.length ≤ Std.Usize.max :=
+      (cutCtxOf (instEnv i runtime lowered st dataAddr) p t g d).segs.property
+    obtain ⟨ci, rfl⟩ : ∃ ci : Std.Usize, ci.val = n := ⟨UScalar.ofNatCore n (by scalar_tac), rfl⟩
+    have I := hW.inv ci hn
+    exact BeamcProofs.CertCheck.SegprodTrace.arith_from I hj hk fun c hc cond l hop =>
+      BeamcProofs.RouteB.Checker.EmptyArrive.jcc_notBarrier (W := W) I hop hj hc _ _ _ _ hk
 
 /-- `FnOwes.lits`: the run's own literal facts (`LitSeesOfRun`, `LitPtrOfRun`). -/
 theorem litFacts_inst {literals : ConstArea} (area : i.prog.literals = literals)

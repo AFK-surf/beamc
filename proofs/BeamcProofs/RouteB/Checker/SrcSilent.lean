@@ -406,7 +406,7 @@ theorem sil_sound {runtime : Runtime World} {code : Program} {names : ExtCtx}
 
 /-! ## The end of a silent run is unique -/
 
-/-- The walk is at a row with a barrier key: so is the src machine. -/
+/-- The walk is at a row with a barrier key that is no `Add` / `Sub`: so is the src machine. -/
 theorem SrcAtPos.atRow {runtime : Runtime World} {code : Program}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
     {E : Env} {Ls : Nat → Prop} {b k : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -414,8 +414,9 @@ theorem SrcAtPos.atRow {runtime : Runtime World} {code : Program}
     (h : SrcAtPos Ls runtime code f base m entry E b k ar ps s) {blk : BeamcCore.Opt.ssa.SsaBlock}
     {ins : BeamcCore.Opt.ssa.SsaInstr} {key} (hb : f.blocks.val[b]? = some blk)
     (hi : blk.instrs.val[k]? = some ins)
-    (hkey : certcheck_mach.path_check.barrier_key ins = Result.ok (some key)) : AtBarrier f base s :=
-  ⟨b, blk, hb, .inl ⟨k, ins, key, hi, h.pc, hkey⟩⟩
+    (hkey : certcheck_mach.path_check.barrier_key ins = Result.ok (some key)) (na : addSub ins = false) :
+    AtBarrier f base s :=
+  ⟨b, blk, hb, .inl ⟨k, ins, key, hi, h.pc, hkey, na⟩⟩
 
 /-- The walk is at a `TailCallBif`: so is the src machine. -/
 theorem SrcAtPos.atBif {runtime : Runtime World} {code : Program}

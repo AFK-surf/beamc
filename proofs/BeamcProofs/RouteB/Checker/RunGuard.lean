@@ -101,7 +101,7 @@ theorem noPoll_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
     | some t => rw [ht] at hc; cases hc; cases t <;> (intro e; cases e)
   · cases hc
 
-/-- **The static facts of a CUT build's program** (x86-64): named premise CUT-STRUCT-UNCHECKED (V1b),
+/-- **The static facts of a CUT build's program** (x86-64): proved (V1b, `Top/CodeStaticCut.lean`)
 from the acceptance of `check_func_struct` for every function;
 `StepStatic.xret`, the thunk clause of `StepStatic.tail` and `FlagStatic.env` from the instance. -/
 structure CodeStatic (prog : Prog) (tbl : AbiTable World) (dep : Nat → Nat → Bool)

@@ -146,12 +146,12 @@ theorem rt_row_sound {k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
     simp only [ControlFlow.cont.injEq] at e'
     subst e'
     have v2 : i2.val = i.val + 1 := add1_val hi2
-    have hl : i.val < 16 := by
+    have hl : i.val < 18 := by
       have es : Array.to_slice a = s := by
         exact Result.ok_injective hs
       subst es
       have : ¬ i.val ≥ (Slice.len (Array.to_slice a)).val := by intro h'; exact hlt (by scalar_tac)
-      have hlen : (Slice.len (Array.to_slice a)).val = 16 := by
+      have hlen : (Slice.len (Array.to_slice a)).val = 18 := by
         simp [Slice.len, Array.to_slice]
       omega
     exact ⟨by omega, by omega⟩
@@ -167,7 +167,7 @@ theorem rt_row_makeFun_row {r : BeamcCore.Verify.mach_verify.linear.table.RtEntr
   simp [ctx_exc, ctx_stack_limit, ctx_saved_sp, lift] at ha
   subst ha
   simp [Std.Array.make] at hmem
-  rcases hmem with h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0 <;> simp_all
+  rcases hmem with h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0 <;> simp_all
 
 variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String}
@@ -193,12 +193,13 @@ theorem t14_makeFun {safepoint}
     ∃ ws roots imm, imm.val = [UScalar.cast .U64 f] ∧
       o = .Step (.Barrier mach_verify.linear.table.BAR_MAKE_FUN imm args roots) ws := by
   obtain ⟨hc, hsp, -, -, -, -⟩ := one_op_callRt_row (sym := .MakeFun) trivial h
-  obtain ⟨nt, r, hnt, hrow, -, -, -, -, an, n, han, hn, hle, hcase⟩ := rt_row_call_ok hc
+  obtain ⟨nt, r, hnt, hrow, -, -, -, -, hrun⟩ := rt_row_call_ok hc
   have hnt' : nt = .MakeFun := by
     unfold abi_names.native_thunk.NativeThunk.from_rt at hnt
     exact (Result.ok_injective hnt).symm
   subst hnt'
   obtain ⟨hres, hargs, hbar, -⟩ := rt_row_makeFun_row hrow
+  obtain ⟨an, n, han, hn, hle, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
   rw [hargs] at han
   rcases hcase with ⟨-, hp, a1, f, ha1, hf, ⟨a2, k, np, fv, i7, ha2, hk, hsig, hsub, hki⟩, args, ar1, hx,
     ws, ar2, roots, imm, -, -, himm, ho⟩ | ⟨hprim, -⟩

@@ -377,6 +377,7 @@ theorem together_r10 :
         ∀ fr : MachFrame, fr.func = 0 → fr.retOp = 12 →
           ∃ L ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L fr := by
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted_r10 linked_r10 progR none (by rw [funcs_len]; decide)
+    (rt_of_all rt_r10)
   have stats := stats_of_data accepted_r10 A
   exact ⟨wholeR D W, exportR, rfl, funcs_len, rfl, stats, owes_of_data accepted_r10 A, raise_call A,
     call_checked rfl rfl stats.callers⟩

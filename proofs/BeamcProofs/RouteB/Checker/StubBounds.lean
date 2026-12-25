@@ -103,13 +103,7 @@ theorem call_falls {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     (ne : ∀ e, c.r = .Err e → e = 0#u16) : GoesOnAt mf.ops.val c.pos.val sb.back := by
   have e := c.eq
   rw [ho] at e
-  unfold mach_verify.segprod.one_op at e
-  dsimp only at e
-  obtain ⟨⟨r1, p1, ar1, f1, pv1, s1⟩, h1, e⟩ := (bind_eq_ok _ _ _).mp e
-  have e' := Result.ok_injective e
-  simp only [Prod.mk.injEq] at e'
-  obtain ⟨er, -⟩ := e'
-  exact jcc_falls hst h1 (by rw [er]; exact ne)
+  exact jcc_falls hst (BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_na c.noArith e).1 ne
 
 /-- **A propagation code goes to no cold stub**: the stub scan comes to its `Ret` before any runtime call. -/
 theorem noStub_of_code {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {p : mach_verify.segprod.Prod}

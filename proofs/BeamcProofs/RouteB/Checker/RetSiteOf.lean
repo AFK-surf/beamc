@@ -248,7 +248,7 @@ theorem noStep_fold {q : Usize} {l : U32} (K : CheckAt p0 mf q l) (c : Call mf s
   obtain rfl := noStub_of_prop hb ho
   have e := c.eq
   rw [hop] at e
-  have hj := one_op_jcc_eq e
+  have hj := one_op_jcc_eq c.noArith e
   obtain ⟨tp, htp⟩ : ∃ tp, mach_verify.segprod.label_at c.pB l = ok tp := by
     have h := hj
     unfold mach_verify.segprod.jcc at h
@@ -336,11 +336,15 @@ theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sig
     rcases hs with rfl | hs
     · obtain ⟨hp, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_send e
       exact ⟨hp, _, _, _, _, _, ho⟩
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ :=
+    · obtain ⟨_, _, _, _, _, _, _, _, h⟩ :=
         BeamcProofs.RouteB.E2.rt_row_call_ok (BeamcProofs.RouteB.E2.one_op_callRt_row hs e).1
-      rcases h with ⟨_, hp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ho⟩ | ⟨_, hp, _, _, _, _, _, _, _, hq⟩
+      rcases h with ⟨_, _, _, _, _, ⟨_, hp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ho⟩ |
+        ⟨_, hp, _, _, _, _, _, _, _, hq⟩⟩ | ⟨_, hp, ha⟩
       · exact ⟨hp, _, _, _, _, _, ho⟩
       · exact ⟨hp, prim_query_barrier hq⟩
+      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
+          BeamcProofs.RouteB.E2.arith_call_ok ha
+        exact ⟨hp, _, _, _, _, _, ho⟩
   · rw [hop] at e
     by_cases direct : f.val < 4294967040
     · obtain ⟨hp, -, _, _, -, _, _, -, _, -, _, _, _, _, -, -, -, ho⟩ :=

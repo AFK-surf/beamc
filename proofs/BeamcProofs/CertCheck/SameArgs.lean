@@ -61,14 +61,14 @@ theorem same_of_args {V : BeamcProofs.SsaSym.Env} {ar : BeamcCore.Opt.ssa_sym.sy
     {vs : List FullVal} (reads : (us.map (operand entry)).mapM (Operand.read regs) = some vs)
     (lanes : ∀ v ∈ vs, valLane v = .Term) {argWord : Nat → BitVec 64}
     (words : ∀ j (hj : j < args.length), ρ args[j].val = argWord j) :
-    ArgsRepr Ew.view ((List.range args.length).map argWord) vs := by
+    ArgsRepr Ew.view ((List.range us.length).map argWord) vs := by
   obtain ⟨hlen, hall⟩ := den
   obtain ⟨hvl, hr⟩ := reads_at reads
   unfold ArgsRepr
   rw [List.forall₂_iff_get]
   refine ⟨by simp; omega, fun i h1 h2 => ?_⟩
-  have ha : i < args.length := by simpa using h1
-  have hu : i < us.length := by omega
+  have hu : i < us.length := by simpa using h1
+  have ha : i < args.length := by omega
   obtain ⟨-, -, hw⟩ := hall i hu ha
   have h := hw Ew ρ sound live vs[i] (hr i hu h2)
   rw [lanes _ (List.getElem_mem h2), words i ha] at h
@@ -160,9 +160,10 @@ theorem pair_barrier_runs {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCor
   obtain ⟨bimm, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
   · cases Result.ok_injective h
+  obtain ⟨sa, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨al, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
   · cases Result.ok_injective h
-  rename_i lenNe
   obtain ⟨⟨b1, ar1, work1⟩, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   simp only [uncurry_apply_pair] at h
   split at h
@@ -175,15 +176,9 @@ theorem pair_barrier_runs {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCor
     obtain ⟨rfl, rfl, rfl, rfl⟩ := e
     have hbar : ps.bars.val[ps.next_bar.val]? = some ps.bars.val[ps.next_bar.val] :=
       List.getElem?_eq_getElem blt
-    have lenEq : (alloc.vec.Vec.deref kvs).val.length = (ps.bars.val[ps.next_bar.val]).args.val.length := by
-      have : ¬ ((alloc.vec.Vec.len (ps.bars.val[ps.next_bar.val]).args != alloc.vec.Vec.len kvs) = true) := lenNe
-      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at this
-      have := congrArg (·.val) this
-      simp [alloc.vec.Vec.len] at this
-      simpa [alloc.vec.Vec.deref] using this.symm
+    obtain ⟨-, runs⟩ := bar_args_ok_runs hbar (b1t ▸ hb)
     exact ⟨_, hbar, fun j hj => by
-      simpa [alloc.vec.Vec.deref] using (bar_args_ok_runs hbar lenEq (b1t ▸ hb)).2 j
-        (by simpa [alloc.vec.Vec.deref] using hj)⟩
+      simpa [alloc.vec.Vec.deref] using runs j (by simpa [alloc.vec.Vec.deref] using hj)⟩
   · cases Result.ok_injective h
 
 /-- **`lanes_of_types`' `node`, from an operand's run**: at the end arena `a` the operand has a node of its type's
@@ -243,7 +238,7 @@ theorem same_of_pair {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
     (live : ∀ u ∈ (alloc.vec.Vec.deref alive).val, Ew.live u.val) {vs : List FullVal}
     (reads : (key.2.2.val.map (operand entry)).mapM (Operand.read regs) = some vs) {argWord : Nat → BitVec 64}
     (words : ∀ j (hj : j < bar.args.val.length), ρ bar.args.val[j].val = argWord j) :
-    ArgsRepr Ew.view ((List.range bar.args.val.length).map argWord) vs := by
+    ArgsRepr Ew.view ((List.range key.2.2.val.length).map argWord) vs := by
   obtain ⟨-, -, -, -, bar1, hb1, -, -, -, hden⟩ := pair_barrier_args h nov bd env dom
   obtain rfl := Option.some.inj (hb1.symm.trans hbar)
   obtain ⟨bar2, hb2, runs⟩ := pair_barrier_runs h

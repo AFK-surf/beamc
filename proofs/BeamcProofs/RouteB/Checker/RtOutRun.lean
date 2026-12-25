@@ -292,7 +292,8 @@ theorem direct_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 hk)
     rwa [deref_val] at h
-  refine ⟨a, imm0, xs, ro, σ1, tr1, m, fn, nr, vs, own, ha, ⟨hk, ⟨cl.pB, _, ar1, arc, cl.arA, rfl, hcc, hcr, gA⟩,
+  refine ⟨a, imm0, xs, ro, σ1, tr1, m, fn, nr, vs, own, ha, ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_bif,
+    ⟨cl.pB, _, ar1, arc, cl.arA, rfl, hcc, hcr, gA⟩,
     noNone, UScalar.cast .U32 cl.pB.ri.cret, ?_, BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop,
     md, safe, hown, bifRow, named, resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_, adm, repr⟩
   · refine (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans ?_
@@ -759,7 +760,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BS.noNone
       fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
     rw [x86] at fr
-    exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H fr
+    exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H ha BS.kind BS.col fr
   have ent : EntryCsr P abiReal eC ks (R.T.st k.1) →
       EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) := fun ent =>
     entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes

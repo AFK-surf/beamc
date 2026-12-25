@@ -235,6 +235,9 @@ pub enum RtResult {
     /// x-register operands. As `call_suspends` for a builtin through a dispatch thunk, the
     /// thunk row carries only its own columns.
     PrimDispatch,
+    /// Term arithmetic (`BifAdd`, `BifSub`): a term, or the failure sentinel. Machine arguments: the
+    /// two operands.
+    Arith,
 }
 
 /// What a call of an admitted primitive (`ADMITTED_PRIMS`) leaves in `cret`.
@@ -251,6 +254,8 @@ pub const BAR_CALL_APPLY: u32 = 3;
 pub const BAR_CALL_FUN: u32 = 5;
 pub const BAR_MAKE_FUN: u32 = 6;
 pub const BAR_PRIM: u32 = 7;
+pub const BAR_ADD: u32 = 8;
+pub const BAR_SUB: u32 = 9;
 
 /// One runtime entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,7 +336,7 @@ pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
 /// R-RT-ApplyMfa, R-RT-BifCmp).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
@@ -427,6 +432,21 @@ pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
         ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
         fetch_local: true, args: 0, results: 0, result: RtResult::Own, writes_heap: false,
         fail_sentinel: None, barrier: 0 },
+    // R-RT-BifAdd / R-RT-BifSub: the slow path of a term `+` / `-` (`beamrt_bif_add`, `beamrt_bif_sub`:
+    // `exports.rs` `arith_helper!`, `bif::add` / `bif::sub`). The result is the specification's value
+    // (`Prim.eval`), or `THE_NON_VALUE` with the exception fields written (`fail`). A number that is
+    // no small integer is built from new words (`TermAlloc::alloc_words`: at the heap top, or in an
+    // overflow fragment with the heap limit lowered), so the call writes the heap and never
+    // collects; it fetches no signal, reads no pending exit and does not suspend (an `os_thunk`).
+    // `BifMul` has no row: `mul_impl` may yield.
+    RtEntry { key: NativeThunk::BifAdd, kind: RtKind::SpecValue, footprint: 0, collects: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false,
+        fetch_local: true, args: 2, results: 1, result: RtResult::Arith, writes_heap: true,
+        fail_sentinel: Some(crate::abi::TERM_THE_NON_VALUE), barrier: BAR_ADD },
+    RtEntry { key: NativeThunk::BifSub, kind: RtKind::SpecValue, footprint: 0, collects: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false,
+        fetch_local: true, args: 2, results: 1, result: RtResult::Arith, writes_heap: true,
+        fail_sentinel: Some(crate::abi::TERM_THE_NON_VALUE), barrier: BAR_SUB },
 ];
 
 /// One admitted primitive (R-RT-ROW-DATA, `ADMITTED_PRIMS`): the row of `CallRt Prim` for that

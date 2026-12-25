@@ -49,7 +49,7 @@ SYMS = {
     "beamrt_send_thunk": "rt.Send",
 }
 RECV_ROWS = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
-# C28 (R-RT-NC-VIEW): the checker's non-collecting barriers (`B_BIFCMP`, certcheck_mach.rs), rows
+# C28 (R-RT-NC-VIEW): the checker's non-collecting barriers (`B_BIFCMP`, `B_ADD`, `B_SUB`, certcheck_mach.rs), rows
 # rows.json does not carry: C28 / C20 / C22 / C24 only (nc_rows.py, one list with check.py)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nc_rows import NC_BARRIERS as _NCB  # noqa: E402
