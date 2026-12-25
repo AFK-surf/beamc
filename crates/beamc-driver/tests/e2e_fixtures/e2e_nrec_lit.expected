@@ -1,0 +1,9 @@
+{pub_exported,true,1,1,1}
+{pub_private,false,0,1,badrecord}
+{pt_exported,true,1,1,1}
+{pt_private,false,0,1,badrecord}
+{undeclared_exported,true,1,3,3}
+{undeclared_private,false,0,3,badrecord}
+{no_module_exported,true,1,3,3}
+{no_module_private,false,0,3,badrecord}
+{true,false,false,true,true}

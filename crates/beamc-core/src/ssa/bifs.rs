@@ -779,7 +779,7 @@ mod tests {
     }
 
     /// A mode with every bit of `CERTIFIED_BUILD` is the certified build, with or without
-    /// `CUT_SWITCH` (the CUT mode is asserted in `lib.rs`'s `cut_switch_is_test_only_and_fails_closed`):
+    /// `CUT_SWITCH` (the CUT mode is asserted in `lib.rs`'s `cut_switch_is_off_in_the_strict_mode_and_fails_closed`):
     /// a mode with the `CERTIFIED` bit and no `OPT_VERIFY` keeps the certified-only shadows'
     /// exports, as the production build does.
     #[test]
