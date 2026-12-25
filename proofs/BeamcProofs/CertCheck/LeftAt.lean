@@ -344,7 +344,7 @@ theorem tailBar_apply (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State Wo
   obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb e
   obtain ⟨b1, hb, -, hop1⟩ := pair_barrier_pairs hpb
   have nxt := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
-  obtain ⟨-, p⟩ := sync_paired hA hs sy
+  obtain ⟨_, p⟩ := sync_paired hA hs sy
   obtain ⟨-, p0, q0⟩ := srcStart_zero hs
   have hl := (List.getElem?_eq_some_iff.mp hbar).1
   obtain ⟨-, -, logZ, -, -⟩ := src_sync_facts_of hA hs sy (by omega) (fun hpc he => absurd he (hne hpc))

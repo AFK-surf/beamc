@@ -245,9 +245,9 @@ theorem off_branch (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
   have ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) cl.entry := by
-    rcases pos with ⟨h, -⟩ | ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb2, hk1⟩, -⟩
+    rcases pos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb2, hk1⟩, -⟩
     · exact h
-    · cases hj.symm.trans h
+    · exact (h.ne_jcc _ _ hj).elim
     · rw [hb1] at hb2
       cases hb2
       rw [bk] at hk1

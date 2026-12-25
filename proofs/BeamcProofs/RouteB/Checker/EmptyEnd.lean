@@ -453,14 +453,15 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
         omega
       · omega
       · exact hcut (cutk a h4)
-      · obtain ⟨-, _, _, _, _, -, h6, -⟩ := h4
-        cases h.symm.trans h6
+      · obtain ⟨-, h6, -⟩ := h4
+        exact (h6.ne_jcc _ _ h).elim
     · exact (epk.2 h5 fun h4 => hcut (cutk _ h4)).2 (hedge cond l h)
   have ab : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k).m.pc, d) cl.entry := by
     rcases pos with ⟨h, -⟩ | ⟨h, -⟩ | h
     · exact h
-    · obtain ⟨-, _, _, _, _, -, h6, -⟩ := h
-      rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩ <;> cases h.symm.trans h6
+    · obtain ⟨-, h6, -⟩ := h
+      rcases h6 with ⟨_, _, -, h6⟩ | ⟨_, h6⟩ <;>
+        rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩ <;> cases h.symm.trans h6
     · obtain ⟨⟨-, ⟨cond, l, h⟩, -⟩, -⟩ := h
       exact (nJ cond l h).elim
   rw [hRB] at hB nB

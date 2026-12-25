@@ -197,7 +197,7 @@ theorem tail_noLeads {st : Nat → MachEv.State World} {len : Option Nat} {g k :
     (hf : (st k).func = g) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {d : I64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (tl : TailAt (P.W g) c (st k) d y) : ¬ Leads P st len k := by
   rintro ⟨-, j, hkj, hin, no, -, -, hop⟩
-  obtain ⟨⟨-, _, _, _, n, -, -, -, -, h3, h4⟩, h⟩ := tl
+  obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, h⟩ := tl
   have opk : ∀ {s : MachEv.State World} {p : Nat} {op}, s.func = g → s.m.pc = p →
       (P.W g).mf.ops.val[p]? = some op → opOf P s = some op := by
     intro s p op h1 h2 h3
@@ -333,7 +333,7 @@ theorem empty_call {pi ci : Usize} (hci : ci.val = c) {tr : List (Nat × Nat)} (
         · have := tl h
           omega
       · exfalso
-        obtain ⟨⟨-, _, _, _, _, -, -, -, -, h3, h4⟩, ⟨-, hp', -⟩ | ⟨-, hp', -⟩⟩ := tl
+        obtain ⟨⟨-, -, _, _, -, -, h3, h4⟩, ⟨-, hp', -⟩ | ⟨-, hp', -⟩⟩ := tl
         · obtain ⟨l', hl'⟩ := g1 (by omega)
           rw [hp', h3] at hl'
           cases hl'

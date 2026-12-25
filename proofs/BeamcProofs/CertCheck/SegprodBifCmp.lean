@@ -234,8 +234,12 @@ set_option hygiene false in
 macro "nb_tac" : tactic => `(tactic| (
   intro _ _ _ _ hk
   cases hk
-  all_goals first | exact b_call_bif_ne | exact b_call_direct_ne | exact b_send_ne
-    | exact b_call_apply_ne))
+  all_goals
+    first
+      | exact b_call_bif_ne
+      | exact b_call_direct_ne
+      | exact b_send_ne
+      | exact b_call_apply_ne))
 
 set_option hygiene false in
 macro "extb_step" : tactic => `(tactic| (

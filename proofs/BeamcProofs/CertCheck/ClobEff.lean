@@ -450,12 +450,10 @@ theorem seen_gc {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls}
   if_neg fun ⟨c', h', ht, _⟩ => by
     rw [hc] at h'
     cases h'
-    obtain ⟨hr, _, _, _, _, -, ho, -⟩ := ht
-    rcases g with ⟨g, _⟩ | ⟨_, _, _, _, hj, -⟩
-    · rw [ho] at g
-      exact (g : False)
-    · rw [ho] at hj
-      cases hj
+    obtain ⟨hr, ho, -⟩ := ht
+    rcases g with ⟨-, _, _, h⟩ | ⟨_, _, _, _, hj, -⟩
+    · cases hr.symm.trans h
+    · exact ho.ne_jcc _ _ hj
 
 /-- **`eff` at a collection's `Float`** (`HopMach.eff`, EFF-ENV-FIXED (c)): the empty step of a
 collection call at its first step (`StaySel`: the walk stays in the call, the machine does not move)

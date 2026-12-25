@@ -269,7 +269,8 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
     rfl g fF
     A.envT A.lit A.names A.link A.vin hreg hret al8
   -- the two words are the registers'
-  obtain ⟨hseen, -, -⟩ := plainOp_at hT hc (fun f k h => by rw [hop] at h; cases h)
+  obtain ⟨hseen, -, -⟩ := plainOp_at hT hc (fun h => by
+    rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases hop.symm.trans h)
   rw [hseen] at ec
   have g0 : Fr arS0 arF := (PathGrows.gt_src_walk _ hwalk).trans g
   have fa0 : Facts arS0 := (PathGrows.endFacts_down g0 fF).1

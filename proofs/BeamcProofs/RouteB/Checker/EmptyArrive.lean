@@ -347,9 +347,8 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
     have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry := by
       rcases pos with ⟨h, -⟩ | h | h
       · exact h
-      · obtain ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ := h
-        rw [hop] at h
-        cases h
+      · obtain ⟨⟨-, h, -⟩, -⟩ := h
+        exact (h.ne_jcc _ _ hop).elim
       · rw [edge_end I ha h.1 hc] at hk
         cases hk
     obtain ⟨-, i, rfl, hsi, hopi, hcd⟩ := branch_at h0 hz thunk hg T CL hlt hin hB nB R hf0 hs hc hop hst0 ha0

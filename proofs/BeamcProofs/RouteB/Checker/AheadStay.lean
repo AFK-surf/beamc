@@ -601,7 +601,7 @@ theorem kept_tail (F : FnFacts P g) (hf : (R.T.st k.1).func = g) {c : Call (P.W 
     omega
   rw [hRB] at nB
   obtain ⟨rfl, -, -⟩ := TailCut.tail_exit (τ := trajOf R) F hlt hin nB hf h fl bnd
-  obtain ⟨⟨-, _, _, _, n, -, -, -, -, o3, -⟩, pos⟩ := h
+  obtain ⟨⟨-, -, _, n, -, -, o3, -⟩, pos⟩ := h
   have hpc : (R.T.st k).m.pc = c.pos.val + 3 := by
     rcases pos with ⟨-, h, -⟩ | ⟨h, -⟩
     · exact h
@@ -706,9 +706,9 @@ theorem kept_event (CL : CutLabels P g) {pin : EntryPin} {ci : Usize} {y y' : WS
     obtain ⟨-, _, c0, d, -, -, hc0, hpos, -⟩ := id ht
     rw [S.call] at hc0
     cases hc0
-    rcases hpos with ⟨h, -⟩ | ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ | ⟨⟨hr, -, b1, hb1, hk1⟩, -⟩
+    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨hr, -, b1, hb1, hk1⟩, -⟩
     · exact ⟨d, h⟩
-    · cases hj.symm.trans h
+    · exact (h.ne_jcc _ _ hj).elim
     · -- the walk is at the event's step, no `End`
       exfalso
       rcases kind_cases S I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩

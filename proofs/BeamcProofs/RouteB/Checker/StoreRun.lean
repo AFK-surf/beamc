@@ -343,7 +343,7 @@ theorem afterExit_body {g : Nat} (F : FnFacts P g) (T : TableOf P g) {s : MachEv
       exact (Option.some.inj e).symm
     rcases goto_op ca hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;>
       (rw [co] at h; cases h)
-  · obtain ⟨⟨-, _, _, _, n, -, -, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := tl
+  · obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := tl
     · exact fin (.TailJmpInd c1.pB.ri.cret) (by rw [hp]; exact h4) trivial
     · rw [hp, h4] at hop'
       cases hop'
