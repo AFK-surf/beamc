@@ -433,10 +433,8 @@ fn roots_ok(ar: &Arena, locs: &[Loc]) -> bool {
 fn roots_unwritten(roots: &[Loc], ws: &[Write]) -> bool {
     let mut g = true;
     let mut i = 0;
-    while i < ws.len() {
-        if crate::certcheck_mach::loc_in(roots, &ws[i].loc) {
-            g = false;
-        }
+    while i < ws.len() && g {
+        g = !crate::certcheck_mach::loc_in(roots, &ws[i].loc);
         i += 1;
     }
     g

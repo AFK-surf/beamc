@@ -293,9 +293,15 @@ theorem rootsUnwritten_loc {roots : Slice opt_verify.seg.Loc} {ws : Slice opt_ve
       unfold opt_verify.seg.roots_unwritten_loop.body at step
       dsimp only at step
       split at step
-      · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
+      · cases g with
+        | false =>
+          rw [if_neg (by decide)] at step
+          have e := Result.ok_injective step
+          simp at e
+        | true =>
+        rw [if_pos rfl] at step
+        obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨g1, hg1, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
@@ -304,16 +310,11 @@ theorem rootsUnwritten_loc {roots : Slice opt_verify.seg.Loc} {ws : Slice opt_ve
         obtain ⟨hil, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
         intro hg1t j hj hj'
         cases b with
-        | true =>
-          rw [if_pos rfl] at hg1
-          rw [← Result.ok_injective hg1] at hg1t
-          cases hg1t
+        | true => simp at hg1t
         | false =>
-          rw [if_neg (by decide)] at hg1
-          have hg : g = true := (Result.ok_injective hg1).trans hg1t
           rw [ei] at hj
           rcases Nat.lt_or_ge j i.val with hj2 | hj2
-          · exact I hg j hj2 hj'
+          · exact I rfl j hj2 hj'
           · have : j = i.val := by omega
             subst this
             exact hb
@@ -325,12 +326,21 @@ theorem rootsUnwritten_loc {roots : Slice opt_verify.seg.Loc} {ws : Slice opt_ve
       unfold opt_verify.seg.roots_unwritten_loop.body at step
       dsimp only at step
       split at step
-      · obtain ⟨w, -, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨g1, -, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
-        have e := Result.ok_injective step
-        simp at e
+      · cases g with
+        | false =>
+          intro hy
+          rw [if_neg (by decide)] at step
+          have e := Result.ok_injective step
+          simp only [ControlFlow.done.injEq] at e
+          rw [← e] at hy
+          cases hy
+        | true =>
+          rw [if_pos rfl] at step
+          obtain ⟨w, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          have e := Result.ok_injective step
+          simp at e
       · rename_i hge
         have e := Result.ok_injective step
         simp only [ControlFlow.done.injEq] at e

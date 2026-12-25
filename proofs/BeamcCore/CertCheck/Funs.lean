@@ -40777,13 +40777,13 @@ def opt_verify.seg.roots_unwritten_loop.body
   let i1 := Slice.len ws
   if i < i1
   then
-    let w ← Slice.index_usize ws i
-    let b ← certcheck_mach.loc_in roots w.loc
-    let g1 ← if b
-               then ok false
-               else ok g
-    let i2 ← i + 1#usize
-    ok (cont (g1, i2))
+    if g
+    then
+      let w ← Slice.index_usize ws i
+      let b ← certcheck_mach.loc_in roots w.loc
+      let i2 ← i + 1#usize
+      ok (cont (¬ b, i2))
+    else ok (done g)
   else ok (done g)
 
 /-- [beamc_core::opt_verify::seg::roots_unwritten]: loop 0:
@@ -40829,8 +40829,9 @@ def opt_verify.seg.step_tree_ok
         let b1 ← opt_verify.seg.roots_ok ar s1
         if b1
         then
-          let s2 := alloc.vec.Vec.deref st.writes
-          opt_verify.seg.roots_unwritten s1 s2
+          let s2 := alloc.vec.Vec.deref roots
+          let s3 := alloc.vec.Vec.deref st.writes
+          opt_verify.seg.roots_unwritten s2 s3
         else ok false
       else ok false
     | opt_verify.seg.StepKind.Gc _ roots kept _ =>
