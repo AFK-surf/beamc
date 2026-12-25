@@ -109,14 +109,22 @@ theorem pre_track {sc a : mach_verify.segprod.StubScan}
         obtain ⟨sc', hr, hp⟩ := h1 j (by omega) (by omega)
         exact ⟨sc', hr, .step hscan hc hstep hp⟩
 
-/-- **The trajectory after the call**, in lock step with the scan, to the `Jmp back`. -/
-theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
+/-- The label a hop goes to: no cut, and the scan goes on right after it. -/
+def HopAt (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (frame : Std.I64)
+    (scE : mach_verify.segprod.StubScan) (k : Nat) (l : Std.U32) : Prop :=
+  mach_verify.segprod.cut_of p l = ok opt_verify.seg.NONE ∧
+    ∃ y, Relation.ReflTransGen (ScanStep p mf frame) y scE ∧ y.i.val = k + 1
+
+/-- `post_track` with the label a hop is at (`HopAt`). -/
+theorem post_track_hop (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
     {sc scE : mach_verify.segprod.StubScan} (h : Relation.ReflTransGen (ScanStep p mf frame) sc scE)
     (hE : scE.back = opt_verify.seg.NONE) :
     sc.called = true → ∃ n, ∀ (st : Nat → MState) (J : Nat), (st 0).pc = sc.i.val →
       Local mf.ops.val st J →
       (∀ j, j ≤ J → j ≤ n → ∃ sc' m, Relation.ReflTransGen (ScanStep p mf frame) sc' scE ∧
-          PostRun p mf frame sc (st 0) sc' m ∧ (st j = m ∨ ∃ k l, st j = m.goto k ∧ mf.ops.val[k]? = some (.Label l))) ∧
+          PostRun p mf frame sc (st 0) sc' m ∧ (st j = m ∨ ∃ k l, st j = m.goto k ∧
+            mf.ops.val[k]? = some (.Label l) ∧
+              HopAt p mf frame scE k l)) ∧
         (n ≤ J → PostRun p mf frame sc (st 0) scE (st n)) := by
   induction h using Relation.ReflTransGen.head_induction_on with
   | refl =>
@@ -134,7 +142,8 @@ theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.
     obtain ⟨n, H⟩ := ih hc1
     have at0 : ∀ st : Nat → MState, ∃ sc' m, Relation.ReflTransGen (ScanStep p mf frame) sc' scE ∧
         PostRun p mf frame sc (st 0) sc' m ∧
-        (st 0 = m ∨ ∃ k l, st 0 = m.goto k ∧ mf.ops.val[k]? = some (.Label l)) :=
+        (st 0 = m ∨ ∃ k l, st 0 = m.goto k ∧ mf.ops.val[k]? = some (.Label l) ∧
+              HopAt p mf frame scE k l) :=
       fun st => ⟨sc, st 0, .head hs hrest, .refl, .inl rfl⟩
     obtain ⟨-, op, hop, hso⟩ := id hs
     -- an op that is no jump: one machine step
@@ -143,7 +152,8 @@ theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.
         ∃ n, ∀ (st : Nat → MState) (J : Nat), (st 0).pc = sc.i.val → Local mf.ops.val st J →
           (∀ j, j ≤ J → j ≤ n → ∃ sc' m, Relation.ReflTransGen (ScanStep p mf frame) sc' scE ∧
             PostRun p mf frame sc (st 0) sc' m ∧
-            (st j = m ∨ ∃ k l, st j = m.goto k ∧ mf.ops.val[k]? = some (.Label l))) ∧
+            (st j = m ∨ ∃ k l, st j = m.goto k ∧ mf.ops.val[k]? = some (.Label l) ∧
+              HopAt p mf frame scE k l)) ∧
           (n ≤ J → PostRun p mf frame sc (st 0) scE (st n)) := by
       intro hnj hcop hpcs
       have hnj' : ∀ l, mf.ops.val[sc.i.val]? ≠ some (.Jmp l) := by
@@ -180,7 +190,7 @@ theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.
     | Jmp l =>
       obtain ⟨-, -, -, -, -, -, -, -, -, -, hhop⟩ := hso
       have hcop : ¬ CallOp (.Jmp l) := by rintro (⟨_, _, h⟩ | ⟨_, h⟩) <;> cases h
-      rcases hhop with ⟨-, -, -, t, ht, htn, hi, -, -⟩ | ⟨-, -, hb⟩
+      rcases hhop with ⟨-, -, hcut, t, ht, htn, hi, -, -⟩ | ⟨-, -, hb⟩
       · refine ⟨n + 2, fun st J hpc hl => ?_⟩
         cases J with
         | zero =>
@@ -194,8 +204,9 @@ theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.
           have hkt := hla l t k ht htn hk
           have at1 : ∃ sc' m, Relation.ReflTransGen (ScanStep p mf frame) sc' scE ∧
               PostRun p mf frame sc (st 0) sc' m ∧
-              (st 1 = m ∨ ∃ k l, st 1 = m.goto k ∧ mf.ops.val[k]? = some (.Label l)) :=
-            ⟨sc, st 0, .head hs hrest, .refl, .inr ⟨k, l, e1, hk⟩⟩
+              (st 1 = m ∨ ∃ k l, st 1 = m.goto k ∧ mf.ops.val[k]? = some (.Label l) ∧
+              HopAt p mf frame scE k l) :=
+            ⟨sc, st 0, .head hs hrest, .refl, .inr ⟨k, l, e1, hk, hcut, sc1, hrest, by rw [hkt]; exact hi⟩⟩
           cases J with
           | zero =>
             refine ⟨fun j hj _ => ?_, fun h => absurd h (by omega)⟩
@@ -238,6 +249,21 @@ theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.
     | CallRt sym safepoint => obtain ⟨hcl, -⟩ := hso; rw [hc] at hcl; cases hcl
     | GrowStack fr => obtain ⟨hcl, -⟩ := hso; rw [hc] at hcl; cases hcl
     | _ => exact hso.elim
+
+/-- **The trajectory after the call**, in lock step with the scan, to the `Jmp back`. -/
+theorem post_track (hla : LabelsAgree p mf.ops.val) (hnone : NoLabelNone mf.ops.val)
+    {sc scE : mach_verify.segprod.StubScan} (h : Relation.ReflTransGen (ScanStep p mf frame) sc scE)
+    (hE : scE.back = opt_verify.seg.NONE) :
+    sc.called = true → ∃ n, ∀ (st : Nat → MState) (J : Nat), (st 0).pc = sc.i.val →
+      Local mf.ops.val st J →
+      (∀ j, j ≤ J → j ≤ n → ∃ sc' m, Relation.ReflTransGen (ScanStep p mf frame) sc' scE ∧
+          PostRun p mf frame sc (st 0) sc' m ∧ (st j = m ∨ ∃ k l, st j = m.goto k ∧ mf.ops.val[k]? = some (.Label l))) ∧
+        (n ≤ J → PostRun p mf frame sc (st 0) scE (st n)) := by
+  intro hc
+  obtain ⟨n, H⟩ := post_track_hop hla hnone h hE hc
+  refine ⟨n, fun st J h0 hl => ⟨fun j hj hjn => ?_, (H st J h0 hl).2⟩⟩
+  obtain ⟨sc', m, hr, hp, hm⟩ := (H st J h0 hl).1 j hj hjn
+  exact ⟨sc', m, hr, hp, hm.imp_right fun ⟨k, l, e, hk, _⟩ => ⟨k, l, e, hk⟩⟩
 
 /-! ## The op at each state -/
 
