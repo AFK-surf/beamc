@@ -334,7 +334,7 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
     (resHeld : ∀ t ∈ res.val, ∃ e ∈ st2.regs.val, e.2 = t) (hep : y.2.1.epoch = st.epoch)
     (preY : y.1.nodes.val <+: ar.nodes.val) (al : AliveIn y.1 psT y.2.1.epoch)
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma st2.epoch.val = some σt'.m.mem)
-    (sees : ∀ x w, X.prog.literals x = some w → (heapView X.arch X.prog σt').stable x = some w)
+    (sees : (heapView X.arch X.prog σt').Sees X.prog.literals)
     (known : ∀ E, CutEnvV X eC pin ma Zn npin y psT E →
       ViewFacts X.f Zn' npin' ar2 st2 (heapView X.arch X.prog σt'))
     (laneA : ∀ E, CutEnvV X eC pin ma Zn npin y psT E → E.valNode = vn → TermLane arA ro stA.regs.val c.val vn)
@@ -427,7 +427,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
-    (sees : ∀ x w, X.prog.literals x = some w → (heapView X.arch X.prog σt').stable x = some w)
+    (sees : (heapView X.arch X.prog σt').Sees X.prog.literals)
     (memOpen : ma st2.epoch.val = some σt'.m.mem) {R R' : Reads} (memR : R'.mem = σt'.m.mem)
     {RR : Arena → U64 → Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} (hRR : RR ar0 w0 (i + 1) = R')
     (hH : H (i + 1) = heapView X.arch X.prog σt') {rets : List U32} (onlyR : OnlyRets rets stp.writes.val)
@@ -715,7 +715,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
-    (sees : ∀ x w, X.prog.literals x = some w → (heapView X.arch X.prog σt').stable x = some w)
+    (sees : (heapView X.arch X.prog σt').Sees X.prog.literals)
     (memOpen : ma pi ar0 w0 st2.epoch.val = some σt'.m.mem) {RR : Arena → U64 → Nat → Reads}
     {H : Nat → BeamcProofs.Sim.HeapView} (pwE : pw pi ar0 w0 = pwOf X RR H ci pi ar0 w0)
     (hRR : RR ar0 w0 (i + 1) =

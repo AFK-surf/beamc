@@ -24,8 +24,8 @@ and proves it from two stage interfaces, `CutObligations`:
     (`Top/NativeMachEv.lean:110`) takes a `CertifiedRun`, and its proof reads the strict checker's
     acceptance (`NativeStmtX86.lean:62`, `EncodedOpsRunX86.lean:29`, `NativeAheadInstX86.lean:111`,
     `RegLtStrict.lean:44`): restated over `CertifiedRunCut` and re-proved from `cutChecked`
-    (`NoLiteralLeaCut` already gives one of those facts), each fact the CUT run cannot give yet a named
-    premise. Owner LV (lead 12-18 05:30; a sub-item of `CUT-COMPOSE`, through a `SelFacts` interface in `Top/`), after V1b's common structure check `CUT-STRUCT-UNCHECKED`.
+    (`LitKindsCut` gives the literals' kinds, `LitSees.litAt_of_spec` their values), each fact the CUT run
+    cannot give yet a named premise. Owner LV (lead 12-18 05:30; a sub-item of `CUT-COMPOSE`, through a `SelFacts` interface in `Top/`), after V1b's common structure check `CUT-STRUCT-UNCHECKED`.
   - **`CUT-COMPOSE`** (LV, the selection hop): `machSim_run` (the F0 narrow hop) replaced by Route B's
     function-level soundness, which takes `CompileSpec.cutChecked` (#1663, on main;
     each of its open premises a named row of `SCOPE-CUTSWITCH`).

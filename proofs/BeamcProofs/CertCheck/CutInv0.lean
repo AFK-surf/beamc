@@ -151,7 +151,7 @@ structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (σt : BeamcProofs.Sim.MachEv.State World) : Prop where
-  sees : ∀ x w, X.prog.literals x = some w → pin.view.stable x = some w
+  sees : pin.view.Sees X.prog.literals
   off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt
   mem : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
     TgtAt X pi ci ar0 w0 0 y psT lits → ma pi ar0 w0 y.2.1.epoch.val = some σt.m.mem
