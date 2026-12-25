@@ -413,6 +413,7 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
     BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
     BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧ X.SrcNames Es ∧
+    σs.frame.point.pc = blockPc X.f X.base bu.val + sb.instrs.val.length ∧
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) fo arE psE wE,
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
         psS0 wS0 = ok (fo, arE, psE, wE) → fo = .Exit (.Return rs) ∧ arE = arS

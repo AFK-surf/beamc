@@ -78,7 +78,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] →
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 →
-      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧ SrcLeaves X σ' fun v =>
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+        σ'.frame.point.pc = blockPc X.f X.base b' + sb.instrs.val.length ∧ SrcLeaves X σ' fun v =>
         ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv' r v)
     (land : ∀ (Es : Env) (b' : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (z : BState) (σ1 : State World)
       (tr1 : BeamcProofs.Spec.Trace), ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 →

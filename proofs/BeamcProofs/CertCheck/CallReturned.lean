@@ -58,7 +58,8 @@ structure CallBack (X : CutCtx World) (hv' : HeapView) (R' : Reads) (st2 : certc
           σ'.frame.regs (slot X.entry d) = some v ∧ LaneRepr hv' t (R'.reg q) v
   tail : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock), X.f.blocks.val[b]? = some sb →
     BeamcProofs.SsaSym.Ext.LeftTerm sb.term → σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length →
-    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧ SrcLeaves X σ' fun v =>
+    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+      σ'.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length ∧ SrcLeaves X σ' fun v =>
       ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v
 
 /-- **A held result's pin after the barrier is a register's word** (`LeftWord`). -/
@@ -137,8 +138,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       run2 _ at2
     obtain ⟨rfl, -⟩ := sil_det run run2 stop
       ⟨b', sb, h2.hsb, .inr ⟨by rw [at2.pc, hk], hbif⟩⟩
-    obtain ⟨h4, h3⟩ := B.tail b' sb h2.hsb hbif (by rw [at2.pc, hk])
-    refine ⟨h4, h3.imp fun v h5 bar r hbar hr => ?_⟩
+    obtain ⟨h4, hp, h3⟩ := B.tail b' sb h2.hsb hbif (by rw [at2.pc, hk])
+    refine ⟨h4, hp, h3.imp fun v h5 bar r hbar hr => ?_⟩
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     exact leftWord_of_row pf' fa2 resV
       (result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _)) (h5 r hr)
@@ -192,19 +193,19 @@ theorem callBack_callBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MSt
 
 /-- **`CallBack` at a `TailCallBif`** that came back with a value: from `BifReturn.tailBif_both`'s conclusion. -/
 theorem callBack_tailBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
-    {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb)
+    {σ1 : State World} (hb : X.f.blocks.val[b]? = some sb)
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length) {ret : BitVec 64}
     (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret)
-    (gone : ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+    (gone : ∃ v, SrcGone X σ1 v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       LaneRepr hv' .Term ret v) :
-    CallBack X hv' R' st2 res σ1 σ' := by
-  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' sb' _ _ _ => ?_⟩
+    CallBack X hv' R' st2 res σ1 σ1 := by
+  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' sb' _ _ pc' => ?_⟩
   · exfalso
     have hlt := (List.getElem?_eq_some_iff.mp hins).1
     obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')
     omega
   · obtain ⟨v, h1, h2, h3⟩ := gone
-    exact ⟨h2, .inl ⟨v, h1, fun r hr q hq => by rw [held r hr q hq]; exact h3⟩⟩
+    exact ⟨h2, pc', .inl ⟨v, h1, fun r hr q hq => by rw [held r hr q hq]; exact h3⟩⟩
 
 /-- **`CallBack` at a `TailCallApply`** whose resolver answered an export's x-entry: the source's next step enters that
 function. -/
@@ -213,7 +214,7 @@ theorem callBack_enters {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MSta
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1) {m q : Nat} {vs : List FullVal}
     (ent : SrcEnters X σ1 m q vs) : CallBack X hv' R' st2 res σ1 σ1 := by
-  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun _ _ _ _ _ => ⟨safe, .inr ⟨m, q, vs, ent⟩⟩⟩
+  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun _ _ _ _ pc' => ⟨safe, pc', .inr ⟨m, q, vs, ent⟩⟩⟩
   exfalso
   have hlt := (List.getElem?_eq_some_iff.mp hins).1
   obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')

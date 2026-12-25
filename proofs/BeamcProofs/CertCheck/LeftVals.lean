@@ -155,7 +155,7 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     walk_exit hA ht hpc hsg hi (fun _ _ h => by cases h) (fun _ _ h => by cases h)
   obtain ⟨Zn, vn, npin, coh, zin, -, -, ⟨-, al⟩, src, -⟩ := hb
   obtain ⟨_, _, _, _, arS, _, _, _, _, _, rs, r, Es, -, -, -, hrs, -, -, -, -, -, -, -, ⟨k, hk⟩, gone, envT,
-    hlit, ⟨link, vin⟩, -, -, safe, hnames, hend⟩ := srcPart_left hA L hs src
+    hlit, ⟨link, vin⟩, -, -, safe, hnames, -, hend⟩ := srcPart_left hA L hs src
   obtain ⟨h1, rfl⟩ := hend hpc _ _ _ _ hwalk
   cases h1
   have nb : ∀ e, certcheck_mach.path_check.SrcOut.Exit (.Return rs) ≠ .Bad e := fun _ h => by cases h

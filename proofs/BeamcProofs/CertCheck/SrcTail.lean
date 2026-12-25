@@ -232,7 +232,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     BeamcProofs.SsaSym.Ext.ext_prefix ((termFr _ _ _ _ _ _ _ _ _ _ _ hst).2 finE.1 (by have := finE.2.1; omega))
   -- the terminator's own pair, and the counter there
   obtain ⟨ara, op', imm', us', rs', r', hpb, -, -, -⟩ := src_term_left hst hsb hbif
-  obtain ⟨barz, -, hpz⟩ := pair_barrier_pairs hpb
+  obtain ⟨barz, -, hpz, -⟩ := pair_barrier_pairs hpb
   have hnb1 := (BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb).1
   have hstep1 : ps1.step.val = z.2.1.step.val :=
     congrArg (·.2.val) (BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb).2
@@ -282,7 +282,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
       rw [← ep] at hx
       have := noRow _ hx
       cases this
-    · obtain ⟨q, b, hq, hb, hqb⟩ := pz.2 j (by omega)
+    · obtain ⟨q, b, hq, hb, hqb, -⟩ := pz.2 j (by omega)
       rw [hp] at hq
       obtain rfl := Option.some.inj hq
       rw [show z.2.1.bars = psS0'.bars from congrArg (·.1) logZ, before j (by omega)] at hb
@@ -331,7 +331,9 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn) (pend : PendVal pw z.1 psT vn Es)
     {rv : Std.U32 → FullVal → Prop}
     -- the call's return
-    (gone : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧ SrcLeaves X σ' fun v =>
+    (gone : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+      σ'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b' + sb.instrs.val.length ∧
+      SrcLeaves X σ' fun v =>
       ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv r v) :
     SrcLeft X c σ' pi ci arS0 psS0 wS0 ps' vn pw st2.epoch.val rv := by
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -380,7 +382,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   obtain ⟨kids1, wf1⟩ := finE.2.2 _ (List.prefix_refl _)
   have typed1 : BeamcProofs.SsaSym.TypedOps X.f (absArena arE) := endE.2.2.1
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
-  obtain ⟨safe, hgone⟩ := gone
+  obtain ⟨safe, hpcσ, hgone⟩ := gone
   -- the exit's symbol
   obtain ⟨rs, rfl, hrs⟩ : ∃ rs, ts = .Return rs ∧ rs.val = [r] := by
     cases ts <;> simp only [absTermSym, reduceCtorEq, BeamcProofs.SsaSym.TermSym.ret.injEq] at hts
@@ -391,7 +393,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1,
     tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr, hgone.imp fun _ h _ =>
       h _ r hbar' hr, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
-    fun _ _ _ _ _ hw => ?_⟩
+    by rw [h2.hbu]; exact hpcσ, fun _ _ _ _ _ hw => ?_⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩
   · have e4 : ps1.next_bar.val = ps1.bars.val.length := by
       rw [← e2, hbarE, ← e3]; rfl
