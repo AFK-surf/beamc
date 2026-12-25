@@ -1740,9 +1740,9 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
 ///   collector rewrites a root's word as a term, so a GC-stable word that may be a heap pointer,
 ///   `Load(p, e_old)`, is not kept); a saved register that is not a root keeps a GC-stable word.
 ///   Every other register is bound to a fresh node.
-/// * **Names** (MOVED-OK): a root register or 8-byte root slot whose word is not kept gets a new
-///   name, recorded with the old word in `st.moved` (`gc_name`). A name is never shared, even by
-///   two roots that hold one word, and says nothing else: it is in no fact list.
+/// * **Names** (MOVED-OK): the fresh node of a root register is recorded with the word the register
+///   held (`record_moved`). A name is never shared, even by two roots that hold one word, and says
+///   nothing else: it is in no fact list. A root slot whose word is not carried gets no name.
 /// * The facts about nodes the collection may free are dropped (`gc_filter_facts`).
 ///
 /// The carried slots, or `None` when refused.
@@ -1753,7 +1753,6 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
     if regs_hold_bitmap_base(ar, st) {
         return None;
     }
-    close_epoch(st);
     let epoch = st.epoch;
     let mut ok = true;
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
@@ -1776,8 +1775,6 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
                 ok = false;
             } else if slot_carries(ar, st, v) {
                 carry.push((a, w, v));
-            } else if w == 8 && csr_leaf(ar, v) == NONE {
-                carry.push((a, w, gc_name(ar, st, v)));
             }
         }
         i += 1;
@@ -1799,17 +1796,20 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
         }
         h += 1;
     }
+    let closed = closed_epoch(st);
+    let old = st.regs.clone();
     let mut r = 0;
     while r < st.regs.len() {
         let l = Loc::Reg(st.regs[r].0);
         let v = st.regs[r].1;
         let keep = reg_keeps(ar, st, roots, saved, &l, v, epoch, entered);
         if !keep {
-            st.regs[r].1 = gc_reg_word(ar, st, roots, &l, v);
+            st.regs[r].1 = ar.fresh();
         }
         r += 1;
     }
     gc_filter_facts(ar, st, roots, &carry);
+    record_moved(st, closed, roots, &old);
     if ok {
         Some(carry)
     } else {
@@ -1817,40 +1817,30 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
     }
 }
 
-/// The word after the collection of register `l`, which held `v` and does not keep it: a root's
-/// is named (`gc_name`), any other register's is unknown. An entry-word leaf `Csr(r)` is no term
-/// of this frame and gets no name.
-fn gc_reg_word(ar: &mut Arena, st: &mut MState, roots: &[Loc], l: &Loc, v: u32) -> u32 {
-    if v == NONE {
-        return ar.fresh();
-    }
-    if csr_leaf(ar, v) != NONE {
-        return ar.fresh();
-    }
-    if loc_in(roots, l) {
-        gc_name(ar, st, v)
-    } else {
-        ar.fresh()
-    }
-}
-
-/// A new name for the word a root holding `w` has after the collection that ends `st.epoch`.
-fn gc_name(ar: &mut Arena, st: &mut MState, w: u32) -> u32 {
-    let k = ar.fresh();
-    st.moved.push((st.epoch + 1, w, k));
-    k
-}
-
-/// Record the epoch a collection ends (`MState.past`).
-fn close_epoch(st: &mut MState) {
+/// The epoch a collection is about to end (`MState.past`).
+fn closed_epoch(st: &MState) -> Past {
     let i = find_reg(&st.regs, st.heap_reg);
     let heap = if i < st.regs.len() && st.regs[i].0 == st.heap_reg { st.regs[i].1 } else { NONE };
-    let p = if st.heap_reg == NONE || st.room <= 0 {
+    if st.heap_reg == NONE || st.room <= 0 {
         Past { epoch: st.epoch, mem: st.mem.clone(), heap, heap0: NONE, room: 0 }
     } else {
         Past { epoch: st.epoch, mem: st.mem.clone(), heap, heap0: st.heap0, room: st.room }
-    };
-    st.past.push(p);
+    }
+}
+
+/// Record a collection: the epoch it ends, and the new node of each root register whose word it
+/// did not keep (`old`: the registers before it, `st.regs` after it), a name of the next epoch.
+fn record_moved(st: &mut MState, closed: Past, roots: &[Loc], old: &[(u32, u32)]) {
+    st.past.push(closed);
+    let mut i = 0;
+    while i < old.len() && i < st.regs.len() {
+        let (r, w) = old[i];
+        let k = st.regs[i].1;
+        if w != NONE && w != k && loc_in(roots, &Loc::Reg(r)) {
+            st.moved.push((st.epoch + 1, w, k));
+        }
+        i += 1;
+    }
 }
 
 /// `kept` and the target's callee-saved registers (`mach::X86_CSR`): a `Gc` step is a C call into
@@ -4123,8 +4113,8 @@ mod tests {
     }
 
     /// A collecting barrier carries a frame-slot root that holds a value node into its new epoch
-    /// (BARRIER-ROOT-CARRY); a root holding a current-epoch load gets a new name, recorded
-    /// with the load (MOVED-OK); a slot that is not a root is dropped with the epoch.
+    /// (BARRIER-ROOT-CARRY); a slot that is not a root, or a root holding a current-epoch load,
+    /// is dropped with the epoch.
     #[test]
     fn barrier_carries_frame_slot_roots() {
         let mut ar = Arena::new();
@@ -4169,13 +4159,8 @@ mod tests {
         let res = ar.fresh();
         assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &[res], &mut cur));
         assert_eq!(st.epoch, 1);
-        let old = ar.intern(Node::Load(loaded, 0));
-        assert_eq!(st.moved.len(), 1);
-        let k = st.moved[0].2;
-        assert_eq!(st.moved, alloc::vec![(1, old, k)]);
-        assert_eq!(st.mem, alloc::vec![(root, 8, v), (loaded, 8, k)]);
+        assert_eq!(st.mem, alloc::vec![(root, 8, v)]);
         assert_eq!(mem_read(&mut ar, &st, root, 8), v);
-        assert_eq!(mem_read(&mut ar, &st, loaded, 8), k);
         let fresh_other = ar.intern(Node::Load(other, 1));
         assert_eq!(mem_read(&mut ar, &st, other, 8), fresh_other);
         // A root whose address cannot be resolved is refused.
@@ -4468,15 +4453,11 @@ mod tests {
         reg_set(&mut st, 14, small);
         reg_set(&mut st, 15, old);
         st.mem.push((slot, 8, old));
-        // A slot both a root and saved follows the root rule: its stable word is not carried, it
-        // gets a new name (`saved` carries no memory at all).
+        // A slot both a root and saved follows the root rule: its stable word is not carried
+        // (`saved` carries no memory at all).
         let mut st0 = st.clone();
         let both = Loc::Mem { addr: slot, width: 8 };
-        let carry = gc_boundary(&mut ar, &mut st0, core::slice::from_ref(&both), core::slice::from_ref(&both), true);
-        let k = st0.moved[0].2;
-        assert_eq!(st0.moved, alloc::vec![(2, old, k)]);
-        assert_eq!(carry, Some(alloc::vec![(slot, 8, k)]));
-        assert_ne!(k, old);
+        assert_eq!(gc_boundary(&mut ar, &mut st0, core::slice::from_ref(&both), core::slice::from_ref(&both), true), Some(Vec::new()));
         let mut st1 = st.clone();
         assert_eq!(gc_boundary(&mut ar, &mut st1, &[], core::slice::from_ref(&both), true), Some(Vec::new()));
         let mut cur = Cursor { step: 0, choice: 0 };
@@ -4486,10 +4467,7 @@ mod tests {
         assert_ne!(reg_get(&mut ar, &mut st, 13), old);
         assert_eq!(reg_get(&mut ar, &mut st, 14), small);
         assert_eq!(reg_get(&mut ar, &mut st, 15), old);
-        // The slot has its new name, not the stable word it held.
-        assert_eq!(st.mem.len(), 1);
-        assert_eq!((st.mem[0].0, st.mem[0].1), (slot, 8));
-        assert!(st.mem[0].2 != old && st.moved.contains(&(2, old, st.mem[0].2)));
+        assert!(st.mem.is_empty());
     }
 
     /// A root keeps only a `Term`-lane value node: a raw-lane value (`I64C`, an `I64` `Val` not
@@ -10242,7 +10220,7 @@ mod path_check {
         }
 
         /// MOVED-OK: two roots holding one word get two names, no fact names either, and a
-        /// register that is no root, or holds a `Csr` leaf, gets no entry.
+        /// register that is no root, or keeps its word, gets no entry.
         #[test]
         fn names_are_per_root_and_say_nothing() {
             let mut ar = Arena::new();
@@ -10251,7 +10229,7 @@ mod path_check {
             let six = ar.imm(6);
             let a = ar.add(t, six, false);
             let x = ar.intern(Node::Load(a, 0));
-            let c = ar.intern(Node::Csr(3));
+            let c = ar.imm(crate::abi::TERM_NIL);
             st.tags.push((x, crate::abi::TAG_PRIMARY_BOXED));
             st.terms.push(x);
             reg_set(&mut st, 1, x);
