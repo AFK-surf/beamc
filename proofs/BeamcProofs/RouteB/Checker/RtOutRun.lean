@@ -357,6 +357,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (flX : (P.X g).runtime.FetchLocal P.prog.f0Adm) (adm : P.prog.f0Adm m.val fn.val nr)
     (ahX : Ahead (P.X g).runtime (P.X g).arch (P.X g).prog σ1 s) (modX : (P.X g).prog.modAtom s.func = (P.X g).m)
     (sameX : ArgsRepr (heapView (P.X g).arch (P.X g).prog s) ((List.range nr).map argWord) vs) (hev : ev = tr)
+    (hfb : σb.func = g)
     (after : ∀ σ', σ'.stack = σ1.stack → σ'.frame.handlers = σ1.frame.handlers →
       Called P.runtime σ1 σ' m.val fn.val vs → Stack ks σ' σb)
     (tgt : ∀ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
@@ -371,7 +372,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         RegHolds st2 q r.val →
           (Reads.ofState (seen (P.X g) (P.W g) ci σb (restart ar2 st2 cur2)).m).reg q = ret) :
     CallRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs σt σb
-      (Answered (P.X g) Stack ks σb ev) := by
+      (Answered P mabi (P.X g) Stack ks σb ev) := by
   have F := S.fn g hg
   obtain ⟨-, -, -, e4, -, -⟩ := S.shared g hg
   have bars : ∀ {pi ci ar0 w0 t}, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t →
@@ -414,8 +415,13 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       obtain ⟨pr, gone, called, ts⟩ :=
         tailBif_both code hb md pcs safe hbif reads naX buX backX flX adm ahX modX sameX
       rw [e4] at called
+      have na : ¬ AtApply (P.X g) σ1 := by
+        rintro ⟨b', sb', hb', pc', _, _, _, ht⟩
+        obtain ⟨rfl, -⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pcs.symm.trans pc')
+        cases hbif.symm.trans ht
+      obtain ⟨_, hgone, -⟩ := id gone
       refine ⟨σ1, Or.inr ⟨⟨_, _, hb, pcs, .inl ⟨_, _, _, hbif⟩⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
-        after _ rfl rfl called⟩, ?_⟩
+        after _ rfl rfl called, LeftArm.tailW_gone S.shared hg hgone hfb na⟩, ?_⟩
       intro pi ci ar0 w0 t hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte bar hbar
       exact callBack_tailBif hb pcs
         ((tgt _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (bars hr hpc hs ht hi hte)).2 bar hbar) gone
@@ -679,7 +685,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ fun ent =>
       entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
         (fun h => by rw [coll] at h; cases h) stack.2.1 ent
-    exact runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX adm ahX modX sameX hev after tgt
+    exact runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX adm ahX modX sameX hev fE after tgt
 
 end Run
 

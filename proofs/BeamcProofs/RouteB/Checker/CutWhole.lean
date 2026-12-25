@@ -763,16 +763,26 @@ def EnterW (P : WProg World) (mabi : MachEv.Abi) (σt : MachEv.State World) (m p
     ∀ j (h1 : j < (P.X h).f.param_types.val.length) (h3 : j < vs.length),
       LaneRepr (MachEv.heapView P.arch P.prog σt) (P.X h).f.param_types.val[j] (MachEv.xWord mabi σt j) vs[j]
 
+/-- **What the resolver's answer must be for the step the source owes** (TAIL-MFA). Where that step enters an exported
+function, the machine is about to enter it too (`EnterW`). A `TailCallApply` waits only at a tail resolver's exit, and
+its step enters a function, or the resolver ran a builtin and answered `beamc_xret`. -/
+def TailW (P : WProg World) (mabi : MachEv.Abi) (σs : State World) (σt : MachEv.State World) : Prop :=
+  (∀ evs m pc vs, low P.runtime P.code σs = .next evs (BeamcProofs.CertCheck.TailVals.entered P.runtime σs m pc vs) →
+      EnterW P mabi σt m pc vs) ∧
+    (BeamcProofs.CertCheck.CutWalk.AtApply (P.X σt.func) σs → AtTailExit P σt ∧
+      ((∃ evs m pc vs, low P.runtime P.code σs =
+          .next evs (BeamcProofs.CertCheck.TailVals.entered P.runtime σs m pc vs)) ∨
+        σt.m.regs P.arch.retReg = P.prog.xret))
+
 /-- **The stack relation while the source waits at its last row**: `Stack`, at the process its next step leads to. The
 target has made the row's call, so its world is ahead of the source's; `Stack` compares it with the world after
 the step the source owes. At the end of the run (`.done`) no state comes after and the process is only said to exist.
-Where that step enters an exported function, the machine is about to enter it too (`EnterW`). -/
+`TailW`: at a tail resolver's exit the answer is the one the source's step needs. -/
 def StackL (P : WProg World) (mabi : MachEv.Abi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (ks : List (Kont World)) (σs : State World) (σt : MachEv.State World) : Prop :=
   ∃ pr, Stack ks { σs with process := pr } σt ∧ (∀ tr σ', low P.runtime P.code σs = .next tr σ' → σ'.process = pr) ∧
-    ∀ evs m pc vs, low P.runtime P.code σs = .next evs (BeamcProofs.CertCheck.TailVals.entered P.runtime σs m pc vs) →
-      EnterW P mabi σt m pc vs
+    TailW P mabi σs σt
 
 /-- **The word that a location of the caller at its call holds at `t`**, in the activation with entry words `eC`: a
 stack word in place, a callee-saved register's as its entry word. -/

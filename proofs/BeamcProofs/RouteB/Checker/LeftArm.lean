@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.BifReturn
 import BeamcProofs.CertCheck.CallAt
+import BeamcProofs.RouteB.Checker.EnterStay
 import BeamcProofs.RouteB.Checker.LeftEnd
 import BeamcProofs.RouteB.Checker.PlainStay
 import BeamcProofs.RouteB.Checker.RetArm
@@ -83,14 +84,33 @@ theorem oweL_of (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {σ : State World} {
 theorem stackL_of (Sh : P.Shared) {g : Nat} (hg : g < P.nfun)
     {Stack : List (Kont World) → State World → MachEv.State World → Prop} {ks : List (Kont World)} {σ : State World}
     {pr : Process World} {tr : Trace} {σt : MachEv.State World} (h : TailStep (P.X g) σ pr tr)
-    (hs : Stack ks { σ with process := pr } σt) : StackL P mabi Stack ks σ σt := by
-  refine ⟨pr, hs, fun tr' σ1 h1 => ?_⟩
+    (hs : Stack ks { σ with process := pr } σt) (w : TailW P mabi σ σt) : StackL P mabi Stack ks σ σt := by
+  refine ⟨pr, hs, fun tr' σ1 h1 => ?_, w⟩
   rcases h with ⟨evs, σ', h, e, -⟩ | ⟨-, evs, v, h, -⟩
   · rw [low_next Sh hg h] at h1
     cases h1
     exact e
   · rw [low_done Sh hg h] at h1
     cases h1
+
+/-- A source whose owed step returns enters no function. -/
+theorem gone_low (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {σ : State World} {v : FullVal}
+    (gone : SrcGone (P.X g) σ v) {evs : Trace} {m pc : Nat} {vs : List FullVal} :
+    low P.runtime P.code σ ≠ .next evs (BeamcProofs.CertCheck.TailVals.entered P.runtime σ m pc vs) := by
+  intro h
+  obtain ⟨-, -, -, e, -⟩ := Sh _ hg
+  rcases id gone with ⟨_, _, _, hs, -, -⟩ | ⟨-, _, hs⟩
+  · obtain ⟨rfl, rfl⟩ := TracedStep.next.inj ((low_next Sh hg hs).symm.trans h)
+    exact gone.not_enters ⟨_, hs.trans (congrArg (fun r => TracedStep.next _
+      (BeamcProofs.CertCheck.TailVals.entered r σ m pc vs)) e.symm)⟩
+  · cases (low_done Sh hg hs).symm.trans h
+
+/-- **At a tail BIF's row nothing is asked of the machine's exit**: the owed step returns. -/
+theorem tailW_gone (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {σ : State World} {v : FullVal}
+    (gone : SrcGone (P.X g) σ v) {σt : MachEv.State World} (hf : σt.func = g) (na : ¬ AtApply (P.X g) σ) :
+    TailW P mabi σ σt := by
+  subst hf
+  exact ⟨fun evs m pc vs h => absurd h (gone_low Sh hg gone), fun h => absurd h na⟩
 
 /-! ## The call -/
 
@@ -121,7 +141,8 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
       (push π i (p.choice i)) (i + 1) σ1 (R.T.st k'.1))
     (la : LeftAll (P.X g) c (push π i (p.choice i)) (i + 1)) {pr : Process World} (step : TailStep (P.X g) σ1 pr trc)
     (hev : eraseInternalEvents (ev : Trace) = eraseInternalEvents trc)
-    (hs : Stack ks { σ1 with process := pr } (R.T.st k'.1)) (ent : EntryCsr P mabi eC ks (R.T.st k'.1))
+    (hs : Stack ks { σ1 with process := pr } (R.T.st k'.1))
+    (tw : TailW P mabi σ1 (R.T.st k'.1)) (ent : EntryCsr P mabi eC ks (R.T.st k'.1))
     (pend : Pend P R ks k'.1) :
     ∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
         (b = false ∧ σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k)) ∧
@@ -150,7 +171,7 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
   show WContract P R Stack (wc (.left g c (chOf p (i + 1)) b)) σ1 k'
   simp only [WContract, dec_wc]
   refine ⟨mem_lefts.mpr ⟨g, hg, p, hp, i + 1, ?_, by omega, hret, b, by rw [hx.1]⟩, k0, eC, pin, ks, h2, h3, ?_,
-    ⟨stackL_of Sh hg step hs, ent, pend⟩, ?_⟩
+    ⟨stackL_of Sh hg step hs tw, ent, pend⟩, ?_⟩
   · exact List.mem_cons_of_mem _ (List.mem_map.mpr
       ⟨i, List.mem_filter.mpr ⟨List.mem_range.mpr (by omega), by simp [hk]⟩, rfl⟩)
   · rw [chOf_length]
@@ -161,7 +182,9 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
 /-! ## The frame's exit -/
 
 /-- **`StepL`'s `.plain` clause**: the source stays at its row, the machine a step nearer to its return. -/
-theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
+theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk) (UA : CutUnwind.UnwArch P.arch P.prog)
+    (all : ∀ g ops, P.prog.funcs[g]? = some ops → g < P.nfun)
+    (entry : ∀ f, f < P.nfun → P.entry f < (P.X f).cert.cut.cuts.val.length ∧ cutPc (P.X f) (P.entry f) = 0)
     (fn : ∀ g, g < P.nfun → FnFacts P g)
     (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len)
@@ -215,10 +238,11 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
     · rw [d _ (by omega) (by omega)] at hret
       cases hret
   have hsrc := src_plain F tro segs hp hl hk
-  obtain ⟨pr, st, hpr⟩ := stack
-  obtain ⟨q, hd, n1, n2, hI', st'⟩ := PlainStay.stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf
+  obtain ⟨pr, st, hpr, tw⟩ := stack
+  obtain ⟨q, hd, n1, n2, hI', st', hfn⟩ := PlainStay.stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf
     hop stubB trav ep hI pre hp hx hl hsrc arm runs opens stub mac st keep
-  exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC', pin, hI', ⟨pr, st', hpr⟩, ent,
+  exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC', pin, hI', ⟨pr, st', hpr,
+      EnterStay.tailW_next hRB hC hP UA all entry hop (fun he => (mac he).1.stub) hfn n1.1 n1.2.1 st'.1.1 tw⟩, ent,
     pend_hop (noRestart htbl) hRB hop n1.2.1.ge pend⟩
 
 /-! ## The return -/
@@ -243,7 +267,7 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
     ∃ evs σ' rest, low P.runtime P.code σs = .next evs σ' ∧ oweL P σs = evs ∧ SrcBack K rest [v] σ' ∧
       TgtBack P mabi row K σt' ∧ ResTys P K [.Term] ∧ ResumeOk P mabi R row K ∧ StackR P mabi R row ks σ' σt' ∧
       (EntryCsr P mabi K.entryCsr ks K.call → EntryCsr P mabi (Callee.homeCsr P.arch P.prog σt') ks σt') := by
-  obtain ⟨pr, hs, hpr⟩ := hs
+  obtain ⟨pr, hs, hpr, -⟩ := hs
   rcases gone with ⟨evs, σ0, σ', h, hs0, hr⟩ | ⟨h, -⟩
   swap
   · have h1 := hs.2.1.1

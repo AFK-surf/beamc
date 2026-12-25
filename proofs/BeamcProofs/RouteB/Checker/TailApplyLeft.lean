@@ -137,6 +137,24 @@ theorem tail_lastBar (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Acce
     · exfalso
       rcases h1 with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> omega
 
+/-- In a `CallRt ApplyMfa`'s exit the last barrier passed is a `B_TAIL_APPLY`. -/
+theorem tailApply_bar (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
+    (ct : PathTrace X pi ci t) (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci))
+    (sf : SegFwd X.segs.val[ci.val]) {cl : Call W.mf W.sigs W.atoms} (tl : TailRes W cl) {n : U32}
+    (hop : cl.op = .CallRt .ApplyMfa n) {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} {ch : Nat} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    (hn : t[i]? = some (y.2.2.1.step.val, ch)) (hc : W.C ci y.2.2.1.step.val = some cl)
+    (hl : cl.pB.steps.val.length < y.2.2.1.step.val) :
+    ∃ bar, psT.bars.val[psT.bars.val.length - 1]? = some bar ∧
+      bar.op = certcheck_mach.path_check.B_TAIL_APPLY := by
+  obtain ⟨bar, hb, ho⟩ := tail_lastBar R gcG hA ct hpc hsg I ne sf tl i y psT lits ch ht hy hn hc hl
+  refine ⟨bar, hb, ?_⟩
+  rw [ho, hop]
+  show mach_verify.segprod.B_TAIL_APPLY = _
+  unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_TAIL_APPLY
+  rfl
+
 /-- **In a `CallRt ApplyMfa`'s exit the source waits at its `TailCallApply`.** -/
 theorem tailApply_left (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     (ct : PathTrace X pi ci t) (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
@@ -148,11 +166,21 @@ theorem tailApply_left (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Ac
     (hl : cl.pB.steps.val.length < y.2.2.1.step.val) {c : Nat} {σs : State World}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : U32 → FullVal → Prop}
     (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) : LeftAt X c pi ci ar0 w0 psT.bars.val.length := by
-  obtain ⟨bar, hb, ho⟩ := tail_lastBar R gcG hA ct hpc hsg I ne sf tl i y psT lits ch ht hy hn hc hl
-  refine tailBar_left R hA ht hy hb ?_ src
-  rw [ho, hop]
-  show mach_verify.segprod.B_TAIL_APPLY = _
-  unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_TAIL_APPLY
-  rfl
+  obtain ⟨bar, hb, ho⟩ := tailApply_bar R gcG hA ct hpc hsg I ne sf tl hop ht hy hn hc hl
+  exact tailBar_left R hA ht hy hb ho src
+
+/-- **There the source is at a `TailCallApply`.** -/
+theorem tailApply_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
+    (ct : PathTrace X pi ci t) (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci))
+    (sf : SegFwd X.segs.val[ci.val]) {cl : Call W.mf W.sigs W.atoms} (tl : TailRes W cl) {n : U32}
+    (hop : cl.op = .CallRt .ApplyMfa n) {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} {ch : Nat} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    (hn : t[i]? = some (y.2.2.1.step.val, ch)) (hc : W.C ci y.2.2.1.step.val = some cl)
+    (hl : cl.pB.steps.val.length < y.2.2.1.step.val) {c : Nat} {σs : State World}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : U32 → FullVal → Prop}
+    (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) : AtApply X σs := by
+  obtain ⟨bar, hb, ho⟩ := tailApply_bar R gcG hA ct hpc hsg I ne sf tl hop ht hy hn hc hl
+  exact tailBar_apply R hA ht hy hb ho src
 
 end BeamcProofs.RouteB.Checker.TailApplyLeft

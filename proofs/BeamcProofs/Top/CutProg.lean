@@ -3,6 +3,7 @@ import BeamcProofs.RouteB.Checker.CalleeFrameCut
 import BeamcProofs.Top.CodeStaticCut
 import BeamcProofs.Top.CutFnStat
 import BeamcProofs.Top.CutHeader
+import BeamcProofs.Top.CutNparams
 
 /-!
 # The whole program of an accepted `check_program_cut` (WHOLE-STEP; LV)
@@ -17,6 +18,8 @@ producer's. `progStat_of` proves `ProgStat` of it, from:
 * `frameCert_of`: the frame facts of every function, from the structural checks (`StructProg`, `ShapeProg`);
 * `callees_of`: a callee of the program link is a function of the program, with its entry cut, its entry's static
   facts and its signature.
+
+* `enterable_of`: every function may be entered by its x-entry, its stub loading the function's parameters.
 
 Named premises, by owner: `LinkedX86` (the linked program is the selected one, `Top/MachEvInst.lean` `InstanceOf`);
 `FnOwes`, per function: `ver` / `fits` (the optimizer's checks),
@@ -50,7 +53,7 @@ open BeamcProofs.Top
 open BeamcProofs.Top.CutCalls
 open BeamcProofs.Top.CutCtxOf
 open BeamcProofs.Top.CutFnStat
-open BeamcProofs.Top.General (baseOf_spec)
+open BeamcProofs.Top.General (baseOf_spec entryOf)
 
 open private callee from BeamcProofs.Opt.Extracted.CoreToFullSsa
 
@@ -223,6 +226,8 @@ structure LinkedX86 (E : CutEnv World) (mach' : BeamcCore.Mach.mach.PhysMachProg
   funcs : E.prog.funcs = mach'.functions.val.map (·.ops.val)
   frame : ∀ g, E.prog.frameSize g = ((mach'.functions.val[g]?).map (·.frame_size.val)).getD 0
   mask : ∀ g, E.prog.savedCsrMask g = ((mach'.functions.val[g]?).map (·.saved_csr_mask.val)).getD 0
+  /-- The parameters an x-entry stub loads. -/
+  nparams : ∀ g, E.prog.nparams g = ((mach'.functions.val[g]?).map (·.nparams.val)).getD 0
   roots : ∀ g k, E.prog.stackRoots g k = machStackRoots MachEv.Arch.x86.csrs mach' g k
   xret : E.prog.funcAt E.prog.xret = none
   tbl : ∃ unpack exportOf, E.tbl = MachEv.abiTable MachEv.Arch.x86 reservedThunk unpack exportOf
@@ -430,6 +435,43 @@ theorem callees_of (len : low.functions.val.length = mach'.functions.val.length)
       rfl
   export_ := exports
 
+/-- **Every function of an accepted program may be entered by its x-entry**: its stub loads the function's parameters. -/
+theorem enterable_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
+      ok (k, opt_verify.VALID)) (L : LinkedX86 E mach')
+    (A : ProgData low mach' certs sigs E p t D W) (hp : p.functions.val = low.functions.val.map (·.ssa))
+    (wf : ∀ (g : Nat) (f : BeamcCore.Opt.ssa.SsaFunction), p.functions.val[g]? = some f →
+      BeamcProofs.SsaSym.WfTyped (sigsOf p) f) {g : Nat} (hg : g < mach'.functions.val.length)
+    (O : FnOwes E p t g (D g)) :
+    EnterArm.Enterable (wprog E p t mach'.functions.val.length D W rd) abiReal (sigsOf p) g := by
+  have hd := A.acc g hg
+  have ab := entryAbiCtx_cutCtxOf hd E p t O.ver O.fits
+    ((congrArg (·.cArgs) L.arch).trans (cArgs_archOf .LinuxX86_64))
+  have ty : BeamcProofs.SsaSym.WfTyped (sigsOf p) (cutCtxOf E p t g (D g)).f := wf _ _ (row_of A hp hg)
+  -- the entry block's parameters are the function's
+  have len : (entryOf (D g).lf.ssa).length = (cutCtxOf E p t g (D g)).f.param_types.val.length := by
+    obtain ⟨⟨blk, hblk, tys⟩, -⟩ := id ty
+    obtain ⟨b0, hb0, hps⟩ := ab.block0
+    rw [hblk] at hb0
+    cases hb0
+    rw [← tys.length_eq, hps]
+    rfl
+  have count : (D g).nparams.val = (cutCtxOf E p t g (D g)).f.param_types.val.length :=
+    (entryOf_length hd.nparams).symm.trans len
+  refine ⟨entryCutOf_spec (entryCut_of hd E p t), ab, ty, ?_, ?_⟩
+  · obtain ⟨lf, mf, np, hlf, hmf, hnp, e⟩ := CutNparams.sameCount_of_cut h hg
+    rw [hd.lf] at hlf
+    cases hlf
+    rw [hd.nparams] at hnp
+    cases Result.ok_injective hnp
+    refine (L.nparams g).trans ?_
+    rw [hmf]
+    exact e.trans count
+  · have fit := cut_args_fit_le hd.fit
+    rw [count] at fit
+    show _ ≤ E.arch.cArgs.length + 16
+    rw [(congrArg (·.cArgs) L.arch).trans (cArgs_archOf .LinuxX86_64)]
+    exact fit
+
 /-- **`ProgStat` of an accepted program** on x86-64. `row` is any summary row of a compiled callee. -/
 theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) (L : LinkedX86 E mach')
@@ -504,7 +546,9 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     prod := {
       ops := fun g ops hops => Option.some.inj (hops.symm.trans (code g (all g ops hops)))
       cret := fun g => by rw [ha]; exact A.cret g
-      next := by rw [ht]; rfl }
+      next := fun c hc => by
+        rw [ht]
+        rcases hc with rfl | rfl <;> rfl }
     keep := by rw [ht]; exact MacroEnds.rowKeepsNoExit_abiTable
     exc := exc_abiReal
     exc0 := rfl
@@ -540,6 +584,12 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       · exact Nat.le_refl 16
     xret := L.xret
     all := all
+    enter := fun g hg => enterable_of h L A hp wf hg (owes g hg)
+    xabi := ⟨Nat.le_refl 16, by
+      rw [ha]
+      intro r hr
+      simp only [MachEv.Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr ⊢
+      omega⟩
     lp := fun g hg => lp_of (A.acc g hg) (A.calls g hg)
     below := fun g hg => (lab g hg).1
     rets := fun g hg => (owes g hg).ret }

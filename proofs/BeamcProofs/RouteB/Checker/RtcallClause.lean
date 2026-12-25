@@ -387,7 +387,7 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (ev : Trace) (k' : Nat × Nat) (s : MachEv.State World) : Prop
   | returned (land : Landed R g k k') (eC' : Nat → BitVec 64)
       (runs : CallRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1)
-        (R.T.st k'.1) (Answered (P.X g) Stack ks (R.T.st k'.1) ev))
+        (R.T.st k'.1) (Answered P mabi (P.X g) Stack ks (R.T.st k'.1) ev))
       (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   | bif (site : BifSite P s ev σ1)
   | resolver (site : ResolverSite P mabi s σ1)

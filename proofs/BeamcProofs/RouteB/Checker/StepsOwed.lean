@@ -178,7 +178,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     have run : (τ.st k.1).outcome = .running := stack.1.1
     have stays := StubStaysRun.stubStays_run S x86 cs H frame so here hin run
     refine ⟨fun hk hl => ?_, fun _ _ => stays,
-      fun hk hl he => PlainLand.next_run S1 rs hg trav hop ep hI hp hx hk hl he⟩
+      fun hk hl he => PlainLand.next_run S1 rs hg trav hop ep hI hp hx hk hl he,
+      fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r⟩
     exact StayRunsOf.runs_of S1 rs x86 hg (G1 g hg) (H1 g hg) (B1 g hg) (frame g hg) cs R0 (epochOpens_self R0 τ) init0
       hop trav ep hI hp hx hk hl arm (fun m hm r => here1 m (InLen.le hin' hm) r) stays
       stack (SS1 g hg) (hopRun_of b so.mem S0.shared hg hop (func hg hI ⟨p, hp, hx⟩))
@@ -191,7 +192,6 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     have O := rest g eC pin c π i σs k ev k' ks k0 hg trav ep hI hno hs hop p hp hx arm
     exact
       { exits g eC pin c π i σs k ev k' ks k0 σs hg trav ep hI stack hop p hp hx arm with
-        regions := fun _ f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r
         homes := fun hk => homes_run R0 S1 G1 x86 frame hg hI hp hx hk
         site := fun _ => StepSites.site_of_run (P := selfProg τ) x86 cs.run cs.step (S1.fn g hg).table hf
           (here k.1 hin run).frames
