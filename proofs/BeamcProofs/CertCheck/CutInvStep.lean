@@ -160,11 +160,12 @@ def PendFreeIter (X : CutCtx World) : Prop :=
 /-- **A silent iteration keeps the names of moved values**: only a collection adds any, and it opens an epoch. -/
 theorem iter_silent_moved (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {y y' : BeamcProofs.RouteB.Checker.Walk.WState} (hi : Iter s choices y y') (hr' : y'.2.2.2.2 = true)
-    (hep : y'.2.1.epoch = y.2.1.epoch) : y'.2.1.moved = y.2.1.moved := by
+    (hep : y'.2.1.epoch.val = y.2.1.epoch.val) : y'.2.1.moved = y.2.1.moved := by
   have hr := iter_running hi
   obtain ⟨ar, st, cur, ev, run⟩ := y
   obtain ⟨ar', st', cur', ev', run'⟩ := y'
-  simp only at hr hr' hep
+  simp only at hr hr'
+  have he : st'.epoch.val = st.epoch.val := hep
   subst hr hr'
   unfold Iter at hi
   rcases hs : s.steps.val[cur.step.val]? with _ | stp
@@ -175,7 +176,6 @@ theorem iter_silent_moved (R : Reads) {s : opt_verify.seg.Segment} {choices : Sl
       ⟨-, k | ⟨_, _, _, _, -, hg⟩⟩ | ⟨k, -⟩
     · exact k.1
     · have := BeamcProofs.CertCheck.WalkEpoch.applyGc_epoch R hg
-      rw [hep] at this
       omega
     · exact k.1
 
