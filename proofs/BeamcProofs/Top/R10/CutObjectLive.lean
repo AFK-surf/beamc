@@ -142,18 +142,26 @@ def gmiKeyR10 : BitVec 64 := BitVec.ofNat 64 (25 + 39 * 65536 + 4294967296)
 noncomputable def atGmi (s : X86St) : X86St :=
   { s with pc := externPc 260, r := Function.update s.r 6 gmiKeyR10 }
 
+theorem atGmi_key (s : X86St) : (atGmi s).r 6 = gmiKeyR10 := by
+  change Function.update s.r 6 gmiKeyR10 6 = _
+  rw [Function.update_self]
+
+theorem atGmi_reg (s : X86St) {i : Nat} (h : i ≠ 6) : (atGmi s).r i = s.r i := by
+  change Function.update s.r 6 gmiKeyR10 i = _
+  rw [Function.update_of_ne h]
+
 theorem atGmi_live {s : X86St} (h : ∃ v, FullRepr emptyView (s.mem.read64 (x0Addr (s.r 15))) v ∧ HeapRoom s) :
     Live objR10 (atGmi s) := by
   refine ⟨⟨260, rfl, ⟨260#u32, "beamrt_apply_mfa_packed_thunk", .X86PcRel32, (-4)#i64⟩,
     List.mem_of_getElem? (i := 6) rfl, rfl, rfl, rfl, rfl⟩, ?_, ?_⟩
-  · have h6 : (atGmi s).r 6 = gmiKeyR10 := Function.update_self ..
+  · have h6 : (atGmi s).r 6 = gmiKeyR10 := atGmi_key s
     have hm : mfaMod gmiKeyR10 = 25 := by unfold mfaMod gmiKeyR10; simp
     have hf : mfaFun gmiKeyR10 = 39 := by unfold mfaFun gmiKeyR10; simp
     have ha : mfaArity gmiKeyR10 = 1 := by unfold mfaArity gmiKeyR10; simp
     rw [h6, IsGmi, hm, hf, ha]
     exact ⟨rfl, rfl, rfl⟩
-  · have h15 : (atGmi s).r 15 = s.r 15 := Function.update_of_ne (by decide) ..
-    have h13 : (atGmi s).r 13 = s.r 13 := Function.update_of_ne (by decide) ..
+  · have h15 : (atGmi s).r 15 = s.r 15 := atGmi_reg s (by decide)
+    have h13 : (atGmi s).r 13 = s.r 13 := atGmi_reg s (by decide)
     obtain ⟨v, r, room⟩ := h
     refine ⟨v, ?_, ?_⟩
     · rw [h15]; exact r
@@ -170,7 +178,7 @@ theorem returns_r10 :
   have hl : Live objR10 (atGmi liveState) := atGmi_live liveState_live.2.2
   have hw : (atGmi liveState).mem.read64 (x0Addr ((atGmi liveState).r 15)) =
       BitVec.ofNat 64 termNil.toNat := by
-    have h15 : (atGmi liveState).r 15 = liveState.r 15 := Function.update_of_ne (by decide) ..
+    have h15 : (atGmi liveState).r 15 = liveState.r 15 := atGmi_reg liveState (by decide)
     rw [h15]
     exact liveState_arg
   have hout : gmiOut hl.2.2.choose = .returned F0.NestedResult.gmiResult := by
@@ -188,7 +196,7 @@ theorem raises_r10 :
   have hl : Live objR10 (atGmi raiseState) := atGmi_live raiseState_live.2.2
   have hw : (atGmi raiseState).mem.read64 (x0Addr ((atGmi raiseState).r 15)) =
       BitVec.ofNat 64 (encodeSmall 0).toNat := by
-    have h15 : (atGmi raiseState).r 15 = raiseState.r 15 := Function.update_of_ne (by decide) ..
+    have h15 : (atGmi raiseState).r 15 = raiseState.r 15 := atGmi_reg raiseState (by decide)
     rw [h15]
     exact raiseState_arg
   have hout : gmiOut hl.2.2.choose = .raised badargExc := by
