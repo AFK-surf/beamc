@@ -18,7 +18,7 @@ native simulation. As on the certified build (`compose_all` / `compose_x86_first
   build it is `machSimAtBoot_glc` (F0); on the CUT build it is Route B's whole-program composition from
   `CompileSpec.cutChecked` (`CutSelHop.selHopX86_cut`).
 
-`composeCut_of` proves `Stmt.composeCut` from these three premises, each a named row of
+`composeCut_of` proves `Stmt.composeCut` from these three premises, each once a named row of
 `scoreboard/CUT_COMPOSE_PREMISES.jsonl`. All three are proved at every CUT run (`CutHeapRow.lean`, `CutSelHop.lean`),
 so `Stmt.composeCut` is (`composeCut_all`, `CutSelHop.lean`). Each may use
 `FetchCommuteAtBoot model` (R-RT-FETCH-COMMUTE at the pid of each process the model boots), a premise of
