@@ -36,12 +36,12 @@ open BeamcProofs.Top.CutCalls
 
 variable {World : Type}
 
-/-- **`FnFacts` of an accepted function.** `ty`: SRC-TYPED; `link`, `lits`, `stat`: the linked
+/-- **`FnFacts` of an accepted function.** `link`, `lits`, `stat`: the linked
 program's facts of the function. -/
 theorem fnFacts_of {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert}
     {sigs : Slice (Std.U32 × Std.U32)} {g : Nat} {d : CutFnData} (hd : d.Accepts low target mach certs sigs g)
-    (ty : d.TypedRun) (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
+    (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) {P : WProg World}
     (hX : P.X g = cutCtxOf E p t g d) (hprog : P.prog = E.prog) (hpaths : P.paths g = pathsOf (P.X g))
     (hW : CallsOf (P.X g) target (P.W g)) (ops : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
@@ -52,7 +52,7 @@ theorem fnFacts_of {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCor
   prog := by rw [hX, hprog]; rfl
   code := ops
   paths := by rw [hpaths]; exact pathsOf_spec _
-  acc := by rw [hX]; exact acc_cutCtxOf hd ty E p t
+  acc := by rw [hX]; exact acc_cutCtxOf hd E p t
   ends := hW.ends
   cutLabel := hW.cutLabel
   edgeCut := hW.edgeCut
