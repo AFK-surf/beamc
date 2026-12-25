@@ -6,12 +6,12 @@ import BeamcProofs.RouteB.Checker.CutStepGlue
 `cutChecked X mabi paths M cutRank T B Cut E W cm ma pw Exit` leaves the exit relation `Exit` open. This file fixes it:
 `ExitRel X mabi σs σt` holds when the target has stopped (`σt.outcome ≠ .running`) and every
 `MachEv` end of `σt` is matched by the lowered source from `σs` up to exit stack traces
-(`EndsMatched`, the per-state form of `CutCompose.EndsOb`).
+(`EndsMatched`).
 
 With this relation:
 * **`exit_final`** (CUT-P-EXIT-FINAL) is proved outright: `exitFinal_exitRel`, by
   `CutStepGlue.exitFinal_cut` on the first conjunct.
-* **`ends`** at the exit index is the second conjunct; `endsOb_exitRel` reduces `EndsObT` (`EndsOb` on the
+* **`ends`** at the exit index is the second conjunct; `endsOb_exitRel` reduces `EndsObT` (the ends on the
   trajectory `T`) to `EndsAtRunning`, the ends of the other related states (a path's index and a cut's contract).
 * What establishing `ExitRel` costs is in the step: `StepSrc`'s last-index clause must give
   `ExitRel` after a path's exit step. That is rule 10's word layer (`ExitWords.exit_ok_sound` /
@@ -37,7 +37,7 @@ open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 variable {World : Type}
 
 /-- Every `MachEv` end of `σt` is matched by lowered steps from `σs` to a lowered end, up to exit
-stack traces (`CutCompose.EndsOb` for one pair of states). -/
+stack traces. -/
 def EndsMatched (X : CutCtx World) (mabi : MachEv.Abi) (σs : State World)
     (σt : MachEv.State World) : Prop :=
   ∀ output final, MachEv.Ends X.arch mabi X.prog X.tbl σt output final →
@@ -59,9 +59,8 @@ theorem exitFinal_exitRel {X : CutCtx World} {mabi : MachEv.Abi} {paths : List C
     ExitFinalOb (cutChecked X mabi paths M cutRank T B Cut E W cm ma pw (ExitRel X mabi)) :=
   BeamcProofs.RouteB.Checker.CutStepGlue.exitFinal_cut (fun _ _ h => h.1)
 
-/-- **`EndsOb` on the trajectory `T`**: at every related pair `(σs, k)` the `MachEv` ends of the
-machine state `T.st k.1` are matched (`CutCompose.EndsOb` read through `semOfTrace`; the bridge to
-`CutSound` is COMPOSE-CUT-TRACE). -/
+/-- **The ends on the trajectory `T`**: at every related pair `(σs, k)` the `MachEv` ends of the
+machine state `T.st k.1` are matched. -/
 def EndsObT {X : CutCtx World} {mabi : MachEv.Abi} {T : MTrace X mabi} {B : Nat → Prop}
     {E : Nat → Nat} (C : Checked (semOfTrace X mabi T B E)) : Prop :=
   ∀ x σs (k : Nat × Nat), RelI C x σs k → EndsMatched X mabi σs (T.st k.1)
