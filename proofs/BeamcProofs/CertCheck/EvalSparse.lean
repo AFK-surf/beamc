@@ -141,4 +141,27 @@ attribute [scoped cbv_eval] Slice.from_val
   simp only [pad_eq]
   rfl
 
+/-! ## Slices without the proof of their bound
+
+A slice's value holds a proof that its list is short enough. Under `cbv` that proof carries the whole evaluation of the
+list, and the kernel checks it again wherever the slice goes. `sl` is the slice without it. A file that evaluates long
+runs adds `from_sl` to its rules; a result that contains a slice is then in terms of `sl`. -/
+
+/-- The slice of the entries `l`, empty when `l` is too long. -/
+def sl {α : Type} (l : List α) : Slice α := if h : l.length ≤ Usize.max then Slice.from l h else Slice.new α
+
+theorem from_sl {α : Type} (l : List α) (h : l.length ≤ Usize.max) : Slice.from l h = sl l := by simp [sl, h]
+
+attribute [scoped cbv_opaque] sl
+
+@[scoped cbv_eval] theorem sl_val {α : Type} (l : List α) :
+    (sl l).val = if l.length ≤ 4294967295 then l else if l.length ≤ Usize.max then l else [] := by
+  have m : 4294967295 ≤ Usize.max := by
+    rcases System.Platform.numBits_eq with h | h <;> simp [Usize.max, Usize.numBits, h]
+  unfold sl
+  by_cases h : l.length ≤ Usize.max
+  · simp [h]
+  · have : ¬ l.length ≤ 4294967295 := fun c => h (c.trans m)
+    simp [h, this]
+
 end BeamcProofs.CertCheck.EvalSparse
