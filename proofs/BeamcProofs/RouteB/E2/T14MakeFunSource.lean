@@ -21,8 +21,8 @@ and takes the arity from the function's signature, `param_types - captures`
   `makeFun (.local m index arity)`, and the call returns `.fn (.local m index arity)` over the first
   `n` x registers, the barrier's operands.
 
-That a real run gives such a `LineRun`, and that the walk pairs this barrier with that source
-instruction, is the composition's (`MAKEFUN-CALL-RUN`, under CUT-P-BARRIER), not stated here.
+That a real run gives such a `LineRun` is `CallRun.lineRun_of_init`; that the walk pairs this barrier with that
+source instruction is `RouteB/Checker/RtOutMakeFun.lean` `makeFun_pair` (`MAKEFUN-CALL-RUN`).
 -/
 
 open Aeneas Aeneas.Std Result
