@@ -435,13 +435,13 @@ theorem paired_results_from {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     exact inv
   · ok_inj h; simp at h
 
-/-- **A consumed pair names its barrier's step and the walk's own.** -/
+/-- **A consumed pair names its barrier's step and the walk's own**, and has the barrier's operation. -/
 theorem pair_barrier_pairs {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps ps1 : certcheck_mach.path_check.P} {key} {w w1 : Std.U64} {r : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
     ∃ bar, ps.bars.val[ps.next_bar.val]? = some bar ∧
-      px.pairs.val[ps.next_pair.val]? = some (bar.step, ps.step) := by
+      px.pairs.val[ps.next_pair.val]? = some (bar.step, ps.step) ∧ bar.op = key.1 := by
   unfold certcheck_mach.path_check.pair_barrier at h
   have bad : ∀ {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} {q q' : certcheck_mach.path_check.P} {d d' : Std.U64},
       ok (none, a, q, d) ≠ ok (some r, a', q', d') := fun e => by have e' := Result.ok_injective e; simp at e'
@@ -458,17 +458,72 @@ theorem pair_barrier_pairs {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.O
   replace h := iteB_f c3 h
   cases c4 : (ss != ps.step)
   case true => exact absurd (iteB_t c4 h) bad
+  replace h := iteB_f c4 h
+  rcases key with ⟨i2, v, v1⟩
+  cases c5 : (bar.op != i2)
+  case true => exact absurd (iteB_t c5 h) bad
   obtain ⟨l1, e1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hp
   obtain ⟨l2, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
   have t1 : ts = bar.step := by simpa using c3
   have t2 : ss = ps.step := by simpa using c4
-  refine ⟨bar, by rw [List.getElem?_eq_getElem l2, ← e2], ?_⟩
+  refine ⟨bar, by rw [List.getElem?_eq_getElem l2, ← e2], ?_, by simpa using c5⟩
   rw [List.getElem?_eq_getElem l1, ← e1, t1, t2]
 
-/-- **The pairs consumed so far name the barriers consumed so far**, in order. -/
+/-- No row's code is a tail apply's. -/
+theorem key_ne_tail : certcheck_mach.path_check.B_CALL_DIRECT ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
+    certcheck_mach.path_check.B_CALL_BIF ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
+    certcheck_mach.path_check.B_CALL_APPLY ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
+    certcheck_mach.path_check.B_SEND ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
+    certcheck_mach.path_check.B_CALL_FUN ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
+    certcheck_mach.path_check.B_MAKE_FUN ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
+    certcheck_mach.path_check.B_PRIM ≠ certcheck_mach.path_check.B_TAIL_APPLY := by
+  unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
+    certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_CALL_FUN
+    certcheck_mach.path_check.B_MAKE_FUN certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_TAIL_APPLY
+  decide
+
+set_option maxHeartbeats 1000000 in
+/-- **No row has a tail apply's key**: only the terminator `TailCallApply` pairs its barrier. -/
+theorem barrier_key_ne_tail {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key)) :
+    key.1 ≠ certcheck_mach.path_check.B_TAIL_APPLY := by
+  unfold certcheck_mach.path_check.barrier_key at h
+  cases ins
+  case Prim ds op args o =>
+    cases o with
+    | some _ => exact absurd (Result.ok_injective h) (by simp)
+    | none =>
+      dsimp only at h
+      split at h
+      · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨o1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some imm =>
+        obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Option.some.inj (Result.ok_injective h)
+        subst e
+        exact key_ne_tail.2.2.2.2.2.2
+  all_goals try exact absurd (Result.ok_injective h) (by simp)
+  all_goals
+    iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    first
+      | exact key_ne_tail.1
+      | exact key_ne_tail.2.1
+      | exact key_ne_tail.2.2.1
+      | exact key_ne_tail.2.2.2.1
+      | exact key_ne_tail.2.2.2.2.1
+      | exact key_ne_tail.2.2.2.2.2.1
+
+/-- **The pairs consumed so far name the barriers consumed so far**, in order; none is a tail apply's (after which the
+walk ends). -/
 def Paired (px : BeamcCore.Opt.certfmt.PathExt) (p : certcheck_mach.path_check.P) : Prop :=
   p.next_bar.val = p.next_pair.val ∧ ∀ i < p.next_pair.val, ∃ q b,
-    px.pairs.val[i]? = some q ∧ p.bars.val[i]? = some b ∧ q.1 = b.step
+    px.pairs.val[i]? = some q ∧ p.bars.val[i]? = some b ∧ q.1 = b.step ∧
+      b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY
 
 theorem Paired.keep {px : BeamcCore.Opt.certfmt.PathExt} {p q : certcheck_mach.path_check.P} (h : Paired px p)
     (hb : q.bars = p.bars) (h1 : q.next_pair = p.next_pair) (h2 : q.next_bar = p.next_bar) : Paired px q := by
@@ -489,17 +544,17 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
     Paired px ps' := by
   obtain ⟨hh, ⟨c1, c2⟩ | ⟨c1, c2⟩⟩ := src_row_pair h
   · exact hp.keep (congrArg (·.1.1.1) hh) c1 c2
-  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, -, key, psp, arp, rr, w1p, psq, arc, -, hpb,
+  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, -, key, psp, arp, rr, w1p, psq, arc, hkey, hpb,
     -⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier h (fun e => by rw [e] at c1; omega)
-  obtain ⟨bar, hb, hq⟩ := pair_barrier_pairs hpb
+  obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1
   refine ⟨by omega, fun i hi => ?_⟩
   rw [eb]
   by_cases hin : i = ps.next_pair.val
   · subst hin
-    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl⟩
+    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl, by rw [hop]; exact barrier_key_ne_tail hkey⟩
   · exact hp.2 i (by omega)
 
 /-- **A row that leaves its block along an edge** keeps the counter, and `Paired`: a fallible row's edge consumes no
@@ -513,21 +568,22 @@ theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certche
   · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
     obtain ⟨n', rfl⟩ := next_dec_shape hnd
     exact ⟨rfl, fun hp => hp.keep rfl rfl rfl⟩
-  obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hpb, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+  obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
   have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
   obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
   obtain ⟨n, rfl⟩ := exc_decide_shape hex
   refine ⟨congrArg (·.2.val) hh, fun hp => ?_⟩
-  obtain ⟨bar, hb, hq⟩ := pair_barrier_pairs hpb
+  obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
   have eb : ps1.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1
   refine ⟨show ps1.next_bar.val = ps1.next_pair.val by omega, fun i hi => ?_⟩
   have hi' : i < ps1.next_pair.val := hi
-  show ∃ q b, px.pairs.val[i]? = some q ∧ ps1.bars.val[i]? = some b ∧ q.1 = b.step
+  show ∃ q b, px.pairs.val[i]? = some q ∧ ps1.bars.val[i]? = some b ∧ q.1 = b.step ∧
+    b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY
   rw [eb]
   by_cases hin : i = ps.next_pair.val
   · subst hin
-    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl⟩
+    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl, by rw [hop]; exact barrier_key_ne_tail hkey⟩
   · exact hp.2 i (by omega)
 
 /-- **Along a block's rows** (none of them failed): the counter goes with the row index, a row that did not leave is
@@ -659,6 +715,37 @@ theorem walk_count {x y xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBod
       exact (walk_cont hs).1
     obtain ⟨c1, p1⟩ := ih (.head hs rest) gu
     exact cnt_step hs (step_nb hs rest nb) hg c1 p1
+
+/-- **The walk's last block, left along an edge**, keeps the pairs consumed named. -/
+theorem edge_paired {x x1 : WSt} (hs : ContStep (walkBody f px pc) x x1) (nb : ∀ e, x1.2.2.2.1 ≠ .Bad e)
+    {t : Std.U32} {a : alloc.vec.Vec Std.U32} (ho : x1.2.2.2.1 = .Edge t a) (hp : Paired px x.2.1) :
+    Paired px x1.2.1 := by
+  obtain ⟨ar, ps, w, out, bi, going⟩ := x
+  obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, -, rfl⟩ := walk_cont hs
+  simp only at ho nb hp ⊢
+  obtain ⟨bu, ps2, ⟨hbi, arm, sb, fr, nfail, arR, psR, wR, left, k1, hbu, harm, hsb, hfr, -, chR, stop, tl⟩,
+    after⟩ := src_block_spec hblk nb
+  have e1 : Paired px ps2 → Paired px ps1 := by
+    rcases after with ⟨_, _, -, ⟨-, -, -, hbp⟩ | ⟨-, -, e⟩⟩ | ⟨h, -⟩
+    · have hh := BeamcProofs.SsaSym.Ext.bind_params_held hbp
+      exact fun h => h.keep (congrArg (·.1.1.1) hh) (bind_params_pair hbp) (bind_params_bar hbp)
+    · rw [e]; exact id
+    · rw [ho] at h
+      rcases h with ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+  have nbR : ∀ e, left ≠ some (.Bad e) := by
+    intro e he
+    rcases tl with ⟨hl, -⟩ | ⟨hl, -⟩
+    · rw [he] at hl; exact nb e (Option.some.inj hl).symm
+    · rw [he] at hl; cases hl
+  obtain ⟨-, -, -, r4⟩ := rows_count chR rfl nbR
+  simp only at r4
+  refine e1 ?_
+  rcases tl with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, ht⟩, hst, rfl⟩
+  · exact r4 hp
+  · rcases src_term_pair ht hsb nb with kp | ⟨-, -, -, ⟨ts, h⟩, -⟩
+    · exact (r4 hp).keep (congrArg (·.2.2.1.1.1) kp) (congrArg (·.1) kp) (congrArg (·.2.1) kp)
+    · rw [ho] at h
+      cases h
 
 /-- **At a block's terminator the walk's counter names no row**, and the pairs consumed name their barriers. -/
 theorem rowAt_term_none {x0 x' xe : WSt} (h1 : Relation.ReflTransGen (ContStep (walkBody f px pc)) x0 x')

@@ -285,6 +285,7 @@ theorem lastOf_callee {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment} {
     | Send => exact eq (BeamcProofs.RouteB.E2.one_op_send e).1
     | BifCmp => exact eq (BeamcProofs.RouteB.E2.one_op_bifCmp e).1
     | GrowStack => exact row (one_op_callRt_growStack e)
+    | ApplyMfa => exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
     | _ => exact row (BeamcProofs.RouteB.E2.one_op_callRt_row (by exact trivial) e).1
   · rw [hop] at e
     exact rt (BeamcProofs.RouteB.E2.one_op_growStack_pair e).2
@@ -533,7 +534,7 @@ theorem next_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' : 
     (hj : j < (P.X g).segs.val[ci.val].steps.val.length) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (hc : (P.W g).C ci j = some c) {d : I64}
     (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry) {cal : MachEv.Callee}
-    (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked)
+    (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : ¬ CutWhole.ResolverCallee cal)
     (next : (P.tbl.row cal).resumes = .next) :
     BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp (c.pos.val + 1) := by
   have hopc : P.prog.opAt g c.pos.val = some c.op := by
@@ -554,10 +555,10 @@ theorem next_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' : 
       unfold opOf at hop
       rw [hfi, hpi, hopc] at hop
       rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at hop; cases hop)
-    · rintro ⟨h, -⟩
+    · rintro ⟨⟨c1, h, hr⟩, -⟩
       rw [hci] at h
       cases h
-      exact nres rfl
+      exact nres hr
   obtain rfl : k' = i + 1 := by
     rcases Nat.lt_or_ge (i + 1) k' with h | h
     · exact absurd hB1 (nB _ (by omega) h)
@@ -578,7 +579,7 @@ theorem tgtPc_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' :
     (spR : c.pB.ri.sp.val = (P.X g).arch.spReg) (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg)
     {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws))
     {cal : MachEv.Callee}
-    (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked)
+    (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : ¬ CutWhole.ResolverCallee cal)
     (next : (P.tbl.row cal).resumes = .next) : TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
   have hopc : P.prog.opAt g c.pos.val = some c.op := by
     unfold MachEv.Prog.opAt
@@ -587,7 +588,7 @@ theorem tgtPc_row (Sh : P.Shared) (CL : CutLabels P g) (hg : g < P.nfun) {k k' :
   have ops := callee_op hopc hcal
   have hf : (τ.st k).func = g := ht.1.trans (Sh g hg).2.2.2.2.2
   have last : LastOf c y.2.2.1.step.val := by
-    refine lastOf_callee S (T.inv ci hs) hr ops fun f n t hop htt e => nres ?_
+    refine lastOf_callee S (T.inv ci hs) hr ops fun f n t hop htt e => nres (.inl ?_)
     subst e
     unfold MachEv.AbiTable.calleeAt at hcal
     rw [hopc, hop] at hcal

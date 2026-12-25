@@ -105,10 +105,14 @@ def UnwindJump (P : WProg World) (s : MachEv.State World) : Prop :=
 `resolver_call_at`; `CmpRI`, `Jcc Eq`, `CallInd`) or the start of a tail call (`tail_mfa_at`;
 `CmpRI`, `Jcc Eq`, `FrameExit`, then `TailJmpInd`). -/
 def AtResolver (P : WProg World) (s : MachEv.State World) : Prop :=
-  P.tbl.calleeAt P.prog s.func s.m.pc = some (.thunk .applyMfaPacked) ∧
+  (∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ ResolverCallee c) ∧
   ∃ q : Usize, s.m.pc = q.val ∧
     (BeamcCore.CertCheck.mach_verify.segprod.resolver_call_at (P.W s.func).p0 (P.W s.func).mf q = ok true ∨
       BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = ok true)
+
+/-- **The state calls the packed resolver**, whose target is a builtin the producer admitted. -/
+def AtPacked (P : WProg World) (s : MachEv.State World) : Prop :=
+  P.tbl.calleeAt P.prog s.func s.m.pc = some (.thunk .applyMfaPacked)
 
 /-- **The code checks the call at `pc` for an exception itself** (U1), as the producer reads it (`segprod.rs`
 `own_check`): the next two ops compare the returned word with the non-value and branch on it (`own_check_at`), and the
@@ -121,10 +125,10 @@ def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
     (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
     BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
 
-/-- **The builtin called at `i` raised, and the exception leaves the frame**: its call, not through the packed resolver,
+/-- **The builtin called at `i` raised, and the exception leaves the frame**: its call, not a resolver's,
 handed back the non-value, and the code does not check for it itself (`LocalCheck`). -/
 def BifRaised (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
-  ∃ c, P.tbl.calleeAt P.prog (st i).func (st i).m.pc = some c ∧ c ≠ .thunk .applyMfaPacked ∧
+  ∃ c, P.tbl.calleeAt P.prog (st i).func (st i).m.pc = some c ∧ ¬ ResolverCallee c ∧
     (P.tbl.row c).sem = .bifDirect ∧ (st (i + 1)).m.regs P.arch.retReg = MachEv.theNonValue ∧
     ¬ LocalCheck P (st i).func (st i).m.pc
 

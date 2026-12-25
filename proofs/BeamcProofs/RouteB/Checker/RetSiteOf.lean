@@ -201,9 +201,9 @@ theorem checkAt_nonValue {q : Usize} {op : beamc_core.mach.MachOp} (hat : mf.ops
     CheckAt p0 mf q l :=
   ⟨hb, o2, imm, _, o1, hv, fun _ _ _ => exc_nonValue hat h⟩
 
-/-- **The packed resolver's check**, a tail call's or not. -/
-theorem checkAt_resolver {q : Usize} {f n : U32} (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
-    (hat : mf.ops.val[q.val]? = some (.CallFunc f n))
+/-- **A resolver's check**, a tail call's or not. -/
+theorem checkAt_resolver {q : Usize} {op : beamc_core.mach.MachOp} (ho : BeamcProofs.RouteB.E2.ResOp op)
+    (hat : mf.ops.val[q.val]? = some op)
     (h : mach_verify.segprod.resolver_call_at p0 mf q = ok true ∨ mach_verify.segprod.tail_mfa_at p0 mf q = ok true) :
     ∃ l, CheckAt p0 mf q l := by
   obtain ⟨l, o1, o2, hb⟩ : ∃ l, mf.ops.val[q.val + 1]? = some (.CmpRI p0.ri.cret 0#i32) ∧
@@ -213,10 +213,7 @@ theorem checkAt_resolver {q : Usize} {f n : U32} (hf : mach_verify.segprod.THUNK
       exact ⟨l, o1, o2, resolver_prop h o2⟩
     · obtain ⟨l, _, o1, o2, -⟩ := tail_ops h
       exact ⟨l, o1, o2, tail_prop h o2⟩
-  refine ⟨l, hb, o2, 0#i32, 0#u64, o1, ⟨_, rfl, by rfl⟩, fun p _ _ => ?_⟩
-  unfold mach_verify.segprod.call_exc_value
-  rw [index_of hat]
-  simp [hf]
+  refine ⟨l, hb, o2, 0#i32, 0#u64, o1, ⟨_, rfl, by rfl⟩, fun _ _ _ => ResolverOp.exc_resolver hat ho⟩
 
 /-- `p_prop` from its two halves. -/
 theorem p_prop_of {pos q : Usize} (hq : pos.val = q.val + 2) {k : U64} {l : U32}
@@ -318,13 +315,15 @@ theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sig
       · exact h
     · exact .inr (.inr ⟨f, n, h⟩)
   obtain ⟨kind, ws, hr⟩ : ∃ kind ws, c.r = .Ok (.Step kind ws) := by
-    rcases EventTgt.rt_answer hc ne ops' with h | ⟨-, f, n, hf, hop⟩
+    rcases EventTgt.rt_answer hc ne ops' with h | ⟨-, ho⟩
     · exact h
     · exfalso
-      rcases ops with ⟨_, _, h, -⟩ | ⟨_, _, h, nf⟩
-      · cases hop.symm.trans h
-      · cases hop.symm.trans h
-        exact nf hf
+      rcases ops with ⟨sym, _, h, hs⟩ | ⟨_, _, h, nf⟩ <;> rw [h] at ho
+      · obtain rfl := ho.callRt
+        rcases hs with h | h
+        · cases h
+        · exact h
+      · exact nf ho.callFunc
   have e := c.eq
   rw [hr] at e
   suffices h : c.pA = c.pB ∧ ∃ op imm args roots ws', (.Step kind ws : mach_verify.segprod.Op) =
@@ -397,27 +396,17 @@ theorem not_stepAt_check (T : TableOf P g) {q : Usize} {l : U32} (K : CheckAt (P
     ¬ StepAt P g (q.val + 2) :=
   not_stepAt T fun c k hp => noStep_fold K c k hp
 
-/-- **It goes over a packed resolver's**, a tail call's or not (`fold` of `UnwindPos.unwPos_resolver`). -/
+/-- **It goes over a resolver's**, a tail call's or not (`fold` of `UnwindPos.unwPos_resolver`). -/
 theorem not_stepAt_resolver {s : MachEv.State World} (T : TableOf P s.func)
     (uniq : ∀ f : U32, P.tbl.thunkOf f.val = some .applyMfaPacked →
       mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
     (h : AtResolver P s) : ¬ StepAt P s.func (s.m.pc + 2) := by
-  obtain ⟨hcal, q, hq, shape⟩ := h
-  obtain ⟨f, n, hop, hth⟩ : ∃ f n, P.prog.opAt s.func s.m.pc = some (.CallFunc f n) ∧
-      P.tbl.thunkOf f.val = some .applyMfaPacked := by
-    unfold MachEv.AbiTable.calleeAt at hcal
-    split at hcal
-    · cases hcal
-    · cases hcal
-    · rename_i f n hop
-      obtain ⟨k, hk, e⟩ := Option.map_eq_some_iff.mp hcal
-      cases e
-      exact ⟨f, n, hop, hk⟩
-    · cases hcal
-  have hat : (P.W s.func).mf.ops.val[q.val]? = some (.CallFunc f n) := by
+  obtain ⟨⟨cal, hcal, hcr⟩, q, hq, shape⟩ := h
+  obtain ⟨op, hop, ho⟩ := ResolverOp.resOp_of_callee uniq hcal hcr
+  have hat : (P.W s.func).mf.ops.val[q.val]? = some op := by
     rw [← hop, hq]
     simp [MachEv.Prog.opAt, T.code]
-  obtain ⟨l, K⟩ := checkAt_resolver (uniq f hth) hat shape
+  obtain ⟨l, K⟩ := checkAt_resolver ho hat shape
   rw [hq]
   exact not_stepAt_check T K
 

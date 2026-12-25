@@ -498,6 +498,27 @@ def resumes (P : WProg World) : List WCut :=
 def conts (P : WProg World) : List (Option WCut) :=
   none :: (P.ulens.map fun L => some (.unwind L)) ++ (resumes P).map some
 
+/-- The entry cuts of the program's functions. -/
+def entries (P : WProg World) : List WCut :=
+  (List.range P.nfun).map fun h => .cut h (P.entry h)
+
+/-- **Where the owed step of a waiting source can land** in the program: a caller's resume point (the call returned), or
+a function's entry (a tail resolver found an export, and the exit's last op jumps to it). -/
+def lands (P : WProg World) : List WCut :=
+  resumes P ++ entries P
+
+/-- Where the last step of a waiting source's piece can land: a return's continuations, or a function's entry. -/
+def lconts (P : WProg World) : List (Option WCut) :=
+  conts P ++ (entries P).map some
+
+theorem none_mem_lconts (P : WProg World) : none ∈ lconts P :=
+  List.mem_append_left _ (List.mem_append_left _ (List.mem_cons_self ..))
+
+theorem lands_mem_lconts {P : WProg World} {w : WCut} (h : w ∈ lands P) : some w ∈ lconts P := by
+  rcases List.mem_append.mp h with h | h
+  · exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map_of_mem h))
+  · exact List.mem_append_right _ (List.mem_map_of_mem h)
+
 /-- The pieces of one piece start: copied per callee or per continuation at a call / tail /
 return end. -/
 def piecesAt (P : WProg World) (g : Nat) (p : CPath) (s : Nat) : List CPath :=
@@ -549,7 +570,7 @@ def lefts (P : WProg World) : List WCut :=
     [true, false].map fun b => .left g p.shape.startCut (chOf p s) b
 
 /-- **A piece while the source waits at a tail BIF**: the frame's exit, up to the `Ret`, the only step the source moves
-at (its row returns to the caller, or ends the run). -/
+at (its row returns to the caller, enters an export, or ends the run). -/
 def lpath (P : WProg World) (g : Nat) (p : CPath) (s : Nat) (b : Bool) (k : Option WCut) : CPath where
   shape := { len := nextEnd P g p s + 1 - s, src := fun j => decide (j + 1 = nextEnd P g p s + 1 - s),
              startCut := wc (.left g p.shape.startCut (chOf p s) b), endCut := (k.map wc).getD 0 }
@@ -558,7 +579,7 @@ def lpath (P : WProg World) (g : Nat) (p : CPath) (s : Nat) (b : Bool) (k : Opti
 /-- **The pieces while the source waits at a tail BIF.** -/
 def leftPaths (P : WProg World) : List CPath :=
   (List.range P.nfun).flatMap fun g => (P.paths g).flatMap fun p => (leftStarts P g p).flatMap fun s =>
-    [true, false].flatMap fun b => (conts P).map (lpath P g p s b)
+    [true, false].flatMap fun b => (lconts P).map (lpath P g p s b)
 
 theorem mem_leftStarts {P : WProg World} {g : Nat} {p : CPath} {s : Nat} : s ∈ leftStarts P g p ↔
     s ∈ starts P g p ∧ s ≠ 0 ∧ P.kind g p (nextEnd P g p s) = .ret := by
@@ -582,7 +603,7 @@ theorem mem_lefts {P : WProg World} {w : WCut} : w ∈ lefts P ↔
 
 theorem mem_leftPaths {P : WProg World} {q : CPath} : q ∈ leftPaths P ↔
     ∃ g, g < P.nfun ∧ ∃ p ∈ P.paths g, ∃ s ∈ starts P g p, s ≠ 0 ∧ P.kind g p (nextEnd P g p s) = .ret ∧
-      ∃ b, ∃ k ∈ conts P, q = lpath P g p s b k := by
+      ∃ b, ∃ k ∈ lconts P, q = lpath P g p s b k := by
   constructor
   · intro h
     obtain ⟨g, hg, h⟩ := List.mem_flatMap.mp h
@@ -722,12 +743,46 @@ theorem realized_oweL (P : WProg World) (σs : State World) (h : oweL P σs ≠ 
     exact (List.dropLast_prefix tr).filter _
   · exact absurd rfl h
 
-/-- **The stack relation while the source waits at a tail BIF**: `Stack`, at the process its next step leads to. The
-target has made the builtin's call, so its world is ahead of the source's; `Stack` compares it with the world after
-the step the source owes. At the end of the run (`.done`) no state comes after and the process is only said to exist. -/
-def StackL (P : WProg World) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
+/-- **The callees that resolve a dynamic call**: the packed thunk (of a builtin's name) and `ApplyMfa` itself. Each
+answers `beamc_xret`, an exported function's x-entry, or `0` (`RunInd.Answer`). -/
+def ResolverCallee (c : MachEv.Callee) : Prop := c = .thunk .applyMfaPacked ∨ c = .rt .ApplyMfa
+
+/-- **The machine is past a tail resolver's failure check**: at its `FrameExit` or at the `TailJmpInd` after it. -/
+def AtTailExit (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ q : Aeneas.Std.Usize,
+    BeamcCore.CertCheck.mach_verify.segprod.tail_mfa_at (P.W s.func).p0 (P.W s.func).mf q = Aeneas.Std.Result.ok true ∧
+    (∃ c, P.tbl.calleeAt P.prog s.func q.val = some c ∧ ResolverCallee c) ∧
+    (s.m.pc = q.val + 3 ∨ s.m.pc = q.val + 4)
+
+/-- **The machine is about to enter the function at `(m, pc)`** by its x-entry with the arguments `vs`, in the place of
+the running one: it is at a tail resolver's exit, the resolver's answer in the return register is that function's
+x-entry, and the x registers represent the arguments (`XEnter.xentered_contract` is the contract it enters with). -/
+def EnterW (P : WProg World) (mabi : MachEv.Abi) (σt : MachEv.State World) (m pc : Nat) (vs : List FullVal) : Prop :=
+  AtTailExit P σt ∧ ∃ h, h < P.nfun ∧ P.prog.funcAt (σt.m.regs P.arch.retReg) = some h ∧ m = (P.X h).m ∧
+    pc = (P.X h).base ∧ vs.length = (P.X h).f.param_types.val.length ∧
+    ∀ j (h1 : j < (P.X h).f.param_types.val.length) (h3 : j < vs.length),
+      LaneRepr (MachEv.heapView P.arch P.prog σt) (P.X h).f.param_types.val[j] (MachEv.xWord mabi σt j) vs[j]
+
+/-- **What the resolver's answer must be for the step the source owes** (TAIL-MFA). Where that step enters an exported
+function, the machine is about to enter it too (`EnterW`). A `TailCallApply` waits only at a tail resolver's exit, and
+its step enters a function, or the resolver ran a builtin and answered `beamc_xret`. -/
+def TailW (P : WProg World) (mabi : MachEv.Abi) (σs : State World) (σt : MachEv.State World) : Prop :=
+  (∀ evs m pc vs, low P.runtime P.code σs = .next evs (BeamcProofs.CertCheck.TailVals.entered P.runtime σs m pc vs) →
+      EnterW P mabi σt m pc vs) ∧
+    (BeamcProofs.CertCheck.CutWalk.AtApply (P.X σt.func) σs → AtTailExit P σt ∧
+      ((∃ evs m pc vs, low P.runtime P.code σs =
+          .next evs (BeamcProofs.CertCheck.TailVals.entered P.runtime σs m pc vs)) ∨
+        σt.m.regs P.arch.retReg = P.prog.xret))
+
+/-- **The stack relation while the source waits at its last row**: `Stack`, at the process its next step leads to. The
+target has made the row's call, so its world is ahead of the source's; `Stack` compares it with the world after
+the step the source owes. At the end of the run (`.done`) no state comes after and the process is only said to exist.
+`TailW`: at a tail resolver's exit the answer is the one the source's step needs. -/
+def StackL (P : WProg World) (mabi : MachEv.Abi)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (ks : List (Kont World)) (σs : State World) (σt : MachEv.State World) : Prop :=
-  ∃ pr, Stack ks { σs with process := pr } σt ∧ ∀ tr σ', low P.runtime P.code σs = .next tr σ' → σ'.process = pr
+  ∃ pr, Stack ks { σs with process := pr } σt ∧ (∀ tr σ', low P.runtime P.code σs = .next tr σ' → σ'.process = pr) ∧
+    TailW P mabi σs σt
 
 /-- **The word that a location of the caller at its call holds at `t`**, in the activation with entry words `eC`: a
 stack word in place, a callee-saved register's as its entry word. -/
@@ -810,7 +865,7 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
         EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch (fun _ => 0)) ch.length k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
           (shiftCh ch (fun _ => 0)) ch.length σs (R.T.st k.1) ∧
-        Stacked P mabi R (StackL P Stack) eC ks σs k ∧
+        Stacked P mabi R (StackL P mabi Stack) eC ks σs k ∧
         LeftAll (P.X g) c (shiftCh ch (fun _ => 0)) ch.length
   | none => False
 
@@ -833,7 +888,7 @@ def WInv {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
   | some (.left g c ch _) => ∃ k0 eC pin ks, R.Trav g c k0 (ch.length + i) k ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch π) (ch.length + i) k ∧
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c (shiftCh ch π)
-        (ch.length + i) σs (R.T.st k.1) ∧ Stacked P mabi R (StackL P Stack) eC ks σs k ∧
+        (ch.length + i) σs (R.T.st k.1) ∧ Stacked P mabi R (StackL P mabi Stack) eC ks σs k ∧
       LeftAll (P.X g) c (shiftCh ch π) (ch.length + i)
   | none => False
 
@@ -1637,7 +1692,7 @@ theorem startOb_whole (P : WProg World) (mabi : MachEv.Abi)
       have hse : s ≤ nextEnd P g p s := by
         rcases nextEnd_cases P g p (s := s) (by omega) with ⟨a, -, -⟩ | h <;> omega
       exact ⟨lpath P g p s b none, List.mem_append_right _ (List.mem_append_right _
-          (mem_leftPaths.mpr ⟨g, hg', p, hp, s, hs, h0, hkr, b, none, List.mem_cons_self .., rfl⟩)),
+          (mem_leftPaths.mpr ⟨g, hg', p, hp, s, hs, h0, hkr, b, none, none_mem_lconts P, rfl⟩)),
         rfl, by show 0 < nextEnd P g p s + 1 - s; omega, fun j hj => absurd hj (Nat.not_lt_zero j)⟩
 
 /-! ## The step on the whole-program instance -/
@@ -1726,13 +1781,14 @@ def StepW (P : WProg World) (mabi : MachEv.Abi)
 /-- **The steps while the source waits at a tail BIF** (named premise, TAIL-BIF-LAST): the target runs the frame's
 exit. The path it follows ends in a return (`.ret` at its next piece end). A **plain** step is silent and the source
 stays, still at its row. At the **return** the source makes its row's step: it returns to the caller, whose `resume`
-contract holds, or the row ends the run, where the source stays and the target stops; what was owed is settled. -/
+contract holds, or tail-calls the export its resolver found, whose entry contract holds (`lands`), or the row ends the
+run, where the source stays and the target stops; what was owed is settled. -/
 def StepL (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop) : Prop :=
   ∀ g eC pin c π i σs k ev k' ks k0, g < P.nfun → R.Trav g c k0 i k → EmptyPos (P.X g) (P.W g) R.Cut c π i k →
     Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs (R.T.st k.1) →
     LeftAll (P.X g) c π i →
-    Stacked P mabi R (StackL P Stack) eC ks σs k → (∃ p ∈ P.paths g, Extends p c π i) →
+    Stacked P mabi R (StackL P mabi Stack) eC ks σs k → (∃ p ∈ P.paths g, Extends p c π i) →
     (semW P mabi R).tgtStep k ev k' →
     ∃ p ∈ P.paths g, Extends p c π i ∧ P.kind g p (nextEnd P g p i) = .ret ∧
       (P.kind g p i = .plain → (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
@@ -1741,14 +1797,14 @@ def StepL (P : WProg World) (mabi : MachEv.Abi)
         LeftAll (P.X g) c (push π i (p.choice i)) (i + 1) ∧
         ∃ eC' pin', Inv (P.X g) eC' pin' (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
             (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
-          Stacked P mabi R (StackL P Stack) eC' ks σs k') ∧
+          Stacked P mabi R (StackL P mabi Stack) eC' ks σs k') ∧
       (P.kind g p i = .ret → ∃ σs' evs,
         ((semW P mabi R).SrcPlus σs evs σs' ∨
           (σs' = σs ∧ evs = [] ∧ wdepthT R k' < wdepthT R k)) ∧
         (((wholeChecked P mabi R Stack).Exit σs' k' ∧
             eraseInternalEvents (List.append (oweL P σs) ev) =
               eraseInternalEvents (List.append evs (preOf P σs'))) ∨
-          ∃ w ∈ resumes P, (wholeChecked P mabi R Stack).Contract (wc w) σs' k' ∧
+          ∃ w ∈ lands P, (wholeChecked P mabi R Stack).Contract (wc w) σs' k' ∧
             eraseInternalEvents (List.append (oweL P σs) ev) = eraseInternalEvents (evs : Trace)))
 
 /-- **The propagation code's steps** (named premise, EXC-UNWIND-MULTI; owner LV with E2-PPROP):
@@ -1883,7 +1939,7 @@ theorem left_inv_iff (P : WProg World) (mabi : MachEv.Abi)
         EmptyPos (P.X g) (P.W g) R.Cut p0.shape.startCut (splice p0 s π) (s + m) k ∧
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) p0.shape.startCut
           (splice p0 s π) (s + m) σs (R.T.st k.1) ∧
-        Stacked P mabi R (StackL P Stack) eC ks σs k ∧
+        Stacked P mabi R (StackL P mabi Stack) eC ks σs k ∧
         LeftAll (P.X g) p0.shape.startCut (splice p0 s π) (s + m) := by
   show WInv P R Stack _ π m σs k ↔ _
   simp only [WInv, dec_wc, shiftCh_splice, chOf_length]
@@ -2003,6 +2059,13 @@ theorem oweW_mem_resumes (P : WProg World) {w : WCut} (hw : w ∈ resumes P) (σ
   obtain ⟨g, -, p, -, s, -, -, rfl⟩ := by simpa [resumes] using hw
   exact oweW_resume P _ _ _ σs σt
 
+theorem oweW_mem_lands (P : WProg World) {w : WCut} (hw : w ∈ lands P) (σs : State World)
+    (σt : Nat × Nat) : oweW P (some (wc w)) σs σt = [] := by
+  rcases List.mem_append.mp hw with hw | hw
+  · exact oweW_mem_resumes P hw σs σt
+  · obtain ⟨h, -, rfl⟩ := List.mem_map.mp hw
+    exact oweW_cut P _ _ σs σt
+
 theorem oweW_cases (P : WProg World) (c : Option Nat) (σs : State World)
     (σt : Nat × Nat) : oweW P c σs σt = [] ∨ oweW P c σs σt = preOf P σs ∨ oweW P c σs σt = oweL P σs := by
   cases c with
@@ -2068,7 +2131,7 @@ theorem stepOb_left (P : WProg World) (mabi : MachEv.Abi)
   have hke : s + i ≤ nextEnd P g p s := le_nextEnd P (by omega) hpk pplain
   have hkr' : P.kind g p (nextEnd P g p s) = .ret := by
     rw [nextEnd_shift P (Nat.le_add_right s i) hpk pplain]; exact hpr
-  have memL : ∀ k ∈ conts P, lpath P g p s b k ∈ (wholeChecked P mabi R Stack).paths := fun k hk =>
+  have memL : ∀ k ∈ lconts P, lpath P g p s b k ∈ (wholeChecked P mabi R Stack).paths := fun k hk =>
     List.mem_append_right _ (List.mem_append_right _
       (mem_leftPaths.mpr ⟨g, hg, p, hp, s, hsp, hs0, hkr', b, k, hk, rfl⟩))
   have ext : ∀ k, Extends (lpath P g p s b k) (wc (.left g p0.shape.startCut (chOf p0 s) b)) π i := fun k =>
@@ -2081,7 +2144,7 @@ theorem stepOb_left (P : WProg World) (mabi : MachEv.Abi)
   · obtain ⟨her, hd, hnc, hat', hla', eC', pin', hI', hks'⟩ := hplain hkp
     have hne : nextEnd P g p s ≠ s + i := fun h => by rw [h, hkp] at hkr'; cases hkr'
     have hlt : i + 1 < (lpath P g p s b none).shape.len := by show i + 1 < nextEnd P g p s + 1 - s; omega
-    refine ⟨lpath P g p s b none, memL none (List.mem_cons_self ..), ext none, σs, [], ?_, ?_⟩
+    refine ⟨lpath P g p s b none, memL none (none_mem_lconts P), ext none, σs, [], ?_, ?_⟩
     · have hsrc : (lpath P g p s b none).shape.src i = false :=
         decide_eq_false (by show ¬ i + 1 = nextEnd P g p s + 1 - s; omega)
       rw [if_neg (by simp [hsrc])]
@@ -2106,21 +2169,20 @@ theorem stepOb_left (P : WProg World) (mabi : MachEv.Abi)
     have nl : ∀ k, ¬ i + 1 < (lpath P g p s b k).shape.len := fun k => by
       show ¬ i + 1 < nextEnd P g p s + 1 - s; omega
     rcases hend with ⟨hx, heq⟩ | ⟨w, hw, hC, heq⟩
-    · refine ⟨lpath P g p s b none, memL none (List.mem_cons_self ..), ext none, σs', evs, ?_, ?_⟩
+    · refine ⟨lpath P g p s b none, memL none (none_mem_lconts P), ext none, σs', evs, ?_, ?_⟩
       · rw [if_pos (hsrc none)]; exact hmv
       · rw [if_neg (nl none)]
         refine .inr ⟨hx, ?_⟩
         change (semW P mabi R).erase (List.append (oweW P (some (wc (.left _ _ _ _))) σs σt) ev) =
           (semW P mabi R).erase (List.append evs (preOf P σs'))
         rw [oweW_left]; exact heq
-    · refine ⟨lpath P g p s b (some w), memL _ (List.mem_cons_of_mem _
-        (List.mem_append_right _ (List.mem_map_of_mem hw))), ext _, σs', evs, ?_, ?_⟩
+    · refine ⟨lpath P g p s b (some w), memL _ (lands_mem_lconts hw), ext _, σs', evs, ?_, ?_⟩
       · rw [if_pos (hsrc _)]; exact hmv
       · rw [if_neg (nl _)]
         refine .inl ⟨hC, ?_⟩
         change (semW P mabi R).erase (List.append (oweW P (some (wc (.left _ _ _ _))) σs σt) ev) =
           (semW P mabi R).erase (List.append evs (oweW P (some (wc w)) σs' σt'))
-        rw [oweW_left, oweW_mem_resumes P hw σs' σt']
+        rw [oweW_left, oweW_mem_lands P hw σs' σt']
         exact heq.trans (erase_append_nil _).symm
 
 /-- **The step obligation on the whole-program instance** from the per-function step by kind

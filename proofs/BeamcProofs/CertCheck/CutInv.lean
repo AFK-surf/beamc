@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.CutStart
 import BeamcProofs.CertCheck.SrcTrace
 import BeamcProofs.CertCheck.SegprodLinkWalk
+import BeamcProofs.CertCheck.TailEntry
 import BeamcProofs.RouteB.E2.Unentered
 import BeamcProofs.CertCheck.PendPin
 import BeamcProofs.CertCheck.FactDefs
@@ -227,15 +228,21 @@ def EndOp : beamc_core.mach.MachOp → Prop
   | _ => False
 
 /-- **A tail resolver call** (`segprod.rs` `TailMfa`, `tail_mfa_at`): `CallFunc` on the packed
-resolver thunk followed by `CmpRI cret, 0; Jcc Eq prop; FrameExit; TailJmpInd cret`; the call
+resolver thunk, or `CallRt ApplyMfa`, followed by `CmpRI cret, 0; Jcc Eq prop; FrameExit; TailJmpInd cret`; the call
 pushes its `Barrier`, the `FrameExit`'s `Float` and `End Return`, and returns `Done`. -/
 def TailRes (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms) : Prop :=
-  c.r = .Ok .Done ∧ ∃ (func k : Std.U32) (l n : Std.U32),
-    mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func ∧ c.op = .CallFunc func k ∧
+  c.r = .Ok .Done ∧ BeamcProofs.RouteB.E2.ResOp c.op ∧ ∃ (l n : Std.U32),
     W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI c.pB.ri.cret 0#i32) ∧
     W.mf.ops.val[c.pos.val + 2]? = some (.Jcc .Eq l) ∧
     W.mf.ops.val[c.pos.val + 3]? = some (.FrameExit n) ∧
     W.mf.ops.val[c.pos.val + 4]? = some (.TailJmpInd c.pB.ri.cret)
+
+/-- Its shape, as the producer checked it. -/
+theorem tailRes_mfa {W : SegCalls} {c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms} (h : TailRes W c) :
+    mach_verify.segprod.tail_mfa_at c.pB W.mf c.pos = ok true := by
+  have e := c.eq
+  rw [h.1] at e
+  exact (BeamcProofs.RouteB.E2.one_op_tailRes h.2.1 e).1
 
 /-- **The walk at a step a tail resolver call pushed after its `Barrier`** (its `Float`, its
 `End Return`; LV 12-22): the result is still in `x_regs[0]`, the return register holds
@@ -348,6 +355,45 @@ def SrcGone (X : CutCtx World) (σs : State World) (v : FullVal) : Prop :=
       returnValue σ0 v = .next [] σ') ∨
     σs.stack = [] ∧ ∃ evs, FullSsa.step X.runtime X.code σs = .done (evs ++ [.evReturn v]) (.returned v)
 
+/-- The state at the callee's entry after a tail call: its frame, the caller's own callers, one reduction charged. -/
+def _root_.BeamcProofs.CertCheck.TailVals.entered (runtime : Runtime World) (s : State World) (m pc : Nat)
+    (vs : List FullVal) : State World :=
+  ⟨⟨⟨m, pc⟩, fun n => vs[n]?, [], none⟩, s.stack, (s.charge runtime 1).2.process⟩
+
+/-- **The source's next step enters** the function at `(m, pc)` with the arguments `vs`, in the place of the running
+one: a dynamic tail call (`TailCallApply`) of an exported function. -/
+def SrcEnters (X : CutCtx World) (σs : State World) (m pc : Nat) (vs : List FullVal) : Prop :=
+  ∃ evs, FullSsa.step X.runtime X.code σs = .next evs (BeamcProofs.CertCheck.TailVals.entered X.runtime σs m pc vs)
+
+/-- **How the source leaves the function at its last row** (`LeftTerm`): its next step returns a value of which `q`
+holds, or enters an exported function. -/
+def SrcLeaves (X : CutCtx World) (σs : State World) (q : FullVal → Prop) : Prop :=
+  (∃ v, SrcGone X σs v ∧ q v) ∨ ∃ m pc vs, SrcEnters X σs m pc vs
+
+theorem SrcLeaves.imp {X : CutCtx World} {σs : State World} {q q' : FullVal → Prop} (h : SrcLeaves X σs q)
+    (le : ∀ v, q v → q' v) : SrcLeaves X σs q' :=
+  h.imp_left fun ⟨v, g, hv⟩ => ⟨v, g, le v hv⟩
+
+/-- A step that returns enters no function: it pops the caller's frame. -/
+theorem SrcGone.not_enters {X : CutCtx World} {σs : State World} {v : FullVal} (h : SrcGone X σs v) {m pc : Nat}
+    {vs : List FullVal} : ¬ SrcEnters X σs m pc vs := by
+  rintro ⟨evs, he⟩
+  rcases h with ⟨_, σ0, σ', h, hs0, hr⟩ | ⟨-, _, h⟩
+  · rw [he] at h
+    cases h
+    unfold returnValue returnValues at hr
+    split at hr
+    · cases hr
+    · rename_i hst
+      split at hr
+      · have := congrArg State.stack (TracedStep.next.inj hr).2
+        rw [hs0] at hst
+        simp only [BeamcProofs.CertCheck.TailVals.entered, hst] at this
+        exact absurd (congrArg List.length this) (by simp)
+      · cases hr
+  · rw [he] at h
+    cases h
+
 /-- **The word a tail BIF returned**: node `r` is pinned to a word that represents `v` in the machine's heap
 view. -/
 def LeftWord (hv : BeamcProofs.Sim.HeapView) (npin : Nat → Option (BitVec 64)) (r : Std.U32) (v : FullVal) :
@@ -361,7 +407,9 @@ def AliveNode (ps : certcheck_mach.path_check.P) (ep : Nat) (r : Std.U32) : Prop
 
 /-- **The src side after a barrier paired with a `TailCallBif`** (SRC-TAIL-LEFT): the walk is at its exit `Return r`
 (the accepted src walk's own end: `src_walk`'s answer and arena), every barrier pair consumed, and the source waits at
-that `TailCallBif`, whose step returns `r`'s value `v` (`SrcGone`); the target still has its frame exit and return to
+that `TailCallBif`, whose step returns `r`'s value `v` (`SrcGone`), or at a `TailCallApply` whose step enters an
+exported function
+(`SrcEnters`); the target still has its frame exit and return to
 run. A tail call's result has no SSA value, so `r` is a `Fresh` node, without a meaning in `Es` (`SrcFreshNone`); that
 its word represents `v` is `rv` (`LeftWord`), known while `r` is alive: a barrier that does not collect keeps it, and
 after a collection (which may move the value) no `Fresh` node is alive (`gc_fresh_dead`), so the checker no longer
@@ -373,10 +421,10 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     (ep : Nat) (rv : Std.U32 → FullVal → Prop) : Prop :=
   ∃ (hpx : pi.val < X.cert.paths.val.length) (bu : Std.Usize) (sb : BeamcCore.Opt.ssa.SsaBlock)
     (arZ arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psZ psS : certcheck_mach.path_check.P) (arm : Std.U32)
-    (w w' : Std.U64) (rs : alloc.vec.Vec Std.U32) (r : Std.U32) (Es : Env) (v : FullVal),
+    (w w' : Std.U64) (rs : alloc.vec.Vec Std.U32) (r : Std.U32) (Es : Env),
     X.f.blocks.val[bu.val]? = some sb ∧
     (SrcRows X pi (cutBlock X c) arS0 psS0 wS0 bu.val sb.instrs.val.length arZ psZ ∧
-      (∃ m fn args, sb.term = .TailCallBif m fn args) ∧
+      BeamcProofs.SsaSym.Ext.LeftTerm sb.term ∧
       ∀ hpc : pi.val < X.cert.cut.paths.val.length, X.cert.cut.paths.val[pi.val].f_blocks.val ≠ []) ∧
     certcheck_mach.path_check.src_term arZ X.f X.cert.paths.val[pi.val] psZ bu arm w =
       ok (.Exit (.Return rs), arS, psS, w') ∧ rs.val = [r] ∧
@@ -385,11 +433,12 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     BeamcProofs.RouteB.Cut.Word.ArOK X.linked arS ∧ arS0.nodes.val <+: arS.nodes.val ∧
     BeamcProofs.SsaSym.Ext.Log psS = BeamcProofs.SsaSym.Ext.Log psS0 ∧
     BeamcProofs.SsaSym.TypedOps X.f (absArena arS) ∧
-    (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) ∧ (AliveNode psT ep r → rv r v) ∧ SrcGone X σs v ∧
+    (∃ k, arS.nodes.val[r.val]? = some (.Fresh k)) ∧ SrcLeaves X σs (fun v => AliveNode psT ep r → rv r v) ∧
     EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
     BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
     BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
     BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧ X.SrcNames Es ∧
+    σs.frame.point.pc = blockPc X.f X.base bu.val + sb.instrs.val.length ∧
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) fo arE psE wE,
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
         psS0 wS0 = ok (fo, arE, psE, wE) → fo = .Exit (.Return rs) ∧ arE = arS
@@ -454,11 +503,11 @@ theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci 
     {ep : Nat} {rv rv' : Std.U32 → FullVal → Prop} (h : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv)
     (le : ∀ r v, rv r v → rv' r v) : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv' := by
   intro arS0 psS0 wS0 hs
-  rcases h arS0 psS0 wS0 hs with h | ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, g1, g2, g3, g4,
+  rcases h arS0 psS0 wS0 hs with h | ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, g1, g2, g3, g4,
     g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩
   · exact .inl h
-  · exact .inr ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, g1, g2, g3, g4, g5, g6, g7, g8, g9,
-      g10, g11, g12, fun a => le r v (g13 a), g14⟩
+  · exact .inr ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, g1, g2, g3, g4, g5, g6, g7, g8, g9,
+      g10, g11, g12, g13.imp fun v h a => le r v (h a), g14⟩
 
 /-- **What the walk knows of its epoch's heap view** `v` at the state `(ar, st)` (ZONE-ALLOC (2), BRANCH-FACTS):
 the heap zone has every word `v` reads, so every word of an object a term named when the epoch opened
