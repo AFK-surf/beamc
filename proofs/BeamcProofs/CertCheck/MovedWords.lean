@@ -111,7 +111,7 @@ theorem epoch_view_spec {ps q : P} {e : U32} {seed : Slice (U32 × U32)}
   obtain ⟨v1, ha, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v2, hp, h⟩ := (bind_eq_ok _ _ _).mp h
   have ev := BeamcProofs.RouteB.Cut.Wexpand.to_vec_val hv
-  have ep : v2.val = [(e, v1)] := by simpa using push_ok _ _ _ hp
+  have ep : v2.val = [(e, v1)] := by simpa using BeamcProofs.CertCheck.ArenaOk.vec_push_val hp
   refine ⟨l, v1, hl, ha, ?_⟩
   split at h
   · rename_i he
@@ -246,7 +246,7 @@ theorem Epochs.named (G : Epochs f V a ps ep Ev rv hv Mv) {e i w k : U32} (hi : 
     (hw : w ≠ ssa_sym.sym.NONE → LaneRepr (hv e.val) (valLane x) (rv e.val w.val) x) :
     LaneRepr (Ev i.val).view (valLane x) (rv i.val k.val) x := by
   obtain ⟨hm, wne⟩ := name_of_spec h ne
-  have hv1 : i.val = e.val + 1 := BeamcProofs.Ssa.add1_ok _ _ hi
+  have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
   have r := hw wne
   rw [term] at r ⊢
   refine G.link _ hm (by simp only; omega) le x ?_
@@ -261,7 +261,7 @@ theorem view_name_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e
     (h : certcheck_mach.path_check.view_name ar ps q n work = ok (k, a1, work1)) (ne : k ≠ ssa_sym.sym.NONE)
     (fr : Fr a1 a) {x : FullVal} (term : valLane x = .Term) (hx : denote (absArena a) V n.val = some x) :
     LaneRepr (Ev i.val).view (valLane x) (rv i.val k.val) x := by
-  have hv1 : i.val = e.val + 1 := BeamcProofs.Ssa.add1_ok _ _ hi
+  have hv1 : i.val = e.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hi
   have le0 : e.val ≤ ep.val := by omega
   obtain ⟨-, -, -, -, -, -, ee, -, -⟩ := epoch_view_spec hq
   have fs := from_sound G le0 sd hq
@@ -339,7 +339,7 @@ theorem moved_name_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
   obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · cases Result.ok_injective h
-    exact absurd (by simpa using k0e) ne
+    exact absurd (UScalar.eq_of_val_eq (by simpa using k0e)) ne
   · exact view_name_sound G hi le hf qf h ne fr term hx
 
 /-- A pair added to a seed that is right. -/
@@ -481,7 +481,7 @@ theorem moved_words_sound (G : Epochs f V a ps ep Ev rv hv Mv) {ar a1 : Arena} {
     obtain ⟨⟨m1, ar1, w1⟩, hs, step⟩ := (bind_eq_ok _ _ _).mp step
     obtain ⟨e1, h1, step⟩ := (bind_eq_ok _ _ _).mp step
     cases Result.ok_injective step
-    have ev : e1.val = e0.val + 1 := BeamcProofs.Ssa.add1_ok _ _ h1
+    have ev : e1.val = e0.val + 1 := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ h1
     have lt' : e0.val < ep.val := lt
     have le1 : e1.val ≤ ep.val := by omega
     refine ⟨le1, fun frN => ?_⟩
@@ -530,12 +530,9 @@ theorem view_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) {seed : Slice (U32 ×
 /-- **An accepted `moved_is` finds a word of the value** (MOVED-OK). -/
 theorem moved_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) : MovedIsSound V (rv ep.val) a ps ep (hv ep.val) := by
   intro ar a1 v got work work1 h fr x hx
-  obtain ⟨-, gne, -⟩ := moved_is_leaf h
+  obtain ⟨vne, gne, -⟩ := moved_is_leaf h
   unfold certcheck_mach.path_check.moved_is at h
-  split at h
-  · cases Result.ok_injective h
-  split at h
-  · cases Result.ok_injective h
+  rw [if_neg vne, if_neg gne] at h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · cases Result.ok_injective h
