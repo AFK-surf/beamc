@@ -246,7 +246,7 @@ theorem placed_select {spec : LiftAdmit.OpSpec} (specOp : spec.opcode = 59 ∨ s
   have opcode16 : ins.opcode = 59#u16 ∨ ins.opcode = 60#u16 :=
     specOp.imp (fun o => UScalar.eq_of_val_eq (by simpa using o)) (fun o => UScalar.eq_of_val_eq (by simpa using o))
   have notStuck := safe_not_stuck safe reached
-  obtain ⟨_, _, operandEq, _, _⟩ := LiftB0Select.decode_select opcode16 args subj decoded
+  obtain ⟨_, operandEq⟩ := LiftB0Select.decode_select_x opcode16 args subj decoded
   have jumpNext : ∀ (st : State World) (target : Nat),
       ∃ tr s', FullMachine.jump runtime st target = .next tr s' := by
     intro st target

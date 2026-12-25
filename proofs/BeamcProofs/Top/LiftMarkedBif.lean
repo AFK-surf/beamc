@@ -756,8 +756,9 @@ theorem typed_of_shape {runtime : Runtime World} (shape : LiftFamilySites.Progra
     (names : runtime.atomNames = real.link.names) {entry s : State World} (clean : LiftCleanEntry.CleanEntry entry)
     {f a pc : Nat} (exported : real.folded.tables.exports entry.frame.point.modAtom f a = .function pc)
     (starts : entry.frame.point.pc = pc)
-    (reached : BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable (LiftGuard.sourceStep runtime real.folded)
-      entry s) : BeamcProofs.Sim.BeamToSsa.LiftHeldRegs.StateHeld (Held real) s :=
+    (reached : BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable
+      (resumeStep (LiftGuard.sourceStep runtime real.folded)) entry s) :
+    BeamcProofs.Sim.BeamToSsa.LiftHeldRegs.StateHeld (Held real) s :=
   typed_reachable ⟨shape.toPlainBytecode, shape.ranges⟩ (marked_returns names) clean exported starts reached
 
 end BeamcProofs.Top.LiftMarkedBif

@@ -87,11 +87,11 @@ structure PlacedAt {World : Type} (runtime : Runtime World) (core : ssa.SsaProgr
   setting : Setting runtime core real lifted folded
   shape : ProgramShape real.beam
   /-- The runtime's BIF table (TCB row `R-RT-BIFTABLE`). -/
-  bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names
+  bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names
   clean : CleanEntry entry
   exported : ExportedEntry folded entry
   safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry
-  reached : Reachable (LiftGuard.sourceStep runtime folded) entry s
+  reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s
   agree : StatesAgree core lifted s t
   uncaught : s.frame.caught = none
   site : FramePlacement core s.frame t.frame
@@ -139,9 +139,9 @@ def PieceSites : Prop :=
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry s t s' : State World)
     (events : Trace) (instruction : LiftGuard.SourceInstruction),
     Setting runtime core real lifted folded → ProgramShape real.beam →
-    LiftVisibleExports.OtpBifTableN real.link real.link.names → CleanEntry entry →
+    LiftVisibleExports.BifFirstExactN real.link real.link.names → CleanEntry entry →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
-    Reachable (LiftGuard.sourceStep runtime folded) entry s →
+    Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s →
     folded.fetch s.frame.point = some instruction →
     instrFamily instruction = .binary →
     StatesAgree core lifted s t →
@@ -341,9 +341,9 @@ theorem placed_or_piece {World : Type} {runtime : Runtime World} {core : ssa.Ssa
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     {entry s t : State World} {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
-    (bifs : LiftVisibleExports.OtpBifTableN real.link real.link.names) (clean : CleanEntry entry)
+    (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
     (exported : ExportedEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
-    (reached : Reachable (LiftGuard.sourceStep runtime folded) entry s)
+    (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (agree : StatesAgree core lifted s t) (fetched : folded.fetch s.frame.point = some instruction)
     (family : PlacedFamily (instrFamily instruction)) :
     (∃ op, Nonempty (PlacedAt runtime core real lifted folded entry s t op instruction)) ∨

@@ -112,8 +112,8 @@ family of the source instruction (`instrFamily`, a total classification), one ob
 | `arith` | moves, integer / float arithmetic, tuple and cons data, type tests, `SourceGuard`, `SourceData` | Front C |
 | `call` | local / external / fun calls, `apply`, `ret`, `makeFun`, closures | Front C |
 | `frame` | `redsCheck`, `gcSafepoint`, `nilFill`, `SourceTrim` | Front C |
-| `try` | try / catch enter, end, case, `raise`, `reRaise`, `rawRaise`, `buildStacktrace`, `SourceRaise` | G4-try |
-| `receive` | `waitTimeout`, `send`, the receive markers, `loopRec`, `recvNext`, `removeMessage`, `recvTimeout` | C2 |
+| `try` | try / catch enter, end, case, `raise`, `reRaise`, `rawRaise`, `buildStacktrace`, `SourceRaise` | Front C |
+| `receive` | `waitTimeout`, `send`, the receive markers, `loopRec`, `recvNext`, `removeMessage`, `recvTimeout` | Front C |
 | `binary` | `bs*`, `callSizeBif` (`tuple_size`, `byte_size`, `bit_size`, `trunc`, `round`, `ceil`, `floor`) | C3 |
 | `map` | `putMapAssoc`, `putMapExact`, `getMapElements`, `hasMapFields` | C3 |
 | `select` | `SourceSelect` (`select_val`, `select_tuple_arity`) | C3 |
@@ -123,8 +123,8 @@ family of the source instruction (`instrFamily`, a total classification), one ob
 `nif_start` (#1248) becomes its own family `nif` (F-B) when #1248 lands.
 
 Each owner proves `FamilySites fam` (`Top/LiftFamilySites`) over every program of `ProgramShape`: the only
-premises are `Setting` (the program is a real lifter output inside the fragment, linked), that shape (its size,
-literals, tables and labels; it refuses no opcode), the runtime's BIF table (`OtpBifTableN`, TCB row
+premises are `Setting` (the program is a real lifter output inside the fragment, linked), that shape (its
+fields say what each clause is; it refuses no opcode), the runtime's BIF table (`BifFirstExactN`, TCB row
 `R-RT-BIFTABLE`), a booted entry, its safety and the facts of the step itself. The usual proof: case on the
 instruction; use `Setting` and the per-row lemmas of `LiftLinkedSites` (`LinkedLift.jump_site`,
 `.arithmetic_site`, `.frame_site`,
