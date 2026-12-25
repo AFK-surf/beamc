@@ -142,6 +142,15 @@ theorem dull_callee {s : MachEv.State World} {op : beamc_core.mach.MachOp} (hop 
     exact .inr (Option.some.inj h).symm
   · exact absurd rfl (d.1 _ _)
 
+/-- Such an op calls no resolver. -/
+theorem dull_notRes {s : MachEv.State World} {op : beamc_core.mach.MachOp} (hop : opOf P s = some op) (d : Dull op) :
+    ¬ ∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ CutWhole.ResolverCallee c := by
+  rintro ⟨c, h, hr⟩
+  rcases dull_callee hop d h with ⟨y, q, rfl⟩ | rfl
+  · rcases hr with e | e <;> cases e
+    rcases q with q | q | q <;> cases q
+  · rcases hr with e | e <;> cases e
+
 section Table
 variable {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
   {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack exportOf)
@@ -231,7 +240,7 @@ theorem np_dull {st : Nat → MachEv.State World} {i : Nat} (np : ¬ InProp P st
       · exact (dull_table htbl (dull_callee hop d hc)).2 hs
   · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
     · exact np (.inr ⟨m, h, by omega, hr, z⟩)
-    · rcases dull_callee hop d hr.1 with ⟨_, -, e⟩ | e <;> cases e
+    · exact dull_notRes hop d hr.1
 
 /-- **Over such ops and no unwinding jump the run stays in the function and outside `Raising`.** -/
 theorem land (hP : ProducerOf P) {R : WRun P mabi} {k n : Nat} (hle : k ≤ n) (hin : InLen R.T.len n)
@@ -344,7 +353,7 @@ theorem land_op {ci : Usize} (hs : ci.val < (P.X g).segs.val.length) {j : Nat}
       rw [hfi, nst cd l (Option.some.inj (hopi.symm.trans h))] at hsb
       cases Result.ok_injective hsb
     · rintro ⟨h, -⟩
-      rcases dull_callee hopi dl h with ⟨_, -, e⟩ | e <;> cases e
+      exact dull_notRes hopi dl h
   obtain rfl : k' = i + 1 := by
     rcases Nat.lt_or_ge (i + 1) k' with h | h
     · exact absurd hB1 (nB _ (by show k < i + 1; omega) h)

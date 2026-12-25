@@ -481,7 +481,7 @@ theorem kept_branch (CL : CutLabels P g) (hf : (R.T.st k.1).func = g) {ci : Usiz
         cases h
         rw [hfi, hst] at hsb
         cases Result.ok_injective hsb
-      · rintro ⟨h, -⟩
+      · rintro ⟨⟨_, h, -⟩, -⟩
         rw [hfi, hpi, off] at h
         cases h
   exact kept_off htbl (op := .Jcc cond l) hk' hev hin hsi (by rw [hf]; exact hopc) (by rw [hf]; exact off) nofun nofun
@@ -556,7 +556,7 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
           unfold opOf at h
           rw [hfi, hpi, hopc] at h
           exact nj _ _ (Option.some.inj h)
-        · rintro ⟨h, -⟩
+        · rintro ⟨⟨_, h, -⟩, -⟩
           rw [hfi, hpi, off] at h
           cases h
     exact kept_off htbl (op := c.op) hk' hev hin hsi (by rw [hf]; exact hopc) (by rw [hf]; exact off) nc ni ne nt view
