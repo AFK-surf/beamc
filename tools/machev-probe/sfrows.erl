@@ -208,7 +208,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -273,6 +273,34 @@ bif_direct_rows5() ->
     {bif_direct_rows5, ok}.
 pt_get_tail(K) -> persistent_term:get(K).
 pt_get_tail(K, D) -> persistent_term:get(K, D).
+%% erlang:whereis/1, get/1 (the stored word itself: a map, a binary off the heap, a fun of this module, under a plain key
+%% and under a map; it stays as it is when its key is erased and over a collection), node/0,1, nodes/0, band/2, bor/2 and
+%% bxor/2 (small, wide, no integer), each in a tail position
+bif_direct_rows6() ->
+    true = register(sf_bd_name, self()), Self = self(),
+    Self = whereis_tail(id(sf_bd_name)), undefined = whereis_tail(id(sf_bd_no_name)),
+    badarg = try whereis_tail(id("sf_bd_name")) catch error:R1 -> R1 end, unregister(sf_bd_name),
+    Big = <<0:800>>, V = {bd_map(40, #{}), Big, fun(X) -> {X, Big} end, [1.5, 1 bsl 80]}, H = bd_map(33, #{}),
+    put(sf_bd_dict, V), put(H, [V]),
+    G1 = get_tail(id(sf_bd_dict)), [G2] = get_tail(bd_map(33, #{})), undefined = get_tail(id(sf_bd_no_key)),
+    erase(sf_bd_dict), erase(H), erlang:garbage_collect(),
+    [true, true] = [G =:= V || G <- [G1, G2]],
+    N = node_tail(), N = node_tail(id(self())), N = node_tail(make_ref()), [] = nodes_tail(),
+    badarg = try node_tail(id(sf_bd_name)) catch error:R2 -> R2 end,
+    W = 1 bsl 100,
+    [2, W] = [band_tail(X, Y) || {X, Y} <- [{6, 3}, {W, -1}]], [7, W] = [bor_tail(X, Y) || {X, Y} <- [{6, 3}, {W, 0}]],
+    [5, 0] = [bxor_tail(X, Y) || {X, Y} <- [{6, 3}, {W, W}]],
+    badarith = try band_tail(1, id(a)) catch error:R3 -> R3 end, badarith = try bor_tail(1, id(a)) catch error:R4 -> R4 end,
+    badarith = try bxor_tail(1, id(a)) catch error:R5 -> R5 end,
+    {bif_direct_rows6, ok}.
+whereis_tail(N) -> erlang:whereis(N).
+get_tail(K) -> erlang:get(K).
+node_tail() -> erlang:node().
+node_tail(T) -> erlang:node(T).
+nodes_tail() -> erlang:nodes().
+band_tail(X, Y) -> erlang:'band'(X, Y).
+bor_tail(X, Y) -> erlang:'bor'(X, Y).
+bxor_tail(X, Y) -> erlang:'bxor'(X, Y).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.

@@ -1185,7 +1185,9 @@ fn builtins_answer_through_the_thunks() {
         let map = crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))]);
         // The answer (`_`: a number), or what it raises.
         type Case<'a> = (&'a str, &'a str, Vec<Eterm>, Result<&'a str, (u64, &'a str)>);
-        let cases: [Case; 21] = [
+        p.dict.put(Eterm::OK, Eterm::small(4));
+        let far = crate::term::make_ext_pid(p, crate::atom!("far@host"), 1, 0, 1);
+        let cases: [Case; 34] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1207,6 +1209,19 @@ fn builtins_answer_through_the_thunks() {
             ("ets", "lookup_element", vec![table, Eterm::OK, Eterm::small(2)], Ok("1")),
             ("persistent_term", "get", vec![Eterm::OK], Ok("ok")),
             ("persistent_term", "get", vec![Eterm::small(8), Eterm::TRUE], Ok("true")),
+            ("erlang", "whereis", vec![Eterm::OK], Ok("undefined")),
+            ("erlang", "whereis", vec![Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "get", vec![Eterm::OK], Ok("4")),
+            ("erlang", "get", vec![Eterm::TRUE], Ok("undefined")),
+            ("erlang", "node", vec![], Ok("'nonode@nohost'")),
+            ("erlang", "nodes", vec![], Ok("[]")),
+            ("erlang", "node", vec![other], Ok("'nonode@nohost'")),
+            ("erlang", "node", vec![far], Ok("'far@host'")),
+            ("erlang", "node", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "band", vec![Eterm::small(6), Eterm::small(3)], Ok("2")),
+            ("erlang", "bor", vec![Eterm::small(6), Eterm::small(3)], Ok("7")),
+            ("erlang", "bxor", vec![Eterm::small(6), Eterm::small(3)], Ok("5")),
+            ("erlang", "bxor", vec![Eterm::small(6), Eterm::OK], Err((error, "badarith"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1221,7 +1236,7 @@ fn builtins_answer_through_the_thunks() {
             let arity = args.len();
             // Compiled code reaches the others by name alone.
             let key = direct_key(module, name, arity);
-            assert_eq!(key.is_none(), ["get_module_info", "halt", "load_nif", "nif_error", "display", "put"].contains(&name), "{name}");
+            assert_eq!(key.is_none(), ["get_module_info", "halt", "load_nif", "nif_error", "display", "put", "nodes"].contains(&name), "{name}");
             let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
             let event = [Event::Builtin(format!("{module}:{name}/{arity}"))];
             let changed: &[&str] = if name == "display" { &["output"] } else { &[] };
@@ -2292,6 +2307,36 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
         assert!(p.literal_borrower);
         vec![Eterm::OK, heap::make_tuple(p, &[Eterm::OK, Eterm::small(3)])]
     }),
+    // The caller's own name, another's, one that nobody has, what is no name.
+    ("erlang", "whereis", |p| {
+        assert!(scheduler::register_name(crate::atom!("commute_name"), p.pid()));
+        vec![crate::atom!("commute_name")]
+    }),
+    ("erlang", "whereis", |_| {
+        assert!(scheduler::register_name(crate::atom!("commute_name"), idle_process()));
+        vec![crate::atom!("commute_name")]
+    }),
+    ("erlang", "whereis", |_| vec![Eterm::OK]),
+    ("erlang", "whereis", |_| vec![Eterm::small(1)]),
+    // A term on the heap, under a plain key and under one that is read; none.
+    ("erlang", "get", |_| vec![Eterm::small(1)]),
+    ("erlang", "get", |p| {
+        let [key, same] = [0; 2].map(|_| crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))]));
+        p.dict.put(key, Eterm::small(7));
+        vec![same]
+    }),
+    ("erlang", "get", |_| vec![Eterm::FALSE]),
+    ("erlang", "node", |_| vec![]),
+    ("erlang", "nodes", |_| vec![]),
+    ("erlang", "node", |p| vec![p.pid()]),
+    ("erlang", "node", |p| vec![crate::term::make_ext_pid(p, crate::atom!("far@host"), 1, 0, 1)]),
+    ("erlang", "node", |_| vec![Eterm::OK]),
+    ("erlang", "band", |p| vec![heap::make_int_i128(p, 1 << 100), Eterm::small(-1)]),
+    ("erlang", "band", |_| vec![Eterm::small(1), Eterm::OK]),
+    ("erlang", "bor", |p| vec![heap::make_int_i128(p, 1 << 100), Eterm::small(1)]),
+    ("erlang", "bor", |_| vec![Eterm::OK, Eterm::small(1)]),
+    ("erlang", "bxor", |p| vec![heap::make_int_i128(p, 1 << 100), Eterm::small(-1)]),
+    ("erlang", "bxor", |p| vec![heap::make_float(p, 1.0), Eterm::small(1)]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -2306,7 +2351,8 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
 const ORDER: &str = "BEAMRT_COMMUTE";
 /// The builtins, admitted or next to be, that raise for no argument: each other admitted one has a case that does.
 const NEVER_RAISE: &[(&str, &str, &str)] =
-    &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2")];
+    &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2"),
+      ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0")];
 
 /// A module the program has, with attributes and an MD5 sum.
 fn a_module() -> Eterm {
