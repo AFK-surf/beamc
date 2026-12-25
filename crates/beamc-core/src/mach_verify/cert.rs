@@ -743,21 +743,6 @@ fn export_arities_ok(prog: &LowProgram, f: &SsaFunction) -> bool {
     ok
 }
 
-/// No op of `mf` is `LeaSym _ (Literal _)` (reason 69). Shared with Route B
-/// (`certcheck_mach::check_function_cut`, `CUT_LITERAL_LEA`): neither route models the image's
-/// data relocation for a literal-pool address yet (ISA-DATA-RELOC).
-pub fn no_literal_lea(mf: &PhysMachFunction) -> bool {
-    let mut ok = true;
-    let mut k = 0;
-    while ok && k < mf.ops.len() {
-        if matches!(mf.ops[k], MachOp::LeaSym { sym: SymRef::Literal(_), .. }) {
-            ok = false;
-        }
-        k += 1;
-    }
-    ok
-}
-
 /// Push the literal whose address `op` takes (`LeaSym _ (Literal n)`), if it takes one.
 fn push_literal_lea(op: &MachOp, out: &mut Vec<u32>) {
     if let MachOp::LeaSym { sym: SymRef::Literal(n), .. } = op {
@@ -781,7 +766,8 @@ pub fn literal_leas(mf: &PhysMachFunction) -> Vec<u32> {
 /// Reason 69 on `target`: on x86-64 (the headline's target) a literal-pool address is admitted
 /// when its literal is a pointer literal of the kinds the value proof covers (`lit_admitted`, the
 /// check its row `lit_row` makes too; per op, so the headline reads it of every `LeaSym` of a
-/// literal); elsewhere none is (`no_literal_lea`).
+/// literal); elsewhere none is. Shared with Route B (`certcheck_mach::check_function_cut`,
+/// `CUT_LITERAL_LEA`, and `check_func_struct`).
 pub fn literal_lea_ok(prog: &LowProgram, target: Target, mf: &PhysMachFunction) -> bool {
     let x86 = is_x86_64(target);
     let mut ok = true;
@@ -2721,7 +2707,7 @@ pub fn check_func_struct(
     if !export_arities_ok(prog, f) {
         return Err(CertReject { why: 68, row: 0 });
     }
-    if !no_literal_lea(mf) {
+    if !literal_lea_ok(prog, target, mf) {
         return Err(CertReject { why: 69, row: 0 });
     }
     let mut block_row = alloc::vec::Vec::new();
@@ -4251,8 +4237,8 @@ mod csr_root_tests {
 mod struct_tests {
     use super::check_func_struct;
     use crate::lower_rt::{LowFunction, LowProgram};
-    use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RegAllocSource};
-    use crate::ssa::{BlockId, CallConv, FuncId, SsaBlock, SsaFunction, SsaTerm, ValType};
+    use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RegAllocSource, SymRef};
+    use crate::ssa::{BlockId, CallConv, FuncId, LitNode, SsaBlock, SsaFunction, SsaTerm, ValType};
     use crate::witness::FuncRegAllocWitness;
     use crate::Target;
 
@@ -4339,6 +4325,18 @@ mod struct_tests {
         let bump = mf(alloc::vec![MachOp::AluRI { op: crate::mach::AluOp::Add, dst: 13, imm: 16 }, MachOp::Trap], 0);
         assert_eq!(check_func_struct(&p, 0, t, &bump), Ok(()));
         assert_eq!(check_func_struct(&p, 1, t, &m).map_err(|e| e.why), Err(51));
+        // A literal's address (69): admitted on x86-64 for a literal of covered kinds; refused for
+        // an exported fun, an immediate and an index out of range, and off x86-64 always.
+        let mut q = low();
+        q.atom_table.push(alloc::string::String::from("a"));
+        q.literals.push(LitNode::Small(1));
+        q.literals.push(LitNode::Tuple(alloc::vec![0]));
+        q.literals.push(LitNode::ExternalFun { mod_atom: 0, fun_atom: 0, arity: 0 });
+        for (n, want) in [(0, Err(69)), (1, Ok(())), (2, Err(69)), (3, Err(69))] {
+            let m = mf(alloc::vec![MachOp::LeaSym { dst: 0, sym: SymRef::Literal(n) }, MachOp::Trap], 0);
+            assert_eq!(check_func_struct(&q, 0, t, &m).map_err(|e| e.why), want);
+            assert_eq!(check_func_struct(&q, 0, Target::LinuxAArch64, &m).map_err(|e| e.why), Err(69));
+        }
         // Without a frame: a BEAM call is refused by the depth check (61), a runtime call that needs
         // an aligned stack by 102; the others run.
         let calls = [
