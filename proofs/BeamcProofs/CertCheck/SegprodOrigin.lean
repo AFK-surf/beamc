@@ -705,9 +705,9 @@ set_option maxHeartbeats 3000000 in
 /-- **Layer 2 (`segSound_origin`)**: every step of every segment the producer returns has an
 origin — a successful `one_op` call on `mf`, whose arena is a prefix of the producer's final
 arena. -/
-theorem produce_orig {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+theorem produce_orig {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     SegsOrig mf sigs atoms out.segs.val arF := by
   unfold mach_verify.segprod.produce at h
   rw [bind_eq_ok] at h

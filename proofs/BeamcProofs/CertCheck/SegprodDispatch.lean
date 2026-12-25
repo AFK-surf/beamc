@@ -257,8 +257,9 @@ well-formed arena extending the producer's final one. Uncovered ops (`Covered` f
 premises their owners discharge. -/
 theorem segSound {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
     {atoms : Slice String} {ar arF : SegprodSound.XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+    {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
@@ -292,8 +293,9 @@ set_option maxHeartbeats 1000000 in
 a data step). -/
 theorem segSound_full {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
     {atoms : Slice String} {ar arF : SegprodSound.XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+    {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
