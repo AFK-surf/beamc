@@ -211,7 +211,45 @@ def TgtRuns (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : E
     ∃ RR H, pw pi = pwOf X RR H ci pi ∧ H (i + 1) = MachEv.heapView X.arch X.prog σt' ∧
       RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m
 
-/-- **After a `CallFunc` the walk reads the machine itself** (a tail resolver alone is read otherwise). -/
+/-- **The last step of a call that hands its barrier back** is the barrier's. -/
+theorem lastOf_back {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment} {y y' : WState} {a : SymStep}
+    {cl : Call W.mf W.sigs W.atoms} (S : StepTo W ci s y y' a cl)
+    (I : Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci)) {kind : opt_verify.seg.StepKind}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : cl.r = .Ok (.Step kind ws)) (hop : RetSiteOf.CallOp cl.op) :
+    LastOf cl y.2.2.1.step.val := by
+  refine lastOf_callee S I hr ?_ fun f n t h ht e => ?_
+  · rcases hop with ⟨sym, k, h, -⟩ | ⟨f, n, h, -⟩
+    · exact .inl ⟨sym, k, h⟩
+    · exact .inr (.inr ⟨f, n, h⟩)
+  · rcases hop with ⟨_, _, h', -⟩ | ⟨_, _, h', np⟩ <;> rw [h'] at h <;> cases h
+    subst e
+    exact np ht
+
+/-- **After a call that hands its barrier back the walk reads the machine itself** (a tail resolver alone is read
+otherwise). -/
+theorem seen_back {W : SegCalls} {pin : EntryPin} {ci : Usize} (hs : ci.val < X.segs.val.length)
+    (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci))
+    (sf : SegFwd X.segs.val[ci.val]) {y : WState} {arms : Slice U32} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {psT ps' : certcheck_mach.path_check.P}
+    {step op imm args} (hi : Iter X.segs.val[ci.val] arms y (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) {cl : Call W.mf W.sigs W.atoms}
+    (hc : W.C ci y.2.2.1.step.val = some cl) (hop : RetSiteOf.CallOp cl.op)
+    {σt' : MachEv.State World} (pc : TgtPc X W pin ci σt' (restart ar2 st2 cur2)) :
+    seen X W ci σt' (restart ar2 st2 cur2) = σt' := by
+  obtain ⟨-, _, c2, _, -, -, hc2, -⟩ := pc
+  obtain ⟨a, S⟩ := stepTo_of hi hte (.inl ⟨_, _, _, _, rfl⟩) (I.lt hc2) hc
+  obtain ⟨-, op0, imm0, xs, roots, ws, hr⟩ := hands_barrier hc ne hop
+  have last := lastOf_back S I hr hop
+  obtain ⟨c', hc', -, -, first⟩ := S.follows sf I last
+  unfold seen
+  rw [if_neg]
+  rintro ⟨c3, hc3, -, past⟩
+  rw [hc'] at hc3
+  cases hc3
+  omega
+
+/-- `seen_back` at a `CallFunc`. -/
 theorem seen_func {W : SegCalls} {pin : EntryPin} {ci : Usize} (hs : ci.val < X.segs.val.length)
     (I : Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci))
     (sf : SegFwd X.segs.val[ci.val]) {y : WState} {arms : Slice U32} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -222,22 +260,8 @@ theorem seen_func {W : SegCalls} {pin : EntryPin} {ci : Usize} (hs : ci.val < X.
     (hc : W.C ci y.2.2.1.step.val = some cl) {f n : U32} (hop : cl.op = .CallFunc f n)
     (np : mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f)
     {σt' : MachEv.State World} (pc : TgtPc X W pin ci σt' (restart ar2 st2 cur2)) :
-    seen X W ci σt' (restart ar2 st2 cur2) = σt' := by
-  obtain ⟨-, _, c2, _, -, -, hc2, -⟩ := pc
-  obtain ⟨a, S⟩ := stepTo_of hi hte (.inl ⟨_, _, _, _, rfl⟩) (I.lt hc2) hc
-  obtain ⟨-, op0, imm0, xs, roots, ws, hr⟩ := hands_barrier hc ne (.inr ⟨f, n, hop, np⟩)
-  have last := lastOf_callee S I hr (.inr (.inr ⟨f, n, hop⟩)) fun f' n' t h ht e => by
-    rw [hop] at h
-    cases h
-    subst e
-    exact np ht
-  obtain ⟨c', hc', -, -, first⟩ := S.follows sf I last
-  unfold seen
-  rw [if_neg]
-  rintro ⟨c3, hc3, -, past⟩
-  rw [hc'] at hc3
-  cases hc3
-  omega
+    seen X W ci σt' (restart ar2 st2 cur2) = σt' :=
+  seen_back hs I ne sf hi hte hc (.inr ⟨f, n, hop, np⟩) pc
 
 /-- `seen_func` at a call of a compiled function. -/
 theorem seen_call {W : SegCalls} {pin : EntryPin} {ci : Usize} (hs : ci.val < X.segs.val.length)

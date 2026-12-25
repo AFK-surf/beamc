@@ -981,9 +981,9 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         (asBack (R.T.st k'.1) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) (cl.pos.val + 1)) := by
       rw [x86]
       exact asBack_view.symm
-    refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H hcop named ha BS (Nat.le_of_lt hlt)
-      hin' trav' S.ret.row.collects pc cbV seenV vV rfl (.inl ⟨v, by rw [e0, asBack_ret]; exact hv⟩) resTy,
-      fun bar hbar => ?_⟩
+    refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H (.inl ⟨f, hcop⟩) named ha BS
+      (Nat.le_of_lt hlt) hin' trav' S.ret.row.collects pc cbV seenV vV rfl (.inl ⟨v, by rw [e0, asBack_ret]; exact hv⟩)
+      resTy, fun bar hbar => ?_⟩
     rw [seenV]
     have hr0 : (asBack (R.T.st k'.1) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) (cl.pos.val + 1)).m.regs
         P.arch.retReg = ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0) := by

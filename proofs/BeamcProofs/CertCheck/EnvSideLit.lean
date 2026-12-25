@@ -9,10 +9,8 @@ view reads the constant area, every linked literal's word represents its value. 
 gives (`LitFacts`) is about the image alone: `Top/LitAddr.lean`'s `litAddr_lt` (`index`) and
 `litAddr_repr` (`repr`), and `ptr`, which neither of them gives.
 
-**`ptr` on the cut route** (LIT-NONIMM; owner B3): `litFacts_of_cut` (`Top/LitFactsCut.lean`).
-`check_function_cut` today refuses every function that takes a literal's address
-(`CUT_LITERAL_LEA`, 73), so no literal has an address there and `ptr` holds only for that reason.
-Whoever lifts 73 must prove it from the check of the literal's object (`lits.rs` `object`).
+**`ptr`** (LIT-NONIMM): `Top/LitAddr.lean`'s `litAddr_ptr`, from the check of the literal's object
+(`lits.rs` `object`; `LitSees.litAt_of_spec`). `CutInst.litFacts_inst` gives the three at a CUT run.
 
 The view half (`ViewMem`, and that the view reads the constant area) is a fact of where the epoch
 opened.
@@ -31,11 +29,11 @@ variable {World : Type}
 /-- **The image's literals**, given by the composition: only a literal-pool index has an address
 (`litAddr_lt`), the word there represents the literal's value in every heap view that reads the
 constant area `X.prog.literals` (`litAddr_repr`), and it is a pointer (`ptr`, LIT-NONIMM: see the
-file's header for its owner and for what it rests on today). -/
+file's header). -/
 structure CutCtx.LitFacts (X : CutCtx World) : Prop where
   index : ∀ n, X.linked n → ∃ l : Std.U32, l.val = n
   repr : ∀ (n : Std.U32) a v, X.litAddr n.val = some a → X.link.literal n.val = some v →
-    ∀ hv : HeapView, (∀ x w, X.prog.literals x = some w → hv.stable x = some w) → FullRepr hv a v
+    ∀ hv : HeapView, hv.Sees X.prog.literals → FullRepr hv a v
   /-- LIT-NONIMM: a literal's address is a list or boxed pointer, never an immediate. -/
   ptr : ∀ (n : Std.U32) a, X.litAddr n.val = some a → a &&& 3#64 ≠ 3#64
 
@@ -43,7 +41,7 @@ structure CutCtx.LitFacts (X : CutCtx World) : Prop where
 constant area. -/
 theorem envSide_of_view {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {E : WEnv}
     (hE : X.syms.Of E) (vm : ViewMem E)
-    (sees : ∀ x w, X.prog.literals x = some w → E.view.stable x = some w)
+    (sees : E.view.Sees X.prog.literals)
     {V : BeamcProofs.SsaSym.Env} (hV : V.literal = X.link.literal) (hN : V.names = X.names.names) :
     EnvSide X.linked V E where
   view := vm
