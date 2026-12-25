@@ -53,8 +53,9 @@ tests/fixtures/f0/f0.beam tests/fixtures/f0lit/f0lit.beam tests/fixtures/twinlit
 --glued tests/fixtures/stage/cv_rec.beam
 --object otp:error_handler
 --object tests/fixtures/stage/cv_calls.beam
-# One module for each kind of row, and modules changed at random (`stage-fuzz`) that run code nothing above does. Those are not
-# named `.beam`: `opt_cut_sim` requires of every `.beam` in the repository that the optimizer accepts it.
+# One module for each kind of row, and modules changed at random (`stage-fuzz`) that run code nothing above does. Those, and the
+# `cv_tail_*` the lifter refuses, are not named `.beam`: `opt_cut_sim` and tests of the driver require of every `.beam` in the repository
+# that the optimizer accepts it.
 tests/fixtures/stage/changed_a00019.changed
 tests/fixtures/stage/changed_a00068.changed
 tests/fixtures/stage/changed_a00072.changed
@@ -82,7 +83,14 @@ tests/fixtures/stage/cv_switch.beam
 tests/fixtures/stage/cv_switch_wide.beam
 tests/fixtures/stage/cv_merge.beam
 tests/fixtures/stage/cv_bif_import.beam
+tests/fixtures/stage/cv_tail_call.changed
+tests/fixtures/stage/cv_tail_only.changed
+tests/fixtures/stage/cv_tail_ext.changed
+tests/fixtures/stage/cv_tail_ext_only.changed
+tests/fixtures/stage/cv_tail_apply.changed
 --cut tests/fixtures/stage/cv_admit.beam
+--cut crates/beamc-bench/tests/fixtures/call_exc.beam
+--cut tests/fixtures/stage/cv_cut_loop.beam
 tests/fixtures/stage/cv_send.beam
 tests/fixtures/stage/nr.beam
 tests/fixtures/stage/nr2.beam
