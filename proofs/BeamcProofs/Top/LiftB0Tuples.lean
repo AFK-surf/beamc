@@ -27,7 +27,6 @@ variable {World : Type}
 
 variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
-open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
 open private new_value_id from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
 /-- **A successful `tupleGet` source step reads a tuple holding the field.** -/
@@ -733,9 +732,8 @@ theorem make_cons_read_site {runtime : Runtime World} {source : LiftGuard.Source
   have afterStack : after.hstack = site.state.hstack := by
     rw [afterShape, emitShape, allocShape]; exact secondStack
   have handlersReady : FrameHandlersAgree site.context site.state s.frame u2.frame := by
-    obtain ⟨h1, h2, h3⟩ := site.handlers
-    refine ⟨h1, by rw [done2.handlersTarget.1]; exact h2, ?_⟩
-    rw [h3]; simp only [caughtPayload, done2.handlersTarget.2]
+    obtain ⟨h1, h2, h3, h4⟩ := site.handlers
+    exact ⟨h1, done2.handlersTarget.1.trans h2, h3, done2.handlersTarget.2.trans h4⟩
   have agreeU2 : RegistersAgree site.state site.entry.params.val s.frame.regs u2.frame.regs := by
     exact done2.registers.transport (by rw [secondRegs]) secondLay.symm
   exact .data {

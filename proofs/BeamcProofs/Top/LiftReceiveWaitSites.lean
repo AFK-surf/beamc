@@ -573,7 +573,8 @@ theorem timed_answer (p : PlacedAt runtime core real lifted folded entry s t 26 
       (s.frame.handlers = [] ∧ LiftSsaExt.PrimitiveBlock .checkTimeout
         ((oneValue v).val.map (CoreToFullSsa.operand p.site.entry.params.val)) [] none checkBody) ∨
       ∃ (handler : Handler) (outer : List Handler) (target : LiftSsaExt.ExceptionTarget),
-        s.frame.handlers = handler :: outer ∧ handler.kind = target.kind ∧
+        s.frame.handlers = handler :: outer ∧
+        HandlersMeet core lifted handler outer target.handler s.frame ready.frame ∧
         checkBody = .caughtPrimitive .checkTimeout
           ((oneValue v).val.map (CoreToFullSsa.operand p.site.entry.params.val)) [] target := by
     cases edge with
@@ -612,11 +613,12 @@ theorem timed_answer (p : PlacedAt runtime core real lifted folded entry s t 26 
       have excOp : ExcEdgeOp p.site
           (p.site.offset + (rowF.instrs.val.length - p.site.prefixRow.instrs.val.length)) :=
         ⟨loaded, edged, after, p.site.bytecode, p.site.block, next, old, rowF.instrs.val.length, _, excRun,
-          growsRead, hstackR, labelsR, loadedActive, growsTail, emission, checkAtJ, rfl, by
+          growsRead, regsR, hstackR, labelsR, loadedActive, growsTail, emission, checkAtJ, rfl, by
             rw [p.site.offsetEq]; omega⟩
-      obtain ⟨target, caught, kindEq⟩ := exc_edge_row_landing_of_edge p.setting p.shape.codeFits p.site excOp
-        keptPrim (edge := new) rfl sourceHandler p.uncaught
-      exact .inr ⟨handler, outer, target, sourceHandler, kindEq, (lower_check checkLowered).2 new target rfl caught⟩
+      obtain ⟨target, caught, -, meet⟩ := exc_edge_row_meets p.setting p.shape.codeFits p.site excOp
+        keptPrim (edge := new) rfl sourceHandler (tgt := ready.frame)
+        (by have moved := congrArg Point.modAtom done.point; exact moved) done.startRegisters
+      exact .inr ⟨handler, outer, target, sourceHandler, meet, (lower_check checkLowered).2 new target rfl caught⟩
   cases valid : timeoutValue runtime value with
   | none =>
     -- the timeout is none: both sides raise
@@ -631,10 +633,10 @@ theorem timed_answer (p : PlacedAt runtime core real lifted folded entry s t 26 
     · refine (sourceRuns s.process).trans ?_
       unfold waitTimeout
       rw [valid]
-    · rcases checkShape with ⟨sourceClear, shape⟩ | ⟨handler, outer, target, active, kind, rfl⟩
+    · rcases checkShape with ⟨sourceClear, shape⟩ | ⟨handler, outer, target, active, meet, rfl⟩
       · exact .inl ⟨sourceClear, (LiftSsaExt.unhandled_primitive_step runtime lifted ready checkCode shape targetRead
           eval).trans (prepend_nil _)⟩
-      · exact .inr ⟨handler, outer, target, active, kind, (LiftSsaExt.caught_primitive_step runtime lifted ready
+      · exact .inr ⟨handler, outer, target, active, meet, (LiftSsaExt.caught_primitive_step runtime lifted ready
           checkCode targetRead eval).trans (prepend_nil _)⟩
     · have boxes : ready.process.mailbox = s.process.mailbox := (congrArg Process.mailbox worlds).symm
       rw [boxes]

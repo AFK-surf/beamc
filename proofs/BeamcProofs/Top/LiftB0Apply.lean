@@ -175,7 +175,7 @@ theorem fresh_value {before after : FnLift} {id : ssa.ValId}
 and names X0 with the fresh result `dst`; `dst < mv < fv` are the next three value numbers. -/
 theorem ApplyCallRun.effects {state after : FnLift} {input : LiftInput} {arity : U64} {m f : U32}
     (run : ApplyCallRun state after input arity m f)
-    (fits : state.blocks.val.length < 2 ^ 32) (valuesFit : state.val_types.val.length + 4 < 2 ^ 32)
+    (fits : state.blocks.val.length < 2 ^ 32) (valuesFit : state.val_types.val.length + 3 < 2 ^ 32)
     {current : U32} {row : ssa.SsaBlock} (active : state.cur = some current)
     (atRow : state.blocks.val[current.val]? = some row) :
     after.cur = some current ∧ after.hstack = state.hstack ∧ after.lay = state.lay ∧
@@ -261,6 +261,50 @@ theorem ApplyCallRun.effects {state after : FnLift} {input : LiftInput} {arity :
   · rw [mvNum, aLen, dstNum]
   · rw [fvNum, s2Types, s1Len, aLen, dstNum]
 
+/-- The dispatch allocates its result and the two atoms: the value count grows by at least three. -/
+theorem ApplyCallRun.values_grow {state after : FnLift} {input : LiftInput} {arity : U64} {m f : U32}
+    (run : ApplyCallRun state after input arity m f) (fits : state.blocks.val.length < 2 ^ 32) :
+    state.val_types.val.length + 3 ≤ after.val_types.val.length := by
+  obtain ⟨_, edge⟩ := run.edge
+  obtain ⟨_, lower, _⟩ := exception_edge_fields edge fits
+  have c1 := (new_value_id run.fresh).1
+  have c2 := (new_value_id run.freshMod).1
+  have c3 := (new_value_id run.freshFun).1
+  have e2 : run.s2.val_types = run.s1.val_types := by rw [(LiftLiteral.emit_fields run.emitMod).1]
+  have e4 : run.targeted.val_types = run.s3.val_types := by rw [(LiftLiteral.emit_fields run.emitFun).1]
+  have e5 : run.emitted.val_types = run.targeted.val_types := by rw [(LiftLiteral.emit_fields run.emit).1]
+  have types : after.val_types = run.emitted.val_types := by
+    have finished := congrArg FnLift.val_types run.finish
+    have clobbered := congrArg FnLift.val_types (LiftFrame.clobber_x_fields run.clobber).1
+    exact finished.trans clobbered
+  rw [types, e5, e4]
+  rw [e2] at c3
+  omega
+
+/-- After its edge, the dispatch only grows the lifter's state. -/
+theorem ApplyCallRun.grows {state after : FnLift} {input : LiftInput} {arity : U64} {m f : U32}
+    (run : ApplyCallRun state after input arity m f) : LiftEmissionGrowth.Grows run.exceptional after := by
+  refine LiftEmissionGrowth.grows_of_keeps fun floor held => ?_
+  have a := LiftEmissionGrowth.Worker.new_val _ _ held _ run.fresh
+  have b := LiftEmissionGrowth.Worker.new_val _ _ a.2.1 _ run.freshMod
+  have c := LiftEmissionGrowth.Worker.emit _ _ b.2.1 _ run.emitMod
+  have d := LiftEmissionGrowth.Worker.new_val _ _ c.1 _ run.freshFun
+  have e := LiftEmissionGrowth.Worker.emit _ _ d.2.1 _ run.emitFun
+  have g := LiftEmissionGrowth.Worker.emit _ _ e.1 _ run.emit
+  have x := LiftEmissionGrowth.Worker.clobber_x _ g.1 _ run.clobber
+  have named : run.dst.val < max floor (LiftEmissionGrowth.count run.clobbered) :=
+    lt_of_lt_of_le a.1 (max_le_max (le_refl _) (le_trans b.2.2.1 (le_trans c.2.1 (le_trans d.2.2.1
+      (le_trans e.2.1 (le_trans g.2.1 x.2.1))))))
+  refine Eq.mpr (congrArg (LiftEmissionGrowth.Keeps floor run.exceptional) run.finish) ?_
+  refine LiftEmissionGrowth.keeps_regs x.1 (by simp) fun i id bound => ?_
+  rw [alloc.vec.Vec.set_val_eq, List.getElem?_set] at bound
+  split at bound
+  · split at bound
+    · obtain rfl := Option.some.inj (Option.some.inj bound)
+      exact named
+    · cases bound
+  · exact x.1.names i id bound
+
 /-! ## The placed `apply` call -/
 
 theorem mapM_congr' {α β : Type} {f g : α → Option β} :
@@ -340,7 +384,7 @@ theorem ApplyCallCursor.placed {runtime : Runtime World} {source : LiftGuard.Sou
     site.lifted.emitsIn_dispatch site.emission site.active cursor.stopAt cursor.within
   obtain ⟨rfl, ⟨run⟩⟩ := apply_call_run cursor.bytecode cursor.opcode cursor.shape cursor.imported dispatch
   obtain ⟨active, hstack, layout, width, ⟨nextRow, nextAt, nextBody⟩, xRegs, yRegs, newer, mvNum, fvNum,
-    protection⟩ := run.effects rowsFit cursor.valuesFit site.active site.prefixAt
+    protection⟩ := run.effects rowsFit (by have := cursor.valuesFit; omega) site.active site.prefixAt
   obtain ⟨next, step, emission⟩ := site.lifted.emitsIn_successor site.emission site.active cursor.stopAt
     cursor.within dispatch
   have kept : nextRow.instrs.val <+: site.original.instrs.val := by
@@ -579,10 +623,9 @@ theorem tailCallApply_lowered {fn : ssa.SsaFunction} {base : Nat} {entry : List 
 `ready`, where the row's terminator `callApply … .tail` reads the atoms and the source's
 argument values. -/
 theorem ApplyTailCursor.placed {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t s' : State World}
-    {trace : Trace} {site : FramePlacement core s.frame t.frame}
-    (cursor : ApplyTailCursor source program site)
-    (ran : LiftGuard.sourceStep runtime source s = .next trace s') :
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    {site : FramePlacement core s.frame t.frame} (cursor : ApplyTailCursor source program site)
+    (ran : LiftGuard.sourceStep runtime source s ≠ .stuck) :
     ∃ (ready : State World) (modOp funOp : FullSsa.Operand) (operands : List FullSsa.Operand)
       (values : List FullVal),
       LiftBranchTrace.Prefix runtime program t ready [] ∧
@@ -712,7 +755,7 @@ theorem ApplyTailCursor.placed {runtime : Runtime World} {source : LiftGuard.Sou
     rw [LiftGuard.source_fetch_reference runtime source s cursor.sourceAt] at ran
     cases read : ((List.range cursor.arity.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) with
     | some values => exact ⟨values, rfl⟩
-    | none => simp only [FullBeam.exec, read] at ran; cases ran
+    | none => exact (ran (by simp only [FullBeam.exec, read])).elim
   have argsBelow : ∀ id ∈ ids.val, id.val < site.state.val_types.val.length := by
     obtain ⟨_, bound⟩ := collected_bindings collected
     rw [BeamcProofs.Ssa.deref_val] at bound
@@ -755,7 +798,7 @@ theorem apply_tail_site {runtime : Runtime World} {source : LiftGuard.SourceProg
       ApplyCallee runtime core source program s ready cursor.m.val cursor.f.val values) :
     LocalStepSite runtime source program s t site := by
   obtain ⟨ready, modOp, funOp, operands, values, pre, targetAt, sourceRead, targetRead, mRead, fRead, module⟩ :=
-    cursor.placed ran
+    cursor.placed (by rw [ran]; nofun)
   exact .applyCall cursor.sourceAt pre targetAt sourceRead targetRead mRead fRead agreement .tail
     (callee ready values pre module sourceRead)
 

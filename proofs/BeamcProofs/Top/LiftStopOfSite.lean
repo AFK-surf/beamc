@@ -137,6 +137,7 @@ theorem ContinuingSite.exec_stop {World : Type} {runtime : Runtime World} {sourc
     | quietAdvance step => exact continues ⟨_, _, step⟩
     | label _ _ at_ => exact other at_ (by simp)
     | handlerEnd _ _ _ at_ => exact other at_ (by unfold handlerEndInstruction; split <;> simp)
+    | handlerEnter at_ => exact other at_ (by unfold handlerEnterInstruction; split <;> simp)
     | returning _ _ at_ => exact other at_ (by simp)
     | jump at_ => exact other at_ (by simp)
     | select at_ => exact other at_ (by simp)
@@ -198,6 +199,7 @@ theorem ContinuingSite.exec_stop {World : Type} {runtime : Runtime World} {sourc
   | catchLanding _ _ _ _ _ _ at_ => exact (other at_ (by simp)).elim
   | piece pending => exact pieces pending
   | nifLoaded at_ => exact (other at_ (by simp)).elim
+  | matched at_ notExec => exact (other at_ (notExec _ _ _ _)).elim
   | importTailBuiltin at_ => exact (other at_ (by simp)).elim
   | bifImportRaise at_ sourceRead runs setup targetAt targetRead sameModule builtin sourceClear targetClear invoked
       notApply =>

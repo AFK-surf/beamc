@@ -338,12 +338,13 @@ theorem raise_answer {p q : Process World} {exc : Exception}
     (target : (s.frame.handlers = [] ∧
         LiftSsaExt.step runtime program r = State.raise { r with process := q } exc) ∨
       ∃ (handler : Handler) (outer : List Handler) (edge : LiftSsaExt.ExceptionTarget),
-        s.frame.handlers = handler :: outer ∧ handler.kind = edge.kind ∧
+        s.frame.handlers = handler :: outer ∧
+        HandlersMeet core program handler outer edge.handler s.frame r.frame ∧
         LiftSsaExt.step runtime program r =
           LiftSsaExt.exceptionEdge runtime { r with process := q } edge.pc edge.handler exc)
     (clear : r.frame.handlers = []) (saved : List.Forall₂ (SavedFramesAgree core program) s.stack r.stack)
     (process : { p with reds := 0 } = { q with reds := 0 }) : Answer runtime source program core s r := by
-  rcases target with ⟨sourceClear, runs⟩ | ⟨handler, outer, edge, active, kind, runs⟩
+  rcases target with ⟨sourceClear, runs⟩ | ⟨handler, outer, edge, active, meet, runs⟩
   · have ends := raise_raised p exc s.frame s.stack
     cases ran : unwind p exc s.frame s.stack with
     | next events s' =>
@@ -373,8 +374,13 @@ theorem raise_answer {p q : Process World} {exc : Exception}
     let u : State World := State.atPc { r with process := q } edge.pc
     let t' : State World := { u with frame := { u.frame with caught := some (edge.handler, exc) } }
     have fired : LiftSsaExt.step runtime program r = .next [] t' := runs
-    refine answer_next here ⟨[], t', ?_, rfl, .single fired,
-      ⟨.inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, clear⟩), saved, process⟩⟩
+    have landing : CaughtLanding core program (LiftSsaExt.handlerLanding s.frame handler outer exc) t'.frame := by
+      refine ⟨⟨handler, edge.handler, exc, rfl, rfl, meet.1, .inl rfl, rfl, clear⟩,
+        fun beam ssa _ _ sourceCaught targetCaught => ?_⟩
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj sourceCaught)
+      obtain ⟨rfl, _⟩ := Prod.mk.inj (Option.some.inj targetCaught)
+      exact meet.2.of_same rfl rfl rfl rfl
+    refine answer_next here ⟨[], t', ?_, rfl, .single fired, ⟨.inr (.inl landing), saved, process⟩⟩
     simpa only [List.append_nil] using Steps.next fired (.refl _)
 
 /-! ## Where the source suspends -/

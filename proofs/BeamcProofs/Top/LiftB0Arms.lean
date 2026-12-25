@@ -242,7 +242,6 @@ theorem comparison_fail_edge {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s 
 open BeamcProofs.Top
 open Spec FullMachine
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
-open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 variable {World : Type}
 
@@ -531,13 +530,7 @@ theorem guard_arms_process {runtime : Runtime World} {source : LiftGuard.SourceP
       obtain ⟨readHandlers, readCaught⟩ := done.handlersTarget
       unfold FrameHandlersAgree at h ⊢
       rw [afterHstack]
-      refine ⟨h.1, ?_, ?_⟩
-      · show ready.frame.handlers = []
-        rw [readHandlers]; exact h.2.1
-      · have h3 := h.2.2
-        simp only [caughtPayload] at h3 ⊢
-        simp only [u, State.withRegs, State.atPc, readCaught]
-        exact h3
+      exact ⟨h.1, readHandlers.trans h.2.1, h.2.2.1, readCaught.trans h.2.2.2⟩
     obtain ⟨dense, final, count, denseRank, finalAt, path, destination⟩ :=
       site.fresh_row projected unique fits stopAt within dispatch moved contAt contEmpty rawTerm
         (s' := (s.atPc (s.frame.point.pc + 1)).frame) (u := u)
