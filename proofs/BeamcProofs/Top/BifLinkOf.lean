@@ -16,8 +16,8 @@ given for the whole program `CutProg.wprog` of an accepted `check_program_cut` o
 
 Premises of `bifLink_inst` on the runtime and the loader, not proved of any compiled program: `loads`, `bifTable`
 (R-RT-BIFTABLE), `interned` and `arrivals` (R-RT-FETCH-LOCAL), all fields of `NativeModel.LoadsImage`; and `commute`
-(R-RT-FETCH-COMMUTE, TCB-ORACLE), which no field of `LoadsImage` gives: the CUT statement has to take it, at the pid of
-the boot's process, which `PidRun.run_pid` keeps along the run.
+(R-RT-FETCH-COMMUTE, TCB-ORACLE), which no field of `LoadsImage` gives: the CUT statement takes it (`FetchCommuteAtBoot`),
+at the pid of the boot's process, which `PidRun.run_pid` keeps along the run.
 -/
 
 open Aeneas Aeneas.Std Result

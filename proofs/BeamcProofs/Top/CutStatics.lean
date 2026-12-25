@@ -11,9 +11,7 @@ and the source valuation (`SrcSilent.SrcStatics`). Here they are read off the ce
 * `uniq`, `pscope`, `pterm`, `struct`: the verifier accepted the lowered function again (`ver`), within the row
   budget of `check_func_struct` (`rows_of_accepts`, reason 60); `RouteB.PosScoped` reads the scopes off the verifier's graph, so
   functions with a `Switch` have them too;
-* `dsafe`: `SsaSym.dstSafe`; `envT`, `literals`, `hnames`: the valuation's own hypotheses.
-
-Named premise: `just` (DECIDE-SOUND (c)).
+* `dsafe`: `SsaSym.dstSafe`; `envT`, `literals`, `hnames`, `fresh`: the valuation's own hypotheses.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -100,9 +98,7 @@ theorem statics_of {World : Type} {E : CutEnv World} {p : ssa.SsaProgram}
     (ids : Opt.FullPassSound.Gvn.FunctionIds p) (row : p.functions.val[g]? = some d.lf.ssa)
     (ver : VerifiedFacts d.lf.ssa) (rows : RowsFit d.lf.ssa.blocks.val)
     {Es : Env} (typed : EnvTyped (cutCtxOf E p t g d).f Es)
-    (literals : Es.literal = (cutCtxOf E p t g d).link.literal) (src : (cutCtxOf E p t g d).SrcNames Es)
-    (just : BeamcProofs.SsaSym.Ext.JustifiesFails Es
-      (BeamcProofs.RouteB.Cut.Word.Ok (cutCtxOf E p t g d).linked (cutCtxOf E p t g d).f Es)) :
+    (literals : Es.literal = (cutCtxOf E p t g d).link.literal) (src : (cutCtxOf E p t g d).SrcNames Es) :
     Statics (cutCtxOf E p t g d) Es where
   rows b hb := by
     obtain ⟨code, hl, hn⟩ := programExt_function_code built (List.mem_of_getElem? row) (baseOf_spec ids row).2
@@ -117,6 +113,6 @@ theorem statics_of {World : Type} {E : CutEnv World} {p : ssa.SsaProgram}
   envT := typed
   literals := literals
   hnames := src.1
-  just := just
+  fresh := src.2
 
 end BeamcProofs.Top.CutStatics

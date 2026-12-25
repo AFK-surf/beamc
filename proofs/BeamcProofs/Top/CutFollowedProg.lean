@@ -34,9 +34,6 @@ run from a boot state owes (`StubRun.runsOwe_of`, `StepsOwed.steps_owed`).
 Premises of the runtime and the loader (fields of `NativeModel.LoadsImage`): `loads`, `bifTable`, `interned`,
 `arrivals`. R-RT-FETCH-COMMUTE (TCB-ORACLE), a law of the runtime stated at a process's pid, is not asked of every
 process a boot state can have: `followedProg_of`'s `FollowedProg` is of the processes it holds at (`Pr`).
-What is still open is in one structure, `ProgOpen`, asked of the program the check gives:
-
-* `just`: of the source walk, DECIDE-SOUND (c) (F-A).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -66,7 +63,7 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
 open BeamcProofs.Sim.F0.AbiWitness (abiReal)
 open BeamcProofs.Spec FullMachine
-open BeamcProofs.SsaSym (Env EnvTyped Sigs)
+open BeamcProofs.SsaSym (Sigs)
 open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.Top BeamcProofs.Top.General
 open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst
@@ -74,14 +71,6 @@ open BeamcProofs.Top.CutGuardX86 (WalkAt)
 open BeamcProofs.Top.CutHeapAhead (FollowedProg)
 
 variable {World : Type}
-
-/-! ## What is still open -/
-
-/-- **The open premises of a CUT build's followed program** (see the file's header for each one's row). -/
-structure ProgOpen (P : WProg World) : Prop where
-  just : ∀ g, g < P.nfun → ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
-    (P.X g).SrcNames Es →
-    BeamcProofs.SsaSym.Ext.JustifiesFails Es (BeamcProofs.RouteB.Cut.Word.Ok (P.X g).linked (P.X g).f Es)
 
 /-! ## The parts of the program that are the run's -/
 
@@ -287,15 +276,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     (built : programExt (lowOf st) (linkExternal link) (some st.funIndex) = some lowered)
     (pos : 0 < st.mach.functions.val.length) {runtime : Runtime World} (loads : link.names = obj.atoms)
     (bifTable : OtpBifTableN link link.names) (interned : RuntimeAtomsAgree link.names runtime)
-    (arrivals : runtime.ArrivalsOk (MachEv.linkF0Adm link.names))
-    (opens : ∀ (sigs : Slice (U32 × U32)) (D : Nat → CutFnData) (W : Nat → SegCalls),
-      ProgData st.low st.mach (alloc.vec.Vec.deref wit.cut_certs) sigs
-        (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
-          runtime lowered st) (lowOf st) (some st.funIndex) D W →
-      ProgOpen (wprog
-        (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
-          runtime lowered st) (lowOf st) (some st.funIndex) st.mach.functions.val.length D W
-        (runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog))) :
+    (arrivals : runtime.ArrivalsOk (MachEv.linkF0Adm link.names)) :
     ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
       addrOf) runtime lowered (certCut st.low (lowOf st))
       (fun process => runtime.F0FetchCommute process.pid link.names) P row sigs ∧
@@ -306,7 +287,6 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
   obtain ⟨fi, h⟩ := CutGuardX86.check_of_compileSpec cs cert cut
   have L := linkedX86_inst enc runtime lowered
   obtain ⟨sigs, D, W, -, A⟩ := exists_data h L (lowOf st) (some st.funIndex) pos
-  have O := opens sigs D W A
   -- the instance's names and keys are the lowered program's
   have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w) (addrs := steps)
     (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := addrOf)
@@ -342,7 +322,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         link := linkOk_inst (fun _ => rfl) (A.acc g hg)
         lits := litFacts_inst
         stat := fun Es typed lits src => CutStatics.statics_of built rfl ids (row_of A hp_lowOf hg) (ver g hg)
-          (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src (O.just g hg Es typed lits src) }
+          (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
   have exports := exports_lowOf cs built ((RuntimeAtomsAgree.names interned).trans lowNames.symm)
   have stat := fun cm ma pw => progStat_of (rd := ⟨CutCallers.ulensOf (instX86 st (Image.ofProgram final) out w steps
     bootRet literals (directBifKey obj) addrOf).prog, cm, ma, pw⟩) h L A hp_lowOf ids (wfTyped_lowOf cs cert) owes
