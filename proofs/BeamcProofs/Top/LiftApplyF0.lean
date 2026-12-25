@@ -122,7 +122,7 @@ theorem applyTailF0 (unique : UniqueIds) (fits : PlacementFits) (types : EntryTy
       within := within
       xBank := xBank }
   obtain ⟨ready, modOp, funOp, operands, values, pre, targetAt, sourceRead, targetRead, mRead, fRead, module⟩ :=
-    cursor.placed step
+    cursor.placed (by rw [step]; nofun)
   have sameModule : s.currentModule = t.currentModule :=
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   exact ⟨none, .placed site (.applyCall cursor.sourceAt pre targetAt sourceRead targetRead mRead fRead agree .tail

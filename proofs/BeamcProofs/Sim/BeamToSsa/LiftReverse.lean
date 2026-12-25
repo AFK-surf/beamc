@@ -151,7 +151,7 @@ theorem StopSite.raise_exit {runtime : Runtime World} {target : LiftSsaExt.Progr
     {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     {exception : Exception} {trace : Trace} {final : Final}
     (beamSite : LiftBranchTrace.RaiseSource runtime source s exception)
-    (ssaSite : LiftBranchTrace.RaiseTarget runtime target s t exception)
+    (ssaSite : LiftMixed.RaiseTarget runtime target core s t exception)
     (agreement : StatesAgree core target s t)
     (exits : LiftGuard.sourceStep runtime source s = .done trace final) :
     StopSite runtime target t (.done trace final) := by

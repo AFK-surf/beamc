@@ -26,7 +26,8 @@ def resumedFrame (f : ssa.SsaFunction) (base : Nat) (pad : ssa.BlockId)
     writes.foldl (fun rs (slot, value) => rs.write slot value) (frame.regs.write dst value), frame.handlers, none⟩
 
 /-- Link the emitted catch reader and trampoline at the function's physical
-placement, then recover the successor from the production catch-end dispatch. -/
+placement, then recover the successor from the production catch-end dispatch.
+The site is the source frame before the unwind (`caughtFrame`). -/
 theorem catch_landing {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {external : Exports} {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {s t : State World} {f : ssa.SsaFunction} {base : Nat} {edge pad : ssa.BlockId}
@@ -53,9 +54,10 @@ theorem catch_landing {runtime : Runtime World} {source : LiftGuard.SourceProgra
     (arguments : destination.arguments.mapM (fun (slot, operand) =>
       (operand.read (t.frame.regs.write (CoreToFullSsa.slot entry.params.val dst)
         (catchValue runtime exc))).map (slot, ·)) = some writes)
-    (site : FramePlacement core { s.frame with regs := s.frame.regs.write 0 (catchValue runtime exc) }
-      { resumedFrame f base pad body t.frame (CoreToFullSsa.slot entry.params.val dst)
-          (catchValue runtime exc) writes with caught := t.frame.caught })
+    (site : FramePlacement core
+      { caughtFrame s.frame handler with regs := s.frame.regs.write 0 (catchValue runtime exc) }
+      (resumedFrame f base pad body t.frame (CoreToFullSsa.slot entry.params.val dst)
+        (catchValue runtime exc) writes))
     {ins : beam.BeamInstr} {after : FnLift} {skip stop : Usize}
     (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = 63#u16)
@@ -102,6 +104,6 @@ theorem catch_landing {runtime : Runtime World} {source : LiftGuard.SourceProgra
   · intro value valueAt
     have sameValue := (List.cons.inj (valueAt.symm.trans (catchValues runtime exc))).1
     subst value
-    exact production_catch_end_site site bytecode opcode dispatch stopAt within nextPc sourceCaught
+    exact production_catch_end_site site bytecode opcode dispatch stopAt within nextPc
 
 end BeamcProofs.Sim.BeamToSsa.LiftCatchLandings

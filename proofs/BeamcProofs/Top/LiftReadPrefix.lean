@@ -172,6 +172,13 @@ structure ReadDoneAt {s t : State World} (current : U32) (prefixRow entry : ssa.
     readState.lit_base = state.lit_base
   handlersTarget : ready.frame.handlers = t.frame.handlers ∧ ready.frame.caught = t.frame.caught
 
+/-- The registers of the starting state agree with the file the reads leave: they moved no register. -/
+theorem ReadDoneAt.startRegisters {s t : State World} {current : U32} {prefixRow entry : ssa.SsaBlock}
+    {state readState : FnLift} {readRow : ssa.SsaBlock} {ready : State World}
+    (done : ReadDoneAt (s := s) (t := t) current prefixRow entry state readState readRow ready) :
+    LiftFrame.RegistersAgree state entry.params.val s.frame.regs ready.frame.regs :=
+  done.registers.transport (by rw [done.frame.2.1]) done.frame.2.2.1.symm
+
 /-- What a successful operand read leaves behind, at a bytecode start. -/
 abbrev ReadDone {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) (readState : FnLift)

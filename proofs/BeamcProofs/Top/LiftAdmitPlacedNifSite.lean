@@ -24,13 +24,24 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
 
-theorem nifStartSiteF0 : NifStartSiteF0 := by
-  intro World runtime core _inst real lifted folded s t ins m f args setting allowed tailBif site found op
-    noArgs ref stop stopAt within noHandler
+/-- The facts of a placed `nif_start`, in a program whose modules are cut into functions by their scan (`ranges`). -/
+theorem nif_start_site {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t : Frame}
+    {ins : beam.BeamInstr} {m f : Nat} {args : List FullBeam.Src} (setting : Setting runtime core real lifted folded)
+    (few : real.beam.modules.val.length ≤ 2 ^ 32 - 1)
+    (ranges : ∀ m ∈ real.beam.modules.val, LiftFuncRows.FunctionRanges m)
+    (site : FramePlacement core s t) (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (op : ins.opcode.val = 179) (noArgs : ins.args.val = [])
+    (ref : Frontend.lowerInstruction site.context s.point.pc ins = some [.nifStart m f args]) {stop : Usize}
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (noHandler : site.state.hstack.val = []) :
+    m = site.lifted.input.mc.mod_atom.val ∧ f = site.state.fi.fun_atom.val ∧
+      args.length = site.state.fi.arity.val ∧ site.state.fi.arity.val < 256 ∧
+      site.state.val_types.val.length + 4 < 2 ^ 32 ∧ site.state.blocks.val.length + 2 < 2 ^ 32 := by
   have opcode16 : ins.opcode = 179#u16 := UScalar.eq_of_val_eq (by simpa using op)
   obtain ⟨index, info, a0, funArg, arity, hindex, hinfo, hargs, hfun, hm, small, hlen, -⟩ :=
     LiftNifStartSite.lowered_nif_start_at op noArgs ref
-  obtain ⟨_, modEq, offEq, atomEq, _⟩ := placement_module_source setting allowed site
+  obtain ⟨modEq, offEq, atomEq, _⟩ := placement_module_pieces setting site
   -- the prepared row of the placed function
   obtain ⟨plan, fi0, prep, mem, atM, atMc, readyFi⟩ := site.lifted.origin _ setting.prog
   have planEq : plan = real.plan := by
@@ -41,9 +52,8 @@ theorem nifStartSiteF0 : NifStartSiteF0 := by
     exact e.symm
   subst planEq
   have fiEq : site.state.fi = fi0 := (LiftNifStartSite.placement_fi site).trans readyFi
-  obtain ⟨_, _, few, _⟩ := Narrow.check_narrow_ok tailBif.narrow
   -- the row's scan: its start is a label, its `func_info` a marker
-  obtain ⟨mi, m', rows, fr, hf, atM', moduleIs, scanned, startIs, infoIs, -, -, localName, operands⟩ :=
+  obtain ⟨mi, m', rows, fr, hf, atM', moduleIs, scanned, startIs, infoIs, endIs, -, localName, operands⟩ :=
     BeamcProofs.Sim.BeamToSsa.LiftFuncRows.prepared_rows prep fi0 mem
   have miSmall : mi < real.beam.modules.val.length := (List.getElem?_eq_some_iff.mp atM').1
   have sameIndex : fi0.module.val = mi := by rw [moduleIs]; exact Nat.mod_eq_of_lt (by omega)
@@ -54,10 +64,17 @@ theorem nifStartSiteF0 : NifStartSiteF0 := by
   have startLabel := ((BeamcProofs.Sim.BeamToSsa.LiftScan.scan_functions_sound scanned).2 _
     (List.getElem_mem hf)).2
   rw [← startIs] at startLabel
-  -- the F0 shape of the function
-  obtain ⟨fid, fidAt⟩ := List.mem_iff_getElem?.mp mem
-  have shape := NarrowFacts.f0Functions_of_narrow real tailBif.narrow fid fi0 _ fidAt
-    (by rw [sameIndex]; exact atM')
+  -- the range of the function
+  obtain ⟨rows', scanned', ok'⟩ := ranges _ (List.mem_of_getElem? atM')
+  have same : rows = rows' := by
+    rw [scanned] at scanned'
+    have := Result.ok_injective scanned'
+    cases this; rfl
+  subst same
+  obtain ⟨before, after, -, -, inside⟩ := ok' fr hf
+  rw [← startIs, ← infoIs] at before
+  rw [← infoIs, ← endIs] at after
+  rw [← startIs, ← infoIs, ← endIs] at inside
   -- the placement in the function's range, past its header
   obtain ⟨low, high⟩ := placement_in_range site stopAt within
   rw [readyFi] at low high
@@ -76,12 +93,12 @@ theorem nifStartSiteF0 : NifStartSiteF0 := by
     rw [opcode16] at marker
     have h := congrArg (fun x : U16 => x.val) marker
     simp [beam.opcodes.OP_FUNC_INFO] at h
-  have ord := shape.order
   have afterInfo : fi0.info_idx.val < site.bytecode.val := by
     by_contra before
     have inHead : fi0.start.val < site.bytecode.val ∧ site.bytecode.val < fi0.info_idx.val := by omega
-    have line := shape.headLines site.bytecode.val ins inHead.1 inHead.2 atIns
-    rw [opcode16] at line
+    obtain ⟨here, atHere⟩ := List.getElem?_eq_some_iff.mp atIns
+    have line := (inside site.bytecode.val here (by omega) (by omega)).2.2 inHead.1 inHead.2
+    rw [atHere, opcode16] at line
     simp only [LiftF0Rows.LineOp] at line
     rcases line with h | h | h <;>
     · have h' := congrArg (fun x : U16 => x.val) h
@@ -106,8 +123,8 @@ theorem nifStartSiteF0 : NifStartSiteF0 := by
         Option.map_some, Option.some.injEq] at marker
       simp [marker, beam.opcodes.OP_FUNC_INFO])
     (by
-      intro j hj after before
-      have notMarker := shape.infoOnly j _ (by omega) (by omega) (List.getElem?_eq_getElem hj)
+      intro j hj past below
+      have notMarker := (inside j hj (by omega) (by omega)).1
       by_contra is2
       simp only [decide_eq_false_iff_not, not_not] at is2
       have := notMarker (UScalar.eq_of_val_eq (by simpa using is2))
@@ -164,5 +181,12 @@ theorem nifStartSiteF0 : NifStartSiteF0 := by
   refine ⟨hm.trans atomEq, fVal.trans (by rw [fiEq]), ?_, ?_, by omega, by omega⟩
   · rw [hlen, fiEq, arityVal]
   · rw [fiEq, arityVal]; omega
+
+theorem nifStartSiteF0 : NifStartSiteF0 := by
+  intro World runtime core _inst real lifted folded s t ins m f args setting _ tailBif site found op
+    noArgs ref stop stopAt within noHandler
+  obtain ⟨_, _, few, ranges⟩ := Narrow.check_narrow_ok tailBif.narrow
+  exact nif_start_site setting few (fun m member => (ranges m member).1) site found op noArgs ref stopAt within
+    noHandler
 
 end BeamcProofs.Top.LiftF0Sites

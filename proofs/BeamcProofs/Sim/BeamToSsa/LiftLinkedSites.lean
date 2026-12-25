@@ -216,13 +216,13 @@ theorem emitted_exception_arrival (runtime : Runtime World) {core : ssa.SsaProgr
     (fits : lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     (_linked : (CoreToFullSsa.programLink (funIndex := none) core).callee f.id = some (f, base))
     (targetMod : t.currentModule = f.mod_atom.val)
-    (agreement : FrameHandlersAgree ctx state s.frame t.frame) (uncaught : s.frame.caught = none) :
+    (agreement : FrameHandlersAgree ctx state s.frame t.frame) :
     ∃ (handler : Handler) (trace : Trace) (s' t' : State World) (dense : U32) (final : ssa.SsaBlock),
       f.blocks.val[dense.val]? = some final ∧ s.raise exc = .next [] s' ∧
       LiftSsaExt.exceptionEdge runtime t (CoreToFullSsa.blockPc f base dense.val) handler exc = .next trace t' ∧
       t'.frame.point = ⟨f.mod_atom.val, CoreToFullSsa.blockPc f base dense.val⟩ ∧
-      FrameHandlersAgree ctx state s'.frame t'.frame := by
-  obtain ⟨handler, rest, _, _, _, _, _, raised, pending⟩ := emitted_exception_handler exc emitted agreement uncaught
+      LandedHandlersAgree ctx state s'.frame t'.frame := by
+  obtain ⟨handler, rest, _, _, _, _, _, raised, pending⟩ := emitted_exception_handler exc emitted agreement
   obtain ⟨_, _, _, _, _, _, _, _, survivors⟩ :=
     LiftLayout.compacted_retained_block fits lifted.compaction
   obtain ⟨dense, _, final, _, _, _, _, placed, _, _, _, _⟩ := survivors edge.val original row retained
@@ -287,16 +287,18 @@ private theorem get_exception_destinations {cls reason stacktrace : ssa.ValId}
   rfl
 
 /-- The actual TRY_CASE dispatch determines the exception reader, clears the
-handler's compiler slot, advances the emission cursor and reconciles
-the static handler stack with the consumed source and target payloads. -/
+handler's compiler slot, advances the emission cursor and pops the handler
+of the static stack: the site is the source frame before the unwind, with
+that handler still open. -/
 theorem production_try_case_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame}
-    (site : FramePlacement core s t) {after : FnLift} {ins : beam.BeamInstr} {y : U32}
-    {handler : Handler} {exc : Exception} {stop : Usize}
+    (site : FramePlacement core s t) {after : FnLift} {ins : beam.BeamInstr} {a : beam.BeamArg} {y : U32}
+    {handler : Handler} {rest : List Handler} {stop : Usize}
     (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
-    (opcode : ins.opcode = 106#u16) (operand : ins.args.val[0]? = some (.YReg y))
+    (opcode : ins.opcode = 106#u16) (operand : ins.args.val[0]? = some a)
+    (isY : a = .YReg y ∨ ∃ ty, a = .TypedReg y true ty)
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok 0#usize, after))
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
-    (caught : s.caught = some (handler, exc)) :
+    (active : s.handlers = handler :: rest) :
     ∃ (next : Usize) (dsts : alloc.vec.Vec ssa.ValId) (cls reason trace : ssa.ValId)
       (prefixRow : ssa.SsaBlock) (regs : alloc.vec.Vec (Option ssa.ValId)) (clearedSlot : U32),
       clearedSlot.val = site.state.lay.nx.val + y.val ∧
@@ -314,11 +316,15 @@ theorem production_try_case_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.B
         regs.val[i]? = (site.state.regs.val.set clearedSlot.val none)[i]?) ∧
       (∀ i, 3 ≤ i → site.state.lay.nx.val ≤ i →
         after.regs.val[i]? = (site.state.regs.val.set clearedSlot.val none)[i]?) ∧
-      FrameHandlersAgree site.context after { s with caught := none } { t with caught := none } ∧
-      after.cur = some site.current := by
+      FrameHandlersAgree site.context after { s with handlers := rest } t ∧
+      after.cur = some site.current ∧
+      ∃ popped first second allocated : FnLift, popped.val_types = site.state.val_types ∧
+        FnLift.new_val popped .Term = ok (cls, first) ∧ FnLift.new_val first .Term = ok (reason, second) ∧
+        FnLift.new_val second .Term = ok (trace, allocated) ∧ after.val_types = allocated.val_types := by
   obtain ⟨slot, popped, allocated, emitted, clobbered, cls, reason, trace, instruction,
-    clearedSlot, poppedRun, poppedBlocks, poppedCur, allocatedShape, built, append, clobber, afterShape⟩ :=
-    LiftFrame.try_case_dispatch_fields bytecode opcode operand dispatch
+    clearedSlot, poppedRun, poppedBlocks, poppedCur, allocatedShape, built, append, clobber, afterShape, _,
+    first, second, classRun, reasonRun, traceRun⟩ :=
+    LiftFrame.try_case_dispatch_fields bytecode opcode operand isY dispatch
   obtain ⟨dsts, resultSlots, rfl⟩ := get_exception_destinations built
   have emittedFields := LiftLiteral.emit_fields append
   have clobberedFields := LiftFrame.clobber_x_fields clobber
@@ -347,7 +353,7 @@ theorem production_try_case_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.B
     bytecode (.inr (.inr opcode)) effectiveRead
   have sourceStack : after.hstack = popped.hstack := by
     rw [afterShape, clobberedFields.1, emittedFields.1, allocatedShape]
-  have handlerRelation := site.handlers.cleared_landing (after := after) caught noPush pop noTrim
+  have handlerRelation := site.handlers.normal_pop (after := after) active noPush pop noTrim
     (by simpa only [sourceStack] using stackRun)
   have registers (i : Nat) (bounded : i < site.state.lay.nx.val) :
       clobbered.regs.val[i]? = some none := by
@@ -375,7 +381,7 @@ theorem production_try_case_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.B
       emittedRegs, alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize]
   refine ⟨next, dsts, cls, reason, trace, _, clobbered.regs, slot, clearedSlot, advance, emission, resultSlots,
     finalRow, instructions, by rw [afterShape], registers, afterLayout, clobberedWidth,
-    width, untouched, ?_, handlerRelation, ?_⟩
+    width, untouched, ?_, handlerRelation, ?_, popped, first, second, allocated, ?_, classRun, reasonRun, traceRun, ?_⟩
   · intro i bank outside
     rw [afterShape]
     simp only [alloc.vec.Vec.set_val_eq, show (2#usize).val = 2 from rfl, show (1#usize).val = 1 from rfl,
@@ -384,27 +390,33 @@ theorem production_try_case_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.B
     exact untouched i outside
   · rw [afterShape, clobberedFields.1, emittedFields.1]
     exact cur
+  · have h1 := congrArg FnLift.val_types poppedShape
+    exact h1
+  · have h1 := congrArg FnLift.val_types afterShape
+    have h2 := congrArg FnLift.val_types clobberedFields.1
+    have h3 := congrArg FnLift.val_types emittedFields.1
+    exact h1.trans (h2.trans h3)
 
 /-- The caught case consumes the pending exception after the trampoline
-has installed the caught value and passed the live edge parameters. -/
-theorem production_catch_end_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {source target : Frame} {value : FullVal}
-    (site : FramePlacement core { source with regs := source.regs.write 0 value } target)
-    {ins : beam.BeamInstr} {stop skip : Usize} {handler : Handler} {exc : Exception}
+has installed the caught value and passed the live edge parameters. The
+site is the source frame before the unwind (`caughtFrame`). -/
+theorem production_catch_end_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {source target : Frame} {value : FullVal} {handler : Handler}
+    (site : FramePlacement core { caughtFrame source handler with regs := source.regs.write 0 value } target)
+    {ins : beam.BeamInstr} {stop skip : Usize}
     (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
     (opcode : ins.opcode = 63#u16) {after : FnLift}
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
-    (offset : site.context.offsets[site.bytecode.val + 1]? = some (source.point.pc + 1))
-    (pending : source.caught = some (handler, exc)) :
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (source.point.pc + 1)) :
     FrameSite core { source with
       point := { source.point with pc := source.point.pc + 1 }
       regs := source.regs.write 0 value
-      caught := none } { target with caught := none } := by
+      caught := none } target := by
   refine site.after_handler_end bytecode (.inl opcode) dispatch stopAt within offset rfl rfl rfl rfl ?_
   intro effect analyzed stack
   obtain ⟨_, _, _, _, noPush, pop, noTrim⟩ := site.lifted.computed_handler_end_effect site.emission
     bytecode (.inl opcode) analyzed
-  exact site.handlers.cleared_landing pending noPush pop noTrim stack
+  exact site.handlers.normal_pop rfl noPush pop noTrim stack
 
 /-- The direct, resolved-import and fallback cases enter the same paired
 callee relation. An ordinary call adds the corresponding result-bearing

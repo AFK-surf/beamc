@@ -572,8 +572,8 @@ theorem MatchPiecePlacement.read_edge_prim_row {World : Type} {runtime : Runtime
 
 /-- **A failed read with the handler active.** As `failed_saved_raise`, with the target row a caught
 primitive: the source's raise enters its innermost handler (`handlerLanding`), the target takes the
-row's exception edge (`caught_primitive_step`), and the pair is a `PendingLanding` when the edge's
-kind is the handler's. -/
+row's exception edge (`caught_primitive_step`), and the pair is a `CaughtLanding` when the edge meets
+the handler. -/
 theorem failed_caught_raise {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t ready : State World}
     {P : Prim} {srcs : List FullBeam.Src} {dsts : List Nat} {values : List FullVal} {exc : Exception}
@@ -590,7 +590,7 @@ theorem failed_caught_raise {World : Type} {runtime : Runtime World} {source : L
     (observe : eraseInternalEvents left = eraseInternalEvents right)
     (processes : { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
     (active : s.frame.handlers = handler :: outer) (targetClear : t.frame.handlers = [])
-    (kind : handler.kind = edge.kind)
+    (meet : HandlersMeet core program handler outer edge.handler s.frame ready.frame)
     (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack) :
     ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
       ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
@@ -619,21 +619,25 @@ theorem failed_caught_raise {World : Type} {runtime : Runtime World} {source : L
     rfl
   refine ⟨setupEvents ++ right, targetNext, .ordinary ?_ (setup.steps.append ?_) ?_,
     .emitted (.before setup.steps setup.silent (.single targetStep)),
-    ⟨.inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, ?_⟩), ?_, ?_⟩, trivial⟩
+    ⟨.inr (.inl ?_), ?_, ?_⟩, trivial⟩
   · simpa only [List.append_nil] using ProgramSimulation.Steps.next original (.refl _)
   · simpa only [List.append_nil] using ProgramSimulation.Steps.next targetStep (.refl _)
   · simp only [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, setup.silent, List.nil_append, observe]
-  · exact setup.handlers.trans targetClear
+  · have landed : targetNext.frame = LiftSsaExt.handlerLanding ready.frame edge.handler [] exc := by
+      simp only [targetNext, arrived, State.atPc, LiftSsaExt.handlerLanding, LiftSsaExt.ExceptionTarget.handler,
+        setup.handlers.trans targetClear]
+    rw [landed]
+    exact meet.landing exc
   · change List.Forall₂ _ s.stack ready.stack
     rw [setup.stack]
     exact saved
   · exact processes
 
 /-- **The handler facts of a piece's edge** (`exc_edge_landing_at` at a piece): from the lifter state
-`st`, `exc_edge`'s row fits, is reached and retained, and its compacted number is a handler of the kind
-of the source's innermost handler. -/
+`st`, `exc_edge`'s row fits, is reached and retained, and its compacted number is a handler that meets the
+source's innermost one, for every target frame of the piece's function whose registers agree at the piece. -/
 def MatchPiecePlacement.EdgeLandsFrom {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
-    (piece : MatchPiecePlacement core s t) (st : FnLift) (handler : Handler) : Prop :=
+    (piece : MatchPiecePlacement core s t) (program : LiftSsaExt.Program) (st : FnLift) (handler : Handler) : Prop :=
   ∀ {st' : FnLift} {raw : ssa.BlockId},
     FnLift.exc_edge st piece.site.lifted.input piece.site.bytecode = ok (.Ok (some raw), st') →
     st.blocks.val.length < 2 ^ 32 ∧ st'.val_types.val.length < 2 ^ 32 ∧
@@ -641,14 +645,18 @@ def MatchPiecePlacement.EdgeLandsFrom {core : ssa.SsaProgram} [ProgOf core] {s t
       (∃ r, piece.site.lifted.emitted.blocks.val[raw.val]? = some r) ∧
       ∀ dense : ssa.BlockId, dense.val = LiftNumbering.reachableRank piece.site.visited.val raw.val →
         ∃ target : LiftSsaExt.ExceptionTarget,
-          LiftSsaExt.exceptionTarget piece.site.fn piece.site.base dense = some target ∧ handler.kind = target.kind)
+          LiftSsaExt.exceptionTarget piece.site.fn piece.site.base dense = some target ∧
+          ∀ outer, s.handlers = handler :: outer → ∀ tgt : Frame, tgt.point.modAtom = t.point.modAtom →
+            LiftFrame.RegistersAgree piece.state piece.site.entry.params.val s.regs tgt.regs →
+            HandlersMeet core program handler outer target.handler s tgt)
 
 /-- `EdgeLandsFrom` at the state after the command's operand read. -/
 def MatchPiecePlacement.EdgeLands {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
-    (piece : MatchPiecePlacement core s t) (arg : beam.BeamArg) (handler : Handler) : Prop :=
+    (piece : MatchPiecePlacement core s t) (program : LiftSsaExt.Program) (arg : beam.BeamArg) (handler : Handler) :
+    Prop :=
   ∀ {v : ssa.ValId} {st : FnLift},
     FnLift.read piece.state piece.site.lifted.input arg piece.site.bytecode = ok (.Ok v, st) →
-    piece.EdgeLandsFrom st handler
+    piece.EdgeLandsFrom program st handler
 
 open BeamcProofs.Top.LiftReadPrefix in
 /-- **A `binary` piece step in a `try`.** As `binary_step`, with the handler stack nonempty: the row
@@ -680,7 +688,7 @@ theorem MatchPiecePlacement.binary_caught_step {World : Type} {runtime : Runtime
       st.new_lits.val <+: piece.site.lifted.emitted.new_lits.val ∧ st.val_types.val.length < 2 ^ 32 ∧
       ∀ (id : ssa.ValId) (ty : ssa.ValType), st.val_types.val[id.val]? = some ty →
         piece.site.fn.val_types.val[id.val]? = some ty)
-    {handler : Handler} (lands : piece.EdgeLands sizeArg handler)
+    {handler : Handler} (lands : piece.EdgeLands program sizeArg handler)
     (sourceAt : source.fetch s.frame.point =
       some (.reference (.exec (.bsGetBinary (UScalar.cast .U32 u).val) [.reg 2048, src] [d] none)))
     (sourceEval : Prim.eval runtime s.currentModule s.process (.bsGetBinary (UScalar.cast .U32 u).val)
@@ -792,7 +800,7 @@ theorem MatchPiecePlacement.integer_caught_step {World : Type} {runtime : Runtim
       st.new_lits.val <+: piece.site.lifted.emitted.new_lits.val ∧ st.val_types.val.length < 2 ^ 32 ∧
       ∀ (id : ssa.ValId) (ty : ssa.ValType), st.val_types.val[id.val]? = some ty →
         piece.site.fn.val_types.val[id.val]? = some ty)
-    {handler : Handler} (lands : piece.EdgeLands sizeArg handler)
+    {handler : Handler} (lands : piece.EdgeLands program sizeArg handler)
     (sourceAt : ∀ flags sizeFlag : U32,
       FnLift.bs_flags piece.state piece.site.lifted.input flagsArg piece.site.bytecode = ok (.Ok flags) →
       FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg none piece.site.bytecode = ok (.Ok sizeFlag) →
@@ -915,7 +923,7 @@ theorem MatchPiecePlacement.read_prim_fail_caught {World : Type} {runtime : Runt
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty →
       piece.site.fn.val_types.val[id.val]? = some ty)
     {handler : Handler} {outer : List Handler} (sourceActive : s.frame.handlers = handler :: outer)
-    (lands : piece.EdgeLands arg handler)
+    (lands : piece.EdgeLands program arg handler)
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec refOp [.reg 2048, src] dsts none)))
     (sourceEval : refOp.eval runtime s.currentModule s.process [context, x] = .failed exc beamProcess left)
     (budgets : { s.process with reds := 0 } = { t.process with reds := 0 })
@@ -929,7 +937,7 @@ theorem MatchPiecePlacement.read_prim_fail_caught {World : Type} {runtime : Runt
       dstsVal, rank, translated, fetched, _, _, _⟩ :=
     piece.read_edge_prim_row (runtime := runtime) projected unique fits readRun excRun primRun writeRun later
       decoded sizeValue inRange linked litsKept typesKept blocksFit valuesFit (fun reached => (landsOf reached).1)
-  obtain ⟨target, targetAt, kind⟩ := (landsOf rawReached).2 dense rank
+  obtain ⟨target, targetAt, meets⟩ := (landsOf rawReached).2 dense rank
   obtain rfl := shape _ _ _ _ _ targetAt translated
   have contextKept := readKept.kept _ piece.context_old
   have point : ready.frame.point = { t.frame.point with pc := t.frame.point.pc +
@@ -960,7 +968,9 @@ theorem MatchPiecePlacement.read_prim_fail_caught {World : Type} {runtime : Runt
     simp only [List.mapM_cons, List.mapM_nil, ctxSrc, sizeValue]
     rfl
   exact failed_caught_raise sourceAt sourceRead sourceEval setup fetched targetRead eval rfl processes
-    sourceActive piece.handlers.2.1 kind saved
+    sourceActive piece.handlers.2.1
+    (meets _ sourceActive _ (by have moved := congrArg Point.modAtom done.point; exact moved)
+      done.startRegisters) saved
 
 open BeamcProofs.Top.LiftReadPrefix in
 /-- **A read, the handler edge, then the skip with that edge** (`skip` in a `try`). As
@@ -1157,7 +1167,7 @@ theorem MatchPiecePlacement.skip_caught_step {World : Type} {runtime : Runtime W
       st.new_lits.val <+: piece.site.lifted.emitted.new_lits.val ∧ st.val_types.val.length < 2 ^ 32 ∧
       ∀ (id : ssa.ValId) (ty : ssa.ValType), st.val_types.val[id.val]? = some ty →
         piece.site.fn.val_types.val[id.val]? = some ty)
-    {handler : Handler} (lands : piece.EdgeLands sizeArg handler)
+    {handler : Handler} (lands : piece.EdgeLands program sizeArg handler)
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec (.bsSkip 1) [.reg 2048, src] [] none)))
     (sourceEval : Prim.eval runtime s.currentModule s.process (.bsSkip 1) [context, x] = .values [] beamProcess left)
     (budgets : { s.process with reds := 0 } = { t.process with reds := 0 })
@@ -1255,7 +1265,7 @@ theorem MatchPiecePlacement.read_skip_fail_caught {World : Type} {runtime : Runt
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty →
       piece.site.fn.val_types.val[id.val]? = some ty)
     {handler : Handler} {outer : List Handler} (sourceActive : s.frame.handlers = handler :: outer)
-    (lands : piece.EdgeLands arg handler)
+    (lands : piece.EdgeLands program arg handler)
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec (.bsSkip 1) [.reg 2048, src] [] none)))
     (sourceEval : Prim.eval runtime s.currentModule s.process (.bsSkip 1) [context, x] = .failed exc beamProcess left)
     (budgets : { s.process with reds := 0 } = { t.process with reds := 0 })
@@ -1269,7 +1279,7 @@ theorem MatchPiecePlacement.read_skip_fail_caught {World : Type} {runtime : Runt
       translated, fetched, _⟩ :=
     piece.read_edge_skip_row (runtime := runtime) projected unique fits readRun excRun primRun later decoded
       sizeValue inRange linked litsKept typesKept blocksFit valuesFit (fun reached => (landsOf reached).1)
-  obtain ⟨target, targetAt, kind⟩ := (landsOf rawReached).2 dense rank
+  obtain ⟨target, targetAt, meets⟩ := (landsOf rawReached).2 dense rank
   obtain rfl := skip_integer_caught_lowered targetAt translated
   have twoVal : (LiftLiteral.twoValues piece.context v).val = [piece.context, v] := by
     simp [LiftLiteral.twoValues, alloc.slice.Slice.into_vec, Std.Array.to_slice, Array.make]
@@ -1300,7 +1310,9 @@ theorem MatchPiecePlacement.read_skip_fail_caught {World : Type} {runtime : Runt
     simp only [List.mapM_cons, List.mapM_nil, ctxSrc, sizeValue]
     rfl
   exact failed_caught_raise sourceAt sourceRead sourceEval setup fetched targetRead eval rfl processes
-    sourceActive piece.handlers.2.1 kind saved
+    sourceActive piece.handlers.2.1
+    (meets _ sourceActive _ (by have moved := congrArg Point.modAtom done.point; exact moved)
+      done.startRegisters) saved
 
 /-- A `get_tail` row with a handler edge lowers to the caught `bsGetTail`. The program is the
 extended projection: a reference program has no handler (`LiftSsaExt.reference_no_handler`). -/
@@ -1393,7 +1405,7 @@ theorem MatchPiecePlacement.tail_caught_step {World : Type} {runtime : Runtime W
     (tagAt : piece.commands.val[piece.cursor.val]? = some (.Atom i))
     (named : piece.site.lifted.input.m.atoms.val[i.val]? = some "get_tail")
     (dstAt : piece.commands.val[piece.cursor.val + 3]? = some dstArg)
-    {handler : Handler} (lands : piece.EdgeLandsFrom piece.state handler)
+    {handler : Handler} (lands : piece.EdgeLandsFrom program piece.state handler)
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec .bsGetTail [.reg 2048] [d])))
     {context value : FullVal} {left : Trace} {beamProcess : Process World}
     (contextAt : s.frame.regs 2048 = some context)
@@ -1471,7 +1483,7 @@ theorem MatchPiecePlacement.tail_fail_caught {World : Type} {runtime : Runtime W
     (named : piece.site.lifted.input.m.atoms.val[i.val]? = some "get_tail")
     (dstAt : piece.commands.val[piece.cursor.val + 3]? = some dstArg)
     {handler : Handler} {outer : List Handler} (sourceActive : s.frame.handlers = handler :: outer)
-    (lands : piece.EdgeLandsFrom piece.state handler)
+    (lands : piece.EdgeLandsFrom program piece.state handler)
     (sourceAt : source.fetch s.frame.point = some (.reference (.exec .bsGetTail [.reg 2048] [d])))
     {context : FullVal} {exc : Exception} {left : Trace} {beamProcess : Process World}
     (contextAt : s.frame.regs 2048 = some context)
@@ -1502,7 +1514,7 @@ theorem MatchPiecePlacement.tail_fail_caught {World : Type} {runtime : Runtime W
     exact rowMid.trans midFinal
   obtain ⟨_, dsts, dense, body, rawReached, _, _, _, _, _, _, dstsVal, rank, translated, fetched⟩ :=
     piece.tail_edge_row projected unique fits excRun primRun writeRun blocksFit valuesFit (fun reached => (landsOf reached).1) later
-  obtain ⟨target, targetAt, kind⟩ := (landsOf rawReached).2 dense rank
+  obtain ⟨target, targetAt, meets⟩ := (landsOf rawReached).2 dense rank
   obtain rfl := get_tail_caught_lowered projected piece.site.lifted.installed
     (LiftSsaExt.module_function_at_of_callee unique piece.site.linked) targetAt translated
   have oneVal : (LiftLiteral.oneValue piece.context).val = [piece.context] := by
@@ -1520,6 +1532,6 @@ theorem MatchPiecePlacement.tail_fail_caught {World : Type} {runtime : Runtime W
   have sourceRead : [FullBeam.Src.reg 2048].mapM (FullBeam.Src.read s.frame.regs) = some [context] := by
     simp [FullBeam.Src.read, contextAt]
   exact failed_caught_raise sourceAt sourceRead sourceEval (prefix_refl runtime program t) fetched targetRead eval
-    rfl after sourceActive piece.handlers.2.1 kind saved
+    rfl after sourceActive piece.handlers.2.1 (meets _ sourceActive _ rfl piece.registers) saved
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
