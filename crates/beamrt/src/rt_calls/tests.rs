@@ -404,6 +404,95 @@ fn heap_allocation_does_nothing_else() {
     });
 }
 
+/// `Relocated` moves the heap of the process that collects and of no other: one that waits meanwhile, with all the parts
+/// of a heap, a dictionary, messages, a link and monitors of terms, and two binaries off the heap that both hold, has every
+/// word and every byte where it was. One of the two the collector lets go of, the other it keeps.
+#[test]
+fn a_collection_leaves_the_heap_of_another_process() {
+    static OTHER: AtomicUsize = AtomicUsize::new(0);
+    type Kept = (usize, Vec<u64>, HeapParts);
+    /// The young heap up to its top, and the rest.
+    fn heap_of(p: &Process) -> Kept {
+        let start = p.heap.young.start() as usize;
+        // SAFETY: allocated words of a process that runs or waits.
+        let young = unsafe { core::slice::from_raw_parts(start as *const u64, (p.ctx.heap_top as usize - start) / 8) };
+        (start, young.to_vec(), HeapParts::now(p))
+    }
+    fn differs(now: &Kept, before: &Kept) -> bool {
+        (now.0, &now.1) != (before.0, &before.1) || !now.2.lost_since(&before.2).is_empty() || !before.2.lost_since(&now.2).is_empty()
+    }
+    /// (Compiled, as `persistent_term` lends to no other.)
+    extern "C" fn furnished(ctx: *mut ProcessCtx) -> u64 {
+        let other = unsafe { crate::process::from_ctx(ctx) };
+        every_part(other);
+        let mut far = |id| crate::term::make_ext_pid(other, crate::atom!("far@host"), id, 0, 1);
+        let [peer, target, watcher] = [1, 2, 3].map(&mut far);
+        other.links.push(Link { peer, priority: false });
+        other.monitors.push(MonEntry::Out { ref_id: 1, target, registered_name: None, priority: false });
+        other.monitors.push(MonEntry::In { ref_id: 2, watcher, priority: false });
+        OTHER.store(ctx as usize, Ordering::SeqCst);
+        assert!(unsafe { crate::process::Proc::from_raw(other) }.receive(|_| false, None).is_none());
+        Eterm::OK.0
+    }
+    in_a_process_alone("rt_calls::tests::a_collection_leaves_the_heap_of_another_process", |p| {
+        let opts = SpawnOpts { stack_reserve: 8 << 20, ..Default::default() };
+        let pid = scheduler::spawn_compiled(furnished as *const () as usize, &[], opts, None).pid;
+        let settled = |p: &mut Process| {
+            while !scheduler::waits(pid) {
+                // (Not by `call`: the other process makes some, and one at a time is seen.)
+                unsafe { crate::process::Proc::from_raw(p) }.yield_now();
+            }
+        };
+        settled(p);
+        let shared = [8, 9].map(|byte| heap::make_binary(p, &[byte; 300]));
+        p.dict.put(Eterm::small(1), shared[0]);
+        for binary in shared {
+            scheduler::send(None, pid, binary, false).ok().unwrap();
+            settled(p);
+        }
+        // SAFETY: it waits for ever, and the only scheduler runs `p`.
+        let other = unsafe { &*(OTHER.load(Ordering::SeqCst) as *const Process) };
+        assert_eq!((other.mbox.terms().count(), other.shared().inbound.pending()), (3, 0));
+        let at = |binary: Eterm| crate::binary::root_rc_binary(binary).unwrap();
+        let shared = shared.map(at);
+        let holders = |i: usize| unsafe { (*shared[i]).hdr.refc.load(Ordering::SeqCst) };
+        assert_eq!([holders(0), holders(1)], [2, 2]);
+        let before = heap_of(other);
+        for rc in shared {
+            assert!(before.2.binaries.iter().any(|binary| binary.0 == rc as usize));
+        }
+        for major in [false, true] {
+            for _ in 0..50 {
+                heap::make_list(p, &[Eterm::NIL; 8]);
+            }
+            // Only a major one makes it 0.
+            p.heap.minor_since_major = if major { p.heap.fullsweep_after } else { 1 };
+            let (collections, kept) = (p.heap.gc_count, p.dict.get(Eterm::small(1)).unwrap());
+            let words = p.heap_free() as u64 + 1;
+            quiet(p, "GcAlloc", beamrt_gc_alloc_thunk as *const (), [words, 0, 0], &[], &[]);
+            assert!(p.heap.gc_count > collections);
+            assert_eq!(p.heap.minor_since_major == 0, major);
+            let moved = p.dict.get(Eterm::small(1)).unwrap();
+            assert!(moved != kept && at(moved) == shared[0]);
+            assert_eq!([holders(0), holders(1)], [2, 1]);
+            assert!(!differs(&heap_of(other), &before), "{:?}", heap_of(other).2.lost_since(&before.2));
+        }
+        // One word of any part of it changed is noticed, and one of its young heap.
+        let kinds = ["a binary", "a fragment of survivors", "a heap fragment", "a persistent term", "a queued message", "an overflow fragment", "the old heap"];
+        assert_eq!(before.2.kinds(), kinds);
+        assert!(!before.1.is_empty());
+        for at in before.2.places().into_iter().map(|(_, at)| at).chain([before.0]) {
+            let word = at as *mut u64;
+            // SAFETY: a word of the heap of a process that waits, or of the bytes of a binary; it is put back.
+            unsafe { *word ^= 1 << 40 };
+            let noticed = differs(&heap_of(other), &before);
+            unsafe { *word ^= 1 << 40 };
+            assert!(noticed);
+        }
+        assert!(!differs(&heap_of(other), &before));
+    });
+}
+
 /// A closure of `arity` with `free` captures whose code is at `code`.
 fn closure(p: &mut Process, code: u64, arity: u64, free: usize) -> Eterm {
     for i in 0..free {

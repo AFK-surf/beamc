@@ -13,7 +13,8 @@ any frame (`CutUnwindEntry.NoHandlers`) its step ends the run with the uncaught 
 * `bifRow_raises`: at a `CallBif` row and at a `TailCallBif`;
 * `raised_same`: from the machine's request; the consumer is `RtcallClause.BifSite.raised` (`RtOutRun`).
 
-Named premises: `notApply` and `builtin`, as in `BifReturn`.
+Named premises: `notApply` and `builtin`, as in `BifReturn`; `plain`, no argument is a match context, is given in
+`raised_same` by the argument words (`argsRepr_no_ctx`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -41,6 +42,7 @@ theorem callImport_raised {runtime : Runtime World} {p : Program} {s : State Wor
     (reads : ops.mapM (Operand.read s.frame.regs) = some args)
     (notApply : runtime.isApply modAtom funAtom args.length = false)
     (builtin : p.exports modAtom funAtom args.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ args)
     (raised : (runtime.bifStep s.process.world s.currentModule modAtom funAtom args).1 = .raised e)
     (hn : NoHandlers s) :
     ∃ trs, eraseInternalEvents trs =
@@ -54,7 +56,7 @@ theorem callImport_raised {runtime : Runtime World} {p : Program} {s : State Wor
   have hcb : runtime.callBif (s.charge runtime 1).2.process s.currentModule modAtom funAtom args =
       (.raised e, { (s.charge runtime 1).2.process with world := w }, tb) := by
     unfold Runtime.callBif
-    rw [c1, hb]
+    rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
   have quiet : eraseInternalEvents (s.charge runtime 1).1 = [] := by
     simp only [State.charge, Spec.charge]
     split <;> rfl
@@ -71,7 +73,8 @@ theorem callImport_raised {runtime : Runtime World} {p : Program} {s : State Wor
 /-- **The source's row of a builtin that raises ends the run.** -/
 theorem bifRow_raises {X : CutCtx World} {σ : State World} {m fn : U32} {vs : List FullVal} (row : BifRow X σ m fn vs)
     (md : σ.currentModule = X.m) (notApply : X.runtime.isApply m.val fn.val vs.length = false)
-    (builtin : X.code.exports m.val fn.val vs.length = .builtin) {e : Exception}
+    (builtin : X.code.exports m.val fn.val vs.length = .builtin) (plain : ∀ address, FullVal.matchCtx address ∉ vs)
+    {e : Exception}
     (raised : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).1 = .raised e)
     (hn : NoHandlers σ) :
     ∃ trs, eraseInternalEvents trs =
@@ -79,10 +82,10 @@ theorem bifRow_raises {X : CutCtx World} {σ : State World} {m fn : U32} {vs : L
       FullSsa.step X.runtime X.code σ = .done (trs ++ [.evExit e]) (.exited e) := by
   cases row with
   | row code hb hk pc reads _ =>
-    obtain ⟨trs, h1, h2⟩ := callImport_raised (p := X.code) (.keep _) reads notApply builtin raised hn
+    obtain ⟨trs, h1, h2⟩ := callImport_raised (p := X.code) (.keep _) reads notApply builtin plain raised hn
     exact ⟨trs, h1, (step_callBif code hb md pc hk).trans h2⟩
   | tail code hb hbif pc reads =>
-    obtain ⟨trs, h1, h2⟩ := callImport_raised (p := X.code) .tail reads notApply builtin raised hn
+    obtain ⟨trs, h1, h2⟩ := callImport_raised (p := X.code) .tail reads notApply builtin plain raised hn
     exact ⟨trs, h1, (step_tailBif code hb md pc hbif).trans h2⟩
 
 /-- **The machine's call raised, so the source's does**: the same request, from a world some fetches behind. `step`,
@@ -105,7 +108,8 @@ theorem raised_same {X : CutCtx World} {σ : State World} {σt : MachEv.State Wo
   have o := fl _ _ _ msgs σ.currentModule m.val fn.val _ adm f
   have t := X.runtime.bifStep_trace_of_outcome o
   rw [step] at o t
-  obtain ⟨trs, h1, h2⟩ := bifRow_raises row md notApply builtin o.symm hn
+  obtain ⟨trs, h1, h2⟩ := bifRow_raises row md notApply builtin
+    (BeamcProofs.Sim.F0.argsRepr_no_ctx same) o.symm hn
   refine ⟨trs, h1.trans (congrArg eraseInternalEvents t.symm), ?_⟩
   show resumeStep (FullSsa.step X.runtime X.code) σ = _
   simp [resumeStep, h2]
