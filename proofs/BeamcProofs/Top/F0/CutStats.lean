@@ -159,7 +159,8 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
 
 /-- **They hold together** on the accepted sample, whatever data the checker's acceptance gives. -/
 theorem stats_of_data {k : Usize}
-    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs = ok (k, opt_verify.VALID))
+    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs =
+      ok (k, BeamcCore.CertCheck.opt_verify.VALID))
     (dec : ∀ (S : Nat → Prop) (f : ssa.SsaFunction) (Es : Env), (∀ n, Es.fresh n = none) →
       BeamcProofs.SsaSym.Ext.JustifiesFails Es (BeamcProofs.RouteB.Cut.Word.Ok S f Es))
     (names : runtime.atomNames = stF0.mach.atom_table.val)
@@ -183,7 +184,8 @@ end
 
 /-- **R10 of the CUT build's static facts**: an accepted sample has a whole program with all of them. -/
 theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
-    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs = ok (k, opt_verify.VALID))
+    (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs =
+      ok (k, BeamcCore.CertCheck.opt_verify.VALID))
     (dec : ∀ (S : Nat → Prop) (f : ssa.SsaFunction) (Es : Env), (∀ n, Es.fresh n = none) →
       BeamcProofs.SsaSym.Ext.JustifiesFails Es (BeamcProofs.RouteB.Cut.Word.Ok S f Es)) :
     ∃ (P : WProg Unit) (exportOf : Nat → Nat → Nat → Option (BitVec 64)),

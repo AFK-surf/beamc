@@ -80,7 +80,7 @@ structure ProgOpen (P : WProg World) (row : MachEv.AbiRow) (cert : MachRel.Cert)
   low : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → ∀ τ : Traj (edgeW P abiReal) s0, SoFar σ0 τ →
     ∀ n, InLen τ.len n → (τ.st n).outcome = .running → (RunRoom.hlim (τ.st n)).toNat + 2 ^ 31 ≤ 2 ^ 64
   commute : ∀ s0 σ0, Boot P abiReal cert s0 σ0 → P.runtime.F0FetchCommute σ0.process.pid names
-  vals : ∀ g, g < P.nfun → (P.X g).f.val_types.val.length ≤ ssa_sym.sym.NONE.val
+  vals : ∀ g, g < P.nfun → (P.X g).f.val_types.val.length ≤ BeamcCore.CertCheck.ssa_sym.sym.NONE.val
   arms : ∀ g, g < P.nfun → ∀ (b : Nat) (blk : ssa.SsaBlock), (P.X g).f.blocks.val[b]? = some blk →
     ∃ arms, opt.ir.term_arms blk.term (alloc.vec.Vec.new _) = ok arms
   just : ∀ g, g < P.nfun → ∀ Es : Env, EnvTyped (P.X g).f Es → Es.literal = (P.X g).link.literal →
@@ -315,8 +315,12 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
   have K := keys_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
     (directBifKey obj) addrOf).prog) L A (packedSem_inst _ runtime lowered st) unpackMfa_fields
     fun _ _ hs => atomName_inst cs cert inst.atomName hs
-  refine ⟨_, calleeRow, BeamcProofs.SsaSym.sigsOf (lowOf st), ?_⟩
-  exact
+  have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
+      runtime lowered (certCut st.low (lowOf st))
+      (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
+          runtime lowered st) (lowOf st) (some st.funIndex) st.mach.functions.val.length D W
+        (runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog))
+      calleeRow (BeamcProofs.SsaSym.sigsOf (lowOf st)) :=
     { arch := rfl
       prog := rfl
       tbl := rfl
@@ -337,5 +341,6 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         (fun pid commute =>
           BifLinkOf.bifLink_inst cs cert enc built loads bifTable interned arrivals commute h A U)
         (CutRtOps.rt_op_of_linked L enc.target enc.layout) }
+  exact ⟨_, _, _, F⟩
 
 end BeamcProofs.Top.CutFollowedProg
