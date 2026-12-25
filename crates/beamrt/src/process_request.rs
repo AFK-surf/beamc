@@ -818,6 +818,11 @@ impl Completion {
     }
 }
 
+/// Whether the process is inside a [`wait_for`]. What that keeps holds no word of the heap.
+pub(crate) fn waits_for_answer(trap: &crate::process::Trap) -> bool {
+    trap.state.is::<Response>()
+}
+
 pub(crate) fn wait_for(
     process: &mut Process,
     id: usize,
@@ -1085,11 +1090,25 @@ impl Task {
     }
 }
 
+/// Collects `target`; when it waits for another process's answer ([`wait_for`]), once it has that, before it waits again.
+/// `run_system_tasks` has emptied the queue it runs: a task in it is a collection owed already, and one is enough (a full
+/// one if any was asked for: `collect_at_suspend` has noted that).
+fn collect_now_or_after_the_answer(target: &mut Process, major: bool) {
+    let waits = target.trap.as_ref().is_some_and(waits_for_answer);
+    if !crate::gc::collect_at_suspend(target, major) && waits && target.system_tasks.is_empty() {
+        target.system_tasks.push(Request::new(|target| {
+            if let Some(target) = target {
+                collect_now_or_after_the_answer(target, false);
+            }
+        }));
+    }
+}
+
 fn submit_task(target: Eterm, task: Task, reply: impl FnOnce(Eterm) + Send + 'static) {
     let request = Request::new(move |target| {
         let result = match (target, task) {
             (Some(target), Task::Collect { major }) => {
-                crate::gc::collect_at_suspend(target, major);
+                collect_now_or_after_the_answer(target, major);
                 Eterm::TRUE
             }
             // Closed-world AOT code has no previous generation of a module.

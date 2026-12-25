@@ -39,6 +39,7 @@ main() ->
     after 5000 ->
         erlang:error(spawn_timeout)
     end,
+    collect_each_other(),
     true = erlang:exit_signal(self(), normal),
     Alias = erlang:alias([priority]),
     true = process_flag(trap_exit, true) =:= false,
@@ -47,6 +48,43 @@ main() ->
     receive First -> erlang:display({priority, First =:= {'EXIT', Parent, priority_test}}) end,
     receive ordinary -> ok after 5000 -> erlang:error(priority_timeout) end,
     observe().
+
+%% Two and three processes in a ring, each collecting the next one: every call is answered.
+collect_each_other() ->
+    Parent = self(),
+    [begin
+         Ring = [spawn(fun() -> collect_next(Parent) end) || _ <- lists:seq(1, N)],
+         [P ! {next, Q} || {P, Q} <- lists:zip(Ring, tl(Ring) ++ [hd(Ring)])],
+         [receive {collected, P} -> ok after 5000 -> erlang:error(collect_timeout) end || P <- Ring],
+         [P ! stop || P <- Ring]
+     end || N <- [2, 3]],
+    erlang:display({collected_each_other, true}),
+    %% What each has dropped is gone when it sleeps, though it was asked while it waited for its own answer.
+    Pairs = [{spawn(fun() -> drop_then_collect(Parent) end), spawn(fun() -> drop_then_collect(Parent) end)} || _ <- lists:seq(1, 50)],
+    [receive {dropped, P} -> ok after 5000 -> erlang:error(drop_timeout) end || {A, B} <- Pairs, P <- [A, B]],
+    [begin A ! {next, B}, B ! {next, A} end || {A, B} <- Pairs],
+    receive after 300 -> ok end,
+    erlang:display({dropped_binaries_left, [Bs || {A, B} <- Pairs, P <- [A, B], {binary, Bs} <- [process_info(P, binary)], Bs =/= []]}),
+    [exit(P, kill) || {A, B} <- Pairs, P <- [A, B]],
+    %% A collection asked of itself, done as `receive` goes to sleep, that finds the heap over its limit.
+    {Over, Ref} = spawn_monitor(fun() -> over_its_limit(lists:seq(1, 100000)) end),
+    receive {'DOWN', Ref, process, Over, Why} -> erlang:display({over_its_limit, Why}) after 5000 -> erlang:error(limit_timeout) end.
+
+drop_then_collect(Parent) ->
+    100000 = byte_size(binary:copy(<<7>>, 100000)),
+    Parent ! {dropped, self()},
+    receive {next, P} -> true = erlang:garbage_collect(P) end,
+    receive stop -> ok end.
+
+over_its_limit(L) ->
+    process_flag(max_heap_size, #{size => 1000, kill => true, error_logger => false}),
+    async = erlang:garbage_collect(self(), [{async, me}]),
+    receive {garbage_collect, me, _} -> length(L) end.
+
+collect_next(Parent) ->
+    receive {next, P} -> [true = erlang:garbage_collect(P) || _ <- lists:seq(1, 200)] end,
+    Parent ! {collected, self()},
+    receive stop -> ok end.
 
 %% Observability items (recon, gproc, bandit read them).
 observe() ->
