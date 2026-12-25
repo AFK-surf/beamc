@@ -218,16 +218,15 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
 section
 variable {X : CutCtx World} {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
 
-/-- **`CallBack` at a `CallBif` row** that came back with a value: from `BifReturn.callBif_both`'s conclusion.
-`term`: the destination is a `Term` (`SameArgs.callBif_types`, from `wf`'s acceptance); `held`: a register that holds a result holds the returned word. -/
-theorem callBack_callBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
+/-- **`CallBack` at a row with one term destination** that came back with a value. `held`: a register that holds a result
+holds the returned word. -/
+theorem callBack_row {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
     {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb)
-    (pc : σ1.frame.point.pc = blockPc X.f X.base b + k) {dst : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32}
-    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
-    {edge : Option BeamcCore.Opt.ssa.BlockId} (hk : sb.instrs.val[k]? = some (.CallBif dst m fn args edge))
+    (pc : σ1.frame.point.pc = blockPc X.f X.base b + k) {ins : BeamcCore.Opt.ssa.SsaInstr}
+    (hk : sb.instrs.val[k]? = some ins) {dst : BeamcCore.Opt.ssa.ValId} (one : verifierDestinations ins = [dst])
     (term : X.f.val_types.val[dst.val]? = some .Term) {ret : BitVec 64}
     (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret)
-    (land : SrcRet X.runtime X.code X.entry (.CallBif dst m fn args edge) σ1 σ')
+    (land : SrcRet X.runtime X.code X.entry ins σ1 σ')
     (repr : ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr hv' .Term ret v) :
     CallBack X hv' R' st2 res σ1 σ' := by
   have hlt := (List.getElem?_eq_some_iff.mp hk).1
@@ -242,12 +241,26 @@ theorem callBack_callBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MSt
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
     obtain rfl := Option.some.inj (hk.symm.trans hins)
     refine ⟨land, fun d r _ hd hr q hq => ?_⟩
-    obtain rfl : dst = d := by simpa [verifierDestinations] using hd
+    obtain rfl : dst = d := by simpa using one.symm.trans hd
     obtain ⟨v, h1, h2⟩ := repr
     exact ⟨.Term, v, term, h1, by rw [held r hr q hq]; exact h2⟩
   · exfalso
     obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt) (Nat.le_refl _) (pc.symm.trans pc')
     omega
+
+/-- **`CallBack` at a `CallBif` row** that came back with a value: from `BifReturn.callBif_both`'s conclusion.
+`term`: the destination is a `Term` (`SameArgs.callBif_types`, from `wf`'s acceptance); `held`: a register that holds a result holds the returned word. -/
+theorem callBack_callBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
+    {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb)
+    (pc : σ1.frame.point.pc = blockPc X.f X.base b + k) {dst : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {edge : Option BeamcCore.Opt.ssa.BlockId} (hk : sb.instrs.val[k]? = some (.CallBif dst m fn args edge))
+    (term : X.f.val_types.val[dst.val]? = some .Term) {ret : BitVec 64}
+    (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret)
+    (land : SrcRet X.runtime X.code X.entry (.CallBif dst m fn args edge) σ1 σ')
+    (repr : ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr hv' .Term ret v) :
+    CallBack X hv' R' st2 res σ1 σ' :=
+  callBack_row hb pc hk rfl term held land repr
 
 /-- **`CallBack` at a `TailCallBif`** that came back with a value: from `BifReturn.tailBif_both`'s conclusion. -/
 theorem callBack_tailBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}

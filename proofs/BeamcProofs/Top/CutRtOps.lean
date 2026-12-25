@@ -11,8 +11,9 @@ The certified encoder refuses an object that relocates against a runtime thunk w
 `RouteB/Checker/StepsOwed.lean`'s `RtOps`: no runtime entry is called at a `.rtcall` step (`RtOps.rt_absurd`), and the
 guard asks nothing of a `CallRt` row (`RtOps.rtPre_of`).
 
-This holds of every image the certified build finishes today. A row admitted later (`MakeFun`: MAKEFUN-CALL-RUN (b))
-changes `certifiedRtName_five` and so breaks `rt_op_of_layout`: the step at its call is owed then.
+This holds of every image the certified build finishes today. A row admitted later changes
+`certifiedRtName_five` and so breaks `rt_op_of_layout`: the step at its call is owed then. For `MakeFun` that step is
+proved (`RouteB/Checker/RtOutMakeFun.lean` `out_makeFun`) and its wiring is owed (MAKEFUN-CALL-RUN).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow

@@ -30,7 +30,7 @@ and the static facts of the program; `StubRun.runsOwe_of` takes it as `steps`. B
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`); `prop`
 (RAISE-PROP-CODE: `CutPropCode.raise_code`); `CallersStat`, what the frames below a raise ask of the program
 (`CutCallers.callersStat_of`); `BifLink`, `BifKeys` and `Keys` (BIF-KEY); and `StepOpen`, `out` at a runtime entry's
-call (MAKEFUN-CALL-RUN).
+call (MAKEFUN-CALL-RUN: at a `MakeFun` it is `RtOutMakeFun.out_makeFun`, to be wired in when the symbol is admitted).
 
 `RtOps`: of a program whose `CallRt`s are `Yield`, `Raise` and `GrowStack` (`Top/CutRtOps.lean`, a finished encoding's),
 there is no such call (`rt_absurd`): the producer ends a segment at a `Raise`, so its step is no barrier
