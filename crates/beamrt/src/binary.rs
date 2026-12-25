@@ -495,11 +495,13 @@ impl RcBinary {
         }))
     }
 
-    /// Grows/shrinks an unshared `malloc`'d binary in place (`enif_realloc_binary`).
+    /// Grows/shrinks an unshared `malloc`'d binary in place (`enif_realloc_binary`). It can move or
+    /// cut bytes a term names, so a second reference is a defect: fail-stop.
     ///
     /// # Safety
     /// `b` must be a live binary with refcount 1 (`BlobOwner::Malloc` or `Carrier` ownership).
     pub unsafe fn realloc(b: *mut RcBinary, size: usize) -> bool {
+        assert_eq!(Self::refcount(b), 1, "realloc of a shared binary");
         let blob = &mut *b;
         #[cfg(not(target_arch = "wasm32"))]
         if let BlobOwner::Carrier { shard, slot } = blob.owner {
@@ -2746,6 +2748,66 @@ mod tests {
             unit: 1,
             _pad: 0,
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn realloc_refuses_a_shared_binary() {
+        // A `malloc` buffer and a carrier run.
+        for len in [100, 100_000] {
+            let rc = RcBinary::alloc(len).unwrap();
+            unsafe {
+                assert!(RcBinary::realloc(rc, len - 1));
+                RcBinary::inc(rc);
+                assert!(std::panic::catch_unwind(|| RcBinary::realloc(rc, len)).is_err());
+                assert_eq!((*rc).published(), len - 1);
+                RcBinary::dec(rc);
+                RcBinary::dec(rc);
+            }
+        }
+    }
+
+    /// Threads that append to one shared binary at once: one of them grows it in place, and no
+    /// binary anyone holds changes a byte.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn concurrent_appends_to_one_binary_leave_every_holders_bytes() {
+        const THREADS: u8 = 8;
+        let mut in_place = 0;
+        for round in 0..2000usize {
+            let mut f = crate::heap::HeapFrag::new();
+            let mut v = Vec::with_capacity(if round % 2 == 0 { 512 } else { 40_000 });
+            v.resize(100, 7u8);
+            let base = crate::heap::make_binary_from_vec(&mut f, v);
+            let start = std::sync::Barrier::new(usize::from(THREADS));
+            let blob = base.word(1);
+            let base = base.0;
+            in_place += std::thread::scope(|s| {
+                let hs: Vec<_> = (0..THREADS)
+                    .map(|t| {
+                        let start = &start;
+                        s.spawn(move || {
+                            let base = Eterm(base);
+                            let mut f = crate::heap::HeapFrag::new();
+                            let tail = crate::heap::make_binary(&mut f, &[t; 200]);
+                            start.wait();
+                            let mine = bs_create(&mut f, &[whole(base), whole(tail)]).unwrap();
+                            let ok = |b: Eterm| {
+                                let b = as_bytes(b).unwrap();
+                                b.len() == 300 && b[..100].iter().all(|&x| x == 7) && b[100..].iter().all(|&x| x == t)
+                            };
+                            let first = ok(mine);
+                            start.wait();
+                            assert!(first && ok(mine), "another append changed this one's bytes");
+                            assert!(as_bytes(base).unwrap().iter().all(|&x| x == 7));
+                            u32::from(mine.word(1) == blob)
+                        })
+                    })
+                    .collect();
+                hs.into_iter().map(|h| h.join().unwrap()).sum::<u32>()
+            });
+        }
+        assert_eq!(in_place, 2000, "exactly one append in place per binary");
     }
 
     #[test]

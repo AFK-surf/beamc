@@ -980,8 +980,7 @@ mkh(X) -> #hid{{a = X}}.
 
 # Receive shapes (ids from V1_RECEIVE): each shape with 0, 1 or 3 messages sent to self
 # first; afterwards the mailbox is drained with `after 0` and sent to the sink, so what a
-# receive leaves in the queue is compared too. Shapes no single process can produce (a
-# timeout racing a message from another process) wait for the multi-process world.
+# receive leaves in the queue is compared too. Messages that come during the wait: V1_LATE.
 V1_RECEIVE = V1_BASE + 2000
 V1_RECEIVE_SHAPES = [
     # (name, receive expression; `Msgs` are the messages sent first)
@@ -1028,6 +1027,53 @@ rev([H | T], Acc) -> rev(T, [H | Acc]).
 """
             out.append((V1_RECEIVE + i, mod, f"v1_receive_{name}", src, [], [n]))
     return out
+
+# Receives whose message comes only while they wait (ids from V1_LATE): `erlang:send_after/3` to the process itself, so
+# the first look finds nothing. The mailbox is drained and reported as above. A timeout and a message that would end the
+# same receive are seconds apart; elsewhere both orders give the same result.
+V1_LATE = V1_BASE + 6000
+V1_LATE_SHAPES = [
+    # (name, [(milliseconds, message)], body that binds R)
+    ("infinity", [(20, "{m, {X, <<\"late\">>, [a]}}")], "R = receive {m, N} -> {got, N} end"),
+    ("before_timeout", [(20, "{m, X}")], "R = receive {m, N} -> {got, N} after 5000 -> timeout end"),
+    ("before_timeout_var", [(20, "{m, X}")], "T = X * 1000, R = receive {m, N} -> {got, N} after T -> timeout end"),
+    ("second_one", [(20, "{x, X}"), (120, "{m, X}")], "R = receive {m, N} -> {got, N} after 5000 -> timeout end"),
+    ("behind_others", [(20, "{m, X}")],
+     "self() ! {x, 1}, self() ! {x, 2}, R = receive {m, N} -> {got, N} after 5000 -> timeout end"),
+    ("guard", [(20, "{m, 1}"), (120, "{m, X}")], "R = receive {m, N} when N > 1 -> {got, N} end"),
+    ("out_of_order", [(20, "{m, 1}"), (120, "{m, 2}")],
+     "R1 = receive {m, 2} -> second after 5000 -> timeout end, R2 = receive {m, N} -> N after 0 -> none end, R = {R1, R2}"),
+    ("one_each", [(20, "{m, 1}"), (120, "{m, X}")],
+     "R1 = receive {m, A} -> A end, R2 = receive {m, B} -> B after 5000 -> timeout end, R = {R1, R2}"),
+    ("marker", [], "self() ! {x, X}, Ref = make_ref(), erlang:send_after(20, self(), {Ref, X}),\n"
+     "    R = receive {Ref, N} -> {got, N} after 5000 -> timeout end"),
+    ("not_taken", [(20, "{x, X}")], "R = receive {m, N} -> {got, N} after 1000 -> timeout end"),
+    ("no_clause", [(20, "{x, X}")], "R = receive after 1000 -> timeout end"),
+    ("after_timeout", [(300, "{m, X}")],
+     "R1 = receive {other, A} -> {got, A} after 5 -> timeout end, R2 = receive {m, B} -> {got, B} end, R = {R1, R2}"),
+]
+
+
+def gen_v1_late_cases():
+    out = []
+    for i, (name, later, body) in enumerate(V1_LATE_SHAPES):
+        mod = f"df_l_{i:04d}"
+        sends = "".join(f"    erlang:send_after({ms}, self(), {msg}),\n" for ms, msg in later)
+        src = f"""-module({mod}).
+-export([run/2]).
+run(Sink, X) ->
+{sends}    {body},
+    Sink ! {{result, R}},
+    Sink ! {{left, drain([])}},
+    R.
+drain(Acc) ->
+    receive M -> drain([M | Acc]) after 0 -> rev(Acc, []) end.
+rev([], Acc) -> Acc;
+rev([H | T], Acc) -> rev(T, [H | Acc]).
+"""
+        out.append((V1_LATE + i, mod, f"v1_late_{name}", src, [], [7]))
+    return out
+
 
 # Hand-written BEAM assembly (`erlc +from_asm`): shapes erlc does not emit but that pass
 # beam_validator and run on OTP, so they are inside the top-level theorem (it quantifies over
@@ -1374,7 +1420,7 @@ def main():
             cat_counts[cat] += 1
         for idx, mod, cat, src, helpers, v1args in (
                 gen_v1_record_cases() + gen_v1_receive_cases() + gen_v1_shape_cases()
-                + gen_v1_asm_cases() if args.v1_count else []):
+                + gen_v1_asm_cases() + gen_v1_late_cases() if args.v1_count else []):
             (tmp / f"{mod}.erl").write_text(src)
             for hmod, hsrc in helpers:
                 (tmp / f"{hmod}.{'S' if hmod in ASM_MODS else 'erl'}").write_text(hsrc)

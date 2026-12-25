@@ -34,6 +34,7 @@ d.gen_v1_shape_cases = gen
 d.gen_v1_record_cases = lambda: []
 d.gen_v1_receive_cases = lambda: []
 d.gen_v1_asm_cases = lambda: []
+d.gen_v1_late_cases = lambda: []
 # Only the decoded stream is wanted: the victims block on OTP when nobody kills them (sfk.erl
 # gives OTP's and beamc's behaviour with the kill), so the dispatcher run is skipped.
 import subprocess

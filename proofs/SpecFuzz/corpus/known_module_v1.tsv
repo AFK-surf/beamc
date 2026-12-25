@@ -1,4 +1,4 @@
 # diff_beam.py --seed 20261201 --count 1080 --v1-count 240: accepted mismatches of the v1 section (OTP 29.1.2);
 # the v0 section is known_module.tsv. Rows where Lean agrees with OTP are beamc discrepancies (RT-OTP).
-#SF v1=240 executed=1388 skipped=0 skipped_ids=-
+#SF v1=240 executed=1400 skipped=0 skipped_ids=-
 # id	OTP	Lean	beamc	label
