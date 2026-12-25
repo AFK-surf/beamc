@@ -37,6 +37,11 @@
 #   - `CertCheck/IdProgram.lean` with its table rules `CertCheck/ArenaTab.lean`, and `Top/MacroFactsWitness.lean`
 #     (MACRO-FACTS, lead 2026-12-25): `check_program_cut` and its parts evaluated on `f(a) = a` on x86-64, and
 #     `verify_code` on `f`.
+#   - `Top/F0/CutAccepted.lean`, `Top/F0/CutSrcChecked.lean`: the CUT checker's acceptance of the compiled
+#     `f0.beam` and the optimizer's checks of its lowered functions (R10 of the CUT build's static facts).
+#   - `Top/R10/Accepted.lean`, `Top/R10/SrcChecked.lean`: the same two of the second sample (`r10.erl`), which has a
+#     call that may raise, a raise, a stack growth and a direct builtin call (ruled 2026-12-25 05:22Z, on the
+#     terms above and `maxHeartbeats` at most 3M).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
