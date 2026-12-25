@@ -319,7 +319,7 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
     // past every label, so it comes last.
     let mut b = 1;
     while b < nblocks {
-        if label_pos[b] != NOPOS {
+        if label_pos[b] != NOPOS && trial_needs_cut(mf, b as u32, label_pos[b]) {
             cut_of[b] = b as u32;
             cut_labels.push(b as u32);
             cut_blocks.push(b as u32);
@@ -374,6 +374,24 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
     };
     let (segs, excs) = all_segs(&mut p, mf, sigs, atoms, ar, &starts, &sps)?;
     Ok(SegOut { cut_labels, cut_blocks, segs, exc_branches: excs })
+}
+
+pub static CUTMODE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// TRIAL: a label with one way in, forwards, needs no cut.
+fn trial_needs_cut(mf: &PhysMachFunction, l: u32, pos: usize) -> bool {
+    let mode = CUTMODE.load(core::sync::atomic::Ordering::Relaxed);
+    if pos == 0 || mode == 0 { return true; }
+    let mut back = false;
+    let mut ways = 0;
+    if !matches!(mf.ops[pos - 1], MachOp::Jmp { .. } | MachOp::Ret | MachOp::Trap | MachOp::TailJmpFunc { .. }) { ways += 1; }
+    for (i, o) in mf.ops.iter().enumerate() {
+        match o {
+            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => if *label == l { { if i > pos { back = true; } ways += if i > pos { 2 } else { 1 }; } },
+            MachOp::Label(_) => {}
+            _ => { if alloc::format!("{:?}", o).contains("label") { return true; } }
+        }
+    }
+    if mode == 2 { back } else { ways != 1 }
 }
 
 /// Op 0 is a `Label` the cut table `cut_of` has no cut for.

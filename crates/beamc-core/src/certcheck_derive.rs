@@ -1369,7 +1369,7 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     let ok = if s.row == AX_WEQ {
         c <= 3 && equal && words_eq(ar, st, wa, wb)
     } else if s.row == AX_IMM_NE {
-        exact_cmp && !equal && words_ne(ar, st, wa, wb) && (mask_is(da, 3, 3) || mask_is(db, 3, 3))
+        c <= 3 && !equal && words_ne(ar, st, wa, wb) && if exact_cmp { mask_is(da, 3, 3) || mask_is(db, 3, 3) } else { mask_is(da, 3, 3) && mask_is(db, 3, 3) }
     } else if s.row == AX_TERMCMP {
         // `AX_TERMCMP`: a resolved runtime compare `TermCmp(exact, wa, wb, e, n)`, of an epoch
         // since the last collection (`Γ.floor ≤ e ≤ Γ.epoch`, BIFCMP-EPOCH-CARRY), against 0.
