@@ -382,10 +382,11 @@ theorem callee_step {g : Nat} {ci : Usize} {s : opt_verify.seg.Segment} {y y' : 
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {f n : U32} (hop : c.op = .CallFunc f n) (hth : P.tbl.thunkOf f.val = none) :
     ∃ kind ws, c.r = .Ok (.Step kind ws) := by
-  rcases rt_step S I ne (.inr (.inr ⟨f, n, hop⟩)) with h | ⟨-, f', n', htt, hop'⟩
+  rcases rt_step S I ne (.inr (.inr ⟨f, n, hop⟩)) with h | ⟨-, ⟨f', n', htt, hop'⟩ | ⟨n', hop'⟩⟩
   · exact h
   · cases hop.symm.trans hop'
     rw [thunk _ htt] at hth
     cases hth
+  · cases hop.symm.trans hop'
 
 end BeamcProofs.RouteB.Checker.EventTgt
