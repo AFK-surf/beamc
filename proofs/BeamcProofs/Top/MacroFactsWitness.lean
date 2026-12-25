@@ -97,9 +97,9 @@ noncomputable def env : CutEnv Bool where
   litAddr := fun _ => none
 
 theorem accepted : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 machProg certs =
-    ok (1#usize, opt_verify.VALID) := by
+    ok (1#usize, BeamcCore.CertCheck.opt_verify.VALID) := by
   rw [programCut_ok]
-  unfold opt_verify.VALID
+  unfold BeamcCore.CertCheck.opt_verify.VALID
   rfl
 
 theorem linked : LinkedX86 env machProg where
@@ -243,8 +243,9 @@ theorem bifLink (pid : EntityId) (commute : env.runtime.F0FetchCommute pid low.a
     decide
 
 /-- **`RunsOwe`** of every run from a boot state. -/
-theorem runsOwe (A : ProgData low machProg certs sigs env src none D W) (s0 : MachEv.State Bool) (σ0 : State Bool)
-    (b : Boot (P D W) abiReal (certCut low src) s0 σ0) : RunsOwe (P D W) abiReal calleeRow σ0 s0 :=
+theorem runsOwe (A : ProgData low machProg certs sigs env src none D W) (s0 : MachEv.State Bool)
+    (σ0 : FullMachine.State Bool) (b : Boot (P D W) abiReal (certCut low src) s0 σ0) :
+    RunsOwe (P D W) abiReal calleeRow σ0 s0 :=
   owes_of (rd := runData prog) (names := low.atom_table.val) accepted linked A (CutCallers.ulensOf_ok prog)
     (progStat A)
     ⟨Nat.le_refl _, fun i n h => by
@@ -289,7 +290,7 @@ def process : Process Bool where
   mailbox := {}
   world := true
 
-def σ0 : State Bool := State.initial ⟨0, 0⟩ process [.int 5]
+def σ0 : FullMachine.State Bool := State.initial ⟨0, 0⟩ process [.int 5]
 
 theorem init : MachEv.Init Arch.x86 abiReal prog 0 s0 := by
   have hl : ctxWord abiReal s0 .heapLimit = HLIM := read_hlim
