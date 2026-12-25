@@ -213,6 +213,13 @@ def TailRes (W : SegCalls) (c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.s
     W.mf.ops.val[c.pos.val + 3]? = some (.FrameExit n) ∧
     W.mf.ops.val[c.pos.val + 4]? = some (.TailJmpInd c.pB.ri.cret)
 
+/-- Its shape, as the producer checked it. -/
+theorem tailRes_mfa {W : SegCalls} {c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms} (h : TailRes W c) :
+    mach_verify.segprod.tail_mfa_at c.pB W.mf c.pos = ok true := by
+  have e := c.eq
+  rw [h.1] at e
+  exact (BeamcProofs.RouteB.E2.one_op_tailRes h.2.1 e).1
+
 /-- **The walk at a step a tail resolver call pushed after its `Barrier`** (its `Float`, its
 `End Return`; LV 12-22): the result is still in `x_regs[0]`, the return register holds
 `beamc_xret`. -/

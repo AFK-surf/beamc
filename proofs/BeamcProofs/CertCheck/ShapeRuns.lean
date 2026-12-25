@@ -24,23 +24,32 @@ open BeamcProofs.CertCheck.StructFacts
 
 /-! ## 105 -/
 
-/-- Ops `j`, `j + 1`, `j + 2` are the packed resolver's call, the test of its answer and the branch on
-a raise. -/
+/-- Ops `j`, `j + 1`, `j + 2` are a resolver's call (`CallFunc` on the packed thunk, `CallRt ApplyMfa`), the test of
+its answer and the branch on a raise. -/
 structure ResolverAt (ops : List mach.MachOp) (cret : U8) (j : Nat) : Prop where
-  call : ∃ f n, ops[j]? = some (.CallFunc f n) ∧ f.val = 2 ^ 32 - 4
+  call : (∃ f n, ops[j]? = some (.CallFunc f n) ∧ f.val = 2 ^ 32 - 4) ∨ ∃ n, ops[j]? = some (.CallRt .ApplyMfa n)
   cmp : ops[j + 1]? = some (.CmpRI cret 0#i32)
   jcc : ∃ l, ops[j + 2]? = some (.Jcc .Eq l)
 
-theorem packed_ok {op : mach.MachOp}
-    (h : BeamcCore.CertCheck.mach_verify.cert.is_packed_call op = ok true) :
-    ∃ f n, op = .CallFunc f n ∧ f.val = 2 ^ 32 - 4 := by
+theorem resolver_ok {op : mach.MachOp}
+    (h : BeamcCore.CertCheck.mach_verify.cert.is_resolver_call op = ok true) :
+    (∃ f n, op = .CallFunc f n ∧ f.val = 2 ^ 32 - 4) ∨ ∃ n, op = .CallRt .ApplyMfa n := by
   cases op with
   | CallFunc f n =>
-    unfold BeamcCore.CertCheck.mach_verify.cert.is_packed_call at h
+    unfold BeamcCore.CertCheck.mach_verify.cert.is_resolver_call at h
     dsimp only at h
     rw [id_applyMfaPacked, bind_ok] at h
     have e : f = 4294967292#u32 := of_decide_eq_true (Result.ok_injective h)
-    exact ⟨f, n, rfl, by rw [e]; rfl⟩
+    exact .inl ⟨f, n, rfl, by rw [e]; rfl⟩
+  | CallRt sym n =>
+    refine .inr ⟨n, ?_⟩
+    unfold BeamcCore.CertCheck.mach_verify.cert.is_resolver_call
+      BeamcCore.CertCheck.mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq at h
+    cases sym <;> first
+      | rfl
+      | (exfalso
+         revert h
+         simp (config := { decide := true }) [read_discriminant, beamc_core.mach.RtSym.read_discriminant])
   | _ => cases Result.ok_injective h
 
 theorem cmp_zero_ok {op : mach.MachOp} {r : U8}
@@ -115,9 +124,11 @@ theorem resolver_head_ok {ops : Slice mach.MachOp} {cret : U8} {k : Usize}
   have a1 := at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo1) hi2v
   have a2 := at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo2) hiv
   obtain ⟨l, rfl⟩ := jcc_eq_ok h
-  obtain ⟨f, n, rfl, hf⟩ := packed_ok hb
   obtain rfl := cmp_zero_ok hb1
-  exact ⟨⟨f, n, a0, hf⟩, a1, ⟨l, a2⟩⟩
+  refine ⟨?_, a1, ⟨l, a2⟩⟩
+  rcases resolver_ok hb with ⟨f, n, rfl, hf⟩ | ⟨n, rfl⟩
+  · exact .inl ⟨f, n, a0, hf⟩
+  · exact .inr ⟨n, a0⟩
 
 theorem usub_eq {k i c : Usize} (h : k - c = ok i) : i.val + c.val = k.val := by
   have := UScalar.sub_equiv k c

@@ -304,13 +304,6 @@ theorem tailCall_of_tailRes {W : SegCalls} {c : Call W.mf W.sigs W.atoms} (h : T
     SegprodTrace.TailCall c := by
   exact ⟨h.1, h.2.1⟩
 
-/-- Its shape, as the producer checked it. -/
-theorem tailRes_mfa {W : SegCalls} {c : Call W.mf W.sigs W.atoms} (h : TailRes W c) :
-    mach_verify.segprod.tail_mfa_at c.pB W.mf c.pos = ok true := by
-  have e := c.eq
-  rw [h.1] at e
-  exact (BeamcProofs.RouteB.E2.one_op_tailRes h.2.1 e).1
-
 /-- **`MoveSel` from the producer's link**: at a silent step whose successor has another call
 (what `E` counts at `E k`), `Follows` is on its `exit` side. -/
 theorem moveSel_of {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
