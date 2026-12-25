@@ -210,6 +210,7 @@ macro "new_step" : tactic => `(tactic| (
     | refine (New.of_len (Ext.resolved _ _) rfl).trans ((push_step_new hx trivial).trans ?_)
     | refine (New.of_len (Ext.resolvedPos _ _ _) rfl).trans ((push_step_new hx trivial).trans ?_)
     | refine (rt_row_call_new hx).trans ?_
+    | refine (apply_mfa_tail_new hx).trans ?_
     | refine (call_ind_new hx).trans ?_
     | skip))
 
@@ -257,6 +258,7 @@ macro "nb_step" : tactic => `(tactic| (
     | (have hso := call_bif_direct_nb hx)
     | (have hso := prim_query_call_nb hx)
     | (have hso := rt_row_call_nb hx)
+    | (have hso := apply_mfa_tail_nb hx)
     | (rcases call_ind_cases hx with ⟨e0, rfl⟩ | ⟨i0, rfl⟩)
     | skip))
 
@@ -350,6 +352,27 @@ theorem rt_row_call_nb {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
        exact fun k ws hk => (by first
          | exact absurd hk (from_residual_ne ‹_› _)
          | (cases hk <;> trivial)))
+
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) pushes no branch. -/
+theorem apply_mfa_tail_new {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) : New NotBr p p' := by
+  unfold mach_verify.segprod.apply_mfa_tail at h
+  new_auto
+
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) hands no step back. -/
+theorem apply_mfa_tail_nb {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {s : I64} {first prev : U32}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA × U32 × U32}
+    (hx : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok x) : StepNB x.1 := by
+  obtain ⟨r, p', ar', first', prev'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.apply_mfa_tail at h
+  nb_auto
 
 /-! ## `jcc` -/
 

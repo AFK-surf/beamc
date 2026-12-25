@@ -1008,7 +1008,15 @@ theorem one_op_grows_CallRt_Raise {p p' : mach_verify.segprod.Prod} {mf : BeamcC
   simp only at h
   grows_auto4
 
-set_option maxHeartbeats 1000000 in
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) only grows the arena. -/
+theorem apply_mfa_tail_grows {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) : Grows ar ar' := by
+  unfold mach_verify.segprod.apply_mfa_tail at h
+  grows_auto4
+
 theorem one_op_grows_CallRt_ApplyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
@@ -1016,9 +1024,7 @@ theorem one_op_grows_CallRt_ApplyMfa {p p' : mach_verify.segprod.Prod} {mf : Bea
     {r : core.result.Result mach_verify.segprod.Op U16} {x1}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyMfa x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  grows_auto4
+  exact apply_mfa_tail_grows (one_op_applyMfa h).1
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_grows_CallRt_Send {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
