@@ -345,22 +345,25 @@ theorem iter_facts (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k) :
     (FactsKept st st' ∧ (RecEq st st' ∨ ∃ roots kept room en,
-        certcheck_mach.apply_gc ar st roots kept room en = ok (true, ar', st'))) ∨
+        (∃ k ro ke rm, stp.kind = .Gc k ro ke rm) ∧
+          certcheck_mach.apply_gc ar st roots kept room en = ok (true, ar', st'))) ∨
       (RecEq st st' ∧ ∃ step cc taken, ev' = .Branch step cc taken ∧ run' = false ∧ ∃ cond ar1 st1,
       certcheck_mach.subst ar st cond = ok (cc, ar1, st1) ∧
       certcheck_mach.branch_facts ar1 st1 cc taken = ok (ar', st')) := by
   have viaEq : FactsEq st st' → FactsKept st st' ∧ (RecEq st st' ∨ ∃ roots kept room en,
-      certcheck_mach.apply_gc ar st roots kept room en = ok (true, ar', st')) := fun h => ⟨.of_eq h.1, .inl h.2⟩
+        (∃ k ro ke rm, stp.kind = .Gc k ro ke rm) ∧
+          certcheck_mach.apply_gc ar st roots kept room en = ok (true, ar', st')) := fun h => ⟨.of_eq h.1, .inl h.2⟩
   have viaStep : ∀ {a : Arena} {t : MState}, Step (ar, st) (a, t) → a = ar' → t = st' →
       FactsKept st st' ∧ (RecEq st st' ∨ ∃ roots kept room en,
-        certcheck_mach.apply_gc ar st roots kept room en = ok (true, ar', st')) := by
+        (∃ k ro ke rm, stp.kind = .Gc k ro ke rm) ∧
+          certcheck_mach.apply_gc ar st roots kept room en = ok (true, ar', st')) := by
     intro a t hs ea et
     subst ea et
     exact viaEq (step_facts hs)
   by_cases hgc : ∃ k ro ke rm, stp.kind = .Gc k ro ke rm
   · obtain ⟨k, ro, ke, rm, hk⟩ := hgc
     have hg := BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h hstp nobad hk
-    exact .inl ⟨applyGc_facts R hg, .inr ⟨_, _, _, _, hg⟩⟩
+    exact .inl ⟨applyGc_facts R hg, .inr ⟨_, _, _, _, ⟨_, _, _, _, hk⟩, hg⟩⟩
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h

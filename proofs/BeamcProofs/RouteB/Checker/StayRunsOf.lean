@@ -286,7 +286,7 @@ variable (G : MoveStat P g) (H : StubStat P g) (B : BifStat P g)
   (sT : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y (restart ar2 st2 cur2) a cl)
 
 include S r x86 hg hop G H frame cs here stays hr hpc hs hT hb hi hte fa2 sT in
-/-- **A `Gc` step**: `StayTgt.gc` and `.pc`, and `EntryCsr`, the entry words after it those at the homes. -/
+/-- **A `Gc` step**: `StayTgt.gc`, `.mv` and `.pc`, and `EntryCsr`, the entry words after it those at the homes. -/
 theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.kind = .Gc sp ro ke rm) (R0 : Reads)
     (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1)
     (out : ¬ InStub P R.T.st k'.1) (fk' : (R.T.st k'.1).func = g)
@@ -295,6 +295,8 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
       (R.T.st k.1) (R.T.st k'.1) y (restart ar2 st2 cur2) psT ps' ∧
+    MovedCross (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
+      (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps' ∧
     TgtPc (P.X g) (P.W g) pin ci (R.T.st k'.1) (restart ar2 st2 cur2) ∧
     ∀ {ks : List (Kont World)} {σa : State World}, CalleeRun.StackK P abiReal R row (SiteOk P.arch abiReal P.prog)
       (AtCall P.arch P.prog) ks σa (R.T.st k.1) → EntryCsr P abiReal eC ks (R.T.st k.1) →
@@ -309,8 +311,8 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
   obtain ⟨Zn, vn, npin, coh, -, -, -, -, -, tpc⟩ := id hb
   rcases AheadStay.quiet_op sT I (F.table.noErr ci hs) (.inl ⟨_, _, _, _, hk⟩) with st' | ⟨cond, l, ho⟩
   · -- an inline collection point
-    refine ⟨gcTgt_inline S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha he run st' H.mf,
-      (pc_inline S r x86 hg hop hs hb sT hk he run st').1, fun stack ent => ?_⟩
+    obtain ⟨gc, mv⟩ := gcTgt_inline S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha he run st' H.mf
+    refine ⟨gc, mv, (pc_inline S r x86 hg hop hs hb sT hk he run st').1, fun stack ent => ?_⟩
     obtain ⟨cal, i', tr', -, h2, -, h4, -, -, h7, next, -, -, sat, op⟩ :=
       inline_row S r x86 hg hop hs hb sT hk he run st'
     have h2' : k'.1 = i' + 1 := by rw [h2]
@@ -353,9 +355,10 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
     have hin := (WTrace.hop_in hop).2
     have chk : ∀ m, k.1 ≤ m → m < k'.1 → RunRoom.CheckInv P.prog (R.T.st m) := fun m _ h =>
       GcStubRun.chk_of r x86 cs hin (fun m hm => (here m (Nat.le_of_lt hm)).frames) m h
-    refine ⟨GcStubRun.gcTgt_stub S r x86 hg G H frame hop hr hpc hs hT hb hi hte fa2 sT hk ho Bs R0 rfl cs epo ha he run
-        out fk' here' chk low,
-      GcStubRun.pc_stub S r x86 hg G H frame hop hs hb sT hk ho Bs rfl cs he run out fk' here', fun stack ent => ?_⟩
+    obtain ⟨gc, mv⟩ := GcStubRun.gcTgt_stub S r x86 hg G H frame hop hr hpc hs hT hb hi hte fa2 sT hk ho Bs R0 rfl cs
+      epo ha he run out fk' here' chk low
+    refine ⟨gc, mv, GcStubRun.pc_stub S r x86 hg G H frame hop hs hb sT hk ho Bs rfl cs he run out fk' here',
+      fun stack ent => ?_⟩
     obtain ⟨m, A, -⟩ := GcStubRun.branch_at S r hg hop he run out hs tpc sT ho hk Bs.stub
     obtain ⟨_, _, _, Sc⟩ := StubStill.scanned_of Bs.stub
     have hm := GcStubSite.homes_jcc Q ho (Bs.framed Q.noNone Sc.small) 0 (Zn := Zn) fa1 Q.tab eC npin
@@ -382,6 +385,8 @@ theorem bif_run {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC eC pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0) (R.T.st k.1) (R.T.st k'.1) y
       (restart ar2 st2 cur2) psT ps' ∧
+    MovedCross (P.X g) eC eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs (R.T.st k.1) (R.T.st k'.1) pi ci ar0
+      w0 y (restart ar2 st2 cur2) psT ps' ∧
     TgtPc (P.X g) (P.W g) pin ci (R.T.st k'.1) (restart ar2 st2 cur2) ∧
     ∀ {ks : List (Kont World)} {σa : State World}, CalleeRun.StackK P abiReal R row (SiteOk P.arch abiReal P.prog)
         (AtCall P.arch P.prog) ks σa (R.T.st k.1) →
@@ -399,9 +404,9 @@ theorem bif_run {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc
   have hereI : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     rw [← h4]
     exact here i' (by omega)
-  exact ⟨GcBifRun.gcTgt_bif S r x86 hg G B frame hop hr hpc hs hT hb hi hte fa2 sT hk cs hereI R0 epo ha init he run
-      st',
-    (GcBifRun.pc_bif S r x86 hg hop hs hb sT hk he run st').1,
+  obtain ⟨gc, mv⟩ := GcBifRun.gcTgt_bif S r x86 hg G B frame hop hr hpc hs hT hb hi hte fa2 sT hk cs hereI R0 epo ha
+    init he run st'
+  exact ⟨gc, mv, (GcBifRun.pc_bif S r x86 hg hop hs hb sT hk he run st').1,
     fun stack ent => GcBifRun.entry_bif S r x86 hg hop hs hb sT hk hereI he run st' stack ent⟩
 
 end Run
@@ -531,24 +536,27 @@ theorem event_run {eC' : Nat → BitVec 64}
           (P.pw g k0 pi ar0 w0) y psT)
         (P.X g) eC eC' pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0) (R.T.st k.1) (R.T.st k'.1) y
         (restart ar2 st2 cur2) psT ps' ∧
+        MovedCross (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs (R.T.st k.1) (R.T.st k'.1) pi ci
+          ar0 w0 y (restart ar2 st2 cur2) psT ps' ∧
         TgtPc (P.X g) (P.W g) pin ci (R.T.st k'.1) (restart ar2 st2 cur2) ∧
         (EntryCsr P abiReal eC ks (R.T.st k.1) → EntryCsr P abiReal eC' ks (R.T.st k'.1)) by
-      obtain ⟨gc, pc, ent⟩ := key
+      obtain ⟨gc, mv, pc, ent⟩ := key
       exact ⟨{ br := fun _ _ _ h => by cases h
                ctxAddr := fun _ _ => ctxA
                pc := fun _ _ => pc
+               mv := fun _ _ => mv
                gc := fun _ _ => gc
                swf := fun _ _ stp _ _ _ hstp _ => BeamcProofs.CertCheck.BifCmpSwf.segWF_bifcmp wf (G.chk ci hs)
                 (BeamcProofs.CertCheck.Coh.wArena_prefix preF) hstp }, ent⟩
     rcases hk0 with ⟨sp, ro, ke, rm, h⟩ | ⟨imm, args, ro, h⟩
     · rw [h1 ⟨pi, ci, ar0, w0, tr, hr, hs, y, psT, lits, a, sp, ro, ke, rm, hT, hy, ha, h⟩]
-      obtain ⟨gc, pc, ent⟩ := gc_run S r x86 hg hop G H frame cs here' stays hr hpc hs hT hb hi hte fa2 sT h R0 epo
+      obtain ⟨gc, mv, pc, ent⟩ := gc_run S r x86 hg hop G H frame cs here' stays hr hpc hs hT hb hi hte fa2 sT h R0 epo
         ha' he run next.1 next.2.1 low
-      exact ⟨gc, pc, ent stack.2.1⟩
+      exact ⟨gc, mv, pc, ent stack.2.1⟩
     · rw [h2 (not_collects T hr hs hT hy ha fun _ _ _ _ e => by cases h.symm.trans e)]
-      obtain ⟨gc, pc, ent⟩ := bif_run S r x86 hg hop G B frame cs here' hr hpc hs hT hb hi hte fa2 sT h R0 epo init
+      obtain ⟨gc, mv, pc, ent⟩ := bif_run S r x86 hg hop G B frame cs here' hr hpc hs hT hb hi hte fa2 sT h R0 epo init
         ha' he run
-      exact ⟨gc, pc, ent stack.2.1⟩
+      exact ⟨gc, mv, pc, ent stack.2.1⟩
   · -- a branch
     obtain ⟨stp, cd, th, el, hstp, hkb⟩ : ∃ stp cd th el,
         (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp ∧ stp.kind = .Branch cd th el := by
@@ -569,6 +577,7 @@ theorem event_run {eC' : Nat → BitVec 64}
                 exact ⟨rfl, br⟩
               ctxAddr := fun _ h => by cases h
               pc := fun _ h => by cases h
+              mv := fun _ h => by cases h
               gc := fun _ h => by cases h
               swf := fun _ h => by cases h }, fun ent => ?_⟩
     have view := br.hop.view

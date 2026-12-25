@@ -311,7 +311,7 @@ theorem iter_rec (R : Reads) {y z : WState} (h : Iter s choices y z) (g : Good z
       · rw [e1]
       · omega
     rcases BeamcProofs.CertCheck.TagsWalk.iter_facts R s choices stp h hs nobad with
-      ⟨-, k | ⟨_, _, _, _, hg⟩⟩ | ⟨k, -⟩
+      ⟨-, k | ⟨_, _, _, _, -, hg⟩⟩ | ⟨k, -⟩
     · exact .inl ⟨k, le⟩
     · exact .inr ⟨applyGc_collected R hg, applyGc_epoch R hg⟩
     · exact .inl ⟨k, le⟩

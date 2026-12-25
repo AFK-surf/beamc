@@ -172,7 +172,7 @@ theorem iter_silent_moved (R : Reads) {s : opt_verify.seg.Segment} {choices : Sl
     show st'.moved = st.moved
     rw [e]
   · rcases BeamcProofs.CertCheck.TagsWalk.iter_facts R s choices stp hi hs (fun hf => by cases hf) with
-      ⟨-, k | ⟨_, _, _, _, hg⟩⟩ | ⟨k, -⟩
+      ⟨-, k | ⟨_, _, _, _, -, hg⟩⟩ | ⟨k, -⟩
     · exact k.1
     · have := BeamcProofs.CertCheck.WalkEpoch.applyGc_epoch R hg
       rw [hep] at this

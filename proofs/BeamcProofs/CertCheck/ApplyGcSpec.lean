@@ -234,11 +234,12 @@ def GcOut (R : Reads) (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
           stF = { st4 with heap0 := i6, room := UScalar.hcast .I64 room }))
 
 set_option maxHeartbeats 3000000 in
-/-- **An accepted `apply_gc`** (`GcOut` at its states). -/
-theorem apply_gc_spec (R : Reads) {ar arF : Arena} {st stF : MState}
+/-- **An accepted `apply_gc`** (`GcOut` at its states), for every literal list at once: the states are the run's. -/
+theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
     {roots kept : Slice Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
-    ∃ saved ar1 st1 ar2 st2, GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF := by
+    ∃ saved ar1 st1 ar2 st2, ∀ lits : certcheck_word.Lits,
+      GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF := by
   unfold certcheck_mach.apply_gc at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
@@ -286,7 +287,8 @@ theorem apply_gc_spec (R : Reads) {ar arF : Arena} {st stF : MState}
   simp only [Prod.mk.injEq, Option.some.injEq] at e
   obtain ⟨e1, e2, e3⟩ := e
   subst carry1 ar3' stF'
-  obtain ⟨ch0, hcar0⟩ := loop0_spec (lits := lits) R (memLocs_spec hrs) h0
+  have l0 := fun lits : certcheck_word.Lits => loop0_spec (lits := lits) R (memLocs_spec hrs) h0
+  obtain ⟨ch0, hcar0⟩ := l0 ⟨alloc.vec.Vec.new _⟩
   obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hcar1⟩ :=
     loop1_spec R h1
   have hep1 : st1.epoch = st.epoch := ch0.1.2.2.2.2.1
@@ -296,7 +298,8 @@ theorem apply_gc_spec (R : Reads) {ar arF : Arena} {st stF : MState}
   obtain ⟨fg, hlen, hreg⟩ := loop2_spec h2
   -- the base: after loops 0 and 1
   have s01 : Step (ar1, st1) (ar2, st1) := BeamcProofs.CertCheck.Rebuild.step_of_grows g1
-  have ch : Chain R lits (ar, st) (ar2, st1) := chain_trans ch0 (chain_grows R g1)
+  have ch : ∀ lits : certcheck_word.Lits, Chain R lits (ar, st) (ar2, st1) := fun lits =>
+    chain_trans (l0 lits).1 (chain_grows R g1)
   have hcar : ∀ e ∈ c.val, CarryOK R ar2 st1 en roots e := by
     intro e he
     rcases hcar1 e he with he0 | hcs
@@ -325,14 +328,14 @@ theorem apply_gc_spec (R : Reads) {ar arF : Arena} {st stF : MState}
   have hepv : ep.val = st1.epoch.val + 1 := by
     have := UScalar.add_equiv st1.epoch 1#u32
     rw [hep] at this; simp at this; omega
-  refine ⟨_, ar2, st1, ar3, gcState st1 v8 c ep er T G Z Mv Pa, sv, c, v8, ep, er, T, G, Z, Mv, Pa,
+  refine ⟨_, ar2, st1, ar3, gcState st1 v8 c ep er T G Z Mv Pa, fun lits => ⟨sv, c, v8, ep, er, T, G, Z, Mv, Pa,
     ⟨hsv, fun L ba cv => by
       obtain ⟨ba1, cv1⟩ := loop0_cov R h0 ba cv
       exact ⟨BeamcProofs.CertCheck.LiveWalk.below_next ba1
         (BeamcProofs.CertCheck.SubstState.sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g1) rfl),
         BeamcProofs.CertCheck.LiveWalk.Cov.mono g1 cv1⟩⟩, rfl,
-    rfl, ⟨h2', recd⟩, ch, hep1, hub1, hcar, fg, hlen, hreg, fun e he => ?_, fun e he => ?_,
-    fun e he => ?_, herv, hepv, ?_⟩
+    rfl, ⟨h2', recd⟩, ch lits, hep1, hub1, hcar, fg, hlen, hreg, fun e he => ?_, fun e he => ?_,
+    fun e he => ?_, herv, hepv, ?_⟩⟩
   · simpa [BeamcProofs.Ssa.deref_val] using fG e he
   · simpa [BeamcProofs.Ssa.deref_val] using fT e he
   · simpa [BeamcProofs.Ssa.deref_val] using fZ e he
@@ -357,6 +360,14 @@ theorem apply_gc_spec (R : Reads) {ar arF : Arena} {st stF : MState}
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl⟩ := e
     exact .inl ⟨rfl, rfl⟩
+
+/-- **An accepted `apply_gc`** (`GcOut` at its states). -/
+theorem apply_gc_spec (R : Reads) {ar arF : Arena} {st stF : MState}
+    {roots kept : Slice Loc} {room : U32} {en : Bool}
+    (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
+    ∃ saved ar1 st1 ar2 st2, GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF := by
+  obtain ⟨saved, ar1, st1, ar2, st2, out⟩ := apply_gc_spec_all R h
+  exact ⟨saved, ar1, st1, ar2, st2, out lits⟩
 
 /-! ## `gc_boundary` alone (shared by `apply_gc` and the collecting barrier, `barrier_gc_step`) -/
 
