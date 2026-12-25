@@ -82,7 +82,7 @@ theorem macro_at (fn : ∀ g, g < P.nfun → FnFacts P g) (hB : R.B = B P R.T.st
 silent and ends at `f`'s entry, a cut point, one step after the call; there the callee's contract is its `CutStart`
 with a stack. `ent`: `f`'s entry cut is at op 0 (`BootAccept.checkMach_entry`). -/
 theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (h0 : (R.T.st 0).frames = [])
+    (hU : R.U = Raising P R.T.st) (h0 : (R.T.st 0).frames = [])
     (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {g : Nat} (T : TableOf P g) (CL : CutLabels P g) {k k' : Nat × Nat} {ev : List (semM P mabi).Ev}
@@ -95,7 +95,7 @@ theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     ev = [] ∧ R.Cut k' ∧ (∃ i, k.1 ≤ i ∧ k'.1 = i + 1 ∧ InLen R.T.len (i + 1) ∧
         R.T.st i = movePc (R.T.st k.1) c.pos.val) ∧
       ∀ eC pin ks σs', CutStart P f.val eC pin (P.entry f.val) σs' (R.T.st k'.1) →
-        Stack ks σs' (R.T.st k'.1) → EntryCsr P mabi eC ks → Pend P R ks k'.1 →
+        Stack ks σs' (R.T.st k'.1) → EntryCsr P mabi eC ks (R.T.st k'.1) → Pend P R ks k'.1 →
         (wholeChecked P mabi R Stack).Contract (wc (.cut f.val (P.entry f.val))) σs' k' := by
   have opi : ∀ {i}, R.T.st i = movePc (R.T.st k.1) c.pos.val →
       (∃ n, opOf P (R.T.st i) = some (.CallFunc f n)) ∨ opOf P (R.T.st i) = some (.TailJmpFunc f) := by
@@ -117,11 +117,15 @@ theorem enter_arm (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (fun l h => by rcases hcall with ⟨_, e⟩ | e <;> cases h.symm.trans e)
     fun i _ hin hsi out nst _ => .inl (cut hin hsi out nst).1
   have hcut : R.Cut (i + 1, 0) := by rw [hC]; exact cut hin hsi out nst
-  have npi : ¬ InProp P R.T.st (i + 1) := by
-    refine Pending.np_ret hRB hop he run.prop ?_ (fun l h => ?_) fun l h => ?_
+  have npi : ¬ Raising P R.T.st (i + 1) := by
+    refine Pending.raising_ret hRB hop he run.prop ?_ (fun l h => ?_) (fun l h => ?_) (fun _ _ h => ?_) ?_
     · rcases opi hsi with ⟨n, h⟩ | h <;> (unfold opOf at h; simp [MachEv.AbiTable.calleeAt, h, nt])
     · rcases opi hsi with ⟨n, h'⟩ | h' <;> cases h'.symm.trans h
     · rcases opi hsi with ⟨n, h'⟩ | h' <;> cases h'.symm.trans h
+    · rcases opi hsi with ⟨n, h'⟩ | h' <;> cases h'.symm.trans h
+    · rintro ⟨-, q, _, _, -, h, -⟩
+      have h0 := (entered (R.T.step i hin) (opi hsi) nt).2.1
+      omega
   refine ⟨silent_off (R.T.step i hin) ?_, hcut, ⟨i, hki, rfl, hin, hsi⟩, fun eC pin ks σs' h1 h2 h3 h4 => ?_⟩
   · rcases opi hsi with ⟨n, h⟩ | h <;> (unfold opOf at h; simp [MachEv.AbiTable.calleeAt, h, nt])
   · show WContract P R Stack (wc (.cut f.val (P.entry f.val))) σs' (i + 1, 0)
@@ -159,22 +163,22 @@ theorem resume_arm {g c k0 i : Nat} {π : Nat → Nat} {p : CPath} {k k' : Nat �
 contract, from its pending activation (`ResumeOk`), its traversal to the call and the return. -/
 theorem return_arm {row : MachEv.AbiRow} (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk)
     (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) {K : Kont World} (hr : ResumeOk P mabi R row K) (segs : SegsOk P K.g)
+    (hU : R.U = Raising P R.T.st) {K : Kont World} (hr : ResumeOk P mabi R row K) (segs : SegsOk P K.g)
     (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {kr : Nat} (ret : R.Returns K.kc kr)
-    (np : ¬ InProp P R.T.st kr) {rest : List Continuation} {ts : List BeamcCore.Opt.ssa.ValType}
+    (np : ¬ Raising P R.T.st kr) {rest : List Continuation} {ts : List BeamcCore.Opt.ssa.ValType}
     {vs : List FullVal} {σs' : State World} (hs : SrcBack K rest vs σs')
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs') (tys : ResTys P K ts)
     (ht : TgtBack P mabi row K (R.T.st kr))
     (hv : RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs)
     {ks : List (Kont World)} (st : Stack ks σs' (R.T.st kr))
-    (ent : EntryCsr P mabi K.entryCsr ks) (pend : Pend P R ks kr) :
+    (ent : EntryCsr P mabi (Callee.homeCsr P.arch P.prog (R.T.st kr)) ks (R.T.st kr)) (pend : Pend P R ks kr) :
     (wholeChecked P mabi R Stack).Contract (wc (.resume K.g K.c K.ch)) σs' (kr, 0) := by
   obtain ⟨h1, h2⟩ := resume_pos nr tr hC hU hr.1 segs T sf trav ret np
   show WContract P R Stack (wc (.resume K.g K.c K.ch)) σs' (kr, 0)
   simp only [WContract, dec_wc]
-  exact ⟨hr.1, K.k0, K.entryCsr, K.pin, ks, h1, h2, hr.2.2 kr ret h1 rest ts vs σs' hs safe ht tys hv, ⟨st, ent, pend⟩,
-    hr.2.1⟩
+  exact ⟨hr.1, K.k0, Callee.homeCsr P.arch P.prog (R.T.st kr), K.pin, ks, h1, h2,
+    hr.2.2.2 kr ret h1 rest ts vs σs' hs safe ht tys hv, ⟨st, ent, pend⟩, hr.2.1⟩
 
 end BeamcProofs.RouteB.Checker.StepArm

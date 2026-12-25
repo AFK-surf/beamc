@@ -141,7 +141,7 @@ theorem left_end {c n : Nat} (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi c
   obtain ⟨biE, gE, chE, last⟩ := src_walk_trace hwalk nb (hne hpc)
   obtain ⟨x2, sb, bu, fr, z2, c2, r2, -, rfl, hk⟩ := row_of_sync sy2 hpc hpx (hne hpc) chE last nb
   obtain rfl : sb2 = sb := Option.some.inj (hb2.symm.trans r2.hsb)
-  obtain ⟨arm, ts, ar', ps1, w', hst, -, e2, e3, e4⟩ := walk_end_tail (rtg_to_last c2 chE last) last nb r2 hk hbif
+  obtain ⟨arm, ts, ar', ps1, w', hst, -, e2, e3, e4, -⟩ := walk_end_tail (rtg_to_last c2 chE last) last nb r2 hk hbif
   simp only at e2 e3 e4
   subst e4
   have hsb : X.f.blocks.val[bu.val]? = some sb2 := by rw [r2.hbu]; exact r2.hsb
@@ -160,7 +160,7 @@ theorem left_end {c n : Nat} (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi c
       rcases src_term_pair hst hsb (fun e h => by cases h) with h | ⟨-, b, c, -⟩
       · have := congrArg UScalar.val (kept_pair h)
         omega
-      · exact ⟨b, congrArg (·.1) c⟩
+      · exact ⟨b, congrArg (·.1.1) c⟩
     have hb : psE.bars = psS.bars := e3.trans (congrArg (·.1) (lg.trans logZ))
     have h1 : psE.next_bar.val = psE.bars.val.length := by rw [hbarE]; rfl
     rw [e2] at h1

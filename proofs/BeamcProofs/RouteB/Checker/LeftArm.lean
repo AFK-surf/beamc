@@ -20,7 +20,7 @@ step, at the target's return. Between, it waits at its row (`WCut.left`).
 Named premises, beside those of `stay_next` and `StepArm.return_arm`: the machine's `Ret` (`exit`, `call`, `lims`: the
 callee kept its caller, as `CalleeRun.stackK_pop`'s; `noexit`, `world`, `mbox`, `pid`, `view`: it touches no process and
 no heap value), that the returned word represents the builtin's answer (`hv`, `hw`; CUT-P-ENDS), and that a function
-ending in a `TailCallBif` returns one `Term` (`rt`: `DynamicTailsBoxed`, which no check gives yet; WHOLE-STACK).
+ending in a `TailCallBif` returns one `Term` (`rt`: `CutRetTypes.wprog_ret`; WHOLE-STACK).
 -/
 
 namespace BeamcProofs.RouteB.Checker.LeftArm
@@ -121,7 +121,7 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
       (push π i (p.choice i)) (i + 1) σ1 (R.T.st k'.1))
     (la : LeftAll (P.X g) c (push π i (p.choice i)) (i + 1)) {pr : Process World} (step : TailStep (P.X g) σ1 pr trc)
     (hev : eraseInternalEvents (ev : Trace) = eraseInternalEvents trc)
-    (hs : Stack ks { σ1 with process := pr } (R.T.st k'.1)) (ent : EntryCsr P mabi eC ks)
+    (hs : Stack ks { σ1 with process := pr } (R.T.st k'.1)) (ent : EntryCsr P mabi eC ks (R.T.st k'.1))
     (pend : Pend P R ks k'.1) :
     ∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
         (b = false ∧ σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k)) ∧
@@ -164,7 +164,7 @@ theorem left_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat} (
 theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
     (fn : ∀ g, g < P.nfun → FnFacts P g)
     (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) (hE : R.E = E P R.T.st R.T.len)
+    (hU : R.U = Raising P R.T.st) (hE : R.E = E P R.T.st R.T.len)
     (h0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -176,27 +176,25 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length), SegFwd (P.X g).segs.val[ci.val])
     {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {k0 c i : Nat}
     (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (trav : R.Trav g c k0 i k) {π : Nat → Nat}
-    (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
+    (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC eC' : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1))
     (pre : ∀ pi ci ar0 w0 y psT lits, Accepted (P.X g) pi ci ar0 w0 → TgtAt (P.X g) pi ci ar0 w0 i y psT lits →
       (P.W g).arF.nodes.val <+: y.1.nodes.val)
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .plain)
     (arm : k.2 = R.E k.1 → OnArm (P.X g) eC pin c π i p (R.T.st k.1))
-    (runs : StayRuns (P.X g) eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
+    (runs : StayRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
       (R.T.st k.1) (R.T.st k'.1))
     (opens : ∀ k', R.ATrav k0 (i + 1) k' →
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (stub : StubStays R k.1)
-    (bnd : ∀ (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) d y, TailAt (P.W g) cl (R.T.st k.1) d y →
-      (R.T.st k.1).m.pc = cl.pos.val + 3 → B P R.T.st (k.1 + 1))
     (mac : k.2 = R.E k.1 → BranchRun P R.T.st k.1 ∧ ¬ InStub P R.T.st k'.1 ∧ (R.T.st k'.1).func = g ∧
-      ¬ InProp P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
+      ¬ Raising P R.T.st k'.1 ∧ ¬ InWindow P R.T.st k'.1)
     (segs : SegsOk P g) (la : LeftAll (P.X g) c π i)
     {row : MachEv.AbiRow} {ks : List (Kont World)} (stack : StackL P (StackR P mabi R row) ks σs (R.T.st k.1))
-    (ent : EntryCsr P mabi eC ks) (pend : Pend P R ks k.1)
-    (own : k.2 = R.E k.1 → ∀ s, CalleeRun.SiteOk P.arch mabi P.prog s →
-      CalleeRun.Kept P.arch mabi P.prog s (R.T.st k.1) → CalleeRun.Kept P.arch mabi P.prog s (R.T.st k'.1)) :
+    (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k.1)
+    (keep : ∀ m, InLen R.T.len (m + 1) → StaysAt P (R.T.st m) (R.T.st (m + 1)) →
+      KeepsCallers P mabi (R.T.st m) (R.T.st (m + 1))) :
     P.kind g p (nextEnd P g p i) = .ret ∧
     (semW P mabi R).erase ev = [] ∧ wdepthT R k' ≤ wdepthT R k ∧
       (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧ ¬ R.U k'.1) ∧
@@ -219,8 +217,8 @@ theorem plain_left (R0 : Reads) (gcG : GcGrows) (tro : P.TraceOk)
   have hsrc := src_plain F tro segs hp hl hk
   obtain ⟨pr, st, hpr⟩ := stack
   obtain ⟨q, hd, n1, n2, hI', st'⟩ := PlainStay.stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf
-    hop stubB trav ep hI pre hp hx hl hsrc arm runs opens stub bnd mac st own
-  exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC, pin, hI', ⟨pr, st', hpr⟩, ent,
+    hop stubB trav ep hI pre hp hx hl hsrc arm runs opens stub mac st keep
+  exact ⟨hret, q, hd, n1, n2, leftAll_stay F.paths hp hx hsrc la, eC', pin, hI', ⟨pr, st', hpr⟩, ent,
     pend_hop (noRestart htbl) hRB hop n1.2.1.ge pend⟩
 
 /-! ## The return -/
@@ -237,12 +235,14 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
     (call : ∀ s, CalleeRun.Kept P.arch mabi P.prog s K.call → CalleeRun.SiteOk P.arch mabi P.prog s →
       Callee.AtCall P.arch P.prog s K.call → CalleeRun.SiteOk P.arch mabi P.prog K.call →
       CallBack P.arch mabi P.prog row K.call σt' → StackLim mabi K.call σt' →
-      σt'.stackTop = K.call.stackTop ∧ σt'.stackLo = K.call.stackLo → CalleeRun.Kept P.arch mabi P.prog s σt')
+      σt'.stackTop = K.call.stackTop ∧ σt'.stackLo = K.call.stackLo →
+        CalleeRun.Kept P.arch mabi P.prog s σt' ∧ CalleeRun.EntryBack P.arch mabi P.prog s K.call σt')
     (noexit : σt'.proc.pendingExit = none) (world : σt'.proc.world = σt.proc.world)
     (mbox : σt'.proc.mbox = σt.proc.mbox) (pid : σt'.proc.pid = σt.proc.pid)
     (view : (MachEv.heapView P.arch P.prog σt).Le (MachEv.heapView P.arch P.prog σt')) :
     ∃ evs σ' rest, low P.runtime P.code σs = .next evs σ' ∧ oweL P σs = evs ∧ SrcBack K rest [v] σ' ∧
-      TgtBack P mabi row K σt' ∧ ResTys P K [.Term] ∧ ResumeOk P mabi R row K ∧ StackR P mabi R row ks σ' σt' := by
+      TgtBack P mabi row K σt' ∧ ResTys P K [.Term] ∧ ResumeOk P mabi R row K ∧ StackR P mabi R row ks σ' σt' ∧
+      (EntryCsr P mabi K.entryCsr ks K.call → EntryCsr P mabi (Callee.homeCsr P.arch P.prog σt') ks σt') := by
   obtain ⟨pr, hs, hpr⟩ := hs
   rcases gone with ⟨evs, σ0, σ', h, hs0, hr⟩ | ⟨h, -⟩
   swap
@@ -261,12 +261,12 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
     · split at hr
       · cases hr; rfl
       · cases hr
-  obtain ⟨σ2, rest, h2, sb, tb, rty, res, st⟩ := stack_back (σ1 := σ0) (vs := [v]) hs
-    ⟨by rw [h0], by rw [h0], by rw [h0], hs0⟩ (by rw [show returnValues σ0 [v] = _ from hr]; exact nofun) lims exit call
-    noexit world mbox pid view
+  obtain ⟨σ2, rest, h2, sb, tb, rty, res, st, hent⟩ := stack_back (σ1 := σ0) (vs := [v]) hs
+    (by rw [h0]) (by rw [h0]) (by rw [h0]) hs0 (by rw [show returnValues σ0 [v] = _ from hr]; exact nofun)
+    lims exit call noexit world mbox pid view
   cases (show returnValues σ0 [v] = _ from hr).symm.trans h2
   rw [hf, rt] at rty
-  refine ⟨evs, _, rest, hlow, ?_, sb, tb, rty, res, st⟩
+  refine ⟨evs, _, rest, hlow, ?_, sb, tb, rty, res, st, hent⟩
   unfold oweL
   rw [hlow]
 
@@ -274,13 +274,13 @@ theorem left_back (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiR
 caller's resume point (`StepArm.return_arm`). -/
 theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.AbiRow}
     (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (tr : P.TraceOk) (hC : R.Cut = CutAt P R.T.st)
-    (hU : R.U = InProp P R.T.st) {K : Kont World}
+    (hU : R.U = Raising P R.T.st) {K : Kont World}
     (segs : SegsOk P K.g) (T : TableOf P K.g)
     (sf : ∀ (ci : Usize) (hs : ci.val < (P.X K.g).segs.val.length), SegFwd (P.X K.g).segs.val[ci.val])
     (trav : R.Trav K.g K.c K.k0 (K.ch.length - 1) K.kc) {k : Nat × Nat} {kr : Nat} (ret : R.Returns K.kc kr)
-    (np : ¬ InProp P R.T.st kr) {ks : List (Kont World)} {σs : State World} {v : FullVal}
+    (np : ¬ Raising P R.T.st kr) {ks : List (Kont World)} {σs : State World} {v : FullVal}
     {ev : List (semM P mabi).Ev} (quiet : eraseInternalEvents (ev : Trace) = [])
-    (hs : StackL P (StackR P mabi R row) (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks)
+    (hs : StackL P (StackR P mabi R row) (K :: ks) σs (R.T.st k.1)) (ent : EntryCsr P mabi K.entryCsr ks K.call)
     (pend : Pend P R ks kr)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) σs) (gone : SrcGone (P.X g) σs v)
     (hv : FullRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) v)
@@ -292,18 +292,18 @@ theorem left_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
       Callee.AtCall P.arch P.prog s K.call → CalleeRun.SiteOk P.arch mabi P.prog K.call →
       CallBack P.arch mabi P.prog row K.call (R.T.st kr) → StackLim mabi K.call (R.T.st kr) →
       (R.T.st kr).stackTop = K.call.stackTop ∧ (R.T.st kr).stackLo = K.call.stackLo →
-        CalleeRun.Kept P.arch mabi P.prog s (R.T.st kr))
+        CalleeRun.Kept P.arch mabi P.prog s (R.T.st kr) ∧ CalleeRun.EntryBack P.arch mabi P.prog s K.call (R.T.st kr))
     (noexit : (R.T.st kr).proc.pendingExit = none) (world : (R.T.st kr).proc.world = (R.T.st k.1).proc.world)
     (mbox : (R.T.st kr).proc.mbox = (R.T.st k.1).proc.mbox) (pid : (R.T.st kr).proc.pid = (R.T.st k.1).proc.pid)
     (view : (MachEv.heapView P.arch P.prog (R.T.st k.1)).Le (MachEv.heapView P.arch P.prog (R.T.st kr))) :
     ∃ σs' evs, (semW P mabi R).SrcPlus σs evs σs' ∧
       ∃ w ∈ resumes P, (wholeChecked P mabi R (StackR P mabi R row)).Contract (wc w) σs' (kr, 0) ∧
         eraseInternalEvents (List.append (oweL P σs) ev) = eraseInternalEvents (evs : Trace) := by
-  obtain ⟨evs, σ', rest, hlow, ho, sb, tb, rty, res, st⟩ := left_back Sh hg hs gone hf rt lims exit call
+  obtain ⟨evs, σ', rest, hlow, ho, sb, tb, rty, res, st, hent⟩ := left_back Sh hg hs gone hf rt lims exit call
     noexit world mbox pid view
   refine ⟨σ', evs, ⟨σ', evs, [], hlow, .refl _, (List.append_nil _).symm⟩, _, res.1,
     StepArm.return_arm nr tr hC hU res segs T sf trav ret np sb (BeamcProofs.SsaSym.Ext.safeFrom_next safe hlow) rty tb
-      (.cons hv .nil) st ent pend, ?_⟩
+      (.cons hv .nil) st (hent ent) pend, ?_⟩
   exact (eraseInternalEvents_append (oweL P σs) ev).trans (by rw [quiet, List.append_nil, ho])
 
 /-- **`StepL`'s `.ret` clause in the run's outermost function**: the source's step ends the run with the value the

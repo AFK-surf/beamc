@@ -194,18 +194,22 @@ theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
     (ret : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).1 = .returned v) :
     ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
       SrcRet X.runtime X.code X.entry (.CallBif dst m fn args none) σ σ' ∧
-      Called X.runtime σ σ' m.val fn.val vs ∧ σ'.frame.regs (slot X.entry dst) = some v := by
-  obtain ⟨process, tr, tr', w1, w2, w3, -, ex⟩ := callImport_ret (p := X.code) (.keep (slot X.entry dst)) reads
+      Called X.runtime σ σ' m.val fn.val vs ∧ σ'.frame.regs (slot X.entry dst) = some v ∧
+      eraseInternalEvents tr =
+        eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).2.2 ∧
+      σ'.stack = σ.stack ∧ σ'.frame.handlers = σ.frame.handlers := by
+  obtain ⟨process, tr, tr', w1, w2, w3, ⟨e1, e2⟩, ex⟩ := callImport_ret (p := X.code) (.keep (slot X.entry dst)) reads
     notApply builtin plain ret
   have hs := (step_callBif rows hb md pc hk).trans ex
   have hs' : FullSsa.step X.runtime X.code σ = .next (tr' ++ (tr ++ []))
       (({ σ with process } : State World).advance.withRegs (σ.frame.regs.write (slot X.entry dst) v)) := hs
-  refine ⟨_, _, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_⟩, ⟨w1, w2, w3⟩, ?_⟩
+  refine ⟨_, _, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_⟩, ⟨w1, w2, w3⟩, ?_, ?_, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
     exact ⟨v, rfl, fun _ _ _ _ h => by cases h⟩
   · exact safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs')
   · simp [State.withRegs, RegFile.write]
+  · rw [List.append_nil, eraseInternalEvents_append, e2, List.nil_append, e1]
 
 /-- **`TailCallBif`, the source's side of a returned call**: its step returns from the function with the answer, to
 the caller or as the end of the run. `pr` is the source's process after the call, in both cases, and the step's events,
@@ -270,7 +274,7 @@ theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
 /-! ## Both -/
 
 /-- **A paired `CallBif` that returned**: the source lands (`SrcRet`), and the machine's result word represents
-what its destination holds then. -/
+what its destination holds then; the step shows the events the machine's call showed. -/
 theorem callBif_both {σ : State World} {σt σt' : MachEv.State World}
     (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
@@ -289,12 +293,19 @@ theorem callBif_both {σ : State World} {σt σt' : MachEv.State World}
     ∃ tr' σ', FullSsa.step X.runtime X.code σ = .next tr' σ' ∧
       SrcRet X.runtime X.code X.entry (.CallBif dst m fn args none) σ σ' ∧
       Called X.runtime σ σ' m.val fn.val vs ∧
-      ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v := by
+      (∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
+      eraseInternalEvents tr' = eraseInternalEvents tr ∧ σ'.stack = σ.stack ∧
+      σ'.frame.handlers = σ.frame.handlers := by
   obtain ⟨-, pending, f, -⟩ := ahead
-  obtain ⟨-, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
-  obtain ⟨tr', σ', h1, h2, h3, h4⟩ := callBif_lands rows hb md pc safe hk reads notApply builtin
+  obtain ⟨heq, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
+  obtain ⟨tr', σ', h1, h2, h3, h4, h5, h6⟩ := callBif_lands rows hb md pc safe hk reads notApply builtin
     (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
-  exact ⟨tr', σ', h1, h2, h3, v, h4, back.word⟩
+  have st := back.step
+  rw [hmod.trans md.symm, ← heq] at st
+  have e : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).2.2 = tr := by
+    rw [← X.runtime.bifStep_trace_of_outcome (w := σ.process.world) (w' := σt.proc.world)
+      (by rw [st, ans]), st]
+  exact ⟨tr', σ', h1, h2, h3, ⟨v, h4, back.word⟩, by rw [h5, e], h6⟩
 
 /-- **A paired `TailCallBif` that returned**: the source's next step returns a value
 (`SrcTail.srcLeft_of_row`'s `gone`), which the machine's result word represents, with the events the machine's call
