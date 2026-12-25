@@ -50,13 +50,15 @@ CONTROL_DIFFERS = {"cert.x86.select", "cert.x86.verify", "cert.a64.select", "pro
 # What the list has to have compared, unless `--partial`: every stage with a value (or accepted) at least once, and what only
 # answers yes or no also refused at least once.
 ODD_SELECTS = ["key_unsigned_wide", "key_int_wide", "key_literal", "label_zero", "label_kind", "no_pair", "one_pair", "odd_items", "fail_zero", "subject_y", "subject_typed_y", "no_list", "two_operands"]
+# The programs `mutants.rs` changes for one check of the cut route each, and the code that check refuses with.
+ODD_CUTS = {"cert.x86.cut_csr_base": 60, "cert.x86.cut_jump_table": 74, "cert.x86.cut_bif_cmp_raw": 60, "cert.x86.cut_heap_check": 60, "cert.x86.cut_stub_words": 60}
 ISAS = [f"{route}.{isa}" for route in ("cert", "prod") for isa in ("x86", "a64")]
 ACCEPTS = ["bif_table", "inflate", "cert.macho.tables", "library_ints", "library_texts", "library_pairs", "sort", "strict_table", "object_tables", "object_tables_deflated", "cert.x86.packed_tables", "cert.x86.plain_verify", "prod.x86.plain_verify", "cert.ssa_lift", "cert.ssa_verify", "cert.ssa_wf", "cert.ssa_narrow", "cert.ssa_lower", "cert.ssa_prod_lower", "cert.odd_select.key_unsigned", "cert.odd_select.subject_typed", "cert.ssa_made.x86.select", "cert.ssa_made.x86.strict", "cert.ssa_changed.x86.select",
            "cert.x86.glued_tables", "cert.x86.glued_literals", "decode", "strip", "fragment", "cert.lift", "cert.narrow", "cert.wf", "cert.lower", "prod.lift", "prod.optimize", "prod.lower",
            "cert.x86.match_ctx", "cert.a64.match_ctx", "cert.x86.strict", "cert.a64.strict", "cert.x86.cut", "cert.x86.verify",
            *(f"{i}.{s}" for i in ISAS for s in ("select", "tables", "literals"))]
 REFUSES = ["cert.x86.odd_register", "cert.x86.plain_verify", "cert.ssa_lift", "cert.ssa_verify", "cert.ssa_wf", "cert.ssa_narrow", "cert.ssa_lower", "cert.ssa_made.x86.select", "cert.ssa_made.x86.strict", "cert.ssa_changed.x86.select", "cert.ssa_changed.x86.strict",
-           "fragment", "cert.narrow", "cert.wf", "cert.x86.strict", "cert.a64.strict", "cert.x86.cut", "cert.x86.cut_csr_base", "cert.x86.verify",
+           "fragment", "cert.narrow", "cert.wf", "cert.x86.strict", "cert.a64.strict", "cert.x86.cut", *ODD_CUTS, "cert.x86.verify",
            "cert.x86.mutant_strict", "cert.x86.mutant_verify", "cert.x86.mutant_image_verify",
            *(f"cert.odd_select.{what}" for what in ODD_SELECTS),
            *(f"{i}.{s}_changed" for i in ISAS for s in ("tables", "literals"))]
@@ -69,7 +71,7 @@ def kind(name):
 
 def outcome(name, v):
     """`Ok`, `Err` or `Panic`; the cut check answers `Ok((function, code))`, and accepts with code 0."""
-    if name in ("cert.x86.cut", "cert.x86.cut_csr_base") and isinstance(v, dict) and v["Ok"][1]:
+    if (name == "cert.x86.cut" or name in ODD_CUTS) and isinstance(v, dict) and v["Ok"][1]:
         return "Err"
     return next(iter(v)) if isinstance(v, dict) else v
 
@@ -171,6 +173,8 @@ def compare(rust, lean):
                 if isinstance(r["stages"][name], dict) and "Err" in r["stages"][name]:
                     for at in (kind(name), f"{kind(name)}@{r['id']}"):
                         refusals[at].add(r["stages"][name]["Err"])
+                if name in ODD_CUTS and outcome(name, r["stages"][name]) == "Err":
+                    refusals[name].add(r["stages"][name]["Ok"][1])
                 if w:
                     bad.append(f"{r['id']}: {name}: Rust / Lean differ at {w}")
     if next(lean, None) is not None:
@@ -199,6 +203,9 @@ def self_test():
     dropped = {k: v for k, v in same["stages"].items() if k != "cert.narrow"}
     assert compare([row], iter([{"id": "m", "stages": dropped}]))[0]
     assert compare([row], iter([]))[0] and compare([], iter([same]))[0]
+    cut = {"id": "m", "stages": {"cert.x86.cut_csr_base": {"Ok": [0, 60]}, "cert.x86.cut_jump_table": {"Ok": [3, 0]}}}
+    _, table, refusals = compare([cut], iter([cut]))
+    assert table["cert.x86.cut_csr_base"]["Err"] == table["cert.x86.cut_jump_table"]["Ok"] == 1 and refusals["cert.x86.cut_csr_base"] == {60}
     print("stage-diff self-test: ok")
 
 
@@ -242,6 +249,7 @@ def main():
     if not a.partial:
         missing = [f"{k}: never accepted" for k in ACCEPTS if not table[k]["Ok"]] + [f"{k}: never refused" for k in REFUSES if not table[k]["Err"]]
         missing += [f"{at}: never refused with '{message}'" for _, at, message, _ in guarded() if at != "-" and not any(message in m for m in refusals[at])]
+        missing += [f"{k}: never refused with code {code}" for k, code in ODD_CUTS.items() if code not in refusals[k]]
         if missing:
             print("stage-diff: not every stage was compared: " + "; ".join(missing))
             sys.exit(2)

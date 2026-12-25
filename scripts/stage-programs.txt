@@ -19,6 +19,7 @@ crates/beamc-driver/tests/popular_apps_fixtures/gaps/pa_gap_bs_select.beam
 crates/beamc-driver/tests/t10a_fixtures/wide_ops.beam
 --cut otp:asn1ct_table
 --cut otp:KEMAlgorithmInformation-2023
+--cut crates/beamc-driver/tests/oracle_world/oracle_world_info.beam
 crates/beamc-driver/tests/e2e_fixtures/e2e_bs_get_all.beam
 crates/beamc-driver/tests/e2e_fixtures/l4h/gleam@dict.beam
 --cut crates/beamc-driver/tests/popular_apps_fixtures/gaps/pa_gap_json_decode.beam
