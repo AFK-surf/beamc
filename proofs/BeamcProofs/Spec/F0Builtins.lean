@@ -44,9 +44,9 @@ sources). The checked values are the builtin columns of `ADMITTED`
 An entry must also keep the exit signal its caller has fetched
 (`Runtime.ArrivalsOk.bifKeepsExit`, `SCOPE-LANDING-PENDING`): its code writes no `pending_exit`,
 sets no heap limit (`max_heap_size`; what a collection over one writes is not in
-`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 20 entries: the
-two of the fifth batch where they are listed below, the other 18 at `main` `63289423c` (Front C and
-Fable 12-25, #2379), native build: the entry function of each, all non-test
+`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 28 entries: the
+two of the fifth batch and the eight of the sixth where they are listed below, the other 18 at
+`main` `63289423c` (Front C and Fable 12-25, #2379), native build: the entry function of each, all non-test
 code that sets `Process.pending_exit` (`kill_with`, `stack_exhausted`, `Proc::exit`,
 `MaxHeap::allow_collection`) and the callers of `fetch_signals`; no entry function calls one. Not
 followed to the end: the `load` callbacks of the built-in NIF libraries (`load_nif/2`), the inside
@@ -207,6 +207,42 @@ world, as in the fourth, but **the stored words themselves, not a copy**. Probe 
   3935b2a6c): neither `pt_get` nor the borrow writes it, sets `max_heap_size` or fetches signals. A
   `Signal::LiteralSweep` another process sends the borrower only waits in its queue; the fetch that takes
   it sets `literal_sweep_requested`, no exit.
+Sixth batch (names, the process dictionary, nodes, bitwise operations; lead 12-25). None fetches signals, puts one
+in its caller's queue, writes `pending_exit`, sets a heap limit or yields. rt-rows of all:
+collects 0, suspends no, may_exit 0. Probe evidence: `sfrows.erl` `bif_direct_rows6/0`; answers against OTP 29.1.2:
+`oracle_world`, one difference (`band/2`, below).
+* `erlang:whereis/1` (`b_whereis`, `scheduler::whereis`): the pid or port under the name, or `undefined`; `badarg` for
+  what is no atom. A name goes away when its process or port ends, or by `unregister/1`: a process's own names stay
+  while it takes its signals (an exit it takes only sets `pending_exit`; the name goes in `finalize`), so taking them
+  earlier leaves the answer.
+* `erlang:get/1` (`b_get1`, `proc_dict.rs`): the term stored under the key in the caller's own dictionary, **the word
+  itself, not a copy**, or `undefined`; never raised. It hashes and compares the key (`HEAPWF`). Unlike
+  `persistent_term:get`'s, the answer needs no borrow: a value of the dictionary is a root of the process, so what it
+  points to is in the young generation, in `proc.off` or a constant already (`Relocated`'s `WordsKeep` over
+  `proc.dict`, C36). Only the process itself writes its dictionary, by `put/2` and `erase/0,1`, no signal does.
+* `erlang:node/0`, `erlang:node/1` (`b_node0`, `b_node1`): atoms: this node's name, or the one in an external pid, port
+  or reference; `node/1` raises `badarg` for another term. This node's name changes only by `setnode/2`, not admitted.
+* `erlang:nodes/0` (`dist::control::nodes`): a list of atoms, built on the heap without a collection; never raised. A
+  certified image has no connection (`Spec/ApplyFree.lean`), so there it is `[]`. Compiled code reaches it by
+  `ApplyMfaPacked` only: `direct_bif` has no key for it.
+* `erlang:'band'/2`, `'bor'/2`, `'bxor'/2` (`bignum::bitop_terms`): an integer; `badarith` for another term,
+  `system_limit` for a result wider than the widest integer (of `bxor/2`, and of `band/2` of two negative integers;
+  `bor/2` has none). They read their arguments alone and do not yield, however wide these are. They are the first
+  admitted builtins of the pure table (`pureBif`, `Spec/PureBif.lean`): `Runtime.bifStep` gives `inlineBifOutcome` as
+  their answer and asks no oracle, the world stays and there is no `evBif`, so the row holds of beamrt only if it
+  answers just that (`TCB-ORACLE`; measured by `scripts/refsem-check.sh bif`, whose first green run is of main
+  a2a07ed8c, 12-23). OTP 29.1.2 does not answer `system_limit` for the `band/2` above: it raises `badarith` or gives a
+  malformed term (`docs/OTP29_CONFORMANCE.md`, Integer size limit).
+A fetched exit the caller still holds (`Process.pending_exit`) stays as it was, for each of the eight (their entry
+functions read at `main` `a9abb4325`, native build): `whereis/1` looks the name up under the registry's lock; `get/1` hashes
+and compares keys in the caller's dictionary (`ProcDict::get`, which takes it `&self`); `node/0` reads one atomic and
+`node/1` at most a word of its argument besides; `nodes/0` reads the table of peers under its lock and builds a list;
+`band/2`, `bor/2` and `bxor/2` compute on their two arguments and allocate the integer. An allocation does not collect
+(`Process::alloc_words` goes to a fragment). None of these functions calls `kill_with`, `stack_exhausted`, `Proc::exit`
+or `fetch_signals`, writes `Process.max_heap` or asks to be suspended; nor does the non-test code of `map.rs`,
+`bignum.rs`, `heap.rs`, `term.rs`, `dist.rs` or `proc_dict.rs`, which they call, name any of the first four.
+Not admitted: `erlang:system_info/1` (some keys go through the mailbox: it needs argument rows), `erlang:raise/3` (beamrt
+drops the stack trace given; `docs/OTP29_CONFORMANCE.md`).
 Not admitted: `ets:delete/2` (rt-rows suspends trap).
 -/
 namespace BeamcProofs.Spec
@@ -220,7 +256,9 @@ def f0Builtins : List (String × String × Nat) :=
     ("os", "system_time", 1),
     ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2),
     ("ets", "lookup", 2), ("ets", "lookup_element", 3),
-    ("persistent_term", "get", 1), ("persistent_term", "get", 2)]
+    ("persistent_term", "get", 1), ("persistent_term", "get", 2),
+    ("erlang", "whereis", 1), ("erlang", "get", 1), ("erlang", "node", 0), ("erlang", "nodes", 0),
+    ("erlang", "node", 1), ("erlang", "band", 2), ("erlang", "bor", 2), ("erlang", "bxor", 2)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins

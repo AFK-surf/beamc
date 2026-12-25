@@ -218,13 +218,21 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kos := not_getD (l := objF0.atoms) (s := "os") (by decide) (by decide)
   have kmaps := not_getD (l := objF0.atoms) (s := "maps") (by decide) (by decide)
   have kpt := not_getD (l := objF0.atoms) (s := "persistent_term") (by decide) (by decide)
+  have kwh := not_getD (l := objF0.atoms) (s := "whereis") (by decide) (by decide)
+  have kge := not_getD (l := objF0.atoms) (s := "get") (by decide) (by decide)
+  have kno := not_getD (l := objF0.atoms) (s := "node") (by decide) (by decide)
+  have kns := not_getD (l := objF0.atoms) (s := "nodes") (by decide) (by decide)
+  have kba := not_getD (l := objF0.atoms) (s := "band") (by decide) (by decide)
+  have kbo := not_getD (l := objF0.atoms) (s := "bor") (by decide) (by decide)
+  have kbx := not_getD (l := objF0.atoms) (s := "bxor") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
     ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ |
     ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ |
     ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
-    ⟨hm, -, -⟩ | ⟨hm, -, -⟩
+    ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -245,6 +253,14 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hm (kets m)
   · exact absurd hm (kpt m)
   · exact absurd hm (kpt m)
+  · exact absurd hf (kwh f)
+  · exact absurd hf (kge f)
+  · exact absurd hf (kno f)
+  · exact absurd hf (kns f)
+  · exact absurd hf (kno f)
+  · exact absurd hf (kba f)
+  · exact absurd hf (kbo f)
+  · exact absurd hf (kbx f)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/
