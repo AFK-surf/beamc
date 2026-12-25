@@ -5,7 +5,7 @@ import BeamcProofs.Top.LiftMapFamily
 import BeamcProofs.Top.LiftBifFamily
 import BeamcProofs.Top.LiftHopF0Boot
 
-/-! # `CoverageAll` from what is still open
+/-! # `CoverageAll` from the families without a theorem here
 
 Six families are proved for continuing sites (G4) and stops (G5): `arith`, `binary`, `record`, `select`, `map` and
 `bif`. `coverageAll_of_rest` uses them and gives `CoverageAll` from the rest, each a premise with a name:
@@ -13,6 +13,9 @@ Six families are proved for continuing sites (G4) and stops (G5): `arith`, `bina
 * `FamilySites` and `FamilyStops` of the `openFamilies`: `jump`, `call`, `frame`, `try` and `receive`;
 * `EntryAgreeAll`: a booted call's target reaches, silently, a state that agrees with the source's entry (G2b);
 * `WaitsAll`: the pairs in which a `receive` waits (G6).
+
+`receive` and `WaitsAll` are proved above this file: `LiftReceiveCoverage.coverageAll_of_open` fills them in and
+lists what is still open.
 
 A pair that waits need not agree (`StatesAgree`). The source waits at the start of its `wait_timeout`; the target
 waits at its `recvWait`, after the instructions that read and check the timeout, and no placement of the
@@ -33,10 +36,10 @@ open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 /-! ## The families -/
 
-/-- The families without a proof of `FamilySites` and `FamilyStops`. -/
+/-- The families that `coverageAll_of_rest` takes as premises. `receive` has its theorems in `LiftReceiveWaitSites`. -/
 def openFamilies : List Family := [.jump, .call, .frame, .try, .receive]
 
-/-- G4 of every family from G4 of the open ones. -/
+/-- G4 of every family from G4 of the `openFamilies`. -/
 theorem sites_of_rest (rest : ∀ fam ∈ openFamilies, FamilySites fam) (fam : Family) : FamilySites fam :=
   match fam with
   | .jump => rest .jump (by decide)
