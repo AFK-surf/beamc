@@ -58,6 +58,8 @@ structure StayPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (
       ci ar0 w0
     σs σs σt σt' s choices y (restart ar2 st2 cur2) psT cc t
   op : (∀ a cc t, ev ≠ .Branch a cc t) → OpenPrem X W pin ci σt σt' (restart ar2 st2 cur2) ps'
+  mv : (∀ a cc t, ev ≠ .Branch a cc t) →
+    MovedCross X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps'
   gc : ∀ k, ev = .Gc k →
     GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
       X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' y (restart ar2 st2 cur2) psT ps'
@@ -78,6 +80,8 @@ structure StayTgt (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (p
     σs σs σt σt' s choices y (restart ar2 st2 cur2) psT cc t
   ctxAddr : ∀ k, ev = .Gc k → σt'.proc.ctxAddr = σt.proc.ctxAddr
   pc : ∀ k, ev = .Gc k → TgtPc X W pin ci σt' (restart ar2 st2 cur2)
+  mv : ∀ k, ev = .Gc k →
+    MovedCross X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps'
   gc : ∀ k, ev = .Gc k →
     GcTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
       X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' y (restart ar2 st2 cur2) psT ps'
@@ -109,7 +113,13 @@ theorem stayPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr ent
     obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := id hb
     exact h
   have nofail := event_nofail R hs htp hi hte
-  refine ⟨nofail, P.br, fun nbr => ?_, P.gc⟩
+  refine ⟨nofail, P.br, fun nbr => ?_, fun nbr => ?_, P.gc⟩
+  on_goal 2 =>
+    rcases event_cases hte (BeamcProofs.CertCheck.SlotRun.event_nobad hi hte) nofail with
+      ⟨a, b, d, e, he⟩ | ⟨k, he⟩ | ⟨a, cc, t, he⟩
+    · exact absurd he (nbar a b d e)
+    · exact P.mv k he
+    · exact absurd he (nbr a cc t)
   rcases event_cases hte (BeamcProofs.CertCheck.SlotRun.event_nobad hi hte) nofail with
     ⟨a, b, d, e, he⟩ | ⟨k, he⟩ | ⟨a, cc, t, he⟩
   · exact absurd he (nbar a b d e)

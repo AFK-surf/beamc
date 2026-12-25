@@ -128,7 +128,7 @@ theorem applyGc_epoch (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {st stF 
     {roots kept : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     (h : certcheck_mach.apply_gc ar st roots kept room en = ok (true, arF, stF)) :
     stF.epoch.val = st.epoch.val + 1 := by
-  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, -, -, hst2, -, ch, -, -, -, -,
+  obtain ⟨saved, ar1, st1, ar2, st2, sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, hst2, -, ch, -, -, -, -,
     -, -, -, -, -, -, hep, hfin⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   have eh1 : st1.epoch = st.epoch := step_epoch (a := (ar, st)) (b := (ar1, st1)) ch.1
@@ -213,7 +213,7 @@ theorem barrierGcStep_epoch (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {s
       obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       rcases BeamcProofs.CertCheck.ApplyGcSpec.gc_boundary_spec
           (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-        ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, rfl, -, ch, -⟩
+        ⟨-, -, rfl⟩ | ⟨-, -, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, -, ch, -⟩
       · rfl
       · exact step_epoch (a := (ar, st)) (b := (arA, stA)) ch.1
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg

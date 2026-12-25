@@ -569,14 +569,14 @@ theorem take_succ_snoc {α : Type} {l : List α} {i : Nat} (h : i < l.length) : 
 theorem loop0_last {ps : certcheck_mach.path_check.P} {step : Std.U32} {v0 : alloc.vec.Vec Std.U32} {out : _}
     (h : certcheck_mach.path_check.tgt_event_loop0 ps step v0 0#usize = ok out) :
     out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res ∧
-      ∀ v, lastAt step ps.bar_res.val = some v → out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = v := by
+      ∀ v, lastAt step ps.bar_res.val = some v → out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = v := by
   unfold certcheck_mach.path_check.tgt_event_loop0 at h
   refine loop_success
     (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
       certcheck_mach.path_check.tgt_event_loop0.body ps step y.1 y.2)
     (fun y => ∀ v, lastAt step (ps.bar_res.val.take y.2.val) = some v → y.1 = v)
     (fun out => out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.bar_res ∧
-      ∀ v, lastAt step ps.bar_res.val = some v → out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = v)
+      ∀ v, lastAt step ps.bar_res.val = some v → out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = v)
     ?_ ?_ _ _ (fun v hv => by simp [lastAt] at hv) h
   · rintro ⟨vs, jj⟩ y inv step0
     unfold certcheck_mach.path_check.tgt_event_loop0.body at step0
@@ -746,7 +746,8 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
   peel_bind h as i with hi
   peel_bind h as ss with hss
   peel_bind h as nres with hn
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vals⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vmv, vps, vsd,
+    vals⟩ with h0
   have k := BeamcProofs.CertCheck.WalkRecord.loop0_log h0
   simp only at k
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := k

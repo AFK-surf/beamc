@@ -481,7 +481,7 @@ theorem prem_of {X : CutCtx World} {σt' : MachEv.State World} {rm : U32} {ar : 
     (sep : MachEv.Separated Arch.x86 X.mabi σt') (osep : MachEv.OffSeparated X.mabi X.prog σt') :
     Prem X σt' rm ar st ro ke ps' y R en (zonesAfter X σt' sep osep) := by
   intro saved ar1 st1 ar3 st3 out _ hrm i6 st4 hg
-  obtain ⟨_, carry, v, ep, er, T, G, Z, -, -, -, -, ch, -, -, -, -, -, -, -, -, -, -, -, fin⟩ := out
+  obtain ⟨_, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, -, -, ch, -, -, -, -, -, -, -, -, -, -, -, fin⟩ := out
   have hrg : st1.heap_reg = y.2.1.heap_reg := BeamcProofs.CertCheck.ApplyGcMem.Step.heapReg ch.1
   rcases fin with ⟨ea, es⟩ | ⟨-, -, i6', st4', hg', hold, e⟩
   · subst ea es
@@ -637,7 +637,7 @@ variable {k0 i c : Nat} {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : 
   (B : StubStep (P.W g) ci y (restart ar2 st2 cur2) cl l sp rm ro ke sb)
 
 include S r x86 hg G H frame hop hr hpc hs hT hb hi hte fa2 sT hk ho B in
-/-- **`StayTgt.gc` at a branch to a cold stub**, taken or not. `out`, `fk'`: where the macro step ends
+/-- **`StayTgt.gc` and `.mv` at a branch to a cold stub**, taken or not. `out`, `fk'`: where the macro step ends
 (`ExitFacts.next`). `chk`: `chk_of`. -/
 theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) (epo : EpochOpens R)
@@ -648,7 +648,9 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
     GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
-      (R.T.st k.1) (R.T.st k'.1) y (restart ar2 st2 cur2) psT ps' := by
+      (R.T.st k.1) (R.T.st k'.1) y (restart ar2 st2 cur2) psT ps' ∧
+    MovedCross (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
+      (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps' := by
   have Q := gcAt_run S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha
   have F := S.fn g hg
   obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
@@ -667,7 +669,7 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
   have prem : ∀ sep osep, Prem (P.X g) (R.T.st k'.1) rm ar st ro ke ps' y (Reads.ofState (R.T.st k.1).m)
       (sp != ssa_sym.sym.NONE) (zonesAfter (P.X g) (R.T.st k'.1) sep osep) :=
     prem_of hname (room_stub S r x86 hg G H frame real cs hs sT ho B A hin fk' here chk)
-  refine gcTgt_of S hg G hr hpc hs hT hb hi hte fa2 sT hk R0 Q.memOpen B.slots8 ?_
+  refine gcTgt_of S r hg G hop hr hpc hs hT hb hi hte fa2 sT hk R0 Q.memOpen B.slots8 ?_
   rcases branch_cases F.table A hin B.goes with ⟨⟨q, moved⟩, -⟩ | ⟨-, nl, lt, pl, hpl, at'⟩
   · exact site_id Q ho B framed moved eC nf prem
   obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl

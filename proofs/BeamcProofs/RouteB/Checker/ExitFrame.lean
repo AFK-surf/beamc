@@ -51,4 +51,17 @@ theorem gt_vword_at {ar : Arena} {ps : certcheck_mach.path_check.P} {v epoch : U
     · exact f1.trans (AllocFrame.gt_alloc_word _ h)
     · cases Result.ok_injective h; exact f1
 
+theorem gt_exit_word_ok {ar : Arena} {ps : certcheck_mach.path_check.P} {v got : U32} {work : U64} :
+    GT ar (certcheck_mach.path_check.exit_word_ok ar ps v got work) (fun x => x.2.1) := by
+  intro r h
+  unfold certcheck_mach.path_check.exit_word_ok at h
+  obtain ⟨⟨w, ar1, w1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have f1 : Fr ar ar1 := gt_vword_at _ (by unfold certcheck_mach.path_check.vword at hw; exact hw)
+  simp only [uncurry_apply_pair] at h
+  split at h
+  · split at h
+    · cases Result.ok_injective h; exact f1
+    · exact f1.trans (MovedFrame.gt_moved_is _ h)
+  · exact f1.trans (MovedFrame.gt_moved_is _ h)
+
 end BeamcProofs.RouteB.Checker.ExitFrame

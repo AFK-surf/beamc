@@ -53,8 +53,8 @@ def ar : Arena where
   overflow := false
 
 /-- Inside the frame: `rbx`'s home is the save slot, which holds its entry word;
-`rbp` and `r12` still hold theirs. -/
-def st (ep : U32) : Coh.MState where
+`rbp` and `r12` still hold theirs. `past`: the epochs a collection closed. -/
+def st (ep : U32) (past : alloc.vec.Vec certcheck_mach.Past := vec []) : Coh.MState where
   regs := vec [(5#u32, 4#u32), (12#u32, 5#u32)]
   flags := none32
   mem := vec [(2#u32, 8#u8, 3#u32)]
@@ -71,12 +71,19 @@ def st (ep : U32) : Coh.MState where
   room := 0#i64
   csr_homes := vec [(3#u32, 2#u32)]
   mem_facts := 1#usize
+  moved := vec []
+  past := past
+
+/-- The state after the collection, which records the end of the epoch it closed (MOVED-OK): the
+save slot's word and no heap region. -/
+abbrev stAfter : Coh.MState :=
+  st 1#u32 (vec [{ epoch := 0#u32, mem := vec [(2#u32, 8#u8, 3#u32)], heap := none32, heap0 := none32, room := 0#i64 }])
 
 def noLocs : Slice opt_verify.seg.Loc := Slice.from [] (by scalar_tac)
 
 /-- **The checker accepts the collection** and carries the home slot with `Csr(rbx)`. -/
 theorem gc_run : certcheck_mach.apply_gc ar (st 0#u32) noLocs noLocs 0#u32 true =
-    ok (true, ar, st 1#u32) := by
+    ok (true, ar, stAfter) := by
   certcheck_eval
 
 /-- **CSR-HOMES-HELD here**: the accepted collection's base meets `CsrHomesHeld`, the premise of
@@ -84,7 +91,7 @@ theorem gc_run : certcheck_mach.apply_gc ar (st 0#u32) noLocs noLocs 0#u32 true 
 theorem homes_held (R : Reads) (lits : certcheck_word.Lits) :
     ∃ saved ar1 st1 ar2 st2,
       BeamcProofs.CertCheck.ApplyGcSpec.GcOut R lits ar (st 0#u32) noLocs noLocs 0#u32 true saved
-        ar1 st1 ar2 st2 ar (st 1#u32) ∧
+        ar1 st1 ar2 st2 ar stAfter ∧
       BeamcProofs.CertCheck.CsrSiteMach.CsrHomesHeld BeamcProofs.Sim.MachEv.Arch.x86 ar1 st1 true ∧
       RegHolds st1 5 4 := by
   obtain ⟨saved, ar1, st1, ar2, st2, out⟩ :=
@@ -92,7 +99,7 @@ theorem homes_held (R : Reads) (lits : certcheck_word.Lits) :
   refine ⟨saved, ar1, st1, ar2, st2, out,
     BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_applyGc gc_run out ?_, ?_⟩
   · simp [st, vec, BeamcProofs.CertCheck.RegFile.Sorted]
-  · obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, ch, -⟩ := out
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, ch, -⟩ := out
     exact ch.1.2.1 5 4 ⟨(5#u32, 4#u32), by simp [st, vec], rfl, rfl⟩
 
 /-- The caller's list cell before and after the collection. -/
@@ -206,10 +213,12 @@ theorem facts : Facts ar := by
     rw [hn]
     rcases i with _ | _ | _ | _ | _ | _ | i <;> simp
 
-theorem mem_regs {ep : U32} {e : U32 × U32} (h : e ∈ (st ep).regs.val) :
+theorem mem_regs {ep : U32} {ps : alloc.vec.Vec certcheck_mach.Past} {e : U32 × U32}
+    (h : e ∈ (st ep ps).regs.val) :
     e = (5#u32, 4#u32) ∨ e = (12#u32, 5#u32) := by simpa [st, vec] using h
 
-theorem inArena (ep : U32) : InArena (ar, st ep) := by
+theorem inArena (ep : U32) (ps : alloc.vec.Vec certcheck_mach.Past := vec []) :
+    InArena (ar, st ep ps) := by
   refine ⟨⟨by simp [BeamcProofs.CertCheck.RegFile.Sorted, st, vec], ?_, .inl none_eq⟩, ?_,
     ⟨fun h => absurd h (show ¬ (0#i64 : I64) > 0#i64 by decide), ?_⟩⟩
   · rintro r x ⟨e, he, -, rfl⟩
@@ -257,7 +266,7 @@ theorem before {Zn : BeamcProofs.CertCheck.Region.Zones}
           subst this
           rcases h with rfl | rfl <;> decide
         · cases he
-        · rcases mem_regs (ep := 0#u32) he with rfl | rfl <;> decide
+        · rcases mem_regs (ep := 0#u32) (ps := vec []) he with rfl | rfl <;> decide
         · cases he
         · exact absurd none_eq h
       intro y hy
@@ -299,7 +308,7 @@ theorem home_sp : ∀ r a, (r, a) ∈ (st 0#u32).csr_homes.val → SpTerm (wAren
 entry words after it are `c1`. -/
 theorem prem (Zn : BeamcProofs.CertCheck.Region.Zones) :
     GcPremPin Zn Zn (rd m0) (rd m1) view view ma (fun _ => none) (fun _ => none) lits ar (st 0#u32)
-      noLocs noLocs 0#u32 true ar (st 1#u32) (Frame c0 0x1000#64 0x10000#64)
+      noLocs noLocs 0#u32 true ar stAfter (Frame c0 0x1000#64 0x10000#64)
       (Frame c1 0x1000#64 0x10000#64) := by
   have hs : HomesStable ar (st 0#u32) := fun r a hm => spTerm_stable (home_sp r a hm)
   refine ⟨fun ad w hm => (by cases hm), hs, fun saved ar1 st1 ar2 st2 out => ⟨?_, fun h => ?_⟩⟩
@@ -307,7 +316,7 @@ theorem prem (Zn : BeamcProofs.CertCheck.Region.Zones) :
   · intro h0
     exact absurd h0 (by decide)
   have out' := out
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, ch, hep1, -, -, -, -, -, -, hT, -, -, hep, -⟩ :=
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, ch, hep1, -, -, -, -, -, -, hT, -, -, hep, -⟩ :=
     out'
   have step := ch.1
   have homes1 : HomesStable ar1 st1 :=
@@ -329,9 +338,10 @@ theorem prem (Zn : BeamcProofs.CertCheck.Region.Zones) :
   · show ma ep.val = some m1
     have : ep.val = 1 := by rw [hep, hep1]; rfl
     rw [this]; rfl
-  · refine ⟨fun E ρ φ _ hf _ _ le => ⟨id, E.view, le, ⟨rfl, hf.2.1, hf.2.2⟩, fun _ _ => rfl,
+  · refine ⟨fun E ρ φ _ hf _ _ le => ⟨id, view, BeamcProofs.Sim.HeapView.Le.refl _,
+      ⟨rfl, hf.2.1, hf.2.2⟩, fun _ _ => rfl,
       fun _ _ => ⟨fun _ => rfl, fun _ h => h⟩,
-      fun ad w hm => (by cases hm), fun _ _ _ h => h, fun b k w _ hw _ => ?_⟩, fun _ _ _ _ _ => rfl,
+      fun ad w hm => (by cases hm), fun _ _ _ h => h.mono le, fun b k w _ hw _ => ?_⟩, fun _ _ _ _ _ => rfl,
       ⟨fun _ _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ _ _ _ _ _ => read_m1 _⟩, rfl, rfl⟩
     exfalso
     have hb : b ∈ T.val := by
@@ -348,13 +358,13 @@ theorem caller_root_moves : ∃ Zn,
     CohAtP (Frame c0 0x1000#64 0x10000#64) Zn (rd m0) view (fun _ _ => none) ma (fun _ => none)
       (fun _ => none) lits (ar, st 0#u32) ∧
     CohAtP (Frame c1 0x1000#64 0x10000#64) Zn (rd m1) view (fun _ _ => none) ma (fun _ => none)
-      (fun _ => none) lits (ar, st 1#u32) ∧
+      (fun _ => none) lits (ar, stAfter) ∧
     c0 3 ≠ c1 3 := by
   obtain ⟨Zn, hz⟩ := BeamcProofs.CertCheck.BootMax.max_regionFacts (E := E) (ρ := ρ) (st := st 0#u32)
     rfl rfl rfl rfl (by decide)
   refine ⟨Zn, before hz, ?_, by decide⟩
   refine cohAtP_applyGc_pin (wordStable_frame _ _ _).frame (wordStable_frame _ _ _).frame (rd m0) (rd m1) gc_run
-    (before hz) facts ?_ (inArena 1#u32) (prem Zn)
+    (before hz) facts ?_ (inArena 1#u32 _) (prem Zn)
   intro i w _ h
   exact noVal h
 
@@ -362,9 +372,9 @@ theorem caller_root_moves : ∃ Zn,
 `new`, and a frame that still says `rbx`'s entry word is `old` contradicts it. -/
 theorem old_frame_fails {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : BeamcProofs.Sim.HeapView}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {vn} {pin : Nat → Option (BitVec 64)} :
-    ¬ CohAtP (Frame c0 0x1000#64 0x10000#64) Zn (rd m1) hv cm ma vn pin lits (ar, st 1#u32) := by
+    ¬ CohAtP (Frame c0 0x1000#64 0x10000#64) Zn (rd m1) hv cm ma vn pin lits (ar, stAfter) := by
   rintro ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, -, -, ema, -, -, hf⟩
-  have h := hc.hm.facts.2 m1 (by rw [ema]; rfl) 0 (by simp [st, vec]) (by simp [st])
+  have h := hc.hm.facts.2 m1 (by rw [ema]; rfl) 0 (by simp [stAfter, st, vec]) (by simp [stAfter, st])
   have h3 := hc.pv.csr 3 3#u8 rfl
   rw [hf.1] at h3
   have h3' : c0 3 = ρ 3 := Option.some.inj h3

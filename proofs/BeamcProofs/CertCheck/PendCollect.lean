@@ -77,7 +77,7 @@ homes are stack addresses (`HomesSp.homesSp_of_inv`). -/
 theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF)
     {L : Nat → Prop} (homes : ar1.overflow = false → ∀ r a, (r, a) ∈ st1.csr_homes.val →
       SpTerm (wArena ar1) a.val) (c : Cov L ar1 st1) : Cov L ar2 st2 ∧ Cov L arF stF := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, -, her,
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, -, her,
     -, fin⟩ := out
   have g2 : Grows ar1 ar2 := ⟨g12.1, g12.2.1⟩
   -- a node the collected state names, in a later arena
@@ -109,7 +109,7 @@ theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2
     (c _ (.inl (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩)))))).mono g2
   have all : ∀ (arE : Arena) (rs : alloc.vec.Vec (U32 × U32)) (h0 : U32) (rm : I64), Grows ar2 arE →
       (arE.overflow = false → ∀ e ∈ rs.val, e ∈ v.val ∨ ∃ k, arE.nodes.val[e.2.val]? = some (.Fresh k)) →
-      Cov L arE { BeamcProofs.CertCheck.ApplyGcSpec.gcState st1 v carry ep er T G Z with
+      Cov L arE { BeamcProofs.CertCheck.ApplyGcSpec.gcState st1 v carry ep er T G Z Mv Pa with
         regs := rs, heap0 := h0, room := rm } := by
     intro arE rs h0 rm g hrs x hx T' g' no sm wf
     rcases hx with (⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, -⟩
@@ -122,7 +122,7 @@ theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2
     · exact reg e (by rw [← her]; exact he) T' (grows_trans g g') no sm wf
     · exact trm t ht T' (grows_trans g g') no sm wf
     · exact absurd rfl hne
-  have c2 : Cov L ar2 (BeamcProofs.CertCheck.ApplyGcSpec.gcState st1 v carry ep er T G Z) :=
+  have c2 : Cov L ar2 (BeamcProofs.CertCheck.ApplyGcSpec.gcState st1 v carry ep er T G Z Mv Pa) :=
     all ar2 v _ _ (BeamcProofs.CertCheck.AddSound.grows_refl _) (fun _ e he => .inl he)
   refine ⟨c2, ?_⟩
   rcases fin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, -, rfl⟩
@@ -140,10 +140,10 @@ theorem pend_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar
     BeamcProofs.CertCheck.WalkGcStep.PendOK (Pend ps) lits ar1 st1 st2 ∧ PendFree ps lits (arF, stF) := by
   have hom1 := (BeamcProofs.CertCheck.HomesSp.homesInv_gc out hom).1
   have c1 : Cov (fun i => ¬ Pend ps i) ar1 st1 := by
-    obtain ⟨_, _, _, _, _, _, _, _, ⟨-, cov⟩, -⟩ := out
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, ⟨-, cov⟩, -⟩ := out
     exact (cov _ (fun _ => ba) pf.1).2
   have gr : Grows ar ar1 ∧ Grows ar1 ar2 ∧ Grows ar2 arF := by
-    obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, ch, -, -, -, g12, -, -, -, -, -, -, -, fin⟩ := out
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, ch, -, -, -, g12, -, -, -, -, -, -, -, fin⟩ := out
     refine ⟨ch.1.1, ⟨g12.1, g12.2.1⟩, ?_⟩
     rcases fin with ⟨rfl, -⟩ | ⟨-, -, i6, st4, hg, -, -⟩
     · exact BeamcProofs.CertCheck.AddSound.grows_refl _

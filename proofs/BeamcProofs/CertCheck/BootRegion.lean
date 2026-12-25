@@ -401,6 +401,8 @@ def f0EntryState : certcheck_mach.MState where
   room := 0#i64
   csr_homes := alloc.vec.Vec.new _
   mem_facts := 0#usize
+  moved := alloc.vec.Vec.new _
+  past := alloc.vec.Vec.new _
 
 /-- **A non-empty stack window** (hand-built state, not a `StartRun` output): with the `cut_abi`
 window of F0's 8-byte frame, the state premises of `entry_regionFacts` hold on x86-64
