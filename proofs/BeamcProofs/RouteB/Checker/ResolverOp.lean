@@ -147,7 +147,9 @@ theorem exc_resolver {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     simp only [bind_ok]
     unfold mach_verify.segprod.rt_exc_value abi_names.native_thunk.NativeThunk.from_rt
     simp only [bind_ok, hr, h1, h2]
-    simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.PartialEqU64]
+    simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.PartialEqU64,
+      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.impls.PartialEqU64.eq,
+      read_discriminant, liftFun2]
 
 /-! ## The callee -/
 
