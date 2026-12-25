@@ -97,7 +97,7 @@ theorem barrierGcStep_rec (R : Reads) {ar ar1 : Arena} {st st1 : MState}
       rcases gc_boundary_spec (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
         ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, ⟨-, recd⟩, ch, -, -, -, fg, -, -, -, -, -, cov⟩
       · exact .inl ⟨rfl, rfl⟩
-      · exact .inr ⟨arA, stA, v.val, roots, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1, recd⟩
+      · exact .inr ⟨arA, stA, v.val, _, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1, recd⟩
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       split at hbg <;>
       (have e := Result.ok_injective hbg
@@ -143,9 +143,9 @@ theorem finishBarrier_rec (R : Reads) {ar ar' : Arena} {s : opt_verify.seg.Segme
           peel_bind h as v1
           ok_inj h
           obtain ⟨-, rfl, rfl, -⟩ := h
-          have e2 := (BeamcProofs.CertCheck.TagsWalk.newEpoch_facts hne).trans
-            (BeamcProofs.CertCheck.TagsWalk.finishBarrierLoop2_facts hl)
-          have k : RecEq st1 st3 := e2.2
+          have e2 := BeamcProofs.CertCheck.TagsWalk.newEpoch_facts hne
+          have e3 := BeamcProofs.CertCheck.TagsWalk.finishBarrierLoop2_facts hl
+          have k : RecEq st1 st3 := ⟨e3.2.1.trans e2.2.1, e3.2.2.trans e2.2.2⟩
           rcases g1 with e1 | c1
           · exact .inl ⟨k.1.trans e1.1, k.2.trans e1.2⟩
           · exact .inr (c1.next (finishBarrier_loop2_grow hl) k)
@@ -309,7 +309,8 @@ theorem iter_rec (R : Reads) {y z : WState} (h : Iter s choices y z) (g : Good z
     have le : st.epoch.val ≤ st'.epoch.val := by
       rcases iter_epoch R s choices stp h hs nobad with ⟨e1, -⟩ | ⟨-, e1⟩
       · rw [e1]
-      · omega
+      · have e2 : st'.epoch.val = st.epoch.val + 1 := e1
+        omega
     rcases BeamcProofs.CertCheck.TagsWalk.iter_facts R s choices stp h hs nobad with
       ⟨-, k | ⟨_, _, _, _, -, hg⟩⟩ | ⟨k, -⟩
     · exact .inl ⟨k, le⟩
@@ -398,8 +399,8 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
     UpTo y.2.1 ∧ UpTo z.1.2.1 ∧ (∃ stE : MState, Later z.1.2.1 stE ∧ psS0.moved = stE.moved ∧ psS0.past = stE.past ∧
       psS0.epoch = stE.epoch) ∧ z.1.1.nodes.val <+: arS0.nodes.val ∧ (z.1.1.overflow = true → arS0.overflow = true) := by
   unfold TgtAt at ht
-  obtain ⟨-, hpx, -, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
-  obtain ⟨-, hpx', -, w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
+  obtain ⟨hpc1, hpx, hsg1, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
     tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
@@ -419,7 +420,7 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
   have gE : Good (ar5, st3, cur, certcheck_mach.Ev.End stp e, false) := .inr fun k hk => by cases hk
   have lat := (run_later R rest gE).1
   have gr := run_grow R gcG rest gE
-  have g6 : ar5.nodes.val <+: ar6.nodes.val ∧ (ar5.overflow = true → ar6.overflow = true) := by
+  have g6 : ar5.nodes.val <+: arS0.nodes.val ∧ (ar5.overflow = true → arS0.overflow = true) := by
     split at hh1
     · have e := Result.ok_injective hh1
       simp only [Prod.mk.injEq] at e
