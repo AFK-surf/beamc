@@ -524,7 +524,7 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     ⟨⟨homeCsr Arch.x86 X.prog (movePc u q'), ?_⟩, prem sep H.osep saved ar1 st1 ar3 st3 out⟩⟩
   obtain ⟨fa1, fa3, -, tab, tagV, sizeV, -⟩ := H.base out (nf vn npin vo)
   have hsv := out
-  obtain ⟨sv, _, _, _, _, _, _, _, ⟨hsv, -⟩, esv, -⟩ := hsv
+  obtain ⟨sv, _, _, _, _, _, _, _, _, _, ⟨hsv, -⟩, esv, -⟩ := hsv
   subst esv
   have savedOk := savedOk_nil hke hsv
   have hm := homes_jcc H ho framed q (Zn := Zn) fa1 tab eC npin
@@ -721,7 +721,7 @@ theorem site_collect (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2
   obtain ⟨fa1, fa3, srt, tab, tagV, sizeV, tree⟩ := H.base out (nf vn npin vo)
   obtain ⟨p01, -⟩ := gcOut_mid out
   have hsv := out
-  obtain ⟨sv, _, _, _, _, _, _, _, ⟨hsv, -⟩, esv, -⟩ := hsv
+  obtain ⟨sv, _, _, _, _, _, _, _, _, _, ⟨hsv, -⟩, esv, -⟩ := hsv
   subst esv
   have mfK : BeamcProofs.Sim.F0.CertBridge.MfIn Arch.x86.csrs X.prog (stt K).func W.mf := by
     rw [funcK, hfn]
