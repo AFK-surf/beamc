@@ -93,9 +93,10 @@ theorem holdPin_of {npin : Nat → Option (BitVec 64)} {st : certcheck_mach.MSta
 theorem holdPin_held {npin : Nat → Option (BitVec 64)} {st : certcheck_mach.MState} {R : Reads} {r x : Nat}
     (h : RegHolds st r x) : ∃ b, holdPin npin st R x = some b := by
   rcases e : npin x with _ | w
-  · refine ⟨R.reg (Classical.choose ⟨r, h⟩), ?_⟩
+  · have hr : ∃ r, RegHolds st r x := ⟨r, h⟩
+    refine ⟨R.reg (Classical.choose hr), ?_⟩
     simp only [holdPin, e, Option.none_or]
-    rw [dif_pos ⟨r, h⟩]
+    rw [dif_pos hr]
   · exact ⟨w, holdPin_of e⟩
 
 /-- Each pin `holdPin` adds is forced. -/
