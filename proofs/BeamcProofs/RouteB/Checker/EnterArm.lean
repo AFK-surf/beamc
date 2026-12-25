@@ -53,8 +53,7 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
 /-! ## What is asked of the program -/
 
 /-- **The register roles of an x-entry stub**: the 16 x registers of `ctx` are real, and no register a tail jump keeps
-is
-one the stub loads or its scratch. -/
+is one the stub loads or its scratch. -/
 structure XEntryAbi (P : WProg World) (mabi : MachEv.Abi) : Prop where
   x16 : 16 ≤ mabi.xRegs
   keeps : ∀ r, (r ∈ P.arch.csrs ∨ r = P.arch.ctxReg ∨ r = P.arch.heapReg) →
@@ -119,8 +118,7 @@ variable {R : WRun P mabi}
 
 /-- **`StepL`'s `.ret` clause where the owed step enters an exported function**: the machine is at the `TailJmpInd` of a
 tail resolver's exit (`opk`, `nd`), and both sides are at the function's entry cut after it. `keep`, `slots`: what a
-step
-that stays keeps of the pending callers (`WholeStep.RunStat`'s). -/
+step that stays keeps of the pending callers (`WholeStep.RunStat`'s). -/
 theorem enter_left (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P R.T.st)
     (hU : R.U = Raising P R.T.st) (hP : ProducerOf P) {row : MachEv.AbiRow} (A : TailAbi P mabi) (XA : XEntryAbi P mabi)
     (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) {sigs : Sigs} (enter : ∀ f, f < P.nfun → Enterable P mabi sigs f)

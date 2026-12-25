@@ -53,7 +53,7 @@ theorem exit_ops (hP : ProducerOf P) {s : MachEv.State World} (h : AtTailExit P 
   have hmf := hP.ops _ _ hops
   obtain ⟨_, n, -, -, o3, o4⟩ := tail_ops ht
   rw [← hmf] at o3 o4
-  refine ⟨q, n, _, ht, ⟨c, hc, hr⟩, ?_, ?_, hP.cret _, hpc⟩
+  refine ⟨q, n, (P.W s.func).p0.ri.cret, ht, ⟨c, hc, hr⟩, ?_, ?_, hP.cret s.func, hpc⟩
   · simpa [MachEv.Prog.opAt, hops] using o3
   · simpa [MachEv.Prog.opAt, hops] using o4
 
