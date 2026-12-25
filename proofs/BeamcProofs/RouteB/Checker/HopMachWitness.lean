@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.BootMax
 import BeamcProofs.CertCheck.FreeAccepted
 import BeamcProofs.CertCheck.Inv0Witness
 import BeamcProofs.CertCheck.SegprodOpPrem
@@ -20,8 +21,8 @@ program (`segStat_hopRun`):
 `SegStat` is not met vacuously there: the segment has steps that write a register and the flags, and both listed paths
 are `Accepted` with a running walk state (`accepted0`, `accepted1`, `tgt0`).
 
-Not shown: the function has no frame, so `SegStat.csrs` is at `frame_size = 0` with no saved register; `W.C` is empty (no call
-of the producer is recorded: neither structure reads it but `csrs`, at a frame op); the program is no output of
+Not shown: the function has no frame, so `SegStat.csrs` is at `frame_size = 0` with no saved register; `W.C` is empty
+(no call of the producer is recorded: neither structure reads it but `csrs`, at a frame op); the program is no output of
 `check_program_cut`, and the other premises of `hop_of_run` (`Inv`, `ProducerOf`, `FnStat`) are not met here.
 -/
 
@@ -545,7 +546,7 @@ def s1 (w : World) : MachEv.State World :=
 theorem step0 (runtime : Runtime World) (w : World) :
     MachEv.MachEvStep MachEv.Arch.x86 abiReal prog RunWitness.tbl runtime (RunWitness.s0 w) [] (s1 w) :=
   .localOp (ops := opsX) rfl rfl (MachStep.cmpRR (a := 7#u8) (b := 6#u8) rfl
-    (by show (7#u8 : Std.U8).val < 32; decide) (by show (6#u8 : Std.U8).val < 32; decide)) rfl
+    (by show (7#u8 : Std.U8).val < 32; decide) (by show (6#u8 : Std.U8).val < 32; decide)) (.of_mem rfl)
 
 /-- The run of that step: each position is a walk boundary, none has an empty step. -/
 def run (runtime : Runtime World) (w : World) : WRun (P runtime) abiReal where
