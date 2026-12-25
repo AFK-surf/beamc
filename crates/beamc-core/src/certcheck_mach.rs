@@ -262,6 +262,16 @@ fn find_reg(regs: &[(u32, u32)], r: u32) -> usize {
     lo
 }
 
+/// The node register `r` holds, `NONE` where the path never bound it.
+fn reg_held(st: &MState, r: u32) -> u32 {
+    let i = find_reg(&st.regs, r);
+    if i < st.regs.len() && st.regs[i].0 == r {
+        st.regs[i].1
+    } else {
+        NONE
+    }
+}
+
 /// The node register `r` holds; a register the path never bound gets a fresh node (recorded,
 /// so two reads agree).
 pub fn reg_get(ar: &mut Arena, st: &mut MState, r: u32) -> u32 {
@@ -6229,7 +6239,7 @@ mod path_check {
         let mut code = VALID;
         let mut i = 0;
         while i < ek.mach_locs.len() && code == VALID {
-            code = end_loc(ar, f, &ps, &mut st, &ek.mach_locs[i], &mut held, work);
+            code = end_loc(ar, f, &ps, &st, &ek.mach_locs[i], &mut held, work);
             i += 1;
         }
         code
@@ -6711,14 +6721,15 @@ mod path_check {
     }
 
     /// The end contract's location `e.0` holds the word of meaning `e.1` in the end state, the
-    /// same word as every earlier location of that value (`held`, `one_word`).
-    fn end_loc(ar: &mut Arena, f: &SsaFunction, ps: &P, st: &mut MState, e: &(MachLoc, LocMeaning), held: &mut Vec<(u32, u32)>, work: &mut u64) -> u8 {
+    /// same word as every earlier location of that value (`held`, `one_word`). A register the path
+    /// never bound holds no known word and is refused.
+    fn end_loc(ar: &mut Arena, f: &SsaFunction, ps: &P, st: &MState, e: &(MachLoc, LocMeaning), held: &mut Vec<(u32, u32)>, work: &mut u64) -> u8 {
         let (l, mng) = e;
         if !end_named(ps, mng) {
             return CC_UNDEF;
         }
         let got = match l {
-            MachLoc::Reg(r) => reg_get(ar, st, *r),
+            MachLoc::Reg(r) => reg_held(st, *r),
             _ => match loc_node(ar, l) {
                 Some((a, wd)) => mem_read(ar, st, a, wd),
                 None => NONE,
@@ -8651,9 +8662,10 @@ mod path_check {
     }
 
     /// Is `got` a word of value node `v` in epoch `ep` by the record: its name there, a word that
-    /// reads named values, or the object the epoch built?
+    /// reads named values, or the object the epoch built? A value or a call's result that is not
+    /// computed from others has no word but its own, which the caller compared.
     fn moved_is(ar: &mut Arena, ps: &P, v: u32, ep: u32, got: u32, work: &mut u64) -> bool {
-        if v == NONE || got == NONE {
+        if v == NONE || got == NONE || src_leaf(ar, v) {
             return false;
         }
         let m = moved_words(ar, ps, v, ep, work);
@@ -8663,6 +8675,15 @@ mod path_check {
             false
         } else {
             view_is(ar, ps, &m.first, v, ep, got, work)
+        }
+    }
+
+    /// Is `v` a source value's own leaf, or a call's result?
+    fn src_leaf(ar: &Arena, v: u32) -> bool {
+        match ar.get(v) {
+            Node::Val(_) => true,
+            Node::Fresh(_) => true,
+            _ => false,
         }
     }
 
@@ -10378,20 +10399,21 @@ mod path_check {
             reg_set(&mut st, 4, x);
             let at = |r: u32, u: u32| (MachLoc::Reg(r), LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) });
             let mut held: Vec<(u32, u32)> = Vec::new();
-            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(3, 0), &mut held, &mut work), VALID);
-            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(4, 0), &mut held, &mut work), VALID);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(3, 0), &mut held, &mut work), VALID);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(4, 0), &mut held, &mut work), VALID);
             assert_eq!(held, alloc::vec![(0, x)]);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(6, 0), &mut held, &mut work), CC_END, "no word is known in it");
             let mut other = alloc::vec![(0u32, c)];
-            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(3, 0), &mut other, &mut work), CC_END);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(3, 0), &mut other, &mut work), CC_END);
             // The register holds the word the end contract would want of `u1`, had its row run.
             let mut ran = start_p(alloc::vec![NONE, c], alloc::vec![true, false]);
             ran.alive.push((0, alloc::vec![x]));
             let w = want_word(&mut ar, &f, &ran, &at(5, 1).1, 0, &mut work);
             reg_set(&mut st, 5, w);
             let mut held: Vec<(u32, u32)> = Vec::new();
-            assert_eq!(end_loc(&mut ar, &f, &ran, &mut st, &at(5, 1), &mut held, &mut work), VALID);
+            assert_eq!(end_loc(&mut ar, &f, &ran, &st, &at(5, 1), &mut held, &mut work), VALID);
             let mut held: Vec<(u32, u32)> = Vec::new();
-            assert_eq!(end_loc(&mut ar, &f, &ps, &mut st, &at(5, 1), &mut held, &mut work), CC_UNDEF);
+            assert_eq!(end_loc(&mut ar, &f, &ps, &st, &at(5, 1), &mut held, &mut work), CC_UNDEF);
         }
 
         /// CUT-ONE-WORD: two locations of one end contract that name the same value hold one node;
