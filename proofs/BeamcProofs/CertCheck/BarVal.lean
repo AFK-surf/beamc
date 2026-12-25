@@ -19,6 +19,7 @@ namespace BeamcProofs.CertCheck.CutWalk
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.Walk (Facts CohAtP)
 open BeamcProofs.CertCheck.MovedRec
+open BeamcProofs.CertCheck.WalkRecord (MStep)
 open BeamcProofs.RouteB.Checker.MachInv (wArena FlagState RegHolds)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.RouteB.Cut.Wexpand (SrcFreshNone)
