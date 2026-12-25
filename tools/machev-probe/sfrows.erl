@@ -194,7 +194,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -237,6 +237,28 @@ bif_direct_rows4() ->
     {bif_direct_rows4, L, E}.
 ets_lookup_tail(T, K) -> ets:lookup(T, K).
 ets_lookup_element_tail(T, K, P) -> ets:lookup_element(T, K, P).
+%% persistent_term:get/1,2: the stored words themselves, borrowed (a map, a binary off the heap, a fun of this
+%% module), which stay as they are when another process replaces and erases them; the default; no such key
+bif_direct_rows5() ->
+    Big = <<0:800>>, V = {bd_map(40, #{}), Big, fun(X) -> {X, Big} end, [1.5, 1 bsl 80]},
+    persistent_term:put(sf_bd_get, V), persistent_term:put(#{a => 1}, [V]),
+    B1 = pt_get_tail(id(sf_bd_get)), [B2] = pt_get_tail(#{a => 1}), B3 = pt_get_tail(id(sf_bd_get), none),
+    Self = self(),
+    P = spawn(fun() -> persistent_term:put(sf_bd_get, other), persistent_term:erase(#{a => 1}), Self ! {self(), replaced} end),
+    receive {P, replaced} -> ok end,
+    %% (matched, not only printed: C28 follows no word across a switch)
+    [true, true, true] = [B =:= V || B <- [B1, B2, B3]], other = pt_get_tail(id(sf_bd_get)),
+    erlang:garbage_collect(),
+    [true, true, true] = [B =:= V || B <- [B1, B2, B3]],
+    {default, 1} = pt_get_tail(#{a => 1}, id({default, 1})),
+    badarg = try pt_get_tail(id(sf_bd_no_key)) catch error:R -> R end,
+    %% replaced by the borrower itself: until it is next switched out it reads the words of the replaced value.
+    %% cmpb: beamrt_bif_cmp on the borrowed words (C28), stored still and replaced
+    persistent_term:put(sf_bd_get, V), B4 = pt_get_tail(id(sf_bd_get)), exact = cmpb(id(B4), id(V)),
+    persistent_term:put(sf_bd_get, other), exact = cmpb(id(B4), id(V)),
+    {bif_direct_rows5, ok}.
+pt_get_tail(K) -> persistent_term:get(K).
+pt_get_tail(K, D) -> persistent_term:get(K, D).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.
