@@ -10,11 +10,11 @@ import Mathlib.Logic.Equiv.List
 /-!
 # The whole-program `Checked` instance of the cut hop (LV, CUT-SELHOP; lead 12-20 19:56)
 
-`CutSound`'s `C : Checked (machSem …)` relates the small-step machine `MachEv` across functions:
+A `Checked (machSem …)` relates the small-step machine `MachEv` across functions:
 `CallFunc` / `CallInd` enter a callee, `ret` with `frames ≠ []` returns into a caller,
 `tailFunc` / `tailInd` jump into another function. A per-function instance `cutChecked X_f` cannot
 end a path there (the target runs on, in another function: neither `f`'s cut contract nor a
-stopped `Exit`). This file builds the one instance `CutPremises` takes, from the per-function
+stopped `Exit`). This file builds the one whole-program instance, from the per-function
 pieces (`X g`, G7's `Top/CutCtxOf.cutCtxOf`, and the per-function paths, `PathsOf (X g)`).
 
 **Index.** `Checked`'s cuts are `Nat`; the whole-program cut `WCut` is encoded (`Encodable`):
@@ -62,8 +62,8 @@ make `Inv` unprovable. The traversal `k0` is bound to the trajectory on every pi
 activation's traversal `WRun.ATrav` (reviewer B P1 on #2100): from the cut point `k0`, hops in the
 frame that pass no cut point, and call steps that skip the callee's run to where it returns
 (`WRun.Returns`); so a piece from a resume point carries the caller's traversal from before the
-call. The passage from the run to `CutSoundD` on `machSem` (boot, dead, guard) is the bridge,
-COMPOSE-CUT-TRACE.
+call. The passage from the runs to the hop (boot, dead, guard) is
+`CutWholeRuns` and `Top/CutSelHop.lean` (COMPOSE-CUT-TRACE).
 
 **Rank.** Call, return and tail steps are source steps (the source calls, returns, tail-calls), so
 those pieces are not constrained by `empty_desc`. `cutRank (resume g …)` is above every cut rank
@@ -2472,8 +2472,7 @@ def EndsAtRunningW (P : WProg World) (mabi : MachEv.Abi)
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents (before ++ last) =
         BeamcProofs.Opt.FullPassSound.eraseInternalEvents (oweW P (CutDepth.cutOf x) σs k ++ output)
 
-/-- **`ends` with what is owed, on the run** (`CutDepth.EndsObD` read through `semW`, as
-`CutExitGlue.EndsObT` for `EndsOb`): the ends of the machine state `R.T.st k.1` of a related state
+/-- **`ends` with what is owed, on the run** (`CutExitGlue.EndsObT` with `oweW`, read through `semW`): the ends of the machine state `R.T.st k.1` of a related state
 are matched. -/
 def EndsObW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (C : Checked (semW P mabi R)) : Prop :=
@@ -2483,7 +2482,7 @@ def EndsObW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       EndsUpTo (stepEnds (low P.runtime P.code)) σs' last final ∧
       eraseInternalEvents (before ++ last) = eraseInternalEvents (oweW P (CutDepth.cutOf x) σs k ++ output)
 
-/-- **What is owed is emitted, on the run** (`CutDepth.RealizeOb` read through `semW`). -/
+/-- **What is owed is emitted, on the run**. -/
 def RealizeObW (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (C : Checked (semW P mabi R)) : Prop :=
   ∀ x σs k, RelI C x σs k → oweW P (CutDepth.cutOf x) σs k ≠ [] →
@@ -2515,10 +2514,9 @@ theorem realizeOb_whole (P : WProg World) (mabi : MachEv.Abi)
   · rw [h] at hne ⊢
     exact realized_oweL P σs hne
 
-/-- **The cut hop's premises on the run** (`CutDepth.CutPremisesD`'s run-level part): the
-obligations with the target depth (`ObligationsD`), the ends and what is owed. The machine-level
-rest (`boot`, `dead`, `guard`) and the passage from the run to `CutSoundD` on `machSem` are the
-bridge, COMPOSE-CUT-TRACE (LV, V5), as for the per-function `cutChecked`. -/
+/-- **The cut hop's premises on the run** : the
+obligations with the target depth (`ObligationsD`), the ends and what is owed. The boot, the dead states, the guard
+and the passage from the runs to the hop are `CutWholeRuns` and `Top/CutSelHop.lean` (COMPOSE-CUT-TRACE). -/
 structure WholeObligations (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (C : Checked (semW P mabi R)) : Prop where
   obl : CutDepth.ObligationsD C (wdepthT R) (oweW P)

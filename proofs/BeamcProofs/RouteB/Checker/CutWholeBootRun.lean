@@ -23,9 +23,9 @@ position `(0, 0)` to the source's initial state, owing nothing.
 * `bootRun_stackW`: at `CutWhole.StackW`, where `hst` is `Init` (no frame) and `State.initial` (no
   continuation).
 
-`CutCompose.BootOb` / `CutDepth.BootObD` ask one `Checked` instance on `machSem` for all boot
+`CutCompose.BootOb` asks one `Checked` instance on `machSem` for all boot
 states; the per-run instances give none, so this file states the boot at the instance the bridge
-has and does not claim `BootObD`.
+has and does not claim `BootOb`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.CutWholeBootRun

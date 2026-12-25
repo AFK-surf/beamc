@@ -77,7 +77,7 @@ theorem bootOb_whole (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   rw [dec_wc]
   exact ⟨hf, ⟨hcut, hnu⟩, eC, pin, [], hc, hst, trivial, trivial⟩
 
-/-- At the boot index nothing is owed (`oweW_cut`): the boot is `BootObD`'s, owing nothing. -/
+/-- At the boot index nothing is owed (`oweW_cut`). -/
 theorem bootOb_whole_owes (P : WProg World) (f e : Nat) (σs : State World) (σt : Nat × Nat) :
     oweW P (some (wc (.cut f e))) σs σt = [] :=
   oweW_cut P f e σs σt
