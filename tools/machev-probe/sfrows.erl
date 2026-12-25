@@ -1,7 +1,8 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, bifcmp_rows/0, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         xextra_rows/0, mfa_rows/0, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
+         xextra_rows/0, mfa_rows/0, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, kind_rows/0, kind_gc/7, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
+-record #kinds{held, at}.
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
 %% applyMfaPacked (erlang:apply to a BIF and to an export), bifDirect, grow (deep recursion).
 %% C9 (the result is a FullRepr): module_info/0 (erlang:get_module_info/1, a list holding
@@ -32,6 +33,7 @@ main() ->
     RF = relocfn_rows(),
     EX = exit_rows(),
     RP = ref_port_rows(),
+    KR = kind_rows(),
     EN = entity_rows(),
     MR = mfa_rows(),
     BC = bifcmp_rows(),
@@ -39,7 +41,7 @@ main() ->
     AR = arg_rows(),
     SX = stack_exit_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, EN, MR, BC, BD, AR, SX, WF}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, KR, EN, MR, BC, BD, AR, SX, WF}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -339,6 +341,23 @@ local_ref_etf(Words) ->
 etf_atom(<<119, L, N:L/binary, Rest/binary>>) -> {<<119, L, N/binary>>, Rest};
 etf_atom(<<118, L:16, N:L/binary, Rest/binary>>) -> {<<118, L:16, N/binary>>, Rest};
 etf_atom(<<100, L:16, N:L/binary, Rest/binary>>) -> {<<100, L:16, N/binary>>, Rest}.
+%% C21 by content (termfp.py KINDS): one young term of every kind with a header of its own, alone and in a tuple,
+%% live across a collection that moves them.
+kind_rows() ->
+    N = id(5),
+    M = maps:from_list(id([{K, {K, N}} || K <- seq(40)])),
+    S = maps:from_list(id([{a, N}, {b, [N]}])),
+    F = fun(X) -> {X, N, S} end,
+    P = binary_to_term(id(term_to_binary(fun ?MODULE:id/1))),
+    R = #kinds{held = [N], at = N},
+    O = binary:copy(id(<<"0123456789">>), 20),
+    X = binary_to_term(id(<<131, 88, 119, 10, "other@host", 5:32, 0:32, 7:32>>)),
+    {M1, S1, F1, P1, R1, O1, X1, {_, _, _, _, _, _, _, Ref}} = ?MODULE:kind_gc(M, S, F, P, R, O, X),
+    {map_size(M1), S1, F1(N), P1(N), R1#kinds.at, byte_size(O1), is_pid(X1), is_reference(Ref)}.
+kind_gc(M, S, F, P, R, O, X) ->
+    T = {M, S, F, P, R, O, X, make_ref()},
+    erlang:garbage_collect(),
+    {M, S, F, P, R, O, X, T}.
 ref_gc(R) ->
     T = {R, list_to_port(id("#Port<0.1>"))},
     erlang:garbage_collect(),

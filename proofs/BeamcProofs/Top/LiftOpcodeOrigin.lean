@@ -46,7 +46,8 @@ def Origin (op : Nat) : Prim → Prop
   | .bsGetPosition => op = 167
   | .bsSetPosition => op = 168
   | .bsCreateBin .. => op = 177
-  | .callBitstringSize .. => op = 10 ∨ op = 124
+  | .callSizeBif .. => op = 10 ∨ op = 124
+  | .callTotalBif .. => op = 9
   | .discard | .intDiv .. | .intRem .. | .isFloat .. | .boxI64 | .unboxI64 | .floatUnbox | .checkedI64 ..
   | .wrapI64 .. | .cmpI64Lt | .cmpI64Eq | .cmpI64LtTerm | .cmpI64EqTerm | .fixnumChecked ..
   | .bsEnsureAtLeast .. | .bsTestTail .. => False
@@ -139,6 +140,11 @@ theorem traced_lowerBif (op : Nat) (ctx : Frontend.Context) (fail : Option Nat) 
       simp only [Bool.and_eq_true, decide_eq_true_eq] at sized
       exact one (length.trans sized.1.1)
     · exact trivial
+
+theorem traced_lowerBif0 (ctx : Frontend.Context) (i : U64) (dst : beam.BeamArg) :
+    Traced 9 (Frontend.lowerBif0 ctx i dst) := by
+  unfold Frontend.lowerBif0
+  trace
 
 theorem traced_callExt (op : Nat) (ctx : Frontend.Context) (a i : U64) (mode : CallMode) :
     Traced op (callExt ctx a i mode) := by
@@ -246,6 +252,7 @@ theorem traced_lowerSingle (ctx : Frontend.Context) (pc op : Nat) (args : List b
     repeat' first
       | exact traced_none
       | exact traced_lowerBif _ _ _ _ _ _ (by simp) (by simp)
+      | exact traced_lowerBif0 _ _ _
       | exact traced_callExt _ _ _ _ _
       | exact traced_callLocal _ _ _ _ _
       | exact traced_lowerNifStart _ _ _

@@ -35,6 +35,8 @@ def collecting(callee, changed=0, bad=()):
                         "c21r": [{"csr": 0, "word": w[1], "fp": "b"}], "c10": [{"csr": 1, "off": 48, "depth": 1, "raoff": 56, "word": w[2], "fp": "c"}]}
     pre = end({}, **roots(0x9001, 0x9101, 0xB002), c21_other=0, c21_truncated=False, c5=c5(), c5_heap=HEAP[0], c18={"base": SP, "len": 64, "truncated": False, "chain": True, "root_slots": 1})
     post = end({}, **roots(0xD001, 0xD101, 0xD202), c5=c5(), c5_heap=HEAP[1], c5_collected=True, c18={"changed_roots": changed, "bad": list(bad), "bad_count": len(bad)})
+    if callee in ("rt.ApplyFun", "rt.ApplyMfa"):
+        pre["x"].update(x2=1, x3=1)  # of one argument, x0, which the row writes: no live x register to read
     return dict(record(callee, pre, post), roots={"model": [0], "real": [0], "complete": True})
 
 
@@ -80,6 +82,15 @@ def of_rows():
     yield "a thunk with no row, another ctx", dict(e, post=end({"x28": 8})), ["C2 ctxReg"]
 
 
+def live(e):
+    """The live x registers as aprobe.py records them: as terms, a pointer the same one wherever it points."""
+    for s in (e["pre"], e["post"]):
+        for i in range(min(acheck.live_x(e, acheck.ROW[e["callee"]]), 16)):
+            w = check.words(s["ctx"])[OFF["x%d" % i] // 8]
+            s["c5"]["x%d" % i] = {"word": w, "fp": "I%x" % w if w & 3 == 3 else "p"}
+    return e
+
+
 def of_roots():
     """(what, call, the clauses that must be red): C21 and C10 on one root wrong after a collection, C8 on ctx."""
     slot, reloc, saved = "C21 R-GC-1", "C21 RelocFn", "C10 R-GC-CSR"
@@ -95,7 +106,7 @@ def of_roots():
                 b = bytearray.fromhex(s["ctx"])
                 b[OFF[f]:OFF[f] + 8] = w.to_bytes(8, "little")
                 s["ctx"] = b.hex()
-        return e
+        return live(e)
     for kind, red, old in (("c21", slot, 0x9001), ("c21r", slot, 0x9101), ("c10", saved, 0xB002)):
         yield kind + " another term", call(kind=kind, fp="z"), [red]
         yield kind + " no term any more", call(kind=kind, fp=None), [red]
@@ -115,7 +126,18 @@ def of_roots():
     packed = lambda m, f, n: ATOMS.index(m) | ATOMS.index(f) << 16 | n << 32
     x = lambda i: [("x%d" % i, 0x1F, 0x2F)]
     call3 = {"x1": packed("m", "f", 3)}
-    both = ["C8 Relocated(immediate root)", reloc]
+    term, stale = "C5 ctxFrame-relocatable (term changed)", "C5 ctxFrame-relocatable (stale)"
+    both = ["C8 Relocated(immediate root)", reloc, term]
+    atom = lambda a: ATOMS.index(a) << 6 | 0x0B
+    for callee, regs in (("rt.ApplyFun", {"x2": 3}), ("rt.ApplyMfa", {"x1": atom("m"), "x2": atom("f"), "x3": 3})):
+        yield callee + ": a live immediate changed", call(callee, regs=regs, ctx=x(2)), both
+        yield callee + ": one that is not live", call(callee, regs=regs, ctx=x(3)), []
+        yield callee + ": a live one moved", call(callee, regs=regs, ctx=[("x1", 0x9041, 0xD041)]), []
+        yield callee + ": a live one left in what was evacuated", call(callee, regs=regs, ctx=[("x1", 0x9041, 0x9041)]), [stale]
+        e = call(callee, regs=regs, ctx=[("x1", 0x9041, 0xD041)])
+        e["post"]["c5"]["x1"]["fp"] = "q"
+        yield callee + ": a live one another term", e, [term]
+    yield "rt.ApplyMfa: erlang:apply/2 unwrapped", call("rt.ApplyMfa", regs={"x1": atom("erlang"), "x2": atom("apply"), "x3": 2}, ctx=x(1)), []
     yield "x: the last live one", call("thunk.applyMfaPacked", regs=call3, ctx=x(2)), both
     yield "x: the first not live", call("thunk.applyMfaPacked", regs=call3, ctx=x(3)), []
     yield "x: the one the row writes", call("thunk.applyMfaPacked", regs=call3, ctx=x(0)), []

@@ -880,13 +880,26 @@ private def pureRequests (names : List String) (tr : Trace) :
       if worldBif (names[m]?.getD "") (names[f]?.getD "") then none else some (m, f, args, out)
     | _ => none
 
+/-- The call of a request text (`requestKey`) is a value of the specification (`pureOutcome`), so the run never
+asks for it. -/
+private def pureKey (key : String) : Bool :=
+  match key.splitOn " " with
+  | modHex :: funHex :: arity :: _ =>
+    match decodeHexString modHex, decodeHexString funHex, arity.toNat? with
+    | some modName, some funName, some n =>
+      (pureOutcome [modName, funName] 0 1 (List.replicate n .nil)).isSome
+    | _, _, _ => false
+  | _ => false
+
 /-- One program. `RAW <id> <entry fun hex> <module hex>[,<module hex>…] [<arg>…]`: the first
 module holds the entry, called with the given arguments. `answers` are OTP's outcomes for
-its pure BIF calls (`V …` / `X …` lines, in call order); past them `evalBif` answers
+its pure BIF calls (`V …` / `X …` lines, in call order); those to a call that is a value of
+the specification are skipped (`pureKey`); past them `evalBif` answers
 speculatively and each such request is printed as a `REQ` line for
 `tools/diff-fuzz/bif_oracle.py`. With a sink argument the result is `{Result, Sends}`,
 `Sends` being the messages sent to the sink in order (what the OTP dispatcher reports). -/
-private def runLine (answers : List (String × String)) (line : String) : String :=
+private def runLine (recorded : List (String × String)) (line : String) : String :=
+  let answers := recorded.filter fun (key, _) => !pureKey key
   let toks := (line.trimAscii.toString.splitOn " ").filter (fun s => !s.isEmpty)
   match toks with
   | "RAW" :: id :: entryHex :: modsHex :: argToks =>
@@ -952,6 +965,7 @@ private def runLine (answers : List (String × String)) (line : String) : String
         timeoutValueAtom := atomOf "timeout_value"
         allAtom := atomOf "all"
         invokeBif := oracleBif names
+        atomNames := names
         send := fun world sender dest msg =>
           match dest with
           | .pid destPid =>
@@ -1015,7 +1029,7 @@ private def runLine (answers : List (String × String)) (line : String) : String
             let outText := match out with
               | .returned v => s!"V {enc v}"
               | .raised e => s!"X {fmtExcClass e.cls} {enc e.reason}"
-            s!"REQ {id} {answered.size + i} {requestKey names mA fA args} | {outText}"
+            s!"REQ {id} {recorded.length + i} {requestKey names mA fA args} | {outText}"
           "\n".intercalate (s!"PEND {id} {result}" :: lines)
       | _ => s!"NO_ENTRY {id} {opsCsv}"
   | _ => "PARSE_ERR"

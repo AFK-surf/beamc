@@ -150,6 +150,14 @@ structure RuntimeCompatible (rename : Rename) (runtime : Runtime World)
   /-- The NIF table (`Runtime.nifLoaded`) reads related worlds alike. -/
   nifLoaded : ∀ raw canonical, WorldRelated raw canonical → ∀ m f a,
     runtime.nifLoaded canonical m f a = runtime.nifLoaded raw m f a
+  /-- `is_map_key/2` compares keys, and a key may hold a local closure. `invoke` said this of the call while it
+  was the oracle's; it is a value (`pureTyped`), so it is said of the value. It needs `rename` to be
+  injective in each module: `forward` returns an unregistered index as it is, which can meet the image of a registered
+  one, and then two closure keys become one. Empty for a runtime whose atoms do not name the BIF.
+  Before a top theorem uses `canonical_run` with a runtime whose atoms name `is_map_key/2`, this field must be
+  restricted to registered closures. -/
+  mapKey : ∀ m f (args : List FullVal), pureTyped runtime.atomNames m f args.length = some .isMapKey →
+    isMapKeyOutcome (values rename args) = bifOutcome rename (isMapKeyOutcome args)
 
 /-- An executable world encoding supplies a functional world relation for
 the deterministic source trace bridge. -/
@@ -159,7 +167,8 @@ abbrev EncodingCompatible (rename : Rename) (runtime : Runtime World)
 
 theorem RuntimeCompatible.of_constant_waiting (rename : Rename) (runtime : Runtime World)
     (invoke : ∀ world req, runtime.invokeBif world req = (.returned .nil, world))
-    (wait : ∀ world pid duration, runtime.wait world pid duration = (.blocked, world)) :
+    (wait : ∀ world pid duration, runtime.wait world pid duration = (.blocked, world))
+    (unnamed : runtime.atomNames = [] := by rfl) :
     RuntimeCompatible rename runtime := by
   constructor
   · intro raw canonical related caller m f args
@@ -170,6 +179,8 @@ theorem RuntimeCompatible.of_constant_waiting (rename : Rename) (runtime : Runti
     exact ⟨trivial, related⟩
   · intro raw canonical related m f a
     rw [related]
+  · intro m f args named
+    simp [unnamed, pureTyped] at named
 
 theorem EncodingCompatible.invoke_eq {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (world : World) (caller m f : Nat)
@@ -324,6 +335,65 @@ private theorem arithBifOutcome_rename (rename : Rename) (op : I64Op) (args : Li
         simp [arithClass, bifOutcome, value]
   all_goals exact (bifError_rename rename _).symm
 
+private theorem badmapError_rename (rename : Rename) (v : FullVal) :
+    badmapError (value rename v) = bifOutcome rename (badmapError v) := by
+  simp [badmapError, bifOutcome, exception, value, values]
+
+private theorem bindings_length (rename : Rename) (entries : List (FullVal × FullVal)) :
+    (bindings rename entries).length = entries.length := by
+  induction entries with
+  | nil => rfl
+  | cons entry rest ih => obtain ⟨k, v⟩ := entry; simp [bindings, ih]
+
+private theorem mapSizeOutcome_rename (rename : Rename) (args : List FullVal) :
+    mapSizeOutcome (values rename args) = bifOutcome rename (mapSizeOutcome args) := by
+  rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
+  · exact (bifError_rename rename _).symm
+  · cases a <;> simp only [values]
+    case map entries =>
+      simp only [value, mapSizeOutcome, bindings_length, bifOutcome]
+    all_goals exact badmapError_rename rename _
+  · cases a <;> simp [mapSizeOutcome, values, value, bifOutcome, exception, bifError]
+
+private theorem roundingOutcome_rename (rename : Rename) (rounding : BitVec 64 → Int) (args : List FullVal) :
+    roundingOutcome rounding (values rename args) = bifOutcome rename (roundingOutcome rounding args) := by
+  rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
+  · exact (bifError_rename rename _).symm
+  · cases a <;> simp only [values]
+    case int n => rfl
+    case floatBits bits =>
+      simp only [value, roundingOutcome]
+      split
+      · rfl
+      · exact (bifError_rename rename _).symm
+    all_goals exact (bifError_rename rename _).symm
+  · cases a <;> simp [roundingOutcome, values, value, bifOutcome, exception, bifError]
+
+theorem bitstring_size_args_renamed (rename : Rename) (p : Process World) (args : List FullVal) :
+    bitstringSizeArgs (processWith rename worldMap p) (values rename args) =
+      values rename (bitstringSizeArgs p args) := by
+  cases args with
+  | nil => rfl
+  | cons first rest =>
+    cases rest with
+    | cons second rest => cases first <;> rfl
+    | nil =>
+      cases first <;> try rfl
+      case matchCtx address =>
+        simp only [values, value, bitstringSizeArgs, processWith]
+        cases p.heap[address]? <;> rfl
+
+theorem bif_args_renamed (rename : Rename) (runtime : Runtime World) (p : Process World) (m f : Nat)
+    (args : List FullVal) :
+    runtime.bifArgs (processWith rename worldMap p) m f (values rename args) =
+      values rename (runtime.bifArgs p m f args) := by
+  unfold Runtime.bifArgs
+  rw [values_length]
+  split
+  · exact bitstring_size_args_renamed rename p args
+  · exact bitstring_size_args_renamed rename p args
+  · rfl
+
 theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (p : Process World) (caller m f : Nat) (args : List FullVal) :
     let (result, updated, emitted) := runtime.callBif p caller m f args
@@ -334,7 +404,7 @@ theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
     have hp' : pureBif runtime.atomNames m f (values rename args).length = some b := by
       rw [values_length]; exact hp
     rw [Runtime.callBif_pure hp, Runtime.callBif_pure hp']
-    simp only [inlineBifOutcome_rename, trace, List.map_nil]
+    simp only [bif_args_renamed, inlineBifOutcome_rename, trace, List.map_nil]
   | none =>
     cases ha : pureArith runtime.atomNames m f args.length with
     | some op =>
@@ -343,9 +413,22 @@ theorem call_bif_renamed {rename : Rename} {runtime : Runtime World}
       rw [Runtime.callBif_arith ha, Runtime.callBif_arith ha']
       simp only [arithBifOutcome_rename, trace, List.map_nil]
     | none =>
-    have hp := pureOutcome_eq_none hp ha
+    cases ht : pureTyped runtime.atomNames m f args.length with
+    | some typed =>
+      have ht' : pureTyped runtime.atomNames m f (values rename args).length = some typed := by
+        rw [values_length]; exact ht
+      rw [Runtime.callBif_typed ht, Runtime.callBif_typed ht']
+      have outcome : typedBifOutcome typed (values rename args) = bifOutcome rename (typedBifOutcome typed args) := by
+        cases typed
+        · exact mapSizeOutcome_rename rename args
+        · exact compat.mapKey m f args ht
+        all_goals exact roundingOutcome_rename rename _ args
+      simp only [outcome, trace, List.map_nil]
+    | none =>
+    have hp := pureOutcome_eq_none hp ha ht
     have hp' : pureOutcome runtime.atomNames m f (values rename args) = none :=
       pureOutcome_eq_none (by rw [values_length]; assumption) (by rw [values_length]; exact ha)
+        (by rw [values_length]; exact ht)
     let before := BifRequest.at runtime.atoms caller m f args
     let after := BifRequest.at runtime.atoms caller m f (values rename args)
     rw [Runtime.callBif_oracle hp, Runtime.callBif_oracle hp']

@@ -77,15 +77,16 @@ thunks() { # program, acheck.py's option for it
   python3 "$here/sm-extract.py" "$out/$m.exe" "$out/$m-sm.bin" > /dev/null && "$target/release/sm-dump" "$out/$m-sm.bin" > "$out/$m-sm.json" || return 2
   if [ "$m" = sfrows ]; then
     # the negative control: one root slot of each call is not allowed, so a collection's write there must be red (C18); and
-    # of each kind of root the first one moved is recorded as the word it was, as if not updated (C21, C10)
+    # of each kind of root the first one moved is recorded as the word it was, as if not updated (C21, C10), and of each
+    # kind of term (termfp.py KINDS) the first one moved as one with other content (C21)
     MACHEV_PROBE_C18_DROP_ROOT=1 MACHEV_PROBE_STALE_ROOT=1 aprobe sfrows sfrows-drop & local dp=$!
   fi
   aprobe "$m" "$m" || return 2
   if [ "$m" = sfrows ]; then
     wait "$dp" || return 2
     python3 "$here/acheck.py" "$out/sfrows-drop.jsonl" --atoms "$out/$m-atoms.bin" > "$out/sfrows-drop-acheck.txt" 2>&1
-    [ $? -eq 3 ] && [ "$(sed -n 's/^FAIL \(C[0-9]*\).*/\1/p' "$out/sfrows-drop-acheck.txt" | sort -u | tr '\n' ' ')" = "C10 C18 C21 " ] || {
-      echo "the negative control: a root's slot left out must turn C18 red, a root not updated C21 and C10, and nothing else"
+    [ $? -eq 3 ] && [ "$(sed -n 's/^FAIL \(C[0-9]*\).*/\1/p' "$out/sfrows-drop-acheck.txt" | sort -u | tr '\n' ' ')" = "C10 C18 C21 " ] && grep -q "^C21 the control read another content of: .*; not red: none$" "$out/sfrows-drop-acheck.txt" || {
+      echo "the negative control: a root's slot left out must turn C18 red, a root not updated C21 and C10, another content of each kind of term C21, and nothing else"
       cut -c1-1200 "$out/sfrows-drop-acheck.txt"; return 2; }
     grep "^FAIL" "$out/sfrows-drop-acheck.txt" | sed 's/^FAIL/negative control, red as it must be:/' | cut -c1-400
     rm "$out/sfrows-drop.jsonl"  # every root of a deep stack, too large an artifact

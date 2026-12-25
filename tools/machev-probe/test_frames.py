@@ -79,7 +79,29 @@ def roots_and_restores(arch, mem, sp0, walk, roots, saved, regs):
     return n
 
 
+def other_content():
+    """The control of C21 by content: of each kind the first moved root of a slot or a register is recorded with other content,
+    once in a run, and the first other one that moved as not updated."""
+    frames.STALE, real = True, (frames.altered, frames.rd64)
+    frames.altered = lambda w, kind: None if w == 0x91 else "o" * 16 + kind
+    mem = {0x10: 0x91, 0x18: 0xA1, 0x20: 0xB1, 0x28: 0xC1}
+    kinds = {0x91: "f", 0xA1: "m", 0xB1: "m", 0xC1: "", 0xD1: "fn", 0xE1: "n"}
+    place = lambda words, key: [{"word": w - 0x90, "fp": "t" * 16 + kinds[w], key: at} for at, w in words]
+    pre = {"c21": place([(o, mem[o]) for o in sorted(mem)], "off"), "c21r": place([(1, 0xD1), (2, 0xE1)], "csr")}
+    try:
+        leave = lambda: frames.roots_leave(pre, 0, {1: 0xD1, 2: 0xE1}.get, mem.get, lambda w: "t" * 16 + kinds[w])
+        post = leave()
+        assert [q.get("altered") for q in post["c21"] + post["c21r"]] == [None, "m", None, None, "f", "n"], post
+        assert [q["word"] for q in post["c21"]] == [1, 0xA1, 0xB1, 0xC1] and [q["word"] for q in post["c21r"]] == [0xD1, 0xE1], post
+        assert all(q["fp"][0] == ("o" if "altered" in q else "t") for q in post["c21"] + post["c21r"]), post
+        assert not any("altered" in q for q in sum(leave().values(), [])), "once in a run"
+    finally:
+        frames.STALE, (frames.altered, frames.rd64) = False, real
+        frames.ALTERED.clear()
+
+
 def main():
+    other_content()
     n = m = 0
     for name in ("rows.json", "rows-a64.json"):
         arch = json.load(open(os.path.join(HERE, name)))["arch"]

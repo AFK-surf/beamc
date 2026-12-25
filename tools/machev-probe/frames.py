@@ -9,7 +9,7 @@ the caller's SP is the word after it on both. The save slot of the i-th of n sav
 return address on both (`Arch.csrSaveSlotOffset`, MachEv.lean; `csr_save_slot_offset`, gc.rs)."""
 import os
 
-from termfp import bulk_word_reader
+from termfp import KINDS, altered, bulk_word_reader
 
 rd = rd64 = LAYOUT = None
 PUSH = 8
@@ -234,7 +234,10 @@ def heap_bounds(ctx):
 # C21, C10 (R-GC-1, R-GC-CSR): the roots of the frames at a collecting call, as words and as terms, at both ends.
 # Negative control (MACHEV_PROBE_STALE_ROOT=1): the first root of each kind that a collection moved is recorded at the
 # return as if the collector had not written it, so C21 and C10 must be red (the clauses can fail on a real run).
+# Of each kind of content (termfp.py KINDS) the first moved root of a stack slot or a register that has it is recorded as the term it would be with
+# one bit of that content another: C21 must be red there too.
 STALE = os.environ.get("MACHEV_PROBE_STALE_ROOT") == "1"
+ALTERED = set()
 
 
 def roots_enter(walk, sp0, csr, fallback, term):
@@ -274,8 +277,18 @@ def roots_leave(pre, sp0, csr, fallback, term):
     if saved:
         out["c10"] = [entry(word(sp0 + c["off"])) for c in saved]
     if STALE:
+        # of each kind of content, once: the term as it would be had the collection changed it
+        for p, q in zip(slots + (pre.get("c21r") or []), out.get("c21", []) + out.get("c21r", [])):
+            for kind in KINDS:
+                if kind not in ALTERED and p["word"] != q["word"] and kind in (q["fp"] or "")[16:]:
+                    fp = altered(q["word"], kind)
+                    if fp is not None:
+                        ALTERED.add(kind)
+                        q.update(fp=fp, altered=kind)
+                        break
+        # and the first other root of each place, as if not updated
         for kind, after in out.items():
-            moved = next((i for i, (p, q) in enumerate(zip(pre[kind], after)) if p["word"] != q["word"]), None) if pre.get(kind) else None
+            moved = next((i for i, (p, q) in enumerate(zip(pre[kind], after)) if p["word"] != q["word"] and "altered" not in q), None) if pre.get(kind) else None
             if moved is not None:
                 after[moved] = {"word": pre[kind][moved]["word"], "fp": pre[kind][moved]["fp"]}
     return out

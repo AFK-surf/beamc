@@ -209,6 +209,11 @@ if grep -q "C9 entity kinds not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::C9 decoded no result of some EntityAt layout (probe error)"
   exit 2
 fi
+# C21 must have compared a moved root of every kind of term (termfp.py KINDS, sfrows:kind_rows/0): one missing is a probe failure
+if grep -q "C21 kinds not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -m1 "C21 kinds not observed" "$out/check.txt")"
+  exit 2
+fi
 # C26 must have checked dynamic MFA calls (sfrows' mfa_rows): none is a probe failure
 if grep -q "rt.ApplyMfa calls 0:" "$out/check.txt"; then
   echo "::error title=MachEv row check::C26 saw no rt.ApplyMfa call (probe error)"

@@ -5,8 +5,17 @@ import hashlib, struct
 rd = rd64 = None
 DEC_LIMIT = 20000
 
+# What a term holds, letters after the 16 digits of its hash: a map, a closure, an export fun, a native record, an
+# off-heap binary (its bytes are compared), a two-word reference, any other identity with a header (a reference of four
+# words, a resource, a pid, port or reference of another node); `~` where something is known by its kind and size only.
+KINDS = {"r": "two-word reference", "m": "map", "f": "closure", "p": "export fun", "n": "native record", "o": "off-heap binary", "x": "other identity"}
+# An off-heap binary of more bytes is compared by its size and address, `~`.
+_FP_PAYLOAD_MAX = 1 << 24
+# For the negative control: where the last walk found content of each kind that can be another, None when not asked.
+_FP_AT = [None]
+
 # C10 (R-GC-CSR): the value of a term, independent of where it lives: immediates by word,
-# binaries by bit size and bytes, cells and other boxes by their contents (iterative, bounded by
+# binaries by size and bytes, cells and other boxes by their contents (iterative, bounded by
 # DEC_LIMIT nodes; None when truncated or unreadable). Compared before and after a collection.
 _IMM_FP_CACHE = {}
 _IMM_BYTES_CACHE = {}
@@ -183,7 +192,7 @@ def fingerprint(w, word=None, fp_cache=None):
             if fp_cache is not None and len(fp_cache) < _FP_CACHE_CAP:
                 fp_cache[w0] = hit
             return hit
-    h, work, n, opaque, ref = hashlib.sha256(), [w], 0, [False], [False]
+    h, work, n, kinds, at = hashlib.sha256(), [w], 0, set(), _FP_AT[0]
     buf = []
     append = buf.append
     update = h.update
@@ -343,9 +352,24 @@ def fingerprint(w, word=None, fp_cache=None):
             if cacheable and bits:
                 raws.append((p + 16, data))
             append(b"B%d:" % bits + data)
-        elif sub == 0x20:  # refc binary: byte size, RcBinary address (payload not read: same object)
+        elif sub == 0x20:  # refc binary: byte size, the RcBinary's address (the same object), the bytes
             sz, rc = rword(p + 8), rword(p + 16)
-            append(b"R%d:%x" % (sz or 0, rc or 0))
+            if sz is None or rc is None:
+                return fail()
+            append(b"R%d:%x:" % (sz, rc))
+            if sz > _FP_PAYLOAD_MAX:
+                kinds.add("~")
+            else:
+                start = rword(rc + 32)
+                data = None if start is None else rd(start, sz) if sz else b""
+                if data is None:
+                    return fail()
+                if cacheable and sz:
+                    raws.append((start, data))
+                append(data)
+                kinds.add("o")
+                if at is not None and sz:
+                    at.setdefault("o", start)
         elif sub == 0x28:  # sub-binary: size, offset, original
             sz, off, orig = rword(p + 8), rword(p + 16), rword(p + 24)
             if orig is None:
@@ -360,26 +384,90 @@ def fingerprint(w, word=None, fp_cache=None):
                 return fail()
             if cacheable:
                 raws.append((p, ws))
-            append(b"F" + ws); ref[0] = True
-        elif sub in (0x18, 0x08, 0x0C):  # float, bignum: raw words, no pointers
-            ws = rd(p, 8 * (1 + min(ar, 64)))
+            append(b"F" + ws); kinds.add("r")
+            if at is not None:
+                at.setdefault("r", p + 8)
+        elif sub in (0x2C, 0x14, 0x1C, 0x30, 0x34, 0x38, 0x3C):
+            # map (flat, HAMT node), closure, export fun, native record, pid / port / reference of another node: terms
+            # (`heap.rs` boxed_child_words), but for the first word of a map (its kind and size) and of a closure (its
+            # FunEntry), compared as it is
+            if n + len(work) + ar > DEC_LIMIT:
+                return fail()
+            es = [rword(p + 8 + 8 * i) for i in range(ar)]
+            if any(e is None for e in es):
+                return fail()
+            append(b"K%x:%d:" % (sub, ar))
+            kind = {0x2C: "m", 0x14: "f", 0x1C: "p", 0x30: "n"}.get(sub, "x")
+            kinds.add(kind)
+            raw = 1 if sub in (0x2C, 0x14) and ar else 0
+            if raw:
+                append(b"%x;" % es[0])
+            if at is not None:
+                # the last immediate: of a flat map a value, of a closure what it captured
+                for i in range(ar - 1, raw - 1, -1):
+                    if es[i] & 3 == 3 and es[i] != 0x1B:
+                        at.setdefault(kind, p + 8 + 8 * i)
+                        break
+            work += reversed(es[raw:])
+        elif sub in (0x18, 0x08, 0x0C, 0x10, 0x04):
+            # float, bignum, a reference of four words, a resource (its object's address): raw words, no pointers
+            # into the heap
+            ws = rd(p, 8 * (1 + ar)) if 8 * ar <= _FP_PAYLOAD_MAX else None
             if ws is None:
                 return fail()
             if cacheable:
                 raws.append((p, ws))
             append(b"X" + ws)
+            if sub in (0x10, 0x04):
+                kinds.add("x")
+                if at is not None:
+                    at.setdefault("x", p + 8)
         else:
-            # maps, funs, exports, other refs, resources, records, external ids: their payload holds
-            # pointers whose layout this decoder does not know, so only the kind and size are
-            # compared (marked: such a term is checked weakly)
-            append(b"O%x:%d" % (sub, ar)); opaque[0] = True
+            # a header this decoder does not know: only the kind and size are compared (marked: such a
+            # term is checked weakly)
+            append(b"O%x:%d" % (sub, ar)); kinds.add("~")
         if len(buf) >= 4096:
             update(b"".join(buf)); buf.clear()
     if buf:
         update(b"".join(buf))
-    res = h.hexdigest()[:16] + ("r" if ref[0] else "") + ("~" if opaque[0] else "")
+    res = h.hexdigest()[:16] + "".join(sorted(kinds))
     if fp_cache is not None and len(fp_cache) < _FP_CACHE_CAP:
         fp_cache[w0] = res
     if cacheable and n >= _FP_SPAN_MIN_NODES and touched:
         _fp_span_store(w0, res, touched, raws)
     return res
+
+
+def altered(w, kind):
+    """The negative control: the fingerprint `w` would have were one bit of the content of a `kind` in it another (an
+    immediate of a map, a closure, a record or an export; a byte of a binary; the id of a reference). The memory is
+    not touched, only what is read of it. None when `w` holds no such content."""
+    global rd, rd64
+    kept, reads = (dict(_FP_SPAN_CACHE), _FP_SPAN_BYTES[0]), (rd, rd64)
+
+    def read(addr, n):
+        raw = reads[0](addr, n)
+        if raw is None or not addr <= at < addr + n:
+            return raw
+        return raw[:at - addr] + bytes([raw[at - addr] ^ 0x40]) + raw[at - addr + 1:]
+
+    def read64(addr):
+        raw = read(addr, 8)
+        return None if raw is None else struct.unpack("<Q", raw)[0]
+
+    try:
+        _FP_SPAN_CACHE.clear()  # a hit walks nothing
+        _FP_AT[0] = {}
+        fingerprint(w)
+        at, _FP_AT[0] = _FP_AT[0].get(kind), None
+        if at is None:
+            return None
+        _FP_SPAN_CACHE.clear()
+        rd, rd64 = read, read64
+        return fingerprint(w)
+    finally:
+        rd, rd64 = reads
+        _FP_AT[0] = None
+        _FP_SPAN_CACHE.clear()
+        _FP_SPAN_CACHE.update(kept[0])
+        _FP_SPAN_BYTES[0] = kept[1]

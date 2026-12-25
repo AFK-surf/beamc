@@ -1,4 +1,5 @@
 import BeamcProofs.Spec.EventTrace
+import BeamcProofs.Spec.FullValue
 import BeamcProofs.Sim.MachToIsa.FloatArithmetic
 import BeamcCore.Opt.Types
 
@@ -6,8 +7,9 @@ import BeamcCore.Opt.Types
 
 The MFAs whose call is not an observable event at any layer (lead's ruling 12-12): `pureBif`
 names them, `inlineBifOutcome` is their meaning; `pureArith` names three more, `erlang:'+'/2`, `'-'/2` and
-`'*'/2`, with `arithBifOutcome`. `Runtime.callBif` (`Spec/FullRuntime.lean`)
-consults both (`pureOutcome`) before the oracle: a call of such an MFA does not reach `invokeBif`, leaves
+`'*'/2`, with `arithBifOutcome`, and `pureTyped` five, `erlang:map_size/1`, `is_map_key/2`, `round/1`,
+`ceil/1` and `floor/1`, with `typedBifOutcome`. `Runtime.callBif` (`Spec/FullRuntime.lean`)
+consults all three (`pureOutcome`) before the oracle: a call of such an MFA does not reach `invokeBif`, leaves
 the world unchanged and emits no event, so source, FullSsa, MachEv and the native trace all treat
 it as a value.
 
@@ -319,6 +321,48 @@ def arithBifOutcome (op : I64Op) : List FullVal → BifOutcome
     | .error exception => .raised exception
   | _ => bifError atomBadarith
 
+/-! ### `map_size`, `is_map_key`, `round`, `ceil`, `floor`
+
+The lifter drops the failure edge of these calls when the operand's type is known (`lift.rs`
+`bif_operand_type`), so a call on a map, or on a number, must be a value. They are not entries of the optimizer's
+table. -/
+
+inductive TypedBif where
+  | mapSize | isMapKey | round | ceil | floor
+  deriving DecidableEq, Repr
+
+/-- `error:{badmap, Value}`. -/
+def badmapError (value : FullVal) : BifOutcome := .raised ⟨.error, .tuple [.atom atomBadmap, value], .nil⟩
+
+/-- `map_size/1`. The number of bindings is a fixnum in OTP; it is returned as it is, whatever its size. -/
+def mapSizeOutcome : List FullVal → BifOutcome
+  | [.map entries] => .returned (.int entries.length)
+  | [value] => badmapError value
+  | _ => bifError atomBadarg
+
+/-- `is_map_key(Key, Map)`: whether some key is `=:=` to `Key`. -/
+def isMapKeyOutcome : List FullVal → BifOutcome
+  | [key, .map entries] => .returned (FullVal.ofBool true (entries.any fun entry => entry.1.exactEq key))
+  | [_, value] => badmapError value
+  | _ => bifError atomBadarg
+
+/-- `round/1`, `ceil/1`, `floor/1`: an integer is itself, a finite double its exact rounding (below `2 ^ 1024`,
+so always an integer term). -/
+def roundingOutcome (rounding : BitVec 64 → Int) : List FullVal → BifOutcome
+  | [.int n] => .returned (.int n)
+  | [.floatBits bits] =>
+    if Sim.F64.exponent (BitVec.ofNat 64 bits.toNat) < 2047 then
+      .returned (.int (rounding (BitVec.ofNat 64 bits.toNat)))
+    else bifError atomBadarg
+  | _ => bifError atomBadarg
+
+def typedBifOutcome : TypedBif → List FullVal → BifOutcome
+  | .mapSize => mapSizeOutcome
+  | .isMapKey => isMapKeyOutcome
+  | .round => roundingOutcome Sim.F64.round
+  | .ceil => roundingOutcome Sim.F64.ceil
+  | .floor => roundingOutcome Sim.F64.floor
+
 /-- The arity-1 `erlang` entries of the pure-BIF table. -/
 def pureUnaryByName (funName : String) : Option ssa.InlineBif :=
   if funName = "bnot" then some .Bnot
@@ -376,12 +420,34 @@ def pureArith (names : List String) (modAtom funAtom arity : Nat) : Option I64Op
   | some modName, some funName => pureArithByName modName funName arity
   | _, _ => none
 
-/-- The outcome of a call that is a value: an MFA of `pureBif` or an arithmetic call. `none`: the call is
-the oracle's. -/
+/-- `erlang` `map_size/1`, `is_map_key/2`, `round/1`, `ceil/1`, `floor/1` by name. -/
+def pureTypedByName (modName funName : String) (arity : Nat) : Option TypedBif :=
+  if modName = "erlang" then
+    if arity = 1 then
+      if funName = "map_size" then some .mapSize
+      else if funName = "round" then some .round
+      else if funName = "ceil" then some .ceil
+      else if funName = "floor" then some .floor
+      else none
+    else if arity = 2 ∧ funName = "is_map_key" then some .isMapKey
+    else none
+  else none
+
+/-- The same calls on atom ids, read as `pureBif` reads its table. -/
+def pureTyped (names : List String) (modAtom funAtom arity : Nat) : Option TypedBif :=
+  match names[modAtom]?, names[funAtom]? with
+  | some modName, some funName => pureTypedByName modName funName arity
+  | _, _ => none
+
+/-- The outcome of a call that is a value: an MFA of `pureBif`, an arithmetic call or one of `pureTyped`.
+`none`: the call is the oracle's. -/
 def pureOutcome (names : List String) (modAtom funAtom : Nat) (args : List FullVal) : Option BifOutcome :=
   match pureBif names modAtom funAtom args.length with
   | some intrinsic => some (inlineBifOutcome intrinsic args)
-  | none => (pureArith names modAtom funAtom args.length).map fun op => arithBifOutcome op args
+  | none =>
+    match pureArith names modAtom funAtom args.length with
+    | some op => some (arithBifOutcome op args)
+    | none => (pureTyped names modAtom funAtom args.length).map fun typed => typedBifOutcome typed args
 
 theorem pureOutcome_of_pureBif {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
     {intrinsic : ssa.InlineBif} (h : pureBif names modAtom funAtom args.length = some intrinsic) :
@@ -390,31 +456,91 @@ theorem pureOutcome_of_pureBif {names : List String} {modAtom funAtom : Nat} {ar
 
 theorem pureOutcome_eq_none {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
     (table : pureBif names modAtom funAtom args.length = none)
-    (arith : pureArith names modAtom funAtom args.length = none) :
+    (arith : pureArith names modAtom funAtom args.length = none)
+    (typed : pureTyped names modAtom funAtom args.length = none) :
     pureOutcome names modAtom funAtom args = none := by
-  simp only [pureOutcome, table, arith, Option.map_none]
+  simp only [pureOutcome, table, arith, typed, Option.map_none]
+
+/-- An arithmetic call is not in the optimizer's table. -/
+theorem pureBif_of_pureArith {names : List String} {modAtom funAtom arity : Nat} {op : I64Op}
+    (h : pureArith names modAtom funAtom arity = some op) : pureBif names modAtom funAtom arity = none := by
+  unfold pureArith at h
+  unfold pureBif
+  cases hm : names[modAtom]? with
+  | none => rfl
+  | some modName =>
+    cases hf : names[funAtom]? with
+    | none => rfl
+    | some funName =>
+      rw [hm, hf] at h
+      simp only [pureArithByName] at h
+      split_ifs at h with erlang plus minus times
+      all_goals
+        obtain ⟨rfl, arity⟩ := erlang
+        subst funName
+        simp [pureBifByName, arity, pureBinaryByName]
+
+/-- A call that is no pure MFA is not in the optimizer's table. -/
+theorem pureBif_of_pureOutcome_none {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
+    (h : pureOutcome names modAtom funAtom args = none) :
+    pureBif names modAtom funAtom args.length = none := by
+  cases table : pureBif names modAtom funAtom args.length with
+  | none => rfl
+  | some intrinsic => simp [pureOutcome_of_pureBif table] at h
 
 /-- An arithmetic call is not in the optimizer's table, so its outcome is `arithBifOutcome`. -/
 theorem pureOutcome_of_pureArith {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
     {op : I64Op} (h : pureArith names modAtom funAtom args.length = some op) :
     pureOutcome names modAtom funAtom args = some (arithBifOutcome op args) := by
-  have table : pureBif names modAtom funAtom args.length = none := by
-    unfold pureArith at h
-    unfold pureBif
-    cases hm : names[modAtom]? with
-    | none => rfl
-    | some modName =>
-      cases hf : names[funAtom]? with
-      | none => rfl
-      | some funName =>
-        rw [hm, hf] at h
-        simp only [pureArithByName] at h
-        split_ifs at h with erlang plus minus times
-        all_goals
-          obtain ⟨rfl, arity⟩ := erlang
-          subst funName
-          simp [pureBifByName, arity, pureBinaryByName]
-  simp only [pureOutcome, table, h, Option.map_some]
+  have table := pureBif_of_pureArith h
+  simp only [pureOutcome, table, h]
+
+/-- A call of `pureTyped` is neither in the optimizer's table nor an arithmetic call. -/
+theorem not_pure_of_pureTyped {names : List String} {modAtom funAtom arity : Nat} {typed : TypedBif}
+    (h : pureTyped names modAtom funAtom arity = some typed) :
+    pureBif names modAtom funAtom arity = none ∧ pureArith names modAtom funAtom arity = none := by
+  unfold pureTyped at h
+  unfold pureBif pureArith
+  cases hm : names[modAtom]? with
+  | none => exact ⟨rfl, rfl⟩
+  | some modName =>
+    cases hf : names[funAtom]? with
+    | none => exact ⟨rfl, rfl⟩
+    | some funName =>
+      rw [hm, hf] at h
+      simp only [pureTypedByName] at h
+      split_ifs at h with erlang unary size round ceil floor key
+      all_goals first
+        | (subst modName funName arity
+           simp [pureBifByName, pureArithByName, pureUnaryByName]; done)
+        | (obtain ⟨rfl, rfl⟩ := key
+           subst modName
+           simp [pureBifByName, pureArithByName, pureBinaryByName])
+
+theorem pureOutcome_of_pureTyped {names : List String} {modAtom funAtom : Nat} {args : List FullVal}
+    {typed : TypedBif} (h : pureTyped names modAtom funAtom args.length = some typed) :
+    pureOutcome names modAtom funAtom args = some (typedBifOutcome typed args) := by
+  obtain ⟨table, arith⟩ := not_pure_of_pureTyped h
+  simp only [pureOutcome, table, arith, h, Option.map_some]
+
+/-! On an operand of the type `bif_operand_type` asks for, the call returns. -/
+
+theorem mapSizeOutcome_map (entries : List (FullVal × FullVal)) :
+    typedBifOutcome .mapSize [.map entries] = .returned (.int entries.length) := rfl
+
+theorem isMapKeyOutcome_map (key : FullVal) (entries : List (FullVal × FullVal)) :
+    typedBifOutcome .isMapKey [key, .map entries] =
+      .returned (FullVal.ofBool true (entries.any fun entry => entry.1.exactEq key)) := rfl
+
+theorem roundingOutcome_int (rounding : BitVec 64 → Int) (n : Int) :
+    roundingOutcome rounding [.int n] = .returned (.int n) := rfl
+
+/-- A float term is finite. -/
+theorem roundingOutcome_float (rounding : BitVec 64 → Int) {bits : UInt64}
+    (finite : Sim.F64.exponent (BitVec.ofNat 64 bits.toNat) < 2047) :
+    roundingOutcome rounding [.floatBits bits] =
+      .returned (.int (rounding (BitVec.ofNat 64 bits.toNat))) := by
+  simp only [roundingOutcome, ite_eq_left finite]
 
 /-- A call of another arity than 2 is no arithmetic call. -/
 theorem pureArith_of_arity {names : List String} {modAtom funAtom arity : Nat} (other : arity ≠ 2) :
@@ -430,6 +556,12 @@ theorem pureArith_load_nif {names : List String} {modAtom funAtom arity : Nat}
   unfold pureArith
   rw [named]
   cases names[modAtom]? <;> simp [pureArithByName]
+
+theorem pureTyped_load_nif {names : List String} {modAtom funAtom arity : Nat}
+    (named : names[funAtom]? = some "load_nif") : pureTyped names modAtom funAtom arity = none := by
+  unfold pureTyped
+  rw [named]
+  cases names[modAtom]? <;> simp [pureTypedByName]
 
 /-- `load_nif` is not in the table, whatever its module and arity. -/
 theorem pureBif_load_nif {names : List String} {modAtom funAtom arity : Nat}

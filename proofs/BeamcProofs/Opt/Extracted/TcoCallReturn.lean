@@ -316,14 +316,13 @@ theorem tco_invokeResolved_step {World : Type} (runtime : Runtime World)
     intro expS expT
     have hmod1 : s1.currentModule = t1.currentModule := by simp [State.currentModule, hfrEqS, hfrEqT, hmod]
     have hpeq := sameProcess_eq_with_reds hproc
-    have hworld : s1.process.world = t1.process.world := by rw [hpeq]
-    cases hinv : runtime.bifStep t1.process.world t1.currentModule modA funA vals with
+    cases hinv : runtime.bifCall t1.process t1.currentModule modA funA vals with
     | mk outcome rest =>
       obtain ⟨world', evs⟩ := rest
       have hcbS : runtime.callBif s1.process s1.currentModule modA funA vals =
           (outcome, { s1.process with world := world' }, evs) := by
         rw [hmod1]
-        exact Runtime.callBif_of_bifStep (by rw [hworld]; exact hinv)
+        exact Runtime.callBif_of_bifStep (by rw [Runtime.bifCall_reds hproc]; exact hinv)
       have hcbT : runtime.callBif t1.process t1.currentModule modA funA vals =
           (outcome, { t1.process with world := world' }, evs) :=
         Runtime.callBif_of_bifStep hinv

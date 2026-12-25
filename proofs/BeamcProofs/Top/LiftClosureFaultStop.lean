@@ -155,8 +155,7 @@ theorem unwrapped_stop {runtime : Runtime World} {source : LiftGuard.SourceProgr
   | builtin m f xs =>
     have ssaBuiltin := LiftB0Resolve.resolution_transfer_unwrapped_other (tgtFuns := program.tables.funs)
       (by intro _ _ h; cases h) unwrapped classes reverse
-    have worldEq : t.process.world = s.process.world := (congrArg Process.world agree.process).symm
-    cases invoked : runtime.bifStep s.process.world s.currentModule m f xs with
+    cases invoked : runtime.bifCall s.process s.currentModule m f xs with
     | mk outcome rest =>
       obtain ⟨world, bifTrace⟩ := rest
       have sourceCall : runtime.callBif ((s.charge runtime 1).2.charge runtime cost).2.process ((s.charge runtime 1).2.charge runtime cost).2.currentModule m f xs =
@@ -255,7 +254,7 @@ theorem keep_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
         have same := classes m f values.length
         simp only [LiftB0Resolve.classify, exported] at same
         cases e : program.tables.exports m f values.length <;> rw [e] at same <;> first | rfl | cases same
-      cases invoked : runtime.bifStep s.process.world s.currentModule m f values with
+      cases invoked : runtime.bifCall s.process s.currentModule m f values with
       | mk outcome rest =>
         obtain ⟨world, bifTrace⟩ := rest
         have called := (LiftMixed.paired_sync_bif agree sameModule invoked).1
@@ -323,7 +322,7 @@ theorem tail_closure_stop {runtime : Runtime World} {source : LiftGuard.SourcePr
         have same := classes m f values.length
         simp only [LiftB0Resolve.classify, exported] at same
         cases e : program.tables.exports m f values.length <;> rw [e] at same <;> first | rfl | cases same
-      cases invoked : runtime.bifStep s.process.world s.currentModule m f values with
+      cases invoked : runtime.bifCall s.process s.currentModule m f values with
       | mk outcome rest =>
         obtain ⟨world, bifTrace⟩ := rest
         have called := (LiftMixed.paired_sync_bif agree sameModule invoked).1

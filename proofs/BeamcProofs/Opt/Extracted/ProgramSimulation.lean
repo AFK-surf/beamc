@@ -671,7 +671,7 @@ private theorem builtin_step (runtime : Runtime World) (program : Program) (s : 
     (read : operands.mapM (Operand.read s.frame.regs) = some args)
     (notApply : runtime.isApply m n args.length = false)
     (resolve : program.exports m n args.length = .builtin) :
-    let result := runtime.bifStep s.process.world s.currentModule m n args
+    let result := runtime.bifCall s.process s.currentModule m n args
     let charged := { s with process := builtinProcess runtime s result.2.1 }
     FullSsa.step runtime program s = match result.1 with
       | .returned value => .next ((s.charge runtime 1).1 ++ result.2.2)
@@ -683,8 +683,8 @@ private theorem builtin_step (runtime : Runtime World) (program : Program) (s : 
     | some block => FullSsa.exec runtime program s block) = _
   simp only [code, FullSsa.exec, FullSsa.execTerm, read, callExt,
     invokeExport_of_not_apply _ _ _ _ _ notApply, invokeResolved, resolve,
-    Runtime.callBif_bifStep, State.charge, State.currentModule, builtinProcess]
-  rcases runtime.bifStep s.process.world s.frame.point.modAtom m n args with ⟨o, w, e⟩
+    Runtime.callBif_bifStep, Runtime.bifCall_with_reds, State.charge, State.currentModule, builtinProcess]
+  rcases runtime.bifCall s.process s.frame.point.modAtom m n args with ⟨o, w, e⟩
   cases o
   · simp [TracedStep.prepend, returnCall]
   · rfl
@@ -712,17 +712,15 @@ theorem builtin_match (runtime : Runtime World) (source target : Program)
   have left := builtin_step runtime source s sourceCode sourceRead notApply sourceExport
   have right := builtin_step runtime target t targetCode argRead notApply targetExport
   have same : { s.process with reds := 0 } = { t.process with reds := 0 } := related.process
-  have worlds := congrArg (fun p : Process World => p.world) same
-  change s.process.world = t.process.world at worlds
   dsimp only at left right
-  rw [worlds, caller] at left
-  let world := (runtime.bifStep t.process.world t.currentModule m n args).2.1
-  cases invoked : (runtime.bifStep t.process.world t.currentModule m n args).1 with
+  rw [Runtime.bifCall_reds same, caller] at left
+  let world := (runtime.bifCall t.process t.currentModule m n args).2.1
+  cases invoked : (runtime.bifCall t.process t.currentModule m n args).1 with
     | returned value =>
       rw [invoked] at left right
       let sourceNext := ({ s with process := builtinProcess runtime s world }).advance.withRegs
         (s.frame.regs.write sd value)
-      let event := (runtime.bifStep t.process.world t.currentModule m n args).2.2
+      let event := (runtime.bifCall t.process t.currentModule m n args).2.2
       rw [right]
       refine ⟨(s.charge runtime 1).1 ++ event, sourceNext, ?_, ?_, ⟨?_, related.stack, ?_⟩⟩
       · simpa only [List.append_nil] using Steps.next left (.refl sourceNext)

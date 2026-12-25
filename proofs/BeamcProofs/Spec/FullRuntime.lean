@@ -424,23 +424,154 @@ theorem Runtime.exitWitness_delivers (pid : EntityId) :
 theorem Runtime.exitWitness_not_noExitSignal : ¬ Runtime.exitWitness.NoExitSignal :=
   fun no => by have := no.1 0 ⟨0, 0, 0, 0⟩; simp [Runtime.exitWitness] at this
 
-/-- A BIF call of a process: `bifStep` on its world. -/
+/-- OTP's size BIF instructions can consume a match context in place of a
+materialized tail. Read the remaining bits without moving the cursor. -/
+def bitstringSizeArgs (process : Process World) (args : List FullVal) : List FullVal :=
+  match args with
+  | [arg@(.matchCtx address)] =>
+    [match process.heap[address]? with
+    | some ctx => .bitstring ⟨ctx.slice.bits.drop ctx.position⟩
+    | none => arg]
+  | _ => args
+
+@[simp] theorem bitstringSizeArgs_length (process : Process World) (args : List FullVal) :
+    (bitstringSizeArgs process args).length = args.length := by
+  cases args with
+  | nil => rfl
+  | cons arg rest =>
+    cases rest with
+    | nil => cases arg <;> rfl
+    | cons _ _ => cases arg <;> rfl
+
+theorem bitstringSizeArgs_matchCtx {address : Nat} {ctx : MatchCtx} (process : Process World)
+    (lookup : process.heap[address]? = some ctx) :
+    bitstringSizeArgs process [.matchCtx address] =
+      [.bitstring ⟨ctx.slice.bits.drop ctx.position⟩] := by
+  simp [bitstringSizeArgs, lookup]
+
+/-- The one argument of a `callSizeBif`, when no term is that value: a tuple or a bitstring of more than `fixMax`
+elements or bits, which takes at least 2^56 bytes, and the user address space of every supported target is at most
+2^56 bytes, which also hold the code and the heap (a fact about the hardware, not derived from the machine model);
+an integer past the bignum limit (`intFits`), where an operation raises `system_limit` instead of building it; a
+double that is not finite, which nothing makes a float term (`enif_make_double`, the external term format, binary
+matching and float arithmetic all refuse it). -/
+def oversized (process : Process World) (args : List FullVal) : Bool :=
+  match bitstringSizeArgs process args with
+  | [.tuple elems] => decide (fixMax < (elems.length : Int))
+  | [.bitstring slice] => decide (fixMax < (slice.bits.length : Int))
+  | [.int n] => !intFits n
+  | [.floatBits bits] => decide (2047 ≤ Sim.F64.exponent (BitVec.ofNat 64 bits.toNat))
+  | _ => false
+
+/-- The arguments a BIF call reads. `erlang:byte_size/1` and `bit_size/1` accept a match context, which
+`erlc` passes them for the rest of a match (`byte_size(Rest)`), and measure its remaining bits; every
+other call gets its arguments as they are. -/
+def Runtime.bifArgs (runtime : Runtime World) (process : Process World) (modAtom funAtom : Nat)
+    (args : List FullVal) : List FullVal :=
+  match pureBif runtime.atomNames modAtom funAtom args.length with
+  | some .ByteSize | some .BitSize => bitstringSizeArgs process args
+  | _ => args
+
+@[simp] theorem Runtime.bifArgs_length (runtime : Runtime World) (process : Process World)
+    (modAtom funAtom : Nat) (args : List FullVal) :
+    (runtime.bifArgs process modAtom funAtom args).length = args.length := by
+  unfold Runtime.bifArgs
+  split <;> simp
+
+/-- The arguments read depend on the process through its heap alone. -/
+theorem Runtime.bifArgs_heap {runtime : Runtime World} {process other : Process World}
+    (same : process.heap = other.heap) (modAtom funAtom : Nat) (args : List FullVal) :
+    runtime.bifArgs process modAtom funAtom args = runtime.bifArgs other modAtom funAtom args := by
+  unfold Runtime.bifArgs bitstringSizeArgs
+  rw [same]
+
+/-- Arguments without a match context are read as they are. -/
+theorem Runtime.bifArgs_of_no_ctx {runtime : Runtime World} {process : Process World}
+    {args : List FullVal} (plain : ∀ address, FullVal.matchCtx address ∉ args) (modAtom funAtom : Nat) :
+    runtime.bifArgs process modAtom funAtom args = args := by
+  have same : bitstringSizeArgs process args = args := by
+    unfold bitstringSizeArgs
+    split
+    · rename_i address
+      exact absurd (List.mem_singleton.mpr rfl) (plain address)
+    · rfl
+  unfold Runtime.bifArgs
+  split <;> first | exact same | rfl
+
+/-- A call of any MFA but the two size BIFs reads its arguments as they are. -/
+theorem Runtime.bifArgs_of_ne {runtime : Runtime World} {process : Process World}
+    {modAtom funAtom : Nat} {args : List FullVal}
+    (byte : pureBif runtime.atomNames modAtom funAtom args.length ≠ some .ByteSize)
+    (bit : pureBif runtime.atomNames modAtom funAtom args.length ≠ some .BitSize) :
+    runtime.bifArgs process modAtom funAtom args = args := by
+  unfold Runtime.bifArgs
+  split
+  · rename_i h; exact absurd h byte
+  · rename_i h; exact absurd h bit
+  · rfl
+
+theorem Runtime.bifArgs_of_none {runtime : Runtime World} {process : Process World}
+    {modAtom funAtom : Nat} {args : List FullVal}
+    (h : pureBif runtime.atomNames modAtom funAtom args.length = none) :
+    runtime.bifArgs process modAtom funAtom args = args :=
+  Runtime.bifArgs_of_ne (by simp [h]) (by simp [h])
+
+/-- A BIF call of a process: `bifStep` on its world, with the arguments `bifArgs` reads. -/
+def Runtime.bifCall (runtime : Runtime World) (process : Process World)
+    (callerMod modAtom funAtom : Nat) (args : List FullVal) : BifOutcome × World × Trace :=
+  runtime.bifStep process.world callerMod modAtom funAtom (runtime.bifArgs process modAtom funAtom args)
+
+/-- A BIF call reads the process's world and heap. -/
+theorem Runtime.bifCall_congr {runtime : Runtime World} {process other : Process World}
+    (worlds : process.world = other.world) (heaps : process.heap = other.heap)
+    (callerMod modAtom funAtom : Nat) (args : List FullVal) :
+    runtime.bifCall process callerMod modAtom funAtom args =
+      runtime.bifCall other callerMod modAtom funAtom args := by
+  unfold Runtime.bifCall
+  rw [worlds, Runtime.bifArgs_heap heaps]
+
+/-- Processes that differ in the reduction counter alone make the same BIF calls. -/
+theorem Runtime.bifCall_reds {runtime : Runtime World} {process other : Process World}
+    (same : { process with reds := 0 } = { other with reds := 0 })
+    (callerMod modAtom funAtom : Nat) (args : List FullVal) :
+    runtime.bifCall process callerMod modAtom funAtom args =
+      runtime.bifCall other callerMod modAtom funAtom args :=
+  Runtime.bifCall_congr (by simpa using congrArg Process.world same)
+    (by simpa using congrArg Process.heap same) callerMod modAtom funAtom args
+
+/-- `bifCall_reds` as a rewrite: the reduction counter written into the process of a call. -/
+theorem Runtime.bifCall_with_reds (runtime : Runtime World) (process : Process World)
+    (reds callerMod modAtom funAtom : Nat) (args : List FullVal) :
+    runtime.bifCall { process with reds } callerMod modAtom funAtom args =
+      runtime.bifCall process callerMod modAtom funAtom args :=
+  Runtime.bifCall_congr rfl rfl callerMod modAtom funAtom args
+
+/-- Without a match context among the arguments a BIF call is `bifStep` on the process's world. -/
+theorem Runtime.bifCall_of_no_ctx {runtime : Runtime World} {process : Process World}
+    {args : List FullVal} (plain : ∀ address, FullVal.matchCtx address ∉ args)
+    (callerMod modAtom funAtom : Nat) :
+    runtime.bifCall process callerMod modAtom funAtom args =
+      runtime.bifStep process.world callerMod modAtom funAtom args := by
+  unfold Runtime.bifCall
+  rw [Runtime.bifArgs_of_no_ctx plain]
+
+/-- A BIF call of a process, the process with the new world. -/
 def Runtime.callBif (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :
     BifOutcome × Process World × Trace :=
-  let (outcome, world, trace) := runtime.bifStep process.world callerMod modAtom funAtom args
+  let (outcome, world, trace) := runtime.bifCall process callerMod modAtom funAtom args
   (outcome, { process with world }, trace)
 
 theorem Runtime.callBif_bifStep (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :
     runtime.callBif process callerMod modAtom funAtom args =
-      let (outcome, world, trace) := runtime.bifStep process.world callerMod modAtom funAtom args
+      let (outcome, world, trace) := runtime.bifCall process callerMod modAtom funAtom args
       (outcome, { process with world }, trace) := rfl
 
 theorem Runtime.callBif_of_bifStep {runtime : Runtime World} {process : Process World}
     {callerMod modAtom funAtom : Nat} {args : List FullVal} {outcome : BifOutcome} {world : World}
     {trace : Trace}
-    (h : runtime.bifStep process.world callerMod modAtom funAtom args = (outcome, world, trace)) :
+    (h : runtime.bifCall process callerMod modAtom funAtom args = (outcome, world, trace)) :
     runtime.callBif process callerMod modAtom funAtom args = (outcome, { process with world }, trace) := by
   rw [Runtime.callBif_bifStep, h]
 
@@ -461,17 +592,25 @@ theorem Runtime.callBif_pure {runtime : Runtime World} {process : Process World}
     {callerMod modAtom funAtom : Nat} {args : List FullVal} {intrinsic : BeamcCore.Opt.ssa.InlineBif}
     (h : pureBif runtime.atomNames modAtom funAtom args.length = some intrinsic) :
     runtime.callBif process callerMod modAtom funAtom args =
-      (inlineBifOutcome intrinsic args, process, []) := by
-  unfold Runtime.callBif Runtime.bifStep
-  rw [pureOutcome_of_pureBif h]
+      (inlineBifOutcome intrinsic (runtime.bifArgs process modAtom funAtom args), process, []) := by
+  unfold Runtime.callBif Runtime.bifCall Runtime.bifStep
+  rw [pureOutcome_of_pureBif (by rw [Runtime.bifArgs_length]; exact h)]
 
 /-- `erlang:'+'/2`, `'-'/2` and `'*'/2` are values: no event, the process unchanged. -/
 theorem Runtime.callBif_arith {runtime : Runtime World} {process : Process World}
     {callerMod modAtom funAtom : Nat} {args : List FullVal} {op : I64Op}
     (h : pureArith runtime.atomNames modAtom funAtom args.length = some op) :
     runtime.callBif process callerMod modAtom funAtom args = (arithBifOutcome op args, process, []) := by
-  unfold Runtime.callBif Runtime.bifStep
-  rw [pureOutcome_of_pureArith h]
+  unfold Runtime.callBif Runtime.bifCall Runtime.bifStep
+  rw [Runtime.bifArgs_of_none (pureBif_of_pureArith h), pureOutcome_of_pureArith h]
+
+/-- `map_size/1`, `is_map_key/2`, `round/1`, `ceil/1`, `floor/1` are values: no event, the process unchanged. -/
+theorem Runtime.callBif_typed {runtime : Runtime World} {process : Process World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal} {typed : TypedBif}
+    (h : pureTyped runtime.atomNames modAtom funAtom args.length = some typed) :
+    runtime.callBif process callerMod modAtom funAtom args = (typedBifOutcome typed args, process, []) := by
+  unfold Runtime.callBif Runtime.bifCall Runtime.bifStep
+  rw [Runtime.bifArgs_of_none (not_pure_of_pureTyped h).1, pureOutcome_of_pureTyped h]
 
 theorem Runtime.callBif_oracle {runtime : Runtime World} {process : Process World}
     {callerMod modAtom funAtom : Nat} {args : List FullVal}
@@ -480,16 +619,33 @@ theorem Runtime.callBif_oracle {runtime : Runtime World} {process : Process Worl
       let request := BifRequest.at runtime.atoms callerMod modAtom funAtom args
       let (outcome, world) := runtime.invokeBif process.world request
       (outcome, { process with world }, [request.event outcome]) := by
-  unfold Runtime.callBif Runtime.bifStep
-  rw [h]
+  unfold Runtime.callBif Runtime.bifCall Runtime.bifStep
+  rw [Runtime.bifArgs_of_none (pureBif_of_pureOutcome_none h), h]
   try rfl
+
+/-- A process's BIF call emits nothing or its `evBif`, with the arguments as passed: a call that reads
+others (`bifArgs`) is a pure MFA. -/
+theorem Runtime.bifCall_trace_of {runtime : Runtime World} {process : Process World} {next : World}
+    {callerMod modAtom funAtom : Nat} {args : List FullVal} {outcome : BifOutcome} {trace : Trace}
+    (h : runtime.bifCall process callerMod modAtom funAtom args = (outcome, next, trace)) :
+    trace = [] ∨
+      trace = [(BifRequest.at runtime.atoms callerMod modAtom funAtom args).event outcome] := by
+  cases table : pureBif runtime.atomNames modAtom funAtom args.length with
+  | none =>
+    unfold Runtime.bifCall at h
+    rw [Runtime.bifArgs_of_none table] at h
+    exact Runtime.bifStep_trace_of h
+  | some intrinsic =>
+    unfold Runtime.bifCall Runtime.bifStep at h
+    rw [pureOutcome_of_pureBif (by rw [Runtime.bifArgs_length]; exact table)] at h
+    exact .inl (congrArg (·.2.2) h).symm
 
 /-- A BIF call leaves the process heap as it was. -/
 theorem Runtime.callBif_heap (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :
     (runtime.callBif process callerMod modAtom funAtom args).2.1.heap = process.heap := by
   unfold Runtime.callBif
-  rcases runtime.bifStep process.world callerMod modAtom funAtom args with ⟨outcome, world, trace⟩
+  rcases runtime.bifCall process callerMod modAtom funAtom args with ⟨outcome, world, trace⟩
   rfl
 
 /-- A BIF call leaves the reduction counter as it was. -/
@@ -497,7 +653,7 @@ theorem Runtime.callBif_reds (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :
     (runtime.callBif process callerMod modAtom funAtom args).2.1.reds = process.reds := by
   unfold Runtime.callBif
-  rcases runtime.bifStep process.world callerMod modAtom funAtom args with ⟨outcome, world, trace⟩
+  rcases runtime.bifCall process callerMod modAtom funAtom args with ⟨outcome, world, trace⟩
   rfl
 
 /-- Every event a BIF call emits is an `evBif`. -/
@@ -506,10 +662,10 @@ theorem Runtime.callBif_trace_evBif_of {runtime : Runtime World} {process : Proc
     (hr : runtime.callBif process callerMod modAtom funAtom args = r) :
     ∀ e ∈ r.2.2, ∃ c m f a o, e = Event.evBif c m f a o := by
   subst hr
-  rcases stepped : runtime.bifStep process.world callerMod modAtom funAtom args with
+  rcases stepped : runtime.bifCall process callerMod modAtom funAtom args with
     ⟨outcome, world, trace⟩
   rw [Runtime.callBif_of_bifStep stepped]
-  rcases Runtime.bifStep_trace_of stepped with rfl | rfl
+  rcases Runtime.bifCall_trace_of stepped with rfl | rfl
   · simp
   · simp [BifRequest.event]
 

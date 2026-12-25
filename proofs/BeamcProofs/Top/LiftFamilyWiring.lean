@@ -106,7 +106,8 @@ theorem bit_opcodes {op : Nat} (bit : op = 118 ∨ (138 ≤ op ∧ op ≤ 143)) 
 
 /-! ## The families -/
 
-/-- The opcodes of `binary` without a theorem: `bit_size` / `byte_size` (10, 124). -/
+/-- The opcodes of `binary` without a theorem: the calls of `callSizeBif` (10, 124: `bit_size`, `byte_size`,
+`tuple_size`, `trunc`, `round`, `ceil`, `floor`). -/
 def binaryOpen : List Nat := [10, 124]
 
 /-- **`FamilySites .arith`.** -/
