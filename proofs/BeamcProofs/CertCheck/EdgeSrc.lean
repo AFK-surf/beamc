@@ -577,8 +577,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         ⟨at1.md, at1.pc⟩ at1.env at1.ok.2.1.1 bdE S.uniq S.pterm at1.reach at1.safe S.dsafe hentry callee wf sig
     have ht1 : t.val = 0 := by rw [ht0]; rfl
     obtain rfl : sb = blk0 := by rw [ht1] at hsb; exact Option.some.inj (hsb.symm.trans h0)
-    have nbif : ∀ m' fn a, sb'.term ≠ .TailCallBif m' fn a := by
-      intro _ _ _ h; rw [hterm] at h; cases h
+    have nbif : ¬ BeamcProofs.SsaSym.Ext.LeftTerm sb'.term := by
+      rw [hterm]; rintro (⟨_, _, _, h⟩ | ⟨_, _, _, h⟩) <;> cases h
     -- a named value is a parameter, bound to its argument
     have named : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), N v.val →
         (envOf { psE with env := v16 })[v.val]? = some i →

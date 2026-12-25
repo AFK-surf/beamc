@@ -352,7 +352,7 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     (w w' : Std.U64) (rs : alloc.vec.Vec Std.U32) (r : Std.U32) (Es : Env) (v : FullVal),
     X.f.blocks.val[bu.val]? = some sb ∧
     (SrcSync X pi (cutBlock X c) arS0 psS0 wS0 bu.val sb.instrs.val.length arZ psZ ∧
-      (∃ m fn args, sb.term = .TailCallBif m fn args) ∧
+      BeamcProofs.SsaSym.Ext.LeftTerm sb.term ∧
       ∀ hpc : pi.val < X.cert.cut.paths.val.length, X.cert.cut.paths.val[pi.val].f_blocks.val ≠ []) ∧
     certcheck_mach.path_check.src_term arZ X.f X.cert.paths.val[pi.val] psZ bu arm w =
       ok (.Exit (.Return rs), arS, psS, w') ∧ rs.val = [r] ∧

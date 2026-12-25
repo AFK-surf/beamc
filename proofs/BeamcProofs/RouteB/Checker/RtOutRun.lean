@@ -415,7 +415,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       obtain ⟨pr, gone, called, ts⟩ :=
         tailBif_both code hb md pcs safe hbif reads naX buX backX flX adm ahX modX sameX
       rw [e4] at called
-      refine ⟨σ1, Or.inr ⟨⟨_, _, hb, pcs, _, _, _, hbif⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
+      refine ⟨σ1, Or.inr ⟨⟨_, _, hb, pcs, .inl ⟨_, _, _, hbif⟩⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
         after _ rfl rfl called⟩, ?_⟩
       intro pi ci ar0 w0 t hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte bar hbar
       exact callBack_tailBif hb pcs

@@ -141,6 +141,15 @@ theorem res_self_tail {β : Type} {f : ssa.SsaFunction} {ts : BeamcCore.CertChec
   refine res_bind (fun so hso => h so ?_)
   rcases self_tail_entry_out hso with rfl | ⟨vs, rfl⟩ <;> simp
 
+/-- A dynamic tail apply does not fail with `VALID`. -/
+theorem src_tail_apply_nv {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {m fn : ssa.ValId} {args : Slice ssa.ValId} {arm : U32}
+    {w : U64} :
+    Res (BeamcCore.CertCheck.certcheck_mach.path_check.src_tail_apply ar f px ps m fn args arm w)
+      (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_tail_apply
+  nv_crawl
+
 set_option maxHeartbeats 2000000 in
 theorem src_term_res {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w : U64} :
@@ -151,6 +160,7 @@ theorem src_term_res {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     | nv_leaf
     | (with_reducible refine res_ok ?_; assumption)
     | (with_reducible exact src_switch_nv)
+    | (with_reducible exact src_tail_apply_nv)
     | (with_reducible refine res_ite (fun _ => ?_) (fun _ => ?_))
     | (with_reducible refine res_uncurry (fun _ _ => ?_))
     | (with_reducible refine res_self_tail (fun _ _ => ?_))

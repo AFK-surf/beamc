@@ -503,17 +503,20 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
-  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, a', q', w', m, fn, bargs, hterm, hst, -⟩
+  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, a', q', w', hterm, hst, -⟩
   swap
-  · -- a tail BIF's pair is a BIF's
+  · -- a tail BIF's pair is a BIF's, a dynamic tail apply's an apply's
     exfalso
-    obtain ⟨_, _, _, _, hp, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst (by rw [h2.hbu]; exact h2.hsb) hterm
+    obtain ⟨_, _, _, _, _, _, hp, -, -, hopT⟩ := BeamcProofs.SsaSym.Ext.src_term_left hst (by rw [h2.hbu]; exact h2.hsb) hterm
     obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
     rw [hbz] at hb1
     cases hb1
     rw [hopE] at h
-    exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_BIF from h) (by
-      unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF; decide)
+    rcases hopT with e | e <;> rw [e] at h
+    · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_BIF from h) (by
+        unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF; decide)
+    · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_APPLY from h) (by
+        unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_APPLY; decide)
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
   have fF := endFacts_sync hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 r')

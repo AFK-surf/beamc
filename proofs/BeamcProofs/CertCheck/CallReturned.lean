@@ -44,7 +44,7 @@ variable {World : Type}
 
 /-- **A paired call has returned**: the source stepped from the row at `σ1` to `σ'`, and a register that holds a
 result `r` of the barrier (`res`) after it represents, in the machine's heap view `hv'`, the source's value of it.
-`row`: a call with a next row; `tail`: a `TailCallBif`, where the source waits (`σ' = σ1`: its step is owed until
+`row`: a call with a next row; `tail`: a `LeftTerm`, where the source waits (`σ' = σ1`: its step is owed until
 the target's `Return`).
 Only for a call that **returned normally**: a call that raised has no such `σ'` (TAIL-BIF-RAISE, CC_COVER). -/
 structure CallBack (X : CutCtx World) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
@@ -56,8 +56,8 @@ structure CallBack (X : CutCtx World) (hv' : HeapView) (R' : Reads) (st2 : certc
       ∀ d r, (∀ a b c e, ins ≠ .Send a b c e) → verifierDestinations ins = [d] → res = [r] →
         ∀ q, RegHolds st2 q r.val → ∃ t v, X.f.val_types.val[d.val]? = some t ∧
           σ'.frame.regs (slot X.entry d) = some v ∧ LaneRepr hv' t (R'.reg q) v
-  tail : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) m fn args, X.f.blocks.val[b]? = some sb →
-    sb.term = .TailCallBif m fn args → σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length →
+  tail : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock), X.f.blocks.val[b]? = some sb →
+    BeamcProofs.SsaSym.Ext.LeftTerm sb.term → σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length →
     ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
       ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v
 
@@ -133,11 +133,11 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat
     ?_ ?_
   · -- a `TailCallBif`
-    intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' m fn cargs _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _
+    intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _
       run2 _ at2
     obtain ⟨rfl, -⟩ := sil_det run run2 stop
-      ⟨b', sb, h2.hsb, .inr ⟨by rw [at2.pc, hk], m, fn, cargs, hbif⟩⟩
-    obtain ⟨v, h3, h4, h5⟩ := B.tail b' sb m fn cargs h2.hsb hbif (by rw [at2.pc, hk])
+      ⟨b', sb, h2.hsb, .inr ⟨by rw [at2.pc, hk], hbif⟩⟩
+    obtain ⟨v, h3, h4, h5⟩ := B.tail b' sb h2.hsb hbif (by rw [at2.pc, hk])
     refine ⟨v, h3, h4, fun bar r hbar hr => ?_⟩
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     exact leftWord_of_row pf' fa2 resV
@@ -178,7 +178,7 @@ theorem callBack_callBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MSt
     (repr : ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr hv' .Term ret v) :
     CallBack X hv' R' st2 res σ1 σ' := by
   have hlt := (List.getElem?_eq_some_iff.mp hk).1
-  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' sb' m' fn' args' hb' _ pc' => ?_⟩
+  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' sb' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
     obtain rfl := Option.some.inj (hk.symm.trans hins)
@@ -198,7 +198,7 @@ theorem callBack_tailBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MSt
     (gone : ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
       LaneRepr hv' .Term ret v) :
     CallBack X hv' R' st2 res σ1 σ' := by
-  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' sb' m' fn' args' _ _ _ => ?_⟩
+  refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' sb' _ _ _ => ?_⟩
   · exfalso
     have hlt := (List.getElem?_eq_some_iff.mp hins).1
     obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')

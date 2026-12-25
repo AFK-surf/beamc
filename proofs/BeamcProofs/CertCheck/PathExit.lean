@@ -108,7 +108,7 @@ theorem exitTyped_of {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.cer
     (term : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (.Exit ts, ar', ps', w'))
     {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
     (env : BeamcProofs.SsaSym.Ext.EnvDenote (absArena ar) Es f entry ps regs pos)
-    (bound : (absArena ar').length < NONE) (nbif : ∀ m fn a, blk.term ≠ .TailCallBif m fn a) (envT : EnvTyped f Es)
+    (bound : (absArena ar').length < NONE) (nbif : ¬ BeamcProofs.SsaSym.Ext.LeftTerm blk.term) (envT : EnvTyped f Es)
     (tyA : BeamcProofs.SsaSym.TypedOps f (absArena ar')) {Q : BeamcCore.Opt.ssa.SsaTerm → Prop} (q : Q blk.term) :
     ExitTyped f Es (absArena ar') Q ts := by
   obtain ⟨uses, ops, hu, hs, nov1, hn, hts, -, hsh⟩ := BeamcProofs.SsaSym.Ext.src_term_exit term hb nbif
@@ -173,7 +173,7 @@ structure SrcAtEnd (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.Va
   fr : Fr arT arE
   fin : ArOK X.linked arE
   block : X.f.blocks.val[bu.val]? = some sb
-  nbif : ∀ m fn a, sb.term ≠ .TailCallBif m fn a
+  nbif : ¬ BeamcProofs.SsaSym.Ext.LeftTerm sb.term
   md : σ1.currentModule = X.m
   low : BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt X.f X.base X.entry sb.term X.link = some t
   row : (X.code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some (.control t)

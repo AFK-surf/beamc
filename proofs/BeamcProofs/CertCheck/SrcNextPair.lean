@@ -386,14 +386,14 @@ structure RowAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.
     (x.1, x.2.1, x.2.2.1, 0#usize, none) z
   left : z.2.2.2.2 = none
 
-/-- **The next pairing**: the row after `z` consumes a pair, or `z` is at a `TailCallBif` whose
+/-- **The next pairing**: the row after `z` consumes a pair, or `z` is at a `LeftTerm` whose
 barrier does. -/
 def PairsAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (fr : Std.U32) (z : BState) : Prop :=
   (∃ z' : BState, ContStep (blkBody f px bu fr (alloc.vec.Vec.len sb.instrs)) z z' ∧
       z'.2.2.2.2 = none ∧ z'.2.1.next_pair.val = z.2.1.next_pair.val + 1) ∨
-  (z.2.2.2.1.val = sb.instrs.val.length ∧ ∃ arm ts ar' ps' w' m fn args,
-      sb.term = .TailCallBif m fn args ∧
+  (z.2.2.2.1.val = sb.instrs.val.length ∧ ∃ arm ts ar' ps' w',
+      BeamcProofs.SsaSym.Ext.LeftTerm sb.term ∧
       certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps', w') ∧
       ps'.next_pair.val = z.2.1.next_pair.val + 1)
 
@@ -531,7 +531,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         omega
       rcases tl with ⟨hl, -⟩ | ⟨-, hnf', ps3, st3, ⟨i2, hi2, hterm⟩, hst, rfl⟩
       · cases hl
-      rcases src_term_pair hterm hsb nb1 with hq | ⟨hq, -, -, ⟨ts, ho⟩, m, fn, args, hbif⟩
+      rcases src_term_pair hterm hsb nb1 with hq | ⟨hq, -, -, ⟨ts, ho⟩, hbif⟩
       · replace hq := (Prod.mk.inj hq).1
         cases hm : more with
         | false => exact (over hm (hq.trans hp)).elim
@@ -559,7 +559,7 @@ theorem walk_to_pair (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
           exact .term bu st3 i2 hsb het hterm h3 fin1 h
       · refine ⟨_, _, sb, bu, fr, (arR, psR, wR, k1, none), .refl,
           ⟨hzR.going, hzR.blk, hzR.hbu, hzR.hsb, hzR.harm, chR, rfl⟩, hsil, hp,
-          .inr ⟨hk, i2, ts, _, _, _, m, fn, args, hbif, ho ▸ hterm, hq⟩⟩
+          .inr ⟨hk, i2, ts, _, _, _, hbif, ho ▸ hterm, hq⟩⟩
     · -- the taken failure row
       simp only at hl e2 hp hrow
       subst hl

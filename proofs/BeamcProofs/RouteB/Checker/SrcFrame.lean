@@ -250,6 +250,15 @@ theorem gt_src_switch {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : Bea
   unfold certcheck_mach.path_check.src_switch
   kcrawl
 
+/-- A dynamic tail apply only grows the arena. -/
+theorem gt_src_tail_apply {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps : certcheck_mach.path_check.P} {m fn : BeamcCore.Opt.ssa.ValId} {args : Slice BeamcCore.Opt.ssa.ValId}
+    {arm : Std.U32} {work : Std.U64} :
+    GT ar (certcheck_mach.path_check.src_tail_apply ar f px ps m fn args arm work) (fun x => x.2.1) := by
+  have j4 := @gt_pair_barrier
+  unfold certcheck_mach.path_check.src_tail_apply
+  kcrawl
+
 set_option maxHeartbeats 3000000 in
 /-- **A src terminator only grows the arena.** -/
 theorem gt_src_term {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
@@ -260,6 +269,7 @@ theorem gt_src_term {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : Beamc
   have j2 := @gt_branch_join_step
   have j3 := @gt_src_switch
   have j4 := @gt_pair_barrier
+  have j5 := @gt_src_tail_apply
   unfold certcheck_mach.path_check.src_term
   kcrawl
 
