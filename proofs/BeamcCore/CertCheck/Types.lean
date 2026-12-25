@@ -154,6 +154,16 @@ inductive certcheck_mach.Leaf where
 | Flags : certcheck_mach.Leaf
 | Mem : Std.U32 → Std.U8 → certcheck_mach.Leaf
 
+/-- [beamc_core::certcheck_mach::Past]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+structure certcheck_mach.Past where
+  epoch : Std.U32
+  mem : alloc.vec.Vec (Std.U32 × Std.U8 × Std.U32)
+  heap : Std.U32
+  heap0 : Std.U32
+  room : Std.I64
+
 /-- [beamc_core::certcheck_mach::MState]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -174,6 +184,8 @@ structure certcheck_mach.MState where
   room : Std.I64
   csr_homes : alloc.vec.Vec (Std.U32 × Std.U32)
   mem_facts : Std.Usize
+  moved : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
+  past : alloc.vec.Vec certcheck_mach.Past
 
 /-- [beamc_core::opt_verify::seg::Callee]
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
@@ -341,6 +353,9 @@ structure certcheck_mach.path_check.P where
   term_res : alloc.vec.Vec Std.U32
   gc_epochs : alloc.vec.Vec Std.U32
   alive : alloc.vec.Vec (Std.U32 × (alloc.vec.Vec Std.U32))
+  moved : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
+  past : alloc.vec.Vec certcheck_mach.Past
+  seed : alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [beamc_core::ssa_sym::ssa::TermSym]
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
@@ -355,6 +370,12 @@ inductive ssa_sym.ssa.TermSym where
 | TailCall : Std.U32 → alloc.vec.Vec Std.U32 → ssa_sym.ssa.TermSym
 | Unreachable : ssa_sym.ssa.TermSym
 | Unsupported : ssa_sym.ssa.TermSym
+
+/-- [beamc_core::certcheck_mach::path_check::Moves]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+structure certcheck_mach.path_check.Moves where
+  first : alloc.vec.Vec (Std.U32 × Std.U32)
+  last : alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [beamc_core::certcheck_mach::path_check::lit_vs_imm::{closure}]
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/

@@ -17,42 +17,10 @@ namespace BeamcProofs.RouteB.Checker.SrcFrame
 open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.ArenaFrame
 open BeamcProofs.RouteB.Checker.JustifiesFrame
-open BeamcProofs.RouteB.Checker.Rule6Args (gt_src_val gt_arg_word)
+open BeamcProofs.RouteB.Checker.Rule6Args (gt_src_val gt_arg_ok)
 open BeamcProofs.SsaSym.Ext (iteB_f iteB_t)
 
 abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
-
-/-- A bind whose first part returns the arena field by field. -/
-theorem gt_bind_rec {γ β : Type} {ar : Arena}
-    {m : Result (alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 ×
-      Bool × γ)}
-    {k : alloc.vec.Vec BeamcCore.Opt.ssa_sym.sym.Node × alloc.vec.Vec Std.U32 × Std.U32 × Bool × γ →
-      Result β} {g2 : β → Arena}
-    (hm : GT ar m (fun x => ⟨x.1, x.2.1, x.2.2.1, x.2.2.2.1⟩))
-    (hk : ∀ x, m = ok x → GT ⟨x.1, x.2.1, x.2.2.1, x.2.2.2.1⟩ (k x) g2) : GT ar (Std.bind m k) g2 :=
-  gt_bind hm hk
-
-syntax "kcrawl" : tactic
-
-set_option hygiene false in
-/-- `jcrawl`, with binds that return the arena field by field. -/
-macro_rules
-  | `(tactic| kcrawl) => `(tactic| repeat' (first
-    | (jhead Result.ok; exact gt_ok (Fr.refl _))
-    | (jhead ite; apply gt_ite <;> intro hc <;> (try subst hc) <;> (try contradiction))
-    | gsplitxx
-    | jcasesdiscr
-    | jcasespair
-    | jknown
-    | (jbind; refine gt_bind ?hm (fun xx _ => ?_); case hm => jknown)
-    | (jbind; refine gt_bind_fst ?hm (fun xx _ => ?_); case hm => (kcrawl; done))
-    | (jbind; refine gt_bind_snd ?hm (fun xx _ => ?_); case hm => (kcrawl; done))
-    | (jbind; refine gt_bind_snd1 ?hm (fun xx _ => ?_); case hm => (kcrawl; done))
-    | (jbind; refine gt_bind_rec ?hm (fun xx _ => ?_); case hm => (kcrawl; done))
-    | (jbind; refine gt_bind_pure (fun xx _ => ?_))
-    | (simp only [uncurry_apply_pair])
-    | split
-    | dsimp only))
 
 /-! ## The callees -/
 
@@ -87,7 +55,7 @@ theorem gt_just {ar : Arena} {ps : certcheck_mach.path_check.P} {px : BeamcCore.
 theorem gt_bar_args_ok {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {ps : certcheck_mach.path_check.P} {vs : Slice BeamcCore.Opt.ssa.ValId} {work : Std.U64} :
     GT ar (certcheck_mach.path_check.bar_args_ok ar f ps vs work) (fun x => x.2.1) := by
-  have j0 := @gt_arg_word
+  have j0 := @gt_arg_ok
   unfold certcheck_mach.path_check.bar_args_ok
   refine gt_bind_pure (fun b _ => ?_)
   unfold certcheck_mach.path_check.bar_args_ok_loop

@@ -182,7 +182,7 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
   obtain ⟨arB, stB, out⟩ := gcBoundary_some (lits := lits) R hgb
   obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb
   have mach := mach0 _ _ out
-  obtain ⟨vv, T, G, Z, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
@@ -392,7 +392,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
   obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb
   have pk := pok _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb _ _ out
   have mach := mach0 _ _ out
-  obtain ⟨vv, T, G, Z, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi

@@ -410,7 +410,10 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (fa : Facts ar)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)) (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (small : X.f.blocks.val.length < 2 ^ 32) {sigs : Sigs} (wf : WfTyped sigs X.f) {xs : Slice U32}
+    (small : X.f.blocks.val.length < 2 ^ 32) {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    {xs : Slice U32}
     (hres : certcheck_mach.resolve_all y.1 y.2.1 xs = ok (args, ar, st))
     (nn : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) {argWord : Nat → BitVec 64}
     (words : ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState},
@@ -438,7 +441,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
             ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∧
         ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs)) := by
-  obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := srcPart_of_stop R ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   rw [hseen] at coh
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -473,6 +476,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
   -- the record at the row
   obtain ⟨-, p3, logZ, curZ⟩ := src_sync_facts hA hs
     (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0 (by omega)
+  have heldZ := src_sync_held hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0 (by omega)
+  have nov0 := (src_sync_facts_of hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0
+    (fun _ _ => by omega)).2.2.2.2.1
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
@@ -515,9 +521,10 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       ((p1.trans p2).trans p3).trans (ext_prefix (p02.trans pc2))
     have preS : arS.nodes.val <+: a.nodes.val := ext_prefix ((frz.trans (Fa.trans Fc)).2 nova bd)
     have env2 := envDenote_prefix at1.env p02
-    obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd⟩ := bar_val coh1 fa preA fF
+    obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd, mvs⟩ := bar_val coh1 fa preA fF
       BeamcProofs.CertCheck.BootShape.termLane side aliveLt envT hnames.2
       (fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v (lt_of_lt_of_le hj preA.length_le) h)
+      (heapTop_at (kept_stop R gcG ht hpc hsg hi (fun _ h => by cases h) fa) zin hreg al8)
     obtain ⟨-, -, rec3⟩ := id (hrec z.2.1 logZ)
     obtain ⟨bar2, hb2, runs⟩ := SameArgs.pair_barrier_runs hpb
     rw [hbz] at hb2
@@ -533,14 +540,18 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       have h := ty _ (List.getElem_mem h1)
       simpa using h
     obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom envT fF.2.2.1 tys
-      (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec z.2.1 logZ).1 ls hls)) reads
+      (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec z.2.1 logZ).1 ls hls)) vle
+      (mvs z.2.1 (recAt_barrier R gcG ht hy hs hpc hsg hi hte coh1.1 nov0 heldZ)
+        (past_stop R hi (fun _ h => by cases h) hep mvi hs fF (p3.trans (ext_prefix (p02.trans pc2))) heldZ envT hlit
+          hnames fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v
+            (lt_of_lt_of_le hj (preY.trans preA).length_le) h)) reads
     rw [List.length_replicate] at l1
     have l2 : vs.length ≤ args.val.length := l2
     unfold ArgsRepr
     rw [List.forall₂_iff_get]
     refine ⟨by simp; omega, fun j h1 h3 => ?_⟩
     have hj : j < args.val.length := by simpa using h1
-    have k2 := BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle (key2 j (by simp; omega) hj h3)
+    have k2 := key2 j (by simp; omega) hj h3
     rw [old _ (RetWords.resolveAll_lt R hres ia fa.2.2.1 fa.1 j hj (nn j hj)),
       words cohE hP.1.1.2.2 hP.1.1.2.1 j hj, List.getElem_replicate] at k2
     change FullRepr (heapView X.arch X.prog σt) (argWord j) vs[j] at k2
@@ -802,7 +813,10 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (fa : Facts ar)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)) (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (small : X.f.blocks.val.length < 2 ^ 32) {sigs : Sigs} (wf : WfTyped sigs X.f) {xs : Slice U32}
+    (small : X.f.blocks.val.length < 2 ^ 32) {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    {xs : Slice U32}
     (hres : certcheck_mach.resolve_all y.1 y.2.1 xs = ok (args, ar, st))
     (nn : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) {argWord : Nat → BitVec 64}
     (words : ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState},
@@ -823,7 +837,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (fun e => by
       rw [e] at hopE
       unfold mach_verify.segprod.B_CALL_BIF at hopE
-      exact key_ne.2.2.1 hopE) hb hseen fa nnv lk lf stat small wf hres nn words
+      exact key_ne.2.2.1 hopE) hb hseen fa nnv lk lf stat small wf hreg al8 hres nn words
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, fin⟩ |
     ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩
   · obtain ⟨dst, m, f, us, fail, rfl, hkimm, hkus⟩ := key_callBif r.hkey (hbop.symm.trans hopE)
@@ -856,7 +870,10 @@ theorem bif_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (fa : Facts ar)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)) (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
-    (small : X.f.blocks.val.length < 2 ^ 32) {sigs : Sigs} (wf : WfTyped sigs X.f) {xs : Slice U32}
+    (small : X.f.blocks.val.length < 2 ^ 32) {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0)
+    {xs : Slice U32}
     (hres : certcheck_mach.resolve_all y.1 y.2.1 xs = ok (args, ar, st))
     (nn : ∀ j (hj : j < args.val.length), args.val[j] ≠ ssa_sym.sym.NONE) {argWord : Nat → BitVec 64}
     (words : ∀ {Zn : BeamcProofs.CertCheck.Region.Zones} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState},
@@ -864,7 +881,7 @@ theorem bif_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         ∀ j (hj : j < args.val.length), ρ args.val[j].val = argWord j) :
     ∃ vs, ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs := by
   obtain ⟨_, _, _, _, vs, _, -, -, -, -, -, -, -, -, -, -, h⟩ := bif_pair R gcG hA ht hpc hsg hi hte hopE hb hseen fa
-    nnv lk lf stat small wf hres nn words
+    nnv lk lf stat small wf hreg al8 hres nn words
   exact ⟨vs, h⟩
 
 end BeamcProofs.CertCheck.BifVals

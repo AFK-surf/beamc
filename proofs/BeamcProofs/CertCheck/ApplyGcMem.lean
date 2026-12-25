@@ -57,7 +57,7 @@ theorem Step.homes {a b : Arena × MState} (h : Step a b) : b.2.csr_homes = a.2.
 
 /-- A move keeps the state's heap register name. -/
 theorem Step.heapReg {a b : Arena × MState} (h : Step a b) : b.2.heap_reg = a.2.heap_reg := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hr⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hr, -⟩ := h
   exact hr
 
 /-- **A move with fresh bookkeeping keeps `CohAt`.** -/
@@ -669,19 +669,21 @@ theorem loop1_spec (R : Reads) {st : MState} {en : Bool} {ar ar2 : Arena}
     {v : alloc.vec.Vec (U32 × U32)} {i : U32} {v1 : alloc.vec.Vec (U32 × U8 × U32)} {i1 : U32}
     {v2 : alloc.vec.Vec (U32 × U32)} {i2 i3 : I64} {v3 : alloc.vec.Vec U32} {v4 : alloc.vec.Vec Bool}
     {v5 : alloc.vec.Vec (U32 × U64)} {v6 : alloc.vec.Vec (U32 × I64)} {i4 i5 : U32} {i6 : I64}
-    {v7 : alloc.vec.Vec (U32 × U32)} {i7 : Usize}
+    {v7 : alloc.vec.Vec (U32 × U32)} {i7 : Usize} {mvd : alloc.vec.Vec (U32 × U32 × U32)}
+    {pst : alloc.vec.Vec certcheck_mach.Past}
     (h : certcheck_mach.gc_boundary_loop1 ar st en carry 0#usize =
-      ok (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, carry1)) :
+      ok (ar2, v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1)) :
     Grows ar ar2 ∧ v = st.regs ∧ i = st.flags ∧ v1 = st.mem ∧ i1 = st.epoch ∧ v2 = st.epoch_regs ∧
       i2 = st.stack_lo ∧ i3 = st.stack_hi ∧ v3 = st.terms ∧ v4 = st.unboxed ∧ v5 = st.tags ∧
       v6 = st.sizes ∧ i4 = st.heap_reg ∧ i5 = st.heap0 ∧ i6 = st.room ∧ v7 = st.csr_homes ∧
-      i7 = st.mem_facts ∧ ∀ e ∈ carry1.val, e ∈ carry.val ∨ CsrCarry R ar2 st en e := by
+      i7 = st.mem_facts ∧ mvd = st.moved ∧ pst = st.past ∧ ∀ e ∈ carry1.val, e ∈ carry.val ∨ CsrCarry R ar2 st en e := by
   unfold certcheck_mach.gc_boundary_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success (body1 st en) (Inv1 R st en ar carry.val)
     (fun (y : Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 ×
         alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool ×
         alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 ×
-        alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U8 × U32)) =>
+        alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) ×
+        alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) =>
       Grows ar y.1 ∧ y.2.1 = st.regs ∧ y.2.2.1 = st.flags ∧ y.2.2.2.1 = st.mem ∧
       y.2.2.2.2.1 = st.epoch ∧ y.2.2.2.2.2.1 = st.epoch_regs ∧ y.2.2.2.2.2.2.1 = st.stack_lo ∧
       y.2.2.2.2.2.2.2.1 = st.stack_hi ∧ y.2.2.2.2.2.2.2.2.1 = st.terms ∧
@@ -690,7 +692,9 @@ theorem loop1_spec (R : Reads) {st : MState} {en : Bool} {ar ar2 : Arena}
       y.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.heap0 ∧ y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.room ∧
       y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.csr_homes ∧
       y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.mem_facts ∧
-      ∀ e ∈ y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, e ∈ carry.val ∨ CsrCarry R y.1 st en e)
+      y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.moved ∧
+      y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = st.past ∧
+      ∀ e ∈ y.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val, e ∈ carry.val ∨ CsrCarry R y.1 st en e)
     (fun s s' inv step => loop1_step R s s' inv step) ?_ _ _
     ⟨grows_refl _, fun e he => .inl he⟩ h
   rintro ⟨ar', c, hh⟩ y ⟨g, hc⟩ step
@@ -703,6 +707,15 @@ theorem loop1_spec (R : Reads) {st : MState} {en : Bool} {ar ar2 : Arena}
     obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
     okc step
   · okc step
-    exact ⟨g, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hc⟩
+    exact ⟨g, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hc⟩
+
+/-- The record at a collection's end writes only `moved` and `past`. -/
+theorem record_moved_eq {st st' : MState} {c : certcheck_mach.Past} {roots : Slice Loc} {old : Slice (U32 × U32)}
+    (h : certcheck_mach.record_moved st c roots old = ok st') :
+    ∃ Mv Pa, st' = { st with moved := Mv, past := Pa } := by
+  unfold certcheck_mach.record_moved at h
+  obtain ⟨P, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨M, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  exact ⟨M, P, (Result.ok_injective h).symm⟩
 
 end BeamcProofs.CertCheck.ApplyGcMem

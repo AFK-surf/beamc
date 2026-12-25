@@ -10,7 +10,7 @@
  "lower-rt/lower-rt": "90c59ef0f16349d9a0a4d6e33fb9f49c",
  "lower-rt/shape": "4abbb1a8c81b884236cbfea034419056",
  "lower-rt/stackmap": "00471aa9aa7db42791788ee6ed7e2095",
- "mach-verify/mach-verify": "52b1b89e1437bca4a538ca5ec15db273",
+ "mach-verify/mach-verify": "e217174ed227d157fe3ba4548ee02b7d",
  "mach/mach-s1-base": "2a3ca7016263781696731c3a860b60af",
  "mach/mach-s2-bs": "84e689c677baf9aeeb49ca5ae9600132",
  "mach/mach-s3a1-heapmatch": "fa81773a4bcaa0b6600118d7543877b9",

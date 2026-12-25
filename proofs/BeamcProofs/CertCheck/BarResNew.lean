@@ -113,7 +113,7 @@ theorem written_with {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
         BeamcProofs.CertCheck.FinishBarrier.WritesReg ws.val j e.1.val ∧ ws.val[j].val = e.2 := by
   intro e he hr hv
   obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, -, -, -, -, -⟩ := run
-  obtain ⟨vv, T, G, Z, hstA, -, -, -, -, -, fgB, hlen, hreg, -⟩ := out
+  obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, -, -, -, -, fgB, hlen, hreg, -⟩ := out
   have he3 : e ∈ st3.regs.val := by rw [est'] at he; exact he
   have hlt : e.2.val < arB.nodes.val.length := by
     by_contra hc

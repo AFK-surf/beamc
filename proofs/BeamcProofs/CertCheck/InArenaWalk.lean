@@ -49,7 +49,7 @@ theorem applyGc_inArena (R : Reads) {ar arF : Arena} {st stF : MState} {roots ke
   obtain ⟨saved, ar1, st1, ar2, st2, out⟩ :=
     BeamcProofs.CertCheck.ApplyGcSpec.apply_gc_spec (lits := ⟨alloc.vec.Vec.new _⟩) R h
   obtain ⟨h1, -⟩ := homesInv_gc out hom
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, ⟨-, cov⟩, -, rfl, -, ch, -, -, hcar, g12, hlen, hreg, -, hT, -, -, -,
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, ⟨-, cov⟩, -, rfl, -, ch, -, -, hcar, g12, hlen, hreg, -, hT, -, -, -,
     fin⟩ := out
   have no2 : ar2.overflow = false := by
     rcases fin with ⟨rfl, -⟩ | ⟨-, -, i6, st4, hg, -, -⟩
@@ -63,7 +63,7 @@ theorem applyGc_inArena (R : Reads) {ar arF : Arena} {st stF : MState} {roots ke
     (cov (fun _ => True) (fun _ => ia.1) (fun _ _ _ _ _ _ _ _ _ _ => trivial)).1 no1
   have ia1 : InArena (ar1, st1) := ⟨b1, BeamcProofs.CertCheck.Walk.belowM_mono ch.1 ia.2.1,
     BeamcProofs.CertCheck.Walk.regionBelow_mono ch.1 ia.2.2⟩
-  have ia2 := BeamcProofs.CertCheck.WalkGcStep.inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) ia1
+  have ia2 := BeamcProofs.CertCheck.WalkGcStep.inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) (Mv := Mv) (Pa := Pa) ia1
     (homesStable_of_inv h1 no1) no2 hcar g12 hlen hreg hT
   rcases fin with ⟨rfl, rfl⟩ | ⟨-, -, i6, st4, hg, hold, rfl⟩
   · exact ia2

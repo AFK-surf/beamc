@@ -102,6 +102,12 @@ theorem gt_add {ar : Arena} {a b : U32} {neg : Bool} :
   rintro ⟨_, ar'⟩ h; exact Fr.of_grows (add_grows h)
 
 
+theorem gt_wexpand_from {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32}
+    {seed : Slice (U32 × U32)} {n ep : U32} {work : U64} :
+    GT ar (certcheck_word.wexpand_from ar lits alive seed n ep work) (fun x => x.2.1) := by
+  rintro ⟨w, ar', work'⟩ h
+  exact Fr.of_grows (BeamcProofs.RouteB.Cut.Wexpand.wexpand_from_grows h)
+
 theorem gt_wexpand {ar : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {n ep : U32}
     {work : U64} :
     GT ar (certcheck_word.wexpand ar lits alive n ep work) (fun x => x.2.1) := by

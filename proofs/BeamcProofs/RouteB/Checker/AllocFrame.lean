@@ -1,4 +1,4 @@
-import BeamcProofs.RouteB.Checker.SrcFrame
+import BeamcProofs.RouteB.Checker.FrameCrawl
 
 /-!
 # The fresh-allocation word check only grows the arena (ALLOC-WORD-GROWS; LV)
@@ -56,10 +56,10 @@ theorem gt_alloc_at {ar : Arena} {ps : certcheck_mach.path_check.P} {h : Std.U32
 /-! ## The search for the allocation -/
 
 set_option maxHeartbeats 1000000 in
-theorem gt_alloc_word_loop0 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 v11}
+theorem gt_alloc_word_loop0 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 v11 v12 v13 v14}
     {work : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32} {c : Std.Usize} :
     GT ar (certcheck_mach.path_check.alloc_word_loop0 ar v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8
-      v9 v10 v11 work want size found c) (fun x => x.1) := by
+      v9 v10 v11 v12 v13 v14 work want size found c) (fun x => x.1) := by
   have j0 := @gt_alloc_at
   unfold certcheck_mach.path_check.alloc_word_loop0
   refine gt_loop (ga := fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => x.1)
@@ -70,10 +70,10 @@ theorem gt_alloc_word_loop0 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5
   kcrawl
 
 set_option maxHeartbeats 1000000 in
-theorem gt_alloc_word_loop1 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 v11}
+theorem gt_alloc_word_loop1 {ar : Arena} {v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8 v9 v10 v11 v12 v13 v14}
     {work : Std.U64} {want : alloc.vec.Vec Std.U32} {size : Std.I64} {found : Std.U32} {c : Std.Usize} :
     GT ar (certcheck_mach.path_check.alloc_word_loop1 ar v v1 l v2 v3 v4 i i1 i2 i3 i4 v5 v6 i5 i6 i7 v7 v8
-      v9 v10 v11 work want size found c) (fun x => x.1) := by
+      v9 v10 v11 v12 v13 v14 work want size found c) (fun x => x.1) := by
   have j0 := @gt_alloc_at
   unfold certcheck_mach.path_check.alloc_word_loop1
   refine gt_loop (ga := fun (x : Arena × Std.U64 × Std.U32 × Std.Usize) => x.1)
@@ -96,7 +96,7 @@ theorem gt_field_word {depth : Std.U32} (ih : AllocAt (depth.val + 1)) {ar : Are
   unfold certcheck_mach.path_check.field_word
   refine gt_bind_pure (fun alive _ => ?_)
   dsimp only
-  refine gt_bind gt_wexpand ?_
+  refine gt_bind BeamcProofs.RouteB.Checker.ArenaFrame.gt_wexpand_from ?_
   rintro ⟨w, ar1, work1⟩ -
   simp only [uncurry_apply_pair]
   split

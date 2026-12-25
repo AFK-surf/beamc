@@ -209,6 +209,9 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
   pb h as ⟨ar7, stH, hpv⟩ with hh1
   pb h as ⟨stH2, hp0⟩ with hh2
   pb h as ⟨stH3, rm⟩ with hh3
+  pb h as mv with hmv
+  pb h as pst with hpst
+  obtain ⟨rfl, rfl⟩ := handed_moved hh1 hh2 hh3 hmv hpst
   pb h as ⟨fo, ar8, ps1, work3⟩ with hsrc
   have hstart : StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 work1 ar40
       { st2 with epoch_regs := v11 } v13 v15 l1 :=
@@ -290,10 +293,13 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
                 let ek ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                   BeamcCore.Opt.certfmt.ContractExt) X.cert.contracts i16
                 certcheck_mach.path_check.path_loop5 ar8 X.f.id X.f.mod_atom X.f.fun_atom X.f.arity X.f.conv
-                  X.f.param_types X.f.ret_types X.f.blocks X.f.val_types work3 stH3 v16 ps1.readable ps1.lits
+                  X.f.param_types X.f.ret_types X.f.blocks X.f.val_types work3 stH3.regs stH3.flags stH3.mem
+                  stH3.epoch stH3.epoch_regs stH3.stack_lo stH3.stack_hi stH3.terms stH3.unboxed stH3.tags stH3.sizes
+                  stH3.heap_reg stH3.heap0 stH3.room stH3.csr_homes stH3.mem_facts stH3.moved stH3.past
+                  v16 ps1.readable ps1.lits
                   ps1.lit_at ps1.lits_ep ps1.bars ps1.next_bar ps1.next_pair ps1.next_dec ps1.step ps1.epoch
                   ps1.bifs ps1.mem ps1.heap ps1.heap0 ps1.room ps1.bar_res ps1.decided ps1.term_res ps1.gc_epochs
-                  ps1.alive ek (alloc.vec.Vec.new (Std.U32 × Std.U32)) opt_verify.VALID 0#usize)) →
+                  ps1.alive ps1.moved ps1.past ps1.seed ek (alloc.vec.Vec.new (Std.U32 × Std.U32)) opt_verify.VALID 0#usize)) →
             EdgeCheck X pi ci ar0 w0 (.Edge block args) ar8 ps1 t a' := by
           intro k1 h3 hk
           rw [hk] at h3
