@@ -134,9 +134,10 @@ theorem reserved_bif_uniq {n : Nat} (h : reservedThunk n = some .bifDirect) : n 
   split at h <;> cases h
 
 /-- **`BifKeys` of an accepted program** (BIF-KEY); `keyed`: the machine's key table is at the lowered
-program's atoms. -/
+program's atoms; `names`: these are the machine's atom names. -/
 theorem bifKeys_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
-    (keyed : E.prog.bifOfKey = directBifKeyOf low.atom_table.val) :
+    (keyed : E.prog.bifOfKey = directBifKeyOf low.atom_table.val)
+    (names : ∀ (i : Nat) (s : String), low.atom_table.val[i]? = some s → E.prog.atomName i = s) :
     BifKeys (wprog E p t mach'.functions.val.length D W rd) where
   uniq f h := by
     have h' := (CutPropCode.thunkOf_eq rd L f.val).symm.trans h
@@ -158,6 +159,10 @@ theorem bifKeys_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E 
     show E.prog.bifOfKey k'.val = _
     rw [keyed, ← ea]
     exact e
+  atoms g hg i s h := by
+    have h : (W g).atoms.val[i]? = some s := h
+    rw [A.atoms g hg, BeamcProofs.Ssa.deref_val] at h
+    exact names i s h
 
 end Keys
 
@@ -318,12 +323,14 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     exports calleeRow_ok
   have U := CutCallers.ulensOf_ok (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
     addrOf).prog
+  have names := fun (i : Nat) (s : String) (hs : st.low.atom_table.val[i]? = some s) =>
+    atomName_inst cs cert inst.atomName (by rw [BeamcProofs.Ssa.deref_val]; exact hs)
   have BK := bifKeys_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
-    (directBifKey obj) addrOf).prog) L A (inst.bifOfKey.trans (congrArg directBifKeyOf eqs.1))
+    (directBifKey obj) addrOf).prog) L A (inst.bifOfKey.trans (congrArg directBifKeyOf eqs.1)) names
   have K := KeysOf.keys_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
     (directBifKey obj) addrOf).prog)
     (exportOf := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).exportOf)
-    A rfl fun _ _ hs => atomName_inst cs cert inst.atomName (by rw [BeamcProofs.Ssa.deref_val]; exact hs)
+    A rfl names
   have rt := CutRtOps.rt_op_of_linked L enc.target enc.layout
   have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
       runtime lowered (certCut st.low (lowOf st)) (fun process => runtime.F0FetchCommute process.pid link.names)
