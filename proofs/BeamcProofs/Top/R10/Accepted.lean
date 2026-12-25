@@ -26,6 +26,35 @@ set_option cbv.maxSteps 200000000
 def sigsR : alloc.vec.Vec (U32 × U32) :=
   vec [(1#u32, 1#u32), (1#u32, 1#u32), (1#u32, 1#u32), (0#u32, 1#u32), (1#u32, 1#u32)]
 
+theorem sigs_r10 : certcheck_mach.path_check.check_program_cut_loop0 lowR.functions machR.functions
+    (alloc.vec.Vec.len machR.functions) (alloc.vec.Vec.new (U32 × U32)) 0#usize
+    (alloc.vec.Vec.len machR.functions) = ok (sigsR, 5#usize) := by
+  rcases System.Platform.numBits_eq with h | h
+  all_goals (conv_lhs => cbv)
+  all_goals rfl
+
+/-! ## Integers
+
+The value of a scalar made by a cast (`g`'s tuple arity, from a length) evaluates to `Int.ofNat n`, which `cbv`'s
+integer arithmetic does not take for a literal: its test against `-2^59` would go by the instance and not end. -/
+
+section
+open Lean Meta Lean.Meta.Tactic.Cbv
+
+scoped cbv_simproc cbv_eval literalOfNat (Int.ofNat _) := fun e => do
+  let_expr Int.ofNat n := e | return .rfl
+  let some n := Sym.getNatValue? n | return .rfl
+  let r ← Sym.share (toExpr (n : Int))
+  return .step r (← Sym.mkEqRefl r)
+
+scoped cbv_simproc cbv_eval literalNegSucc (Int.negSucc _) := fun e => do
+  let_expr Int.negSucc n := e | return .rfl
+  let some n := Sym.getNatValue? n | return .rfl
+  let r ← Sym.share (toExpr (Int.negSucc n))
+  return .step r (← Sym.mkEqRefl r)
+
+end
+
 /-! ## The builtins the sample calls -/
 
 /-- The name `erlang:atom_to_list/1`, on the bytes. -/
@@ -56,13 +85,6 @@ attribute [local cbv_opaque] BeamcCore.CertCheck.ssa.bifs.resolves_to_bif
 attribute [local cbv_eval] resolves_r10 BeamcProofs.CertCheck.EvalSparse.from_sl
 
 /-! ## The parts -/
-
-theorem sigs_r10 : certcheck_mach.path_check.check_program_cut_loop0 lowR.functions machR.functions
-    (alloc.vec.Vec.len machR.functions) (alloc.vec.Vec.new (U32 × U32)) 0#usize
-    (alloc.vec.Vec.len machR.functions) = ok (sigsR, 5#usize) := by
-  rcases System.Platform.numBits_eq with h | h
-  all_goals (conv_lhs => cbv)
-  all_goals rfl
 
 theorem header_r10 : certcheck_mach.path_check.cut_header lowR machR = ok (0#usize, 0#u8) := by
   rcases System.Platform.numBits_eq with h | h
