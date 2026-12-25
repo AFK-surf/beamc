@@ -34,8 +34,9 @@ def fn : BeamcCore.Opt.ssa.SsaFunction where
   conv := .Boxed
   param_types := vec [.Term]
   ret_types := vec [.Term]
-  blocks := vec [{ id := (0#u32 : Std.U32), params := vec [(0#u32 : Std.U32)], instrs := vec [],
-    term := .Return (vec [(0#u32 : Std.U32)]) }]
+  blocks := vec [
+    { id := (0#u32 : Std.U32), params := vec [(0#u32 : Std.U32)], instrs := vec [],
+      term := .Return (vec [(0#u32 : Std.U32)]) }]
   val_types := vec [.Term]
 
 /-- `mov rax, rdi; ret`. -/

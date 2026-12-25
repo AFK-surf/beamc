@@ -5,12 +5,13 @@ import BeamcProofs.Ssa.VerifyCommon
 # Evaluating the checker from `Arena.new` (R10, evaluation support; V2)
 
 `check_function_cut` starts from `Arena.new`, whose hash table has 1024 slots: `cbv` must not write it out. `tabOf cells`
-is that table as a list of its written slots, the last write first. `cbv` keeps `tabOf` folded and uses three rules
+is that table as a list of its written slots, the last write first. `cbv` keeps `tabOf` folded and uses these rules
 (scoped to this namespace):
 
 * `new_eq`: `Arena.new` is the empty arena over `tabOf []`;
 * `readTab`: a read at slot `i` is `look cells i`;
-* `writeTab`: a write at slot `i` puts `(i, v)` in front.
+* `writeTab`: a write at slot `i` puts `(i, v)` in front;
+* `valTab`, `lenSlots`: the table has 1024 slots.
 
 They do not depend on the program, and a probe past a taken slot is evaluated as any other read. They do not cover
 `Arena.grow`, which starts at 512 nodes.
@@ -68,7 +69,7 @@ def outWrite (cells : List (Nat × Std.U32)) (i : Std.Usize) :
   split
   · rename_i h
     have r := readTab cells i
-    rw [if_pos h, alloc.vec.Vec.index_slice_index] at r
+    rw [ite_eq_left h, alloc.vec.Vec.index_slice_index] at r
     rw [alloc.vec.Vec.index_mut_slice_index]
     unfold alloc.vec.Vec.index_mut_usize
     rw [r]
@@ -86,10 +87,16 @@ def outWrite (cells : List (Nat × Std.U32)) (i : Std.Usize) :
       rfl
   · rfl
 
-@[scoped cbv_eval] theorem lenTab (cells : List (Nat × Std.U32)) : alloc.vec.Vec.len (tabOf cells) = 1024#usize := by
-  apply UScalar.eq_of_val_eq
-  rw [alloc.vec.Vec.len_val, show (1024#usize : Std.Usize).val = 1024 by scalar_tac]
-  exact tabOf_length cells
+/-- The table's slots, kept folded: only their number is read outside `readTab` and `writeTab`. -/
+def slotsOf (cells : List (Nat × Std.U32)) : List Std.U32 := (List.range 1024).map (look cells)
+
+/-- `Vec.len` is reducible: `cbv` meets its unfolding, `(tabOf cells).val.length`. -/
+@[scoped cbv_eval] theorem valTab (cells : List (Nat × Std.U32)) :
+    alloc.vec.Vec.val (tabOf cells) = slotsOf cells := tabOf_val cells
+
+@[scoped cbv_eval] theorem lenSlots (cells : List (Nat × Std.U32)) : List.length (slotsOf cells) = 1024 := by
+  unfold slotsOf
+  rw [List.length_map, List.length_range]
 
 theorem resize_nil {α : Type} (m : Nat) (x : α) : ([] : List α).resize m x = List.replicate m x := by
   simp [List.resize]
@@ -99,9 +106,8 @@ theorem resize_new (n : Std.Usize) (hn : n.val = 1024) :
     alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n ssa_sym.sym.NONE = ok (tabOf []) := by
   have hlen : (alloc.vec.Vec.new Std.U32).length = 0 := rfl
   have hval : (alloc.vec.Vec.new Std.U32).val = [] := rfl
-  have hcl : core.clone.CloneU32.clone ssa_sym.sym.NONE = ok ssa_sym.sym.NONE := rfl
   unfold alloc.vec.Vec.resize
-  simp only [hlen, Nat.not_lt_zero, ↓reduceIte, hcl, Bind.bind, bind_ok]
+  simp only [hlen, Nat.not_lt_zero, ↓reduceIte, Bind.bind, bind_ok]
   apply congrArg ok
   apply alloc.vec.Vec.ext
   rw [tabOf_val, show look [] = Function.const Nat ssa_sym.sym.NONE from funext fun _ => rfl, List.map_const,
@@ -114,9 +120,8 @@ theorem resize_new (n : Std.Usize) (hn : n.val = 1024) :
     ok { nodes := alloc.vec.Vec.new _, table := tabOf [], fresh := 0#u32, overflow := false } := by
   unfold ssa_sym.sym.Arena.new
   rw [resize_new 1024#usize (by scalar_tac)]
-  change Std.bind (ok _) _ = _
   rw [bind_ok]
 
-attribute [scoped cbv_opaque] tabOf outRead outWrite ssa_sym.sym.Arena.new
+attribute [scoped cbv_opaque] tabOf slotsOf outRead outWrite ssa_sym.sym.Arena.new
 
 end BeamcProofs.CertCheck.ArenaTab
