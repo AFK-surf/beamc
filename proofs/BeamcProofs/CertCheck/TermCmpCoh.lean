@@ -15,7 +15,7 @@ without one, `WEnv.slotMem`).
   (`cmpInv_whole`).
 * `E.cmpMem` is the path's prophecy `cm` (`Walk.CohAt`), fixed at the path's start
   (**`CMPMEM-PROPHECY`**); a substitution checks it, it records nothing
-  (`TermCmpWalk.cohAt_termCmp_at`).
+  (`TermCmpSubst.subst_cmp`).
 -/
 import BeamcProofs.CertCheck.Extend
 import BeamcProofs.RouteB.E2.TermCmpCode
