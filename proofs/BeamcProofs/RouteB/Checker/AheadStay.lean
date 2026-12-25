@@ -330,7 +330,7 @@ theorem kept_step {σs : State World} {s s' : MachEv.State World} {tr : Trace}
     all_goals exact hh.2.1
   refine ⟨quiet_row q hrow, ?_, ?_, ?_, ?_, keep⟩
   · refine Ahead.row (signals := (MachEv.abiTable (W := World) P.arch thunkOf unpack exportOf).signals) (fun h => h)
-      (commutes := fun _ _ _ => False) (fun _ _ _ _ _ _ _ _ h _ _ => h.elim) a hrow plain ?_ np
+      (commutes := fun _ _ _ => False) (fun _ _ _ _ _ _ _ h _ => h.elim) a hrow plain ?_ np
       fun w₁ hh => ⟨rfl, rfl, .inl ⟨world w₁ hh, rfl⟩⟩
     exact fun t => absurd t (MachEv.AbiRow.not_touchesBuf (fun j => (nb j).1)
       (by rw [(nb 0).2]; exact Nat.zero_le _))

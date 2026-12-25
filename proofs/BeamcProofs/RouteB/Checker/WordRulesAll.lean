@@ -4,7 +4,7 @@ import BeamcProofs.RouteB.Checker.WordRuleHdr
 /-!
 # Every word rule is sound (DECIDE-SOUND (a); B3)
 
-The nine handled codes, each proved, through `word_rule_sound_ofRun`: `JustifiesFails`' and the src
+The ten handled codes, each proved, through `word_rule_sound_ofRun`: `JustifiesFails`' and the src
 decisions' `word_rule` half, for the side condition `wexpand` is proved sound under.
 -/
 

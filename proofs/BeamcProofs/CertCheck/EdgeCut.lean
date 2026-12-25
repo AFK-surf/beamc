@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.HomesWalk
 import BeamcProofs.CertCheck.BootRegion
 import BeamcProofs.CertCheck.PathWords
 import BeamcProofs.RouteB.Checker.ExitWords
+import BeamcProofs.CertCheck.SrcOff
 
 /-!
 # The next cut's contract at a path's edge (CUT-P-ENDS; LV)
@@ -258,6 +259,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   have hmem : σt'.m.mem = σt.m.mem := by rw [hm]
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨Zn, vn, npin, coh, zin, ⟨hctx, -⟩, -, ⟨-, al⟩, src, -⟩ := hb
+  replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   -- the walk's end is an edge
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e', hs, hwalk, hte, hp, -, hedge⟩ := src_walk_end hA
   obtain rfl := hte.of_iter ht hpc hsg hi

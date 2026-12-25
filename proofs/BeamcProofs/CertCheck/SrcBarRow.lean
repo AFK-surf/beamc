@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.BarStepOnce
 import BeamcProofs.CertCheck.AliveStep
 import BeamcProofs.CertCheck.PairedDisj
 import BeamcProofs.CertCheck.PendFreeStart
+import BeamcProofs.CertCheck.ExcVn
 import BeamcProofs.SsaSym.SrcBarDenote
 
 /-!
@@ -12,7 +13,8 @@ import BeamcProofs.SsaSym.SrcBarDenote
 the call has returned (`SrcRet`: the value on the row's destination, the machine at the next row), the src
 side of the walk's invariant (`SrcPart`) holds at the next row, for the record after the barrier. The
 row's destination is bound to the barrier's result, the leaf of that very value, which
-has meant the returned value since the path's start (`tgt_bar_pend`, `PendVal`), so the valuation does not change.
+has meant the returned value since the path's start (`tgt_bar_pend`, `PendVal`), so the valuation does not change
+(`evn`).
 
 Named premise besides `barrier_ready`'s: `ret` (`SrcRet`, from the call's contract: `ResumeOk`, or the runtime row's
 result). That the row binds its own destination's leaf (SRC-ROW-AT-DST) and a `Send`'s destination has its message's
@@ -209,20 +211,30 @@ theorem tgt_bar_pend (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
 
 variable {X : CutCtx World} {pi : Std.Usize} {b0 : Nat}
 
-/-- A row the walk has reached is a sync point. -/
-theorem srcSync_row {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length}
+/-- A row the walk has reached is a row boundary of it. -/
+theorem srcRows_row {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
     (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z) :
-    SrcSync X pi b0 arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 := by
+    SrcRows X pi b0 arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 := by
   obtain ⟨a, p, w, o, bi, g⟩ := x'
   obtain ⟨a1, p1, ww, k, l⟩ := z
   obtain ⟨hg, hblk, hbu, hsb, ⟨arm, harm, hfr⟩, hrows, hl⟩ := h2
   simp only at hg hl
   subst hg hl
   exact ⟨hpc, hpx, .inr ⟨a, p, w, o, bi, h1, hblk, .inr ⟨ww, k, sb, arm, fr, bu, hbu, hsb, harm, hfr, hrows, rfl⟩⟩⟩
+
+/-- So it is a sync point. -/
+theorem srcSync_row {hpc : pi.val < X.cert.cut.paths.val.length} {hpx : pi.val < X.cert.paths.val.length}
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    {x' : WSt} {b' : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
+    (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
+        X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
+    (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z) :
+    SrcSync X pi b0 arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
+  .inl (srcRows_row (hpc := hpc) (hpx := hpx) h1 h2)
 
 /-- **How the source lands after the call of row `ins`** (CALLPOST's src half): at the next row, with the
 returned value on the row's destination, a `Send`'s message on its own (that the prophecy names it is
@@ -274,6 +286,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (no2 : ar2.overflow = false)
     {Es : Env} {pw : Rets} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    {npin : Nat → Option (BitVec 64)}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
     (S : Statics X Es) (hnames : X.SrcNames Es)
@@ -294,15 +307,18 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         -- PW-VAL (`RetWord.pwVal_at`)
         (∀ d r, (∀ a b c e, ins ≠ .Send a b c e) → verifierDestinations ins = [d] →
           (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ bar.results.val = [r]) → Pend psT r.val →
-          ¬ Pend ps' r.val → ValAt ar r.val d.val → pw.val d.val = σ'.frame.regs (slot X.entry d))) :
+          ¬ Pend ps' r.val → ValAt ar r.val d.val → pw.val d.val = σ'.frame.regs (slot X.entry d)) ∧
+        -- a `Send`'s answer is its message, a term
+        ((∃ a b c e, ins = .Send a b c e) → ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.results.val = [r] → Pend psT r.val → npin r.val ≠ some BeamcProofs.Sim.MachEv.theNonValue)) :
     ∃ b k arS psS, ∃ (Es : Env),
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
       psS.next_pair.val = ps'.bars.val.length ∧
       σ'.currentModule = X.m ∧ σ'.frame.point.pc = blockPc X.f X.base b + k ∧
       EnvDenote (absArena arS) Es X.f X.entry psS σ'.frame.regs (b, k) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
-      (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
-      PendVal pw arS ps' vn Es ∧
+      (ValLinkV arS arS (excVn psT ps' npin vn) Es ∧ VnIn arS (excVn psT ps' npin vn)) ∧
+      PendVal pw arS ps' (excVn psT ps' npin vn) Es ∧
       EpsOk X.linked X.f Es arS psS st2.epoch.val ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' := by
@@ -340,12 +356,13 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   have hk1v : k1.val = k.val + 1 := by
     have := UScalar.add_equiv k 1#usize
     rw [hk1] at this; simp at this; simpa using this.2.1
-  obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, -, s3, arb, hsym, novb, hkind, key, psp, arc,
-    rr, hkey, hpb, novc, hlen, hbind⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
+  obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, -, s3, arb, hsym, novb, hkind, key, psp, arp,
+    rr, w1p, psq, arc, hkey, hpb, novp, hlen, hexc, hbind⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
       (fun e => by rw [e] at hq; omega)
+  obtain ⟨⟨nd, rfl⟩, novc⟩ := hexc.shape novp
   rw [h2.hbu, h2.hsb] at hb
   cases hb
-  obtain ⟨retI, pwVal⟩ := ret ins key hins hkey
+  obtain ⟨retI, pwVal, sendW⟩ := ret ins key hins hkey
   have hsb := h2.hsb
   -- the pair
   obtain ⟨bar0, hb0, hrr, henv, hread, hdec⟩ := pair_barrier_shape hpb
@@ -361,7 +378,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   obtain ⟨kids1, wf1⟩ := fu1 _ (List.prefix_refl _)
   have Fa : Fr arz ara := BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy
   have Fb : Fr ara arb := BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym
-  have Fc : Fr arb arc := BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb
+  have Fc : Fr arb arc := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans
+    (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc)
   have bdc : (absArena arc).length < NONE ∧ absArena arc <+: absArena ar1 := by
     have bd1' : (absArena ar1).length + 4 < NONE := bd1
     have nov1' : ar1.overflow = false := nov1
@@ -386,9 +404,10 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     | results ns hbd e dst1 =>
       subst e
       rw [d1] at hbd
-      refine BeamcProofs.SsaSym.Ext.envDenote_bar at1.env p01 hsb hins S.uniq d2 dlen d4 ⟨henv, hread⟩ hbd
+      refine BeamcProofs.SsaSym.Ext.envDenote_bar (ps1 := { psp with next_dec := nd }) at1.env p01 hsb hins S.uniq d2 dlen d4 ⟨henv, hread⟩ hbd
         (fun d r hd hr => ?_) (fun hd => retI.none' hd)
-      have node1 : ar1.nodes.val[r.val]? = some (.Val d) := dst1 d r (by rw [d1]; exact hd) hr
+      have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
+        BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc novc bdc.1 (dst1 d r (by rw [d1]; exact hd) hr)
       obtain ⟨l3, l3n, l3v⟩ := pendR r (by rw [hr]; exact List.mem_singleton_self _) preZ' d node1
       obtain ⟨k', ⟨v2, hv2, rfl⟩, hEs, -⟩ := pend r.val l3
       have node := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2
@@ -415,9 +434,38 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       have dom := BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses msg
         (by simp [BeamcProofs.SsaSym.Ext.symOperands,
           BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
-      exact BeamcProofs.SsaSym.Ext.envDenote_send at1.env pc3 hsb hins S.uniq S.dsafe dom ⟨henv, hread⟩ hv
+      exact BeamcProofs.SsaSym.Ext.envDenote_send (ps1 := { psp with next_dec := nd }) at1.env pc3 hsb hins S.uniq S.dsafe dom ⟨henv, hread⟩ hv
         nov1 (by omega) ne upd hps
         sendT (hx dst dest msg reds rfl)
+  -- the call returned, so its result has a value: the value map stays
+  have evn : excVn psT ps' npin vn = vn := by
+    refine excVn_eq fun x hp hres hvn => ?_
+    obtain ⟨bar, hb, r, hrm, rfl⟩ := id hres
+    rw [hbar'] at hb
+    obtain rfl := Option.some.inj hb
+    simp only at hrm
+    -- one destination, one result
+    obtain ⟨r0, hr0⟩ : ∃ r0, rr.val = [r0] :=
+      List.length_eq_one_iff.mp (by have := List.length_pos_of_mem hrm; omega)
+    obtain rfl : r = r0 := by rw [hr0] at hrm; exact List.mem_singleton.mp hrm
+    cases hbind with
+    | send hins' _ _ _ _ _ => exact sendW ⟨_, _, _, _, hins'⟩ _ r hbar' hr0 hp
+    | results ns hbd e dst1 =>
+      exfalso
+      subst e
+      obtain ⟨d, hd⟩ : ∃ d, verifierDestinations ins = [d] := List.length_eq_one_iff.mp (by rw [dlen, hr0]; rfl)
+      have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
+        BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc novc bdc.1 (dst1 d r (by rw [d1]; exact hd) hr0)
+      obtain ⟨l3, l3n, l3v⟩ := pendR r hrm preZ' d node1
+      obtain ⟨k', ⟨v2, hv2, rfl⟩, -, hvx⟩ := pend r.val l3
+      have node := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2
+      rw [node1] at node
+      simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at node
+      subst node
+      obtain ⟨v, hregs, -⟩ := retI.val d hd
+      rw [pwVal d r ns hd ⟨_, hbar', hr0⟩ l3 l3n l3v, hregs, hvn] at hvx
+      simp [BeamcProofs.Spec.FullMachine.RegFile.write] at hvx
+  rw [evn]
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
   have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ syZ'
   refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, syZ', by rw [hlen']; simp only; omega,
