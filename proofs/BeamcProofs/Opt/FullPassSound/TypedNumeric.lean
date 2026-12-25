@@ -350,6 +350,7 @@ theorem prim_eval_typed {op : ssa.PrimOp} {dsts args : List ssa.ValId} {p : Prim
     | exact (settled (.inr (.inl ⟨_, rfl⟩))).elim
     | exact (settled (.inr (.inr rfl))).elim
     | exact typed_of_terms rule.2 (Prim.eval_termResults rfl run) atDst atResult
+    | exact absurd atDst (by simp [List.eq_nil_of_length_eq_zero rule.1])
     | exact (Prim.eval_floatResult (by simp) run).elim fun _ one =>
         rule.elim fun _ h => typed_of_single h.1 h.2 one trivial atDst atResult
     | exact (Prim.eval_truthResult (.inl rfl) run).elim fun _ one =>
