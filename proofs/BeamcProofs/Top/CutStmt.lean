@@ -39,12 +39,9 @@ structural premise left). `SCOPE-CUTSWITCH` closes when `Stmt.endToEnd` takes
 `Stmt.endToEndCut` as a conjunct (new pin, statement review, closure diff), and, since a CUT image
 reaches rows the strict route never does (framed calls, collecting rows, `ProgOfImage`'s stack-map and
 saved-register clauses) under the same `ThunkReturnAllX86` / `LoadsImage` premises:
-1. `CUT-DRIVER-ROW` (V5): the driver has no `--cut-switch` yet (`compile_program_certified_cut` is
-   test-only until #1651(b)); once #1651(b) adds it, the META-DRIVER row of `ASSUMED_DRIVER.jsonl`
-   describes that branch;
-2. `CUT-RT-EVIDENCE` (SF): the trusted runtime rows those premises use have their evidence on a CUT
+1. `CUT-RT-EVIDENCE` (SF): the trusted runtime rows those premises use have their evidence on a CUT
    image (machev-probe / xprobe runs on a `--cut-switch` build);
-3. `CUT-WITNESS` (LV): a CUT build has a non-vacuity witness (a real `--cut-switch` object satisfying
+2. `CUT-WITNESS` (LV): a CUT build has a non-vacuity witness (a real `--cut-switch` object satisfying
    the premises).
 With `Stmt.endToEndCut` as a conjunct, `FetchCommuteAtBoot` enters the pinned headline, and the `TCB-ORACLE` row, which says
 it is not in it, changes in the same PR.
@@ -68,8 +65,8 @@ open BeamcProofs.Opt.Extracted
 variable {World : Type}
 
 /-- **The CUT build mode**, `build_mode::CERTIFIED_BUILD | build_mode::CUT_SWITCH`: the mode
-`compile_program_certified_cut` (`crates/beamc-core/src/lib.rs`, test-only until #1651(b)) passes, and
-the driver's `--certified --cut-switch` will select once #1651(b) adds it. -/
+`compile_program_certified_cut` (`crates/beamc-core/src/lib.rs`) passes; the driver
+calls it for `--certified --cut-switch` only. -/
 def cutMode : Std.U64 :=
   BeamcCore.Orch.build_mode.CERTIFIED_BUILD ||| BeamcCore.Orch.build_mode.CUT_SWITCH
 
@@ -86,8 +83,9 @@ theorem cutSwitch_cutMode : cutSwitch cutMode = true := by
   decide
 
 /-- **The fixed premise of the CUT build** (`META-DRIVER`, as `FixedModel.driverChecked`): when the
-driver run with `--certified --cut-switch` (a switch #1651(b) adds) returns an object, it is what the certified
-orchestration returns at `cutMode`, as loaded. Satisfiable as `FixedModel` is (the driver that
+driver run with `--certified --cut-switch` returns an object, it is what the certified orchestration
+returns at `cutMode`, as loaded (`witness` holds the Route B certificates the driver put in). Satisfiable
+as `FixedModel` is (the driver that
 returns exactly `compileProgram cutMode`). -/
 structure FixedModelCut (prod : Production) (target : Target) : Prop where
   driverChecked : ∀ raw witness obj, prod.driver raw target witness = some obj →
