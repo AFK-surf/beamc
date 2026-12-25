@@ -54,7 +54,7 @@ def LeftGoal (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (((wholeChecked P mabi R Stack).Exit σs' k' ∧
         eraseInternalEvents (List.append (oweL P σs) ev) =
           eraseInternalEvents (List.append evs (preOf P σs'))) ∨
-      ∃ w ∈ resumes P, (wholeChecked P mabi R Stack).Contract (wc w) σs' k' ∧
+      ∃ w ∈ lands P, (wholeChecked P mabi R Stack).Contract (wc w) σs' k' ∧
         eraseInternalEvents (List.append (oweL P σs) ev) = eraseInternalEvents (evs : Trace))
 
 /-- The outermost function's return: `LeftArm.left_stop` as the clause's exit. -/
@@ -86,7 +86,7 @@ theorem goal_return (Sh : P.Shared) {g : Nat} (hg : g < P.nfun) {row : MachEv.Ab
     (by subst hev; rfl) hs ent pend safe gone (by rw [m.view, m.ret]; exact hv) hf rt m.lims m.exit m.call
     (by rw [m.proc]; obtain ⟨_, h, -⟩ := hs; exact h.1.2) (by rw [m.proc]) (by rw [m.proc]) (by rw [m.proc])
     (by rw [m.view]; exact viewLe_refl _)
-  exact ⟨σs', evs, .inl h1, .inr h2⟩
+  exact ⟨σs', evs, .inl h1, .inr (h2.imp fun _ h => ⟨List.mem_append_left _ h.1, h.2⟩)⟩
 
 /-- **`StepL`'s `.ret` clause** at `StackR`. -/
 theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st)
