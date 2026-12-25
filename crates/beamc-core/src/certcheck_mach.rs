@@ -7532,9 +7532,6 @@ mod path_check {
         }
     }
 
-    /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
-    /// The operands' words are expanded in the literal's epoch `ep` (the target memory the literal
-    /// was taken in: the decision is about the words of that moment).
     /// `W_LIT_SAME`: the condition is the target literal itself, so it holds exactly as the
     /// literal's polarity says. Only a word-layer condition (U1's exception check
     /// `SetCC(Eq, r, THE_NON_VALUE)`): a src value node (`Op` / `Fails`, a leaf, a barrier result)
@@ -7558,6 +7555,9 @@ mod path_check {
         }
     }
 
+    /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
+    /// The operands' words are expanded in the literal's epoch `ep` (the target memory the literal
+    /// was taken in: the decision is about the words of that moment).
     fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, ep: u32, work: &mut u64) -> bool {
         if rule == crate::certcheck_word::W_LIT_SAME {
             return lit_same(ar, cond, holds, lit, pol);

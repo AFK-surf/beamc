@@ -7,9 +7,8 @@ import BeamcProofs.CertCheck.CallReturned
 same answer:
 
 * the builtin came back with a value (`BifBack`): the source lands at the next row (`callBif_both_edge`);
-* it raised (`BifThrew`, read off the row by `bifDirect_threw`: the return register holds `THE_NON_VALUE`): the source
-  lands at the edge's block (`callBif_both_threw`: `RaisedStep`), and that is the raised half of `CallEnd`
-  (`callRaised_callBif`).
+* it raised (`BifThrew`; the return register holds `THE_NON_VALUE`): the source lands at the edge's block
+  (`callBif_both_threw`: `RaisedStep`), and that is the raised half of `CallEnd` (`callRaised_callBif`).
 
 Both keep the caller's stack, and a frame without a handler stays without one (`callBif_edge_handlers`).
 
@@ -46,23 +45,6 @@ structure BifThrew (arch : Arch) (prog : Prog) (runtime : Runtime World) (s : Ma
   adm : F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity
   repr : ArgsRepr (heapView arch prog s) ((List.range arity).map argWord) args
   step : runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom args = (.raised e, w₁, tr)
-
-/-- **`CallBifDirect` handed back the non-value**: its builtin raised. -/
-theorem bifDirect_threw {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime World}
-    {s s' : MachEv.State World} {tr : Trace} {w₁ : World}
-    (h : RowSem.holds arch abi prog runtime .bifDirect s tr w₁ s')
-    (nv : s'.m.regs arch.retReg = theNonValue) :
-    ∃ modAtom funAtom arity args e,
-      prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
-      BifThrew arch prog runtime s tr w₁ (fun i => arch.arg s.m (2 + i)) modAtom funAtom arity args e := by
-  obtain ⟨modAtom, funAtom, arity, args, outcome, key, -, adm, repr, step, out⟩ := h
-  cases outcome with
-  | raised e =>
-    exact ⟨modAtom, funAtom, arity, args, e, key, by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, step⟩
-  | returned v =>
-    have out : FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v := out
-    rw [nv] at out
-    exact absurd out FullRepr.not_theNonValue
 
 /-- **The source's call raises too**: the same request, from a world some fetches behind, with the same events. -/
 theorem BifThrew.answer {arch : Arch} {prog : Prog} {runtime : Runtime World} {s : MachEv.State World}
