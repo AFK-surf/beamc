@@ -559,7 +559,9 @@ stores only into its frame and the `ctx` x registers, so a store keeps `heapView
 rows keep it (`RowSat`), and the boot trampoline establishes it (`Init`). The young generation
 starts at or below the heap top (`youngLo ≤ heap reg`, beamrt's `[heap_start, htop)`): the runtime
 allocates at the heap top, so the words it lays out there lie in `[youngLo, heap_limit)` and keep
-their separation (FULLREPR-NESTED-WITNESS, V5's ruling 12-14). -/
+their separation (FULLREPR-NESTED-WITNESS, V5's ruling 12-14). The heap limit lies at least 2^31
+below 2^64 (a user-space address), so an inline heap check's `heap + n` (`n : i32`) does not wrap
+(`Separated.limitRoom`). -/
 def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
   (s.m.regs arch.heapReg).toNat ≤ (ctxWord abi s .heapLimit).toNat ∧
   (s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨
@@ -570,7 +572,14 @@ def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
       s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)) ∧
-  s.proc.youngLo.toNat ≤ (s.m.regs arch.heapReg).toNat
+  s.proc.youngLo.toNat ≤ (s.m.regs arch.heapReg).toNat ∧
+  (ctxWord abi s .heapLimit).toNat + 2 ^ 31 ≤ 2 ^ 64
+
+/-- **The heap limit's room below 2^64** (README `R-RT-SEPARATED`): `heap + n` for a heap register at
+or below the limit and `n < 2^31` does not wrap. -/
+theorem Separated.limitRoom {arch : Arch} {abi : Abi} {s : State W} (h : Separated arch abi s) :
+    (ctxWord abi s .heapLimit).toNat + 2 ^ 31 ≤ 2 ^ 64 :=
+  h.2.2.2.2
 
 /-- **The overflow x registers** (`ctx.x_extra`, `x[xRegs..xMax)`; nparams item 3, Fable's review
 12-14 22:12): on native the buffer is the bottom `8 · xExtraCap` bytes of the stack reservation,

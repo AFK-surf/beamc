@@ -198,11 +198,11 @@ theorem xretNested_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.p
       have hwc : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := rfl
       unfold Separated at h ⊢
       rw [hwc]
-      refine ⟨?_, h.2.1, h.2.2.1, ?_⟩
+      refine ⟨?_, h.2.1, h.2.2.1, ?_, h.2.2.2.2⟩
       · show (m'.regs 26).toNat ≤ _
         rw [keep 26 (by decide)]; exact h.1
       · show _ ≤ (m'.regs 26).toNat
-        rw [keep 26 (by decide)]; exact h.2.2.2
+        rw [keep 26 (by decide)]; exact h.2.2.2.1
   have hfs : prog.frameSize fr.func ≤ (actSpA64 b0 rest).toNat := by omega
   have hv : (BitVec.ofNat 64 (prog.frameSize fr.func)).toNat = prog.frameSize fr.func :=
     Nat.mod_eq_of_lt (by have := (actSpA64 b0 rest).isLt; omega)
