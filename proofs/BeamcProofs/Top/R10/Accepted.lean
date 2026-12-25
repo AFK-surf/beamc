@@ -1,0 +1,200 @@
+import BeamcProofs.Top.F0.CutAccepted
+import BeamcProofs.Top.R10.Sample
+
+/-!
+# The CUT checker accepts the second sample (x86-64)
+
+`accepted_r10`: `check_program_cut` accepts the compiled `r10.erl` (`Sample.lowR`, `Sample.machR`) with the producer's
+certificates. As for the F0 sample (`F0.CutAccepted`), its parts are evaluated with `cbv`, one theorem per part and
+host word width.
+-/
+
+namespace BeamcProofs.Top.R10.Accepted
+
+open Aeneas Aeneas.Std Result ControlFlow BeamcCore.CertCheck
+open scoped BeamcProofs.CertCheck.Eval BeamcProofs.CertCheck.EvalSparse
+open BeamcProofs.Sim.BeamToSsa.LiftBifSearch (len_ok resolves_of_search)
+open BeamcProofs.Top.F0.CutAccepted (bytes_ext isModuleInfo resolves_module_info)
+open BeamcProofs.Top.F0.RunData (vec)
+open BeamcProofs.Top.R10.Sample
+
+set_option maxRecDepth 1048576
+set_option maxHeartbeats 3000000
+set_option cbv.maxSteps 200000000
+
+/-- The checker's signatures of the sample: the entry parameters and the result count of each function. -/
+def sigsR : alloc.vec.Vec (U32 × U32) :=
+  vec [(1#u32, 1#u32), (1#u32, 1#u32), (1#u32, 1#u32), (0#u32, 1#u32), (1#u32, 1#u32)]
+
+/-! ## The builtins the sample calls -/
+
+/-- The name `erlang:atom_to_list/1`, on the bytes. -/
+def isAtomToList (m f : List U8) (a : U32) : Bool :=
+  m.map (·.val) == [101, 114, 108, 97, 110, 103] &&
+  f.map (·.val) == [97, 116, 111, 109, 95, 116, 111, 95, 108, 105, 115, 116] && a.val == 1
+
+/-- `resolves_to_bif` on the sample's builtins, without evaluating the builtin table under `cbv`. -/
+theorem resolves_r10 (m f : Str) (a : U32) :
+    BeamcCore.CertCheck.ssa.bifs.resolves_to_bif m f a =
+      if isAtomToList m.val f.val a = true then ok true
+      else if isModuleInfo m.val f.val a = true then ok true
+      else BeamcCore.Lift.ssa.bifs.resolves_to_bif m f a := by
+  split
+  · rename_i h
+    simp only [isAtomToList, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨hm, hf⟩, ha⟩ := h
+    have em : m = Slice.from [101#u8, 114#u8, 108#u8, 97#u8, 110#u8, 103#u8] (len_ok _ (by decide)) :=
+      Slice.ext _ _ (by rw [Slice.from_val]; exact bytes_ext (hm.trans (by decide)))
+    have ef : f = Slice.from [97#u8, 116#u8, 111#u8, 109#u8, 95#u8, 116#u8, 111#u8, 95#u8, 108#u8, 105#u8, 115#u8,
+        116#u8] (len_ok _ (by decide)) :=
+      Slice.ext _ _ (by rw [Slice.from_val]; exact bytes_ext (hf.trans (by decide)))
+    rw [em, ef, show a = 1#u32 from UScalar.eq_of_val_eq (ha.trans (by decide))]
+    exact resolves_of_search (by decide +kernel)
+  · exact resolves_module_info m f a
+
+attribute [local cbv_opaque] BeamcCore.CertCheck.ssa.bifs.resolves_to_bif
+attribute [local cbv_eval] resolves_r10 BeamcProofs.CertCheck.EvalSparse.from_sl
+
+/-! ## The parts -/
+
+theorem sigs_r10 : certcheck_mach.path_check.check_program_cut_loop0 lowR.functions machR.functions
+    (alloc.vec.Vec.len machR.functions) (alloc.vec.Vec.new (U32 × U32)) 0#usize
+    (alloc.vec.Vec.len machR.functions) = ok (sigsR, 5#usize) := by
+  rcases System.Platform.numBits_eq with h | h
+  all_goals (conv_lhs => cbv)
+  all_goals rfl
+
+theorem header_r10 : certcheck_mach.path_check.cut_header lowR machR = ok (0#usize, 0#u8) := by
+  rcases System.Platform.numBits_eq with h | h
+  all_goals (conv_lhs => cbv)
+  all_goals rfl
+
+theorem calls_r10 : certcheck_mach.path_check.cut_calls lowR .LinuxX86_64 machR = ok (5#usize, 0#u8) := by
+  rcases System.Platform.numBits_eq with h | h
+  all_goals (conv_lhs => cbv)
+  all_goals rfl
+
+/-- The check of function `fi`. -/
+def checkR (fi : Usize) : Result U8 :=
+  certcheck_mach.path_check.check_function_cut lowR .LinuxX86_64 machR certsR (alloc.vec.Vec.deref sigsR) fi
+
+theorem fn0_32 (h : System.Platform.numBits = 32) : checkR 0#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+theorem fn0_64 (h : System.Platform.numBits = 64) : checkR 0#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+theorem fn1_32 (h : System.Platform.numBits = 32) : checkR 1#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+theorem fn1_64 (h : System.Platform.numBits = 64) : checkR 1#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+theorem fn2_32 (h : System.Platform.numBits = 32) : checkR 2#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+theorem fn2_64 (h : System.Platform.numBits = 64) : checkR 2#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+theorem fn3_32 (h : System.Platform.numBits = 32) : checkR 3#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+theorem fn3_64 (h : System.Platform.numBits = 64) : checkR 3#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+theorem fn4_32 (h : System.Platform.numBits = 32) : checkR 4#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+theorem fn4_64 (h : System.Platform.numBits = 64) : checkR 4#usize = ok 0#u8 := by
+  conv_lhs => cbv
+  rfl
+
+/-! ## The loop over the functions -/
+
+/-- The checker's loop from function `fi`. -/
+def loopR (fi : Usize) : Result (Usize × U8) :=
+  certcheck_mach.path_check.check_program_cut_loop1 lowR.atom_table lowR.functions lowR.exports lowR.literals
+    lowR.on_load lowR.records .LinuxX86_64 machR.atom_table machR.functions machR.exports machR.literals machR.on_load
+    machR.records certsR (alloc.vec.Vec.len machR.functions) sigsR fi opt_verify.VALID
+
+theorem len_r10 : (alloc.vec.Vec.len machR.functions).val = 5 := by
+  rw [alloc.vec.Vec.len_val]
+  decide
+
+theorem valid_eq : opt_verify.VALID = 0#u8 := by simp [opt_verify.VALID]
+
+theorem loop_step {fi fi' : Usize} (lt : fi.val < 5) (next : fi + 1#usize = ok fi') (h : checkR fi = ok 0#u8) :
+    loopR fi = loopR fi' := by
+  have hlt : fi < alloc.vec.Vec.len machR.functions := by
+    show fi.val < _
+    rw [len_r10]; exact lt
+  unfold checkR at h
+  unfold loopR certcheck_mach.path_check.check_program_cut_loop1
+  conv_lhs => rw [loop.eq_1]
+  simp only [certcheck_mach.path_check.check_program_cut_loop1.body, hlt, ↓reduceIte, h, valid_eq, next, bind_ok]
+
+theorem loop_end : loopR 5#usize = ok (5#usize, opt_verify.VALID) := by
+  have hge : ¬ (5#usize : Usize) < alloc.vec.Vec.len machR.functions := by
+    show ¬ (5#usize : Usize).val < _
+    rw [len_r10]; decide
+  unfold loopR certcheck_mach.path_check.check_program_cut_loop1
+  rw [loop.eq_1]
+  simp only [certcheck_mach.path_check.check_program_cut_loop1.body, hge, ↓reduceIte, bind_ok]
+
+theorem next0 : (0#usize : Usize) + 1#usize = ok 1#usize := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+
+theorem next1 : (1#usize : Usize) + 1#usize = ok 2#usize := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+
+theorem next2 : (2#usize : Usize) + 1#usize = ok 3#usize := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+
+theorem next3 : (3#usize : Usize) + 1#usize = ok 4#usize := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+
+theorem next4 : (4#usize : Usize) + 1#usize = ok 5#usize := by
+  rcases System.Platform.numBits_eq with h | h <;> (conv_lhs => cbv) <;> rfl
+
+theorem loop_r10 : loopR 0#usize = ok (5#usize, opt_verify.VALID) := by
+  rw [loop_step (by decide) next0 (System.Platform.numBits_eq.elim fn0_32 fn0_64),
+    loop_step (by decide) next1 (System.Platform.numBits_eq.elim fn1_32 fn1_64),
+    loop_step (by decide) next2 (System.Platform.numBits_eq.elim fn2_32 fn2_64),
+    loop_step (by decide) next3 (System.Platform.numBits_eq.elim fn3_32 fn3_64),
+    loop_step (by decide) next4 (System.Platform.numBits_eq.elim fn4_32 fn4_64),
+    loop_end]
+
+/-! ## The whole check -/
+
+/-- **The checker accepts the compiled sample.** -/
+theorem accepted_r10 : certcheck_mach.path_check.check_program_cut lowR .LinuxX86_64 machR certsR =
+    ok (5#usize, opt_verify.VALID) := by
+  have same : alloc.vec.Vec.len lowR.functions = alloc.vec.Vec.len machR.functions := by
+    apply UScalar.eq_of_val_eq
+    rw [len_r10, alloc.vec.Vec.len_val]
+    decide
+  have five : ¬ (5#usize : Usize) < alloc.vec.Vec.len machR.functions := by
+    show ¬ (5#usize : Usize).val < _
+    rw [len_r10]; decide
+  have loop := loop_r10
+  unfold loopR at loop
+  unfold certcheck_mach.path_check.check_program_cut
+  have zero : ¬ ((0#u8 : U8) != 0#u8) = true := by simp
+  rw [valid_eq] at loop ⊢
+  simp only [same, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, sigs_r10, bind_ok, header_r10, calls_r10]
+  refine (ite_eq_right five).trans ?_
+  refine (ite_eq_right zero).trans ?_
+  rw [loop]
+  refine (bind_ok _ _).trans ?_
+  exact ite_eq_right zero
+
+end BeamcProofs.Top.R10.Accepted
