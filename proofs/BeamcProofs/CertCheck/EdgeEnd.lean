@@ -1,6 +1,5 @@
 import BeamcProofs.CertCheck.PathWords
 import BeamcProofs.CertCheck.StartCoh
-import BeamcProofs.CertCheck.WordInArena
 
 /-!
 # The words of a cut's end (CUT-P-ENDS; LV)
@@ -28,7 +27,6 @@ open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.EndLocs
 open BeamcProofs.CertCheck.StartWords (loc_node_spec locLeaf)
 open BeamcProofs.CertCheck.StartCoh (locWord slotDisp ctxDisp)
-open BeamcProofs.CertCheck.WordInArena (In want_word_in)
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal RegHolds)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
@@ -73,10 +71,10 @@ theorem endRead_of_endSt {X : CutCtx World} {arE ar6 arS0 : Arena} {stE st6 st4 
 
 /-! ## The arenas along the checks -/
 
-theorem endRead_fr {ar1 ar2 : Arena} {st st2 : certcheck_mach.MState} {l : MachLoc} {got : U32}
-    (h : BeamcProofs.RouteB.Checker.EndLoc.EndRead ar1 st l got ar2 st2) : Fr ar1 ar2 := by
-  rcases h with ⟨r, -, h⟩ | ⟨-, a, wd, ar3, h1, h2⟩
-  · exact PathGrows.gt_reg_get _ h
+theorem endRead_fr {ar1 ar2 : Arena} {st : certcheck_mach.MState} {l : MachLoc} {got : U32}
+    (h : BeamcProofs.RouteB.Checker.EndLoc.EndRead ar1 st l got ar2) : Fr ar1 ar2 := by
+  rcases h with ⟨r, -, rfl, -⟩ | ⟨a, wd, ar3, h1, h2⟩
+  · exact Fr.refl _
   · exact (PathGrows.gt_loc_node _ h1).trans (PathGrows.gt_mem_read _ h2)
 
 theorem endLocs_fr {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P} {wd : U32 → U32}
@@ -84,7 +82,7 @@ theorem endLocs_fr {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path
     (h : EndLocs f ps wd locs ar st arF) : Fr ar arF := by
   induction h with
   | nil => exact Fr.refl _
-  | cons _ wanted _ read _ _ ih => exact ((PathGrows.gt_want_word _ wanted).trans (endRead_fr read)).trans ih
+  | cons _ read _ wanted _ _ ih => exact ((endRead_fr read).trans wanted.fr).trans ih
 
 /-! ## The word a location holds -/
 
@@ -96,25 +94,19 @@ theorem bound_of (fF : EndFacts X.f X.linked arF) : (absArena arF).length < Beam
   simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
   have := fF.2.1; omega
 
-/-- **An accepted read**: the location holds the wanted node's word, and the state is kept. A register the state does
-not hold is refused: its read answers with a node younger than the wanted one. -/
+/-- **An accepted read**: the location holds the node's word. -/
 theorem endRead_word (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
-    {ar1 ar2 : Arena} {st2 : certcheck_mach.MState} {l : MachLoc} {want : U32}
-    (h : BeamcProofs.RouteB.Checker.EndLoc.EndRead ar1 st4 l want ar2 st2) (hin : In ar1 want)
-    (ne : want ≠ ssa_sym.sym.NONE) (g : Fr ar2 arF) :
-    st2 = st4 ∧ locWord RT E.spEntry E.ctx l = ρ want.val := by
+    {ar1 ar2 : Arena} {l : MachLoc} {got : U32}
+    (h : BeamcProofs.RouteB.Checker.EndLoc.EndRead ar1 st4 l got ar2)
+    (ne : got ≠ ssa_sym.sym.NONE) (g : Fr ar2 arF) :
+    locWord RT E.spEntry E.ctx l = ρ got.val := by
   have nov := fF.1.2.2.1
   have bd := bound_of fF
-  have ov1 := (fr_down ((endRead_fr h).trans g) nov bd).1
   obtain ⟨ov2, p2⟩ := fr_down g nov bd
   have p2' : ar2.nodes.val <+: arF.nodes.val := ext_prefix p2
-  rcases h with ⟨r, rfl, hg⟩ | ⟨rfl, a, wd, ar3, hl, hm⟩
-  · rcases (BeamcProofs.CertCheck.RegFile.reg_get_spec ev.sorted hg).2 with ⟨-, rfl, hr⟩ | ⟨hf, -, -, -⟩
-    · exact ⟨rfl, ev.regs _ _ hr⟩
-    · have hid := (BeamcProofs.CertCheck.SubstState.fresh_node hf ov2).1
-      exact absurd (hin ov1) (by omega)
-  · refine ⟨rfl, ?_⟩
-    have g3 : Fr ar3 arF := (PathGrows.gt_mem_read _ hm).trans g
+  rcases h with ⟨r, rfl, -, hg⟩ | ⟨a, wd, ar3, hl, hm⟩
+  · exact ev.regs _ _ (BeamcProofs.RouteB.Checker.EndLoc.reg_held_holds hg ne)
+  · have g3 : Fr ar3 arF := (PathGrows.gt_mem_read _ hm).trans g
     obtain ⟨ov3, p3⟩ := fr_down g3 nov bd
     have p3' : ar3.nodes.val <+: arF.nodes.val := ext_prefix p3
     have hnr : ∀ r, l ≠ .Reg r := by
@@ -143,22 +135,22 @@ theorem endRead_word (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) 
 theorem endLocs_words (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P} {wd : U32 → U32}
     {locs : List (MachLoc × LocMeaning)} {ar ar' : Arena} (h : EndLocs f ps wd locs ar st4 ar') (g : Fr ar' arF) :
-    ∀ e ∈ locs, ∃ a a1 w w1 want, Fr ar a ∧
-      certcheck_mach.path_check.want_word a f ps e.2 st4.epoch w = ok (want, a1, w1) ∧
-      want ≠ ssa_sym.sym.NONE ∧ Fr a1 arF ∧ locWord RT E.spEntry E.ctx e.1 = ρ want.val ∧
-      ∀ lane u, e.2 = .Val lane (.Val u) → want = wd u := by
+    ∀ e ∈ locs, ∃ a a1 got, Fr ar a ∧
+      BeamcProofs.RouteB.Checker.EndLoc.WantRun f ps e.2 st4.epoch got a a1 ∧
+      got ≠ ssa_sym.sym.NONE ∧ Fr a1 arF ∧ locWord RT E.spEntry E.ctx e.1 = ρ got.val ∧
+      ∀ lane u, e.2 = .Val lane (.Val u) → got = wd u := by
   generalize hst : st4 = st at h
   induction h with
   | nil => simp
-  | @cons l m ls ar ar1 ar2 arF' st st2 w w1 want named wanted ne read one rest ih =>
+  | @cons l m ls ar ar1 ar2 arF' st got named read ne wanted one rest ih =>
     subst hst
     have g2 : Fr ar2 arF := (endLocs_fr rest).trans g
-    obtain ⟨rfl, hw⟩ := endRead_word ev fF read (want_word_in wanted ne) ne g2
+    have hw := endRead_word ev fF read ne (wanted.fr.trans g2)
     intro e he
     rcases List.mem_cons.mp he with rfl | he
-    · exact ⟨ar, ar1, w, w1, want, Fr.refl _, wanted, ne, (endRead_fr read).trans g2, hw, one⟩
-    · obtain ⟨a, a1, v, v1, x, h1, h2⟩ := ih g rfl e he
-      exact ⟨a, a1, v, v1, x, ((PathGrows.gt_want_word _ wanted).trans (endRead_fr read)).trans h1, h2⟩
+    · exact ⟨ar1, ar2, got, endRead_fr read, wanted, ne, g2, hw, one⟩
+    · obtain ⟨a, a1, x, h1, h2⟩ := ih g rfl e he
+      exact ⟨a, a1, x, ((endRead_fr read).trans wanted.fr).trans h1, h2⟩
 
 /-! ## What the word means -/
 
@@ -243,21 +235,23 @@ theorem want_word_val (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ)
     (hep : st4.epoch = psF.epoch) {ar a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} (hf : f = X.f)
     {vx : BeamcCore.Opt.ssa.ValId → Option BeamcProofs.Spec.FullVal} {N : Nat → Prop}
     (S : SrcVals Es ar psF vx N) {u w : U32} (hN : N u.val) (br : BoundOrReadable psF u.val) (g : Fr ar a)
-    {lane : U8} {k k1 : U64}
-    (h : certcheck_mach.path_check.want_word a f psF (.Val lane (.Val u)) st4.epoch k = ok (w, a1, k1))
+    {lane : U8} (h : BeamcProofs.RouteB.Checker.EndLoc.WantRun f psF (.Val lane (.Val u)) st4.epoch w a a1)
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 arF) :
     ∀ x, vx u = some x → BeamcProofs.Sim.LaneRepr hv (valLane x) (ρ w.val) x := by
   subst hf
   rw [hep] at h
   exact BeamcProofs.RouteB.Checker.EndLoc.want_val_sound BeamcProofs.RouteB.Cut.Wexpand.wexpandSoundThm h ne fin
-    fF.1.2.2.1 (bound_of fF) (fun arA vn hs nov bd hne => src_val_named S hN br g hs nov bd hne) ev.pv ev.hep
-    ev.vsem ev.lt ev.vle ev.asound ev.ws
+    fF.1.2.2.1 (bound_of fF) (fun a' arA vn g' hs nov bd hne => src_val_named S hN br (g.trans g') hs nov bd hne) ev.pv
+    ev.hep ev.vsem ev.lt ev.vle ev.asound ev.moved ev.ws
 
 /-- **An entry word's location** holds the activation's entry word. -/
 theorem want_word_entry (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     {a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P} {reg ep w : U32}
-    {k k1 : U64} (h : certcheck_mach.path_check.want_word a f ps (.EntryWord reg) ep k = ok (w, a1, k1))
-    (fin : Fr a1 arF) : ρ w.val = entryCsr (UScalar.cast .U8 reg).val := by
+    (h : BeamcProofs.RouteB.Checker.EndLoc.WantRun f ps (.EntryWord reg) ep w a a1) (fin : Fr a1 arF) : ρ w.val = entryCsr (UScalar.cast .U8 reg).val := by
+  obtain ⟨k, k1, h⟩ : ∃ k k1, certcheck_mach.path_check.want_word a f ps (.EntryWord reg) ep k = ok (w, a1, k1) := by
+    cases h with
+    | word h => exact ⟨_, _, h⟩
+    | moved hm => cases hm
   obtain ⟨c, rfl, hi⟩ := BeamcProofs.RouteB.Checker.EndLoc.want_entry_run h
   obtain ⟨nov, p⟩ := fr_down fin fF.1.2.2.1 (bound_of fF)
   rcases (ArenaOk.intern_ok hi).2.1 with o | n
@@ -296,10 +290,9 @@ theorem alloc_word_val {ar a1 : Arena} {ps : certcheck_mach.path_check.P} {v d w
 alive, and an alive leaf has a value. -/
 theorem want_word_leaf (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     (hep : st4.epoch = psF.epoch) {a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {u w : U32}
-    {lane : U8} {k k1 : U64}
-    (h : certcheck_mach.path_check.want_word a f psF (.Val lane (.Val u)) st4.epoch k = ok (w, a1, k1))
+    {lane : U8} (h : BeamcProofs.RouteB.Checker.EndLoc.WantRun f psF (.Val lane (.Val u)) st4.epoch w a a1)
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 arF)
-    (leaf : ∀ (vn : U32) (arA : Arena), certcheck_mach.path_check.src_val a f psF u = ok (vn, arA) →
+    (leaf : ∀ (vn : U32) (a' arA : Arena), Fr a a' → certcheck_mach.path_check.src_val a' f psF u = ok (vn, arA) →
       vn ≠ ssa_sym.sym.NONE → arA.overflow = false → (absArena arA).length < BeamcProofs.SsaSym.NONE →
       arA.nodes.val[vn.val]? = some (.Val u)) :
     ∃ x, Es.val u.val = some x := by
@@ -307,6 +300,17 @@ theorem want_word_leaf (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ
   have bd := bound_of fF
   obtain ⟨nov1, p1⟩ := fr_down fin nov bd
   have p1' : a1.nodes.val <+: arF.nodes.val := ext_prefix p1
+  have bd1 := lt_of_le_of_lt p1.length_le bd
+  obtain ⟨k, k1, h⟩ : ∃ k k1,
+      certcheck_mach.path_check.want_word a f psF (.Val lane (.Val u)) st4.epoch k = ok (w, a1, k1) := by
+    cases h with
+    | word h => exact ⟨_, _, h⟩
+    | moved hm fW hs h =>
+      -- a value's own leaf has no moved word
+      cases hm
+      obtain ⟨vne, -, no⟩ := BeamcProofs.RouteB.Checker.MovedFrame.moved_is_leaf h
+      obtain ⟨novA, pA⟩ := fr_down (BeamcProofs.RouteB.Checker.MovedFrame.gt_moved_is _ h) nov1 bd1
+      exact absurd (leaf _ _ _ fW hs vne novA (lt_of_le_of_lt pA.length_le bd1)) (no _).1
   unfold certcheck_mach.path_check.want_word at h
   dsimp only at h
   obtain ⟨⟨arA, vn⟩, hv0, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -317,10 +321,9 @@ theorem want_word_leaf (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ
   · cases Result.ok_injective h; exact absurd rfl ne
   rename_i vne
   have fA : Fr arA a1 := PathGrows.gt_vword _ h
-  have bd1 := lt_of_le_of_lt p1.length_le bd
   obtain ⟨novA, pA⟩ := fr_down fA nov1 bd1
   have pA' : arA.nodes.val <+: a1.nodes.val := ext_prefix pA
-  have hn := leaf vn arA hs vne novA (lt_of_le_of_lt pA.length_le bd1)
+  have hn := leaf vn a arA (Fr.refl _) hs vne novA (lt_of_le_of_lt pA.length_le bd1)
   -- its word came from `wexpand`, so the leaf is alive
   unfold certcheck_mach.path_check.vword certcheck_mach.path_check.vword_at at h
   obtain ⟨alive, hal, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -357,10 +360,9 @@ theorem want_word_leaf (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ
 theorem want_word_defined (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ) (fF : EndFacts X.f X.linked arF)
     (hep : st4.epoch = psF.epoch) {a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {u w : U32}
     (he : (envOf psF)[u.val]? = some BeamcProofs.SsaSym.NONE) (hr : psF.readable.val[u.val]? = some true)
-    {lane : U8} {k k1 : U64}
-    (h : certcheck_mach.path_check.want_word a f psF (.Val lane (.Val u)) st4.epoch k = ok (w, a1, k1))
+    {lane : U8} (h : BeamcProofs.RouteB.Checker.EndLoc.WantRun f psF (.Val lane (.Val u)) st4.epoch w a a1)
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 arF) : ∃ x, Es.val u.val = some x := by
-  refine want_word_leaf ev fF hep h ne fin (fun vn arA hs vne nov _ => ?_)
+  refine want_word_leaf ev fF hep h ne fin (fun vn _ arA _ hs vne nov _ => ?_)
   rcases src_val_cases hs vne with ⟨h1, h2, -⟩ | ⟨-, ⟨-, hi⟩ | ⟨h2, -⟩⟩
   · rw [he] at h1; exact absurd (Option.some.inj h1).symm h2
   · rcases (ArenaOk.intern_ok hi).2.1 with o | n

@@ -49,7 +49,7 @@ theorem bnd_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved : S
     (out : BoundaryOut R lits ar st roots saved en carry true ar1 st1 ar2 st2) (ia : InArena (ar, st))
     {arH : Arena} (hom : HomesInv arH (ar, st)) (no : ar2.overflow = false) :
     Bnd ar2.nodes.val.length st2.regs.val carry.val st2.terms.val := by
-  obtain ⟨v, T, G, Z, rfl, -, ch, -, -, hcar0, g12, hlen, hreg, hG, hT, -, cov⟩ := out
+  obtain ⟨v, T, G, Z, Mv, Pa, rfl, -, ch, -, -, hcar0, g12, hlen, hreg, hG, hT, -, cov⟩ := out
   have hcar := hcar0 rfl
   have no1 : ar1.overflow = false := ovf_of_grows ⟨g12.1, g12.2.1⟩ no
   have b1 : Below (ar1, st1) :=

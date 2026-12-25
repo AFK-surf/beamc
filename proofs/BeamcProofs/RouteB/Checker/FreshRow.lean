@@ -47,7 +47,7 @@ def FreshEffect (T : Arena) (E : WEnv) (V : BeamcProofs.SsaSym.Env) : Prop :=
 /-- **The `Fresh` row from the effect correspondence.** -/
 theorem rowSem_fresh_of {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env} {ρ : Nat → BitVec 64}
     (hp : PathVal (wArena T) E ρ) (h : FreshEffect T E V) {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32} :
-    @RowSem T E V ρ lits alive epoch IsFresh := by
+    @RowSem T E V ρ L lits alive epoch IsFresh := by
   intro ar memo top r ar' n hn hP hrow hr _ _
   cases n <;> simp only [IsFresh] at hP
   rename_i k
@@ -90,8 +90,8 @@ theorem freshEffect_of_srcFreshNone {T : Arena} {E : WEnv} {V : BeamcProofs.SsaS
 
 /-- **`WexpandSideAt`'s `Fresh` row on a run of the cut route.** -/
 theorem rowSem_fresh_of_run {T : Arena} {E : WEnv} {V : BeamcProofs.SsaSym.Env}
-    {ρ : Nat → BitVec 64} (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone V)
-    {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32} : @RowSem T E V ρ lits alive epoch IsFresh :=
+    {ρ : Nat → BitVec 64} {L : Nat → Prop} (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone V)
+    {lits : certcheck_word.Lits} {alive : Slice U32} {epoch : U32} : @RowSem T E V ρ L lits alive epoch IsFresh :=
   rowSem_fresh_of hp (freshEffect_of_srcFreshNone h)
 
 /-- **A run's `WexpandSideAt` from its other three side facts**: on the cut route
@@ -99,7 +99,7 @@ the `Fresh` row is `rowSem_fresh_of_run`; `SideOf.wexpandSideAt_of` supplies LIT
 theorem wexpandSideAt_of_run {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {E : WEnv} {ρ : Nat → BitVec 64} {T : Arena} {lits : certcheck_word.Lits} {alive : Slice U32} {ep : U32}
     (hp : PathVal (wArena T) E ρ) (h : SrcFreshNone V)
-    (litc : @RowSem T E V ρ lits alive ep IsLitC) (load : @RowSem T E V ρ lits alive ep IsLoadOp)
+    (litc : @RowSem T E V ρ E.live lits alive ep IsLitC) (load : @RowSem T E V ρ E.live lits alive ep IsLoadOp)
     (novf : @NoOvfSem T E ρ lits) : WexpandSideAt f V E ρ T lits alive ep :=
   ⟨litc, rowSem_fresh_of_run hp h, load, novf⟩
 

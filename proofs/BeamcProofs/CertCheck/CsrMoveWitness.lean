@@ -71,6 +71,8 @@ def st (ep : U32) : Coh.MState where
   room := 0#i64
   csr_homes := vec [(3#u32, 2#u32)]
   mem_facts := 1#usize
+  moved := vec []
+  past := vec []
 
 def noLocs : Slice opt_verify.seg.Loc := Slice.from [] (by scalar_tac)
 
@@ -92,7 +94,7 @@ theorem homes_held (R : Reads) (lits : certcheck_word.Lits) :
   refine ⟨saved, ar1, st1, ar2, st2, out,
     BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_applyGc gc_run out ?_, ?_⟩
   · simp [st, vec, BeamcProofs.CertCheck.RegFile.Sorted]
-  · obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, ch, -⟩ := out
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, -, -, -, -, ch, -⟩ := out
     exact ch.1.2.1 5 4 ⟨(5#u32, 4#u32), by simp [st, vec], rfl, rfl⟩
 
 /-- The caller's list cell before and after the collection. -/
@@ -307,7 +309,7 @@ theorem prem (Zn : BeamcProofs.CertCheck.Region.Zones) :
   · intro h0
     exact absurd h0 (by decide)
   have out' := out
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, ch, hep1, -, -, -, -, -, -, hT, -, -, hep, -⟩ :=
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, ch, hep1, -, -, -, -, -, -, hT, -, -, hep, -⟩ :=
     out'
   have step := ch.1
   have homes1 : HomesStable ar1 st1 :=

@@ -111,7 +111,7 @@ theorem applyWrites_heapWord {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
   have rs := applyWrites_regionSame R ba no h
   have e0 : st'.heap0 = st.heap0 := rs.2.2.2.2.2.1
   have er : st'.room = st.room := rs.2.2.2.2.2.2.1
-  have eh : st'.heap_reg = st.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2
+  have eh : st'.heap_reg = st.heap_reg := rs.2.2.2.2.2.2.2.2.2.2.2.1
   have hH' := applyWrites_heapRegFrom R ba no fa.1 h hH
   -- the step's coherent valuation, `heap0`'s word pinned
   have hlt : st.heap0.val < ar.nodes.val.length := rb.1 r0
@@ -272,7 +272,7 @@ theorem iter_heapWord {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
     have fa1 : Facts A := facts_back' (a := (A, S)) (b := (ar', st')) (applyWrites_grows R hw) fa
     have nv := nnv.split pre (wArena_prefix (applyWrites_grows R hw).1)
     have c1 := (chain_subst R hs).2.2 fa1 nv.1 hP c
-    have eh : S.heap_reg = st.heap_reg := s1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    have eh : S.heap_reg = st.heap_reg := s1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
     have := applyWrites_heapWord hP R R' hw c1 fa nv.2 sia eff' (SegWF.mono pre swf)
       (fun hc => CmpAt.step (a := (ar, st)) (b := (A, S)) s1 (cmp (swf.cmpWrites_back pre hc)))
       (heapRegFrom_step s1 c1.1.1 hH) (by rw [eh]; exact hreg) hL zone
