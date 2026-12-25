@@ -2225,8 +2225,8 @@ lead 12-19 00:26: stated per run, never over every arena / environment). Their o
 * `NoOvfSem`: V2's `Walk.opaqueFlagsCond_add` / `_sub` (B3 discharges it).
 
 All four are proved for a run (`SideOf.wexpandSideAt_of`). `RunOk.Ok` does not carry them: a rule's
-user supplies them for the run (for `lits_at ps ep` and for `pre`), by `EpochOk.side`; the use for a
-decision is OPEN, DECIDE-SOUND (c) (`PER_PROCESS_GAPS`). Since `Good` asks
+user supplies them for the run (for `lits_at ps ep` and for `pre`), by `EpochOk.run`; the use for a
+decision is `justifiesFails_ok` (`JustifiesSound.lean`). Since `Good` asks
 `LiveVals` of the expanded node (not `LiveSub` of the result word), the `LitC` and `Fresh` rows get
 no liveness at all: their owners prove them from the environment correspondence (`E.literal` /
 `E.fresh` against `V`), not from `PathVal.value`.
