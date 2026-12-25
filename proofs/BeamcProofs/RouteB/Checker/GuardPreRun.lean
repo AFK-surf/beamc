@@ -19,7 +19,7 @@ the two builtin thunks, the direct call (`CallBifDirect`) and the packed resolve
 
 A `CallFunc` on any other native thunk is refused by the producer. The rows with no condition are closed by the table.
 Left: `RtPre`, the rows of the `CallRt` symbols that do ask something (`BifCmp`'s operands: proved,
-`CmpOperandsRun.rtPre_bifCmp`);
+`CmpOperandsRun.rtPre_bifCmp`; `MakeFun`'s registers and captures: proved, `MakeFunPreRun.rtPre_makeFun`);
 `BifKeys`, of the program: the thunk ids, that the machine's key table reads the producer's key (BIF-KEY, V5), and that
 the producer's atoms have the program's names.
 -/
@@ -632,7 +632,8 @@ structure BifKeys (P : WProg World) : Prop where
   atoms : ∀ g, g < P.nfun → ∀ i s, (P.W g).atoms.val[i]? = some s → P.prog.atomName i = s
 
 /-- **GUARD-PRE at the runtime symbols whose row asks something of the calling state** (named premise): `BifCmp`,
-whose case `CmpOperandsRun.rtPre_bifCmp` proves (TERMCMP-OPERAND-WORDS), and the symbols not admitted yet. -/
+whose case `CmpOperandsRun.rtPre_bifCmp` proves (TERMCMP-OPERAND-WORDS), `MakeFun`, whose case
+`MakeFunPreRun.rtPre_makeFun` proves, and the other symbols not admitted yet. -/
 def RtPre (P : WProg World) (σ0 : State World) (s0 : MachEv.State World) : Prop :=
   ∀ (τ : Traj (edgeW P abiReal) s0) n, InLen τ.len n → (τ.st n).outcome = .running → SoFar σ0 τ → FollowedTo σ0 τ n →
     ∀ sym, sym ≠ .Yield → sym ≠ .GcAlloc → sym ≠ .Raise → sym ≠ .RecvPeek → sym ≠ .RecvWait →
