@@ -24,7 +24,7 @@ coherent valuation gives (`detWord`), so they do not depend on the valuation cho
 
 open Aeneas Aeneas.Std Result
 
-namespace BeamcProofs.CertCheck.MovedOK
+namespace BeamcProofs.CertCheck.Moved
 
 open BeamcCore.CertCheck
 open BeamcProofs.Sim (HeapView FullRepr LaneRepr)
@@ -67,12 +67,15 @@ def Hist.close (H : Hist) (e : Nat) (lo hi : HeapView) (wd : Nat → Option (Bit
 
 variable {H : Hist} {e i : Nat} {lo hi : HeapView} {wd : Nat → Option (BitVec 64)}
 
-theorem Hist.close_lo : (H.close e lo hi wd).lo e = lo := if_pos rfl
-theorem Hist.close_hi : (H.close e lo hi wd).hi e = hi := if_pos rfl
-theorem Hist.close_word : (H.close e lo hi wd).word e = wd := if_pos rfl
-theorem Hist.close_lo_ne (h : i ≠ e) : (H.close e lo hi wd).lo i = H.lo i := if_neg h
-theorem Hist.close_hi_ne (h : i ≠ e) : (H.close e lo hi wd).hi i = H.hi i := if_neg h
-theorem Hist.close_word_ne (h : i ≠ e) : (H.close e lo hi wd).word i = H.word i := if_neg h
+theorem Hist.close_lo : (H.close e lo hi wd).lo e = lo := by simp [Hist.close]
+theorem Hist.close_hi : (H.close e lo hi wd).hi e = hi := by simp [Hist.close]
+theorem Hist.close_word : (H.close e lo hi wd).word e = wd := by simp [Hist.close]
+theorem Hist.close_lo_ne (h : i ≠ e) : (H.close e lo hi wd).lo i = H.lo i := by
+  simp [Hist.close, h]
+theorem Hist.close_hi_ne (h : i ≠ e) : (H.close e lo hi wd).hi i = H.hi i := by
+  simp [Hist.close, h]
+theorem Hist.close_word_ne (h : i ≠ e) : (H.close e lo hi wd).word i = H.word i := by
+  simp [Hist.close, h]
 
 /-! ## The record -/
 
@@ -408,7 +411,8 @@ theorem expands_sound {ep n : U32} {w : Nat} {x : FullVal} (h : EpochWords H S f
   have side := wexpandSideAt_of (f := f) (lits := now) pv small nov es lin src hep
     (fun p hp => (lts now hnow p hp).2.2.2) (alloc.vec.Vec.deref alv)
   have live : LiveVals Ew a n := liveVals_of_alive small run ne
-    ⟨pre, ovf⟩ fun u hu => (al alv halv u hu).1
+    ⟨pre, ovf⟩ fun u hu =>
+    (al alv halv u (by rwa [BeamcProofs.Ssa.deref_val] at hu)).1
   have r := wexpandSoundThm f V Ew ρ a now (alloc.vec.Vec.deref alv) ep nov pv hep vs
     (fun p hp => (lts now hnow p hp).1) wf side ar0 n work wn ar1 work1 run ne pre nov1 live x hd
   rw [term, (words _ b hb).2, view] at r
@@ -449,4 +453,4 @@ theorem chain_now {mv : List Entry} {cur : Nat} {npin : Nat → Option (BitVec 6
 
 end Read
 
-end BeamcProofs.CertCheck.MovedOK
+end BeamcProofs.CertCheck.Moved
