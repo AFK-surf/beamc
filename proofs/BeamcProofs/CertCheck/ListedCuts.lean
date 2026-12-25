@@ -137,28 +137,34 @@ theorem label0_ok_spec {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.ce
 
 /-! ## `locs_named` (CUT-CONTRACT-NAMES) -/
 
-/-- **`mean_named`**: a value below `n`, or an entry word. -/
+/-- **`mean_named`**: a value below `n` other than the unused index `NONE`, or an entry word. -/
 theorem mean_named_spec {n : Usize} {m : BeamcCore.Opt.certfmt.LocMeaning}
     (h : certcheck_mach.path_check.mean_named n m = ok true) :
-    (∃ lane u, m = .Val lane (.Val u) ∧ u.val < n.val) ∨ ∃ reg, m = .EntryWord reg := by
+    (∃ lane u, m = .Val lane (.Val u) ∧ u.val < n.val ∧ u ≠ ssa_sym.sym.NONE) ∨
+      ∃ reg, m = .EntryWord reg := by
   unfold certcheck_mach.path_check.mean_named at h
   rcases m with ⟨lane, ve⟩ | reg
   · cases ve with
     | Val u =>
       try dsimp only at h
+      split at h
+      swap
+      · exact absurd (show false = true from Result.ok_injective h) (by decide)
+      rename_i hne
       obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
       have ei : UScalar.cast .Usize u = i := Result.ok_injective hi
       have hlt : i < n := of_decide_eq_true (Result.ok_injective h)
       have hlt : i.val < n.val := hlt
       rw [← ei, SegprodGcInline.cast_usize_u32] at hlt
-      exact .inl ⟨lane, u, rfl, hlt⟩
+      exact .inl ⟨lane, u, rfl, hlt, by simpa [bne_iff_ne] using hne⟩
     | _ => exact absurd (show false = true from Result.ok_injective h) (by decide)
   · exact .inr ⟨reg, rfl⟩
 
 /-- **`locs_named`**: every meaning of the contract is a value of the function or an entry word. -/
 theorem locs_named_spec {f : BeamcCore.Opt.ssa.SsaFunction} {k : BeamcCore.Opt.certfmt.ContractExt}
     (h : certcheck_mach.path_check.locs_named f k = ok true) :
-    ∀ e ∈ k.mach_locs.val, (∃ lane u, e.2 = .Val lane (.Val u) ∧ u.val < f.val_types.val.length) ∨
+    ∀ e ∈ k.mach_locs.val, (∃ lane u, e.2 = .Val lane (.Val u) ∧ u.val < f.val_types.val.length ∧
+        u ≠ ssa_sym.sym.NONE) ∨
       ∃ reg, e.2 = .EntryWord reg := by
   unfold certcheck_mach.path_check.locs_named at h
   try dsimp only at h
