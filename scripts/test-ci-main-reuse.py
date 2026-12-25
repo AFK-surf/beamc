@@ -800,7 +800,7 @@ class TestCiMainReuse(unittest.TestCase):
         for sample in ("crates/beamrt/src/rt_calls/tests.rs", "crates/beamc-core/src/mach_verify/linear/tests.rs"):
             self.assertTrue(mod.outside_wasm(sample), sample)
             self.assertTrue(next(skip for pat, skip in arms if fnmatch.fnmatchcase(sample, pat)), sample)
-        for sample in ("crates/beamrt/tests/wasm/crypto_host.mjs", "crates/beamrt/tests/otp_diff/bif_errors.erl"):
+        for sample in (mod.WASM_TEST_FILE, "crates/beamrt/tests/wasm/crypto_host.mjs", "crates/beamrt/tests/otp_diff/bif_errors.erl"):
             self.assertFalse(mod.outside_wasm(sample), sample)
             self.assertFalse(next(skip for pat, skip in arms if fnmatch.fnmatchcase(sample, pat)), sample)
             self.assertTrue(mod.is_rust_input(sample, "wasm"), sample)

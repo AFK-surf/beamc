@@ -26,8 +26,8 @@ python3 scripts/specfuzz/run_otp.py proofs/SpecFuzz/corpus/cases.txt -o proofs/S
 # Spec side (from proofs/, with built BeamcProofs.Spec.FullPrim; no OTP needed).
 lake env lean --run SpecFuzz/Main.lean SpecFuzz/corpus/cases.txt > SpecFuzz/corpus/spec.txt
 
-# Runtime side: `cargo build --release -p beamc-driver -p beamrt-static` (libbeamrt.a comes from
-# beamrt-static), and OTP for erlc and stdlib.
+# Runtime side: `cargo build --release -p beamc-driver`, `cargo build --profile runtime -p
+# beamrt-static` (libbeamrt.a comes from it), and OTP for erlc and stdlib.
 python3 scripts/specfuzz/run_beamc.py proofs/SpecFuzz/corpus/cases.txt -o proofs/SpecFuzz/corpus/beamc.txt --chunk 800
 
 # Compare. With --known the exit status is 1 unless the spec disagreements are exactly the
@@ -283,9 +283,9 @@ others, checks OTP's output against `corpus/switch_golden.tsv` and beamc's again
 for byte; any difference, crash or compile failure exits 1.
 
 ```sh
-cargo build --release -p beamc-driver -p beamrt-static
-scripts/specfuzz/switchdiff.sh <OTP 29.1.2 root> target/release/beamc target/release/libbeamrt.a
-scripts/specfuzz/switchdiff.sh <OTP 29.1.2 root> target/release/beamc target/release/libbeamrt.a --no-opt
+cargo build --release -p beamc-driver && cargo build --profile runtime -p beamrt-static
+scripts/specfuzz/switchdiff.sh <OTP 29.1.2 root> target/release/beamc target/runtime/libbeamrt.a
+scripts/specfuzz/switchdiff.sh <OTP 29.1.2 root> target/release/beamc target/runtime/libbeamrt.a --no-opt
 ```
 
 ## Mutation test

@@ -556,7 +556,9 @@ jobs:
           while IFS= read -r -d '' path; do
             case "$path" in
               crates/beamc-bench/*|scripts/ci-bench.py|scripts/check-aeneas-subset.sh|tests/fixtures/f0/*) ;;
-              # Integration tests and fixtures no Wasm build or gate reads (the job builds no test
+              # The one test target this job builds.
+              crates/beamc-oracle/tests/overflow_checks.rs) exit 0 ;;
+              # Integration tests and fixtures no Wasm build or gate reads (the job builds no other test
               # target; its gates read crates/beamc-driver/tests and crates/beamrt/tests, and
               # beamc-driver depends on beamc-oracle), scripts only other jobs or workflows run,
               # and the MachEv probe.
@@ -681,6 +683,13 @@ jobs:
           wait "$compiler" || compiler_status=$?
           echo "compiler build (exit $compiler_status):"
           cat "$RUNNER_TEMP/compiler-build.log"
+          # On the crates just built, with the same settings: only a release build shows that the
+          # compiler checks its arithmetic (`overflow-checks` in `[profile.release]`).
+          if [[ $compiler_status == 0 ]]; then
+            nice -n 10 "${incremental[@]}" CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=8 \
+              "$host_rustflags_var=-C link-arg=-Wl,--export-dynamic-symbol=enif_* -C link-arg=-B$gcc_ld_dir -C link-arg=-fuse-ld=lld" \
+              cargo test --release -p beamc-oracle --test overflow_checks || compiler_status=$?
+          fi
           wasm_check_status=0
           wait "$wasm_check" || wasm_check_status=$?
           echo "beamc-wasm check for wasm32-unknown-unknown (exit $wasm_check_status):"

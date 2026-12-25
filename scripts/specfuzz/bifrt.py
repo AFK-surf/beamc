@@ -51,7 +51,7 @@ def main():
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--otp", default=os.environ.get("BEAMC_OTP29", ""), help="OTP root (bin/erl)")
     ap.add_argument("--build", default=str(ROOT / "target/release"), help="dir with beamc")
-    ap.add_argument("--runtime", default=str(ROOT / "target/release/libbeamrt.a"))
+    ap.add_argument("--runtime", default=str(ROOT / "target/runtime/libbeamrt.a"))
     ap.add_argument("--builds", default="opt,noopt")
     ap.add_argument("--keep", help="keep the work directory here")
     a = ap.parse_args()

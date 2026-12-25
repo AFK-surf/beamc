@@ -20,6 +20,11 @@ license = "MIT"
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+# Aeneas extracts an arithmetic overflow in `beamc-core` as a failure (`TCB-AENEAS`), so the compiler
+# panics there too instead of wrapping. For every crate: a small, `#[inline]` or generic function of
+# `beamc-core` is compiled in its caller's crate, with the caller's setting
+# (`crates/beamc-oracle/tests/overflow_checks.rs`).
+overflow-checks = true
 
 # `libbeamrt.a`, the runtime every program links: `cargo build --profile runtime -p beamrt-static`.
 # Any panic of the runtime ends the instance (`beamrt::fatal::panicked`, the panic hook every
@@ -29,6 +34,8 @@ codegen-units = 1
 [profile.runtime]
 inherits = "release"
 panic = "abort"
+# The compiler's overflow checks are not for the runtime: a panic there ends the running program.
+overflow-checks = false
 
 # Track 8B: debug builds run the compiler and runtime test suites, which are dominated by
 # `beamc-core` / `beamc-oracle` work; optimize those (and dependencies) even in dev while the

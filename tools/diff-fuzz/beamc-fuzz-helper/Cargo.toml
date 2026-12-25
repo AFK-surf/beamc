@@ -18,3 +18,7 @@ stages = ["dep:beamc-oracle", "dep:beamc-driver", "dep:flate2", "beamc-core/test
 # `stage-cover` (scripts/stage-cover.py) needs the coverage runtime.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_run)'] }
+
+# As the compiler it is compared with (`[profile.release]` of the main workspace).
+[profile.release]
+overflow-checks = true
