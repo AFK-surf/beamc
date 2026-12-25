@@ -164,7 +164,7 @@ hashed maps, as argument and in keys; answers against OTP 29.1.2: `oracle_world`
 * `persistent_term:put/2` (`pt_put`, `ets/pterm.rs` `put_term`): replaces the global snapshot with a
   copy, returns `ok`. If it replaces a value in shared storage, every **other** process that borrowed
   one gets `Signal::LiteralSweep`, the caller itself only a flag (#2200); only `persistent_term:get`
-  borrows, which is not admitted, so a certified image sends none. rt-rows: collects 0, suspends no,
+  (fifth batch) borrows. rt-rows: collects 0, suspends no,
   may_exit 0, footprint world.
 What they store is what `R-RT-BIF-APPLYFREE` says of the caller's arguments (`StartsApplyFree`).
 Fourth batch (+2 in hello88, one each): BIFs that answer a term kept in the world. The clause that
@@ -178,8 +178,18 @@ covers their answers is `StartsApplyFree`; `fetch_commutes`: SF's audit 12-22 (#
 * `ets:lookup_element/3` (`ets_lookup_element`): a copy of one element, a list of them for a bag
   (shared binaries and literals as above); `badarg` as well for no object or no such position.
   rt-rows: as `ets:lookup/2`.
-Not admitted: `persistent_term:get/1,2` (it returns the stored words themselves: `MachEv`'s `proc.off`
-does not list them yet; Fable 12-22), `ets:delete/2` (rt-rows suspends trap).
+Fifth batch (+3 in hello88: `persistent_term:get/1` 2, `get/2` 1): the answer is a term kept in the
+world, as in the fourth, but **the stored words themselves, not a copy**. Probe evidence: `sfrows.erl`
+`bif_direct_rows5/0`; answers against OTP 29.1.2: `oracle_world`, no difference.
+* `persistent_term:get/1,2` (`pt_get`, `ets/pterm.rs` `get_for_process`): hashes and compares the key
+  (`HEAPWF`, as the third batch) and returns the value in its slab, a heap fragment frozen when it was
+  published; `badarg` (`get/1`) or the second argument (`get/2`) if there is none. From then on the slab
+  is part of the process's heap outside the young generation (`MachEv`'s `proc.off`, README
+  `R-RT-SEPARATED`): the process is recorded as a borrower, and a slab that it or another process replaces
+  or erases is kept until a full collection of every borrower has copied what it still uses. rt-rows: collects 0,
+  suspends no, may_exit 0, a world read. `fetch_commutes`: SF's audit 12-22 (#2202); the record is the
+  caller's own, no signal.
+Not admitted: `ets:delete/2` (rt-rows suspends trap).
 -/
 namespace BeamcProofs.Spec
 
@@ -191,7 +201,8 @@ def f0Builtins : List (String × String × Nat) :=
     ("ets", "whereis", 1), ("ets", "safe_fixtable", 2), ("erlang", "alias", 1),
     ("os", "system_time", 1),
     ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2),
-    ("ets", "lookup", 2), ("ets", "lookup_element", 3)]
+    ("ets", "lookup", 2), ("ets", "lookup_element", 3),
+    ("persistent_term", "get", 1), ("persistent_term", "get", 2)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
