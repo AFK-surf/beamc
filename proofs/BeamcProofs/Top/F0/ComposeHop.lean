@@ -276,24 +276,6 @@ theorem checkedF0 (W : Type) :
 
 /-! ## The program facts of `machSim_live_glc` -/
 
-theorem noCmpF0 (W : Type) : ∀ g k, (iF0.tbl W).calleeAt iF0.prog g k ≠ some (.rt .BifCmp) := by
-  intro g k hc
-  unfold AbiTable.calleeAt at hc
-  split at hc
-  · rename_i s sp hop
-    obtain rfl : s = .BifCmp := by cases hc; rfl
-    have hop' : (iF0.prog.funcs[g]?).bind (·[k]?) = some (.CallRt .BifCmp sp) := hop
-    obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
-    have m1 : ops ∈ [opsA, opsB, opsC] := List.mem_of_getElem? hops
-    have m2 := List.mem_of_getElem? hk
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at m1
-    rcases m1 with rfl | rfl | rfl <;> simp [opsA, opsB, opsC] at m2
-  · cases hc
-  · simp only [Option.map_eq_some_iff] at hc
-    obtain ⟨_, _, e⟩ := hc
-    cases e
-  · cases hc
-
 theorem inFrameF0 : ∀ g, RootsInFrame iF0.arch iF0.prog g := fun g =>
   WitnessStF0.rootsInFrameS (er := bootRetBV) (lits := noLiterals) g
 
@@ -429,7 +411,7 @@ theorem compose_hop_f0 (runtime : Runtime Unit)
     rw [fcR_point]; exact safeLive runtime
   have h := machSim_live_glc (W := Unit) (runtime := runtime) instanceOf_f0
     (by rw [tbl_eq]; exact progOfImage_r Unit) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩ applyFree exportsFree
-    (noCmpF0 Unit) inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sR 1 fcR processMI []
+    inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sR 1 fcR processMI []
     initR hfcR (bootR runtime) arrivals safe
   rw [fcR_point] at h
   obtain ⟨hop, h0, hg, hd⟩ := h
