@@ -396,7 +396,8 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
   refine ⟨g, heapView X.arch X.prog σt', BeamcProofs.Sim.HeapView.Le.refl _,
     AliveOpen.cutEnvV_barrier hE hte hcol bp run out no2 s8 slotTree hc nt valsVal resHeld hep preY
       g2 al (BeamcProofs.Sim.HeapView.Le.refl _) off memOpen sees (known E hE),
-    gi, reg, slot, fun w v h hr => BeamcProofs.CertCheck.SegprodGcSite.FullRepr.imm h hr,
+    gi, fun r hr => ⟨(reg r hr).1, (gr r hr).2⟩,
+    fun ad w hm => ⟨(slot ad w hm).1, (gs arB stB E ρ φ preB faB hc hE ad w hm).2⟩, fun w v h hr => BeamcProofs.CertCheck.SegprodGcSite.FullRepr.imm h hr,
     BeamcProofs.CertCheck.BarZone.zone_of_heapZone run out nf.tagsIn (fun t ht => newT t (dt ht))
       (fun t ht hn => resV t (dm ht) hn.1) hz, ?_⟩
   rintro e he ⟨t, ht, rfl⟩ k hk

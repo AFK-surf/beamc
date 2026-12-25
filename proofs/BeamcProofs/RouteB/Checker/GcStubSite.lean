@@ -386,8 +386,8 @@ theorem gcSite_same {Zn Zn' : Zones} {R : Reads} {hv : HeapView}
     GcSite Zn Zn' R R hv hv vn roots saved ar1 st1 st' csrW en PE PE' where
   move E ρ φ coh hP evn cv le :=
     ⟨id, hv, .refl hv, frame E ρ φ coh hP evn, fun _ _ => rfl,
-      fun _ _ => ⟨fun _ => rfl, fun _ h => FullRepr.mono le h⟩,
-      fun _ _ _ => ⟨fun _ => rfl, fun _ h => FullRepr.mono le h⟩, fun _ _ _ h => FullRepr.mono le h,
+      fun _ _ => ⟨fun _ => rfl, fun _ h => h⟩,
+      fun _ _ _ => ⟨fun _ => rfl, fun _ h => h⟩, fun _ _ _ h => FullRepr.mono le h,
       heapZone E ρ φ coh hP evn cv le⟩
   keptReg _ _ _ _ _ := rfl
   csr := csr
