@@ -359,6 +359,8 @@ structure FnOwes (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
   ret : (cutCtxOf E p t g d).f.ret_types.val = [.Term]
   link : (cutCtxOf E p t g d).LinkOk
   lits : (cutCtxOf E p t g d).LitFacts
+  /-- LITS-IN's premise: every literal the code takes the address of has one. -/
+  takes : ∀ n, BeamcProofs.RouteB.Checker.LitLeaves.TakesLit d.mf n → (E.litAddr n.val).isSome = true
   stat : ∀ Es : Env, EnvTyped (cutCtxOf E p t g d).f Es → Es.literal = (cutCtxOf E p t g d).link.literal →
     (cutCtxOf E p t g d).SrcNames Es → Statics (cutCtxOf E p t g d) Es
 
@@ -485,7 +487,7 @@ theorem progStat_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     fun i _ => rfl
   exact {
     facts := fun g hg => CutNoTrap.fnFacts_of (A.acc g hg) E p t rfl rfl rfl (A.calls g hg)
-      (code g hg) (owes g hg).link (owes g hg).lits (owes g hg).stat
+      (code g hg) (owes g hg).link (owes g hg).lits (owes g hg).takes (owes g hg).stat
     fn := fun g hg => fnStat_of (A.acc g hg) E p t L.arch wf ids (row_of A hp hg) ha rfl rfl
       (fun q s hs => by
         show segOf _ q = s
