@@ -5,9 +5,8 @@ import BeamcProofs.Sim.F0.Shared
 /-!
 # The frame geometry of the callee contract (`CUT-P-CALLEE`; P1)
 
-`CalleeObligations.call` asks for `CallGeo` at every inner call site and for the frame flag `Up`;
-`exit` asks for `ExitGeo` and `Up = false` at the return edge. This file proves them, on both
-architectures, from
+A callee's run keeps its caller (`Checker/Callee.lean`) given `CallGeo` at every inner call site and `ExitGeo` at the
+return edge, with the frame down there. This file proves them, on both architectures, from
 
 * `FrameCert`: what the certificate says of every function's frame (`FrameFits`, 8-byte frames, no
   saved CSR without a frame, `RootsInFrame`, register roots only among the saved CSRs);
@@ -17,9 +16,9 @@ architectures, from
   address below the caller's SP. This is all the callee's own walk has to give, and it gives it
   from the producer's stack offset (`atCall_of_offset`).
 
-`Up` is read off the machine state (`spUp`): the callee's SP is not the entry SP. So `exit` gives
-`Up = false` by itself (a `Ret` runs at the frame's SP), and a frameless callee, whose SP never
-moves, is always "down", which changes nothing (`soFar_frameView`: it saves no CSR).
+Whether the frame is up is read off the machine state (`spUp`): the callee's SP is not the entry SP. So it is down at
+a return edge by itself (a `Ret` runs at the frame's SP), and a frameless callee, whose SP never
+moves, is always "down", which changes nothing: it saves no CSR.
 -/
 
 namespace BeamcProofs.RouteB.Checker.Callee
@@ -409,7 +408,7 @@ theorem atCall_of_offset (c : FrameCert arch prog) {s t : State W} {pinSp : BitV
     rw [hsp1, BitVec.toNat_sub_of_le (by rw [BitVec.le_def, ef]; omega), ef]
     omega
 
-/-- **The chain at the callee's own call site** (`CalleeObligations.pre`'s geometry part). -/
+/-- **The chain at the callee's own call site** (the geometry part of what its caller's walk had). -/
 theorem chain_callee (lay : SaveLayout arch) (c : FrameCert arch prog) {s t : State W}
     (g : ChainUp arch prog s)
     (hfr : t.frames = ⟨s.func, s.m.pc + 1, s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush⟩ ::
@@ -585,10 +584,9 @@ theorem exitGeo_of (c : FrameCert arch prog) (k : RetKeeps arch) (s t : State W)
     · exact k r (.inr (.inr h))
     · exact k r (.inl (regRoot_csr c h))
 
-/-! ## The two obligations' geometry -/
+/-! ## The geometry at the inner calls and at the return -/
 
-/-- **`CalleeObligations.call` but for the walk**: with `Up := spUp`, the geometry conjuncts at an
-inner call site, from `AtCall` and the young generation and `ctx` apart from the stack
+/-- **The geometry at an inner call site**, from `AtCall` and the young generation and `ctx` apart from the stack
 (`Separated`). -/
 theorem call_geo {row : AbiRow} (lay : SaveLayout arch) (c : FrameCert arch prog)
     {s t t₁ t' : State W} (site : CallSite prog tbl t)
@@ -600,8 +598,7 @@ theorem call_geo {row : AbiRow} (lay : SaveLayout arch) (c : FrameCert arch prog
       spUp arch s t' = spUp arch s t :=
   ⟨callGeo_of lay c g sup hfr at_ sep (by have := callSite_lo site e; omega), spUp_call c at_, spUp_congr cb.sp⟩
 
-/-- **`CalleeObligations.exit` but for the outcome**: with `Up := spUp`, the geometry conjuncts at
-the return edge; nothing of the walk is needed. -/
+/-- **The geometry at the return edge**, the frame down there; nothing of the walk is needed. -/
 theorem exit_geo (c : FrameCert arch prog) (k : RetKeeps arch) {s t : State W} {tr : Trace}
     {t' : State W} (e : MachEvStep arch abi prog tbl runtime t tr t')
     (hfr : t.frames = ⟨s.func, s.m.pc + 1, s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush⟩ ::

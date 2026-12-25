@@ -4,11 +4,10 @@ import BeamcProofs.RouteB.Checker.CutWhole
 /-!
 # What a run has kept of its pending callers (CUT-P-CALLEE along the run; LV, with P1)
 
-`Callee.CalleeObligations` asks its `own` field at **every** machine state of a callee and for
-**every** successor. The walk's invariant holds at walk boundaries only (not inside a cold stub, a
-resolver's call or propagation code), and its prophecies are one run's, so that field cannot be
-given from it. On the whole program the callee's steps are steps of the same run: what the callee
-has kept of its caller is carried in the stack relation, from one boundary to the next.
+The walk's invariant holds at walk boundaries only (not inside a cold stub, a resolver's call or
+propagation code), and its prophecies are one run's, so it gives no invariant at **every** machine state
+of a callee and for **every** successor. On the whole program the callee's steps are steps of the same
+run: what the callee has kept of its caller is carried in the stack relation, from one boundary to the next.
 
 * `Kept s t`: `t` runs in the frame the call at `s` pushed and has kept `s` so far. It is `Callee.SoFar` without the
   CSRs, the ones that are roots of the caller's levels included: the checker asks that a CSR holds its entry word at
