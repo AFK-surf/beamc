@@ -109,6 +109,9 @@ impl Run {
                 if self.cut && target == Target::LinuxX86_64 {
                     let certs = self.give(&format!("{route}.{name}.cut_certs"), || beamc_oracle::cut_cert::cut_certs_any(low, &m).0);
                     self.total(&format!("{route}.{name}.cut"), || certcheck_mach::check_program_cut(low, target, &m, &certs));
+                    if let Some(changed) = self.give(&format!("{route}.{name}.odd_csr_base"), || mutants::csr_base(&m)) {
+                        self.total(&format!("{route}.{name}.cut_csr_base"), || certcheck_mach::check_program_cut(low, target, &changed, &certs));
+                    }
                 }
             }
             if cert && target == Target::LinuxX86_64 {

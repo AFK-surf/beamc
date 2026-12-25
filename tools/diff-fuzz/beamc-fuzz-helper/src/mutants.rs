@@ -1075,3 +1075,21 @@ pub fn image(image: &CompiledProgram, seed: u64) -> CompiledProgram {
     }
     p
 }
+
+/// `m` with code put in before the first `Ret` of its first function without a frame: it reads one word twice through a
+/// callee-saved register that still holds what the function was entered with, and adds the difference to the result. Only a
+/// check that takes both reads for the same word accepts it (CSR-BASE, `certcheck_mach::runtime_left_leaf`).
+pub fn csr_base(m: &PhysMachProgram) -> Option<PhysMachProgram> {
+    let x86 = beamc_core::mach::X86_REGS;
+    let base = beamc_core::mach::X86_CSR[0];
+    let mut m = m.clone();
+    let f = m.functions.iter_mut().find(|f| f.frame_size == 0 && f.nrets == 1 && f.ops.contains(&MachOp::Ret))?;
+    let at = f.ops.iter().position(|o| *o == MachOp::Ret)?;
+    f.ops.splice(at..at, [
+        MachOp::Load { dst: x86.s0, base, off: 8 },
+        MachOp::Load { dst: x86.s1, base, off: 8 },
+        MachOp::AluRR { op: AluOp::Sub, dst: x86.s0, src: x86.s1 },
+        MachOp::AluRR { op: AluOp::Add, dst: 0, src: x86.s0 },
+    ]);
+    Some(m)
+}
