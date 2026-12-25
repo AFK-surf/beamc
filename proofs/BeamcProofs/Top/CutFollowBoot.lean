@@ -11,9 +11,6 @@ the call (`Init`, the function's certificate, `BootOk`, the entry point):
 * `ahead` (CUT-WORLD-AHEAD at the boot, `ahead_of_machBoot`): the ghost process has the source's pid and its mailbox's
   bookkeeping (`MachBoot.pid`, `mbox`), and nothing is fetched yet;
 * `al8`: `MachBoot.heapAlign`.
-
-Named premise: `ret`, the function booted returns one term (`CutRetTypes.wprog_ret`, V5: every function of an accepted
-certified build; not yet applied).
 -/
 
 namespace BeamcProofs.Top.CutFollowBoot
@@ -47,8 +44,7 @@ theorem boot_of_machBoot {P : WProg W} {i : MachEvInst} {st : Stages} {call : Op
     (arch : P.arch = i.arch) (prog : P.prog = i.prog) (mb : MachBoot i st call process s0)
     (wired : ∃ f fc, Init i.arch i.abi i.prog f s0 ∧ cert.funcs s0.func = some fc ∧
       Sim.F0.BootOk i.arch i.abi i.prog P.runtime s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩)
-    (safe : SafeFrom (FullSsa.step P.runtime P.code) (State.initial point process call.args))
-    (ret : (P.X s0.func).f.ret_types.val = [.Term]) :
+    (safe : SafeFrom (FullSsa.step P.runtime P.code) (State.initial point process call.args)) :
     Boot P i.abi cert s0 (State.initial point process call.args) := by
   obtain ⟨f, fc, init, hfc, ok, rfl⟩ := wired
   refine ⟨⟨f, fc, process, call.args, ?_, hfc, ?_, rfl, safe⟩, ?_, ?_⟩
