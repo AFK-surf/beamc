@@ -1143,8 +1143,10 @@ def index_check(c, fe, stats, fail, funtab, clause):
     for its (x-entry, num_free), read from the executable by funtab-extract.py, not through the
     runtime: there is such a row, and module, name and FunT index (`new_index`, row +20) equal
     the row's (the runtime's fallback for a missing row, index 0 under `fun_owner`'s names, is
-    red). `funtab` is `{"code_start": run-time address, "rows": {(xentry offset, num_free):
-    (mod_atom, fun_atom, new_index)}}`, or None (not decided)."""
+    red), and its arity is the image's function's: the parameters its x-entry symbol gives less
+    `num_free` (`ValidEntryValue.localFun`). `funtab` is `{"code_start": run-time address, "rows":
+    {(xentry offset, num_free): (mod_atom, fun_atom, new_index, arity)}}`, or None (not decided);
+    a row whose arity no symbol gives (None) is not decided either."""
     if funtab is None:
         stats[(c, "funidx-undecided")] += 1
         return
@@ -1156,6 +1158,12 @@ def index_check(c, fe, stats, fail, funtab, clause):
     if fe["index"] != r[2] or fe["module"] != (r[0] << 6) | 0x0B or fe["name"] != (r[1] << 6) | 0x0B:
         fail(clause, "descriptor module/name/index %#x/%#x/%d, image row atoms %d/%d index %d" %
              (fe["module"], fe["name"], fe["index"], r[0], r[1], r[2]))
+    if r[3] is None:
+        stats[(c, "funidx-undecided")] += 1
+        return
+    stats[(c, "funidx-arity-checked")] += 1
+    if fe["arity"] != r[3]:
+        fail(clause, "descriptor arity %d, the image's function takes %d and %d free" % (fe["arity"], r[3], fe["num_free"]))
 
 _ADMITTED = None
 
@@ -1715,6 +1723,41 @@ def recv_wait_check(e, stats, fail, arch):
             else:
                 fail("B1 callee-saved / ctx kept", "%s %#x -> %#x" % (n, a[n], b[n]))
 
+def repr_note(e, allows, stats, fails, reprk):
+    # ROW-REPR (closed ROW-REPR-BIFDIRECT-APPLY; hv_probe probe:C16 / C17): the fun rows' terms are FullRepr: a
+    # makeFun result's captures, an applyFun fun's captures and its arguments x0..x(arity-1)
+    # (probe.py `fun_cell` caps_dec, `args_of`), judged by `allows` (main's fr_allows, None without
+    # rows.json's FullRepr) as C9's results; terms the probe did not write down are not decided
+    c = e["callee"]
+    if e["post"] is None or c not in ("rt.MakeFun", "rt.ApplyFun"):
+        return
+    pre = "c16" if c == "rt.MakeFun" else "c17"
+    def judge(tag, decs):
+        for d in [None] if decs is None or allows is None else decs:
+            if d is None or d.get("truncated"):
+                stats[(c, "%s-%s-undecided" % (pre, tag))] += 1
+                continue
+            bad = [k for k in d["kinds"] if not allows(k[0], k[1], d["kinds"])]
+            stats[(c, "%s-%s-%s" % (pre, tag, "no-repr" if bad else "repr"))] += 1
+            if bad:
+                # red, not only counted: hv_probe judges RowSem.makeFun.3 / applyFun.4 by
+                # C16 / C17 since ROW-REPR-BIFDIRECT-APPLY closed (Fable P2, #2087)
+                fails[(c, "%s %s FullRepr" % (pre.upper(), tag))].append(
+                    (e["id"], e.get("site", ""), "%s without a FullRepr: %s" % (tag, ", ".join(sorted({k[0] for k in bad})))))
+            for k in bad:
+                reprk[(c, tag, k[0])] += 1
+    if c == "rt.MakeFun":
+        f = (e["post"].get("fun_out") or {}).get("fun") or {}
+        if f.get("kind") == "fun":
+            judge("caps", f.get("caps_dec"))
+    else:
+        fi = e["pre"].get("fun_in") or {}
+        f = fi.get("fun") or {}
+        if f.get("kind") == "fun":
+            judge("caps", f.get("caps_dec"))
+        judge("args", fi.get("args_dec"))
+
+
 def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, exports=None):
     """C16 `RowSem.makeFun` / C17 `RowSem.applyFun` (#1631, U-RT-FUN-ROWS), against the words the
     probe read at the call and at its return (`fun_in` / `fun_out`, probe.py `fun_cell`)."""
@@ -2162,37 +2205,6 @@ def main():
     stats = collections.Counter(); fails = collections.defaultdict(list); noret = collections.Counter()
     f1 = collections.Counter()
     reprk = collections.Counter()
-    def repr_note(e):
-        # ROW-REPR (closed ROW-REPR-BIFDIRECT-APPLY; hv_probe probe:C16 / C17): the fun rows' terms are FullRepr: a
-        # makeFun result's captures, an applyFun fun's captures and its arguments x0..x(arity-1)
-        # (probe.py `fun_cell` caps_dec, `args_of`), judged by fr_allows as C9's results
-        c = e["callee"]
-        if fr is None or e["post"] is None or c not in ("rt.MakeFun", "rt.ApplyFun"):
-            return
-        pre = "c16" if c == "rt.MakeFun" else "c17"
-        def judge(tag, decs):
-            for d in decs:
-                if d is None or d.get("truncated"):
-                    stats[(c, "%s-%s-undecided" % (pre, tag))] += 1
-                    continue
-                bad = [k for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])]
-                stats[(c, "%s-%s-%s" % (pre, tag, "no-repr" if bad else "repr"))] += 1
-                if bad:
-                    # red, not only counted: hv_probe judges RowSem.makeFun.3 / applyFun.4 by
-                    # C16 / C17 since ROW-REPR-BIFDIRECT-APPLY closed (Fable P2, #2087)
-                    fails[(c, "%s %s FullRepr" % (pre.upper(), tag))].append(
-                        (e["id"], e.get("site", ""), "%s without a FullRepr: %s" % (tag, ", ".join(sorted({k[0] for k in bad})))))
-                for k in bad:
-                    reprk[(c, tag, k[0])] += 1
-        if c == "rt.MakeFun":
-            f = (e["post"].get("fun_out") or {}).get("fun") or {}
-            judge("caps", f.get("caps_dec") or [])
-        else:
-            fi = e["pre"].get("fun_in") or {}
-            f = fi.get("fun") or {}
-            if f.get("kind") == "fun":
-                judge("caps", f.get("caps_dec") or [])
-            judge("args", fi.get("args_dec") or [])
     fun_ids = {}
     rt_rows = None
     if "--rt-rows" in sys.argv:
@@ -2210,7 +2222,7 @@ def main():
     if "--funtab" in sys.argv:
         ft = json.load(open(sys.argv[sys.argv.index("--funtab") + 1]))
         if ft["rows"] is not None and meta.get("code_start"):
-            funtab = {"code_start": meta["code_start"], "rows": {(r[0], r[1]): (r[2], r[3], r[4]) for r in ft["rows"]}}
+            funtab = {"code_start": meta["code_start"], "rows": {(r[0], r[1]): tuple(r[2:6]) for r in ft["rows"]}}
     dbif = direct_bifs()
     admitted = admitted_builtins()
     fetch_local = admitted_fetch_local()
@@ -2362,7 +2374,7 @@ def main():
             if e["callee"] in FUN_ROWS:
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
-                repr_note(e)
+                repr_note(e, fr_allows if fr is not None else None, stats, fails, reprk)
             if e["callee"] == "rt.Send" and fr is not None:
                 send_args_check(e, fr_allows, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"):
@@ -2626,7 +2638,7 @@ def main():
         # checked their facts above
         if e["callee"] in FUN_ROWS:
             fun_check(e, stats, fail, atoms, fun_ids, exc_err, funtab, exports)
-            repr_note(e)
+            repr_note(e, fr_allows if fr is not None else None, stats, fails, reprk)
         # C7 (RowSem.grow, from LimitOk): the limit at the call is at least stack_lo + STACK_GUARD
         # (THUNK-RETURN-GROW-GUARD's precondition), at the return it is still there and lowered
         # by at least the 16-aligned frame (r10 at the thunk entry)

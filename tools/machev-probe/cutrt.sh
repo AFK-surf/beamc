@@ -19,6 +19,7 @@ target=${CARGO_TARGET_DIR:-$root/target}
 out=${MACHEV_PROBE_OUT:-$target/machev-probe}/cutrt
 rm -rf "$out" && mkdir -p "$out/cap" "$out/wd"
 die() { echo "cutrt: $*"; exit 2; }
+python3 "$here/test_cutrt.py" || die "test_cutrt.py failed"
 . "$here/twinbuild.sh"
 (cd "$root" && cargo build --release -q -p beamc-bench --bin sm-dump --bin b2-census) || die "sm-dump, b2-census build failed"
 (cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
@@ -33,13 +34,14 @@ cutheap cut grow,rt.Raise,thunk.applyMfaPacked
 cutdeep cut thunk.applyMfaPacked
 cutexit cut thunk.bifDirect
 cutbad cut thunk.applyMfaPacked
-cuttry none thunk.bifDirect"
+cuttry none thunk.bifDirect
+cutfun none rt.MakeFun"
 certified() { # driver, build, program, output
   local switch=(); [ "$2" = cut ] && switch=(--cut-switch)
   env -i PATH=/usr/bin:/bin HOME="$HOME" "$out/beamc-$1" --certified "${switch[@]}" --target x86_64-linux --emit exe \
     --runtime "$rt" --entry "$3:main/0" -o "$4" "$out/wd/$3.beam"
 }
-erlc -o "$out/wd" "$here"/{cutrows,cutpacked,cutbif,cutraise,cutret,cutheap,cutdeep,cutexit,cutbad,cuttry,cutnot}.erl || die "erlc"
+erlc -o "$out/wd" "$here"/{cutrows,cutpacked,cutbif,cutraise,cutret,cutheap,cutdeep,cutexit,cutbad,cuttry,cutfun,cutnot}.erl || die "erlc"
 "$out/beamc-cert" --target x86_64-linux --emit exe --keep-symbols --runtime "$target/machev-dw/runtime/libbeamrt.a" --entry cutrows:main/0 \
   -o "$out/dw.exe" "$out/wd/cutrows.beam" > "$out/dw-build.log" 2>&1 || { tail -5 "$out/dw-build.log"; die "debug-info build failed"; }
 LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; die "layout.py failed"; }
@@ -61,12 +63,13 @@ measure() { # build, program, rows
   mv "$out/cap"/* "$d/"
   python3 "$here/twin_gate.py" "$d/cert.exe" "$d/twin.exe" "$d/symfile" -o "$d/gate.json" || return 1
   python3 "$here/globals.py" "$d/symfile" "$d/globals.json" "$d/atoms.bin" && python3 "$here/sm-extract.py" "$d/symfile" "$d/sm.bin" > /dev/null &&
-    "$target/release/sm-dump" "$d/sm.bin" > "$d/sm.json" || { echo "the image's tables were not read"; return 2; }
+    "$target/release/sm-dump" "$d/sm.bin" > "$d/sm.json" &&
+    python3 "$here/funtab-extract.py" "$d/symfile" "$d/funtab.json" || { echo "the image's tables were not read"; return 2; }
   (cd "$d" && PROBE_CERT_IMAGE=1 PROBE_OUT="$d/events.jsonl" PROBE_ERR="$d/probe.err" PROBE_SM="$d/sm.json" PROBE_LAYOUT="$out/layout.json" \
     PROBE_GLOBALS="$d/globals.json" PROBE_STACK=4096 timeout 600 gdb -q -batch -ex "symbol-file $d/symfile" -x "$here/probe.py" --args "$d/twin.exe" > "$d/gdb.log" 2>&1) ||
     { tail -5 "$d/gdb.log"; echo "gdb failed"; return 2; }
   [ ! -s "$d/probe.err" ] || { cat "$d/probe.err"; return 2; }
-  python3 "$here/check.py" "$here/rows.json" "$d/events.jsonl" --stackmap "$d/sm.json" --atoms "$d/atoms.bin" --globals "$d/globals.json" \
+  python3 "$here/check.py" "$here/rows.json" "$d/events.jsonl" --stackmap "$d/sm.json" --atoms "$d/atoms.bin" --globals "$d/globals.json" --funtab "$d/funtab.json" \
     --certified-image any > "$d/check.txt" 2>&1 || rc=$?
   case "$rc" in 0|3|4) ;; *) tail -5 "$d/check.txt"; echo "check.py failed ($rc)"; return 2;; esac
   python3 "$here/cutrt.py" image "$1" "$2" "$3" "$d" "$root/crates/beamc-core/src/abi_names/native_thunk.rs" | tee -a "$tsv"
