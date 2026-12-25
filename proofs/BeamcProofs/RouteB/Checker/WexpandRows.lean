@@ -1677,8 +1677,8 @@ theorem row_sound (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     dsimp only at h
     obtain ⟨a, ha, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    have A := fun hm hk => opnd_a (T := T) (E := E) (V := V) (ρ := ρ) small hm hk hn1 ha
-    have B := fun hnt hm hk => opnd_b (T := T) (E := E) (V := V) (ρ := ρ) small hm hk hn1 hnt hb
+    have A := fun hm hk => opnd_a (T := T) (E := E) (V := V) (ρ := ρ) (L := L) small hm hk hn1 ha
+    have B := fun hnt hm hk => opnd_b (T := T) (E := E) (V := V) (ρ := ρ) (L := L) small hm hk hn1 hnt hb
     -- I64 arithmetic
     have arith : ∀ (neg : Bool) (k : Nat), ((k = 3 ∧ neg = false) ∨ (k = 19 ∧ neg = false) ∨
         (k = 4 ∧ neg = true) ∨ (k = 20 ∧ neg = true)) → o.val = k →

@@ -438,9 +438,9 @@ theorem loop2_kept {ws : alloc.vec.Vec opt_verify.seg.Write} {ar0 ar2 : BeamcCor
       certcheck_mach.finish_barrier_loop2.body ws x.1 x.2.1 x.2.2.1 x.2.2.2)
     (fun y => Sorted y.2.1.regs.val ∧ RegHolds y.2.1 r x) (fun y => RegHolds y.2.1 r x) ?_ ?_ _ _ ⟨hs, hold⟩ h
   · rintro ⟨a, s, o, j⟩ ⟨a', s', o', j'⟩ ⟨srt, I⟩ step
-    dsimp only at srt I ⊢
+    try dsimp only at srt I ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
-    dsimp only at step
+    try dsimp only at step
     (try dsimp only at step) <;> split at step
     · (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -454,7 +454,7 @@ theorem loop2_kept {ws : alloc.vec.Vec opt_verify.seg.Write} {ar0 ar2 : BeamcCor
         cases hloc : ws.val[j.val].loc with
         | Reg q =>
           rw [hloc] at hst
-          dsimp only at hst
+          try dsimp only at hst
           obtain ⟨st2, hrs, hst⟩ := (bind_eq_ok _ _ _).mp hst
           have e := Result.ok_injective hst
           simp only [Prod.mk.injEq] at e
@@ -463,14 +463,14 @@ theorem loop2_kept {ws : alloc.vec.Vec opt_verify.seg.Write} {ar0 ar2 : BeamcCor
           exact ⟨srt2, (iff2 _ _).mpr (.inr ⟨nw _ (List.getElem_mem hwl) q hloc, I⟩)⟩
         | Mem a wd =>
           rw [hloc] at hst
-          dsimp only at hst
+          try dsimp only at hst
           have e := Result.ok_injective hst
           simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, rfl⟩ := e
           exact ⟨srt, I⟩
         | Flags =>
           rw [hloc] at hst
-          dsimp only at hst
+          try dsimp only at hst
           have e := Result.ok_injective hst
           simp only [Prod.mk.injEq] at e
           obtain ⟨rfl, rfl⟩ := e
@@ -480,9 +480,9 @@ theorem loop2_kept {ws : alloc.vec.Vec opt_verify.seg.Write} {ar0 ar2 : BeamcCor
     · have e := Result.ok_injective step
       simp at e
   · rintro ⟨a, s, o, j⟩ ⟨a', s', o'⟩ ⟨srt, I⟩ step
-    dsimp only at srt I ⊢
+    try dsimp only at srt I ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
-    dsimp only at step
+    try dsimp only at step
     (try dsimp only at step) <;> split at step
     · (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step

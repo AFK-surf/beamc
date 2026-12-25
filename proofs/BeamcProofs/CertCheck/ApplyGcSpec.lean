@@ -61,7 +61,7 @@ theorem closed_epoch_spec {st : MState} {c : certcheck_mach.Past}
     split at hhp
     · obtain ⟨⟨a, b⟩, hb, hhp⟩ := (bind_eq_ok _ _ _).mp hhp
       obtain ⟨hl, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb
-      dsimp only at hhp
+      try dsimp only at hhp
       split at hhp
       · rename_i ha
         have e := Result.ok_injective hhp
@@ -100,9 +100,10 @@ def Recorded (st1 : MState) (regs : List (U32 × U32)) (roots : Slice Loc)
   ∃ nw, Mv.val = st1.moved.val ++ nw ∧ ∀ m ∈ nw, NameOf st1 regs roots m
 
 theorem record_moved_spec {st1 st st' : MState} {c : certcheck_mach.Past} {roots : Slice Loc}
-    {old : alloc.vec.Vec (U32 × U32)} (hc : ClosedAt st1 c) (ho : old.val = st1.regs.val)
-    (ep : st.epoch = st1.epoch) (em : st.moved = st1.moved) (epa : st.past = st1.past)
-    (h : certcheck_mach.record_moved st c roots (alloc.vec.Vec.deref old) = ok st') :
+    {old : alloc.vec.Vec (U32 × U32)}
+    (h : certcheck_mach.record_moved st c roots (alloc.vec.Vec.deref old) = ok st')
+    (hc : ClosedAt st1 c) (ho : old.val = st1.regs.val)
+    (ep : st.epoch = st1.epoch) (em : st.moved = st1.moved) (epa : st.past = st1.past) :
     ∃ Mv Pa, st' = { st with moved := Mv, past := Pa } ∧ Recorded st1 st.regs.val roots Mv Pa := by
   unfold certcheck_mach.record_moved at h
   obtain ⟨P, hP, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -318,7 +319,7 @@ theorem apply_gc_spec_all (R : Reads) {ar arF : Arena} {st stF : MState}
   have fT := filter_terms hT (by simp)
   have fZ := filter_sizes hZ (by simp)
   okc hf
-  obtain ⟨Mv, Pa, rfl, recd⟩ := record_moved_spec (st1 := st1) (closed_epoch_spec hcl) (clone_val hold) rfl rfl rfl hrm
+  obtain ⟨Mv, Pa, rfl, recd⟩ := record_moved_spec (st1 := st1) hrm (closed_epoch_spec hcl) (clone_val hold) rfl rfl rfl
   -- the new epoch
   unfold certcheck_mach.new_epoch at hn
   obtain ⟨ep, hep, hn⟩ := (bind_eq_ok _ _ _).mp hn
@@ -453,7 +454,7 @@ theorem gc_boundary_spec (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   have fT := filter_terms hT (by simp)
   have fZ := filter_sizes hZ (by simp)
   okc hf
-  obtain ⟨Mv, Pa, rfl, recd⟩ := record_moved_spec (st1 := st1) (closed_epoch_spec hcl) (clone_val hold) rfl rfl rfl hrm
+  obtain ⟨Mv, Pa, rfl, recd⟩ := record_moved_spec (st1 := st1) hrm (closed_epoch_spec hcl) (clone_val hold) rfl rfl rfl
   have ho : o = (if ok1 then some carry1 else none) ∧ ar2 = ar3 ∧
       st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv, past := Pa } := by
     split at h

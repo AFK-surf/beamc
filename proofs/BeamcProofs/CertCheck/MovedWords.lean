@@ -69,7 +69,7 @@ theorem epoch_view_loop_spec {past : alloc.vec.Vec certcheck_mach.Past} {e : U32
       y.2.2.1 = p.heap0 ∧ y.2.2.2 = p.room) ?_ ?_ _ _ (.inl rfl) h
   · rintro ⟨v1, i, i1, i2, i3⟩ x' inv step
     unfold certcheck_mach.path_check.epoch_view_loop.body at step
-    dsimp only at step inv
+    try dsimp only at step inv
     split at step
     swap
     · cases Result.ok_injective step
@@ -77,7 +77,7 @@ theorem epoch_view_loop_spec {past : alloc.vec.Vec certcheck_mach.Past} {e : U32
     obtain ⟨⟨v2, j, j1, j2⟩, hc, step⟩ := (bind_eq_ok _ _ _).mp step
     obtain ⟨i8, -, step⟩ := (bind_eq_ok _ _ _).mp step
     cases Result.ok_injective step
-    dsimp only
+    try dsimp only
     split at hc
     · rename_i he
       obtain ⟨v3, hv, hc⟩ := (bind_eq_ok _ _ _).mp hc
@@ -88,7 +88,7 @@ theorem epoch_view_loop_spec {past : alloc.vec.Vec certcheck_mach.Past} {e : U32
       exact inv
   · rintro ⟨v1, i, i1, i2, i3⟩ y inv step
     unfold certcheck_mach.path_check.epoch_view_loop.body at step
-    dsimp only at step inv
+    try dsimp only at step inv
     split at step
     · obtain ⟨p, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨⟨v2, j, j1, j2⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -202,7 +202,7 @@ theorem name_of_spec {i w k : U32} (h : certcheck_mach.path_check.name_of ps i w
     (fun h => absurd rfl h) h ne
   · rintro ⟨out, j⟩ x' inv step
     unfold certcheck_mach.path_check.name_of_loop.body at step
-    dsimp only at step inv
+    try dsimp only at step inv
     split at step
     swap
     · cases Result.ok_injective step
@@ -212,7 +212,7 @@ theorem name_of_spec {i w k : U32} (h : certcheck_mach.path_check.name_of ps i w
     obtain ⟨out1, ho, step⟩ := (bind_eq_ok _ _ _).mp step
     obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
     cases Result.ok_injective step
-    dsimp only
+    try dsimp only
     split at ho
     · rename_i hw
       obtain ⟨⟨i2', i3, i4⟩, hp, ho⟩ := (bind_eq_ok _ _ _).mp ho
@@ -230,7 +230,7 @@ theorem name_of_spec {i w k : U32} (h : certcheck_mach.path_check.name_of ps i w
     · cases Result.ok_injective ho; exact inv
   · rintro ⟨out, j⟩ y inv step
     unfold certcheck_mach.path_check.name_of_loop.body at step
-    dsimp only at step inv
+    try dsimp only at step inv
     split at step
     · split at step
       · obtain ⟨out1, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -268,7 +268,7 @@ theorem view_name_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e
   unfold certcheck_mach.path_check.view_name at h
   obtain ⟨alive, ha, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨w, ar1, w1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  try dsimp only at h
   obtain ⟨i', hi', h⟩ := (bind_eq_ok _ _ _).mp h
   rw [ee, hi] at hi'
   obtain rfl := Result.ok_injective hi'
@@ -279,7 +279,7 @@ theorem view_name_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : e
     exact G.named hi le hk ne term fun wne =>
       laneRepr_mono (G.all e le0).vle (fs alive ha _ _ _ _ _ _ hw wne p nv x hx)
   · obtain ⟨⟨o, ar2, w2⟩, ho, h⟩ := (bind_eq_ok _ _ _).mp h
-    dsimp only at h
+    try dsimp only at h
     obtain ⟨k1, hk1, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h
     exact G.named hi le hk1 ne term fun wne => alloc_sound G le0 sd hq ho wne fr hx
@@ -330,7 +330,7 @@ theorem moved_name_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
   subst hbt
   have term := moves_term G hb fr0 hx
   obtain ⟨⟨k0, ar1, w1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  try dsimp only at h
   split at h
   · cases Result.ok_injective h
     exact view_name_sound G hi le hl ql h1 ne fr term hx
@@ -358,7 +358,7 @@ theorem moved_step_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
     (h : certcheck_mach.path_check.moved_step ar ps m nodes e work = ok (m', a1, work1)) (fr : Fr a1 a) :
     SeedOK V (Ev i.val) (rv i.val) a m'.first.val ∧ SeedOK V (Ev i.val) (rv i.val) a m'.last.val := by
   unfold certcheck_mach.path_check.moved_step at h
-  dsimp only at h
+  try dsimp only at h
   obtain ⟨last, ql, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨first, qf, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i', hi', h⟩ := (bind_eq_ok _ _ _).mp h
@@ -379,7 +379,7 @@ theorem moved_step_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
       SeedOK V (Ev i.val) (rv i.val) a y.2.2.2.val) ?_ ?_ _ _ (fun _ => ⟨seedOK_nil, seedOK_nil⟩) hloop fr
   · rintro ⟨ar0, w0, v, v1, j⟩ x' inv step frN
     unfold certcheck_mach.path_check.moved_step_loop.body at step
-    dsimp only at step inv
+    try dsimp only at step inv
     split at step
     swap
     · cases Result.ok_injective step
@@ -388,8 +388,8 @@ theorem moved_step_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
     obtain ⟨⟨ar2, w2, v2, v3⟩, hc, step⟩ := (bind_eq_ok _ _ _).mp step
     obtain ⟨j', -, step⟩ := (bind_eq_ok _ _ _).mp step
     cases Result.ok_injective step
-    dsimp only at frN ⊢
-    dsimp only at hc
+    try dsimp only at frN ⊢
+    try dsimp only at hc
     split at hc
     · rename_i kne
       have kne' : k ≠ ssa_sym.sym.NONE := by simpa using kne
@@ -409,7 +409,7 @@ theorem moved_step_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e i : U32} (hi : 
       exact inv ((gt_moved_name _ hk).trans frN)
   · rintro ⟨ar0, w0, v, v1, j⟩ y inv step
     unfold certcheck_mach.path_check.moved_step_loop.body at step
-    dsimp only at step inv
+    try dsimp only at step inv
     split at step
     · obtain ⟨n, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨⟨k, arN, wN⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -456,7 +456,7 @@ theorem moved_words_sound (G : Epochs f V a ps ep Ev rv hv Mv) {ar a1 : Arena} {
   split at h
   · cases Result.ok_injective h; exact ⟨seedOK_nil, seedOK_nil⟩
   obtain ⟨⟨b, nodes⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  try dsimp only at h
   split at h
   swap
   · cases Result.ok_injective h; exact ⟨seedOK_nil, seedOK_nil⟩
@@ -471,7 +471,7 @@ theorem moved_words_sound (G : Epochs f V a ps ep Ev rv hv Mv) {ar a1 : Arena} {
     ⟨moved_start_le he, fun _ => ⟨seedOK_nil, seedOK_nil⟩⟩ h fr
   · rintro ⟨ar0, w0, m0, e0⟩ x' ⟨le0, inv⟩ step
     unfold certcheck_mach.path_check.moved_words_loop.body at step
-    dsimp only at step le0 inv
+    try dsimp only at step le0 inv
     split at step
     swap
     · cases Result.ok_injective step
@@ -487,7 +487,7 @@ theorem moved_words_sound (G : Epochs f V a ps ep Ev rv hv Mv) {ar a1 : Arena} {
     exact moved_step_sound G h1 le1 sf sl hs frN
   · rintro ⟨ar0, w0, m0, e0⟩ y ⟨le0, inv⟩ step
     unfold certcheck_mach.path_check.moved_words_loop.body at step
-    dsimp only at step le0 inv
+    try dsimp only at step le0 inv
     split at step
     · obtain ⟨⟨m1, ar1, w1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨e1, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -510,7 +510,7 @@ theorem view_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) {seed : Slice (U32 ×
   obtain ⟨-, -, -, -, -, -, ee, -, -⟩ := epoch_view_spec hq
   obtain ⟨alive, ha, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨w, ar1, w1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  try dsimp only at h
   split at h
   · rename_i e
     cases Result.ok_injective h
@@ -538,7 +538,7 @@ theorem moved_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) : MovedIsSound V (rv
   · cases Result.ok_injective h
   obtain ⟨⟨m, ar1, w1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨b1, ar2, w2⟩, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at hv1 h
+  try dsimp only at hv1 h
   have fr2 : Fr ar2 a := by
     split at h
     · cases Result.ok_injective h; exact fr
