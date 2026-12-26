@@ -91,7 +91,8 @@ theorem raised_pair_le_tail {x0 x1 x2 xe : WSt}
     {sb1 sb2 : BeamcCore.Opt.ssa.SsaBlock} {bu1 bu2 : Std.Usize} {fr1 fr2 : Std.U32} {z1 z2 : BState}
     (r1 : RowAt f px pc x1 b1 sb1 bu1 fr1 z1) (h : RaisedAt f px sb1 bu1 fr1 z1)
     (r2 : RowAt f px pc x2 b2 sb2 bu2 fr2 z2)
-    (hk : z2.2.2.2.1.val = sb2.instrs.val.length) {m fn args} (hbif : sb2.term = .TailCallBif m fn args) :
+    (hk : z2.2.2.2.1.val = sb2.instrs.val.length)
+    (hbif : BeamcProofs.SsaSym.Ext.LeftTerm sb2.term) :
     z1.2.1.next_pair.val + 1 ≤ z2.2.1.next_pair.val := by
   obtain ⟨z', t, a, hstep, hl, hq⟩ := h
   rw [← hq]
@@ -287,7 +288,7 @@ theorem raised_ahead {c n : Nat} (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCor
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z) (L : LeftAt X c pi ci ar0 w0 n) :
     z.2.1.next_pair.val + 1 < n := by
-  obtain ⟨_, _, _, hs', b2, sb2, arZ, psZ, hb2, ⟨m, fn, args, hbif⟩, sy2, hn, hne⟩ := L
+  obtain ⟨_, _, _, hs', b2, sb2, arZ, psZ, hb2, hbif, sy2, hn, hne⟩ := L
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
   obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx (hne hpc)
   obtain ⟨x2, sb', _, _, z2, c2, r2, -, rfl, hk⟩ := row_of_sync sy2 hpc hpx (hne hpc) chE last nb

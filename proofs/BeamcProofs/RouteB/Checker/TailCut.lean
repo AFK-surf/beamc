@@ -34,7 +34,7 @@ theorem tail_exit {τ : Traj (edgeW P mabi) s0} {g : Nat} (F : FnFacts P g) {k k
     (h : TailAt (P.W g) cl (τ.st k) d y) (fl : y.2.2.1.step.val = cl.pB.steps.val.length + 1)
     (bnd : (τ.st k).m.pc = cl.pos.val + 3 → B P τ.st (k + 1)) :
     k' = k + 1 ∧ (τ.st k').func = g ∧ (τ.st k').m.pc = cl.pos.val + 4 := by
-  obtain ⟨⟨-, _, _, _, n, -, -, -, -, o3, -⟩, pos⟩ := h
+  obtain ⟨⟨-, -, _, n, -, -, o3, -⟩, pos⟩ := h
   have hpc : (τ.st k).m.pc = cl.pos.val + 3 := by
     rcases pos with ⟨-, h, -⟩ | ⟨h, -⟩
     · exact h
@@ -59,7 +59,7 @@ theorem tail_notCut {τ : Traj (edgeW P mabi) s0} {g : Nat} (F : FnFacts P g) {k
     (h : TailAt (P.W g) cl (τ.st k) d y) (fl : y.2.2.1.step.val = cl.pB.steps.val.length + 1)
     (bnd : (τ.st k).m.pc = cl.pos.val + 3 → B P τ.st (k + 1)) : ¬ AtCut P (τ.st k') := by
   obtain ⟨-, hf', hpc⟩ := tail_exit F hlt hin nB hf h fl bnd
-  obtain ⟨⟨-, _, _, _, _, -, -, -, -, -, o4⟩, -⟩ := h
+  obtain ⟨⟨-, -, _, _, -, -, -, o4⟩, -⟩ := h
   unfold AtCut
   rw [hf', hpc]
   rintro ⟨-, e, he, hp⟩

@@ -695,4 +695,9 @@ theorem FrInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
 
 end
 
+/-- **A function's x-entry** at the address `w`, of a function of the program with at most `CTX_X_MAX_ARGS` (256)
+parameters, the most its stub loads: where a resolver sends an indirect call or tail jump, besides `beamc_xret`. -/
+def XEntry (prog : Prog) (w : BitVec 64) : Prop :=
+  ∃ g, prog.funcAt w = some g ∧ g < prog.funcs.length ∧ prog.nparams g ≤ 256
+
 end BeamcProofs.RouteB.Checker.RunFrames
