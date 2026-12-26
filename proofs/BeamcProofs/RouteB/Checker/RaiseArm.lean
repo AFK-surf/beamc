@@ -104,8 +104,8 @@ theorem raise_clause (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
       some (.control (.throwException cls o (.constant .nil)))) (read : o.read σ1.frame.regs = some x)
     (nh : NoHandlers σ1) (h1 : c.pB.ri.args.val[1]? = some a1) (h2 : c.pB.ri.args.val[2]? = some a2)
     (hcls : exceptionClass cl = some cls) (class_ : (R.T.st k.1).m.regs a1.val = BitVec.ofNat 64 cl.val)
-    (reason : FullRepr (MachEv.heapView P.arch P.prog (R.T.st k.1)) ((R.T.st k.1).m.regs a2.val) x) :
-    RaiseTo P mabi R Stack σs k ev k' := by
+    (reason : FullRepr (MachEv.heapView P.arch P.prog (R.T.st k.1)) ((R.T.st k.1).m.regs a2.val) x)
+    (land : UnwStacked P mabi R Stack σ1 k'.1) : RaiseTo P mabi R Stack σs k ev k' := by
   obtain ⟨-, -, -, e4, e5, -⟩ := Sh g hg
   rw [e4, e5] at run
   rw [e5] at row
@@ -125,6 +125,6 @@ theorem raise_clause (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     exact MachEv.heapView_congr rfl rfl rfl
   exact raiseTo_of run er (UnwindArm.raise_arm (Stack := Stack) hP hA hRB hE hW CL fr0 hz thunk Sh T hg hhop he br ht hc
     hcal nres hs hL hops hpc h0 hpend hfr hk hres hopc hjmp (lowEnds_raise P.runtime P.code σ1 row read nh) hsem hcol
-    hbuf (by rw [a1']; exact class_ne hcls) (by rw [a1']; exact hxc hcls) (by rw [view, a2']; exact reason) htr)
+    hbuf (by rw [a1']; exact class_ne hcls) (by rw [a1']; exact hxc hcls) (by rw [view, a2']; exact reason) htr land)
 
 end BeamcProofs.RouteB.Checker.RaiseArm
