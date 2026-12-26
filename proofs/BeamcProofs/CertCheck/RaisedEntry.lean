@@ -452,7 +452,7 @@ theorem bif_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx W
   have syZ : SrcSync X pi 0 arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
     srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
   obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
-  obtain ⟨barz, hbz, hpz⟩ := pair_barrier_pairs hpb
+  obtain ⟨barz, hbz, hpz, -⟩ := pair_barrier_pairs hpb
   -- the pair's barrier is this one
   obtain ⟨-, -, -, bar0, hbS, hbT, -⟩ := barrier_lits R ht hy hs hpc hsg hi hte
   obtain ⟨vals, ar1, res, terms, -, -, -, hb1⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte

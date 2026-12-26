@@ -304,8 +304,8 @@ theorem not_inRes_succ {st : Nat → MachEv.State World} {i : Nat} (h : ¬ InRes
   rcases Nat.lt_or_ge j i with hj | hj
   · exact h ⟨j, hj, by omega, a⟩
   · obtain rfl : j = i := by omega
-    rw [a.1] at hc
-    cases hc
+    obtain ⟨⟨_, h1, -⟩, -⟩ := a
+    cases h1.symm.trans hc
 
 /-- An op the producer goes over is no runtime call. -/
 theorem goto_noCallee {g : Nat} {s : MachEv.State World} (T : TableOf P g)
@@ -581,9 +581,8 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
   · have hij : i < j ∧ j ≤ i + 4 := by omega
     rcases Nat.lt_or_ge i k with hik | hik
     · exact out ⟨i, hik, by omega, rs.1⟩
-    · have := (h i hik hij.1).call
-      rw [rs.1.1] at this
-      cases this
+    · obtain ⟨_, hc, -⟩ := rs.1.1
+      cases hc.symm.trans (h i hik hij.1).call
   · rcases Nat.lt_or_ge i k with hik | hik
     · refine R.prop (.inl ⟨i, hik, hu, fun m a b => .inl ?_⟩)
       rcases hall m a (by omega) with h | ⟨-, h⟩
@@ -595,9 +594,8 @@ theorem notB_of_passed {st : Nat → MachEv.State World} {k j : Nat} (R : Branch
         cases hc
   · rcases Nat.lt_or_ge i k with hik | hik
     · exact out ⟨i, hik, by omega, rs⟩
-    · have := (h i hik hi).call
-      rw [rs.1] at this
-      cases this
+    · obtain ⟨_, hc, -⟩ := rs.1
+      cases hc.symm.trans (h i hik hi).call
   · have hp := h i (by omega) (Nat.lt_succ_self i)
     rcases hi with ⟨h1, -⟩ | ⟨op, hop, he⟩
     · exact hp.np h1
@@ -629,7 +627,7 @@ theorem inRes_of {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf (P
       mach_verify.segprod.resolver_call_at ca.pB (P.W g).mf q0 = ok true →
       (τ.st j).func = g → (τ.st j).m.pc = q0.val → AtResolver P (τ.st j) := by
     intro j q0 f n hth hcall hres f0 p0
-    refine ⟨by rw [f0, p0]; simp [MachEv.AbiTable.calleeAt, hcall, thunk f hth], q0, p0, .inl ?_⟩
+    refine ⟨⟨_, by rw [f0, p0]; simp [MachEv.AbiTable.calleeAt, hcall, thunk f hth], .inl rfl⟩, q0, p0, .inl ?_⟩
     rw [f0]
     exact resolver_call_at_congr ok'.pb.2 hres
   rcases hop with ⟨reg, n, hop⟩ | ⟨reg, imm, hop⟩
@@ -842,9 +840,7 @@ theorem branchHop_of {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr ok'.pb.2 l).symm.trans hst
   have nT : ¬ TailRes (P.W g) c := by
-    rintro ⟨-, _, _, _, _, -, h, -⟩
-    rw [hop] at h
-    cases h
+    exact fun t => t.2.1.ne_jcc _ _ hop
   have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry := by
     rcases hpos with ⟨h, -⟩ | h | h
     · exact h
