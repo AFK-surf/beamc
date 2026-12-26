@@ -27,8 +27,8 @@ fn cut_build(raw: &[u8]) -> Result<CompiledProgram, CompileError> {
 fn equality_trim_and_raises_pass_the_cut_build() {
     let raw: &[u8] = include_bytes!("fixtures/flow_ops.beam");
     let code = decode_module(raw).unwrap().code;
-    // is_eq_exact, trim, badmatch, if_end, case_end, badrecord
-    for op in [43, 136, 72, 73, 74, 180] {
+    // is_eq_exact, is_ne_exact, trim, badmatch, if_end, case_end, badrecord
+    for op in [43, 44, 136, 72, 73, 74, 180] {
         assert!(code.iter().any(|i| i.opcode == op), "the fixture has no opcode {op}");
     }
     let out = cut_build(raw).unwrap_or_else(|e| panic!("CUT build ({}): {}", e.stage, e.message));
@@ -41,6 +41,11 @@ fn an_order_is_refused_at_the_encoding() {
     let raw: &[u8] = include_bytes!("fixtures/flow_cmp.beam");
     let code = decode_module(raw).unwrap().code;
     assert!([39, 40].iter().all(|op| code.iter().any(|i| i.opcode == *op)), "no is_lt or no is_ge");
+    // The gate's message also covers relocation windows, so the row itself is checked first.
+    let witness = ProgramWitness::default();
+    let (_, mach) = beamc_core::certified_selection(&[raw], TARGET, &witness)
+        .unwrap_or_else(|e| panic!("selection ({}): {}", e.stage, e.message));
+    assert!(format!("{mach:?}").contains("BifCmp"), "the selected code does not call BifCmp");
     let e = cut_build(raw).map(|_| ()).expect_err("an image that calls BifCmp is certified");
-    assert!(e.message.contains("reloc"), "refused by another check ({}): {}", e.stage, e.message);
+    assert!(e.message.contains("a runtime relocation outside the machine model's rows"), "refused by another check ({}): {}", e.stage, e.message);
 }
