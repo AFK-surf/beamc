@@ -34,7 +34,7 @@ def F0Src : beam.BeamArg → Prop
   | _ => False
 
 /-- A `make_fun3` free variable of F0: an x register, an atom, `[]`, a small integer or a module
-literal; not a y register (`narrow_src_x`). -/
+literal; not a y register (the narrow check takes any source: `makeFunWideShape`). -/
 def F0SrcX : beam.BeamArg → Prop
   | .XReg _ | .Atom _ | .Nil | .LiteralRef _ => True
   | .LiteralInt v => ssa.program.small_fits v = ok true
@@ -55,8 +55,7 @@ theorem F0CmpSrc.src {a : beam.BeamArg} (h : F0CmpSrc a) : F0Src a := by
 
 /-- A scalar operand of an F0 instruction: `u`, an atom, `[]`, an integer, a plain x or y register,
 a label, a module literal, the alloc list of a heap need (`test_heap`, `allocate_heap`) or an x
-register with a type hint (no float register: `compute_layout` counts x and y registers only; a
-typed y register waits for the frame family). -/
+register with a type hint (no float register: `compute_layout` counts x and y registers only). -/
 def F0Leaf : beam.BeamArg → Prop
   | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .YReg _ | .Label _ | .LiteralRef _
   | .AllocList _ => True
@@ -131,7 +130,7 @@ def callExtOnlyShape (ins : beam.BeamInstr) : Prop :=
   ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255
 
 /-- `make_fun3 Index Dst [Free...]`: a FunT index, an x register destination, and a list of
-free variables, each an F0 source (`ssa::program::make_fun_narrow`). -/
+free variables, each an F0 source (`ssa::program::make_fun_narrow` takes more: `makeFunWideShape`). -/
 def makeFunShape (ins : beam.BeamInstr) : Prop :=
   ∃ (i : U64) (r : U32) (l : alloc.vec.Vec beam.BeamArg), ins.args.val = [.Unsigned i, .XReg r, .List l] ∧
     ∀ a ∈ l.val, F0SrcX a
@@ -178,7 +177,7 @@ def F0SwitchKey : beam.BeamArg → Prop
   | .Unsigned n => n.val < 2 ^ 59
   | _ => False
 
-/-- `a` is x register `r`, plain or with a type hint: a select's subject (`x_subject`). -/
+/-- `a` is x register `r`, plain or with a type hint: an F0 select's subject (`reg_subject` takes y registers too: `selectWideShape`). -/
 def XSubject (a : beam.BeamArg) (r : U32) : Prop :=
   a = .XReg r ∨ ∃ hint, a = .TypedReg r false hint
 
@@ -202,6 +201,23 @@ def selectValShape (ins : beam.BeamInstr) : Prop :=
     ins.args.val = [a, .Label f, .List items] ∧ XSubject a r ∧ f.val ≠ 0 ∧ items.val.length % 2 = 0 ∧ 4 ≤ items.val.length ∧
     ∀ (k : Nat) (hk : k < items.val.length),
       (k % 2 = 0 → F0SwitchKey items.val[k]) ∧ (k % 2 = 1 → ∃ l : U32, items.val[k] = .Label l ∧ l.val ≠ 0)
+
+/-- A switch's operands with a subject that meets `subject`; otherwise `selectValShape`. The certified
+build takes any register (`LiftAdmitWide.selectWideShape`). -/
+def selectShape (subject : beam.BeamArg → Prop) (ins : beam.BeamInstr) : Prop :=
+  ∃ (a : beam.BeamArg) (f : U32) (items : alloc.vec.Vec beam.BeamArg),
+    ins.args.val = [a, .Label f, .List items] ∧ subject a ∧ f.val ≠ 0 ∧ items.val.length % 2 = 0 ∧ 4 ≤ items.val.length ∧
+    ∀ (k : Nat) (hk : k < items.val.length),
+      (k % 2 = 0 → F0SwitchKey items.val[k]) ∧ (k % 2 = 1 → ∃ l : U32, items.val[k] = .Label l ∧ l.val ≠ 0)
+
+theorem selectShape.any {subject : beam.BeamArg → Prop} {ins : beam.BeamInstr} (h : selectShape subject ins) :
+    selectShape (fun _ => True) ins := by
+  obtain ⟨a, f, items, args, _, rest⟩ := h
+  exact ⟨a, f, items, args, trivial, rest⟩
+
+theorem selectValShape.any {ins : beam.BeamInstr} (h : selectValShape ins) : selectShape (fun _ => True) ins := by
+  obtain ⟨a, _, f, items, args, _, rest⟩ := h
+  exact ⟨a, f, items, args, trivial, rest⟩
 
 /-! ### The table -/
 
