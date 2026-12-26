@@ -174,8 +174,7 @@ theorem callsMade_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : Bea
     have := (DecodeProj.first_untabled_module_ok ht tge k hk).1
     rwa [(List.getElem?_eq_some_iff.mp atModule).2] at this
   -- the instruction's shape
-  have f0 := (Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).admitted_at op (by decide)
-  obtain ⟨i', r, l', argsEq, _⟩ := f0.makeFun op
+  obtain ⟨i', dst, l', argsEq, _⟩ := (Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).makeFun op
   rw [argsEq] at at0 at2
   simp only [List.getElem?_cons_zero, Option.some.injEq] at at0
   subst at0
@@ -184,7 +183,7 @@ theorem callsMade_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : Bea
   subst at2
   simp only [BeamcCore.Lift.ssa.lift.uval] at i0
   obtain rfl : i' = i := Result.ok_injective i0
-  obtain ⟨fe', fe'At, captured⟩ := tab.makeFunFits ins mem (by rw [op]; rfl) i' (.XReg r) l' argsEq
+  obtain ⟨fe', fe'At, captured⟩ := tab.makeFunFits ins mem (by rw [op]; rfl) i' dst l' argsEq
   have castEq : (UScalar.cast .Usize i').val = i'.val := by
     have bound := (List.getElem?_eq_some_iff.mp fe'At).1
     have big : m.funs.val.length ≤ Usize.max := m.funs.property

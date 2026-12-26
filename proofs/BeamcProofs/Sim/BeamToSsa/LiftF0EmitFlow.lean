@@ -228,7 +228,8 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   simp only [wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl
   iterate 15 exact emit_typeTest (by simp [typeTestOps])
   · rw [show (58#u16 : U16).val = 58 by simp]; exact emit_testArity
   · rw [show (159#u16 : U16).val = 159 by simp]; exact emit_isTaggedTuple
@@ -249,6 +250,18 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   · rw [show (7#u16 : U16).val = 7 by simp]; exact emit_callExt
   · rw [show (8#u16 : U16).val = 8 by simp]; exact emit_callExtLast
   · rw [show (169#u16 : U16).val = 169 by simp]; exact emit_swap
+  · rw [show (64#u16 : U16).val = 64 by simp]; exact emit_move
+  · rw [show (171#u16 : U16).val = 171 by simp]
+    refine emit_makeFun fun ins shape => ?_
+    obtain ⟨_, _, _, args, _⟩ : makeFunWideShape ins := by simpa [wideShape, bifOpcodes] using shape
+    exact ⟨_, _, _, args⟩
+  · rw [show (59#u16 : U16).val = 59 by simp]
+    refine emit_selectVal.mono fun ins shape => selectShape.any (subject := Frontend.IsReg) ?_
+    simpa [wideShape, bifOpcodes, selectWideShape] using shape
+  · rw [show (60#u16 : U16).val = 60 by simp]
+    refine emit_selectArity.mono fun ins shape => selectShape.any (subject := Frontend.IsReg) ?_
+    simpa [wideShape, bifOpcodes, selectWideShape] using shape
+  · exact emit_typeTest (by simp [typeTestOps])
 
 /-- One accepted instruction keeps the rows good and the frame. A raise may be in any
 block (`F0TermOk`), so `raiseAt` is not needed by any opcode. -/
