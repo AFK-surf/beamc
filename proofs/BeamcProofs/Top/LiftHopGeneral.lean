@@ -21,14 +21,19 @@ lift) and meets `ProgramShape`, on a runtime with the linkage's atoms and exactl
 * `untyped`: a `bs_match` command list with a typed register (`BSM-CMD-UNTYPED`: none in the 1865 OTP
   functions with `bs_match`).
 
-Clauses with no concrete witness of their own yet: `tabled` (nor has opcode 67), `bifImports`, `ranges`,
-`selectKeys`, `overrides` and `sends`; for every program `check_narrow` accepts they are theorems. The witness
-of `tries` (`LabelNotTryBlock.TryLabels`) is a program without a `try_case`, so it shows that clause only
-trivially, and `untyped` is met trivially by every program `check_narrow` accepts today, which has no
-`bs_match`.
+`Top/LiftHopReceiveWitness.lean` (outside this file's import closure) shows a compiled program with a protected
+call and a `receive ... after` that meets every premise of `liftHop_of_shape` at once, and proves its source safe, so
+the hop itself holds from `rt:f(v)` for every term `v`. That program has a `try_case` at its landing and four functions
+cut by `ranges`. The other clauses hold there for want of what they are about, so they have no witness of their own:
 
-No concrete program with a `receive` (with an `after` clause or without) or a protected call is shown yet to
-meet all the premises of `liftHop_of_shape` together; the narrow hop has neither.
+* of `ProgramShape`: `bifImports`, `untyped`, `selectKeys`, `sends`; in `tabled` the lambdas, the records and that no
+  two modules share a name (there is one module); `overrides` (no closed-world override is of a module named `rt`, so
+  no override has to be shadowed);
+* of `RealLift`: `tailExact` (no closure call); in `inFragment` every instruction group but `timeout` (22), and the
+  uniqueness of records and lambdas; the literal table is empty.
+
+For every program `check_narrow` accepts the clauses of `ProgramShape` are theorems. Opcode 67 (`set_tuple_element`) has
+no witness either.
 
 Two states after a suspension need not agree (`StatesAgree`): at a `wait_timeout` the target waits at its
 `recvWait`, past the instructions that read and check the timeout. The coverage relates them by
