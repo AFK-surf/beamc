@@ -46,6 +46,15 @@
 #     `RaiseAccepted.lean`, with the rules of `CertCheck/VecFold.lean` (vectors; bound proofs as lemmas), and
 #     `Top/RaiseWitness.lean` (CUT-WITNESS: STEP-RAISED, WHOLE-STEP, lead 2026-12-25): the same of
 #     `g(a) -> a. f(X) -> g(X), ok.`, whose run on `f(error)` raises.
+#   - `Top/Rt/Atoms32A.lean`, `Top/Rt/Atoms32B.lean`, `Top/Rt/Atoms32C.lean`, `Top/Rt/Atoms64A.lean`,
+#     `Top/Rt/Atoms64B.lean`, `Top/Rt/Atoms64C.lean`, `Top/Rt/DecodeChunks.lean`, `Top/Rt/DecodeCode.lean`,
+#     `Top/Rt/DecodeTerms.lean`, `Top/Rt/DecodeValid.lean`, `Top/Rt/F0.lean`, `Top/Rt/F0Analysis.lean`,
+#     `Top/Rt/F0Effects.lean`, `Top/Rt/F0EmitA.lean`, `Top/Rt/F0EmitB.lean`, `Top/Rt/F0Verify.lean`, `Top/Rt/F1.lean`,
+#     `Top/Rt/F2.lean`, `Top/Rt/F3.lean`, `Top/Rt/Lift.lean`, `Top/Rt/Prepare.lean`, `Top/Rt/Run.lean` and
+#     `Top/Rt/Tables.lean`, with the rule of `Top/Rt/Bifs.lean` (LIFT-HOP, lead 2026-12-26: these files only, not the
+#     directory), for `Top/LiftHopReceiveWitness.lean`: `decode_module`, `lift_prepare`, `lift_program` and `scan_functions` evaluated
+#     on `rt.beam` (`f(X) -> try g(X) catch _:_ -> receive M -> M after 10 -> ok end end. g(a) -> ok.`), which meets
+#     every premise of `liftHop_of_shape`.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
