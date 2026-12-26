@@ -192,10 +192,9 @@ theorem absorb_direct {X : CutCtx World} {W : SegCalls} {y : WState} {pin : Entr
   obtain ⟨-, _, c0, d, -, -, hc0, ha, -⟩ := hT
   rw [hc] at hc0
   cases hc0
-  rcases ha with ⟨h, -⟩ | ⟨⟨-, f', k, _, _, hf, hop', -⟩, -⟩ | ⟨⟨-, ⟨_, _, hop'⟩, -⟩, -⟩
+  rcases ha with ⟨h, -⟩ | ⟨⟨-, ho, -⟩, -⟩ | ⟨⟨-, ⟨_, _, hop'⟩, -⟩, -⟩
   · exact ⟨d, h⟩
-  · rw [hop] at hop'
-    cases hop'
+  · rcases ho with ⟨f', k, hf, hop'⟩ | ⟨k, hop'⟩ <;> cases hop.symm.trans hop'
     exact (packed_ne direct hf).elim
   · cases hop.symm.trans hop'
 

@@ -153,9 +153,9 @@ theorem absorb_event {W : SegCalls} {X : CutCtx World} {pin : EntryPin} {ci : Us
   obtain ⟨-, _, c0, d, -, -, hc0, hpos, -⟩ := id ht
   rw [S.call] at hc0
   cases hc0
-  rcases hpos with ⟨h, -⟩ | ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ | ⟨⟨hr, -, b1, hb1, hk1⟩, -⟩
+  rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨hr, -, b1, hb1, hk1⟩, -⟩
   · exact ⟨d, h⟩
-  · cases hj.symm.trans h
+  · exact (h.ne_jcc _ _ hj).elim
   · exfalso
     rcases AheadStay.kind_cases S I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩
     · cases hr.symm.trans h1

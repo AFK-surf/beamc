@@ -1320,9 +1320,8 @@ fn narrow_arg(a: &BeamArg) -> bool {
 }
 
 // Reminder of a HARD GATE (lead and Fable, 12-17): `test_heap`'s alloc list is admitted, so erlc's
-// closures reach the linear check, which still refuses MakeFun; the gate itself is at
-// R-RT-MakeFun in `mach_verify/linear/table.rs` (`closure_rows::check_linked_keys_unique`): read
-// it before admitting MakeFun.
+// closures reach the linear check, which refuses them, or the cut check, which takes them; the gate is at
+// R-RT-MakeFun in `mach_verify/linear/table.rs` (`closure_rows::check_linked_keys_unique`).
 fn narrow_args(args: &[BeamArg]) -> bool {
     let mut all = true;
     let mut k = 0;
@@ -1590,11 +1589,13 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 /// runtime unwraps those before the export table, `resolve_call`), or a caught `send`. `refused_block` also refuses a
 /// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
 /// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
-/// kept, across modules too, unless its callee's name resolves BIF first (`bif_named_callee`).
+/// kept, across modules too, unless its callee's name resolves BIF first (`bif_named_callee`); so
+/// is a closure (`MakeFun`).
 fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
         SsaInstr::CallDirect { callee, .. } => bif_named_callee(lifted, *callee),
+        SsaInstr::MakeFun { callee, .. } => bif_named_callee(lifted, *callee),
         SsaInstr::ConstSmall { dst, .. } => {
             let d = dst.0 as usize;
             if d < val_types.len() {
@@ -1675,11 +1676,12 @@ fn cmp_row_ok(val_types: &[ValType], dsts: &[ValId], no_fail: bool) -> bool {
     }
 }
 
-/// A direct call's callee (`CallDirect`, `TailCallDirect`) whose own name (its module, function and
-/// arity) is shadowed (`export_shadowed`: BIF first, or an `is_override_shadowed` override), or a
+/// A direct call's callee (`CallDirect`, `TailCallDirect`) or a closure's function (`MakeFun`) whose
+/// own name (its module, function and arity) is shadowed (`export_shadowed`: BIF first, or an `is_override_shadowed` override), or a
 /// callee outside the program's functions (fail-closed). OTP's loader replaces a BIF's stub by the
 /// BIF (and rewrites `erlang:hibernate/0`'s recursive stub), so a local call to such a function
-/// would run the BIF under OTP and the stub's body here (`LOCAL-CALL-BIF-STUB`). A cross-module
+/// would run the BIF under OTP and the stub's body here (`LOCAL-CALL-BIF-STUB`), and so would a call
+/// of `fun f/1` over it, for which `erlc` makes a closure of the stub itself. A cross-module
 /// direct call never names such a function (`visible_exports` drops its export), so this refuses
 /// the local calls to it. Scope narrowing: for the direct-BIF overrides of Erlang wrappers
 /// (`DIRECT_FAST_BIFS`, `erlang:system_monitor/0,1,2`) OTP runs the module's Erlang code too, so
@@ -2742,7 +2744,7 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
 ///   values and pairwise distinct keys (`map_keys_distinct`), bitstrings within their bytes, no
 ///   native record);
-/// - no direct call names a function whose own name resolves BIF first (`bif_named_callee`,
+/// - no direct call and no closure names a function whose own name resolves BIF first (`bif_named_callee`,
 ///   `LOCAL-CALL-BIF-STUB`);
 /// - every function range passes `range_ok` (`F0-FUNCTION`), and no module exports a closed-world
 ///   override name (a module named `erlang` is accepted);
@@ -2779,7 +2781,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send, local call to a BIF-named function, non-Term constant or primitive row in the certified build"));
+        return Err(lerr("fallback apply, apply builtin, caught send, local call to or closure over a BIF-named function, non-Term constant or primitive row in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
@@ -3715,11 +3717,11 @@ mod local_bif_call_tests {
         }
     }
 
-    /// LOCAL-CALL-BIF-STUB: a direct call (and a direct tail call) whose callee's own name resolves
-    /// BIF first (an OTP BIF or a direct-BIF override) is refused; any other callee is kept; a
+    /// LOCAL-CALL-BIF-STUB: a direct call (and a direct tail call, and a closure) whose callee's own
+    /// name resolves BIF first (an OTP BIF or a direct-BIF override) is refused; any other callee is kept; a
     /// callee outside the program's functions is refused (fail-closed).
     #[test]
-    fn direct_calls_to_bif_named_functions_are_refused() {
+    fn direct_calls_to_and_closures_over_bif_named_functions_are_refused() {
         let names = ["lists", "reverse", "m", "f", "binary", "bin_to_list"];
         let p = SsaProgram {
             atom_table: names.iter().map(|n| String::from(*n)).collect(),
@@ -3731,6 +3733,11 @@ mod local_bif_call_tests {
         assert!(!refused_instr(&p, &[], &call(1)));
         assert!(refused_instr(&p, &[], &call(2)));
         assert!(refused_instr(&p, &[], &call(3)));
+        let closure = |c: u32| SsaInstr::MakeFun { dst: ValId(0), callee: FuncId(c), free: alloc::vec![] };
+        assert!(refused_instr(&p, &[], &closure(0)));
+        assert!(!refused_instr(&p, &[], &closure(1)));
+        assert!(refused_instr(&p, &[], &closure(2)));
+        assert!(refused_instr(&p, &[], &closure(3)));
         let tail = |c: u32| SsaBlock {
             id: BlockId(0),
             params: alloc::vec![],

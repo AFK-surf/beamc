@@ -2031,7 +2031,7 @@ fn all_located(fx: &Fx, i: usize, vs: &[ValId]) -> bool {
 /// (`ctx` implicit: the native thunk reads the pinned register), `CallRt MakeFun` naming a safepoint, and the next row
 /// right after the call, where `dst` is in `CRET` and every other value it locates survives the
 /// call (`CallSafe`: a root CSR or slot, or a stable immediate) where the moves read it from here.
-// Not yet called: MakeFun's row: checked by `check_row` once the Lean row is in (12-21, U-RT-FUN-ROWS); until then MakeFun has no row and the certified build refuses it.
+// Not yet called: `check_row` has no case for `MakeFun`, so the strict build refuses it (`silent_row`); the cut route does not read this.
 #[allow(dead_code)]
 fn make_fun_row(fx: &Fx, prog: &LowProgram, i: usize, dst: ValId, callee: u32, free: &[ValId]) -> Result<(), u16> {
     let ci = callee as usize;
@@ -2943,6 +2943,14 @@ fn is_packed_call(op: &MachOp) -> bool {
     }
 }
 
+/// A resolver's call: the packed thunk's, or `ApplyMfa` with the name in registers.
+fn is_resolver_call(op: &MachOp) -> bool {
+    match op {
+        MachOp::CallRt { sym, .. } => *sym == RtSym::ApplyMfa,
+        _ => is_packed_call(op),
+    }
+}
+
 fn is_cmp_zero(op: &MachOp, r: u8) -> bool {
     match op {
         MachOp::CmpRI { a, imm } => *a == r && *imm == 0,
@@ -2964,20 +2972,23 @@ fn is_jcc_eq(op: &MachOp) -> bool {
     }
 }
 
-/// Ops `k`, `k + 1`, `k + 2` are the packed-MFA resolver's call, the test of its answer in `cret` and
-/// the branch on a raise: `CallFunc ApplyMfaPacked; CmpRI cret, 0; Jcc Eq _`.
+/// Ops `k`, `k + 1`, `k + 2` are an MFA resolver's call (`is_resolver_call`), the test of its answer in
+/// `cret` and the branch on a raise: `resolver; CmpRI cret, 0; Jcc Eq _`.
 fn resolver_head(ops: &[MachOp], cret: u8, k: usize) -> bool {
     if k + 2 >= ops.len() {
         return false;
     }
-    is_packed_call(&ops[k]) && is_cmp_zero(&ops[k + 1], cret) && is_jcc_eq(&ops[k + 2])
+    is_resolver_call(&ops[k]) && is_cmp_zero(&ops[k + 1], cret) && is_jcc_eq(&ops[k + 2])
 }
 
-/// Reason 105 at op `k`: an indirect call or jump goes through `cret` at the end of a packed
-/// resolver's call, `resolver_head; CallInd cret` or `resolver_head; FrameExit; TailJmpInd cret`.
+/// Reason 105 at op `k`: an indirect call or jump goes through `cret` at the end of a
+/// resolver's call, `resolver_head; CallInd cret` (the packed resolver only) or
+/// `resolver_head; FrameExit; TailJmpInd cret`.
 fn ind_jump_ok(ops: &[MachOp], cret: u8, k: usize) -> bool {
     match &ops[k] {
-        MachOp::CallInd { reg, .. } => *reg == cret && k >= 3 && resolver_head(ops, cret, k - 3),
+        MachOp::CallInd { reg, .. } => {
+            *reg == cret && k >= 3 && is_packed_call(&ops[k - 3]) && resolver_head(ops, cret, k - 3)
+        }
         MachOp::TailJmpInd { reg } => {
             *reg == cret && k >= 4 && is_frame_exit(&ops[k - 1]) && resolver_head(ops, cret, k - 4)
         }
@@ -2985,7 +2996,7 @@ fn ind_jump_ok(ops: &[MachOp], cret: u8, k: usize) -> bool {
     }
 }
 
-/// Reason 105: every indirect jump ends a packed resolver's call (`segprod`'s `resolver_call_at` /
+/// Reason 105: every indirect jump ends a resolver's call (`segprod`'s `resolver_call_at` /
 /// `tail_mfa_at`, the only shapes it takes), so it goes where the resolver's answer says and none is a
 /// jump-table dispatch.
 fn ind_jumps_ok(fx: &Fx) -> bool {
@@ -4431,6 +4442,16 @@ mod struct_tests {
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![ind(0)]), Ok(()));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![exit.clone(), tail.clone()]), Ok(()));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![exit.clone(), MachOp::TailJmpInd { reg: 1 }]), Err(105));
+        // The resolver that takes the name in registers, tail calls only, and a runtime call that is none.
+        let by = |sym, last: alloc::vec::Vec<MachOp>| {
+            let mut body = alloc::vec![MachOp::CallRt { sym, safepoint: 0 }, test0(0), MachOp::Jcc { cond: Cond::Eq, label: 2 }];
+            body.extend(last);
+            body.extend([MachOp::Trap, MachOp::Label(2), MachOp::Trap]);
+            checked(&probe, body, 8)
+        };
+        assert_eq!(by(crate::mach::RtSym::ApplyMfa, alloc::vec![exit.clone(), tail.clone()]), Ok(()));
+        assert_eq!(by(crate::mach::RtSym::ApplyMfa, alloc::vec![ind(0)]), Err(105));
+        assert_eq!(by(crate::mach::RtSym::ApplyFun, alloc::vec![exit.clone(), tail.clone()]), Err(105));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![ind(1)]), Err(105));
         assert_eq!(resolver(test0(1), Cond::Eq, alloc::vec![ind(0)]), Err(105));
         assert_eq!(resolver(test0(0), Cond::Ne, alloc::vec![ind(0)]), Err(105));

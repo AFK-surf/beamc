@@ -72,11 +72,16 @@ theorem rt_row_call_bar {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
   intro k ws hr
   dsimp only at hr
   subst hr
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
-  rcases h with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩
+  obtain ⟨_, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
+  rcases h with ⟨_, _, _, _, _, ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩⟩ |
+    ⟨_, _, h⟩
   · cases h
     exact ⟨_, _, _, _, rfl⟩
   · exact prim_query_call_bar h k ws rfl
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, h⟩ :=
+      BeamcProofs.RouteB.E2.arith_call_ok h
+    cases h
+    exact ⟨_, _, _, _, rfl⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **What a `CallRt` hands back is a `Barrier`**, but at a collection. -/
@@ -98,6 +103,7 @@ theorem callRt_bar {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.ve
          obtain ⟨x, hx, h2⟩ := h
          (first
            | (have hso := rt_row_call_bar hx)
+           | (have hso := apply_mfa_tail_bar hx)
            | skip)
          (try simp only [uncurry_eq] at h2)
          (try simp only at h2)
@@ -258,7 +264,7 @@ theorem silent_call (ne : NoErr (W.C ci)) (nt : ¬ TailRes W c) :
     subst ho
     exact .inr ⟨.inl ⟨n, hop⟩, first_ hr hp⟩
   | CallFunc f n =>
-    rcases rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, f', n', htt, hop'⟩
+    rcases rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · exfalso
       rw [hop] at e
       have hlen := one_op_len_CallFunc e _ hr (fun h => by cases h)
@@ -271,7 +277,7 @@ theorem silent_call (ne : NoErr (W.C ci)) (nt : ¬ TailRes W c) :
         have hlt := (List.getElem?_eq_some_iff.mp hb).1
         rw [hlen] at hlt
         omega
-    · exact (nt (tailRes_of hr htt hop')).elim
+    · exact (nt (tailRes_of hr ho)).elim
   | CallRt sym n =>
     by_cases hy : sym = .Yield
     · subst hy
@@ -287,8 +293,14 @@ theorem silent_call (ne : NoErr (W.C ci)) (nt : ¬ TailRes W c) :
       obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e
       subst ho
       exact .inr ⟨.inr (.inr (.inl ⟨n, hop⟩)), first_ hr hp⟩
+    by_cases hm : sym = .ApplyMfa
+    · subst hm
+      rcases rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
+      · rw [hop] at e
+        exact absurd hr (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
+      · exact (nt (tailRes_of hr ho)).elim
     rw [hop] at e
-    exact (hs (np hop (by simp [PairOp, hy, hg])) (StepBar.not_sil (callRt_bar hy hg e))).elim
+    exact (hs (np hop (by simp [PairOp, hy, hg, hm])) (StepBar.not_sil (callRt_bar hy hg e))).elim
   | _ => exact .inl fun _ _ => rfl
 
 end Producer

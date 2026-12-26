@@ -1,6 +1,5 @@
 import BeamcProofs.RouteB.Checker.WalkPos
-import BeamcProofs.RouteB.Checker.MacroPred
-import BeamcProofs.RouteB.E2.ApplyMfaProd
+import BeamcProofs.RouteB.Checker.ResolverOp
 import BeamcProofs.CertCheck.SegprodFold
 
 /-!
@@ -166,12 +165,12 @@ structure TableOf (P : WProg World) (g : Nat) : Prop where
   noErr : ∀ (ci : Usize), ci.val < (P.X g).segs.val.length → NoErr ((P.W g).C ci)
 
 /-- **What a run's resolvers do**: the packed thunk is the resolver's, `beamc_xret` is no function entry,
-and a resolver that returned gave it back (`xret`, a named premise: LV's `event`). -/
+and a packed resolver that returned gave it back (`xret`, a named premise: LV's `event`). -/
 structure ResolverOk (P : WProg World) (st : Nat → MachEv.State World) (n : Nat) : Prop where
   thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
     P.tbl.thunkOf f.val = some .applyMfaPacked
   noEntry : P.prog.funcAt P.prog.xret = none
-  xret : ∀ i, i < n → Resolved P st i → (st (i + 1)).m.regs P.arch.retReg = P.prog.xret
+  xret : ∀ i, i < n → Resolved P st i → AtPacked P (st i) → (st (i + 1)).m.regs P.arch.retReg = P.prog.xret
 
 /-- **No segment has a step at a folded check** (`folded` of `absorbedAt_of`). -/
 theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World}
@@ -202,7 +201,8 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked)
     (noEntry : P.prog.funcAt P.prog.xret = none)
-    (xr : ∀ j, i = j + 3 → Resolved P τ.st j → (τ.st (j + 1)).m.regs P.arch.retReg = P.prog.xret)
+    (xr : ∀ j, i = j + 3 → Resolved P τ.st j → AtPacked P (τ.st j) →
+      (τ.st (j + 1)).m.regs P.arch.retReg = P.prog.xret)
     {g : Nat} (T : TableOf P g) {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize} {reg : U8}
     {k : U32} (hf : (τ.st i).func = g) (hp : (τ.st i).m.pc = ca.pos.val) (hr : ca.r = .Ok (.Goto q))
     (ok' : CallOk (P.W g).p0 ca) (hop : ca.op = .CallInd reg k) :
@@ -227,14 +227,14 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
     rw [hcr] at ne
     simpa using ne
   have rs : Resolved P τ.st j :=
-    ⟨⟨by rw [f0, p0]; exact hcal, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩
-  have hx := xr j rfl rs
+    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩
+  have hx := xr j rfl rs (by unfold AtPacked; rw [f0, p0]; exact hcal)
   -- the resolver returns to the compare
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' (by rw [f0, p0]; exact hcal)
     (τ.step j (hin.le (by omega)))
   unfold MachEv.RowSat at hrow
   obtain ⟨hresu, -⟩ := hrow
-  rw [hP.next] at hresu
+  rw [hP.next _ (.inl rfl)] at hresu
   obtain ⟨p1, f1, -⟩ := hresu
   rw [p0] at p1
   rw [f0] at f1
@@ -283,7 +283,7 @@ theorem absorbed_inside (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : 
     (hin : InLen τ.len (i + 1)) (nb : ¬ B P τ.st (i + 1)) : AbsorbedAt P τ.st g i :=
   absorbedAt_of hin T.code T.below T.uniq
     (fun _ _ _ _ hf hp hr ok' hop => indirect_of hP h0 hz hin R.thunk R.noEntry
-      (fun j e rs => (nb (.inr (.inr (.inl ⟨j, rs, .inl (by omega)⟩)))).elim) T hf hp hr ok' hop)
+      (fun j e rs _ => (nb (.inr (.inr (.inl ⟨j, rs, .inl (by omega)⟩)))).elim) T hf hp hr ok' hop)
     (fun _ _ _ _ hf hp hr np ok' hop => not_produced_of_fold T hf hp hr np ok' hop)
 
 /-- **After a tail resolver's `FrameExit` / `TailJmpInd`** the run is at a boundary. -/
@@ -295,16 +295,13 @@ theorem tail_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frame
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (ok' : CallOk (P.W g).p0 c) {d : I64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} (tl : TailAt (P.W g) c (τ.st k) d y) :
     B P τ.st (k + 1) := by
-  obtain ⟨⟨hr, func, k1, _, _, hth, hop, -⟩, hpos⟩ := tl
-  have e := c.eq
-  rw [hr, hop] at e
-  obtain ⟨_, _, m, f, n1, -, -, -, -, ht, -⟩ := BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hth e
-  have ht1 : mach_verify.segprod.tail_mfa_at c.pB (P.W g).mf c.pos = ok true := by
-    refine Eq.trans ?_ ht
-    exact (tail_mfa_at_congr (p := c.pB) ⟨rfl, rfl, rfl, rfl⟩ _ _).symm
+  obtain ⟨tr, hpos⟩ := tl
+  have ht1 := tailRes_mfa tr
   have ht0 : mach_verify.segprod.tail_mfa_at (P.W g).p0 (P.W g).mf c.pos = ok true :=
     (tail_mfa_at_congr ok'.pb.2 _ _).symm.trans ht1
-  exact after_tail hP h0 hz hin code hf (by rw [c.atOp, hop]) (thunk func hth) ht0
+  obtain ⟨cal, hcal, hcr⟩ := ResolverOp.callee_of_resOp thunk tr.2.1
+    (show P.prog.opAt g c.pos.val = some c.op by simp [MachEv.Prog.opAt, code, c.atOp])
+  exact after_tail hP h0 hz hin code hf hcal hcr ht0
     (hpos.imp (fun h => h.2.1) fun h => h.2.1)
 
 variable {σ0 : State World}

@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.EventTgt
 import BeamcProofs.RouteB.Checker.FollowStub
+import BeamcProofs.RouteB.Checker.RunInd
 import BeamcProofs.RouteB.E2.AdmittedF0
 import BeamcProofs.RouteB.E2.ApplyMfaRun
 import BeamcProofs.RouteB.E2.CallRun
@@ -49,13 +50,20 @@ def Admitted (atoms : Slice String) (m f n : U32) : Prop :=
     mach_verify.linear.table.f0_builtin dm df (UScalar.cast .Usize n) = ok true
 
 /-- **The resolver's row and names** (of the program): the row reads the key's three 16-bit fields (`Top`'s
-`unpackMfa`), the producer's atoms have the program's names, and the packed thunk's id is the resolver's only. -/
+`unpackMfa`), the producer's atoms have the program's names, and the packed thunk's id is the resolver's only; the
+resolver of terms (`CallRt ApplyMfa`) reads the same export table, whose addresses are x-entries. -/
 structure Keys (P : WProg World) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   sem : (P.tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed unpack) exportOf
   unpack : ∀ w, unpack w = some (w.toNat % 65536, w.toNat / 65536 % 65536, w.toNat / 4294967296 % 65536)
   atoms : ∀ g, g < P.nfun → ∀ i s, (P.W g).atoms.val[i]? = some s → P.prog.atomName i = s
   uniq : ∀ f : U32, P.tbl.thunkOf f.val = some .applyMfaPacked → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f
+  terms : (P.tbl.row (.rt .ApplyMfa)).sem = .applyMfa .terms exportOf
+  entries : ∀ m f a w, exportOf m f a = some w → RunFrames.XEntry P.prog w
+
+/-- What `RunInd` asks of the resolvers' rows. -/
+theorem Keys.rows {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (K : Keys P unpack exportOf) : RunInd.ResolverRows P.prog P.tbl unpack exportOf := ⟨K.sem, K.terms, K.entries⟩
 
 /-- **What the producer read at a resolver**: argument 1's register, the constant it found there, its decoding, and
 that the target is admitted. -/
@@ -115,7 +123,7 @@ theorem key_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : N
     (fun cal h => by
       rw [hp, hc] at h
       cases h
-      rw [hP.next]
+      rw [hP.next _ (.inl rfl)]
       exact fun e => by cases e)
   have ha : P.arch.arg (τ.st i).m 1 = k.bv := by
     have e : P.arch.cArgs[1]? = some a1.val := by
@@ -126,15 +134,15 @@ theorem key_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : N
     exact v mm lr
   exact ⟨m.val, fn.val, n.val, by rw [ha, K.unpack, mfaDecode_vals h3], f0Builtin_of_check (K.atoms _ hg) h4⟩
 
-/-- **A resolver that returned gave back `beamc_xret`.** -/
+/-- **A packed resolver that returned gave back `beamc_xret`.** -/
 theorem xret_at {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys P unpack exportOf) {τ : Traj (edgeW P mabi) s0} {i : Nat} (hin : InLen τ.len (i + 1))
-    (hr : Resolved P τ.st i)
+    (hr : Resolved P τ.st i) (hpk : AtPacked P (τ.st i))
     (key : ∃ m f n, unpack (P.arch.arg (τ.st i).m 1) = some (m, f, n) ∧
       F0Builtin (P.prog.atomName m) (P.prog.atomName f) n) :
     (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret := by
   obtain ⟨m, f, n, hu, hb⟩ := key
-  obtain ⟨-, sat⟩ := BeamcProofs.Sim.F0.step_call' hr.1.1 (τ.step i hin)
+  obtain ⟨-, sat⟩ := BeamcProofs.Sim.F0.step_call' hpk (τ.step i hin)
   rcases BeamcProofs.RouteB.E2.applyMfa_builtin_ret sat K.sem hu hb with ⟨h, -⟩ | ⟨h, -⟩
   · exact h
   · exact absurd h hr.2
@@ -189,8 +197,8 @@ theorem xret_owed {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf 
       cl.pB.ri.args.val.map (·.val) = P.arch.cArgs)
     (τ : Traj (edgeW P mabi) s0) (n : Nat) (hn : InLen τ.len (n + 1))
     (H : SoFar σ0 (upto τ n (hn.le (Nat.le_succ n)))) (F : FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n)
-    (hr : Resolved P τ.st n) : (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret :=
-  xret_at K hn hr (key_followed (τ := upto τ n (hn.le (Nat.le_succ n))) K hP init T args (inLen_upto n)
-    (running_of_step (τ := τ) hn) H F hr.1.1)
+    (hr : Resolved P τ.st n) (hpk : AtPacked P (τ.st n)) : (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret :=
+  xret_at K hn hr hpk (key_followed (τ := upto τ n (hn.le (Nat.le_succ n))) K hP init T args (inLen_upto n)
+    (running_of_step (τ := τ) hn) H F hpk)
 
 end BeamcProofs.RouteB.Checker.ResolverKey

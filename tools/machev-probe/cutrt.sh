@@ -36,7 +36,7 @@ cutexit cut thunk.bifDirect
 cutbad cut thunk.applyMfaPacked
 cutcmp cut rt.BifCmp
 cuttry none thunk.bifDirect
-cutfun none rt.MakeFun"
+cutfun cut rt.MakeFun"
 certified() { # driver, build, program, output
   local switch=(); [ "$2" = cut ] && switch=(--cut-switch)
   env -i PATH=/usr/bin:/bin HOME="$HOME" "$out/beamc-$1" --certified "${switch[@]}" --target x86_64-linux --emit exe \

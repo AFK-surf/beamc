@@ -2065,6 +2065,7 @@ impl Mx {
             // The shared primitive thunk is a cut-route producer row (`segprod`); no linear
             // template calls it.
             RtResult::PrimDispatch => Err(fail("primitive dispatch row on the linear route", w)),
+            RtResult::Arith => Err(fail("arithmetic row on the linear route", w)),
         }
     }
 

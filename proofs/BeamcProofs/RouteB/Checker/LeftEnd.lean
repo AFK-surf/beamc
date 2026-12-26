@@ -72,7 +72,7 @@ namespace BeamcProofs.CertCheck.CutWalk
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutEndLabel (avoid_elim)
 open BeamcProofs.RouteB.Checker.Walk (WState Iter iter_running)
-open BeamcProofs.SsaSym.Ext (Log absTermSym src_term_bif src_term_pair)
+open BeamcProofs.SsaSym.Ext (Log absTermSym src_term_left src_term_pair)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -124,7 +124,7 @@ theorem left_end {c n : Nat} (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi c
     (∃ vs, TgtEnd X pi ci ar0 w0 (.Return vs)) ∧
       ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 → psS0.next_bar.val = psS0.next_pair.val →
         psS0.bars.val.length = n := by
-  obtain ⟨arS0, psS0, wS0, hs', b2, sb2, arZ, psZ, hb2, ⟨m, fn, args, hbif⟩, sy2, hn, hne⟩ := L
+  obtain ⟨arS0, psS0, wS0, hs', b2, sb2, arZ, psZ, hb2, hbif, sy2, hn, hne⟩ := L
   obtain ⟨hpc, hpx, _, _, _, fo, arE, psE, wE, e, hs, hwalk, hte, hep, -⟩ := src_walk_end hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs' hs
   obtain ⟨_, _, _, _, _, fo', arE', psE', wE', hs2, hwalk', hbad, hall⟩ := src_walk_of_accepted hA
@@ -145,7 +145,7 @@ theorem left_end {c n : Nat} (hA : Accepted X pi ci ar0 w0) (L : LeftAt X c pi c
   simp only at e2 e3 e4
   subst e4
   have hsb : X.f.blocks.val[bu.val]? = some sb2 := by rw [r2.hbu]; exact r2.hsb
-  obtain ⟨_, _, _, r, hpb, -, hts, -⟩ := src_term_bif hst hsb hbif
+  obtain ⟨_, _, _, _, _, r, hpb, -, hts, -⟩ := src_term_left hst hsb hbif
   have hp1 := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
   refine ⟨?_, fun arS psS wS hsS h0 => ?_⟩
   · obtain ⟨rs, rfl⟩ : ∃ rs, ts = .Return rs := by

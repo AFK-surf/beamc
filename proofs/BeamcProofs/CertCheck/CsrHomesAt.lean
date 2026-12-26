@@ -538,8 +538,9 @@ theorem saved_csrs_length {mf : BeamcCore.Mach.mach.PhysMachFunction} {sv : allo
 /-- **`fit`**: in a function `produce` accepted the save area fits the frame. -/
 theorem fit_of_produce {P : Prog} {g : Nat} {ar ar' : XA}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target} {nblocks : Usize}
+    {cuts : Slice (U32 × U32)}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {out : mach_verify.segprod.SegOut}
-    (hp : mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar'))
+    (hp : mach_verify.segprod.produce ar mf target nblocks cuts sigs atoms = ok (.Ok out, ar'))
     (hmask : P.savedCsrMask g = mf.saved_csr_mask.val) (hframe : P.frameSize g = mf.frame_size.val) :
     8 * (P.saved Arch.x86 g).length ≤ P.frameSize g := by
   obtain ⟨hm, hfit⟩ := BeamcProofs.RouteB.E2.produce_frame_ok hp
@@ -561,9 +562,9 @@ no safepoint (`call_roots` on `NONE`) is placed by the check `collects_where_fra
 theorem homesAt_inside {P : Prog} {W : Type} {s : State W} {Zn : Zones} {ar1 : XA}
     {st1 : Coh.MState} {PE : WEnv → Prop} {slots : List (U32 × I64)}
     {ar ar' : XA} {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target}
-    {nblocks : Usize} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {nblocks : Usize} {cuts : Slice (U32 × U32)} {sigs : Slice (U32 × U32)} {atoms : Slice String}
     {out : mach_verify.segprod.SegOut}
-    (hp : mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar'))
+    (hp : mach_verify.segprod.produce ar mf target nblocks cuts sigs atoms = ok (.Ok out, ar'))
     {safepoint : U32} {d : I64}
     (hc : mach_verify.segprod.collects_where_framed mf safepoint d = ok true)
     (inv : BeamcProofs.RouteB.E2.EnterInv mf.frame_size.val s d.val)

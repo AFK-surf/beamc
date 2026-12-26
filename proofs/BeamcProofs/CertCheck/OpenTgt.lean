@@ -446,9 +446,7 @@ theorem tgtPc_tailBarrier {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci
     rintro ⟨-, ⟨h, -⟩ | ⟨h, -⟩⟩ <;> omega
   have nedge : ¬ EdgeAt W c σt d y := by
     rintro ⟨⟨-, ⟨_, _, h⟩, -⟩, -⟩
-    obtain ⟨-, _, _, _, _, -, h2, -⟩ := hT
-    rw [h] at h2
-    cases h2
+    exact hT.2.1.ne_jcc _ _ h
   obtain rfl : c.sp = d := absorb_offset (ha.resolve_right fun h => h.elim ntail nedge).1
   have at' : TailAt W c σt' c.sp y' := ⟨hT, .inl ⟨atF, back.pc, rfl⟩⟩
   refine ⟨back.func.trans hf, hs, c, c.sp, hops, hinv, hc', .inr (.inl at'), ?_, ?_,

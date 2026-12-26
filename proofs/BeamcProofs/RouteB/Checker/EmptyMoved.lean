@@ -86,13 +86,7 @@ theorem LeadCall.float {c : Call mf sigs atoms} (h : LeadCall c) {o : mach_verif
     obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e
     exact rt ⟨_, _, _, _, _, ho⟩ hp
   · rw [hr, hop] at e
-    unfold mach_verify.segprod.one_op at e
-    dsimp only at e
-    obtain ⟨⟨r1, p1, ar1, f1, pv1, s1⟩, h1, e⟩ := (bind_eq_ok _ _ _).mp e
-    have e' := Result.ok_injective e
-    simp only [Prod.mk.injEq] at e'
-    obtain ⟨er, ep, -, -, -, -, ev, -⟩ := e'
-    rw [er, ep, ev] at h1
+    obtain ⟨h1, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_na c.noArith e
     obtain ⟨q, hq, ⟨st, hs, hk, hn⟩, sg, hsg, _, _, _, _, hkg⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc hst h1
     rw [hq] at hs
     refine ⟨st, hs, hk, .inl ?_, fun _ => ⟨sg, by rw [hn]; exact hsg, by rw [hkg]; simp⟩⟩

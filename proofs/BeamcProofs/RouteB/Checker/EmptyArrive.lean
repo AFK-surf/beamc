@@ -150,7 +150,7 @@ theorem jump_end (ne : NoErr (W.C ci)) {n : Nat} {a : SymStep} (ha : steps[n]? =
     (h : (∃ l, c.op = .Jmp l) ∨ (∃ g, c.op = .TailJmpFunc g) ∨ ∃ r, c.op = .TailJmpInd r) : a.kind = .End := by
   have e := c.eq
   have np : ¬ PairOp c.op := by
-    rintro (⟨_, _, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, _, h1⟩) <;>
+    rintro (⟨_, _, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, h1⟩ | ⟨_, _, h1⟩) <;>
       rcases h with ⟨_, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ <;> cases h1.symm.trans h2
   have nst : ∀ k ws, c.r ≠ .Ok (.Step k ws) := by
     intro k ws hr
@@ -347,9 +347,8 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
     have ha0 : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((τ.st k).m.pc, d) c.entry := by
       rcases pos with ⟨h, -⟩ | h | h
       · exact h
-      · obtain ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ := h
-        rw [hop] at h
-        cases h
+      · obtain ⟨⟨-, h, -⟩, -⟩ := h
+        exact (h.ne_jcc _ _ hop).elim
       · rw [edge_end I ha h.1 hc] at hk
         cases hk
     obtain ⟨-, i, rfl, hsi, hopi, hcd⟩ := branch_at h0 hz thunk hg T CL hlt hin hB nB R hf0 hs hc hop hst0 ha0

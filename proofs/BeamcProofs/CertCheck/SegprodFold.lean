@@ -106,18 +106,18 @@ theorem propBlock_mk (a0 a1 a2 a3 : alloc.vec.Vec U8) (a4 a5 a6 a7 a8 a9 a10 a11
       mach_verify.segprod.prop_block
         ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st, en, re, rp, lc, eb⟩
         mf l := by
-  have b : ∀ c1 s i, mach_verify.segprod.prop_block_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
+  have b : ∀ c1 s i, mach_verify.segprod.prop_from_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
       lp co fr st' en' re' rp' lc' eb' mf c1 s i =
-      mach_verify.segprod.prop_block_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
+      mach_verify.segprod.prop_from_loop.body a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12
         lp co fr st en re rp lc eb mf c1 s i := by
     intro c1 s i
     have e := fun (x : U32) => cutOf_congr
       (p := ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st, en, re, rp, lc, eb⟩)
       (p' := ⟨⟨a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩, lp, co, fr, st', en', re', rp',
         lc', eb'⟩) rfl x
-    unfold mach_verify.segprod.prop_block_loop.body
+    unfold mach_verify.segprod.prop_from_loop.body
     simp only [e]
-  unfold mach_verify.segprod.prop_block mach_verify.segprod.prop_block_loop
+  unfold mach_verify.segprod.prop_block mach_verify.segprod.prop_from mach_verify.segprod.prop_from_loop
   simp only [b]
 
 /-- `prop_block` reads `produce`'s tables only. -/
@@ -282,22 +282,16 @@ theorem jcc_fold {ar ar' : XA} {pos : Usize} {s : I64} {label : U32}
   simp only [Prod.mk.injEq] at e
   exact ⟨⟨g, e.1.symm⟩, e.2.1.symm⟩
 
-/-- `one_op` on a `Jcc` is `jcc`. -/
-theorem one_op_jcc_eq {ar ar' : XA} {cond : beamc_core.mach.Cond}
+/-- `one_op` on a `Jcc` is `jcc`, where the function has no arithmetic call. -/
+theorem one_op_jcc_eq (na : NoArith mf) {ar ar' : XA} {cond : beamc_core.mach.Cond}
     {l : U32} {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev
       sub = ok (r, p', ar', sp', onPath', first', prev', sub')) :
     mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub =
-      ok (r, p', ar', first', prev', sub') := by
-  unfold mach_verify.segprod.one_op at h
-  dsimp only at h
-  obtain ⟨⟨r1, p1, ar1, f1, pv1, s1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, rfl, rfl, -, rfl, rfl, rfl⟩ := e
-  exact h1
+      ok (r, p', ar', first', prev', sub') :=
+  (one_op_jcc_na na h).1
 
 /-- **Where one call folds a `Jcc`, every call does**: `c` is an absorbed `Jcc` (it goes on with no
 step pushed), `c'` another call at its position; then `c'` goes on with no step pushed too. -/
@@ -315,10 +309,10 @@ theorem Call.fold_congr {c c' : Call mf sigs atoms} (k : CallOk p0 c) (k' : Call
     exact (Option.some.inj h1).symm
   have e := c.eq
   rw [hr, hop] at e
-  have hj := one_op_jcc_eq e
+  have hj := one_op_jcc_eq c.noArith e
   have e' := c'.eq
   rw [hop', hpos] at e'
-  have hj' := one_op_jcc_eq e'
+  have hj' := one_op_jcc_eq c.noArith e'
   have hst : mach_verify.segprod.stub_at c.pB mf l = ok none := by
     have hj1 := hj
     unfold mach_verify.segprod.jcc at hj1

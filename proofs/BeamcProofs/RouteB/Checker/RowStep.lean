@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.EmptyWire
 import BeamcProofs.RouteB.Checker.OpenTgtOf
+import BeamcProofs.RouteB.Checker.ResolverOp
 
 /-!
 # The macro step at a runtime call (EMPTY-STEPS, UNW-BOUNDARY; LV)
@@ -57,19 +58,17 @@ theorem absorb_of_callee {X : CutCtx World} {g : Nat} {pin : EntryPin} {ci : Usi
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     (ht : TgtPc X (P.W g) pin ci σt y) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (hc : (P.W g).C ci y.2.2.1.step.val = some c) (hopc : P.prog.opAt g c.pos.val = some c.op) {cal : MachEv.Callee}
-    (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked) :
+    (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : ¬ CutWhole.ResolverCallee cal) :
     ∃ d, Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (σt.m.pc, d) c.entry := by
   obtain ⟨-, _, c0, d, -, -, hc0, ha, -⟩ := ht
   rw [hc] at hc0
   cases hc0
   rcases ha with ⟨h, -⟩ | h | h
   · exact ⟨d, h⟩
-  · obtain ⟨⟨-, f, _, _, _, htt, hop, -⟩, -⟩ := h
-    refine absurd ?_ nres
-    unfold MachEv.AbiTable.calleeAt at hcal
-    rw [hopc, hop] at hcal
-    simp only [thunk _ htt, Option.map_some, Option.some.injEq] at hcal
-    exact hcal.symm
+  · obtain ⟨⟨-, ho, -⟩, -⟩ := h
+    obtain ⟨cal', h1, h2⟩ := ResolverOp.callee_of_resOp thunk ho hopc
+    cases hcal.symm.trans h1
+    exact absurd h2 nres
   · obtain ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩ := h
     rcases callee_op hopc hcal with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases hop.symm.trans e
 
@@ -148,7 +147,7 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
     {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1)
     {pin : EntryPin} {ci : Usize} {y : WState} (ht : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y)
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci y.2.2.1.step.val = some c)
-    {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked) :
+    {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : ¬ CutWhole.ResolverCallee cal) :
     ∃ i, k.1 ≤ i ∧ k' = (i + 1, 0) ∧ ev = R.T.ev i ∧ InLen R.T.len (i + 1) ∧
       R.T.st i = movePc (R.T.st k.1) c.pos.val ∧ ¬ InRes P R.T.st i ∧ ¬ InStub P R.T.st i ∧
       (R.T.st i).outcome = .running := by
@@ -170,10 +169,10 @@ theorem call_step {R : WRun P mabi} (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).fr
     unfold opOf at h
     rw [hfi, hpi, hopc] at h
     rcases ops with ⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> (rw [e] at h; cases h)
-  · rintro ⟨h, -⟩
+  · rintro ⟨⟨c1, h, hr⟩, -⟩
     rw [hfi, hpi, hcal] at h
     cases h
-    exact nres rfl
+    exact nres hr
 
 /-- **A runtime call that resumes at the next op keeps the depth** over its macro step. -/
 theorem depth_row {R : WRun P mabi} {k i q : Nat} {e : Nat × Nat} {c : MachEv.Callee} {tr : Trace}

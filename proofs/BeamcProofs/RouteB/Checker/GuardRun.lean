@@ -11,7 +11,6 @@ at every reachable state. Every run from the boot state is followed (`FollowStub
 run is:
 
 * `store`: `StoreRun.store_run`, with what holds along the run (`StoreRun.runHere`);
-* `builtin`: `ResolverKey.key_followed`;
 * `landing`: `GuardLanding.landing_reach`, over the same followed runs; it uses neither the guard nor `not_dead`.
 
 Left: `pre` (`GuardPre`, GUARD-PRE), the called row's domain, asked of followed runs only; `RunsOwe`; and what `RunsOwe`
@@ -28,7 +27,7 @@ open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.FollowRun
 open BeamcProofs.RouteB.Checker.FollowStub
 open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
-open BeamcProofs.RouteB.Checker.ResolverKey (Keys key_followed)
+open BeamcProofs.RouteB.Checker.ResolverKey (Keys)
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic WalkFacts)
 open BeamcProofs.RouteB.Checker.StoreRun
 open BeamcProofs.RouteB.Checker.WalkPos (running_of_step)
@@ -59,10 +58,10 @@ variable (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
   {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
   (K : Keys P unpack exportOf) (pre : GuardPre P σ0 s0)
 
-include R0 S ulens hne hX hcert b O G cs x86 frame stub K pre in
+include R0 S ulens hne hX hcert b O G cs x86 frame stub pre in
 /-- **GUARD-WALK at every running state of a run from the boot.** -/
 theorem walkFacts_run {k : Nat} {tr : Trace} {t : MachEv.State World} (path : RelSeg (edgeW P abiReal) s0 k tr t)
-    (run : t.outcome = .running) : WalkFacts P.prog P.tbl dep unpack t := by
+    (run : t.outcome = .running) : WalkFacts P.prog P.tbl dep t := by
   have S0 : ProgStat P abiReal row sigs := S P.cm P.ma P.pw
   obtain ⟨τ, hl, rfl, -⟩ := exists_traj path
   have hin : InLen τ.len k := fun n e => by rw [hl] at e; cases e; exact Nat.le_refl _
@@ -75,18 +74,7 @@ theorem walkFacts_run {k : Nat} {tr : Trace} {t : MachEv.State World} (path : Re
     · obtain rfl : j = k := by omega
       exact run
   have R : RunHere P dep (τ.st k) := runHere b S0 G cs x86 frame stub hin runs so H k (Nat.le_refl k)
-  refine ⟨fun _ _ => store_run b S0 G cs x86 frame stub hin (Nat.le_refl k) runs so H R, ?_, ?_⟩
-  · intro f n hop ht
-    obtain ⟨_, _, _, _, init, -⟩ := b.boot
-    have hc : P.tbl.calleeAt P.prog (τ.st k).func (τ.st k).m.pc = some (.thunk .applyMfaPacked) := by
-      unfold MachEv.AbiTable.calleeAt
-      rw [hop]
-      simp only [ht, Option.map_some]
-    have key := key_followed K S0.prod init (fun g hg => (S0.fn g hg).table) (fun g hg => (S0.fn g hg).args) hin run
-      so H hc
-    rw [x86] at key
-    exact key
-  · exact pre τ k hin run so H
+  exact ⟨fun _ _ => store_run b S0 G cs x86 frame stub hin (Nat.le_refl k) runs so H R, pre τ k hin run so H⟩
 
 include R0 S ulens hne hX hcert b O in
 /-- **GUARD-LANDING at every state of a run from the boot.** -/
@@ -115,10 +103,10 @@ theorem guardRuns_run {rows : Nat → Option (Nat × List MachEv.FLoc)} (ro : Fr
     rw [e]
     exact RunProbe.limFacts_abiTable
   rw [x86] at init
-  refine RunGuard.guardRuns_of_walk ro cs tf lf ⟨K.sem, S0.prod.next⟩ entry init ?_ ?_
+  refine RunGuard.guardRuns_of_walk ro cs tf lf K.rows entry init ?_ ?_
   · rintro t ⟨k, tr, path⟩ run
     rw [← x86] at path
-    exact walkFacts_run R0 S ulens hne hX hcert b O G cs x86 frame stub K pre path run
+    exact walkFacts_run R0 S ulens hne hX hcert b O G cs x86 frame stub pre path run
   · rintro t ⟨k, tr, path⟩
     rw [← x86] at path ⊢
     exact landing_run R0 S ulens hne hX hcert b O path

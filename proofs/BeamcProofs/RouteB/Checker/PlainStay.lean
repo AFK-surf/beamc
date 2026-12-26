@@ -245,9 +245,9 @@ theorem off_branch (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz : 
   have hst0 : mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok none :=
     (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
   have ha : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k.1).m.pc, d) cl.entry := by
-    rcases pos with ⟨h, -⟩ | ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb2, hk1⟩, -⟩
+    rcases pos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb2, hk1⟩, -⟩
     · exact h
-    · cases hj.symm.trans h
+    · exact (h.ne_jcc _ _ hj).elim
     · rw [hb1] at hb2
       cases hb2
       rw [bk] at hk1
@@ -372,7 +372,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' ∧
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
         (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
-      StackR P mabi R row ks σa (R.T.st k'.1) := by
+      StackR P mabi R row ks σa (R.T.st k'.1) ∧ (R.T.st k'.1).func = (R.T.st k.1).func := by
   obtain ⟨⟨run, np⟩, sk, ahead, rc⟩ := stack
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
     (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
@@ -406,7 +406,8 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
   refine ⟨K.quiet, Nat.le_of_eq ?_, n1, n2,
     inv_stay reads0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 lk lf (fn g hg).paths hp hx hsrc hI runs
       (opens k' (.hop trav.1 hop n1.1 n1.2.1)),
-    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames K.callers, K.ahead, by rw [hfn]; exact rc⟩⟩
+    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames K.callers, K.ahead, by rw [hfn]; exact rc⟩,
+      hfn⟩
   unfold wdepthT wdepth
   rw [K.frames, K.outcome]
 
@@ -455,7 +456,8 @@ theorem plain_stay {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k'
        else (R.Cut k' ∧ ¬ R.U k'.1) ∧ ∃ eC' pin', CutStart P g eC' pin' p.shape.endCut σs' (R.T.st k'.1) ∧
           Stacked P mabi R (StackR P mabi R row) eC' ks σs' k') := by
-  obtain ⟨q, hd, n1, n2, hI', st'⟩ := stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop stubB
+  obtain ⟨q, hd, n1, n2, hI', st', -⟩ := stay_next fn hRB hC hU hE h0 hz thunk htbl abs hP Sh hg T E0 no lk lf sf hop
+    stubB
     trav ep hI pre hp hx hl hsrc arm runs opens stub mac stack keep
   refine ⟨σs, [], q.symm, ?_, ?_⟩
   · rw [if_neg (by rw [hsrc]; exact Bool.false_ne_true)]

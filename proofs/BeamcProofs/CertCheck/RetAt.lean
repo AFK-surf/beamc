@@ -233,9 +233,9 @@ theorem tail_end_at (hs : ci.val < X.segs.val.length)
 
 /-! ## The registers -/
 
-/-- **At an op that calls no function the machine is read as it is**, its stack pointer at the call's offset. -/
+/-- **At an op that calls no resolver the machine is read as it is**, its stack pointer at the call's offset. -/
 theorem plainOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = some c)
-    (nf : ∀ f k, c.op ≠ .CallFunc f k) :
+    (nf : ¬ BeamcProofs.RouteB.E2.ResOp c.op) :
     seen X W ci σt y = σt ∧ σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧
       σt.m.regs c.pB.ri.sp.val = pin.sp + c.sp.bv := by
   obtain ⟨-, -, c1, d, -, -, hc1, pos, hctx, hsp, -⟩ := hpc
@@ -244,23 +244,23 @@ theorem plainOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val 
   have hd : c.sp = d := by
     rcases pos with ⟨h, -⟩ | h | h
     · exact BeamcProofs.CertCheck.OpenTgt.absorb_offset h
-    · obtain ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ := h
-      exact (nf _ _ h).elim
+    · obtain ⟨⟨-, h, -⟩, -⟩ := h
+      exact (nf h).elim
     · exact h.2.1.symm
   subst hd
   refine ⟨if_neg ?_, hctx, hsp⟩
-  rintro ⟨c2, hc2, ⟨-, _, _, _, _, -, h, -⟩, -⟩
+  rintro ⟨c2, hc2, ⟨-, h, -⟩, -⟩
   rw [hc] at hc2
   cases hc2
-  exact nf _ _ h
+  exact nf h
 
 /-- **At an op that ends the activation the machine is read as it is** (`plainOp_at`). -/
 theorem endOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = some c)
     (hop : c.op = .Ret ∨ ∃ f, c.op = .TailJmpFunc f) :
     seen X W ci σt y = σt ∧ σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧
       σt.m.regs c.pB.ri.sp.val = pin.sp + c.sp.bv :=
-  plainOp_at hpc hc fun f k h => by
-    rcases hop with h1 | ⟨_, h1⟩ <;> (rw [h] at h1; cases h1)
+  plainOp_at hpc hc fun h => by
+    rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> rcases hop with h1 | ⟨_, h1⟩ <;> cases h1.symm.trans h
 
 /-- **The words of an end's register locations hold the machine's registers**, in the end checks' valuation `ρ`;
 `sp` is the stack offset the words were read at. -/

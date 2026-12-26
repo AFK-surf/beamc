@@ -344,9 +344,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
   have cmp := cmpAt_of (W := P.W g) (X := P.X g) (ci := ci) sm.1
   have stepOf : AdvOp cl.op = true → ∃ kind ws, cl.r = .Ok (.Step kind ws) := fun a =>
     (advOf (fun l => leadN l a) fun t => by
-      obtain ⟨-, _, _, _, _, -, h, -⟩ := t
-      rw [h] at a
-      simp [AdvOp] at a).2
+      rcases t.2.1 with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> rw [h] at a <;> simp [AdvOp] at a).2
   -- the frame op's frame
   have ff : ∀ f, (cl.op = .FrameEnter f ∨ cl.op = .FrameExit f ∨ (TailRes (P.W g) cl ∧ f = (P.W g).mf.frame_size)) →
       BeamcProofs.CertCheck.HopEff.FrameFacts (P.X g) (P.W g) cl f := by
@@ -449,9 +447,7 @@ theorem hop_of_run (R0 : Reads) {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym
   by_cases nt : TailRes (P.W g) cl
   · -- a tail resolver's `FrameExit`
     have na : AdvOp cl.op ≠ true := by
-      obtain ⟨-, _, _, _, _, -, h, -⟩ := nt
-      rw [h]
-      simp [AdvOp]
+      rcases nt.2.1 with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> rw [h] <;> simp [AdvOp]
     have hj : y.2.2.1.step.val = cl.pB.steps.val.length + 1 := by
       rcases sk with ⟨h1, -⟩ | ⟨h1, -⟩ | ⟨-, l, -⟩ | ⟨-, h1⟩
       · have := nt.1; rw [h1] at this; cases this

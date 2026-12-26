@@ -29,7 +29,7 @@ def sfSample (arch : Arch) : MState :=
 def sfSem : RowSem → String
   | .yield => "yield" | .raise => "raise" | .bifDirect => "bifDirect"
   | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun _ => "applyFun"
-  | .gcAlloc => "gcAlloc" | .termCmp => "termCmp"
+  | .gcAlloc => "gcAlloc" | .termCmp => "termCmp" | .arith _ => "arith"
   | .recvPeek => "recvPeek" | .recvNext => "recvNext" | .recvRemove => "recvRemove"
   | .recvWait => "recvWait" | .send => "send"
   | .unmodeled => "unmodeled"

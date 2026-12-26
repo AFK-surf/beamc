@@ -35,7 +35,8 @@ def certcheck_mach.path_check.srcTail
       ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
         ar2, ps, work)
     else
-      match s3.kind with
+      let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
+      match k1 with
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
         if takes
         then
@@ -281,7 +282,8 @@ def certcheck_mach.path_check.srcTailSend
       ok (certcheck_mach.path_check.RowOut.Bad opt_verify.REJECT_SIZE,
         ar2, ps, work)
     else
-      match s3.kind with
+      let k1 ← certcheck_mach.path_check.arith_kind ps px ins s3
+      match k1 with
       | BeamcCore.Opt.ssa_sym.ssa.Kind.Pure =>
         if takes
         then

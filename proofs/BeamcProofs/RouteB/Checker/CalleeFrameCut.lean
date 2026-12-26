@@ -92,8 +92,8 @@ theorem saved_csrs_length {mf : BeamcCore.Mach.mach.PhysMachFunction} {v : alloc
 
 /-- The producer accepted `mf` (`CutFnData.Accepts.segs`). -/
 def Produced (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop :=
-  ∃ ar ar1 target nblocks sigs atoms out,
-    mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar1)
+  ∃ ar ar1 target nblocks cuts sigs atoms out,
+    mach_verify.segprod.produce ar mf target nblocks cuts sigs atoms = ok (.Ok out, ar1)
 
 /-- **The frame facts of a function the producer accepted.** -/
 theorem frame_of_produced {mf : BeamcCore.Mach.mach.PhysMachFunction} (h : Produced mf) :
@@ -102,7 +102,7 @@ theorem frame_of_produced {mf : BeamcCore.Mach.mach.PhysMachFunction} (h : Produ
       8 * (savedCsrs MachEv.Arch.x86.csrs mf.saved_csr_mask.val).length ≤ mf.frame_size.val ∧
       mf.frame_size.val < 2 ^ 31) ∧
     mf.frame_size.val % 8 = 0 := by
-  obtain ⟨ar, ar1, target, nblocks, sigs, atoms, out, hp⟩ := h
+  obtain ⟨ar, ar1, target, nblocks, cuts, sigs, atoms, out, hp⟩ := h
   obtain ⟨h1, h2⟩ := BeamcProofs.RouteB.E2.produce_frame_ok hp
   have ne : mf.frame_size.val ≠ 0 → mf.frame_size ≠ 0#u32 := fun h e => h (by rw [e]; rfl)
   refine ⟨fun h0 => ?_, fun h0 => ?_, ?_⟩

@@ -259,9 +259,9 @@ theorem noBranch_empty (fn : ∀ g, g < P.nfun → FnFacts P g) {R : WRun P mabi
           | inCall lo' _ _ _ => omega
       · rw [arr_off hcut, Nat.zero_add] at he'
         exact nlead (lead_call fn abs hg hfg hs I hc (.inl nl) hab (leads he').1)
-    · obtain ⟨⟨-, _, _, _, _, -, h2, -⟩, -⟩ := tl
+    · obtain ⟨⟨-, h2, -⟩, -⟩ := tl
       rw [hop] at h2
-      cases h2
+      rcases h2 with ⟨_, _, -, h2⟩ | ⟨_, h2⟩ <;> cases h2
     · obtain ⟨⟨-, -, b2, h2, hk2⟩, -⟩ := ed
       rw [hb'] at h2
       cases h2

@@ -64,9 +64,9 @@ theorem cond_defined (hRB : R.B = B P R.T.st) (h0 : (R.T.st 0).frames = []) (hz 
     obtain ⟨-, _, c0, d, -, -, hc0, hpos, -⟩ := id ht
     rw [hc] at hc0
     cases hc0
-    rcases hpos with ⟨h, -⟩ | ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb1, hk1⟩, -⟩
+    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨-, -, b1, hb1, hk1⟩, -⟩
     · exact ⟨d, h⟩
-    · cases hj.symm.trans h
+    · exact (h.ne_jcc _ _ hj).elim
     · rw [hb0] at hb1
       cases hb1
       rw [bk] at hk1

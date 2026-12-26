@@ -234,6 +234,7 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
   | makeFun => exact .inl h.2.1
   | gcAlloc => exact .inl h.2.1
   | termCmp => exact .inl h.2.1
+  | arith op => exact .inl h.2.1
   | bifDirect =>
     obtain ⟨modAtom, funAtom, arity, vals, outcome, key, -, adm, repr, step, -⟩ := h
     exact .inr (.inl ⟨modAtom, funAtom, arity, key, vals, outcome,

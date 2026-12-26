@@ -3891,8 +3891,10 @@ mod resolve_call_tests {
 /// word `cmp_impl` returns is canonical (−1 / 0 / 1 for the order, 0 / 1 when exact) and the same
 /// on repeated calls with the same memory and words, also after new atoms are created in between
 /// (the atom table only grows; an existing atom's name never changes). Covers atoms, smalls,
-/// floats (NaN included), tuples, lists, `[]`, bignums, heap and refc binaries and maps; not
-/// program atoms (`cmp_program_atoms`), funs, refs, pids, nor atoms created by another thread.
+/// floats (NaN included), tuples, lists, `[]`, bignums, heap and refc binaries, maps and local
+/// closures; not program atoms (`cmp_program_atoms`), exported funs, refs, pids, nor atoms created
+/// by another thread. `closures_are_equal_exactly_as_in_the_model` also compares the answer on two
+/// local closures with the model's.
 #[cfg(test)]
 mod bif_cmp_determinism_tests {
     use super::*;
@@ -3911,10 +3913,75 @@ mod bif_cmp_determinism_tests {
         let heap_bin = crate::heap::make_binary(p, b"abc");
         let ref_bin = crate::heap::make_binary(p, &[7u8; 200]);
         let map = crate::map::from_pairs(p, &[(a, Eterm::small(1)), (b, t1)]);
+        let fun0 = crate::heap::make_fun(p, descriptor(a, 0, 0), &[]);
+        let fun2 = crate::heap::make_fun(p, descriptor(a, 1, 2), &[t1, f]);
         vec![
             a, b, Eterm::small(-3), Eterm::small(7), f, nan_bits, t1, t2, l, Eterm::NIL, big, nbig,
-            heap_bin, ref_bin, map,
+            heap_bin, ref_bin, map, fun0, fun2,
         ]
+    }
+
+    /// The descriptor of the local fun `index` of `module`, as `intern_fun_entry` leaks one: one per
+    /// function, so two closures of a function share it.
+    fn descriptor(module: Eterm, index: u32, num_free: u32) -> &'static FunEntry {
+        Box::leak(Box::new(FunEntry {
+            code: crate::abi_slot::pack(0x1000 + 0x100 * index as usize),
+            module: module.0,
+            name: crate::atom::atom("-k2_cmp_probe/0-fun-").0,
+            arity: 1,
+            num_free,
+            index,
+            uniq: 0,
+        }))
+    }
+
+    /// `=:=` on two local closures is the model's `FullVal.exactEq`: the same `FunRef.local` (module,
+    /// index, user arity) over lists of captures that are equal exactly, so of one length. A certified
+    /// image that makes closures can compare two of them (`MakeFun` and `BifCmp` are both admitted on the cut route). On two that differ `==` has no
+    /// answer in the model (`compareTerm` is `none`), so only its form and its repetition are checked.
+    #[test]
+    fn closures_are_equal_exactly_as_in_the_model() {
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let m = crate::atom::atom("k2_cmp_probe_alpha");
+        let other = crate::atom::atom("k2_cmp_probe_beta");
+        let (none, one, two) = (descriptor(m, 0, 0), descriptor(m, 1, 1), descriptor(m, 2, 2));
+        let (one_next, one_other) = (descriptor(m, 3, 1), descriptor(other, 1, 1));
+        // Each closure has a class: the model holds two of them equal exactly when their classes are.
+        let mut funs: Vec<(u32, Eterm)> = Vec::new();
+        for _ in 0..2 {
+            // Built anew each time, captures too: equal terms, no shared word.
+            let t = crate::heap::make_tuple(&mut p, &[m, Eterm::small(1)]);
+            let t2 = crate::heap::make_tuple(&mut p, &[m, Eterm::small(2)]);
+            let f = crate::heap::make_float(&mut p, 1.0);
+            let inner = crate::heap::make_fun(&mut p, one, &[t]);
+            funs.push((0, crate::heap::make_fun(&mut p, none, &[])));
+            funs.push((1, inner));
+            funs.push((2, crate::heap::make_fun(&mut p, one, &[t2])));
+            funs.push((3, crate::heap::make_fun(&mut p, one, &[Eterm::small(1)])));
+            funs.push((4, crate::heap::make_fun(&mut p, one, &[f])));
+            funs.push((5, crate::heap::make_fun(&mut p, one_next, &[t])));
+            funs.push((6, crate::heap::make_fun(&mut p, one_other, &[t])));
+            funs.push((7, crate::heap::make_fun(&mut p, two, &[t, t2])));
+            funs.push((8, crate::heap::make_fun(&mut p, two, &[t2, t])));
+            funs.push((9, crate::heap::make_fun(&mut p, one, &[inner])));
+        }
+        let ctx = core::ptr::null_mut();
+        for &(i, a) in &funs {
+            for &(j, b) in &funs {
+                assert_eq!(cmp_impl(ctx, a.0, b.0, 1), (i != j) as u64, "=:= of {i} and {j}");
+                let order = cmp_impl(ctx, a.0, b.0, 0);
+                assert!([u64::MAX, 0, 1].contains(&order), "== of {i} and {j}: {order:#x}");
+                assert_eq!(cmp_impl(ctx, a.0, b.0, 0), order, "== of {i} and {j}, again");
+                if i == j {
+                    assert_eq!(order, 0, "== of {i} and {j}");
+                }
+            }
+        }
     }
 
     #[test]

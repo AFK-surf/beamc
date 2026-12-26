@@ -3701,14 +3701,14 @@ theorem opt_eq_true {a b : Option U32}
 set_option maxHeartbeats 3000000 in
 theorem pb_step {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {lp : Nat}
     (x x' : U8 × Usize) (inv : PBInv p mf lp x)
-    (step : mach_verify.segprod.prop_block_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1
+    (step : mach_verify.segprod.prop_from_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1
       p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends
       p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret x.1 x.2 = ok (.cont x')) :
     PBInv p mf lp x' := by
   obtain ⟨s, i⟩ := x
   obtain ⟨hat, hinv⟩ := inv
   dsimp only at hat hinv step
-  unfold mach_verify.segprod.prop_block_loop.body at step
+  unfold mach_verify.segprod.prop_from_loop.body at step
   by_cases hs : s < 3#u8
   swap
   · rw [if_neg hs] at step; cases Result.ok_injective step
@@ -3852,6 +3852,7 @@ theorem prop_block_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
     · rw [if_neg hlt] at hat
       exact absurd (Result.ok_injective hat).symm hnp
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  unfold mach_verify.segprod.prop_from at h
   obtain ⟨st, hst, h⟩ := (bind_eq_ok _ _ _).mp h
   have e3 : st = 3#u8 := by
     have e := Result.ok_injective h
@@ -3859,9 +3860,9 @@ theorem prop_block_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   have hi2v : i2.val = lp.val + 1 := by
     have := UScalar.add_equiv lp 1#usize; rw [hi2] at this; simp at this; omega
   refine ⟨lp, hlp, hnp, ?_⟩
-  unfold mach_verify.segprod.prop_block_loop at hst
+  unfold mach_verify.segprod.prop_from_loop at hst
   have key := BeamcProofs.Opt.Escape.loop_success
-    (fun (x : U8 × Usize) => mach_verify.segprod.prop_block_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets
+    (fun (x : U8 × Usize) => mach_verify.segprod.prop_from_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets
       p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame
       p.steps p.ends p.resolved p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret x.1 x.2)
     (PBInv p mf lp.val) (fun y => y = 3#u8 → PropBlock p mf lp.val)
@@ -3870,7 +3871,7 @@ theorem prop_block_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   · exact key e3
   · rintro ⟨s, j⟩ y ⟨hj, hinv⟩ step hy
     dsimp only at hj hinv step
-    unfold mach_verify.segprod.prop_block_loop.body at step
+    unfold mach_verify.segprod.prop_from_loop.body at step
     have hy3 : s.val = 3 := by
       have fin : y = s := by
         by_cases hs : s < 3#u8

@@ -13,6 +13,7 @@ as `CertBridge.nparams_le_max_of_strict`; this file gives it for the CUT build:
 
 * `nparams_of_loop0`: with no function refused, the selected `nparams` is the entry block's parameter
   count of the source function (`entry_params`);
+* `sameCount_of_cut`: so for every function of an accepted `check_program_cut`;
 * `cut_nparams`: with `cut_args_fit`, it is at most the argument registers and the 16 `ctx` x registers;
 * **`nparams_le_max_of_cut`**, **`nparams_le_max_of_compileSpec`**: at most 256, for an accepted
   `check_program_cut` and for a certified build with CUT-SWITCH on.
@@ -122,6 +123,23 @@ theorem nparams_of_loop0 {low : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunctio
           rw [← hi', ← ei]
           exact (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).symm
 
+/-- **An accepted `check_program_cut` gives every selected function its source function's parameter count.** -/
+theorem sameCount_of_cut {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
+    {mach : BeamcCore.Mach.mach.PhysMachProgram} {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Std.Usize}
+    (h : certcheck_mach.path_check.check_program_cut low target mach certs =
+      ok (k, opt_verify.VALID)) {g : Nat} (hlt : g < mach.functions.val.length) :
+    SameCount low.functions.val mach.functions.val g := by
+  unfold certcheck_mach.path_check.check_program_cut at h
+  try dsimp only at h
+  split at h
+  · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_noSegments
+  obtain ⟨⟨sg, bad⟩, hl0, h⟩ := (bind_eq_ok _ _ _).mp h
+  change (if bad < alloc.vec.Vec.len mach.functions then _ else _) = _ at h
+  split at h
+  · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_abi
+  rename_i hbad
+  exact nparams_of_loop0 hl0 hbad g (by simpa [alloc.vec.Vec.len] using hlt)
+
 /-- **An accepted `check_program_cut` bounds every selected function's parameters** by the argument
 registers and the `ctx` x registers (`cut_args_fit`). -/
 theorem cut_nparams {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCore.Opt.Target}
@@ -134,17 +152,7 @@ theorem cut_nparams {low : BeamcCore.Mach.lower_rt.LowProgram} {target : BeamcCo
   have hlt : g < mach.functions.val.length := (List.getElem?_eq_some_iff.mp hg).1
   obtain ⟨sigs, -, hall⟩ := accepts_of_checkProgramCut h
   obtain ⟨d, hd⟩ := hall g hlt
-  unfold certcheck_mach.path_check.check_program_cut at h
-  try dsimp only at h
-  split at h
-  · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_noSegments
-  obtain ⟨⟨sg, bad⟩, hl0, h⟩ := (bind_eq_ok _ _ _).mp h
-  change (if bad < alloc.vec.Vec.len mach.functions then _ else _) = _ at h
-  split at h
-  · exact absurd (congrArg Prod.snd (Result.ok_injective h)) valid_ne_abi
-  rename_i hbad
-  obtain ⟨lf, mf, np, hlf, hmf, hnp, e⟩ :=
-    nparams_of_loop0 hl0 hbad g (by simpa [alloc.vec.Vec.len] using hlt)
+  obtain ⟨lf, mf, np, hlf, hmf, hnp, e⟩ := sameCount_of_cut h hlt
   rw [hg] at hmf
   cases hmf
   rw [hd.lf] at hlf

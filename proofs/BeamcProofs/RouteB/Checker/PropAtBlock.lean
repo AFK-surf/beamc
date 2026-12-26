@@ -46,7 +46,7 @@ variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFuncti
 /-- One iteration of `prop_block`'s loop. -/
 def body (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (x : U8 × Usize) :
     Result (ControlFlow (U8 × Usize) U8) :=
-  mach_verify.segprod.prop_block_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx
+  mach_verify.segprod.prop_from_loop.body p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp p.ri.ctx
     p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends p.resolved
     p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret x.1 x.2
 
@@ -58,7 +58,7 @@ theorem acc_done {i : Usize} : Acc p mf 3#u8 i := by
   unfold Acc
   rw [loop.eq_1]
   have : body p mf (3#u8, i) = ok (done 3#u8) := by
-    unfold body mach_verify.segprod.prop_block_loop.body
+    unfold body mach_verify.segprod.prop_from_loop.body
     exact if_neg (by simp)
   rw [this]
   simp only [bind_ok]
@@ -82,7 +82,7 @@ theorem acc_label {s : U8} (hs : s < 3#u8) {i i' : Usize} (hi : i + 1#usize = ok
   have hc' : mach_verify.segprod.cut_of ⟨⟨p.ri.pool, p.ri.falloc, p.ri.args, p.ri.rets, p.ri.s0, p.ri.s1, p.ri.sp,
       p.ri.ctx, p.ri.reds, p.ri.heap, p.ri.cret, p.ri.fs0, p.ri.fs1⟩, p.label_pos, p.cut_of, p.frame, p.steps, p.ends,
       p.resolved, p.resolver_pos, p.last_callind, p.exc_branches⟩ l = ok opt_verify.seg.NONE := hc
-  unfold body mach_verify.segprod.prop_block_loop.body
+  unfold body mach_verify.segprod.prop_from_loop.body
   dsimp only
   rw [if_pos hs, if_pos hlt, index_of hop]
   simp only [bind_ok, hc', bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, hi]
@@ -95,7 +95,7 @@ theorem acc_mov {i i' : Usize} (hi : i + 1#usize = ok i')
   have hlt : i < alloc.vec.Vec.len mf.ops := by
     have := (List.getElem?_eq_some_iff.mp hop).1
     scalar_tac
-  unfold body mach_verify.segprod.prop_block_loop.body
+  unfold body mach_verify.segprod.prop_from_loop.body
   dsimp only
   rw [if_pos (by simp), if_pos hlt, index_of hop]
   simp only [bind_ok, ↓reduceIte]
@@ -111,7 +111,7 @@ theorem acc_exit {i i' : Usize} (hi : i + 1#usize = ok i') {f : U32} (hf : p.fra
     rw [hf]
     simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.PartialEqU32,
       BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
-  unfold body mach_verify.segprod.prop_block_loop.body
+  unfold body mach_verify.segprod.prop_from_loop.body
   dsimp only
   rw [if_pos (by simp), if_pos hlt, index_of hop]
   simp only [bind_ok, ↓reduceIte, he, hi]
@@ -122,7 +122,7 @@ theorem acc_ret {i i' : Usize} (hi : i + 1#usize = ok i') (hop : mf.ops.val[i.va
   have hlt : i < alloc.vec.Vec.len mf.ops := by
     have := (List.getElem?_eq_some_iff.mp hop).1
     scalar_tac
-  unfold body mach_verify.segprod.prop_block_loop.body
+  unfold body mach_verify.segprod.prop_from_loop.body
   dsimp only
   rw [if_pos (by simp), if_pos hlt, index_of hop]
   simp only [bind_ok, ↓reduceIte, hi]
@@ -216,6 +216,71 @@ private theorem isMov {op : beamc_core.mach.MachOp} {r : U8} {k : U64}
     · cases Result.ok_injective h
   all_goals cases Result.ok_injective h
 
+/-- **From an op the whole-program check accepts the block, the producer does too** (`prop_ops`, `prop_from`'s loop).
+`frame`: the producer's frame is the function's. -/
+theorem acc_of_propOps {nb : Usize} {frame : U32} {i7 : Usize}
+    (h : mach_verify.segprod.prop_ops (alloc.vec.Vec.deref mf.ops) nb p.ri.cret frame i7 = ok true)
+    (cut : ∀ l : U32, nb.val ≤ l.val → mach_verify.segprod.cut_of p l = ok opt_verify.seg.NONE)
+    (fr : p.frame = if frame = 0#u32 then none else some frame) : Acc p mf 0#u8 i7 := by
+  unfold mach_verify.segprod.prop_ops at h
+  obtain ⟨m, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  split at h
+  · simp at h
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · simp at h
+  rename_i hbt
+  subst hbt
+  obtain ⟨i9, hi9, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨e, he, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hopm : mf.ops.val[m.val]? = some mo := dget hmo
+  rw [isMov hb] at hopm
+  -- from the op after the label, in state 0
+  refine acc_past cut (by simp) hm (acc_mov hi9 hopm ?_)
+  split at h
+  · rename_i h0
+    have f0 : p.frame = none := fr.trans (if_pos h0)
+    rw [show (if core.option.Option.is_some p.frame = true then 1#u8 else 2#u8) = 2#u8 by
+      simp [f0, core.option.Option.is_some]]
+    split at h
+    swap
+    · simp at h
+    obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hope : mf.ops.val[e.val]? = some mo1 := dget hmo1
+    rw [isRet h] at hope
+    obtain ⟨e', he'⟩ := succ_ok hope
+    exact acc_past cut (by simp) he (acc_ret he' hope)
+  · rename_i h0
+    have f0 : p.frame = some frame := fr.trans (if_neg h0)
+    rw [show (if core.option.Option.is_some p.frame = true then 1#u8 else 2#u8) = 1#u8 by
+      simp [f0, core.option.Option.is_some]]
+    split at h
+    · simp at h
+    obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · simp at h
+    rename_i hb1t
+    subst hb1t
+    have hope : mf.ops.val[e.val]? = some mo1 := dget hmo1
+    rw [isExit hb1] at hope
+    obtain ⟨i11, hi11, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · simp at h
+    obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hopr : mf.ops.val[r.val]? = some mo2 := dget hmo2
+    rw [isRet h] at hopr
+    obtain ⟨r', hr'⟩ := succ_ok hopr
+    have a1 : Acc p mf 1#u8 e :=
+      acc_exit hi11 f0 hope (acc_past cut (by simp) hr (acc_ret hr' hopr))
+    exact acc_past cut (by simp) he a1
+
 /-- **The producer accepts the block the whole-program check accepts.** `pos`: both read the label at one op. `frame`:
 the producer's frame is the function's. -/
 theorem propBlock_of_propAt {labels : Slice Usize} {nb : Usize} {frame l : U32}
@@ -241,63 +306,7 @@ theorem propBlock_of_propAt {labels : Slice Usize} {nb : Usize} {frame l : U32}
   rw [← e5, e2, hx] at hx'
   cases Result.ok_injective hx'
   obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨m, hm, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · simp at h
-  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  swap
-  · simp at h
-  rename_i hbt
-  subst hbt
-  obtain ⟨i9, hi9, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨e, he, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hopm : mf.ops.val[m.val]? = some mo := dget hmo
-  rw [isMov hb] at hopm
-  -- from the op after the label, in state 0
-  have acc : Acc p mf 0#u8 i7 := by
-    refine acc_past cut (by simp) hm (acc_mov hi9 hopm ?_)
-    split at h
-    · rename_i h0
-      have f0 : p.frame = none := fr.trans (if_pos h0)
-      rw [show (if core.option.Option.is_some p.frame = true then 1#u8 else 2#u8) = 2#u8 by
-        simp [f0, core.option.Option.is_some]]
-      split at h
-      swap
-      · simp at h
-      obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
-      have hope : mf.ops.val[e.val]? = some mo1 := dget hmo1
-      rw [isRet h] at hope
-      obtain ⟨e', he'⟩ := succ_ok hope
-      exact acc_past cut (by simp) he (acc_ret he' hope)
-    · rename_i h0
-      have f0 : p.frame = some frame := fr.trans (if_neg h0)
-      rw [show (if core.option.Option.is_some p.frame = true then 1#u8 else 2#u8) = 1#u8 by
-        simp [f0, core.option.Option.is_some]]
-      split at h
-      · simp at h
-      obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      swap
-      · simp at h
-      rename_i hb1t
-      subst hb1t
-      have hope : mf.ops.val[e.val]? = some mo1 := dget hmo1
-      rw [isExit hb1] at hope
-      obtain ⟨i11, hi11, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      swap
-      · simp at h
-      obtain ⟨mo2, hmo2, h⟩ := (bind_eq_ok _ _ _).mp h
-      have hopr : mf.ops.val[r.val]? = some mo2 := dget hmo2
-      rw [isRet h] at hopr
-      obtain ⟨r', hr'⟩ := succ_ok hopr
-      have a1 : Acc p mf 1#u8 e :=
-        acc_exit hi11 f0 hope (acc_past cut (by simp) hr (acc_ret hr' hopr))
-      exact acc_past cut (by simp) he a1
+  have acc : Acc p mf 0#u8 i7 := acc_of_propOps h cut fr
   -- `prop_block` reads the label at the same op
   have hxv : labels.val[l.val]? = some x := by
     have := sget hx
@@ -319,7 +328,7 @@ theorem propBlock_of_propAt {labels : Slice Usize} {nb : Usize} {frame l : U32}
     omega
   have hget : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize) p.label_pos
       (UScalar.cast .Usize l) = ok x := index_of (by rw [u32_usize]; exact hp)
-  have hl : mach_verify.segprod.prop_block_loop p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp
+  have hl : mach_verify.segprod.prop_from_loop p.ri.pool p.ri.falloc p.ri.args p.ri.rets p.ri.s0 p.ri.s1 p.ri.sp
       p.ri.ctx p.ri.reds p.ri.heap p.ri.cret p.ri.fs0 p.ri.fs1 p.label_pos p.cut_of p.frame p.steps p.ends p.resolved
       p.resolver_pos p.last_callind p.exc_branches mf p.ri.cret 0#u8 i7 = ok 3#u8 := acc
   unfold mach_verify.segprod.prop_block
@@ -327,6 +336,7 @@ theorem propBlock_of_propAt {labels : Slice Usize} {nb : Usize} {frame l : U32}
   rw [if_pos hlt, hget]
   simp only [bind_ok]
   rw [if_neg hne, hi7]
+  unfold mach_verify.segprod.prop_from
   simp only [bind_ok, hl, decide_true]
 
 end Block

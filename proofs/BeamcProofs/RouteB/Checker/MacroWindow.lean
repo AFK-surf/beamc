@@ -162,7 +162,7 @@ the next op. -/
 structure ProducerOf (P : WProg World) : Prop where
   ops : ∀ g ops, P.prog.funcs[g]? = some ops → ops = (P.W g).mf.ops.val
   cret : ∀ g, (P.W g).p0.ri.cret.val = P.arch.retReg
-  next : (P.tbl.row (.thunk .applyMfaPacked)).resumes = .next
+  next : ∀ c, ResolverCallee c → (P.tbl.row c).resumes = .next
 
 /-- **After a resolver that returned** the run is at the ops after it, in the same function, one by one up to the third:
 the `CmpRI`, the `Jcc Eq` it does not take, then the `CallInd`, or a tail call's `FrameExit`. -/
@@ -172,12 +172,12 @@ theorem resolver_at (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat
       ∃ op, P.prog.opAt (τ.st j).func (τ.st j).m.pc = some op ∧
         ((j = i + 1 ∧ ∃ a v, op = .CmpRI a v) ∨ (j = i + 2 ∧ ∃ l, op = .Jcc .Eq l) ∨
           (j = i + 3 ∧ ((∃ r n, op = .CallInd r n) ∨ ∃ n, op = .FrameExit n))) := by
-  obtain ⟨⟨hcal, q, hq, hshape⟩, hret⟩ := hr
+  obtain ⟨⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩, hret⟩ := hr
   have s0' := τ.step i (hin.le (by omega))
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal s0'
   unfold MachEv.RowSat at hrow
   obtain ⟨hres, hrun, -⟩ := hrow
-  rw [hP.next] at hres
+  rw [hP.next c hcr] at hres
   obtain ⟨hpc, hfn, -, -, -⟩ := hres
   -- the function's ops
   obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by

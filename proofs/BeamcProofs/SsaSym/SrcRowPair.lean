@@ -65,7 +65,9 @@ theorem pair_barrier_next_bar {ar ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bad_if (bar.op != i2) as c5 in h
   bindv h as b with hb
   bad_if b as c6 in h
-  bad_if (alloc.vec.Vec.len bar.args != alloc.vec.Vec.len v1) as c7 in h
+  bindv h as sa with hsa
+  bindv h as al with hal
+  bad_if (alloc.vec.Vec.len bar.args != al) as c7 in h
   bindv h as ⟨b1, ar1', w1'⟩ with hbo
   cases c8 : b1
   · exact absurd (iteB_f c8 h) (fun e => by have e' := Result.ok_injective e; simp at e')
@@ -123,8 +125,9 @@ theorem srcTail_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail at h
   bindv h as b2 with hb2
   bad_if b2 as hb2f in h
-  bindv h as ⟨s3, ar2⟩ with hq
+  bindv h as ⟨s0, ar2⟩ with hq
   bad_if ar2.overflow as hov in h
+  kindv h as s0, s3 with es
   split at h
   · -- Pure
     replace h := iteB_f (c := false) rfl h
@@ -262,8 +265,9 @@ theorem srcTail_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail at h
   bindv h as b2 with hb2
   bad_if b2 as hb2f in h
-  bindv h as ⟨s3, ar2⟩ with hq
+  bindv h as ⟨s0, ar2⟩ with hq
   bad_if ar2.overflow as hov in h
+  kindv h as s0, s3 with es
   split at h
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
   · bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
@@ -340,8 +344,9 @@ theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend at h
   bindv h as b2 with hb2
   bad_if b2 as hb2f in h
-  bindv h as ⟨s3, ar2⟩ with hq
+  bindv h as ⟨s0, ar2⟩ with hq
   bad_if ar2.overflow as hov in h
+  kindv h as s0, s3 with es
   split at h
   · -- Pure
     replace h := iteB_f (c := false) rfl h
@@ -436,8 +441,9 @@ theorem srcTailSend_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunc
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend at h
   bindv h as b2 with hb2
   bad_if b2 as hb2f in h
-  bindv h as ⟨s3, ar2⟩ with hq
+  bindv h as ⟨s0, ar2⟩ with hq
   bad_if ar2.overflow as hov in h
+  kindv h as s0, s3 with es
   split at h
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
   · bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
@@ -462,7 +468,7 @@ theorem srcTailSend_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunc
     bindv h as bt with hbt
     bad_if bt as hbtf in h
     rw [hins] at hq
-    rw [send_no_exit hq] at hh
+    rw [es.2.2.1, send_no_exit hq] at hh
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.exit_block at hh
     exact edge_of_taken hbt hbtf (Result.ok_injective hh).symm
   · -- a `Send` has no exception edge, so its row is never taken
@@ -470,7 +476,7 @@ theorem srcTailSend_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunc
     bindv h as bt with hbt
     bad_if bt as hbtf in h
     rw [hins] at hq
-    rw [send_no_exit hq] at hh
+    rw [es.2.2.1, send_no_exit hq] at hh
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.exit_block at hh
     exact edge_of_taken hbt hbtf (Result.ok_injective hh).symm
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')

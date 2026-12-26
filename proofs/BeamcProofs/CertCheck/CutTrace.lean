@@ -402,8 +402,10 @@ theorem barrierGcStep_grow (bgc : BarrierGcGrowsP) {ar ar1 : BeamcCore.Opt.ssa_s
       · ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩
     · peel_bind hg as c1
       rw [ite_eq_iff] at hg
-      rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩ <;>
-        (ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩)
+      rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩
+      · peel_bind hg as c2
+        ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩
+      · ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩
   all_goals (try simp only at hg); (ok_inj hg; obtain ⟨-, rfl, -⟩ := hg; exact ⟨List.prefix_refl _, id⟩)
 
 /-- **`finish_barrier` only grows the arena** (its collection through `gc_boundary`, premise

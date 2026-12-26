@@ -28,7 +28,7 @@ every depth table with `CodeStatic`, and the landing value at every state. -/
 def WalkAt {World : Type} (i : MachEvInst) (runtime : Runtime World) (s0 : MachEv.State World) : Prop :=
   (∀ dep fl, CodeStatic i.prog (i.tbl World) dep fl →
     ∀ t, ReachFromM Arch.x86 abiReal i.prog (i.tbl World) runtime s0 t → t.outcome = .running →
-      WalkFacts i.prog (i.tbl World) dep unpackMfa t) ∧
+      WalkFacts i.prog (i.tbl World) dep t) ∧
   ∀ t, ReachFromM Arch.x86 abiReal i.prog (i.tbl World) runtime s0 t →
     LandingVal Arch.x86 abiReal i.prog t
 
@@ -59,6 +59,7 @@ theorem guardRunsX86_of_walk {World : Type} {prod : Production} {raw : List (Sli
   intro final out w sites steps rets enc call process s0 lowered point pr built entered safe boot
   have owed := walk final out w sites steps rets enc call process s0 lowered point pr built entered safe boot
   exact guardRuns_instX86 cs certified_cutMode cutSwitch_cutMode enc.layout enc.text
-    enc.stackMaps enc.agrees enc.landing enc.progOf boot owed.1 owed.2
+    enc.stackMaps enc.agrees enc.landing enc.progOf
+    (xentries_inst cs certified_cutMode cutSwitch_cutMode enc) boot owed.1 owed.2
 
 end BeamcProofs.Top.CutGuardX86

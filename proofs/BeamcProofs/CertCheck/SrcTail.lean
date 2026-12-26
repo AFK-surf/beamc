@@ -26,19 +26,22 @@ open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.SsaSym (Env EnvTyped NONE)
-open BeamcProofs.SsaSym.Ext (absArena absTermSym Log iteB_f iteB_t src_term_bif src_term_edge src_term_pair
+open BeamcProofs.SsaSym.Ext (absArena absTermSym Log iteB_f iteB_t LeftTerm src_term_left src_term_edge src_term_pair
   src_term_raise)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
 
-/-- **A `TailCallBif` has one arm.** -/
+/-- **A `LeftTerm` has one arm.** -/
 theorem term_bif_arm {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P} {b : Std.Usize} {arm : Std.U32}
-    {w w' : Std.U64} {o : certcheck_mach.path_check.SrcOut} {blk : BeamcCore.Opt.ssa.SsaBlock} {m fn args}
+    {w w' : Std.U64} {o : certcheck_mach.path_check.SrcOut} {blk : BeamcCore.Opt.ssa.SsaBlock}
     (h : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
-    (nb : ∀ e, o ≠ .Bad e) (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif m fn args) :
+    (nb : ∀ e, o ≠ .Bad e) (hb : f.blocks.val[b.val]? = some blk) (hbif : LeftTerm blk.term) :
     arm = 0#u32 := by
+  rcases hbif with ⟨m, fn, args, hbif⟩ | ⟨m, fn, args, hbif⟩
+  swap
+  · exact (BeamcProofs.SsaSym.Ext.src_term_apply h nb hb hbif).1
   have bad : ∀ {c : Std.U8} {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} {q q' : certcheck_mach.path_check.P}
       {d d' : Std.U64}, ok (certcheck_mach.path_check.SrcOut.Bad c, a, q, d) ≠ ok (o, a', q', d') := fun e => by
     have e' := Result.ok_injective e
@@ -63,13 +66,13 @@ theorem term_bif_arm {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   case true => exact absurd (iteB_t c1 h6) bad
   simpa using c1
 
-/-- A `TailCallBif` that did not fail exits. -/
+/-- A `LeftTerm` that did not fail exits. -/
 theorem term_bif_exit {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certcheck_mach.path_check.P}
     {b : Std.Usize} {arm : Std.U32} {w w' : Std.U64} {o : certcheck_mach.path_check.SrcOut}
-    {blk : BeamcCore.Opt.ssa.SsaBlock} {m fn args}
+    {blk : BeamcCore.Opt.ssa.SsaBlock}
     (h : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
-    (nb : ∀ e, o ≠ .Bad e) (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif m fn args) :
+    (nb : ∀ e, o ≠ .Bad e) (hb : f.blocks.val[b.val]? = some blk) (hbif : LeftTerm blk.term) :
     ∃ ts, o = .Exit ts := by
   cases o with
   | Bad e => exact absurd rfl (nb e)
@@ -77,22 +80,21 @@ theorem term_bif_exit {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
   | Edge t a =>
     exfalso
     have h2 := (src_term_edge h hb).2
-    rw [hbif] at h2
-    simp at h2
+    rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> rw [h'] at h2 <;> simp at h2
   | Raise c r =>
     exfalso
     obtain ⟨_, _, _, h2, -⟩ := src_term_raise h hb
-    rw [hbif] at h2
-    cases h2
+    rw [h2] at hbif
+    rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h'
 
-/-- **From a row at a `TailCallBif` the src walk ends at its exit**: its last state is the one `src_term` leaves. -/
+/-- **From a row at a `LeftTerm` the src walk ends at its exit**: its last state is the one `src_term` leaves. -/
 theorem walk_end_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {x xe : WSt}
     (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
     {ye} (last : walkBody f px pc xe = ok (done ye)) (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
     {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
-    (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn args}
-    (hbif : sb.term = .TailCallBif m fn args) :
+    (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length)
+    (hbif : LeftTerm sb.term) :
     ∃ (arm : Std.U32) (ts : ssa_sym.ssa.TermSym) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
       (ps1 : certcheck_mach.path_check.P) (w' : Std.U64),
       certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w') ∧
@@ -141,14 +143,14 @@ theorem walk_end_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
     · have := (walk_cont h2).1
       cases this
 
-/-- **At a `TailCallBif`'s exit the src walk ends**: its last state is the one `src_term` leaves. -/
+/-- **At a `LeftTerm`'s exit the src walk ends**: its last state is the one `src_term` leaves. -/
 theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {x xe : WSt}
     (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x xe)
     {ye} (last : walkBody f px pc xe = ok (done ye)) (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e)
     {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
-    (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn args}
-    (hbif : sb.term = .TailCallBif m fn args) {arm : Std.U32} {ts : ssa_sym.ssa.TermSym}
+    (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length)
+    (hbif : LeftTerm sb.term) {arm : Std.U32} {ts : ssa_sym.ssa.TermSym}
     {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P} {w' : Std.U64}
     (hst : certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 = ok (.Exit ts, ar', ps1, w')) :
     xe.1 = ar' ∧ xe.2.1.next_bar = ps1.next_bar ∧ xe.2.1.bars = ps1.bars ∧ xe.2.2.2.1 = .Exit ts ∧
@@ -166,7 +168,7 @@ theorem walk_exit_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
 variable {X : CutCtx World} {pi : Std.Usize}
 
 set_option maxHeartbeats 2000000 in
-/-- **A `TailCallBif`'s result is the target's own node** (SRC-ROW-AT-DST at a terminator): the pairing entry names the
+/-- **A `LeftTerm`'s result is the target's own node** (SRC-ROW-AT-DST at a terminator): the pairing entry names the
 walk's step there (`pair_barrier`), which `src_row_at` finds no row at (`rowAt_term_none`), so `paired_results` has no
 value for the barrier and the target made a `Fresh` node. An earlier pair cannot give one: it names an earlier barrier
 (`Paired`), whose step is another (`barStep_once`). -/
@@ -192,7 +194,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
-    (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn cargs} (hbif : sb.term = .TailCallBif m fn cargs)
+    (hk : z.2.2.2.1.val = sb.instrs.val.length) (hbif : LeftTerm sb.term)
     {arm : Std.U32} {ts : ssa_sym.ssa.TermSym} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps1 : certcheck_mach.path_check.P} {w' : Std.U64}
     (hst : certcheck_mach.path_check.src_term z.1 X.f X.cert.paths.val[pi.val] z.2.1 bu arm z.2.2.1 =
@@ -229,8 +231,8 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
   have n01 : z.1.nodes.val <+: arE.nodes.val :=
     BeamcProofs.SsaSym.Ext.ext_prefix ((termFr _ _ _ _ _ _ _ _ _ _ _ hst).2 finE.1 (by have := finE.2.1; omega))
   -- the terminator's own pair, and the counter there
-  obtain ⟨ara, imm', rs', r', hpb, -, -, -⟩ := src_term_bif hst hsb hbif
-  obtain ⟨barz, -, hpz⟩ := pair_barrier_pairs hpb
+  obtain ⟨ara, op', imm', us', rs', r', hpb, -, -, -⟩ := src_term_left hst hsb hbif
+  obtain ⟨barz, -, hpz, -⟩ := pair_barrier_pairs hpb
   have hnb1 := (BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb).1
   have hstep1 : ps1.step.val = z.2.1.step.val :=
     congrArg (·.2.val) (BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb).2
@@ -280,7 +282,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
       rw [← ep] at hx
       have := noRow _ hx
       cases this
-    · obtain ⟨q, b, hq, hb, hqb⟩ := pz.2 j (by omega)
+    · obtain ⟨q, b, hq, hb, hqb, -⟩ := pz.2 j (by omega)
       rw [hp] at hq
       obtain rfl := Option.some.inj hq
       rw [show z.2.1.bars = psS0'.bars from congrArg (·.1) logZ, before j (by omega)] at hb
@@ -292,7 +294,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     exact ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? (g1.1.trans (pre2.trans (preZ.trans n01))) h1'⟩
 
 set_option maxHeartbeats 2000000 in
-/-- **The src side after a barrier paired with a `TailCallBif`** (SRC-TAIL-LEFT). -/
+/-- **The src side after a barrier paired with a `LeftTerm`** (SRC-TAIL-LEFT). -/
 theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Usize} {c : Nat}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
@@ -320,7 +322,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     (h1 : Relation.ReflTransGen (ContStep (walkBody X.f X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
-    (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn cargs} (hbif : sb.term = .TailCallBif m fn cargs)
+    (hk : z.2.2.2.1.val = sb.instrs.val.length) (hbif : LeftTerm sb.term)
     {arm : Std.U32} {ts : ssa_sym.ssa.TermSym} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps1 : certcheck_mach.path_check.P} {w' : Std.U64}
     (hst : certcheck_mach.path_check.src_term z.1 X.f X.cert.paths.val[pi.val] z.2.1 bu arm z.2.2.1 =
@@ -330,7 +332,9 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn) (pend : PendVal pw z.1 psT vn Es)
     {rv : Std.U32 → FullVal → Prop}
     -- the call's return
-    (gone : ∃ v, SrcGone X σ' v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+    (gone : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
+      σ'.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b' + sb.instrs.val.length ∧
+      SrcLeaves X σ' fun v =>
       ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] → rv r v) :
     SrcLeft X c σ' pi ci arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val rv := by
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -345,7 +349,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   obtain ⟨okZ, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs (.inl syZ) hnb0 (fun _ he => absurd he hne)
   obtain ⟨hlen', res, hbar, hbar', -⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   -- the pair
-  obtain ⟨ara, imm', rs', r, hpb, hr, hts, -⟩ := src_term_bif hst hsb hbif
+  obtain ⟨ara, op', imm', us', rs', r, hpb, hr, hts, -⟩ := src_term_left hst hsb hbif
   obtain ⟨bar0, hb0, rfl, -, -, hdec⟩ := pair_barrier_shape hpb
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
@@ -379,7 +383,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   obtain ⟨kids1, wf1⟩ := finE.2.2 _ (List.prefix_refl _)
   have typed1 : BeamcProofs.SsaSym.TypedOps X.f (absArena arE) := endE.2.2.1
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
-  obtain ⟨v, hgone, safe, hrv⟩ := gone
+  obtain ⟨safe, hpcσ, hgone⟩ := gone
   -- the exit's symbol
   obtain ⟨rs, rfl, hrs⟩ : ∃ rs, ts = .Return rs ∧ rs.val = [r] := by
     cases ts <;> simp only [absTermSym, reduceCtorEq, BeamcProofs.SsaSym.TermSym.ret.injEq] at hts
@@ -402,12 +406,12 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2] at hk1
     simp at hk1
   rw [evn]
-  refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, v, hsb, ?_, hst, hrs, by omega, ?_,
+  refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1,
-    tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr, fun _ =>
-      hrv _ r hbar' hr, hgone, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
-    fun _ _ _ _ _ hw => ?_⟩
-  · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, ⟨m, fn, cargs, hbif⟩, fun _ => hne⟩
+    tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr, hgone.imp fun _ h _ =>
+      h _ r hbar' hr, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
+    by rw [h2.hbu]; exact hpcσ, fun _ _ _ _ _ hw => ?_⟩
+  · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩
   · have e4 : ps1.next_bar.val = ps1.bars.val.length := by
       rw [← e2, hbarE, ← e3]; rfl
     omega

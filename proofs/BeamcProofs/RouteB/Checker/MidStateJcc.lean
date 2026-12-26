@@ -28,23 +28,18 @@ open BeamcProofs.Sim
 
 variable {World : Type} {X : CutCtx World} {W : SegCalls}
 
-/-- `one_op` on a `Jcc` is `jcc`, the offset and the walk's path kept. -/
+/-- `one_op` on a `Jcc` is `jcc`, the offset kept, where the function has no arithmetic call. -/
 theorem one_op_jcc_inv {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA} {cond : beamc_core.mach.Cond}
     {l : U32} {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16}
+    (na : NoArith mf)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev
       sub = ok (r, p', ar', sp', onPath', first', prev', sub')) :
     mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub =
-      ok (r, p', ar', first', prev', sub') ∧ sp' = sp := by
-  unfold mach_verify.segprod.one_op at h
-  dsimp only at h
-  obtain ⟨⟨r1, p1, ar1, f1, pv1, s1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, rfl, rfl, -, rfl, rfl, rfl⟩ := e
-  exact ⟨h1, rfl⟩
+      ok (r, p', ar', first', prev', sub') ∧ sp' = sp :=
+  ⟨(one_op_jcc_na na h).1, (one_op_jcc_na na h).2.1⟩
 
 /-- **An absorbed `Jcc`** (a call returning `Goto q` with no step pushed) **is the T11 fold** and
 goes on at `pos + 1`, the offset kept. -/
@@ -54,7 +49,7 @@ theorem absorbed_jcc (c : Call W.mf W.sigs W.atoms) {q : Usize} (hr : c.r = .Ok 
     q.val = c.pos.val + 1 ∧ c.sp' = c.sp ∧ cond = .Eq := by
   have e := c.eq
   rw [hr, hl] at e
-  obtain ⟨hj, hsp⟩ := one_op_jcc_inv e
+  obtain ⟨hj, hsp⟩ := one_op_jcc_inv c.noArith e
   have hj0 := hj
   unfold mach_verify.segprod.jcc at hj
   obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp hj

@@ -378,7 +378,8 @@ theorem saved_ok : mach_verify.segprod.saved_csrs mfX = ok (vec []) := by
   certcheck_eval
 
 /-- **The segment is the producer's**: `segprod::produce` on `opsX`, from the empty arena. -/
-theorem produce_ok : mach_verify.segprod.produce arX0 mfX .LinuxX86_64 1#usize sigsX atomsX =
+theorem produce_ok :
+    mach_verify.segprod.produce arX0 mfX .LinuxX86_64 1#usize (alloc.vec.Vec.deref certX.cut.cuts) sigsX atomsX =
     ok (.Ok { cut_labels := vec [0#u32], cut_blocks := vec [0#u32], segs := vec [segX], exc_branches := vec [vec []] },
       arPre) := by
   certcheck_eval

@@ -5,7 +5,7 @@ import BeamcProofs.CertCheck.WalkRecord
 /-! # `InvBody` across an accepted `Barrier` event (LV, CUT-P-BARRIER at the cut walk's layer)
 
 `CutInvStep.inv_step`'s premise `event`, for an event that is a `Barrier`: the tgt half is
-`EventBarrier.cohAtP_event_barrier_c` (every `Barrier` event collects, `CutEndLabel.barrierEv_collects`), from
+`EventBarrier.cohAtP_event_barrier_c` (of a barrier whose row collects), from
 `CohAtP P` at the
 stopped walk state under the reads of the machine **before** the call (from `InvBody` before the
 event, over the iteration that stopped at it, which only resolves the barrier's operands; not

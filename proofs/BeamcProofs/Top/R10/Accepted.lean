@@ -244,8 +244,8 @@ def raiseEnds (s : opt_verify.seg.Segment) : Bool :=
 /-- Whether the producer's segments of `g` have a raise. -/
 def raisesG (sigs : Slice (U32 × U32)) : Result Bool := do
   let ar ← ssa_sym.sym.Arena.new
-  let (r, _) ← mach_verify.segprod.produce ar mach1 .LinuxX86_64 (alloc.vec.Vec.len low1.ssa.blocks) sigs
-    (alloc.vec.Vec.deref lowR.atom_table)
+  let (r, _) ← mach_verify.segprod.produce ar mach1 .LinuxX86_64 (alloc.vec.Vec.len low1.ssa.blocks)
+    (alloc.vec.Vec.deref cert1.cut.cuts) sigs (alloc.vec.Vec.deref lowR.atom_table)
   match r with
   | .Ok out => ok (out.segs.val.any raiseEnds)
   | .Err _ => ok false

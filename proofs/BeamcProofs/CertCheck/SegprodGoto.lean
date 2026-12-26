@@ -29,7 +29,8 @@ macro "ng_auto" : tactic => `(tactic| (
          | exact absurd hq (from_residual_ne ‹_› _)
          | exact absurd hq ((float_un_so ‹_›).1 q)
          | exact absurd hq ((call_bif_direct_so ‹_›).1 q)
-         | exact absurd hq ((rt_row_call_so ‹_›).1 q))
+         | exact absurd hq ((rt_row_call_so ‹_›).1 q)
+         | exact absurd hq ((apply_mfa_tail_so ‹_›).1 q))
     | (rw [bind_eq_ok] at h
        obtain ⟨x, hx, h⟩ := h
        try simp only [uncurry_eq] at h)

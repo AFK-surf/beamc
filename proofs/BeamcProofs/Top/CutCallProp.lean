@@ -465,6 +465,22 @@ theorem quietOp_inv {op : beamc_core.mach.MachOp} {nt : Slice Bool}
     unfold mach_verify.segprod.quiet_op mach_verify.segprod.plain_op at h
     simp at h
 
+/-- The arithmetic check follows no `CallFunc`. -/
+private theorem arithChecked_callFunc {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize} {nb : Std.Usize}
+    {cret : Std.U8} {frame : Std.U32} {k : Std.Usize} {f n : Std.U32}
+    (hop : ops.val[k.val]? = some (.CallFunc f n)) :
+    ¬ mach_verify.segprod.arith_checked ops labels nb cret frame k = ok true := by
+  intro h
+  unfold mach_verify.segprod.arith_checked at h
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hl, em⟩ := sidx_ok _ _ _ hmo
+  rw [List.getElem?_eq_getElem hl, ← em] at hop
+  cases hop
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  unfold mach_verify.segprod.is_arith_call at hb
+  cases Result.ok_injective hb
+  simp at h
+
 /-- **A direct call that passes**: the callee is in `nt`, the answer is returned as it is, the folded check
 follows, or the function's own does. -/
 theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
@@ -479,6 +495,7 @@ theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
   unfold mach_verify.segprod.call_checked at h
   obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, em⟩ := sidx_ok _ _ _ hmo
+  have hop' := hop
   rw [List.getElem?_eq_getElem hl, ← em] at hop
   cases hop
   obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -508,7 +525,12 @@ theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
       · rename_i e
         rw [e] at hb3
         exact .inr (.inr (.inl ⟨v, ho, hb3⟩))
-      · exact .inr (.inr (.inr h))
+      · obtain ⟨b4, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · rename_i e
+          rw [e] at hb4
+          exact .inr (.inr (.inr hb4))
+        · exact absurd h (arithChecked_callFunc hop')
     · simp at h
 
 /-- From op `a` the function leaves with the return register as it is. -/

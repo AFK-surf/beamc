@@ -101,9 +101,8 @@ theorem arr_over {st : Nat → MachEv.State World} {k j : Nat} (R : BranchRun P 
   · rintro ⟨i, rs, hi⟩
     rcases Nat.lt_or_ge i k with h | h
     · exact out ⟨i, h, by omega, rs.1⟩
-    · have := (over i h (by omega)).2
-      rw [rs.1.1] at this
-      cases this
+    · obtain ⟨_, hc, -⟩ := rs.1.1
+      cases hc.symm.trans (over i h (by omega)).2
   · rintro ⟨i, sb, hi, hat, nobk⟩
     rcases Nat.lt_or_ge i k with h | h
     · exact R.stub ⟨i, sb, h, hat, fun m a b => nobk m a (by omega)⟩
@@ -313,12 +312,11 @@ theorem macro_jmp {l : U32} (hop : c.op = .Jmp l) (hcc : ∃ cc, mach_verify.seg
     rcases Nat.lt_or_ge i0 k with h | h
     · exact out ⟨i0, h, by omega, rs.1⟩
     rcases Nat.lt_or_ge i0 i with h' | h'
-    · have := (pass i0 h h').call
-      rw [rs.1.1] at this
-      cases this
+    · obtain ⟨_, hc, -⟩ := rs.1.1
+      cases hc.symm.trans (pass i0 h h').call
     obtain rfl : i0 = i := by omega
-    rw [rs.1.1] at cali
-    cases cali
+    obtain ⟨_, hc, -⟩ := rs.1.1
+    cases hc.symm.trans cali
 
 end Run
 
@@ -455,14 +453,15 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
         omega
       · omega
       · exact hcut (cutk a h4)
-      · obtain ⟨-, _, _, _, _, -, h6, -⟩ := h4
-        cases h.symm.trans h6
+      · obtain ⟨-, h6, -⟩ := h4
+        exact (h6.ne_jcc _ _ h).elim
     · exact (epk.2 h5 fun h4 => hcut (cutk _ h4)).2 (hedge cond l h)
   have ab : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 ((R.T.st k).m.pc, d) cl.entry := by
     rcases pos with ⟨h, -⟩ | ⟨h, -⟩ | h
     · exact h
-    · obtain ⟨-, _, _, _, _, -, h6, -⟩ := h
-      rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩ <;> cases h.symm.trans h6
+    · obtain ⟨-, h6, -⟩ := h
+      rcases h6 with ⟨_, _, -, h6⟩ | ⟨_, h6⟩ <;>
+        rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩ <;> cases h.symm.trans h6
     · obtain ⟨⟨-, ⟨cond, l, h⟩, -⟩, -⟩ := h
       exact (nJ cond l h).elim
   rw [hRB] at hB nB

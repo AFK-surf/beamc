@@ -159,7 +159,8 @@ theorem ProgStruct.tailFunc (h : ProgStruct low mach) (hin : ProgIn mach P) :
 theorem ProgStruct.callInd (h : ProgStruct low mach) (hin : ProgIn mach P) :
     ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (k : Nat) (r : U8) (n : U32),
       P.funcs[g]? = some ops → ops[k]? = some (.CallInd r n) →
-      r = 0#u8 ∧ ∃ j, k = j + 3 ∧ ResolverAt ops 0#u8 j := by
+      r = 0#u8 ∧ ∃ j, k = j + 3 ∧ ResolverAt ops 0#u8 j ∧
+        ∃ f n, ops[j]? = some (.CallFunc f n) ∧ f.val = 2 ^ 32 - 4 := by
   intro g ops k r n hf hk
   obtain ⟨x, rc⟩ := h.recOf hin hf
   obtain ⟨-, -, hret, -⟩ := regs_x86 rc.acc

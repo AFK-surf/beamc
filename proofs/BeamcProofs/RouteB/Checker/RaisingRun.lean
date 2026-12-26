@@ -67,7 +67,7 @@ theorem checkAt_absorbed {p0 : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
   have hst := absorbed_noStub c hop hr np
   have e := c.eq
   rw [hop, hr] at e
-  obtain ⟨-, -, -, -, -, -, -, -, imm, k, o1, conv, hp⟩ := jcc_goto (one_op_jcc_eq e) hst
+  obtain ⟨-, -, -, -, -, -, -, -, imm, k, o1, conv, hp⟩ := jcc_goto (one_op_jcc_eq c.noArith e) hst
   obtain ⟨h2, q, hq, hx, hb⟩ := p_prop_spec hp
   have hpos : c.pos.val = q.val + 2 := by omega
   have o1 : mf.ops.val[q.val + 1]? = some (.CmpRI p0.ri.cret imm) := by
@@ -127,7 +127,7 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
         refine nr (.inr (.inr ⟨i, rfl, .inl ⟨edge_running (τ.step i hin), q, l, imm, ?_⟩⟩))
         rw [hfi]
         exact ⟨K, hpi, hopi, hreg⟩
-    · obtain ⟨⟨-, _, _, _, n, -, -, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := tl
+    · obtain ⟨⟨-, -, _, n, -, -, h3, h4⟩, ⟨-, hp, -⟩ | ⟨-, hp, -⟩⟩ := tl
       · rw [hp] at hop1
         cases hop1.symm.trans h3
       · rw [hp] at hop1

@@ -302,8 +302,7 @@ theorem staySel_of {W : SegCalls} {ci : Std.Usize} {s : opt_verify.seg.Segment}
 /-- A tail resolver call (`TailRes`) is the producer's `TailCall`. -/
 theorem tailCall_of_tailRes {W : SegCalls} {c : Call W.mf W.sigs W.atoms} (h : TailRes W c) :
     SegprodTrace.TailCall c := by
-  obtain ⟨hr, func, k, _, _, hf, hop, -⟩ := h
-  exact ⟨hr, func, k, hf, hop⟩
+  exact ⟨h.1, h.2.1⟩
 
 /-- **`MoveSel` from the producer's link**: at a silent step whose successor has another call
 (what `E` counts at `E k`), `Follows` is on its `exit` side. -/

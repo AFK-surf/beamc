@@ -177,31 +177,22 @@ theorem frameCarryF_loop {ar : Arena} {st : MState} {sk : I64}
 
 /-- **NONCOLLECT-FRAME-CARRY, where it carries from**: every carried entry is a write of the epoch
 with the later writes apart, at `SpEntry + k` in the stack region, `sk ≤ k`, `k + w ≤ 8`, where the
-barrier's 4th argument is `SpEntry + sk`. -/
+barrier's 4th argument is `SpEntry + sk` (`hs`: a boundary, not a paired call with the stack pointer after two
+operands). -/
 theorem frameCarry_addr {ar : Arena} {st : MState} {op : U32} {args : Slice U32}
     {carry : alloc.vec.Vec (U32 × U8 × U32)}
-    (h : certcheck_mach.noncollect_frame_carry ar st op args = ok carry) :
+    (h : certcheck_mach.noncollect_frame_carry ar st op args = ok carry)
+    (hs : certcheck_mach.sp_args op = ok 0#usize) :
     ∀ e ∈ carry.val, ∃ i1 sb sk, args.val[3]? = some i1 ∧
       certcheck_mach.base_off ar i1 = ok (sb, sk) ∧ ar.nodes.val[sb.val]? = some .SpEntry ∧
       CarriedF ar st sk e := by
-  unfold certcheck_mach.noncollect_frame_carry at h
-  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  (try dsimp only at h) <;> split at h
-  · (try dsimp only at h) <;> split at h
-    · cases Result.ok_injective h; intro e he; simp at he
-    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨hil, hie⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi1
-    obtain ⟨⟨sb, sk⟩, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-    (try dsimp only at h) <;> split at h
-    · rename_i hb1t
-      subst hb1t
-      intro e he
-      refine ⟨i1, sb, sk, ?_, hsb, isSpEntry_true hb1,
-        frameCarryF_loop h (fun e he => by simp at he) e he⟩
-      rw [hie]; exact List.getElem?_eq_getElem hil
-    · cases Result.ok_injective h; intro e he; simp at he
-  · cases Result.ok_injective h; intro e he; simp at he
+  rcases BeamcProofs.CertCheck.BifCmpWalk.frameCarry_cases h with
+    h0 | ⟨n, at1, i1, sb, sk, hn, h3, harg, hsb, hb1, h⟩
+  · intro e he; rw [h0] at he; cases he
+  · rw [hs] at hn
+    obtain rfl := h3 (Result.ok_injective hn).symm
+    exact fun e he => ⟨i1, sb, sk, harg, hsb, isSpEntry_true hb1,
+      frameCarryF_loop h (fun e he => by simp at he) e he⟩
 
 /-- **What BifCmp's row guarantees of the frame** (proved from the row by
 `FrameKeptBridge.rowKeepsFrame_of_stack`; BIFCMP-ROW-TRUSTED (d), U-RT-BIFCMP, V1b): the call writes only the
@@ -255,7 +246,9 @@ theorem kept_of_row {P : WEnv → Prop} {R R' : Reads} {spR : Nat} {A : Arena} {
       R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val) := by
   intro E ρ φ hc hP e he
   obtain ⟨i1, sb, sk, h3, hsb, hsbn, ⟨⟨m, hm, hme, -⟩, b, k, hb, hbn, hr, hsk, hk8⟩⟩ :=
-    frameCarry_addr hcar e he
+    frameCarry_addr hcar (by
+      unfold certcheck_mach.sp_args mach_verify.segprod.B_BIFCMP mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+      simp) e he
   -- the width is 8
   have w8 : e.2.1 = 8#u8 := by
     have := hc.mem8 _ (List.getElem_mem hm)

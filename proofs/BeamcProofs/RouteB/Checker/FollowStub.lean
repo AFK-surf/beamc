@@ -102,7 +102,8 @@ it `τ` is followed (`followSo`); `soFar_run` proves it one step at a time, so n
 structure SoFar (σ0 : State World) (τ : Traj (edgeW P mabi) s0) : Prop where
   mem : ∀ n, InLen τ.len n → MemRun τ n
   /-- `ResolverOk.xret`. -/
-  xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
+  xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → AtPacked P (τ.st i) →
+    (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret
   stub : StubOps τ
   before : ∀ n (hn : InLen τ.len (n + 1)), FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n
 
@@ -147,7 +148,7 @@ structure RunsOwe (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (�
     HeapRun.HeapMoves P.arch mabi (τ.st n) (τ.st (n + 1))
   /-- `ResolverOk.xret`, at the next step. -/
   xret : ∀ (τ : Traj (edgeW P mabi) s0) n (hn : InLen τ.len (n + 1)), SoFar σ0 (upto τ n (hn.le (Nat.le_succ n))) →
-    FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n → Resolved P τ.st n →
+    FollowedTo σ0 (upto τ n (hn.le (Nat.le_succ n))) n → Resolved P τ.st n → AtPacked P (τ.st n) →
     (τ.st (n + 1)).m.regs P.arch.retReg = P.prog.xret
   /-- T6: a position inside the stub of the branch at `i`, which is in no stub, is at one of the stub's ops. -/
   inside : ∀ (τ : Traj (edgeW P mabi) s0) i j sb, InLen τ.len j → InStubAt P τ.st i j sb → ¬ InStub P τ.st i →
@@ -240,7 +241,7 @@ theorem owesSo (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) {n : Nat} (hin :
   have S0 : ProgStat P mabi row sigs := S P.cm P.ma P.pw
   obtain ⟨_, _, _, _, init, -⟩ := b.boot
   exact EmptyMoved.boundaryOwes_empty S0.prod _ rfl rfl rfl rfl init.2.2.1 init.2.1 hin
-    ⟨S0.thunk, S0.xret, fun i hi hr => H.xret i (hin.le hi) hr⟩ S0.facts (fun g hg => (S0.fn g hg).table)
+    ⟨S0.thunk, S0.xret, fun i hi hr hk => H.xret i (hin.le hi) hr hk⟩ S0.facts (fun g hg => (S0.fn g hg).table)
     fun k hk hb np _ => noStub_boundary S0.prod (hin.le hk) (fun m hm hs => H.stub m (hin.le (hm.trans hk)) hs) hb np
 
 include R0 S ulens hne hX hcert b O in
@@ -294,7 +295,7 @@ theorem soFar_run (τ : Traj (edgeW P mabi) s0) : ∀ n (hin : InLen τ.len n), 
     have F : FollowedTo σ0 (upto τ n hn) n :=
       followedTo_of R0 S ulens hne hX hcert b O (upto τ n hn) H (inLen_upto n) run
     have M := H.mem n (inLen_upto n)
-    refine ⟨fun m hm => ⟨fun j hj => ?_, fun j hj => ?_⟩, fun i hi hr => ?_, fun m hm hs => ?_,
+    refine ⟨fun m hm => ⟨fun j hj => ?_, fun j hj => ?_⟩, fun i hi hr hpk => ?_, fun m hm hs => ?_,
       fun k hk => ?_⟩
     · rcases Nat.lt_succ_iff_lt_or_eq.mp (Nat.lt_of_lt_of_le hj (hm (n + 1) rfl)) with h | h
       · exact M.writes j h
@@ -305,9 +306,9 @@ theorem soFar_run (τ : Traj (edgeW P mabi) s0) : ∀ n (hin : InLen τ.len n), 
       · subst h
         exact O.moves τ j hin H F
     · rcases Nat.lt_succ_iff_lt_or_eq.mp (hi (n + 1) rfl) with h | h
-      · exact H.xret i ((inLen_upto n).le h) hr
+      · exact H.xret i ((inLen_upto n).le h) hr hpk
       · subst h
-        exact O.xret τ i hin H F hr
+        exact O.xret τ i hin H F hr hpk
     · rcases Nat.le_or_eq_of_le_succ (hm (n + 1) rfl) with h | h
       · exact H.stub m ((inLen_upto n).le h) hs
       · subst h

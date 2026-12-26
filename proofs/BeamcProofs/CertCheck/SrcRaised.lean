@@ -348,7 +348,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   obtain ⟨he2, -, -, bar0, hbS, hbT, hbe⟩ := barrier_lits R ht hy hs hpc hsg hi hte
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, vin⟩, pend, eps, reach, safe⟩ |
-    ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
+    ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · -- the source has left: it has no barrier pair to come
     exfalso
@@ -377,7 +377,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   obtain ⟨b1, k1, sb1, d, m, fn, xs, t, vs, exc, pr, trc, e, hb1, hi1, hpc1, hrd, hcb, hna, hbi, hres⟩ := row
   have lt1 := (List.getElem?_eq_some_iff.mp hi1).1
   obtain ⟨tne, tb, htb, hpar⟩ := handler_ok S.struct small hb1 hi1
-  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', m', fn', args', hterm, -, -⟩ | hrais
+  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', hterm, -, -⟩ | hrais
   · -- the path claims that the call came back
     refine (hoff ?_).elim
     have h2' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
@@ -402,7 +402,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         (fun e => by rw [e] at hq; omega)
     rw [h2.hbu, h2.hsb] at hb
     cases hb
-    obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey)
+    have hbz : ps.bars.val[ps.next_bar.val]? =
+        some { step, op, imm, args, results := res, epoch := st.epoch } := by
+      rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
+    have hnas := pair_notArith hpb hkey hbz (lk.op hsg hi)
+    obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey hnas)
     obtain ⟨hse, hke⟩ := pos_uniq hb1 h2.hsb (Nat.le_of_lt lt1)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1.symm.trans at1.pc)
     have hins' := hins
@@ -436,7 +440,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     intro bar' hb'
     rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hb'] at hbar1
     rw [hrr, Option.some.inj hbar1]
-  · -- a `TailCallBif` is no `CallBif` row
+  · -- a `LeftTerm` is no `CallBif` row
     exfalso
     obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atBif h2.hsb hidx hterm)
     obtain ⟨hse, hke⟩ := pos_uniq hb1 h2.hsb (Nat.le_of_lt lt1) (Nat.le_of_eq hidx) (hpc1.symm.trans at1.pc)
@@ -452,7 +456,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er
   obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
   obtain ⟨-, hx, key, rr, ar3, ps1, w1, ps2, hkey, hp, nov3, -, hnm, hex, hcl⟩ := id tk
-  obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey)
+  obtain ⟨_, _, _, _, _, hcbR⟩ := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
+  have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
+    obtain rfl := Option.some.inj (hins.symm.trans hcbR)
+    rfl
+  obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey hnas)
   obtain ⟨hse, hke⟩ := pos_uniq hb1 h2.hsb (Nat.le_of_lt lt1)
     (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1.symm.trans at1.pc)
   have hins' := hins

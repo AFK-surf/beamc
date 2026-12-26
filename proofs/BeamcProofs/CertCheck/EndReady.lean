@@ -35,7 +35,7 @@ open BeamcProofs.Ssa (vidx_ok)
 open BeamcProofs.SsaSym (Env EnvTyped valLane NONE)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym.Ext (absArena Log ResVia Quiet src_row_pair src_row_taken_ne_next src_row_not_left
-  src_taken_cursors src_term_edge src_term_pair src_term_bif src_term_exit)
+  src_taken_cursors src_term_edge src_term_pair src_term_left src_term_exit)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
@@ -509,12 +509,12 @@ theorem walk_pair_le {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBod
 
 /-! ## The src walk's end -/
 
-/-- **The src walk leaves the function at `z`**: the block's terminator, no `TailCallBif`, exits or raises, as the
+/-- **The src walk leaves the function at `z`**: the block's terminator, no `LeftTerm`, exits or raises, as the
 walk's result `fo` says; its arena is one the walk's last extends. -/
 def ExitsAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (sb : BeamcCore.Opt.ssa.SsaBlock) (bu : Std.Usize) (z : BState) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
     (fo : certcheck_mach.path_check.SrcOut) : Prop :=
-  z.2.2.2.1.val = sb.instrs.val.length ∧ (∀ m fn a, sb.term ≠ .TailCallBif m fn a) ∧
+  z.2.2.2.1.val = sb.instrs.val.length ∧ ¬ BeamcProofs.SsaSym.Ext.LeftTerm sb.term ∧
     ∃ arm ar' ps' w', certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 =
       ok (fo, ar', ps', w') ∧ Fr ar' arE
 
@@ -620,7 +620,7 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
       obtain rfl := Option.some.inj (hins.symm.trans hi)
       rcases tk with ⟨hk, -⟩ | tk
       · rw [callBif_sym_kind hq] at hk
-        cases hk
+        rcases hk with hk | ⟨hk, -⟩ <;> cases hk
       · refine ⟨BeamcProofs.SsaSym.Ext.takenExc_next tk, ?_⟩
         obtain ⟨-, -, key, r, ar3, ps2, w2, ps3, -, hp, -⟩ := tk
         exact pair_barrier_bars hp
@@ -887,19 +887,19 @@ theorem walk_to_last (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         · rw [bind_params_pair hbp]
         · exact le_rfl
         · exact le_rfl
-      have nbif : ∀ m fn a, sb.term ≠ .TailCallBif m fn a := by
-        intro m fn a hbif
+      have nbif : ¬ BeamcProofs.SsaSym.Ext.LeftTerm sb.term := by
+        intro hbif
         cases o with
         | Bad e => exact nb1 e rfl
         | Edge t a =>
           rcases (src_term_edge hterm hsb).2 with (⟨_, _, h⟩ | ⟨_, _, _, _, _, h⟩) | ⟨_, _, _, _, _, h⟩ | ⟨_, h⟩ <;>
-            (rw [hbif] at h; cases h)
+            (rw [h] at hbif; rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h')
         | Raise c r =>
           obtain ⟨_, _, _, h, -⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
-          rw [hbif] at h
-          cases h
+          rw [h] at hbif
+          rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h'
         | Exit ts =>
-          obtain ⟨ar2, imm, res, r, hpb, -⟩ := src_term_bif hterm hsb hbif
+          obtain ⟨_, _, _, _, _, _, hpb, -⟩ := src_term_left hterm hsb hbif
           have := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
           rw [hp] at this
           omega
@@ -1233,7 +1233,7 @@ theorem last_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
 
 /-- **The source at its exit.** At a target step that raises the walk's `End`, with the source in the function
 and the accepted src walk ending in an exit or a raise `fo`: the source runs, with no observable event, to the
-terminator that leaves, no `TailCallBif`, where the walk's position and `Ok` hold. -/
+terminator that leaves, no `LeftTerm`, where the walk's position and `Ok` hold. -/
 theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
@@ -1385,7 +1385,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, -⟩, -, eps, reach, safe⟩ |
-    ⟨hpx', bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, hsb, ⟨sy, -, -⟩, hterm, hrs, -⟩
+    ⟨hpx', bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, hsb, ⟨sy, -, -⟩, hterm, hrs, -⟩
   · -- the source is in the function: it comes to the `Unreachable`
     have S := stat Es envT hlit hnames
     obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
@@ -1420,14 +1420,13 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     obtain ⟨arm2, o, ar2, ps2, w2, hterm2, ho⟩ := walk_at_term rest last rfl rfl hbk hz hsb hkk
     simp only at hterm2
     -- the block's terminator returns
-    by_cases hbif : ∃ m fn a, sb.term = .TailCallBif m fn a
-    · obtain ⟨m, fn, a, hbif⟩ := hbif
-      rcases ho with rfl | ⟨t, a', rfl⟩
-      · obtain ⟨_, _, _, _, -, -, h, -⟩ := src_term_bif hterm2 hsb hbif
+    by_cases hbif : BeamcProofs.SsaSym.Ext.LeftTerm sb.term
+    · rcases ho with rfl | ⟨t, a', rfl⟩
+      · obtain ⟨_, _, _, _, _, _, -, -, h, -⟩ := src_term_left hterm2 hsb hbif
         simp [BeamcProofs.SsaSym.Ext.absTermSym] at h
       · rcases (src_term_edge hterm2 hsb).2 with (⟨_, _, h⟩ | ⟨_, _, _, _, _, h⟩) | ⟨_, _, _, _, _, h⟩ | ⟨_, h⟩ <;>
-          (rw [hbif] at h; cases h)
-    · have nbif : ∀ m fn a, sb.term ≠ .TailCallBif m fn a := fun m fn a h => hbif ⟨m, fn, a, h⟩
+          (rw [h] at hbif; rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h')
+    · have nbif := hbif
       obtain ⟨_, ops, -, -, -, -, hts, -⟩ := src_term_exit hterm hsb nbif
       have h := BeamcProofs.SsaSym.Ext.term_sym_eq hts
       rcases ho with rfl | ⟨t, a', rfl⟩

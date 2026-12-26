@@ -33,12 +33,11 @@ theorem tail_float {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
         (UScalar.hcast .I64 mf.frame_size) = ok (stp.writes, ar2) ∧
       BeamcProofs.CertCheck.AddSound.Grows ar2 ar := by
   have gA := SegprodDispatch.inv_call_grows I hc
-  obtain ⟨hr, func, k, hf, hop⟩ := ht
+  obtain ⟨hr, hop⟩ := ht
   have heq := c.eq
-  rw [hr, hop] at heq
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, wx, _, _, nd, v, _, _, _, _, _, ar3, ar4,
-    _, _, _, _, _, hw, _, hi, _, _, _, _, _, _, s1, _⟩ :=
-    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf heq
+  rw [hr] at heq
+  obtain ⟨-, -, -, -, _, _, _, _, _, wx, _, _, nd, v, _, _, _, _, _, ar3, ar4, -, -, -, -, hw, -, hi, -, -, -, -, -, -,
+    s1, -⟩ := BeamcProofs.RouteB.E2.one_op_tailRes hop heq
   obtain ⟨c', hc', o, -⟩ := I.get j _ hstp
   rw [hc] at hc'
   cases hc'
@@ -94,8 +93,7 @@ theorem eff_tail {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCalls
     · have := h.1 htr; omega
     · exact ⟨h1, h2⟩
     · omega
-    · obtain ⟨-, _, _, _, _, -, ho, -⟩ := htr
-      rw [ho] at hjc; cases hjc
+    · exact absurd hjc (htr.2.1.ne_jcc _ _)
   subst hd
   have hk' : k' = k + 0 + 1 :=
     SegprodLand.macro_end (n := 0) hm (bnd hpc) (fun j h1 h2 => by omega)

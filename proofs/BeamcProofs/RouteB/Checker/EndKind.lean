@@ -105,18 +105,23 @@ theorem end_entry {ci : Usize}
     fun cond l h => np (kind_edge I en ha hE hc (.inr (.inr ⟨cond, l, h⟩)))
   exact ⟨e, kind_of_entry en.sorted ha hE hm hv, he⟩
 
-/-- **At a `.ret` step the op is a `Ret`, a call the producer reads as a tail resolver's, or a `Trap`.** -/
+/-- **At a `.ret` step the op is a `Ret`, a call the producer reads as a tail resolver's (`CallFunc`, `CallRt
+ApplyMfa`),
+or a `Trap`.** -/
 theorem op_ret {ci : Usize}
     (I : BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
     (en : EndsInv (W.C ci) s.steps.val s.ends.val) {n : Nat} {a : SymStep} (ha : s.steps.val[n]? = some a)
     (hE : a.kind = .End) {c : Call W.mf W.sigs W.atoms} (hc : W.C ci n = some c) (hk : kindOfStep s n = .ret) :
-    c.op = .Ret ∨ (∃ f k, c.op = .CallFunc f k) ∨ c.op = .Trap := by
+    c.op = .Ret ∨ ((∃ f k, c.op = .CallFunc f k) ∨ ∃ k, c.op = .CallRt .ApplyMfa k) ∨ c.op = .Trap := by
   obtain ⟨e, h1, h2⟩ := end_entry I en ha hE hc (by rw [hk]; simp)
   rw [hk] at h1
   cases hop : c.op <;> rw [hop] at h2 <;> simp only [EndFrom] at h2 <;> try exact h2.elim
-  case CallRt => obtain ⟨-, _, _, rfl⟩ := h2; cases h1
+  case CallRt s k =>
+    rcases h2 with ⟨-, _, _, rfl⟩ | ⟨rfl, -⟩
+    · cases h1
+    · exact .inr (.inl (.inr ⟨k, rfl⟩))
   case TailJmpFunc => obtain ⟨_, _, rfl⟩ := h2; cases h1
-  case CallFunc f k => exact .inr (.inl ⟨f, k, rfl⟩)
+  case CallFunc f k => exact .inr (.inl (.inl ⟨f, k, rfl⟩))
   case Ret => exact .inl rfl
   case Trap => exact .inr (.inr rfl)
 
@@ -129,7 +134,7 @@ theorem op_tail {ci : Usize}
   obtain ⟨e, h1, h2⟩ := end_entry I en ha hE hc (by rw [hk]; simp)
   rw [hk] at h1
   cases hop : c.op <;> rw [hop] at h2 <;> simp only [EndFrom] at h2 <;> try exact h2.elim
-  case CallRt => obtain ⟨-, _, _, rfl⟩ := h2; cases h1
+  case CallRt => rcases h2 with ⟨-, _, _, rfl⟩ | ⟨-, _, rfl⟩ <;> cases h1
   case TailJmpFunc f => exact ⟨f, rfl⟩
   case CallFunc => obtain ⟨_, rfl⟩ := h2; cases h1
   case Ret => obtain ⟨_, rfl⟩ := h2; cases h1
@@ -144,7 +149,10 @@ theorem op_raise {ci : Usize}
   obtain ⟨e, h1, h2⟩ := end_entry I en ha hE hc (by rw [hk]; simp)
   rw [hk] at h1
   cases hop : c.op <;> rw [hop] at h2 <;> simp only [EndFrom] at h2 <;> try exact h2.elim
-  case CallRt sym k => obtain ⟨rfl, -⟩ := h2; exact ⟨k, rfl⟩
+  case CallRt sym k =>
+    rcases h2 with ⟨rfl, -⟩ | ⟨-, _, rfl⟩
+    · exact ⟨k, rfl⟩
+    · cases h1
   case TailJmpFunc => obtain ⟨_, _, rfl⟩ := h2; cases h1
   case CallFunc => obtain ⟨_, rfl⟩ := h2; cases h1
   case Ret => obtain ⟨_, rfl⟩ := h2; cases h1

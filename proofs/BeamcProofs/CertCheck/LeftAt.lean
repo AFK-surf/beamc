@@ -21,19 +21,19 @@ namespace BeamcProofs.CertCheck.CutWalk
 
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.PendPin (Rets)
-open BeamcProofs.SsaSym.Ext (src_term_bif)
+open BeamcProofs.SsaSym.Ext (LeftTerm src_term_left)
 open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
 
-/-- **The `n`-th barrier pair of path `pi`'s run is a `TailCallBif`'s**: the source walk is at that terminator with
+/-- **The `n`-th barrier pair of path `pi`'s run is a `LeftTerm`'s**: the source walk is at that terminator with
 `n - 1` pairs consumed. -/
 def LeftAt (X : CutCtx World) (c : Nat) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
     (n : Nat) : Prop :=
   ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 ∧
     ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (arZ : BeamcCore.Opt.ssa_sym.sym.Arena)
       (psZ : certcheck_mach.path_check.P), X.f.blocks.val[b]? = some sb ∧
-      (∃ m fn args, sb.term = .TailCallBif m fn args) ∧
+      LeftTerm sb.term ∧
       SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b sb.instrs.val.length arZ psZ ∧ psZ.next_pair.val + 1 = n ∧
       ∀ hpc : pi.val < X.cert.cut.paths.val.length, X.cert.cut.paths.val[pi.val].f_blocks.val ≠ []
 
@@ -42,11 +42,11 @@ section Walk
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
   {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
 
-/-- **From a `TailCallBif` the source walk does not go on**: it exits. -/
+/-- **From a `LeftTerm` the source walk does not go on**: it exits. -/
 theorem tail_step_ends {x y : WSt} (hs : ContStep (walkBody f px pc) x y) (nb1 : ∀ e, y.2.2.2.1 ≠ .Bad e)
     {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32} {z : BState}
-    (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length) {m fn args}
-    (hbif : sb.term = .TailCallBif m fn args) : y.2.2.2.2.2 = false ∧ ∃ ts, y.2.2.2.1 = .Exit ts := by
+    (h2 : RowAt f px pc x b sb bu fr z) (hk : z.2.2.2.1.val = sb.instrs.val.length)
+    (hbif : LeftTerm sb.term) : y.2.2.2.2.2 = false ∧ ∃ ts, y.2.2.2.1 = .Exit ts := by
   have hbk := h2.blk
   rw [← h2.hbu] at hbk
   have hsb : f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -112,14 +112,14 @@ theorem row_pair_le_end {x : WSt} {b1 b2 : Nat} {sb1 sb2 : BeamcCore.Opt.ssa.Ssa
       simp only at hk
       omega
 
-/-- **No row of an accepted source walk is past a `TailCallBif`**, by the pair counter. -/
+/-- **No row of an accepted source walk is past a `LeftTerm`**, by the pair counter. -/
 theorem walk_pair_le_tail {x0 x1 x2 xe : WSt} (c1 : Relation.ReflTransGen (ContStep (walkBody f px pc)) x0 x1)
     (c2 : Relation.ReflTransGen (ContStep (walkBody f px pc)) x0 x2)
     (chE : Relation.ReflTransGen (ContStep (walkBody f px pc)) x0 xe) {ye}
     (last : walkBody f px pc xe = ok (done ye)) (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e) {b1 b2 : Nat}
     {sb1 sb2 : BeamcCore.Opt.ssa.SsaBlock} {bu1 bu2 : Std.Usize} {fr1 fr2 : Std.U32} {z1 z2 : BState}
     (r1 : RowAt f px pc x1 b1 sb1 bu1 fr1 z1) (r2 : RowAt f px pc x2 b2 sb2 bu2 fr2 z2)
-    (hk : z2.2.2.2.1.val = sb2.instrs.val.length) {m fn args} (hbif : sb2.term = .TailCallBif m fn args) :
+    (hk : z2.2.2.2.1.val = sb2.instrs.val.length) (hbif : LeftTerm sb2.term) :
     z1.2.1.next_pair.val ≤ z2.2.1.next_pair.val := by
   have det : Relator.RightUnique (ContStep (walkBody f px pc)) := by
     intro a u v h h'
@@ -231,7 +231,7 @@ theorem row_of_sync {b0 b k : Nat} {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena} 
 theorem left_ahead {c n : Nat} (hA : Accepted X pi ci ar0 w0) {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena}
     {psS0 psS : certcheck_mach.path_check.P} {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) {b0 b k : Nat}
     (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS) (L : LeftAt X c pi ci ar0 w0 n) : psS.next_pair.val < n := by
-  obtain ⟨_, _, _, hs', b2, sb2, arZ, psZ, hb2, ⟨m, fn, args, hbif⟩, sy2, hn, hne⟩ := L
+  obtain ⟨_, _, _, hs', b2, sb2, arZ, psZ, hb2, hbif, sy2, hn, hne⟩ := L
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
   rcases sy with sy | ⟨hpc, hpx, w, t, a, bi, going, ch, last, -, hr, -⟩
   swap
@@ -259,16 +259,51 @@ theorem left_ahead {c n : Nat} (hA : Accepted X pi ci ar0 w0) {arS0 arS : BeamcC
   have := walk_pair_le_tail c1 c2 chE last nb r1 r2 hk hbif
   omega
 
+/-- **At a sync point the pairs consumed are rows'.** -/
+theorem sync_paired (hA : Accepted X pi ci ar0 w0) {arS0 arS : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psS0 psS : certcheck_mach.path_check.P} {wS0 : Std.U64} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) {b0 b k : Nat}
+    (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS) :
+    ∃ hpx : pi.val < X.cert.paths.val.length, Paired X.cert.paths.val[pi.val] psS := by
+  obtain ⟨s0, p0, q0⟩ := srcStart_zero hs
+  rcases sy with sy | ⟨hpc, hpx, w, t, a, bi, going, ch, -⟩
+  swap
+  · -- the walk is over by a raise: its last block was left along an edge
+    refine ⟨hpx, ?_⟩
+    have pS : Paired X.cert.paths.val[pi.val] psS0 := ⟨by omega, fun j hj => by omega⟩
+    have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
+      rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
+    have nb : ∀ e, certcheck_mach.path_check.SrcOut.Edge t a ≠ .Bad e := fun _ h => by cases h
+    rcases Relation.ReflTransGen.cases_tail ch with e | ⟨u, h1, hs1⟩
+    · exact absurd (congrArg (·.2.2.2.1) e) (by simp)
+    have gu : u.2.2.2.2.2 = true := by
+      obtain ⟨_, _, _, _, _, _⟩ := u
+      exact (walk_cont hs1).1
+    obtain ⟨-, p⟩ := walk_count (xe := (arS, psS, w, .Edge t a, bi, going)) h1 nb c0 pS (.single hs1) gu
+    exact edge_paired hs1 nb rfl p
+  obtain ⟨hpc, hpx, h⟩ := id sy
+  have pS : Paired X.cert.paths.val[pi.val] psS0 := ⟨by omega, fun j hj => by omega⟩
+  refine ⟨hpx, ?_⟩
+  by_cases hne : X.cert.cut.paths.val[pi.val].f_blocks.val = []
+  · rcases h with ⟨-, -, -, -, e⟩ | ⟨_, _, _, _, _, -, hbk, -⟩
+    · rw [e]; exact pS
+    · rw [hne] at hbk; simp at hbk
+  obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
+  obtain ⟨x1, _, _, _, z, c1, r1, -, rfl, -⟩ := row_of_sync sy hpc hpx hne chE last nb
+  have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
+    rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
+  obtain ⟨-, p⟩ := walk_count c1 nb c0 pS (rtg_to_last c1 chE last) r1.going
+  exact (rows_count r1.rows rfl (by intro e; rw [r1.left]; simp)).2.2.2 p
+
 /-- The waiting source is at a tail BIF's pair, the last one passed. -/
 theorem SrcLeft.leftAt {c : Nat} {σs : State World} {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {psS0 psT : certcheck_mach.path_check.P} {wS0 : Std.U64} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop} (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
     (h : SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv) : LeftAt X c pi ci ar0 w0 psT.bars.val.length := by
-  obtain ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, hsb, ⟨sy, ⟨m, fn, args, hbif⟩, hne⟩, hst, -,
+  obtain ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, hsb, ⟨sy, hbif, hne⟩, hst, -,
     hn, -⟩ := h
-  obtain ⟨_, _, _, _, hpb, -⟩ := src_term_bif hst hsb hbif
+  obtain ⟨_, _, _, _, _, _, hpb, -⟩ := src_term_left hst hsb hbif
   have := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
-  exact ⟨_, _, _, hs, bu.val, sb, arZ, psZ, hsb, ⟨m, fn, args, hbif⟩, sy, by omega, hne⟩
+  exact ⟨_, _, _, hs, bu.val, sb, arZ, psZ, hsb, hbif, sy, by omega, hne⟩
 
 /-- **After a tail BIF's pair the source waits at its row.** -/
 theorem srcPart_left {c : Nat} {σs : State World} {psT : certcheck_mach.path_check.P}
@@ -289,6 +324,69 @@ theorem srcPart_noLeft {c : Nat} {σs : State World} {psT : certcheck_mach.path_
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) : ¬ SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv :=
   fun h => nl (h.leftAt hs)
+
+/-- **After a tail apply's barrier the source waits at a `LeftTerm`**: no row pairs one (`Paired`). -/
+theorem tailBar_left (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State World} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop}
+    (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    {bar : certcheck_mach.path_check.Bar} (hbar : psT.bars.val[psT.bars.val.length - 1]? = some bar)
+    (hop : bar.op = certcheck_mach.path_check.B_TAIL_APPLY) (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
+    LeftAt X c pi ci ar0 w0 psT.bars.val.length := by
+  obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
+  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, -⟩ | h
+  swap
+  · exact h.leftAt hs
+  exfalso
+  obtain ⟨-, p0, q0⟩ := srcStart_zero hs
+  obtain ⟨hpx, p⟩ := sync_paired hA hs sy
+  have hl := (List.getElem?_eq_some_iff.mp hbar).1
+  obtain ⟨_, b1, -, hb, -, hne⟩ := p.2 (psT.bars.val.length - 1) (by omega)
+  obtain ⟨-, -, logZ, -, -⟩ := src_sync_facts_of hA hs sy (by omega) (fun hpc he => by
+    rcases id sy with ⟨_, _, ⟨-, -, -, -, e⟩ | ⟨_, _, _, _, _, -, hbk, -⟩⟩ | ⟨_, _, _, _, _, _, _, -, -, -, hr, -⟩
+    · have : psS.next_pair.val = 0 := by rw [e]; exact p0
+      omega
+    · rw [he] at hbk; simp at hbk
+    · exact absurd he hr.ne)
+  rw [show psS.bars = psS0.bars from congrArg (·.1) logZ, bars_before R ht hy hs _ hl, hbar] at hb
+  cases hb
+  exact hne hop
+
+/-- **The source is at a dynamic tail apply's row** (`TailCallApply`). -/
+def AtApply (X : CutCtx World) (σ : State World) : Prop :=
+  ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock), X.f.blocks.val[b]? = some sb ∧
+    σ.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + sb.instrs.val.length ∧
+    ∃ m fn a, sb.term = .TailCallApply m fn a
+
+/-- **After a tail apply's barrier the source waits at a `TailCallApply`**: a `TailCallBif` pairs another one. -/
+theorem tailBar_apply (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State World} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : Std.U32 → FullVal → Prop}
+    (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    {bar : certcheck_mach.path_check.Bar} (hbar : psT.bars.val[psT.bars.val.length - 1]? = some bar)
+    (hop : bar.op = certcheck_mach.path_check.B_TAIL_APPLY) (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
+    AtApply X σs := by
+  have L := tailBar_left R hA ht hy hbar hop src
+  obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
+  obtain ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, hsb, ⟨sy, hbif, hne⟩, hst, -, hn, -, pos, -, -, -,
+    -, -, -, -, -, -, -, -, -, -, hpc, -⟩ := srcPart_left hA L hs src
+  refine ⟨bu.val, sb, hsb, hpc, ?_⟩
+  rcases hbif with ⟨m, fn, a, e⟩ | h
+  swap
+  · exact h
+  exfalso
+  obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb e
+  obtain ⟨b1, hb, -, hop1⟩ := pair_barrier_pairs hpb
+  have nxt := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
+  obtain ⟨_, p⟩ := sync_paired hA hs (.inl sy)
+  obtain ⟨-, p0, q0⟩ := srcStart_zero hs
+  have hl := (List.getElem?_eq_some_iff.mp hbar).1
+  obtain ⟨-, -, logZ, -, -⟩ := src_sync_facts_of hA hs (.inl sy) (by omega) (fun hpc he => absurd he (hne hpc))
+  rw [show psZ.bars = psS0.bars from congrArg (·.1) logZ, p.1,
+    show psZ.next_pair.val = psT.bars.val.length - 1 by omega, bars_before R ht hy hs _ hl, hbar] at hb
+  cases hb
+  rw [hop] at hop1
+  exact key_ne_tail.2.1 hop1.symm
 
 /-! ## At an index of a piece -/
 

@@ -205,9 +205,7 @@ theorem seen_store {X : CutCtx World} {W : SegCalls} {ci : Std.Usize} {σ : Mach
   refine if_neg fun ⟨c', hc', t, _⟩ => ?_
   rw [hc] at hc'
   obtain rfl := Option.some.inj hc'
-  obtain ⟨-, func, k, l, n, -, hcall, -⟩ := t
-  rw [hop] at hcall
-  cases hcall
+  rcases t.2.1 with ⟨_, _, -, hcall⟩ | ⟨_, hcall⟩ <;> (rw [hop] at hcall; cases hcall)
 
 /-- **A `StoreZone` word may be written, leaves the return addresses and the stack limit alone**:
 `WalkFacts.store`. `link` (LV): the walk's entry SP is the machine's entry slot. -/

@@ -239,7 +239,7 @@ theorem stub_handed (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.
     · exact ⟨_, h⟩
   have h := c.eq
   rw [hr, ho] at h
-  obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodGcSiteDispatch.one_op_jcc h
+  obtain ⟨hj, -, -⟩ := BeamcProofs.CertCheck.SegprodGcSiteDispatch.one_op_jcc c.noArith h
   obtain ⟨roots, kept, ⟨q, -, -, sg, hsg, room, hroom, hsk, uniq⟩, hroots, hsok, hrow, hgo⟩ := jcc_stub_gc hst hj
   -- the walk's step is that one
   obtain ⟨lo, b, hb, same⟩ := pushed S.at_ S.call
@@ -301,8 +301,7 @@ theorem sp_jcc {cond : beamc_core.mach.Cond} {l : U32} (ho : cl.op = .Jcc cond l
       BeamcProofs.RouteB.E2.EnterInv W.mf.frame_size.val σt cl.sp.val ∧
       BeamcProofs.RouteB.E2.Unent (X.prog.saved Arch.x86 X.func) σt cl.sp.val := by
   have nT : ¬ TailRes W cl := by
-    rintro ⟨-, _, _, _, _, -, h, -⟩
-    cases ho.symm.trans h
+    exact fun t => t.2.1.ne_jcc _ _ ho
   have nE : ¬ EdgeStep W cl y.2.2.1.step.val := by
     rintro ⟨hr, -, b, hb, hbk⟩
     obtain ⟨c1, hc1, o, -⟩ := H.inv.get _ _ H.step.at_
@@ -339,11 +338,11 @@ theorem seen_jcc {cond : beamc_core.mach.Cond} {l : U32} (ho : cl.op = .Jcc cond
   rcases B.next with ⟨-, last⟩ | ⟨-, hc', -⟩
   · exact H.seen_eq g last
   · refine ⟨BeamcProofs.CertCheck.ClobEff.seen_gc H.step.call g, if_neg ?_⟩
-    rintro ⟨c2, h2, ⟨-, _, _, _, _, -, h, -⟩, -⟩
+    rintro ⟨c2, h2, ⟨-, h, -⟩, -⟩
     have e : W.C ci (restart ar2 st2 cur2).2.2.1.step.val = some c2 := h2
     rw [hc'] at e
     cases e
-    cases ho.symm.trans h
+    exact h.ne_jcc _ _ ho
 
 /-- **The CSRs' homes at a cold stub's collection**, at any op of the function reached with nothing but the pc moved. -/
 theorem homes_jcc {cond : beamc_core.mach.Cond} {l : U32} (ho : cl.op = .Jcc cond l) (framed : Framed W.mf sp cl.sp)

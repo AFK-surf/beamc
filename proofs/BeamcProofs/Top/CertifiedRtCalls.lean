@@ -8,8 +8,8 @@ import BeamcProofs.Top.NativeFinish
 /-!
 # The certified runtime callees (G4-try)
 
-`certifiedRtName_seven`: a certified runtime callee (`CertifiedRtName`, E1, CERT-RT-RELOCS) is the symbol of `Yield`,
-`GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack` or `BifCmp`, the admitted rows of `RT_ENTRIES`. So a `CallRt`
+`certifiedRtName_eight`: a certified runtime callee (`CertifiedRtName`, E1, CERT-RT-RELOCS) is the symbol of `Yield`,
+`GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`, `BifCmp` or `MakeFun`, the admitted rows of `RT_ENTRIES`. So a `CallRt`
 of a program the certified validator accepts is one of the admitted rows' (`CutRtOps.rt_op_of_layout`).
 
 `certified_noPeek`: in an instance of a certified x86-64 run, no call site's callee is `CallRt RecvPeek`, the only row that
@@ -17,7 +17,7 @@ may return to compiled code with a fetched exit pending (`SCOPE-LANDING-PENDING`
 model: the encoder lowers `CallRt RecvPeek` to a call relocated against `beamrt_recv_peek_thunk` (E4
 `layout_rtCall_certified`); the certified validator refuses a relocation that names neither a defined symbol nor a certified
 runtime callee (`verify_certified_relocs`) and a defined symbol named like a runtime thunk (`verify_certified_noThunkNames`),
-and `beamrt_recv_peek_thunk` is not the symbol of an admitted row (`certifiedRtName_seven`).
+and `beamrt_recv_peek_thunk` is not the symbol of an admitted row (`certifiedRtName_eight`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -33,15 +33,15 @@ open BeamcProofs.Ssa (bind_eq_ok)
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
 /-- **The certified runtime callees are exactly Yield, GcAlloc, Raise, CallBifDirect,
-ApplyMfaPacked, GrowStack and BifCmp** (Fable P2 on #1652; GrowStack since STACK-EXIT closed, GcAlloc since
+ApplyMfaPacked, GrowStack, BifCmp and MakeFun** (Fable P2 on #1652; GrowStack since STACK-EXIT closed, GcAlloc since
 GCALLOC-NOT-INSTANTIATED closed): the admitted rows of the extracted `RT_ENTRIES`, fixed here in a
 hand-written statement, so a PR that admits another thunk changes this theorem (and so a Lean
 statement), not only a Rust bit. -/
-theorem certifiedRtName_seven {nm : Str} (h : CertifiedRtName nm) :
+theorem certifiedRtName_eight {nm : Str} (h : CertifiedRtName nm) :
     ∃ nt ∈ [abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.GcAlloc,
         abi_names.native_thunk.NativeThunk.Raise, abi_names.native_thunk.NativeThunk.CallBifDirect,
         abi_names.native_thunk.NativeThunk.ApplyMfaPacked, abi_names.native_thunk.NativeThunk.GrowStack,
-        abi_names.native_thunk.NativeThunk.BifCmp],
+        abi_names.native_thunk.NativeThunk.BifCmp, abi_names.native_thunk.NativeThunk.MakeFun],
       ∃ (id : Std.U32) (symbol : Str), abi_names.native_thunk.NativeThunk.func_id nt = ok id ∧
         abi_names.native_thunk.NativeThunk.func_symbol id = ok (some symbol) ∧
         symbol.val = nm.val := by
@@ -58,14 +58,14 @@ theorem certifiedRtName_seven {nm : Str} (h : CertifiedRtName nm) :
   obtain ⟨c5, -, ha5⟩ := (bind_eq_ok _ _ _).mp ha4
   clear ha4
   obtain rfl := (Result.ok_injective ha5).symm
-  have hlt : i.val < 16 := by
+  have hlt : i.val < 18 := by
     by_contra c
-    have c' : 16 ≤ i.val := by omega
+    have c' : 18 ≤ i.val := by omega
     unfold Array.index_usize at hnt
     simp [Array.make, List.getElem?_eq_none, c'] at hnt
   unfold Array.index_usize at hnt
-  have casesN : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 ∨ i.val = 5 ∨ i.val = 6 ∨ i.val = 7 ∨ i.val = 8 ∨ i.val = 9 ∨ i.val = 10 ∨ i.val = 11 ∨ i.val = 12 ∨ i.val = 13 ∨ i.val = 14 ∨ i.val = 15 := by omega
-  rcases casesN with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> simp [Array.make, e] at hnt <;> subst hnt <;>
+  have casesN : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 ∨ i.val = 5 ∨ i.val = 6 ∨ i.val = 7 ∨ i.val = 8 ∨ i.val = 9 ∨ i.val = 10 ∨ i.val = 11 ∨ i.val = 12 ∨ i.val = 13 ∨ i.val = 14 ∨ i.val = 15 ∨ i.val = 16 ∨ i.val = 17 := by omega
+  rcases casesN with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> simp [Array.make, e] at hnt <;> subst hnt <;>
     simp at hadm <;> exact ⟨_, by simp, id, symbol, hid, hsym, hval⟩
 
 /-- **No op of a program whose x86-64 encoding the certified validator accepts is `CallRt rt`**, for a
@@ -173,10 +173,10 @@ set_option maxHeartbeats 3000000 in
 /-- `beamrt_recv_peek_thunk` is no certified runtime callee's symbol. -/
 theorem recvPeek_not_certified {nm : Str} (h : nm.val = recvPeekBytes) : ¬ CertifiedRtName nm := by
   intro cert
-  obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_seven cert
+  obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_eight cert
   rw [h] at hval
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid

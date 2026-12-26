@@ -86,7 +86,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
     intro op imm args roots h
     rw [hk] at h
     cases h
-  rcases rt_step S I ne ops with ⟨kind, ws, hr⟩ | ⟨hr, f, n, htt, hop⟩
+  rcases rt_step S I ne ops with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
   · have e := c.eq
     rw [hr] at e
     -- the step is the one handed back, unless the call is the packed resolver's
@@ -110,11 +110,16 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
       rw [hop] at e
       have row : mach_verify.segprod.rt_row_call c.pB W.mf W.sigs c.arB c.pos c.sp sym =
           ok (.Ok (.Step kind ws), c.pA, c.arA) → StayOp c.op := fun h => by
-        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
-        rcases h with ⟨-, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ | ⟨-, -, _, _, _, _, -, -, hp, -⟩
+        obtain ⟨_, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
+        rcases h with ⟨_, _, -, -, -, ⟨-, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
+          ⟨-, -, _, _, _, _, -, -, hp, -⟩⟩ | ⟨-, -, ha⟩
         · cases ho
           exact absurd hl (nb _ _ _ _)
         · cases BeamcProofs.SsaSym.Ext.prim_row_ok_none hp
+        · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
+            BeamcProofs.RouteB.E2.arith_call_ok ha
+          cases ho
+          exact absurd hl (nb _ _ _ _)
       cases sym with
       | Yield => exact .inl ⟨k, hop⟩
       | GcAlloc => exact .inr (.inl ⟨k, hop⟩)
@@ -125,6 +130,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
         cases ho
         exact absurd hl (nb _ _ _ _)
       | GrowStack => exact row (one_op_callRt_growStack e)
+      | ApplyMfa => exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
       | _ => exact row (BeamcProofs.RouteB.E2.one_op_callRt_row (by exact trivial) e).1
     · exact .inr (.inr (.inl h))
     · exfalso
@@ -144,9 +150,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
       · exact nb _ _ _ _ (last fun f' n' t h ht e => hp (by rw [hop] at h; cases h; rw [e]; exact ht))
   · -- a tail call's resolver pushes a barrier, a `Float` and an `End`
     exfalso
-    have ht : TailRes W c := EventTgt.tailRes_of hr htt hop
-    obtain ⟨-, f', n', _, _, htt', hop', -⟩ := ht
-    obtain ⟨-, -, -, a', ha', h⟩ := tail_steps I S.call ⟨hr, f', n', htt', hop'⟩
+    obtain ⟨-, -, -, a', ha', h⟩ := tail_steps I S.call (c := c) ⟨hr, ho⟩
     rw [S.at_] at ha'
     cases ha'
     rcases h with ⟨-, _, _, _, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> cases hk.symm.trans h
@@ -447,9 +451,8 @@ theorem kept_call (CL : CutLabels P g) {pin : EntryPin} {ci : Usize} {y : WState
     rw [T.code]
     exact c.atOp
   obtain ⟨cal, hcal, qc⟩ := stay_callee q hopc
-  have nres : cal ≠ .thunk .applyMfaPacked := by
-    rintro rfl
-    rcases qc with h | h | h | h | h | h <;> cases h
+  have nres : ¬ CutWhole.ResolverCallee cal := by
+    rintro (rfl | rfl) <;> rcases qc with h | h | h | h | h | h <;> cases h
   obtain ⟨i, -, hk', hev, hin, hsi, -⟩ := call_step hRB h0 hz thunk T Sh CL hg hop he run ht hc hcal nres
   refine kept_one htbl hk' hev hin hsi (.inr ⟨cal, ?_, qc⟩) ahead np keep
   rw [hsi]
@@ -483,7 +486,7 @@ theorem kept_branch (CL : CutLabels P g) (hf : (R.T.st k.1).func = g) {ci : Usiz
         cases h
         rw [hfi, hst] at hsb
         cases Result.ok_injective hsb
-      · rintro ⟨h, -⟩
+      · rintro ⟨⟨_, h, -⟩, -⟩
         rw [hfi, hpi, off] at h
         cases h
   exact kept_off htbl (op := .Jcc cond l) hk' hev hin hsi (by rw [hf]; exact hopc) (by rw [hf]; exact off) nofun nofun
@@ -558,7 +561,7 @@ theorem kept_silent (hP : ProducerOf P) (F : FnFacts P g) (E0 : EntryLabel P g) 
           unfold opOf at h
           rw [hfi, hpi, hopc] at h
           exact nj _ _ (Option.some.inj h)
-        · rintro ⟨h, -⟩
+        · rintro ⟨⟨_, h, -⟩, -⟩
           rw [hfi, hpi, off] at h
           cases h
     exact kept_off htbl (op := c.op) hk' hev hin hsi (by rw [hf]; exact hopc) (by rw [hf]; exact off) nc ni ne nt view
@@ -603,7 +606,7 @@ theorem kept_tail (F : FnFacts P g) (hf : (R.T.st k.1).func = g) {c : Call (P.W 
     omega
   rw [hRB] at nB
   obtain ⟨rfl, -, -⟩ := TailCut.tail_exit (τ := trajOf R) F hlt hin nB hf h fl bnd
-  obtain ⟨⟨-, _, _, _, n, -, -, -, -, o3, -⟩, pos⟩ := h
+  obtain ⟨⟨-, -, _, n, -, -, o3, -⟩, pos⟩ := h
   have hpc : (R.T.st k).m.pc = c.pos.val + 3 := by
     rcases pos with ⟨-, h, -⟩ | ⟨h, -⟩
     · exact h
@@ -708,9 +711,9 @@ theorem kept_event (CL : CutLabels P g) {pin : EntryPin} {ci : Usize} {y y' : WS
     obtain ⟨-, _, c0, d, -, -, hc0, hpos, -⟩ := id ht
     rw [S.call] at hc0
     cases hc0
-    rcases hpos with ⟨h, -⟩ | ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩ | ⟨⟨hr, -, b1, hb1, hk1⟩, -⟩
+    rcases hpos with ⟨h, -⟩ | ⟨⟨-, h, -⟩, -⟩ | ⟨⟨hr, -, b1, hb1, hk1⟩, -⟩
     · exact ⟨d, h⟩
-    · cases hj.symm.trans h
+    · exact (h.ne_jcc _ _ hj).elim
     · -- the walk is at the event's step, no `End`
       exfalso
       rcases kind_cases S I with ⟨_, _, h1, -⟩ | ⟨b, -, hb, h2⟩

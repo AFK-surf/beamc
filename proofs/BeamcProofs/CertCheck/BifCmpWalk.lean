@@ -195,24 +195,45 @@ theorem frameCarry_loop {ar : Arena} {st : MState} {sk : I64}
       subst e
       exact I
 
+/-- **`noncollect_frame_carry`, opened**: nothing is carried, or its loop's writes from the stack pointer the barrier
+names, its 4th argument, or its 3rd where `sp_args` says the stack pointer follows two operands. -/
+theorem frameCarry_cases {ar : Arena} {st : MState} {op : U32} {args : Slice U32}
+    {carry : alloc.vec.Vec (U32 × U8 × U32)}
+    (h : certcheck_mach.noncollect_frame_carry ar st op args = ok carry) :
+    carry.val = [] ∨ ∃ (n at1 : Usize) (i1 sb : U32) (sk : I64), certcheck_mach.sp_args op = ok n ∧
+      (n = 0#usize → at1 = 3#usize) ∧ args.val[at1.val]? = some i1 ∧ certcheck_mach.base_off ar i1 = ok (sb, sk) ∧
+      certcheck_mach.is_sp_entry ar sb = ok true ∧
+      certcheck_mach.noncollect_frame_carry_loop ar st (alloc.vec.Vec.new _) sk 0#usize = ok carry := by
+  unfold certcheck_mach.noncollect_frame_carry at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨at1, hat, h⟩ := (bind_eq_ok _ _ _).mp h
+  have h3 : n = 0#usize → at1 = 3#usize := by
+    rintro rfl
+    simpa using hat.symm
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  (try dsimp only at h) <;> split at h
+  · (try dsimp only at h) <;> split at h
+    · cases Result.ok_injective h; exact .inl (by simp)
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hil, hie⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi1
+    obtain ⟨⟨sb, sk⟩, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    (try dsimp only at h) <;> split at h
+    · rename_i hb1t
+      subst hb1t
+      exact .inr ⟨n, at1, i1, sb, sk, hn, h3, by rw [hie]; exact List.getElem?_eq_getElem hil, hsb, hb1, h⟩
+    · cases Result.ok_injective h; exact .inl (by simp)
+  · cases Result.ok_injective h; exact .inl (by simp)
+
 /-- **NONCOLLECT-FRAME-CARRY, what is carried**: every entry `noncollect_frame_carry` returns is
 a write of the epoch with every later write apart. -/
 theorem frameCarry_spec {ar : Arena} {st : MState} {op : U32} {args : Slice U32}
     {carry : alloc.vec.Vec (U32 × U8 × U32)}
     (h : certcheck_mach.noncollect_frame_carry ar st op args = ok carry) :
     ∀ e ∈ carry.val, Carried ar st e := by
-  unfold certcheck_mach.noncollect_frame_carry at h
-  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  (try dsimp only at h) <;> split at h
-  · (try dsimp only at h) <;> split at h
-    · cases Result.ok_injective h; intro e he; simp at he
-    obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨sb, sk⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    (try dsimp only at h) <;> split at h
-    · exact frameCarry_loop h (fun e he => by simp at he)
-    · cases Result.ok_injective h; intro e he; simp at he
-  · cases Result.ok_injective h; intro e he; simp at he
+  rcases frameCarry_cases h with h0 | ⟨_, _, _, _, _, -, -, -, -, -, h⟩
+  · intro e he; rw [h0] at he; cases he
+  · exact frameCarry_loop h (fun e he => by simp at he)
 
 /-- **CarryAligned, one write**: a write `frame_write_kept` carries is at an 8-aligned offset from
 its base (`k % 8 != 0` is refused). -/
@@ -309,20 +330,11 @@ theorem frameCarry_aligned {ar : Arena} {st : MState} {op : U32} {args : Slice U
     {carry : alloc.vec.Vec (U32 × U8 × U32)}
     (h : certcheck_mach.noncollect_frame_carry ar st op args = ok carry) :
     ∀ e ∈ carry.val, ∀ b k, certcheck_mach.base_off ar e.1 = ok (b, k) → k.val % 8 = 0 := by
-  unfold certcheck_mach.noncollect_frame_carry at h
-  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  (try dsimp only at h) <;> split at h
-  · (try dsimp only at h) <;> split at h
-    · cases Result.ok_injective h; intro e he; simp at he
-    obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨sb, sk⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    (try dsimp only at h) <;> split at h
-    · exact frameCarry_loop_of (sk := sk)
-        (fun (e : U32 × U8 × U32) => ∀ b k, certcheck_mach.base_off ar e.1 = ok (b, k) → k.val % 8 = 0)
-        (fun _ _ _ _ hk => frameKept_aligned hk) h (fun e he => by simp at he)
-    · cases Result.ok_injective h; intro e he; simp at he
-  · cases Result.ok_injective h; intro e he; simp at he
+  rcases frameCarry_cases h with h0 | ⟨_, _, _, _, sk, -, -, -, -, -, h⟩
+  · intro e he; rw [h0] at he; cases he
+  · exact frameCarry_loop_of (sk := sk)
+      (fun (e : U32 × U8 × U32) => ∀ b k, certcheck_mach.base_off ar e.1 = ok (b, k) → k.val % 8 = 0)
+      (fun _ _ _ _ hk => frameKept_aligned hk) h (fun e he => by simp at he)
 
 /-- **A carried write holds in the machine's memory** (`HoldsM.mem`: the epoch's writes in order;
 the later ones apart, `MemReadSem.read_split`, under the region premise `disjoint_in_sound`). -/

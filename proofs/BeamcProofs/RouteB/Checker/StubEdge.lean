@@ -42,8 +42,7 @@ theorem tgtPc_stubEdge {P : WProg World} {g : Nat} (F : FnFacts P g) {pin : Entr
   have hg : σt'.func = g := back.func.trans (hf.trans F.func)
   have nEnd : ¬ EndOp c.op := by rw [ho]; simp [EndOp]
   have nT : ¬ TailRes (P.W g) c := by
-    rintro ⟨-, _, _, _, _, -, h, -⟩
-    cases ho.symm.trans h
+    exact fun t => t.2.1.ne_jcc _ _ ho
   have nE : ¬ EdgeStep (P.W g) c y.2.2.1.step.val := by
     rintro ⟨hr, -, b, hb, hbk⟩
     obtain ⟨c1, hc1, o, -⟩ := I.get _ _ ha

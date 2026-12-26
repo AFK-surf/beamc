@@ -460,6 +460,7 @@ theorem body_barrier' {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     (step = cur.step ∧ cur' = cur ∧
       ∃ stp0, s.steps.val[cur.step.val]? = some stp0 ∧
         BeamcProofs.CertCheck.ArmsReach.Plain stp0.kind) ∧
+    (∃ stp imm' args' roots', s.steps.val[step.val]? = some stp ∧ stp.kind = .Barrier op imm' args' roots') ∧
     ∀ stp, s.steps.val[step.val]? = some stp → ∀ op' imm' args' roots',
       stp.kind = .Barrier op' imm' args' roots' → op' ≠ mach_verify.segprod.B_BIFCMP ∧ op' = op := by
   subst hrun
@@ -538,7 +539,9 @@ theorem body_barrier' {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     ok_inj h
     simp only [certcheck_mach.Ev.Barrier.injEq] at h
     obtain ⟨-, -, rfl, ⟨h1, h2, -⟩, -⟩ := h
-    refine ⟨⟨h1.symm, rfl, _, hs, by rw [hk]; trivial⟩, fun stp hstp' op' imm' args' roots' hk' => ?_⟩
+    have hk2 := hk
+    rw [h2] at hk2
+    refine ⟨⟨h1.symm, rfl, _, hs, by rw [hk]; trivial⟩, ⟨_, _, _, _, by rw [← h1]; exact hs, hk2⟩, fun stp hstp' op' imm' args' roots' hk' => ?_⟩
     rw [← h1, hs] at hstp'
     cases hstp'
     rw [hk] at hk'
@@ -658,28 +661,8 @@ theorem body_barrier {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
         BeamcProofs.CertCheck.ArmsReach.Plain stp0.kind :=
   (body_barrier' h hrun).1
 
-/-- **Every `Barrier` event collects** (reviewer B, 12-21; closes BAR-NC-REGS, BAR-NC-KEEP and
-BAR-REGION): `barrier_collects op` is `op ≠ B_BIFCMP`, and the walk raises a `Barrier` event for no
-`B_BIFCMP` step. So `finish_barrier`'s non-collecting branch runs at no event of a walk; this is
-`EventBarrier.CPrem`'s third conjunct. -/
-theorem barrierEv_collects {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
-    {y : BeamcProofs.RouteB.Checker.Walk.WState}
-    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st' : certcheck_mach.MState}
-    {cur' : certcheck_mach.Cursor} {step op : Std.U32}
-    {imm : alloc.vec.Vec Std.U64} {a : alloc.vec.Vec Std.U32}
-    (h : BeamcProofs.RouteB.Checker.Walk.Iter s choices y
-      (ar', st', cur', .Barrier step op imm a, false)) :
-    ∀ stp, s.steps.val[step.val]? = some stp → ∀ op' imm' args' roots',
-      stp.kind = .Barrier op' imm' args' roots' → certcheck_mach.barrier_collects op' = ok true := by
-  obtain ⟨ar, st, cur, ev, run⟩ := y
-  have hr : run = true := BeamcProofs.RouteB.Checker.Walk.iter_running h
-  subst hr
-  intro stp hs op' imm' args' roots' hk
-  have hne := ((body_barrier' h rfl).2 stp hs op' imm' args' roots' hk).1
-  rw [BeamcProofs.CertCheck.BarrierRow.barrier_collects_eq]
-  simp [hne]
-
-/-- `barrierEv_collects` at the event's own `op`: the step a `Barrier` event names has it. -/
+/-- **A `Barrier` event is of its step's operation**, and that is not `B_BIFCMP`: the walk raises a `Barrier` event for
+no `B_BIFCMP` step (it reads the call's meaning itself). -/
 theorem barrierEv_op {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st' : certcheck_mach.MState}
@@ -688,12 +671,25 @@ theorem barrierEv_op {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     (h : BeamcProofs.RouteB.Checker.Walk.Iter s choices y
       (ar', st', cur', .Barrier step op imm a, false))
     {stp : opt_verify.seg.SymStep} (hs : s.steps.val[step.val]? = some stp) {op' imm' args' roots'}
-    (hk : stp.kind = .Barrier op' imm' args' roots') : certcheck_mach.barrier_collects op = ok true := by
-  have hc := barrierEv_collects h stp hs op' imm' args' roots' hk
+    (hk : stp.kind = .Barrier op' imm' args' roots') : op' = op := by
   obtain ⟨ar, st, cur, ev, run⟩ := y
   have hr : run = true := BeamcProofs.RouteB.Checker.Walk.iter_running h
   subst hr
-  rwa [((body_barrier' h rfl).2 stp hs op' imm' args' roots' hk).2] at hc
+  exact ((body_barrier' h rfl).2.2 stp hs op' imm' args' roots' hk).2
+
+/-- **A `Barrier` event's step** is a barrier of the event's operation. -/
+theorem barrierEv_step {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st' : certcheck_mach.MState}
+    {cur' : certcheck_mach.Cursor} {step op : Std.U32}
+    {imm : alloc.vec.Vec Std.U64} {a : alloc.vec.Vec Std.U32}
+    (h : BeamcProofs.RouteB.Checker.Walk.Iter s choices y
+      (ar', st', cur', .Barrier step op imm a, false)) :
+    ∃ stp imm' args' roots', s.steps.val[step.val]? = some stp ∧ stp.kind = .Barrier op imm' args' roots' := by
+  obtain ⟨ar, st, cur, ev, run⟩ := y
+  have hr : run = true := BeamcProofs.RouteB.Checker.Walk.iter_running h
+  subst hr
+  exact (body_barrier' h rfl).2.1
 
 set_option maxHeartbeats 1000000 in
 theorem runInv_iter {s : opt_verify.seg.Segment} {ch : Slice Std.U32} {tr : List (Nat × Nat)}

@@ -92,7 +92,7 @@ theorem macro_op {d : I64}
         unfold opOf at h
         rw [hfi, hpi, hopc] at h
         exact nj _ _ (Option.some.inj h)
-      · rintro ⟨h, -⟩
+      · rintro ⟨⟨_, h, -⟩, -⟩
         rw [hfi, hpi, off] at h
         cases h
     have hk := last i hki hik b1

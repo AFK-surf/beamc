@@ -6,6 +6,7 @@ import BeamcProofs.RouteB.Checker.EmptySel
 import BeamcProofs.RouteB.Checker.EndKind
 import BeamcProofs.RouteB.Checker.RetMach
 import BeamcProofs.RouteB.Checker.StepArm
+import BeamcProofs.RouteB.Checker.TailApplyLeft
 import BeamcProofs.RouteB.Checker.XretMach
 
 /-!
@@ -16,8 +17,9 @@ call of the producer, with the machine at that call (`EmptyEnd.path_last`, `Last
 `ret_clause`: at a `.ret` step the call's op is a `Ret`, a tail resolver's call or a `Trap` (`EndKind.op_ret`). No
 accepted run comes to a `Trap` (`NoTrap.no_trap_call`). At a `Ret` the source runs silently to its `Return` and gives
 back what the return register represents (`RetVals.ret_vals`), so both sides are back in the caller, or the run ends
-(`RetMach.ret_caller`, `ret_last`). At a tail resolver's `End` the machine is at the `TailJmpInd` to `beamc_xret`, and
-the word it hands back is `x_regs[0]`'s (`XretVals.xret_vals`, `XretMach.xret_caller`, `xret_last`).
+(`RetMach.ret_caller`, `ret_last`). At the packed resolver's `End` the machine is at the `TailJmpInd` to `beamc_xret`,
+and the word it hands back is `x_regs[0]`'s (`XretVals.xret_vals`, `XretMach.xret_caller`, `xret_last`). At a
+`CallRt ApplyMfa`'s the source waits at its row (`TailApplyLeft.tailApply_left`), which is `StepL`'s clause.
 
 Named premises: `EdgeStat` (the certificate's shape, the ABI table); `al8` (HEAP-BUMP-8); `pre` (ON-ARM); `br`
 (`BranchRun`); `rets0`, `csrs` (the producer's registers are the architecture's); `mb` (one ABI); `RetAbi` (the frame
@@ -124,17 +126,17 @@ theorem EndHere.pos (H : EndHere P g c k0 π i eC pin σs σt kd pi ci ar0 w0 t 
   obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := H.body
   exact h
 
-/-- **At an op that is no function call and no branch the machine is on the absorbed ops before it.** -/
+/-- **At an op that is no resolver's call and no branch the machine is on the absorbed ops before it.** -/
 theorem absorb_here {X : CutCtx World} {W : SegCalls} {y : WState} (hT : TgtPc X W pin ci σt y)
-    {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) (nf : ∀ f k, cl.op ≠ .CallFunc f k)
+    {cl : Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some cl) (nf : ¬ BeamcProofs.RouteB.E2.ResOp cl.op)
     (nj : ∀ cond l, cl.op ≠ .Jcc cond l) :
     ∃ d, Absorb W.mf W.sigs W.atoms W.p0 (σt.m.pc, d) cl.entry := by
   obtain ⟨-, _, c0, d, -, -, hc0, ha, -⟩ := hT
   rw [hc] at hc0
   cases hc0
-  rcases ha with ⟨h, -⟩ | ⟨⟨-, f, k, _, _, -, hop, -⟩, -⟩ | ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩
+  rcases ha with ⟨h, -⟩ | ⟨⟨-, ho, -⟩, -⟩ | ⟨⟨-, ⟨_, _, hop⟩, -⟩, -⟩
   · exact ⟨d, h⟩
-  · exact (nf f k hop).elim
+  · exact (nf ho).elim
   · exact (nj _ _ hop).elim
 
 end Here
@@ -164,23 +166,28 @@ structure RetAbi (P : WProg World) (row : MachEv.AbiRow) : Prop where
   nr : ∀ c, (P.tbl.row c).resumes ≠ .restart
   csrs : ∀ r ∈ P.arch.csrs, r ∈ ([3, 5, 12] : List Nat) ∧ r ≠ P.arch.retReg
 
+/-- **The op at a tail resolver's `End`**: its `TailJmpInd`, no jump table's dispatch. -/
+theorem jump_of {g : Nat} (T : TableOf P g) {σt : MachEv.State World} (hf : σt.func = g)
+    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (tl : TailRes (P.W g) cl) (hpc : σt.m.pc = cl.pos.val + 4) :
+    P.prog.opAt σt.func σt.m.pc = some (.TailJmpInd cl.pB.ri.cret) ∧ P.prog.denseAt σt.func σt.m.pc = none := by
+  obtain ⟨-, -, _, n, -, -, h3, h4⟩ := tl
+  have o3 : P.prog.opAt σt.func (cl.pos.val + 3) = some (.FrameExit n) := by
+    simp only [MachEv.Prog.opAt, hf, T.code]
+    exact h3
+  refine ⟨?_, ?_⟩
+  · simp only [MachEv.Prog.opAt, hf, T.code, hpc]
+    exact h4
+  · rw [hpc]
+    simp only [MachEv.Prog.denseAt, o3]
+
 /-- **A tail resolver's call at its `End`**: the machine is at the `TailJmpInd` after its `FrameExit`. -/
 theorem atXret_of {g : Nat} (T : TableOf P g) {σt : MachEv.State World} (hf : σt.func = g)
     (noEntry : P.prog.funcAt P.prog.xret = none) {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
     (xr : CallOk (P.W g).p0 cl → TailRes (P.W g) cl → σt.m.pc = cl.pos.val + 4 →
       σt.m.regs cl.pB.ri.cret.val = P.prog.xret)
-    (ok' : CallOk (P.W g).p0 cl) (tl : TailRes (P.W g) cl) (hpc : σt.m.pc = cl.pos.val + 4) : XretMach.AtXret P σt cl.pB.ri.cret := by
-  have hx := xr ok' tl hpc
-  obtain ⟨-, _, _, _, n, -, -, -, -, h3, h4⟩ := tl
-  have o3 : P.prog.opAt σt.func (cl.pos.val + 3) = some (.FrameExit n) := by
-    simp only [MachEv.Prog.opAt, hf, T.code]
-    exact h3
-  have o4 : P.prog.opAt σt.func σt.m.pc = some (.TailJmpInd cl.pB.ri.cret) := by
-    simp only [MachEv.Prog.opAt, hf, T.code, hpc]
-    exact h4
-  refine ⟨o4, hx, noEntry, ?_⟩
-  rw [hpc]
-  simp only [MachEv.Prog.denseAt, o3]
+    (ok' : CallOk (P.W g).p0 cl) (tl : TailRes (P.W g) cl) (hpc : σt.m.pc = cl.pos.val + 4) :
+    XretMach.AtXret P σt cl.pB.ri.cret := by
+  exact ⟨(jump_of T hf tl hpc).1, xr ok' tl hpc, noEntry, (jump_of T hf tl hpc).2⟩
 
 /-- A function's result types, by its caller's: at most one. -/
 theorem rets_le {ks : List (Kont World)} {g : Nat} (h : RetChain P ks g) : (P.X g).f.ret_types.val.length ≤ 1 := by
@@ -217,7 +224,8 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (hk : P.kind g p i = .ret) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0) {ks : List (Kont World)}
     (hs : Stacked P mabi R (StackR P mabi R row) eC ks σs k)
     (xr : (R.T.st k.1).func = g → ∀ cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms, CallOk (P.W g).p0 cl →
-      TailRes (P.W g) cl → (R.T.st k.1).m.pc = cl.pos.val + 4 → (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret)
+      TailRes (P.W g) cl → ∀ {f n : U32}, cl.op = .CallFunc f n → (R.T.st k.1).m.pc = cl.pos.val + 4 →
+        (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret)
     (vsafe : RetSafe P R) (one : (P.X g).f.ret_types.val = [.Term]) :
     RetGoal P mabi R (StackR P mabi R row) σs k ev k' := by
   have F := fn g hg
@@ -225,9 +233,15 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ := end_here F T tr segs hI hp hx (.inl hk)
   rw [hk] at H
   have en := F.ends ci H.hs
-  rcases op_ret (T.inv ci H.hs) en H.step H.isEnd H.call H.kind with hret | ⟨f, n, hf⟩ | ht
+  rcases op_ret (T.inv ci H.hs) en H.step H.isEnd H.call H.kind with hret | hf | ht
   rotate_left
   · obtain ⟨tl, last⟩ := XretMach.tailRes_end (T.inv ci H.hs) (T.noErr ci H.hs) H.step H.isEnd H.call hf
+    rcases hf with ⟨f, n, hf⟩ | ⟨n, hf⟩
+    swap
+    · obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
+      replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
+      exact (H.none hno (TailApplyLeft.tailApply_left R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
+        (T.noErr ci H.hs) (sf ci H.hs) tl hf H.tgt H.run H.here H.call (by omega) src)).elim
     have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .CallFunc f n → False :=
       fun h hn => hn (h.symm.trans hf)
     have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
@@ -242,7 +256,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       (by rw [e1]; exact rets0 _ _ _ H.call) S.wf (rets_le rc) (by rw [e1]; exact A.csrs)
     rw [e1, e2, mb] at hv
     rw [e1] at hcsr
-    have at_ := atXret_of T hfn noEntry (xr hfn cl) ((T.inv ci H.hs).ok _ _ H.call) tl
+    have at_ := atXret_of T hfn noEntry (fun o t p => xr hfn cl o t hf p) ((T.inv ci H.hs).ok _ _ H.call) tl
       (BeamcProofs.CertCheck.XretVals.xret_at H.pos H.call tl last).1
     cases ks with
     | nil =>
@@ -260,7 +274,8 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
-  obtain ⟨d, ab⟩ := absorb_here H.pos H.call (fun _ _ h => nop h nofun) fun _ _ h => nop h nofun
+  obtain ⟨d, ab⟩ := absorb_here H.pos H.call
+    (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg
   have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
   have rc := hs.1.2.2.2.1

@@ -48,7 +48,7 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 /-- **The machine at a `CallRt Raise`** `s`, whose step ends in `s'`: the row is the raising one, collects nothing and
 keeps no pending exit; the frame's propagation block follows; every caller returns to a point with a check. -/
 structure RaiseSite (P : WProg World) (mabi : MachEv.Abi) (g : Nat) (s s' : MachEv.State World) : Prop where
-  row : ∃ cal, P.tbl.calleeAt P.prog g s.m.pc = some cal ∧ cal ≠ .thunk .applyMfaPacked ∧
+  row : ∃ cal, P.tbl.calleeAt P.prog g s.m.pc = some cal ∧ ¬ CutWhole.ResolverCallee cal ∧
     (P.tbl.row cal).resumes = .next ∧ (P.tbl.row cal).sem = .raise ∧ (P.tbl.row cal).collects = false ∧
     ((P.tbl.row cal).TouchesBuf mabi s.m → MachEv.XExtraSep mabi P.prog s)
   prop : ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat) (l : U32), pcs.length ∈ P.ulens ∧

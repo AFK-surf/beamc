@@ -189,6 +189,18 @@ theorem prim_query_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunctio
   unfold mach_verify.segprod.prim_query_call at h
   so_auto
 
+set_option maxHeartbeats 1000000 in
+/-- **`arith_call`** (the slow path of a term `+` / `-`) yields an error or a `Barrier` step, never a
+`Goto`. -/
+theorem arith_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
+    {pos : Usize} {s : I64} {op : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : StepOnly x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.arith_call at h
+  so_auto
+
 set_option maxHeartbeats 2000000 in
 /-- **`rt_row_call`** (#1771: `CallRt`'s runtime-row barrier) yields an error or a `Barrier` step,
 never a `Goto`. Peeled like `rt_row_call_p`. -/
@@ -206,7 +218,7 @@ theorem rt_row_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     | (cases Result.ok_injective hx
        dsimp only
        -- #1750's `PrimDispatch` arm: `prim_query_call`'s own result
-       exact prim_query_call_so ‹_›)
+       first | exact prim_query_call_so ‹_› | exact arith_call_so ‹_›)
     | (cases Result.ok_injective hx
        dsimp only
        -- the `?` Break leaf: `from_residual` of a `Result Never _` is never `Ok`
@@ -216,6 +228,29 @@ theorem rt_row_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
               fun k ws hk => (by first
                 | exact absurd hk (from_residual_ne ‹_› _)
                 | (cases hk <;> trivial))⟩)
+
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) ends the walk or is refused. -/
+theorem apply_mfa_tail_so {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {s : I64} {first prev : U32}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA × U32 × U32}
+    (hx : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok x) : StepOnly x.1 := by
+  obtain ⟨r, p', ar', first', prev'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.apply_mfa_tail at h
+  repeat' (first
+    | (have e := ok_fst h
+       subst e
+       exact ⟨fun q hq => by first | (cases hq; done) | exact absurd hq (from_residual_ne ‹_› _),
+         fun k ws hk => by first | (cases hk; done) | exact absurd hk (from_residual_ne ‹_› _)⟩)
+    | (rw [bind_eq_ok] at h
+       obtain ⟨x, hx, h⟩ := h
+       try simp only [uncurry_eq] at h)
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))
 
 set_option maxHeartbeats 1000000 in
 /-- **`call_ind`** (#1771: `CallInd` through the resolver): an error with the producer unchanged,
@@ -703,6 +738,72 @@ macro "lk_auto6" : tactic => `(tactic| (
     | (simp only at h)
     | (dsimp only at h))))
 
+set_option hygiene false in
+macro "lk_leaf5" : tactic => `(tactic| (
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := e
+  refine ⟨hg.steps_eq rfl, ?_, ⟨[], by simp, by simp⟩, ?_, ?_⟩
+  · lk_vtac
+  · intro o hq hd
+    first
+      | (cases hq; done)
+      | (cases hq; exact absurd rfl hd)
+      | exact absurd hq (from_residual_ne ‹_› _)
+      | exact .inl ⟨rfl, rfl, rfl⟩
+      | exact .inr ⟨by omega, by omega, by assumption⟩
+  · intro k ws hk
+    first
+      | (cases hk; done)
+      | exact absurd hk (from_residual_ne ‹_› _)
+      | exact (‹StepOnly _›).2 k ws hk
+      | (cases hk; first | trivial | exact And.intro rfl rfl)))
+
+set_option hygiene false in
+macro "lk_auto5" : tactic => `(tactic| (
+  have hg := good_refl p first prev
+  repeat' (first
+    | lk_leaf5
+    | lk_peel
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))))
+
+/-! ### `apply_mfa_tail` -/
+
+set_option maxHeartbeats 3000000 in
+/-- It hands no step back. -/
+theorem apply_mfa_tail_nst {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    ∀ k ws, r ≠ .Ok (.Step k ws) := by
+  unfold mach_verify.segprod.apply_mfa_tail at h
+  repeat' (first
+    | (have e := ok_fst h
+       subst e
+       intro k ws hk
+       first | (cases hk; done) | exact absurd hk (from_residual_ne ‹_› _))
+    | (rw [bind_eq_ok] at h
+       obtain ⟨x, hx, h⟩ := h
+       try simp only [uncurry_eq] at h)
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))
+
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_tail`**: a barrier, the frame exit's `Float` and an `End`, linked in a row after the pending step. -/
+theorem apply_mfa_tail_lk {op : beamc_core.mach.MachOp} {sub : alloc.vec.Vec mach_verify.segprod.Task}
+    {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    Lk p first prev op pos s r p' first' prev' sub sub := by
+  unfold mach_verify.segprod.apply_mfa_tail at h
+  lk_auto5
+
 /-! ### `jcc` -/
 
 theorem label_at_val {p : Prod'} {l : U32} {x : Usize}
@@ -951,14 +1052,10 @@ theorem one_op_lk_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     Lk p first prev (.Jcc x0 x1) pos sp r p' first' prev' sub sub' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  obtain ⟨y, hy, h1⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨r1, p1, ar1, f1, v1, s1⟩ := y
-  have e := Result.ok_injective h1
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
-  exact jcc_lk hy
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  · exact ⟨good_refl _ _ _, .inl rfl, ⟨[], by simp, fun t ht => by simp at ht⟩, fun _ _ _ => .inl ⟨rfl, rfl, rfl⟩,
+      fun k ws hk => absurd hk (past_check_noStep hr k ws)⟩
+  · exact jcc_lk h1
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_lk_Label {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -1193,9 +1290,14 @@ theorem one_op_lk_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     Lk p first prev (.CallRt x0 x1) pos sp r p' first' prev' sub sub' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  lk_auto
+  cases x0 with
+  | ApplyMfa =>
+    obtain ⟨h1, -, -, rfl⟩ := one_op_applyMfa h
+    exact apply_mfa_tail_lk h1
+  | _ =>
+    unfold mach_verify.segprod.one_op at h
+    simp only at h
+    lk_auto
 
 
 set_option maxHeartbeats 1000000 in

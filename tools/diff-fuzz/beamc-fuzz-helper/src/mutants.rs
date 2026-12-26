@@ -1249,7 +1249,7 @@ pub fn odd_certs(low: &LowProgram, m: &PhysMachProgram, certs: &[Cert]) -> Vec<(
     if let Some(p) = before_ret(m, MachOp::Shift { op: ShiftOp::Shl, dst: r.s0, amt: 3 }) {
         let mut ar = Arena::new();
         let sigs: Vec<(u32, u32)> = p.functions.iter().map(|f| (f.nparams, f.nrets)).collect();
-        let made = segprod::produce(&mut ar, &p.functions[0], Target::LinuxX86_64, low.functions[0].ssa.blocks.len(), &sigs, &low.atom_table).is_ok();
+        let made = segprod::produce(&mut ar, &p.functions[0], Target::LinuxX86_64, low.functions[0].ssa.blocks.len(), &first.cut.cuts, &sigs, &low.atom_table).is_ok();
         let shift = (0..).take_while(|n| ar.has(*n)).find(|n| matches!(ar.get(*n), Node::Shift(s, ..) if s == shift_code(ShiftOp::Shl)));
         if let (true, Some(n), Some(path)) = (made, shift, first.paths.iter().position(|p| !p.decisions.is_empty())) {
             out.push(("shl".into(), p, derived(certs, path, &[step(AX_SEED, 0), Step { a: n, ..step(AX_W_FWD, 0) }])));

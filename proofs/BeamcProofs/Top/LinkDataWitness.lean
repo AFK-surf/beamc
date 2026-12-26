@@ -74,7 +74,7 @@ none). -/
 noncomputable def objF0L : Image := objF0LRows []
 
 /-- **A made up object with a lambda**: `objF0L`'s tables with one local fun row the driver did not write.
-No certified image has a lambda today (`META-LOAD`), so none could be read from a real one. The row makes
+Neither sample here makes a closure, so none is read from a real object. The row makes
 `module_info/1` (x-entry 368, one parameter) a lambda with one capture and FunT index 0. It is there to
 show `LoadsImage.lambdas` and `ClosureLambda.closure_is_lambda` on a table that is not empty; no code of
 the object makes a closure. -/

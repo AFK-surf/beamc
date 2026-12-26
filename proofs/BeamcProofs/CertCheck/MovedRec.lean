@@ -99,11 +99,16 @@ theorem barrierGcStep_rec (R : Reads) {ar ar1 : Arena} {st st1 : MState}
       · exact .inl ⟨rfl, rfl⟩
       · exact .inr ⟨arA, stA, v.val, _, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1, recd⟩
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
-      split at hbg <;>
-      (have e := Result.ok_injective hbg
-       simp only [Prod.mk.injEq] at e
-       obtain ⟨-, -, rfl⟩ := e
-       exact .inl ⟨rfl, rfl⟩)
+      split at hbg
+      · obtain ⟨_, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
+        have e := Result.ok_injective hbg
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        exact .inl ⟨rfl, rfl⟩
+      · have e := Result.ok_injective hbg
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        exact .inl ⟨rfl, rfl⟩
   | _ =>
     try dsimp only at hbg
     have e := Result.ok_injective hbg

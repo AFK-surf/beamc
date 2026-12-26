@@ -80,13 +80,14 @@ theorem src_rtcall {g : Nat} (F : FnFacts P g) (tr : P.TraceOk) (segs : SegsOk P
   src_of_kind F tr segs hp hl hk barrierAt_rtcall
 
 /-- **Where the source is when a runtime call has returned** with the events `ev`, the machine at `σt'`: past the
-call's row, or still at it, a tail BIF's, its step owed. -/
-def Answered (X : CutCtx World) (Stack : List (Kont World) → State World → MachEv.State World → Prop)
+call's row, or still at it, a tail call's, its step owed. -/
+def Answered (P : WProg World) (mabi : MachEv.Abi) (X : CutCtx World)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (ks : List (Kont World)) (σt' : MachEv.State World) (ev : Trace) (σ1 σ' : State World) : Prop :=
   (¬ AtTail X σ1 ∧ (∃ e, FullSsa.step X.runtime X.code σ1 = .next e σ' ∧
       eraseInternalEvents e = eraseInternalEvents ev) ∧ Stack ks σ' σt') ∨
     (AtTail X σ1 ∧ σ' = σ1 ∧ ∃ pr trc, TailStep X σ1 pr trc ∧ eraseInternalEvents ev = eraseInternalEvents trc ∧
-      Stack ks { σ1 with process := pr } σt')
+      Stack ks { σ1 with process := pr } σt' ∧ TailW P mabi σ1 σt')
 
 /-- A run and one step more. -/
 theorem srcPlus_snoc {S : Sem} {s s1 s2 : S.Src} {tr e : List S.Ev} (h : S.SrcSteps s tr s1) (h1 : S.srcStep s1 e s2) :
@@ -110,7 +111,7 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs
       (R.T.st k.1))
     (runs : CallRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs
-      (R.T.st k.1) (R.T.st k'.1) (Answered (P.X g) Stack ks (R.T.st k'.1) ev))
+      (R.T.st k.1) (R.T.st k'.1) (Answered P mabi (P.X g) Stack ks (R.T.st k'.1) ev))
     (opens : ∀ k', R.ATrav k0 (i + 1) k' →
       SlotOpens (P.X g) c (P.cm g k0) (push π i (p.choice i)) i (R.T.st k'.1))
     (ent : EntryCsr P mabi eC' ks (R.T.st k'.1)) (pend : Pend P R ks k'.1) :
@@ -125,11 +126,11 @@ theorem rtcall_arm (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {g c k0 i : Nat}
   obtain ⟨-, -, -, e1, e2, -⟩ := id (Sh g hg)
   have run' := run
   rw [e1, e2] at run'
-  rcases hQ with ⟨nt, ⟨e, hs, he⟩, st⟩ | ⟨at_, rfl, pr, trc, step, he, st⟩
+  rcases hQ with ⟨nt, ⟨e, hs, he⟩, st⟩ | ⟨at_, rfl, pr, trc, step, he, st, tw⟩
   · refine .inl ⟨σ', tr1 ++ e, ?_, srcPlus_snoc (srcSteps_of run') (low_next Sh hg hs),
       StepArm.resume_arm hg hp hx hk trav hop nx hI' ⟨st, ent, pend⟩ (ln nt)⟩
     exact (eraseInternalEvents_append tr1 e).trans (by rw [er, List.nil_append]; exact he)
-  · exact .inr (left_arm R0 gcG Sh hg F T tr segs hp hx hl hk trav hop nx running run' er hI' (la at_) step he st ent
-      pend)
+  · exact .inr (left_arm R0 gcG Sh hg F T tr segs hp hx hl hk trav hop nx running run' er hI' (la at_) step he st tw
+      ent pend)
 
 end BeamcProofs.RouteB.Checker.RtcallArm

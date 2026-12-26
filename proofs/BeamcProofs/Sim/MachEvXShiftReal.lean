@@ -227,6 +227,29 @@ theorem wordKeeps_xbuf {prog : Prog} {s : State W} (cs : CtxApart abiReal s)
     rw [e, add8_toNat nw hj] at this
     rcases ctxs .stackLimit trivial with h | h <;> omega
 
+/-- **The word of an x register below 256 may be written**: a `ctx` word past `heap_limit` and `stack_limit` and below
+`x_extra`, or a word of the overflow buffer. What an x-entry stub's shift writes (`StepWritesKeep`). -/
+theorem wordKeeps_xAddr {prog : Prog} {s : State W} (cs : CtxApart abiReal s) (os : OffSeparated abiReal prog s)
+    (bs : BinsSeparated abiReal s) (xs : XExtraSep abiReal prog s) {i : Nat} (hi : i < 256) :
+    WordKeeps abiReal prog s (xAddr abiReal s.proc.ctxAddr (ctxWord abiReal s .xExtra) i) := by
+  by_cases h : i < 16
+  · rw [xAddr_lt h]
+    have hx : CtxReal abiReal (.xReg i) := show i < abiReal.xRegs from h
+    have o : abiReal.ctxOff (.xReg i) + 8 ≤ 2 ^ 31 := by rw [real_xReg]; omega
+    refine wordKeeps_ctx cs os bs hx ?_ ?_ ?_
+    · exact ctx_apart_num o (show 8 + 8 ≤ 2 ^ 31 by decide)
+        (.inr (by rw [real_xReg]; show 8 + 8 ≤ 104 + 8 * i; omega)) (cs _ hx).1 (cs .heapLimit trivial).1
+    · exact ctx_apart_num o (show 232 + 8 ≤ 2 ^ 31 by decide)
+        (.inl (by rw [real_xReg]; show 104 + 8 * i + 8 ≤ 232; omega)) (cs _ hx).1 (cs .xExtra trivial).1
+    · exact ctx_apart_num o (show 16 + 8 ≤ 2 ^ 31 by decide)
+        (.inr (by rw [real_xReg]; show 16 + 8 ≤ 104 + 8 * i; omega)) (cs _ hx).1 (cs .stackLimit trivial).1
+  · rw [xAddr_ge (by omega)]
+    have pin := xs.1
+    have cap : xExtraCap abiReal = 240 := rfl
+    have hst := s.stackLo.isLt
+    have e := buf_toNat (xe := ctxWord abiReal s .xExtra) (k := i - 16) (by omega)
+    exact wordKeeps_xbuf cs os xs (by rw [e]; omega) (by rw [e]; omega)
+
 theorem sext232 : x86ShiftCfg.offXE.bv.signExtend 64 = BitVec.ofNat 64 232 := by
   show (BitVec.ofInt 32 232).signExtend 64 = _
   rw [show BitVec.ofInt 32 232 = BitVec.ofNat 32 232 by decide]
