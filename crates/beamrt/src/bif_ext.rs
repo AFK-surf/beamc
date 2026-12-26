@@ -1967,16 +1967,106 @@ fn decode_one(b: &[u8], enc: Enc) -> Result<(u32, usize), bool> {
     }
 }
 
+/// The bytes of `b`, a rest that `decode_one` refused, that are missing before it is a whole
+/// character: `None` when no more bytes can make it one. The BIFs only look at the first byte
+/// (`copy_utf8_bin` of `erl_unicode.c`), `unicode.erl` looks at each of them (`cbv/2`).
+fn missing_bytes(b: &[u8], enc: Enc, rules: Rules) -> Option<usize> {
+    let plane = |x: u8| x <= 16;
+    let no_surrogate = |x: u8, y: u8| plane(x) && (x > 0 || !(0xD8..=0xDF).contains(&y));
+    let high = |x: u8| x & 0xFC == 0xD8;
+    match enc {
+        Enc::Latin1 => None,
+        Enc::Utf8 => {
+            let len = match b[0] {
+                0xC0..=0xDF => 2,
+                0xE0..=0xEF => 3,
+                0xF0..=0xF7 => 4,
+                _ => return None,
+            };
+            let continues = || b[1..].iter().all(|c| c & 0xC0 == 0x80);
+            (b.len() < len && (rules == Rules::Bif || continues())).then(|| len - b.len())
+        }
+        Enc::Utf16(false) => match *b {
+            [x] if !(0xD8..=0xDF).contains(&x) => Some(1),
+            [x] if high(x) => Some(3),
+            [x, _] if high(x) => Some(2),
+            [x, _, y] if high(x) && y & 0xFC == 0xDC => Some(1),
+            _ => None,
+        },
+        Enc::Utf16(true) => match *b {
+            [_] => Some(1),
+            [_, x] if high(x) => Some(2),
+            [_, x, _] if high(x) => Some(1),
+            _ => None,
+        },
+        Enc::Utf32(false) => match *b {
+            [0] => Some(3),
+            [0, x] if plane(x) => Some(2),
+            [0, x, y] if no_surrogate(x, y) => Some(1),
+            _ => None,
+        },
+        Enc::Utf32(true) => match *b {
+            [_] => Some(3),
+            [_, _] => Some(2),
+            [0xFE | 0xFF, 0xFF, 0] => None,
+            [_, y, x] if no_surrogate(x, y) => Some(1),
+            _ => None,
+        },
+    }
+}
+
+/// Whose reading of chardata an answer follows. OTP converts Latin-1 or UTF-8 into UTF-8 or a
+/// list in C (`erl_unicode.c`), and everything else in Erlang (`ml_map/3` of `unicode.erl`).
+/// Both take the same input, but what they return as the rest of a failed one differs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rules {
+    Bif,
+    Stdlib,
+}
+
+/// The largest binary `ml_map/3` converts in one piece.
+const STDLIB_PART: usize = 8192;
+
+/// The first bytes of a character that goes on in the next binary.
+#[derive(Clone, Copy, Default)]
+struct Partial {
+    bytes: [u8; 4],
+    len: usize,
+    missing: usize,
+}
+
+impl Partial {
+    fn bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    fn new(bytes: &[u8], missing: usize) -> Self {
+        let mut partial = Self { missing: bytes.len() + missing, ..Self::default() };
+        partial.extend(bytes);
+        partial
+    }
+
+    fn extend(&mut self, more: &[u8]) {
+        self.bytes[self.len..self.len + more.len()].copy_from_slice(more);
+        self.len += more.len();
+        self.missing -= more.len();
+    }
+
+    /// `check_leftovers` of `erl_unicode.c`: whether these bytes could still start a character.
+    fn could_go_on(&self) -> bool {
+        self.bytes[1..self.len].iter().all(|c| c & 0xC0 == 0x80)
+    }
+}
+
 /// One transition of the iterative chardata walker shared by unicode, re and stdio.
 enum CharStep {
     Codepoint(u32),
     Pending,
     Done,
-    Stop {
-        incomplete: bool,
-        rest: Eterm,
-        offset: Option<usize>,
-    },
+    /// The input ends inside a character, the bytes of which are in `Chardata::partial`.
+    End { incomplete: bool },
+    /// What is at `Chardata::current` (from `Chardata::offset` in a binary) is refused.
+    Invalid,
 }
 
 /// Length of the leading ASCII (`0x00..=0x7F`) prefix, scanned 8 bytes at a time.
@@ -2010,10 +2100,16 @@ pub(crate) struct Chardata {
     tails: Vec<Eterm>,
     offset: usize,
     encoding: Enc,
+    rules: Rules,
+    /// The largest character that can be converted.
+    limit: u32,
+    partial: Partial,
+    /// `current` is a binary in a list, the tail of which is the last of `tails`.
+    element: bool,
 }
 
 impl Chardata {
-    fn new(input: Eterm, encoding: Enc) -> Result<Self, Exc> {
+    fn new(input: Eterm, encoding: Enc, rules: Rules) -> Result<Self, Exc> {
         if !(input.is_binary() || input.is_cons() || input.is_nil()) {
             return Err(Exc::badarg());
         }
@@ -2022,12 +2118,16 @@ impl Chardata {
             tails: Vec::new(),
             offset: 0,
             encoding,
+            rules,
+            limit: if encoding == Enc::Latin1 { 0xFF } else { 0x10FFFF },
+            partial: Partial::default(),
+            element: false,
         })
     }
 
     pub(crate) fn text(input: Eterm, unicode: bool) -> Result<Self, Exc> {
         let encoding = if unicode { Enc::Utf8 } else { Enc::Latin1 };
-        Self::new(input, encoding)
+        Self::new(input, encoding, Rules::Bif)
     }
 
     /// Copies a validated contiguous byte-aligned binary run directly into `out` when the
@@ -2040,7 +2140,7 @@ impl Chardata {
         out: &mut crate::bulk::OutBuf,
         max_bytes: usize,
     ) -> Result<usize, Exc> {
-        if !self.current.is_binary() || max_bytes == 0 {
+        if !self.current.is_binary() || max_bytes == 0 || self.partial.len > 0 {
             return Ok(0);
         }
         let Some(bytes) = binary::as_bytes(self.current) else {
@@ -2065,6 +2165,9 @@ impl Chardata {
         }
         out.tail(n)?.extend_from_slice(&rem[..n]);
         self.offset += n;
+        if self.offset == bytes.len() {
+            self.next_tail();
+        }
         Ok(n)
     }
 
@@ -2077,7 +2180,133 @@ impl Chardata {
             }
             CharStep::Pending => Ok(false),
             CharStep::Done => Ok(true),
-            CharStep::Stop { .. } => Err(Exc::badarg()),
+            CharStep::End { .. } | CharStep::Invalid => Err(Exc::badarg()),
+        }
+    }
+
+    /// Leaves `current`, a binary or the end of a list, for what comes after it. That can be the
+    /// end of another list, a step of its own: the caller counts steps.
+    fn next_tail(&mut self) {
+        self.offset = 0;
+        self.element = false;
+        self.current = self.tails.pop().unwrap_or(Eterm::NIL);
+    }
+
+    /// Gives `push` the characters up to the end of the list level or of the binary, at most
+    /// `max`, and returns how many. What is refused or takes more than a character is left to
+    /// [`Self::step`].
+    #[inline]
+    fn run(
+        &mut self,
+        max: usize,
+        mut push: impl FnMut(u32) -> Result<(), Exc>,
+    ) -> Result<usize, Exc> {
+        let mut n = 0;
+        if self.partial.len > 0 {
+            return Ok(0);
+        }
+        if self.current.is_cons() {
+            while n < max && self.current.is_cons() {
+                let Some(cp) = self.current.head().as_small().and_then(|cp| self.integer(cp)) else {
+                    break;
+                };
+                push(cp)?;
+                self.current = self.current.tail();
+                n += 1;
+            }
+        } else if self.current.is_binary() {
+            let Some(bytes) = binary::as_bytes(self.current) else {
+                return Ok(0);
+            };
+            while n < max && self.offset < bytes.len() {
+                match decode_one(&bytes[self.offset..], self.encoding) {
+                    Ok((cp, len)) if cp <= self.limit => {
+                        push(cp)?;
+                        self.offset += len;
+                        n += 1;
+                    }
+                    _ => break,
+                }
+            }
+            if n > 0 && self.offset == bytes.len() {
+                self.next_tail();
+            }
+        }
+        Ok(n)
+    }
+
+    /// The character an integer of the input stands for.
+    fn integer(&self, cp: i64) -> Option<u32> {
+        let cp = u32::try_from(cp).ok()?;
+        (cp <= self.limit && !(0xD800..=0xDFFF).contains(&cp)).then_some(cp)
+    }
+
+    /// Bytes `at..at + n` of the binary `current`.
+    fn read(&self, at: usize, n: usize) -> [u8; 4] {
+        let mut out = [0; 4];
+        match binary::as_bytes(self.current) {
+            Some(bytes) => out[..n].copy_from_slice(&bytes[at..at + n]),
+            None => binary::read_bytes_range_into(self.current, at, &mut out[..n]),
+        }
+        out
+    }
+
+    /// What `ml_map/3` rewrites its input to before it converts a binary: one of more than
+    /// 8192 bytes is split in two, and one after an incomplete character gives it its missing
+    /// bytes. Returns whether `current` was replaced.
+    fn rewrite_binary(&mut self, p: &mut Process) -> bool {
+        if self.rules != Rules::Stdlib || self.offset > 0 || !self.current.is_binary() {
+            return false;
+        }
+        let bin = self.current;
+        let size = binary::byte_size(bin) as usize;
+        let missing = self.partial.missing;
+        let (first, second) = if self.partial.len > 0 {
+            if size < missing {
+                let more = self.read(0, size);
+                self.partial.extend(&more[..size]);
+                self.next_tail();
+                return true;
+            }
+            if self.element {
+                let more = self.read(0, missing);
+                self.partial.extend(&more[..missing]);
+                (heap::make_binary(p, self.partial.bytes()), sub_bytes(p, bin, missing, size))
+            } else {
+                (heap::make_binary(p, self.partial.bytes()), bin)
+            }
+        } else if size > STDLIB_PART {
+            (sub_bytes(p, bin, 0, STDLIB_PART), sub_bytes(p, bin, STDLIB_PART, size))
+        } else {
+            return false;
+        };
+        self.partial = Partial::default();
+        let tail = if self.element { self.tails.pop().unwrap_or(Eterm::NIL) } else { Eterm::NIL };
+        let rest = heap::make_cons(p, second, tail);
+        self.current = heap::make_cons(p, first, rest);
+        self.element = false;
+        true
+    }
+
+    /// The rest of an input refused at `current`, up to the end of the list it is in.
+    fn refused(&self, p: &mut Process) -> Eterm {
+        let current = self.current;
+        if current.is_binary() {
+            return match self.offset {
+                0 => current,
+                at => sub_bytes(p, current, at, binary::byte_size(current) as usize),
+            };
+        }
+        match self.rules {
+            Rules::Bif => current,
+            Rules::Stdlib if self.partial.len > 0 => {
+                let partial = heap::make_binary(p, self.partial.bytes());
+                heap::make_cons(p, partial, current)
+            }
+            Rules::Stdlib => {
+                let refused = heap::make_cons(p, current.head(), Eterm::NIL);
+                heap::make_cons(p, refused, current.tail())
+            }
         }
     }
 
@@ -2086,52 +2315,68 @@ impl Chardata {
         let enc = self.encoding;
         if current.is_binary() {
             let size = binary::byte_size(current) as usize;
+            if self.partial.len > 0 {
+                // Only under the rules of the BIFs: `rewrite_binary` leaves none otherwise.
+                let missing = self.partial.missing;
+                let more = self.read(0, size.min(missing));
+                if size < missing {
+                    self.partial.extend(&more[..size]);
+                    self.next_tail();
+                    return Ok(CharStep::Pending);
+                }
+                let mut whole = self.partial;
+                whole.extend(&more[..missing]);
+                return Ok(match decode_one(whole.bytes(), enc) {
+                    Ok((cp, _)) => {
+                        self.partial = Partial::default();
+                        self.offset = missing;
+                        CharStep::Codepoint(cp)
+                    }
+                    Err(_) => CharStep::Invalid,
+                });
+            }
             if self.offset < size {
                 let end = (self.offset + 4).min(size);
-                let mut packed = [0; 4];
+                let packed;
                 let bytes = if let Some(bytes) = binary::as_bytes(current) {
                     &bytes[self.offset..end]
                 } else {
-                    let packed = &mut packed[..end - self.offset];
-                    binary::read_bytes_range_into(current, self.offset, packed);
-                    packed
+                    packed = self.read(self.offset, end - self.offset);
+                    &packed[..end - self.offset]
                 };
                 return Ok(match decode_one(bytes, enc) {
+                    Ok((cp, _)) if cp > self.limit => CharStep::Invalid,
                     Ok((cp, n)) => {
                         self.offset += n;
                         CharStep::Codepoint(cp)
                     }
-                    Err(incomplete) => CharStep::Stop {
-                        incomplete,
-                        rest: current,
-                        offset: Some(self.offset),
+                    Err(_) => match missing_bytes(bytes, enc, self.rules) {
+                        Some(missing) => {
+                            self.partial = Partial::new(bytes, missing);
+                            self.next_tail();
+                            CharStep::Pending
+                        }
+                        None => CharStep::Invalid,
                     },
                 });
             }
-            self.offset = 0;
         } else if current.is_cons() {
             let head = current.head();
             let tail = current.tail();
-            if let Some(cp) = head.as_small() {
-                let valid = (0..=0x10FFFF).contains(&cp)
-                    && !(0xD800..=0xDFFF).contains(&cp)
-                    && (enc != Enc::Latin1 || cp <= 255);
-                return Ok(if valid {
-                    self.current = tail;
-                    CharStep::Codepoint(cp as u32)
-                } else {
-                    CharStep::Stop {
-                        incomplete: false,
-                        rest: current,
-                        offset: None,
+            if head.is_integer() {
+                return Ok(match head.as_small().and_then(|cp| self.integer(cp)) {
+                    Some(cp) if self.partial.len == 0 => {
+                        self.current = tail;
+                        CharStep::Codepoint(cp)
                     }
+                    _ => CharStep::Invalid,
                 });
             }
             if head.is_binary() || head.is_cons() {
-                if !tail.is_nil() {
-                    self.tails.push(tail);
-                }
+                // An empty tail is kept too: it is a level of the rest of a refused input.
+                self.tails.push(tail);
                 self.current = head;
+                self.element = head.is_binary();
             } else if head.is_nil() {
                 self.current = tail;
             } else {
@@ -2141,18 +2386,28 @@ impl Chardata {
         } else if !current.is_nil() {
             return Err(Exc::badarg());
         }
-        if let Some(tail) = self.tails.pop() {
-            self.current = tail;
-            Ok(CharStep::Pending)
-        } else {
-            Ok(CharStep::Done)
+        if !self.tails.is_empty() {
+            self.next_tail();
+            return Ok(CharStep::Pending);
         }
+        self.current = Eterm::NIL;
+        if self.partial.len == 0 {
+            return Ok(CharStep::Done);
+        }
+        let incomplete = self.rules == Rules::Stdlib || self.partial.could_go_on();
+        Ok(CharStep::End { incomplete })
     }
 }
 
-fn encode_cp(out: &mut Vec<u8>, cp: u32, enc: Enc) -> bool {
+/// Bytes `from..to` of `bin`.
+fn sub_bytes(p: &mut Process, bin: Eterm, from: usize, to: usize) -> Eterm {
+    let (root, bit) = binary::unwrap_root(bin);
+    heap::make_sub_binary(p, root, bit + from as u64 * 8, (to - from) as u64 * 8)
+}
+
+/// `cp` is a character of `enc`: a decoder of a `limit` for it gave it.
+fn encode_cp(out: &mut Vec<u8>, cp: u32, enc: Enc) {
     match enc {
-        Enc::Latin1 if cp > 255 => return false,
         Enc::Latin1 => out.push(cp as u8),
         Enc::Utf8 => {
             let c = char::from_u32(cp).expect("decoder validated the code point");
@@ -2176,14 +2431,13 @@ fn encode_cp(out: &mut Vec<u8>, cp: u32, enc: Enc) -> bool {
             cp.to_be_bytes()
         }),
     }
-    true
 }
 
 /// Flattens UTF-8 chardata for immediate callers.
 pub(crate) fn chardata_to_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
-    let mut cursor = Chardata::new(t, Enc::Utf8)?;
+    let mut cursor = Chardata::text(t, true)?;
     loop {
-        if cursor.current.is_binary() {
+        if cursor.current.is_binary() && cursor.partial.len == 0 {
             if let Some(bytes) = binary::as_bytes(cursor.current) {
                 if cursor.offset < bytes.len() {
                     let rem = &bytes[cursor.offset..];
@@ -2205,7 +2459,7 @@ pub(crate) fn chardata_to_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
             }
             CharStep::Pending => {}
             CharStep::Done => return Ok(()),
-            CharStep::Stop { .. } => return Err(Exc::badarg()),
+            CharStep::End { .. } | CharStep::Invalid => return Err(Exc::badarg()),
         }
     }
 }
@@ -2215,30 +2469,14 @@ enum UnicodeOutput {
     Binary {
         encoding: Enc,
         bytes: crate::bulk::OutBuf,
-        invalid: Option<heap::ListBuilder>,
     },
 }
 
 impl UnicodeOutput {
     fn push(&mut self, p: &mut Process, cp: u32) -> Result<(), Exc> {
-        let term = Eterm::small(i64::from(cp));
         match self {
-            Self::List(list) => list.push(p, term),
-            Self::Binary {
-                encoding,
-                bytes,
-                invalid,
-            } => {
-                if let Some(rest) = invalid {
-                    rest.push(p, term);
-                    return Ok(());
-                }
-                if !encode_cp(bytes.tail(4)?, cp, *encoding) {
-                    let mut rest = heap::ListBuilder::new();
-                    rest.push(p, term);
-                    *invalid = Some(rest);
-                }
-            }
+            Self::List(list) => list.push(p, Eterm::small(i64::from(cp))),
+            Self::Binary { encoding, bytes } => encode_cp(bytes.tail(4)?, cp, *encoding),
         }
         Ok(())
     }
@@ -2254,16 +2492,7 @@ impl UnicodeOutput {
     fn finish(self, p: &mut Process, stop: Option<(Eterm, bool)>) -> Eterm {
         let output = match self {
             Self::List(list) => list.finish(Eterm::NIL),
-            Self::Binary { bytes, invalid, .. } => {
-                let bin = heap::make_binary_from_vec(p, bytes.into_vec());
-                if let Some(mut rest) = invalid {
-                    if let Some((tail, _)) = stop {
-                        rest.push(p, tail);
-                    }
-                    return heap::make_tuple(p, &[a("error"), bin, rest.finish(Eterm::NIL)]);
-                }
-                bin
-            }
+            Self::Binary { bytes, .. } => heap::make_binary_from_vec(p, bytes.into_vec()),
         };
         if let Some((tail, incomplete)) = stop {
             let tag = if incomplete {
@@ -2281,101 +2510,165 @@ impl UnicodeOutput {
 struct UnicodeState {
     cursor: Chardata,
     output: UnicodeOutput,
-    rest: Option<(Eterm, bool)>,
-    done: bool,
+    phase: UnicodePhase,
 }
 
-fn convert_unicode(p: &mut Process, x: &[Eterm], output: UnicodeOutput) -> BifResult {
+enum UnicodePhase {
+    Convert,
+    /// The rest of a refused input, wrapped in one more list for each of `cursor.tails`.
+    Nest(Eterm),
+    /// The BIFs look at the whole input before they convert any of it: what is not chardata in
+    /// the rest (the first field) is a `badarg`. This is what is still to be looked at.
+    Check(Eterm, Vec<Eterm>),
+    /// The rest, if any, and whether it is only incomplete.
+    Finish(Option<(Eterm, bool)>),
+}
+
+fn convert_unicode(p: &mut Process, x: &[Eterm], out: Option<Enc>) -> BifResult {
     use crate::bif::{budget_chunk, set_trap, take_trap, BIF_UNICODE};
-    let mut state = if let Some(state) = take_trap::<UnicodeState>(p, BIF_UNICODE) {
-        *state
-    } else {
-        UnicodeState {
-            cursor: Chardata::new(x[0], encoding(x.get(1))?)?,
-            output,
-            rest: None,
-            done: false,
+    let mut state = match take_trap::<UnicodeState>(p, BIF_UNICODE) {
+        Some(state) => *state,
+        None => {
+            let enc = encoding(x.get(1))?;
+            let bif = matches!(enc, Enc::Latin1 | Enc::Utf8) && matches!(out, None | Some(Enc::Utf8));
+            let mut input = x[0];
+            if bif && out.is_some() && input.is_cons() && input.head().is_binary() && input.tail().is_nil() {
+                // `characters_to_binary/2` takes `[Bin]` as `Bin`.
+                input = input.head();
+            }
+            let mut cursor = Chardata::new(input, enc, if bif { Rules::Bif } else { Rules::Stdlib })?;
+            if out == Some(Enc::Latin1) {
+                cursor.limit = 0xFF;
+            }
+            let output = match out {
+                None => UnicodeOutput::List(heap::ListBuilder::new()),
+                Some(encoding) => UnicodeOutput::Binary { encoding, bytes: Default::default() },
+            };
+            UnicodeState { cursor, output, phase: UnicodePhase::Convert }
         }
     };
     let mut steps = 0;
-    while state.rest.is_none() && !state.done {
-        if let UnicodeOutput::Binary {
-            encoding: out_enc,
-            bytes,
-            invalid: None,
-        } = &mut state.output
-        {
-            let max_bytes = (p.ctx.reds_left.max(1) as usize)
-                .saturating_mul(crate::bif::ELEMS_PER_RED)
-                .min(4096);
-            let copied = state.cursor.copy_binary_chunk(*out_enc, bytes, max_bytes)?;
-            if copied > 0 {
-                steps += copied;
-                if steps >= crate::bif::ELEMS_PER_RED {
-                    crate::bif::charge(p, (steps / crate::bif::ELEMS_PER_RED) as i64);
-                    steps %= crate::bif::ELEMS_PER_RED;
-                    if p.ctx.reds_left <= 0 {
+    loop {
+        match &mut state.phase {
+            UnicodePhase::Convert => {
+                if state.cursor.rewrite_binary(p) {
+                    // What is there now is read like any other.
+                    if budget_chunk(p, &mut steps) {
                         return Err(set_trap(p, BIF_UNICODE, state));
                     }
+                    continue;
                 }
-                continue;
+                let max = (p.ctx.reds_left.max(1) as usize)
+                    .saturating_mul(crate::bif::ELEMS_PER_RED)
+                    .min(4096);
+                let mut done = 0;
+                if let UnicodeOutput::Binary { encoding: out_enc, bytes } = &mut state.output {
+                    done = state.cursor.copy_binary_chunk(*out_enc, bytes, max)?;
+                }
+                if done == 0 {
+                    done = state.cursor.run(max, |cp| state.output.push(p, cp))?;
+                }
+                if done > 0 {
+                    // `budget_chunk` charged for the whole reductions in `steps`.
+                    let charged = steps / crate::bif::ELEMS_PER_RED;
+                    steps += done;
+                    let reds = steps / crate::bif::ELEMS_PER_RED - charged;
+                    if reds > 0 {
+                        crate::bif::charge(p, reds as i64);
+                        if p.ctx.reds_left <= 0 {
+                            return Err(set_trap(p, BIF_UNICODE, state));
+                        }
+                    }
+                    continue;
+                }
+                match state.cursor.step()? {
+                    CharStep::Codepoint(cp) => state.output.push(p, cp)?,
+                    CharStep::Pending => {}
+                    CharStep::Done => state.phase = UnicodePhase::Finish(None),
+                    CharStep::End { incomplete } => {
+                        let rest = heap::make_binary(p, state.cursor.partial.bytes());
+                        state.phase = UnicodePhase::Finish(Some((rest, incomplete)));
+                    }
+                    CharStep::Invalid => {
+                        let at = state.cursor.current;
+                        if out == Some(Enc::Latin1)
+                            && at.is_cons()
+                            && state.cursor.partial.len == 0
+                            && crate::term::cmp(at.head(), Eterm::small(0)).is_lt()
+                        {
+                            // `unicode.erl` leaves it to `list_to_binary/1`.
+                            return Err(Exc::badarg());
+                        }
+                        let rest = state.cursor.refused(p);
+                        state.phase = UnicodePhase::Nest(rest);
+                    }
+                }
             }
-        }
-        match state.cursor.step()? {
-            CharStep::Codepoint(cp) => state.output.push(p, cp)?,
-            CharStep::Pending => {}
-            CharStep::Done => {
-                state.done = true;
-                break;
-            }
-            CharStep::Stop {
-                incomplete,
-                rest,
-                offset,
-            } => {
-                let rest = if let Some(offset) = offset {
-                    let length = binary::byte_size(rest) - offset as u64;
-                    let (root, bit) = binary::unwrap_root(rest);
-                    heap::make_sub_binary(p, root, bit + (offset as u64) * 8, length * 8)
-                } else {
-                    rest
+            UnicodePhase::Nest(rest) => {
+                let rest = *rest;
+                state.phase = match (state.cursor.tails.pop(), state.cursor.rules) {
+                    (Some(tail), _) => UnicodePhase::Nest(heap::make_cons(p, rest, tail)),
+                    (None, Rules::Stdlib) => UnicodePhase::Finish(Some((rest, false))),
+                    (None, Rules::Bif) => {
+                        state.cursor.current = rest;
+                        UnicodePhase::Check(rest, Vec::new())
+                    }
                 };
-                state.rest = Some((rest, incomplete));
+            }
+            UnicodePhase::Check(at, tails) => {
+                // A big integer ends the search in OTP too (`utf8_need`): it is refused before
+                // anything after it.
+                let mut done = false;
+                if at.is_cons() && !at.head().is_bignum() {
+                    let (head, tail) = (at.head(), at.tail());
+                    if head.is_cons() {
+                        tails.push(tail);
+                        *at = head;
+                    } else if head.is_small() || head.is_nil() || head.is_binary() {
+                        *at = tail;
+                    } else {
+                        return Err(Exc::badarg());
+                    }
+                } else if at.is_cons() {
+                    done = true;
+                } else if at.is_nil() || at.is_binary() {
+                    match tails.pop() {
+                        Some(tail) => *at = tail,
+                        None => done = true,
+                    }
+                } else {
+                    return Err(Exc::badarg());
+                }
+                if done {
+                    let mut rest = state.cursor.current;
+                    if state.cursor.partial.len > 0 {
+                        let partial = heap::make_binary(p, state.cursor.partial.bytes());
+                        rest = heap::make_list(p, &[partial, rest]);
+                    }
+                    state.phase = UnicodePhase::Finish(Some((rest, false)));
+                }
+            }
+            UnicodePhase::Finish(rest) => {
+                let rest = *rest;
+                if !state.output.flatten(p)? {
+                    return Err(set_trap(p, BIF_UNICODE, state));
+                }
+                return Ok(state.output.finish(p, rest));
             }
         }
         if budget_chunk(p, &mut steps) {
             return Err(set_trap(p, BIF_UNICODE, state));
         }
     }
-    while let Some((rest, incomplete)) = state.rest {
-        let Some(tail) = state.cursor.tails.pop() else {
-            break;
-        };
-        state.rest = Some((heap::make_cons(p, rest, tail), incomplete));
-        if budget_chunk(p, &mut steps) {
-            return Err(set_trap(p, BIF_UNICODE, state));
-        }
-    }
-    if !state.output.flatten(p)? {
-        return Err(set_trap(p, BIF_UNICODE, state));
-    }
-    Ok(state.output.finish(p, state.rest))
 }
 
 pub fn unicode_characters_to_list(p: &mut Process, x: &[Eterm]) -> BifResult {
-    convert_unicode(p, x, UnicodeOutput::List(heap::ListBuilder::new()))
+    convert_unicode(p, x, None)
 }
 
 pub fn unicode_characters_to_binary(p: &mut Process, x: &[Eterm]) -> BifResult {
-    convert_unicode(
-        p,
-        x,
-        UnicodeOutput::Binary {
-            encoding: encoding(x.get(2))?,
-            bytes: crate::bulk::OutBuf::default(),
-            invalid: None,
-        },
-    )
+    let out = encoding(x.get(2))?;
+    convert_unicode(p, x, Some(out))
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2557,6 +2850,27 @@ mod tests {
         let mut out = Vec::new();
         chardata_to_utf8(deep_utf8, &mut out).expect("deep chardata utf8");
         assert_eq!(out, "λ".as_bytes());
+
+        // A step enters or leaves one list, so that the callers, which count steps, can yield.
+        let mut nested = heap::make_list(&mut f, &[Eterm::small(97)]);
+        for _ in 0..10_000 {
+            nested = heap::make_cons(&mut f, nested, Eterm::NIL);
+        }
+        let mut cursor = Chardata::text(nested, true).unwrap();
+        for level in 1..=10_000 {
+            assert!(matches!(cursor.step(), Ok(CharStep::Pending)));
+            assert_eq!(cursor.tails.len(), level);
+        }
+        assert!(matches!(cursor.step(), Ok(CharStep::Codepoint(97))));
+        for level in (0..10_000).rev() {
+            assert!(matches!(cursor.step(), Ok(CharStep::Pending)));
+            assert_eq!(cursor.tails.len(), level);
+        }
+        assert!(matches!(cursor.step(), Ok(CharStep::Done)));
+        // Each of those 20,002 steps is charged once.
+        let before = p.ctx.reds_left;
+        unicode_characters_to_list(&mut p, &[nested]).expect("deep chardata");
+        assert_eq!(before - p.ctx.reds_left, 20_002 / 16);
 
         // Invalid UTF-8 buried deeply inside chardata returns badarg cleanly.
         let mut bad_utf8 = heap::make_binary(&mut f, &[0xFF]);

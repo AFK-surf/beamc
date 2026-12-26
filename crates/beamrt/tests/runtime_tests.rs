@@ -3425,7 +3425,7 @@ fn bifs_os_math_unicode() {
             .unwrap();
         assert_eq!(
             format!("{to_l1}"),
-            "{error,<<104,233,108,108,111,32>>,\"€\"}"
+            "{error,<<104,233,108,108,111,32>>,<<226,130,172>>}"
         );
         let u16 = p.tuple(&[a("utf16"), a("little")]);
         let w = p
@@ -3699,12 +3699,15 @@ fn bifs_otp_semantics_review_fixes() {
         assert_eq!(ok(p, "erlang", "binary_to_term", &[b]), "1");
         let used = p.list(&[a("used")]);
         assert_eq!(ok(p, "erlang", "binary_to_term", &[b, used]), "{1,3}");
-        // Truncated UTF-8 with an impossible continuation is an error, not incomplete.
+        // OTP only looks at whether the bytes there are continuation bytes, not at whether
+        // the character could be one.
         for bad in [[0xE0u8, 0x80], [0xED, 0xA0], [0xF0, 0x80], [0xF4, 0x90]] {
             let x = bin(p, &bad);
             let r = ok(p, "unicode", "characters_to_binary", &[x]);
-            assert!(r.starts_with("{error,"), "{bad:?}: {r}");
+            assert!(r.starts_with("{incomplete,"), "{bad:?}: {r}");
         }
+        let x = bin(p, &[0xE2, b'A']);
+        assert_eq!(ok(p, "unicode", "characters_to_binary", &[x]), "{error,<<>>,<<226,65>>}");
         let x = bin(p, &[0xE2, 0x82]);
         assert!(ok(p, "unicode", "characters_to_binary", &[x]).starts_with("{incomplete,"));
         // An encoding failure keeps the undecoded input in the rest.
@@ -3716,7 +3719,17 @@ fn bifs_otp_semantics_review_fixes() {
             "characters_to_binary",
             &[l, a("unicode"), a("latin1")],
         );
-        assert_eq!(r, "{error,<<>>,[256,<<255>>]}");
+        // `[[256],<<255>>]`: the display shows `[256]` as a string.
+        assert_eq!(r, "{error,<<>>,[\"Ā\",<<255>>]}");
+        // `re` reads its pattern the same way: a character may be split over binaries.
+        let (first, second) = (bin(p, &[195]), bin(p, &[165]));
+        let subject = bin(p, "xå".as_bytes());
+        let options = p.list(&[a("unicode")]);
+        let split = p.list(&[first, second]);
+        assert_eq!(ok(p, "re", "run", &[subject, split, options]), "{match,[{1,2}]}");
+        for pattern in [p.list(&[first]), p.list(&[first, Eterm::small(97)])] {
+            assert_eq!(bif(p, "re", "run", &[subject, pattern, options]), Err("error:badarg".into()));
+        }
     });
     assert_eq!(r, "normal");
 }

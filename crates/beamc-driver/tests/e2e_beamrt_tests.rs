@@ -649,6 +649,20 @@ fn e2e_ets_arguments_answer_as_otp() {
     assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
 }
 
+/// `unicode` on characters split over binaries and on refused chardata, in every encoding.
+/// Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_unicode_chardata_answers_as_otp() {
+    let exe = build_exe(
+        "e2e_unicode_chardata",
+        &[e2e_fixture("e2e_unicode_chardata.beam")],
+        "e2e_unicode_chardata",
+        true,
+    );
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_unicode_chardata.expected")).unwrap();
+    assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+}
+
 /// Process BIFs: signal order after `exit(Pid, kill)`, monitors, aliases, timers and refused
 /// options. Expected = OTP 29.1.2 `erl`.
 #[test]
