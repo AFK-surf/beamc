@@ -105,7 +105,8 @@ def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
 /-! ## The steps of the code -/
 
 /-- The architecture facts the code's steps use (`ArchOk`-style table facts): the return and heap
-registers are neither SP, nor saved, nor the link register, nor clobbered by `Ret`, and differ. -/
+registers are neither SP, nor saved, nor the link register, nor clobbered by `Ret`, and differ; the link register is
+not callee-saved. -/
 structure UnwArch (arch : MachEv.Arch) (prog : MachEv.Prog) : Prop where
   retHeap : arch.retReg ≠ arch.heapReg
   retSp : arch.retReg ≠ arch.spReg
@@ -116,6 +117,7 @@ structure UnwArch (arch : MachEv.Arch) (prog : MachEv.Prog) : Prop where
   heapLr : ∀ lr slot, arch.lr = some (lr, slot) → arch.heapReg ≠ lr
   retHavoc : arch.retReg ∉ arch.havoc
   heapHavoc : arch.heapReg ∉ arch.havoc
+  csrLr : ∀ lr slot, arch.lr = some (lr, slot) → ∀ r ∈ arch.csrs, r ≠ lr
 
 /-- The ops a propagation code runs as local machine steps. -/
 def LocalOp : mach.MachOp → Prop
