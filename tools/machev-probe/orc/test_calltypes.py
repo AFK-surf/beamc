@@ -1,7 +1,7 @@
 """Negative control of the U-ORACLE-CALLTYPES gate (calltypes.sh runs it first; needs escript, no
 gdb): a synthetic probe record through ana.py and `r1.escript --check`. A record whose results lie
 in their beam_call_types return types passes; each alteration must fail as it should: a result
-outside its type exits 4, anything not read, not named or not judged exits 2, an empty or cut-off
+outside its type and a float that is not finite exit 4, anything not read, not named or not judged exits 2, an empty or cut-off
 record exits 2."""
 import json, os, subprocess, sys, tempfile
 
@@ -9,7 +9,7 @@ if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
 here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.abspath(os.path.join(here, "../../.."))
-ATOMS = ["erlang", "apply", "byte_size", "self", "tuple_to_list", "true", "atom_to_list", "node", "length", "map_keys", "maps", "keys", "halt", "spawn_monitor", "put"]
+ATOMS = ["erlang", "apply", "byte_size", "self", "tuple_to_list", "true", "atom_to_list", "node", "length", "map_keys", "maps", "keys", "halt", "spawn_monitor", "put", "float", "get"]
 A = {n: i for i, n in enumerate(ATOMS)}
 
 
@@ -28,6 +28,8 @@ def b(m, f, args, res):
     return {"t": "B", "k": "A", "key": packed(m, f, len(args)), "args": args, "res": res}
 
 
+FLT = lambda bits: ["float", bits]
+MAX, INF, NAN = 0x7FEFFFFFFFFFFFFF, 0x7FF << 52, 0x7FF8 << 48
 INT, BIN = ["int", 3], ["bin", 24, "616263"]
 ATOM = lambda n: ["atom", A[n]]
 w = lambda n: A[n] << 6 | 0x0B
@@ -70,7 +72,15 @@ CASES = [  # (name, records, ana's exit, r1's exit)
     ("a header word in a result", add(b("erlang", "self", [], ["raw", 64])), 2, None),
     ("an argument outside the type a returned call proves", add(b("erlang", "byte_size", [INT], INT)), 0, 4),
     ("an argument's fun descriptor not read", add(b("erlang", "length", [lst(["fun", None, []])], ["int", 1])), 2, None),
-    ("a non-finite float", add(b("erlang", "byte_size", [["float", 0x7FF0000000000000]], INT)), 0, 2),
+    ("finite floats in a result, an argument and a message", add(b("erlang", "float", [FLT(MAX)], FLT(MAX)), {"t": "M", "msg": lst(FLT(1), FLT(1 << 63))}), 0, 0),
+    ("an infinity in a result", add(b("erlang", "float", [INT], FLT(INF))), 4, None),
+    ("a NaN deep in a result", add(b("erlang", "get", [INT], ["map", [INT], [lst(["tuple", [INT, FLT(NAN)]])]])), 4, None),
+    ("an infinity in an argument", add(b("erlang", "byte_size", [FLT(INF | 1 << 63)], INT)), 4, None),
+    ("an infinity in a fun an argument holds", add(b("erlang", "length", [lst(["fun", {"arity": 0, "code": 1, "code_sym": "beamx"}, [FLT(INF)]])], ["int", 1])), 4, None),
+    ("a NaN in a message", add({"t": "M", "msg": ["tuple", [FLT(NAN)]]}), 4, None),
+    ("a NaN in a NIF's argument", add({"t": "N", "m": A["erlang"], "f": A["byte_size"], "a": 1, "args": [FLT(NAN)], "res": INT}), 4, None),
+    ("an infinity beside a result not read", add(b("erlang", "tuple_to_list", [["tuple", [FLT(INF)]]], ["big"])), 4, None),
+    ("a float not read in a message", add({"t": "M", "msg": ["float", None]}), 2, None),
     ("a direct id with no row", add({"t": "B", "k": "D", "key": 99999, "args": [], "res": INT}), 2, None),
     ("a name past the atom table", add({"t": "B", "k": "A", "key": 0xFFF0 | 1 << 32, "args": [INT], "res": INT}), 2, None),
     ("halt/2 did not return", add({"t": "L", "k": "A", "key": packed("erlang", "halt", 2)}), 0, 0),
@@ -105,7 +115,7 @@ def main():
                 print("FAIL %s: r1.escript exit %d, expected %d\n%s" % (name, r.returncode, er, (r.stdout + r.stderr)[-900:])); bad += 1
     if bad:
         sys.exit(1)
-    print("test_calltypes: %d records, every wrong answer exits 4, everything not read or not judged exits 2" % len(CASES))
+    print("test_calltypes: %d records, every wrong answer and every float that is not finite exits 4, everything not read or not judged exits 2" % len(CASES))
 
 
 if __name__ == "__main__":

@@ -1587,7 +1587,8 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
 /// not resolve to a local export or a builtin), a builtin call of `erlang:apply/2` or `/3` (the
-/// runtime unwraps those before the export table, `resolve_call`), or a caught `send`. `refused_block` also refuses a
+/// runtime unwraps those before the export table, `resolve_call`), a caught `send`, or a float
+/// constant that is not finite. `refused_block` also refuses a
 /// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
 /// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
 /// kept, across modules too, unless its callee's name resolves BIF first (`bif_named_callee`).
@@ -1634,6 +1635,8 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
+        // A float constant that is an infinity or a NaN: no Erlang float is one (`FLOAT-FINITE`).
+        SsaInstr::ConstFloatBits { bits, .. } => !float_bits_finite(*bits),
         // Any other primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`),
         // which no admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT).
         // With the comparison arm above, every kept `Prim` row is a query row or a comparison row
@@ -1646,6 +1649,13 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         } => !nif_query_row(val_types, dsts, op, args, fail.is_none()),
         _ => false,
     }
+}
+
+/// Whether the double with these bits is finite: its exponent field is not all ones. An Erlang float
+/// is always finite; `beam::etf` refuses any other in a literal chunk, but a float operand of the
+/// code chunk (`beam::reader`) is not checked there.
+fn float_bits_finite(bits: u64) -> bool {
+    (bits >> 52) & 0x7FF != 0x7FF
 }
 
 /// The `-nifs` stub's query row (`lift.rs` `lift_nif_start`): `loaded = NifStart [M, F, A]` with no
@@ -1715,7 +1725,7 @@ fn ids_below(ids: &[u32], k: usize) -> bool {
 
 /// A pool node the reference translation converts once its children have
 /// (`CoreToFullSsa.literalNode`): every child an earlier node, a map with as many keys as values,
-/// a bitstring within its bytes, no native record, and no export fun `fun erlang:apply/2,3`
+/// a bitstring within its bytes, a finite float (`FLOAT-FINITE`), no native record, and no export fun `fun erlang:apply/2,3`
 /// (`RowSem.applyFun` has no successor for it, APPLY-VIA-CALLFUN-MACH; LIT-POOL-NO-APPLY-FUN).
 fn pool_node_narrow(lifted: &SsaProgram, node: &LitNode, k: usize) -> bool {
     match node {
@@ -1725,6 +1735,7 @@ fn pool_node_narrow(lifted: &SsaProgram, node: &LitNode, k: usize) -> bool {
             keys.len() == values.len() && ids_below(keys, k) && ids_below(values, k)
         }
         LitNode::Binary { bytes, bit_size } => *bit_size <= (bytes.len() as u64) * 8,
+        LitNode::FloatBits(bits) => float_bits_finite(*bits),
         LitNode::NativeRecord { .. } => false,
         LitNode::ExternalFun {
             mod_atom,
@@ -3693,6 +3704,38 @@ mod literal_move_tests {
         assert!(pool_node_narrow(&p, &ef(2, 3, 2), 0));
         assert!(pool_node_narrow(&p, &ef(2, 1, 2), 0));
         assert!(pool_node_narrow(&p, &ef(0, 3, 2), 0));
+    }
+
+    /// FLOAT-FINITE: an infinity or a NaN is refused as a pool node and as a float constant; every
+    /// finite double, the largest, the least and both zeros among them, is kept.
+    #[test]
+    fn non_finite_float_constants_are_refused() {
+        let p = SsaProgram::default();
+        let konst = |bits: u64| SsaInstr::ConstFloatBits { dst: crate::ssa::ValId(0), bits };
+        // 0.0, -0.0, 1.5, the largest double and its negation, the least normal and subnormal ones
+        for bits in [
+            0,
+            0x8000_0000_0000_0000,
+            0x3FF8_0000_0000_0000,
+            0x7FEF_FFFF_FFFF_FFFF,
+            0xFFEF_FFFF_FFFF_FFFF,
+            0x0010_0000_0000_0000,
+            1,
+        ] {
+            assert!(pool_node_narrow(&p, &LitNode::FloatBits(bits), 0));
+            assert!(!refused_instr(&p, &[], &konst(bits)));
+        }
+        // the infinities, a quiet NaN of each sign, a signalling NaN
+        for bits in [
+            0x7FF0_0000_0000_0000,
+            0xFFF0_0000_0000_0000,
+            0x7FF8_0000_0000_0000,
+            0xFFF8_0000_0000_0000,
+            0x7FF0_0000_0000_0001,
+        ] {
+            assert!(!pool_node_narrow(&p, &LitNode::FloatBits(bits), 0));
+            assert!(refused_instr(&p, &[], &konst(bits)));
+        }
     }
 }
 
