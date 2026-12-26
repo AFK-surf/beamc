@@ -7,7 +7,9 @@ usage: mutants.py <selection.json> <lower_rt.log> <lower_rt exit code> <modules>
 
 - selection: `selection-mutants --target linux-x86_64` on the headline's .beam files (one JSON
   line): every op of every function `linear_check` accepts, mutated; `escapes` are accepted
-  mutants not proved equivalent.
+  mutants not proved equivalent; `undecided` are the accepted ones of a function the tool cannot
+  run symbolically (a runtime call it has no model of, ..), which it can call neither. Before
+  `undecided` was counted apart, `escapes` held both.
 - lower_rt: the test `stackmap_checker_mutants_corpus` (beamc-driver) over the same OTP's
   lib/*/ebin directories: safepoint tables and liveness certificates of each function, mutated
   (sampled: at most PER_CLASS = 64 mutants per class per function, by stride), checked again by
@@ -30,6 +32,8 @@ if len(lines) != 1:
 sel = json.loads(lines[0])
 if sel.get("target") != "linux-x86_64" or not isinstance(sel.get("escapes"), int):
     fail(f"{sel_p}: not a linux-x86_64 selection-mutants result")
+if not isinstance(sel.get("undecided"), int) or sum(sel.get("undecided_by_reason", {}).values()) != sel["undecided"]:
+    fail(f"{sel_p}: no count of undecided mutants, or its reasons do not add up to it")
 if not sel.get("accepted") or not sel.get("mutants"):
     fail(f"{sel_p}: no accepted function or no mutants")
 
@@ -59,9 +63,12 @@ json.dump({
         "checker": "linear_check (mach_verify::linear)",
         "build": "certified (beamc_bench::headline::census selection)",
         "escapes": sel["escapes"],
+        "undecided": sel["undecided"],
+        "undecided_by_reason": sel["undecided_by_reason"],
         "definition": "accepted mutants of the final Mach of every function linear_check accepts "
                       "(op deleted / operand changed / jump retargeted / swapped), not proved "
-                      "equivalent to the original",
+                      "equivalent to the original; undecided: the accepted mutants of a function "
+                      "that the equivalence check cannot run",
         "result": sel,
     },
     "lower_rt": {

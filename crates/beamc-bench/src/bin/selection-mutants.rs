@@ -16,11 +16,15 @@
 //! transfer deleted, or a mutated register move / symbol address (`LeaSym`) / load / store whose straight-line segment,
 //! run symbolically in both, ends with the same stores and the same registers (at `Ret`, the
 //! ones the caller can see), or, failing that, whose whole function, run symbolically on every
-//! path (`same_paths`: moves, `LeaSym`, loads, stores, ALU, branches, frame, the `Yield`, `Raise` and
-//! `CallBifDirect` calls), ends every
-//! path with the same visible registers, memory and trace. A load's value is the address it reads (an unchanged base register
+//! path (`same_paths`: moves, `LeaSym`, loads, stores, ALU, branches, frame, the runtime calls and jumps
+//! `run_paths` lists), ends every path with the same visible registers, memory and trace. A load's value is the address it reads (an unchanged base register
 //! and the offset) and the number of stores before it in the segment. Escapes and equivalent mutants are both listed (`--escapes`), with
 //! their context. The number that must be 0 is `escapes`.
+//!
+//! `undecided` counts apart the accepted mutants of a function that `same_paths` cannot run in its original form (an op
+//! or a runtime call it has no model of, a loop, ..). Nothing is known of such a mutant, neither that it is an escape nor
+//! that it is none, so the number is reported beside `escapes`, never as 0, with the reasons (`undecided_by_reason`).
+//! Where the original is run and the mutant cannot be, or differs, the mutant is an escape.
 //!
 //! `--rejected-equivalent` also asks `equivalent` about every mutant the checker rejects, a control
 //! on `equivalent` itself: the checker rejecting a mutant that is proved equivalent is possible (it
@@ -495,12 +499,35 @@ impl PathState {
         self.flags = None;
         Ok(())
     }
+
+    /// `GrowStack { frame }`, before the frame is entered: `beamrt_grow_stack(ctx, frame)` between a save and a restore of
+    /// every argument register. It lowers the stack limit and moves nothing, so `sp`, `ctx`, the argument registers and
+    /// the callee-saved ones are what they were; every other register is a value of the call. Its inputs: all of those,
+    /// and the pinned ones. A word written before it is not modelled.
+    fn grow_stack(&mut self, it: &mut Interner, t: Target, frame: u32, framed: bool) -> Result<(), String> {
+        if framed || !self.mem.is_empty() {
+            return Err("GrowStack in a frame or after a store".into());
+        }
+        let ri = &mach::reg_info(t);
+        let kept: BTreeSet<u8> = [ri.sp, ri.ctx].iter().chain(ri.args).chain(mach::csr_regs(t)).copied().collect();
+        let ins = kept.iter().chain(&[ri.reds, ri.heap]).map(|&r| self.get(it, r)).collect();
+        let c = it.node(format!("grow{frame}"), ins);
+        self.trace.push(c);
+        self.calls += 1;
+        for r in (0..mach::REG_LIMIT).filter(|r| !kept.contains(r)) {
+            let v = it.node(format!("reg{r}@{}", self.calls), vec![c]);
+            self.regs.insert(r, v);
+        }
+        self.flags = None;
+        Ok(())
+    }
 }
 
-/// Every path of `f` from its entry, run symbolically. `None` when an op outside the modelled
-/// set is met (moves, `LeaSym`, loads, stores, ALU and compares, labels, jumps, frame enter / exit, the
-/// `Yield` and `Raise` runtime calls, the `CallBifDirect` thunk call with an immediate key, and the terminators `Ret`, `TailJmpFunc`, `Trap`), a load or store may
-/// alias another slot, or the function has a loop or too many paths.
+/// Every path of `f` from its entry, run symbolically. An error (the reason) when an op outside the modelled set is
+/// met, a load or store may alias another slot, or the function has a loop or too many paths. The modelled set: moves,
+/// `LeaSym`, loads, stores, ALU and compares, labels, jumps, frame enter / exit; the `Yield`, `Raise`, `MakeFun` and
+/// `ApplyFun` runtime calls, `GrowStack` at the entry, the `CallBifDirect` thunk call with an immediate key, the
+/// `ApplyMfaPacked` one; the terminators `Ret`, `TailJmpFunc`, `Trap` and, in a function without jump tables, `TailJmpInd`.
 fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner) -> Result<BTreeMap<Vec<bool>, PathEnd>, String> {
     use beamc_core::mach::{AluOp, RtSym};
     let ri = &mach::reg_info(t);
@@ -713,6 +740,27 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                 MachOp::CallRt { sym: RtSym::Raise, safepoint } => {
                     st.runtime_call(it, f, t, ("raise", safepoint), &ri.args[..3], framed)?;
                 }
+                // `MakeFun(ctx, entry, arity - nfree, nfree)`. The captured terms are the ctx x slots: words written
+                // through another base than `sp`, all of which `runtime_call` takes as inputs.
+                // The context is implicit here and in `ApplyFun` (`mach::rt_uses_implicit_ctx`): `A(0)` is an input the
+                // call does not have, which can only make two paths differ.
+                MachOp::CallRt { sym: RtSym::MakeFun, safepoint } => {
+                    st.runtime_call(it, f, t, ("makefun", safepoint), &ri.args[..4], framed)?;
+                }
+                // `ApplyFun(ctx, fun, nargs)`, the arguments in the ctx x slots likewise. Its result is the entry
+                // to jump to, or 0.
+                MachOp::CallRt { sym: RtSym::ApplyFun, safepoint } => {
+                    st.runtime_call(it, f, t, ("applyfun", safepoint), &ri.args[..3], framed)?;
+                }
+                MachOp::GrowStack { frame } => st.grow_stack(it, t, frame, framed)?,
+                // `ApplyMfaPacked`: the packed name in `A(1)`, the arguments in the ctx x slots, the context as for
+                // `CallBifDirect`. Its result is as `ApplyFun`'s.
+                MachOp::CallFunc { func, safepoint }
+                    if native_thunk_symbol(func) == Some("beamrt_apply_mfa_packed_thunk") =>
+                {
+                    let from = usize::from(t == Target::LinuxX86_64);
+                    st.runtime_call(it, f, t, ("mfapacked", safepoint), &ri.args[from..2], framed)?;
+                }
                 // `CallBifDirect` (`beamrt_call_bif_direct`): reads `A(1)`, the direct key, and
                 // `A(2 + i)` for the arity its registry row gives (`direct_bif::split_key`,
                 // `MFAS`) and the context (implicit on x86-64, `A(0)` on AArch64, as the matcher's
@@ -730,7 +778,9 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                     }
                     st.runtime_call(it, f, t, ("bifdirect", safepoint), &reads, framed)?;
                 }
-                MachOp::Ret | MachOp::TailJmpFunc { .. } | MachOp::Trap => {
+                // A jump table's dispatch reads `s0` too and goes on at a label of the function: not modelled.
+                MachOp::TailJmpInd { .. } if !f.jump_tables.is_empty() => return Err("TailJmpInd with a jump table".into()),
+                MachOp::Ret | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. } | MachOp::Trap => {
                     // At `Trap` every register counts (what reads it is not modelled).
                     let mut seen: Vec<u8> = Vec::new();
                     match op {
@@ -741,6 +791,8 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                             let n = params.get(func as usize).map_or(ri.args.len(), |&n| n as usize);
                             seen.extend(ri.args.iter().take(n));
                         }
+                        // The target is an x-entry: it takes its arguments from the ctx x slots (`mem`).
+                        MachOp::TailJmpInd { reg } => seen.push(reg),
                         _ => seen.extend(0..mach::REG_LIMIT),
                     }
                     // The return address: in a register on AArch64 (on x86-64 a word above `sp`).
@@ -756,7 +808,8 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
                     out.insert(st.dec.clone(), ((op, regs, mem, st.trace.clone()), st.loaded.clone()));
                     break;
                 }
-                other => return Err(format!("{other:?}").split([' ', '(']).next().unwrap_or("").to_string()),
+                MachOp::CallRt { sym, .. } => return Err(format!("no model of CallRt {sym:?}")),
+                other => return Err(format!("no model of {}", op_name(&other))),
             }
             st.pc += 1;
         }
@@ -767,7 +820,8 @@ fn run_paths(f: &PhysMachFunction, t: Target, params: &[u32], it: &mut Interner)
 /// Whether `f` and `g` do the same on every path: each runs symbolically from its entry over the
 /// whole function (`run_paths`), the two give the same paths, and each path ends with the same
 /// op, the same values in the registers the next code can read (at `Ret` the `nrets` returns, at
-/// `TailJmpFunc` the callee's argument registers, then the callee-saved and pinned ones; at `Trap` all), the same memory
+/// `TailJmpFunc` the callee's argument registers, at `TailJmpInd` the target, then the callee-saved and pinned ones; at `Trap`
+/// all), the same memory
 /// and the same trace of branch conditions and runtime-call inputs, and `g` loads no address that may
 /// be bad and that `f` does not load.
 fn same_paths(f: &PhysMachFunction, g: &PhysMachFunction, t: Target, params: &[u32]) -> bool {
@@ -820,6 +874,12 @@ fn equivalent(f: &PhysMachFunction, g: &PhysMachFunction, j: usize, kind: &str, 
         return Some("same effect on every path (whole function run symbolically)");
     }
     None
+}
+
+/// Why nothing is known of an accepted mutant that `equivalent` does not prove the same: `same_paths` was asked about it (the
+/// kind) and cannot run the original. `None`: it is an escape.
+fn undecided(f: &PhysMachFunction, kind: &str, t: Target, params: &[u32]) -> Option<String> {
+    if g_is_moves(kind) { run_paths(f, t, params, &mut Interner::default()).err() } else { None }
 }
 
 fn verdict_class(v: &LinearVerdict) -> String {
@@ -905,8 +965,8 @@ fn main() {
             .filter(|&i| linear_check(low, i, target, &mprog.functions[i], mctx).accepted())
             .collect();
         // Exhaustive single-op mutants of every accepted function, on `threads` workers.
-        // (kind, accepted, equivalence rule, detail of an accepted mutant)
-        type Row = (String, bool, Option<&'static str>, Option<String>);
+        // (kind, accepted, equivalence rule, why it is undecided, detail of an accepted mutant)
+        type Row = (String, bool, Option<&'static str>, Option<String>, Option<String>);
         let rows: Vec<Row> = std::thread::scope(|s| {
             let hs: Vec<_> = (0..threads)
                 .map(|w| {
@@ -921,6 +981,7 @@ fn main() {
                                     let v = linear_check(low, fi, target, &g, mctx);
                                     let escaped = v.accepted();
                                     let rule = if escaped || ask_rejected { equivalent(f, &g, j, &kind, target, params) } else { None };
+                                    let unknown = if escaped && rule.is_none() { undecided(f, &kind, target, params) } else { None };
                                     let detail = (escaped || rule.is_some()).then(|| {
                                         let lo = j.saturating_sub(3);
                                         let hi = (j + 4).min(f.ops.len());
@@ -936,7 +997,7 @@ fn main() {
                                             ctx.join(" | ")
                                         )
                                     });
-                                    rows.push((kind, escaped, rule, detail));
+                                    rows.push((kind, escaped, rule, unknown, detail));
                                 }
                             }
                         }
@@ -946,27 +1007,38 @@ fn main() {
                 .collect();
             hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
         });
-        // kind -> (mutants, equivalent, escapes)
-        let mut kinds: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
+        // kind -> (mutants, equivalent, escapes, undecided)
+        let mut kinds: BTreeMap<String, (u64, u64, u64, u64)> = BTreeMap::new();
+        let mut reasons: BTreeMap<String, u64> = BTreeMap::new();
         let mut rules: BTreeMap<&str, u64> = BTreeMap::new();
-        let (mut escapes, mut equiv, mut rejected_equiv) = (0u64, 0u64, 0u64);
-        for (kind, accepted_m, rule, detail) in &rows {
+        let (mut escapes, mut equiv, mut rejected_equiv, mut unknown_n) = (0u64, 0u64, 0u64, 0u64);
+        for (kind, accepted_m, rule, unknown, detail) in &rows {
             let e = kinds.entry(kind.clone()).or_default();
             e.0 += 1;
             if *accepted_m {
-                match rule {
-                    Some(r) => {
+                match (rule, unknown) {
+                    (Some(r), _) => {
                         e.1 += 1;
                         equiv += 1;
                         *rules.entry(r).or_default() += 1;
                     }
-                    None => {
+                    (None, Some(why)) => {
+                        e.3 += 1;
+                        unknown_n += 1;
+                        *reasons.entry(why.clone()).or_default() += 1;
+                    }
+                    (None, None) => {
                         e.2 += 1;
                         escapes += 1;
                     }
                 }
                 if let (Some(w), Some(d)) = (esc_out.as_mut(), detail) {
-                    let _ = writeln!(w, "{}\t{}\t{}", label(target), rule.unwrap_or("ESCAPE"), d);
+                    let verdict = match (rule, unknown) {
+                        (Some(r), _) => r.to_string(),
+                        (None, Some(why)) => format!("UNDECIDED: {why}"),
+                        (None, None) => "ESCAPE".into(),
+                    };
+                    let _ = writeln!(w, "{}\t{verdict}\t{d}", label(target));
                 }
             } else if let Some(r) = rule {
                 rejected_equiv += 1;
@@ -1038,22 +1110,24 @@ fn main() {
         let mut j = String::new();
         let _ = write!(
             j,
-            "{{\"target\":\"{}\",\"functions\":{},\"accepted\":{},\"distinct_bodies\":{},\"mutants\":{},\"rejected\":{},\"equivalent\":{},\"escapes\":{},{}\"equivalent_by_rule\":{},\"by_kind\":{{",
+            "{{\"target\":\"{}\",\"functions\":{},\"accepted\":{},\"distinct_bodies\":{},\"mutants\":{},\"rejected\":{},\"equivalent\":{},\"escapes\":{},\"undecided\":{},\"undecided_by_reason\":{},{}\"equivalent_by_rule\":{},\"by_kind\":{{",
             label(target),
             n,
             accepted.len(),
             bodies.len(),
             rows.len(),
-            rows.len() as u64 - escapes - equiv,
+            rows.len() as u64 - escapes - equiv - unknown_n,
             equiv,
             escapes,
+            unknown_n,
+            map_json(&reasons),
             if ask_rejected { format!("\"rejected_equivalent\":{rejected_equiv},") } else { String::new() },
             map_json(&rules.iter().map(|(k, v)| (k.to_string(), *v)).collect())
         );
         let kv: Vec<String> = kinds
             .iter()
-            .map(|(k, (t, q, e))| {
-                format!("\"{}\":{{\"mutants\":{},\"equivalent\":{},\"escapes\":{}}}", esc(k), t, q, e)
+            .map(|(k, (t, q, e, u))| {
+                format!("\"{}\":{{\"mutants\":{},\"equivalent\":{},\"escapes\":{},\"undecided\":{}}}", esc(k), t, q, e, u)
             })
             .collect();
         j.push_str(&kv.join(","));
@@ -1523,5 +1597,127 @@ mod tests {
             equivalent(&f, &g, 0, "MovRR.src", T, &[]),
             Some("same effect on every path (whole function run symbolically)")
         );
+    }
+
+    /// `func` whose safepoints 0 and 1 have different roots, without jump tables.
+    fn func_two(ops: Vec<MachOp>) -> PhysMachFunction {
+        let at = |off| mach::MachSafepoint { line: 0, roots: vec![slot(GcRootKind::TaggedTerm, off)] };
+        PhysMachFunction { safepoints: vec![at(0), at(8)], nparams: 3, ..func(ops, 1) }
+    }
+
+    /// The ops of `ops` from `at` on, each replaced by its `with`: not the same as the original.
+    fn all_differ(f: &PhysMachFunction, t: Target, with: Vec<(usize, MachOp)>) {
+        assert!(run_paths(f, t, &[], &mut Interner::default()).is_ok(), "the original is run");
+        for (j, op) in with {
+            assert!(!same_paths(f, &replaced(f, j, op.clone()), t, &[]), "op {j} as {op:?}");
+        }
+    }
+
+    /// `MakeFun(ctx, entry, arity - nfree, nfree)` with one captured term in x0. Both blocks before it copy one register to
+    /// another, so either can be the one stored (`xmerl_xsd_type:minInclusive_fun/2`).
+    #[test]
+    fn make_fun_reads_its_captures_and_arguments() {
+        use beamc_core::mach::{Cond, RtSym};
+        for t in [T, Target::LinuxAArch64] {
+            let ri = mach::reg_info(t);
+            let (a, ctx) = (ri.args, ri.ctx);
+            let (from, copy) = (a[4], a[5]);
+            let x0 = |src: u8| MachOp::Store { src, base: ctx, off: CTX_OFF_X_REGS };
+            let imm = |dst: u8, imm: u64| MachOp::MovRI { dst, imm };
+            let entry = |n: u32| MachOp::LeaSym { dst: a[1], sym: SymRef::XEntry(n) };
+            let make = |safepoint: u32| MachOp::CallRt { sym: RtSym::MakeFun, safepoint };
+            let f = func_two(vec![
+                MachOp::CmpRI { a: a[0], imm: 0 }, MachOp::Jcc { cond: Cond::Eq, label: 1 }, mv(copy, from), MachOp::Jmp { label: 2 },
+                MachOp::Label(1), mv(copy, from), MachOp::Label(2), x0(copy), mv(a[0], ctx), entry(5), imm(a[2], 1), imm(a[3], 1),
+                // x0 is written again after the call: what it held is seen by the call alone
+                make(0), x0(ri.rets[0]), MachOp::Ret,
+            ]);
+            assert_eq!(equivalent(&f, &replaced(&f, 7, x0(from)), 7, "Store.src", t, &[]), PATHS);
+            assert_eq!(undecided(&f, "Store.src", t, &[]), None);
+            // the capture not stored; another value stored; the copy missing before one of the two
+            assert_eq!(equivalent(&f, &deleted(&f, 7), 7, "delete.Store", t, &[]), None);
+            assert_eq!(equivalent(&f, &replaced(&f, 7, x0(a[0])), 7, "Store.src", t, &[]), None);
+            let one = replaced(&f, 5, mv(copy, a[3]));
+            assert_eq!(equivalent(&one, &replaced(&one, 7, x0(from)), 7, "Store.src", t, &[]), None);
+            all_differ(&f, t, vec![(9, entry(6)), (10, imm(a[2], 0)), (11, imm(a[3], 0)), (12, make(1)), (7, MachOp::Store {
+                src: copy, base: ctx, off: CTX_OFF_X_REGS + 8,
+            })]);
+        }
+    }
+
+    /// The two resolvers and the jump to what they return: the function or the packed name, the count, an argument in x0 and
+    /// the register jumped through are read; a register that none of them reads is not.
+    #[test]
+    fn resolvers_and_the_jump_read_their_arguments() {
+        use beamc_core::mach::{Cond, RtSym};
+        let packed = (0..=u32::MAX).rev().take(64).find(|&f| native_thunk_symbol(f) == Some("beamrt_apply_mfa_packed_thunk")).unwrap();
+        for t in [T, Target::LinuxAArch64] {
+            let ri = mach::reg_info(t);
+            let (a, ctx) = (ri.args, ri.ctx);
+            let x0 = |src: u8| MachOp::Store { src, base: ctx, off: CTX_OFF_X_REGS };
+            let imm = |dst: u8, imm: u64| MachOp::MovRI { dst, imm };
+            let fun = |safepoint: u32| MachOp::CallRt { sym: RtSym::ApplyFun, safepoint };
+            let mfa = |safepoint: u32| MachOp::CallFunc { func: packed, safepoint };
+            for (call, other, args) in [(fun(0), fun(1), [mv(a[1], a[4]), imm(a[2], 1)]), (mfa(0), mfa(1), [imm(a[1], 77), imm(a[4], 1)])] {
+                let is_fun = matches!(call, MachOp::CallRt { .. });
+                let f = func_two(vec![
+                    x0(a[5]), mv(a[0], ctx), args[0].clone(), args[1].clone(), call, MachOp::CmpRI { a: ri.cret, imm: 0 },
+                    MachOp::Jcc { cond: Cond::Eq, label: 1 }, MachOp::TailJmpInd { reg: ri.cret }, MachOp::Label(1), MachOp::Ret,
+                ]);
+                let first = if is_fun { mv(a[1], a[3]) } else { imm(a[1], 78) };
+                all_differ(&f, t, vec![(0, x0(a[3])), (2, first), (4, other), (7, MachOp::TailJmpInd { reg: a[5] })]);
+                assert_eq!(equivalent(&f, &deleted(&f, 0), 0, "delete.Store", t, &[]), None);
+                // the count is an argument of `ApplyFun` alone; `A(4)` is one of neither
+                assert_eq!(equivalent(&f, &deleted(&f, 3), 3, "delete.MovRI", t, &[]), if is_fun { None } else { PATHS });
+                // the target changed after the call, and a jump table: another kind of jump
+                let mut g = f.clone();
+                g.ops.insert(7, mv(ri.cret, a[5]));
+                assert!(!same_paths(&f, &g, t, &[]));
+                g = f.clone();
+                g.jump_tables.push(mach::JumpTable::dense(1, vec![1]));
+                assert!(undecided(&g, "MovRR.src", t, &[]).is_some_and(|w| w.contains("jump table")));
+            }
+        }
+    }
+
+    /// Growing the stack keeps the argument and the callee-saved registers and no other one.
+    #[test]
+    fn growing_the_stack_keeps_the_arguments() {
+        for t in [T, Target::LinuxAArch64] {
+            let ri = mach::reg_info(t);
+            let (a, csr) = (ri.args, mach::csr_regs(t));
+            let grow = |frame: u32| MachOp::GrowStack { frame };
+            // a copy of the first argument made before the call: the argument is still the same, the copy in a scratch
+            // register is lost, the one in a callee-saved register is not
+            let f = |copy: u8| func(vec![mv(copy, a[0]), grow(16), mv(ri.rets[0], a[0]), MachOp::Trap], 1);
+            let from_copy = |copy: u8| same_paths(&f(copy), &replaced(&f(copy), 2, mv(ri.rets[0], copy)), t, &[]);
+            assert!(from_copy(csr[0]));
+            assert!(from_copy(a[4]));
+            assert!(!from_copy(ri.s0));
+            all_differ(&f(a[4]), t, vec![(1, grow(32)), (0, mv(a[4], a[1])), (2, mv(ri.rets[0], a[1]))]);
+            // after a store, or in a frame: not modelled
+            let st = MachOp::Store { src: a[0], base: ri.ctx, off: CTX_OFF_X_REGS };
+            for before in [st, MachOp::FrameEnter { frame: 16 }] {
+                let g = func(vec![before, grow(16), MachOp::Ret], 1);
+                assert!(undecided(&g, "Store.src", t, &[]).is_some_and(|w| w.contains("GrowStack")));
+            }
+        }
+    }
+
+    /// A function with a call the model does not know is undecided, with the call's name; a mutant of a function it can run is an
+    /// escape, also when the mutant itself cannot be run, and so is one of a kind `same_paths` is never asked about.
+    #[test]
+    fn what_cannot_be_run_is_undecided_not_an_escape() {
+        use beamc_core::mach::RtSym;
+        let f = func(vec![mv(7, 15), MachOp::CallRt { sym: RtSym::Send, safepoint: 0 }, MachOp::Ret], 1);
+        assert_eq!(undecided(&f, "MovRR.src", T, &[]).as_deref(), Some("no model of CallRt Send"));
+        assert_eq!(undecided(&f, "CallRt.safepoint", T, &[]), None);
+        let known = func(vec![
+            MachOp::Store { src: 7, base: 15, off: 104 }, MachOp::Store { src: 7, base: 15, off: 112 }, MachOp::Label(1), MachOp::Ret,
+        ], 1);
+        let clash = replaced(&known, 1, MachOp::Store { src: 7, base: 6, off: 112 });
+        assert!(run_paths(&clash, T, &[], &mut Interner::default()).is_err());
+        assert_eq!(equivalent(&known, &clash, 1, "Store.base", T, &[]), None);
+        assert_eq!(undecided(&known, "Store.base", T, &[]), None);
     }
 }
