@@ -15,7 +15,8 @@ Run 51777054817 (2026-12-25), on main `d4d0fd288`; the lines of `cutcmp`: run 51
 `e6cbd4594` with `BifCmp` admitted (#2406); the lines of `cutord`: run 52010362012 (2026-12-26), on the change that admits
 `is_lt` and `is_ge` (#2429); the lines of `cutalloc`, `cutyield` and `cutint`: run 52016344428 (2026-12-26), on the change that
 admits `call_ext` (`8deb9a23a`). The `cuthd`
-lines: run 52019604831, 12-26; the `ApplyMfa` lines and those of the `cutdyn` programs: run 52042813331, 12-27. Calls are the ones compiled code makes.
+lines: run 52019604831, 12-26; the `ApplyMfa` lines and those of the `cutdyn` programs: run 52042813331, 12-27; the line of `cutlate`:
+run 52020937229 (2026-12-26), on the change that adds it. Calls are the ones compiled code makes.
 
 | entry | strict | `--cut-switch` | program |
 |---|---|---|---|
@@ -33,6 +34,7 @@ lines: run 52019604831, 12-26; the `ApplyMfa` lines and those of the `cutdyn` pr
 | `CallBifDirect` | refused | 602, 602 | `cutyield` (nine builtins on lists and bytes, returning into the middle of a function) |
 | `CallBifDirect` | refused | 515, 515 | `cutint` (five builtins on large integers, the same) |
 | `CallBifDirect` | refused | 3, 3 | `cuthd` (`self/0`, `hd/1` of a list, `hd/1` of an atom, raising `badarg`) |
+| `CallBifDirect` | refused | 20, 20 | `cutlate` (`++` 14 times, `length/1` 6 times, the last raising `badarg` to a frame) |
 | `ApplyMfaPacked` | 1, 1 | 1, 1 | `cutpacked` (`erlang:display/1`) |
 | `ApplyMfaPacked` | refused | 1, 1 | `cutret` (the same, returning to a frame) |
 | `ApplyMfaPacked` | refused | 64, 64 | `cutheap` (`erlang:get_module_info/2`, returning to a frame) |
@@ -101,17 +103,21 @@ bits, and the process is switched out in some of the calls (C11):
 C9 judged every result, and C21 and C10 every root: none undecided. A collection ran in some of these calls too: C21 compared 192
 roots across one in `cutyield` and 632 in `cutint`, of which 10 and 14 moved. In 3 calls of `cutyield` and 20 of `cutint` the
 process was switched out and its heap collected. How often a call is switched out is this run's; that each builtin is, at least
-once, is what `cutrt.py` asks for (`SWITCHED`, which `test_cutrt.py` holds against `ADMITTED`; exit 2). Three things are **not measured
+once, is what `cutrt.py` asks for (`SWITCHED`, which `test_cutrt.py` holds against `ADMITTED`; exit 2). Two things are **not measured
 on a certified image**:
 - **`maps:merge/2`**, which `ADMITTED` marks so too. It needs a map: no admitted instruction makes one, and a literal's address is
   refused (below). It is measured on the production build's image only (`sfrows`, `run.sh`).
 - **A signal that ends the process** while it is switched out in the call: no process here is sent one. `sfrows` has one, as above.
-- **An exception after the process was switched out** in the call (`length/1` of a long improper list): all calls of these programs
-  return a value, and those of `cutexit` and `cutbad`, which raise, are not switched out. `sfrows` has such
-  calls, on the production build's image.
+
+**One that raises after the process was switched out in it.** `cutlate` calls `length/1` on 8,192 elements five times, then on
+the same list with an atom as its tail. That last call begins with 371 of the 4,000 reductions, needs 513, is switched out, and
+raises `badarg` to a frame. All 20 calls were judged as above, C9 on the reason of the last; none undecided. The heap was
+collected in five calls, the last one too: C21 compared one root across that, in a register, and it had moved. `cutrt.py`
+(`raised_late`) makes the program not measured (exit 2) unless the call that raises is itself one the process was switched out
+in; the number of calls before it is chosen for that, so a change of what a builtin costs can ask for another number.
 
 **What had something to compare**
-- Of the other programs, a collection ran in 3 of `cutdeep`'s 70 `ApplyMfaPacked` calls, in 3 of `cutheap`'s 64, and in no other
+- Of the programs not named above, a collection ran in 3 of `cutdeep`'s 70 `ApplyMfaPacked` calls, in 3 of `cutheap`'s 64, and in no other
   call. In `cutdeep` it rewrote 12 stack words, root slots only (C18); C21 compared 21 roots across it, 12 in stack slots and 9 in
   registers, 8 of them moved; of the caller's registers in a younger frame's save slot 6 had moved, and the 3 read back from one
   were right (C10).
