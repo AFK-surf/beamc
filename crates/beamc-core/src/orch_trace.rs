@@ -4,11 +4,13 @@
 //! tool's view: the certified build is `compile_program_certified`, and nothing here is on its path.
 
 use crate::{
-    beam, build_mode, compile_program_with, encode, lower_rt, mach, module_reflection, ssa, witness, CompileError,
+    beam, build_mode, certfmt, compile_program_with, encode, lower_rt, mach, module_reflection, ssa, witness, CompileError,
     PipelineEnds, ProductionEnds, SliceModules, Target,
 };
+use crate::abi_names::tables::LocalFunEntry;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::mem::{offset_of, size_of};
 
 /// A change to what the ends hand back, which a sound orchestration refuses (each check of
 /// `finish_checked` it is meant for is named).
@@ -29,9 +31,12 @@ pub enum Change {
     Tail,
     /// The reflection data's error in place of it.
     ReflectionError,
+    /// The free count of the tail's last local fun row changed (`check_local_funs`). The tail has rows only with
+    /// CUT-SWITCH: the strict linear check refuses a `MakeFun`.
+    FunRow,
 }
 
-pub const CHANGES: [Change; 8] = [
+pub const CHANGES: [Change; 9] = [
     Change::None,
     Change::Text,
     Change::Reloc,
@@ -40,6 +45,7 @@ pub const CHANGES: [Change; 8] = [
     Change::EncodeError,
     Change::Tail,
     Change::ReflectionError,
+    Change::FunRow,
 ];
 
 type Encoded = Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError>;
@@ -128,14 +134,23 @@ impl PipelineEnds for TraceEnds {
                 *byte ^= 1;
             }
         }
+        if let (Change::FunRow, Ok((_, tail, true))) = (self.change, &mut reflected) {
+            let free = tail.len() - size_of::<LocalFunEntry>() + offset_of!(LocalFunEntry, num_free);
+            tail[free] ^= 1;
+        }
         self.reflected = Some(reflected.clone());
         reflected
     }
 }
 
 /// The certified build of `raw_modules` with the production ends' answers recorded, `change` made to
-/// them first.
-pub fn trace_certified(raw_modules: &[&[u8]], change: Change) -> OrchTrace {
+/// them first; with `cut_certs`, the one with CUT-SWITCH on these certificates.
+pub fn trace_certified(raw_modules: &[&[u8]], cut_certs: Option<&[certfmt::Cert]>, change: Change) -> OrchTrace {
+    let mode = match cut_certs {
+        None => build_mode::CERTIFIED_BUILD,
+        Some(_) => build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD),
+    };
+    let cut_certs = cut_certs.unwrap_or_default().to_vec();
     let mut ends = TraceEnds {
         ends: ProductionEnds { reflection: Vec::<module_reflection::ModuleReflection>::new(), plain: true },
         change,
@@ -149,8 +164,8 @@ pub fn trace_certified(raw_modules: &[&[u8]], change: Change) -> OrchTrace {
     let result = compile_program_with(
         &SliceModules(raw_modules),
         Target::LinuxX86_64,
-        &witness::ProgramWitness::default(),
-        build_mode::CERTIFIED_BUILD,
+        &witness::ProgramWitness { cut_certs, ..Default::default() },
+        mode,
         &mut ends,
     );
     OrchTrace {
@@ -177,13 +192,15 @@ mod tests {
             .expect("certified")
             .program;
         for change in CHANGES {
-            let trace = trace_certified(&[raw], change);
+            let trace = trace_certified(&[raw], None, change);
             assert_eq!(trace.recorded.len(), 1);
             assert!(trace.mach.is_some() && trace.encoded.is_some());
             match change {
                 Change::None => assert_eq!(trace.result.as_ref(), Ok(&image)),
                 // the tail's last byte may be data no check reads
                 Change::Tail => {}
+                // nor has it a local fun row
+                Change::FunRow => assert_eq!(trace.result.as_ref(), Ok(&image)),
                 _ => assert!(trace.result.is_err(), "{change:?} accepted"),
             }
         }

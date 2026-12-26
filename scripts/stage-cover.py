@@ -148,7 +148,7 @@ def orchestration(a, helper):
     for i, line in enumerate(open(os.path.join(ROOT, "scripts/orch-programs.txt"))):
         if line.split() and not line.startswith("#"):
             raws.append(f"{a.dir}/orch{i}.profraw")
-            subprocess.run([helper, "orch-trace"] + [orch_diff.module_path(w) for w in line.split()], check=True, stdout=subprocess.DEVNULL,
+            subprocess.run([helper, "orch-trace"] + orch_diff.trace_args(line), check=True, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, env={**os.environ, "LLVM_PROFILE_FILE": raws[-1]})
     subprocess.run(["llvm-profdata", "merge", "-sparse", *raws, "-o", profile], check=True)
     for raw in raws:
