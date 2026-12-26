@@ -196,7 +196,7 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
   /-- Whatever the run's prophecies are. -/
   prog : ∀ cm ma pw, ProgStat (withProph P cm ma pw) abiReal row ssigs
   code : ∃ dep fl, CodeStatic P.prog P.tbl dep fl
-  /-- What the certified encoding admits: `owes_of`'s and `walk_of`'s premise `rt`. -/
+  /-- What the certified encoding admits: `owes_of`'s and `walk_of`'s premise `rt`, and no `ApplyMfa`. -/
   rt : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
     s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun
   /-- What the image says of the `MakeFun` calls. The samples have none. -/
@@ -348,7 +348,9 @@ theorem owes_of_data {k : Usize}
     FollowStub.RunsOwe (progF0 runtime D W) abiReal calleeRow σ0 s0 := by
   have S := stats_of_data h names same still A
   exact CutFollowedProg.owes_of (rd := runData iF0.prog) h (linked_f0 runtime) A (CutCallers.ulensOf_ok iF0.prog)
-    S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun S.rt s0 σ0 b
+    S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
+    (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h)
+    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h <;> simp [h]) s0 σ0 b
     (fetchCommute_of_still still σ0.process.pid stF0.mach.atom_table.val)
 
 end
