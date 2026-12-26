@@ -1,13 +1,14 @@
 """C16 / C17 negative control (U-RT-FUN-ROWS): `check.fun_check` on recorded MakeFun / ApplyFun
 events (`fun-fixture.jsonl`, the fields the clauses read) passes them, and turns its clause red on
 each altered copy. No gdb: `python3 tools/machev-probe/test_fun_check.py` (run.sh runs it first)."""
-import collections, copy, json, os, re, sys
+import collections, copy, json, os, re, struct, sys
 
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import check  # noqa: E402
+import linetab  # noqa: E402
 
 lines = [json.loads(l) for l in open(os.path.join(here, "fun-fixture.jsonl"))]
 head, evs = lines[0], lines[1:]
@@ -20,7 +21,7 @@ EXC_ERROR = head["excError"]
 
 # The image's local fun table (funtab-extract.py) for the recorded run: one row per recorded
 # descriptor, at code start 0 (so the key is the absolute x-entry), with the descriptor's module,
-# name and index, and the arity of the recorded x-entry symbol (its parameters less num_free). The clause compares the run against it; the alterations below change the table.
+# name and index, the arity of the recorded x-entry symbol (its parameters less num_free), and no module: the symbol names it. The clause compares the run against it; the alterations below change the table.
 FUNTAB = {"code_start": 0, "rows": {}}
 for e in evs:
     for side, k in (("post", "fun_out"), ("pre", "fun_in")):
@@ -28,7 +29,7 @@ for e in evs:
         if fe and fe["code"]:
             FUNTAB["rows"][(fe["code"], fe["num_free"])] = (
                 fe["module"] >> 6, fe["name"] >> 6, fe["index"],
-                int(re.match(r"beamx__.+__(\d+)__f\d+ ", fe["code_sym"]).group(1)) - fe["num_free"])
+                int(re.match(r"beamx__.+__(\d+)__f\d+ ", fe["code_sym"]).group(1)) - fe["num_free"], None)
 
 
 # The image's export rows for the recorded run (check.export_map): one per export event answered with a
@@ -151,9 +152,9 @@ if "C17 applyFun fun FullRepr" not in f:
 # the image side (`Image.funIndexOf`): the run's index against another row +20, or no row
 key3 = next(k for k in FUNTAB["rows"] if k[1] == 3)
 TABLE_ALTERATIONS = [
-    ("image row other index", lambda t: t.__setitem__(key3, t[key3][:2] + (t[key3][2] + 1, t[key3][3])), ["C16 funIndexAt image", "C17 funIndexAt image"]),
+    ("image row other index", lambda t: t.__setitem__(key3, t[key3][:2] + (t[key3][2] + 1,) + t[key3][3:]), ["C16 funIndexAt image", "C17 funIndexAt image"]),
     ("image row other name", lambda t: t.__setitem__(key3, (t[key3][0], t[key3][1] + 1) + t[key3][2:]), ["C16 funIndexAt image", "C17 funIndexAt image"]),
-    ("image function of another arity", lambda t: t.__setitem__(key3, t[key3][:3] + (t[key3][3] + 1,)), ["C16 funIndexAt image", "C17 funIndexAt image"]),
+    ("image function of another arity", lambda t: t.__setitem__(key3, t[key3][:3] + (t[key3][3] + 1,) + t[key3][4:]), ["C16 funIndexAt image", "C17 funIndexAt image"]),
     ("no image row", lambda t: t.pop(key3), ["C16 funIndexAt image", "C17 funIndexAt image"]),
 ]
 for name, alter, clauses in TABLE_ALTERATIONS:
@@ -179,7 +180,7 @@ _, f = run([wrong])
 if f != ["C16 funIndexAt image"]:
     errors.append("arity not the image's function's: C16 funIndexAt image alone not red (got %r)" % f)
 # a row whose arity no symbol gives: undecided
-st, f = run(copy.deepcopy(evs), {"code_start": 0, "rows": {k: v[:3] + (None,) for k, v in FUNTAB["rows"].items()}})
+st, f = run(copy.deepcopy(evs), {"code_start": 0, "rows": {k: v[:3] + (None, None) for k, v in FUNTAB["rows"].items()}})
 if f or not st[("rt.MakeFun", "funidx-undecided")] or st[("rt.MakeFun", "funidx-arity-checked")]:
     errors.append("no arity in the row not counted undecided: %r %r" % (dict(st), f))
 # no table: counted undecided, not passed
@@ -266,9 +267,59 @@ st, f = run([e])
 if f or st[("rt.MakeFun", "c16-module-undecided")] or not st[("rt.MakeFun", "c16-checked")]:
     errors.append("dotted x-entry symbol: %r %r" % (dict(st), f))
 
+# an image without the x-entry's symbol (a certified one): the module is the fun table's `module`, the line table's
+e = copy.deepcopy(by("makefun0", evs))
+fe = fo(e)["fun"]["entry"]
+fe["code_sym"] = "No symbol matches %d." % fe["code"]
+for name, module, want in (("its module", fe["module"] >> 6, (1, 0, 0)), ("another module", 12, (1, 0, 1)), ("no module", None, (0, 1, 0))):
+    key = (fe["code"], fe["num_free"])
+    st, f = run([e], {"code_start": 0, "rows": {**FUNTAB["rows"], key: FUNTAB["rows"][key][:4] + (module,)}})
+    got = (st[("rt.MakeFun", "c16-module-line-table")], st[("rt.MakeFun", "c16-module-undecided")], f.count("C16 makeFun module"))
+    if got != want or len(f) != want[2]:
+        errors.append("no symbol, the line table gives %s: %r %r, not %r" % (name, got, f, want))
+
+# an image with both: the line table's module has to be the symbol's
+e = by("makefun0", evs)
+fe = fo(e)["fun"]["entry"]
+for name, module, want in (("its module", fe["module"] >> 6, []), ("another module", 12, ["C16 makeFun module line table"]), ("no atom", 1 << 20, ["C16 makeFun module line table"])):
+    key = (fe["code"], fe["num_free"])
+    st, f = run([e], {"code_start": 0, "rows": {**FUNTAB["rows"], key: FUNTAB["rows"][key][:4] + (module,)}})
+    if f != want or st[("rt.MakeFun", "c16-module-both")] != 1:
+        errors.append("a symbol, the line table gives %s: %r %r, not %r" % (name, dict(st), f, want))
+
+# linetab.py on the two forms encode/pcln.rs writes: m1:f2/3 at 0x10, m1:f4/0 at 0x40 (two rows), m5:f6/1 at 0x2008
+ROWS, FUNS = ((0x10, 0), (0x40, 0), (0x48, 7), (0x2008, 0)), ((0, 1, 2, 3), (1, 1, 4, 0), (3, 5, 6, 1))
+def line_table(paged, funs=FUNS, first=(0, 3, 3, 4)):
+    t = struct.pack("<4I", len(ROWS), linetab.COMPACT_PCLN | (linetab.PAGED_PCLN if paged else 0) | 2, len(funs), 0)
+    if paged:
+        t += struct.pack("<5I", 3, *first) + b"".join(struct.pack("<I", (pc & 0xFFF) << 20 | line) for pc, line in ROWS)
+    else:
+        t += b"".join(struct.pack("<2I", *row) for row in ROWS)
+    return t + b"".join(struct.pack("<3I2H", *f, 0) for f in funs) + struct.pack("<2I", 1, 5)
+WANT = {0x10: (1, 2, 3), 0x40: (1, 4, 0), 0x2008: (5, 6, 1)}
+for paged in (True, False):
+    if linetab.function_entries(line_table(paged)) != WANT:
+        errors.append("line table (paged %s): %r" % (paged, linetab.function_entries(line_table(paged))))
+if linetab.function_entries(struct.pack("<2I", 4, linetab.PAGED_PCLN | 2) + bytes(64)) is not None:
+    errors.append("a packed line table is read as a plain one")
+for name, t in (("a byte short", line_table(True)[:-1]), ("a word long", line_table(False) + bytes(4)), ("a run past the rows", line_table(True, FUNS[:2] + ((4, 5, 6, 1),))),
+                ("runs out of order", line_table(True, (FUNS[1], FUNS[0], FUNS[2]))), ("a page directory that ends early", line_table(True, first=(0, 3, 3, 3)))):
+    try:
+        errors.append("line table, %s: read as %r" % (name, linetab.function_entries(t)))
+    except (ValueError, struct.error):
+        pass
+# x-entries at 0x100: mov rdi,[r15+0x78]; mov r10,[r15+0x100]; mov [r11+8],r10; jmp
+MOVS = bytes.fromhex("498b7f78" "4d8b9700010000" "4d895308")
+jmp = lambda to, movs=MOVS: movs + b"\xe9" + struct.pack("<i", to - (0x100 + len(movs) + 5))
+for name, code, want in (("three moves", jmp(0x40), (1, 4, 0)), ("no parameter", jmp(0x2008, b""), (5, 6, 1)), ("into a function", jmp(0x48), None),
+                         ("an add first", jmp(0x40, bytes.fromhex("4983c708")), None), ("a move of registers", jmp(0x40, bytes.fromhex("4889c7")), None),
+                         ("cut short", jmp(0x40)[:-1], None)):
+    if linetab.xentry_function(code, 0x100, WANT) != want:
+        errors.append("x-entry, %s: %r, not %r" % (name, linetab.xentry_function(code, 0x100, WANT), want))
+
 for e in errors:
     print("FAIL", e)
 if __name__ == "__main__":
-    print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(EXPORT_ALTERATIONS) + len(COUNTED) + 11, "ok" if not errors else "%d failed" % len(errors)))
+    print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(EXPORT_ALTERATIONS) + len(COUNTED) + 31, "ok" if not errors else "%d failed" % len(errors)))
 if errors or __name__ == "__main__":
     sys.exit(1 if errors else 0)

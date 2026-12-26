@@ -275,6 +275,14 @@ def main():
     for name, e, want in of_funs():
         fails = [f[0] for f in acheck.judge([start, e], c16.atoms, c35.DBIF, ADMITTED, c16.EXPORT_ROWS, table)[1] if f[0].split()[0] in ("C16", "C17")]
         expect("funs: " + name, fails == want if not want else want[0] in fails, fails)
+        if not want and e["callee"] == "rt.MakeFun":
+            # no symbol for the x-entry: undecided without the line table's module (funtab-extract.py reads none here), judged with it
+            e = copy.deepcopy(e)
+            fe = e["post"]["fun_out"]["fun"]["entry"]
+            fe["code_sym"] = "No symbol matches %d." % fe["code"]
+            for module, key in ((None, "c16-module-undecided"), (fe["module"] >> 6, "c16-module-line-table")):
+                stats, fails = acheck.judge([start, e], c16.atoms, c35.DBIF, ADMITTED, c16.EXPORT_ROWS, [row[:-1] + [module] for row in table])
+                expect("funs: %s without a symbol, %s" % (name, key), stats[("rt.MakeFun", key)] == 1 and not [f for f in fails if f[0].startswith("C16")], (fails, dict(stats)))
     exports = [[ATOMS.index("m"), ATOMS.index("f"), 17, 0x1000]]
     for name, e, want in of_packed():
         stats, fails = acheck.judge([{"code_start": 0x400000}, e], ATOMS, c35.DBIF, ADMITTED, exports, table)

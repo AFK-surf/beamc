@@ -120,7 +120,7 @@ def judge(events, atoms, dbif, admitted, exports=None, funtab=None):
         if "code_start" in e:
             image["exports"] = check.export_map(exports, e["code_start"])
             if funtab is not None:
-                image["funtab"] = {"code_start": e["code_start"], "rows": {tuple(r[:2]): tuple(r[2:6]) for r in funtab}}
+                image["funtab"] = {"code_start": e["code_start"], "rows": {tuple(r[:2]): tuple(r[2:7]) for r in funtab}}
         if "c10restore" in e:
             r = e["c10restore"]
             check.restore_check(r, stats, lambda clause, msg: fails.append((clause, "a frame's return", r["event"], "the call", msg)))

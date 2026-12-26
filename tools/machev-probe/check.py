@@ -1145,9 +1145,9 @@ def index_check(c, fe, stats, fail, funtab, clause):
     runtime: there is such a row, and module, name and FunT index (`new_index`, row +20) equal
     the row's (the runtime's fallback for a missing row, index 0 under `fun_owner`'s names, is
     red), and its arity is the image's function's: the parameters its x-entry symbol gives less
-    `num_free` (`ValidEntryValue.localFun`). `funtab` is `{"code_start": run-time address, "rows":
-    {(xentry offset, num_free): (mod_atom, fun_atom, new_index, arity)}}`, or None (not decided);
-    a row whose arity no symbol gives (None) is not decided either."""
+    `num_free` (`ValidEntryValue.localFun`; without a symbol, those the line table gives, linetab.py). `funtab` is `{"code_start": run-time address, "rows":
+    {(xentry offset, num_free): (mod_atom, fun_atom, new_index, arity, module)}}`, or None (not decided);
+    a row whose arity neither gives (None) is not decided either."""
     if funtab is None:
         stats[(c, "funidx-undecided")] += 1
         return
@@ -1805,12 +1805,23 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
         if fe["arity"] != arity or fe["num_free"] != nfree:
             fail("C16 makeFun FunEntry", "arity %d / num_free %d, arguments %d / %d" % (fe["arity"], fe["num_free"], arity, nfree))
         # `prog.modAtom f`: the descriptor's module word is the atom of the module the x-entry
-        # belongs to (named by the executable's symbol for it)
+        # belongs to (named by the executable's symbol for it; an image without one: by the line
+        # table's row for the function its code jumps to, funtab-extract.py's `module`)
         sm = sym_module(fe.get("code_sym"))
-        if sm is None or atoms is None or fe["module"] & 0x3F != 0x0B or (fe["module"] >> 6) >= len(atoms):
+        row = funtab["rows"].get((fe["code"] - funtab["code_start"], fe["num_free"])) if funtab else None
+        if sm is None and row and row[4] is not None:
+            stats[(c, "c16-module-line-table")] += 1
+            if fe["module"] != (row[4] << 6) | 0x0B:
+                fail("C16 makeFun module", "descriptor module %#x, x-entry in the module of atom %d" % (fe["module"], row[4]))
+        elif sm is None or atoms is None or fe["module"] & 0x3F != 0x0B or (fe["module"] >> 6) >= len(atoms):
             stats[(c, "c16-module-undecided")] += 1
         elif atoms[fe["module"] >> 6] != sm:
             fail("C16 makeFun module", "descriptor module %r, x-entry in module %r" % (atoms[fe["module"] >> 6], sm))
+        if sm is not None and row and row[4] is not None and atoms is not None:
+            # both readings of the image: they have to agree
+            stats[(c, "c16-module-both")] += 1
+            if row[4] >= len(atoms) or atoms[row[4]] != sm:
+                fail("C16 makeFun module line table", "x-entry in module %r by its symbol, of atom %d by the line table" % (sm, row[4]))
         prev = fun_ids.setdefault(xentry, (fe["module"], fe["index"], fe["addr"]))
         if prev[:2] != (fe["module"], fe["index"]):
             fail("C16 funIndexAt", "x-entry %#x: module/index %r then %r" % (xentry, prev[:2], (fe["module"], fe["index"])))
@@ -2232,7 +2243,7 @@ def main():
     if "--funtab" in sys.argv:
         ft = json.load(open(sys.argv[sys.argv.index("--funtab") + 1]))
         if ft["rows"] is not None and meta.get("code_start"):
-            funtab = {"code_start": meta["code_start"], "rows": {(r[0], r[1]): tuple(r[2:6]) for r in ft["rows"]}}
+            funtab = {"code_start": meta["code_start"], "rows": {(r[0], r[1]): tuple(r[2:7]) for r in ft["rows"]}}
     dbif = direct_bifs()
     admitted = admitted_builtins()
     fetch_local = admitted_fetch_local()
