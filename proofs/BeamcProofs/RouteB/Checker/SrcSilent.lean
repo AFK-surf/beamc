@@ -347,13 +347,13 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
     · obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, ok1, pk1⟩ := src_switch_sound runtime code names
         (S.rows _ lt) hb hsw h bind' ⟨hs.md, hs.pc⟩ hs.env nov bd S.uniq S.pterm hs.reach
         S.envT S.dsafe S.struct jframe_forall' justOk_forall' S.just fu hs.ok hs.safe
-      have nb : ∀ m' fn a, blk.term ≠ .TailCallBif m' fn a := by
-        intro _ _ _ e; rw [hsw] at e; cases e
+      have nb : ¬ BeamcProofs.SsaSym.Ext.LeftTerm blk.term := by
+        rw [hsw]; rintro (⟨_, _, _, e⟩ | ⟨_, _, _, e⟩) <;> cases e
       exact ⟨s1, tr1, ⟨_, _, [], quiet_term hb ⟨hs.md, hs.pc⟩ nb, st1, .refl _, (List.append_nil _).symm⟩, er1,
         ⟨md1, by simpa using pc1, env1, rc1, Ok.lits rfl rfl ok1, safeFrom_next hs.safe st1⟩, pk1⟩
 
 /-- **A silent src run, step by step**: every state the src machine leaves is `Quiet` (a row with no
-barrier key, or a terminator that is no `TailCallBif`), and the run keeps the outside world, the
+barrier key, or a terminator that is no `LeftTerm`), and the run keeps the outside world, the
 mailbox and the pid (`ProcKeep`, CUT-WORLD-AHEAD). -/
 theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
@@ -418,18 +418,18 @@ theorem SrcAtPos.atRow {runtime : Runtime World} {code : Program}
     AtBarrier f base s :=
   ⟨b, blk, hb, .inl ⟨k, ins, key, hi, h.pc, hkey, na⟩⟩
 
-/-- The walk is at a `TailCallBif`: so is the src machine. -/
+/-- The walk is at a `LeftTerm`: so is the src machine. -/
 theorem SrcAtPos.atBif {runtime : Runtime World} {code : Program}
     {f : BeamcCore.Opt.ssa.SsaFunction} {base m : Nat} {entry : List BeamcCore.Opt.ssa.ValId}
     {E : Env} {Ls : Nat → Prop} {b k : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {s : State World}
     (h : SrcAtPos Ls runtime code f base m entry E b k ar ps s) {blk : BeamcCore.Opt.ssa.SsaBlock}
-    {m' fn a} (hb : f.blocks.val[b]? = some blk) (hk : k = blk.instrs.val.length)
-    (ht : blk.term = .TailCallBif m' fn a) : AtBarrier f base s :=
-  ⟨b, blk, hb, .inr ⟨by rw [h.pc, hk], m', fn, a, ht⟩⟩
+    (hb : f.blocks.val[b]? = some blk) (hk : k = blk.instrs.val.length)
+    (ht : BeamcProofs.SsaSym.Ext.LeftTerm blk.term) : AtBarrier f base s :=
+  ⟨b, blk, hb, .inr ⟨by rw [h.pc, hk], ht⟩⟩
 
 /-- **`sil_det`**: two silent runs of the src machine from one state that both stop at a barrier row
-or a `TailCallBif` end in the same state, with the same events, whatever paths they follow. -/
+or a `LeftTerm` end in the same state, with the same events, whatever paths they follow. -/
 theorem sil_det {runtime : Runtime World} {code : Program} {f : BeamcCore.Opt.ssa.SsaFunction}
     {base m : Nat} {s s1 s2 : State World} {tr1 tr2 : Trace}
     (h1 : ResVia (Quiet f base m) runtime code s tr1 s1)
