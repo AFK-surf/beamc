@@ -93,6 +93,7 @@ def progG : Prog where
   modAtom _ := 0
   bifOfKey _ := none
   atomName _ := ""
+  bifFirst := fun _ _ _ => False
   nparams _ := 1
 
 theorem progG_gcAlloc : progG.opAt 1 51 = some (.CallRt .GcAlloc 2#u32) := rfl

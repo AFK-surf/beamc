@@ -75,6 +75,7 @@ theorem instX86_instanceOf {st : Stages} {img : Image} {out : encode.CompiledPro
   modAtom := fun _ => rfl
   atomName := fun _ => rfl
   atomCount := rfl
+  bifFirst := rfl
   bifOfKey := L.bifKeys
   stackRoots := fun _ _ => rfl
   denseTables := fun _ _ => rfl

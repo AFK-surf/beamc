@@ -71,6 +71,7 @@ def linkR : MachEv.Prog where
   bifOfKey := directBifKeyOf machR.atom_table.val
   atomName n := machR.atom_table.val.getD n ""
   atomCount := machR.atom_table.val.length
+  bifFirst := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN machR.atom_table.val
   nparams g := ((machR.functions.val[g]?).map (·.nparams.val)).getD 0
 
 /-- The export table: the entry of the exported function. -/

@@ -1,5 +1,5 @@
 import BeamcProofs.Opt.Extracted.ProgramTables
-import BeamcCore.Lift.Funs
+import BeamcProofs.Sim.BeamToSsa.BifFirst
 import BeamcProofs.Sim.BeamToSsa.LiftExportShadowed
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 import BeamcProofs.Top.F0.External
@@ -194,13 +194,6 @@ def OtpBifTable (link : Frontend.Linkage) (names : Slice String) : Prop :=
   ∀ r : Row, Shadowed names r → ¬ ApplyName names r →
     link.builtin r.1.val r.2.1.val r.2.2.1.val = true
 
-/-- The names at atom indices `m` / `f` of the table `names` (Nat indices, no bound on the table),
-with arity `a`, as the `Str`s and `U32` the compiler's predicates read. -/
-def NamesAt (names : List String) (m f a : Nat) (dm df : Str) (ua : U32) : Prop :=
-  ∃ sm sf, ua.val = a ∧ names[m]? = some sm ∧ names[f]? = some sf ∧
-    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
-    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df
-
 /-- `Shadowed` over Nat indices: `export_shadowed` accepts the names at `m` / `f`, arity `a`. -/
 def ShadowedN (names : List String) (m f a : Nat) : Prop :=
   ∃ dm df ua, NamesAt names m f a dm df ua ∧
@@ -221,13 +214,6 @@ theorem otpBifTable_of_n {link : Frontend.Linkage} {names : Slice String}
   rintro r ⟨sm, sf, dm, df, hm, hf, hdm, hdf, hb⟩ notApply
   exact table _ _ _ ⟨dm, df, r.2.2.1, ⟨sm, sf, rfl, hm, hf, hdm, hdf⟩, hb⟩ notApply
 
-/-- beamrt's BIF-first names (`ssa::bifs::bif_first`, `bif::lookup`'s resolver since #1415): the
-compiler's `resolves_to_bif` or a closed-world override (`abi_names::is_closed_world_override`). -/
-def BifFirstN (names : List String) (m f a : Nat) : Prop :=
-  ∃ dm df ua, NamesAt names m f a dm df ua ∧
-    (BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df ua = ok true ∨
-      BeamcCore.Lift.abi_names.is_closed_world_override dm df ua = ok true)
-
 /-- The OTP boot's export-first names (`abi_names::BOOT_EXPORT_FIRST`, by the extracted
 `is_boot_export_first`): `init:get_argument/1`, `init:get_arguments/0`,
 `init:get_plain_arguments/0`, `code:get_mode/0`. -/
@@ -246,6 +232,13 @@ atom table (`names := link.names`) it reads only the linkage: the same for every
 def BifFirstExactN (link : Frontend.Linkage) (names : List String) : Prop :=
   ∀ m f a : Nat, link.builtin m f a = true ↔
     BifFirstN names m f a ∧ ¬ ApplyNameN names m f a ∧ ¬ BootFirstN names m f a
+
+/-- **A name outside the BIF-first table is no builtin of the linkage** (`R-RT-BIFTABLE`): what
+`MachEv.resolveMfa`'s `undef` arm (`¬ prog.bifFirst`) says of the source's side. -/
+theorem not_builtin_of_not_bifFirstN {link : Frontend.Linkage} {names : List String}
+    (exact : BifFirstExactN link names) {m f a : Nat} (h : ¬ BifFirstN names m f a) :
+    link.builtin m f a = false :=
+  Bool.eq_false_iff.mpr fun b => h ((exact m f a).1 b).1
 
 /-- A shadowed name is no OTP boot export-first name (`export_shadowed_false_of_boot`). -/
 theorem not_bootFirstN_of_shadowedN {names : List String} {m f a : Nat}
