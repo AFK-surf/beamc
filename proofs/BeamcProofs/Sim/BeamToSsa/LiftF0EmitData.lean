@@ -311,8 +311,8 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   · exact emit_data (.inr (.inr (.inr (.inl rfl))))
   · exact emit_data (.inr (.inr (.inr (.inr rfl))))
 
-/-- One accepted instruction keeps the rows good and the frame. Only `func_info` raises, and only
-where the caller allows it. -/
+/-- One accepted instruction keeps the rows good and the frame. A raise may be in any
+block (`F0TermOk`), so `raiseAt` is not needed by any opcode. -/
 theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b : Usize)
     (code : ∀ ins ∈ input.m.code.val, Certified ins) (calls : CallsDirect direct made input)
     (good : Good direct made avoid rows s) (noHandler : s.hstack.val = [])

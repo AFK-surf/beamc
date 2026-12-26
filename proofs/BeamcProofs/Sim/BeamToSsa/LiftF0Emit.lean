@@ -1268,8 +1268,8 @@ theorem lift_swap_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Sl
 rows good and the frame. Each entry's case is its arm of the old opcode split of
 `lift_instr_f0` (`LiftF0EmitData.lean`), moved out verbatim behind the common `emit_start` preamble. -/
 
-/-- The `emits` field: one admitted instruction keeps the rows good and the frame. Only
-`func_info` raises, and only where the caller allows it. -/
+/-- The `emits` field: one admitted instruction keeps the rows good and the frame. A raise
+may be in any block (`F0TermOk`), so the premise on `func_info`'s block is not needed by any entry. -/
 def EmitOk (spec : OpSpec) : Prop :=
   ∀ {direct made : ssa.FuncId → Nat → Prop} {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b : Usize)
     (ins : beam.BeamInstr),

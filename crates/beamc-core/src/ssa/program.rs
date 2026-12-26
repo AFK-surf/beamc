@@ -1461,10 +1461,12 @@ fn data_opcode(op: u16) -> bool {
     }
 }
 
-/// The operands of a data or test opcode that `validate_module` does not settle: a non-zero fail label
+/// The operand shapes the proofs read of a data or test opcode: a non-zero fail label
 /// for `is_atom` 48, `is_nil` 52, `is_nonempty_list` 56, `is_tuple` 57 and `test_arity` 58
-/// (`LiftAdmit.failShape`), an arity of `test_arity` that fits a `u32` (`LiftAdmit.testArityShape`;
-/// the lifter narrows it), and elements of `put_tuple2` that are sources (`LiftAdmit.putTupleShape`).
+/// (`LiftAdmit.failShape`), an arity of `test_arity` that fits a `u32` (`LiftAdmit.testArityShape`),
+/// and elements of `put_tuple2` that are sources (`LiftAdmit.putTupleShape`). `validate_module`
+/// (`narrowed_positions`) already bounds that arity; it is checked again here so that the shape
+/// follows from this check alone.
 fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
     if op == 48 || op == 52 || op == 56 || op == 57 {
         args.len() == 2 && nonzero_label(&args[0])
@@ -2802,7 +2804,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
-/// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register); a
+/// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register,
+///   and the data and test opcodes, `data_opcode` with `data_narrow`); a
 ///   fallthrough into a label is allowed (the lift hop covers it, `FALLTHROUGH-SITE-F0`);
 /// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
@@ -2810,7 +2813,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
 ///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
-/// - every comparison (`Prim Cmp`) writes one `Bool` value and has no exception edge (`cmp_row_ok`);
+/// - every comparison and every type, arity or tagged-tuple test (`Prim`) writes one `Bool` value and has no
+///   exception edge (`cmp_row_ok`);
 /// - every switch has at least two cases (`SELECT-ONE-PAIR`);
 /// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
@@ -3863,9 +3867,8 @@ mod frames_tests {
     use super::*;
     use crate::beam::BeamInstr;
 
-    /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts (a heap
-    /// need, here and in `test_heap`, also as an alloc list), `move`
-    /// over plain X and Y registers, `init_yregs` of Y registers; `trim` / `swap` stay outside.
+    /// The data and test opcodes (`data_opcode`) on any validated operand, and the shapes
+    /// `data_narrow` refuses.
     #[test]
     fn data_and_tests_in_the_narrow_fragment() {
         let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
@@ -3894,6 +3897,9 @@ mod frames_tests {
         assert!(!narrow_instr(&ins(164, alloc::vec![XReg(0), List(alloc::vec![Label(3)])])));
     }
 
+    /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts (a heap
+    /// need, here and in `test_heap`, also as an alloc list), `move`
+    /// over plain X and Y registers, `init_yregs` of Y registers; `trim` / `swap` stay outside.
     #[test]
     fn frames_in_the_narrow_fragment() {
         let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };

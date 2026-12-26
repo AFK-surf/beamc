@@ -25,8 +25,8 @@ acceptance, evaluated by the kernel. The same run encodes the selected program b
 it; no theorem here says so.
 
 Against the F0 sample it has a call of a compiled function that may raise (`f` calls `g`), a raise (`g`'s missing
-clause), a direct builtin call (`monotonic_time/1` in `b`) and a stack growth (`f`'s frame). It allocates nothing: the
-certified build's instruction allowlist has no op that allocates yet (`NARROW`).
+clause), a direct builtin call (`monotonic_time/1` in `b`) and a stack growth (`f`'s frame). It allocates nothing: this
+source builds no tuple and no list cell, though the certified build accepts opcodes that do (`LiftAdmit.wideOps`).
 -/
 
 namespace BeamcProofs.Top.R10.Sample
