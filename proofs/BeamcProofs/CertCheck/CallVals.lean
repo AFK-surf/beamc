@@ -216,7 +216,9 @@ theorem key_callDirect {ins : BeamcCore.Opt.ssa.SsaInstr}
     | some _ => exact absurd (Result.ok_injective h) (by simp)
     | none =>
       dsimp only at h
+      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
+      swap
       · exact absurd (Result.ok_injective h) (by simp)
       obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
       cases o1 with
