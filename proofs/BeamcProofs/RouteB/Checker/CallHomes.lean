@@ -30,7 +30,7 @@ open BeamcProofs.CertCheck.CsrSiteMach (HomesAt homesAt_nosave)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.GcTgtWalk (step_tree_roots)
 open BeamcProofs.CertCheck.SegprodTrace
-open BeamcProofs.CertCheck.Walk (CohAtP Facts facts_back' frameStable_walkEnvS)
+open BeamcProofs.CertCheck.Walk (CohAtP Facts FrameStable facts_back' frameStable_walkEnvS)
 open BeamcProofs.RouteB.Checker.CallClause (BarHere CallHere)
 open BeamcProofs.RouteB.Checker.Callee (FrameCert homeCsr)
 open BeamcProofs.RouteB.Checker.CutWhole
@@ -139,8 +139,7 @@ theorem homes_barrier (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat 
   have g2 := finishBarrier_grow gcG.2 hf
   have fa1 : Facts ar1 := facts_back' (a := (ar1, st)) (b := (ar2, st2)) g2 fa2
   have fa : Facts ar := facts_back' (a := (ar, st)) (b := (ar1, st)) g1 fa1
-  have hP := frameStable_walkEnvS eC pin.sp pin.ctx X.syms X.prog.literals
-    (BeamcProofs.CertCheck.Walk.AliveVal y.1 psT y.2.1.epoch) y.2.1.epoch.val ma (ViewFacts X.f Zn npin y.1 y.2.1)
+  have hP : FrameStable (CutEnvV X eC pin ma Zn npin y psT) := frameStable_walkEnvS _ _ _ _ _ _ _ _ _
   have c1 := stop_coh hP hi fa nnv coh
   have c2 := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP (Reads.ofState s.m) c1 g1 fa1
     (nnv2.split (BeamcProofs.CertCheck.Coh.wArena_prefix g1.1) (BeamcProofs.CertCheck.Coh.wArena_prefix g2.1)).1

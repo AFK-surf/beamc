@@ -347,6 +347,166 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
     obtain ⟨-, -, rfl, rfl, -⟩ := e
     exact .same (by simp) (by simp) rfl rfl
 
+/-- `tgt_event`'s first loop hands back the record's collections. -/
+theorem loop0_gcs {ps : certcheck_mach.path_check.P} {step : Std.U32}
+    {vals : alloc.vec.Vec Std.U32} {j : Std.Usize} {r}
+    (h : certcheck_mach.path_check.tgt_event_loop0 ps step vals j = ok r) :
+    r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.gc_epochs := by
+  unfold certcheck_mach.path_check.tgt_event_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
+    (fun r => r.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 = ps.gc_epochs)
+    (fun _ _ _ _ => trivial) ?_ _ _ trivial h
+  rintro ⟨v, k⟩ y - step
+  unfold certcheck_mach.path_check.tgt_event_loop0.body at step
+  dsimp only at step
+  rw [ite_eq_iff] at step
+  rcases step with ⟨-, step⟩ | ⟨-, step⟩
+  · peel_bind step as ⟨i1, v1⟩
+    change (Std.bind _ _) = _ at step
+    peel_bind step
+    peel_bind step
+    simp at step
+  · rw [← ControlFlow.done.inj (Result.ok_injective step)]
+
+set_option maxHeartbeats 3000000 in
+/-- **An accepted event on the record's collections**: none is dropped, and the epoch a collection opens (a `Gc`
+event that is no comparison's, a barrier that collects) is one. -/
+theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
+    (h : certcheck_mach.path_check.tgt_event ar s st ps cur ev =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
+    (∀ g ∈ ps.gc_epochs.val, g ∈ ps1.gc_epochs.val) ∧
+      (∀ k, ev = .Gc k → certcheck_mach.path_check.bifcmp_step s k = ok false → st2.epoch ∈ ps1.gc_epochs.val) ∧
+      ∀ step op imm args, ev = .Barrier step op imm args → certcheck_mach.barrier_collects op = ok true →
+        st2.epoch ∈ ps1.gc_epochs.val := by
+  unfold certcheck_mach.path_check.tgt_event at h
+  cases ev with
+  | Barrier step op imm args =>
+    simp only at h
+    peel_bind h as i
+    peel_bind h as ss
+    peel_bind h as nres
+    peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals⟩ with h0
+    have k := loop0_gcs h0
+    simp only at k
+    subst k
+    change (Std.bind _ _) = _ at h
+    peel_bind h as ⟨ar1, res⟩
+    change (Std.bind _ _) = _ at h
+    peel_bind h as prev
+    change (Std.bind _ _) = _ at h
+    peel_bind h as terms
+    change (Std.bind _ _) = _ at h
+    peel_bind h as ⟨b, ar3, st1, cur1⟩
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · peel_bind h as L
+      peel_bind h as v13
+      peel_bind h as b1 with hb1
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨hn, h⟩
+      · peel_bind h as l1
+        peel_bind h as v11 with hg
+        peel_bind h as now
+        peel_bind h as v12
+        peel_bind h as v16
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq, true_and] at e
+        obtain ⟨-, rfl, rfl, -⟩ := e
+        have hv := push_val hg
+        refine ⟨fun g hm => ?_, fun _ he => by (cases he), fun _ _ _ _ _ _ => ?_⟩
+        · show g ∈ v11.val
+          rw [hv]; exact List.mem_append_left _ hm
+        · show st1.epoch ∈ v11.val
+          rw [hv]; exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
+      · peel_bind h as now
+        peel_bind h as now1
+        peel_bind h as v11
+        peel_bind h as v16
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq, true_and] at e
+        obtain ⟨-, rfl, rfl, -⟩ := e
+        refine ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he hc => ?_⟩
+        cases he
+        rw [hc] at hb1
+        exact absurd (Result.ok_injective hb1).symm hn
+    · have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
+  | Branch step cond taken =>
+    simp only at h
+    peel_bind h as l
+    peel_bind h as v
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, true_and] at e
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    exact ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he => by (cases he)⟩
+  | Fails step fails failed =>
+    simp only at h
+    peel_bind h as l
+    peel_bind h as v
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      exact absurd e.1.1 (by simp [certcheck.CC_END, opt_verify.VALID])
+    · have e := Result.ok_injective h
+      simp only [Prod.mk.injEq, true_and] at e
+      obtain ⟨-, rfl, rfl, -⟩ := e
+      exact ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he => by (cases he)⟩
+  | Gc k =>
+    try simp only at h
+    peel_bind h as ep
+    peel_bind h as L
+    peel_bind h as v1
+    peel_bind h as l
+    peel_bind h as b with hb
+    peel_bind h as v with hv
+    peel_bind h as prev
+    peel_bind h as now
+    peel_bind h as v3
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, true_and] at e
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    have hg : (b = true ∧ v = ps.gc_epochs) ∨ v.val = ps.gc_epochs.val ++ [st.epoch] := by
+      cases b with
+      | true => exact .inl ⟨rfl, (Result.ok_injective (by simpa using hv)).symm⟩
+      | false => exact .inr (push_val (by simpa using hv))
+    refine ⟨fun g hm => ?_, fun _ he hf => ?_, fun _ _ _ _ he => by (cases he)⟩
+    · show g ∈ v.val
+      rcases hg with ⟨-, hg⟩ | hg
+      · rw [hg]; exact hm
+      · rw [hg]; exact List.mem_append_left _ hm
+    · show st.epoch ∈ v.val
+      cases he
+      rcases hg with ⟨rfl, -⟩ | hg
+      · rw [hf] at hb
+        exact absurd (Result.ok_injective hb) (by simp)
+      · rw [hg]; exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
+  | End _ e =>
+    simp only at h
+    have e := Result.ok_injective h
+    simp at e
+  | Bad x =>
+    simp only at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, -, rfl, rfl, -⟩ := e
+    exact ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he => by (cases he)⟩
+
+/-- The record's collections along the walk: none is dropped. -/
+theorem run_gcs {a b : RState} (h : Relation.ReflTransGen (MStep s choices) a b) :
+    ∀ g ∈ a.2.gc_epochs.val, g ∈ b.2.gc_epochs.val := by
+  induction h with
+  | refl => exact fun _ hg => hg
+  | tail _ hs ih =>
+    cases hs with
+    | iter _ => exact ih
+    | event ht => exact fun g hg => (tgt_event_gcs ht).1 g (ih g hg)
+
 /-- A barrier adds no literal. -/
 theorem barrier_lits_sub (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
