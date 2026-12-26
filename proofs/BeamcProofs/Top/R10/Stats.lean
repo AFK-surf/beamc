@@ -268,11 +268,11 @@ theorem owes_of_data {k : Usize}
 
 end
 
-/-- **The producer has a call at `g`'s raise**: a step of its table, whose op is the `CallRt Raise`. So the facts of
-`Stats.raise` are of a call there is. -/
-theorem raise_call {World : Type} {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {E : CutEnv World}
+/-- **The producer has a call at `g`'s raise**, on the sample's certificates (their cuts are the producer's): a step of
+its table, whose op is the `CallRt Raise`. So the facts of `Stats.raise` are of a call there is. -/
+theorem raise_call {World : Type} {sigs : Slice (U32 × U32)} {E : CutEnv World}
     {p : ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData}
-    {W : Nat → SegCalls} (A : ProgData lowR machR certs sigs E p t D W) :
+    {W : Nat → SegCalls} (A : ProgData lowR machR certsR sigs E p t D W) :
     ∃ (ci : Usize) (j : Nat) (c : BeamcProofs.CertCheck.SegprodTrace.Call (W 1).mf (W 1).sigs (W 1).atoms) (n : U32),
       (W 1).C ci j = some c ∧ c.op = .CallRt .Raise n := by
   have hg : 1 < machR.functions.val.length := by decide
@@ -283,7 +283,9 @@ theorem raise_call {World : Type} {certs : Slice certfmt.Cert} {sigs : Slice (U3
     Option.some.inj (hd.lf.symm.trans (show lowR.functions.val[1]? = some low1 from rfl))
   have mf : (D 1).mf = mach1 :=
     Option.some.inj (hd.mf.symm.trans (show machR.functions.val[1]? = some mach1 from rfl))
-  rw [lf, mf] at h2
+  have cert : (D 1).cert = cert1 :=
+    Option.some.inj (hd.cert.symm.trans (show certsR.val[1]? = some cert1 from rfl))
+  rw [lf, mf, cert] at h2
   have r := raise_made sigs
   unfold raisesG at r
   rw [h1, bind_ok, h2, bind_ok] at r
