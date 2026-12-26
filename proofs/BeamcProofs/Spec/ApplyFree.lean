@@ -42,7 +42,7 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("erlang", "length", 1), ("erlang", "integer_to_list", 1),
     ("erlang", "--", 2), ("erlang", "bsl", 2), ("erlang", "bsr", 2), ("erlang", "div", 2),
     ("maps", "merge", 2), ("lists", "keymember", 3), ("erlang", "binary_to_list", 1),
-    ("erlang", "list_to_binary", 1)]
+    ("erlang", "list_to_binary", 1), ("erlang", "hd", 1), ("erlang", "self", 0)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
@@ -117,6 +117,8 @@ boolean, `erlang:length/1` an integer, `erlang:integer_to_list/1` a list of inte
 `erlang:'--'/2` returns a list of elements of its first argument, `maps:merge/2` a map of the keys and values of its
 arguments, `erlang:'bsl'/2`, `'bsr'/2` and `'div'/2` an integer, `lists:keymember/3` a boolean, `erlang:binary_to_list/1` a list of integers,
 `erlang:list_to_binary/1` a binary; or they raise an atom or `{badmap, Argument}`.
+`erlang:hd/1` returns the head of its argument, a part of it and so
+`ApplyFree` because the argument is, or raises `badarg`; `erlang:self/0` returns a local pid.
 A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
 on every admitted builtin's returned value and raised exception reason (no export fun naming
 `erlang:apply/2,3`, no code-0 fun); the stack-trace half rests on reading the code
