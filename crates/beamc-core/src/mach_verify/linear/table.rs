@@ -275,8 +275,8 @@ pub(crate) struct RtEntry {
     /// A pending exit may leave through `exit_helper` on return.
     pub(crate) may_exit: bool,
     /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
-    /// in the model before it is admitted: `MakeFun`, `BifCmp`. `GcAlloc` is called on the cut route
-    /// only (no strict template has it). `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
+    /// in the model before it is admitted: `MakeFun`. `GcAlloc` and `BifCmp` are called on the cut
+    /// route only (no strict template has them). `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
     /// and its Lean row lemma (`Sim/F0/TailBifDirect.lean`); `GrowStack` since `STACK-EXIT` closed.
     pub(crate) admitted: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
@@ -333,7 +333,7 @@ pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
 }
 
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT,
+/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX,
 /// R-RT-ApplyMfa, R-RT-BifCmp).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
@@ -426,11 +426,10 @@ pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
         fetch_local: true, args: 3, results: 1, result: RtResult::Resolver, writes_heap: true,
         fail_sentinel: Some(0), barrier: BAR_CALL_APPLY },
     // R-RT-BifCmp (`RowSem.termCmp`, the `SpecSign` kind): the term order's sign; it allocates,
-    // collects, raises and suspends nothing and reads no pending exit. Not admitted on either
-    // route until the E2-T13 producer step and W_TERM_CMP's Lean side land (L1, LV / V1b). The
+    // collects, raises and suspends nothing and reads no pending exit. Called on the cut route only. The
     // segment producer has its own rule for it (T13, `RtResult::Own`: an `Own` row carries no calling-convention columns, `rt_entries_invariants`).
     RtEntry { key: NativeThunk::BifCmp, kind: RtKind::SpecSign, footprint: 0, collects: false,
-        ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: true,
         fetch_local: true, args: 0, results: 0, result: RtResult::Own, writes_heap: false,
         fail_sentinel: None, barrier: 0 },
 ];
