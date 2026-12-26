@@ -433,8 +433,9 @@ end Admitted
 /-! ### The certified build's allowlist
 
 Every opcode the narrow build's `CERTIFIED_OPCODES` lets through has an entry (the direction
-soundness needs; `narrow_instr_true` proves `Admitted` with each entry's shape). Today the two
-lists are equal; an entry the build does not let through would be harmless. -/
+soundness needs; `narrow_instr_true` proves `Admitted` with each entry's shape). The build also takes
+the data and test opcodes (`data_opcode`), which have no entry but `specGetHd`'s
+(`LiftAdmitWide.lean`, `Certified`); an entry the build does not let through is harmless. -/
 
 open BeamcCore.Lift in
 theorem certified_sub_admitted :
