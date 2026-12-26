@@ -6,7 +6,6 @@ import BeamcProofs.Sim.MachEv
 import BeamcProofs.CertCheck.MachSyms
 import BeamcProofs.RouteB.E2.TermCmpView
 import BeamcProofs.CertCheck.ZonesIn
-import BeamcProofs.CertCheck.CaughtLink
 
 /-! # The cut contract (rule 11, LV; rule 12 `start_sound` is stated against it, G7)
 
@@ -20,8 +19,7 @@ both sides:
   literals and atom names;
 * the two meet: every value node's tgt meaning (`WEnv.valNode`) is its src denotation
   (`ValLink`), which barriers (rule 6) compare;
-* src-side carried facts: `PReach` (the cut's block is reachable, P2), `SafeFrom`, and that the frame holds an
-  exception only in a handler's block (`CaughtIn`: the walk starts there with `pending = handler_at`).
+* src-side carried facts: `PReach` (the cut's block is reachable, P2) and `SafeFrom`.
 
 The quantification over preamble runs keeps the contract a property of the two states alone:
 paths share one arena (`check_mach_listed_loop3` threads it), so each path runs its own preamble
@@ -250,8 +248,7 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
   σt.func = X.func ∧ σt.m.pc = cutPc X c ∧
   -- src-side carried facts
   BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
-  (BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
-    BeamcProofs.CertCheck.CaughtLink.CaughtIn X.f (cutBlock X c) σs) ∧
+  BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
   -- the pinned heap view is below `σt`'s (VIEW-PIN): a value's representation read through it
   -- stays readable in `σt`
   pin.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) ∧

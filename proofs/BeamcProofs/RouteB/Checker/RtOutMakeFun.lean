@@ -270,7 +270,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a ∧
       BarStep P g ci y.2.2.1.step.val cl a mach_verify.linear.table.BAR_MAKE_FUN imm0 xs ro ∧
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 ∧
-      AtBarrier (P.X g).f (P.X g).base σ1 ∧
+      AtBarrier (P.X g).f (P.X g).base σ1 ∧ σ1.currentModule = (P.X g).m ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧
       (P.X g).f.blocks.val[b]? = some sb ∧ sb.instrs.val[k]? = some (.MakeFun dst f free) ∧
       σ1.frame.point.pc = blockPc (P.X g).f (P.X g).base b + k ∧ (P.X g).f.val_types.val[dst.val]? = some .Term ∧
@@ -344,7 +344,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
   refine ⟨a, imm0, xs, ro, σ1, tr1, b, k, sb, dst, key.2.2, vs, ha,
     ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_makeFun, ⟨cl.pB, _, ar1, arc, cl.arA, rfl, hcc, hcr, gA⟩, noNone,
       UScalar.cast .U32 cl.pB.ri.cret, ?_,
-      BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop, safe, r.hb, r.hk, r.pc, ty.1, hstep, reads,
+      BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop, md, safe, r.hb, r.hk, r.pc, ty.1, hstep, reads,
     resTy dst rfl ty.1 (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, repr⟩
   refine (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans ?_
   rw [(I.lp _ _ H.call).2.ri]
@@ -390,6 +390,33 @@ end Here
 
 /-! ## The stack relation after the call -/
 
+/-- **At a `MakeFun` row the frame holds no exception.** -/
+theorem free_makeFun {X : CutCtx World} {σ : State World} {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {dst : BeamcCore.Opt.ssa.ValId} {f : U32} {free : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (rows : ∀ b, b < X.f.blocks.val.length → RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (hk : sb.instrs.val[k]? = some (.MakeFun dst f free))
+    (md : σ.currentModule = X.m) (pc : σ.frame.point.pc = blockPc X.f X.base b + k)
+    (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σ) : σ.frame.caught = none := by
+  obtain ⟨row, r, h1, h2⟩ :=
+    BeamcProofs.CertCheck.CaughtPos.row_at (rows b (List.getElem?_eq_some_iff.mp hb).1) hb hk
+  have at_ : (X.code.blocks σ.currentModule)[σ.frame.point.pc]? = some row := by rw [md, pc]; exact h1
+  have h3 := BeamcProofs.SsaSym.Ext.instr_of_instrExt (ins := .MakeFun dst f free) rfl rfl rfl h2
+  simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, Option.bind_eq_bind] at h3
+  obtain ⟨⟨callee, q⟩, -, h3⟩ := Option.bind_eq_some_iff.mp h3
+  dsimp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.operation] at h3
+  obtain ⟨fe, -, h3⟩ := Option.bind_eq_some_iff.mp h3
+  split at h3
+  swap
+  · cases h3
+  obtain rfl := Option.some.inj h3
+  refine pos.none_at_row at_ ?_ ?_ ?_
+  · intro h
+    cases h
+  · intro _ _ h
+    cases h
+  · intro _ h
+    cases h
+
 /-- **The stack relation after a `MakeFun`**, which leaves the world alone: the source from `σs` silently at its row and
 past it, at `σ'`. `t`: the machine at the call's op. -/
 theorem stack_makeFun {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
@@ -399,15 +426,16 @@ theorem stack_makeFun {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R :
     {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal)
     (next : (P.tbl.row cal).resumes = .next) (sem : (P.tbl.row cal).sem = .makeFun) {tr : Trace}
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t') {ks : List (Kont World)}
-    {σs σ' : State World} (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ') :
+    {σs σ' : State World} (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ')
+    (free : σ'.frame.caught = none) :
     StackR P abiReal R row ks σ' t' := by
-  obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh⟩ := stack
+  obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh, hd⟩ := stack
   have cb := CallContract.rowSat_callBack sat next here.extra
   have ahead1 : Ahead P.runtime P.arch P.prog σs t := AheadStay.ahead_move ht ahead
   have np1 : t.proc.pendingExit = none := (congrArg (fun s => s.proc.pendingExit) ht).trans npend
   have fr : t'.frames = t0.frames := cb.frames.trans (congrArg (fun s => s.frames) ht)
   have fn' : t'.func = t0.func := cb.func.trans (congrArg (fun s => s.func) ht)
-  refine ⟨⟨cb.running, ?_⟩, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨cb.running, ?_⟩, ?_, ?_, ?_, ?_, .of_none free (hd.clear.of_eq pk.stack)⟩
   · exact S.keep _ _ _ _ sat (by rw [sem]; nofun) np1
   · refine CalleeRun.stackK_keep sk pk.stack fr fun a site ka => ?_
     have ka' : CalleeRun.Kept P.arch abiReal P.prog a t := by
@@ -457,7 +485,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
   have F := S.fn g hg
-  obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
+  obtain ⟨eA, eP, -, -, e5, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
   obtain ⟨hlt, hin', -, -⟩ := macro_at r hop he
   have al8 := (r.mem k.1 (hin'.le (Nat.le_of_lt hlt))).al8
@@ -487,10 +515,10 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨-, _, _, _, _, _, hr⟩ := hands_barrier H.call (F.table.noErr ci0 H.hs) ops
   obtain ⟨f, n, target, M⟩ := MF g hg ci0 _ cl H.call n0 _ hcop hr
-  obtain ⟨a, immB, xs, ro, σ1', tr1', b, kb, sb, dst, free, vs, ha, BS, run', stop', safe, hb, hins, pcs, ty, hstep,
+  obtain ⟨a, immB, xs, ro, σ1', tr1', b, kb, sb, dst, free, vs, ha, BS, run', stop', md, safe, hb, hins, pcs, ty, hstep,
     reads, -, same⟩ := makeFun_pair R0 S hg G H hcop hr M al8
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
-  rw [eσ] at safe pcs hstep reads
+  rw [eσ] at md safe pcs hstep reads
   have same : ArgsRepr (heapView P.arch P.prog (movePc (R.T.st k.1) cl.pos.val))
       ((List.range n.val).map fun j => xWord abiReal (movePc (R.T.st k.1) cl.pos.val) j) vs := same
   -- the machine's call
@@ -548,7 +576,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
           (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m).reg q =
             (R.T.st k'.1).m.regs P.arch.retReg := by
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
-    obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, resTy, -⟩ :=
+    obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, resTy, -⟩ :=
       makeFun_pair R0 S hg G H hcop hr M al8
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
       (Nat.le_of_lt hlt) hin' trav' coll cb (.inl ⟨_, hv⟩) resTy
@@ -564,11 +592,18 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H ha BS.kind BS.col fr
   -- the source's half
   obtain ⟨σ', hs1, land1, pk1, val, -, -⟩ := makeFun_lands (dst := dst) (f := f) hstep safe reads
+  have free1 : σ1.frame.caught = none := free_makeFun F.edge.rows hb hins md pcs (by
+    rw [e5]
+    exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
+  have freeE : σ'.frame.caught = none := by
+    cases h : σ'.frame.caught with
+    | none => rfl
+    | some x => exact absurd (free1.symm.trans (pk1.caught x h)) (by simp)
   refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ fun ent =>
     entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
       (fun h => by rw [coll] at h; cases h) stack.2.1 ent
   exact runs_makeFun R0 S hg hI H run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv) (hev.trans htr)
-    (stack_makeFun S x86 cs rfl hereS hereE hcal' next sem sat stack (pk.trans pk1)) tgt
+    (stack_makeFun S x86 cs rfl hereS hereE hcal' next sem sat stack (pk.trans pk1) freeE) tgt
 
 end Run
 

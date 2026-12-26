@@ -1,7 +1,7 @@
 import BeamcProofs.RouteB.Checker.RunProbe
 
 /-!
-# The exception words of `ctx` are no word compiled code writes (EXC-PENDING; P2; x86-64)
+# The exception words of `ctx` are no word compiled code writes (P2; x86-64)
 
 `RunProbe`'s lemmas of the stack limit's word, for `exc_class`, `exc_reason` and `exc_trace`: they too lie before the
 x registers, apart from the stack, the young generation and the overflow registers. `RunGuard.StoreFacts.exc` and

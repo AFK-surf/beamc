@@ -4123,14 +4123,22 @@ at its row while the target makes the call and leaves its frame. -/
 def LeftTerm (t : ssa.SsaTerm) : Prop :=
   (∃ m fn a, t = .TailCallBif m fn a) ∨ ∃ m fn a, t = .TailCallApply m fn a
 
-/-- **`Quiet s`**: `s` is in module `m` at a row of `f` that pairs no barrier (`barrier_key`
+/-- The two rows that take a pending exception out of the frame (`ExtBlock.landing`). -/
+def LandRow (ins : ssa.SsaInstr) : Prop :=
+  ∃ ds op as fl, ins = .Prim ds op as fl ∧ (op = .GetException ∨ op = .CatchValue)
+
+/-- A row the walk passes in silence: it has no barrier key, or is an `Add` / `Sub`; and it is no landing. -/
+def QuietRow (ins : ssa.SsaInstr) : Prop :=
+  (BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok none ∨ addSub ins = true) ∧ ¬ LandRow ins
+
+/-- **`Quiet s`**: `s` is in module `m` at a row of `f` that pairs no barrier and is no landing (`QuietRow`: `barrier_key`
 answers `none`), at an `Add` / `Sub` (which pairs one only on its slow path: a path that does is outside this
 composition, `CutCtx.LinkOk.noArith`), or at the terminator of a block, not a `LeftTerm`. -/
 def Quiet (f : ssa.SsaFunction) (base m : Nat) (s : State World) : Prop :=
   s.currentModule = m ∧ ∃ (b : Nat) (blk : ssa.SsaBlock), f.blocks.val[b]? = some blk ∧
     ((∃ (k : Nat) (ins : ssa.SsaInstr), blk.instrs.val[k]? = some ins ∧
         s.frame.point.pc = blockPc f base b + k ∧
-        (BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok none ∨ addSub ins = true)) ∨
+        QuietRow ins) ∨
       (s.frame.point.pc = blockPc f base b + blk.instrs.val.length ∧
         ¬ LeftTerm blk.term))
 
@@ -4158,7 +4166,7 @@ theorem AtBarrier.not_quiet {f : ssa.SsaFunction} {base m : Nat} {s : State Worl
   rintro ⟨-, b', blk', hb', q⟩
   obtain ⟨b, blk, hb, a⟩ := h
   rcases a with ⟨k, ins, key, hk, pc, hkey, hna⟩ | ⟨pc, ht⟩ <;>
-    rcases q with ⟨k', ins', hk', pc', hnone⟩ | ⟨pc', hnt⟩
+    rcases q with ⟨k', ins', hk', pc', hnone, -⟩ | ⟨pc', hnt⟩
   · obtain ⟨rfl, rfl⟩ := uniq hb hb' (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hk).1)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hk').1) (pc.symm.trans pc')
     rw [hk] at hk'
@@ -4178,13 +4186,14 @@ theorem AtBarrier.not_quiet {f : ssa.SsaFunction} {base m : Nat} {s : State Worl
   · obtain ⟨rfl, -⟩ := uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pc.symm.trans pc')
     exact hnt ht
 
-/-- **A row that pairs no barrier has no barrier key, or is an `Add` / `Sub`**: any other keyed row is an effect. -/
+/-- **A row that pairs no barrier has no barrier key, or is an `Add` / `Sub`**: any other keyed row is an effect. And it
+is no landing. -/
 theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
     {args : Slice U32} {s3 : ssa_sym.ssa.InstrSym}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args = ok (s3, ar'))
     (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
     (hk : s3.kind = .Marker ∨ s3.kind = .Pure ∨ s3.kind = .Fallible ∨ (s3.kind = .Raising ∧ addSub ins = true)) :
-    BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok none ∨ addSub ins = true := by
+    QuietRow ins := by
   have RR := (instr_sym_realizes h nov bound).2.resolve_left
     (by rcases hk with hk | hk | hk | ⟨hk, -⟩ <;> simp [absInstrSym, absKind, hk])
   have ne : ∀ ds, recipe f ins (args.val.map (·.val)) ≠ .effect ds := by
@@ -4202,6 +4211,18 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
     rw [e] at RR
     have e2 : (absInstrSym s3).kind = .unsupported := RR.2
     rcases hk with hk | hk | hk | ⟨hk, -⟩ <;> simp [absInstrSym, absKind, hk] at e2
+  refine ⟨?_, ?_⟩
+  swap
+  · -- a landing is no row the walk passes: it has no recipe but an effect's
+    rintro ⟨ds, op, as, fl, rfl, hop⟩
+    refine nu ?_
+    rcases hop with rfl | rfl
+    all_goals
+      show baseRecipe f _ _ = _
+      unfold baseRecipe
+      dsimp only
+      repeat' split
+      all_goals first | rfl | simp_all
   cases ins
   case Prim dsts op pa fl =>
     cases fl with
@@ -4235,7 +4256,7 @@ theorem src_row_quiet {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     (noPair : ps'.next_pair = ps.next_pair) {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (just : JustifiesFails E Ok) (bound : (absArena ar').length < NONE) :
     ∃ blk ins, f.blocks.val[b.val]? = some blk ∧ blk.instrs.val[k.val]? = some ins ∧
-      (BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok none ∨ addSub ins = true) := by
+      QuietRow ins := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, -, -, -, -, -, s3, ar2, hq, nov2, tn⟩ :=
     src_row_next row noPair
   refine ⟨blk, ins, hb, hk, ?_⟩
@@ -4254,7 +4275,7 @@ theorem src_taken_quiet {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.certcheck_mach.path_check.P → Prop}
     (just : JustifiesFails E Ok) (bound : (absArena ar').length < NONE) :
     ∃ blk ins, f.blocks.val[b.val]? = some blk ∧ blk.instrs.val[k.val]? = some ins ∧
-      (BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok none ∨ addSub ins = true) := by
+      QuietRow ins := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, -, -, -, -, -, s3, ar2, hq, nov2, tk, -⟩ :=
     src_row_taken row
   replace tk := tk.resolve_right (fun e => takenExc_pairs e noPair)
@@ -5638,7 +5659,7 @@ theorem caught_bif_returns (runtime : Runtime World) (code : Program) (s : State
       eraseInternalEvents tr = eraseInternalEvents tb ∧ s'.frame.point.pc = s.frame.point.pc + 1 ∧
       s'.frame.regs = s.frame.regs.write dst v ∧ s'.currentModule = s.currentModule ∧
       s'.process.world = pr.world ∧ s'.process.mailbox = s.process.mailbox ∧ s'.process.pid = s.process.pid ∧
-      s'.stack = s.stack := by
+      s'.stack = s.stack ∧ s'.frame.caught = s.frame.caught := by
   have hw : runtime.bifCall s.process s.frame.point.modAtom ma fa vs = (.returned v, pr.world, tb) := by
     unfold Runtime.callBif at hcb
     rcases h : runtime.bifCall s.process s.currentModule ma fa vs with ⟨o, w, t⟩
@@ -5658,7 +5679,7 @@ theorem caught_bif_returns (runtime : Runtime World) (code : Program) (s : State
     simp only [State.charge, charged] at hce
     simp only [State.charge, charged, invokeExport, notApply, Bool.false_eq_true, ite_false,
       invokeResolved, State.currentModule, builtin, hcb', returnCall, TracedStep.prepend, finishCaughtCall]
-    refine ⟨_, _, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨_, _, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hce]
 
 /-- **A protected call of a builtin that raised** lands at the exception edge's row with the registers as they were. -/
@@ -5672,7 +5693,7 @@ theorem caught_bif_raises (runtime : Runtime World) (code : Program) (s : State 
       eraseInternalEvents tr = eraseInternalEvents tb ∧ s'.frame.point.pc = edge.pc ∧
       s'.frame.regs = s.frame.regs ∧ s'.currentModule = s.currentModule ∧
       s'.process.world = pr.world ∧ s'.process.mailbox = s.process.mailbox ∧ s'.process.pid = s.process.pid ∧
-      s'.stack = s.stack := by
+      s'.stack = s.stack ∧ s'.frame.caught = some (edge.handler, exc) := by
   have hw : runtime.bifCall s.process s.frame.point.modAtom ma fa vs = (.raised exc, pr.world, tb) := by
     unfold Runtime.callBif at hcb
     rcases h : runtime.bifCall s.process s.currentModule ma fa vs with ⟨o, w, t⟩
@@ -5693,7 +5714,7 @@ theorem caught_bif_raises (runtime : Runtime World) (code : Program) (s : State 
     simp only [State.charge, charged, invokeExport, notApply, Bool.false_eq_true, ite_false,
       invokeResolved, State.currentModule, builtin, hcb', State.raise, FullMachine.unwind, TracedStep.prepend,
       finishCaughtCall, List.map_nil, List.nil_append]
-    refine ⟨_, _, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨_, _, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     simp [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, hce]
 
 section
@@ -5710,7 +5731,7 @@ theorem callBif_edge_row (runtime : Runtime World) {s : State World}
     (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b + k) :
     FullSsa.step runtime code s = exec runtime code s (.prim ⟨.callBif ma.val fa.val, xs.val.map (operand entry),
         [slot entry d], some (blockPc f base t.val)⟩) ∨
-      ∃ edge : ExceptionTarget, edge.pc = blockPc f base t.val ∧
+      ∃ edge : ExceptionTarget, (exceptionTarget f base t = some edge ∧ edge.pc = blockPc f base t.val) ∧
         FullSsa.step runtime code s = execExt runtime code s
           (.caughtCall (.callImport ma.val fa.val (xs.val.map (operand entry)) (.keep (slot entry d))) edge) := by
   obtain ⟨blk', rws, hb', hbe, hcode⟩ := rows
@@ -5738,7 +5759,7 @@ theorem callBif_edge_row (runtime : Runtime World) {s : State World}
     simp only [nop, List.isEmpty_nil, if_true, Option.some.injEq] at hfail
     rw [← hfail]
   | some edge =>
-    refine .inr ⟨edge, ?_, ?_⟩
+    refine .inr ⟨edge, ⟨hT, ?_⟩, ?_⟩
     · unfold exceptionTarget at hT
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hT
       obtain ⟨kind, -, rfl⟩ := hT
@@ -5778,7 +5799,8 @@ theorem callBif_edge_returns (runtime : Runtime World) {s : State World}
     ∃ tr s', FullSsa.step runtime code s = .next tr s' ∧ eraseInternalEvents tr = eraseInternalEvents tb ∧
       s'.frame.point.pc = s.frame.point.pc + 1 ∧ s'.frame.regs = s.frame.regs.write (slot entry d) v ∧
       s'.currentModule = s.currentModule ∧ s'.process.world = pr.world ∧
-      s'.process.mailbox = s.process.mailbox ∧ s'.process.pid = s.process.pid ∧ s'.stack = s.stack := by
+      s'.process.mailbox = s.process.mailbox ∧ s'.process.pid = s.process.pid ∧ s'.stack = s.stack ∧
+      s'.frame.caught = s.frame.caught := by
   rcases callBif_edge_row runtime rows hb hk ht nop at_ with h | ⟨edge, -, h⟩
   · obtain ⟨hp1, hp2⟩ : pr.mailbox = s.process.mailbox ∧ pr.pid = s.process.pid := by
       unfold Runtime.callBif at hcb
@@ -5786,7 +5808,7 @@ theorem callBif_edge_returns (runtime : Runtime World) {s : State World}
       obtain ⟨-, rfl, -⟩ := hcb
       exact ⟨rfl, rfl⟩
     refine ⟨tb, { s with process := pr }.advance.withRegs (s.frame.regs.write (slot entry d) v), ?_, rfl, rfl, rfl,
-      rfl, rfl, hp1, hp2, rfl⟩
+      rfl, rfl, hp1, hp2, rfl, rfl⟩
     rw [h]
     simp [FullSsa.exec, FullSsa.execPrim, reads, Prim.eval, hcb, FullSsa.bindResults]
   · rw [h]
@@ -5808,8 +5830,10 @@ theorem callBif_edge_raises (runtime : Runtime World) {s : State World}
     ∃ tr s', FullSsa.step runtime code s = .next tr s' ∧ eraseInternalEvents tr = eraseInternalEvents tb ∧
       s'.frame.point.pc = blockPc f base t.val ∧ s'.frame.regs = s.frame.regs ∧
       s'.currentModule = s.currentModule ∧ s'.process.world = pr.world ∧
-      s'.process.mailbox = s.process.mailbox ∧ s'.process.pid = s.process.pid ∧ s'.stack = s.stack := by
-  rcases callBif_edge_row runtime rows hb hk ht nop at_ with h | ⟨edge, he, h⟩
+      s'.process.mailbox = s.process.mailbox ∧ s'.process.pid = s.process.pid ∧ s'.stack = s.stack ∧
+      (∀ x, s'.frame.caught = some x → s.frame.caught = some x ∨
+        ∃ edge, exceptionTarget f base t = some edge ∧ edge.pc = blockPc f base t.val ∧ x = (edge.handler, exc)) := by
+  rcases callBif_edge_row runtime rows hb hk ht nop at_ with h | ⟨edge, ⟨hT, he⟩, h⟩
   · obtain ⟨hp1, hp2⟩ : pr.mailbox = s.process.mailbox ∧ pr.pid = s.process.pid := by
       unfold Runtime.callBif at hcb
       simp only [Prod.mk.injEq] at hcb
@@ -5823,9 +5847,12 @@ theorem callBif_edge_raises (runtime : Runtime World) {s : State World}
       jump_ok runtime { s with process := pr } (blockPc f base t.val)
     exact ⟨tb ++ tr, s', by rw [h, ex, hj']; rfl,
       by rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er, List.append_nil], pc', regs', md',
-      pk.world, pk.mailbox.trans hp1, pk.pid.trans hp2, pk.stack⟩
-  · rw [h, ← he]
-    exact caught_bif_raises runtime code s edge (handlers_nil_of_safe runtime safe h) reads notApply builtin hcb
+      pk.world, pk.mailbox.trans hp1, pk.pid.trans hp2, pk.stack,
+      fun x hx => .inl (pk.caught x hx)⟩
+  · obtain ⟨tr, s', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
+      caught_bif_raises runtime code s edge (handlers_nil_of_safe runtime safe h) reads notApply builtin hcb
+    exact ⟨tr, s', h.trans h1, h2, h3.trans he, h4, h5, h6, h7, h8, h9,
+      fun x hx => .inr ⟨edge, hT, he, Option.some.inj (hx.symm.trans h10)⟩⟩
 
 end
 

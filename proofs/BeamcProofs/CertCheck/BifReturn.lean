@@ -197,13 +197,14 @@ theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
       Called X.runtime σ σ' m.val fn.val vs ∧ σ'.frame.regs (slot X.entry dst) = some v ∧
       eraseInternalEvents tr =
         eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).2.2 ∧
-      σ'.stack = σ.stack ∧ σ'.frame.handlers = σ.frame.handlers := by
+      σ'.stack = σ.stack ∧ σ'.frame.handlers = σ.frame.handlers ∧
+      σ'.frame.caught = σ.frame.caught := by
   obtain ⟨process, tr, tr', w1, w2, w3, ⟨e1, e2⟩, ex⟩ := callImport_ret (p := X.code) (.keep (slot X.entry dst)) reads
     notApply builtin plain ret
   have hs := (step_callBif rows hb md pc hk).trans ex
   have hs' : FullSsa.step X.runtime X.code σ = .next (tr' ++ (tr ++ []))
       (({ σ with process } : State World).advance.withRegs (σ.frame.regs.write (slot X.entry dst) v)) := hs
-  refine ⟨_, _, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_⟩, ⟨w1, w2, w3⟩, ?_, ?_, rfl, rfl⟩
+  refine ⟨_, _, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_⟩, ⟨w1, w2, w3⟩, ?_, ?_, rfl, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
     exact ⟨v, rfl, fun _ _ _ _ h => by cases h⟩
@@ -295,7 +296,7 @@ theorem callBif_both {σ : State World} {σt σt' : MachEv.State World}
       Called X.runtime σ σ' m.val fn.val vs ∧
       (∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
       eraseInternalEvents tr' = eraseInternalEvents tr ∧ σ'.stack = σ.stack ∧
-      σ'.frame.handlers = σ.frame.handlers := by
+      σ'.frame.handlers = σ.frame.handlers ∧ σ'.frame.caught = σ.frame.caught := by
   obtain ⟨-, pending, f, -⟩ := ahead
   obtain ⟨heq, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
   obtain ⟨tr', σ', h1, h2, h3, h4, h5, h6⟩ := callBif_lands rows hb md pc safe hk reads notApply builtin

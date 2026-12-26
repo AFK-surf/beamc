@@ -133,12 +133,6 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     psS0 = { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
                        moved := st3.moved, past := st3.past }
 
-/-- **Where `src_walk`'s block loop starts**, on a path with source blocks, the first being `b0`: at `path`'s state with
-`pending` set if `b0` is a handler's block (EXC-PENDING). -/
-def LoopFrom (X : CutCtx World) (b0 : Nat) (psS0 psL : certcheck_mach.path_check.P) : Prop :=
-  ∃ (u : Std.Usize) (p : Bool), u.val = b0 ∧ certcheck_mach.path_check.handler_at X.f u = ok p ∧
-    psL = { psS0 with pending := p }
-
 /-- **The src walk of path `pi` at a row boundary**: after `src_walk`'s start `(arS0, psS0, wS0)`
 (the run's, from `path`), blocks `0 … bi-1` and rows `0 … k-1` of block `bi`, in state
 `(arS, psS)`. -/
@@ -148,10 +142,10 @@ def SrcRows (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length),
     -- a path without src blocks: the src stays at row `0` of the start cut's block
     (X.cert.cut.paths.val[pi.val].f_blocks.val = [] ∧ b = b0 ∧ k = 0 ∧ arS = arS0 ∧ psS = psS0) ∨
-    ∃ psL arB psB wB out bi, LoopFrom X b0 psS0 psL ∧
+    ∃ arB psB wB out bi,
       Relation.ReflTransGen
         (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
-        (arS0, psL, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
+        (arS0, psS0, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
         (arB, psB, wB, out, bi, true) ∧
       (X.cert.cut.paths.val[pi.val].f_blocks.val[bi.val]?.map (·.val)) = some b ∧
       -- at the block's start
@@ -168,15 +162,14 @@ def SrcRows (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt
 /-- **The src walk of path `pi` is over, by a raise** (U1): its last block was left at a `CallBif` along the exception
 edge (`RaiseEnd`), which takes no argument. The source is in the edge's block `t` already, at row 0, and the target path
 still has its branch on the call's answer, and what follows, to run to its end cut. -/
-def SrcOver (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+def SrcOver (X : CutCtx World) (pi : Std.Usize) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64) (b k : Nat)
     (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-    (psL : certcheck_mach.path_check.P) (w : Std.U64) (t : Std.U32) (a : alloc.vec.Vec Std.U32) (bi : Std.Usize)
-    (going : Bool), LoopFrom X b0 psS0 psL ∧
+    (w : Std.U64) (t : Std.U32) (a : alloc.vec.Vec Std.U32) (bi : Std.Usize) (going : Bool),
     Relation.ReflTransGen
       (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
-      (arS0, psL, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
+      (arS0, psS0, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
       (arS, psS, w, certcheck_mach.path_check.SrcOut.Edge t a, bi, going) ∧
     walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
       (arS, psS, w, certcheck_mach.path_check.SrcOut.Edge t a, bi, going) =
@@ -188,7 +181,7 @@ raise left (`SrcOver`). -/
 def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64) (b k : Nat)
     (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
-  SrcRows X pi b0 arS0 psS0 wS0 b k arS psS ∨ SrcOver X pi b0 arS0 psS0 wS0 b k arS psS
+  SrcRows X pi b0 arS0 psS0 wS0 b k arS psS ∨ SrcOver X pi arS0 psS0 wS0 b k arS psS
 
 /-- `ValLink` over a value-node meaning `vn` (the valuation's `valNode`, P1 / LV 12-19). -/
 def ValLinkV (arT arS : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -446,7 +439,7 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ (ValLinkV arS arS vn Es ∧ VnIn arS vn) ∧
     BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
     BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
-    (BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧ σs.frame.caught = none) ∧ X.SrcNames Es ∧
+    BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧ X.SrcNames Es ∧
     σs.frame.point.pc = blockPc X.f X.base bu.val + sb.instrs.val.length ∧
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) fo arE psE wE,
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
@@ -458,8 +451,7 @@ registers, and the value nodes' tgt meanings are their src denotations (`ValLink
 every tgt arena of the run). The pending paired results already mean the values their calls return (`PendVal`), so
 `Es` and `vn` stay the same along the path. `ep` is the tgt walk's epoch (after a tail BIF the source waits to leave
 the function, `SrcLeft`): every epoch before it that a recorded literal is of has a valuation at which the epoch's
-literals are true (`EpsOk`, the part of `Ok` the run has completed; the current epoch's is `CohAtW`). The source holds
-an exception only while the walk has one pending (`CaughtOn`). -/
+literals are true (`EpsOk`, the part of `Ok` the run has completed; the current epoch's is `CohAtW`). -/
 abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64) (psT : certcheck_mach.path_check.P)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (pw : BeamcProofs.CertCheck.PendPin.Rets)
@@ -475,10 +467,7 @@ abbrev SrcPart (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usi
       BeamcProofs.CertCheck.PendPin.PendVal pw arS psT vn Es ∧
       BeamcProofs.RouteB.Cut.Word.EpsOk X.linked X.f Es arS psS ep ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
-      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
-      BeamcProofs.CertCheck.CaughtLink.CaughtOn X.f (cutBlock X c)
-        (∀ hpc : pi.val < X.cert.cut.paths.val.length, X.cert.cut.paths.val[pi.val].f_blocks.val = [])
-        psS.pending σs) ∨
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs) ∨
     SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv
 
 /-- **The path claims the other outcome of the call it passed last** (U1, SRC-OFF): the source row of the epoch's

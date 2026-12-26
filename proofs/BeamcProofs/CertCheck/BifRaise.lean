@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.CallReturned
+import BeamcProofs.CertCheck.CaughtPos
 
 /-!
 # A builtin call with an exception edge, on both sides (U1; P2)
@@ -10,7 +11,8 @@ same answer:
 * it raised (`BifThrew`; the return register holds `THE_NON_VALUE`): the source lands at the edge's block
   (`callBif_both_threw`: `RaisedStep`), and that is the raised half of `CallEnd` (`callRaised_callBif`).
 
-Both keep the caller's stack, and a frame without a handler stays without one (`callBif_edge_handlers`).
+Both keep the caller's stack, and a frame without a handler stays without one (`callBif_edge_handlers`). What the frame holds of an exception
+is as it was, or the call's own at the landing it went to (`CaughtPos.Gains`).
 
 Premises as in `BifReturn` (`same`, `builtin`, `notApply`), and the edge's block with no parameter (`ht`, `nop`:
 `handler_ok`).
@@ -26,6 +28,7 @@ open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.Sim
 open BeamcProofs.Sim.MachEv (Arch Abi Prog RowSem heapView ArgsRepr theNonValue)
 open BeamcProofs.CertCheck.SrcBif (Called)
+open BeamcProofs.CertCheck.CaughtPos (Gains LandPos landPos_of_target)
 open BeamcProofs.CertCheck.WorldAhead (argsRepr_functional Ahead)
 open BeamcProofs.CertCheck.CutWalk (CutCtx SrcRet RaisedStep CallRaised)
 open BeamcProofs.RouteB.Checker.MachInv
@@ -156,7 +159,7 @@ theorem callBif_both_edge {σ : State World} {σt σt' : MachEv.State World}
       Called X.runtime σ σ' m.val fn.val vs ∧
       (∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
       eraseInternalEvents tr' = eraseInternalEvents tr ∧ σ'.stack = σ.stack ∧
-      (σ.frame.handlers = [] → σ'.frame.handlers = []) := by
+      (σ.frame.handlers = [] → σ'.frame.handlers = []) ∧ σ'.frame.caught = σ.frame.caught := by
   obtain ⟨-, pending, f, -⟩ := ahead
   obtain ⟨heq, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
   have st := back.step
@@ -164,11 +167,11 @@ theorem callBif_both_edge {σ : State World} {σt σt' : MachEv.State World}
   have evs : (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).2.2 = tr := by
     rw [← X.runtime.bifStep_trace_of_outcome (w := σ.process.world) (w' := σt.proc.world)
       (by rw [st, ans]), st]
-  obtain ⟨tr', σ', hs, er, hpc, hregs, hmd, hw, hmb, hpid, hst⟩ :=
+  obtain ⟨tr', σ', hs, er, hpc, hregs, hmd, hw, hmb, hpid, hst, hct⟩ :=
     callBif_edge_returns X.runtime rows hb hk ht nop ⟨md, pc⟩ safe reads notApply builtin
       (callBif_of_outcome (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans)
   refine ⟨tr', σ', hs, ⟨hmd, hpc, fun h => ?_, fun d hd => ?_, ?_⟩, ⟨hw, hmb, hpid⟩, ⟨v, ?_, back.word⟩,
-    by rw [er, evs], hst, callBif_edge_handlers rows hb md pc hk ht nop reads hs⟩
+    by rw [er, evs], hst, callBif_edge_handlers rows hb md pc hk ht nop reads hs, hct⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
     exact ⟨v, hregs, fun _ _ _ _ h => by cases h⟩
@@ -199,12 +202,12 @@ theorem callBif_both_any {σ : State World} {σt σt' : MachEv.State World}
       Called X.runtime σ σ' m.val fn.val vs ∧
       (∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
       eraseInternalEvents tr' = eraseInternalEvents tr ∧ σ'.stack = σ.stack ∧
-      (σ.frame.handlers = [] → σ'.frame.handlers = []) := by
+      (σ.frame.handlers = [] → σ'.frame.handlers = []) ∧ σ'.frame.caught = σ.frame.caught := by
   cases fail with
   | none =>
-    obtain ⟨tr', σ', h1, h2, h3, h4, h5, h6, h7⟩ :=
+    obtain ⟨tr', σ', h1, h2, h3, h4, h5, h6, h7, h8⟩ :=
       callBif_both rows hb md pc safe hk reads notApply builtin back fl adm ahead hmod same
-    exact ⟨tr', σ', h1, h2, h3, h4, h5, h6, fun h => h7.trans h⟩
+    exact ⟨tr', σ', h1, h2, h3, h4, h5, h6, fun h => h7.trans h, h8⟩
   | some t =>
     obtain ⟨tb, ht, nop⟩ := edge t rfl
     exact callBif_both_edge rows hb md pc safe hk ht nop reads notApply builtin back fl adm ahead hmod same
@@ -212,6 +215,7 @@ theorem callBif_both_any {σ : State World} {σt σt' : MachEv.State World}
 /-- **A paired `CallBif` with an exception edge that raised**: the source leaves by the edge, with the events the
 machine's call showed. -/
 theorem callBif_both_threw {σ : State World} {σt : MachEv.State World}
+    (all : ∀ b, b < X.f.blocks.val.length → RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
     (pc : σ.frame.point.pc = blockPc X.f X.base b + k)
@@ -229,15 +233,24 @@ theorem callBif_both_threw {σ : State World} {σt : MachEv.State World}
     (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
     ∃ tr' σ', FullSsa.step X.runtime X.code σ = .next tr' σ' ∧ eraseInternalEvents tr' = eraseInternalEvents tr ∧
       RaisedStep X σ σ' ∧ Called X.runtime σ σ' m.val fn.val vs ∧ σ'.stack = σ.stack ∧
-      (σ.frame.handlers = [] → σ'.frame.handlers = []) := by
+      (σ.frame.handlers = [] → σ'.frame.handlers = []) ∧ Gains X.code (some e) σ σ' := by
   obtain ⟨-, pending, f, -⟩ := ahead
   obtain ⟨ans, evs⟩ := threw.answer fl adm f (hmod.trans md.symm) same
   have hcb := callBif_of_outcome (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
-  obtain ⟨tr', σ', hs, er, -, -, -, hw, hmb, hpid, hst⟩ :=
+  obtain ⟨tr', σ', hs, er, hpc, -, hmd, hw, hmb, hpid, hst, hct⟩ :=
     callBif_edge_raises X.runtime rows hb hk ht nop ⟨md, pc⟩ safe reads notApply builtin hcb
+  have gains : Gains X.code (some e) σ σ' := by
+    intro h x hx
+    rcases hct _ hx with h1 | ⟨edge, hT, he, h1⟩
+    · exact .inl h1
+    · cases h1
+      refine .inr ⟨rfl, ?_⟩
+      have lp := landPos_of_target all hT
+      rw [he, ← hpc, ← md, ← hmd] at lp
+      exact lp
   exact ⟨tr', σ', hs, by rw [er, evs], ⟨b, k, sb, dst, m, fn, args, t, vs, e, _, _, _, hb, hk, pc, reads, hcb, notApply,
     builtin, BeamcProofs.Top.resumeStep_next hs⟩, ⟨hw, hmb, hpid⟩, hst,
-    callBif_edge_handlers rows hb md pc hk ht nop reads hs⟩
+    callBif_edge_handlers rows hb md pc hk ht nop reads hs, gains⟩
 
 end
 

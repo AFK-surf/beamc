@@ -27,6 +27,7 @@ open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.CertCheck.BifReturn (BifBack resolve_back)
 open BeamcProofs.CertCheck.BifVals (BifRow bif_pair)
 open BeamcProofs.CertCheck.CallMove
+open BeamcProofs.CertCheck.CaughtPos (Gains Held)
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.GcTgtWalk (step_tree_roots)
@@ -546,12 +547,12 @@ theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {
       Kept P.arch abiReal P.prog a s') {ks : List (Kont World)} {σs σ1 σ' : State World}
     (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ1) (sstack : σ'.stack = σ1.stack)
     (shand : σ1.frame.handlers = [] → σ'.frame.handlers = []) {m fn nr : Nat} {vs : List FullVal}
-    (called : Called P.runtime σ1 σ' m fn vs)
+    (called : Called P.runtime σ1 σ' m fn vs) (free : σ1.frame.caught = none) (gains : Gains P.code none σ1 σ')
     (hmod : P.prog.modAtom t.func = σ1.currentModule) (key : unpack (P.arch.arg t.m 1) = some (m, fn, nr))
     (small : nr < abiReal.xMax) (adm : F0Builtin (P.prog.atomName m) (P.prog.atomName fn) nr)
     (same : ArgsRepr (heapView P.arch P.prog t) ((List.range nr).map fun j => xWord abiReal t j) vs) :
     StackR P abiReal R row ks σ' s' := by
-  obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh⟩ := stack
+  obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh, hd⟩ := stack
   have cb := CallContract.rowSat_callBack sat next here.extra
   have ahead1 : Ahead P.runtime P.arch P.prog σs t := AheadStay.ahead_move ht ahead
   have np1 : t.proc.pendingExit = none := (congrArg (fun s => s.proc.pendingExit) ht).trans npend
@@ -560,7 +561,8 @@ theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {
   have view : heapView P.arch P.prog s' = heapView P.arch P.prog s1 := by
     rw [x86]
     exact PP.view
-  refine ⟨⟨PP.outcome.trans cb.running, ?_⟩, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨PP.outcome.trans cb.running, ?_⟩, ?_, ?_, ?_, ?_,
+    Held.gains free (hd.clear.of_eq (sstack.trans pk.stack)) gains nofun⟩
   · rw [PP.proc]
     exact S.keep _ _ _ _ sat (by rw [sem]; nofun) np1
   · exact CalleeRun.stackK_keep sk (sstack.trans pk.stack) fr fun a site ka =>
@@ -877,7 +879,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
                 (.raised e, w₁, R.T.ev i) := by
             rw [e4, eP]
             exact hstep
-          obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.keep pk.handlers pk.stack) flX
+          obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.1.keep pk.handlers pk.stack) flX
             (by rw [vlen]; exact adm) ahX modX sameX reprX stepX
           rw [e4, e5] at t2
           exact ⟨e, trs, ho.symm, t1, t2⟩
@@ -1052,9 +1054,13 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     have h := (own a sa ka).1
     rw [x86] at h ⊢
     exact kept_asBack h
+  have free : σ1.frame.caught = none := RtOutRun.free_bif bifRow md (by
+    rw [e5]
+    exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
   have after : ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
-      Called P.runtime σ1 σ' m.val fn.val vs → StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 =>
-    stack_past S x86 BL (hpid k.1 hin) rfl hereS next K.sem sat PP own1 stack pk h1 h2 h3 hmod key small adm same
+      Called P.runtime σ1 σ' m.val fn.val vs → Gains P.code none σ1 σ' →
+      StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 h4 =>
+    stack_past S x86 BL (hpid k.1 hin) rfl hereS next K.sem sat PP own1 stack pk h1 h2 h3 free h4 hmod key small adm same
   refine .returned land (homeCsr P.arch P.prog
     (asBack (R.T.st k'.1) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) (cl.pos.val + 1))) ?_ fun ent =>
       entry_past x86 (t0 := R.T.st k.1) rfl (fun a sa ka => (own a sa ka).2) homes stack.2.1 ent
