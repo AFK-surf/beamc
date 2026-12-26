@@ -113,7 +113,7 @@ fn otp29_module(root: &Path, app: &str, module: &str) -> PathBuf {
 
 #[test]
 fn otp29_ets_part2_differential() {
-    let Some(bin) = common::otp29_bin() else {
+    let Some(bin) = common::otp29::bin() else {
         return;
     };
     let root = otp29_root(&bin);

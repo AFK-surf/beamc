@@ -163,6 +163,8 @@ fn assert_matches_expected_and_otp(module: &str, expected: &str) {
             native, otp,
             "native vs OTP 29 erl byte-for-byte mismatch for {module}"
         );
+    } else {
+        common::otp29::missing("erl");
     }
 }
 

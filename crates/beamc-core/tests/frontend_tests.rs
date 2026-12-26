@@ -4,9 +4,12 @@
 //! `proc_ring`, `native_rec`) and `crates/beamc-core/tests/fixtures/` (`features`, zlib /
 //! legacy-atom variants, a two-module closed world and inflate vectors).
 //!
-//! Optional whole-OTP stress test: `BEAMC_OTP_LIB=<otp>/lib cargo test --release -p beamc-core
-//! --test frontend_tests otp_corpus -- --nocapture` decodes every `.beam` below that directory
-//! and lifts all of them as one closed-world program.
+//! Whole-OTP test: `otp_corpus_decode_and_lift` decodes every `.beam` of an OTP 29.1.2
+//! installation (`BEAMC_OTP29`, or the shelf cache) and lifts all of them as one closed-world
+//! program.
+
+#[path = "../../beamc-driver/tests/common/otp29.rs"]
+mod otp29;
 
 use beamc_core::abi;
 use beamc_core::beam::etf::{decode_etf, EtfNode};
@@ -1229,12 +1232,9 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn otp_corpus_decode_and_lift() {
-    let Ok(root) = std::env::var("BEAMC_OTP_LIB") else {
-        eprintln!("BEAMC_OTP_LIB not set; skipping whole-OTP corpus test");
-        return;
-    };
+    let Some(lib) = otp29::lib_dir() else { return };
     let mut files = Vec::new();
-    collect(Path::new(&root), &mut files);
+    collect(&lib, &mut files);
     files.sort();
     let t = std::time::Instant::now();
     let mut mods = Vec::new();

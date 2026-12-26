@@ -8,6 +8,9 @@
 //!   versions of the same kernels run on the same machine for a side-by-side table.
 //! * `BEAMC_PERF_REPEATS` (default 5) sets the number of timed runs (median reported).
 
+#[path = "common/otp29.rs"]
+mod otp29;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -160,6 +163,7 @@ fn irc_acceptance(mods: &[&[u8]], target: Target) -> (usize, usize, Vec<String>)
 #[test]
 fn optimizer_does_not_fall_back_on_beamc_bench() {
     let (Some(a), Some(b)) = (bench_beam(), bs_kernels_beam()) else {
+        otp29::missing("erlc");
         return;
     };
     let beam = BeamProgram {
@@ -187,7 +191,7 @@ fn irc_witness_acceptance_on_real_otp29_modules() {
     if let Some(b) = bench_beam() {
         mods.push(("beamc_bench".into(), b));
     } else {
-        eprintln!("note: erlc not found, beamc_bench.beam skipped");
+        otp29::missing("erlc");
     }
     for target in [Target::LinuxX86_64, Target::MacOSAArch64] {
         let (mut acc, mut tot) = (0, 0);
@@ -261,7 +265,7 @@ fn go_level_kernels_from_real_beamc_bench() {
         return;
     }
     let Some(built) = built() else {
-        eprintln!("skipping: erlc (OTP 29) not found; set BEAMC_ERLC");
+        otp29::missing("erlc");
         return;
     };
     let repeats: u32 = std::env::var("BEAMC_PERF_REPEATS")
@@ -362,7 +366,7 @@ fn inline_binary_matching_matches_reference() {
         return;
     }
     let Some(built) = built() else {
-        eprintln!("skipping: erlc (OTP 29) not found; set BEAMC_ERLC");
+        otp29::missing("erlc");
         return;
     };
     let out = Command::new(&built.exe).arg("bs_selftest").output().unwrap();
@@ -385,7 +389,7 @@ fn emit_cross_target_perf_objects() {
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (Some(a), Some(b)) = (bench_beam(), bs_kernels_beam()) else {
-        eprintln!("skipping: erlc (OTP 29) not found");
+        otp29::missing("erlc");
         return;
     };
     for (target, name) in [
@@ -462,7 +466,7 @@ fn unrolled_loops_deopt_exactly_on_real_beamrt() {
         return;
     }
     let Some(erlc) = find_tool("BEAMC_ERLC", "erlc") else {
-        eprintln!("skipping: erlc (OTP 29) not found");
+        otp29::missing("erlc");
         return;
     };
     let dir = work_dir("unroll");
@@ -526,5 +530,7 @@ fn unrolled_loops_deopt_exactly_on_real_beamrt() {
         let asm = run(Command::new(erl).args(["-noshell", "-pa"]).arg(&dir).args(["-eval", "unroll_kernels:main(), halt()."]));
         let asm_lines: Vec<&str> = asm.lines().filter(|l| !l.trim().is_empty() && !l.contains("ESOCK") && !l.contains("sctp")).collect();
         assert_eq!(asm_lines, expected, "BeamAsm output changed:\n{asm}");
+    } else {
+        otp29::missing("erl");
     }
 }

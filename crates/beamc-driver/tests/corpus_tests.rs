@@ -4,7 +4,7 @@
 //!
 //! * The bundled fixtures always run (no toolchain needed).
 //! * `beamc_bench.erl` and the OTP 29 `stdlib` / `kernel` modules run when an OTP 29 `erl` /
-//!   `erlc` is on `PATH`, and are skipped with a message otherwise (e.g. on CI).
+//!   `erlc` is on `PATH`, and are skipped with a message otherwise (in GitHub Actions they fail).
 //! * `BEAMC_CORPUS_DIRS=dir1:dir2` compiles every `.beam` below those directories (for example
 //!   an `l4h-sandbox` `gleam export erlang-shipment`), one unit per module.
 //! * `otp29_full_tree` (`--ignored`) compiles every `.beam` of the OTP installation.
@@ -14,6 +14,8 @@
 
 #[path = "../../beamc-bench/src/corpus.rs"]
 mod corpus;
+#[path = "common/otp29.rs"]
+mod otp29;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -38,7 +40,7 @@ fn work_dir(name: &str) -> PathBuf {
     d
 }
 
-/// `code:root_dir()` of an OTP 29 `erl` on `PATH`, or `None` (with the reason printed).
+/// `code:root_dir()` of an OTP 29 `erl` on `PATH`, or `None` ([`otp29::missing`] is called).
 fn otp29_root() -> Option<PathBuf> {
     let out = Command::new("erl")
         .args([
@@ -48,9 +50,7 @@ fn otp29_root() -> Option<PathBuf> {
         ])
         .output();
     let Ok(out) = out else {
-        eprintln!(
-            "SKIP: `erl` not found on PATH (OTP 29 corpus tests need an OTP 29 installation)"
-        );
+        otp29::missing("erl on PATH");
         return None;
     };
     let s = String::from_utf8_lossy(&out.stdout);
@@ -58,7 +58,7 @@ fn otp29_root() -> Option<PathBuf> {
     match line.and_then(|l| l.split_once(' ')) {
         Some(("29", root)) => Some(PathBuf::from(root)),
         other => {
-            eprintln!("SKIP: `erl` on PATH is not OTP 29 ({other:?})");
+            otp29::missing(&format!("OTP 29 erl on PATH ({other:?})"));
             None
         }
     }

@@ -6,6 +6,9 @@
 
 mod objtab;
 
+#[path = "common/otp29.rs"]
+mod otp29;
+
 use beamc_core::encode::verify::objtab::verify_object_tables;
 use beamc_core::Target;
 use objtab::{corpus, found, mode_of, pcln_mode_of};
@@ -169,15 +172,12 @@ fn malformed_tables_fail_closed_with_bounded_allocation() {
 }
 
 /// A large program (OTP stdlib, when installed) with startup glue: big enough for the
-/// packed line table and compressed stack maps. Skipped without an OTP install.
+/// packed line table and compressed stack maps. Without an OTP install it is skipped, and fails in
+/// GitHub Actions.
 #[test]
 fn stdlib_object_tables_when_available() {
-    let Some(home) = std::env::var_os("HOME") else { return };
-    let ebin = Path::new(&home).join(".cache/shelf/otp-29.1.2/erlang/lib/stdlib-8.1.1/ebin");
-    let Ok(rd) = std::fs::read_dir(&ebin) else {
-        eprintln!("no OTP stdlib at {}; skipped", ebin.display());
-        return;
-    };
+    let Some(lib) = otp29::lib_dir() else { return };
+    let rd = std::fs::read_dir(lib.join("stdlib-8.1.1/ebin")).expect("stdlib of OTP 29.1.2");
     let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "beam")).collect();
     files.sort();
     let raws: Vec<Vec<u8>> = files.iter().map(|f| std::fs::read(f).expect("read")).collect();
