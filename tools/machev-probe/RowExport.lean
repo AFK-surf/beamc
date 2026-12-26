@@ -31,7 +31,7 @@ def sfSem : RowSem → String
   | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun _ => "applyFun"
   | .gcAlloc => "gcAlloc" | .termCmp => "termCmp" | .arith _ => "arith"
   | .recvPeek => "recvPeek" | .recvNext => "recvNext" | .recvRemove => "recvRemove"
-  | .recvWait => "recvWait" | .send => "send"
+  | .recvWait => "recvWait" | .send => "send" | .prim => "prim"
   | .unmodeled => "unmodeled"
 
 def sfRes : Resume → String | .next => "next" | .restart => "restart" | .poll => "poll"
