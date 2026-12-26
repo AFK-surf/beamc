@@ -238,7 +238,7 @@ theorem segSound_gc_stubGrow {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs :
   rw [hr] at h
   generalize c.op = op at h hop
   subst hop
-  obtain ⟨hj, hsp, -⟩ := one_op_jcc h
+  obtain ⟨hj, hsp, -⟩ := one_op_jcc c.noArith h
   obtain ⟨roots, kept, hgc, hroots, -, -, -⟩ := jcc_stub_gc hst hj
   obtain ⟨q, -, -, sg, hsg, room, -, hk, huniq⟩ := hgc
   obtain ⟨rr, -, hsplit, hbr⟩ := hroots

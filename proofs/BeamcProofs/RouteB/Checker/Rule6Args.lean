@@ -53,13 +53,14 @@ def MovedIsSound (V : BeamcProofs.SsaSym.Env) (ρ : Nat → BitVec 64) (ar' : Be
 node `n` denoting its register's value, and at every environment and valuation where `wexpand` is
 sound with the literals `ls` and alive nodes `alive` of epoch `ep` (`WexpandSound`), the alive
 nodes are live (`AliveLive` at that epoch, ALIVE-LIVE) and the moved words are right (`MovedIsSound`), argument word `i`
-represents that value in any view `hv` above the environment's. -/
+represents that value in any view `hv` above the environment's. A barrier
+may have more arguments than operands (`sp_args`: the stack pointer after them). -/
 def BarArgsDenote (V : BeamcProofs.SsaSym.Env) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (ps : certcheck_mach.path_check.P)
     (ls : certcheck_word.Lits) (alive : Slice Std.U32) (ep : Std.U32)
     (entry : List BeamcCore.Opt.ssa.ValId) (regs : RegFile)
     (vs : List BeamcCore.Opt.ssa.ValId) (args : List Std.U32) : Prop :=
-  vs.length = args.length ∧
+  vs.length ≤ args.length ∧
   ∀ i (hv : i < vs.length) (ha : i < args.length), ∃ n : Std.U32,
     denote (absArena ar) V n.val = regs (slot entry vs[i]) ∧
     ∀ (Ew : WEnv) (ρ : Nat → BitVec 64) (hv : HeapView), WexpandSound V Ew ρ ar ls alive ep →
@@ -273,7 +274,6 @@ theorem bar_args_ok_runs {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCore
     {ps : certcheck_mach.path_check.P} {vs : Slice BeamcCore.Opt.ssa.ValId} {work work' : Std.U64}
     {bar : certcheck_mach.path_check.Bar}
     (hbar : ps.bars.val[ps.next_bar.val]? = some bar)
-    (lenEq : vs.val.length = bar.args.val.length)
     (h : certcheck_mach.path_check.bar_args_ok ar f ps vs work = ok (true, ar', work')) :
     Fr ar ar' ∧ ∀ j < vs.val.length, ArgRun f ps vs.val bar.args.val bar.epoch ar ar' j := by
   unfold certcheck_mach.path_check.bar_args_ok at h
@@ -432,6 +432,8 @@ theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.S
   split at h
   · cases Result.ok_injective h
   rename_i immNe
+  obtain ⟨sa, hsa, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨al, hal, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
   · cases Result.ok_injective h
   rename_i lenNe
@@ -451,19 +453,21 @@ theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.S
       have := UScalar.add_equiv ps.next_pair 1#usize; rw [hi6] at this; simp at this; omega
     have hbar : ps.bars.val[ps.next_bar.val]? = some ps.bars.val[ps.next_bar.val] :=
       List.getElem?_eq_getElem blt
-    have lenEq : (alloc.vec.Vec.deref kvs).val.length = (ps.bars.val[ps.next_bar.val]).args.val.length := by
-      have : ¬ ((alloc.vec.Vec.len (ps.bars.val[ps.next_bar.val]).args != alloc.vec.Vec.len kvs) = true) := lenNe
-      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at this
-      have := congrArg (·.val) this
-      simp [alloc.vec.Vec.len] at this
-      simpa [alloc.vec.Vec.deref] using this.symm
-    obtain ⟨fr, runs⟩ := bar_args_ok_runs hbar lenEq (b1t ▸ hb)
+    have lenLe : kvs.val.length ≤ (ps.bars.val[ps.next_bar.val]).args.val.length := by
+      have e : ¬ ((alloc.vec.Vec.len (ps.bars.val[ps.next_bar.val]).args != al) = true) := lenNe
+      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at e
+      have e := congrArg (·.val) e
+      have s := UScalar.add_equiv (alloc.vec.Vec.len kvs) sa
+      rw [hal] at s
+      simp [alloc.vec.Vec.len] at e s
+      omega
+    obtain ⟨fr, runs⟩ := bar_args_ok_runs hbar (b1t ▸ hb)
     obtain ⟨-, preEnd⟩ := fr_down fr nov bd
     refine ⟨preEnd, rfl, i5v, i6v, _, hbar, ?_, ?_, ?_, fun alive ls hal hls => ?_⟩
     · exact alloc_vec_clone_eq hres
     · exact UScalar.eq_of_val_eq (by simpa using opEq)
     · exact imm_eq_of_ne_false himm immNe
-    · refine ⟨by simpa [alloc.vec.Vec.deref] using lenEq, ?_⟩
+    · refine ⟨lenLe, ?_⟩
       intro i hv ha
       obtain ⟨hj, hja, a0, a1, w0, w1, f0, run, f1⟩ := runs i (by simpa [alloc.vec.Vec.deref] using hv)
       have f0end := (gt_arg_ok _ run).trans f1
