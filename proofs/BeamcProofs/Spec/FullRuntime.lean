@@ -777,7 +777,7 @@ theorem bitstringSizeArgs_matchCtx {address : Nat} {ctx : MatchCtx} (process : P
 elements or bits, which takes at least 2^56 bytes, and the user address space of every supported target is at most
 2^56 bytes, which also hold the code and the heap (a fact about the hardware, not derived from the machine model);
 an integer past the bignum limit (`intFits`), where an operation raises `system_limit` instead of building it; a
-double that is not finite, which beamrt is trusted not to make a float term (`U-RT-FLOAT-FINITE`, TCB_UNTESTED:
+double that is not finite, which beamrt is trusted not to make a float term (R-RT-FLOAT-FINITE, `TCB-ORACLE`:
 `enif_make_double`, the external term format, binary matching and float arithmetic refuse it). -/
 def oversized (process : Process World) (args : List FullVal) : Bool :=
   match bitstringSizeArgs process args with
