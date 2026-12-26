@@ -50,6 +50,11 @@ main() ->
     ok = receive {o, 1} -> ok end,
     %% messages that come between a peek and the wait after it (a race, so often)
     polling(Me, 150),
+    %% messages that come while each wait is suspended, one of them as its time is over: every wait ends
+    storm(Me, 100),
+    [pause(1) || _ <- lists_seq(1, 10)],
+    [receive never -> no after t(1) -> ok end || _ <- lists_seq(1, 10)],
+    [receive s -> ok end || _ <- lists_seq(1, 100)],
     erlang:display(sfrecv_done).
 
 t(T) -> T.
@@ -65,6 +70,8 @@ later_prio(To, T, Msg) -> spawn(fun() -> pause(T), erlang:send(To, Msg, [priorit
 polling(Me, N) ->
     spawn(fun() -> [begin pause(1), Me ! {n, K} end || K <- lists_seq(1, N)] end),
     poll(N, 0).
+
+storm(Me, N) -> spawn(fun() -> [begin Me ! s, erlang:yield() end || _ <- lists_seq(1, N)] end).
 
 poll(0, _) -> ok;
 poll(N, I) ->

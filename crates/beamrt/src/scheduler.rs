@@ -4727,7 +4727,9 @@ pub(crate) fn pause_recv_timer(process: &mut Process) {
 /// `timeout_ms < 0` means `infinity`; 0 times out at once, without looking for new messages. What
 /// counts as come is [`crate::mailbox::MsgQueue::wait_is_over`]'s. The poll a wait begins with, where no
 /// scan came to its end before, always suspends: also when the timer, that of the wait a message has just
-/// ended, is over ([`park_process`] then has the process run again at once).
+/// ended, is over ([`park_process`] then has the process run again at once). At any other poll a timer
+/// that is over ends the wait, also when a message has come (OTP 29.1.2): otherwise one that comes each
+/// time while the process is suspended would keep it from ever ending.
 pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
     fetch_signals(p);
     if p.pending_exit.is_some() {
@@ -4740,14 +4742,10 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
         p.mbox.reset();
         return 0;
     }
-    let begins = p.mbox.wait_begins();
-    if !begins && p.mbox.wait_is_over() {
-        return 1;
-    }
     let sh = p.shared();
-    match p.recv_timer {
-        Some(g) => {
-            if !begins && sh.timed_out.load(Ordering::SeqCst) == g {
+    if !p.mbox.wait_begins() {
+        match p.recv_timer {
+            Some(g) if sh.timed_out.load(Ordering::SeqCst) == g => {
                 // The timer fired: the wheel no longer holds it.
                 p.recv_timer = None;
                 p.recv_timer_at = (0, NO_TIMER);
@@ -4755,27 +4753,32 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
                 p.mbox.reset();
                 return 0;
             }
-        }
-        None => {
-            let timeout = p
-                .paused_recv_ms
-                .take()
-                .or_else(|| u64::try_from(timeout_ms).ok());
-            if let Some(timeout) = timeout {
-                // (No time was left when the wait was suspended.)
-                if timeout == 0 && !begins {
-                    p.mbox.reset();
-                    return 0;
-                }
-                let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
-                p.recv_timer = Some(g);
-                let deadline = runtime().now_ms_up().saturating_add(timeout);
-                #[cfg(target_arch = "wasm32")]
-                let deadline = deadline.min(NO_TIMER_DEADLINE - 1);
-                p.recv_timer_deadline = deadline;
-                let sched = current_scheduler(p);
-                p.recv_timer_at = (sched.id, sched.add_recv_timer(deadline, p.id, g));
+            // No time was left when the process was suspended (`pause_recv_timer`).
+            None if p.paused_recv_ms == Some(0) => {
+                p.paused_recv_ms = None;
+                p.mbox.reset();
+                return 0;
             }
+            _ => {}
+        }
+        if p.mbox.wait_is_over() {
+            return 1;
+        }
+    }
+    if p.recv_timer.is_none() {
+        let timeout = p
+            .paused_recv_ms
+            .take()
+            .or_else(|| u64::try_from(timeout_ms).ok());
+        if let Some(timeout) = timeout {
+            let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            p.recv_timer = Some(g);
+            let deadline = runtime().now_ms_up().saturating_add(timeout);
+            #[cfg(target_arch = "wasm32")]
+            let deadline = deadline.min(NO_TIMER_DEADLINE - 1);
+            p.recv_timer_deadline = deadline;
+            let sched = current_scheduler(p);
+            p.recv_timer_at = (sched.id, sched.add_recv_timer(deadline, p.id, g));
         }
     }
     p.yield_reason = Y_WAIT;

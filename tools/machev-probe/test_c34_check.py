@@ -66,6 +66,7 @@ RIGHT = [
     ("no clauses, one fetched as the wait began", call("RecvWait", q((), (4,), co=4), q((), (4, 7), co=4), 1, timeout=T5, polls=(BLOCK, 1))),
     ("no clauses, a message came", call("RecvWait", q((), (4,), co=4), q((), (4, 7), co=4), 0, timeout=T5, polls=(BLOCK, 0))),
     ("queued since the look", call("RecvWait", q((), (4, 7), co=7, peeked=3), q((), (4, 7), co=7), 0, timeout=T5, polls=(0,))),
+    ("times out over an unseen message, the time was over", call("RecvWait", END, q((), (4, 5, 7), co=4), 1, timeout=T5, polls=(BLOCK, 1))),
 ]
 WRONG = [  # (name, call, a clause that must be red)
     ("peek skips a message", call("RecvPeek", q((), (4, 5), co=4), q((), (4, 5), co=5, peeked=1), w(5)), "cursor"),
@@ -107,7 +108,6 @@ WRONG = [  # (name, call, a clause that must be red)
     ("peek nothing, the end not noted", call("RecvPeek", SEEN, SEEN, NV), "end"),
     ("infinite wait times out", call("RecvWait", END, q((), (4, 5), co=4), 1, timeout=INF, polls=(BLOCK, 1)), "timed out"),
     ("no `after` times out", call("RecvWait", END, q((), (4, 5), co=4), 1, polls=(BLOCK, 1)), "timed out"),
-    ("times out over an unseen message", call("RecvWait", END, q((), (4, 5, 7), co=4), 1, timeout=T5, polls=(BLOCK, 1)), "timed out"),
     ("times out at once without a look", call("RecvWait", q((), (4,), co=4), q((), (4,), co=4), 1, timeout=T5, polls=(1,)), "timed out"),
     ("times out, the scan not reset", call("RecvWait", END, SEEN, 1, timeout=T5, polls=(BLOCK, 1)), "cursor"),
     ("wait changes a term", call("RecvWait", END, q((), (4, 5, 7), co=7, words={4: (w(40), "t9")}), 0, polls=(BLOCK, 0)), "queue"),
@@ -149,7 +149,7 @@ def main():
         if fails or bool(stats[("rt.RecvWait", "c34-undecided")]) != und or bool(stats[("rt.RecvWait", "c34")]) == und:
             print("FAIL no atom table, timeout %s: %s" % (name, fails)); bad += 1
     rows = collections.Counter(k for _, e in RIGHT for (_, k) in run(e)[0] if k.startswith("c34-row:"))
-    if sorted(rows.values()) != [1, 1, 1, 2, 2, 4]:
+    if sorted(rows.values()) != [1, 1, 1, 2, 2, 5]:
         print("FAIL the cases RowSem has no step for: %s" % dict(rows)); bad += 1
     if bad:
         sys.exit(1)

@@ -518,7 +518,11 @@ fn e2e_a_wait_without_a_scan_is_woken_by_new_messages_alone() {
             "e2e_recv_wake",
             oracle,
         );
-        assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+        // (With one scheduler a sender runs each time the process that waits is suspended.)
+        for schedulers in ["1", "4"] {
+            let out = run_exe(&exe, &[("BEAMRT_SCHEDULERS", schedulers)]);
+            assert_eq!(lines(&out), lines(&expected), "BEAMRT_SCHEDULERS={schedulers}");
+        }
     }
 }
 

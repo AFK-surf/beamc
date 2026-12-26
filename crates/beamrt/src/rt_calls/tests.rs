@@ -1818,33 +1818,45 @@ fn a_timer_is_never_early() {
     });
 }
 
-/// A wait whose time is over looks for messages first: one that came since the wait began goes before the
-/// timer, and only when there is none is the wait over, with the scan back at the start. (OTP 29.1.2 takes the timeout: `docs/OTP29_CONFORMANCE.md`, A message
-/// after a timeout.)
+/// A timer that is over ends the wait, also when a message has come since it began (OTP 29.1.2): the message
+/// is there for the next receive. Only the poll a wait begins with suspends all the same, once, so messages
+/// that keep coming do not keep a wait from ending.
 #[test]
-fn a_message_goes_before_a_timer_that_is_over() {
-    in_a_process_alone("rt_calls::tests::a_message_goes_before_a_timer_that_is_over", |p| {
+fn a_timer_that_is_over_goes_before_a_message() {
+    in_a_process_alone("rt_calls::tests::a_timer_that_is_over_goes_before_a_message", |p| {
         furnish(p);
         let wait = beamrt_recv_wait_thunk as *const ();
+        let send = |p: &Process, i| scheduler::send(None, p.pid(), Eterm::small(i), false).ok().unwrap();
+        for scanned in [false, true] {
+            clear_mailbox(p);
+            if scanned {
+                assert_eq!(p.mbox.peek(), None);
+            }
+            scheduler::recv_wait_body(p, 1);
+            let timer = p.recv_timer.unwrap();
+            while p.shared().timed_out.load(Ordering::SeqCst) != timer {
+                call(p, beamrt_yield_thunk as *const (), [0; 3]);
+            }
+            send(p, 7);
+            let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(1).0, 0, 0]));
+            assert_eq!((answer, seen.events), (1, vec![]));
+            assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "recv_timer", "signals", "wait_generation"]);
+            assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+        }
+        // A wait that a message ended before its time: the next has the same timer. It is over when that wait
+        // begins, which suspends once, and a message comes meanwhile.
         clear_mailbox(p);
         scheduler::recv_wait_body(p, 1);
+        send(p, 8);
+        assert_eq!(scheduler::recv_wait_body(p, 1), 1);
         let timer = p.recv_timer.unwrap();
         while p.shared().timed_out.load(Ordering::SeqCst) != timer {
             call(p, beamrt_yield_thunk as *const (), [0; 3]);
         }
-        scheduler::send(None, p.pid(), Eterm::small(7), false).ok().unwrap();
-        let look = |p: &mut Process, events: &[Event], changed: &[&str]| {
-            let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(1).0, 0, 0]));
-            assert_eq!((seen.events.as_slice(), seen.changed.as_slice()), (events, changed));
-            answer
-        };
-        assert_eq!(look(p, &[], &["mailbox", "mailbox_scan", "signals"]), 0);
-        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
-        p.mbox.advance();
-        // The next is a new wait with the same timer: it suspends once before its time is up.
-        let waited = [Event::SwitchedOut(crate::process::Y_WAIT)];
-        assert_eq!(look(p, &waited, &["mailbox_scan", "recv_timer", "wait_generation"]), 1);
-        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+        assert_eq!(scheduler::recv_wait_body(p, 1), BLOCK);
+        send(p, 9);
+        assert_eq!(scheduler::recv_wait_body(p, 1), 0);
+        assert_eq!(p.mbox.terms().collect::<Vec<_>>(), [8, 9].map(Eterm::small));
     });
 }
 
@@ -2633,15 +2645,12 @@ fn commute_body(p: &mut Process) {
         }
     }
     if !module.starts_with("control") {
-        // The messages end this wait, before a timer that is over. The next has the same timer and suspends
-        // once all the same.
-        assert_eq!(scheduler::recv_wait_body(p, time), 1, "{module}:{name}: the wait");
-        assert_eq!(scheduler::recv_wait_body(p, time), BLOCK, "{module}:{name}: the next wait");
-        // (Where the clock was stopped, the timer is a new one with the time that was left, here none.)
-        let fired = p.shared().timed_out.load(Ordering::SeqCst) == p.recv_timer.unwrap();
-        assert_eq!(fired || p.recv_timer_deadline <= scheduler::runtime().now_ms_up(), over, "{module}:{name}: its time");
-        if fired {
-            assert_eq!(scheduler::recv_wait_body(p, time), 0, "{module}:{name}: the next wait is over");
+        // A time that is over ends this wait, else the messages do. The next has the same timer.
+        assert_eq!(scheduler::recv_wait_body(p, time), u64::from(!over), "{module}:{name}: the wait");
+        if !over {
+            assert_eq!(scheduler::recv_wait_body(p, time), BLOCK, "{module}:{name}: the next wait");
+            assert_ne!(p.shared().timed_out.load(Ordering::SeqCst), p.recv_timer.unwrap(), "{module}:{name}: its time");
+            assert!(p.recv_timer_deadline > scheduler::runtime().now_ms_up(), "{module}:{name}: its time");
         }
     }
 }
