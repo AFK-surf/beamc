@@ -446,10 +446,11 @@ const CLOSURE: CutSample = CutSample {
     local_funs: true,
 };
 
-/// The sample on x86-64, built by the production driver as `beamc --certified --cut-switch` builds it:
-/// the oracle's certificates, Route B's check in core, the object written under the certified build's
-/// checks of its bytes.
-fn lean_cut(raw: &[u8], sample: &CutSample) -> String {
+/// `raw` on x86-64, built by the production driver as `beamc --certified --cut-switch` builds it: the
+/// oracle's certificates, Route B's check in core, the object written under the certified build's checks
+/// of its bytes. The image, the object's tables read back from its bytes, and the object's data view.
+/// `local_funs`: whether the object has local fun rows.
+fn cut_object(raw: &[u8], local_funs: bool) -> (encode::CompiledProgram, object_tables::ObjTables, encode::CompiledProgram) {
     let target = Target::LinuxX86_64;
     let build = || {
         beamc_driver::compile_beams_timed(&[raw], target, true, None, &mut beamc_driver::Timings::default())
@@ -470,8 +471,14 @@ fn lean_cut(raw: &[u8], sample: &CutSample) -> String {
     assert_eq!(back.relocs, out.relocs, "the object's .rela.text is the image's relocations");
     assert_eq!(back.atoms, out.atom_table, "the object's atoms are the image's");
     assert_eq!(back.exports.as_ref(), Some(&exports(&out)), "the object's export rows are the image's");
-    assert_eq!(back.local_funs.is_empty(), !sample.local_funs, "the object's local fun rows");
+    assert_eq!(back.local_funs.is_empty(), !local_funs, "the object's local fun rows");
     let dv = beamc_core::encode::verify::objfile::data_view(&written).expect("the object's data view").data;
+    (out, back, dv)
+}
+
+/// The sample's Lean file (`cut_object`).
+fn lean_cut(raw: &[u8], sample: &CutSample) -> String {
+    let (out, back, dv) = cut_object(raw, sample.local_funs);
     let mut s = String::new();
     let CutSample { name, beam, namespace, about, .. } = sample;
     write!(
@@ -504,6 +511,127 @@ fn lean_cut(raw: &[u8], sample: &CutSample) -> String {
         writeln!(s, "def localFuns{name} : List ((Nat × Nat × Nat) × Nat) := [{}]", rows.join(", ")).unwrap();
     }
     write!(s, "\nend BeamcProofs.{namespace}\n").unwrap();
+    s
+}
+
+/// A Mach op as a Lean `mach.MachOp` literal; the ops the save-slot sample has.
+fn op(o: &mach::MachOp) -> String {
+    use mach::MachOp as M;
+    match *o {
+        M::Label(l) => format!(".Label {l}#u32"),
+        M::MovRR { dst, src } => format!(".MovRR {dst}#u8 {src}#u8"),
+        M::MovRI { dst, imm } => format!(".MovRI {dst}#u8 {imm}#u64"),
+        M::Load { dst, base, off } => format!(".Load {dst}#u8 {base}#u8 ({off})#i32"),
+        M::Store { src, base, off } => format!(".Store {src}#u8 {base}#u8 ({off})#i32"),
+        M::Lea { dst, base, off } => format!(".Lea {dst}#u8 {base}#u8 ({off})#i32"),
+        M::AluRR { op, dst, src } => format!(".AluRR .{op:?} {dst}#u8 {src}#u8"),
+        M::AluRI { op, dst, imm } => format!(".AluRI .{op:?} {dst}#u8 ({imm})#i32"),
+        M::CmpRR { a, b } => format!(".CmpRR {a}#u8 {b}#u8"),
+        M::CmpRI { a, imm } => format!(".CmpRI {a}#u8 ({imm})#i32"),
+        M::Jmp { label } => format!(".Jmp {label}#u32"),
+        M::Jcc { cond, label } => format!(".Jcc .{cond:?} {label}#u32"),
+        M::CallFunc { func, safepoint } => format!(".CallFunc {func}#u32 {safepoint}#u32"),
+        M::CallRt { sym, safepoint } => format!(".CallRt .{sym:?} {safepoint}#u32"),
+        M::GrowStack { frame } => format!(".GrowStack {frame}#u32"),
+        M::FrameEnter { frame } => format!(".FrameEnter {frame}#u32"),
+        M::FrameExit { frame } => format!(".FrameExit {frame}#u32"),
+        M::TailJmpInd { reg } => format!(".TailJmpInd {reg}#u8"),
+        M::Ret => String::from(".Ret"),
+        M::Trap => String::from(".Trap"),
+        ref other => panic!("the sample has {other:?}: print it here"),
+    }
+}
+
+/// The selected program as a Lean `mach.PhysMachProgram` literal, one definition per function.
+fn mach_program(s: &mut String, name: &str, p: &PhysMachProgram) {
+    assert!(p.literals.is_empty() && p.on_load.is_empty() && p.records.is_empty(), "print these too");
+    for (i, f) in p.functions.iter().enumerate() {
+        assert!(f.jump_tables.is_empty() && f.prims.is_empty(), "print these too");
+        let ops: Vec<String> = f.ops.iter().map(op).collect();
+        let lines: Vec<String> = ops.chunks(6).map(|c| c.join(", ")).collect();
+        let points: Vec<String> =
+            f.safepoints.iter().map(|q| format!("{{ line := {}#u32, roots := {} }}", q.line, roots(&q.roots))).collect();
+        let homes: Vec<String> = f
+            .regalloc
+            .assignments
+            .iter()
+            .map(|(v, l)| match l {
+                witness::PhysLoc::Reg(r) => format!("({}#u32, .Reg {r}#u8)", v.0),
+                witness::PhysLoc::SpillSlot(o) => format!("({}#u32, .SpillSlot ({o})#i32)", v.0),
+            })
+            .collect();
+        let fun = &p.atom_table[f.fun_atom as usize];
+        writeln!(s, "/-- `{fun}/{}`, selected. -/", f.arity).unwrap();
+        writeln!(s, "def mach{name}{i} : BeamcCore.Mach.mach.PhysMachFunction where").unwrap();
+        writeln!(s, "  id := {}#u32\n  mod_atom := {}#u32\n  fun_atom := {}#u32", f.id.0, f.mod_atom, f.fun_atom).unwrap();
+        writeln!(s, "  arity := {}#u16\n  nparams := {}#u32\n  nrets := {}#u32", f.arity, f.nparams, f.nrets).unwrap();
+        writeln!(s, "  frame_size := {}#u32\n  saved_csr_mask := {}#u8", f.frame_size, f.saved_csr_mask).unwrap();
+        writeln!(s, "  num_labels := {}#u32", f.num_labels).unwrap();
+        writeln!(s, "  ops := alloc.vec.Vec.from [\n    {}] (by scalar_tac)", lines.join(",\n    ")).unwrap();
+        writeln!(s, "  jump_tables := alloc.vec.Vec.new _").unwrap();
+        writeln!(s, "  safepoints := alloc.vec.Vec.from [\n    {}] (by scalar_tac)", points.join(",\n    ")).unwrap();
+        writeln!(s, "  regalloc := {{\n    func := {}#u32, frame_size := {}#u32,", f.regalloc.func.0, f.regalloc.frame_size).unwrap();
+        writeln!(s, "    assignments := alloc.vec.Vec.from [{}] (by scalar_tac) }}", homes.join(", ")).unwrap();
+        writeln!(s, "  regalloc_source := .{:?}\n  prims := alloc.vec.Vec.new _\n", f.regalloc_source).unwrap();
+    }
+    let atoms: Vec<String> = p.atom_table.iter().map(|a| lean_string(a)).collect();
+    let funs: Vec<String> = (0..p.functions.len()).map(|i| format!("mach{name}{i}")).collect();
+    let exps: Vec<String> =
+        p.exports.iter().map(|(m, f, a, id)| format!("({m}#u32, {f}#u32, {a}#u32, {}#u32)", id.0)).collect();
+    writeln!(s, "/-- The selected program. -/\ndef mach{name} : BeamcCore.Mach.mach.PhysMachProgram where").unwrap();
+    writeln!(s, "  atom_table := alloc.vec.Vec.from [{}] (by scalar_tac)", atoms.join(", ")).unwrap();
+    writeln!(s, "  functions := alloc.vec.Vec.from [{}] (by scalar_tac)", funs.join(", ")).unwrap();
+    writeln!(s, "  exports := alloc.vec.Vec.from [{}] (by scalar_tac)", exps.join(", ")).unwrap();
+    writeln!(s, "  literals := alloc.vec.Vec.new _\n  on_load := alloc.vec.Vec.new _\n  records := alloc.vec.Vec.new _\n").unwrap();
+}
+
+/// The save-slot sample (`tests/fixtures/saveslot/saveslot.beam`): `g/2` saves the register that is a root of
+/// its caller `f/2` and may collect while its frame is up; `k/2` calls `beamrt_bif_cmp`. The object of
+/// `Top/R10/SaveSlotObject.lean`, with the selected program its code was encoded from and each safepoint's
+/// return address.
+fn lean_save_slot(raw: &[u8]) -> String {
+    let (out, back, dv) = cut_object(raw, false);
+    let (machp, staged, returns, _) = stages(raw, Target::LinuxX86_64);
+    assert_eq!(staged.text, out.text, "the stages reproduce the CUT build's text");
+    assert_eq!(staged.stack_maps, out.stack_maps, "the stages reproduce the CUT build's stack maps");
+    assert_eq!(staged.relocs, out.relocs, "the stages reproduce the CUT build's relocations");
+    assert_eq!(staged.atom_table, out.atom_table, "the stages reproduce the CUT build's atoms");
+    // What the sample is for.
+    let (f, g, k) = (&machp.functions[0], &machp.functions[1], &machp.functions[2]);
+    assert!(g.saved_csr_mask & 1 == 1, "g/2 saves callee-saved register 0");
+    let call = f.ops.iter().find_map(|o| match o {
+        mach::MachOp::CallFunc { func: 1, safepoint } => Some(*safepoint as usize),
+        _ => None,
+    });
+    let row = &f.safepoints[call.expect("f/2 calls g/2")].roots;
+    assert!(row.iter().any(|r| r.loc_kind == GcLocKind::PhysReg && r.reg_or_slot == 0), "its root is that register");
+    let calls = |f: &mach::PhysMachFunction, y| f.ops.iter().any(|o| matches!(o, mach::MachOp::CallRt { sym, .. } if *sym == y));
+    assert!(calls(g, mach::RtSym::GcAlloc), "g/2 may collect");
+    assert!(calls(k, mach::RtSym::BifCmp), "k/2 compares");
+    let mut s = String::new();
+    s.push_str(
+        "/-\nGENERATED by `crates/beamc-driver/tests/f0_compiled_data.rs` from\n\
+         `tests/fixtures/saveslot/saveslot.beam`; do not edit. The test checks this file byte for byte\n\
+         against the compiler's output on every run.\n\
+         \n\
+         The save-slot sample on x86-64, built by the production driver as `beamc --certified --cut-switch`\n\
+         builds it; the strict certified build refuses it (the test checks both). `tablesS`, `tablesObjS`\n\
+         and `viewObjS` are as in `Top/R10/CompiledData.lean`. `machS`: the selected program whose certified\n\
+         encoding has this text, these stack maps and these relocations. `returnsS`: per selected function,\n\
+         each safepoint's return address (`encode::verify::verify_encoded_safepoints`).\n-/\n",
+    );
+    s.push_str("import BeamcProofs.Top.ImageOf\nimport BeamcCore.Mach.Types\n\nnamespace BeamcProofs.Top.R10.SaveSlotData\n\n");
+    s.push_str("open Aeneas Aeneas.Std beamc_core BeamcProofs.Top BeamcCore.Verify\n\nset_option maxRecDepth 100000\n\n");
+    sample_tables(&mut s, "S", &out, &back, &dv);
+    s.push('\n');
+    mach_program(&mut s, "S", &machp);
+    let rets: Vec<String> = returns
+        .iter()
+        .map(|r| format!("[{}]", r.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")))
+        .collect();
+    writeln!(s, "/-- Per selected function, each safepoint's return address. -/").unwrap();
+    writeln!(s, "def returnsS : List (List Nat) := [{}]", rets.join(", ")).unwrap();
+    s.push_str("\nend BeamcProofs.Top.R10.SaveSlotData\n");
     s
 }
 
@@ -550,4 +678,22 @@ fn r10_compiled_data_is_the_cut_builds_output() {
 #[test]
 fn closure_compiled_data_is_the_cut_builds_output() {
     check_cut(&CLOSURE);
+}
+
+#[test]
+fn save_slot_data_is_the_cut_builds_output() {
+    let _one = CERTIFIED_BUILD.lock().unwrap_or_else(|e| e.into_inner());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let raw = std::fs::read(root.join("tests/fixtures/saveslot/saveslot.beam")).expect("saveslot.beam");
+    let generated = lean_save_slot(&raw);
+    let path = root.join("proofs/BeamcProofs/Top/R10/SaveSlotData.lean");
+    if std::env::var_os("BEAMC_F0_REGEN").is_some() {
+        std::fs::write(&path, &generated).expect("write");
+    }
+    let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        on_disk == generated,
+        "{} is stale: regenerate with BEAMC_F0_REGEN=1 cargo test -p beamc-driver --test f0_compiled_data",
+        path.display()
+    );
 }
