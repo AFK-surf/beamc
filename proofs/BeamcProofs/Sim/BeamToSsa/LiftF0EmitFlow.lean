@@ -2,7 +2,10 @@ import BeamcProofs.Sim.BeamToSsa.LiftF0EmitData
 import BeamcProofs.Sim.BeamToSsa.LiftHandlerStack
 
 /-! The lifter's emitters on the comparisons, `trim` and the opcodes that raise `error`: every row is
-an F0 row whatever the operands are, so `EmitOk` holds for any operand shape. -/
+an F0 row whatever the operands are, so `EmitOk` holds for any operand shape. With the tuple, list
+and type-test opcodes (`LiftF0EmitData.lean`) this is `emits_wide`, and with the admission table's
+cases (`emits_all`) the dispatcher on every instruction the certified build accepts
+(`lift_instr_f0`). -/
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
@@ -216,5 +219,49 @@ theorem emit_ifEnd {operands : beam.BeamInstr → Prop} : EmitOk ⟨73, operands
   obtain ⟨⟨r, s1⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
   have step := lift_ifEnd_f0 s input _ idx good noHandler _ raiseRun
   forward_state <;> exact step
+
+/-! ## Every accepted instruction -/
+
+/-- **The `emits` field of every opcode of `wideOps`.** -/
+theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ := by
+  intro op mem
+  simp only [wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl
+  iterate 15 exact emit_typeTest (by simp [typeTestOps])
+  · rw [show (58#u16 : U16).val = 58 by simp]; exact emit_testArity
+  · rw [show (159#u16 : U16).val = 159 by simp]; exact emit_isTaggedTuple
+  · exact emit_data (.inl rfl)
+  · exact emit_data (.inr (.inl rfl))
+  · exact emit_data (.inr (.inr (.inl rfl)))
+  · rw [show (162#u16 : U16).val = 162 by simp]; exact emit_getHd
+  · exact emit_data (.inr (.inr (.inr (.inl rfl))))
+  · exact emit_data (.inr (.inr (.inr (.inr rfl))))
+  iterate 6 exact emit_compare (by simp [compareOps])
+  · rw [show (136#u16 : U16).val = 136 by simp]; exact emit_trim
+  · exact emit_tagged (.inl rfl)
+  · rw [show (73#u16 : U16).val = 73 by simp]; exact emit_ifEnd
+  · exact emit_tagged (.inr (.inl rfl))
+  · exact emit_tagged (.inr (.inr rfl))
+
+/-- One accepted instruction keeps the rows good and the frame. A raise may be in any
+block (`F0TermOk`), so `raiseAt` is not needed by any opcode. -/
+theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b : Usize)
+    (code : ∀ ins ∈ input.m.code.val, Certified ins) (calls : CallsDirect direct made input)
+    (good : Good direct made avoid rows s) (noHandler : s.hstack.val = [])
+    (raiseAt : ∀ ins, input.m.code.val[idx.val]? = some ins → ins.opcode = 2#u16 →
+      ∀ c, s.cur = some c → c.val = avoid) :
+    Post (FnLift.lift_instr s input idx b) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  have run' := run
+  unfold FnLift.lift_instr at run'
+  obtain ⟨ins, indexed, _⟩ := (bind_eq_ok _ _ _).mp run'
+  obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
+  have atIdx : input.m.code.val[idx.val]? = some ins := by
+    rw [insEq]; exact List.getElem?_eq_getElem inside
+  rcases code ins (insEq ▸ List.getElem_mem inside) with ⟨spec, mem, op, shape, _⟩ | ⟨mem, shape⟩
+  · exact emits_all spec mem s input idx b ins atIdx op shape calls good noHandler (raiseAt ins atIdx) _ run
+  · exact emits_wide _ mem s input idx b ins atIdx rfl shape calls good noHandler (raiseAt ins atIdx) _ run
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

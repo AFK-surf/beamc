@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.BeamToSsa.LiftF0EmitData
+import BeamcProofs.Sim.BeamToSsa.LiftF0EmitFlow
 import BeamcProofs.Sim.BeamToSsa.LiftHandlerOrigin
 
 /-! One block of an F0 function: its instructions keep F0 rows, its fall-through
@@ -103,7 +103,8 @@ theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins
   rcases h with h | ⟨mem, _⟩
   swap
   · simp only [LiftAdmit.wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;>
+    rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e |
+      e | e | e | e | e | e | e | e | e | e <;>
       rw [e] <;> decide
   rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
 
