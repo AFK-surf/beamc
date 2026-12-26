@@ -162,8 +162,8 @@ theorem prepared_no_handlers {input : LiftInput} {info : ssa.program.FuncInfo} {
   apply List.eq_nil_iff_forall_not_mem.mpr
   intro r member
   obtain ⟨j, ins, _, atJ, op, _⟩ := rows r member
-  have other := admitted_not_handler (code ins (List.mem_of_getElem? atJ))
-  rcases op with o | o <;> (rw [o] at other; exact absurd other (by decide))
+  have other := admitted_not_push (code ins (List.mem_of_getElem? atJ))
+  exact op.elim other.2 other.1
 
 /-! ## `lift_all` -/
 
@@ -179,13 +179,14 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     (infoAt : ∀ (i : Nat) ins, ready.fi.start.val ≤ i → i < ready.fi.end.val →
       input.m.code.val[i]? = some ins → ins.opcode = 2#u16 → i = ready.fi.info_idx.val)
     (noHandlers : ∀ (k : Nat) st, ready.entry_state.val[k]? = some (some st) → st.val = [])
+    (noPush : LiftHandlerOrigin.PushOk (fun _ => False) ready)
     (run : FnLift.lift_all ready input = ok (.Ok (), emitted)) :
     ∃ avoid, avoid ≠ 0 ∧ RowsOk direct made avoid emitted.blocks.val := by
   obtain ⟨start, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, _, walk⟩ := LiftLiteral.lift_all_start_run run
   have tables := LiftStartTables.lift_all_start_tables allocated arguments installed planned jump
   simp only [LiftStartTables.tables, Prod.mk.injEq] at tables
-  obtain ⟨_, _, sameStarts, sameEnds, sameLabels, sameEntries, _⟩ := tables
+  obtain ⟨sameBase, sameEffs, sameStarts, sameEnds, sameLabels, sameEntries, _⟩ := tables
   have numbersFit := LiftStartParams.schedule_numbers
     (LiftStartParams.entry_numbers allocated arguments installed numbersEmpty) planned
   obtain ⟨jumpNumbers, jumpWidth⟩ := LiftStartParams.entry_jump_numbers jump
@@ -392,9 +393,11 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
       obtain ⟨good, frame⟩ := ih
       have entries : state.entry_state = ready.entry_state :=
         (LiftEmissionEffects.function_emission_frame pre).entries.trans sameEntries
+      have table := LiftEmissionEffects.function_emission_effect_table pre
       have facts : BlockFacts direct made avoid input state b := by
         refine ⟨code, calls, fun y found => ?_, fun k y pos found present => ?_,
           fun pos i p q ins atP atQ low high atIns => ?_, fun k st held => noHandlers k st (entries ▸ held),
+          pushOk_congr noPush (table.1.trans sameBase) (table.2.trans sameEffs),
           ⟨ready.fi.info_idx.val, fun _ i p q ins atP atQ low high atIns => ?_⟩⟩
         · rw [frame.1] at found
           simp only [avoid, found, Option.getD_some]
@@ -484,7 +487,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
       rw [sameFi] at low high; exact f0.headLines i ins low high atIns)
     (fun i ins low high atIns isInfo => by
       rw [sameFi] at low high ⊢; exact f0.infoOnly i ins low high atIns isInfo)
-    (prepared_no_handlers prepared f0.code)
+    (prepared_no_handlers prepared f0.code) (prepared_no_push prepared f0.code)
     emission
   exact LiftF0Compact.compacted_f0 width compacted rows
 

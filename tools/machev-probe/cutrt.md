@@ -12,7 +12,8 @@ production build's images (`run.sh`). x86-64 only.
 ## Reading
 
 Run 51777054817 (2026-12-25), on main `d4d0fd288`; the lines of `cutcmp`: run 51930169330 (2026-12-26), on main
-`e6cbd4594` with `BifCmp` admitted (#2406). Calls are the ones compiled code makes.
+`e6cbd4594` with `BifCmp` admitted (#2406); the lines of `cutord`: run 52010362012 (2026-12-26), on the change that admits
+`is_lt` and `is_ge` (#2429). Calls are the ones compiled code makes.
 
 | entry | strict | `--cut-switch` | program |
 |---|---|---|---|
@@ -31,7 +32,9 @@ Run 51777054817 (2026-12-25), on main `d4d0fd288`; the lines of `cutcmp`: run 51
 | `ApplyMfaPacked` | refused | 1, 1 | `cutbad` (the same builtin, raising `badarg` to a frame) |
 | `ApplyMfaPacked` | refused | 1, 0 | `cutrows` (`erlang:halt/2`) |
 | `ApplyMfaPacked` | refused | 6, 5 | `cutcmp` (`erlang:get_module_info/2` 5 times, `erlang:halt/2`) |
+| `ApplyMfaPacked` | refused | 3, 2 | `cutord` (the same: twice, `erlang:halt/2`) |
 | `BifCmp` | refused | 3, 3 | `cutcmp` (`=:=`) |
+| `BifCmp` | refused | 6, 6 | `cutord` (`<` 3 times, `>=` 3 times) |
 
 0 failed clauses. What is judged at a return: C1, C2, C4, C5 (SP, ctx, saved registers), C20, C22, C24, C27, C31, C33, and A1
 (no exit pending); at `Yield` and the two builtin thunks also C18 (the stack outside the root slots) and C36; at
@@ -58,10 +61,13 @@ no handler, so the code leaves it. **A raise into a handler of the calling funct
 **What `BifCmp` is measured on.** `cutcmp` makes 3 calls, all `=:=` on terms on the heap: two lists of one value (tuples, a float, a
 binary, bignums, an improper list), two lists whose first pairs differ, two binaries of one value. C29 compared each answer with the
 model's: 2 equal, 1 not, none undecided. The two calls on lists took the slow path (on the scheduler's stack); the one on binaries is
-answered before it. An answer that C29 leaves undecided, or no equal or no unequal one, makes the program not measured (exit 2).
-Two things are **not measured on a certified image**:
-- **An order (`<`, `>=`).** Read in the source, not run: `is_lt` and `is_ge` are not in `CERTIFIED_OPCODES`, so no build takes a
-  function with one. The program for it is due with the change that admits them (#2429).
+answered before it. `cutord` makes 6 calls, `<` and `>=` each on two such lists of one value, on `{List, 1}` and `{List, 2}`, and on
+these the other way round, so the answer comes after the whole lists. C29 compared each answer with the model's: 2 less, 2 equal,
+2 greater, none undecided; all 6 took the slow path. No order here is decided by two atoms: C29 cannot order an atom whose name
+is not in the image's atom table. An answer that C29 leaves undecided, or one the program is there for that no call gave
+(`cutrt.py`, `CMP_ANSWERS`: equal and unequal for `cutcmp`; less, equal and greater for `cutord`), makes the program not
+measured (exit 2).
+One thing is **not measured on a certified image**:
 - **A map.** Run (51928905048): `--cut-switch` refuses a function that takes a literal's address, a map's too (`cut_check`, code 73).
   Read in the source: no instruction that makes a map is in `CERTIFIED_OPCODES`, and a map in a module's attributes is refused
   (`reflection_etf::allowed`). Two maps, flat and hashed, equal and not, are compared on the production build's image only
@@ -71,13 +77,13 @@ Two things are **not measured on a certified image**:
 
 | entry | the build refuses a function that needs it for |
 |---|---|
-| `GcAlloc` | strict only: `linear_check` refuses a function that allocates. With `--cut-switch` the build accepts one (`crates/beamc-bench/tests/cut_gc_alloc.rs`); no image of this probe has one yet |
+| `GcAlloc` | strict only: `linear_check` refuses a function that allocates. With `--cut-switch` the build accepts one (`crates/beamc-bench/tests/cut_gc_alloc.rs`); no image of this probe calls it yet (`cutord` has the call, and the room was there each time) |
 | `MakeFun` | on that run, the relocation, and an instruction outside the allowlist (`narrow:instr`). Since then both are admitted; see below |
 | `BifAdd`, `BifSub` | a relocation to the entry's thunk that the machine model does not have (`unmodeled_relocs`), and an instruction outside the allowlist (`narrow:instr`). With `--cut-switch` the selection check accepts the function itself |
 | `ApplyFun`, `ApplyMfa`, `BifMul`, `RecvPeek`, `RecvNext`, `RecvWait`, `RecvRemove`, `Prim`, `BsStartMatch`, `BsMatch` | the relocation, and with `--cut-switch` no certificate for the call (`no-cert:op:CallRt`) |
 | `Send`, `FlatMapPut1`, `FlatMapGet1` | the relocation, and with `--cut-switch` no certificate (`check_mach:END`, `native-thunk`) |
 | `BifDiv`, `BifRem` | nothing: no instruction of the compiler calls them (`div` and `rem` go through `CallBifDirect`) |
-| `BifCmp` | strict only: `linear_check` refuses `cutcmp.erl` (`CallDirect`), and a function that compares by itself (`Prim`) |
+| `BifCmp` | strict only: `linear_check` refuses `cutcmp.erl` and `cutord.erl` (`CallDirect`), and a function that compares by itself (`Prim`) |
 | `GrowStack`, `Yield` | strict only: `linear_check` refuses `cutrows.erl` (`Prim`) and, for `GrowStack`, `cutheap.erl` (`CallDirect`) |
 
 **`MakeFun` is admitted with `--cut-switch` and was not on the run above.** `cutfun.erl` makes local funs and never calls

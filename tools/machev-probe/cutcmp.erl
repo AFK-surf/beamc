@@ -1,7 +1,7 @@
 %% cutrt.sh's program for a comparison's slow path, under --cut-switch: `=:=` on two terms of unknown type that are not one
-%% word (BifCmp). The build takes no literal but an atom, a small integer and [], and no instruction that makes a term, so the
-%% operands come from a builtin that makes a new term at each call. None is a map: the build refuses one in an attribute too
-%% (ATTR-MAP). A wrong answer ends in a clause that does not match: Raise. No function has two calls before its
+%% word (BifCmp). The build takes the address of no literal, so no term with a float, a binary or a bignum in it is written in
+%% the code: the operands come from a builtin that makes a new term at each call. None is a map: the build refuses one in an
+%% attribute too (ATTR-MAP). A wrong answer ends in a clause that does not match: Raise. No function has two calls before its
 %% last one, as in cutheap.
 -module(cutcmp).
 -export([main/0]).
