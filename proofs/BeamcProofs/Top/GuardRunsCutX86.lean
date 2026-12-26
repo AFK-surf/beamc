@@ -58,8 +58,9 @@ theorem guardRunsX86_of_walk {World : Type} {prod : Production} {raw : List (Sli
   obtain ⟨_, _, _, cs, -, -⟩ := run
   intro final out w sites steps rets enc call process s0 lowered point pr built entered safe boot
   have owed := walk final out w sites steps rets enc call process s0 lowered point pr built entered safe boot
+  obtain ⟨f, named, init⟩ := boot.init
   exact guardRuns_instX86 cs certified_cutMode cutSwitch_cutMode enc.layout enc.text
     enc.stackMaps enc.agrees enc.landing enc.progOf
-    (xentries_inst cs certified_cutMode cutSwitch_cutMode enc) boot owed.1 owed.2
+    (xentries_inst cs certified_cutMode cutSwitch_cutMode enc) (machFuncOfExport_lt named) init owed.1 owed.2
 
 end BeamcProofs.Top.CutGuardX86

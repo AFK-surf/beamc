@@ -27,7 +27,7 @@ open BeamcProofs.Spec.FullSsa.Frame
 open BeamcProofs.Opt.Extracted.CoreToFullSsa
 open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal
 open BeamcProofs.Opt.Extracted.Pipeline (replaceFunction)
-open BeamcProofs.Opt.FullPassSound (ProgramReachable)
+open StepExt (StartReachable)
 open Outer Pad Rows3 Congr Twin Sites LinkCongr ProgramLevel Dispatch Step Chain Chains Code PointsExt
 open BeamcProofs.Refine.FrameTargets (Lands LocalAt ContIn FrameIn frameStep_lands Entries
   localTargets callTargets)
@@ -955,9 +955,9 @@ theorem step_good {st st' : State World} {tr : Trace} (good : Good s hT ff runti
 
 include nh hverify extNone hU in
 /-- **Every reachable state of `U` is `Good`.** -/
-theorem reach_good {st : State World} (hr : ProgramReachable runtime UU st) : Good s hT ff runtime st := by
+theorem reach_good {st : State World} (hr : StartReachable runtime UU st) : Good s hT ff runtime st := by
   induction hr with
-  | entry call process point _ _ =>
+  | start =>
     exact ⟨⟨fun _ h => (by simp [State.initial] at h), fun _ _ h => (by simp [State.initial] at h)⟩,
       fun _ h => (by simp [State.initial] at h)⟩
   | next _ hs ih => exact (step_good hU nh hverify extNone ih (.inl hs)).1
@@ -965,7 +965,7 @@ theorem reach_good {st : State World} (hr : ProgramReachable runtime UU st) : Go
 
 include hT ff nh hverify extNone hU in
 /-- **`SplitCodeExt.inv`.** -/
-theorem inv_ok : ∀ st, ProgramReachable runtime UU st → Scrub.Inv (In := In p sl u) (F := F f g) st := by
+theorem inv_ok : ∀ st, StartReachable runtime UU st → Scrub.Inv (In := In p sl u) (F := F f g) st := by
   intro st hr
   have gd := reach_good (hT := hT) (ff := ff) hU nh hverify extNone hr
   refine ⟨fun hd mem => same_of_sameFn hU (gd.1.1 hd mem).1, fun c hc => ?_⟩
@@ -975,7 +975,7 @@ theorem inv_ok : ∀ st, ProgramReachable runtime UU st → Scrub.Inv (In := In 
 
 include nh hverify extNone hU in
 /-- **`SplitCodeExt.landOk`.** -/
-theorem landOk_ok : ∀ st, ProgramReachable runtime UU st → ∀ (pr : Process World) e tr st',
+theorem landOk_ok : ∀ st, StartReachable runtime UU st → ∀ (pr : Process World) e tr st',
     ({ st with process := pr } : State World).raise e = .next tr st' →
     ∀ c, ChainsExt.chainsOf s hT ff runtime c → ¬ c.Interior st'.frame.point := by
   intro st hr pr e tr st' h c hc hint
@@ -984,7 +984,7 @@ theorem landOk_ok : ∀ st, ProgramReachable runtime UU st → ∀ (pr : Process
 
 include nh hverify extNone hU in
 /-- **`SplitCodeExt.entry`.** -/
-theorem entry_ok : ∀ st st' tr, ProgramReachable runtime UU st →
+theorem entry_ok : ∀ st st' tr, StartReachable runtime UU st →
     (FullSsa.step runtime UU st = .next tr st' ∨ FullSsa.step runtime UU st = .blocked tr st') →
     ∀ c, ChainsExt.chainsOf s hT ff runtime c → c.Interior st'.frame.point → c.InRange st.frame.point := by
   intro st st' tr hr hs c hc hint
