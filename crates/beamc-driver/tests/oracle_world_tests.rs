@@ -166,10 +166,10 @@ fn run(exe: &Path, var: &str, value: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    // A case that never ends is a wrong answer, not a stuck job.
+    // A case that never ends is a wrong answer, not a stuck job. (All of them take 40 s to 135 s of a debug build, by how busy the machine is.)
     let (pid, done) = (child.id(), std::sync::mpsc::channel::<()>());
     let watch = std::thread::spawn(move || {
-        if done.1.recv_timeout(std::time::Duration::from_secs(120)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+        if done.1.recv_timeout(std::time::Duration::from_secs(400)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
             let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
         }
     });

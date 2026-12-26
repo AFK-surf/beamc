@@ -721,11 +721,31 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "self", 1),
         ("lists", "hd", 1),
         ("ets", "self", 0),
+        ("erlang", "list_to_existing_atom", 1),
+        ("erlang", "list_to_atom", 2),
+        ("erlang", "is_boolean", 1),
+        ("erlang", "bit_size", 1),
+        ("erlang", "-", 3),
+        ("erlang", "+", 1),
+        ("erlang", "+", 2),
+        ("erlang", "float_to_list", 2),
+        ("erlang", "binary_to_integer", 2),
+        ("ets", "last", 1),
+        ("ets", "prev", 2),
+        ("ets", "next", 1),
+        ("ets", "delete", 1),
+        ("ets", "delete_all_objects", 1),
+        ("ets", "match_delete", 2),
+        ("ets", "new", 1),
+        ("erlang", "make_ref", 1),
+        ("erlang", "erase", 0),
+        ("erlang", "erase", 1),
+        ("persistent_term", "erase", 1),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 51);
+    assert_eq!(ADMITTED.len(), 64);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name

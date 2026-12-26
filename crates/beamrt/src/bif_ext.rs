@@ -245,16 +245,18 @@ pub fn ets_member(p: &mut Process, x: &[Eterm]) -> BifResult {
     ))
 }
 
+/// `ets:delete/1`: it yields part-way through a large table (`ets:delete/2` does not, a function of its own).
+pub fn ets_delete_table(p: &mut Process, x: &[Eterm]) -> BifResult {
+    drain_ets(p, false, |p| {
+        let table = table(x[0])?;
+        Ok((
+            0,
+            ets::begin_delete_table(&table, caller(p)).map_err(ets_err)?,
+        ))
+    })
+}
+
 pub fn ets_delete(p: &mut Process, x: &[Eterm]) -> BifResult {
-    if x.len() == 1 {
-        return drain_ets(p, false, |p| {
-            let table = table(x[0])?;
-            Ok((
-                0,
-                ets::begin_delete_table(&table, caller(p)).map_err(ets_err)?,
-            ))
-        });
-    }
     table(x[0])?.delete(caller(p), x[1].0).map_err(ets_err)?;
     Ok(Eterm::TRUE)
 }

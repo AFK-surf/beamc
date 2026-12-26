@@ -1788,7 +1788,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 51] = [
+    const COVERED: [&str; 64] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -1840,6 +1840,19 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "erlang:list_to_binary/1",
         "erlang:hd/1",
         "erlang:self/0",
+        "erlang:list_to_atom/1",
+        "erlang:is_atom/1",
+        "erlang:byte_size/1",
+        "erlang:-/1",
+        "erlang:-/2",
+        "erlang:float_to_list/1",
+        "erts_internal:binary_to_integer/2",
+        "ets:first/1",
+        "ets:next/2",
+        "ets:delete/2",
+        "ets:delete_object/2",
+        "ets:new/2",
+        "erlang:make_ref/0",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -1977,6 +1990,29 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{hd_1,true}",
             "{hd_1_badarg,true}",
             "{self_0,true}",
+            "{list_to_atom_1,true}",
+            "{list_to_atom_1_bad,true}",
+            "{is_atom_1,true}",
+            "{byte_size_1,true}",
+            "{byte_size_1_bad,true}",
+            "{minus_1,true}",
+            "{minus_1_bad,true}",
+            "{minus_2,true}",
+            "{minus_2_bad,true}",
+            "{float_to_list_1,true}",
+            "{float_to_list_1_bad,true}",
+            "{binary_to_integer_2,true}",
+            "{ets_first_1,true}",
+            "{ets_first_1_bad,true}",
+            "{ets_next_2,true}",
+            "{ets_next_2_bad,true}",
+            "{ets_delete_2,true}",
+            "{ets_delete_2_bad,true}",
+            "{ets_delete_object_2,true}",
+            "{ets_delete_object_2_bad,true}",
+            "{ets_new_2,true}",
+            "{ets_new_2_bad,true}",
+            "{make_ref_0,true}",
             "{pt_put_2_map_key,true}",
             "{process_flag_2_trap_exit,true}",
             "{process_flag_2_message_queue_data,true}",
