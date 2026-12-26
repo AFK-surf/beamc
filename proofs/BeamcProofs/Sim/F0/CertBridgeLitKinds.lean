@@ -442,6 +442,17 @@ theorem loop_spec {lits : Slice ssa.LitNode} :
     have := (List.getElem?_eq_some_iff.mp hj).1
     exact closed j (by omega) x hj node hnd
 
+/-- `lit_kinds` admits only literals of the pool. -/
+theorem lit_kinds_lt {lits : Slice ssa.LitNode} {n : Std.U32} (h : mach_verify.cert.lit_kinds lits n = ok 0#u16) :
+    n.val < lits.val.length := by
+  unfold mach_verify.cert.lit_kinds at h
+  dsimp only at h
+  simp only [lift, bind_ok] at h
+  split at h
+  · simp at h
+  rename_i hlt
+  simpa [Slice.len, cast_usize] using hlt
+
 /-- **`lit_kinds` accepting** gives `LitKindsCovered` for a program whose literal arena is
 `lits`. -/
 theorem litKindsCovered_of_ok {p : ssa.SsaProgram} {n : Std.U32}

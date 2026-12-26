@@ -78,10 +78,33 @@ theorem gt_moved_words {ar : Arena} {ps : certcheck_mach.path_check.P} {v ep : U
   unfold certcheck_mach.path_check.moved_words
   kcrawl
 
-theorem gt_moved_is {ar : Arena} {ps : certcheck_mach.path_check.P} {v ep got : U32} {work : U64} :
-    GT ar (certcheck_mach.path_check.moved_is ar ps v ep got work) (fun x => x.2.1) := by
+theorem gt_moved_by_name {ar : Arena} {ps : certcheck_mach.path_check.P} {v ep got : U32} {work : U64} :
+    GT ar (certcheck_mach.path_check.moved_by_name ar ps v ep got work) (fun x => x.2.1) := by
   have j0 := @gt_moved_words
   have j1 := @gt_view_is
+  unfold certcheck_mach.path_check.moved_by_name
+  kcrawl
+
+theorem gt_word_carried {ar : Arena} {ps : certcheck_mach.path_check.P} {v ep got : U32} {work : U64} :
+    GT ar (certcheck_mach.path_check.word_carried ar ps v ep got work) (fun x => x.2.1) := by
+  have j0 := @gt_wexpand
+  have jl : ∀ {ar : Arena} {alive : alloc.vec.Vec U32} {now : certcheck_word.Lits} {work : U64} {y : U32},
+      GT ar (certcheck_mach.path_check.word_carried_loop ar v ep got work alive now y) (fun x => x.2.1) := by
+    intro ar alive now work y
+    unfold certcheck_mach.path_check.word_carried_loop
+    refine gt_loop (ga := fun (x : Arena × U64 × U32) => x.1) (gb := fun (y : Bool × Arena × U64) => y.2.1) _ ?_
+      (ar, work, y)
+    rintro ⟨ar1, w1, y1⟩
+    dsimp only
+    unfold certcheck_mach.path_check.word_carried_loop.body
+    kcrawl
+  unfold certcheck_mach.path_check.word_carried
+  kcrawl
+
+theorem gt_moved_is {ar : Arena} {ps : certcheck_mach.path_check.P} {v ep got : U32} {work : U64} :
+    GT ar (certcheck_mach.path_check.moved_is ar ps v ep got work) (fun x => x.2.1) := by
+  have j0 := @gt_moved_by_name
+  have j1 := @gt_word_carried
   unfold certcheck_mach.path_check.moved_is
   kcrawl
 

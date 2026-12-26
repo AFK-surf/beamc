@@ -496,7 +496,7 @@ theorem iter_facts (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
       obtain ⟨ea, es, -, rfl, er⟩ := e
       have hb' : certcheck_mach.branch_facts ar1 st1 cc (decide (i8 = 0#u32)) = ok (ar', st') := by
         rw [ea, es] at hb; exact hb
-      obtain ⟨-, t, z, e3⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb'
+      obtain ⟨-, t, z, tm, e3, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb'
       have k := (step_facts (substS R hs).1.1).2
       exact ⟨by rw [e3]; exact k, cur.step, cc, decide (i8 = 0#u32), by simp [h80], er.symm, cond, ar1, st1, hs, hb'⟩
   case h_6 hk =>
