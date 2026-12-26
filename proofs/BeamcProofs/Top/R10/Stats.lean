@@ -14,9 +14,10 @@ import BeamcProofs.Top.R10.SrcChecked
 * `f`'s frame grows the stack (`has_grow`), and `b` calls a builtin directly (`has_bif`). Of these two only the op is
   shown, not the producer's call at it.
 
-What it does not have is a heap allocation, so `StubStat.roomRegs` still holds of no op: the certified build's
-instruction allowlist has no op that allocates yet (`NARROW`). Nor does it take a literal's address (`noLit_r10`), and no
-literal has one here: `FnOwes.takes` and `lits` hold vacuously.
+It makes no closure, so `Stats.makeFun` holds of no call. What it does not have either is a heap allocation, so
+`StubStat.roomRegs` still holds of no op: the certified build's instruction allowlist has no op that allocates yet
+(`NARROW`). Nor does it take a literal's address (`noLit_r10`), and no literal has one here: `FnOwes.takes` and `lits`
+hold vacuously.
 
 The linked program is the model's (`linkR`): its code, frames, roots and names are the selected program's; the addresses
 of its functions are chosen here, no object is read. As at F0 the whole program is taken without a function-value table.
@@ -41,7 +42,7 @@ open BeamcProofs.Top BeamcProofs.Top.General
 open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst
 open BeamcProofs.Top.CutFollowedProg (runData calleeRow calleeRow_ok bifKeys_of)
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (programExt_exports_of_none)
-open BeamcProofs.Top.F0.CutStats (Stats fetchLocal_of_same fetchCommute_of_still rtAdmitted rt_of_all)
+open BeamcProofs.Top.F0.CutStats (Stats fetchLocal_of_same fetchCommute_of_still rtAdmitted rt_of_all noMakeFun no_makeFun)
 open BeamcProofs.Top.LoadsImageWitness (noLiterals)
 open BeamcProofs.Top.R10.Accepted (accepted_r10 raiseEnds raisesG raise_made)
 open BeamcProofs.Top.R10.Sample
@@ -198,6 +199,10 @@ theorem rt_r10 : ∀ ops ∈ linkR.funcs, ∀ op ∈ ops, rtAdmitted op = true :
   show ∀ ops ∈ machR.functions.val.map (·.ops.val), ∀ op ∈ ops, rtAdmitted op = true
   decide +kernel
 
+theorem noMakeFun_r10 : ∀ ops ∈ linkR.funcs, ∀ op ∈ ops, noMakeFun op = true := by
+  show ∀ ops ∈ machR.functions.val.map (·.ops.val), ∀ op ∈ ops, noMakeFun op = true
+  decide +kernel
+
 /-! ## The witness -/
 
 section
@@ -246,10 +251,13 @@ theorem stats_of_data {k : Usize}
   have U := CutCallers.ulensOf_ok linkR
   obtain ⟨dep, fl, code⟩ := CodeStaticCut.codeStatic_of_cut (World := Bool) (unpack := unpackMfa)
     (exportOf := exportR) h L.funcs L.frame L.mask L.roots L.xret L.flags
+  have prog := fun cm ma pw => progStat_of (rd := ⟨CutCallers.ulensOf linkR, cm, ma, pw⟩) h L A low_ssa ids_r10
+    wf_r10 (owes_r10 A) exports_r10 calleeRow_ok
   exact
     { x86 := rfl
-      prog := fun cm ma pw => progStat_of (rd := ⟨CutCallers.ulensOf linkR, cm, ma, pw⟩) h L A low_ssa ids_r10
-        wf_r10 (owes_r10 A) exports_r10 calleeRow_ok
+      prog := prog
+      makeFun := RtOutMakeFun.makeFunOk_of_none (prog (runData linkR).cm (runData linkR).ma (runData linkR).pw)
+        (no_makeFun noMakeFun_r10)
       code := ⟨dep, fl, code⟩
       rt := rt_of_all rt_r10
       callers := CutCallers.callersStat_of (rd := runData linkR) h L A U
@@ -277,7 +285,7 @@ theorem owes_of_data {k : Usize}
     FollowStub.RunsOwe (wholeR D W) abiReal calleeRow σ0 s0 := by
   have S := stats_of_data h A
   exact CutFollowedProg.owes_of (rd := runData linkR) h linked_r10 A (CutCallers.ulensOf_ok linkR) S.prog
-    atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.rt s0 σ0 b
+    atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun S.rt s0 σ0 b
     (fetchCommute_of_still runtimeR_still σ0.process.pid atoms.val)
 
 end

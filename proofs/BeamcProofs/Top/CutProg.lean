@@ -289,7 +289,7 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       ok (k, opt_verify.VALID)) {E : CutEnv World} (L : LinkedX86 E mach') (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (pos : 0 < mach'.functions.val.length)
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp) :
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun) :
     ∃ (sigs : Slice (U32 × U32)) (D : Nat → CutFnData) (W : Nat → SegCalls),
       BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ProgData low mach' certs sigs E p t D W := by
   obtain ⟨sigs, ⟨hsigs, hnrets⟩, hall⟩ := accepts_of_checkProgramCut h
@@ -306,7 +306,8 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         show (E.prog.funcs[g]?).bind (·[k]?) = some (.CallRt s n)
         rw [ops_of L hd.mf]
         exact hk
-      rcases rt g k s n hop with rfl | rfl | rfl | rfl | rfl <;> exact ⟨(by intro e; cases e), (by intro e; cases e)⟩
+      rcases rt g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl <;>
+        exact ⟨(by intro e; cases e), (by intro e; cases e)⟩
     obtain ⟨w, h1, h2, ha, h3, h4, h5⟩ :=
       callsOf_accepts hd E p t (ops_of L hd.mf) below uniq na
     exact ⟨d, w, hd, h1, h2, h3, h4, h5, ha⟩

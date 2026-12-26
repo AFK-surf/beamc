@@ -91,10 +91,11 @@ theorem followed_of_run {prod : Production} {raw : List (Slice Std.U8)} {wit : w
               model.link.dataAddr) model.runtime s0 := by
   have litSees := litSeesOfRun_of_cut run agrees env.linkData env.litLoaded
   have litPtr := litPtrOfRun_of_cut run agrees env.linkData env.litLoaded
-  obtain ⟨_, _, _, cs, -, -⟩ := run
+  obtain ⟨_, _, _, cs, -, _, hfin, rfl, linked⟩ := run
+  rw [certified_cutMode] at hfin
   intro final out w sites steps rets enc lowered built pos
   exact followedProg_of cs cutSwitch_cutMode enc built pos env.loads env.otpBifTableN env.interned env.arrivals
-    litSees litPtr
+    litSees litPtr hfin linked agrees env.lambdas
 
 /-- **CUT-HEAP-BUMP at a CUT run** (`composeCut_of`'s `hheap`). -/
 theorem heapAheadX86_cut {prod : Production} {raw : List (Slice Std.U8)} {wit : witness.ProgramWitness}

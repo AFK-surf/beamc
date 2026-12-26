@@ -2031,7 +2031,7 @@ fn all_located(fx: &Fx, i: usize, vs: &[ValId]) -> bool {
 /// (`ctx` implicit: the native thunk reads the pinned register), `CallRt MakeFun` naming a safepoint, and the next row
 /// right after the call, where `dst` is in `CRET` and every other value it locates survives the
 /// call (`CallSafe`: a root CSR or slot, or a stable immediate) where the moves read it from here.
-// Not yet called: MakeFun's row: checked by `check_row` once the Lean row is in (12-21, U-RT-FUN-ROWS); until then MakeFun has no row and the certified build refuses it.
+// Not yet called: `check_row` has no case for `MakeFun`, so the strict build refuses it (`silent_row`); the cut route does not read this.
 #[allow(dead_code)]
 fn make_fun_row(fx: &Fx, prog: &LowProgram, i: usize, dst: ValId, callee: u32, free: &[ValId]) -> Result<(), u16> {
     let ci = callee as usize;

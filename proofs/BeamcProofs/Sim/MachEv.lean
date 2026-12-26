@@ -1203,7 +1203,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
         (.fn (.local (prog.modAtom f) index (arch.arg s.m 2).toNat) caps) ∧
       -- the closure's code word is the x-entry the call names, and the image has that lambda with
       -- this arity and capture count at that x-entry (beamrt looks the row up by `(x-entry, nfree)`,
-      -- `program.rs` `local_fun`; without a row it interns index 0, outside this row)
+      -- `program.rs` `local_fun`; in a certified image a call without a row ends the instance, #2409)
       prog.literals.lambda (prog.modAtom f) index (arch.arg s.m 2).toNat caps.length =
         some (wordU (arch.arg s.m 1))
   | .applyFun exportOf, s, tr, w₁, s' =>
@@ -1405,7 +1405,7 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
       -- the closure's arity word is a `u32` (`FullRepr.closure`); beamrt truncates and returns
       (arch.arg s.m 2).toNat < 2 ^ 32 ∧
       -- the image has the lambda at the x-entry with this arity and capture count: beamrt looks the
-      -- row up by `(x-entry, nfree)` (`program.rs` `local_fun`; a miss interns index 0)
+      -- row up by `(x-entry, nfree)` (`program.rs` `local_fun`; in a certified image a miss ends the instance, #2409)
       prog.literals.lambda (prog.modAtom f) index (arch.arg s.m 2).toNat caps.length =
         some (wordU (arch.arg s.m 1))
   | .applyFun _, s =>
@@ -1946,7 +1946,7 @@ def entryOf : Callee → Option RtEntry
   -- the heap, which is `collects`); suspends false, the thunk's own value as for ApplyMfaPacked
   -- (`blocking_thunk!` does not trap on a local closure; machev-probe on #1808: 6 MakeFun and 63
   -- ApplyFun calls, every one returned).
-  | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true, false⟩
+  | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true, true⟩
   | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true, false⟩
   -- R-RT-ApplyMfa (K2 #1773): the dynamic `M:F(Args)`, the same resolver as `ApplyMfaPacked`
   -- (whose thunk tail-jumps into it), so its columns; kind `resolver` (`sel_dyn_call` /

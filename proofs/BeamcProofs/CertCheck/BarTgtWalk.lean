@@ -18,7 +18,7 @@ import BeamcProofs.CertCheck.SlotAddrNoVal
 `barTgt_walk` proves `EventStep.BarTgt` at a `Barrier` event of an accepted path from the machine's half (`BarMach`: the
 zones, the registers no result is in, one function `g` that moves every root's word) and the returned word (`retW`: a
 `Term` value's word, in a return register, or `THE_NON_VALUE` of a call that raised, where the path names the results,
-`ResNamed`; the value map after is `excVn`'s). It is `StepOpen.resume`'s `tgt` (`RouteB/Checker/StepsOwed.lean`), so of
+`ResNamed`; the value map after is `excVn`'s). It is `StepFacts.resume`'s `tgt` (`RouteB/Checker/StepsOwed.lean`), so of
 `StepsOwe.step`; RULES BAR-TGT, BAR-RES-REPR.
 
 * `barrier_base`: a barrier's run field by field, from the boundary's base to the state after;
