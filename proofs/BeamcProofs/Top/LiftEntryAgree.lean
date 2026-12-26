@@ -14,7 +14,8 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Top.LiftFamilySites
-open BeamcProofs.Opt.FullPassSound (ExportedCall)
+open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
+open BeamcProofs.Opt.FullPassSound (ExportedCall eraseInternalEvents)
 
 /-- A start whose frames are a callee entry's agrees: it has no caller, so nothing is saved. -/
 theorem agree_of_callee {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
