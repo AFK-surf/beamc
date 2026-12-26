@@ -3,7 +3,7 @@
 
 usage: cutrt.py image <build> <program> <rows> <dir> <native_thunk.rs>      a line per entry; exit 1 when a call of one of
                                                                             `rows` was not probed, or one was not judged,
-                                                                            or a fun was not decided
+                                                                            or a fun or a comparison was not decided
        cutrt.py summary <cutrt.tsv> <census strict> <census cut> <native_thunk.rs>   a line per entry; exit 1 when one is
                                                                             neither called nor refused by either build
 """
@@ -54,6 +54,20 @@ def funs_not_decided(check, calls, returns):
     return out
 
 
+def cmps_not_decided(check, calls):
+    """What check.txt leaves open of the image's BifCmp calls (C29's line): a call without a model answer to compare, an operand or a
+    stack not read, no equal or no unequal answer, or none on the slow path. C29 fails no clause for any of them."""
+    if not calls["rt.BifCmp"]:
+        return []
+    line = re.search(r"^- C29 termCmp rt\.BifCmp +calls (\d+): order (\d+) \((.*?)\), exact (\d+) \(eq (\d+), ne (\d+), .*slow path (\d+), .*$", check, re.M)
+    if not line:
+        return ["rt.BifCmp: no C29 line"]
+    n, order, _, exact, eq, ne, slow = (int(x) if x.isdigit() else x for x in line.groups())
+    out = ["rt.BifCmp: %d calls, %d returns judged" % (calls["rt.BifCmp"], order + exact)] if not calls["rt.BifCmp"] == n == order + exact else []
+    out += ["rt.BifCmp: no %s" % w for w, k in (("equal answer", eq), ("unequal answer", ne), ("slow path", slow)) if not k]
+    return out + ["rt.BifCmp: undecided %s" % u for u in re.findall(r"undecided (\d+)", line.group(0)) if int(u)]
+
+
 def image(build, program, rows, d, src):
     names = {l.split()[-1] for l in subprocess.run(["nm", os.path.join(d, "symfile")], capture_output=True, text=True, check=True).stdout.splitlines()}
     calls, returns = collections.Counter(), collections.Counter()
@@ -76,7 +90,7 @@ def image(build, program, rows, d, src):
     missing = [r for r in rows.split(",") if not calls[r]]
     if missing:
         print("cutrt: %s is there for %s, which it did not call" % (program, ", ".join(missing)), file=sys.stderr)
-    undecided = funs_not_decided(check, calls, returns)
+    undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(check, calls)
     if undecided:
         print("cutrt: %s: not decided: %s" % (program, "; ".join(undecided)), file=sys.stderr)
     return 1 if missing or unjudged or undecided else 0

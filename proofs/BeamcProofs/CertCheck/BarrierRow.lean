@@ -30,7 +30,7 @@ def bifCmpRow : BeamcCore.Verify.mach_verify.linear.table.RtEntry :=
   { key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp,
     kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecSign,
     footprint := 0#u8, collects := false, ctx_writes := 0#u16, suspends := false,
-    may_exit := false, admitted := false, fetch_local := true, args := 0#u8, results := 0#u8,
+    may_exit := false, admitted := true, fetch_local := true, args := 0#u8, results := 0#u8,
     result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Own, writes_heap := false,
     fail_sentinel := none, barrier := 0#u32 }
 
