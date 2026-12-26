@@ -61,9 +61,19 @@ impl ProcDict {
 
     // Returns an occupied slot for this key or the first free slot in its probe
     // sequence. A hashed table always has at least one free slot.
+    #[inline]
     fn find_slot(&self, key: Eterm, hash: u64) -> usize {
         let mask = self.slots.len() - 1;
         let mut i = hash as usize & mask;
+        if key.is_word_only_immed() {
+            loop {
+                let slot = self.slots[i];
+                if slot.key.0 == key.0 || slot.is_empty() {
+                    return i;
+                }
+                i = (i + 1) & mask;
+            }
+        }
         loop {
             let slot = self.slots[i];
             if slot.key.0 == key.0
@@ -76,6 +86,7 @@ impl ProcDict {
         }
     }
 
+    #[inline]
     pub fn get(&self, key: Eterm) -> Option<Eterm> {
         if self.is_small() {
             return self.small_index(key).map(|i| self.slots[i].value);
@@ -83,6 +94,68 @@ impl ProcDict {
         let index = self.find_slot(key, key_hash(key));
         let slot = self.slots[index];
         (!slot.is_empty()).then_some(slot.value)
+    }
+
+    /// Zero-allocation `put` fast path for the process-stack leaf BIF thunk.
+    /// Returns `Some(previous_or_undefined)` when the write fits without growing
+    /// the backing array, or `None` when a resize allocation is needed.
+    #[inline]
+    pub fn put_in_place(&mut self, key: Eterm, value: Eterm) -> Option<Eterm> {
+        debug_assert!(!key.is_non_value());
+        if self.is_small() {
+            if let Some(i) = self.small_index(key) {
+                return Some(core::mem::replace(&mut self.slots[i].value, value));
+            }
+            if self.len == self.slots.len() {
+                return None;
+            }
+            self.slots[self.len] = Slot {
+                key,
+                value,
+                hash: 0,
+            };
+            self.len += 1;
+            return Some(Eterm::UNDEFINED);
+        }
+        let hash = key_hash(key);
+        let i = self.find_slot(key, hash);
+        if !self.slots[i].is_empty() {
+            return Some(core::mem::replace(&mut self.slots[i].value, value));
+        }
+        if self.len == self.slots.len() - self.slots.len() / 4 {
+            return None;
+        }
+        self.slots[i] = Slot { key, value, hash };
+        self.len += 1;
+        Some(Eterm::UNDEFINED)
+    }
+
+    /// Zero-allocation `erase` fast path for the process-stack leaf BIF thunk.
+    /// Returns `Some(previous_or_undefined)` when no shrink resize is needed, or
+    /// `None` to defer resizing to the OS-stack path.
+    #[inline]
+    pub fn erase_in_place(&mut self, key: Eterm) -> Option<Eterm> {
+        if self.is_small() {
+            let Some(i) = self.small_index(key) else {
+                return Some(Eterm::UNDEFINED);
+            };
+            let value = self.slots[i].value;
+            self.len -= 1;
+            self.slots[i] = self.slots[self.len];
+            self.slots[self.len] = Slot::EMPTY;
+            return Some(value);
+        }
+        let i = self.find_slot(key, key_hash(key));
+        let slot = self.slots[i];
+        if slot.is_empty() {
+            return Some(Eterm::UNDEFINED);
+        }
+        if self.len - 1 <= self.slots.len() / 4 {
+            return None;
+        }
+        self.remove_slot(i);
+        self.len -= 1;
+        Some(slot.value)
     }
 
     pub fn put(&mut self, key: Eterm, value: Eterm) -> Option<Eterm> {

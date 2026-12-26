@@ -97,11 +97,17 @@ const DIRECT_ID_NEX: u32 = 22;
 const DIRECT_ID_EQX: u32 = 23;
 const DIRECT_ID_NOT: u32 = 30;
 const DIRECT_ID_SELF: u32 = 38;
+const DIRECT_ID_GET1: u32 = 41;
+const DIRECT_ID_PUT2: u32 = 42;
+const DIRECT_ID_ERASE1: u32 = 44;
 const DIRECT_FAST_MASK: u64 = (1u64 << DIRECT_ID_LENGTH)
     | (1u64 << DIRECT_ID_NEX)
     | (1u64 << DIRECT_ID_EQX)
     | (1u64 << DIRECT_ID_NOT)
-    | (1u64 << DIRECT_ID_SELF);
+    | (1u64 << DIRECT_ID_SELF)
+    | (1u64 << DIRECT_ID_GET1)
+    | (1u64 << DIRECT_ID_PUT2)
+    | (1u64 << DIRECT_ID_ERASE1);
 const DIRECT_LEAF_BASE: u32 = 157;
 const DIRECT_LEAF_SPAN: u32 = 24; // 157..=180
 const DIRECT_LEAF_MASK: u32 = (1u32 << (157 - DIRECT_LEAF_BASE))
@@ -149,6 +155,9 @@ const _: () = {
     check_direct(DIRECT_ID_EQX as usize, "erlang", "=:=", 2);
     check_direct(DIRECT_ID_NOT as usize, "erlang", "not", 1);
     check_direct(DIRECT_ID_SELF as usize, "erlang", "self", 0);
+    check_direct(DIRECT_ID_GET1 as usize, "erlang", "get", 1);
+    check_direct(DIRECT_ID_PUT2 as usize, "erlang", "put", 2);
+    check_direct(DIRECT_ID_ERASE1 as usize, "erlang", "erase", 1);
     check_direct(157, "erlang", "byte_size", 1);
     check_direct(159, "erlang", "tuple_size", 1);
     check_direct(160, "erlang", "map_size", 1);
@@ -1088,6 +1097,18 @@ macro_rules! pub_fun_cache_address {
 macro_rules! pub_fun_cache_address {
     () => { "adrp x11, {pub_cache}\nadd x11, x11, :lo12:{pub_cache}" };
 }
+
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+macro_rules! certified_enabled_byte {
+    () => { "adrp x10, {certified}@PAGE\nldrb w10, [x10, {certified}@PAGEOFF]" };
+}
+
+#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+macro_rules! certified_enabled_byte {
+    () => { "adrp x10, {certified}\nldrb w10, [x10, :lo12:{certified}]" };
+}
+
+const _: () = assert!(core::mem::size_of::<core::sync::atomic::AtomicBool>() == 1);
 
 /// Loads the bound of the unordered literal maps in the `sym` operand `$bound` into `x0`.
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
@@ -3128,16 +3149,20 @@ macro_rules! compiled_thunks {
                 "cmovne eax, r9d",
                 "ret",
                 "7:",
-                // Zero-allocation arity-1 leaf BIF on the process stack (16-byte aligned).
-                "sub rsp, 8",
+                // Certified images enforce a zero-push stack floor (R-RT-STACK-LIMIT):
+                // bail to the OS stack before writing anything below SP.
+                "cmp byte ptr [rip + {certified}], 0",
+                "jne 9f",
+                // Zero-allocation leaf BIF on the process stack (3 pushes + ret = 32B, 16B aligned).
                 "push rsi",
                 "push rdx",
-                "mov edi, eax",
-                "mov rsi, rdx",
+                "push rcx",
+                "mov rdi, r15",
+                "mov esi, eax",
                 "call {leaf_fn}",
+                "pop rcx",
                 "pop rdx",
                 "pop rsi",
-                "add rsp, 8",
                 "test rax, rax",
                 "jz 8f",
                 "sub r14, 1",
@@ -3167,6 +3192,7 @@ macro_rules! compiled_thunks {
                 word_immed = const WORD_IMMED_MASK as i32,
                 term_true = const DIRECT_TERM_TRUE as i32,
                 term_false = const DIRECT_TERM_FALSE as i32,
+                certified = sym crate::certified::ENABLED,
                 leaf_fn = sym crate::bif_fast::fast_leaf_direct,
                 slow = sym call_direct_on_os,
             );
@@ -3260,15 +3286,21 @@ macro_rules! compiled_thunks {
                 "csel x0, x10, x11, eq",
                 "ret",
                 "7:",
-                // Zero-allocation arity-1 leaf BIF on the process stack.
-                "stp x30, x0, [sp, #-32]!",
+                // Certified images enforce a zero-push stack floor (R-RT-STACK-LIMIT):
+                // bail to the OS stack before writing anything below SP.
+                certified_enabled_byte!(),
+                "cbnz w10, 9f",
+                // Zero-allocation leaf BIF on the process stack.
+                "stp x30, x0, [sp, #-48]!",
                 "stp x1, x2, [sp, #16]",
-                "mov w0, w9",
-                "mov x1, x2",
+                "str x3, [sp, #32]",
+                "mov x0, x28",
+                "mov w1, w9",
                 "bl {leaf_fn}",
                 "mov x9, x0",
+                "ldr x3, [sp, #32]",
                 "ldp x1, x2, [sp, #16]",
-                "ldp x30, x0, [sp], #32",
+                "ldp x30, x0, [sp], #48",
                 "cbz x9, 9f",
                 "mov x0, x9",
                 "sub x27, x27, #1",
@@ -3299,6 +3331,7 @@ macro_rules! compiled_thunks {
                 word_immed = const WORD_IMMED_MASK,
                 term_true = const DIRECT_TERM_TRUE,
                 term_false = const DIRECT_TERM_FALSE,
+                certified = sym crate::certified::ENABLED,
                 leaf_fn = sym crate::bif_fast::fast_leaf_direct,
                 slow = sym call_direct_on_os,
             );
@@ -5348,7 +5381,221 @@ mod tests {
         assert_eq!(run(&mut p, make_key(179), rref.0, 0), (DIRECT_TERM_TRUE, 99));
         assert_eq!(run(&mut p, make_key(180), tup.0, 0), (DIRECT_TERM_TRUE, 99));
 
+        // 5. erlang:get/1, put/2, erase/1 on immediate keys stay on the process stack
+        //    when no table growth or shrink is needed, and bail (0) on boundaries/complex keys/tracing.
+        let k1 = crate::term::Eterm::small(101).0;
+        let v1 = crate::term::Eterm::small(201).0;
+        let v2 = crate::term::Eterm::small(202).0;
+        let undef = crate::term::Eterm::UNDEFINED.0;
+        // Empty dict (0 slots): get/erase stay on process stack; first put bails to allocate.
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_GET1), k1, 0), (undef, 99));
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_ERASE1), k1, 0), (undef, 99));
+        let ctx_ptr = &mut p.ctx as *mut ProcessCtx;
+        assert_eq!(
+            crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_PUT2, k1, v1),
+            0,
+            "first put on empty ProcDict must bail to allocate initial slots"
+        );
+        // Seed initial 4-slot Small table via OS-path `put`, then verify on-stack get/put/erase.
+        p.dict.put(crate::term::Eterm::small(101), crate::term::Eterm::small(201));
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_GET1), k1, 0), (v1, 99));
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_PUT2), k1, v2), (v1, 99));
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_ERASE1), k1, 0), (v2, 99));
+        assert_eq!(run(&mut p, make_key(DIRECT_ID_GET1), k1, 0), (undef, 99));
+
+        // Fill 4-slot Small table to capacity: existing update stays on stack; 5th key bails.
+        for i in 0..4i64 {
+            let k = crate::term::Eterm::small(i).0;
+            assert_eq!(run(&mut p, make_key(DIRECT_ID_PUT2), k, k), (undef, 99));
+        }
+        assert_eq!(
+            run(&mut p, make_key(DIRECT_ID_PUT2), crate::term::Eterm::small(0).0, v2),
+            (crate::term::Eterm::small(0).0, 99)
+        );
+        let ctx_ptr = &mut p.ctx as *mut ProcessCtx;
+        assert_eq!(
+            crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_PUT2, crate::term::Eterm::small(4).0, v1),
+            0,
+            "5th distinct key must bail to grow Small 4 -> 8"
+        );
+        // Grow to 8-slot Small table, fill to 8, verify 9th bails to promote Small -> Hash.
+        p.dict.put(crate::term::Eterm::small(4), crate::term::Eterm::small(4));
+        for i in 5..8i64 {
+            let k = crate::term::Eterm::small(i).0;
+            assert_eq!(run(&mut p, make_key(DIRECT_ID_PUT2), k, k), (undef, 99));
+        }
+        let ctx_ptr = &mut p.ctx as *mut ProcessCtx;
+        assert_eq!(
+            crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_PUT2, crate::term::Eterm::small(8).0, v1),
+            0,
+            "9th distinct key must bail to promote Small -> Hash"
+        );
+        // Complex (non-immediate) keys must bail without touching heap or deep recursion on process stack.
+        assert_eq!(crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_GET1, tup.0, 0), 0);
+        assert_eq!(crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_PUT2, tup.0, v1), 0);
+        assert_eq!(crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_ERASE1, tup.0, 0), 0);
+
+        // Promote to Hash (capacity 16, 3/4 grow threshold = 12, shrink threshold len - 1 <= 4).
+        p.dict.put(crate::term::Eterm::small(8), crate::term::Eterm::small(8));
+        for i in 9..12i64 {
+            let k = crate::term::Eterm::small(i).0;
+            assert_eq!(run(&mut p, make_key(DIRECT_ID_PUT2), k, k), (undef, 99));
+        }
+        // len == 12 == 16 - 16/4 -> next insert must bail to grow Hash.
+        let ctx_ptr = &mut p.ctx as *mut ProcessCtx;
+        assert_eq!(
+            crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_PUT2, crate::term::Eterm::small(12).0, v1),
+            0,
+            "Hash 3/4 load threshold must bail"
+        );
+        // Erase down to 5 entries stays on stack; erasing the 5th (len - 1 == 4 <= 16/4) bails.
+        for i in 5..12i64 {
+            let k = crate::term::Eterm::small(i).0;
+            assert_eq!(run(&mut p, make_key(DIRECT_ID_ERASE1), k, 0), (k, 99));
+        }
+        let ctx_ptr = &mut p.ctx as *mut ProcessCtx;
+        assert_eq!(
+            crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_ERASE1, crate::term::Eterm::small(4).0, 0),
+            0,
+            "Hash shrink boundary must bail"
+        );
+        // Per-process call history (tracing) must bail.
+        p.call_history = Some(Box::new(crate::process::CallHistory {
+            size: 4,
+            calls: Default::default(),
+        }));
+        let ctx_ptr = &mut p.ctx as *mut ProcessCtx;
+        assert_eq!(crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_GET1, crate::term::Eterm::small(0).0, 0), 0);
+        assert_eq!(crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_PUT2, crate::term::Eterm::small(0).0, v1), 0);
+        assert_eq!(crate::bif_fast::fast_leaf_direct(ctx_ptr, DIRECT_ID_ERASE1, crate::term::Eterm::small(0).0, 0), 0);
+        p.call_history = None;
+
         free_stack(p.stack.take().unwrap());
+    }
+
+    /// In a certified image, `beamrt_call_bif_direct` for `get/1`, `put/2`, `erase/1` must
+    /// bail to `call_direct_on_os` before writing a single byte below SP (R-RT-STACK-LIMIT).
+    /// Placing a `PROT_NONE` guard page immediately below the call's SP makes any push SIGSEGV.
+    #[test]
+    fn direct_proc_dict_certified_bails_before_touching_process_stack() {
+        if let Ok(which) = std::env::var("BEAMRT_CERT_DIRECT_CHILD") {
+            let id: u32 = which.parse().unwrap();
+            crate::bif::link_all_bif_families();
+            crate::certified::enable();
+            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+            let mem = unsafe {
+                libc::mmap(
+                    core::ptr::null_mut(),
+                    2 * page,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            assert_ne!(mem, libc::MAP_FAILED);
+            assert_eq!(unsafe { libc::mprotect(mem, page, libc::PROT_NONE) }, 0);
+            let floor = unsafe { (mem as *mut u8).add(page) };
+
+            let os_stack = alloc_stack(64 * 1024);
+            let proc_stack = alloc_stack(64 * 1024);
+            let mut p = crate::process::Process::new(
+                79,
+                crate::process::Entry::Compiled(0),
+                crate::process::MIN_HEAP_SIZE,
+                proc_stack,
+            );
+            p.ctx.sched_os_sp = os_stack.hi as *mut u8;
+            let ctx = &mut p.ctx as *mut ProcessCtx;
+            let erlang_atom = crate::atom::atom("erlang").atom_id();
+            let key = (id << 20) | erlang_atom;
+            let k = crate::term::Eterm::small(1).0;
+            let v = crate::term::Eterm::small(2).0;
+            let heap = p.ctx.heap_top;
+            let reds_in: i64 = 100;
+            let ret: u64;
+            // Switch SP to right at the PROT_NONE boundary: on x86-64, `call` writes the
+            // 8-byte return address at `floor`, so inside the thunk `rsp == floor`; on
+            // aarch64, `bl` uses `x30` without touching SP, so inside the thunk `sp == floor`.
+            // Any byte written below SP inside the thunk immediately faults on the guard page.
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                let call_sp = floor.add(8);
+                core::arch::asm!(
+                    "push r15", "push r14", "push r13", "push r12", "sub rsp, 8",
+                    "mov r12, rsp",
+                    "mov r15, rdi",
+                    "mov r14, r8",
+                    "mov r13, r9",
+                    "mov rsp, r10",
+                    "call {thunk}",
+                    "mov rsp, r12",
+                    "add rsp, 8", "pop r12", "pop r13", "pop r14", "pop r15",
+                    in("rdi") ctx,
+                    in("rsi") key as u64,
+                    in("rdx") k,
+                    in("rcx") v,
+                    in("r8") reds_in,
+                    in("r9") heap,
+                    in("r10") call_sp,
+                    thunk = sym beamrt_call_bif_direct,
+                    lateout("rax") ret,
+                    clobber_abi("C"),
+                );
+            }
+            #[cfg(target_arch = "aarch64")]
+            unsafe {
+                core::arch::asm!(
+                    "stp x26, x27, [sp, #-32]!",
+                    "stp x28, x19, [sp, #16]",
+                    "mov x19, sp",
+                    "mov x28, x0",
+                    "mov x27, x4",
+                    "mov x26, x5",
+                    "mov sp, x6",
+                    "bl {thunk}",
+                    "mov sp, x19",
+                    "ldp x28, x19, [sp, #16]",
+                    "ldp x26, x27, [sp], #32",
+                    inout("x0") ctx => ret,
+                    in("x1") key as u64,
+                    in("x2") k,
+                    in("x3") v,
+                    in("x4") reds_in,
+                    in("x5") heap,
+                    in("x6") floor,
+                    thunk = sym beamrt_call_bif_direct,
+                    clobber_abi("C"),
+                );
+            }
+            // If this BIF is admitted in a future certified table, it ran on the OS stack and returned cleanly.
+            assert_eq!(ret, crate::term::Eterm::UNDEFINED.0);
+            eprintln!("CERT_DIRECT_OK:{id}");
+            std::process::exit(0);
+        }
+
+        let exe = std::env::current_exe().unwrap();
+        for id in [DIRECT_ID_GET1, DIRECT_ID_PUT2, DIRECT_ID_ERASE1] {
+            let out = std::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "asm_ctx::tests::direct_proc_dict_certified_bails_before_touching_process_stack",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env("BEAMRT_CERT_DIRECT_CHILD", id.to_string())
+                .output()
+                .unwrap();
+            let code = out.status.code();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let marker = format!("CERT_DIRECT_OK:{id}");
+            assert!(
+                code == Some(crate::fatal::EXIT_GATED)
+                    || (code == Some(0) && stderr.contains(&marker)),
+                "id={id} exited with {:?} (must not SIGSEGV or silently skip): {stderr}",
+                out.status
+            );
+        }
     }
 
     #[test]

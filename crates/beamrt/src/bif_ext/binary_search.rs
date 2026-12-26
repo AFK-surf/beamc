@@ -460,9 +460,24 @@ fn short_options(term: Option<Eterm>, len: usize) -> Option<SearchOpts> {
     search_opts(term, len).ok()
 }
 
+#[inline]
+fn find_two(hay: &[u8], b0: u8, b1: u8) -> Option<usize> {
+    let mut off = 0;
+    while off + 1 < hay.len() {
+        let rel = memchr::memchr(b0, &hay[off..hay.len() - 1])?;
+        let pos = off + rel;
+        if hay[pos + 1] == b1 {
+            return Some(pos);
+        }
+        off = pos + 1;
+    }
+    None
+}
+
 struct ShortMatches<'a> {
     hay: &'a [u8],
     needle: &'a [u8],
+    finder: Option<memchr::memmem::Finder<'a>>,
     pos: usize,
     end: usize,
     scans: usize,
@@ -477,10 +492,14 @@ impl Iterator for ShortMatches<'_> {
         }
         self.scans += 1;
         let span = &self.hay[self.pos..self.end];
-        let found = if self.needle.len() == 1 {
-            memchr::memchr(self.needle[0], span)
-        } else {
-            memchr::memmem::find(span, self.needle)
+        let found = match self.needle.len() {
+            1 => memchr::memchr(self.needle[0], span),
+            2 => find_two(span, self.needle[0], self.needle[1]),
+            _ => self
+                .finder
+                .as_ref()
+                .expect("finder built for needles of length >= 3")
+                .find(span),
         };
         if let Some(offset) = found {
             let start = self.pos + offset;
@@ -568,6 +587,7 @@ fn short_search(p: &mut Process, args: &[Eterm], kind: Kind) -> Option<BifResult
     let mut hits = ShortMatches {
         hay: bytes,
         needle,
+        finder: (needle.len() >= 3).then(|| memchr::memmem::Finder::new(needle)),
         pos,
         end,
         scans: 0,
