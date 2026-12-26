@@ -216,6 +216,7 @@ beamc follows this since APPLY-OTP-DIVERGENCE (`crates/beamrt/src/exports.rs` `r
 - **Known differences, not covered:**
   - **BIFs that compiled code evaluates inline** (arithmetic, `element/2`, `hd/1`, `tuple_size/1`, comparisons and other guard BIFs in a function body) do not go through the runtime. When they fail, the stack trace still has no frame of their own; OTP's has one.
   - **`error/2` with an improper argument list** (`error(R, [a | b])`): OTP puts the list in the top frame of the stack trace, in place of the arity. beamrt keeps the arity there.
+  - **No `file` in a frame's location.** A compiled function's frame has `[{line, L}]`; OTP's has `[{file, F}, {line, L}]`.
   - **`raise/3` called through the BIF table** (`apply(erlang, raise, [C, R, St])`, a fun of it): with a valid class the exception gets the caller's stack trace, not `St` as in OTP. With an invalid class it raises `badarg`, where OTP returns the atom `badarg`.
   - **`error_info`'s `cause` key** appears only for `re`. OTP also gives one for, for example, `ets` (`cause => id` for a table that does not exist).
   - **Builtins standing in for Erlang functions** when the program does not link their module, for example `erlang:spawn/1..4`, `binary:replace/3,4` and `lists:reverse/1`, also get the BIF frame with `error_info`. In OTP, some of these raise without `error_info`; `lists:reverse(foo)` is a `function_clause` there. `test-beamc-bif-errors.py` links all of erts, kernel and stdlib, so it does not exercise this case.

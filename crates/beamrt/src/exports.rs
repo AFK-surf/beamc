@@ -1315,9 +1315,9 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
                     };
                     let new_loc = if entry.arity == 3 && argv.len() >= 3 {
                         if let Some(info_map) = error_info_from_options(argv[2]) {
-                            let info_pair =
-                                heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
-                            heap::make_cons(p, info_pair, tloc)
+                            let mut loc: Vec<_> = tloc.list_iter().collect();
+                            loc.push(heap::make_tuple(p, &[crate::atom!("error_info"), info_map]));
+                            heap::make_list(p, &loc)
                         } else {
                             tloc
                         }

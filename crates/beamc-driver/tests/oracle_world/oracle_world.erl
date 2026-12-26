@@ -216,7 +216,11 @@ error_cases() ->
     [[begin
           record({N, Label, Form}, fun() -> bif(error, As, Form) end),
           record({N, {trace, Label}, Form}, fun() -> try bif(error, As, Form) catch error:R:Trace -> {top, R =:= hd(As), caller(Form, Trace)} end end)
-      end || {Label, As} <- LAs, Form <- [s, t, a]] || {N, LAs} <- Cases].
+      end || {Label, As} <- LAs, Form <- [s, t, a]] || {N, LAs} <- Cases],
+    %% error_info is the last element of the frame's location (beamrt's frames have no file)
+    [record({"erlang:error/3", {location, Form}},
+            fun() -> try bif(error, [badarg, [a], [Info]], Form) catch error:_:Trace -> [K || {K, _} <- element(4, hd(Trace)), K =/= file] end end)
+     || Form <- [s, t]].
 
 %% (which frame is on top after an apply/3 depends on the build)
 caller(a, [{_, _, _, _} | _]) -> frame;

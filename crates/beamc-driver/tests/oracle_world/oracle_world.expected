@@ -854,6 +854,10 @@ fun lists:map/2
 {error,badarg}
 {case,{"erlang:error/3",{trace,improper_options},a}}
 {top,true,frame}
+{case,{"erlang:error/3",{location,s}}}
+[line,error_info]
+{case,{"erlang:error/3",{location,t}}}
+[line,error_info]
 {case,{"erlang:throw/1",atom,s}}
 {throw,ball}
 {case,{"erlang:throw/1",atom,t}}
