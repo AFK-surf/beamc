@@ -197,7 +197,7 @@ theorem owes_of
       BifLink (wprog E p t mach'.functions.val.length D W rd) names pid)
     (MF : MakeFunOk (wprog E p t mach'.functions.val.length D W rd) abiReal)
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun) :
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim) :
     ∀ s0 σ0, Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0 →
       E.runtime.F0FetchCommute σ0.process.pid names →
       RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0 := by
@@ -234,7 +234,7 @@ theorem walk_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t
     (MF : MakeFunOk (wprog E p t mach'.functions.val.length D W rd) abiReal)
     (ML : MakeFunLinked (wprog E p t mach'.functions.val.length D W rd))
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun)
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim)
     {s0 : MachEv.State World} {σ0 : FullMachine.State World}
     (b : Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0)
     (O : RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0) :

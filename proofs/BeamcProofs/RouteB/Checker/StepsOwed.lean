@@ -174,7 +174,7 @@ theorem rt_makeFun {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin
     {σt : BeamcProofs.Sim.MachEv.State World} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (A : RtAt P g pin σt ci y cl)
     (ops : ∀ f pc s sp, (P.X g).prog.opAt f pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun)
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim)
     {sym : beamc_core.mach.RtSym} {n : U32} (hop : cl.op = .CallRt sym n) (hY : sym ≠ .Yield)
     (hG : sym ≠ .GcAlloc) : sym = .MakeFun := by
   obtain ⟨hs, a, b, imm, args, roots, ha, hk, -, nb⟩ := A.bar
@@ -285,7 +285,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : ResolverKey.Keys P unpack exportOf)
     (MF : RtOutMakeFun.MakeFunOk P abiReal)
     (ops : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun) :
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim) :
     StepsOwe (selfRun τ) row := by
   have S0 : ProgStat P abiReal row sigs := S P.cm P.ma P.pw
   have S1 : ProgStat (selfProg τ) abiReal row sigs := S _ _ _
@@ -500,7 +500,7 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
     (S : ProgStat P abiReal row sigs) (x86 : P.arch = BeamcProofs.Sim.MachEv.Arch.x86)
     (MF : RtOutMakeFun.MakeFunOk P abiReal) (ML : MakeFunPreRun.MakeFunLinked P)
     (ops : ∀ f pc s sp, P.prog.opAt f pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun) :
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim) :
     RtPre P σ0 s0 := by
   intro τ n hin run so H sym nY nG nR _ _ hc
   obtain ⟨k, hop⟩ : ∃ k, P.prog.opAt (τ.st n).func (τ.st n).m.pc = some (.CallRt sym k) := by
