@@ -872,7 +872,7 @@ fn joins_only(mf: &PhysMachFunction, nb: usize) -> Vec<(u32, u32)> {
             }
         }
     }
-    let falls = |at: usize| at > 0 && !matches!(mf.ops[at - 1], MachOp::Jmp { .. } | MachOp::Ret | MachOp::Trap | MachOp::TailJmpFunc { .. });
+    let falls = |at: usize| at > 0 && !matches!(mf.ops[at - 1], MachOp::Jmp { .. } | MachOp::Ret | MachOp::Trap | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. });
     let joins = labels.iter().filter(|(l, at)| {
         let (n, back) = jumps[*l as usize];
         *at == 0 || back || n + usize::from(falls(*at)) != 1
