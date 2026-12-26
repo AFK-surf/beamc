@@ -32,11 +32,10 @@ clause (a thunk entered from a call site returns along an edge or ends the proce
 the only one the return register (`ctx` exception words) represents in the ghost heap. A word that
 represents nothing there constrains nothing; the `MachEv` side then has no end, which is the second
 hop's to rule out, not this premise's. Exits compare class and reason only, as the conclusion does
-since #1199 (`STRIP`). A pending exit at the landing is out of this premise's scope
-(`SCOPE-LANDING-PENDING`): on the `MachEv` side it is a kill (`MachEv.Killed`, route (a), lead
-ruling 12-15 23:20; `Ends.pendingAtReturn` is gone); no certified call returns with an exit pending
-(the per-row exit clause), so it does not reach the landing; when receive (`RecvPeek`, which does)
-is admitted, Q2 must read the world there.
+since #1199 (`STRIP`). A process that returns with an exit signal it has fetched is killed there
+(`killed`, `SCOPE-LANDING-PENDING`), as on the `MachEv` side (`MachEv.Killed`); the landing reads the
+world for it (`Runtime.fetchedExit`). No run of a certified x86-64 program that starts without a
+fetched exit gets there with one (`landing_alive_x86`); a program with a `RecvPeek` call may.
 
 What is trusted is unchanged (`TCB`): `META-RT` already said these things in prose; this makes
 them a premise the proof can use and a reader can check (`PREMISES` 7 → 8).
@@ -118,16 +117,26 @@ def CodeQuiet {St World : Type} (V : IsaView St) (abi : EventABI St World) (text
 
 /-- **Q2. The return landing** `ret` (`R-RT-BOOT-RET`; `beamrt_call_xentry`, after `call rsi` /
 `blr x1`, on the three call paths of `BootEntered`). -/
-structure ReturnLanding {St World : Type} (V : IsaView St) (abi : EventABI St World) (arch : Arch)
-    (mabi : Abi) (literals : ConstArea) (textLength ret : Nat) : Prop where
+structure ReturnLanding {St World : Type} (V : IsaView St) (abi : EventABI St World)
+    (runtime : Runtime World) (arch : Arch) (mabi : Abi) (literals : ConstArea)
+    (textLength ret : Nat) : Prop where
   outside : textLength ≤ ret
   notThunk : ∀ off, ret ≠ externPc off
   /-- At the landing the only marks are the return and the exit. -/
   quiet : ∀ s, V.pc s = ret →
     abi.bifAt s = none ∧ (∀ words t, ¬ abi.gcAt s words t) ∧
     (∀ event world next t, ¬ abi.otherEvent s event world next t) ∧ ¬ abi.failStopAt s
-  /-- At the landing the process returns or exits (`scheduler.rs` `exit_reason_at_exit`). -/
-  done : ∀ s, V.pc s = ret → (∃ v, abi.returnAt s v) ∨ (∃ e, abi.exitAt s e)
+  /-- At the landing the process returns, exits, or, in a world where it holds an exit signal it has
+  fetched, is killed (`scheduler.rs` `exit_reason_at_exit` takes `pending_exit` over the returned
+  value and over an uncaught exception; `SCOPE-LANDING-PENDING`). -/
+  done : ∀ s w, V.pc s = ret → (∃ v, abi.returnAt s v) ∨ (∃ e, abi.exitAt s e) ∨
+    abi.envEndAt s w .killed
+  /-- At the landing the process is killed exactly when it holds an exit signal it has fetched
+  (`runtime.fetchedExit`, beamrt's `Process.pending_exit`). `exit_reason_at_exit` takes
+  `Process.exit_reason` first, which is empty at a return from `ret`: outside wasm32 only
+  `mark_exit` and `on_load_failed` set it, and neither process then returns through `ret`. An exit that
+  is only queued (`runtime.pendingExit`) does not count: the landing does not fetch. -/
+  killed : ∀ s w, V.pc s = ret → (abi.envEndAt s w .killed ↔ (runtime.fetchedExit w).isSome)
   /-- The runtime reports a return only for a term: with `THE_NON_VALUE` in the return register it
   takes the exit path (`scheduler.rs` `exit_reason_at_exit`). -/
   nonValue : ∀ s v, abi.returnAt s v → V.reg s arch.retReg ≠ theNonValue
@@ -158,7 +167,8 @@ the grow clause. -/
 def growSym : String := "beamrt_grow_stack_thunk"
 
 /-- **Q5 (ENV-END).** The environment or a resource ends this process (`EventABI.envEndAt`, the
-instance runs on) only at the target of a relocated call to a runtime thunk that may end it:
+instance runs on) only at the target of a relocated call to a runtime thunk that may end it, or at
+the boot landing `ret`:
 * `stackExhausted` (STACK-EXIT, requester's ruling 12-14 15:13): the grow thunk; that the
   reservation is exhausted there is THUNK-RETURN's grow clause (K2).
 * `killed` (ENV-END v4): a thunk whose `abiTable` row `mayExit` (`mayExitSym`), in a world where an
@@ -168,15 +178,21 @@ instance runs on) only at the target of a relocated call to a runtime thunk that
   `NO-EXIT-SIGNAL` this branch is empty (`envEndScope_not_killed`). That the runtime ends the
   process inside such a call rather than return to compiled code is THUNK-RETURN's per-row exit
   clause (`X86RtReturn`, ENV-END v4 P1-2), and the conclusion lets the run stop there.
-Necessary conditions only. The site is read off the image's relocations; the pending exit is the
-oracle's, whose faithfulness is trusted (`TCB-ORACLE`, R-RT-FETCH). Nothing in Lean yet links the
-oracle's "an exit has reached the process" to `Runtime.fetch` (the exit a fetch from `w` delivers)
-or to the machine's ghost `proc.pendingExit` (Fable 12-15 P2-1; open until a joint witness shows a
-certified call ending a process with every premise at once, `NO-EXIT-SIGNAL`). It narrows where,
-not when (`FAILSTOP-SCOPE`). -/
+* `killed` at `ret` (`SCOPE-LANDING-PENDING`): the returned process holds an exit signal it has
+  fetched and not acted on (`runtime.fetchedExit w`, beamrt's `Process.pending_exit`):
+  `exit_reason_at_exit` takes it over the returned value. The landing does not fetch, so an exit
+  that is only queued (`pendingExit`) does not count. A run of a certified x86-64 program from a
+  world without a fetched exit does not end so (`landing_alive_x86`); `RecvPeek` does return with
+  one, and no certified program calls it yet.
+Necessary conditions only (at `ret`, `ReturnLanding.killed` has both directions). The site is read off
+the image's relocations; both exits are the oracle's, whose faithfulness is trusted (`TCB-ORACLE`,
+R-RT-FETCH). Two laws of `Runtime.ArrivalsOk` link them to `Runtime.fetch`: `exitFetched` (the next
+fetch delivers what has arrived) and `exitKept` (what a fetch brought stays with the process). It
+narrows where, not when (`FAILSTOP-SCOPE`). -/
 def EnvEndScope {St World : Type} (V : IsaView St) (abi : EventABI St World)
-    (runtime : Runtime World) (reloc : Nat → String → Prop) : Prop :=
-  ∀ s w e, abi.envEndAt s w e → ∃ off, V.pc s = externPc off ∧
+    (runtime : Runtime World) (reloc : Nat → String → Prop) (ret : Nat) : Prop :=
+  ∀ s w e, abi.envEndAt s w e → (V.pc s = ret ∧ e = .killed ∧ (runtime.fetchedExit w).isSome) ∨
+    ∃ off, V.pc s = externPc off ∧
     match e with
     | .stackExhausted => reloc off growSym
     | .killed => ∃ sym, reloc off sym ∧ OpFactsX86Cert.mayExitSym sym ∧
@@ -187,27 +203,30 @@ premise of the headline since #1947 lifted `NO-EXIT-SIGNAL` on x86-64), a scoped
 exactly #1630's stack exhaustion. -/
 theorem envEndScope_not_killed {St World : Type} {V : IsaView St} {abi : EventABI St World}
     {runtime : Runtime World} {reloc : Nat → String → Prop}
-    (scope : EnvEndScope V abi runtime reloc) (no : runtime.NoExitSignal) (s : St) (w : World) :
-    ¬ abi.envEndAt s w .killed := by
+    {ret : Nat} (scope : EnvEndScope V abi runtime reloc ret) (no : runtime.NoExitSignal) (s : St)
+    (w : World) : ¬ abi.envEndAt s w .killed := by
   intro h
-  obtain ⟨_, _, _, _, _, hp⟩ := scope s w .killed h
-  rw [no.2 w] at hp
+  obtain ⟨-, -, hf⟩ | ⟨_, _, _, _, _, hp⟩ := scope s w .killed h
+  · rw [no.2.2 w] at hf
+    cases hf
+  rw [no.2.1 w] at hp
   cases hp
 
-/-- **`ENV-END-FETCH-LAW`: a marked kill is the call's fetch.** At a state the scope marks
-`killed` in world `w`, the exit that has reached the process and is not fetched yet is what the
+/-- **`ENV-END-FETCH-LAW`: a marked kill is the call's fetch.** At a state off the landing the scope
+marks `killed` in world `w`, the exit that has reached the process and is not fetched yet is what the
 next fetch from `w` delivers (`ArrivalsOk.exitFetched`), so every `Runtime.Fetches` chain from `w`
 that fetches at all carries that exit: the ghost `proc.pendingExit` the row sets
 (`RowSat`'s signal clause, `pendingExit := pendingExit.orElse exit`) is `some e`. -/
 theorem envEndScope_killed_fetched {St World : Type} {V : IsaView St} {abi : EventABI St World}
     {runtime : Runtime World} {reloc : Nat → String → Prop} {admitted : Nat → Nat → Nat → Prop}
-    (scope : EnvEndScope V abi runtime reloc) (arr : runtime.ArrivalsOk admitted) {s : St}
-    {w : World} (h : abi.envEndAt s w .killed) (pid : EntityId) :
+    {ret : Nat} (scope : EnvEndScope V abi runtime reloc ret) (arr : runtime.ArrivalsOk admitted)
+    {s : St} {w : World} (off : V.pc s ≠ ret) (h : abi.envEndAt s w .killed) (pid : EntityId) :
     ∃ e, runtime.pendingExit w = some e ∧ (runtime.fetch w pid).1.exit = some e ∧
       ∀ {w₁ msgs exit w'}, runtime.fetch w pid = ((runtime.fetch w pid).1, w₁) →
         runtime.Fetches pid w₁ msgs exit w' →
         ((runtime.fetch w pid).1.exit.orElse fun _ => exit) = some e := by
-  obtain ⟨_, _, _, _, _, hp⟩ := scope s w .killed h
+  obtain ⟨at_, -⟩ | ⟨_, _, _, _, _, hp⟩ := scope s w .killed h
+  · exact absurd at_ off
   obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp hp
   have hf := arr.exitFetched w pid e he
   exact ⟨e, he, hf, fun _ _ => by rw [hf]; rfl⟩
@@ -219,8 +238,8 @@ structure NativeModel.MarksRuntime {St World : Type} (model : NativeModel St Wor
     (reloc : Nat → String → Prop) (arch : Arch) (mabi : Abi) (literals : ConstArea)
     (textLength ret : Nat) : Prop where
   quiet : CodeQuiet V model.abi textLength
-  landing : ReturnLanding V model.abi arch mabi literals textLength ret
+  landing : ReturnLanding V model.abi model.runtime arch mabi literals textLength ret
   failStopScope : FailStopScope V model.abi reloc
-  envEndScope : EnvEndScope V model.abi model.runtime reloc
+  envEndScope : EnvEndScope V model.abi model.runtime reloc ret
 
 end BeamcProofs.Top

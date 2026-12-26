@@ -374,12 +374,12 @@ theorem eventFinal_strip {St W : Type} (abi : EventABI St W) :
   funext n trace final
   apply propext
   constructor
-  · rintro (⟨⟨e', exits, rfl⟩⟩ | ⟨returns⟩)
-    · exact ⟨_, _, .exited exits, rfl, rfl⟩
-    · exact ⟨_, _, .returned returns, rfl, rfl⟩
-  · rintro ⟨raw, f, (⟨exits⟩ | ⟨returns⟩), rfl, rfl⟩
-    · exact .exited ⟨_, exits, rfl⟩
-    · exact .returned returns
+  · rintro (⟨⟨e', exits, rfl⟩, alive⟩ | ⟨returns, alive⟩)
+    · exact ⟨_, _, .exited exits alive, rfl, rfl⟩
+    · exact ⟨_, _, .returned returns alive, rfl, rfl⟩
+  · rintro ⟨raw, f, (⟨exits, alive⟩ | ⟨returns, alive⟩), rfl, rfl⟩
+    · exact .exited ⟨_, exits, rfl⟩ alive
+    · exact .returned returns alive
 
 theorem _root_.BeamcProofs.Sim.EventPath.strip {S : Type} {edge : S → Trace → S → Prop} {a b : S} {trace : Trace}
     (path : EventPath edge a trace b) : EventPath (stripEdge edge) a (trace.map Event.strip) b := by

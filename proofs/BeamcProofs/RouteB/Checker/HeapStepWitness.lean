@@ -72,6 +72,8 @@ def st (room : I64) (x : U32) : certcheck_mach.MState where
   room := room
   csr_homes := vec []
   mem_facts := 0#usize
+  moved := vec []
+  past := vec []
 
 /-- The step's write: `r13 := r13 + 16`. -/
 def ws : Slice SegWrite := Slice.from [⟨.Reg 13#u32, 4#u32⟩] (by scalar_tac)
@@ -211,7 +213,7 @@ theorem region (x : U32) : RegionFacts Zn E ρ (st 64#i64 x) := by
 def regsAt (w : BitVec 64) (r : Nat) : BitVec 64 := if r = 13 then w else sG.m.regs r
 
 /-- Before the step: `sG` after the epoch's first bump. -/
-def s : MachEv.State Unit := { sG with m := { sG.m with regs := regsAt (young0 + 16#64) } }
+def s : MachEv.State Bool := { sG with m := { sG.m with regs := regsAt (young0 + 16#64) } }
 
 /-- After it. -/
 def m' : BeamcProofs.Sim.MState := { s.m with pc := s.m.pc + 1, regs := regsAt (young0 + 32#64) }

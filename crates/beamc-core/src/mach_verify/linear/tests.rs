@@ -666,11 +666,36 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "nif_error", 2),
         ("erlang", "nif_erro", 1),
         ("ets", "nif_error", 1),
+        ("erlang", "whereis", 0),
+        ("erlang", "whereis", 2),
+        ("erlang", "registered", 0),
+        ("erlang", "get", 0),
+        ("erlang", "get", 2),
+        ("erlang", "put", 2),
+        ("erlang", "get_keys", 0),
+        ("erlang", "node", 2),
+        ("erlang", "nodes", 1),
+        ("erlang", "nodes", 2),
+        ("erlang", "band", 1),
+        ("erlang", "bnot", 1),
+        ("erlang", "bsl", 2),
+        ("erlang", "bsr", 2),
+        ("ets", "get", 1),
+        ("maps", "get", 2),
+        ("erlang", "error", 0),
+        ("erlang", "error", 4),
+        ("erlang", "throw", 0),
+        ("erlang", "raise", 3),
+        ("erlang", "atom_to_list", 2),
+        ("erlang", "atom_to_binary", 1),
+        ("erlang", "=:=", 1),
+        ("erlang", "==", 2),
+        ("erlang", "/=", 2),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 20);
+    assert_eq!(ADMITTED.len(), 35);
 }
 
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the

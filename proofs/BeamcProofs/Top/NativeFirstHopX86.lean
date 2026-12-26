@@ -187,8 +187,10 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     (x86RunningPlan quiet pcOf hreds D P F hthunk (x86Restart D) leaSym)
     quiet land (fun c => ⟨c.2.2.1.1.1, c.2.2.1.2.1.1⟩) pcOf noSite F.trapNoSite
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
-  · exact ⟨⟨cpu, world⟩, ⟨blk, ahead, heapAhead⟩, fun g => cov.plan ⟨blk, ahead, heapAhead⟩ g⟩
-  · refine ⟨⟨y, world⟩, ⟨blk, ahead, heapAhead⟩, fun g => ?_⟩
+  · exact ⟨⟨⟨cpu, world⟩, ⟨blk, ahead, heapAhead⟩, fun g => cov.plan ⟨blk, ahead, heapAhead⟩ g⟩,
+      cov.keepsStart ⟨blk, ahead, heapAhead⟩⟩
+  · refine ⟨⟨⟨y, world⟩, ⟨blk, ahead, heapAhead⟩, fun g => ?_⟩,
+      show world = s0.proc.world from cov.keepsStart ⟨blk, ahead, heapAhead⟩⟩
     obtain ⟨n, v, lane, exit⟩ := cov.plan ⟨blk, ahead, heapAhead⟩ g
     exact ⟨k + 1 + n, v, lane_append_quiet qu last lane qrun, exit⟩
 
@@ -208,6 +210,32 @@ theorem x86Init_top {mabi : Abi} {s0 : State W} {g : Nat} (init : Init Arch.x86 
   have ent : dep s0.func s0.m.pc = true → s0.entered = true := fun h => by rw [h0] at h; cases h
   have env : s0.m.env = prog.consts s0.func := by rw [henv, hf]
   exact ⟨top, env, ent, by omega⟩
+
+/-- **The worlds agree** (the conclusion's world clause): a native state related to a `MachEv` state
+is in its world, at the block starts and on the lanes. -/
+theorem x86FirstHopNative_world {mask : Nat → Nat} {sym : Callee → String}
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
+    (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    (hreds : reds = x86RedsBackend code)
+    (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86Cut prog)
+    (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
+    {rows : Nat → Option (Nat × List FLoc)}
+    (hthunk : ThunkReturnX86 code relocs dataAddr abi runtime reds costs mabi prog tbl sym x86Scratch rows)
+    (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
+      ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
+      TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
+      HeapRegOk mabi prog ms → prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
+      ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
+    (land : ReturnLandingX86 code abi mabi prog ret)
+    (noSite : costs ret = none)
+    {t : EventState X86St W} {m : State W} {owed : Trace}
+    (related : (x86FirstHopNative quiet pcOf hreds D P F hthunk leaSym land
+      noSite).related t m owed) : t.world = m.proc.world :=
+  (x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
+    (fun ha e => X86Inv.step ha e)
+    (x86RunningPlan quiet pcOf hreds D P F hthunk (x86Restart D) leaSym)
+    quiet land (fun c => ⟨c.2.2.1.1.1, c.2.2.1.2.1.1⟩) pcOf noSite F.trapNoSite).keeps_of_related related
 
 /-- **Local progress** (the conclusion's progress clause): a native state related to a guarded
 `MachEv` state from which no path reaches a fault steps, ends, or is at a fail-stop. -/

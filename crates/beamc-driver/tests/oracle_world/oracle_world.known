@@ -15,3 +15,8 @@ scope	{"ets:safe_fixtable/2",private,s}	{r,true}	the access rights of the table 
 scope	{"ets:safe_fixtable/2",private,t}	{r,true}	the access rights of the table are not looked at, on purpose
 scope	{"ets:safe_fixtable/2",private,a}	{r,true}	the access rights of the table are not looked at, on purpose
 scope	{"ets:safe_fixtable/2",recorded,all}	{true,false,false}	nothing is recorded, on purpose: a traversal is safe without
+scope	{"erlang:band/2",{widest,both_negative},s}	{error,system_limit}	a result wider than the widest integer is system_limit, as OTP answers for bxor/2; for band/2 of two negative integers OTP says badarith, or gives a malformed term (OTP29_CONFORMANCE.md, Integer size limit)
+scope	{"erlang:band/2",{widest,both_negative},t}	{error,system_limit}	a result wider than the widest integer is system_limit, as OTP answers for bxor/2; for band/2 of two negative integers OTP says badarith, or gives a malformed term (OTP29_CONFORMANCE.md, Integer size limit)
+scope	{"erlang:band/2",{widest,both_negative},a}	{error,system_limit}	a result wider than the widest integer is system_limit, as OTP answers for bxor/2; for band/2 of two negative integers OTP says badarith, or gives a malformed term (OTP29_CONFORMANCE.md, Integer size limit)
+scope	{"erlang:error/2",{trace,improper},s}	{top,true,{oracle_world,s,2,[]}}	arguments that are no proper list are not put in the frame, which keeps its arity
+scope	{"erlang:error/2",{trace,improper},t}	{top,true,{oracle_world,t,2,[]}}	arguments that are no proper list are not put in the frame, which keeps its arity

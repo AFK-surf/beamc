@@ -32,7 +32,7 @@ theorem addrNoVal_of_out {R : Reads} {lits : certcheck_word.Lits} {ar : Arena} {
     (homes : ∀ r a, (r, a) ∈ st1.csr_homes.val → SpTerm (wArena ar1) a.val) :
     ∀ e ∈ st2.mem.val, ∀ y w, Reaches (wArena ar1) e.1.val y →
       (wArena ar1)[y]? = some w → isValueNode w = false := by
-  obtain ⟨sv, carry, v, ep, er, T, G, Z, -, -, rfl, -, -, -, -, hcar, -⟩ := out
+  obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, -, -, -, hcar, -⟩ := out
   intro e he
   rcases hcar e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩
   · exact spTerm_noVal hsp

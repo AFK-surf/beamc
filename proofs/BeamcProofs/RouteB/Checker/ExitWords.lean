@@ -16,6 +16,7 @@ any heap view `hv` above the epoch's view (`Ew.view.Le hv`: at the exit, the mac
 `vword` in the last epoch is `wexpand`, else `alloc_word` (`W_ALLOC`). The two soundness facts
 used are named premises:
 * `WexpandSoundThm` (B3, `WordRule.lean`), as in rule 6;
+* `MovedIsSound` (`Rule6Args.lean`), for a word `moved_is` accepts where `vword` gives another;
 * **`AllocWordSound`** (row `W-ALLOC-SOUND`, proved by `AllocWord.AllocWordSoundThm`): an accepted `alloc_word` word
   represents the fresh tuple / cons in a view holding the epoch's writes. It needs the ALLOC region facts
   (`RULES.md` §ALLOC: `[heap0, heap0 + room)` apart from the old view) and the target's writes
@@ -38,7 +39,8 @@ open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.Sim (LaneRepr HeapView FullRepr)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr GT)
-open BeamcProofs.RouteB.Checker.ExitFrame (gt_vword_at fr_down)
+open BeamcProofs.RouteB.Checker.ExitFrame (gt_vword_at gt_exit_word_ok fr_down)
+open BeamcProofs.RouteB.Checker.Rule6Args (MovedIsSound)
 
 /-- A representation survives any growth of the view, in every lane. -/
 theorem laneRepr_mono {h h' : HeapView} (le : h.Le h') {t : BeamcCore.Opt.ssa.ValType}
@@ -97,19 +99,39 @@ theorem vword_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     · exact asound _ _ _ _ _ _ h ne fin
     · rename_i hne; first | exact absurd rfl hne | exact absurd trivial hne | simp at hne
 
-/-- What one accepted operand of `words_equal`'s loop leaves: the `vword` run that produced word
+/-- **`exit_word_ok` answering `true`**: `vword` gave the word, or, where it did not, the word is a moved one. -/
+theorem exit_word_ok_run {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {v got : Std.U32} {work work1 : Std.U64}
+    (h : certcheck_mach.path_check.exit_word_ok ar ps v got work = ok (true, ar1, work1)) :
+    (certcheck_mach.path_check.vword ar ps v work = ok (got, ar1, work1) ∧ got ≠ ssa_sym.sym.NONE) ∨
+    ∃ (aW : BeamcCore.Opt.ssa_sym.sym.Arena) (wW : Std.U64), Fr ar aW ∧
+      certcheck_mach.path_check.moved_is aW ps v ps.epoch got wW = ok (true, ar1, work1) := by
+  unfold certcheck_mach.path_check.exit_word_ok at h
+  obtain ⟨⟨w, aW, wW⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have f1 : Fr ar aW := gt_vword_at _ (by unfold certcheck_mach.path_check.vword at hw; exact hw)
+  simp only [uncurry_apply_pair] at h
+  split at h
+  · rename_i wne
+    split at h
+    · rename_i wg
+      cases Result.ok_injective h
+      subst wg
+      exact .inl ⟨hw, by simpa using wne⟩
+    · exact .inr ⟨aW, wW, f1, h⟩
+  · exact .inr ⟨aW, wW, f1, h⟩
+
+/-- What one accepted operand of `words_equal`'s loop leaves: the `exit_word_ok` run that accepted word
 `j`, framed between the start arena and the current one. -/
 def WordRun (ps : certcheck_mach.path_check.P) (vals words : List Std.U32)
     (ar a : BeamcCore.Opt.ssa_sym.sym.Arena) (j : Nat) : Prop :=
   ∃ (hj : j < vals.length) (hw : j < words.length) (a0 a1 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 w1 : Std.U64), Fr ar a0 ∧
-    certcheck_mach.path_check.vword a0 ps vals[j] w0 = ok (words[j], a1, w1) ∧
-    words[j] ≠ ssa_sym.sym.NONE ∧ Fr a1 a
+    certcheck_mach.path_check.exit_word_ok a0 ps vals[j] words[j] w0 = ok (true, a1, w1) ∧ Fr a1 a
 
 theorem WordRun.mono {ps vals words ar a b j} (h : WordRun ps vals words ar a j) (fr : Fr a b) :
     WordRun ps vals words ar b j := by
-  obtain ⟨hj, hw, a0, a1, w0, w1, f0, run, ne, f1⟩ := h
-  exact ⟨hj, hw, a0, a1, w0, w1, f0, run, ne, f1.trans fr⟩
+  obtain ⟨hj, hw, a0, a1, w0, w1, f0, run, f1⟩ := h
+  exact ⟨hj, hw, a0, a1, w0, w1, f0, run, f1.trans fr⟩
 
 /-- `words_equal` answering `true`: the same length, and every word has its `vword` run, framed in
 the end arena. -/
@@ -136,10 +158,10 @@ theorem words_equal_runs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       split at step
       · rename_i ilt
         obtain ⟨vi, hvi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨w, a1, wk1⟩, hvw, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨gi, hgi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ok2, a1, wk1⟩, hvw, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         try simp only [uncurry_apply_pair] at step
-        have fa1 : Fr a a1 := gt_vword_at _ hvw
-        obtain ⟨ok2, hok2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have fa1 : Fr a a1 := gt_exit_word_ok _ hvw
         obtain ⟨i9, hi9, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         cases Result.ok_injective step
         have i9v : i9.val = i7.val + 1 := by
@@ -147,23 +169,15 @@ theorem words_equal_runs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
         have ilt' : i7.val < vals.val.length := by
           have : i7 < Slice.len vals := ilt; simpa [Slice.len] using this
         obtain ⟨_, viE⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hvi
+        obtain ⟨wlt, wE⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hgi
         obtain ⟨lenEq, -, runs⟩ := runs hok
         refine ⟨fa.trans fa1, fun hok2t => ⟨lenEq, by dsimp only; omega, fun j hj => ?_⟩⟩
         dsimp only at hok2t hj
-        split at hok2
-        · rename_i wne
-          obtain ⟨i10, hi10, hok2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hok2
-          obtain ⟨wlt, wE⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi10
-          have weq : w = words.val[i7.val] := by
-            have := Result.ok_injective hok2; rw [hok2t] at this
-            have := of_decide_eq_true this; rw [this, wE]
-          have hj' : j < i7.val + 1 := by omega
-          rcases Nat.lt_succ_iff_lt_or_eq.mp hj' with jl | rfl
-          · exact (runs j jl).mono fa1
-          · refine ⟨ilt', wlt, a, a1, wk, wk1, fa, ?_, ?_, Fr.refl _⟩
-            · rw [← weq, ← viE]; exact hvw
-            · rw [← weq]; intro e; rw [e] at wne; simp at wne
-        · cases Result.ok_injective hok2; cases hok2t
+        have hj' : j < i7.val + 1 := by omega
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hj' with jl | rfl
+        · exact (runs j jl).mono fa1
+        · refine ⟨ilt', wlt, a, a1, wk, wk1, fa, ?_, Fr.refl _⟩
+          rw [← wE, ← viE, ← hok2t]; exact hvw
       · cases Result.ok_injective step
     · cases Result.ok_injective step
   · rintro ⟨a, wk, ok1, i7⟩ y ⟨fa, runs⟩ step
@@ -174,9 +188,9 @@ theorem words_equal_runs {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     · rename_i hok
       split at step
       · obtain ⟨vi, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨w, a1, wk1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨gi, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨ok2, a1, wk1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         try simp only [uncurry_apply_pair] at step
-        obtain ⟨ok2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨i9, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         cases Result.ok_injective step
       · rename_i ige
@@ -211,13 +225,15 @@ theorem words_equal_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (hep : Ew.epoch = ps.epoch.val) (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
     {hv : HeapView} (vle : Ew.view.Le hv)
     (asound : AllocWordSound V Ew ps ρ ar' hv)
+    (msound : MovedIsSound V ρ ar' ps ps.epoch hv)
     (ws : WSide Side f V Ew ρ ar' ps ps.epoch) :
     WordsRepr V ar' ρ hv vals.val words.val := by
   obtain ⟨-, lenEq, runs⟩ := words_equal_runs h
   refine ⟨lenEq, fun j hj hw x hx => ?_⟩
-  obtain ⟨hj', hw', a0, a1, w0, w1, f0, run, ne, f1⟩ := runs j hj
-  exact vword_sound wsound run ne f1 nov bd pv hep vsem lt vle
-    asound ws x hx
+  obtain ⟨hj', hw', a0, a1, w0, w1, f0, run, f1⟩ := runs j hj
+  rcases exit_word_ok_run run with ⟨run, ne⟩ | ⟨aW, wW, -, run⟩
+  · exact vword_sound wsound run ne f1 nov bd pv hep vsem lt vle asound ws x hx
+  · exact msound _ _ _ _ _ _ run f1 x hx
 
 /-- The comparisons `exit_ok` / `raise_ok` make, with the words they compare. -/
 inductive ExitMatch (V : BeamcProofs.SsaSym.Env) (ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -297,14 +313,15 @@ theorem exit_ok_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (hep : Ew.epoch = ps.epoch.val) (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
     {hv : HeapView} (vle : Ew.view.Le hv)
     (asound : AllocWordSound V Ew ps ρ ar' hv)
+    (msound : MovedIsSound V ρ ar' ps ps.epoch hv)
     (ws : WSide Side f V Ew ρ ar' ps ps.epoch) :
     ExitMatch V ar' ρ hv src tgt := by
   cases exit_ok_run h with
   | ret hw =>
-    have m := words_equal_sound wsound hw nov bd pv hep vsem lt vle asound ws
+    have m := words_equal_sound wsound hw nov bd pv hep vsem lt vle asound msound ws
     exact .ret (by simpa [alloc.vec.Vec.deref] using m)
   | tail hw =>
-    have m := words_equal_sound wsound hw nov bd pv hep vsem lt vle asound ws
+    have m := words_equal_sound wsound hw nov bd pv hep vsem lt vle asound msound ws
     exact .tail (by simpa [alloc.vec.Vec.deref] using m)
   | unreachable _ => exact .unreachable
 
@@ -362,11 +379,12 @@ theorem raise_ok_sound {Side : SideT} (wsound : WexpandSoundThm Side)
     (hep : Ew.epoch = ps.epoch.val) (vsem : ValSem f V ar' Ew) (lt : LitsTrue ρ ps.lits)
     {hv : HeapView} (vle : Ew.view.Le hv)
     (asound : AllocWordSound V Ew ps ρ ar' hv)
+    (msound : MovedIsSound V ρ ar' ps ps.epoch hv)
     (ws : WSide Side f V Ew ρ ar' ps ps.epoch) :
     ∃ c r ar2, tgt = .Raise c r ∧ ssa_sym.sym.Arena.imm ar «class» = ok (c, ar2) ∧
       ∀ x, denote (absArena ar') V reason.val = some x → LaneRepr hv (valLane x) (ρ r.val) x := by
   obtain ⟨c, r, ar2, s, s1, w, w', rfl, hk, hs, hs1, hw⟩ := raise_ok_run h
-  have wr := words_equal_sound wsound hw nov bd pv hep vsem lt vle asound ws
+  have wr := words_equal_sound wsound hw nov bd pv hep vsem lt vle asound msound ws
   refine ⟨c, r, ar2, rfl, hk, fun x hx => ?_⟩
   obtain ⟨-, rep⟩ := wr
   have := rep 0 (by simp [hs]) (by simp [hs1]) x (by simpa [hs] using hx)

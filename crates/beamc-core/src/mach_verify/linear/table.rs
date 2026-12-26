@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 20;
+pub const ADMITTED_COUNT: usize = 35;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -132,6 +132,49 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     // The same, or its second argument (`pt_get`).
     Admitted { module: "persistent_term", function: "get", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads the registry of names: a pid, a port or `undefined` (`b_whereis`).
+    Admitted { module: "erlang", function: "whereis", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads the calling process's own dictionary: the stored term itself, or `undefined` (`b_get1`).
+    Admitted { module: "erlang", function: "get", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The name of this node (`b_node0`).
+    Admitted { module: "erlang", function: "node", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The names of the connected nodes (`dist::control::nodes`).
+    Admitted { module: "erlang", function: "nodes", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The node of a pid, a port or a reference (`b_node1`).
+    Admitted { module: "erlang", function: "node", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Bitwise operations of two integers; `badarith`, `system_limit` (`bignum::bitop_terms`).
+    Admitted { module: "erlang", function: "band", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "bor", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "bxor", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Raises `error:Reason` in the caller, by reference (`b_error`).
+    Admitted { module: "erlang", function: "error", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The same, and builds the stack trace at once, with the `Args` given in its top frame and
+    // the `error_info` of the options beside its location (`attach_bif_stacktrace`).
+    Admitted { module: "erlang", function: "error", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "error", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Raises `throw:Term` in the caller, by reference (`b_throw`).
+    Admitted { module: "erlang", function: "throw", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The characters of the atom's name (`b_atom_to_list`).
+    Admitted { module: "erlang", function: "atom_to_list", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Exact equality of two terms and its negation, a boolean (`term::eq_exact`; two equal words or
+    // an immediate: decided in `beamrt_call_bif_direct` itself).
+    Admitted { module: "erlang", function: "=:=", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "=/=", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 

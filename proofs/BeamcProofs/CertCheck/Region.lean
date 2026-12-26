@@ -3234,27 +3234,28 @@ theorem regionApart_of {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv}
 
 /-- The state's region fields agree (`regionAt` reads only these), and the epoch's entry
 registers (`LiveCover` reads them; only `new_epoch` sets them), and the heap register's name
-(`heap_reg_rises` reads it; set once, at the walk's start). -/
+(`heap_reg_rises` reads it; set once, at the walk's start), and the record of closed epochs (`moved`, `past`; only a
+collection adds to it). -/
 def RegionSame (st st' : certcheck_mach.MState) : Prop :=
   st'.stack_lo = st.stack_lo ∧ st'.stack_hi = st.stack_hi ∧ st'.terms = st.terms ∧
     st'.tags = st.tags ∧ st'.sizes = st.sizes ∧ st'.heap0 = st.heap0 ∧ st'.room = st.room ∧
     st'.epoch_regs = st.epoch_regs ∧ st'.mem_facts = st.mem_facts ∧ st'.unboxed = st.unboxed ∧
-    st'.csr_homes = st.csr_homes ∧ st'.heap_reg = st.heap_reg
+    st'.csr_homes = st.csr_homes ∧ st'.heap_reg = st.heap_reg ∧ st'.moved = st.moved ∧ st'.past = st.past
 
 theorem RegionSame.refl (st : certcheck_mach.MState) : RegionSame st st :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem RegionSame.symm {a b : certcheck_mach.MState} (h : RegionSame a b) : RegionSame b a := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩ := h
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14⟩ := h
   exact ⟨a1.symm, a2.symm, a3.symm, a4.symm, a5.symm, a6.symm, a7.symm, a8.symm, a9.symm, a10.symm,
-    a11.symm, a12.symm⟩
+    a11.symm, a12.symm, a13.symm, a14.symm⟩
 
 theorem RegionSame.trans {a b c : certcheck_mach.MState} (h1 : RegionSame a b)
     (h2 : RegionSame b c) : RegionSame a c := by
-  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩ := h1
-  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := h2
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14⟩ := h1
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14⟩ := h2
   exact ⟨b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, b5.trans a5, b6.trans a6, b7.trans a7,
-    b8.trans a8, b9.trans a9, b10.trans a10, b11.trans a11, b12.trans a12⟩
+    b8.trans a8, b9.trans a9, b10.trans a10, b11.trans a11, b12.trans a12, b13.trans a13, b14.trans a14⟩
 
 theorem regionAt_congr {st st' : certcheck_mach.MState} (h : RegionSame st st')
     (n : BeamcCore.Opt.ssa_sym.sym.Node) (b : Std.U32) (k : Std.I64) (w : Std.U8) :

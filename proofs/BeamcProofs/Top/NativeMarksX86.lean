@@ -18,29 +18,34 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 variable {W : Type}
 
-/-- `CodeQuietX86` from Q1, and from Q5 (a stack exhaustion only at a thunk entry `externPc off`,
-past every text address below `2 ^ 64`) that none is marked in the text. -/
+/-- `CodeQuietX86` from Q1, and from Q5 (the environment ends the process only at a thunk entry
+`externPc off`, past every text address below `2 ^ 64`, or at the landing, past the text) that none
+is marked in the text. -/
 theorem codeQuietX86_of {code : List Aeneas.Std.U8} {abi : EventABI X86St W}
     {runtime : Runtime W} {reloc : Nat → String → Prop}
-    (Q : CodeQuiet x86View abi code.length) (E : EnvEndScope x86View abi runtime reloc)
+    {ret : Nat} (Q : CodeQuiet x86View abi code.length)
+    (E : EnvEndScope x86View abi runtime reloc ret) (outside : code.length ≤ ret)
     (hlen : code.length ≤ 2 ^ 64) : CodeQuietX86 code abi := fun s hs => by
   obtain ⟨a, b, c, d, e, f⟩ := Q s hs
   refine ⟨a, b, c, d, e, f, fun w x h => ?_⟩
-  obtain ⟨off, hpc, -⟩ := E s w x h
+  have hs' : s.pc < code.length := hs
+  obtain ⟨hpc, -⟩ | ⟨off, hpc, -⟩ := E s w x h
+  · have : s.pc = ret := hpc
+    omega
   have : s.pc = 2 ^ 64 + off := hpc
   have : s.pc < code.length := hs
   omega
 
 theorem returnLandingX86_of {code : List Aeneas.Std.U8} {abi : EventABI X86St W} {mabi : Abi}
-    {prog : Prog} {literals : ConstArea} {ret : Nat}
-    (L : ReturnLanding x86View abi Arch.x86 mabi literals code.length ret)
+    {prog : Prog} {literals : ConstArea} {ret : Nat} {runtime : Runtime W}
+    (L : ReturnLanding x86View abi runtime Arch.x86 mabi literals code.length ret)
     (lits : prog.literals = literals) : ReturnLandingX86 code abi mabi prog ret where
   outside := L.outside
   notThunk := L.notThunk
   noBif := fun s h => (L.quiet s h).1
   noGc := fun s h => (L.quiet s h).2.1
   noOther := fun s h => (L.quiet s h).2.2.1
-  done := fun s h => L.done s h
+  done := fun s w h => L.done s w h
   nonValue := fun s v h => L.nonValue s v h
   repr := by
     intro ms s value hret gsub bins mem ctx returned v' hv'
