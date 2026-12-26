@@ -481,7 +481,7 @@ theorem store_at_body {g : Nat} (F : FnFacts P g) (S : FnStat P abiReal sigs g) 
   · have ge : (s.m.regs MachEv.Arch.x86.spReg).toNat ≤ entrySlot P.prog dep s := by unfold entrySlot; omega
     have e0 := entry_toNat (fs := 0) hsp2 (by rw [hd, h0]; rfl) (by omega)
     have k := mk (fun _ _ => false) (by rw [down]; omega)
-    refine ⟨k.keeps, fun i hi => (k.low i hi).imp_left fun h => ?_, k.limit⟩
+    refine ⟨k.keeps, fun i hi => (k.low i hi).imp_left fun h => ?_, k.limit, k.exc⟩
     rw [down] at h
     omega
   · rcases U hen with hdep | ha
