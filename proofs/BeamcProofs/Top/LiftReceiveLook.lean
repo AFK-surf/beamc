@@ -57,7 +57,7 @@ theorem look_reds {p q : Process World} (same : { p with reds := 0 } = { q with 
 
 /-- The process after a look that found `peeked`. -/
 def looked (runtime : Runtime World) (p : Process World) (peeked : Option Message) : Process World :=
-  { runtime.lookIn p with mailbox := { (runtime.lookIn p).mailbox with peeked } }
+  { runtime.lookIn p with mailbox := (runtime.lookIn p).mailbox.setPeeked peeked }
 
 theorem looked_reds {p q : Process World} (peeked : Option Message)
     (same : { p with reds := 0 } = { q with reds := 0 }) :
@@ -66,7 +66,7 @@ theorem looked_reds {p q : Process World} (peeked : Option Message)
   unfold looked
   rw [box]
   exact congrArg (fun x : Process World =>
-    { x with mailbox := { (runtime.lookIn p).mailbox with peeked } }) rest
+    { x with mailbox := (runtime.lookIn p).mailbox.setPeeked peeked }) rest
 
 /-- The registers `recvPeek` leaves. -/
 def peekRegs (regs : RegFile) (msg flag : Nat) (peeked : Option Message) : RegFile :=

@@ -619,19 +619,10 @@ private theorem wait_results {source : LiftGuard.SourceProgram} {raw folded : St
     dsimp only
     split
     · exact .next ⟨related.advance.frame, rfl, related.stack⟩
-    · cases waited : runtime.wait folded.process.world folded.process.pid duration with
-      | mk outcome world =>
-        dsimp only
-        cases outcome with
-        | arrived messages => exact ((related.withProcess _).jump runtime resume).prepend [_]
-        | timedOut messages =>
-          dsimp only
-          by_cases valid : duration.isSome = true
-          · simp only [ite_eq_left valid]
-            exact .next (related.advance.withProcess _)
-          · simp only [ite_eq_right valid]
-            exact .blocked (related.withProcess _)
-        | blocked => exact .blocked (related.withProcess _)
+    · cases runtime.waitIn folded.process duration with
+      | arrived process => exact ((related.withProcess process).jump runtime resume).prepend [_]
+      | timedOut process => exact .next (related.advance.withProcess process)
+      | blocked process => exact .blocked (related.withProcess process)
 
 private theorem match_closure_execution {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {raw folded : State World} {fn : FullBeam.Src} {args : List FullBeam.Src}

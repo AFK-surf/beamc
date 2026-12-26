@@ -31,7 +31,7 @@ def fresh : Process Bool := ⟨⟨0, 0, 0, 0⟩, 0, #[], {}, false⟩
 
 theorem fresh_boots : ∃ native, modelLive.boot objF0 ⟨31, 32, []⟩ fresh native :=
   exportBootF0.boot_nonempty (img := objF0) (call := ⟨31, 32, []⟩) (entry := 342)
-    (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl rfl) (by decide)
+    (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl rfl rfl) (by decide)
 
 /-- **The joint witness** of the landing laws: the booted world holds no exit, the next fetch brings
 one, and the same landing state is a return in the first world and a kill in the second. -/

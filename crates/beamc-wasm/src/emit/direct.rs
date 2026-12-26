@@ -993,7 +993,7 @@ impl Emitter<'_, '_> {
                 let helper = self.helper(
                     beamc_wasm_abi::Helper::RecvWait,
                     SYM_RECV_WAIT,
-                    &[I32, I64, I64],
+                    &[I32, I64],
                 );
                 self.b.get(CTX);
                 if let Some(timeout) = timeout {
@@ -1001,8 +1001,6 @@ impl Emitter<'_, '_> {
                 } else {
                     self.b.const_i64(TERM_THE_NON_VALUE);
                 }
-                self.b
-                    .const_i64(u64::from(recv_wait_ignores_messages(self.f, self.block)));
                 self.b.call(helper);
                 self.suspend_at = Some(resume);
                 self.after_helper();

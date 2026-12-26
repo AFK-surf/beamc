@@ -46,9 +46,9 @@ def main():
     peek = "tr = [] ∧ s'.proc.pendingExit = pend"
     got = unjudged(peek, "s'.proc.pendingExit = pend")
     assert got == ["RowSem.recvPeek.4.event"], got
-    # a clause that speaks of the world through a relation of the runtime (`Drains`, `expired`)
-    for old, new in (("runtime.Drains s.proc.pid w₀ f w₁ ∧", ""),
-                     ("∃ ms, duration = some ms ∧ runtime.expired w₁ s.proc.pid ms = true ∧", "∃ ms, duration = some ms ∧")):
+    # a clause that speaks of the world through an oracle's answer (`look`, `expired`)
+    for old, new in (("later = [] ∧ w₁ = w ∧", "later = [] ∧"),
+                     ("duration.any (runtime.expired w₁ s.proc.pid) = true then", "duration.isSome = true then")):
         got = unjudged(old, new)
         assert got == ["RowSem.recvWait.2.event"], "%s: %s" % (old, got)
     # an oracle's equation that sets the event and the world (`resolveMfa`'s builtin arm)

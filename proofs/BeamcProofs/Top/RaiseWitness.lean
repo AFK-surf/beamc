@@ -415,7 +415,7 @@ theorem boot (D : Nat → CutFnData) (W : Nat → SegCalls) : Boot (P D W) abiRe
     · show σ0 = State.initial ⟨fSsa.mod_atom.val, baseOf ssaProg fSsa⟩ process [arg]
       rw [base9]
       rfl
-  ahead := .start rfl rfl ⟨.nil, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ahead := .start rfl rfl ⟨.nil, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   al8 := by
     show YOUNG.toNat % 8 = 0
     decide

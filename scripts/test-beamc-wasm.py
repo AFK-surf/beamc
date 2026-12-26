@@ -179,6 +179,12 @@ for test, module, inputs in [
     for flags in ((), NO_OPT):
         E2E_CASES.append(e2e(test, module, inputs, flags=flags, name=test + ("_no_opt" if flags else "")))
 
+for flags in ((), NO_OPT):
+    test = "e2e_a_wait_without_a_scan_is_woken_by_new_messages_alone"
+    E2E_CASES.append(e2e(test, "e2e_recv_wake", ("e2e_recv_wake.beam", "e2e_recv_wake_loop.beam"),
+                         flags=flags, name=test + ("_no_opt" if flags else ""),
+                         invocations=(Invocation(expected=E2E / "e2e_recv_wake.expected"),)))
+
 for version in ("v1", "v2"):
     test = "e2e_cli_executable_cache_hits_only_on_identical_inputs"
     E2E_CASES.append(e2e(test, "e2e_cache_const", (f"cache_const/{version}/e2e_cache_const.beam",),

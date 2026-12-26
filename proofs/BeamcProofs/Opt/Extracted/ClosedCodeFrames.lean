@@ -215,9 +215,7 @@ theorem StateInside.waitTimeout {World : Type} {inside : Point → Prop} {s : St
       · apply Stays.prepend
         refine StateInside.jump (runtime := runtime) ?_ retry
         exact ⟨started.frame, started.callers, started.edges⟩
-      · split
-        · exact ⟨⟨next, started.frame.handlers⟩, started.callers, started.edges⟩
-        · exact ⟨started.frame, started.callers, started.edges⟩
+      · exact ⟨⟨next, started.frame.handlers⟩, started.callers, started.edges⟩
       · exact ⟨started.frame, started.callers, started.edges⟩
 
 end BeamcProofs.Opt.Extracted.ClosedCodeRegion
