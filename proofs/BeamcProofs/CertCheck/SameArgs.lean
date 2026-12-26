@@ -101,6 +101,22 @@ theorem tailBif_types {sigs : Sigs} {f : BeamcCore.Opt.ssa.SsaFunction} (wf : Wf
   rw [hbif] at h
   exact h
 
+open BeamcProofs.SsaSym (AllTy WfTyped Sigs) in
+/-- **A `TailCallApply`'s module, function and arguments are `Term`s.** -/
+theorem tailApply_types {sigs : Sigs} {f : BeamcCore.Opt.ssa.SsaFunction} (wf : WfTyped sigs f) {b : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hb : f.blocks.val[b]? = some sb) {m fn : BeamcCore.Opt.ssa.ValId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (happ : sb.term = .TailCallApply m fn args) :
+    AllTy f (m :: fn :: args.val) .Term := by
+  have h := (wf.2 b sb hb).2
+  rw [happ] at h
+  obtain ⟨hm, hf, ha⟩ := h
+  intro u hu
+  rcases List.mem_cons.mp hu with rfl | hu
+  · exact hm
+  rcases List.mem_cons.mp hu with rfl | hu
+  · exact hf
+  · exact ha u hu
+
 open BeamcProofs.SsaSym (EnvTyped AllTy TypedOps denote laneOf valType valTypeCode) in
 /-- **`lanes`**: operands of type `Term` read `Term`-lane values. `node`: an operand has a node of its type's lane that
 denotes its register's value (the row's own `src_val` runs: `src_val_sound`, `src_val_lane`). The environment itself

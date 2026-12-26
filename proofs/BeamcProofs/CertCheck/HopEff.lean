@@ -378,7 +378,7 @@ theorem exitReads_of_step {W : Type} {abi : Abi} {prog : Prog} {tbl : AbiTable W
     intro hm
     have hx := (BeamcProofs.Sim.F0.savedCsrs_sublist _ _).subset hm
     simp [Arch.x86] at hx
-  obtain ⟨x, hmem, -⟩ :=
+  obtain ⟨x, hmem, -, -⟩ :=
     FrameCoh.frameExit_set h hop hsv room (r0 := 0) (by simp [Arch.x86]) h0 (0#64)
   refine ⟨room, fun j hj => ?_, fun r hr1 hr2 => ?_, hmem⟩
   · have hjr : sv[j].val ≠ 0 := fun e => h0 (e ▸ List.mem_map.mpr ⟨_, List.getElem_mem hj, rfl⟩)

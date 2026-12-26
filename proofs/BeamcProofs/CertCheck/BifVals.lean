@@ -312,6 +312,44 @@ theorem term_scoped_bif {f : BeamcCore.Opt.ssa.SsaFunction} {b : Nat} {blk : Bea
   exact pterm b blk hb reach us (by rw [hbif]; unfold BeamcCore.Opt.opt.ir.term_uses; exact er) u
     (by rw [hr, BeamcProofs.Ssa.deref_val]; exact List.mem_append_right _ hu)
 
+/-- **A dynamic apply's paired operands**: the module, the function, the arguments. -/
+theorem apply_operands_val {m fn : BeamcCore.Opt.ssa.ValId} {args : Slice BeamcCore.Opt.ssa.ValId}
+    {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.apply_operands m fn args = ok us) : us.val = m :: fn :: args.val := by
+  unfold certcheck_mach.path_check.apply_operands at h
+  obtain ⟨a, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
+  -- the two crates' slices have the same loop
+  have h' : BeamcCore.Opt.opt.ir.push_all args a1 = ok us := h
+  rw [BeamcProofs.Opt.Extracted.FactOperands.append_uses h', BeamcProofs.Ssa.push_ok _ _ _ ha1,
+    BeamcProofs.Ssa.push_ok _ _ _ ha]
+  simp [alloc.vec.Vec.new]
+
+/-- **A `TailCallApply`'s operands are defined** where it is reached. `us`: they fit a vector, as the pair has them. -/
+theorem term_scoped_apply {f : BeamcCore.Opt.ssa.SsaFunction} {b : Nat} {blk : BeamcCore.Opt.ssa.SsaBlock}
+    {m fn : BeamcCore.Opt.ssa.ValId} {args us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f)
+    (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b, blk.instrs.val.length))
+    (hb : f.blocks.val[b]? = some blk) (happ : blk.term = .TailCallApply m fn args)
+    (hus : us.val = m :: fn :: args.val) : ∀ u ∈ us.val, DefDominates f u (b, blk.instrs.val.length) := by
+  have max := us.property
+  rw [hus] at max
+  simp only [List.length_cons] at max
+  obtain ⟨o1, e1, v1⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+    (alloc.vec.Vec.push_spec (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) m (by simp [alloc.vec.Vec.new]; omega))
+  obtain ⟨o2, e2, v2⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+    (alloc.vec.Vec.push_spec o1 fn (by rw [v1]; simp [alloc.vec.Vec.new]; omega))
+  have v : o2.val = [m, fn] := by rw [v2, v1]; simp [alloc.vec.Vec.new]
+  obtain ⟨r, er, hr⟩ := BeamcProofs.SsaSym.Ext.push_all_ex (alloc.vec.Vec.deref args) o2
+    (by rw [v, BeamcProofs.Ssa.deref_val]; simp only [List.length_cons, List.length_nil]; omega)
+  intro u hu
+  refine pterm b blk hb reach r ?_ u ?_
+  · rw [happ]
+    unfold BeamcCore.Opt.opt.ir.term_uses
+    exact (bind_eq_ok _ _ _).2 ⟨o1, e1, (bind_eq_ok _ _ _).2 ⟨o2, e2, er⟩⟩
+  · rw [hr, v, BeamcProofs.Ssa.deref_val]
+    simpa [hus] using hu
+
 /-! ## The source reads its operands -/
 
 section Source
@@ -364,9 +402,42 @@ theorem tailBif_reads {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
     rw [BeamcProofs.CertCheck.BifReturn.step_tailBif rows hb md pc hbif]
     simp only [execTerm, hr]
 
+/-- **A `TailCallApply` that is not stuck reads its module, its function and its arguments.** -/
+theorem tailApply_reads {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length) {m fn : BeamcCore.Opt.ssa.ValId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (happ : sb.term = .TailCallApply m fn args)
+    (ns : FullSsa.step X.runtime X.code σ ≠ .stuck) :
+    ∃ vm vf vs, (operand X.entry m).read σ.frame.regs = some vm ∧ (operand X.entry fn).read σ.frame.regs = some vf ∧
+      (args.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs := by
+  rw [BeamcProofs.CertCheck.BifReturn.step_tailApply rows hb md pc happ] at ns
+  simp only [execTerm] at ns
+  cases hm : (operand X.entry m).read σ.frame.regs with
+  | none => simp only [hm] at ns; exact absurd rfl ns
+  | some vm =>
+    cases hf : (operand X.entry fn).read σ.frame.regs with
+    | none => simp only [hm, hf] at ns; exact absurd rfl ns
+    | some vf =>
+      cases hr : (args.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) with
+      | none => simp only [hm, hf, hr] at ns; exact absurd rfl ns
+      | some vs => exact ⟨vm, vf, vs, rfl, rfl, rfl⟩
+
 end Source
 
 /-! ## At the call -/
+
+/-- **The source at a `TailCallApply`**: its registers hold the module `vm`, the function `vf` and the arguments
+`vs`. -/
+structure ApplyRow {World : Type} (X : CutCtx World) (σ : State World) (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
+    (m fn : BeamcCore.Opt.ssa.ValId) (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (vm vf : FullVal)
+    (vs : List FullVal) : Prop where
+  code : RowsAt X.names X.code X.m X.f X.base X.entry X.link b
+  hb : X.f.blocks.val[b]? = some sb
+  term : sb.term = .TailCallApply m fn us
+  pc : σ.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length
+  mod : (operand X.entry m).read σ.frame.regs = some vm
+  func : (operand X.entry fn).read σ.frame.regs = some vf
+  args : (us.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs
 
 /-- **The source at its row of the call** of the builtin `(m, fn)`, whose arguments `vs` its registers hold: a
 `CallBif`, its destination a term, or a `TailCallBif`. `own`: the row has an exception edge, whose block takes no
@@ -411,7 +482,8 @@ structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Na
 set_option maxHeartbeats 1000000 in
 /-- **The pair at a call's barrier**: the source runs silently to the row paired with the barrier; the argument words
 represent the values it reads there. The row is an SSA row the walk goes past, or a builtin's: a `TailCallBif`, or a
-`CallBif` that the path says raised.
+`CallBif` that the path says raised; or it is a dynamic tail apply's, whose operands are its module, its function and
+its arguments.
 `hi`, `hte`: the target walk stops at the call's barrier and takes it (`CallMove.barrier_of_src`); `hseen`: the machine
 is read as it is (not yet past a tail call's arguments); `hres`, `nn`: the barrier's arguments are the step's nodes
 `xs`, resolved; `words`: what they hold. A `Send`'s row binds its message, no result. -/
@@ -422,7 +494,6 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (notSend : op ≠ certcheck_mach.path_check.B_SEND)
-    (notApply : op ≠ certcheck_mach.path_check.B_TAIL_APPLY)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
@@ -462,7 +533,16 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         (SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false →
           ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
             ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∧
-        ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs)) := by
+        ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs) ∨
+      (op = certcheck_mach.path_check.B_TAIL_APPLY ∧ imm.val = [] ∧
+        -- its paired result is a node of the target's own
+        (SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false →
+          ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+            ar.nodes.val[r.val]? ≠ some (.Val u)) ∧
+        ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (m fn : BeamcCore.Opt.ssa.ValId)
+          (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (vm vf : FullVal) (vs : List FullVal),
+          ApplyRow X σ1 b sb m fn us vm vf vs ∧
+          ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) (vm :: vf :: vs))) := by
   have na := lk.op hsg hi
   obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := srcPart_of_stop R ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
@@ -683,19 +763,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       exact .inr (bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb runs hn)
     · rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
       exact resTy d one ty r hr
-  · -- a `TailCallBif`: the src walk ends there
+  · -- a `TailCallBif` or a `TailCallApply`: the src walk ends there
     have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
-    -- the barrier is no `B_TAIL_APPLY`, so the terminator is no dynamic tail apply
-    obtain ⟨m, fn, bargs, hterm⟩ : ∃ m fn a, sb.term = .TailCallBif m fn a := by
-      rcases hleft with h | ⟨_, _, _, h⟩
-      · exact h
-      · exfalso
-        obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hp, -⟩ :=
-          BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb h
-        obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
-        rw [hbz] at hb1
-        cases hb1
-        exact notApply h
     have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
       intro he
       have := h2.blk
@@ -710,41 +779,78 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     simp only at e1
     subst e1
     have fF := end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk
-    obtain ⟨uses, ops, a2, kimm, rr, hsy, hpb, hkimm⟩ := term_bif_syms hst hsb hterm
     have reach' : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b', sb.instrs.val.length) := hidx ▸ at1.reach
-    have dom := term_scoped_bif S.pterm reach' h2.hsb hterm
     have rows := S.rows b' (List.getElem?_eq_some_iff.mp h2.hsb).1
     have pcT : σ1.frame.point.pc = blockPc X.f X.base b' + sb.instrs.val.length := by rw [← hidx]; exact at1.pc
+    -- the pair's one result is a node of the target's own
+    have own : ∀ {a2 : BeamcCore.Opt.ssa_sym.sym.Arena} {q : certcheck_mach.path_check.P} {w1 w2 : U64}
+        {rr : alloc.vec.Vec U32} {r' : U32}
+        {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId},
+        certcheck_mach.path_check.pair_barrier a2 X.f X.cert.paths.val[pi.val] z.2.1 key w1 =
+          ok (some rr, arE, q, w2) → Fr z.1 a2 → res.val = [r'] →
+        SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false →
+          ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+            ar.nodes.val[r.val]? ≠ some (.Val u) := by
+      intro a2 q w1 w2 rr r' key hpb Fz hr' sf tr ct no2 bar hbT r hr u hu
+      have bd : (absArena arE).length < BeamcProofs.SsaSym.NONE := by
+        simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
+        have := fF.2.1; omega
+      have preA : ar.nodes.val <+: arE.nodes.val := ((p1.trans p2).trans p3).trans
+        (ext_prefix ((Fz.trans (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb)).2 fF.1.2.2.1 bd))
+      have one : bar.results.val = [r'] := by
+        rw [resEq sf tr ct no2 bar hbT]
+        exact hr'
+      obtain ⟨n, hf⟩ := tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hidx hleft hst hn bar r' hbT one
+      rw [one] at hr
+      obtain rfl := List.mem_singleton.mp hr
+      rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at hf
+      cases hf
+    rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩
+    swap
+    · -- a `TailCallApply`
+      obtain ⟨-, uses, ops, a2, ts', us, rr, r', hsy, -, hus, hpb, hr', -⟩ :=
+        BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
+      have hus : us.val = m :: fn :: bargs.val := by
+        rw [apply_operands_val hus, BeamcProofs.Ssa.deref_val]
+      have dom := term_scoped_apply S.pterm reach' h2.hsb hterm hus
+      obtain ⟨vm, vf, vs, rm, rf, reads⟩ := tailApply_reads rows h2.hsb at1.md pcT hterm ns
+      have Fz : Fr z.1 a2 := BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy
+      obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
+      rw [hbz] at hb1
+      cases hb1
+      have e' : rr = res := by
+        obtain ⟨bar, hb1, e, -⟩ := pair_barrier_shape hpb
+        rw [hbz] at hb1
+        cases hb1
+        exact e
+      refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inr ⟨pcT, hleft⟩⟩, at1.safe,
+        .inr (.inr ⟨hbop, by simpa [alloc.vec.Vec.new] using hbimm, own hpb Fz (by rw [← e']; exact hr'),
+          b', sb, m, fn, bargs, vm, vf, vs,
+          ⟨rows, h2.hsb, hterm, pcT, rm, rf, reads⟩,
+          fin hpb (Fr.refl _) fF Fz (by rw [hidx]; exact dom)
+            (by show AllTy X.f us.val .Term; rw [hus]; exact SameArgs.tailApply_types wf h2.hsb hterm) ?_⟩)⟩
+      show (us.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = _
+      rw [hus]
+      simp [List.mapM_cons, rm, rf, reads]
+    obtain ⟨uses, ops, a2, kimm, rr, hsy, hpb, hkimm⟩ := term_bif_syms hst hsb hterm
+    have dom := term_scoped_bif S.pterm reach' h2.hsb hterm
     obtain ⟨vs, reads⟩ := tailBif_reads rows h2.hsb at1.md pcT hterm ns
     have Fz : Fr z.1 a2 := BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy
-    have bd : (absArena arE).length < BeamcProofs.SsaSym.NONE := by
-      simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
-      have := fF.2.1; omega
-    have preA : ar.nodes.val <+: arE.nodes.val := ((p1.trans p2).trans p3).trans
-      (ext_prefix ((Fz.trans (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb)).2 fF.1.2.2.1 bd))
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
     rw [hbz] at hb1
     cases hb1
-    refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inr ⟨pcT, hleft⟩⟩, at1.safe,
-      .inr ⟨hbop, m, fn, vs, false, by simpa using hbimm.trans hkimm, .tail rfl rows h2.hsb hterm pcT reads,
-        (fun h => by cases h), fun sf tr ct no2 bar hbT r hr u hu => ?_,
-        fin hpb (Fr.refl _) fF Fz (by rw [hidx]; exact dom) (SameArgs.tailBif_types wf h2.hsb hterm) reads⟩⟩
-    -- the pair's one result is a node of the target's own
-    exfalso
     obtain ⟨_, _, res', r', hp', hr', -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
     have e' : res' = res := by
       obtain ⟨bar, hb1, e, -⟩ := pair_barrier_shape hp'
       rw [hbz] at hb1
       cases hb1
       exact e
-    have one : bar.results.val = [r'] := by
-      rw [resEq sf tr ct no2 bar hbT, ← e']
-      exact hr'
-    obtain ⟨n, hf⟩ := tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hidx hleft hst hn bar r' hbT one
-    rw [one] at hr
-    obtain rfl := List.mem_singleton.mp hr
-    rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at hf
-    cases hf
+    have hr1 : res.val = [r'] := by rw [← e']; exact hr'
+    refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inr ⟨pcT, hleft⟩⟩, at1.safe,
+      .inr (.inl ⟨hbop, m, fn, vs, false, by simpa using hbimm.trans hkimm, .tail rfl rows h2.hsb hterm pcT reads,
+        (fun h => by cases h),
+        fun sf tr ct no2 bar hbT r hr u hu => absurd hu (own hpb Fz hr1 sf tr ct no2 bar hbT r hr u),
+        fin hpb (Fr.refl _) fF Fz (by rw [hidx]; exact dom) (SameArgs.tailBif_types wf h2.hsb hterm) reads⟩)⟩
   · -- a `CallBif` that the path says raised
     have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
@@ -828,9 +934,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     obtain ⟨vs, reads⟩ := callBif_reads rows h2.hsb at1.md at1.pc hins edge ns
     subst hkus
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, rfl⟩⟩, at1.safe,
-      .inr ⟨hbop.trans hkop, m0, fn0, vs, true, hbimm.trans hkimm,
+      .inr (.inl ⟨hbop.trans hkop, m0, fn0, vs, true, hbimm.trans hkimm,
         .row rfl edge rows h2.hsb hins at1.pc reads ty.1, fun _ => .inr entry,
-        fun sf tr ct no2 bar hbT r hr u hu => ?_, fin hpb Fe fF Fz dom ty.2 reads⟩⟩
+        fun sf tr ct no2 bar hbT r hr u hu => ?_, fin hpb Fe fF Fz dom ty.2 reads⟩)⟩
     -- the pair's results are the path's own new words
     exfalso
     rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
@@ -883,13 +989,10 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (fun e => by
       rw [e] at hopE
       unfold mach_verify.segprod.B_CALL_BIF at hopE
-      exact key_ne.2.2.1 hopE) (fun e => by
-      rw [e] at hopE
-      exact absurd hopE (by
-        unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_TAIL_APPLY; decide)) hb hseen fa nnv lk lf stat
+      exact key_ne.2.2.1 hopE) hb hseen fa nnv lk lf stat
     small wf hreg al8 hres nn words
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, fin⟩ |
-    ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩
+    ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩ | ⟨e, -⟩
   · obtain ⟨dst, m, f, us, fail, rfl, hkimm, hkus⟩ := key_callBif r.hkey (hbop.symm.trans hopE)
       (fun _ _ _ _ _ e => (r.edge _ _ _ _ _ e).1)
     have ty := SameArgs.callBif_types wf r.hb r.hk
@@ -902,6 +1005,8 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       .row rfl edge r.code r.hb r.hk r.pc reads ty.1, fun _ => named _ _ _ _ _ rfl, resTy dst rfl ty.1,
       fin vs (fun _ h => h) ty.2 reads⟩
   · exact ⟨σ1, tr1, m, fn, vs, own, st1, er1, pk, md, ab, safe, himm, row, named, resTy, repr⟩
+  · rw [e] at hopE
+    exact absurd hopE (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_TAIL_APPLY; decide)
 
 /-- `bif_pair`'s argument words alone. -/
 theorem bif_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
