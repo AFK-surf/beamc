@@ -1039,8 +1039,215 @@ fn op_lanes(o: u16) -> Option<(u8, u8, u8)> {
     }
 }
 
+/// EXC-RAW: the raw stack trace, the third result of `GetException`, is no term of the source (a
+/// tuple in memory, `.rawStacktrace` in Lean), so its SSA type `Term` does not say what its word
+/// holds. `raw_vals(f)[v]`: value `v` is one, or a block parameter some edge passes one to.
+fn raw_vals(f: &crate::ssa::SsaFunction) -> Vec<bool> {
+    let mut raw = Vec::new();
+    raw.resize(f.val_types.len(), false);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        raw_defs(&f.blocks[b].instrs, &mut raw);
+        b += 1;
+    }
+    let edges = arg_edges(f);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        let mut e = 0;
+        while e < edges.len() {
+            if raw_pass(f, &edges[e], &mut raw) {
+                grew = true;
+            }
+            e += 1;
+        }
+    }
+    raw
+}
+
+fn is_raw(raw: &[bool], v: crate::ssa::ValId) -> bool {
+    let i = v.0 as usize;
+    if i < raw.len() {
+        raw[i]
+    } else {
+        false
+    }
+}
+
+fn raw_defs(instrs: &[crate::ssa::SsaInstr], raw: &mut Vec<bool>) {
+    let mut i = 0;
+    while i < instrs.len() {
+        if let crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::GetException, dsts, .. } = &instrs[i] {
+            if dsts.len() > 2 && (dsts[2].0 as usize) < raw.len() {
+                raw[dsts[2].0 as usize] = true;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// The edges of `f` that pass arguments to block parameters (a failure edge passes none).
+fn arg_edges(f: &crate::ssa::SsaFunction) -> Vec<(u32, Vec<crate::ssa::ValId>)> {
+    let mut out = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        term_edges(&f.blocks[b].term, &mut out);
+        b += 1;
+    }
+    out
+}
+
+fn term_edges(t: &crate::ssa::SsaTerm, out: &mut Vec<(u32, Vec<crate::ssa::ValId>)>) {
+    match t {
+        crate::ssa::SsaTerm::Jump { target, args } => out.push((target.0, args.clone())),
+        crate::ssa::SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
+            out.push((then_bb.0, then_args.clone()));
+            out.push((else_bb.0, else_args.clone()));
+        }
+        crate::ssa::SsaTerm::Switch { cases, default, default_args, .. } => {
+            let mut k = 0;
+            while k < cases.len() {
+                out.push((cases[k].target.0, cases[k].args.clone()));
+                k += 1;
+            }
+            out.push((default.0, default_args.clone()));
+        }
+        _ => {}
+    }
+}
+
+/// Mark the parameters edge `e` passes a raw trace to. `true`: one was not marked yet.
+fn raw_pass(f: &crate::ssa::SsaFunction, e: &(u32, Vec<crate::ssa::ValId>), raw: &mut Vec<bool>) -> bool {
+    let mut grew = false;
+    if (e.0 as usize) < f.blocks.len() {
+        let ps = &f.blocks[e.0 as usize].params;
+        let mut i = 0;
+        while i < ps.len() && i < e.1.len() {
+            let p = ps[i].0 as usize;
+            if is_raw(raw, e.1[i]) && p < raw.len() && !raw[p] {
+                raw[p] = true;
+                grew = true;
+            }
+            i += 1;
+        }
+    }
+    grew
+}
+
+/// Edge `e` passes a raw trace exactly to the parameters marked as one.
+fn raw_edge_ok(f: &crate::ssa::SsaFunction, e: &(u32, Vec<crate::ssa::ValId>), raw: &[bool]) -> bool {
+    if (e.0 as usize) < f.blocks.len() {
+        let ps = &f.blocks[e.0 as usize].params;
+        let mut ok = ps.len() == e.1.len();
+        let mut i = 0;
+        while i < ps.len() && ok {
+            ok = is_raw(raw, ps[i]) == is_raw(raw, e.1[i]);
+            i += 1;
+        }
+        ok
+    } else {
+        false
+    }
+}
+
+fn none_raw(vs: &[crate::ssa::ValId], from: usize, raw: &[bool]) -> bool {
+    let mut ok = true;
+    let mut i = from;
+    while i < vs.len() {
+        if is_raw(raw, vs[i]) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// `ReRaise` reads a raw trace first and nowhere else (the runtime would take a tuple of the same
+/// shape apart, the source would not); any other instruction reads none.
+fn raw_instr_ok(ins: &crate::ssa::SsaInstr, raw: &[bool]) -> bool {
+    match ins {
+        crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::ReRaise, args, .. } => {
+            if args.len() == 2 && is_raw(raw, args[0]) {
+                none_raw(args, 1, raw)
+            } else {
+                false
+            }
+        }
+        _ => {
+            let mut us = Vec::new();
+            crate::ssa::verify::instr_uses(ins, &mut us);
+            none_raw(&us, 0, raw)
+        }
+    }
+}
+
+/// A terminator reads no raw trace but as an edge argument (`raw_edge_ok`).
+fn raw_term_ok(t: &crate::ssa::SsaTerm, raw: &[bool]) -> bool {
+    match t {
+        crate::ssa::SsaTerm::Jump { .. } => true,
+        crate::ssa::SsaTerm::Branch { cond, .. } => !is_raw(raw, *cond),
+        crate::ssa::SsaTerm::Switch { val, .. } => !is_raw(raw, *val),
+        _ => {
+            let mut us = Vec::new();
+            crate::ssa::verify::term_uses(t, &mut us);
+            none_raw(&us, 0, raw)
+        }
+    }
+}
+
+/// The failure or exception edge of `ins`, if any, passes no argument: no parameter of its target
+/// is a raw trace.
+fn raw_exit_ok(f: &crate::ssa::SsaFunction, ins: &crate::ssa::SsaInstr, raw: &[bool]) -> bool {
+    match crate::ssa::verify::instr_edge(ins) {
+        Some(h) => {
+            let t = h.0 as usize;
+            if t < f.blocks.len() {
+                none_raw(&f.blocks[t].params, 0, raw)
+            } else {
+                false
+            }
+        }
+        None => true,
+    }
+}
+
+fn raw_block_ok(f: &crate::ssa::SsaFunction, b: &crate::ssa::SsaBlock, raw: &[bool]) -> bool {
+    let mut ok = raw_term_ok(&b.term, raw);
+    let mut i = 0;
+    while i < b.instrs.len() {
+        if !raw_instr_ok(&b.instrs[i], raw) || !raw_exit_ok(f, &b.instrs[i], raw) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// **EXC-RAW**: a raw stack trace (`raw = raw_vals(f)`) is only passed on to a block parameter that
+/// holds nothing else, or read by `ReRaise`, which reads nothing else as its trace. A parameter of
+/// `f` (block 0) is none.
+fn raw_flow_ok(f: &crate::ssa::SsaFunction, raw: &[bool]) -> bool {
+    let mut ok = f.blocks.is_empty() || none_raw(&f.blocks[0].params, 0, raw);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if !raw_block_ok(f, &f.blocks[b], raw) {
+            ok = false;
+        }
+        b += 1;
+    }
+    let edges = arg_edges(f);
+    let mut e = 0;
+    while e < edges.len() {
+        if !raw_edge_ok(f, &edges[e], raw) {
+            ok = false;
+        }
+        e += 1;
+    }
+    ok
+}
+
 /// The lane of node `x` (`LANE_NONE`: no node, or one that is no value; Lean `laneOf`).
-fn node_lane(ar: &Arena, f: &crate::ssa::SsaFunction, x: u32) -> u8 {
+fn node_lane(ar: &Arena, f: &crate::ssa::SsaFunction, raw: &[bool], x: u32) -> u8 {
     let i = x as usize;
     if i >= ar.nodes.len() {
         return LANE_NONE;
@@ -1048,7 +1255,9 @@ fn node_lane(ar: &Arena, f: &crate::ssa::SsaFunction, x: u32) -> u8 {
     match ar.nodes[i] {
         Node::Val(v) => {
             let vi = v as usize;
-            if vi < f.val_types.len() {
+            if is_raw(raw, crate::ssa::ValId(v)) {
+                LANE_RAW
+            } else if vi < f.val_types.len() {
                 type_lane(f.val_types[vi])
             } else {
                 LANE_NONE
@@ -1067,17 +1276,17 @@ fn node_lane(ar: &Arena, f: &crate::ssa::SsaFunction, x: u32) -> u8 {
 }
 
 /// Operation `o` on `x` and `y` (`NONE`: absent) has the operand lanes its code asks.
-fn op_fits(ar: &Arena, f: &crate::ssa::SsaFunction, o: u16, x: u32, y: u32) -> bool {
+fn op_fits(ar: &Arena, f: &crate::ssa::SsaFunction, raw: &[bool], o: u16, x: u32, y: u32) -> bool {
     match op_lanes(o) {
         Some((la, lb, _)) => {
-            if node_lane(ar, f, x) != la {
+            if node_lane(ar, f, raw, x) != la {
                 false
             } else if y == NONE {
                 true
             } else if lb == LANE_NONE {
                 false
             } else {
-                node_lane(ar, f, y) == lb
+                node_lane(ar, f, raw, y) == lb
             }
         }
         None => false,
@@ -1085,28 +1294,30 @@ fn op_fits(ar: &Arena, f: &crate::ssa::SsaFunction, o: u16, x: u32, y: u32) -> b
 }
 
 /// `Op(OP_MAKE_TUPLE, list, Int(n))` is read with its operands swapped, as in `kids_needed`.
-fn node_typed(ar: &Arena, f: &crate::ssa::SsaFunction, n: Node) -> bool {
+fn node_typed(ar: &Arena, f: &crate::ssa::SsaFunction, raw: &[bool], n: Node) -> bool {
     match n {
         Node::Op(o, a, b) => {
             if o == crate::ssa_sym::ssa::OP_MAKE_TUPLE {
-                op_fits(ar, f, o, b, a)
+                op_fits(ar, f, raw, o, b, a)
             } else {
-                op_fits(ar, f, o, a, b)
+                op_fits(ar, f, raw, o, a, b)
             }
         }
-        Node::Fails(o, a, b) => op_fits(ar, f, o, a, b),
+        Node::Fails(o, a, b) => op_fits(ar, f, raw, o, a, b),
         _ => true,
     }
 }
 
 /// Every operation node (`Op`, `Fails`) of the arena is of a known code, on operands of the lanes
-/// that code asks (SRC-TYPED, Lean `TypedOps`). The meaning of a value node, and so every word
+/// that code asks (SRC-TYPED, Lean `TypedOps`), and the raw stack traces of `f`, which no operation
+/// takes, flow as EXC-RAW allows. The meaning of a value node, and so every word
 /// rule about one, is read at these lanes; an operation outside them has no value.
 pub fn typed_ops_ok(ar: &Arena, f: &crate::ssa::SsaFunction) -> bool {
-    let mut ok = true;
+    let raw = raw_vals(f);
+    let mut ok = raw_flow_ok(f, &raw);
     let mut i = 0usize;
     while i < ar.nodes.len() {
-        if !node_typed(ar, f, ar.nodes[i]) {
+        if !node_typed(ar, f, &raw, ar.nodes[i]) {
             ok = false;
         }
         i += 1;
