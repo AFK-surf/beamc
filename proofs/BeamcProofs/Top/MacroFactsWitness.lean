@@ -88,6 +88,7 @@ def prog : MachEv.Prog where
   bifOfKey := directBifKeyOf low.atom_table.val
   atomName := fun n => low.atom_table.val.getD n ""
   atomCount := low.atom_table.val.length
+  bifFirst := fun _ _ _ => False
   nparams := fun g => ((machProg.functions.val[g]?).map (·.nparams.val)).getD 0
 
 noncomputable def env : CutEnv Bool where

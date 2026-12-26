@@ -31,7 +31,8 @@ def progF0 : Prog :=
     funcAt := fun e => objF0.funcs.findIdx? (fun f => f.1 == e.toNat)
     bifOfKey := directBifKey objF0
     atomName := fun n => objF0.atoms.getD n ""
-    atomCount := objF0.atoms.length }
+    atomCount := objF0.atoms.length
+    bifFirst := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN objF0.atoms }
 
 /-- The runtime table `ProgOfImage.table` names for `objF0`. -/
 def tblF0 (W : Type) : AbiTable W :=
@@ -145,6 +146,7 @@ theorem progOfImage_f0 (W : Type) :
     exact hne (by rw [calleeAt_tblF0]; exact isBifCmp_eq h)
   atomName _ := rfl
   atomCount := Nat.le_refl _
+  bifFirst := rfl
   literals := rfl
   entryRet := rfl
   funcCount := funcs_len

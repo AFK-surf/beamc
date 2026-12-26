@@ -652,7 +652,7 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "471cf09e624d05f41bf9245fc4ad84848a78fd005532dd451f4144a93b799f83",  # HEAPWF #2148 (V5; lead approval 12-22 01:43, Fable whole-file review 12-22 01:45): progS takes the constant data as a parameter (progS er lits). Before: nparams #1648 (L1/V2) on #2079: MovesOk with the x_extra pointer load and MachRel.xplace (lead 12-20 13:23); #2079 (lead approval 12-21 07:50): RowCert's tail row is TailMfaRowOk ∨ TailBifDirectRowOk, the witness's two tail rows wrapped in `.inl`. Before: FunT switch #1823 (C2 e7d1d8ec1)
+    "sha256": "339a29610393512bad6226a0985802d9fa7a8e9f0397668ce6a5675a23d8c977",  # #2458 (lead approval 12-26 21:30): progS says which names are BIF first (none: this witness keeps the `undef` answer for every name), nothing else changed. Before: HEAPWF #2148 (V5; lead approval 12-22 01:43, Fable whole-file review 12-22 01:45): progS takes the constant data as a parameter (progS er lits). Before: nparams #1648 (L1/V2) on #2079: MovesOk with the x_extra pointer load and MachRel.xplace (lead 12-20 13:23); #2079 (lead approval 12-21 07:50): RowCert's tail row is TailMfaRowOk ∨ TailBifDirectRowOk, the witness's two tail rows wrapped in `.inl`. Before: FunT switch #1823 (C2 e7d1d8ec1)
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},
