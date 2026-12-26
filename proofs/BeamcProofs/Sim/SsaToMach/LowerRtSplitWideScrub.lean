@@ -597,10 +597,8 @@ theorem waitTimeout_state (runtime : Runtime World) {s : State World} (inv : Inv
       · rw [step_prepend]
         congr 1
         exact J _
-      · split
-        · simp only [step, state, frame, State.advance, State.atPc]
-          rw [regs_same adv]
-        · rfl
+      · simp only [step, state, frame, State.advance, State.atPc]
+        rw [regs_same adv]
       · rfl
 
 theorem execWait_state (runtime : Runtime World) {s : State World} (inv : Inv (In := In) (F := F) s)
