@@ -60,7 +60,8 @@ no handler, so the code leaves it. **A raise into a handler of the calling funct
 terms made before are held in a frame and in callee-saved registers. All 3 calls collected and returned. C21 compared the roots
 across them: 15 in stack slots, 9 in registers; 9 moved, 3 lay outside the block that was evacuated. C18 compared 294 stack words;
 12 were rewritten, in 2 calls, root slots only. C10 found 9 roots of the callers in a younger frame's save slot, 6 of them
-moved. None of these was undecided. `cutrt.py` (`gc_not_decided`) makes the program not measured (exit 2) when no call collects,
+moved. None of these was undecided. A wrong term at the end raises, and then the `halt/2` that ends the program is not called, which
+makes it not measured (exit 2); so too in the next two programs. `cutrt.py` (`gc_not_decided`) makes the program not measured (exit 2) when no call collects,
 when no root is in a stack slot, in a register or moved, or when one is undecided.
 
 **The builtins that yield part-way.** Those that `ADMITTED` marks `suspends: true` may give up the processor inside the call. A slice
@@ -83,12 +84,17 @@ bits, and the process is switched out in some of the calls (C11):
 | `div/2` | 64 | 64 | `cutint` |
 | `integer_to_list/1` | 64 | 51 | `cutint` |
 
-C9 judged every result and C21 every root: none undecided. A collection ran in some of these calls too: C21 compared 192 roots
-across one in `cutyield` and 632 in `cutint`, of which 10 and 14 moved. How often a call is switched out is this run's; that each
-builtin is, at least once, is what `cutrt.py` asks for (`SWITCHED`; exit 2). Two things are **not measured on a certified image**:
+C9 judged every result, and C21 and C10 every root: none undecided. A collection ran in some of these calls too: C21 compared 192
+roots across one in `cutyield` and 632 in `cutint`, of which 10 and 14 moved. In 3 calls of `cutyield` and 20 of `cutint` the
+process was switched out and its heap collected. How often a call is switched out is this run's; that each builtin is, at least
+once, is what `cutrt.py` asks for (`SWITCHED`, which `test_cutrt.py` holds against `ADMITTED`; exit 2). Three things are **not measured
+on a certified image**:
 - **`maps:merge/2`**, which `ADMITTED` marks so too. It needs a map: no admitted instruction makes one, and a literal's address is
   refused (below). It is measured on the production build's image only (`sfrows`, `run.sh`).
-- **A signal that ends the process** while it is switched out in the call: no process here is sent one.
+- **A signal that ends the process** while it is switched out in the call: no process here is sent one. `sfrows` has one, as above.
+- **An exception after the process was switched out** in the call (`length/1` of a long improper list): all calls of these programs
+  return a value, and those of `cutexit` and `cutbad`, which raise, are not switched out. `sfrows` has such
+  calls, on the production build's image.
 
 **What had something to compare**
 - Of the other programs, a collection ran in 3 of `cutdeep`'s 70 `ApplyMfaPacked` calls, in 3 of `cutheap`'s 64, and in no other

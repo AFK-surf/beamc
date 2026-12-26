@@ -25,6 +25,7 @@ python3 "$here/test_cutrt.py" || die "test_cutrt.py failed"
 (cd "$root" && CARGO_PROFILE_RUNTIME_DEBUG=2 CARGO_PROFILE_RUNTIME_OPT_LEVEL=0 CARGO_PROFILE_RUNTIME_LTO=off CARGO_PROFILE_RUNTIME_CODEGEN_UNITS=16 \
   cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw") || die "debug-info runtime build failed"
 # program, the builds that have to take it (none: one that does is measured all the same), the rows it is there for
+# (thunk.applyMfaPacked in the last three is the `halt/2` that ends them: a wrong answer raises before it)
 PROGRAMS="cutrows cut rt.Yield,grow,thunk.applyMfaPacked
 cutpacked strict,cut thunk.applyMfaPacked
 cutbif strict,cut thunk.bifDirect
@@ -38,9 +39,9 @@ cutcmp cut rt.BifCmp
 cutord cut rt.BifCmp
 cuttry none thunk.bifDirect
 cutfun cut rt.MakeFun
-cutalloc cut rt.GcAlloc
-cutyield cut thunk.bifDirect
-cutint cut thunk.bifDirect"
+cutalloc cut rt.GcAlloc,thunk.applyMfaPacked
+cutyield cut thunk.bifDirect,thunk.applyMfaPacked
+cutint cut thunk.bifDirect,thunk.applyMfaPacked"
 certified() { # driver, build, program, output
   local switch=(); [ "$2" = cut ] && switch=(--cut-switch)
   env -i PATH=/usr/bin:/bin HOME="$HOME" "$out/beamc-$1" --certified "${switch[@]}" --target x86_64-linux --emit exe \
