@@ -52,8 +52,9 @@ theorem gc_boundary_entered {mf : BeamcCore.Mach.mach.PhysMachFunction} {safepoi
 /-- The same, for a function `produce` accepted that saves CSRs (`produce_saved_framed`). -/
 theorem gc_boundary_entered_saved {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target} {nblocks : Std.Usize}
+    {cuts : Slice (Std.U32 × Std.U32)}
     {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {out : mach_verify.segprod.SegOut}
-    (hp : mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar'))
+    (hp : mach_verify.segprod.produce ar mf target nblocks cuts sigs atoms = ok (.Ok out, ar'))
     {safepoint : Std.U32} {d : Std.I64} {s : State W}
     (hc : mach_verify.segprod.collects_where_framed mf safepoint d = ok true)
     (inv : EnterInv mf.frame_size.val s d.val)
@@ -96,8 +97,9 @@ CSR roots of the level just outside the current activation in the current functi
 on its body SP (the SP register), as `csr_home_slot` does with `en = true`. -/
 theorem gc_home_inside {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target} {nblocks : Std.Usize}
+    {cuts : Slice (Std.U32 × Std.U32)}
     {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {out : mach_verify.segprod.SegOut}
-    (hp : mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar'))
+    (hp : mach_verify.segprod.produce ar mf target nblocks cuts sigs atoms = ok (.Ok out, ar'))
     {safepoint : Std.U32} {d : Std.I64} {s : State W}
     (hc : mach_verify.segprod.collects_where_framed mf safepoint d = ok true)
     (inv : EnterInv mf.frame_size.val s d.val)

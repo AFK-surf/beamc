@@ -274,7 +274,14 @@ enum Op {
 
 /// Translate `mf` (for an SSA function of `nblocks` blocks) into segments, interning in `ar`.
 /// `sigs`: `(nparams, nrets)` of every function of the program; `atoms`: the atom table.
-pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: usize, sigs: &[(u32, u32)], atoms: &[String]) -> Result<SegOut, u16> {
+///
+/// `cuts`: the certificate's cuts (label first), which choose the block labels to cut at. It is not
+/// trusted: only a bound label of the function's blocks becomes a cut, and only in ascending order
+/// after the entry's cut; the caller compares `cut_labels` with the list
+/// (`certcheck_mach::cut_labels_match`), so a list with anything else in it is refused. A label left
+/// out is walked through. A loop with no cut in it is refused (`ERR_INTERNAL_LOOP`: a label met
+/// twice on one path).
+pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: usize, cuts: &[(u32, u32)], sigs: &[(u32, u32)], atoms: &[String]) -> Result<SegOut, u16> {
     if target != Target::LinuxX86_64 {
         return Err(ERR_TARGET);
     }
@@ -322,12 +329,13 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
     let mut cut_blocks: Vec<u32> = Vec::new();
     cut_labels.push(0);
     cut_blocks.push(0);
-    // Every block label in the code is its own cut, at that label's op (ascending ids). Block
-    // 0's label (after the prologue) cannot take id 0, the entry's: it takes the fresh id `nl`,
-    // past every label, so it comes last.
+    // Every block label in the code that the certificate lists is its own cut, at that label's op
+    // (ascending ids; `cut_labels.len()` is the place of the next one in the list). Block 0's
+    // label (after the prologue) cannot take id 0, the entry's: it takes the fresh id `nl`, past
+    // every label, so it comes last. It is always a cut.
     let mut b = 1;
     while b < nblocks {
-        if label_pos[b] != NOPOS {
+        if label_pos[b] != NOPOS && cut_at(cuts, cut_labels.len(), b as u32) {
             cut_of[b] = b as u32;
             cut_labels.push(b as u32);
             cut_blocks.push(b as u32);
@@ -382,6 +390,15 @@ pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: u
     };
     let (segs, excs) = all_segs(&mut p, mf, sigs, atoms, ar, &starts, &sps)?;
     Ok(SegOut { cut_labels, cut_blocks, segs, exc_branches: excs })
+}
+
+/// Is label `l` the `i`-th cut of the certificate's list `cuts`?
+fn cut_at(cuts: &[(u32, u32)], i: usize, l: u32) -> bool {
+    if i < cuts.len() {
+        cuts[i].0 == l
+    } else {
+        false
+    }
 }
 
 /// Op 0 is a `Label` the cut table `cut_of` has no cut for.
@@ -3265,6 +3282,22 @@ mod tests {
     use crate::ssa::FuncId;
     use crate::witness::FuncRegAllocWitness;
 
+    /// Every bound block label below `nblocks`, as a certificate lists them.
+    fn every_cut(mf: &PhysMachFunction, nblocks: usize) -> Vec<(u32, u32)> {
+        let mut c = alloc::vec![(0, 0)];
+        for b in 1..nblocks as u32 {
+            if mf.ops.contains(&MachOp::Label(b)) {
+                c.push((b, b));
+            }
+        }
+        c
+    }
+
+    /// `produce` with a cut at every block label.
+    fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: usize, sigs: &[(u32, u32)], atoms: &[String]) -> Result<SegOut, u16> {
+        super::produce(ar, mf, target, nblocks, &every_cut(mf, nblocks), sigs, atoms)
+    }
+
     fn mf(ops: Vec<MachOp>, frame: u32, nrets: u32, safepoints: Vec<MachSafepoint>) -> PhysMachFunction {
         PhysMachFunction {
             id: FuncId(0),
@@ -5224,5 +5257,69 @@ mod tests {
     fn direct_bif_not_admitted_refused() {
         assert!(matches!(direct_call("process_flag", 2, 0), Err(ERR_DIRECT_BIF_ADMIT)));
         assert!(matches!(direct_call("length", 1, 0), Err(ERR_DIRECT_BIF_ADMIT)));
+    }
+
+    /// The certificate's list chooses the cuts: a block label left out is walked through, and
+    /// whatever else the list holds is not taken, so `cut_labels` differs from it.
+    #[test]
+    fn listed_block_labels_are_the_cuts() {
+        // `if a == 0 { b1 } else { b2 }`, both returning.
+        let m = mf(
+            alloc::vec![
+                MachOp::CmpRI { a: 0, imm: 0 },
+                MachOp::Jcc { cond: Cond::Eq, label: 2 },
+                MachOp::Label(1),
+                MachOp::Ret,
+                MachOp::Label(2),
+                MachOp::Ret,
+            ],
+            0,
+            1,
+            Vec::new(),
+        );
+        let go = |cuts: &[(u32, u32)]| super::produce(&mut Arena::new(), &m, Target::LinuxX86_64, 3, cuts, &[], &[]).unwrap();
+        for (cuts, got) in [
+            (&[(0, 0), (1, 1), (2, 2)][..], &[0, 1, 2][..]),
+            (&[(0, 0), (2, 2)], &[0, 2]),
+            (&[(0, 0), (1, 1)], &[0, 1]),
+            (&[(0, 0)], &[0]),
+            // No list, out of order, twice, not a bound block label: never a cut.
+            (&[], &[0]),
+            (&[(0, 0), (2, 2), (1, 1)], &[0, 2]),
+            (&[(0, 0), (1, 1), (1, 1), (2, 2)], &[0, 1]),
+            (&[(0, 0), (1, 1), (5, 5)], &[0, 1]),
+        ] {
+            let out = go(cuts);
+            assert_eq!(out.cut_labels, got, "{cuts:?}");
+            assert_eq!(out.segs.len(), got.len());
+        }
+        // Without cuts one segment holds both returns.
+        assert_eq!(go(&[(0, 0)]).segs[0].ends.len(), 2);
+    }
+
+    /// A loop must have a cut in it: walked without one, its label is met twice on a path.
+    #[test]
+    fn a_loop_without_a_cut_is_refused() {
+        let run = |ops: Vec<MachOp>, nb: usize, cuts: &[(u32, u32)]| super::produce(&mut Arena::new(), &mf(ops, 0, 1, Vec::new()), Target::LinuxX86_64, nb, cuts, &[], &[]).map(|o| o.cut_labels);
+        let one = alloc::vec![
+            MachOp::MovRI { dst: 0, imm: 0 },
+            MachOp::Label(1),
+            MachOp::CmpRI { a: 0, imm: 0 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::Ret,
+        ];
+        assert_eq!(run(one.clone(), 2, &[(0, 0), (1, 1)]), Ok(alloc::vec![0, 1]));
+        assert_eq!(run(one, 2, &[(0, 0)]), Err(ERR_INTERNAL_LOOP));
+        // Two labels in the loop: either is enough. The loop has no step at all.
+        let two = alloc::vec![
+            MachOp::MovRI { dst: 0, imm: 0 },
+            MachOp::Label(1),
+            MachOp::Jmp { label: 2 },
+            MachOp::Label(2),
+            MachOp::Jmp { label: 1 },
+        ];
+        assert_eq!(run(two.clone(), 3, &[(0, 0), (1, 1)]), Ok(alloc::vec![0, 1]));
+        assert_eq!(run(two.clone(), 3, &[(0, 0), (2, 2)]), Ok(alloc::vec![0, 2]));
+        assert_eq!(run(two, 3, &[(0, 0)]), Err(ERR_INTERNAL_LOOP));
     }
 }

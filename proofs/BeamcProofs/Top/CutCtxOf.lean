@@ -467,7 +467,7 @@ structure CutFnData.Accepts (low : BeamcCore.Mach.lower_rt.LowProgram) (target :
   /-- The producer ran from the empty arena, to `d.arP`. -/
   segs : ∃ ar out, ssa_sym.sym.Arena.new = ok ar ∧
     mach_verify.segprod.produce ar d.mf target (alloc.vec.Vec.len d.lf.ssa.blocks)
-      sigs (alloc.vec.Vec.deref low.atom_table) = ok (.Ok out, d.arP) ∧
+      (alloc.vec.Vec.deref d.cert.cut.cuts) sigs (alloc.vec.Vec.deref low.atom_table) = ok (.Ok out, d.arP) ∧
     d.segs = alloc.vec.Vec.deref out.segs ∧
     certcheck_mach.path_check.cut_labels_match (alloc.vec.Vec.deref d.cert.cut.cuts)
       (alloc.vec.Vec.deref out.cut_labels) = ok true
