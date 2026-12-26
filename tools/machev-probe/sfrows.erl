@@ -644,6 +644,8 @@ fun_rows() ->
     %% = 256 (`resolve_local_fun`'s system_limit) cannot come from erlc, which refuses a lambda of
     %% more than 255 arguments and captures: test_fun_check.py covers that branch
     XF = xextra_rows(),
+    %% functions of this module taken as values from a list (P3, #2417)
+    [3, 2] = [(id(F))(1, 2) || F <- [fun lf_add/2, fun lf_mul/2]],
     %% `element/2` on the reasons returns a fun inside a cell: C9 on FullRepr.closure
     {R0, R1, element(4, R3), element(1, element(2, B1)), element(1, element(2, B2)), EX,
      length(EB), element(1, element(2, EA)), element(1, element(2, EU)), XF}.
@@ -662,6 +664,8 @@ mfa_rows() ->
     %% thunk here too (`pack_apply_mfa` packs only immediate M / F / Arity operands), error:undef
     N = try erlang:sfrows_no_such_function(id(1)) catch error:R5 -> R5 end,
     {X, B, U, A, F, P, N}.
+lf_add(A, B) -> A + B.
+lf_mul(A, B) -> A * B.
 xextra_rows() ->
     V1 = id(1), V2 = id(2), V3 = id(3), V4 = id(4), V5 = id(5), V6 = id(6), V7 = id(7), V8 = id(8), V9 = id(9), V10 = id(10), V11 = id(11), V12 = id(12), V13 = id(13), V14 = id(14), V15 = id(15), V16 = id(16), V17 = id(17), V18 = id(18), V19 = id(19), V20 = id(20),
     F20 = fun() -> {V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20} end,

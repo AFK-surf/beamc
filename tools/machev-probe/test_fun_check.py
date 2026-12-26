@@ -91,6 +91,8 @@ MUTATIONS = [
     ("FunEntry code", "makefun1", lambda e: fo(e)["fun"]["entry"].__setitem__("code", 0), "C16 makeFun FunEntry"),
     ("FunEntry module another atom", "makefun0",
      lambda e: fo(e)["fun"]["entry"].__setitem__("module", (12 << 6) | 0x0B), "C16 makeFun module"),
+    ("x-entry of another module, as gdb dots it", "makefun0",
+     lambda e: fo(e)["fun"]["entry"].__setitem__("code_sym", "beamx.other.lf_5fadd.2.f51 in section .text"), "C16 makeFun module"),
     ("descriptor in young", "makefun3", lambda e: fo(e)["fun"]["entry"].__setitem__("addr", region_lo(e, "young")), "C16 OffSeparated"),
     ("descriptor in stack", "makefun3", lambda e: fo(e)["fun"]["entry"].__setitem__("addr", region_lo(e, "stack")), "C16 OffSeparated"),
     ("descriptor in ctx", "makefun0", lambda e: fo(e)["fun"]["entry"].__setitem__("addr", int(fo(e)["regions"]["ctx"][0])), "C16 OffSeparated"),
@@ -257,9 +259,16 @@ for name, rax, reason in (("system_limit returning an entry", 0x1234, ["atom", 9
     if "C17 applyFun system_limit" not in f:
         errors.append("%s: C17 applyFun system_limit not red (got %r)" % (name, f))
 
+# the dotted form of the module's own symbol is decided, and passes
+e = copy.deepcopy(by("makefun0", evs))
+fo(e)["fun"]["entry"]["code_sym"] = "beamx.%s.lf_5fadd.2.f51 in section .text" % check.sym_module(fo(e)["fun"]["entry"]["code_sym"])
+st, f = run([e])
+if f or st[("rt.MakeFun", "c16-module-undecided")] or not st[("rt.MakeFun", "c16-checked")]:
+    errors.append("dotted x-entry symbol: %r %r" % (dict(st), f))
+
 for e in errors:
     print("FAIL", e)
 if __name__ == "__main__":
-    print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(EXPORT_ALTERATIONS) + len(COUNTED) + 10, "ok" if not errors else "%d failed" % len(errors)))
+    print("test_fun_check: %d alterations, %s" % (len(MUTATIONS) + len(TABLE_ALTERATIONS) + len(EXPORT_ALTERATIONS) + len(COUNTED) + 11, "ok" if not errors else "%d failed" % len(errors)))
 if errors or __name__ == "__main__":
     sys.exit(1 if errors else 0)
