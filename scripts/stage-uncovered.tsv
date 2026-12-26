@@ -1,56 +1,24 @@
 # Extracted functions no program of scripts/stage-programs*.txt executes; written by scripts/stage-cover.py, which says
 # what the columns are. Constants and derived impls are not listed.
-# Measured on the git trees: crates/beamc-core 53a76fd1d7a6e09a5d0723ef9cd639aa35e4cee2, proofs/BeamcCore 46bdac7889e09d22ecd41dc793255134d34493f9
+# Measured on the git trees: crates/beamc-core 19f0749d3b36c730da86eba35b878761eb85da88, proofs/BeamcCore d690a8e0b07eb3dd0d21742e4979854962041fd2
 slice	state	scope	function
 Attach	orch-diff	certified	beamc_core::module_reflection::link_reflection
-CertCheck	not executed	cut	<beamc_core::certcheck_word::Lits>::has
-CertCheck	not executed	cut	beamc_core::certcheck_derive::base_off
-CertCheck	not executed	cut	beamc_core::certcheck_derive::const_cond
-CertCheck	not executed	cut	beamc_core::certcheck_derive::find_term_cmp
-CertCheck	not executed	cut	beamc_core::certcheck_derive::known
-CertCheck	not executed	cut	beamc_core::certcheck_derive::load_at
-CertCheck	not executed	cut	beamc_core::certcheck_derive::low_mask
-CertCheck	not executed	cut	beamc_core::certcheck_derive::mask_not
-CertCheck	not executed	cut	beamc_core::certcheck_derive::pick
-CertCheck	not executed	cut	beamc_core::certcheck_derive::row_hdr
-CertCheck	not executed	cut	beamc_core::certcheck_derive::row_type
-CertCheck	not executed	cut	beamc_core::certcheck_derive::row_type_inv
-CertCheck	not executed	cut	beamc_core::certcheck_derive::sadd
-CertCheck	not executed	cut	beamc_core::certcheck_derive::shape
-CertCheck	not executed	cut	beamc_core::certcheck_derive::uadd
-CertCheck	not executed	cut	beamc_core::certcheck_derive::word_ne
-CertCheck	not executed	cut	beamc_core::certcheck_derive::words_eq
-CertCheck	not executed	cut	beamc_core::certcheck_mach::addr_tree
-CertCheck	not executed	cut	beamc_core::certcheck_mach::addr_tree_node
-CertCheck	not executed	cut	beamc_core::certcheck_mach::is_immediate_word
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::const_node
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::defines_const
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::fix_lit
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::fixnum_fact
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::is_call_bif
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::loc_node
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::same_val_type
-CertCheck	not executed	cut	beamc_core::certcheck_mach::path_check::unborn_results
-CertCheck	not executed	cut	beamc_core::certcheck_mach::slot_carries
-CertCheck	not executed	cut	beamc_core::certcheck_mach::term_result_op
-CertCheck	not executed	cut	beamc_core::certcheck_word::eq_lit
-CertCheck	not executed	cut	beamc_core::certcheck_word::is_small
-CertCheck	not executed	cut	beamc_core::certcheck_word::no_ovf
-CertCheck	not executed	cut	beamc_core::encode::bs_kind_code
-CertCheck	not executed	cut	beamc_core::encode::put_bytes_padded
-CertCheck	not executed	cut	beamc_core::mach_verify::cert::float_commutes
-CertCheck	not executed	cut	beamc_core::mach_verify::cert::int_cond
-CertCheck	not executed	cut	beamc_core::mach_verify::linear::table::admitted_prim_at
-CertCheck	not executed	cut	beamc_core::mach_verify::linear::table::prim_fail_sentinel
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::call_ind
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::float_un
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::four
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_desc_before
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_exc_value
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::prim_query_call
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::rt_exc_value
-CertCheck	not executed	cut	beamc_core::mach_verify::segprod::setcc_cond_ok
-CertCheck	not executed	cut	beamc_core::ssa_sym::ssa::all3
+CertCheck	guarded	cut	<beamc_core::certcheck_word::Lits>::has
+CertCheck	guarded	cut	beamc_core::certcheck_mach::path_check::fix_lit
+CertCheck	guarded	cut	beamc_core::certcheck_mach::path_check::fixnum_fact
+CertCheck	guarded	cut	beamc_core::certcheck_mach::path_check::is_call_bif
+CertCheck	guarded	cut	beamc_core::certcheck_mach::term_result_op
+CertCheck	guarded	cut	beamc_core::certcheck_word::eq_lit
+CertCheck	guarded	cut	beamc_core::certcheck_word::no_ovf
+CertCheck	guarded	cut	beamc_core::encode::bs_kind_code
+CertCheck	guarded	cut	beamc_core::encode::put_bytes_padded
+CertCheck	guarded	cut	beamc_core::mach_verify::linear::table::admitted_prim_at
+CertCheck	guarded	cut	beamc_core::mach_verify::linear::table::prim_fail_sentinel
+CertCheck	guarded	cut	beamc_core::mach_verify::segprod::four
+CertCheck	guarded	cut	beamc_core::mach_verify::segprod::prim_desc_before
+CertCheck	guarded	cut	beamc_core::mach_verify::segprod::prim_exc_value
+CertCheck	guarded	cut	beamc_core::mach_verify::segprod::prim_query_call
+CertCheck	guarded	cut	beamc_core::ssa_sym::ssa::all3
 CertCheck	not executed	none	<beamc_core::ssa_sym::sym::Arena>::clear
 CertCheck	not executed	none	beamc_core::certcheck::any_none
 CertCheck	not executed	none	beamc_core::certcheck::barrier
@@ -277,8 +245,6 @@ Mach	not executed	none	beamc_core::mach::select_function_with_match_ctx
 MachVerify	guarded	certified	<beamc_core::mach_verify::linear::matcher::Mx>::make_fun_at
 MachVerify	guarded	certified	<beamc_core::mach_verify::linear::matcher::Mx>::row_sync
 MachVerify	guarded	certified	<beamc_core::mach_verify::linear::matcher::Mx>::xvals_ok
-MachVerify	guarded	certified	beamc_core::mach_verify::cert::float_commutes
-MachVerify	guarded	certified	beamc_core::mach_verify::cert::int_cond
 MachVerify	not executed	none	beamc_core::mach_verify::linear::linear_check
 Opt	not executed	default	<beamc_core::opt::escape::NoescapeRun>::enqueue_live_claim
 Opt	not executed	default	<beamc_core::ssa_sym::sym::Arena>::clear

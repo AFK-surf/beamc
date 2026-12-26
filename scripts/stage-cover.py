@@ -17,12 +17,13 @@ program adds to those before it.
 
 `--reach R` sorts what was not executed, or is unmatched, by who can reach it. R is written by `CERT_REACH_OUT=R lake env lean
 DiffFuzzMain/CertReach.lean` in `proofs/`. A function's scope is the first of these that reaches it:
-  certified  the certified build in the mode the top theorem speaks of
-  cut        the certified build with CUT_SWITCH, which that theorem excludes
+  certified  the certified build in the mode `Stmt.endToEnd` speaks of
+  cut        the certified build with CUT_SWITCH, which that statement excludes
   default    the default build
   none       none of them
-The state `guarded` is that of a function `scripts/stage-guarded.tsv` names: the certified build cannot run it, for the reason given there. Only in scope `certified`:
-the reasons are its checks, and with CUT_SWITCH `check_program_cut` runs in place of the linear check.
+The state `guarded` is that of a function the certified build cannot run, for the reason `scripts/stage-guarded.tsv` gives in each of its
+modes that reaches it: with CUT_SWITCH `check_program_cut` runs in place of the linear check, so a reason of one may not hold in the other.
+One with a reason in only one of the two keeps its state, and its scope is the mode without one.
 The state `orch-diff` is that of a function only the runs of `scripts/orch-diff.py` execute: it compares the program or refusal
 `compile_program_with` gives, and with it what these functions answer.
 Exit 4: the certified x86-64 route executes a function R does not have, other than UNDER_DECLARED, or stage-guarded.tsv is wrong.
@@ -226,14 +227,26 @@ def main():
         modes = ("certified", "cut", "default")
         # not `encode`: those runs have the production encoder in them, which Lean does not run
         orch = {bare(k) for k, v in orchestration(a, helper).items() if v[0] and "::encode::" not in k}
-        guarded = {g.replace("<", "<beamc_core::") if g[0] == "<" else "beamc_core::" + g for row in stage_diff.guarded() for g in row[0].split()}
+        guarded = collections.defaultdict(set)
+        for ms, names, *_ in stage_diff.guarded():
+            for m in ms.split(","):
+                guarded[m].update(g.replace("<", "<beamc_core::") if g[0] == "<" else "beamc_core::" + g for g in names.split())
         if not all(reach[m] for m in modes):
             sys.exit(f"stage-cover: {a.reach} lacks a mode")
-        scoped = [(name, state, next((m for m in modes if reach[m] & set(lean)), "none"), path) for name, state, path, lean in rows]
-        rows = sorted((name, "orch-diff" if bare(executed(path)) in orch else "guarded" if path in guarded and scope == "certified" else state, scope, path)
-                      for name, state, scope, path in scoped)
-        if lost := guarded - {path for _, state, _, path in rows if state == "guarded"}:
-            print("stage-cover: stage-guarded.tsv names what is executed, not extracted or not in scope `certified`:", *sorted(lost))
+        reached = [(name, state, [m for m in modes if reach[m] & set(lean)], path) for name, state, path, lean in rows]
+        rows, used = [], set()
+        for name, state, ms, path in reached:
+            unexplained = [m for m in ms if m != "default" and path not in guarded[m]]
+            if bare(executed(path)) in orch:
+                state, unexplained = "orch-diff", []
+            else:
+                used.update((m, path) for m in ms)
+                if ms and ms[0] != "default" and not unexplained:
+                    state = "guarded"
+            rows.append((name, state, (unexplained or ms or ["none"])[0], path))
+        rows.sort()
+        if lost := {(m, path) for m in guarded for path in guarded[m]} - used:
+            print("stage-cover: stage-guarded.tsv names what is executed, not extracted or not reached in that mode:", *sorted(lost))
             sys.exit(4)
         # what the certified route executes for x86-64 has to be in `certified`, or the walk left out a branch wrongly
         ran = {bare(k) for k, v in measure(a, helper, "certified", ["--certified"]).items() if v[0]}
