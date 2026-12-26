@@ -24,7 +24,8 @@ import BeamcProofs.Top.CutCtxOf
   blocks has a cut (`SegprodTrace.produce_link_scan`; CALL-PROP-CHECK).
 
 Premises: `ops`, the machine program's code of the function is the producer's; `below` / `uniq`, its labels are
-below its label count and bound once (E2-SEGSOUND-PREMISES (1) and (2)). That blocks and labels are fewer than
+below its label count and bound once (E2-SEGSOUND-PREMISES (1) and (2)); `na`, it has no `CallRt BifAdd`/`BifSub`
+(CUT-UNADMITTED-ROWS). That blocks and labels are fewer than
 `2 ^ 32 - 1` (the last `u32` is the producer's `NONE`) is the producer's own check (`produce_small`).
 -/
 
@@ -79,15 +80,15 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
     (ops : E.prog.funcs[g]? = some d.mf.ops.val) (below : LabelsBelow d.mf)
-    (uniq : BeamcProofs.Sim.F0.LabelsUnique d.mf.ops.val) :
+    (uniq : BeamcProofs.Sim.F0.LabelsUnique d.mf.ops.val) (na : NoArith d.mf) :
     ∃ W : SegCalls, W.mf = d.mf ∧ W.sigs = sigs ∧ W.atoms = alloc.vec.Vec.deref low.atom_table ∧ W.arF = d.arP ∧
       (∀ ci n c, W.C ci n = some c → ci.val < d.segs.val.length) ∧ CallsOf (cutCtxOf E p t g d) target W := by
   classical
   obtain ⟨_, out, -, hprod, hsegs, hmatch⟩ := hd.segs
   obtain ⟨small, smallL⟩ := produce_small hprod
   obtain ⟨hcuts, hlen, -⟩ := checkMachListed_meta hd.listed
-  obtain ⟨-, p0, starts, sps, fr, hri, hfr, hst, -, hat, htab, hel, hscan, hframe,
-    hhigh⟩ := produce_link_scan hprod
+  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, -, hat, htab, hel, hscan, hframe,
+    hhigh⟩ := (produce_link_scan hprod).2 na
   obtain ⟨nl, hor, tab⟩ := htab (by omega)
   have hnl : nl ≠ opt_verify.seg.NONE.val := by
     have hN := seg_none_u32

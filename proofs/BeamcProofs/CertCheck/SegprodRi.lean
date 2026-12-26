@@ -20,8 +20,8 @@ variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
 
 /-- **`produce` accepts only x86-64** (`ERR_TARGET`). -/
 theorem produce_target {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {target : BeamcCore.Opt.Target}
-    {nb : Usize} {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    {nb : Usize} {cuts : Slice (U32 × U32)} {out : mach_verify.segprod.SegOut}
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     target = .LinuxX86_64 := by
   unfold mach_verify.segprod.produce at h
   obtain ⟨b, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -43,8 +43,8 @@ theorem produce_target {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {target : Beam
 
 /-- **The producer's registers** (`produce` with its `p0`, `produce_link`): `rsp` and `r15`. -/
 theorem ri_of_produce {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {target : BeamcCore.Opt.Target}
-    {nb : Usize} {out : mach_verify.segprod.SegOut} {p0 : mach_verify.segprod.Prod}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF))
+    {nb : Usize} {cuts : Slice (U32 × U32)} {out : mach_verify.segprod.SegOut} {p0 : mach_verify.segprod.Prod}
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF))
     (hri : ∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
       mach_verify.segprod.regs_of ri = ok p0.ri) :
     p0.ri.sp.val = Arch.x86.spReg ∧ p0.ri.ctx.val = Arch.x86.ctxReg := by
