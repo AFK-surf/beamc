@@ -75753,6 +75753,18 @@ def mach_verify.segprod.all_segs
   then ok (core.result.Result.Err err, p1, ar1)
   else ok (core.result.Result.Ok (segs, excs), p1, ar1)
 
+/-- [beamc_core::mach_verify::segprod::cut_at]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs', lines 388:0-394:1 -/
+def mach_verify.segprod.cut_at
+  (cuts : Slice (Std.U32 × Std.U32)) (i : Std.Usize) (l : Std.U32) :
+  Result Bool
+  := do
+  let i1 := Slice.len cuts
+  if i < i1
+  then let (i2, _) ← Slice.index_usize cuts i
+       ok (i2 = l)
+  else ok false
+
 /-- [beamc_core::mach_verify::segprod::entry_label_uncut]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.entry_label_uncut
@@ -75975,9 +75987,10 @@ def mach_verify.segprod.produce_loop0
     Visibility: public -/
 @[rust_loop_body]
 def mach_verify.segprod.produce_loop1.body
-  (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
-  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (nblocks : Std.Usize) (cuts : Slice (Std.U32 × Std.U32))
+  (label_pos : alloc.vec.Vec Std.Usize) (cut_of : alloc.vec.Vec Std.U32)
+  (cut_labels : alloc.vec.Vec Std.U32) (cut_blocks : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
@@ -75991,16 +76004,22 @@ def mach_verify.segprod.produce_loop1.body
       if i != mach_verify.segprod.NOPOS
       then
         do
-        let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) cut_of b
-        let i1 ← lift (UScalar.cast .U32 b)
+        let i1 := alloc.vec.Vec.len cut_labels
         let i2 ← lift (UScalar.cast .U32 b)
-        let cut_labels2 ← alloc.vec.Vec.push cut_labels i2
-        let i3 ← lift (UScalar.cast .U32 b)
-        let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i3
-        let cut_of2 := index_mut_back i1
-        ok (cut_of2, cut_labels2, cut_blocks2)
+        let b1 ← mach_verify.segprod.cut_at cuts i1 i2
+        if b1
+        then
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) cut_of b
+          let i3 ← lift (UScalar.cast .U32 b)
+          let i4 ← lift (UScalar.cast .U32 b)
+          let cut_labels2 ← alloc.vec.Vec.push cut_labels i4
+          let i5 ← lift (UScalar.cast .U32 b)
+          let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i5
+          let cut_of2 := index_mut_back i3
+          ok (cut_of2, cut_labels2, cut_blocks2)
+        else ok (cut_of, cut_labels, cut_blocks)
       else ok (cut_of, cut_labels, cut_blocks)
     let b1 ← b + 1#usize
     ok (cont (cut_of1, cut_labels1, cut_blocks1, b1))
@@ -76011,15 +76030,16 @@ def mach_verify.segprod.produce_loop1.body
     Visibility: public -/
 @[rust_loop]
 def mach_verify.segprod.produce_loop1
-  (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
-  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (nblocks : Std.Usize) (cuts : Slice (Std.U32 × Std.U32))
+  (label_pos : alloc.vec.Vec Std.Usize) (cut_of : alloc.vec.Vec Std.U32)
+  (cut_labels : alloc.vec.Vec Std.U32) (cut_blocks : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
     Std.U32))
   := do
   loop
     (fun (cut_of1, cut_labels1, cut_blocks1, b1) =>
-      mach_verify.segprod.produce_loop1.body nblocks label_pos cut_of1
+      mach_verify.segprod.produce_loop1.body nblocks cuts label_pos cut_of1
       cut_labels1 cut_blocks1 b1)
     (cut_of, cut_labels, cut_blocks, b)
 
@@ -76245,9 +76265,10 @@ def mach_verify.segprod.produce_loop4
     Visibility: public -/
 @[rust_loop_body]
 def mach_verify.segprod.produce_loop5.body
-  (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
-  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (nblocks : Std.Usize) (cuts : Slice (Std.U32 × Std.U32))
+  (label_pos : alloc.vec.Vec Std.Usize) (cut_of : alloc.vec.Vec Std.U32)
+  (cut_labels : alloc.vec.Vec Std.U32) (cut_blocks : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
@@ -76261,16 +76282,22 @@ def mach_verify.segprod.produce_loop5.body
       if i != mach_verify.segprod.NOPOS
       then
         do
-        let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) cut_of b
-        let i1 ← lift (UScalar.cast .U32 b)
+        let i1 := alloc.vec.Vec.len cut_labels
         let i2 ← lift (UScalar.cast .U32 b)
-        let cut_labels2 ← alloc.vec.Vec.push cut_labels i2
-        let i3 ← lift (UScalar.cast .U32 b)
-        let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i3
-        let cut_of2 := index_mut_back i1
-        ok (cut_of2, cut_labels2, cut_blocks2)
+        let b1 ← mach_verify.segprod.cut_at cuts i1 i2
+        if b1
+        then
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) cut_of b
+          let i3 ← lift (UScalar.cast .U32 b)
+          let i4 ← lift (UScalar.cast .U32 b)
+          let cut_labels2 ← alloc.vec.Vec.push cut_labels i4
+          let i5 ← lift (UScalar.cast .U32 b)
+          let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i5
+          let cut_of2 := index_mut_back i3
+          ok (cut_of2, cut_labels2, cut_blocks2)
+        else ok (cut_of, cut_labels, cut_blocks)
       else ok (cut_of, cut_labels, cut_blocks)
     let b1 ← b + 1#usize
     ok (cont (cut_of1, cut_labels1, cut_blocks1, b1))
@@ -76281,15 +76308,16 @@ def mach_verify.segprod.produce_loop5.body
     Visibility: public -/
 @[rust_loop]
 def mach_verify.segprod.produce_loop5
-  (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
-  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (nblocks : Std.Usize) (cuts : Slice (Std.U32 × Std.U32))
+  (label_pos : alloc.vec.Vec Std.Usize) (cut_of : alloc.vec.Vec Std.U32)
+  (cut_labels : alloc.vec.Vec Std.U32) (cut_blocks : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
     Std.U32))
   := do
   loop
     (fun (cut_of1, cut_labels1, cut_blocks1, b1) =>
-      mach_verify.segprod.produce_loop5.body nblocks label_pos cut_of1
+      mach_verify.segprod.produce_loop5.body nblocks cuts label_pos cut_of1
       cut_labels1 cut_blocks1 b1)
     (cut_of, cut_labels, cut_blocks, b)
 
@@ -76515,9 +76543,10 @@ def mach_verify.segprod.produce_loop8
     Visibility: public -/
 @[rust_loop_body]
 def mach_verify.segprod.produce_loop9.body
-  (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
-  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (nblocks : Std.Usize) (cuts : Slice (Std.U32 × Std.U32))
+  (label_pos : alloc.vec.Vec Std.Usize) (cut_of : alloc.vec.Vec Std.U32)
+  (cut_labels : alloc.vec.Vec Std.U32) (cut_blocks : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
@@ -76531,16 +76560,22 @@ def mach_verify.segprod.produce_loop9.body
       if i != mach_verify.segprod.NOPOS
       then
         do
-        let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) cut_of b
-        let i1 ← lift (UScalar.cast .U32 b)
+        let i1 := alloc.vec.Vec.len cut_labels
         let i2 ← lift (UScalar.cast .U32 b)
-        let cut_labels2 ← alloc.vec.Vec.push cut_labels i2
-        let i3 ← lift (UScalar.cast .U32 b)
-        let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i3
-        let cut_of2 := index_mut_back i1
-        ok (cut_of2, cut_labels2, cut_blocks2)
+        let b1 ← mach_verify.segprod.cut_at cuts i1 i2
+        if b1
+        then
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) cut_of b
+          let i3 ← lift (UScalar.cast .U32 b)
+          let i4 ← lift (UScalar.cast .U32 b)
+          let cut_labels2 ← alloc.vec.Vec.push cut_labels i4
+          let i5 ← lift (UScalar.cast .U32 b)
+          let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i5
+          let cut_of2 := index_mut_back i3
+          ok (cut_of2, cut_labels2, cut_blocks2)
+        else ok (cut_of, cut_labels, cut_blocks)
       else ok (cut_of, cut_labels, cut_blocks)
     let b1 ← b + 1#usize
     ok (cont (cut_of1, cut_labels1, cut_blocks1, b1))
@@ -76551,15 +76586,16 @@ def mach_verify.segprod.produce_loop9.body
     Visibility: public -/
 @[rust_loop]
 def mach_verify.segprod.produce_loop9
-  (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
-  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (nblocks : Std.Usize) (cuts : Slice (Std.U32 × Std.U32))
+  (label_pos : alloc.vec.Vec Std.Usize) (cut_of : alloc.vec.Vec Std.U32)
+  (cut_labels : alloc.vec.Vec Std.U32) (cut_blocks : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
     Std.U32))
   := do
   loop
     (fun (cut_of1, cut_labels1, cut_blocks1, b1) =>
-      mach_verify.segprod.produce_loop9.body nblocks label_pos cut_of1
+      mach_verify.segprod.produce_loop9.body nblocks cuts label_pos cut_of1
       cut_labels1 cut_blocks1 b1)
     (cut_of, cut_labels, cut_blocks, b)
 
@@ -76785,9 +76821,10 @@ def mach_verify.segprod.produce_loop12
     Visibility: public -/
 @[rust_loop_body]
 def mach_verify.segprod.produce_loop13.body
-  (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
-  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (nblocks : Std.Usize) (cuts : Slice (Std.U32 × Std.U32))
+  (label_pos : alloc.vec.Vec Std.Usize) (cut_of : alloc.vec.Vec Std.U32)
+  (cut_labels : alloc.vec.Vec Std.U32) (cut_blocks : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))
@@ -76801,16 +76838,22 @@ def mach_verify.segprod.produce_loop13.body
       if i != mach_verify.segprod.NOPOS
       then
         do
-        let (_, index_mut_back) ←
-          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U32) cut_of b
-        let i1 ← lift (UScalar.cast .U32 b)
+        let i1 := alloc.vec.Vec.len cut_labels
         let i2 ← lift (UScalar.cast .U32 b)
-        let cut_labels2 ← alloc.vec.Vec.push cut_labels i2
-        let i3 ← lift (UScalar.cast .U32 b)
-        let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i3
-        let cut_of2 := index_mut_back i1
-        ok (cut_of2, cut_labels2, cut_blocks2)
+        let b1 ← mach_verify.segprod.cut_at cuts i1 i2
+        if b1
+        then
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) cut_of b
+          let i3 ← lift (UScalar.cast .U32 b)
+          let i4 ← lift (UScalar.cast .U32 b)
+          let cut_labels2 ← alloc.vec.Vec.push cut_labels i4
+          let i5 ← lift (UScalar.cast .U32 b)
+          let cut_blocks2 ← alloc.vec.Vec.push cut_blocks i5
+          let cut_of2 := index_mut_back i3
+          ok (cut_of2, cut_labels2, cut_blocks2)
+        else ok (cut_of, cut_labels, cut_blocks)
       else ok (cut_of, cut_labels, cut_blocks)
     let b1 ← b + 1#usize
     ok (cont (cut_of1, cut_labels1, cut_blocks1, b1))
@@ -76821,15 +76864,16 @@ def mach_verify.segprod.produce_loop13.body
     Visibility: public -/
 @[rust_loop]
 def mach_verify.segprod.produce_loop13
-  (nblocks : Std.Usize) (label_pos : alloc.vec.Vec Std.Usize)
-  (cut_of : alloc.vec.Vec Std.U32) (cut_labels : alloc.vec.Vec Std.U32)
-  (cut_blocks : alloc.vec.Vec Std.U32) (b : Std.Usize) :
+  (nblocks : Std.Usize) (cuts : Slice (Std.U32 × Std.U32))
+  (label_pos : alloc.vec.Vec Std.Usize) (cut_of : alloc.vec.Vec Std.U32)
+  (cut_labels : alloc.vec.Vec Std.U32) (cut_blocks : alloc.vec.Vec Std.U32)
+  (b : Std.Usize) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
     Std.U32))
   := do
   loop
     (fun (cut_of1, cut_labels1, cut_blocks1, b1) =>
-      mach_verify.segprod.produce_loop13.body nblocks label_pos cut_of1
+      mach_verify.segprod.produce_loop13.body nblocks cuts label_pos cut_of1
       cut_labels1 cut_blocks1 b1)
     (cut_of, cut_labels, cut_blocks, b)
 
@@ -76963,8 +77007,8 @@ def mach_verify.segprod.produce_loop15
     Visibility: public -/
 def mach_verify.segprod.produce
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (mf : BeamcCore.Mach.mach.PhysMachFunction) (target : BeamcCore.Opt.Target)
-  (nblocks : Std.Usize) (sigs : Slice (Std.U32 × Std.U32))
-  (atoms : Slice String) :
+  (nblocks : Std.Usize) (cuts : Slice (Std.U32 × Std.U32))
+  (sigs : Slice (Std.U32 × Std.U32)) (atoms : Slice String) :
   Result ((core.result.Result mach_verify.segprod.SegOut Std.U16) ×
     BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
@@ -77013,8 +77057,8 @@ def mach_verify.segprod.produce
                   let cut_labels ←
                     alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) 0#u32
                   let (cut_of1, cut_labels1, cut_blocks) ←
-                    mach_verify.segprod.produce_loop1 nblocks label_pos1 cut_of
-                      cut_labels cut_labels 1#usize
+                    mach_verify.segprod.produce_loop1 nblocks cuts label_pos1
+                      cut_of cut_labels cut_labels 1#usize
                   let i4 ←
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                       Std.Usize) label_pos1 0#usize
@@ -77128,8 +77172,8 @@ def mach_verify.segprod.produce
                 let cut_labels ←
                   alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) 0#u32
                 let (cut_of1, cut_labels1, cut_blocks) ←
-                  mach_verify.segprod.produce_loop5 nblocks label_pos1 cut_of
-                    cut_labels cut_labels 1#usize
+                  mach_verify.segprod.produce_loop5 nblocks cuts label_pos1
+                    cut_of cut_labels cut_labels 1#usize
                 let i4 ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                     Std.Usize) label_pos1 0#usize
@@ -77246,8 +77290,8 @@ def mach_verify.segprod.produce
                 let cut_labels ←
                   alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) 0#u32
                 let (cut_of1, cut_labels1, cut_blocks) ←
-                  mach_verify.segprod.produce_loop9 nblocks label_pos1 cut_of
-                    cut_labels cut_labels 1#usize
+                  mach_verify.segprod.produce_loop9 nblocks cuts label_pos1
+                    cut_of cut_labels cut_labels 1#usize
                 let i4 ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                     Std.Usize) label_pos1 0#usize
@@ -77360,8 +77404,8 @@ def mach_verify.segprod.produce
               let cut_labels ←
                 alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) 0#u32
               let (cut_of1, cut_labels1, cut_blocks) ←
-                mach_verify.segprod.produce_loop13 nblocks label_pos1 cut_of
-                  cut_labels cut_labels 1#usize
+                mach_verify.segprod.produce_loop13 nblocks cuts label_pos1
+                  cut_of cut_labels cut_labels 1#usize
               let i4 ←
                 alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                   Std.Usize) label_pos1 0#usize
@@ -83493,37 +83537,38 @@ def certcheck_mach.path_check.check_function_cut
         let cert ← Slice.index_usize certs fi
         let ar ← ssa_sym.sym.Arena.new
         let i1 := alloc.vec.Vec.len lf.ssa.blocks
-        let s := alloc.vec.Vec.deref low.atom_table
-        let (r1, ar1) ← mach_verify.segprod.produce ar mf target i1 sigs s
+        let s := alloc.vec.Vec.deref cert.cut.cuts
+        let s1 := alloc.vec.Vec.deref low.atom_table
+        let (r1, ar1) ← mach_verify.segprod.produce ar mf target i1 s sigs s1
         match r1 with
         | core.result.Result.Ok out =>
-          let s1 := alloc.vec.Vec.deref cert.cut.cuts
-          let s2 := alloc.vec.Vec.deref out.cut_labels
-          let b1 ← certcheck_mach.path_check.cut_labels_match s1 s2
+          let s2 := alloc.vec.Vec.deref cert.cut.cuts
+          let s3 := alloc.vec.Vec.deref out.cut_labels
+          let b1 ← certcheck_mach.path_check.cut_labels_match s2 s3
           if b1
           then
             let nparams ← certcheck_mach.path_check.entry_params lf.ssa
             let b2 ← certcheck_mach.path_check.cut_args_fit target nparams
             if b2
             then
-              let s3 := alloc.vec.Vec.deref low.atom_table
+              let s4 := alloc.vec.Vec.deref low.atom_table
               let abi ←
-                certcheck_mach.path_check.cut_abi target s3 mf.frame_size
+                certcheck_mach.path_check.cut_abi target s4 mf.frame_size
                   nparams mf.saved_csr_mask
               let i2 := alloc.vec.Vec.len lf.ssa.val_types
               let vals ←
                 alloc.vec.Vec.resize witness.ValFact.Insts.CoreCloneClone
                   (alloc.vec.Vec.new BeamcCore.Opt.witness.ValFact) i2 BeamcCore.Opt.witness.ValFact.Any
-              let s4 := alloc.vec.Vec.deref vals
-              let s5 := alloc.vec.Vec.deref out.segs
+              let s5 := alloc.vec.Vec.deref vals
+              let s6 := alloc.vec.Vec.deref out.segs
               let (code, ar2) ←
-                certcheck_mach.path_check.check_mach ar1 lf.ssa s4 s5 cert abi
+                certcheck_mach.path_check.check_mach ar1 lf.ssa s5 s6 cert abi
               if code != opt_verify.VALID
               then ok code
               else
                 let v ← mach_verify.cert.literal_leas mf
-                let s6 := alloc.vec.Vec.deref v
-                let b3 ← certcheck_mach.lit_leaves_ok ar2 s6
+                let s7 := alloc.vec.Vec.deref v
+                let b3 ← certcheck_mach.lit_leaves_ok ar2 s7
                 if b3
                 then ok opt_verify.VALID
                 else ok certcheck_mach.path_check.CUT_LITERAL_UNLINKED
