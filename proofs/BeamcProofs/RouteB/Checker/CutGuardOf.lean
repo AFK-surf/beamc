@@ -230,7 +230,7 @@ structure OpFacts (abi : MachEv.Abi) (prog : Prog) (tbl : AbiTable World)
   frames : s.outcome = .running → ∃ a : Nat,
     FrameChain Arch.x86 prog s.stackTop.toNat s.m.mem a s.frames ∧
     (∀ c, tbl.calleeAt prog s.func s.m.pc = some c → (tbl.row c).collects = true →
-      SafepointCallAt prog s.func s.m.pc ∧
+      WalkedCallAt prog s.func s.m.pc ∧
         (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func = a) ∧
     ((prog.opAt s.func s.m.pc = some .Ret ∨
         ∃ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) ∧ s.m.regs r.val = prog.xret) →

@@ -1,4 +1,4 @@
-"""cutrt.py's reading of what C16 / C17 did not decide, on check.py's own line for the funs. No gdb: run.sh and cutrt.sh run it."""
+"""cutrt.py's reading of what C16 / C17 and C29 did not decide, on check.py's own lines for the funs and the comparisons. No gdb: run.sh and cutrt.sh run it."""
 import collections
 import os
 import sys
@@ -57,10 +57,21 @@ for name, e in (("no captures", {"callee": "rt.MakeFun", "pre": {}, "post": {"fu
     check.repr_note(e, lambda *_: True, stats, collections.defaultdict(list), collections.Counter())
     if stats:
         print("FAIL repr_note, %s: %r" % (name, dict(stats))); bad += 1
+# C29's line, check.py's words: (calls, order, exact, eq, ne, undecided exact, slow path, undecided operands)
+CMP = ("- C29 termCmp rt.BifCmp  calls %d: order %d (lt 0, eq 0, gt 0, undecided 0), exact %d (eq %d, ne %d, undecided %d), slow path %d, "
+       "operands FullRepr 8 (undecided %d), stack bytes compared 9 (undecided 0), ctx undecided 0, failures 0\n")
+CMPS = [("decided", CMP % (4, 0, 4, 1, 3, 0, 4, 0), 0), ("no line", "", 1), ("an answer undecided", CMP % (4, 0, 4, 1, 2, 1, 4, 0), 1),
+        ("no equal answer", CMP % (4, 0, 4, 0, 4, 0, 4, 0), 1), ("no unequal answer", CMP % (4, 0, 4, 4, 0, 0, 4, 0), 1),
+        ("no slow path", CMP % (4, 0, 4, 1, 3, 0, 0, 0), 1), ("an operand not read", CMP % (4, 0, 4, 1, 3, 0, 4, 1), 1),
+        ("a call without operands", CMP % (4, 0, 3, 1, 2, 0, 4, 0), 1), ("a call that did not return", CMP % (3, 0, 3, 1, 2, 0, 3, 0), 1)]
+for name, text, want in CMPS + [("a program without comparisons", None, 0)]:
+    got = cutrt.cmps_not_decided(text or "", collections.Counter({} if text is None else {"rt.BifCmp": 4}))
+    if len(got) != want:
+        print("FAIL C29, %s: %r, not %d" % (name, got, want)); bad += 1
 # what check.py itself holds against run.sh's C16 and C17
 names = [k for c in ("C16", "C17") for k in check.OBSERVED[c][1]] + ["c17-none-undecided"]
 for k in names:
     if not cutrt.NOT_DECIDED.search(k):
         print("FAIL: %s is not read as not decided" % k); bad += 1
-print("test_cutrt: %d cases" % (len(CASES) + 13 + len(names)))
+print("test_cutrt: %d cases" % (len(CASES) + 14 + len(CMPS) + len(names)))
 sys.exit(1 if bad else 0)

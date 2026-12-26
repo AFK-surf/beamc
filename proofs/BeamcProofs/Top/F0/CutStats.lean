@@ -183,7 +183,7 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
   code : ∃ dep fl, CodeStatic P.prog P.tbl dep fl
   /-- What the certified encoding admits: `owes_of`'s and `walk_of`'s premise `rt`. -/
   rt : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp
   callers : CallersStat P
   keys : Keys P unpackMfa exportOf
   bifKeys : BifKeys P
@@ -222,13 +222,14 @@ def rtAdmitted : beamc_core.mach.MachOp → Bool
     | .GcAlloc => true
     | .Raise => true
     | .GrowStack => true
+    | .BifCmp => true
     | _ => false
   | _ => true
 
 /-- `Stats.rt` of a program whose ops are all admitted. -/
 theorem rt_of_all {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ ops, rtAdmitted op = true) (g pc : Nat)
     (s : beamc_core.mach.RtSym) (sp : U32) (hop : prog.opAt g pc = some (.CallRt s sp)) :
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack := by
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp := by
   have hop' : (prog.funcs[g]?).bind (·[pc]?) = some (.CallRt s sp) := hop
   obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
   have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
@@ -237,7 +238,8 @@ theorem rt_of_all {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ o
     | exact .inl rfl
     | exact .inr (.inl rfl)
     | exact .inr (.inr (.inl rfl))
-    | exact .inr (.inr (.inr rfl))
+    | exact .inr (.inr (.inr (.inl rfl)))
+    | exact .inr (.inr (.inr (.inr rfl)))
     | simp [rtAdmitted] at ok
 
 theorem rt_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, rtAdmitted op = true := by

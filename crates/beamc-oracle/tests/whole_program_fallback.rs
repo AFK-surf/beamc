@@ -6,8 +6,11 @@
 //!   `parse_doctype_decl/2` left a `BsStartMatch` on a match context whose failure path conses
 //!   the context, which `wf` rejects as an escape (`bsm::resume_known_starts` removes it);
 //! * the W1 bundle (164 modules as one program) and W2 (`unicode_util`);
-//! * when the OTP 29.1.2 shelf cache is present (`$HOME/.cache/shelf/otp-29.1.2`), every OTP
+//! * with an OTP 29.1.2 installation (`BEAMC_OTP29`, or the shelf cache), every OTP
 //!   library compiled as one program.
+
+#[path = "../../beamc-driver/tests/common/otp29.rs"]
+mod otp29;
 
 use beamc_core::beam::{decode_module, BeamProgram};
 use beamc_core::opt;
@@ -50,15 +53,11 @@ fn w1_and_w2_are_optimized() {
 
 #[test]
 fn otp_libraries_are_optimized_when_available() {
-    let Some(home) = std::env::var_os("HOME") else { return };
-    let lib = Path::new(&home).join(".cache/shelf/otp-29.1.2/erlang/lib");
-    let Ok(rd) = std::fs::read_dir(&lib) else {
-        eprintln!("skipped: no OTP 29.1.2 at {}", lib.display());
-        return;
-    };
+    let Some(lib) = otp29::lib_dir() else { return };
+    let rd = std::fs::read_dir(&lib).unwrap();
     let mut libs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     libs.sort();
-    let (mut loaded, mut fell) = (0, Vec::new());
+    let (mut loaded, mut fell, mut refused) = (0, Vec::new(), Vec::new());
     for l in &libs {
         let Ok(ebin) = std::fs::read_dir(l.join("ebin")) else { continue };
         let mut beams: Vec<PathBuf> = ebin.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "beam")).collect();
@@ -66,9 +65,11 @@ fn otp_libraries_are_optimized_when_available() {
         match falls_back(&beams) {
             Some(true) => fell.push(l.display().to_string()),
             Some(false) => loaded += 1,
-            None => {}
+            None => refused.push(l.file_name().unwrap().to_string_lossy().into_owned()),
         }
     }
+    assert!(loaded > 0, "no library loaded from {}", lib.display());
+    assert!(refused.is_empty(), "OTP libraries that do not load: {refused:?}");
     eprintln!("OTP libraries optimized: {loaded}, fell back: {fell:?}");
     assert!(fell.is_empty(), "whole-program fallback on {fell:?}");
 }

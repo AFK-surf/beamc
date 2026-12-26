@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.RaiseVals
 import BeamcProofs.RouteB.Checker.BarTgtRun
 import BeamcProofs.RouteB.Checker.CallersRun
+import BeamcProofs.RouteB.Checker.CmpOperandsRun
 import BeamcProofs.RouteB.Checker.EventTgt
 import BeamcProofs.RouteB.Checker.GuardPreRun
 import BeamcProofs.RouteB.Checker.HopLimit
@@ -32,13 +33,12 @@ Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`
 (`CutCallers.callersStat_of`); `BifLink`, `BifKeys` and `Keys` (BIF-KEY); and `StepOpen`, `out` at a runtime entry's
 call (MAKEFUN-CALL-RUN: at a `MakeFun` it is `RtOutMakeFun.out_makeFun`, to be wired in when the symbol is admitted).
 
-`RtOps`: of a program whose `CallRt`s are `Yield`, `GcAlloc`, `Raise` and `GrowStack` (`Top/CutRtOps.lean`, a finished
-encoding's),
-there is no such call (`rt_absurd`): the producer ends a segment at a `Raise`, so its step is no barrier
-(`raise_new_end`), and refuses `CallRt GrowStack` (`grow_refused`). For the same reason the guard asks nothing of a
-`CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield`, `GcAlloc` and `Raise` have no condition, and a followed run is
-at no `CallRt GrowStack`. `BifCmp`'s case is `CmpOperandsRun.rtPre_bifCmp` (TERMCMP-OPERAND-WORDS),
-to be applied here when its row is admitted.
+`RtOps`: of a program whose `CallRt`s are `Yield`, `GcAlloc`, `Raise`, `GrowStack` and `BifCmp` (`Top/CutRtOps.lean`, a
+finished encoding's), there is no such call (`rt_absurd`): the producer ends a segment at a `Raise`, so its step is no
+barrier (`raise_new_end`), refuses `CallRt GrowStack` (`grow_refused`), and gives `BifCmp`'s call the barrier `B_BIFCMP`,
+whose step is a `.plain` one. The guard's condition at a `CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield`,
+`GcAlloc` and `Raise` have none, a followed run is at no `CallRt GrowStack`, and at `BifCmp`, whose operands must be
+terms, it is `CmpOperandsRun.rtPre_bifCmp` (TERMCMP-OPERAND-WORDS).
 -/
 
 namespace BeamcProofs.RouteB.Checker.StepsOwed
@@ -368,22 +368,22 @@ end Producer
 /-! ## The `.rtcall` step -/
 
 /-- **No runtime entry other than `Yield` and `GcAlloc` is called at a `.rtcall` step** of a program whose `CallRt`s are
-`Yield`, `GcAlloc`, `Raise` and `GrowStack`. -/
+`Yield`, `GcAlloc`, `Raise`, `GrowStack` and `BifCmp`. -/
 theorem rt_absurd {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     {σt : BeamcProofs.Sim.MachEv.State World} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (A : RtAt P g pin σt ci y cl)
     (ops : ∀ f pc s sp, (P.X g).prog.opAt f pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack)
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp)
     {sym : beamc_core.mach.RtSym} {n : U32} (hop : cl.op = .CallRt sym n) (hY : sym ≠ .Yield)
     (hG : sym ≠ .GcAlloc) : False := by
-  obtain ⟨hs, a, b, imm, args, roots, ha, hk, -⟩ := A.bar
+  obtain ⟨hs, a, b, imm, args, roots, ha, hk, -, nb⟩ := A.bar
   obtain ⟨-, _, _, _, hfn, hI, -⟩ := A.pos
   have hat : (P.X g).prog.opAt (P.X g).func cl.pos.val = some (.CallRt sym n) := by
     simp only [BeamcProofs.Sim.MachEv.Prog.opAt, hfn, Option.bind_eq_bind, Option.bind_some]
     exact hop ▸ cl.atOp
   have eq := cl.eq
   rw [hop] at eq
-  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl | rfl
   · exact hY rfl
   · exact hG rfl
   · obtain ⟨c', hc', o, -⟩ := hI.get _ a ha
@@ -407,6 +407,16 @@ theorem rt_absurd {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     · rw [hr] at eq
       exact grow_refused eq
     · cases hop.symm.trans h
+  · obtain ⟨o, hr⟩ : ∃ o, cl.r = .Ok o := by
+      rcases EventTgt.rt_answer A.call (T.noErr ci hs) (.inl ⟨.BifCmp, n, hop, by nofun⟩) with ⟨kind, ws, h⟩ | ⟨h, -⟩
+      · exact ⟨_, h⟩
+      · exact ⟨_, h⟩
+    rw [hr] at eq
+    obtain ⟨_, _, _, _, rfl, hp, -⟩ := BeamcProofs.CertCheck.CmpOperands.bifcmp_args eq
+    obtain ⟨hk', -, -⟩ := GuardPreRun.kind_of_step hI A.call ha hr (by rw [hp])
+    rw [hk] at hk'
+    injection hk' with e
+    exact nb e
 
 end Checker
 
@@ -472,12 +482,13 @@ theorem current_grow {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Us
       cases h
 
 /-- **GUARD-PRE at the runtime entries** (`GuardPreRun.RtPre`) of a program whose `CallRt`s are `Yield`, `GcAlloc`,
-`Raise` and `GrowStack`: a followed run is at no `CallRt GrowStack`, and the other three rows have no condition. -/
+`Raise`, `GrowStack` and `BifCmp`: `BifCmp`'s operands are terms (`CmpOperandsRun.rtPre_bifCmp`), a followed run is at no
+`CallRt GrowStack`, and the other three rows have no condition. -/
 theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ0 : State World} {cert : MachRel.Cert}
     {row : BeamcProofs.Sim.MachEv.AbiRow} {sigs : Sigs} (b : Boot P abiReal cert s0 σ0)
-    (S : ProgStat P abiReal row sigs)
+    (S : ProgStat P abiReal row sigs) (x86 : P.arch = BeamcProofs.Sim.MachEv.Arch.x86)
     (ops : ∀ f pc s sp, P.prog.opAt f pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack) :
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp) :
     RtPre P σ0 s0 := by
   intro τ n hin run so H sym nY nG nR _ _ hc
   obtain ⟨k, hop⟩ : ∃ k, P.prog.opAt (τ.st n).func (τ.st n).m.pc = some (.CallRt sym k) := by
@@ -493,10 +504,12 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
       | none => rw [ht] at h; cases h
       | some t => rw [ht] at h; cases h
     · cases h
-  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl | rfl
   · exact absurd rfl nY
   · exact absurd rfl nG
   · exact absurd rfl nR
+  swap
+  · exact CmpOperandsRun.rtPre_bifCmp b S x86 hin run so H hc
   exfalso
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have runs : ∀ j, j ≤ n → (τ.st j).outcome = .running := by

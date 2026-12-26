@@ -4,6 +4,9 @@
 //!
 //! Fast loop: `cargo test -p beamrt --test nif_ets_dist_tests`
 
+#[path = "../../beamc-driver/tests/common/otp29.rs"]
+mod otp29;
+
 use beamrt::dist::{self, etf, Control, Node, PgScope, Publish};
 use beamrt::ets::{self, Access, Atomics, Counters, MatchSpec, TableOpts, TableType};
 use beamrt::nif::heap::{self, Heap, OwnedTerm, Term, NIL};
@@ -469,7 +472,7 @@ fn otp_include() -> Option<PathBuf> {
 #[test]
 fn nif_built_against_stock_otp29_header_loads() {
     let Some(inc) = otp_include() else {
-        eprintln!("SKIP: OTP 29 headers not found (set BEAMC_OTP_INCLUDE or put erl on PATH)");
+        otp29::missing("erl_nif.h (BEAMC_OTP_INCLUDE, or erl on PATH)");
         return;
     };
     hooks();
@@ -1271,7 +1274,7 @@ fn dist_interop_with_real_beam_smp_erpc_pg_and_incoming_connection() {
     let id = std::process::id();
     let cookie = format!("beamc_t5_{id}");
     let Some(erl) = start_erl(&format!("t5_erl_{id}"), &cookie) else {
-        eprintln!("SKIP: no `erl` (OTP 29) on PATH / BEAMC_ERL");
+        otp29::missing("erl that starts a node (BEAMC_ERL, or on PATH)");
         return;
     };
     let host = erl.name.split_once('@').unwrap().1.to_owned();

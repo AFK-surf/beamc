@@ -23,6 +23,20 @@ fn cut(w: &ProgramWitness) -> Result<CertifiedProgram, CompileError> {
     beamc_core::compile_program_certified_cut(&[F0], X86, w)
 }
 
+/// A module that compares terms of unknown type (`=:=`) goes through the whole CUT build: its
+/// slow path calls `beamrt_bif_cmp_thunk`. The strict build refuses the comparing function.
+#[test]
+fn a_term_comparison_is_built_by_route_b_only() {
+    let raws: [&[u8]; 1] = [include_bytes!("fixtures/eq_exact.beam")];
+    let (w, why) = witness_with_certs(&raws);
+    let missing: Vec<(usize, &String)> = why.iter().enumerate().filter_map(|(i, r)| Some((i, r.as_ref()?))).collect();
+    assert!(missing.is_empty(), "functions with no Route B certificate: {missing:?}");
+    let b = beamc_core::compile_program_certified_cut(&raws, X86, &w).expect("Route B accepts it").program;
+    assert!(b.relocs.iter().any(|r| r.symbol == "beamrt_bif_cmp_thunk"), "no BifCmp call in the image");
+    let strict = beamc_core::compile_program_certified(&raws, X86, &ProgramWitness::default());
+    assert_eq!(strict.map(|_| ()).map_err(|e| e.stage), Err("linear_check"));
+}
+
 /// F0 is accepted by both routes; the selected program is the same, so the image is too.
 #[test]
 fn f0_route_b_accepts_and_the_image_is_route_a_s() {

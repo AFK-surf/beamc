@@ -2,6 +2,9 @@
 
 mod common;
 
+#[path = "../../beamc-driver/tests/common/otp29.rs"]
+mod otp29;
+
 use beamrt::atom::atom;
 use beamrt::bif::{BifResult, Exc};
 use beamrt::heap::TermAlloc;
@@ -424,11 +427,11 @@ fn otp_eval(code: &str) -> Option<String> {
     let output = match output {
         Ok(output) if output.status.code() != Some(77) || explicit.is_some() => output,
         Ok(_) => {
-            eprintln!("Skipping differential assertions without OTP 29.1.2");
+            otp29::missing("erl of OTP 29.1.2");
             return None;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound && explicit.is_none() => {
-            eprintln!("Skipping differential assertions without OTP 29.1.2");
+            otp29::missing("erl of OTP 29.1.2");
             return None;
         }
         Err(error) => panic!("failed to run {}: {error}", erl.display()),

@@ -148,7 +148,7 @@ fn compile_erl_sources(dir: &Path, sources: &[(&str, &str)]) -> Option<Vec<(Stri
 #[test]
 fn hello_io_tree_shake_e2e_zero_link_extra() {
     let Some(mut all_beams) = otp_core_beams() else {
-        eprintln!("skipping hello_io_tree_shake_e2e_zero_link_extra: erl not found");
+        common::otp29::missing("erl");
         return;
     };
     let dir = TempDir::new("treeshake-hello-io");
@@ -159,7 +159,7 @@ fn hello_io_tree_shake_e2e_zero_link_extra() {
             "-module(hello_io_ts).\n-export([main/0]).\nmain() -> io:format(\"hello~n\").\n",
         )],
     ) else {
-        eprintln!("skipping hello_io_tree_shake_e2e_zero_link_extra: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -224,7 +224,7 @@ fn hello_io_tree_shake_e2e_zero_link_extra() {
 #[test]
 fn hello_pure_tree_shake_e2e_minimal_modules() {
     let Some(mut all_beams) = otp_core_beams() else {
-        eprintln!("skipping hello_pure_tree_shake_e2e_minimal_modules: erl not found");
+        common::otp29::missing("erl");
         return;
     };
     let dir = TempDir::new("treeshake-hello-pure");
@@ -235,7 +235,7 @@ fn hello_pure_tree_shake_e2e_minimal_modules() {
             "-module(hello_pure_ts).\n-export([main/0]).\nmain() -> ok.\n",
         )],
     ) else {
-        eprintln!("skipping hello_pure_tree_shake_e2e_minimal_modules: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -443,7 +443,7 @@ split_tag(X) -> {ts_discarded_tag_mod, X}.
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping adversarial_dynamic_dispatch_and_behaviours_not_pruned: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -532,7 +532,7 @@ start_link(Arg) -> ts_self_spec_dep:boot(Arg).
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping adversarial_self_module_mfa_tuple_in_child_spec_not_pruned: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -588,7 +588,7 @@ main(Val) ->
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping adversarial_dynamic_map_key_dispatch_not_pruned: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -641,7 +641,7 @@ fn adversarial_keep_app_roots_with_entry_retains_core_runtime_hooks() {
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping adversarial_keep_app_roots_with_entry_retains_core_runtime_hooks: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -688,7 +688,7 @@ fn adversarial_get_module_info_on_other_module_not_pruned() {
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping adversarial_get_module_info_on_other_module_not_pruned: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -749,7 +749,7 @@ main() ->
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping adversarial_try_send_with_arg_call_not_pruned: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -811,7 +811,7 @@ format_error(Msg) -> ts_yecc_fmt_dep:fmt(Msg).
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping adversarial_yecc_throw_self_module_format_error_not_pruned: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -887,7 +887,7 @@ struct_impl_for(_) -> 'Elixir.TsProtoCond.Shared'.
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping bytecode_protocol_struct_unique_vs_shared_incoming_edges: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
     let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();
@@ -956,7 +956,7 @@ main() ->
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping bytecode_direct_storage_keys_readonly_vs_escaping: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
 
@@ -1044,7 +1044,7 @@ all() ->
     ];
 
     let Some(beams) = compile_erl_sources(dir.path(), sources) else {
-        eprintln!("skipping bytecode_app_spec_empty_props_and_explicit_application_start: erlc not found");
+        common::otp29::missing("erlc");
         return;
     };
     let raw_slices: Vec<&[u8]> = beams.iter().map(|(_, b)| b.as_slice()).collect();

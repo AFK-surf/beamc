@@ -170,7 +170,7 @@ fn otp29_official_suite_smoke() {
 
 #[test]
 fn otp29_unblock_differential() {
-    let Some(bin) = common::otp29_bin() else {
+    let Some(bin) = common::otp29::bin() else {
         return;
     };
     let output_dir = TempDir::new("otp29-unblock");

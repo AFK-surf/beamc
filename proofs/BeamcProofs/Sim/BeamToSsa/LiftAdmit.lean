@@ -54,10 +54,12 @@ theorem F0CmpSrc.src {a : beam.BeamArg} (h : F0CmpSrc a) : F0Src a := by
   cases a <;> simp_all [F0CmpSrc, F0Src]
 
 /-- A scalar operand of an F0 instruction: `u`, an atom, `[]`, an integer, a plain x or y register,
-a label, a module literal or an x register with a type hint (no float register: `compute_layout`
-counts x and y registers only; a typed y register waits for the frame family). -/
+a label, a module literal, the alloc list of a heap need (`test_heap`, `allocate_heap`) or an x
+register with a type hint (no float register: `compute_layout` counts x and y registers only; a
+typed y register waits for the frame family). -/
 def F0Leaf : beam.BeamArg → Prop
-  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .YReg _ | .Label _ | .LiteralRef _ => True
+  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .YReg _ | .Label _ | .LiteralRef _
+  | .AllocList _ => True
   | .TypedReg _ isY _ => isY = false
   | _ => False
 
@@ -106,9 +108,11 @@ def funcInfoShape (ins : beam.BeamInstr) : Prop :=
 def twoUnsignedShape (ins : beam.BeamInstr) : Prop :=
   ∃ (n m : U64), ins.args.val = [.Unsigned n, .Unsigned m]
 
-/-- `allocate_heap StackNeed HeapNeed Live`: three unsigned counts (a heap need in words). -/
+/-- `allocate_heap StackNeed HeapNeed Live`: two unsigned counts around a heap need, which is a
+number of words or an alloc list (what `Frontend.heapNeed` reads; the decoder checks it,
+`heap_need_ok_true`). -/
 def allocateHeapShape (ins : beam.BeamInstr) : Prop :=
-  ∃ (n h m : U64), ins.args.val = [.Unsigned n, .Unsigned h, .Unsigned m]
+  ∃ (n : U64) (h : beam.BeamArg) (m : U64), ins.args.val = [.Unsigned n, h, .Unsigned m]
 
 /-- `deallocate N`. -/
 def deallocateShape (ins : beam.BeamInstr) : Prop :=

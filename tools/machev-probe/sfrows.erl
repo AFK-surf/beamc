@@ -96,6 +96,14 @@ map_wf_rows() ->
     Ms = [#{}, Mixed, MixedBig, Grown, Shrunk, Edge, Updated, Lit, LitBig, AtRun, maps:remove(id(33), Edge)],
     %% operands of beamrt_bif_cmp, which reads both maps
     _ = [cmpb(id(A), id(B)) || {A, B} <- [{Mixed, Shrunk}, {MixedBig, Grown}, {Grown, Updated}, {Lit, Edge}]],
+    %% C29: two maps of one size, flat and HAMT: one value built in another order (=:= and ==), a
+    %% value changed, a key changed, 1 against 1.0 as a key and as a value (no map inside a key: C29
+    %% and C9 leave such an operand undecided, keycanon.py; test_c29_check.py compares two)
+    Flat = maps:from_list(id([{K, {K}} || K <- seq(12)])), Hamt = maps:from_list(id([{K, {K}} || K <- seq(200)])),
+    [{exact, same}, {exact, same}] = [{cmpb(id(A), id(B)), eqb(id(A), id(B))} || {A, B} <- [{Flat, regrow(12)}, {Hamt, regrow(200)}]],
+    _ = [cmpb(id(A), id(B)) || {A, B} <- [{Flat, Flat#{id(7) := x}}, {Hamt, Hamt#{id(70) := x}},
+             {Flat, (maps:remove(id(7), Flat))#{id(70) => {7}}}, {Hamt, (maps:remove(id(70), Hamt))#{id(700) => {70}}},
+             {#{a => id(1)}, #{a => id(1.0)}}, {#{id(1) => a}, #{id(1.0) => a}}]],
     %% the control for terms the probe cannot decide: a map as a key, to a builtin that is not admitted
     _ = erlang:phash2(id(#{id(#{}) => 1, a => 2})),
     [begin
@@ -109,6 +117,12 @@ map_wf_rows() ->
          map_size(M)
      end || M <- Ms].
 unmatched(M) -> {ok, X} = id(M), X.
+%% the keys 1..N bound to {K}, put one at a time from the largest down, over a map one key larger
+regrow(N) -> maps:remove(id(N + 1), regrow(N + 1, #{})).
+regrow(0, M) -> M;
+regrow(K, M) -> regrow(K - 1, M#{K => {K}}).
+eqb(A, B) when A == B -> same;
+eqb(_, _) -> differ.
 grow([], M) -> M;
 grow([K | Ks], M) -> grow(Ks, maps:put(K, {K}, M)).
 shrink([], M) -> M;
@@ -630,6 +644,8 @@ fun_rows() ->
     %% = 256 (`resolve_local_fun`'s system_limit) cannot come from erlc, which refuses a lambda of
     %% more than 255 arguments and captures: test_fun_check.py covers that branch
     XF = xextra_rows(),
+    %% functions of this module taken as values from a list (P3, #2417)
+    [3, 2] = [(id(F))(1, 2) || F <- [fun lf_add/2, fun lf_mul/2]],
     %% `element/2` on the reasons returns a fun inside a cell: C9 on FullRepr.closure
     {R0, R1, element(4, R3), element(1, element(2, B1)), element(1, element(2, B2)), EX,
      length(EB), element(1, element(2, EA)), element(1, element(2, EU)), XF}.
@@ -648,6 +664,8 @@ mfa_rows() ->
     %% thunk here too (`pack_apply_mfa` packs only immediate M / F / Arity operands), error:undef
     N = try erlang:sfrows_no_such_function(id(1)) catch error:R5 -> R5 end,
     {X, B, U, A, F, P, N}.
+lf_add(A, B) -> A + B.
+lf_mul(A, B) -> A * B.
 xextra_rows() ->
     V1 = id(1), V2 = id(2), V3 = id(3), V4 = id(4), V5 = id(5), V6 = id(6), V7 = id(7), V8 = id(8), V9 = id(9), V10 = id(10), V11 = id(11), V12 = id(12), V13 = id(13), V14 = id(14), V15 = id(15), V16 = id(16), V17 = id(17), V18 = id(18), V19 = id(19), V20 = id(20),
     F20 = fun() -> {V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20} end,

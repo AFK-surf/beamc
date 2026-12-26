@@ -1,4 +1,4 @@
-%% cutrt.sh: a function for each runtime entry that no certified image calls yet. b2-census says of each what refuses it;
+%% cutrt.sh: a function for each runtime entry that no certified image of one of the builds, or of both, calls yet. b2-census says of each what refuses it;
 %% the module itself is refused and never runs.
 -module(cutnot).
 -compile(nowarn_deprecated_catch).

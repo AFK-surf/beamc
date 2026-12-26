@@ -11,6 +11,9 @@
 //! 7. Checked binary segment arithmetic (negative size & overflow -> `Err(BadArg)`, never panics)
 //! 8. Exhaustive `float_fmt` short-mode ties-to-even comparison against local OTP 29 `erl`
 
+#[path = "../../beamc-driver/tests/common/otp29.rs"]
+mod otp29;
+
 use beamc_core::abi;
 use beamrt::asm_ctx;
 use beamrt::binary::{
@@ -633,7 +636,7 @@ fn float_short_matches_otp29_across_powers_of_two_and_midpoints() {
             .find(|p| p.is_file())
     });
     let Some(erl) = erl else {
-        eprintln!("SKIP: `erl` not on PATH");
+        otp29::missing("erl on PATH");
         return;
     };
 

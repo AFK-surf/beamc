@@ -6,6 +6,9 @@
 //! rejected. One test: programs are compiled first, then objects are written with the
 //! process-wide certified switch on (a certified build writes the literal stream as encoded).
 
+#[path = "common/otp29.rs"]
+mod otp29;
+
 use beamc_core::encode::verify::objfile::data_view;
 use beamc_core::encode::verify::objlits::{snapshot_for_test as snapshot, verify_object_literals};
 use beamc_core::encode::CompiledProgram;
@@ -115,12 +118,8 @@ fn is_lit(name: &str) -> bool {
 /// The stdlib program (OTP, when installed): large enough that the writer repacks the line and
 /// stack-map tables in front of the literal area.
 fn stdlib() -> Option<(CompiledProgram, CertifiedImage, u32)> {
-    let home = std::env::var_os("HOME")?;
-    let ebin = Path::new(&home).join(".cache/shelf/otp-29.1.2/erlang/lib/stdlib-8.1.1/ebin");
-    let Ok(rd) = std::fs::read_dir(&ebin) else {
-        eprintln!("no OTP stdlib at {}; the moved-area case is skipped", ebin.display());
-        return None;
-    };
+    let ebin = otp29::lib_dir()?.join("stdlib-8.1.1/ebin");
+    let rd = std::fs::read_dir(&ebin).expect("stdlib of OTP 29.1.2");
     let mut files: Vec<std::path::PathBuf> =
         rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "beam")).collect();
     files.sort();

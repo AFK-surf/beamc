@@ -11,7 +11,8 @@ production build's images (`run.sh`). x86-64 only.
 
 ## Reading
 
-Run 51777054817 (2026-12-25), on main `d4d0fd288`. Calls are the ones compiled code makes.
+Run 51777054817 (2026-12-25), on main `d4d0fd288`; the lines of `cutcmp`: run 51930169330 (2026-12-26), on main
+`e6cbd4594` with `BifCmp` admitted (#2406). Calls are the ones compiled code makes.
 
 | entry | strict | `--cut-switch` | program |
 |---|---|---|---|
@@ -29,10 +30,13 @@ Run 51777054817 (2026-12-25), on main `d4d0fd288`. Calls are the ones compiled c
 | `ApplyMfaPacked` | refused | 70, 70 | `cutdeep` (the same, with six lists live in the frames) |
 | `ApplyMfaPacked` | refused | 1, 1 | `cutbad` (the same builtin, raising `badarg` to a frame) |
 | `ApplyMfaPacked` | refused | 1, 0 | `cutrows` (`erlang:halt/2`) |
+| `ApplyMfaPacked` | refused | 6, 5 | `cutcmp` (`erlang:get_module_info/2` 5 times, `erlang:halt/2`) |
+| `BifCmp` | refused | 3, 3 | `cutcmp` (`=:=`) |
 
 0 failed clauses. What is judged at a return: C1, C2, C4, C5 (SP, ctx, saved registers), C20, C22, C24, C27, C31, C33, and A1
 (no exit pending); at `Yield` and the two builtin thunks also C18 (the stack outside the root slots) and C36; at
-`GrowStack` and `Raise` C28 (the heap is as it was); at the builtin thunks C35 and, for the result, C9 and C11.
+`GrowStack`, `Raise` and `BifCmp` C28 (the heap is as it was); at `BifCmp` C29 (the answer); at the builtin thunks C35 and,
+for the result, C9 and C11.
 
 **A builtin that returns into compiled code** is what `--cut-switch` adds. Both builds admit a builtin only as a function's last
 call (`CERTIFIED_OPCODES` has `call_ext_only`, not `call_ext` or `call_ext_last`), so in `cutret`, `cutheap` and `cutdeep` a
@@ -51,15 +55,28 @@ no handler, so the code leaves it. **A raise into a handler of the calling funct
 - Nothing for C31 (no off-heap binary) and C36 (no message, dictionary entry, link or monitor) in any call.
 - `halt/2`, which ends `cutrows`, does not return, so nothing is judged on that call.
 
+**What `BifCmp` is measured on.** `cutcmp` makes 3 calls, all `=:=` on terms on the heap: two lists of one value (tuples, a float, a
+binary, bignums, an improper list), two lists whose first pairs differ, two binaries of one value. C29 compared each answer with the
+model's: 2 equal, 1 not, none undecided. The two calls on lists took the slow path (on the scheduler's stack); the one on binaries is
+answered before it. An answer that C29 leaves undecided, or no equal or no unequal one, makes the program not measured (exit 2).
+Two things are **not measured on a certified image**:
+- **An order (`<`, `>=`).** Read in the source, not run: `is_lt` and `is_ge` are not in `CERTIFIED_OPCODES`, so no build takes a
+  function with one. The program for it is due with the change that admits them (#2429).
+- **A map.** Run (51928905048): `--cut-switch` refuses a function that takes a literal's address, a map's too (`cut_check`, code 73).
+  Read in the source: no instruction that makes a map is in `CERTIFIED_OPCODES`, and a map in a module's attributes is refused
+  (`reflection_etf::allowed`). Two maps, flat and hashed, equal and not, are compared on the production build's image only
+  (`sfrows`, `run.sh`).
+
 ## What no image calls
 
 | entry | the build refuses a function that needs it for |
 |---|---|
 | `GcAlloc` | an instruction outside the allowlist (`narrow:instr`); the model has its relocation (#2390). With `--cut-switch` the selection check accepts the function itself |
-| `MakeFun`, `BifCmp` | a relocation to the entry's thunk that the machine model does not have (`unmodeled_relocs`); `MakeFun` also an instruction outside the allowlist (`narrow:instr`; `cutfun.erl` is refused there). With `--cut-switch` the selection check accepts the function itself |
+| `MakeFun` | a relocation to the entry's thunk that the machine model does not have (`unmodeled_relocs`), and an instruction outside the allowlist (`narrow:instr`; `cutfun.erl` is refused there). With `--cut-switch` the selection check accepts the function itself |
 | `ApplyFun`, `ApplyMfa`, `BifAdd`, `BifSub`, `BifMul`, `RecvPeek`, `RecvNext`, `RecvWait`, `RecvRemove`, `Prim`, `BsStartMatch`, `BsMatch` | the relocation, and with `--cut-switch` no certificate for the call (`no-cert:op:CallRt`) |
 | `Send`, `FlatMapPut1`, `FlatMapGet1` | the relocation, and with `--cut-switch` no certificate (`check_mach:END`, `native-thunk`) |
 | `BifDiv`, `BifRem` | nothing: no instruction of the compiler calls them (`div` and `rem` go through `CallBifDirect`) |
+| `BifCmp` | strict only: `linear_check` refuses `cutcmp.erl` (`CallDirect`), and a function that compares by itself (`Prim`) |
 | `GrowStack`, `Yield` | strict only: `linear_check` refuses `cutrows.erl` (`Prim`) and, for `GrowStack`, `cutheap.erl` (`CallDirect`) |
 
 **`MakeFun` is not measured on a certified image yet.** `cutfun.erl` makes local funs and never calls one; `b2-census` finds
