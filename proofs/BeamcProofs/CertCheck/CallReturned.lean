@@ -341,13 +341,13 @@ theorem onlyRet_tailMfa {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slic
   exact ⟨a, r0, ha, hr0, BarRetReg.callClobbers_onlyRets hws⟩
 
 /-- **After a tail resolver's barrier the walk reads the answer in the return register** (`held_of_onlyRet`'s `hret`):
-the machine still has it in `x_regs[0]` (`seen`). After the non-tail resolver the machine has it there itself
-(`E2.xret_tail`). -/
+the machine still has a builtin's in `x_regs[0]` (`tailResult`, `seen`). After the non-tail resolver the machine has it
+there itself (`E2.xret_tail`). -/
 theorem seen_tailRet {X : CutCtx World} {W : SegCalls} {ci : Std.Usize}
     {σt : BeamcProofs.Sim.MachEv.State World} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {c : BeamcProofs.CertCheck.SegprodTrace.Call W.mf W.sigs W.atoms} (hc : W.C ci y.2.2.1.step.val = some c)
     (tl : TailRes W c) (past : c.pB.steps.val.length < y.2.2.1.step.val) :
-    (Reads.ofState (seen X W ci σt y).m).reg X.arch.retReg = BeamcProofs.Sim.MachEv.ctxWord X.mabi σt (.xReg 0) := by
+    (Reads.ofState (seen X W ci σt y).m).reg X.arch.retReg = tailResult X σt := by
   have h : TailStep W ci y := ⟨c, hc, tl, past⟩
   unfold seen
   rw [if_pos h]
