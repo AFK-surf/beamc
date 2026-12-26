@@ -3,9 +3,11 @@
 
 usage: cutrt.py image <build> <program> <rows> <dir> <native_thunk.rs>      a line per entry; exit 1 when a call of one of
                                                                             `rows` was not probed, or one was not judged,
-                                                                            or a fun or a comparison was not decided
+                                                                            or a fun, a comparison or a collection was not decided,
+                                                                            or a builtin that yields part-way was not seen to
        cutrt.py summary <cutrt.tsv> <census strict> <census cut> <native_thunk.rs>   a line per entry; exit 1 when one is
-                                                                            neither called nor refused by either build
+                                                                            neither called nor refused by either build,
+                                                                            or not called though a function that calls it is taken
 """
 import collections
 import json
@@ -76,15 +78,75 @@ def cmps_not_decided(program, check, calls):
     return out + ["rt.BifCmp: undecided %s" % u for u in re.findall(r"undecided (\d+)", line.group(0)) if int(u)]
 
 
+def saved_undecided(check, c):
+    """C10: the roots of `c`'s callers in a younger frame's save slot that were not decided."""
+    n = re.search(r"^- %s .* c10-roots \d+ \(.*undecided (\d+)\)$" % re.escape(c), check, re.M)
+    return ["%s: no C10 count" % c] if not n else ["%s: C10 undecided %s" % (c, n.group(1))] if int(n.group(1)) else []
+
+
+def gc_not_decided(check, calls, returns, collected, sample=True):
+    """What the image's GcAlloc calls leave open: one that did not return, none that collected (`collected`: those that did), no root in a
+    stack slot or none in a register across a collection, none that moved (these three only of a program that is there for
+    GcAlloc, `sample`), or a root (C21, C10) or a stack word (C18) that was not read."""
+    c = "rt.GcAlloc"
+    if not calls[c]:
+        return []
+    out = ["%s: %d calls, %d returns" % (c, calls[c], returns[c])] if calls[c] != returns[c] else []
+    if sample and not collected:
+        return out + ["%s: no call collected" % c]
+    roots = re.search(r"^- C21 rt\.GcAlloc at its calls that collected: (stack slots) (\d+), (registers) (\d+); at all its calls: (moved) (\d+), (undecided) (\d+), (truncated) (\d+)$", check, re.M)
+    stack = re.search(r"^- C18 rt\.GcAlloc +calls (\d+) .* undecided (\d+)  truncated (\d+)  chain-incomplete (\d+)  red", check, re.M)
+    if not roots or not stack:
+        return out + ["%s: no %s line" % (c, "C18" if roots else "C21")]
+    g = roots.groups()
+    n = {k: int(v) for k, v in zip(g[::2], g[1::2])}
+    out += ["%s: C21 %s 0" % (c, k) for k in ("stack slots", "registers", "moved") if sample and not n[k]]
+    out += ["%s: C21 %s %d" % (c, k, n[k]) for k in ("undecided", "truncated") if n[k]]
+    compared, *left = map(int, stack.groups())
+    out += ["%s: C18 compared %d of %d calls" % (c, compared, calls[c])] if compared != calls[c] else []
+    return out + ["%s: C18 %s %d" % (c, k, v) for k, v in zip(("undecided", "truncated", "chain-incomplete"), left) if v] + saved_undecided(check, c)
+
+
+# program -> the builtins it is there to see the process switched out in; test_cutrt.py holds them against `ADMITTED`'s `suspends: true`
+SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists:member/2", "lists:keyfind/3", "lists:keymember/3", "lists:reverse/2",
+                         "erlang:list_to_binary/1", "erlang:binary_to_list/1"),
+            "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1")}
+# such builtins that no program can call, and why (cutrt.md): no admitted instruction makes a map
+NOT_SWITCHED = {"maps:merge/2"}
+
+
+def yields_not_decided(program, check, calls, returns):
+    """What check.txt leaves open of a program of SWITCHED: a builtin in no call of which the process was switched out (C11's line); of its
+    direct builtin calls one that did not return, a result that was not judged (C9), a root that was not compared (C21, C10) or a stack
+    word that was not read (C18)."""
+    if program not in SWITCHED:
+        return []
+    c = "thunk.bifDirect"
+    line = re.search(r"^- C11 admitted builtins that yield part-way \(.*?\): (.*); processes ended", check, re.M)
+    seen = dict(re.findall(r"(\S+) (\d+) \(\d+\)", line.group(1))) if line else {}
+    out = ["%s: never switched out in a call" % m for m in SWITCHED[program] if not int(seen.get(m, 0))]
+    out += ["%s: %d calls, %d returns" % (c, calls[c], returns[c])] if calls[c] != returns[c] else []
+    # each line's words, and the numbers they have to say, in their order
+    for clause, text, names, want in (
+            ("C9", r"^- thunk\.bifDirect .* c9-results (\d+) \(undecided (\d+)\)", ("results", "undecided"), (calls[c], 0)),
+            ("C21", r"^- C21 roots checked: .* undecided (\d+);.* cut short (\d+)$", ("undecided", "truncated"), (0, 0)),
+            ("C18", r"^- C18 thunk\.bifDirect +calls (\d+) .* undecided (\d+)  truncated (\d+)  chain-incomplete (\d+)  red",
+             ("compared", "undecided", "truncated", "chain-incomplete"), (calls[c], 0, 0, 0))):
+        n = re.search(text, check, re.M)
+        out += ["%s: no %s line" % (c, clause)] if not n else ["%s: %s %s %s, not %d" % (c, clause, k, v, w) for k, v, w in zip(names, n.groups(), want) if int(v) != w]
+    return out + saved_undecided(check, c)
+
+
 def image(build, program, rows, d, src):
     names = {l.split()[-1] for l in subprocess.run(["nm", os.path.join(d, "symfile")], capture_output=True, text=True, check=True).stdout.splitlines()}
-    calls, returns = collections.Counter(), collections.Counter()
+    calls, returns, collected = collections.Counter(), collections.Counter(), 0
     for l in open(os.path.join(d, "events.jsonl")):
         e = json.loads(l)
         # the probe stops at the thunk and at the function it runs for Yield and Raise: the thunk's own call is no call of the image
         if "callee" in e and not e["site"].startswith("beamrt_"):
             calls[e["callee"]] += 1
             returns[e["callee"]] += e["post"] is not None
+            collected += e["callee"] == "rt.GcAlloc" and bool((e["post"] or {}).get("c21_collected"))
     check = open(os.path.join(d, "check.txt")).read()
     failed = {c: n for c, n in re.findall(r"^- (\S+)\s+events\s+\d+.*?hard-failures (\d+)", check, re.M)}
     row = callees()
@@ -98,7 +160,8 @@ def image(build, program, rows, d, src):
     missing = [r for r in rows.split(",") if not calls[r]]
     if missing:
         print("cutrt: %s is there for %s, which it did not call" % (program, ", ".join(missing)), file=sys.stderr)
-    undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(program, check, calls)
+    undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(program, check, calls) + \
+        gc_not_decided(check, calls, returns, collected, "rt.GcAlloc" in rows.split(",")) + yields_not_decided(program, check, calls, returns)
     if undecided:
         print("cutrt: %s: not decided: %s" % (program, "; ".join(undecided)), file=sys.stderr)
     return 1 if missing or unjudged or undecided else 0
@@ -129,9 +192,11 @@ def summary(tsv, strict, cut, src):
     rc, refused = 0, {"strict": census(strict), "cut": census(cut)}
     for name, sym in entries(src):
         for build in ("strict", "cut"):
-            why = sorted((w for w in refused[build][sym] if w[1]), key=lambda w: len("".join(w[1])))
+            why = sorted(refused[build][sym], key=lambda w: len("".join(w[1])))
             if called[build, name]:
                 said = "called\t" + "; ".join(called[build, name])
+            elif why and not why[0][1]:
+                said, rc = "unknown\tnot called, and the build takes cutnot:%s" % why[0][0], 1
             elif programs[build, row.get(sym)]:
                 said = "refused\t" + "; ".join(programs[build, row[sym]])
             elif why:
