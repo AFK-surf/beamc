@@ -116,8 +116,7 @@ theorem tailLand_of {World : Type} {X : CutWalk.CutCtx World} {W : CutWalk.SegCa
     · exact ⟨h1, h2⟩
     · omega
     · -- a tail resolver is no `Jcc`
-      obtain ⟨-, _, _, _, _, -, ho, -⟩ := htr
-      rw [ho] at hj; cases hj
+      exact absurd hj (htr.2.1.ne_jcc _ _)
   subst hd
   -- the walk's next step is the call's `End`
   obtain ⟨c1, hc1, -, hl, -⟩ := I.get _ _ hstp

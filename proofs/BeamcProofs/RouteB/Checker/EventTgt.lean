@@ -72,7 +72,7 @@ theorem rt_answer {j : Nat} (hc : W.C ci j = some c) (ne : NoErr (W.C ci))
     (ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       ∃ f n, c.op = .CallFunc f n) :
     (∃ kind ws, c.r = .Ok (.Step kind ws)) ∨
-      c.r = .Ok .Done ∧ ∃ f n, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ c.op = .CallFunc f n := by
+      c.r = .Ok .Done ∧ BeamcProofs.RouteB.E2.ResOp c.op := by
   cases hr : c.r with
   | Err e =>
     exfalso
@@ -94,11 +94,13 @@ theorem rt_answer {j : Nat} (hc : W.C ci j = some c) (ne : NoErr (W.C ci))
       rw [hr] at e
       rcases ops with ⟨sym, k, hop, hs⟩ | ⟨n, hop⟩ | ⟨f, n, hop⟩
       · rw [hop] at e
-        exact absurd rfl (one_op_nd_CallRt hs e)
+        by_cases ha : sym = .ApplyMfa
+        · exact .inr ⟨rfl, .inr ⟨k, by rw [hop, ha]⟩⟩
+        · exact absurd rfl (one_op_nd_CallRt hs ha e)
       · rw [hop] at e
         obtain ⟨⟨_, h⟩, -⟩ := BeamcProofs.RouteB.E2.one_op_growStack_pair e
         cases h
-      · refine .inr ⟨rfl, f, n, ?_, hop⟩
+      · refine .inr ⟨rfl, .inl ⟨f, n, ?_, hop⟩⟩
         rw [hop] at e
         by_cases direct : f.val < 4294967040
         · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ :=
@@ -133,20 +135,16 @@ theorem rt_step (ne : NoErr (W.C ci))
     (ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       ∃ f n, c.op = .CallFunc f n) :
     (∃ kind ws, c.r = .Ok (.Step kind ws)) ∨
-      c.r = .Ok .Done ∧ ∃ f n, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ c.op = .CallFunc f n :=
+      c.r = .Ok .Done ∧ BeamcProofs.RouteB.E2.ResOp c.op :=
   rt_answer S.call ne ops
 
 omit S I in
 /-- **A resolver's call that ended the walk is a tail call's** (`TailRes`), with the ops it read. -/
-theorem tailRes_of (hr : c.r = .Ok .Done) {f n : U32} (htt : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
-    (hop : c.op = .CallFunc f n) : TailRes W c := by
+theorem tailRes_of (hr : c.r = .Ok .Done) (ho : BeamcProofs.RouteB.E2.ResOp c.op) : TailRes W c := by
   have e := c.eq
-  rw [hr, hop] at e
-  obtain ⟨_, _, _, _, _, -, -, -, -, ht, -⟩ := BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail htt e
-  have ht1 : mach_verify.segprod.tail_mfa_at c.pB W.mf c.pos = ok true :=
-    ((MacroPred.tail_mfa_at_congr (p := c.pB) ⟨rfl, rfl, rfl, rfl⟩ _ _).symm.trans ht)
-  obtain ⟨l, m, o1, o2, o3, o4⟩ := tail_ops ht1
-  exact ⟨hr, f, n, l, m, htt, hop, o1, o2, o3, o4⟩
+  rw [hr] at e
+  obtain ⟨l, m, o1, o2, o3, o4⟩ := tail_ops (BeamcProofs.RouteB.E2.one_op_tailRes ho e).1
+  exact ⟨hr, ho, l, m, o1, o2, o3, o4⟩
 
 open BeamcProofs.CertCheck.JccSteps in
 omit S I in
@@ -334,7 +332,7 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
   have rt : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       (∃ f n, c.op = .CallFunc f n) → TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
     intro ops
-    rcases rt_step S I (T.noErr ci hs) ops with ⟨kind, ws, hr⟩ | ⟨hr, f, n, htt, hop⟩
+    rcases rt_step S I (T.noErr ci hs) ops with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · obtain ⟨cal, hcal, hth⟩ := callee_of T ops nc
       by_cases nres : cal = .thunk .applyMfaPacked
       · obtain ⟨f, n, hop, hf⟩ := hth _ nres
@@ -343,8 +341,21 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws hr
         exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR (uniq f hf) hop
           hr ret'
-      · exact tgtPc_row h0 hz RO.thunk T Sh CL hg hlt hin hB nB R hs ht S sf spR ctxR hr hcal nres (next cal hcal)
-    · exact tgtPc_tailResolver h0 hz hP T Sh hg RO.thunk CL hlt hin hB nB R hs ht S spR ctxR (tailRes_of hr htt hop)
+      · refine tgtPc_row h0 hz RO.thunk T Sh CL hg hlt hin hB nB R hs ht S sf spR ctxR hr hcal (fun h => ?_)
+          (next cal hcal)
+        rcases h with h | rfl
+        · exact nres h
+        -- `CallRt ApplyMfa` hands no step back
+        obtain ⟨op, hop, ho⟩ := ResolverOp.resOp_of_callee uniq hcal (.inr rfl)
+        have hopc : P.prog.opAt g c.pos.val = some c.op := by simp [MachEv.Prog.opAt, T.code, c.atOp]
+        cases hopc.symm.trans hop
+        rcases ho with ⟨f, n, hf, h⟩ | ⟨n, h⟩
+        · rw [h] at hop
+          simp [MachEv.AbiTable.calleeAt, hop, RO.thunk f hf] at hcal
+        · have e := c.eq
+          rw [h, hr] at e
+          exact apply_mfa_tail_nst (one_op_applyMfa e).1 _ _ rfl
+    · exact tgtPc_tailResolver h0 hz hP T Sh hg RO.thunk CL hlt hin hB nB R hs ht S spR ctxR (tailRes_of hr ho)
         ret'
   rcases event_op I S.at_ (not_notEv S.plain) S.call with h | h | h | ⟨cond, l, ho⟩
   · exact rt (.inl h)
@@ -371,10 +382,11 @@ theorem callee_step {g : Nat} {ci : Usize} {s : opt_verify.seg.Segment} {y y' : 
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
     {f n : U32} (hop : c.op = .CallFunc f n) (hth : P.tbl.thunkOf f.val = none) :
     ∃ kind ws, c.r = .Ok (.Step kind ws) := by
-  rcases rt_step S I ne (.inr (.inr ⟨f, n, hop⟩)) with h | ⟨-, f', n', htt, hop'⟩
+  rcases rt_step S I ne (.inr (.inr ⟨f, n, hop⟩)) with h | ⟨-, ⟨f', n', htt, hop'⟩ | ⟨n', hop'⟩⟩
   · exact h
   · cases hop.symm.trans hop'
     rw [thunk _ htt] at hth
     cases hth
+  · cases hop.symm.trans hop'
 
 end BeamcProofs.RouteB.Checker.EventTgt

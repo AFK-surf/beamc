@@ -193,10 +193,6 @@ theorem charge_erase (s : State World) (n : Nat) :
   simp only [State.charge, Spec.charge]
   split <;> rfl
 
-/-- The state at the callee's entry: its frame, the caller's own callers, one reduction charged. -/
-def entered (runtime : Runtime World) (s : State World) (m pc : Nat) (vs : List FullVal) : State World :=
-  ⟨⟨⟨m, pc⟩, fun n => vs[n]?, [], none⟩, s.stack, (s.charge runtime 1).2.process⟩
-
 /-- **The source's step at a direct tail call enters the callee.** `export_`: a name the link exports is a function's
 entry in the source's export table and is no `erlang:apply` (the program's; `Top.ImportResolvesExportReal`). -/
 theorem tail_run {f : BeamcCore.Opt.ssa.SsaFunction} {base : Nat} {entry : List BeamcCore.Opt.ssa.ValId}

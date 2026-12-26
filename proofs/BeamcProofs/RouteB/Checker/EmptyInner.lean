@@ -150,14 +150,14 @@ theorem inner_next (ne : NoErr (W.C ci)) {j j' : Nat} {a : SymStep} (ha : steps[
     intro ops
     rcases rt_answer hc ne (ops.imp_right .inl) with ⟨kind, ws, hr⟩ | ⟨hr, -⟩ <;> exact ⟨_, hr⟩
   have e := c.eq
-  rcases pair with ⟨f, n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨cond, l, hop⟩
-  · rcases rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, f', n', htt, hop'⟩
+  rcases pair with ⟨f, n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨cond, l, hop⟩
+  · rcases rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · exfalso
       rw [hop] at e
       have h := one_op_len_CallFunc e _ hr (fun h => by cases h)
       rw [h] at hjA
       omega
-    · exact .inl (tailRes_of hr htt hop')
+    · exact .inl (tailRes_of hr ho)
   · obtain ⟨o, hr⟩ := ans (.inr ⟨n, hop⟩)
     rw [hr, hop] at e
     exact .inr (.inr (coll (.inl ⟨n, hop⟩) (BeamcProofs.RouteB.E2.one_op_growStack_pair e).2))
@@ -167,6 +167,10 @@ theorem inner_next (ne : NoErr (W.C ci)) {j j' : Nat} {a : SymStep} (ha : steps[
   · obtain ⟨o, hr⟩ := ans (.inl ⟨_, n, hop, fun h => by cases h⟩)
     rw [hr, hop] at e
     exact .inr (.inr (coll (.inr (.inr (.inl ⟨n, hop⟩))) (BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e).2))
+  · rcases rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
+    · rw [hop] at e
+      exact absurd hr (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
+    · exact .inl (tailRes_of hr ho)
   · exact .inr (inner_jcc I hop ha hk hc hc' hlt)
 
 end Producer
