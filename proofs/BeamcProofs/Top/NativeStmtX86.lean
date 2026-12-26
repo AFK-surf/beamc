@@ -83,8 +83,8 @@ theorem nativeMachEv_x86_enc {World : Type} {obj : Image}
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl, -⟩ := run
   have csrRows : ProgOfImageX86.CsrMaskRows st.mach := sf.csrRows
   rw [hc] at hfin
-  obtain ⟨out, w, sites, steps, rets, hv, -, htext, hrelocs, hfun, hsyms, hreds, -, -, hsmaps, hatoms, ht⟩ :=
-    finish_checked_ok _ _ _ _ _ _ _ hfin
+  obtain ⟨out, w, sites, steps, rets, hv, ⟨-, htext, hrelocs, hfun, hsyms, hreds, -, -, hsmaps, hatoms, ht⟩, hlink⟩ :=
+    finish_checked_full _ _ _ _ _ _ _ hfin
   simp only [ite_true] at hv
   -- LIT-VALUE-FROM-VERIFY (1): what a literal's `LeaSym` loads represents it (`LitSeesRun`)
   have litSees : LitSees st
@@ -197,7 +197,8 @@ theorem nativeMachEv_x86_enc {World : Type} {obj : Image}
         EncodeVerify.Rows.encodedRowsSound hwalk csrRows hfits rfl,
       fun m f a e he =>
         have ⟨g, _, hg, _⟩ := FinishExports.exports_of_finish _ _ _ _ _ _ hfin hfun m f a e he
-        ⟨g, hg⟩⟩
+        ⟨g, hg⟩,
+      ⟨hsyms, hlink⟩⟩
   refine ⟨final, out, w, sites, steps, rets, enc, ?_⟩
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
     hatoms hsyms agrees EncodeVerify.Rows.encodedRowsSound

@@ -175,6 +175,12 @@ structure EncodedRunX86 (World : Type) (obj : Image) (st : Stages) (bootRet : Bi
   /-- Every export of the finished image is the x-entry of a selected function (`FinishExports.exports_of_finish`). -/
   exports : ∀ m f a e, (Image.ofProgram final).entries m f a = some e →
     ∃ g, x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 e) = some g
+  /-- The finished image has `out`'s symbols, and its `.rodata` is `out`'s with the reflection table linked in at the
+  export table (`finish_checked_full`): the tables behind the export header read the same (PRIM-OF-IMAGE). -/
+  link : final.symbols = out.symbols ∧ ∃ (off : Std.Usize) (tail : Slice Std.U8) (lf : Bool),
+    encode.verify.export_table_offset
+      { out with reds_sites := sites, step_addrs := steps, safepoint_rets := rets } = ok (some off) ∧
+    BeamcCore.Attach.module_reflection.link_reflection out.rodata off tail lf = ok (.Ok (), final.rodata)
 
 /-- **The native hop's boot guard** (`X86Ahead` at every boot state of an exported call of the
 selected program, at every finished encoding, `EncodedRunX86`): what `nativeMachEv_x86_sel` takes. On the certified

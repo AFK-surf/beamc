@@ -7,7 +7,6 @@ import BeamcProofs.Top.CutCallers
 import BeamcProofs.Top.CutGuardX86
 import BeamcProofs.Top.CutHeapAhead
 import BeamcProofs.Top.CutMakeFun
-import BeamcProofs.Top.CutPrim
 import BeamcProofs.Top.CutRetTypes
 import BeamcProofs.Top.CutRtOps
 import BeamcProofs.Top.CutStatics
@@ -18,6 +17,7 @@ import BeamcProofs.Top.KeysOf
 import BeamcProofs.Top.LitKindsCut
 import BeamcProofs.Top.LitTables
 import BeamcProofs.Top.MoveStatOf
+import BeamcProofs.Top.PrimOfImage
 import BeamcProofs.Top.SegStatOf
 import BeamcProofs.Top.StubStatOf
 
@@ -32,7 +32,7 @@ what the guard takes of the same runs (`CutGuardX86.WalkAt`, CUT-P-GUARD): the w
 At a finished encoding the only `CallRt` entries a `.rtcall` step calls, beside the collection points, are `MakeFun` and
 `Prim` (`RtOps.rt_owed`). What the image says of a `MakeFun` call (`MakeFunOk`, `MakeFunLinked`) is `CutMakeFun`'s, from
 the run's end (`hfin`, `linked`), the driver and the loaded lambda table. What it says of a `Prim` call (`PrimOk`) is
-`CutPrim.primOk_wprog`'s, from the premise `prims` (PRIM-OF-IMAGE).
+`CutPrim.primOk_wprog`'s, from the encoding (PRIM-OF-IMAGE, `PrimOfImage.primsLinked_inst`).
 
 Proved here from the run: the static facts of every function (`ProgStat`, `MoveStat`, `StubStat`, `BifStat`, `SegStat`,
 `CallersStat`), the resolver's and the builtins' keys (`KeysOf.keys_of`, P4; `bifKeys_of`), the propagation codes, and
@@ -290,9 +290,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     {out0 : BeamcCore.Verify.encode.CompiledProgram}
     (hfin : BeamcCore.Orch.finish_checked ends eR st.mach .LinuxX86_64 true = ok (.Ok out0, e1))
     (linked : LinkedRowsChecked st.beam st.mach out0) (driver : DriverAgrees obj (Image.ofProgram out0))
-    (lambdas : literals.lambda = obj.lambdaCode)
-    (prims : CutPrim.PrimsLinked (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
-      addrOf).prog st.mach) :
+    (lambdas : literals.lambda = obj.lambdaCode) :
     ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
       addrOf) runtime lowered (certCut st.low (lowOf st))
       (fun process => runtime.F0FetchCommute process.pid link.names) P row sigs ∧
@@ -374,7 +372,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
   have ML := CutMakeFun.makeFunLinked_wprog (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet
     literals (directBifKey obj) addrOf).prog) cs hfin linked driver L.arch enc.progOf lambdas syms src A
   have PO := CutPrim.primOk_wprog (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
-    (directBifKey obj) addrOf).prog) (progStruct_of_cut h) L A U prims
+    (directBifKey obj) addrOf).prog) (progStruct_of_cut h) L A U (PrimOfImage.primsLinked_inst enc)
   have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
       runtime lowered (certCut st.low (lowOf st)) (fun process => runtime.F0FetchCommute process.pid link.names)
       (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)

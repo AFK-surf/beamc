@@ -8,8 +8,8 @@ import BeamcProofs.Top.CutCallers
 every `CallRt Prim` the producer accepted:
 
 * the descriptor argument is the word the function's `PrimDesc` loaded (`prim_desc_before_value`), and the
-  linked program's table has that descriptor's code there. The second half is the named premise `PrimsLinked`
-  (PRIM-OF-IMAGE);
+  linked program's table has that descriptor's code there. The second half is the premise `PrimsLinked`
+  (PRIM-OF-IMAGE), which `PrimOfImage.primsLinked_inst` proves at a finished encoding;
 * the count argument is the count the producer read (`count_before_value_straight`);
 * the check the producer asked after the call leads into a propagation code (`PropCodeOf.code_of_check`), of a length the
   run has.
@@ -53,8 +53,8 @@ theorem prim_desc_before_value {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos 
   rw [lineRun_env d (run.mono (Nat.le_succ j)), e]
   exact (lineRun_keeps d (run.mono (Nat.le_succ j)) nw).trans s
 
-/-- **The linked program has the selected program's primitives** (named premise, PRIM-OF-IMAGE; owner P2): the word a
-function loads for a descriptor `l` it uses names, in the image's primitive table, the code `encode.prim_key` gives that
+/-- **The linked program has the selected program's primitives** (PRIM-OF-IMAGE, `PrimOfImage.primsLinked_inst`): the
+word a function loads for a descriptor `l` it uses names, in the image's primitive table, the code `encode.prim_key` gives that
 descriptor. -/
 def PrimsLinked (prog : MachEv.Prog) (mach' : BeamcCore.Mach.mach.PhysMachProgram) : Prop :=
   ∀ (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction), mach'.functions.val[g]? = some mf →
