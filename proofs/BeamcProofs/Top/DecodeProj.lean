@@ -72,6 +72,10 @@ structure TablesNarrow (m : BeamModule) : Prop where
   callArity : ∀ ins ∈ m.code.val, ins.opcode.val = 78 → ∀ a i : U64,
     ins.args.val = [.Unsigned a, .Unsigned i] →
       ∃ e, m.imports.val[i.val]? = some e ∧ e.arity.val = a.val
+  bif0 : ∀ ins ∈ m.code.val, ins.opcode.val = 9 → ∀ (i : U64) (d : BeamArg), ins.args.val = [.Unsigned i, d] →
+    ∃ e funText, m.imports.val[i.val]? = some e ∧ e.arity.val = 0 ∧
+      m.atoms.val[e.mod_atom.val]? = some "erlang" ∧ m.atoms.val[e.fun_atom.val]? = some funText ∧
+      (funText = "self" ∨ funText = "node")
   makeFunFits : ∀ ins ∈ m.code.val, ins.opcode.val = 171 → ∀ (i : U64) (d : BeamArg) (l : alloc.vec.Vec BeamArg),
     ins.args.val = [.Unsigned i, d, .List l] →
       ∃ fe, m.funs.val[i.val]? = some fe ∧ l.val.length = fe.num_free.val
@@ -393,6 +397,98 @@ theorem call_arity_true {mm : BeamModule} {ins : BeamInstr}
     simp only [ci]
   · cases Result.ok_injective h
 
+/-- A `bif0` (9) with an unsigned import operand names `erlang:self/0` or `erlang:node/0`. -/
+def Bif0Named (atoms : alloc.vec.Vec String) (imports : alloc.vec.Vec ImportEntry) (ins : BeamInstr) : Prop :=
+  ins.opcode.val = 9 → ∀ (i : U64) (d : BeamArg), ins.args.val = [.Unsigned i, d] →
+    ∃ e funText, imports.val[i.val]? = some e ∧ e.arity.val = 0 ∧
+      atoms.val[e.mod_atom.val]? = some "erlang" ∧ atoms.val[e.fun_atom.val]? = some funText ∧
+      (funText = "self" ∨ funText = "node")
+
+private theorem nt_op_bif0 : beam.opcodes.OP_BIF0 = 9#u16 := by rw [beam.opcodes.OP_BIF0]
+
+private theorem nt_text_eq {s : String} {t : Str} (lit : String) (view : beamc_core.utf8Bytes lit = t.val)
+    (h : _root_.alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s t = ok true) : s = lit := by
+  unfold _root_.alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq at h
+  have same := Result.ok_injective h
+  rw [← view] at same
+  exact BeamcProofs.Lift.AtomTable.utf8Bytes_inj (by simpa using same)
+
+/-- `import_is_bif0` answers `true` only on `erlang:self/0` and `erlang:node/0`. -/
+theorem import_is_bif0_true {mm : BeamModule} {e : ImportEntry}
+    (h : BeamcCore.Lift.ssa.program.import_is_bif0 mm e = ok true) :
+    ∃ funText, e.arity.val = 0 ∧ mm.atoms.val[e.mod_atom.val]? = some "erlang" ∧
+      mm.atoms.val[e.fun_atom.val]? = some funText ∧ (funText = "self" ∨ funText = "node") := by
+  unfold BeamcCore.Lift.ssa.program.import_is_bif0 at h
+  simp only [lift, bind_ok] at h
+  split at h
+  swap
+  · cases Result.ok_injective h
+  rename_i nullary
+  split at h
+  swap
+  · cases Result.ok_injective h
+  split at h
+  swap
+  · cases Result.ok_injective h
+  obtain ⟨modText, hmod, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨modIn, modIs⟩ := vidx_ok _ _ _ hmod
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · simp at h
+  simp only [↓reduceIte] at h
+  obtain ⟨funText, hfun, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨funIn, funIs⟩ := vidx_ok _ _ _ hfun
+  have erlang := nt_text_eq "erlang" (by first | rfl | decide +kernel) hb
+  refine ⟨funText, by simp [nullary], ?_, ?_, ?_⟩
+  · rw [← erlang, modIs, ← nt_cast_u32_usize]
+    exact List.getElem?_eq_getElem modIn
+  · rw [funIs, ← nt_cast_u32_usize]
+    exact List.getElem?_eq_getElem funIn
+  · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      exact .inr (nt_text_eq "node" (by first | rfl | decide +kernel) h)
+    · exact .inl (nt_text_eq "self" (by first | rfl | decide +kernel) hb1)
+
+/-- `call_arity_ok` answers `true` only on an instruction meeting `Bif0Named`. -/
+theorem bif0_named_true {mm : BeamModule} {ins : BeamInstr}
+    (h : BeamcCore.Lift.ssa.program.call_arity_ok mm ins = ok true) : Bif0Named mm.atoms mm.imports ins := by
+  intro op i d args
+  unfold BeamcCore.Lift.ssa.program.call_arity_ok at h
+  dsimp only at h
+  have opE : ins.opcode = beam.opcodes.OP_BIF0 := by
+    rw [nt_op_bif0]; exact UScalar.eq_of_val_eq op
+  have opNe : ¬ ins.opcode = beam.opcodes.OP_CALL_EXT_ONLY := by
+    rw [opE, nt_op_bif0, nt_op_call_ext_only]; decide
+  rw [if_neg opNe, if_pos opE] at h
+  have lenE : alloc.vec.Vec.len ins.args = 2#usize :=
+    UScalar.eq_of_val_eq (by rw [nt_vlen, args]; rfl)
+  rw [if_pos lenE] at h
+  obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, e0⟩ := vidx_ok _ _ _ hb0
+  have : b0 = .Unsigned i := by rw [e0]; simp [args]
+  subst this
+  simp only [lift, bind_ok] at h
+  split at h
+  · rename_i ilt
+    have ilt' : i.val < mm.imports.val.length := by
+      have : i.val < (UScalar.cast .U64 (alloc.vec.Vec.len mm.imports)).val := ilt
+      rw [UScalar.cast_val_eq, nt_vlen] at this
+      exact Nat.lt_of_lt_of_le this (Nat.mod_le _ _)
+    have ci : (UScalar.cast .Usize i).val = i.val := by
+      rw [UScalar.cast_val_eq]
+      apply Nat.mod_eq_of_lt
+      have := (alloc.vec.Vec.len mm.imports).hBounds
+      rw [nt_vlen] at this
+      omega
+    obtain ⟨ie, hie, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨inside, is⟩ := vidx_ok _ _ _ hie
+    obtain ⟨funText, nullary, modAt, funAt, which⟩ := import_is_bif0_true h
+    refine ⟨ie, funText, ?_, nullary, modAt, funAt, which⟩
+    rw [← ci, is]
+    exact List.getElem?_eq_getElem inside
+  · cases Result.ok_injective h
+
 /-- A `make_fun3` with an unsigned index and a list of free variables names a FunT entry and
 captures that entry's `num_free` values. -/
 def MakeFunFits (funs : alloc.vec.Vec FunEntry) (ins : BeamInstr) : Prop :=
@@ -523,17 +619,17 @@ theorem tables_loop0_true {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec ImportE
         rw [nt_vlen] at ge'; omega
 
 /-- The instruction loop of `tables_narrow`: `true` only when every instruction meets
-`CallArity` against the imports. -/
+`CallArity` and `Bif0Named` against the imports. -/
 theorem tables_loop1_true {s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v13 v14 o v15 i3}
     {ok1 r : Bool}
     (h : BeamcCore.Lift.ssa.program.tables_narrow_loop1 s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10
       v11 v12 v13 v14 o v15 i3 ok1 0#usize = ok r) :
-    r = true → ok1 = true ∧ ∀ ins ∈ v8.val, CallArity v2 ins ∧ MakeFunFits v3 ins := by
+    r = true → ok1 = true ∧ ∀ ins ∈ v8.val, CallArity v2 ins ∧ MakeFunFits v3 ins ∧ Bif0Named v v2 ins := by
   unfold BeamcCore.Lift.ssa.program.tables_narrow_loop1 at h
   have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true → ok1 = true ∧
-      ∀ j (hj : j < v8.val.length), j < st.2.val → CallArity v2 v8.val[j] ∧ MakeFunFits v3 v8.val[j])
+      ∀ j (hj : j < v8.val.length), j < st.2.val → CallArity v2 v8.val[j] ∧ MakeFunFits v3 v8.val[j] ∧ Bif0Named v v2 v8.val[j])
     (property := fun r : Bool => r = true → ok1 = true ∧
-      ∀ j (hj : j < v8.val.length), CallArity v2 v8.val[j] ∧ MakeFunFits v3 v8.val[j])
+      ∀ j (hj : j < v8.val.length), CallArity v2 v8.val[j] ∧ MakeFunFits v3 v8.val[j] ∧ Bif0Named v v2 v8.val[j])
     (by dsimp only; exact fun e => ⟨e, fun j _ lt => absurd lt (by simp)⟩) ?_ r h
   · intro rt
     obtain ⟨o, all⟩ := done rt
@@ -577,7 +673,7 @@ theorem tables_loop1_true {s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v1
             cases b1
             · simp only [Bool.false_eq_true, ↓reduceIte] at hok2
               cases Result.ok_injective hok2
-            · exact ⟨call_arity_true hb, make_fun_fits_true hb1⟩
+            · exact ⟨call_arity_true hb, make_fun_fits_true hb1, bif0_named_true hb⟩
       · rename_i ge
         obtain rfl := Result.ok_injective stepped
         dsimp only [flow]
@@ -1088,7 +1184,8 @@ theorem tables_narrow_true {m : BeamModule}
         moduleAtom := List.getElem?_eq_some_iff.mpr ⟨s0, nameE⟩
         imports := imps
         callArity := fun ins mem => (calls ins mem).1
-        makeFunFits := fun ins mem => (calls ins mem).2
+        makeFunFits := fun ins mem => (calls ins mem).2.1
+        bif0 := fun ins mem => (calls ins mem).2.2
         exportAtoms := fun e mem => (exps e mem).1
         exportLabels := fun e mem => by
           obtain ⟨j, hj, lab⟩ := (exps e mem).2

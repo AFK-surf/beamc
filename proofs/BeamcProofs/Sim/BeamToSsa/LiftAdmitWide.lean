@@ -3,8 +3,8 @@ import BeamcProofs.Frontend.DecodeShapeKinds
 
 /-! **The data and test opcodes the certified build accepts beside the admission table.** The opcodes
 that build or read a tuple or a list cell, the tests and comparisons, `trim` and the opcodes that
-raise `error` (`ssa::program::data_opcode`) take any operand `beam::validate` accepts, typed registers, literals and big integers too, so they have no
-entry of `LiftAdmit.admittedSpecs`, whose operands are F0 operands. What the certified build needs of
+raise `error`, and the BIF instructions (`ssa::program::data_opcode`), take any operand `beam::validate` accepts, typed
+registers, literals and big integers too, so they have no entry of `LiftAdmit.admittedSpecs`, whose operands are F0 operands. What the certified build needs of
 them is one projection per opcode (`Top/DecodeProjFlow.lean`, `projects_wide`) and one emitter case
 (`LiftF0EmitFlow.lean`, `emits_wide`), both for any operands of the shapes below; the lift hop is the
 general one (`Top/LiftHopGeneral.lean`).
@@ -31,24 +31,34 @@ def testArityShape (ins : beam.BeamInstr) : Prop :=
 def putTupleShape (ins : beam.BeamInstr) : Prop :=
   ∀ dst values, ins.args.val = [dst, .List values] → ∀ a ∈ values.val, Frontend.IsSource a
 
+/-- A BIF call whose error is raised: its fail label is 0, so the lifter emits no failure edge. -/
+def noFailShape (ins : beam.BeamInstr) : Prop := ins.args.val[0]? = some (.Label 0#u32)
+
+/-- The BIF instructions of `ssa::program::bif_opcode`: `bif0` 9, `bif1` 10, `bif2` 11, `bif3` 185,
+`gc_bif1` 124, `gc_bif2` 125 and `gc_bif3` 152. -/
+def bifOpcodes : List Nat := [9, 10, 11, 185, 124, 125, 152]
+
 /-- The opcodes of `ssa::program::data_opcode`: the type tests, `test_arity` 58, `is_tagged_tuple`
 159, `get_list` 65, `get_tuple_element` 66, `put_list` 69, `get_hd` 162, `get_tl` 163,
-`put_tuple2` 164, the comparisons 39–44, `trim` 136, `badmatch` 72, `if_end` 73, `case_end` 74 and
-`badrecord` 180. -/
+`put_tuple2` 164, the comparisons 39–44, `trim` 136, `badmatch` 72, `if_end` 73, `case_end` 74,
+`badrecord` 180 and the BIF instructions (`bifOpcodes`). -/
 def wideOps : List U16 :=
   [45#u16, 46#u16, 47#u16, 48#u16, 49#u16, 50#u16, 51#u16, 52#u16, 53#u16, 55#u16, 56#u16, 57#u16,
     77#u16, 114#u16, 129#u16, 58#u16, 159#u16, 65#u16, 66#u16, 69#u16, 162#u16, 163#u16, 164#u16,
-    39#u16, 40#u16, 41#u16, 42#u16, 43#u16, 44#u16, 136#u16, 72#u16, 73#u16, 74#u16, 180#u16]
+    39#u16, 40#u16, 41#u16, 42#u16, 43#u16, 44#u16, 136#u16, 72#u16, 73#u16, 74#u16, 180#u16,
+    9#u16, 10#u16, 11#u16, 185#u16, 124#u16, 125#u16, 152#u16]
 
 /-- `wideOps` as numbers. -/
 def wideOpcodes : List Nat :=
   [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 58, 159, 65, 66, 69, 162, 163, 164,
-    39, 40, 41, 42, 43, 44, 136, 72, 73, 74, 180]
+    39, 40, 41, 42, 43, 44, 136, 72, 73, 74, 180, 9, 10, 11, 185, 124, 125, 152]
 
 /-- What `ssa::program::data_narrow` checks of an opcode's operands. The comparisons are the opcodes
-up to 44 here. -/
+up to 44 that are no BIF instruction. -/
 def wideShape (op : Nat) : beam.BeamInstr → Prop :=
-  if op ≤ 44 ∨ op = 48 ∨ op = 52 ∨ op = 56 ∨ op = 57 then failShape
+  if op = 9 then anyShape
+  else if op ∈ bifOpcodes then noFailShape
+  else if op ≤ 44 ∨ op = 48 ∨ op = 52 ∨ op = 56 ∨ op = 57 then failShape
   else if op = 58 then testArityShape
   else if op = 164 then putTupleShape
   else anyShape
@@ -57,7 +67,7 @@ theorem wide_val {op : U16} (mem : op ∈ wideOps) : op.val ∈ wideOpcodes := b
   simp only [wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
 
 theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps := by
   have lit : ∀ {x : U16}, x ∈ wideOps → op.val = x.val → op ∈ wideOps := fun inside same => by
@@ -65,7 +75,8 @@ theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps :
   simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with h | h | h | h | h | h | h | h | h | h | h | h |
     h | h | h | h | h | h | h | h | h | h | h | h |
-    h | h | h | h | h | h | h | h | h | h
+    h | h | h | h | h | h | h | h | h | h |
+    h | h | h | h | h | h | h
   · exact lit (x := 45#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 46#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 47#u16) (by simp [wideOps]) (by simp [h])
@@ -100,9 +111,16 @@ theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps :
   · exact lit (x := 73#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 74#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 180#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 9#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 10#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 11#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 185#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 124#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 125#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 152#u16) (by simp [wideOps]) (by simp [h])
 
-/-- **An instruction the certified build accepts**: an admitted one, or a data or test instruction
-with its shape. -/
+/-- **An instruction the certified build accepts**: an admitted one, or a data, test or BIF
+instruction with its shape. -/
 def Certified (ins : beam.BeamInstr) : Prop :=
   Admitted ins ∨ (ins.opcode ∈ wideOps ∧ wideShape ins.opcode.val ins)
 

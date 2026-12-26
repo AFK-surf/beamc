@@ -1424,10 +1424,13 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 /// raise an error (`LiftAdmit.wideOps`): the comparisons 39..=44, the type tests 45..=53, 55..=57,
 /// 77, 114 and 129, `test_arity` 58, `is_tagged_tuple` 159, `get_list` 65, `get_tuple_element` 66,
 /// `put_list` 69, `get_hd` 162, `get_tl` 163, `put_tuple2` 164, `trim` 136, `badmatch` 72, `if_end` 73,
-/// `case_end` 74 and `badrecord` 180. They take any operand `validate_module` accepts (typed registers,
-/// literals and big integers too), but for the shapes `data_narrow` checks.
+/// `case_end` 74, `badrecord` 180 and the BIF instructions (`bif_opcode`). They take any operand
+/// `validate_module` accepts (typed registers, literals and big integers too), but for the shapes
+/// `data_narrow` checks.
 fn data_opcode(op: u16) -> bool {
-    if op <= 53 {
+    if bif_opcode(op) {
+        true
+    } else if op <= 53 {
         op >= 39
     } else if op <= 58 {
         op >= 55
@@ -1450,14 +1453,40 @@ fn data_opcode(op: u16) -> bool {
     }
 }
 
+/// The BIF instructions: `bif0` 9, `bif1` 10, `bif2` 11, `bif3` 185, `gc_bif1` 124, `gc_bif2` 125 and
+/// `gc_bif3` 152.
+fn bif_opcode(op: u16) -> bool {
+    op == OP_BIF0
+        || op == OP_BIF1
+        || op == OP_BIF2
+        || op == OP_BIF3
+        || op == OP_GC_BIF1
+        || op == OP_GC_BIF2
+        || op == OP_GC_BIF3
+}
+
+/// The fail label of a BIF instruction whose error is raised: 0.
+fn zero_label(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Label(l) => *l == 0,
+        _ => false,
+    }
+}
+
 /// The operand shapes the proofs read of a `data_opcode`: a non-zero fail label for the comparisons
 /// (the opcodes up to 44), `is_atom` 48, `is_nil` 52, `is_nonempty_list` 56, `is_tuple` 57 and
 /// `test_arity` 58 (`LiftAdmit.failShape`), an arity of `test_arity` that fits a `u32`
-/// (`LiftAdmit.testArityShape`), and elements of `put_tuple2` that are sources
-/// (`LiftAdmit.putTupleShape`). `validate_module` (`narrowed_positions`) already bounds that arity; it
-/// is checked again here so that the shape follows from this check alone.
+/// (`LiftAdmit.testArityShape`), elements of `put_tuple2` that are sources
+/// (`LiftAdmit.putTupleShape`), and the fail label 0 of a BIF instruction with operands
+/// (`LiftAdmit.noFailShape`): the failure edge of a guard BIF is an exception edge, which no certified
+/// row has yet (`LiftF0Compact.F0Emit`). `validate_module` (`narrowed_positions`) already bounds the
+/// arity of `test_arity`; it is checked again here so that the shape follows from this check alone.
 fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
-    if op <= 44 {
+    if op == OP_BIF0 {
+        true
+    } else if bif_opcode(op) {
+        args.len() >= 4 && zero_label(&args[0])
+    } else if op <= 44 {
         args.len() == 3 && nonzero_label(&args[0])
     } else if op == 48 || op == 52 || op == 56 || op == 57 {
         args.len() == 2 && nonzero_label(&args[0])
@@ -2592,8 +2621,20 @@ fn repeated_label(code: &[crate::beam::BeamInstr]) -> bool {
     bad
 }
 
-/// A `call_ext_only` (78) `[Unsigned a, Unsigned i]` names an import of arity `a`; every other
-/// instruction passes.
+/// Whether import `im` of `m` is `erlang:self/0` or `erlang:node/0`, the two imports OTP's loader has a
+/// rule for in a `bif0` (`Frontend.lowerBif0`).
+fn import_is_bif0(m: &BeamModule, im: &ImportEntry) -> bool {
+    let module = im.mod_atom as usize;
+    let function = im.fun_atom as usize;
+    if im.arity == 0 && module < m.atoms.len() && function < m.atoms.len() {
+        m.atoms[module] == "erlang" && (m.atoms[function] == "self" || m.atoms[function] == "node")
+    } else {
+        false
+    }
+}
+
+/// A `call_ext_only` (78) `[Unsigned a, Unsigned i]` names an import of arity `a`, and a `bif0` (9)
+/// `[Unsigned i, _]` the import `erlang:self/0` or `erlang:node/0`; every other instruction passes.
 fn call_arity_ok(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
     if ins.opcode == crate::beam::opcodes::OP_CALL_EXT_ONLY && ins.args.len() == 2 {
         match ins.args[0] {
@@ -2603,6 +2644,13 @@ fn call_arity_ok(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
                 }
                 _ => true,
             },
+            _ => true,
+        }
+    } else if ins.opcode == OP_BIF0 && ins.args.len() == 2 {
+        match ins.args[0] {
+            BeamArg::Unsigned(i) => {
+                i < m.imports.len() as u64 && import_is_bif0(m, &m.imports[i as usize])
+            }
             _ => true,
         }
     } else {
@@ -2698,8 +2746,8 @@ fn make_fun_fits(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
 /// The tables of `m` that the reference front end resolves (`Frontend.tablesAccepted`) are
 /// trivially in bounds: every native record declaration passes `record_narrow`, the atom table
 /// starts with the module name, every import names atoms of the table, every `call_ext_only` has
-/// its import's arity, every export names an atom of the table and a label some `label`
-/// instruction defines, and no label is defined twice. Repeated atom text is refused separately
+/// its import's arity, every `bif0` names `erlang:self/0` or `erlang:node/0`, every export names an
+/// atom of the table and a label some `label` instruction defines, and no label is defined twice. Repeated atom text is refused separately
 /// (`first_repeated_atoms_module`, `U1`). A lambda table (`FunT`) is accepted when every entry
 /// names an atom of the table and a label some `label` instruction defines, and captures at most
 /// its arity (`tablesAccepted`'s FunT clause; its distinct indices and labels come from decoding,
@@ -2852,7 +2900,7 @@ pub fn check_narrow(
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
-        return Err(lerr("lambda, native record, module table or repeated module name outside the certified build's shape"));
+        return Err(lerr("lambda, native record, module table, repeated module name or bif0 import outside the certified build's shape"));
     }
     let w = first_wide_register_module(prog);
     if w < prog.modules.len() {
@@ -3883,6 +3931,26 @@ mod frames_tests {
             assert!(narrow_instr(&ins(op, alloc::vec![typed()])), "{op}");
         }
         assert!(narrow_instr(&ins(73, alloc::vec![])));
+        assert!(narrow_instr(&ins(OP_BIF0, alloc::vec![Unsigned(0), XReg(0)])));
+        let gc = |op: u16| op == OP_GC_BIF1 || op == OP_GC_BIF2 || op == OP_GC_BIF3;
+        for op in [OP_BIF1, OP_BIF2, OP_BIF3, OP_GC_BIF1, OP_GC_BIF2, OP_GC_BIF3] {
+            let call = |fail: BeamArg| {
+                let mut args = alloc::vec![fail];
+                if gc(op) {
+                    args.push(Unsigned(1));
+                }
+                args.push(Unsigned(0));
+                args.push(typed());
+                args.push(XReg(0));
+                ins(op, args)
+            };
+            assert!(narrow_instr(&call(Label(0))), "{op}");
+            assert!(!narrow_instr(&call(Label(3))), "{op}");
+            assert!(!narrow_instr(&ins(op, alloc::vec![])), "{op}");
+        }
+        for op in [8, 12, 123, 126, 151, 153, 184, 186] {
+            assert!(!data_opcode(op), "{op}");
+        }
         for op in [38, 54, 59, 71, 75, 135, 137, 179, 181] {
             assert!(!data_opcode(op), "{op}");
         }
