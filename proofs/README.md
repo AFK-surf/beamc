@@ -119,8 +119,10 @@ consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` a
 
 ## The headline and its reservations
 
-`endToEnd_all : Stmt.endToEnd` (`Top/Closure.lean`) says: for every input on which the production
-driver in `--certified` mode returns an object, every run of that object on x86-64 (under the
+`endToEnd_all : Stmt.endToEnd` (`Top/Headline.lean`) has two conjuncts, `Stmt.endToEndStrict` for the driver in
+`--certified` mode and `Stmt.endToEndCut` for `--certified --cut-switch`, the second with one more premise on the
+runtime, `FetchCommuteAtBoot` (R-RT-FETCH-COMMUTE). Each says: for every input on which the production
+driver in that mode returns an object, every run of that object on x86-64 (under the
 runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces. The observation is world interactions and results only: `eraseInternalEvents` drops scheduler yields, GC checks and the call-path markers of dynamic calls (`evApply`, `evFunCall`), so how a call through `apply` or a fun resolves and enters its callee is not compared, its callee's effects are (item 10).
 A native run may also stop early, with its events so far a prefix of the source's: at a
 fail-stop state, where the instance ends (reservation 1), and where the environment or a resource
@@ -133,7 +135,7 @@ ends this process and the instance runs on (reservation 7): a stack exhaustion a
 `endToEnd_all` is proved (it type-checks against `Stmt.endToEnd`, `#print axioms` lists only
 `propext`, `Classical.choice`, `Quot.sound`, and the closure of `Stmt.endToEnd` is the pinned
 `CLOSURE_SHA256`), the axioms it depends on, and `G k/6`: how many of the six fields of
-`GeneralObligations` it is assembled from have their `_all` row proved (`literalsTotal_all`,
+`GeneralObligations` its strict half is assembled from have their `_all` row proved (`literalsTotal_all`,
 `inFragment_all`, `imageAtoms_all`, `bootExported_all`, `exportsEntered_all`, `compose_all`; a
 row missing from `General.stages.tsv` counts as not proved).
 
