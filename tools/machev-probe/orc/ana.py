@@ -6,7 +6,10 @@ entry of the image, a call whose return was not seen and that is not one of the 
 no-return MFAs (`m:f/a`, each once: halt/2, a call its process is killed in). An argument too large to decode is the type `any` (`widened`,
 counted: the return type is then the one for any such argument, never narrower). exit 2 when
 anything is undecided, the probe recorded an error or did not reach its end, or no builtin
-returned (never an empty green)."""
+returned (never an empty green). exit 4, whatever else it found, when a builtin's or NIF's result
+or argument or a message holds a float that is not finite (R-RT-FLOAT-FINITE); a float it cannot read,
+a message over the node limit and one with any node it cannot read are undecided. Not looked at for floats:
+what a builtin raised, the arguments of a call that raised or did not return, an argument too large to decode."""
 import json, os, re, struct, subprocess, sys, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from atoms_lib import atom_names
@@ -91,7 +94,7 @@ def bad_nodes(t, acc):
             if fe is None: acc["R2:fun-no-entry"] += 1
             elif not fe["code"]: acc["R2:fun-code0(remote/legacy)"] += 1
             elif not (fe["code_sym"] or "").startswith("beamx"): acc["R2:fun-code-not-xentry"] += 1
-            work += x[2]
+            work += x[2] if len(x) > 2 else []
         elif k == "float":
             acc["floats"] += 1
             if x[1] is None: acc["R4:float-unreadable"] += 1
@@ -99,10 +102,20 @@ def bad_nodes(t, acc):
         elif k == "cons": work += [x[1], x[2]]
         elif k == "tuple": work += x[1]
         elif k == "map": work += x[1] + x[2]
+floats, nonfinite = collections.Counter(), collections.Counter()
+def tally(where, name, acc):
+    """Counts the floats `bad_nodes` found in one value: how many, and those not finite."""
+    floats[where] += acc["floats"]
+    if acc["R4:float-nonfinite"]: nonfinite["%s of %s" % (where, name)] += acc["R4:float-nonfinite"]
+    if acc["R4:float-unreadable"]: undecided["%s of %s: a float not read" % (where, name)] += acc["R4:float-unreadable"]
+def tally_args(name, args):
+    acc = collections.Counter()
+    for x in args: bad_nodes(x, acc)
+    tally("argument", name, acc)
 mfa_of = {}
 cases = open(os.path.join(out, "r1-cases.txt"), "w")
 r23 = collections.Counter(); r23_by = collections.defaultdict(collections.Counter)
-nB = nM = nN = 0; ended = None; raised = 0; by_kind, entries = collections.Counter(), collections.Counter(); unreturned = collections.Counter()
+nB = nM = nMunread = nN = 0; ended = None; raised = 0; by_kind, entries = collections.Counter(), collections.Counter(); unreturned = collections.Counter()
 def key_mfa(r):
     """(m, f, a) of a B / L record's key: a direct id, a packed MFA word or [M, F, arity] words."""
     v = r["key"]
@@ -121,6 +134,7 @@ for ln in open(orc):
         mfa = "%s:%s/%d" % (m, f, a)
         acc = collections.Counter(); bad_nodes(r["res"], acc)
         for k, n in acc.items(): r23[k] += n; r23_by[mfa][k] += n
+        tally("result", mfa, acc); tally_args(mfa, args)
         if len(args) != a:
             undecided["%s: %d arguments read" % (mfa, len(args))] += 1
         else:
@@ -141,6 +155,7 @@ for ln in open(orc):
         mfa = "nif %s:%s/%d%s" % (m, f, a, " (after BLOCK)" if r.get("via") == "step_nif" else "")
         acc = collections.Counter(); bad_nodes(r["res"], acc)
         for k, n in acc.items(): r23[k] += n; r23_by[mfa][k] += n
+        tally("result", mfa, acc); tally_args(mfa, r["args"])
         nifc[mfa] += 1
         if len(r["args"]) != a:
             undecided["%s: %d arguments read" % (mfa, len(r["args"]))] += 1
@@ -153,6 +168,10 @@ for ln in open(orc):
     elif r["t"] == "M":
         nM += 1; acc = collections.Counter(); bad_nodes(r["msg"], acc)
         for k, n in acc.items(): r23[k] += n; r23_by["<message>"][k] += n
+        tally("message", "a receive", acc)
+        unread = ["over the node limit"] if r["msg"][0] == "big" else ["%s not read" % k for k in sorted(acc) if k.startswith("R3:") or k == "R2:fun-no-entry"]
+        for why in unread: undecided["message of a receive: " + why] += 1
+        nMunread += bool(unread)
     elif r["t"] == "W":
         to = r["timeout"]; inf = to == 0x13 or (to & 0x3F == 0x0B and aname(to >> 6) == "infinity")
         waits[("infinite" if inf else "finite", "timeout-branch" if r["ret"] == 1 else ("block" if r["ret"] not in (0, 1) else "message"))] += 1
@@ -167,12 +186,16 @@ for ln in open(orc):
 for name, n in (unreturned - noret).items():
     undecided["%s: return not seen" % name] += n
 cases.close()
-json.dump({"nif_error_returns": niferr, "nif_block_returns": nifblock, "nif_returns": nN, "nif_by_mfa": nifc, "builtin_returns": nB, "messages": nM, "r23": r23, "r23_by_mfa": r23_by, "waits": {"%s/%s" % k: n for k, n in waits.items()},
+json.dump({"nif_error_returns": niferr, "nif_block_returns": nifblock, "nif_returns": nN, "nif_by_mfa": nifc, "builtin_returns": nB, "messages": nM, "messages_not_read": nMunread, "r23": r23, "r23_by_mfa": r23_by, "waits": {"%s/%s" % k: n for k, n in waits.items()},
            "export_funs": funs, "probe_errors": errs, "undecided": undecided, "widened": widened,
-           "builtin_raised": raised, "calls_not_returned": unreturned, "end": ended}, open(os.path.join(out, "summary.json"), "w"), indent=1)
+           "builtin_raised": raised, "calls_not_returned": unreturned, "floats": floats, "nonfinite": nonfinite, "end": ended}, open(os.path.join(out, "summary.json"), "w"), indent=1)
 print(json.dumps({"nif_error_returns": niferr, "nif_block_returns": nifblock, "nif_returns": nN, "nif_by_mfa": nifc, "builtin_returns": nB, "messages": nM, "r23": r23, "waits": {"%s/%s" % k: n for k, n in waits.items()}, "export_funs": funs, "errors": errs}, indent=1))
 print("#ORC builtin results %d (direct %d, packed %d, dynamic %d; resolved to a function of the image %d: %s; raised %d, calls not returned %d: %s), NIF results %d, undecided %d%s, arguments widened to any %d (%s), probe errors %d, end %s" % (
     nB, by_kind["D"], by_kind["A"], by_kind["P"], sum(entries.values()), ", ".join("%s %d" % kv for kv in sorted(entries.items())) or "none", raised, sum(unreturned.values()), ", ".join("%s %d" % kv for kv in sorted(unreturned.items())) or "none", nN, sum(undecided.values()),
     " (%s)" % "; ".join("%s x%d" % kv for kv in sorted(undecided.items())) if undecided else "", sum(widened.values()),
     ", ".join("%s %d" % kv for kv in sorted(widened.items())) or "none", errs, "reached" if ended == 0 else ended))
+print("#FLOATS %d read (results %d, arguments %d, messages %d), not finite %d%s; messages received %d, not read whole %d" % (
+    sum(floats.values()), floats["result"], floats["argument"], floats["message"], sum(nonfinite.values()),
+    " (%s)" % "; ".join("%s x%d" % kv for kv in sorted(nonfinite.items())) if nonfinite else "", nM, nMunread))
+if nonfinite: sys.exit(4)
 sys.exit(0 if nB and not undecided and not errs and ended == 0 else 2)
