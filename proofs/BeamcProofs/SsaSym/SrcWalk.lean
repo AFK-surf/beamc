@@ -4218,9 +4218,7 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
     refine nu ?_
     rcases hop with rfl | rfl
     all_goals
-      show baseRecipe f _ _ = _
-      unfold baseRecipe
-      dsimp only
+      simp only [recipe, extRecipe, baseRecipe]
       repeat' split
       all_goals first | rfl | simp_all
   cases ins
