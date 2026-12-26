@@ -106,8 +106,38 @@ def amap():
     return boxed(H.alloc([hdr(0x2C, 1), 0]))
 
 
+def leaf(k, x):
+    return H.alloc([k, x]) + 1
+
+
+def fmap(*kvs):
+    n = len(kvs)
+    return boxed(H.alloc([hdr(0x2C, 1 + 2 * n), small(n << 2)] + [k for k, _ in kvs] + [x for _, x in kvs]))
+
+
+def hmap(size, *children):
+    """A HAMT root; a child is a leaf or a node (`map.rs`; the bitmap is not read)."""
+    return boxed(H.alloc([hdr(0x2C, 2 + len(children)), small(0xFF << 2 | 2), small(size)] + list(children)))
+
+
+def inner(*children):
+    return boxed(H.alloc([hdr(0x2C, 1 + len(children)), small(0xFF << 2 | 1)] + list(children)))
+
+
+def collision(*kvs):
+    return boxed(H.alloc([hdr(0x2C, 1 + 2 * len(kvs)), small(len(kvs) << 2 | 3)] + [w for kv in kvs for w in kv]))
+
+
+def fun():
+    return boxed(H.alloc([hdr(0x14, 1), 0]))
+
+
 def v(w):
     return cmpval.tree(w, H.word, H.rd, LIMIT)
+
+
+def nested(i):
+    return tup(fmap((atom(1), small(i)), (small(7), lst(small(i)))))
 
 
 ONE_F = 0x3FF0000000000000  # 1.0
@@ -143,7 +173,28 @@ CASES = [
     ("refs: one value", ref2(5), ref2(5), "eq", True),
     ("refs: two values, order undefined", ref2(5), ref2(6), None, False),
     ("ref < tuple", ref2(5), tup(), "lt", False),
-    ("two maps: undecided", amap(), amap(), None, None),
+    ("two maps of no known layout: undecided", amap(), amap(), None, None),
+    ("empty maps", fmap(), fmap(), "eq", True),
+    ("flat maps equal, other storage order", fmap((small(1), atom(2)), (atom(3), small(4))),
+     fmap((atom(3), small(4)), (small(1), atom(2))), "eq", True),
+    ("flat maps: a value differs, order undefined", fmap((small(1), atom(2))), fmap((small(1), atom(3))), None, False),
+    ("flat maps: a key differs", fmap((small(1), atom(2))), fmap((small(2), atom(2))), None, False),
+    ("flat maps: sizes differ", fmap((small(1), atom(2))), fmap(), None, False),
+    ("maps: 1 and 1.0 are two keys", fmap((small(1), atom(2))), fmap((flt(ONE_F), atom(2))), None, False),
+    ("maps: 1 and 1.0 are two values", fmap((atom(2), small(1))), fmap((atom(2), flt(ONE_F))), None, False),
+    ("HAMT maps equal: a leaf, an inner node, a collision node, in another order",
+     hmap(4, leaf(small(1), atom(1)), inner(leaf(small(2), nested(5))), collision((small(3), atom(3)), (small(4), atom(4)))),
+     hmap(4, collision((small(4), atom(4)), (small(3), atom(3))), leaf(small(2), nested(5)), leaf(small(1), atom(1))), "eq", True),
+    ("HAMT maps: a value inside a collision node differs", hmap(2, collision((small(3), atom(3)), (small(4), atom(4)))),
+     hmap(2, collision((small(3), atom(3)), (small(4), atom(3)))), None, False),
+    ("HAMT maps: a key inside an inner node differs", hmap(1, inner(leaf(small(2), atom(1)))),
+     hmap(1, inner(leaf(small(9), atom(1)))), None, False),
+    ("HAMT size other than its leaves: undecided", hmap(2, leaf(small(1), atom(1))), hmap(2, leaf(small(1), atom(1))), None, None),
+    ("maps as keys, equal", fmap((nested(1), atom(1)), (small(1), atom(2))), fmap((small(1), atom(2)), (nested(1), atom(1))), "eq", True),
+    ("maps as keys, unequal", fmap((nested(1), atom(1))), fmap((nested(2), atom(1))), None, False),
+    ("a closure as a value: undecided", fmap((small(1), fun())), fmap((small(1), fun())), None, None),
+    ("a closure as a key: undecided", fmap((fun(), small(1))), fmap((fun(), small(1))), None, None),
+    ("equal maps, then a deciding pair", tup(fmap((small(1), atom(2))), small(1)), tup(fmap((small(1), atom(2))), small(2)), "lt", False),
     ("map > tuple", amap(), tup(small(1)), "gt", False),
     ("long list, no recursion", lst(*[small(i) for i in range(400)]), lst(*[small(i) for i in range(399)] + [small(400)]), "lt", False),
 ]

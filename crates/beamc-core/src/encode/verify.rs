@@ -1818,12 +1818,12 @@ pub fn relocs_disjoint(out: &CompiledProgram) -> bool {
 
 /// `name` is the symbol of a certified runtime callee: a thunk whose row in the runtime-entry
 /// table (`mach_verify::linear::table::RT_ENTRIES`, mirrored by `MachEv.entryOf`) is admitted.
-/// Today that is `Yield`, `GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked` and `GrowStack`: the
+/// Today that is `Yield`, `GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack` and `BifCmp`: the
 /// rows the certified row templates call (`mach_verify::cert`: the reduction check, `raise_row`,
 /// `tail_bif_direct_row`, `tail_mfa_row`, the prologue's stack check and its `cold_grow`),
-/// and `GcAlloc`, the slow path of the inline heap check, which only the cut route accepts
-/// (`certcheck_mach::check_program_cut`; the strict checker has no template with it, so a strict
-/// build never gets here with one). `GrowStack` is admitted
+/// and two only the cut route accepts, `GcAlloc`, the slow path of the inline heap check, and
+/// `BifCmp`, the term comparison (`certcheck_mach::check_program_cut`; the strict checker has no
+/// template with either, so a strict build never gets here with one). `GrowStack` is admitted
 /// since `STACK-EXIT` closed: on stack exhaustion beamrt ends the process with `system_limit` while
 /// the instance runs on, which THUNK-RETURN's grow clause states (`envEndAt .stackExhausted` only where
 /// `MachEv.StackExit` holds, `LimitOk` at the call). The symbol of
