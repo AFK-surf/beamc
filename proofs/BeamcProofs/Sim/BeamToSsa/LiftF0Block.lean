@@ -104,7 +104,7 @@ theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins
   swap
   · simp only [LiftAdmit.wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
     rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e |
-      e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;>
+      e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;>
       rw [e] <;> decide
   rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
 
