@@ -478,16 +478,23 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
                 });
             heap::make_tuple(out, &[module, function, Eterm::small(i64::from(arity))])
         }
-        "status" => atom(if inspecting_self {
-            "running"
-        } else if !process.suspended_by.is_empty() {
-            "suspended"
-        } else if (process.yield_reason == Y_WAIT || process.hibernating) && process.mbox.is_empty()
-        {
-            "waiting"
-        } else {
-            "runnable"
-        }),
+        "status" => {
+            // A message no clause took does not keep the process from waiting; one that came since wakes it.
+            let waiting = if process.hibernating {
+                process.mbox.is_empty()
+            } else {
+                process.yield_reason == Y_WAIT && !process.mbox.wait_has_message()
+            };
+            atom(if inspecting_self {
+                "running"
+            } else if !process.suspended_by.is_empty() {
+                "suspended"
+            } else if waiting {
+                "waiting"
+            } else {
+                "runnable"
+            })
+        }
         "messages" => {
             let messages: Vec<_> = process.mbox.terms().collect();
             let copies: Vec<_> = messages

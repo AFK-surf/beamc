@@ -1123,7 +1123,7 @@ impl MsgQueue {
     }
 
     /// True when a message exists beyond the current cursors.
-    pub fn has_unexamined(&mut self) -> bool {
+    pub fn has_unexamined(&self) -> bool {
         let (mut prio, mut ord) = (self.cur_prio, self.cur_ord);
         (self.prio_len != 0 && Self::first_msg(&self.nodes, &mut prio).is_some())
             || Self::first_msg(&self.nodes, &mut ord).is_some()
@@ -1143,17 +1143,22 @@ impl MsgQueue {
     /// One poll of a wait that did not begin with it: whether a message ends it. Only one that came
     /// since the scan found no more, or since the wait began: those already there do not (OTP 29.1.2).
     pub fn wait_is_over(&mut self) -> bool {
-        if matches!(self.peeked, Peeked::End) {
-            if self.has_unexamined() {
+        let over = self.wait_has_message();
+        if over {
+            if matches!(self.peeked, Peeked::End) {
                 self.peeked = Peeked::None;
-                self.waiting = None;
-                return true;
             }
-        } else if self.waiting.is_some_and(|len| self.len > len) {
             self.waiting = None;
-            return true;
         }
-        false
+        over
+    }
+
+    /// Whether the wait the process is suspended in has a message that ends it ([`Self::wait_is_over`]).
+    pub fn wait_has_message(&self) -> bool {
+        match self.peeked {
+            Peeked::End => self.has_unexamined(),
+            _ => self.waiting.is_some_and(|len| self.len > len),
+        }
     }
 
     /// Where the next `receive` looks (`rt_calls`), in messages, as nodes are the queue's own affair: how
