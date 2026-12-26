@@ -533,10 +533,8 @@ pub struct AdmittedPrim {
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
-pub const ADMITTED_PRIMS: [AdmittedPrim; 3] = [
-    AdmittedPrim { code: 18, result: PrimResult::XRegs(3), collects: true, barrier: BAR_PRIM }, // GetException
+pub const ADMITTED_PRIMS: [AdmittedPrim; 1] = [
     AdmittedPrim { code: 19, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM }, // CatchValue
-    AdmittedPrim { code: 22, result: PrimResult::XRegs(0), collects: true, barrier: BAR_PRIM }, // ReRaise
     // AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM },
     //   // PrimOp::IsFunctionArity (example row, not admitted)
 ];

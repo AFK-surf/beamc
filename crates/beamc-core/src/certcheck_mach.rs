@@ -4922,7 +4922,7 @@ mod path_check {
     }
 
     pub fn is_exc_prim(op: &crate::ssa::PrimOp) -> bool {
-        matches!(op, crate::ssa::PrimOp::GetException | crate::ssa::PrimOp::CatchValue | crate::ssa::PrimOp::ReRaise)
+        matches!(op, crate::ssa::PrimOp::CatchValue)
     }
 
     /// Barrier op codes of `barrier_key` (the E2 producer must emit exactly these).
