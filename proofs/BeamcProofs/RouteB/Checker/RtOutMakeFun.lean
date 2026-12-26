@@ -408,7 +408,7 @@ theorem free_makeFun {X : CutCtx World} {σ : State World} {b k : Nat} {sb : Bea
   split at h3
   swap
   · cases h3
-  obtain ⟨F, args, reps, fail, hr⟩ : ∃ F args reps fail, r = FullSsa.Block.prim ⟨Prim.makeFun F, args, reps, fail⟩ :=
+  obtain ⟨F, args, reps, fail, hr⟩ : ∃ F args reps fail, row = FullSsa.Block.prim ⟨Prim.makeFun F, args, reps, fail⟩ :=
     ⟨_, _, _, _, (Option.some.inj h3).symm⟩
   subst hr
   refine pos.none_at_row at_ ?_ ?_ ?_
