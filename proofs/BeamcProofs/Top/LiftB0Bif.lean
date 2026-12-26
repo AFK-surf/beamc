@@ -3,7 +3,7 @@ import BeamcProofs.Top.LiftPrimDispatchSites
 import BeamcProofs.Top.LiftAtomSite
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Top.LiftDstNames
-import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
+import BeamcProofs.Sim.BeamToSsa.LiftF0EmitBif
 
 /-! M1 BIF calls, lift side: `bif1/2/3` (10, 11, 185) and `gc_bif1/2/3` (124, 125, 152) whose
 callee is not the specialised `erlang:'+'/'-'/'*'` (those are the arith family) at a frame
@@ -23,6 +23,7 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (select_state)
 
 variable {World : Type}
 
@@ -92,43 +93,6 @@ theorem lift_bif_parts {state after : FnLift} {input : LiftInput} {failure bifAr
           simp only [uncurry_apply_pair, bind_ok] at run
           exact ⟨m, f, values, ready, withEdge, edge, resolved, read,
             .inr ⟨effect, fetched, by simpa using total, failEdge⟩, run⟩
-
-/-- The arithmetic choice leaves the compiler state alone. -/
-theorem select_state {state ready : FnLift} {input : LiftInput} {m f : U32}
-    {args : alloc.vec.Vec ssa.ValId} {edge : Option ssa.BlockId} {chosen : Option ssa.lift.ArithmeticOp}
-    (run : select_bif_arithmetic state input m f args edge = ok (ready, chosen)) : ready = state := by
-  have finish {op : Option ssa.lift.ArithmeticOp} (h : ok (state, op) = ok (ready, chosen)) : ready = state :=
-    (Prod.mk.inj (Result.ok_injective h)).1.symm
-  unfold select_bif_arithmetic at run
-  by_cases foundEdge : core.option.Option.is_none edge
-  · simp only [foundEdge, ite_true] at run
-    by_cases two : alloc.vec.Vec.len args = 2#usize
-    · simp only [two, ite_true] at run
-      obtain ⟨erlang, _, run⟩ := (bind_eq_ok _ _ _).mp run
-      by_cases erlangModule : m = erlang
-      · simp only [erlangModule, ite_true, lift, bind_ok] at run
-        obtain ⟨atom, _, run⟩ := (bind_eq_ok _ _ _).mp run
-        obtain ⟨text, _, run⟩ := (bind_eq_ok _ _ _).mp run
-        obtain ⟨add, _, run⟩ := (bind_eq_ok _ _ _).mp run
-        cases add
-        · simp only [Bool.false_eq_true, ite_false] at run
-          obtain ⟨sub, _, run⟩ := (bind_eq_ok _ _ _).mp run
-          cases sub
-          · simp only [Bool.false_eq_true, ite_false] at run
-            obtain ⟨mul, _, run⟩ := (bind_eq_ok _ _ _).mp run
-            cases mul
-            · simp only [Bool.false_eq_true, ite_false, bind_ok] at run
-              exact finish run
-            · simp only [ite_true, bind_ok] at run
-              exact finish run
-          · exact finish run
-        · exact finish run
-      · simp only [erlangModule, ite_false] at run
-        exact finish run
-    · simp only [two, ite_false] at run
-      exact finish run
-  · simp only [foundEdge] at run
-    exact finish run
 
 /-- **The emitted BIF row.** Off the arithmetic specialisation, the result value is fresh, the row
 is `CallBif value m f args edge`, and the destination is written in the register map. -/
