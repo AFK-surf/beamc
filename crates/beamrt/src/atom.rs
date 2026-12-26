@@ -390,6 +390,19 @@ pub fn name(id: u32) -> Option<&'static str> {
         .or_else(|| TABLE.dynamic_name(i))
 }
 
+/// Atom `id` is in the program's linked atom table. The others are made at run time: the names of the
+/// runtime's own builtins that the program does not mention, and what a module attribute holds.
+pub(crate) fn is_linked(id: u32) -> bool {
+    TABLE.program_name(id as usize).is_some()
+}
+
+/// Makes the atoms known so far the program's linked atom table.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn link_known() {
+    let names: Vec<_> = (0..count() as u32).map(|id| name(id).unwrap()).collect();
+    register_static_program_atoms(names.into_iter()).unwrap();
+}
+
 /// Number of atoms currently interned.
 pub fn count() -> usize {
     TABLE

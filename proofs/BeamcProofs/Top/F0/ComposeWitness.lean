@@ -74,7 +74,7 @@ def iF0 : MachEvInst where
 theorem progOfImage_r (W : Type) :
     ProgOfImage Arch.x86 objF0 noLiterals bootRetBV progR (tblF0 W) :=
   let h := progOfImage_f0 W
-  ⟨h.table, h.stackRoots, h.frameSize, h.csrMask, h.walked, h.atomName, h.atomCount, h.literals,
+  ⟨h.table, h.stackRoots, h.frameSize, h.csrMask, h.walked, h.atomName, h.atomCount, h.bifFirst, h.literals,
     h.entryRet,
     h.funcCount, h.funcAt, h.modAtom, h.funIndexAt, h.bifOfKey, h.xret⟩
 
@@ -139,6 +139,9 @@ theorem instanceOf_f0 : InstanceOf .LinuxX86_64 stF0 imgF0 iF0 where
     rw [atoms_eq]
   atomCount := by
     show objF0.atoms.length = _
+    rw [atoms_eq]
+  bifFirst := by
+    show BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN objF0.atoms = _
     rw [atoms_eq]
   bifOfKey := by
     show directBifKey objF0 = _

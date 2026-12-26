@@ -1,5 +1,6 @@
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Sim.MachEv
+import BeamcProofs.Sim.BeamToSsa.BifFirst
 import BeamcProofs.Sim.MachToIsa.BootGhost
 import BeamcProofs.Sim.F0.AbiWitness
 import BeamcProofs.Top.DirectBifKey
@@ -173,6 +174,8 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
   modAtom : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0
   atomName : ∀ n, i.prog.atomName n = st.mach.atom_table.val.getD n ""
   atomCount : i.prog.atomCount = st.mach.atom_table.val.length
+  /-- The BIF-first names are the compiler's, over the selected program's atom table. -/
+  bifFirst : i.prog.bifFirst = BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN st.mach.atom_table.val
   /-- The direct-BIF keys as beamrt reads them, against the selected program's atom table
   (INST-BIFKEY). -/
   bifOfKey : i.prog.bifOfKey = directBifKeyOf st.mach.atom_table.val

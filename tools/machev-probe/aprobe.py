@@ -9,8 +9,7 @@ call returns, x1 and on the arguments (`compiled_thunks!`, asm_ctx.rs). A return
 pushes nothing) and its result in x0. A process has one call in flight, so a call is known by its ctx, and
 ends where compiled code runs on at its x30 with its ctx or its SP: the other of the two is then C1's or C2's to
 judge. Unreturned, it ends when its ctx makes another: an exit, a raise, a restart, or another process at the same
-address (`Process.id` tells). ApplyMfaPacked and ApplyFun jump on to the thunk of ApplyMfa, with SP and
-x30 as they were: the same call, not another."""
+address (`Process.id` tells). ApplyMfaPacked and ApplyFun jump on to `apply_mfa_or_arg_row`, which is not probed."""
 import collections, gdb, hashlib, json, os, re, struct, subprocess, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cmpval, frames, funcells, mqstate, procroots, termfp  # noqa: E402  (no gdb)
@@ -29,7 +28,6 @@ NON_VALUE, MASK = int(ROWS["consts"]["theNonValue"], 0), (1 << 64) - 1
 LIMIT = int(os.environ.get("APROBE_LIMIT", "200000"))
 NODES, MESSAGES = 20000, 1 << 20
 RECV = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
-GOES_ON = {"thunk.applyMfaPacked", "rt.ApplyFun"}
 ONLY = COLLECTING if os.environ.get("APROBE_COLLECTING") == "1" else None  # these thunks alone (a boot calls the others often)
 inf = None
 pending, waiting, returns, restores, symbols = {}, collections.Counter(), {}, {}, {}
@@ -216,8 +214,6 @@ class Entry(Stop):
     def at(self, ctx, sp, ra):
         e = pending.get(ctx)
         if e is not None:
-            if self.callee == "rt.ApplyMfa" and e["callee"] in GOES_ON and (e["ra"], e["pre"]["sp"]) == (ra, sp):
-                return
             close(ctx, None, "another call" if e["id_word"] == rd64(ctx + LAYOUT["id"]) else "another process")
         if n[0] >= LIMIT:
             raise RuntimeError("more than %d calls" % LIMIT)

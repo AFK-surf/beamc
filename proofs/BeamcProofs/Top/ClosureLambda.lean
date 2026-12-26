@@ -234,6 +234,7 @@ noncomputable def progLam : Prog where
   bifOfKey := directBifKey objF0Lam
   atomName := fun n => objF0Lam.atoms.getD n ""
   atomCount := objF0Lam.atoms.length
+  bifFirst := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN objF0Lam.atoms
   nparams := fun _ => 0
   funIndexAt := objF0Lam.funIndexOf
 
@@ -259,6 +260,7 @@ theorem progLam_image : ProgOfImage Arch.x86 objF0Lam (litsOf objF0Lam.lambdaCod
   walked := fun _ _ h _ => (progLam_noCall h).elim
   atomName := fun _ => rfl
   atomCount := Nat.le_refl _
+  bifFirst := rfl
   literals := rfl
   entryRet := rfl
   funcCount := by rw [objF0Lam_funcs]; rfl
