@@ -157,21 +157,21 @@ theorem struct_ok :
   System.Platform.numBits_eq.elim struct_ok_32 struct_ok_64
 
 theorem produce_ok_32 (h : System.Platform.numBits = 32) :
-    mach_verify.segprod.produce ar0 mf .LinuxX86_64 1#usize sigs atoms =
+    mach_verify.segprod.produce ar0 mf .LinuxX86_64 1#usize (alloc.vec.Vec.deref cert.cut.cuts) sigs atoms =
       ok (.Ok { cut_labels := vec [0#u32], cut_blocks := vec [0#u32], segs := vec [seg], exc_branches := vec [vec []] },
         arPre) := by
   conv_lhs => cbv
   rfl
 
 theorem produce_ok_64 (h : System.Platform.numBits = 64) :
-    mach_verify.segprod.produce ar0 mf .LinuxX86_64 1#usize sigs atoms =
+    mach_verify.segprod.produce ar0 mf .LinuxX86_64 1#usize (alloc.vec.Vec.deref cert.cut.cuts) sigs atoms =
       ok (.Ok { cut_labels := vec [0#u32], cut_blocks := vec [0#u32], segs := vec [seg], exc_branches := vec [vec []] },
         arPre) := by
   conv_lhs => cbv
   rfl
 
 theorem produce_ok :
-    mach_verify.segprod.produce ar0 mf .LinuxX86_64 1#usize sigs atoms =
+    mach_verify.segprod.produce ar0 mf .LinuxX86_64 1#usize (alloc.vec.Vec.deref cert.cut.cuts) sigs atoms =
       ok (.Ok { cut_labels := vec [0#u32], cut_blocks := vec [0#u32], segs := vec [seg], exc_branches := vec [vec []] },
         arPre) :=
   System.Platform.numBits_eq.elim produce_ok_32 produce_ok_64
