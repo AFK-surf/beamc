@@ -8,7 +8,8 @@ it gets the arity plus one, `EntryTable`) and then accepts the module only if ev
 one. So the label is the one after a `func_info` that declares the call's arity.
 
 The same pass checks a BIF instruction with operands (`bif1`–`bif3`, `gc_bif1`–`gc_bif3`): its import's arity
-is its operand count (`validated_bif_arity`). -/
+is its operand count (`validated_bif_arity`). So is the arity of a remote call (`call_ext` 7,
+`call_ext_last` 8) its import's (`validated_call_ext_arity`). -/
 
 namespace BeamcProofs.Frontend
 
@@ -220,6 +221,82 @@ theorem validated_local_call {m : BeamModule} (hv : beam.validate.validate_modul
   refine ⟨i.val, fi, n, i1', by rw [e]; exact List.getElem?_eq_getElem inside, fop, ?_, add_one_val next, lab, nv⟩
   rw [ae]
   exact List.getElem?_eq_getElem ainside
+
+/-- The body `check_call_arity` runs at a remote call: its import has the call's arity. -/
+private theorem ext_entry {m : BeamModule} {a i : Std.U64} (below : i.val < m.imports.val.length)
+    (h : (do
+      let im ← lift (UScalar.cast .Usize i)
+      let ie ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ImportEntry) m.imports im
+      let i1 ← lift (UScalar.cast .U64 ie.arity)
+      if i1 != a then
+        let ce ← beam.derr_n (toStr "call_ext arity differs from import arity") a
+        ok (core.result.Result.Err ce)
+      else ok (core.result.Result.Ok ())) = ok (.Ok ())) :
+    ∃ e, m.imports.val[i.val]? = some e ∧ e.arity.val = a.val := by
+  obtain ⟨im, him, h⟩ := (bind_ok_iff _ _ _).mp h
+  simp only [lift, Result.ok.injEq] at him
+  subst him
+  obtain ⟨ie, hie, h⟩ := (bind_ok_iff _ _ _).mp h
+  obtain ⟨i1, hi1, h⟩ := (bind_ok_iff _ _ _).mp h
+  by_cases ne : (i1 != a) = true
+  · simp only [ne, ↓reduceIte] at h
+    obtain ⟨_, _, h⟩ := (bind_ok_iff _ _ _).mp h
+    simp at h
+  simp only [bne_iff_ne, ne_eq, Decidable.not_not] at ne
+  subst ne
+  simp only [lift, Result.ok.injEq] at hi1
+  obtain ⟨inside, e⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hie
+  have imports : (alloc.vec.Vec.len m.imports).val = m.imports.val.length := by
+    rw [alloc.vec.Vec.len_val]; try rfl
+  have index : (UScalar.cast .Usize i).val = i.val := by
+    rw [UScalar.cast_val_eq]
+    apply Nat.mod_eq_of_lt
+    have := (alloc.vec.Vec.len m.imports).hBounds
+    rw [imports] at this
+    omega
+  have arity : i1.val = ie.arity.val := by
+    rw [← hi1, UScalar.cast_val_eq]
+    exact Nat.mod_eq_of_lt (by have := ie.arity.hBounds; simp only [UScalarTy.numBits] at *; omega)
+  refine ⟨ie, ?_, arity.symm⟩
+  rw [← index, e]
+  exact List.getElem?_eq_getElem inside
+
+/-- **A validated module's `call_ext` 7 or `call_ext_last` 8 names an import of its arity.** -/
+theorem validated_call_ext_arity {m : BeamModule} (hv : beam.validate.validate_module m = ok (.Ok ()))
+    {ins : BeamInstr} (mem : ins ∈ m.code.val) (op : ins.opcode.val = 7 ∨ ins.opcode.val = 8)
+    {a i : Std.U64} (arg0 : ins.args.val[0]? = some (.Unsigned a))
+    (arg1 : ins.args.val[1]? = some (.Unsigned i)) (below : i.val < m.imports.val.length) :
+    ∃ e, m.imports.val[i.val]? = some e ∧ e.arity.val = a.val := by
+  obtain ⟨ea, hc⟩ := validate_module_code hv
+  have call := check_code_calls hc ins mem
+  have i0 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamArg) ins.args 0#usize =
+      ok (.Unsigned a) := vindex_of rfl arg0
+  have i1 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamArg) ins.args 1#usize =
+      ok (.Unsigned i) := vindex_of rfl arg1
+  unfold beam.validate.check_call_arity at call
+  rcases op with h | h
+  · have o : ins.opcode = beam.opcodes.OP_CALL_EXT :=
+      UScalar.eq_of_val_eq (by simp [h, beam.opcodes.OP_CALL_EXT])
+    have n0 : beam.opcodes.OP_CALL_EXT ≠ beam.opcodes.OP_CALL := by
+      unfold beam.opcodes.OP_CALL_EXT beam.opcodes.OP_CALL; decide
+    have n1 : beam.opcodes.OP_CALL_EXT ≠ beam.opcodes.OP_CALL_LAST := by
+      unfold beam.opcodes.OP_CALL_EXT beam.opcodes.OP_CALL_LAST; decide
+    have n2 : beam.opcodes.OP_CALL_EXT ≠ beam.opcodes.OP_CALL_ONLY := by
+      unfold beam.opcodes.OP_CALL_EXT beam.opcodes.OP_CALL_ONLY; decide
+    simp only [o, n0, n1, n2, ↓reduceIte, i0, i1, bind_ok, beam.validate.arg_u] at call
+    exact ext_entry below call
+  · have o : ins.opcode = beam.opcodes.OP_CALL_EXT_LAST :=
+      UScalar.eq_of_val_eq (by simp [h, beam.opcodes.OP_CALL_EXT_LAST])
+    have n0 : beam.opcodes.OP_CALL_EXT_LAST ≠ beam.opcodes.OP_CALL := by
+      unfold beam.opcodes.OP_CALL_EXT_LAST beam.opcodes.OP_CALL; decide
+    have n1 : beam.opcodes.OP_CALL_EXT_LAST ≠ beam.opcodes.OP_CALL_LAST := by
+      unfold beam.opcodes.OP_CALL_EXT_LAST beam.opcodes.OP_CALL_LAST; decide
+    have n2 : beam.opcodes.OP_CALL_EXT_LAST ≠ beam.opcodes.OP_CALL_ONLY := by
+      unfold beam.opcodes.OP_CALL_EXT_LAST beam.opcodes.OP_CALL_ONLY; decide
+    have n3 : beam.opcodes.OP_CALL_EXT_LAST ≠ beam.opcodes.OP_CALL_EXT := by
+      unfold beam.opcodes.OP_CALL_EXT_LAST beam.opcodes.OP_CALL_EXT; decide
+    simp only [o, n0, n1, n2, n3, ↓reduceIte, i0, i1, bind_ok, beam.validate.arg_u] at call
+    exact ext_entry below call
 
 /-- The body `check_call_arity` runs at a BIF instruction with operands: the import at `pos` has as many
 arguments as the instruction has operands beside its `skip` others. -/
