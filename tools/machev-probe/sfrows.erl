@@ -703,11 +703,21 @@ fun_rows() ->
 %% given: each class; few return addresses and more than eight (a binary off the heap); the frame of a failing builtin; a
 %% list given to erlang:raise/3; and a collection asked for (by the binary) when the handler starts.
 exc_rows() ->
-    [exc_shape(F) || F <- [fun() -> throw(id({t, [1]})) end,
-                           fun() -> exc_deep(id(12)) end,
-                           fun() -> atom_to_list(id(5)) end,
-                           fun() -> erlang:raise(id(exit), id({r, 1.5}), id([{?MODULE, exc_rows, 0, []}])) end,
-                           fun() -> B = binary:copy(id(<<7>>), id(20000000)), exit({big, [byte_size(B)]}) end]].
+    %% more return addresses than the default eight are kept only when asked for
+    D = erlang:system_flag(backtrace_depth, id(64)),
+    L = [exc_shape(F) || F <- [fun() -> throw(id({t, [1]})) end,
+                               fun() -> exc_deep(id(12)) end,
+                               fun() -> atom_to_list(id(5)) end,
+                               fun() -> erlang:raise(id(exit), id({r, 1.5}), id([{?MODULE, exc_rows, 0, []}])) end]],
+    erlang:system_flag(backtrace_depth, D),
+    %% a new process, whose binary limit no earlier binary has raised
+    Me = self(),
+    spawn(fun() -> Me ! {sf_exc_big, exc_shape(fun exc_big/0)} end),
+    L ++ [receive {sf_exc_big, R} -> R end].
+%% the binary asks for a collection, and nothing between it and the handler allocates: no heap check collects first
+exc_big() ->
+    N = byte_size(binary:copy(id(<<7>>), id(600000))),
+    if N < 1 -> N end.
 exc_shape(F) -> try exc_after(F) catch C:R -> {C, R} end.
 exc_after(F) -> try F() after put(sf_exc, id(1)) end.
 exc_deep(0) -> erlang:error({deep, [0]});
