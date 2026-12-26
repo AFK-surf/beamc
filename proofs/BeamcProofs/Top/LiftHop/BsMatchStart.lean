@@ -101,7 +101,6 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Sim.BeamToSsa.LiftBranchTrace (Prefix)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
-open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 variable {World : Type}
 
@@ -185,12 +184,10 @@ theorem matchPiece_start {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
     exact site.registerWidth
   have handlers : FrameHandlersAgree site.context afterRead
       (s.advance.withRegs (s.frame.regs.write 2048 value)).frame ready.frame := by
-    obtain ⟨rows, targetHandlers, payload⟩ := site.handlers
-    refine ⟨?_, ?_, ?_⟩
+    obtain ⟨rows, targetHandlers, sourceFree, targetFree⟩ := site.handlers
+    refine ⟨?_, ?_, sourceFree, done.handlersTarget.2.trans targetFree⟩
     · rw [sameStack]; exact rows
     · rw [done.handlersTarget.1]; exact targetHandlers
-    · simp only [State.advance, State.atPc, State.withRegs] at payload ⊢
-      simpa [caughtPayload, done.handlersTarget.2] using payload
   have snapshot : (s.advance.withRegs (s.frame.regs.write 2048 value)).frame.regs 2048 =
       ready.frame.regs (CoreToFullSsa.slot site.entry.params.val context) := by
     simp only [CoreToFullSsa.operand, FullSsa.Operand.read, FramePlacement.toRowSite] at operandRead

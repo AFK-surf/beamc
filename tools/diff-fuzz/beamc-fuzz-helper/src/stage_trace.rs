@@ -7,7 +7,8 @@
 //! (`fragment`, `narrow`, `wf`, `recheck`, `strict`, `cut`, `verify`) do not stop a route here, so that a program the
 //! certified build refuses still runs the later stages; a stage that gives no value ends its route.
 //! Selection and the encoding validator run for x86-64 and for AArch64; the cut check (`check_program_cut`,
-//! which takes Lean seconds a function) for x86-64, and only with `--cut`.
+//! which takes Lean seconds a function) for x86-64, and only with `--cut`;
+//! `--certs` with it also runs it on certificates and programs changed in one place (`mutants::odd_certs`).
 //!
 //! `IN.*` lines are what is not extracted and the Lean run is given: the oracle's witness, the cut
 //! certificates, `extra_external`, the encoder's image and witness, and the object the driver writes of it.
@@ -35,6 +36,8 @@ struct Run {
     /// Only the certified build's route, for x86-64 and without the cut check.
     certified: bool,
     cut: bool,
+    /// With `cut`: also the certificates and programs of `mutants::odd_certs`.
+    certs: bool,
     /// Only the object below, for x86-64: for programs whose other stages would take Lean hours.
     object: bool,
     /// Also the object as an executable has it: with the startup glue and its packed tables.
@@ -109,6 +112,12 @@ impl Run {
                 if self.cut && target == Target::LinuxX86_64 {
                     let certs = self.give(&format!("{route}.{name}.cut_certs"), || beamc_oracle::cut_cert::cut_certs_any(low, &m).0);
                     self.total(&format!("{route}.{name}.cut"), || certcheck_mach::check_program_cut(low, target, &m, &certs));
+                    if self.certs {
+                        let odd = self.give(&format!("{route}.{name}.odd_certs"), || mutants::odd_certs(low, &m, &certs));
+                        for (what, m, certs) in &odd {
+                            self.total(&format!("{route}.{name}.cert_{what}"), || certcheck_mach::check_program_cut(low, target, m, certs));
+                        }
+                    }
                     for (what, changed) in mutants::odd_cuts(&m) {
                         let changed = self.give(&format!("{route}.{name}.odd_{what}"), || changed);
                         self.total(&format!("{route}.{name}.cut_{what}"), || certcheck_mach::check_program_cut(low, target, &changed, &certs));
@@ -233,7 +242,7 @@ impl Run {
         type Glued = Option<(encode::CompiledProgram, Vec<u8>)>;
         let of = self.give("object", || {
             assert!(!again);
-            let mut inner = Run { print: false, certified: false, cut: false, object: false, glued: true, seeds: Vec::new(), plain: Vec::new(), ssa: Vec::new(), given: BTreeMap::new() };
+            let mut inner = Run { print: false, certified: false, cut: false, certs: false, object: false, glued: true, seeds: Vec::new(), plain: Vec::new(), ssa: Vec::new(), given: BTreeMap::new() };
             inner.program(raws, false);
             // The default build's where the certified one refuses the program: the checks are the same.
             let of = |what: &str| ["cert", "prod"].iter().find_map(|route| inner.given.get(&format!("{route}.x86.{what}"))).expect("no image");
@@ -448,13 +457,14 @@ impl Run {
     }
 }
 
-/// The options before the modules, and the modules' bytes: `--cut`, `--certified`, `--seeds 1,2`.
+/// The options before the modules, and the modules' bytes: `--cut`, `--certs`, `--certified`, `--seeds 1,2`.
 fn read(mut args: &[String], print: bool) -> (Run, Vec<Vec<u8>>) {
     std::panic::set_hook(Box::new(|_| {}));
-    let mut run = Run { print, certified: false, cut: false, object: false, glued: false, seeds: Vec::new(), plain: Vec::new(), ssa: Vec::new(), given: BTreeMap::new() };
+    let mut run = Run { print, certified: false, cut: false, certs: false, object: false, glued: false, seeds: Vec::new(), plain: Vec::new(), ssa: Vec::new(), given: BTreeMap::new() };
     while let Some(a) = args.first().filter(|a| a.starts_with("--")) {
         match a.as_str() {
             "--cut" => run.cut = true,
+            "--certs" => run.certs = true,
             "--certified" => run.certified = true,
             "--tables" => {}
             "--object" => run.object = true,
@@ -513,7 +523,7 @@ pub fn stage_fuzz(args: &[String]) {
     let mut seen = vec![false; counters().len()];
     let mut new = |raw: &Vec<u8>, ssa: Vec<u64>| {
         counters().fill(0);
-        Run { print: false, certified: true, cut: false, object: false, glued: false, seeds: Vec::new(), plain: Vec::new(), ssa, given: BTreeMap::new() }.program(std::slice::from_ref(raw), false);
+        Run { print: false, certified: true, cut: false, certs: false, object: false, glued: false, seeds: Vec::new(), plain: Vec::new(), ssa, given: BTreeMap::new() }.program(std::slice::from_ref(raw), false);
         let mut n = 0;
         for (s, c) in seen.iter_mut().zip(counters().iter()) {
             if *c != 0 && !*s {

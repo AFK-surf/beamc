@@ -12,7 +12,8 @@ state gets it from its argument, and the encoder, which is not extracted, writes
 Top/Pipeline.lean); the same with `CUT_SWITCH`; and the default build's 0, as a control. It fails unless the optimizer is met in
 the default build alone, the cut check with `CUT_SWITCH` alone, and the AArch64 validator nowhere.
 Also walked: the checks the driver runs on the object it wrote, and the extracted functions the statement of the top theorem uses
-itself. `stage-cover.py` checks the list against what the certified route executes. Executable only: nothing here is a proof.
+itself. `stage-cover.py` checks the list against what the certified route executes, and asks for a reason in each of the first two modes
+that reaches a function no program runs. Executable only: nothing here is a proof.
 -/
 import BeamcProofs.Top.General
 import BeamcCore.Verify.Funs

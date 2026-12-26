@@ -251,8 +251,7 @@ is the placed module's `closureNames`. -/
 theorem placement_module_names {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {s t : Frame}
-    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
-    (site : LiftMixed.FramePlacement core s t) :
+    (setting : Setting runtime core real lifted folded) (site : LiftMixed.FramePlacement core s t) :
     real.names site.context.modAtom = LiftIndirect.closureNames site.lifted.input.m site.lifted.input.mc := by
   -- the placed module, its index in the real plan and its literal table
   obtain ⟨plan', info, prep', _, atM, atMc, -⟩ := site.lifted.origin _ setting.prog

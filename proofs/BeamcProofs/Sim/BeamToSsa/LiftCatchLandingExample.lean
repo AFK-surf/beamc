@@ -49,9 +49,8 @@ private def writes : List (Nat × FullVal) := [(3, caughtValue)]
 local instance progOfLiftCatchLandingExample : LiftMixed.ProgOf (core) := ⟨none⟩
 
 private def placement : FramePlacement core
-    { sourceCaught.frame with regs := sourceCaught.frame.regs.write 0 caughtValue }
-    { resumedFrame fn 0 2#u32 fn.blocks.val[2] targetCaught.frame readerSlot caughtValue writes with
-      caught := targetCaught.frame.caught } where
+    { caughtFrame sourceCaught.frame sourceHandler with regs := sourceCaught.frame.regs.write 0 caughtValue }
+    (resumedFrame fn 0 2#u32 fn.blocks.val[2] targetCaught.frame readerSlot caughtValue writes) where
   fn := fn
   lifted := linked
   context := context
@@ -112,11 +111,11 @@ private def placement : FramePlacement core
       change i < 0 at within
       omega
   registerWidth := ⟨rfl, by change 4 ≤ U32.max; scalar_tac⟩
-  handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl⟩
+  handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl, rfl⟩
   contextOrigin := fun _ h => nomatch h
 
 /-- All premises of the production catch landing hold together for this
-lifted example, including the pending exception on both placement frames. -/
+lifted example, with a pending exception on both machines. -/
 theorem catch_landing_instance : ContinuingSite runtime source target core sourceCaught targetCaught := by
   apply catch_landing
     (runtime := runtime) (source := source) (external := external) (program := target) (core := core)

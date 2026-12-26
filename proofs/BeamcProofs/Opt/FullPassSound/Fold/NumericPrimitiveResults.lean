@@ -648,7 +648,7 @@ theorem ScopedNumericFacts.commit_generic_primitive
     | FloatUnbox | FloatFromTerm | MapGetElements | MapPutAssoc | MapPutExact
     | UpdateRecord _ _ _ | GetRecordElements _ | BuildStacktrace | RawRaise | ReRaise
     | BsStartMatch | BsGetPosition | BsSetPosition | BsGetTail | BsEnsureAtLeast _ _
-    | RecvNext | RecvMarkerReserve | RecvMarkerBind | RecvMarkerUse | RecvMarkerClear =>
+    | RecvNext | RecvTimeout | RecvMarkerReserve | RecvMarkerBind | RecvMarkerUse | RecvMarkerClear =>
       have anyFact : fact = .Any := (Result.ok_injective rule).symm
       rw [anyFact]
       exact .unrestricted

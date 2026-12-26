@@ -123,20 +123,16 @@ theorem swap_register_b1 (inside : PlacementInsideAll) (below : RegistersBelow) 
 shifts its handlers' catch tags with the Y window (`LiftGuard.SourceTrim.shift`). -/
 theorem trim_register_site {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
     {lifted : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
-    {real : LiftHopGeneric.RealLift core}
-    (setting : LiftHopGeneric.Setting runtime core real lifted folded)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
     (site : FramePlacement core s.frame t.frame)
     {ins : beam.BeamInstr} {count remaining : U64} {stop : Usize}
     (code : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 136)
     (operands : ins.args.val = [.Unsigned count, .Unsigned remaining])
     (fetched : folded.fetch s.frame.point = some (.trim ⟨count.val, remaining.val⟩))
     (small : count.val + remaining.val ≤ 1024)
-    (xNarrow : site.state.lay.nx.val ≤ 1024)
+    (nyNarrow : site.state.lay.ny.val ≤ 1024) (xNarrow : site.state.lay.nx.val ≤ 1024)
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)) :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
-  have nyNarrow := BeamcProofs.Top.NarrowStackY.nyNarrow_of_narrow setting narrow site
   have opcode16 : ins.opcode = 136#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have effects : ∀ effect, FnLift.eff site.state site.bytecode = ok effect →

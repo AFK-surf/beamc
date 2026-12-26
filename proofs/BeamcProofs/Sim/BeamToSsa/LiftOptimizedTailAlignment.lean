@@ -153,7 +153,7 @@ private theorem callee_label (prep : Prepared) :
     targetPc := by with_unfolding_all rfl
     registers := return_registers prep
     registerWidth := ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-    handlers := ⟨.nil, rfl, rfl⟩
+    handlers := ⟨.nil, rfl, rfl, rfl⟩
     contextOrigin := fun _ h => nomatch h },
     6#usize, beamModule.code.val[6], rfl, rfl, by with_unfolding_all rfl,
     by rw [module]; rfl, rfl⟩

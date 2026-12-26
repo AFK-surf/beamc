@@ -2,13 +2,11 @@ import BeamcProofs.Top.LiftReceiveWaitSites
 
 /-! # `CoverageAll` without the family `receive`
 
-`LiftCoverageRest.coverageAll_of_rest` with the family `receive` and the pairs that wait filled in. What is left:
+`LiftCoverageRest.coverageAll_of_rest` with the family `receive` and the pairs that wait filled in. What it
+still takes as premises, all proved above this file (`LiftCoverageFamilies.coverage_all` fills them in):
 
 * `FamilySites` and `FamilyStops` of the `openFamilies`: `jump`, `call`, `frame` and `try`;
 * `EntryAgreeAll`.
-
-A program with a `receive ... after` is not covered: it has no linked form (`LiftReceiveSites.no_timeout_row`), so the
-theorem says nothing about it.
 -/
 
 namespace BeamcProofs.Top.LiftReceiveCoverage
@@ -18,7 +16,7 @@ open BeamcProofs.Top.LiftFamilySites
 open BeamcProofs.Top.LiftOpcodeStops (FamilyStops)
 open BeamcProofs.Top.LiftCoverageRest (EntryAgreeAll)
 
-/-- The families without a proof of `FamilySites` and `FamilyStops`. -/
+/-- The families that `coverageAll_of_open` takes as premises. Their theorems are above this file. -/
 def openFamilies : List Family := [.jump, .call, .frame, .try]
 
 private theorem with_receive {P : Family → Prop} (receive : P .receive) (rest : ∀ fam ∈ openFamilies, P fam) :

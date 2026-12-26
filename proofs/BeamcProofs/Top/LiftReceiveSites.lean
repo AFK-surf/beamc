@@ -11,8 +11,7 @@ import BeamcProofs.Top.LiftReceiveOrigin
 * `marker_bind_opcode`, `marker_update_opcode`, `marker_reserve_opcode`: the four receive markers (173–176);
 * `remove_opcode`: `remove_message` (21);
 * `next_opcode`: the first piece of `loop_rec_end` (24), its second piece being a jump (`LiftLabelJump.recv_end_site`);
-* `timeout_opcode`: `timeout` (22), where the linked program does not exist: `LiftSsaExt.prim` has no case for the row
-  `RecvTimeout` the lifter emits, so no `Setting` holds for a program with this bytecode.
+* `timeout_opcode`: `timeout` (22), which puts the mailbox back to its start.
 
 All of them are the source primitive again on the linked side, with the same operands.
 -/
@@ -39,8 +38,8 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
-open private lowerSingle from BeamcProofs.Frontend.DecodeInstructions
-open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open private lowerSingle lowerComparison lowerBits lowerStructured lowerFloat lowerBitsExtra lowerRecords
+  lowerFrameAndTypes from BeamcProofs.Frontend.DecodeInstructions
 open private message_dispatch_parts messageBody lowerReceiveJump jumpToLabel writeMarker bindMarker alterMarker
   from BeamcProofs.Sim.BeamToSsa.LiftRelocMsg
 
@@ -562,34 +561,59 @@ theorem next_opcode : OpcodeRuns .receive 24 := by
     (by simp [FullSsa.bindResults])
     (PendingPieces.recvEnd_start p.site p.found (UScalar.eq_of_val_eq opcode) args target))⟩
 
-/-- The linked side has no row for `RecvTimeout`. -/
-theorem no_timeout_row {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {f : ssa.SsaFunction} {base : Nat}
-    {funIndex : Option CoreToFullSsa.FunIndexTable}
-    {entry : List ssa.ValId} {args dsts : alloc.vec.Vec ssa.ValId} {body : LiftSsaExt.Block} :
-    program.lowerInstr (.ofProgram core) f base entry (.Prim dsts .RecvTimeout args none)
-      (CoreToFullSsa.programLink core funIndex) ≠ some body := by
-  intro lowered
-  cases program with
-  | reference old =>
-    simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
-  | extended tables code =>
-    simp [LiftSsaExt.Program.lowerInstr, LiftSsaExt.instr, CoreToFullSsa.instr, CoreToFullSsa.prim,
-      LiftSsaExt.primitiveWithOperands, LiftSsaExt.prim, CoreToFullSsa.Internal.continuation, primitiveBlock,
-      LiftSsaExt.callEdge] at lowered
+/-- `timeout` has no operands. Its case is in the last group of the decoder, so the groups before it are ruled out. -/
+theorem timeout_decoded {ctx : Frontend.Context} {pc : Nat} {args : List beam.BeamArg} {i : FullBeam.Instr}
+    (at_ : lowerSingle ctx pc 22 args = some i) : i = .exec .recvTimeout [] [] := by
+  have none_left : ∀ x : Option FullBeam.Instr, (none <|> x) = x := fun _ => rfl
+  have cmp : lowerComparison ctx 22 args = none := by
+    unfold lowerComparison
+    split <;> rfl
+  have bits : lowerBits ctx 22 args = none := by
+    unfold lowerBits
+    split <;> first | rfl | omega
+  have structured : lowerStructured ctx 22 args = none := by
+    unfold lowerStructured
+    split <;> first | rfl | omega
+  have float : lowerFloat ctx 22 args = none := by
+    unfold lowerFloat
+    split <;> first | rfl | omega
+  have extra : lowerBitsExtra ctx 22 args = none := by
+    unfold lowerBitsExtra
+    split <;> first | rfl | omega
+  have records : lowerRecords ctx 22 args = none := by
+    unfold lowerRecords
+    split <;> first | rfl | omega
+  have groups : lowerSingle ctx pc 22 args = (lowerComparison ctx 22 args <|> lowerBits ctx 22 args <|>
+      lowerStructured ctx 22 args <|> lowerFloat ctx 22 args <|> lowerBitsExtra ctx 22 args <|>
+      lowerRecords ctx 22 args <|> lowerFrameAndTypes ctx 22 args) := rfl
+  rw [groups, cmp, bits, structured, float, extra, records] at at_
+  simp only [none_left] at at_
+  cases args with
+  | nil => exact (Option.some.inj at_).symm
+  | cons a rest =>
+    have frame : lowerFrameAndTypes ctx 22 (a :: rest) = none := by
+      unfold lowerFrameAndTypes
+      split <;> first | rfl | omega | simp_all
+    rw [frame] at at_
+    cases at_
 
-/-- **`timeout`** (22): no linked program holds its row (`no_timeout_row`), so the premises of this case never hold. -/
+/-- **`timeout`** (22): the row `RecvTimeout`, which puts the mailbox back to its start on both sides. -/
 theorem timeout_opcode : OpcodeRuns .receive 22 := by
   intro World runtime core _ real lifted folded entry s t instruction p family notStuck
-  exfalso
-  obtain ⟨skip, after, dispatch, _, run⟩ := message_run p .timeout rfl
+  obtain ⟨i, same, single, at_⟩ := placed_single p family (by decide)
+  obtain rfl := timeout_decoded at_
+  have fetched := p.fetched.trans (congrArg some same)
+  have eval : Prim.recvTimeout.eval runtime s.currentModule s.process [] =
+      .values [] { s.process with mailbox := s.process.mailbox.reset } [] := rfl
+  obtain ⟨skip, after, dispatch, skipZero, run⟩ := message_run p .timeout rfl
   simp only [messageBody] at run
-  obtain ⟨final, primRun, finished⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨final, body, finished⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective finished)
-  unfold FnLift.prim0 at primRun
-  simp only [ssa.lift.effect_primitive, bind_ok] at primRun
-  obtain ⟨instrs, shape, nextAt, holds⟩ := emit_at primRun p.site.active p.site.prefixAt
-  obtain ⟨body, lowered, _⟩ := first_row p dispatch nextAt holds rfl
-  exact no_timeout_row lowered
+  refine (LiftFreeSite.free_effect_site p.setting p.site p.stopAt p.within dispatch skipZero (Mono.refl _ _) body
+    (fun dsts => LiftSsaExt.Program.lower_reference rfl rfl) fetched (srcs := []) (values := []) rfl eval
+    (fun q same => eval_reds eval same) (fun row at_ _ _ _ => ?_) (p.next single) p.agree.process).continuing
+  obtain rfl := Option.some.inj (at_.symm.trans p.site.prefixAt)
+  exact ⟨t, [], .refl _ _ _, ReadDone.start p.site, rfl⟩
 
 /-! ## The end of a run -/
 

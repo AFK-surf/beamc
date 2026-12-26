@@ -465,7 +465,7 @@ theorem row_outcome (p : PlacedAt runtime core real lifted folded entry s t op i
     rw [outcome] at evalT
     simp only [reprocess] at evalT
     exact .raises (LiftBranchTrace.RaiseSource.primitive fetched readSource outcome)
-      (LiftBranchTrace.RaiseTarget.saved setup clear p.site.handlers.2.1
+      (LiftMixed.RaiseTarget.saved setup clear p.site.handlers.2.1
         (LiftBranchTrace.RaiseInstruction.primitive targetAt shape targetRead evalT))
 
 /-! ## The site -/
