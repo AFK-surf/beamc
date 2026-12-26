@@ -4782,6 +4782,8 @@ mod path_check {
     pub const B_CALL_FUN: u32 = 5;
     pub const B_MAKE_FUN: u32 = 6;
     pub const B_PRIM: u32 = 7;
+    /// A tail apply (`src_tail_apply`): no row has this key, so its barrier is a terminator's.
+    pub const B_TAIL_APPLY: u32 = 8;
 
     /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
     /// when it is an admitted `Query` primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
@@ -4918,6 +4920,19 @@ mod path_check {
             i += 1;
         }
         found
+    }
+
+    /// The operands of a dynamic apply: the module, the function, the arguments.
+    fn apply_operands(m: ValId, fun: ValId, args: &[ValId]) -> Vec<ValId> {
+        let mut a = Vec::new();
+        a.push(m);
+        a.push(fun);
+        let mut i = 0;
+        while i < args.len() {
+            a.push(args[i]);
+            i += 1;
+        }
+        a
     }
 
     /// The pairing key of an SSA effect row: `(op, imm, operands)`; `None` for rows that are not
@@ -8401,6 +8416,32 @@ mod path_check {
         eq
     }
 
+    /// A dynamic tail apply: one barrier `(B_TAIL_APPLY, [], [m, f, args])`, a key no row has,
+    /// then a return of its result, as a `TailCallBif`. Where the name is an export the callee takes the
+    /// function's place, and the return is its own.
+    fn src_tail_apply(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, m: ValId, fun: ValId, args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
+        if arm != 0 {
+            return SrcOut::Bad(CC_FORMAT);
+        }
+        let key = (B_TAIL_APPLY, Vec::new(), apply_operands(m, fun, args));
+        let paired = pair_barrier(ar, f, px, ps, &key, work);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
+        match paired {
+            Some(res) => {
+                if res.len() == 1 {
+                    let mut vs = Vec::new();
+                    vs.push(res[0]);
+                    SrcOut::Exit(TermSym::Return(vs))
+                } else {
+                    SrcOut::Bad(CC_SYNC)
+                }
+            }
+            None => SrcOut::Bad(CC_SYNC),
+        }
+    }
+
     fn src_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, arm: u32, work: &mut u64) -> SrcOut {
         let t = &f.blocks[b].term;
         let mut uses: Vec<ValId> = Vec::new();
@@ -8443,6 +8484,9 @@ mod path_check {
                 }
                 None => SrcOut::Bad(CC_SYNC),
             };
+        }
+        if let SsaTerm::TailCallApply { mod_val, fun_val, args } = t {
+            return src_tail_apply(ar, f, px, ps, *mod_val, *fun_val, args, arm, work);
         }
         let ts = term_sym(t, &ops);
         match &ts {
@@ -10759,6 +10803,15 @@ mod path_check {
             assert!(bif_first(&names, 0, 1, 1));
             assert!(!bif_first(&names, 0, 4, 2) && !bif_first(&names, 0, 4, 3));
             assert!(!bif_first(&names, 2, 3, 1) && !bif_first(&names, 0, 9, 1));
+        }
+
+        /// A tail apply's barrier pairs with the terminator alone: an apply row has another key.
+        #[test]
+        fn a_tail_apply_barrier_is_no_row() {
+            let row = SsaInstr::CallApply { dst: ValId(3), mod_val: ValId(0), fun_val: ValId(1), args: alloc::vec![ValId(2)], exc: None };
+            assert_eq!(barrier_key(&row).map(|k| k.0), Some(B_CALL_APPLY));
+            assert_ne!(B_CALL_APPLY, B_TAIL_APPLY);
+            assert_eq!(B_TAIL_APPLY, crate::mach_verify::segprod::B_TAIL_APPLY);
         }
 
         /// `f(p, m) -> p ! m` (`Send`, its value the message) against one `B_SEND` barrier on

@@ -7,7 +7,7 @@ import BeamcProofs.SsaSym.SrcRowPair
 * `src_taken_keep`: the taken failure row consumes no pair, except a raised `CallBif`, which consumes one;
 * `src_term_edge`: an edge out of a block is a `Jump`'s / `Branch`'s / `Switch`'s or a self tail
   call's, and consumes no pair;
-* `src_term_pair`: any other accepted terminator consumes no pair, except a `TailCallBif`, which
+* `src_term_pair`: any other accepted terminator consumes no pair, except a `LeftTerm`, which
   consumes one.
 -/
 
@@ -616,6 +616,9 @@ theorem src_term_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         bindv h6 as vs with hvs
         have e := Result.ok_injective h6; simp at e
       · have e := Result.ok_injective (iteP_f c4 h6); simp at e
+  case TailCallApply m fn args =>
+    exfalso
+    rcases src_tail_apply_out h6 with ⟨e, he⟩ | ⟨-, ts, _, _, _, he, -⟩ <;> cases he
   all_goals
     obtain ⟨ts0, hts, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h6
     have heq := term_sym_eq hts
@@ -650,7 +653,7 @@ theorem src_term_edge {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
          · have e := Result.ok_injective (iteB_f ha h7); simp at e
          · have e := Result.ok_injective (iteB_t ha h7); simp at e)
 
-/-- **An accepted terminator consumes no pair, or is a `TailCallBif`, which consumes one.** -/
+/-- **An accepted terminator consumes no pair, or leaves by a barrier (`LeftTerm`), which consumes one.** -/
 theorem src_term_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
     {o : BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut} {blk : ssa.SsaBlock}
@@ -659,7 +662,7 @@ theorem src_term_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     Kept ps ps' ∨
       (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧
         RowHeld ps' = RowHeld ps ∧ (∃ ts, o = .Exit ts) ∧
-        ∃ m fn args, blk.term = .TailCallBif m fn args) := by
+        LeftTerm blk.term) := by
   cases o with
   | Bad x => exact absurd rfl (nb x)
   | Edge t a => exact .inl (src_term_edge h hb).1
@@ -667,12 +670,11 @@ theorem src_term_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨-, -, -, -, -, -, -, -, -, rfl⟩ := src_term_raise h hb
     exact .inl rfl
   | Exit ts =>
-    by_cases hbif : ∃ m fn args, blk.term = .TailCallBif m fn args
-    · obtain ⟨m, fn, args, hbif⟩ := hbif
-      obtain ⟨ar1, imm, res, r, hpb, -, -⟩ := src_term_bif h hb hbif
+    by_cases hbif : LeftTerm blk.term
+    · obtain ⟨ar1, _, _, _, res, r, hpb, -⟩ := src_term_left h hb hbif
       exact .inr ⟨pair_barrier_next hpb, (pair_barrier_next_bar hpb).1,
-        (pair_barrier_next_bar hpb).2, ⟨ts, rfl⟩, m, fn, args, hbif⟩
-    · obtain ⟨-, -, -, -, -, -, -, rfl, -⟩ := src_term_exit h hb (fun m fn a e => hbif ⟨m, fn, a, e⟩)
+        (pair_barrier_next_bar hpb).2, ⟨ts, rfl⟩, hbif⟩
+    · obtain ⟨-, -, -, -, -, -, -, rfl, -⟩ := src_term_exit h hb hbif
       exact .inl rfl
 
 end BeamcProofs.SsaSym.Ext

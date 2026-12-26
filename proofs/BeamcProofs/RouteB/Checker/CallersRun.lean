@@ -104,7 +104,8 @@ theorem callers_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row
     (h0 : s0.frames = []) (hz : s0.m.pc = 0) {τ : Traj (edgeW P mabi) s0}
     (pos : ∀ k, InLen τ.len (k + 1) → Pos P τ.st k)
     (stub : ∀ k, InLen τ.len k → InStub P τ.st k → ∃ op, opOf P (τ.st k) = some op ∧ StubLike op)
-    (xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
+    (xret : ∀ i, InLen τ.len (i + 1) → Resolved P τ.st i → AtPacked P (τ.st i) →
+    (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
     {m : Nat} (hin : InLen τ.len m) {pc : Nat} {c : MachEv.Callee}
     (hc : P.tbl.calleeAt P.prog (τ.st m).func pc = some c) (nq : ¬ Quiet c) :
     ∀ fr ∈ (τ.st m).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp := by
