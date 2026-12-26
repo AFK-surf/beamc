@@ -76,6 +76,9 @@ main() ->
         {bor_2, fun() -> {erlang:'bor'(id(6), id(3)), erlang:'bor'(id(1 bsl 100), id(1))} end},
         {bxor_2, fun() -> {erlang:'bxor'(id(6), id(3)), erlang:'bxor'(id(1 bsl 100), id(-1))} end},
         {bxor_2_badarith, fun() -> erlang:'bxor'(id(6), id(1.0)) end},
+        {hd_1, fun() -> erlang:hd(id([{h, large(40, #{})}, 2])) end},
+        {hd_1_badarg, fun() -> erlang:hd(id([])) end},
+        {self_0, fun() -> erlang:self() end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the

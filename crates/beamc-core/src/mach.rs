@@ -2500,7 +2500,8 @@ define_selector! {
     /// `(block 0, instr 0)` cannot participate in any CFG or call-graph cycle and is elided.
     elide_entry_reds: bool,
     /// The certified build (`select_and_validate_certified`): switches never use a jump table
-    /// (`switch_opt::select` keeps to compare trees and linear cases).
+    /// (`switch_opt::select` keeps to compare trees and linear cases), and `erlang:hd/1` and `self/0` are
+    /// called, not inlined (`inline_bif::inline_call`).
     no_tables: bool,
 }
 

@@ -39,8 +39,8 @@ table_record!(TableHeader, 8, {
 pub const PROGRAM_DESC_FLAG_BUNDLE: u64 = 1 << 51;
 /// Descriptor flag: the executable is a certified build (`beamc --certified --emit exe`, the
 /// only writer: `beamc_driver::append_entry_glue_with_bundle`). No word follows it. The
-/// runtime then runs only the builtins and NIFs admitted by
-/// `mach_verify::linear::table::F0_BUILTINS` and fail-stops at any other (R-RT-BIF-GATE).
+/// runtime then runs only the builtins and NIFs of `mach_verify::linear::table::ADMITTED` (and
+/// those the direct thunk answers by itself) and fail-stops at any other (R-RT-BIF-GATE).
 pub const PROGRAM_DESC_FLAG_CERTIFIED: u64 = 1 << 52;
 /// Every feature flag of the descriptor's magic. The rest of the magic is its version:
 /// whoever compares or rewrites the version takes the flags out with this mask, so a new

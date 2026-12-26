@@ -21,7 +21,7 @@ main() ->
                                              nif_error_cases(), exit_cases(), monotonic_time_cases(),
                                              table_cases(), alias_cases(), system_time_cases(),
                                              remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), get_cases(),
-                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), send_cases(), wait_cases()
+                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), head_cases(), self_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -74,7 +74,9 @@ s({erlang, nodes}, []) -> R = erlang:nodes(), id(R);
 s({erlang, node}, [T]) -> R = erlang:node(T), id(R);
 s({erlang, 'band'}, [X, Y]) -> R = erlang:'band'(X, Y), id(R);
 s({erlang, 'bor'}, [X, Y]) -> R = erlang:'bor'(X, Y), id(R);
-s({erlang, 'bxor'}, [X, Y]) -> R = erlang:'bxor'(X, Y), id(R).
+s({erlang, 'bxor'}, [X, Y]) -> R = erlang:'bxor'(X, Y), id(R);
+s({erlang, hd}, [L]) -> R = erlang:hd(L), id(R);
+s({erlang, self}, []) -> R = erlang:self(), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -102,7 +104,9 @@ t({erlang, nodes}, []) -> erlang:nodes();
 t({erlang, node}, [T]) -> erlang:node(T);
 t({erlang, 'band'}, [X, Y]) -> erlang:'band'(X, Y);
 t({erlang, 'bor'}, [X, Y]) -> erlang:'bor'(X, Y);
-t({erlang, 'bxor'}, [X, Y]) -> erlang:'bxor'(X, Y).
+t({erlang, 'bxor'}, [X, Y]) -> erlang:'bxor'(X, Y);
+t({erlang, hd}, [L]) -> erlang:hd(L);
+t({erlang, self}, []) -> erlang:self().
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -503,6 +507,35 @@ bitwise_cases() ->
           || {L, X, Y} <- [{itself, Widest, Widest}, {zero, Widest, 0}, {minus_one, Widest, -1}, {negative, -Widest, 1}, {both_negative, -Widest, -Half}], Form <- [s, t, a]],
          bifs(N, F, [{float, [1.0, 1]}, {float_right, [1, 1.0]}, {atom, [a, 1]}, {atom_right, [1 bsl 70, a]}, {nil, [[], []]}, {binary, [<<1>>, 1]}])
      end || {N, F} <- [{"erlang:band/2", {erlang, 'band'}}, {"erlang:bor/2", {erlang, 'bor'}}, {"erlang:bxor/2", {erlang, 'bxor'}}]].
+
+%% erlang:hd/1: a head of every kind, of a proper list, a long one and an improper one, before and after a collection; what
+%% is no list with a head
+head_cases() ->
+    N = "erlang:hd/1", F = {erlang, hd}, Self = self(), Fun = fun(X) -> {X, Self} end,
+    Heads = table_keys() ++ [[], [[a]], "text", 1 bsl 200, #{k => [map(3, #{})]}, Fun, Self, undefined, false],
+    [record({N, {head, I}, Form},
+            fun() ->
+                    Ls = [[V], [V, other | table_keys()], [V | improper]],
+                    Get = fun() -> [case bif(F, [L], Form) of {r, X} -> X =:= V end || L <- Ls] end,
+                    Before = Get(), erlang:garbage_collect(), {r, {Before, Get()}}
+            end) || {I, V} <- number(Heads, 1), Form <- [s, t, a]],
+    bifs(N, F, [{nil, [[]]}, {atom, [a]}, {integer, [1]}, {wide, [1 bsl 100]}, {float, [1.5]}, {binary, [<<"text">>]}, {bits, [<<5:3>>]}, {tuple, [{a, b}]},
+                {map, [#{a => 1}]}, {hashed_map, [map(40, #{})]}, {'fun', [Fun]}, {pid, [Self]}, {reference, [make_ref()]}]).
+
+%% erlang:self/0: the pid its parent was given and the one a message to it goes to, in each process, before and after a
+%% collection and a wait
+self_cases() ->
+    N = "erlang:self/0", F = {erlang, self}, Self = self(),
+    [record({N, own, Form}, fun() -> {r, P} = bif(F, [], Form), P ! {oracle_self, Form}, {r, {P =:= Self, receive {oracle_self, Form} -> came end}} end) || Form <- [s, t, a]],
+    [record({N, spawned, Form},
+            fun() ->
+                    {P, M} = spawn_monitor(fun() ->
+                                                   {r, A} = bif(F, [], Form), erlang:garbage_collect(), Self ! {oracle_first, A},
+                                                   receive go_on -> ok end, {r, B} = bif(F, [], Form), Self ! {oracle_second, B}
+                                           end),
+                    First = receive {oracle_first, A} -> A =:= P end, P ! go_on, Second = receive {oracle_second, B} -> B =:= P end,
+                    receive {'DOWN', M, process, P, normal} -> {r, {First, Second}} end
+            end) || Form <- [s, t, a]].
 
 %% ---- send
 

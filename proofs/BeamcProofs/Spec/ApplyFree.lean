@@ -35,7 +35,8 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("ets", "lookup", 2), ("ets", "lookup_element", 3),
     ("persistent_term", "get", 1), ("persistent_term", "get", 2),
     ("erlang", "whereis", 1), ("erlang", "get", 1), ("erlang", "node", 0), ("erlang", "nodes", 0),
-    ("erlang", "node", 1), ("erlang", "band", 2), ("erlang", "bor", 2), ("erlang", "bxor", 2)]
+    ("erlang", "node", 1), ("erlang", "band", 2), ("erlang", "bor", 2), ("erlang", "bxor", 2),
+    ("erlang", "hd", 1), ("erlang", "self", 0)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
@@ -100,7 +101,8 @@ its second argument: what is stored is `ApplyFree` because the world is `ok`, no
 are. `erlang:get/1` returns, for the same reason, a term of this process's own dictionary, or `undefined`;
 `erlang:whereis/1` returns a local pid or port or `undefined`, `erlang:node/0,1` an atom, `erlang:nodes/0` a list
 of atoms, `erlang:'band'/2`, `'bor'/2` and `'bxor'/2` an integer, each but `get/1`, `node/0` and `nodes/0` or
-raises an atom (`badarg`, `badarith`, `system_limit`). A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
+raises an atom (`badarg`, `badarith`, `system_limit`). `erlang:hd/1` returns the head of its argument, a part of it and so
+`ApplyFree` because the argument is, or raises `badarg`; `erlang:self/0` returns a local pid. A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
 on every admitted builtin's returned value and raised exception reason (no export fun naming
 `erlang:apply/2,3`, no code-0 fun); the stack-trace half rests on reading the code
 (`nif_error/1`'s frame holds only its argument, the other builtins add no frame with a fun).
