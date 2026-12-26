@@ -308,6 +308,34 @@ The kernel's `native` resolver (`inet_gethost_native`) talks to OTP's helper pro
 - **`v2026.12.25` and earlier:** IPv4 went through `getaddrinfo` / `getnameinfo` too, so a reply had no aliases: `inet:gethostbyname("localhost")` gave `h_aliases = []` where OTP gives the aliases the C library's resolver has (for example `ip6-localhost` and `ip6-loopback` from `/etc/hosts`), and resolver errors were mapped from `EAI_*` codes, so `no_recovery` and `no_data` never occurred.
 - **Now (OTP-aligned):** IPv4 asks the same resolver calls in their thread-safe form (the program's workers are threads here, processes in OTP): `gethostbyname_r` / `gethostbyaddr_r` on Linux (glibc, musl); `getipnodebyname` / `getipnodebyaddr` on macOS; on OpenBSD, which has no reentrant form, `gethostbyname` / `gethostbyaddr` under one process-wide lock held until the entry is copied. Errors come from `h_errno` as in the C program's `map_netdb_error`. On OpenBSD the IPv4 lookups therefore run one at a time, so one slow lookup delays the others; OTP's program runs them in parallel worker processes (same answers, different timing). IPv6 still asks `getaddrinfo` / `getnameinfo`; a reply now carries no name when the C library gives no canonical name (macOS for a numeric address), as the C program's, where it used to carry the name asked for: `inet_gethost_native` puts that name in, so `inet:gethostbyname/2` gives the same entry. The runtime does not read `/etc/hosts` itself: the C library's resolver (nsswitch, hosts file, DNS) decides, as for OTP's program.
 
+## Local calls to a function with a BIF's name
+
+**Known difference** (status: open, owner RC; found 12-18 on main `8e61da2e6`). OTP 29.1.2's JIT
+loader compiles a function whose module, name and arity are an OTP BIF's (`bif_table`) as a call
+of that BIF, whatever its body and whether or not the module exports it: `int_func_start … |
+is_mfa_bif(M, F, A)` emits `call_bif_mfa M F A` in place of the body
+(`erts/emulator/beam/jit/x86/ops.tab:840-850`, `jit/arm/ops.tab:919-927`; the predicate is
+`jit/x86/predicates.tab:24-35`, `bif_number` is set from `bif_table` in
+`jit/beam_jit_main.cpp:139`). The non-JIT emulator does the same for exported functions only
+(`erts/emulator/beam/emu/emu_load.c:705-713`). A local call, a tail call or a local fun of such a
+function therefore runs the BIF on OTP. beamc resolves the BIF first only for imports
+(`resolve_import`, `ssa/program.rs`); a local `call` / `call_last` / `call_only` enters the
+module's own function (`local_callee`, `ssa/lift.rs`), so it runs the stub's body. The reference
+semantics does the same (`callLocal`, `proofs/BeamcProofs/Spec/FullMachine.lean`; exports resolve the builtin first only for `callExt` and `apply`, `Frontend/DecodeToFullBeam.lean`).
+
+| Program | OTP 29.1.2 (JIT) | beamc `8e61da2e6` |
+|---|---|---|
+| module `math` defining `sqrt(_) -> stub_sqrt` (exported), `sin(_) -> erlang:nif_error(undefined)` (exported), `cos(_) -> stub_cos` (not exported), each called locally, and the local fun `fun cos/1` called | `2.0`, `0.0`, `1.0`, `1.0` | `stub_sqrt`, `error:undefined`, `stub_cos`, `stub_cos` |
+| the same source as module `mymath` | `stub_sqrt`, `error:undefined`, `stub_cos` | the same |
+| `erts_internal:term_to_string(foo)` (OTP's `erts_internal.beam`; `/1` calls the BIF stub `/2` locally) | `"foo"` | `error:undefined` |
+| `erts_debug:copy_shared({a,b})` (OTP's `erts_debug.beam`; `/1` calls the stub `/2` locally) | `{a,b}` | `error:undef` |
+
+Among the OTP modules that own BIFs, three local calls reach a BIF stub:
+`erts_internal:term_to_string/1`, `erts_internal:breakpoint/4` (to `notify_breakpoint_hit/3`)
+and `erts_debug:copy_shared/1`; `erlang`, `lists`, `maps` and the others make none (`erlang.erl`
+calls its BIFs as `erlang:F`, an import). The certified path refuses such a local call
+(`LOCAL-CALL-BIF-STUB`, #1649).
+
 ## OTP BIF dispatch coverage
 
 The live matrix on `d8155678` found **554/556 (99.6%)** entries in the runtime BIF registry, up from 331/556 (59.5%) on `c19ba2e5` and 528/556 (95.0%) on `e4f61d9b`. The compiler lowers `erlang:apply/2` and `erlang:apply/3` through the apply primitives. Including those two entries gives **556/556 (100.0%)** dispatch coverage for the inventory in `beamc_core::ssa::bifs::BIFS`. The suite results above measure semantic behavior separately.
