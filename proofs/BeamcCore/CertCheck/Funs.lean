@@ -86171,11 +86171,7 @@ def mach_verify.segprod.exc_value
       if b
       then ok none
       else ok (some abi.TERM_THE_NON_VALUE)
-    | beamc_core.mach.RtSym.Prim =>
-      let b ← mach_verify.segprod.rt_quiet beamc_core.mach.RtSym.Prim
-      if b
-      then ok none
-      else ok (some abi.TERM_THE_NON_VALUE)
+    | beamc_core.mach.RtSym.Prim => ok (some 0#u64)
     | beamc_core.mach.RtSym.BsStartMatch =>
       let b ← mach_verify.segprod.rt_quiet beamc_core.mach.RtSym.BsStartMatch
       if b
