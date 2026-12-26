@@ -54,17 +54,25 @@ def funs_not_decided(check, calls, returns):
     return out
 
 
-def cmps_not_decided(check, calls):
+# a program that compares -> the answers of C29's line it is there for; one that is not here fails
+CMP_ANSWERS = {"cutcmp": {"exact": ("eq", "ne")}, "cutord": {"order": ("lt", "eq", "gt")}}
+
+
+def cmps_not_decided(program, check, calls):
     """What check.txt leaves open of the image's BifCmp calls (C29's line): a call without a model answer to compare, an operand or a
-    stack not read, no equal or no unequal answer, or none on the slow path. C29 fails no clause for any of them."""
+    stack not read, an answer the program is there for (CMP_ANSWERS) that no call gave, or no call on the slow path. C29 fails no
+    clause for any of them."""
     if not calls["rt.BifCmp"]:
         return []
-    line = re.search(r"^- C29 termCmp rt\.BifCmp +calls (\d+): order (\d+) \((.*?)\), exact (\d+) \(eq (\d+), ne (\d+), .*slow path (\d+), .*$", check, re.M)
+    line = re.search(r"^- C29 termCmp rt\.BifCmp +calls (\d+): order (\d+) \((.*?)\), exact (\d+) \((.*?)\), slow path (\d+), .*$", check, re.M)
     if not line:
         return ["rt.BifCmp: no C29 line"]
-    n, order, _, exact, eq, ne, slow = (int(x) if x.isdigit() else x for x in line.groups())
+    n, order, exact, slow = (int(line.group(i)) for i in (1, 2, 4, 6))
+    answers = {kind: {k: int(v) for k, v in (kv.split(" ") for kv in line.group(i).split(", "))} for kind, i in (("order", 3), ("exact", 5))}
     out = ["rt.BifCmp: %d calls, %d returns judged" % (calls["rt.BifCmp"], order + exact)] if not calls["rt.BifCmp"] == n == order + exact else []
-    out += ["rt.BifCmp: no %s" % w for w, k in (("equal answer", eq), ("unequal answer", ne), ("slow path", slow)) if not k]
+    out += [] if program in CMP_ANSWERS else ["rt.BifCmp: CMP_ANSWERS does not say which answers"]
+    out += ["rt.BifCmp: no %s answer %s" % (kind, k) for kind, ks in CMP_ANSWERS.get(program, {}).items() for k in ks if not answers[kind].get(k)]
+    out += [] if slow else ["rt.BifCmp: no slow path"]
     return out + ["rt.BifCmp: undecided %s" % u for u in re.findall(r"undecided (\d+)", line.group(0)) if int(u)]
 
 
@@ -90,7 +98,7 @@ def image(build, program, rows, d, src):
     missing = [r for r in rows.split(",") if not calls[r]]
     if missing:
         print("cutrt: %s is there for %s, which it did not call" % (program, ", ".join(missing)), file=sys.stderr)
-    undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(check, calls)
+    undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(program, check, calls)
     if undecided:
         print("cutrt: %s: not decided: %s" % (program, "; ".join(undecided)), file=sys.stderr)
     return 1 if missing or unjudged or undecided else 0
