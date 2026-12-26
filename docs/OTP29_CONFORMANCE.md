@@ -14,7 +14,7 @@ This report compares stock Erlang/OTP 29.1.2 with Linux x86-64 executables built
 # archive unwinds, and the panic hook ends the instance all the same.
 cargo build -p beamc-driver -p beamrt-static
 cargo test -p beamc-driver --test otp_suites_tests
-BEAMC_OTP_BIN=/path/to/otp-29.1.2/bin cargo test -p beamc-driver --test otp_suites_tests otp29_unblock_differential
+BEAMC_OTP29_BIN=/path/to/otp-29.1.2/bin cargo test -p beamc-driver --test otp_suites_tests otp29_unblock_differential
 
 python3 tools/otp_suites/run_otp_suites.py --download --layer all --output /tmp/otp29-all --jobs 4
 
@@ -22,7 +22,7 @@ python3 tools/otp_suites/run_otp_suites.py --download \
   --suites gen_tcp_api,gen_tcp_misc,gen_udp,socket,ets,port,record,inet,gc,native_record \
   --output /tmp/otp29-unblock10 --jobs 4
 
-BEAMC_OTP_BIF_MATRIX=1 cargo test -p beamc-driver --test otp_suites_tests otp29_bif_registry -- --nocapture > /tmp/bifs.txt
+cargo test -p beamc-driver --test otp_suites_tests otp29_bif_registry -- --ignored --nocapture > /tmp/bifs.txt
 python3 tools/otp_suites/bif_matrix.py /tmp/bifs.txt /tmp/otp29-all/results.json /tmp/bif_matrix.tsv
 ```
 
