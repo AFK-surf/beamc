@@ -20,7 +20,18 @@ private def runtime : Runtime Unit where
   invokeBif := fun world request =>
     (if request.callerMod = some 50 then .raised failure else .returned (.atom atomBadarg), world)
   send := fun world _ _ msg => (.returned msg, world)
-  fetch := fun world _ => ({ messages := [(false, .atom 90), (false, .atom 91)] }, world)
+
+/-- The world counts the looks: the third, the wait's after the marker's and the scan's, finds two messages. -/
+private def recvRuntime : Runtime Nat where
+  atoms := atoms
+  tryClauseAtom := 32
+  exceptionExitAtom := 33
+  infinityAtom := 34
+  timeoutValueAtom := 35
+  allAtom := 36
+  invokeBif := fun world _ => (.returned .nil, world)
+  send := fun world _ _ msg => (.returned msg, world)
+  look := fun world _ => some (if world = 2 then [(false, .atom 90), (false, .atom 91)] else [], world + 1)
 
 private def exports : Exports := fun _ _ _ => .undefined
 
@@ -76,8 +87,8 @@ private def recvProgram : FullBeam.Program where
     .exec .recvNext [] [],
     .jump 3] else #[]
 
-private def recvState : State Unit :=
-  State.initial ⟨40, 0⟩ ⟨pid, 1, #[], ({} : Mailbox).enqueue false (.atom 91), ()⟩
+private def recvState : State Nat :=
+  State.initial ⟨40, 0⟩ ⟨pid, 1, #[], ({} : Mailbox).enqueue false (.atom 91), 0⟩
 
 private def recvTrace : Trace :=
   [.evYield, .evYield, .evRecv pid (.atom 91), .evReturn (.atom 91)]
@@ -85,9 +96,9 @@ private def recvTrace : Trace :=
 /-- An old matching message precedes the marker. Waiting delivers a nonmatching
 message and a new matching message; the scan skips the former and removes the latter. -/
 theorem selective_receive_after_marker :
-    TracedStep.run (FullBeam.step runtime recvProgram) 16 recvState =
+    TracedStep.run (FullBeam.step recvRuntime recvProgram) 16 recvState =
       (recvTrace, some (.inl (.returned (.atom 91)))) ∧
-    TracedStep.run (FullSsa.step runtime (compile recvProgram)) 16 recvState =
+    TracedStep.run (FullSsa.step recvRuntime (compile recvProgram)) 16 recvState =
       (recvTrace, some (.inl (.returned (.atom 91)))) := by
   rw [run_simulates]
   constructor <;> with_unfolding_all rfl
@@ -95,7 +106,7 @@ theorem selective_receive_after_marker :
 /-- The receive really removes the new message: the old match and the new
 nonmatching message are both still queued. -/
 theorem selective_receive_retains_skipped_messages :
-    (match (TracedStep.run (FullSsa.step runtime (compile recvProgram)) 13 recvState).2 with
+    (match (TracedStep.run (FullSsa.step recvRuntime (compile recvProgram)) 13 recvState).2 with
      | some (.inr state) => state.process.mailbox.messages
      | _ => []) = [⟨0, false, .atom 91⟩, ⟨1, false, .atom 90⟩] := by
   rw [run_simulates]

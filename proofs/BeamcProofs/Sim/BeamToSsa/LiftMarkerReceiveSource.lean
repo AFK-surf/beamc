@@ -72,7 +72,7 @@ private def sourceTables (table : ssa.atoms.AtomTable) : FullBeam.Program := (de
 
 @[local cbv_eval] private theorem step_at_module (table : ssa.atoms.AtomTable)
     (pc : Nat) (regs : RegFile) (handlers : List Handler) (caught : Option (Handler × Exception))
-    (stack : List Continuation) (process : Process Scenario) :
+    (stack : List Continuation) (process : Process World) :
     sourceStep table ⟨⟨⟨31, pc⟩, regs, handlers, caught⟩, stack, process⟩ =
     match referenceRows[pc]? with
     | none => .stuck
@@ -99,9 +99,10 @@ private def sourceTables (table : ssa.atoms.AtomTable) : FullBeam.Program := (de
 
 attribute [local cbv_opaque] sourceStep sourceTables
 
-private def scanning (input : FullVal) (scenario : Scenario) (mailbox : Mailbox) : State Scenario :=
+private def scanning (input : FullVal) (scenario : Scenario) (mailbox : Mailbox) : State World :=
   let start := initial 7 input scenario
-  { start.withRegs (start.frame.regs.write 1 (.int 0)) with process := { start.process with mailbox } }
+  { start.withRegs (start.frame.regs.write 1 (.int 0)) with
+    process := { start.process with mailbox, world := (1, scenario) } }
 
 section
 attribute [local cbv_opaque] Prim.eval runtime initialMailbox beforeMarker atMarker

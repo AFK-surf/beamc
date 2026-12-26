@@ -226,16 +226,17 @@ theorem fWaitTimeout_budget (runtime : Runtime World) (s : State World) (b resum
   dsimp only
   fsplit
   · exact unwindFrame_same (by rfl) _ _
-  · fsplit
+  · rename_i duration _
+    fsplit
     · rfl
-    · fsplit
-      · simp only [observed_prepend]
-        exact congrArg (fun o => FrameOut.prepend _ o)
-          (fJump_budget runtime { s with process := { s.process with
-            world := (runtime.wait s.process.world s.process.pid _).2,
-            mailbox := _ } } b resume)
-      · fsplit <;> rfl
-      · rfl
+    · rw [show runtime.waitIn (rb s b).process duration = _ from
+        Runtime.waitIn_setReds runtime s.process b duration]
+      cases runtime.waitIn s.process duration with
+      | arrived process =>
+        simp only [WaitResult.map, observed_prepend]
+        exact congrArg (fun o => FrameOut.prepend _ o) (fJump_budget runtime { s with process } b resume)
+      | timedOut process => rfl
+      | blocked process => rfl
 
 /-- `ExtPrim.eval` does not read the budget either. -/
 theorem extPrim_budget (runtime : Runtime World) (caller : Nat) (process : Process World) (b : Nat) :
@@ -399,7 +400,15 @@ theorem finish_same (handler : Handler) {i j : FrameOut World} (h : observed i =
        exact finish_ret _ _ _ _ _ _ ht)
 
 @[simp] theorem waitExpires_rb (runtime : Runtime World) (s : State World) (b : Nat) (v : FullVal) :
-    waitExpires runtime (rb s b) v = waitExpires runtime s v := rfl
+    waitExpires runtime (rb s b) v = waitExpires runtime s v := by
+  unfold waitExpires
+  rcases timeoutValue runtime v with _ | _ | ticks
+  · rfl
+  · rfl
+  · dsimp only
+    rw [show runtime.waitIn (rb s b).process (some ticks) = _ from
+      Runtime.waitIn_setReds runtime s.process b (some ticks)]
+    cases runtime.waitIn s.process (some ticks) <;> rfl
 
 theorem fExecWait_budget (runtime : Runtime World) (s : State World) (b : Nat) (value : FullVal)
     (timedOut : Option Nat) (resume : Edge) :
@@ -407,7 +416,7 @@ theorem fExecWait_budget (runtime : Runtime World) (s : State World) (b : Nat) (
       observed (fExecWait runtime s value timedOut resume) := by
   unfold fExecWait
   have hw := fWaitTimeout_budget runtime s b s.advance.frame.point.pc value
-  have hx : waitExpires runtime (rb s b) value = waitExpires runtime s value := rfl
+  have hx : waitExpires runtime (rb s b) value = waitExpires runtime s value := waitExpires_rb runtime s b value
   have hpc : (rb s b).advance.frame.point.pc = s.advance.frame.point.pc := rfl
   rw [hx, hpc]
   generalize fWaitTimeout runtime (rb s b) s.advance.frame.point.pc value = o1 at hw ⊢

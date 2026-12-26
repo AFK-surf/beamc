@@ -129,11 +129,6 @@ private theorem return_call_renamed (rename : Rename) (s : State World) (mode : 
         rfl
       | cons => rfl
 
-def waitOutcome (rename : Rename) : WaitOutcome → WaitOutcome
-  | .arrived messages => .arrived (messages.map fun (priority, term) => (priority, value rename term))
-  | .timedOut messages => .timedOut (messages.map fun (priority, term) => (priority, value rename term))
-  | .blocked => .blocked
-
 /-- Runtime interactions preserve the selected correspondence between worlds.
 For example, a world may encode a process dictionary whose values carry local
 closures. Equality recovers the shared-world contract. -/
@@ -143,10 +138,16 @@ structure RuntimeCompatible (rename : Rename) (runtime : Runtime World)
     let left := runtime.invokeBif raw (BifRequest.at runtime.atoms caller m f args)
     let right := runtime.invokeBif canonical (BifRequest.at runtime.atoms caller m f (values rename args))
     right.1 = bifOutcome rename left.1 ∧ WorldRelated left.2 right.2
-  wait : ∀ raw canonical, WorldRelated raw canonical → ∀ pid duration,
-    let left := runtime.wait raw pid duration
-    let right := runtime.wait canonical pid duration
-    right.1 = waitOutcome rename left.1 ∧ WorldRelated left.2 right.2
+  /-- A look (`Runtime.look`) from related worlds finds the same messages, renamed. -/
+  look : ∀ raw canonical, WorldRelated raw canonical → ∀ pid,
+    match runtime.look raw pid, runtime.look canonical pid with
+    | none, none => True
+    | some (messages, next), some (renamed, next') =>
+      renamed = messages.map (fun (priority, term) => (priority, value rename term)) ∧ WorldRelated next next'
+    | _, _ => False
+  /-- A wait's time (`Runtime.expired`) is over in both. -/
+  expired : ∀ raw canonical, WorldRelated raw canonical → ∀ pid ms,
+    runtime.expired canonical pid ms = runtime.expired raw pid ms
   /-- The NIF table (`Runtime.nifLoaded`) reads related worlds alike. -/
   nifLoaded : ∀ raw canonical, WorldRelated raw canonical → ∀ m f a,
     runtime.nifLoaded canonical m f a = runtime.nifLoaded raw m f a
@@ -167,20 +168,18 @@ abbrev EncodingCompatible (rename : Rename) (runtime : Runtime World)
 
 theorem RuntimeCompatible.of_constant_waiting (rename : Rename) (runtime : Runtime World)
     (invoke : ∀ world req, runtime.invokeBif world req = (.returned .nil, world))
-    (fetch : ∀ world pid, runtime.fetch world pid = ({}, world))
-    (expired : ∀ world pid ms, runtime.expired world pid ms = false)
-    (unnamed : runtime.atomNames = [] := by rfl) :
+    (unnamed : runtime.atomNames = [] := by rfl)
+    (blind : ∀ world pid, runtime.look world pid = none := by intros; rfl) :
     RuntimeCompatible rename runtime := by
-  have wait : ∀ world pid duration, runtime.wait world pid duration = (.blocked, world) := by
-    intro world pid duration
-    cases duration <;> simp [Runtime.wait, fetch, expired]
   constructor
   · intro raw canonical related caller m f args
     simp only [invoke, bifOutcome]
     exact ⟨by rfl, related⟩
-  · intro raw canonical related pid duration
-    simp only [wait, waitOutcome]
-    exact ⟨trivial, related⟩
+  · intro raw canonical _ pid
+    rw [blind, blind]
+    trivial
+  · intro raw canonical related pid ms
+    rw [related]
   · intro raw canonical related m f a
     rw [related]
   · intro m f args named
@@ -200,13 +199,19 @@ theorem EncodingCompatible.nifLoaded_eq {rename : Rename} {runtime : Runtime Wor
     runtime.nifLoaded (worldMap world) m f a = runtime.nifLoaded world m f a :=
   compat.nifLoaded world (worldMap world) rfl m f a
 
-theorem EncodingCompatible.wait_eq {rename : Rename} {runtime : Runtime World}
-    (compat : EncodingCompatible rename runtime worldMap) (world : World) (pid : EntityId) (duration : Option Nat) :
-    runtime.wait (worldMap world) pid duration =
-      let original := runtime.wait world pid duration
-      (waitOutcome rename original.1, worldMap original.2) := by
-  obtain ⟨result, worlds⟩ := compat.wait world (worldMap world) rfl pid duration
-  exact Prod.ext result worlds.symm
+theorem EncodingCompatible.look_eq {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (world : World) (pid : EntityId) :
+    runtime.look (worldMap world) pid = (runtime.look world pid).map fun (messages, next) =>
+      (messages.map (fun (priority, term) => (priority, value rename term)), worldMap next) := by
+  have same := compat.look world (worldMap world) rfl pid
+  generalize runtime.look world pid = raw at same ⊢
+  generalize runtime.look (worldMap world) pid = canonical at same ⊢
+  rcases raw with _ | ⟨messages, next⟩ <;> rcases canonical with _ | ⟨renamed, next'⟩
+  · rfl
+  · exact False.elim same
+  · exact False.elim same
+  · obtain ⟨rfl, rfl⟩ := same
+    rfl
 
 private theorem bifError_rename (rename : Rename) (r : Nat) :
     bifOutcome rename (bifError r) = bifError r := by
@@ -698,6 +703,43 @@ private theorem mailbox_arrivals (rename : Rename) (mb : Mailbox) (posted : List
     rw [mailbox_enqueue]
     exact ih _
 
+theorem EncodingCompatible.lookIn_eq {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (p : Process World) :
+    runtime.lookIn (processWith rename worldMap p) = processWith rename worldMap (runtime.lookIn p) := by
+  unfold Runtime.lookIn
+  rw [show runtime.look (processWith rename worldMap p).world (processWith rename worldMap p).pid = _ from
+    compat.look_eq p.world p.pid]
+  rcases runtime.look p.world p.pid with _ | ⟨messages, world⟩
+  · rfl
+  · exact congrArg (fun box : Mailbox =>
+      { processWith rename worldMap p with world := worldMap world, mailbox := box })
+      (mailbox_arrivals rename p.mailbox messages)
+
+theorem EncodingCompatible.waitIn_eq {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (p : Process World) (duration : Option Nat) :
+    runtime.waitIn (processWith rename worldMap p) duration =
+      (runtime.waitIn p duration).map (processWith rename worldMap) := by
+  unfold Runtime.waitIn
+  rw [show runtime.look (processWith rename worldMap p).world (processWith rename worldMap p).pid = _ from
+    compat.look_eq p.world p.pid]
+  rcases runtime.look p.world p.pid with _ | ⟨messages, world⟩
+  · rfl
+  · dsimp only [Option.map_some]
+    rw [show (processWith rename worldMap p).mailbox.since = p.mailbox.since from rfl,
+      show (processWith rename worldMap p).mailbox = mailbox rename p.mailbox from rfl,
+      show (processWith rename worldMap p).pid = p.pid from rfl,
+      mailbox_arrivals rename p.mailbox messages,
+      show runtime.expired (worldMap world) p.pid = runtime.expired world p.pid from
+        funext fun ms => compat.expired world (worldMap world) rfl p.pid ms]
+    generalize messages.foldl (fun box (priority, term) => box.enqueue priority term) p.mailbox = box
+    cases p.mailbox.since with
+    | none => rfl
+    | some start =>
+      dsimp only
+      rw [show (mailbox rename box).nextMessage = box.nextMessage from rfl]
+      split
+      · rfl
+      · split <;> rfl
 
 theorem wait_renamed {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (s : State World) (resume : Nat) (timeout : FullVal) :
@@ -716,53 +758,13 @@ theorem wait_renamed {rename : Rename} {runtime : Runtime World}
     · rw [ite_eq_left noWait, ite_eq_left noWait]
       rfl
     · rw [ite_eq_right noWait, ite_eq_right noWait]
-      let resolve (u : State World) (reply : WaitOutcome × World) : TracedStep (State World) :=
-        let (result, world) := reply
-        let next := { u with process := { u.process with world } }
-        match result with
-        | .arrived messages =>
-          let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) u.process.mailbox
-          (jump runtime { next with process := { next.process with mailbox } } resume).prepend [.evYield]
-        | .timedOut messages => if duration.isSome then
-            let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) next.process.mailbox
-            .next [.evYield] { next.advance with process := { next.process with mailbox := mailbox.reset } }
-          else .blocked [.evYield] next
-        | .blocked => .blocked [.evYield] next
-      change resolve (stateWith rename worldMap s) (runtime.wait (worldMap s.process.world) s.process.pid duration) =
-        outcomeWith rename worldMap (resolve s (runtime.wait s.process.world s.process.pid duration))
-      rw [compat.wait_eq]
-      generalize runtime.wait s.process.world s.process.pid duration = observed
-      obtain ⟨result, world⟩ := observed
-      cases result with
-      | arrived messages =>
-        simp only [resolve, waitOutcome, prepend]
-        let enqueue (box : Mailbox) (pair : Bool × FullVal) := box.enqueue pair.1 pair.2
-        let encoded := messages.map fun (priority, term) => (priority, value rename term)
-        let sourceInbox := messages.foldl enqueue s.process.mailbox
-        let targetInbox := encoded.foldl enqueue (mailbox rename s.process.mailbox)
-        let nextSource : State World := { s with process := { s.process with
-          world := world, mailbox := sourceInbox } }
-        let nextTarget : State World := { stateWith rename worldMap s with
-          process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } }
-        change (jump runtime nextTarget resume).prepend [.evYield] = _
-        have inbox : targetInbox = mailbox rename sourceInbox := mailbox_arrivals rename s.process.mailbox messages
-        have next : nextTarget = stateWith rename worldMap nextSource := by
-          change { stateWith rename worldMap s with
-            process := { processWith rename worldMap s.process with world := worldMap world, mailbox := targetInbox } } = _
-          rw [inbox]
-          rfl
-        rw [next]
-        exact congrArg (TracedStep.prepend [.evYield]) (jump_renamed rename runtime nextSource resume)
-      | timedOut messages =>
-        simp only [resolve, waitOutcome]
-        by_cases finite : duration.isSome = true
-        · simp only [ite_eq_left finite]
-          have inbox := mailbox_arrivals rename s.process.mailbox messages
-          exact congrArg (fun box : Mailbox => TracedStep.next [.evYield]
-            { (stateWith rename worldMap s).advance with process :=
-              { processWith rename worldMap s.process with world := worldMap world, mailbox := box.reset } }) inbox
-        · simp only [ite_eq_right finite]
-          rfl
-      | blocked => rfl
+      rw [show runtime.waitIn (stateWith rename worldMap s).process duration = _ from
+        compat.waitIn_eq s.process duration]
+      cases runtime.waitIn s.process duration with
+      | arrived process =>
+        simp only [WaitResult.map, prepend]
+        exact congrArg (TracedStep.prepend [.evYield]) (jump_renamed rename runtime { s with process } resume)
+      | timedOut process => rfl
+      | blocked process => rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftRename

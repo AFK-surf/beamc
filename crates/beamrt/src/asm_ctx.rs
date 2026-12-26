@@ -1562,7 +1562,7 @@ macro_rules! compiled_thunks {
                 "jne 2f",
                 "cmp qword ptr [r15 + {inbound_state}], 0",
                 "jne 2f",
-                "mov dword ptr [r15 + {peeked}], {none}",
+                "mov dword ptr [r15 + {peeked}], {end}",
                 "mov rax, {non_value}",
                 "ret",
                 "2:",
@@ -1584,7 +1584,7 @@ macro_rules! compiled_thunks {
                 node_next = const scan::NODE_NEXT,
                 next = const MAILBOX_OFFSET + scan::NEXT,
                 peeked = const MAILBOX_OFFSET + scan::PEEKED,
-                none = const scan::NONE,
+                end = const scan::END,
                 slow = sym recv_peek_on_os,
             );
             #[cfg(target_arch = "aarch64")]
@@ -1631,7 +1631,8 @@ macro_rules! compiled_thunks {
                 "add x11, x28, #{inbound_state}",
                 "ldar x11, [x11]",
                 "cbnz x11, 2f",
-                "str wzr, [x9, #{peeked}]",
+                "mov w11, #{end}",
+                "str w11, [x9, #{peeked}]",
                 "mov x0, #{non_value}",
                 "ret",
                 "2:",
@@ -1654,6 +1655,7 @@ macro_rules! compiled_thunks {
                 node_next = const scan::NODE_NEXT,
                 next = const scan::NEXT,
                 peeked = const scan::PEEKED,
+                end = const scan::END,
                 slow = sym recv_peek_on_os,
             );
         }
@@ -1680,8 +1682,8 @@ macro_rules! compiled_thunks {
                 "xor eax, eax",
                 "ret",
                 "2:",
-                "cmp ecx, {none}",
-                "je 3f",
+                "cmp ecx, {priority}",
+                "jne 3f",
                 "mov [r15 + {prio}], r10d",
                 "mov dword ptr [r15 + {peeked}], {none}",
                 "3:",
@@ -1692,6 +1694,7 @@ macro_rules! compiled_thunks {
                 ord = const MAILBOX_OFFSET + scan::ORD,
                 prio = const MAILBOX_OFFSET + scan::PRIO,
                 none = const scan::NONE,
+                priority = const scan::PRIORITY,
                 ordinary = const scan::ORDINARY,
             );
             #[cfg(target_arch = "aarch64")]
@@ -1707,8 +1710,8 @@ macro_rules! compiled_thunks {
                 "mov x0, xzr",
                 "ret",
                 "2:",
-                "cmp w10, #{none}",
-                "b.eq 3f",
+                "cmp w10, #{priority}",
+                "b.ne 3f",
                 "str w11, [x9, #{prio}]",
                 "str wzr, [x9, #{peeked}]",
                 "3:",
@@ -1719,7 +1722,7 @@ macro_rules! compiled_thunks {
                 next = const scan::NEXT,
                 ord = const scan::ORD,
                 prio = const scan::PRIO,
-                none = const scan::NONE,
+                priority = const scan::PRIORITY,
                 ordinary = const scan::ORDINARY,
             );
         }
