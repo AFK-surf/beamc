@@ -42099,14 +42099,20 @@ def mach.inline_bif.inline_call
           if b1
           then
             match arity.val with
-            | 0 => ok (some mach.inline_bif.InlineCall.SelfPid)
+            | 0 =>
+              if s.no_tables
+              then ok none
+              else ok (some mach.inline_bif.InlineCall.SelfPid)
             | _ => ok none
           else
             let b2 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "hd")
             if b2
             then
               match arity.val with
-              | 1 => ok (some mach.inline_bif.InlineCall.Hd)
+              | 1 =>
+                if s.no_tables
+                then ok none
+                else ok (some mach.inline_bif.InlineCall.Hd)
               | _ => ok none
             else
               let b3 ← Str.Insts.CoreCmpPartialEqStr.eq s4 (toStr "tl")
