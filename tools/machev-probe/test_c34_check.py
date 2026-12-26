@@ -108,6 +108,7 @@ WRONG = [  # (name, call, a clause that must be red)
     ("infinite wait times out", call("RecvWait", END, q((), (4, 5), co=4), 1, timeout=INF, polls=(BLOCK, 1)), "timed out"),
     ("no `after` times out", call("RecvWait", END, q((), (4, 5), co=4), 1, polls=(BLOCK, 1)), "timed out"),
     ("times out over an unseen message", call("RecvWait", END, q((), (4, 5, 7), co=4), 1, timeout=T5, polls=(BLOCK, 1)), "timed out"),
+    ("times out at once without a look", call("RecvWait", q((), (4,), co=4), q((), (4,), co=4), 1, timeout=T5, polls=(1,)), "timed out"),
     ("times out, the scan not reset", call("RecvWait", END, SEEN, 1, timeout=T5, polls=(BLOCK, 1)), "cursor"),
     ("wait changes a term", call("RecvWait", END, q((), (4, 5, 7), co=7, words={4: (w(40), "t9")}), 0, polls=(BLOCK, 0)), "queue"),
     ("wait returns 2", call("RecvWait", END, SEEN, 2, timeout=T5, polls=(2,)), "RecvWait result"),

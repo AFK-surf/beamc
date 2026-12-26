@@ -4725,7 +4725,9 @@ pub(crate) fn pause_recv_timer(process: &mut Process) {
 
 /// Body of `receive` waiting: 1 = a message came, 0 = timed out, [`BLOCK`] = suspend.
 /// `timeout_ms < 0` means `infinity`; 0 times out at once, without looking for new messages. What
-/// counts as come is [`crate::mailbox::MsgQueue::wait_is_over`]'s.
+/// counts as come is [`crate::mailbox::MsgQueue::wait_is_over`]'s. The poll a wait begins with, where no
+/// scan came to its end before, always suspends: also when the timer, that of the wait a message has just
+/// ended, is over ([`park_process`] then has the process run again at once).
 pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
     fetch_signals(p);
     if p.pending_exit.is_some() {
@@ -4738,13 +4740,14 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
         p.mbox.reset();
         return 0;
     }
-    if p.mbox.wait_is_over() {
+    let begins = p.mbox.wait_begins();
+    if !begins && p.mbox.wait_is_over() {
         return 1;
     }
     let sh = p.shared();
     match p.recv_timer {
         Some(g) => {
-            if sh.timed_out.load(Ordering::SeqCst) == g {
+            if !begins && sh.timed_out.load(Ordering::SeqCst) == g {
                 // The timer fired: the wheel no longer holds it.
                 p.recv_timer = None;
                 p.recv_timer_at = (0, NO_TIMER);
@@ -4759,7 +4762,8 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
                 .take()
                 .or_else(|| u64::try_from(timeout_ms).ok());
             if let Some(timeout) = timeout {
-                if timeout == 0 {
+                // (No time was left when the wait was suspended.)
+                if timeout == 0 && !begins {
                     p.mbox.reset();
                     return 0;
                 }

@@ -5,7 +5,28 @@
 
 main() ->
     [erlang:display({Case, run(Case)}) || Case <- [none, own, own_scanned, other, fetched, one, three, own_three]],
+    erlang:display({storm, storm(100)}),
     ok.
+
+%% Messages keep coming while N waits run out, so one is there each time the timer is over: every wait ends.
+storm(N) ->
+    S = self(), Stop = atomics:new(1, []),
+    Sender = spawn(fun() -> flood(S, Stop) end),
+    Ref = monitor(process, Sender),
+    Done = sleeps(N, 0),
+    atomics:put(Stop, 1, 1),
+    receive {'DOWN', Ref, _, _, _} -> Done end.
+
+flood(S, Stop) ->
+    case atomics:get(Stop, 1) of
+        0 -> S ! m, erlang:yield(), flood(S, Stop);
+        1 -> ok
+    end.
+
+sleeps(N, N) -> N;
+sleeps(N, I) -> sleep(1), drain(), sleeps(N, I + 1).
+
+drain() -> receive m -> drain() after 0 -> ok end.
 
 %% {times it was woken, messages left}
 run(Case) ->

@@ -1509,8 +1509,8 @@ def recv_check(e, stats, fail, infinity=None):
       RecvWait    (timeout) arrivals; 0 (a message came): the timeout is not 0, and either the last
                   look found none and a message is unseen, or there was no such look and one arrived
                   after the call was suspended; the queue otherwise as it was, the end forgotten;
-                  1 (timed out): the timeout is finite, and it is 0, or no message is unseen, or there
-                  was no such look; every message unseen, nothing peeked. So a timeout of 0 ends the wait whatever has arrived, as in OTP.
+                  1 (timed out): the timeout is finite, and it is 0, or the last look found none and no
+                  message is unseen, or there was no such look and the call was suspended; every message unseen, nothing peeked. So a timeout of 0 ends the wait whatever has arrived, as in OTP.
 
     The word is the thunk's: `recv_wait_impl` answers 0 where `recv_wait_body` answers 1, and 1 where
     it answers 0. This is what beamrt does, and `RowSem` as #1947 restates it with #2160's `enqueue`
@@ -1612,8 +1612,9 @@ def recv_check(e, stats, fail, infinity=None):
                      % (zero, a["end"], bool(first), new, blocked))
             want["end"] = False
         elif ret == 1:
-            if not finite or (first and a["end"] and not zero):
-                fail("C34 GATE RecvWait timed out", "finite %s, after a look that found none: %s, an unseen message: %s" % (finite, a["end"], bool(first)))
+            if not finite or not (zero or (not first if a["end"] else blocked)):
+                fail("C34 GATE RecvWait timed out", "finite %s, after a look that found none: %s, an unseen message: %s, suspended: %s"
+                     % (finite, a["end"], bool(first), blocked))
             reset()
         else:
             fail("C34 GATE RecvWait result", "returned %#x" % ret)

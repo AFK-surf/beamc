@@ -1833,16 +1833,37 @@ fn a_message_goes_before_a_timer_that_is_over() {
             call(p, beamrt_yield_thunk as *const (), [0; 3]);
         }
         scheduler::send(None, p.pid(), Eterm::small(7), false).ok().unwrap();
-        let look = |p: &mut Process, changed: &[&str]| {
+        let look = |p: &mut Process, events: &[Event], changed: &[&str]| {
             let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(1).0, 0, 0]));
-            assert_eq!((seen.events.as_slice(), seen.changed.as_slice()), (&[][..], changed));
+            assert_eq!((seen.events.as_slice(), seen.changed.as_slice()), (events, changed));
             answer
         };
-        assert_eq!(look(p, &["mailbox", "mailbox_scan", "signals"]), 0);
+        assert_eq!(look(p, &[], &["mailbox", "mailbox_scan", "signals"]), 0);
         assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
         p.mbox.advance();
-        assert_eq!(look(p, &["mailbox_scan", "recv_timer", "wait_generation"]), 1);
+        // The next is a new wait with the same timer: it suspends once before its time is up.
+        let waited = [Event::SwitchedOut(crate::process::Y_WAIT)];
+        assert_eq!(look(p, &waited, &["mailbox_scan", "recv_timer", "wait_generation"]), 1);
         assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+    });
+}
+
+/// The same where a request to suspend stopped the timer with no time left: the new wait suspends once, and
+/// then its time is up. A wait that does not begin with the poll is over at once.
+#[test]
+fn a_new_wait_with_no_time_left_suspends_once() {
+    in_a_process_alone("rt_calls::tests::a_new_wait_with_no_time_left_suspends_once", |p| {
+        furnish(p);
+        let wait = beamrt_recv_wait_thunk as *const ();
+        clear_mailbox(p);
+        p.paused_recv_ms = Some(0);
+        let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(600_000).0, 0, 0]));
+        assert_eq!((answer, seen.events.as_slice()), (1, &[Event::SwitchedOut(crate::process::Y_WAIT)][..]));
+        assert_eq!(p.paused_recv_ms, None);
+        assert_eq!(p.mbox.peek(), None);
+        p.paused_recv_ms = Some(0);
+        let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(600_000).0, 0, 0]));
+        assert_eq!((answer, seen.events.as_slice()), (1, &[][..]));
     });
 }
 
@@ -2612,9 +2633,16 @@ fn commute_body(p: &mut Process) {
         }
     }
     if !module.starts_with("control") {
-        // The messages end this wait, before a timer that is over; the next has the same timer.
+        // The messages end this wait, before a timer that is over. The next has the same timer and suspends
+        // once all the same.
         assert_eq!(scheduler::recv_wait_body(p, time), 1, "{module}:{name}: the wait");
-        assert_eq!(scheduler::recv_wait_body(p, time), if over { 0 } else { BLOCK }, "{module}:{name}: the next wait");
+        assert_eq!(scheduler::recv_wait_body(p, time), BLOCK, "{module}:{name}: the next wait");
+        // (Where the clock was stopped, the timer is a new one with the time that was left, here none.)
+        let fired = p.shared().timed_out.load(Ordering::SeqCst) == p.recv_timer.unwrap();
+        assert_eq!(fired || p.recv_timer_deadline <= scheduler::runtime().now_ms_up(), over, "{module}:{name}: its time");
+        if fired {
+            assert_eq!(scheduler::recv_wait_body(p, time), 0, "{module}:{name}: the next wait is over");
+        }
     }
 }
 

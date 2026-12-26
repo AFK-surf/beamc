@@ -1129,10 +1129,19 @@ impl MsgQueue {
             || Self::first_msg(&self.nodes, &mut ord).is_some()
     }
 
-    /// One poll of a wait, after its fetch: whether a message ends it. Only one that came since the
-    /// scan found no more, or, where the wait does not follow such a scan (a `receive` without
-    /// clauses), since the wait began: those already there do not (OTP 29.1.2). A wait that goes on
-    /// after one has ended is a new wait.
+    /// One poll of a wait, after its fetch: whether the wait begins here without a scan that found no
+    /// more before it (a `receive` without clauses, or a wait after one that a message ended). What is
+    /// in the queue now is old to it. Such a poll suspends, whatever is there.
+    pub fn wait_begins(&mut self) -> bool {
+        let begins = !matches!(self.peeked, Peeked::End) && self.waiting.is_none();
+        if begins {
+            self.waiting = Some(self.len);
+        }
+        begins
+    }
+
+    /// One poll of a wait that did not begin with it: whether a message ends it. Only one that came
+    /// since the scan found no more, or since the wait began: those already there do not (OTP 29.1.2).
     pub fn wait_is_over(&mut self) -> bool {
         if matches!(self.peeked, Peeked::End) {
             if self.has_unexamined() {
@@ -1140,7 +1149,7 @@ impl MsgQueue {
                 self.waiting = None;
                 return true;
             }
-        } else if self.len > *self.waiting.get_or_insert(self.len) {
+        } else if self.waiting.is_some_and(|len| self.len > len) {
             self.waiting = None;
             return true;
         }
@@ -1299,15 +1308,17 @@ mod tests {
     /// What ends a wait: a message that came since the scan found no more, else since the wait began.
     #[test]
     fn a_wait_is_over_when_a_message_came_since() {
+        // As `recv_wait_body`: the poll a wait begins with never ends it.
+        let poll = |q: &mut MsgQueue| !q.wait_begins() && q.wait_is_over();
         for priority in [false, true] {
             let mut q = MsgQueue::new();
             // No scan before it: what is there does not count, however often it is polled.
             q.push(m(1), priority);
-            assert!(!q.wait_is_over() && !q.wait_is_over());
+            assert!(!poll(&mut q) && !poll(&mut q));
             q.push(m(2), priority);
             q.push(m(3), priority);
             // Two that came end one wait; the next begins anew.
-            assert!(q.wait_is_over() && !q.wait_is_over());
+            assert!(poll(&mut q) && !poll(&mut q));
             q.reset();
             for i in 1..4 {
                 assert_eq!(q.peek(), Some(m(i).term));
@@ -1316,18 +1327,18 @@ mod tests {
             // One that comes between the end of the scan and the wait counts.
             assert_eq!(q.peek(), None);
             q.push(m(4), priority);
-            assert!(q.wait_is_over());
+            assert!(poll(&mut q));
             assert_eq!(q.peek(), Some(m(4).term));
             q.advance();
             assert_eq!(q.peek(), None);
-            assert!(!q.wait_is_over());
+            assert!(!poll(&mut q));
             // `loop_rec_end` with no message peeked is nothing.
             q.advance();
             q.push(m(5), priority);
-            assert!(q.wait_is_over());
+            assert!(poll(&mut q));
             // Not one that was peeked and is there still.
             assert_eq!(q.peek(), Some(m(5).term));
-            assert!(!q.wait_is_over());
+            assert!(!poll(&mut q));
         }
     }
 
