@@ -32,7 +32,7 @@ theorem exec_recvPeek (runtime : Runtime World) (p : Program) (s : State World) 
       let regs : RegFile := fun slot =>
         if message = slot then peeked.map (·.value) else s.frame.regs slot
       .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-        process := { process with mailbox := { process.mailbox with peeked } } } := rfl
+        process := { process with mailbox := process.mailbox.setPeeked peeked } } := rfl
 
 /-! ## Wait -/
 

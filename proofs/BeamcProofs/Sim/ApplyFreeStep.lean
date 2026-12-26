@@ -269,7 +269,7 @@ theorem WorldStoreApplyFree.fetches {names : Nat → String} {runtime : Runtime 
     (∀ m ∈ msgs, m.2.ApplyFree names) ∧ (∀ e, exit = some e → e.ApplyFree names) ∧ ok w' := by
   induction hf with
   | done w => exact ⟨fun _ hm => (by cases hm), fun _ he => (by cases he), hw⟩
-  | @fetch w w₁ w' f msgs exit hstep _ _ ih =>
+  | @fetch w w₁ w' f msgs exit hstep _ ih =>
     obtain ⟨hm, he, hw₁⟩ := h.fetch w pid hw
     rw [hstep.1] at hm he hw₁
     obtain ⟨im, ie, iw⟩ := ih hw₁
@@ -378,26 +378,28 @@ theorem lookIn_applyFree {runtime : Runtime World} (hw : WorldStoreApplyFree nam
     have hlook := hw.look _ _ msgs w h.2 hl
     exact ⟨mailbox_enqueueAll msgs h.1 hlook.1, hlook.2⟩
 
-/-- A poll's messages are its fetch's, and it leaves the world of that fetch or the one it began in. -/
-theorem wait_applyFree {runtime : Runtime World} (hw : WorldStoreApplyFree names runtime ok)
-    (world : World) (pid : EntityId) (duration : Option Nat) (hok : ok world) :
-    (∀ msgs, (runtime.wait world pid duration).1 = .arrived msgs → ∀ m ∈ msgs, m.2.ApplyFree names) ∧
-      (∀ msgs, (runtime.wait world pid duration).1 = .timedOut msgs →
-        ∀ m ∈ msgs, m.2.ApplyFree names) ∧
-      ok (runtime.wait world pid duration).2 := by
-  have hf := hw.fetch world pid hok
-  refine ⟨fun msgs h => ?_, fun msgs h => ?_, ?_⟩
-  · rw [Runtime.wait_arrived (Prod.ext h rfl)]; exact hf.1
-  · rw [Runtime.wait_timedOut (Prod.ext h rfl)]; exact hf.1
-  · simp only [Runtime.wait]
-    split
-    · exact hok
-    · split
-      · exact hf.2.2
-      · split <;> exact hf.2.2
-
 theorem mailbox_af_reset' {mb : Mailbox} (h : mb.ApplyFree names) : mb.reset.ApplyFree names :=
   ⟨h.1, fun _ hm => by cases hm⟩
+
+/-- What a poll of a wait leaves (`Runtime.waitIn`). -/
+theorem waitIn_applyFree {runtime : Runtime World} (hw : WorldStoreApplyFree names runtime ok)
+    {process : Process World} (h : process.mailbox.ApplyFree names ∧ ok process.world) (duration : Option Nat) :
+    (runtime.waitIn process duration).process.mailbox.ApplyFree names ∧
+      ok (runtime.waitIn process duration).process.world := by
+  unfold Runtime.waitIn
+  split
+  · exact h
+  · rename_i messages world looked
+    have came := hw.look _ _ messages world h.2 looked
+    have kept := mailbox_enqueueAll messages h.1 came.1
+    dsimp only
+    split
+    · exact ⟨⟨kept.1, kept.2⟩, came.2⟩
+    · split
+      · exact ⟨mailbox_af_reset' kept, came.2⟩
+      · split
+        · exact ⟨⟨kept.1, kept.2⟩, came.2⟩
+        · exact ⟨kept, came.2⟩
 
 
 theorem properList_applyFree :
@@ -642,17 +644,18 @@ theorem waitTimeout_applyFree {runtime : Runtime World} (hw : WorldStoreApplyFre
     by_cases h0 : duration = some 0
     · rw [if_pos h0]; exact ⟨h.1, h.2.1, mailbox_af_reset' h.2.2.1, h.2.2.2⟩
     · rw [if_neg h0]
-      have hwait := wait_applyFree hw s.process.world s.process.pid duration h.2.2.2
+      have hwait := waitIn_applyFree hw h.2.2 duration
       split
-      · rename_i msgs heq
+      · rename_i process heq
+        rw [heq] at hwait
         refine step_prepend (jump_applyFree ?_ runtime resume) _
-        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2.1 (hwait.1 msgs heq), hwait.2.2⟩
-      · rename_i msgs heq
-        split
-        · exact ⟨h.1, h.2.1, mailbox_af_reset' (mailbox_enqueueAll msgs h.2.2.1 (hwait.2.1 msgs heq)),
-            hwait.2.2⟩
-        · exact ⟨h.1, h.2.1, h.2.2.1, hwait.2.2⟩
-      · exact ⟨h.1, h.2.1, h.2.2.1, hwait.2.2⟩
+        exact ⟨h.1, h.2.1, hwait.1, hwait.2⟩
+      · rename_i process heq
+        rw [heq] at hwait
+        exact ⟨h.1, h.2.1, hwait.1, hwait.2⟩
+      · rename_i process heq
+        rw [heq] at hwait
+        exact ⟨h.1, h.2.1, hwait.1, hwait.2⟩
 
 /-! ## The program's static operands -/
 

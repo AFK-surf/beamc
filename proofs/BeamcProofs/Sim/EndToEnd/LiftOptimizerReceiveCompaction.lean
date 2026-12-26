@@ -138,31 +138,32 @@ private theorem compacted_exec_wait (runtime : Runtime World) (before after : Pr
   by_cases zero : ticks = some 0
   · subst ticks
     simp [execWait, waitTimeout, waitExpires, valid, relocateReceiveStep, State.atPc, State.advance]
-  · rcases wait : runtime.wait state.process.world state.process.pid ticks with ⟨outcome, world⟩
-    cases outcome with
-    | blocked =>
+  · cases wait : runtime.waitIn state.process ticks with
+    | blocked process =>
       simp [execWait, waitTimeout, valid, zero, wait, relocateReceiveStep, State.atPc]
-    | timedOut messages =>
-      cases ticks <;>
+    | timedOut process =>
+      cases ticks with
+      | none => exact absurd wait Runtime.waitIn_forever
+      | some ticks =>
         simp [execWait, waitTimeout, valid, zero, wait, waitExpires, relocateReceiveStep,
           State.atPc, State.advance]
-    | arrived messages =>
+    | arrived process =>
       have expiry : waitExpires runtime state value = false := by
         cases ticks <;> simp_all [waitExpires]
       have left : waitTimeout runtime state state.advance.frame.point.pc value =
-          .next [.evYield] (recvArrivedState state messages world) := by
+          .next [.evYield] (recvArrivedState state process) := by
         simp [waitTimeout, valid, zero, wait, jump, State.atPc, State.advance,
           recvArrivedState, TracedStep.prepend]
       have right : waitTimeout runtime (state.atPc newPc) (state.atPc newPc).advance.frame.point.pc value =
-          .next [.evYield] (recvArrivedState (state.atPc newPc) messages world) := by
+          .next [.evYield] (recvArrivedState (state.atPc newPc) process) := by
         simp [waitTimeout, valid, zero, wait, jump, State.atPc, State.advance,
           recvArrivedState, TracedStep.prepend]
       have sameExpiry : waitExpires runtime (state.atPc newPc) value = false := expiry
-      change before.fetch (recvArrivedState state messages world).frame.point = _ at beforeResume
-      change after.fetch (recvArrivedState (state.atPc newPc) messages world).frame.point = _ at afterResume
+      change before.fetch (recvArrivedState state process).frame.point = _ at beforeResume
+      change after.fetch (recvArrivedState (state.atPc newPc) process).frame.point = _ at afterResume
       simp only [execWait, left, right, valid, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
         expiry, sameExpiry, beforeResume, afterResume]
-      exact transfer (recvArrivedState state messages world) rfl [.evYield]
+      exact transfer (recvArrivedState state process) rfl [.evYield]
 
 /-- A linked production LOOP_REC still records the same message and flag,
 then takes the same presence arm with the same edge bindings and charge. -/

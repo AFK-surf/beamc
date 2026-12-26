@@ -1515,9 +1515,8 @@ def recv_check(e, stats, fail, infinity=None):
                   arrived, as in OTP.
 
     The word is the thunk's: `recv_wait_impl` answers 0 where `recv_wait_body` answers 1, and 1 where
-    it answers 0. This is what beamrt does, and `RowSem` as #1947 restates it with #2160's `enqueue`
-    and the timeout of 0 tested before the messages. The rows before those have no step for the
-    cases counted under `c34-row:`."""
+    it answers 0. This is what beamrt does and what `RowSem` says. The cases counted under `c34-row:` are
+    those `RowSem` had no step for before #1947; `C34_NEED` keeps them reached."""
     c = e["callee"]
     qa, qb = e["pre"].get("mq"), e["post"].get("mq")
     if qa is None or qb is None:

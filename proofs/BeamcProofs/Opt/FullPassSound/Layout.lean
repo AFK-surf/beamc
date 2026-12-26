@@ -623,18 +623,11 @@ theorem PcLayout.waitTimeout (layout : PcLayout) (runtime : Runtime World) (stat
       resume ≤ state.frame.point.pc) :
     FullMachine.waitTimeout runtime (layout.state state) (layout state.currentModule resume) timeout =
       layout.result (FullMachine.waitTimeout runtime state resume timeout) := by
-  have sameWait (duration : Option Nat) :
-      runtime.wait (layout.state state).process.world (layout.state state).process.pid duration =
-        runtime.wait state.process.world state.process.pid duration := rfl
-  have resetMailbox (process : Process World) (events : Trace) :
-      let next := { state with process }
-      let reset := { process with mailbox := process.mailbox.reset }
-      TracedStep.next events { (layout.state next).advance with process := reset } =
-        layout.result (TracedStep.next events { next.advance with process := reset }) :=
-    congrArg (fun next => TracedStep.next events
-      { next with process := { process with mailbox := process.mailbox.reset } })
-      (layout.advance { state with process } adjacent)
-  simp only [FullMachine.waitTimeout, sameWait]
+  have advances (process : Process World) (events : Trace) :
+      TracedStep.next events { (layout.state state).advance with process } =
+        layout.result (TracedStep.next events { state.advance with process }) :=
+    congrArg (fun next : State World => TracedStep.next events { next with process }) (layout.advance state adjacent)
+  simp only [FullMachine.waitTimeout]
   cases FullMachine.timeoutValue runtime timeout with
   | none =>
     exact layout.raise
@@ -642,27 +635,16 @@ theorem PcLayout.waitTimeout (layout : PcLayout) (runtime : Runtime World) (stat
   | some duration =>
     by_cases immediate : duration = some 0
     · simp only [ite_eq_left immediate]
-      exact resetMailbox state.process []
+      exact advances { state.process with mailbox := state.process.mailbox.reset } []
     · simp only [ite_eq_right immediate]
-      cases waited : runtime.wait state.process.world state.process.pid duration with
-      | mk outcome world =>
-        simp only [waited]
-        cases outcome with
-        | blocked => rfl
-        | timedOut messages =>
-          by_cases finite : duration.isSome
-          · simp only [ite_eq_left finite]
-            let mailbox := messages.foldl (fun mb (priority, message) => mb.enqueue priority message)
-              state.process.mailbox
-            exact resetMailbox { state.process with world, mailbox } [.evYield]
-          · simp only [ite_eq_right finite]
-            rfl
-        | arrived messages =>
-          let mailbox := messages.foldl (fun mb (priority, message) => mb.enqueue priority message)
-            state.process.mailbox
-          let next := { state with process := { state.process with world, mailbox } }
-          rw [layout.prepend]
-          exact congrArg (TracedStep.prepend [.evYield]) (layout.jump runtime next resume direction)
+      rw [show runtime.waitIn (layout.state state).process duration = runtime.waitIn state.process duration from rfl]
+      cases runtime.waitIn state.process duration with
+      | blocked process => rfl
+      | timedOut process => exact advances process [.evYield]
+      | arrived process =>
+        dsimp only
+        rw [layout.prepend]
+        exact congrArg (TracedStep.prepend [.evYield]) (layout.jump runtime { state with process } resume direction)
 
 /-- Closure identities and arities come from the linked function table.
 Only the executable PC moves with the new layout. -/

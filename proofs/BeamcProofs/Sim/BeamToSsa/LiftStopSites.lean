@@ -65,20 +65,19 @@ theorem return_single_exit {runtime : Runtime World} {source : SourceProgram}
       returnValue, returnValues, readyEmpty]
 
 private theorem wait_blocked {runtime : Runtime World} {s : State World} {resume : Nat}
-    {timeout : FullVal} {duration : Option Nat} {world : World}
-    (parsed : timeoutValue runtime timeout = some duration)
-    (empty : s.process.mailbox.peek = none) (nonzero : duration ≠ some 0)
-    (waited : runtime.wait s.process.world s.process.pid duration = (.blocked, world)) :
+    {timeout : FullVal} {duration : Option Nat} {process : Process World}
+    (parsed : timeoutValue runtime timeout = some duration) (nonzero : duration ≠ some 0)
+    (waited : runtime.waitIn s.process duration = .blocked process) :
     waitTimeout runtime s resume timeout =
-      .blocked [.evYield] { s with process := { s.process with world } } := by
-  simp [waitTimeout, parsed, empty, nonzero, waited]
+      .blocked [.evYield] { s with process } := by
+  simp [waitTimeout, parsed, nonzero, waited]
 
 /-- WAIT and WAIT_TIMEOUT suspend on the runtime's actual blocked reply.
 The linked receive-control PC may differ from the source resume PC. -/
 theorem wait_suspended {runtime : Runtime World} {source : SourceProgram} {target : LiftSsaExt.Program}
     {core : BeamcCore.Opt.ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t ready : State World} {setup : Trace}
     {arg : FullBeam.Src} {operand : FullSsa.Operand} {sourceResume targetResume : Nat}
-    {timeout : FullVal} {duration : Option Nat} {world : World}
+    {timeout : FullVal} {duration : Option Nat} {process : Process World}
     (related : StatesAgree core target s t)
     (prelude : LiftBranchTrace.Prefix runtime target t ready setup)
     (sourceAt : source.fetch s.frame.point = some (.reference (.waitTimeout sourceResume arg)))
@@ -86,25 +85,23 @@ theorem wait_suspended {runtime : Runtime World} {source : SourceProgram} {targe
     (readSource : arg.read s.frame.regs = some timeout)
     (readTarget : operand.read ready.frame.regs = some timeout)
     (parsed : timeoutValue runtime timeout = some duration)
-    (empty : s.process.mailbox.peek = none) (nonzero : duration ≠ some 0)
-    (waited : runtime.wait s.process.world s.process.pid duration = (.blocked, world)) :
+    (nonzero : duration ≠ some 0) (waited : runtime.waitIn s.process duration = .blocked process) :
     StopSite runtime target t (LiftGuard.sourceStep runtime source s) := by
-  have mailboxEq : ready.process.mailbox = s.process.mailbox := by
-    rw [prelude.process]
-    exact (congrArg Process.mailbox related.process).symm
-  have worldEq : ready.process.world = s.process.world := by
-    rw [prelude.process]
-    exact (congrArg Process.world related.process).symm
-  have pidEq : ready.process.pid = s.process.pid := by
-    rw [prelude.process]
-    exact (congrArg Process.pid related.process).symm
+  have readied : ready.process = { s.process with reds := ready.process.reds } :=
+    prelude.process.trans
+      (congrArg (fun p : Process World => { p with reds := ready.process.reds }) related.process).symm
+  have waitedReady : runtime.waitIn ready.process duration =
+      .blocked { process with reds := ready.process.reds } :=
+    (congrArg (fun p => runtime.waitIn p duration) readied).trans
+      ((Runtime.waitIn_setReds runtime s.process ready.process.reds duration).trans
+        (congrArg (WaitResult.map fun p : Process World => { p with reds := ready.process.reds }) waited))
   rw [source_fetch_reference runtime source s sourceAt]
-  simp only [FullBeam.exec, readSource, wait_blocked parsed empty nonzero waited]
-  refine .blocked (resumed := { ready with process := { ready.process with world } })
+  simp only [FullBeam.exec, readSource, wait_blocked parsed nonzero waited]
+  refine .blocked (resumed := { ready with process := { process with reds := ready.process.reds } })
     prelude.steps prelude.silent ?_ rfl
   rw [LiftSsaExt.step_of_fetch runtime target ready targetAt]
   simp only [LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm, readTarget]
-  exact wait_blocked parsed (by rwa [mailboxEq]) nonzero (by rwa [worldEq, pidEq])
+  exact wait_blocked parsed nonzero waitedReady
 
 /-- The episode ends at the same uncaught exception after traversing
 the actual saved continuations and comparing the call or primitive events. -/

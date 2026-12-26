@@ -30,18 +30,16 @@ because beamrt decides at the fetch: `process_flag(trap_exit, true)` turns a que
 message for the side that has not fetched it yet; `unlink/1`, `demonitor/1,2` and `unalias/1` likewise.
 **None of these may be admitted for a call that returns into compiled code under this clause.**
 
-**Of `Runtime.look` and `Runtime.expired` too**: a `Fetches` step says that the next look finds the
-messages of the fetch first (`Runtime.Drains`) and that no wait has timed out in the world it leaves.
-So the clause also says that the call leaves the next look in step on both sides, and that it does
-not make a wait time out. Both hold of a call that keeps the rule: it takes nothing from the queue or
-the mailbox, and only a wait's own poll answers "timed out".
+**Of `Runtime.look` too**: a `Fetches` step says that the next look finds the messages of the fetch first
+(`Runtime.Drains`). So the clause also says that the call leaves the next look in step on both sides. It holds of
+a call that keeps the rule: it takes nothing from the queue or the mailbox.
 
 **What a fetch and a `World` are here:**
 * **a signal another process sends is the fetch's, never the call's**: a world has every such signal
   from the start, the ones sent later or during the call too, in the batches beamrt's drains take in
   this run, and a call moves none to another batch. A drain that finds the queue empty takes an empty
   batch, and the world moves past it. A batch can be fetched from the point of the run where its drain
-  is (after which BIF, send and wait requests); a fetch asked earlier brings nothing and leaves the
+  is (after which BIF and send requests and looks); a fetch asked earlier brings nothing and leaves the
   world as it is. The batch of a drain inside a call counts as before that call: it can be fetched
   from the call's `w` (`ArrivalsOk.exitFetched` asks for this). `Runtime.pendingExit` agrees: an exit
   that ends the process inside a call from `w` is in `w`'s next batch. (If the call brought the
@@ -150,8 +148,8 @@ theorem Runtime.commuteWitness_fetchCommute {pid : EntityId} {commutes : Nat →
   generalize (none : Option FullVal) = exit at h ⊢
   induction h with
   | done => exact .done _
-  | @fetch w w₁ w' f msgs exit hf _ _ ih =>
-    refine .fetch ?_ (fun _ => rfl) ih
+  | @fetch w w₁ w' f msgs exit hf _ ih =>
+    refine .fetch ?_ ih
     obtain ⟨waits, n⟩ := w
     replace hf := hf.1
     cases waits <;> (cases hf; exact ⟨rfl, rfl⟩)

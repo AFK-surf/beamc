@@ -665,7 +665,7 @@ def noFuns : FunSignatures := fun _ _ => none
 def enteredF0 (entry : Nat) (args : List FullVal) (process : Process Unit) (s : X86St) : Prop :=
   s.pc = entry ∧ x86BootRet s = bootRetBV ∧ (∀ v ∈ args, ValidEntryValue noFuns v) ∧
     BootEnteredX86 abiReal noLiterals args process s ∧ args.length ≤ maxEntryArgs ∧
-    process.mailbox.peeked = none
+    process.mailbox.peeked = none ∧ process.mailbox.since = none
 
 open BootArgsHeap in
 def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
@@ -678,7 +678,7 @@ def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
   entered_args h := h.2.2.2.2.1
   entered_fresh h := h.2.2.2.2.2
   nonempty entry args process covered := by
-    obtain ⟨len, valid, ⟨sizes, fits, total⟩, empty, unpeeked⟩ := covered
+    obtain ⟨len, valid, ⟨sizes, fits, total⟩, empty, fresh⟩ := covered
     obtain ⟨specs, lays, sz⟩ := specs_of_fits fits
     have hl := encArgs_length specs youngBase
     have sum : (specs.map ArgSpec.size).sum ≤ maxBootArgWords := by rw [sz]; exact total
@@ -687,7 +687,7 @@ def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
     let e := encArgs specs youngBase
     refine ⟨bootState entry (e.1.map fun r => BitVec.ofNat 64 r.toNat)
         (e.2.map fun w => BitVec.ofNat 64 w.toNat), rfl, bootState_ret _ _ _, valid, ?_, len,
-        unpeeked⟩
+        fresh⟩
     refine bootEntered args _ e.2 (by rw [hl.1]; omega) (by simp [e, hl.2, speclen]) len
       (fun h words i hi => ?_) process empty entry
     have all := encArgs_repr h lays youngBase (by unfold youngBase; omega)
@@ -781,7 +781,7 @@ def process0 : Process Unit := ⟨⟨0, 0, 0, 0⟩, 0, #[], {}, ()⟩
 /-- **R10 (a).** F0's `f0/0` export (`31 32 0`, x-entry 342) boots with no arguments. -/
 theorem f0_boots : ∃ native, modelF0.boot objF0 ⟨31, 32, []⟩ process0 native :=
   exportBootF0.boot_nonempty (img := objF0) (call := ⟨31, 32, []⟩) (entry := 342)
-    (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl rfl) (by decide)
+    (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl rfl rfl) (by decide)
 
 /-- The C item's non-vacuity: G1 holds with a top-level binary argument (`<<"a">>`, a heap
 binary). F0 exports no function of arity 1, so this is the entry state, not a boot of F0. -/

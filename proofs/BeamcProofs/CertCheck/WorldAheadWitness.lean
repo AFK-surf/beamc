@@ -140,7 +140,7 @@ theorem ahead_witness (abi : Abi) (mem : Memory) :
   have yield : RowSat Arch.x86 abi progW Runtime.commuteWitness
       (fun runtime w pid msgs exit w' => runtime.Fetches pid w msgs exit w') yieldRowW (machW mem) [.evYield] σ₁ :=
     afterCall_rowSat (w₁ := (true, 0)) rfl rfl (.cons fullRepr_nil .nil) ⟨rfl, rfl⟩
-      (.fetch (msgs := []) (f := { messages := [(false, .nil)] }) ⟨rfl, rfl⟩ (fun _ => rfl) (.done _))
+      (.fetch (msgs := []) (f := { messages := [(false, .nil)] }) ⟨rfl, rfl⟩ (.done _))
   have ahead₁ : Ahead Runtime.commuteWitness Arch.x86 progW (srcW 0) σ₁ :=
     Ahead.row (fun h => h) (fc _) start yield rfl
       (fun h => absurd h (AbiRow.not_touchesBuf (fun _ => rfl) (Nat.zero_le _))) rfl

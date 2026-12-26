@@ -365,12 +365,13 @@ structure FuzzWorld where
   pending : List (Bool × FullVal) := []
   /-- What `erlang:send_after/3` sends to this process, with the times asked for, earliest first. Only a wait brings
   it: a poll that finds nothing, then, unless the wait's own timeout is shorter than that time, a second poll with
-  the earliest message. Time passes nowhere else, so a program's timeouts have to be far from its messages' times. A
-  look starts the next wait: a clauseless `receive after` right after a timed-out wait, with no look between, is not
-  modelled. -/
+  the earliest message. Time passes nowhere else, so a program's timeouts have to be far from its messages' times.
+  A wait that no scan preceded (a clauseless `receive after`) begins with a poll of its own (`Runtime.waitIn`). -/
   later : List (Int × FullVal) := []
-  /-- The last fetch brought nothing: a timed wait ends at once, unless a message of `later` comes before. -/
+  /-- The last look found nothing: a timed wait ends at once, unless a message of `later` comes before. -/
   idle : Bool := false
+  /-- The process was suspended until the next message of `later` (`runKeep`): the next look finds it. -/
+  woken : Bool := false
   nextRef : Nat := 1
   /-- OTP's answers to this module's pure BIF calls, in call order (`SF_BIF_ANSWERS`). The
   run takes the k-th answer for the k-th call; `runLine` then checks that each answer was
@@ -384,11 +385,11 @@ structure FuzzWorld where
   the runtime answers from the loaded program (F0's builtins, `Spec/F0Builtins.lean`). -/
   modules : List (Nat × List (Nat × Nat)) := []
 
-/-- A wait's poll: what was sent before, or, after a poll that found nothing, the next message of `later`. -/
-def FuzzWorld.fetch (world : FuzzWorld) : Fetched × FuzzWorld :=
-  match world.pending, world.idle, world.later with
-  | [], true, (_, msg) :: rest => ({ messages := [(false, msg)] }, { world with later := rest, idle := false })
-  | pending, _, _ => ({ messages := pending }, { world with pending := [], idle := pending.isEmpty })
+/-- A look: what was sent before, or, once the process was suspended for it, the next message of `later`. -/
+def FuzzWorld.look (world : FuzzWorld) : List (Bool × FullVal) × FuzzWorld :=
+  match world.pending, world.woken, world.later with
+  | [], true, (_, msg) :: rest => ([(false, msg)], { world with later := rest, idle := false, woken := false })
+  | pending, _, _ => (pending, { world with pending := [], idle := pending.isEmpty, woken := false })
 
 /-- The poll that left `world` found nothing, and no message of `later` comes within `ms`. -/
 def FuzzWorld.expired (world : FuzzWorld) (ms : Nat) : Bool :=
@@ -844,8 +845,9 @@ private def uniqueOpcodes (m : BeamModule) : String :=
   ",".intercalate ((ops.toArray.qsort (· < ·)).toList.map toString)
 
 /-- `TracedStep.run` that also returns the last state before the result and stops after a
-step whose oracle answer was a halted speculation. A suspended wait that a message of `later` will end is polled
-again, as the scheduler does. -/
+step whose oracle answer was a halted speculation. A suspended wait is polled again, as the scheduler does: after the
+poll a wait begins with, which suspends whatever the time, as it is; after a later one with the next message of `later`
+there (`woken`), or not at all where none is left. -/
 private def runKeep (step : State FuzzWorld → TracedStep (State FuzzWorld)) :
     Nat → State FuzzWorld → Trace × Option (Final ⊕ State FuzzWorld) × State FuzzWorld
   | 0, s => ([], some (.inr s), s)
@@ -854,9 +856,11 @@ private def runKeep (step : State FuzzWorld → TracedStep (State FuzzWorld)) :
     | .stuck => ([], none, s)
     | .done tr final => (tr, some (.inl final), s)
     | .blocked tr suspended =>
-      if suspended.process.world.later.isEmpty then (tr, some (.inr suspended), suspended)
+      if suspended.process.world.later.isEmpty && s.process.mailbox.since.isSome then (tr, some (.inr suspended), suspended)
       else
-        let (rest, result, last) := runKeep step fuel suspended
+        let woken := s.process.mailbox.since.isSome
+        let (rest, result, last) := runKeep step fuel
+          { suspended with process := { suspended.process with world := { suspended.process.world with woken } } }
         (tr ++ rest, result, last)
     | .next tr s' =>
       if s'.process.world.halted then (tr, some (.inr s'), s')
@@ -1003,9 +1007,8 @@ private def runLine (recorded : List (String × String)) (line : String) : Strin
               (.returned msg, { world with pending := world.pending ++ [(false, msg)] })
             else (.returned msg, world)
           | _ => (.raised badargExc, world)
-        fetch := fun world _ => world.fetch
         expired := fun world _ ms => world.expired ms
-        look := fun world _ => some (world.pending, { world with pending := [], idle := false })
+        look := fun world _ => some world.look
       }
       -- `SourceBoot` looks the entry up in `source.tables.exports`.
       match program.tables.exports modAtom funAtom entryArgs.length with

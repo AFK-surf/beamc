@@ -1307,7 +1307,7 @@ def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : 
   match timeoutValue runtime value with
   | some (some ticks) =>
     if ticks = 0 then true
-    else match (runtime.wait s.process.world s.process.pid (some ticks)).1 with
+    else match runtime.waitIn s.process (some ticks) with
       | .timedOut _ => true
       | _ => false
   | _ => false
@@ -1362,7 +1362,7 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     let regs : RegFile := fun slot =>
       if message = slot then peeked.map (·.value) else s.frame.regs slot
     .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-      process := { process with mailbox := { process.mailbox with peeked } } }
+      process := { process with mailbox := process.mailbox.setPeeked peeked } }
   | .recvWait duration timedOut =>
     match duration.read s.frame.regs with
     | some value => execWait runtime p s value (some timedOut)

@@ -615,7 +615,7 @@ def enteredF0L (lam : LamTable) (entry : Nat) (args : List FullVal)
     (process : Process Unit) (s : X86St) : Prop :=
   s.pc = entry ∧ x86BootRet s = bootRetBV ∧ (∀ v ∈ args, ValidEntryValue noFuns v) ∧
     BootEnteredX86 abiReal (litsOf lam) args process s ∧ args.length ≤ maxEntryArgs ∧
-    process.mailbox.peeked = none
+    process.mailbox.peeked = none ∧ process.mailbox.since = none
 
 open BootArgsHeap in
 noncomputable def exportBootF0L (lam : LamTable) :
@@ -629,7 +629,7 @@ noncomputable def exportBootF0L (lam : LamTable) :
   entered_args h := h.2.2.2.2.1
   entered_fresh h := h.2.2.2.2.2
   nonempty entry args process covered := by
-    obtain ⟨len, valid, ⟨sizes, fits, total⟩, empty, unpeeked⟩ := covered
+    obtain ⟨len, valid, ⟨sizes, fits, total⟩, empty, fresh⟩ := covered
     obtain ⟨specs, lays, sz⟩ := specs_of_fits fits
     have hl := encArgs_length specs youngBase
     have sum : (specs.map ArgSpec.size).sum ≤ maxBootArgWords := by rw [sz]; exact total
@@ -638,7 +638,7 @@ noncomputable def exportBootF0L (lam : LamTable) :
     let e := encArgs specs youngBase
     refine ⟨bootStateL entry (e.1.map fun r => BitVec.ofNat 64 r.toNat)
         (e.2.map fun w => BitVec.ofNat 64 w.toNat), rfl, bootStateL_ret _ _ _, valid, ?_, len,
-        unpeeked⟩
+        fresh⟩
     refine bootEnteredL lam args _ e.2 (by rw [hl.1]; omega) (by simp [e, hl.2, speclen]) len
       (fun h words i hi => ?_) process empty entry
     have all := encArgs_repr h lays youngBase (by unfold youngBase; omega)
@@ -747,6 +747,6 @@ theorem linkData_nondegenerate :
 /-- The F0L sample's `f/0` export boots with no arguments (its x-entry 358). -/
 theorem f0lit_boots : ∃ native, modelF0L.boot objF0L ⟨31, 32, []⟩ process0 native :=
   (exportBootF0L objF0L.lambdaCode).boot_nonempty (img := objF0L) (call := ⟨31, 32, []⟩) (entry := 358)
-    (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl rfl) (by decide)
+    (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl rfl rfl) (by decide)
 
 end BeamcProofs.Top.LinkDataWitness
