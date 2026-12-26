@@ -458,6 +458,112 @@ theorem exitBuiltin : loweredLive.exports 25 21 1 = .builtin := by
   rw [hn]
   simp [BeamcProofs.Top.linkExternal, exit_builtin]
 
+private theorem deref_error :
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "error" = .ok (toStr "error") := by
+  have l1 : (toStr "error").val = beamc_core.utf8Bytes "error" := by
+    decide +kernel
+  unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
+  rw [dif_pos (by rw [← l1]; exact (toStr "error").property)]
+  congr 1
+  apply Slice.ext
+  rw [Slice.from_val]
+  exact l1.symm
+
+/-- `erlang:error/1` is a builtin of `linkF0` (the program's table has the atom `error`, 3). -/
+theorem error_builtin1 : linkF0.builtin 25 3 1 = true := by
+  refine (linkF0_bifTable 25 3 1).mpr ⟨⟨toStr "erlang", toStr "error", 1#u32,
+    ⟨"erlang", "error", rfl, by decide, by decide, deref_erlang, deref_error⟩,
+    .inl (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩, ?_, ?_⟩
+  · rintro ⟨-, hf, -⟩
+    revert hf; decide
+  · exact BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.not_bootFirstN_of_shadowedN
+      ⟨toStr "erlang", toStr "error", 1#u32,
+        ⟨"erlang", "error", rfl, by decide, by decide, deref_erlang, deref_error⟩,
+        BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
+          (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩
+
+theorem errorBuiltin1 : loweredLive.exports 25 3 1 = .builtin := by
+  show (match (programLink (funIndex := none) (lowOf stF0)).exportId 25 3 1 with
+    | some _ => code0.exports 25 3 1
+    | none => BeamcProofs.Top.linkExternal linkF0 25 3 1) = _
+  have hn : (programLink (funIndex := none) (lowOf stF0)).exportId 25 3 1 = none := by decide
+  rw [hn]
+  simp [BeamcProofs.Top.linkExternal, error_builtin1]
+
+/-- `erlang:error/2` is a builtin of `linkF0` (the program's table has the atom `error`, 3). -/
+theorem error_builtin2 : linkF0.builtin 25 3 2 = true := by
+  refine (linkF0_bifTable 25 3 2).mpr ⟨⟨toStr "erlang", toStr "error", 2#u32,
+    ⟨"erlang", "error", rfl, by decide, by decide, deref_erlang, deref_error⟩,
+    .inl (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩, ?_, ?_⟩
+  · rintro ⟨-, hf, -⟩
+    revert hf; decide
+  · exact BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.not_bootFirstN_of_shadowedN
+      ⟨toStr "erlang", toStr "error", 2#u32,
+        ⟨"erlang", "error", rfl, by decide, by decide, deref_erlang, deref_error⟩,
+        BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
+          (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩
+
+theorem errorBuiltin2 : loweredLive.exports 25 3 2 = .builtin := by
+  show (match (programLink (funIndex := none) (lowOf stF0)).exportId 25 3 2 with
+    | some _ => code0.exports 25 3 2
+    | none => BeamcProofs.Top.linkExternal linkF0 25 3 2) = _
+  have hn : (programLink (funIndex := none) (lowOf stF0)).exportId 25 3 2 = none := by decide
+  rw [hn]
+  simp [BeamcProofs.Top.linkExternal, error_builtin2]
+
+/-- `erlang:error/3` is a builtin of `linkF0` (the program's table has the atom `error`, 3). -/
+theorem error_builtin3 : linkF0.builtin 25 3 3 = true := by
+  refine (linkF0_bifTable 25 3 3).mpr ⟨⟨toStr "erlang", toStr "error", 3#u32,
+    ⟨"erlang", "error", rfl, by decide, by decide, deref_erlang, deref_error⟩,
+    .inl (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩, ?_, ?_⟩
+  · rintro ⟨-, hf, -⟩
+    revert hf; decide
+  · exact BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.not_bootFirstN_of_shadowedN
+      ⟨toStr "erlang", toStr "error", 3#u32,
+        ⟨"erlang", "error", rfl, by decide, by decide, deref_erlang, deref_error⟩,
+        BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
+          (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩
+
+theorem errorBuiltin3 : loweredLive.exports 25 3 3 = .builtin := by
+  show (match (programLink (funIndex := none) (lowOf stF0)).exportId 25 3 3 with
+    | some _ => code0.exports 25 3 3
+    | none => BeamcProofs.Top.linkExternal linkF0 25 3 3) = _
+  have hn : (programLink (funIndex := none) (lowOf stF0)).exportId 25 3 3 = none := by decide
+  rw [hn]
+  simp [BeamcProofs.Top.linkExternal, error_builtin3]
+
+private theorem deref_throw :
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "throw" = .ok (toStr "throw") := by
+  have l1 : (toStr "throw").val = beamc_core.utf8Bytes "throw" := by
+    decide +kernel
+  unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
+  rw [dif_pos (by rw [← l1]; exact (toStr "throw").property)]
+  congr 1
+  apply Slice.ext
+  rw [Slice.from_val]
+  exact l1.symm
+
+/-- `erlang:throw/1` is a builtin of `linkF0` (the program's table has the atom `throw`, 22). -/
+theorem throw_builtin : linkF0.builtin 25 22 1 = true := by
+  refine (linkF0_bifTable 25 22 1).mpr ⟨⟨toStr "erlang", toStr "throw", 1#u32,
+    ⟨"erlang", "throw", rfl, by decide, by decide, deref_erlang, deref_throw⟩,
+    .inl (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩, ?_, ?_⟩
+  · rintro ⟨-, hf, -⟩
+    revert hf; decide
+  · exact BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.not_bootFirstN_of_shadowedN
+      ⟨toStr "erlang", toStr "throw", 1#u32,
+        ⟨"erlang", "throw", rfl, by decide, by decide, deref_erlang, deref_throw⟩,
+        BeamcProofs.Sim.BeamToSsa.LiftExportShadowed.export_shadowed_mode_of_resolves
+          (BeamcProofs.Sim.BeamToSsa.LiftBifSearch.resolves_of_search (by decide +kernel))⟩
+
+theorem throwBuiltin : loweredLive.exports 25 22 1 = .builtin := by
+  show (match (programLink (funIndex := none) (lowOf stF0)).exportId 25 22 1 with
+    | some _ => code0.exports 25 22 1
+    | none => BeamcProofs.Top.linkExternal linkF0 25 22 1) = _
+  have hn : (programLink (funIndex := none) (lowOf stF0)).exportId 25 22 1 = none := by decide
+  rw [hn]
+  simp [BeamcProofs.Top.linkExternal, throw_builtin]
+
 open FullSsa in
 theorem safeLive (runtime : Runtime Unit) :
     SafeFrom (FullSsa.step runtime loweredLive) (State.initial ⟨31, 4⟩ processMI []) := by

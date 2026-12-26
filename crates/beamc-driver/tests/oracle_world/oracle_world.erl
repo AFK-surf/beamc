@@ -18,7 +18,7 @@ main() ->
             %% not in the first process: OTP's traps exits
             {P, Ref} = spawn_monitor(fun() ->
                                              module_info_cases(), display_cases(), halt_badarg_cases(), load_nif_cases(),
-                                             nif_error_cases(), exit_cases(), monotonic_time_cases(),
+                                             nif_error_cases(), exit_cases(), error_cases(), throw_cases(), atom_to_list_cases(), exact_cases(), monotonic_time_cases(),
                                              table_cases(), alias_cases(), system_time_cases(),
                                              remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), get_cases(),
                                              whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), send_cases(), wait_cases()
@@ -54,6 +54,13 @@ s(display, [T]) -> R = erlang:display(T), id(R);
 s(halt, [S, O]) -> R = erlang:halt(S, O), id(R);
 s(nif_error, [T]) -> R = erlang:nif_error(T), id(R);
 s(exit, [T]) -> R = erlang:exit(T), id(R);
+s(error, [T]) -> R = erlang:error(T), id(R);
+s(error, [T, As]) -> R = erlang:error(T, As), id(R);
+s(error, [T, As, O]) -> R = erlang:error(T, As, O), id(R);
+s(throw, [T]) -> R = erlang:throw(T), id(R);
+s(atom_to_list, [A]) -> R = erlang:atom_to_list(A), id(R);
+s('=:=', [X, Y]) -> R = erlang:'=:='(X, Y), id(R);
+s('=/=', [X, Y]) -> R = erlang:'=/='(X, Y), id(R);
 s(monotonic_time, [U]) -> R = erlang:monotonic_time(U), id(R);
 s(whereis, [N]) -> R = ets:whereis(N), id(R);
 s(safe_fixtable, [T, B]) -> R = ets:safe_fixtable(T, B), id(R);
@@ -82,6 +89,13 @@ t(display, [T]) -> erlang:display(T);
 t(halt, [S, O]) -> erlang:halt(S, O);
 t(nif_error, [T]) -> erlang:nif_error(T);
 t(exit, [T]) -> erlang:exit(T);
+t(error, [T]) -> erlang:error(T);
+t(error, [T, As]) -> erlang:error(T, As);
+t(error, [T, As, O]) -> erlang:error(T, As, O);
+t(throw, [T]) -> erlang:throw(T);
+t(atom_to_list, [A]) -> erlang:atom_to_list(A);
+t('=:=', [X, Y]) -> erlang:'=:='(X, Y);
+t('=/=', [X, Y]) -> erlang:'=/='(X, Y);
 t(monotonic_time, [U]) -> erlang:monotonic_time(U);
 t(whereis, [N]) -> ets:whereis(N);
 t(safe_fixtable, [T, B]) -> ets:safe_fixtable(T, B);
@@ -187,6 +201,48 @@ nif_error_cases() ->
      end || {Label, T} <- [{atom, undef}, {tuple, {not_loaded, [{line, 1}]}}, {string, "text"}, {big_list, Big}], Form <- [s, t, a]].
 
 top(T, Reason, [{M, F, As, Info} | _]) -> {Reason =:= T, M, F, As =:= [T], Info}.
+
+%% error/1,2,3: the class, the reason, and the top of the trace, which is the caller's frame: with the arguments
+%% error/2,3 are given in place of the arity if they are a list, and the error_info of error/3's options
+error_cases() ->
+    Info = {error_info, #{cause => #{1 => "why"}, module => ?MODULE}},
+    Cases = [{"erlang:error/1", [{atom, [undef]}, {tuple, [{badmatch, [1]}]}, {string, ["text"]}, {big_list, [seq(1, 1000)]}, {map, [#{a => 1.5}]}]},
+             {"erlang:error/2", [{args, [badarg, [a, {b}, "c"]]}, {no_args, [badarg, []]}, {none, [badarg, none]}, {big, [seq(1, 1000), [seq(1, 1000)]]},
+                                 {improper, [badarg, [a | b]]}, {not_a_list, [badarg, {a}]}]},
+             {"erlang:error/3", [{info, [badarg, [a, 1], [Info]]}, {info_none, [badarg, none, [Info]]}, {no_options, [badarg, [a], []]}]}],
+    [[begin
+          record({N, Label, Form}, fun() -> bif(error, As, Form) end),
+          record({N, {trace, Label}, Form}, fun() -> try bif(error, As, Form) catch error:R:Trace -> {top, R =:= hd(As), caller(Form, Trace)} end end)
+      end || {Label, As} <- LAs, Form <- [s, t, a]] || {N, LAs} <- Cases].
+
+%% (which frame is on top after an apply/3 depends on the build)
+caller(a, [{_, _, _, _} | _]) -> frame;
+caller(_, [{M, F, As, Info} | _]) -> {M, F, As, [I || {error_info, _} = I <- Info]}.
+
+throw_cases() ->
+    bifs("erlang:throw/1", throw, [{atom, [ball]}, {tuple, [{error, badarg}]}, {big_list, [seq(1, 1000)]}, {bits, [<<5:3>>]}, {map, [map(20, #{})]}]).
+
+%% (each character in a tuple: OTP's display writes a list of Latin-1 characters as raw bytes)
+atom_to_list_cases() ->
+    [record({"erlang:atom_to_list/1", Label, Form}, fun() -> {r, L} = bif(atom_to_list, As, Form), {r, [{C} || C <- L]} end)
+     || {Label, As} <- [
+          {plain, [hello]}, {empty, ['']}, {quoted, ['Hello world\n']}, {latin1, ['\x{e5}\x{ff}']}, {unicode, ['\x{3b1}\x{4e2d}\x{1f600}']},
+          {long, [list_to_atom(lists_dup(255, $x))]}, {long_unicode, [list_to_atom(lists_dup(255, 16#4e2d))]}, {made_at_run_time, [list_to_atom("oracle_" ++ integer_to_list(map_size(map(40, #{}))))]},
+          {true, [true]}, {integer, [1]}, {string, ["a"]}, {nil, [[]]}, {pid, [self()]}], Form <- [s, t, a]].
+lists_dup(0, _) -> [];
+lists_dup(N, X) -> [X | lists_dup(N - 1, X)].
+
+%% every kind of term against every kind, and against an equal one built apart
+exact_cases() ->
+    Self = self(), Ref = make_ref(), Fun = fun(X) -> {X, Self} end, Big = binary:copy(<<"x">>, 100),
+    <<_, Sub:3/binary, _/binary>> = id(<<"xabcx">>), <<_:1, Bits:3/bitstring, _/bitstring>> = id(<<5:5, 0:3>>),
+    Make = fun() -> [a, b, 0, 1, -1, 1 bsl 59, 1 bsl 70, -(1 bsl 70), 1.0, 0.0, -0.0, 1.5, [], [1], [1.0], [1 | 2], "abc", {}, {1}, {1.0}, {a, [b]}, <<>>, <<"abc">>, Sub,
+                     Bits, <<Big/binary>>, #{}, #{1 => a}, #{1.0 => a}, #{1 => 1.0}, map(40, #{}), maps:put(41, 1, map(40, #{})), Self, Ref, Fun, fun erlang:display/1, seq(1, 1000), deep(2000, x), deep(2000, y)] end,
+    [record({N, one_against_all, Form},
+            fun() -> {r, [[{I} || {I, Y} <- zip(seq(1, len(Make())), Make()), bif(F, [X, Y], Form) =:= {r, true}] || X <- Make()]} end)
+     || {N, F} <- [{"erlang:=:=/2", '=:='}, {"erlang:=/=/2", '=/='}], Form <- [s, t, a]].
+zip([], []) -> [];
+zip([X | Xs], [Y | Ys]) -> [{X, Y} | zip(Xs, Ys)].
 
 exit_cases() ->
     N = "erlang:exit/1",

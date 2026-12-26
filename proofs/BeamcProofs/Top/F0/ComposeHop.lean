@@ -225,6 +225,11 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kba := not_getD (l := objF0.atoms) (s := "band") (by decide) (by decide)
   have kbo := not_getD (l := objF0.atoms) (s := "bor") (by decide) (by decide)
   have kbx := not_getD (l := objF0.atoms) (s := "bxor") (by decide) (by decide)
+  have ke := getD_unique (l := objF0.atoms) (s := "error") (k := 3) (by decide) (by decide)
+  have kth := getD_unique (l := objF0.atoms) (s := "throw") (k := 22) (by decide) (by decide)
+  have kal2 := not_getD (l := objF0.atoms) (s := "atom_to_list") (by decide) (by decide)
+  have keq := not_getD (l := objF0.atoms) (s := "=:=") (by decide) (by decide)
+  have kne := not_getD (l := objF0.atoms) (s := "=/=") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
@@ -232,7 +237,8 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
     ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ |
     ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
     ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
-    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -261,6 +267,13 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hf (kba f)
   · exact absurd hf (kbo f)
   · exact absurd hf (kbx f)
+  · rw [km m hm, ke f hf]; exact errorBuiltin1
+  · rw [km m hm, ke f hf]; exact errorBuiltin2
+  · rw [km m hm, ke f hf]; exact errorBuiltin3
+  · rw [km m hm, kth f hf]; exact throwBuiltin
+  · exact absurd hf (kal2 f)
+  · exact absurd hf (keq f)
+  · exact absurd hf (kne f)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/
