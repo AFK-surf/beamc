@@ -71,8 +71,8 @@ def termReads : ssa.SsaTerm → List ssa.ValId
 
 /-- The marked ids (`raw_vals`): `GetException`'s third result, and every parameter it reaches. -/
 inductive RawId (f : ssa.SsaFunction) : ssa.ValId → Prop
-  | get {blk : ssa.SsaBlock} {ds as : alloc.vec.Vec ssa.ValId} {x : Option ssa.BlockId} {v : ssa.ValId}
-      (hb : blk ∈ f.blocks.val) (hi : .Prim ds .GetException as x ∈ blk.instrs.val)
+  | get {blk : ssa.SsaBlock} {ds ar : alloc.vec.Vec ssa.ValId} {x : Option ssa.BlockId} {v : ssa.ValId}
+      (hb : blk ∈ f.blocks.val) (hi : .Prim ds .GetException ar x ∈ blk.instrs.val)
       (hv : ds.val[2]? = some v) : RawId f v
   | param {blk tblk : ssa.SsaBlock} {tb : ssa.BlockId} {us : List ssa.ValId} {q : Nat} {u p : ssa.ValId}
       (hb : blk ∈ f.blocks.val) (he : EdgeArgs blk.term tb us) (ht : f.blocks.val[tb.val]? = some tblk)
