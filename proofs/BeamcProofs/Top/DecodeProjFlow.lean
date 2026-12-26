@@ -3,7 +3,7 @@ The decode projection (`DecodeProj.ProjOk`) of the comparisons `is_lt` 39, `is_g
 `is_ne` 42, `is_eq_exact` 43 and `is_ne_exact` 44 on any operand the decoder accepts, of `trim` 136,
 of the error opcodes `badmatch` 72, `if_end` 73, `case_end` 74 and `badrecord` 180, and of the BIF
 instructions `bif0`–`bif3` 9, 10, 11, 185 and `gc_bif1`–`gc_bif3` 124, 125, 152. With
-`DecodeProjData` these are the opcodes the certified build accepts (`LiftAdmit.wideOps`) beside the
+`DecodeProjData` and `DecodeProjCall` these are the opcodes the certified build accepts (`LiftAdmit.wideOps`) beside the
 admission table (`LiftAdmit.admittedSpecs`, `projects_all`): `projects_wide`. Together they give
 `DECODE-PROJ` in the certified build (`CompileSpec.sourceProjects`).
 
@@ -13,7 +13,7 @@ operands has fail label 0 (`noFailShape`), and the validator checked its operand
 import (`validated_bif_arity`); the import of a `bif0` is one of the two the reference front end takes
 (`TablesNarrow.bif0`).
 -/
-import BeamcProofs.Top.DecodeProjData
+import BeamcProofs.Top.DecodeProjCall
 
 namespace BeamcProofs.Top.DecodeProj
 
@@ -290,42 +290,6 @@ private theorem len6 {α} {l : List α} (h : l.length = 6) : ∃ a b c e f g, l 
   match l, h with
   | [a, b, c, e, f, g], _ => exact ⟨a, b, c, e, f, g, rfl⟩
 
-/-- An operand of kind `I` is an index of the import table. -/
-private theorem kind_import_below {m : BeamModule} {op : U16} {a : BeamArg}
-    (h : beam.validate.operand_kind_ok m op 73#u8 a = ok true) :
-    ∃ v, a = .Unsigned v ∧ v.val < m.imports.val.length := by
-  have h' : (do
-      let i1 ← lift (UScalar.cast .U64 (alloc.vec.Vec.len m.imports))
-      beam.validate.unsigned_below a i1) = ok true := h
-  simp only [lift, bind_ok] at h'
-  obtain ⟨v, rfl⟩ := kind_import h
-  refine ⟨v, rfl, ?_⟩
-  have small := Result.ok_injective (show ok (decide
-    (v < UScalar.cast .U64 (alloc.vec.Vec.len m.imports))) = ok true from h')
-  have lt : v.val < (UScalar.cast .U64 (alloc.vec.Vec.len m.imports)).val := of_decide_eq_true small
-  have size : (alloc.vec.Vec.len m.imports).val = m.imports.val.length := by
-    rw [alloc.vec.Vec.len_val]; try rfl
-  rw [UScalar.cast_val_eq, size] at lt
-  exact Nat.lt_of_lt_of_le lt (Nat.mod_le _ _)
-
-/-- The import a BIF instruction of a narrow module names resolves to two linked atoms. -/
-theorem import_resolves {link : Linkage} {m d : BeamModule} (hm : m = stripReflection d)
-    (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m) {lits : List (Option FullVal)}
-    {ctx : Context} (hctx : moduleContext link m lits = some ctx) {index : U64} {e : ImportEntry}
-    (found : d.imports.val[index.val]? = some e) :
-    ∃ modAtom funAtom, atomId link m e.mod_atom.val = some modAtom ∧ atomId link m e.fun_atom.val = some funAtom ∧
-      ctx.link = link ∧ ctx.import index.val = some (modAtom, funAtom, e.arity.val) := by
-  obtain ⟨hlink, hmod, _, _⟩ := Loader.context_eq hctx
-  have imports : m.imports = d.imports := by rw [hm]; rfl
-  rw [← imports] at found
-  have named := narrow.imports e (List.mem_of_getElem? found)
-  obtain ⟨modAtom, hmodAtom⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn named.1)
-  obtain ⟨funAtom, hfunAtom⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn named.2)
-  refine ⟨modAtom, funAtom, hmodAtom, hfunAtom, hlink, ?_⟩
-  unfold Context.import
-  rw [hlink, hmod]
-  simp [found, hmodAtom, hfunAtom]
-
 /-- `lowerBif` succeeds when the operand count is the import's arity and the operands resolve. -/
 theorem lower_bif_isSome {link : Linkage} {m d : BeamModule} (hm : m = stripReflection d)
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m) {lits : List (Option FullVal)}
@@ -553,7 +517,7 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, ProjOk ⟨n, wideShape n⟩ := by
   simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
@@ -590,6 +554,9 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, ProjOk ⟨n, wideShape n⟩ := by
   · exact proj_gcBif1
   · exact proj_gcBif2
   · exact proj_gcBif3
+  · exact proj_callExt
+  · exact proj_callExtLast
+  · exact proj_swapWide
 
 /-- Every instruction the certified build accepts has a proved projection. -/
 theorem projects_certified {ins : BeamInstr} (h : Certified ins) : Projects ins := by
