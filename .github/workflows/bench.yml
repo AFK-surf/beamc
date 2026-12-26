@@ -12,7 +12,7 @@ jobs:
       matrix:
         include:
           - {mode: t10, sha: f5b791dea9638f0e24546f222a29aa46f5e9e1e0}
-          - {mode: t101, sha: 436bc224eddf4ab45e49bec2948102034399636f}
+          - {mode: t101, sha: 6dc3fbeff07d312409366c1c4c494fc60511e3fa}
     env:
       V1B_MODE: ${{ matrix.mode }}
     steps:
