@@ -31,19 +31,21 @@ theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : L
          · simp only [baseRecipe]; (repeat' split) <;> simp)
 
 theorem recipe_raising_nokey {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {d t u}
-    (h : recipe f ins args = .raising d t u) :
+    (h : recipe f ins args = .raising d t u) (na : addSub ins = false) :
     BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok none := by
-  cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
-    first | (exfalso; simp_all; done) | rfl
+  obtain ⟨lhs, rhs, rfl | rfl | rfl, -⟩ := recipe_raising_arith h
+  · cases na
+  · cases na
+  · rfl
 
-/-- **A row that pairs a barrier defines at most one value**, the one the walk binds; it grows no node
-and is no constant. -/
+/-- **A row that pairs a barrier and is no `Add` / `Sub` defines at most one value**, the one the walk binds; it grows
+no node and is no constant. -/
 theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
     {args : Slice U32} {s3 : ssa_sym.ssa.InstrSym} {key}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2))
     (nov : ar2.overflow = false) (bound : (absArena ar2).length < NONE)
     (hk : s3.kind = .Raising ∨ s3.kind = .Effect)
-    (hkey : BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key)) :
+    (hkey : BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key)) (na : addSub ins = false) :
     s3.defs.val.map (·.1) = verifierDestinations ins ∧ (verifierDestinations ins).length ≤ 1 ∧
       absArena ar2 = absArena ar1 ∧ ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
   have rel := instr_sym_realizes h nov bound
@@ -59,7 +61,7 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
     rw [h1]
     simpa [Function.comp_def] using e3
   case raising d t u =>
-    rw [recipe_raising_nokey hrc] at hkey
+    rw [recipe_raising_nokey hrc na] at hkey
     have := Result.ok_injective hkey
     cases this
   case effectExit d x =>

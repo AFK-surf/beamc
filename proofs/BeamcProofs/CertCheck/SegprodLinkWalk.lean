@@ -1298,13 +1298,7 @@ theorem goto_prev_kind (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Go
     · cases hd
     · exact (np (congrArg _ h)).elim
   · rw [hr, hop] at e
-    unfold mach_verify.segprod.one_op at e
-    dsimp only at e
-    obtain ⟨⟨r1, p1, ar1, f1, pv1, s1⟩, h1, e⟩ := (bind_eq_ok _ _ _).mp e
-    have e' := Result.ok_injective e
-    simp only [Prod.mk.injEq] at e'
-    obtain ⟨er, ep, -, -, -, -, ev, -⟩ := e'
-    rw [er, ep, ev] at h1
+    obtain ⟨h1, -, -⟩ := one_op_jcc_na c.noArith e
     have h2 := h1
     unfold mach_verify.segprod.jcc at h2
     obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp h2
@@ -1873,7 +1867,7 @@ theorem TaskInv.free {steps : List SymStep} {ar : XA} {C : Nat → Option (Call 
 
 set_option maxHeartbeats 2000000 in
 /-- **One walk iteration keeps the resolver record's facts** at the walk's position. -/
-theorem walk_body_ci {start : Usize}
+theorem walk_body_ci (na : NoArith mf) {start : Usize}
     {p : Prod'} {ar : XA} {sub : alloc.vec.Vec mach_verify.segprod.Task} {pos : Usize} {sp : I64}
     {onPath : alloc.vec.Vec U32} {first prev : U32} {going : Bool} {err : U16}
     {x' : Prod' × XA × alloc.vec.Vec mach_verify.segprod.Task × Usize × I64 ×
@@ -1906,7 +1900,7 @@ theorem walk_body_ci {start : Usize}
       have atOp : mf.ops.val[pos.val]? = some mo := by
         rw [hmov]; exact List.getElem?_eq_getElem hlt
       let c : Call mf sigs atoms := ⟨p, ar, mo, pos, sp, start, onPath, first, prev, sub, r, p1, ar1,
-        sp1, on1, f1, pv1, sub1, atOp, hc⟩
+        sp1, on1, f1, pv1, sub1, na, atOp, hc⟩
       have rs1 : ResolverAt mf p1 := c.res hrs
       have nxt : ∀ o, r = .Ok o → CallIndAt mf (pos.val + 1) p1 := fun o hr =>
         c.ci_succ (hci hg) hr
@@ -1967,7 +1961,7 @@ theorem walk_body_ci {start : Usize}
 
 set_option maxHeartbeats 2000000 in
 /-- **One walk iteration keeps the walk's invariant.** -/
-theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {start : Usize}
+theorem walk_body_link (na : NoArith mf) {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {start : Usize}
     {p : Prod'} {ar : XA} {sub : alloc.vec.Vec mach_verify.segprod.Task} {pos : Usize} {sp : I64}
     {onPath : alloc.vec.Vec U32} {first prev : U32} {going : Bool} {err : U16}
     {x' : Prod' × XA × alloc.vec.Vec mach_verify.segprod.Task × Usize × I64 ×
@@ -2008,12 +2002,12 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
       have pend' : prev ≠ opt_verify.seg.NONE → prev.val < p.steps.val.length →
           ∃ c0, C prev.val = some c0 ∧
             Follows p0 c0 (⟨p, ar, mo, pos, sp, start, onPath, first, prev, sub, r, p1, ar1, sp1, on1,
-              f1, pv1, sub1, atOp, hc⟩ : Call mf sigs atoms) := by
+              f1, pv1, sub1, na, atOp, hc⟩ : Call mf sigs atoms) := by
         intro h1 _
         obtain ⟨c0, h0, e, he, ha⟩ := pend hg h1
         exact ⟨c0, h0, .inr ⟨e, he, ha⟩⟩
       generalize hcdef : (⟨p, ar, mo, pos, sp, start, onPath, first, prev, sub, r, p1, ar1, sp1, on1,
-        f1, pv1, sub1, atOp, hc⟩ : Call mf sigs atoms) = c at pend'
+        f1, pv1, sub1, na, atOp, hc⟩ : Call mf sigs atoms) = c at pend'
       have hok : CallOk p0 c := by subst hcdef; exact ⟨hlp, hci hg, hrs⟩
       have I1 := inv_call c (by subst hcdef; exact I) (by subst hcdef; exact g)
         (by subst hcdef; exact pend') hok (by subst hcdef; exact pl hg)
@@ -2247,7 +2241,7 @@ theorem walk_body_link {tp : Pt} {C0 : Nat → Option (Call mf sigs atoms)} {sta
 
 set_option maxHeartbeats 2000000 in
 /-- **One walk iteration keeps the `start` label on the path** (`Seen`). -/
-theorem walk_body_seen {tp : Pt} {start : Usize}
+theorem walk_body_seen (na : NoArith mf) {tp : Pt} {start : Usize}
     {p : Prod'} {ar : XA} {sub : alloc.vec.Vec mach_verify.segprod.Task} {pos : Usize} {sp : I64}
     {onPath : alloc.vec.Vec U32} {first prev : U32} {going : Bool} {err : U16}
     {x' : Prod' × XA × alloc.vec.Vec mach_verify.segprod.Task × Usize × I64 ×
@@ -2282,7 +2276,7 @@ theorem walk_body_seen {tp : Pt} {start : Usize}
       have atOp : mf.ops.val[pos.val]? = some mo := by
         rw [hmov]; exact List.getElem?_eq_getElem hlt
       let c : Call mf sigs atoms := ⟨p, ar, mo, pos, sp, start, onPath, first, prev, sub, r, p1, ar1,
-        sp1, on1, f1, pv1, sub1, atOp, hc⟩
+        sp1, on1, f1, pv1, sub1, na, atOp, hc⟩
       have nxt : (∀ l, mo = .Label l → ∃ q, r = .Ok (.Goto q)) →
           ∀ l, mf.ops.val[start.val]? = some (.Label l) → l ∈ on1.val := fun h =>
         Seen.next (c := c) hs (hseen hg) h
@@ -2341,7 +2335,7 @@ theorem walk_body_seen {tp : Pt} {start : Usize}
 
 /-- **`walk`**: from an assignment `C0` (with its pending tasks), the walk's steps get calls; its
 first step is reached from the task's start; its new tasks are arms of its branches. -/
-theorem walk_link {p p' : Prod'} {ar ar' : XA} {t : mach_verify.segprod.Task}
+theorem walk_link (na : NoArith mf) {p p' : Prod'} {ar ar' : XA} {t : mach_verify.segprod.Task}
     {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {r : core.result.Result U32 U16}
     {C0 : Nat → Option (Call mf sigs atoms)}
     (h : mach_verify.segprod.walk p mf sigs atoms ar t sub = ok (r, p', ar', sub'))
@@ -2390,10 +2384,10 @@ theorem walk_link {p p' : Prod'} {ar ar' : XA} {t : mach_verify.segprod.Task}
       ?_ ?_ _ y ?_ hy
     · intro x x' hx hb
       obtain ⟨hw, hpb, ⟨hci, hrs'⟩, hsn⟩ := hx
-      refine ⟨walk_body_link hb hw hpb hci hrs' hsn, ?_, walk_body_ci hb hpb.1.labOk hci hrs',
-        walk_body_seen hb hs hsn⟩
+      refine ⟨walk_body_link na hb hw hpb hci hrs' hsn, ?_, walk_body_ci na hb hpb.1.labOk hci hrs',
+        walk_body_seen na hb hs hsn⟩
       obtain ⟨C, I, -⟩ := hw
-      exact hpb.rest (walk_body_orig mf sigs atoms hb I.orig).2.1.rest
+      exact hpb.rest (walk_body_orig mf sigs atoms na hb I.orig).2.1.rest
     · intro x y hx hb
       have e := walk_body_done mf sigs atoms hb
       subst e
@@ -2435,7 +2429,7 @@ abbrev RI (st0 : Usize) (st : Pt) (p : Prod') (ar : XA) (stack : alloc.vec.Vec m
     EndsInv C p.steps.val p.ends.val ∧ (err = 0#u16 → NoErr C)
 
 set_option maxHeartbeats 1000000 in
-theorem run_tasks_body_link {st0 : Usize} {st : Pt} {p : Prod'} {ar : XA}
+theorem run_tasks_body_link (na : NoArith mf) {st0 : Usize} {st : Pt} {p : Prod'} {ar : XA}
     {stack : alloc.vec.Vec mach_verify.segprod.Task} {top : Usize} {root : U32} {err : U16}
     {x' : Prod' × XA × alloc.vec.Vec mach_verify.segprod.Task × Usize × U32 × U16}
     (hb : mach_verify.segprod.run_tasks_loop0.body mf sigs atoms p ar stack top root err =
@@ -2479,7 +2473,7 @@ theorem run_tasks_body_link {st0 : Usize} {st : Pt} {p : Prod'} {ar : XA}
         · rw [(tsome hf).2.1]
           exact .inr (ops_nopos mf)
       obtain ⟨C1, I1, ag, fs, tk, en1, rs1, nz1⟩ :=
-        walk_link hw I (fun t ht => by simp at ht) hlp en hft hrs hss (nz0 := nz herr) fun hst => by
+        walk_link na hw I (fun t ht => by simp at ht) hlp en hft hrs hss (nz0 := nz herr) fun hst => by
           by_cases hf : t.fix_step = opt_verify.seg.NONE
           · -- the segment's own task starts at its `start`
             obtain ⟨e, es⟩ := tnone hf
@@ -2558,7 +2552,7 @@ theorem run_tasks_body_link {st0 : Usize} {st : Pt} {p : Prod'} {ar : XA}
   · cases Result.ok_injective hb
 
 /-- **`run_tasks`**: the root (the segment's first step) is reached from the start. -/
-theorem run_tasks_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
+theorem run_tasks_link (na : NoArith mf) {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     {r : core.result.Result U32 U16}
     {C0 : Nat → Option (Call mf sigs atoms)}
     (h : mach_verify.segprod.run_tasks p mf sigs atoms ar start sp = ok (r, p', ar'))
@@ -2588,10 +2582,10 @@ theorem run_tasks_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
       ?_ ?_ _ y ?_ hy
     · intro x x' hx hb
       obtain ⟨hri, hpb, hrs'⟩ := hx
-      obtain ⟨hri', hrs1⟩ := run_tasks_body_link hb hri hpb hfree hrs' rfl
+      obtain ⟨hri', hrs1⟩ := run_tasks_body_link na hb hri hpb hfree hrs' rfl
       refine ⟨hri', ?_, hrs1⟩
       obtain ⟨C, I, -⟩ := hri
-      exact hpb.rest (run_tasks_loop0_body_orig mf sigs atoms hb I.orig).2.1.rest
+      exact hpb.rest (run_tasks_loop0_body_orig mf sigs atoms na hb I.orig).2.1.rest
     · intro x y hx hb
       have e := run_tasks_loop0_body_done mf sigs atoms hb
       subst e
@@ -2902,7 +2896,7 @@ theorem SegLink.grow {s : opt_verify.seg.Segment} {ar ar' : XA} {st : Pt}
   obtain ⟨C, I, h0, en⟩ := h
   exact ⟨C, I.grow g, h0, en⟩
 
-theorem seg_at_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
+theorem seg_at_link (na : NoArith mf) {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     {seg : opt_verify.seg.Segment} {exc : alloc.vec.Vec U32}
     (h : mach_verify.segprod.seg_at p mf sigs atoms ar start sp = ok (.Ok (seg, exc), p', ar'))
     (hlp : PB mf p0 p) (hfree : Free mf start.val) (hrs : ResolverAt mf p) :
@@ -2927,7 +2921,7 @@ theorem seg_at_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     subst e1
     exact absurd rfl (from_residual_err hr1 _)
   | Ok v =>
-    obtain ⟨C, IC, hroot, enC, -, nzC⟩ := run_tasks_link hr
+    obtain ⟨C, IC, hroot, enC, -, nzC⟩ := run_tasks_link na hr
       (Inv.nil (mf := mf) (sigs := sigs) (atoms := atoms) (p0 := p0) ar)
       ⟨hlp.1, hlp.2.ri, hlp.2.labelPos, hlp.2.isCut, hlp.2.frame⟩
       ⟨fun x hx => by simp [alloc.vec.Vec.new] at hx, by simp [alloc.vec.Vec.new],
@@ -2967,14 +2961,14 @@ theorem seg_at_link {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
       exact ⟨C, IC, ⟨c0, h0, a, congrArg _ hs0⟩, enC, nzC _ rfl⟩
 
 /-- `seg_at` keeps the resolver position's fact, whatever it returns. -/
-theorem seg_at_res {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
+theorem seg_at_res (na : NoArith mf) {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     {r : core.result.Result (opt_verify.seg.Segment × alloc.vec.Vec U32) U16}
     (h : mach_verify.segprod.seg_at p mf sigs atoms ar start sp = ok (r, p', ar'))
     (hlp : PB mf p0 p) (hfree : Free mf start.val) (hrs : ResolverAt mf p) : ResolverAt mf p' := by
   unfold mach_verify.segprod.seg_at at h
   rw [bind_eq_ok] at h
   obtain ⟨⟨r0, p1, ar1⟩, hr, h1⟩ := h
-  obtain ⟨-, -, -, -, e1, -⟩ := run_tasks_link hr
+  obtain ⟨-, -, -, -, e1, -⟩ := run_tasks_link na hr
       (Inv.nil (mf := mf) (sigs := sigs) (atoms := atoms) (p0 := p0) ar)
       ⟨hlp.1, hlp.2.ri, hlp.2.labelPos, hlp.2.isCut, hlp.2.frame⟩
       ⟨fun x hx => by simp [alloc.vec.Vec.new] at hx, by simp [alloc.vec.Vec.new],
@@ -2992,14 +2986,14 @@ theorem seg_at_res {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     | split at h2)
 
 /-- `seg_at` keeps the label table, whatever it returns. -/
-theorem seg_at_lp {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
+theorem seg_at_lp (na : NoArith mf) {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     {r : core.result.Result (opt_verify.seg.Segment × alloc.vec.Vec U32) U16}
     (h : mach_verify.segprod.seg_at p mf sigs atoms ar start sp = ok (r, p', ar')) :
     p'.label_pos = p.label_pos := by
   unfold mach_verify.segprod.seg_at at h
   rw [bind_eq_ok] at h
   obtain ⟨⟨r0, p1, ar1⟩, hr, h1⟩ := h
-  have e1 := (run_tasks_orig mf sigs atoms hr (orig_nil mf sigs atoms ar)).2.1.rest.labelPos
+  have e1 := (run_tasks_orig mf sigs atoms na hr (orig_nil mf sigs atoms ar)).2.1.rest.labelPos
   simp only [uncurry_eq] at h1
   rw [bind_eq_ok] at h1
   obtain ⟨cf, -, h2⟩ := h1
@@ -3013,14 +3007,14 @@ theorem seg_at_lp {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     | split at h2)
 
 /-- `seg_at` keeps the producer's register roles, label table, cuts and frame. -/
-theorem seg_at_rest {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
+theorem seg_at_rest (na : NoArith mf) {p p' : Prod'} {ar ar' : XA} {start : Usize} {sp : I64}
     {r : core.result.Result (opt_verify.seg.Segment × alloc.vec.Vec U32) U16}
     (h : mach_verify.segprod.seg_at p mf sigs atoms ar start sp = ok (r, p', ar')) :
     Rest p p' := by
   unfold mach_verify.segprod.seg_at at h
   rw [bind_eq_ok] at h
   obtain ⟨⟨r0, p1, ar1⟩, hr, h1⟩ := h
-  have e1 := (run_tasks_orig mf sigs atoms hr (orig_nil mf sigs atoms ar)).2.1.rest
+  have e1 := (run_tasks_orig mf sigs atoms na hr (orig_nil mf sigs atoms ar)).2.1.rest
   simp only [uncurry_eq] at h1
   rw [bind_eq_ok] at h1
   obtain ⟨cf, -, h2⟩ := h1
@@ -3057,7 +3051,7 @@ def AllI (p0 p : mach_verify.segprod.Prod) (segs : List opt_verify.seg.Segment) 
   SegsSome mf sigs atoms p0 segs ar starts sps ∧ segs.length ≤ c ∧ c ≤ starts.val.length ∧
     (segs.length = c → SegsAt mf sigs atoms p0 segs ar starts sps) ∧ PB mf p0 p ∧ ResolverAt mf p
 
-theorem all_segs_body_link {starts : Slice Usize} {sps : Slice I64} {p : Prod'}
+theorem all_segs_body_link (na : NoArith mf) {starts : Slice Usize} {sps : Slice I64} {p : Prod'}
     {ar : XA} {segs : alloc.vec.Vec opt_verify.seg.Segment}
     {excs : alloc.vec.Vec (alloc.vec.Vec U32)} {err : U16} {c : Usize}
     {x' : Prod' × XA × alloc.vec.Vec opt_verify.seg.Segment ×
@@ -3094,14 +3088,14 @@ theorem all_segs_body_link {starts : Slice Usize} {sps : Slice I64} {p : Prod'}
       have hc1v : c1.val = c.val + 1 := by exact usize_succ hc1
       obtain ⟨hl1, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi1
       obtain ⟨hl2, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hi2
-      have g := seg_at_grows mf sigs atoms hs
+      have g := seg_at_grows mf sigs atoms na hs
       have hfr := hfree _ (List.getElem_mem hl1)
       have hlp1 : PB mf p0 p1 ∧ ResolverAt mf p1 :=
-        ⟨hlp.rest (seg_at_rest hs), seg_at_res hs hlp hfr hrs⟩
+        ⟨hlp.rest (seg_at_rest na hs), seg_at_res na hs hlp hfr hrs⟩
       cases r with
       | Ok v =>
         obtain ⟨seg, exc⟩ := v
-        have os1 := seg_at_link hs hlp hfr hrs
+        have os1 := seg_at_link na hs hlp hfr hrs
         simp only [uncurry_eq] at hq
         rw [bind_eq_ok] at hq
         obtain ⟨segs2, hsegs2, hq⟩ := hq
@@ -3148,7 +3142,7 @@ theorem all_segs_body_link {starts : Slice Usize} {sps : Slice I64} {p : Prod'}
   · simp only [hc, ↓reduceIte] at hb
     cases Result.ok_injective hb
 
-theorem all_segs_link {p p' : Prod'} {ar ar' : XA} {starts : Slice Usize}
+theorem all_segs_link (na : NoArith mf) {p p' : Prod'} {ar ar' : XA} {starts : Slice Usize}
     {sps : Slice I64} {segs : alloc.vec.Vec opt_verify.seg.Segment}
     {excs : alloc.vec.Vec (alloc.vec.Vec U32)}
     (h : mach_verify.segprod.all_segs p mf sigs atoms ar starts sps = ok (.Ok (segs, excs), p', ar'))
@@ -3174,7 +3168,7 @@ theorem all_segs_link {p p' : Prod'} {ar ar' : XA} {starts : Slice Usize}
       ⟨fun s hs => by simp [alloc.vec.Vec.new] at hs, by simp [alloc.vec.Vec.new],
         by simp, fun _ k s hk => by simp [alloc.vec.Vec.new] at hk, hlp, hrs⟩ hy
     · intro x x' hx hb
-      exact all_segs_body_link hb hfree hx
+      exact all_segs_body_link na hb hfree hx
     · intro x y hx hb
       obtain ⟨os, hle, hcl, hat, -⟩ := hx
       have e := all_segs_body_done mf sigs atoms hb
@@ -3204,7 +3198,7 @@ theorem all_segs_link {p p' : Prod'} {ar ar' : XA} {starts : Slice Usize}
     subst hs
     exact ⟨Q.1, Q.2 (UScalar.eq_of_val_eq (by simpa using herr))⟩
 
-theorem all_segs_link_out {p : Prod'} {ar : XA} {starts : Slice Usize}
+theorem all_segs_link_out (na : NoArith mf) {p : Prod'} {ar : XA} {starts : Slice Usize}
     {sps : Slice I64}
     {x : core.result.Result (alloc.vec.Vec opt_verify.seg.Segment ×
       alloc.vec.Vec (alloc.vec.Vec U32)) U16 × Prod' × XA}
@@ -3217,7 +3211,7 @@ theorem all_segs_link_out {p : Prod'} {ar : XA} {starts : Slice Usize}
   obtain ⟨r, p', ar'⟩ := x
   simp only at hc
   subst hc
-  exact all_segs_link h hlp hfree hrs
+  exact all_segs_link na h hlp hfree hrs
 
 theorem vec_deref_val {α : Type} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
   unfold alloc.vec.Vec.deref
@@ -3332,7 +3326,7 @@ theorem produce_cut_high {nb nl i3 : Usize}
 theorem link_pack {target : BeamcCore.Opt.Target} {p0 : mach_verify.segprod.Prod}
     {stV : alloc.vec.Vec Usize} {spV : alloc.vec.Vec I64} {fr : I64}
     {segs : List opt_verify.seg.Segment} {arF : XA} {cl : List U32}
-    (hsg : SegsSome mf sigs atoms p0 segs arF (alloc.vec.Vec.deref stV) (alloc.vec.Vec.deref spV) ∧
+    (hsg : NoArith mf → SegsSome mf sigs atoms p0 segs arF (alloc.vec.Vec.deref stV) (alloc.vec.Vec.deref spV) ∧
       (segs.length = (alloc.vec.Vec.deref stV).val.length →
         SegsAt mf sigs atoms p0 segs arF (alloc.vec.Vec.deref stV) (alloc.vec.Vec.deref spV)))
     (hst : StartsOf p0.label_pos.val cl fr stV.val spV.val) (hfr : FramedOf mf p0 fr)
@@ -3344,7 +3338,7 @@ theorem link_pack {target : BeamcCore.Opt.Target} {p0 : mach_verify.segprod.Prod
     (hscan : ScanTab mf p0.label_pos.val)
     (hframe : mach_verify.segprod.produce_loop2 mf.ops none 0#usize = ok p0.frame)
     (hhigh : nb.val < 2 ^ 32 → ∀ (l : Nat) (c : U32), nb.val ≤ l → p0.cut_of.val[l]? = some c → c = opt_verify.seg.NONE) :
-    LabelsOK mf ∧ ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
+    LabelsOK mf ∧ (NoArith mf → ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
       FramedOf mf p0 fr ∧ StartsOf p0.label_pos.val cl fr starts.val sps.val ∧
@@ -3354,10 +3348,10 @@ theorem link_pack {target : BeamcCore.Opt.Target} {p0 : mach_verify.segprod.Prod
         ∃ nl, (nl = mf.num_labels.val ∨ nl = nb.val) ∧ CutTab mf nl p0.label_pos.val p0.cut_of.val cl) ∧
       EntryCutLabel mf p0.cut_of.val ∧
       ScanTab mf p0.label_pos.val ∧ mach_verify.segprod.produce_loop2 mf.ops none 0#usize = ok p0.frame ∧
-      (nb.val < 2 ^ 32 → ∀ (l : Nat) (c : U32), nb.val ≤ l → p0.cut_of.val[l]? = some c → c = opt_verify.seg.NONE) :=
-  ⟨hlok, p0, alloc.vec.Vec.deref stV, alloc.vec.Vec.deref spV, fr, hri, hfr,
-    by rw [vec_deref_val, vec_deref_val]; exact hst, hsg.1,
-    fun e => hsg.2 (by rw [vec_deref_val]; exact e.trans hst.1.symm), htab, hel, hscan, hframe, hhigh⟩
+      (nb.val < 2 ^ 32 → ∀ (l : Nat) (c : U32), nb.val ≤ l → p0.cut_of.val[l]? = some c → c = opt_verify.seg.NONE)) :=
+  ⟨hlok, fun na => ⟨p0, alloc.vec.Vec.deref stV, alloc.vec.Vec.deref spV, fr, hri, hfr,
+    by rw [vec_deref_val, vec_deref_val]; exact hst, (hsg na).1,
+    fun e => (hsg na).2 (by rw [vec_deref_val]; exact e.trans hst.1.symm), htab, hel, hscan, hframe, hhigh⟩⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **Layer 3 (`segSound_link`)**: every segment the producer returns assigns each step the
@@ -3369,11 +3363,12 @@ segment's first step's call is reached from a cut's start, the starts being `pro
 `p0.label_pos[l]` at the framed offset `fr`, `FramedOf`): every segment from some cut's start
 (`SegsSome`), and segment `k` from cut `k`'s when there are as many segments as cuts (`SegsAt`;
 `all_segs` stops at the first refused cut, so fewer segments than cuts means a refusal). The label table is the
-scan's (`ScanTab`), `p0.frame` the first `FrameEnter`'s (`produce_loop2`), and no label past the blocks has a cut. -/
+scan's (`ScanTab`), `p0.frame` the first `FrameEnter`'s (`produce_loop2`), and no label past the blocks has a cut.
+All of it, the label facts aside, is of a function with no arithmetic call (`NoArith`). -/
 theorem produce_link_scan {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
     {out : mach_verify.segprod.SegOut}
     (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
-    LabelsOK mf ∧ ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
+    LabelsOK mf ∧ (NoArith mf → ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
       FramedOf mf p0 fr ∧ StartsOf p0.label_pos.val out.cut_labels.val fr starts.val sps.val ∧
@@ -3384,7 +3379,7 @@ theorem produce_link_scan {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Us
         ∃ nl, (nl = mf.num_labels.val ∨ nl = nb.val) ∧ CutTab mf nl p0.label_pos.val p0.cut_of.val out.cut_labels.val) ∧
       EntryCutLabel mf p0.cut_of.val ∧
       ScanTab mf p0.label_pos.val ∧ mach_verify.segprod.produce_loop2 mf.ops none 0#usize = ok p0.frame ∧
-      (nb.val < 2 ^ 32 → ∀ (l : Nat) (c : U32), nb.val ≤ l → p0.cut_of.val[l]? = some c → c = opt_verify.seg.NONE) := by
+      (nb.val < 2 ^ 32 → ∀ (l : Nat) (c : U32), nb.val ≤ l → p0.cut_of.val[l]? = some c → c = opt_verify.seg.NONE)) := by
   unfold mach_verify.segprod.produce at h
   rw [bind_eq_ok] at h
   obtain ⟨b, -, h⟩ := h
@@ -3447,7 +3442,7 @@ theorem produce_link_scan {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Us
             | (rw [← produce_loop4_eq]; assumption)
             | (rw [← produce_loop8_eq]; assumption)
             | (rw [← produce_loop12_eq]; assumption)) ‹_› ‹_› (by assumption)
-        have hsg := all_segs_link_out ‹_› (branch_continue ‹_›) ⟨hlp.1, Rest.refl _⟩
+        have hsg := fun na : NoArith mf => all_segs_link_out na ‹_› (branch_continue ‹_›) ⟨hlp.1, Rest.refl _⟩
           (by rw [vec_deref_val]; exact hs3.free hlp.1) (fun h => absurd rfl h)
         have htab := produce_cut_tab hn ‹_› ‹_› ‹_› ‹_› (by
           first
@@ -3484,7 +3479,7 @@ theorem produce_link_scan {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Us
 theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
     {out : mach_verify.segprod.SegOut}
     (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
-    LabelsOK mf ∧ ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
+    LabelsOK mf ∧ (NoArith mf → ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
       FramedOf mf p0 fr ∧ StartsOf p0.label_pos.val out.cut_labels.val fr starts.val sps.val ∧
@@ -3493,23 +3488,25 @@ theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usi
         SegsAt mf sigs atoms p0 out.segs.val arF starts sps) ∧
       (nb.val < 2 ^ 32 →
         ∃ nl, (nl = mf.num_labels.val ∨ nl = nb.val) ∧ CutTab mf nl p0.label_pos.val p0.cut_of.val out.cut_labels.val) ∧
-      EntryCutLabel mf p0.cut_of.val := by
-  obtain ⟨hl, p0, starts, sps, fr, h1, h2, h3, h4, h5, h6, h7, -⟩ := produce_link_scan h
-  exact ⟨hl, p0, starts, sps, fr, h1, h2, h3, h4, h5, h6, h7⟩
+      EntryCutLabel mf p0.cut_of.val) := by
+  refine ⟨(produce_link_scan h).1, fun na => ?_⟩
+  obtain ⟨p0, starts, sps, fr, h1, h2, h3, h4, h5, h6, h7, -⟩ := (produce_link_scan h).2 na
+  exact ⟨p0, starts, sps, fr, h1, h2, h3, h4, h5, h6, h7⟩
 
 /-- `produce_link_tab` without the cut table. -/
 theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
     {out : mach_verify.segprod.SegOut}
     (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
-    LabelsOK mf ∧ ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
+    LabelsOK mf ∧ (NoArith mf → ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
       FramedOf mf p0 fr ∧ StartsOf p0.label_pos.val out.cut_labels.val fr starts.val sps.val ∧
       SegsSome mf sigs atoms p0 out.segs.val arF starts sps ∧
       (out.segs.val.length = out.cut_labels.val.length →
-        SegsAt mf sigs atoms p0 out.segs.val arF starts sps) := by
-  obtain ⟨hl, p0, starts, sps, fr, h1, h2, h3, h4, h5, -⟩ := produce_link_tab h
-  exact ⟨hl, p0, starts, sps, fr, h1, h2, h3, h4, h5⟩
+        SegsAt mf sigs atoms p0 out.segs.val arF starts sps)) := by
+  refine ⟨(produce_link_tab h).1, fun na => ?_⟩
+  obtain ⟨p0, starts, sps, fr, h1, h2, h3, h4, h5, -⟩ := (produce_link_tab h).2 na
+  exact ⟨p0, starts, sps, fr, h1, h2, h3, h4, h5⟩
 
 /-- **E2-SEGSOUND-PREMISES (1)-(2) on the cut route**: an accepted `produce` (its labels check,
 `ERR_LABELS`) gives `LabelsOK mf`: every `Label l` below `num_labels`, each bound once. -/

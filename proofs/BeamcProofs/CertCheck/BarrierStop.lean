@@ -8,7 +8,7 @@ import BeamcProofs.CertCheck.RaisedRow
 barrier is paired with. It is what `CallReturned.srcPart_barrier_back` is given as `run` and `stop`; any one accepted
 path gives it, and `sil_det` says every other path stops there too.
 
-The barrier is a tail BIF's by the path (`LeftAt`) exactly when the source stops at a `TailCallBif` (`AtTail`), so
+The barrier is a tail BIF's by the path (`LeftAt`) exactly when the source stops at a `LeftTerm` (`AtTail`), so
 every path of one machine step agrees on which one it is.
 -/
 
@@ -27,11 +27,11 @@ open BeamcProofs.Spec FullMachine
 
 variable {World : Type}
 
-/-- The source is at a `TailCallBif` terminator. -/
+/-- The source is at a terminator that leaves by a paired barrier (`LeftTerm`). -/
 def AtTail (X : CutCtx World) (σ : State World) : Prop :=
   ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock), X.f.blocks.val[b]? = some sb ∧
     σ.frame.point.pc = BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b + sb.instrs.val.length ∧
-    ∃ m fn args, sb.term = .TailCallBif m fn args
+    BeamcProofs.SsaSym.Ext.LeftTerm sb.term
 
 /-- **The source runs silently to the barrier's row**, a tail BIF's exactly when the path says so, its world,
 mailbox and process id kept. -/
@@ -78,7 +78,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   obtain ⟨-, -, -, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, vin⟩, pend, eps, reach, safe⟩ |
-    ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
+    ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · -- the source has left: it has no barrier pair to come
     exfalso
@@ -95,7 +95,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
   suffices h : AtBarrier X.f X.base σ1 ∧ (AtTail X σ1 ↔ LeftAt X c pi ci ar0 w0 (psT.bars.val.length + 1)) from
     ⟨σ1, tr1, st1, er1, h.1, pk, h.2⟩
-  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, -, -, -, -, -, m, fn, args, hterm, -⟩ | hrais
+  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, -, -, -, -, -, hterm, -⟩ | hrais
   rotate_left 2
   · -- a builtin's row that raised: an instruction's row, and the walk goes on
     obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
@@ -104,15 +104,19 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       rintro ⟨b2, sb2, hb2, pc2, -⟩
       obtain ⟨rfl, h⟩ := pos_uniq h2.hsb hb2 (Nat.le_of_lt hz) (Nat.le_refl _) (at1.pc.symm.trans pc2)
       omega
-    refine ⟨at1.atRow h2.hsb hins hkey, fun h => absurd h nt, fun L => ?_⟩
+    obtain ⟨_, _, _, _, _, hcb⟩ := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
+    have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
+      obtain rfl := Option.some.inj (hins.symm.trans hcb)
+      rfl
+    refine ⟨at1.atRow h2.hsb hins hkey hna, fun h => absurd h nt, fun L => ?_⟩
     have := raised_ahead (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais L
     omega
   rotate_left
   · have hpcT : σ1.frame.point.pc =
         BeamcProofs.Opt.Extracted.CoreToFullSsa.blockPc X.f X.base b' + sb.instrs.val.length := by rw [at1.pc, hidx]
-    refine ⟨⟨b', sb, h2.hsb, .inr ⟨hpcT, m, fn, args, hterm⟩⟩, fun _ => ?_,
-      fun _ => ⟨b', sb, h2.hsb, hpcT, m, fn, args, hterm⟩⟩
-    refine ⟨_, _, _, hs, b', sb, z.1, z.2.1, h2.hsb, ⟨m, fn, args, hterm⟩, ?_, by omega, fun _ he => ?_⟩
+    refine ⟨⟨b', sb, h2.hsb, .inr ⟨hpcT, hterm⟩⟩, fun _ => ?_,
+      fun _ => ⟨b', sb, h2.hsb, hpcT, hterm⟩⟩
+    refine ⟨_, _, _, hs, b', sb, z.1, z.2.1, h2.hsb, hterm, ?_, by omega, fun _ he => ?_⟩
     · rw [← hidx]
       exact srcRows_row (hpc := hpc) (hpx := hpx) h1 h2
     · have := h2.blk
@@ -132,6 +136,15 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     obtain ⟨rfl, h⟩ := pos_uniq h2.hsb hb2 (Nat.le_of_lt hz) (Nat.le_refl _) (at1.pc.symm.trans pc2)
     omega
   refine ⟨?_, fun h => absurd h nt, fun h => absurd h nl⟩
+  have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
+    intro he
+    have := h2.blk
+    rw [he] at this; simp at this
+  obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs
+    (srcSync_row (b0 := cutBlock X c) (hpc := hpc) (hpx := hpx) h1 h2) hnb0 (fun _ he => absurd he hne)
+  have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
+      some { step, op, imm, args, results := res, epoch := st.epoch } := by
+    rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
   have hleft := h2.left
   have hsb := h2.hsb
   have hbu := h2.hbu
@@ -145,11 +158,11 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   cases takes with
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
-    simp only at hq
-    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, -, -, -, -, -, key, -, -, -, -, -, -, hkey, -⟩ :=
+    simp only at hq hbz
+    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, s3, arb, -, -, -, key, _, _, _, _, _, _, hkey, hpb, -⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rw [hbu, hsb] at hb
     cases hb
-    exact at1.atRow hsb hins hkey
+    exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz (lk.op hsg hi))
 
 end BeamcProofs.CertCheck.CutWalk

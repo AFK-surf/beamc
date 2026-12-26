@@ -2342,6 +2342,10 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
 pub(crate) fn barrier_rt_row(op: u32) -> Option<crate::mach_verify::linear::table::RtEntry> {
     if op == crate::mach_verify::segprod::B_BIFCMP {
         crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifCmp)
+    } else if op == crate::mach_verify::segprod::B_ADD {
+        crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifAdd)
+    } else if op == crate::mach_verify::segprod::B_SUB {
+        crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifSub)
     } else {
         None
     }
@@ -2375,10 +2379,25 @@ pub fn barrier_is_boundary(op: u32) -> bool {
 }
 
 /// The barriers whose runtime row neither collects nor writes a frame slot
-/// (`MachEv.osBodyRow` with `collects = false`: `writtenSlots = []`, R-RT-OSBODY), read from the
-/// row (`barrier_is_boundary`, BIFCMP-ROW-TRUSTED 2). Today only `B_BIFCMP` (R-RT-BifCmp).
+/// (`MachEv.osBodyRow` with `collects = false`: `writtenSlots = []`, R-RT-OSBODY), read from the row
+/// (BIFCMP-ROW-TRUSTED 2): `B_BIFCMP` (R-RT-BifCmp), `B_ADD` and `B_SUB`.
 pub fn barrier_keeps_frame(op: u32) -> bool {
-    barrier_is_boundary(op)
+    match barrier_rt_row(op) {
+        Some(e) => !e.collects && !e.suspends,
+        None => false,
+    }
+}
+
+/// A barrier's arguments past its source operands: the stack pointer, where `B_ADD` / `B_SUB` keep the frame.
+#[allow(clippy::if_same_then_else)] // one test a branch for the extraction
+fn sp_args(op: u32) -> usize {
+    if op == crate::mach_verify::segprod::B_ADD {
+        1
+    } else if op == crate::mach_verify::segprod::B_SUB {
+        1
+    } else {
+        0
+    }
 }
 
 /// NONCOLLECT-FRAME-CARRY: the stack writes a barrier that keeps the frame (`barrier_keeps_frame`)
@@ -2389,10 +2408,11 @@ pub fn barrier_keeps_frame(op: u32) -> bool {
 /// are dropped, as is everything for any other barrier.
 pub fn noncollect_frame_carry(ar: &Arena, st: &MState, op: u32, args: &[u32]) -> Vec<(u32, u8, u32)> {
     let mut out: Vec<(u32, u8, u32)> = Vec::new();
-    if !barrier_keeps_frame(op) || args.len() < 4 {
+    let at = if sp_args(op) == 0 { 3 } else { 2 };
+    if !barrier_keeps_frame(op) || args.len() <= at {
         return out;
     }
-    let (sb, sk) = base_off(ar, args[3]);
+    let (sb, sk) = base_off(ar, args[at]);
     if !is_sp_entry(ar, sb) {
         return out;
     }
@@ -2465,7 +2485,7 @@ pub fn barrier_collects(op: u32) -> bool {
 /// `finish_barrier`'s collection rule for barrier step `kind` writing `ws`: a barrier that may
 /// collect is an epoch boundary (`gc_boundary`) with its safepoint `roots` and, as the saved
 /// locations, the registers it does not write (the callee-saved ones: the barrier's writes list
-/// every caller-saved register as a clobber). A barrier that does not collect must have no roots.
+/// every caller-saved register as a clobber). A barrier that does not collect: `noncollect_ok`.
 /// The carried frame slots, or `None` when refused.
 pub fn barrier_gc_step(
     ar: &mut Arena,
@@ -2474,7 +2494,7 @@ pub fn barrier_gc_step(
     ws: &[Write],
 ) -> Option<Vec<(u32, u8, u32)>> {
     match kind {
-        StepKind::Barrier { op, roots, .. } => {
+        StepKind::Barrier { op, roots, args, .. } => {
             if barrier_collects(*op) {
                 if csr_homes_ok(ar, st, true) {
                     let saved = unwritten_regs(st, ws);
@@ -2482,13 +2502,24 @@ pub fn barrier_gc_step(
                 } else {
                     None
                 }
-            } else if roots.is_empty() {
-                Some(Vec::new())
+            } else if noncollect_ok(ar, st, roots) {
+                Some(noncollect_frame_carry(ar, st, *op, args))
             } else {
                 None
             }
         }
         _ => None,
+    }
+}
+
+/// A barrier that does not collect is taken with no roots and with every callee-saved register's entry word
+/// in its home (`csr_homes_ok`): the call may fail, and the failure, folded by the producer, leaves the
+/// function with them at no end of a path (`csr_exit_ok` reads the ends only).
+fn noncollect_ok(ar: &Arena, st: &MState, roots: &[Loc]) -> bool {
+    if roots.is_empty() {
+        csr_homes_ok(ar, st, true)
+    } else {
+        false
     }
 }
 
@@ -2677,7 +2708,8 @@ fn slot_bound(ar: &Arena, st: &MState, addr: u32) -> u32 {
 /// `Csr(r)` in its home (`csr_home_slot`: its save slot inside a frame that saves it, else `Reg r`). The
 /// caller may keep a root there, which the collector moves in that home: a home holding any other
 /// word would hand it a wrong root, and a home the path knows nothing of would keep a stale fact
-/// about the caller's word across the move. Only looks up (it binds nothing); unknown is refused.
+/// about the caller's word across the move. A term `+` / `-` call, which collects nothing, asks it too
+/// (`noncollect_ok`): its failure leaves the function. Only looks up (it binds nothing); unknown is refused.
 pub fn csr_homes_ok(ar: &Arena, st: &MState, entered: bool) -> bool {
     let csrs = crate::mach::X86_CSR;
     let mut ok = true;
@@ -3316,12 +3348,49 @@ mod tests {
         assert!(noncollect_frame_carry(&ar, &st, bif, &[r, r, r]).is_empty());
         assert!(barrier_keeps_frame(bif));
         assert!(!barrier_keeps_frame(crate::mach_verify::segprod::B_SEND));
+        // `B_ADD`: the stack pointer follows its two operands. Its row does not collect, but it
+        // is no target-only boundary: it pairs with the source row.
+        let arith = crate::mach_verify::segprod::B_ADD;
+        assert_eq!(noncollect_frame_carry(&ar, &st, arith, &[r, r, sp_call]), kept);
+        assert!(noncollect_frame_carry(&ar, &st, arith, &[r, r]).is_empty());
+        assert!(barrier_keeps_frame(arith) && !barrier_collects(arith) && !barrier_is_boundary(arith));
         // CarryAligned: a frame write at an offset that is not 8-aligned is not carried.
         let s4 = at(&mut ar, sp, -4);
         let v7 = ar.val(8);
         st.mem = alloc::vec![(s16, 8, v1), (s4, 4, v7)];
         let kept = noncollect_frame_carry(&ar, &st, bif, &[r, r, r, sp_call]);
         assert_eq!(kept, alloc::vec![(s16, 8, v1)]);
+    }
+
+    /// A `B_ADD` / `B_SUB` barrier: its call may fail, and no end of the path sees the failure leave the
+    /// function, so every callee-saved register's entry word is in its home at the call. The function
+    /// `mov [rsp], rbx; mov rbx, 7; call; <check>; mov rbx, [rsp]; ret` hands the caller 7 on the failure
+    /// when its frame does not save `rbx`.
+    #[test]
+    fn an_arithmetic_barrier_wants_the_callers_registers_in_their_homes() {
+        for op in [crate::mach_verify::segprod::B_ADD, crate::mach_verify::segprod::B_SUB] {
+            let mut ar = Arena::new();
+            let mut st = MState::new();
+            st.stack_lo = 64;
+            st.stack_hi = 8;
+            bind_csrs(&mut ar, &mut st);
+            let sp = ar.intern(Node::SpEntry);
+            let k = ar.imm(-16i64 as u64);
+            let slot = ar.add(sp, k, false);
+            let r = ar.intern(in_reg(7));
+            let step = |roots: Vec<Loc>| StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![r, r, slot], roots };
+            assert_eq!(barrier_gc_step(&mut ar, &mut st, &step(Vec::new()), &[]), Some(Vec::new()));
+            assert_eq!(barrier_gc_step(&mut ar, &mut st, &step(alloc::vec![Loc::Reg(3)]), &[]), None);
+            // `rbx` kept in a slot the frame does not save it in.
+            let csr = ar.intern(Node::Csr(3));
+            let seven = ar.imm(7);
+            st.mem = alloc::vec![(slot, 8, csr)];
+            reg_set(&mut st, 3, seven);
+            assert_eq!(barrier_gc_step(&mut ar, &mut st, &step(Vec::new()), &[]), None);
+            // The slot is its home: the failure's `FrameExit` puts it back.
+            st.csr_homes = alloc::vec![(3, slot)];
+            assert_eq!(barrier_gc_step(&mut ar, &mut st, &step(Vec::new()), &[]), Some(alloc::vec![(slot, 8, csr)]));
+        }
     }
 
     /// BIFCMP-ROW-TRUSTED (a): the boundary facts come from BifCmp's `RT_ENTRIES` row, not from
@@ -4772,7 +4841,7 @@ mod tests {
 
 pub use path_check::{
     barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, csr_slots_of, cut_abi, cut_arg_loc,
-    cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, CUT_ABI, CUT_CALL_PROP, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_LITERAL_UNLINKED, CUT_MAX_FUNCS, CUT_NO_CERT,
+    cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, B_ADD, B_CALL_BIF, B_SUB, CUT_ABI, CUT_CALL_PROP, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_LITERAL_UNLINKED, CUT_MAX_FUNCS, CUT_NO_CERT,
     CUT_NO_SEGMENTS,
 };
 
@@ -4844,6 +4913,10 @@ mod path_check {
     pub const B_CALL_FUN: u32 = 5;
     pub const B_MAKE_FUN: u32 = 6;
     pub const B_PRIM: u32 = 7;
+    /// A tail apply (`src_tail_apply`): no row has this key, so its barrier is a terminator's.
+    pub const B_TAIL_APPLY: u32 = 8;
+    pub const B_ADD: u32 = 9;
+    pub const B_SUB: u32 = 10;
 
     /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
     /// when it is an admitted `Query` primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
@@ -4982,6 +5055,19 @@ mod path_check {
         found
     }
 
+    /// The operands of a dynamic apply: the module, the function, the arguments.
+    fn apply_operands(m: ValId, fun: ValId, args: &[ValId]) -> Vec<ValId> {
+        let mut a = Vec::new();
+        a.push(m);
+        a.push(fun);
+        let mut i = 0;
+        while i < args.len() {
+            a.push(args[i]);
+            i += 1;
+        }
+        a
+    }
+
     /// The pairing key of an SSA effect row: `(op, imm, operands)`; `None` for rows that are not
     /// barriers on this side (the checker then rejects them as uncovered).
     pub fn barrier_key(ins: &SsaInstr) -> Option<(u32, Vec<u64>, Vec<ValId>)> {
@@ -5036,8 +5122,37 @@ mod path_check {
                     None => None,
                 }
             }
+            SsaInstr::Add { lhs, rhs, .. } => Some((B_ADD, Vec::new(), two_vals(*lhs, *rhs))),
+            SsaInstr::Sub { lhs, rhs, .. } => Some((B_SUB, Vec::new(), two_vals(*lhs, *rhs))),
             _ => None,
         }
+    }
+
+    fn two_vals(a: ValId, b: ValId) -> Vec<ValId> {
+        let mut out = Vec::new();
+        out.push(a);
+        out.push(b);
+        out
+    }
+
+    /// The kind `s` of a term `+` / `-` row on this path. It raises when an operand is no number, and
+    /// the target runs it either way: on small integers in line, where the path's branches decide that
+    /// it does not fail (`Fallible`); else by the runtime's slow path, which the certificate pairs with
+    /// the row (an effect like a BIF call: the call returned, so the row did not fail). Every other
+    /// row keeps its kind.
+    fn arith_kind(ps: &P, px: &crate::certfmt::PathExt, ins: &SsaInstr, s: &InstrSym) -> Kind {
+        if s.kind != Kind::Raising || !is_add_sub(ins) {
+            return s.kind;
+        }
+        if ps.next_pair < px.pairs.len() && px.pairs[ps.next_pair].1 == ps.step {
+            Kind::Effect
+        } else {
+            Kind::Fallible
+        }
+    }
+
+    fn is_add_sub(ins: &SsaInstr) -> bool {
+        matches!(ins, SsaInstr::Add { .. } | SsaInstr::Sub { .. })
     }
 
     /// A tgt barrier recorded by the walk: (step, op, imm, args, shared results), and the epoch
@@ -8097,7 +8212,7 @@ mod path_check {
         if ar.overflow {
             return RowOut::Bad(REJECT_SIZE);
         }
-        match s.kind {
+        match arith_kind(ps, px, ins, &s) {
             Kind::Marker => {
                 if takes {
                     RowOut::Bad(CC_FORMAT)
@@ -8264,7 +8379,7 @@ mod path_check {
         }
         let (ts, ss) = px.pairs[ps.next_pair];
         let bar = &ps.bars[ps.next_bar];
-        if ts != bar.step || ss != ps.step || bar.op != key.0 || bar.imm != key.1 || bar.args.len() != key.2.len() {
+        if ts != bar.step || ss != ps.step || bar.op != key.0 || bar.imm != key.1 || bar.args.len() != key.2.len() + sp_args(key.0) {
             return None;
         }
         if !bar_args_ok(ar, f, ps, &key.2, work) {
@@ -8504,6 +8619,32 @@ mod path_check {
         eq
     }
 
+    /// A dynamic tail apply: one barrier `(B_TAIL_APPLY, [], [m, f, args])`, a key no row has,
+    /// then a return of its result, as a `TailCallBif`. Where the name is an export the callee takes the
+    /// function's place, and the return is its own.
+    fn src_tail_apply(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, m: ValId, fun: ValId, args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
+        if arm != 0 {
+            return SrcOut::Bad(CC_FORMAT);
+        }
+        let key = (B_TAIL_APPLY, Vec::new(), apply_operands(m, fun, args));
+        let paired = pair_barrier(ar, f, px, ps, &key, work);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
+        match paired {
+            Some(res) => {
+                if res.len() == 1 {
+                    let mut vs = Vec::new();
+                    vs.push(res[0]);
+                    SrcOut::Exit(TermSym::Return(vs))
+                } else {
+                    SrcOut::Bad(CC_SYNC)
+                }
+            }
+            None => SrcOut::Bad(CC_SYNC),
+        }
+    }
+
     fn src_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, arm: u32, work: &mut u64) -> SrcOut {
         let t = &f.blocks[b].term;
         let mut uses: Vec<ValId> = Vec::new();
@@ -8546,6 +8687,9 @@ mod path_check {
                 }
                 None => SrcOut::Bad(CC_SYNC),
             };
+        }
+        if let SsaTerm::TailCallApply { mod_val, fun_val, args } = t {
+            return src_tail_apply(ar, f, px, ps, *mod_val, *fun_val, args, arm, work);
         }
         let ts = term_sym(t, &ops);
         match &ts {
@@ -11032,6 +11176,43 @@ mod path_check {
             assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &bif_cert(), &bif_abi()), CC_UNDEF);
         }
 
+        /// `f(x) -> x + x` (`x - x`) by the runtime's slow path alone: the row pairs with a `B_ADD` / `B_SUB`
+        /// barrier of its own operator and operands. Unpaired, the row needs the decision that it
+        /// does not fail.
+        #[test]
+        fn term_arithmetic_pairs_with_its_barrier() {
+            let row = |sub: bool| {
+                let (dst, lhs, rhs, overflow) = (ValId(1), ValId(0), ValId(0), None);
+                if sub { SsaInstr::Sub { dst, lhs, rhs, overflow } } else { SsaInstr::Add { dst, lhs, rhs, overflow } }
+            };
+            let fun = |sub: bool| {
+                let mut f = bif_fn(0, 1, false);
+                f.blocks[0].instrs[0] = row(sub);
+                f
+            };
+            let go = |f: &SsaFunction, op: u32, regs: [u32; 2], cert: &Cert| {
+                let mut ar = Arena::new();
+                let mut seg = bif_seg(&mut ar, 0, 1, 0);
+                let (a, b) = (ar.intern(in_reg(regs[0])), ar.intern(in_reg(regs[1])));
+                let sp = ar.intern(Node::SpEntry);
+                seg.steps[0].kind = StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![a, b, sp], roots: Vec::new() };
+                check_mach(&mut ar, f, &any_facts(f), &[seg], cert, &bif_abi())
+            };
+            assert_eq!(go(&fun(false), B_ADD, [0, 0], &bif_cert()), VALID);
+            assert_eq!(go(&fun(true), B_SUB, [0, 0], &bif_cert()), VALID);
+            // The other operator; another operand.
+            assert_eq!(go(&fun(false), B_SUB, [0, 0], &bif_cert()), CC_SYNC);
+            assert_eq!(go(&fun(true), B_SUB, [0, 1], &bif_cert()), CC_SYNC);
+            // Not paired.
+            let mut c = bif_cert();
+            c.paths[0].pairs = Vec::new();
+            assert_eq!(go(&fun(false), B_ADD, [0, 0], &c), CC_DECIDE);
+            // `*` has no rule.
+            let mut m = fun(false);
+            m.blocks[0].instrs[0] = SsaInstr::Mul { dst: ValId(1), lhs: ValId(0), rhs: ValId(0), overflow: None };
+            assert_eq!(go(&m, B_ADD, [0, 0], &bif_cert()), CC_UNDEF);
+        }
+
         /// U1: `y = CallBif erlang:abs(x) [handler b1]; return y`, b1 a `GetException` landing
         /// (its own cut). The target: the `B_CALL_BIF` barrier (result r0), then its exception
         /// check `cmp r0, THE_NON_VALUE; je L1` (`exc_check`), `ret r0` / an edge into L1. Each
@@ -11214,6 +11395,15 @@ mod path_check {
             assert!(bif_first(&names, 0, 1, 1));
             assert!(!bif_first(&names, 0, 4, 2) && !bif_first(&names, 0, 4, 3));
             assert!(!bif_first(&names, 2, 3, 1) && !bif_first(&names, 0, 9, 1));
+        }
+
+        /// A tail apply's barrier pairs with the terminator alone: an apply row has another key.
+        #[test]
+        fn a_tail_apply_barrier_is_no_row() {
+            let row = SsaInstr::CallApply { dst: ValId(3), mod_val: ValId(0), fun_val: ValId(1), args: alloc::vec![ValId(2)], exc: None };
+            assert_eq!(barrier_key(&row).map(|k| k.0), Some(B_CALL_APPLY));
+            assert_ne!(B_CALL_APPLY, B_TAIL_APPLY);
+            assert_eq!(B_TAIL_APPLY, crate::mach_verify::segprod::B_TAIL_APPLY);
         }
 
         /// `f(p, m) -> p ! m` (`Send`, its value the message) against one `B_SEND` barrier on

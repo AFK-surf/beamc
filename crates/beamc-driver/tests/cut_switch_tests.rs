@@ -37,6 +37,20 @@ fn a_term_comparison_is_built_by_route_b_only() {
     assert_eq!(strict.map(|_| ()).map_err(|e| e.stage), Err("linear_check"));
 }
 
+/// A module that makes a closure goes through the whole CUT build (`beamrt_make_fun_thunk`); the strict
+/// build refuses the function that makes it.
+#[test]
+fn a_closure_is_made_by_route_b_only() {
+    let raws: [&[u8]; 1] = [include_bytes!("fixtures/closure.beam")];
+    let (w, why) = witness_with_certs(&raws);
+    let missing: Vec<(usize, &String)> = why.iter().enumerate().filter_map(|(i, r)| Some((i, r.as_ref()?))).collect();
+    assert!(missing.is_empty(), "functions with no Route B certificate: {missing:?}");
+    let b = beamc_core::compile_program_certified_cut(&raws, X86, &w).expect("Route B accepts it").program;
+    assert!(b.relocs.iter().any(|r| r.symbol == "beamrt_make_fun_thunk"), "no MakeFun call in the image");
+    let strict = beamc_core::compile_program_certified(&raws, X86, &ProgramWitness::default());
+    assert_eq!(strict.map(|_| ()).map_err(|e| e.stage), Err("linear_check"));
+}
+
 /// F0 is accepted by both routes; the selected program is the same, so the image is too.
 #[test]
 fn f0_route_b_accepts_and_the_image_is_route_a_s() {

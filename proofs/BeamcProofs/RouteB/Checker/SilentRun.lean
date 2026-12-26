@@ -150,15 +150,15 @@ theorem not_window_of_exit (hP : ProducerOf P) {k : Nat} (hin : InLen τ.len k) 
   rcases Nat.lt_or_ge i k with h | h
   swap
   · obtain rfl : i = k := by omega
-    have hc := hr.1.1
+    obtain ⟨c, hc, hcr⟩ := hr.1.1
     unfold opOf at hop
     simp [MachEv.AbiTable.calleeAt, hop] at hc
-  obtain ⟨⟨hcal, q, hq, hshape⟩, -⟩ := hr
+  obtain ⟨⟨⟨c, hcal, hcr⟩, q, hq, hshape⟩, -⟩ := hr
   have s0' := τ.step i (hin.le (by omega))
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hcal s0'
   unfold MachEv.RowSat at hrow
   obtain ⟨hres, -, -⟩ := hrow
-  rw [hP.next] at hres
+  rw [hP.next c hcr] at hres
   obtain ⟨hpc, hfn, -, -, -⟩ := hres
   obtain ⟨ops, hops⟩ : ∃ ops, P.prog.funcs[(τ.st i).func]? = some ops := by
     cases hf : P.prog.funcs[(τ.st i).func]? with

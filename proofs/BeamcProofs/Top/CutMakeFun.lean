@@ -14,8 +14,7 @@ beside the accepted data are those of `makeFun_compiled`: the run's end, the dri
 `makeFunLinked_wprog`: the premise `MakeFunPreRun.rtPre_makeFun` takes, there too: the same call's argument registers
 (`MakeFunRegs.makeFun_regs`) and the image's rows for its function (`MakeFunSource.link`).
 
-The proofs do not use it, but no certified image has a `MakeFun` call yet, so until the symbol is admitted there is no
-call for this to speak of. The change that admits it reads this at the run.
+`CutFollowedProg.followedProg_of` reads both at the run.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -48,8 +47,7 @@ theorem funIndex_lt {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
   rw [← hn]
   exact fe.num_free.hBounds
 
-/-- **The image's closures are the source's, at a certified run's CUT program.** Without an instance until `MakeFun` is
-admitted: a finished encoding has no such call (`CutRtOps.rt_op_of_layout`). -/
+/-- **The image's closures are the source's, at a certified run's CUT program.** -/
 theorem makeFunOk_wprog {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     {extra : Slice BeamcCore.Opt.ssa.FuncId} {st : Stages} {bm : Std.U64} [CertMode bm]
     (spec : CompileSpec bm raw .LinuxX86_64 witness extra st)
@@ -99,8 +97,7 @@ theorem makeFunOk_wprog {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.wit
     rw [hn]
     exact ⟨h1, h2, caps, h3, h4⟩
 
-/-- **The image has the closures the producer accepted, at a certified run's CUT program.** Without an instance until
-`MakeFun` is admitted, like `makeFunOk_wprog`. -/
+/-- **The image has the closures the producer accepted, at a certified run's CUT program.** -/
 theorem makeFunLinked_wprog {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     {extra : Slice BeamcCore.Opt.ssa.FuncId} {st : Stages} {bm : Std.U64} [CertMode bm]
     (spec : CompileSpec bm raw .LinuxX86_64 witness extra st)
