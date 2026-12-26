@@ -1256,9 +1256,13 @@ fn raw_block_ok(f: &crate::ssa::SsaFunction, b: &crate::ssa::SsaBlock, raw: &[bo
 
 /// **EXC-RAW**: a raw stack trace (`raw = raw_vals(f)`) is only passed on to a block parameter that
 /// holds nothing else, or read by `ReRaise`, which reads nothing else as its trace. A parameter of
-/// `f` (block 0) is none.
+/// `f` (block 0) is none. EXC-PENDING at the entry: block 0 is no handler landing, so a function
+/// entered by a call has no exception to land with.
 fn raw_flow_ok(f: &crate::ssa::SsaFunction, raw: &[bool]) -> bool {
     let mut ok = f.blocks.is_empty() || none_raw(&f.blocks[0].params, 0, raw);
+    if path_check::handler_at(f, 0) {
+        ok = false;
+    }
     let mut b = 0;
     while b < f.blocks.len() {
         if !raw_block_ok(f, &f.blocks[b], raw) {
@@ -3398,6 +3402,7 @@ mod tests {
             ("a parameter that is one or a term", func(to(2, &[0, 0]), Vec::new(), to(2, &[3, 2]), Vec::new(), ret(5))),
             ("a parameter of the function", func(ret(0), Vec::new(), to(0, &[3]), Vec::new(), ret(5))),
             ("a parameter a failure edge fills", func(ret(0), alloc::vec![fail], to(2, &[3, 2]), Vec::new(), ret(5))),
+            ("entered at a landing", func(to(1, &[]), Vec::new(), ret(2), Vec::new(), ret(5))),
             ("too many arguments", func(ret(0), Vec::new(), to(2, &[2, 2, 3]), Vec::new(), ret(5))),
         ] {
             assert!(!ok(&f), "{what}");
