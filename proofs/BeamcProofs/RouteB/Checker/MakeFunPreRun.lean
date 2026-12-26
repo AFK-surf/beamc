@@ -94,7 +94,8 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
         ∃ vs, ArgsRepr (heapView P.arch P.prog s) ((List.range n.val).map fun i => xWord mabi s i) vs := by
   obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
   obtain ⟨_, _, _, -, -, ⟨hctx, -⟩, -, -, -, tp⟩ := id hb
-  obtain ⟨hs, c, I, hc, hcop, hp, hseen, -, -⟩ := current_rt tp (by rw [F.prog]; exact hop)
+  obtain ⟨hs, c, I, hc, hcop, hp, hseen, -, -⟩ :=
+    current_rt (sym := .MakeFun) (k := k0) tp (by nofun) (by rw [F.prog]; exact hop)
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt

@@ -69,10 +69,9 @@ theorem funcOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val =
     seen X W ci σt y = σt ∧ σt.m.regs cl.pB.ri.ctx.val = pin.ctx ∧
       σt.m.regs cl.pB.ri.sp.val = pin.sp + cl.sp.bv := by
   have nt : ¬ TailRes W cl := by
-    rintro ⟨-, _, _, _, _, hf, h, -⟩
+    rintro ⟨-, h, -⟩
     rw [hop] at h
-    cases h
-    exact np hf
+    exact np h.callFunc
   obtain ⟨-, -, c1, d, -, -, hc1, pos, hctx, hsp, -⟩ := hpc
   rw [hc] at hc1
   cases hc1
@@ -490,7 +489,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
   rcases src arS0 psS0 wS0 hs with ⟨b0, k0, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, vin⟩, pend, eps, reach, safe⟩ |
-    ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
+    ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · exfalso
     have hbars : psS.bars = psS0.bars := congrArg (·.1) g10
@@ -510,17 +509,21 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
-  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, a', q', w', m, fn, bargs, hterm, hst, -⟩ | hrais
+  rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, a', q', w', hterm, hst, -⟩ | hrais
   rotate_left
-  · -- a tail BIF's pair is a BIF's
+  · -- a tail BIF's pair is a BIF's, a dynamic tail apply's an apply's
     exfalso
-    obtain ⟨_, _, _, _, hp, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst (by rw [h2.hbu]; exact h2.hsb) hterm
+    obtain ⟨_, _, _, _, _, _, hp, -, -, hopT⟩ := BeamcProofs.SsaSym.Ext.src_term_left hst (by rw [h2.hbu]; exact h2.hsb)
+      hterm
     obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
     rw [hbz] at hb1
     cases hb1
     rw [hopE] at h
-    exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_BIF from h) (by
-      unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF; decide)
+    rcases hopT with e | e <;> rw [e] at h
+    · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_BIF from h) (by
+        unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF; decide)
+    · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_TAIL_APPLY from h) (by
+        unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_TAIL_APPLY; decide)
   · -- a raised row's pair is a BIF's
     exfalso
     obtain ⟨_, _, _, _, _, hbif⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais

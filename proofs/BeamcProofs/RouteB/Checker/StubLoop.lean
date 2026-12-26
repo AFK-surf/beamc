@@ -343,12 +343,12 @@ theorem quiet_step {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sigs W
       rw [hk] at h
       exact .inr (skel_float h)
   have ok : ((∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
-      ∃ f n, c.op = .CallFunc f n) → (∀ f n, c.op ≠ .CallFunc f n) →
+      ∃ f n, c.op = .CallFunc f n) → ¬ BeamcProofs.RouteB.E2.ResOp c.op →
       ∃ kind ws, c.r = .Ok (.Step kind ws) := by
-    intro ops nf
-    rcases rt_answer hc ne ops with h | ⟨-, f, n, -, h⟩
+    intro ops nr
+    rcases rt_answer hc ne ops with h | ⟨-, ho⟩
     · exact h
-    · exact absurd h (nf f n)
+    · exact absurd ho nr
   rcases q with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, h⟩ | ⟨_, _, _, h⟩ | ⟨sym, k, h, hs⟩ | ⟨n, h⟩
   · rw [h] at e
     refine mov (same_movRR e) fun kind ws hr => ?_
@@ -371,7 +371,9 @@ theorem quiet_step {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sigs W
     obtain ⟨-, -, -, -, -, -, -, -, -, hk, -⟩ := one_op_load e
     exact hk
   · obtain ⟨kind, ws, hr⟩ := ok (.inl ⟨sym, k, h, by rcases hs with rfl | rfl <;> nofun⟩)
-      fun _ _ h' => by cases h.symm.trans h'
+      fun ho => by
+        rw [h] at ho
+        rcases hs with rfl | rfl <;> cases ho.callRt
     rw [hr, h] at e
     rcases hs with rfl | rfl
     · obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_yield_pair e
@@ -380,7 +382,7 @@ theorem quiet_step {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sigs W
     · obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e
       cases ho
       exact rt hr hp
-  · obtain ⟨kind, ws, hr⟩ := ok (.inr (.inl ⟨n, h⟩)) fun _ _ h' => by cases h.symm.trans h'
+  · obtain ⟨kind, ws, hr⟩ := ok (.inr (.inl ⟨n, h⟩)) fun ho => ho.ne_growStack n h
     rw [hr, h] at e
     obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_growStack_pair e
     cases ho
