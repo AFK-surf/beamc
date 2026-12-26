@@ -60,8 +60,9 @@ ODD_CERTS = {"cert.x86.cert_fact": 40, "cert.x86.cert_operation": 40, "cert.x86.
 CUT = ("cert.x86.cut", "cert.x86.cert_")
 # The programs with a tail call while a `try` of its frame is open, one for each of the five opcodes: the extracted lifter has the check once for each.
 OPEN_TAILS = [f"cert.lift@cv_tail_{call}.changed" for call in ("call", "only", "ext", "ext_only", "apply")]
-# The program whose cut the check refuses only for direct calls of builtins outside `ADMITTED` (#2384), and the code of any refusal by the producer.
-NOT_ADMITTED = ("cert.x86.cut@otp:KEMAlgorithmInformation-2023", 70)
+# Two programs that differ in the builtin they call directly, and the code of any refusal by the producer: outside `ADMITTED` (#2384) the
+# cut is refused, admitted it is accepted, so the call is the reason.
+NOT_ADMITTED, ADMITTED, REFUSED_CUT = "cert.x86.cut@cv_refused.beam", "cert.x86.cut@cv_admitted.beam", 70
 ISAS = [f"{route}.{isa}" for route in ("cert", "prod") for isa in ("x86", "a64")]
 ACCEPTS = ["bif_table", "inflate", "cert.macho.tables", "library_ints", "library_texts", "library_pairs", "sort", "strict_table", "object_tables", "object_tables_deflated", "cert.x86.packed_tables", "cert.x86.plain_verify", "prod.x86.plain_verify", "cert.ssa_lift", "cert.ssa_verify", "cert.ssa_wf", "cert.ssa_narrow", "cert.ssa_lower", "cert.ssa_prod_lower", "cert.odd_select.key_unsigned", "cert.odd_select.subject_typed", "cert.ssa_made.x86.select", "cert.ssa_made.x86.strict", "cert.ssa_changed.x86.select",
            "cert.x86.glued_tables", "cert.x86.glued_literals", "decode", "strip", "fragment", "cert.lift", "cert.narrow", "cert.wf", "cert.lower", "prod.lift", "prod.optimize", "prod.lower",
@@ -276,7 +277,7 @@ def main():
                 missing += [f"{at}: the cut check does not accept its program"] if refusals[f"cert.x86.cut@{program}"] != {0} else []
         missing += [f"{k}: never refused with code {code}" for k, code in {**ODD_CUTS, **ODD_CERTS}.items() if code not in refusals[k]]
         missing += [f"{at}: not refused for the open handler" for at in OPEN_TAILS if not any("tail call inside an exception handler region" in m for m in refusals[at])]
-        missing += [f"{NOT_ADMITTED[0]}: not refused with {NOT_ADMITTED[1]}"] if NOT_ADMITTED[1] not in refusals[NOT_ADMITTED[0]] else []
+        missing += [f"{at}: {sorted(refusals[at])} instead of {code}" for at, code in ((NOT_ADMITTED, REFUSED_CUT), (ADMITTED, 0)) if refusals[at] != {code}]
         if missing:
             print("stage-diff: not every stage was compared: " + "; ".join(missing))
             sys.exit(2)
