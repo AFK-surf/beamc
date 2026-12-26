@@ -27,12 +27,14 @@ theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : L
       | (exfalso; simp_all; done)
       | (simp only [Recipe.effect.injEq] at h
          subst h
+         -- which of the two primitives the row is: `split` leaves it as an equation
+         try (have e := ‹ssa.SsaInstr.Prim _ _ _ _ = ssa.SsaInstr.Prim _ _ _ _›; cases e)
          refine ⟨by simp_all [verifierDestinations], ?_, fun d n => ?_⟩
          · intro ng
            first
              | exact absurd rfl (ng _ _ _)
              | (clear ng; first | (simp; done) | (simp_all; done) | (simp_all; omega))
-         · simp only [baseRecipe]; (repeat' split) <;> simp)
+         · simp only [baseRecipe]; (repeat' split) <;> first | (simp; done) | (simp_all; done))
 
 theorem recipe_raising_nokey {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {d t u}
     (h : recipe f ins args = .raising d t u) (na : addSub ins = false) :
