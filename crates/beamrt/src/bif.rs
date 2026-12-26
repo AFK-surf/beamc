@@ -4910,16 +4910,20 @@ fn gated_bif(_: &mut Process, _: &[Eterm]) -> BifResult {
 /// observe distinct codegen-unit copies under optimization.
 static GATED_BIF: BifFn = gated_bif;
 
-/// The builtin `idx` of this image's index is not admitted by name (never so outside a certified image).
-pub(crate) fn is_gated(idx: usize) -> bool {
-    index().entries[idx].f as usize == GATED_BIF as usize
+/// A dynamic call `m:f(Args)` of compiled code runs the builtin `idx` it names: in a certified image, when
+/// the builtin is admitted by name (not by an argument row) and `m` and `f` are in the linked atom table.
+/// The model knows no name for an atom outside it and answers `undef` (`MachEv.Prog.atomName`).
+pub(crate) fn runs_by_name(idx: usize, m: Eterm, f: Eterm) -> bool {
+    !crate::certified::enabled()
+        || (index().entries[idx].f as usize != GATED_BIF as usize
+            && atom::is_linked(m.atom_id())
+            && atom::is_linked(f.atom_id()))
 }
 
-/// Ends a certified instance at the builtin `idx` unless it is admitted by name: a dynamic call of
-/// compiled code does not read the argument rows (`exports::resolve_mfa_by_name`, R-RT-BIF-GATE).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn gate_by_name(idx: usize) {
-    if is_gated(idx) {
+/// Ends a certified instance at the builtin `idx` unless [`runs_by_name`]
+/// (`exports::resolve_mfa_by_name`, R-RT-BIF-GATE).
+pub(crate) fn gate_by_name(idx: usize, m: Eterm, f: Eterm) {
+    if !runs_by_name(idx, m, f) {
         let b = &index().entries[idx];
         crate::fatal::gated("builtin", b.module, b.name, Some(b.arity.into()));
     }

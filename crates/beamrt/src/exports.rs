@@ -619,9 +619,8 @@ pub(crate) mod fast_mfa {
                 return target;
             }
             let entry = match target {
-                // A gated builtin is left out: `beamrt_apply_mfa_thunk` runs what it finds here without
-                // `bif::gate_by_name`.
-                CallResolution::Bif(index) if cacheable_bif(m, f) && !crate::bif::is_gated(index) => Entry {
+                // `beamrt_apply_mfa_thunk` runs what it finds here without `bif::gate_by_name`.
+                CallResolution::Bif(index) if cacheable_bif(m, f) && crate::bif::runs_by_name(index, m, f) => Entry {
                     key: packed | BIF,
                     xentry: crate::abi_slot::pack(index),
                 },
@@ -1563,7 +1562,8 @@ pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, 
 
 /// [`resolve_mfa_impl`] for compiled code's dynamic `M:F(Args)` (`beamrt_apply_mfa_thunk`,
 /// `RowSem.applyMfa .terms`): in a certified image it ends the instance at a builtin that only an
-/// argument row admits (`bif::gate_by_name`), whatever the arguments. The proof of a dynamic tail call
+/// argument row admits, whatever the arguments, and at one named by an atom outside the linked atom
+/// table (`bif::gate_by_name`). The proof of a dynamic tail call
 /// lets the builtin and the signals fetched after it change places, which `process_flag(trap_exit, true)`
 /// does not allow.
 #[cfg(not(target_arch = "wasm32"))]
@@ -1665,6 +1665,9 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
         // The preloaded erlang module contains apply wrappers that re-enter the
         // emulator. Resolve those calls here before consulting its exports.
         if is_apply(m, f, arity) {
+            if by_name {
+                crate::certified::gate_unlinked_apply(m, f, arity);
+            }
             let (call, args) = if arity == 3 {
                 (CallTarget::Mfa(p.x(0), p.x(1)), p.x(2))
             } else {
@@ -1778,7 +1781,7 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name
         return match resolution {
             CallResolution::Bif(idx) => {
                 if by_name {
-                    bif::gate_by_name(idx);
+                    bif::gate_by_name(idx, m, f);
                 }
                 let res = run_bif_xregs(p, idx, arity as usize);
                 if res == BLOCK && p.yield_reason != Y_HIBERNATE {

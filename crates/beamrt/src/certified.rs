@@ -16,7 +16,8 @@
 //!   dynamic `M:F(A)`, `apply` after it is unpacked, export funs, spawned MFAs, resumed calls
 //!   and the fast-MFA cache. Compiled code's dynamic `M:F(A)` (`beamrt_apply_mfa_thunk`) runs only a
 //!   builtin admitted by name: at one that only an argument row admits, the instance ends whatever
-//!   the arguments (`bif::gate_by_name`);
+//!   the arguments, and so it does at a builtin (or `erlang:apply/2,3`) whose module or function is
+//!   an atom outside the linked atom table (`bif::gate_by_name`, [`gate_unlinked_apply`]);
 //! - the direct-call slots of compiled code (`bif_fast::call_direct`);
 //! - NIFs: only the libraries beamrt carries load, others (`dlopen`, static NIF bundles) end
 //!   the instance, and each function of a loaded library outside the list is gated
@@ -120,6 +121,14 @@ pub(crate) fn gate_on_load_control(m: Eterm, f: Eterm, arity: u64) {
     }
 }
 
+/// `resolve_call` unwraps `erlang:apply/2,3` itself, without the BIF index: compiled code's dynamic call of
+/// it ends a certified instance when `m` or `f` is outside the linked atom table, as `bif::gate_by_name`.
+pub(crate) fn gate_unlinked_apply(m: Eterm, f: Eterm, arity: u64) {
+    if enabled() && !(crate::atom::is_linked(m.atom_id()) && crate::atom::is_linked(f.atom_id())) {
+        crate::fatal::gated("builtin", "erlang", "apply", Some(arity as u32));
+    }
+}
+
 /// A certified image has no `on_load` hook: the instance ends at startup, before any compiled
 /// code runs, if the program carries one. The compiler already refuses such a module
 /// (`CERTIFIED-NO-ON-LOAD`); this makes "every module is available" a fact the runtime keeps
@@ -157,7 +166,16 @@ mod tests {
     /// Runs `test` in a child process of this test binary that is a certified instance
     /// (`enable`), where `child` ends it.
     fn in_child(test: &str, child: fn() -> !) -> std::process::Output {
+        in_child_of(test, &["erlang", "display", "finish_loading", "apply"], child)
+    }
+
+    /// [`in_child`], where the program's atom table is the well-known atoms and `linked`.
+    fn in_child_of(test: &str, linked: &[&str], child: fn() -> !) -> std::process::Output {
         if std::env::var_os("BEAMRT_GATE_CHILD").is_some() {
+            for name in linked {
+                atom::atom(name);
+            }
+            atom::link_known();
             crate::bif::link_all_bif_families();
             super::enable();
             child();
@@ -383,6 +401,43 @@ mod tests {
         });
         assert_gated(&out, "builtin erlang:finish_loading/1");
         assert!(String::from_utf8_lossy(&out.stdout).contains("the packed call ran\n"));
+    }
+
+    /// The name of an admitted builtin that the linked atom table lacks (a module attribute can hold one) ends a
+    /// certified instance as the target of a dynamic call; a linked name runs, and an unlinked one of no builtin
+    /// is `undef`.
+    #[test]
+    fn a_dynamic_call_of_a_builtin_by_an_unlinked_atom_ends_a_certified_instance() {
+        let test = "certified::tests::a_dynamic_call_of_a_builtin_by_an_unlinked_atom_ends_a_certified_instance";
+        let out = in_child_of(test, &["erlang", "display"], || {
+            crate::exports::fast_mfa::enable();
+            crate::rt_calls::exit_reason_of(|p| {
+                assert!(super::admitted("erlang", "whereis", 1));
+                assert_eq!(call_from_compiled_code(p, false, "display", &[Eterm::small(4343)]), Eterm::TRUE);
+                let (m, f) = (atom::atom("erlang"), atom::atom("no_such_function"));
+                let entry = crate::rt_calls::call(p, crate::asm_ctx::beamrt_apply_mfa_thunk as *const (), [m.0, f.0, 1]);
+                assert_eq!((entry, Eterm(p.ctx.exc_reason)), (0, Eterm::from_atom(beamc_core::abi::ATOM_UNDEF)));
+                println!("undef");
+                call_from_compiled_code(p, false, "whereis", &[Eterm::OK]);
+            });
+            panic!("the builtin ran")
+        });
+        assert_gated(&out, "builtin erlang:whereis/1");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("4343\nundef\n"));
+    }
+
+    /// The same for `erlang:apply/3`, which is not in the BIF index.
+    #[test]
+    fn a_dynamic_call_of_apply_by_an_unlinked_atom_ends_a_certified_instance() {
+        let test = "certified::tests::a_dynamic_call_of_apply_by_an_unlinked_atom_ends_a_certified_instance";
+        let out = in_child_of(test, &["erlang", "display"], || {
+            crate::rt_calls::exit_reason_of(|p| {
+                let list = crate::heap::make_list(p, &[Eterm::NIL]);
+                call_from_compiled_code(p, false, "apply", &[atom::atom("erlang"), atom::atom("display"), list]);
+            });
+            panic!("the call ran")
+        });
+        assert_gated(&out, "builtin erlang:apply/3");
     }
 
     /// `erlang:system_flag(system_logger, Pid)` ends a certified instance (SYSTEM-LOGGER-F2: the
