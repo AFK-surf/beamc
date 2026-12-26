@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 62;
+pub const ADMITTED_COUNT: usize = 68;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -254,6 +254,23 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     // A new reference (`b_make_ref`).
     Admitted { module: "erlang", function: "make_ref", arity: 0, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Six more that yield part-way, of their arguments alone: the remainder (`b_rem`; of large integers in steps).
+    Admitted { module: "erlang", function: "rem", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The bytes of a nested list of bytes and binaries; a binary is itself (`b_iolist_to_binary`).
+    Admitted { module: "erlang", function: "iolist_to_binary", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The digits in a base of 2 to 36 (`b_integer_to_list`, `bignum::to_list`).
+    Admitted { module: "erlang", function: "integer_to_list", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The keys of a map in the order it holds them, and a map of a list of pairs, a key's last (`b_maps_keys`, `b_maps_from_list`).
+    Admitted { module: "maps", function: "keys", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "maps", function: "from_list", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // `{value, Tuple}` for what `lists:keyfind/3` finds (`b_keysearch`).
+    Admitted { module: "lists", function: "keysearch", arity: 3, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
 ];
 
 /// Does row `e` name `module:function/arity`?

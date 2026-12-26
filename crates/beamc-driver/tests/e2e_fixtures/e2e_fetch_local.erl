@@ -151,6 +151,24 @@ main() ->
         {ets_new_2, fun() -> T = ets:new(id(e2e_fl_new), [ordered_set, {keypos, 2}]), {is_reference(T), ets:insert(T, {a, 1}), ets:lookup(T, 1)} end},
         {ets_new_2_bad, fun() -> ets:new(id(e2e_fl_tab), [named_table]) end},
         {make_ref_0, fun() -> is_reference(erlang:make_ref()) end},
+        {rem_2, fun() -> {id(-7) rem id(2), id(1 bsl 100) rem id(-(1 bsl 70) + 1)} end},
+        {rem_2_bad, fun() -> id(1 bsl 100) rem id(0) end},
+        {rem_2_long, fun() -> (id(3) bsl 200000) rem ((id(7) bsl 100000) + 1) end},
+        {iolist_to_binary_1, fun() -> {iolist_to_binary(id([1, [<<2, 3>>, []] | <<4>>])), iolist_to_binary(id(<<5>>))} end},
+        {iolist_to_binary_1_bad, fun() -> iolist_to_binary(id([1, a])) end},
+        {iolist_to_binary_1_long, fun() -> iolist_to_binary(lists:duplicate(id(200000), [7, <<8>>])) end},
+        {integer_to_list_2, fun() -> {integer_to_list(id(-255), id(16)), integer_to_list(id(1 bsl 70), id(36))} end},
+        {integer_to_list_2_bad, fun() -> integer_to_list(id(1), id(37)) end},
+        {integer_to_list_2_long, fun() -> integer_to_list(id(-(1 bsl 100000)), id(7)) end},
+        {maps_keys_1, fun() -> {maps:keys(id(#{2 => a, 1 => b})), maps:keys(large(40, #{}))} end},
+        {maps_keys_1_bad, fun() -> maps:keys(id([a])) end},
+        {maps_keys_1_long, fun() -> maps:keys(large(100000, #{})) end},
+        {maps_from_list_1, fun() -> maps:from_list(id([{a, 1}, {{b}, 2}, {a, 3}])) end},
+        {maps_from_list_1_bad, fun() -> maps:from_list(id([{a, 1}, b])) end},
+        {maps_from_list_1_long, fun() -> maps:from_list(pairs(50000, [])) end},
+        {keysearch_3, fun() -> {lists:keysearch(id(2.0), 2, id([x, {a}, {a, 2}])), lists:keysearch(id(b), 1, id([{a}]))} end},
+        {keysearch_3_bad, fun() -> lists:keysearch(id(a), id(0), id([{a}])) end},
+        {keysearch_3_long, fun() -> lists:keysearch(id(a), 1, longs(id({a, 7}))) end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the
@@ -181,6 +199,10 @@ run([{Name, F} | T], N) ->
 longs(Last) -> longs(200000, [Last]).
 longs(0, L) -> L;
 longs(N, L) -> longs(N - 1, [N | L]).
+
+%% `[{1, {1}}, ..., {N, {N}} | L]`
+pairs(0, L) -> L;
+pairs(N, L) -> pairs(N - 1, [{N, {N}} | L]).
 
 large(0, M) -> M;
 large(N, M) -> large(N - 1, M#{N => N}).
