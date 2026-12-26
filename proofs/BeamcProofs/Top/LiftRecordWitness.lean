@@ -82,17 +82,15 @@ def recordCode : List BeamInstr := [
     ⟨78#u16, vec [.Unsigned 2#u64, .Unsigned 1#u64]⟩,
     ⟨3#u16, vec []⟩]
 
-/-- **R10**: a program whose modules carry this code, and no native record literal, meets
+/-- **R10**: a program whose modules carry this code meets
 `PlainBytecode`. -/
 theorem records_bytecode {prog : BeamcCore.Lift.beam.BeamProgram} (few : prog.modules.val.length ≤ 2 ^ 32 - 1)
-    (code : ∀ m ∈ prog.modules.val, m.code.val = recordCode)
-    (recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals prog) : PlainBytecode prog where
+    (code : ∀ m ∈ prog.modules.val, m.code.val = recordCode) : PlainBytecode prog where
   modulesFit := few
   codeFits := fun m member => by
     rw [code m member]
     simp only [recordCode, List.length_cons, List.length_nil]
     scalar_tac
-  recordFree := recordFree
 
 private theorem no_try_case {ins : BeamInstr} (member : ins ∈ recordCode) :
     ins.opcode ≠ beamc_core.beam.opcodes.OP_TRY_CASE := by

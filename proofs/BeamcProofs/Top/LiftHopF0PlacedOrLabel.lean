@@ -404,7 +404,7 @@ theorem f0PlacedOrLabel : F0PlacedOrLabel := by
     _ s t reached agree
   rcases agree.active with placed | landing | label | pieces
   · exact .inl placed
-  · obtain ⟨_, _, _, caught, -⟩ := landing
+  · obtain ⟨_, _, _, caught, -⟩ := landing.1
     rw [f0_uncaught setting allowed noHandlers uncaught empty reached] at caught
     cases caught
   · exact .inr label

@@ -11,8 +11,8 @@ at (`guardRuns_instX86`). The static premises come from the build's own checks:
 
 * `CodeStatic` from the accepted `check_program_cut` (`codeStatic_of_cut`, V1b). `beamc_xret` is no
   function entry: the validated layout (`xret_facts`); the flags: `x86ConstsOf`;
-* `RowsOf` from the object's stack map (`ProgOfImage`): no op calls `BifCmp`, whose call may have no
-  row (`no_bifCmp_op_of_layout`), and the boot landing has none (`entryNoRow_of_layout`);
+* `RowsOf` from the object's stack map (`ProgOfImage`): a call the collector walks (`WalkedCallAt`: none is
+  `CallRt BifCmp`, whose call may have no row) has its row, and the boot landing has none (`entryNoRow_of_layout`);
 * the runtime table's facts hold of the concrete table.
 
 What the walk owes (`WalkFacts`: GUARD-WALK, GUARD-PRE, GUARD-LINK) and the landing value
@@ -31,21 +31,23 @@ open BeamcProofs.Sim.F0.AbiWitness (abiReal)
 open BeamcProofs.RouteB.Checker (ReachFromM)
 open BeamcProofs.RouteB.Checker.CutGuard (GuardRuns)
 open BeamcProofs.RouteB.Checker.CutGuardOf
-open BeamcProofs.RouteB.Checker.FrameChain (RowsOf)
+open BeamcProofs.RouteB.Checker.FrameChain (RowsOf callRt_of_callee)
 open BeamcProofs.RouteB.Checker.RunGuard
 open BeamcProofs.RouteB.Checker.RunProbe (limFacts_abiTable)
 open BeamcProofs.Top.General
 
 variable {World : Type}
 
-/-- **The object's rows are those of a program it describes**, when no call site calls `BifCmp` (the
-one call with a safepoint that `ProgOfImage.walked` gives no row for) and the boot landing has none. -/
+/-- **The object's rows are those of a program it describes**, when the boot landing has none: `RowsOf` and
+`ProgOfImage.walked` leave out the same call, `CallRt BifCmp`. -/
 theorem rowsOf_of_progOfImage {arch : Arch} {obj : Image} {literals : ConstArea} {bootRet : BitVec 64}
     {prog : Prog} {tbl : AbiTable World} (pio : ProgOfImage arch obj literals bootRet prog tbl)
-    (noCmp : ∀ g k, tbl.calleeAt prog g k ≠ some (.rt .BifCmp))
     (entryNoRow : objRows arch obj bootRet.toNat = none) : RowsOf prog (objRows arch obj) where
-  row g pc safe := by
-    obtain ⟨e, he⟩ := Option.ne_none_iff_exists'.mp (pio.walked g pc safe (noCmp g pc))
+  row g pc walked := by
+    obtain ⟨safe, notCmp⟩ := walked
+    obtain ⟨e, he⟩ := Option.ne_none_iff_exists'.mp (pio.walked g pc safe fun h =>
+      let ⟨n, op⟩ := callRt_of_callee h
+      notCmp n op)
     obtain ⟨l, hl, perm⟩ := pio.stackRoots g pc e safe he
     refine ⟨stackMapRoots arch e, ?_, l, hl, perm⟩
     unfold objRows
@@ -81,7 +83,6 @@ theorem guardRuns_of_static {mach : mach.PhysMachProgram} {final out : encode.Co
     (static : ∃ dep fl,
       CodeStatic P (abiTable (W := World) Arch.x86 reservedThunk unpackMfa exportOf) dep fl)
     (hfuncs : P.funcs = mach.functions.val.map (·.ops.val))
-    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (hv : encode.verify.verify_encoded_layout_certified mach out w = ok (.Ok (sites, steps, rets)))
     (htext : final.text = out.text) (hsm : final.stack_maps = out.stack_maps)
     (agrees : DriverAgrees obj (Image.ofProgram final)) (lt : obj.text.length < bootRet.toNat)
@@ -101,8 +102,7 @@ theorem guardRuns_of_static {mach : mach.PhysMachProgram} {final out : encode.Co
       (objRows Arch.x86 obj) runtime s0 := by
   obtain ⟨dep, fl, cs⟩ := static
   exact guardRuns_of_walk
-    (rowsOf_of_progOfImage pio (noCmp_of_ops hfuncs (no_bifCmp_op_of_layout ht hv))
-      (entryNoRow_of_layout (certified_layout_same _ _ _ _ hv) htext hsm agrees lt))
+    (rowsOf_of_progOfImage pio (entryNoRow_of_layout (certified_layout_same _ _ _ _ hv) htext hsm agrees lt))
     cs tblFacts_abiTable limFacts_abiTable packedRow_abiTable
     (by rw [hfuncs, List.length_map]; exact entry) init (walk dep fl cs) landing
 
@@ -119,7 +119,6 @@ theorem guardRuns_instX86 {mode : Std.U64} {raw : List (Slice Std.U8)}
     {s0 : MachEv.State World}
     (cs : CompileSpec mode raw .LinuxX86_64 witness extra st) (cert : certified mode = true)
     (cut : cutSwitch mode = true)
-    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w =
       ok (.Ok (sites, steps, rets)))
     (htext : final.text = out.text) (hsm : final.stack_maps = out.stack_maps)
@@ -152,7 +151,7 @@ theorem guardRuns_instX86 {mode : Std.U64} {raw : List (Slice Std.U8)}
       (objRows Arch.x86 obj) runtime s0 := by
   obtain ⟨fi, h⟩ := check_of_compileSpec cs cert cut
   obtain ⟨f, hf, init⟩ := boot.init
-  refine guardRuns_of_static ?_ rfl ht hv htext hsm agrees lt pio (machFuncOfExport_lt hf) init
+  refine guardRuns_of_static ?_ rfl hv htext hsm agrees lt pio (machFuncOfExport_lt hf) init
     walk landing
   exact CodeStaticCut.codeStatic_of_cut h rfl (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
     (XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length).1

@@ -35706,7 +35706,7 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := 0#u16,
         suspends := false,
         may_exit := false,
-        admitted := false,
+        admitted := true,
         fetch_local := true,
         args := 0#u8,
         results := 0#u8,
@@ -68411,8 +68411,8 @@ def mach_verify.linear.table.admitted_row
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED
-  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 20#usize :=
-  Array.make 20#usize [
+  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 41#usize :=
+  Array.make 41#usize [
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
@@ -68612,6 +68612,216 @@ def mach_verify.linear.table.ADMITTED
        suspends := false,
        may_exit := true,
        fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "whereis"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "get"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "node"),
+       arity := 0#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "nodes"),
+       arity := 0#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "node"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "band"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "bor"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "bxor"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "error"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "error"),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "error"),
+       arity := 3#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "throw"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "atom_to_list"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "=:="),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "=/="),
+       arity := 2#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "++"),
+       arity := 2#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "lists"),
+       function := (toStr "member"),
+       arity := 2#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "lists"),
+       function := (toStr "reverse"),
+       arity := 2#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "lists"),
+       function := (toStr "keyfind"),
+       arity := 3#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "length"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "integer_to_list"),
+       arity := 1#usize,
+       footprint := 0#u8,
+       collects := true,
+       suspends := true,
+       may_exit := true,
+       fetch_local := true
      } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted)
     ]
 
@@ -68628,7 +68838,7 @@ def mach_verify.linear.table.admitted_at
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 20#usize
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 41#usize
 
 /-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -69703,6 +69913,69 @@ def mach_verify.segprod.prim_query_call
           mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
       ok (r1, ar1)
 
+/-- [beamc_core::mach_verify::segprod::copy_src]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.copy_src
+  (op : beamc_core.mach.MachOp) (r : Std.U8) : Result (Option Std.U8) := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok none
+  | beamc_core.mach.MachOp.MovRR dst src => if dst = r
+                                            then ok (some src)
+                                            else ok none
+  | beamc_core.mach.MachOp.MovRI _ _ => ok none
+  | beamc_core.mach.MachOp.Load _ _ _ => ok none
+  | beamc_core.mach.MachOp.Store _ _ _ => ok none
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok none
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok none
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok none
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok none
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok none
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok none
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok none
+  | beamc_core.mach.MachOp.SetCC _ _ => ok none
+  | beamc_core.mach.MachOp.Jmp _ => ok none
+  | beamc_core.mach.MachOp.Jcc _ _ => ok none
+  | beamc_core.mach.MachOp.DivRem _ => ok none
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok none
+  | beamc_core.mach.MachOp.CallRt _ _ => ok none
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok none
+  | beamc_core.mach.MachOp.GrowStack _ => ok none
+  | beamc_core.mach.MachOp.FrameEnter _ => ok none
+  | beamc_core.mach.MachOp.FrameExit _ => ok none
+  | beamc_core.mach.MachOp.Ret => ok none
+  | beamc_core.mach.MachOp.Trap => ok none
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok none
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok none
+  | beamc_core.mach.MachOp.CallInd _ _ => ok none
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok none
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok none
+  | beamc_core.mach.MachOp.Bswap _ _ => ok none
+  | beamc_core.mach.MachOp.RorRI _ _ => ok none
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok none
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok none
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok none
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok none
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok none
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok none
+
+/-- [beamc_core::mach_verify::segprod::count_before]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.count_before
+  (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize) (r : Std.U8) :
+  Result (Option Std.U64)
+  := do
+  if pos = 0#usize
+  then ok none
+  else
+    let i ← pos - 1#usize
+    let mo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+        mf.ops i
+    let o ← mach_verify.segprod.copy_src mo r
+    match o with
+    | none => mach_verify.segprod.const_before mf pos r
+    | some src => mach_verify.segprod.const_before mf i src
+
 /-- [beamc_core::mach_verify::segprod::rt_row_call]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.rt_row_call
@@ -69750,7 +70023,7 @@ def mach_verify.segprod.rt_row_call
                 let i2 ←
                   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                     Std.U8) p.ri.args na
-                let o2 ← mach_verify.segprod.const_before mf pos i2
+                let o2 ← mach_verify.segprod.count_before mf pos i2
                 match o2 with
                 | none =>
                   ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p,
@@ -69840,7 +70113,7 @@ def mach_verify.segprod.rt_row_call
                   let i2 ←
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                       Std.U8) p.ri.args na
-                  let o3 ← mach_verify.segprod.const_before mf pos i2
+                  let o3 ← mach_verify.segprod.count_before mf pos i2
                   match o3 with
                   | none =>
                     ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT,

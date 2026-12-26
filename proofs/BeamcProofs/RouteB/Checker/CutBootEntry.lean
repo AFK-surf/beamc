@@ -65,10 +65,10 @@ theorem mapM_forall {α β : Type} {f : α → Option β} {P : β → Prop}
         · exact mapM_forall hf hs x hx
 
 /-- **One literal node is a term** when every slot it may read is. -/
-theorem literalNodeSpec_termShape {records : List ssa.SsaRecordDef}
+theorem literalNodeSpec_termShape
     {earlier : Array (Option FullVal)}
     (hk : ∀ (j : Nat) (x : FullVal), earlier[j]?.join = some x → TermShape x)
-    {node : ssa.LitNode} {v : FullVal} (h : literalNodeSpec records earlier node = some v) :
+    {node : ssa.LitNode} {v : FullVal} (h : literalNodeSpec earlier node = some v) :
     TermShape v := by
   have child : ∀ (id : U32) (x : FullVal), earlier[id.val]?.join = some x → TermShape x :=
     fun id x hx => hk id.val x hx
@@ -124,11 +124,10 @@ theorem literalNodeSpec_termShape {records : List ssa.SsaRecordDef}
     subst h
     exact .fn (fun _ hx => by cases hx)
   | NativeRecord m n _ names values =>
-    simp only [literalNodeSpec, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-    obtain ⟨layout, -, h⟩ := h
+    simp only [literalNodeSpec] at h
     split at h
     · cases h
-    · simp only [Option.pure_def, Option.bind_eq_some_iff,
+    · simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
         Option.some.injEq] at h
       obtain ⟨fields, hfields, rfl⟩ := h
       refine .record (mapM_forall (fun kv q hq => ?_) hfields)

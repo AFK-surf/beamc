@@ -9,7 +9,7 @@ ETF decoding has a native record node, a `select_val` / `select_tuple_arity` key
 integer or an atom (the lifter's `switch_key` reads every key as a `Switch` case, never the
 compare-chain fallback), or an `is_tagged_tuple` whose arity is not an unsigned within `u32`.
 
-* `recordFreeLiterals_of_narrow : RecordFreeLiterals real.beam`
+* `literalScan_of_narrow`: every decoded literal chunk is `LitOk`
 * `switchKeysOk_of_narrow : SwitchKeysOk real.beam` (`SELECT-SWITCH-KEYS`)
 * `taggedArityU32_of_narrow : TaggedArityU32 real.beam` (`TAGGED-ARITY-U32`)
 -/
@@ -31,12 +31,6 @@ private theorem vec_lt {α} (k : Usize) (v : alloc.vec.Vec α) :
 def LitOk (term : beamc_core.beam.etf.EtfTerm) : Prop :=
   (∀ node ∈ term.nodes.val, ∀ flags md n ks vs, node ≠ .NativeRecord flags md n ks vs) ∧
     BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.LiteralShapes term
-
-/-- After ETF-decoding every literal chunk, no node is a native record. -/
-def RecordFreeLiterals (beam : BeamcCore.Lift.beam.BeamProgram) : Prop :=
-  ∀ m ∈ beam.modules.val, ∀ bytes ∈ m.literals.val, ∀ term,
-    beamc_core.beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term) →
-    ∀ node ∈ term.nodes.val, ∀ flags md n ks vs, node ≠ .NativeRecord flags md n ks vs
 
 /-- A key the lifter's `switch_key` reads as a `Switch` case. -/
 def SwitchKeyShape : beamc_core.beam.BeamArg → Prop
@@ -901,11 +895,6 @@ theorem modules_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.S
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ m ∈ prog.modules.val, ModuleNarrow m :=
   fun m hm => (modules_labels_of_narrow h m hm).1
-
-theorem recordFreeLiterals_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
-    (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
-    RecordFreeLiterals prog :=
-  fun m hm bytes hb term dec => ((modules_of_narrow h m hm).1 bytes hb term dec).1
 
 /-- The literal scan of `check_narrow`: every decoded chunk is `LitOk`. -/
 theorem literalScan_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}

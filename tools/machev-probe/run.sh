@@ -78,6 +78,7 @@ rm -f "$out/pytests.log" "$out/calltypes.txt"
   set -euo pipefail
   # C16 / C17 negative control on recorded events (no gdb, seconds)
   python3 "$here/test_fun_check.py"
+  python3 "$here/test_cutrt.py"
   python3 "$here/test_exporttab.py"
   python3 "$here/test_c18_check.py"
   python3 "$here/test_frames.py"
@@ -99,6 +100,7 @@ rm -f "$out/pytests.log" "$out/calltypes.txt"
   python3 "$here/test_gates.py"
   python3 "$here/test_frame_check.py"
   python3 "$here/test_b1_check.py"
+  python3 "$here/test_yield_check.py"
   python3 "$here/test_hv_events.py"
   python3 "$here/test_probe_fastpath.py"
   # C28: every non-collecting checker barrier (certcheck_mach.rs barrier_collects) is probed
@@ -223,6 +225,11 @@ fi
 # B1 (RT-BLOCKING-THUNK) must have checked a RecvWait call that blocked, none undecided: else a probe failure
 if grep -q "B1 not observed" "$out/check.txt"; then
   echo "::error title=MachEv row check::$(grep -o 'B1 not observed: .*' "$out/check.txt")"
+  exit 2
+fi
+# C11: every admitted builtin that yields part-way seen switched out in a call, with signals and an exit meanwhile
+if grep -q "C11 not observed" "$out/check.txt"; then
+  echo "::error title=MachEv row check::$(grep -o 'C11 not observed: .*' "$out/check.txt" | paste -sd' ' -)"
   exit 2
 fi
 # C29 (U-RT-BIFCMP) must have decided BifCmp calls: every answer (lt / eq / gt, =:= / =/=) on

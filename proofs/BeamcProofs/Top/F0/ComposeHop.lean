@@ -218,13 +218,32 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kos := not_getD (l := objF0.atoms) (s := "os") (by decide) (by decide)
   have kmaps := not_getD (l := objF0.atoms) (s := "maps") (by decide) (by decide)
   have kpt := not_getD (l := objF0.atoms) (s := "persistent_term") (by decide) (by decide)
+  have kwh := not_getD (l := objF0.atoms) (s := "whereis") (by decide) (by decide)
+  have kge := not_getD (l := objF0.atoms) (s := "get") (by decide) (by decide)
+  have kno := not_getD (l := objF0.atoms) (s := "node") (by decide) (by decide)
+  have kns := not_getD (l := objF0.atoms) (s := "nodes") (by decide) (by decide)
+  have kba := not_getD (l := objF0.atoms) (s := "band") (by decide) (by decide)
+  have kbo := not_getD (l := objF0.atoms) (s := "bor") (by decide) (by decide)
+  have kbx := not_getD (l := objF0.atoms) (s := "bxor") (by decide) (by decide)
+  have ke := getD_unique (l := objF0.atoms) (s := "error") (k := 3) (by decide) (by decide)
+  have kth := getD_unique (l := objF0.atoms) (s := "throw") (k := 22) (by decide) (by decide)
+  have kal2 := not_getD (l := objF0.atoms) (s := "atom_to_list") (by decide) (by decide)
+  have keq := not_getD (l := objF0.atoms) (s := "=:=") (by decide) (by decide)
+  have kne := not_getD (l := objF0.atoms) (s := "=/=") (by decide) (by decide)
+  have kapp := not_getD (l := objF0.atoms) (s := "++") (by decide) (by decide)
+  have klists := not_getD (l := objF0.atoms) (s := "lists") (by decide) (by decide)
+  have klen := not_getD (l := objF0.atoms) (s := "length") (by decide) (by decide)
+  have kitl := not_getD (l := objF0.atoms) (s := "integer_to_list") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
     ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ |
     ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ |
     ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
-    ⟨hm, -, -⟩ | ⟨hm, -, -⟩
+    ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -245,6 +264,27 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hm (kets m)
   · exact absurd hm (kpt m)
   · exact absurd hm (kpt m)
+  · exact absurd hf (kwh f)
+  · exact absurd hf (kge f)
+  · exact absurd hf (kno f)
+  · exact absurd hf (kns f)
+  · exact absurd hf (kno f)
+  · exact absurd hf (kba f)
+  · exact absurd hf (kbo f)
+  · exact absurd hf (kbx f)
+  · rw [km m hm, ke f hf]; exact errorBuiltin1
+  · rw [km m hm, ke f hf]; exact errorBuiltin2
+  · rw [km m hm, ke f hf]; exact errorBuiltin3
+  · rw [km m hm, kth f hf]; exact throwBuiltin
+  · exact absurd hf (kal2 f)
+  · exact absurd hf (keq f)
+  · exact absurd hf (kne f)
+  · exact absurd hf (kapp f)
+  · exact absurd hm (klists m)
+  · exact absurd hm (klists m)
+  · exact absurd hm (klists m)
+  · exact absurd hf (klen f)
+  · exact absurd hf (kitl f)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/
@@ -275,24 +315,6 @@ theorem checkedF0 (W : Type) :
   checked_of_prog loweredLive_eq progCheckedF0
 
 /-! ## The program facts of `machSim_live_glc` -/
-
-theorem noCmpF0 (W : Type) : ∀ g k, (iF0.tbl W).calleeAt iF0.prog g k ≠ some (.rt .BifCmp) := by
-  intro g k hc
-  unfold AbiTable.calleeAt at hc
-  split at hc
-  · rename_i s sp hop
-    obtain rfl : s = .BifCmp := by cases hc; rfl
-    have hop' : (iF0.prog.funcs[g]?).bind (·[k]?) = some (.CallRt .BifCmp sp) := hop
-    obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
-    have m1 : ops ∈ [opsA, opsB, opsC] := List.mem_of_getElem? hops
-    have m2 := List.mem_of_getElem? hk
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at m1
-    rcases m1 with rfl | rfl | rfl <;> simp [opsA, opsB, opsC] at m2
-  · cases hc
-  · simp only [Option.map_eq_some_iff] at hc
-    obtain ⟨_, _, e⟩ := hc
-    cases e
-  · cases hc
 
 theorem inFrameF0 : ∀ g, RootsInFrame iF0.arch iF0.prog g := fun g =>
   WitnessStF0.rootsInFrameS (er := bootRetBV) (lits := noLiterals) g
@@ -429,7 +451,7 @@ theorem compose_hop_f0 (runtime : Runtime Unit)
     rw [fcR_point]; exact safeLive runtime
   have h := machSim_live_glc (W := Unit) (runtime := runtime) instanceOf_f0
     (by rw [tbl_eq]; exact progOfImage_r Unit) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩ applyFree exportsFree
-    (noCmpF0 Unit) inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sR 1 fcR processMI []
+    inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sR 1 fcR processMI []
     initR hfcR (bootR runtime) arrivals safe
   rw [fcR_point] at h
   obtain ⟨hop, h0, hg, hd⟩ := h

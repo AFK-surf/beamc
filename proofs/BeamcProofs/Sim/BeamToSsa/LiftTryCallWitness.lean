@@ -37,9 +37,11 @@ structure ProductionUnwind : Prop where
   landing : ∀ stage : Stage,
     stage.code.fetch ⟨31, stage.landingPc⟩ = some (.landing .tryHandler [7, 8, 9])
   unwinds : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
-    LiftMixed.StatesAgree stage.core stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
+    LandedTogether (beamCaught value extra) (ssaCaught stage value extra) ∧
     (beamCaught value extra).frame.regs 1024 = some value ∧
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value
+  liftedAgrees : ∀ (value : FullVal) (extra : Nat),
+    LiftMixed.StatesAgree Stage.lifted.core Stage.lifted.code (beamCaught value extra) (ssaCaught .lifted value extra)
   returns : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
     PairedReachable (LiftGuard.sourceStep runtime raw) (LiftSsaExt.step runtime stage.code)
       (sourceState value extra 0) (ssaPrefix stage value extra 0)
@@ -77,6 +79,7 @@ theorem production_try_call_restores_y : ProductionUnwind where
   exceptionEdge := target_call
   landing := target_landing
   unwinds := fun stage value extra => (caught_restores_y stage value extra).2
+  liftedAgrees := lifted_agrees
   returns := reached_return
   sourceReturn := source_done
   targetReturn := target_done

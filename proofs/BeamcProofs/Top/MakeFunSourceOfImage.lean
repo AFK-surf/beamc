@@ -13,7 +13,7 @@ field follows from what a certified compile run checked, for the source program 
 * `lowered_conv`: certified lowering keeps each function's calling convention.
 * `funIndex_unique`: a FunT index names one function of its module (the decoder's distinct indices).
 * `site_lookback`: at a call with a site (`closure_rows::make_fun_site`, the ops right before it), the
-  producer's look-backs (`segprod::xentry_before` / `const_before`) read the site's callee and capture
+  producer's look-backs (`segprod::xentry_before` / `count_before`) read the site's callee and capture
   count. No register needs to differ from another: every op of the site writes its own register, so a
   look-back that found something found it there.
 * `makeFunSource_of_op`: `MakeFunSource` for every `CallRt MakeFun` of a certified run.
@@ -255,16 +255,16 @@ private theorem writer_le {mf : BeamcCore.Mach.mach.PhysMachFunction} {r : Std.U
   cases Result.ok_injective hw'
 
 /-- **The site and the look-backs agree**: at a call with a site naming callee `f` and capture count `n`,
-`xentry_before` on the code register finds nothing but `f`, and `const_before` on the count register
+`xentry_before` on the code register finds nothing but `f`, and `count_before` on the count register
 nothing but `n`. -/
 theorem site_lookback {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize}
     {args : Std.U8 × Std.U8 × Std.U8} {f u n f' : Std.U32} {n' : Std.U64}
     (site : BeamcCore.Orch.closure_rows.make_fun_site (alloc.vec.Vec.deref mf.ops) pos args =
       ok (some (f, u, n)))
     (hf : mach_verify.segprod.xentry_before mf pos args.1 = ok (some f'))
-    (hn : mach_verify.segprod.const_before mf pos args.2.2 = ok (some n')) :
+    (hn : mach_verify.segprod.count_before mf pos args.2.2 = ok (some n')) :
     f' = f ∧ n'.val = n.val := by
-  obtain ⟨h3, l0, ⟨iu, l1, -⟩, l2⟩ := site_loads site
+  obtain ⟨h3, l0, ⟨iu, l1, hiu⟩, l2⟩ := site_loads site
   rw [FunIndexTableSem.deref_val] at l0 l1 l2
   constructor
   · obtain ⟨j, hj, hop, nw⟩ := xentry_before_sound hf
@@ -276,7 +276,22 @@ theorem site_lookback {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usi
       exact hop.2.symm
     · rw [l1] at hop; cases hop
     · rcases l2 with ⟨im, l2, -⟩ | ⟨l2, -⟩ <;> (rw [l2] at hop; cases hop)
-  · obtain ⟨j, hj, hop, nw⟩ := const_before_sound hn
+  · rcases count_before_some hn with hn | ⟨q, s, hq, hcp, hn⟩
+    swap
+    · -- the count is a copy of the arity register, and the site read the same copy
+      rw [show q.val = pos.val - 1 by omega] at hcp
+      rcases l2 with ⟨im, l2, -⟩ | ⟨l2, rfl⟩
+      · rw [l2] at hcp; cases hcp
+      · rw [l2] at hcp
+        simp only [Option.some.injEq, MachOp.MovRR.injEq, true_and] at hcp
+        subst hcp
+        obtain ⟨j, hj, hop, nw⟩ := const_before_sound hn
+        have hle := writer_le nw (by omega) l1 (by simp [mach_verify.segprod.may_write])
+        obtain rfl : j = pos.val - 2 := by omega
+        rw [l1] at hop
+        simp only [Option.some.injEq, MachOp.MovRI.injEq, true_and] at hop
+        rw [← hop, hiu]
+    obtain ⟨j, hj, hop, nw⟩ := const_before_sound hn
     rcases l2 with ⟨im, l2, him⟩ | ⟨l2, -⟩
     · have hle := writer_le nw (by omega) l2 (by simp [mach_verify.segprod.may_write])
       obtain rfl : j = pos.val - 1 := by omega

@@ -116,14 +116,15 @@ fn otp29_harness_manifest_and_cli_smoke() {
 }
 
 #[test]
+#[ignore = "needs the OTP 29.1.2 sources (BEAMC_OTP_SOURCE, or BEAMC_OTP_SUITES=1 to fetch them)"]
 fn otp29_official_suite_smoke() {
     let explicit = env::var_os("BEAMC_OTP_SOURCE").map(PathBuf::from);
     let download = env::var_os("BEAMC_OTP_SUITES").is_some_and(|value| value == "1");
     let source = explicit.or_else(otp_cache);
-    if !download && !source.as_ref().is_some_and(|path| path.is_dir()) {
-        eprintln!("OTP source cache absent. Set BEAMC_OTP_SUITES=1 to fetch it.");
-        return;
-    }
+    assert!(
+        download || source.as_ref().is_some_and(|path| path.is_dir()),
+        "OTP source cache absent. Set BEAMC_OTP_SUITES=1 to fetch it."
+    );
     let repo = repo_root();
     let beamc = Path::new(env!("CARGO_BIN_EXE_beamc"));
     let runtime = runtime_archive();
@@ -151,7 +152,7 @@ fn otp29_official_suite_smoke() {
     if let Some(source) = source {
         command.arg("--otp-source").arg(source);
     }
-    if let Some(bin) = env::var_os("BEAMC_OTP_BIN") {
+    if let Some(bin) = env::var_os("BEAMC_OTP29_BIN") {
         command.arg("--otp-bin").arg(bin);
     }
     if download {
@@ -169,8 +170,7 @@ fn otp29_official_suite_smoke() {
 
 #[test]
 fn otp29_unblock_differential() {
-    let Some(bin) = env::var_os("BEAMC_OTP_BIN").map(PathBuf::from) else {
-        eprintln!("Set BEAMC_OTP_BIN to the pinned OTP release bin directory");
+    let Some(bin) = common::otp29_bin() else {
         return;
     };
     let output_dir = TempDir::new("otp29-unblock");
@@ -252,11 +252,8 @@ fn otp29_unblock_differential() {
 }
 
 #[test]
+#[ignore = "prints the BIF registry for tools/otp_suites/bif_matrix.py; checks nothing"]
 fn otp29_bif_registry() {
-    if env::var_os("BEAMC_OTP_BIF_MATRIX").is_none_or(|value| value != "1") {
-        return;
-    }
-
     beamrt::bif::link_all_bif_families();
     for &(module, function, arity) in beamc_core::ssa::bifs::BIFS {
         let registered = beamrt::bif::lookup(

@@ -33,7 +33,13 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("os", "system_time", 1),
     ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2),
     ("ets", "lookup", 2), ("ets", "lookup_element", 3),
-    ("persistent_term", "get", 1), ("persistent_term", "get", 2)]
+    ("persistent_term", "get", 1), ("persistent_term", "get", 2),
+    ("erlang", "whereis", 1), ("erlang", "get", 1), ("erlang", "node", 0), ("erlang", "nodes", 0),
+    ("erlang", "node", 1), ("erlang", "band", 2), ("erlang", "bor", 2), ("erlang", "bxor", 2),
+    ("erlang", "error", 1), ("erlang", "error", 2), ("erlang", "error", 3), ("erlang", "throw", 1),
+    ("erlang", "atom_to_list", 1), ("erlang", "=:=", 2), ("erlang", "=/=", 2),
+    ("erlang", "++", 2), ("lists", "member", 2), ("lists", "reverse", 2), ("lists", "keyfind", 3),
+    ("erlang", "length", 1), ("erlang", "integer_to_list", 1)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
@@ -95,10 +101,20 @@ keeps `ok`. `ets:lookup/2` returns copies of
 stored objects and `ets:lookup_element/3` of their elements, or raise `badarg`;
 `persistent_term:get/1` returns the stored term itself or raises `badarg`, `get/2` the stored term or
 its second argument: what is stored is `ApplyFree` because the world is `ok`, not because the arguments
-are. A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
+are. `erlang:get/1` returns, for the same reason, a term of this process's own dictionary, or `undefined`;
+`erlang:whereis/1` returns a local pid or port or `undefined`, `erlang:node/0,1` an atom, `erlang:nodes/0` a list
+of atoms, `erlang:'band'/2`, `'bor'/2` and `'bxor'/2` an integer, each but `get/1`, `node/0` and `nodes/0` or
+raises an atom (`badarg`, `badarith`, `system_limit`). `erlang:error/1,2,3` and `erlang:throw/1` raise their first argument, by reference;
+`error/2,3` also build the stack trace: the frames of the calls (atoms, integers and file names), with
+their second argument in the top one and, for `error/3`, `{error_info, Map}` with a map out of the third.
+`erlang:atom_to_list/1` returns a list of integers or raises `badarg`; `erlang:'=:='/2` and
+`erlang:'=/='/2` return a boolean. `erlang:'++'/2` and `lists:reverse/2` return a list of the elements of their
+first argument in front of the second, `lists:keyfind/3` an element of its list or `false`; `lists:member/2` returns a
+boolean, `erlang:length/1` an integer, `erlang:integer_to_list/1` a list of integers; or they raise `badarg`.
+A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
 on every admitted builtin's returned value and raised exception reason (no export fun naming
 `erlang:apply/2,3`, no code-0 fun); the stack-trace half rests on reading the code
-(`nif_error/1`'s frame holds only its argument, the other builtins add no frame with a fun).
+(`nif_error/1`'s frame holds only its argument, `error/2,3`'s only parts of theirs, the other builtins add no frame with a fun).
 Admitting a builtin whose result may hold such a fun (`erlang:make_fun/3`, `binary_to_term/1,2`,
 a port family decoding external terms) needs this clause stated for it first. -/
 structure WorldStoreApplyFree (names : Nat → String) (runtime : Runtime World)

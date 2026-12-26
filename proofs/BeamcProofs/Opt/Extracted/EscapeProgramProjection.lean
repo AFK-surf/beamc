@@ -126,13 +126,11 @@ theorem agree_links {p q : ssa.SsaProgram} (rows : ProgramRows SameOperands p q)
   change q.exports = p.exports at exports
   have literals := congrArg ssa.SsaProgram.literals rows.1
   change q.literals = p.literals at literals
-  have records := congrArg ssa.SsaProgram.records rows.1
-  change q.records = p.records at records
   refine ⟨?_, closure_entries rows, ?_, ?_, rfl⟩
   · simp only [CoreToFullSsa.programLink]
     unfold_bridge exportId
     rw [exports]
-  · simp only [CoreToFullSsa.programLink, CoreToFullSsa.literalTable_congr literals records]
+  · simp only [CoreToFullSsa.programLink, CoreToFullSsa.literalTable_congr literals]
   · intro id
     have rel := function_pairs rows id.val
     cases left : p.functions.val[id.val]? <;> cases right : q.functions.val[id.val]? <;> simp only [left, right] at rel

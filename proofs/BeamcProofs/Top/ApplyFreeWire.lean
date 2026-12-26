@@ -52,7 +52,7 @@ theorem programExt_lowOf_applyFree {mode : Std.U64} {raw : List (Slice Std.U8)} 
     rw [cert] at h
     exact h
   have hl : literalTable (lowOf st) = literalTable st.core :=
-    literalTable_congr (by simp [lowOf, Top.loweredProgram, hq]) (by simp [lowOf, Top.loweredProgram, hq])
+    literalTable_congr (by simp [lowOf, Top.loweredProgram, hq])
   refine programExt_applyFree_of (fun i v hv => literal_applyFree narrow i v ?_) built
   simp only [programLink] at hv ⊢
   rw [hl] at hv

@@ -34,8 +34,28 @@ theorem new_block_row {before fresh : FnLift} {t : U32} (run : FnLift.new_block 
   exact ⟨rfl, by rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt fits,
     BeamcProofs.Ssa.push_ok _ _ _ pushed⟩
 
-/-- **The row an exception edge names.** -/
-theorem exc_edge_row {state after : FnLift} {input : LiftInput} {index : Usize} {e : ssa.BlockId}
+/-- A fresh value is numbered by the count of the values before it. -/
+theorem new_val_number {before after : FnLift} {ty : ssa.ValType} {id : ssa.ValId}
+    (run : FnLift.new_val before ty = ok (id, after)) (fits : before.val_types.val.length < 2 ^ 32) :
+    id.val = before.val_types.val.length := by
+  unfold FnLift.new_val at run
+  obtain ⟨types, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨last, minusOne, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [lift, bind_ok] at run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  have size := congrArg List.length (BeamcProofs.Ssa.push_ok _ _ _ pushed)
+  rw [List.length_append, List.length_singleton] at size
+  have offset := UScalar.sub_equiv (alloc.vec.Vec.len types) 1#usize
+  rw [minusOne] at offset
+  have total := offset.2.1
+  change types.val.length = last.val + 1 at total
+  have same : last.val = before.val_types.val.length := by omega
+  rw [UScalar.cast_val_eq, same]
+  exact Nat.mod_eq_of_lt fits
+
+/-- **The row an exception edge names, with its edge arguments**: a catch row binds the caught value `v` and passes it
+for X0; a try row passes the live registers. -/
+theorem exc_edge_row_args {state after : FnLift} {input : LiftInput} {index : Usize} {e : ssa.BlockId}
     (run : FnLift.exc_edge state input index = ok (.Ok (some e), after))
     (fits : state.blocks.val.length < 2 ^ 32) :
     ∃ (y lab : U32) (isCatch : Bool) (b : Usize) (dst : U32) (args : alloc.vec.Vec ssa.ValId)
@@ -46,8 +66,12 @@ theorem exc_edge_row {state after : FnLift} {input : LiftInput} {index : Usize} 
       e.val = state.blocks.val.length ∧ after.cur = state.cur ∧ after.ssa_of = state.ssa_of ∧
       after.hstack = state.hstack ∧
       after.blocks.val = state.blocks.val ++ [row] ∧ row.term = .Jump dst args ∧
-      (isCatch = true → ∃ d, row.instrs.val = [.Prim d .CatchValue (alloc.vec.Vec.new ssa.ValId) none]) ∧
-      (isCatch = false → row.instrs.val = []) := by
+      (isCatch = true → ∃ (d : alloc.vec.Vec ssa.ValId) (v : ssa.ValId) (host : FnLift),
+        row.instrs.val = [.Prim d .CatchValue (alloc.vec.Vec.new ssa.ValId) none] ∧ d.val = [v] ∧
+        host.regs = state.regs ∧ host.param_regs = state.param_regs ∧
+        (state.val_types.val.length < 2 ^ 32 → v.val = state.val_types.val.length) ∧
+        FnLift.edge_args host input b (some v) index = ok (.Ok args)) ∧
+      (isCatch = false → row.instrs.val = [] ∧ FnLift.edge_args state input b none index = ok (.Ok args)) := by
   unfold FnLift.exc_edge at run
   simp only [alloc.vec.Vec.is_empty, bind_ok] at run
   split at run
@@ -81,7 +105,7 @@ theorem exc_edge_row {state after : FnLift} {input : LiftInput} {index : Usize} 
         obtain ⟨⟨v, named⟩, allocated, run⟩ := (bind_eq_ok _ _ _).mp run
         simp only [lift, bind_ok] at run
         obtain ⟨caught, emitted, run⟩ := (bind_eq_ok _ _ _).mp run
-        obtain ⟨edge, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨edge, edgeRun, run⟩ := (bind_eq_ok _ _ _).mp run
         cases edge with
         | Err _ => simp [core.result.Result.Insts.CoreOpsTry.branch,
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
@@ -134,7 +158,18 @@ theorem exc_edge_row {state after : FnLift} {input : LiftInput} {index : Usize} 
           · rw [rowEq]
             simp [alloc.vec.Vec.set_val_eq, namedBlocks, rows, tLen, newRow]
           · intro _
-            exact ⟨_, pushedEq.trans (by simp [newRow] <;> rfl)⟩
+            refine ⟨_, v, _, pushedEq.trans (by simp [newRow] <;> rfl), rfl, ?_, ?_, ?_, edgeRun⟩
+            · have h1 := congrArg FnLift.regs namedShape
+              have h2 := congrArg FnLift.regs freshShape
+              exact h1.trans h2
+            · have h1 := congrArg FnLift.param_regs namedShape
+              have h2 := congrArg FnLift.param_regs freshShape
+              exact h1.trans h2
+            · intro small
+              have h1 := congrArg FnLift.val_types freshShape
+              have sameTypes : fresh.val_types = state.val_types := h1
+              rw [← sameTypes] at small ⊢
+              exact new_val_number allocated small
           · intro h; cases h
   · rename_i catchFalse
     have isFalse : isCatch = false := by simpa using catchFalse
@@ -175,7 +210,7 @@ theorem exc_edge_row {state after : FnLift} {input : LiftInput} {index : Usize} 
           · obtain ⟨_, _, targeted⟩ := (bind_eq_ok _ _ _).mp targeted
             cases Result.ok_injective targeted
           · rename_i present
-            obtain ⟨r1, _, targeted⟩ := (bind_eq_ok _ _ _).mp targeted
+            obtain ⟨r1, edgeRun, targeted⟩ := (bind_eq_ok _ _ _).mp targeted
             cases r1 with
             | Err _ => simp [core.result.Result.Insts.CoreOpsTry.branch,
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at targeted
@@ -195,7 +230,28 @@ theorem exc_edge_row {state after : FnLift} {input : LiftInput} {index : Usize} 
               · rw [rowEq]
                 simp [alloc.vec.Vec.set_val_eq, rows, tLen, newRow]
               · intro h; cases h
-              · intro _; rfl
+              · intro _; exact ⟨rfl, edgeRun⟩
+
+/-- **The row an exception edge names.** -/
+theorem exc_edge_row {state after : FnLift} {input : LiftInput} {index : Usize} {e : ssa.BlockId}
+    (run : FnLift.exc_edge state input index = ok (.Ok (some e), after))
+    (fits : state.blocks.val.length < 2 ^ 32) :
+    ∃ (y lab : U32) (isCatch : Bool) (b : Usize) (dst : U32) (args : alloc.vec.Vec ssa.ValId)
+      (row : ssa.SsaBlock),
+      state.hstack.val.getLast? = some (y, lab, isCatch) ∧
+      FnLift.block_of_label state input lab index = ok (.Ok b) ∧
+      state.ssa_of.val[b.val]? = some dst ∧ dst ≠ BeamcCore.Lift.ssa.program.NONE ∧
+      e.val = state.blocks.val.length ∧ after.cur = state.cur ∧ after.ssa_of = state.ssa_of ∧
+      after.hstack = state.hstack ∧
+      after.blocks.val = state.blocks.val ++ [row] ∧ row.term = .Jump dst args ∧
+      (isCatch = true → ∃ d, row.instrs.val = [.Prim d .CatchValue (alloc.vec.Vec.new ssa.ValId) none]) ∧
+      (isCatch = false → row.instrs.val = []) := by
+  obtain ⟨y, lab, isCatch, b, dst, args, row, top, labelled, dstAt, present, number, cur, numbers, stack, rows, term,
+    catchRow, tryRow⟩ := exc_edge_row_args run fits
+  refine ⟨y, lab, isCatch, b, dst, args, row, top, labelled, dstAt, present, number, cur, numbers, stack, rows, term,
+    fun isTrue => ?_, fun isFalse => (tryRow isFalse).1⟩
+  obtain ⟨d, _, _, instrs, _⟩ := catchRow isTrue
+  exact ⟨d, instrs⟩
 
 /-! ## A `try_case` dispatch appends the exception read to the open row -/
 

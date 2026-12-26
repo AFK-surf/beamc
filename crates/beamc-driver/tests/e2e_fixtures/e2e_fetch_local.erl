@@ -62,6 +62,48 @@ main() ->
         {pt_get_1_badarg, fun() -> persistent_term:get(id(e2e_fl_no_key)) end},
         {pt_get_2, fun() -> persistent_term:get(id(e2e_fl_get), none) end},
         {pt_get_2_default, fun() -> persistent_term:get(id(e2e_fl_no_key), id({none, 1})) end},
+        {whereis_1, fun() -> erlang:whereis(id(e2e_fl_name)) =:= self() end},
+        {whereis_1_none, fun() -> erlang:whereis(id(e2e_fl_no_name)) end},
+        {whereis_1_badarg, fun() -> erlang:whereis(id("e2e_fl_name")) end},
+        {get_1, fun() -> put(e2e_fl_dict, {d, large(40, #{}), [<<0:800>>, 1.5]}), erlang:get(id(e2e_fl_dict)) end},
+        {get_1_map_key, fun() -> put(large(40, #{}), {d, 2}), erlang:get(large(40, #{})) end},
+        {get_1_none, fun() -> erlang:get(id(e2e_fl_no_key)) end},
+        {node_0, fun() -> erlang:node() end},
+        {nodes_0, fun() -> erlang:nodes() end},
+        {node_1, fun() -> {erlang:node(id(self())), erlang:node(make_ref())} end},
+        {node_1_badarg, fun() -> erlang:node(id(not_a_pid)) end},
+        {band_2, fun() -> {erlang:'band'(id(6), id(3)), erlang:'band'(id(1 bsl 100), id(-1))} end},
+        {bor_2, fun() -> {erlang:'bor'(id(6), id(3)), erlang:'bor'(id(1 bsl 100), id(1))} end},
+        {bxor_2, fun() -> {erlang:'bxor'(id(6), id(3)), erlang:'bxor'(id(1 bsl 100), id(-1))} end},
+        {bxor_2_badarith, fun() -> erlang:'bxor'(id(6), id(1.0)) end},
+        {error_1, fun() -> erlang:error(id({reason, 3})) end},
+        {error_2, fun() -> erlang:error(id({reason, 3}), [id(a), 1]) end},
+        {error_2_none, fun() -> erlang:error(id({reason, 3}), none) end},
+        {error_3, fun() -> erlang:error(id({reason, 3}), [id(a)], [{error_info, #{cause => id(c)}}]) end},
+        {throw_1, fun() -> erlang:throw(id({ball, 1})) end},
+        {atom_to_list_1, fun() -> erlang:atom_to_list(id('an atom')) end},
+        {atom_to_list_1_badarg, fun() -> erlang:atom_to_list(id("no atom")) end},
+        {eqx_2, fun() -> {erlang:'=:='(large(40, #{}), large(40, #{})), erlang:'=:='(id([1, {2.0}]), id([1, {2}]))} end},
+        {nex_2, fun() -> {erlang:'=/='(large(40, #{}), large(40, #{})), erlang:'=/='(id([1, {2.0}]), id([1, {2}]))} end},
+        %% (`..._long`: the call yields part-way, so that the scheduler drains the queue inside the first call)
+        {append_2, fun() -> id([1, {a}]) ++ id(x) end},
+        {append_2_badarg, fun() -> id([1 | 2]) ++ id([]) end},
+        {append_2_long, fun() -> longs(id(a)) ++ id([b]) end},
+        {list_member_2, fun() -> {lists:member(id({a}), id([1, {a}])), lists:member(id(1.0), id([1, {a}]))} end},
+        {list_member_2_badarg, fun() -> lists:member(id(a), id([1 | 2])) end},
+        {list_member_2_long, fun() -> lists:member(id(last), longs(id(last))) end},
+        {reverse_2, fun() -> lists:reverse(id([1, {a}]), id(x)) end},
+        {reverse_2_badarg, fun() -> lists:reverse(id([1 | 2]), id([])) end},
+        {reverse_2_long, fun() -> lists:reverse(longs(id(a)), id([b])) end},
+        {keyfind_3, fun() -> lists:keyfind(id(2.0), 2, id([x, {a}, {a, 2}])) end},
+        {keyfind_3_badarg, fun() -> lists:keyfind(id(a), id(0), id([{a}])) end},
+        {keyfind_3_long, fun() -> lists:keyfind(id(a), 1, longs(id({a, 7}))) end},
+        {length_1, fun() -> length(id([1, {a}])) end},
+        {length_1_badarg, fun() -> length(id([1 | 2])) end},
+        {length_1_long, fun() -> length(longs(id(a))) end},
+        {integer_to_list_1, fun() -> {integer_to_list(id(-12)), integer_to_list(id(1 bsl 70))} end},
+        {integer_to_list_1_badarg, fun() -> integer_to_list(id(a)) end},
+        {integer_to_list_1_long, fun() -> integer_to_list(id(-(1 bsl 100000))) end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the
@@ -70,6 +112,7 @@ main() ->
         {process_flag_2_message_queue_data, fun() -> flag_and_back(message_queue_data, off_heap) end}
     ],
     e2e_fl_tab = ets:new(e2e_fl_tab, [named_table, public, set]),
+    true = register(e2e_fl_name, self()),
     run(Cases, 0).
 
 run([], N) ->
@@ -85,6 +128,11 @@ run([{Name, F} | T], N) ->
     Drained = call(F),
     erlang:display({Name, Undrained =:= Drained}),
     run(T, N + 1).
+
+%% 200,000 integers and `Last`
+longs(Last) -> longs(200000, [Last]).
+longs(0, L) -> L;
+longs(N, L) -> longs(N - 1, [N | L]).
 
 large(0, M) -> M;
 large(N, M) -> large(N - 1, M#{N => N}).

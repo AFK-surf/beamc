@@ -96,6 +96,14 @@ map_wf_rows() ->
     Ms = [#{}, Mixed, MixedBig, Grown, Shrunk, Edge, Updated, Lit, LitBig, AtRun, maps:remove(id(33), Edge)],
     %% operands of beamrt_bif_cmp, which reads both maps
     _ = [cmpb(id(A), id(B)) || {A, B} <- [{Mixed, Shrunk}, {MixedBig, Grown}, {Grown, Updated}, {Lit, Edge}]],
+    %% C29: two maps of one size, flat and HAMT: one value built in another order (=:= and ==), a
+    %% value changed, a key changed, 1 against 1.0 as a key and as a value (no map inside a key: C29
+    %% and C9 leave such an operand undecided, keycanon.py; test_c29_check.py compares two)
+    Flat = maps:from_list(id([{K, {K}} || K <- seq(12)])), Hamt = maps:from_list(id([{K, {K}} || K <- seq(200)])),
+    [{exact, same}, {exact, same}] = [{cmpb(id(A), id(B)), eqb(id(A), id(B))} || {A, B} <- [{Flat, regrow(12)}, {Hamt, regrow(200)}]],
+    _ = [cmpb(id(A), id(B)) || {A, B} <- [{Flat, Flat#{id(7) := x}}, {Hamt, Hamt#{id(70) := x}},
+             {Flat, (maps:remove(id(7), Flat))#{id(70) => {7}}}, {Hamt, (maps:remove(id(70), Hamt))#{id(700) => {70}}},
+             {#{a => id(1)}, #{a => id(1.0)}}, {#{id(1) => a}, #{id(1.0) => a}}]],
     %% the control for terms the probe cannot decide: a map as a key, to a builtin that is not admitted
     _ = erlang:phash2(id(#{id(#{}) => 1, a => 2})),
     [begin
@@ -109,6 +117,12 @@ map_wf_rows() ->
          map_size(M)
      end || M <- Ms].
 unmatched(M) -> {ok, X} = id(M), X.
+%% the keys 1..N bound to {K}, put one at a time from the largest down, over a map one key larger
+regrow(N) -> maps:remove(id(N + 1), regrow(N + 1, #{})).
+regrow(0, M) -> M;
+regrow(K, M) -> regrow(K - 1, M#{K => {K}}).
+eqb(A, B) when A == B -> same;
+eqb(_, _) -> differ.
 grow([], M) -> M;
 grow([K | Ks], M) -> grow(Ks, maps:put(K, {K}, M)).
 shrink([], M) -> M;
@@ -194,7 +208,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -259,6 +273,100 @@ bif_direct_rows5() ->
     {bif_direct_rows5, ok}.
 pt_get_tail(K) -> persistent_term:get(K).
 pt_get_tail(K, D) -> persistent_term:get(K, D).
+%% erlang:whereis/1, get/1 (the stored word itself: a map, a binary off the heap, a fun of this module, under a plain key
+%% and under a map; it stays as it is when its key is erased and over a collection), node/0,1, nodes/0, band/2, bor/2 and
+%% bxor/2 (small, wide, no integer), each in a tail position
+bif_direct_rows6() ->
+    true = register(sf_bd_name, self()), Self = self(),
+    Self = whereis_tail(id(sf_bd_name)), undefined = whereis_tail(id(sf_bd_no_name)),
+    badarg = try whereis_tail(id("sf_bd_name")) catch error:R1 -> R1 end, unregister(sf_bd_name),
+    Big = <<0:800>>, V = {bd_map(40, #{}), Big, fun(X) -> {X, Big} end, [1.5, 1 bsl 80]}, H = bd_map(33, #{}),
+    put(sf_bd_dict, V), put(H, [V]),
+    G1 = get_tail(id(sf_bd_dict)), [G2] = get_tail(bd_map(33, #{})), undefined = get_tail(id(sf_bd_no_key)),
+    erase(sf_bd_dict), erase(H), erlang:garbage_collect(),
+    [true, true] = [G =:= V || G <- [G1, G2]],
+    N = node_tail(), N = node_tail(id(self())), N = node_tail(make_ref()), [] = nodes_tail(),
+    badarg = try node_tail(id(sf_bd_name)) catch error:R2 -> R2 end,
+    W = 1 bsl 100,
+    [2, W] = [band_tail(X, Y) || {X, Y} <- [{6, 3}, {W, -1}]], [7, W] = [bor_tail(X, Y) || {X, Y} <- [{6, 3}, {W, 0}]],
+    [5, 0] = [bxor_tail(X, Y) || {X, Y} <- [{6, 3}, {W, W}]],
+    badarith = try band_tail(1, id(a)) catch error:R3 -> R3 end, badarith = try bor_tail(1, id(a)) catch error:R4 -> R4 end,
+    badarith = try bxor_tail(1, id(a)) catch error:R5 -> R5 end,
+    {bif_direct_rows6, ok}.
+whereis_tail(N) -> erlang:whereis(N).
+get_tail(K) -> erlang:get(K).
+node_tail() -> erlang:node().
+node_tail(T) -> erlang:node(T).
+nodes_tail() -> erlang:nodes().
+band_tail(X, Y) -> erlang:'band'(X, Y).
+bor_tail(X, Y) -> erlang:'bor'(X, Y).
+bxor_tail(X, Y) -> erlang:'bxor'(X, Y).
+%% erlang:error/1,2,3 and throw/1 (they raise; error/2,3 build the stack trace at the call, with the arguments and the
+%% error_info given in it), atom_to_list/1, =:=/2 and =/=/2 (two equal words or an immediate: decided in the thunk; terms
+%% on the heap: by the builtin; in a value context erlc calls the BIF), each in a tail position
+bif_direct_rows7() ->
+    H = bd_map(40, #{}), T = id({a, [1, 2.5], <<0:800>>, H}), F = fun(X) -> {X, T} end,
+    %% try without the stacktrace (error/3's holds a map)
+    E = [try error_tail(As) catch error:R -> R =:= hd(As) end
+         || As <- [[undef], [T], [F], [badarg, [T, F]], [badarg, []], [T, none], [badarg, [T | x]], [badarg, [T], [{error_info, #{cause => H}}]], [T, none, []]]],
+    B = [try throw_tail(X) catch throw:Y -> X =:= Y end || X <- [ball, T, F]],
+    L = [length(atom_to_list_tail(id(A))) || A <- ['', sf_rows, '\x{3b1}\x{4e2d}']],
+    N = try atom_to_list_tail(id("no atom")) catch error:W -> W end,
+    Ts = [a, b, 1, 1 bsl 70, 2.5, [], [1, 2], T, H, <<0:800>>, F, self()],
+    Q = [{eqx_tail(X, Y), nex_tail(X, Y)} || X <- Ts, Y <- [X, setelement(1, T, a), bd_map(40, #{}), <<0:800>>, 1 bsl 70, a]],
+    {bif_direct_rows7, E, B, L, N, length([x || {true, false} <- Q]), length([x || {false, true} <- Q])}.
+error_tail([R]) -> erlang:error(R);
+error_tail([R, As]) -> erlang:error(R, As);
+error_tail([R, As, O]) -> erlang:error(R, As, O).
+throw_tail(T) -> erlang:throw(T).
+atom_to_list_tail(A) -> erlang:atom_to_list(A).
+eqx_tail(X, Y) -> X =:= Y.
+nex_tail(X, Y) -> X =/= Y.
+%% the builtins that yield part-way (`suspends: true`): `++`/2, lists:member/2, lists:reverse/2, lists:keyfind/3, length/1
+%% and integer_to_list/1, each in a tail position and with few reductions left, so that the call is switched out; alone,
+%% then while another process sends messages and asks for collections; at last a process that calls length/1 without end
+%% is killed (check.py `yielding_missing` asks for all of it)
+bif_direct_rows8() ->
+    L = mk(3000, []), M = mk(3000, id(improper)), R = mk(3000, [{id(k), 7}]),
+    Fs = [fun() -> length(append_tail(L, id([x]))) end, fun() -> append_tail(M, id([])) end,
+          fun() -> member_tail(id(3000), L) end, fun() -> member_tail(id(none), L) end, fun() -> member_tail(id(none), M) end,
+          fun() -> hd(reverse_tail(L, id([x]))) end, fun() -> reverse_tail(M, id([])) end,
+          fun() -> keyfind_tail(id(k), 1, R) end, fun() -> keyfind_tail(id(none), 1, L) end, fun() -> keyfind_tail(id(none), 1, M) end,
+          fun() -> length_tail(L) end, fun() -> length_tail(M) end,
+          fun() -> length(integer_to_list_tail(id(1 bsl 20000))) end, fun() -> length(integer_to_list_tail(id(-(1 bsl 20000)))) end],
+    Alone = [few_reductions(F) || F <- Fs],
+    Me = self(),
+    {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
+    Bothered = [few_reductions(F) || F <- Fs],
+    receive {'DOWN', Mon, process, S, normal} -> ok end,
+    N = bothered(0),
+    {V, VMon} = spawn_monitor(fun() -> Me ! {sf_length, self()}, length_loop(L) end),
+    receive {sf_length, V} -> ok end,
+    exit(V, kill),
+    Why = receive {'DOWN', VMon, process, V, E} -> E end,
+    {bif_direct_rows8, Alone, Bothered =:= Alone, N, Why}.
+%% a slice is 4,000 reductions; 100 are about 1,600 elements
+few_reductions(F) ->
+    erlang:yield(),
+    erlang:bump_reductions(id(3900)),
+    try F() catch error:R -> R end.
+bother(_, 0) -> ok;
+bother(P, N) ->
+    P ! {sf_bother, N, [N]},
+    async = erlang:garbage_collect(P, [{async, N}]),
+    erlang:yield(),
+    bother(P, N - 1).
+bothered(N) ->
+    receive {sf_bother, _, _} -> bothered(N + 1) after 0 -> N end.
+length_loop(L) ->
+    _ = id(length(L)),
+    length_loop(L).
+append_tail(A, B) -> A ++ B.
+member_tail(X, L) -> lists:member(X, L).
+reverse_tail(L, T) -> lists:reverse(L, T).
+keyfind_tail(K, N, L) -> lists:keyfind(K, N, L).
+length_tail(L) -> length(L).
+integer_to_list_tail(I) -> integer_to_list(I).
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.

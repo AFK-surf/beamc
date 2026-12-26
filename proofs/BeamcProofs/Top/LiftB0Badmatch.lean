@@ -166,9 +166,10 @@ theorem raise_error_closes {state after : FnLift} {input : LiftInput} {index : U
 /-- **A dispatch that appends rows and closes the row** at a placement: its original form is the
 prefix and the appended rows, and the target point past them fetches the linked terminator
 (`closed_appended_target` for any number of appended rows). -/
-theorem closed_rows_target {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
+theorem closed_rows_target {funIndex : Option CoreToFullSsa.FunIndexTable}
+    {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
     (site : FramePlacement core s t)
-    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program (funIndex := none) core external = some program)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external funIndex = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
     {skip stop : Usize} {after : FnLift} {term : ssa.SsaTerm} {extra : List ssa.SsaInstr} {final : ssa.SsaBlock}
@@ -180,7 +181,7 @@ theorem closed_rows_target {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t 
     (finalTerm : final.term = term)
     (fixed : ∀ map : Slice U32, ssa.verify.remap_term term map = ok term) :
     site.original.instrs.val = site.prefixRow.instrs.val ++ extra ∧
-    ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink (funIndex := none) core) =
+    ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink core funIndex) =
         some tail ∧ program.fetch { t.point with pc := t.point.pc + extra.length } = some tail := by
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
@@ -454,7 +455,7 @@ theorem badmatch_stop {runtime : Runtime World} {folded : LiftGuard.SourceProgra
     rw [this]; exact tailAt
   have reasonRead : (CoreToFullSsa.operand site.entry.params.val d).read ready2.frame.regs = some tuple := read_same
   have targetClear : t.frame.handlers = [] := site.handlers.2.1
-  have target : LiftBranchTrace.RaiseTarget runtime program s t ⟨.error, tuple, .nil⟩ :=
+  have target : LiftMixed.RaiseTarget runtime program core s t ⟨.error, tuple, .nil⟩ :=
     .saved ((pre.append p1).append p2) clear targetClear (.terminal throwAt reasonRead rfl)
   have beam : LiftGuard.sourceStep runtime folded s = s.raise ⟨.error, tuple, .nil⟩ := by
     rw [LiftGuard.source_fetch_raise runtime folded s fetched]

@@ -87,7 +87,7 @@ theorem tuple_set_outcome {World : Type} (runtime : Runtime World) (core : ssa.S
     have op : ins.opcode.val = 67 := LiftOpcodeOrigin.lowered_origin low
       (first := .exec (.tupleSet index) a w fl) rfl
     have member := List.mem_of_getElem? found
-    exact LiftTupleSetSite.set_tuple_element_decoded setting site (placed_immediates setting fits.recordFree site)
+    exact LiftTupleSetSite.set_tuple_element_decoded setting site (placed_immediates setting site)
       stopAt within found op below xNarrow
       (DecoderFacts.decoded_index real inModule member op) low fetched
       (fun single => inBlock runtime core real lifted folded s t ins (.reference (.exec (.tupleSet index) a w fl))

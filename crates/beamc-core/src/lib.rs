@@ -609,7 +609,7 @@ mod certified_build_tests {
             kind: encode::RelocKind::X86PcRel32,
             addend: -4,
         };
-        for unmodeled in ["beamrt_bif_cmp_thunk", "beamrt_yield", "memcpy"] {
+        for unmodeled in ["beamrt_make_fun_thunk", "beamrt_yield", "memcpy"] {
             let mut text = out.clone();
             text.relocs.push(extra(unmodeled));
             assert!(!encode::verify::runtime_relocs_modeled(&text), "{unmodeled} in .text");
@@ -617,7 +617,7 @@ mod certified_build_tests {
             relro.relro_relocs.push(extra(unmodeled));
             assert!(!encode::verify::runtime_relocs_modeled(&relro), "{unmodeled} in relro");
         }
-        for modeled in ["beamrt_yield_thunk", "beamrt_gc_alloc_thunk", "beamrt_raise_thunk", "beamrt_call_bif_direct", "beamrt_apply_mfa_packed_thunk", "beamrt_grow_stack_thunk"] {
+        for modeled in ["beamrt_yield_thunk", "beamrt_gc_alloc_thunk", "beamrt_raise_thunk", "beamrt_call_bif_direct", "beamrt_apply_mfa_packed_thunk", "beamrt_grow_stack_thunk", "beamrt_bif_cmp_thunk"] {
             let mut text = out.clone();
             text.relocs.push(extra(modeled));
             assert!(encode::verify::runtime_relocs_modeled(&text), "{modeled}");
@@ -916,8 +916,14 @@ mod certified_build_tests {
     /// (`rebuild_heap_checks`), and the later certified stages (recheck, selection, the strict
     /// linear checker, the certified encoding check) accept the rest. Each stage runs here as
     /// `compile_program_with` runs it after decoding.
+    /// The heap need is a number of words, or the alloc list `erlc` writes before a `make_fun3`.
     #[test]
     fn certified_build_compiles_test_heap() {
+        compiles_test_heap(beam::BeamArg::Unsigned(2));
+        compiles_test_heap(beam::BeamArg::AllocList(alloc::vec![(0, 0), (1, 0), (2, 1)]));
+    }
+
+    fn compiles_test_heap(need: beam::BeamArg) {
         let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
         let mut m = beam::decode_module(raw).expect("decodes");
         let _ = beam::take_reflection_chunks(&mut m);
@@ -928,7 +934,7 @@ mod certified_build_tests {
             k,
             beam::BeamInstr {
                 opcode: beam::opcodes::OP_TEST_HEAP,
-                args: alloc::vec![beam::BeamArg::Unsigned(2), beam::BeamArg::Unsigned(1)],
+                args: alloc::vec![need, beam::BeamArg::Unsigned(1)],
             },
         );
         let prog = beam::BeamProgram { modules: alloc::vec![m] };

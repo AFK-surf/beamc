@@ -8,11 +8,10 @@ import BeamcProofs.Top.NarrowRegisters
 
 /-! # Placement at a primitive, from a clean entry (shared by the G4 families)
 
-A family statement could take any agreeing entry pair. Such a pair may already carry a caught exception that has
-nothing to do with the program: `PendingLanding` only asks that both sides carry the same one and
-stand on its handlers' targets. A family statement that then claims "the state is placed" of every
-reachable state is false for every program with an instruction of the family. A booted call starts
-clean (`cleanEntry_initial`), and from a clean entry the claim is a theorem (`placed_at_exec`).
+A family statement could take any agreeing entry pair. Such a pair may already carry a caught exception, at
+handlers whose rows meet (`CaughtLanding`), without a run of the program that raised it. The family statements do not
+need such an entry and claim nothing from it. A booted call starts clean (`cleanEntry_initial`), and from a clean
+entry "the state is placed" is a theorem (`placed_at_exec`).
 -/
 
 namespace BeamcProofs.Top.LiftCleanEntry
@@ -161,28 +160,22 @@ theorem image_binary {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core
     | exact image
     | (cases binary; done)
 
-/-- **A reachable agreeing pair is a frame placement, a pending block label or a later piece of a `bs_match`**,
-and nothing is caught there, unless its instruction is a `jump`, a `try_case` or a `catch_end`.
-`CAUGHT-AT-HEAD` rules out a handler landing; the later piece of `loop_rec_end` is a `jump`. -/
-theorem placed_or_piece (piecesDecode : PlacementPieces)
+/-- **An agreeing pair where nothing is caught is a frame placement, a pending block label or a later piece of a
+`bs_match`**, unless its instruction is a `jump`: the later piece of `loop_rec_end` is one. -/
+theorem uncaught_placed_or_piece (piecesDecode : PlacementPieces)
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) {s t : State World}
-    (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
+    (uncaught : s.frame.caught = none) (agree : StatesAgree core lifted s t)
     {instruction : LiftGuard.SourceInstruction}
     (fetched : folded.fetch s.frame.point = some instruction)
-    (notJump : ∀ pc, instruction ≠ .reference (.jump pc))
-    (notLanding : ∀ slot, instruction ≠ .reference (.tryCase slot) ∧
-      instruction ≠ .reference (.catchEnd slot)) :
-    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
+    (notJump : ∀ pc, instruction ≠ .reference (.jump pc)) :
+    FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
       (Nonempty (MatchPiecePlacement core s.frame t.frame) ∧ ∃ op a w fl,
-        instruction = .reference (.exec op a w fl) ∧ MatchPiecePrim op)) := by
-  have uncaught : s.frame.caught = none :=
-    LiftCaughtAtHead.uncaught_of_fetch inv fetched notJump notLanding
-  refine ⟨uncaught, ?_⟩
+        instruction = .reference (.exec op a w fl) ∧ MatchPiecePrim op) := by
   rcases agree.active with placed | landing | label | pieces
   · exact .inl placed
-  · obtain ⟨_, _, _, caughtAt, _⟩ := landing
+  · obtain ⟨_, _, _, caughtAt, _⟩ := landing.1
     rw [uncaught] at caughtAt
     cases caughtAt
   · exact .inr (.inl label)
@@ -210,6 +203,26 @@ theorem placed_or_piece (piecesDecode : PlacementPieces)
       obtain rfl := Option.some.inj (fetched.symm.trans fetchedPiece)
       obtain ⟨op', _, _, _, rfl, matchPiece⟩ := bsMatchPiece_binary lowerRun
       exact ⟨⟨piece⟩, op', _, _, _, image_binary matchPiece.binary image, matchPiece⟩
+
+/-- **A reachable agreeing pair is a frame placement, a pending block label or a later piece of a `bs_match`**,
+and nothing is caught there, unless its instruction is a `jump`, a `try_case` or a `catch_end`.
+`CAUGHT-AT-HEAD` rules out a handler landing; the later piece of `loop_rec_end` is a `jump`. -/
+theorem placed_or_piece (piecesDecode : PlacementPieces)
+    {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) {s t : State World}
+    (inv : LiftCaughtAtHead.CaughtInv folded s) (agree : StatesAgree core lifted s t)
+    {instruction : LiftGuard.SourceInstruction}
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (notJump : ∀ pc, instruction ≠ .reference (.jump pc))
+    (notLanding : ∀ slot, instruction ≠ .reference (.tryCase slot) ∧
+      instruction ≠ .reference (.catchEnd slot)) :
+    s.frame.caught = none ∧ (FrameSite core s.frame t.frame ∨ PendingBlockLabel core s.frame t.frame ∨
+      (Nonempty (MatchPiecePlacement core s.frame t.frame) ∧ ∃ op a w fl,
+        instruction = .reference (.exec op a w fl) ∧ MatchPiecePrim op)) := by
+  have uncaught : s.frame.caught = none :=
+    LiftCaughtAtHead.uncaught_of_fetch inv fetched notJump notLanding
+  exact ⟨uncaught, uncaught_placed_or_piece piecesDecode setting uncaught agree fetched notJump⟩
 
 /-- **A reachable agreeing pair at a primitive that no `bs_match` command lowers to is a frame
 placement or a pending block label**, and nothing is caught there (`placed_or_piece`). -/
@@ -244,24 +257,22 @@ theorem placed_at_exec (piecesDecode : PlacementPieces)
 
 /-! ## The program's side conditions, read off its bytecode -/
 
-/-- What the placement facts need of the program: its size and its literals. The rest is given by the
+/-- What the placement facts need of the program: its size. The rest is given by the
 decoder (`DecoderFacts`: registers, implicit X counts, frames). -/
 structure PlainBytecode (prog : BeamcCore.Lift.beam.BeamProgram) : Prop where
   /-- At most `u32::MAX` modules, each with at most `u32::MAX` instructions. -/
   modulesFit : prog.modules.val.length ≤ 2 ^ 32 - 1
   codeFits : ∀ m ∈ prog.modules.val, m.code.val.length ≤ U32.max
-  /-- No module literal holds a native record. -/
-  recordFree : LiftLiteralValue.RecordFreeLiterals prog
 
-/-- The immediates of a placed function are linked, in a program without native record literals. -/
+/-- The immediates of a placed function are linked. -/
 theorem placed_immediates
     {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded)
-    (recordFree : LiftLiteralValue.RecordFreeLiterals real.beam) {s t : Frame} (site : FramePlacement core s t) :
+    {s t : Frame} (site : FramePlacement core s t) :
     ImmediatesLinked core site.context site.lifted.input site.lifted.emitted :=
   ⟨fun _ _ mapped => LiftAtomSite.placement_atoms setting site mapped,
-    fun _ _ _ mapped resolved => LiftLiteralSite.placement_literals setting site recordFree mapped resolved,
+    fun _ _ _ mapped resolved => LiftLiteralSite.placement_literals setting site mapped resolved,
     site.lifted.pushed⟩
 
 /-- The register areas of a placed function are inside the register files. -/

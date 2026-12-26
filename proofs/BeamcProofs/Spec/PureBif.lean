@@ -34,7 +34,10 @@ also follow OTP's source, cited below per case. Agreement outside those cases st
 clause.
 
 - Every integer result goes through `intOutcome`: an integer term is returned, a larger one raises
-  `system_limit`. That is the bignum size rule of `Spec.intFits`, shared with `+ - *`.
+  `system_limit`. That is the bignum size rule of `Spec.intFits`, shared with `+ - *`. By design this is not OTP
+  29.1.2's answer in one case, `band` of two negative integers whose result is wider than the widest integer: OTP
+  raises `badarith` or gives a malformed term, the outcome here and beamrt's is `system_limit`
+  (`docs/OTP29_CONFORMANCE.md`, Integer size limit).
 - `tuple_size`, `byte_size` and `bit_size` measure an object in memory, which is a fixnum
   (`sizeOutcome`).
 - The exception of a wrong operand is OTP's: `badarith` for `div rem band bor bxor bnot bsl bsr`

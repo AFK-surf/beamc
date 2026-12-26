@@ -54,7 +54,8 @@ theorem current_rt (h : TgtPc X W pin ci σt y) {sym : beamc_core.mach.RtSym} {k
     (hop : X.prog.opAt σt.func σt.m.pc = some (.CallRt sym k)) :
     ∃ (hs : ci.val < X.segs.val.length) (c : Call W.mf W.sigs W.atoms),
       BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 X.segs.val[ci.val].steps.val W.arF (W.C ci) ∧
-      W.C ci y.2.2.1.step.val = some c ∧ c.op = .CallRt sym k ∧ seen X W ci σt y = σt ∧
+      W.C ci y.2.2.1.step.val = some c ∧ c.op = .CallRt sym k ∧ σt.m.pc = c.pos.val ∧
+      seen X W ci σt y = σt ∧
       σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧ σt.m.regs c.pB.ri.sp.val = pin.sp + c.sp.bv := by
   obtain ⟨hf, hs, c, d, hfn, hI, hc, ha, hctx, hsp, -⟩ := h
   have hfn' : X.prog.funcs[σt.func]? = some W.mf.ops.val := by rw [hf]; exact hfn
@@ -70,7 +71,7 @@ theorem current_rt (h : TgtPc X W pin ci σt y) {sym : beamc_core.mach.RtSym} {k
       have hcop := at_op c (congrArg Prod.fst hx)
       have hd : d = c.sp := congrArg Prod.snd hx
       subst hd
-      refine ⟨hs, c, hI, hc, hcop, if_neg ?_, hctx, hsp⟩
+      refine ⟨hs, c, hI, hc, hcop, congrArg Prod.fst hx, if_neg ?_, hctx, hsp⟩
       rintro ⟨c2, hc2, t, -⟩
       rw [hc] at hc2
       cases hc2
@@ -164,7 +165,7 @@ theorem cmp_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).ar
     ∀ j, j < 2 → ∃ v, FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m (1 + j)) v := by
   obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
   obtain ⟨_, _, _, -, -, -, -, -, -, tp⟩ := id hb
-  obtain ⟨hs, c, I, hc, hcop, hseen, rc, rs⟩ := current_rt tp (by rw [F.prog]; exact hop)
+  obtain ⟨hs, c, I, hc, hcop, -, hseen, rc, rs⟩ := current_rt tp (by rw [F.prog]; exact hop)
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
@@ -196,8 +197,7 @@ theorem cmp_vals (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X g).ar
 end Machine
 
 /-- **GUARD-PRE at `CallRt BifCmp`** (`GuardPreRun.RtPre` for that symbol): at every runtime
-comparison of a followed run the row's domain holds: both operands are terms. No certified build has
-such a call today (`BifCmp` is not admitted), so this has no user and no witness on a real program yet. -/
+comparison of a followed run the row's domain holds: both operands are terms. Used by `RtOps.rtPre_of`. -/
 theorem rtPre_bifCmp {P : WProg World} {s0 : MachEv.State World} {σ0 : State World} {row : MachEv.AbiRow} {sigs : Sigs}
     {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
     (x86 : P.arch = MachEv.Arch.x86) {τ : Traj (edgeW P abiReal) s0} {n : Nat} (hin : InLen τ.len n)

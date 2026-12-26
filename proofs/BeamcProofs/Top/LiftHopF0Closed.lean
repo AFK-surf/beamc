@@ -185,7 +185,6 @@ theorem liftHop_f0_closed
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
   have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
     DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits, narrow,
-    NarrowLiterals.recordFreeLiterals_of_narrow narrow,
     NarrowFacts.noApplyCall_of_narrow narrow⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
@@ -206,12 +205,10 @@ theorem liftHop_f0_closed
       calleeEntry := fun _ _ _ _ _ _ setting _ narrowTail _ _ _ _ _ _ resolves values width =>
         calleeEntry_real (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0) uniqueIds setting
           narrowTail.codeFits resolves values width
-      localEntry := localCalleeEntryF0 (entryLiftF0_of entryArityF0 labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
-        BootExportNarrow.labelsUniqueF0
+      localEntry := localCalleeEntryF0 uniqueIds BootExportNarrow.labelsUniqueF0
       xArgs := xArgsBelow_frames
       localCall := localCallSiteF0_of placementInsideF0 inBlockF0 uniqueIds placementFits layoutWide entryTypesF0
-        (localCalleeEntryF0 (entryLiftF0_of entryArityF0 labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
-          BootExportNarrow.labelsUniqueF0) xArgsBelow_frames
+        (localCalleeEntryF0 uniqueIds BootExportNarrow.labelsUniqueF0) xArgsBelow_frames
       applyTail := applyTailF0 uniqueIds placementFits entryTypesF0 }
   have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
     (fallthroughSiteF0 edgeArgsRead placementEntered)

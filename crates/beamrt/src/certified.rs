@@ -23,6 +23,9 @@
 //! - a program with an `on_load` hook ends at startup ([`gate_on_load_hooks`]), so every module
 //!   is available and no call resolves by which hooks have run.
 //!
+//! The runtime also builds no local fun that is not one of the program's ([`gate_local_fun`]):
+//! where it would describe one without a row in the image's table of local funs, the instance ends.
+//!
 //! An image without the flag is unaffected: nothing here runs.
 
 use crate::term::Eterm;
@@ -80,10 +83,25 @@ pub(crate) fn gate_on_load_hooks(hooks: &[crate::program::OnLoad]) {
     crate::fatal::gated("on_load hook of", module, "", None);
 }
 
+/// The runtime is about to describe a local fun that the program does not have: `beamrt_make_fun`
+/// at an x-entry and number of free variables without a row in the image's table of local funs
+/// (`exports::intern_fun_entry`), or the decoder of the external term format on a fun that no fun
+/// of this program was written out as (`program::resolve_fun_entry`). A certified instance ends
+/// here, before there is a fun: every local fun in it is one of its program's (META-LOAD,
+/// `ValidEntryValue.localFun`). An image without the flag goes on.
+#[cold]
+pub(crate) fn gate_local_fun(module: Eterm, name: Eterm, arity: u32) {
+    if enabled() {
+        let text = |t: Eterm| if t.is_atom() { crate::atom::name(t.atom_id()).unwrap_or("?") } else { "?" };
+        crate::fatal::gated("local fun", text(module), text(name), Some(arity));
+    }
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use crate::atom;
     use crate::term::Eterm;
+    use beamc_core::abi_names::tables::LocalFunEntry;
 
     /// Runs `test` in a child process of this test binary that is a certified instance
     /// (`enable`), where `child` ends it.
@@ -252,6 +270,114 @@ mod tests {
             panic!("returned")
         });
         assert_gated(&out, "on_load hook of zlib");
+    }
+
+    const XENTRY: u32 = 0x4560;
+
+    /// A program `gate_funs` with one local fun, at `XENTRY`, with one free variable.
+    fn install_a_local_fun() {
+        let atom_id = |name| atom::atom(name).atom_id();
+        let row = LocalFunEntry {
+            xentry: XENTRY,
+            num_free: 1,
+            mod_atom: atom_id("gate_funs"),
+            fun_atom: atom_id("-main/0-fun-0-"),
+            old_index: 3,
+            new_index: 3,
+            old_uniq: 77,
+        };
+        crate::program::install_module_with_funs(row.mod_atom, Vec::leak(vec![row]));
+    }
+
+    /// `beamrt_make_fun`'s body, on a process whose `x0` is 5.
+    fn make_fun(xentry: u32, arity: u64, nfree: u64) -> Eterm {
+        let guard = crate::scheduler::TestProcGuard::register(990_903);
+        let p = unsafe { guard.cell.proc_mut() };
+        p.set_x(0, Eterm::small(5));
+        Eterm(crate::exports::make_fun_impl(&mut p.ctx, xentry.into(), arity, nfree))
+    }
+
+    #[test]
+    fn make_fun_without_a_row_ends_a_certified_instance() {
+        let out = in_child("certified::tests::make_fun_without_a_row_ends_a_certified_instance", || {
+            install_a_local_fun();
+            make_fun(XENTRY + 8, 2, 1);
+            panic!("made")
+        });
+        assert_gated(&out, "local fun undefined:-fun-/2");
+    }
+
+    /// The row has to be the one for the number of free variables, too.
+    #[test]
+    fn make_fun_with_another_capture_count_ends_a_certified_instance() {
+        let out = in_child(
+            "certified::tests::make_fun_with_another_capture_count_ends_a_certified_instance",
+            || {
+                install_a_local_fun();
+                make_fun(XENTRY, 2, 0);
+                panic!("made")
+            },
+        );
+        assert_gated(&out, "local fun undefined:-fun-/2");
+    }
+
+    /// A fun of the program is made with its row's identity, and read back from the external
+    /// format as itself.
+    #[test]
+    fn a_fun_of_the_program_is_made_and_decoded_in_a_certified_instance() {
+        let out = in_child(
+            "certified::tests::a_fun_of_the_program_is_made_and_decoded_in_a_certified_instance",
+            || {
+                install_a_local_fun();
+                let guard = crate::scheduler::TestProcGuard::register(990_904);
+                let p = unsafe { guard.cell.proc_mut() };
+                p.set_x(0, Eterm::small(5));
+                let fun = Eterm(crate::exports::make_fun_impl(&mut p.ctx, XENTRY.into(), 2, 1));
+                let entry = |fun: Eterm| unsafe { &*(fun.word(0) as *const crate::term::FunEntry) };
+                let fe = entry(fun);
+                assert_eq!((fe.code(), fe.arity, fe.num_free, fe.index, fe.uniq), (XENTRY as usize, 2, 1, 3, 77));
+                assert_eq!((Eterm(fe.module), Eterm(fe.name)), (atom::atom("gate_funs"), atom::atom("-main/0-fun-0-")));
+                let bytes = crate::dist::etf::encode(fun.0).expect("encoded");
+                let mut heap = crate::nif::heap::Heap::new();
+                let back = Eterm(crate::dist::etf::decode(&bytes, &mut heap).expect("decoded"));
+                assert!(std::ptr::eq(entry(back), fe));
+                std::process::exit(0)
+            },
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// `131, NEW_FUN_EXT`: the program's fun as it is written out, but for the code address in the
+    /// 16-byte fingerprint (`XENTRY + 8`), as another program would have written its own.
+    const FOREIGN_FUN: &[u8] = &[
+        131, 112, 0, 0, 0, 74, 2, 0, 0, 0, 77, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0x45, 0x68, 0, 0, 0, 3, 0, 0, 0, 1, //
+        119, 9, b'g', b'a', b't', b'e', b'_', b'f', b'u', b'n', b's', 97, 3, 97, 77, //
+        88, 119, 13, b'n', b'o', b'n', b'o', b'd', b'e', b'@', b'n', b'o', b'h', b'o', b's', b't', 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 97, 5,
+    ];
+
+    #[test]
+    fn decoding_a_fun_of_another_program_ends_a_certified_instance() {
+        let out = in_child(
+            "certified::tests::decoding_a_fun_of_another_program_ends_a_certified_instance",
+            || {
+                install_a_local_fun();
+                let own = crate::dist::etf::encode(make_fun(XENTRY, 2, 1).0).expect("encoded");
+                assert_eq!(own.iter().zip(FOREIGN_FUN).filter(|(a, b)| a != b).count(), 1);
+                let result = crate::dist::etf::decode(FOREIGN_FUN, &mut crate::nif::heap::Heap::new());
+                panic!("decoded: {result:?}")
+            },
+        );
+        assert_gated(&out, "local fun gate_funs:-remote_fun-/2");
+    }
+
+    /// Without the flag neither place ends the instance: the same bytes decode to a fun without code.
+    #[test]
+    fn an_uncertified_instance_decodes_a_fun_of_another_program() {
+        let mut heap = crate::nif::heap::Heap::new();
+        let fun = Eterm(crate::dist::etf::decode(FOREIGN_FUN, &mut heap).expect("decoded"));
+        let fe = unsafe { &*(fun.word(0) as *const crate::term::FunEntry) };
+        assert_eq!((fe.code(), fe.arity, fe.num_free), (0, 2, 1));
     }
 
     #[test]

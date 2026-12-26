@@ -5,7 +5,7 @@ The widening's literal move: `move {literal, i} → x_d`. The lifter's read of `
 constant row of the module literal `lit_map[i]` (`LiftReadPrefix.literal_ref_parts`, no literal is
 pushed), whose linked form is `move [constant (programLink.literal lit_map[i])]`
 (`LiftReadPrefix.literal_lowered`); that constant is the placement context's literal `i`
-(`LiftLiteralSite.placement_literals`, premise `RecordFreeLiterals`). The rest is the shared
+(`LiftLiteralSite.placement_literals`). The rest is the shared
 constant-move core `LiftF0Sites.move_constant_site`, as for the F0 immediates.
 
 The literal-move switch admits `LiteralRef` (`LiftF0Rows.F0Src`): `move_literal_ref_f0` is this site
@@ -31,7 +31,6 @@ theorem move_literal_ref (consts : ConstInputs) (uniqueIds : UniqueIds) (placeme
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t : State World}
     (setting : Setting runtime core real lifted folded)
-    (recordFree : LiftLiteralValue.RecordFreeLiterals real.beam)
     (site : FramePlacement core s.frame t.frame)
     {ins : beam.BeamInstr} {i d : U32}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode16 : ins.opcode = 64#u16)
@@ -48,7 +47,7 @@ theorem move_literal_ref (consts : ConstInputs) (uniqueIds : UniqueIds) (placeme
     (aAt.symm.trans (LiftRegisters.indexed_of_getElem? ins.args 0#usize _ (by simp [args])))
   subst aEq
   obtain ⟨root, mapped, _⟩ := LiftReadPrefix.literal_ref_parts read
-  have linked := LiftLiteralSite.placement_literals setting site recordFree mapped resolved
+  have linked := LiftLiteralSite.placement_literals setting site mapped resolved
   exact move_constant_site site setting.links (uniqueIds core real)
     (placementFits runtime core real lifted folded s.frame t.frame setting site)
     (consts.valuesFit runtime core real lifted folded s.frame t.frame setting site)
@@ -67,14 +66,13 @@ theorem move_literal_ref (consts : ConstInputs) (uniqueIds : UniqueIds) (placeme
     fetched
 
 /-- **L14 in the F0 hop** (the literal-move switch): a placed `move {literal, i} → dst` of an
-admitted program, from the hop's inputs (`F0Inputs`, `ConstInputs`) and the narrow check's
-record-free literals, is a continuing site, as `LiftF0Sites.move_literal_f0` is for the immediates. -/
+admitted program, from the hop's inputs (`F0Inputs`, `ConstInputs`), is a continuing site, as
+`LiftF0Sites.move_literal_f0` is for the immediates. -/
 theorem move_literal_ref_f0 (inputs : F0Inputs) (consts : ConstInputs)
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t : State World}
     {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
-    (recordFree : LiftLiteralValue.RecordFreeLiterals real.beam)
     (site : FramePlacement core s.frame t.frame)
     (fetched : folded.fetch s.frame.point = some instruction)
     {ins : beam.BeamInstr} {i : U32} {b : beam.BeamArg} {src : FullBeam.Src} {dst : Nat}
@@ -108,7 +106,7 @@ theorem move_literal_ref_f0 (inputs : F0Inputs) (consts : ConstInputs)
     obtain ⟨value, imm, rfl⟩ := Option.map_eq_some_iff.mp srcOk
     exact ⟨value, rfl, Frontend.literalValue_resolves imm⟩
   rw [isMove] at fetched
-  exact ⟨some 1, .placed site (move_literal_ref consts inputs.uniqueIds inputs.fits setting recordFree site
+  exact ⟨some 1, .placed site (move_literal_ref consts inputs.uniqueIds inputs.fits setting site
     found opcode16 args small dstRange stopAt within offset resolved fetched)⟩
 
 end BeamcProofs.Top.LiftB0Literal

@@ -193,7 +193,85 @@ world, as in the fourth, but **the stored words themselves, not a copy**. Probe 
   3935b2a6c): neither `pt_get` nor the borrow writes it, sets `max_heap_size` or fetches signals. A
   `Signal::LiteralSweep` another process sends the borrower only waits in its queue; the fetch that takes
   it sets `literal_sweep_requested`, no exit.
+Sixth batch (names, the process dictionary, nodes, bitwise operations; lead 12-25). None fetches signals, puts one
+in its caller's queue, writes `pending_exit`, sets a heap limit or yields. rt-rows of all:
+collects 0, suspends no, may_exit 0. Probe evidence: `sfrows.erl` `bif_direct_rows6/0`; answers against OTP 29.1.2:
+`oracle_world`, one difference (`band/2`, below).
+* `erlang:whereis/1` (`b_whereis`, `scheduler::whereis`): the pid or port under the name, or `undefined`; `badarg` for
+  what is no atom. A name goes away when its process or port ends, or by `unregister/1`: a process's own names stay
+  while it takes its signals (an exit it takes only sets `pending_exit`; the name goes in `finalize`), so taking them
+  earlier leaves the answer.
+* `erlang:get/1` (`b_get1`, `proc_dict.rs`): the term stored under the key in the caller's own dictionary, **the word
+  itself, not a copy**, or `undefined`; never raised. It hashes and compares the key (`HEAPWF`). Unlike
+  `persistent_term:get`'s, the answer needs no borrow: a value of the dictionary is a root of the process, so what it
+  points to is in the young generation, in `proc.off` or a constant already (`Relocated`'s `WordsKeep` over
+  `proc.dict`, C36). Only the process itself writes its dictionary, by `put/2` and `erase/0,1`, no signal does.
+* `erlang:node/0`, `erlang:node/1` (`b_node0`, `b_node1`): atoms: this node's name, or the one in an external pid, port
+  or reference; `node/1` raises `badarg` for another term. This node's name changes only by `setnode/2`, not admitted.
+* `erlang:nodes/0` (`dist::control::nodes`): a list of atoms, built on the heap without a collection; never raised. A
+  certified image has no connection (`Spec/ApplyFree.lean`), so there it is `[]`. Compiled code reaches it by
+  `ApplyMfaPacked` only: `direct_bif` has no key for it.
+* `erlang:'band'/2`, `'bor'/2`, `'bxor'/2` (`bignum::bitop_terms`): an integer; `badarith` for another term,
+  `system_limit` for a result wider than the widest integer (of `bxor/2`, and of `band/2` of two negative integers;
+  `bor/2` has none). They read their arguments alone and do not yield, however wide these are. They are the first
+  admitted builtins of the pure table (`pureBif`, `Spec/PureBif.lean`): `Runtime.bifStep` gives `inlineBifOutcome` as
+  their answer and asks no oracle, the world stays and there is no `evBif`, so the row holds of beamrt only if it
+  answers just that (`TCB-ORACLE`; measured by `scripts/refsem-check.sh bif`, whose first green run is of main
+  a2a07ed8c, 12-23). OTP 29.1.2 does not answer `system_limit` for the `band/2` above: it raises `badarith` or gives a
+  malformed term (`docs/OTP29_CONFORMANCE.md`, Integer size limit).
+Not admitted: `erlang:system_info/1` (some keys go through the mailbox: it needs argument rows), `erlang:raise/3` (beamrt
+drops the stack trace given; `docs/OTP29_CONFORMANCE.md`).
 Not admitted: `ets:delete/2` (rt-rows suspends trap).
+Seventh batch (exceptions, `atom_to_list/1`, exact equality; lead 12-25): builtins that #2384's check of
+direct calls refuses, calls in any position. None puts a signal in its caller's queue or reads it, and none
+reads or writes the world. Probe evidence: `sfrows.erl` `bif_direct_rows7/0`; answers against OTP 29.1.2:
+`oracle_world` (one difference: `error/2` with an improper list, below). Read for each: it writes no
+`pending_exit`, sets no heap limit and fetches no signals (`bifKeepsExit`, above); it does not yield.
+* `erlang:error/1` (`b_error`) and `erlang:throw/1` (`b_throw`): always `Err`, an exception of the calling
+  process with the argument as its reason, by reference, no frame of the builtin's own
+  (`bif_frame_on_error`); the trace stays raw. They allocate nothing.
+* `erlang:error/2,3` (`b_error`, then `exports.rs` `attach_bif_stacktrace`): the same exception, but the trace
+  is built at the call (`gc::build_stacktrace`, a list on the process heap): the top frame has the second
+  argument in place of the arity when it is a proper list (OTP: any list) and, for `error/3`, the
+  `{error_info, Map}` of the options beside its location. It reaches the model only through
+  `abi.traceRepr`, as `nif_error/1`'s frame. The heap grows without a collection.
+* `erlang:atom_to_list/1` (`b_atom_to_list`): the code points of the atom's name, at most 255, built on the heap;
+  `badarg` on another term.
+* `erlang:'=:='/2`, `erlang:'=/='/2` (`b_eqx`, `b_nex`, `term::eq_exact`): a boolean, never raised; they read both
+  terms, maps included (`HEAPWF`), without recursion on their depth and allocate nothing on the process heap.
+  `beamrt_call_bif_direct` decides two equal words and an immediate against any word itself, before the
+  runtime gate and without an entry into the runtime (it charges the same reduction and writes only the
+  return register and scratch registers).
+Eighth batch (builtins that yield part-way; lead 12-25): `++/2`, `lists:member/2`, `lists:reverse/2`,
+`lists:keyfind/3`, `length/1` and `integer_to_list/1` give up the processor on a long list or a large integer
+(`Err(EXC_TRAP)`, reason `Y_YIELD`) and go on where they stopped: the only rows with `suspends = true`. **The rule for such
+a row**: the builtin's answer and its exception depend on its arguments alone (`footprint = 0`), it reads and writes no
+world and no signal queue. So what other processes do while it is out changes nothing in it: the call is one
+`Runtime.bifStep`, and what the scheduler fetches meanwhile is the row's own `Runtime.Fetches`, as at a `Yield`. Read
+for all six:
+* **what is kept while it is out** (`Process.trap`): where it is in the list, the part of the answer built so far, for a large
+  integer its magnitude. These point into the heap, so no collection runs until the builtin has answered
+  (`gc.rs` `mapped_stack`, `collect_at_suspend`, the sweep of persistent terms; `scheduler.rs` `prepare_slice` keeps the system
+  tasks). The arguments wait in the x registers and are given again.
+* **the caller**: the thunk gives up the processor as `Yield` does (`bif_fast.rs` `suspend_direct`, `beamrt_t2_suspend`): the
+  switch frame lies below the caller's SP, the callee-saved registers are put back before the return.
+* **an exit**: the builtin fetches nothing. The scheduler fetches before each turn (`prepare_slice`) and ends the process
+  there if the fetch brought an exit: the call does not return (`Killed`, the row's exit clause).
+The builtins:
+* `erlang:'++'/2` (`b_append`): a copy of the left list in front of the right operand, whatever that is; the left list itself if the
+  right one is `[]`; `badarg` if the left one is no proper list.
+* `lists:member/2` (`b_member`): whether an element is exactly equal; `badarg` on an improper list with none.
+* `lists:reverse/2` (`b_reverse2`): the elements in reverse order in front of the second argument; `badarg` if the first is no
+  proper list.
+* `lists:keyfind/3` (`b_keyfind`): the first tuple whose element at the position is equal (`==`), or `false`; `badarg` on a position
+  that is no positive small integer, and on an improper list with no such tuple.
+* `erlang:length/1` (`b_length`): the number of elements; `badarg` on what is no proper list.
+* `erlang:integer_to_list/1` (`b_integer_to_list`; a large integer: `bignum::to_list`, division by a power of ten in steps): the
+  decimal digits; `badarg` on what is no integer.
+Evidence: `rt_calls::tests` `a_builtin_that_yields_part_way_does_nothing_else` (a collection wanted meanwhile included),
+`signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer` and
+`an_exit_that_comes_while_a_builtin_yields_ends_the_process_there`; `sfrows.erl` `bif_direct_rows8/0` (C11: each of them has to yield
+in a probed call); answers against OTP 29.1.2: `oracle_world`.
 -/
 namespace BeamcProofs.Spec
 
@@ -206,7 +284,13 @@ def f0Builtins : List (String × String × Nat) :=
     ("os", "system_time", 1),
     ("maps", "remove", 2), ("ets", "insert", 2), ("ets", "member", 2), ("persistent_term", "put", 2),
     ("ets", "lookup", 2), ("ets", "lookup_element", 3),
-    ("persistent_term", "get", 1), ("persistent_term", "get", 2)]
+    ("persistent_term", "get", 1), ("persistent_term", "get", 2),
+    ("erlang", "whereis", 1), ("erlang", "get", 1), ("erlang", "node", 0), ("erlang", "nodes", 0),
+    ("erlang", "node", 1), ("erlang", "band", 2), ("erlang", "bor", 2), ("erlang", "bxor", 2),
+    ("erlang", "error", 1), ("erlang", "error", 2), ("erlang", "error", 3), ("erlang", "throw", 1),
+    ("erlang", "atom_to_list", 1), ("erlang", "=:=", 2), ("erlang", "=/=", 2),
+    ("erlang", "++", 2), ("lists", "member", 2), ("lists", "reverse", 2), ("lists", "keyfind", 3),
+    ("erlang", "length", 1), ("erlang", "integer_to_list", 1)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins

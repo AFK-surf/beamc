@@ -113,8 +113,7 @@ fn otp29_module(root: &Path, app: &str, module: &str) -> PathBuf {
 
 #[test]
 fn otp29_ets_part2_differential() {
-    let Some(bin) = std::env::var_os("BEAMC_OTP29_BIN").map(PathBuf::from) else {
-        eprintln!("Set BEAMC_OTP29_BIN to exercise this OTP 29 differential test");
+    let Some(bin) = common::otp29_bin() else {
         return;
     };
     let root = otp29_root(&bin);

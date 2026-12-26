@@ -41,9 +41,9 @@ private theorem eval_move_result {reg : RegFile} {args results : List FullVal} {
   subst args
   exact (PrimOutcome.values.inj evaluated).1.symm
 
-private theorem literal_node_not_raw {records : List ssa.SsaRecordDef}
+private theorem literal_node_not_raw
     {earlier : Array (Option FullVal)} {node : ssa.LitNode} {v : FullVal}
-    (decoded : (coreLowering% literalNode) records earlier node = some v) : ¬ IsRawInteger v := by
+    (decoded : (coreLowering% literalNode) earlier node = some v) : ¬ IsRawInteger v := by
   cases node with
   | Small n => cases decoded; exact id
   | BigInt neg bs => cases decoded; exact id
@@ -72,21 +72,20 @@ private theorem literal_node_not_raw {records : List ssa.SsaRecordDef}
       cases Option.some.inj eqv
       exact id
   | NativeRecord m n _ ns vs =>
-    obtain ⟨_, _, rest1⟩ := Option.bind_eq_some_iff.mp decoded
-    change (if ns.val.length ≠ vs.val.length then none else _) = some v at rest1
-    split at rest1
-    · cases rest1
-    · obtain ⟨_, _, eqv⟩ := Option.bind_eq_some_iff.mp rest1
+    change (if ns.val.length ≠ vs.val.length then none else _) = some v at decoded
+    split at decoded
+    · cases decoded
+    · obtain ⟨_, _, eqv⟩ := Option.bind_eq_some_iff.mp decoded
       cases Option.some.inj eqv
       exact id
 
 private theorem literal_value_not_raw {core : ssa.SsaProgram} {id : Nat} {value : FullVal}
     (found : (CoreToFullSsa.programLink (funIndex := none) core).literal id = some value) : ¬ IsRawInteger value := by
-  have step (records : List ssa.SsaRecordDef) (nodes : List ssa.LitNode)
+  have step (nodes : List ssa.LitNode)
       (acc : Array (Option FullVal))
       (prev : ∀ {k : Nat} {v : FullVal}, acc[k]?.join = some v → ¬ IsRawInteger v) :
       ∀ {k : Nat} {v : FullVal},
-        (nodes.foldl (fun es node => es.push ((coreLowering% literalNode) records es node)) acc)[k]?.join =
+        (nodes.foldl (fun es node => es.push ((coreLowering% literalNode) es node)) acc)[k]?.join =
         some v → ¬ IsRawInteger v := by
     induction nodes generalizing acc with
     | nil => exact prev
@@ -102,7 +101,7 @@ private theorem literal_value_not_raw {core : ssa.SsaProgram} {id : Nat} {value 
           exact literal_node_not_raw atK
         · rw [Array.getElem?_eq_none (by simp [Array.size_push]; omega)] at atK
           cases atK
-  exact step core.records.val core.literals.val #[] (fun h => by cases h) found
+  exact step core.literals.val #[] (fun h => by cases h) found
 
 private theorem box_result_representation {runtime : Runtime World} {caller : Nat}
     {before after : Process World} {trace : Trace} {input value : FullVal} {fact : witness.ValFact}
@@ -649,7 +648,7 @@ theorem ScopedNumericFacts.commit_generic_primitive
     | FloatUnbox | FloatFromTerm | MapGetElements | MapPutAssoc | MapPutExact
     | UpdateRecord _ _ _ | GetRecordElements _ | BuildStacktrace | RawRaise | ReRaise
     | BsStartMatch | BsGetPosition | BsSetPosition | BsGetTail | BsEnsureAtLeast _ _
-    | RecvNext | RecvMarkerReserve | RecvMarkerBind | RecvMarkerUse | RecvMarkerClear =>
+    | RecvNext | RecvTimeout | RecvMarkerReserve | RecvMarkerBind | RecvMarkerUse | RecvMarkerClear =>
       have anyFact : fact = .Any := (Result.ok_injective rule).symm
       rw [anyFact]
       exact .unrestricted

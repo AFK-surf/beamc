@@ -74888,7 +74888,8 @@ def mach.recv_wait_ignores_messages_loop.body
   if done1
   then ok (done loops_without_peek)
   else
-    if steps < 16#usize
+    let i := alloc.vec.Vec.len v
+    if steps < i
     then
       let steps1 ← steps + 1#usize
       let sb ←
@@ -74902,8 +74903,8 @@ def mach.recv_wait_ignores_messages_loop.body
         if next = start_b
         then ok (cont (cur, steps1, true, true))
         else
-          let i := alloc.vec.Vec.len v
-          if next < i
+          let i1 := alloc.vec.Vec.len v
+          if next < i1
           then
             let sb1 ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice

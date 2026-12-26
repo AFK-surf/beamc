@@ -172,7 +172,7 @@ theorem bit_family_outcomes : BitOutcomes := by
       placementInsideAll runtime core real lifted folded s t _ setting site fetched (by rw [family]; decide)
     have below := registersBelow runtime core real lifted folded s t ins setting site stop stopAt within found
     obtain ⟨inModule, xNarrow, -⟩ := placed_layout setting fits.toPlainBytecode site
-    have linked := placed_immediates setting fits.recordFree site
+    have linked := placed_immediates setting site
     obtain ⟨f, rfl, bitF, same⟩ := image_bit image bit
     obtain rfl := LiftGuard.SourceInstruction.reference.inj same
     obtain ⟨l, low, rfl⟩ := float_lowered lowered

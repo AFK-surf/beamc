@@ -22,7 +22,7 @@ const TARGETS: [Target; 3] = [
     Target::MacOSAArch64,
 ];
 
-// Atoms: 0 = m, 1 = erlang, 2 = get_module_info, 3 = module_info, 4 = length,
+// Atoms: 0 = m, 1 = erlang, 2 = get_module_info, 3 = module_info, 4 = list_to_tuple,
 // 5 = function_clause, 6 = ok, 7 = error.
 fn atoms() -> Vec<String> {
     vec![
@@ -30,7 +30,7 @@ fn atoms() -> Vec<String> {
         "erlang".into(),
         "get_module_info".into(),
         "module_info".into(),
-        "length".into(),
+        "list_to_tuple".into(),
         "function_clause".into(),
         "ok".into(),
         "error".into(),
@@ -124,7 +124,7 @@ fn f0_functions() -> Vec<SsaFunction> {
                 SsaTerm::Return(vec![ValId(1)]),
             )],
         ),
-        // f(X) -> erlang:length(X).   (direct BIF tail call: not an F0 builtin, uncovered)
+        // f(X) -> erlang:list_to_tuple(X).   (direct BIF tail call: not an F0 builtin, uncovered)
         func(
             4,
             vec![ValId(0)],
@@ -288,7 +288,7 @@ fn f0_functions() -> Vec<SsaFunction> {
     ]
 }
 
-/// `erlang:length/1` is a direct BIF but not an F0 builtin.
+/// `erlang:list_to_tuple/1` is a direct BIF but not an F0 builtin.
 const NON_F0_BUILTIN_FN: usize = 4;
 
 fn program() -> LowProgram {
@@ -666,11 +666,48 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "nif_error", 2),
         ("erlang", "nif_erro", 1),
         ("ets", "nif_error", 1),
+        ("erlang", "whereis", 0),
+        ("erlang", "whereis", 2),
+        ("erlang", "registered", 0),
+        ("erlang", "get", 0),
+        ("erlang", "get", 2),
+        ("erlang", "put", 2),
+        ("erlang", "get_keys", 0),
+        ("erlang", "node", 2),
+        ("erlang", "nodes", 1),
+        ("erlang", "nodes", 2),
+        ("erlang", "band", 1),
+        ("erlang", "bnot", 1),
+        ("erlang", "bsl", 2),
+        ("erlang", "bsr", 2),
+        ("ets", "get", 1),
+        ("maps", "get", 2),
+        ("erlang", "error", 0),
+        ("erlang", "error", 4),
+        ("erlang", "throw", 0),
+        ("erlang", "raise", 3),
+        ("erlang", "atom_to_list", 2),
+        ("erlang", "atom_to_binary", 1),
+        ("erlang", "=:=", 1),
+        ("erlang", "==", 2),
+        ("erlang", "/=", 2),
+        ("erlang", "--", 2),
+        ("lists", "append", 2),
+        ("lists", "member", 3),
+        ("lists", "reverse", 1),
+        ("lists", "keymember", 3),
+        ("lists", "keysearch", 3),
+        ("lists", "keyfind", 2),
+        ("lists", "length", 1),
+        ("erlang", "length", 2),
+        ("erlang", "integer_to_list", 2),
+        ("erlang", "integer_to_binary", 1),
+        ("erlang", "list_to_integer", 1),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 20);
+    assert_eq!(ADMITTED.len(), 41);
 }
 
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
@@ -1820,7 +1857,7 @@ fn push_u64_matches_display() {
 /// `table::RT_ENTRIES` is exactly `MachEv.entryOf` in the Lean model, row by row: key, kind,
 /// footprint, collects, ctx writes, suspends, may-exit, admitted (the certified build's column:
 /// the rows of the ABI table do not read it; `EncodeVerify.Relocs.CertifiedRtName` reads it from the
-/// extracted table, and `certifiedRtName_six` lists the admitted rows).
+/// extracted table, and `certifiedRtName_seven` lists the admitted rows).
 #[test]
 fn rt_entries_match_the_lean_table() {
     use super::table::*;
@@ -1941,8 +1978,8 @@ fn rt_entries_match_the_lean_table() {
 
 /// The table's own invariants (v2.1): keys are distinct; every footprint is within the certified
 /// one; a `Spec` kind does not suspend; an admitted row is one the certified templates call
-/// (today exactly `Yield`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`) or `GcAlloc`, which
-/// the cut route accepts.
+/// (today exactly `Yield`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`) or one only
+/// the cut route accepts (`GcAlloc`, `BifCmp`).
 #[test]
 fn rt_entries_invariants() {
     use super::table::*;
@@ -1966,22 +2003,32 @@ fn rt_entries_invariants() {
     // FETCH-LOCAL is a property of builtin requests, not of thunk rows (Front C, 12-16): `Yield`
     // is the row that fetches signals, so it says false.
     assert!(!RT_ENTRIES.iter().find(|e| e.key == T::Yield).unwrap().fetch_local);
-    // The builtin rows: every admitted builtin is non-suspending and fetch-local, within the
-    // certified footprint (v2.1 §4; Front C's FETCH-LOCAL), and a call's collect / suspend is
-    // the thunk's or the builtin's.
+    // The builtin rows: every admitted builtin is fetch-local and within the certified footprint
+    // (v2.1 §4; Front C's FETCH-LOCAL), one that may suspend depends on its arguments alone, and a
+    // call's collect / suspend is the thunk's or the builtin's. The thunks suspend nothing themselves.
     let packed = RT_ENTRIES.iter().find(|e| e.key == T::ApplyMfaPacked).copied().unwrap();
     let direct = RT_ENTRIES.iter().find(|e| e.key == T::CallBifDirect).copied().unwrap();
     for b in ADMITTED.iter() {
-        assert!(!b.suspends, "{}:{}/{} suspends", b.module, b.function, b.arity);
+        assert!(!b.suspends || b.footprint == 0, "{}:{}/{} suspends and has a footprint", b.module, b.function, b.arity);
         assert!(b.fetch_local, "{}:{}/{} not fetch-local", b.module, b.function, b.arity);
         assert_eq!(b.footprint & CERTIFIED_FOOTPRINT, b.footprint);
         assert_eq!(call_collects(packed, *b), packed.collects || b.collects);
-        assert!(!call_suspends(packed, *b));
+        assert_eq!(call_suspends(packed, *b), b.suspends);
         assert_eq!(call_collects(direct, *b), direct.collects || b.collects);
-        assert!(!call_suspends(direct, *b));
+        assert_eq!(call_suspends(direct, *b), b.suspends);
     }
+    let suspending: Vec<_> = ADMITTED.iter().filter(|b| b.suspends).map(|b| (b.module, b.function, b.arity)).collect();
+    let yields = [
+        ("erlang", "++", 2),
+        ("lists", "member", 2),
+        ("lists", "reverse", 2),
+        ("lists", "keyfind", 3),
+        ("erlang", "length", 1),
+        ("erlang", "integer_to_list", 1),
+    ];
+    assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack]);
+    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::BifCmp]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,

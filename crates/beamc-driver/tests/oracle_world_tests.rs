@@ -227,7 +227,7 @@ fn builtins_sends_and_waits_answer_as_otp_without_the_optimizer() {
 }
 
 /// Every builtin certified code may call has cases in each form of a call, and one in which it returns
-/// (`halt/2` returns never, `nif_error/1` and `exit/1` always raise). A row added to `ADMITTED` fails
+/// (`halt/2` returns never, `nif_error/1`, `exit/1`, `error/1,2,3` and `throw/1` always raise). A row added to `ADMITTED` fails
 /// here until it has cases.
 #[test]
 fn every_admitted_builtin_has_cases() {
@@ -250,6 +250,10 @@ fn every_admitted_builtin_has_cases() {
                 }
                 "erlang:nif_error/1" => assert!(cases("{true,erlang,nif_error,true,") > 0, "{name} {form}"),
                 "erlang:exit/1" => assert!(cases("{exit,") > 0 && cases("{down,") > 0, "{name} {form}"),
+                "erlang:error/1" | "erlang:error/2" | "erlang:error/3" => {
+                    assert!(cases("{error,") > 0 && cases("{top,true,") > 0, "{name} {form}")
+                }
+                "erlang:throw/1" => assert!(cases("{throw,") > 0, "{name} {form}"),
                 "erlang:monotonic_time/1" => assert!(cases("{true,true,true,true}") > 0, "{name} {form}"),
                 _ => assert!(cases("{r,") > 0, "{name}: no case returns in form {form}"),
             }

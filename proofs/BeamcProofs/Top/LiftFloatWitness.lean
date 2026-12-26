@@ -51,14 +51,12 @@ def altitudeCode : List BeamInstr := [
     ⟨96#u16, vec [.FReg 0#u32, .XReg 0#u32]⟩,
     ⟨19#u16, vec []⟩]
 
-/-- **R10**: a program whose modules carry this real float function, and no native record literal, meets
+/-- **R10**: a program whose modules carry this real float function meets
 `PlainBytecode`. -/
 theorem altitude_bytecode {prog : BeamcCore.Lift.beam.BeamProgram} (few : prog.modules.val.length ≤ 2 ^ 32 - 1)
-    (code : ∀ m ∈ prog.modules.val, m.code.val = altitudeCode)
-    (recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals prog) : PlainBytecode prog where
+    (code : ∀ m ∈ prog.modules.val, m.code.val = altitudeCode) : PlainBytecode prog where
   modulesFit := few
   codeFits := fun m member => by rw [code m member]; simp only [altitudeCode, List.length_cons, List.length_nil]; scalar_tac
-  recordFree := recordFree
 
 /-- The witness has a float instruction of each kind it names. -/
 theorem altitude_float :

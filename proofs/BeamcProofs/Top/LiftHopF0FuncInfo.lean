@@ -72,7 +72,7 @@ theorem raise_step_exit {runtime : Runtime World} {source : LiftGuard.SourceProg
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : State World}
     {exception : Exception} {trace : Trace} {final : Final}
     (beam : LiftGuard.sourceStep runtime source s = s.raise exception)
-    (ssaSite : LiftBranchTrace.RaiseTarget runtime program s t exception)
+    (ssaSite : LiftMixed.RaiseTarget runtime program core s t exception)
     (agreement : StatesAgree core program s t)
     (exits : LiftGuard.sourceStep runtime source s = .done trace final) :
     LiftReverse.StopSite runtime program t (.done trace final) := by
@@ -207,7 +207,7 @@ theorem funcInfoStopF0 (inputs : F0Inputs) (consts : ConstInputs) : FuncInfoStop
     simp [CoreToFullSsa.operand, FullSsa.Operand.read, State.advance, State.withRegs, State.atPc, regs,
       RegFile.write]
   have targetClear : t.frame.handlers = [] := site.handlers.2.1
-  have target : LiftBranchTrace.RaiseTarget runtime lifted s t ⟨.error, .atom atomFunctionClause, .nil⟩ :=
+  have target : LiftMixed.RaiseTarget runtime lifted core s t ⟨.error, .atom atomFunctionClause, .nil⟩ :=
     .saved prelude clear targetClear (.terminal throwAt reasonRead rfl)
   have beam : LiftGuard.sourceStep runtime folded s = s.raise ⟨.error, .atom atomFunctionClause, .nil⟩ := by
     rw [LiftGuard.source_fetch_reference runtime folded s fetchedAt]

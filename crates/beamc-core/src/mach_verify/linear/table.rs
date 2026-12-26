@@ -48,8 +48,11 @@ pub struct Admitted {
     pub footprint: u8,
     /// The builtin may collect (it allocates, or may).
     pub collects: bool,
-    /// The builtin may switch the process out (trap / wait). An admitted row must say false
-    /// (v2.1 §4.2; e.g. `erlang:length/1` traps, SF's probe, and is not admitted).
+    /// The builtin may give up the processor part-way and go on later (a trap: `EXC_TRAP`, reason
+    /// `Y_YIELD`). An admitted row that says true depends on its arguments alone (`footprint` 0):
+    /// what other processes do meanwhile changes neither its answer nor its world, so the call is one
+    /// step and the signals the scheduler takes meanwhile are the row's own (`Runtime.Fetches`). An
+    /// exit among them ends the process in the call. No admitted builtin waits (`EXC_WAIT`).
     pub suspends: bool,
     /// The builtin may leave a pending exit.
     pub may_exit: bool,
@@ -61,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 20;
+pub const ADMITTED_COUNT: usize = 41;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -133,6 +136,68 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     // The same, or its second argument (`pt_get`).
     Admitted { module: "persistent_term", function: "get", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads the registry of names: a pid, a port or `undefined` (`b_whereis`).
+    Admitted { module: "erlang", function: "whereis", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Reads the calling process's own dictionary: the stored term itself, or `undefined` (`b_get1`).
+    Admitted { module: "erlang", function: "get", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The name of this node (`b_node0`).
+    Admitted { module: "erlang", function: "node", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The names of the connected nodes (`dist::control::nodes`).
+    Admitted { module: "erlang", function: "nodes", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The node of a pid, a port or a reference (`b_node1`).
+    Admitted { module: "erlang", function: "node", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Bitwise operations of two integers; `badarith`, `system_limit` (`bignum::bitop_terms`).
+    Admitted { module: "erlang", function: "band", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "bor", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "bxor", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Raises `error:Reason` in the caller, by reference (`b_error`).
+    Admitted { module: "erlang", function: "error", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The same, and builds the stack trace at once, with the `Args` given in its top frame and
+    // the `error_info` of the options beside its location (`attach_bif_stacktrace`).
+    Admitted { module: "erlang", function: "error", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "error", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Raises `throw:Term` in the caller, by reference (`b_throw`).
+    Admitted { module: "erlang", function: "throw", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The characters of the atom's name (`b_atom_to_list`).
+    Admitted { module: "erlang", function: "atom_to_list", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Exact equality of two terms and its negation, a boolean (`term::eq_exact`; two equal words or
+    // an immediate: decided in `beamrt_call_bif_direct` itself).
+    Admitted { module: "erlang", function: "=:=", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "=/=", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The builtins that yield part-way through a long list or a large integer: arguments alone, no
+    // world. A copy of the left list in front of the right operand (`b_append`).
+    Admitted { module: "erlang", function: "++", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // Whether an element is exactly equal (`b_member`).
+    Admitted { module: "lists", function: "member", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The list turned round in front of a tail (`b_reverse2`).
+    Admitted { module: "lists", function: "reverse", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The first tuple with an equal element at the position (`b_keyfind`).
+    Admitted { module: "lists", function: "keyfind", arity: 3, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The number of elements (`b_length`).
+    Admitted { module: "erlang", function: "length", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The decimal digits; of a large integer in steps (`b_integer_to_list`, `bignum::to_list`).
+    Admitted { module: "erlang", function: "integer_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
 ];
 
 /// Does row `e` name `module:function/arity`?
@@ -275,8 +340,8 @@ pub(crate) struct RtEntry {
     /// A pending exit may leave through `exit_helper` on return.
     pub(crate) may_exit: bool,
     /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
-    /// in the model before it is admitted: `MakeFun`, `BifCmp`. `GcAlloc` is called on the cut route
-    /// only (no strict template has it). `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
+    /// in the model before it is admitted: `MakeFun`. `GcAlloc` and `BifCmp` are called on the cut
+    /// route only (no strict template has them). `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
     /// and its Lean row lemma (`Sim/F0/TailBifDirect.lean`); `GrowStack` since `STACK-EXIT` closed.
     pub(crate) admitted: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
@@ -333,7 +398,7 @@ pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
 }
 
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX / RT-RECVWAIT,
+/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MakeFun, R-RT-ApplyFun, R-RT-MAILBOX,
 /// R-RT-ApplyMfa, R-RT-BifCmp).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
@@ -426,11 +491,10 @@ pub(crate) const RT_ENTRIES: [RtEntry; 16] = [
         fetch_local: true, args: 3, results: 1, result: RtResult::Resolver, writes_heap: true,
         fail_sentinel: Some(0), barrier: BAR_CALL_APPLY },
     // R-RT-BifCmp (`RowSem.termCmp`, the `SpecSign` kind): the term order's sign; it allocates,
-    // collects, raises and suspends nothing and reads no pending exit. Not admitted on either
-    // route until the E2-T13 producer step and W_TERM_CMP's Lean side land (L1, LV / V1b). The
+    // collects, raises and suspends nothing and reads no pending exit. Called on the cut route only. The
     // segment producer has its own rule for it (T13, `RtResult::Own`: an `Own` row carries no calling-convention columns, `rt_entries_invariants`).
     RtEntry { key: NativeThunk::BifCmp, kind: RtKind::SpecSign, footprint: 0, collects: false,
-        ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: true,
         fetch_local: true, args: 0, results: 0, result: RtResult::Own, writes_heap: false,
         fail_sentinel: None, barrier: 0 },
 ];

@@ -140,7 +140,7 @@ private def arith (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     else .fixnumChecked op
   return operation entry prim dst [operand entry lhs, operand entry rhs] exit
 
-private def literalNode (records : List ssa.SsaRecordDef) (earlier : Array (Option FullVal)) :
+private def literalNode (earlier : Array (Option FullVal)) :
     ssa.LitNode → Option FullVal :=
   let child := fun id : U32 => earlier[id.val]?.join
   fun node => do
@@ -163,28 +163,29 @@ private def literalNode (records : List ssa.SsaRecordDef) (earlier : Array (Opti
       return .map (FullVal.canonPairs (← (keys.val.zip values.val).mapM fun (key, value) => do
         return (← child key, ← child value)))
     | .ExternalFun m n arity => return .fn (.exported m.val n.val arity.val) []
-    | .NativeRecord m n _ names values =>
-      let layout ← records.find? fun r => r.mod_atom == m && r.name_atom == n
+    | .NativeRecord m n exported names values =>
       if names.val.length ≠ values.val.length then
         none
       else
         let fields ← (names.val.zip values.val).mapM fun (fieldId, value) => do
           return (fieldId.val, ← child value)
-        let visibility := if layout.exported then RecordVisibility.exportedFields else .privateFields
+        let visibility := if exported then RecordVisibility.exportedFields else .privateFields
         return .record m.val n.val visibility fields
 
 /-- Translate the literal arena in index order. Failed nodes preserve their
-slots and cannot be read by later nodes. A child must already have a slot. -/
+slots and cannot be read by later nodes. A child must already have a slot.
+A native record literal carries its own visibility (the flags byte of its
+`RECORD_EXT`, as OTP reads it); the program's record table is not consulted. -/
 def literalTable (p : ssa.SsaProgram) : Array (Option FullVal) :=
-  p.literals.val.foldl (fun values node => values.push (literalNode p.records.val values node)) #[]
+  p.literals.val.foldl (fun values node => values.push (literalNode values node)) #[]
 
-theorem literalTable_congr {p q : ssa.SsaProgram} (literals : p.literals = q.literals)
-    (records : p.records = q.records) : literalTable p = literalTable q := by
-  simp only [literalTable, literals, records]
+theorem literalTable_congr {p q : ssa.SsaProgram} (literals : p.literals = q.literals) :
+    literalTable p = literalTable q := by
+  simp only [literalTable, literals]
 
 theorem literalTable_size (p : ssa.SsaProgram) : (literalTable p).size = p.literals.val.length := by
   have count (nodes : List ssa.LitNode) (values : Array (Option FullVal)) :
-      (nodes.foldl (fun es node => es.push (literalNode p.records.val es node)) values).size =
+      (nodes.foldl (fun es node => es.push (literalNode es node)) values).size =
         values.size + nodes.length := by
     induction nodes generalizing values with
     | nil => simp
@@ -313,6 +314,7 @@ def prim : ssa.PrimOp → Option Prim
   | .BsSetPosition => some .bsSetPosition
   | .BsGetTail => some .bsGetTail
   | .RecvNext => some .recvNext
+  | .RecvTimeout => some .recvTimeout
   | .RecvMarkerReserve => some .recvMarkerReserve
   | .RecvMarkerBind => some .recvMarkerBind
   | .RecvMarkerUse => some .recvMarkerUse
@@ -651,14 +653,14 @@ theorem programLink_literal_table (p : ssa.SsaProgram) (t : Option FunIndexTable
 /-- A value that is not a raw machine word (`.i64` / `.f64`): the shape of every literal. -/
 abbrev NotRaw (v : FullVal) : Prop := v.NotRaw
 
-private theorem literalNode_ne_i64 {records : List ssa.SsaRecordDef}
+private theorem literalNode_ne_i64
     {earlier : Array (Option FullVal)} {node : ssa.LitNode} {n : Int64} :
-    literalNode records earlier node ≠ some (.i64 n) := by
+    literalNode earlier node ≠ some (.i64 n) := by
   cases node <;> simp only [literalNode] <;> (try split) <;> simp [Option.bind_eq_some_iff]
 
-private theorem literalNode_ne_f64 {records : List ssa.SsaRecordDef}
+private theorem literalNode_ne_f64
     {earlier : Array (Option FullVal)} {node : ssa.LitNode} {b : UInt64} :
-    literalNode records earlier node ≠ some (.f64 b) := by
+    literalNode earlier node ≠ some (.f64 b) := by
   cases node <;> simp only [literalNode] <;> (try split) <;> simp [Option.bind_eq_some_iff]
 
 /-- Every decoded literal is `NotRaw`. -/
@@ -666,7 +668,7 @@ theorem literalTable_notRaw (p : ssa.SsaProgram) {i : Nat} {v : FullVal}
     (found : (literalTable p)[i]? = some (some v)) : NotRaw v := by
   have keep : ∀ (nodes : List ssa.LitNode) (values : Array (Option FullVal)),
       (∀ (i : Nat) (v : FullVal), values[i]? = some (some v) → NotRaw v) →
-      ∀ (i : Nat) (v : FullVal), (nodes.foldl (fun es node => es.push (literalNode p.records.val es node)) values)[i]? =
+      ∀ (i : Nat) (v : FullVal), (nodes.foldl (fun es node => es.push (literalNode es node)) values)[i]? =
         some (some v) → NotRaw v := by
     intro nodes
     induction nodes with
