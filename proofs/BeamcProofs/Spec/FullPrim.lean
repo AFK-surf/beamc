@@ -1035,8 +1035,8 @@ private def bsGetFloatAt (process : Process World) (ref size : FullVal) (unit : 
     let process := runtime.lookIn process
     match process.mailbox.peek with
     | some msg => .values [msg.value] { process with
-        mailbox := { process.mailbox with peeked := some msg } }
-    | none => .failed badarg { process with mailbox := { process.mailbox with peeked := none } }
+        mailbox := process.mailbox.setPeeked (some msg) }
+    | none => .failed badarg { process with mailbox := process.mailbox.setPeeked none }
   | .recvNext, [] => .values [] { process with mailbox := process.mailbox.advance }
   | .removeMessage, [] =>
     match process.mailbox.remove with

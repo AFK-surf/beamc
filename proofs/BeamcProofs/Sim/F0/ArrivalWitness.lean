@@ -106,8 +106,7 @@ theorem yield_arrive_rowSat {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (s : MachEv.State W)
     (running : s.outcome = .running)
-    (hf : runtime.Drains s.proc.pid s.proc.world { messages := [(false, .nil)] } s.proc.world)
-    (live : ∀ ms, runtime.expired s.proc.world s.proc.pid ms = false) :
+    (hf : runtime.Drains s.proc.pid s.proc.world { messages := [(false, .nil)] } s.proc.world) :
     RowSat arch abi prog runtime (abiTable (W := W) arch thunkOf unpack exportOf).signals
       ((abiTable (W := W) arch thunkOf unpack exportOf).row (.rt .Yield)) s [.evYield]
       (yieldArrive prog s) := by
@@ -127,7 +126,7 @@ theorem yield_arrive_rowSat {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
   refine ⟨s.proc.world, ⟨rfl, rfl⟩, ?_, ⟨rfl, Or.inl rfl, fun _ h => h⟩, id, fun _ => id, fun _ => id,
     fun _ _ _ _ => Or.inl rfl, fun h => h.1, id, id⟩
   · rw [if_pos ⟨rfl, rfl⟩]
-    refine ⟨_, _, .fetch hf live (.done _), ?_, ?_, ?_, ?_⟩
+    refine ⟨_, _, .fetch hf (.done _), ?_, ?_, ?_, ?_⟩
     · rw [hmail, List.drop_left]
       exact List.Forall₂.cons fullRepr_nil List.Forall₂.nil
     · rw [hmail]; simp
@@ -137,48 +136,81 @@ theorem yield_arrive_rowSat {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
 
 end YieldArrive
 
-/-! ## The receive rows have successors: a message found, a wait that times out
+/-! ## The receive rows have successors: a message found, a wait that suspends, times out, is never woken
 
-Both in `Runtime.expiryWitness`, the runtime whose world counts its requests. -/
+All in `Runtime.expiryWitness`, the runtime whose world counts its requests. -/
 
-/-- From world 5 the row's fetch brings a message (world 6) and the look finds it (world 7). -/
+/-- From world 7 the row's fetch brings a message (world 8) and the look finds it (world 9). -/
 theorem recvPeek_finds (arch : Arch) (abi : Abi) (prog : Prog) {s : MachEv.State Nat}
-    (world : s.proc.world = 5) (empty : s.proc.mbox = {}) (alive : s.proc.pendingExit = none) :
-    ∃ s', RowSem.holds arch abi prog Runtime.expiryWitness .recvPeek s [] 7 s' ∧
+    (world : s.proc.world = 7) (empty : s.proc.mbox = {}) (alive : s.proc.pendingExit = none) :
+    ∃ s', RowSem.holds arch abi prog Runtime.expiryWitness .recvPeek s [] 9 s' ∧
       s'.m.regs arch.retReg = nilW := by
   let found := s.proc.mbox.arrive [nilW] [false]
   refine ⟨{ s with
     m := { s.m with regs := Function.update s.m.regs arch.retReg nilW }
     proc := { s.proc with mbox := found.setPeeked found.peek } }, ?_, Function.update_self ..⟩
-  refine ⟨[(false, .nil)], none, [nilW], 6, ?_, rfl, .cons fullRepr_nil .nil, rfl, ?_, ?_, rfl, ?_⟩
+  refine ⟨[(false, .nil)], none, [nilW], 8, ?_, rfl, .cons fullRepr_nil .nil, rfl, ?_, ?_, rfl, ?_⟩
   · rw [world]
-    exact .fetch (f := { messages := [(false, .nil)] }) (msgs := []) (exit := none) (w₁ := 6)
-      ⟨rfl, rfl⟩ (fun _ => rfl) (.done 6)
+    exact .fetch (f := { messages := [(false, .nil)] }) (msgs := []) (exit := none) (w₁ := 8)
+      ⟨rfl, rfl⟩ (.done 8)
   · show s.proc.pendingExit = _
     rw [alive]; rfl
   · intro _; rw [alive]; rfl
   · refine (Function.update_self ..).trans ?_
     rw [empty]; rfl
 
-/-- From world 3 the poll's own fetch leaves world 4, where a timeout of 5 ms has run out. -/
-theorem recvWait_timesOut (arch : Arch) (abi : Abi) (prog : Prog) {s : MachEv.State Nat}
-    (world : s.proc.world = 3) (empty : s.proc.mbox = {}) (alive : s.proc.pendingExit = none)
+/-- A wait that follows no scan begins: its first poll suspends (the row's look finds nothing behind world 2). -/
+theorem recvWait_suspends (arch : Arch) (abi : Abi) (prog : Prog) {s : MachEv.State Nat}
+    (world : s.proc.world = 2) (fresh : s.proc.mbox.since = none) (alive : s.proc.pendingExit = none)
     (timeout : FullRepr (heapView arch prog s) (arch.arg s.m 1) (.int 5)) :
-    ∃ s', RowSem.holds arch abi prog Runtime.expiryWitness .recvWait s [.evYield] 4 s' ∧
-      s'.m.regs arch.retReg = 1 := by
+    ∃ s', RowSem.holds arch abi prog Runtime.expiryWitness .recvWait s [.evYield] 3 s' ∧
+      s'.m.pc = s.m.pc := by
+  refine ⟨{ s with proc := { s.proc with mbox := s.proc.mbox.listen } }, ?_, rfl⟩
+  refine ⟨some 5, .inr (.inl ⟨.int 5, timeout, rfl⟩), ?_⟩
+  refine ⟨[], 2, [], by rw [world]; exact .done 2, .nil, alive, alive, ?_⟩
+  dsimp only
+  rw [if_neg (by decide), show Runtime.expiryWitness.look 2 s.proc.pid = some ([], 3) from rfl]
+  dsimp only
+  refine ⟨rfl, rfl, ?_⟩
+  rw [if_pos fresh]
+  exact ⟨rfl, rfl, rfl, fun _ => rfl⟩
+
+/-- **The time is over although a message has come**: after a scan that found no more, the fetch at the start of the
+slice brings a message (world 3 to 4), the poll's own fetch nothing (5), and the poll times out (6). The message stays
+in the mailbox. The source, still in world 3, times out too: `Runtime.expiryWitness_waits`. -/
+theorem recvWait_timesOut (arch : Arch) (abi : Abi) (prog : Prog) {s : MachEv.State Nat}
+    (world : s.proc.world = 3) (scanned : s.proc.mbox = ({} : MailboxW).setPeeked none) (alive : s.proc.pendingExit = none)
+    (timeout : FullRepr (heapView arch prog s) (arch.arg s.m 1) (.int 5)) :
+    ∃ s', RowSem.holds arch abi prog Runtime.expiryWitness .recvWait s [.evYield] 6 s' ∧
+      s'.m.regs arch.retReg = 1 ∧ s'.proc.mailbox = [nilW] := by
   refine ⟨{ s with
     m := { s.m with pc := s.m.pc + 1, regs := Function.update s.m.regs arch.retReg 1 }
-    proc := { s.proc with mbox := s.proc.mbox.reset } }, ?_, Function.update_self ..⟩
-  refine ⟨some 5, .inr (.inl ⟨.int 5, timeout, .inl rfl⟩), [], 3, {}, [], ?_, ⟨rfl, rfl⟩, .nil, ?_,
-    rfl, ?_⟩
-  · rw [world]; exact .done 3
-  · rw [alive]; rfl
+    proc := { s.proc with mbox := (s.proc.mbox.arrive [nilW] [false]).reset } }, ?_, Function.update_self ..,
+    by rw [scanned]; rfl⟩
+  refine ⟨some 5, .inr (.inl ⟨.int 5, timeout, rfl⟩), ?_⟩
+  refine ⟨[(false, .nil)], 5, [nilW], ?_, .cons fullRepr_nil .nil, alive, alive, ?_⟩
+  · rw [world]
+    exact .fetch (f := { messages := [(false, .nil)] }) (msgs := []) (exit := none) (w₁ := 4) ⟨rfl, rfl⟩
+      (.fetch (f := {}) (msgs := []) (exit := none) (w₁ := 5) ⟨rfl, rfl⟩ (.done 5))
   · dsimp only
-    rw [if_neg (by decide), if_neg (by
-      intro h
-      have some_ := h.2
-      simp [empty, MailboxW.peek] at some_)]
-    exact ⟨rfl, .inl ⟨5, rfl, rfl, rfl, rfl, Function.update_self ..⟩⟩
+    rw [if_neg (by decide), show Runtime.expiryWitness.look 5 s.proc.pid = some ([], 6) from rfl]
+    dsimp only
+    refine ⟨rfl, rfl, ?_⟩
+    rw [if_neg (by rw [scanned]; exact fun h => nomatch h),
+      if_pos (show (some 5).any (Runtime.expiryWitness.expired 6 s.proc.pid) = true from rfl)]
+    exact ⟨rfl, rfl, rfl, Function.update_self ..⟩
+
+/-- **Nothing wakes the process again** (from world 9 it never looks): a wait without a timeout stays suspended at its
+call for good, and the row has that successor. The source stays too: `Runtime.expiryWitness_waits`. -/
+theorem recvWait_neverWoken (arch : Arch) (abi : Abi) (prog : Prog) {s : MachEv.State Nat}
+    (world : s.proc.world = 9) (alive : s.proc.pendingExit = none) (forever : arch.arg s.m 1 = theNonValue) :
+    RowSem.holds arch abi prog Runtime.expiryWitness .recvWait s [.evYield] 9 s := by
+  refine ⟨none, .inl ⟨forever, rfl⟩, ?_⟩
+  refine ⟨[], 9, [], by rw [world]; exact .done 9, .nil, alive, alive, ?_⟩
+  dsimp only
+  rw [if_neg (by decide), show Runtime.expiryWitness.look 9 s.proc.pid = none from rfl]
+  dsimp only
+  exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
 
 /-! ## The run: from `s0` to the yield, and a message arrives there -/
 
@@ -226,7 +258,7 @@ theorem arrive_run :
   · exact .localOp rfl hops0 (.jccTaken (c := .Le) (l := 5#u32) (k := 13) rfl (by decide) rfl) rfl
   · exact .localOp rfl hops0 (.label (l := 5#u32) rfl) rfl
   · exact .localOp rfl hops0 (.movRR (d := 7#u8) (s := 15#u8) rfl (by unfold IsGpr; decide) (by unfold IsGpr; decide)) rfl
-  · refine .rtCall rfl rfl ?_ (yield_arrive_rowSat as5 rfl ⟨rfl, rfl⟩ fun _ => rfl)
+  · refine .rtCall rfl rfl ?_ (yield_arrive_rowSat as5 rfl ⟨rfl, rfl⟩)
     refine ⟨by decide, by decide, by decide, rfl, .inl rfl, fun _ => ⟨rfl, ?_⟩⟩
     intro fr hfr
     cases hfr

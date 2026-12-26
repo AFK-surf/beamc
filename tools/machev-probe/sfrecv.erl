@@ -19,7 +19,11 @@ main() ->
     receive soon -> ok after t(5000) -> halt(3) end,
     %% timeout 0 at run time, nothing new queued
     expired = receive never -> no after t(0) -> expired end,
-    %% no clauses: a message already queued, then one that comes during the wait, end nothing
+    %% no clauses: a message already queued ends nothing, fetched or not
+    Me ! unfetched,
+    pause(5),
+    receive unfetched -> ok end,
+    %% one that comes during the wait ends it, and the loop waits for the rest of the time
     pause(5),
     later(Me, 20, during),
     pause(1000),
@@ -46,6 +50,11 @@ main() ->
     ok = receive {o, 1} -> ok end,
     %% messages that come between a peek and the wait after it (a race, so often)
     polling(Me, 150),
+    %% messages that come while each wait is suspended, one of them as its time is over: every wait ends
+    storm(Me, 100),
+    [pause(1) || _ <- lists_seq(1, 10)],
+    [receive never -> no after t(1) -> ok end || _ <- lists_seq(1, 10)],
+    [receive s -> ok end || _ <- lists_seq(1, 100)],
     erlang:display(sfrecv_done).
 
 t(T) -> T.
@@ -61,6 +70,8 @@ later_prio(To, T, Msg) -> spawn(fun() -> pause(T), erlang:send(To, Msg, [priorit
 polling(Me, N) ->
     spawn(fun() -> [begin pause(1), Me ! {n, K} end || K <- lists_seq(1, N)] end),
     poll(N, 0).
+
+storm(Me, N) -> spawn(fun() -> [begin Me ! s, erlang:yield() end || _ <- lists_seq(1, N)] end).
 
 poll(0, _) -> ok;
 poll(N, I) ->

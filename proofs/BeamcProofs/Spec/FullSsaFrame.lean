@@ -411,22 +411,10 @@ def fWaitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (tim
     if duration = some 0 then
       .ofState [] { s.advance with process := { s.process with mailbox := s.process.mailbox.reset } }
     else
-      let (outcome, world) := runtime.wait s.process.world s.process.pid duration
-      let next := { s with process := { s.process with world } }
-      match outcome with
-      | .arrived messages =>
-        let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg)
-          s.process.mailbox
-        let next := { next with process := { next.process with mailbox } }
-        (fJump runtime next resume).prepend [.evYield]
-      | .timedOut messages =>
-        if duration.isSome then
-          let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg)
-            next.process.mailbox
-          .ofState [.evYield] { next.advance with process := { next.process with
-            mailbox := mailbox.reset } }
-        else .blocked [.evYield] next.frame [] next.process
-      | .blocked => .blocked [.evYield] next.frame [] next.process
+      match runtime.waitIn s.process duration with
+      | .arrived process => (fJump runtime { s with process } resume).prepend [.evYield]
+      | .timedOut process => .ofState [.evYield] { s.advance with process }
+      | .blocked process => .blocked [.evYield] s.frame [] process
 
 theorem waitTimeout_eq (runtime : Runtime World) (s : State World) (resume : Nat)
     (timeout : FullVal) :
@@ -729,12 +717,9 @@ theorem fWaitTimeout_pushed {runtime : Runtime World} {s : State World} {resume 
   · split at h
     · cases h; rfl
     · split at h
-      split at h
       · obtain ⟨_, hx⟩ := prepend_next h
         exact fJump_pushed hx
-      · split at h
-        · cases h; rfl
-        · cases h
+      · cases h; rfl
       · cases h
 
 /-- A wait that raises has a malformed timeout. -/
@@ -749,12 +734,9 @@ theorem fWaitTimeout_raise {runtime : Runtime World} {s : State World} {resume :
     split at h
     · cases h
     · split at h
-      split at h
       · obtain ⟨_, hx⟩ := prepend_raise h
         exact fJump_raise hx
-      · split at h
-        · cases h
-        · cases h
+      · cases h
       · cases h
 
 /-- A wait never returns from the frame. -/
@@ -768,12 +750,9 @@ theorem fWaitTimeout_ret {runtime : Runtime World} {s : State World} {resume : N
   · split at h
     · cases h
     · split at h
-      split at h
       · obtain ⟨_, hx⟩ := prepend_ret h
         exact fJump_ret hx
-      · split at h
-        · cases h
-        · cases h
+      · cases h
       · cases h
 
 def fExecWait (runtime : Runtime World) (s : State World)
@@ -841,10 +820,10 @@ def fExecExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBloc
     let regs : RegFile := fun slot =>
       if message = slot then peeked.map (·.value) else s.frame.regs slot
     .ofState [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-      process := { process with mailbox := { process.mailbox with peeked } } }
+      process := { process with mailbox := process.mailbox.setPeeked peeked } }
   | .recvWait duration timedOut resume =>
     match duration.read s.frame.regs with
-    | some value => fExecWait runtime s value (some timedOut) resume
+    | some value => fExecWait runtime s (waitValue runtime value) (some timedOut) resume
     | none => .stuck
   | .recvWaitForever resume => fExecWait runtime s (.atom runtime.infinityAtom) none resume
   | .nifStart modOp funOp arityOp args writes boxed =>

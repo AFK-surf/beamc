@@ -74,15 +74,15 @@ def maxBootArgWords : Nat := 2 ^ 44
 /-- The calls the boot promise covers (`ExportBoot.nonempty`, the first conjunct of the headline):
 at most `maxEntryArgs` arguments, each a value of the program that a heap lays out
 (`BootArgsHeap.ArgFits`: a legacy term or a top-level bitstring), together at most
-`maxBootArgWords` heap words, and a process with an empty mailbox (no message, none peeked:
-`peeked = none` only rules out a start that cannot exist, a peeked message with no message in the
-mailbox; every start path is at a reset receive cursor, `ExportBoot.entered_fresh`).
+`maxBootArgWords` heap words, and a process with an empty mailbox (no message, none peeked, no wait
+begun: `peeked = none` and `since = none` only rule out starts that cannot exist; every start path is
+at a reset receive cursor, `ExportBoot.entered_fresh`).
 Wider calls are `SCOPE` `BOOT-ARGS`. -/
 def BootArgs {World : Type} (funs : FunSignatures) (args : List FullVal) (process : Process World) :
     Prop :=
   args.length ≤ maxEntryArgs ∧ (∀ value ∈ args, ValidEntryValue funs value) ∧
     (∃ sizes, List.Forall₂ BootArgsHeap.ArgFits args sizes ∧ sizes.sum ≤ maxBootArgWords) ∧
-    process.mailbox.messages = [] ∧ process.mailbox.peeked = none
+    process.mailbox.messages = [] ∧ process.mailbox.peeked = none ∧ process.mailbox.since = none
 
 /-- A legacy boot argument holds no fun (`LegacyArg`: integers, floats, atoms, `[]`, pids, conses
 and tuples of them). -/
@@ -161,10 +161,11 @@ argument takes no heap word). -/
 theorem BootArgs.of_immediate {World : Type} {funs : FunSignatures} {args : List FullVal}
     {process : Process World} (len : args.length ≤ maxEntryArgs)
     (each : ∀ value ∈ args, ValidEntryValue funs value ∧ ImmediateValue value ∧ ∀ e, value ≠ .port e)
-    (empty : process.mailbox.messages = []) (unpeeked : process.mailbox.peeked = none) :
+    (empty : process.mailbox.messages = []) (unpeeked : process.mailbox.peeked = none)
+    (idle : process.mailbox.since = none) :
     BootArgs funs args process := by
-  refine ⟨len, fun v m => (each v m).1, ⟨args.map fun _ => 0, ?_, by simp⟩, empty, unpeeked⟩
-  clear len empty unpeeked
+  refine ⟨len, fun v m => (each v m).1, ⟨args.map fun _ => 0, ?_, by simp⟩, empty, unpeeked, idle⟩
+  clear len empty unpeeked idle
   induction args with
   | nil => exact .nil
   | cons a rest ih =>
@@ -204,11 +205,11 @@ structure ExportBoot (St World : Type) (pc : St → Nat) (ret : St → BitVec 64
   (`CTX_X_MAX_ARGS`), so no entry state exists for a longer argument list (`prepare_apply_entry`
   truncates to `CTX_X_MAX_ARGS - 1`, the spawn path refuses more). Trusted: `META-LOAD`. -/
   entered_args : ∀ {entry args process s}, entered entry args process s → args.length ≤ maxEntryArgs
-  /-- The booted process has peeked no message: every path into an entry is at a reset receive
+  /-- The booted process has peeked no message and has no wait begun: every path into an entry is at a reset receive
   cursor (a new process, `MsgQueue::new`; or a receive that ended in `remove` / a timeout, both
   `reset`; or a hibernation's `reset`), `mailbox.rs:780-790, 1063-1105`. Trusted: `META-LOAD`. -/
   entered_fresh : ∀ {entry args process s}, entered entry args process s →
-    process.mailbox.peeked = none
+    process.mailbox.peeked = none ∧ process.mailbox.since = none
   /-- The runtime can start a process at an entry for every call the boot promise covers
   (`BootArgs`: arguments a heap lays out, empty mailbox). -/
   nonempty : ∀ entry args process, BootArgs funs args process → ∃ s, entered entry args process s

@@ -387,14 +387,12 @@ theorem held_waitTimeout {s : State World} (around : Around Held s) (here : Held
       have falls := held (by rw [value, zero]; simp)
       exact ⟨⟨around.handlers, around.stack⟩, falls, fun pending => absurd around.clear pending⟩
     · split
-      split
       · rw [ResultHeld.prepend]
         exact held_jump (s := { s with process := _ }) (around' _) runtime resumed
-      · split
-        · rename_i finite
-          have falls := held (by rw [value]; intro same; rw [Option.some.inj same] at finite; cases finite)
-          exact ⟨⟨around.handlers, around.stack⟩, falls, fun pending => absurd around.clear pending⟩
-        · exact ⟨⟨around.handlers, around.stack⟩, here, fun pending => absurd around.clear pending⟩
+      · rename_i over
+        have falls := held (by
+          rw [value]; intro same; rw [Option.some.inj same] at over; exact Runtime.waitIn_forever over)
+        exact ⟨⟨around.handlers, around.stack⟩, falls, fun pending => absurd around.clear pending⟩
       · exact ⟨⟨around.handlers, around.stack⟩, here, fun pending => absurd around.clear pending⟩
 
 /-! ## One instruction -/

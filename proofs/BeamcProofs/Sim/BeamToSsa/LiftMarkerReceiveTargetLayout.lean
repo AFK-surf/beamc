@@ -58,7 +58,7 @@ noncomputable def targetStep : Step := LiftSsaExt.step runtime target
 
 @[local cbv_eval] theorem target_step_at_module
     (pc : Nat) (regs : RegFile) (handlers : List Handler) (caught : Option (Handler × Exception))
-    (stack : List Continuation) (process : Process Scenario) :
+    (stack : List Continuation) (process : Process World) :
     targetStep ⟨⟨⟨31, pc⟩, regs, handlers, caught⟩, stack, process⟩ =
       match targetRows[pc]? with
       | none => .stuck
@@ -81,10 +81,10 @@ noncomputable def targetStep : Step := LiftSsaExt.step runtime target
 
 attribute [local cbv_opaque] targetStep target LiftSsaExt.Program.fetch
 
-private def scanning (input : FullVal) (scenario : Scenario) (mailbox : Mailbox) : State Scenario :=
+private def scanning (input : FullVal) (scenario : Scenario) (mailbox : Mailbox) : State World :=
   let start := initial 7 input scenario
   { start.withRegs ((start.frame.regs.write 2 input).write 4 (.int 0)) with
-    process := { start.process with mailbox, reds := 39 } }
+    process := { start.process with mailbox, reds := 39, world := (1, scenario) } }
 
 section
 attribute [local cbv_opaque] Prim.eval runtime initialMailbox beforeMarker atMarker
@@ -110,11 +110,11 @@ theorem target_unmarked_prefix (input : FullVal) (notRef : referenceOf input = n
 
 end
 
-private def waiting (ref : EntityId) (scenario : Scenario) : State Scenario :=
+private def waiting (ref : EntityId) (scenario : Scenario) : State World :=
   let scan := scanning (.ref ref) scenario atMarker
   let regs : RegFile := fun slot => if 5 = slot then none else scan.frame.regs slot
   { (scan.atPc 14).withRegs ((regs.write 6 (.bool false)).write 9 (.int 5)) with
-    process := { scan.process with reds := 38 } }
+    process := { scan.process with reds := 38, mailbox := atWait, world := (2, scenario) } }
 
 theorem target_waiting_prefix (ref : EntityId) (scenario : Scenario) (fuel : Nat) :
     TracedStep.run targetStep (fuel + 12) (initial 0 (.ref ref) scenario) =

@@ -527,12 +527,9 @@ theorem shape_wait {after : Frame} (runtime : Runtime World) (s : State World) (
   · exact shape_unwind _ _ _
   · split
     · exact shape_state _ _
-    · dsimp only
-      split
+    · split
       · exact shape_prepend _ (shape_jump _ _ _)
-      · split
-        · exact shape_state _ _
-        · rfl
+      · exact shape_state _ _
       · rfl
 
 theorem shape_execWait {after : Frame} (runtime : Runtime World) (s : State World) (value : FullVal)
@@ -880,16 +877,13 @@ theorem wait_point {runtime : Runtime World} {s t : State World} {value : FullVa
   · split at run
     · cases run
       rfl
-    · dsimp only at run
-      split at run
+    · split at run
       · rw [jump_forward] at run
         · cases run
           rfl
         · exact Nat.not_succ_le_self _
-      · split at run
-        · cases run
-          rfl
-        · cases run
+      · cases run
+        rfl
       · cases run
 
 theorem execWait_eq_full {runtime : Runtime World} {p : LiftSsaExt.Program} {s : State World}

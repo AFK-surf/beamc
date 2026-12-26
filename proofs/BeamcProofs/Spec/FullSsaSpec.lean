@@ -517,10 +517,28 @@ def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : 
   match timeoutValue runtime value with
   | some (some ticks) =>
     if ticks = 0 then true
-    else match (runtime.wait s.process.world s.process.pid (some ticks)).1 with
+    else match runtime.waitIn s.process (some ticks) with
       | .timedOut _ => true
       | _ => false
   | _ => false
+
+/-- The timeout an extended wait (`ExtBlock.recvWait`, the form of the extracted `RecvWait`) waits for. It never raises
+(`ssa/mod.rs`): a `CheckTimeout` before it raises `timeout_value` for a term the source does not accept. The reference
+form `.control (.recvWait ..)`, which no extracted code has, is the source's `waitTimeout` and raises itself. What a wait does with such a term is what beamrt's `timeout_ms`
+does, it waits for ever, so no step of a wait depends on the check having run. -/
+def waitValue (runtime : Runtime World) (value : FullVal) : FullVal :=
+  if (timeoutValue runtime value).isSome then value else .atom runtime.infinityAtom
+
+theorem waitValue_of_valid {runtime : Runtime World} {value : FullVal} {duration : Option Nat}
+    (valid : timeoutValue runtime value = some duration) : waitValue runtime value = value := by
+  simp [waitValue, valid]
+
+/-- A wait always has a duration: the one the source accepts, else none. -/
+theorem timeoutValue_waitValue (runtime : Runtime World) (value : FullVal) :
+    timeoutValue runtime (waitValue runtime value) = some (timeoutValue runtime value).join := by
+  cases valid : timeoutValue runtime value with
+  | none => simp [waitValue, valid, timeoutValue]
+  | some duration => rw [waitValue_of_valid valid, valid]; rfl
 
 /-- A successful wait takes the resume edge the lowering copied from the
 following row, so the step reads no other row of the program. -/
@@ -583,10 +601,10 @@ def execExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBlock
     let regs : RegFile := fun slot =>
       if message = slot then peeked.map (·.value) else s.frame.regs slot
     .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-      process := { process with mailbox := { process.mailbox with peeked } } }
+      process := { process with mailbox := process.mailbox.setPeeked peeked } }
   | .recvWait duration timedOut resume =>
     match duration.read s.frame.regs with
-    | some value => execWait runtime s value (some timedOut) resume
+    | some value => execWait runtime s (waitValue runtime value) (some timedOut) resume
     | none => .stuck
   | .recvWaitForever resume => execWait runtime s (.atom runtime.infinityAtom) none resume
   | .nifStart modOp funOp arityOp args writes boxed =>
