@@ -285,7 +285,8 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
   have cert : certified mode = true := CertMode.certified
   obtain ⟨fi, h⟩ := CutGuardX86.check_of_compileSpec cs cert cut
   have L := linkedX86_inst enc runtime lowered
-  obtain ⟨sigs, D, W, -, A⟩ := exists_data h L (lowOf st) (some st.funIndex) pos
+  have rt := CutRtOps.rt_op_of_linked L enc.target enc.layout
+  obtain ⟨sigs, D, W, -, A⟩ := exists_data h L (lowOf st) (some st.funIndex) pos rt
   -- the instance's names and keys are the lowered program's
   have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w) (addrs := steps)
     (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := addrOf)
@@ -319,6 +320,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         fits := fits g hg
         ret := ret g hg
         link := linkOk_inst (fun _ => rfl) (fun g _ _ ha => litAddr_syms ha g) (A.acc g hg)
+          (A.calls g hg)
         lits := litFacts_inst rfl litSees litPtr
         takes := takes_inst (litKinds_of_cut h) litSees (A.acc g hg)
         stat := fun Es typed lits src => CutStatics.statics_of built rfl ids (row_of A hp_lowOf hg) (ver g hg)
@@ -337,7 +339,6 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     (directBifKey obj) addrOf).prog)
     (exportOf := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).exportOf)
     A rfl names
-  have rt := CutRtOps.rt_op_of_linked L enc.target enc.layout
   have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
       runtime lowered (certCut st.low (lowOf st)) (fun process => runtime.F0FetchCommute process.pid link.names)
       (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)

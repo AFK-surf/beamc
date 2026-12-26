@@ -180,9 +180,12 @@ theorem key_ne : certcheck_mach.path_check.B_CALL_BIF ≠ 1#u32 ∧
     certcheck_mach.path_check.B_SEND ≠ 1#u32 ∧
     certcheck_mach.path_check.B_CALL_FUN ≠ 1#u32 ∧
     certcheck_mach.path_check.B_MAKE_FUN ≠ 1#u32 ∧
-    certcheck_mach.path_check.B_PRIM ≠ 1#u32 := by
+    certcheck_mach.path_check.B_PRIM ≠ 1#u32 ∧
+    certcheck_mach.path_check.B_ADD ≠ 1#u32 ∧
+    certcheck_mach.path_check.B_SUB ≠ 1#u32 := by
   unfold certcheck_mach.path_check.B_CALL_BIF certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_SEND
     certcheck_mach.path_check.B_CALL_FUN certcheck_mach.path_check.B_MAKE_FUN certcheck_mach.path_check.B_PRIM
+    certcheck_mach.path_check.B_ADD certcheck_mach.path_check.B_SUB
   decide
 
 set_option maxHeartbeats 1000000 in
@@ -223,7 +226,7 @@ theorem key_callDirect {ins : BeamcCore.Opt.ssa.SsaInstr}
         obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Option.some.inj (Result.ok_injective h)
         subst e
-        exact absurd hop key_ne.2.2.2.2.2
+        exact absurd hop key_ne.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -233,6 +236,8 @@ theorem key_callDirect {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne.2.1
       | exact absurd hop key_ne.2.2.1
       | exact absurd hop key_ne.2.2.2.1
+      | exact absurd hop key_ne.2.2.2.2.2.2.1
+      | exact absurd hop key_ne.2.2.2.2.2.2.2
       | exact absurd hop key_ne.2.2.2.2.1
 
 section Source
@@ -587,7 +592,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     ((p1.trans p2).trans p3).trans (ext_prefix (p02.trans pc2))
   have preS : arS.nodes.val <+: a.nodes.val :=
     ext_prefix ((frz.trans ((Fa.trans Fb).trans Fc)).2 nova bd)
-  obtain ⟨hd0, hd1, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey
+  obtain ⟨hd0, hd1, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey rfl
   have env2 := envDenote_prefix at1.env p02
   have dom : ∀ u ∈ us.val, DefDominates X.f u (b', k.val) :=
     BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses
@@ -619,7 +624,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       rw [ed]
       exact List.mem_singleton_self _
   refine ⟨σ1, tr1, b', k.val, sb, ds, us, t, ps, rs, st1, er1, pk, at1.md,
-    ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey⟩⟩, at1.pc, hsb, hins, hdc, hstepS, at1.safe,
+    ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, rfl⟩⟩, at1.pc, hsb, hins, hdc, hstepS, at1.safe,
     hps, hrs, tyd, hd1, ⟨arS0, psS0, wS0, hs, p2, fun bar hb r hr u hu => ?_⟩, fun vs reads => ?_⟩
   · rw [hbar] at hb
     cases hb

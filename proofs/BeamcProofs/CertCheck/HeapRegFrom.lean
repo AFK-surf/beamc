@@ -685,11 +685,16 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
               · rfl
               · exact ch.1.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
             · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
-              split at hbg <;>
-              (have e := Result.ok_injective hbg
-               simp only [Prod.mk.injEq] at e
-               obtain ⟨-, -, rfl⟩ := e
-               rfl)
+              split at hbg
+              · obtain ⟨_, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
+                have e := Result.ok_injective hbg
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨-, -, rfl⟩ := e
+                rfl
+              · have e := Result.ok_injective hbg
+                simp only [Prod.mk.injEq] at e
+                obtain ⟨-, -, rfl⟩ := e
+                rfl
           | _ =>
             try dsimp only at hbg
             have e := Result.ok_injective hbg

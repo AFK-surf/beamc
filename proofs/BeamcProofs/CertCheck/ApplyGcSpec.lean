@@ -354,11 +354,16 @@ theorem barrierGc_grow (R : Reads) {ar ar2 : Arena} {st st2 : MState} {kind : op
       obtain ⟨sv, -, h⟩ := (bind_eq_ok _ _ _).mp h
       exact gcBoundary_grow R h
     · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h <;>
-      (have e := Result.ok_injective h
-       simp only [Prod.mk.injEq] at e
-       obtain ⟨-, rfl, rfl⟩ := e
-       exact refl)
+      split at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl, rfl⟩ := e
+        exact refl
+      · have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl, rfl⟩ := e
+        exact refl
   | _ =>
     try dsimp only at h
     have e := Result.ok_injective h

@@ -275,11 +275,16 @@ theorem barrierGcStep_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {s
       · have eh := step_facts (a := (ar, st)) (b := (arA, stA)) ch.1
         exact ⟨fun e he => by rw [← eh.1]; exact (hG e he).1, fun e he => by rw [← eh.2]; exact (hZ e he).1⟩
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
-      split at hbg <;>
-      (have e := Result.ok_injective hbg
-       simp only [Prod.mk.injEq] at e
-       obtain ⟨-, -, rfl⟩ := e
-       exact .of_eq ⟨rfl, rfl⟩)
+      split at hbg
+      · obtain ⟨_, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
+        have e := Result.ok_injective hbg
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        exact .of_eq ⟨rfl, rfl⟩
+      · have e := Result.ok_injective hbg
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        exact .of_eq ⟨rfl, rfl⟩
   | _ =>
     try dsimp only at hbg
     have e := Result.ok_injective hbg

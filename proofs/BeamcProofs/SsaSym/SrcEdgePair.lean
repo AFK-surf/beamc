@@ -41,8 +41,9 @@ theorem srcTail_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail at h
   bindv h as b2 with hb2
   bad_if b2 as hb2f in h
-  bindv h as ⟨s3, ar2⟩ with hq
+  bindv h as ⟨s0, ar2⟩ with hq
   bad_if ar2.overflow as hov in h
+  kindv h as s0, s3 with es
   split at h
   · -- Pure
     replace h := iteB_f (c := false) rfl h
@@ -127,8 +128,9 @@ theorem srcTailSend_not_left {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend at h
   bindv h as b2 with hb2
   bad_if b2 as hb2f in h
-  bindv h as ⟨s3, ar2⟩ with hq
+  bindv h as ⟨s0, ar2⟩ with hq
   bad_if ar2.overflow as hov in h
+  kindv h as s0, s3 with es
   split at h
   · -- Pure
     replace h := iteB_f (c := false) rfl h
