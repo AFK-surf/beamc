@@ -49,8 +49,8 @@ def rd64(a):
 
 
 def fp(w):
-    """The term as a hash of its value, None when it is not read; "~" ahead when a node of it (a map, a
-    closure, a record) is known by its kind only."""
+    """The term as a hash of its value, None when it is not read; "~" ahead when a node of it (a
+    closure, a record) is known by its kind only; a map by its bindings in storage order."""
     t = cmpval.tree(w, rd64, rd, NODES)
     if t is None:
         return None

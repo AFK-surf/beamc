@@ -11,7 +11,6 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
-open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
@@ -376,9 +375,8 @@ theorem boot_pending {core : ssa.SsaProgram} [ProgOf core] {f : ssa.SsaFunction}
     registers := by rw [entryParamsEq]; exact registers
     registerWidth := sized blockIn b cursor path blockStarted
     handlers := by
-      refine ⟨?_, reachedFields.1, ?_⟩
-      · rw [cursorStack, stackNil]; exact .nil
-      · simp [caughtPayload, reachedFields.2]
+      refine ⟨?_, reachedFields.1, rfl, reachedFields.2⟩
+      rw [cursorStack, stackNil]; exact .nil
     contextOrigin := contextOrigin }, label', instruction, by rw [cursorStarts]; exact labelAtIn,
     cursorIndex.symm, by show context.offsets[label'.val]? = some spc; rw [indexEq]; exact labelPc, codeAt,
     by rw [opcode]; unfold beam.opcodes.OP_LABEL; decide⟩⟩

@@ -573,7 +573,8 @@ theorem timed_answer (p : PlacedAt runtime core real lifted folded entry s t 26 
       (s.frame.handlers = [] ∧ LiftSsaExt.PrimitiveBlock .checkTimeout
         ((oneValue v).val.map (CoreToFullSsa.operand p.site.entry.params.val)) [] none checkBody) ∨
       ∃ (handler : Handler) (outer : List Handler) (target : LiftSsaExt.ExceptionTarget),
-        s.frame.handlers = handler :: outer ∧ handler.kind = target.kind ∧
+        s.frame.handlers = handler :: outer ∧
+        HandlersMeet core lifted handler outer target.handler s.frame ready.frame ∧
         checkBody = .caughtPrimitive .checkTimeout
           ((oneValue v).val.map (CoreToFullSsa.operand p.site.entry.params.val)) [] target := by
     cases edge with
@@ -612,11 +613,12 @@ theorem timed_answer (p : PlacedAt runtime core real lifted folded entry s t 26 
       have excOp : ExcEdgeOp p.site
           (p.site.offset + (rowF.instrs.val.length - p.site.prefixRow.instrs.val.length)) :=
         ⟨loaded, edged, after, p.site.bytecode, p.site.block, next, old, rowF.instrs.val.length, _, excRun,
-          growsRead, hstackR, labelsR, loadedActive, growsTail, emission, checkAtJ, rfl, by
+          growsRead, regsR, hstackR, labelsR, loadedActive, growsTail, emission, checkAtJ, rfl, by
             rw [p.site.offsetEq]; omega⟩
-      obtain ⟨target, caught, kindEq⟩ := exc_edge_row_landing_of_edge p.setting p.shape.codeFits p.site excOp
-        keptPrim (edge := new) rfl sourceHandler p.uncaught
-      exact .inr ⟨handler, outer, target, sourceHandler, kindEq, (lower_check checkLowered).2 new target rfl caught⟩
+      obtain ⟨target, caught, -, meet⟩ := exc_edge_row_meets p.setting p.shape.codeFits p.site excOp
+        keptPrim (edge := new) rfl sourceHandler (tgt := ready.frame)
+        (by have moved := congrArg Point.modAtom done.point; exact moved) done.startRegisters
+      exact .inr ⟨handler, outer, target, sourceHandler, meet, (lower_check checkLowered).2 new target rfl caught⟩
   cases valid : timeoutValue runtime value with
   | none =>
     -- the timeout is none: both sides raise
@@ -631,10 +633,10 @@ theorem timed_answer (p : PlacedAt runtime core real lifted folded entry s t 26 
     · refine (sourceRuns s.process).trans ?_
       unfold waitTimeout
       rw [valid]
-    · rcases checkShape with ⟨sourceClear, shape⟩ | ⟨handler, outer, target, active, kind, rfl⟩
+    · rcases checkShape with ⟨sourceClear, shape⟩ | ⟨handler, outer, target, active, meet, rfl⟩
       · exact .inl ⟨sourceClear, (LiftSsaExt.unhandled_primitive_step runtime lifted ready checkCode shape targetRead
           eval).trans (prepend_nil _)⟩
-      · exact .inr ⟨handler, outer, target, active, kind, (LiftSsaExt.caught_primitive_step runtime lifted ready
+      · exact .inr ⟨handler, outer, target, active, meet, (LiftSsaExt.caught_primitive_step runtime lifted ready
           checkCode targetRead eval).trans (prepend_nil _)⟩
     · have boxes : ready.process.mailbox = s.process.mailbox := (congrArg Process.mailbox worlds).symm
       rw [boxes]
@@ -794,11 +796,7 @@ theorem receive_opcode_stops (op : Nat) (inside : op ∈ receiveOpcodes) : Opcod
   · exact waiting_stops waits
   · exact exec_stops (receive_runs op inside) (by simpa using waits)
 
-/-- **`FamilySites .receive`** (G4).
-
-`timeout` (22) is covered because no linked program holds its row (`LiftReceiveSites.no_timeout_row`), not by a run:
-for a program with a `receive ... after` this says nothing. The missing row is `RecvTimeout` of
-`scoreboard/OPT_IN_LINK_OPEN.jsonl`; once the translation has it, only `LiftReceiveSites.timeout_opcode` changes. -/
+/-- **`FamilySites .receive`** (G4). -/
 theorem receive_family : FamilySites .receive := by
   intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _ s t s'
     events instruction reached _ fetched family agree moves
@@ -837,10 +835,7 @@ theorem answer_suspends {r atEnd resumed w : State World} {setup rest raw events
     rw [here] at ran
     cases ran
 
-/-- **`WaitsAll`** (G6): the pairs that wait are those of `WaitPair`.
-
-As `receive_family`, this says nothing about a program with a `receive ... after`: its `timeout` (22) has no linked
-row, so `Setting` does not hold for it. The case of `wait_timeout` is about linked programs without a 22. -/
+/-- **`WaitsAll`** (G6): the pairs that wait are those of `WaitPair`. -/
 theorem waits_all : WaitsAll := by
   intro World runtime core _ real lifted folded entry linkedEntry setting shape bifs clean exported safe _
   refine ⟨WaitPair runtime folded lifted core, ⟨?_, ?_, ?_⟩⟩

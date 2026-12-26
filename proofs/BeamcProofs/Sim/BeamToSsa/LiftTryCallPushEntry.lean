@@ -104,7 +104,7 @@ def tryPlacement (value : FullVal) (extra : Nat) :
       change i < 0 at within
       omega
   registerWidth := ⟨rfl, by change 5 ≤ U32.max; scalar_tac⟩
-  handlers := ⟨.nil, rfl, rfl⟩
+  handlers := ⟨.nil, rfl, rfl, rfl⟩
   contextOrigin := fun _ h => nomatch h
 
 /-- The handler block's entry stack is the `try`'s handler row, as the

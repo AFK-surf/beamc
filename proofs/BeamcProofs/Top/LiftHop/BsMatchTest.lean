@@ -23,18 +23,6 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open private filter_length_congr from BeamcProofs.Top.LiftHopF0FallthroughSite
 open scoped BeamcProofs.Sim.BeamToSsa.LiftSelectEdges
 
-/-- `RegistersAgree` with a target register file that keeps every mapped SSA name's slot. -/
-theorem registers_retarget {st : FnLift} {entry : List ssa.ValId} {source target target' : RegFile}
-    (agree : LiftFrame.RegistersAgree st entry source target)
-    (kept : ∀ (j : Nat) (id : ssa.ValId), st.regs.val[j]? = some (some id) →
-      target' (CoreToFullSsa.slot entry id) = target (CoreToFullSsa.slot entry id)) :
-    LiftFrame.RegistersAgree st entry source target' :=
-  ⟨fun i hi id bound => (agree.x_agree i hi id bound).trans (kept _ id bound).symm,
-    fun i hi id bound => (agree.y_agree i hi id bound).trans (kept _ id bound).symm,
-    agree.x_defined, agree.y_defined,
-    fun i hi id bound => (agree.f_agree i hi id bound).trans (kept _ id bound).symm,
-    agree.f_defined⟩
-
 /-- **A row the command moved away from is final.** When the command under the cursor leaves the
 cursor off the piece's row, no later command and no later emission writes that row again: the emitted
 function's row is the row as the command left it. -/
@@ -637,7 +625,7 @@ theorem MatchPiecePlacement.test_step {World : Type} {runtime : Runtime World}
       LandingPrefixAt program ((t.withRegs (values.foldl (fun rs (slot, value) => rs.write slot value)
         (t.frame.regs.write dst (.bool passes)))).atPc (if passes then yes else no).target).frame landing count ∧
       (FrameSite core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
-        PendingLanding (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
+        CaughtLanding core program (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
         PendingBlockLabel core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing ∨
         PendingPieces core (s.atPc (if passes then s.frame.point.pc + 1 else failure)).frame landing) by
     obtain ⟨values, landing, count, readEdge, path, destination⟩ := arm
@@ -693,7 +681,7 @@ theorem MatchPiecePlacement.test_step {World : Type} {runtime : Runtime World}
       have outside : ∀ (j : Nat) (id : ssa.ValId), piece.state.regs.val[j]? = some (some id) →
           dst ≠ CoreToFullSsa.slot piece.site.entry.params.val id :=
         fun j id bound => away id (piece.bindingsBelow j id bound)
-      refine (registers_retarget piece.registers (fun j id bound => ?_)).transport (by rw [nextRegs]) nextLay
+      refine (piece.registers.retarget (fun j id bound => ?_)).transport (by rw [nextRegs]) nextLay
       show (t.frame.regs.write dst (.bool true)) _ = _
       unfold RegFile.write
       rw [if_neg (outside j id bound)]
@@ -945,7 +933,7 @@ theorem MatchPiecePlacement.fail_lands {World : Type} {runtime : Runtime World} 
     omega
   -- the piece's relations with the edge's register file
   have registersR : LiftFrame.RegistersAgree piece.state piece.site.entry.params.val s.regs regs :=
-    registers_retarget piece.registers fun j id bound => kept id (piece.bindingsBelow j id bound)
+    piece.registers.retarget fun j id bound => kept id (piece.bindingsBelow j id bound)
   obtain ⟨writes, readOk⟩ := BeamcProofs.Top.LiftHopGeneric.mapM_read_some (t := { t with regs := regs })
     piece.site.entry.params.val destination.params.val failureArgs.val
     (edge_args_read_row piece.site.lifted registersR piece.registerWidth edgeP)

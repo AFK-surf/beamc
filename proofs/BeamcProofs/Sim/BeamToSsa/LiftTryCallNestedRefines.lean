@@ -102,18 +102,17 @@ private theorem unwind_chain (stage : Stage) (value : FullVal) (extra : Nat) :
     fun ⟨_, landed, _⟩ => (unwind_location stage value extra landed).2⟩ .stop
 
 /-- The raise skips g's unprotected continuation and restores f's saved Y0.
-The landing state agreement refers to the same core as the projected code. -/
+Both sides land with the same exception and nothing left on the stacks. -/
 theorem caught_restores_y (stage : Stage) (value : FullVal) (extra : Nat) :
     PairedReachable (sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
       (source value extra 0) (target stage value extra 0)
       (beamCaught value (extra + 1)) (ssaCaught stage value extra) ∧
-    LiftMixed.StatesAgree (stageCore stage) (code stage) (beamCaught value (extra + 1))
-      (ssaCaught stage value extra) ∧
+    LandedTogether (beamCaught value (extra + 1)) (ssaCaught stage value extra) ∧
     (beamCaught value (extra + 1)).frame.regs 1024 = some value ∧
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value := by
   obtain ⟨left, right, _⟩ := reached_by ((entry_to_fault stage value extra).append rfl (unwind_chain stage value extra))
   refine ⟨⟨[], [], left, right, rfl⟩, ?_, rfl, ?_⟩
-  · exact ⟨.inr (.inl ⟨sourceHandler, stage.callEdge.handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩), .nil, rfl⟩
+  · exact ⟨⟨sourceHandler, stage.callEdge.handler, badarith, rfl, rfl, rfl, .inl rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
   · rw [← Option.some.inj (congrArg List.head? (unwind_reads stage value extra))]
     rfl
 

@@ -65,7 +65,7 @@ theorem production_raise_exit
       ContinuingSite runtime source target seq s t)
     (beamRaise : LiftBranchTrace.RaiseSource runtime source finish exception)
     (targetRaise : ∀ arrived, StatesAgree seq target finish arrived →
-      LiftBranchTrace.RaiseTarget runtime target finish arrived exception)
+      LiftMixed.RaiseTarget runtime target seq finish arrived exception)
     (exits : LiftGuard.sourceStep runtime source finish = .done exitEvents final) :
     seq = parallel ∧ LiftSsaExt.program (funIndex := none) parallel external = some target ∧
       ∃ raw setup arrived ready,

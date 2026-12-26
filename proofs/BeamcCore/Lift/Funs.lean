@@ -38086,7 +38086,7 @@ def ssa.program.narrow_arg (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.LiteralRef _ => ok true
   | beam.BeamArg.FloatBits _ => ok false
   | beam.BeamArg.List _ => ok false
-  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.AllocList _ => ok true
   | beam.BeamArg.TypedReg _ _ _ => ok false
   | beam.BeamArg.Unsigned _ => ok true
   | beam.BeamArg.Nil => ok true
@@ -39048,7 +39048,7 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
                                                 ok false
                                               | beam.BeamArg.List _ => ok false
                                               | beam.BeamArg.AllocList _ =>
-                                                ok false
+                                                ok true
                                               | beam.BeamArg.TypedReg _ _ _ =>
                                                 ok false
                                               | beam.BeamArg.Unsigned _ =>

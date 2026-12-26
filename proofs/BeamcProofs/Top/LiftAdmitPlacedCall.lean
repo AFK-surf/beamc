@@ -205,7 +205,7 @@ theorem closure_callee (pi : PlacedInputs) {runtime : Runtime World} {core : ssa
 exactly when the lifter took the call as a tail call. -/
 theorem closure_fold {runtime : Runtime World} {core : ssa.SsaProgram} [inst : LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
-    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (setting : Setting runtime core real lifted folded)
     {s t : Frame} (site : FramePlacement core s t)
     (plain : s.handlers = []) (uncaught : s.caught = none)
     {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
@@ -221,7 +221,7 @@ theorem closure_fold {runtime : Runtime World} {core : ssa.SsaProgram} [inst : L
     · exact .inr (UScalar.eq_of_val_eq (by simpa using op))
   have exact := real.tailExact inst (by simpa [RealLift.source] using setting.prog) s t site tail plain uncaught ⟨ins, found, op16⟩ tailRun
   by_cases pos : 0 < tail.val
-  · have returns := tail_site_returns setting allowed site plain uncaught found op tailRun
+  · have returns := tail_site_returns setting site plain uncaught found op tailRun
       (by simpa [UScalar.lt_equiv] using pos)
     have forwards : LiftIndirect.forwardingReturn real.canonical
         { s.point with pc := s.point.pc + 1 } = true := returns
@@ -294,7 +294,7 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   have unique := pi.inputs.uniqueIds core real
   have fitsRows := pi.inputs.fits runtime core real lifted folded s.frame t.frame setting site
-  have xBankFun := LiftHopGeneric.placed_call_fun_bank setting allowed site stopAt within found opcode16 argsEq byte
+  have xBankFun := LiftHopGeneric.placed_call_fun_bank site stopAt within found opcode16 argsEq byte
   obtain ⟨xBank, fitsOf⟩ :=
     LiftClosureFaultStop.call_fun_facts site fitsRows stopAt within found opcode16 argsEq byte xBankFun
   obtain ⟨tail, tailRun⟩ := closure_tail_run site stopAt within found opcode16
@@ -303,7 +303,7 @@ theorem placedCont_callFun : PlacedCont LiftAdmit.specCallFun := by
     have i := image
     simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at i
     exact i
-  rw [closure_fold setting allowed site clear sUncaught found (.inl op) tailRun] at imageEq
+  rw [closure_fold setting site clear sUncaught found (.inl op) tailRun] at imageEq
   by_cases pos : 0 < tail.val
   · -- the tail closure
     rw [if_pos pos] at imageEq
@@ -417,13 +417,13 @@ theorem placedCont_callFun2 : PlacedCont LiftAdmit.specCallFun2 := by
       · simp [Frontend.immediate] at decoded
     subst srcEq
     obtain ⟨tail, tailRun⟩ := closure2_tail_run site stopAt within found opcode16 argsEq
-    rw [closure_fold setting allowed site clear sUncaught found (.inr op) tailRun] at imageEq
+    rw [closure_fold setting site clear sUncaught found (.inr op) tailRun] at imageEq
     have rBelow : r.val < site.state.lay.nx.val := by
       simpa [RegisterBelow] using pi.inputs.below runtime core real lifted folded s t ins setting site stop stopAt
         within found (.XReg r) (by simp [argsEq])
     obtain ⟨xBank, rBank, fitsOf⟩ :=
       LiftClosureFaultStop.call_fun2_facts site fitsRows stopAt within found opcode16 argsEq rBelow
-        (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting allowed
+        (fun ids run => pi.inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids ins stop _ setting
         found stopAt within (ImplicitX.implicit_x_call_fun2 (n := n) opcode16 (by simp [argsEq]))
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega)
         (by rw [UScalar.cast_val_eq]; simp only [UScalarTy.U32_numBits_eq]; omega) run byte)

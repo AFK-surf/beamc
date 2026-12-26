@@ -68,12 +68,8 @@ theorem placed_deallocate : PlacedOk LiftAdmit.specDeallocate := by
 it never stops. -/
 theorem placed_allocateHeap : PlacedOk LiftAdmit.specAllocateHeap := by
   placed_start LiftAdmit.mem_allocateHeap
-  obtain ⟨n, hp, k, hargs⟩ := shape
-  have e : Frontend.lowerInstruction site.context s.frame.point.pc ins =
-      some [.exec (.gcSafepoint hp.val) [] []] := by
-    simp only [Frontend.lowerInstruction, op, hargs]; rfl
-  rw [e] at ref
-  obtain rfl := (Option.some.inj ref).symm
+  obtain ⟨_, _, _, hargs⟩ := shape
+  obtain ⟨_, _, rfl⟩ := lowered_allocate_heap op hargs ref
   simp only [List.map_cons, List.map_nil, List.cons.injEq] at pieces
   obtain ⟨rfl, rfl⟩ := pieces
   rw [LiftHopGeneric.image_gcSafepoint image] at fetched

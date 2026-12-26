@@ -11,11 +11,12 @@ section
 in memory, frame by frame.
 
 * `FrameChain arch prog stackTop mem a frs`: from the current activation's entry slot `a`, each
-  pending frame's slot holds its return address, its call has a safepoint, and the slot above its
+  pending frame's slot holds its return address, its call is one the collector walks
+  (`WalkedCallAt`: with a safepoint, not `CallRt BifCmp`), and the slot above its
   body is its caller's entry slot; the last slot holds the boot return address. It reads only the
   machine, so it is carried along `MachEv` runs (`RunFrames.lean`), not by the walk;
 * `FrameChain.keep`: kept by any step that leaves the return-address slots alone;
-* `gcChain_of_frameChain`: at a call with a safepoint, whose SP is the body of the activation
+* `gcChain_of_frameChain`: at such a call, whose SP is the body of the activation
   entered at `a`, the frames are the collector's walk, given the object's rows (`RowsOf`).
 -/
 
@@ -25,13 +26,40 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 variable {World : Type}
 
+/-- Op `k` of `g` is a call whose return point the collector may walk: a call with a safepoint, other than
+`CallRt BifCmp`. `BifCmp` runs on the scheduler's OS stack, pushes no frame and never collects, so its safepoint may
+have no StackMap row (`meta.rs` `op_safepoint_need`, `ProgOfImage.walked`). -/
+def WalkedCallAt (prog : Prog) (g k : Nat) : Prop :=
+  SafepointCallAt prog g k ∧ ∀ n, prog.opAt g k ≠ some (.CallRt .BifCmp n)
+
+/-- A call site whose callee is a `CallRt` row is that `CallRt`. -/
+theorem callRt_of_callee {tbl : AbiTable World} {prog : Prog} {g k : Nat} {sym : beamc_core.mach.RtSym}
+    (h : tbl.calleeAt prog g k = some (.rt sym)) : ∃ n, prog.opAt g k = some (.CallRt sym n) := by
+  unfold AbiTable.calleeAt at h
+  split at h
+  · rename_i s n e
+    cases h
+    exact ⟨n, e⟩
+  · cases h
+  · rename_i f n e
+    cases ht : tbl.thunkOf f.val with
+    | none => rw [ht] at h; cases h
+    | some t => rw [ht] at h; cases h
+  · cases h
+
+/-- And the callee of a `CallRt` is its row. -/
+theorem callee_of_callRt {tbl : AbiTable World} {prog : Prog} {g k : Nat} {sym : beamc_core.mach.RtSym}
+    {n : Aeneas.Std.U32} (h : prog.opAt g k = some (.CallRt sym n)) : tbl.calleeAt prog g k = some (.rt sym) := by
+  unfold AbiTable.calleeAt
+  rw [h]
+
 /-- **The pending frames in memory**, from the entry slot `a` of the activation above them. -/
 def FrameChain (arch : Arch) (prog : Prog) (stackTop : Nat) (mem : Memory) :
     Nat → List MachFrame → Prop
   | a, [] => a + 8 ≤ stackTop ∧ mem.read64 (BitVec.ofNat 64 a) = prog.entryRet
   | a, fr :: frs =>
     a + 8 ≤ stackTop ∧ fr.sp.toNat = a ∧ mem.read64 fr.sp = prog.retAddr fr.func fr.retOp ∧
-      (∃ pc, fr.retOp = pc + 1 ∧ SafepointCallAt prog fr.func pc) ∧
+      (∃ pc, fr.retOp = pc + 1 ∧ WalkedCallAt prog fr.func pc) ∧
       FrameChain arch prog stackTop mem (a + arch.raPush + prog.frameSize fr.func) frs
 
 /-- The return-address slots of the pending frames, from the entry slot `a`. -/
@@ -72,11 +100,11 @@ theorem slots_ge {arch : Arch} {prog : Prog} : ∀ {frs : List MachFrame} {a b :
     · exact le_rfl
     · have := slots_ge h; omega
 
-/-- **The object's rows** (static facts of the emitted StackMap): a call with a safepoint has the
+/-- **The object's rows** (static facts of the emitted StackMap): a call the collector walks has the
 row of its return point, with the function's frame size and the StackMap's roots; the boot return
 address has none. -/
 structure RowsOf (prog : Prog) (rows : Nat → Option (Nat × List FLoc)) : Prop where
-  row : ∀ g pc, SafepointCallAt prog g pc →
+  row : ∀ g pc, WalkedCallAt prog g pc →
     ∃ l, rows (prog.retAddr g (pc + 1)).toNat = some (prog.frameSize g, l) ∧
       ∃ l', prog.stackRoots g (pc + 1) = some l' ∧ l'.Perm l
   boot : rows prog.entryRet.toNat = none
@@ -95,11 +123,11 @@ theorem gcWalk_of_frameChain {arch : Arch} {prog : Prog} {stackTop : Nat} {mem :
     exact ⟨sp, ra, prog.frameSize fr.func, l, by rw [hpc]; exact hr,
       ⟨l', by rw [hpc]; exact hl, perm⟩, gcWalk_of_frameChain ro rest⟩
 
-/-- **`GcChain` at a call with a safepoint**: the activation entered at `a` is in its body
+/-- **`GcChain` at a call the collector walks**: the activation entered at `a` is in its body
 (`SP + frameSize = a`), and its pending frames chain from `a`. -/
 theorem gcChain_of_frameChain {arch : Arch} {prog : Prog}
     {rows : Nat → Option (Nat × List FLoc)} (ro : RowsOf prog rows) {s : MachEv.State World}
-    {pc a : Nat} (safe : SafepointCallAt prog s.func pc)
+    {pc a : Nat} (safe : WalkedCallAt prog s.func pc)
     (body : (s.m.regs arch.spReg).toNat + prog.frameSize s.func = a)
     (h : FrameChain arch prog s.stackTop.toNat s.m.mem a s.frames) :
     GcChain arch prog rows pc s := by
@@ -242,14 +270,14 @@ theorem curRootsInStack_of_frameChain (ff : FrameFacts prog) {s : MachEv.State W
   omega
 
 /-- **`ChainHere` from the pending frames** (x86-64): at a state whose next op past `Label`s, when
-it is a collecting runtime call, has a safepoint and runs in the body of the activation entered at
+it is a collecting runtime call, is one the collector walks and runs in the body of the activation entered at
 `a`. -/
 theorem chainHere_of_frameChain (ff : FrameFacts prog) {tbl : AbiTable World}
     {rows : Nat → Option (Nat × List FLoc)} (ro : RowsOf prog rows) {s : MachEv.State World}
     {a : Nat}
     (site : ∀ ops, prog.funcs[s.func]? = some ops → ∀ c,
       tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c → (tbl.row c).collects = true →
-        SafepointCallAt prog s.func (nextNonLabel ops s.m.pc) ∧
+        WalkedCallAt prog s.func (nextNonLabel ops s.m.pc) ∧
           (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func = a)
     (h : FrameChain Arch.x86 prog s.stackTop.toNat s.m.mem a s.frames) :
     ChainHere Arch.x86 prog tbl rows s := by

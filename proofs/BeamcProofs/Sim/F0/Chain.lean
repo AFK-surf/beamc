@@ -113,7 +113,7 @@ theorem chainHere_of_chainHereF {arch : Arch} {prog : Prog} {tbl : AbiTable W}
     {rows : Nat → Option (Nat × List FLoc)} {u : MachEv.State W}
     (agree : RowsAgree prog tbl rows) (entryNoRow : rows prog.entryRet.toNat = none)
     (growNoCollect : (tbl.row .grow).collects = false)
-    (noCmp : ∀ g k, tbl.calleeAt prog g k ≠ some (.rt .BifCmp))
+    (bifCmpNoCollect : (tbl.row (.rt .BifCmp)).collects = false)
     (collectsAt : u.outcome = .running → CollectsAt prog tbl u)
     (hereF : ∀ ops, prog.funcs[u.func]? = some ops → ∀ c,
       tbl.calleeAt prog u.func (nextNonLabel ops u.m.pc) = some c → c ≠ .grow →
@@ -123,12 +123,12 @@ theorem chainHere_of_chainHereF {arch : Arch} {prog : Prog} {tbl : AbiTable W}
       off + 8 ≤ prog.frameSize u.func) :
     ChainHere arch prog tbl rows u := by
   intro running ops atFunc c call collects
-  have notGrow : c ≠ .grow := by rintro rfl; rw [growNoCollect] at collects; cases collects
+  obtain ⟨notGrow, notCmp⟩ := collecting_callee collects growNoCollect bifCmpNoCollect
   obtain ⟨E, frames, slot, linked, top⟩ := hereF ops atFunc c call notGrow
   obtain ⟨isSome, safe⟩ := collectsAt running ops atFunc c call collects
   obtain ⟨l', roots⟩ := Option.isSome_iff_exists.mp isSome
-  refine ⟨gcChain_of_link agree entryNoRow frames slot linked safe (noCmp _ _) roots,
-    .of_nil frames, ?_⟩
+  refine ⟨gcChain_of_link agree entryNoRow frames slot linked safe
+    (by rw [call]; exact fun e => notCmp (Option.some.inj e)) roots, .of_nil frames, ?_⟩
   -- the current frame's slots lie in the frame, below the link word `E`, below `stackTop`
   intro off hoff
   rw [roots, Option.getD_some] at hoff
