@@ -1425,6 +1425,7 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 /// literals and big integers too), but for the shapes `data_narrow` checks. `validate_module` bounds the
 /// arity of a remote call by 255 and checks it against its import; a call that resolves to neither a
 /// function of the program nor a BIF is refused after lifting (`refused_instr`).
+#[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates.
 fn data_opcode(op: u16) -> bool {
     if bif_opcode(op) {
         true
@@ -2842,10 +2843,11 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
-/// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register); a
+/// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, `data_opcode`, a `move` from a narrow source into an x register); a
 ///   fallthrough into a label is allowed (the lift hop covers it, `FALLTHROUGH-SITE-F0`);
-/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
-///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
+/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`): every `call_ext`,
+///   `call_ext_last` and `call_ext_only` resolved to a function of the program (`CallDirect` /
+///   `TailCallDirect`) or to a builtin (`CallBif` / `TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
 /// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
 ///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
