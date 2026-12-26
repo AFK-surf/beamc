@@ -24,7 +24,7 @@ open BeamcProofs.SsaSym (Env denote valLane)
 open BeamcProofs.SsaSym.Ext (absArena)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal applyWrites)
-open BeamcProofs.RouteB.Cut.Word (ValSem)
+open BeamcProofs.RouteB.Cut.Word (ValSem NoGc)
 
 abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
 abbrev P := certcheck_mach.path_check.P
@@ -60,6 +60,13 @@ structure EpochAt (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (ps 
       (alloc.vec.Vec.deref alv) seed u e work = ok (w, arW, work1) → w ≠ ssa_sym.sym.NONE →
     arW.nodes.val <+: a.nodes.val → arW.overflow = false →
     ∀ x, denote (absArena a) V u.val = some x → LaneRepr Ew.view (valLane x) (ρ w.val) x
+  /-- An epoch since the last collection gives the value words too, over its own loads (BIFCMP-EPOCH-CARRY). -/
+  carry : ∀ lits alv, certcheck_mach.path_check.lits_at ps e = ok lits →
+    certcheck_mach.path_check.alive_at ps e = ok alv → ∀ y : U32, NoGc ps.gc_epochs.val y.val e.val →
+    ∀ (ar arW : Arena) (u w : U32) (work work1 : U64), certcheck_word.wexpand ar lits
+      (alloc.vec.Vec.deref alv) u y work = ok (w, arW, work1) → w ≠ ssa_sym.sym.NONE →
+    arW.nodes.val <+: a.nodes.val → arW.overflow = false →
+    ∀ x, denote (absArena a) V u.val = some x → LaneRepr hv (valLane x) (ρ w.val) x
   now : e = ps.epoch → RegionOK ρ hv M ps.mem.val ps.heap ps.heap0 ps.room
   past : e ≠ ps.epoch → ∀ p ∈ ps.past.val, p.epoch = e → RegionOK ρ hv M p.mem.val p.heap p.heap0 p.room
 
@@ -127,6 +134,14 @@ theorem PastVal.keep (h : PastVal f V a q mv cur npin v) (hp : ∀ x, npin' x = 
   refine ⟨Ev, rv, hv, Mv, hE, fun m hmem h0 => ⟨(hm m hmem h0).1, fun e => ?_⟩⟩
   obtain ⟨b, hb, r⟩ := (hm m hmem h0).2 e
   exact ⟨b, (hp _).trans hb, fun x hx => FullRepr.mono le (r x hx)⟩
+
+/-- More nodes pinned. -/
+theorem PastVal.pins (h : PastVal f V a q mv cur npin v) (more : ∀ x w, npin x = some w → npin' x = some w) :
+    PastVal f V a q mv cur npin' v := by
+  obtain ⟨Ev, rv, hv, Mv, hE, hm⟩ := h
+  refine ⟨Ev, rv, hv, Mv, hE, fun m hmem h0 => ⟨(hm m hmem h0).1, fun e => ?_⟩⟩
+  obtain ⟨b, hb, r⟩ := (hm m hmem h0).2 e
+  exact ⟨b, more _ _ hb, r⟩
 
 /-- **The epoch closes** at a valuation `(E, ρ)` that has the pinned words, in a view above the one the names were
 right in, and the next one opens with the names `nw`. -/
