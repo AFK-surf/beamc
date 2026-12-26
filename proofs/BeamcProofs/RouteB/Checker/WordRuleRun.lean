@@ -30,6 +30,13 @@ abbrev RunPremise : Type :=
   BeamcProofs.SsaSym.Env → certcheck_mach.path_check.P → Std.U32 →
     BeamcCore.Opt.ssa_sym.sym.Arena → WEnv → (Nat → BitVec 64) → Prop
 
+/-- A path valuation reads no epoch number. -/
+theorem pathVal_epoch {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal A E ρ) (e : Nat) :
+    PathVal A { E with epoch := e } ρ :=
+  ⟨pv.value, pv.imm, pv.fresh, pv.spEntry, pv.ctx, pv.csr, pv.callRet, pv.callExc, pv.literal, pv.xentry, pv.xret,
+    pv.primDesc, pv.add, pv.sub, pv.band, pv.bor, pv.bxor, pv.mul, pv.shift, pv.load, pv.setCC, pv.opaqueOp,
+    pv.loadNarrow⟩
+
 /-- **The epoch's facts a decision reads beyond `RuleSound`'s own premises.** -/
 structure RunFacts (V : BeamcProofs.SsaSym.Env) (ps : certcheck_mach.path_check.P) (ep : Std.U32)
     (T : BeamcCore.Opt.ssa_sym.sym.Arena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop where
@@ -43,6 +50,12 @@ structure RunFacts (V : BeamcProofs.SsaSym.Env) (ps : certcheck_mach.path_check.
   /-- LIT-NONIMM: a literal-pool word is a list or boxed pointer, never an immediate
   (`EnvSide.ptr`). Read by `term_eq_fast_rule`. -/
   lit : ∀ (i : Nat) (n : Std.U32), (wArena T)[i]? = some (.Literal n) → ρ i &&& 3#64 ≠ 3#64
+  /-- **The epochs since the last collection** (BIFCMP-EPOCH-CARRY): the memory of each holds the view too, so
+  the epoch's operands may be expanded over its loads. -/
+  carry : ∀ floor, certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref ps.gc_epochs) ep = ok floor →
+    ∀ y : Std.U32, floor.val ≤ y.val → y.val ≤ ep.val → ∀ now, certcheck_mach.path_check.lits_at ps ep = ok now →
+      ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (alive : Slice Std.U32),
+        Wexpand.WexpandSideAt f V { E with epoch := y.val } ρ T now alive y
 
 /-- **`RunFacts` from what `Ok` carries of the epoch**: `EnvSide`, `AliveLive`, the comparisons'
 contract, and the arena's literals linked (`LitsIn`). -/
@@ -53,7 +66,12 @@ theorem RunFacts.of_epoch {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env}
     (lin : ∀ (i : Nat) (n : Std.U32), T.nodes.val[i]? = some (.Literal n) → S n.val)
     (cmp : ∀ floor,
       certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref ps.gc_epochs) ep = ok floor →
-      TermCmpRun V.names ps floor ep T E ρ) : RunFacts V ps ep T E ρ where
+      TermCmpRun V.names ps floor ep T E ρ)
+    (carry : ∀ floor, certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref ps.gc_epochs) ep = ok floor →
+      ∀ y : Std.U32, floor.val ≤ y.val → y.val ≤ ep.val → ∀ now, certcheck_mach.path_check.lits_at ps ep = ok now →
+        ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (alive : Slice Std.U32),
+          Wexpand.WexpandSideAt f V { E with epoch := y.val } ρ T now alive y) : RunFacts V ps ep T E ρ where
+  carry := carry
   view := typeSetRun_of_viewMem es.view
   cmp := cmp
   alive alv h u hu := (al alv h u hu).1

@@ -158,7 +158,7 @@ theorem invBody_event_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' 
   have hco' := BeamcProofs.CertCheck.Walk.CohAtP.imp
     (Q := CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
-    (fun _ h => ⟨h.1, { h.2 with known := h.2.known.pins more }⟩)
+    (fun _ h => ⟨h.1, { h.2 with known := ⟨h.2.known.1.pins more, h.2.known.2⟩ }⟩)
     (BeamcProofs.CertCheck.Walk.CohAtP.repin (pin' := npin') hco0 fun x w h => by
       rw [hnp] at h; exact holdPin_forced hco0.1 x w h)
   have pre : y.1.nodes.val <+: ar2.nodes.val :=
@@ -405,9 +405,10 @@ theorem gcTgt_bifcmp (gcG : GcGrows) {Vo : (Nat → Option (BeamcCore.Opt.ssa.Va
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') st2.epoch.val
     fun E _ _ vw em hE => ⟨hE.1, BeamcProofs.CertCheck.Walk.EpochEnv.opens em memOpen
       (fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem off a x (vw.1 a x hx)) hE.2.sees
-      (fun u hu => hE.2.live u ((old u hu).back al pre)) (hE.2.known.keep pre terms (fun _ => rfl)
+      (fun u hu => hE.2.live u ((old u hu).back al pre)) ⟨hE.2.known.1.keep pre terms (fun _ => rfl)
         (BeamcProofs.CertCheck.TagsWalk.iter_factsKept (y' := (ar2, st2, cur, certcheck_mach.Ev.Gc k, false)) (Reads.ofState σt.m) hi (fun _ _ h => by cases h)
-        (fun _ _ _ _ h => by cases h)))⟩).lits_sub sub
+        (fun _ _ _ _ h => by cases h)), hE.2.known.2.next (BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs hte).1 hep
+        ⟨_, memOpen, fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem off a x (vw.1 a x hx)⟩⟩⟩).lits_sub sub
 
 /-- **An accepted event that restarts the walk** is a barrier, a `Gc` event or a branch. -/
 theorem event_cases {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
