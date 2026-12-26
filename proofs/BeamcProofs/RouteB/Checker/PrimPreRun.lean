@@ -81,8 +81,8 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
     barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha B0.kind (by
       unfold mach_verify.segprod.B_BIFCMP
       decide)
-  obtain ⟨a, code, nr, n, key, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, -, B, -, pk, -, safe, Q, len, hcase⟩ :=
-    prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8
+  obtain ⟨a, code, nr, n, key, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, -, B, -, pk, -, safe, Q, len, hcase,
+    -⟩ := prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8
   exact ⟨ci, _, c, a, code, nr, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, tp.1.trans F.func, hc, hcop, hp, B, pk, safe,
     Q, len, hcase⟩
 

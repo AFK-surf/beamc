@@ -127,7 +127,7 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
       (argWord := fun j => xWord mabi s j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words A.xr A.hoff hxw hres nn fa.1
         (gr.1.trans grown) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr S.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, -, fin⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, -, -, fin⟩ | ⟨e, -⟩
   swap
   · exact absurd (e.symm.trans (hopE.trans six)) key_ne_makeFun.2.1
   obtain ⟨dst, id0, free, rfl, hkimm, hkus⟩ := key_makeFun r.hkey (hbop.symm.trans hopE)

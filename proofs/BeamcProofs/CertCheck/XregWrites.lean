@@ -122,6 +122,128 @@ theorem xreg_word_writes {ar ar' : XA} {i : Usize} {w : U32} (hi16 : i.val < 16)
   exact BeamcProofs.RouteB.Checker.MachStepEffect.Writes.inMem (w := ⟨BitVec.ofNat 8 8⟩)
     (R := Reads.ofState m) (ne_none_of_lt hlt sm) hw lt (.inr (.inr (.inr rfl))) Wa
 
+/-- The writes `ws` are `ws0` and then `n` writes of the first x registers' words, at addresses over the context leaf `c`
+of the arena `ar`. -/
+def XregNew (ws0 ws : List opt_verify.seg.Write) (n : Nat) (c : U32) (ar : XA) : Prop :=
+  ∃ new, ws = ws0 ++ new ∧ new.length = n ∧ ∀ j (hj : j < new.length), ∃ a : U32, new[j].loc = .Mem a 8#u8 ∧
+    ∀ (E : WEnv) (ρ : Nat → BitVec 64) (T : XA), CS E ρ T → ar.nodes.val <+: T.nodes.val → ar.overflow = false →
+      ρ c.val = E.ctx → ρ a.val = E.ctx + BitVec.ofNat 64 (ctxOffXRegs + 8 * j)
+
+theorem xreg_results_loop_writes {ar ar' : XA} {n c ph : U32} {ws0 ws : alloc.vec.Vec opt_verify.seg.Write}
+    (n16 : n.val ≤ 16) (h : mach_verify.segprod.xreg_results_loop ar n ws0 c ph 0#usize = ok (ws, ar')) :
+    XregNew ws0.val ws.val n.val c ar' := by
+  have nv : (UScalar.cast .Usize n).val = n.val := UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  unfold mach_verify.segprod.xreg_results_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : XA × alloc.vec.Vec opt_verify.seg.Write × Usize) =>
+      mach_verify.segprod.xreg_results_loop.body n c ph x.1 x.2.1 x.2.2)
+    (fun x => x.2.2.val ≤ n.val ∧ XregNew ws0.val x.2.1.val x.2.2.val c x.1)
+    (fun y => XregNew ws0.val y.1.val n.val c y.2) ?_ ?_ (ar, ws0, 0#usize) (ws, ar')
+    ⟨by simp, [], by simp, by simp, fun j hj => absurd hj (by simp)⟩ h
+  · rintro ⟨ar1, out, i⟩ x' ⟨li, new, eo, ln, I⟩ hb
+    dsimp only at li eo ln I
+    unfold mach_verify.segprod.xreg_results_loop.body at hb
+    simp only [lift, bind_ok] at hb
+    split at hb
+    swap
+    · cases Result.ok_injective hb
+    rename_i hc
+    have hlt : i.val < n.val := by
+      have h : i.val < (UScalar.cast .Usize n).val := hc
+      omega
+    obtain ⟨i3, h3, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨i4, h4, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨⟨k, ar2⟩, hk, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨⟨a, ar3⟩, ha, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨out1, ho, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨i7, h7, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    try dsimp only at hk ha ho
+    have e := ControlFlow.cont.inj (Result.ok_injective hb)
+    subst e
+    generalize hkv : UScalar.cast .U64 (IScalar.hcast .U32 i4) = kv at hk
+    have kval : kv.val = ctxOffXRegs + 8 * i.val := by
+      have h32 := ctx_off_val i (by omega) h3 h4
+      rw [← hkv, UScalar.cast_val_eq, h32]
+      refine Nat.mod_eq_of_lt ?_
+      show ctxOffXRegs + 8 * i.val < 2 ^ 64
+      unfold ctxOffXRegs
+      omega
+    have ei := BeamcProofs.Ssa.add1_ok _ _ h7
+    have gk := BeamcProofs.CertCheck.AddSound.imm_grows hk
+    have ga0 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) ha
+    have ga : BeamcProofs.CertCheck.AddSound.Grows ar2 ar3 := ⟨ga0.1, ga0.2.1⟩
+    refine ⟨by show i7.val ≤ n.val; omega,
+      new ++ [{ loc := opt_verify.seg.Loc.Mem a 8#u8, val := ph }], ?_, ?_, fun j hj => ?_⟩
+    · show out1.val = _
+      rw [BeamcProofs.Ssa.push_ok _ _ _ ho, eo, List.append_assoc]
+    · show _ = i7.val
+      rw [List.length_append, ln, ei]
+      rfl
+    · by_cases lt : j < new.length
+      · obtain ⟨a', hl, hv⟩ := I j lt
+        refine ⟨a', by rw [List.getElem_append_left lt]; exact hl, fun E ρ T cs pre no hcx => ?_⟩
+        exact hv E ρ T cs ((gk.1.trans ga.1).trans pre) (ovf_of_grows gk (ovf_of_grows ga no)) hcx
+      · obtain rfl : j = i.val := by
+          rw [List.length_append, List.length_singleton] at hj
+          omega
+        refine ⟨a, ?_, fun E ρ T cs pre no hcx => ?_⟩
+        · rw [List.getElem_append_right (by omega)]
+          simp only [ln, Nat.sub_self, List.getElem_cons_zero]
+        · obtain ⟨-, sm, pv⟩ := cs
+          have sv := BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal pv sm
+          have pre3 : ar3.nodes.val <+: T.nodes.val := pre
+          have no2 := ovf_of_grows ga no
+          have hkT : T.nodes.val[k.val]? = some (.Imm kv) := by
+            unfold ssa_sym.sym.Arena.imm at hk
+            exact (BeamcProofs.CertCheck.AddSound.intern_node hk (ga.1.trans pre3) no2).1
+          have hs := (BeamcProofs.CertCheck.AddSound.add_sound (ρ := ρ) ha).2.2 T sv pre3 no
+          rw [hs, hcx, sv.imm _ _ hkT]
+          have ekv : kv.bv = BitVec.ofNat 64 (ctxOffXRegs + 8 * i.val) := by
+            rw [← kval]
+            exact u64_bv_ofNat kv
+          rw [ekv]
+          simp [BeamcProofs.CertCheck.AddSound.sgn]
+  · rintro ⟨ar1, out, i⟩ y ⟨li, new, eo, ln, I⟩ hb
+    dsimp only at li eo ln I
+    unfold mach_verify.segprod.xreg_results_loop.body at hb
+    simp only [lift, bind_ok] at hb
+    split at hb
+    · obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      cases Result.ok_injective hb
+    · rename_i hc
+      have e := ControlFlow.done.inj (Result.ok_injective hb)
+      subst e
+      have hge : ¬ i.val < (UScalar.cast .Usize n).val := hc
+      have en : i.val = n.val := by omega
+      exact ⟨new, eo, ln.trans en, I⟩
+
+/-- **`xreg_results n`** adds the writes of the first `n` x registers' words, each 8 bytes at its address. -/
+theorem xreg_results_writes {ar ar' : XA} {n : U32} {ws0 ws : alloc.vec.Vec opt_verify.seg.Write} (n16 : n.val ≤ 16)
+    (h : mach_verify.segprod.xreg_results ar ws0 n = ok (ws, ar')) :
+    ∃ new, ws.val = ws0.val ++ new ∧ new.length = n.val ∧ ∀ j (hj : j < new.length), ∃ a : U32,
+      new[j].loc = .Mem a 8#u8 ∧
+      ∀ (E : WEnv) (ρ : Nat → BitVec 64) (T : XA), CS E ρ T → ar'.nodes.val <+: T.nodes.val → ar'.overflow = false →
+        ρ a.val = E.ctx + BitVec.ofNat 64 (ctxOffXRegs + 8 * j) := by
+  unfold mach_verify.segprod.xreg_results at h
+  obtain ⟨⟨c, ar1⟩, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨⟨ph, ar2⟩, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  have g : BeamcProofs.CertCheck.AddSound.Grows ar1 ar' :=
+    BeamcProofs.CertCheck.LiveWalk.grows_trans (BeamcProofs.CertCheck.AddSound.imm_grows hp)
+      (BeamcProofs.CertCheck.SegprodTrace.xreg_results_loop_grows h)
+  obtain ⟨new, eo, ln, I⟩ := xreg_results_loop_writes n16 h
+  refine ⟨new, eo, ln, fun j hj => ?_⟩
+  obtain ⟨a, hl, hv⟩ := I j hj
+  refine ⟨a, hl, fun E ρ T cs pre no => hv E ρ T cs pre no ?_⟩
+  have hn := (BeamcProofs.CertCheck.AddSound.intern_node hc (g.1.trans pre) (ovf_of_grows g no)).1
+  exact cs.2.2.ctx _ (BeamcProofs.CertCheck.Rebuild.w_plain hn (by simp [decodeLeaf]))
+
 /-- **`xreg_words n`**: argument node `j` is written with x register `j`'s word. -/
 theorem xreg_words_writes {ar ar' : XA} {n : U32} {args : alloc.vec.Vec U32}
     (h : mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar')) :

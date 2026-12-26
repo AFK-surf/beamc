@@ -316,7 +316,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, fin⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, -, fin⟩ | ⟨e, -⟩
   swap
   · exact absurd (e.symm.trans (hopE.trans six)) key_ne_makeFun.2.1
   obtain ⟨dst, id0, free, rfl, hkimm, hkus⟩ := key_makeFun r.hkey (hbop.symm.trans hopE)
@@ -421,14 +421,15 @@ theorem free_makeFun {X : CutCtx World} {σ : State World} {b k : Nat} {sb : Bea
   · intro _ h
     cases h
 
-/-- **The stack relation after a `MakeFun`**, which leaves the world alone: the source from `σs` silently at its row and
+/-- **The stack relation after a `MakeFun`** or a primitive, which leave the world alone: the source from `σs` silently at its row and
 past it, at `σ'`. `t`: the machine at the call's op. -/
 theorem stack_makeFun {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
     (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl)
     {t0 t t' : MachEv.State World} {q : Nat} (ht : t = movePc t0 q) (here : RunHere P dep t) (here' : RunHere P dep t')
     {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal)
-    (next : (P.tbl.row cal).resumes = .next) (sem : (P.tbl.row cal).sem = .makeFun) {tr : Trace}
+    (next : (P.tbl.row cal).resumes = .next)
+    (sem : (P.tbl.row cal).sem = .makeFun ∨ (P.tbl.row cal).sem = .prim) {tr : Trace}
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t') {ks : List (Kont World)}
     {σs σ' : State World} (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ')
     (free : σ'.frame.caught = none) :
@@ -440,7 +441,7 @@ theorem stack_makeFun {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R :
   have fr : t'.frames = t0.frames := cb.frames.trans (congrArg (fun s => s.frames) ht)
   have fn' : t'.func = t0.func := cb.func.trans (congrArg (fun s => s.func) ht)
   refine ⟨⟨cb.running, ?_⟩, ?_, ?_, ?_, ?_, .of_none free (hd.clear.of_eq pk.stack)⟩
-  · exact S.keep _ _ _ _ sat (by rw [sem]; nofun) np1
+  · exact S.keep _ _ _ _ sat (by rcases sem with h | h <;> rw [h] <;> nofun) np1
   · refine CalleeRun.stackK_keep sk pk.stack fr fun a site ka => ?_
     have ka' : CalleeRun.Kept P.arch abiReal P.prog a t := by
       rw [ht]
@@ -448,13 +449,14 @@ theorem stack_makeFun {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R :
     have fc := S.ret.fc
     rw [x86] at fc site ka' sat ⊢
     exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc here.frames here.probe here'.probe
-      here.heap.sep here.extra hcal next (by rw [sem]; rfl) sat site ka'
+      here.heap.sep here.extra hcal next (by rcases sem with h | h <;> rw [h] <;> rfl) sat site
+        ka'
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
     refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h)
-      (commutes := fun _ _ _ => False) (fun _ _ _ _ _ _ _ h _ => h.elim) ahead1 sat (by rw [sem]; rfl)
+      (commutes := fun _ _ _ => False) (fun _ _ _ _ _ _ _ h _ => h.elim) ahead1 sat
+      (by rcases sem with h | h <;> rw [h] <;> rfl)
       (fun _ => here.extra) np1 fun w₁ hh => ?_
-    rw [sem] at hh
-    exact effect_of_quiet pk hh.2.1
+    rcases sem with h | h <;> rw [h] at hh <;> exact effect_of_quiet pk hh.2.1
   · rw [fn']
     exact rc
   · exact nh.keep pk.handlers pk.stack
@@ -607,7 +609,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
       (fun h => by rw [coll] at h; cases h) stack.2.1 ent
   exact runs_makeFun R0 S hg hI H run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv) (hev.trans htr)
-    (stack_makeFun S x86 cs rfl hereS hereE hcal' next sem sat stack (pk.trans pk1) freeE) tgt
+    (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inl sem) sat stack (pk.trans pk1) freeE) tgt
 
 end Run
 

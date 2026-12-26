@@ -331,6 +331,18 @@ theorem results_has' (R : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena} {
     ∀ t ∈ results.val, ∃ p, BarPlace.Has (wArena ar) st' p t.val :=
   BeamcProofs.CertCheck.BarResHeld.results_has h (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) nonNone
 
+/-- `BarResHeld.results_at` from the state before the barrier. -/
+theorem results_at' (R : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (hs : Sorted st.regs.val) {stp : opt_verify.seg.SymStep} (hstp : s.steps.val[step.val]? = some stp) :
+    results.val.length = BarResHeld.valued stp.writes.val ∧
+    ∀ j (hj : j < stp.writes.val.length) a wd, stp.writes.val[j].loc = .Mem a wd →
+      FinishBarrierRun.CtxXNode ar a.val ∧ stp.writes.val[j].val ≠ ssa_sym.sym.NONE ∧
+        ∃ hm : BarResHeld.valued (stp.writes.val.take j) < results.val.length,
+          (a, wd, results.val[BarResHeld.valued (stp.writes.val.take j)]) ∈ st'.mem.val :=
+  BeamcProofs.CertCheck.BarResHeld.results_at h (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) hstp
+
 /-- `results_has'` from the walk's `CohAtP` before the barrier (as `results_held''`). -/
 theorem results_has'' {P : BeamcProofs.SsaSym.W.WEnv → Prop} (R : Reads) {s : opt_verify.seg.Segment}
     {ar ar' : Arena} {st st' : MState}

@@ -151,6 +151,8 @@ structure SrcPrim (P : WProg World) (mabi : MachEv.Abi) (g : Nat) (σ1 : State W
     (us.val.map (operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = some vs →
     ∀ (j : Nat) u v, us.val[j]? = some u → vs[j]? = some v →
       WordIs (P.X g) u (heapView (P.X g).arch (P.X g).prog σt) (xWord mabi σt j) v
+  dty : ∀ d ∈ ds.val, (P.X g).f.val_types.val[d.val]? = some .Term
+  uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs (P.X g).f
 
 /-- **Both sides at a primitive's call** (SAME-REQUEST), where the walk's invariant holds: the barrier's step, and the
 source at its row of the same primitive, with as many operands. -/
@@ -179,7 +181,11 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧
       SrcPrim P mabi g σ1 σt b k sb ds pop us ∧ us.val.length = n.val ∧
       ((code = 18#u32 ∧ pop = .GetException ∧ ds.val.length = 3) ∨
-        (code = 22#u32 ∧ pop = .ReRaise ∧ ds.val.length = 0)) := by
+        (code = 22#u32 ∧ pop = .ReRaise ∧ ds.val.length = 0)) ∧
+      -- the barrier's results are the paired values, terms
+      ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
+          ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧ ResNamed ar psT ps' step := by
   have F := S.fn g hg
   obtain ⟨eA, -⟩ := S.shared g hg
   obtain ⟨-, a, ha⟩ := barrier_at hi
@@ -204,7 +210,7 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, -, fin⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin⟩ | ⟨e, -⟩
   swap
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   obtain ⟨ds, pop, us, code', rfl, hkus, hpk, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
@@ -217,8 +223,20 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     rw [← hbimm, hii, h2] at h1
     exact cast64_inj (Option.some.inj h1).symm
   subst ec
+  have dty : ∀ d ∈ ds.val, (P.X g).f.val_types.val[d.val]? = some .Term := by
+    intro d hd
+    rcases hcase with ⟨e, -⟩ | ⟨-, l⟩
+    · have ty : BeamcProofs.SsaSym.PrimTyped (P.X g).f pop ds.val us.val :=
+        (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)
+      rw [e] at ty
+      have h : ds.val.length = 3 ∧ BeamcProofs.SsaSym.AllTy (P.X g).f ds.val .Term := ty.2
+      exact h.2 d hd
+    · rw [List.length_eq_zero_iff.mp l] at hd
+      cases hd
   refine ⟨a, code', nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, ha, B, run, pk, stop, safe,
-    ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_⟩, by rw [← hkus, ← klen]; exact hlen, ?_⟩
+    ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, dty, r.uniq⟩,
+    by rw [← hkus, ← klen]; exact hlen, ?_,
+    fun tr ct no => ⟨resTy dty (F.fwd ci hs) tr ct no, nmd (F.fwd ci hs) tr ct no⟩⟩
   · have h := fin.2 vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
     rw [hkus] at h
     exact h
@@ -250,10 +268,13 @@ theorem prim_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1 ∧
       SrcPrim P mabi g σ1 σt b k sb ds pop us ∧ us.val.length = n.val ∧
       ((code = 18#u32 ∧ pop = .GetException ∧ ds.val.length = 3) ∨
-        (code = 22#u32 ∧ pop = .ReRaise ∧ ds.val.length = 0)) := by
-  obtain ⟨a, code, nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, h1, h2, h3, -, h4⟩ :=
+        (code = 22#u32 ∧ pop = .ReRaise ∧ ds.val.length = 0)) ∧
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
+          ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧ ResNamed ar psT ps' step := by
+  obtain ⟨a, code, nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, h1, h2, h3, -, h4, h5, h6, h7, h8, h9⟩ :=
     prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call hop al8
-  exact ⟨a, code, nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, h1, h2, h3, h4⟩
+  exact ⟨a, code, nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, h1, h2, h3, h4, h5, h6, h7, h8,
+    h9 _ H.path.2.2.1 H.facts2.2.2.1⟩
 
 /-- **At a `ReRaise` the source reads a raw stack trace and a reason**, and the first two x registers hold that trace's
 tuple and the reason. -/
@@ -426,12 +447,13 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
   -- both sides at the call
   obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0, args0, H⟩ :=
     bar_here S hg hp hx hl hk hI A ra
-  obtain ⟨a, code, nr, n, immB, xs, ro, σ1', tr1', b, kb, sb, ds, pop, us, -, B, run', stop', safe, Q, -, hcase⟩ :=
+  obtain ⟨a, code, nr, n, immB, xs, ro, σ1', tr1', b, kb, sb, ds, pop, us, -, B, run', stop', safe, Q, -, hcase,
+    -⟩ :=
     prim_pair R0 S hg H hcop (r.mem k.1 hin).al8
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at safe Q
   have Q : SrcPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds pop us :=
-    ⟨Q.rows, Q.hb, Q.hk, Q.md, Q.pc, Q.raw, Q.words⟩
+    ⟨Q.rows, Q.hb, Q.hk, Q.md, Q.pc, Q.raw, Q.words, Q.dty, Q.uniq⟩
   rcases hcase with ⟨-, rfl, h3⟩ | ⟨rfl, rfl, -⟩
   · exact .inr ⟨b, kb, sb, ds, us, Q, h3⟩
   -- a `ReRaise`
