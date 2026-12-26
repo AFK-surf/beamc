@@ -129,7 +129,7 @@ theorem certifiedMode_lifts :
 /-- **A certified build mode**: the three tests a run's stages make of the mode outside the selection
 check (`compile_program_with`'s `mode & CERTIFIED`, `lower_program_mode`'s `mode & CERTIFIED`, the
 lifter's `mode & CERTIFIED_BUILD == CERTIFIED_BUILD`).
-`certifiedMode` (strict selection check) and the CUT mode (`Top/CutStmt.lean`, Route B's check) are
+`certifiedMode` (strict selection check) and the CUT mode (`cutMode`, `Top/General.lean`, Route B's check) are
 both; every front-end fact of a run reads the mode only through these, and the selection facts it
 reads are given at either check (`ImageFuns.sel_header`). -/
 class CertMode (mode : Std.U64) : Prop where

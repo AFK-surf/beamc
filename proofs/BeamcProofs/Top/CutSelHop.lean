@@ -20,7 +20,7 @@ import BeamcProofs.Top.MachSimOfRuns
 
 `composeCut_all` proves `Stmt.composeCut`, whose own premises (the loader clause and R-RT-FETCH-COMMUTE among them)
 stay, and `endToEndCut_all` the headline for the CUT build, `Stmt.endToEndCut`, with `openCut_all`
-(`Top/CutFront.lean`). `Stmt.endToEnd` does not mention either yet.
+(`Top/CutFront.lean`). It is the second conjunct of `endToEnd_all` (`Top/Headline.lean`).
 -/
 
 open Aeneas Aeneas.Std
@@ -201,7 +201,7 @@ theorem composeCut_all : Stmt.composeCut :=
     (fun _ _ _ _ _ _ _ _ _ _ _ run env agrees _ law => heapAheadX86_cut run env agrees law)
     (fun _ _ _ _ _ _ _ _ _ _ _ run parts env agrees _ law => selHopX86_cut run parts.lowLinks env agrees law)
 
-/-- **The headline for the CUT build** (`SCOPE-CUTSWITCH`): its stage interfaces `CutObligations`, proved. -/
+/-- **The headline for the CUT build**: its stage interfaces `CutObligations`, proved. -/
 theorem endToEndCut_all : Stmt.endToEndCut :=
   endToEndCut_of_obligations ⟨openCut_all, composeCut_all⟩
 
