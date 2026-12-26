@@ -74808,158 +74808,6 @@ def mach.sel_make_fun
         Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
     ok (r1, s)
 
-/-- [beamc_core::mach::block_has_recv_peek]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-@[rust_loop_body]
-def mach.block_has_recv_peek_loop.body
-  (b : ssa.SsaBlock) (i : Std.Usize) (found : Bool) :
-  Result (ControlFlow (Std.Usize × Bool) Bool)
-  := do
-  let i1 := alloc.vec.Vec.len b.instrs
-  if i < i1
-  then
-    let si ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaInstr)
-        b.instrs i
-    let b1 ←
-      match si with
-      | ssa.SsaInstr.ConstSmall _ _ => ok false
-      | ssa.SsaInstr.ConstAtom _ _ => ok false
-      | ssa.SsaInstr.ConstNil _ => ok false
-      | ssa.SsaInstr.ConstFloatBits _ _ => ok false
-      | ssa.SsaInstr.BoxI64 _ _ => ok false
-      | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
-      | ssa.SsaInstr.Add _ _ _ _ => ok false
-      | ssa.SsaInstr.Sub _ _ _ _ => ok false
-      | ssa.SsaInstr.Mul _ _ _ _ => ok false
-      | ssa.SsaInstr.IntDiv _ _ _ _ => ok false
-      | ssa.SsaInstr.IntRem _ _ _ _ => ok false
-      | ssa.SsaInstr.CmpEq _ _ _ => ok false
-      | ssa.SsaInstr.CmpLt _ _ _ => ok false
-      | ssa.SsaInstr.MakeTuple _ _ _ => ok false
-      | ssa.SsaInstr.TupleGet _ _ _ => ok false
-      | ssa.SsaInstr.MakeCons _ _ _ => ok false
-      | ssa.SsaInstr.ConsHead _ _ => ok false
-      | ssa.SsaInstr.ConsTail _ _ => ok false
-      | ssa.SsaInstr.CallDirect _ _ _ _ => ok false
-      | ssa.SsaInstr.CallBif _ _ _ _ _ => ok false
-      | ssa.SsaInstr.CallApply _ _ _ _ _ => ok false
-      | ssa.SsaInstr.Send _ _ _ _ => ok false
-      | ssa.SsaInstr.RecvPeek _ _ => ok true
-      | ssa.SsaInstr.RecvWait _ _ => ok false
-      | ssa.SsaInstr.RecvRemove => ok false
-      | ssa.SsaInstr.RedsCheck _ => ok false
-      | ssa.SsaInstr.HeapCheck _ => ok false
-      | ssa.SsaInstr.Line _ => ok false
-      | ssa.SsaInstr.ConstLiteral _ _ => ok false
-      | ssa.SsaInstr.MakeFun _ _ _ => ok false
-      | ssa.SsaInstr.CallFun _ _ _ _ => ok false
-      | ssa.SsaInstr.Prim _ _ _ _ => ok false
-    let found1 ← if b1
-                   then ok true
-                   else ok found
-    let i2 ← i + 1#usize
-    ok (cont (i2, found1))
-  else ok (done found)
-
-/-- [beamc_core::mach::block_has_recv_peek]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-@[rust_loop]
-def mach.block_has_recv_peek_loop
-  (b : ssa.SsaBlock) (i : Std.Usize) (found : Bool) : Result Bool := do
-  loop
-    (fun (i1, found1) => mach.block_has_recv_peek_loop.body b i1 found1)
-    (i, found)
-
-/-- [beamc_core::mach::block_has_recv_peek]:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-@[reducible]
-def mach.block_has_recv_peek (b : ssa.SsaBlock) : Result Bool := do
-  mach.block_has_recv_peek_loop b 0#usize false
-
-/-- [beamc_core::mach::recv_wait_ignores_messages]: loop body 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-@[rust_loop_body]
-def mach.recv_wait_ignores_messages_loop.body
-  (v : alloc.vec.Vec ssa.SsaBlock) (start_b : Std.Usize) (cur : Std.Usize)
-  (steps : Std.Usize) (loops_without_peek : Bool) (done1 : Bool) :
-  Result (ControlFlow (Std.Usize × Std.Usize × Bool × Bool) Bool)
-  := do
-  if done1
-  then ok (done loops_without_peek)
-  else
-    let i := alloc.vec.Vec.len v
-    if steps < i
-    then
-      let steps1 ← steps + 1#usize
-      let sb ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          ssa.SsaBlock) v cur
-      match sb.term with
-      | ssa.SsaTerm.Return _ =>
-        ok (cont (cur, steps1, loops_without_peek, true))
-      | ssa.SsaTerm.Jump target _ =>
-        let next ← lift (UScalar.cast .Usize target)
-        if next = start_b
-        then ok (cont (cur, steps1, true, true))
-        else
-          let i1 := alloc.vec.Vec.len v
-          if next < i1
-          then
-            let sb1 ←
-              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                ssa.SsaBlock) v next
-            let b ← mach.block_has_recv_peek sb1
-            if b
-            then ok (cont (cur, steps1, loops_without_peek, true))
-            else ok (cont (next, steps1, loops_without_peek, done1))
-          else ok (cont (cur, steps1, loops_without_peek, true))
-      | ssa.SsaTerm.Branch _ _ _ _ _ =>
-        ok (cont (cur, steps1, loops_without_peek, true))
-      | ssa.SsaTerm.TailCallDirect _ _ =>
-        ok (cont (cur, steps1, loops_without_peek, true))
-      | ssa.SsaTerm.Raise _ _ =>
-        ok (cont (cur, steps1, loops_without_peek, true))
-      | ssa.SsaTerm.Unreachable =>
-        ok (cont (cur, steps1, loops_without_peek, true))
-      | ssa.SsaTerm.Switch _ _ _ _ _ =>
-        ok (cont (cur, steps1, loops_without_peek, true))
-      | ssa.SsaTerm.TailCallApply _ _ _ =>
-        ok (cont (cur, steps1, loops_without_peek, true))
-      | ssa.SsaTerm.TailCallFun _ _ =>
-        ok (cont (cur, steps1, loops_without_peek, true))
-      | ssa.SsaTerm.TailCallBif _ _ _ =>
-        ok (cont (cur, steps1, loops_without_peek, true))
-    else ok (done loops_without_peek)
-
-/-- [beamc_core::mach::recv_wait_ignores_messages]: loop 0:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-@[rust_loop]
-def mach.recv_wait_ignores_messages_loop
-  (v : alloc.vec.Vec ssa.SsaBlock) (start_b : Std.Usize) (cur : Std.Usize)
-  (steps : Std.Usize) (loops_without_peek : Bool) (done1 : Bool) :
-  Result Bool
-  := do
-  loop
-    (fun (cur1, steps1, loops_without_peek1, done2) =>
-      mach.recv_wait_ignores_messages_loop.body v start_b cur1 steps1
-      loops_without_peek1 done2)
-    (cur, steps, loops_without_peek, done1)
-
-/-- [beamc_core::mach::recv_wait_ignores_messages]:
-    Source: 'crates/beamc-core/src/mach.rs' -/
-def mach.recv_wait_ignores_messages
-  (f : ssa.SsaFunction) (start_b : Std.Usize) : Result Bool := do
-  let sb ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.SsaBlock)
-      f.blocks start_b
-  let b ← mach.block_has_recv_peek sb
-  if b
-  then ok false
-  else
-    mach.recv_wait_ignores_messages_loop f.blocks start_b start_b 0#usize false
-      false
-
 /-- [beamc_core::mach::sel_box]:
     Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.sel_box
@@ -75656,13 +75504,10 @@ def mach.sel_recv_wait
   let (sp, s1) ← mach.next_safepoint s
   match timeout with
   | none =>
-    let b ← mach.recv_wait_ignores_messages s1.f s1.cur_b
-    let ignore_msgs ← lift (UScalar.cast_fromBool .U64 b)
     let s2 ←
       lift (Array.to_slice
-        (Array.make 3#usize [
-          mach.RtArg.Ctx, mach.RtArg.Imm beamc_core.abi.TERM_THE_NON_VALUE, mach.RtArg.Imm
-          ignore_msgs
+        (Array.make 2#usize [
+          mach.RtArg.Ctx, mach.RtArg.Imm beamc_core.abi.TERM_THE_NON_VALUE
           ]))
     let (r, s3) ← mach.call_rt s1 mach.RtSym.RecvWait s2 sp
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
@@ -75687,13 +75532,8 @@ def mach.sel_recv_wait
     match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
       let targ ← mach.rt_val s1 t
-      let b1 ← mach.recv_wait_ignores_messages s1.f s1.cur_b
-      let ignore_msgs ← lift (UScalar.cast_fromBool .U64 b1)
       let s2 ←
-        lift (Array.to_slice
-          (Array.make 3#usize [
-            mach.RtArg.Ctx, targ, mach.RtArg.Imm ignore_msgs
-            ]))
+        lift (Array.to_slice (Array.make 2#usize [ mach.RtArg.Ctx, targ ]))
       let (r1, s3) ← mach.call_rt s1 mach.RtSym.RecvWait s2 sp
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
       match cf1 with
