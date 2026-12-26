@@ -375,6 +375,23 @@ it already gives to a malformed tag), with an OTP 29.1.2 probe of what OTP does 
 refusal changes only programs that send a fun as an `inet` send tag. On hello88 the path is not
 reached (`hello`'s one `port_command` is on the `inet_gethost` spawn port, not on an `inet` driver
 port).
+Tenth batch (`hd/1`, `self/0`; lead 12-26). Read for both: it writes no `pending_exit`, sets no heap limit and
+fetches no signals (`bifKeepsExit`, above), puts none in its caller's queue, allocates nothing and does not
+yield. The certified build calls both (`mach/inline_bif.rs` `inline_call`, `no_tables`); the default build has them inline. Probe evidence: `cuthd.S`
+(`cutrt.sh`, a certified image) and `sfrows.erl` `bif_direct_rows10/0` (a default build, so only the calls it does not
+have inline: `self/0` and the raising `hd/1`); answers against OTP 29.1.2: `oracle_world`.
+* `erlang:hd/1` (`b_hd`): the head of a non-empty list, **the word in the cell, not a copy**, so a term the argument
+  already reaches; `badarg` for any other term. In the pure table (`pureBif`), as the bitwise operations: `Runtime.bifStep`
+  gives `inlineBifOutcome`, asks no oracle, the world stays and there is no `evBif`.
+* `erlang:self/0` (`b_self`): the caller's own pid, set at its spawn and written by nothing after; never raised.
+**beamrt answers both without entering its OS stack.** `beamrt_call_bif_direct` (`asm_ctx.rs`) has paths of its own for them,
+taken when no collection is pending (`heap_top ≠ heap_limit`) and no NIF replaces a function of the module: `self/0` loads
+`ctx.pid`, `hd/1` of a cons loads the head; `hd/1` of another term goes on to the common path and raises there. These paths
+return the same word as `b_self` and `b_hd`, charge one reduction in the pinned register, write no memory (no `ctx` word, no
+heap word, nothing on the stack or below SP), do not collect, raise or suspend, and change caller-saved registers only,
+which is less than the row allows (`osBodyRow`). They do not pass `R-RT-BIF-GATE`, which admits both; nor do the thunk's
+three other paths of this kind in a certified image, `=:=/2`, `=/=/2` and a short `length/1`, admitted too. In a certified
+image the thunk sends every other key to the common path, and so to the gate.
 -/
 namespace BeamcProofs.Spec
 
@@ -396,7 +413,7 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "length", 1), ("erlang", "integer_to_list", 1),
     ("erlang", "--", 2), ("erlang", "bsl", 2), ("erlang", "bsr", 2), ("erlang", "div", 2),
     ("maps", "merge", 2), ("lists", "keymember", 3), ("erlang", "binary_to_list", 1),
-    ("erlang", "list_to_binary", 1)]
+    ("erlang", "list_to_binary", 1), ("erlang", "hd", 1), ("erlang", "self", 0)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where

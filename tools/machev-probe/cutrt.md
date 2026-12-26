@@ -14,7 +14,8 @@ production build's images (`run.sh`). x86-64 only.
 Run 51777054817 (2026-12-25), on main `d4d0fd288`; the lines of `cutcmp`: run 51930169330 (2026-12-26), on main
 `e6cbd4594` with `BifCmp` admitted (#2406); the lines of `cutord`: run 52010362012 (2026-12-26), on the change that admits
 `is_lt` and `is_ge` (#2429); the lines of `cutalloc`, `cutyield` and `cutint`: run 52016344428 (2026-12-26), on the change that
-admits `call_ext` (`8deb9a23a`). Calls are the ones compiled code makes.
+admits `call_ext` (`8deb9a23a`). The `cuthd`
+lines: run 52019604831, 12-26. Calls are the ones compiled code makes.
 
 | entry | strict | `--cut-switch` | program |
 |---|---|---|---|
@@ -31,11 +32,13 @@ admits `call_ext` (`8deb9a23a`). Calls are the ones compiled code makes.
 | `CallBifDirect` | refused | 1, 1 | `cutexit` (`erlang:exit/1`, raising to a frame) |
 | `CallBifDirect` | refused | 602, 602 | `cutyield` (nine builtins on lists and bytes, returning into the middle of a function) |
 | `CallBifDirect` | refused | 515, 515 | `cutint` (five builtins on large integers, the same) |
+| `CallBifDirect` | refused | 3, 3 | `cuthd` (`self/0`, `hd/1` of a list, `hd/1` of an atom, raising `badarg`) |
 | `ApplyMfaPacked` | 1, 1 | 1, 1 | `cutpacked` (`erlang:display/1`) |
 | `ApplyMfaPacked` | refused | 1, 1 | `cutret` (the same, returning to a frame) |
 | `ApplyMfaPacked` | refused | 64, 64 | `cutheap` (`erlang:get_module_info/2`, returning to a frame) |
 | `ApplyMfaPacked` | refused | 70, 70 | `cutdeep` (the same, with six lists live in the frames) |
 | `ApplyMfaPacked` | refused | 1, 1 | `cutbad` (the same builtin, raising `badarg` to a frame) |
+| `ApplyMfaPacked` | refused | 1, 1 | `cuthd` (`erlang:get_module_info/2`, for the list) |
 | `ApplyMfaPacked` | refused | 1, 0 | `cutrows`, `cutalloc`, `cutyield`, `cutint` (`erlang:halt/2`), each |
 | `ApplyMfaPacked` | refused | 6, 5 | `cutcmp` (`erlang:get_module_info/2` 5 times, `erlang:halt/2`) |
 | `ApplyMfaPacked` | refused | 3, 2 | `cutord` (the same: twice, `erlang:halt/2`) |
@@ -55,6 +58,12 @@ ends in it and is called from a frame, which holds a value in every call but the
 `cutbad` by the packed one (class error). The clauses are the same, C9 on the reason in place of the result. The frame there has
 no handler, so the code leaves it. **A raise into a handler of the calling function is not measured**: no build takes one
 (`cuttry`; `CERTIFIED_OPCODES` has no `try`), though the cut checker has rules for its exception edge.
+
+**The thunk's own paths.** `beamrt_call_bif_direct` answers `self/0` and `hd/1` of a cons by itself. In `cuthd` both calls
+returned with ctx as it was, `saved_pc` included, which the common path writes (as at `hd/1` of the atom). The program is
+assembly, for it calls the two as a function's last call, which erlc writes as a `bif` instruction and a return. `cutrt.py`
+asks for exactly one result of `self/0` and two of `hd/1` (`NAMED_CALLS`; exit 2), so a wrong `badarg` for the list, which ends the program
+a call early, is seen. That the two returned the right word is not asked here: `asm_ctx.rs`'s unit test has it.
 
 **A full heap (`GcAlloc`).** `cutalloc` puts tuples and lists on the heap until compiled code's own check for room fails, while six
 terms made before are held in a frame and in callee-saved registers. All 3 calls collected and returned. C21 compared the roots
