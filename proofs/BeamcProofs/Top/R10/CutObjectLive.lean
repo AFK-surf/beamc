@@ -22,9 +22,9 @@ resumes at the op after the call and the instance does not stop. So
 ## What it does not show
 
 * The model stops at the object's other three runtime calls: `beamrt_grow_stack_thunk` (60, `f/1`'s stack check),
-  `beamrt_raise_thunk` (145) and `beamrt_call_bif_direct` (201, `monotonic_time/0`), and at an `apply_mfa_packed` entry
+  `beamrt_raise_thunk` (145) and `beamrt_call_bif_direct` (201, `monotonic_time/1`), and at an `apply_mfa_packed` entry
   whose call is not `get_module_info/1`, whose argument is not an immediate, or where the heap has no room for the result.
-  Those rows are not shown satisfiable by a return on this object.
+  `CutObjectReturns` has a model that returns from those three calls too.
 * The entry states are chosen; that a run from the boot reaches them is not shown. That is so on the F0 object too
   (`ThunkReturnLive.loadsImage_live_nondegenerate`).
 * The model is not beamrt; what beamrt does is `CUT-RT-EVIDENCE`'s. Nothing arrives in its world, which has one state.
@@ -79,7 +79,7 @@ theorem liveObj_r10 : LiveObj objR10 672 where
 noncomputable def runtimeR10Live : Runtime Unit :=
   { runtimeR10 with invokeBif := fun w req => (gmiOut (req.args.headD .nil), w) }
 
-theorem liveRt_r10 : LiveRt objR10 runtimeR10Live := ⟨rfl, rfl, fun _ _ _ _ => rfl⟩
+theorem liveRt_r10 : LiveRt objR10 runtimeR10Live := ⟨rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl⟩
 
 theorem runtimeR10Live_agrees : RuntimeAtomsAgree objR10.atoms runtimeR10Live where
   erlang := runtimeR10_agrees.erlang
