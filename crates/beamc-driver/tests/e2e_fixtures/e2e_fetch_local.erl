@@ -128,6 +128,9 @@ main() ->
         {list_to_binary_1, fun() -> list_to_binary(id([1, [<<2, 3>>, []] | <<4>>])) end},
         {list_to_binary_1_bad, fun() -> list_to_binary(id([1, 256])) end},
         {list_to_binary_1_long, fun() -> list_to_binary(lists:duplicate(id(200000), 7)) end},
+        {hd_1, fun() -> erlang:hd(id([{h, large(40, #{})}, 2])) end},
+        {hd_1_badarg, fun() -> erlang:hd(id([])) end},
+        {self_0, fun() -> erlang:self() end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the

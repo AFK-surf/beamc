@@ -71,6 +71,9 @@ pub(super) fn finish_result(s: &mut Sel, dest: ResultDest, reg: u8) -> Result<()
     }
 }
 
+/// The inline form of a builtin call, if it has one. The certified build (`no_tables`) calls `self/0` and `hd/1`: they are
+/// admitted builtins, and the inline forms read `NIF_MODULES_PTR` (`check_nif_override`), which the certificate checkers
+/// refuse. The others stay inline there too, since none of them is admitted.
 fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<InlineCall> {
     if s.compact_cold {
         return None;
@@ -78,8 +81,20 @@ fn inline_call(s: &Sel, module: u32, function: u32, arity: usize) -> Option<Inli
     let Some(module) = s.prog.atom_table.get(module as usize) else { return None };
     let Some(function) = s.prog.atom_table.get(function as usize) else { return None };
     match (module.as_str(), function.as_str(), arity) {
-        ("erlang", "self", 0) => Some(InlineCall::SelfPid),
-        ("erlang", "hd", 1) => Some(InlineCall::Hd),
+        ("erlang", "self", 0) => {
+            if s.no_tables {
+                None
+            } else {
+                Some(InlineCall::SelfPid)
+            }
+        }
+        ("erlang", "hd", 1) => {
+            if s.no_tables {
+                None
+            } else {
+                Some(InlineCall::Hd)
+            }
+        }
         ("erlang", "tl", 1) => Some(InlineCall::Tl),
         ("erlang", "not", 1) => Some(InlineCall::Not),
         ("erlang", "map_size", 1) | ("maps", "size", 1) => Some(InlineCall::MapSize),
@@ -1181,6 +1196,18 @@ mod tests {
         tail: bool,
         compact_cold: bool,
     ) -> Vec<MachOp> {
+        select_bif_mode(target, mod_name, fun_name, arity, tail, compact_cold, false)
+    }
+
+    fn select_bif_mode(
+        target: Target,
+        mod_name: &str,
+        fun_name: &str,
+        arity: usize,
+        tail: bool,
+        compact_cold: bool,
+        certified: bool,
+    ) -> Vec<MachOp> {
         let mut atom_table = vec![
             String::from("false"),
             String::from("true"),
@@ -1247,9 +1274,32 @@ mod tests {
             on_load: vec![],
             records: vec![],
         };
-        select_function(&prog, 0, target, &[], &[false], compact_cold)
+        select_function_mode(&prog, 0, target, &[], &[false], compact_cold, 0, certified)
             .expect("select")
             .ops
+    }
+
+    /// The certified build calls `self/0` and `hd/1` directly and does not read `NIF_MODULES_PTR` for them. What it
+    /// does not admit stays inline (`tl/1`, as in the default build).
+    #[test]
+    fn the_certified_build_calls_self_and_hd() {
+        let direct = NativeThunk::CallBifDirect.func_id();
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            for tail in [false, true] {
+                for (name, arity) in [("self", 0), ("hd", 1)] {
+                    let ops = select_bif_mode(target, "erlang", name, arity, tail, false, true);
+                    let calls = ops.iter().filter(|op| matches!(**op, MachOp::CallFunc { func, .. } if func == direct));
+                    assert_eq!(calls.count(), 1, "{name} {target:?} tail={tail}: {ops:?}");
+                    let inline = ops.iter().any(|op| {
+                        matches!(*op, MachOp::Load { off, .. }
+                            if off == NIF_MODULES_PTR || off == CTX_OFF_PID || off == -(TAG_PRIMARY_LIST as i32))
+                    });
+                    assert!(!inline, "{name} {target:?} tail={tail}: {ops:?}");
+                }
+                let certified = select_bif_mode(target, "erlang", "tl", 1, tail, false, true);
+                assert_eq!(certified, select_bif(target, "erlang", "tl", 1, tail, false), "tl {target:?} tail={tail}");
+            }
+        }
     }
 
     #[test]

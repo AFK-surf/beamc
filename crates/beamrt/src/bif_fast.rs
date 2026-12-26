@@ -179,13 +179,6 @@ pub(crate) extern "C" fn fast_leaf_direct(
                 0
             }
         }
-        161 => {
-            if a.is_cons() {
-                a.head().0
-            } else {
-                0
-            }
-        }
         162 => {
             if a.is_cons() {
                 a.tail().0

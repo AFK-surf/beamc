@@ -1273,7 +1273,7 @@ fn builtins_answer_through_the_thunks() {
         let far = crate::term::make_ext_pid(p, crate::atom!("far@host"), 1, 0, 1);
         let two = heap::make_list(p, &[Eterm::small(1), object]);
         let (bytes, byte_list) = (heap::make_binary(p, &[1, 2]), heap::make_list(p, &[1, 2].map(Eterm::small)));
-        let cases: [Case; 70] = [
+        let cases: [Case; 73] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1346,6 +1346,9 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "binary_to_list", vec![Eterm::OK], Err((error, "badarg"))),
             ("erlang", "list_to_binary", vec![byte_list], Ok("<<1,2>>")),
             ("erlang", "list_to_binary", vec![two], Err((error, "badarg"))),
+            ("erlang", "hd", vec![heap::make_list(p, &[Eterm::small(6)])], Ok("6")),
+            ("erlang", "hd", vec![Eterm::NIL], Err((error, "badarg"))),
+            ("erlang", "self", vec![], Ok("the caller")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1390,7 +1393,12 @@ fn builtins_answer_through_the_thunks() {
                 Ok(expected) => {
                     assert_eq!(status, exports::xret_addr() as u64, "{name}");
                     for (answer, exception) in direct.into_iter().chain([applied]) {
-                        assert!(if expected == "_" { answer.is_small() } else { show(answer) == expected }, "{name}: {}", show(answer));
+                        let as_expected = match expected {
+                            "_" => answer.is_small(),
+                            "the caller" => answer == p.pid(),
+                            _ => show(answer) == expected,
+                        };
+                        assert!(as_expected, "{name}: {}", show(answer));
                         assert_eq!(exception.0, abi::EXC_NONE);
                     }
                 }
@@ -2561,6 +2569,13 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "bor", |_| vec![Eterm::OK, Eterm::small(1)]),
     ("erlang", "bxor", |p| vec![heap::make_int_i128(p, 1 << 100), Eterm::small(-1)]),
     ("erlang", "bxor", |p| vec![heap::make_float(p, 1.0), Eterm::small(1)]),
+    // A term on the heap; what is no list with a head.
+    ("erlang", "hd", |p| {
+        let head = heap::make_tuple(p, &[Eterm::OK, Eterm::small(3)]);
+        vec![heap::make_list(p, &[head, Eterm::small(4)])]
+    }),
+    ("erlang", "hd", |_| vec![Eterm::NIL]),
+    ("erlang", "self", |_| vec![]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -2576,7 +2591,7 @@ const ORDER: &str = "BEAMRT_COMMUTE";
 /// The builtins, admitted or next to be, that raise for no argument: each other admitted one has a case that does.
 const NEVER_RAISE: &[(&str, &str, &str)] =
     &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2"),
-      ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"),
+      ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"), ("erlang", "self", "0"),
       ("erlang", "=:=", "2"), ("erlang", "=/=", "2")];
 
 /// `[{ok, 1}, {ok, 2}, {ok, 3} | tail]`.
