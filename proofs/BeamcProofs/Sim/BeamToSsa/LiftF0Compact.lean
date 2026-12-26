@@ -20,7 +20,7 @@ variable {direct made : ssa.FuncId → Nat → Prop}
 
 /-- The primitives an F0 row may call (`Prim d op args none`): a whitelist, one line per
 `PrimOp`. `NifStart` is the `-nifs` stub's check (`lift_nif_start`, NIFSTART-ADMIT); `Cmp` is a
-comparison (`is_eq_exact`, 43) and the tests are `is_integer` … `is_boolean`, `test_arity` and
+comparison (39–44) and the tests are `is_integer` … `is_boolean`, `test_arity` and
 `is_tagged_tuple`; their `Branch` is the block's terminator. -/
 def F0Prim : ssa.PrimOp → Prop
   | .NifStart => True
@@ -32,7 +32,7 @@ def F0Prim : ssa.PrimOp → Prop
 result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call.
 A closure creation (`make_fun3`, 171) meets `made` (callee, capture count), and a non-tail
 closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a row too; a caller that
-needs nothing of closure creations takes `fun _ _ => True`. A comparison (`is_eq_exact`, 43) is a row
+needs nothing of closure creations takes `fun _ _ => True`. A comparison (39 to 44) is a row
 with no exception edge; its `Branch` is the block's terminator. List cells and tuples are built
 (`put_list`, `put_tuple2`) and read (`get_list`, `get_hd`, `get_tl`, `get_tuple_element`). -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
