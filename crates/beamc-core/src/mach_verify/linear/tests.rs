@@ -358,7 +358,7 @@ fn every_template_is_exercised() {
         // builtin with a direct key (none in F0 yet).
         let l = super::table::form_label(k);
         // `tail_direct` is exercised by `local_tail_calls_are_accepted`.
-        // `make_fun` / `tail_fun`: reachable once their rows are admitted (`U-RT-FUN-ROWS`);
+        // `make_fun` needs a program with a closure; `tail_fun` is reachable once `ApplyFun` is admitted (`U-RT-FUN-ROWS`);
         // `const_lit` by `pointer_literals_are_walked` (a literal program).
         // `cons_get` by `cons_cells_are_read` (a cons program), `switch` by `switches_are_walked`.
         if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" && l != "make_fun" && l != "tail_fun" && l != "const_lit" && l != "cons_get" && l != "switch" {
@@ -1845,7 +1845,7 @@ fn push_u64_matches_display() {
 /// `table::RT_ENTRIES` is exactly `MachEv.entryOf` in the Lean model, row by row: key, kind,
 /// footprint, collects, ctx writes, suspends, may-exit, admitted (the certified build's column:
 /// the rows of the ABI table do not read it; `EncodeVerify.Relocs.CertifiedRtName` reads it from the
-/// extracted table, and `certifiedRtName_seven` lists the admitted rows).
+/// extracted table, and `certifiedRtName_eight` lists the admitted rows).
 #[test]
 fn rt_entries_match_the_lean_table() {
     use super::table::*;
@@ -1969,7 +1969,7 @@ fn rt_entries_match_the_lean_table() {
 /// The table's own invariants (v2.1): keys are distinct; every footprint is within the certified
 /// one; a `Spec` kind does not suspend; an admitted row is one the certified templates call
 /// (today exactly `Yield`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`) or one only
-/// the cut route accepts (`GcAlloc`, `BifCmp`).
+/// the cut route accepts (`GcAlloc`, `MakeFun`, `BifCmp`).
 #[test]
 fn rt_entries_invariants() {
     use super::table::*;
@@ -2008,7 +2008,7 @@ fn rt_entries_invariants() {
         assert!(!call_suspends(direct, *b));
     }
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::BifCmp]);
+    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::BifCmp]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,
@@ -2537,22 +2537,24 @@ fn switches_outside_the_rule_are_refused() {
 
 /// META-LOAD trusts that the runtime builds no local fun naming a function outside the program.
 /// Two places build one: `beamrt_make_fun`, and the decoder of the external term format, which gives
-/// a fun it does not know a descriptor with no code (`program::resolve_fun_entry`). A certified image
-/// reaches neither: the rows below are not admitted, and the one admitted builtin that decodes,
-/// `erlang:get_module_info/1,2`, decodes attribute terms that `reflection_etf::allowed` let in. Before
-/// `MakeFun`, or a builtin or NIF that decodes the format, is admitted, or `reflection_etf` allows a
-/// fun, a check of the funs the runtime builds has to exist (V5 and Fable, 12-22). A builtin that
+/// a fun it does not know a descriptor with no code (`program::resolve_fun_entry`). In a certified
+/// image both end the instance instead of naming one the program does not have
+/// (`certified::gate_local_fun`, #2409). A certified image reaches the first (`MakeFun` is admitted,
+/// on the cut route) and not the second: the one admitted builtin that decodes,
+/// `erlang:get_module_info/1,2`, decodes attribute terms that `reflection_etf::allowed` let in. For the
+/// decoder the gate stops more than that (`U-LOAD-ENTRY`), so before a builtin or NIF that decodes the
+/// format is admitted, or `reflection_etf` allows a fun, that has to be settled. A builtin that
 /// returns a value kept in the world builds none. The names below are the ones that decode today (`prim_inet:send/2,3`, which
 /// decodes too, is in `certified_shadowed_is_derived_and_not_admitted`); a new one is caught by
 /// `f0Builtins_sub_applyFreeBasis` (`Spec/ApplyFree.lean`), which fails to build for any builtin
 /// admitted without a basis.
 #[test]
-fn nothing_that_makes_a_local_fun_is_admitted() {
+fn make_fun_alone_makes_a_local_fun() {
     use super::table::{f0_builtin, rt_row};
     use crate::abi_names::native_thunk::NativeThunk;
-    for k in [NativeThunk::MakeFun, NativeThunk::ApplyFun] {
-        assert!(!rt_row(k).expect("a row").admitted, "{k:?}");
-    }
+    assert!(rt_row(NativeThunk::MakeFun).expect("a row").admitted);
+    // It calls one: the closures a program makes are not applied in a certified image yet.
+    assert!(!rt_row(NativeThunk::ApplyFun).expect("a row").admitted);
     let decoders = [
         ("erlang", "binary_to_term", 1),
         ("erlang", "binary_to_term", 2),

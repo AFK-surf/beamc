@@ -268,6 +268,8 @@ theorem runsOwe (A : ProgData low machProg certs sigs env src none D W) (s0 : Ma
     (bifKeys_of linked A rfl names)
     (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl names)
     bifLink
+    (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw)
+      fun _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
     (fun _ _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
     s0 σ0 b Runtime.arrivalWitness_fetchCommute
 
