@@ -1,7 +1,10 @@
-"""cutrt.py's reading of what C16 / C17 and C29 did not decide, on check.py's own lines for the funs and the comparisons. No gdb: run.sh and cutrt.sh run it."""
+"""cutrt.py's reading of what C16 / C17, C29 and, for GcAlloc, C18 / C21 did not decide, on check.py's own lines, and its summary. No gdb: run.sh and cutrt.sh run it."""
 import collections
+import contextlib
+import io
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check  # noqa: E402
@@ -80,10 +83,54 @@ for name, program, text, want in CMPS + [("a program without comparisons", "cutr
     got = cutrt.cmps_not_decided(program, text or "", collections.Counter({} if text is None else {"rt.BifCmp": 4}))
     if len(got) != want:
         print("FAIL C29, %s: %r, not %d" % (name, got, want)); bad += 1
+# C18's and C21's lines of GcAlloc, check.py's words: (slots, registers, moved, undecided, truncated), (calls, undecided, truncated, incomplete)
+GC = ("- C21 rt.GcAlloc at its calls that collected: stack slots %d, registers %d; at all its calls: moved %d, undecided %d, truncated %d\n"
+      "- C18 rt.GcAlloc         calls %d  stack words compared 90  root-slot writes 4 (in 1 calls)  undecided %d  truncated %d  chain-incomplete %d  red 0\n")
+ROOTS, STACK = (4, 3, 5, 0, 0), (3, 0, 0, 0)
+GCS = [("decided", GC % (ROOTS + STACK), 3, 1, 0), ("no call", "", 0, 0, 0), ("no call collected", GC % (ROOTS + STACK), 3, 0, 1),
+       ("a call that did not return", GC % (ROOTS + (2, 0, 0, 0)), 2, 1, 2), ("no lines", "", 3, 1, 1),
+       *(("C21, column %d" % i, GC % (ROOTS[:i] + (int(i > 2),) + ROOTS[i + 1:] + STACK), 3, 1, 1) for i in range(5)),
+       *(("C18, column %d" % i, GC % (ROOTS + STACK[:i] + (1,) + STACK[i + 1:]), 3, 1, 1) for i in range(4))]
+for name, text, returned, collected, want in GCS:
+    c = collections.Counter({} if name == "no call" else {"rt.GcAlloc": 3})
+    got = cutrt.gc_not_decided(text, c, collections.Counter({"rt.GcAlloc": returned}), collected)
+    if len(got) != want:
+        print("FAIL GcAlloc, %s: %r, not %d" % (name, got, want)); bad += 1
+for name, roots, collected, want in (("none collected", (0, 0, 0, 0, 0), 0, 0), ("a root not read", (0, 0, 0, 1, 0), 1, 1)):
+    got = cutrt.gc_not_decided(GC % (roots + STACK), collections.Counter({"rt.GcAlloc": 3}), collections.Counter({"rt.GcAlloc": 3}), collected, False)
+    if len(got) != want:
+        print("FAIL GcAlloc of another program, %s: %r, not %d" % (name, got, want)); bad += 1
+# a program of SWITCHED: C11's line (each builtin switched out in a call), and C9's and C21's undecided
+C11 = "- C11 admitted builtins that yield part-way (calls switched out, of them with a signal fetch meanwhile): %s; processes ended by an exit meanwhile: 0\n"
+C9 = "- thunk.bifDirect        events     22  no-return    0  hard-failures 0  csr-moved-as-root 0  c9-results 22 (undecided %d)  c11 22  c10-roots 0\n"
+C21 = "- C21 roots checked: stack slots 1 (at a call that collected 1), kept outside the evacuated block 0, undecided %d; raw heap pointers 0\n"
+ok = lambda ms: C11 % (", ".join("%s 2 (0)" % m for m in ms) or "none") + C9 % 0 + C21 % 0
+OUT = [("no lines", "cutint", "", len(cutrt.SWITCHED["cutint"]) + 2), ("another program", "cutheap", "", 0),
+       ("a result", "cutint", ok(cutrt.SWITCHED["cutint"]).replace(C9 % 0, C9 % 1), 1), ("a root", "cutint", ok(cutrt.SWITCHED["cutint"]).replace(C21 % 0, C21 % 1), 1),
+       *(("all of %s" % p, p, ok(ms), 0) for p, ms in cutrt.SWITCHED.items()), *(("none of %s" % p, p, ok(()), len(ms)) for p, ms in cutrt.SWITCHED.items()),
+       *(("all but %s" % m, p, ok([o for o in ms if o != m]), 1) for p, ms in cutrt.SWITCHED.items() for m in ms)]
+for name, program, text, want in OUT:
+    got = cutrt.yields_not_decided(program, text)
+    if len(got) != want:
+        print("FAIL switched out, %s: %r, not %d" % (name, got, want)); bad += 1
+# the summary: an entry that no program calls is refused only when every function of cutnot.erl that calls it is
+HEAD = "name\tmodule_info\tnarrow\tlower_rt\tselection\tunmodeled_relocs\tthunks\n"
+SUMMARY = [("refused", ["instr"], "", "refused", 0), ("one taken, one refused", ["instr", "accept"], "", "unknown", 1), ("no function", [], "", "unknown", 1),
+           ("taken and called", ["accept"], "%s\tp\tGcAlloc\tlinked\t1\t1\t0\n", "called", 0)]
+for name, narrow, called, want, status in SUMMARY:
+    with tempfile.TemporaryDirectory() as d:
+        put = lambda f, text: (open(os.path.join(d, f), "w").write(text), os.path.join(d, f))[1]
+        src = put("src", "    GcAlloc => beamrt_gc_alloc_thunk;\n")
+        table = put("tsv", "".join(called % b for b in ("strict", "cut")) if called else "")
+        cen = put("census", HEAD + "".join("cutnot:f%d/1\t0\t%s\taccept\taccept\t-\tbeamrt_gc_alloc_thunk\n" % kv for kv in enumerate(narrow)))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = cutrt.summary(table, cen, cen, src)
+        if rc != status or [l.split("\t")[2] for l in out.getvalue().splitlines()] != [want] * 2:
+            print("FAIL summary, %s: %d %r" % (name, rc, out.getvalue())); bad += 1
 # what check.py itself holds against run.sh's C16 and C17
 names = [k for c in ("C16", "C17") for k in check.OBSERVED[c][1]] + ["c17-none-undecided"]
 for k in names:
     if not cutrt.NOT_DECIDED.search(k):
         print("FAIL: %s is not read as not decided" % k); bad += 1
-print("test_cutrt: %d cases" % (len(CASES) + 14 + len(CMPS) + len(names)))
+print("test_cutrt: %d cases" % (len(CASES) + 14 + len(CMPS) + len(GCS) + 2 + len(OUT) + len(SUMMARY) + len(names)))
 sys.exit(1 if bad else 0)
