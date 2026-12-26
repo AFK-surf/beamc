@@ -292,7 +292,9 @@ pub struct Runtime {
 }
 
 /// Default idle busy-wait window before an idle scheduler parks.
-pub const DEFAULT_SPIN_US: u64 = 50;
+/// Kept short (10 us) so genuine sub-10 us wakeups avoid futex sleep/wake while multi-node
+/// and oversubscribed clusters do not burn user CPU spinning across shared cores.
+pub const DEFAULT_SPIN_US: u64 = 10;
 /// Extended handoff wait window (ns) used while a recent (<= `DIRTY_SHORT_JOB_LIMIT_NS`)
 /// dirty-CPU job is actively in flight so the returning process is picked up without a kernel
 /// futex wake. After `DIRTY_HANDOFF_HOT_SPIN_NS` of tight `spin_loop()`, the remainder uses
@@ -2275,8 +2277,8 @@ impl Scheduler {
         let mut iter = 0u32;
         let mut preempted = false;
         // During dirty-CPU handoff, switch from hot `spin_loop()` to cooperative `yield_now()`
-        // after `DIRTY_HANDOFF_HOT_SPIN_NS` (50 us, aligned with `DEFAULT_SPIN_US`), independent
-        // of any larger custom `BEAMRT_SPIN_US` so dirty waits stay cooperative.
+        // after `DIRTY_HANDOFF_HOT_SPIN_NS` (50 us), independent of any larger custom
+        // `BEAMRT_SPIN_US` so dirty waits stay cooperative.
         let hot_deadline = dirty_handoff.then_some(now + DIRTY_HANDOFF_HOT_SPIN_NS);
         let mut yield_phase = false;
         loop {

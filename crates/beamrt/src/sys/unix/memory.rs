@@ -369,6 +369,8 @@ struct SlabCarrierPool {
     first_free: usize,
     /// Exact count of carriers currently having `free_mask == u32::MAX`.
     empty_carriers: usize,
+    #[cfg(test)]
+    unmapped_carriers: usize,
 }
 
 impl SlabCarrierPool {
@@ -378,6 +380,8 @@ impl SlabCarrierPool {
             warm_stack: Vec::new(),
             first_free: 0,
             empty_carriers: 0,
+            #[cfg(test)]
+            unmapped_carriers: 0,
         }
     }
 
@@ -485,6 +489,10 @@ impl SlabCarrierPool {
                 self.warm_stack
                     .retain(|&a| (a & !SLAB_CARRIER_MASK) != carrier_base);
             }
+            #[cfg(test)]
+            {
+                self.unmapped_carriers += 1;
+            }
             return Some(carrier_base);
         }
         debug_assert_eq!(
@@ -498,12 +506,8 @@ impl SlabCarrierPool {
 
 static SLAB_POOL: Mutex<SlabCarrierPool> = Mutex::new(SlabCarrierPool::new());
 
-/// Allocates one [`SMALL_SLAB_BYTES`]-aligned 64 KiB slab carved from a 2 MiB-aligned
-/// anonymous carrier. Reuses warm LIFO spares first, then cold slots in existing partially-used
-/// carriers, and only maps a fresh 2 MiB carrier (1 VMA for 32 slabs) when all existing
-/// carriers are full.
-pub(crate) fn alloc_small_slab() -> Option<*mut u8> {
-    if let Some(ptr) = SLAB_POOL
+fn alloc_small_slab_in(pool_lock: &Mutex<SlabCarrierPool>) -> Option<*mut u8> {
+    if let Some(ptr) = pool_lock
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take_existing()
@@ -550,24 +554,16 @@ pub(crate) fn alloc_small_slab() -> Option<*mut u8> {
         );
     }
     {
-        let mut pool = SLAB_POOL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool = pool_lock.lock().unwrap_or_else(|e| e.into_inner());
         pool.insert_carrier(aligned);
     }
     Some(aligned as *mut u8)
 }
 
-/// Returns an empty slab from [`alloc_small_slab`] to its 2 MiB carrier. Up to
-/// [`SPARE_SLAB_CAP`] (4 MiB) slabs stay warm for zero-fault LIFO reuse; overflow slabs
-/// release their physical pages with `MADV_RELEASE` before becoming allocatable again so
-/// RSS drops immediately without splitting VMAs, and whole 2 MiB carriers are `munmap`ped
-/// once completely empty beyond [`SPARE_CARRIER_CAP`].
-///
-/// # Safety
-/// `ptr` came from `alloc_small_slab()` and has no remaining live references.
-pub(crate) unsafe fn free_small_slab(ptr: *mut u8) {
+unsafe fn free_small_slab_in(pool_lock: &Mutex<SlabCarrierPool>, ptr: *mut u8) {
     let addr = ptr as usize;
     let (need_madvise, unmap_base) = {
-        let mut pool = SLAB_POOL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool = pool_lock.lock().unwrap_or_else(|e| e.into_inner());
         if pool.warm_stack.len() < SPARE_SLAB_CAP {
             (false, pool.release_slot(addr, true))
         } else {
@@ -579,24 +575,77 @@ pub(crate) unsafe fn free_small_slab(ptr: *mut u8) {
     let unmap_base = if need_madvise {
         // SAFETY: `ptr` is uniquely owned and still marked allocated in its carrier.
         unsafe { libc::madvise(ptr.cast(), SMALL_SLAB_BYTES, MADV_RELEASE) };
-        let mut pool = SLAB_POOL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool = pool_lock.lock().unwrap_or_else(|e| e.into_inner());
         pool.release_slot(addr, false)
     } else {
         unmap_base
     };
     if let Some(carrier_base) = unmap_base {
-        // SAFETY: carrier was completely empty and removed from `SLAB_POOL`.
+        // SAFETY: carrier was completely empty and removed from `pool_lock`.
         unsafe { unmap_or_end(carrier_base as *mut u8, SLAB_CARRIER_BYTES) };
     }
 }
 
+/// Allocates one [`SMALL_SLAB_BYTES`]-aligned 64 KiB slab carved from a 2 MiB-aligned
+/// anonymous carrier. Reuses warm LIFO spares first, then cold slots in existing partially-used
+/// carriers, and only maps a fresh 2 MiB carrier (1 VMA for 32 slabs) when all existing
+/// carriers are full.
+pub(crate) fn alloc_small_slab() -> Option<*mut u8> {
+    alloc_small_slab_in(&SLAB_POOL)
+}
+
+/// Returns an empty slab from [`alloc_small_slab`] to its 2 MiB carrier. Up to
+/// [`SPARE_SLAB_CAP`] (4 MiB) slabs stay warm for zero-fault LIFO reuse; overflow slabs
+/// release their physical pages with `MADV_RELEASE` before becoming allocatable again so
+/// RSS drops immediately without splitting VMAs, and whole 2 MiB carriers are `munmap`ped
+/// once completely empty beyond [`SPARE_CARRIER_CAP`].
+///
+/// # Safety
+/// `ptr` came from `alloc_small_slab()` and has no remaining live references.
+pub(crate) unsafe fn free_small_slab(ptr: *mut u8) {
+    unsafe { free_small_slab_in(&SLAB_POOL, ptr) };
+}
+
+/// Isolated `SlabCarrierPool` instance for deterministic concurrency tests that verify real
+/// 2 MiB carrier packing and `munmap` reclamation without interference from parallel tests.
 #[cfg(test)]
-pub(crate) fn slab_carrier_count() -> usize {
-    SLAB_POOL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .carriers
-        .len()
+pub(crate) struct TestSlabCarrierPool(Mutex<SlabCarrierPool>);
+
+#[cfg(test)]
+impl TestSlabCarrierPool {
+    pub(crate) fn new() -> Self {
+        Self(Mutex::new(SlabCarrierPool::new()))
+    }
+
+    pub(crate) fn alloc_slab(&self) -> Option<*mut u8> {
+        alloc_small_slab_in(&self.0)
+    }
+
+    pub(crate) unsafe fn free_slab(&self, ptr: *mut u8) {
+        unsafe { free_small_slab_in(&self.0, ptr) };
+    }
+
+    pub(crate) fn carrier_count(&self) -> usize {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).carriers.len()
+    }
+
+    pub(crate) fn unmapped_carriers(&self) -> usize {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unmapped_carriers
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestSlabCarrierPool {
+    fn drop(&mut self) {
+        let pool = self.0.get_mut().unwrap_or_else(|e| e.into_inner());
+        for c in pool.carriers.drain(..) {
+            debug_assert_eq!(c.free_mask, u32::MAX, "TestSlabCarrierPool dropped with live slabs");
+            unsafe { unmap_or_end(c.base as *mut u8, SLAB_CARRIER_BYTES) };
+        }
+    }
 }
 
 #[cfg(test)]
