@@ -31,8 +31,8 @@ follow from what a certified compile run checked.
   of a compile run.
 * `instX86_makeFunLink`: the same for the x86-64 instance, whose constants do resolve the symbol so.
 * `makeFunLink_nondegenerate` (R10): the premises of `makeFunLink_of_image` hold together, on an object
-  whose one lambda row is made up (`objF0Lam`). No certified run has a lambda today (`MakeFun` is not in
-  `CERTIFIED_RT_THUNKS`), so there is no such witness for the premises about a compile run.
+  whose one lambda row is made up (`objF0Lam`). There is no such witness yet for the premises about a compile
+  run that makes a closure.
 
 There is no AArch64 instance: `makeFunLink_compiled` asks its constants for the same fact (`syms`).
 -/

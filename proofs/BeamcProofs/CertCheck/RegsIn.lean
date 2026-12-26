@@ -1005,7 +1005,12 @@ theorem ks_barrierGcStep (P : Nat → Prop) (R : Reads) {ar ar' : Arena} {st st'
       obtain ⟨saved, -, h⟩ := (bind_eq_ok _ _ _).mp h
       exact ks_gcBoundary P R h
     · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h <;>
+      split at h
+      · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, rfl, rfl⟩ := e
+        exact ks_refl P _
       · have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, rfl, rfl⟩ := e

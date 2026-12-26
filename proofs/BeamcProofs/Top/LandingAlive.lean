@@ -129,6 +129,9 @@ theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm) {sem : RowSem} {s :
   | termCmp =>
     obtain ⟨-, rfl, -⟩ := h
     exact hw
+  | arith op =>
+    obtain ⟨-, rfl, -⟩ := h
+    exact hw
   | recvPeek => exact absurd rfl notPeek
   | recvNext =>
     obtain ⟨-, rfl, -⟩ := h

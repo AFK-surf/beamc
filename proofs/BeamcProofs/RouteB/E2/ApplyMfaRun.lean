@@ -149,4 +149,51 @@ theorem applyMfa_builtin_ret {sig} {row : AbiRow} {s s' : State W} {tr : Trace}
   · simp only [ha, ↓reduceIte] at hs
     exact .inr ⟨hs.2.2.1, _, hs.2.2.2⟩
 
+/-- What the MFA loop returns: `beamc_xret` (a builtin returned), `0` (it raised, or there is no such function), or
+the export's entry. -/
+theorem resolveMfa_answer {s s' : State W} {tr : Trace} {w₁ : W}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {m f a : Nat}
+    (h : resolveMfa arch abi prog runtime exportOf s tr w₁ s' m f a) :
+    s'.m.regs arch.retReg = prog.xret ∨ s'.m.regs arch.retReg = 0 ∨
+      exportOf m f a = some (s'.m.regs arch.retReg) := by
+  unfold resolveMfa at h
+  obtain ⟨-, -, h⟩ := h
+  split at h
+  · obtain ⟨vals, outcome, -, -, hout⟩ := h
+    cases outcome with
+    | returned v => exact .inl hout.1
+    | raised e => exact .inr (.inl hout.1)
+  · split at h
+    · rename_i w hw
+      exact .inr (.inr (by rw [h.2.2.1]; exact hw))
+    · exact .inr (.inl h.2.2.1)
+
+/-- **The resolver row's answer** (`RowSem.applyMfa`, of a packed key or of terms), whatever it is called with. -/
+theorem applyMfa_answer {sig} {row : AbiRow} {s s' : State W} {tr : Trace} {src : MfaSrc}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (h : RowSat arch abi prog runtime sig row s tr s') (hsem : row.sem = .applyMfa src exportOf) :
+    s'.m.regs arch.retReg = prog.xret ∨ s'.m.regs arch.retReg = 0 ∨
+      ∃ m f a, exportOf m f a = some (s'.m.regs arch.retReg) := by
+  have lift : ∀ {tr' : Trace} {w : W} {m f a : Nat}, resolveMfa arch abi prog runtime exportOf s tr' w s' m f a →
+      s'.m.regs arch.retReg = prog.xret ∨ s'.m.regs arch.retReg = 0 ∨
+        ∃ m f a, exportOf m f a = some (s'.m.regs arch.retReg) := fun h =>
+    (resolveMfa_answer h).imp_right (Or.imp_right fun h => ⟨_, _, _, h⟩)
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hs, -⟩ := h
+  rw [hsem] at hs
+  cases src with
+  | packed unpack =>
+    simp only [RowSem.holds] at hs
+    obtain ⟨m, f, a, -, hs⟩ := hs
+    split at hs
+    · exact lift hs
+    · exact .inr (.inl hs.2.2.1)
+  | terms =>
+    simp only [RowSem.holds] at hs
+    obtain ⟨vm, vf, -, -, hs⟩ := hs
+    split at hs
+    · split at hs
+      · exact lift hs
+      · exact .inr (.inl hs.2.2.1)
+    · exact .inr (.inl hs.2.2.1)
+
 end BeamcProofs.RouteB.E2

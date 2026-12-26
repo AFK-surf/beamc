@@ -172,6 +172,9 @@ structure EncodedRunX86 (World : Type) (obj : Image) (st : Stages) (bootRet : Bi
   progOf : ProgOfImage Arch.x86 obj literals bootRet
     (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog
     ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).tbl World)
+  /-- Every export of the finished image is the x-entry of a selected function (`FinishExports.exports_of_finish`). -/
+  exports : ∀ m f a e, (Image.ofProgram final).entries m f a = some e →
+    ∃ g, x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 e) = some g
 
 /-- **The native hop's boot guard** (`X86Ahead` at every boot state of an exported call of the
 selected program, at every finished encoding, `EncodedRunX86`): what `nativeMachEv_x86_sel` takes. On the certified

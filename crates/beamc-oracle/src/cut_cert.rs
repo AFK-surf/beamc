@@ -6,8 +6,9 @@
 //! on them with this certificate; a wrong or missing certificate only makes core refuse the
 //! function. This is the search the headline census ran (`beamc-bench` `machcut`, its E2
 //! producer path), moved here:
-//! * **cuts**: the entry and every SSA block whose label survives in the final Mach (the
-//!   producer's `cut_labels`);
+//! * **cuts**: the entry and every SSA block whose label survives in the final Mach
+//!   (`every_label`); where that finds no certificate, without the blocks that have one way in
+//!   (`joins_only`), so that what a path has tested still holds in the block it goes on to;
 //! * **contracts**: the values live into the cut block at their register-allocation locations
 //!   (`PhysMachFunction::regalloc`), the entry's parameters at the BEAM argument locations, plus
 //!   the copies the Mach keeps of a pass-through value on every path into a cut;
@@ -35,7 +36,7 @@ use beamc_core::certcheck::{
 };
 use beamc_core::certcheck_mach::{
     barrier_is_boundary, barrier_key, check_mach, check_mach_listed, instr_sym_mach, CM_ALIAS, CM_CHOICE, CM_DEPTH,
-    CM_SEGMENT,
+    CM_SEGMENT, B_ADD, B_CALL_BIF, B_SUB,
 };
 
 use beamc_core::certcheck_word::{
@@ -48,6 +49,7 @@ use beamc_core::certfmt::{
 use beamc_core::certcheck_derive::{Step, AX_SATURATE, AX_SEED};
 use beamc_core::lower_rt::LowProgram;
 use beamc_core::mach::{reg_info, MachOp, PhysMachFunction, PhysMachProgram, RegInfo};
+use beamc_core::mach_verify::segprod::B_TAIL_APPLY;
 use beamc_core::opt_verify::cut::{CutCert, CutInv, PathCert, PathEnd, ValExpr};
 use beamc_core::opt_verify::seg::{SegEnd, Segment, StepKind, NONE};
 use beamc_core::opt_verify::VALID;
@@ -72,6 +74,8 @@ const MAX_DERIVE_EPOCHS: usize = 2;
 
 type R<T> = Result<T, String>;
 const MAX_SRC_DEPTH: usize = 64;
+/// Per src path: at most this many term `+` / `-` rows are tried as the runtime's slow path.
+const MAX_ARITH_ROWS: usize = 10;
 
 /// A short name of `check_mach` reject code `c`.
 pub fn code_name(c: u8) -> &'static str {
@@ -301,7 +305,7 @@ struct SrcCtx<'a> {
 }
 
 /// SSA paths from cut block `s` to cut block `want` (`Some`) or to an exit (`None`).
-fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcPath> {
+fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>, want_ops: &[u32]) -> Vec<SrcPath> {
     let f = cx.f;
     let mut out = Vec::new();
     // DFS: (block, blocks so far, arms so far, op of each defined bool so far).
@@ -326,6 +330,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
             SsaTerm::Return(_)
                 | SsaTerm::TailCallDirect { .. }
                 | SsaTerm::TailCallBif { .. }
+                | SsaTerm::TailCallApply { .. }
                 | SsaTerm::Unreachable
                 | SsaTerm::Raise { .. }
         );
@@ -410,14 +415,47 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
             stops: Vec::new(),
         });
     }
-    for p in out.iter_mut() {
-        annotate(ar, f, p);
+    // A term `+` / `-` is decided by the path's branches or done by the runtime's slow path: one
+    // variant per choice whose barriers are the target path's.
+    let mut all = Vec::new();
+    for p in out {
+        let n = p.blocks.iter().zip(&p.arms).map(|(&b, &a)| arith_rows(f, b, a)).sum::<usize>().min(MAX_ARITH_ROWS);
+        for slow in 0..1u32 << n {
+            if n > 0 && slow.count_ones() as usize != want_ops.iter().filter(|o| **o == B_ADD || **o == B_SUB).count() {
+                continue;
+            }
+            let mut q = p.clone();
+            let ops = annotate(ar, f, &mut q, slow);
+            if n == 0 || ops == want_ops {
+                all.push(q);
+            }
+        }
     }
-    out
+    all
+}
+
+/// The term `+` / `-` rows a src path runs in block `b` when it leaves it by `arm`.
+fn arith_rows(f: &SsaFunction, b: u32, arm: u32) -> usize {
+    let blk = &f.blocks[b as usize];
+    let fr = beamc_core::opt_verify::cut::failure_row(blk, arm);
+    let n = if fr == NONE { blk.instrs.len() } else { fr as usize };
+    blk.instrs[..n].iter().filter(|i| is_term_arith(f, i)).count()
+}
+
+fn is_term_arith(f: &SsaFunction, ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::Add { dst, overflow: None, .. } | SsaInstr::Sub { dst, overflow: None, .. } => {
+            f.val_types[dst.0 as usize] == beamc_core::ssa::ValType::Term
+        }
+        _ => false,
+    }
 }
 
 /// The decisions and barrier rows a src path needs (mirrors `certcheck_mach`'s src walk).
-fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
+/// Bit `i` of `slow`: the path's `i`-th term `+` / `-` is the runtime's. The barrier ops, in order.
+fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32) -> Vec<u32> {
+    let mut bar_ops: Vec<u32> = Vec::new();
+    let mut nth = 0u32;
     let mut defop: Vec<(u32, u16)> = Vec::new();
     let mut row: u32 = 0;
     for bi in 0..p.blocks.len() {
@@ -431,7 +469,13 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
             let args: Vec<u32> = uses.iter().map(|_| ar.fresh()).collect();
             let s = instr_sym_mach(ar, f, ins, &args);
             let takes = fr != NONE && fr as usize == k;
-            match s.kind {
+            let kind = if s.kind == Kind::Raising && is_term_arith(f, ins) {
+                nth += 1;
+                if nth <= 32 && slow >> (nth - 1) & 1 == 1 { Kind::Raising } else { Kind::Fallible }
+            } else {
+                s.kind
+            };
+            match kind {
                 Kind::Fallible => {
                     let (rules, op) = match ar.get(s.fails) {
                         Node::Fails(op, _, _) => (rules_of_op(op, true), Some(op)),
@@ -453,8 +497,9 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
                     }
                 }
                 Kind::Effect | Kind::Raising => {
-                    if barrier_key(ins).is_some() {
+                    if let Some((op, ..)) = barrier_key(ins) {
                         p.barrier_rows.push(row);
+                        bar_ops.push(op);
                     }
                     if matches!(ins, SsaInstr::CallBif { exc: Some(_), .. }) {
                         // Whether the call raised (checker `exc_decide`): the literal of its own
@@ -481,9 +526,15 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
         let mut uses: Vec<ValId> = Vec::new();
         term_uses(&blk.term, &mut uses);
         let ops: Vec<u32> = uses.iter().map(|_| ar.fresh()).collect();
-        if matches!(blk.term, SsaTerm::TailCallBif { .. }) {
-            // A tail BIF call: the BIF barrier at the terminator's step, then the return.
+        // A tail BIF call or dynamic apply: its barrier at the terminator's step, then the return.
+        let tail_op = match blk.term {
+            SsaTerm::TailCallBif { .. } => Some(B_CALL_BIF),
+            SsaTerm::TailCallApply { .. } => Some(B_TAIL_APPLY),
+            _ => None,
+        };
+        if let Some(op) = tail_op {
             p.barrier_rows.push(row);
+            bar_ops.push(op);
         }
         if let SsaTerm::Switch { cases, kind, .. } = &blk.term {
             // One decision per key compared, up to the taken one (all keys for the default arm).
@@ -538,6 +589,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
         }
         row += 1;
     }
+    bar_ops
 }
 
 fn cx_cut_blocks(f: &SsaFunction, cut_labels: &[u32]) -> Vec<bool> {
@@ -825,12 +877,80 @@ fn cut_start_blocks(cut_labels: &[u32], cut_blocks: &[u32], nb: usize) -> R<Vec<
     Ok(cut_blocks.to_vec())
 }
 
-/// The certificate for function `fi` of `low`, whose selected code is `mf`: `Ok(cert)` when
+/// The block labels below `nb` bound in `mf`, each with its op, ascending; block 0's is left out (the
+/// producer always cuts there).
+fn bound_labels(mf: &PhysMachFunction, nb: usize) -> Vec<(u32, usize)> {
+    let mut at: Vec<(u32, usize)> = mf
+        .ops
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| match o {
+            MachOp::Label(l) if *l != 0 && (*l as usize) < nb => Some((*l, i)),
+            _ => None,
+        })
+        .collect();
+    at.sort_unstable();
+    at
+}
+
+/// The entry's cut, one at each of `labels`, and block 0's label (`segprod::produce`'s fresh id) if
+/// it is bound: the list the producer is asked for.
+fn cut_list(mf: &PhysMachFunction, nb: usize, labels: impl Iterator<Item = u32>) -> Vec<(u32, u32)> {
+    let mut cuts = vec![(0, 0)];
+    cuts.extend(labels.map(|l| (l, l)));
+    if mf.ops.iter().any(|o| matches!(o, MachOp::Label(0))) {
+        cuts.push((mf.num_labels.max(nb as u32), 0));
+    }
+    cuts
+}
+
+/// A cut at every bound block label.
+fn every_label(mf: &PhysMachFunction, nb: usize) -> Vec<(u32, u32)> {
+    cut_list(mf, nb, bound_labels(mf, nb).iter().map(|l| l.0))
+}
+
+/// `every_label` without the labels that have one way in (one jump, or the op before) and no jump
+/// back to them. Code is walked once still, as such a label is on the paths of one cut only.
+fn joins_only(mf: &PhysMachFunction, nb: usize) -> Vec<(u32, u32)> {
+    let mut jumps: Vec<(usize, bool)> = vec![(0, false); nb];
+    let labels = bound_labels(mf, nb);
+    for (i, o) in mf.ops.iter().enumerate() {
+        if let MachOp::Jmp { label } | MachOp::Jcc { label, .. } = o {
+            if let Ok(k) = labels.binary_search_by_key(label, |l| l.0) {
+                let j = &mut jumps[*label as usize];
+                j.0 += 1;
+                j.1 |= i > labels[k].1;
+            }
+        }
+    }
+    let falls = |at: usize| at > 0 && !matches!(mf.ops[at - 1], MachOp::Jmp { .. } | MachOp::Ret | MachOp::Trap | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. });
+    let joins = labels.iter().filter(|(l, at)| {
+        let (n, back) = jumps[*l as usize];
+        *at == 0 || back || n + usize::from(falls(*at)) != 1
+    });
+    cut_list(mf, nb, joins.map(|l| l.0))
+}
+
+/// The certificate for function `fi` of `low` (`cert_with_cuts`): with a cut at every block label, or
+/// else only where paths join. The first refusal is the one given.
+pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact]) -> R<Cert> {
+    let nb = low.functions[fi].ssa.blocks.len();
+    let all = every_label(mf, nb);
+    cert_with_cuts(low, fi, mf, &all, sigs, vals).or_else(|why| {
+        let few = joins_only(mf, nb);
+        if few == all {
+            return Err(why);
+        }
+        cert_with_cuts(low, fi, mf, &few, sigs, vals).map_err(|_| why)
+    })
+}
+
+/// The certificate with cuts `want` for function `fi` of `low`, whose selected code is `mf`: `Ok(cert)` when
 /// `check_mach` accepts it on the segments `segprod::produce` makes of `mf` (the segments core
 /// rebuilds itself, `beamc_core::cut_check`); `Err(reason)` otherwise (no certificate is emitted;
 /// core then refuses the function, fail closed). `sigs`: `(nparams, nrets)` of every function of
 /// the selected program.
-pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact]) -> R<Cert> {
+fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u32, u32)], sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact]) -> R<Cert> {
     let f = &low.functions[fi].ssa;
     let ri = reg_info(Target::LinuxX86_64);
     if f.blocks.is_empty() {
@@ -845,9 +965,12 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     };
     // Segments: the E2 producer in `beamc-core`, the same call core makes.
     let mut ar = Arena::new();
-    let out = beamc_core::mach_verify::segprod::produce(&mut ar, mf, Target::LinuxX86_64, nb, sigs, &low.atom_table)
+    let out = beamc_core::mach_verify::segprod::produce(&mut ar, mf, Target::LinuxX86_64, nb, want, sigs, &low.atom_table)
         .map_err(|c| String::from(beamc_core::mach_verify::segprod::err_name(c)))?;
     let cut_labels = out.cut_labels;
+    if !want.iter().map(|c| c.0).eq(cut_labels.iter().copied()) {
+        return Err("cut-list".into());
+    }
     // The SSA block each cut starts (the entry and block 0's label after the prologue both
     // start block 0).
     let cut_blocks = cut_start_blocks(&cut_labels, &out.cut_blocks, nb)?;
@@ -1211,7 +1334,14 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 .lits
                 .iter()
                 .any(|&(st, pol)| pol && exc_sets[ci].contains(&st));
-            let cands = src_paths(&mut ar, &cx, cut_blocks[ci], want);
+            let ops: Vec<u32> = barriers
+                .iter()
+                .filter_map(|b| match &segs[ci].steps[b.0 as usize].kind {
+                    StepKind::Barrier { op, .. } => Some(*op),
+                    _ => None,
+                })
+                .collect();
+            let cands = src_paths(&mut ar, &cx, cut_blocks[ci], want, &ops);
             if cands.is_empty() {
                 failures.push((exc_path, None, want.is_some()));
                 continue;
@@ -1305,7 +1435,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     };
     // Checked as core checks it: on a fresh arena and the producer's segments made there.
     let mut fresh = Arena::new();
-    let again = beamc_core::mach_verify::segprod::produce(&mut fresh, mf, Target::LinuxX86_64, nb, sigs, &low.atom_table)
+    let again = beamc_core::mach_verify::segprod::produce(&mut fresh, mf, Target::LinuxX86_64, nb, want, sigs, &low.atom_table)
         .map_err(|c| String::from(beamc_core::mach_verify::segprod::err_name(c)))?;
     let code = check_mach(&mut fresh, f, vals, &again.segs, &cert, &abi);
     if code == VALID {

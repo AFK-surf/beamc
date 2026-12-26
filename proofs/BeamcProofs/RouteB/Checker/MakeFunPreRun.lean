@@ -14,8 +14,7 @@ import BeamcProofs.RouteB.Checker.RtOutMakeFun
   row, over as many captures as the barrier has operands. `Top.CutMakeFun.makeFunLinked_wprog` proves it at a certified
   run's program. That the run into the call is such a run is `CallRun.lineRun_of_init`.
 
-The consumer is `StepsOwed.rtPre_of`'s `MakeFun` case, once the symbol is admitted. No certified image has a `MakeFun`
-call yet, so this has no user and no instance today.
+The consumer is `StepsOwed`'s `RtOps.rtPre_of`, at a `MakeFun` call.
 -/
 
 namespace BeamcProofs.RouteB.Checker.MakeFunPreRun
@@ -94,7 +93,8 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
         ∃ vs, ArgsRepr (heapView P.arch P.prog s) ((List.range n.val).map fun i => xWord mabi s i) vs := by
   obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
   obtain ⟨_, _, _, -, -, ⟨hctx, -⟩, -, -, -, tp⟩ := id hb
-  obtain ⟨hs, c, I, hc, hcop, hp, hseen, -, -⟩ := current_rt tp (by rw [F.prog]; exact hop)
+  obtain ⟨hs, c, I, hc, hcop, hp, hseen, -, -⟩ :=
+    current_rt (sym := .MakeFun) (k := k0) tp (by nofun) (by rw [F.prog]; exact hop)
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
@@ -120,7 +120,9 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
   -- the source is at its row
   obtain ⟨σ1, tr1, -, -, -, md, -, safe, arms⟩ :=
     bar_pair (Reads.ofState s.m) CutStepGlue.gcGrows hA ht hpc hs hi hte
-      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six))) hb hseen fa nnv
+      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six)))
+      (fun e => absurd (e.symm.trans (hopE.trans six)) (by
+        unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
       (argWord := fun j => xWord mabi s j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words A.xr A.hoff hxw hres nn fa.1
@@ -155,8 +157,7 @@ end Machine
 
 /-- **GUARD-PRE at `CallRt MakeFun`** (`GuardPreRun.RtPre` for that symbol): at every `MakeFun` call of a followed run
 the row's domain holds: the argument registers name a closure of the image, and the first x registers represent its
-captures. No certified build has such a call today (`MakeFun` is not admitted), so this has no user and no witness on a
-real program yet. -/
+captures. Used by `RtOps.rtPre_of`. -/
 theorem rtPre_makeFun {P : WProg World} {s0 : MachEv.State World} {σ0 : State World} {row : MachEv.AbiRow} {sigs : Sigs}
     {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
     (x86 : P.arch = MachEv.Arch.x86) (MF : MakeFunOk P abiReal) (ML : MakeFunLinked P)

@@ -39559,7 +39559,8 @@ def ssa.program.refused_instr
         ok (¬ b)
       else ok true
     else ok true
-  | ssa.SsaInstr.MakeFun _ _ _ => ok false
+  | ssa.SsaInstr.MakeFun _ callee _ =>
+    ssa.program.bif_named_callee lifted callee
   | ssa.SsaInstr.CallFun _ _ _ _ => ok false
   | ssa.SsaInstr.Prim dsts po args fail1 =>
     match po with
@@ -43354,7 +43355,7 @@ def ssa.program.check_narrow
             then
               let ce ←
                 ssa.program.lerr (toStr
-                  "fallback apply, apply builtin, caught send, local call to a BIF-named function, non-Term constant or primitive row in the certified build")
+                  "fallback apply, apply builtin, caught send, local call to or closure over a BIF-named function, non-Term constant or primitive row in the certified build")
               ok (core.result.Result.Err ce)
             else
               let t ← ssa.program.first_untabled_module prog

@@ -90,7 +90,7 @@ theorem bnd_barrier (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_v
     Bnd ar1.nodes.val.length st1.regs.val c.val st1.terms.val := by
   rcases BeamcProofs.CertCheck.PendBarrier.barrierGc_cases R h with ⟨_, _, _, _, out⟩ | ⟨hc0, rfl, rfl⟩
   · exact bnd_boundary out ia hom no
-  · exact ⟨fun e he => ia.1.2.1 _ _ ⟨e, he, rfl, rfl⟩, fun e he => (by rw [hc0] at he; cases he), ia.2.2.2⟩
+  · exact ⟨fun e he => ia.1.2.1 _ _ ⟨e, he, rfl, rfl⟩, fun e he => ia.2.1 _ (hc0 e he), ia.2.2.2⟩
 
 set_option maxHeartbeats 2000000 in
 /-- **The write loop puts nodes of its arena in the registers.** -/

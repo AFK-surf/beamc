@@ -27,9 +27,9 @@ def NotBar : StepKind → Prop
   | .Barrier _ _ _ _ => False
   | _ => True
 
-/-- Not a direct call's barrier. -/
-def NotDir : StepKind → Prop
-  | .Barrier b _ _ _ => b ≠ mach_verify.segprod.B_CALL_DIRECT
+/-- A barrier only of a builtin's call or a dynamic tail apply. -/
+def BifOnly : StepKind → Prop
+  | .Barrier b _ _ _ => b = mach_verify.segprod.B_CALL_BIF ∨ b = mach_verify.segprod.B_TAIL_APPLY
   | _ => True
 
 /-! ## New steps, for any `Q` of the kinds pushed inside a call -/
@@ -91,20 +91,24 @@ theorem send_ne_direct : mach_verify.segprod.B_SEND ≠ mach_verify.segprod.B_CA
 theorem bifcmp_ne_direct : mach_verify.segprod.B_BIFCMP ≠ mach_verify.segprod.B_CALL_DIRECT := by
   unfold mach_verify.segprod.B_BIFCMP mach_verify.segprod.B_CALL_DIRECT; decide
 
+theorem apply_ne_direct : mach_verify.segprod.B_TAIL_APPLY ≠ mach_verify.segprod.B_CALL_DIRECT := by
+  unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide
+
 set_option hygiene false in
 macro "ba_step" : tactic => `(tactic| (
   first
-    | refine (push_step_new hx (by first | trivial | exact bif_ne_direct)).trans ?_
+    | refine (push_step_new hx (by first | trivial | exact .inl rfl | exact .inr rfl)).trans ?_
     | refine (push_end_newQ trivial hx).trans ?_
     | refine (push_edge_newQ trivial hx).trans ?_
     | refine (link_new hx).trans ?_
     | refine (push_rt_clobbers_newQ trivial hx).trans ?_
     | refine (excb_new hx).trans ?_
     | refine (New.of_len (Ext.resolved _ _) rfl).trans
-        ((push_step_new hx (by first | trivial | exact bif_ne_direct)).trans ?_)
+        ((push_step_new hx (by first | trivial | exact .inl rfl | exact .inr rfl)).trans ?_)
     | refine (New.of_len (Ext.resolvedPos _ _ _) rfl).trans
-        ((push_step_new hx (by first | trivial | exact bif_ne_direct)).trans ?_)
+        ((push_step_new hx (by first | trivial | exact .inl rfl | exact .inr rfl)).trans ?_)
     | refine (rt_row_call_new hx).trans ?_
+    | refine (apply_mfa_tail_bifOnly hx).trans ?_
     | refine (call_ind_new hx).trans ?_
     | skip))
 
@@ -351,34 +355,46 @@ theorem op_nBar {op : beamc_core.mach.MachOp} (nc : ∀ cond l, op ≠ .Jcc cond
 
 /-! ## `CallFunc` and `CallRt` -/
 
-/-- **A call of `op` pushes no direct call's barrier** before the step it hands back. -/
-def OpNDir (op : beamc_core.mach.MachOp) : Prop :=
+/-- **The only barrier a call of `op` pushes** before the step it hands back is a builtin's call's or a
+dynamic tail apply's. -/
+def OpBifOnly (op : beamc_core.mach.MachOp) : Prop :=
   ∀ {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
     {atoms : Slice String} {ar ar' : XA} {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16},
     mach_verify.segprod.one_op p mf sigs atoms ar op pos sp start onPath first prev sub =
-      ok (r, p', ar', sp', onPath', first', prev', sub') → New NotDir p p'
+      ok (r, p', ar', sp', onPath', first', prev', sub') → New BifOnly p p'
 
 set_option hygiene false in
-macro "op_ndir" : tactic => `(tactic| (
-  unfold OpNDir
+macro "op_bif_only" : tactic => `(tactic| (
+  unfold OpBifOnly
   intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
   unfold mach_verify.segprod.one_op at h
   simp only at h
   ba_auto))
 
 set_option maxHeartbeats 3000000 in
-theorem opNDir_CallFunc {x0} {x1} : OpNDir (.CallFunc x0 x1) := by op_ndir
+theorem opBifOnly_CallFunc {x0} {x1} : OpBifOnly (.CallFunc x0 x1) := by op_bif_only
 
 set_option maxHeartbeats 3000000 in
-theorem opNDir_CallRt {x0} {x1} : OpNDir (.CallRt x0 x1) := by op_ndir
+/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) pushes its own barrier only. -/
+theorem apply_mfa_tail_bifOnly {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    New BifOnly p p' := by
+  unfold mach_verify.segprod.apply_mfa_tail at h
+  ba_auto
+
+set_option maxHeartbeats 3000000 in
+theorem opBifOnly_CallRt {x0} {x1} : OpBifOnly (.CallRt x0 x1) := by op_bif_only
 
 set_option maxHeartbeats 2000000 in
-/-- `RT_ENTRIES`' `Fresh` rows are no direct call's barrier. -/
-theorem rt_entry_fresh_ne_direct {i : Usize} {e : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
+/-- `RT_ENTRIES`' `Fresh` and `Arith` rows are no direct call's barrier. -/
+theorem rt_entry_step_ne_direct {i : Usize} {e : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     (h : mach_verify.linear.table.rt_entry_at i = ok e)
-    (hf : e.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh) :
+    (hf : e.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh ∨
+      e.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Arith) :
     e.barrier ≠ mach_verify.segprod.B_CALL_DIRECT := by
   unfold mach_verify.linear.table.rt_entry_at at h
   obtain ⟨a, ha, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -395,16 +411,19 @@ theorem rt_entry_fresh_ne_direct {i : Usize} {e : BeamcCore.Verify.mach_verify.l
   unfold mach_verify.segprod.B_CALL_DIRECT
   simp [Array.make] at hm
   rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl <;> simp_all [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
-      mach_verify.linear.table.BAR_PRIM, mach_verify.linear.table.BAR_CALL_APPLY]
+    rfl | rfl | rfl | rfl <;> simp_all [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
+      mach_verify.linear.table.BAR_PRIM, mach_verify.linear.table.BAR_CALL_APPLY, mach_verify.linear.table.BAR_ADD,
+      mach_verify.linear.table.BAR_SUB]
 
-theorem rt_row_fresh_ne_direct {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
+theorem rt_row_step_ne_direct {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
     {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry} (h : mach_verify.linear.table.rt_row nt = ok (some r))
-    (hf : r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh) :
+    (hf : r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh ∨
+      r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Arith) :
     r.barrier ≠ mach_verify.segprod.B_CALL_DIRECT := by
   unfold mach_verify.linear.table.rt_row mach_verify.linear.table.rt_row_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
-    (fun o => ∀ r, o = some r → r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh →
+    (fun o => ∀ r, o = some r → (r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Fresh ∨
+      r.result = BeamcCore.Verify.mach_verify.linear.table.RtResult.Arith) →
       r.barrier ≠ mach_verify.segprod.B_CALL_DIRECT)
     (fun _ _ _ _ => trivial) ?_ _ _ trivial h r rfl hf
   intro i y _ step
@@ -425,7 +444,7 @@ theorem rt_row_fresh_ne_direct {nt : BeamcCore.Mach.abi_names.native_thunk.Nativ
       subst e'
       intro r hr hf
       cases hr
-      exact rt_entry_fresh_ne_direct he hf
+      exact rt_entry_step_ne_direct he hf
     · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
 
@@ -472,11 +491,14 @@ theorem step_direct_rt {sym : beamc_core.mach.RtSym} {k : U32}
         first', prev', sub')) : False := by
   by_cases hr : RowSym' sym
   · have hrc := one_op_callRt_row' hr h
-    obtain ⟨_nt, r, -, hrow, -, -, -, -, _ra, _k, -, -, -, hres⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok hrc
-    rcases hres with ⟨hf, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
-      ⟨-, -, _, _, _, _, -, -, hp, -⟩
-    · exact absurd (bar_op_eq ho).symm (rt_row_fresh_ne_direct hrow hf)
+    obtain ⟨_nt, r, -, hrow, -, -, -, -, hres⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok hrc
+    rcases hres with ⟨_, _, -, -, -, ⟨hf, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
+      ⟨-, -, _, _, _, _, -, -, hp, -⟩⟩ | ⟨hf, -, ha⟩
+    · exact absurd (bar_op_eq ho).symm (rt_row_step_ne_direct hrow (.inl hf))
     · cases BeamcProofs.SsaSym.Ext.prim_row_ok_none hp
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
+        BeamcProofs.RouteB.E2.arith_call_ok ha
+      exact absurd (bar_op_eq ho).symm (rt_row_step_ne_direct hrow (.inr hf))
   cases sym <;> simp [RowSym', BeamcProofs.RouteB.E2.RowSym] at hr
   case Yield =>
     obtain ⟨_, _, -, -, -, hk, -⟩ := SegprodGcInline.one_op_callRtGc (sym := .Yield) trivial h
@@ -487,6 +509,8 @@ theorem step_direct_rt {sym : beamc_core.mach.RtSym} {k : U32}
   case Raise =>
     obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
     cases ho
+  case ApplyMfa =>
+    exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa h).1 _ _)
   case BifCmp =>
     obtain ⟨-, -, _a3, _ex, _x, _y, _z, _a1, _a2, _ar1, _ar2, _ar3, _ws0, _ar4, _n, _i4, _ar5, _q, _ws1,
       _args, _v, -, -, -, -, -, -, -, -, _e, -, -, -, -, _h0, -, -, -, ho⟩ :=
@@ -537,10 +561,10 @@ theorem direct_from (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep
     ∃ f n, c.op = .CallFunc f n ∧ f.val < 4294967040 := by
   have ops := bar_from I ha hk hc nc
   have e := c.eq
-  have ne : New NotDir c.pB c.pA := by
+  have ne : New BifOnly c.pB c.pA := by
     rcases ops with ⟨f, n, h⟩ | ⟨s, n, h⟩ <;> rw [h] at e
-    · exact opNDir_CallFunc e
-    · exact opNDir_CallRt e
+    · exact opBifOnly_CallFunc e
+    · exact opBifOnly_CallRt e
   obtain ⟨c1, hc1, o, -⟩ := I.get j a ha
   rw [hc] at hc1
   cases hc1
@@ -560,21 +584,26 @@ theorem direct_from (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep
     rw [hk] at s
     have q := (ne.new j b' lo hb).2
     rw [s] at q
-    exact (q rfl).elim
+    rcases (show mach_verify.segprod.B_CALL_DIRECT = _ ∨ mach_verify.segprod.B_CALL_DIRECT = _ from q) with e | e
+    · exact (bif_ne_direct e.symm).elim
+    · exact (apply_ne_direct e.symm).elim
 
 /-! ## A runtime call's barrier -/
 
 set_option maxHeartbeats 3000000 in
-/-- **A `CallRt` pushes no barrier** before the step it hands back. -/
-theorem callRt_newBar {x0 : beamc_core.mach.RtSym} {x1 : U32} {p p' : mach_verify.segprod.Prod}
+/-- **A `CallRt` but a tail resolver's pushes no barrier** before the step it hands back. -/
+theorem callRt_newBar {x0 : beamc_core.mach.RtSym} {x1 : U32} (nm : x0 ≠ .ApplyMfa) {p p' : mach_verify.segprod.Prod}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32} {first prev first' prev' : U32}
     {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {r : core.result.Result mach_verify.segprod.Op U16}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : New NotBar p p' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  ba_auto
+  cases x0 with
+  | ApplyMfa => exact absurd rfl nm
+  | _ =>
+    unfold mach_verify.segprod.one_op at h
+    simp only at h
+    ba_auto
 
 /-- **An inline collection point (`CallRt Yield | GcAlloc`) makes no barrier**: its steps are a `Float` and a `Gc`. -/
 theorem bar_not_gc (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep} (ha : steps[j]? = some a)
@@ -583,7 +612,10 @@ theorem bar_not_gc (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep}
     {sym : beamc_core.mach.RtSym} {n : U32} (hop : c.op = .CallRt sym n) : sym ≠ .Yield ∧ sym ≠ .GcAlloc := by
   have e := c.eq
   rw [hop] at e
-  have ne : New NotBar c.pB c.pA := callRt_newBar e
+  by_cases nm : sym = .ApplyMfa
+  · rw [nm]
+    exact ⟨nofun, nofun⟩
+  have ne : New NotBar c.pB c.pA := callRt_newBar nm e
   have gc : ¬ SegprodGcInline.GcSym sym := by
     intro hs
     obtain ⟨c1, hc1, o, -⟩ := I.get j a ha

@@ -83,7 +83,9 @@ theorem pair_barrier_shape {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.O
   cases c6 : b
   case true => exact absurd (iteB_t c6 h) bad
   replace h := iteB_f c6 h
-  cases c7 : (alloc.vec.Vec.len bar.args != alloc.vec.Vec.len v1)
+  obtain ⟨sa, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨al, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c7 : (alloc.vec.Vec.len bar.args != al)
   case true => exact absurd (iteB_t c7 h) bad
   replace h := iteB_f c7 h
   obtain ⟨⟨b1, ar1', w1'⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -268,8 +270,83 @@ theorem epochOk_at {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : E
   congr 1
   simpa using le
 
+/-- **A pair is of its barrier's operation.** -/
+theorem pair_bar_op {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ps ps1 : certcheck_mach.path_check.P} {key} {w w1 : Std.U64} {r : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1)) :
+    ∃ bar, ps.bars.val[ps.next_bar.val]? = some bar ∧ bar.op = key.1 := by
+  unfold certcheck_mach.path_check.pair_barrier at h
+  have bad : ∀ {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} {q q' : certcheck_mach.path_check.P} {d d' : Std.U64},
+      ok (none, a, q, d) ≠ ok (some r, a', q', d') := fun e => by have e' := Result.ok_injective e; simp at e'
+  by_cases c1 : ps.next_pair >= alloc.vec.Vec.len px.pairs
+  · exact absurd (iteP_t c1 h) bad
+  replace h := iteP_f c1 h
+  by_cases c2 : ps.next_bar >= alloc.vec.Vec.len ps.bars
+  · exact absurd (iteP_t c2 h) bad
+  replace h := iteP_f c2 h
+  obtain ⟨⟨ts, ss⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨bar, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases c3 : (ts != bar.step)
+  case true => exact absurd (iteB_t c3 h) bad
+  replace h := iteB_f c3 h
+  cases c4 : (ss != ps.step)
+  case true => exact absurd (iteB_t c4 h) bad
+  replace h := iteB_f c4 h
+  rcases key with ⟨i2, v, v1⟩
+  cases c5 : (bar.op != i2)
+  case true => exact absurd (iteB_t c5 h) bad
+  obtain ⟨blt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+  exact ⟨_, List.getElem?_eq_getElem blt, by simpa using c5⟩
+
+/-- An `Add` / `Sub`'s key is an arithmetic barrier's. -/
+theorem key_arith {ins : BeamcCore.Opt.ssa.SsaInstr} {key}
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key))
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith key.1) : BeamcProofs.SsaSym.Ext.addSub ins = false := by
+  cases ins
+  case Add d l r o =>
+    exfalso
+    unfold certcheck_mach.path_check.barrier_key at h
+    obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain rfl := Option.some.inj (Result.ok_injective h)
+    refine na (.inl ?_)
+    show certcheck_mach.path_check.B_ADD = _
+    unfold certcheck_mach.path_check.B_ADD mach_verify.segprod.B_ADD
+    rfl
+  case Sub d l r o =>
+    exfalso
+    unfold certcheck_mach.path_check.barrier_key at h
+    obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain rfl := Option.some.inj (Result.ok_injective h)
+    refine na (.inr ?_)
+    show certcheck_mach.path_check.B_SUB = _
+    unfold certcheck_mach.path_check.B_SUB mach_verify.segprod.B_SUB
+    rfl
+  all_goals rfl
+
+/-- **The row that pairs a barrier is no `Add` / `Sub`** (`LinkOk.noArith`). -/
+theorem pair_notArith {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps1 : certcheck_mach.path_check.P} {key} {w w1 : Std.U64}
+    {r : alloc.vec.Vec Std.U32} (h : certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1))
+    {ins : BeamcCore.Opt.ssa.SsaInstr} (hkey : certcheck_mach.path_check.barrier_key ins = ok (some key))
+    {bar} (hb : ps.bars.val[ps.next_bar.val]? = some bar)
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith bar.op) : BeamcProofs.SsaSym.Ext.addSub ins = false := by
+  obtain ⟨bar', hb', e⟩ := pair_bar_op h
+  rw [hb] at hb'
+  cases hb'
+  exact key_arith hkey (e ▸ na)
+
+/-- **The walk stops at no arithmetic barrier.** -/
+theorem CutCtx.LinkOk.op {X : CutCtx World} (lk : X.LinkOk) {ci : Std.Usize} (hsg : ci.val < X.segs.val.length)
+    {choices : Slice Std.U32} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {step op imm args}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val] choices y
+      (ar, st, cur, .Barrier step op imm args, false)) : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op := by
+  obtain ⟨stp, imm', args', roots', hs, hk⟩ := BeamcProofs.CertCheck.CutEndLabel.barrierEv_step hi
+  exact lk.noArith _ (List.getElem_mem hsg) stp (List.mem_of_getElem? hs) _ _ _ _ hk
+
 set_option maxHeartbeats 3000000 in
-/-- **The src side after a paired barrier's call returned.** -/
+/-- **The src side after a paired barrier's call returned** (`na`: no arithmetic call, `LinkOk.op`). -/
 theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Usize} {c : Nat}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
@@ -284,7 +361,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
-    (no2 : ar2.overflow = false)
+    (no2 : ar2.overflow = false) (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     {Es : Env} {pw : Rets} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {npin : Nat → Option (BitVec 64)}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
@@ -303,7 +380,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     (at1 : SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1)
     (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn) (pend : PendVal pw z.1 psT vn Es)
     (ret : ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
-      certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
+      certcheck_mach.path_check.barrier_key ins = ok (some key) → BeamcProofs.SsaSym.Ext.addSub ins = false → SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
         -- PW-VAL (`RetWord.pwVal_at`)
         (∀ d r, (∀ a b c e, ins ≠ .Send a b c e) → verifierDestinations ins = [d] →
           (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ bar.results.val = [r]) → Pend psT r.val →
@@ -362,7 +439,6 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   obtain ⟨⟨nd, rfl⟩, novc⟩ := hexc.shape novp
   rw [h2.hbu, h2.hsb] at hb
   cases hb
-  obtain ⟨retI, pwVal, sendW⟩ := ret ins key hins hkey
   have hsb := h2.hsb
   -- the pair
   obtain ⟨bar0, hb0, hrr, henv, hread, hdec⟩ := pair_barrier_shape hpb
@@ -371,6 +447,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
   rw [hb0] at hbz
   cases hbz
+  have hna := pair_notArith hpb hkey hb0 na
+  obtain ⟨retI, pwVal, sendW⟩ := ret ins key hins hkey hna
   simp only at hrr
   subst hrr
   -- the arenas
@@ -395,7 +473,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   have pc3 : absArena arz <+: absArena arc := (Fa.trans (Fb.trans Fc)).2 novc bdc.1
   have p01 : absArena arz <+: absArena ar1 := pc3.trans bdc.2
   have n01 : arz.nodes.val <+: ar1.nodes.val := BeamcProofs.SsaSym.Ext.ext_prefix p01
-  obtain ⟨d1, d2, -, d4⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym novb bdb hkind hkey
+  obtain ⟨d1, d2, -, d4⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym novb bdb hkind hkey hna
   have dlen : (verifierDestinations ins).length = rr.val.length := by
     rw [← d1, List.length_map]; exact hlen
   -- the environment at the next row
