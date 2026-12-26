@@ -185,6 +185,12 @@ for flags in ((), NO_OPT):
                          flags=flags, name=test + ("_no_opt" if flags else ""),
                          invocations=(Invocation(expected=E2E / "e2e_recv_wake.expected"),)))
 
+for flags in ((), NO_OPT):
+    test = "e2e_a_process_with_unmatched_messages_is_waiting"
+    E2E_CASES.append(e2e(test, "e2e_process_status", ("e2e_process_status.beam",),
+                         flags=flags, name=test + ("_no_opt" if flags else ""),
+                         invocations=(Invocation(expected=E2E / "e2e_process_status.expected"),)))
+
 for version in ("v1", "v2"):
     test = "e2e_cli_executable_cache_hits_only_on_identical_inputs"
     E2E_CASES.append(e2e(test, "e2e_cache_const", (f"cache_const/{version}/e2e_cache_const.beam",),

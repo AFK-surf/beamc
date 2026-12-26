@@ -526,6 +526,22 @@ fn e2e_a_wait_without_a_scan_is_woken_by_new_messages_alone() {
     }
 }
 
+/// A process that waits is `waiting` to `process_info/2` also when messages no clause takes are in its
+/// queue, whether they came before the wait or after. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_a_process_with_unmatched_messages_is_waiting() {
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_process_status.expected")).unwrap();
+    for oracle in [false, true] {
+        let exe = build_exe(
+            &format!("process_status_{oracle}"),
+            &[e2e_fixture("e2e_process_status.beam")],
+            "e2e_process_status",
+            oracle,
+        );
+        assert_eq!(lines(&run_exe(&exe, &[])), lines(&expected));
+    }
+}
+
 /// `receive ... after T` with a `T` that is no timeout fails with the atom `timeout_value`, not a
 /// tuple holding `T`, and takes no message. Expected = OTP 29.1.2 `erl`.
 #[test]
