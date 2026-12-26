@@ -5848,6 +5848,9 @@ mod tests {
         for pr in &pair {
             // The call has returned: the collection is done before the process sleeps.
             let p = unsafe { pr.proc_mut() };
+            // As `receive` does before it waits: the signal of the other's answer is still there, and would wake the
+            // process, for a scheduler to run while the test ends it.
+            fetch_signals(p);
             p.started = true;
             p.ctx.x_regs[0] = Eterm::NIL.0;
             p.yield_reason = Y_HIBERNATE;
@@ -5855,6 +5858,7 @@ mod tests {
             assert!(p.system_tasks.is_empty() && p.heap.gc_count > 0);
         }
         for pr in pair {
+            assert_eq!(pr.sh.state.load(Ordering::SeqCst), ST_WAITING, "it is in no run queue");
             finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
         }
     }
