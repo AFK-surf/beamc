@@ -63,15 +63,16 @@ theorem LocalBoot.nonempty {obj : Image} {bootRet : BitVec 64} {literals : Const
 /-- **Every process started at a lambda refines the source** from the fun's label: the source program has the fun, with
 the lambda's signature, and where the source is safe from there the native execution refines it. -/
 def LocalStartsRefine {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World) (bootRet : BitVec 64)
-    (literals : ConstArea) (source : LiftGuard.SourceProgram) : Prop :=
+    (literals : ConstArea) (source : BeamToSsa.LiftGuard.SourceProgram) : Prop :=
   ∀ b : BootX86 World obj bootRet literals, model.boot = b.boot →
     ∀ mod index arity n args process native, LocalBoot b mod index arity n args process native →
       model.runtime.F0FetchCommute process.pid model.link.names →
       ∃ entry, source.tables.funs mod index = some entry ∧ entry.signature = ⟨arity, n⟩ ∧
-        (SafeFrom (LiftGuard.sourceStep model.runtime source) (State.initial ⟨mod, entry.pc⟩ process args) →
+        (SafeFrom (BeamToSsa.LiftGuard.sourceStep model.runtime source) (State.initial ⟨mod, entry.pc⟩ process args) →
           NativeRefinesObs
             (NativeEdge (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj)
-            model.abi native (LiftGuard.sourceStep model.runtime source) (State.initial ⟨mod, entry.pc⟩ process args))
+            model.abi native (BeamToSsa.LiftGuard.sourceStep model.runtime source)
+              (State.initial ⟨mod, entry.pc⟩ process args))
 
 section
 
