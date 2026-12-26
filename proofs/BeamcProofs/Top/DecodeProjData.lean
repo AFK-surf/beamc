@@ -160,6 +160,7 @@ resolves in `ctx`, and `ins` has its opcode's operand count and kinds and a load
 structure Operands (ctx : Context) (d : BeamModule) (ins : BeamInstr) : Prop where
   source : ∀ a ∈ ins.args.val, IsSource a → Loader.SrcOk ctx a
   item : ∀ l, .List l ∈ ins.args.val → ∀ a ∈ l.val, IsSource a → Loader.SrcOk ctx a
+  itemLabel : ∀ l, .List l ∈ ins.args.val → ∀ k, .Label k ∈ l.val → k.val ≠ 0 → Loader.LabelOk ctx (.Label k)
   dest : ∀ a ∈ ins.args.val, IsReg a → Loader.RegOk a
   label : ∀ l, .Label l ∈ ins.args.val → l.val ≠ 0 → Loader.LabelOk ctx (.Label l)
   atom : ∀ i, .Atom i ∈ ins.args.val → Loader.AtomOk ctx (.Atom i)
@@ -234,6 +235,8 @@ theorem operands_of_decoded {link : Linkage} {m d : BeamModule} {bytes : Slice U
   obtain ⟨oi, hoi, len, kinds⟩ := check_instr_operands_facts hops
   refine ⟨fun a am src => srcOk hctx hm atomsIn litsTotal src (rng a am),
     fun l lm a am src => srcOk hctx hm atomsIn litsTotal src (items_in_range hr lm a am),
+    fun l lm k km nz => Loader.labelOk_of hctx code hl
+      (fun i im => check_instr_operands_arity (ops i im)) nz (items_in_range hr lm _ km),
     fun a am reg => Loader.regOk_of reg (rng a am),
     fun l lm nz => Loader.labelOk_of hctx code hl
       (fun i im => check_instr_operands_arity (ops i im)) nz (rng _ lm),
