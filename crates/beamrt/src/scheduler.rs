@@ -7898,6 +7898,10 @@ mod tests {
                 ("node" | "nodes", 0) => vec![],
                 ("node", 1) => vec![Eterm::from_pid(990_001)],
                 ("band" | "bor" | "bxor", 2) => vec![Eterm::small(6), Eterm::small(3)],
+                ("error" | "throw" | "atom_to_list", 1) => vec![Eterm::small(7)],
+                ("error", 2) => vec![Eterm::small(7), Eterm::NIL],
+                ("error", 3) => vec![Eterm::small(7), Eterm::NIL, Eterm::NIL],
+                ("=:=" | "=/=", 2) => vec![Eterm::small(7), Eterm::small(8)],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)

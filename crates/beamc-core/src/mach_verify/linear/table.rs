@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 28;
+pub const ADMITTED_COUNT: usize = 35;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -154,6 +154,27 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     Admitted { module: "erlang", function: "bor", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
     Admitted { module: "erlang", function: "bxor", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Raises `error:Reason` in the caller, by reference (`b_error`).
+    Admitted { module: "erlang", function: "error", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The same, and builds the stack trace at once, with the `Args` given in its top frame and
+    // the `error_info` of the options beside its location (`attach_bif_stacktrace`).
+    Admitted { module: "erlang", function: "error", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "error", arity: 3, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Raises `throw:Term` in the caller, by reference (`b_throw`).
+    Admitted { module: "erlang", function: "throw", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The characters of the atom's name (`b_atom_to_list`).
+    Admitted { module: "erlang", function: "atom_to_list", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Exact equality of two terms and its negation, a boolean (`term::eq_exact`; two equal words or
+    // an immediate: decided in `beamrt_call_bif_direct` itself).
+    Admitted { module: "erlang", function: "=:=", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "=/=", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
 ];
 
