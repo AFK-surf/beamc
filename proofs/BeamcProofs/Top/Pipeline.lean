@@ -670,14 +670,14 @@ events go through the ABI relation `abi.otherEvent`, the source's through `runti
 mailbox, so the two must agree:
 * a native send changes the world exactly as `runtime.send` does and is accepted by it;
 * taking a message out of the mailbox (`evRecv`) leaves the world unchanged, as in the source
-  (`Prim.eval` of `.removeMessage`): arrivals happen only at a wait (`Runtime.wait`) and at a look
-  (`Runtime.lookIn`: `loop_rec`, the marker reserve);
+  (`Prim.eval` of `.removeMessage`): arrivals happen only at a look (`Runtime.look`: `loop_rec`,
+  the marker reserve, a poll of a wait);
 * calls through `apply` / a fun (`evApply`, `evFunCall`) leave the world unchanged.
-The arrival of messages while waiting (`Runtime.wait`: one `runtime.fetch`, read with
+The arrival of messages while waiting (`Runtime.waitIn`: one `runtime.look`, its world read with
 `runtime.expired`) has no native event of its own: the native wait is the row `RowSem.recvWait` of
-`MachEv.abiTable`, and `MachEv.recvWait_poll` proves that one native poll makes the fetch of one
-`Runtime.wait` and times out exactly when it does. So it needs no clause here; that the call then returns or suspends
-as the source does is owed by `CUT-UNADMITTED-ROWS`. -/
+`MachEv.abiTable`, and `WorldAhead.Ahead.recvWait` proves that one native poll suspends, times out or scans again
+exactly where one `Runtime.waitIn` does. So it needs no clause here; that the timeout word is one the source accepts
+is owed by `CUT-UNADMITTED-ROWS`. -/
 def NativeModel.Coherent {St World : Type} (model : NativeModel St World) : Prop :=
   (∀ s pid destination message world next t,
     model.abi.otherEvent s (.evSend pid destination message) world next t →

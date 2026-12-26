@@ -44,7 +44,7 @@ saved-register clauses) under the same `ThunkReturnAllX86` / `LoadsImage` premis
 2. `CUT-WITNESS` (LV): a CUT build has a non-vacuity witness (a real `--cut-switch` object satisfying
    the premises);
 3. the CUT part of `SCOPE-LANDING-PENDING` (V5), met: a CUT run started without a fetched exit has a result at the
-   landing (`noPeek_of_encoded` and `landing_alive_x86_cut`, `Top/LandingAliveCut.lean`).
+   landing (`noPeek_of_encoded`, `noWait_of_encoded` and `landing_alive_x86_cut`, `Top/LandingAliveCut.lean`).
 With `Stmt.endToEndCut` as a conjunct, `FetchCommuteAtBoot` enters the pinned headline, and the `TCB-ORACLE` row, which says
 it is not in it, changes in the same PR.
 The premises of `Stmt.endToEndCut` are those of `Stmt.endToEnd`'s x86-64 conjunct, with

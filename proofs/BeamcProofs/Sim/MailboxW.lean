@@ -36,6 +36,7 @@ structure MailboxW where
   ordinaryCursor : Nat := 0
   peeked : Option (Nat × Bool) := none
   markers : List ReceiveMarker := []
+  since : Option Nat := none
 
 namespace MailboxW
 
@@ -48,9 +49,17 @@ def peek (mb : MailboxW) : Option MsgW :=
   (mb.messages.find? fun m => m.priority && m.id ≥ mb.priorityCursor).orElse fun _ =>
     mb.messages.find? fun m => !m.priority && m.id ≥ mb.ordinaryCursor
 
-/-- `loop_rec`'s bookkeeping: remember the peeked message (or forget it). -/
+/-- `loop_rec`'s bookkeeping (`Mailbox.setPeeked`). -/
 def setPeeked (mb : MailboxW) (m : Option MsgW) : MailboxW :=
-  { mb with peeked := m.map fun m => (m.id, m.priority) }
+  { mb with
+    peeked := m.map fun m => (m.id, m.priority)
+    since := if m.isSome then none else some mb.nextMessage }
+
+/-- A wait that follows no scan begins (`Mailbox.listen`). -/
+def listen (mb : MailboxW) : MailboxW := { mb with since := some mb.nextMessage }
+
+/-- A new message has ended the wait (`Mailbox.heard`). -/
+def heard (mb : MailboxW) : MailboxW := { mb with since := none }
 
 def advance (mb : MailboxW) : MailboxW :=
   match mb.peeked with
@@ -60,7 +69,7 @@ def advance (mb : MailboxW) : MailboxW :=
     else { mb with ordinaryCursor := id + 1, peeked := none }
 
 def reset (mb : MailboxW) : MailboxW :=
-  { mb with priorityCursor := 0, ordinaryCursor := 0, peeked := none }
+  { mb with priorityCursor := 0, ordinaryCursor := 0, peeked := none, since := none }
 
 def remove (mb : MailboxW) : Option (BitVec 64 × MailboxW) := do
   let (id, _) ← mb.peeked
@@ -80,7 +89,7 @@ def useMarker (mb : MailboxW) (ref : EntityId) : MailboxW :=
   match mb.markers.find? (·.reference == some ref) with
   | none => mb
   | some marker =>
-    { mb with priorityCursor := marker.after, ordinaryCursor := marker.after, peeked := none }
+    { mb with priorityCursor := marker.after, ordinaryCursor := marker.after, peeked := none, since := none }
 
 def clearMarker (mb : MailboxW) (ref : EntityId) : MailboxW :=
   { mb with markers := mb.markers.eraseP (·.reference == some ref) }
@@ -99,9 +108,10 @@ def arrive (mb : MailboxW) (ws : List (BitVec 64)) (lanes : List Bool) : Mailbox
 
 /-- Everything but the words: what a collection keeps and arrivals extend. -/
 def ctl (mb : MailboxW) :
-    List (Nat × Bool) × Nat × Nat × Nat × Nat × Option (Nat × Bool) × List ReceiveMarker :=
+    List (Nat × Bool) × Nat × Nat × Nat × Nat × Option (Nat × Bool) ×
+      List ReceiveMarker × Option Nat :=
   (mb.messages.map fun m => (m.id, m.priority), mb.nextMessage, mb.nextMarker, mb.priorityCursor,
-    mb.ordinaryCursor, mb.peeked, mb.markers)
+    mb.ordinaryCursor, mb.peeked, mb.markers, mb.since)
 
 end MailboxW
 
@@ -137,10 +147,10 @@ theorem wf_enqueue {mb : Mailbox} (w : mb.WF) (priority : Bool) (v : FullVal) :
     exact List.mem_append_left _ (w.peekedIn m hm)
 
 theorem wf_setPeeked {mb : Mailbox} (w : mb.WF) {m : Option Message}
-    (hm : ∀ x, m = some x → x ∈ mb.messages) : ({ mb with peeked := m } : Mailbox).WF :=
+    (hm : ∀ x, m = some x → x ∈ mb.messages) : (mb.setPeeked m).WF :=
   ⟨w.sorted, w.below, hm⟩
 
-theorem wf_peek {mb : Mailbox} (w : mb.WF) : ({ mb with peeked := mb.peek } : Mailbox).WF := by
+theorem wf_peek {mb : Mailbox} (w : mb.WF) : (mb.setPeeked mb.peek).WF := by
   refine wf_setPeeked w fun x hx => ?_
   unfold Mailbox.peek at hx
   cases h1 : mb.messages.find? (fun m => m.priority && m.id ≥ mb.priorityCursor) with
@@ -158,6 +168,10 @@ theorem wf_advance {mb : Mailbox} (w : mb.WF) : mb.advance.WF := by
     · exact ⟨w.sorted, w.below, by simp⟩
 
 theorem wf_reset {mb : Mailbox} (w : mb.WF) : mb.reset.WF := ⟨w.sorted, w.below, by simp [Mailbox.reset]⟩
+
+theorem wf_listen {mb : Mailbox} (w : mb.WF) : mb.listen.WF := ⟨w.sorted, w.below, w.peekedIn⟩
+
+theorem wf_heard {mb : Mailbox} (w : mb.WF) : mb.heard.WF := ⟨w.sorted, w.below, w.peekedIn⟩
 
 theorem wf_remove {mb : Mailbox} (w : mb.WF) {v : FullVal} {mb' : Mailbox}
     (h : mb.remove = some (v, mb')) : mb'.WF := by
@@ -220,6 +234,7 @@ structure Repr (h : HeapView) (mbw : MailboxW) (mb : Mailbox) : Prop where
   ordinaryCursor : mbw.ordinaryCursor = mb.ordinaryCursor
   peeked : mbw.peeked = mb.peeked.map fun m => (m.id, m.priority)
   markers : mbw.markers = mb.markers
+  since : mbw.since = mb.since
   wf : mb.WF
 
 theorem rel_cases {α β : Type} {R : α → β → Prop} {a : Option α} {b : Option β}
@@ -230,13 +245,13 @@ theorem rel_cases {α β : Type} {R : α → β → Prop} {a : Option α} {b : O
 
 /-- The empty mailboxes correspond. -/
 theorem repr_empty (h : HeapView) : Repr h {} {} :=
-  ⟨.nil, rfl, rfl, rfl, rfl, rfl, rfl, MailboxWF.wf_empty⟩
+  ⟨.nil, rfl, rfl, rfl, rfl, rfl, rfl, rfl, MailboxWF.wf_empty⟩
 
 theorem repr_enqueue {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb)
     (priority : Bool) {w : BitVec 64} {v : FullVal} (hv : FullRepr h w v) :
     Repr h (mbw.enqueue priority w) (mb.enqueue priority v) := by
   refine ⟨?_, by simp [enqueue, Mailbox.enqueue, r.nextMessage], r.nextMarker, r.priorityCursor,
-    r.ordinaryCursor, r.peeked, r.markers, MailboxWF.wf_enqueue r.wf priority v⟩
+    r.ordinaryCursor, r.peeked, r.markers, r.since, MailboxWF.wf_enqueue r.wf priority v⟩
   simp only [enqueue, Mailbox.enqueue]
   exact List.rel_append r.messages (.cons ⟨r.nextMessage, rfl, hv⟩ .nil)
 
@@ -266,19 +281,29 @@ theorem repr_peek {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw
 
 /-- `loop_rec`: the peek, remembered (`FullPrim` `.loopRec`). -/
 theorem repr_setPeek {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb) :
-    Repr h (mbw.setPeeked mbw.peek) { mb with peeked := mb.peek } := by
+    Repr h (mbw.setPeeked mbw.peek) (mb.setPeeked mb.peek) := by
   refine ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, ?_,
-    r.markers, MailboxWF.wf_peek r.wf⟩
-  simp only [setPeeked]
-  rcases rel_cases (repr_peek r) with ⟨ha, hb⟩ | ⟨x, y, ha, hb, hxy⟩
-  · rw [ha, hb]; rfl
-  · rw [ha, hb]; simp [hxy.1, hxy.2.1]
+    r.markers, ?_, MailboxWF.wf_peek r.wf⟩ <;>
+  simp only [setPeeked, Mailbox.setPeeked, r.nextMessage]
+  all_goals rcases rel_cases (repr_peek r) with ⟨ha, hb⟩ | ⟨x, y, ha, hb, hxy⟩
+  all_goals rw [ha, hb]
+  all_goals first | rfl | simp [hxy.1, hxy.2.1]
 
 /-- A failed `loop_rec` forgets the peeked message. -/
 theorem repr_clearPeek {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb) :
-    Repr h (mbw.setPeeked none) { mb with peeked := none } :=
+    Repr h (mbw.setPeeked none) (mb.setPeeked none) :=
   ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, rfl, r.markers,
-    MailboxWF.wf_setPeeked r.wf (by simp)⟩
+    congrArg some r.nextMessage, MailboxWF.wf_setPeeked r.wf (by simp)⟩
+
+theorem repr_listen {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb) :
+    Repr h mbw.listen mb.listen :=
+  ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked, r.markers,
+    congrArg some r.nextMessage, MailboxWF.wf_listen r.wf⟩
+
+theorem repr_heard {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb) :
+    Repr h mbw.heard mb.heard :=
+  ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked, r.markers,
+    rfl, MailboxWF.wf_heard r.wf⟩
 
 theorem repr_advance {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb) :
     Repr h mbw.advance mb.advance := by
@@ -290,14 +315,14 @@ theorem repr_advance {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h 
     rw [hb] at hp; rw [hp]
     simp only [Option.map_some]
     split
-    · exact ⟨r.messages, r.nextMessage, r.nextMarker, rfl, r.ordinaryCursor, rfl, r.markers,
+    · exact ⟨r.messages, r.nextMessage, r.nextMarker, rfl, r.ordinaryCursor, rfl, r.markers, r.since,
         ⟨r.wf.sorted, r.wf.below, by simp⟩⟩
-    · exact ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, rfl, rfl, r.markers,
+    · exact ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, rfl, rfl, r.markers, r.since,
         ⟨r.wf.sorted, r.wf.below, by simp⟩⟩
 
 theorem repr_reset {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb) :
     Repr h mbw.reset mb.reset :=
-  ⟨r.messages, r.nextMessage, r.nextMarker, rfl, rfl, rfl, r.markers, MailboxWF.wf_reset r.wf⟩
+  ⟨r.messages, r.nextMessage, r.nextMarker, rfl, rfl, rfl, r.markers, rfl, MailboxWF.wf_reset r.wf⟩
 
 theorem filter_rel {α β : Type} {R : α → β → Prop} {p : α → Bool} {q : β → Bool} :
     ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → (∀ a b, R a b → p a = q b) →
@@ -334,20 +359,20 @@ theorem repr_remove {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h m
       simp [ha]
       refine ⟨hxy.2.2, ?_⟩
       exact ⟨filter_rel r.messages (fun a b hab => by simp [hab.1]), r.nextMessage,
-        r.nextMarker, rfl, rfl, rfl, r.markers, hwf⟩
+        r.nextMarker, rfl, rfl, rfl, r.markers, rfl, hwf⟩
 
 theorem repr_reserve {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb)
     (slots : Nat) :
     (mbw.reserve slots).1 = (mb.reserve slots).1 ∧
       Repr h (mbw.reserve slots).2 (mb.reserve slots).2 := by
   refine ⟨r.nextMarker, r.messages, r.nextMessage, by simp [reserve, Mailbox.reserve, r.nextMarker],
-    r.priorityCursor, r.ordinaryCursor, r.peeked, ?_, MailboxWF.wf_reserve r.wf slots⟩
+    r.priorityCursor, r.ordinaryCursor, r.peeked, ?_, r.since, MailboxWF.wf_reserve r.wf slots⟩
   simp [reserve, Mailbox.reserve, r.markers, r.nextMarker, r.nextMessage]
 
 theorem repr_bind {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb)
     (id : Nat) (ref : EntityId) : Repr h (mbw.bind id ref) (mb.bind id ref) :=
   ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked,
-    by simp [bind, Mailbox.bind, r.markers], MailboxWF.wf_bind r.wf id ref⟩
+    by simp [bind, Mailbox.bind, r.markers], r.since, MailboxWF.wf_bind r.wf id ref⟩
 
 theorem repr_useMarker {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb)
     (ref : EntityId) : Repr h (mbw.useMarker ref) (mb.useMarker ref) := by
@@ -358,18 +383,18 @@ theorem repr_useMarker {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr 
   revert hwf
   cases mb.markers.find? (fun x => x.reference == some ref) with
   | none => intro _; exact r
-  | some marker => intro hwf; exact ⟨r.messages, r.nextMessage, r.nextMarker, rfl, rfl, rfl, rfl, hwf⟩
+  | some marker => intro hwf; exact ⟨r.messages, r.nextMessage, r.nextMarker, rfl, rfl, rfl, rfl, rfl, hwf⟩
 
 theorem repr_clearMarker {h : HeapView} {mbw : MailboxW} {mb : Mailbox} (r : Repr h mbw mb)
     (ref : EntityId) : Repr h (mbw.clearMarker ref) (mb.clearMarker ref) :=
   ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked,
-    by simp [clearMarker, Mailbox.clearMarker, r.markers], MailboxWF.wf_clearMarker r.wf ref⟩
+    by simp [clearMarker, Mailbox.clearMarker, r.markers], r.since, MailboxWF.wf_clearMarker r.wf ref⟩
 
 /-- `Repr` survives a growth of the heap view (`FullRepr` is monotone). -/
 theorem Repr.mono {h h' : HeapView} (hle : h.Le h') {mbw : MailboxW} {mb : Mailbox}
     (r : Repr h mbw mb) : Repr h' mbw mb :=
   ⟨r.messages.imp (fun _ _ hab => ⟨hab.1, hab.2.1, FullRepr.mono hle hab.2.2⟩), r.nextMessage,
-    r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked, r.markers, r.wf⟩
+    r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked, r.markers, r.since, r.wf⟩
 
 end MailboxW
 

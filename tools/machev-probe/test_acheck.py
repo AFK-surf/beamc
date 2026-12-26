@@ -211,8 +211,8 @@ def of_c34(e, infinity):
     # the atom `infinity` of these cases is another word than ATOMS has
     word = lambda w: (ATOMS.index("infinity") << 6) | 0x0B if w == infinity else w
     a, b = e["pre"], e["post"]
-    blocked = any(p[2] == check.RW_BLOCK for p in b["rw"]["polls"])
-    return record(e["callee"], end({"x1": word(a["regs"]["rsi"]), "x2": a["regs"]["rdx"]}, pe=a["pe"], mq=a["mq"]),
+    blocked = any(p[1] == check.RW_BLOCK for p in b["rw"]["polls"])
+    return record(e["callee"], end({"x1": word(a["regs"]["rsi"])}, pe=a["pe"], mq=a["mq"]),
                   end({"x0": b["regs"]["rax"]}, pe=b["pe"], mq=b["mq"], switches=5 + blocked))
 
 

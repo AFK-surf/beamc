@@ -284,7 +284,7 @@ structure MachRel {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   world has `pending ++ [m]` queued, the machine's `[m]`; no chain of whole drains leads from one to
   the other, so the Send row needs a wider relation); `pending.map (·.2)` drops the lane, harmless
   while no row reads the mailbox, needed by receive; and it fetches for `s.proc.pid` with nothing
-  here saying `s.proc.pid = t.process.pid`, which the source's own fetch will need; and the first
+  here saying `s.proc.pid = t.process.pid`, which the source's look will need; and the first
   BIF call that returns into compiled code must re-establish it across the call, which needs the
   BIF to commute with the pending drains on the after-worlds too (`Runtime.FetchLocal` states only
   the answer), the same wall as the self-send. -/

@@ -72,6 +72,10 @@ private theorem prepend_next_eq {α : Type} {tr0 tr : Trace} {x : α} {st : Trac
   | blocked _ _ => cases h
   | stuck => cases h
 
+private theorem waitIn_heap_eq {runtime : Runtime World} {process : Process World} {duration : Option Nat}
+    {result : WaitResult World} (h : runtime.waitIn process duration = result) :
+    result.process.heap = process.heap := h ▸ runtime.waitIn_heap process duration
+
 private theorem jump_next_heap (runtime : Runtime World) {s s' : State World} {pc : Nat} {tr : Trace}
     (h : jump runtime s pc = .next tr s') :
     s'.process.heap = s.process.heap ∧ s'.frame.point = ⟨s.frame.point.modAtom, pc⟩ ∧
@@ -327,13 +331,12 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
       · split at h
         · cases h; exact Nat.le_refl _
         · split at h
-          split at h
-          · obtain ⟨_, h1⟩ := prepend_next_eq h
+          · rename_i over
+            obtain ⟨_, h1⟩ := prepend_next_eq h
             have heq := (jump_next_heap runtime h1).1
-            exact Nat.le_of_eq (by simpa using congrArg Array.size heq.symm)
-          · split at h
-            · cases h; exact Nat.le_refl _
-            · cases h
+            exact Nat.le_of_eq (congrArg Array.size (heq.trans (waitIn_heap_eq over)).symm)
+          · rename_i over
+            cases h; exact Nat.le_of_eq (congrArg Array.size (waitIn_heap_eq over).symm)
           · cases h
   | recvWaitForever resume =>
     simp only at h
@@ -343,13 +346,12 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
     · split at h
       · cases h; exact Nat.le_refl _
       · split at h
-        split at h
-        · obtain ⟨_, h1⟩ := prepend_next_eq h
+        · rename_i over
+          obtain ⟨_, h1⟩ := prepend_next_eq h
           have heq := (jump_next_heap runtime h1).1
-          exact Nat.le_of_eq (by simpa using congrArg Array.size heq.symm)
-        · split at h
-          · cases h; exact Nat.le_refl _
-          · cases h
+          exact Nat.le_of_eq (congrArg Array.size (heq.trans (waitIn_heap_eq over)).symm)
+        · rename_i over
+          cases h; exact Nat.le_of_eq (congrArg Array.size (waitIn_heap_eq over).symm)
         · cases h
   | checkReductions cost =>
     simp only [State.charge] at h; cases h; exact Nat.le_refl _
@@ -432,12 +434,11 @@ private theorem waitTimeout_heap_eq (runtime : Runtime World) {s s' : State Worl
   · split at h
     · cases h; rfl
     · split at h
-      split at h
-      · obtain ⟨_, h1⟩ := prepend_next_eq h
-        exact (jump_next_heap runtime h1).1
-      · split at h
-        · cases h; rfl
-        · cases h
+      · rename_i over
+        obtain ⟨_, h1⟩ := prepend_next_eq h
+        exact (jump_next_heap runtime h1).1.trans (waitIn_heap_eq over)
+      · rename_i over
+        cases h; exact waitIn_heap_eq over
       · cases h
 
 private theorem execExtPrimitive_heap_mono (runtime : Runtime World) {s s' : State World} {tr : Trace}
