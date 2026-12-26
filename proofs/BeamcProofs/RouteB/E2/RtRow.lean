@@ -8,7 +8,7 @@ The producer half of T14 (`segprod::rt_row_call`, V1b #1737): a runtime call who
 row in `RT_ENTRIES` (`mach_verify::linear::table::rt_row`) is produced from that row.
 
 * `rt_row_call_ok`: an accepted call has a row with a nonzero barrier, `suspends = false`,
-  `0 < row.args < ri.args.len`, and its result is `Fresh` or `PrimDispatch` (a `Resolver` row,
+  `0 < row.args < ri.args.len`, and its result is `Fresh`, `PrimDispatch` or `Arith` (a `Resolver` row,
   `ApplyMfa` / `ApplyFun`, is refused, `ERR_CALLRT`: #1737, Fable 01:31, E2-APPLYMFA-RESTATE):
   - **`Fresh`**: one `Barrier row.barrier [f] args roots` step, `f` the x-entry `LeaSym` of
     `ri.args[1]` before the call (`xentry_before`), `args` the first `n` X-register words, the
@@ -18,6 +18,9 @@ row in `RT_ENTRIES` (`mach_verify::linear::table::rt_row`) is produced from that
     `key = code :: payload`, `encode::prim_key`) has an admitted row (`prim_row`,
     `ADMITTED_PRIMS`), and the call is that row's (`prim_query_call`): for a `Query` row one
     `Barrier row.barrier key args roots` step (`prim_query_call_ok`).
+  - **`Arith`** (`BifAdd`, `BifSub`): the slow path of a term `+` / `-` (`arith_call`), one
+    `Barrier row.barrier [] [a, b, sp] []` step on the two operands and the stack pointer, the
+    writes `call_clobbers [cret]` (`arith_call_ok`).
 * `call_ind_ok` (with #1737's `one_op_callInd`): an accepted `CallInd reg` calls `cret`
   (`reg = cret`), the resolver is the op three back (`resolver_pos = pos - 3`) and
   `resolver_call_at` holds; no step: the resolver's record is cleared and the walk continues at
@@ -39,7 +42,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 `suspends`, `0 < row.args < ri.args.len`; a `Resolver` row is refused; a `Fresh` row is one
 `Barrier row.barrier [f]` step on the first `n` X-register words; a `PrimDispatch` row is the
 admitted primitive's row (`prim_query_call`) for the descriptor's opcode, keyed by the whole
-descriptor. -/
+descriptor; an `Arith` row is `arith_call`. -/
 theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (Std.U32 × Std.U32)} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
     {sym : beamc_core.mach.RtSym} {o : mach_verify.segprod.Op} {p' : mach_verify.segprod.Prod}
@@ -48,7 +51,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     ∃ nt r, abi_names.native_thunk.NativeThunk.from_rt sym = ok nt ∧
       mach_verify.linear.table.rt_row nt = ok (some r) ∧
       r.barrier ≠ 0#u32 ∧ r.suspends = false ∧ 0 < r.args.val ∧ r.args.val < p.ri.args.val.length ∧
-      ∃ ra k, p.ri.args.val[r.args.val]? = some ra ∧
+      ((∃ ra k, p.ri.args.val[r.args.val]? = some ra ∧
         mach_verify.segprod.count_before mf pos ra = ok (some k) ∧ k.val ≤ 65535 ∧
       ((r.result = .Fresh ∧ p' = p ∧
           ∃ r1 f, p.ri.args.val[1]? = some r1 ∧
@@ -69,7 +72,9 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
             mach_verify.segprod.prim_desc_before mf pos r1 = ok (some (code, key)) ∧
             mach_verify.linear.table.prim_row code = ok (some prow) ∧
             mach_verify.segprod.prim_query_call p mf ar pos s prow key (UScalar.cast .U32 k) =
-              ok (.Ok o, ar'))) := by
+              ok (.Ok o, ar')))) ∨
+       (r.result = .Arith ∧ p' = p ∧
+          mach_verify.segprod.arith_call p mf ar pos s r.barrier = ok (.Ok o, ar'))) := by
   unfold mach_verify.segprod.rt_row_call at h
   obtain ⟨nt, hnt, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ro, hro, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -192,7 +197,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     subst en ec es e9
     have kle : k.val ≤ 65535 := by
       first | exact hk | exact UScalar.le_equiv.mp hk | (simp at hk; scalar_tac)
-    refine ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho2, kle, Or.inl ⟨hres, rfl, i1, f,
+    refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho2, kle, Or.inl ⟨hres, rfl, i1, f,
       vidx_some hi1, ho1, ⟨i3, k1, np, x, i7, vidx_some hi3, ho3, hnp, ?_, hk1'⟩,
       args, ar1, hx, ws, ar2, roots, v, hws, hroots, one_val hv, rfl⟩⟩
     first | exact hi7 | (rw [← en]; exact hi7)
@@ -230,8 +235,66 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     subst en
     have kle : k.val ≤ 65535 := by
       first | exact hk | exact UScalar.le_equiv.mp hk | (simp at hk; scalar_tac)
-    refine ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, kle, Or.inr ⟨hres, rfl, i1, code,
+    refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, kle, Or.inr ⟨hres, rfl, i1, code,
       key, prow, vidx_some hi1, ho1, ho2, hq⟩⟩
+  · -- Arith
+    rename_i hres
+    obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    exact .inr ⟨hres, rfl, hq⟩
+
+/-- **`arith_call`**: an accepted slow path of a term `+` / `-` is one `Barrier op [] [a, b, sp] []`
+step, `a`, `b` the words of `ri.args[1]`, `ri.args[2]`, `sp` the stack pointer at the call, its writes
+`call_clobbers [cret]` (the barrier's result in `cret`). -/
+theorem arith_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {op : Std.U32}
+    {o : mach_verify.segprod.Op} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (h : mach_verify.segprod.arith_call p mf ar pos s op = ok (.Ok o, ar')) :
+    ∃ r1 r2 a ar1 b ar2 ws ar3 n imm args roots, p.ri.args.val[1]? = some r1 ∧
+      mach_verify.segprod.reg p ar r1 s = ok (a, ar1) ∧ p.ri.args.val[2]? = some r2 ∧
+      mach_verify.segprod.reg p ar1 r2 s = ok (b, ar2) ∧
+      mach_verify.segprod.call_clobbers p ar2
+        (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar3) ∧
+      mach_verify.segprod.sp_node ar3 s = ok (n, ar') ∧ args.val = [a, b, n] ∧ imm.val = [] ∧
+      roots.val = [] ∧ o = .Step (.Barrier op imm args roots) ws := by
+  unfold mach_verify.segprod.arith_call at h
+  try dsimp only at h
+  obtain ⟨j, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · have e := Result.ok_injective h; simp at e
+  obtain ⟨b0, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · have e := Result.ok_injective h; simp at e
+  obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨a, ar1⟩, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨b, ar2⟩, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ws, ar3⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨v2, hv2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨n, ar4⟩, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨v3, hv3, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+  obtain ⟨rfl, rfl⟩ := e
+  have ec : UScalar.cast .U32 p.ri.cret = c := by
+    first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
+  have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
+    first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
+  subst ec es
+  refine ⟨r1, r2, a, ar1, b, ar2, ws, ar3, n, _, v3, _, vidx_some hr1, ha, vidx_some hr2, hb, hws, hn, ?_,
+    rfl, rfl, rfl⟩
+  rw [vec_push_val hv3, vec_push_val hv2, vec_push_val hv1]
+  rfl
 
 /-- **`prim_query_call`**: an accepted call of an admitted primitive row is, for a `Query` row,
 one `Barrier row.barrier key args roots` step (`key` the descriptor's, opcode and payload) on the first `n` X-register words, its writes

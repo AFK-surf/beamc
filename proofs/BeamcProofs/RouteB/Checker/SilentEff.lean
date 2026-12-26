@@ -140,11 +140,7 @@ theorem gcCall_of (ne : NoErr (W.C ci)) (l : LeadCall c) : GcCall c := by
       exfalso
       have eq := c.eq
       rw [h] at eq
-      unfold mach_verify.segprod.one_op at eq
-      simp only at eq
-      obtain ⟨⟨r1, p1, ar1, f1, v1, s1⟩, hy, h1⟩ := (bind_eq_ok _ _ _).mp eq
-      have e1 := ok_fst h1
-      exact jcc_stub_nz hs hy e (e1.trans hr) (ne _ _ _ hc hr)
+      exact jcc_stub_nz hs (BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_na c.noArith eq).1 e hr (ne _ _ _ hc hr)
 
 include I ha hk hc in
 /-- **A silent step is one of the four.** -/

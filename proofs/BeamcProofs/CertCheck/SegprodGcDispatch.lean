@@ -92,7 +92,7 @@ theorem segSound_gc_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws)) (g : GcOp c.op) :
     GcStepOut mf sigs atoms c c.arA kind ws ∧ BeamcProofs.CertCheck.AddSound.Grows c.arB c.arA := by
   obtain ⟨pB, arB, op, pos, sp, start, onPath, first, prev, sub, r, pA, arA, sp', onPath', first',
-    prev', sub', atOp, eq⟩ := c
+    prev', sub', na, atOp, eq⟩ := c
   simp only at hr g
   subst hr
   cases op with

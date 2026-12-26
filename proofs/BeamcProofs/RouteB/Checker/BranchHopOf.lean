@@ -131,7 +131,7 @@ include ho
 theorem jcc_stub : ∃ o, mach_verify.segprod.stub_at c.pB mf l = ok o := by
   have e := c.eq
   rw [ho] at e
-  have h := one_op_jcc_eq e
+  have h := one_op_jcc_eq c.noArith e
   unfold mach_verify.segprod.jcc at h
   obtain ⟨o, h1, -⟩ := (bind_eq_ok _ _ _).mp h
   exact ⟨o, h1⟩
@@ -147,7 +147,7 @@ theorem absorbed_noStub {q : Usize} (hr : c.r = .Ok (.Goto q))
     exfalso
     have e := c.eq
     rw [hr, ho] at e
-    obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_eq e)
+    obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_eq c.noArith e)
     have := (List.getElem?_eq_some_iff.mp hst).1
     omega
 
@@ -157,7 +157,7 @@ theorem jcc_label_ne (hst : mach_verify.segprod.stub_at c.pB mf l = ok none)
     labelAt c.pB l ≠ mach_verify.segprod.NOPOS.val := by
   have e := c.eq
   rw [ho] at e
-  have h := one_op_jcc_eq e
+  have h := one_op_jcc_eq c.noArith e
   unfold mach_verify.segprod.jcc at h
   obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hst] at ho1
@@ -449,7 +449,7 @@ theorem not_unwind_of {g : Nat} {s : MachEv.State World} (hf : s.func = g)
       exact (Option.some.inj h1).symm
     have e := cb.eq
     rw [hr, hl] at e
-    have hj := one_op_jcc_eq e
+    have hj := one_op_jcc_eq cb.noArith e
     obtain ⟨-, -, -, -, -, -, -, h0, imm, _, hcmp, -⟩ :=
       BeamcProofs.CertCheck.SegprodSound.jcc_goto hj (absorbed_noStub cb hl hr np)
     exact key (p := cb.pos.val - 1) (by omega) hcmp hop (fun _ h => by cases h) (fun _ _ h => by cases h)

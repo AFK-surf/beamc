@@ -72,11 +72,16 @@ theorem rt_row_call_bar {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
   intro k ws hr
   dsimp only at hr
   subst hr
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
-  rcases h with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩
+  obtain ⟨_, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
+  rcases h with ⟨_, _, _, _, _, ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩⟩ |
+    ⟨_, _, h⟩
   · cases h
     exact ⟨_, _, _, _, rfl⟩
   · exact prim_query_call_bar h k ws rfl
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, h⟩ :=
+      BeamcProofs.RouteB.E2.arith_call_ok h
+    cases h
+    exact ⟨_, _, _, _, rfl⟩
 
 set_option maxHeartbeats 3000000 in
 /-- **What a `CallRt` hands back is a `Barrier`**, but at a collection. -/

@@ -461,9 +461,9 @@ theorem one_op_kr_Jcc {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCo
     {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  kr_auto
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  · exact Kr.refl _
+  · exact jcc_kr h1
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_kr_DivRem {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -864,12 +864,7 @@ theorem Call.goto_next (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Go
     · cases hat
       exact .inr ⟨l, label_at_val hla hne⟩
   · rw [hr, hop] at e
-    unfold mach_verify.segprod.one_op at e
-    dsimp only at e
-    obtain ⟨⟨r1, p1, ar1, f1, pv1, s1⟩, h1, e⟩ := (bind_eq_ok _ _ _).mp e
-    have e' := Result.ok_injective e
-    simp only [Prod.mk.injEq] at e'
-    obtain ⟨rfl, -⟩ := e'
+    obtain ⟨h1, -, -⟩ := one_op_jcc_na c.noArith e
     have h2 := h1
     unfold mach_verify.segprod.jcc at h2
     obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp h2
