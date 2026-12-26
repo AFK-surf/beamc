@@ -5,28 +5,29 @@
 
 main() ->
     [erlang:display({Case, run(Case)}) || Case <- [none, own, own_scanned, other, fetched, one, three, own_three]],
-    erlang:display({storm, storm(100)}),
+    erlang:display({storm, storm(20)}),
     ok.
 
 %% Messages keep coming while N waits run out, so one is there each time the timer is over: every wait ends.
+%% (Nothing takes them: a loop that did need not end where the sender is as fast as it is.) The sender gives up
+%% after a minute, so where a wait does not end the test fails and the queue does not grow for ever.
 storm(N) ->
-    S = self(), Stop = atomics:new(1, []),
-    Sender = spawn(fun() -> flood(S, Stop) end),
-    Ref = monitor(process, Sender),
+    S = self(), Stop = atomics:new(1, []), GiveUp = erlang:monotonic_time(millisecond) + 60000,
+    {_, Ref} = spawn_monitor(fun() -> flood(S, Stop, GiveUp) end),
     Done = sleeps(N, 0),
     atomics:put(Stop, 1, 1),
-    receive {'DOWN', Ref, _, _, _} -> Done end.
+    receive {'DOWN', Ref, _, _, normal} -> Done; {'DOWN', Ref, _, _, Reason} -> Reason end.
 
-flood(S, Stop) ->
+flood(S, Stop, GiveUp) ->
     case atomics:get(Stop, 1) of
-        0 -> S ! m, erlang:yield(), flood(S, Stop);
+        0 ->
+            erlang:monotonic_time(millisecond) < GiveUp orelse exit(a_wait_did_not_end),
+            S ! m, erlang:yield(), flood(S, Stop, GiveUp);
         1 -> ok
     end.
 
 sleeps(N, N) -> N;
-sleeps(N, I) -> sleep(1), drain(), sleeps(N, I + 1).
-
-drain() -> receive m -> drain() after 0 -> ok end.
+sleeps(N, I) -> sleep(1), sleeps(N, I + 1).
 
 %% {times it was woken, messages left}
 run(Case) ->
