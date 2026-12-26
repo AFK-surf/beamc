@@ -298,9 +298,9 @@ theorem okStep_src {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     rw [BeamcProofs.Ssa.deref_val, huses] at slen; simpa using slen.symm
   have inS' : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
     fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inS y hy
-  have hkind : (absInstrSym s3).kind ≠ .unsupported ∧ (absInstrSym s3).kind ≠ .raising := by
-    rcases tn with ⟨hk', -⟩ | ⟨hk', -⟩ | ⟨hk', -⟩ <;> simp [absInstrSym, absKind, hk']
-  obtain ⟨p12, ns12, w12⟩ := instr_grow rel hkind.1 hkind.2 hlen inS' alanes dsafe bound2
+  have hkind : (absInstrSym s3).kind ≠ .unsupported := by
+    rcases tn with ⟨hk', -⟩ | ⟨hk', -⟩ | ⟨hk' | ⟨hk', -⟩, -⟩ <;> simp [absInstrSym, absKind, hk']
+  obtain ⟨p12, ns12, w12⟩ := instr_grow rel hkind hlen inS' alanes dsafe bound2
   -- a1 ⊑ ar2: value nodes, well-formed, typed
   have gW : SrcGrowW a1 ar2 := SrcGrowW.of_abs (p01.trans p12) (NewSrc.trans p12 ns01 ns12)
   have wf2 : (absArena ar2).WF := (w12 (w01 wf).1).1
@@ -345,9 +345,9 @@ theorem join_row_ok {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     rw [BeamcProofs.Ssa.deref_val, huses] at slen; simpa using slen.symm
   have inS' : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
     fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inS y hy
-  have hkind : (absInstrSym s3).kind ≠ .unsupported ∧ (absInstrSym s3).kind ≠ .raising := by
+  have hkind : (absInstrSym s3).kind ≠ .unsupported := by
     rcases tk with ⟨hk', -⟩ | ⟨hk', -⟩ <;> simp [absInstrSym, absKind, hk']
-  obtain ⟨p12, ns12, w12⟩ := instr_grow rel hkind.1 hkind.2 hlen inS' alanes dsafe bound
+  obtain ⟨p12, ns12, w12⟩ := instr_grow rel hkind hlen inS' alanes dsafe bound
   have gW : SrcGrowW ar ar' := SrcGrowW.of_abs (p01.trans p12) (NewSrc.trans p12 ns01 ns12)
   have wf2 : (absArena ar').WF := (w12 (w01 wf).1).1
   have ok2 : Ok S f V ar' q := Ok.grow gW wf2 (by simp [absArena] at bound; omega) ok
@@ -607,8 +607,7 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     rw [BeamcProofs.Ssa.deref_val, huses] at slen; simpa using slen.symm
   have inS' : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
     fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inS y hy
-  obtain ⟨p12, ns12, w12⟩ := instr_grow rel (by simp [absInstrSym, absKind, hk'])
-    (by simp [absInstrSym, absKind, hk']) hlen inS' alanes dsafe bound2
+  obtain ⟨p12, ns12, w12⟩ := instr_grow rel (by rcases hk' with hk' | ⟨hk', -⟩ <;> simp [absInstrSym, absKind, hk']) hlen inS' alanes dsafe bound2
   have gW : SrcGrowW ar ar2 := SrcGrowW.of_abs (p01.trans p12) (NewSrc.trans p12 ns01 ns12)
   have wf2 : (absArena ar2).WF := (w12 (w01 wf).1).1
   have ok2 : Ok S f V ar2 ps := Ok.grow gW wf2 (by simp [absArena] at bound2; omega) ok

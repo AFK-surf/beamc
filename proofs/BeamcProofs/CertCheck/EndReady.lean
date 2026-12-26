@@ -620,7 +620,7 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
       obtain rfl := Option.some.inj (hins.symm.trans hi)
       rcases tk with ⟨hk, -⟩ | tk
       · rw [callBif_sym_kind hq] at hk
-        cases hk
+        rcases hk with hk | ⟨hk, -⟩ <;> cases hk
       · refine ⟨BeamcProofs.SsaSym.Ext.takenExc_next tk, ?_⟩
         obtain ⟨-, -, key, r, ar3, ps2, w2, ps3, -, hp, -⟩ := tk
         exact pair_barrier_bars hp

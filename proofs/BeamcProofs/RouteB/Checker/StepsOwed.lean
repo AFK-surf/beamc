@@ -349,7 +349,7 @@ theorem raise_new_end {k : U32}
 theorem grow_refused {k : U32} {o : mach_verify.segprod.Op}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .GrowStack k) pos sp start on_path first prev sub =
       ok (.Ok o, p', ar', sp', on', first', prev', sub')) : False := by
-  obtain ⟨nt, r, hnt, hr, -, -, -, -, _, _, -, -, -, ho⟩ :=
+  obtain ⟨nt, r, hnt, hr, -, -, -, -, ho⟩ :=
     BeamcProofs.RouteB.E2.rt_row_call_ok (OpenTgtOf.one_op_callRt_growStack h)
   unfold abi_names.native_thunk.NativeThunk.from_rt at hnt
   obtain rfl := (Result.ok_injective hnt).symm
@@ -360,8 +360,9 @@ theorem grow_refused {k : U32} {o : mach_verify.segprod.Op}
       lift] at ha
     subst ha
     simp [Std.Array.make] at hmem
-    rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;> simp_all
-  rcases ho with ⟨h1, -⟩ | ⟨h1, -⟩ <;> · rw [own] at h1; cases h1
+    rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 |
+      h0 <;> simp_all
+  rcases ho with ⟨_, _, -, -, -, ⟨h1, -⟩ | ⟨h1, -⟩⟩ | ⟨h1, -⟩ <;> · rw [own] at h1; cases h1
 
 end Producer
 

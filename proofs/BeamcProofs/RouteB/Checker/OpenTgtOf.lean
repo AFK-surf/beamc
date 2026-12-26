@@ -270,9 +270,9 @@ theorem lastOf_callee {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment} {
   · rw [hop] at e
     have row : mach_verify.segprod.rt_row_call c.pB W.mf W.sigs c.arB c.pos c.sp sym =
         ok (.Ok (.Step kind ws), c.pA, c.arA) → LastOf c y.2.2.1.step.val := fun hs => by
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ :=
+      obtain ⟨_, _, _, _, _, _, _, _, h⟩ :=
         BeamcProofs.RouteB.E2.rt_row_call_ok hs
-      rcases h with ⟨-, h, -⟩ | ⟨-, h, -⟩ <;> exact eq h
+      rcases h with ⟨_, _, _, _, _, ⟨-, h, -⟩ | ⟨-, h, -⟩⟩ | ⟨-, h, -⟩ <;> exact eq h
     cases sym with
     | Yield => exact rt (BeamcProofs.RouteB.E2.one_op_yield_pair e).2
     | GcAlloc => exact rt (BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e).2
@@ -357,12 +357,7 @@ theorem call_stub_back {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice
     (hr : c.r = .Ok (.Goto q)) : q.val = labelAt c.pB sb.back ∧ q ≠ mach_verify.segprod.NOPOS := by
   have e := c.eq
   rw [hr, ho] at e
-  unfold mach_verify.segprod.one_op at e
-  dsimp only at e
-  obtain ⟨⟨r1, p1, ar1, f1, pv1, s1⟩, h1, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
-  have e' := Result.ok_injective e
-  simp only [Prod.mk.injEq] at e'
-  obtain ⟨rfl, -⟩ := e'
+  obtain ⟨h1, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_na c.noArith e
   obtain ⟨h2, h3⟩ := jcc_stub_back hst h1 q rfl
   exact ⟨h2.trans (labelAt_congr (jcc_ext h1).rest.labelPos _), h3⟩
 

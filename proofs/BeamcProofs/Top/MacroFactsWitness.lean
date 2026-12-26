@@ -226,7 +226,8 @@ theorem owes (A : ProgData low machProg certs sigs env src none D W) (g : Nat)
             show ((machProg.functions.val[g]?).map (·.mod_atom.val)).getD 0 = (D g).lf.ssa.mod_atom.val
             rw [(A.acc g hg).mf, ← modAtom_of_accepts (A.acc g hg)]
             rfl
-          lit := fun _ _ h => by cases h }
+          lit := fun _ _ h => by cases h
+          noArith := noArith_of_calls (A.calls g hg) }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
@@ -427,6 +428,7 @@ theorem macroFacts_premises : ∃ (sigs : Slice (U32 × U32)) (D : Nat → CutFn
         ∀ τ, MacroFacts.MacroFacts (FollowStub.follow_all (BeamcProofs.SsaSym.W.Reads.ofState s0.m) S
           (CutCallers.ulensOf_pos prog) (CutCallers.ulensOf_ne prog) X N b O τ) := by
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked src none pos
+    (fun _ _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
   have X : CutWholeBoot.BootX (P D W) abiReal (certCut low src) :=
     CutWholeBootOf.bootX_cutCtxOf (P D W) _ src none (fun _ _ => rfl) A.acc linked.arch rfl rfl rfl rfl
       (fun g hg => (owes A g hg).ver) (fun g hg => (owes A g hg).fits)
