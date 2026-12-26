@@ -363,6 +363,45 @@ impl HashShard {
         self.live += 1;
     }
 
+    /// Single-probe `update_counter` fast path for `set` tables: updates a live single object
+    /// in place, or inserts/revives a default object at the exact slot found by `find_slot`
+    /// without releasing the write lock or re-probing. Returns `Ok(Some((val, inserted)))`.
+    #[inline]
+    pub fn update_or_insert_one<E>(
+        &mut self,
+        hash: u64,
+        key: Term,
+        update: impl FnOnce(Term) -> Result<Option<i64>, E>,
+        insert: impl FnOnce() -> Result<Option<(OwnedTerm, i64)>, E>,
+    ) -> Result<Option<(i64, bool)>, E> {
+        match self.find_slot(hash, key) {
+            Ok((pos, i)) => {
+                let root = self.index[pos].root;
+                if root != 0 {
+                    return Ok(update(root)?.map(|v| (v, false)));
+                }
+                if matches!(self.slots[i].state, State::Dead(_)) {
+                    let Some((owned, v)) = insert()? else {
+                        return Ok(None);
+                    };
+                    self.slots[i].state = State::Live(Objs::One(owned));
+                    self.index[pos].root = Self::root_of(&self.slots[i]);
+                    self.dead -= 1;
+                    self.live += 1;
+                    return Ok(Some((v, true)));
+                }
+                Ok(None)
+            }
+            Err(empty_pos) => {
+                let Some((owned, v)) = insert()? else {
+                    return Ok(None);
+                };
+                self.append_new_at(hash, Objs::One(owned), empty_pos);
+                Ok(Some((v, true)))
+            }
+        }
+    }
+
     /// Stores `objs` under `key`, which has no live objects (a dead slot is revived in place).
     pub fn insert_new(&mut self, hash: u64, key: Term, objs: Objs) {
         debug_assert!(!objs.is_empty());

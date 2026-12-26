@@ -1073,6 +1073,33 @@ impl OwnedTerm {
         }
     }
 
+    /// Copies `elems` directly into a single fresh `HeapFrag` root tuple (one allocation,
+    /// one copy per element, never pointing into `.rodata`).
+    pub fn from_tuple_elems(elems: &[Term]) -> Self {
+        let mut size = 1 + elems.len();
+        for &e in elems {
+            size += size_words(e);
+        }
+        let mut frag = rt_heap::HeapFrag::with_capacity(size);
+        let mut stack = [Eterm::NIL; 8];
+        let root = if elems.len() <= stack.len() {
+            for (dst, &e) in stack[..elems.len()].iter_mut().zip(elems) {
+                *dst = rt_heap::copy_term(Eterm(e), &mut frag);
+            }
+            rt_heap::make_tuple(&mut frag, &stack[..elems.len()]).0
+        } else {
+            let mut copied = Vec::with_capacity(elems.len());
+            for &e in elems {
+                copied.push(rt_heap::copy_term(Eterm(e), &mut frag));
+            }
+            rt_heap::make_tuple(&mut frag, &copied).0
+        };
+        OwnedTerm {
+            backing: OwnedBacking::Frag(frag),
+            root,
+        }
+    }
+
     /// Wraps an existing heap whose terms include `root` (no copy).
     pub fn from_heap(heap: Heap, root: Term) -> Self {
         OwnedTerm {

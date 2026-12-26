@@ -82,14 +82,20 @@ fn suspend(ctx: *mut ProcessCtx, args: [u64; 3]) -> ! {
 const _: () =
     assert!(crate::atom::MAX_ATOMS == beamc_core::abi_names::direct_bif::MODULE_LIMIT as usize);
 
-/// Process-stack zero-allocation leaf fast path for arity-1 direct BIFs.
+/// Process-stack zero-allocation leaf fast path for direct BIFs (`not/1`, `get/1`,
+/// `put/2`, `erase/1`, and arity-1 pure type/size/head/tail BIFs).
 ///
 /// Called from `beamrt_call_bif_direct` only after `!gc_wanted` and
 /// `!nif_override(module)` have been verified. Returns a valid tagged term
 /// (always non-zero), or `0` (`TERM_THE_NON_VALUE`) to bail to
-/// `call_direct_on_os` for exceptions or non-leaf cases.
+/// `call_direct_on_os` for exceptions, table growth/shrink, tracing, or non-leaf cases.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) extern "C" fn fast_leaf_direct(id: u32, arg0: u64) -> u64 {
+pub(crate) extern "C" fn fast_leaf_direct(
+    ctx: *mut ProcessCtx,
+    id: u32,
+    arg0: u64,
+    arg1: u64,
+) -> u64 {
     use crate::term::Eterm;
     let a = Eterm(arg0);
     match id {
@@ -101,6 +107,45 @@ pub(crate) extern "C" fn fast_leaf_direct(id: u32, arg0: u64) -> u64 {
             } else {
                 0
             }
+        }
+        41 => {
+            if !a.is_word_only_immed()
+                || crate::trace::calls::active()
+                || crate::certified::enabled()
+            {
+                return 0;
+            }
+            let p = unsafe { from_ctx(ctx) };
+            if p.call_history.is_some() {
+                return 0;
+            }
+            p.dict.get(a).unwrap_or(Eterm::UNDEFINED).0
+        }
+        42 => {
+            if !a.is_word_only_immed()
+                || crate::trace::calls::active()
+                || crate::certified::enabled()
+            {
+                return 0;
+            }
+            let p = unsafe { from_ctx(ctx) };
+            if p.call_history.is_some() {
+                return 0;
+            }
+            p.dict.put_in_place(a, Eterm(arg1)).map_or(0, |v| v.0)
+        }
+        44 => {
+            if !a.is_word_only_immed()
+                || crate::trace::calls::active()
+                || crate::certified::enabled()
+            {
+                return 0;
+            }
+            let p = unsafe { from_ctx(ctx) };
+            if p.call_history.is_some() {
+                return 0;
+            }
+            p.dict.erase_in_place(a).map_or(0, |v| v.0)
         }
         157 => {
             if a.is_bitstring() {
@@ -183,9 +228,9 @@ pub(crate) fn gate_direct(slot: &crate::bif::BifEntry) {
     }
 }
 
-/// A family slot resolves through the registry. Keeping this off the hot path
-/// lets the core slots hold their entry in a register across the call.
-#[cold]
+/// A family slot resolves through the registry (`ets:*`, `binary:*`, `port_control/3`, etc.).
+/// Keeping this out-of-line lets core slots hold their entry in a register, while keeping it
+/// hot avoids cold-section jumps on high-frequency ETS and binary BIFs.
 #[inline(never)]
 fn call_family_direct(
     ctx: *mut ProcessCtx,

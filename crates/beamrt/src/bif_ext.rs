@@ -1979,6 +1979,32 @@ enum CharStep {
     },
 }
 
+/// Length of the leading ASCII (`0x00..=0x7F`) prefix, scanned 8 bytes at a time.
+#[inline]
+fn ascii_prefix_len(s: &[u8]) -> usize {
+    let mut i = 0;
+    while i + 8 <= s.len() {
+        let w = u64::from_ne_bytes([
+            s[i],
+            s[i + 1],
+            s[i + 2],
+            s[i + 3],
+            s[i + 4],
+            s[i + 5],
+            s[i + 6],
+            s[i + 7],
+        ]);
+        if w & 0x8080_8080_8080_8080 != 0 {
+            break;
+        }
+        i += 8;
+    }
+    while i < s.len() && s[i] < 0x80 {
+        i += 1;
+    }
+    i
+}
+
 pub(crate) struct Chardata {
     current: Eterm,
     tails: Vec<Eterm>,
@@ -2002,6 +2028,44 @@ impl Chardata {
     pub(crate) fn text(input: Eterm, unicode: bool) -> Result<Self, Exc> {
         let encoding = if unicode { Enc::Utf8 } else { Enc::Latin1 };
         Self::new(input, encoding)
+    }
+
+    /// Copies a validated contiguous byte-aligned binary run directly into `out` when the
+    /// input and output encodings share identical byte representation (Latin-1 -> Latin-1,
+    /// valid UTF-8 -> UTF-8, or leading ASCII across Latin-1 <-> UTF-8). Returns the number
+    /// of bytes copied (`0` if the next item needs per-codepoint handling).
+    fn copy_binary_chunk(
+        &mut self,
+        out_enc: Enc,
+        out: &mut crate::bulk::OutBuf,
+        max_bytes: usize,
+    ) -> Result<usize, Exc> {
+        if !self.current.is_binary() || max_bytes == 0 {
+            return Ok(0);
+        }
+        let Some(bytes) = binary::as_bytes(self.current) else {
+            return Ok(0);
+        };
+        if self.offset >= bytes.len() {
+            return Ok(0);
+        }
+        let end = bytes.len().min(self.offset.saturating_add(max_bytes));
+        let rem = &bytes[self.offset..end];
+        let n = match (self.encoding, out_enc) {
+            (Enc::Latin1, Enc::Latin1) => rem.len(),
+            (Enc::Utf8, Enc::Utf8) => match core::str::from_utf8(rem) {
+                Ok(_) => rem.len(),
+                Err(e) => e.valid_up_to(),
+            },
+            (Enc::Latin1, Enc::Utf8) | (Enc::Utf8, Enc::Latin1) => ascii_prefix_len(rem),
+            _ => 0,
+        };
+        if n == 0 {
+            return Ok(0);
+        }
+        out.tail(n)?.extend_from_slice(&rem[..n]);
+        self.offset += n;
+        Ok(n)
     }
 
     /// Append one decoded character in the same text encoding.
@@ -2119,6 +2183,22 @@ fn encode_cp(out: &mut Vec<u8>, cp: u32, enc: Enc) -> bool {
 pub(crate) fn chardata_to_utf8(t: Eterm, out: &mut Vec<u8>) -> Result<(), Exc> {
     let mut cursor = Chardata::new(t, Enc::Utf8)?;
     loop {
+        if cursor.current.is_binary() {
+            if let Some(bytes) = binary::as_bytes(cursor.current) {
+                if cursor.offset < bytes.len() {
+                    let rem = &bytes[cursor.offset..];
+                    let n = match core::str::from_utf8(rem) {
+                        Ok(_) => rem.len(),
+                        Err(e) => e.valid_up_to(),
+                    };
+                    if n > 0 {
+                        out.extend_from_slice(&rem[..n]);
+                        cursor.offset += n;
+                        continue;
+                    }
+                }
+            }
+        }
         match cursor.step()? {
             CharStep::Codepoint(cp) => {
                 encode_cp(out, cp, Enc::Utf8);
@@ -2219,6 +2299,28 @@ fn convert_unicode(p: &mut Process, x: &[Eterm], output: UnicodeOutput) -> BifRe
     };
     let mut steps = 0;
     while state.rest.is_none() && !state.done {
+        if let UnicodeOutput::Binary {
+            encoding: out_enc,
+            bytes,
+            invalid: None,
+        } = &mut state.output
+        {
+            let max_bytes = (p.ctx.reds_left.max(1) as usize)
+                .saturating_mul(crate::bif::ELEMS_PER_RED)
+                .min(4096);
+            let copied = state.cursor.copy_binary_chunk(*out_enc, bytes, max_bytes)?;
+            if copied > 0 {
+                steps += copied;
+                if steps >= crate::bif::ELEMS_PER_RED {
+                    crate::bif::charge(p, (steps / crate::bif::ELEMS_PER_RED) as i64);
+                    steps %= crate::bif::ELEMS_PER_RED;
+                    if p.ctx.reds_left <= 0 {
+                        return Err(set_trap(p, BIF_UNICODE, state));
+                    }
+                }
+                continue;
+            }
+        }
         match state.cursor.step()? {
             CharStep::Codepoint(cp) => state.output.push(p, cp)?,
             CharStep::Pending => {}

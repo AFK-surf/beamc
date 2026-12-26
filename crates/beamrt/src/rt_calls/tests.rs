@@ -1174,6 +1174,7 @@ fn direct_key(module: &str, name: &str, arity: usize) -> Option<u64> {
 #[test]
 fn builtins_answer_through_the_thunks() {
     in_a_process_alone("rt_calls::tests::builtins_answer_through_the_thunks", |p| {
+        crate::certified::enable();
         bif::link_all_bif_families();
         let other = furnish(p);
         signals_waiting(p, other);

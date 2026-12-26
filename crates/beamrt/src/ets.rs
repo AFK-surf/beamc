@@ -1326,7 +1326,7 @@ impl Table {
             None => {
                 let valid = default.is_none_or(|d| is_object(d, keypos));
                 if valid {
-                    if let Some(v) = self.update_counter_in_place(caller, key, op, default.is_some())? {
+                    if let Some(v) = self.update_counter_in_place(caller, key, op, default)? {
                         return Ok(heap::small(v));
                     }
                 }
@@ -1357,29 +1357,23 @@ impl Table {
     }
 
     /// `update_counter` with one operation whose counter is a small integer and stays one:
-    /// the counter word is rewritten in place under the shard's write lock (no object copy,
-    /// no allocation). `Ok(None)` hands everything else (missing key with a default, bag,
-    /// bignum counter or result) to the general path, with the table unchanged.
+    /// on hit the counter word is rewritten in place under the shard's write lock (no copy,
+    /// no allocation); on miss with a default (hashed `set`), the initialized object is built
+    /// directly in a single `OwnedTerm` and inserted under the same lock/probe. `Ok(None)`
+    /// hands bignum, bag, or ordered-set miss cases to the general path, with the table unchanged.
     fn update_counter_in_place(
         &self,
         caller: Term,
         key: Term,
         op: Term,
-        has_default: bool,
+        default: Option<Term>,
     ) -> Result<Option<i64>, EtsError> {
         self.check(caller, true)?;
         let keypos = self.opts.keypos;
         let (pos, incr, thr) = counter_op(op, keypos)?;
         // `root`: the object's root tuple, owned by the table behind the write lock held
-        // while `bump` runs.
-        let bump = |root: Option<Term>| -> Result<Option<i64>, EtsError> {
-            let Some(root) = root else {
-                return if has_default {
-                    Ok(None)
-                } else {
-                    Err(EtsError::Badarg)
-                };
-            };
+        // while `bump_live` runs.
+        let bump_live = |root: Term| -> Result<Option<i64>, EtsError> {
             if pos == keypos {
                 return Err(EtsError::Badarg);
             }
@@ -1409,11 +1403,58 @@ impl Table {
                 let mut m = shards[shard_of(h, shards.len())]
                     .write()
                     .unwrap_or_else(|e| e.into_inner());
-                bump(m.live_root(h, key))
+                let make_default = || -> Result<Option<(OwnedTerm, i64)>, EtsError> {
+                    let Some(def) = default else {
+                        return Err(EtsError::Badarg);
+                    };
+                    if pos == keypos {
+                        return Err(EtsError::Badarg);
+                    }
+                    let def_elems = heap::tuple_elems(def).ok_or(EtsError::Badarg)?;
+                    let cur = def_elems.get(pos - 1).copied().ok_or(EtsError::Badarg)?;
+                    if !heap::is_small(cur) {
+                        return match heap::int_value(cur) {
+                            Some(_) => Ok(None),
+                            None => Err(EtsError::Badarg),
+                        };
+                    }
+                    let new = counter_step(heap::small_value(cur) as i128, incr, thr)?;
+                    if new < heap::MIN_SMALL as i128 || new > heap::MAX_SMALL as i128 {
+                        return Ok(None);
+                    }
+                    let v = new as i64;
+                    let owned = if def_elems.len() <= 8 {
+                        let mut buf = [0u64; 8];
+                        let elems = &mut buf[..def_elems.len()];
+                        elems.copy_from_slice(def_elems);
+                        elems[keypos - 1] = key;
+                        elems[pos - 1] = heap::small(v);
+                        OwnedTerm::from_tuple_elems(elems)
+                    } else {
+                        let mut elems = def_elems.to_vec();
+                        elems[keypos - 1] = key;
+                        elems[pos - 1] = heap::small(v);
+                        OwnedTerm::from_tuple_elems(&elems)
+                    };
+                    Ok(Some((owned, v)))
+                };
+                match m.update_or_insert_one(h, key, bump_live, make_default)? {
+                    Some((v, inserted)) => {
+                        if inserted {
+                            self.size.add(1);
+                        }
+                        Ok(Some(v))
+                    }
+                    None => Ok(None),
+                }
             }
             Store::Ordered(m) => {
                 let m = m.write().unwrap_or_else(|e| e.into_inner());
-                bump(m.get(KeyRef::<Equal>::new(&key)).map(|e| e.obj().term()))
+                match m.get(KeyRef::<Equal>::new(&key)).map(|e| e.obj().term()) {
+                    Some(root) => bump_live(root),
+                    None if default.is_some() => Ok(None),
+                    None => Err(EtsError::Badarg),
+                }
             }
         }
     }
@@ -2625,6 +2666,74 @@ mod tests {
             assert_eq!(heap::tuple_elems(literal).unwrap()[1], heap::small(5));
             delete_table(&tab, owner).unwrap();
         }
+    }
+
+    #[test]
+    fn update_counter_default_inserts_revives_dead_and_wide_tuple() -> Result<(), EtsError> {
+        let owner = heap::local_pid(77_002);
+        let tab = new_table(
+            crate::atom::atom("uc_def_tab").0,
+            TableOpts {
+                ty: TableType::Set,
+                ..Default::default()
+            },
+            owner,
+        )?;
+        let mut h = Heap::new();
+        let mut out = Heap::new();
+        let k1 = crate::atom::atom("uc_k1").0;
+        let def1 = h.tuple(&[k1, heap::small(10)]);
+        // 1. Missing key inserts default and applies increment in one shot.
+        assert_eq!(
+            tab.update_counter(owner, k1, heap::small(5), Some(def1), &mut out)?,
+            heap::small(15)
+        );
+        assert_eq!(tab.size(), 1);
+        assert_eq!(
+            tab.update_counter(owner, k1, heap::small(5), Some(def1), &mut out)?,
+            heap::small(20)
+        );
+        // 2. Deleting leaves a dead slot; update_counter with default revives it cleanly.
+        tab.delete(owner, k1)?;
+        assert_eq!(tab.size(), 0);
+        let def2 = h.tuple(&[k1, heap::small(100)]);
+        assert_eq!(
+            tab.update_counter(owner, k1, heap::small(7), Some(def2), &mut out)?,
+            heap::small(107)
+        );
+        assert_eq!(tab.size(), 1);
+        let rows = tab.lookup(owner, k1, &mut out)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(heap::tuple_elems(rows[0]).unwrap()[1], heap::small(107));
+
+        // 3. Default tuple wider than the 8-element stack buffer in `OwnedTerm::from_tuple_elems`.
+        let k2 = crate::atom::atom("uc_k2").0;
+        let wide_elems = [
+            k2,
+            heap::small(2),
+            heap::small(3),
+            heap::small(4),
+            heap::small(5),
+            heap::small(6),
+            heap::small(7),
+            heap::small(8),
+            heap::small(9),
+            heap::small(100),
+        ];
+        let wide_def = h.tuple(&wide_elems);
+        let op = h.tuple(&[heap::small(10), heap::small(3)]);
+        assert_eq!(
+            tab.update_counter(owner, k2, op, Some(wide_def), &mut out)?,
+            heap::small(103)
+        );
+        assert_eq!(tab.size(), 2);
+        let rows = tab.lookup(owner, k2, &mut out)?;
+        assert_eq!(rows.len(), 1);
+        let got = heap::tuple_elems(rows[0]).unwrap();
+        assert_eq!(got.len(), 10);
+        assert_eq!(got[9], heap::small(103));
+        delete_table(&tab, owner)?;
+        Ok(())
     }
 
     #[test]
