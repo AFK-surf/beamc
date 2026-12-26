@@ -88,7 +88,7 @@ theorem bnd_barrier (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_v
     (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1)) (ia : InArena (ar, st))
     {arH : Arena} (hom : HomesInv arH (ar, st)) (no : ar1.overflow = false) :
     Bnd ar1.nodes.val.length st1.regs.val c.val st1.terms.val := by
-  rcases BeamcProofs.CertCheck.PendBarrier.barrierGc_cases R h with ⟨_, _, _, _, out⟩ | ⟨hc0, rfl, rfl⟩
+  rcases BeamcProofs.CertCheck.BarResPin.barrierGc_cases R h with ⟨_, _, _, _, out⟩ | ⟨hc0, rfl, rfl⟩
   · exact bnd_boundary out ia hom no
   · exact ⟨fun e he => ia.1.2.1 _ _ ⟨e, he, rfl, rfl⟩, fun e he => ia.2.1 _ (hc0 e he), ia.2.2.2⟩
 

@@ -103,9 +103,9 @@ theorem viewFacts_barrier {f : BeamcCore.Opt.ssa.SsaFunction} {Zn Zn' : BeamcPro
 the word each register returned for it represents a term (`retTerm`, from the call's row). The barrier made its node, so
 the facts from before it (`kept`), which name nodes the walk had (`nf`), are none of it. -/
 theorem retT_barPin {ps' : certcheck_mach.path_check.P} {npin fz : Nat → Option (BitVec 64)}
-    {arR ar2 : Arena} {st2 : MState} {R' : Reads} {res terms : Slice U32} {view' : BeamcProofs.Sim.HeapView}
-    (pR2 : arR.nodes.val <+: ar2.nodes.val) (tsub : ∀ t ∈ terms.val, t ∈ res.val)
-    (held : ∀ t ∈ res.val, ∃ e ∈ st2.regs.val, e.2 = t)
+    {arR ar2 : Arena} {st2 : MState} {R' : Reads} {terms : Slice U32} {view' : BeamcProofs.Sim.HeapView}
+    (pR2 : arR.nodes.val <+: ar2.nodes.val)
+    (held : ∀ t ∈ terms.val, (∃ k, arR.nodes.val[t.val]? = some (.Fresh k)) → ∃ e ∈ st2.regs.val, e.2 = t)
     (pendV : ∀ x, Pend ps' x → ∃ k, ar2.nodes.val[x]? = some (.Val k))
     (retTerm : ∀ (r : Nat) (t : U32), t ∈ terms.val → (∃ k, arR.nodes.val[t.val]? = some (.Fresh k)) →
       RegHolds st2 r t.val → ∃ x, BeamcProofs.Sim.LaneRepr view' .Term (R'.reg r) x)
@@ -116,7 +116,7 @@ theorem retT_barPin {ps' : certcheck_mach.path_check.P} {npin fz : Nat → Optio
       ∃ w x, barPin ps' npin fz st2 R' t.val = some w ∧ BeamcProofs.Sim.LaneRepr view' .Term w x ∧
         BeamcProofs.CertCheck.FactDefs.ObjFacts st2 t x := by
   intro t ht hf
-  obtain ⟨e, he, rfl⟩ := held t (tsub t ht)
+  obtain ⟨e, he, rfl⟩ := held t ht hf
   have hr : ∃ r, RegHolds st2 r e.2.val := ⟨e.1.val, e, he, rfl, rfl⟩
   have np : ¬ Pend ps' e.2.val := fun p => by
     obtain ⟨k, hk⟩ := pendV _ p

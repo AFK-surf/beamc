@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.AliveStep
+import BeamcProofs.CertCheck.BarResPin
 import BeamcProofs.CertCheck.BarrierSorted
 import BeamcProofs.CertCheck.BifCmpWalk
 import BeamcProofs.CertCheck.CallMove
@@ -38,6 +39,7 @@ open BeamcProofs.CertCheck.HomesSp (SpTerm HomesInv)
 open BeamcProofs.CertCheck.ApplyGcSpec (BoundaryOut)
 open BeamcProofs.CertCheck.FinishBarrierRun (FinishRun)
 open BeamcProofs.CertCheck.PendPin (Pend PendFree)
+open BeamcProofs.CertCheck.BarResPin (barrierGc_cases)
 open BeamcProofs.CertCheck.ResVal (ResVal)
 open BeamcProofs.CertCheck.AliveStep (ResDisj)
 open BeamcProofs.CertCheck.PendCollect (rl_spTerm rl_csr)
@@ -89,62 +91,6 @@ theorem named_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved :
       · exact rl_csr (hn no1) T' (grows_trans g2 g) no sm wf
   · exact (c1 _ (.inl (.inr (.inr (.inl ⟨e, (hG e he).1, rfl⟩))))).mono g2
   · exact (c1 _ (.inl (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩)))))).mono g2
-
-/-- **A non-collecting barrier's `barrier_gc_step`** moves nothing, and carries only writes of the epoch
-(`noncollect_frame_carry`). -/
-theorem barrierGc_nc {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
-    {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
-    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1))
-    (nc : ∀ op imm args roots, kind = .Barrier op imm args roots →
-      certcheck_mach.barrier_collects op = ok false) :
-    (∀ e ∈ c.val, e ∈ st.mem.val) ∧ ar1 = ar ∧ st1 = st := by
-  unfold certcheck_mach.barrier_gc_step at h
-  cases kind with
-  | Barrier op imm args roots =>
-    obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    rw [nc op imm args roots rfl] at hb
-    cases Result.ok_injective hb
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    split at h
-    · obtain ⟨c1, hc1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have e := Result.ok_injective h
-      simp only [Option.some.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl⟩ := e
-      refine ⟨fun e he => ?_, rfl, rfl⟩
-      obtain ⟨k, hk, rfl, -⟩ := BeamcProofs.CertCheck.BifCmpWalk.frameCarry_spec hc1 e he
-      exact List.getElem_mem hk
-    · have e := Result.ok_injective h
-      simp at e
-  | _ =>
-    have e := Result.ok_injective h
-    simp at e
-
-/-- **`barrier_gc_step`, accepted**: a collecting boundary, or nothing changes and only writes of the epoch are
-carried. -/
-theorem barrierGc_cases (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
-    {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
-    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1)) :
-    (∃ roots saved arB stB, BoundaryOut R (certcheck_word.Lits.mk (alloc.vec.Vec.new _)) ar st roots saved true c true
-      arB stB ar1 st1) ∨ ((∀ e ∈ c.val, e ∈ st.mem.val) ∧ ar1 = ar ∧ st1 = st) := by
-  have col : (∀ op imm args roots, kind = .Barrier op imm args roots →
-        certcheck_mach.barrier_collects op = ok true) ∨
-      ∀ op imm args roots, kind = .Barrier op imm args roots →
-        certcheck_mach.barrier_collects op = ok false := by
-    have h' := h
-    unfold certcheck_mach.barrier_gc_step at h'
-    cases kind with
-    | Barrier op imm args roots =>
-      obtain ⟨b, hb, -⟩ := (bind_eq_ok _ _ _).mp h'
-      cases b
-      · exact .inr fun _ _ _ _ e => by cases e; exact hb
-      · exact .inl fun _ _ _ _ e => by cases e; exact hb
-    | _ => exact .inl fun _ _ _ _ e => by cases e
-  rcases col with hc | hc
-  · obtain ⟨op, imm, args, roots, sv, -, -, hgb⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c h hc
-    obtain ⟨arB, stB, out⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.gcBoundary_some R hgb
-    exact .inl ⟨_, _, arB, stB, out⟩
-  · exact .inr (barrierGc_nc h hc)
 
 /-- `barrier_gc_step` grows the arena. -/
 theorem barrierGc_grows (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}

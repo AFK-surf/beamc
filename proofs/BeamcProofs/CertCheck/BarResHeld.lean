@@ -1,7 +1,7 @@
-import BeamcProofs.CertCheck.FinishBarrierRun
+import BeamcProofs.CertCheck.BarPlace
 
 /-!
-# BAR-RES-HELD (P1, 12-19): every result of an accepted barrier is held by a register after it
+# BAR-RES-HELD (P1, 12-19): every result of an accepted barrier is held at a place after it
 
 `finish_barrier` refuses a barrier step whose value write is to neither a register nor a `ctx` x
 register's word, or that writes a location twice (`barrier_writes_ok`, fail-closed, lead 12-19 08:58).
@@ -12,8 +12,9 @@ overwrites, and the register holds it after the step. The check's meaning is
 
 * `loop0_used`: loop 0 uses every bound result;
 * `loop2_held`: after the write loop, a written register holds its write's value;
-* `results_held`: the composition (`GcMachBarrier.gcMach_of_barrier`'s `termsHeld`, with the term
-  facts among the results, `term_subset`).
+* `results_placed`: the composition: a result is held by a register, or at a `ctx` word, and that only if
+  the step gives some memory word a value;
+* `results_held`: at a step that gives none, by a register.
 -/
 
 namespace BeamcProofs.CertCheck.BarResHeld
@@ -24,7 +25,8 @@ open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.RegFile
 open BeamcProofs.Ssa (bind_eq_ok)
-open BeamcProofs.CertCheck.FinishBarrierRun (NoMemVal barrier_writes_ok_spec)
+open BeamcProofs.CertCheck.BarPlace (Has ctxOff_of)
+open BeamcProofs.CertCheck.FinishBarrierRun (NoMemVal barrier_writes_ok_spec ctxXNode_of)
 
 /-- **Loop 0 uses every bound result**: each of the first `k` results is the value of some write. -/
 theorem loop0_used {results : Slice U32} {stp : opt_verify.seg.SymStep}
@@ -243,16 +245,16 @@ theorem loop2_held {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MS
 
 set_option maxHeartbeats 3000000 in
 /-- **BAR-RES-HELD**: after an accepted `finish_barrier`, every result (a node, not `NONE`) is held
-by a register of the state after it, when the step gives no memory word a value. With the term facts among the results (`term_subset`) this is
-`GcMachBarrier.gcMach_of_barrier`'s `termsHeld`. -/
-theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
+by a register of the state after it, or at the `ctx` word a write of the step gave it to. -/
+theorem results_placed {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
     {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
     (sorted : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
       certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) → Sorted st1.regs.val)
-    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE)
-    (noMem : ∀ stp, s.steps.val[step.val]? = some stp → NoMemVal stp.writes.val) :
-    ∀ t ∈ results.val, ∃ e ∈ st'.regs.val, e.2 = t := by
+    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE) :
+    ∀ t ∈ results.val, (∃ e ∈ st'.regs.val, e.2 = t) ∨
+      ((∃ stp, s.steps.val[step.val]? = some stp ∧ ¬ NoMemVal stp.writes.val) ∧
+        ∃ off, Has (wArena ar) st' (.ctx off) t.val) := by
   unfold certcheck_mach.finish_barrier at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -314,6 +316,10 @@ theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
           rw [(all i hi hi').1] at hc
           rw [(all j hj hj').1]
           exact (wok i hi').2.1 c hc j hj' hji
+        have w := FinishBarrier.loop2_spec (st0 := { st2 with
+          flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) rfl hs0 h2
+        have hm := FinishBarrier.barrierMem_spec hcm
+        rw [BeamcProofs.Ssa.deref_val] at hm
         have held := loop2_held (st0 := { st2 with
           flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) hs0 uniq h2
         intro t ht
@@ -324,17 +330,48 @@ theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
         have hne : ws.val[j].val ≠ ssa_sym.sym.NONE := by
           rw [hjv]; exact nonNone _ (List.getElem_mem hm)
         have hne' : stp.writes.val[j].val ≠ ssa_sym.sym.NONE := fun h0 => hne ((all j hj hj').2.1 h0)
-        obtain ⟨cr, hc⟩ : ∃ cr, stp.writes.val[j].loc = .Reg cr := by
-          cases hl : stp.writes.val[j].loc with
-          | Reg cr => exact ⟨cr, rfl⟩
-          | Mem a wd => exact absurd (noMem _ hidx _ (List.getElem_mem hj') _ _ hl) hne'
-          | Flags => exact absurd hl ((wok j hj').1 hne')
-        have hcw : ws.val[j].loc = .Reg cr := by rw [(all j hj hj').1]; exact hc
-        obtain ⟨e, he, -, h2e⟩ := held j hj cr hcw hne
-        exact ⟨e, he, UScalar.eq_of_val_eq (by rw [h2e, hjv])⟩
+        cases hl : stp.writes.val[j].loc with
+        | Reg cr =>
+          have hcw : ws.val[j].loc = .Reg cr := by rw [(all j hj hj').1]; exact hl
+          obtain ⟨e, he, -, h2e⟩ := held j hj cr hcw hne
+          exact .inl ⟨e, he, UScalar.eq_of_val_eq (by rw [h2e, hjv])⟩
+        | Flags => exact absurd hl ((wok j hj').1 hne')
+        | Mem a wd =>
+          have hcw : ws.val[j].loc = .Mem a wd := by rw [(all j hj hj').1]; exact hl
+          obtain ⟨-, -, hx⟩ := (wok j hj').2.2 a wd hl
+          obtain ⟨off, ho⟩ := ctxOff_of (ctxXNode_of hx)
+          have em : st3.mem = cm := congrArg certcheck_mach.MState.mem w.2.1
+          refine .inr ⟨⟨stp, hidx, fun n => hne' (n _ (List.getElem_mem hj') _ _ hl)⟩, off, (a, wd, results.val[m]), ?_, ho, rfl⟩
+          show (a, wd, results.val[m]) ∈ st3.mem.val
+          rw [em, hm]
+          exact List.mem_append_right _ (FinishBarrier.mem_memWrites.mpr ⟨j, hj, hcw, hjv⟩)
     · have e := Result.ok_injective h
       simp at e
   · have e := Result.ok_injective h
     simp at e
+
+/-- **Every result is held at some place.** -/
+theorem results_has {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (sorted : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
+      certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) → Sorted st1.regs.val)
+    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE) :
+    ∀ t ∈ results.val, ∃ p, Has (wArena ar) st' p t.val := by
+  intro t ht
+  rcases results_placed h sorted nonNone t ht with ⟨e, he, rfl⟩ | ⟨-, off, ho⟩
+  · exact ⟨_, Has.of_reg he⟩
+  · exact ⟨_, ho⟩
+
+/-- **Every result is held by a register**, when the step gives no memory word a value. -/
+theorem results_held {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (sorted : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
+      certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) → Sorted st1.regs.val)
+    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE)
+    (noMem : ∀ stp, s.steps.val[step.val]? = some stp → NoMemVal stp.writes.val) :
+    ∀ t ∈ results.val, ∃ e ∈ st'.regs.val, e.2 = t := fun t ht =>
+  (results_placed h sorted nonNone t ht).resolve_right fun ⟨⟨stp, hs, hn⟩, _⟩ => hn (noMem stp hs)
 
 end BeamcProofs.CertCheck.BarResHeld

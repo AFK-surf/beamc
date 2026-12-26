@@ -375,18 +375,15 @@ theorem pairRepr_of_pend {pw npin fz : Nat → Option (BitVec 64)} {psT : certch
   obtain ⟨t, v, hvn, hr⟩ := retRepr y k j w hk hn hj hpw
   exact ⟨t, v, w, hvn, by simp [hnp], hr⟩
 
-/-- **`resPin` from the pending pins** (BAR-RES-REPR): a register after the barrier holding a
-pending paired result holds its prophecy word (`pwRet`: the trajectory's returned word is what the
-call left in that register), so its pin is that register's word. -/
+/-- **`resPin` from the pending pins** (BAR-RES-REPR): a pending result is pinned to the word `W` a place holds, when
+the prophecy's word for it is that one (`pwRet`: what the call left there). -/
 theorem resPin_pend {pw npin fz : Nat → Option (BitVec 64)} {psT : certcheck_mach.path_check.P}
-    {R' : Reads} {ar : Arena} {st2 : MState}
-    (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw ar psT npin)
-    (pwRet : ∀ r y k w, RegHolds st2 r y → BeamcProofs.CertCheck.PendPin.Pend psT y →
-      BeamcProofs.CertCheck.PendPin.ValAt ar y k → pw k = some w → R'.reg r = w)
-    {r y : Nat} (hr : RegHolds st2 r y) (hp : BeamcProofs.CertCheck.PendPin.Pend psT y) :
-    ((npin y).or (fz y)) = some (R'.reg r) := by
+    {ar : Arena} (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw ar psT npin) {y : Nat} {W : BitVec 64}
+    (hp : BeamcProofs.CertCheck.PendPin.Pend psT y)
+    (pwRet : ∀ k w, BeamcProofs.CertCheck.PendPin.ValAt ar y k → pw k = some w → W = w) :
+    ((npin y).or (fz y)) = some W := by
   obtain ⟨k, w, hk, hpw, hnp⟩ := pp y hp
-  rw [pwRet r y k w hr hp hk hpw]
+  rw [pwRet k w hk hpw]
   simp [hnp]
 
 end BeamcProofs.CertCheck.EventBarrier

@@ -32,6 +32,7 @@ open BeamcProofs.CertCheck.Live
 open BeamcProofs.CertCheck.PendPin
 open BeamcProofs.CertCheck.SubstState (Below sstep_same)
 open BeamcProofs.CertCheck.AddSound (Grows)
+open BeamcProofs.CertCheck.BarPlace
 
 /-- **BAR-RES-NEW, the value-node results** (see the module doc). `ar` / `st`: the event's walk
 state (`PendFree`); `ar1`: after the results' growth (`tgt_event_loop1`, `l1`); `(arB, stB)`: the
@@ -144,10 +145,45 @@ theorem written_with {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
     · omega
     · rw [hy] at no'; cases no'
 
-/-- **`resOne`** (BAR-RES-NEW, `gcMach_of_barrier`'s premise): two registers holding one `Term`-lane
-result hold one word. Each was written with it (`written_with`), loop 0 binds the results to the
-writes in order (`FinishRun`'s `Mono`), the value-node results are distinct (`nd`, RES-NODUP:
-`res_distinct`), so it is one write, to one register. -/
+/-- **`written_with` at any place**: a register or a `ctx` word holding, after a collecting barrier, a result that is
+a value node of the base was written with it (a carried word is a node the state before named, `carry_ne`). -/
+theorem placed_with {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState} {step : U32}
+    {results terms : Slice U32} {stp : opt_verify.seg.SymStep} {ws : alloc.vec.Vec SegWrite}
+    {c : alloc.vec.Vec (U32 × U8 × U32)} {arA : Arena} {stA st2 st3 : MState}
+    {v : alloc.vec.Vec U32} {R : Reads} {lits : certcheck_word.Lits}
+    {roots sv : Slice opt_verify.seg.Loc} {arB : Arena} {stB : MState}
+    (run : BeamcProofs.CertCheck.FinishBarrierRun.FinishRun s ar st step results terms ar' st' stp
+      ws c arA stA st2 v st3)
+    (out : BeamcProofs.CertCheck.ApplyGcSpec.BoundaryOut R lits ar st roots sv true c true arB stB
+      arA stA)
+    (no' : ar'.overflow = false)
+    (rnew : ∀ y ∈ results.val, ((wArena arB)[y.val]?.any isValueNode) = true → ¬ StateNode stB y.val)
+    {A : WArena} {p : Place} {y : U32} (h : Has A st' p y.val) (hr : y ∈ results.val)
+    (hv : ((wArena arB)[y.val]?.any isValueNode) = true) :
+    ∃ j, ∃ (hj : j < ws.val.length), WritesP A ws.val j p ∧ ws.val[j].val = y := by
+  cases p with
+  | reg r =>
+    obtain ⟨e, he, h1, h2⟩ := h
+    have h2' : e.2 = y := UScalar.eq_of_val_eq h2
+    obtain ⟨j, hj, hw, hv'⟩ := written_with run out no' rnew e he (by rw [h2']; exact hr) (by rw [h2']; exact hv)
+    exact ⟨j, hj, h1 ▸ hw, hv'.trans h2'⟩
+  | ctx off =>
+    have noB : arB.overflow = false := by
+      obtain ⟨-, -, -, -, ⟨fgA, -⟩, -⟩ := run
+      obtain ⟨vv, T, G, Z, Mv, Pa, -, -, -, -, -, -, fgB, -⟩ := out
+      cases hB : arB.overflow
+      · rfl
+      · rw [fgA.2.1 (fgB.2.1 hB)] at no'; cases no'
+    have nc : ∀ k, (wArena arB)[y.val]? ≠ some (.Csr k) := by
+      intro k hk
+      rw [hk] at hv
+      simp [isValueNode] at hv
+    obtain ⟨j, hj, hw, hv'⟩ := written_ctx run (carry_ne out noB (.inl (rnew y hr hv)) nc) h
+    exact ⟨j, hj, hw, UScalar.eq_of_val_eq hv'⟩
+
+/-- **`resOne`** (BAR-RES-NEW, `gcMach_of_barrier`'s premise): two places holding one `Term`-lane result are one
+place. Each was written with it (`placed_with`), loop 0 binds the results to the writes in order (`FinishRun`'s
+`Mono`), the value-node results are distinct (`nd`, RES-NODUP: `res_distinct`), so it is one write, to one place. -/
 theorem resOne_of {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState} {step : U32}
     {results terms : Slice U32} {stp : opt_verify.seg.SymStep} {ws : alloc.vec.Vec SegWrite}
     {c : alloc.vec.Vec (U32 × U8 × U32)} {arA : Arena} {stA st2 st3 : MState}
@@ -162,15 +198,14 @@ theorem resOne_of {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState
     (nd : ∀ m1 m2 (h1 : m1 < results.val.length) (h2 : m2 < results.val.length),
       results.val[m1] = results.val[m2] →
       ((wArena arB)[results.val[m1].val]?.any isValueNode) = true → m1 = m2)
-    {Zn : BeamcProofs.CertCheck.Region.Zones} {R' : Reads} :
-    ∀ E ρ φ, Coh Zn R arB stB E ρ φ → ∀ e1 ∈ st'.regs.val, ∀ e2 ∈ st'.regs.val,
-      e1.2 = e2.2 → e1.2 ∈ results.val →
-      BeamcProofs.CertCheck.GcMachProd.TermNode (wArena arB) E e1.2.val →
-      R'.reg e1.1.val = R'.reg e2.1.val := by
-  intro E ρ φ _ e1 h1 e2 h2 heq hr ht
+    {Zn : BeamcProofs.CertCheck.Region.Zones} :
+    ∀ E ρ φ, Coh Zn R arB stB E ρ φ → ∀ y ∈ results.val,
+      BeamcProofs.CertCheck.GcMachProd.TermNode (wArena arB) E y.val →
+      ∀ p1 p2, Has (wArena arB) st' p1 y.val → Has (wArena arB) st' p2 y.val → p1 = p2 := by
+  intro E ρ φ _ y hr ht p1 p2 h1 h2
   have hv := ht.1
-  obtain ⟨j1, hj1, hw1, hv1⟩ := written_with run out no' rnew e1 h1 hr hv
-  obtain ⟨j2, hj2, hw2, hv2⟩ := written_with run out no' rnew e2 h2 (heq ▸ hr) (heq ▸ hv)
+  obtain ⟨j1, hj1, hw1, hv1⟩ := placed_with run out no' rnew h1 hr hv
+  obtain ⟨j2, hj2, hw2, hv2⟩ := placed_with run out no' rnew h2 hr hv
   obtain ⟨k, mono⟩ := run.2.2.2.2.2.2.2.2.2.2.1
   have hnn : ws.val[j1].val ≠ ssa_sym.sym.NONE := by
     intro hn
@@ -184,13 +219,9 @@ theorem resOne_of {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState
     simp at hv
   have hj := mono.inj (P := fun t => ((wArena arB)[t.val]?.any isValueNode) = true) nd hj1 hj2 hnn
     (by show ((wArena arB)[ws.val[j1].val.val]?.any isValueNode) = true; rw [hv1]; exact hv)
-    (by rw [hv1, hv2, heq])
+    (by rw [hv1, hv2])
   subst hj
-  obtain ⟨_, r1, hl1, hr1⟩ := hw1
-  obtain ⟨_, r2, hl2, hr2⟩ := hw2
-  rw [hl1] at hl2
-  cases hl2
-  rw [← hr1, ← hr2]
+  exact hw1.inj hw2
 
 /-- **RES-NODUP**: the results of a barrier event that are value nodes of a later arena are
 distinct. Either the results are the step's paired values (`loop1_shape`), distinct by
