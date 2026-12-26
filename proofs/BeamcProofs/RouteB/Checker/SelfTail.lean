@@ -235,7 +235,7 @@ theorem src_term_selfTail (runtime : Runtime World) (code : Program) (names : Ex
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f)
     (hentry : ∀ blk0, f.blocks.val[0]? = some blk0 → entry = blk0.params.val)
     (callee : link.callee f.id = some (f, base))
-    (typed : WfTyped sigs f) (sig : sigs.params f.id = some f.param_types.val) :
+    (typed : WfTyped sigs f) (sig : sigs.params f.id = some f.param_types.val) (rf : RawFlow f) :
     ∃ blk0 values, c = f.id ∧ t = 0#u32 ∧ ps' = ps ∧
       f.blocks.val[0]? = some blk0 ∧ entry = blk0.params.val ∧
       a.val.length = blk0.params.val.length ∧ vs.val.length = blk0.params.val.length ∧
@@ -261,7 +261,9 @@ theorem src_term_selfTail (runtime : Runtime World) (code : Program) (names : Ex
       blk.term = .Unreachable) := .inr (.inl ⟨_, _, ht⟩)
   have dom := term_scoped_rt pterm reach hb hrt hu
   obtain ⟨pre, wf1, inA, ops'⟩ := syms_args hs nov1 bound hn env
-    (fun u hu' => dom u (by simpa using hu')) wf
+    (fun u hu' => dom u (by simpa using hu')) wf rf (fun u hu' =>
+      rf.term blk (List.mem_of_getElem? hb) u (by
+        rw [BeamcProofs.Ssa.deref_val, term_uses_rt hrt hu, ht] at hu'; rw [ht]; exact hu'))
   have hops : uses.val = vs.val := by rw [term_uses_rt hrt hu, ht]; rfl
   rw [BeamcProofs.Ssa.deref_val, hops] at ops'
   have alanes := (syms_lanes hs nov1 bound hn (fun v j hv ne => (env.1 v j hv ne).1) env.2.2.2.1
@@ -365,7 +367,8 @@ theorem selfTail_start (runtime : Runtime World) {f : ssa.SsaFunction} {base : N
     (hden : denoteAll A E (a.val.map (·.val)) = some values)
     (params : ∀ (q : Nat) (x : U32) (p : ssa.ValId), a.val[q]? = some x → entry[q]? = some p →
       denote A E x.val = (selfEntry runtime s base values).frame.regs (slot entry p) ∧
-      ∃ ty, TyIs f p ty ∧ (laneOf f A x.val).map valTypeCode = some (valTypeCode ty)) :
+      ∃ ty, TyIs f p ty ∧ (laneOf f A x.val).map valTypeCode = some (valTypeCode ty))
+    (hnr : ∀ v : ssa.ValId, ps1.readable.val[v.val]? = some true → ¬ RawId f v) :
     let regs := (selfEntry runtime s base values).frame.regs
     let Es := BeamcProofs.CertCheck.BootSrc.bootEs regs entry E.literal E.names
     EnvDenote ar1 Es f entry ps1 regs (0, 0) ∧ EnvTyped f Es ∧ Es.literal = E.literal ∧
@@ -397,7 +400,7 @@ theorem selfTail_start (runtime : Runtime World) {f : ssa.SsaFunction} {base : N
       rw [hn] at hx
       cases hx
   obtain ⟨h1, h2, h3, h4⟩ := BeamcProofs.CertCheck.BootSrc.boot_src (ar := ar1) (names := E.names)
-    hnone (CutBoot.constRegs_entry uniq _ entry regs) hty envT.2
+    hnone (CutBoot.constRegs_entry uniq _ entry regs) hty envT.2 hnr
   refine ⟨h1, h2, h3, h4, fun q x p hx hp => ?_⟩
   rw [(params q x p hx hp).1]
   exact BeamcProofs.CertCheck.BootSrc.bootEs_val p

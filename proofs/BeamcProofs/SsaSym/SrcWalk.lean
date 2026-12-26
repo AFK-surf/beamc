@@ -5369,8 +5369,9 @@ theorem edge_core (runtime : Runtime World) (code : Program) (names : ExtCtx)
       · rw [denote_prefix E pre1 _ ilt]
         have := fw1 q (by simpa using hq) hq3
         simp only [List.getElem_map] at this
-        rw [this, ← rq]
-        exact dr.congr rawq
+        have dr' := dr.congr rawq
+        rw [rq, ← this] at dr'
+        exact dr'
     · intro wv hw
       refine ⟨by rw [bothers wv hw], ?_⟩
       apply fw2

@@ -157,6 +157,8 @@ structure SrcStatics (Ls : Nat → Prop) (runtime : Runtime World) (code : Progr
   pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f
   struct : BeamcProofs.Ssa.StructOK f
   dsafe : DstSafe f
+  /-- The raw stack trace reaches `ReRaise` alone (EXC-RAW, `raw_flow_ok`). -/
+  raw : RawFlow f
   envT : EnvTyped f E
   literals : E.literal = link.literal
   hnames : E.names = names.names
@@ -319,7 +321,7 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
       jframe_forall justOk_forall fu hs.ok (fun _ _ _ _ _ _ tk => (takenExc_pairs tk np).elim)
     obtain ⟨nd, s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_taken_sound runtime code names
       (S.rows _ lt) h np bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames
-      S.uniq S.pscope hs.reach S.just (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okT hs.safe
+      S.uniq S.pscope hs.reach S.just (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okT hs.safe S.raw
     obtain ⟨tblk, -, -, -, bl, bq, -⟩ := bind_params_spec bind'
     replace ok1 := ok1 (nd.congr rfl (Prod.mk.inj bq).1.symm)
     obtain ⟨blk, ins, hb, hi, nk⟩ := src_taken_quiet h np S.just (by omega)
@@ -340,13 +342,13 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
       obtain ⟨nd, s1, e1, s0, es1, q1, st1, run1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_edge_sound runtime code names
         (S.rows _ lt) hb hj h bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.uniq S.pterm hs.reach S.just
         (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okT hs.safe
-        S.struct S.dsafe S.literals S.hnames S.pscope S.rows jframe_any
+        S.struct S.dsafe S.literals S.hnames S.pscope S.rows jframe_any S.raw
       replace ok1 := ok1 (nd.congr rfl (Prod.mk.inj bq).1.symm)
       exact ⟨s1, e1 ++ es1, ⟨_, _, _, q1, st1, run1, rfl⟩, er1, ⟨md1, by simpa using pc1, env1, rc1,
         Ok.lits (q := ps1) bl bq ok1, safeFrom_resSteps (ResVia.step q1 st1 run1).steps hs.safe⟩, pk1⟩
     · obtain ⟨s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, ok1, pk1⟩ := src_switch_sound runtime code names
         (S.rows _ lt) hb hsw h bind' ⟨hs.md, hs.pc⟩ hs.env nov bd S.uniq S.pterm hs.reach
-        S.envT S.dsafe S.struct jframe_forall' justOk_forall' S.just fu hs.ok hs.safe
+        S.envT S.dsafe S.struct jframe_forall' justOk_forall' S.just fu hs.ok hs.safe S.raw
       have nb : ¬ BeamcProofs.SsaSym.Ext.LeftTerm blk.term := by
         rw [hsw]; rintro (⟨_, _, _, e⟩ | ⟨_, _, _, e⟩) <;> cases e
       exact ⟨s1, tr1, ⟨_, _, [], quiet_term hb ⟨hs.md, hs.pc⟩ nb, st1, .refl _, (List.append_nil _).symm⟩, er1,
@@ -374,7 +376,7 @@ theorem sil_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx}
       (S.rows _ lt)
       (RowsNext.step (ps'' := { ps1 with step := n }) kk rfl h ⟨rfl, rfl, rfl, rfl⟩ np (.refl _ _))
       ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames S.uniq S.pscope
-      hs.reach S.just fu (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okS hs.ok hs.safe S.dsafe
+      hs.reach S.just fu (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okS hs.ok hs.safe S.dsafe S.raw
     obtain ⟨s2, tr2, st2, er2, at2, pk2⟩ := ih s1 ⟨md1, pc1, env1, rc1, ok1,
       safeFrom_resSteps st1.steps hs.safe⟩
     exact ⟨s2, tr1 ++ tr2, st1.trans st2, by

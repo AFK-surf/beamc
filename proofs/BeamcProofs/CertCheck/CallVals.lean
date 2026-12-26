@@ -372,6 +372,7 @@ theorem args_of_runs {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {ps : certche
     (runs : ∀ j < us.length, ArgRun f ps us args ep ar a j) (nov : a.overflow = false)
     (bd : (absArena a).length < BeamcProofs.SsaSym.NONE) {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile}
     {pos : Nat × Nat} (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : ∀ u ∈ us, DefDominates f u pos)
+    (rf : BeamcProofs.SsaSym.Ext.RawFlow f) (nr : ∀ u ∈ us, ¬ BeamcProofs.SsaSym.Ext.RawId f u)
     (envT : EnvTyped f V) (tyA : TypedOps f (absArena a)) {ts : List BeamcCore.Opt.ssa.ValType}
     (tys : List.Forall₂ (TyIs f) us ts) {Ew : WEnv} {ρ : Nat → BitVec 64}
     (snd : ∀ alv ls, certcheck_mach.path_check.alive_at ps ep = ok alv →
@@ -392,13 +393,15 @@ theorem args_of_runs {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {ps : certche
   have hj : j < us.length := by omega
   have hd := dom _ (List.getElem_mem hj)
   have hx := hr j hj h3
+  have hn := nr _ (List.getElem_mem hj)
   obtain ⟨_, _, a0, a1, w0, w1, f0, run, f1⟩ := id (runs j hj)
   obtain ⟨nov0, pre0⟩ := fr_down ((gt_arg_ok _ run).trans f1) nov bd
   have bd0 : (absArena a0).length < BeamcProofs.SsaSym.NONE := Nat.lt_of_le_of_lt pre0.length_le bd
   have env0 := envDenote_prefix env (fr_down f0 nov0 bd0).2
-  obtain ⟨n, -, hw⟩ := arg_ok_sound run f1 nov bd env0 hd
+  obtain ⟨n, -, hw⟩ := arg_ok_sound run f1 nov bd env0 hd rf hn
   have r := hw snd le ms _ hx
   obtain ⟨i, den, lane⟩ := SameArgs.argRun_node (runs j hj) nov bd env (BeamcProofs.SsaSym.Ext.dstSafe f) hj hd
+    rf hn
   have hty : valType f us[j] = some ts[j] := (List.forall₂_iff_get.mp tys).2 j hj h1
   rw [hty] at lane
   have hv : valLane vs[j] = ts[j] := by
@@ -593,6 +596,10 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have env2 := envDenote_prefix at1.env p02
   have dom : ∀ u ∈ us.val, DefDominates X.f u (b', k.val) :=
     BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses
+  have nr : ∀ u ∈ us.val, ¬ BeamcProofs.SsaSym.Ext.RawId X.f u := fun u hu =>
+    S.raw.row sb (List.mem_of_getElem? hsb) _ (List.mem_of_getElem? hins) (by intros; simp) u
+      (by simpa [BeamcProofs.SsaSym.Ext.symOperands,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu)
   -- the source's row
   obtain ⟨rfl, t, hdc, hstepS⟩ := step_callDirect (S.rows b' (List.getElem?_eq_some_iff.mp hsb).1) hsb at1.md at1.pc
     hins
@@ -638,7 +645,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   rw [hkus] at runs
   -- the exception check after the pair only grows the arena
   have runs := fun j hj => (runs j hj).mono (BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc)
-  obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom envT fF.2.2.1 tys
+  obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom S.raw nr envT fF.2.2.1 tys
     (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec psz logZ).1 ls hls)) vle
     (mvs psz (recAt_barrier R gcG ht hy hs hpc hsg hi hte coh1.1 nov0 heldZ)
       (past_stop R hi (fun _ h => by cases h) hep mvi hs fF (p3.trans (ext_prefix (p02.trans pc2))) heldZ envT hlit

@@ -286,8 +286,11 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
     rcases fn_of A hg with e | e <;> rw [e]
     · exact .of_verify verified_g
     · exact .of_verify verified_f
+  have raw : BeamcProofs.SsaSym.Ext.RawFlow (D g).lf.ssa := by
+    rcases fn_of A hg with e | e <;> rw [e] <;> exact BeamcProofs.SsaSym.Ext.rawFlow_noGet (by decide +kernel)
   exact
     { ver := ver
+      raw := raw
       fits := fits_of_accepts (A.acc g hg)
       ret := by
         show (D g).lf.ssa.ret_types.val = [.Term]
@@ -305,7 +308,7 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
           ptr := fun _ _ h => by cases h }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit (A.acc g hg).mf n)
       stat := fun Es typed lits src' => CutStatics.statics_of code_eq rfl ids (row_of A hp hg) ver
-        (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src' }
+        (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src' }
 
 /-- **`ProgStat`** at every prophecy. -/
 theorem progStat (A : ProgData low machProg certs sigs env ssaProg none D W) (cm ma pw) :
@@ -535,6 +538,7 @@ theorem raise_followed :
   have X : CutWholeBoot.BootX (P D W) abiReal (certCut low ssaProg) :=
     CutWholeBootOf.bootX_cutCtxOf (P D W) _ ssaProg none (fun _ _ => rfl) A.acc linked.arch rfl rfl rfl rfl
       (fun g hg => (owes A g hg).ver) (fun g hg => (owes A g hg).fits)
+      (fun g hg => (owes A g hg).raw)
   have N : ∀ g fc, (certCut low ssaProg).funcs g = some fc → g < (P D W).nfun := fun g fc h => by
     have lt := CutWholeBootOf.certCut_lt h
     rw [lowFns] at lt

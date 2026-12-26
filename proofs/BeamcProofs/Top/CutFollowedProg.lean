@@ -326,6 +326,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
       bootRet literals (directBifKey obj) addrOf) runtime lowered st addrOf) (lowOf st) (some st.funIndex) g (D g) :=
     fun g hg =>
       { ver := ver g hg
+        raw := CutStatics.rawFlow_of_accepts (A.acc g hg)
         fits := fits g hg
         ret := ret g hg
         link := linkOk_inst (fun _ => rfl) (fun g _ _ ha => litAddr_syms ha g) (A.acc g hg)
@@ -333,7 +334,8 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         lits := litFacts_inst rfl litSees litPtr
         takes := takes_inst (litKinds_of_cut h (LitTables.lower_literals cs.lowered)) litSees (A.acc g hg)
         stat := fun Es typed lits src => CutStatics.statics_of built rfl ids (row_of A hp_lowOf hg) (ver g hg)
-          (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
+          (CutStatics.rows_of_accepts (A.acc g hg))
+          (CutStatics.rawFlow_of_accepts (A.acc g hg)) typed lits src }
   have exports := exports_lowOf cs built ((RuntimeAtomsAgree.names interned).trans lowNames.symm)
   have stat := fun cm ma pw => progStat_of (rd := ⟨CutCallers.ulensOf (instX86 st (Image.ofProgram final) out w steps
     bootRet literals (directBifKey obj) addrOf).prog, cm, ma, pw⟩) h L A hp_lowOf ids (wfTyped_lowOf cs cert) owes
@@ -380,6 +382,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
       bootX := CutWholeBootOf.bootX_cutCtxOf (wprog _ (lowOf st) (some st.funIndex) st.mach.functions.val.length D W
         (runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog))
         _ (lowOf st) (some st.funIndex) (fun _ _ => rfl) A.acc L.arch rfl rfl rfl rfl ver fits
+        (fun g hg => CutStatics.rawFlow_of_accepts (A.acc g hg))
       funcs := fun g fc hfc => by
         have hlt := CutWholeBootOf.certCut_lt hfc
         rw [(CutHeader.cut_header_of_cut h rfl).2.1] at hlt

@@ -4,6 +4,7 @@ import BeamcProofs.CertCheck.BootGlue
 import BeamcProofs.CertCheck.CutChecked
 import BeamcProofs.CertCheck.BootRegion
 import BeamcProofs.CertCheck.CutArgLoc
+import BeamcProofs.CertCheck.StartCoh
 import BeamcProofs.Opt.Extracted.SinkReads
 
 /-!
@@ -67,6 +68,8 @@ structure EntryAbi (X : CutCtx World) : Prop where
   hasLoc : ∀ j : Nat, j < X.entry.length → ∃ r : U32, X.abi.arg_locs.val[j]? = some (.Reg r)
   /-- Each value has one definition (`verify_function`). -/
   unique : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
+  /-- No parameter is a raw stack trace (EXC-RAW, `raw_flow_ok`). -/
+  rawEntry : ∀ p ∈ X.entry, ¬ BeamcProofs.SsaSym.Ext.RawId X.f p
   /-- The link's literals are terms. -/
   litTerms : ∀ n x, X.link.literal n = some x → FullVal.TermShape x
 
@@ -223,6 +226,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (fun _ _ _ _ hl => absurd (ea.inRegs _ (List.mem_of_getElem? hl)) (by rintro ⟨_, h⟩; cases h))
     (fun _ _ => rfl) ?_ hcb
     (constRegs_entry ea.unique _ _ _) hty ea.litTerms
+    (BeamcProofs.CertCheck.StartCoh.start_raw (hk _) ea.rawEntry)
   intro ar0 work work1 ar1 st env rd lits hsr _
   obtain ⟨es, -, hlo, hhi⟩ :=
     BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr
@@ -324,6 +328,8 @@ structure EntryAbiCtx (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) : P
   /-- One location per entry parameter (`cut_abi` builds `nparams` of them). -/
   locsLen : X.abi.arg_locs.val.length = X.entry.length
   unique : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
+  /-- No parameter is a raw stack trace (EXC-RAW, `raw_flow_ok`). -/
+  rawEntry : ∀ p ∈ X.entry, ¬ BeamcProofs.SsaSym.Ext.RawId X.f p
   litTerms : ∀ n x, X.link.literal n = some x → FullVal.TermShape x
 
 /-- The word of parameter `u`: its argument register below `|cArgs|`, else its `ctx` word. -/
@@ -458,6 +464,7 @@ theorem entry_contract {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   refine BeamcProofs.CertCheck.BootContract.boot_run (ps := X.entry) (pin := pin) (w := w)
     hk hfe (by rw [hregs]; exact hP) hw hwc (fun _ _ => rfl) ?_ hcb (constRegs_entry ea.unique _ _ _)
     (by rw [hregs]; exact hty) ea.litTerms
+    (BeamcProofs.CertCheck.StartCoh.start_raw (hk _) ea.rawEntry)
   intro ar0 work work1 ar1 st env rd lits hsr _
   obtain ⟨es, -, hlo, hhi⟩ :=
     BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr

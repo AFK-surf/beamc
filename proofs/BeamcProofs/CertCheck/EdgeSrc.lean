@@ -26,13 +26,15 @@ open BeamcCore.CertCheck
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok sidx_ok deref_val)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.Walk (Facts CohAtP AliveIn)
-open BeamcProofs.CertCheck.EdgeEnd (SrcVals)
+open BeamcProofs.CertCheck.EdgeEnd (SrcVals seenVal seenVal_bound seenVal_readable srcVals_seen)
+open BeamcProofs.CertCheck.EndLocs (BoundOrReadable)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.RouteB.Checker.ExitFrame (gt_src_val fr_down)
 open BeamcProofs.RouteB.Checker.SelfTail (selfEntry src_term_selfTail)
 open BeamcProofs.RouteB.Cut.Word
 open BeamcProofs.SsaSym (Env EnvTyped valLane NONE denote laneOf valType valTypeCode WfTyped)
 open BeamcProofs.SsaSym.W
+open BeamcProofs.SsaSym.Ext (RawFlow RawId RegIs src_val_regis)
 open BeamcProofs.SsaSym.Ext (baseRecipe boxT absArena envOf EnvDenote ConstRegs DefDominates ResVia Quiet ProcKeep
   cast_usize_val none_val envDenote_prefix src_val_sound src_val_lane bind_params_spec quiet_term safeFrom_next)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot blockPc)
@@ -373,11 +375,11 @@ theorem env_edge0 {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Op
     {t : U32} {a : alloc.vec.Vec U32} (env : EnvDenote (absArena ar) Es f entry ps regs (t.val, 0))
     (hbp : certcheck_mach.path_check.block_params ar f ps t = ok (a, arE))
     (bind : certcheck_mach.path_check.bind_params f ps t (alloc.vec.Vec.deref a) = ok (true, pF))
-    (uniq : UniqueDefs f) (nov : arE.overflow = false) (bd : (absArena arE).length < NONE) :
+    (uniq : UniqueDefs f) (nov : arE.overflow = false) (bd : (absArena arE).length < NONE) (rf : RawFlow f) :
     (∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), (envOf pF)[v.val]? = some i → i ≠ NONE →
-      i < (absArena arE).length ∧ denote (absArena arE) Es i = regs (slot entry v)) ∧
+      i < (absArena arE).length ∧ RegIs Es (RawId f v) (denote (absArena arE) Es i) (regs (slot entry v))) ∧
     (∀ v : BeamcCore.Opt.ssa.ValId, (envOf pF)[v.val]? = some NONE → pF.readable.val[v.val]? = some true →
-      Es.val v.val = regs (slot entry v)) ∧
+      RegIs Es (RawId f v) (Es.val v.val) (regs (slot entry v))) ∧
     ConstRegs f Es entry regs (t.val, 0) ∧
     (∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), (envOf pF)[v.val]? = some i → i ≠ NONE →
       (laneOf f (absArena arE) i).map valTypeCode = (valType f v).map valTypeCode) ∧
@@ -388,7 +390,8 @@ theorem env_edge0 {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Op
   have envE := envDenote_prefix env (fr_down frE nov bd).2
   -- a bound parameter's node, read in the arena it was made in
   have param : ∀ (q : Nat) (v x : U32), sb.params.val[q]? = some v → a.val[q]? = some x → x.val ≠ NONE →
-      (x.val < (absArena arE).length ∧ denote (absArena arE) Es x.val = regs (slot entry v)) ∧
+      (x.val < (absArena arE).length ∧
+        RegIs Es (RawId f v) (denote (absArena arE) Es x.val) (regs (slot entry v))) ∧
         (laneOf f (absArena arE) x.val).map valTypeCode = (valType f v).map valTypeCode := by
     intro q v x hq hx ne
     obtain ⟨a1, a2, f1, hs, f2⟩ := spec q v x hq hx
@@ -397,7 +400,7 @@ theorem env_edge0 {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Op
     obtain ⟨nov1, p1⟩ := fr_down (gt_src_val _ hs) nov2 bd2
     have env1 := envDenote_prefix env (fr_down f1 nov1 (lt_of_le_of_lt p1.length_le bd2)).2
     have dom : DefDominates f v (t.val, 0) := ⟨t.val, none, ⟨sb, hsb, List.mem_of_getElem? hq⟩, pdom_self _⟩
-    obtain ⟨-, lt, d⟩ := src_val_sound hs nov2 bd2 env1 dom ne
+    obtain ⟨-, lt, d⟩ := src_val_regis hs nov2 bd2 env1 dom ne rf
     have l := (src_val_lane hs nov2 bd2 (fun v j hv ne => (env1.1 v j hv ne).1) env1.2.2.2.1
       (fun ins d n hr => BeamcProofs.SsaSym.Ext.dstSafe f ins [] d _
         (.inl (BeamcProofs.SsaSym.Ext.const_recipe hr []))) ne).2
@@ -456,12 +459,15 @@ structure SrcAtEdge (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.V
   pc : σ1.frame.point.pc = blockPc X.f X.base t.val
   safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1
   reach : BeamcProofs.Opt.Extracted.Sroa.PReach X.f (t.val, 0)
-  vals : SrcVals Es arE psF (fun v => σ1.frame.regs (slot X.entry v)) N
+  vals : SrcVals Es arE psF (fun v => seenVal Es arE psF v.val) N
+  /-- The source's register of a named value, against what the environment sees. -/
+  seen : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), N v.val → (envOf psF)[v.val]? = some i →
+    BoundOrReadable psF v.val → RegIs Es (RawId X.f v) (seenVal Es arE psF v.val) (σ1.frame.regs (slot X.entry v))
   lane : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), N v.val → (envOf psF)[v.val]? = some i → i ≠ NONE →
     (laneOf X.f (absArena arE) i).map valTypeCode = (valType X.f v).map valTypeCode
   const : ConstRegs X.f Es X.entry σ1.frame.regs (t.val, 0)
   defined : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), N v.val → (envOf psF)[v.val]? = some i → i ≠ NONE →
-    (∃ x, σ1.frame.regs (slot X.entry v) = some x) ∨ arE.nodes.val[i]? = some (.Val v)
+    (∃ x, seenVal Es arE psF v.val = some x) ∨ arE.nodes.val[i]? = some (.Val v)
 
 /-- **How the source runs over a path's last step**: not at all when the path has no source block, or when a raise left
 its last one (the source is past it already, `SrcOver`), else with at least one step (`movesOf`: what `StepW` asks at a
@@ -473,12 +479,31 @@ def EdgeRun (X : CutCtx World) (pi : Std.Usize) (σs σ1 : State World) (tr : Be
       ((X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] ∧ ¬ RaiseEnd X.f X.cert.cut.paths.val[pi.val] ∧
         ResPlus (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1)
 
-/-- An environment that denotes the registers gives the values of any contract. -/
-theorem srcVals_of_env {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
+/-- The seen values against the registers, from the two clauses of `EnvDenote` that say what they are. -/
+theorem seen_of {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P} {regs : RegFile} {Es : Env}
-    {pos : Nat × Nat} (env : EnvDenote (absArena ar) Es f entry ps regs pos) (N : Nat → Prop) :
-    SrcVals Es ar ps (fun v => regs (slot entry v)) N :=
-  ⟨fun v i _ hv ne => env.1 v i hv ne, fun v _ hv hr => env.2.1 v hv hr⟩
+    {v : BeamcCore.Opt.ssa.ValId} {i : Nat} (hv : (envOf ps)[v.val]? = some i)
+    (h1 : i ≠ NONE → RegIs Es (RawId f v) (denote (absArena ar) Es i) (regs (slot entry v)))
+    (h2 : i = NONE → ps.readable.val[v.val]? = some true → RegIs Es (RawId f v) (Es.val v.val) (regs (slot entry v)))
+    (br : BoundOrReadable ps v.val) : RegIs Es (RawId f v) (seenVal Es ar ps v.val) (regs (slot entry v)) := by
+  by_cases ne : i = NONE
+  · subst ne
+    rw [seenVal_readable hv]
+    rcases br with ⟨j, hj, hjn⟩ | hr
+    · exact absurd (Option.some.inj (hj.symm.trans hv)) hjn
+    · exact h2 rfl hr
+  · rw [seenVal_bound hv ne]
+    exact h1 ne
+
+/-- A bound value whose register holds a value is seen. -/
+theorem seen_defined {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P} {regs : RegFile} {Es : Env}
+    {v : BeamcCore.Opt.ssa.ValId} {i : Nat} (hv : (envOf ps)[v.val]? = some i) (ne : i ≠ NONE)
+    (h1 : RegIs Es (RawId f v) (denote (absArena ar) Es i) (regs (slot entry v)))
+    (hx : ∃ x, regs (slot entry v) = some x) : ∃ x, seenVal Es ar ps v.val = some x := by
+  obtain ⟨x, hx⟩ := hx
+  rw [seenVal_bound hv ne]
+  exact h1.some hx
 
 set_option maxHeartbeats 1000000 in
 /-- **The source at the end of an accepted path that ends at a cut.** `N` names, at the entry block, its parameters
@@ -551,9 +576,12 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     exact ⟨Es, σs, [],
       { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := .refl _, er := rfl,
         pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
-        vals := ⟨fun v i _ hv hn => env.1 v i (old v i hv) hn, fun v _ hv hr => env.2.1 v (old v _ hv) hr⟩,
+        vals := srcVals_seen fun v i _ hv hn => (env.1 v i (old v i hv) hn).1,
+        seen := fun v i _ hv br => seen_of hv (fun hn => (env.1 v i (old v i hv) hn).2)
+          (fun e hr => env.2.1 v (e ▸ old v i hv) hr) br,
         lane := fun v i _ hv hn => env.2.2.2.1 v i (old v i hv) hn, const := env.2.2.1,
-        defined := fun v i _ hv hn => .inl (env.2.2.2.2 v i (old v i hv) hn) },
+        defined := fun v i _ hv hn => .inl (seen_defined hv hn (env.1 v i (old v i hv) hn).2
+          (env.2.2.2.2 v i (old v i hv) hn)) },
       fun _ => .inl ⟨.inr hr, rfl, rfl⟩⟩
   by_cases hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val = []
   · -- no source block: the source stays at the start cut's block
@@ -565,13 +593,15 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       subst hci
       simp only [cutBlock, List.getElem?_eq_getElem hc, Option.map_some, Option.getD_some, hct]
     rw [hcb] at hpcσ env reach
-    have envF := env_edge0 env hbp bind S.uniq finE.1 bdE
+    have envF := env_edge0 env hbp bind S.uniq finE.1 bdE S.raw
     exact ⟨Es, σs, [],
       { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := .refl _, er := rfl,
         pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
-        vals := ⟨fun v i _ hv hn => envF.1 v i hv hn, fun v _ hv hr => envF.2.1 v hv hr⟩,
+        vals := srcVals_seen fun v i _ hv hn => (envF.1 v i hv hn).1,
+        seen := fun v i _ hv br => seen_of hv (fun hn => (envF.1 v i hv hn).2)
+          (fun e hr => envF.2.1 v (e ▸ hv) hr) br,
         lane := fun v i _ hv hn => envF.2.2.2.1 v i hv hn, const := envF.2.2.1,
-        defined := fun v i _ hv hn => envF.2.2.2.2 v i hv hn },
+        defined := fun v i _ hv hn => (envF.2.2.2.2 v i hv hn).imp_left (seen_defined hv hn (envF.1 v i hv hn).2) },
       fun _ => .inl ⟨.inl hne, rfl, rfl⟩⟩
   rcases last_ready R gcG hA ht nb hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
     reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ (.inl sy)) hne
@@ -590,15 +620,19 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         er := by rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er0, er1]; rfl
         pk := pk0.trans pk1,
         fin := finE, md := at1.md, pc := at1.pc, safe := at1.safe, reach := at1.reach,
-        vals := srcVals_of_env at1.env N, lane := fun v i _ hv hn => at1.env.2.2.2.1 v i hv hn,
-        const := at1.env.2.2.1, defined := fun v i _ hv hn => .inl (at1.env.2.2.2.2 v i hv hn) },
+        vals := srcVals_seen fun v i _ hv hn => (at1.env.1 v i hv hn).1,
+        seen := fun v i _ hv br => seen_of hv (fun hn => (at1.env.1 v i hv hn).2)
+          (fun e hr => at1.env.2.1 v (e ▸ hv) hr) br,
+        lane := fun v i _ hv hn => at1.env.2.2.2.1 v i hv hn,
+        const := at1.env.2.2.1,
+        defined := fun v i _ hv hn => .inl (seen_defined hv hn (at1.env.1 v i hv hn).2 (at1.env.2.2.2.2 v i hv hn)) },
       fun _ => .inr ⟨hne, nr, run⟩⟩
   · -- the direct tail call to the function itself
     simp only at hsil hst hps
     obtain ⟨σ1, tr, run, er, at1, pk⟩ := sil_quiet S hsil σs at0
     obtain ⟨blk0, values, -, ht0, rfl, h0, he0, hla, hvl, hden, hstep, er1, md1, pc1, params, -, -, reach1⟩ :=
       src_term_selfTail X.runtime X.code X.names (S.rows _ (List.getElem?_eq_some_iff.mp hbu).1) hbu hterm hst
-        ⟨at1.md, at1.pc⟩ at1.env at1.ok.2.1.1 bdE S.uniq S.pterm at1.reach at1.safe S.dsafe hentry callee wf sig
+        ⟨at1.md, at1.pc⟩ at1.env at1.ok.2.1.1 bdE S.uniq S.pterm at1.reach at1.safe S.dsafe hentry callee wf sig S.raw
     have ht1 : t.val = 0 := by rw [ht0]; rfl
     obtain rfl : sb = blk0 := by rw [ht1] at hsb; exact Option.some.inj (hsb.symm.trans h0)
     have nbif : ¬ BeamcProofs.SsaSym.Ext.LeftTerm sb'.term := by
@@ -636,6 +670,12 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       have hd := vget q hq' (by rw [vl]; exact hq')
       simp only [List.getElem_map, ex] at hd
       exact ⟨_, (param v _ hNv hv).2.1.symm.trans hd⟩
+    -- a parameter of the function is not marked
+    have nraw : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), N v.val →
+        (envOf { psE with env := v16 })[v.val]? = some i → ¬ RawId X.f v := by
+      intro v i hNv hv
+      obtain ⟨q, x, hq, -, -⟩ := named v i hNv hv
+      exact S.raw.entry sb h0 v (List.mem_of_getElem? hq)
     have run' := ResPlus.after ⟨_, _, _, quiet_term hbu ⟨at1.md, at1.pc⟩ nbif, hstep, .refl _, rfl⟩ run
     exact ⟨Es, _, _,
       { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := run'.via,
@@ -644,13 +684,15 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         pk := ProcKeep.trans pk ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
         fin := finE, md := md1, pc := pc1, safe := safeFrom_next at1.safe hstep,
         reach := by rw [ht1]; exact reach1
-        vals := ⟨fun v i hNv hv _ => ⟨(param v i hNv hv).1, (param v i hNv hv).2.1⟩, fun v hNv hv _ => by
-          have := (param v _ hNv hv).1
-          omega⟩
+        vals := srcVals_seen fun v i hNv hv _ => (param v i hNv hv).1
+        seen := fun v i hNv hv br => seen_of hv
+          (fun _ => .of_eq (nraw v i hNv hv) (param v i hNv hv).2.1)
+          (fun e _ => by have := (param v i hNv hv).1; omega) br
         lane := fun v i hNv hv _ => (param v i hNv hv).2.2
         const := by
           rw [ht1]
           exact BeamcProofs.RouteB.Checker.CutBoot.constRegs_entry S.uniq _ _ _
-        defined := fun v i hNv hv _ => .inl (defined v i hNv hv) }, fun _ => .inr ⟨hne, nr, run'⟩⟩
+        defined := fun v i hNv hv hn => .inl (seen_defined hv hn
+          (.of_eq (nraw v i hNv hv) (param v i hNv hv).2.1) (defined v i hNv hv)) }, fun _ => .inr ⟨hne, nr, run'⟩⟩
 
 end BeamcProofs.CertCheck.EdgeSrc

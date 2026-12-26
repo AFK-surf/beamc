@@ -48,7 +48,8 @@ theorem boot_src {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt
     (hcr : BeamcProofs.SsaSym.Ext.ConstRegs f (bootEs regs entry lit names) entry regs (0, 0))
     (hty : ∀ (v : BeamcCore.Opt.ssa.ValId) t x, f.val_types.val[v.val]? = some t →
       regs (slot entry v) = some x → LaneValue t x)
-    (hlitT : ∀ n x, lit n = some x → FullVal.TermShape x) :
+    (hlitT : ∀ n x, lit n = some x → FullVal.TermShape x)
+    (hnr : ∀ v : BeamcCore.Opt.ssa.ValId, ps.readable.val[v.val]? = some true → ¬ BeamcProofs.SsaSym.Ext.RawId f v) :
     BeamcProofs.SsaSym.Ext.EnvDenote ar (bootEs regs entry lit names) f entry ps regs (0, 0) ∧
       EnvTyped f (bootEs regs entry lit names) ∧ (bootEs regs entry lit names).literal = lit ∧
       (bootEs regs entry lit names).names = names := by
@@ -60,7 +61,7 @@ theorem boot_src {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt
     obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.mp hv
     rw [hnone x (List.mem_of_getElem? hx)]
     exact BeamcProofs.SsaSym.Ext.none_val
-  refine ⟨⟨fun v i hv ne => absurd (none v i hv) ne, fun v _ _ => bootEs_val v, hcr,
+  refine ⟨⟨fun v i hv ne => absurd (none v i hv) ne, fun v _ hr => .of_eq (hnr v hr) (bootEs_val v), hcr,
     fun v i hv ne => absurd (none v i hv) ne, fun v i hv ne => absurd (none v i hv) ne⟩, ⟨?_, hlitT⟩, rfl, rfl⟩
   intro n t x ht hx
   simp only [bootEs] at hx

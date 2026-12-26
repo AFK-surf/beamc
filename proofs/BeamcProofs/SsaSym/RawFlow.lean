@@ -89,6 +89,8 @@ structure RawFlow (f : ssa.SsaFunction) : Prop where
   edge : ∀ blk ∈ f.blocks.val, ∀ (tb : ssa.BlockId) us tblk, EdgeArgs blk.term tb us →
     f.blocks.val[tb.val]? = some tblk → ∀ (q : Nat) u p, us[q]? = some u → tblk.params.val[q]? = some p →
     (RawId f u ↔ RawId f p)
+  /-- A parameter of the function is none: a call passes none. -/
+  entry : ∀ blk0, f.blocks.val[0]? = some blk0 → ∀ p ∈ blk0.params.val, ¬ RawId f p
 
 /-- The two exception primitives have no recipe: their rows are barriers of their own. -/
 theorem recipe_raw_prim {f : ssa.SsaFunction} {d a : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
@@ -105,6 +107,34 @@ theorem row_plain {ar ar' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {a
   refine ⟨?_, ?_⟩ <;> rintro d a x rfl
   · rw [recipe_raw_prim (.inl rfl)] at RR; exact hk RR.2
   · rw [recipe_raw_prim (.inr rfl)] at RR; exact hk RR.2
+
+/-- A function without `GetException` has no marked id. -/
+theorem rawId_none {f : ssa.SsaFunction}
+    (h : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d a x, ins ≠ .Prim d .GetException a x) (v : ssa.ValId) :
+    ¬ RawId f v := by
+  intro r
+  induction r with
+  | get hb hi _ => exact h _ hb _ hi _ _ _ rfl
+  | param _ _ _ _ _ _ ih => exact ih
+
+/-- **`RawFlow` of a function without `GetException` and `ReRaise`.** -/
+theorem rawFlow_none {f : ssa.SsaFunction}
+    (h : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d a x, ins ≠ .Prim d .GetException a x) : RawFlow f :=
+  ⟨fun _ _ _ _ _ u _ => rawId_none h u, fun _ _ _ _ _ v _ => rawId_none h v, fun _ _ u _ => rawId_none h u,
+    fun _ _ _ _ _ _ _ _ u p _ _ => iff_of_false (rawId_none h u) (rawId_none h p),
+    fun _ _ p _ => rawId_none h p⟩
+
+/-- No row is `GetException`: what a concrete function is checked for. -/
+def noGet : ssa.SsaInstr → Bool
+  | .Prim _ .GetException _ _ => false
+  | _ => true
+
+theorem rawFlow_noGet {f : ssa.SsaFunction} (h : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, noGet ins = true) :
+    RawFlow f :=
+  rawFlow_none fun blk hb ins hi d a x e => by
+    have := h blk hb ins hi
+    rw [e] at this
+    simp [noGet] at this
 
 /-! ## A lowered edge, read from the registers -/
 

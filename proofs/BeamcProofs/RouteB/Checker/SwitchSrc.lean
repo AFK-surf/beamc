@@ -140,7 +140,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
       ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f E ar q → Ok S f E ar' q)
     (just : JustifiesFails E (Ok S f E)) (fin : FinUnder S ar') (okA : Ok S f E ar ps)
-    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) :
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (rf : RawFlow f) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseInternalEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
@@ -177,7 +177,8 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
   have env1 := envDenote_prefix env p01
   have bV : (absArena arv).length < NONE := by have := preVE.length_le; omega
   have vne' : vsym.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, none_val]))
-  obtain ⟨p1V, -, vden⟩ := src_val_sound hsv novv bV env1 (dom val (by simp)) vne'
+  obtain ⟨p1V, -, vden⟩ := src_val_sound hsv novv bV env1 (dom val (by simp)) vne' rf
+    (rf.term blk (List.mem_of_getElem? hb) val (by rw [hsw]; simp [termReads]))
   -- the lowered select row
   obtain ⟨blk', rws, hb', hbe, hcode⟩ := rows
   rw [hb] at hb'
@@ -230,52 +231,54 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     rwa [eb] at this
   rw [hsw] at tok
   obtain ⟨tcases, tdflt⟩ := tok
-  obtain ⟨e, he, hse, domT, eok, harm⟩ : ∃ e, edge f base entry t targs.val = some e ∧
+  obtain ⟨e, he, hse, domT, eok, hargs, harm⟩ : ∃ e, edge f base entry t targs.val = some e ∧
       (if h : a0.val < lowered.length then (lowered[a0.val]'h).2 else fallback) = e ∧
       (∀ u ∈ targs.val, DefDominates f u (b.val, blk.instrs.val.length)) ∧
-      BeamcProofs.Ssa.EdgeOK f t targs.val ∧
+      BeamcProofs.Ssa.EdgeOK f t targs.val ∧ EdgeArgs blk.term t targs.val ∧
       t.val ∈ BeamcProofs.Opt.Extracted.MergeBlocksPreds.armTargets blk.term := by
     rw [hsw, BeamcProofs.Opt.Extracted.MergeBlocksPreds.armTargets]
     rcases hsel with ⟨hlt, rfl, rfl⟩ | ⟨hge, rfl, rfl⟩
     · have hl2 : a0.val < lowered.length := by omega
       obtain ⟨e', he', heq⟩ := Option.map_eq_some_iff.mp (lget a0.val hlt hl2)
-      refine ⟨e', by simpa [BeamcProofs.Ssa.deref_val] using he', by rw [dif_pos hl2, ← heq], ?_, ?_, ?_⟩
+      refine ⟨e', by simpa [BeamcProofs.Ssa.deref_val] using he', by rw [dif_pos hl2, ← heq], ?_, ?_, ?_, ?_⟩
       · intro u hu'
         refine dom u (List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_flatMap.mpr
           ⟨_, List.getElem_mem hlt, by simpa [BeamcProofs.Ssa.deref_val] using hu'⟩)))
       · simpa [BeamcProofs.Ssa.deref_val] using tcases _ (List.getElem_mem hlt)
+      · exact .inr ⟨_, List.getElem_mem hlt, rfl, by simp [BeamcProofs.Ssa.deref_val]⟩
       · simp only [BeamcProofs.Ssa.termTargets, List.map_append, List.map_map, List.mem_append]
         exact .inl (List.mem_map.mpr ⟨_, List.getElem_mem hlt, rfl⟩)
-    · refine ⟨fallback, by simpa [BeamcProofs.Ssa.deref_val] using hfb, by rw [dif_neg (by omega)], ?_, ?_, ?_⟩
+    · refine ⟨fallback, by simpa [BeamcProofs.Ssa.deref_val] using hfb, by rw [dif_neg (by omega)], ?_, ?_, ?_, ?_⟩
       · intro u hu'
         exact dom u (List.mem_cons_of_mem _ (List.mem_append_right _
           (by simpa [BeamcProofs.Ssa.deref_val] using hu')))
       · simpa [BeamcProofs.Ssa.deref_val] using tdflt
+      · exact .inl ⟨rfl, by simp [BeamcProofs.Ssa.deref_val]⟩
       · simp [BeamcProofs.Ssa.termTargets]
   rw [hse] at hstep
   -- the edge's arguments
   have envL : EnvDenote (absArena arL) E f entry {ps with next_dec := n, decided := dvd} s.frame.regs
       (b.val, blk.instrs.val.length) :=
     envDenote_keep (envDenote_prefix env1 (p1V.trans pVL)) rfl rfl
-  obtain ⟨pLE, -, -, argsD⟩ := syms_args hea nov (by omega) hnone envL domT wfL
+  obtain ⟨pLE, -, -, hrel⟩ := syms_regis hea nov (by omega) hnone envL domT wfL rf
   have alanes := syms_lanes hea nov (by omega) hnone (fun v j hv ne => (envL.1 v j hv ne).1) envL.2.2.2.1
     (fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr [])))
   obtain ⟨-, alen', alanes⟩ := alanes
-  have ts := execEdge_edge runtime s he argsD
-  rw [hstep, ts] at nost
-  cases hvals : denoteAll (absArena ar') E (a.val.map (·.val)) with
-  | none => simp [hvals] at nost
+  rw [execEdge_regs runtime s he] at hstep
+  rw [hstep] at nost
+  cases hvals : targs.val.mapM (fun u => s.frame.regs (slot entry u)) with
+  | none => rw [hvals] at nost; exact absurd rfl nost
   | some vals =>
   cases htb : f.blocks.val[t.val]? with
-  | none => simp [hvals, htb] at nost
+  | none => rw [hvals, htb] at nost; exact absurd rfl nost
   | some tb =>
-  simp only [hvals, htb] at ts
+  rw [hvals, htb] at hstep
   obtain ⟨tr, s', hj', er, pc', regs', md', pk⟩ := jump_ok runtime
     (s.withRegs (((tb.params.val.map (slot entry)).zip vals).foldl
       (fun regs (dv : Nat × FullVal) => match dv with | (d, v) => regs.write d v) s.frame.regs))
     (blockPc f base t.val)
   have hres : BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' :=
-    BeamcProofs.Top.resumeStep_next (by rw [hstep, ts]; exact hj')
+    BeamcProofs.Top.resumeStep_next (by rw [hstep]; exact hj')
   obtain ⟨tblk, ht, hpl, br, bl, bla, -, bothers, bparams⟩ := bind_params_spec bind
   obtain rfl : tblk = tb := Option.some.inj (ht.symm.trans htb)
   have tmem : tblk ∈ f.blocks.val := List.mem_of_getElem? ht
@@ -288,10 +291,12 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     unfold BeamcProofs.Opt.FullPassSound.Gvn.verifierBlockDefinitions at this
     exact (List.nodup_append.mp this).1
   obtain ⟨vl, vget⟩ := mapM_get hvals
+  have ul : targs.val.length = a.val.length := by
+    simpa [BeamcProofs.Ssa.deref_val] using hrel.length_eq
   have ndS : (tblk.params.val.map (slot entry)).Nodup :=
     nd.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot_injective entry)
   have hlenS : (tblk.params.val.map (slot entry)).length = vals.length := by
-    simp [vl, hpl, BeamcProofs.Ssa.deref_val]
+    simp [vl, ul, hpl, BeamcProofs.Ssa.deref_val]
   obtain ⟨fw1, fw2⟩ := foldl_write s.frame.regs hlenS ndS
   have pedge : BeamcProofs.Opt.Extracted.Sroa.PosEdge f (b.val, blk.instrs.val.length) (t.val, 0) :=
     ⟨blk, hb, Or.inr (Or.inr ⟨rfl, harm, rfl, (List.getElem?_eq_some_iff.mp ht).1⟩)⟩
@@ -305,17 +310,24 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     obtain ⟨q, hq, rfl⟩ := List.getElem_of_mem hw
     have hq2 : q < a.val.length := by
       have := hpl; simp only [BeamcProofs.Ssa.deref_val] at this; omega
-    have hq3 : q < vals.length := by rw [vl]; simpa using hq2
-    have dq := vget q (by simpa using hq2) hq3
-    simp only [List.getElem_map] at dq
+    have hq3 : q < vals.length := by rw [vl, ul]; exact hq2
+    have hqu : q < targs.val.length := by rw [ul]; exact hq2
+    have rq := vget q hqu hq3
+    have dr := (List.forall₂_iff_get.mp hrel).2 q (by simpa [BeamcProofs.Ssa.deref_val] using hqu)
+      (by simpa using hq2)
+    simp only [List.get_eq_getElem, List.getElem_map, BeamcProofs.Ssa.deref_val] at dr
+    obtain ⟨_, dq⟩ := dr.some rq
     have ilt := denote_lt dq
+    have rawq : RawId f targs.val[q] ↔ RawId f tblk.params.val[q] :=
+      rf.edge blk (List.mem_of_getElem? hb) t targs.val tblk hargs ht q _ _
+        (List.getElem?_eq_getElem hqu) (List.getElem?_eq_getElem hq)
     refine ⟨(a.val[q]'hq2).val, ?_, fun h => by omega, ilt, ?_, ?_⟩
     · have := bparams nd q hq (by simpa [BeamcProofs.Ssa.deref_val] using hq2)
       simpa [BeamcProofs.Ssa.deref_val] using this
-    · rw [dq]
-      have := fw1 q (by simpa using hq) hq3
+    · have := fw1 q (by simpa using hq) hq3
       simp only [List.getElem_map] at this
-      exact this.symm
+      rw [this, ← rq]
+      exact dr.congr rawq
     · have gl := edge_arg_lanes alanes eok ht (by simpa using alen') q (by simpa using hq2) _
         (List.getElem?_eq_getElem hq)
       simpa using gl

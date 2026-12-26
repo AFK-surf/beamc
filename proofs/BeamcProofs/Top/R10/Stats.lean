@@ -225,8 +225,12 @@ theorem noLit_r10 : ∀ f ∈ machR.functions.val, ∀ op ∈ f.ops.val, LitLeav
 theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : Nat)
     (hg : g < machR.functions.val.length) : FnOwes envR progR none g (D g) := by
   have row := row_of A low_ssa hg
+  have raw : BeamcProofs.SsaSym.Ext.RawFlow (D g).lf.ssa := by
+    rcases fn_cases row with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> rw [e] <;>
+      exact BeamcProofs.SsaSym.Ext.rawFlow_noGet (by decide +kernel)
   exact
     { ver := ver_r10 row
+      raw := raw
       fits := fits_of_accepts (A.acc g hg)
       ret := by
         show (D g).lf.ssa.ret_types.val = _
@@ -245,7 +249,7 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
           ptr := fun _ _ h => by cases h }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_r10 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of codeR_eq rfl ids_r10 row (ver_r10 row)
-        (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
+        (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src }
 
 /-- **They hold together** on the accepted sample, whatever data the checker's acceptance gives. -/
 theorem stats_of_data {k : Usize}

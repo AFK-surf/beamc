@@ -55,6 +55,13 @@ theorem rows_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : Beam
   obtain rfl : lf = d.lf := Option.some.inj (hlf.symm.trans hd.lf)
   exact rowsFit_of hn
 
+/-- **EXC-RAW of an accepted function.** TRIAL: `raw_flow_ok` is not extracted on this branch, so its soundness has
+no statement to stand on yet; this is the one hole, and nothing here may be cited as proved. -/
+theorem rawFlow_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
+    {certs : Slice certfmt.Cert} {target : Target} {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData}
+    (_ : d.Accepts low target mach' certs sigs g) : BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa := by
+  sorry
+
 /-! ## The rows of the program -/
 
 theorem forall₂_left {α β : Type} {R : α → β → Prop} {l : List α} {l' : List β} (h : List.Forall₂ R l l')
@@ -96,7 +103,7 @@ theorem statics_of {World : Type} {E : CutEnv World} {p : ssa.SsaProgram}
     {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {external : Exports} {g : Nat} {d : CutFnData}
     (built : programExt p external t = some E.code) (names : E.names = ExtCtx.ofProgram p)
     (ids : Opt.FullPassSound.Gvn.FunctionIds p) (row : p.functions.val[g]? = some d.lf.ssa)
-    (ver : VerifiedFacts d.lf.ssa) (rows : RowsFit d.lf.ssa.blocks.val)
+    (ver : VerifiedFacts d.lf.ssa) (rows : RowsFit d.lf.ssa.blocks.val) (raw : BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa)
     {Es : Env} (typed : EnvTyped (cutCtxOf E p t g d).f Es)
     (literals : Es.literal = (cutCtxOf E p t g d).link.literal) (src : (cutCtxOf E p t g d).SrcNames Es) :
     Statics (cutCtxOf E p t g d) Es where
@@ -110,6 +117,7 @@ theorem statics_of {World : Type} {E : CutEnv World} {p : ssa.SsaProgram}
   pterm := BeamcProofs.RouteB.PosScoped.ptermScoped ver rows
   struct := ver.struct
   dsafe := BeamcProofs.SsaSym.Ext.dstSafe _
+  raw := raw
   envT := typed
   literals := literals
   hnames := src.1

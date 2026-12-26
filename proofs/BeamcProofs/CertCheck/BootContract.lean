@@ -123,7 +123,11 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
     (hty : ∀ (v : BeamcCore.Opt.ssa.ValId) t x, X.f.val_types.val[v.val]? = some t →
       σs.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x →
       LaneValue t x)
-    (hlitT : ∀ n x, X.link.literal n = some x → FullVal.TermShape x) :
+    (hlitT : ∀ n x, X.link.literal n = some x → FullVal.TermShape x)
+    -- a readable value is no raw stack trace (EXC-RAW: the function's parameters are none)
+    (hnr : ∀ ar0 work work1 ar st env rd lits,
+      StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits →
+      ∀ v : BeamcCore.Opt.ssa.ValId, rd.val[v.val]? = some true → ¬ BeamcProofs.SsaSym.Ext.RawId X.f v) :
     ∀ ar0 work work1 ar st env rd lits,
       StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits →
       Walk.Facts ar →
@@ -172,12 +176,12 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
   refine ⟨Zn, Es, _, _, _, coh, hzi, ?_, htyp, rfl, ⟨rfl, fun _ => rfl⟩, ⟨boot_valLink (by rfl),
       BeamcProofs.CertCheck.VnLane.vnLane_boot (BeamcProofs.CertCheck.VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl, rfl, ?_, ?_,
     ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
-  · intro p he _
+  · intro p he hr
     rw [hcb]
     have hn : ∀ i ∈ p.env.val, i = ssa_sym.sym.NONE := by rw [he]; exact hnone
     exact (boot_src (ar := BeamcProofs.SsaSym.Ext.absArena ar) (lit := X.link.literal)
       (names := X.names.names) (f := X.f) (entry := X.entry) (regs := σs.frame.regs) (ps := p)
-      hn hcr hty hlitT).1
+      hn hcr hty hlitT (by rw [hr]; exact hnr _ _ _ _ _ _ _ _ hsr)).1
   · rintro i ⟨v, hv, -⟩
     simpa [wArena] using (List.getElem?_eq_some_iff.mp hv).1
   · intro i hi

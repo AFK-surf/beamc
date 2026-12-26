@@ -171,8 +171,12 @@ theorem noAddr_f0 (n : Nat) : litAddr stF0 (fun _ => none) n = none := by
 theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W) (g : Nat)
     (hg : g < stF0.mach.functions.val.length) : FnOwes (envF0 runtime) (lowOf stF0) none g (D g) := by
   have row := row_of A hp_lowOf hg
+  have raw : BeamcProofs.SsaSym.Ext.RawFlow (D g).lf.ssa := by
+    rcases fn_cases row with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> rw [e] <;>
+      exact BeamcProofs.SsaSym.Ext.rawFlow_noGet (by decide +kernel)
   exact
     { ver := ver_f0 row
+      raw := raw
       fits := fits_of_accepts (A.acc g hg)
       ret := by
         show (D g).lf.ssa.ret_types.val = _
@@ -186,7 +190,7 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
           ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_f0 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of loweredLive_eq rfl idsF0 row (ver_f0 row)
-        (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
+        (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src }
 
 /-- **The static facts of a CUT build's whole program**: what `StepsOwed.steps_owed`, `StubRun.runsOwe_of` and
 `CutFollowedProg.owes_of` take of the program and its runtime, with `names` the linked atom names. -/

@@ -528,10 +528,11 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       {vs : List FullVal},
       certcheck_mach.path_check.pair_barrier a2 X.f X.cert.paths.val[pi.val] z.2.1 key w1 = ok (some rr, a3, q, w2) →
       Fr a3 a → EndFacts X.f X.linked a → Fr z.1 a2 → (∀ u ∈ key.2.2.val, DefDominates X.f u (b', z.2.2.2.1.val)) →
+      (∀ u ∈ key.2.2.val, ¬ BeamcProofs.SsaSym.Ext.RawId X.f u) →
       AllTy X.f key.2.2.val .Term →
       (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs →
       ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs := by
-    intro a2 a3 a q w1 w2 rr key vs hpb Fe fF Fa dom ty reads
+    intro a2 a3 a q w1 w2 rr key vs hpb Fe fF Fa dom nr ty reads
     have bd : (absArena a).length < BeamcProofs.SsaSym.NONE := by
       simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
       have := fF.2.1; omega
@@ -570,7 +571,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       refine ⟨by simp, fun j h1 h2 => ?_⟩
       have h := ty _ (List.getElem_mem h1)
       simpa using h
-    obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom envT fF.2.2.1 tys
+    obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom S.raw nr envT fF.2.2.1 tys
       (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec z.2.1 logZ).1 ls hls)) vle
       (mvs z.2.1 (recAt_barrier R gcG ht hy hs hpc hsg hi hte coh1.1 nov0 heldZ)
         (past_stop R hi (fun _ h => by cases h) hep mvi hs fF (p3.trans (ext_prefix (p02.trans pc2))) heldZ envT hlit
@@ -678,7 +679,11 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e))⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
         fun d one ty sf tr ct no2 bar hbT r hr => ?_,
-        fun vs sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads⟩⟩
+        fun vs sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
+          (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) ins (List.mem_of_getElem? hins)
+            (BeamcProofs.SsaSym.Ext.row_plain (BeamcProofs.SsaSym.Ext.instr_sym_realizes hsym nov2 bd2)
+              (by rcases hkind with h | h <;> simp [BeamcProofs.SsaSym.Ext.absInstrSym,
+                BeamcProofs.SsaSym.Ext.absKind, h])).1 u (sub u hu)) ty reads⟩⟩
     · subst e
       exact .inr (bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb runs hn)
     · rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
@@ -728,7 +733,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inr ⟨pcT, hleft⟩⟩, at1.safe,
       .inr ⟨hbop, m, fn, vs, false, by simpa using hbimm.trans hkimm, .tail rfl rows h2.hsb hterm pcT reads,
         (fun h => by cases h), fun sf tr ct no2 bar hbT r hr u hu => ?_,
-        fin hpb (Fr.refl _) fF Fz (by rw [hidx]; exact dom) (SameArgs.tailBif_types wf h2.hsb hterm) reads⟩⟩
+        fin hpb (Fr.refl _) fF Fz (by rw [hidx]; exact dom)
+          (fun u hu => S.raw.term sb (List.mem_of_getElem? h2.hsb) u (by rw [hterm]; exact hu)) (SameArgs.tailBif_types wf h2.hsb hterm) reads⟩⟩
     -- the pair's one result is a node of the target's own
     exfalso
     obtain ⟨_, _, res', r', hp', hr', -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
@@ -830,7 +836,10 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, rfl⟩⟩, at1.safe,
       .inr ⟨hbop.trans hkop, m0, fn0, vs, true, hbimm.trans hkimm,
         .row rfl edge rows h2.hsb hins at1.pc reads ty.1, fun _ => .inr entry,
-        fun sf tr ct no2 bar hbT r hr u hu => ?_, fin hpb Fe fF Fz dom ty.2 reads⟩⟩
+        fun sf tr ct no2 bar hbT r hr u hu => ?_, fin hpb Fe fF Fz dom
+          (fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins) (by intros; simp) u
+            (by simpa [BeamcProofs.SsaSym.Ext.symOperands,
+              BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands] using hu)) ty.2 reads⟩⟩
     -- the pair's results are the path's own new words
     exfalso
     rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
