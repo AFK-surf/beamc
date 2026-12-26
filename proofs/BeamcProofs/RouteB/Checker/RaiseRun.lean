@@ -44,6 +44,7 @@ def prog : Prog where
   bifOfKey := directBifKeyOf low.atom_table.val
   atomName := fun n => low.atom_table.val.getD n ""
   atomCount := low.atom_table.val.length
+  bifFirst := fun _ _ _ => False
   nparams := fun g => ((machProg.functions.val[g]?).map (·.nparams.val)).getD 0
 
 def tbl : AbiTable W := abiTable Arch.x86 reservedThunk unpackMfa (fun _ _ _ => none)

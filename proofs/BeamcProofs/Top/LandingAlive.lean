@@ -104,7 +104,7 @@ theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
       obtain ⟨vm, vf, -, -, h⟩ := h
       split at h
       · split at h
-        · exact resolveMfa_unkilled arr argExit h hw
+        · exact resolveMfa_unkilled arr argExit h.2 hw
         · obtain ⟨-, rfl, -⟩ := h
           exact hw
       · obtain ⟨-, rfl, -⟩ := h
