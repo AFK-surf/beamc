@@ -350,11 +350,11 @@ Reservations, each with its row:
    fields; its `coherent` is degenerate: on today's certified fragment `Coherent` is vacuous, since
    there is no observable runtime event (CodeQuiet + CERT-RT-RELOCS + THUNK-RETURN's trace equality
    rule out an `otherEvent` at a thunk entry); a non-degenerate instance comes only once send /
-   receive / apply-to-export enter the certified set (F2, funs / apply): OPEN COHERENT-NONDEGENERATE; Raise / grow rows have no Lean witness: ABI-ROWS-NONDEGENERATE, covered by SF's
-   machev-probe on real runs). For the CUT half, on the object the driver writes for `r10.beam` with
+   receive / apply-to-export enter the certified set (F2, funs / apply): OPEN COHERENT-NONDEGENERATE; what its rows leave open: ABI-ROWS-NONDEGENERATE). For the CUT half, on the object the driver writes for `r10.beam` with
    `--certified --cut-switch`: `premises_r10` (`Top/R10/CutObject.lean`: `LoadsImage` and
    `FetchCommuteAtBoot` together, and a call that boots) and `premises_r10_live`
-   (`Top/R10/CutObjectLive.lean`: the same under a runtime whose yield and packed resolver return). On the
+   (`Top/R10/CutObjectLive.lean`: the same under a runtime whose yield and packed resolver return), and
+   `premises_r10_returns` (`Top/R10/CutObjectReturns.lean`: under one that returns from all five thunks the object calls). On the
    object for `saveslot.beam`, a runtime that moves a caller's root in its callee's save slot meets THUNK-RETURN
    for every program of the object (`saveSlot_moves`, `Top/R10/SaveSlotCollect.lean`). What no compiled example
    shows yet is counted: `ABI-ROWS-NONDEGENERATE`.

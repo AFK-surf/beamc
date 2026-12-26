@@ -547,11 +547,12 @@ theorem LiveObj.textLe {obj : Image} {xr : Nat} (lo : LiveObj obj xr) :
   unfold bootRetNat at this
   omega
 
-/-- The runtime: the object's atoms are its names, a BIF outside the pure ones answers `gmiOut`, and no
-NIF is loaded. -/
+/-- The runtime: the object's atoms are its names, `get_module_info` answers `gmiOut`, and no NIF is
+loaded. What any other BIF answers is open (`ThunkReturnAll` fixes `monotonic_time`'s). -/
 structure LiveRt {World : Type} (obj : Image) (R : Runtime World) : Prop where
   names : R.atomNames = obj.atoms
-  invoke : R.invokeBif = fun w req => (gmiOut (req.args.headD .nil), w)
+  invoke : ∀ w req, obj.atoms[req.funAtom]? = some "get_module_info" →
+    R.invokeBif w req = (gmiOut (req.args.headD .nil), w)
   noNif : ∀ w m f a, R.nifLoaded w m f a = false
 
 variable {World : Type} {obj : Image} {xr : Nat} {R : Runtime World} {ends : X86St → World → EnvEnd → Prop}
@@ -627,8 +628,12 @@ theorem bifStep_gmi (rt : LiveRt obj R) {m f : Nat} (hm : obj.atoms[m]? = some "
     unfold pureTyped
     rw [hm, hf]
     decide
+  have hi := rt.invoke w (BifRequest.at R.atoms cm m f [v]) hf
   unfold Runtime.bifStep
-  rw [pureOutcome_eq_none hp (pureArith_of_arity (by simp)) ht, rt.invoke] <;> rfl
+  rw [pureOutcome_eq_none hp (pureArith_of_arity (by simp)) ht]
+  change ((R.invokeBif w (BifRequest.at R.atoms cm m f [v])).1, (R.invokeBif w (BifRequest.at R.atoms cm m f [v])).2,
+    [(BifRequest.at R.atoms cm m f [v]).event (R.invokeBif w (BifRequest.at R.atoms cm m f [v])).1]) = _
+  rw [hi] <;> rfl
 
 theorem bifStep_callerMod {m f : Nat} (w : World) (a b : Nat) (v : FullVal) :
     R.bifStep w a m f [v] = R.bifStep w b m f [v] := by
@@ -1833,7 +1838,7 @@ theorem liveObj_f0 : LiveObj objF0 xretOffF0 where
   xret := objF0_xret
   below := text_below_landing
 
-theorem liveRt_f0 : LiveRt objF0 runtimeLive := ⟨rfl, rfl, fun _ _ _ _ => rfl⟩
+theorem liveRt_f0 : LiveRt objF0 runtimeLive := ⟨rfl, fun _ _ _ => rfl, fun _ _ _ _ => rfl⟩
 
 /-! ## The witness -/
 
