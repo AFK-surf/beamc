@@ -24,6 +24,6 @@ theorem word_rule_sound (r : Std.U16) : RuleSoundRun Wexpand.WexpandSideAt r Run
     (rule_sound_W_I64_ARITH Wexpand.wexpandSoundThm fun s => s.noOvf)
     (rule_sound_W_HDR_ARITY Wexpand.wexpandSoundThm)
     (rule_sound_W_TYPE_SET_bin Wexpand.wexpandSoundThm)
-    (rule_sound_W_TERM_CMP Wexpand.wexpandSoundThm) r
+    rule_sound_W_TERM_CMP r
 
 end BeamcProofs.RouteB.Cut.Word
