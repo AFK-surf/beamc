@@ -23,7 +23,7 @@ open Spec FullMachine FullSsa
 open Opt.FullPassSound
 open Opt.FullPassSound.Licm (withBudget)
 open LowerRtReductionTrace (compact)
-open BeamcProofs.Top (ResumableHop StageResumable SafeHop)
+open BeamcProofs.Top (ResumableHop StageEntered SafeHop)
 open Aeneas.Std BeamcCore.Opt
 open Opt.Extracted
 open Opt.Extracted.Pipeline (replaceFunction)
@@ -77,11 +77,11 @@ theorem erased_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
     (before : programExt p external funIndex = some source)
     (after : programExt (replaceFunction p slot output) external funIndex = some target)
     (premises : ErasedExtPremises check atSlot output source target) :
-    StageResumable runtime external funIndex p (replaceFunction p slot output) := by
+    StageEntered runtime external funIndex p (replaceFunction p slot output) := by
   have code := compactExt_eq_of_layout (checkFilter check) atSlot shape
     (LowerRtReductionLink.handlerAt_strip_check check f)
     (LowerRtReductionLink.handlerAt_strip_check check output) outside before after
-  refine ⟨source, target, before, after, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨source, target, before, after, ?_, ?_, ?_, ?_⟩, source, target, before, after, ?_, ?_⟩
   · simpa only [compact, Compaction.apply] using congrArg FullSsa.Program.atomTable code
   · have := congrArg (fun P : FullSsa.Program => funSignatures P.funs) code
     simpa only [compact_signatures] using this
@@ -94,6 +94,13 @@ theorem erased_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFull
     simp only [Option.map_some, Option.some.injEq] at same
     refine ⟨erasedHopExt check runtime atSlot shape outside before after premises ?_⟩
     exact congrArg (fun pt => State.initial pt { process with reds := 0 } call.args) same
+  · have := congrArg (fun P : FullSsa.Program => funSignatures P.funs) code
+    simpa only [compact_signatures] using this
+  · intro m i eS eT process args hs ht _
+    have same := congrArg (fun P : FullSsa.Program => P.funs m i) code
+    simp only [compact, Compaction.apply, PcLayout.closures, ht, hs, Option.map_some, Option.some.injEq] at same
+    refine ⟨erasedHopExt check runtime atSlot shape outside before after premises ?_⟩
+    exact congrArg (fun e : LocalFunEntry => State.initial ⟨m, e.pc⟩ { process with reds := 0 } args) same
 
 /-- **L2** at the program level, on `programExt`. -/
 theorem inserted_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} (runtime : Runtime World)
@@ -105,7 +112,7 @@ theorem inserted_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFu
     (before : programExt p external funIndex = some source)
     (after : programExt (replaceFunction p slot withReds) external funIndex = some target)
     (premises : ErasedExtPremises .reductions atSlot withReds source target) :
-    StageResumable runtime external funIndex p (replaceFunction p slot withReds) :=
+    StageEntered runtime external funIndex p (replaceFunction p slot withReds) :=
   erased_stage_ext .reductions runtime atSlot (LowerRtPlacement.insert_cycle_reductions_layout inserted)
     outside before after premises
 
@@ -119,7 +126,7 @@ theorem rebuilt_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFul
     (before : programExt p external funIndex = some source)
     (after : programExt (replaceFunction p slot rebuilt) external funIndex = some target)
     (premises : ErasedExtPremises .heap atSlot rebuilt source target) :
-    StageResumable runtime external funIndex p (replaceFunction p slot rebuilt) :=
+    StageEntered runtime external funIndex p (replaceFunction p slot rebuilt) :=
   erased_stage_ext .heap runtime atSlot (LowerRtPlacement.rebuild_heap_checks_layout ran)
     outside before after premises
 
