@@ -846,6 +846,17 @@ mod tests {
 
     /// A resolver whose lookups wait for `release`, and the replies it gives.
     fn gated(workers: usize) -> (Resolver, Sender<()>, Receiver<Vec<u8>>, Arc<()>) {
+        let (resolver, release, received, _running, alive) = gated_running(workers);
+        (resolver, release, received, alive)
+    }
+
+    /// [`gated`], and each lookup as it starts to run, before it waits for `release`.
+    #[allow(clippy::type_complexity)]
+    fn gated_running(
+        workers: usize,
+    ) -> (Resolver, Sender<()>, Receiver<Vec<u8>>, Receiver<Lookup>, Arc<()>) {
+        let (run, running) = channel();
+        let run = Mutex::new(run);
         let (release, gate) = channel::<()>();
         let gate = Mutex::new(gate);
         let (replies, received) = channel();
@@ -857,6 +868,7 @@ mod tests {
             workers,
             Box::new(move |lookup| {
                 let _held = &held;
+                let _ = run.lock().unwrap().send(lookup.clone());
                 let _ = gate.lock().unwrap().recv();
                 match lookup {
                     Lookup::Name { unit, name } => Answer::Host {
@@ -872,7 +884,7 @@ mod tests {
             }),
             Box::new(spawn_worker),
         );
-        (resolver, release, received, alive)
+        (resolver, release, received, running, alive)
     }
 
     fn serial_of(reply: &[u8]) -> u32 {
@@ -912,8 +924,17 @@ mod tests {
 
     #[test]
     fn a_cancelled_request_is_not_answered() {
-        let (mut resolver, release, received, _alive) = gated(1);
+        let (mut resolver, release, received, running, _alive) = gated_running(1);
+        let ran = |name: &str| {
+            assert_eq!(
+                running.recv_timeout(Duration::from_secs(10)),
+                Ok(Lookup::Name { unit: UNIT_IPV4, name: name.into() })
+            );
+        };
         let _ = resolver.command(&by_name(1, PROTO_IPV4, "running"));
+        // Cancelled before the worker takes it, it would be a second queued request, and
+        // leave its release to a later lookup.
+        ran("running");
         let _ = resolver.command(&by_name(2, PROTO_IPV4, "queued"));
         let _ = resolver.command(&by_name(3, PROTO_IPV4, "kept"));
         // One while its lookup runs, one before it started; an unknown serial is nothing.
@@ -922,6 +943,7 @@ mod tests {
         let _ = resolver.command(&request(99, &[OP_CANCEL_REQUEST]));
         // The cancelled queued request does not reach the resolver: two lookups run.
         release.send(()).unwrap();
+        ran("kept");
         release.send(()).unwrap();
         let reply = received.recv_timeout(Duration::from_secs(10)).unwrap();
         assert_eq!(serial_of(&reply), 3);
@@ -932,6 +954,7 @@ mod tests {
         assert!(resolver.shared.pending.lock().unwrap().is_empty());
         // The serial of a cancelled request can be used again.
         let _ = resolver.command(&by_name(1, PROTO_IPV4, "again"));
+        ran("again");
         assert!(resolver.pending());
         let _ = resolver.command(&request(1, &[OP_CANCEL_REQUEST]));
         assert!(!resolver.pending(), "nothing is to come");
@@ -939,7 +962,8 @@ mod tests {
         while !resolver.shared.pending.lock().unwrap().is_empty() {
             std::thread::yield_now();
         }
-        let _ = resolver.command(&by_name(1, PROTO_IPV4, "again"));
+        let _ = resolver.command(&by_name(1, PROTO_IPV4, "once more"));
+        ran("once more");
         release.send(()).unwrap();
         assert_eq!(serial_of(&received.recv_timeout(Duration::from_secs(10)).unwrap()), 1);
     }
