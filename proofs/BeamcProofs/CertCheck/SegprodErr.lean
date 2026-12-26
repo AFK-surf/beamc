@@ -92,6 +92,7 @@ macro "nz_auto" : tactic => `(tactic| (
          | (have hz := call_bif_direct_nz hx)
          | (have hz := prim_query_call_nz hx)
          | (have hz := rt_row_call_nz hx)
+         | (have hz := apply_mfa_tail_nz hx)
          | skip)
        (try simp only [uncurry_eq] at h2)
        (try simp only at h2)
@@ -188,6 +189,18 @@ theorem rt_row_call_nz {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   have h := hx
   clear hx
   unfold mach_verify.segprod.rt_row_call at h
+  nz_auto
+
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) is refused with an `ERR_*` constant only. -/
+theorem apply_mfa_tail_nz {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {s : I64} {first prev : U32}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA × U32 × U32}
+    (hx : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, p', ar', first', prev'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.apply_mfa_tail at h
   nz_auto
 
 section Ops

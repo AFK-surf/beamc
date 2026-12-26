@@ -110,6 +110,7 @@ theorem linked : LinkedX86 env machProg where
   funcs := rfl
   frame := fun _ => rfl
   mask := fun _ => rfl
+  nparams := fun _ => rfl
   roots := fun _ _ => rfl
   xret := rfl
   tbl := ⟨_, _, rfl⟩
@@ -265,7 +266,7 @@ theorem runsOwe (A : ProgData low machProg certs sigs env src none D W) (s0 : Ma
       rw [noAtoms] at h'
       simp at h'⟩
     (bifKeys_of linked A rfl names)
-    (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl names)
+    (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl names (fun _ _ _ _ h => by cases h))
     bifLink
     (fun _ _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
     s0 σ0 b Runtime.arrivalWitness_fetchCommute
