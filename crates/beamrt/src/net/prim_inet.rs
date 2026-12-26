@@ -471,6 +471,22 @@ fn write_reply(who: Eterm, tag: &SendTag, port: Eterm, result: Result<()>) {
     write_reply_to(None, who, tag, port, result);
 }
 
+/// Drains already-queued inbound signals onto `caller_proc`'s mailbox strictly outside
+/// driver locks so a subsequent synchronous [`scheduler::try_deliver_self_direct`] preserves
+/// FIFO signal ordering without falling back to `HeapFrag` + `SignalQueue`.
+#[inline]
+fn drain_inbound_for_self_direct(caller_proc: Option<&mut Process>, dest: Eterm) {
+    if let Some(p) = caller_proc {
+        if p.pid() == dest
+            && p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap
+            && p.pending_exit.is_none()
+            && !p.shared().inbound.is_empty()
+        {
+            scheduler::fetch_signals(p);
+        }
+    }
+}
+
 fn write_reply_to(
     caller_proc: Option<&mut Process>,
     who: Eterm,
@@ -597,6 +613,12 @@ struct State {
     delayed_close_recv: Option<&'static str>,
     /// `{tcp_closed, Port}` was sent (ERTS `TCP_ADDF_CLOSE_SENT`): it is sent once.
     close_sent: bool,
+    /// Tracks whether one passive level-triggered readiness wakeup has already been observed
+    /// since the last active/recv read; lets a single stale duplicate wakeup after a concurrent
+    /// `SETOPTS`/`TCP_RECV` drain skip `poll(0)` while a truly passive readable fd disarms on
+    /// the immediate next wakeup.
+    #[cfg(target_os = "linux")]
+    passive_wake_seen: bool,
     recv_stat: Counters,
     distribution: Option<DistributionInput>,
 }
@@ -657,10 +679,12 @@ fn send_sync_bif(p: &mut Process, sock: Eterm, data: Eterm, nosuspend: bool) -> 
     if !sock.is_local_port() || crate::trace::system::port_enabled() {
         return Err(Exc::fallback());
     }
-    let Some(driver) = crate::port::inet_driver(sock) else {
+    let Some(outcome) = crate::port::with_inet_driver_cached(p, sock, |_p, driver| {
+        driver.send_sync(data, nosuspend)
+    }) else {
         return Err(Exc::fallback());
     };
-    match driver.send_sync(data, nosuspend) {
+    match outcome {
         SendSyncOutcome::Ok => {
             crate::bif::charge(p, 1);
             Ok(Eterm::OK)
@@ -767,6 +791,8 @@ pub(crate) struct Driver {
     /// The port ends after an active close with `exit_on_close` (ERTS `driver_exit`); from
     /// then on it takes no more control requests.
     exiting: AtomicBool,
+    /// Set when the port is removed from `PortTable`, invalidating per-process driver caches.
+    port_removed: AtomicBool,
     /// The reason it ends with, set before `exiting`: `normal` for a close, the POSIX error
     /// of a read error (`tcp_recv_error`: `driver_exit(port, err)`).
     exit_reason: AtomicU64,
@@ -829,6 +855,7 @@ impl Driver {
             protocol,
             read_persistent: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
+            port_removed: AtomicBool::new(false),
             exit_reason: AtomicU64::new(Eterm::NORMAL.0),
             serial: NEXT_DRIVER_SERIAL.fetch_add(1, Ordering::Relaxed),
             read_arm_wanted: AtomicU64::new(0),
@@ -854,6 +881,8 @@ impl Driver {
                 eof: false,
                 delayed_close_recv: None,
                 close_sent: false,
+                #[cfg(target_os = "linux")]
+                passive_wake_seen: false,
                 recv_stat: Counters::default(),
                 distribution: None,
             }),
@@ -887,6 +916,16 @@ impl Driver {
                 send_stat: Counters::default(),
             }),
         })
+    }
+
+    #[inline]
+    pub(crate) fn mark_port_removed(&self) {
+        self.port_removed.store(true, Ordering::Release);
+    }
+
+    #[inline]
+    pub(crate) fn is_port_removed(&self) -> bool {
+        self.port_removed.load(Ordering::Acquire)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -1272,11 +1311,14 @@ impl Driver {
     fn control_inner(
         self: &Arc<Self>,
         caller: Eterm,
-        caller_proc: Option<&mut Process>,
+        mut caller_proc: Option<&mut Process>,
         command: u32,
         bytes: &[u8],
         out: &mut ControlReply,
     ) -> Result<()> {
+        if matches!(command, SETOPTS | TCP_RECV | UDP_RECV) {
+            drain_inbound_for_self_direct(caller_proc.as_deref_mut(), caller);
+        }
         let mut b = Bytes(bytes);
         let mut read_watch = ReadWatchAction::None;
         let mut caller_op_serial: Option<u64> = None;
@@ -1847,6 +1889,10 @@ impl Driver {
     fn prepare_cancel_read_watch(&self, st: &mut State) -> Option<Weak<SocketFd>> {
         self.read_persistent.store(false, Ordering::Release);
         self.read_arm_wanted.store(0, Ordering::Release);
+        #[cfg(target_os = "linux")]
+        {
+            st.passive_wake_seen = false;
+        }
         if st.armed[Interest::Read as usize].take().is_some() {
             st.fd.as_ref().map(Arc::downgrade)
         } else {
@@ -2057,6 +2103,10 @@ impl Driver {
                 }
                 let wanted_before = st.recv.is_some() || st.opts.active != Active::No;
                 if !wanted_before {
+                    if !st.passive_wake_seen {
+                        st.passive_wake_seen = true;
+                        return;
+                    }
                     match st.fd.as_ref().cloned() {
                         Some(fd) => PassiveCheck::ProbeThenDisarm(fd),
                         None => PassiveCheck::Apply(
@@ -2296,6 +2346,10 @@ impl Driver {
     fn pump_read(&self, st: &mut State, mut caller_proc: Option<&mut Process>) {
         if st.recv.is_none() && st.opts.active == Active::No {
             return;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            st.passive_wake_seen = false;
         }
         self.deliver_frames(st, caller_proc.as_deref_mut());
         if st.recv.is_none() && st.opts.active == Active::No {
@@ -2944,7 +2998,7 @@ impl Driver {
     pub(crate) fn command_with_proc(
         self: &Arc<Self>,
         who: Eterm,
-        caller_proc: Option<&mut Process>,
+        mut caller_proc: Option<&mut Process>,
         term: Eterm,
         nosuspend: bool,
     ) -> std::result::Result<bool, Exc> {
@@ -3040,6 +3094,7 @@ impl Driver {
                         Ok(n) if n == stat_len => {
                             wr.send_stat.add(stat_len);
                             drop(wr);
+                            drain_inbound_for_self_direct(caller_proc.as_deref_mut(), who);
                             write_reply_to(caller_proc, who, &reference, self.port, Ok(()));
                             return Ok(true);
                         }
@@ -3173,6 +3228,7 @@ impl Driver {
         };
         drop(wr);
         if let Some(result) = reply {
+            drain_inbound_for_self_direct(caller_proc.as_deref_mut(), who);
             write_reply_to(caller_proc, who, &reference, self.port, result);
         }
         if let Some(n) = notify {
@@ -8152,5 +8208,47 @@ mod tests {
         accept_drv.close();
         listen_drv.close();
         unopened.close();
+    }
+
+    #[test]
+    fn setopts_active_once_drains_inbound_for_direct_delivery_preserving_fifo() {
+        let owner = crate::scheduler::TestProcGuard::register(990_345);
+        let port = Eterm::from_port(990_345);
+        let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+        {
+            let mut st = driver.state();
+            st.phase = Phase::Connected;
+            st.opts.binary = true;
+            st.inbuf_append(b"hello");
+        }
+        let p = unsafe { owner.cell.proc_mut() };
+        p.shared().inbound.push(crate::mailbox::Signal::Msg(
+            crate::heap::OwnedTerm::immediate(Eterm::small(77)),
+        ));
+        assert!(!p.shared().inbound.is_empty());
+
+        let reply = driver.control_with_proc(
+            owner.pid(),
+            Some(p),
+            CONTROL_MAGIC + SETOPTS,
+            &[ACTIVE, 0, 0, 0, 2],
+        );
+        assert_eq!(reply, [1]);
+        assert!(
+            p.shared().inbound.is_empty(),
+            "prior inbound signal should be drained and TCP frame delivered directly without SignalQueue fallback"
+        );
+        // FIFO: prior message `77` comes first, followed by `{tcp, port, <<"hello">>}`.
+        assert_eq!(p.mbox.peek(), Some(Eterm::small(77)));
+        let _ = p.mbox.remove();
+        let tcp_msg = p.mbox.peek().expect("direct tcp message");
+        assert!(tcp_msg.is_tuple());
+        let elems = tcp_msg.tuple_elems();
+        assert_eq!(elems.len(), 3);
+        assert_eq!(elems[0], crate::atom!("tcp"));
+        assert_eq!(elems[1], port);
+        assert_eq!(crate::binary::as_bytes(elems[2]), Some(b"hello".as_slice()));
+        let _ = p.mbox.remove();
+        driver.close();
     }
 }

@@ -90,6 +90,8 @@ pub(crate) fn own_half(p: &Process) -> Items {
         resume_args: _, heap: _, stack: _, raw_trace: _, mbox, dict,
         // The same for every process, or caches of what `STATICS` lists.
         nif_modules: _, fast_mfa_cache: _,
+        #[cfg(not(target_arch = "wasm32"))]
+        inet_cache: _,
         // Of a collection or an exit in progress, and of the persistent terms borrowed.
         roots: _, live_x: _, entry: _, exit_state: _, literal_borrower: _,
         // Resources and time.

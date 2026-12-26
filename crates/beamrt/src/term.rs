@@ -1160,7 +1160,19 @@ fn cmp_pair<const DEPTH: usize>(a: Eterm, b: Eterm, exact: bool) -> Ordering {
 }
 
 /// `=:=`
+#[inline]
 pub fn eq_exact(a: Eterm, b: Eterm) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.is_immed() && b.is_immed() {
+        return false;
+    }
+    eq_exact_slow(a, b)
+}
+
+#[inline(never)]
+fn eq_exact_slow(a: Eterm, b: Eterm) -> bool {
     eq_pair::<2>(a, b, true)
 }
 

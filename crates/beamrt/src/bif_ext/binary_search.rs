@@ -1,4 +1,4 @@
-use super::{compiled_pattern_source, search_opts, SearchOpts};
+use super::{compiled_pattern_source, scope_of, search_opts, SearchOpts};
 use crate::bif::{charge, set_trap, take_trap, BifResult, Exc, BIF_BINARY_SEARCH};
 use crate::binary;
 use crate::heap::{self, ListBuilder};
@@ -435,21 +435,53 @@ fn make_match(p: &mut Process, pos: usize, len: usize) -> Eterm {
     heap::make_tuple(p, &[Eterm::small(pos as i64), Eterm::small(len as i64)])
 }
 
-fn short_options(term: Option<Eterm>, len: usize) -> Option<SearchOpts> {
-    let mut rest = term.unwrap_or(Eterm::NIL);
-    // Bound option decoding too, and leave options that may allocate to the slow path.
+struct ShortOpts {
+    global: bool,
+    trim: bool,
+    trim_all: bool,
+    scope: (usize, usize),
+}
+
+/// Decodes and validates options for `short_search` in a single pass with zero heap allocation.
+#[inline]
+fn short_options(kind: Kind, term: Option<Eterm>, len: usize) -> Option<ShortOpts> {
+    let mut o = ShortOpts {
+        global: false,
+        trim: false,
+        trim_all: false,
+        scope: (0, len),
+    };
+    let Some(mut rest) = term else {
+        return Some(o);
+    };
     for _ in 0..4 {
         if !rest.is_cons() {
             break;
         }
         let option = rest.head();
-        let flag = option == crate::atom!("global")
-            || option == crate::atom!("trim")
-            || option == crate::atom!("trim_all");
-        let scope = option.is_tuple()
-            && option.tuple_elems().len() == 2
-            && option.tuple_elems()[0] == crate::atom!("scope");
-        if !flag && !scope {
+        if option == crate::atom!("global") {
+            if kind != Kind::Split {
+                return None;
+            }
+            o.global = true;
+        } else if option == crate::atom!("trim") {
+            if kind != Kind::Split {
+                return None;
+            }
+            o.trim = true;
+        } else if option == crate::atom!("trim_all") {
+            if kind != Kind::Split {
+                return None;
+            }
+            o.trim_all = true;
+        } else if option.is_tuple() {
+            let elems = option.tuple_elems();
+            if elems.len() == 2 && elems[0] == crate::atom!("scope") {
+                o.scope = scope_of(elems[1], len).ok()?;
+            } else {
+                return None;
+            }
+        } else {
             return None;
         }
         rest = rest.tail();
@@ -457,7 +489,7 @@ fn short_options(term: Option<Eterm>, len: usize) -> Option<SearchOpts> {
     if !rest.is_nil() {
         return None;
     }
-    search_opts(term, len).ok()
+    Some(o)
 }
 
 #[inline]
@@ -472,6 +504,71 @@ fn find_two(hay: &[u8], b0: u8, b1: u8) -> Option<usize> {
         off = pos + 1;
     }
     None
+}
+
+#[inline]
+fn find_three(hay: &[u8], b0: u8, b1: u8, b2: u8) -> Option<usize> {
+    let mut off = 0;
+    while off + 2 < hay.len() {
+        let rel = memchr::memchr(b0, &hay[off..hay.len() - 2])?;
+        let pos = off + rel;
+        if hay[pos + 1] == b1 && hay[pos + 2] == b2 {
+            return Some(pos);
+        }
+        off = pos + 1;
+    }
+    None
+}
+
+#[inline]
+fn find_four(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    let b0 = needle[0];
+    let target = u32::from_ne_bytes([needle[0], needle[1], needle[2], needle[3]]);
+    let mut off = 0;
+    while off + 3 < hay.len() {
+        let rel = memchr::memchr(b0, &hay[off..hay.len() - 3])?;
+        let pos = off + rel;
+        let cand = u32::from_ne_bytes([hay[pos], hay[pos + 1], hay[pos + 2], hay[pos + 3]]);
+        if cand == target {
+            return Some(pos);
+        }
+        off = pos + 1;
+    }
+    None
+}
+
+/// Scans a short haystack for `needle` (length >= 5) using `memchr` on the first byte and a
+/// fast last-byte check before comparing the middle, avoiding `memmem::Finder::new` setup cost.
+#[inline]
+fn find_short_memchr(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    let nlen = needle.len();
+    if hay.len() < nlen {
+        return None;
+    }
+    let b0 = needle[0];
+    let blast = needle[nlen - 1];
+    let last_start = hay.len() - nlen + 1;
+    let mut off = 0;
+    while off < last_start {
+        let rel = memchr::memchr(b0, &hay[off..last_start])?;
+        let pos = off + rel;
+        if hay[pos + nlen - 1] == blast && hay[pos + 1..pos + nlen - 1] == needle[1..nlen - 1] {
+            return Some(pos);
+        }
+        off = pos + 1;
+    }
+    None
+}
+
+#[inline]
+fn slice_part(p: &mut Process, hay: Eterm, bytes: &[u8], from: usize, to: usize) -> Eterm {
+    let slice = &bytes[from..to];
+    if slice.len() <= HEAP_BIN_LIMIT {
+        heap::make_binary(p, slice)
+    } else {
+        let (root, offset) = binary::unwrap_root(hay);
+        heap::make_sub_binary(p, root, offset + from as u64 * 8, slice.len() as u64 * 8)
+    }
 }
 
 struct ShortMatches<'a> {
@@ -495,11 +592,12 @@ impl Iterator for ShortMatches<'_> {
         let found = match self.needle.len() {
             1 => memchr::memchr(self.needle[0], span),
             2 => find_two(span, self.needle[0], self.needle[1]),
-            _ => self
-                .finder
-                .as_ref()
-                .expect("finder built for needles of length >= 3")
-                .find(span),
+            3 => find_three(span, self.needle[0], self.needle[1], self.needle[2]),
+            4 => find_four(span, self.needle),
+            _ => match self.finder.as_ref() {
+                Some(finder) => finder.find(span),
+                None => find_short_memchr(span, self.needle),
+            },
         };
         if let Some(offset) = found {
             let start = self.pos + offset;
@@ -516,8 +614,31 @@ fn short_split(
     p: &mut Process,
     term: Eterm,
     hits: &mut ShortMatches<'_>,
-    opts: &SearchOpts,
+    opts: &ShortOpts,
 ) -> (Eterm, usize) {
+    if !opts.global && !opts.trim && !opts.trim_all {
+        let bytes = hits.hay;
+        let width = hits.needle.len();
+        return match hits.next() {
+            Some(end) => {
+                let left = slice_part(p, term, bytes, 0, end);
+                let right = slice_part(p, term, bytes, end + width, bytes.len());
+                let tail = heap::make_cons(p, right, Eterm::NIL);
+                (heap::make_cons(p, left, tail), 2)
+            }
+            None => {
+                let whole = slice_part(p, term, bytes, 0, bytes.len());
+                (heap::make_cons(p, whole, Eterm::NIL), 1)
+            }
+        };
+    }
+    let search_opts = SearchOpts {
+        global: opts.global,
+        trim: opts.trim,
+        trim_all: opts.trim_all,
+        scope: opts.scope,
+        insert_at: Vec::new(),
+    };
     let mut split = Split {
         list: ListBuilder::new(),
         empty: Eterm::NIL,
@@ -529,13 +650,13 @@ fn short_split(
     let mut last = 0;
     let mut emitted = 0;
     for end in hits {
-        emitted += split.push_borrowed(p, term, bytes, last, end, opts);
+        emitted += split.push_borrowed(p, term, bytes, last, end, &search_opts);
         last = end + width;
         if !opts.global {
             break;
         }
     }
-    emitted += split.push_borrowed(p, term, bytes, last, bytes.len(), opts);
+    emitted += split.push_borrowed(p, term, bytes, last, bytes.len(), &search_opts);
     if !opts.trim {
         while split.held != 0 {
             split.emit_empty(p);
@@ -561,10 +682,7 @@ fn short_search(p: &mut Process, args: &[Eterm], kind: Kind) -> Option<BifResult
     if needle.is_empty() || needle.len() > WINDOW {
         return None;
     }
-    if !args.get(2).is_none_or(|opts| opts.list_iter().all(|opt| kind.takes(opt))) {
-        return None;
-    }
-    let opts = short_options(args.get(2).copied(), bytes.len())?;
+    let opts = short_options(kind, args.get(2).copied(), bytes.len())?;
     let (pos, end) = opts.scope;
     let max_matches = (end - pos) / needle.len();
     let split_matches = if opts.global {
@@ -584,10 +702,17 @@ fn short_search(p: &mut Process, args: &[Eterm], kind: Kind) -> Option<BifResult
         return None;
     }
 
+    let span_len = end - pos;
+    let use_finder = needle.len() >= 5
+        && if kind == Kind::Match {
+            span_len > 512
+        } else {
+            span_len > 256
+        };
     let mut hits = ShortMatches {
         hay: bytes,
         needle,
-        finder: (needle.len() >= 3).then(|| memchr::memmem::Finder::new(needle)),
+        finder: use_finder.then(|| memchr::memmem::Finder::new(needle)),
         pos,
         end,
         scans: 0,
