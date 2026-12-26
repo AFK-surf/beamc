@@ -83,6 +83,7 @@ tests/fixtures/stage/cv_switch.beam
 tests/fixtures/stage/cv_switch_wide.beam
 tests/fixtures/stage/cv_merge.beam
 tests/fixtures/stage/cv_bif_import.beam
+tests/fixtures/stage/cv_bif0_import.beam
 tests/fixtures/stage/cv_tail_call.changed
 tests/fixtures/stage/cv_tail_only.changed
 tests/fixtures/stage/cv_tail_ext.changed
