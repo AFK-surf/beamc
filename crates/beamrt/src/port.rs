@@ -255,10 +255,16 @@ const _: () = assert!(PORT_DIRECT_CAP.is_multiple_of(PORT_SHARDS));
 
 type PortMap = crate::pad::FastIdMap<u64, Arc<Port>, { PORT_SHARDS.trailing_zeros() }>;
 
+struct PortSlot {
+    port: Arc<Port>,
+    #[cfg(not(target_arch = "wasm32"))]
+    inet: Option<Arc<Driver>>,
+}
+
 /// Per-shard port table: O(1) direct slice index for `id < PORT_DIRECT_CAP`
 /// (`slot = id >> PORT_SHARD_SHIFT`), falling back to `FastIdMap` for higher IDs.
 struct PortShardMap {
-    direct: Vec<Option<Arc<Port>>>,
+    direct: Vec<Option<PortSlot>>,
     overflow: PortMap,
     len: usize,
 }
@@ -281,18 +287,38 @@ impl PortShardMap {
     #[inline]
     fn get(&self, id: &u64) -> Option<&Arc<Port>> {
         if let Some(slot) = Self::direct_slot(*id) {
-            self.direct.get(slot).and_then(|o| o.as_ref())
+            self.direct.get(slot).and_then(|o| o.as_ref().map(|s| &s.port))
         } else {
             self.overflow.get(id)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    fn get_inet(&self, id: u64) -> Option<Arc<Driver>> {
+        if let Some(slot) = Self::direct_slot(id) {
+            self.direct
+                .get(slot)
+                .and_then(|o| o.as_ref())
+                .and_then(|s| s.inet.clone())
+        } else {
+            self.overflow.get(&id).and_then(|port| port.inet.clone())
         }
     }
 
     fn insert(&mut self, id: u64, port: Arc<Port>) {
         if let Some(slot) = Self::direct_slot(id) {
             if slot >= self.direct.len() {
-                self.direct.resize(slot + 1, None);
+                self.direct.resize_with(slot + 1, || None);
             }
-            if self.direct[slot].replace(port).is_none() {
+            #[cfg(not(target_arch = "wasm32"))]
+            let inet = port.inet.clone();
+            let entry = PortSlot {
+                port,
+                #[cfg(not(target_arch = "wasm32"))]
+                inet,
+            };
+            if self.direct[slot].replace(entry).is_none() {
                 self.len += 1;
             }
         } else if self.overflow.insert(id, port).is_none() {
@@ -302,7 +328,7 @@ impl PortShardMap {
 
     fn remove(&mut self, id: &u64) -> Option<Arc<Port>> {
         let removed = if let Some(slot) = Self::direct_slot(*id) {
-            self.direct.get_mut(slot).and_then(Option::take)
+            self.direct.get_mut(slot).and_then(Option::take).map(|s| s.port)
         } else {
             self.overflow.remove(id)
         };
@@ -320,7 +346,7 @@ impl PortShardMap {
     fn keys(&self) -> impl Iterator<Item = u64> + '_ {
         self.direct
             .iter()
-            .filter_map(|o| o.as_ref().map(|p| p.id))
+            .filter_map(|o| o.as_ref().map(|s| s.port.id))
             .chain(self.overflow.keys().copied())
     }
 
@@ -328,7 +354,7 @@ impl PortShardMap {
     fn values(&self) -> impl Iterator<Item = &Arc<Port>> + '_ {
         self.direct
             .iter()
-            .filter_map(|o| o.as_ref())
+            .filter_map(|o| o.as_ref().map(|s| &s.port))
             .chain(self.overflow.values())
     }
 }
@@ -387,10 +413,17 @@ impl PortTable {
 
     fn remove(&self, id: u64) {
         self.store_data_immed(id, 0);
-        self.shard(id)
+        let removed = self
+            .shard(id)
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(port) = removed {
+            if let Some(inet) = &port.inet {
+                inet.mark_port_removed();
+            }
+        }
     }
 }
 
@@ -398,20 +431,23 @@ impl PortTable {
 /// it, and a write to a port whose program exited must fail with `EPIPE`, not kill the node.
 pub use crate::sys::fd::ignore_sigpipe;
 
+#[inline]
 fn table() -> &'static PortTable {
     static T: OnceLock<PortTable> = OnceLock::new();
-    ignore_sigpipe();
-    T.get_or_init(|| PortTable {
-        ports: std::array::from_fn(|_| PortShard::new()),
-        direct_data_immed: (0..PORT_DIRECT_CAP)
-            .map(|_| AtomicU64::new(0))
-            .collect::<Vec<_>>()
-            .into_boxed_slice(),
-        next: AtomicU64::new(1),
-        #[cfg(not(target_arch = "wasm32"))]
-        wake_w: OnceLock::new(),
-        #[cfg(not(target_arch = "wasm32"))]
-        zombies: Mutex::new(Vec::new()),
+    T.get_or_init(|| {
+        ignore_sigpipe();
+        PortTable {
+            ports: std::array::from_fn(|_| PortShard::new()),
+            direct_data_immed: (0..PORT_DIRECT_CAP)
+                .map(|_| AtomicU64::new(0))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+            next: AtomicU64::new(1),
+            #[cfg(not(target_arch = "wasm32"))]
+            wake_w: OnceLock::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            zombies: Mutex::new(Vec::new()),
+        }
     })
 }
 
@@ -471,6 +507,7 @@ fn get(port: Eterm) -> Option<Arc<Port>> {
 /// Releases the shard read lock before returning so callers never hold a shard lock across I/O
 /// or `Driver` internal mutexes.
 #[cfg(not(target_arch = "wasm32"))]
+#[inline]
 pub(crate) fn inet_driver(port: Eterm) -> Option<Arc<Driver>> {
     if !port.is_local_port() {
         return None;
@@ -480,8 +517,58 @@ pub(crate) fn inet_driver(port: Eterm) -> Option<Arc<Driver>> {
         .shard(id)
         .read()
         .unwrap_or_else(|e| e.into_inner())
-        .get(&id)
-        .and_then(|port| port.inet.clone())
+        .get_inet(id)
+}
+
+/// Invokes `f` with the `inet` [`Driver`] for `port`, consulting `p.inet_cache` first to
+/// bypass `PortShard` RwLock acquisition and `Arc<Driver>` refcount traffic on steady-state
+/// socket operations. Invalidated lock-free on `PortTable::remove()`.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+pub(crate) fn with_inet_driver_cached<R>(
+    p: &mut Process,
+    port: Eterm,
+    f: impl FnOnce(&mut Process, &Arc<Driver>) -> R,
+) -> Option<R> {
+    if !port.is_local_port() {
+        return None;
+    }
+    let id = port.port_id();
+    if p.inet_cache[0].0 == id {
+        if let Some(driver) = p.inet_cache[0].1.take() {
+            if !driver.is_port_removed() {
+                let res = f(p, &driver);
+                if !driver.is_port_removed() && p.inet_cache[0].1.is_none() {
+                    p.inet_cache[0] = (id, Some(driver));
+                }
+                return Some(res);
+            }
+            p.inet_cache[0].0 = 0;
+        }
+    } else if p.inet_cache[1].0 == id {
+        if let Some(driver) = p.inet_cache[1].1.take() {
+            p.inet_cache[1].0 = 0;
+            if !driver.is_port_removed() {
+                let res = f(p, &driver);
+                if !driver.is_port_removed() {
+                    let prev0 = std::mem::replace(&mut p.inet_cache[0], (id, Some(driver)));
+                    if prev0.1.is_some() {
+                        p.inet_cache[1] = prev0;
+                    }
+                }
+                return Some(res);
+            }
+        }
+    }
+    let driver = inet_driver(port)?;
+    let res = f(p, &driver);
+    if !driver.is_port_removed() {
+        let prev0 = std::mem::replace(&mut p.inet_cache[0], (id, Some(driver)));
+        if prev0.1.is_some() {
+            p.inet_cache[1] = prev0;
+        }
+    }
+    Some(res)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1450,7 +1537,7 @@ pub(crate) fn port_control(
     command: Eterm,
     data: Eterm,
 ) -> Result<Eterm, Exc> {
-    let driver = inet_driver(port_id(port)).ok_or_else(Exc::badarg)?;
+    let target = port_id(port);
     let command = command
         .as_small()
         .and_then(|x| u32::try_from(x).ok())
@@ -1474,7 +1561,10 @@ pub(crate) fn port_control(
         crate::binary::flatten_iolist(data, &mut heap_buf).map_err(|_| Exc::badarg())?;
         &heap_buf
     };
-    let result = driver.control_with_proc(pid, Some(p), command, bytes);
+    let result = with_inet_driver_cached(p, target, |p, driver| {
+        driver.control_with_proc(pid, Some(p), command, bytes)
+    })
+    .ok_or_else(Exc::badarg)?;
     Ok(heap::make_bytelist(p, &result))
 }
 
@@ -2990,5 +3080,55 @@ mod tests {
         mons.for_each(|id, pid| remaining.push((id, pid)));
         remaining.sort_by_key(|(id, _)| *id);
         assert_eq!(remaining, vec![(10, p1), (30, p3)]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn inet_cache_hits_promotes_invalidates_on_remove_and_clears_on_gc() {
+        use crate::net::prim_inet::{Driver, Protocol};
+
+        let owner = scheduler::TestProcGuard::register(990_421);
+        let owner_pid = owner.pid();
+        let port1 = insert_inet(owner_pid, |tag| Driver::new(tag, owner_pid, Protocol::Tcp));
+        let port2 = insert_inet(owner_pid, |tag| Driver::new(tag, owner_pid, Protocol::Tcp));
+        let id1 = port1.port_id();
+        let id2 = port2.port_id();
+        let serial1 = get(port1).unwrap().inet.as_ref().unwrap().serial();
+        let serial2 = get(port2).unwrap().inet.as_ref().unwrap().serial();
+
+        let p = unsafe { owner.cell.proc_mut() };
+        assert_eq!(
+            with_inet_driver_cached(p, port1, |_p, d| d.serial()),
+            Some(serial1)
+        );
+        assert_eq!(p.inet_cache[0].0, id1);
+        assert_eq!(
+            with_inet_driver_cached(p, port2, |_p, d| d.serial()),
+            Some(serial2)
+        );
+        // Most recently used moves to slot 0, previous shifts to slot 1.
+        assert_eq!(p.inet_cache[0].0, id2);
+        assert_eq!(p.inet_cache[1].0, id1);
+        // Hitting slot 1 promotes port1 back to slot 0 without touching PortTable.
+        assert_eq!(
+            with_inet_driver_cached(p, port1, |_p, d| d.serial()),
+            Some(serial1)
+        );
+        assert_eq!(p.inet_cache[0].0, id1);
+        assert_eq!(p.inet_cache[1].0, id2);
+
+        // Removing port1 marks its driver removed; cached lookup observes invalidation
+        // and returns None instead of serving a closed driver.
+        driver_exit(port1, serial1, Eterm::NORMAL);
+        assert_eq!(with_inet_driver_cached(p, port1, |_p, d| d.serial()), None);
+        assert_eq!(p.inet_cache[0].0, 0);
+        assert!(p.inet_cache[0].1.is_none());
+
+        // Removing port2 while still cached in slot 1 is reclaimed by GC cleanup.
+        driver_exit(port2, serial2, Eterm::NORMAL);
+        assert!(p.inet_cache[1].1.is_some());
+        p.clear_removed_inet_cache();
+        assert_eq!(p.inet_cache[1].0, 0);
+        assert!(p.inet_cache[1].1.is_none());
     }
 }
