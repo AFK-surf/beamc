@@ -85,7 +85,7 @@ theorem run_floatFinite_of_bootArgs {mode : Std.U64} [CertMode mode] {raw : List
     (point : Point) {u : State World} (hr : Reach runtime code (State.initial point process args) u) :
     ∃ ok, State.FloatFinite ok u :=
   run_floatFinite compiled built starts ha
-    (fun m hm => by rw [boot.2.2.2.1] at hm; cases hm) boot.2.2.2.2 point hr
+    (fun m hm => by rw [boot.2.2.2.1] at hm; cases hm) boot.2.2.2.2.1 point hr
 
 /-- **From an `ExportBoot` entry** (a spawned or user-I/O start): `peeked = none` is META-LOAD `entered_fresh`. -/
 theorem run_floatFinite_of_exportBoot {mode : Std.U64} [CertMode mode] {raw : List (Slice Std.U8)}
@@ -101,7 +101,7 @@ theorem run_floatFinite_of_exportBoot {mode : Std.U64} [CertMode mode] {raw : Li
     (hm : ∀ m ∈ process.mailbox.messages, m.value.FloatFinite)
     (point : Point) {u : State World} (hr : Reach runtime code (State.initial point process args) u) :
     ∃ ok, State.FloatFinite ok u :=
-  run_floatFinite compiled built starts ha hm (b.entered_fresh hent) point hr
+  run_floatFinite compiled built starts ha hm (b.entered_fresh hent).1 point hr
 
 /-! ## What it gives -/
 

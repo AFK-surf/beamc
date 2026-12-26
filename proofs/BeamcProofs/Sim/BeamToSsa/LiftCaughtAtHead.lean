@@ -373,12 +373,9 @@ theorem waitTimeout_inv (runtime : Runtime World) {program : SourceProgram} (s :
   · split
     · exact inv.same clear rfl rfl rfl rfl
     · split
-      split
       · rw [InvResult.prepend]
         exact jump_inv runtime _ resume (inv.process _) clear
-      · split
-        · exact inv.same clear rfl rfl rfl rfl
-        · exact inv.process _
+      · exact inv.same clear rfl rfl rfl rfl
       · exact inv.process _
 
 /-! ### One step -/

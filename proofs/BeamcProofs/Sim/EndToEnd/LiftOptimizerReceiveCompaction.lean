@@ -138,31 +138,32 @@ private theorem compacted_exec_wait (runtime : Runtime World) (before after : Pr
   by_cases zero : ticks = some 0
   · subst ticks
     simp [execWait, waitTimeout, waitExpires, valid, relocateReceiveStep, State.atPc, State.advance]
-  · rcases wait : runtime.wait state.process.world state.process.pid ticks with ⟨outcome, world⟩
-    cases outcome with
-    | blocked =>
+  · cases wait : runtime.waitIn state.process ticks with
+    | blocked process =>
       simp [execWait, waitTimeout, valid, zero, wait, relocateReceiveStep, State.atPc]
-    | timedOut messages =>
-      cases ticks <;>
+    | timedOut process =>
+      cases ticks with
+      | none => exact absurd wait Runtime.waitIn_forever
+      | some ticks =>
         simp [execWait, waitTimeout, valid, zero, wait, waitExpires, relocateReceiveStep,
           State.atPc, State.advance]
-    | arrived messages =>
+    | arrived process =>
       have expiry : waitExpires runtime state value = false := by
         cases ticks <;> simp_all [waitExpires]
       have left : waitTimeout runtime state state.advance.frame.point.pc value =
-          .next [.evYield] (recvArrivedState state messages world) := by
+          .next [.evYield] (recvArrivedState state process) := by
         simp [waitTimeout, valid, zero, wait, jump, State.atPc, State.advance,
           recvArrivedState, TracedStep.prepend]
       have right : waitTimeout runtime (state.atPc newPc) (state.atPc newPc).advance.frame.point.pc value =
-          .next [.evYield] (recvArrivedState (state.atPc newPc) messages world) := by
+          .next [.evYield] (recvArrivedState (state.atPc newPc) process) := by
         simp [waitTimeout, valid, zero, wait, jump, State.atPc, State.advance,
           recvArrivedState, TracedStep.prepend]
       have sameExpiry : waitExpires runtime (state.atPc newPc) value = false := expiry
-      change before.fetch (recvArrivedState state messages world).frame.point = _ at beforeResume
-      change after.fetch (recvArrivedState (state.atPc newPc) messages world).frame.point = _ at afterResume
+      change before.fetch (recvArrivedState state process).frame.point = _ at beforeResume
+      change after.fetch (recvArrivedState (state.atPc newPc) process).frame.point = _ at afterResume
       simp only [execWait, left, right, valid, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
         expiry, sameExpiry, beforeResume, afterResume]
-      exact transfer (recvArrivedState state messages world) rfl [.evYield]
+      exact transfer (recvArrivedState state process) rfl [.evYield]
 
 /-- A linked production LOOP_REC still records the same message and flag,
 then takes the same presence arm with the same edge bindings and charge. -/
@@ -349,6 +350,7 @@ theorem remove_unreachable_linked_wait {source target : ssa.SsaFunction} {base r
   let Evaluates (body : Block) (p : Program) (expired : Option Nat) : Prop :=
     ∀ (runtime : Runtime World) (state : State World) (value : FullVal),
       receiveWaitValue runtime entry.params.val state.frame.regs timed = some value →
+      ∀ {ticks : Option Nat}, timeoutValue runtime value = some ticks →
       exec runtime p state body = execWait runtime p state value expired
   have rows : ∃ (timeoutId : Option U32) (oldExit : Option Nat) (oldBody newBody : Block),
       updated = receiveWaitInstr (timed.bind fun (duration, _) => timeoutId.map (duration, ·)) ∧
@@ -361,7 +363,7 @@ theorem remove_unreachable_linked_wait {source target : ssa.SsaFunction} {base r
       have same : .RecvWait none none = updated := Result.ok_injective renameInstr
       refine ⟨none, none, .recvWaitForever, .recvWaitForever, by simpa [timing, receiveWaitInstr] using same.symm,
         .inl ⟨rfl, rfl⟩, .inl ⟨same.symm, rfl⟩, ?_, ?_⟩ <;>
-        (intro runtime state value read
+        (intro runtime state value read _ _
          have eq : .atom runtime.infinityAtom = value := Option.some.inj (by simpa [timing, receiveWaitValue] using read)
          subst value
          rfl)
@@ -381,14 +383,14 @@ theorem remove_unreachable_linked_wait {source target : ssa.SsaFunction} {base r
         .recvWait operand timeoutEdge.after.target, by simpa [timing, receiveWaitInstr] using newInstr,
         .inr ⟨duration, dest, timeoutEdge.before, rfl, timeoutLeft, rfl⟩,
         .inr ⟨duration, timeoutId, timeoutEdge.after, newInstr, timeoutRight, rfl⟩, ?_, ?_⟩
-      · intro runtime state value read
+      · intro runtime state value read _ valid
         have reads : operand.read state.frame.regs = some value := by
           simpa [timing, receiveWaitValue, operand] using read
-        simp only [exec, reads]
-      · intro runtime state value read
+        simp only [exec, reads, FullSsa.waitValue_of_valid valid]
+      · intro runtime state value read _ valid
         have reads : operand.read state.frame.regs = some value := by
           simpa [timing, receiveWaitValue, operand] using read
-        simp only [exec, reads, Option.map_some, timeoutPc]
+        simp only [exec, reads, FullSsa.waitValue_of_valid valid, Option.map_some, timeoutPc]
   obtain ⟨timeoutId, oldExit, oldBody, newBody, shape, oldForm, newForm, oldExec, newExec⟩ := rows
   obtain ⟨core, exports, link, member, placed⟩ := run.beforeLink
   obtain ⟨core', exports', link', member', placed'⟩ := run.afterLink
@@ -414,7 +416,7 @@ theorem remove_unreachable_linked_wait {source target : ssa.SsaFunction} {base r
   change step runtime after (state.atPc pc) = _
   change _ = relocateReceiveStep _ pc (step runtime before state)
   rw [step_of_fetch runtime before state waitBefore, step_of_fetch runtime after (state.atPc pc) waitAfter,
-    oldExec runtime state value read, newExec runtime (state.atPc pc) value read, ← resumePc]
+    oldExec runtime state value read valid, newExec runtime (state.atPc pc) value read valid, ← resumePc]
   exact compacted_exec_wait runtime before after state pc valid aligned resumeBefore resumeAfter
 
 end BeamcProofs.Sim.EndToEnd

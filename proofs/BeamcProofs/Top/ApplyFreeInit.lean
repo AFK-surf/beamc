@@ -101,7 +101,7 @@ theorem boot_applyFree {St World : Type} {ok : World → Prop} {pc : St → Nat}
     {process : Process World} {s : St} (hent : b.entered entry args process s) (point : Point)
     (ha : ∀ a ∈ args, a.ApplyFree names) (hm : ∀ m ∈ process.mailbox.messages, m.value.ApplyFree names)
     (hok : ok process.world) : State.ApplyFree names ok (State.initial point process args) :=
-  initial_applyFree point ha hm (b.entered_fresh hent) hok
+  initial_applyFree point ha hm (b.entered_fresh hent).1 hok
 
 /-- **A `BootArgs` call starts `ApplyFree`**: argv terms hold no fun, the mailbox is empty and
 unpeeked. The one premise left is on the world it starts in (`StartsApplyFree`). -/
@@ -110,6 +110,6 @@ theorem bootArgs_start_applyFree {World : Type} {ok : World → Prop} {funs : Fu
     (hok : ok process.world) : State.ApplyFree names ok (State.initial point process args) := by
   obtain ⟨ha, hm⟩ := h.noForeignFun
   exact initial_applyFree point (fun a h' => (ha a h').applyFree) (fun m h' => (hm m h').applyFree)
-    h.2.2.2.2 hok
+    h.2.2.2.2.1 hok
 
 end BeamcProofs.Top.ApplyFreeInit
