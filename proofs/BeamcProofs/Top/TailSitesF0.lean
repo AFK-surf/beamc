@@ -70,17 +70,27 @@ theorem scanl_widths_one {m : beamc_core.beam.BeamModule} :
         (by simp at hi; omega)]
       congr 1; omega
 
+/-- An instruction the certified build accepts is one PC wide. -/
+theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Certified.width {ins : beamc_core.beam.BeamInstr}
+    (h : LiftAdmit.Certified ins) (m : beamc_core.beam.BeamModule) : Frontend.instructionWidth m ins = 1 := by
+  rcases h with h | ⟨mem, _⟩
+  · exact h.width m
+  · have op := LiftAdmit.wide_val mem
+    simp only [LiftAdmit.wideOpcodes, List.mem_cons, List.not_mem_nil, or_false] at op
+    unfold Frontend.instructionWidth
+    split <;> omega
+
 theorem offsets_admitted {m : beamc_core.beam.BeamModule}
-    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) :
+    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Certified ins) :
     ∀ i ≤ m.code.val.length, (Frontend.instructionOffsets m)[i]? = some i := by
   intro i hi
   unfold Frontend.instructionOffsets
   rw [List.getElem?_toArray]
   simpa using scanl_widths_one m.code.val 0 (fun ins mem => (f0 ins mem).width m) i hi
 
-/-- A PC of an admitted module names one bytecode index. -/
+/-- A PC of an accepted module names one bytecode index. -/
 theorem offsets_admitted_inj {m : beamc_core.beam.BeamModule}
-    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) {i j pc : Nat}
+    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Certified ins) {i j pc : Nat}
     (hi : (Frontend.instructionOffsets m)[i]? = some pc) (hj : (Frontend.instructionOffsets m)[j]? = some pc) :
     i = j := by
   have len : (Frontend.instructionOffsets m).size = m.code.val.length + 1 := by
@@ -317,12 +327,12 @@ theorem projected_atoms_distinct {link : Frontend.Linkage} {plan : BeamcCore.Lif
     exact (List.Nodup.getElem_inj_iff nodup).mp (ei'.trans ej'.symm)
   · cases rest
 
-/-- **`TailSitesExact` for `tailSitesOf`** on a program of admitted modules whose module atoms are
+/-- **`TailSitesExact` for `tailSitesOf`** on a program of accepted modules whose module atoms are
 distinct, at the source `ProgOf.prog core` names. -/
 theorem tailSites_exact {core : BeamcCore.Opt.ssa.SsaProgram} [inst : ProgOf core]
     {beam : BeamcCore.Lift.beam.BeamProgram} {link : Frontend.Linkage}
     (named : inst.prog = some ⟨beam, link, moduleLiterals link beam.modules.val⟩)
-    (f0 : ∀ m ∈ beam.modules.val, ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins)
+    (f0 : ∀ m ∈ beam.modules.val, ∀ ins ∈ m.code.val, LiftAdmit.Certified ins)
     (few : beam.modules.val.length ≤ 2 ^ 32)
     (atomsDistinct : ∀ (i j : Nat) (m m' : beamc_core.beam.BeamModule) (ctx ctx' : Frontend.Context),
       beam.modules.val[i]? = some m → beam.modules.val[j]? = some m' →

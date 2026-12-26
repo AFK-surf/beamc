@@ -42,11 +42,9 @@ import BeamcProofs.Top.LiftMakeFunPlaced
 import BeamcProofs.Top.LiftClosureTables
 import BeamcProofs.Top.LiftLocalCallSite
 
-/-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
-F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
-`F0CodeFits`) read off the narrow certified build's `check_narrow` (E1).
-It takes only the narrow build's success (`narrow`), the runtime's exact BIF-first table (`exactTable`) and
-the runtime's atom agreement (`atoms`). -/
+/-! **Inputs of the lift hop on programs of admitted instructions (Front C)**: the F0 coverage inputs
+that `LinkedLift` and the lifter's layout give. The certified build's own lift hop is the general one
+(`Top/LiftHopGeneral.lean`, `General.liftHop_all`). -/
 
 namespace BeamcProofs.Top.LiftHopGeneric
 
@@ -55,17 +53,6 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 
 variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
-
-/-- The allowlist facts of a real lifter output the narrow certified build accepted. -/
-theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
-    F0Only real ∧ F0NoApply real ∧ F0CodeFits real := by
-  obtain ⟨modules, kept, _⟩ := Narrow.check_narrow_ok narrow
-  refine ⟨?_, fun _ built => Narrow.no_applyFetch kept built, ?_⟩
-  · intro m mem ins insMem
-    exact Narrow.narrow_instr_true ((modules m mem).1 ins insMem)
-  · intro m mem
-    exact (modules m mem).2
 
 /-- `MOVE-DST-PLAIN` on F0 from the admission table's `move` shape (`LiftAdmit.Admitted.moveDst`) and `F0Placed`. -/
 theorem moveDstPlain_of_placed (placed : F0Placed) : LiftF0Sites.MoveDstPlain := by
@@ -159,78 +146,5 @@ theorem f0NyNarrow : LiftF0Sites.F0NyNarrow := by
   obtain ⟨_, _, _, -, -, layoutRun, siteLay⟩ := placement_lay site
   rw [siteLay]
   exact compute_layout_ny_le layoutRun
-
-/-- **The narrow lift hop, closed.** Every real lifter output the narrow certified build accepts
-refines its canonical source from every booted export. -/
-theorem liftHop_f0_closed
-    {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
-    (real : RealLift core)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
-    (exactTable : LiftVisibleExports.BifFirstExactN real.link real.link.names)
-    (atoms : RuntimeAtomsAgree real.link.names runtime) :
-    ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) real.funTable = some input ∧
-      ∃ lifted, LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted ∧
-        LiftVertical.project lifted = input ∧
-        ∀ call (process : Process World) start,
-          SourceBoot real.canonical call process start →
-          call.args.all (CallRep.accepts .term) = true →
-          ∃ s, call.entry input = some s ∧
-            SafeHop (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
-              (State.initial s process call.args) start := by
-  obtain ⟨allowed, noApply, codeFits⟩ := narrow_facts real narrow
-  have bifTable : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table) := by
-    apply LiftVisibleExports.otpBifTable_of_n
-    rw [BeamcProofs.Ssa.deref_val, ← real.linkNames]
-    exact LiftVisibleExports.otpBifTableN_of_exact exactTable
-  have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
-  have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
-    DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits, narrow,
-    NarrowLiterals.recordFreeLiterals_of_narrow narrow,
-    NarrowFacts.noApplyCall_of_narrow narrow⟩
-  have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
-  have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
-  have cmpTyped : CmpTyped core := NarrowFacts.cmpTyped_of_narrow narrow
-  have switchTwo : SwitchTwo core := NarrowFacts.switchTwo_of_narrow narrow
-  have inputs : LiftF0Sites.F0Inputs :=
-    { placed := f0Placed
-      inside := placementInsideF0
-      inBlock := inBlockF0
-      below := registersBelow
-      nyNarrow := f0NyNarrow
-      dstPlain := moveDstPlain_of_placed f0Placed
-      uniqueIds := uniqueIds
-      fits := placementFits
-      wide := layoutWide
-      arity := callArityBelow_frames
-      importResolves := LiftF0Import.importResolvesF0
-      calleeEntry := fun _ _ _ _ _ _ setting _ narrowTail _ _ _ _ _ _ resolves values width =>
-        calleeEntry_real (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0) uniqueIds setting
-          narrowTail.codeFits resolves values width
-      localEntry := localCalleeEntryF0 uniqueIds BootExportNarrow.labelsUniqueF0
-      xArgs := xArgsBelow_frames
-      localCall := localCallSiteF0_of placementInsideF0 inBlockF0 uniqueIds placementFits layoutWide entryTypesF0
-        (localCalleeEntryF0 uniqueIds BootExportNarrow.labelsUniqueF0) xArgsBelow_frames
-      applyTail := applyTailF0 uniqueIds placementFits entryTypesF0 }
-  have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
-    (fallthroughSiteF0 edgeArgsRead placementEntered)
-  have placedInputs : LiftF0Sites.PlacedInputs :=
-    ⟨inputs, constInputs, placementDecodesF0, jumpSites, LiftF0Sites.funcInfoStopF0 inputs constInputs,
-      immediatesF0, makeFunLinkedF0, closureTablesF0,
-      exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0⟩
-  have families : ∀ fam, FamilySitesF0 fam := LiftF0Sites.familySitesF0_of_placed placedInputs f0PlacedOrLabel
-  have entries : EntryAgreeF0 := entryAgreeF0_of (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
-    (entryLiftF0_of entryArityF0 labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
-  have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
-    (LiftF0Sites.stopsF0_of_placed placedInputs f0PlacedOrLabel) neverBlocksF0
-  obtain ⟨input, lifted, full, linked, covered, projected⟩ :=
-    LiftF0ExtLink.f0_ext_link_nif (external := linkExternal real.link) (funIndex := real.funTable)
-      (referenceF0 core real f0Functions (directTailsLinked_of_real real narrow)
-        (directCallsLinked_of_real real narrow)
-        (makeFunsLinked_of_lift real.lifts real.prepares real.decoded narrow) constTyped
-        (NarrowLiterals.literalsLinked_of_narrow narrow) (NarrowFacts.primRows_of_narrow narrow) cmpTyped switchTwo)
-  subst projected
-  exact liftHop_f0 coverage runtime real allowed noApply tailBif codeFits atoms linked covered full
-    (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed
-      tailBif _ full call process start boot terms)
 
 end BeamcProofs.Top.LiftHopGeneric
