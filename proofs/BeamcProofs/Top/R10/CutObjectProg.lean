@@ -12,7 +12,7 @@ range, and `ProgOfImage`'s clauses on a return point (the stack-map row's roots,
 the row is there) hold at the return point of a call of compiled code (`call_row_r10`), which no F0 object has. On the
 roots and the saved registers they say little here: the row at that return point (35) has no root, and no function of the
 sample saves a register (`row_of`). An object whose called function has a frame, calls in turn and has a root or a saved
-register is still owed (`CUT-WITNESS`, `SCOPE-CUTSWITCH`).
+register is still owed (`CUT-WITNESS`, `scoreboard/CUT_COMPOSE_PREMISES.jsonl`).
 
 `Sample.machR` is the Rust compiler's output printed at an earlier commit (its header says so); that it is what the
 object's code was encoded from is not proved. The return addresses are read off the object's stack map (`rowsR10`), and

@@ -8,8 +8,8 @@ below, and writes the names of the definitions it meets, one a line, `<mode>\t<n
 condition or the value it matches is made of the target, the mode and constants alone and evaluates to the other branch; what a
 function answers is followed the same way. Anything else unknown takes every branch, so the
 list may be too long. It is too short only if this is wrong: a run has one target, so every value of that type is it. The selector's
-state gets it from its argument, and the encoder, which is not extracted, writes its argument into the image. The modes: `CERTIFIED_BUILD`, which `Stmt.endToEnd` speaks of (`certifiedMode`,
-Top/Pipeline.lean); the same with `CUT_SWITCH`; and the default build's 0, as a control. It fails unless the optimizer is met in
+state gets it from its argument, and the encoder, which is not extracted, writes its argument into the image. The modes: `CERTIFIED_BUILD` (`certifiedMode`,
+Top/Pipeline.lean) and the same with `CUT_SWITCH` (`cutMode`, Top/General.lean), one for each half of `Stmt.endToEnd`; and the default build's 0, as a control. It fails unless the optimizer is met in
 the default build alone, the cut check with `CUT_SWITCH` alone, and the AArch64 validator nowhere.
 Also walked: the checks the driver runs on the object it wrote, and the extracted functions the statement of the top theorem uses
 itself. `stage-cover.py` checks the list against what the certified route executes, and asks for a reason in each of the first two modes
