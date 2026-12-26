@@ -87,7 +87,8 @@ theorem callsDirect_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : B
       decodedRun, mEq, fiAt, fop, farg, arityEq, _, _, i1v, lab1⟩ :=
       local_callee_shape lifts prepares decoded atModule atMc kSmall labelAt named
     have mMem := List.mem_of_getElem? atModule
-    have f0 := Narrow.narrow_instr_true (((Narrow.check_narrow_ok narrow).1 m mMem).1 ins mem)
+    have f0 := (Narrow.narrow_instr_true (((Narrow.check_narrow_ok narrow).1 m mMem).1 ins mem)).admitted
+      (by rcases op with o | o | o <;> rw [o] <;> decide)
     obtain ⟨a, l', shape, small⟩ : ∃ (a : U64) (l' : U32),
         (ins.args.val[0]? = some (.Unsigned a) ∧ ins.args.val[1]? = some (.Label l')) ∧ a.val ≤ 255 := by
       rcases op with o | o | o
@@ -154,7 +155,7 @@ theorem callsDirect_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : B
   rw [mEq] at tables
   obtain ⟨e, atE, arity⟩ := tables.callArity ins mem op78 n i shape
   obtain ⟨modules, _⟩ := Narrow.check_narrow_ok narrow
-  have small := (Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).arity op n i shape
+  have small := ((Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).admitted_at op (by decide)).arity op n i shape
   -- the import index
   have castI : (UScalar.cast .Usize i).val = i.val := by
     have inside := (List.getElem?_eq_some_iff.mp atE).1

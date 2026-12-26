@@ -5,12 +5,12 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsaF0Ext
 
 /-! # The narrow build's facts from `check_narrow` (E1, C3 12-13)
 
-The closed narrow lift hop (`liftHop_f0_closed`) takes `check_narrow real.beam core true = ok (.Ok ())`
-as its one narrow premise. This file reads off it, stated against `real.beam` / `core`:
+The certified build's one narrow premise is `check_narrow real.beam core true = ok (.Ok ())`. This file
+reads off it, stated against `real.beam` / `core`:
 
 * `F0Functions real` — every prepared function row is `F0Function` (`f0Functions_of_narrow`);
 * `ConstTyped core` — every `ConstSmall` writes a `Term` value (`constTyped_of_narrow`);
-* `PrimRows core` — every kept primitive row is the `-nifs` query or a comparison (`primRows_of_narrow`);
+* `PrimRows core` — every kept primitive row is the `-nifs` query, a comparison or a test (`primRows_of_narrow`);
 * `CmpTyped core` — every comparison row writes one `Bool` value (`cmpTyped_of_narrow`);
 * `noApplyBif` — no builtin tail call of `erlang:apply/2,3` (`noApplyBif_of_narrow`);
 * no fallback-`apply` tail call (`noTailApply_of_narrow`);
@@ -271,18 +271,21 @@ theorem constTyped_of_narrow {prog : beam.BeamProgram}
   rwa [Narrow.deref_val'] at r
 
 /-- **`PrimRows core`** (NIFSTART-EMIT and comparison rows) from the narrow check: every primitive row
-a lifted function keeps is the `-nifs` stub's query (`nif_query_row`) or a comparison with no
-exception edge (`cmp_row_ok`). -/
+a lifted function keeps is the `-nifs` stub's query (`nif_query_row`), or a comparison or a type,
+arity or tagged-tuple test with no exception edge (`cmp_row_ok`). -/
 theorem primRows_of_narrow {prog : beam.BeamProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         BeamcProofs.Opt.Extracted.CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨
-          ((∃ k, op = .Cmp k) ∧ exc = none) := by
+          ((∃ k, op = .Cmp k) ∧ exc = none) ∨
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.TestRow f (.Prim d op args exc) := by
   intro f fMem b bMem d op args exc mem
   rcases kept_prim (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem) with
-    cmp | ⟨rfl, rfl, three, dst, dstsEq, typed⟩
-  · exact .inr cmp
+    cmp | ⟨test, rfl, dst, dstsEq, typed⟩ | ⟨rfl, rfl, three, dst, dstsEq, typed⟩
+  · exact .inr (.inl cmp)
+  · rw [Narrow.deref_val'] at typed
+    exact .inr (.inr ⟨by rcases test with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> trivial, by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep, dstsEq, typed]⟩)
   left
   rw [Narrow.deref_val'] at typed
   refine ⟨?_, ?_⟩
