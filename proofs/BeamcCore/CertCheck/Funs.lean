@@ -37391,6 +37391,12 @@ def certcheck_mach.path_check.B_MAKE_FUN : Std.U32 := 6#u32
 @[global_simps, irreducible]
 def certcheck_mach.path_check.B_PRIM : Std.U32 := 7#u32
 
+/-- [beamc_core::certcheck_mach::path_check::B_TAIL_APPLY]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.path_check.B_TAIL_APPLY : Std.U32 := 8#u32
+
 /-- [beamc_core::certcheck_mach::path_check::csr_slots_of]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -37796,6 +37802,7 @@ def certcheck_mach.path_check.apply_operands
   let a ← alloc.vec.Vec.push (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) m
   let a1 ← alloc.vec.Vec.push a «fun»
   certcheck_mach.path_check.apply_operands_loop args a1 0#usize
+
 /-- [beamc_core::mach_verify::segprod::two]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.two
@@ -48007,12 +48014,6 @@ def certcheck_mach.path_check.pair_barrier
                   ok (some res, ar1,
                     { ps with next_bar := i5, next_pair := i6 }, work1)
                 else ok (none, ar1, ps, work1)
-
-/-- [beamc_core::certcheck_mach::path_check::B_TAIL_APPLY]
-    Source: 'crates/beamc-core/src/certcheck_mach.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def certcheck_mach.path_check.B_TAIL_APPLY : Std.U32 := 8#u32
 
 /-- [beamc_core::certcheck_mach::path_check::src_tail_apply]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -78182,8 +78183,8 @@ def mach_verify.cert.is_resolver_call (op : beamc_core.mach.MachOp) : Result Boo
   | beamc_core.mach.MachOp.GrowStack _ => mach_verify.cert.is_packed_call op
   | beamc_core.mach.MachOp.FrameEnter _ => mach_verify.cert.is_packed_call op
   | beamc_core.mach.MachOp.FrameExit _ => mach_verify.cert.is_packed_call op
-  | beamc_core.mach.MachOp.Ret => mach_verify.cert.is_packed_call op
-  | beamc_core.mach.MachOp.Trap => mach_verify.cert.is_packed_call op
+  | beamc_core.mach.MachOp.Ret => mach_verify.cert.is_packed_call beamc_core.mach.MachOp.Ret
+  | beamc_core.mach.MachOp.Trap => mach_verify.cert.is_packed_call beamc_core.mach.MachOp.Trap
   | beamc_core.mach.MachOp.LeaSym _ _ => mach_verify.cert.is_packed_call op
   | beamc_core.mach.MachOp.PrimDesc _ _ => mach_verify.cert.is_packed_call op
   | beamc_core.mach.MachOp.CallInd _ _ => mach_verify.cert.is_packed_call op
