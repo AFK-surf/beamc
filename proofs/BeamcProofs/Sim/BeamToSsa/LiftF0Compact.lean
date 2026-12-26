@@ -20,7 +20,7 @@ variable {direct made : ssa.FuncId → Nat → Prop}
 
 /-- The primitives an F0 row may call (`Prim d op args none`): a whitelist, one line per
 `PrimOp`. `NifStart` is the `-nifs` stub's check (`lift_nif_start`, NIFSTART-ADMIT); `Cmp` is a
-comparison (`is_eq_exact`, 43) and the tests are `is_integer` … `is_boolean`, `test_arity` and
+comparison (39–44) and the tests are `is_integer` … `is_boolean`, `test_arity` and
 `is_tagged_tuple`; their `Branch` is the block's terminator. -/
 def F0Prim : ssa.PrimOp → Prop
   | .NifStart => True
