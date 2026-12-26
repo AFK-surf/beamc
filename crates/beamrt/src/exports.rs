@@ -1969,6 +1969,8 @@ fn intern_fun_entry(code: usize, arity: u32, nfree: u32) -> &'static FunEntry {
             ),
             None => {
                 let (module, name) = crate::program::fun_owner(code);
+                // Ends a certified instance: its program has no such fun.
+                crate::certified::gate_local_fun(module, name, arity);
                 (module, name, 0, 0)
             }
         };

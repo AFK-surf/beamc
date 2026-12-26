@@ -3,7 +3,9 @@ import BeamcProofs.CertCheck.Witness
 /-!
 # A program that raises (`CUT-WITNESS`: `STEP-RAISED`, `WHOLE-STEP`; P1)
 
-The module `wit_atom` compiled for x86-64 with `--certified --cut-switch`:
+The module `wit_atom`, lowered and selected for x86-64 under `CERTIFIED_BUILD`
+(`beamc_bench::headline::selected_program`), with the certificates of `beamc_oracle::cut_cert::cert_for`; the driver
+was not run:
 
 ```erlang
 g(a) -> a.

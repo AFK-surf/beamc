@@ -217,7 +217,7 @@ fn lean(raw: &[u8]) -> String {
     s
 }
 
-/// `beamc_driver::set_certified_build` is process-global and the two tests of this file run in
+/// `beamc_driver::set_certified_build` and `set_cut_switch` are process-global and the tests of this file run in
 /// parallel threads: each holds this lock for its whole run.
 static CERTIFIED_BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -290,6 +290,62 @@ fn view(v: &encode::CompiledProgram) -> String {
     s
 }
 
+/// The tables of a one-module x86-64 sample as Lean definitions: `tables<name>`, the certified image
+/// `out`; `tablesObj<name>`, the written object `back`; `viewObj<name>`, that object's data view `dv`.
+fn sample_tables(
+    s: &mut String,
+    name: &str,
+    out: &encode::CompiledProgram,
+    back: &object_tables::ObjTables,
+    dv: &encode::CompiledProgram,
+) {
+    let text: Vec<String> = out.text.iter().map(|b| format!("{b}#u8")).collect();
+    let rows: Vec<String> = out.stack_maps.iter().map(row).collect();
+    let sites: Vec<String> = out.reds_sites.iter().map(|(a, c)| format!("({a}, {c})")).collect();
+    let exps: Vec<String> = exports(out).iter().map(|(m, f, a, x)| format!("({m}, {f}, {a}, {x})")).collect();
+    let atoms: Vec<String> = out.atom_table.iter().map(|a| lean_string(a)).collect();
+    let funcs: Vec<String> = out.funcs.iter().map(|f| format!("({}, {}, {})", f.xentry, f.mod_atom, f.arity)).collect();
+    let xret = out
+        .symbols
+        .iter()
+        .find(|y| y.name == beamc_core::abi::SYM_XRET && y.section == encode::SymSection::Text)
+        .expect("beamc_xret")
+        .offset;
+    writeln!(s, "/-- LinuxX86_64: the certified image of the {name} sample. -/").unwrap();
+    writeln!(s, "def tables{name} : CompiledTables where").unwrap();
+    writeln!(s, "  text := [{}]", text.join(", ")).unwrap();
+    writeln!(s, "  stackMaps := [\n    {}]", rows.join(",\n    ")).unwrap();
+    writeln!(s, "  redsSites := some [{}]", sites.join(", ")).unwrap();
+    writeln!(s, "  exports := some [{}]", exps.join(", ")).unwrap();
+    writeln!(s, "  atoms := some [{}]", atoms.join(", ")).unwrap();
+    writeln!(s, "  relocs := {}", relocs(&out.relocs)).unwrap();
+    writeln!(s, "  funcs := [{}]", funcs.join(", ")).unwrap();
+    writeln!(s, "  xret := some {xret}\n").unwrap();
+    let oatoms: Vec<String> = back.atoms.iter().map(|a| lean_string(a)).collect();
+    let otext: Vec<String> = back.text.iter().map(|b| format!("{b}#u8")).collect();
+    let orows: Vec<String> = back.rows.iter().map(row).collect();
+    let oexps = match &back.exports {
+        Some(rows) => format!(
+            "some [{}]",
+            rows.iter().map(|(m, f, a, x)| format!("({m}, {f}, {a}, {x})")).collect::<Vec<_>>().join(", ")
+        ),
+        None => String::from("none"),
+    };
+    writeln!(s, "/-- LinuxX86_64: the object the certified driver writes for the {name} sample, read back from its").unwrap();
+    writeln!(s, "bytes, as `tablesObjF0`. -/").unwrap();
+    writeln!(s, "def tablesObj{name} : CompiledTables where").unwrap();
+    writeln!(s, "  text := [{}]", otext.join(", ")).unwrap();
+    writeln!(s, "  stackMaps := [\n    {}]", orows.join(",\n    ")).unwrap();
+    writeln!(s, "  redsSites := none").unwrap();
+    writeln!(s, "  exports := {oexps}").unwrap();
+    writeln!(s, "  atoms := some [{}]", oatoms.join(", ")).unwrap();
+    writeln!(s, "  relocs := {}", relocs(&back.relocs)).unwrap();
+    writeln!(s, "  xret := some {}\n", back.xret).unwrap();
+    writeln!(s, "/-- LinuxX86_64: that object's data view (`objfile::data_view`). -/").unwrap();
+    writeln!(s, "def viewObj{name} : encode.CompiledProgram where").unwrap();
+    s.push_str(&view(dv));
+}
+
 /// The F0L sample (`tests/fixtures/f0lit/f0lit.beam`: `f() -> {ok, 42}.`, one literal tuple) on
 /// x86-64: the certified image's tables, the written object's tables read back from its bytes, and
 /// the object's data view (`Image.litProg`, whose symbols `Image.dataSyms` reads). The witness of
@@ -310,7 +366,7 @@ fn lean_lit(raw: &[u8]) -> String {
     );
     s.push_str("import BeamcProofs.Top.ImageOf\n\nnamespace BeamcProofs.Top.F0.CompiledDataLit\n\n");
     s.push_str("open Aeneas Aeneas.Std beamc_core BeamcProofs.Top BeamcCore.Verify\n\nset_option maxRecDepth 100000\n\n");
-    let (_machp, out, _returns, sites) = stages(raw, target);
+    let (_machp, out, _returns, _sites) = stages(raw, target);
     let certified =
         beamc_core::compile_program_certified(&[raw], target, &witness::ProgramWitness::default()).expect("certified build").program;
     assert_eq!(out.text, certified.text, "the stages reproduce the certified image's text");
@@ -321,28 +377,6 @@ fn lean_lit(raw: &[u8]) -> String {
         out.symbols.iter().any(|y| y.name.starts_with("beamc_lit_") && y.section == encode::SymSection::Rodata),
         "the image has a literal symbol"
     );
-    let text: Vec<String> = out.text.iter().map(|b| format!("{b}#u8")).collect();
-    let rows: Vec<String> = out.stack_maps.iter().map(row).collect();
-    let sites: Vec<String> = sites.iter().map(|(a, c)| format!("({a}, {c})")).collect();
-    let exps: Vec<String> = exports(&out).iter().map(|(m, f, a, x)| format!("({m}, {f}, {a}, {x})")).collect();
-    let atoms: Vec<String> = out.atom_table.iter().map(|a| lean_string(a)).collect();
-    let funcs: Vec<String> = out.funcs.iter().map(|f| format!("({}, {}, {})", f.xentry, f.mod_atom, f.arity)).collect();
-    let xret = out
-        .symbols
-        .iter()
-        .find(|y| y.name == beamc_core::abi::SYM_XRET && y.section == encode::SymSection::Text)
-        .expect("beamc_xret")
-        .offset;
-    writeln!(s, "/-- LinuxX86_64: the certified image of the F0L sample. -/").unwrap();
-    writeln!(s, "def tablesF0L : CompiledTables where").unwrap();
-    writeln!(s, "  text := [{}]", text.join(", ")).unwrap();
-    writeln!(s, "  stackMaps := [\n    {}]", rows.join(",\n    ")).unwrap();
-    writeln!(s, "  redsSites := some [{}]", sites.join(", ")).unwrap();
-    writeln!(s, "  exports := some [{}]", exps.join(", ")).unwrap();
-    writeln!(s, "  atoms := some [{}]", atoms.join(", ")).unwrap();
-    writeln!(s, "  relocs := {}", relocs(&out.relocs)).unwrap();
-    writeln!(s, "  funcs := [{}]", funcs.join(", ")).unwrap();
-    writeln!(s, "  xret := some {xret}\n").unwrap();
     // The object the production driver writes (`--certified`), read back from its bytes.
     let obj = beamc_driver::write_object(&out).expect("write_object");
     beamc_driver::set_certified_build(true);
@@ -369,30 +403,55 @@ fn lean_lit(raw: &[u8]) -> String {
         dv.symbols.iter().any(|y| y.name.starts_with("beamc_lit_") && y.section == encode::SymSection::Rodata),
         "the object's data view has a literal symbol"
     );
-    let oatoms: Vec<String> = back.atoms.iter().map(|a| lean_string(a)).collect();
-    let otext: Vec<String> = back.text.iter().map(|b| format!("{b}#u8")).collect();
-    let orows: Vec<String> = back.rows.iter().map(row).collect();
-    let oexps = match &back.exports {
-        Some(rows) => format!(
-            "some [{}]",
-            rows.iter().map(|(m, f, a, x)| format!("({m}, {f}, {a}, {x})")).collect::<Vec<_>>().join(", ")
-        ),
-        None => String::from("none"),
-    };
-    writeln!(s, "/-- LinuxX86_64: the object the certified driver writes for the F0L sample, read back from its").unwrap();
-    writeln!(s, "bytes, as `tablesObjF0`. -/").unwrap();
-    writeln!(s, "def tablesObjF0L : CompiledTables where").unwrap();
-    writeln!(s, "  text := [{}]", otext.join(", ")).unwrap();
-    writeln!(s, "  stackMaps := [\n    {}]", orows.join(",\n    ")).unwrap();
-    writeln!(s, "  redsSites := none").unwrap();
-    writeln!(s, "  exports := {oexps}").unwrap();
-    writeln!(s, "  atoms := some [{}]", oatoms.join(", ")).unwrap();
-    writeln!(s, "  relocs := {}", relocs(&back.relocs)).unwrap();
-    writeln!(s, "  xret := some {}\n", back.xret).unwrap();
-    writeln!(s, "/-- LinuxX86_64: that object's data view (`objfile::data_view`). -/").unwrap();
-    writeln!(s, "def viewObjF0L : encode.CompiledProgram where").unwrap();
-    s.push_str(&view(&dv));
+    sample_tables(&mut s, "F0L", &out, &back, &dv);
     s.push_str("\nend BeamcProofs.Top.F0.CompiledDataLit\n");
+    s
+}
+
+/// The R10 sample (`tests/fixtures/r10/r10.beam`: `f/1` calls `g/1` and does not return its result) on
+/// x86-64, built by the production driver as `beamc --certified --cut-switch` builds it: the oracle's
+/// certificates, Route B's check in core, the object written under the certified build's checks of its
+/// bytes. The object of the CUT build's `LoadsImage` witness (`Top/R10/CutObject.lean`).
+fn lean_cut(raw: &[u8]) -> String {
+    let target = Target::LinuxX86_64;
+    let build = || {
+        beamc_driver::compile_beams_timed(&[raw], target, true, None, &mut beamc_driver::Timings::default())
+    };
+    beamc_driver::set_certified_build(true);
+    // The strict build refuses the sample: its object exists on the CUT build only.
+    let strict = build().map(|_| ()).map_err(|e| e.stage);
+    beamc_driver::set_cut_switch(true);
+    let built = build();
+    let written =
+        built.as_ref().map(|b| beamc_driver::write_object_with(&b.program, b.certified.as_ref()));
+    beamc_driver::set_cut_switch(false);
+    beamc_driver::set_certified_build(false);
+    let written = written.expect("the CUT build accepts r10").expect("the object passes the checks");
+    let out = built.expect("the CUT build accepts r10").program;
+    assert!(strict.is_err(), "the strict build accepts r10");
+    let back = read_object(&written, target);
+    assert_eq!(back.relocs, out.relocs, "the object's .rela.text is the image's relocations");
+    assert_eq!(back.atoms, out.atom_table, "the object's atoms are the image's");
+    assert_eq!(back.exports.as_ref(), Some(&exports(&out)), "the object's export rows are the image's");
+    assert!(back.local_funs.is_empty(), "a local fun row");
+    let dv = beamc_core::encode::verify::objfile::data_view(&written).expect("the object's data view").data;
+    let mut s = String::new();
+    s.push_str(
+        "/-\nGENERATED by `crates/beamc-driver/tests/f0_compiled_data.rs` from `tests/fixtures/r10/r10.beam`;\n\
+         do not edit. The test checks this file byte for byte against the compiler's output on every\n\
+         run.\n\
+         \n\
+         The R10 sample (`f(X) -> g(X), done.`: a call that is not a tail call) on x86-64, built by the\n\
+         production driver as `beamc --certified --cut-switch` builds it; the strict certified build\n\
+         refuses it (the test checks both). `tablesR10`: the certified image as `CompiledTables`\n\
+         (`Top/ImageOf.lean`). `tablesObjR10`: the object the driver writes for it, read back from its\n\
+         bytes. `viewObjR10`: that object's data view (`encode::verify::objfile::data_view`,\n\
+         `Image.litProg`).\n-/\n",
+    );
+    s.push_str("import BeamcProofs.Top.ImageOf\n\nnamespace BeamcProofs.Top.R10.CompiledData\n\n");
+    s.push_str("open Aeneas Aeneas.Std beamc_core BeamcProofs.Top BeamcCore.Verify\n\nset_option maxRecDepth 100000\n\n");
+    sample_tables(&mut s, "R10", &out, &back, &dv);
+    s.push_str("\nend BeamcProofs.Top.R10.CompiledData\n");
     s
 }
 
@@ -403,6 +462,24 @@ fn f0lit_compiled_data_is_the_compilers_output() {
     let raw = std::fs::read(root.join("tests/fixtures/f0lit/f0lit.beam")).expect("f0lit.beam");
     let generated = lean_lit(&raw);
     let path = root.join("proofs/BeamcProofs/Top/F0/CompiledDataLit.lean");
+    if std::env::var_os("BEAMC_F0_REGEN").is_some() {
+        std::fs::write(&path, &generated).expect("write");
+    }
+    let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        on_disk == generated,
+        "{} is stale: regenerate with BEAMC_F0_REGEN=1 cargo test -p beamc-driver --test f0_compiled_data",
+        path.display()
+    );
+}
+
+#[test]
+fn r10_compiled_data_is_the_cut_builds_output() {
+    let _one = CERTIFIED_BUILD.lock().unwrap_or_else(|e| e.into_inner());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let raw = std::fs::read(root.join("tests/fixtures/r10/r10.beam")).expect("r10.beam");
+    let generated = lean_cut(&raw);
+    let path = root.join("proofs/BeamcProofs/Top/R10/CompiledData.lean");
     if std::env::var_os("BEAMC_F0_REGEN").is_some() {
         std::fs::write(&path, &generated).expect("write");
     }

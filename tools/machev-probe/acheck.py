@@ -120,7 +120,7 @@ def judge(events, atoms, dbif, admitted, exports=None, funtab=None):
         if "code_start" in e:
             image["exports"] = check.export_map(exports, e["code_start"])
             if funtab is not None:
-                image["funtab"] = {"code_start": e["code_start"], "rows": {tuple(r[:2]): tuple(r[2:5]) for r in funtab}}
+                image["funtab"] = {"code_start": e["code_start"], "rows": {tuple(r[:2]): tuple(r[2:6]) for r in funtab}}
         if "c10restore" in e:
             r = e["c10restore"]
             check.restore_check(r, stats, lambda clause, msg: fails.append((clause, "a frame's return", r["event"], "the call", msg)))
@@ -150,6 +150,7 @@ def unmeasured(stats, record, options):
     if end["errors"] or end["exit"] != 0:
         why.append("%d errors in the probe, exit status %s: %s" % (end["errors"], end["exit"], end["first"]))
     why += ["%d calls undecided by %s (%s)" % (total(k), k[:3].upper(), k[4:]) for k in ("c18-undecided", "c18-truncated", "c18-chain-incomplete", "c21-truncated", "c10-undecided", "c21-undecided", "c22-undecided", "c33-undecided", "c34-undecided", "c35-undecided", "c36-undecided") if total(k)]
+    why += ["%d funs undecided by C16, C17 against the image's row" % total("funidx-undecided")] if total("funidx-undecided") else []
     why += ["%d restored registers undecided by C10" % stats[("c10-restore", "undecided")]] if stats[("c10-restore", "undecided")] else []
     if not total("c33"):
         why.append("no call returned")

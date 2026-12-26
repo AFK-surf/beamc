@@ -78,6 +78,7 @@ rm -f "$out/pytests.log" "$out/calltypes.txt"
   set -euo pipefail
   # C16 / C17 negative control on recorded events (no gdb, seconds)
   python3 "$here/test_fun_check.py"
+  python3 "$here/test_cutrt.py"
   python3 "$here/test_exporttab.py"
   python3 "$here/test_c18_check.py"
   python3 "$here/test_frames.py"

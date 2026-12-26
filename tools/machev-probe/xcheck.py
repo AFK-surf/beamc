@@ -157,7 +157,8 @@ if "--expect-layout" in sys.argv and exact != len(ok):
     sys.exit(1)
 # entered_valid's local-fun case (ValidEntryValue.localFun: the image has the lambda): each closure
 # among the arguments carries the image's local fun row for its (x-entry, num_free), read from the
-# executable by funtab-extract.py (C16's index clause on the argument closures)
+# executable by funtab-extract.py (C16's index clause on the argument closures), and the arity its
+# x-entry symbol gives; a row whose arity no symbol gives (null) matches no closure
 if "--funtab" in sys.argv:
     ft = json.load(open(sys.argv[sys.argv.index("--funtab") + 1]))
     clos = [(r, c) for r in ok for c in (r.get("closures") or [])]
@@ -168,11 +169,11 @@ if "--funtab" in sys.argv:
         if clos and "--expect-starts" in sys.argv:
             sys.exit(1)
     else:
-        rows = {(x[0], x[1]): (x[2], x[3], x[4]) for x in ft["rows"]}
+        rows = {(x[0], x[1]): tuple(x[2:6]) for x in ft["rows"]}
         bad = []
         for r, c in clos:
             row = rows.get((c["code"] - r["code_start"], c["num_free"])) if r.get("code_start") else None
-            if row is None or c["index"] != row[2] or c["module"] != (row[0] << 6) | 0x0B or c["name"] != (row[1] << 6) | 0x0B:
+            if row is None or c["index"] != row[2] or c["module"] != (row[0] << 6) | 0x0B or c["name"] != (row[1] << 6) | 0x0B or c["arity"] != row[3]:
                 bad.append((r["entry"], c, row))
         print("- argument closures checked against the image's local fun table: %d (no matching row %d)" % (len(clos), len(bad)))
         for b in bad[:5]:

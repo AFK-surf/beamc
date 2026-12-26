@@ -239,7 +239,7 @@ theorem ownRoots_barrier {P : Prog} {g : Nat} {pos : Usize}
 /-- **The register half of `BarSite` from the call's return** (`CallContract.CallBack`): the unwritten
 registers keep their GC-stable words, and the entry words after the call are the words at the homes.
 A runtime call gives the `CallBack` by `rowSat_callBack`; a call of a compiled function
-(`CallFunc`, `CallInd`) by its contract (`CalleeOk`). `inFrame`: a function that saves a CSR calls
+(`CallFunc`, `CallInd`) by its return edge (`Callee.exit_callBack`). `inFrame`: a function that saves a CSR calls
 from inside its frame (`GcHome.gc_boundary_entered_saved`). -/
 theorem barSite_regs {W : Type} {arch : Arch} {abi : Abi} {P : Prog} {row : AbiRow} {s s' : State W}
     (cb : CallBack arch abi P row s s') (hc : row.collects = true)

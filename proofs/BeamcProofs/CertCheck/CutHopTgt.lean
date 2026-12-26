@@ -16,7 +16,7 @@ step's call) this is where the machine's next call comes from in `Hop.tgt`.
   by the same call (`StaySel`, what the prophecy `E` counts);
 * **a macro step** (`tgtPc_move`): the machine runs the absorbed prefix and the call `c`, landing
   where `c` leaves the walk (`CallLand`, the machine side: P4, `localOp` / `rtCall` by op class,
-  `callFunc` on LV's `CalleeOk`); the walk's next step is pushed by a call reached from there over
+  a function call is no hop but a `Returns`); the walk's next step is pushed by a call reached from there over
   absorbed ops (`MoveSel`, from `LinkAt`'s `Follows` on its `exit` side).
 -/
 
@@ -192,8 +192,8 @@ with the pins and both directions of `entered`, the hop to `σt'` runs the absor
 `c`'s op and lands where `c` leaves the walk (`c.exit`), in the same function, with the pins moved
 to `c`'s new offset (for the next call's register roles) and `EnterInv` / `Unent` there. Proved by
 op class: a local op (`MachStep`) and a runtime call (`RowSat`) by P4
-(`SegprodAbsorbStep.macro_run` gives the `EnterInv` / `Unent` half), a function call on LV's
-`CalleeOk` / `callFunc_back`. `c` is the walk step's call and `c'` its successor's, both in `W`'s
+(`SegprodAbsorbStep.macro_run` gives the `EnterInv` / `Unent` half); a compiled function's call is no
+hop but a `Returns` (`BarTgtRun.callTgt_run`). `c` is the walk step's call and `c'` its successor's, both in `W`'s
 table of segment `ci` (reviewer B P1 12-19 18:10: an absorbed chain passes other calls' entries). -/
 def CallLand (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std.Usize)
     (y y' : BeamcProofs.RouteB.Checker.Walk.WState)

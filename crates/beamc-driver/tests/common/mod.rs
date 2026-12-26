@@ -212,3 +212,17 @@ impl Aarch64Runner {
     }
 }
 
+/// `BEAMC_OTP29_BIN`, the `bin` directory of a stock OTP 29 installation, or `None` with a
+/// notice printed. In GitHub Actions a missing variable fails the test: there a skipped
+/// differential test would show as passed.
+pub fn otp29_bin() -> Option<PathBuf> {
+    let bin = std::env::var_os("BEAMC_OTP29_BIN").filter(|v| !v.is_empty());
+    if bin.is_none() {
+        assert!(
+            std::env::var_os("GITHUB_ACTIONS").is_none(),
+            "BEAMC_OTP29_BIN is not set: this job must install OTP 29.1.2"
+        );
+        eprintln!("SKIP: set BEAMC_OTP29_BIN to run this OTP 29 differential test");
+    }
+    bin.map(PathBuf::from)
+}
