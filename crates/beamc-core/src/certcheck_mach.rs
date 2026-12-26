@@ -1108,12 +1108,17 @@ fn is_raw(raw: &[bool], v: crate::ssa::ValId) -> bool {
 fn raw_defs(instrs: &[crate::ssa::SsaInstr], raw: &mut Vec<bool>) {
     let mut i = 0;
     while i < instrs.len() {
-        if let crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::GetException, dsts, .. } = &instrs[i] {
-            if dsts.len() > 2 && (dsts[2].0 as usize) < raw.len() {
-                raw[dsts[2].0 as usize] = true;
-            }
-        }
+        raw_def(&instrs[i], raw);
         i += 1;
+    }
+}
+
+/// Mark the raw trace `ins` defines, if any. (A helper outside the loop of `raw_defs`, for Aeneas.)
+fn raw_def(ins: &crate::ssa::SsaInstr, raw: &mut Vec<bool>) {
+    if let crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::GetException, dsts, .. } = ins {
+        if dsts.len() > 2 && (dsts[2].0 as usize) < raw.len() {
+            raw[dsts[2].0 as usize] = true;
+        }
     }
 }
 
