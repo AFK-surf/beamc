@@ -40,15 +40,18 @@ structure MboxRepr (h : HeapView) (mbw : MailboxW) (mb : Mailbox) : Prop where
   ordinaryCursor : mbw.ordinaryCursor = mb.ordinaryCursor
   peeked : mbw.peeked = mb.peeked.map fun m => (m.id, m.priority)
   markers : mbw.markers = mb.markers
+  since : mbw.since = mb.since
 
-/-- `MboxRepr` is `MailboxW.Repr`'s other seven fields: a change of one definition breaks this proof. To become
+/-- `MboxRepr` is `MailboxW.Repr`'s other eight fields: a change of one definition breaks this proof. To become
 `Repr extends MboxRepr` in `Sim/MailboxW.lean` with CUT-WORLD-AHEAD's own PR (a rebuild of all that is above it). -/
 theorem repr_iff {h : HeapView} {mbw : MailboxW} {mb : Mailbox} :
     MailboxW.Repr h mbw mb ↔ MboxRepr h mbw mb ∧ mb.WF :=
-  ⟨fun r => ⟨⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked, r.markers⟩,
+  ⟨fun r => ⟨⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked, r.markers,
+        r.since⟩,
       r.wf⟩,
     fun ⟨r, wf⟩ =>
-      ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked, r.markers, wf⟩⟩
+      ⟨r.messages, r.nextMessage, r.nextMarker, r.priorityCursor, r.ordinaryCursor, r.peeked, r.markers,
+        r.since, wf⟩⟩
 
 /-- The messages of some fetches enqueued, in order. -/
 def enqueueAll (mb : Mailbox) (msgs : List (Bool × FullVal)) : Mailbox :=
