@@ -829,13 +829,11 @@ private theorem narrow_instr_rest {ins : beam.BeamInstr} (not171 : ins.opcode �
       simp only [↓reduceIte] at h
       obtain ⟨a2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       have u0 : ∃ k, a0 = .Unsigned k := by cases a0 <;> first | exact ⟨_, rfl⟩ | simp at hb2
-      have u1 : ∃ k, a1 = .Unsigned k := by cases a1 <;> first | exact ⟨_, rfl⟩ | simp at hb3
       have u2 : ∃ k, a2 = .Unsigned k := by cases a2 <;> first | exact ⟨_, rfl⟩ | simp at h
       obtain ⟨n, rfl⟩ := u0
-      obtain ⟨hp, rfl⟩ := u1
       obtain ⟨m, rfl⟩ := u2
       exact adm _ mem_allocateHeap (by simp [o13, BeamcProofs.Sim.BeamToSsa.LiftAdmit.specAllocateHeap])
-        ⟨n, hp, m, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2)⟩
+        ⟨n, a1, m, list_three (vec_len_eq three) (vec_get h0) (vec_get h1) (vec_get h2)⟩
     · simp only [three, ↓reduceIte] at h
       simp at h
   simp only [o13, ↓reduceIte] at h
