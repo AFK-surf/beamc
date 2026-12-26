@@ -81,7 +81,7 @@ theorem landing_alive_x86_cut {World : Type} {obj : Image}
   obtain ⟨point, lowEntry, lowSafe⟩ :=
     lowBoot_of_source spec env.interned names obligations sourceOf booted entry safe
   -- the two hops through the machine, as in `composeCut_of`
-  obtain ⟨final, out, w, sites, steps, rets, enc, inst, -, -, progOf, -, outer, boot, -, worlds⟩ :=
+  obtain ⟨final, out, w, sites, steps, rets, enc, inst, -, -, progOf, -, outer, boot, -, -, worlds⟩ :=
     nativeMachEv_x86_cut run (selStructX86_of_run run) (guardRunsX86_cut run env agrees law)
       (heapAheadX86_cut run env agrees law) (fun call _ native b => ⟨call, native, b⟩) agrees env.booting env.marks
       env.thunkReturn (litSeesOfRun_of_cut run agrees env.linkData env.litLoaded) env.arrivals
