@@ -133,6 +133,12 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     psS0 = { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
                        moved := st3.moved, past := st3.past }
 
+/-- **Where `src_walk`'s block loop starts**, on a path with source blocks, the first being `b0`: at `path`'s state with
+`pending` set if `b0` is a handler's block (EXC-PENDING). -/
+def LoopFrom (X : CutCtx World) (b0 : Nat) (psS0 psL : certcheck_mach.path_check.P) : Prop :=
+  ∃ (u : Std.Usize) (p : Bool), u.val = b0 ∧ certcheck_mach.path_check.handler_at X.f u = ok p ∧
+    psL = { psS0 with pending := p }
+
 /-- **The src walk of path `pi` at a row boundary**: after `src_walk`'s start `(arS0, psS0, wS0)`
 (the run's, from `path`), blocks `0 … bi-1` and rows `0 … k-1` of block `bi`, in state
 `(arS, psS)`. -/
@@ -142,10 +148,10 @@ def SrcRows (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length),
     -- a path without src blocks: the src stays at row `0` of the start cut's block
     (X.cert.cut.paths.val[pi.val].f_blocks.val = [] ∧ b = b0 ∧ k = 0 ∧ arS = arS0 ∧ psS = psS0) ∨
-    ∃ arB psB wB out bi,
+    ∃ psL arB psB wB out bi, LoopFrom X b0 psS0 psL ∧
       Relation.ReflTransGen
         (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
-        (arS0, psS0, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
+        (arS0, psL, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
         (arB, psB, wB, out, bi, true) ∧
       (X.cert.cut.paths.val[pi.val].f_blocks.val[bi.val]?.map (·.val)) = some b ∧
       -- at the block's start
@@ -162,14 +168,15 @@ def SrcRows (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt
 /-- **The src walk of path `pi` is over, by a raise** (U1): its last block was left at a `CallBif` along the exception
 edge (`RaiseEnd`), which takes no argument. The source is in the edge's block `t` already, at row 0, and the target path
 still has its branch on the call's answer, and what follows, to run to its end cut. -/
-def SrcOver (X : CutCtx World) (pi : Std.Usize) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+def SrcOver (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64) (b k : Nat)
     (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
-    (w : Std.U64) (t : Std.U32) (a : alloc.vec.Vec Std.U32) (bi : Std.Usize) (going : Bool),
+    (psL : certcheck_mach.path_check.P) (w : Std.U64) (t : Std.U32) (a : alloc.vec.Vec Std.U32) (bi : Std.Usize)
+    (going : Bool), LoopFrom X b0 psS0 psL ∧
     Relation.ReflTransGen
       (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
-      (arS0, psS0, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
+      (arS0, psL, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
       (arS, psS, w, certcheck_mach.path_check.SrcOut.Edge t a, bi, going) ∧
     walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
       (arS, psS, w, certcheck_mach.path_check.SrcOut.Edge t a, bi, going) =
@@ -181,7 +188,7 @@ raise left (`SrcOver`). -/
 def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64) (b k : Nat)
     (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
-  SrcRows X pi b0 arS0 psS0 wS0 b k arS psS ∨ SrcOver X pi arS0 psS0 wS0 b k arS psS
+  SrcRows X pi b0 arS0 psS0 wS0 b k arS psS ∨ SrcOver X pi b0 arS0 psS0 wS0 b k arS psS
 
 /-- `ValLink` over a value-node meaning `vn` (the valuation's `valNode`, P1 / LV 12-19). -/
 def ValLinkV (arT arS : BeamcCore.Opt.ssa_sym.sym.Arena)

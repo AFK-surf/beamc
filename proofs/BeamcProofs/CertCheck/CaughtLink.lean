@@ -38,21 +38,26 @@ def CaughtOn (f : BeamcCore.Opt.ssa.SsaFunction) (b0 : Nat) (stutter : Prop) (pe
     Prop :=
   σs.frame.caught.isSome → pending = true ∨ (stutter ∧ CaughtIn f b0 σs)
 
-/-- What the frame holds after row `ins`, of what it held before. -/
+/-- What the frame holds after row `ins`, of what it held before: the two landings take it (the checker accepts
+`GetException` only). -/
 def caughtAfter (ins : BeamcCore.Opt.ssa.SsaInstr) (held : Option (Handler × Exception)) : Option (Handler × Exception) :=
   match ins with
-  | .Prim _ .GetException _ _ => none
+  | .Prim _ .GetException _ _ | .Prim _ .CatchValue _ _ => none
   | _ => held
+
+/-- No suspended frame holds an exception. -/
+def StackClear (σs : State World) : Prop :=
+  ∀ c ∈ σs.stack, c.frame.caught = none
 
 /-- What the source's frame holds is what the machine has pending; no suspended frame holds anything. -/
 def CaughtLink (arch : MachEv.Arch) (mabi : MachEv.Abi) (prog : MachEv.Prog) (σs : State World)
     (σt : MachEv.State World) : Prop :=
   (∀ h e, σs.frame.caught = some (h, e) → MachEv.ExcOf arch mabi prog σt e ∧ e.stacktrace = .nil) ∧
-    ∀ c ∈ σs.stack, c.frame.caught = none
+    StackClear σs
 
 /-- With no exception held, in this frame or another, there is nothing to say. -/
 theorem CaughtLink.of_none {arch : MachEv.Arch} {mabi : MachEv.Abi} {prog : MachEv.Prog} {σs : State World}
-    {σt : MachEv.State World} (h : σs.frame.caught = none) (hs : ∀ c ∈ σs.stack, c.frame.caught = none) :
+    {σt : MachEv.State World} (h : σs.frame.caught = none) (hs : StackClear σs) :
     CaughtLink arch mabi prog σs σt :=
   ⟨fun _ _ e => by rw [h] at e; cases e, hs⟩
 
@@ -81,6 +86,6 @@ theorem CaughtLink.keep {arch : MachEv.Arch} {mabi : MachEv.Abi} {prog : MachEv.
     (hs : σs'.stack = σs.stack)
     (hx : ∀ e, e.stacktrace = .nil → MachEv.ExcOf arch mabi prog σt e → MachEv.ExcOf arch mabi prog σt' e) :
     CaughtLink arch mabi prog σs' σt' :=
-  ⟨fun a e he => (h.1 a e (hc ▸ he)).imp_left (hx e (h.1 a e (hc ▸ he)).2), by rw [hs]; exact h.2⟩
+  ⟨fun a e he => (h.1 a e (hc ▸ he)).imp_left (hx e (h.1 a e (hc ▸ he)).2), by unfold StackClear; rw [hs]; exact h.2⟩
 
 end BeamcProofs.CertCheck.CaughtLink
