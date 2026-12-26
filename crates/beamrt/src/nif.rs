@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 pub use exports::ENIF_EXPORTS;
 
@@ -584,11 +584,46 @@ pub fn load_static_nif(module: &str, load_info: Term) -> Result<Arc<NifModule>, 
     }
 }
 
+/// The modules whose libraries are being loaded.
+static LOADING: (Mutex<Vec<String>>, Condvar) = (Mutex::new(Vec::new()), Condvar::new());
+
+/// The right to load the library of one module, until dropped.
+///
+/// OTP's `load_nif/2` runs under the code modification permission (`beam_jit_load_nif`), so
+/// the `load` callback of a library never runs twice at once, and who comes second finds the
+/// library loaded (`reload`) or, if the first load failed, loads it. Here only the loads of
+/// one module wait for each other, on their threads: `load_nif/2` does not suspend its process.
+struct Loading<'a>(&'a str);
+
+impl<'a> Loading<'a> {
+    fn begin(module: &'a str) -> Result<Self, NifLoadError> {
+        let (modules, ended) = &LOADING;
+        let mut modules = modules.lock().unwrap_or_else(|e| e.into_inner());
+        while modules.iter().any(|m| m == module) {
+            modules = ended.wait(modules).unwrap_or_else(|e| e.into_inner());
+        }
+        if loaded_module(module).is_some() {
+            return Err(NifLoadError::Reload);
+        }
+        modules.push(module.to_owned());
+        Ok(Loading(module))
+    }
+}
+
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        let (modules, ended) = &LOADING;
+        modules.lock().unwrap_or_else(|e| e.into_inner()).retain(|m| m != self.0);
+        ended.notify_all();
+    }
+}
+
 fn load_static(
     module: &str,
     entry: *const ErlNifEntry,
     load_info: Term,
 ) -> Result<Arc<NifModule>, NifLoadError> {
+    let _loading = Loading::begin(module)?;
     install(module, None, entry, core::ptr::null_mut(), load_info)
 }
 
@@ -618,14 +653,7 @@ pub fn load_nif_dynamic(
 ) -> Result<Arc<NifModule>, NifLoadError> {
     // Keep every `enif_*` symbol linked so the library's undefined references resolve.
     core::hint::black_box(&ENIF_EXPORTS);
-    if registry()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .modules
-        .contains_key(module)
-    {
-        return Err(NifLoadError::Reload);
-    }
+    let _loading = Loading::begin(module)?;
     let cpath = resource::cstring(&so_path.to_string_lossy());
     // SAFETY: plain dlopen of a caller-chosen library.
     let handle = unsafe { sys::dlopen(cpath.as_ptr(), sys::RTLD_NOW | sys::RTLD_LOCAL) };
@@ -751,6 +779,7 @@ fn validate_entry(
     Ok(out)
 }
 
+/// Loads the library of `module`, which the caller holds [`Loading`] for.
 fn install(
     module: &str,
     path: Option<PathBuf>,
@@ -774,11 +803,6 @@ fn install(
         exports: OnceLock::new(),
         next_in_bucket: AtomicPtr::new(core::ptr::null_mut()),
     });
-    // Serialize the publication of successful loads.
-    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
-    if reg.modules.contains_key(module) {
-        return Err(NifLoadError::Reload);
-    }
     // SAFETY: entry validated above.
     let e = unsafe { &*entry };
     if let Some(load) = e.load {
@@ -786,17 +810,12 @@ fn install(
         let mut env = ErlNifEnv::new(EnvKind::Load);
         env.module = Arc::as_ptr(&m);
         env.load_priv = &mut priv_data;
-        drop(reg);
         // SAFETY: calling the library's load callback per the erl_nif contract.
         let rc = unsafe { load(&mut env, &mut priv_data, load_info) };
-        reg = registry().write().unwrap_or_else(|e| e.into_inner());
         if rc != 0 {
             return Err(NifLoadError::Load(rc));
         }
         m.priv_data.store(priv_data, Ordering::Release);
-        if reg.modules.contains_key(module) {
-            return Err(NifLoadError::Reload);
-        }
     }
     let gated = crate::certified::enabled();
     let exports: Vec<Arc<NifExport>> = funcs
@@ -821,6 +840,7 @@ fn install(
         .collect();
     let has_exports = !exports.is_empty();
     let _ = m.exports.set(ModuleExports::new(exports));
+    let mut reg = registry().write().unwrap_or_else(|e| e.into_inner());
     reg.modules.insert(module.to_owned(), Arc::clone(&m));
     if has_exports {
         // Writers hold the registry lock. The registry keeps every published module
@@ -1481,5 +1501,67 @@ mod registry_tests {
             drop(registry_writer);
             assert_eq!(result, Ok(Some(Some(DirtyKind::Cpu))));
         });
+    }
+
+    /// Two processes load the library of one module at once, as `standard_error` and `user_drv` do with `prim_tty`
+    /// in OTP's boot. The second waits, and finds the library loaded or, if the first load failed, loads it.
+    /// Meanwhile the library of another module loads.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn loads_of_one_module_wait_for_each_other() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        use std::time::{Duration, Instant};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        static FIRST_ENDS: AtomicBool = AtomicBool::new(false);
+        static SECOND_ENDED: AtomicBool = AtomicBool::new(false);
+        static OTHER_ENDED: AtomicBool = AtomicBool::new(false);
+
+        fn wait(longest: Duration, done: impl Fn() -> bool) -> bool {
+            let start = Instant::now();
+            while !done() && start.elapsed() < longest {
+                std::thread::yield_now();
+            }
+            done()
+        }
+        /// The first call takes its time (and waits for the load of the other module), so that a load that does not wait for it is over before it, and fails
+        /// if `info` is `[]`. A second call fails if the first is not over: the resource type is there already.
+        unsafe extern "C" fn load(_: *mut ErlNifEnv, _: *mut *mut c_void, info: ErlNifTerm) -> c_int {
+            if CALLS.fetch_add(1, Ordering::SeqCst) > 0 {
+                return if FIRST_ENDS.load(Ordering::SeqCst) { 0 } else { -1 };
+            }
+            if !wait(Duration::from_secs(60), || OTHER_ENDED.load(Ordering::SeqCst)) {
+                return -2;
+            }
+            wait(Duration::from_secs(1), || SECOND_ENDED.load(Ordering::SeqCst));
+            FIRST_ENDS.store(true, Ordering::SeqCst);
+            c_int::from(info == heap::NIL)
+        }
+        let loads = builtin::entry!(c"beamrt_test_load_succeeds", Some(load); c"f"/0 => return_nil, 0;);
+        let fails = builtin::entry!(c"beamrt_test_load_fails", Some(load); c"f"/0 => return_nil, 0;);
+        let other = builtin::entry!(c"beamrt_test_load_other", None; c"f"/0 => return_nil, 0;);
+        let load = |name: &str, entry: &'static ErlNifEntry, info| load_static(name, entry, info).map(|m| m.name.clone());
+        let both = |name: &str, entry: &'static ErlNifEntry, info| {
+            CALLS.store(0, Ordering::SeqCst);
+            FIRST_ENDS.store(false, Ordering::SeqCst);
+            SECOND_ENDED.store(false, Ordering::SeqCst);
+            OTHER_ENDED.store(false, Ordering::SeqCst);
+            let results = std::thread::scope(|threads| {
+                let first = threads.spawn(|| load(name, entry, info));
+                assert!(wait(Duration::from_secs(60), || CALLS.load(Ordering::SeqCst) == 1));
+                let another = load("beamrt_test_load_other", other, heap::NIL);
+                OTHER_ENDED.store(true, Ordering::SeqCst);
+                let second = load(name, entry, info);
+                SECOND_ENDED.store(true, Ordering::SeqCst);
+                [first.join().unwrap(), second, another]
+            });
+            (results, CALLS.load(Ordering::SeqCst))
+        };
+        let loaded = |name: &str| Ok(name.to_owned());
+        let name = "beamrt_test_load_succeeds";
+        let expected = [loaded(name), Err(NifLoadError::Reload), loaded("beamrt_test_load_other")];
+        assert_eq!(both(name, loads, heap::small(1)), (expected, 1));
+        let name = "beamrt_test_load_fails";
+        let expected = [Err(NifLoadError::Load(1)), loaded(name), Err(NifLoadError::Reload)];
+        assert_eq!(both(name, fails, heap::NIL), (expected, 2));
     }
 }

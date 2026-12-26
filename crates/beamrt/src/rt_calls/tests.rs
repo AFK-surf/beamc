@@ -852,6 +852,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     // Filled from a library as it is loaded, which counts the generation up.
     ("nif.rs", "NIF_EXPORTS_BY_MODULE NIF_MODULES", InWorld("nif.rs:NIF_GEN")),
     ("nif.rs", "CPU H IO", FIXED),
+    ("nif.rs", "LOADING", Inside("whose library is being loaded: `load_nif/2` of the same module waits, and answers when it is not")),
     ("nif.rs", "EXPORT_CACHE LAST_RESULT THREAD_TYPE", CACHE),
     ("nif/api.rs", "LAST_NOW MONITOR_COUNTER REF_COUNTER UNIQUE", WORD),
     ("nif/api.rs", "ERTS OTP SALT", FIXED),
