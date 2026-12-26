@@ -136,7 +136,7 @@ theorem thunk_of_call (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (G : Move
     (hcop : cl.op = .CallFunc f n) :
     mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f ∨ mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
   have T := (S.fn g hg).table
-  obtain ⟨hs, a, b, imm, args, roots, ha, hk, hb⟩ := A.bar
+  obtain ⟨hs, a, b, imm, args, roots, ha, hk, hb, -⟩ := A.bar
   have I := T.inv ci hs
   have ne := T.noErr ci hs
   rcases Nat.lt_or_ge f.val 4294967040 with lt | big

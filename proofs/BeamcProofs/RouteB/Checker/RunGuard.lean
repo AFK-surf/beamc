@@ -78,6 +78,7 @@ theorem tblFacts_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
     TblFacts (abiTable (W := World) arch thunkOf unpack exportOf) where
   noSlots c m := rowOf_noSlots (entryOf c) m
   grow := rfl
+  bifCmp := abiTable_bifCmp_noCollect
 
 /-- **`RunStatic.noPoll` for the concrete table**: only `CallRt RecvWait` polls. -/
 theorem noPoll_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
@@ -444,7 +445,9 @@ theorem guardRuns_of_walk (ro : RowsOf prog rows) {f : Nat} {s0 : MachEv.State W
       writes := fun _ os bs _ => stepWritesKeep_of_walk cs I J P w os bs
       tail := fun _ r => cs.run.tail _ _ r
       frames := fun _ => ⟨entrySlot prog dep t, I.chain,
-        fun c hc col => ⟨(cs.run.rowRoots _ _ _ hc col).1, (body_of_callee cs.run hc (by
+        fun c hc col => ⟨⟨(cs.run.rowRoots _ _ _ hc col).1, fun n e => by
+          obtain rfl := Option.some.inj (hc.symm.trans (callee_of_callRt e))
+          rw [tf.bifCmp] at col; cases col⟩, (body_of_callee cs.run hc (by
           rintro rfl; rw [tf.grow] at col; cases col)).1⟩,
         fun ret => (entrySlot_down (by
           rcases ret with h | ⟨r, h, -⟩

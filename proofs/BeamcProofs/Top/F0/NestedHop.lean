@@ -415,7 +415,7 @@ theorem nested_hop_f0 :
   have h := machSim_live_glc (W := Unit) (runtime := runtimeLive) instanceOf_f0
     (by rw [tbl_eq]; exact progOfImage_r Unit) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩
     (fun m f n _ => isApply_live m f n) (fun m f n _ _ => isApply_live m f n)
-    (noCmpF0 Unit) inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sG 1 fcR processMI []
+    inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sG 1 fcR processMI []
     initG hfcG bootG arrivalsOk_live safe
   rw [fcR_point] at h
   obtain ⟨hop, h0, hg, -⟩ := h

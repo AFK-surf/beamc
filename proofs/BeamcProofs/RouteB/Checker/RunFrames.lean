@@ -59,11 +59,12 @@ structure RunStatic (prog : Prog) (tbl : AbiTable W) (dep : Nat → Nat → Bool
   tail : ∀ g k r, prog.opAt g k = some (.TailJmpInd r) →
     ∃ j n, k = j + 1 ∧ prog.opAt g j = some (.FrameExit n)
 
-/-- **The runtime table's facts**: no row writes a stack slot of its own, and the stack growth does
-not collect. -/
+/-- **The runtime table's facts**: no row writes a stack slot of its own, and neither the stack growth
+nor `BifCmp` collects. -/
 structure TblFacts (tbl : AbiTable W) : Prop where
   noSlots : ∀ c m, (tbl.row c).writtenSlots m = []
   grow : (tbl.row .grow).collects = false
+  bifCmp : (tbl.row (.rt .BifCmp)).collects = false
 
 /-- **The entry slot of the current activation**: SP, plus the frame when it is up. -/
 def entrySlot (prog : Prog) (dep : Nat → Nat → Bool) (s : MachEv.State W) : Nat :=
@@ -375,9 +376,12 @@ theorem FrInv.push {s s' : MachEv.State W} (st : RunStatic prog tbl dep) (I : Fr
     rw [hm₁]
     exact KeepsAbove.refl.write (below_bytes (by rw [esub]; omega) (by omega))
   have roots := st.pushRoots _ _ hop
+  have walked : WalkedCallAt prog s.func s.m.pc := by
+    refine ⟨roots.1, fun n e => ?_⟩
+    rcases hop with ⟨_, _, h, -⟩ | ⟨_, _, h⟩ <;> cases h.symm.trans e
   have ch₁ : FrameChain Arch.x86 prog s.stackTop.toNat mem₁ ((s.m.regs Arch.x86.spReg).toNat - 8)
       (⟨s.func, s.m.pc + 1, s'.m.regs Arch.x86.spReg⟩ :: s.frames) := by
-    refine ⟨by omega, by rw [sp]; exact esub, ?_, ⟨_, rfl, roots.1⟩, ?_⟩
+    refine ⟨by omega, by rw [sp]; exact esub, ?_, ⟨_, rfl, walked⟩, ?_⟩
     · show mem₁.read64 (s'.m.regs Arch.x86.spReg) = _
       rw [sp, hm₁]
       exact BeamcProofs.Sim.Memory.read64_write64_same _ _ _

@@ -314,7 +314,7 @@ theorem codeStatic : CodeStatic prog (tbl (W := W)) dep fl where
 theorem rowsOf : RowsOf prog rows where
   row g pc h := by
     have e : g = 0 ∧ pc = 6 := by
-      rcases h with ⟨f, n, h, -⟩ | ⟨r, n, h, -⟩ | ⟨s, n, h, -⟩
+      rcases h.1 with ⟨f, n, h, -⟩ | ⟨r, n, h, -⟩ | ⟨s, n, h, -⟩
       · opc h; exact ⟨rfl, rfl⟩
       · opc h
       · opc h
