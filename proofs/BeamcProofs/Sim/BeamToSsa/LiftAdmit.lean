@@ -155,7 +155,8 @@ theorem F0FunSrc.f0Src {f : beam.BeamArg} (h : F0FunSrc f) : LiftF0Rows.F0Src f 
 def callFun2Shape (ins : beam.BeamInstr) : Prop :=
   ∃ (tag f : beam.BeamArg) (n : U64), ins.args.val = [tag, .Unsigned n, f] ∧ n.val ≤ 255 ∧ F0FunSrc f
 
-/-- `swap R1 R2` between two x registers (a y operand waits for the frame family). -/
+/-- `swap R1 R2` between two x registers. The certified build takes `swap` of any registers by
+`LiftAdmitWide.wideOps`; this entry stays as the F0 case. -/
 def swapShape (ins : beam.BeamInstr) : Prop :=
   ∃ (a b : U32), ins.args.val = [.XReg a, .XReg b]
 
@@ -434,7 +435,7 @@ end Admitted
 
 Every opcode the narrow build's `CERTIFIED_OPCODES` lets through has an entry (the direction
 soundness needs; `narrow_instr_true` proves `Admitted` with each entry's shape). The build also takes
-the data and test opcodes (`data_opcode`), which have no entry but `specGetHd`'s and `specEqExact`'s
+the data and test opcodes (`data_opcode`), which have no entry but `specGetHd`'s, `specEqExact`'s and `specSwap`'s
 (`LiftAdmitWide.lean`, `Certified`); an entry the build does not let through is harmless. -/
 
 open BeamcCore.Lift in

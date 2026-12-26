@@ -35,9 +35,9 @@ operand predicates `F0Src` / `F0Arg` are defined there. -/
 
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit
 
-/-- What the module's direct tail calls tell of the callees they reach: the tail call the lifter
+/-- What the module's direct calls tell of the callees they reach: the call the lifter
 builds from a site's operands meets `direct`.
-* `call_ext_only` (78, `lift_named_call`): count `uval a₀` cast to `u32`, callee
+* `call_ext` / `call_ext_last` / `call_ext_only` (7 / 8 / 78, `lift_named_call`): count `uval a₀` cast to `u32`, callee
   `mc.imports[uval a₁]`, arguments `x_args`;
 * `call` / `call_last` / `call_only` (4 / 5 / 6): count `uval a₀` cast to `u32`, callee the
   function the label `label_of a₁` enters (`local_callee`), arguments `x_args`.
@@ -48,7 +48,7 @@ capturing one value per element of its list operand `a₂`, and meets `made`.
 
 Any input meets it for `fun _ _ => True`. -/
 def CallsDirect (direct made : ssa.FuncId → Nat → Prop) (input : LiftInput) : Prop :=
-  (∀ ins ∈ input.m.code.val, ins.opcode = 78#u16 →
+  (∀ ins ∈ input.m.code.val, (ins.opcode = 7#u16 ∨ ins.opcode = 8#u16 ∨ ins.opcode = 78#u16) →
     ∀ (a0 a1 : beam.BeamArg) (n k : U64) (c : ssa.FuncId) (st : FnLift) (idx : Usize)
       (args : alloc.vec.Vec ssa.ValId),
       ins.args.val[0]? = some a0 → ssa.lift.uval a0 = ok n →
@@ -482,92 +482,101 @@ def Lifted (direct made : ssa.FuncId → Nat → Prop) (avoid rows : Nat) (s t :
 theorem Steps.lifted {avoid rows : Nat} {s t : FnLift} (step : Steps direct made avoid rows s t) : Lifted direct made avoid rows s t :=
   ⟨step.1, step.2.1, .inr (.inl step.2.2)⟩
 
+/-- A direct call target comes from an import that resolves to that function. -/
+theorem call_target_direct {s after : FnLift} {c : ssa.program.Callee} {fid : ssa.FuncId}
+    (run : FnLift.call_target s c = ok (ssa.lift.CallTarget.Direct fid, after)) : c = .Direct fid := by
+  unfold FnLift.call_target at run
+  cases c with
+  | Direct g =>
+    have e := (Prod.mk.inj (Result.ok_injective run)).1
+    cases e; rfl
+  | Bif _ _ => cases (Prod.mk.inj (Result.ok_injective run)).1
+  | Apply _ _ =>
+    obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases (Prod.mk.inj (Result.ok_injective run)).1
+
+/-- The callee `import` reads is the module's import row at the operand's index. -/
+theorem import_row {s : FnLift} {input : LiftInput} {a : beam.BeamArg} {c : ssa.program.Callee}
+    (run : FnLift.import s input a = ok c) :
+    ∃ k, ssa.lift.uval a = ok k ∧ input.mc.imports.val[(UScalar.cast .Usize k).val]? = some c := by
+  unfold FnLift.import at run
+  obtain ⟨k, kRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨k', k'Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl : UScalar.cast .Usize k = k' := Result.ok_injective k'Run
+  obtain ⟨inside, found⟩ := vidx_ok _ _ _ run
+  exact ⟨k, kRun, by rw [found]; exact List.getElem?_eq_getElem inside⟩
+
+/-- The operand `index_usize` reads. -/
+theorem operand_at {a : Slice beam.BeamArg} {i : Usize} {x : beam.BeamArg} (run : Slice.index_usize a i = ok x) :
+    a.val[i.val]? = some x := by
+  obtain ⟨inside, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ run
+  rw [e]; exact List.getElem?_eq_getElem inside
+
 theorem lift_named_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
-    (idx : Usize) (good : Good direct made avoid rows s)
+    {op : U16} (idx : Usize) (opIs : op = 8#u16 ∨ op = 78#u16) (good : Good direct made avoid rows s)
     (calls : ∀ (a0 a1 : beam.BeamArg) (n k : U64) (c : ssa.FuncId) (st : FnLift) (j : Usize)
       (args : alloc.vec.Vec ssa.ValId),
       a.val[0]? = some a0 → ssa.lift.uval a0 = ok n → a.val[1]? = some a1 → ssa.lift.uval a1 = ok k →
       input.mc.imports.val[(UScalar.cast .Usize k).val]? = some (.Direct c) →
       FnLift.x_args st input (UScalar.cast .U32 n) j = ok (.Ok args) → direct c args.val.length) :
-    Post (FnLift.lift_named_call s input a 78#u16 idx) (fun out => Lifted direct made avoid rows s out.2) := by
+    Post (FnLift.lift_named_call s input a op idx) (fun out => Lifted direct made avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_named_call at run
-  reduce_at run
-  -- refused while a handler is open
-  obtain ⟨empty, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  cases empty
-  case false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-    exact (Steps.refl good).lifted
-  simp only [↓reduceIte] at run
-  obtain ⟨a0, a0Run, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨n, nRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨n32, n32Run, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨r, xRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  cases r with
-  | Ok args =>
-    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
-    obtain rfl := Result.ok_injective cfRun
+  rcases opIs with rfl | rfl
+  all_goals
     reduce_at run
-    obtain ⟨a1, a1Run, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨c, cRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨⟨target, s1⟩, targetRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨step, notClosure⟩ := call_target_f0 s c good _ targetRun
-    simp only [lift, bind_ok] at run
-    obtain ⟨⟨s2, o⟩, finRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-    unfold ssa.lift.finish_tail_call at finRun
-    obtain ⟨term, termRun, finRun⟩ := (bind_eq_ok _ _ _).mp finRun
-    have allowed : ∀ cur, s1.cur = some cur → F0TermOk direct avoid cur.val term := by
-      intro cur _
-      cases target with
-      | Direct fid =>
-        obtain rfl := Result.ok_injective termRun
-        have callee : c = .Direct fid := by
-          cases c with
-          | Direct g =>
-            simp only [FnLift.call_target] at targetRun
-            have e := (Prod.mk.inj (Result.ok_injective targetRun)).1
-            cases e; rfl
-          | Bif _ _ =>
-            simp only [FnLift.call_target] at targetRun
-            cases (Prod.mk.inj (Result.ok_injective targetRun)).1
-          | Apply _ _ =>
-            simp only [FnLift.call_target] at targetRun
-            obtain ⟨⟨_, _⟩, _, targetRun⟩ := (bind_eq_ok _ _ _).mp targetRun
-            obtain ⟨⟨_, _⟩, _, targetRun⟩ := (bind_eq_ok _ _ _).mp targetRun
-            cases (Prod.mk.inj (Result.ok_injective targetRun)).1
-        subst callee
-        unfold FnLift.import at cRun
-        obtain ⟨k, kRun, cRun⟩ := (bind_eq_ok _ _ _).mp cRun
-        obtain ⟨k', k'Run, cRun⟩ := (bind_eq_ok _ _ _).mp cRun
-        obtain rfl : UScalar.cast .Usize k = k' := Result.ok_injective k'Run
-        obtain ⟨inside, found⟩ := vidx_ok _ _ _ cRun
-        obtain rfl : UScalar.cast .U32 n = n32 := Result.ok_injective n32Run
-        have at0 : a.val[0]? = some a0 := by
-          obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ a0Run
-          rw [e]; simp
-        have at1 : a.val[1]? = some a1 := by
-          obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ a1Run
-          rw [e]; simp
-        have imported : input.mc.imports.val[(UScalar.cast .Usize k).val]? = some (.Direct fid) := by
-          rw [found]; exact List.getElem?_eq_getElem inside
-        exact calls a0 a1 n k fid s idx args at0 nRun at1 kRun imported xRun
-      | Import _ _ => obtain rfl := Result.ok_injective termRun; trivial
-      | Apply _ _ => obtain rfl := Result.ok_injective termRun; trivial
-      | Closure f => exact absurd rfl (notClosure f)
-    obtain ⟨goodOut, closed⟩ := close_steps step.1 term allowed finRun
-    exact ⟨goodOut, step.2.1.trans ⟨rfl, rfl, rfl, rfl, rfl⟩, .inl closed⟩
-  | Err _ =>
-    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
-    obtain rfl := Result.ok_injective cfRun
-    reduce_at run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-    exact (Steps.refl good).lifted
+    -- refused while a handler is open
+    obtain ⟨empty, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases empty
+    case false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact (Steps.refl good).lifted
+    simp only [↓reduceIte] at run
+    obtain ⟨a0, a0Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨n, nRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨n32, n32Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨r, xRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r with
+    | Ok args =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at run
+      obtain ⟨a1, a1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨c, cRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨target, s1⟩, targetRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨step, notClosure⟩ := call_target_f0 s c good _ targetRun
+      simp only [lift, bind_ok] at run
+      obtain ⟨⟨s2, o⟩, finRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      unfold ssa.lift.finish_tail_call at finRun
+      obtain ⟨term, termRun, finRun⟩ := (bind_eq_ok _ _ _).mp finRun
+      have allowed : ∀ cur, s1.cur = some cur → F0TermOk direct avoid cur.val term := by
+        intro cur _
+        cases target with
+        | Direct fid =>
+          obtain rfl := Result.ok_injective termRun
+          obtain rfl := call_target_direct targetRun
+          obtain ⟨k, kRun, imported⟩ := import_row cRun
+          obtain rfl : UScalar.cast .U32 n = n32 := Result.ok_injective n32Run
+          have at0 : a.val[0]? = some a0 := by simpa using operand_at a0Run
+          have at1 : a.val[1]? = some a1 := by simpa using operand_at a1Run
+          exact calls a0 a1 n k fid s idx args at0 nRun at1 kRun imported xRun
+        | Import _ _ => obtain rfl := Result.ok_injective termRun; trivial
+        | Apply _ _ => obtain rfl := Result.ok_injective termRun; trivial
+        | Closure f => exact absurd rfl (notClosure f)
+      obtain ⟨goodOut, closed⟩ := close_steps step.1 term allowed finRun
+      exact ⟨goodOut, step.2.1.trans ⟨rfl, rfl, rfl, rfl, rfl⟩, .inl closed⟩
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact (Steps.refl good).lifted
 
 /-- A local tail call (`call_last` 5 / `call_only` 6) closes the open row with a direct tail call to
 the function its label enters, which meets `direct`. -/
@@ -748,6 +757,81 @@ theorem lift_local_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (
         change s3.hstack = s.hstack
         have v : s2 = { s with val_types := s2.val_types } := valShape
         rw [emitShape, v]
+
+/-- **A remote non-tail call (`call_ext`, 7)** with no handler open: a `CallDirect`, `CallBif` or
+`CallApply` row with no exception edge on the open row, a fresh result value, the x bank clobbered. -/
+theorem lift_ext_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) (noHandler : s.hstack.val = [])
+    (calls : ∀ (a0 a1 : beam.BeamArg) (n k : U64) (c : ssa.FuncId) (st : FnLift) (j : Usize)
+      (args : alloc.vec.Vec ssa.ValId),
+      a.val[0]? = some a0 → ssa.lift.uval a0 = ok n → a.val[1]? = some a1 → ssa.lift.uval a1 = ok k →
+      input.mc.imports.val[(UScalar.cast .Usize k).val]? = some (.Direct c) →
+      FnLift.x_args st input (UScalar.cast .U32 n) j = ok (.Ok args) → direct c args.val.length) :
+    Post (FnLift.lift_named_call s input a 7#u16 idx) (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_named_call at run
+  reduce_at run
+  obtain ⟨a0, a0Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨n, nRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨n32, n32Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨r, xRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r with
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact (Steps.refl good).lifted
+  | Ok args =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+    obtain rfl := Result.ok_injective cfRun
+    reduce_at run
+    rw [exc_edge_empty s input idx noHandler, bind_ok] at run
+    obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+    obtain rfl := Result.ok_injective cf1Run
+    reduce_at run
+    obtain ⟨⟨d, s2⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have first := new_val_steps s _ good _ valRun
+    obtain ⟨a1, a1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨c, cRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨target, s3⟩, targetRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨targetStep, notClosure⟩ := call_target_f0 s2 c first.1 _ targetRun
+    have second := first.trans targetStep
+    obtain ⟨si, siRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have row : F0Emit direct made si := by
+      unfold ssa.lift.call_instr at siRun
+      cases target with
+      | Direct fid =>
+        obtain ⟨dsts, pushed, siRun⟩ := (bind_eq_ok _ _ _).mp siRun
+        obtain rfl := Result.ok_injective siRun
+        obtain rfl := call_target_direct targetRun
+        obtain ⟨k, kRun, imported⟩ := import_row cRun
+        obtain rfl : UScalar.cast .U32 n = n32 := Result.ok_injective n32Run
+        have at0 : a.val[0]? = some a0 := by simpa using operand_at a0Run
+        have at1 : a.val[1]? = some a1 := by simpa using operand_at a1Run
+        refine ⟨?_, calls a0 a1 n k fid s idx args at0 nRun at1 kRun imported xRun⟩
+        have := push_ok _ _ _ pushed
+        simp [this, alloc.vec.Vec.with_capacity]
+      | Import _ _ => obtain rfl := Result.ok_injective siRun; trivial
+      | Apply _ _ => obtain rfl := Result.ok_injective siRun; trivial
+      | Closure f => exact absurd rfl (notClosure f)
+    obtain ⟨s4, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have steps := second.trans (emit_f0 s3 _ row second.1 _ emitRun)
+    obtain ⟨s5, clobRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨clobShape, _⟩ := LiftFrame.clobber_x_fields clobRun
+    obtain ⟨⟨_, back⟩, slot, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ slot
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    refine ⟨?_, ?_, .inr (.inl ?_)⟩
+    · rw [clobShape]
+      exact steps.1
+    · rw [clobShape]
+      exact steps.2.1
+    · rw [clobShape]
+      exact steps.2.2
 
 /-! ### Closures (`make_fun3` 171, `call_fun` 75, `call_fun2` 178) -/
 
@@ -1187,16 +1271,13 @@ theorem lift_make_fun_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a 
 /-- `swap`: the lifter reads both operands and writes each into the other's binding; no row is
 emitted, so the rows stay good and the frame is kept. -/
 theorem lift_swap_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
-    (idx : Usize) (good : Good direct made avoid rows s) (srcs : ∀ x ∈ a.val, F0Src x) :
+    (idx : Usize) (good : Good direct made avoid rows s) :
     Post (FnLift.lift_data s input a 169#u16 idx) (fun out => Steps direct made avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_data at run
   obtain ⟨ba, baAt, run⟩ := (bind_eq_ok _ _ _).mp run
-  have srcA : F0Src ba := by
-    obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ baAt
-    exact srcs ba (by rw [e]; exact List.getElem_mem _)
   obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have first := read_f0 s input ba idx srcA good _ readRun
+  have first := read_steps s input ba idx good _ readRun
   obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
   cases r with
   | Err _ =>
@@ -1211,11 +1292,8 @@ theorem lift_swap_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Sl
     obtain rfl := Result.ok_injective cfRun
     reduce_at run
     obtain ⟨bb, bbAt, run⟩ := (bind_eq_ok _ _ _).mp run
-    have srcB : F0Src bb := by
-      obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ bbAt
-      exact srcs bb (by rw [e]; exact List.getElem_mem _)
     obtain ⟨⟨r1, s2⟩, readRun1, run⟩ := (bind_eq_ok _ _ _).mp run
-    have second := first.trans (read_f0 s1 input bb idx srcB first.1 _ readRun1)
+    have second := first.trans (read_steps s1 input bb idx first.1 _ readRun1)
     obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
     cases r1 with
     | Err _ =>
@@ -1434,8 +1512,32 @@ theorem emit_callExtOnly : EmitOk specCallExtOnly := by
   rw [h] at run
   reduce_at run
   obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have step := lift_named_call_f0 s input _ idx good
-    (fun a0 a1 n k c st j args at0 n0 at1 k1 imp xs => calls.1 ins insMem h a0 a1 n k c st j args
+  have step := lift_named_call_f0 s input _ idx (.inr rfl) good
+    (fun a0 a1 n k c st j args at0 n0 at1 k1 imp xs => calls.1 ins insMem (.inr (.inr h)) a0 a1 n k c st j args
+      (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
+      (by simpa only [BeamcProofs.Ssa.deref_val] using at1) k1 imp xs) _ callRun
+  forward_state <;> exact step
+
+theorem emit_callExt {operands : beam.BeamInstr → Prop} : EmitOk ⟨7, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 7#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_ext_call_f0 s input _ idx good noHandler
+    (fun a0 a1 n k c st j args at0 n0 at1 k1 imp xs => calls.1 ins insMem (.inl h) a0 a1 n k c st j args
+      (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
+      (by simpa only [BeamcProofs.Ssa.deref_val] using at1) k1 imp xs) _ callRun
+  forward_state <;> exact step
+
+theorem emit_callExtLast {operands : beam.BeamInstr → Prop} : EmitOk ⟨8, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 8#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_named_call_f0 s input _ idx (.inl rfl) good
+    (fun a0 a1 n k c st j args at0 n0 at1 k1 imp xs => calls.1 ins insMem (.inr (.inl h)) a0 a1 n k c st j args
       (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
       (by simpa only [BeamcProofs.Ssa.deref_val] using at1) k1 imp xs) _ callRun
   forward_state <;> exact step
@@ -1740,16 +1842,13 @@ theorem emit_initYregs : EmitOk specInitYregs := by
     exact step.lifted
 
 
-theorem emit_swap : EmitOk specSwap := by
+theorem emit_swap {operands : beam.BeamInstr → Prop} : EmitOk ⟨169, operands⟩ := by
   emit_start
-  have h : ins.opcode = 169#u16 := UScalar.eq_of_val_eq (by simpa [specSwap] using op)
-  obtain ⟨xa, xb, argsEq⟩ := shape
+  have h : ins.opcode = 169#u16 := UScalar.eq_of_val_eq (by simpa using op)
   rw [h] at run
   reduce_at run
   obtain ⟨⟨r, s1⟩, dataRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have step := lift_swap_f0 s input _ idx good (fun x member => by
-    simp only [BeamcProofs.Ssa.deref_val, argsEq, List.mem_cons, List.not_mem_nil, or_false] at member
-    rcases member with rfl | rfl <;> exact trivial) _ dataRun
+  have step := lift_swap_f0 s input _ idx good _ dataRun
   forward_state <;> exact step.lifted
 
 /-! ## `nif_start` (179): the `-nifs` stub's query (NIFSTART-PLACED (a))
