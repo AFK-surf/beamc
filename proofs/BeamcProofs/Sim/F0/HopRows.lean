@@ -152,7 +152,12 @@ structure HopOk (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
     extends HopCore W arch abi prog cert p funIndex code thunkOf unpack exportOf where
   rows : F0Rows arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) unpack code cert
 
-/-- **The boundary relation of the hop.** -/
+/-- **The boundary relation of the hop.** The source stack is empty: this hop (the linear route, the strict build)
+covers top-level activations only. That is an invariant of the fragment: the linear checker has no form for a non-tail
+call and the certified build refuses every function it does not cover, so a certified run enters a function by a tail
+jump or from the boot frame. Non-tail activations are the CUT route's (`Stmt.endToEndCut`). A PR that admits a non-tail
+call form on this route generalises `HopR` to a non-empty source stack with `FramesRel`, and carries the non-top version
+of every row lemma (tail_mfa, return, raise, jump, tail_direct), in the same PR. -/
 def HopR (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64)
     (runtime : Runtime W) (code : FullSsa.Program) (s : MachEv.State W)
     (t : FullMachine.State W) : Prop :=
