@@ -506,6 +506,26 @@ fn e2e_clauseless_receive_sleep_ignores_messages() {
     }
 }
 
+/// A `wait_timeout` that no `loop_rec` precedes is woken by the messages that come while it waits and
+/// by none that was there before, in a loop of any shape. Expected = OTP 29.1.2 `erl`.
+#[test]
+fn e2e_a_wait_without_a_scan_is_woken_by_new_messages_alone() {
+    let expected = std::fs::read_to_string(e2e_fixture("e2e_recv_wake.expected")).unwrap();
+    for oracle in [false, true] {
+        let exe = build_exe(
+            &format!("recv_wake_{oracle}"),
+            &[e2e_fixture("e2e_recv_wake.beam"), e2e_fixture("e2e_recv_wake_loop.beam")],
+            "e2e_recv_wake",
+            oracle,
+        );
+        // (With one scheduler a sender runs each time the process that waits is suspended.)
+        for schedulers in ["1", "4"] {
+            let out = run_exe(&exe, &[("BEAMRT_SCHEDULERS", schedulers)]);
+            assert_eq!(lines(&out), lines(&expected), "BEAMRT_SCHEDULERS={schedulers}");
+        }
+    }
+}
+
 /// `receive ... after T` with a `T` that is no timeout fails with the atom `timeout_value`, not a
 /// tuple holding `T`, and takes no message. Expected = OTP 29.1.2 `erl`.
 #[test]

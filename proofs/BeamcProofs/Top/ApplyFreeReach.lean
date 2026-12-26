@@ -15,7 +15,7 @@ The conditions this leaves, named for the wiring of `ApplyFun` into the certifie
   a builtin outside `ADMITTED` before it returns, so a certified run's source steps up to the gate
   only call admitted builtins (or pure-table ones, which emit no event);
 * `StartsApplyFree` at the world the run starts in (R-RT-BIF-APPLYFREE, `TCB-ORACLE`): what an
-  admitted builtin, a `send`, a `wait` or a fetch answers is `ApplyFree`, as long as only certified
+  admitted builtin, a `send`, a fetch or a look answers is `ApplyFree`, as long as only certified
   processes and beamrt's own services have written the stores (a closed-world multi-process premise);
 * a fresh boot mailbox (`peeked = none`).
 -/
