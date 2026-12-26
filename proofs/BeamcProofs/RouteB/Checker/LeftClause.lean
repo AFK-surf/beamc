@@ -161,7 +161,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
       H.hs H.iter H.body (H.left la) H.facts H.run lk lf S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call tl last (by rw [e1]; exact rets0 _ _ _ H.call)
       (by rw [e1]; exact A.csrs)
-    rw [e1, e2, mb] at leaves
+    rw [e1, e2] at leaves
     rw [e1] at hcsr
     rw [e4, e5] at safe
     have hpc4 := (BeamcProofs.CertCheck.XretVals.xret_at H.pos H.call tl last).1
@@ -192,6 +192,8 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
         · exact absurd h (LeftArm.gone_low Sh hg gone)
         · rw [cret]
           exact h
+    rw [BeamcProofs.CertCheck.CutWalk.tailResult_xret (X := P.X g) (σ := R.T.st k.1)
+      (by rw [e1, e2, ← cret]; exact hx), mb] at hv
     have at_ := atXret_of T hfn noEntry (fun _ _ _ => hx) ((T.inv ci H.hs).ok _ _ H.call) tl hpc4
     obtain ⟨rfl, rfl, hst⟩ := xret_hop hRB hop he at_.op
     cases ks with

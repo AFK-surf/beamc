@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.StepsOwed
 import BeamcProofs.RouteB.Checker.StubRun
 import BeamcProofs.RouteB.E2.BifKey
+import BeamcProofs.Top.ApplyLinkOf
 import BeamcProofs.Top.AtomNamesOf
 import BeamcProofs.Top.BifLinkOf
 import BeamcProofs.Top.CutCallers
@@ -29,8 +30,10 @@ import BeamcProofs.Top.StubStatOf
 what the guard takes of the same runs (`CutGuardX86.WalkAt`, CUT-P-GUARD): the walk's facts and the landing value.
 
 At a finished encoding the only `CallRt` entry a `.rtcall` step calls, beside the collection points, is `MakeFun`
-(`RtOps.rt_makeFun`). What the image says of such a call (`MakeFunOk`, `MakeFunLinked`) is `CutMakeFun`'s, from the run's
-end (`hfin`, `linked`), the driver and the loaded lambda table.
+(`RtOps.rt_barrier`; `CutRtOps`). What the image says of such a call (`MakeFunOk`, `MakeFunLinked`) is `CutMakeFun`'s,
+from the run's end (`hfin`, `linked`), the driver and the loaded lambda table. `owes_of` and `walk_of` also take a
+program that calls `ApplyMfa`, which the certified encoding does not admit yet; what the image says of that call
+(`ApplyOk`) is `ApplyLinkOf`'s.
 
 Proved here from the run: the static facts of every function (`ProgStat`, `MoveStat`, `StubStat`, `BifStat`, `SegStat`,
 `CallersStat`), the resolver's and the builtins' keys (`KeysOf.keys_of`, P4; `bifKeys_of`), the propagation codes, and
@@ -62,13 +65,14 @@ open BeamcProofs.RouteB.Checker.FollowStub (RunsOwe SoFar)
 open BeamcProofs.RouteB.Checker.GuardPreRun (BifKeys)
 open BeamcProofs.RouteB.Checker.MakeFunPreRun (MakeFunLinked)
 open BeamcProofs.RouteB.Checker.ResolverKey (Keys)
+open BeamcProofs.RouteB.Checker.RtOutApplyMfa (ApplyOk)
 open BeamcProofs.RouteB.Checker.RtOutMakeFun (MakeFunOk)
 open BeamcProofs.RouteB.Checker.RtOutRun (BifLink)
 open BeamcProofs.RouteB.Checker.StackRun (StackR)
 open BeamcProofs.RouteB.Checker.StepsOwed (steps_owed)
 open BeamcProofs.RouteB.Checker.WholeStep (ProgStat)
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
-open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
+open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstExactN otpBifTableN_of_exact)
 open BeamcProofs.Sim.F0.AbiWitness (abiReal)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.SsaSym (Sigs)
@@ -196,8 +200,10 @@ theorem owes_of
     (BL : ∀ pid, E.runtime.F0FetchCommute pid names →
       BifLink (wprog E p t mach'.functions.val.length D W rd) names pid)
     (MF : MakeFunOk (wprog E p t mach'.functions.val.length D W rd) abiReal)
+    (AL : ApplyOk (wprog E p t mach'.functions.val.length D W rd) exportOf)
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun) :
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
+        s = .ApplyMfa) :
     ∀ s0 σ0, Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0 →
       E.runtime.F0FetchCommute σ0.process.pid names →
       RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0 := by
@@ -218,7 +224,7 @@ theorem owes_of
     (fun g hg => StubStatOf.stubStat_of st L A hg) (fun g hg => MoveStatOf.bifStat_of A hg cmp)
     (fun g hg => SegStatOf.segStat_of st L A hg) cs L.arch frame
     (fun g hg ci m cl hC n hop => CutCallers.raiseCode_of h L A U hg hC hop) so
-    (CutCallers.callersStat_of h L A U) (BL _ commute) BK K MF rt
+    (CutCallers.callersStat_of h L A U) (BL _ commute) BK K AL MF rt
 
 /-- **What the guard takes of a run from a boot state** (`CutGuardX86.WalkAt`, CUT-P-GUARD): the walk's facts at the
 running states, for every depth table with `CodeStatic`, and the landing value at every state. GUARD-PRE's runtime
@@ -234,7 +240,8 @@ theorem walk_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t
     (MF : MakeFunOk (wprog E p t mach'.functions.val.length D W rd) abiReal)
     (ML : MakeFunLinked (wprog E p t mach'.functions.val.length D W rd))
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun)
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
+        s = .ApplyMfa)
     {s0 : MachEv.State World} {σ0 : FullMachine.State World}
     (b : Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0)
     (O : RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0) :
@@ -277,7 +284,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     {link : BeamcProofs.Frontend.Linkage} {lowered : FullSsa.Program}
     (built : programExt (lowOf st) (linkExternal link) (some st.funIndex) = some lowered)
     (pos : 0 < st.mach.functions.val.length) {runtime : Runtime World} (loads : link.names = obj.atoms)
-    (bifTable : OtpBifTableN link link.names) (interned : RuntimeAtomsAgree link.names runtime)
+    (bifTable : BifFirstExactN link link.names) (interned : RuntimeAtomsAgree link.names runtime)
     (arrivals : runtime.ArrivalsOk (MachEv.linkF0Adm link.names))
     (litSees : LitSeesOfRun st addrOf literals) (litPtr : LitPtrOfRun st addrOf)
     {Ends : Type} {ends : BeamcCore.Orch.PipelineEnds Ends} {eR e1 : Ends}
@@ -363,6 +370,13 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     (directBifKey obj) addrOf).prog) (mabi := abiReal) cs hfin linked driver L.arch enc.progOf lambdas syms src A
   have ML := CutMakeFun.makeFunLinked_wprog (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet
     literals (directBifKey obj) addrOf).prog) cs hfin linked driver L.arch enc.progOf lambdas syms src A
+  -- a dynamic apply's names and code
+  have AL := ApplyLinkOf.applyLink_inst (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
+    (directBifKey obj) addrOf).prog) cs enc hfin driver built loads bifTable interned h A U
+  have rt7 : ∀ g pc s sp, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
+      addrOf).prog.opAt g pc = some (.CallRt s sp) →
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .ApplyMfa :=
+    fun g pc s sp h => by rcases rt g pc s sp h with h | h | h | h | h | h <;> simp [h]
   have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
       runtime lowered (certCut st.low (lowOf st)) (fun process => runtime.F0FetchCommute process.pid link.names)
       (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
@@ -386,10 +400,11 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         exact hlt
       owes := owes_of h L A U stat cmp BK K
         (fun pid commute =>
-          BifLinkOf.bifLink_inst cs cert enc built loads bifTable interned arrivals commute h A U)
-        MF rt }
+          BifLinkOf.bifLink_inst cs cert enc built loads (otpBifTableN_of_exact bifTable) interned arrivals
+            commute h A U)
+        MF (fun _ _ _ _ => AL) rt7 }
   exact ⟨_, _, _, F, fun s0 σ0 b commute =>
     walk_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
-      addrOf).prog) L A stat F.ulens F.ulensNe F.bootX F.funcs BK K MF ML rt b (F.owes s0 σ0 b commute)⟩
+      addrOf).prog) L A stat F.ulens F.ulensNe F.bootX F.funcs BK K MF ML rt7 b (F.owes s0 σ0 b commute)⟩
 
 end BeamcProofs.Top.CutFollowedProg

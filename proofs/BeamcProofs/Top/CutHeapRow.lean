@@ -94,7 +94,7 @@ theorem followed_of_run {prod : Production} {raw : List (Slice Std.U8)} {wit : w
   obtain ⟨_, _, _, cs, -, _, hfin, rfl, linked⟩ := run
   rw [certified_cutMode] at hfin
   intro final out w sites steps rets enc lowered built pos
-  exact followedProg_of cs cutSwitch_cutMode enc built pos env.loads env.otpBifTableN env.interned env.arrivals
+  exact followedProg_of cs cutSwitch_cutMode enc built pos env.loads env.bifTable env.interned env.arrivals
     litSees litPtr hfin linked agrees env.lambdas
 
 /-- **CUT-HEAP-BUMP at a CUT run** (`composeCut_of`'s `hheap`). -/

@@ -180,6 +180,30 @@ theorem step_tailBif {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.
   rw [step_at (by rw [md, pc]; exact hcode _ rw' hrw), e]
   rfl
 
+/-- The source's code at a `TailCallApply`. -/
+theorem step_tailApply {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length) {m fn : BeamcCore.Opt.ssa.ValId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (happ : sb.term = .TailCallApply m fn args) :
+    FullSsa.step X.runtime X.code σ = execTerm X.runtime X.code σ
+      (.callApply (operand X.entry m) (operand X.entry fn) (args.val.map (operand X.entry)) .tail) := by
+  obtain ⟨blk, rws, hb', hbe, hcode⟩ := rows
+  obtain rfl : sb = blk := Option.some.inj (hb.symm.trans hb')
+  obtain ⟨hrl, -, back⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+  obtain ⟨rw', hrw⟩ : ∃ row, rws[sb.instrs.val.length]? = some row := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  have lowered : BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt X.f X.base X.entry sb.term X.link
+      (blockPc X.f X.base b + sb.instrs.val.length) = some rw' := by
+    rcases back _ rw' hrw with ⟨i, hi, -⟩ | ⟨-, htb⟩
+    · simp at hi
+    · exact htb
+  have e : rw' = .control (.callApply (operand X.entry m) (operand X.entry fn)
+      (args.val.map (operand X.entry)) .tail) := by
+    rw [happ] at lowered
+    simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt,
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.term] using lowered.symm
+  rw [step_at (by rw [md, pc]; exact hcode _ rw' hrw), e]
+  rfl
+
 /-- **`CallBif`, the source's side of a returned call**: it lands at the next row with the answer in the
 destination. -/
 theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
@@ -212,6 +236,55 @@ theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
   · simp [State.withRegs, RegFile.write]
   · rw [List.append_nil, eraseInternalEvents_append, e2, List.nil_append, e1]
 
+/-- **A step that returns `v` from the function after a builtin's call**: to the caller or as the end of the run.
+`process` is the source's process after the call in both cases, and the step's events, those of the run's end left out,
+are the call's (`tr`). -/
+theorem leaves_of_return {σ : State World} {process : Process World} {v : FullVal} {tr tr' : Trace}
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ) (quiet : eraseInternalEvents tr' = [])
+    (hs : FullSsa.step X.runtime X.code σ =
+      ((returnValue ({ σ with process } : State World) v).prepend tr).prepend tr') :
+    SrcGone X σ v ∧
+      ((∃ evs σ', FullSsa.step X.runtime X.code σ = .next evs σ' ∧ σ'.process = process ∧
+          eraseInternalEvents evs = eraseInternalEvents tr) ∨
+        (σ.stack = [] ∧ ∃ evs, FullSsa.step X.runtime X.code σ = .done (evs ++ [.evReturn v]) (.returned v) ∧
+          eraseInternalEvents evs = eraseInternalEvents tr)) := by
+  cases hr : returnValue ({ σ with process } : State World) v with
+  | next t σ' =>
+    rw [hr] at hs
+    have hn : FullSsa.step X.runtime X.code σ = .next (tr' ++ (tr ++ t)) σ' := hs
+    have shape : t = [] ∧ σ'.process = process := by
+      unfold returnValue returnValues at hr
+      split at hr
+      · split at hr <;> cases hr
+      · split at hr
+        · cases hr; exact ⟨rfl, rfl⟩
+        · cases hr
+    obtain ⟨rfl, hp⟩ := shape
+    exact ⟨.inl ⟨_, { σ with process }, σ', hn, rfl, hr⟩, .inl ⟨_, σ', hn, hp, by
+      rw [List.append_nil, eraseInternalEvents_append, quiet, List.nil_append]⟩⟩
+  | done t o =>
+    rw [hr] at hs
+    have hd : FullSsa.step X.runtime X.code σ = .done (tr' ++ (tr ++ t)) o := hs
+    have shape : o = .returned v ∧ σ.stack = [] ∧ t = [.evReturn v] := by
+      unfold returnValue returnValues at hr
+      split at hr
+      · rename_i hst
+        cases hr; exact ⟨rfl, hst, rfl⟩
+      · split at hr <;> cases hr
+    obtain ⟨rfl, hst, rfl⟩ := shape
+    rw [← List.append_assoc] at hd
+    exact ⟨.inr ⟨hst, _, hd⟩, .inr ⟨hst, _, hd, by
+      rw [eraseInternalEvents_append, quiet, List.nil_append]⟩⟩
+  | stuck =>
+    rw [hr] at hs
+    exact absurd hs (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
+  | blocked t σ' =>
+    exfalso
+    unfold returnValue returnValues at hr
+    split at hr
+    · split at hr <;> cases hr
+    · split at hr <;> cases hr
+
 /-- **`TailCallBif`, the source's side of a returned call**: its step returns from the function with the answer, to
 the caller or as the end of the run. `pr` is the source's process after the call, in both cases, and the step's events,
 those of the run's end left out, are the call's. -/
@@ -233,44 +306,9 @@ theorem tailBif_leaves {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
             eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule m.val fn.val vs).2.2)) := by
   obtain ⟨process, tr, tr', w1, w2, w3, ⟨e1, e2⟩, ex⟩ := callImport_ret (p := X.code) .tail reads notApply builtin plain ret
   have hs := (step_tailBif rows hb md pc hbif).trans ex
-  have hs' : FullSsa.step X.runtime X.code σ =
-      ((returnValue ({ σ with process } : State World) v).prepend tr).prepend tr' := hs
-  cases hr : returnValue ({ σ with process } : State World) v with
-  | next t σ' =>
-    rw [hr] at hs'
-    have hn : FullSsa.step X.runtime X.code σ = .next (tr' ++ (tr ++ t)) σ' := hs'
-    have shape : t = [] ∧ σ'.process = process := by
-      unfold returnValue returnValues at hr
-      split at hr
-      · split at hr <;> cases hr
-      · split at hr
-        · cases hr; exact ⟨rfl, rfl⟩
-        · cases hr
-    obtain ⟨rfl, hp⟩ := shape
-    exact ⟨.inl ⟨_, { σ with process }, σ', hn, rfl, hr⟩, process, ⟨w1, w2, w3⟩, .inl ⟨_, σ', hn, hp, by
-      rw [List.append_nil, eraseInternalEvents_append, e2, List.nil_append, e1]⟩⟩
-  | done t o =>
-    rw [hr] at hs'
-    have hd : FullSsa.step X.runtime X.code σ = .done (tr' ++ (tr ++ t)) o := hs'
-    have shape : o = .returned v ∧ σ.stack = [] ∧ t = [.evReturn v] := by
-      unfold returnValue returnValues at hr
-      split at hr
-      · rename_i hst
-        cases hr; exact ⟨rfl, hst, rfl⟩
-      · split at hr <;> cases hr
-    obtain ⟨rfl, hst, rfl⟩ := shape
-    rw [← List.append_assoc] at hd
-    exact ⟨.inr ⟨hst, _, hd⟩, process, ⟨w1, w2, w3⟩, .inr ⟨hst, _, hd, by
-      rw [eraseInternalEvents_append, e2, List.nil_append, e1]⟩⟩
-  | stuck =>
-    rw [hr] at hs'
-    exact absurd hs' (BeamcProofs.SsaSym.Ext.safeFrom_now safe)
-  | blocked t σ' =>
-    exfalso
-    unfold returnValue returnValues at hr
-    split at hr
-    · split at hr <;> cases hr
-    · split at hr <;> cases hr
+  obtain ⟨gone, out⟩ := leaves_of_return safe e2 hs
+  rw [e1] at out
+  exact ⟨gone, process, ⟨w1, w2, w3⟩, out⟩
 
 /-! ## Both -/
 

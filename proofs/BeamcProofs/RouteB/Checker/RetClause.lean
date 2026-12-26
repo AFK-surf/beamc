@@ -212,7 +212,8 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     {sigs : BeamcProofs.SsaSym.Sigs} (S : EdgeStat (P.X g) sigs) (no : (P.W g).arF.overflow = false)
     (rets0 : ∀ ci n (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci n = some cl →
       ∃ r, cl.pB.ri.rets.val[0]? = some r ∧ r.val = P.arch.retReg ∧ r ≠ cl.pB.ri.ctx ∧ r ≠ cl.pB.ri.sp)
-    (mb : (P.X g).mabi = mabi) (noEntry : P.prog.funcAt P.prog.xret = none)
+    (cret : (P.W g).p0.ri.cret.val = P.arch.retReg) (mb : (P.X g).mabi = mabi)
+    (noEntry : P.prog.funcAt P.prog.xret = none)
     {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hop : R.T.hop R.B R.E k ev k') {k0 c i : Nat}
     (stubB : AtCut P (R.T.st k.1) → ¬ InStub P R.T.st k.1) (trav : R.Trav g c k0 i k) {π : Nat → Nat}
     (ep : EmptyPos (P.X g) (P.W g) R.Cut c π i k) {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
@@ -254,10 +255,13 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
       H.path.2.1 H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts H.run lk lf S.stat S.heap S.ret
       (by rw [e1]; exact al8) (T.inv ci H.hs) en no (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call tl last
       (by rw [e1]; exact rets0 _ _ _ H.call) S.wf (rets_le rc) (by rw [e1]; exact A.csrs)
-    rw [e1, e2, mb] at hv
+    have hpc4 := (BeamcProofs.CertCheck.XretVals.xret_at H.pos H.call tl last).1
+    have hx := xr hfn cl ((T.inv ci H.hs).ok _ _ H.call) tl hf hpc4
+    rw [BeamcProofs.CertCheck.CutWalk.tailResult_xret (X := P.X g) (σ := R.T.st k.1) (by
+      rw [e1, e2, ← cret, ← ((T.inv ci H.hs).lp _ _ H.call).2.ri]
+      exact hx), e1, e2, mb] at hv
     rw [e1] at hcsr
-    have at_ := atXret_of T hfn noEntry (fun o t p => xr hfn cl o t hf p) ((T.inv ci H.hs).ok _ _ H.call) tl
-      (BeamcProofs.CertCheck.XretVals.xret_at H.pos H.call tl last).1
+    have at_ := atXret_of T hfn noEntry (fun _ _ _ => hx) ((T.inv ci H.hs).ok _ _ H.call) tl hpc4
     cases ks with
     | nil =>
       obtain ⟨σs', evs, h1, h2⟩ := XretMach.xret_last Sh hRB hg hop he hfn at_ hs run er pk step hv
