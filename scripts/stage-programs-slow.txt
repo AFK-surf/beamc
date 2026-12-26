@@ -33,3 +33,4 @@ crates/beamc-driver/tests/e2e_fixtures/e2e_bs_ensure_at_least.beam
 otp:orddict
 otp:shell_default
 crates/beamc-driver/tests/float_fixtures/inline_bif.beam
+--cut crates/beamc-bench/tests/fixtures/flow_ops.beam
