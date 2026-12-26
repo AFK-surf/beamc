@@ -174,7 +174,7 @@ theorem test_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (op : ssa.Pr
 /-- The one-operand type tests `is_integer` … `is_bitstr`. -/
 def typeTestOps : List U16 :=
   [45#u16, 46#u16, 47#u16, 48#u16, 49#u16, 50#u16, 51#u16, 52#u16, 53#u16, 55#u16, 56#u16, 57#u16,
-    77#u16, 114#u16, 129#u16]
+    77#u16, 114#u16, 129#u16, 156#u16]
 
 theorem lift_type_test_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
     {op : U16} (idx : Usize) (mem : op ∈ typeTestOps) (good : Good direct made avoid rows s) :
@@ -182,7 +182,7 @@ theorem lift_type_test_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_guard at run
   simp only [typeTestOps, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     reduce_at run
     obtain ⟨tt, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -269,7 +269,7 @@ theorem emit_typeTest {code : U16} {operands : beam.BeamInstr → Prop} (mem : c
   rw [h] at run
   have test := lift_type_test_f0 s input (alloc.vec.Vec.deref ins.args) idx mem good
   simp only [typeTestOps, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     reduce_at run
     obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
