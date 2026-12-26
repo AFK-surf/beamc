@@ -59,11 +59,12 @@ theorem startRun_det {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt.c
   rw [eh] at eh'
   simp only [Result.ok.injEq, Prod.mk.injEq] at eh'
   obtain ⟨rfl, rfl⟩ := eh'
-  obtain ⟨a0, arA, ea, e2⟩ := e2
-  obtain ⟨a0', arA', ea', e2'⟩ := e2'
+  obtain ⟨a0, arA, ea, vr, er, e2⟩ := e2
+  obtain ⟨a0', arA', ea', vr', er', e2'⟩ := e2'
   rw [ea] at ea'
   simp only [Result.ok.injEq, Prod.mk.injEq] at ea'
   obtain ⟨rfl, rfl⟩ := ea'
+  rw [er] at er'; obtain rfl := Result.ok_injective er'
   rw [e2] at e2'
   simp only [Result.ok.injEq, Prod.mk.injEq, true_and, and_true] at e2'
   obtain ⟨rfl, rfl, rfl⟩ := e2'

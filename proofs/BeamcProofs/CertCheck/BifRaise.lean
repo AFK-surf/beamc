@@ -170,7 +170,7 @@ theorem callBif_both_edge {σ : State World} {σt σt' : MachEv.State World}
   obtain ⟨tr', σ', hs, er, hpc, hregs, hmd, hw, hmb, hpid, hst, hct⟩ :=
     callBif_edge_returns X.runtime rows hb hk ht nop ⟨md, pc⟩ safe reads notApply builtin
       (callBif_of_outcome (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans)
-  refine ⟨tr', σ', hs, ⟨hmd, hpc, fun h => ?_, fun d hd => ?_, ?_⟩, ⟨hw, hmb, hpid⟩, ⟨v, ?_, back.word⟩,
+  refine ⟨tr', σ', hs, ⟨hmd, hpc, fun h => ?_, fun d hd => ?_, ?_, (by intros; simp)⟩, ⟨hw, hmb, hpid⟩, ⟨v, ?_, back.word⟩,
     by rw [er, evs], hst, callBif_edge_handlers rows hb md pc hk ht nop reads hs, hct⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd

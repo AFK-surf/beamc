@@ -5,7 +5,7 @@ import BeamcProofs.SsaSym.SrcRowBarrier
 
 `envDenote_bar`: when the row that pairs a barrier has returned, with its value `v` written to the row's
 destination, the walk's environment at the next row denotes the registers. The row defines at most one
-value (`bar_row_dests`); the walk binds it to the barrier's result, a node that denotes `v`, or, for a
+value (`bar_row_dests`; `GetException` defines three and is not this theorem's); the walk binds it to the barrier's result, a node that denotes `v`, or, for a
 `Send`, to the message's own node (`envDenote_send`).
 -/
 
@@ -20,14 +20,18 @@ open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations)
 
 theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     {ds : List ssa.ValId} (h : recipe f ins args = .effect ds) :
-    verifierDestinations ins = ds ∧ ds.length ≤ 1 ∧ ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
+    verifierDestinations ins = ds ∧ ((∀ d a x, ins ≠ .Prim d .GetException a x) → ds.length ≤ 1) ∧
+      ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
   cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
     first
       | (exfalso; simp_all; done)
       | (simp only [Recipe.effect.injEq] at h
          subst h
          refine ⟨by simp_all [verifierDestinations], ?_, fun d n => ?_⟩
-         · first | (simp; done) | (simp_all; done) | (simp_all; omega)
+         · intro ng
+           first
+             | exact absurd rfl (ng _ _ _)
+             | (clear ng; first | (simp; done) | (simp_all; done) | (simp_all; omega))
          · simp only [baseRecipe]; (repeat' split) <;> simp)
 
 theorem recipe_raising_nokey {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {d t u}
@@ -38,15 +42,16 @@ theorem recipe_raising_nokey {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : 
   · cases na
   · rfl
 
-/-- **A row that pairs a barrier and is no `Add` / `Sub` defines at most one value**, the one the walk binds; it grows
-no node and is no constant. -/
+/-- **A row that pairs a barrier and is no `Add` / `Sub` defines at most one value** (`GetException`: three), what the walk binds;
+it grows no node and is no constant. -/
 theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
     {args : Slice U32} {s3 : ssa_sym.ssa.InstrSym} {key}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2))
     (nov : ar2.overflow = false) (bound : (absArena ar2).length < NONE)
     (hk : s3.kind = .Raising ∨ s3.kind = .Effect)
     (hkey : BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key)) (na : addSub ins = false) :
-    s3.defs.val.map (·.1) = verifierDestinations ins ∧ (verifierDestinations ins).length ≤ 1 ∧
+    s3.defs.val.map (·.1) = verifierDestinations ins ∧
+      ((∀ d a x, ins ≠ .Prim d .GetException a x) → (verifierDestinations ins).length ≤ 1) ∧
       absArena ar2 = absArena ar1 ∧ ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
   have rel := instr_sym_realizes h nov bound
   have RR := rel.2.resolve_left (by rcases hk with hk | hk <;> simp [absInstrSym, absKind, hk])
@@ -67,7 +72,7 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
   case effectExit d x =>
     -- a `CallBif` with an exception edge (U1)
     obtain ⟨m, fn, xs, rfl⟩ := recipe_effectExit hrc
-    refine ⟨?_, by simp [verifierDestinations], RR.1, fun d' n h => by simp [baseRecipe] at h⟩
+    refine ⟨?_, fun _ => by simp [verifierDestinations], RR.1, fun d' n h => by simp [baseRecipe] at h⟩
     have e2 := congrArg InstrSym.defs RR.2
     simp only [absInstrSym] at e2
     have e3 := congrArg (List.map Prod.fst) e2

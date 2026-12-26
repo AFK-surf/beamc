@@ -88,21 +88,25 @@ structure RawFlow (f : ssa.SsaFunction) : Prop where
   /-- A parameter of the function is none: a call passes none. -/
   entry : ∀ blk0, f.blocks.val[0]? = some blk0 → ∀ p ∈ blk0.params.val, ¬ RawId f p
 
-/-- The two exception primitives have no recipe: their rows are barriers of their own. -/
+/-- The two exception primitives are effects, or have no recipe: their rows are barriers of their own. -/
 theorem recipe_raw_prim {f : ssa.SsaFunction} {d a : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
     {x : Option ssa.BlockId} {args : List Nat} (h : op = .ReRaise ∨ op = .GetException) :
-    recipe f (.Prim d op a x) args = .unsupported := by
-  rcases h with rfl | rfl <;> simp only [recipe, extRecipe, baseRecipe] <;> (repeat' split) <;>
-    first | rfl | simp_all
+    recipe f (.Prim d op a x) args = .unsupported ∨ recipe f (.Prim d op a x) args = .effect d.val := by
+  rcases h with rfl | rfl <;> simp only [recipe] <;> split <;> first | exact .inl rfl | exact .inr rfl
 
-/-- A supported row is neither of the two. -/
+/-- A supported row that is no effect is neither of the two. -/
 theorem row_plain {ar ar' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {r : InstrSym}
-    (rel : InstrSymR ar f ins args ar' r) (hk : r.kind ≠ .unsupported) :
+    (rel : InstrSymR ar f ins args ar' r) (hk : r.kind ≠ .unsupported)
+    (he : r.kind ≠ .effect) :
     (∀ d a x, ins ≠ .Prim d .ReRaise a x) ∧ ∀ d a x, ins ≠ .Prim d .GetException a x := by
   have RR := rel.2.resolve_left hk
   refine ⟨?_, ?_⟩ <;> rintro d a x rfl
-  · rw [recipe_raw_prim (.inl rfl)] at RR; exact hk RR.2
-  · rw [recipe_raw_prim (.inr rfl)] at RR; exact hk RR.2
+  · rcases recipe_raw_prim (f := f) (d := d) (a := a) (x := x) (args := args) (.inl rfl) with e | e <;> rw [e] at RR
+    · exact hk RR.2
+    · exact he (congrArg InstrSym.kind RR.2)
+  · rcases recipe_raw_prim (f := f) (d := d) (a := a) (x := x) (args := args) (.inr rfl) with e | e <;> rw [e] at RR
+    · exact hk RR.2
+    · exact he (congrArg InstrSym.kind RR.2)
 
 /-- A function without `GetException` has no marked id. -/
 theorem rawId_none {f : ssa.SsaFunction}

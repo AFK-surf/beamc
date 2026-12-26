@@ -249,6 +249,8 @@ structure SrcRet (runtime : Runtime World) (code : FullSsa.Program) (entry : Lis
   val : ∀ d, verifierDestinations ins = [d] → ∃ v, σ'.frame.regs = σ.frame.regs.write (slot entry d) v ∧
     ∀ dst dest msg reds, ins = .Send dst dest msg reds → σ.frame.regs (slot entry msg) = some v
   safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) σ'
+  /-- `GetException` has three results, and lands on its own. -/
+  one : ∀ d a x, ins ≠ .Prim d .GetException a x
 
 /-- `Ok` at a barrier's row covers the barrier's epoch. -/
 theorem epochOk_at {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
@@ -482,11 +484,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     | results ns hbd e dst1 =>
       subst e
       rw [d1] at hbd
-      refine BeamcProofs.SsaSym.Ext.envDenote_bar (ps1 := { psp with next_dec := nd }) at1.env p01 hsb hins S.uniq d2 dlen d4 ⟨henv, hread⟩ hbd
-        (fun d r hd hr => ?_) (fun hd => retI.none' hd) S.raw
-        (BeamcProofs.SsaSym.Ext.row_plain (BeamcProofs.SsaSym.Ext.instr_sym_realizes hsym novb bdb)
-          (by rcases hkind with h | h <;> simp [BeamcProofs.SsaSym.Ext.absInstrSym,
-            BeamcProofs.SsaSym.Ext.absKind, h])).2
+      refine BeamcProofs.SsaSym.Ext.envDenote_bar (ps1 := { psp with next_dec := nd }) at1.env p01 hsb hins S.uniq (d2 retI.one) dlen d4 ⟨henv, hread⟩ hbd
+        (fun d r hd hr => ?_) (fun hd => retI.none' hd) S.raw retI.one
       have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
         BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc novc bdc.1 (dst1 d r (by rw [d1]; exact hd) hr)
       obtain ⟨l3, l3n, l3v⟩ := pendR r (by rw [hr]; exact List.mem_singleton_self _) preZ' d node1

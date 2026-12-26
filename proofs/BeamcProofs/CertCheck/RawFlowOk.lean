@@ -1,4 +1,4 @@
-import BeamcCore.CertCheck.RawTrial
+import BeamcCore.CertCheck.Funs
 import BeamcProofs.CertCheck.RawFlowSound
 import BeamcProofs.CertCheck.SubstMemo
 import BeamcProofs.CertCheck.Tactics

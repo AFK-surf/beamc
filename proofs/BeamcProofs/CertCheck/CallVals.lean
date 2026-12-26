@@ -593,6 +593,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have preS : arS.nodes.val <+: a.nodes.val :=
     ext_prefix ((frz.trans ((Fa.trans Fb).trans Fc)).2 nova bd)
   obtain ⟨hd0, hd1, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey rfl
+  replace hd1 := hd1 (by intros; simp)
   have env2 := envDenote_prefix at1.env p02
   have dom : ∀ u ∈ us.val, DefDominates X.f u (b', k.val) :=
     BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses

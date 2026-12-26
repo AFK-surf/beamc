@@ -55,12 +55,25 @@ theorem rows_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : Beam
   obtain rfl : lf = d.lf := Option.some.inj (hlf.symm.trans hd.lf)
   exact rowsFit_of hn
 
-/-- **EXC-RAW of an accepted function.** TRIAL: `raw_flow_ok` is not extracted on this branch, so its soundness has
-no statement to stand on yet; this is the one hole, and nothing here may be cited as proved. -/
+/-- A verified function's results are slots of `val_types`. -/
+theorem dest_bound {f : ssa.SsaFunction} (ver : VerifiedFacts f) (rows : RowsFit f.blocks.val) :
+    ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val,
+      ∀ v ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, v.val < f.val_types.val.length := by
+  obtain ⟨G0, defs, run0, hcol, _, _⟩ := ver.dom
+  have bounded := (BeamcProofs.Opt.FullPassSound.Gvn.collect_defs_layout
+    (BeamcProofs.Opt.FullPassSound.Gvn.verifier_definition_nodes_fit run0 (BeamcProofs.Opt.Preserve.so_instr_sum_lt rows))
+    hcol).2
+  intro blk hb ins hi v hv
+  apply bounded
+  exact List.mem_flatMap.mpr ⟨blk, hb, List.mem_append_right _ (List.mem_flatMap.mpr ⟨ins, hi, hv⟩)⟩
+
+/-- **EXC-RAW of an accepted function** (`typed_ops_ok`'s `raw_flow_ok`). -/
 theorem rawFlow_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
     {certs : Slice certfmt.Cert} {target : Target} {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData}
-    (_ : d.Accepts low target mach' certs sigs g) : BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa := by
-  sorry
+    (hd : d.Accepts low target mach' certs sigs g) (ver : VerifiedFacts d.lf.ssa) :
+    BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa :=
+  BeamcProofs.CertCheck.TypedOpsOk.rawFlow_of_checkMach hd.checked
+    (BeamcProofs.RouteB.nodup_of_verified ver (rows_of_accepts hd)) (dest_bound ver (rows_of_accepts hd))
 
 /-! ## The rows of the program -/
 

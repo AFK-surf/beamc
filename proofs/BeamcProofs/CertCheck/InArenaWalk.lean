@@ -372,7 +372,7 @@ theorem startRun_fields {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Op
     (h : StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) :
     Sorted st.regs.val ∧ st.heap0 = ssa_sym.sym.NONE ∧ st.room = 0#i64 ∧ st.heap_reg = abi.heap_reg := by
   obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l0, bf,
-    hnew, -, -, ⟨alive0, arA, -, hloop⟩, hheap, -, hst, -⟩ := h
+    hnew, -, -, ⟨alive0, arA, -, _, -, hloop⟩, hheap, -, hst, -⟩ := h
   unfold certcheck_mach.MState.new at hnew
   obtain rfl := Result.ok_injective hnew
   obtain ⟨-, frm, nm⟩ := BeamcProofs.CertCheck.StartNodes.path_loop0_named (by

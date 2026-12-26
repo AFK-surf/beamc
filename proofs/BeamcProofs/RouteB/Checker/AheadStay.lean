@@ -112,10 +112,12 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
           ok (.Ok (.Step kind ws), c.pA, c.arA) → StayOp c.op := fun h => by
         obtain ⟨_, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
         rcases h with ⟨_, _, -, -, -, ⟨-, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
-          ⟨-, -, _, _, _, _, -, -, hp, -⟩⟩ | ⟨-, -, ha⟩
+          ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨-, -, ha⟩
         · cases ho
           exact absurd hl (nb _ _ _ _)
-        · cases BeamcProofs.SsaSym.Ext.prim_row_ok_none hp
+        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
+          cases ho
+          exact absurd hl (nb _ _ _ _)
         · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
             BeamcProofs.RouteB.E2.arith_call_ok ha
           cases ho

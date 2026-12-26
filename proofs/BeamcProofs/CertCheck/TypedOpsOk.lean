@@ -1,5 +1,6 @@
 import BeamcProofs.SsaSym.SrcLanes
 import BeamcProofs.CertCheck.RegRoles
+import BeamcProofs.CertCheck.RawFlowOk
 
 /-!
 # `typed_ops_ok` is sound (SRC-TYPED; LV)
@@ -7,7 +8,8 @@ import BeamcProofs.CertCheck.RegRoles
 `check_mach` accepts only when every operation node (`Op`, `Fails`) of its final arena is of a known code, on
 operands of the lanes that code asks (`certcheck_mach.typed_ops_ok`). `typedOps_of_ok` reads that as the value
 layer's `TypedOps`, and `typedOps_of_checkMach` reads it off an accepted `check_mach`. The Rust lane codes are
-`laneCode`; `op_lanes` is `opSig` row by row (`op_lanes_spec`).
+`laneCode`; `op_lanes` is `opSig` row by row (`op_lanes_spec`). A raw word reads `LANE_RAW`, which no operation asks
+(`opSig_noraw`), so its declared lane is never read. The same check runs `raw_flow_ok` (`rawFlow_of_checkMach`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -103,9 +105,25 @@ theorem type_lane_spec {t : Ty} {l : U8} (h : certcheck_mach.type_lane t = ok l)
   · exact lane_bool
   · exact lane_raw
 
-/-- **`node_lane` is `laneOf`** at a node with a lane. -/
+/-- No operation takes a raw heap pointer. -/
+theorem opSig_noraw {o : Nat} {ins : List (Option Ty)} {out : Ty} (h : opSig o = some (ins, out)) :
+    ∀ x ∈ ins, x ≠ some .RawHeapPtr := by
+  unfold opSig at h
+  dsimp only at h
+  repeat' split at h
+  all_goals
+    first
+      | (cases h; done)
+      | (obtain ⟨rfl, -⟩ := Prod.mk.inj (Option.some.inj h)
+         intro x hx
+         simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hx
+         subst hx
+         exact fun e => by cases e)
+
+/-- **`node_lane` is `laneOf`** at a node with a lane an operation can ask (a raw word reads `LANE_RAW`). -/
 theorem node_lane_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {x : U32} {l : U8}
-    {t : Ty} (h : certcheck_mach.node_lane ar f x = ok l) (hl : l.val = laneCode t) :
+    {t : Ty} {raw : Slice Bool} (h : certcheck_mach.node_lane ar f raw x = ok l) (hl : l.val = laneCode t)
+    (nr : t ≠ .RawHeapPtr) :
     laneOf f (absArena ar) x.val = some t := by
   have none_ {l : U8} (h : ok certcheck_mach.LANE_NONE = ok l) (hl : l.val = laneCode t) : False := by
     rw [← Result.ok_injective h, lane_none] at hl
@@ -129,6 +147,11 @@ theorem node_lane_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
     obtain ⟨j, hj, h⟩ := (bind_eq_ok _ _ _).mp h
     have ej : j.val = v.val := by rw [← Result.ok_injective hj]; scalar_tac
     try dsimp only at h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b with
+    | true => exact absurd (at_ (s := .RawHeapPtr) h lane_raw).symm nr
+    | false =>
+    rw [if_neg Bool.false_ne_true] at h
     split at h
     · obtain ⟨vt, hvt, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hlv, ev⟩ := vidx_ok _ _ _ hvt
@@ -169,7 +192,7 @@ theorem laneFits_self (t : Ty) : LaneFits (some t) (some t) := by
 
 /-- **`op_fits` is `OpFits`.** -/
 theorem op_fits_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {o : U16} {x y : U32}
-    (h : certcheck_mach.op_fits ar f o x y = ok true) :
+    {raw : Slice Bool} (h : certcheck_mach.op_fits ar f raw o x y = ok true) :
     OpFits o.val (laneOf f (absArena ar) x.val) (laneOf f (absArena ar) y.val) (y.val = BeamcProofs.SsaSym.NONE) := by
   unfold certcheck_mach.op_fits at h
   obtain ⟨o1, ho, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -182,7 +205,9 @@ theorem op_fits_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
   rename_i hne
   have ei : i.val = la.val := by simpa using hne
   obtain ⟨tx, out, hs, hx, -⟩ := op_lanes_spec ho
-  have lx := node_lane_spec hi (ei.trans hx)
+  have nx : tx ≠ .RawHeapPtr := by
+    rcases hs with ⟨hs, -⟩ | ⟨_, hs, -⟩ <;> exact fun e => opSig_noraw hs _ (List.mem_cons_self ..) (by rw [e])
+  have lx := node_lane_spec hi (ei.trans hx) nx
   split at h
   · rename_i hy
     have yn : y.val = BeamcProofs.SsaSym.NONE := by rw [hy, none_val]
@@ -197,19 +222,22 @@ theorem op_fits_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.s
   rcases hs with ⟨-, h0⟩ | ⟨ty, hs, hy⟩
   · exact absurd (UScalar.eq_of_val_eq (by rw [h0, lane_none])) hlb
   · have ly := node_lane_spec hi1 (by rw [e1]; exact hy)
+      (fun e => opSig_noraw hs _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)) (by rw [e]))
     exact ⟨_, _, hs, by rw [lx]; exact laneFits_self tx, .inr (by rw [ly]; exact laneFits_self ty)⟩
 
 /-- **`typed_ops_ok`'s loop**: accepted, every node passed `node_typed`. -/
 theorem nodes_typed {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
-    (h : certcheck_mach.typed_ops_ok ar f = ok true) :
-    ∀ (k : Nat) (n : BeamcCore.Opt.ssa_sym.sym.Node), ar.nodes.val[k]? = some n →
-      certcheck_mach.node_typed ar f n = ok true := by
-  unfold certcheck_mach.typed_ops_ok certcheck_mach.typed_ops_ok_loop at h
+    {raw : alloc.vec.Vec Bool} {ok0 : Bool} (h : certcheck_mach.typed_ops_ok_loop ar f raw ok0 0#usize = ok true) :
+    ok0 = true ∧ ∀ (k : Nat) (n : BeamcCore.Opt.ssa_sym.sym.Node), ar.nodes.val[k]? = some n →
+      certcheck_mach.node_typed ar f raw.deref n = ok true := by
+  unfold certcheck_mach.typed_ops_ok_loop at h
   refine (loop_success _
-    (fun y : Bool × Usize => y.1 = true → ∀ (k : Nat) (n : BeamcCore.Opt.ssa_sym.sym.Node), k < y.2.val →
-      ar.nodes.val[k]? = some n → certcheck_mach.node_typed ar f n = ok true)
-    (fun b => b = true → ∀ (k : Nat) (n : BeamcCore.Opt.ssa_sym.sym.Node), ar.nodes.val[k]? = some n →
-      certcheck_mach.node_typed ar f n = ok true) ?_ ?_ _ _ (fun _ k n hk => absurd hk (by simp)) h) rfl
+    (fun y : Bool × Usize => y.1 = true → ok0 = true ∧
+      ∀ (k : Nat) (n : BeamcCore.Opt.ssa_sym.sym.Node), k < y.2.val →
+        ar.nodes.val[k]? = some n → certcheck_mach.node_typed ar f raw.deref n = ok true)
+    (fun b => b = true → ok0 = true ∧ ∀ (k : Nat) (n : BeamcCore.Opt.ssa_sym.sym.Node), ar.nodes.val[k]? = some n →
+      certcheck_mach.node_typed ar f raw.deref n = ok true) ?_ ?_ _ _
+      (fun h0 => ⟨h0, fun k n hk => absurd hk (by simp)⟩) h) rfl
   · rintro ⟨ok1, i⟩ ⟨ok2, i'⟩ inv step
     unfold certcheck_mach.typed_ops_ok_loop.body at step
     dsimp only at step inv ⊢
@@ -223,16 +251,17 @@ theorem nodes_typed {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ss
       obtain ⟨e1, e2⟩ := e
       obtain ⟨hlt, en⟩ := vidx_ok _ _ _ hn
       have hi1 := add1_ok _ _ hi2
-      intro hok k m hk hkm
+      intro hok
       rw [← e1] at hok
-      rw [← e2, hi1] at hk
       subst hok
       cases b with
       | false => exact absurd (show false = true from Result.ok_injective h3) (by decide)
       | true =>
         have hok1 : ok1 = true := Result.ok_injective h3
+        refine ⟨(inv hok1).1, fun k m hk hkm => ?_⟩
+        rw [← e2, hi1] at hk
         rcases Nat.lt_or_ge k i.val with lt | ge
-        · exact inv hok1 k m lt hkm
+        · exact (inv hok1).2 k m lt hkm
         · obtain rfl : k = i.val := by omega
           rw [List.getElem?_eq_getElem hlt, ← en] at hkm
           rw [← Option.some.inj hkm]
@@ -250,11 +279,25 @@ theorem nodes_typed {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ss
     · rename_i hge
       have e := Result.ok_injective step
       simp only [ControlFlow.done.injEq] at e
-      intro hr k n hkn
+      intro hr
+      refine ⟨(inv (e.trans hr)).1, fun k n hkn => ?_⟩
       have hge : ¬ i.val < (alloc.vec.Vec.len ar.nodes).val := hge
       simp only [alloc.vec.Vec.len_val, alloc.vec.Vec.length] at hge
       obtain ⟨hk, -⟩ := List.getElem?_eq_some_iff.mp hkn
-      exact inv (e.trans hr) k n (by omega) hkn
+      exact (inv (e.trans hr)).2 k n (by omega) hkn
+
+/-- **`typed_ops_ok` in its parts**: the raw words, their flow, and the nodes. -/
+theorem typed_ops_parts {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    (h : certcheck_mach.typed_ops_ok ar f = ok true) :
+    ∃ raw, certcheck_mach.raw_vals f = ok raw ∧ certcheck_mach.raw_flow_ok f raw.deref = ok true ∧
+      ∀ (k : Nat) (n : BeamcCore.Opt.ssa_sym.sym.Node), ar.nodes.val[k]? = some n →
+        certcheck_mach.node_typed ar f raw.deref n = ok true := by
+  unfold certcheck_mach.typed_ops_ok at h
+  obtain ⟨raw, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rfl, hn⟩ := nodes_typed h
+  exact ⟨raw, hr, hb, hn⟩
 
 /-- **`typed_ops_ok` gives `TypedOps`** (SRC-TYPED). -/
 theorem typedOps_of_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -266,7 +309,8 @@ theorem typedOps_of_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
   · rw [hn] at hj
     rcases hj with hj | hj <;> cases hj
   rw [hn] at hj
-  have t := nodes_typed h j n hn
+  obtain ⟨raw, -, -, nodes⟩ := typed_ops_parts h
+  have t := nodes j n hn
   rcases hj with hj | hj
   · have hj : absNode n = .op o a b := Option.some.inj hj
     cases n with
@@ -310,5 +354,19 @@ theorem typedOps_of_checkMach {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
     TypedOps f (absArena ar') := by
   obtain ⟨-, -, -, -, -, ht⟩ := BeamcProofs.CertCheck.RegRoles.checkMach_roles h
   exact typedOps_of_ok ht
+
+/-- **EXC-RAW**: `check_mach` accepts only a function whose raw stack traces reach only `ReRaise`. `uniq` and
+`bound` are the verifier's. -/
+theorem rawFlow_of_checkMach {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {vals : Slice BeamcCore.Opt.witness.ValFact} {segs : Slice opt_verify.seg.Segment}
+    {cert : BeamcCore.Opt.certfmt.Cert} {abi : certcheck_mach.path_check.Abi}
+    (h : certcheck_mach.path_check.check_mach ar f vals segs cert abi = ok (opt_verify.VALID, ar'))
+    (uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs f)
+    (bound : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val,
+      ∀ v ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, v.val < f.val_types.val.length) :
+    BeamcProofs.SsaSym.Ext.RawFlow f := by
+  obtain ⟨-, -, -, -, -, ht⟩ := BeamcProofs.CertCheck.RegRoles.checkMach_roles h
+  obtain ⟨raw, hv, hf, -⟩ := typed_ops_parts ht
+  exact BeamcProofs.CertCheck.RawFlowOk.rawFlow_of_ok hv hf uniq bound
 
 end BeamcProofs.CertCheck.TypedOpsOk

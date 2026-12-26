@@ -3693,6 +3693,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     exact row_scoped pscope reach hb hk hu u hu'
   have plain := row_plain rel (by
     rcases tn with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h | ⟨h, -⟩, -⟩ <;> simp [absInstrSym, absKind, h])
+    (by rcases tn with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h | ⟨h, -⟩, -⟩ <;> simp [absInstrSym, absKind, h])
   have nr : ∀ u ∈ uses.deref.val, ¬ RawId f u := by
     intro u hu'
     rw [BeamcProofs.Ssa.deref_val, huses] at hu'
@@ -3726,7 +3727,7 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
   have inS : ∀ a ∈ args.val.map (·.val), a < (absArena ar1).length :=
     fun a ha => by obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha; exact inA x hx
   have sound := instrSymR_sound runtime code s wf1 bound2 (by omega) inS
-    nc lowered ops literals hnames rel
+    nc plain lowered ops literals hnames rel
   have nostuck := safeFrom_now safe
   rw [hstep] at nostuck
   have preA : absArena ar <+: absArena ar' := pre01.trans (rel.1.trans pre2)
@@ -3859,6 +3860,7 @@ theorem join_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx
     exact row_scoped pscope reach hb hk hu u hu'
   have plain := row_plain rel (by
     rcases tk with ⟨h, -⟩ | ⟨h, -⟩ <;> simp [absInstrSym, absKind, h])
+    (by rcases tk with ⟨h, -⟩ | ⟨h, -⟩ <;> simp [absInstrSym, absKind, h])
   have nr : ∀ u ∈ uses.deref.val, ¬ RawId f u := by
     intro u hu'
     rw [BeamcProofs.Ssa.deref_val, huses] at hu'
@@ -3883,7 +3885,7 @@ theorem join_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx
   have inS : ∀ a ∈ args.val.map (·.val), a < (absArena ar1).length :=
     fun a ha => by obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha; exact inA x hx
   have sound := instrSymR_sound runtime code s wf1 (by omega) (by omega) inS
-    nc lowered ops literals hnames rel
+    nc plain lowered ops literals hnames rel
   have nostuck := safeFrom_now safe
   rw [hstep] at nostuck
   have preA : absArena ar <+: absArena ar' := pre01.trans rel.1
@@ -4215,12 +4217,12 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
   swap
   · -- a landing is no row the walk passes: it has no recipe but an effect's
     rintro ⟨ds, op, xs, fl, rfl, hop⟩
-    refine nu ?_
     rcases hop with rfl | rfl
-    all_goals
-      show baseRecipe f _ _ = _
-      unfold baseRecipe
-      dsimp only
+    · rcases recipe_raw_prim (f := f) (d := ds) (a := xs) (x := fl) (args := args.val.map (·.val)) (.inr rfl) with e | e
+      · exact nu e
+      · exact ne _ e
+    · refine nu ?_
+      simp only [recipe, extRecipe, baseRecipe]
       repeat' split
       all_goals first | rfl | simp_all
   cases ins
@@ -4228,15 +4230,18 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
     cases fl with
     | some e => exact .inl rfl
     | none =>
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
-      obtain ⟨⟨ins1, dst⟩, hm, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      dsimp only at hm
-      obtain ⟨o1, ho1, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
-      obtain ⟨q, hq, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
-      cases prim_query_key_none hq
       left
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
-      simp only [hq, Std.bind_ok, ite_self]
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
+      simp only [Std.bind_ok] at h
+      obtain ⟨b, hb, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b with
+      | false =>
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
+        simp [hb]
+      | true =>
+        exfalso
+        rcases prim_defs_ok_spec hb with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ <;> rw [BeamcProofs.Ssa.deref_val] at hl <;>
+          exact ne dsts.val (by simp [recipe, hl])
   case CallDirect dsts callee xs exc =>
     exfalso
     simp only [recipe, extRecipe, baseRecipe] at ne nu
@@ -6001,6 +6006,8 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     exact row_scoped pscope reach hb hk hu u hu'
   have plain := row_plain rel (by
     have hk0 := fallible_of_exit rel hkr hx
+    simp [absInstrSym, absKind, hk0]) (by
+    have hk0 := fallible_of_exit rel hkr hx
     simp [absInstrSym, absKind, hk0])
   have nr : ∀ u ∈ uses.deref.val, ¬ RawId f u := by
     intro u hu'
@@ -6024,7 +6031,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     simp [recipe] at h)
   have inS : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
     fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inA y hy
-  have sound := instrSymR_sound runtime code s wf1 bound2 (by omega) inS nc lowered ops literals hnames rel
+  have sound := instrSymR_sound runtime code s wf1 bound2 (by omega) inS nc plain lowered ops literals hnames rel
   obtain ⟨tt, uu, ee, mid, hrc, R1, R2⟩ := rel_fallible rel hk' hdefs
   obtain ⟨-, o, a', b', rfl⟩ := recipe_fallible_shape hrc
   have jlt := realized_fails_lt R2

@@ -133,7 +133,7 @@ theorem imm_repr {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {x : U32}
 
 /-! ## The check -/
 
-/-- A known term: not `NONE`, and in `st.terms` or an immediate. -/
+/-- A known term: not `NONE`, and in `st.terms` (and no raw stack trace) or an immediate. -/
 theorem known_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {x : U32}
     (h : certcheck_mach.is_known_term ar st x = ok true) :
     x ≠ ssa_sym.sym.NONE ∧ (x ∈ st.terms.val ∨ certcheck_mach.is_immediate_term ar x = ok true) := by
@@ -145,11 +145,16 @@ theorem known_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.
   refine ⟨by simpa using hne, ?_⟩
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b with
-  | false => exact .inr h
-  | true =>
-    have := BeamcProofs.CertCheck.Region.contains_mem hb
-    rw [BeamcProofs.Ssa.deref_val] at this
-    exact .inl this
+  | true => exact .inr hb
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1 with
+    | false => cases Result.ok_injective h
+    | true =>
+      have := BeamcProofs.CertCheck.Region.contains_mem hb1
+      rw [BeamcProofs.Ssa.deref_val] at this
+      exact .inl this
 
 /-- **`cmp_operands_ok`**: the first two arguments are known terms. -/
 theorem operand_known {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {xs : Slice U32}

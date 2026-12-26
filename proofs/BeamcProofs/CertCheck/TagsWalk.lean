@@ -877,7 +877,7 @@ theorem startRun_facts {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt
     (h : StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) :
     (st.tags.val = [] ∧ st.sizes.val = []) ∧ st.moved.val = [] ∧ st.past.val = [] := by
   obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l0, bf0,
-    h0, -, hch, ⟨alive0, arA, -, hloop⟩, hheapRd, -, hst, -⟩ := h
+    h0, -, hch, ⟨alive0, arA, -, _, -, hloop⟩, hheapRd, -, hst, -⟩ := h
   have e0 : (st0.tags.val = [] ∧ st0.sizes.val = []) ∧ st0.moved.val = [] ∧ st0.past.val = [] := by
     unfold certcheck_mach.MState.new at h0
     rw [← Result.ok_injective h0]; exact ⟨⟨rfl, rfl⟩, rfl, rfl⟩

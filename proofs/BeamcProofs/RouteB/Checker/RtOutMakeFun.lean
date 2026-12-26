@@ -239,8 +239,8 @@ theorem makeFun_lands
     rw [hs]
     simp only [FullSsa.execPrim, reads]
     rfl
-  refine ⟨_, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs')⟩,
-    ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩, ?_, rfl, rfl⟩
+  refine ⟨_, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs'),
+    (by intros; simp)⟩, ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩, ?_, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
     exact ⟨_, rfl, fun _ _ _ _ h => by cases h⟩
@@ -335,7 +335,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       refine absurd ?_ (safeFrom_now safe)
       rw [hstep]
       simp only [FullSsa.execPrim, h]
-  have repr := fin vs (fun _ h => h) ty.2 reads
+  have repr := fin vs (by intros; simp) (fun _ h => h) ty.2 reads
   rw [hlen, eA, eP] at repr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone

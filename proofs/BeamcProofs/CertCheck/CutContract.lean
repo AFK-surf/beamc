@@ -58,8 +58,8 @@ open BeamcProofs.RouteB.Checker.MachInv
 variable {World : Type}
 
 /-- **The walk preamble of cut `c`** (`path_check::path` up to `start_facts`, the path-independent
-part, on the #1871 extraction): from arena `ar0` and work counter `work`, the unboxed lanes, the
-CSR home nodes, the start-contract loop (`path_loop0`, one `start_loc` per contract location), the
+part, on the #1871 extraction): from arena `ar0` and work counter `work`, the unboxed lanes, the raw ids
+(`raw_vals`), the CSR home nodes, the start-contract loop (`path_loop0`, one `start_loc` per contract location), the
 heap register read, the symbolic start state `(ar, st)`, the src walk's environment `env` (all
 `NONE`) and readable set `rd`, and the start literals `lits`. `bifs` is `path`'s argument
 (`check_mach_listed`'s BIF keys). -/
@@ -79,8 +79,8 @@ def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : BeamcCore.Opt.certfmt.C
     certcheck_mach.csr_home_nodes ar0 (alloc.vec.Vec.deref abi.csr_slots) = ok (homes, ar1) ∧
     (∃ (alive0 : alloc.vec.Vec Std.U32) (arA : BeamcCore.Opt.ssa_sym.sym.Arena),
       certcheck_mach.path_check.start_alive ar1 f cert.contracts.val[c] = ok (alive0, arA) ∧
-      certcheck_mach.path_check.path_loop0 arA f work cert.contracts.val[c]
-        { st0 with stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, unboxed := vub,
+      ∃ vraw, certcheck_mach.raw_vals f = ok vraw ∧ certcheck_mach.path_check.path_loop0 arA f work cert.contracts.val[c]
+        { st0 with stack_lo := abi.stack_lo, stack_hi := abi.stack_hi, unboxed := vub, raw := vraw,
                    heap_reg := abi.heap_reg, csr_homes := homes }
         alive0 opt_verify.VALID 0#usize =
       Result.ok (ar2, work1, cert.contracts.val[c].copies, cert.contracts.val[c].claims,

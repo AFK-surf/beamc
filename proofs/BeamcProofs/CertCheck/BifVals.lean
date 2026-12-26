@@ -453,7 +453,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           X.f.val_types.val[d.val]? = some .Term → SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr →
           ar2.overflow = false → ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
             ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∧
-        ∀ vs, (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) → AllTy X.f key.2.2.val .Term →
+        ∀ vs, (∀ d a x, ins ≠ .Prim d .ReRaise a x) → (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) → AllTy X.f key.2.2.val .Term →
           (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs →
           ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs) ∨
       (op = certcheck_mach.path_check.B_CALL_BIF ∧ ∃ (m fn : U32) (vs : List FullVal) (own : Bool),
@@ -679,11 +679,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e))⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
         fun d one ty sf tr ct no2 bar hbT r hr => ?_,
-        fun vs sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
+        fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
           (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) ins (List.mem_of_getElem? hins)
-            (BeamcProofs.SsaSym.Ext.row_plain (BeamcProofs.SsaSym.Ext.instr_sym_realizes hsym nov2 bd2)
-              (by rcases hkind with h | h <;> simp [BeamcProofs.SsaSym.Ext.absInstrSym,
-                BeamcProofs.SsaSym.Ext.absKind, h])).1 u (sub u hu)) ty reads⟩⟩
+            np u (sub u hu)) ty reads⟩⟩
     · subst e
       exact .inr (bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb runs hn)
     · rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
@@ -909,7 +907,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     subst hkus
     exact ⟨σ1, tr1, m, f, vs, fail.isSome, st1, er1, pk, md, ab, safe, hbimm.trans hkimm,
       .row rfl edge r.code r.hb r.hk r.pc reads ty.1, fun _ => named _ _ _ _ _ rfl, resTy dst rfl ty.1,
-      fin vs (fun _ h => h) ty.2 reads⟩
+      fin vs (by intros; simp) (fun _ h => h) ty.2 reads⟩
   · exact ⟨σ1, tr1, m, fn, vs, own, st1, er1, pk, md, ab, safe, himm, row, named, resTy, repr⟩
 
 /-- `bif_pair`'s argument words alone. -/

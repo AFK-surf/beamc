@@ -267,6 +267,9 @@ theorem branchFacts_new {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bo
         swap
         · exact .inl (triv h)
         rename_i hbx
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · exact .inl (triv h)
         obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h

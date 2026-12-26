@@ -300,17 +300,6 @@ theorem onlyRet_bifDirect {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
   cases e
   exact BarRetReg.callClobbers_onlyRets hcc
 
-/-- **A runtime query's step** gives a value to the call's return register only. -/
-theorem onlyRet_primQuery {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
-    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n : Std.U32}
-    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
-    (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok (.Ok (.Step kind ws), ar')) :
-    BarRetReg.OnlyRets [UScalar.cast .U32 p.ri.cret] ws.val := by
-  obtain ⟨_, _, _, _, ws', _, _, hcc, _, e⟩ := BeamcProofs.RouteB.E2.prim_query_call_ok h
-  cases e
-  exact BarRetReg.callClobbers_onlyRets hcc
-
 /-- **The non-tail packed resolver's step** gives a value to the first return register only. -/
 theorem onlyRet_applyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
