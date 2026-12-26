@@ -182,6 +182,11 @@ pub struct MState {
     /// (`gc_stable`, GC-STABLE-UNBOXED). Filled from `f.val_types`, never from the certificate;
     /// empty: no value is unboxed.
     pub unboxed: Vec<bool>,
+    /// `raw[u]`: src value `u` is a raw stack trace (EXC-RAW, `raw_vals`). A collection moves its
+    /// word like a term's (`terms`), but the tuple it points at is not the value's: no size fact
+    /// (`branch_facts`) and no term comparison (`cmp_operands_ok`) may be about it. Filled from the
+    /// SSA, never from the certificate; empty: no value is one.
+    pub raw: Vec<bool>,
     /// `(word, primary tag)`: this path's branches showed `word & 3 == tag` (`branch_facts`).
     pub tags: Vec<(u32, u64)>,
     /// `(word, words)`: this path's branches showed the header at `word - 2` is exactly a
@@ -235,6 +240,7 @@ impl MState {
             stack_hi: 0,
             terms: Vec::new(),
             unboxed: Vec::new(),
+            raw: Vec::new(),
             tags: Vec::new(),
             sizes: Vec::new(),
             heap_reg: NONE,
@@ -569,7 +575,8 @@ fn contains(xs: &[u32], x: u32) -> bool {
 /// header word, read in the current epoch), `q = Imm(h)` a tuple header and `w` a boxed pointer
 /// (`tags`): the object at `w` has `1 + arity(h)` words (`sizes`). A size is recorded for tuples
 /// only: it then says what `w`'s value is, a tuple of `arity(h)` elements, which a collection
-/// keeps, not only what the heap held when the header was read.
+/// keeps, not only what the heap held when the header was read. So none is recorded for a raw stack
+/// trace, a tuple in memory whose value is not one.
 fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
     let (cc, p, q) = match ar.get(c) {
         Node::SetCC(cc, p, q) => (cc, p, q),
@@ -594,11 +601,19 @@ fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
         }
         Node::Load(a, e) => {
             let (w, off) = base_off(ar, a);
-            if off == -2 && e == st.epoch && is_tuple_header(k) && fact_of(&st.tags, w) == crate::abi::TAG_PRIMARY_BOXED {
+            if off == -2 && e == st.epoch && is_tuple_header(k) && fact_of(&st.tags, w) == crate::abi::TAG_PRIMARY_BOXED && !raw_word(ar, st, w) {
                 st.sizes.push((w, 1 + (k >> crate::abi::HDR_ARITY_SHIFT) as i64));
             }
         }
         _ => {}
+    }
+}
+
+/// Is `w` the word of a raw stack trace (`MState.raw`)?
+fn raw_word(ar: &Arena, st: &MState, w: u32) -> bool {
+    match ar.get(w) {
+        Node::Val(u) => is_raw(&st.raw, crate::ssa::ValId(u)),
+        _ => false,
     }
 }
 
@@ -1050,6 +1065,10 @@ fn raw_vals(f: &crate::ssa::SsaFunction) -> Vec<bool> {
         raw_defs(&f.blocks[b].instrs, &mut raw);
         b += 1;
     }
+    // (Most functions have none; this runs once per path.)
+    if !any_true(&raw) {
+        return raw;
+    }
     let edges = arg_edges(f);
     let mut grew = true;
     while grew {
@@ -1063,6 +1082,18 @@ fn raw_vals(f: &crate::ssa::SsaFunction) -> Vec<bool> {
         }
     }
     raw
+}
+
+fn any_true(xs: &[bool]) -> bool {
+    let mut any = false;
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i] {
+            any = true;
+        }
+        i += 1;
+    }
+    any
 }
 
 fn is_raw(raw: &[bool], v: crate::ssa::ValId) -> bool {
@@ -2236,7 +2267,7 @@ pub fn is_immediate_term(ar: &Arena, x: u32) -> bool {
 }
 
 /// Are the first two of `args` (the operands of a term comparison) words the walk knows to be terms:
-/// a word of `st.terms`, or a constant (`is_immediate_term`)? The runtime reads a boxed operand's
+/// a word of `st.terms` that is no raw stack trace, or a constant (`is_immediate_term`)? The runtime reads a boxed operand's
 /// object, so a word that is no term (a raw constant, an entry register no contract names, a stack
 /// address, `NONE`) must not reach it (CMP-OPERANDS).
 pub fn cmp_operands_ok(ar: &Arena, st: &MState, args: &[u32]) -> bool {
@@ -2244,7 +2275,7 @@ pub fn cmp_operands_ok(ar: &Arena, st: &MState, args: &[u32]) -> bool {
 }
 
 fn is_known_term(ar: &Arena, st: &MState, x: u32) -> bool {
-    x != NONE && (contains(&st.terms, x) || is_immediate_term(ar, x))
+    x != NONE && (is_immediate_term(ar, x) || (contains(&st.terms, x) && !raw_word(ar, st, x)))
 }
 
 /// What the walk stops at.
@@ -6438,6 +6469,7 @@ mod path_check {
         // Target start state from the contract.
         let mut st = MState::new();
         st.unboxed = unboxed_lanes(f);
+        st.raw = raw_vals(f);
         st.stack_lo = abi.stack_lo;
         st.heap_reg = abi.heap_reg;
         st.stack_hi = abi.stack_hi;
