@@ -189,9 +189,9 @@ mod tests {
     #[test]
     fn an_unadmitted_builtin_ends_a_certified_instance() {
         let out = in_child("certified::tests::an_unadmitted_builtin_ends_a_certified_instance", || {
-            call_by_mfa("erlang", "list_to_atom", &[Eterm::NIL])
+            call_by_mfa("erlang", "list_to_existing_atom", &[Eterm::NIL])
         });
-        assert_gated(&out, "builtin erlang:list_to_atom/1");
+        assert_gated(&out, "builtin erlang:list_to_existing_atom/1");
     }
 
     /// `erlang:load_nif/2` is admitted (N-CLOSED): in a certified instance it binds the calling
@@ -290,7 +290,7 @@ mod tests {
         assert!(!adm("os", "set_signal", &[a("sigint"), a("handle")]));
         assert!(!adm("os", "set_signal", &[a("sigcont"), a("ignore")]));
         assert!(adm("erlang", "display", &[Eterm::small(1)]));
-        assert!(!adm("erlang", "list_to_atom", &[Eterm::NIL]));
+        assert!(!adm("erlang", "list_to_existing_atom", &[Eterm::NIL]));
         for r in super::ARG_ADMITTED.iter() {
             assert!(!super::row_admits(r, me, &[]), "{}:{} with no arguments", r.module, r.function);
         }

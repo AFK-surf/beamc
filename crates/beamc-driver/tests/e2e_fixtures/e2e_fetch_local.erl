@@ -128,6 +128,29 @@ main() ->
         {list_to_binary_1, fun() -> list_to_binary(id([1, [<<2, 3>>, []] | <<4>>])) end},
         {list_to_binary_1_bad, fun() -> list_to_binary(id([1, 256])) end},
         {list_to_binary_1_long, fun() -> list_to_binary(lists:duplicate(id(200000), 7)) end},
+        {list_to_atom_1, fun() -> {list_to_atom(id("e2e_fl_made")), list_to_atom(id([16#3b1]))} end},
+        {list_to_atom_1_bad, fun() -> list_to_atom(id([a])) end},
+        {is_atom_1, fun() -> {erlang:is_atom(id(a)), erlang:is_atom(id("a"))} end},
+        {byte_size_1, fun() -> {erlang:byte_size(id(<<1:9>>)), erlang:byte_size(id(<<0:800>>))} end},
+        {byte_size_1_bad, fun() -> erlang:byte_size(id([1])) end},
+        {minus_1, fun() -> {erlang:'-'(id(7)), erlang:'-'(id(1 bsl 100)), erlang:'-'(id(1.5))} end},
+        {minus_1_bad, fun() -> erlang:'-'(id(a)) end},
+        {minus_2, fun() -> {erlang:'-'(id(7), id(9)), erlang:'-'(id(1 bsl 100), id(-1)), erlang:'-'(id(1.5), id(1))} end},
+        {minus_2_bad, fun() -> erlang:'-'(id(7), id(a)) end},
+        {float_to_list_1, fun() -> float_to_list(id(-1.5)) end},
+        {float_to_list_1_bad, fun() -> float_to_list(id(1)) end},
+        {binary_to_integer_2, fun() -> [erts_internal:binary_to_integer(id(B), id(10)) || B <- [<<"-12">>, <<"x">>, <<"123456789012345678901234">>]] end},
+        {ets_first_1, fun() -> ets:insert(e2e_fl_order, [{1}, {large(40, #{})}]), ets:first(id(e2e_fl_order)) end},
+        {ets_first_1_bad, fun() -> ets:first(id(not_a_table)) end},
+        {ets_next_2, fun() -> {ets:next(id(e2e_fl_order), 1), ets:next(id(e2e_fl_order), id(large(40, #{})))} end},
+        {ets_next_2_bad, fun() -> ets:next(id(e2e_fl_tab), id(no_such_key)) end},
+        {ets_delete_2, fun() -> ets:insert(e2e_fl_tab, {d, 1}), {ets:delete(id(e2e_fl_tab), d), ets:lookup(e2e_fl_tab, d)} end},
+        {ets_delete_2_bad, fun() -> ets:delete(id(not_a_table), d) end},
+        {ets_delete_object_2, fun() -> ets:insert(e2e_fl_tab, {d, 1}), {ets:delete_object(id(e2e_fl_tab), {d, 1}), ets:lookup(e2e_fl_tab, d)} end},
+        {ets_delete_object_2_bad, fun() -> ets:delete_object(id(e2e_fl_tab), id(not_a_tuple)) end},
+        {ets_new_2, fun() -> T = ets:new(id(e2e_fl_new), [ordered_set, {keypos, 2}]), {is_reference(T), ets:insert(T, {a, 1}), ets:lookup(T, 1)} end},
+        {ets_new_2_bad, fun() -> ets:new(id(e2e_fl_tab), [named_table]) end},
+        {make_ref_0, fun() -> is_reference(erlang:make_ref()) end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the
@@ -136,6 +159,7 @@ main() ->
         {process_flag_2_message_queue_data, fun() -> flag_and_back(message_queue_data, off_heap) end}
     ],
     e2e_fl_tab = ets:new(e2e_fl_tab, [named_table, public, set]),
+    e2e_fl_order = ets:new(e2e_fl_order, [named_table, public, ordered_set]),
     true = register(e2e_fl_name, self()),
     run(Cases, 0).
 
