@@ -752,6 +752,17 @@ fn admitted_prims_match_the_lean_spec() {
     }
 }
 
+/// The primitive codes the Lean row `RowSem.prim` tells apart are the encoder's.
+#[test]
+fn prim_codes_match_the_lean_row() {
+    use crate::ssa::PrimOp;
+    let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/BeamcProofs/Sim/MachEv.lean"));
+    for (name, op) in [("primGetException", PrimOp::GetException), ("primReRaise", PrimOp::ReRaise)] {
+        let line = alloc::format!("def {name} : Nat := {}\n", crate::encode::prim_key(&op).0);
+        assert!(text.contains(&line), "MachEv.lean has no {line:?}");
+    }
+}
+
 /// Every F0 builtin resolves builtin-first (`ssa::bifs::bif_first`, which the runtime's
 /// `exports::bif_first_key` calls): `RowSem.applyFun`'s export arm and `resolveMfa` take an
 /// admitted builtin before the program's export of the same name (`Sim/MachEv.lean` `resolveMfa`);
@@ -1878,6 +1889,7 @@ fn rt_entries_match_the_lean_table() {
         ".rt .BifCmp" => T::BifCmp,
         ".rt .BifAdd" => T::BifAdd,
         ".rt .BifSub" => T::BifSub,
+        ".rt .Prim" => T::Prim,
         other => panic!("unknown Lean key {other:?}"),
     };
     let kind = |k: &str| match k {
@@ -1893,6 +1905,7 @@ fn rt_entries_match_the_lean_table() {
         ".rtGrow" => RtKind::RtGrow,
         ".rtSend" => RtKind::RtSend,
         ".rtRecv" => RtKind::RtRecv,
+        ".primDispatch" => RtKind::PrimDispatch,
         other => panic!("unknown Lean kind {other:?}"),
     };
     let footprint = |f: &str| match f {
@@ -1972,7 +1985,7 @@ fn rt_entries_match_the_lean_table() {
 /// The table's own invariants (v2.1): keys are distinct; every footprint is within the certified
 /// one; a `Spec` kind does not suspend; an admitted row is one the certified templates call
 /// (today exactly `Yield`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`) or one only
-/// the cut route accepts (`GcAlloc`, `MakeFun`, `BifCmp`).
+/// the cut route accepts (`GcAlloc`, `MakeFun`, `Prim`, `BifCmp`).
 #[test]
 fn rt_entries_invariants() {
     use super::table::*;
@@ -2011,7 +2024,7 @@ fn rt_entries_invariants() {
         assert!(!call_suspends(direct, *b));
     }
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::BifCmp]);
+    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::Prim, T::BifCmp]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,

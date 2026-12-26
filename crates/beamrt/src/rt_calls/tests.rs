@@ -1771,7 +1771,7 @@ fn an_exit_taken_in_a_call_ends_the_process_there() {
         p.dict.put(Eterm::OK, list);
         assert!(p.gc_wanted() && p.pending_exit.is_none());
     }
-    let cases: [(&str, Body); 12] = [
+    let cases: [(&str, Body); 13] = [
         ("Yield", |p| {
             kill(p);
             call(p, beamrt_yield_thunk as *const (), [0; 3]);
@@ -1827,6 +1827,13 @@ fn an_exit_taken_in_a_call_ends_the_process_there() {
             too_large(p);
             let key = direct_key("erlang", "monotonic_time", 1).unwrap();
             call(p, beamrt_call_bif_direct as *const (), [key, crate::atom!("second").0, 0]);
+        }),
+        ("Prim, heap", |p| {
+            // A primitive table (`TableHeader`, one `PrimTableEntry`) whose descriptor 0 is `GetException`.
+            static TABLE: [u32; 6] = [1, 0, 18, 0, 0, 0];
+            crate::prim::set_prim_table(TABLE.as_ptr() as usize);
+            too_large(p);
+            call(p, beamrt_prim_thunk as *const (), [0, 0, 0]);
         }),
         ("Yield, heap", |p| {
             too_large(p);

@@ -66,6 +66,44 @@ fn a_raise_caught_in_its_own_function_is_certified() {
     assert!(cert(&s, c).is_none());
 }
 
+/// The source and the code run the same other primitive in place of an admitted one: refused with the
+/// certificate that fits everything else, and the search finds no other.
+#[test]
+fn another_primitive_in_its_place_is_refused() {
+    let s = select();
+    let i = index(&s, "r");
+    let c = cert(&s, i).unwrap();
+    for (from, to) in [
+        (PrimOp::GetException, PrimOp::CatchValue),
+        (PrimOp::GetException, PrimOp::RawRaise),
+        (PrimOp::ReRaise, PrimOp::RawRaise),
+        (PrimOp::ReRaise, PrimOp::BuildStacktrace),
+        (PrimOp::ReRaise, PrimOp::IsFunctionArity),
+    ] {
+        let mut m = select();
+        let mut changed = 0;
+        for b in &mut m.low.functions[i].ssa.blocks {
+            for r in &mut b.instrs {
+                if let SsaInstr::Prim { op, .. } = r {
+                    if *op == from {
+                        *op = to.clone();
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        for op in &mut m.mach.functions[i].prims {
+            if *op == from {
+                *op = to.clone();
+                changed += 1;
+            }
+        }
+        assert_eq!(changed, 2, "{from:?}");
+        assert_ne!(verdict(&m, i, &c), VALID, "{from:?} -> {to:?}");
+        assert!(cert(&m, i).is_none(), "{from:?} -> {to:?}, certified again");
+    }
+}
+
 /// Wrong code after the primitive: refused with the old certificate, and the search finds no other.
 #[test]
 fn a_landing_that_misreads_the_exception_is_refused() {
