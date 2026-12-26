@@ -1,5 +1,9 @@
 # R10 for the premises: a Lean witness on a real compiled object (theorem name), or a registration
 # "not instantiated: <why>". Every premise must have an entry; a witness must be a theorem in proofs/.
+# The premises are those of the strict half (Stmt.endToEndStrict). The CUT half's runtime premises, LoadsImage and FetchCommuteAtBoot,
+# are witnessed together on a real --cut-switch object by BeamcProofs.Top.R10.CutObject's premises_r10 (Top/R10/CutObject.lean), and
+# under a runtime that returns by premises_r10_live (Top/R10/CutObjectLive.lean); FixedModelCut is satisfiable as
+# FixedModel is (Top/General.lean).
 #kind dict tuple
 ["coherent", ["BeamcProofs.Top.LoadsImageWitness.coherent_f0", "LoadsImage.coherent on the real F0 object (objF0, x86-64) as part of loadsImage_f0_x86: the witness model has no message events (D4, Top/LoadsImageWitness.lean); joint satisfiability witness (R10) on a degenerate model; beamrt faithfulness stays in TCB-ORACLE / META-RT"]]
 ["linked", [null, "not instantiated: needs the atom table of a real compiled object against a loader model (C3 / RC)"]]

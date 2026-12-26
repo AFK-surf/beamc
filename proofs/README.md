@@ -119,8 +119,10 @@ consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` a
 
 ## The headline and its reservations
 
-`endToEnd_all : Stmt.endToEnd` (`Top/Closure.lean`) says: for every input on which the production
-driver in `--certified` mode returns an object, every run of that object on x86-64 (under the
+`endToEnd_all : Stmt.endToEnd` (`Top/Headline.lean`) has two conjuncts, `Stmt.endToEndStrict` for the driver in
+`--certified` mode and `Stmt.endToEndCut` for `--certified --cut-switch`, the second with one more premise on the
+runtime, `FetchCommuteAtBoot` (R-RT-FETCH-COMMUTE). Each says: for every input on which the production
+driver in that mode returns an object, every run of that object on x86-64 (under the
 runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces. The observation is world interactions and results only: `eraseInternalEvents` drops scheduler yields, GC checks and the call-path markers of dynamic calls (`evApply`, `evFunCall`), so how a call through `apply` or a fun resolves and enters its callee is not compared, its callee's effects are (item 10).
 A native run may also stop early, with its events so far a prefix of the source's: at a
 fail-stop state, where the instance ends (reservation 1), and where the environment or a resource
@@ -133,7 +135,7 @@ ends this process and the instance runs on (reservation 7): a stack exhaustion a
 `endToEnd_all` is proved (it type-checks against `Stmt.endToEnd`, `#print axioms` lists only
 `propext`, `Classical.choice`, `Quot.sound`, and the closure of `Stmt.endToEnd` is the pinned
 `CLOSURE_SHA256`), the axioms it depends on, and `G k/6`: how many of the six fields of
-`GeneralObligations` it is assembled from have their `_all` row proved (`literalsTotal_all`,
+`GeneralObligations` its strict half is assembled from have their `_all` row proved (`literalsTotal_all`,
 `inFragment_all`, `imageAtoms_all`, `bootExported_all`, `exportsEntered_all`, `compose_all`; a
 row missing from `General.stages.tsv` counts as not proved).
 
@@ -167,12 +169,13 @@ The per-module count (`1-mod N / M`) is a single-module-world number, kept in it
 only.
 
 **Premises that stay in the statement** (proved means: under exactly these, for every input):
-- `FixedModel prod .LinuxX86_64`: the driver is the certified orchestration (`--certified`), as loaded (META-DRIVER).
+- `FixedModel prod .LinuxX86_64` in the strict half, `FixedModelCut prod .LinuxX86_64` in the CUT half: the driver is the certified orchestration at that half's mode (`--certified`, `--certified --cut-switch`), as loaded (META-DRIVER).
 - `prod.driver raw target witness = some obj`: the statement speaks only of inputs the driver accepts.
 - `model.LoadsImage obj …`, nine clauses about the runtime / loader (each a TCB / META row or an OPEN premise): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT), **`arrivals` (SIGNAL-FETCH-COMMUTE: `FETCH-LOCAL`; `NO-EXIT-SIGNAL` left it on x86-64, its A64 half stays a premise of the paused A64 hop; reservation 6)**, `linkData` (TCB-LINK named clause LINK-DATA, formerly TCB-LINK-DATA, layout only: each literal symbol at its data section's load address plus its offset in the object, `model.link.dataAddr S = dataBase sec + off`; the literal's value there is proved, `litSees_of_run`, over LIT-AREA-LOADED).
+- `FetchCommuteAtBoot model`, in the CUT half only (R-RT-FETCH-COMMUTE, TCB-ORACLE; reservation 6): for every process the model boots, a call of a builtin admitted by name commutes with an earlier fetch of that process's signals.
 - `SafeFrom (sourceStep …) start` (inside `EndToEndRefines`): the refinement is promised only for source entries from which the reference semantics never gets stuck. Where the source BEAM program has no defined behaviour (the reference step is stuck: e.g. an operation outside the modelled fragment, or a case the reference semantics leaves undefined), the statement says nothing about that call (CONCLUSION_ANTECEDENTS; non-emptiness: `F0Safe.f0Module_safeFrom`).
 - linux-x86_64 only (AArch64: by refusal, item 3).
-- only programs the narrow certified build accepts (item 2); a module's literals are read only by `move {literal, i} -> x` (#1743), with every pool node narrow; a pointer literal is then refused by selection's linear check (uncovered `ConstLiteral`) before cert-69, so only immediate literals pass until ISA-DATA-RELOC (SCOPE_REJECT cert-69).
+- only programs the narrow certified build accepts (item 2); a module's literals are read only by `move {literal, i} -> x` (#1743), with every pool node narrow. On x86-64 the address of a pointer literal passes where the value proof covers its kinds (SCOPE_REJECT cert-69 on the strict route, cut-73 on the CUT route); AArch64 refuses every one.
 
 Reservations, each with its row:
 
@@ -186,10 +189,12 @@ Reservations, each with its row:
    apply, no caught send, linux-x86_64, … with the widening list); anything else is refused
    (fail-closed), so the statement is vacuous there. Of closures, only the cut route
    (`--cut-switch`) accepts making one (`MakeFun`); calling one (`ApplyFun`) is refused on both routes.
-3. **AArch64 half by refusal.** The AArch64 conjunct holds because the certified build refuses
-   every non-x86 target (`certifiedX86Only_all`, `exfalso`), SCOPE TARGET-X86-ONLY.
-4. **`FixedModel` only for `--certified`.** The driver model is the certified orchestration
-   (`META-DRIVER`); other driver modes are not covered.
+3. **AArch64 by refusal, and in the strict half only.** The AArch64 conjunct of `Stmt.endToEndStrict` holds because the
+   certified build refuses every non-x86 target (`certifiedX86Only_all`, `exfalso`), SCOPE TARGET-X86-ONLY.
+   `Stmt.endToEndCut` speaks of x86-64 alone; its build refuses the other targets too.
+4. **Only the two certified modes.** `FixedModel` models the driver under `--certified`, `FixedModelCut` under
+   `--certified --cut-switch`, each as the certified orchestration at its mode (`META-DRIVER`); other driver modes are
+   not covered.
 5. **Boot scope.** Processes start at an export with at most 255 immediate arguments and an empty
    mailbox (SCOPE BOOT-ARGS, `ExportBoot.entered_args`); `--certified` accepts OTP's
    standard start (#1547); the runtime enters the compiled `erl_init:start/2` with `init` and the
@@ -240,11 +245,13 @@ Reservations, each with its row:
    signals may arrive too: on x86-64 `NO-EXIT-SIGNAL` (no fetch ever delivers an exit; **FALSE for
    hello**: hello88 handled 54 exit signals, 12 of which set a pending exit, SF 12-15) is no longer a
    premise, a certified call ending the process inside it on a fetched exit (THUNK-RETURN-EXIT, see
-   item 7); it remains a premise of the paused AArch64 hop. One named premise remains: **`FETCH-LOCAL`**
+   item 7); it remains a premise of the paused AArch64 hop. Of both halves one named premise remains: **`FETCH-LOCAL`**
    (each admitted BIF answers the same whether or not a process's inbound queue was drained
    first; trusted, TCB-ORACLE row `R-RT-FETCH-LOCAL` (tested: probe F1, #2056, and the run-twice differential, #2064), checked per admitted row in R2b-a's column
    `beamc_core::mach_verify::linear::table::Admitted::fetch_local` (gate column pending K2's #1713), true for the five admitted builtins and
-   false for e.g. `process_info(self(), messages)`, which is not admitted). `ArrivalsOk` is
+   false for e.g. `process_info(self(), messages)`, which is not admitted). The CUT half takes one more,
+   **`FETCH-COMMUTE`** (`FetchCommuteAtBoot`, trusted, TCB-ORACLE row R-RT-FETCH-COMMUTE): there a builtin call may go on in
+   compiled code, so the machine and the source have to be the same fetches apart after it too. `ArrivalsOk` is
    strictly weaker than the one-process premise it replaced (`Runtime.OneProcess.arrivalsOk`;
    `Runtime.arrivalWitness_not_oneProcess`: a runtime that delivers a message satisfies it), and
    `f0_end_to_end` takes it too (lead 12-15 16:36). It holds of a runtime that delivers an exit
@@ -330,7 +337,11 @@ Reservations, each with its row:
    there is no observable runtime event (CodeQuiet + CERT-RT-RELOCS + THUNK-RETURN's trace equality
    rule out an `otherEvent` at a thunk entry); a non-degenerate instance comes only once send /
    receive / apply-to-export enter the certified set (F2, funs / apply): OPEN COHERENT-NONDEGENERATE; Raise / grow rows have no Lean witness: ABI-ROWS-NONDEGENERATE, covered by SF's
-   machev-probe on real runs).
+   machev-probe on real runs). For the CUT half, on the object the driver writes for `r10.beam` with
+   `--certified --cut-switch`: `premises_r10` (`Top/R10/CutObject.lean`: `LoadsImage` and
+   `FetchCommuteAtBoot` together, and a call that boots) and `premises_r10_live`
+   (`Top/R10/CutObjectLive.lean`: the same under a runtime whose yield and packed resolver return). What no
+   compiled example shows yet is counted: `CSR-SAVESLOT-NONDEGENERATE` and `ABI-ROWS-NONDEGENERATE`.
 9. **Real-object evidence of the certified run.** `CertifiedRun` on a real object rests on
    F0-RUN-TRACE (`RunTrace.compiled`, checked out of the kernel by `f0-rundata.sh --check`: the
    extracted loops do not reduce in the kernel); premises 2–8 of `Stmt.nativeMachEv` have
