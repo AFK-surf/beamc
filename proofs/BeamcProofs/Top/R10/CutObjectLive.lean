@@ -14,7 +14,8 @@ Here the same object, the one the production driver writes for `r10.beam` with `
 * at its five `beamrt_yield_thunk` calls (74, 159, 220, 282 and 361) the process is suspended and resumed.
 
 `premises_r10_live`: that one model satisfies every premise `Stmt.endToEndCut` puts on the runtime, a call the headline
-covers boots, and at an entry of each kind the runtime returns, raises or resumes and the instance does not stop. So
+covers boots, and at an entry of each kind, with the call's return address on the stack, the runtime returns, raises or
+resumes at the op after the call and the instance does not stop. So
 `THUNK-RETURN`'s returning branch is satisfiable on a CUT object, for every program the object describes
 (`CutObjectProg.progOfImage_r10` gives one).
 
@@ -138,49 +139,82 @@ theorem r10_boots_live : ∃ native, modelR10Live.boot objR10 callF process0 nat
 /-- The packed MFA of `erlang:get_module_info/1` (`m | f << 16 | arity << 32`, atoms 25 and 39). -/
 def gmiKeyR10 : BitVec 64 := BitVec.ofNat 64 (25 + 39 * 65536 + 4294967296)
 
-/-- `s` at the thunk entry of the relocation at 260 (`module_info/0`'s call), with this object's key. -/
-noncomputable def atGmi (s : X86St) : X86St :=
-  { s with pc := externPc 260, r := Function.update s.r 6 gmiKeyR10 }
+/-- The aligned words of `gmiState`: at `rsp` the return address of the call at 260, `ctx.heap_limit` (`ctx + 0x08`) a
+page above the heap top `0`, `arg` in `x_regs[0]` (`ctx + 0x68`), every other word `nil`. -/
+def gmiWords (arg : BitVec 64) (a : Nat) : BitVec 64 :=
+  if a = spAt then BitVec.ofNat 64 264
+  else if a = ctxBase + 0x08 then BitVec.ofNat 64 4096
+  else if a = ctxBase + 0x68 then arg
+  else BitVec.ofNat 64 termNil.toNat
 
-theorem atGmi_key (s : X86St) : (atGmi s).r 6 = gmiKeyR10 := by
-  change Function.update s.r 6 gmiKeyR10 6 = _
-  rw [Function.update_self]
+/-- The thunk entry of the relocation at 260 (`module_info/0`'s call): the key in `rsi`, the call's return address 264
+at `rsp`, `arg` as the argument. -/
+noncomputable def gmiState (arg : BitVec 64) : X86St :=
+  { pc := externPc 260,
+    r := fun i => if i = 4 then BitVec.ofNat 64 spAt else if i = 6 then gmiKeyR10
+      else if i = 15 then BitVec.ofNat 64 ctxBase else 0,
+    flags := ⟨none, none, none, none, none⟩,
+    mem := wordMem (gmiWords arg) }
 
-theorem atGmi_reg (s : X86St) {i : Nat} (h : i ≠ 6) : (atGmi s).r i = s.r i := by
-  change Function.update s.r 6 gmiKeyR10 i = _
-  rw [Function.update_of_ne h]
+theorem gmiState_ctx (arg : BitVec 64) (o : Nat) (ho : o < 0x100) (al : o % 8 = 0) :
+    (gmiState arg).mem.read64 ((gmiState arg).r 15 + BitVec.ofNat 64 o) = gmiWords arg (ctxBase + o) := by
+  have e : ((gmiState arg).r 15 + BitVec.ofNat 64 o).toNat = ctxBase + o := by
+    change (BitVec.ofNat 64 ctxBase + BitVec.ofNat 64 o).toNat = _
+    simp only [BitVec.toNat_add, BitVec.toNat_ofNat, ctxBase]
+    omega
+  change (wordMem (gmiWords arg)).read64 _ = _
+  rw [read64_wordMem _ _ (by rw [e]; unfold ctxBase; omega), e]
 
-theorem atGmi_live {s : X86St} (h : ∃ v, FullRepr emptyView (s.mem.read64 (x0Addr (s.r 15))) v ∧ HeapRoom s) :
-    Live objR10 (atGmi s) := by
+theorem gmiState_arg (arg : BitVec 64) :
+    (gmiState arg).mem.read64 (x0Addr ((gmiState arg).r 15)) = arg := by
+  change (gmiState arg).mem.read64 ((gmiState arg).r 15 + BitVec.ofNat 64 0x68) = _
+  rw [gmiState_ctx arg 0x68 (by decide) (by decide)]
+  unfold gmiWords
+  rw [if_neg (by decide), if_neg (by decide), if_pos rfl]
+
+theorem gmiState_live {arg : BitVec 64} {v : FullVal} (h : FullRepr emptyView arg v) : Live objR10 (gmiState arg) := by
   refine ⟨⟨260, rfl, ⟨260#u32, "beamrt_apply_mfa_packed_thunk", .X86PcRel32, (-4)#i64⟩,
-    List.mem_of_getElem? (i := 6) rfl, rfl, rfl, rfl, rfl⟩, ?_, ?_⟩
-  · have h6 : (atGmi s).r 6 = gmiKeyR10 := atGmi_key s
+    List.mem_of_getElem? (i := 6) rfl, rfl, rfl, rfl, rfl⟩, ?_, v, ?_, ?_⟩
+  · have h6 : (gmiState arg).r 6 = gmiKeyR10 := rfl
     have hm : mfaMod gmiKeyR10 = 25 := by unfold mfaMod gmiKeyR10; simp
     have hf : mfaFun gmiKeyR10 = 39 := by unfold mfaFun gmiKeyR10; simp
     have ha : mfaArity gmiKeyR10 = 1 := by unfold mfaArity gmiKeyR10; simp
     rw [h6, IsGmi, hm, hf, ha]
     exact ⟨rfl, rfl, rfl⟩
-  · have h15 : (atGmi s).r 15 = s.r 15 := atGmi_reg s (by decide)
-    have h13 : (atGmi s).r 13 = s.r 13 := atGmi_reg s (by decide)
-    obtain ⟨v, r, room⟩ := h
-    refine ⟨v, ?_, ?_⟩
-    · rw [h15]; exact r
-    · unfold HeapRoom at room ⊢
-      rw [h13, h15]; exact room
+  · rw [gmiState_arg]; exact h
+  · refine room_of (by simp [gmiState]) ?_
+    change (gmiState arg).mem.read64 ((gmiState arg).r 15 + BitVec.ofNat 64 0x08) = _
+    rw [gmiState_ctx arg 0x08 (by decide) (by decide)]
+    unfold gmiWords
+    rw [if_neg (by decide), if_pos rfl]
+
+/-- **The return is the call's**: whatever the BIF answers, the runtime's return pops 264, the op after the call, where
+the object has a stack-map row. -/
+theorem gmiState_next (arg : BitVec 64) (out : BifOutcome) :
+    (popRet 672 (gmiState arg) out).pc = 264 ∧ (objR10.stackMap 264).isSome = true := by
+  refine ⟨?_, by decide +kernel⟩
+  change ((wordMem (gmiWords arg)).read64 (BitVec.ofNat 64 spAt)).toNat = 264
+  have e : (BitVec.ofNat 64 spAt).toNat = spAt := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by unfold spAt stackEnd; omega)
+  have w : gmiWords arg spAt = BitVec.ofNat 64 264 := if_pos rfl
+  rw [read64_wordMem _ _ (by rw [e]; unfold spAt stackEnd; omega), e]
+  exact (congrArg BitVec.toNat w).trans (by decide)
+
+/-- The argument `[]`, on which the BIF answers. -/
+noncomputable def liveStateR10 : X86St := gmiState (BitVec.ofNat 64 termNil.toNat)
+
+/-- The argument `0`, on which it raises. -/
+noncomputable def raiseStateR10 : X86St := gmiState (BitVec.ofNat 64 (encodeSmall 0).toNat)
 
 /-- **The call returns**: from `module_info/0`'s call, with `[]` in `x_regs[0]`, a native edge to the return with
 `[{ok, <<"x">>}]`, and no stop. -/
 theorem returns_r10 :
     ∃ out, EventEdge (x86LTSR objR10.text objR10.relocs dataAddr) abiR10Live runtimeR10Live
-        (x86RedsBackend objR10.text) objR10.redsSites ⟨atGmi liveState, ()⟩ out
-        ⟨popRet 672 (atGmi liveState) (.returned F0.NestedResult.gmiResult), ()⟩ ∧
-      ¬ abiR10Live.failStopAt (atGmi liveState) := by
-  have hl : Live objR10 (atGmi liveState) := atGmi_live liveState_live.2.2
-  have hw : (atGmi liveState).mem.read64 (x0Addr ((atGmi liveState).r 15)) =
-      BitVec.ofNat 64 termNil.toNat := by
-    have h15 : (atGmi liveState).r 15 = liveState.r 15 := atGmi_reg liveState (by decide)
-    rw [h15]
-    exact liveState_arg
+        (x86RedsBackend objR10.text) objR10.redsSites ⟨liveStateR10, ()⟩ out
+        ⟨popRet 672 liveStateR10 (.returned F0.NestedResult.gmiResult), ()⟩ ∧
+      ¬ abiR10Live.failStopAt liveStateR10 := by
+  have hl : Live objR10 liveStateR10 := gmiState_live fullRepr_nil
+  have hw : liveStateR10.mem.read64 (x0Addr (liveStateR10.r 15)) = BitVec.ofNat 64 termNil.toNat := gmiState_arg _
   have hout : gmiOut hl.2.2.choose = .returned F0.NestedResult.gmiResult := by
     rw [choose_nil hl hw]; rfl
   obtain ⟨out, edge, quiet⟩ := edge_of_live (dataAddr := dataAddr) (xr := 672) (ends := noEnds) liveRt_r10 hl
@@ -190,15 +224,13 @@ theorem returns_r10 :
 /-- **The call raises**: the same entry with `0` in `x_regs[0]`, a native edge to the return with `error:badarg`. -/
 theorem raises_r10 :
     ∃ out, EventEdge (x86LTSR objR10.text objR10.relocs dataAddr) abiR10Live runtimeR10Live
-        (x86RedsBackend objR10.text) objR10.redsSites ⟨atGmi raiseState, ()⟩ out
-        ⟨popRet 672 (atGmi raiseState) (.raised badargExc), ()⟩ ∧
-      ¬ abiR10Live.failStopAt (atGmi raiseState) := by
-  have hl : Live objR10 (atGmi raiseState) := atGmi_live raiseState_live.2.2
-  have hw : (atGmi raiseState).mem.read64 (x0Addr ((atGmi raiseState).r 15)) =
-      BitVec.ofNat 64 (encodeSmall 0).toNat := by
-    have h15 : (atGmi raiseState).r 15 = raiseState.r 15 := atGmi_reg raiseState (by decide)
-    rw [h15]
-    exact raiseState_arg
+        (x86RedsBackend objR10.text) objR10.redsSites ⟨raiseStateR10, ()⟩ out
+        ⟨popRet 672 raiseStateR10 (.raised badargExc), ()⟩ ∧
+      ¬ abiR10Live.failStopAt raiseStateR10 := by
+  have hl : Live objR10 raiseStateR10 :=
+    gmiState_live (v := .int 0) (fullRepr_small (by unfold IsFixnum fixMin fixMax; norm_num))
+  have hw : raiseStateR10.mem.read64 (x0Addr (raiseStateR10.r 15)) = BitVec.ofNat 64 (encodeSmall 0).toNat :=
+    gmiState_arg _
   have hout : gmiOut hl.2.2.choose = .raised badargExc := by
     rw [choose_zero hl hw]; rfl
   obtain ⟨out, edge, quiet⟩ := edge_of_live (dataAddr := dataAddr) (xr := 672) (ends := noEnds) liveRt_r10 hl
@@ -230,26 +262,33 @@ theorem yields_r10 :
 
 /-- **`CUT-WITNESS`, the object under a runtime that returns**: one model of the object the driver writes for `r10.beam`
 with `--certified --cut-switch` satisfies every premise `Stmt.endToEndCut` puts on the runtime, boots a call the headline
-covers, and does return: from an `apply_mfa_packed` call with a value and with an exception, and from a yield. -/
+covers, and does return, to the op after the call: from an `apply_mfa_packed` call with a value and with an exception, and
+from a yield. -/
 theorem premises_r10_live :
     General.LoadsImageX86 (obj := objR10) modelR10Live objR10.funs bootRetBV noLiterals ∧
       General.FetchCommuteAtBoot (obj := objR10) modelR10Live ∧
       BootArgs objR10.funs callF.args process0 ∧
       (∃ native, modelR10Live.boot objR10 callF process0 native) ∧
       (∃ out, EventEdge (x86LTSR objR10.text objR10.relocs dataAddr) abiR10Live runtimeR10Live
-        (x86RedsBackend objR10.text) objR10.redsSites ⟨atGmi liveState, ()⟩ out
-        ⟨popRet 672 (atGmi liveState) (.returned F0.NestedResult.gmiResult), ()⟩) ∧
+        (x86RedsBackend objR10.text) objR10.redsSites ⟨liveStateR10, ()⟩ out
+        ⟨popRet 672 liveStateR10 (.returned F0.NestedResult.gmiResult), ()⟩) ∧
+      (popRet 672 liveStateR10 (.returned F0.NestedResult.gmiResult)).pc = 264 ∧
       (∃ out, EventEdge (x86LTSR objR10.text objR10.relocs dataAddr) abiR10Live runtimeR10Live
-        (x86RedsBackend objR10.text) objR10.redsSites ⟨atGmi raiseState, ()⟩ out
-        ⟨popRet 672 (atGmi raiseState) (.raised badargExc), ()⟩) ∧
+        (x86RedsBackend objR10.text) objR10.redsSites ⟨raiseStateR10, ()⟩ out
+        ⟨popRet 672 raiseStateR10 (.raised badargExc), ()⟩) ∧
+      (popRet 672 raiseStateR10 (.raised badargExc)).pc = 264 ∧
       EventEdge (x86LTSR objR10.text objR10.relocs dataAddr) abiR10Live runtimeR10Live
         (x86RedsBackend objR10.text) objR10.redsSites ⟨yieldStateR10, ()⟩ [.evGcSafepoint 0]
         ⟨yieldRet yieldStateR10, ()⟩ ∧
-      ¬ abiR10Live.failStopAt (atGmi liveState) ∧ ¬ abiR10Live.failStopAt (atGmi raiseState) ∧
+      (yieldRet yieldStateR10).pc = 78 ∧
+      ((objR10.stackMap 264).isSome = true ∧ (objR10.stackMap 78).isSome = true) ∧
+      ¬ abiR10Live.failStopAt liveStateR10 ∧ ¬ abiR10Live.failStopAt raiseStateR10 ∧
       ¬ abiR10Live.failStopAt yieldStateR10 := by
   obtain ⟨o1, e1, f1⟩ := returns_r10 (dataAddr := dataAddr)
   obtain ⟨o2, e2, f2⟩ := raises_r10 (dataAddr := dataAddr)
-  obtain ⟨e3, -, -, f3⟩ := yields_r10 (dataAddr := dataAddr)
-  exact ⟨loadsImage_r10Live, fetchCommute_r10Live, callF_covered, r10_boots_live, ⟨o1, e1⟩, ⟨o2, e2⟩, e3, f1, f2, f3⟩
+  obtain ⟨e3, p3, m3, f3⟩ := yields_r10 (dataAddr := dataAddr)
+  exact ⟨loadsImage_r10Live, fetchCommute_r10Live, callF_covered, r10_boots_live, ⟨o1, e1⟩,
+    (gmiState_next _ _).1, ⟨o2, e2⟩, (gmiState_next _ _).1, e3, p3,
+    ⟨(gmiState_next 0 (.raised badargExc)).2, m3⟩, f1, f2, f3⟩
 
 end BeamcProofs.Top.R10.CutObjectLive
