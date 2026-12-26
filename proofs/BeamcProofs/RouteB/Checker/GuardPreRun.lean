@@ -633,7 +633,7 @@ structure BifKeys (P : WProg World) : Prop where
 
 /-- **GUARD-PRE at the runtime symbols whose row asks something of the calling state** (named premise): `BifCmp`,
 whose case `CmpOperandsRun.rtPre_bifCmp` proves (TERMCMP-OPERAND-WORDS), `MakeFun`, whose case
-`MakeFunPreRun.rtPre_makeFun` proves, and the other symbols not admitted yet. -/
+`MakeFunPreRun.rtPre_makeFun` proves, and the symbols that are not admitted. -/
 def RtPre (P : WProg World) (σ0 : State World) (s0 : MachEv.State World) : Prop :=
   ∀ (τ : Traj (edgeW P abiReal) s0) n, InLen τ.len n → (τ.st n).outcome = .running → SoFar σ0 τ → FollowedTo σ0 τ n →
     ∀ sym, sym ≠ .Yield → sym ≠ .GcAlloc → sym ≠ .Raise → sym ≠ .RecvPeek → sym ≠ .RecvWait →

@@ -198,10 +198,15 @@ theorem calls {g k : Nat} {f n : U32} (h : prog.opAt g k = some (.CallFunc f n))
   exact m.1
 
 theorem rtCalls {g k : Nat} {s : beamc_core.mach.RtSym} {sp : U32} (h : prog.opAt g k = some (.CallRt s sp)) :
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp := by
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun := by
   have m := op_mem h
   simp [gOps, fOps] at m
   rcases m with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp
+
+theorem noMakeFun (g k : Nat) (sp : U32) : prog.opAt g k ≠ some (.CallRt .MakeFun sp) := by
+  intro h
+  have m := op_mem h
+  simp [gOps, fOps] at m
 
 /-! ## The exports -/
 
@@ -335,7 +340,9 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
   owes_of (rd := runData prog) (names := low.atom_table.val) accepted linked A (CutCallers.ulensOf_ok prog)
     (progStat A) ⟨Nat.le_refl _, fun i n h => (atomNames i n h).symm⟩ (bifKeys_of linked A rfl atomNames)
     (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl atomNames)
-    bifLink (fun _ _ _ _ h => rtCalls h) s0 σ0 b Runtime.arrivalWitness_fetchCommute
+    bifLink
+    (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noMakeFun)
+    (fun _ _ _ _ h => rtCalls h) s0 σ0 b Runtime.arrivalWitness_fetchCommute
 
 end Owes
 

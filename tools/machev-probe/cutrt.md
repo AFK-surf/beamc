@@ -72,18 +72,18 @@ Two things are **not measured on a certified image**:
 | entry | the build refuses a function that needs it for |
 |---|---|
 | `GcAlloc` | an instruction outside the allowlist (`narrow:instr`); the model has its relocation (#2390). With `--cut-switch` the selection check accepts the function itself |
-| `MakeFun` | a relocation to the entry's thunk that the machine model does not have (`unmodeled_relocs`), and an instruction outside the allowlist (`narrow:instr`; `cutfun.erl` is refused there). With `--cut-switch` the selection check accepts the function itself |
+| `MakeFun` | on that run, the relocation, and an instruction outside the allowlist (`narrow:instr`). Since then both are admitted; see below |
 | `ApplyFun`, `ApplyMfa`, `BifAdd`, `BifSub`, `BifMul`, `RecvPeek`, `RecvNext`, `RecvWait`, `RecvRemove`, `Prim`, `BsStartMatch`, `BsMatch` | the relocation, and with `--cut-switch` no certificate for the call (`no-cert:op:CallRt`) |
 | `Send`, `FlatMapPut1`, `FlatMapGet1` | the relocation, and with `--cut-switch` no certificate (`check_mach:END`, `native-thunk`) |
 | `BifDiv`, `BifRem` | nothing: no instruction of the compiler calls them (`div` and `rem` go through `CallBifDirect`) |
 | `BifCmp` | strict only: `linear_check` refuses `cutcmp.erl` (`CallDirect`), and a function that compares by itself (`Prim`) |
 | `GrowStack`, `Yield` | strict only: `linear_check` refuses `cutrows.erl` (`Prim`) and, for `GrowStack`, `cutheap.erl` (`CallDirect`) |
 
-**`MakeFun` is not measured on a certified image yet.** `cutfun.erl` makes local funs and never calls one; `b2-census` finds
-nothing in it to refuse but `MakeFun` and the `test_heap` that reserves the fun's words. A build that takes it is measured
-without a change here: C16 compares each fun with its row in the image's own table of local funs and its arity with the
-parameters of its x-entry's symbol (`funtab-extract.py`), and a fun it did not decide, or did not compare, or a call of
-`MakeFun` that did not return, makes the program not measured (exit 2; `test_cutrt.py`).
+**`MakeFun` is admitted with `--cut-switch` and was not on the run above, which has no measurement of it.** `cutfun.erl`
+makes local funs and never calls one; the `--cut-switch` build has to take it, the strict one refuses it. C16 compares each
+fun with its row in the image's own table of local funs and its arity with the parameters of its x-entry's symbol
+(`funtab-extract.py`), and a fun it did not decide, or did not compare, or a call of `MakeFun` that did not return, makes the
+program not measured (exit 2; `test_cutrt.py`).
 
 `cutrt.sh` prints the reasons line by line (`census.tsv`) and fails when an entry is neither called nor refused, so a build
 that starts to take one of these functions makes the run ask for a program here.

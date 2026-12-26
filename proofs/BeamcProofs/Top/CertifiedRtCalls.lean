@@ -8,8 +8,8 @@ import BeamcProofs.Top.NativeFinish
 /-!
 # The certified runtime callees (G4-try)
 
-`certifiedRtName_seven`: a certified runtime callee (`CertifiedRtName`, E1, CERT-RT-RELOCS) is the symbol of `Yield`,
-`GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack` or `BifCmp`, the admitted rows of `RT_ENTRIES`. So a `CallRt`
+`certifiedRtName_eight`: a certified runtime callee (`CertifiedRtName`, E1, CERT-RT-RELOCS) is the symbol of `Yield`,
+`GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`, `BifCmp` or `MakeFun`, the admitted rows of `RT_ENTRIES`. So a `CallRt`
 of a program the certified validator accepts is one of the admitted rows' (`CutRtOps.rt_op_of_layout`).
 -/
 
@@ -26,15 +26,15 @@ open BeamcProofs.Ssa (bind_eq_ok)
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
 /-- **The certified runtime callees are exactly Yield, GcAlloc, Raise, CallBifDirect,
-ApplyMfaPacked, GrowStack and BifCmp** (Fable P2 on #1652; GrowStack since STACK-EXIT closed, GcAlloc since
+ApplyMfaPacked, GrowStack, BifCmp and MakeFun** (Fable P2 on #1652; GrowStack since STACK-EXIT closed, GcAlloc since
 GCALLOC-NOT-INSTANTIATED closed): the admitted rows of the extracted `RT_ENTRIES`, fixed here in a
 hand-written statement, so a PR that admits another thunk changes this theorem (and so a Lean
 statement), not only a Rust bit. -/
-theorem certifiedRtName_seven {nm : Str} (h : CertifiedRtName nm) :
+theorem certifiedRtName_eight {nm : Str} (h : CertifiedRtName nm) :
     ∃ nt ∈ [abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.GcAlloc,
         abi_names.native_thunk.NativeThunk.Raise, abi_names.native_thunk.NativeThunk.CallBifDirect,
         abi_names.native_thunk.NativeThunk.ApplyMfaPacked, abi_names.native_thunk.NativeThunk.GrowStack,
-        abi_names.native_thunk.NativeThunk.BifCmp],
+        abi_names.native_thunk.NativeThunk.BifCmp, abi_names.native_thunk.NativeThunk.MakeFun],
       ∃ (id : Std.U32) (symbol : Str), abi_names.native_thunk.NativeThunk.func_id nt = ok id ∧
         abi_names.native_thunk.NativeThunk.func_symbol id = ok (some symbol) ∧
         symbol.val = nm.val := by
