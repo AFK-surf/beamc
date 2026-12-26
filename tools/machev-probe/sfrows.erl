@@ -208,7 +208,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -361,6 +361,36 @@ bothered(N) ->
 length_loop(L) ->
     _ = id(length(L)),
     length_loop(L).
+%% the ones after them, in the same way: '--'/2, bsl/2, bsr/2, div/2, maps:merge/2, lists:keymember/3, binary_to_list/1
+%% and list_to_binary/1
+bif_direct_rows9() ->
+    L = mk(3000, []), M = mk(3000, id(improper)), R = mk(3000, [{id(k), 7}]),
+    Wide = id(1) bsl 200000, A = numbers(1, 300, #{}), B = numbers(200, 500, #{}),
+    Bin = binary:copy(id(<<"abcdefgh">>), 1000), Bytes = [I band 127 || I <- L] ++ [I band 127 || I <- L],
+    Fs = [fun() -> length(subtract_tail(L, id([7, x]))) end, fun() -> subtract_tail(M, id([7])) end,
+          fun() -> bsl_tail(Wide, id(65)) =:= id(1) bsl id(200065) end, fun() -> bsl_tail(id(a), id(1)) end,
+          fun() -> bsr_tail(-Wide, id(65)) =:= -(id(1) bsl id(199935)) end, fun() -> bsr_tail(id(1), id(a)) end,
+          fun() -> div_tail(id(1) bsl 40000, id(-(1 bsl 20000))) =:= -(id(1) bsl id(20000)) end, fun() -> div_tail(Wide, id(0)) end,
+          fun() -> map_size(merge_tail(A, B)) end, fun() -> merge_tail(A, id([])) end,
+          fun() -> keymember_tail(id(k), 1, R) end, fun() -> keymember_tail(id(none), 1, M) end,
+          fun() -> length(binary_to_list_tail(Bin)) end, fun() -> binary_to_list_tail(id(a)) end,
+          fun() -> byte_size(list_to_binary_tail(Bytes)) end, fun() -> list_to_binary_tail(M) end],
+    Alone = [few_reductions(F) || F <- Fs],
+    Me = self(),
+    {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
+    Bothered = [few_reductions(F) || F <- Fs],
+    receive {'DOWN', Mon, process, S, normal} -> ok end,
+    {bif_direct_rows9, Alone, Bothered =:= Alone, bothered(0)}.
+numbers(I, N, M) when I > N -> M;
+numbers(I, N, M) -> numbers(I + 1, N, M#{I => {I}}).
+subtract_tail(A, B) -> A -- B.
+bsl_tail(A, B) -> A bsl B.
+bsr_tail(A, B) -> A bsr B.
+div_tail(A, B) -> A div B.
+merge_tail(A, B) -> maps:merge(A, B).
+keymember_tail(K, N, L) -> lists:keymember(K, N, L).
+binary_to_list_tail(B) -> binary_to_list(B).
+list_to_binary_tail(L) -> list_to_binary(L).
 append_tail(A, B) -> A ++ B.
 member_tail(X, L) -> lists:member(X, L).
 reverse_tail(L, T) -> lists:reverse(L, T).
