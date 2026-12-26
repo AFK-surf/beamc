@@ -2792,7 +2792,9 @@ impl Emitter<'_, '_> {
 
 fn recv_wait_ignores_messages(f: &SsaFunction, start: usize) -> bool {
     let mut block = start;
-    for _ in 0..16 {
+    // A chain of jumps that has not come back after `f.blocks.len()` steps runs in a cycle
+    // without `start`.
+    for _ in 0..f.blocks.len() {
         if f.blocks[block]
             .instrs
             .iter()
@@ -3092,6 +3094,44 @@ impl Emitter<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clauseless `receive after T` is recognised whatever the length of the jump chain from its
+    /// wait back to it; a chain through a `RecvPeek`, or one that never comes back, is not one.
+    #[test]
+    fn a_clauseless_wait_is_found_along_any_jump_chain() {
+        // blocks 0 -> 1 -> .. -> n-1 -> `last`, a peek in block `peek`
+        let chain = |n: u32, last: u32, peek: Option<u32>| SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 0,
+            conv: ssa::CallConv::Boxed,
+            param_types: vec![],
+            ret_types: vec![ssa::ValType::Term],
+            val_types: vec![ssa::ValType::Term, ssa::ValType::Bool],
+            blocks: (0..n)
+                .map(|i| ssa::SsaBlock {
+                    id: BlockId(i),
+                    params: vec![],
+                    instrs: if peek == Some(i) {
+                        vec![SsaInstr::RecvPeek { dst: ValId(0), has_msg: ValId(1) }]
+                    } else {
+                        vec![]
+                    },
+                    term: SsaTerm::Jump {
+                        target: BlockId(if i + 1 == n { last } else { i + 1 }),
+                        args: vec![],
+                    },
+                })
+                .collect(),
+        };
+        for n in [1, 2, 16, 17, 40] {
+            assert!(recv_wait_ignores_messages(&chain(n, 0, None), 0), "{n} blocks");
+        }
+        assert!(!recv_wait_ignores_messages(&chain(40, 0, Some(39)), 0));
+        assert!(!recv_wait_ignores_messages(&chain(40, 0, Some(0)), 0));
+        assert!(!recv_wait_ignores_messages(&chain(40, 1, None), 0));
+    }
 
     #[test]
     fn stack_growth_propagates_through_frameless_tail_calls() {

@@ -7150,7 +7150,9 @@ fn recv_wait_ignores_messages(f: &SsaFunction, start_b: usize) -> bool {
     let mut steps = 0usize;
     let mut loops_without_peek = false;
     let mut done = false;
-    while !done && steps < 16 {
+    // A chain of jumps that has not come back after `f.blocks.len()` steps runs in a cycle
+    // without `start_b`.
+    while !done && steps < f.blocks.len() {
         steps += 1;
         match &f.blocks[cur].term {
             SsaTerm::Jump { target, .. } => {
@@ -12161,6 +12163,44 @@ mod peephole;
 #[cfg(test)]
 mod reg_effect_tests {
     use super::*;
+
+    /// A clauseless `receive after T` is recognised whatever the length of the jump chain from its
+    /// wait back to it; a chain through a `RecvPeek`, or one that never comes back, is not one.
+    #[test]
+    fn a_clauseless_wait_is_found_along_any_jump_chain() {
+        // blocks 0 -> 1 -> .. -> n-1 -> `last`, a peek in block `peek`
+        let chain = |n: u32, last: u32, peek: Option<u32>| SsaFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 1,
+            arity: 0,
+            conv: crate::ssa::CallConv::Boxed,
+            param_types: Vec::new(),
+            ret_types: alloc::vec![ValType::Term],
+            val_types: alloc::vec![ValType::Term, ValType::Bool],
+            blocks: (0..n)
+                .map(|i| SsaBlock {
+                    id: BlockId(i),
+                    params: Vec::new(),
+                    instrs: if peek == Some(i) {
+                        alloc::vec![SsaInstr::RecvPeek { dst: ValId(0), has_msg: ValId(1) }]
+                    } else {
+                        Vec::new()
+                    },
+                    term: SsaTerm::Jump {
+                        target: BlockId(if i + 1 == n { last } else { i + 1 }),
+                        args: Vec::new(),
+                    },
+                })
+                .collect(),
+        };
+        for n in [1, 2, 16, 17, 40] {
+            assert!(recv_wait_ignores_messages(&chain(n, 0, None), 0), "{n} blocks");
+        }
+        assert!(!recv_wait_ignores_messages(&chain(40, 0, Some(39)), 0));
+        assert!(!recv_wait_ignores_messages(&chain(40, 0, Some(0)), 0));
+        assert!(!recv_wait_ignores_messages(&chain(40, 1, None), 0));
+    }
 
     #[test]
     fn implicit_scratch_effects_match_the_encoders() {
