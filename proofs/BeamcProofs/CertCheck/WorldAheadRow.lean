@@ -251,7 +251,7 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
       obtain ⟨vm, vf, rm, rf, h⟩ := h
       split at h
       · split at h
-        · exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, _, ⟨rm, rf, rfl⟩, c⟩
+        · exact (resolveMfa_world h.2).imp id fun c => .inr ⟨_, _, _, ⟨rm, rf, rfl⟩, c⟩
         · exact .inl h.2.1
       · exact .inl h.2.1
   | applyFun exportOf =>

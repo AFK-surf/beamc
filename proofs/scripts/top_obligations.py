@@ -621,7 +621,7 @@ E2E_SPLITS = {
                      "functions (stF0.mach); xret the run's beamc_xret offset (RunData xretOffF0); entryRet the "
                      "parameter er, supplied by META-RT (F0-HAND-WITNESS, R-RT-BOOT-RET); retAddr from the run's steps "
                      "(RetAddr.lean, F0-RETADDR-BYTES); literals the parameter lits, f0_end_to_end's own "
-                     "constant data (the one _booting names); funcAt, bifOfKey, consts are the model's own "
+                     "constant data (the one _booting names); funcAt, bifOfKey, bifFirst, consts are the model's own "
                      "choices (F0-HAND-WITNESS, F0_HOP_PREMISES comment)"},
             "cert": {"BeamcProofs.Sim.F0.WitnessStF0.certS": "the run's lowered program (pS = loweredProgram stF0.optimized stF0.low); "
                      "the certificate fcA / fcB / fcC is modelled: F0-HAND-WITNESS (1)"},
