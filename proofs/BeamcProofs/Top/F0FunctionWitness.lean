@@ -23,7 +23,7 @@ theorem f0Function_of_real {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLif
     (few : real.beam.modules.val.length ≤ 2 ^ 32 - 1) :
     ∀ (fid : Nat) info m, real.plan.ctx.funcs.val[fid]? = some info →
       real.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info :=
-  LiftFuncRows.f0Function_of_ranges real.prepares allowed ranges few
+  LiftFuncRows.f0Function_of_ranges real.prepares (fun m mem ins inside => .inl (allowed m mem ins inside)) ranges few
 
 end LiftHopGeneric
 

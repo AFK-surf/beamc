@@ -66,14 +66,16 @@ def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
     f.val_types.val[d.val]? = some .Term
 
-/-- **NIFSTART-EMIT** and comparison rows: every primitive row a function keeps is the `-nifs` stub's
+/-- **NIFSTART-EMIT**, comparison and test rows: every primitive row a function keeps is the `-nifs` stub's
 query (`CoreToFullSsa.NifStartQuery`: `NifStart` on three operands, no exception edge, one destination
-`boolRep` reads) or a comparison with no exception edge (the lift of `is_eq_exact`), `check_narrow`'s
+`boolRep` reads), a comparison with no exception edge (the lift of `is_eq_exact`) or a type, arity or
+tagged-tuple test into one `Bool` (`CoreToFullSsa.TestRow`), `check_narrow`'s
 `refused_instr` (`nif_query_row`, `cmp_row_ok`). -/
 def PrimRows (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
     BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
-      CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨ ((∃ k, op = .Cmp k) ∧ exc = none)
+      CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨ ((∃ k, op = .Cmp k) ∧ exc = none) ∨
+        CoreToFullSsa.TestRow f (.Prim d op args exc)
 
 /-- Every comparison row (`Prim Cmp`, the lift of `is_eq_exact`) with no exception edge writes one
 `Bool` value (the narrow build's fail-closed check `cmp_row_ok`). -/
@@ -141,7 +143,8 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       f.val_types.val[d.val]? = some .Term ∧ (link.literal id.val).isSome)
     (prims : ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
-        CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨ ((∃ k, op = .Cmp k) ∧ exc = none))
+        CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨ ((∃ k, op = .Cmp k) ∧ exc = none) ∨
+          CoreToFullSsa.TestRow f (.Prim d op args exc))
     (cmps : ∀ b ∈ f.blocks.val, ∀ dsts k args,
       BeamcCore.Opt.ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
       ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool)
@@ -154,10 +157,12 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
     have emit := (rows b member).1 ins inside
     cases ins
     case Prim d op args exc =>
-      rcases prims b member d op args exc inside with query | ⟨⟨k, rfl⟩, rfl⟩
+      rcases prims b member d op args exc inside with query | ⟨⟨k, rfl⟩, rfl⟩ | test
       · exact .inr (.inl query)
       · obtain ⟨dd, hd, ty⟩ := cmps b member d k args inside
         exact .inr (.inr (.inl (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty])))
+      · exact .inr (.inr (.inr (.inr test)))
+    case MakeCons d head tail => exact .inr (.inr (.inr (.inl trivial)))
     all_goals refine .inl ?_
     all_goals try simp only [LiftF0Compact.F0Emit] at emit
     all_goals try simp only [CoreToFullSsa.RefInstr]
