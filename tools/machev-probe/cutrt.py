@@ -143,9 +143,12 @@ def gc_not_decided(check, calls, returns, collected, sample=True):
 # program -> the builtins it is there to see the process switched out in; test_cutrt.py holds them against `ADMITTED`'s `suspends: true`
 SWITCHED = {"cutyield": ("erlang:++/2", "erlang:--/2", "erlang:length/1", "lists:member/2", "lists:keyfind/3", "lists:keymember/3", "lists:reverse/2",
                          "erlang:list_to_binary/1", "erlang:binary_to_list/1"),
-            "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1")}
+            "cutint": ("erlang:bsl/2", "erlang:bsr/2", "erlang:div/2", "erlang:integer_to_list/1"),
+            "cutlate": ("erlang:length/1",)}
 # such builtins that no program can call, and why (cutrt.md): no admitted instruction makes a map
 NOT_SWITCHED = {"maps:merge/2"}
+# the program in which one of them has to raise after that
+RAISES_LATE = "cutlate"
 
 
 def yields_not_decided(program, check, calls, returns):
@@ -170,9 +173,18 @@ def yields_not_decided(program, check, calls, returns):
     return out + saved_undecided(check, c)
 
 
+def raised_late(e, non_value):
+    """Whether this direct builtin call raised (it returned THE_NON_VALUE) and the process was switched out in it."""
+    if e["callee"] != "thunk.bifDirect" or e["post"] is None or e["post"]["regs"]["rax"] != non_value:
+        return False
+    was, now = (e[k]["rt"]["context_switches"] for k in ("pre", "post"))
+    return was != now
+
+
 def image(build, program, rows, d, src):
     names = {l.split()[-1] for l in subprocess.run(["nm", os.path.join(d, "symfile")], capture_output=True, text=True, check=True).stdout.splitlines()}
-    calls, returns, collected = collections.Counter(), collections.Counter(), 0
+    calls, returns, collected, late = collections.Counter(), collections.Counter(), 0, 0
+    non_value = int(json.load(open(os.path.join(HERE, "rows.json")))["consts"]["theNonValue"], 0)
     for l in open(os.path.join(d, "events.jsonl")):
         e = json.loads(l)
         # the probe stops at the thunk and at the function it runs for Yield and Raise: the thunk's own call is no call of the image
@@ -180,6 +192,7 @@ def image(build, program, rows, d, src):
             calls[e["callee"]] += 1
             returns[e["callee"]] += e["post"] is not None
             collected += e["callee"] == "rt.GcAlloc" and bool((e["post"] or {}).get("c21_collected"))
+            late += program == RAISES_LATE and raised_late(e, non_value)
     check = open(os.path.join(d, "check.txt")).read()
     failed = {c: n for c, n in re.findall(r"^- (\S+)\s+events\s+\d+.*?hard-failures (\d+)", check, re.M)}
     row = callees()
@@ -195,7 +208,8 @@ def image(build, program, rows, d, src):
         print("cutrt: %s is there for %s, which it did not call" % (program, ", ".join(missing)), file=sys.stderr)
     undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(program, check, calls) + \
         gc_not_decided(check, calls, returns, collected, "rt.GcAlloc" in rows.split(",")) + yields_not_decided(program, check, calls, returns) + \
-        applies_not_decided(program, check, calls, returns, os.path.join(d, "gdb.log"))
+        applies_not_decided(program, check, calls, returns, os.path.join(d, "gdb.log")) + \
+        (["no builtin raised after the process was switched out in it"] if program == RAISES_LATE and not late else [])
     if undecided:
         print("cutrt: %s: not decided: %s" % (program, "; ".join(undecided)), file=sys.stderr)
     return 1 if missing or unjudged or undecided else 0

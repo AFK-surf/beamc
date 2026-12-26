@@ -166,6 +166,23 @@ for program, rows in ROWS.items():
                 rc = cutrt.image("cut", program, rows, d, NATIVE)
         if rc != want or (want and err.getvalue() != "cutrt: %s is there for thunk.applyMfaPacked, which it did not call\n" % program):
             print("FAIL %s that ends in %s: %d %r" % (program, name, rc, err.getvalue())); bad += 1
+# cutlate: the call that raises has to be the one the process was switched out in
+def call(rax, was, now, callee="thunk.bifDirect"):
+    return {"callee": callee, "site": "cut", "pre": {"rt": {"context_switches": was}}, "post": {"regs": {"rax": rax}, "rt": {"context_switches": now}}}
+NV = int(json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows.json")))["consts"]["theNonValue"], 0)
+LATES = [("raised after it", [call(15, 1, 1), call(NV, 1, 2)], 0), ("raised, switched out in no call", [call(15, 1, 1), call(NV, 1, 1)], 1),
+         ("switched out in the call before", [call(15, 1, 2), call(NV, 2, 2)], 1), ("nothing raised", [call(15, 1, 1), call(15, 1, 2)], 1),
+         ("another callee", [call(15, 1, 1), call(15, 1, 1), call(NV, 1, 2, "thunk.applyMfaPacked")], 1)]
+for name, events, want in LATES:
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "events.jsonl"), "w") as f:
+            f.write("".join(json.dumps(e) + "\n" for e in events))
+        with open(os.path.join(d, "check.txt"), "w") as f:
+            f.write(ok(cutrt.SWITCHED["cutlate"], (2,) + GOOD[1:5] + (2,) + GOOD[6:]) + "- thunk.applyMfaPacked events 1 hard-failures 0\n")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = cutrt.image("cut", "cutlate", "thunk.bifDirect", d, NATIVE)
+    if rc != want or (want and err.getvalue() != "cutrt: cutlate: not decided: no builtin raised after the process was switched out in it\n"):
+        print("FAIL cutlate, %s: %d %r" % (name, rc, err.getvalue())); bad += 1
 suspends = {m for m, s in check.admitted_builtins().items() if s}
 listed = {m for ms in cutrt.SWITCHED.values() for m in ms} | cutrt.NOT_SWITCHED
 if suspends != listed:
@@ -191,5 +208,5 @@ names = [k for c in ("C16", "C17") for k in check.OBSERVED[c][1]] + ["c17-none-u
 for k in names:
     if not cutrt.NOT_DECIDED.search(k):
         print("FAIL: %s is not read as not decided" % k); bad += 1
-print("test_cutrt: %d cases" % (len(CASES) + 14 + len(CMPS) + len(DYNS) + len(GCS) + 2 + len(OUT) + 1 + len(ENDS) * len(ROWS) + len(SUMMARY) + len(names)))
+print("test_cutrt: %d cases" % (len(CASES) + 14 + len(CMPS) + len(DYNS) + len(GCS) + 2 + len(OUT) + 1 + len(ENDS) * len(ROWS) + len(LATES) + len(SUMMARY) + len(names)))
 sys.exit(1 if bad else 0)
