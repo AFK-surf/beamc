@@ -13,7 +13,7 @@ use super::cfg::{self, DefSite};
 use super::facts::{self, Facts};
 use super::ir;
 use super::rewrite;
-use crate::ssa::{BlockId, CmpOp, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
+use crate::ssa::{BlockId, CmpOp, FloatOp, InlineBif, LitNode, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId, ValType};
 use crate::witness::ValFact;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -144,6 +144,7 @@ pub fn fold_function(p: &mut SsaProgram, fi: usize, fx: &mut Facts, use_exec: bo
         }
         b += 1;
     }
+    fold_dom_branches(&mut p.functions[fi]);
 }
 
 fn atom_is(atoms: &[String], id: u32, name: &str) -> bool {
@@ -246,6 +247,127 @@ fn arm_arguments(t: &SsaTerm, arm: u32) -> Vec<ValId> {
         Some(args) => args.clone(),
         None => Vec::new(),
     }
+}
+
+fn branch_cond(t: &SsaTerm) -> Option<ValId> {
+    match t {
+        SsaTerm::Branch { cond, .. } => Some(*cond),
+        _ => None,
+    }
+}
+
+fn branch_targets(t: &SsaTerm) -> Option<(ValId, BlockId, BlockId)> {
+    match t {
+        SsaTerm::Branch {
+            cond,
+            then_bb,
+            else_bb,
+            ..
+        } => Some((*cond, *then_bb, *else_bb)),
+        _ => None,
+    }
+}
+
+fn fold_branch_term(t: &SsaTerm, truth: bool) -> SsaTerm {
+    match t {
+        SsaTerm::Branch {
+            then_bb,
+            then_args,
+            else_bb,
+            else_args,
+            ..
+        } => {
+            if truth {
+                SsaTerm::Jump {
+                    target: *then_bb,
+                    args: then_args.clone(),
+                }
+            } else {
+                SsaTerm::Jump {
+                    target: *else_bb,
+                    args: else_args.clone(),
+                }
+            }
+        }
+        _ => SsaTerm::Unreachable,
+    }
+}
+
+/// Fold `Branch { cond, .. }` whose condition is already decided by a dominating
+/// single-predecessor arm of an earlier `Branch` on the exact same SSA value (e.g.
+/// after GVN merges repeated `TypeTest::Float(X)` guards across peeled loop iterations).
+pub fn fold_dom_branches(f: &mut SsaFunction) -> u32 {
+    let nv = f.val_types.len();
+    let nb = f.blocks.len();
+    let mut bcount: Vec<u32> = Vec::new();
+    bcount.resize(nv, 0);
+    let mut any_multi = false;
+    let mut b = 0;
+    while b < nb {
+        if let Some(cond) = branch_cond(&f.blocks[b].term) {
+            let ci = cond.0 as usize;
+            if ci < nv {
+                let c = bcount[ci] + 1;
+                bcount[ci] = c;
+                any_multi = any_multi || c >= 2;
+            }
+        }
+        b += 1;
+    }
+    if !any_multi {
+        return 0;
+    }
+    let g = cfg::build(f);
+    let preds = rewrite::pred_counts(f);
+    // `(cond, pred_block, arm_block, truth)` where `arm_block` has `pred_block` as its
+    // sole predecessor (`preds[arm_block] == 1 && arm_block != 0`).
+    let mut known: Vec<(ValId, usize, usize, bool)> = Vec::new();
+    b = 0;
+    while b < nb {
+        if g.reachable(b) {
+            if let Some((cond, then_bb, else_bb)) = branch_targets(&f.blocks[b].term) {
+                let ci = cond.0 as usize;
+                if ci < nv && bcount[ci] >= 2 && then_bb != else_bb {
+                    let tb = then_bb.0 as usize;
+                    let eb = else_bb.0 as usize;
+                    if tb != 0 && tb < nb && preds[tb] == 1 {
+                        known.push((cond, b, tb, true));
+                    }
+                    if eb != 0 && eb < nb && preds[eb] == 1 {
+                        known.push((cond, b, eb, false));
+                    }
+                }
+            }
+        }
+        b += 1;
+    }
+    if known.is_empty() {
+        return 0;
+    }
+    let mut folded: u32 = 0;
+    b = 0;
+    while b < nb {
+        if g.reachable(b) {
+            if let Some(cond) = branch_cond(&f.blocks[b].term) {
+                let mut decided: Option<bool> = None;
+                let mut k = 0;
+                while k < known.len() && decided.is_none() {
+                    let (kc, kp, karm, ktruth) = known[k];
+                    if kc == cond && kp != b && g.dominates(karm, b) {
+                        decided = Some(ktruth);
+                    }
+                    k += 1;
+                }
+                if let Some(truth) = decided {
+                    let replacement = fold_branch_term(&f.blocks[b].term, truth);
+                    f.blocks[b].term = replacement;
+                    folded += 1;
+                }
+            }
+        }
+        b += 1;
+    }
+    folded
 }
 
 /// Drop infeasible edges of a `Branch` / `Switch`; collapse to `Jump` when one remains.
@@ -421,6 +543,8 @@ enum Origin {
     FloatUnboxed(ValId),
     /// `Term` float literal with these IEEE-754 bits.
     FloatLit(u64),
+    /// `F64` constant with these IEEE-754 bits.
+    FloatConst(u64),
 }
 
 fn origin(o: &[Origin], v: ValId) -> Origin {
@@ -642,6 +766,11 @@ fn peephole_instr(
                 }
             }
         }
+        SsaInstr::ConstFloatBits { dst, bits } => {
+            if ty(f, *dst) == ValType::F64 {
+                set_origin(o, *dst, Origin::FloatConst(*bits));
+            }
+        }
         SsaInstr::ConstLiteral { dst, lit } => {
             if let Some(LitNode::FloatBits(bits)) = lits.get(*lit as usize) {
                 set_origin(o, *dst, Origin::FloatLit(*bits));
@@ -662,8 +791,9 @@ fn peephole_instr(
             }
         }
         // `FloatUnbox(FloatBox x) -> x`, `FloatFromTerm(FloatBox x) -> x` (cannot fail),
-        // and both on a float literal -> `ConstFloatBits`.
-        SsaInstr::Prim { dsts, op: PrimOp::FloatUnbox | PrimOp::FloatFromTerm, args, .. }
+        // and both on a float literal -> `ConstFloatBits`. Also drop redundant `fail` edges
+        // when `fx` proves the operand cannot raise `badarith` (enabling LICM hoisting).
+        SsaInstr::Prim { dsts, op: PrimOp::FloatUnbox | PrimOp::FloatFromTerm, args, fail }
             if dsts.len() == 1 && args.len() == 1 =>
         {
             let (d, t) = (dsts[0], args[0]);
@@ -675,11 +805,59 @@ fn peephole_instr(
                 }
                 Origin::FloatLit(bits) => {
                     ins = SsaInstr::ConstFloatBits { dst: d, bits };
+                    set_origin(o, d, Origin::FloatConst(bits));
                 }
                 _ => {
                     if is_unbox {
                         set_origin(o, d, Origin::FloatUnboxed(t));
                     }
+                    if fail.is_some() {
+                        let tf = fx.val(fi, t);
+                        let safe = if is_unbox {
+                            tf == ValFact::Float
+                        } else {
+                            facts::int_range(tf).is_some() || tf == ValFact::Float
+                        };
+                        if safe {
+                            ins = SsaInstr::Prim {
+                                dsts: dsts.clone(),
+                                op: if is_unbox {
+                                    PrimOp::FloatUnbox
+                                } else {
+                                    PrimOp::FloatFromTerm
+                                },
+                                args: args.clone(),
+                                fail: None,
+                            };
+                        }
+                    }
+                }
+            }
+        }
+        // Exact IEEE-754 division by a normal power of 2 (`±2^k`, `-1022 <= k <= 1022`):
+        // multiplying by the exact normal reciprocal `±2^-k` is bit-for-bit identical for all
+        // `2^64` inputs (finite, subnormal, ±0.0, ±Inf, NaN, overflow and underflow).
+        SsaInstr::Prim { dsts, op: PrimOp::FloatArith(FloatOp::Div), args, fail }
+            if dsts.len() == 1 && args.len() == 2 =>
+        {
+            if let Origin::FloatConst(bits) = origin(o, args[1]) {
+                let exp = (bits >> 52) & 0x7FF;
+                let mant = bits & ((1u64 << 52) - 1);
+                #[allow(clippy::manual_range_contains)]
+                if mant == 0 && exp >= 1 && exp <= 2045 {
+                    let recip = (bits & (1u64 << 63)) | ((2046 - exp) << 52);
+                    let rc = rewrite::new_val(f, fx, fi, ValType::F64, ValFact::Float);
+                    out.push(SsaInstr::ConstFloatBits { dst: rc, bits: recip });
+                    set_origin(o, rc, Origin::FloatConst(recip));
+                    let mut nargs = Vec::with_capacity(2);
+                    nargs.push(args[0]);
+                    nargs.push(rc);
+                    ins = SsaInstr::Prim {
+                        dsts: dsts.clone(),
+                        op: PrimOp::FloatArith(FloatOp::Mul),
+                        args: nargs,
+                        fail: *fail,
+                    };
                 }
             }
         }

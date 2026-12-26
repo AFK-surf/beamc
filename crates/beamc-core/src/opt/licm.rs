@@ -44,6 +44,21 @@ fn speculatable(p: &SsaProgram, fi: usize, fx: &Facts, i: &SsaInstr) -> bool {
             ValFact::Tuple { arity } => *idx < arity,
             _ => false,
         },
+        SsaInstr::Prim {
+            op: crate::ssa::PrimOp::FloatFromTerm,
+            args,
+            fail: None,
+            ..
+        } if args.len() == 1 => {
+            let af = fx.val(fi, args[0]);
+            super::facts::int_range(af).is_some() || af == ValFact::Float
+        }
+        SsaInstr::Prim {
+            op: crate::ssa::PrimOp::FloatUnbox,
+            args,
+            fail: None,
+            ..
+        } if args.len() == 1 => fx.val(fi, args[0]) == ValFact::Float,
         _ => false,
     }
 }
@@ -145,6 +160,7 @@ pub fn licm(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     if !cfg::has_retreating_edge(&p.functions[fi]) {
         return 0;
     }
+    rewrite::eliminate_trivial_phis(&mut p.functions[fi], fx, fi);
     let mut g = cfg::build(&p.functions[fi]);
     let mut loops = cfg::natural_loops(&p.functions[fi], &g);
     let headers = loops.headers.clone();

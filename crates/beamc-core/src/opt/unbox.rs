@@ -36,6 +36,8 @@ enum Kind {
     Box(ValId),
     Const(i64),
     Arith(u8, ValId, ValId),
+    Div(ValId, ValId),
+    Rem(ValId, ValId),
     BitBin(IntBitOp, ValId, ValId),
     BitUn(IntBitOp, ValId),
     Param,
@@ -66,7 +68,9 @@ pub fn unbox(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     let m = unbox_sqrt(p, fi, fx);
     let t = unbox_trunc(p, fi, fx);
     let q = unbox_float_cmp(p, fi, fx);
-    n + c + m + t + q + unbox_floats(p, fi, fx)
+    let total = n + c + m + t + q + unbox_floats(p, fi, fx);
+    rewrite::eliminate_trivial_phis(&mut p.functions[fi], fx, fi);
+    total
 }
 
 /// Is `v` certainly a float (CF, or a verified `ValFact::Float`)?
@@ -486,6 +490,20 @@ fn classify_bit_prim(
                     _ => Kind::No,
                 }
             }
+            InlineBif::Div | InlineBif::Rem
+                if args.len() == 2 && int_fact(fx, fi, args[0]) =>
+            {
+                match facts::int_range(fx.val(fi, args[1])) {
+                    Some((lo, hi)) if lo > 0 || hi < 0 => {
+                        if matches!(bif, InlineBif::Div) {
+                            Kind::Div(args[0], args[1])
+                        } else {
+                            Kind::Rem(args[0], args[1])
+                        }
+                    }
+                    _ => Kind::No,
+                }
+            }
             _ => Kind::No,
         },
         _ => Kind::No,
@@ -583,7 +601,10 @@ fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
         while v < nv0 {
             if cu.contains(v) {
                 let keep = match kind[v] {
-                    Kind::Arith(_, l, r) | Kind::BitBin(_, l, r) => {
+                    Kind::Arith(_, l, r)
+                    | Kind::Div(l, r)
+                    | Kind::Rem(l, r)
+                    | Kind::BitBin(_, l, r) => {
                         cu.contains(l.0 as usize) && cu.contains(r.0 as usize)
                     }
                     Kind::BitUn(_, x) => cu.contains(x.0 as usize),
@@ -630,7 +651,12 @@ fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
         if cu.contains(v)
             && matches!(
                 kind[v],
-                Kind::Param | Kind::Arith(..) | Kind::BitBin(..) | Kind::BitUn(..)
+                Kind::Param
+                    | Kind::Arith(..)
+                    | Kind::Div(..)
+                    | Kind::Rem(..)
+                    | Kind::BitBin(..)
+                    | Kind::BitUn(..)
             )
         {
             interesting = true;
@@ -642,25 +668,34 @@ fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     }
     // Keep `Kind::Fix` values only when an unboxed op or param actually consumes them.
     let mut used_fix = BitSet::new(nv0);
-    let mut any_fix = false;
+    let mut any_unreach = false;
     v = 0;
     while v < nv0 {
         if cu.contains(v) {
             match kind[v] {
-                Kind::Arith(_, l, r) | Kind::BitBin(_, l, r) => {
+                Kind::Div(l, r) | Kind::Rem(l, r) => {
+                    any_unreach = true;
                     if kind[l.0 as usize] == Kind::Fix {
                         used_fix.insert(l.0 as usize);
-                        any_fix = true;
                     }
                     if kind[r.0 as usize] == Kind::Fix {
                         used_fix.insert(r.0 as usize);
-                        any_fix = true;
+                    }
+                }
+                Kind::Arith(_, l, r) | Kind::BitBin(_, l, r) => {
+                    if kind[l.0 as usize] == Kind::Fix {
+                        used_fix.insert(l.0 as usize);
+                        any_unreach = true;
+                    }
+                    if kind[r.0 as usize] == Kind::Fix {
+                        used_fix.insert(r.0 as usize);
+                        any_unreach = true;
                     }
                 }
                 Kind::BitUn(_, x) => {
                     if kind[x.0 as usize] == Kind::Fix {
                         used_fix.insert(x.0 as usize);
-                        any_fix = true;
+                        any_unreach = true;
                     }
                 }
                 Kind::Param => {
@@ -676,7 +711,7 @@ fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
                             ) {
                                 if kind[a.0 as usize] == Kind::Fix {
                                     used_fix.insert(a.0 as usize);
-                                    any_fix = true;
+                                    any_unreach = true;
                                 }
                             }
                             e += 1;
@@ -713,7 +748,7 @@ fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
     }
     let f = &mut p.functions[fi];
     let nb = f.blocks.len();
-    let unreach_blk = if any_fix {
+    let unreach_blk = if any_unreach {
         let id = BlockId(nb as u32);
         f.blocks.push(SsaBlock {
             id,
@@ -808,6 +843,36 @@ fn unbox_ints(p: &mut SsaProgram, fi: usize, fx: &mut Facts) -> u32 {
                                 }
                             };
                             out.push(ni);
+                            out.push(SsaInstr::BoxI64 {
+                                dst: ds[0],
+                                src: shadow[d],
+                            });
+                            handled = true;
+                            n += 1;
+                        }
+                        Kind::Div(l, r) => {
+                            let (sl, sr) = (shadow[l.0 as usize], shadow[r.0 as usize]);
+                            out.push(SsaInstr::IntDiv {
+                                dst: shadow[d],
+                                lhs: sl,
+                                rhs: sr,
+                                fail: unreach_blk,
+                            });
+                            out.push(SsaInstr::BoxI64 {
+                                dst: ds[0],
+                                src: shadow[d],
+                            });
+                            handled = true;
+                            n += 1;
+                        }
+                        Kind::Rem(l, r) => {
+                            let (sl, sr) = (shadow[l.0 as usize], shadow[r.0 as usize]);
+                            out.push(SsaInstr::IntRem {
+                                dst: shadow[d],
+                                lhs: sl,
+                                rhs: sr,
+                                fail: unreach_blk,
+                            });
                             out.push(SsaInstr::BoxI64 {
                                 dst: ds[0],
                                 src: shadow[d],

@@ -1928,6 +1928,14 @@ struct Plan {
     bs_raw_into: Vec<ValId>,
     /// `UnboxI64`s whose work is done by the preceding `bs_get` (see `bs_raw_into`).
     unbox_noop: Vec<bool>,
+    /// `BoxI64`s whose boxed `Term` is never needed on the hot path because every use is
+    /// `FloatFromTerm` or `InlineBif::Element` index in the same block while `src` stays live.
+    box_skip: Vec<bool>,
+    /// Subset of `box_skip` whose uses are exclusively `FloatFromTerm` (never allocates a
+    /// bignum on any path, including cold paths), so its 2-word `HeapCheck` budget can be dropped.
+    box_zero_alloc: Vec<bool>,
+    /// Raw `I64` source for each `box_skip`ped `BoxI64` destination (`ValId(u32::MAX)` = none).
+    box_src: Vec<ValId>,
     /// `BsGetPosition` results only used by `BsSetPosition` of their web: kept as the raw bit
     /// offset (never a GC root).
     raw_pos: Vec<bool>,
@@ -2369,6 +2377,363 @@ fn plan_literals(f: &SsaFunction) -> Vec<Option<u32>> {
     lit_idx
 }
 
+fn box_fusion_clobbers(
+    ins: &SsaInstr,
+    locs: &LocTable,
+    src_loc: Option<PhysLoc>,
+) -> bool {
+    match ins {
+        SsaInstr::CallDirect { .. }
+        | SsaInstr::CallBif { .. }
+        | SsaInstr::CallApply { .. }
+        | SsaInstr::CallFun { .. }
+        | SsaInstr::RecvWait { .. } => return true,
+        _ => {}
+    }
+    let mut ds: Vec<ValId> = Vec::new();
+    instr_defs(ins, &mut ds);
+    let mut i = 0;
+    while i < ds.len() {
+        let d = ds[i].0 as usize;
+        if d < locs.len() && locs[d] == src_loc {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn partial_box_may_call_rt(ins: &SsaInstr, val_types: &[ValType]) -> bool {
+    match ins {
+        SsaInstr::HeapCheck { .. }
+        | SsaInstr::RedsCheck { .. }
+        | SsaInstr::CallDirect { .. }
+        | SsaInstr::CallBif { .. }
+        | SsaInstr::CallApply { .. }
+        | SsaInstr::CallFun { .. }
+        | SsaInstr::RecvWait { .. }
+        | SsaInstr::IntDiv { .. }
+        | SsaInstr::IntRem { .. } => true,
+        SsaInstr::Add { dst, overflow: None, .. }
+        | SsaInstr::Sub { dst, overflow: None, .. }
+        | SsaInstr::Mul { dst, overflow: None, .. } => {
+            (dst.0 as usize) < val_types.len() && val_types[dst.0 as usize] == ValType::Term
+        }
+        SsaInstr::Prim { op, .. } => !matches!(
+            op,
+            PrimOp::FloatArithUnchecked(_)
+                | PrimOp::FloatUnbox
+                | PrimOp::FloatBox
+                | PrimOp::FloatCmp(_)
+                | PrimOp::TypeTest(_)
+                | PrimOp::TestArity(_)
+                | PrimOp::IntBitOp(_)
+        ),
+        _ => false,
+    }
+}
+
+fn fusible_box_use(ins: &SsaInstr, compact_cold: bool) -> (Option<ValId>, bool) {
+    match ins {
+        SsaInstr::Prim { op, args, .. } => match op {
+            PrimOp::FloatFromTerm => {
+                if args.len() == 1 {
+                    (Some(args[0]), false)
+                } else {
+                    (None, false)
+                }
+            }
+            PrimOp::Bif { bif, .. } => match bif {
+                InlineBif::Element => {
+                    if !compact_cold && args.len() == 2 && args[0] != args[1] {
+                        (Some(args[0]), true)
+                    } else {
+                        (None, false)
+                    }
+                }
+                _ => (None, false),
+            },
+            _ => (None, false),
+        },
+        _ => (None, false),
+    }
+}
+
+fn instr_uses_val(ins: &SsaInstr, target: ValId) -> bool {
+    let mut us: Vec<ValId> = Vec::new();
+    instr_uses(ins, &mut us);
+    let mut u = 0;
+    while u < us.len() {
+        if us[u] == target {
+            return true;
+        }
+        u += 1;
+    }
+    false
+}
+
+fn count_block_fusible_uses(instrs: &[SsaInstr], compact_cold: bool, fusible_total: &mut [u32]) {
+    let nv = fusible_total.len();
+    let mut k = 0;
+    while k < instrs.len() {
+        let (used, _is_elem) = fusible_box_use(&instrs[k], compact_cold);
+        if let Some(arg) = used {
+            let a = arg.0 as usize;
+            if a < nv {
+                fusible_total[a] += 1;
+            }
+        }
+        k += 1;
+    }
+}
+
+fn scan_one_box_fusion(
+    f: &SsaFunction,
+    instrs: &[SsaInstr],
+    k: usize,
+    dst: ValId,
+    locs: &LocTable,
+    src_loc: Option<PhysLoc>,
+    need: u32,
+    fneed: u32,
+    compact_cold: bool,
+    d_diff_loc: bool,
+) -> (bool, bool, bool) {
+    let mut matched: u32 = 0;
+    let mut has_elem = false;
+    let mut all_ok = true;
+    let mut partial_ok = fneed > 0 && d_diff_loc;
+    let mut j = k + 1;
+    while j < instrs.len() && (all_ok || partial_ok) {
+        let ins = &instrs[j];
+        let (used, is_elem) = fusible_box_use(ins, compact_cold);
+        let fused_use = match used {
+            Some(arg) => arg == dst,
+            None => false,
+        };
+        if fused_use {
+            matched += 1;
+            if is_elem {
+                has_elem = true;
+            }
+        } else if all_ok && instr_uses_val(ins, dst) {
+            all_ok = false;
+        }
+        if all_ok && matched == need {
+            break;
+        }
+        if !all_ok && partial_ok && matched == fneed {
+            break;
+        }
+        if box_fusion_clobbers(ins, locs, src_loc) {
+            all_ok = false;
+            partial_ok = false;
+        } else if partial_ok && !fused_use && partial_box_may_call_rt(ins, &f.val_types) {
+            partial_ok = false;
+        }
+        j += 1;
+    }
+    let full = all_ok && matched == need;
+    let partial = !full && partial_ok && matched == fneed;
+    (full, partial, has_elem)
+}
+
+fn apply_box_fusion(
+    box_skip: &mut [bool],
+    box_src: &mut [ValId],
+    box_zero_alloc: &mut [bool],
+    d: usize,
+    src: ValId,
+    full: bool,
+    partial: bool,
+    has_elem: bool,
+) {
+    if full {
+        box_skip[d] = true;
+        box_src[d] = src;
+        if !has_elem {
+            box_zero_alloc[d] = true;
+        }
+    } else if partial {
+        box_src[d] = src;
+    }
+}
+
+fn scan_instr_box_fusion(
+    f: &SsaFunction,
+    instrs: &[SsaInstr],
+    k: usize,
+    locs: &LocTable,
+    total: &[u32],
+    fusible_total: &[u32],
+    compact_cold: bool,
+    box_skip: &mut [bool],
+    box_src: &mut [ValId],
+    box_zero_alloc: &mut [bool],
+) {
+    if let SsaInstr::BoxI64 { dst, src } = &instrs[k] {
+        let d = dst.0 as usize;
+        let sv = src.0 as usize;
+        let need = if d < total.len() { total[d] } else { 0 };
+        if need > 0
+            && sv < f.val_types.len()
+            && f.val_types[sv] == ValType::I64
+            && sv < locs.len()
+            && locs[sv].is_some()
+        {
+            let src_loc = locs[sv];
+            let fneed = fusible_total[d];
+            let d_diff_loc = d < locs.len() && locs[d] != src_loc;
+            let (full, partial, has_elem) = scan_one_box_fusion(
+                f,
+                instrs,
+                k,
+                *dst,
+                locs,
+                src_loc,
+                need,
+                fneed,
+                compact_cold,
+                d_diff_loc,
+            );
+            apply_box_fusion(
+                box_skip,
+                box_src,
+                box_zero_alloc,
+                d,
+                *src,
+                full,
+                partial,
+                has_elem,
+            );
+        }
+    }
+}
+
+fn scan_block_box_fusion(
+    f: &SsaFunction,
+    blk_idx: usize,
+    locs: &LocTable,
+    total: &[u32],
+    fusible_total: &[u32],
+    compact_cold: bool,
+    box_skip: &mut [bool],
+    box_src: &mut [ValId],
+    box_zero_alloc: &mut [bool],
+) {
+    let instrs = &f.blocks[blk_idx].instrs;
+    let mut k = 0;
+    while k < instrs.len() {
+        scan_instr_box_fusion(
+            f,
+            instrs,
+            k,
+            locs,
+            total,
+            fusible_total,
+            compact_cold,
+            box_skip,
+            box_src,
+            box_zero_alloc,
+        );
+        k += 1;
+    }
+}
+
+fn plan_box_fusion(
+    f: &SsaFunction,
+    locs: &LocTable,
+    total: &[u32],
+    compact_cold: bool,
+) -> (Vec<bool>, Vec<ValId>, Vec<bool>) {
+    let nv = f.val_types.len();
+    let mut box_skip: Vec<bool> = Vec::new();
+    box_skip.resize(nv, false);
+    let mut box_zero_alloc: Vec<bool> = Vec::new();
+    box_zero_alloc.resize(nv, false);
+    let mut box_src: Vec<ValId> = Vec::new();
+    box_src.resize(nv, ValId(u32::MAX));
+    // Count fusible (`FloatFromTerm` / `Element` index) uses of each value across the whole
+    // function so partial fusion (`!box_skip[d]`, `box_src[d] = src`) only triggers when
+    // every fusible use of `d` lies in the same block before `src_loc` can be clobbered.
+    let mut fusible_total: Vec<u32> = Vec::new();
+    fusible_total.resize(nv, 0);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        count_block_fusible_uses(&f.blocks[b].instrs, compact_cold, &mut fusible_total);
+        b += 1;
+    }
+    b = 0;
+    while b < f.blocks.len() {
+        scan_block_box_fusion(
+            f,
+            b,
+            locs,
+            total,
+            &fusible_total,
+            compact_cold,
+            &mut box_skip,
+            &mut box_src,
+            &mut box_zero_alloc,
+        );
+        b += 1;
+    }
+    (box_skip, box_src, box_zero_alloc)
+}
+
+fn is_heap_run_boundary(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+    ins: &SsaInstr,
+) -> bool {
+    match ins {
+        SsaInstr::HeapCheck { .. } => true,
+        _ => instr_is_safepoint_w(f, consts, webs, ins),
+    }
+}
+
+/// Shrinks a `HeapCheck`'s word count by the `BoxI64` allocations (2 words each) in its
+/// allocation run that `plan_box_fusion` proved never materialize on any path (`box_zero_alloc`).
+/// `Element`-fused `BoxI64`s are excluded because `sel_bif_dynamic -> store_xargs` may still
+/// allocate a 2-word bignum on the cold path when the raw index is outside fixnum range.
+fn box_zero_alloc_words(ins: &SsaInstr, box_zero_alloc: &[bool]) -> u32 {
+    if let SsaInstr::BoxI64 { dst, .. } = ins {
+        let d = dst.0 as usize;
+        if d < box_zero_alloc.len() && box_zero_alloc[d] {
+            return 2;
+        }
+    }
+    0
+}
+
+fn effective_heap_check_words(
+    f: &SsaFunction,
+    consts: &[Option<u64>],
+    webs: &BsWebs,
+    box_zero_alloc: &[bool],
+    no_tables: bool,
+    cur_b: usize,
+    cur_k: usize,
+    words: u32,
+) -> u32 {
+    if no_tables || words == 0 {
+        return words;
+    }
+    let instrs = &f.blocks[cur_b].instrs;
+    let mut skipped: u32 = 0;
+    let mut j = cur_k + 1;
+    while j < instrs.len() {
+        let ins = &instrs[j];
+        if is_heap_run_boundary(f, consts, webs, ins) {
+            break;
+        }
+        skipped = skipped.saturating_add(box_zero_alloc_words(ins, box_zero_alloc));
+        j += 1;
+    }
+    words.saturating_sub(skipped)
+}
+
 fn make_plan(
     f: &SsaFunction,
     webs: &BsWebs,
@@ -2384,6 +2749,7 @@ fn make_plan(
     let fused = plan_fused(f, webs, &consts, &total);
     let small = plan_small(f, webs, &consts);
     let MatchPlan { bs_raw_into, unbox_noop, raw_pos } = plan_matches(f, webs, &small, &total);
+    let (box_skip, box_src, box_zero_alloc) = plan_box_fusion(f, locs, &total, compact_cold);
     let (npred, last_pred) = plan_predecessors(f);
     Plan {
         consts,
@@ -2392,6 +2758,9 @@ fn make_plan(
         small,
         bs_raw_into,
         unbox_noop,
+        box_skip,
+        box_zero_alloc,
+        box_src,
         raw_pos,
         fused,
         npred,
@@ -4192,6 +4561,19 @@ fn emit_div_minus_one(s: &mut Sel, rem: bool, s0: u8, s1: u8, fail: BlockId) {
     }
 }
 
+fn is_safe_divrem_const(opt_c: Option<u64>) -> bool {
+    match opt_c {
+        Some(c) => {
+            if c == 0 {
+                false
+            } else {
+                c != u64::MAX
+            }
+        }
+        None => false,
+    }
+}
+
 fn sel_divrem(
     s: &mut Sel,
     rem: bool,
@@ -4208,6 +4590,10 @@ fn sel_divrem(
             require(vtype(s, rhs) == ValType::I64, "I64 division on non-I64")?;
             get_into(s, lhs, s0)?;
             get_into(s, rhs, s1)?;
+            if is_safe_divrem_const(s.plan.consts[rhs.0 as usize]) {
+                emit(s, MachOp::DivRem { rem });
+                return put(s, dst, s0);
+            }
             emit(s, MachOp::CmpRI { a: s1, imm: 0 });
             emit(
                 s,
@@ -4816,12 +5202,133 @@ fn sel_compact_term_cmp(
 // ---------------------------------------------------------------------------------------------
 
 /// Store call arguments into `ctx.x_regs[0..n]` (dynamic-call / runtime-helper convention).
+fn emit_box_raw_into_ops(
+    ops: &mut Vec<MachOp>,
+    next_label: &mut u32,
+    locs: &[Option<PhysLoc>],
+    skip_def: &[bool],
+    consts: &[Option<u64>],
+    raw: ValId,
+    regs: MoveRegs,
+    heap: u8,
+) -> Result<(), CompileError> {
+    let MoveRegs { sp, s0, s1, .. } = regs;
+    let lbig = *next_label;
+    *next_label += 1;
+    let lneg = *next_label;
+    *next_label += 1;
+    let lst = *next_label;
+    *next_label += 1;
+    let ldone = *next_label;
+    *next_label += 1;
+    let src = get_into_ops(ops, locs, skip_def, consts, raw, s0, (sp, s0))?;
+    if src != s0 {
+        ops.push(MachOp::MovRR { dst: s0, src });
+    }
+    ops.push(MachOp::MovRR { dst: s1, src: s0 });
+    ops.push(MachOp::Shift { op: ShiftOp::Shl, dst: s1, amt: 4 });
+    ops.push(MachOp::Shift { op: ShiftOp::Sar, dst: s1, amt: 4 });
+    ops.push(MachOp::CmpRR { a: s1, b: s0 });
+    ops.push(MachOp::Jcc { cond: Cond::Ne, label: lbig });
+    ops.push(MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 4 });
+    ops.push(MachOp::AluRI { op: AluOp::Or, dst: s0, imm: 15 });
+    ops.push(MachOp::Jmp { label: ldone });
+    ops.push(MachOp::Label(lbig));
+    ops.push(MachOp::CmpRI { a: s0, imm: 0 });
+    ops.push(MachOp::Jcc { cond: Cond::Lt, label: lneg });
+    ops.push(MachOp::MovRI { dst: s1, imm: make_header(HDR_BIGNUM_POS, 1) });
+    ops.push(MachOp::Jmp { label: lst });
+    ops.push(MachOp::Label(lneg));
+    ops.push(MachOp::MovRI { dst: s1, imm: 0 });
+    ops.push(MachOp::AluRR { op: AluOp::Sub, dst: s1, src: s0 });
+    ops.push(MachOp::MovRR { dst: s0, src: s1 });
+    ops.push(MachOp::MovRI { dst: s1, imm: make_header(HDR_BIGNUM_NEG, 1) });
+    ops.push(MachOp::Label(lst));
+    ops.push(MachOp::Store { src: s1, base: heap, off: 0 });
+    ops.push(MachOp::Store { src: s0, base: heap, off: 8 });
+    ops.push(MachOp::Lea { dst: s0, base: heap, off: TAG_PRIMARY_BOXED as i32 });
+    ops.push(MachOp::AluRI { op: AluOp::Add, dst: heap, imm: 16 });
+    ops.push(MachOp::Label(ldone));
+    Ok(())
+}
+
+fn any_box_skipped(box_skip: &[bool], args: &[ValId]) -> bool {
+    let mut k = 0;
+    while k < args.len() {
+        let ai = args[k].0 as usize;
+        if ai < box_skip.len() && box_skip[ai] {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+fn store_xargs_boxed_into(
+    ops: &mut Vec<MachOp>,
+    next_label: &mut u32,
+    locs: &[Option<PhysLoc>],
+    skip_def: &[bool],
+    consts: &[Option<u64>],
+    box_skip: &[bool],
+    box_src: &[ValId],
+    args: &[ValId],
+    regs: MoveRegs,
+    heap: u8,
+) -> Result<(), CompileError> {
+    let MoveRegs { sp, ctx, s0, s1 } = regs;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i];
+        let ai = arg.0 as usize;
+        let src = if ai < box_skip.len() && box_skip[ai] {
+            emit_box_raw_into_ops(ops, next_label, locs, skip_def, consts, box_src[ai], regs, heap)?;
+            s0
+        } else {
+            get_into_ops(ops, locs, skip_def, consts, arg, s0, (sp, s0))?
+        };
+        store_xarg_at(ops, ctx, s1, src, i);
+        i += 1;
+    }
+    Ok(())
+}
+
 fn store_xargs(s: &mut Sel, args: &[ValId]) -> Result<(), CompileError> {
     require(
         args.len() <= CTX_X_MAX_ARGS,
         "dynamic call arity exceeds the x register file",
     )?;
     let regs = MoveRegs::new(&s.ri);
+    if any_box_skipped(&s.plan.box_skip, args) {
+        let heap = s.ri.heap;
+        if s.in_cold {
+            return store_xargs_boxed_into(
+                &mut s.cold,
+                &mut s.next_label,
+                &s.locs,
+                &s.plan.skip_def,
+                &s.plan.consts,
+                &s.plan.box_skip,
+                &s.plan.box_src,
+                args,
+                regs,
+                heap,
+            );
+        } else {
+            return store_xargs_boxed_into(
+                &mut s.ops,
+                &mut s.next_label,
+                &s.locs,
+                &s.plan.skip_def,
+                &s.plan.consts,
+                &s.plan.box_skip,
+                &s.plan.box_src,
+                args,
+                regs,
+                heap,
+            );
+        }
+    }
     if s.in_cold {
         store_xargs_into(&mut s.cold, &s.locs, &s.plan.skip_def, &s.plan.consts, args, regs)
     } else {
@@ -5252,6 +5759,184 @@ fn sel_float_box(s: &mut Sel, dsts: &[ValId], args: &[ValId]) -> Result<(), Comp
     put(s, dsts[0], d)
 }
 
+/// Is `v` guaranteed to hold a boxed float at `(s.cur_b, s.cur_k)` by an earlier
+/// `FloatBox` / `FloatUnbox` / float literal in this block or a strictly dominating
+/// single-predecessor `TypeTest::Float` guard?
+fn instr_proves_float(literals: &[LitNode], ins: &SsaInstr, v: ValId) -> bool {
+    match ins {
+        SsaInstr::ConstLiteral { dst, lit } => {
+            if *dst == v {
+                let idx = *lit as usize;
+                if idx < literals.len() {
+                    matches!(literals[idx], LitNode::FloatBits(_))
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        SsaInstr::Prim { dsts, op, args, .. } => match op {
+            PrimOp::FloatBox => dsts.len() == 1 && dsts[0] == v,
+            PrimOp::FloatUnbox => args.len() == 1 && args[0] == v,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn block_proves_float(literals: &[LitNode], instrs: &[SsaInstr], limit: usize, v: ValId) -> bool {
+    let mut i = 0;
+    while i < limit && i < instrs.len() {
+        if instr_proves_float(literals, &instrs[i], v) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn find_param_index(params: &[ValId], v: ValId) -> Option<usize> {
+    let mut pi = 0;
+    while pi < params.len() {
+        if params[pi] == v {
+            return Some(pi);
+        }
+        pi += 1;
+    }
+    None
+}
+
+fn remap_from_arm(args: &[ValId], param_idx: Option<usize>, cur_v: ValId) -> (bool, ValId) {
+    match param_idx {
+        Some(pi) => {
+            if pi < args.len() {
+                (true, args[pi])
+            } else {
+                (false, cur_v)
+            }
+        }
+        None => (true, cur_v),
+    }
+}
+
+fn pred_arm_remap(
+    term: &SsaTerm,
+    target: usize,
+    param_idx: Option<usize>,
+    cur_v: ValId,
+) -> (bool, ValId, Option<ValId>) {
+    match term {
+        SsaTerm::Jump { target: tb, args } => {
+            if tb.0 as usize == target {
+                let (ok, nv) = remap_from_arm(args, param_idx, cur_v);
+                (ok, nv, None)
+            } else {
+                (false, cur_v, None)
+            }
+        }
+        SsaTerm::Branch {
+            cond,
+            then_bb,
+            then_args,
+            else_bb,
+            else_args,
+        } => {
+            if then_bb.0 as usize == target {
+                let (ok, nv) = remap_from_arm(then_args, param_idx, cur_v);
+                (ok, nv, Some(*cond))
+            } else if else_bb.0 as usize == target {
+                let (ok, nv) = remap_from_arm(else_args, param_idx, cur_v);
+                (ok, nv, None)
+            } else {
+                (false, cur_v, None)
+            }
+        }
+        SsaTerm::Switch {
+            cases,
+            default,
+            default_args,
+            ..
+        } => {
+            let mut c = 0;
+            while c < cases.len() {
+                if cases[c].target.0 as usize == target {
+                    let (ok, nv) = remap_from_arm(&cases[c].args, param_idx, cur_v);
+                    return (ok, nv, None);
+                }
+                c += 1;
+            }
+            if default.0 as usize == target {
+                let (ok, nv) = remap_from_arm(default_args, param_idx, cur_v);
+                (ok, nv, None)
+            } else {
+                (false, cur_v, None)
+            }
+        }
+        _ => (false, cur_v, None),
+    }
+}
+
+fn block_tests_float(instrs: &[SsaInstr], cond: ValId, v: ValId) -> bool {
+    let mut k = 0;
+    while k < instrs.len() {
+        if let SsaInstr::Prim {
+            dsts,
+            op: PrimOp::TypeTest(crate::ssa::TypeTest::Float),
+            args,
+            ..
+        } = &instrs[k]
+        {
+            if dsts.len() == 1 && dsts[0] == cond && args.len() == 1 && args[0] == v {
+                return true;
+            }
+        }
+        k += 1;
+    }
+    false
+}
+
+fn is_known_float_here(
+    blocks: &[SsaBlock],
+    literals: &[LitNode],
+    npred: &[u32],
+    last_pred: &[usize],
+    cur_b: usize,
+    cur_k: usize,
+    v: ValId,
+) -> bool {
+    if block_proves_float(literals, &blocks[cur_b].instrs, cur_k, v) {
+        return true;
+    }
+    let mut cur = cur_b;
+    let mut cur_v = v;
+    let mut steps = 0;
+    while steps < 32 && cur < npred.len() && npred[cur] == 1 {
+        let pred = last_pred[cur];
+        if pred >= blocks.len() || pred == cur {
+            break;
+        }
+        let param_idx = find_param_index(&blocks[cur].params, cur_v);
+        let (ok, next_v, then_cond) =
+            pred_arm_remap(&blocks[pred].term, cur, param_idx, cur_v);
+        if !ok {
+            break;
+        }
+        cur_v = next_v;
+        if let Some(cond) = then_cond {
+            if block_tests_float(&blocks[pred].instrs, cond, cur_v) {
+                return true;
+            }
+        }
+        if block_proves_float(literals, &blocks[pred].instrs, blocks[pred].instrs.len(), cur_v) {
+            return true;
+        }
+        cur = pred;
+        steps += 1;
+    }
+    false
+}
+
 /// `FloatUnbox`: inline boxed-float check (primary tag, header subtag exactly as
 /// `beamrt`'s `Eterm::is_float`) and load of the bits. Anything else takes a cold call of the
 /// generic primitive, which raises `badarith` (`fail` edge, or propagated).
@@ -5268,9 +5953,31 @@ fn sel_float_unbox(
     )?;
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
+    let r = get(s, args[0], s1)?;
+    if is_known_float_here(
+        &s.f.blocks,
+        &s.prog.literals,
+        &s.plan.npred,
+        &s.plan.last_pred,
+        s.cur_b,
+        s.cur_k,
+        args[0],
+    ) {
+        skip_safepoint(s);
+        let fs0 = s.ri.fs0;
+        let d = fdst(s, dsts[0], fs0)?;
+        emit(
+            s,
+            MachOp::Load {
+                dst: d,
+                base: r,
+                off: 8 - (TAG_PRIMARY_BOXED as i32),
+            },
+        );
+        return put(s, dsts[0], d);
+    }
     let lslow = new_label(s);
     let ldone = new_label(s);
-    let r = get(s, args[0], s1)?;
     emit(s, MachOp::MovRR { dst: s0, src: r });
     emit(
         s,
@@ -5304,17 +6011,9 @@ fn sel_float_unbox(
     );
     emit(
         s,
-        MachOp::AluRI {
-            op: AluOp::And,
-            dst: s0,
-            imm: HDR_SUBTAG_MASK as i32,
-        },
-    );
-    emit(
-        s,
         MachOp::CmpRI {
             a: s0,
-            imm: HDR_FLOAT as i32,
+            imm: make_header(HDR_FLOAT, 1) as i32,
         },
     );
     emit(
@@ -5553,21 +6252,31 @@ fn boxed_subtag_check(s: &mut Sel, x: u8, t: u8, subtag: u64, lslow: u32) {
             off: -(TAG_PRIMARY_BOXED as i32),
         },
     );
-    emit(
-        s,
-        MachOp::AluRI {
-            op: AluOp::And,
-            dst: t,
-            imm: HDR_SUBTAG_MASK as i32,
-        },
-    );
-    emit(
-        s,
-        MachOp::CmpRI {
-            a: t,
-            imm: subtag as i32,
-        },
-    );
+    if subtag == HDR_FLOAT {
+        emit(
+            s,
+            MachOp::CmpRI {
+                a: t,
+                imm: make_header(HDR_FLOAT, 1) as i32,
+            },
+        );
+    } else {
+        emit(
+            s,
+            MachOp::AluRI {
+                op: AluOp::And,
+                dst: t,
+                imm: HDR_SUBTAG_MASK as i32,
+            },
+        );
+        emit(
+            s,
+            MachOp::CmpRI {
+                a: t,
+                imm: subtag as i32,
+            },
+        );
+    }
     emit(
         s,
         MachOp::Jcc {
@@ -5593,12 +6302,20 @@ fn sel_float_from_term(
     )?;
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
+    let fs0 = s.ri.fs0;
+    let raw = s.plan.box_src[args[0].0 as usize];
+    if raw != ValId(u32::MAX) {
+        skip_safepoint(s);
+        let r = get(s, raw, s0)?;
+        let d = fdst(s, dsts[0], fs0)?;
+        emit(s, MachOp::IntToFloat { dst: d, src: r });
+        return put(s, dsts[0], d);
+    }
     let lfloat = new_label(s);
     let ljoin = new_label(s);
     let lslow = new_label(s);
     let ldone = new_label(s);
     let r = get(s, args[0], s1)?;
-    let fs0 = s.ri.fs0;
     let d = fdst(s, dsts[0], fs0)?;
     // Small integer: `(r >> 4)` converted into the FP destination.
     tag_check(s, r, s0, 0xF, 0xF, lfloat);
@@ -5725,8 +6442,54 @@ fn emit_bif_element(
 ) -> Result<bool, CompileError> {
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
-    // Operands: index `i` (tagged small `16i + 15`) and tuple `t`; temporary `s0`.
     let t = get(s, args[1], s1)?;
+    let raw_idx = s.plan.box_src[args[0].0 as usize];
+    if raw_idx != ValId(u32::MAX) {
+        let i = match vloc(s, raw_idx)? {
+            MLoc::Reg(r) => r,
+            _ => {
+                let spare = element_index_scratch(s, dst, t, s1)?;
+                if spare == u8::MAX {
+                    return Ok(false);
+                }
+                get_into(s, raw_idx, spare)?;
+                spare
+            }
+        };
+        // `1 <= i` (signed).
+        emit(s, MachOp::CmpRI { a: i, imm: 1 });
+        emit(s, MachOp::Jcc { cond: Cond::Lt, label: lslow });
+        boxed_subtag_check(s, t, s0, HDR_TUPLE, lslow);
+        // `i <= arity`: `header >> 6 == arity`.
+        emit(
+            s,
+            MachOp::Load {
+                dst: s0,
+                base: t,
+                off: -(TAG_PRIMARY_BOXED as i32),
+            },
+        );
+        emit(s, MachOp::Shift { op: ShiftOp::Shr, dst: s0, amt: 6 });
+        emit(s, MachOp::CmpRR { a: i, b: s0 });
+        emit(s, MachOp::Jcc { cond: Cond::Gt, label: lslow });
+        // Element `i` is at `(t - 2) + 8*i` = `t + (i << 3) - 2`.
+        emit(s, MachOp::MovRR { dst: s0, src: i });
+        emit(s, MachOp::Shift { op: ShiftOp::Shl, dst: s0, amt: 3 });
+        emit(s, MachOp::AluRI { op: AluOp::Sub, dst: s0, imm: 2 });
+        let d = dst_reg(s, dst, s0)?;
+        emit(
+            s,
+            MachOp::LoadIdx {
+                dst: d,
+                base: t,
+                index: s0,
+                size: 8,
+            },
+        );
+        put(s, dst, d)?;
+        return Ok(true);
+    }
+    // Operands: index `i` (tagged small `16i + 15`) and tuple `t`; temporary `s0`.
     let i = match vloc(s, args[0])? {
         MLoc::Reg(r) => r,
         _ => {
@@ -7858,6 +8621,9 @@ fn switch_key_register(s: &mut Sel, kind: SwitchKind, reg: u8, scratch: u8) -> u
 fn sel_box(s: &mut Sel, dst: ValId, src: ValId) -> Result<(), CompileError> {
     require(vtype(s, src) == ValType::I64, "BoxI64 type mismatch")?;
     require(vtype(s, dst) == ValType::Term, "BoxI64 type mismatch")?;
+    if s.plan.box_skip[dst.0 as usize] {
+        return Ok(());
+    }
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let heap = s.ri.heap;
@@ -8614,6 +9380,20 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             sel_cold_runtime(s, RtSym::Yield, &[RtArg::Ctx], lslow, lback, sp)
         }
         SsaInstr::HeapCheck { words } => {
+            let eff = effective_heap_check_words(
+                s.f,
+                &s.plan.consts,
+                &s.webs,
+                &s.plan.box_zero_alloc,
+                s.no_tables,
+                s.cur_b,
+                s.cur_k,
+                *words,
+            );
+            if eff == 0 {
+                skip_safepoint(s);
+                return Ok(());
+            }
             let lslow = new_label(s);
             let lback = new_label(s);
             let sp = next_safepoint(s);
@@ -8622,7 +9402,7 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
                 MachOp::Lea {
                     dst: s0,
                     base: heap,
-                    off: 8 * (*words as i32),
+                    off: 8 * (eff as i32),
                 },
             );
             emit(
@@ -8645,7 +9425,7 @@ fn sel_instr(s: &mut Sel, ins: &SsaInstr) -> Result<(), CompileError> {
             sel_cold_runtime(
                 s,
                 RtSym::GcAlloc,
-                &[RtArg::Ctx, RtArg::Imm(*words as u64)],
+                &[RtArg::Ctx, RtArg::Imm(eff as u64)],
                 lslow,
                 lback,
                 sp,

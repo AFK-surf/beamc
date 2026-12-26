@@ -75,6 +75,25 @@ fn pair(first: ValId, second: ValId) -> Vec<ValId> {
     values
 }
 
+fn is_replayable_prim(op: &PrimOp) -> bool {
+    ir::is_pure_prim(op)
+        || is_int_bit_bif(op)
+        || matches!(
+            op,
+            PrimOp::HasMapFields
+                | PrimOp::TupleSetElement { .. }
+                | PrimOp::UpdateRecord { .. }
+                | PrimOp::MapGetElements
+                | PrimOp::MapPutAssoc
+                | PrimOp::MapPutExact
+                | PrimOp::FloatFromTerm
+                | PrimOp::FloatArith(_)
+                | PrimOp::FloatArithUnchecked(_)
+                | PrimOp::FloatTrunc { .. }
+                | PrimOp::Bif { .. }
+        )
+}
+
 fn replayable(i: &SsaInstr) -> bool {
     match i {
         SsaInstr::CallDirect { .. }
@@ -85,9 +104,7 @@ fn replayable(i: &SsaInstr) -> bool {
         | SsaInstr::RecvPeek { .. }
         | SsaInstr::RecvWait { .. }
         | SsaInstr::RecvRemove => false,
-        SsaInstr::Prim { op, fail, .. } => {
-            fail.is_none() && (ir::is_pure_prim(op) || is_int_bit_bif(op))
-        }
+        SsaInstr::Prim { op, fail, .. } => fail.is_none() && is_replayable_prim(op),
         _ => true,
     }
 }
@@ -838,8 +855,29 @@ fn mark_param_kind(f: &SsaFunction, param: ValId, kind: &mut [Kind]) {
     }
 }
 
-/// Is `v` an operand of a primitive other than a comparison or integer bitwise op
-/// (e.g. a match context)? Such a param is not an integer worth carrying unboxed.
+/// Is `v` an operand of a primitive at a position that expects a non-integer term
+/// (e.g. a match context, a tuple/map container, or an unboxed float)? Such a param is
+/// not an integer worth carrying unboxed.
+fn prim_arg_may_be_int(op: &PrimOp, arg_idx: usize) -> bool {
+    match op {
+        PrimOp::Cmp(_) | PrimOp::IntBitOp(_) | PrimOp::FloatFromTerm => true,
+        PrimOp::Bif { bif, .. } => match bif {
+            InlineBif::Band
+            | InlineBif::Bor
+            | InlineBif::Bxor
+            | InlineBif::Bnot
+            | InlineBif::Bsl
+            | InlineBif::Bsr
+            | InlineBif::Div
+            | InlineBif::Rem => true,
+            InlineBif::Element => arg_idx == 0,
+            _ => false,
+        },
+        PrimOp::TupleSetElement { .. } => arg_idx == 0 || arg_idx == 2,
+        _ => false,
+    }
+}
+
 fn used_as_prim_operand(f: &SsaFunction, v: ValId) -> bool {
     let mut hit = false;
     let mut b = 0;
@@ -847,16 +885,12 @@ fn used_as_prim_operand(f: &SsaFunction, v: ValId) -> bool {
         let mut i = 0;
         while i < f.blocks[b].instrs.len() {
             if let SsaInstr::Prim { op, args, .. } = &f.blocks[b].instrs[i] {
-                let ok_prim = matches!(op, PrimOp::Cmp(_) | PrimOp::IntBitOp(_))
-                    || is_int_bit_bif(op);
-                if !ok_prim {
-                    let mut k = 0;
-                    while k < args.len() {
-                        if args[k] == v {
-                            hit = true;
-                        }
-                        k += 1;
+                let mut k = 0;
+                while k < args.len() {
+                    if args[k] == v && !prim_arg_may_be_int(op, k) {
+                        hit = true;
                     }
+                    k += 1;
                 }
             }
             i += 1;
