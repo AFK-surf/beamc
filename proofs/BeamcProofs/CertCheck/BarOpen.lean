@@ -32,7 +32,7 @@ open BeamcProofs.CertCheck.SegStep (wArena_plain)
 variable {World : Type}
 
 /-- **The walk's environment where a call opens an epoch** (VIEWMEM-WALK). `entryCsr'`: the entry words of the
-new epoch, any (a collection may move them; the old ones are not read). -/
+new epoch, any (a collection may move them; the old ones are not read). `gcs`: the call collected. -/
 theorem cutEnvV_opens {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pin : EntryPin}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
     {npin npin' : Nat → Option (BitVec 64)} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
@@ -42,20 +42,24 @@ theorem cutEnvV_opens {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma y'.2.1.epoch.val = some σt'.m.mem)
     (sees : view'.Sees X.prog.literals)
     (live : ∀ u, BeamcProofs.CertCheck.Walk.AliveVal y'.1 ps' y'.2.1.epoch u → live' u)
-    (known : ViewFacts X.f Zn' npin' y'.1 y'.2.1 view') :
+    (known : ViewFacts X.f Zn' npin' y'.1 y'.2.1 view') (gcs : y'.2.1.epoch ∈ ps'.gc_epochs.val) :
     CutEnvV X entryCsr' pin ma Zn' npin' y' ps'
       { E with view := view', epoch := y'.2.1.epoch.val, csr := fun k => some (entryCsr' k), live := live' } := by
   obtain ⟨⟨⟨-, hsp, hctx⟩, hY⟩, hep⟩ := hE
-  refine ⟨⟨⟨rfl, hsp, hctx⟩, hY⟩, rfl, hep.mem, ⟨σt'.m.mem, ?_, fun a x hx => ?_⟩, sees, live, known⟩
+  refine ⟨⟨⟨rfl, hsp, hctx⟩, hY⟩, rfl, hep.mem, ⟨σt'.m.mem, ?_, fun a x hx => ?_⟩, sees, live, known,
+    .gc gcs ⟨σt'.m.mem, memOpen, fun a x hx =>
+      BeamcProofs.RouteB.Cut.Word.heapView_in_mem off a x (vle.1 a x hx)⟩⟩
   · show E.memAt y'.2.1.epoch.val = _
     rw [hep.mem]; exact memOpen
   · exact BeamcProofs.RouteB.Cut.Word.heapView_in_mem off a x (vle.1 a x hx)
 
-/-- A `Fresh` node is no value leaf of the word arena. -/
-theorem fresh_not_val {ar : Arena} {x : Nat} {u k : U32} (hn : ar.nodes.val[x]? = some (.Fresh k)) :
-    (wArena ar)[x]? ≠ some (.Val u) := by
-  rw [wArena_plain hn (by simp [decodeLeaf])]
-  simp [ofExtracted]
+/-- A `WordNode` is no value leaf of the word arena. -/
+theorem word_not_val {ar : Arena} {x : Nat} {u : U32} (hn : WordNode ar x) : (wArena ar)[x]? ≠ some (.Val u) := by
+  rcases hn with ⟨k, hn⟩ | ⟨a, e, hn⟩
+  · rw [wArena_plain hn (by simp [decodeLeaf])]
+    simp [ofExtracted]
+  · rw [wArena_plain hn (by simp [decodeLeaf])]
+    simp [ofExtracted]
 
 /-- **`ViewFacts` after a collecting barrier**: over the run of `finish_barrier` (`run`) and of its collection
 (`out`), from the facts before the call (`hk`). `newT`: `BarTerms.barTerms_at`. `zone`: the new heap zone has
@@ -91,12 +95,11 @@ theorem viewFacts_barrier {f : BeamcCore.Opt.ssa.SsaFunction} {Zn Zn' : BeamcPro
   rcases List.mem_append.mp ht with ht | ht
   · obtain ⟨hm, ⟨u, hu⟩, -⟩ := hT t ht
     rw [hB] at hm
-    rcases hk.2 t hm with h | ⟨⟨k, hf⟩, -⟩
+    rcases hk.2 t hm with h | ⟨hf, -⟩
     · exact .inl (TermLeaf.mono (pre0.trans pR2) h)
-    · exact absurd hu (fresh_not_val
-        (BeamcProofs.CertCheck.AddSound.prefix_getElem? ((pre0.trans pRB).trans pBA) hf))
+    · exact absurd hu (word_not_val (hf.mono ((pre0.trans pRB).trans pBA)))
   · rcases (newT t ht).2 with ⟨k, hf⟩ | h
-    · exact .inr ⟨⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pR2 hf⟩, retT t ht ⟨k, hf⟩⟩
+    · exact .inr ⟨.inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pR2 hf⟩, retT t ht ⟨k, hf⟩⟩
     · exact .inl (TermLeaf.mono pR2 h)
 
 /-- **An unpaired result's pin is the word its register holds** (`barPin`): `viewFacts_barrier`'s `retT`, when

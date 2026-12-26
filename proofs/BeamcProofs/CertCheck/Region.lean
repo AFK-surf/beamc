@@ -3369,8 +3369,8 @@ structure Zones where
   /-- The allocation area is apart from every term object of the epoch. `heap` is the heap as of
   the **epoch's opening** (it does not grow with the heap register as the code bumps it through
   `[heap0, heap0 + room)`); `st.terms` lies outside the allocation area at the opening
-  (`gc_filter_facts` keeps a term across a collection only for a root-held `Val`, #1802), and
-  does not grow inside an epoch (`start_term` at path start, `finish_barrier` after `new_epoch`),
+  (`gc_filter_facts` keeps a term across a collection only for a root-held `Val`, #1802), and what a
+  branch adds to it (`name_field`) is a field of such an object, read from the epoch's entry memory,
   so a `TermWord` learned mid-epoch (a later tag / size fact) is a word of an object as it was at
   the opening. -/
   alloc_heap : ∀ a1 w1 a2 w2, alloc a1 w1 → heap a2 w2 → Sep a1 w1 a2 w2
