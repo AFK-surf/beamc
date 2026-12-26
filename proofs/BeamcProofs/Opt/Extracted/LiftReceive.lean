@@ -98,11 +98,11 @@ theorem peek_success_steps (runtime : Runtime World)
     FullBeam.step runtime beam source =
       .next [] { source.advance.withRegs (source.frame.regs.write beamDst msg.value) with
         process := { runtime.lookIn source.process with
-          mailbox := { (runtime.lookIn source.process).mailbox with peeked := some msg } } } ∧
+          mailbox := (runtime.lookIn source.process).mailbox.setPeeked (some msg) } } ∧
     FullSsa.step runtime ssap target =
       .next [] { target.advance.withRegs (target.frame.regs.write ssaDst msg.value) with
         process := { runtime.lookIn target.process with
-          mailbox := { (runtime.lookIn target.process).mailbox with peeked := some msg } } } := by
+          mailbox := (runtime.lookIn target.process).mailbox.setPeeked (some msg) } } := by
   constructor
   · simp [FullBeam.step, beamCode, FullBeam.exec, Prim.eval, beamPeek, RegFile.writeMany]
   · simp [FullSsa.step, ssaCode, FullSsa.exec, FullSsa.execPrim, Prim.eval, ssaPeek, FullSsa.bindResults]
@@ -120,11 +120,11 @@ theorem peek_empty_steps (runtime : Runtime World)
     FullBeam.step runtime beam source =
       jump runtime { source with process :=
         { runtime.lookIn source.process with
-          mailbox := { (runtime.lookIn source.process).mailbox with peeked := none } } } sourceFail ∧
+          mailbox := (runtime.lookIn source.process).mailbox.setPeeked none } } sourceFail ∧
     FullSsa.step runtime ssap target =
       jump runtime { target with process :=
         { runtime.lookIn target.process with
-          mailbox := { (runtime.lookIn target.process).mailbox with peeked := none } } } targetFail := by
+          mailbox := (runtime.lookIn target.process).mailbox.setPeeked none } } targetFail := by
   constructor
   · simp [FullBeam.step, beamCode, FullBeam.exec, Prim.eval, beamEmpty, wait_trace]
   · simp [FullSsa.step, ssaCode, FullSsa.exec, FullSsa.execPrim, Prim.eval, ssaEmpty, wait_trace]

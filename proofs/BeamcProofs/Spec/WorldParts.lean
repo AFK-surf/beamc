@@ -13,7 +13,7 @@ world knows who the caller is**, and it is the process's own pid (`WorldParts.Ow
 `ets:lookup_element/4` on a `private` or `protected` table, for instance, answers by the caller's
 identity (`bif_ext.rs` `ets_lookup_element`, owner check), and the oracle sees only the world. No
 runtime answer changes the caller (`WorldParts.Stable`), so a process keeps owning its world across
-the three places a process's world is replaced (`Owns.callBif`, `Owns.send`, `Owns.wait`).
+the three places a process's world is replaced (`Owns.callBif`, `Owns.send`, `Owns.waitIn`).
 
 The parts of the world the admitted BIFs read or write, for `TCB-ORACLE`'s clause list (named in
 the text, not in Lean): globally, ETS tables (with owner and access), the `persistent_term` store,
@@ -106,19 +106,22 @@ theorem Owns.lookIn {parts : WorldParts World} {runtime : Runtime World}
   · rename_i messages next looked
     exact (stable.lookKeeps _ _ _ _ looked).trans owns
 
-/-- After a wait (`FullMachine`'s receive timeout) the process still owns its world. -/
-theorem Owns.wait {parts : WorldParts World} {runtime : Runtime World}
+/-- After a poll of a wait (`FullMachine`'s receive timeout) the process still owns its world. -/
+theorem Owns.waitIn {parts : WorldParts World} {runtime : Runtime World}
     (stable : parts.Stable runtime) {process : Process World} (owns : parts.Owns process)
     (timeout : Option Nat) :
-    parts.Owns { process with world := (runtime.wait process.world process.pid timeout).2 } :=
-  owns.withWorld (by
-    have keeps := stable.fetchKeeps process.world process.pid
-    unfold Runtime.wait
+    parts.Owns (runtime.waitIn process timeout).process := by
+  unfold Runtime.waitIn
+  split
+  · exact owns
+  · rename_i messages next looked
+    have kept := (stable.lookKeeps _ _ _ _ looked).trans owns
     dsimp only
     split
-    · rfl
-    · split <;> try exact keeps
-      split <;> exact keeps)
+    · exact kept
+    · split
+      · exact kept
+      · split <;> exact kept
 
 end WorldParts
 

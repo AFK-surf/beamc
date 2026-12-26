@@ -199,13 +199,13 @@ theorem good_free (shape : RtShape src) {pc : Nat} {regs : RegFile} {process : P
     have run : Prim.eval runtime 31 process .loopRec [] =
         match (runtime.lookIn process).mailbox.peek with
         | some msg => .values [msg.value] { runtime.lookIn process with
-            mailbox := { (runtime.lookIn process).mailbox with peeked := some msg } }
+            mailbox := (runtime.lookIn process).mailbox.setPeeked (some msg) }
         | none => .failed badarg { runtime.lookIn process with
-            mailbox := { (runtime.lookIn process).mailbox with peeked := none } } := rfl
+            mailbox := (runtime.lookIn process).mailbox.setPeeked none } := rfl
     rcases look : (runtime.lookIn process).mailbox.peek with _ | msg
     · rw [look] at run
       refine .next (tr := []) (s' := st 18 regs [] none [] { runtime.lookIn process with
-          mailbox := { (runtime.lookIn process).mailbox with peeked := none } })
+          mailbox := (runtime.lookIn process).mailbox.setPeeked none })
         ((exec_failed runtime _ (s := st 14 regs [] none [] process) (values := []) rfl run).trans ?_)
         (.free (by decide))
       rw [jump_forward runtime (by show 14 < 18; decide)]
@@ -224,14 +224,12 @@ theorem good_free (shape : RtShape src) {pc : Nat} {regs : RegFile} {process : P
     have finite : ¬ (some 10 : Option Nat) = some 0 := by decide
     unfold waitTimeout
     simp only [ten, finite, ↓reduceIte, Option.isSome_some]
-    rcases runtime.wait process.world process.pid (some 10) with ⟨outcome, world⟩
-    cases outcome with
-    | arrived messages =>
-      dsimp only
+    split
+    · try dsimp only
       rw [jump_backward runtime (by show 13 ≤ 19; decide)]
       exact .next rfl (.free (pc := 13) (by decide))
-    | timedOut messages => exact .next rfl (.free (pc := 20) (by decide))
-    | blocked => exact .inr (.inl ⟨_, _, rfl, .free (pc := 19) (by decide)⟩)
+    · exact .next rfl (.free (pc := 20) (by decide))
+    · exact .inr (.inl ⟨_, _, rfl, .free (pc := 19) (by decide)⟩)
   · rw [step_reference runtime (s := st 20 regs [] none [] process) shape.r20]
     exact .next (exec_values runtime _ (values := []) (results := [])
       (process := { process with mailbox := process.mailbox.reset }) (tr := []) (regs := regs) rfl rfl rfl)
