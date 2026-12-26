@@ -5,7 +5,10 @@ import BeamcProofs.Top.LiftHopF0ExportChecks
 it gets the arity plus one, `EntryTable`) and then accepts the module only if every local call
 (`call` 4, `call_last` 5, `call_only` 6) passes `check_call_arity` against it (`check_code_end` →
 `check_call_arities`, `validate.rs`): its label's entry is nonzero and is the call's arity plus
-one. So the label is the one after a `func_info` that declares the call's arity. -/
+one. So the label is the one after a `func_info` that declares the call's arity.
+
+The same pass checks a BIF instruction with operands (`bif1`–`bif3`, `gc_bif1`–`gc_bif3`): its import's arity
+is its operand count (`validated_bif_arity`). -/
 
 namespace BeamcProofs.Frontend
 
@@ -217,5 +220,219 @@ theorem validated_local_call {m : BeamModule} (hv : beam.validate.validate_modul
   refine ⟨i.val, fi, n, i1', by rw [e]; exact List.getElem?_eq_getElem inside, fop, ?_, add_one_val next, lab, nv⟩
   rw [ae]
   exact List.getElem?_eq_getElem ainside
+
+/-- The body `check_call_arity` runs at a BIF instruction with operands: the import at `pos` has as many
+arguments as the instruction has operands beside its `skip` others. -/
+private theorem bif_entry {m : BeamModule} {ins : BeamInstr} {pos skip : Usize} {i : Std.U64}
+    (at' : ins.args.val[pos.val]? = some (.Unsigned i)) (below : i.val < m.imports.val.length)
+    (h : (do
+      let (pos, n) ← (do
+        let i1 ← alloc.vec.Vec.len ins.args - skip
+        ok (pos, i1))
+      let ba ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamArg) ins.args pos
+      let j ← beam.validate.arg_u ba
+      let im ← lift (UScalar.cast .Usize j)
+      let ie ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ImportEntry) m.imports im
+      let i1 ← lift (UScalar.cast .Usize ie.arity)
+      if i1 != n then
+        let i2 ← lift (UScalar.cast .U64 n)
+        let ce ← beam.derr_n (toStr "bif operand count differs from import arity") i2
+        ok (core.result.Result.Err ce)
+      else ok (core.result.Result.Ok ())) = ok (.Ok ())) :
+    ∃ e, m.imports.val[i.val]? = some e ∧ e.arity.val + skip.val = ins.args.val.length := by
+  obtain ⟨⟨pos', n⟩, sel, h⟩ := (bind_ok_iff _ _ _).mp h
+  obtain ⟨n', count, sel⟩ := (bind_ok_iff _ _ _).mp sel
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective sel)
+  try simp only [uncurry_apply_pair] at h
+  try dsimp only at h
+  simp only [vindex_of rfl at', bind_ok, beam.validate.arg_u] at h
+  obtain ⟨im, him, h⟩ := (bind_ok_iff _ _ _).mp h
+  simp only [lift, Result.ok.injEq] at him
+  subst him
+  obtain ⟨ie, hie, h⟩ := (bind_ok_iff _ _ _).mp h
+  obtain ⟨i1, hi1, h⟩ := (bind_ok_iff _ _ _).mp h
+  by_cases ne : (i1 != n') = true
+  · simp only [ne, ↓reduceIte] at h
+    exact absurd h (call_err_ne _ _)
+  simp only [bne_iff_ne, ne_eq, Decidable.not_not] at ne
+  subst ne
+  simp only [lift, Result.ok.injEq] at hi1
+  obtain ⟨inside, e⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hie
+  have imports : (alloc.vec.Vec.len m.imports).val = m.imports.val.length := by
+    rw [alloc.vec.Vec.len_val]; try rfl
+  have operands : (alloc.vec.Vec.len ins.args).val = ins.args.val.length := by
+    rw [alloc.vec.Vec.len_val]; try rfl
+  have index : (UScalar.cast .Usize i).val = i.val := by
+    rw [UScalar.cast_val_eq]
+    apply Nat.mod_eq_of_lt
+    have := (alloc.vec.Vec.len m.imports).hBounds
+    rw [imports] at this
+    omega
+  have arity : i1.val = ie.arity.val := by rw [← hi1]; exact BeamcProofs.Ssa.cast_usize _
+  have total : (alloc.vec.Vec.len ins.args).val = i1.val + skip.val := by
+    have spec := UScalar.sub_equiv (alloc.vec.Vec.len ins.args) skip
+    rw [count] at spec
+    exact spec.2.1
+  refine ⟨ie, ?_, by omega⟩
+  rw [← index, e]
+  exact List.getElem?_eq_getElem inside
+
+set_option maxHeartbeats 1000000 in
+/-- **A validated module's `bif1` 10, `bif2` 11 or `bif3` 185 names an import of its operand count.** -/
+theorem validated_bif_arity {m : BeamModule} (hv : beam.validate.validate_module m = ok (.Ok ()))
+    {ins : BeamInstr} (mem : ins ∈ m.code.val)
+    (op : ins.opcode.val = 10 ∨ ins.opcode.val = 11 ∨ ins.opcode.val = 185)
+    {i : Std.U64} (at' : ins.args.val[1]? = some (.Unsigned i)) (below : i.val < m.imports.val.length) :
+    ∃ e, m.imports.val[i.val]? = some e ∧ e.arity.val + 3 = ins.args.val.length := by
+  obtain ⟨ea, hc⟩ := validate_module_code hv
+  have call := check_code_calls hc ins mem
+  unfold beam.validate.check_call_arity at call
+  have finish := @bif_entry m ins 1#usize 3#usize i at' below
+  rcases op with h | h | h
+  · have o : ins.opcode = beam.opcodes.OP_BIF1 := UScalar.eq_of_val_eq (by simp [h, beam.opcodes.OP_BIF1])
+    have n0 : beam.opcodes.OP_BIF1 ≠ beam.opcodes.OP_CALL := by
+      unfold beam.opcodes.OP_BIF1 beam.opcodes.OP_CALL; decide
+    have n1 : beam.opcodes.OP_BIF1 ≠ beam.opcodes.OP_CALL_LAST := by
+      unfold beam.opcodes.OP_BIF1 beam.opcodes.OP_CALL_LAST; decide
+    have n2 : beam.opcodes.OP_BIF1 ≠ beam.opcodes.OP_CALL_ONLY := by
+      unfold beam.opcodes.OP_BIF1 beam.opcodes.OP_CALL_ONLY; decide
+    have n3 : beam.opcodes.OP_BIF1 ≠ beam.opcodes.OP_CALL_EXT := by
+      unfold beam.opcodes.OP_BIF1 beam.opcodes.OP_CALL_EXT; decide
+    have n4 : beam.opcodes.OP_BIF1 ≠ beam.opcodes.OP_CALL_EXT_LAST := by
+      unfold beam.opcodes.OP_BIF1 beam.opcodes.OP_CALL_EXT_LAST; decide
+    have n5 : beam.opcodes.OP_BIF1 ≠ beam.opcodes.OP_CALL_EXT_ONLY := by
+      unfold beam.opcodes.OP_BIF1 beam.opcodes.OP_CALL_EXT_ONLY; decide
+    have n6 : beam.opcodes.OP_BIF1 ≠ beam.opcodes.OP_BIF0 := by
+      unfold beam.opcodes.OP_BIF1 beam.opcodes.OP_BIF0; decide
+    simp only [o, n0, n1, n2, n3, n4, n5, n6, ↓reduceIte] at call
+    exact finish call
+  · have o : ins.opcode = beam.opcodes.OP_BIF2 := UScalar.eq_of_val_eq (by simp [h, beam.opcodes.OP_BIF2])
+    have n0 : beam.opcodes.OP_BIF2 ≠ beam.opcodes.OP_CALL := by
+      unfold beam.opcodes.OP_BIF2 beam.opcodes.OP_CALL; decide
+    have n1 : beam.opcodes.OP_BIF2 ≠ beam.opcodes.OP_CALL_LAST := by
+      unfold beam.opcodes.OP_BIF2 beam.opcodes.OP_CALL_LAST; decide
+    have n2 : beam.opcodes.OP_BIF2 ≠ beam.opcodes.OP_CALL_ONLY := by
+      unfold beam.opcodes.OP_BIF2 beam.opcodes.OP_CALL_ONLY; decide
+    have n3 : beam.opcodes.OP_BIF2 ≠ beam.opcodes.OP_CALL_EXT := by
+      unfold beam.opcodes.OP_BIF2 beam.opcodes.OP_CALL_EXT; decide
+    have n4 : beam.opcodes.OP_BIF2 ≠ beam.opcodes.OP_CALL_EXT_LAST := by
+      unfold beam.opcodes.OP_BIF2 beam.opcodes.OP_CALL_EXT_LAST; decide
+    have n5 : beam.opcodes.OP_BIF2 ≠ beam.opcodes.OP_CALL_EXT_ONLY := by
+      unfold beam.opcodes.OP_BIF2 beam.opcodes.OP_CALL_EXT_ONLY; decide
+    have n6 : beam.opcodes.OP_BIF2 ≠ beam.opcodes.OP_BIF0 := by
+      unfold beam.opcodes.OP_BIF2 beam.opcodes.OP_BIF0; decide
+    have n7 : beam.opcodes.OP_BIF2 ≠ beam.opcodes.OP_BIF1 := by
+      unfold beam.opcodes.OP_BIF2 beam.opcodes.OP_BIF1; decide
+    simp only [o, n0, n1, n2, n3, n4, n5, n6, n7, ↓reduceIte] at call
+    exact finish call
+  · have o : ins.opcode = beam.opcodes.OP_BIF3 := UScalar.eq_of_val_eq (by simp [h, beam.opcodes.OP_BIF3])
+    have n0 : beam.opcodes.OP_BIF3 ≠ beam.opcodes.OP_CALL := by
+      unfold beam.opcodes.OP_BIF3 beam.opcodes.OP_CALL; decide
+    have n1 : beam.opcodes.OP_BIF3 ≠ beam.opcodes.OP_CALL_LAST := by
+      unfold beam.opcodes.OP_BIF3 beam.opcodes.OP_CALL_LAST; decide
+    have n2 : beam.opcodes.OP_BIF3 ≠ beam.opcodes.OP_CALL_ONLY := by
+      unfold beam.opcodes.OP_BIF3 beam.opcodes.OP_CALL_ONLY; decide
+    have n3 : beam.opcodes.OP_BIF3 ≠ beam.opcodes.OP_CALL_EXT := by
+      unfold beam.opcodes.OP_BIF3 beam.opcodes.OP_CALL_EXT; decide
+    have n4 : beam.opcodes.OP_BIF3 ≠ beam.opcodes.OP_CALL_EXT_LAST := by
+      unfold beam.opcodes.OP_BIF3 beam.opcodes.OP_CALL_EXT_LAST; decide
+    have n5 : beam.opcodes.OP_BIF3 ≠ beam.opcodes.OP_CALL_EXT_ONLY := by
+      unfold beam.opcodes.OP_BIF3 beam.opcodes.OP_CALL_EXT_ONLY; decide
+    have n6 : beam.opcodes.OP_BIF3 ≠ beam.opcodes.OP_BIF0 := by
+      unfold beam.opcodes.OP_BIF3 beam.opcodes.OP_BIF0; decide
+    have n7 : beam.opcodes.OP_BIF3 ≠ beam.opcodes.OP_BIF1 := by
+      unfold beam.opcodes.OP_BIF3 beam.opcodes.OP_BIF1; decide
+    have n8 : beam.opcodes.OP_BIF3 ≠ beam.opcodes.OP_BIF2 := by
+      unfold beam.opcodes.OP_BIF3 beam.opcodes.OP_BIF2; decide
+    simp only [o, n0, n1, n2, n3, n4, n5, n6, n7, n8, ↓reduceIte] at call
+    exact finish call
+
+set_option maxHeartbeats 1000000 in
+/-- **A validated module's `gc_bif1` 124, `gc_bif2` 125 or `gc_bif3` 152 names an import of its operand count.** -/
+theorem validated_gc_bif_arity {m : BeamModule} (hv : beam.validate.validate_module m = ok (.Ok ()))
+    {ins : BeamInstr} (mem : ins ∈ m.code.val)
+    (op : ins.opcode.val = 124 ∨ ins.opcode.val = 125 ∨ ins.opcode.val = 152)
+    {i : Std.U64} (at' : ins.args.val[2]? = some (.Unsigned i)) (below : i.val < m.imports.val.length) :
+    ∃ e, m.imports.val[i.val]? = some e ∧ e.arity.val + 4 = ins.args.val.length := by
+  obtain ⟨ea, hc⟩ := validate_module_code hv
+  have call := check_code_calls hc ins mem
+  unfold beam.validate.check_call_arity at call
+  have finish := @bif_entry m ins 2#usize 4#usize i at' below
+  rcases op with h | h | h
+  · have o : ins.opcode = beam.opcodes.OP_GC_BIF1 := UScalar.eq_of_val_eq (by simp [h, beam.opcodes.OP_GC_BIF1])
+    have n0 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_CALL := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_CALL; decide
+    have n1 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_CALL_LAST := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_CALL_LAST; decide
+    have n2 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_CALL_ONLY := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_CALL_ONLY; decide
+    have n3 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_CALL_EXT := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_CALL_EXT; decide
+    have n4 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_CALL_EXT_LAST := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_CALL_EXT_LAST; decide
+    have n5 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_CALL_EXT_ONLY := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_CALL_EXT_ONLY; decide
+    have n6 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_BIF0 := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_BIF0; decide
+    have n7 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_BIF1 := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_BIF1; decide
+    have n8 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_BIF2 := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_BIF2; decide
+    have n9 : beam.opcodes.OP_GC_BIF1 ≠ beam.opcodes.OP_BIF3 := by
+      unfold beam.opcodes.OP_GC_BIF1 beam.opcodes.OP_BIF3; decide
+    simp only [o, n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, ↓reduceIte] at call
+    exact finish call
+  · have o : ins.opcode = beam.opcodes.OP_GC_BIF2 := UScalar.eq_of_val_eq (by simp [h, beam.opcodes.OP_GC_BIF2])
+    have n0 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_CALL := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_CALL; decide
+    have n1 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_CALL_LAST := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_CALL_LAST; decide
+    have n2 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_CALL_ONLY := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_CALL_ONLY; decide
+    have n3 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_CALL_EXT := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_CALL_EXT; decide
+    have n4 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_CALL_EXT_LAST := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_CALL_EXT_LAST; decide
+    have n5 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_CALL_EXT_ONLY := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_CALL_EXT_ONLY; decide
+    have n6 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_BIF0 := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_BIF0; decide
+    have n7 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_BIF1 := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_BIF1; decide
+    have n8 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_BIF2 := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_BIF2; decide
+    have n9 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_BIF3 := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_BIF3; decide
+    have n10 : beam.opcodes.OP_GC_BIF2 ≠ beam.opcodes.OP_GC_BIF1 := by
+      unfold beam.opcodes.OP_GC_BIF2 beam.opcodes.OP_GC_BIF1; decide
+    simp only [o, n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, ↓reduceIte] at call
+    exact finish call
+  · have o : ins.opcode = beam.opcodes.OP_GC_BIF3 := UScalar.eq_of_val_eq (by simp [h, beam.opcodes.OP_GC_BIF3])
+    have n0 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_CALL := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_CALL; decide
+    have n1 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_CALL_LAST := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_CALL_LAST; decide
+    have n2 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_CALL_ONLY := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_CALL_ONLY; decide
+    have n3 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_CALL_EXT := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_CALL_EXT; decide
+    have n4 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_CALL_EXT_LAST := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_CALL_EXT_LAST; decide
+    have n5 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_CALL_EXT_ONLY := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_CALL_EXT_ONLY; decide
+    have n6 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_BIF0 := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_BIF0; decide
+    have n7 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_BIF1 := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_BIF1; decide
+    have n8 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_BIF2 := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_BIF2; decide
+    have n9 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_BIF3 := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_BIF3; decide
+    have n10 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_GC_BIF1 := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_GC_BIF1; decide
+    have n11 : beam.opcodes.OP_GC_BIF3 ≠ beam.opcodes.OP_GC_BIF2 := by
+      unfold beam.opcodes.OP_GC_BIF3 beam.opcodes.OP_GC_BIF2; decide
+    simp only [o, n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11, ↓reduceIte] at call
+    exact finish call
 
 end BeamcProofs.Frontend
