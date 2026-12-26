@@ -225,12 +225,12 @@ theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop
     (isBooted : ∀ call process native, model.boot obj call process native → Pr process)
     (one : model.runtime.ArrivalsOk i.prog.f0Adm) :
     BackendSim isa reds model obj lowered := by
-  have both := fun call process native (booted : model.boot obj call process native) point entry safe => by
+  refine ⟨fun call process native booted point entry safe => ?_, fun call process native booted point entry safe => ?_⟩ <;>
     obtain ⟨s0, rel0, mb⟩ := boot call process native booted point entry safe
-    exact simulates_of_hops i outer local_ rel0
-      (mach call process s0 mb (isBooted call process native booted) point entry one safe) safe
-  exact ⟨fun call process native booted point entry safe => (both call process native booted point entry safe).1,
-    fun call process native booted point entry safe => (both call process native booted point entry safe).2⟩
+  · exact (simulates_of_hops i outer local_ rel0
+      (mach call process s0 mb (isBooted call process native booted) point entry one safe) safe).1
+  · exact (simulates_of_hops i outer local_ rel0
+      (mach call process s0 mb (isBooted call process native booted) point entry one safe) safe).2
 
 /-- **`BACKEND-COMPOSE` on linux-x86_64, narrow**: `Stmt.composeAt .LinuxX86_64`'s conclusion
 for one run, from K2's first hop (`native`) and V2's narrow `machSim` at the boot split point
