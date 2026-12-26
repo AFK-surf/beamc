@@ -2,19 +2,21 @@
 **`DirectTailsLinked` for the real lifter output (`REFERENCE-F0`'s last premise).**
 
 A direct tail call of the real program comes from a local tail call (`call_last` / `call_only`,
-`LocalDirect`) or from a `call_ext_only` (`ImportedDirect`).
+`LocalDirect`) or from a remote one (`call_ext_last` / `call_ext_only`, `ImportedDirect`); a non-tail
+one comes from `call` or `call_ext`, with the same two cases.
 
 A local tail call names a label whose row is a boxed function of the caller's module
 (`local_callee_shape`); the validator makes that label the entry after a `func_info` of the call's
 arity (`Frontend.validated_local_call`), and labels are unique, so the callee has the call's
 arity: `DirectTailOk`'s left disjunct.
 
-A `call_ext_only` has an import that resolved to a
+A remote call has an import that resolved to a
 program function (`FnLift.import` = `Callee.Direct c`); the F0 row invariant carries, for it, the
 module's import entry `t` with `mc.imports[t] = Direct c` and the entry's arity equal to the
 argument count (`LiftF0Compact.F0TermOk`'s `direct`, instantiated with `ImportedDirect`):
-* the operands are `[u n, u t]` (`validate_module`'s kinds, `DecodeProj.call_ext_operands`), the
-  import's arity is `n` (the narrow check's `callArity`), and `x_args` collects `n` registers;
+* the operands are `[u n, u t]` (`validate_module`'s kinds, `DecodeProj.call_ext_operands`;
+  `call_ext_last` has the frame size after them), the import's arity is `n` (the narrow check's
+  `callArity` for `call_ext_only`, the validator for the other two, `DecodeProj.decoded_call_ext`), and `x_args` collects `n` registers;
 * E1's `direct_imports_exported` (`DirectImports.direct_imports_exported_true`) gives
   `exportId mg fg n = some c` under the entry's linked atoms; the export's function is `c`'s row,
   boxed, of `n` parameters (`export_arity_of_lift`), and exported under its own atoms:
@@ -28,7 +30,7 @@ import BeamcProofs.Top.LiftHopF0Reference
 import BeamcProofs.Top.LiftHopF0EntryAgree
 import BeamcProofs.Top.DirectImports
 import BeamcProofs.Top.ImportResolvesExportReal
-import BeamcProofs.Top.DecodeProj
+import BeamcProofs.Top.DecodeProjCall
 import BeamcProofs.Top.LiftHopSharedFacts
 import BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 import BeamcProofs.Top.LiftLocalCallee
@@ -61,8 +63,8 @@ def ImportedDirect (beam : BeamcCore.Lift.beam.BeamProgram) (plan : BeamcCore.Li
     beam.modules.val[k]? = some m ∧ plan.ctx.mods.val[k]? = some mc ∧
     mc.imports.val[t]? = some (.Direct c) ∧ m.imports.val[t]? = some e ∧ e.arity.val = n
 
-/-- Every local tail call of a lifted module the narrow check accepts meets `LocalDirect` at the
-module's atom, every `call_ext_only` meets `ImportedDirect`. -/
+/-- Every local call of a lifted module the narrow check accepts meets `LocalDirect` at the
+module's atom, every remote call meets `ImportedDirect`. -/
 theorem callsDirect_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
@@ -138,24 +140,36 @@ theorem callsDirect_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : B
   rw [inputMc] at imported
   have mMem := List.mem_of_getElem? atModule
   obtain ⟨bytes, d, decodes, stripped⟩ := decoded m mMem
-  have op78 : ins.opcode.val = 78 := by rw [op]; rfl
-  obtain ⟨n', i', shape⟩ := DecodeProj.call_ext_operands decodes stripped mem op78
+  -- the operands, the import's arity and its bound
+  obtain ⟨n', i', e, shape0, shape1, atE, arity, small⟩ : ∃ (n' i' : U64) (e : beamc_core.beam.ImportEntry),
+      ins.args.val[0]? = some (.Unsigned n') ∧ ins.args.val[1]? = some (.Unsigned i') ∧
+      m.imports.val[i'.val]? = some e ∧ e.arity.val = n'.val ∧ n'.val ≤ 255 := by
+    rcases op with op | op | op
+    · obtain ⟨n, i, rest, e, args, _, atE, arity, small⟩ :=
+        DecodeProj.decoded_call_ext decodes stripped mem (.inl (by rw [op]; rfl))
+      exact ⟨n, i, e, by simp [args], by simp [args], atE, arity, small⟩
+    · obtain ⟨n, i, rest, e, args, _, atE, arity, small⟩ :=
+        DecodeProj.decoded_call_ext decodes stripped mem (.inr (by rw [op]; rfl))
+      exact ⟨n, i, e, by simp [args], by simp [args], atE, arity, small⟩
+    · have op78 : ins.opcode.val = 78 := by rw [op]; rfl
+      obtain ⟨n, i, shape⟩ := DecodeProj.call_ext_operands decodes stripped mem op78
+      obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' narrow
+      obtain ⟨kIn, mEq⟩ := List.getElem?_eq_some_iff.mp atModule
+      have tables := (DecodeProj.first_untabled_module_ok ht tge k kIn).1
+      rw [mEq] at tables
+      obtain ⟨e, atE, arity⟩ := tables.callArity ins mem op78 n i shape
+      obtain ⟨modules, _⟩ := Narrow.check_narrow_ok narrow
+      have small := ((Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).admitted_at op (by decide)).arity op n i shape
+      exact ⟨n, i, e, by simp [shape], by simp [shape], atE, arity, small⟩
   change ins.args.val[0]? = some a0 at at0
   change ins.args.val[1]? = some a1 at at1
-  rw [shape] at at0 at1
+  rw [shape0] at at0
+  rw [shape1] at at1
   obtain rfl := Option.some.inj at0
   obtain rfl := Option.some.inj at1
   simp only [BeamcCore.Lift.ssa.lift.uval] at n0 i1
   obtain rfl : n = n' := (Result.ok_injective n0).symm
   obtain rfl : i = i' := (Result.ok_injective i1).symm
-  -- the import's arity
-  obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' narrow
-  obtain ⟨kIn, mEq⟩ := List.getElem?_eq_some_iff.mp atModule
-  have tables := (DecodeProj.first_untabled_module_ok ht tge k kIn).1
-  rw [mEq] at tables
-  obtain ⟨e, atE, arity⟩ := tables.callArity ins mem op78 n i shape
-  obtain ⟨modules, _⟩ := Narrow.check_narrow_ok narrow
-  have small := ((Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).admitted_at op (by decide)).arity op n i shape
   -- the import index
   have castI : (UScalar.cast .Usize i).val = i.val := by
     have inside := (List.getElem?_eq_some_iff.mp atE).1
