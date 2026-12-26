@@ -24,7 +24,9 @@ owe that `PrimOp::CheckTimeout` ran before it. That BEAM's `wait_timeout` raises
 which puts the check in front (`Top/LiftReceiveWaitSites.lean`). `WaitsFor.of_operand` gives the premise for an
 operand's word, `execWait_duration` says the SSA wait polls for the same duration.
 
-What the row says of beamrt is trusted (`R-RT-TABLE`); machev-probe B1 and C34 measure it on x86-64.
+What the row says of beamrt is trusted (`R-RT-TABLE`); machev-probe B1 and C34 measure it on x86-64,
+but for a term `CheckTimeout` refuses: compiled code raises before it calls with one, so neither has a case, and that
+such a wait is for ever rests on reading `timeout_ms` and its unit test (`a_wait_has_the_sources_duration_or_none`).
 -/
 
 namespace BeamcProofs.Sim.MachEv

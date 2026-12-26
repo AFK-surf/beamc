@@ -522,8 +522,9 @@ def waitExpires (runtime : Runtime World) (s : State World) (value : FullVal) : 
       | _ => false
   | _ => false
 
-/-- The timeout a wait waits for. `RecvWait` never raises (`ssa/mod.rs`): a `CheckTimeout` before it raises
-`timeout_value` for a term the source does not accept. What a wait does with such a term is what beamrt's `timeout_ms`
+/-- The timeout an extended wait (`ExtBlock.recvWait`, the form of the extracted `RecvWait`) waits for. It never raises
+(`ssa/mod.rs`): a `CheckTimeout` before it raises `timeout_value` for a term the source does not accept. The reference
+form `.control (.recvWait ..)`, which no extracted code has, is the source's `waitTimeout` and raises itself. What a wait does with such a term is what beamrt's `timeout_ms`
 does, it waits for ever, so no step of a wait depends on the check having run. -/
 def waitValue (runtime : Runtime World) (value : FullVal) : FullVal :=
   if (timeoutValue runtime value).isSome then value else .atom runtime.infinityAtom
