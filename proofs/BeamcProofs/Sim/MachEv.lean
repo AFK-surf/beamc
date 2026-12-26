@@ -1293,14 +1293,13 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     -- Nothing peeked (`recv_remove`'s `None`): `THE_NON_VALUE`, the mailbox as it was.
     | none => s'.proc.mbox = s.proc.mbox ∧ s'.m.regs arch.retReg = theNonValue ∧ tr = []
   | .recvWait, s, tr, w₁, s' =>
-    -- The timeout (argument 1, `timeout_ms`): `THE_NON_VALUE` (a `receive` without `after`) and
-    -- `infinity` wait for ever; a timeout the source accepts waits that long; any other term
-    -- (the source raises `timeout_value` before reaching the call) any duration; a word that is
-    -- no term at all for ever (`timeout_ms`'s `-1`).
+    -- The timeout (argument 1, `timeout_ms`): an integer the source accepts waits that long; `infinity`,
+    -- `THE_NON_VALUE` (a `receive` without `after`), any other term (`FullSsa.waitValue`; the source raises
+    -- `timeout_value` before it reaches the call) and a word that is no term wait for ever (`timeout_ms`'s `-1`).
     ∃ duration : Option Nat,
       (arch.arg s.m 1 = theNonValue ∧ duration = none ∨
         (∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
-          (FullMachine.timeoutValue runtime tv = some duration ∨ FullMachine.timeoutValue runtime tv = none)) ∨
+          duration = (FullMachine.timeoutValue runtime tv).join) ∨
         (¬ ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv) ∧ duration = none) ∧
     -- First what has been fetched up to the answer: at the start of the slice that resumes the process
     -- (`prepare_slice`) and in the call. An exit pending after it goes to `exit_helper` (the `Killed`
@@ -2162,8 +2161,8 @@ theorem Init.entry {arch : Arch} {abi : Abi} {prog : Prog} {f : Nat} {s : State 
   obtain ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep, -, -, -, -⟩ := init
   exact ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep⟩
 
-/-- **A blocked poll satisfies the receive-wait row** (a timeout the source accepts, or none:
-argument 1 is `THE_NON_VALUE`, `timeout_ms` `-1`): with no pending exit, a poll whose look finds
+/-- **A blocked poll satisfies the receive-wait row** (a term, or none: argument 1 is `THE_NON_VALUE`,
+`timeout_ms` `-1`): with no pending exit, a poll whose look finds
 nothing, in a wait that has begun and to which nothing new came, a timeout other than `0` and no answer
 "timed out", the row's poll edge exists, back at the call site with the scheduler event and the world
 moved on, the arguments and the mailbox as they were: the machine counterpart of
@@ -2172,7 +2171,7 @@ theorem recvWait_blocked (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runt
     {s : State W} {duration : Option Nat} {w₁ : W}
     (timeout : arch.arg s.m 1 = theNonValue ∧ duration = none ∨
       ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
-        FullMachine.timeoutValue runtime tv = some duration)
+        duration = (FullMachine.timeoutValue runtime tv).join)
     {start : Nat} (begun : s.proc.mbox.since = some start) (quiet : ¬ start < s.proc.mbox.nextMessage)
     (positive : duration ≠ some 0)
     (noExit : s.proc.pendingExit = none)
@@ -2183,7 +2182,7 @@ theorem recvWait_blocked (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runt
   refine ⟨duration, ?_, ?_⟩
   · rcases timeout with h | ⟨tv, h, ht⟩
     · exact .inl h
-    · exact .inr (.inl ⟨tv, h, .inl ht⟩)
+    · exact .inr (.inl ⟨tv, h, ht⟩)
   · refine ⟨[], s.proc.world, [], .done _, .nil, noExit, noExit, ?_⟩
     have running : duration.any (runtime.expired w₁ s.proc.pid) = false := by cases duration <;> simp [waits]
     simp only [List.map_nil, MailboxW.arrive_nil, begun, reduceCtorEq, Option.any_some, quiet, decide_false,

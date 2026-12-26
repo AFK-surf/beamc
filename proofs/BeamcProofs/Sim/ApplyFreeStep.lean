@@ -1185,6 +1185,13 @@ theorem nifCall_ok {runtime : Runtime World} (hw : WorldStoreApplyFree names run
     (ha : ∀ a ∈ vals, a.ApplyFree names) : StepOk names ok (nifCall runtime s m f vals) :=
   apply_ok hw nifExports nifFuns h (.atom m) (.atom f) ha .tail
 
+theorem waitValue_applyFree (runtime : Runtime World) {value : FullVal} (hv : value.ApplyFree names) :
+    (waitValue runtime value).ApplyFree names := by
+  unfold waitValue
+  split
+  · exact hv
+  · exact .atom _
+
 theorem execWait_applyFree {runtime : Runtime World} (hw : WorldStoreApplyFree names runtime ok)
     {s : State World} (h : State.ApplyFree names ok s) {value : FullVal} (hv : value.ApplyFree names)
     (timedOut : Option Nat) {resume : Edge} (he : Edge.ApplyFree names resume) :
@@ -1289,7 +1296,7 @@ theorem execExt_ok {runtime : Runtime World} (hw : WorldStoreApplyFree names run
     simp only [execExt]
     split
     · rename_i v hv
-      exact stepOk_of (execWait_applyFree hw h (read_applyFree h.1.1 hb.1 hv) _ hb.2)
+      exact stepOk_of (execWait_applyFree hw h (waitValue_applyFree runtime (read_applyFree h.1.1 hb.1 hv)) _ hb.2)
     · exact stepOk_of trivial
   | recvWaitForever resume =>
     exact stepOk_of (execWait_applyFree hw h (.atom _) _ hb)

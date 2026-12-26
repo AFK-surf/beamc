@@ -1148,7 +1148,7 @@ theorem PcLayout.execExt (layout : PcLayout) (runtime : Runtime World)
     cases duration.read state.frame.regs with
     | none => rfl
     | some value =>
-      exact layout.execWait runtime state value (some timedOut) resume read
+      exact layout.execWait runtime state _ (some timedOut) resume read
         (fun arg member => reads arg.2 (by
           simp only [extOperands, ExtBlock.operands, List.mem_cons, List.mem_map]
           exact .inr ⟨arg, member, rfl⟩)) (adjacent trivial) (directionNext trivial)

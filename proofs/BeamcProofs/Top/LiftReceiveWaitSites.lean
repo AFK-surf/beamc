@@ -714,9 +714,10 @@ theorem timed_answer (p : PlacedAt runtime core real lifted folded entry s t 26 
         (fun _ => ⟨_, _, after', rfl, by rw [expiresAt]; exact freshPath, placed⟩) saved worlds)⟩
     rw [LiftSsaExt.step_of_fetch runtime lifted { ready.advance with process := q } waitCode]
     show (match (CoreToFullSsa.operand p.site.entry.params.val v).read ready.frame.regs with
-      | some value => LiftSsaExt.execWait runtime lifted { ready.advance with process := q } value _
+      | some value => LiftSsaExt.execWait runtime lifted { ready.advance with process := q }
+          (FullSsa.waitValue runtime value) _
       | none => .stuck) = _
-    rw [targetRead']
+    simp only [targetRead', FullSsa.waitValue_of_valid valid]
 
 /-! ## The sites and the stops -/
 

@@ -166,7 +166,7 @@ theorem recvWait_suspends (arch : Arch) (abi : Abi) (prog : Prog) {s : MachEv.St
     ∃ s', RowSem.holds arch abi prog Runtime.expiryWitness .recvWait s [.evYield] 3 s' ∧
       s'.m.pc = s.m.pc := by
   refine ⟨{ s with proc := { s.proc with mbox := s.proc.mbox.listen } }, ?_, rfl⟩
-  refine ⟨some 5, .inr (.inl ⟨.int 5, timeout, .inl rfl⟩), ?_⟩
+  refine ⟨some 5, .inr (.inl ⟨.int 5, timeout, rfl⟩), ?_⟩
   refine ⟨[], 2, [], by rw [world]; exact .done 2, .nil, alive, alive, ?_⟩
   dsimp only
   rw [if_neg (by decide), show Runtime.expiryWitness.look 2 s.proc.pid = some ([], 3) from rfl]
@@ -187,7 +187,7 @@ theorem recvWait_timesOut (arch : Arch) (abi : Abi) (prog : Prog) {s : MachEv.St
     m := { s.m with pc := s.m.pc + 1, regs := Function.update s.m.regs arch.retReg 1 }
     proc := { s.proc with mbox := (s.proc.mbox.arrive [nilW] [false]).reset } }, ?_, Function.update_self ..,
     by rw [scanned]; rfl⟩
-  refine ⟨some 5, .inr (.inl ⟨.int 5, timeout, .inl rfl⟩), ?_⟩
+  refine ⟨some 5, .inr (.inl ⟨.int 5, timeout, rfl⟩), ?_⟩
   refine ⟨[(false, .nil)], 5, [nilW], ?_, .cons fullRepr_nil .nil, alive, alive, ?_⟩
   · rw [world]
     exact .fetch (f := { messages := [(false, .nil)] }) (msgs := []) (exit := none) (w₁ := 4) ⟨rfl, rfl⟩

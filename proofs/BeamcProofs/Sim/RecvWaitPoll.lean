@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.FullReprFacts
 import BeamcProofs.Sim.MachEv
 import BeamcProofs.CertCheck.WorldAheadRow
+import BeamcProofs.Spec.FullSsaSpec
 
 /-!
 # One native poll of a wait is one poll of the source (V2)
@@ -17,10 +18,11 @@ it fetches at a Yield, at the start of the slice that resumes the process and in
   ahead by what it fetched;
 * an infinite wait never returns `1` (`recvWait_infinite`).
 
-Premise (`WaitsFor`): the timeout word is one the source accepts. Of any other term the row leaves the duration open
-(beamrt `timeout_ms` waits for ever), where the source raises `timeout_value` and never waits. That the compiled code
-raises first, by the `PrimOp::CheckTimeout` that `ssa/lift.rs` puts before every wait with an `after`, is not shown
-here: `CUT-UNADMITTED-ROWS` owes it before `RecvWait` is admitted, which no certificate does yet.
+Premise (`WaitsFor`): the timeout word represents the wait's operand, as at every call. Nothing is asked of the term:
+of one the source does not accept both sides wait for ever (`FullSsa.waitValue`, beamrt `timeout_ms`), so a wait does not
+owe that `PrimOp::CheckTimeout` ran before it. That BEAM's `wait_timeout` raises there instead is the lifter's,
+which puts the check in front (`Top/LiftReceiveWaitSites.lean`). `WaitsFor.of_operand` gives the premise for an
+operand's word, `execWait_duration` says the SSA wait polls for the same duration.
 
 What the row says of beamrt is trusted (`R-RT-TABLE`); machev-probe B1 and C34 measure it on x86-64.
 -/
@@ -31,18 +33,39 @@ open BeamcProofs.Spec FullMachine
 
 variable {W : Type}
 
-/-- The timeout word of a wait is one the source accepts, and stands for `duration`: `THE_NON_VALUE` where the `receive`
-has no `after`, else a term with a `timeoutValue`. -/
+/-- The timeout word of a wait stands for `duration`: `THE_NON_VALUE` where the `receive` has no `after`, else a term and
+the duration a wait on it has. -/
 def WaitsFor (arch : Arch) (prog : Prog) (runtime : Runtime W) (s : State W) (duration : Option Nat) : Prop :=
   arch.arg s.m 1 = theNonValue ∧ duration = none ∨
-    ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧ timeoutValue runtime tv = some duration
+    ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧ duration = (timeoutValue runtime tv).join
 
-/-- The duration the row reads off an accepted timeout word is the one it stands for. -/
+/-- The word that represents a wait's operand stands for the duration the SSA wait has (`execWait_duration`). -/
+theorem WaitsFor.of_operand {arch : Arch} {prog : Prog} (runtime : Runtime W) {s : State W} {value : FullVal}
+    (repr : FullRepr (heapView arch prog s) (arch.arg s.m 1) value) :
+    WaitsFor arch prog runtime s (timeoutValue runtime value).join :=
+  .inr ⟨value, repr, rfl⟩
+
+/-- **The SSA wait polls for that duration**, whatever its operand's value: a time limit of `0` ends the wait at once,
+and any other wait goes as `Runtime.waitIn` goes for it. -/
+theorem execWait_duration (runtime : Runtime W) (s : FullMachine.State W) (resume : Nat) (value : FullVal) :
+    waitTimeout runtime s resume (FullSsa.waitValue runtime value) =
+      if (timeoutValue runtime value).join = some 0 then
+        .next [] { s.advance with process := { s.process with mailbox := s.process.mailbox.reset } }
+      else
+        match runtime.waitIn s.process (timeoutValue runtime value).join with
+        | .arrived process => (jump runtime { s with process } resume).prepend [.evYield]
+        | .timedOut process => .next [.evYield] { s.advance with process }
+        | .blocked process => .blocked [.evYield] { s with process } := by
+  have duration := FullSsa.timeoutValue_waitValue runtime value
+  unfold waitTimeout
+  simp only [duration]
+  try rfl
+
+/-- The duration the row reads off the timeout word is the one it stands for. -/
 theorem WaitsFor.functional {arch : Arch} {prog : Prog} {runtime : Runtime W} {s : State W} {duration duration' : Option Nat}
     (accepted : WaitsFor arch prog runtime s duration)
     (timeout : arch.arg s.m 1 = theNonValue ∧ duration' = none ∨
-      (∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
-        (timeoutValue runtime tv = some duration' ∨ timeoutValue runtime tv = none)) ∨
+      (∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧ duration' = (timeoutValue runtime tv).join) ∨
       (¬ ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv) ∧ duration' = none) :
     duration' = duration := by
   rcases accepted with ⟨word, rfl⟩ | ⟨tv, repr, value⟩
@@ -53,10 +76,7 @@ theorem WaitsFor.functional {arch : Arch} {prog : Prog} {runtime : Runtime W} {s
   · rcases timeout with ⟨word, -⟩ | ⟨tv', repr', value'⟩ | ⟨no, -⟩
     · exact (FullRepr.not_theNonValue (word ▸ repr)).elim
     · obtain rfl := repr.functional repr'
-      rw [value] at value'
-      rcases value' with e | e
-      · exact (Option.some.inj e).symm
-      · cases e
+      exact value'.trans value.symm
     · exact (no ⟨tv, repr⟩).elim
 
 /-- **A wait without a time limit never times out**: with `THE_NON_VALUE` (`mach.rs` `sel_recv_wait`, a `receive`

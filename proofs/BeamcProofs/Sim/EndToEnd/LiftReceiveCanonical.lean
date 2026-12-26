@@ -168,7 +168,7 @@ theorem recv_wait_zero (runtime : Runtime World) (p : Program) (state : State Wo
     step runtime p state = .next [] { state.atPc timeout with
       process := { state.process with mailbox := state.process.mailbox.reset } } := by
   rw [step_of_fetch runtime p state fetched]
-  simp [exec, execWait, read, waitExpires, waitTimeout, timeoutValue, State.atPc, State.advance]
+  simp [exec, execWait, read, FullSsa.waitValue, waitExpires, waitTimeout, timeoutValue, State.atPc, State.advance]
 
 /-- A positive timed wait either stays suspended at its wait row or
 redirects to the linked timeout row and resets the mailbox scan. -/
@@ -186,7 +186,7 @@ theorem recv_wait_idle (runtime : Runtime World) (p : Program) (state : State Wo
   all_goals
     intro waiting
     rw [step_of_fetch runtime p state fetched]
-    simp [exec, execWait, read, waitExpires, waitTimeout, valid, positive, waiting,
+    simp [exec, execWait, read, FullSsa.waitValue_of_valid valid, waitExpires, waitTimeout, valid, positive, waiting,
       State.atPc, State.advance]
 
 /-- The state after a wait that a message ended, at the row of the resume edge. -/
@@ -227,7 +227,7 @@ theorem recv_wait_arrived (runtime : Runtime World) (p : Program) (state : State
     step runtime p state =
       (FullSsa.execEdge runtime (recvArrivedState state process) resumeEdge).prepend [.evYield] := by
   rw [step_of_fetch runtime p state fetched]
-  simpa only [exec, read] using exec_wait_arrived runtime p state
+  simpa only [exec, read, FullSsa.waitValue_of_valid valid] using exec_wait_arrived runtime p state
     (timeout := some timeout) valid positive arrival resume
 
 /-- An unbounded wait enqueues arrivals and executes the ordinary linked

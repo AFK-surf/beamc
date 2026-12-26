@@ -1365,7 +1365,7 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
       process := { process with mailbox := process.mailbox.setPeeked peeked } }
   | .recvWait duration timedOut =>
     match duration.read s.frame.regs with
-    | some value => execWait runtime p s value (some timedOut)
+    | some value => execWait runtime p s (FullSsa.waitValue runtime value) (some timedOut)
     | none => .stuck
   | .recvWaitForever =>
     execWait runtime p s (.atom runtime.infinityAtom) none

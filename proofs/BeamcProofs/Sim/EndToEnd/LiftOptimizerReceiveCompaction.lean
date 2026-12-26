@@ -350,6 +350,7 @@ theorem remove_unreachable_linked_wait {source target : ssa.SsaFunction} {base r
   let Evaluates (body : Block) (p : Program) (expired : Option Nat) : Prop :=
     ∀ (runtime : Runtime World) (state : State World) (value : FullVal),
       receiveWaitValue runtime entry.params.val state.frame.regs timed = some value →
+      ∀ {ticks : Option Nat}, timeoutValue runtime value = some ticks →
       exec runtime p state body = execWait runtime p state value expired
   have rows : ∃ (timeoutId : Option U32) (oldExit : Option Nat) (oldBody newBody : Block),
       updated = receiveWaitInstr (timed.bind fun (duration, _) => timeoutId.map (duration, ·)) ∧
@@ -362,7 +363,7 @@ theorem remove_unreachable_linked_wait {source target : ssa.SsaFunction} {base r
       have same : .RecvWait none none = updated := Result.ok_injective renameInstr
       refine ⟨none, none, .recvWaitForever, .recvWaitForever, by simpa [timing, receiveWaitInstr] using same.symm,
         .inl ⟨rfl, rfl⟩, .inl ⟨same.symm, rfl⟩, ?_, ?_⟩ <;>
-        (intro runtime state value read
+        (intro runtime state value read _ _
          have eq : .atom runtime.infinityAtom = value := Option.some.inj (by simpa [timing, receiveWaitValue] using read)
          subst value
          rfl)
@@ -382,14 +383,14 @@ theorem remove_unreachable_linked_wait {source target : ssa.SsaFunction} {base r
         .recvWait operand timeoutEdge.after.target, by simpa [timing, receiveWaitInstr] using newInstr,
         .inr ⟨duration, dest, timeoutEdge.before, rfl, timeoutLeft, rfl⟩,
         .inr ⟨duration, timeoutId, timeoutEdge.after, newInstr, timeoutRight, rfl⟩, ?_, ?_⟩
-      · intro runtime state value read
+      · intro runtime state value read _ valid
         have reads : operand.read state.frame.regs = some value := by
           simpa [timing, receiveWaitValue, operand] using read
-        simp only [exec, reads]
-      · intro runtime state value read
+        simp only [exec, reads, FullSsa.waitValue_of_valid valid]
+      · intro runtime state value read _ valid
         have reads : operand.read state.frame.regs = some value := by
           simpa [timing, receiveWaitValue, operand] using read
-        simp only [exec, reads, Option.map_some, timeoutPc]
+        simp only [exec, reads, FullSsa.waitValue_of_valid valid, Option.map_some, timeoutPc]
   obtain ⟨timeoutId, oldExit, oldBody, newBody, shape, oldForm, newForm, oldExec, newExec⟩ := rows
   obtain ⟨core, exports, link, member, placed⟩ := run.beforeLink
   obtain ⟨core', exports', link', member', placed'⟩ := run.afterLink
@@ -415,7 +416,7 @@ theorem remove_unreachable_linked_wait {source target : ssa.SsaFunction} {base r
   change step runtime after (state.atPc pc) = _
   change _ = relocateReceiveStep _ pc (step runtime before state)
   rw [step_of_fetch runtime before state waitBefore, step_of_fetch runtime after (state.atPc pc) waitAfter,
-    oldExec runtime state value read, newExec runtime (state.atPc pc) value read, ← resumePc]
+    oldExec runtime state value read valid, newExec runtime (state.atPc pc) value read valid, ← resumePc]
   exact compacted_exec_wait runtime before after state pc valid aligned resumeBefore resumeAfter
 
 end BeamcProofs.Sim.EndToEnd

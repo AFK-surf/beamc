@@ -823,7 +823,7 @@ def fExecExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBloc
       process := { process with mailbox := process.mailbox.setPeeked peeked } }
   | .recvWait duration timedOut resume =>
     match duration.read s.frame.regs with
-    | some value => fExecWait runtime s value (some timedOut) resume
+    | some value => fExecWait runtime s (waitValue runtime value) (some timedOut) resume
     | none => .stuck
   | .recvWaitForever resume => fExecWait runtime s (.atom runtime.infinityAtom) none resume
   | .nifStart modOp funOp arityOp args writes boxed =>
