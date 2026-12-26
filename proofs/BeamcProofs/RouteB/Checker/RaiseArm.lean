@@ -82,7 +82,7 @@ theorem raise_clause (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     (hhop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1) (br : BranchRun P R.T.st k.1) {pin : EntryPin} {ci : Usize}
     {y : WState} (ht : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y)
     {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc : (P.W g).C ci y.2.2.1.step.val = some c)
-    {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : cal ≠ .thunk .applyMfaPacked)
+    {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : ¬ CutWhole.ResolverCallee cal)
     {s : MachEv.State World} (hs : s = movePc (R.T.st k.1) c.pos.val) {ops : List beamc_core.mach.MachOp}
     {pcs : List Nat} (hL : pcs.length ∈ P.ulens) (hops : P.prog.funcs[s.func]? = some ops)
     (hpc : PropCode P.arch P.prog s.func ops pcs) (h0 : pcs[0]? = some (s.m.pc + 1))

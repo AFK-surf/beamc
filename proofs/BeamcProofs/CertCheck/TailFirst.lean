@@ -2,8 +2,8 @@ import BeamcProofs.CertCheck.SegprodLinkWalk
 
 /-! # The steps of a tail resolver call (TAIL-BARRIER-FIRST, SEGPROD, P4)
 
-`segprod`'s `TailMfa` arm (`CallFunc` on the packed resolver, returning `Done`) pushes three steps
-in one call: its `Barrier`, the `FrameExit`'s `Float` and the `End`. Over the producer's table
+`segprod`'s `TailMfa` arms (`CallFunc` on the packed resolver, `CallRt ApplyMfa`; returning `Done`) push three
+steps in one call: its `Barrier`, the `FrameExit`'s `Float` and the `End`. Over the producer's table
 (`SegprodTrace.Inv`), a step whose call is a tail resolver call is one of the three, by position:
 the `Barrier` at `n`, the `Float` at `n + 1`, the `End` at `n + 2` (`n` the step count at the
 call's start). -/
@@ -35,16 +35,14 @@ theorem tail_steps {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf
       c.sp.val = -(mf.frame_size.val : Int) ∧
       ∃ a, steps[j]? = some a ∧
         ((j = c.pB.steps.val.length ∧
-            ∃ imm args roots, a.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm args roots) ∨
+            ∃ imm args roots, a.kind = .Barrier (BeamcProofs.RouteB.E2.tailBar c.op) imm args roots) ∨
           (j = c.pB.steps.val.length + 1 ∧ a.kind = .Float) ∨
           (j = c.pB.steps.val.length + 2 ∧ a.kind = .End)) := by
-  obtain ⟨hr, func, k, hf, hop⟩ := ht
+  obtain ⟨hr, hop⟩ := ht
   have heq := c.eq
-  rw [hr, hop] at heq
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hfe, hsp, _, args, imm, roots,
-    _, _, _, _, _, _, _, _, _, _, _, _, _,
-    _, _, _, _, _, _, _, _, _, _, _, _, hlen, s0, s1, s2, _⟩ :=
-    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf heq
+  rw [hr] at heq
+  obtain ⟨-, hfe, hsp, -, _, imm, args, roots, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -,
+    hlen, s0, s1, s2, -⟩ := BeamcProofs.RouteB.E2.one_op_tailRes hop heq
   refine ⟨hlen, hfe, hsp, ?_⟩
   have hj : j < steps.length := I.lt hc
   have ha : steps[j]? = some steps[j] := List.getElem?_eq_getElem hj
@@ -73,43 +71,38 @@ theorem tail_steps {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf
       exact kind_of_skel same.1 (fun _ _ _ h => by cases h)
 
 /-- **The walk goes from a tail resolver call's `Barrier` to its `Float`**: the call links its three steps in a row
-(`E2.one_op_applyMfaPacked_tail`), and the walk that ended there relinks none (`Inv.stay`). -/
+(`E2.one_op_tailRes`), and the walk that ended there relinks none (`Inv.stay`). -/
 theorem tail_next {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms p0 steps ar C) {c : Call mf sigs atoms} (hc : C c.pB.steps.val.length = some c)
     (ht : TailCall c) {a : SymStep} (ha : steps[c.pB.steps.val.length]? = some a)
     (hne : a.next ≠ opt_verify.seg.NONE) : a.next.val = c.pB.steps.val.length + 1 := by
-  obtain ⟨hr, func, k, hf, hop⟩ := ht
+  obtain ⟨hr, hop⟩ := ht
   have heq := c.eq
-  rw [hr, hop] at heq
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    _, _, _, _, _, _, _, x, _, _, _, _, _,
-    _, _, _, _, _, _, _, _, _, _, hx, _, hlen, s0, _⟩ :=
-    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf heq
+  rw [hr] at heq
+  obtain ⟨-, -, -, -, _, _, _, _, _, _, _, _, _, _, _, x, _, _, _, _, _, -, -, -, -, -, -, -, -, -, hx, -, hlen, s0,
+    -⟩ :=
+    BeamcProofs.RouteB.E2.one_op_tailRes hop heq
   have h := (I.stay _ a c ha hc (Or.inl (by omega)) (.inr hr) hne).2 (fun _ _ h => by rw [hr] at h; cases h) _ s0
   rw [h]
   exact hx
 
 /-- **A tail resolver call's `Barrier` step** (for SRC-RET, LV): the step at `n` is the resolver's
-barrier with the call's own operands and writes, so its operands are the target's `n` x registers
-(`xreg_words`) and its writes `call_clobbers [rets[0]]`, on the call's producer state with the
-resolver recorded. -/
+barrier and its writes are `call_clobbers [rets[0]]`, on the call's producer state but for the
+resolver record. -/
 theorem tail_barrier {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
     (I : Inv mf sigs atoms p0 steps ar C) {c : Call mf sigs atoms}
     (hc : C c.pB.steps.val.length = some c) (ht : TailCall c) :
-    ∃ a m f n imm args roots r0 ar1 ar2, steps[c.pB.steps.val.length]? = some a ∧
-      a.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm args roots ∧
-      imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧
-      mach_verify.segprod.xreg_words c.arB n = ok (.Ok args, ar1) ∧
-      c.pB.ri.rets.val[0]? = some r0 ∧
-      mach_verify.segprod.call_clobbers
-        { c.pB with resolved := some (m, f, n), resolver_pos := c.pos } ar1
-        (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r0])) = ok (a.writes, ar2) := by
-  obtain ⟨hr, func, k, hf, hop⟩ := ht
+    ∃ a q imm args roots r0 ar1 ar2, steps[c.pB.steps.val.length]? = some a ∧
+      a.kind = .Barrier (BeamcProofs.RouteB.E2.tailBar c.op) imm args roots ∧
+      Rest c.pB q ∧ c.pB.ri.rets.val[0]? = some r0 ∧
+      mach_verify.segprod.call_clobbers q ar1 (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r0])) = ok
+        (a.writes, ar2) := by
+  obtain ⟨hr, hop⟩ := ht
   have heq := c.eq
-  rw [hr, hop] at heq
-  obtain ⟨_, _, m, f, n, _, _, _, _, _, _, _, _, _, args, imm, roots, ws, _, _, r0, _, _, _, _, _,
-    ar1, ar2, _, _, hx, himm, hr0, hws, _, _, _, _, _, _, _, _, _, s0, _⟩ :=
-    BeamcProofs.RouteB.E2.one_op_applyMfaPacked_tail hf heq
+  rw [hr] at heq
+  obtain ⟨-, -, -, -, q, imm, args, roots, ws, _, _, r0, _, _, _, _, _, ar1, ar2, _, _, rest, hr0, hws, -, -, -, -, -,
+    -,
+    -, -, -, s0, -⟩ := BeamcProofs.RouteB.E2.one_op_tailRes hop heq
   have hlt := I.lt hc
   have ha : steps[c.pB.steps.val.length]? = some steps[c.pB.steps.val.length] :=
     List.getElem?_eq_getElem hlt
@@ -121,8 +114,8 @@ theorem tail_barrier {steps : List SymStep} {ar : XA} {C : Nat → Option (Call 
   | @inCall lo b hb same pre =>
     rw [s0] at hb
     cases hb
-    refine ⟨_, m, f, n, imm, args, roots, r0, ar1, ar2, ha,
-      kind_of_skel same.1 (fun _ _ _ h => by cases h), himm, hx, hr0, ?_⟩
+    refine ⟨_, q, imm, args, roots, r0, ar1, ar2, ha,
+      kind_of_skel same.1 (fun _ _ _ h => by cases h), rest, hr0, ?_⟩
     rw [← same.2.1]
     exact hws
 
