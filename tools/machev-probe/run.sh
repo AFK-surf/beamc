@@ -327,14 +327,15 @@ if ! awk '/^- C28 nc-view/ { n++; if ($8 + 0 == 0 || $10 + 0 != 0) bad = 1 } END
   echo "::error title=MachEv row check::C28 (R-RT-NC-VIEW) checked no call of a non-collecting row, or left calls undecided (probe error)"
   exit 2
 fi
-# U-ORACLE-CALLTYPES: every builtin / NIF result of sfrows and hello88 in beam_call_types' return type
+# U-ORACLE-CALLTYPES: every builtin / NIF result of sfrows, hello88 and sffloat in beam_call_types' return
+# type; R-RT-FLOAT-FINITE: no float that is not finite in a result, an argument or a message
 ct=0
 wait "$calltypes_pid" || ct=$?
 calltypes_pid=""
 cat "$out/calltypes.txt"
 case "$ct" in
   0) ;;
-  4) echo "::error title=MachEv row check::a builtin's result lies outside its beam_call_types return type (U-ORACLE-CALLTYPES), see calltypes.txt"; exit 4;;
+  4) echo "::error title=MachEv row check::a builtin's result lies outside its beam_call_types return type (U-ORACLE-CALLTYPES), or a float is not finite (R-RT-FLOAT-FINITE), see calltypes.txt"; exit 4;;
   *) echo "::error title=MachEv row check::U-ORACLE-CALLTYPES not decided: the oracle-answer probe did not run or left a result not judged (calltypes.txt)"; exit 2;;
 esac
 # C15 (Spec rows): the operands and answers become sfterm cases; the specification side is
