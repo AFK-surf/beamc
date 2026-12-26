@@ -742,9 +742,12 @@ fn admitted_prims_match_the_lean_spec() {
     for code in 0..1024u32 {
         assert_eq!(prim_admitted(code), codes.contains(&code), "code {code}");
     }
-    // Every row is a query with a primitive barrier (the one result kind the producer knows).
-    for r in ADMITTED_PRIMS.iter() {
-        assert_eq!(r.result, super::table::PrimResult::Query, "code {}", r.code);
+    use crate::ssa::PrimOp;
+    let ops = [(PrimOp::GetException, 3), (PrimOp::CatchValue, 1), (PrimOp::ReRaise, 0)];
+    assert_eq!(ADMITTED_PRIMS.len(), ops.len());
+    for (r, (op, n)) in ADMITTED_PRIMS.iter().zip(ops) {
+        assert_eq!(r.code, crate::encode::prim_key(&op).0, "{op:?}");
+        assert_eq!(r.result, super::table::PrimResult::XRegs(n), "{op:?}");
         assert_eq!(r.barrier, super::table::BAR_PRIM, "code {}", r.code);
     }
 }

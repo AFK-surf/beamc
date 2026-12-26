@@ -2539,13 +2539,14 @@ fn unwritten_regs(st: &MState, ws: &[Write]) -> Vec<Loc> {
     out
 }
 
-/// A barrier step's writes are well formed (BAR-RES-HELD): a write with a value is to a register,
-/// and no register is written twice (`call_clobbers` lists each clobbered register once).
-pub fn barrier_writes_ok(writes: &[Write]) -> bool {
+/// A barrier step's writes are well formed (BAR-RES-HELD): a write with a value is to a register or
+/// to a ctx x register (an `XRegs` primitive's result), memory is written nowhere else, and no
+/// location is written twice (`call_clobbers` lists each clobbered register once).
+pub fn barrier_writes_ok(ar: &Arena, writes: &[Write]) -> bool {
     let mut ok = true;
     let mut i = 0;
     while i < writes.len() {
-        if !barrier_write_ok(writes, i) {
+        if !barrier_write_ok(ar, writes, i) {
             ok = false;
         }
         i += 1;
@@ -2553,13 +2554,43 @@ pub fn barrier_writes_ok(writes: &[Write]) -> bool {
     ok
 }
 
-/// Write `i` of a barrier step: a register no earlier write names, or a location written with no
-/// value. (A helper outside the loop of `barrier_writes_ok`, for Aeneas.)
-fn barrier_write_ok(writes: &[Write], i: usize) -> bool {
+/// Write `i` of a barrier step: a register, or a ctx x register written with a value, that no
+/// earlier write names; or the flags with no value. (A helper outside the loop of
+/// `barrier_writes_ok`, for Aeneas.)
+fn barrier_write_ok(ar: &Arena, writes: &[Write], i: usize) -> bool {
     match &writes[i].loc {
         Loc::Reg(_) => !written_before(writes, i, &writes[i].loc),
-        _ => writes[i].val == NONE,
+        Loc::Mem { addr, width } => {
+            if writes[i].val != NONE && *width == 8 && ctx_x_reg_addr(ar, *addr) {
+                !written_before(writes, i, &writes[i].loc)
+            } else {
+                false
+            }
+        }
+        Loc::Flags => writes[i].val == NONE,
     }
+}
+
+/// Is node `a` the address of a ctx x register?
+fn ctx_x_reg_addr(ar: &Arena, a: u32) -> bool {
+    let (b, k) = base_off(ar, a);
+    match ar.get(b) {
+        Node::Ctx => ctx_x_reg_offset(k),
+        _ => false,
+    }
+}
+
+/// The memory a barrier's writes `ws` leave: `carry`, then the ctx x registers it wrote.
+fn barrier_mem(carry: Vec<(u32, u8, u32)>, ws: &[Write]) -> Vec<(u32, u8, u32)> {
+    let mut out = carry;
+    let mut i = 0;
+    while i < ws.len() {
+        if let Loc::Mem { addr, width } = &ws[i].loc {
+            out.push((*addr, *width, ws[i].val));
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Does a write before `i` in `ws` write location `l`?
@@ -2854,9 +2885,9 @@ fn gc_keeps_node(ar: &Arena, st: &MState, carry: &[(u32, u8, u32)], x: u32, epoc
 /// fresh results) enter `st.terms`. `false` when the counts differ.
 pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, results: &[u32], terms: &[u32], cur: &mut Cursor) -> bool {
     let stp = &s.steps[step as usize];
-    // BAR-RES-HELD (fail-closed, lead 12-19 08:58): a barrier writes a value only to a register,
-    // and each register at most once, so every result stays in the register written with it.
-    if !barrier_writes_ok(&stp.writes) {
+    // BAR-RES-HELD (fail-closed, lead 12-19 08:58): a barrier writes a value only to a register or
+    // a ctx x register, and each at most once, so every result stays where it was written.
+    if !barrier_writes_ok(ar, &stp.writes) {
         return false;
     }
     let mut ws: Vec<Write> = Vec::new();
@@ -2882,12 +2913,13 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
             Some(c) => c,
             None => return false,
         };
-        // Barrier writes go to registers / flags (results are fresh shared nodes, no leaves);
-        // memory written by the callee is covered by the new epoch, except the carried roots.
+        // Barrier writes go to registers / flags / ctx x registers (results are fresh shared nodes,
+        // no leaves); other memory written by the callee is covered by the new epoch, except the
+        // carried roots.
         // The callee may change the flags (both ABIs clobber them): unknown after the call, as
         // after a `Gc` step, whether or not the step lists a flags write.
         new_epoch(st);
-        st.mem = carry;
+        st.mem = barrier_mem(carry, &ws);
         st.flags = NONE;
         st.mem_facts = st.mem.len();
         let mut t = 0;
@@ -2901,7 +2933,8 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
             match &ws[j].loc {
                 Loc::Reg(r) => reg_set(st, *r, v),
                 Loc::Flags => st.flags = NONE,
-                Loc::Mem { .. } => ok = false,
+                // In `barrier_mem`.
+                Loc::Mem { .. } => {}
             }
             j += 1;
         }
@@ -2950,11 +2983,36 @@ mod tests {
     /// BAR-RES-HELD: a barrier's value goes only to a register, and no register twice.
     #[test]
     fn barrier_writes_ok_rejects_flag_values_and_twice_written_registers() {
+        let ar = Arena::new();
         let r = |n: u32, v: u32| Write { loc: Loc::Reg(n), val: v };
-        assert!(barrier_writes_ok(&[r(0, 7), r(1, NONE), Write { loc: Loc::Flags, val: NONE }]));
-        assert!(!barrier_writes_ok(&[r(0, 7), Write { loc: Loc::Flags, val: 9 }]));
-        assert!(!barrier_writes_ok(&[r(0, 7), r(2, NONE), r(0, NONE)]));
-        assert!(barrier_writes_ok(&[]));
+        assert!(barrier_writes_ok(&ar, &[r(0, 7), r(1, NONE), Write { loc: Loc::Flags, val: NONE }]));
+        assert!(!barrier_writes_ok(&ar, &[r(0, 7), Write { loc: Loc::Flags, val: 9 }]));
+        assert!(!barrier_writes_ok(&ar, &[r(0, 7), r(2, NONE), r(0, NONE)]));
+        assert!(barrier_writes_ok(&ar, &[]));
+    }
+
+    /// The only memory a barrier writes is a ctx x register, whole, once, with a result.
+    #[test]
+    fn a_barrier_writes_memory_only_at_the_ctx_x_registers() {
+        let mut ar = Arena::new();
+        let c = ar.intern(Node::Ctx);
+        let sp = ar.intern(Node::SpEntry);
+        let mut at = |b: u32, k: i32| {
+            let k = ar.imm(k as u32 as u64);
+            ar.add(b, k, false)
+        };
+        let x = crate::abi::CTX_OFF_X_REGS;
+        let (x0, x1) = (at(c, x), at(c, x + 8));
+        let end = at(c, x + 8 * crate::abi::CTX_X_REG_COUNT as i32);
+        let (inside, before, stack) = (at(c, x + 4), at(c, x - 8), at(sp, x));
+        let w = |addr: u32, width: u8, val: u32| Write { loc: Loc::Mem { addr, width }, val };
+        assert!(barrier_writes_ok(&ar, &[w(x0, 8, 7), w(x1, 8, 7)]));
+        assert!(!barrier_writes_ok(&ar, &[w(x0, 8, 7), w(x0, 8, 7)]), "written twice");
+        assert!(!barrier_writes_ok(&ar, &[w(x0, 8, NONE)]), "no value");
+        assert!(!barrier_writes_ok(&ar, &[w(x0, 4, 7)]), "half a word");
+        for a in [end, inside, before, stack, c] {
+            assert!(!barrier_writes_ok(&ar, &[w(a, 8, 7)]), "node {a}");
+        }
     }
 
     fn step(kind: StepKind, writes: Vec<Write>, next: u32) -> SymStep {
@@ -4874,25 +4932,18 @@ mod path_check {
             // The apply / fun-call resolver rows (`CallApply` / `CallFun`) are refused by the
             // producer (E2-APPLYMFA-RESTATE), so they stay unmapped here.
             SsaInstr::MakeFun { dst, .. } => Some(*dst),
-            // An admitted query primitive with one result and no failure edge (`B_PRIM`).
-            SsaInstr::Prim { dsts, op, fail: None, .. } => {
-                match prim_query_key(op) {
-                    Some(_) => {
-                        if dsts.len() == 1 {
-                            Some(dsts[0])
-                        } else {
-                            None
-                        }
-                    }
-                    None => None,
-                }
-            }
             _ => None,
         };
         if let Some(d) = dst {
             let mut defs = Vec::new();
             defs.push((d, NONE));
             return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
+        }
+        if let SsaInstr::Prim { dsts, op, fail: None, .. } = ins {
+            // An admitted primitive with no failure edge (`B_PRIM`): it defines its row's results.
+            if prim_defs_ok(dsts, op) {
+                return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: None };
+            }
         }
         if let SsaInstr::CallBif { dst, exc: Some(h), .. } = ins {
             // A BIF call with an exception edge (U1): the same effect, its exception edge `exit`,
@@ -4903,6 +4954,32 @@ mod path_check {
             return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: Some(*h) };
         }
         instr_sym_ext(ar, f, ins, args)
+    }
+
+    fn unnamed_defs(dsts: &[ValId]) -> Vec<(ValId, u32)> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < dsts.len() {
+            out.push((dsts[i], NONE));
+            i += 1;
+        }
+        out
+    }
+
+    /// Is `op` an admitted primitive that defines as many values as `dsts` names?
+    fn prim_defs_ok(dsts: &[ValId], op: &crate::ssa::PrimOp) -> bool {
+        let (code, _) = crate::encode::prim_key(op);
+        match crate::mach_verify::linear::table::prim_row(code) {
+            Some(r) => dsts.len() == prim_result_count(r.result),
+            None => false,
+        }
+    }
+
+    fn prim_result_count(r: crate::mach_verify::linear::table::PrimResult) -> usize {
+        match r {
+            crate::mach_verify::linear::table::PrimResult::Query => 1,
+            crate::mach_verify::linear::table::PrimResult::XRegs(n) => n as usize,
+        }
     }
 
     /// Barrier op codes of `barrier_key` (the E2 producer must emit exactly these).
@@ -4919,15 +4996,13 @@ mod path_check {
     pub const B_SUB: u32 = 10;
 
     /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
-    /// when it is an admitted `Query` primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
+    /// when it is an admitted primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
     /// a `CallRt Prim` the E2 producer pairs with a `B_PRIM` barrier of the same key (T14,
     /// `RtResult::PrimDispatch`).
     pub fn prim_query_key(op: &crate::ssa::PrimOp) -> Option<Vec<u64>> {
         let (code, key) = crate::encode::prim_key(op);
         match crate::mach_verify::linear::table::prim_row(code) {
-            Some(r) => match r.result {
-                crate::mach_verify::linear::table::PrimResult::Query => Some(key),
-            },
+            Some(_) => Some(key),
             None => None,
         }
     }
@@ -5114,7 +5189,7 @@ mod path_check {
                 Some((B_MAKE_FUN, imm, free.clone()))
             }
             SsaInstr::Prim { dsts, op, args, fail: None } => {
-                if dsts.len() != 1 {
+                if !prim_defs_ok(dsts, op) {
                     return None;
                 }
                 match prim_query_key(op) {
@@ -5224,6 +5299,8 @@ mod path_check {
         /// not a `B_BIFCMP` boundary), in order (BIFCMP-EPOCH-CARRY): a value's representation
         /// is unchanged from one of them until the next.
         gc_epochs: Vec<u32>,
+        /// EXC-PENDING: the src has an exception to land with (FullSsa's `frame.caught`).
+        pending: bool,
         /// WORD-ALIVE: `(epoch, leaves)`, the `Val` / `Fresh` leaves alive in each epoch of the
         /// path (`wexpand`'s `alive`). Epoch 0: the leaves of the start contract's values
         /// (`start_alive`); each boundary: `boundary_alive`.
@@ -6248,6 +6325,7 @@ mod path_check {
             decided: Vec::new(),
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
+            pending: false,
             alive: Vec::new(),
             moved: Vec::new(),
             past: Vec::new(),
@@ -7880,6 +7958,7 @@ mod path_check {
                 _ => SrcOut::Bad(CC_END),
             };
         }
+        ps.pending = handler_at(f, start as usize);
         let mut out = SrcOut::Bad(CC_END);
         let mut bi = 0;
         let mut going = true;
@@ -7928,7 +8007,7 @@ mod path_check {
         // SELF-TAIL-ENTRY: the self tail call's edge replaces the frame, so it is the src
         // path's last step (the walk never carries this activation's bindings into the next).
         let last_only = by_term && ends_in_self_tail(f, b);
-        match res {
+        match lands(f, ps, res) {
             SrcOut::Edge(t, a) => {
                 if bi + 1 < pc.f_blocks.len() {
                     if last_only || pc.f_blocks[bi + 1] != t || !bind_params(f, ps, t, &a) {
@@ -7941,6 +8020,42 @@ mod path_check {
                 }
             }
             other => (other, false),
+        }
+    }
+
+    /// EXC-PENDING at the end of a block: the src enters a handler landing (`handler_at`) exactly
+    /// with an exception pending, and never leaves the function with one.
+    fn lands(f: &SsaFunction, ps: &P, o: SrcOut) -> SrcOut {
+        match o {
+            SrcOut::Bad(x) => SrcOut::Bad(x),
+            SrcOut::Edge(t, a) => {
+                if handler_at(f, t as usize) == ps.pending {
+                    SrcOut::Edge(t, a)
+                } else {
+                    SrcOut::Bad(CC_UNDEF)
+                }
+            }
+            other => {
+                if ps.pending {
+                    SrcOut::Bad(CC_UNDEF)
+                } else {
+                    other
+                }
+            }
+        }
+    }
+
+    /// EXC-PENDING at row `ins`: a landing primitive takes the pending exception, and only runtime
+    /// checks come before it (`handler_at`'s shape). `false`: refuse the row.
+    fn pending_row(ps: &mut P, ins: &SsaInstr) -> bool {
+        match ins {
+            SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. } => true,
+            SsaInstr::Prim { op: crate::ssa::PrimOp::GetException | crate::ssa::PrimOp::CatchValue, .. } => {
+                let had = ps.pending;
+                ps.pending = false;
+                had
+            }
+            _ => !ps.pending,
         }
     }
 
@@ -8205,7 +8320,7 @@ mod path_check {
         // it does not jump to a failure block: not related on this side, as `tgt_cover` refuses
         // a target barrier with a handler (`CC_COVER`). A BIF call's handler edge is (U1, below:
         // the target's exception check is a plain branch into the handler).
-        if handler_edge_unrelated(f, ins) {
+        if handler_edge_unrelated(f, ins) || !pending_row(ps, ins) {
             return RowOut::Bad(CC_UNDEF);
         }
         let s = instr_sym(ar, f, ins, &args);
@@ -8305,6 +8420,7 @@ mod path_check {
                 let ex = exc_decide(ar, ps, px, &res, handler, takes, work);
                 if ex == EXC_RAISED {
                     clear_defs(ps, &s.defs);
+                    ps.pending = handler_at(f, handler as usize);
                     return RowOut::Left(handler, Vec::new());
                 }
                 if ex != VALID {
@@ -9079,6 +9195,7 @@ mod path_check {
             decided: Vec::new(),
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
+            pending: false,
             alive: Vec::new(),
             moved: Vec::new(),
             past: Vec::new(),
@@ -9997,6 +10114,7 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
+                pending: false,
                 alive: Vec::new(),
                 moved: Vec::new(),
                 past: Vec::new(),
@@ -10069,6 +10187,7 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
+                pending: false,
                 alive: Vec::new(),
                 moved: Vec::new(),
                 past: Vec::new(),
@@ -10990,6 +11109,7 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
                 gc_epochs: Vec::new(),
+                pending: false,
                 alive: Vec::new(),
                 moved: Vec::new(),
                 past: Vec::new(),
@@ -11320,6 +11440,105 @@ mod path_check {
                 q += 1;
             }
             assert_eq!(check_mach_listed(&mut ar4, &f, &any_facts(&f), &[s0, s1], &cd, &bif_abi()), CC_DECIDE);
+        }
+
+        /// EXC-PENDING: `b0: r = CallBif m:n(x) [exc -> b1]; return r`, `b1` a landing and a cut. The
+        /// target's landing segment is the `B_PRIM` barrier, its results in `ctx.x_regs`, then
+        /// `ret x_regs[k]`. A landing primitive needs the exception and takes it; nothing but a
+        /// runtime check comes before it, and no other edge enters the landing.
+        #[test]
+        fn a_landing_takes_the_pending_exception() {
+            use crate::ssa::PrimOp;
+            let prim = |op: PrimOp, ds: &[u32]| SsaInstr::Prim { dsts: ds.iter().map(|d| ValId(*d)).collect(), op, args: Vec::new(), fail: None };
+            // `b1` alone is walked: from the landing cut to the return.
+            let go = |instrs: Vec<SsaInstr>, ret: u32, (op, nres, k): (PrimOp, i32, i32), pairs: Vec<(u32, u32)>| {
+                let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0)], instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+                let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs, term: SsaTerm::Return(alloc::vec![ValId(ret)]) };
+                let f = func(alloc::vec![b0, b1], alloc::vec![ValType::Term; 5]);
+                let mut ar = Arena::new();
+                let c = ar.intern(Node::Ctx);
+                let zero = ar.imm(0);
+                let mut x = |i: i32| {
+                    let o = ar.imm((crate::abi::CTX_OFF_X_REGS + 8 * i) as u64);
+                    ar.add(c, o, false)
+                };
+                let mut ws: Vec<Write> = (0..nres).map(|i| Write { loc: Loc::Mem { addr: x(i), width: 8 }, val: zero }).collect();
+                ws.push(Write { loc: Loc::Flags, val: NONE });
+                let from = x(k);
+                let v = ar.intern(in_mem(from, 8));
+                let r0 = ar.intern(in_reg(0));
+                let s0 = Segment { steps: alloc::vec![st(StepKind::End, Vec::new(), NONE)], ends: alloc::vec![(0, SegEnd::Return { vals: alloc::vec![r0] })] };
+                let s1 = Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Barrier { op: B_PRIM, imm: crate::encode::prim_key(&op).1, args: Vec::new(), roots: Vec::new() }, ws, 1),
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(0), val: v }], 2),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] })],
+                };
+                let path = |b: u32| PathCert { g_blocks: alloc::vec![b], g_arms: Vec::new(), f_blocks: alloc::vec![b], f_arms: alloc::vec![0], end: PathEnd::Exit };
+                let mut p1 = px(Vec::new());
+                p1.pairs = pairs;
+                let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+                let none = || CutInv { eqs: Vec::new(), facts: Vec::new() };
+                let cert = Cert {
+                    cut: CutCert { cuts: alloc::vec![(0, 0), (1, 1)], paths: alloc::vec![path(0), path(1)], inv: alloc::vec![none(), none()], pure: Vec::new() },
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)]), contract(Vec::new())],
+                    paths: alloc::vec![px(Vec::new()), p1],
+                    cut_rank: alloc::vec![1, 0],
+                };
+                check_mach_listed(&mut ar, &f, &any_facts(&f), &[s0, s1], &cert, &bif_abi())
+            };
+            let get = || prim(PrimOp::GetException, &[2, 3, 4]);
+            let reads = |k| (PrimOp::GetException, 3, k);
+            // Each result is the x register of its place, and no other.
+            for k in 0..3 {
+                for ret in 2..5 {
+                    let got = go(alloc::vec![get()], ret, reads(k), alloc::vec![(0, 0)]);
+                    assert_eq!(got == VALID, ret as i32 == k + 2, "x{k} as v{ret}: {got}");
+                }
+            }
+            assert_ne!(go(alloc::vec![get()], 2, reads(3), alloc::vec![(0, 0)]), VALID, "an x register it does not write");
+            assert_eq!(go(alloc::vec![prim(PrimOp::CatchValue, &[2])], 2, (PrimOp::CatchValue, 1, 0), alloc::vec![(0, 0)]), VALID);
+            assert_eq!(go(alloc::vec![SsaInstr::RedsCheck { cost: 1 }, get()], 2, reads(0), alloc::vec![(0, 1)]), VALID, "behind a runtime check");
+            // Another primitive's barrier; fewer results than the row has; no pair.
+            assert_eq!(go(alloc::vec![get()], 2, (PrimOp::CatchValue, 1, 0), alloc::vec![(0, 0)]), CC_SYNC);
+            assert_ne!(go(alloc::vec![get()], 2, (PrimOp::GetException, 1, 0), alloc::vec![(0, 0)]), VALID);
+            assert_ne!(go(alloc::vec![get()], 2, reads(0), Vec::new()), VALID);
+            assert_ne!(go(alloc::vec![prim(PrimOp::GetException, &[2, 3])], 2, reads(0), alloc::vec![(0, 0)]), VALID, "two results");
+            // A second landing row: the exception is gone.
+            assert_eq!(go(alloc::vec![get(), prim(PrimOp::CatchValue, &[2])], 2, reads(0), alloc::vec![(0, 0)]), CC_UNDEF);
+        }
+
+        /// EXC-PENDING's two rules alone: which rows run with an exception pending, and which edges
+        /// enter a landing.
+        #[test]
+        fn only_a_raise_enters_a_landing() {
+            use crate::ssa::PrimOp;
+            let get = SsaInstr::Prim { dsts: alloc::vec![ValId(0), ValId(1), ValId(2)], op: PrimOp::GetException, args: Vec::new(), fail: None };
+            let blk = |id: u32, instrs: Vec<SsaInstr>, term| SsaBlock { id: BlockId(id), params: Vec::new(), instrs, term };
+            let ret = || SsaTerm::Return(alloc::vec![ValId(0)]);
+            let to = |b: u32| SsaTerm::Jump { target: BlockId(b), args: Vec::new() };
+            // b1 a landing, b2 a trampoline into it, b3 plain.
+            let f = func(
+                alloc::vec![blk(0, Vec::new(), ret()), blk(1, alloc::vec![get.clone()], ret()), blk(2, Vec::new(), to(1)), blk(3, Vec::new(), ret())],
+                alloc::vec![ValType::Term; 3],
+            );
+            for pending in [false, true] {
+                for b in 0..4 {
+                    let mut ps = start_p(Vec::new(), Vec::new());
+                    ps.pending = pending;
+                    let ok = matches!(lands(&f, &ps, SrcOut::Edge(b, Vec::new())), SrcOut::Edge(..));
+                    assert_eq!(ok, pending == (b == 1 || b == 2), "pending {pending}, into b{b}");
+                }
+                let mut ps = start_p(Vec::new(), Vec::new());
+                ps.pending = pending;
+                assert!(pending_row(&mut ps, &SsaInstr::HeapCheck { words: 4 }));
+                assert_eq!(ps.pending, pending);
+                assert_eq!(pending_row(&mut ps, &bif_fn(0, 1, false).blocks[0].instrs[0]), !pending);
+                assert_eq!(pending_row(&mut ps, &get), pending);
+                assert!(!ps.pending);
+            }
         }
 
         /// U1 with the exception edge into a plain failure block (no handler, no
