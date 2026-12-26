@@ -12,9 +12,9 @@ jobs:
       matrix:
         include:
           - {mode: main, sha: 2165a1159079007a8fd7cd635cd7925119045832}
-          - {mode: main1, sha: 52f299dbee6c3dc394f1da3037733a9836722d86}
+          - {mode: main1, sha: d61852fee2ce80e97e366f009fa9c55871ad033f}
           - {mode: g7, sha: fa5811f9783a48193370baebf917f35c350bb9da}
-          - {mode: g71, sha: a37c7de38a843f627fe1bf3a1be83f10ca6f018b}
+          - {mode: g71, sha: 32fabb9ef71e71d9fd30d32949ea9136b27420bc}
     env:
       V1B_MODE: ${{ matrix.mode }}
     steps:
@@ -25,7 +25,10 @@ jobs:
           otp-version: '29.1.2'
           version-type: strict
       - run: git fetch -q --depth 1 origin ${{ matrix.sha }} && git checkout -q ${{ matrix.sha }} -- crates/beamc-core crates/beamc-oracle
+      - if: endsWith(matrix.mode, '1')
+        run: cargo test --release -p beamc-bench --test segprod_memory -- --nocapture
       - run: bash scripts/p2-cut.sh
+        if: always()
       - uses: actions/upload-artifact@v4
         if: always()
         with:

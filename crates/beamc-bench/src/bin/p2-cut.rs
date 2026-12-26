@@ -4,6 +4,26 @@ use beamc_core::certcheck_mach::check_function_cut;
 use beamc_core::{opt_verify::VALID, Target};
 use std::io::Write;
 use std::sync::{atomic::{AtomicUsize, Ordering}, Mutex};
+thread_local! { static M: std::cell::Cell<(isize, isize)> = const { std::cell::Cell::new((0, 0)) }; }
+struct Counting;
+// SAFETY: forwards to the system allocator; only counts bytes, per thread.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        let _ = M.try_with(|m| { let (n, p) = m.get(); let n = n + l.size() as isize; m.set((n, p.max(n))) });
+        std::alloc::System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        let _ = M.try_with(|m| { let (n, k) = m.get(); m.set((n - l.size() as isize, k)) });
+        std::alloc::System.dealloc(p, l)
+    }
+}
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+fn peak<R>(f: impl FnOnce() -> R) -> (R, isize) {
+    let base = M.with(|m| { let n = m.get().0; m.set((n, n)); n });
+    let r = f();
+    (r, M.with(|m| m.get().1) - base)
+}
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let threads: usize = a[0].parse().unwrap();
@@ -31,7 +51,8 @@ fn main() {
                 let mf = &s.mach.functions[i];
                 let vals = vec![beamc_core::witness::ValFact::Any; f.val_types.len()];
                 let t0 = std::time::Instant::now();
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| beamc_oracle::cut_cert::cert_for(&s.low, i, mf, &sigs, &vals)));
+                let (r, search) = peak(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| beamc_oracle::cut_cert::cert_for(&s.low, i, mf, &sigs, &vals))));
+                let mut check = -1;
                 let (code, cuts, v) = match r {
                     Ok(Ok(c)) => {
                         let mut certs: Vec<_> = Vec::with_capacity(i + 1);
@@ -45,14 +66,15 @@ fn main() {
                         none.cut_rank.clear();
                         certs.resize(i, none);
                         certs.push(c);
-                        let code = check_function_cut(&s.low, t, &s.mach, &certs, &sigs, i);
+                        let (code, m) = peak(|| check_function_cut(&s.low, t, &s.mach, &certs, &sigs, i));
+                        check = m;
                         (code as i32, cuts, "cert".to_string())
                     }
                     Ok(Err(e)) => (-1, 0, e),
                     Err(_) => (-2, 0, "panic".into()),
                 };
                 let ok = if code == VALID as i32 { "accept" } else { "refuse" };
-                writeln!(out.lock().unwrap(), "{i}\t{}:{}/{}\t{n}\t{ok}\t{code}\t{cuts}\t{:.1}\t{}", at[f.mod_atom as usize], at[f.fun_atom as usize], f.arity, t0.elapsed().as_secs_f64(), v.replace(['\t', '\n'], " ")).unwrap();
+                writeln!(out.lock().unwrap(), "{i}\t{}:{}/{}\t{n}\t{ok}\t{code}\t{cuts}\t{:.1}\t{}\t{search}\t{check}", at[f.mod_atom as usize], at[f.fun_atom as usize], f.arity, t0.elapsed().as_secs_f64(), v.replace(['\t', '\n'], " ")).unwrap();
             }).unwrap();
         }
     });
