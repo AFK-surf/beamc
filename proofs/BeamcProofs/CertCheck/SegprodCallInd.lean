@@ -194,6 +194,7 @@ macro "kr_step" : tactic => `(tactic| (
     | refine Kr.trans (Kr.resolved _ _) (Kr.trans (push_step_kr hx) ?_)
     | refine Kr.trans (Kr.resolvedPos _ _ (by assumption)) (Kr.trans (push_step_kr hx) ?_)
     | refine Kr.trans (rt_row_call_kr hx) ?_
+    | refine Kr.trans (apply_mfa_tail_kr hx) ?_
     | skip))
 
 set_option hygiene false in
@@ -282,6 +283,17 @@ theorem jcc_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.Prod} {mf :
     have h := h1
     clear h1
     kr_auto
+
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) keeps the resolver record. -/
+theorem apply_mfa_tail_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.Prod}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    Kr T pos0 p p' := by
+  unfold mach_verify.segprod.apply_mfa_tail at h
+  kr_auto
 
 /-! ### `one_op`, op by op -/
 

@@ -54,11 +54,10 @@ theorem choice_of_armTaken {g : Nat} (T : TableOf P g) (no : (P.W g).arF.overflo
   obtain ⟨Zn, vn, npin, hco, -⟩ := hb
   have here : seen (P.X g) (P.W g) ci σt y = σt := by
     refine if_neg ?_
-    rintro ⟨c1, h1, ⟨-, _, _, _, _, -, h, -⟩, -⟩
+    rintro ⟨c1, h1, ⟨-, h, -⟩, -⟩
     rw [hc] at h1
     cases h1
-    rw [hop] at h
-    cases h
+    exact h.ne_jcc _ _ hop
   rw [here] at hco
   obtain ⟨-, -, -, -, E, ρ, φ, hcoh, -, -, -, -, -, -, -, -, -, -, hp⟩ := hco
   have w := (arm stp ch hstp hch Zn E ρ φ hcoh hp.1).1 cd th el hk
