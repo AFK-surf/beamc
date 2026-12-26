@@ -335,7 +335,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       refine absurd ?_ (safeFrom_now safe)
       rw [hstep]
       simp only [FullSsa.execPrim, h]
-  have repr := fin vs (by intros; simp) (fun _ h => h) ty.2 reads
+  have repr := fin.1 vs (by intros; simp) (fun _ h => h) ty.2 reads
   rw [hlen, eA, eP] at repr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone

@@ -147,7 +147,7 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
       refine absurd ?_ (safeFrom_now safe)
       rw [hstep]
       simp only [FullSsa.execPrim, h]
-  have repr := fin vs (by intros; simp) (fun _ h => h) ty reads
+  have repr := fin.1 vs (by intros; simp) (fun _ h => h) ty reads
   rw [hlen, arch, F.prog] at repr
   exact ⟨vs, repr⟩
 

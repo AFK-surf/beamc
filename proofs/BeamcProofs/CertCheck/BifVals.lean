@@ -27,7 +27,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 namespace BeamcProofs.CertCheck.BifVals
 
 open BeamcCore.CertCheck
-open BeamcProofs.CertCheck.CallVals (pair_barrier_op args_of_runs)
+open BeamcProofs.CertCheck.CallVals (pair_barrier_op words_of_runs)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace hiding Grows
 open BeamcProofs.CertCheck.TailVals
@@ -412,6 +412,13 @@ structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Na
   edge : ∀ d m fn us (t : BeamcCore.Opt.ssa.BlockId), ins = .CallBif d m fn us (some t) →
     (t : U32) ≠ ssa_sym.sym.NONE ∧ ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = []
 
+/-- **The word `w` is operand `u`'s value `v`**: it represents `v`, or for a raw stack trace the tuple that `v` is in
+memory (EXC-RAW). -/
+def WordIs {World : Type} (X : CutCtx World) (u : BeamcCore.Opt.ssa.ValId) (h : BeamcProofs.Sim.HeapView) (w : BitVec 64)
+    (v : FullVal) : Prop :=
+  ∃ y, (¬ BeamcProofs.SsaSym.Ext.RawId X.f u → y = v) ∧
+    (BeamcProofs.SsaSym.Ext.RawId X.f u → BeamcProofs.SsaSym.Ext.RawView X.rawMark (some y) (some v)) ∧ FullRepr h w y
+
 set_option maxHeartbeats 1000000 in
 /-- **The pair at a call's barrier**: the source runs silently to the row paired with the barrier; the argument words
 represent the values it reads there. The row is an SSA row the walk goes past, or a builtin's: a `TailCallBif`, or a
@@ -457,9 +464,15 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           X.f.val_types.val[d.val]? = some .Term → SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr →
           ar2.overflow = false → ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
             ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∧
-        ∀ vs, (∀ d a x, ins ≠ .Prim d .ReRaise a x) → (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) → AllTy X.f key.2.2.val .Term →
+        (∀ vs, (∀ d a x, ins ≠ .Prim d .ReRaise a x) →
+          (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) → AllTy X.f key.2.2.val .Term →
           (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs →
-          ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs) ∨
+          ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs) ∧
+        -- at any row, `ReRaise`'s too, whose raw stack trace is its tuple in memory
+        ∀ vs, (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) → AllTy X.f key.2.2.val .Term →
+          (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs →
+          ∀ (j : Nat) u v, key.2.2.val[j]? = some u → vs[j]? = some v →
+            WordIs X u (heapView X.arch X.prog σt) (argWord j) v) ∨
       (op = certcheck_mach.path_check.B_CALL_BIF ∧ ∃ (m fn : U32) (vs : List FullVal) (own : Bool),
         imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ++ (if own then [1#u64] else []) ∧
         BifRow X σ1 m fn vs own ∧ (own = true → ResNamed ar psT ps' step) ∧
@@ -526,17 +539,17 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
   have ia : InArena (y.1, y.2.1) :=
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG ht (.inl hy)
       (BeamcProofs.CertCheck.Walk.facts_back (BeamcProofs.CertCheck.CovIter.sstep_resolveAll R hres).1 fa)).1
-  -- a pair whose operands the source reads, `a` an arena after it
-  have fin : ∀ {a2 a3 a : BeamcCore.Opt.ssa_sym.sym.Arena} {q : certcheck_mach.path_check.P} {w1 w2 : U64}
+  -- a pair whose operands the source reads, `a` an arena after it: what its words are
+  have finW : ∀ {a2 a3 a : BeamcCore.Opt.ssa_sym.sym.Arena} {q : certcheck_mach.path_check.P} {w1 w2 : U64}
       {rr : alloc.vec.Vec U32} {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
       {vs : List FullVal},
       certcheck_mach.path_check.pair_barrier a2 X.f X.cert.paths.val[pi.val] z.2.1 key w1 = ok (some rr, a3, q, w2) →
       Fr a3 a → EndFacts X.f X.linked a → Fr z.1 a2 → (∀ u ∈ key.2.2.val, DefDominates X.f u (b', z.2.2.2.1.val)) →
-      (∀ u ∈ key.2.2.val, ¬ BeamcProofs.SsaSym.Ext.RawId X.f u) →
       AllTy X.f key.2.2.val .Term →
       (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs →
-      ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs := by
-    intro a2 a3 a q w1 w2 rr key vs hpb Fe fF Fa dom nr ty reads
+      args.val.length = key.2.2.val.length ∧ ∀ (j : Nat) u v, key.2.2.val[j]? = some u → vs[j]? = some v →
+        WordIs X u (heapView X.arch X.prog σt) (argWord j) v := by
+    intro a2 a3 a q w1 w2 rr key vs hpb Fe fF Fa dom ty reads
     have bd : (absArena a).length < BeamcProofs.SsaSym.NONE := by
       simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
       have := fF.2.1; omega
@@ -570,27 +583,39 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     have hlen : args.val.length = key.2.2.val.length := by
       rw [hn0] at hlen
       simpa using hlen
-    have tys : List.Forall₂ (TyIs X.f) key.2.2.val (List.replicate key.2.2.val.length .Term) := by
-      rw [List.forall₂_iff_get]
-      refine ⟨by simp, fun j h1 h2 => ?_⟩
-      have h := ty _ (List.getElem_mem h1)
-      simpa using h
-    obtain ⟨l1, l2, key2⟩ := args_of_runs runs nova bd env2 dom S.raw nr envT fF.2.2.1 tys
+    have key2 := words_of_runs runs nova bd env2 dom S.raw envT fF.2.2.1 ty
       (fun alv ls ha hls => snd alv ls (rec3 alv ha) ((hrec z.2.1 logZ).1 ls hls)) vle
       (mvs z.2.1 (recAt_barrier R gcG ht hy hs hpc hsg hi hte coh1.1 nov0 heldZ)
         (past_stop R hi (fun _ h => by cases h) hep mvi hs fF (p3.trans (ext_prefix (p02.trans pc2))) heldZ envT hlit
           hnames fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v
             (lt_of_lt_of_le hj (preY.trans preA).length_le) h)) reads
-    rw [List.length_replicate] at l1
-    have l2 : vs.length ≤ args.val.length := l2
+    refine ⟨hlen, fun j u v hu hv => ?_⟩
+    obtain ⟨hj, y', ri, k2⟩ := key2 j u v hu hv
+    have hj : j < args.val.length := hj
+    rw [old _ (RetWords.resolveAll_lt R hres ia fa.2.2.1 fa.1 j hj (nn j hj)),
+      words cohE hP.1.1.2.2 hP.1.1.2.1 j hj] at k2
+    exact ⟨y', fun n => Option.some.inj (ri.1 n), fun r => by rw [← hnames.2.2]; exact ri.2 r, k2⟩
+  -- at operands that are no raw stack traces they are the values
+  have fin : ∀ {a2 a3 a : BeamcCore.Opt.ssa_sym.sym.Arena} {q : certcheck_mach.path_check.P} {w1 w2 : U64}
+      {rr : alloc.vec.Vec U32} {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+      {vs : List FullVal},
+      certcheck_mach.path_check.pair_barrier a2 X.f X.cert.paths.val[pi.val] z.2.1 key w1 = ok (some rr, a3, q, w2) →
+      Fr a3 a → EndFacts X.f X.linked a → Fr z.1 a2 → (∀ u ∈ key.2.2.val, DefDominates X.f u (b', z.2.2.2.1.val)) →
+      (∀ u ∈ key.2.2.val, ¬ BeamcProofs.SsaSym.Ext.RawId X.f u) →
+      AllTy X.f key.2.2.val .Term →
+      (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs →
+      ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs := by
+    intro a2 a3 a q w1 w2 rr key vs hpb Fe fF Fa dom nr ty reads
+    obtain ⟨len, key2⟩ := finW hpb Fe fF Fa dom ty reads
+    have hl := (SameArgs.reads_at reads).1
     unfold ArgsRepr
     rw [List.forall₂_iff_get]
     refine ⟨by simp; omega, fun j h1 h3 => ?_⟩
-    have hj : j < args.val.length := by simpa using h1
-    have k2 := key2 j (by simp; omega) hj h3
-    rw [old _ (RetWords.resolveAll_lt R hres ia fa.2.2.1 fa.1 j hj (nn j hj)),
-      words cohE hP.1.1.2.2 hP.1.1.2.1 j hj, List.getElem_replicate] at k2
-    change FullRepr (heapView X.arch X.prog σt) (argWord j) vs[j] at k2
+    have hj : j < key.2.2.val.length := by
+      have h : j < args.val.length := by simpa using h1
+      omega
+    obtain ⟨y', e, -, k2⟩ := key2 j _ _ (List.getElem?_eq_getElem hj) (List.getElem?_eq_getElem h3)
+    rw [e (nr _ (List.getElem_mem hj))] at k2
     simpa using k2
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, a', q', w', hleft, hst, -⟩ | hrais
   · -- an SSA row
@@ -685,7 +710,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         fun d one ty sf tr ct no2 bar hbT r hr => ?_,
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
           (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) ins (List.mem_of_getElem? hins)
-            np u (sub u hu)) ty reads⟩⟩
+            np u (sub u hu)) ty reads,
+        fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2⟩⟩
     · subst e
       exact .inr (bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb runs hn)
     · rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
@@ -911,7 +937,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     subst hkus
     exact ⟨σ1, tr1, m, f, vs, fail.isSome, st1, er1, pk, md, ab, safe, hbimm.trans hkimm,
       .row rfl edge r.code r.hb r.hk r.pc reads ty.1, fun _ => named _ _ _ _ _ rfl, resTy dst rfl ty.1,
-      fin vs (by intros; simp) (fun _ h => h) ty.2 reads⟩
+      fin.1 vs (by intros; simp) (fun _ h => h) ty.2 reads⟩
   · exact ⟨σ1, tr1, m, fn, vs, own, st1, er1, pk, md, ab, safe, himm, row, named, resTy, repr⟩
 
 /-- `bif_pair`'s argument words alone. -/

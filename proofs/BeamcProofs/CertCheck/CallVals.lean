@@ -15,7 +15,8 @@ locations, each in the lane of the callee's parameter type (`call_vals`; `TailVa
 * `call_words`: the target walk stops there at the barrier of that callee, its arguments the words the producer read;
 * `callOp_at`: the machine is read as it is, its stack pointer at the call's offset;
 * `key_callDirect` / `step_callDirect`: the source's row is a `CallDirect` without a handler edge, and its step;
-* `args_of_runs`: rule 6's words are the operands' values, each in its operand's lane.
+* `args_of_runs`: rule 6's words are the operands' values, each in its operand's lane; `words_of_runs`: what they are at
+  a row that may read a raw stack trace (`ReRaise`).
 
 The consumer is `StepW`'s `.call` clause (`CallArm`).
 -/
@@ -35,10 +36,10 @@ open BeamcProofs.CertCheck.Walk (Facts InArena)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.RouteB.Checker.MachInv (wArena)
 open BeamcProofs.RouteB.Checker.RetSiteOf (packed_ok hands_barrier)
-open BeamcProofs.RouteB.Checker.Rule6Args (ArgRun MovedIsSound fr_down gt_arg_ok arg_ok_sound imm_eq_of_ne_false)
+open BeamcProofs.RouteB.Checker.Rule6Args (ArgRun MovedIsSound fr_down gt_arg_ok arg_ok_regis arg_ok_sound imm_eq_of_ne_false)
 open BeamcProofs.RouteB.Cut.Word (WexpandSound)
 open BeamcProofs.Ssa (bind_eq_ok)
-open BeamcProofs.Sim (LaneRepr)
+open BeamcProofs.Sim (FullRepr LaneRepr)
 open BeamcProofs.SsaSym (Env EnvTyped TypedOps denote laneOf valType valTypeCode TyIs WfTyped Sigs valLane)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.SsaSym.Ext (AtBarrier absArena ResVia Quiet ProcKeep EnvDenote DefDominates NoCaughtEdge RowsAt Log
@@ -414,6 +415,58 @@ theorem args_of_runs {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {ps : certche
       obtain rfl : t = ts[j] := valTypeCode_inj (by simpa using lane)
       exact (BeamcProofs.SsaSym.denote_laneValue envT tyA i _ _ hln (den.trans hx)).1
   rwa [hv] at r
+
+/-- **Rule 6's words at operands of which some may be raw stack traces**: each represents its operand's value, a raw
+trace its tuple in memory (`RegIs`). -/
+theorem words_of_runs {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env} {ps : certcheck_mach.path_check.P}
+    {us : List BeamcCore.Opt.ssa.ValId} {args : List U32} {ep : U32} {ar a : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (runs : ∀ j < us.length, ArgRun f ps us args ep ar a j) (nov : a.overflow = false)
+    (bd : (absArena a).length < BeamcProofs.SsaSym.NONE) {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile}
+    {pos : Nat × Nat} (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : ∀ u ∈ us, DefDominates f u pos)
+    (rf : BeamcProofs.SsaSym.Ext.RawFlow f) (envT : EnvTyped f V) (tyA : TypedOps f (absArena a))
+    (ty : ∀ u ∈ us, TyIs f u .Term) {Ew : WEnv} {ρ : Nat → BitVec 64}
+    (snd : ∀ alv ls, certcheck_mach.path_check.alive_at ps ep = ok alv →
+      certcheck_mach.path_check.lits_at ps ep = ok ls →
+      WexpandSound V Ew ρ a ls (alloc.vec.Vec.deref alv) ep ∧ ∀ u ∈ (alloc.vec.Vec.deref alv).val, Ew.live u.val)
+    {hv : BeamcProofs.Sim.HeapView} (le : Ew.view.Le hv) (ms : MovedIsSound V ρ a ps ep hv)
+    {vs : List FullVal} (reads : (us.map (operand entry)).mapM (Operand.read regs) = some vs) :
+    ∀ (j : Nat) (u : BeamcCore.Opt.ssa.ValId) (v : FullVal), us[j]? = some u → vs[j]? = some v →
+      ∃ (h2 : j < args.length) (y : FullVal),
+        BeamcProofs.SsaSym.Ext.RegIs V (BeamcProofs.SsaSym.Ext.RawId f u) (some y) (some v) ∧
+          FullRepr hv (ρ args[j].val) y := by
+  intro j u v hu hv'
+  obtain ⟨-, hr⟩ := SameArgs.reads_at reads
+  obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hu
+  obtain ⟨h3, rfl⟩ := List.getElem?_eq_some_iff.mp hv'
+  have hd := dom _ (List.getElem_mem hj)
+  have hx := hr j hj h3
+  obtain ⟨_, h2, a0, a1, w0, w1, f0, run, f1⟩ := id (runs j hj)
+  obtain ⟨nov0, pre0⟩ := fr_down ((gt_arg_ok _ run).trans f1) nov bd
+  have bd0 : (absArena a0).length < BeamcProofs.SsaSym.NONE := Nat.lt_of_le_of_lt pre0.length_le bd
+  have env0 := envDenote_prefix env (fr_down f0 nov0 bd0).2
+  obtain ⟨n, ri, hw⟩ := arg_ok_regis run f1 nov bd env0 hd rf
+  obtain ⟨y, hy⟩ := ri.some hx
+  have r := hw snd le ms y hy
+  have hv : valLane y = .Term := by
+    by_cases hn : BeamcProofs.SsaSym.Ext.RawId f us[j]
+    · obtain ⟨_, _, e, -⟩ := ri.2 hn
+      cases Option.some.inj (hy.symm.trans e)
+      rfl
+    · have e : y = vs[j] := Option.some.inj (hy.symm.trans ((ri.1 hn).trans hx))
+      obtain ⟨i, den, lane⟩ := SameArgs.argRun_node (runs j hj) nov bd env (BeamcProofs.SsaSym.Ext.dstSafe f) hj hd
+        rf hn
+      have hty : valType f us[j] = some .Term := ty _ (List.getElem_mem hj)
+      rw [hty] at lane
+      cases hln : laneOf f (absArena a) i with
+      | none => rw [hln] at lane; simp at lane
+      | some t =>
+        rw [hln] at lane
+        obtain rfl : t = .Term := valTypeCode_inj (by simpa using lane)
+        rw [e]
+        exact (BeamcProofs.SsaSym.denote_laneValue envT tyA i _ _ hln (den.trans hx)).1
+  rw [hv] at r
+  rw [hy, hx] at ri
+  exact ⟨h2, y, ri, r⟩
 
 /-! ## At the call -/
 
