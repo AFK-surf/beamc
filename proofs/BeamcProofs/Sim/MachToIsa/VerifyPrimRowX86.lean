@@ -125,7 +125,7 @@ theorem check_prim_row {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
     {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk} {fi : Std.Usize}
     {f : mach.PhysMachFunction} {l id : Std.U32} (hf : prog.functions.val[fi.val]? = some f)
     (h : encode.verify.check_prim prog out prims w fi l id = ok (.Ok (), w')) :
-    id.val < w.prim_rows.val ∧ ∃ (row : Std.Usize) (want : Std.U32) (po : ssa.PrimOp)
+    id.val < w.prim_rows.val ∧ ∃ (row : Std.Usize) (want : Std.U32) (po : BeamcCore.Opt.ssa.PrimOp)
       (bs : alloc.vec.Vec Std.U8),
       row.val = w.prim_base.val + 8 + 16 * id.val ∧
       encode.verify.rd32 (alloc.vec.Vec.deref out.rodata) row = ok (some want) ∧
@@ -160,7 +160,7 @@ theorem check_prim_row {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
   obtain ⟨po, hpo, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨want, bs⟩, hser, h⟩ := (bind_eq_ok _ _ _).mp h
   try simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨hl, rfl⟩ := vidx_ok _ _ _ hpo
+  obtain ⟨hl, epo⟩ := vidx_ok _ _ _ hpo
   cases opcode with
   | none => obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | some o1 =>
@@ -186,7 +186,7 @@ theorem check_prim_row {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
   have hlt' : ¬ (id.val ≥ w.prim_rows.val) := hlt
   refine ⟨by omega, row, o1, _, bs, ?_, hop, ?_, hser⟩
   · rw [vr, v2, v4]; rfl
-  · rw [← hcl l]; exact List.getElem?_eq_getElem hl
+  · rw [← hcl l, epo]; exact List.getElem?_eq_getElem hl
 
 /-! ## The site of a `PrimDesc` op -/
 
@@ -207,7 +207,7 @@ theorem layout_prim_row {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     {b : Std.U32 × Std.Usize × Std.U32} (hb : encode.verify.walk_bases out = ok (.Ok b))
     {i : Nat} {f : mach.PhysMachFunction} (hf : prog.functions.val[i]? = some f)
     {k : Nat} {d : Std.U8} {l : Std.U32} (hop : f.ops.val[k]? = some (.PrimDesc d l)) :
-    ∃ (s0 : Std.Usize) (id : Std.U32) (row : Std.Usize) (want : Std.U32) (po : ssa.PrimOp)
+    ∃ (s0 : Std.Usize) (id : Std.U32) (row : Std.Usize) (want : Std.U32) (po : BeamcCore.Opt.ssa.PrimOp)
       (bs : alloc.vec.Vec Std.U8),
       wit.prims.starts.val[i]? = some s0 ∧ wit.prims.ids.val[s0.val + l.val]? = some id ∧
       id.val < b.2.2.val ∧ row.val = b.2.1.val + 8 + 16 * id.val ∧
