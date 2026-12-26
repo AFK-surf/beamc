@@ -81,10 +81,11 @@ theorem seen_edge {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ : MachEv.St
     {l' : U32} {q : Nat} (het : EdgeTo W c l' q) : seen X W ci σ y = σ := by
   unfold seen
   refine if_neg ?_
-  rintro ⟨c1, h1, ⟨-, _, _, _, _, -, h2, -⟩, -⟩
+  rintro ⟨c1, h1, ⟨-, h2, -⟩, -⟩
   rw [hc] at h1
   cases h1
-  rcases het with ⟨h, -⟩ | ⟨h, -⟩ | ⟨_, _, h, -⟩ <;> cases h.symm.trans h2
+  rcases h2 with ⟨_, _, -, h2⟩ | ⟨_, h2⟩ <;>
+    rcases het with ⟨h, -⟩ | ⟨h, -⟩ | ⟨_, _, h, -⟩ <;> cases h.symm.trans h2
 
 /-- **`StepW`'s `.plain` clause at a path's last step**, at `StackR`: the edge to the path's end cut. -/
 theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv.Abi}
