@@ -989,7 +989,7 @@ class Ret(gdb.Breakpoint):
 retbps = {}
 spec_blocks, spec_reentries = {}, {}
 
-# B1 (RT-BLOCKING-THUNK): every `recv_wait_impl` run per ctx, [timeout, ignore_msgs, result,
+# B1 (RT-BLOCKING-THUNK): every `recv_wait_impl` run per ctx, [timeout, result,
 # the fetch_signals calls on its process inside it] (the last two set by its FinishBreakpoint; BLOCK is -2); the RecvWait event keeps the slice between its
 # entry and its return (the switches are Process.context_switches, rtstate at both ends).
 rw_polls = {}
@@ -1001,9 +1001,9 @@ class RwPollFin(gdb.FinishBreakpoint):
         self.rec, self.pid, self.n0 = rec, pid, c12_fetches[pid]
     def stop(self):
         try:
-            self.rec[2] = int(gdb.parse_and_eval("$rax")) & MASK
+            self.rec[1] = int(gdb.parse_and_eval("$rax")) & MASK
             if self.pid is not None:
-                self.rec[3] = c12_fetches[self.pid] - self.n0
+                self.rec[2] = c12_fetches[self.pid] - self.n0
         except Exception:
             ERR.write("rw fin\n" + traceback.format_exc()); ERR.flush()
         return False
@@ -1015,7 +1015,7 @@ class RwPoll(gdb.Breakpoint):
         try:
             fr = gdb.selected_frame()
             ctx = int(fr.read_register("rdi")) & MASK
-            rec = [int(fr.read_register("rsi")) & MASK, int(fr.read_register("rdx")) & MASK, None, None]
+            rec = [int(fr.read_register("rsi")) & MASK, None, None]
             rw_polls.setdefault(ctx, []).append(rec)
             RwPollFin(rec, rd64(ctx + LAYOUT["id"]) if C12_ON else None)
         except Exception:

@@ -4734,11 +4734,14 @@ pub(crate) fn pause_recv_timer(process: &mut Process) {
     }
 }
 
-/// Body of `receive` waiting: 1 = examine new messages, 0 = timed out, [`BLOCK`] = suspend.
-/// `timeout_ms < 0` means `infinity`; 0 times out at once, without looking for new messages. When
-/// `ignore_msgs` is true (clauseless `receive after T`), existing or arriving messages do not
-/// interrupt the wait.
-pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u64 {
+/// Body of `receive` waiting: 1 = a message came, 0 = timed out, [`BLOCK`] = suspend.
+/// `timeout_ms < 0` means `infinity`; 0 times out at once, without looking for new messages. What
+/// counts as come is [`crate::mailbox::MsgQueue::wait_is_over`]'s. The poll a wait begins with, where no
+/// scan came to its end before, always suspends: also when the timer, that of the wait a message has just
+/// ended, is over ([`park_process`] then has the process run again at once). At any other poll a timer
+/// that is over ends the wait, also when a message has come (OTP 29.1.2): otherwise one that comes each
+/// time while the process is suspended would keep it from ever ending.
+pub fn recv_wait_body(p: &mut Process, timeout_ms: i64) -> u64 {
     fetch_signals(p);
     if p.pending_exit.is_some() {
         return exit_helper(p);
@@ -4750,13 +4753,10 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u6
         p.mbox.reset();
         return 0;
     }
-    if !ignore_msgs && p.mbox.has_unexamined() {
-        return 1;
-    }
     let sh = p.shared();
-    match p.recv_timer {
-        Some(g) => {
-            if sh.timed_out.load(Ordering::SeqCst) == g {
+    if !p.mbox.wait_begins() {
+        match p.recv_timer {
+            Some(g) if sh.timed_out.load(Ordering::SeqCst) == g => {
                 // The timer fired: the wheel no longer holds it.
                 p.recv_timer = None;
                 p.recv_timer_at = (0, NO_TIMER);
@@ -4764,26 +4764,32 @@ pub fn recv_wait_body(p: &mut Process, timeout_ms: i64, ignore_msgs: bool) -> u6
                 p.mbox.reset();
                 return 0;
             }
-        }
-        None => {
-            let timeout = p
-                .paused_recv_ms
-                .take()
-                .or_else(|| u64::try_from(timeout_ms).ok());
-            if let Some(timeout) = timeout {
-                if timeout == 0 {
-                    p.mbox.reset();
-                    return 0;
-                }
-                let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
-                p.recv_timer = Some(g);
-                let deadline = runtime().now_ms_up().saturating_add(timeout);
-                #[cfg(target_arch = "wasm32")]
-                let deadline = deadline.min(NO_TIMER_DEADLINE - 1);
-                p.recv_timer_deadline = deadline;
-                let sched = current_scheduler(p);
-                p.recv_timer_at = (sched.id, sched.add_recv_timer(deadline, p.id, g));
+            // No time was left when the process was suspended (`pause_recv_timer`).
+            None if p.paused_recv_ms == Some(0) => {
+                p.paused_recv_ms = None;
+                p.mbox.reset();
+                return 0;
             }
+            _ => {}
+        }
+        if p.mbox.wait_is_over() {
+            return 1;
+        }
+    }
+    if p.recv_timer.is_none() {
+        let timeout = p
+            .paused_recv_ms
+            .take()
+            .or_else(|| u64::try_from(timeout_ms).ok());
+        if let Some(timeout) = timeout {
+            let g = sh.wait_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            p.recv_timer = Some(g);
+            let deadline = runtime().now_ms_up().saturating_add(timeout);
+            #[cfg(target_arch = "wasm32")]
+            let deadline = deadline.min(NO_TIMER_DEADLINE - 1);
+            p.recv_timer_deadline = deadline;
+            let sched = current_scheduler(p);
+            p.recv_timer_at = (sched.id, sched.add_recv_timer(deadline, p.id, g));
         }
     }
     p.yield_reason = Y_WAIT;
@@ -5701,14 +5707,14 @@ mod tests {
     /// longer wait does examine it.
     #[test]
     fn a_zero_timeout_does_not_rescan() {
-        for (timeout, ignore_msgs, waited) in [(0, false, 0), (0, true, 0), (5000, false, 1)] {
+        for (timeout, waited) in [(0, 0), (5000, 1)] {
             let (pr, _) = make_process(Entry::Compiled(0), &SpawnOpts::default(), None);
             // This process is never enqueued; it counts as running, so the message does not wake it.
             pr.sh.state.store(ST_RUNNING, Ordering::SeqCst);
             let p = unsafe { pr.proc_mut() };
             assert_eq!(p.mbox.peek(), None);
             let _ = send(None, p.pid(), Eterm::small(7), false);
-            assert_eq!(recv_wait_body(p, timeout, ignore_msgs), waited);
+            assert_eq!(recv_wait_body(p, timeout), waited);
             assert!(p.recv_timer.is_none());
             assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
             finalize(pr, OwnedTerm::immediate(Eterm::NORMAL));
@@ -5817,7 +5823,7 @@ mod tests {
             let p = unsafe { pr.proc_mut() };
             p.started = true;
             p.ctx.x_regs[0] = Eterm::NIL.0;
-            assert_eq!(recv_wait_body(p, -1, false), BLOCK);
+            assert_eq!(recv_wait_body(p, -1), BLOCK);
             assert!(p.system_tasks.len() == 1 && pr.sh.inbound.is_empty());
 
             // Inside a suspended call the task stays: nothing may be collected there.
@@ -5918,7 +5924,7 @@ mod tests {
                 sp.add(1).write(0);
                 sp.add(2).write(0);
             }
-            assert_eq!(recv_wait_body(p, -1, false), BLOCK);
+            assert_eq!(recv_wait_body(p, -1), BLOCK);
             assert!(p.literal_sweep_requested && pr.sh.inbound.is_empty());
             after_switch_out(pr.clone(), false, 0);
 

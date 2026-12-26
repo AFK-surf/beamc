@@ -1388,7 +1388,7 @@ impl Proc {
                 }
                 p.mbox.advance();
             }
-            match crate::scheduler::recv_wait_body(p, deadline, false) {
+            match crate::scheduler::recv_wait_body(p, deadline) {
                 0 => return None,
                 1 => continue,
                 _ => {

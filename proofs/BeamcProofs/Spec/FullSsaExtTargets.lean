@@ -418,15 +418,12 @@ theorem waitTimeout_local {runtime : Runtime World} {s t : State World} {resume 
       obtain ⟨-, rfl⟩ := run
       exact ⟨rfl, .inr rfl⟩
     · split at run
-      split at run
       · obtain ⟨_, run⟩ := prepend_next run
         obtain ⟨pc, -, -, module⟩ := jump_next run
         exact ⟨module, .inl pc⟩
-      · split at run
-        · simp only [TracedStep.next.injEq] at run
-          obtain ⟨-, rfl⟩ := run
-          exact ⟨rfl, .inr rfl⟩
-        · cases run
+      · simp only [TracedStep.next.injEq] at run
+        obtain ⟨-, rfl⟩ := run
+        exact ⟨rfl, .inr rfl⟩
       · cases run
 
 /-- A wait with a well-formed timeout does not raise: it stays in its frame,
@@ -446,16 +443,13 @@ theorem waitTimeout_frame {runtime : Runtime World} {s t : State World} {resume 
       obtain ⟨-, rfl⟩ := run
       exact ⟨rfl, rfl, .inr rfl⟩
     · split at run
-      split at run
       · obtain ⟨_, run⟩ := prepend_next run
         unfold jump at run
         split at run <;> (simp only [TracedStep.next.injEq] at run; obtain ⟨-, rfl⟩ := run)
         all_goals exact ⟨rfl, rfl, .inl rfl⟩
-      · split at run
-        · simp only [TracedStep.next.injEq] at run
-          obtain ⟨-, rfl⟩ := run
-          exact ⟨rfl, rfl, .inr rfl⟩
-        · cases run
+      · simp only [TracedStep.next.injEq] at run
+        obtain ⟨-, rfl⟩ := run
+        exact ⟨rfl, rfl, .inr rfl⟩
       · cases run
 
 theorem execWait_local {runtime : Runtime World} {s t : State World} {value : FullVal}
