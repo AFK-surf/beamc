@@ -32860,7 +32860,9 @@ def certcheck_mach.raw_instr_ok
           let s := alloc.vec.Vec.deref args
           let b1 ← certcheck_mach.raise_terms f s
           if b1
-          then certcheck_mach.none_raw s 1#usize raw
+          then
+            let s1 := alloc.vec.Vec.deref args
+            certcheck_mach.none_raw s1 1#usize raw
           else ok false
         else ok false
       else ok false

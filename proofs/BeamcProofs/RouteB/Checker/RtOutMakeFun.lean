@@ -403,12 +403,12 @@ theorem free_makeFun {X : CutCtx World} {σ : State World} {b k : Nat} {sb : Bea
   have h3 := BeamcProofs.SsaSym.Ext.instr_of_instrExt (ins := .MakeFun dst f free) rfl rfl rfl h2
   simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, Option.bind_eq_bind] at h3
   obtain ⟨⟨callee, q⟩, -, h3⟩ := Option.bind_eq_some_iff.mp h3
-  dsimp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.operation] at h3
+  dsimp only at h3
   obtain ⟨fe, -, h3⟩ := Option.bind_eq_some_iff.mp h3
   split at h3
   swap
   · cases h3
-  obtain rfl := Option.some.inj h3
+  obtain ⟨B, rfl⟩ : ∃ B, r = .prim B := ⟨_, (Option.some.inj h3).symm⟩
   refine pos.none_at_row at_ ?_ ?_ ?_
   · intro h
     cases h

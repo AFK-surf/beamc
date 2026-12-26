@@ -135,4 +135,128 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
 
 end Producer
 
+/-! ## The source's row of the barrier -/
+
+section Key
+open BeamcProofs.CertCheck.SubstMemo (vec_push_ok)
+
+/-- The other barriers' codes are not a primitive's. -/
+theorem key_ne_prim : certcheck_mach.path_check.B_CALL_DIRECT ≠ 7#u32 ∧
+    certcheck_mach.path_check.B_CALL_BIF ≠ 7#u32 ∧
+    certcheck_mach.path_check.B_CALL_APPLY ≠ 7#u32 ∧
+    certcheck_mach.path_check.B_SEND ≠ 7#u32 ∧
+    certcheck_mach.path_check.B_CALL_FUN ≠ 7#u32 ∧
+    certcheck_mach.path_check.B_MAKE_FUN ≠ 7#u32 ∧
+    certcheck_mach.path_check.B_ADD ≠ 7#u32 ∧
+    certcheck_mach.path_check.B_SUB ≠ 7#u32 := by
+  unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
+    certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_CALL_FUN
+    certcheck_mach.path_check.B_MAKE_FUN certcheck_mach.path_check.B_ADD certcheck_mach.path_check.B_SUB
+  decide
+
+/-- **A primitive's key starts with its code.** -/
+theorem prim_key_head {op : BeamcCore.Opt.ssa.PrimOp} {code : U32} {key : alloc.vec.Vec U64}
+    (h : encode.prim_key op = ok (code, key)) : key.val[0]? = some (UScalar.cast .U64 code) := by
+  unfold encode.prim_key at h
+  obtain ⟨⟨c, payload⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨k0, hk0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨k1, hk1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Prod.mk.inj (Result.ok_injective h)
+  rw [← e.1, ← e.2, Result.ok_injective hi]
+  unfold encode.prim_key_loop at hk1
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun x : alloc.vec.Vec U64 × Usize => x.1.val[0]? = some i)
+    (fun y : alloc.vec.Vec U64 => y.val[0]? = some i) ?_ ?_ (k0, 0#usize) k1 ?_ hk1
+  · rintro ⟨k, q⟩ x' inv step
+    dsimp only at inv step
+    unfold encode.prim_key_loop.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨k', hk', step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := ControlFlow.cont.inj (Result.ok_injective step)
+      subst e
+      show k'.val[0]? = some i
+      rw [vec_push_ok hk', List.getElem?_append_left (List.getElem?_eq_some_iff.mp inv).1]
+      exact inv
+    · cases Result.ok_injective step
+  · rintro ⟨k, q⟩ y inv step
+    dsimp only at inv step
+    unfold encode.prim_key_loop.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := ControlFlow.done.inj (Result.ok_injective step)
+      subst e
+      exact inv
+  · show k0.val[0]? = some i
+    rw [vec_push_ok hk0]
+    simp
+
+set_option maxHeartbeats 1000000 in
+/-- **The row whose key is a primitive's** is `GetException`, with three results, or `ReRaise`, with none, and has no
+exception edge; the key is `encode.prim_key`'s and the operands are the row's. -/
+theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key)) (hop : key.1 = 7#u32) :
+    ∃ ds op args code, ins = .Prim ds op args none ∧ key.2.2 = args ∧ encode.prim_key op = ok (code, key.2.1) ∧
+      ((op = .GetException ∧ ds.val.length = 3) ∨ (op = .ReRaise ∧ ds.val.length = 0)) := by
+  unfold certcheck_mach.path_check.barrier_key at h
+  cases ins
+  case Prim ds op args o =>
+    cases o with
+    | some _ => exact absurd (Result.ok_injective h) (by simp)
+    | none =>
+      dsimp only at h
+      obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by simp)
+      rename_i hbt
+      rw [hbt] at hb
+      obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some imm =>
+        obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+        rw [BeamcProofs.SsaSym.Ext.clone_valid] at hv
+        obtain rfl := Result.ok_injective hv
+        have e := Option.some.inj (Result.ok_injective h)
+        subst e
+        unfold certcheck_mach.path_check.prim_query_key at ho1
+        obtain ⟨⟨code, k⟩, hk, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
+        try dsimp only at ho1
+        obtain ⟨r, -, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
+        cases r with
+        | none => exact absurd (Result.ok_injective ho1) (by simp)
+        | some _ =>
+          obtain rfl : k = imm := Option.some.inj (Result.ok_injective ho1)
+          have d := BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb
+          rw [BeamcProofs.Ssa.deref_val] at d
+          exact ⟨ds, op, _, code, rfl, rfl, hk, d⟩
+  all_goals exfalso
+  all_goals try exact absurd (Result.ok_injective h) (by simp)
+  all_goals
+    iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    first
+      | exact absurd hop key_ne_prim.1
+      | exact absurd hop key_ne_prim.2.1
+      | exact absurd hop key_ne_prim.2.2.1
+      | exact absurd hop key_ne_prim.2.2.2.1
+      | exact absurd hop key_ne_prim.2.2.2.2.1
+      | exact absurd hop key_ne_prim.2.2.2.2.2.1
+      | exact absurd hop key_ne_prim.2.2.2.2.2.2.1
+      | exact absurd hop key_ne_prim.2.2.2.2.2.2.2
+
+end Key
+
 end BeamcProofs.RouteB.Checker.PrimStep

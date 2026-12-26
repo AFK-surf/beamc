@@ -411,6 +411,8 @@ structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Na
   hkey : certcheck_mach.path_check.barrier_key ins = ok (some key)
   edge : ∀ d m fn us (t : BeamcCore.Opt.ssa.BlockId), ins = .CallBif d m fn us (some t) →
     (t : U32) ≠ ssa_sym.sym.NONE ∧ ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = []
+  /-- EXC-RAW, of the function. -/
+  raw : BeamcProofs.SsaSym.Ext.RawFlow X.f
 
 /-- **The word `w` is operand `u`'s value `v`**: it represents `v`, or for a raw stack trace the tuple that `v` is in
 memory (EXC-RAW). -/
@@ -706,7 +708,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       simpa using h
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
-          fun _ _ _ _ _ e => hand (hins.trans (congrArg some e))⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
+          fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
         fun d one ty sf tr ct no2 bar hbT r hr => ?_,
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
           (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) ins (List.mem_of_getElem? hins)
