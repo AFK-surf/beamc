@@ -12,6 +12,9 @@ import os, re, sys
 # barrier constant -> (probe callee name, entry symbol)
 NC_BARRIERS = {
     "B_BIFCMP": ("rt.BifCmp", "beamrt_bif_cmp_thunk"),
+    # the helper their thunk calls, where C15 probes the same calls
+    "B_ADD": ("rt.BifAdd", "beamrt_bif_add"),
+    "B_SUB": ("rt.BifSub", "beamrt_bif_sub"),
 }
 NC_EXTRA = {callee for callee, _ in NC_BARRIERS.values()}
 
