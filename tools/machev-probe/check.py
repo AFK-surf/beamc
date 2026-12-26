@@ -1131,11 +1131,12 @@ from termfp import KINDS  # noqa: E402
 
 def sym_module(sym):
     """The module of an x-entry's symbol (`beamx__<mod>__<fun>__<arity>[__f<id>]`, each name
-    `mangle_into`-escaped, so `__` only separates; encode/mod.rs `xentry_symbol`), or None."""
-    m = re.match(r"beamx__(.*?)__", sym or "")
+    `mangle_into`-escaped, so `__` only separates; encode/mod.rs `xentry_symbol`), or None. gdb
+    prints a name that reads as an Ada one with `.` for `__` (`beamx.<mod>.<fun>...`)."""
+    m = re.match(r"beamx(?:__(.*?)__|\.(.*?)\.)", sym or "")
     if not m:
         return None
-    return re.sub(r"_([0-9a-fA-F]{2})", lambda h: chr(int(h.group(1), 16)), m.group(1))
+    return re.sub(r"_([0-9a-fA-F]{2})", lambda h: chr(int(h.group(1), 16)), m.group(1) or m.group(2))
 
 def index_check(c, fe, stats, fail, funtab, clause):
     """`Image.funIndexOf` against the run: the descriptor `beamrt_make_fun` interned
