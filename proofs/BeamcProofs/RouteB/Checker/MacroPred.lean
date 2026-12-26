@@ -257,23 +257,20 @@ theorem tail_mfa_at_congr {p p' : mach_verify.segprod.Prod}
 /-- **After a tail resolver's `FrameExit` / `TailJmpInd`** is a boundary: the `FrameExit`'s end is the
 window's (`AfterWindow`), and the `TailJmpInd` ends the activation. -/
 theorem after_tail (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = [])
-    (hz : s0.m.pc = 0) {k : Nat} (hin : InLen τ.len (k + 1)) {g : Nat} {q : Usize} {func n : Std.U32}
+    (hz : s0.m.pc = 0) {k : Nat} (hin : InLen τ.len (k + 1)) {g : Nat} {q : Usize}
     (code : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (hf : (τ.st k).func = g)
-    (hcall : (P.W g).mf.ops.val[q.val]? = some (.CallFunc func n))
-    (hthunk : P.tbl.thunkOf func.val = some .applyMfaPacked)
+    {c : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog g q.val = some c) (hc : ResolverCallee c)
     (ht : mach_verify.segprod.tail_mfa_at (P.W g).p0 (P.W g).mf q = ok true)
     (hp : (τ.st k).m.pc = q.val + 3 ∨ (τ.st k).m.pc = q.val + 4) : B P τ.st (k + 1) := by
   have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
     intro j; simp [MachEv.Prog.opAt, code]
   obtain ⟨l, m, o1, o2, o3, o4⟩ := tail_ops ht
-  rw [← at_] at o1 o2 o3 o4 hcall
+  rw [← at_] at o1 o2 o3 o4
   rcases hp with hp | hp
-  · have hcal : P.tbl.calleeAt P.prog g q.val = some (.thunk .applyMfaPacked) := by
-      simp [MachEv.AbiTable.calleeAt, hcall, hthunk]
-    obtain ⟨i, rfl, f0, p0, ne⟩ := resolver_back h0 hz (hin.le (Nat.le_succ k))
+  · obtain ⟨i, rfl, f0, p0, ne⟩ := resolver_back h0 hz (hin.le (Nat.le_succ k))
       (edge_running (τ.step k hin)) hf hp (by simp [MachEv.AbiTable.calleeAt, o3])
       (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-    refine .inr (.inr (.inl ⟨i, ⟨⟨by rw [f0, p0]; exact hcal, q, p0, .inr (by rw [f0]; exact ht)⟩, ?_⟩,
+    refine .inr (.inr (.inl ⟨i, ⟨⟨⟨c, by rw [f0, p0]; exact hcal, hc⟩, q, p0, .inr (by rw [f0]; exact ht)⟩, ?_⟩,
       .inl rfl⟩))
     rw [hP.cret] at ne
     simpa using ne
