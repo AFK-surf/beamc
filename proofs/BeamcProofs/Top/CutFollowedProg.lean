@@ -28,8 +28,8 @@ import BeamcProofs.Top.StubStatOf
 `CutProg.wprog` of the data the accepted `check_program_cut` gives (`CutProg.exists_data`). It gives with it
 what the guard takes of the same runs (`CutGuardX86.WalkAt`, CUT-P-GUARD): the walk's facts and the landing value.
 
-At a finished encoding the only `CallRt` entry a `.rtcall` step calls, beside the collection points, is `MakeFun`
-(`RtOps.rt_makeFun`). What the image says of such a call (`MakeFunOk`, `MakeFunLinked`) is `CutMakeFun`'s, from the run's
+At a finished encoding the only `CallRt` entries a `.rtcall` step calls, beside the collection points, are `MakeFun` and
+`Prim` (`RtOps.rt_owed`). What the image says of a `MakeFun` call (`MakeFunOk`, `MakeFunLinked`) is `CutMakeFun`'s, from the run's
 end (`hfin`, `linked`), the driver and the loaded lambda table.
 
 Proved here from the run: the static facts of every function (`ProgStat`, `MoveStat`, `StubStat`, `BifStat`, `SegStat`,

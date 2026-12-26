@@ -8,6 +8,7 @@ import BeamcProofs.RouteB.Checker.HopLimit
 import BeamcProofs.RouteB.Checker.MakeFunPreRun
 import BeamcProofs.RouteB.Checker.PidRun
 import BeamcProofs.RouteB.Checker.RaisingRun
+import BeamcProofs.RouteB.Checker.PrimPreRun
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
 import BeamcProofs.RouteB.Checker.RtOutResolver
 import BeamcProofs.RouteB.Checker.RtOutRun
@@ -36,14 +37,15 @@ Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`
 (`CutCallers.callersStat_of`); `BifLink`, `BifKeys` and `Keys` (BIF-KEY); `MakeFunOk`, what the image says of every
 `MakeFun` call (MAKEFUN-CALL-RUN: `CutMakeFun.makeFunOk_wprog`); and `ops`, the runtime entries the program calls.
 
-`RtOps`: of a program whose `CallRt`s are `Yield`, `GcAlloc`, `Raise`, `GrowStack`, `BifCmp` and `MakeFun`
-(`Top/CutRtOps.lean`, a finished encoding's), the only entry called at a `.rtcall` step beside `Yield` and `GcAlloc` is
-`MakeFun` (`rt_makeFun`): the producer ends a segment at a `Raise`, so its step is no barrier (`raise_new_end`), refuses
+`RtOps`: of a program whose `CallRt`s are `Yield`, `GcAlloc`, `Raise`, `GrowStack`, `BifCmp`, `MakeFun` and `Prim`
+(`Top/CutRtOps.lean`, a finished encoding's), the only entries called at a `.rtcall` step beside `Yield` and `GcAlloc`
+are `MakeFun` and `Prim` (`rt_owed`): the producer ends a segment at a `Raise`, so its step is no barrier (`raise_new_end`), refuses
 `CallRt GrowStack` (`grow_refused`), and gives `BifCmp`'s call the barrier `B_BIFCMP`, whose step is a `.plain` one. The
 guard's condition at a `CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield`, `GcAlloc` and `Raise` have none, a
 followed run is at no `CallRt GrowStack`, at `BifCmp`, whose operands must be terms, it is `CmpOperandsRun.rtPre_bifCmp`
-(TERMCMP-OPERAND-WORDS), and at `MakeFun`, whose arguments must name a closure of the image, it is
-`MakeFunPreRun.rtPre_makeFun`.
+(TERMCMP-OPERAND-WORDS), at `MakeFun`, whose arguments must name a closure of the image, it is
+`MakeFunPreRun.rtPre_makeFun`, and at `Prim`, whose exception must be pending or its raw stack trace there, it is
+`PrimPreRun.rtPre_prim`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.RtOps
@@ -493,13 +495,14 @@ theorem current_grow {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Us
       cases h
 
 /-- **GUARD-PRE at the runtime entries** (`GuardPreRun.RtPre`) of a program whose `CallRt`s are `Yield`, `GcAlloc`,
-`Raise`, `GrowStack`, `BifCmp` and `MakeFun`: `BifCmp`'s operands are terms (`CmpOperandsRun.rtPre_bifCmp`), `MakeFun`'s
-arguments name a closure of the image over captures that are values (`MakeFunPreRun.rtPre_makeFun`), a followed run is at
-no `CallRt GrowStack`, and the other three rows have no condition. -/
+`Raise`, `GrowStack`, `BifCmp`, `MakeFun` and `Prim`: `BifCmp`'s operands are terms (`CmpOperandsRun.rtPre_bifCmp`),
+`MakeFun`'s arguments name a closure of the image over captures that are values (`MakeFunPreRun.rtPre_makeFun`), an
+exception is pending at `GetException` and a raw stack trace and a reason are there at `ReRaise`
+(`PrimPreRun.rtPre_prim`), a followed run is at no `CallRt GrowStack`, and the other three rows have no condition. -/
 theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ0 : State World} {cert : MachRel.Cert}
     {row : BeamcProofs.Sim.MachEv.AbiRow} {sigs : Sigs} (b : Boot P abiReal cert s0 σ0)
     (S : ProgStat P abiReal row sigs) (x86 : P.arch = BeamcProofs.Sim.MachEv.Arch.x86)
-    (MF : RtOutMakeFun.MakeFunOk P abiReal) (ML : MakeFunPreRun.MakeFunLinked P)
+    (MF : RtOutMakeFun.MakeFunOk P abiReal) (ML : MakeFunPreRun.MakeFunLinked P) (PO : RtOutPrim.PrimOk P)
     (ops : ∀ f pc s sp, P.prog.opAt f pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim) :
     RtPre P σ0 s0 := by
@@ -517,7 +520,7 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
       | none => rw [ht] at h; cases h
       | some t => rw [ht] at h; cases h
     · cases h
-  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact absurd rfl nY
   · exact absurd rfl nG
   · exact absurd rfl nR
@@ -525,6 +528,8 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
   · exact CmpOperandsRun.rtPre_bifCmp b S x86 hin run so H hc
   swap
   · exact MakeFunPreRun.rtPre_makeFun b S x86 MF ML hin run so H hc
+  swap
+  · exact PrimPreRun.rtPre_prim b S x86 PO hin run so H hc
   exfalso
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have runs : ∀ j, j ≤ n → (τ.st j).outcome = .running := by
