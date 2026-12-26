@@ -39,13 +39,13 @@ open BeamcProofs.Sim
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
   {Stack : List (Kont World) → State World → MachEv.State World → Prop}
 
-/-- The `unwind` contract is the relation with its positions. -/
+/-- The `unwind` contract is the relation with its positions and the callers (`CutWhole.UnwStacked`). -/
 theorem contract_unwind (hP : P.unw = unwW P mabi) {L k e : Nat} {σs : State World} (hL : L ∈ P.ulens)
-    (hu : unwW P mabi L 0 σs (R.T.st k)) (hp : R.UnwPos L 0 k) :
+    (hu : unwW P mabi L 0 σs (R.T.st k)) (hp : R.UnwPos L 0 k) (land : UnwStacked P mabi R Stack σs k) :
     (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs (k, e) := by
   show WContract P R Stack (wc (.unwind L)) σs (k, e)
   simp only [WContract, dec_wc]
-  exact ⟨hL, by rw [hP]; exact hu, hp⟩
+  exact ⟨hL, by rw [hP]; exact hu, hp, land⟩
 
 section Land
 variable (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB : R.B = B P R.T.st)
@@ -69,12 +69,13 @@ theorem raise_lands {e : Exception} {l sf : U32}
     (hcls0 : P.arch.arg (R.T.st i).m 1 ≠ 0) (hcls : mabi.excClassOf (P.arch.arg (R.T.st i).m 1) = some e.cls)
     (hrea : FullRepr (MachEv.heapView P.arch P.prog (R.T.st i)) (P.arch.arg (R.T.st i).m 2) e.reason)
     (htr : ∃ st, mabi.traceRepr (MachEv.heapView P.arch P.prog (R.T.st (i + 1)))
-      (MachEv.ctxWord mabi (R.T.st (i + 1)) .excTrace) (R.T.st (i + 1)).proc.excTrace st) (e' : Nat) :
+      (MachEv.ctxWord mabi (R.T.st (i + 1)) .excTrace) (R.T.st (i + 1)).proc.excTrace st)
+    (land : UnwStacked P mabi R Stack σs (i + 1)) (e' : Nat) :
     R.T.ev i = [] ∧ (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
   obtain ⟨hev, hu⟩ := unwW_entry_raise hsrc hops hpc h0 (fun l' h => by rw [hjmp] at h; cases h)
     (fun a imm h => by rw [hjmp] at h; cases h) hpend hfr hsem hres hcol hk hbuf hcls0 hcls hrea hrow htr
-  refine ⟨hev, contract_unwind hP hL hu ?_⟩
+  refine ⟨hev, contract_unwind hP hL hu ?_ land⟩
   have hR := hrow.1
   rw [hres] at hR
   obtain ⟨hpc', hfn, -⟩ := hR
@@ -99,13 +100,14 @@ theorem bif_lands (nres : ¬ CutWhole.ResolverCallee c) (hj0 : ∀ l, ops[(R.T.s
       P.runtime.bifStep (R.T.st i).proc.world (P.prog.modAtom (R.T.st i).func) modAtom funAtom vals =
         (outcome, w₁, R.T.ev i) →
       ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents (R.T.ev i : Trace) ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) (e' : Nat) :
+        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e))
+    (land : UnwStacked P mabi R Stack σs (i + 1)) (e' : Nat) :
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
   obtain ⟨e, trs, he, hs, hnv, hu⟩ := unwW_entry_bif hops hpc h0 hj0 hc0 hpend hfr hsem hres hk hz hrow hraised
   exact ⟨by rw [preOf_of hs]; exact he.symm,
-    contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, hsem, hnv, remote⟩ hL hu)⟩
+    contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, hsem, hnv, remote⟩ hL hu) land⟩
 
 variable (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
     (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
@@ -116,14 +118,15 @@ the check; `hload`: the block loads the non-value. -/
 theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
     (hcmp : ops[(R.T.st i).m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0) (fold : ¬ StepAt P (R.T.st i).func ((R.T.st i).m.pc + 2))
-    (hz : mabi.excClassOf 0 = none) (hraised : RowRaises P mabi (P.tbl.row c) σs (R.T.st i)) (e' : Nat) :
+    (hz : mabi.excClassOf 0 = none) (hraised : RowRaises P mabi (P.tbl.row c) σs (R.T.st i))
+    (land : UnwStacked P mabi R Stack σs (i + 1)) (e' : Nat) :
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
   obtain ⟨hz0, e, trs, he, hs, hu⟩ := unwW_entry_applyMfa hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
     (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hres hk hz hrow hraised
   exact ⟨by rw [preOf_of hs]; exact he.symm, contract_unwind hP hL hu
-    (unwPos_resolver hP hA hRB hE hW cl lp below hin hr hz0 fold hL hu)⟩
+    (unwPos_resolver hP hA hRB hE hW cl lp below hin hr hz0 fold hL hu) land⟩
 
 /-- **A primitive that raised**, at its call: it answers `0` as a resolver does, and `site` says its check is folded. -/
 theorem prim_lands {r : U8} {imm : I32} {sf : U32}
@@ -131,7 +134,8 @@ theorem prim_lands {r : U8} {imm : I32} {sf : U32}
     (site : RetSite P (R.T.st i).func ((R.T.st i).m.pc + 1))
     (hcmp : ops[(R.T.st i).m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0) (hz : mabi.excClassOf 0 = none)
-    (hraised : RowRaises P mabi (P.tbl.row c) σs (R.T.st i)) (e' : Nat) :
+    (hraised : RowRaises P mabi (P.tbl.row c) σs (R.T.st i))
+    (land : UnwStacked P mabi R Stack σs (i + 1)) (e' : Nat) :
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
@@ -141,7 +145,8 @@ theorem prim_lands {r : U8} {imm : I32} {sf : U32}
   rw [hres] at hR
   obtain ⟨hpc', hfn, -⟩ := hR
   exact ⟨by rw [preOf_of hs]; exact he.symm, contract_unwind hP hL hu
-    (unwPos_prim hP hA hRB hE hW cl lp below hin hop hpc' hfn (by simp [MachEv.Prog.opAt, hops, hcmp]) site ns hL hu)⟩
+    (unwPos_prim hP hA hRB hE hW cl lp below hin hop hpc' hfn (by simp [MachEv.Prog.opAt, hops, hcmp]) site ns hL hu)
+    land⟩
 
 end Land
 

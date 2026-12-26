@@ -10,7 +10,8 @@ registers hold (`RaiseVals.raise_vals`); the machine unwinds to the first frame'
 
 Named premises: `RetClause.ret_clause`'s; `RaiseSite`: the raise's row, the propagation block after it and the callers'
 return points at the machine's `CallRt Raise` (RAISE-PROP-CODE, SCOPE-LANDING-PENDING, R-RT-Raise, ABI table); `nh`: the
-source has no handler (N1).
+source has no handler (N1); `land`: the callers and the entry words where the machine is after the row, the source at
+its raise (`UnwStacked`, CUT-WORLD-AHEAD).
 -/
 
 namespace BeamcProofs.RouteB.Checker.RaiseClause
@@ -37,6 +38,7 @@ open BeamcProofs.RouteB.Checker.RetClause
 open BeamcProofs.RouteB.Checker.UnwindPos
 open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
 open BeamcProofs.RouteB.Checker.WalkReach (AbsorbedAt)
+open BeamcProofs.SsaSym.Ext (ResVia Quiet ProcKeep)
 open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.Top (InLen)
 open BeamcProofs.Spec FullMachine
@@ -85,7 +87,11 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (hk : P.kind g p i = .raise) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
     (site : ∀ ci m (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci m = some cl → ∀ n,
       cl.op = .CallRt .Raise n → RaiseSite P mabi g (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1))
-    (nh : NoHandlers σs) :
+    (nh : NoHandlers σs)
+    (land : ∀ σ1 tr1 cls o x, ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
+      ProcKeep σs σ1 → ((P.X g).code.blocks σ1.currentModule)[σ1.frame.point.pc]? =
+        some (.control (.throwException cls o (.constant .nil))) → o.read σ1.frame.regs = some x →
+      UnwStacked P mabi R Stack σ1 k'.1) :
     RaiseTo P mabi R Stack σs k ev k' := by
   have F := fn g hg
   obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ :=
@@ -109,6 +115,6 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   obtain ⟨ops, pcs, l, hL, hops, hpc, hp0, hjmp⟩ := RS.prop
   exact RaiseArm.raise_clause hP hA hRB hE hW CL h0 hz thunk Sh T hg hop he (br he) H.pos H.call hcal nres rfl hL hops
     hpc hp0 RS.quiet RS.callers keep hres hr hjmp hsem hcol hbuf RS.trace (args0 _ _ _ H.call) hxc run er row read
-    (nh.keep pk.handlers pk.stack) h1 h2 hcls hw hx'
+    (nh.keep pk.handlers pk.stack) h1 h2 hcls hw hx' (land _ _ _ _ _ run pk row read)
 
 end BeamcProofs.RouteB.Checker.RaiseClause
