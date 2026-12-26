@@ -219,6 +219,23 @@ collects 0, suspends no, may_exit 0. Probe evidence: `sfrows.erl` `bif_direct_ro
   answers just that (`TCB-ORACLE`; measured by `scripts/refsem-check.sh bif`, whose first green run is of main
   a2a07ed8c, 12-23). OTP 29.1.2 does not answer `system_limit` for the `band/2` above: it raises `badarith` or gives a
   malformed term (`docs/OTP29_CONFORMANCE.md`, Integer size limit).
+Seventh batch (`hd/1`, `self/0`; lead 12-26). Neither fetches signals, puts one in its caller's queue, writes
+`pending_exit`, sets a heap limit, allocates or yields. The certified build calls both (`mach/inline_bif.rs`
+`inline_call`, `no_tables`); the default build has them inline. Probe evidence: `cuthd.S`
+(`cutrt.sh`, a certified image) and `sfrows.erl` `bif_direct_rows7/0` (a default build, so only the calls it does not
+have inline: `self/0` and the raising `hd/1`); answers against OTP 29.1.2: `oracle_world`.
+* `erlang:hd/1` (`b_hd`): the head of a non-empty list, **the word in the cell, not a copy**, so a term the argument
+  already reaches; `badarg` for any other term. In the pure table (`pureBif`), as the bitwise operations: `Runtime.bifStep`
+  gives `inlineBifOutcome`, asks no oracle, the world stays and there is no `evBif`.
+* `erlang:self/0` (`b_self`): the caller's own pid, set at its spawn and written by nothing after; never raised.
+**beamrt answers both without entering its OS stack.** `beamrt_call_bif_direct` (`asm_ctx.rs`) has paths of its own for them,
+taken when no collection is pending (`heap_top ≠ heap_limit`) and no NIF replaces a function of the module: `self/0` loads
+`ctx.pid`, `hd/1` of a cons loads the head; `hd/1` of another term goes on to the common path and raises there. These paths
+return the same word as `b_self` and `b_hd`, charge one reduction in the pinned register, write no memory (no `ctx` word, no
+heap word, nothing on the stack or below SP), do not collect, raise or suspend, and change caller-saved registers only,
+which is less than the row allows (`osBodyRow`). Like the thunk's other paths of this kind (`length/1`, `=:=`, `=/=`, `not/1`,
+`tl/1`, `tuple_size/1`, `map_size/1`, `byte_size/1`, ten `is_*/1`) they do not pass `R-RT-BIF-GATE`: what keeps the keys
+outside this list from them is the certificate of the call site, not the gate.
 Not admitted: `erlang:system_info/1` (some keys go through the mailbox: it needs argument rows), `erlang:raise/3` (beamrt
 drops the stack trace given; `docs/OTP29_CONFORMANCE.md`).
 Not admitted: `ets:delete/2` (rt-rows suspends trap).
@@ -236,7 +253,8 @@ def f0Builtins : List (String × String × Nat) :=
     ("ets", "lookup", 2), ("ets", "lookup_element", 3),
     ("persistent_term", "get", 1), ("persistent_term", "get", 2),
     ("erlang", "whereis", 1), ("erlang", "get", 1), ("erlang", "node", 0), ("erlang", "nodes", 0),
-    ("erlang", "node", 1), ("erlang", "band", 2), ("erlang", "bor", 2), ("erlang", "bxor", 2)]
+    ("erlang", "node", 1), ("erlang", "band", 2), ("erlang", "bor", 2), ("erlang", "bxor", 2),
+    ("erlang", "hd", 1), ("erlang", "self", 0)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins

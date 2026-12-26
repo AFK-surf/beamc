@@ -11,7 +11,7 @@ production build's images (`run.sh`). x86-64 only.
 
 ## Reading
 
-Run 51777054817 (2026-12-25), on main `d4d0fd288`. Calls are the ones compiled code makes.
+Run 51777054817 (2026-12-25), on main `d4d0fd288`; the `cuthd` lines: run 51918529573 (2026-12-26). Calls are the ones compiled code makes.
 
 | entry | strict | `--cut-switch` | program |
 |---|---|---|---|
@@ -23,11 +23,13 @@ Run 51777054817 (2026-12-25), on main `d4d0fd288`. Calls are the ones compiled c
 | `CallBifDirect` | 1, 1 | 1, 1 | `cutbif` (`erlang:monotonic_time/1`) |
 | `CallBifDirect` | refused | 1, 1 | `cutret` (the same, returning to a frame) |
 | `CallBifDirect` | refused | 1, 1 | `cutexit` (`erlang:exit/1`, raising to a frame) |
+| `CallBifDirect` | refused | 3, 3 | `cuthd` (`self/0`, `hd/1` of a list, `hd/1` of an atom, raising `badarg`) |
 | `ApplyMfaPacked` | 1, 1 | 1, 1 | `cutpacked` (`erlang:display/1`) |
 | `ApplyMfaPacked` | refused | 1, 1 | `cutret` (the same, returning to a frame) |
 | `ApplyMfaPacked` | refused | 64, 64 | `cutheap` (`erlang:get_module_info/2`, returning to a frame) |
 | `ApplyMfaPacked` | refused | 70, 70 | `cutdeep` (the same, with six lists live in the frames) |
 | `ApplyMfaPacked` | refused | 1, 1 | `cutbad` (the same builtin, raising `badarg` to a frame) |
+| `ApplyMfaPacked` | refused | 1, 1 | `cuthd` (`erlang:get_module_info/2`, for the list) |
 | `ApplyMfaPacked` | refused | 1, 0 | `cutrows` (`erlang:halt/2`) |
 
 0 failed clauses. What is judged at a return: C1, C2, C4, C5 (SP, ctx, saved registers), C20, C22, C24, C27, C31, C33, and A1
@@ -42,6 +44,10 @@ small function ends in it and is called from a frame, which holds a value in eve
 `cutbad` by the packed one (class error). The clauses are the same, C9 on the reason in place of the result. The frame there has
 no handler, so the code leaves it. **A raise into a handler of the calling function is not measured**: no build takes one
 (`cuttry`; `CERTIFIED_OPCODES` has no `try`), though the cut checker has rules for its exception edge.
+
+**The thunk's own paths.** `beamrt_call_bif_direct` answers `self/0` and `hd/1` of a cons by itself. In `cuthd` both calls
+returned with ctx as it was, `saved_pc` included, which the common path writes (as at `hd/1` of the atom). The program is
+assembly: erlc writes the two as `bif` instructions, which `CERTIFIED_OPCODES` does not have.
 
 **What had something to compare**
 - A collection ran in 3 of `cutdeep`'s 70 `ApplyMfaPacked` calls, in 3 of `cutheap`'s 64, and in no other call. In `cutdeep` it

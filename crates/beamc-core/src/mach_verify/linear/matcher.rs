@@ -331,8 +331,8 @@ pub fn direct_key(atoms: &[alloc::string::String], module: u32, function: u32, a
     }
 }
 
-/// BIFs the selector may expand inline at a tail call (outside F0: uncovered). Same table
-/// as the selector's (`direct_bif::INLINE_BIFS`).
+/// BIFs the default build's selector may expand inline (`direct_bif::INLINE_BIFS`): uncovered at
+/// a tail call, `self/0` and `hd/1` too, though the certified build calls them.
 pub fn inline_bif(atoms: &[alloc::string::String], module: u32, function: u32, arity: usize) -> bool {
     if module as usize >= atoms.len() || function as usize >= atoms.len() {
         return true;

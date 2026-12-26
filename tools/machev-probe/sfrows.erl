@@ -194,7 +194,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -287,6 +287,21 @@ nodes_tail() -> erlang:nodes().
 band_tail(X, Y) -> erlang:'band'(X, Y).
 bor_tail(X, Y) -> erlang:'bor'(X, Y).
 bxor_tail(X, Y) -> erlang:'bxor'(X, Y).
+%% erlang:hd/1 (the head itself: a small integer, a map, a binary off the heap, a fun of this module, a list; of an improper
+%% list; no list, []) and self/0, each in a tail position and in a body. This is a default build, which has hd/1 of a cons
+%% inline: the thunk's own path for it is cuthd.S's (cutrt.sh)
+bif_direct_rows7() ->
+    Big = <<0:800>>, Vs = [7, bd_map(40, #{}), bd_map(3, #{}), Big, fun(X) -> {X, Big} end, [1.5, 1 bsl 80], []],
+    [true = hd_tail(id([V, x])) =:= V || V <- Vs], [true = hd_body(id([V | x])) =:= {V} || V <- Vs],
+    [badarg = try hd_tail(id(X)) catch error:R1 -> R1 end || X <- [[], {a}, 1, Big]],
+    badarg = try hd_body(id([])) catch error:R2 -> R2 end,
+    Self = self_tail(), {Self} = self_body(), Self ! {sf_bd_self, 1}, receive {sf_bd_self, 1} -> ok end,
+    P = spawn(fun() -> Self ! {sf_bd_self, self_tail(), self_body()} end), receive {sf_bd_self, P, {P}} -> ok end,
+    {bif_direct_rows7, ok}.
+hd_tail(L) -> erlang:hd(L).
+hd_body(L) -> {erlang:hd(L)}.
+self_tail() -> erlang:self().
+self_body() -> {erlang:self()}.
 loop(0, Acc) -> Acc;
 loop(N, Acc) -> loop(N - 1, Acc + 1).
 id(X) -> X.
