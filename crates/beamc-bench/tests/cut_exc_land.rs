@@ -3,9 +3,10 @@
 //! old-style `catch` (`CatchValue`) is refused: its value holds the stack trace the model erases.
 use beamc_bench::headline::{selected_program, Selected};
 use beamc_core::abi::CTX_OFF_X_REGS;
-use beamc_core::certcheck_mach::check_function_cut;
+use beamc_core::certcheck_mach::{check_function_cut, check_program_cut};
 use beamc_core::certfmt::Cert;
 use beamc_core::mach::{MachOp, RtSym};
+use beamc_core::mach_verify::segprod::calls_checked;
 use beamc_core::opt_verify::VALID;
 use beamc_core::ssa::{PrimOp, SsaInstr};
 use beamc_core::witness::ValFact;
@@ -64,6 +65,26 @@ fn a_raise_caught_in_its_own_function_is_certified() {
     let c = index(&s, "c");
     assert_eq!(prims(&s, c), vec![PrimOp::CatchValue]);
     assert!(cert(&s, c).is_none());
+}
+
+/// CALL-PROP-CHECK takes the check of a primitive's own failure, which compares with 0: the whole program
+/// but for the old-style `catch` passes, and the first function whose check is gone is named.
+#[test]
+fn the_failure_of_a_primitive_leaves_its_function() {
+    let s = select();
+    let any = cert(&s, index(&s, "t")).unwrap();
+    let certs: Vec<Cert> = (0..s.mach.functions.len()).map(|i| cert(&s, i).unwrap_or_else(|| any.clone())).collect();
+    let checked = |m: &Selected| calls_checked(&m.low, &m.mach, T);
+    assert_eq!(checked(&s), s.mach.functions.len());
+    assert_eq!(check_program_cut(&s.low, T, &s.mach, &certs).0, index(&s, "c"));
+    for name in ["t", "r"] {
+        let i = index(&s, name);
+        let mut m = select();
+        let ops = &mut m.mach.functions[i].ops;
+        let call = ops.iter().rposition(|o| matches!(o, MachOp::CallRt { sym: RtSym::Prim, .. })).unwrap();
+        ops.drain(call + 1..call + 3);
+        assert_eq!(checked(&m), i, "{name}");
+    }
 }
 
 /// The source and the code run the same other primitive in place of an admitted one: refused with the

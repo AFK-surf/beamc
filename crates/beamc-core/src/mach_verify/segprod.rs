@@ -3012,12 +3012,12 @@ fn nothrow_closed(mach: &PhysMachProgram, nt: &[bool]) -> bool {
     ok
 }
 
-/// The value of `cret` by which the call `op` says it raised: 0 for the resolvers,
-/// `THE_NON_VALUE` for every other call. `None`: no call, a runtime call that leaves no exception
-/// (`rt_quiet`), `Raise`, whose exit the producer checks (`ERR_RAISE_TAIL`), or a tail jump, whose
+/// The value of `cret` by which the call `op` says it raised: 0 for the resolvers and the
+/// primitives (`table::prim_fail_sentinel`), `THE_NON_VALUE` for every other call. `None`: no call,
+/// a runtime call that leaves no exception (`rt_quiet`), `Raise`, whose exit the producer checks (`ERR_RAISE_TAIL`), or a tail jump, whose
 /// callee answers this function's caller. A receive's calls and a `Query` primitive have no
 /// such value and never raise; they are asked for the check all the same, so a program with one is
-/// refused. No function `check_mach` accepts has one today; whoever admits one gives it an arm.
+/// refused. No function `check_mach` accepts has one today.
 fn exc_value(op: &MachOp) -> Option<u64> {
     match op {
         MachOp::CallFunc { func, .. } => {
@@ -3032,6 +3032,7 @@ fn exc_value(op: &MachOp) -> Option<u64> {
             RtSym::Raise => None,
             RtSym::ApplyFun => Some(0),
             RtSym::ApplyMfa => Some(0),
+            RtSym::Prim => Some(0),
             _ => {
                 if rt_quiet(*sym) {
                     None
@@ -5268,6 +5269,11 @@ mod tests {
             assert_eq!(refused(alloc::vec![caller(c.clone(), ok_after(Vec::new()))]), Some(0));
             assert_eq!(refused(alloc::vec![caller(c, Vec::new())]), Some(0));
         }
+        // A primitive says it raised by 0, not by the non-value.
+        let prim = MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 };
+        assert_eq!(refused(alloc::vec![caller(prim.clone(), ok_after(check(0)))]), None);
+        assert_eq!(refused(alloc::vec![caller(prim.clone(), ok_after(check(NV)))]), Some(0));
+        assert_eq!(refused(alloc::vec![caller(prim, ok_after(Vec::new()))]), Some(0));
         for sym in [RtSym::Yield, RtSym::GcAlloc, RtSym::BifCmp, RtSym::MakeFun] {
             assert_eq!(refused(alloc::vec![caller(MachOp::CallRt { sym, safepoint: 0 }, ok_after(Vec::new()))]), None);
         }
