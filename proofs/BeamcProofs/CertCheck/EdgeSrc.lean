@@ -681,7 +681,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := run'.via,
         er := by
           rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er, List.append_nil, er1]; rfl
-        pk := ProcKeep.trans pk ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
+        pk := ProcKeep.trans pk ⟨rfl, rfl, rfl, rfl, fun _ => rfl, nofun⟩
         fin := finE, md := md1, pc := pc1, safe := safeFrom_next at1.safe hstep,
         reach := by rw [ht1]; exact reach1
         vals := srcVals_seen fun v i hNv hv _ => (param v i hNv hv).1
