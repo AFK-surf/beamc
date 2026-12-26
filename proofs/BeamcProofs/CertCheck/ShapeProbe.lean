@@ -350,17 +350,17 @@ theorem ShapeAcc.probe_at {target : Target} {nfuncs : Usize} {x : RFx} (a : Shap
       mach_verify.cert.pinned x.a s0 = ok false ∧ mach_verify.cert.pinned x.a s1 = ok false := by
   have h := a.probe
   unfold BeamcCore.CertCheck.mach_verify.cert.stack_checked at h
-  obtain ⟨⟨calls, checked⟩, hl, h⟩ := bind_ok_iff.mp h
+  obtain ⟨⟨fr0, calls, checked⟩, hl, h⟩ := bind_ok_iff.mp h
   unfold BeamcCore.CertCheck.mach_verify.cert.stack_checked_loop at hl
   have key := BeamcProofs.Opt.Escape.loop_success _
     (fun s : Bool × Bool × Usize =>
       (∀ j o, j < s.2.2.val → x.mf.ops.val[j]? = some o → PushesFrame o → s.1 = true) ∧
       (s.2.1 = true → ∀ (j : Nat) (f : U32), j < s.2.2.val → x.mf.ops.val[j]? = some (.FrameEnter f) →
         ∃ i : Usize, i.val = j ∧ BeamcCore.CertCheck.mach_verify.cert.stack_check_at x i = ok true))
-    (fun r => (∀ (j : Nat) (o : mach.MachOp), x.mf.ops.val[j]? = some o → PushesFrame o → r.1 = true) ∧
-      (r.2 = true → ∀ (j : Nat) (f : U32), x.mf.ops.val[j]? = some (.FrameEnter f) →
+    (fun r => (∀ (j : Nat) (o : mach.MachOp), x.mf.ops.val[j]? = some o → PushesFrame o → r.2.1 = true) ∧
+      (r.2.2 = true → ∀ (j : Nat) (f : U32), x.mf.ops.val[j]? = some (.FrameEnter f) →
         ∃ i : Usize, i.val = j ∧ BeamcCore.CertCheck.mach_verify.cert.stack_check_at x i = ok true))
-    ?_ ?_ (false, true, 0#usize) (calls, checked)
+    ?_ ?_ (false, true, 0#usize) (fr0, calls, checked)
     ⟨fun _ _ hj => absurd hj (by simp), fun _ _ _ hj => absurd hj (by simp)⟩ hl
   · obtain ⟨k1, k2⟩ := key
     have hc : calls = true := k1 k op hk hp
