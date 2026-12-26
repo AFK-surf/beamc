@@ -118,9 +118,8 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
   --cut-switch                 with --certified: Route B's check (certificates the oracle
                                searches for, checked in core by check_program_cut) accepts the
                                selected code instead of the strict linear checker; a refusal is
-                               an error, never a strict build. The headline theorem is stated
-                               for the switch off; the one for this build
-                               (Stmt.endToEndCut, x86-64 only) is not part of it yet
+                               an error, never a strict build. The headline theorem covers
+                               this build on x86-64 (Stmt.endToEndCut)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the

@@ -164,7 +164,7 @@ EXTRA = {}
 
 # Headline reading (a) (proofs/README.md, "The headline and its reservations"): the headline row,
 # its axioms, and how many of the six fields of `GeneralObligations` (the statements
-# `endToEnd_all` is assembled from, `Top/Closure.lean`) are proved, by their `_all` rows. A field
+# the strict half of `endToEnd_all` is assembled from, `Top/Closure.lean`) are proved, by their `_all` rows. A field
 # whose row is not in the table counts as not proved.
 G_FIELDS = ("literalsTotal_all", "inFragment_all", "imageAtoms_all", "bootExported_all",
             "exportsEntered_all", "compose_all")

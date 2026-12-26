@@ -1,7 +1,7 @@
 /-
 # Workflow A: the general top theorem
 
-`certified_obligations` / `endToEnd_of_obligations`: for **every** input `raw`, if the production driver returns
+`certified_obligations` / `endToEndStrict_of_obligations`: for **every** input `raw`, if the production driver returns
 an object in the certified build, the obligations `EndToEndObligations` hold and the loaded object
 refines the source on x86-64 and AArch64. No per-program premise: besides the driver's `Ok` (and,
 inside `compilation`, the extracted stages' `Ok`s that `CompileSpec` records), only `FixedModel` and
@@ -13,7 +13,7 @@ closed `Stmt.*`, stated for any program, its premise the stage that provides it 
 accepting, or the extracted stage returning `Ok`). Nothing here is `sorry`: the master theorems are
 proved from the structure. When an owner proves a field, it lands as `<field>_all : Stmt.<field>`
 (the reserved row name in the tsv); when every field has landed, `generalObligations` builds the
-structure and `endToEnd_all : Stmt.endToEnd` (the headline row) is `endToEnd_of_obligations generalObligations`.
+structure and `endToEndStrict_all : Stmt.endToEndStrict` (the first conjunct of the headline `Stmt.endToEnd`) is `endToEndStrict_of_obligations generalObligations`.
 Until then those constants are missing and the rows count as unproved (`scripts/headline/proved.py`,
 fail-closed). The fields are the general forms of the `OpenObligations` / `BackendParts` rows the
 scoreboard already counts (`top-obligations.sh`), so this file adds no OPEN row.
@@ -22,6 +22,7 @@ scoreboard already counts (`top-obligations.sh`), so this file adds no OPEN row.
 GC and encoding correctness of the certified build is carried by the hops `compose` composes
 (`nativeMachEv_all`, `machSim_run`), lead's ruling 12-14 00:32.
 -/
+import BeamcProofs.Spec.FetchCommute
 import BeamcProofs.Top.LowHop
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.NarrowLiteralsTotal
@@ -554,11 +555,11 @@ theorem certifiedX86Only_all : Stmt.certifiedX86Only :=
 each a closed `Stmt.*` for every program. Every field is the general form of rows the scoreboard
 already counts; the owner and the date are in `workflow-a.md` and the row in `General.stages.tsv`
 (lemma `<field>_all`). A field is discharged by proving `<field>_all : Stmt.<field>`; it is never
-assumed anywhere but as this structure, an explicit premise of `endToEnd_of_obligations` and
+assumed anywhere but as this structure, an explicit premise of `endToEndStrict_of_obligations` and
 `certifiedObligations_of_obligations`.
 
 **Inhabited (R10, on the narrow certified build).** Every field is proved by its `<field>_all`
-(`Top/Closure.lean` `generalObligations`), so `endToEnd_all` and `certifiedObligations_all` hold;
+(`Top/Closure.lean` `generalObligations`), so `endToEndStrict_all` and `certifiedObligations_all` hold;
 the headline's reservations are listed in `proofs/README.md` ("The headline and its reservations").
 Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
 structure GeneralObligations : Prop where
@@ -1186,7 +1187,8 @@ theorem certifiedObligations_of_obligations (G : GeneralObligations) : Stmt.cert
 `Stmt.endToEnd` is what the machine headline counts as "the theorem is proved"
 (`General.stages.tsv`, stage `headline`): for every input, if the production driver turns the raw
 modules into `obj`, the loaded object refines the BEAM program the modules denote, on x86-64 and on
-AArch64. Its premises are program-independent only:
+AArch64 for the strict certified build (`Stmt.endToEndStrict`), and on x86-64 for the CUT build
+(`Stmt.endToEndCut`). The premises of the strict half are program-independent only:
 
 * `FixedModel prod target` (the driver is the certified orchestration, `META-DRIVER`);
 * `model.LoadsImage obj …`, the runtime / loader conventions in one named clause, each field with
@@ -1205,8 +1207,11 @@ to the compiled image's, which `finish_checked` and `check_linked_indices` check
 The per-program premises of `compile_program_sound_x86_64` / `_aarch64` are derived, not assumed:
 `LinkAgrees` (on the certified run) from the loader clause, `DriverAgrees` and
 `imageAtoms_general`; `InFragmentAll` from `inFragment_general`; `EndToEndObligations` from
-`openObligations_general`. `endToEnd_of_obligations` proves it from `GeneralObligations`; the headline row
-`endToEnd_all` is reserved until that structure is proved.
+`openObligations_general`. `endToEndStrict_of_obligations` proves the strict half from `GeneralObligations`.
+
+The CUT half takes `FixedModelCut` for `FixedModel` and one more premise, `FetchCommuteAtBoot`
+(R-RT-FETCH-COMMUTE), also program-independent; it is proved in `Top/CutSelHop.lean` (`endToEndCut_all`),
+and `endToEnd_all` is in `Top/Headline.lean`.
 -/
 
 section Headline
@@ -1233,8 +1238,32 @@ theorem endToEnd_x86 {World : Type} {obj : Image} (model : NativeModel (X86StOf 
     env.interned names obligations
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
-/-- **The headline statement.** x86-64 and AArch64, premises program-independent only. -/
-def Stmt.endToEnd : Prop :=
+/-- **The CUT build mode**, `build_mode::CERTIFIED_BUILD | build_mode::CUT_SWITCH`: the mode
+`compile_program_certified_cut` (`crates/beamc-core/src/lib.rs`) passes; the driver
+calls it for `--certified --cut-switch` only. -/
+def cutMode : Std.U64 :=
+  BeamcCore.Orch.build_mode.CERTIFIED_BUILD ||| BeamcCore.Orch.build_mode.CUT_SWITCH
+
+/-- **The fixed premise of the CUT build** (`META-DRIVER`, as `FixedModel.driverChecked`): when the
+driver run with `--certified --cut-switch` returns an object, it is what the certified orchestration
+returns at `cutMode`, as loaded (`witness` holds the Route B certificates the driver put in). Satisfiable
+as `FixedModel` is (the driver that
+returns exactly `compileProgram cutMode`). -/
+structure FixedModelCut (prod : Production) (target : Target) : Prop where
+  driverChecked : ∀ raw witness obj, prod.driver raw target witness = some obj →
+    ∃ img, prod.compileProgram cutMode (prod.canonicalOrder raw) target witness = some img ∧
+      DriverAgrees obj img
+
+/-- **R-RT-FETCH-COMMUTE where the CUT statement takes it**: `Runtime.F0FetchCommute` at the pid of every
+process the model boots, under the linked atom names. Not at every pid: the clause speaks of the caller's own
+queue and may be false of another's (`Spec/FetchCommute.lean`). The strict statement does not take it. -/
+def FetchCommuteAtBoot {World : Type} {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World) : Prop :=
+  ∀ call process native, model.boot obj call process native →
+    model.runtime.F0FetchCommute process.pid model.link.names
+
+/-- **The headline of the strict certified build** (`certifiedMode`): x86-64 and AArch64, premises
+program-independent only. -/
+def Stmt.endToEndStrict : Prop :=
   (∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
       (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
       (bootRet : BitVec 64) (literals : ConstArea),
@@ -1264,9 +1293,33 @@ def Stmt.endToEnd : Prop :=
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model obj source)
 
-/-- The headline from the stage interfaces. Its row `endToEnd_all : Stmt.endToEnd` is reserved:
-`endToEnd_of_obligations generalObligations`, once every field of `GeneralObligations` is proved. -/
-theorem endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd :=
+/-- **The headline for the CUT build**: `Stmt.endToEndStrict`'s x86-64 conjunct with
+`FixedModelCut` for `FixedModel` and R-RT-FETCH-COMMUTE at the booted processes (`FetchCommuteAtBoot`). AArch64 is refused by the certified orchestration in both modes
+(`CERT-X86-ONLY`). -/
+def Stmt.endToEndCut : Prop :=
+  ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
+      (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
+      (bootRet : BitVec 64) (literals : ConstArea),
+    FixedModelCut prod .LinuxX86_64 →
+    model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
+      x86View (RelocAtX86 obj.relocs) .x86 literals (ThunkReturnAllX86 model bootRet literals) →
+    FetchCommuteAtBoot model →
+    prod.driver raw .LinuxX86_64 witness = some obj →
+    (∀ call process entry, BootArgs obj.funs call.args process →
+      obj.entries call.modAtom call.funAtom call.args.length = some entry →
+      ∃ native, model.boot obj call process native) ∧
+    ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
+      EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source
+
+/-- **The headline statement**: the strict certified build (`--certified`) and the CUT build
+(`--certified --cut-switch`). Each conjunct has its own `prod`: a `Production` is the driver under one
+setting of the switch. -/
+def Stmt.endToEnd : Prop :=
+  Stmt.endToEndStrict ∧ Stmt.endToEndCut
+
+/-- The strict half from the stage interfaces (`endToEndStrict_all`, `Top/Closure.lean`). -/
+theorem endToEndStrict_of_obligations (G : GeneralObligations) : Stmt.endToEndStrict :=
   ⟨fun _ obj model prod _ _ _ _ fixed env ran =>
     ⟨fun _ process _ covered found => by
         obtain ⟨⟨b, booted⟩, _⟩ := env.booting
