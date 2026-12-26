@@ -28,7 +28,8 @@ private def process (hit : Bool) : Process Unit :=
 def remainingMailbox (hit : Bool) : Mailbox :=
   { initialMailbox hit with
     messages := [⟨0, false, .int 4⟩]
-    ordinaryCursor := if hit then 0 else 1 }
+    ordinaryCursor := if hit then 0 else 1
+    since := if hit then none else some 1 }
 
 def accepted (hit : Bool) : Trace :=
   if hit then [.evRecv receiver (.int 7)] else []

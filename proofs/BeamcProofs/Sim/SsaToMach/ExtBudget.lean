@@ -43,15 +43,14 @@ theorem waitTimeout_budget (runtime : Runtime World) (s : State World) (budget r
     · simp only [hz, ite_true]
       rfl
     · simp only [hz, ite_false]
-      split
-      · rename_i messages _
-        simp only [observed_prepend]
+      rw [Runtime.waitIn_setReds]
+      cases runtime.waitIn s.process duration with
+      | arrived process =>
+        simp only [WaitResult.map, observed_prepend]
         exact congrArg (fun r : TracedStep (State World) => r.prepend _)
-          (jump_budget runtime { s with process := { s.process with
-            mailbox := List.foldl (fun mb x => mb.enqueue x.1 x.2) s.process.mailbox messages,
-            world := (runtime.wait s.process.world s.process.pid duration).2 } } budget resume)
-      · split <;> rfl
-      · rfl
+          (jump_budget runtime { s with process } budget resume)
+      | timedOut process => rfl
+      | blocked process => rfl
 
 /-- **Every terminator**: the budget is unobservable. -/
 theorem execTerm_budget_all (runtime : Runtime World) (p : FullSsa.Program) (s : State World)
@@ -196,7 +195,13 @@ theorem waitPost_observed (runtime : Runtime World) (s : State World) (value : F
 
 theorem waitExpires_budget (runtime : Runtime World) (s : State World) (budget : Nat)
     (value : FullVal) : waitExpires runtime (withBudget s budget) value = waitExpires runtime s value := by
-  rfl
+  unfold waitExpires
+  rcases timeoutValue runtime value with _ | _ | ticks
+  · rfl
+  · rfl
+  · dsimp only [withBudget]
+    rw [Runtime.waitIn_setReds]
+    cases runtime.waitIn s.process (some ticks) <;> rfl
 
 theorem execWait_budget (runtime : Runtime World) (s : State World) (budget : Nat) (value : FullVal)
     (timedOut : Option Nat) (resume : Edge) :

@@ -676,30 +676,21 @@ private theorem waitTimeout_on_successor (runtime : Runtime World) (state : Stat
     split at takes
     · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
       exact ⟨by simp [State.advance, State.atPc], RegisterEffect.nil _⟩
-    · rcases oracle : runtime.wait state.process.world state.process.pid duration
-        with ⟨result, world⟩
-      cases result with
-      | arrived messages =>
-        simp only [oracle] at takes
-        let process := { state.process with world }
-        let mailbox := messages.foldl
-          (fun mailbox (priority, message) => mailbox.enqueue priority message) process.mailbox
-        let next := { state with process := { process with mailbox } }
-        change (jump runtime next resume).prepend [.evYield] = .next trace after at takes
-        cases step : jump runtime next resume with
+    · cases waited : runtime.waitIn state.process duration with
+      | arrived process =>
+        simp only [waited] at takes
+        cases step : jump runtime { state with process } resume with
         | stuck | done | blocked => simp [step, TracedStep.prepend] at takes
         | next events resumed =>
           simp only [step, TracedStep.prepend, TracedStep.next.injEq] at takes
           obtain ⟨_, rfl⟩ := takes
           obtain ⟨target, regs⟩ := jump_effect _ _ _ step
           exact ⟨by simp [target], regs ▸ RegisterEffect.nil _⟩
-      | timedOut messages =>
-        simp only [oracle] at takes
-        split at takes
-        · obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
-          exact ⟨by simp [State.advance, State.atPc], RegisterEffect.nil _⟩
-        · cases takes
-      | blocked => simp [oracle] at takes
+      | timedOut process =>
+        simp only [waited] at takes
+        obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
+        exact ⟨by simp [State.advance, State.atPc], RegisterEffect.nil _⟩
+      | blocked process => simp [waited] at takes
 
 private theorem execTerm_on_successor (runtime : Runtime World) (program : Program)
     (state : State World) (term : Term)
@@ -1138,19 +1129,17 @@ private theorem stackSuffix_wait (runtime : Runtime World) (state : State World)
     · simp only [ite_eq_left immediate]
       exact ⟨[], rfl⟩
     · simp only [ite_eq_right immediate]
-      cases waited : runtime.wait state.process.world state.process.pid duration with
-      | mk outcome world =>
+      cases waited : runtime.waitIn state.process duration with
+      | arrived process =>
         simp only [waited]
-        cases outcome with
-        | arrived messages =>
-          rw [stackSuffix_prepend]
-          exact stackSuffix_jump runtime _ pc
-        | timedOut messages =>
-          by_cases finite : duration.isSome
-          · simp only [ite_eq_left finite]
-            exact ⟨[], rfl⟩
-          · simp only [ite_eq_right finite, stackSuffixResult]
-        | blocked => trivial
+        rw [stackSuffix_prepend]
+        exact stackSuffix_jump runtime _ pc
+      | timedOut process =>
+        simp only [waited]
+        exact ⟨[], rfl⟩
+      | blocked process =>
+        simp only [waited]
+        trivial
 
 private theorem stackSuffix_control (runtime : Runtime World) (program : Program) (state : State World)
     (term : Term) (localPoint : ssaLocalBlock (.control term) = true) :

@@ -27,6 +27,7 @@ def MailboxW.ofWords (mb : Mailbox) (ws : List (BitVec 64)) : MailboxW where
   ordinaryCursor := mb.ordinaryCursor
   peeked := mb.peeked.map fun m => (m.id, m.priority)
   markers := mb.markers
+  since := mb.since
 
 theorem MailboxW.ofWords_words {h : HeapView} {mb : Mailbox} {ws : List (BitVec 64)}
     (repr : List.Forall₂ (FullRepr h) ws (mb.messages.map (·.value))) :
@@ -57,7 +58,7 @@ theorem MailboxW.ofWords_messages {h : HeapView} {mb : Mailbox} {ws : List (BitV
 theorem MailboxW.ofWords_repr {h : HeapView} {mb : Mailbox} {ws : List (BitVec 64)}
     (repr : List.Forall₂ (FullRepr h) ws (mb.messages.map (·.value))) (wf : mb.WF) :
     MailboxW.Repr h (MailboxW.ofWords mb ws) mb :=
-  ⟨MailboxW.ofWords_messages repr, rfl, rfl, rfl, rfl, rfl, rfl, wf⟩
+  ⟨MailboxW.ofWords_messages repr, rfl, rfl, rfl, rfl, rfl, rfl, rfl, wf⟩
 
 namespace BootEntered
 

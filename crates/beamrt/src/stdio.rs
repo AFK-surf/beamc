@@ -717,7 +717,7 @@ fn poll_message(p: &mut Process, port: Option<Eterm>) -> Option<Eterm> {
             }
             p.mbox.advance();
         }
-        if scheduler::recv_wait_body(p, -1, false) == crate::asm_ctx::BLOCK {
+        if scheduler::recv_wait_body(p, -1) == crate::asm_ctx::BLOCK {
             return None;
         }
     }

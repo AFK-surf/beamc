@@ -24,6 +24,10 @@ structure Mailbox where
   ordinaryCursor : Nat := 0
   peeked : Option Message := none
   markers : List ReceiveMarker := []
+  /-- What a wait counts new messages from: `nextMessage` when the scan found no more, or when a wait
+  that follows no such scan began; `none` elsewhere. A message with this id or a later one ends the
+  wait, an older one does not (OTP 29.1.2; beamrt `Peeked::End` and `MsgQueue::waiting`). -/
+  since : Option Nat := none
   deriving Repr
 
 namespace Mailbox
@@ -39,6 +43,17 @@ def peek (mb : Mailbox) : Option Message :=
   (mb.messages.find? fun m => m.priority && m.id ≥ mb.priorityCursor).orElse fun _ =>
     mb.messages.find? fun m => !m.priority && m.id ≥ mb.ordinaryCursor
 
+/-- `loop_rec`'s bookkeeping: remember the message found, or that there is none and what comes from here
+on is new. -/
+def setPeeked (mb : Mailbox) (found : Option Message) : Mailbox :=
+  { mb with peeked := found, since := if found.isSome then none else some mb.nextMessage }
+
+/-- A wait that follows no scan begins: only what comes from here on ends it. -/
+def listen (mb : Mailbox) : Mailbox := { mb with since := some mb.nextMessage }
+
+/-- A new message has ended the wait. A wait after it that follows no scan is a new one. -/
+def heard (mb : Mailbox) : Mailbox := { mb with since := none }
+
 def advance (mb : Mailbox) : Mailbox :=
   match mb.peeked with
   | none => mb
@@ -47,7 +62,7 @@ def advance (mb : Mailbox) : Mailbox :=
     else { mb with ordinaryCursor := msg.id + 1, peeked := none }
 
 def reset (mb : Mailbox) : Mailbox :=
-  { mb with priorityCursor := 0, ordinaryCursor := 0, peeked := none }
+  { mb with priorityCursor := 0, ordinaryCursor := 0, peeked := none, since := none }
 
 def remove (mb : Mailbox) : Option (FullVal × Mailbox) := do
   let msg ← mb.peeked
@@ -66,7 +81,7 @@ def useMarker (mb : Mailbox) (ref : EntityId) : Mailbox :=
   match mb.markers.find? (·.reference == some ref) with
   | none => mb
   | some marker =>
-    { mb with priorityCursor := marker.after, ordinaryCursor := marker.after, peeked := none }
+    { mb with priorityCursor := marker.after, ordinaryCursor := marker.after, peeked := none, since := none }
 
 def clearMarker (mb : Mailbox) (ref : EntityId) : Mailbox :=
   { mb with markers := mb.markers.eraseP (·.reference == some ref) }
@@ -75,13 +90,16 @@ def clearMarker (mb : Mailbox) (ref : EntityId) : Mailbox :=
 
 theorem enqueue_advance (mb : Mailbox) (priority : Bool) (value : FullVal) :
     (mb.enqueue priority value).advance = mb.advance.enqueue priority value := by
-  obtain ⟨_, _, _, _, _, peeked, _⟩ := mb
+  obtain ⟨_, _, _, _, _, peeked, _, _⟩ := mb
   cases peeked with
   | none => rfl
   | some msg => cases h : msg.priority <;> simp [advance, enqueue, h]
 
 theorem enqueue_reset (mb : Mailbox) (priority : Bool) (value : FullVal) :
     (mb.enqueue priority value).reset = mb.reset.enqueue priority value := rfl
+
+theorem enqueue_heard (mb : Mailbox) (priority : Bool) (value : FullVal) :
+    (mb.enqueue priority value).heard = mb.heard.enqueue priority value := rfl
 
 theorem enqueue_bind (mb : Mailbox) (priority : Bool) (value : FullVal) (id : Nat)
     (ref : EntityId) :
@@ -92,7 +110,7 @@ theorem enqueue_clearMarker (mb : Mailbox) (priority : Bool) (value : FullVal) (
 
 theorem enqueue_useMarker (mb : Mailbox) (priority : Bool) (value : FullVal) (ref : EntityId) :
     (mb.enqueue priority value).useMarker ref = (mb.useMarker ref).enqueue priority value := by
-  obtain ⟨_, _, _, _, _, _, _⟩ := mb
+  obtain ⟨_, _, _, _, _, _, _, _⟩ := mb
   simp only [useMarker, enqueue]
   split <;> rfl
 
@@ -121,13 +139,6 @@ structure Process (World : Type) where
   heap : FullHeap
   mailbox : Mailbox
   world : World
-
-inductive WaitOutcome where
-  | arrived (messages : List (Bool × FullVal))
-  /-- The wait is over. `messages` came with its last fetch and stay in the mailbox. -/
-  | timedOut (messages : List (Bool × FullVal))
-  | blocked
-  deriving Repr
 
 /-- F2 step 6 (spawn row; design `f2-step6`, P1 shape review 12-16): the target of an admitted
 spawn request (`R-RT-SPAWN`, the spawn family K2 admits in `RT_ENTRIES`). Only an `{M, F, A}`
@@ -225,31 +236,30 @@ structure Runtime (World : Type) where
   (nothing ever arrives) is the runtime of a run with one process (`Runtime.OneProcess`). -/
   fetch : World → EntityId → Fetched × World := fun w _ => ({}, w)
   /-- R-RT-FETCH (`TCB-ORACLE`). The answer of a timed wait: `expired w pid ms` is true when `w` is
-  the world left by the fetch at the start of a `recv_wait_body` run of `pid` (a `receive ... after
-  ms`, `ms` the instruction's own timeout), and that run then answered "timed out" because its
-  non-zero timeout had run out. The timer is the one armed for this very `receive`: taking a
-  message (`recv_remove`) or timing out disarms it, so the next wait runs its own time. It reads the world and moves nothing: the world
-  moves only by requests. A fetch made anywhere else (Yield, `recv_peek`, the start of a scheduler
-  slice) leaves a world where no wait has answered: that half is the premise of `Fetches.fetch`.
-  Every fetch the runtime makes, an empty one too, leaves a world of its own: a suspended poll and the later poll that
-  times out never share one.
+  the world left by a look (`look`) that was one poll of a wait (`recv_wait_body`, for a `receive ... after
+  ms`, `ms` the instruction's own timeout) of `pid`, not the poll the wait began with, and that poll answered
+  "timed out" because its non-zero timeout had run out. The timer is the one armed for this very `receive`: taking a
+  message (`recv_remove`) or timing out disarms it, so the next wait runs its own time. It reads the world and
+  moves nothing: the world moves only by requests. It is asked nowhere but in the world a poll leaves
+  (`Runtime.waitIn`, `RowSem.recvWait`), and says nothing of a fetch.
   The default (no wait ever ends by its timer) serves programs without `after`. -/
   expired : World → EntityId → Nat → Bool := fun _ _ _ => false
   /-- R-RT-FETCH (`TCB-ORACLE`). The next look of `pid` at its mailbox from world `w`: every message
-  fetched up to that look, in order, and the world after it. The machine fetches at rows the source
-  does not have (Yield, and inside `recv_peek`), and what a receive finds depends on how far it has
-  fetched; the source, which fetches nowhere else but at a wait, catches up here. A look leaves a
-  world of its own, so two looks with fetches between them start from different worlds. `none`: the
-  process never looks again (a process may fetch for ever without looking); a look the process does
-  not survive (`recv_peek` leaving through `exit_helper` on a pending exit) does not count as one.
+  fetched up to that look, in order, and the world after it. The machine fetches at rows the source does not
+  have (Yield, the start of a scheduler slice, and inside `recv_peek` and `recv_wait_body`), and what a receive
+  finds depends on how far it has fetched; the source, which fetches nowhere, catches up here. A look leaves a
+  world of its own, so two looks with fetches between them start from different worlds. `none`: the process
+  never looks again (a process may fetch for ever without looking); a look the process does not survive
+  (`recv_peek` or a wait's poll leaving through `exit_helper` on a pending exit) does not count as one.
   The default `none` serves only programs without `receive`: the machine's look needs an answer
   (`RowSem.recvPeek`).
-  The looks are `loop_rec` and `recv_marker_reserve`; every other mailbox operation commutes with
-  an arrival (`Mailbox.enqueue_advance` and the lemmas after it). Its law (`Drains`) speaks only of fetches the runtime makes: stated for every world it
-  would also claim that a fetch from a world just looked at brings nothing. Limit: with a BIF or
-  a send between a fetch and the look, the law relates only the worlds before that call. For an
-  admitted BIF, whether it returns or raises, `Runtime.FetchCommute` relates the worlds after it,
-  `look` and `expired` included; for a send, nothing does. -/
+  The looks are `loop_rec`, `recv_marker_reserve` and every poll of a wait whose timeout is not `0`
+  (`recv_wait_body` answers by what has come up to there); every other mailbox operation commutes with
+  an arrival (`Mailbox.enqueue_advance` and the lemmas after it). Its law (`Drains`) speaks only of fetches the
+  runtime makes: stated for every world it would also claim that a fetch from a world just looked at brings
+  nothing. Limit: with a BIF or a send between a fetch and the look, the law relates only the worlds before that
+  call. For an admitted BIF, whether it returns or raises, `Runtime.FetchCommute` relates the worlds after it,
+  `look` included; for a send, nothing does. -/
   look : World → EntityId → Option (List (Bool × FullVal) × World) := fun _ _ => none
   /-- R-RT-FETCH (`TCB-ORACLE`), ENV-END v4 with `ENV-END-FETCH-LAW` (lead 12-20 02:13, (B)): an exit
   signal OTP kills on that has reached the process whose world `w` is and that this process has
@@ -312,44 +322,93 @@ def Runtime.Drains (runtime : Runtime World) (pid : EntityId) (w : World) (f : F
   runtime.fetch w pid = (f, w₁) ∧
     runtime.look w pid = (runtime.look w₁ pid).map fun (ms, w') => (f.messages ++ ms, w')
 
-/-- One poll of a receive that found nothing to examine: `recv_wait_body` (`scheduler.rs`). It
-fetches once, then
-* an exit came: the process ends here (`EnvEndScope`'s `killed`); the poll stays where it was;
-* the wait is over (`expired`, only with a finite `duration`): the messages of this fetch are kept.
-  A receive with clauses may so time out although this fetch brought a message it would take. This
-  is wider than beamrt on purpose: OTP 29.1.2 lets `after` win over a message that arrives after the
-  timer has run out and before the process runs; beamrt takes the message (`RowSem.recvWait` tests
-  for an unexamined message first);
-* messages came: scan again;
-* nothing came: suspended in the new world. The scheduler resumes it with another poll. -/
-def Runtime.wait (runtime : Runtime World) (world : World) (pid : EntityId)
-    (duration : Option Nat) : WaitOutcome × World :=
-  let (f, next) := runtime.fetch world pid
-  if f.exit.isSome then (.blocked, world)
-  else if duration.any (runtime.expired next pid) then (.timedOut f.messages, next)
-  else if f.messages.isEmpty then (.blocked, next)
-  else (.arrived f.messages, next)
+/-- How one poll of a wait leaves the process. -/
+inductive WaitResult (World : Type) where
+  /-- A new message came: scan again. -/
+  | arrived (process : Process World)
+  | timedOut (process : Process World)
+  /-- Suspended: the scheduler resumes the process with another poll. -/
+  | blocked (process : Process World)
 
-/-- The messages a poll hands over are its fetch's. -/
-theorem Runtime.wait_arrived {runtime : Runtime World} {w w' : World} {pid : EntityId}
-    {duration : Option Nat} {msgs : List (Bool × FullVal)}
-    (h : runtime.wait w pid duration = (.arrived msgs, w')) :
-    msgs = (runtime.fetch w pid).1.messages := by
-  simp only [Runtime.wait] at h
-  split at h <;> [cases h; skip]
-  split at h <;> [cases h; skip]
-  split at h <;> cases h
-  rfl
+/-- One poll of a `receive`'s wait, on the process (`duration` is not `0`: that ends the wait without a poll).
+Every poll is a look (`Runtime.look`): what has been fetched up to its answer enters the mailbox. Then
+* no scan came to its end before it (`since = none`: a `receive` without clauses, `timer:sleep/1`, or a wait
+  after one that a message ended): the wait begins. What is there is old; beamrt's first poll suspends
+  whatever it finds;
+* the time is over (`expired`, only with a finite `duration`): timed out, whatever came. A receive with clauses so
+  times out although a message it would take is there: in OTP 29.1.2 and beamrt `after` wins over a message once the
+  timer has run out before the process runs. The message stays for the next receive;
+* a message came since the scan's end or the wait's start: scan again;
+* else suspended, in the new world. The scheduler resumes it with another poll.
+Where the process never looks again (`none`) it stays where it was, suspended: nothing resumes it, or an exit has
+come and the process ends in the call (`EnvEndScope`'s `killed`; the row has no successor there). -/
+def Runtime.waitIn (runtime : Runtime World) (process : Process World) (duration : Option Nat) :
+    WaitResult World :=
+  match runtime.look process.world process.pid with
+  | none => .blocked process
+  | some (messages, world) =>
+    let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) process.mailbox
+    match process.mailbox.since with
+    | none => .blocked { process with world, mailbox := mailbox.listen }
+    | some start =>
+      if duration.any (runtime.expired world process.pid) then
+        .timedOut { process with world, mailbox := mailbox.reset }
+      else if start < mailbox.nextMessage then .arrived { process with world, mailbox := mailbox.heard }
+      else .blocked { process with world, mailbox }
 
-theorem Runtime.wait_timedOut {runtime : Runtime World} {w w' : World} {pid : EntityId}
-    {duration : Option Nat} {msgs : List (Bool × FullVal)}
-    (h : runtime.wait w pid duration = (.timedOut msgs, w')) :
-    msgs = (runtime.fetch w pid).1.messages := by
-  simp only [Runtime.wait] at h
-  split at h <;> [cases h; skip]
-  split at h
-  · cases h; rfl
-  · split at h <;> cases h
+/-- The process a poll leaves. -/
+def WaitResult.process : WaitResult World → Process World
+  | .arrived process | .timedOut process | .blocked process => process
+
+/-- The same result on another process. -/
+def WaitResult.map {World' : Type} (f : Process World → Process World') : WaitResult World → WaitResult World'
+  | .arrived process => .arrived (f process)
+  | .timedOut process => .timedOut (f process)
+  | .blocked process => .blocked (f process)
+
+/-- A poll does not read the reductions left. -/
+theorem Runtime.waitIn_setReds (runtime : Runtime World) (process : Process World) (reds : Nat)
+    (duration : Option Nat) :
+    runtime.waitIn { process with reds } duration =
+      (runtime.waitIn process duration).map fun p => { p with reds } := by
+  unfold Runtime.waitIn
+  dsimp only
+  rcases runtime.look process.world process.pid with _ | ⟨messages, world⟩
+  · rfl
+  · dsimp only
+    cases process.mailbox.since with
+    | none => rfl
+    | some start =>
+      dsimp only
+      split
+      · rfl
+      · split <;> rfl
+
+/-- A poll leaves the heap as it is. -/
+theorem Runtime.waitIn_heap (runtime : Runtime World) (process : Process World) (duration : Option Nat) :
+    (runtime.waitIn process duration).process.heap = process.heap := by
+  unfold Runtime.waitIn
+  split
+  · rfl
+  · dsimp only
+    split
+    · rfl
+    · split
+      · rfl
+      · split <;> rfl
+
+/-- A wait without a timeout does not time out. -/
+theorem Runtime.waitIn_forever {runtime : Runtime World} {process next : Process World} :
+    runtime.waitIn process none ≠ .timedOut next := by
+  intro over
+  unfold Runtime.waitIn at over
+  split at over
+  · cases over
+  · dsimp only at over
+    split at over
+    · cases over
+    · simp only [Option.any_none, Bool.false_eq_true, if_false] at over
+      split at over <;> cases over
 
 /-- A BIF call on the world. A pure MFA (`pureOutcome`: the table `pureBif`, and `erlang:'+'/2`, `'-'/2`,
 `'*'/2`) is a value: the world is unchanged and no event is emitted. Every other call asks the
@@ -364,16 +423,15 @@ def Runtime.bifStep (runtime : Runtime World) (world : World)
     let (outcome, next) := runtime.invokeBif world request
     (outcome, next, [request.event outcome])
 
-/-- Zero or more fetches of process `pid`'s signals made outside a wait's poll, each one a `Runtime.fetch` request with the
+/-- Zero or more fetches of process `pid`'s signals, each one a `Runtime.fetch` request with the
 world threaded through: the messages of every fetch in order (each fetch says what it enqueues),
-and the first exit. None of them leaves a world where a wait has answered "timed out"
-(`Runtime.expired`): only the poll's own fetch does. Which runtime calls fetch, and how often, is the runtime's choice; no arrival
+and the first exit. Which runtime calls fetch, and how often, is the runtime's choice; no arrival
 enters but through the oracle. -/
 inductive Runtime.Fetches (runtime : Runtime World) (pid : EntityId) :
     World → List (Bool × FullVal) → Option FullVal → World → Prop
   | done (w : World) : Runtime.Fetches runtime pid w [] none w
   | fetch {w w₁ w' : World} {f : Fetched} {msgs : List (Bool × FullVal)} {exit : Option FullVal} :
-      runtime.Drains pid w f w₁ → (∀ ms, runtime.expired w₁ pid ms = false) →
+      runtime.Drains pid w f w₁ →
       Runtime.Fetches runtime pid w₁ msgs exit w' →
       Runtime.Fetches runtime pid w (f.messages ++ msgs) (f.exit.orElse fun _ => exit) w'
 
@@ -389,7 +447,7 @@ theorem Runtime.Fetches.of_oneProcess {runtime : Runtime World} (one : runtime.O
     (h : runtime.Fetches pid w msgs exit w') : msgs = [] ∧ exit = none ∧ w' = w := by
   induction h with
   | done => exact ⟨rfl, rfl, rfl⟩
-  | fetch hf _ _ ih =>
+  | fetch hf _ ih =>
     replace hf := hf.1
     rw [one.1] at hf
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hf
@@ -411,7 +469,7 @@ theorem Runtime.Fetches.exit_none {runtime : Runtime World} (no : runtime.NoExit
     (h : runtime.Fetches pid w msgs exit w') : exit = none := by
   induction h with
   | done => rfl
-  | @fetch w w₁ w' f msgs exit hf _ _ ih =>
+  | @fetch w w₁ w' f msgs exit hf _ ih =>
     have e := no.1 w pid
     rw [hf.1] at e
     simp only at e
@@ -424,7 +482,7 @@ theorem Runtime.Fetches.trans {runtime : Runtime World} {pid : EntityId} {w₀ w
   generalize hx : (none : Option FullVal) = x at h₁
   induction h₁ with
   | done => simpa using h₂
-  | @fetch w w₁' w' f msgs exit hf passed rest ih =>
+  | @fetch w w₁' w' f msgs exit hf rest ih =>
     have hfe : f.exit = none := by
       cases he : f.exit with
       | none => rfl
@@ -432,61 +490,8 @@ theorem Runtime.Fetches.trans {runtime : Runtime World} {pid : EntityId} {w₀ w
     have hex : exit = none := by
       rw [hfe] at hx; simpa using hx.symm
     subst hex
-    have := Runtime.Fetches.fetch (runtime := runtime) (pid := pid) hf passed (ih h₂ rfl)
+    have := Runtime.Fetches.fetch (runtime := runtime) (pid := pid) hf (ih h₂ rfl)
     simpa [hfe, List.append_assoc] using this
-
-/-- **The source catches up at a wait.** Where the machine is some fetches ahead, all empty, the
-source polls the same wait once per fetch: every poll is `.blocked` and moves to the next world of
-the chain (`Polls`), and none can end the wait early. -/
-inductive Runtime.Polls (runtime : Runtime World) (pid : EntityId) (duration : Option Nat) :
-    World → World → Prop
-  | done (w : World) : Runtime.Polls runtime pid duration w w
-  | poll {w w₁ w' : World} : runtime.wait w pid duration = (.blocked, w₁) →
-      Runtime.Polls runtime pid duration w₁ w' → Runtime.Polls runtime pid duration w w'
-
-theorem Runtime.Fetches.polls {runtime : Runtime World} {pid : EntityId} {w w' : World}
-    {msgs : List (Bool × FullVal)} {exit : Option FullVal} (h : runtime.Fetches pid w msgs exit w')
-    (empty : msgs = []) (alive : exit = none) (duration : Option Nat) :
-    runtime.Polls pid duration w w' := by
-  induction h with
-  | done => exact .done _
-  | @fetch w w₁ w' f msgs exit hf passed _ ih =>
-    obtain ⟨fm, rfl⟩ := List.append_eq_nil_iff.mp empty
-    have fe : f.exit = none := by
-      cases he : f.exit with
-      | none => rfl
-      | some e => rw [he] at alive; cases alive
-    have rest : exit = none := by rw [fe] at alive; simpa using alive
-    refine .poll ?_ (ih rfl rest)
-    have quiet : duration.any (runtime.expired w₁ pid) = false := by
-      cases duration <;> simp [passed]
-    simp [Runtime.wait, hf.1, fe, fm, quiet]
-
-/-- With messages among the fetches ahead, the source reaches the first fetch that brings some
-and scans again with exactly those. -/
-theorem Runtime.Fetches.polls_arrive {runtime : Runtime World} {pid : EntityId} {w w' : World}
-    {msgs : List (Bool × FullVal)} {exit : Option FullVal} (h : runtime.Fetches pid w msgs exit w')
-    (some_ : msgs ≠ []) (alive : exit = none) (duration : Option Nat) :
-    ∃ w₀ w₁ first rest, runtime.Polls pid duration w w₀ ∧
-      runtime.wait w₀ pid duration = (.arrived first, w₁) ∧ first ≠ [] ∧
-      runtime.Fetches pid w₁ rest none w' ∧ msgs = first ++ rest := by
-  induction h with
-  | done => exact absurd rfl some_
-  | @fetch w w₁ w' f msgs exit hf passed tail ih =>
-    have fe : f.exit = none := by
-      cases he : f.exit with
-      | none => rfl
-      | some e => rw [he] at alive; cases alive
-    have rest : exit = none := by rw [fe] at alive; simpa using alive
-    subst rest
-    have quiet : duration.any (runtime.expired w₁ pid) = false := by
-      cases duration <;> simp [passed]
-    by_cases fm : f.messages = []
-    · obtain ⟨w₀, w₂, first, rest, polls, arrives, ne, after, eq⟩ := ih (by simpa [fm] using some_) rfl
-      exact ⟨w₀, w₂, first, rest, .poll (by simp [Runtime.wait, hf.1, fe, fm, quiet]) polls, arrives,
-        ne, after, by simpa [fm] using eq⟩
-    · exact ⟨w, w₁, f.messages, msgs, .done _, by simp [Runtime.wait, hf.1, fe, fm, quiet], fm, tail,
-        rfl⟩
 
 /-- **The source catches up at a look.** From a world some fetches behind, the next look finds all of
 their messages first and ends in the same world. -/
@@ -495,13 +500,14 @@ theorem Runtime.Fetches.look {runtime : Runtime World} {pid : EntityId} {w w' : 
     runtime.look w pid = (runtime.look w' pid).map fun (ms, w₂) => (msgs ++ ms, w₂) := by
   induction h with
   | done w => cases runtime.look w pid <;> simp
-  | fetch hf _ _ ih =>
+  | fetch hf _ ih =>
     rw [hf.2, ih]
     cases runtime.look _ pid <;> simp
 
 /-! A runtime whose world counts its requests: Yield fetches nothing (0 → 1), the receive looks and
-finds nothing (1 → 2), the wait's first poll is suspended (2 → 3), its second is over (3 → 4); then a
-second receive looks (4 → 5), Yield fetches a message (5 → 6) and the process looks again (6 → 7). -/
+finds nothing (1 → 2), the wait's first poll suspends (2 → 3). Then a message is there: the fetch at the start of the
+slice brings it (3 → 4), the poll's own fetch nothing (4 → 5), and the poll times out (5 → 6). A
+second receive looks (6 → 7), Yield fetches a message (7 → 8) and the process looks again (8 → 9), for the last time. -/
 def Runtime.expiryWitness : Runtime Nat where
   atoms := ⟨0, 0⟩
   tryClauseAtom := 0
@@ -511,30 +517,44 @@ def Runtime.expiryWitness : Runtime Nat where
   allAtom := 0
   invokeBif w _ := (.returned .nil, w)
   send w _ _ _ := (.returned .nil, w)
-  fetch w _ := (if w = 5 then { messages := [(false, .nil)] } else {}, w + 1)
-  expired w _ _ := w == 4
+  fetch w _ := (if w = 3 ∨ w = 7 then { messages := [(false, .nil)] } else {}, w + 1)
+  expired w _ _ := w == 6
   look w _ :=
-    if w ≤ 1 then some ([], 2) else if w ≤ 4 then some ([], 5)
-    else if w = 5 then some ([(false, .nil)], 7) else if w = 6 then some ([], 7) else none
+    if w ≤ 1 then some ([], 2) else if w = 2 then some ([], 3)
+    else if w = 3 then some ([(false, .nil)], 6) else if w ≤ 5 then some ([], 6)
+    else if w = 6 then some ([], 7)
+    else if w = 7 then some ([(false, .nil)], 9) else if w = 8 then some ([], 9) else none
 
 /-- The laws of `look` and `expired` hold together in a run whose timed wait ends: a fetch outside
-the wait, a look the source makes from one fetch behind, a suspended poll, the timeout. -/
+the wait, a look the source makes from one fetch behind, a suspended poll, then the timeout, though the fetch at the
+start of its slice brought a message. -/
 theorem Runtime.expiryWitness_run (pid : EntityId) :
     Runtime.expiryWitness.Fetches pid 0 [] none 1 ∧
     Runtime.expiryWitness.look 0 pid = some ([], 2) ∧ Runtime.expiryWitness.look 1 pid = some ([], 2) ∧
-    Runtime.expiryWitness.Drains pid 2 {} 3 ∧ Runtime.expiryWitness.Drains pid 3 {} 4 ∧
-    Runtime.expiryWitness.wait 2 pid (some 5) = (.blocked, 3) ∧
-    Runtime.expiryWitness.wait 3 pid (some 5) = (.timedOut [], 4) ∧
-    Runtime.expiryWitness.look 4 pid = some ([], 5) ∧
-    Runtime.expiryWitness.Fetches pid 5 [(false, .nil)] none 6 ∧
-    Runtime.expiryWitness.look 5 pid = some ([(false, .nil)], 7) ∧
-    Runtime.expiryWitness.look 6 pid = some ([], 7) := by
-  refine ⟨?_, rfl, rfl, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl, rfl, rfl, ?_, rfl, rfl⟩
-  on_goal 2 =>
-    exact Runtime.Fetches.fetch (f := { messages := [(false, .nil)] }) (msgs := []) (exit := none)
-      (w₁ := 6) ⟨rfl, rfl⟩ (fun _ => rfl) (.done 6)
-  exact Runtime.Fetches.fetch (f := {}) (msgs := []) (exit := none) (w₁ := 1) ⟨rfl, rfl⟩
-    (fun _ => rfl) (.done 1)
+    Runtime.expiryWitness.look 2 pid = some ([], 3) ∧ Runtime.expiryWitness.expired 3 pid 5 = false ∧
+    Runtime.expiryWitness.Fetches pid 3 [(false, .nil)] none 5 ∧
+    Runtime.expiryWitness.look 3 pid = some ([(false, .nil)], 6) ∧
+    Runtime.expiryWitness.look 5 pid = some ([], 6) ∧ Runtime.expiryWitness.expired 6 pid 5 = true ∧
+    Runtime.expiryWitness.look 6 pid = some ([], 7) ∧
+    Runtime.expiryWitness.Fetches pid 7 [(false, .nil)] none 8 ∧
+    Runtime.expiryWitness.look 7 pid = some ([(false, .nil)], 9) ∧
+    Runtime.expiryWitness.look 8 pid = some ([], 9) := by
+  refine ⟨?_, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, rfl, ?_, rfl, rfl⟩
+  · exact .fetch (f := {}) (msgs := []) (exit := none) (w₁ := 1) ⟨rfl, rfl⟩ (.done 1)
+  · exact .fetch (f := { messages := [(false, .nil)] }) (msgs := []) (exit := none) (w₁ := 4) ⟨rfl, rfl⟩
+      (.fetch (f := {}) (msgs := []) (exit := none) (w₁ := 5) ⟨rfl, rfl⟩ (.done 5))
+  · exact .fetch (f := { messages := [(false, .nil)] }) (msgs := []) (exit := none) (w₁ := 8) ⟨rfl, rfl⟩ (.done 8)
+
+/-- The source's polls in that run, after a scan that found no more: suspended, then timed out, with the
+message in the mailbox for the next receive; and a wait nothing wakes again, which stays. -/
+theorem Runtime.expiryWitness_waits {process : Process Nat} (scanned : process.mailbox = ({} : Mailbox).setPeeked none) :
+    (process.world = 2 → Runtime.expiryWitness.waitIn process (some 5) = .blocked { process with world := 3 }) ∧
+    (process.world = 3 → Runtime.expiryWitness.waitIn process (some 5) = .timedOut { process with
+      world := 6, mailbox := ({} : Mailbox).enqueue false .nil }) ∧
+    (process.world = 9 → Runtime.expiryWitness.waitIn process none = .blocked process) := by
+  obtain ⟨_, _, _, _, _⟩ := process
+  cases scanned
+  exact ⟨fun h => by cases h; rfl, fun h => by cases h; rfl, fun h => by cases h; rfl⟩
 
 /-- ... and with the law of a fetched exit: the three trusted laws of one runtime. -/
 theorem Runtime.expiryWitness_exitFetched : ∀ w pid e, Runtime.expiryWitness.pendingExit w = some e →

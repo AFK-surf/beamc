@@ -304,7 +304,7 @@ def callF : BeamcProofs.Opt.FullPassSound.ExportedCall := ⟨31, 32, [.atom 35]�
 
 /-- `r10:f(a)` is a call the headline's boot promise covers. -/
 theorem callF_covered : BootArgs objR10.funs callF.args process0 := by
-  refine BootArgs.of_immediate (by decide) (fun v m => ?_) rfl rfl
+  refine BootArgs.of_immediate (by decide) (fun v m => ?_) rfl rfl rfl
   obtain rfl : v = .atom 35 := by simpa [callF] using m
   exact ⟨.atom 35, ⟨_, fun _ => fullRepr_atom (by decide)⟩, fun _ h => by cases h⟩
 

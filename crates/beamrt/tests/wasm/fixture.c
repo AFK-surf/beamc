@@ -59,7 +59,7 @@ extern Term beamrt_send(Context *, Term, Term, u64);
 extern Term beamrt_recv_peek(Context *);
 extern Term beamrt_recv_next(Context *);
 extern Term beamrt_recv_remove(Context *);
-extern Term beamrt_recv_wait(Context *, Term, u64);
+extern Term beamrt_recv_wait(Context *, Term);
 extern Term beamrt_raise(Context *, u64, Term);
 extern Term beamrt_build_stacktrace(Context *);
 extern Term beamrt_bs_start_match(Context *, void *, Term);
@@ -331,7 +331,7 @@ static int normal_resume(Context *ctx, u32 sp, Term value) {
     CHECK(--*reds(ctx) > 0);
     phase = 3;
     save(ctx, sp, S_NORMAL_WAIT, normal_timer);
-    CHECK(beamrt_recv_wait(ctx, SMALL(50), 1) == BLOCK);
+    CHECK(beamrt_recv_wait(ctx, SMALL(50)) == BLOCK);
     return EXEC_SUSPENDED;
 }
 
@@ -355,7 +355,7 @@ static int worker_mail(Context *ctx, u32 sp, Term result) {
         Term message = beamrt_recv_peek(ctx);
         if (message == TERM_THE_NON_VALUE) {
             save(ctx, sp, S_CHILD_WAIT, worker_mail);
-            Term waited = beamrt_recv_wait(ctx, SMALL(50), 0);
+            Term waited = beamrt_recv_wait(ctx, SMALL(50));
             if (waited == BLOCK) {
                 return EXEC_SUSPENDED;
             }
@@ -413,7 +413,7 @@ static int external_mail(Context *ctx, u32 sp, Term result) {
     Term command = binary(ctx, bytes, COUNT(bytes) - 1);
     CHECK(bif(ctx, A_PORT_COMMAND, (Term[]){ port_id, command }, 2) == ATOM(TRUE));
     phase = 5;
-    CHECK(beamrt_recv_wait(ctx, ATOM(INFINITY), 0) == BLOCK);
+    CHECK(beamrt_recv_wait(ctx, ATOM(INFINITY)) == BLOCK);
     return EXEC_SUSPENDED;
 }
 
@@ -423,7 +423,7 @@ static int parent_mail(Context *ctx, u32 sp, Term result) {
         Term message = beamrt_recv_peek(ctx);
         if (message == TERM_THE_NON_VALUE) {
             save(ctx, sp, S_PARENT_WAIT, parent_mail);
-            Term waited = beamrt_recv_wait(ctx, SMALL(50), 0);
+            Term waited = beamrt_recv_wait(ctx, SMALL(50));
             if (waited == BLOCK) {
                 return EXEC_SUSPENDED;
             }
@@ -434,7 +434,7 @@ static int parent_mail(Context *ctx, u32 sp, Term result) {
             CHECK(beamrt_recv_remove(ctx) == ATOM(JUNK));
             phase = 4;
             save(ctx, sp, S_PARENT_WAIT, external_mail);
-            CHECK(beamrt_recv_wait(ctx, ATOM(INFINITY), 0) == BLOCK);
+            CHECK(beamrt_recv_wait(ctx, ATOM(INFINITY)) == BLOCK);
             return EXEC_SUSPENDED;
         } else {
             CHECK(message == ATOM(JUNK));
@@ -522,7 +522,7 @@ static int spawn_trapping_bif(Context *ctx, u32 sp, Term value) {
     Term spawned = bif(ctx, A_SPAWN_OPT, (Term[]){ ATOM(ERLANG), ATOM(LENGTH), args, opts }, 4);
     victim = elements(spawned, 2)[0];
     CHECK((victim & TAG_IMMED2_MASK) == TAG_PID);
-    CHECK(beamrt_recv_wait(ctx, SMALL(100), 0) == BLOCK);
+    CHECK(beamrt_recv_wait(ctx, SMALL(100)) == BLOCK);
     return EXEC_SUSPENDED;
 }
 
@@ -647,7 +647,7 @@ static int die(Context *ctx, u32 sp) {
     sp = push(ctx, sp, LARGE_FRAME);
     save(ctx, sp, S_KILL, unexpected_resume);
     CHECK(beamrt_send(ctx, owner, ATOM(VICTIM_READY), 0) == ATOM(VICTIM_READY));
-    CHECK(beamrt_recv_wait(ctx, ATOM(INFINITY), 0) == BLOCK);
+    CHECK(beamrt_recv_wait(ctx, ATOM(INFINITY)) == BLOCK);
     return EXEC_SUSPENDED;
 }
 
@@ -682,7 +682,7 @@ static int shutdown_mail(Context *ctx, u32 sp, Term value) {
         Term message = beamrt_recv_peek(ctx);
         if (message == TERM_THE_NON_VALUE) {
             save(ctx, sp, S_SHUTDOWN, shutdown_mail);
-            Term waited = beamrt_recv_wait(ctx, SMALL(100), 0);
+            Term waited = beamrt_recv_wait(ctx, SMALL(100));
             if (waited == BLOCK) {
                 return EXEC_SUSPENDED;
             }
@@ -770,7 +770,7 @@ static int io_mail(Context *ctx, u32 sp, Term result) {
         Term message = beamrt_recv_peek(ctx);
         if (message == TERM_THE_NON_VALUE) {
             save(ctx, sp, S_IO, io_mail);
-            Term waited = beamrt_recv_wait(ctx, SMALL(100), 0);
+            Term waited = beamrt_recv_wait(ctx, SMALL(100));
             if (waited == BLOCK) {
                 return EXEC_SUSPENDED;
             }

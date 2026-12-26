@@ -526,7 +526,7 @@ theorem callMI_entry : callMI.entry loweredLive = some ⟨31, 4⟩ := by decide
 /-- `module_info/0` boots under `modelLive` (`exportBootF0`, x-entry 347). -/
 theorem callMI_boots : ∃ native, ThunkReturnLive.modelLive.boot objF0 callMI processMI native :=
   LoadsImageWitness.exportBootF0.boot_nonempty (img := objF0) (call := callMI) (entry := 347)
-    ⟨by decide, fun _ m => (List.not_mem_nil m).elim, ⟨[], .nil, Nat.zero_le _⟩, rfl, rfl⟩ (by decide)
+    ⟨by decide, fun _ m => (List.not_mem_nil m).elim, ⟨[], .nil, Nat.zero_le _⟩, rfl, rfl, rfl⟩ (by decide)
 
 
 /-! ## The first ops of `module_info/0` -/

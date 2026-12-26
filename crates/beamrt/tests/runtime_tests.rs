@@ -1104,7 +1104,7 @@ mod fake_compiled {
             loop {
                 let m = beamrt_recv_peek(ctx);
                 if m == abi::TERM_THE_NON_VALUE {
-                    if beamrt_recv_wait(ctx, Eterm::small(5000).0, 0) != 0 {
+                    if beamrt_recv_wait(ctx, Eterm::small(5000).0) != 0 {
                         return beamrt::atom::atom("timeout").0;
                     }
                     continue;
@@ -1138,7 +1138,7 @@ mod fake_compiled {
                 if beamrt_recv_peek(ctx) != abi::TERM_THE_NON_VALUE {
                     break 0u64;
                 }
-                let r = beamrt_recv_wait(ctx, timeout, 0);
+                let r = beamrt_recv_wait(ctx, timeout);
                 returns += 1;
                 if r != 0 {
                     break r;

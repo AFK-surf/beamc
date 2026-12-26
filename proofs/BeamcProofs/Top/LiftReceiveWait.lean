@@ -33,10 +33,6 @@ variable {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProg
 
 /-! ## One wait -/
 
-/-- The mailbox after the messages of one fetch. -/
-def delivered (mailbox : Mailbox) (messages : List (Bool × FullVal)) : Mailbox :=
-  messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg) mailbox
-
 theorem wait_zero {value : FullVal} {resume : Nat} (valid : timeoutValue runtime value = some (some 0)) :
     waitTimeout runtime s resume value =
       .next [] { s.advance with process := { s.process with mailbox := s.process.mailbox.reset } } := by
@@ -44,39 +40,23 @@ theorem wait_zero {value : FullVal} {resume : Nat} (valid : timeoutValue runtime
   rw [valid]
   rfl
 
-theorem wait_arrived {value : FullVal} {resume : Nat} {duration : Option Nat} {messages : List (Bool × FullVal)}
-    {world : World} (valid : timeoutValue runtime value = some duration) (nonzero : duration ≠ some 0)
-    (waited : runtime.wait s.process.world s.process.pid duration = (.arrived messages, world)) :
-    waitTimeout runtime s resume value =
-      (jump runtime { s with process := { s.process with world, mailbox := delivered s.process.mailbox messages } }
-        resume).prepend [.evYield] := by
-  unfold waitTimeout
-  rw [valid]
-  dsimp only
-  rw [if_neg nonzero, waited]
-  rfl
+theorem wait_arrived {value : FullVal} {resume : Nat} {duration : Option Nat} {p : Process World}
+    (valid : timeoutValue runtime value = some duration) (nonzero : duration ≠ some 0)
+    (waited : runtime.waitIn s.process duration = .arrived p) :
+    waitTimeout runtime s resume value = (jump runtime { s with process := p } resume).prepend [.evYield] := by
+  simp only [waitTimeout, valid, if_neg nonzero, waited]
 
-theorem wait_expired {value : FullVal} {resume ticks : Nat} {messages : List (Bool × FullVal)}
-    {world : World} (valid : timeoutValue runtime value = some (some ticks)) (nonzero : some ticks ≠ some 0)
-    (waited : runtime.wait s.process.world s.process.pid (some ticks) = (.timedOut messages, world)) :
-    waitTimeout runtime s resume value = .next [.evYield] { s.advance with
-      process := { s.process with world, mailbox := (delivered s.process.mailbox messages).reset } } := by
-  unfold waitTimeout
-  rw [valid]
-  dsimp only
-  rw [if_neg nonzero, waited]
-  rfl
+theorem wait_expired {value : FullVal} {resume : Nat} {duration : Option Nat} {p : Process World}
+    (valid : timeoutValue runtime value = some duration) (nonzero : duration ≠ some 0)
+    (waited : runtime.waitIn s.process duration = .timedOut p) :
+    waitTimeout runtime s resume value = .next [.evYield] { s.advance with process := p } := by
+  simp only [waitTimeout, valid, if_neg nonzero, waited]
 
-theorem wait_blocked {value : FullVal} {resume : Nat} {duration : Option Nat} {outcome : WaitOutcome}
-    {world : World} (valid : timeoutValue runtime value = some duration) (nonzero : duration ≠ some 0)
-    (waited : runtime.wait s.process.world s.process.pid duration = (outcome, world))
-    (stays : outcome = .blocked ∨ duration = none ∧ ∃ messages, outcome = .timedOut messages) :
-    waitTimeout runtime s resume value = .blocked [.evYield] { s with process := { s.process with world } } := by
-  unfold waitTimeout
-  rw [valid]
-  dsimp only
-  rw [if_neg nonzero, waited]
-  rcases stays with rfl | ⟨rfl, _, rfl⟩ <;> rfl
+theorem wait_blocked {value : FullVal} {resume : Nat} {duration : Option Nat} {p : Process World}
+    (valid : timeoutValue runtime value = some duration) (nonzero : duration ≠ some 0)
+    (waited : runtime.waitIn s.process duration = .blocked p) :
+    waitTimeout runtime s resume value = .blocked [.evYield] { s with process := p } := by
+  simp only [waitTimeout, valid, if_neg nonzero, waited]
 
 theorem jump_next (u : State World) (pc : Nat) (later : u.frame.point.pc < pc) :
     jump runtime u pc = .next [] (u.atPc pc) := by
@@ -92,12 +72,11 @@ theorem exec_zero {value : FullVal} {pc : Nat} (valid : timeoutValue runtime val
   rw [wait_zero valid, valid]
   rfl
 
-theorem exec_expired {value : FullVal} {pc ticks : Nat} {messages : List (Bool × FullVal)} {world : World}
+theorem exec_expired {value : FullVal} {pc ticks : Nat} {p : Process World}
     (valid : timeoutValue runtime value = some (some ticks)) (nonzero : some ticks ≠ some 0)
-    (waited : runtime.wait r.process.world r.process.pid (some ticks) = (.timedOut messages, world)) :
-    LiftSsaExt.execWait runtime program r value (some pc) = .next [.evYield]
-      (State.atPc { r.advance with
-        process := { r.process with world, mailbox := (delivered r.process.mailbox messages).reset } } pc) := by
+    (waited : runtime.waitIn r.process (some ticks) = .timedOut p) :
+    LiftSsaExt.execWait runtime program r value (some pc) =
+      .next [.evYield] (State.atPc { r.advance with process := p } pc) := by
   have positive : ticks ≠ 0 := fun h => nonzero (by rw [h])
   have expires : LiftSsaExt.waitExpires runtime r value = true := by
     unfold LiftSsaExt.waitExpires
@@ -110,34 +89,30 @@ theorem exec_expired {value : FullVal} {pc ticks : Nat} {messages : List (Bool �
   rw [valid, expires]
   rfl
 
-theorem exec_blocked {value : FullVal} {timedOut : Option Nat} {duration : Option Nat} {outcome : WaitOutcome}
-    {world : World} (valid : timeoutValue runtime value = some duration) (nonzero : duration ≠ some 0)
-    (waited : runtime.wait r.process.world r.process.pid duration = (outcome, world))
-    (stays : outcome = .blocked ∨ duration = none ∧ ∃ messages, outcome = .timedOut messages) :
-    LiftSsaExt.execWait runtime program r value timedOut =
-      .blocked [.evYield] { r with process := { r.process with world } } := by
+theorem exec_blocked {value : FullVal} {timedOut : Option Nat} {duration : Option Nat} {p : Process World}
+    (valid : timeoutValue runtime value = some duration) (nonzero : duration ≠ some 0)
+    (waited : runtime.waitIn r.process duration = .blocked p) :
+    LiftSsaExt.execWait runtime program r value timedOut = .blocked [.evYield] { r with process := p } := by
   unfold LiftSsaExt.execWait
-  rw [wait_blocked valid nonzero waited stays]
+  rw [wait_blocked valid nonzero waited]
 
 /-- When messages arrive, `recvWait` runs the jump of the next row too. -/
-theorem exec_arrived {value : FullVal} {timedOut duration : Option Nat} {messages : List (Bool × FullVal)}
-    {world : World} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)}
+theorem exec_arrived {value : FullVal} {timedOut duration : Option Nat} {p : Process World}
+    {edge : FullSsa.Edge} {writes : List (Nat × FullVal)}
     (valid : timeoutValue runtime value = some duration) (nonzero : duration ≠ some 0)
-    (waited : runtime.wait r.process.world r.process.pid duration = (.arrived messages, world))
+    (waited : runtime.waitIn r.process duration = .arrived p)
     (jumpAt : program.fetch r.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) edge edge))))
     (arguments : edge.arguments.mapM (fun (slot, value) => (value.read r.frame.regs).map (slot, ·)) = some writes) :
     LiftSsaExt.execWait runtime program r value timedOut =
-      (jump runtime (State.withRegs { r.advance with
-          process := { r.process with world, mailbox := delivered r.process.mailbox messages } }
+      (jump runtime (State.withRegs { r.advance with process := p }
         (writes.foldl (fun rs (slot, value) => rs.write slot value) r.frame.regs)) edge.target).prepend
         [.evYield] := by
-  let next : State World :=
-    { r.advance with process := { r.process with world, mailbox := delivered r.process.mailbox messages } }
+  let next : State World := { r.advance with process := p }
   have waits : waitTimeout runtime r r.advance.frame.point.pc value = .next [.evYield] next := by
     rw [wait_arrived valid nonzero waited]
     exact congrArg (TracedStep.prepend [.evYield]) (jump_next (runtime := runtime)
-      { r with process := { r.process with world, mailbox := delivered r.process.mailbox messages } }
+      { r with process := p }
       (r.frame.point.pc + 1) (Nat.lt_succ_self r.frame.point.pc))
   have stays : LiftSsaExt.waitExpires runtime r value = false := by
     unfold LiftSsaExt.waitExpires
@@ -235,14 +210,14 @@ theorem WaitPair.answer (pair : WaitPair runtime source program core s r) :
     sourceRuns s.process
   have targetStep : LiftSsaExt.step runtime program r = LiftSsaExt.execWait runtime program r value timedOut :=
     targetRuns r.process
-  -- both sides wait in the same world with the same mailbox
-  have worlds : r.process.world = s.process.world := (congrArg Process.world process).symm
-  have pids : r.process.pid = s.process.pid := (congrArg Process.pid process).symm
+  -- the two processes differ in the reductions left, which a poll does not read
   have boxes : r.process.mailbox = s.process.mailbox := (congrArg Process.mailbox process).symm
-  have same (world : World) (mailbox : Mailbox) :
-      ({ s.process with world, mailbox, reds := 0 } : Process World) =
-        { r.process with world, mailbox, reds := 0 } :=
-    congrArg (fun p : Process World => { p with world, mailbox }) process
+  have waitedR (result : WaitResult World) (waited : runtime.waitIn s.process duration = result) :
+      runtime.waitIn r.process duration = result.map fun p => { p with reds := r.process.reds } :=
+    (congrArg (fun p => runtime.waitIn p duration)
+      (congrArg (fun p : Process World => { p with reds := r.process.reds }) process).symm).trans
+      ((Runtime.waitIn_setReds runtime s.process r.process.reds duration).trans
+        (congrArg (WaitResult.map fun p : Process World => { p with reds := r.process.reds }) waited))
   -- the step past the instruction
   have passes {events : Trace} {p q : Process World} {pc : Nat} {after : Frame} {n : Nat}
       (ran : LiftGuard.sourceStep runtime source s = .next events { s.advance with process := p })
@@ -262,51 +237,43 @@ theorem WaitPair.answer (pair : WaitPair runtime source program core s r) :
     refine passes (sourceStep.trans (wait_zero valid)) (targetStep.trans (exec_zero valid)) landsAt placed ?_
     rw [boxes]
     exact congrArg (fun p : Process World => { p with mailbox := s.process.mailbox.reset }) process
-  · obtain ⟨⟨outcome, world⟩, waited⟩ : ∃ x, runtime.wait s.process.world s.process.pid duration = x := ⟨_, rfl⟩
-    have waitedT : runtime.wait r.process.world r.process.pid duration = (outcome, world) := by
-      rw [worlds, pids]; exact waited
-    have suspends (stays : outcome = .blocked ∨ duration = none ∧ ∃ messages, outcome = .timedOut messages) :
-        Answer runtime source program core s r := by
-      have ran := sourceStep.trans (wait_blocked valid zero waited stays)
+  · cases waited : runtime.waitIn s.process duration with
+    | blocked p =>
+      have ran := sourceStep.trans (wait_blocked valid zero waited)
       refine ⟨fun _ _ other => ?_, fun _ _ other => ?_, fun events w other => ?_, ?_⟩
       · rw [ran] at other; cases other
       · rw [ran] at other; cases other
       · obtain ⟨rfl, rfl⟩ := TracedStep.blocked.inj (ran.symm.trans other)
-        exact ⟨_, targetStep.trans (exec_blocked valid zero waitedT stays),
-          .intro sourceRuns targetRuns valid jumpAt arguments path arrives expires saved
-            (congrArg (fun p : Process World => { p with world }) process)⟩
+        exact ⟨_, targetStep.trans (exec_blocked valid zero (waitedR _ waited)),
+          .intro sourceRuns targetRuns valid jumpAt arguments path arrives expires saved rfl⟩
       · rw [ran]; intro other; cases other
-    cases outcome with
-    | blocked => exact suspends (.inl rfl)
-    | timedOut messages =>
+    | timedOut p =>
       cases duration with
-      | none => exact suspends (.inr ⟨rfl, messages, rfl⟩)
+      | none => exact absurd waited Runtime.waitIn_forever
       | some ticks =>
         obtain ⟨pc, after, n, rfl, landsAt, placed⟩ := expires (by simp)
-        refine passes (sourceStep.trans (wait_expired valid zero waited))
-          (targetStep.trans (exec_expired valid zero waitedT)) landsAt placed ?_
-        rw [boxes]
-        exact same world (delivered s.process.mailbox messages).reset
-    | arrived messages =>
+        exact passes (sourceStep.trans (wait_expired valid zero waited))
+          (targetStep.trans (exec_expired valid zero (waitedR _ waited))) landsAt placed rfl
+    | arrived p =>
+      let q : Process World := { p with reds := r.process.reds }
       obtain ⟨left, s', jumpedS, silentS, frameS, stackS, processS⟩ := advance_jump runtime
-        { s with process := { s.process with world, mailbox := delivered s.process.mailbox messages } } resume
+        { s with process := p } resume
       obtain ⟨right, u, jumpedT, silentT, frameT, stackT, processT⟩ := advance_jump runtime
-        (State.withRegs { r.advance with
-            process := { r.process with world, mailbox := delivered r.process.mailbox messages } }
+        (State.withRegs { r.advance with process := q }
           (writes.foldl (fun rs (slot, value) => rs.write slot value) r.frame.regs)) edge.target
       have ran : LiftGuard.sourceStep runtime source s = .next ([.evYield] ++ left) s' := by
         rw [sourceStep, wait_arrived valid zero waited, jumpedS]
         rfl
       have runs : LiftSsaExt.step runtime program r = .next ([.evYield] ++ right) u := by
-        rw [targetStep, exec_arrived valid zero waitedT jumpAt arguments, jumpedT]
+        rw [targetStep, exec_arrived (p := q) valid zero (waitedR _ waited) jumpAt arguments, jumpedT]
         rfl
       obtain ⟨tail, t', steps, silent, span, frame, stack, kept⟩ := landed runs (by rw [frameT]; exact path)
       refine answer_next ran ⟨_, t', steps, ?_, span, ⟨.inr (.inr (.inl ?_)), ?_, ?_⟩⟩
       · simp only [eraseInternalEvents_append, silentS, silentT, silent, List.append_nil]
       · rw [frameS, frame]; exact arrives
       · rw [stackS, stack, stackT]; exact saved
-      · rw [kept, processS, processT, boxes]
-        exact same world (delivered s.process.mailbox messages)
+      · exact (congrArg (fun p : Process World => { p with reds := 0 }) processS).trans
+          (kept.trans (congrArg (fun p : Process World => { p with reds := 0 }) processT)).symm
 
 /-! ## A timeout that is none -/
 
