@@ -285,8 +285,9 @@ theorem one_op_frameExit_guard {p p' : mach_verify.segprod.Prod}
 fit in the frame, and a nonzero frame is a whole number of words. -/
 theorem frame_nums {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target} {nblocks : Usize}
+    {cuts : Slice (U32 × U32)}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {out : mach_verify.segprod.SegOut}
-    (hp : mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar'))
+    (hp : mach_verify.segprod.produce ar mf target nblocks cuts sigs atoms = ok (.Ok out, ar'))
     {sv : alloc.vec.Vec U32} (hsv : mach_verify.segprod.saved_csrs mf = ok sv) :
     8 * sv.val.length ≤ mf.frame_size.val ∧ mf.frame_size.val % 8 = 0 := by
   obtain ⟨hmask, hfit⟩ := BeamcProofs.RouteB.E2.produce_frame_ok hp
@@ -349,9 +350,9 @@ accepted `produce` and the call's own `one_op` on `op` (a `Step`), `OpPrem` need
 simulation's facts: the op and its machine step, the environment's `logicFlags` and symbols, and
 the `MachEv` frame step. -/
 theorem opPrem_x86 {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
-    {atoms : Slice String} {ar0 arF : BeamcCore.Opt.ssa_sym.sym.Arena} {nb : Usize}
+    {atoms : Slice String} {ar0 arF : BeamcCore.Opt.ssa_sym.sym.Arena} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (hp : mach_verify.segprod.produce ar0 mf .LinuxX86_64 nb sigs atoms = ok (.Ok out, arF))
+    (hp : mach_verify.segprod.produce ar0 mf .LinuxX86_64 nb cuts sigs atoms = ok (.Ok out, arF))
     {ri : beamc_core.mach.RegInfo} (hri : BeamcCore.CertCheck.mach.reg_info .LinuxX86_64 = ok ri)
     (c : SegprodTrace.Call mf sigs atoms) (hregs : mach_verify.segprod.regs_of ri = ok c.pB.ri)
     {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}

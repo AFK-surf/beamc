@@ -272,8 +272,9 @@ theorem push_edge_offset {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
 nonzero frame passes `frame_fits`. -/
 theorem produce_frame_ok {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target} {nblocks : Std.Usize}
+    {cuts : Slice (Std.U32 × Std.U32)}
     {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar')) :
+    (h : mach_verify.segprod.produce ar mf target nblocks cuts sigs atoms = ok (.Ok out, ar')) :
     (mf.saved_csr_mask ≠ 0#u8 → mf.frame_size ≠ 0#u32) ∧
     (mf.frame_size ≠ 0#u32 → mach_verify.segprod.frame_fits mf = ok true) := by
   unfold mach_verify.segprod.produce at h
@@ -306,8 +307,9 @@ theorem produce_frame_ok {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 /-- `produce_saved_framed`: a function `produce` accepts that saves CSRs has a frame. -/
 theorem produce_saved_framed {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target} {nblocks : Std.Usize}
+    {cuts : Slice (Std.U32 × Std.U32)}
     {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String} {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar')) :
+    (h : mach_verify.segprod.produce ar mf target nblocks cuts sigs atoms = ok (.Ok out, ar')) :
     mf.saved_csr_mask ≠ 0#u8 → mf.frame_size ≠ 0#u32 :=
   (produce_frame_ok h).1
 

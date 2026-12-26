@@ -6,8 +6,9 @@
 //! on them with this certificate; a wrong or missing certificate only makes core refuse the
 //! function. This is the search the headline census ran (`beamc-bench` `machcut`, its E2
 //! producer path), moved here:
-//! * **cuts**: the entry and every SSA block whose label survives in the final Mach (the
-//!   producer's `cut_labels`);
+//! * **cuts**: the entry and every SSA block whose label survives in the final Mach
+//!   (`every_label`); where that finds no certificate, without the blocks that have one way in
+//!   (`joins_only`), so that what a path has tested still holds in the block it goes on to;
 //! * **contracts**: the values live into the cut block at their register-allocation locations
 //!   (`PhysMachFunction::regalloc`), the entry's parameters at the BEAM argument locations, plus
 //!   the copies the Mach keeps of a pass-through value on every path into a cut;
@@ -876,12 +877,80 @@ fn cut_start_blocks(cut_labels: &[u32], cut_blocks: &[u32], nb: usize) -> R<Vec<
     Ok(cut_blocks.to_vec())
 }
 
-/// The certificate for function `fi` of `low`, whose selected code is `mf`: `Ok(cert)` when
+/// The block labels below `nb` bound in `mf`, each with its op, ascending; block 0's is left out (the
+/// producer always cuts there).
+fn bound_labels(mf: &PhysMachFunction, nb: usize) -> Vec<(u32, usize)> {
+    let mut at: Vec<(u32, usize)> = mf
+        .ops
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| match o {
+            MachOp::Label(l) if *l != 0 && (*l as usize) < nb => Some((*l, i)),
+            _ => None,
+        })
+        .collect();
+    at.sort_unstable();
+    at
+}
+
+/// The entry's cut, one at each of `labels`, and block 0's label (`segprod::produce`'s fresh id) if
+/// it is bound: the list the producer is asked for.
+fn cut_list(mf: &PhysMachFunction, nb: usize, labels: impl Iterator<Item = u32>) -> Vec<(u32, u32)> {
+    let mut cuts = vec![(0, 0)];
+    cuts.extend(labels.map(|l| (l, l)));
+    if mf.ops.iter().any(|o| matches!(o, MachOp::Label(0))) {
+        cuts.push((mf.num_labels.max(nb as u32), 0));
+    }
+    cuts
+}
+
+/// A cut at every bound block label.
+fn every_label(mf: &PhysMachFunction, nb: usize) -> Vec<(u32, u32)> {
+    cut_list(mf, nb, bound_labels(mf, nb).iter().map(|l| l.0))
+}
+
+/// `every_label` without the labels that have one way in (one jump, or the op before) and no jump
+/// back to them. Code is walked once still, as such a label is on the paths of one cut only.
+fn joins_only(mf: &PhysMachFunction, nb: usize) -> Vec<(u32, u32)> {
+    let mut jumps: Vec<(usize, bool)> = vec![(0, false); nb];
+    let labels = bound_labels(mf, nb);
+    for (i, o) in mf.ops.iter().enumerate() {
+        if let MachOp::Jmp { label } | MachOp::Jcc { label, .. } = o {
+            if let Ok(k) = labels.binary_search_by_key(label, |l| l.0) {
+                let j = &mut jumps[*label as usize];
+                j.0 += 1;
+                j.1 |= i > labels[k].1;
+            }
+        }
+    }
+    let falls = |at: usize| at > 0 && !matches!(mf.ops[at - 1], MachOp::Jmp { .. } | MachOp::Ret | MachOp::Trap | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. });
+    let joins = labels.iter().filter(|(l, at)| {
+        let (n, back) = jumps[*l as usize];
+        *at == 0 || back || n + usize::from(falls(*at)) != 1
+    });
+    cut_list(mf, nb, joins.map(|l| l.0))
+}
+
+/// The certificate for function `fi` of `low` (`cert_with_cuts`): with a cut at every block label, or
+/// else only where paths join. The first refusal is the one given.
+pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact]) -> R<Cert> {
+    let nb = low.functions[fi].ssa.blocks.len();
+    let all = every_label(mf, nb);
+    cert_with_cuts(low, fi, mf, &all, sigs, vals).or_else(|why| {
+        let few = joins_only(mf, nb);
+        if few == all {
+            return Err(why);
+        }
+        cert_with_cuts(low, fi, mf, &few, sigs, vals).map_err(|_| why)
+    })
+}
+
+/// The certificate with cuts `want` for function `fi` of `low`, whose selected code is `mf`: `Ok(cert)` when
 /// `check_mach` accepts it on the segments `segprod::produce` makes of `mf` (the segments core
 /// rebuilds itself, `beamc_core::cut_check`); `Err(reason)` otherwise (no certificate is emitted;
 /// core then refuses the function, fail closed). `sigs`: `(nparams, nrets)` of every function of
 /// the selected program.
-pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact]) -> R<Cert> {
+fn cert_with_cuts(low: &LowProgram, fi: usize, mf: &PhysMachFunction, want: &[(u32, u32)], sigs: &[(u32, u32)], vals: &[beamc_core::witness::ValFact]) -> R<Cert> {
     let f = &low.functions[fi].ssa;
     let ri = reg_info(Target::LinuxX86_64);
     if f.blocks.is_empty() {
@@ -896,9 +965,12 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     };
     // Segments: the E2 producer in `beamc-core`, the same call core makes.
     let mut ar = Arena::new();
-    let out = beamc_core::mach_verify::segprod::produce(&mut ar, mf, Target::LinuxX86_64, nb, sigs, &low.atom_table)
+    let out = beamc_core::mach_verify::segprod::produce(&mut ar, mf, Target::LinuxX86_64, nb, want, sigs, &low.atom_table)
         .map_err(|c| String::from(beamc_core::mach_verify::segprod::err_name(c)))?;
     let cut_labels = out.cut_labels;
+    if !want.iter().map(|c| c.0).eq(cut_labels.iter().copied()) {
+        return Err("cut-list".into());
+    }
     // The SSA block each cut starts (the entry and block 0's label after the prologue both
     // start block 0).
     let cut_blocks = cut_start_blocks(&cut_labels, &out.cut_blocks, nb)?;
@@ -1363,7 +1435,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     };
     // Checked as core checks it: on a fresh arena and the producer's segments made there.
     let mut fresh = Arena::new();
-    let again = beamc_core::mach_verify::segprod::produce(&mut fresh, mf, Target::LinuxX86_64, nb, sigs, &low.atom_table)
+    let again = beamc_core::mach_verify::segprod::produce(&mut fresh, mf, Target::LinuxX86_64, nb, want, sigs, &low.atom_table)
         .map_err(|c| String::from(beamc_core::mach_verify::segprod::err_name(c)))?;
     let code = check_mach(&mut fresh, f, vals, &again.segs, &cert, &abi);
     if code == VALID {
