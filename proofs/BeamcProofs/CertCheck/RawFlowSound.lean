@@ -47,6 +47,8 @@ structure RawChecked (f : ssa.SsaFunction) (R : ssa.ValId → Prop) : Prop where
     ∀ u ∈ BeamcProofs.SsaSym.Ext.symOperands ins, ¬ R u
   term : ∀ blk ∈ f.blocks.val, ∀ u ∈ termReads blk.term, ¬ R u
   entry : ∀ blk0, f.blocks.val[0]? = some blk0 → ∀ p ∈ blk0.params.val, ¬ R p
+  reraise : ∀ blk ∈ f.blocks.val, ∀ d a x, .Prim d .ReRaise a x ∈ blk.instrs.val →
+    ∃ t r, a.val = [t, r] ∧ R t ∧ ¬ R r
 
 /-- The array marks exactly the marked ids. -/
 theorem RawChecked.iff {f : ssa.SsaFunction} {R : ssa.ValId → Prop} (c : RawChecked f R) (v : ssa.ValId) :
@@ -88,5 +90,8 @@ theorem RawChecked.flow {f : ssa.SsaFunction} {R : ssa.ValId → Prop} (c : RawC
     rw [c.iff u, c.iff p]
     exact c.edge blk hb tb us tblk he ht q u p hu hp
   entry blk0 h0 p hp r := c.entry blk0 h0 p hp ((c.iff p).mp r)
+  reraise blk hb d a x hi := by
+    obtain ⟨t, r, e, ht, hr⟩ := c.reraise blk hb d a x hi
+    exact ⟨t, r, e, (c.iff t).mpr ht, fun h => hr ((c.iff r).mp h)⟩
 
 end BeamcProofs.CertCheck.RawFlowSound

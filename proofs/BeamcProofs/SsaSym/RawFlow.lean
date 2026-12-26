@@ -21,10 +21,11 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 variable {World : Type}
 
-/-- `a` (memory) and `b` (register) are one raw stack trace, of one class. -/
+/-- `a` (memory) and `b` (register) are one raw stack trace, of one class; `rest` is its addresses, and a failing BIF's
+frame (`MachEv.RawTrace`). -/
 def RawView (mark : Nat) (a b : Option FullVal) : Prop :=
   ∃ cls rest, a = some (.tuple (.atom mark :: .atom (Beam.classAtom cls) :: rest)) ∧
-    b = some (.rawStacktrace cls .nil)
+    b = some (.rawStacktrace cls .nil) ∧ (rest.length = 1 ∨ rest.length = 2)
 
 /-- What the environment says of a register: the same value, or for a marked id a `RawView`. -/
 def RegIs (E : Env) (raw : Prop) (a b : Option FullVal) : Prop :=
@@ -87,6 +88,9 @@ structure RawFlow (f : ssa.SsaFunction) : Prop where
     (RawId f u ↔ RawId f p)
   /-- A parameter of the function is none: a call passes none. -/
   entry : ∀ blk0, f.blocks.val[0]? = some blk0 → ∀ p ∈ blk0.params.val, ¬ RawId f p
+  /-- `ReRaise` reads a raw stack trace, then a reason that is none. -/
+  reraise : ∀ blk ∈ f.blocks.val, ∀ d a x, .Prim d .ReRaise a x ∈ blk.instrs.val →
+    ∃ t r, a.val = [t, r] ∧ RawId f t ∧ ¬ RawId f r
 
 /-- The two exception primitives are effects, or have no recipe: their rows are barriers of their own. -/
 theorem recipe_raw_prim {f : ssa.SsaFunction} {d a : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
@@ -119,22 +123,29 @@ theorem rawId_none {f : ssa.SsaFunction}
 
 /-- **`RawFlow` of a function without `GetException` and `ReRaise`.** -/
 theorem rawFlow_none {f : ssa.SsaFunction}
-    (h : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d a x, ins ≠ .Prim d .GetException a x) : RawFlow f :=
+    (h : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d a x, ins ≠ .Prim d .GetException a x)
+    (h2 : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d a x, ins ≠ .Prim d .ReRaise a x) : RawFlow f :=
   ⟨fun _ _ _ _ _ u _ => rawId_none h u, fun _ _ _ _ _ v _ => rawId_none h v, fun _ _ u _ => rawId_none h u,
     fun _ _ _ _ _ _ _ _ u p _ _ => iff_of_false (rawId_none h u) (rawId_none h p),
-    fun _ _ p _ => rawId_none h p⟩
+    fun _ _ p _ => rawId_none h p, fun _ hb _ _ _ hi => absurd rfl (h2 _ hb _ hi _ _ _)⟩
 
-/-- No row is `GetException`: what a concrete function is checked for. -/
+/-- The row is neither `GetException` nor `ReRaise`: what a concrete function is checked for. -/
 def noGet : ssa.SsaInstr → Bool
   | .Prim _ .GetException _ _ => false
+  | .Prim _ .ReRaise _ _ => false
   | _ => true
 
 theorem rawFlow_noGet {f : ssa.SsaFunction} (h : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, noGet ins = true) :
     RawFlow f :=
-  rawFlow_none fun blk hb ins hi d a x e => by
-    have := h blk hb ins hi
-    rw [e] at this
-    simp [noGet] at this
+  rawFlow_none
+    (fun blk hb ins hi d a x e => by
+      have := h blk hb ins hi
+      rw [e] at this
+      simp [noGet] at this)
+    fun blk hb ins hi d a x e => by
+      have := h blk hb ins hi
+      rw [e] at this
+      simp [noGet] at this
 
 /-! ## A lowered edge, read from the registers -/
 

@@ -783,6 +783,33 @@ theorem raw_instr_ok_spec {ins : Ins} {raw : Slice Bool} (h : certcheck_mach.raw
     | _ => exact key h
   | _ => exact key h
 
+/-- **What `ReRaise` may read**: a marked value, then one that is not. -/
+theorem raw_reraise_spec {d a : alloc.vec.Vec V} {x : Option BeamcCore.Opt.ssa.BlockId} {raw : Slice Bool}
+    (h : certcheck_mach.raw_instr_ok (.Prim d .ReRaise a x) raw = ok true) :
+    ∃ t r, a.val = [t, r] ∧ Marked raw.val t ∧ ¬ Marked raw.val r := by
+  unfold certcheck_mach.raw_instr_ok at h
+  dsimp only at h
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hlen
+  peel_bind h as t with ht
+  peel_bind h as b with hb
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hbt
+  have l2 : a.val.length = 2 := by
+    have e := congrArg UScalar.val hlen
+    simpa using e
+  obtain ⟨hlt, et⟩ := vidx_ok _ _ _ ht
+  obtain ⟨t', r, e⟩ := List.length_eq_two.mp l2
+  have e0 : t = t' := by simpa [e] using et
+  subst e0
+  refine ⟨t, r, e, (is_raw_iff hb).mp hbt, none_raw_spec h 1 r (by simp) ?_⟩
+  rw [deref_val, e]
+  rfl
+
 theorem termUses_eq {t : Trm} {values : alloc.vec.Vec V}
     (hj : ∀ b a, t ≠ .Jump b a) (hb : ∀ c b1 a1 b2 a2, t ≠ .Branch c b1 a1 b2 a2)
     (hs : ∀ v k c d a, t ≠ .Switch v k c d a)
@@ -1031,7 +1058,7 @@ theorem rawFlow_of_ok {f : Fn} {raw : alloc.vec.Vec Bool} (hv : certcheck_mach.r
   obtain ⟨got, sound⟩ := raw_vals_spec hv
   obtain ⟨entry, -, blocks, edges, he, onEdges⟩ := raw_flow_ok_spec h
   rw [deref_val] at entry
-  refine RawChecked.flow (R := Marked raw.val) ⟨?_, sound, ?_, ?_, ?_, entry⟩ uniq
+  refine RawChecked.flow (R := Marked raw.val) ⟨?_, sound, ?_, ?_, ?_, entry, ?_⟩ uniq
   · intro blk hb ds ar x hi v hv
     exact got blk hb _ hi ds ar x v rfl hv (bound blk hb _ hi v (List.mem_of_getElem? hv))
   · intro blk hb tb us tblk hed ht q u p hu hp
@@ -1043,6 +1070,9 @@ theorem rawFlow_of_ok {f : Fn} {raw : alloc.vec.Vec Bool} (hv : certcheck_mach.r
     rwa [deref_val] at this
   · intro blk hb
     have := (raw_block_ok_spec (blocks blk hb)).1
+    rwa [deref_val] at this
+  · intro blk hb d a x hi
+    have := raw_reraise_spec ((raw_block_ok_spec (blocks blk hb)).2 _ hi)
     rwa [deref_val] at this
 
 end BeamcProofs.CertCheck.RawFlowOk
