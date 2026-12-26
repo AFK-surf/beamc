@@ -177,6 +177,22 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       cases exc
       · trivial
       · simp only [LiftF0Compact.F0Emit] at emit
+    case CallBif d m n args exc =>
+      cases exc
+      · trivial
+      · simp only [LiftF0Compact.F0Emit] at emit
+    case Add d l r exc =>
+      cases exc
+      · trivial
+      · simp only [LiftF0Compact.F0Emit] at emit
+    case Sub d l r exc =>
+      cases exc
+      · trivial
+      · simp only [LiftF0Compact.F0Emit] at emit
+    case Mul d l r exc =>
+      cases exc
+      · trivial
+      · simp only [LiftF0Compact.F0Emit] at emit
   · obtain ⟨k, atK⟩ := List.getElem?_of_mem member
     have inside := (List.getElem?_eq_some_iff.mp atK).1
     have termOk := (blocksOk k inside).1
