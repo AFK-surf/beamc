@@ -940,9 +940,11 @@ const _: () = assert!(
 );
 
 /// `R-RT-STACK-LIMIT`: the runtime keeps `stack_limit >= stack_lo + STACK_GUARD`. Below the
-/// limit a certified leaf may use its frame (`mach_verify::cert::STACK_GUARD`, no stack probe),
-/// the entry return address and one runtime-call return address; below those sits `ctx.x_extra`
-/// (`CTX_X_EXTRA_COUNT` words at `stack_lo`). The four add up to the runtime guard exactly.
+/// limit sit the entry return address, one runtime-call return address and the stack that needs no
+/// probe (`mach_verify::cert::STACK_GUARD`): a certified leaf's frame (at most
+/// `LEAF_MAX_FRAME_NO_GROW`) and what the runtime writes below a call's SP (`beamrt_t2_suspend`,
+/// `fast_leaf_direct`). Below those sits `ctx.x_extra` (`CTX_X_EXTRA_COUNT` words at `stack_lo`).
+/// The four add up to the runtime guard exactly.
 #[cfg(not(target_arch = "wasm32"))]
 const _: () = assert!(
     beamc_core::mach_verify::cert::STACK_GUARD as usize + 8 + 8 + abi::CTX_X_EXTRA_COUNT * 8 == STACK_GUARD

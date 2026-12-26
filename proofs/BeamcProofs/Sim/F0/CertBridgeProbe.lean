@@ -313,15 +313,16 @@ theorem probe_ok_true (ar : ArchRel x.a arch) (h : mach_verify.cert.probe_ok x =
 theorem entry_cert_true (ar : ArchRel x.a arch)
     (h : mach_verify.cert.entry_cert x = .ok true) : entryCert (absFx x arch) = true := by
   unfold mach_verify.cert.entry_cert at h
+  simp only [lift, bind_ok] at h
   unfold entryCert
-  by_cases hg : x.frame ≤ mach_verify.cert.STACK_GUARD
+  by_cases hg : x.frame ≤ UScalar.cast .U64 abi_names.native_thunk.LEAF_MAX_FRAME_NO_GROW
   · rw [if_pos hg] at h
     obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
     by_cases ht : b0 = true
     · subst ht
       have e0 : true = entryBody (absFx x arch) 0 := entry_body_ok ar (entry_body_small hb0) hb0
-      have hgv : x.frame.val ≤ stackGuard := by
-        rw [← stack_guard_val]; exact (UScalar.le_equiv _ _).mp hg
+      have hgv : x.frame.val ≤ leafFrameMax := by
+        rw [← leaf_frame_max_val]; exact (UScalar.le_equiv _ _).mp hg
       rw [← e0]; simp [hgv]
     · rw [if_neg ht] at h
       obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h

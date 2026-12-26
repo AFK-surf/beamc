@@ -22,7 +22,7 @@ use crate::abi::{
     encode_atom, encode_small, CTX_OFF_STACK_LIMIT, CTX_OFF_X_EXTRA, CTX_OFF_X_REGS, CTX_X_EXTRA_COUNT,
     CTX_X_MAX_ARGS, CTX_X_REG_COUNT, TERM_NIL, TERM_THE_NON_VALUE,
 };
-use crate::abi_names::native_thunk::NativeThunk;
+use crate::abi_names::native_thunk::{NativeThunk, LEAF_MAX_FRAME_NO_GROW};
 use crate::lower_rt::LowProgram;
 use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, SymRef, A64_CSR, X86_CSR};
 use crate::ssa::{
@@ -263,8 +263,8 @@ pub fn arch_of(t: Target) -> ArchC {
     }
 }
 
-/// `abi.stackGuard` (`abiReal`, `AbiWitness.lean`): the frame a leaf may use without a stack
-/// probe. beamrt keeps `stack_limit >= stack_lo + 20480` and puts `ctx.x_extra` (1920 bytes) at
+/// `abi.stackGuard` (`abiReal`, `AbiWitness.lean`): the stack a function is entered with below
+/// `stack_limit`. beamrt keeps `stack_limit >= stack_lo + 20480` and puts `ctx.x_extra` (1920 bytes) at
 /// `stack_lo`; the entry return address and one runtime-call return address (8 bytes each) also
 /// sit below the limit: 20480 - 1920 - 8 - 8 (asserted in `beamrt::exports`).
 pub const STACK_GUARD: u64 = 18544;
@@ -1994,9 +1994,11 @@ fn entry_loc_ok(fx: &Fx, from: usize, k0: usize, e: LocEntry) -> bool {
     p != Src::None && fx.src_ok(s) && fx.msrc(from, k0, s) == p
 }
 
-/// `EntryCert`: a leaf whose frame is within the guard, or the stack check at ops 0–4.
+/// `EntryCert`: a leaf whose frame is at most `LEAF_MAX_FRAME_NO_GROW`, or the stack check at ops
+/// 0–4. The runtime writes below a call's SP (`beamrt_t2_suspend`, `fast_leaf_direct`), so a leaf
+/// may not use the whole guard (`R-RT-STACK-LIMIT`).
 fn entry_cert(fx: &Fx) -> bool {
-    (fx.frame <= STACK_GUARD && entry_body(fx, 0)) || (probe_ok(fx) && entry_body(fx, 5))
+    (fx.frame <= LEAF_MAX_FRAME_NO_GROW as u64 && entry_body(fx, 0)) || (probe_ok(fx) && entry_body(fx, 5))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3459,8 +3461,9 @@ fn stack_check_at(fx: &Fx, q: usize) -> bool {
 
 /// Reason 114: a function that calls a compiled function checks the stack limit before every
 /// `FrameEnter`, so its callee is entered with the stack guard below it (`EntryInit`'s
-/// `stack_limit`). A function with no such call may run in the guard itself (113). The strict route
-/// checks it in its entry (`entry_cert` / `probe_ok`).
+/// `stack_limit`). A function with no such call may run in the guard itself, with a frame of at most
+/// `LEAF_MAX_FRAME_NO_GROW`: the runtime writes below a call's SP (`R-RT-STACK-LIMIT`). The strict
+/// route checks it in its entry (`entry_cert` / `probe_ok`).
 fn stack_checked(fx: &Fx) -> bool {
     let mut calls = false;
     let mut checked = true;
@@ -3474,7 +3477,11 @@ fn stack_checked(fx: &Fx) -> bool {
         }
         k += 1;
     }
-    !calls || checked
+    if calls || fx.frame > LEAF_MAX_FRAME_NO_GROW as u64 {
+        checked
+    } else {
+        true
+    }
 }
 
 fn is_frame_enter(op: &MachOp) -> bool {
@@ -4446,8 +4453,9 @@ mod struct_tests {
         assert_eq!(framed(alloc::vec![store(0), enter.clone(), MachOp::Trap], 0), Err(112));
         // After the `FrameExit` the depth check refuses it first.
         assert_eq!(framed(alloc::vec![enter, exit, store(0), MachOp::Trap], 0), Err(61));
-        // The largest frame the stack window holds, and the next aligned one.
-        for (frame, want) in [(18552, Ok(())), (18568, Err(113))] {
+        // The largest frame a leaf may enter unchecked, the next aligned one, and the first one past
+        // the stack window.
+        for (frame, want) in [(504, Ok(())), (520, Err(114)), (18552, Err(114)), (18568, Err(113))] {
             let mut m = mf(alloc::vec![MachOp::FrameEnter { frame }, MachOp::Trap], 0);
             m.frame_size = frame;
             assert_eq!(check_func_struct(&p, 0, t, &m).map_err(|e| e.why), want);
