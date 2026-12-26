@@ -399,7 +399,7 @@ def GcCall {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32
 theorem clobAt_call {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
     {atoms : Slice String} (c : Call mf sigs atoms) (g : GcCall c) : ClobAt c.pB c.pA := by
   obtain ⟨pB, arB, op, pos, sp, start, onPath, first, prev, sub, r, pA, arA, sp', onPath', first',
-    prev', sub', atOp, eq⟩ := c
+    prev', sub', na, atOp, eq⟩ := c
   rcases g with ⟨g, kind, ws, hr⟩ | ⟨cond, l, sb, o, ho, hs, hr⟩
   · dsimp only at g hr ⊢
     subst hr
@@ -413,13 +413,7 @@ theorem clobAt_call {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U
     | _ => exact (g : False).elim
   · dsimp only at ho hs hr ⊢
     subst ho hr
-    unfold mach_verify.segprod.one_op at eq
-    simp only at eq
-    obtain ⟨⟨r1, p1, ar1, f1, v1, s1⟩, hy, h1⟩ := (bind_eq_ok _ _ _).mp eq
-    have e := Result.ok_injective h1
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl, -⟩ := e
-    exact jcc_stub_clob hs hy
+    exact jcc_stub_clob hs (BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_na na eq).1
 
 /-- **Clobbers say nothing of the machine**: they are the effect of no move. -/
 theorem stepEffect_clob {A : WArena} {E : WEnv} {R : Reads} {ws : List opt_verify.seg.Write}

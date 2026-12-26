@@ -15,8 +15,7 @@ also takes `LinkedX86`, `ProgData`, `UlensOk` and `AtomNames`; they are no field
 same `P`. `stats_f0` also gives the conclusion of `owes_of` for `P` (`owes_of_data`), so Lean checks that its premises
 are all there.
 
-`Stats` leaves out what those theorems take of a run: the boot state (`Boot`), what the run did so far (`SoFar`), `rest`
-of `steps_owed` (`owes_of` has it from `rt`) and `steps` of `runsOwe_of` (it is `steps_owed`'s conclusion). That `P` has a
+`Stats` leaves out what those theorems take of a run: the boot state (`Boot`), what the run did so far (`SoFar`) and `steps` of `runsOwe_of` (it is `steps_owed`'s conclusion). That `P` has a
 boot state is not shown, so `owes_of_data` says what a run from one owes, not that there is a run.
 The runtime is the model `ThunkReturnLive.runtimeLive`, whose world says only whether the exit signal has been
 fetched, and whose builtins neither read nor change it; what its clauses `FetchLocal` and `F0FetchCommute` ask of
@@ -28,9 +27,9 @@ source functions' checks are evaluated (`CutSrcChecked`).
 
 What the sample does not exercise. It has a tail call of the packed resolver and a cold stub for the yield, but no call
 between compiled functions, no raise, no direct builtin call and no heap allocation: there `CallersStat.calls`,
-`raise`, `BifKeys.key` and `StubStat.roomRegs` hold of no op. It has no `MakeFun`: on a finished image no op is one
-(`RtOps.rt_absurd`). No op takes a literal's address (`noLit_f0`) and no literal has one here (`noAddr_f0`), so
-`FnOwes.takes` and `lits` hold vacuously.
+`raise`, `BifKeys.key` and `StubStat.roomRegs` hold of no op. It has no `MakeFun` either, so `makeFun` holds of no call.
+No op takes a literal's address (`noLit_f0`) and no literal has one here (`noAddr_f0`), so `FnOwes.takes` and `lits` hold
+vacuously.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -52,6 +51,7 @@ open BeamcProofs.RouteB.Checker.GuardPreRun (BifKeys)
 open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
 open BeamcProofs.RouteB.Checker.HopMachOf (SegStat)
 open BeamcProofs.RouteB.Checker.ResolverKey (Keys)
+open BeamcProofs.RouteB.Checker.RtOutMakeFun (MakeFunOk makeFunOk_of_none)
 open BeamcProofs.RouteB.Checker.RtOutRun (BifLink)
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic)
 open BeamcProofs.RouteB.Checker.StubStays (RegsAre)
@@ -167,6 +167,7 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
         rcases fn_cases row with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> rw [e] <;> rfl
       link := linkOk_inst instanceOf_f0.modAtom
         (fun _ n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun) (A.acc g hg)
+        (A.calls g hg)
       lits :=
         { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
           repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
@@ -185,7 +186,9 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
   code : ∃ dep fl, CodeStatic P.prog P.tbl dep fl
   /-- What the certified encoding admits: `owes_of`'s and `walk_of`'s premise `rt`. -/
   rt : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun
+  /-- What the image says of the `MakeFun` calls. The samples have none. -/
+  makeFun : MakeFunOk P abiReal
   callers : CallersStat P
   keys : Keys P unpackMfa exportOf
   bifKeys : BifKeys P
@@ -229,13 +232,14 @@ def rtAdmitted : beamc_core.mach.MachOp → Bool
     | .Raise => true
     | .GrowStack => true
     | .BifCmp => true
+    | .MakeFun => true
     | _ => false
   | _ => true
 
 /-- `Stats.rt` of a program whose ops are all admitted. -/
 theorem rt_of_all {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ ops, rtAdmitted op = true) (g pc : Nat)
     (s : beamc_core.mach.RtSym) (sp : U32) (hop : prog.opAt g pc = some (.CallRt s sp)) :
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp := by
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun := by
   have hop' : (prog.funcs[g]?).bind (·[pc]?) = some (.CallRt s sp) := hop
   obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
   have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
@@ -245,10 +249,31 @@ theorem rt_of_all {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ o
     | exact .inr (.inl rfl)
     | exact .inr (.inr (.inl rfl))
     | exact .inr (.inr (.inr (.inl rfl)))
-    | exact .inr (.inr (.inr (.inr rfl)))
+    | exact .inr (.inr (.inr (.inr (.inl rfl))))
+    | exact .inr (.inr (.inr (.inr (.inr rfl))))
     | simp [rtAdmitted] at ok
 
+/-- Whether an op makes no closure. -/
+def noMakeFun : beamc_core.mach.MachOp → Bool
+  | .CallRt s _ => match s with
+    | .MakeFun => false
+    | _ => true
+  | _ => true
+
+/-- No `MakeFun` call in a program whose ops make no closure. -/
+theorem no_makeFun {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ ops, noMakeFun op = true) (g pc : Nat)
+    (sp : U32) : prog.opAt g pc ≠ some (.CallRt .MakeFun sp) := by
+  intro hop
+  have hop' : (prog.funcs[g]?).bind (·[pc]?) = some (.CallRt .MakeFun sp) := hop
+  obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
+  have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
+  simp [noMakeFun] at ok
+
 theorem rt_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, rtAdmitted op = true := by
+  rw [instanceOf_f0.funcs]
+  decide +kernel
+
+theorem noMakeFun_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, noMakeFun op = true := by
   rw [instanceOf_f0.funcs]
   decide +kernel
 
@@ -268,10 +293,13 @@ theorem stats_of_data {k : Usize}
   obtain ⟨dep, fl, code⟩ := CodeStaticCut.codeStatic_of_cut (World := World) (unpack := unpackMfa)
     (exportOf := iF0.exportOf) h L.funcs L.frame L.mask L.roots L.xret L.flags
   rw [← tbl_f0 runtime] at code
+  have prog := fun cm ma pw => progStat_of (rd := ⟨CutCallers.ulensOf iF0.prog, cm, ma, pw⟩) h L A hp_lowOf idsF0
+    wf_f0 (owes_f0 A) (exports_f0 names) calleeRow_ok
   exact
     { x86 := L.arch
-      prog := fun cm ma pw => progStat_of (rd := ⟨CutCallers.ulensOf iF0.prog, cm, ma, pw⟩) h L A hp_lowOf idsF0
-        wf_f0 (owes_f0 A) (exports_f0 names) calleeRow_ok
+      prog := prog
+      makeFun := makeFunOk_of_none (prog (runData iF0.prog).cm (runData iF0.prog).ma (runData iF0.prog).pw)
+        (no_makeFun noMakeFun_f0)
       code := ⟨dep, fl, code⟩
       rt := rt_of_all rt_f0
       callers := CutCallers.callersStat_of (rd := runData iF0.prog) h L A U
@@ -308,7 +336,7 @@ theorem owes_of_data {k : Usize}
     FollowStub.RunsOwe (progF0 runtime D W) abiReal calleeRow σ0 s0 := by
   have S := stats_of_data h names same still A
   exact CutFollowedProg.owes_of (rd := runData iF0.prog) h (linked_f0 runtime) A (CutCallers.ulensOf_ok iF0.prog)
-    S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.rt s0 σ0 b
+    S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun S.rt s0 σ0 b
     (fetchCommute_of_still still σ0.process.pid stF0.mach.atom_table.val)
 
 end
@@ -324,7 +352,7 @@ theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
         ∀ cert s0 σ0, FollowRun.Boot P abiReal cert s0 σ0 → FollowStub.RunsOwe P abiReal calleeRow σ0 s0 := by
   have names : ThunkReturnLive.runtimeLive.atomNames = stF0.mach.atom_table.val := ComposeWitness.atoms_eq
   obtain ⟨sigs, D, W, -, A⟩ := exists_data h (linked_f0 ThunkReturnLive.runtimeLive) (lowOf stF0) none
-    (by rw [funcs_len3]; decide)
+    (by rw [funcs_len3]; decide) (rt_of_all rt_f0)
   exact ⟨progF0 ThunkReturnLive.runtimeLive D W, _, instanceOf_f0.funcs, funcs_len3,
     stats_of_data h names ThunkReturnLive.runtimeLive_bifStep_outcome ThunkReturnLive.runtimeLive_bifStep_world A,
     owes_of_data h names ThunkReturnLive.runtimeLive_bifStep_outcome ThunkReturnLive.runtimeLive_bifStep_world A⟩

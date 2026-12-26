@@ -5,7 +5,7 @@ import BeamcProofs.RouteB.E2.T14MakeFun
 import BeamcProofs.RouteB.E2.T14MakeFunCall
 
 /-!
-# What a `MakeFun` call did, on the run (`StepOpen.rt` at `MakeFun`; WHOLE-STEP, MAKEFUN-CALL-RUN; LV)
+# What a `MakeFun` call did, on the run (`StepFacts.out` at `MakeFun`; WHOLE-STEP, MAKEFUN-CALL-RUN; LV)
 
 At a `.rtcall` step whose call is `CallRt MakeFun` the machine's row builds a closure over the first x registers, and
 the source, some signal fetches behind, builds the same one at its `MakeFun` row (`makeFun_pair`: the paired barrier's
@@ -18,7 +18,7 @@ row (`BifVals.bar_pair`) and the return of a call that names a safepoint (`BarTg
 Named premise: `MakeFunOk`, what the image says of each accepted call: the source's row for the barrier's function
 builds the closure the machine's row returns. `Top.CutMakeFun.makeFunOk_wprog` proves it at a certified run's program.
 
-No certified image has a `MakeFun` yet (the CUT admission refuses the symbol).
+The consumer is `StepsOwed.steps_owed`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.RtOutMakeFun
@@ -97,7 +97,7 @@ theorem makeFun_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne
   obtain ⟨hp, op, imm, xs, roots, ws, hr⟩ := hands_barrier hc ne (.inl ⟨.MakeFun, n0, hop, .inr trivial⟩)
   have e := c.eq
   rw [hr, hop] at e
-  obtain ⟨nt, r, hnt, hrow, -, -, -, -, an, n, -, -, -, hcase⟩ :=
+  obtain ⟨nt, r, hnt, hrow, -, -, -, -, hrun⟩ :=
     BeamcProofs.RouteB.E2.rt_row_call_ok
       (BeamcProofs.RouteB.E2.one_op_callRt_row (sym := .MakeFun) trivial e).1
   have hnt' : nt = .MakeFun := by
@@ -105,6 +105,7 @@ theorem makeFun_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne
     exact (Result.ok_injective hnt).symm
   subst hnt'
   obtain ⟨hres, -, hbar, -⟩ := BeamcProofs.RouteB.E2.rt_row_makeFun_row hrow
+  obtain ⟨an, n, -, -, -, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
   rcases hcase with ⟨-, -, _, f, -, -, -, xs', ar1, hx, ws', ar2, roots', imm', hcc, hcr, -, ho⟩ | ⟨hprim, -⟩
   swap
   · rw [hres] at hprim
@@ -125,7 +126,8 @@ theorem makeFun_row {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     lift] at ha
   subst ha
   simp [Std.Array.make] at hmem
-  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;> simp_all
+  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
+    simp_all
 
 /-- So the producer takes no check after it. -/
 theorem makeFun_noExc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {q : Usize} {n0 : U32}
@@ -190,6 +192,15 @@ producer accepted. Proved by `Top.CutMakeFun.makeFunOk_wprog`. -/
 def MakeFunOk (P : WProg World) (mabi : MachEv.Abi) : Prop :=
   ∀ g, g < P.nfun → ∀ ci m (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci m = some cl →
     ∀ n0 o, cl.op = .CallRt .MakeFun n0 → cl.r = .Ok o → ∃ f n target, MakeFunSite P mabi g cl o f n target
+
+/-- `MakeFunOk` of a program with no `MakeFun` call. -/
+theorem makeFunOk_of_none {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sigs}
+    (S : ProgStat P mabi row sigs) (no : ∀ g pc sp, P.prog.opAt g pc ≠ some (.CallRt .MakeFun sp)) :
+    MakeFunOk P mabi := by
+  intro g hg _ _ cl _ n0 _ hop _
+  refine absurd ?_ (no g cl.pos.val n0)
+  simp only [MachEv.Prog.opAt, (S.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
+  exact cl.atOp.trans (congrArg some hop)
 
 /-! ## The source's row -/
 
@@ -329,7 +340,8 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps (G.chk ci hs) _ a ha).2 hk)
     rwa [deref_val] at h
   refine ⟨a, imm0, xs, ro, σ1, tr1, b, k, sb, dst, key.2.2, vs, ha,
-    ⟨hk, ⟨cl.pB, _, ar1, arc, cl.arA, rfl, hcc, hcr, gA⟩, noNone, UScalar.cast .U32 cl.pB.ri.cret, ?_,
+    ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_makeFun, ⟨cl.pB, _, ar1, arc, cl.arA, rfl, hcc, hcr, gA⟩, noNone,
+      UScalar.cast .U32 cl.pB.ri.cret, ?_,
       BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop, safe, r.hb, r.hk, r.pc, ty.1, hstep, reads,
     resTy dst rfl ty.1 (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, repr⟩
   refine (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans ?_
@@ -419,7 +431,7 @@ section Run
 variable {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
 
 set_option maxHeartbeats 1000000 in
-/-- **What a `MakeFun` call did** (`StepOpen.rt` there): it returned, the source past its row with the same closure. -/
+/-- **What a `MakeFun` call did** (`StepFacts.out` there): it returned, the source past its row with the same closure. -/
 theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat}
     (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g) (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf)
     (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val) {dep : Nat → Nat → Bool}
@@ -546,7 +558,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BS.noNone
       fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
     rw [x86] at fr
-    exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H fr
+    exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H ha BS.kind BS.col fr
   -- the source's half
   obtain ⟨σ', hs1, land1, pk1, val, -, -⟩ := makeFun_lands (dst := dst) (f := f) hstep safe reads
   refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ fun ent =>

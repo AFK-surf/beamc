@@ -198,10 +198,15 @@ theorem calls {g k : Nat} {f n : U32} (h : prog.opAt g k = some (.CallFunc f n))
   exact m.1
 
 theorem rtCalls {g k : Nat} {s : beamc_core.mach.RtSym} {sp : U32} (h : prog.opAt g k = some (.CallRt s sp)) :
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp := by
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun := by
   have m := op_mem h
   simp [gOps, fOps] at m
   rcases m with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp
+
+theorem noMakeFun (g k : Nat) (sp : U32) : prog.opAt g k ≠ some (.CallRt .MakeFun sp) := by
+  intro h
+  have m := op_mem h
+  simp [gOps, fOps] at m
 
 /-! ## The exports -/
 
@@ -291,7 +296,8 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
             show ((machProg.functions.val[g]?).map (·.mod_atom.val)).getD 0 = (D g).lf.ssa.mod_atom.val
             rw [(A.acc g hg).mf, ← modAtom_of_accepts (A.acc g hg)]
             rfl
-          lit := fun _ _ h => by cases h }
+          lit := fun _ _ h => by cases h
+          noArith := noArith_of_calls (A.calls g hg) }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
@@ -335,7 +341,9 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
   owes_of (rd := runData prog) (names := low.atom_table.val) accepted linked A (CutCallers.ulensOf_ok prog)
     (progStat A) ⟨Nat.le_refl _, fun i n h => (atomNames i n h).symm⟩ (bifKeys_of linked A rfl atomNames)
     (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl atomNames)
-    bifLink (fun _ _ _ _ h => rtCalls h) s0 σ0 b Runtime.arrivalWitness_fetchCommute
+    bifLink
+    (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noMakeFun)
+    (fun _ _ _ _ h => rtCalls h) s0 σ0 b Runtime.arrivalWitness_fetchCommute
 
 end Owes
 
@@ -522,7 +530,7 @@ theorem raise_followed :
         (gSsa.blocks.val[1]?).bind (·.instrs.val[0]?) = some (.Line 3#u32)) ∧
       (∀ j < 10, FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true j) = .next [] (RaiseSrc.S true (j + 1))) ∧
       FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true 10) = .done [.evExit exc] (.exited exc) := by
-  obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked ssaProg none pos
+  obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked ssaProg none pos fun _ _ _ _ h => rtCalls h
   have X : CutWholeBoot.BootX (P D W) abiReal (certCut low ssaProg) :=
     CutWholeBootOf.bootX_cutCtxOf (P D W) _ ssaProg none (fun _ _ => rfl) A.acc linked.arch rfl rfl rfl rfl
       (fun g hg => (owes A g hg).ver) (fun g hg => (owes A g hg).fits)

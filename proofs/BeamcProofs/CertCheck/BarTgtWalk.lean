@@ -18,7 +18,7 @@ import BeamcProofs.CertCheck.SlotAddrNoVal
 `barTgt_walk` proves `EventStep.BarTgt` at a `Barrier` event of an accepted path from the machine's half (`BarMach`: the
 zones, the registers no result is in, one function `g` that moves every root's word) and the returned word (`retW`: a
 `Term` value's word, in a return register, or `THE_NON_VALUE` of a call that raised, where the path names the results,
-`ResNamed`; the value map after is `excVn`'s). It is `StepOpen.resume`'s `tgt` (`RouteB/Checker/StepsOwed.lean`), so of
+`ResNamed`; the value map after is `excVn`'s). It is `StepFacts.resume`'s `tgt` (`RouteB/Checker/StepsOwed.lean`), so of
 `StepsOwe.step`; RULES BAR-TGT, BAR-RES-REPR.
 
 * `barrier_base`: a barrier's run field by field, from the boundary's base to the state after;
@@ -427,6 +427,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     (sia2 : InArena (ar2, st2)) {stp : opt_verify.seg.SymStep} {op' : U32} {imm' : alloc.vec.Vec U64}
     {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hstp : X.segs.val[ci.val].steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op' imm' args' ro)
+    (hcol' : certcheck_mach.barrier_collects op' = ok true)
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
@@ -457,7 +458,15 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
   obtain ⟨nny, nn2⟩ := BeamcProofs.CertCheck.NoNewValue.event_noNew R hA ct hlt ht hpc hsg hi hte
   have nnY2 : NoNewVal (wArena y.1) (wArena ar2) :=
     BeamcProofs.CertCheck.NoNewValue.NoNewVal.trans nny nn2 (wArena_prefix pre2)
-  have hcol := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi hstp hk
+  have hcol : certcheck_mach.barrier_collects op = ok true := by
+    rw [← BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi hstp hk]
+    exact hcol'
+  have colS : ∀ stp1, X.segs.val[ci.val].steps.val[step.val]? = some stp1 → ∀ op1 imm1 args1 roots1,
+      stp1.kind = .Barrier op1 imm1 args1 roots1 → certcheck_mach.barrier_collects op1 = ok true := by
+    intro stp1 h1 op1 imm1 args1 roots1 k1
+    rw [← Option.some.inj (hstp.symm.trans h1), hk] at k1
+    cases k1
+    exact hcol'
   -- the state the walk stops in
   have ss := BeamcProofs.CertCheck.CallMove.stop_sstep R hi
   have hterms : st.terms = y.2.1.terms := ss.1.2.2.2.2.2.2.2.1
@@ -538,7 +547,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
   have onlyR2 : ∀ {stp'}, X.segs.val[ci.val].steps.val[step.val]? = some stp' → OnlyRets rets stp'.writes.val :=
     fun h => by rw [← Option.some.inj (hstp.symm.trans h)]; exact onlyR
   refine ⟨fzOf ar ar1 st2 R', cPrem_of_parts bp ⟨valsVal, fzNew_of _ _ _ _,
-    BeamcProofs.CertCheck.CutEndLabel.barrierEv_collects hi, ?_, ?_⟩⟩
+    colS, ?_, ?_⟩⟩
   · -- the collection
     intro stp' ws cc arA stA stN v st3 run op1 imm1 args1 roots1 sv hk1 hsv hgb
     have es : stp' = stp := Option.some.inj (run.1.symm.trans hstp)
@@ -704,7 +713,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
       have hg := run.2.1
       rw [es, hk] at hg
       exact BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_barrier hg
-        (BeamcProofs.CertCheck.CutEndLabel.barrierEv_collects hi stp hstp _ _ _ _ hk) out run.2.2.2.2.2.2.2.2.2.1
+        hcol' out run.2.2.2.2.2.2.2.2.2.1
     have pn := coh
     obtain ⟨-, -, -, -, E0, ρ0, φ0, -, -, -, -, -, -, -, -, -, -, pn, -⟩ := pn
     have M' : BarMach X σt σt' R R' eC' (CutEnvV X eC pin ma Zn npin y psT) (alloc.vec.Vec.deref ro) stp' ar st st2
@@ -770,6 +779,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
     (sia2 : InArena (ar2, st2)) {stp : opt_verify.seg.SymStep} {op' : U32} {imm' : alloc.vec.Vec U64}
     {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hstp : X.segs.val[ci.val].steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op' imm' args' ro)
+    (hcol' : certcheck_mach.barrier_collects op' = ok true)
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
@@ -794,7 +804,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
   rw [pwE] at vo
   obtain ⟨Zn', M⟩ := mach Zn npin hz
   rw [hRR] at retW
-  obtain ⟨fz, h⟩ := barPrem_walk gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk pre chk s8 off sees memOpen
+  obtain ⟨fz, h⟩ := barPrem_walk gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
     hRR hH onlyR retW resTy coh0.1 pf0 al0 vo coh M
