@@ -111,15 +111,17 @@ theorem none_raw_spec {vs : Slice V} {start : Usize} {raw : Slice Bool}
       peel_bind step as i2 with hi
       ok_inj step
       obtain ⟨e1, e2⟩ := step
-      refine ⟨by rw [← e2]; exact add1_ok _ _ hi, fun hb v hv' => ?_⟩
+      refine ⟨by rw [← e2]; exact add1_ok _ _ hi, fun hb => ?_⟩
       rw [← e1] at hb
       subst hb
-      obtain ⟨hlt, ev⟩ := sidx_ok _ _ _ hv
-      rw [List.getElem?_eq_getElem hlt, ← ev] at hv'
-      obtain rfl := Option.some.inj hv'
       cases r with
-      | true => exact absurd (show false = true from Result.ok_injective h2) (by decide)
-      | false => exact ⟨Result.ok_injective h2, fun m => absurd ((is_raw_iff hr).mpr m) (by decide)⟩
+      | true => exact absurd (Result.ok_injective (show ok false = ok true from h2)) (by decide)
+      | false =>
+        refine ⟨Result.ok_injective (show ok a = ok true from h2), fun v hv' m => ?_⟩
+        obtain ⟨hlt, ev⟩ := sidx_ok _ _ _ hv
+        rw [List.getElem?_eq_getElem hlt, ← ev] at hv'
+        rw [← Option.some.inj hv'] at m
+        exact absurd ((is_raw_iff hr).mpr m) (by decide)
     · ok_inj step
   case hd1 =>
     intro a i r step hr
@@ -209,7 +211,7 @@ theorem raw_def_spec {f : Fn} {blk : BeamcCore.Opt.ssa.SsaBlock} (hb : blk ∈ f
           have := List.getElem?_eq_getElem h2
           rw [← ev] at this
           simpa using this
-        have only : ∀ ds' ar' x' (v : V), (.Prim ds .GetException ar x : Ins) = .Prim ds' .GetException ar' x' →
+        have thatVi : ∀ ds' ar' x' (v : V), (.Prim ds .GetException ar x : Ins) = .Prim ds' .GetException ar' x' →
             ds'.val[2]? = some v → v = vi := by
           intro ds' ar' x' v e hv'
           cases e
@@ -222,12 +224,12 @@ theorem raw_def_spec {f : Fn} {blk : BeamcCore.Opt.ssa.SsaBlock} (hb : blk ∈ f
           rw [cast_val h3] at hlt hset
           rw [← Result.ok_injective h, hset]
           refine ⟨.set hlt fun _ => .get hb hi gv, fun ds' ar' x' v e hv' _ => ?_⟩
-          rw [only ds' ar' x' v e hv']
+          rw [thatVi ds' ar' x' v e hv']
           exact marked_set hlt
         · rename_i hge
           rw [← Result.ok_injective h]
           refine ⟨.refl f _, fun ds' ar' x' v e hv' hn => ?_⟩
-          rw [only ds' ar' x' v e hv', ← cast_val h1] at hn
+          rw [thatVi ds' ar' x' v e hv', ← cast_val h1] at hn
           exact absurd hn (Nat.not_lt.mpr (vec_ge hge))
       · rename_i hge
         rw [← Result.ok_injective h]
@@ -547,6 +549,7 @@ theorem raw_pass_grow {f : Fn} {e : Edge} (he : IsEdge f e) {raw raw' : alloc.ve
                 rw [← h3.1]
                 exact .refl f _
               · peel_bind h3 as ⟨_, back⟩ with hback
+                change ok (back true, true) = ok (r3, g3) at h3
                 ok_inj h3
                 obtain ⟨hlt, hset⟩ := vec_index_mut_ok hback
                 have hset : (back true).val = r1.val.set p.val true := hset true
@@ -638,6 +641,7 @@ theorem close_grow {f : Fn} {edges : alloc.vec.Vec Edge} (he : ∀ e ∈ edges.v
     try dsimp only at step
     split at step
     · peel_bind step as ⟨r3, g3⟩ with h3
+      change ok (cont (r3, g3)) = ok (cont (r2, g2)) at step
       ok_inj step
       rw [← step.1]
       exact inv.trans (pass_all_grow he h3)
@@ -647,7 +651,8 @@ theorem close_grow {f : Fn} {edges : alloc.vec.Vec Edge} (he : ∀ e ∈ edges.v
     unfold certcheck_mach.raw_vals_loop1.body at step
     try dsimp only at step
     split at step
-    · peel_bind step as ⟨_, _⟩
+    · peel_bind step as ⟨r3, g3⟩
+      change ok (cont (r3, g3)) = ok (done r) at step
       ok_inj step
     · ok_inj step
       rw [← step]
@@ -823,9 +828,10 @@ theorem raw_term_ok_spec {t : Trm} {raw : Slice Bool} (h : certcheck_mach.raw_te
       ok (decide (¬ b = true))) = ok true → ∀ u ∈ [c], ¬ Marked raw.val u := by
     intro c h
     peel_bind h as b with hb
-    intro u hu
-    obtain rfl := List.mem_singleton.mp hu
-    exact fun m => of_decide_eq_true (Result.ok_injective h) ((is_raw_iff hb).mpr m)
+    have nb : ¬ b = true := of_decide_eq_true (Result.ok_injective h)
+    intro u hu m
+    rw [List.mem_singleton.mp hu] at m
+    exact nb ((is_raw_iff hb).mpr m)
   unfold certcheck_mach.raw_term_ok at h
   cases t with
   | Jump b a => exact fun _ hu => absurd hu List.not_mem_nil
@@ -840,7 +846,7 @@ theorem raw_block_ok_spec {f : Fn} {b : BeamcCore.Opt.ssa.SsaBlock} {raw : Slice
   unfold certcheck_mach.raw_block_ok at h
   peel_bind h as ok1 with h1
   unfold certcheck_mach.raw_block_ok_loop at h
-  obtain ⟨rfl, all⟩ := all_loop (P := fun k => ∀ ins, b.instrs.val[k]? = some ins →
+  have over_all := all_loop (P := fun k => ∀ ins, b.instrs.val[k]? = some ins →
     certcheck_mach.raw_instr_ok ins raw = ok true) (n := b.instrs.val.length) ?hc5 ?hd5 h
   case hc5 =>
     intro a i r j step
@@ -883,7 +889,8 @@ theorem raw_block_ok_spec {f : Fn} {b : BeamcCore.Opt.ssa.SsaBlock} {raw : Slice
     · rename_i hge
       ok_inj step
       exact ⟨step.trans hr, vec_ge hge⟩
-  · refine ⟨raw_term_ok_spec h1, fun ins hi => ?_⟩
+  · obtain ⟨rfl, all⟩ := over_all
+    refine ⟨raw_term_ok_spec h1, fun ins hi => ?_⟩
     obtain ⟨k, hk⟩ := List.getElem?_of_mem hi
     exact all k (by simp) (List.getElem?_eq_some_iff.mp hk).1 ins hk
 
@@ -902,7 +909,7 @@ theorem raw_flow_ok_spec {f : Fn} {raw : Slice Bool} (h : certcheck_mach.raw_flo
   peel_bind h as ok3 with h3
   peel_bind h as edges with he
   unfold certcheck_mach.raw_flow_ok_loop1 at h
-  obtain ⟨rfl, onEdges⟩ := all_loop (P := fun k => ∀ e, edges.val[k]? = some e →
+  have over_onEdges := all_loop (P := fun k => ∀ e, edges.val[k]? = some e →
     certcheck_mach.raw_edge_ok f e raw = ok true) (n := edges.val.length) ?hc6 ?hd6 h
   case hc6 =>
     intro a i r j step
@@ -943,8 +950,9 @@ theorem raw_flow_ok_spec {f : Fn} {raw : Slice Bool} (h : certcheck_mach.raw_flo
     · rename_i hge
       ok_inj step
       exact ⟨step.trans hr, vec_ge hge⟩
-  · unfold certcheck_mach.raw_flow_ok_loop0 at h3
-    obtain ⟨rfl, onBlocks⟩ := all_loop (P := fun k => ∀ blk, f.blocks.val[k]? = some blk →
+  · obtain ⟨rfl, onEdges⟩ := over_onEdges
+    unfold certcheck_mach.raw_flow_ok_loop0 at h3
+    have over_onBlocks := all_loop (P := fun k => ∀ blk, f.blocks.val[k]? = some blk →
       certcheck_mach.raw_block_ok f blk raw = ok true) (n := f.blocks.val.length) ?hc7 ?hd7 h3
     case hc7 =>
       intro a i r j step
@@ -985,12 +993,13 @@ theorem raw_flow_ok_spec {f : Fn} {raw : Slice Bool} (h : certcheck_mach.raw_flo
       · rename_i hge
         ok_inj step
         exact ⟨step.trans hr, vec_ge hge⟩
-    · have hb : b1 = false := by
+    · obtain ⟨rfl, onBlocks⟩ := over_onBlocks
+      have hb : b1 = false := by
         cases b1 with
         | false => rfl
-        | true => exact absurd (show false = true from Result.ok_injective h2) (by decide)
+        | true => exact absurd (Result.ok_injective (show ok false = ok true from h2)) (by decide)
       subst hb
-      obtain rfl : ok1 = true := Result.ok_injective h2
+      obtain rfl : ok1 = true := Result.ok_injective (show ok ok1 = ok true from h2)
       refine ⟨fun blk0 h0 => ?_, hb1, fun blk hb => ?_, edges, he, fun e hin => ?_⟩
       · split at h1
         · rename_i hemp
