@@ -519,10 +519,6 @@ A port that ends `normal`, however it ends, tells the linked processes that trap
 - **The program's first process** gets `{'EXIT', Port, normal}` without trapping exits, unless it closed the port itself with `port_close/1`. OTP runs a program's entry (`erl -s`, `-run`) in a process that traps exits; beamrt's first process does not, so that the failure of a linked process ends the program. Programs that read an input port to its end, such as CLBG's `regexredux`, wait for the message.
 - **A command with data that is no iodata** is dropped with `badsig`; OTP also logs `Bad value on output port`.
 
-## A message after a timeout
-
-When the timer of a `receive ... after T` is over and a message arrives before the process has run again, beamrt looks at the message first, and takes it if it matches. OTP 29.1.2 takes the `after` branch and leaves the message in the queue. **Known difference:** a program cannot tell it from a message that arrived a moment sooner (`a_message_goes_before_a_timer_that_is_over`).
-
 ## Busy ports on the Wasm reactor
 
 A reactor host port is busy when the host answers `HOST_BUSY` (`docs/wasm-host-contract.md`).

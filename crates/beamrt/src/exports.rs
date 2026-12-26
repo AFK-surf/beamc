@@ -2082,31 +2082,31 @@ crate::os_thunk!(
     beamrt_recv_remove => recv_remove_impl; (ctx: *mut ProcessCtx)
 );
 
-/// Receive timeout term → milliseconds (-1 = infinity).
+/// Receive timeout term → milliseconds (-1 = infinity). A term `PrimOp::CheckTimeout` refuses waits for ever,
+/// as in the SSA's `RecvWait` (`FullSsa.waitValue`); compiled code raises before it waits on one.
 fn timeout_ms(t: Eterm) -> i64 {
     if t.0 == NON_VALUE || t == crate::atom!("infinity") {
         return -1;
     }
     match t.as_small() {
-        Some(v) if v >= 0 => v,
+        Some(v) if (0..=0xFFFF_FFFF).contains(&v) => v,
         _ => -1,
     }
 }
 
-extern "C" fn recv_wait_impl(ctx: *mut ProcessCtx, timeout: u64, ignore_msgs: u64) -> u64 {
+extern "C" fn recv_wait_impl(ctx: *mut ProcessCtx, timeout: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    match scheduler::recv_wait_body(p, timeout_ms(Eterm(timeout)), ignore_msgs != 0) {
+    match scheduler::recv_wait_body(p, timeout_ms(Eterm(timeout))) {
         BLOCK => BLOCK,
         1 => 0,
         _ => 1,
     }
 }
 crate::blocking_thunk!(
-    /// `beamrt_recv_wait(ctx, Timeout, IgnoreMsgs)`: suspends until a new message arrives
-    /// (returns 0: examine it, unless `IgnoreMsgs != 0` for clauseless `receive after T`) or until
+    /// `beamrt_recv_wait(ctx, Timeout)`: suspends until a new message arrives (returns 0) or until
     /// `Timeout` (a small number of milliseconds, `infinity`, or THE_NON_VALUE for none) expires
     /// (returns 1, scan reset: take the `after` branch).
-    beamrt_recv_wait, beamrt_recv_wait_legacy => recv_wait_impl; (ctx: *mut ProcessCtx, timeout: u64, ignore_msgs: u64)
+    beamrt_recv_wait, beamrt_recv_wait_legacy => recv_wait_impl; (ctx: *mut ProcessCtx, timeout: u64)
 );
 
 extern "C" fn marker_reserve_impl(ctx: *mut ProcessCtx) -> u64 {
@@ -4197,5 +4197,28 @@ mod restart_sp_tests {
         // The return address is `beamrt_call_xentry`'s call: the boot return (`entryRet`).
         let base = crate::asm_ctx::beamrt_call_xentry as *const () as usize;
         assert!(ra > base && ra < base + 64, "ra {ra:#x} base {base:#x}");
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+
+    /// The durations of `RowSem.recvWait`: `timeoutValue` where the source accepts the term, else for ever.
+    #[test]
+    fn a_wait_has_the_sources_duration_or_none() {
+        let max = 0xFFFF_FFFF;
+        for v in [0, 1, 300, max] {
+            assert_eq!(timeout_ms(Eterm::small(v)), v);
+        }
+        for t in [
+            Eterm::small(-1),
+            Eterm::small(max + 1),
+            crate::atom!("infinity"),
+            crate::atom!("ok"),
+            Eterm(NON_VALUE),
+        ] {
+            assert_eq!(timeout_ms(t), -1);
+        }
     }
 }

@@ -17,7 +17,7 @@ cone, so stage proofs can import it alone; this file adds the native hop and the
 
 * **Scheduler resumption.** `resumeStep step` resumes a blocked run at once: a
   `.blocked trace next` step becomes `.next trace next`. `next` is the suspended state; stepping it
-  again re-polls the runtime (`Runtime.wait` from the updated world: one more fetch),
+  again re-polls the runtime (`Runtime.waitIn` from the updated process: one more look),
   which is what the scheduler does when it resumes the process. A run of `resumeStep` therefore
   covers a process's whole life: wait, wake up on a message, continue.
 * **One shape for every hop: `RankedSimulation`.** A state relation such that every target step

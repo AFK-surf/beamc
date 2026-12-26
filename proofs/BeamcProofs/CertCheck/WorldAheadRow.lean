@@ -26,9 +26,10 @@ variable {World : Type}
 
 /-- `MailboxW.ctl` of the source's mailbox. -/
 def ctlOf (mb : Mailbox) :
-    List (Nat × Bool) × Nat × Nat × Nat × Nat × Option (Nat × Bool) × List ReceiveMarker :=
+    List (Nat × Bool) × Nat × Nat × Nat × Nat × Option (Nat × Bool) × List ReceiveMarker ×
+      Option Nat :=
   (mb.messages.map fun m => (m.id, m.priority), mb.nextMessage, mb.nextMarker, mb.priorityCursor,
-    mb.ordinaryCursor, mb.peeked.map fun m => (m.id, m.priority), mb.markers)
+    mb.ordinaryCursor, mb.peeked.map fun m => (m.id, m.priority), mb.markers, mb.since)
 
 theorem msgs_iff {h : HeapView} : ∀ {ws : List MsgW} {ms : List Message},
     List.Forall₂ (MsgRepr h) ws ms ↔
@@ -46,19 +47,19 @@ theorem MboxRepr.iff {h : HeapView} {mbw : MailboxW} {mb : Mailbox} :
     MboxRepr h mbw mb ↔
       mbw.ctl = ctlOf mb ∧ List.Forall₂ (FullRepr h) mbw.words (mb.messages.map (·.value)) := by
   constructor
-  · rintro ⟨m, a, b, c, d, e, f⟩
+  · rintro ⟨m, a, b, c, d, e, f, g⟩
     obtain ⟨m1, m2⟩ := msgs_iff.mp m
-    exact ⟨by simp only [MailboxW.ctl, ctlOf, m1, a, b, c, d, e, f], m2⟩
+    exact ⟨by simp only [MailboxW.ctl, ctlOf, m1, a, b, c, d, e, f, g], m2⟩
   · rintro ⟨c, w⟩
     simp only [MailboxW.ctl, ctlOf, Prod.mk.injEq] at c
-    obtain ⟨m1, a, b, c, d, e, f⟩ := c
-    exact ⟨msgs_iff.mpr ⟨m1, w⟩, a, b, c, d, e, f⟩
+    obtain ⟨m1, a, b, c, d, e, f, g⟩ := c
+    exact ⟨msgs_iff.mpr ⟨m1, w⟩, a, b, c, d, e, f, g⟩
 
 theorem enqueue_ctl {mbw : MailboxW} {mb : Mailbox} (c : mbw.ctl = ctlOf mb) (p : Bool) (w : BitVec 64)
     (v : FullVal) : (mbw.enqueue p w).ctl = ctlOf (mb.enqueue p v) := by
   simp only [MailboxW.ctl, ctlOf, Prod.mk.injEq] at c
-  obtain ⟨m1, a, b, c, d, e, f⟩ := c
-  cases p <;> simp [MailboxW.ctl, ctlOf, MailboxW.enqueue, Mailbox.enqueue, m1, a, b, c, d, e, f]
+  obtain ⟨m1, a, b, c, d, e, f, g⟩ := c
+  cases p <;> simp [MailboxW.ctl, ctlOf, MailboxW.enqueue, Mailbox.enqueue, m1, a, b, c, d, e, f, g]
 
 theorem arrive_ctl {h : HeapView} : ∀ {msgs : List (Bool × FullVal)} {ws : List (BitVec 64)}
     {mbw : MailboxW} {mb : Mailbox}, List.Forall₂ (FullRepr h) ws (msgs.map (·.2)) →
