@@ -6538,8 +6538,10 @@ mod tests {
                 assert!(!released_by(proc, &|p| {
                     bif(p, "monitor", &[crate::atom!("time_offset"), crate::atom!("clock_service")]);
                 }));
-                assert!(!released_by(proc, &|p| bif(p, "send", &[other, Eterm::OK])));
+                // The link before the message: `other` ends with its first message, and a link to a process
+                // that has ended is a `noproc` exit, which ends this one.
                 assert!(!released_by(proc, &|p| bif(p, "link", &[other])));
+                assert!(!released_by(proc, &|p| bif(p, "send", &[other, Eterm::OK])));
             },
             SpawnOpts::default(),
         );
