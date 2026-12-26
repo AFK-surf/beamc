@@ -158,7 +158,8 @@ theorem callInd_window {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g)
     rw [hcr] at ne
     simpa using ne
   refine ⟨j, by omega, by omega,
-    ⟨⟨by rw [f0, p0]; exact hcal, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩, fun ht => ?_⟩
+    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩, fun ht
+      => ?_⟩
   -- a tail call's fourth op is a `FrameExit`
   exfalso
   obtain ⟨q', hq', ht⟩ := ht
@@ -184,7 +185,7 @@ theorem cmpRI_after {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf
   obtain ⟨j, hj, f0, p0⟩ := pred_at (p := q0.val) h0 hz (hin.le (Nat.le_succ i)) (edge_running (τ.step i hin)) hf
     (hp.trans hpos) (by simp [MachEv.AbiTable.calleeAt, o]) (fun _ h => by rw [o] at h; cases h)
     (fun h => by rw [h.1] at hcal; cases hcal)
-  refine ⟨j, hj, by rw [f0, p0]; exact hcal, q0, p0, .inl ?_⟩
+  refine ⟨j, hj, ⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, q0, p0, .inl ?_⟩
   rw [f0]
   exact resolver_call_at_congr ok'.pb.2 hres
 

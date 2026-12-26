@@ -94,7 +94,8 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
         ∃ vs, ArgsRepr (heapView P.arch P.prog s) ((List.range n.val).map fun i => xWord mabi s i) vs := by
   obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
   obtain ⟨_, _, _, -, -, ⟨hctx, -⟩, -, -, -, tp⟩ := id hb
-  obtain ⟨hs, c, I, hc, hcop, hp, hseen, -, -⟩ := current_rt tp (by rw [F.prog]; exact hop)
+  obtain ⟨hs, c, I, hc, hcop, hp, hseen, -, -⟩ :=
+    current_rt (sym := .MakeFun) (k := k0) tp (by nofun) (by rw [F.prog]; exact hop)
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
@@ -120,7 +121,9 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
   -- the source is at its row
   obtain ⟨σ1, tr1, -, -, -, md, -, safe, arms⟩ :=
     bar_pair (Reads.ofState s.m) CutStepGlue.gcGrows hA ht hpc hs hi hte
-      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six))) hb hseen fa nnv
+      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six)))
+      (fun e => absurd (e.symm.trans (hopE.trans six)) (by
+        unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
       (argWord := fun j => xWord mabi s j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words A.xr A.hoff hxw hres nn fa.1

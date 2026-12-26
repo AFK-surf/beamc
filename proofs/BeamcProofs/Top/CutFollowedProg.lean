@@ -237,7 +237,7 @@ theorem walk_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t
     (O : RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0) :
     (∀ dep fl, RunGuard.CodeStatic E.prog E.tbl dep fl →
       ∀ t, ReachFromM MachEv.Arch.x86 abiReal E.prog E.tbl E.runtime s0 t → t.outcome = .running →
-        RunGuard.WalkFacts E.prog E.tbl dep unpack t) ∧
+        RunGuard.WalkFacts E.prog E.tbl dep t) ∧
     ∀ t, ReachFromM MachEv.Arch.x86 abiReal E.prog E.tbl E.runtime s0 t →
       MachEv.LandingVal MachEv.Arch.x86 abiReal E.prog t := by
   have S0 : ProgStat (wprog E p t mach'.functions.val.length D W rd) abiReal row ssigs := S rd.cm rd.ma rd.pw
@@ -251,7 +251,7 @@ theorem walk_of (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t
   · obtain ⟨k, tr, h⟩ := ht
     exact GuardRun.walkFacts_run (Reads.ofState s0.m) S ulens hne hX hcert b O
       (fun g hg => MoveStatOf.moveStat_of L A hg) cs x86 (fun g hg => (StubStatOf.mfIn_of L A hg).frame)
-      (StubRun.stubStore_of S0 x86) K (GuardPreRun.guardPre_of b S0 x86 K BK (RtOps.rtPre_of b S0 x86 rt)) (path h) run
+      (StubRun.stubStore_of S0 x86) (GuardPreRun.guardPre_of b S0 x86 K BK (RtOps.rtPre_of b S0 x86 rt)) (path h) run
   · obtain ⟨k, tr, h⟩ := ht
     have l : MachEv.LandingVal E.arch abiReal E.prog t :=
       GuardRun.landing_run (Reads.ofState s0.m) S ulens hne hX hcert b O (path h)
@@ -339,7 +339,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
   have K := KeysOf.keys_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
     (directBifKey obj) addrOf).prog)
     (exportOf := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).exportOf)
-    A rfl names
+    A rfl names (CutGuardX86.xentries_inst cs cert cut enc)
   have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
       runtime lowered (certCut st.low (lowOf st)) (fun process => runtime.F0FetchCommute process.pid link.names)
       (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
