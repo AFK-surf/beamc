@@ -2,7 +2,7 @@ import BeamcProofs.Top.LiftTypedRun
 
 /-! # The source machine keeps its registers typed
 
-`typed_reachable`: from a clean entry at an exported function, every state the folded source reaches holds
+`typed_reachable`: from a clean entry at a function of the tables, every state the folded source reaches holds
 registers of the analysed types (`LiftTypedRun.Held`), in the running frame and in every saved caller. Two premises
 are left, and `LiftMarkedBif.typed_of_shape` proves both: `Fits` (the program is plain bytecode and its functions
 have good ranges) and `MarkedReturns` (a BIF call that the analysis marks returns on operands of the analysed type).
@@ -636,14 +636,15 @@ theorem typed_step (fits : Fits real) (marked : MarkedReturns runtime real) {s :
     · exact .inl (Option.some.inj (fetched.symm.trans landing))
     · exact .inr (Option.some.inj (fetched.symm.trans landing))
 
-/-- The registers are typed in a clean entry at an exported function. -/
-theorem typed_entry (fits : Fits real) {entry : State World} (clean : LiftCleanEntry.CleanEntry entry) {f a pc : Nat}
-    (exported : real.folded.tables.exports entry.frame.point.modAtom f a = .function pc)
-    (starts : entry.frame.point.pc = pc) : StateHeld (Held real) entry := by
+/-- The registers are typed in a clean entry at a function of the tables. -/
+theorem typed_entry (fits : Fits real) {entry : State World} (clean : LiftCleanEntry.CleanEntry entry)
+    (tabled : LiftCleanEntry.TabledEntry real.folded entry) : StateHeld (Held real) entry := by
   have free : Free (Held real) entry.frame.point := by
-    have there := (tables_free fits).exported _ _ _ pc exported
-    rw [← starts] at there
-    exact there
+    rcases tabled with ⟨f, a, exported⟩ | ⟨i, e, found, starts⟩
+    · exact (tables_free fits).exported _ _ _ _ exported
+    · have there := (tables_free fits).closures _ _ _ found
+      rw [starts] at there
+      exact there
   refine ⟨⟨fun h member => ?_, fun saved member => ?_⟩, free _, fun _ => free⟩
   · rw [clean.handlers] at member
     cases member
@@ -670,16 +671,14 @@ theorem typed_steps (fits : Fits real) (marked : MarkedReturns runtime real) {s 
     · cases same
     · cases same
 
-/-- **Every state the folded source reaches from a clean entry at an exported function has typed registers**, across
-suspensions too. -/
+/-- **Every state the folded source reaches from a clean entry at a function of the tables has typed registers**,
+across suspensions too. -/
 theorem typed_reachable (fits : Fits real) (marked : MarkedReturns runtime real) {entry s : State World}
-    (clean : LiftCleanEntry.CleanEntry entry) {f a pc : Nat}
-    (exported : real.folded.tables.exports entry.frame.point.modAtom f a = .function pc)
-    (starts : entry.frame.point.pc = pc)
+    (clean : LiftCleanEntry.CleanEntry entry) (tabled : LiftCleanEntry.TabledEntry real.folded entry)
     (reached : BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable
       (resumeStep (LiftGuard.sourceStep runtime real.folded)) entry s) : StateHeld (Held real) s := by
   obtain ⟨_, run⟩ := reached
-  exact typed_steps fits marked run (clean.caughtInv real.folded) (typed_entry fits clean exported starts)
+  exact typed_steps fits marked run (clean.caughtInv real.folded) (typed_entry fits clean tabled)
 
 end
 

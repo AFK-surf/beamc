@@ -172,7 +172,9 @@ theorem nativeMachEv_x86_cut {World : Type} {obj : Image}
       NativeMachEvConclFor (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model
         .LinuxX86_64 st img obj bootRet literals
         (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr)
-        (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) :=
+        (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj))
+        (StartX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr)
+          model.runtime literals bootRet) :=
   nativeMachEv_x86_enc certified_cutMode run (selFactsX86_of_cut run sel) (litKinds_of_cutRun run)
     (aheadX86_of_guardRuns guard) heapAhead booted agrees boots marks thunks
     litRun arr

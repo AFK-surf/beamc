@@ -138,8 +138,7 @@ theorem placed_marked (p : PlacedAt runtime core real lifted folded entry s t op
   have fold := p.setting.fold
   subst fold
   have fits : Fits real := ⟨p.shape.toPlainBytecode, p.shape.ranges⟩
-  obtain ⟨f, a, exported⟩ := p.exported
-  have held := typed_reachable fits marked p.clean exported rfl p.reached
+  have held := typed_reachable fits marked p.clean p.exported p.reached
   have fetched : real.folded.fetch s.frame.point = some (.reference (.exec prim srcs dsts fail)) := by
     rw [p.fetched, is]
   obtain ⟨P, spot, good⟩ := held.regs (by rw [fetched]; exact Option.some_ne_none _)
