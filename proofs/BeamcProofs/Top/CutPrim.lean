@@ -11,8 +11,8 @@ every `CallRt Prim` the producer accepted:
   linked program's table has that descriptor's code there. The second half is the premise `PrimsLinked`
   (PRIM-OF-IMAGE), which `PrimOfImage.primsLinked_inst` proves at a finished encoding;
 * the count argument is the count the producer read (`count_before_value_straight`);
-* the check the producer asked after the call leads into a propagation code (`PropCodeOf.code_of_check`), of a length the
-  run has.
+* the check the producer asked after the call leads into a propagation code (`PropCodeOf.code_of_check`), of a length
+  the run has.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -25,7 +25,8 @@ open BeamcProofs.CertCheck.StructProg (ProgStruct)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.PropCodeOf (code_of_check)
 open BeamcProofs.RouteB.Checker.RtOutPrim (PrimOk)
-open BeamcProofs.RouteB.E2 (LineRun Straight arg_of_ri count_before_value_straight lineRun_env lineRun_keeps prim_desc_before_sound straight_cons)
+open BeamcProofs.RouteB.E2 (LineRun Straight arg_of_ri count_before_value_straight lineRun_env lineRun_keeps
+  prim_desc_before_sound straight_cons)
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg
 open BeamcProofs.Top.CutPropCode (codeFacts_of)
@@ -40,7 +41,8 @@ theorem machStep_primDesc {ops : List beamc_core.mach.MachOp} {m m' : MState} {d
 straight-line run into `pos` from the `PrimDesc` it found. -/
 theorem prim_desc_before_value {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize} {r : U8}
     {pk : U32 × alloc.vec.Vec U64} (h : mach_verify.segprod.prim_desc_before mf pos r = ok (some pk)) :
-    ∃ j l pd, j < pos.val ∧ Straight mf.ops.val j pos.val ∧ mf.ops.val[j]? = some (.PrimDesc r l) ∧ mf.prims.val[l.val]? = some pd ∧
+    ∃ j l pd, j < pos.val ∧ Straight mf.ops.val j pos.val ∧ mf.ops.val[j]? = some (.PrimDesc r l) ∧
+      mf.prims.val[l.val]? = some pd ∧
       encode.prim_key pd = ok pk ∧ ∀ st, LineRun mf.ops.val st j pos.val →
         (st pos.val).regs r.val = (st pos.val).env.prims l := by
   obtain ⟨j, l, pd, hj, hop, hpd, hkey, nw⟩ := prim_desc_before_sound h
@@ -54,12 +56,13 @@ theorem prim_desc_before_value {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos 
   exact (lineRun_keeps d (run.mono (Nat.le_succ j)) nw).trans s
 
 /-- **The linked program has the selected program's primitives** (PRIM-OF-IMAGE, `PrimOfImage.primsLinked_inst`): the
-word a function loads for a descriptor `l` it uses names, in the image's primitive table, the code `encode.prim_key` gives that
-descriptor. -/
+word a function loads for a descriptor `l` it uses names, in the image's primitive table, the code `encode.prim_key`
+gives that descriptor. -/
 def PrimsLinked (prog : MachEv.Prog) (mach' : BeamcCore.Mach.mach.PhysMachProgram) : Prop :=
   ∀ (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction), mach'.functions.val[g]? = some mf →
     ∀ (j : Nat) (d : U8) (l : U32), mf.ops.val[j]? = some (.PrimDesc d l) →
-      ∀ pd (code : U32) (key : alloc.vec.Vec U64), mf.prims.val[l.val]? = some pd → encode.prim_key pd = ok (code, key) →
+      ∀ pd (code : U32) (key : alloc.vec.Vec U64), mf.prims.val[l.val]? = some pd →
+        encode.prim_key pd = ok (code, key) →
         prog.primOf ((prog.consts g).prims l).toNat = some code.val
 
 variable {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}

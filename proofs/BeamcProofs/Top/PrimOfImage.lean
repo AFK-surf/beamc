@@ -14,6 +14,7 @@ import BeamcProofs.Top.ProgOfImageInstX86
 `primsLinked_inst`: at a finished encoding (`EncodedRunX86`), the word a function loads for a primitive descriptor it
 uses names, in the finished image's primitive table, the code `encode.prim_key` gives that descriptor. This is the
 premise `CutPrim.primOk_wprog` takes.
+
 * The certified validator checked every `PrimDesc` site against the witness's id and the row it names
   (`VerifyPrimRowX86.layout_prim_row`), in the table `walk_bases` found.
 * The literal check read the same table and found its rows inside it, behind the export header (`check_prims_ok`).
@@ -374,7 +375,8 @@ theorem rdLe32_congr {r r' : List Std.U8} {q : Nat} (h : ∀ i, q ≤ i → i < 
     h (q + 3) (by omega) (by omega)]
 
 /-- **A row of the finished image's primitive table is the encoding's**: with the table at `[a, b)` of `out`'s
-`.rodata`, `v` rows in it and the export header before it, row `id` of the finished image has the code `out` has there. -/
+`.rodata`, `v` rows in it and the export header before it, row `id` of the finished image has the code `out` has
+there. -/
 theorem programPrims_final {out final : encode.CompiledProgram} {off a b : Std.Usize}
     {tail : Slice Std.U8} {lf : Bool}
     (hsym : final.symbols = out.symbols)
