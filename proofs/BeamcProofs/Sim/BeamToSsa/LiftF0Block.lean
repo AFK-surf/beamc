@@ -1,4 +1,4 @@
-import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
+import BeamcProofs.Sim.BeamToSsa.LiftF0EmitData
 import BeamcProofs.Sim.BeamToSsa.LiftHandlerOrigin
 
 /-! One block of an F0 function: its instructions keep F0 rows, its fall-through
@@ -72,7 +72,7 @@ theorem line_op_true {op : U16} (h : ssa.program.line_op op = ok true) : LineOp 
 
 /-- The block-0 facts the lifter's block loop needs. -/
 structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (input : LiftInput) (state : FnLift) (b : Usize) : Prop where
-  code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins
+  code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins
   calls : CallsDirect direct made input
   zero : ∀ x, state.ssa_of.val[0]? = some x → x.val = avoid
   others : ∀ (k : Nat) x, 1 ≤ k → state.ssa_of.val[k]? = some x → x ≠ ssa.program.NONE → x.val ≠ avoid
@@ -87,16 +87,22 @@ structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (
     state.bend.val[0]? = some q → p.val < i → i < q.val → input.m.code.val[i]? = some ins →
     (i < n → LineOp ins.opcode) ∧ (ins.opcode = 2#u16 → i ≤ n)
 
-/-- No admitted opcode opens or closes a handler (`try` / `catch` and their ends): an opcode-only
-fact, `decide` on each admitted opcode. -/
-theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) :
+/-- No accepted opcode opens or closes a handler (`try` / `catch` and their ends): an opcode-only
+fact, `decide` on each accepted opcode. -/
+theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) :
     LiftEffectFields.handlerOpcode ins.opcode = false := by
+  rcases h with h | ⟨mem, _⟩
+  swap
+  · simp only [LiftAdmit.wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;>
+      rw [e] <;> decide
   rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
 
-/-- The only admitted line annotation is `line` (153). -/
-theorem admitted_line {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) (line : LineOp ins.opcode) :
+/-- The only accepted line annotation is `line` (153). -/
+theorem admitted_line {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) (line : LineOp ins.opcode) :
     ins.opcode = 153#u16 := by
   simp only [LineOp, beam.opcodes.OP_LINE, beam.opcodes.OP_EXECUTABLE_LINE, beam.opcodes.OP_DEBUG_LINE] at line
+  replace h : LiftAdmit.Admitted ins := h.admitted (by rcases line with l | l | l <;> rw [l] <;> decide)
   rcases line with l | l | l
   · exact l
   all_goals
@@ -106,7 +112,7 @@ theorem admitted_line {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) (line 
 
 /-- An F0 instruction opens or closes no handler: the dispatcher keeps the handler stack. -/
 theorem f0_keeps_stack {state after : FnLift} {input : LiftInput} {index block : Usize}
-    {out : core.result.Result Usize CompileError} (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins)
+    {out : core.result.Result Usize CompileError} (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
     (run : FnLift.lift_instr state input index block = ok (out, after)) : after.hstack = state.hstack := by
   have run' := run
   unfold FnLift.lift_instr at run'

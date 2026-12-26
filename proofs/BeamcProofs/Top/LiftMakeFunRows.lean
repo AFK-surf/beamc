@@ -174,7 +174,7 @@ theorem callsMade_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : Bea
     have := (DecodeProj.first_untabled_module_ok ht tge k hk).1
     rwa [(List.getElem?_eq_some_iff.mp atModule).2] at this
   -- the instruction's shape
-  have f0 := Narrow.narrow_instr_true ((modules m mMem).1 ins mem)
+  have f0 := (Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).admitted_at op (by decide)
   obtain ⟨i', r, l', argsEq, _⟩ := f0.makeFun op
   rw [argsEq] at at0 at2
   simp only [List.getElem?_cons_zero, Option.some.injEq] at at0

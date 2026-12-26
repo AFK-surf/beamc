@@ -1,0 +1,110 @@
+import BeamcProofs.Sim.BeamToSsa.LiftAdmit
+import BeamcProofs.Frontend.DecodeShapeKinds
+
+/-! **The data and test opcodes the certified build accepts beside the admission table.** The opcodes
+that build or read a tuple or a list cell and the one-term tests (`ssa::program::data_opcode`) take
+any operand `beam::validate` accepts, typed registers, literals and big integers too, so they have no
+entry of `LiftAdmit.admittedSpecs`, whose operands are F0 operands. What the certified build needs of
+them is one projection per opcode (`Top/DecodeProjData.lean`, `projects_wide`) and one emitter case
+(`LiftF0EmitData.lean`, `emits_wide`), both for any operands of the shapes below; the lift hop is the
+general one (`Top/LiftHopGeneral.lean`).
+
+`Certified` is what `check_narrow` gives of every instruction (`Top/Narrow.lean`,
+`narrow_instr_true`). -/
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftAdmit
+
+open Aeneas Aeneas.Std beamc_core
+open BeamcCore.Lift
+
+/-- The shape every decoded instruction of the opcode has. -/
+def anyShape (_ : beam.BeamInstr) : Prop := True
+
+/-- A branch to a real label. -/
+def failShape (ins : beam.BeamInstr) : Prop := ∀ l, ins.args.val[0]? = some (.Label l) → l.val ≠ 0
+
+/-- `test_arity` 58 `Fail Src Arity` branches to a real label and its arity fits `u32`. -/
+def testArityShape (ins : beam.BeamInstr) : Prop :=
+  failShape ins ∧ ∀ n, ins.args.val[2]? = some (.Unsigned n) → n.val ≤ U32.max
+
+/-- The elements of `put_tuple2` are sources (the validator only checks that they are a list). -/
+def putTupleShape (ins : beam.BeamInstr) : Prop :=
+  ∀ dst values, ins.args.val = [dst, .List values] → ∀ a ∈ values.val, Frontend.IsSource a
+
+/-- The opcodes of `ssa::program::data_opcode`: the type tests, `test_arity` 58, `is_tagged_tuple`
+159, `get_list` 65, `get_tuple_element` 66, `put_list` 69, `get_hd` 162, `get_tl` 163 and
+`put_tuple2` 164. -/
+def wideOps : List U16 :=
+  [45#u16, 46#u16, 47#u16, 48#u16, 49#u16, 50#u16, 51#u16, 52#u16, 53#u16, 55#u16, 56#u16, 57#u16,
+    77#u16, 114#u16, 129#u16, 58#u16, 159#u16, 65#u16, 66#u16, 69#u16, 162#u16, 163#u16, 164#u16]
+
+/-- `wideOps` as numbers. -/
+def wideOpcodes : List Nat :=
+  [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 58, 159, 65, 66, 69, 162, 163, 164]
+
+/-- What `ssa::program::data_narrow` checks of an opcode's operands. -/
+def wideShape (op : Nat) : beam.BeamInstr → Prop :=
+  if op = 48 ∨ op = 52 ∨ op = 56 ∨ op = 57 then failShape
+  else if op = 58 then testArityShape
+  else if op = 164 then putTupleShape
+  else anyShape
+
+theorem wide_val {op : U16} (mem : op ∈ wideOps) : op.val ∈ wideOpcodes := by
+  simp only [wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
+
+theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps := by
+  have lit : ∀ {x : U16}, x ∈ wideOps → op.val = x.val → op ∈ wideOps := fun inside same => by
+    rwa [UScalar.eq_of_val_eq same]
+  simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with h | h | h | h | h | h | h | h | h | h | h | h |
+    h | h | h | h | h | h | h | h | h | h | h
+  · exact lit (x := 45#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 46#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 47#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 48#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 49#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 50#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 51#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 52#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 53#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 55#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 56#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 57#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 77#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 114#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 129#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 58#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 159#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 65#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 66#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 69#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 162#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 163#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 164#u16) (by simp [wideOps]) (by simp [h])
+
+/-- **An instruction the certified build accepts**: an admitted one, or a data or test instruction
+with its shape. -/
+def Certified (ins : beam.BeamInstr) : Prop :=
+  Admitted ins ∨ (ins.opcode ∈ wideOps ∧ wideShape ins.opcode.val ins)
+
+namespace Certified
+
+variable {ins : beam.BeamInstr}
+
+/-- An accepted instruction of another opcode is admitted. -/
+theorem admitted (h : Certified ins) (out : ins.opcode ∉ wideOps) : Admitted ins :=
+  h.resolve_right fun wide => out wide.1
+
+/-- The same, at a named opcode. -/
+theorem admitted_at (h : Certified ins) {op : U16} (is : ins.opcode = op) (out : op ∉ wideOps) : Admitted ins :=
+  h.admitted (by rw [is]; exact out)
+
+theorem opcode_mem (h : Certified ins) :
+    ins.opcode.val ∈ admittedSpecs.map OpSpec.opcode ∨ ins.opcode.val ∈ wideOpcodes :=
+  h.imp Admitted.opcode_mem fun wide => wide_val wide.1
+
+end Certified
+
+end BeamcProofs.Sim.BeamToSsa.LiftAdmit
