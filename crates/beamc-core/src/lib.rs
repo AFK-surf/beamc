@@ -881,13 +881,14 @@ mod certified_build_tests {
         assert_eq!(hit.len(), 1, "{:?}", r.functions);
         assert!(hit[0] & ssa::NARROW_FN_LITERAL != 0, "{:?}", r.functions);
         // A `bif1` naming the module's own export (`BIF-IMPORT`): `NARROW_FN_BIF`. The lifted
-        // program is f0's, so only the bytecode checks see it; the opcode is outside the
-        // allowlist too, so `check_narrow` refuses it either way.
+        // program is f0's, so only the bytecode checks see it; the opcode is admitted, so
+        // `check_narrow` refuses it for the import.
         let mut own = prog.clone();
         let own_import = own_export_import(&mut own.modules[0]);
         let code = &mut own.modules[0].code;
         code[k] = bif1(own_import);
-        assert!(ssa::program::check_narrow(&own, &core_ssa, true).is_err());
+        let refused = ssa::program::check_narrow(&own, &core_ssa, true).unwrap_err();
+        assert!(alloc::format!("{refused:?}").contains("whose import is not a BIF"), "{refused:?}");
         let r = ssa::narrow_report(&own, &core_ssa);
         let hit: alloc::vec::Vec<u8> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.1).collect();
         assert_eq!(hit.len(), 1, "{:?}", r.functions);
@@ -1110,6 +1111,24 @@ mod certified_build_tests {
             c.code[k].args[0] = beam::BeamArg::Unsigned(a + 1);
         }
         assert!(!ssa::program::tables_narrow(&c));
+        // A `bif0` of an import other than `erlang:self/0` and `erlang:node/0`.
+        let mut b = m.clone();
+        let atom = b.atoms.len() as u32;
+        for text in ["erlang", "self", "node", "make_ref"] {
+            b.atoms.push(alloc::string::String::from(text));
+        }
+        let import = b.imports.len() as u64;
+        for (fun_atom, arity) in [(1, 0), (2, 0), (3, 0), (1, 1)] {
+            b.imports.push(beam::ImportEntry { mod_atom: atom, fun_atom: atom + fun_atom, arity });
+        }
+        for (index, narrow) in [(0, true), (1, true), (2, false), (3, false), (4, false)] {
+            let mut called = b.clone();
+            called.code.push(beam::BeamInstr {
+                opcode: beam::opcodes::OP_BIF0,
+                args: alloc::vec![beam::BeamArg::Unsigned(import + index), beam::BeamArg::XReg(0)],
+            });
+            assert_eq!(ssa::program::tables_narrow(&called), narrow, "import {index}");
+        }
         // An export naming an atom past the table.
         let mut x = m.clone();
         x.exports[0].fun_atom = x.atoms.len() as u32;

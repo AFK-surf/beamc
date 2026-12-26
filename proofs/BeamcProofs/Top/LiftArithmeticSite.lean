@@ -520,7 +520,7 @@ theorem arithmetic_outcome (gc : Bool)
   obtain ⟨⟨chosenState, chosen⟩, choose, emitRun⟩ := (bind_eq_ok _ _ _).mp emitRun
   obtain ⟨row, made, emitRun⟩ := (bind_eq_ok _ _ _).mp emitRun
   obtain ⟨emitted, emit, write⟩ := (bind_eq_ok _ _ _).mp emitRun
-  obtain rfl := LiftB0Bif.select_state choose
+  obtain rfl := LiftF0Rows.select_state choose
   -- the same import
   have wide : ids.val.length = 2 := by
     rw [LiftF0Rows.read_list_length _ _ _ _ _ readRun ids rfl, operandsVal]; rfl

@@ -149,6 +149,7 @@ theorem narrow : DecodeProj.TablesNarrow beamModule where
     rcases fits with ⟨ha, hi⟩ | ⟨ha, hi⟩
     · exact ⟨⟨6#u32, 7#u32, 1#u32⟩, by rw [hi]; rfl, by rw [ha]; rfl⟩
     · exact ⟨⟨6#u32, 7#u32, 2#u32⟩, by rw [hi]; rfl, by rw [ha]; rfl⟩
+  bif0 := fun ins inside op => absurd op (absent (n := 9) (by rw [ops_eq]; decide) inside)
   makeFunFits := fun ins inside op => absurd op (absent (n := 171) (by rw [ops_eq]; decide) inside)
   exportAtoms := by
     rw [exports, atoms]
