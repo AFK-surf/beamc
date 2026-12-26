@@ -65,6 +65,7 @@ def prog : Prog where
   modAtom := fun _ => 0
   bifOfKey := fun _ => none
   atomName := fun _ => ""
+  bifFirst := fun _ _ _ => False
   nparams := fun _ => 0
 
 def tbl : AbiTable W := abiTable Arch.x86 (fun _ => none) (fun _ => none) (fun _ _ _ => none)

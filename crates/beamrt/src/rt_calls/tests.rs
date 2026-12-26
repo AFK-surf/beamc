@@ -1357,6 +1357,8 @@ fn builtins_answer_through_the_thunks() {
             let index = bif::lookup(crate::atom::atom(module), crate::atom::atom(name), args.len()).unwrap();
             let _ = bif::call(p, index, args);
         }
+        // A dynamic call runs a builtin only by the program's own atoms (`bif::gate_by_name`).
+        crate::atom::link_known();
         for (module, name, args, answers) in cases {
             let arity = args.len();
             // Compiled code reaches the others by name alone.

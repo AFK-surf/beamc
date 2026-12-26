@@ -88,6 +88,7 @@ def progW : Prog where
   modAtom _ := 0
   bifOfKey _ := some (0, 1, 1)
   atomName n := if n = 0 then "erlang" else "monotonic_time"
+  bifFirst := fun _ _ _ => False
   nparams _ := 0
 
 def pidW : EntityId := ⟨0, 0, 0, 0⟩

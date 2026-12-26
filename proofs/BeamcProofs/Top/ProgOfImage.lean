@@ -1,6 +1,7 @@
 import BeamcProofs.Top.ThunkReturn
 import BeamcProofs.Top.MachEvInst
 import BeamcProofs.Top.DirectBifKey
+import BeamcProofs.Sim.BeamToSsa.BifFirst
 
 /-!
 # The `MachEv` programs an object describes (owner K2, ruling V5 12-13 03:32)
@@ -96,6 +97,9 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : ConstAr
   /-- The atom count is within the object's atom table (`RowSem.termCmp` names atoms only below
   it; Fable P1-1 on #1762). -/
   atomCount : prog.atomCount ≤ obj.atoms.length
+  /-- The BIF-first names are the compiler's predicate (`resolves_to_bif` or a closed-world
+  override) over the object's atom table: what `LoadsImage.bifTable` reads of the linkage. -/
+  bifFirst : prog.bifFirst = BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN obj.atoms
   /-- The constant area is the loaded one (INST-LITERALS). -/
   literals : prog.literals = literals
   /-- The entry activation returns to the boot landing. -/

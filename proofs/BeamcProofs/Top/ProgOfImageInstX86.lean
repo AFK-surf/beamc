@@ -675,7 +675,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (encAddr_lt out addrs g k)
   refine
     { table := ?_, stackRoots := ?_, frameSize := ?_, csrMask := ?_, walked := ?_, atomName := ?_,
-      atomCount := ?_,
+      atomCount := ?_, bifFirst := ?_,
       literals := rfl,
       entryRet := rfl, funcCount := ?_, funcAt := ?_, modAtom := ?_, bifOfKey := hbif,
       xret := ?_, funIndexAt := fun g => ?_ }
@@ -753,6 +753,11 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
   · show st.mach.atom_table.val.length ≤ obj.atoms.length
     rw [hat]
     simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hatoms, hatab]
+  · have names : st.mach.atom_table.val = obj.atoms := by
+      rw [hat]
+      simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hatoms, hatab]
+    show BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN st.mach.atom_table.val = _
+    rw [names]
   · show (st.mach.functions.val.map (·.ops.val)).length = obj.funcs.length
     rw [hfu']; simp [hflen]
   · intro g e he
