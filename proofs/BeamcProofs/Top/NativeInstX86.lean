@@ -77,6 +77,7 @@ noncomputable def instX86 (st : Stages) (img : Image) (out : encode.CompiledProg
       bifOfKey := bifOfKey
       atomName := fun n => st.mach.atom_table.val.getD n ""
       atomCount := st.mach.atom_table.val.length
+      bifFirst := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN st.mach.atom_table.val
       nparams := fun g => ((st.mach.functions.val[g]?).map (·.nparams.val)).getD 0
       denseTables := machDenseTables st.mach.functions.val
       funIndexAt := img.funIndexOf }

@@ -140,6 +140,9 @@ theorem instanceOf_f0 : InstanceOf .LinuxX86_64 stF0 imgF0 iF0 where
   atomCount := by
     show objF0.atoms.length = _
     rw [atoms_eq]
+  bifFirst := by
+    show BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN objF0.atoms = _
+    rw [atoms_eq]
   bifOfKey := by
     show directBifKey objF0 = _
     funext k; unfold directBifKey; rw [atoms_eq]

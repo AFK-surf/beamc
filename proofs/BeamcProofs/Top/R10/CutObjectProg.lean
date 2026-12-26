@@ -57,6 +57,7 @@ noncomputable def progR10 : Prog where
   bifOfKey := directBifKey objR10
   atomName := fun n => objR10.atoms.getD n ""
   atomCount := objR10.atoms.length
+  bifFirst := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN objR10.atoms
   nparams g := ((machR.functions.val[g]?).map (·.nparams.val)).getD 0
 
 /-- The runtime table `ProgOfImage.table` names for `objR10`. -/
@@ -129,6 +130,7 @@ theorem progOfImage_r10 (W : Type) :
     cases hnone
   atomName _ := rfl
   atomCount := Nat.le_refl _
+  bifFirst := rfl
   literals := rfl
   entryRet := rfl
   funcCount := by decide +kernel
