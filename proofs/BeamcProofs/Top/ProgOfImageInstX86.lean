@@ -662,7 +662,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     ProgOfImage Arch.x86 obj literals bootRet
       (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).prog
       ((instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).tbl W) := by
-  obtain ⟨-, hsm, hent, hat, -, -, -, hfu, hxr, -, -, hlf, -⟩ := hdrv
+  obtain ⟨-, hsm, hent, hat, -, -, -, hfu, hxr, -, -, hlf, hpr, -⟩ := hdrv
   obtain ⟨hflen, hatab, hmod⟩ := layout_tables h
   have hrets := rets_at_call ht h hw
   have hsm' : ∀ pc, obj.stackMap pc = stackMapOf out pc := by
@@ -678,7 +678,11 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       atomCount := ?_,
       literals := rfl,
       entryRet := rfl, funcCount := ?_, funcAt := ?_, modAtom := ?_, bifOfKey := hbif,
-      xret := ?_, funIndexAt := fun g => ?_ }
+      xret := ?_, funIndexAt := fun g => ?_,
+      primOf := fun w => by
+        show (Image.ofProgram final).primOf w = obj.primOf w
+        unfold Image.primOf
+        rw [hpr] }
   · rw [hent]; rfl
   · intro g k e hsc he
     obtain ⟨f, op, sp, hf, hop, hsp, hne, hcs, -⟩ := safepointCall_op (W := W) hsc

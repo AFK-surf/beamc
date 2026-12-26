@@ -112,6 +112,9 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : ConstAr
   `beamrt_make_fun` gives a closure of that x-entry (`program::local_fun`) and `beamrt_apply_fun`
   resolves it by (`RowSem.makeFun` / `applyFun` read it as `Prog.funIndexAt`). -/
   funIndexAt : ∀ g, prog.funIndexAt g = obj.funIndexOf g
+  /-- The primitive of a descriptor word is the object's (PRIM-OF-IMAGE): the code of that row of its
+  `beamc_prim_table`, which beamrt loads and indexes by the word (`prim.rs` `descriptor`; `RowSem.prim`). -/
+  primOf : ∀ w, prog.primOf w = obj.primOf w
   /-- The direct-BIF keys as beamrt reads them (INST-BIFKEY). -/
   bifOfKey : prog.bifOfKey = directBifKey obj
   /-- `beamc_xret`, where an `apply` the runtime ran returns to. -/

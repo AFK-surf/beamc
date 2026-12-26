@@ -276,6 +276,7 @@ theorem progLam_image : ProgOfImage Arch.x86 objF0Lam (litsOf objF0Lam.lambdaCod
     · simp at h
   modAtom := fun _ => rfl
   funIndexAt := fun _ => rfl
+  primOf := fun _ => rfl
   bifOfKey := rfl
   xret := rfl
 

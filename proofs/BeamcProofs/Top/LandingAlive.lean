@@ -152,6 +152,9 @@ theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm) {sem : RowSem} {s :
     have kept := arr.sendKeepsExit s.proc.world s.proc.pid dest msg
     rw [step] at kept
     exact kept.trans hw
+  | prim =>
+    obtain ⟨-, rfl, -⟩ := h
+    exact hw
   | unmodeled => exact h.elim
 
 /-- **A runtime call returns with no exit fetched**, for every row but `RecvPeek`'s. -/
