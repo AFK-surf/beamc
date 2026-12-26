@@ -73,9 +73,90 @@ fn main() {
                     Ok(Err(e)) => (-1, 0, e),
                     Err(_) => (-2, 0, "panic".into()),
                 };
-                let ok = if code == VALID as i32 { "accept" } else { "refuse" };
-                writeln!(out.lock().unwrap(), "{i}\t{}:{}/{}\t{n}\t{ok}\t{code}\t{cuts}\t{:.1}\t{}\t{search}\t{check}", at[f.mod_atom as usize], at[f.fun_atom as usize], f.arity, t0.elapsed().as_secs_f64(), v.replace(['\t', '\n'], " ")).unwrap();
+                let flow = if code == VALID as i32 { raw_flow(f) } else { "-".into() };
+                let ok = if flow.starts_with("accept") { "accept" } else { "refuse" };
+                writeln!(out.lock().unwrap(), "{i}\t{}:{}/{}\t{n}\t{ok}\t{code}\t{cuts}\t{:.1}\t{}\t{search}\t{check}\t{flow}", at[f.mod_atom as usize], at[f.fun_atom as usize], f.arity, t0.elapsed().as_secs_f64(), v.replace(['\t', '\n'], " ")).unwrap();
             }).unwrap();
         }
     });
+}
+
+/// Where the raw stack trace (the third result of `GetException`) of `f` goes: "accept" when only
+/// `ReRaise` reads it, and `ReRaise` reads nothing else as its trace.
+fn raw_flow(f: &beamc_core::ssa::SsaFunction) -> String {
+    use beamc_core::ssa::{PrimOp, SsaInstr, SsaTerm};
+    let mut edges: Vec<(usize, &Vec<beamc_core::ssa::ValId>)> = Vec::new();
+    let mut raw: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    for b in &f.blocks {
+        for i in &b.instrs {
+            if let SsaInstr::Prim { op: PrimOp::GetException, dsts, .. } = i {
+                raw.insert(dsts[2].0);
+            }
+        }
+        match &b.term {
+            SsaTerm::Jump { target, args } => edges.push((target.0 as usize, args)),
+            SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
+                edges.push((then_bb.0 as usize, then_args));
+                edges.push((else_bb.0 as usize, else_args));
+            }
+            SsaTerm::Switch { cases, default, default_args, .. } => {
+                for c in cases {
+                    edges.push((c.target.0 as usize, &c.args));
+                }
+                edges.push((default.0 as usize, default_args));
+            }
+            _ => {}
+        }
+    }
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (t, args) in &edges {
+            for (p, a) in f.blocks[*t].params.iter().zip(args.iter()) {
+                grew |= raw.contains(&a.0) && raw.insert(p.0);
+            }
+        }
+    }
+    for (t, args) in &edges {
+        for (p, a) in f.blocks[*t].params.iter().zip(args.iter()) {
+            if raw.contains(&p.0) && !raw.contains(&a.0) {
+                return "raw:mixed-param".into();
+            }
+        }
+    }
+    let mut reraise = false;
+    for b in &f.blocks {
+        for i in &b.instrs {
+            let mut uses = Vec::new();
+            beamc_core::ssa::verify::instr_uses(i, &mut uses);
+            let from = match i {
+                SsaInstr::Prim { op: PrimOp::ReRaise, args, .. } => {
+                    reraise = true;
+                    if !raw.contains(&args[0].0) {
+                        return "raw:reraise-of-other".into();
+                    }
+                    1
+                }
+                _ => 0,
+            };
+            if uses[from..].iter().any(|u| raw.contains(&u.0)) {
+                let k = format!("{i:?}");
+                return format!("raw:used-by-{}", k.split([' ', '{', '(']).next().unwrap_or("?"));
+            }
+        }
+        let mut uses = Vec::new();
+        match &b.term {
+            SsaTerm::Jump { .. } => {}
+            SsaTerm::Branch { cond, .. } => uses.push(*cond),
+            SsaTerm::Switch { val, .. } => uses.push(*val),
+            t => beamc_core::ssa::verify::term_uses(t, &mut uses),
+        }
+        if uses.iter().any(|u| raw.contains(&u.0)) {
+            return "raw:leaves-by-terminator".into();
+        }
+    }
+    if !raw.is_empty() {
+        return format!("accept:{}", if reraise { "reraise" } else { "dead" });
+    }
+    "accept".into()
 }
