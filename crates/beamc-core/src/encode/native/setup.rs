@@ -140,7 +140,7 @@ const IMM1_RULES: &[Imm1Rule] = &[
     imm1(CallTarget::Rt(RtSym::BifSub), 2, 0xFFF, true, CtxMode::Optional),
     imm1(CallTarget::Rt(RtSym::BifMul), 2, 0xFFF, true, CtxMode::Optional),
     imm1(CallTarget::Rt(RtSym::Send), 3, 1, false, CtxMode::Never),
-    imm1(CallTarget::Rt(RtSym::RecvWait), 2, 1, false, CtxMode::Never),
+    imm1(CallTarget::Rt(RtSym::RecvWait), 1, TERM_THE_NON_VALUE, false, CtxMode::Never),
     imm1(CallTarget::Rt(RtSym::GcAlloc), 1, u32::MAX as u64, false, CtxMode::Require),
 ];
 
@@ -375,7 +375,7 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
         _ => {}
     }
 
-    // 2. Multi-op specialized setups (Prim, BifCmpFromRet, MakeFun, RecvWaitInf, BsMatch, Yield).
+    // 2. Multi-op specialized setups (Prim, BifCmpFromRet, MakeFun, BsMatch, Yield).
     match ops {
         [
             MachOp::MovRR { dst, src },
@@ -450,21 +450,6 @@ pub(super) fn match_site(ops: &[MachOp], cfg: MatchCfg) -> Option<MatchedSite> {
                 Setup::CallImm2 {
                     thunk: NativeThunk::MakeFun, with_ctx: false,
                     a1: 2, v1: *arity as u32, a2: 3, v2: *arity as u32,
-                },
-                3,
-                Some(*safepoint),
-            ));
-        }
-        [
-            MachOp::MovRI { dst: d1, imm: TERM_THE_NON_VALUE },
-            MachOp::MovRI { dst: d2, imm },
-            MachOp::CallRt { sym: RtSym::RecvWait, safepoint },
-            ..,
-        ] if *d1 == regs.args[1] && *d2 == regs.args[2] && *imm <= 1 => {
-            return Some(MatchedSite::plain(
-                Setup::CallImm2 {
-                    thunk: NativeThunk::RecvWait, with_ctx: false,
-                    a1: 1, v1: TERM_THE_NON_VALUE as u32, a2: 2, v2: *imm as u32,
                 },
                 3,
                 Some(*safepoint),

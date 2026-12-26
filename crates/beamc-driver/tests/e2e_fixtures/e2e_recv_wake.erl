@@ -1,0 +1,48 @@
+%% What ends a `wait_timeout` that follows no `loop_rec` (`e2e_recv_wake_loop.S`: hand-written, erlc only
+%% makes loops of one instruction): messages that come while it waits, and none that was there before.
+-module(e2e_recv_wake).
+-export([main/0]).
+
+main() ->
+    [erlang:display({Case, run(Case)}) || Case <- [none, own, own_scanned, other, fetched, one, three, own_three]],
+    ok.
+
+%% {times it was woken, messages left}
+run(Case) ->
+    Me = self(),
+    spawn(fun() ->
+        C = atomics:new(1, []),
+        before(Case),
+        meanwhile(Case, self(), C),
+        e2e_recv_wake_loop:wait(C),
+        {message_queue_len, Left} = process_info(self(), message_queue_len),
+        Me ! {done, Case, atomics:get(C, 1), Left}
+    end),
+    receive {done, Case, Wakes, Left} -> {Wakes, Left} end.
+
+before(own) -> self() ! a, self() ! b;
+before(own_scanned) -> before(own), receive never -> ok after 0 -> ok end;
+%% Sent by another process: here when the wait starts, whoever fetched it.
+before(other) ->
+    S = self(), A = atomics:new(1, []),
+    spawn(fun() -> S ! a, atomics:put(A, 1, 1) end),
+    spin(A);
+before(fetched) -> before(other), erlang:yield(), process_info(self(), messages);
+before(own_three) -> before(own);
+before(_) -> ok.
+
+spin(A) -> case atomics:get(A, 1) of 0 -> spin(A); _ -> ok end.
+
+meanwhile(one, S, C) -> spawn(fun() -> send(S, C, 0, 1) end);
+meanwhile(Case, S, C) when Case =:= three; Case =:= own_three -> spawn(fun() -> send(S, C, 0, 3) end);
+meanwhile(_, _, _) -> ok.
+
+%% Each once the one before it has woken the process, and it waits again.
+send(_, _, N, N) -> ok;
+send(S, C, I, N) ->
+    case atomics:get(C, 1) of
+        I -> sleep(50), S ! {m, I}, send(S, C, I + 1, N);
+        _ -> sleep(1), send(S, C, I, N)
+    end.
+
+sleep(T) -> receive after T -> ok end.

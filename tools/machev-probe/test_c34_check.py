@@ -21,24 +21,25 @@ def q(prio=(), ord_=(), cp=NIL, co=NIL, peeked=0, words=None, **over):
     lane = lambda ns: [[abs(n), NV, None] if n < 0 else [n] + list((words or {}).get(n, (w(n), "t%d" % n))) for n in ns]
     out = {"prio": lane(prio), "ord": lane(ord_), "cur_prio": cp, "cur_ord": co, "peeked": peeked, "peeked_next": NIL,
            "prio_len": sum(n > 0 for n in prio), "len": sum(n > 0 for n in prio) + sum(n > 0 for n in ord_)}
-    if peeked:
+    if peeked in (1, 2):
         ns, cur = [abs(n) for n in (prio if peeked == 2 else ord_)] + [NIL], cp if peeked == 2 else co
         out["peeked_next"] = ns[ns.index(cur) + 1]
     out.update(over)
     return out
 
 
-def call(row, a, b, ret, timeout=NV, ignore=0, polls=(), exits=(0, 0)):
-    return {"callee": "rt." + row, "id": 1, "pre": {"mq": a, "pe": "%02xff" % exits[0], "regs": {"rsi": timeout, "rdx": ignore}},
-            "post": {"mq": b, "pe": "%02xee" % exits[1], "regs": {"rax": ret}, "rw": {"polls": [[0, 0, p] for p in polls]}}}
+def call(row, a, b, ret, timeout=NV, polls=(), exits=(0, 0)):
+    return {"callee": "rt." + row, "id": 1, "pre": {"mq": a, "pe": "%02xff" % exits[0], "regs": {"rsi": timeout}},
+            "post": {"mq": b, "pe": "%02xee" % exits[1], "regs": {"rax": ret}, "rw": {"polls": [[0, p] for p in polls]}}}
 
 
 BLOCK, T5, T0, INF = check.RW_BLOCK, w(5), w(0), 0x10B
 SEEN = q((), (4, 5), co=NIL)            # both ordinary messages seen
+END = q((), (4, 5), co=NIL, peeked=3)   # and a look found no more
 RIGHT = [
     ("peek the first", call("RecvPeek", q((), (4, 5), co=4), q((), (4, 5), co=4, peeked=1), w(4))),
     ("peek past a marker", call("RecvPeek", q((), (4, -6, 5), co=6), q((), (4, -6, 5), co=5, peeked=1), w(5))),
-    ("peek nothing", call("RecvPeek", SEEN, SEEN, NV)),
+    ("peek nothing", call("RecvPeek", SEEN, END, NV)),
     ("peek an arrival", call("RecvPeek", SEEN, q((), (4, 5, 7), co=7, peeked=1), w(7))),
     ("peek the priority lane first", call("RecvPeek", q((), (4,), co=4), q((9,), (4,), cp=9, co=4, peeked=2), w(9))),
     ("peek the new priority message, the old one seen", call("RecvPeek", q((8,), (4,), co=4), q((8, 9), (4,), cp=9, co=4, peeked=2), w(9))),
@@ -51,16 +52,20 @@ RIGHT = [
     ("an exit comes with a message left", call("RecvPeek", q((), (4,), co=4), q((), (4,), co=4, peeked=1), w(4), exits=(0, 1))),
     ("remove with an exit pending", call("RecvRemove", q((), (4,), co=4, peeked=1), q(), w(4), exits=(1, 1))),
     ("remove, nothing peeked", call("RecvRemove", q((), (4, 5), co=5), q((), (4, 5), co=5), NV)),
-    ("wait, a message", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, polls=(BLOCK, 0))),
-    ("wait, moved by a collection", call("RecvWait", SEEN, q((), (4, 5, 7), co=7, words={4: (w(40), "t4")}), 0, polls=(BLOCK, 0))),
-    ("wait, timed out", call("RecvWait", SEEN, q((), (4, 5), co=4), 1, timeout=T5, polls=(BLOCK, 1))),
-    ("wait, infinity", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=INF, polls=(BLOCK, 0))),
-    ("wait 0", call("RecvWait", SEEN, q((), (4, 5), co=4), 1, timeout=T0, polls=(1,))),
-    ("wait 0, a message", call("RecvWait", SEEN, q((), (4, 5, 7), co=4), 1, timeout=T0, polls=(1,))),
-    ("wait 0, a priority message", call("RecvWait", SEEN, q((9,), (4, 5), cp=9, co=4), 1, timeout=T0, polls=(1,))),
-    ("wait 0 without clauses, a message", call("RecvWait", SEEN, q((), (4, 5, 7), co=4), 1, timeout=T0, ignore=1, polls=(1,))),
-    ("a message is there at once", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=T5, polls=(0,))),
-    ("no clauses, messages kept", call("RecvWait", q((), (4,), co=4), q((), (4, 7), co=4), 1, timeout=T5, ignore=1, polls=(BLOCK, 1))),
+    ("wait, a message", call("RecvWait", END, q((), (4, 5, 7), co=7), 0, polls=(BLOCK, 0))),
+    ("wait, moved by a collection", call("RecvWait", END, q((), (4, 5, 7), co=7, words={4: (w(40), "t4")}), 0, polls=(BLOCK, 0))),
+    ("wait, timed out", call("RecvWait", END, q((), (4, 5), co=4), 1, timeout=T5, polls=(BLOCK, 1))),
+    ("wait, infinity", call("RecvWait", END, q((), (4, 5, 7), co=7), 0, timeout=INF, polls=(BLOCK, 0))),
+    ("wait 0", call("RecvWait", END, q((), (4, 5), co=4), 1, timeout=T0, polls=(1,))),
+    ("wait 0, a message", call("RecvWait", END, q((), (4, 5, 7), co=4), 1, timeout=T0, polls=(1,))),
+    ("wait 0, a priority message", call("RecvWait", END, q((9,), (4, 5), cp=9, co=4), 1, timeout=T0, polls=(1,))),
+    ("wait 0 without a look, a message", call("RecvWait", SEEN, q((), (4, 5, 7), co=4), 1, timeout=T0, polls=(1,))),
+    ("peek nothing again", call("RecvPeek", END, END, NV)),
+    ("next at the end", call("RecvNext", END, END, 0)),
+    ("a message is there at once", call("RecvWait", END, q((), (4, 5, 7), co=7), 0, timeout=T5, polls=(0,))),
+    ("no clauses, one fetched as the wait began", call("RecvWait", q((), (4,), co=4), q((), (4, 7), co=4), 1, timeout=T5, polls=(BLOCK, 1))),
+    ("no clauses, a message came", call("RecvWait", q((), (4,), co=4), q((), (4, 7), co=4), 0, timeout=T5, polls=(BLOCK, 0))),
+    ("queued since the look", call("RecvWait", q((), (4, 7), co=7, peeked=3), q((), (4, 7), co=7), 0, timeout=T5, polls=(0,))),
 ]
 WRONG = [  # (name, call, a clause that must be red)
     ("peek skips a message", call("RecvPeek", q((), (4, 5), co=4), q((), (4, 5), co=5, peeked=1), w(5)), "cursor"),
@@ -76,11 +81,11 @@ WRONG = [  # (name, call, a clause that must be red)
     ("a marker moves", call("RecvPeek", q((), (4, -6, 5), co=6), q((), (4, 5, -6), co=5, peeked=1), w(5)), "markers"),
     ("a marker is lost", call("RecvNext", q((), (4, -6), co=4, peeked=1), SEEN | {"ord": [[4, w(4), "t4"]], "len": 1}, 0), "markers"),
     ("a marker crosses the removed message", call("RecvRemove", q((), (4, 5, -6), co=4, peeked=1), q((), (-6, 5), co=6), w(4)), "markers"),
-    ("peek returns nothing with an exit pending", call("RecvPeek", SEEN, SEEN, NV, exits=(0, 1)), "pending exit"),
+    ("peek returns nothing with an exit pending", call("RecvPeek", SEEN, END, NV, exits=(0, 1)), "pending exit"),
     ("peek drops the exit", call("RecvPeek", q((), (4,), co=4), q((), (4,), co=4, peeked=1), w(4), exits=(1, 0)), "pending exit"),
     ("next sets the exit", call("RecvNext", SEEN, SEEN, 0, exits=(0, 1)), "pending exit"),
     ("remove drops the exit", call("RecvRemove", q((), (4,), co=4, peeked=1), q(), w(4), exits=(1, 0)), "pending exit"),
-    ("wait returns with an exit pending", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, polls=(BLOCK, 0), exits=(1, 1)), "pending exit"),
+    ("wait returns with an exit pending", call("RecvWait", END, q((), (4, 5, 7), co=7), 0, polls=(BLOCK, 0), exits=(1, 1)), "pending exit"),
     ("next stays", call("RecvNext", q((), (4, 5), co=4, peeked=1), q((), (4, 5), co=4), 0), "cursor"),
     ("next skips two", call("RecvNext", q((), (4, 5), co=4, peeked=1), SEEN, 0), "cursor"),
     ("next keeps the peeked message", call("RecvNext", q((), (4, 5), co=4, peeked=1), q((), (4, 5), co=5, peeked=1), 0), "peeked"),
@@ -92,23 +97,25 @@ WRONG = [  # (name, call, a clause that must be red)
     ("remove an unpeeked message", call("RecvRemove", q((), (4,), co=4), q((), (), co=NIL), w(4)), "queue"),
     ("remove nothing, the scan reset", call("RecvRemove", q((), (4, 5), co=5), q((), (4, 5), co=4), NV), "cursor"),
     ("remove nothing, a word returned", call("RecvRemove", q((), (4, 5), co=5), q((), (4, 5), co=5), w(4)), "result"),
-    ("timeout 0 scans again", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=T0, polls=(0,)), "returned 0"),
-    ("timeout 0, the scan not reset", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 1, timeout=T0, polls=(1,)), "cursor"),
-    ("timeout 0 loses the message", call("RecvWait", SEEN, q((), (4, 5), co=4, len=3), 1, timeout=T0, polls=(1,)), "well formed"),
-    ("returns 0 without a message", call("RecvWait", SEEN, SEEN, 0, timeout=T5, polls=(BLOCK, 0)), "returned 0"),
-    ("returns 0 without clauses", call("RecvWait", q((), (4,), co=4), q((), (4,), co=4), 0, timeout=T5, ignore=1, polls=(0,)), "returned 0"),
-    ("infinite wait times out", call("RecvWait", SEEN, q((), (4, 5), co=4), 1, timeout=INF, polls=(BLOCK, 1)), "timed out"),
-    ("no `after` times out", call("RecvWait", SEEN, q((), (4, 5), co=4), 1, polls=(BLOCK, 1)), "timed out"),
-    ("times out over an unseen message", call("RecvWait", SEEN, q((), (4, 5, 7), co=4), 1, timeout=T5, polls=(BLOCK, 1)), "timed out"),
-    ("times out, the scan not reset", call("RecvWait", SEEN, SEEN, 1, timeout=T5, polls=(BLOCK, 1)), "cursor"),
-    ("wait changes a term", call("RecvWait", SEEN, q((), (4, 5, 7), co=7, words={4: (w(40), "t9")}), 0, polls=(BLOCK, 0)), "queue"),
-    ("wait returns 2", call("RecvWait", SEEN, SEEN, 2, timeout=T5, polls=(2,)), "RecvWait result"),
-    ("a negative timeout", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=(1 << 64) - 1, polls=(BLOCK, 0)), "RecvWait timeout"),
-    ("ignore 2", call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, ignore=2, polls=(BLOCK, 0)), "ignore"),
+    ("timeout 0 scans again", call("RecvWait", END, q((), (4, 5, 7), co=7), 0, timeout=T0, polls=(0,)), "returned 0"),
+    ("timeout 0, the scan not reset", call("RecvWait", END, q((), (4, 5, 7), co=7), 1, timeout=T0, polls=(1,)), "cursor"),
+    ("timeout 0 loses the message", call("RecvWait", END, q((), (4, 5), co=4, len=3), 1, timeout=T0, polls=(1,)), "well formed"),
+    ("returns 0 without a message", call("RecvWait", END, SEEN, 0, timeout=T5, polls=(BLOCK, 0)), "returned 0"),
+    ("returns 0 for an old message", call("RecvWait", q((), (4,), co=4), q((), (4,), co=4), 0, timeout=T5, polls=(BLOCK, 0)), "returned 0"),
+    ("returns 0 at once without a look", call("RecvWait", q((), (4,), co=4), q((), (4, 7), co=4), 0, timeout=T5, polls=(0,)), "returned 0"),
+    ("the end not forgotten", call("RecvWait", END, q((), (4, 5, 7), co=7, peeked=3), 0, polls=(BLOCK, 0)), "end"),
+    ("peek nothing, the end not noted", call("RecvPeek", SEEN, SEEN, NV), "end"),
+    ("infinite wait times out", call("RecvWait", END, q((), (4, 5), co=4), 1, timeout=INF, polls=(BLOCK, 1)), "timed out"),
+    ("no `after` times out", call("RecvWait", END, q((), (4, 5), co=4), 1, polls=(BLOCK, 1)), "timed out"),
+    ("times out over an unseen message", call("RecvWait", END, q((), (4, 5, 7), co=4), 1, timeout=T5, polls=(BLOCK, 1)), "timed out"),
+    ("times out, the scan not reset", call("RecvWait", END, SEEN, 1, timeout=T5, polls=(BLOCK, 1)), "cursor"),
+    ("wait changes a term", call("RecvWait", END, q((), (4, 5, 7), co=7, words={4: (w(40), "t9")}), 0, polls=(BLOCK, 0)), "queue"),
+    ("wait returns 2", call("RecvWait", END, SEEN, 2, timeout=T5, polls=(2,)), "RecvWait result"),
+    ("a negative timeout", call("RecvWait", END, q((), (4, 5, 7), co=7), 0, timeout=(1 << 64) - 1, polls=(BLOCK, 0)), "RecvWait timeout"),
     ("a cursor off its lane", call("RecvNext", q((), (4,), co=9), SEEN, 0), "well formed"),
     ("a peeked marker", call("RecvNext", q((), (4, -6), co=6, peeked=1), SEEN, 0), "well formed"),
     ("a wrong successor", call("RecvNext", q((), (4, 5), co=4, peeked=1, peeked_next=NIL), SEEN, 0), "well formed"),
-    ("a peeked lane that is none", call("RecvNext", SEEN, dict(SEEN, peeked=3), 0), "well formed"),
+    ("a peeked lane that is none", call("RecvNext", SEEN, dict(SEEN, peeked=4), 0), "well formed"),
     ("a wrong length", call("RecvNext", SEEN, q((), (4, 5), len=3), 0), "well formed"),
     ("a wrong priority length", call("RecvNext", SEEN, q((), (4, 5), prio_len=1), 0), "well formed"),
 ]
@@ -137,11 +144,11 @@ def main():
         if fails or not stats[("rt.RecvNext", "c34-undecided")] or stats[("rt.RecvNext", "c34")]:
             print("FAIL no queue at the %s: %s" % (side, fails)); bad += 1
     for name, t, und in (("infinity", INF, True), ("a number", T5, False), ("no `after`", NV, False)):
-        stats, fails = run(call("RecvWait", SEEN, q((), (4, 5, 7), co=7), 0, timeout=t, polls=(BLOCK, 0)), None)
+        stats, fails = run(call("RecvWait", END, q((), (4, 5, 7), co=7), 0, timeout=t, polls=(BLOCK, 0)), None)
         if fails or bool(stats[("rt.RecvWait", "c34-undecided")]) != und or bool(stats[("rt.RecvWait", "c34")]) == und:
             print("FAIL no atom table, timeout %s: %s" % (name, fails)); bad += 1
     rows = collections.Counter(k for _, e in RIGHT for (_, k) in run(e)[0] if k.startswith("c34-row:"))
-    if sorted(rows.values()) != [1, 1, 1, 2, 4]:
+    if sorted(rows.values()) != [1, 1, 1, 2, 2, 4]:
         print("FAIL the cases RowSem has no step for: %s" % dict(rows)); bad += 1
     if bad:
         sys.exit(1)

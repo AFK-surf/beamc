@@ -699,6 +699,8 @@ enum Peeked {
     None = 0,
     Ordinary = 1,
     Priority = 2,
+    /// The scan found no message left: any that is there later came after it.
+    End = 3,
 }
 
 #[repr(C)]
@@ -733,6 +735,9 @@ pub struct MsgQueue {
     old_prio: u32,
     old_ord: u32,
     len: usize,
+    /// How many messages there were when the wait that is suspended began, unless the scan had
+    /// come to its end before it ([`Peeked::End`]).
+    waiting: Option<usize>,
     markers: Vec<MarkerSlot>,
     next_marker: u64,
     data: MessageQueueData,
@@ -755,6 +760,8 @@ pub(crate) mod scan_layout {
     pub(crate) const PRIO: usize = offset_of!(MsgQueue, cur_prio);
     pub(crate) const NONE: u32 = Peeked::None as u32;
     pub(crate) const ORDINARY: u32 = Peeked::Ordinary as u32;
+    pub(crate) const PRIORITY: u32 = Peeked::Priority as u32;
+    pub(crate) const END: u32 = Peeked::End as u32;
     pub(crate) const NODES: usize = offset_of!(MsgQueue, scan_nodes);
     pub(crate) const PRIO_LEN: usize = offset_of!(MsgQueue, prio_len);
     pub(crate) const NODE_SHIFT: usize = core::mem::size_of::<ScanNode>().trailing_zeros() as usize;
@@ -805,6 +812,7 @@ impl MsgQueue {
             old_prio: PRIO_HEAD,
             old_ord: ORD_HEAD,
             len: 0,
+            waiting: None,
             markers: Vec::new(),
             next_marker: 1,
             data: MessageQueueData::default(),
@@ -1018,7 +1026,7 @@ impl MsgQueue {
     #[inline]
     fn update_peeked_next(&mut self, previous: u32, next: u32) {
         let cursor = match self.peeked {
-            Peeked::None => return,
+            Peeked::None | Peeked::End => return,
             Peeked::Ordinary => self.cur_ord,
             Peeked::Priority => self.cur_prio,
         };
@@ -1067,7 +1075,7 @@ impl MsgQueue {
             self.examined = self.examined.wrapping_add(1);
             Some(term)
         } else {
-            self.peeked = Peeked::None;
+            self.peeked = Peeked::End;
             None
         }
     }
@@ -1075,18 +1083,19 @@ impl MsgQueue {
     /// Marks the peeked message as examined (not matched).
     #[inline]
     pub fn advance(&mut self) {
-        let cursor = match std::mem::replace(&mut self.peeked, Peeked::None) {
-            Peeked::None => return,
+        let cursor = match self.peeked {
+            Peeked::None | Peeked::End => return,
             Peeked::Ordinary => &mut self.cur_ord,
             Peeked::Priority => &mut self.cur_prio,
         };
         *cursor = self.peeked_next;
+        self.peeked = Peeked::None;
     }
 
     /// Removes the peeked message and resets the cursors (receive completed).
     pub fn remove(&mut self) -> Option<OwnedTerm> {
         let (idx, prio) = match self.peeked {
-            Peeked::None => return None,
+            Peeked::None | Peeked::End => return None,
             Peeked::Ordinary => (self.cur_ord, false),
             Peeked::Priority => (self.cur_prio, true),
         };
@@ -1104,6 +1113,7 @@ impl MsgQueue {
         self.cur_prio = self.nodes[PRIO_HEAD as usize].next;
         self.cur_ord = self.nodes[ORD_HEAD as usize].next;
         self.peeked = Peeked::None;
+        self.waiting = None;
     }
 
     /// Re-examines the priority sub-queue from its start (keeps the ordinary cursor).
@@ -1119,9 +1129,27 @@ impl MsgQueue {
             || Self::first_msg(&self.nodes, &mut ord).is_some()
     }
 
+    /// One poll of a wait, after its fetch: whether a message ends it. Only one that came since the
+    /// scan found no more, or, where the wait does not follow such a scan (a `receive` without
+    /// clauses), since the wait began: those already there do not (OTP 29.1.2). A wait that goes on
+    /// after one has ended is a new wait.
+    pub fn wait_is_over(&mut self) -> bool {
+        if matches!(self.peeked, Peeked::End) {
+            if self.has_unexamined() {
+                self.peeked = Peeked::None;
+                self.waiting = None;
+                return true;
+            }
+        } else if self.len > *self.waiting.get_or_insert(self.len) {
+            self.waiting = None;
+            return true;
+        }
+        false
+    }
+
     /// Where the next `receive` looks (`rt_calls`), in messages, as nodes are the queue's own affair: how
     /// many of each lane (priority, ordinary) are before the cursors and before each marker, and the lane
-    /// of the peeked message.
+    /// of the peeked message; and what a wait that is suspended counts from.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn scan_position(&self) -> String {
         let before = |head: u32, stop: u32| {
@@ -1133,7 +1161,9 @@ impl MsgQueue {
         };
         let place = |prio, ord| (before(PRIO_HEAD, prio), before(ORD_HEAD, ord));
         let markers: Vec<_> = self.markers.iter().map(|m| (m.id, m.ref_id, place(m.prio, m.ord))).collect();
-        format!("{:?} {} {markers:?} {}", place(self.cur_prio, self.cur_ord), self.peeked as u32, self.next_marker)
+        let waiting = self.waiting.map(|len| format!("+{len}")).unwrap_or_default();
+        let peeked = self.peeked as u32;
+        format!("{:?} {peeked}{waiting} {markers:?} {}", place(self.cur_prio, self.cur_ord), self.next_marker)
     }
 
     /// The fragments of the messages in the queue (`rt_calls`).
@@ -1264,6 +1294,41 @@ mod tests {
         assert_eq!(q.peek(), Some(Eterm::small(5)));
         q.advance();
         assert_eq!(q.peek(), Some(Eterm::small(4)));
+    }
+
+    /// What ends a wait: a message that came since the scan found no more, else since the wait began.
+    #[test]
+    fn a_wait_is_over_when_a_message_came_since() {
+        for priority in [false, true] {
+            let mut q = MsgQueue::new();
+            // No scan before it: what is there does not count, however often it is polled.
+            q.push(m(1), priority);
+            assert!(!q.wait_is_over() && !q.wait_is_over());
+            q.push(m(2), priority);
+            q.push(m(3), priority);
+            // Two that came end one wait; the next begins anew.
+            assert!(q.wait_is_over() && !q.wait_is_over());
+            q.reset();
+            for i in 1..4 {
+                assert_eq!(q.peek(), Some(m(i).term));
+                q.advance();
+            }
+            // One that comes between the end of the scan and the wait counts.
+            assert_eq!(q.peek(), None);
+            q.push(m(4), priority);
+            assert!(q.wait_is_over());
+            assert_eq!(q.peek(), Some(m(4).term));
+            q.advance();
+            assert_eq!(q.peek(), None);
+            assert!(!q.wait_is_over());
+            // `loop_rec_end` with no message peeked is nothing.
+            q.advance();
+            q.push(m(5), priority);
+            assert!(q.wait_is_over());
+            // Not one that was peeked and is there still.
+            assert_eq!(q.peek(), Some(m(5).term));
+            assert!(!q.wait_is_over());
+        }
     }
 
     #[test]

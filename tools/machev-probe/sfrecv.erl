@@ -19,7 +19,11 @@ main() ->
     receive soon -> ok after t(5000) -> halt(3) end,
     %% timeout 0 at run time, nothing new queued
     expired = receive never -> no after t(0) -> expired end,
-    %% no clauses: a message already queued, then one that comes during the wait, end nothing
+    %% no clauses: a message already queued ends nothing, fetched or not
+    Me ! unfetched,
+    pause(5),
+    receive unfetched -> ok end,
+    %% one that comes during the wait ends it, and the loop waits for the rest of the time
     pause(5),
     later(Me, 20, during),
     pause(1000),
