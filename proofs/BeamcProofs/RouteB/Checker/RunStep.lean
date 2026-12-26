@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.RunFlags
 import BeamcProofs.RouteB.Checker.StepReady
+import BeamcProofs.Sim.MachEvXEntry
 
 /-!
 # A running state off the runtime calls steps (K2, CUT-P-GUARD, GUARD-STEP; x86-64)
@@ -7,7 +8,7 @@ import BeamcProofs.RouteB.Checker.StepReady
 `canStep_of_run`: from the frames (`FrInv`), the flags (`FlagInv`) and the static facts of the code
 (`StepStatic`), every op has its edge. Asked of the walk: the room below SP at a call and at a
 `FrameEnter`, that a `Store` writes only writable bytes, and that an indirect call or tail jump goes
-to `beamc_xret` (`IndXret`: the T8 resolver's answer for a builtin, P4's GUARD-MID).
+to `beamc_xret` or to a function's x-entry (`IndTarget`: the resolver's answers, GUARD-MID).
 -/
 
 open Aeneas Aeneas.Std
@@ -51,10 +52,10 @@ structure StepStatic (prog : Prog) (tbl : AbiTable W) : Prop where
     prog.funcs[g]? = some ops → ops[k]? = some op → BeamcProofs.Top.DepthKeeping op ∨
       (∃ fr, op = .FrameEnter fr) ∨ (∃ fr, op = .FrameExit fr) → k + 1 < ops.length
 
-/-- **An indirect call or tail jump goes to `beamc_xret`** (the builtin's answer). -/
-def IndXret (prog : Prog) (s : MachEv.State W) : Prop :=
+/-- **An indirect call or tail jump goes to `beamc_xret`** (the builtin's answer) **or to a function's x-entry**. -/
+def IndTarget (prog : Prog) (s : MachEv.State W) : Prop :=
   ∀ r, ((∃ n, prog.opAt s.func s.m.pc = some (.CallInd r n)) ∨
-    prog.opAt s.func s.m.pc = some (.TailJmpInd r)) → s.m.regs r.val = prog.xret
+    prog.opAt s.func s.m.pc = some (.TailJmpInd r)) → s.m.regs r.val = prog.xret ∨ XEntry prog (s.m.regs r.val)
 
 /-- **A running state's pc is inside its function.** -/
 def PcIn (prog : Prog) (s : MachEv.State W) : Prop :=
@@ -65,7 +66,7 @@ theorem canStep_of_run {abi : MachEv.Abi} {prog : Prog} {tbl : AbiTable W}
     {dep : Nat → Nat → Bool} {fl : Nat → Nat → mach.Cond → Bool} {s : MachEv.State W}
     (st : RunStatic prog tbl dep)
     (ss : StepStatic prog tbl) (fs : FlagStatic prog fl) (I : FrInv abi prog tbl dep s)
-    (F : FlagInv prog fl s) (inside : PcIn prog s) (ind : IndXret prog s)
+    (F : FlagInv prog fl s) (inside : PcIn prog s) (ind : IndTarget prog s) (args : 256 ≤ abi.xMax)
     (room : ((∃ f n, prog.opAt s.func s.m.pc = some (.CallFunc f n)) ∨
       (∃ r n, prog.opAt s.func s.m.pc = some (.CallInd r n))) →
       s.stackLo.toNat + 8 ≤ (s.m.regs Arch.x86.spReg).toNat)
@@ -79,17 +80,24 @@ theorem canStep_of_run {abi : MachEv.Abi} {prog : Prog} {tbl : AbiTable W}
   by_cases hi : (∃ r n, op = .CallInd r n) ∨ ∃ r, op = .TailJmpInd r
   · intro run _ runtime
     rcases hi with ⟨r, n, rfl⟩ | ⟨r, rfl⟩
-    · obtain ⟨m₁, h1⟩ := callPost_exists (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts s.func)
-      obtain ⟨m', h2⟩ := retPost_exists (m₁.set Arch.x86.retReg (ctxWord abi s (.xReg 0)))
-        (prog.consts s.func) (s.m.pc + 1)
-      exact ⟨_, _, .callXret run hat (ind r (.inl ⟨n, hat⟩)) ss.xret (room (.inr ⟨r, n, hat⟩)) h1 h2⟩
-    · have hx := ind r (.inr hat)
-      rcases ret_ready I.chain (down (st.depth.tailInd _ _ _ hat)) with
-        ⟨fr, rest, h1, h2, h3⟩ | ⟨h1, h2⟩
-      · obtain ⟨m', hm⟩ := retPost_exists (s.m.set Arch.x86.retReg (ctxWord abi s (.xReg 0)))
-          (prog.consts fr.func) fr.retOp
-        exact ⟨_, _, .xret run hat hx h1 h2 h3 hm⟩
-      · exact ⟨_, _, .xretTop run hat hx h1 h2⟩
+    · rcases ind r (.inl ⟨n, hat⟩) with hx | ⟨f, hx, lt, np⟩
+      · obtain ⟨m₁, h1⟩ := callPost_exists (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts s.func)
+        obtain ⟨m', h2⟩ := retPost_exists (m₁.set Arch.x86.retReg (ctxWord abi s (.xReg 0)))
+          (prog.consts s.func) (s.m.pc + 1)
+        exact ⟨_, _, .callXret run hat hx ss.xret (room (.inr ⟨r, n, hat⟩)) h1 h2⟩
+      · obtain ⟨m₁, h1⟩ := callPost_exists (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f)
+        exact ⟨_, _, .callInd run hat hx lt (room (.inr ⟨r, n, hat⟩)) h1
+          (xentryPost_exists_le Arch.x86 abi _ _ x86_cArgs_nodup _ (Nat.le_trans np args) m₁)⟩
+    · rcases ind r (.inr hat) with hx | ⟨f, hx, lt, np⟩
+      · rcases ret_ready I.chain (down (st.depth.tailInd _ _ _ hat)) with
+          ⟨fr, rest, h1, h2, h3⟩ | ⟨h1, h2⟩
+        · obtain ⟨m', hm⟩ := retPost_exists (s.m.set Arch.x86.retReg (ctxWord abi s (.xReg 0)))
+            (prog.consts fr.func) fr.retOp
+          exact ⟨_, _, .xret run hat hx h1 h2 h3 hm⟩
+        · exact ⟨_, _, .xretTop run hat hx h1 h2⟩
+      · obtain ⟨m₁, h1⟩ := tailPost_exists Arch.x86 s.m (prog.consts f)
+        exact ⟨_, _, .tailInd run hat hx lt h1
+          (xentryPost_exists_le Arch.x86 abi _ _ x86_cArgs_nodup _ (Nat.le_trans np args) m₁)⟩
   · by_cases hc : ∃ c, tbl.calleeAt prog s.func s.m.pc = some c
     · obtain ⟨c, hc⟩ := hc
       exact fun _ h => by rw [hc] at h; cases h
