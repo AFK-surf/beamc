@@ -30,6 +30,13 @@ inductive StartReachable (runtime : Runtime World) (program : FullSsa.Program) :
   | blocked {before after : State World} {trace : Trace} : StartReachable runtime program before →
       FullSsa.step runtime program before = .blocked trace after → StartReachable runtime program after
 
+theorem StartReachable.segment {runtime : Runtime World} {program : FullSsa.Program} {before after : State World}
+    {n : Nat} {trace : Trace} (reachable : StartReachable runtime program before)
+    (runs : Segment (FullSsa.step runtime program) before n trace after) : StartReachable runtime program after := by
+  induction runs with
+  | nil => exact reachable
+  | cons first _ ih => exact ih (.next reachable first)
+
 /-- What the simulation needs of the two programs, with the fresh slots `F` of the frames at the
 points `In`. -/
 structure SplitCodeExt (runtime : Runtime World) (T U : FullSsa.Program) (chains : ChainSite → Prop)
