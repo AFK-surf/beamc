@@ -912,6 +912,13 @@ inductive RowSem where
   that order is defined), with `exact ≠ 0` it is zero iff the terms are `=:=`. No source event, the
   world unchanged; the row neither collects nor raises nor suspends (its `RtEntry`). -/
   | termCmp
+  /-- `CallRt BifAdd` / `CallRt BifSub` (R-RT-BifAdd/Sub, `beamrt_bif_add(ctx, a, b)`, the `SpecValue`
+  kind): arguments 1 and 2 represent two terms in the current heap; the return register holds the
+  specification's result of `op` on them (`mixedArithmetic`, `arithClass`: OTP mixed arithmetic, an
+  integer past the bignum limit is `system_limit`), or `THE_NON_VALUE` with that exception pending.
+  No source event, the world unchanged. A bignum or float result is built on free words (the young
+  heap's top or an overflow fragment, `process.rs` `alloc_words`: no collection). -/
+  | arith (op : I64Op)
   /-- `CallRt RecvPeek` (`recv_peek_impl`, `exports.rs`): fetch the signal queue (arrivals, the
   row's `signals`), then peek: the scan's next message is remembered (`loop_rec`) and returned,
   or `THE_NON_VALUE` with the peeked message forgotten. A pending exit goes to `exit_helper`
@@ -1263,6 +1270,13 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (arch.arg s.m 3 ≠ 0 → (s'.m.regs arch.retReg == 0#64) = va.exactEq vb ∧
         -- The canonical value (`cmp_impl`: `!eq_exact as u64`).
         s'.m.regs arch.retReg = if va.exactEq vb then 0#64 else 1#64)
+  | .arith op, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vb ∧
+      match arithClass (mixedArithmetic op.floatOp op.eval va vb) with
+      | .ok v => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v
+      | .error e => s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
   | .recvPeek, s, tr, w₁, s' =>
     -- Arrivals first (`fetch_signals`: on the priority hint, and again when the scan finds
     -- nothing; `Runtime.Fetches`), each kept message on its lane, then the peek over the grown
@@ -1415,6 +1429,10 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
   | .termCmp, s =>
     ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
       FullRepr (heapView arch prog s) (arch.arg s.m 2) vb
+  -- `BifAdd` / `BifSub`: both operands are values; every other failure is an exception.
+  | .arith _, s =>
+    ∃ va vb, FullRepr (heapView arch prog s) (arch.arg s.m 1) va ∧
+      FullRepr (heapView arch prog s) (arch.arg s.m 2) vb
   -- The receive rows (F2): peek and next read no argument; remove needs a peeked message's word
   -- to be a value (with nothing peeked it returns `THE_NON_VALUE`); wait reads any timeout word
   -- (`THE_NON_VALUE`, a term, or no term at all, `timeout_ms`'s `-1`).
@@ -1500,6 +1518,9 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
   | gcAlloc => trivial
   | termCmp =>
     obtain ⟨-, -, -, va, vb, h1, h2, -⟩ := h
+    exact ⟨va, vb, h1, h2⟩
+  | arith op =>
+    obtain ⟨-, -, va, vb, h1, h2, -⟩ := h
     exact ⟨va, vb, h1, h2⟩
   | recvPeek => trivial
   | recvNext => trivial
@@ -1821,8 +1842,8 @@ what compiled code reads back) and its machine fields. `abiTable` reads its rows
 table to Rust (`mach_verify::linear::table::RT_ENTRIES`) with this as its checked mirror. -/
 
 /-- The legal row kinds (no product of independent axes: every kind has one interpretation).
-`specValue` and `specBool` have no row yet; `specSign` is `BifCmp`'s (`RowSem.termCmp`), `resolver`
-is `MakeFun` / `ApplyFun`'s. -/
+`specBool` has no row yet; `specValue` is `BifAdd` / `BifSub`'s (`RowSem.arith`), `specSign` `BifCmp`'s
+(`RowSem.termCmp`), `resolver` is `MakeFun` / `ApplyFun`'s. -/
 inductive RtKind where
   /-- A BIF through `CallBifDirect`: `bifStep`, the result in `retReg` or an exception. -/
   | oracleValue
@@ -1902,6 +1923,7 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no ent
 | `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes |
 | `CallRt ApplyMfa` | resolver | yes (`collect_at_call`) | no | yes (`exit_helper`) |
 | `CallRt BifCmp` | specSign | no | no | no (`cmp_on_os` returns the comparison word; the comparison allocates nothing and reads no pending exit) |
+| `CallRt BifAdd` / `CallRt BifSub` | specValue | no | no | no (`add` / `sub` build on free words only, `alloc_words`; no pending exit is read) |
 | `CallRt Send` | rtSend | no | no | no (R-RT-OSBODY, send: no pending exit is read) |
 | `CallRt RecvPeek` | rtRecv | no | no | yes (R-RT-MAILBOX, `loop_rec`; `exit_helper`) |
 | `CallFunc RecvNext` | rtRecv | no | no | no (R-RT-MAILBOX, `loop_rec_end`) |
@@ -1930,6 +1952,9 @@ def entryOf : Callee → Option RtEntry
   -- `sel_dyn_tail`); not admitted.
   | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, false⟩
   | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, true⟩
+  -- R-RT-BifAdd/Sub: `+` and `-` on any two terms; not admitted.
+  | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, false⟩
+  | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, false⟩
   -- The send and receive rows (Front C #1704; R-RT-SEND, R-RT-MAILBOX): not admitted (CUT-UNADMITTED-ROWS).
   | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld ||| fpMailbox, false, excFields, false, false, false⟩
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩
@@ -1941,7 +1966,7 @@ def entryOf : Callee → Option RtEntry
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
-    .rt .MakeFun, .rt .ApplyFun, .rt .ApplyMfa, .rt .BifCmp, .rt .Send, .rt .RecvPeek, .thunk .recvNext,
+    .rt .MakeFun, .rt .ApplyFun, .rt .ApplyMfa, .rt .BifCmp, .rt .BifAdd, .rt .BifSub, .rt .Send, .rt .RecvPeek, .thunk .recvNext,
     .rt .RecvRemove, .rt .RecvWait].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
@@ -2002,7 +2027,12 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
       | .rt .RecvWait =>
         { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .recvWait with resumes := .poll }
       | _ => unmodeledRow
-    | .specValue | .specBool => unmodeledRow
+    | .specValue =>
+      match e.key with
+      | .rt .BifAdd => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .add)
+      | .rt .BifSub => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .sub)
+      | _ => unmodeledRow
+    | .specBool => unmodeledRow
 
 /-- **The concrete table**: every row is `rowOf` of its entry (`entryOf`). Signals are the
 runtime's fetches (`Runtime.Fetches`, R-RT-FETCH). -/

@@ -177,6 +177,11 @@ structure CutCtx.LinkOk (X : CutCtx World) : Prop where
   table's address of `n` is the word `LeaSym` writes for it. -/
   lit : ∀ (n : Std.U32) a, X.litAddr n.val = some a →
     (X.prog.consts X.func).syms (.Literal n) = a
+  /-- **No paired `Add` / `Sub`** (`CUT-UNADMITTED-ROWS`): no step is the barrier of an arithmetic slow call. Such a
+  call comes from a `CallRt BifAdd` / `BifSub` only (`SegprodTrace.arith_from`), whose rows are not admitted. The source
+  runs an unpaired `Add` / `Sub` silently (`SsaSym.Ext.Quiet`); this is what makes every `Add` / `Sub` unpaired. -/
+  noArith : ∀ s ∈ X.segs.val, ∀ a ∈ s.steps.val, ∀ b imm args roots, a.kind = .Barrier b imm args roots →
+    ¬ BeamcProofs.CertCheck.BarrierRow.IsArith b
 
 /-- **The run's constants** (`EFF-ENV-FIXED`): the compiled function's machine constants and the
 runtime's comparison as the walk reads it (`viewCmp`, at the program's atom names). Every state of the
