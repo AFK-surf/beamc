@@ -19,7 +19,8 @@ open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs Defines)
 open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations verifierInstructionUses verifierTerminatorUses)
 
 /-- What a row reads is what `instr_uses` lists (`verifierInstructionUses_eq`). -/
-theorem symOperands_uses (ins : ssa.SsaInstr) : BeamcProofs.SsaSym.symOperands ins = verifierInstructionUses ins := by
+theorem symOperands_uses (ins : ssa.SsaInstr) :
+    BeamcProofs.SsaSym.Ext.symOperands ins = verifierInstructionUses ins := by
   cases ins
   case RecvWait t e => cases t <;> rfl
   all_goals rfl
@@ -43,7 +44,7 @@ structure RawChecked (f : ssa.SsaFunction) (R : ssa.ValId → Prop) : Prop where
     f.blocks.val[tb.val]? = some tblk → ∀ (q : Nat) u p, us[q]? = some u → tblk.params.val[q]? = some p →
     (R u ↔ R p)
   row : ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, (∀ d a x, ins ≠ .Prim d .ReRaise a x) →
-    ∀ u ∈ BeamcProofs.SsaSym.symOperands ins, ¬ R u
+    ∀ u ∈ BeamcProofs.SsaSym.Ext.symOperands ins, ¬ R u
   term : ∀ blk ∈ f.blocks.val, ∀ u ∈ termReads blk.term, ¬ R u
   entry : ∀ blk0, f.blocks.val[0]? = some blk0 → ∀ p ∈ blk0.params.val, ¬ R p
 
