@@ -10,12 +10,23 @@ use crate::asm_ctx::BLOCK;
 use crate::asm_ctx::beamrt_t2_suspend;
 use crate::exports::resolve_mfa_impl;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::exports::run_bif_xregs;
+use crate::exports::{resolve_mfa_by_name, run_bif_xregs};
 use crate::process::{from_ctx, ProcessCtx};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) extern "C" fn apply_mfa(ctx: *mut ProcessCtx, module: u64, name: u64, arity: u64) -> u64 {
     let entry = resolve_mfa_impl(ctx, module, name, arity);
+    if entry == BLOCK {
+        suspend(ctx, [module, name, arity]);
+    }
+    entry
+}
+
+/// [`apply_mfa`] for compiled code's dynamic `M:F(Args)` (`exports::resolve_mfa_by_name`). A call that
+/// blocks runs a builtin admitted by name or a NIF, so it resumes in [`apply_mfa`] like any other.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) extern "C" fn apply_mfa_by_name(ctx: *mut ProcessCtx, module: u64, name: u64, arity: u64) -> u64 {
+    let entry = resolve_mfa_by_name(ctx, module, name, arity);
     if entry == BLOCK {
         suspend(ctx, [module, name, arity]);
     }

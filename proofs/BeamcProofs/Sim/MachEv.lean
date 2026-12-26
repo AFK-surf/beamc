@@ -1025,7 +1025,8 @@ def ArgsRepr (h : HeapView) (ws : List (BitVec 64)) (vs : List FullVal) : Prop :
 arguments for this caller (`F0ArgCall`, #1772 / #1790). beamrt's `admitted_call` (`certified.rs`)
 decides exactly this at both of its BIF exits, the direct slot (`bif_fast.rs` `gate_direct`) and
 the index entry (`bif.rs` `gated_call`), and ends the instance on any other call (exit 78, META-RT
-`failStopAt`). The rows reached through either exit (`RowSem.bifDirect`, the MFA loop
+`failStopAt`). Compiled code's dynamic `M:F(Args)` runs fewer: `argRowsByName`.
+The rows reached through either exit (`RowSem.bifDirect`, the MFA loop
 `resolveMfa`) read this one predicate (ARG-ROW-NOT-IN-ROWSEM).
 
 Not for a call site of the CUT route: a BIF call that is no tail call needs `fetch_commutes` there
@@ -1038,9 +1039,19 @@ def F0BifCall (prog : Prog) (self : EntityId) (modAtom funAtom : Nat) (vals : Li
   F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) vals.length ∨
     F0ArgCall prog.atomName self (prog.atomName modAtom) (prog.atomName funAtom) vals
 
+/-- **What compiled code's dynamic `M:F(Args)` asks of its target besides `resolveMfa`** (`.applyMfa .terms`): a
+builtin with argument rows runs there only if it is admitted by its name too. `beamrt_apply_mfa_thunk` does not read
+the argument rows: at any other such builtin it ends the instance whatever the arguments (`exports.rs`
+`resolve_mfa_by_name`, `bif.rs` `gate_by_name`, exit 78; `RowSem.gate`). The packed MFA and an export fun do read them
+(`resolveMfa`). So a dynamic tail call of the CUT route runs only builtins `Runtime.F0FetchCommute` speaks of. -/
+def argRowsByName (prog : Prog) (modAtom funAtom arity : Nat) : Prop :=
+  F0ArgBuiltin (prog.atomName modAtom) (prog.atomName funAtom) arity →
+    F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity
+
 /-- **The resolution of `M:F/A`** with the `A` arguments in the `ctx` x registers, after the
 resolver has its target (`exports.rs` `resolve_call`'s MFA loop, `:1622-1750`, reached from
-`beamrt_apply_mfa_thunk` through the fast MFA cache or `resolve_mfa_impl`, `:1558-1584`, which may
+`beamrt_apply_mfa_thunk` and its twin `apply_mfa_or_arg_row` through the fast MFA cache or
+`resolve_mfa_impl`, `:1558-1584`, which may
 collect first: `collects` / `mayExit`, so the arguments are kept as `FullRepr`, not as words): the
 export arm of `RowSem.applyFun`. One definition for every row that reaches the loop (`applyMfa`
 takes it over with R2c-a, #1773). Its clauses in the resolver's order:
@@ -1211,8 +1222,9 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       | .returned v => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v
       | .raised e => s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
   | .applyMfa (.packed unpack) exportOf, s, tr, w₁, s' =>
-    -- The packed MFA's atoms (`ApplyMfaPacked`'s thunk unpacks them and tail-jumps into the
-    -- `ApplyMfa` resolver): `resolve_call`'s arity check is shared by both sources
+    -- The packed MFA's atoms (`ApplyMfaPacked`'s thunk unpacks them and tail-jumps into
+    -- `apply_mfa_or_arg_row`, the `ApplyMfa` resolver that reads the argument
+    -- rows): `resolve_call`'s arity check is shared by both sources
     -- (`exports.rs:1624-1625`): an arity past the argument bank (`≥ CTX_X_MAX_ARGS = xMax`) is
     -- `undef`, as for `.terms`; else the MFA loop (`resolveMfa`).
     ∃ modAtom funAtom arity,
@@ -1229,13 +1241,14 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     -- event, the world unchanged (raised before the collection, `:1571-1573`; the stacktrace frame
     -- `{erlang, apply, [M, F, Args], [error_info]}` it pushes is the runtime's, erased as in
     -- `Abi.traceRepr`); an arity past the argument bank (`≥ CTX_X_MAX_ARGS = xMax`) is `undef`
-    -- (`:1624-1625`); else the MFA loop (`resolveMfa`).
+    -- (`:1624-1625`); else the MFA loop (`resolveMfa`), which takes no argument row here (`argRowsByName`).
     ∃ vm vf,
       FullRepr (heapView arch prog s) (arch.arg s.m 1) vm ∧
       FullRepr (heapView arch prog s) (arch.arg s.m 2) vf ∧
       match vm, vf with
       | .atom modAtom, .atom funAtom =>
         if (arch.arg s.m 3).toNat < abi.xMax then
+          argRowsByName prog modAtom funAtom (arch.arg s.m 3).toNat ∧
           resolveMfa arch abi prog runtime exportOf s tr w₁ s' modAtom funAtom (arch.arg s.m 3).toNat
         else
           tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
@@ -1534,7 +1547,8 @@ def RowSem.gate (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W →
         F0BifCall prog s.proc.pid modAtom funAtom vals
   -- The MFA loop (`resolveMfaGate`), from either source and from `applyFun`'s export arm: beamrt's
   -- index-entry gate (`gated_call`) ends the instance on arguments no row admits, and at a BIF-first
-  -- name with no row and no export.
+  -- name with no row and no export. From `.terms` it ends the instance at every builtin that only an
+  -- argument row admits (`argRowsByName`).
   | .applyMfa (.packed unpack) exportOf, s => ∀ modAtom funAtom arity,
       unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) → arity < abi.xMax →
       resolveMfaGate arch abi prog exportOf s modAtom funAtom arity
@@ -1544,6 +1558,7 @@ def RowSem.gate (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W →
       FullRepr (heapView arch prog s) (arch.arg s.m 2) vf ∧
       ∀ modAtom funAtom, vm = .atom modAtom → vf = .atom funAtom →
         (arch.arg s.m 3).toNat < abi.xMax →
+        argRowsByName prog modAtom funAtom (arch.arg s.m 3).toNat ∧
         resolveMfaGate arch abi prog exportOf s modAtom funAtom (arch.arg s.m 3).toNat
   | .applyFun exportOf, s =>
     ∃ (fv : FullVal) (vals : List FullVal),
@@ -1589,7 +1604,7 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
       rintro m f rfl rfl hlt
       dsimp only at br
       rw [if_pos hlt] at br
-      exact resolveMfaPre_of_resolveMfa br
+      exact resolveMfaPre_of_resolveMfa br.2
   | grow => trivial
   | makeFun =>
     obtain ⟨-, -, f, index, caps, h1, h2, h3, h4, h5, h6, h7⟩ := h
@@ -1657,7 +1672,7 @@ theorem RowSem.dom_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
       rintro m f rfl rfl hlt
       dsimp only at br
       rw [if_pos hlt] at br
-      exact resolveMfaGate_of_resolveMfa br
+      exact ⟨br.1, resolveMfaGate_of_resolveMfa br.2⟩
   | applyFun exportOf =>
     obtain ⟨fv, vals, h1, h2, -, -, br⟩ := h
     refine ⟨fv, vals, h1, h2, ?_⟩

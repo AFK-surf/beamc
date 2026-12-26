@@ -551,7 +551,7 @@ pub(crate) mod fast_mfa {
     static READY: AtomicBool = AtomicBool::new(false);
 
     /// Cache entries only after the boot-time on-load gates have been installed.
-    pub(super) fn enable() {
+    pub(crate) fn enable() {
         READY.store(true, Ordering::Release);
     }
 
@@ -619,7 +619,9 @@ pub(crate) mod fast_mfa {
                 return target;
             }
             let entry = match target {
-                CallResolution::Bif(index) if cacheable_bif(m, f) => Entry {
+                // A gated builtin is left out: `beamrt_apply_mfa_thunk` runs what it finds here without
+                // `bif::gate_by_name`.
+                CallResolution::Bif(index) if cacheable_bif(m, f) && !crate::bif::is_gated(index) => Entry {
                     key: packed | BIF,
                     xentry: crate::abi_slot::pack(index),
                 },
@@ -1556,6 +1558,20 @@ crate::blocking_thunk!(
 /// Resolves `{M, F, Arity}` (arguments in `x_regs`) to an x-entry, or runs a NIF/BIF and
 /// returns `beamc_xret`; 0 with a pending exception on failure.
 pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
+    resolve_mfa(ctx, m, f, arity, false)
+}
+
+/// [`resolve_mfa_impl`] for compiled code's dynamic `M:F(Args)` (`beamrt_apply_mfa_thunk`,
+/// `RowSem.applyMfa .terms`): in a certified image it ends the instance at a builtin that only an
+/// argument row admits (`bif::gate_by_name`), whatever the arguments. The proof of a dynamic tail call
+/// lets the builtin and the signals fetched after it change places, which `process_flag(trap_exit, true)`
+/// does not allow.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn resolve_mfa_by_name(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64) -> u64 {
+    resolve_mfa(ctx, m, f, arity, true)
+}
+
+fn resolve_mfa(ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64, by_name: bool) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     let live_x = p.apply_resume.map_or(arity, |(_, _, a)| a);
     #[cfg(target_arch = "wasm32")]
@@ -1569,7 +1585,7 @@ pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, 
         // re-entry also returns here; `resolve_call` resumes it first and skipping this
         // collection is harmless, since `collect_at_call` declines during a NIF call anyway.)
         if p.apply_resume.is_none() && !(Eterm(m).is_atom() && Eterm(f).is_atom()) {
-            return resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity);
+            return resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity, by_name);
         }
         // Entered from compiled code at a call safepoint: collect what runtime calls left
         // in the overflow fragment (see `gc::collect_at_call` for when it declines).
@@ -1580,7 +1596,7 @@ pub(crate) extern "C" fn resolve_mfa_impl(ctx: *mut ProcessCtx, m: u64, f: u64, 
             return scheduler::exit_helper(p);
         }
     }
-    resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity)
+    resolve_call(p, CallTarget::Mfa(Eterm(m), Eterm(f)), arity, by_name)
 }
 
 enum CallTarget {
@@ -1590,7 +1606,8 @@ enum CallTarget {
 
 /// Resolve dynamic calls, including chains of apply/2 and apply/3. Each apply
 /// replaces the current target without growing the scheduler's OS stack.
-fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 {
+/// `by_name`: see [`resolve_mfa_by_name`]; it holds for the target an apply is replaced with, too.
+fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64, by_name: bool) -> u64 {
     if p.nif_call.is_some() {
         return crate::nif_bridge::resume_nif_xregs(p);
     }
@@ -1760,6 +1777,9 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
         let resolution = lookup_target::<true>(key).1;
         return match resolution {
             CallResolution::Bif(idx) => {
+                if by_name {
+                    bif::gate_by_name(idx);
+                }
                 let res = run_bif_xregs(p, idx, arity as usize);
                 if res == BLOCK && p.yield_reason != Y_HIBERNATE {
                     p.apply_resume = Some((m, f, arity));
@@ -1857,7 +1877,7 @@ crate::blocking_thunk!(
 /// Resolves a fun applied to `arity` args (in `x_regs`) to an x-entry; loads free vars.
 extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    resolve_call(p, CallTarget::Fun(Eterm(fun)), arity)
+    resolve_call(p, CallTarget::Fun(Eterm(fun)), arity, false)
 }
 
 fn resolve_local_fun(p: &mut Process, fun: Eterm, arity: u64) -> u64 {
@@ -3437,7 +3457,7 @@ mod resolve_call_tests {
             register_export(m, f, 1, 0x2001);
             let mut p = test_proc();
             p.set_x(0, atom::atom("root"));
-            let entry = resolve_call(&mut p, CallTarget::Mfa(m, f), 1);
+            let entry = resolve_call(&mut p, CallTarget::Mfa(m, f), 1, false);
             panic!("init:get_argument/1 resolved to {entry:#x} in a certified instance");
         }
         let out = std::process::Command::new(std::env::current_exe().unwrap())
@@ -3458,7 +3478,7 @@ mod resolve_call_tests {
         let mut p = test_proc();
         let non_fun = Eterm::small(15);
         p.set_x(0, Eterm::small(2));
-        let entry = resolve_call(&mut p, CallTarget::Fun(non_fun), 1);
+        let entry = resolve_call(&mut p, CallTarget::Fun(non_fun), 1, false);
         assert_eq!(entry, 0, "resolve_call must return 0 on badfun, never NON_VALUE");
         assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
         let reason = Eterm(p.ctx.exc_reason);
@@ -3478,7 +3498,7 @@ mod resolve_call_tests {
         // a stale exception that must not leak out as this call's
         p.ctx.exc_class = abi::EXC_THROW;
         p.ctx.exc_reason = Eterm::small(99).0;
-        let entry = resolve_call(&mut p, CallTarget::Fun(fun), 1);
+        let entry = resolve_call(&mut p, CallTarget::Fun(fun), 1, false);
         assert_eq!(entry, 0);
         assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
         assert_eq!(Eterm(p.ctx.exc_reason), Eterm::from_atom(abi::ATOM_UNDEF));
@@ -3502,6 +3522,7 @@ mod resolve_call_tests {
             &mut p,
             CallTarget::Mfa(crate::atom!("erlang"), crate::atom!("apply")),
             2,
+            false,
         );
         assert_eq!(entry, 0, "resolve_call must return 0 on apply/2 non-list args");
         assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
@@ -3516,6 +3537,7 @@ mod resolve_call_tests {
             &mut p,
             CallTarget::Mfa(crate::atom!("erlang"), crate::atom!("apply")),
             3,
+            false,
         );
         assert_eq!(entry3, 0, "resolve_call must return 0 on apply/3 improper list");
         assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);

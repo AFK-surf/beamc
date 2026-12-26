@@ -3339,16 +3339,22 @@ macro_rules! compiled_thunks {
     };
     (@callee $name:ident, bif_fast::apply_mfa) => {
         compiled_thunks!(@os_body [] apply_mfa_on_os, crate::bif_fast::apply_mfa);
+        compiled_thunks!(@os_body [] apply_mfa_by_name_on_os, crate::bif_fast::apply_mfa_by_name);
         compiled_thunks!(@os_body [] apply_cached_bif_on_os, crate::bif_fast::apply_cached_bif);
         compiled_thunks!(@os_body [] apply_cached_nif_on_os, crate::bif_fast::apply_cached_nif);
 
+        // Compiled code's dynamic `M:F(Args)`: a certified image runs only builtins admitted by name.
+        compiled_thunks!(@apply_mfa_body [#[no_mangle] pub] $name, apply_mfa_by_name_on_os);
+        // The packed MFA and an export fun, whose thunks jump here: also the calls an argument row admits.
+        compiled_thunks!(@apply_mfa_body [] apply_mfa_or_arg_row, apply_mfa_on_os);
+    };
+    (@apply_mfa_body [$($declaration:tt)*] $name:ident, $slow:ident) => {
         /// Resolve a linked export in place or dispatch a known BIF on the OS stack.
         ///
         /// # Safety
         /// Requires the pinned BEAM registers and the native resolver arguments.
         #[unsafe(naked)]
-        #[no_mangle]
-        pub unsafe extern "C" fn $name() {
+        $($declaration)* unsafe extern "C" fn $name() {
             // A forced call-safepoint collection clamps heap_limit to heap_top.
             // The pinned top also catches a compiled heap that has just filled.
             // Option<Box<NifCall>> uses a null pointer for None.
@@ -3430,7 +3436,7 @@ macro_rules! compiled_thunks {
                 nif_modules = const core::mem::offset_of!(crate::process::Process, nif_modules),
                 atom_shift = const abi::IMMED2_SHIFT,
                 generation = sym crate::exports::EXPORT_GENERATION,
-                slow = sym apply_mfa_on_os,
+                slow = sym $slow,
                 cached_bif = sym apply_cached_bif_on_os,
                 cached_nif = sym apply_cached_nif_on_os,
             );
@@ -3520,7 +3526,7 @@ macro_rules! compiled_thunks {
                 atom_shift = const abi::IMMED2_SHIFT,
                 word_shift = const abi::IMMED2_SHIFT + u64::BITS.trailing_zeros(),
                 generation = sym crate::exports::EXPORT_GENERATION,
-                slow = sym apply_mfa_on_os,
+                slow = sym $slow,
                 cached_bif = sym apply_cached_bif_on_os,
                 cached_nif = sym apply_cached_nif_on_os,
             );
@@ -3528,7 +3534,7 @@ macro_rules! compiled_thunks {
     };
     (@callee $name:ident, bif_fast::apply_mfa_packed) => {
         /// Unpack a 48-bit `(mod_id: u16) | (fun_id: u16 << 16) | (arity: u16 << 32)`
-        /// descriptor into tagged atom terms and tail-jump to `beamrt_apply_mfa_thunk`.
+        /// descriptor into tagged atom terms and tail-jump to `apply_mfa_or_arg_row`.
         ///
         /// # Safety
         /// Requires the pinned BEAM registers and the packed MFA key in `rsi` / `x1`.
@@ -3550,7 +3556,7 @@ macro_rules! compiled_thunks {
                 "jmp {target}",
                 shift = const abi::IMMED2_SHIFT,
                 atom = const abi::TAG_ATOM,
-                target = sym beamrt_apply_mfa_thunk,
+                target = sym apply_mfa_or_arg_row,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -3564,7 +3570,7 @@ macro_rules! compiled_thunks {
                 "b {target}",
                 shift = const abi::IMMED2_SHIFT,
                 atom = const abi::TAG_ATOM,
-                target = sym beamrt_apply_mfa_thunk,
+                target = sym apply_mfa_or_arg_row,
             );
         }
     };
@@ -3584,7 +3590,7 @@ macro_rules! compiled_thunks {
             // arity includes the descriptor word. Only copy into inline x slots.
             // HDR_EXPORT is [header(arity=3), module_atom, function_atom, arity_small];
             // after verifying its arity matches `call_arity`, tail-jump into
-            // `beamrt_apply_mfa_thunk` to reuse the per-process fast MFA cache.
+            // `apply_mfa_or_arg_row` to reuse the per-process fast MFA cache.
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 "mov eax, esi",
@@ -3663,7 +3669,7 @@ macro_rules! compiled_thunks {
                 xregs = const abi::CTX_OFF_X_REGS,
                 limit = const abi::CTX_X_REG_COUNT,
                 slow = sym apply_fun_on_os,
-                apply_mfa = sym beamrt_apply_mfa_thunk,
+                apply_mfa = sym apply_mfa_or_arg_row,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -3738,7 +3744,7 @@ macro_rules! compiled_thunks {
                 xregs = const abi::CTX_OFF_X_REGS,
                 limit = const abi::CTX_X_REG_COUNT,
                 slow = sym apply_fun_on_os,
-                apply_mfa = sym beamrt_apply_mfa_thunk,
+                apply_mfa = sym apply_mfa_or_arg_row,
             );
         }
     };

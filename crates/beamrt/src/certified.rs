@@ -14,7 +14,9 @@
 //! code that is not compiled code are each gated:
 //! - the BIF index (`bif::BifIndex::build`): every caller that reads it, static calls,
 //!   dynamic `M:F(A)`, `apply` after it is unpacked, export funs, spawned MFAs, resumed calls
-//!   and the fast-MFA cache;
+//!   and the fast-MFA cache. Compiled code's dynamic `M:F(A)` (`beamrt_apply_mfa_thunk`) runs only a
+//!   builtin admitted by name: at one that only an argument row admits, the instance ends whatever
+//!   the arguments (`bif::gate_by_name`);
 //! - the direct-call slots of compiled code (`bif_fast::call_direct`);
 //! - NIFs: only the libraries beamrt carries load, others (`dlopen`, static NIF bundles) end
 //!   the instance, and each function of a loaded library outside the list is gated
@@ -319,6 +321,68 @@ mod tests {
             call_by_mfa_on(p, "erlang", "finish_loading", &[one])
         });
         assert_gated(&out, "builtin erlang:finish_loading/1");
+    }
+
+    /// Calls `erlang:F(Args)` from a compiled process through `beamrt_apply_mfa_packed_thunk` (`packed`) or
+    /// `beamrt_apply_mfa_thunk`, and answers `x0`.
+    fn call_from_compiled_code(p: &mut crate::process::Process, packed: bool, f: &str, args: &[Eterm]) -> Eterm {
+        for (i, arg) in args.iter().enumerate() {
+            p.set_x(i, *arg);
+        }
+        let (m, f, arity) = (atom::atom("erlang"), atom::atom(f), args.len() as u64);
+        let entry = if packed {
+            let key = u64::from(m.atom_id()) | u64::from(f.atom_id()) << 16 | arity << 32;
+            crate::rt_calls::call(p, crate::asm_ctx::beamrt_apply_mfa_packed_thunk as *const (), [key])
+        } else {
+            crate::rt_calls::call(p, crate::asm_ctx::beamrt_apply_mfa_thunk as *const (), [m.0, f.0, arity])
+        };
+        assert_eq!(entry, crate::exports::xret_addr() as u64);
+        p.x(0)
+    }
+
+    /// Compiled code's dynamic `M:F(Args)` runs a builtin admitted by name and ends a certified instance at one
+    /// that only an argument row admits, though its packed call and an export fun run it (twice: the second
+    /// call finds what the first one left in the fast MFA cache).
+    #[test]
+    fn a_dynamic_call_takes_no_argument_row() {
+        let out = in_child("certified::tests::a_dynamic_call_takes_no_argument_row", || {
+            crate::exports::fast_mfa::enable();
+            crate::rt_calls::exit_reason_of(|p| {
+                let export = crate::heap::make_export(p, atom::atom("erlang"), atom::atom("finish_loading"), 1);
+                for _ in 0..2 {
+                    assert_eq!(call_from_compiled_code(p, true, "finish_loading", &[Eterm::NIL]), Eterm::OK);
+                    p.set_x(0, Eterm::NIL);
+                    let entry = crate::rt_calls::call(p, crate::asm_ctx::beamrt_apply_fun_thunk as *const (), [export.0, 1]);
+                    assert_eq!((entry, p.x(0)), (crate::exports::xret_addr() as u64, Eterm::OK));
+                    assert_eq!(call_from_compiled_code(p, false, "display", &[Eterm::small(4343)]), Eterm::TRUE);
+                }
+                call_from_compiled_code(p, false, "finish_loading", &[Eterm::NIL]);
+            });
+            panic!("the builtin ran")
+        });
+        assert_gated(&out, "builtin erlang:finish_loading/1");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).matches("4343\n").count(), 2);
+    }
+
+    /// The same through `erlang:apply/3`, which the resolver unwraps: the rule holds for the target.
+    #[test]
+    fn a_dynamic_call_of_apply_takes_no_argument_row() {
+        let out = in_child("certified::tests::a_dynamic_call_of_apply_takes_no_argument_row", || {
+            crate::rt_calls::exit_reason_of(|p| {
+                let args = |p: &mut _| {
+                    let list = crate::heap::make_list(p, &[Eterm::NIL]);
+                    [atom::atom("erlang"), atom::atom("finish_loading"), list]
+                };
+                let packed = args(p);
+                assert_eq!(call_from_compiled_code(p, true, "apply", &packed), Eterm::OK);
+                println!("the packed call ran");
+                let dynamic = args(p);
+                call_from_compiled_code(p, false, "apply", &dynamic);
+            });
+            panic!("the builtin ran")
+        });
+        assert_gated(&out, "builtin erlang:finish_loading/1");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("the packed call ran\n"));
     }
 
     /// `erlang:system_flag(system_logger, Pid)` ends a certified instance (SYSTEM-LOGGER-F2: the
