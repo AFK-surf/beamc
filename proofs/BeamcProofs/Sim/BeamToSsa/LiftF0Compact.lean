@@ -34,7 +34,8 @@ A closure creation (`make_fun3`, 171) meets `made` (callee, capture count), and 
 closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a row too; a caller that
 needs nothing of closure creations takes `fun _ _ => True`. A comparison (`is_eq_exact`, 43) is a row
 with no exception edge; its `Branch` is the block's terminator. List cells and tuples are built
-(`put_list`, `put_tuple2`) and read (`get_list`, `get_hd`, `get_tl`, `get_tuple_element`). -/
+(`put_list`, `put_tuple2`) and read (`get_list`, `get_hd`, `get_tl`, `get_tuple_element`). A BIF call
+(`bif0`–`bif3`, `gc_bif1`–`gc_bif3`) and the `+`, `-`, `*` the lifter makes of one have no failure edge. -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
   | .HeapCheck _ | .ConsHead _ _ | .ConsTail _ _ | .MakeCons _ _ _ | .MakeTuple _ _ _
@@ -43,6 +44,7 @@ def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ none => True
+  | .CallBif _ _ _ _ none | .Add _ _ _ none | .Sub _ _ _ none | .Mul _ _ _ none => True
   | _ => False
 
 /-- The terminators the lifter emits for the F0 fragment. A raise (`func_info`, and the error
@@ -65,6 +67,7 @@ theorem instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct made ins) : ss
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
   case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
   case Prim exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
+  all_goals (rename_i exc; cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge])
 
 theorem set_instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct made ins) (map : Slice U32) :
     ssa.verify.set_instr_edge ins map = ok ins := by
@@ -72,6 +75,7 @@ theorem set_instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct made ins) 
   case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
   case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
   case Prim exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
+  all_goals (rename_i exc; cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge])
 
 private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc.vec.Vec ssa.SsaInstr}
     (rows : ∀ ins ∈ instrs.val, F0Emit direct made ins)

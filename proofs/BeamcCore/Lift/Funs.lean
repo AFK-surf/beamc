@@ -38481,37 +38481,74 @@ def ssa.program.all_sources_loop
 def ssa.program.all_sources (items : Slice beam.BeamArg) : Result Bool := do
   ssa.program.all_sources_loop items true 0#usize
 
+/-- [beamc_core::ssa::program::zero_label]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.zero_label (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label l => ok (l = 0#u32)
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::ssa::program::bif_opcode]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.bif_opcode (op : Std.U16) : Result Bool := do
+  if op = beam.opcodes.OP_BIF0
+  then ok true
+  else
+    if op = beam.opcodes.OP_BIF1
+    then ok true
+    else
+      if op = beam.opcodes.OP_BIF2
+      then ok true
+      else
+        if op = beam.opcodes.OP_BIF3
+        then ok true
+        else
+          if op = beam.opcodes.OP_GC_BIF1
+          then ok true
+          else
+            if op = beam.opcodes.OP_GC_BIF2
+            then ok true
+            else ok (op = beam.opcodes.OP_GC_BIF3)
+
 /-- [beamc_core::ssa::program::data_narrow]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.data_narrow
   (op : Std.U16) (args : Slice beam.BeamArg) : Result Bool := do
-  if op <= 44#u16
-  then
-    let i := Slice.len args
-    if i = 3#usize
-    then let ba ← Slice.index_usize args 0#usize
-         ssa.program.nonzero_label ba
-    else ok false
+  if op = beam.opcodes.OP_BIF0
+  then ok true
   else
-    if op = 48#u16
+    let b ← ssa.program.bif_opcode op
+    if b
     then
       let i := Slice.len args
-      if i = 2#usize
-      then
-        let ba ← Slice.index_usize args 0#usize
-        ssa.program.nonzero_label ba
+      if i >= 4#usize
+      then let ba ← Slice.index_usize args 0#usize
+           ssa.program.zero_label ba
       else ok false
     else
-      if op = 52#u16
+      if op <= 44#u16
       then
         let i := Slice.len args
-        if i = 2#usize
+        if i = 3#usize
         then
           let ba ← Slice.index_usize args 0#usize
           ssa.program.nonzero_label ba
         else ok false
       else
-        if op = 56#u16
+        if op = 48#u16
         then
           let i := Slice.len args
           if i = 2#usize
@@ -38520,7 +38557,7 @@ def ssa.program.data_narrow
             ssa.program.nonzero_label ba
           else ok false
         else
-          if op = 57#u16
+          if op = 52#u16
           then
             let i := Slice.len args
             if i = 2#usize
@@ -38529,115 +38566,137 @@ def ssa.program.data_narrow
               ssa.program.nonzero_label ba
             else ok false
           else
-            if op = 58#u16
+            if op = 56#u16
             then
               let i := Slice.len args
-              if i = 3#usize
+              if i = 2#usize
               then
                 let ba ← Slice.index_usize args 0#usize
-                let b ← ssa.program.nonzero_label ba
-                if b
-                then
-                  let ba1 ← Slice.index_usize args 2#usize
-                  match ba1 with
-                  | beam.BeamArg.LiteralInt _ => ok false
-                  | beam.BeamArg.BigInt _ => ok false
-                  | beam.BeamArg.Atom _ => ok false
-                  | beam.BeamArg.XReg _ => ok false
-                  | beam.BeamArg.YReg _ => ok false
-                  | beam.BeamArg.FReg _ => ok false
-                  | beam.BeamArg.Label _ => ok false
-                  | beam.BeamArg.LiteralRef _ => ok false
-                  | beam.BeamArg.FloatBits _ => ok false
-                  | beam.BeamArg.List _ => ok false
-                  | beam.BeamArg.AllocList _ => ok false
-                  | beam.BeamArg.TypedReg _ _ _ => ok false
-                  | beam.BeamArg.Unsigned n =>
-                    let i1 ← lift (UScalar.cast .U64 core.num.U32.MAX)
-                    ok (n <= i1)
-                  | beam.BeamArg.Nil => ok false
-                  | beam.BeamArg.Char _ => ok false
-                else ok false
+                ssa.program.nonzero_label ba
               else ok false
             else
-              if op = 164#u16
+              if op = 57#u16
               then
                 let i := Slice.len args
                 if i = 2#usize
                 then
-                  let ba ← Slice.index_usize args 1#usize
-                  match ba with
-                  | beam.BeamArg.LiteralInt _ => ok false
-                  | beam.BeamArg.BigInt _ => ok false
-                  | beam.BeamArg.Atom _ => ok false
-                  | beam.BeamArg.XReg _ => ok false
-                  | beam.BeamArg.YReg _ => ok false
-                  | beam.BeamArg.FReg _ => ok false
-                  | beam.BeamArg.Label _ => ok false
-                  | beam.BeamArg.LiteralRef _ => ok false
-                  | beam.BeamArg.FloatBits _ => ok false
-                  | beam.BeamArg.List items =>
-                    let s := alloc.vec.Vec.deref items
-                    ssa.program.all_sources s
-                  | beam.BeamArg.AllocList _ => ok false
-                  | beam.BeamArg.TypedReg _ _ _ => ok false
-                  | beam.BeamArg.Unsigned _ => ok false
-                  | beam.BeamArg.Nil => ok false
-                  | beam.BeamArg.Char _ => ok false
+                  let ba ← Slice.index_usize args 0#usize
+                  ssa.program.nonzero_label ba
                 else ok false
-              else ok true
+              else
+                if op = 58#u16
+                then
+                  let i := Slice.len args
+                  if i = 3#usize
+                  then
+                    let ba ← Slice.index_usize args 0#usize
+                    let b1 ← ssa.program.nonzero_label ba
+                    if b1
+                    then
+                      let ba1 ← Slice.index_usize args 2#usize
+                      match ba1 with
+                      | beam.BeamArg.LiteralInt _ => ok false
+                      | beam.BeamArg.BigInt _ => ok false
+                      | beam.BeamArg.Atom _ => ok false
+                      | beam.BeamArg.XReg _ => ok false
+                      | beam.BeamArg.YReg _ => ok false
+                      | beam.BeamArg.FReg _ => ok false
+                      | beam.BeamArg.Label _ => ok false
+                      | beam.BeamArg.LiteralRef _ => ok false
+                      | beam.BeamArg.FloatBits _ => ok false
+                      | beam.BeamArg.List _ => ok false
+                      | beam.BeamArg.AllocList _ => ok false
+                      | beam.BeamArg.TypedReg _ _ _ => ok false
+                      | beam.BeamArg.Unsigned n =>
+                        let i1 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+                        ok (n <= i1)
+                      | beam.BeamArg.Nil => ok false
+                      | beam.BeamArg.Char _ => ok false
+                    else ok false
+                  else ok false
+                else
+                  if op = 164#u16
+                  then
+                    let i := Slice.len args
+                    if i = 2#usize
+                    then
+                      let ba ← Slice.index_usize args 1#usize
+                      match ba with
+                      | beam.BeamArg.LiteralInt _ => ok false
+                      | beam.BeamArg.BigInt _ => ok false
+                      | beam.BeamArg.Atom _ => ok false
+                      | beam.BeamArg.XReg _ => ok false
+                      | beam.BeamArg.YReg _ => ok false
+                      | beam.BeamArg.FReg _ => ok false
+                      | beam.BeamArg.Label _ => ok false
+                      | beam.BeamArg.LiteralRef _ => ok false
+                      | beam.BeamArg.FloatBits _ => ok false
+                      | beam.BeamArg.List items =>
+                        let s := alloc.vec.Vec.deref items
+                        ssa.program.all_sources s
+                      | beam.BeamArg.AllocList _ => ok false
+                      | beam.BeamArg.TypedReg _ _ _ => ok false
+                      | beam.BeamArg.Unsigned _ => ok false
+                      | beam.BeamArg.Nil => ok false
+                      | beam.BeamArg.Char _ => ok false
+                    else ok false
+                  else ok true
 
 /-- [beamc_core::ssa::program::data_opcode]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.data_opcode (op : Std.U16) : Result Bool := do
-  if op <= 53#u16
-  then ok (op >= 39#u16)
+  let b ← ssa.program.bif_opcode op
+  if b
+  then ok true
   else
-    if op <= 58#u16
-    then ok (op >= 55#u16)
+    if op <= 53#u16
+    then ok (op >= 39#u16)
     else
-      if op = 65#u16
-      then ok true
+      if op <= 58#u16
+      then ok (op >= 55#u16)
       else
-        if op = 66#u16
+        if op = 65#u16
         then ok true
         else
-          if op = 69#u16
+          if op = 66#u16
           then ok true
           else
-            if op = 72#u16
+            if op = 69#u16
             then ok true
             else
-              if op = 73#u16
+              if op = 72#u16
               then ok true
               else
-                if op = 74#u16
+                if op = 73#u16
                 then ok true
                 else
-                  if op = 77#u16
+                  if op = 74#u16
                   then ok true
                   else
-                    if op = 114#u16
+                    if op = 77#u16
                     then ok true
                     else
-                      if op = 129#u16
+                      if op = 114#u16
                       then ok true
                       else
-                        if op = 136#u16
+                        if op = 129#u16
                         then ok true
                         else
-                          if op = 159#u16
+                          if op = 136#u16
                           then ok true
                           else
-                            if op = 162#u16
+                            if op = 159#u16
                             then ok true
                             else
-                              if op = 163#u16
+                              if op = 162#u16
                               then ok true
                               else
-                                if op = 164#u16
+                                if op = 163#u16
                                 then ok true
-                                else ok (op = 180#u16)
+                                else
+                                  if op = 164#u16
+                                  then ok true
+                                  else ok (op = 180#u16)
 
 /-- [beamc_core::ssa::program::narrow_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -42416,6 +42475,44 @@ def ssa.program.repeated_label
   (code : Slice beam.BeamInstr) : Result Bool := do
   ssa.program.repeated_label_loop code false 0#usize
 
+/-- [beamc_core::ssa::program::import_is_bif0]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.import_is_bif0
+  (m : beam.BeamModule) (im : beam.ImportEntry) : Result Bool := do
+  let module ← lift (UScalar.cast .Usize im.mod_atom)
+  let function ← lift (UScalar.cast .Usize im.fun_atom)
+  if im.arity = 0#u32
+  then
+    let i := alloc.vec.Vec.len m.atoms
+    if module < i
+    then
+      let i1 := alloc.vec.Vec.len m.atoms
+      if function < i1
+      then
+        let s ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+            m.atoms module
+        let b ←
+          alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s (toStr
+            "erlang")
+        if b
+        then
+          let s1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+              m.atoms function
+          let b1 ←
+            alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s1 (toStr
+              "self")
+          if b1
+          then ok true
+          else
+            alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s1 (toStr
+              "node")
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::ssa::program::call_arity_ok]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.call_arity_ok
@@ -42474,8 +42571,80 @@ def ssa.program.call_arity_ok
         | beam.BeamArg.Char _ => ok true
       | beam.BeamArg.Nil => ok true
       | beam.BeamArg.Char _ => ok true
+    else
+      if ins.opcode = beam.opcodes.OP_BIF0
+      then
+        let i1 := alloc.vec.Vec.len ins.args
+        if i1 = 2#usize
+        then
+          let ba ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              beam.BeamArg) ins.args 0#usize
+          match ba with
+          | beam.BeamArg.LiteralInt _ => ok true
+          | beam.BeamArg.BigInt _ => ok true
+          | beam.BeamArg.Atom _ => ok true
+          | beam.BeamArg.XReg _ => ok true
+          | beam.BeamArg.YReg _ => ok true
+          | beam.BeamArg.FReg _ => ok true
+          | beam.BeamArg.Label _ => ok true
+          | beam.BeamArg.LiteralRef _ => ok true
+          | beam.BeamArg.FloatBits _ => ok true
+          | beam.BeamArg.List _ => ok true
+          | beam.BeamArg.AllocList _ => ok true
+          | beam.BeamArg.TypedReg _ _ _ => ok true
+          | beam.BeamArg.Unsigned i2 =>
+            let i3 := alloc.vec.Vec.len m.imports
+            let i4 ← lift (UScalar.cast .U64 i3)
+            if i2 < i4
+            then
+              let i5 ← lift (UScalar.cast .Usize i2)
+              let ie ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  beam.ImportEntry) m.imports i5
+              ssa.program.import_is_bif0 m ie
+            else ok false
+          | beam.BeamArg.Nil => ok true
+          | beam.BeamArg.Char _ => ok true
+        else ok true
+      else ok true
+  else
+    if ins.opcode = beam.opcodes.OP_BIF0
+    then
+      let i := alloc.vec.Vec.len ins.args
+      if i = 2#usize
+      then
+        let ba ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamArg) ins.args 0#usize
+        match ba with
+        | beam.BeamArg.LiteralInt _ => ok true
+        | beam.BeamArg.BigInt _ => ok true
+        | beam.BeamArg.Atom _ => ok true
+        | beam.BeamArg.XReg _ => ok true
+        | beam.BeamArg.YReg _ => ok true
+        | beam.BeamArg.FReg _ => ok true
+        | beam.BeamArg.Label _ => ok true
+        | beam.BeamArg.LiteralRef _ => ok true
+        | beam.BeamArg.FloatBits _ => ok true
+        | beam.BeamArg.List _ => ok true
+        | beam.BeamArg.AllocList _ => ok true
+        | beam.BeamArg.TypedReg _ _ _ => ok true
+        | beam.BeamArg.Unsigned i1 =>
+          let i2 := alloc.vec.Vec.len m.imports
+          let i3 ← lift (UScalar.cast .U64 i2)
+          if i1 < i3
+          then
+            let i4 ← lift (UScalar.cast .Usize i1)
+            let ie ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                beam.ImportEntry) m.imports i4
+            ssa.program.import_is_bif0 m ie
+          else ok false
+        | beam.BeamArg.Nil => ok true
+        | beam.BeamArg.Char _ => ok true
+      else ok true
     else ok true
-  else ok true
 
 /-- [beamc_core::ssa::program::record_name_unique]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
