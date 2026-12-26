@@ -272,22 +272,22 @@ theorem start_raw {X : CutCtx World} {c : Nat} {ps : List U32}
 /-- The source environment at a cut: a named value is what the path that ended there saw of it (`vals`,
 `EdgeEnd.seenVal`: its register, or for a marked value the tuple it is in memory), any other value has none. -/
 noncomputable def cutEs (vals : Nat → Option FullVal) (lit : Nat → Option FullVal)
-    (names : List String) (P : Nat → Prop) : Env :=
+    (names : List String) (mark : Nat) (P : Nat → Prop) : Env :=
   open Classical in
-  { bootEs (fun _ => none) [] lit names with val := fun n => if P n then vals n else none }
+  { bootEs (fun _ => none) [] lit names mark with val := fun n => if P n then vals n else none }
 
-theorem cutEs_val {vals lit names} {P : Nat → Prop} (v : BeamcCore.Opt.ssa.ValId) (h : P v.val) :
-    (cutEs vals lit names P).val v.val = vals v.val := if_pos h
+theorem cutEs_val {vals lit names mark} {P : Nat → Prop} (v : BeamcCore.Opt.ssa.ValId) (h : P v.val) :
+    (cutEs vals lit names mark P).val v.val = vals v.val := if_pos h
 
 /-- **The source side of a cut's contract**: nothing is bound yet, and the readable values are named. -/
 theorem cut_src {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
-    {regs : RegFile} {vals lit : Nat → Option FullVal} {names : List String} {P : Nat → Prop}
+    {regs : RegFile} {vals lit : Nat → Option FullVal} {names : List String} {mark : Nat} {P : Nat → Prop}
     {ar : BeamcProofs.SsaSym.Arena} {ps : certcheck_mach.path_check.P} {pos : Nat × Nat}
     (hnone : ∀ i ∈ ps.env.val, i = ssa_sym.sym.NONE) (hrd : ∀ v : Nat, ps.readable.val[v]? = some true → P v)
     (seen : ∀ v : BeamcCore.Opt.ssa.ValId, P v.val →
-      BeamcProofs.SsaSym.Ext.RegIs (cutEs vals lit names P) (BeamcProofs.SsaSym.Ext.RawId f v) (vals v.val) (regs (slot entry v)))
-    (hcr : BeamcProofs.SsaSym.Ext.ConstRegs f (cutEs vals lit names P) entry regs pos) :
-    BeamcProofs.SsaSym.Ext.EnvDenote ar (cutEs vals lit names P) f entry ps regs pos := by
+      BeamcProofs.SsaSym.Ext.RegIs (cutEs vals lit names mark P) (BeamcProofs.SsaSym.Ext.RawId f v) (vals v.val) (regs (slot entry v)))
+    (hcr : BeamcProofs.SsaSym.Ext.ConstRegs f (cutEs vals lit names mark P) entry regs pos) :
+    BeamcProofs.SsaSym.Ext.EnvDenote ar (cutEs vals lit names mark P) f entry ps regs pos := by
   have none : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat),
       (BeamcProofs.SsaSym.Ext.envOf ps)[v.val]? = some i → i = BeamcProofs.SsaSym.NONE := by
     intro v i hv
@@ -300,11 +300,11 @@ theorem cut_src {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.
     fun v i hv ne => absurd (none v i hv) ne, fun v i hv ne => absurd (none v i hv) ne⟩
 
 theorem cutEs_typed {f : BeamcCore.Opt.ssa.SsaFunction}
-    {vals lit : Nat → Option FullVal} {names : List String} {locs : List (MachLoc × LocMeaning)}
+    {vals lit : Nat → Option FullVal} {names : List String} {mark : Nat} {locs : List (MachLoc × LocMeaning)}
     (hty : ∀ u : BeamcCore.Opt.ssa.ValId, Named locs u.val → ∃ t x, f.val_types.val[u.val]? = some t ∧
       vals u.val = some x ∧ LaneValue t x)
     (hlitT : ∀ n x, lit n = some x → FullVal.TermShape x) :
-    EnvTyped f (cutEs vals lit names (Named locs)) := by
+    EnvTyped f (cutEs vals lit names mark (Named locs)) := by
   refine ⟨fun n t x ht hx => ?_, hlitT⟩
   by_cases hn : Named locs n
   · obtain ⟨l, lane, u, hin, rfl⟩ := hn
@@ -314,7 +314,7 @@ theorem cutEs_typed {f : BeamcCore.Opt.ssa.SsaFunction}
     rw [ht] at ht'; rw [hx] at hx'
     cases ht'; cases hx'
     exact hl
-  · have e : (cutEs vals lit names (Named locs)).val n = none := if_neg hn
+  · have e : (cutEs vals lit names mark (Named locs)).val n = none := if_neg hn
     rw [e] at hx
     cases hx
 
@@ -323,7 +323,7 @@ theorem cutEs_typed {f : BeamcCore.Opt.ssa.SsaFunction}
 /-- The base environment of a cut's run with arena `ar`. -/
 noncomputable abbrev cutBase (X : CutCtx World) (vals : Nat → Option FullVal) (σt : BeamcProofs.Sim.MachEv.State World)
     (locs : List (MachLoc × LocMeaning)) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (ar : Arena) : WEnv :=
-  bootE (wArena ar) (vnOf X.f (cutEs vals X.link.literal X.names.names (Named locs)) (Named locs))
+  bootE (wArena ar) (vnOf X.f (cutEs vals X.link.literal X.names.names X.rawMark (Named locs)) (Named locs))
     pin.view (Reads.ofState σt.m) entryCsr pin.sp pin.ctx X.syms
 
 /-- The environment of a cut's run. -/
@@ -351,15 +351,14 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
       ∃ t x, X.f.val_types.val[u.val]? = some t ∧ vals u.val = some x ∧ LaneValue t x ∧
         BeamcProofs.Sim.LaneRepr pin.view t (w u.val) x ∧
         BeamcProofs.SsaSym.Ext.RegIs Es0 (BeamcProofs.SsaSym.Ext.RawId X.f u) (some x) (σs.frame.regs (slot X.entry u)))
-    (hmark : BeamcProofs.SsaSym.Ext.rawMarkOf (cutEs vals X.link.literal X.names.names
-      (Named (X.cert.contracts.val[c]).mach_locs.val)) = BeamcProofs.SsaSym.Ext.rawMarkOf Es0)
+    (hmark : Es0.rawMark = X.rawMark)
     (hrg : ∀ ar0 work work1 ar st env rd lits,
       StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits → Walk.Facts ar →
       ∃ Zn, Region.RegionFacts Zn (cutE X vals σt (X.cert.contracts.val[c]).mach_locs.val w entryCsr pin ar)
         (cutρ X vals σt (X.cert.contracts.val[c]).mach_locs.val w entryCsr pin ar) st ∧
         ZonesIn.ZonesAt X.arch X.mabi X.prog σt Zn)
     (hcr : BeamcProofs.SsaSym.Ext.ConstRegs X.f
-      (cutEs vals X.link.literal X.names.names (Named (X.cert.contracts.val[c]).mach_locs.val))
+      (cutEs vals X.link.literal X.names.names X.rawMark (Named (X.cert.contracts.val[c]).mach_locs.val))
       X.entry σs.frame.regs (cutBlock X c, 0))
     (hlitT : ∀ n x, X.link.literal n = some x → FullVal.TermShape x) :
     ∀ ar0 work work1 ar st env rd lits,
@@ -384,13 +383,13 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
     have := List.eq_of_mem_replicate (List.mem_of_getElem? h)
     cases this) hrd
   obtain ⟨Zn, hz, hzi⟩ := hrg ar0 work work1 ar st env rd lits hsr fa
-  have htyp : EnvTyped X.f (cutEs vals X.link.literal X.names.names
+  have htyp : EnvTyped X.f (cutEs vals X.link.literal X.names.names X.rawMark
       (Named (X.cert.contracts.val[c]).mach_locs.val)) :=
     cutEs_typed (fun u hu => by
       obtain ⟨t, x, h1, h2, h3, -, -⟩ := hP u hu
       exact ⟨t, x, h1, h2, h3⟩) hlitT
   have hP' : ∀ u, Named (X.cert.contracts.val[c]).mach_locs.val u → ∃ t x, X.f.val_types.val[u]? = some t ∧
-      (cutEs vals X.link.literal X.names.names
+      (cutEs vals X.link.literal X.names.names X.rawMark
         (Named (X.cert.contracts.val[c]).mach_locs.val)).val u = some x ∧
       BeamcProofs.Sim.LaneRepr pin.view t (w u) x := by
     rintro u ⟨l, lane, u', hin, rfl⟩
@@ -401,15 +400,15 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
     (ρ := fun _ => 0) (φ := fun _ => (none, none)) (w := w) (entryCsr := entryCsr)
     (d := (Reads.ofState σt.m).reg X.abi.heap_reg.val) (flv := fun _ => (none, none))
     es fa bootE_opqFree rfl (vnOf_hP hP') hloc (fun _ => rfl) rfl rfl hz
-  refine ⟨Zn, cutEs vals X.link.literal X.names.names _, _, _, _, coh, hzi, ?_, htyp, rfl,
-    ⟨rfl, fun _ => rfl⟩, ⟨boot_valLink (by rfl), VnLane.vnLane_boot (VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl,
+  refine ⟨Zn, cutEs vals X.link.literal X.names.names X.rawMark _, _, _, _, coh, hzi, ?_, htyp, rfl,
+    ⟨rfl, fun _ => rfl, rfl⟩, ⟨boot_valLink (by rfl), VnLane.vnLane_boot (VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl,
     rfl, ?_, ?_, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
   · intro p he hr
     refine cut_src (by rw [he]; exact hnone) (by rw [hr]; exact hrd') (fun v hv => ?_) hcr
     obtain ⟨t, x, -, h2, -, -, h5⟩ := hP v hv
     rw [h2]
     unfold BeamcProofs.SsaSym.Ext.RegIs at h5 ⊢
-    rw [hmark]
+    rw [hmark] at h5
     exact h5
   · rintro i ⟨v, hv, -⟩
     simpa [wArena] using (List.getElem?_eq_some_iff.mp hv).1

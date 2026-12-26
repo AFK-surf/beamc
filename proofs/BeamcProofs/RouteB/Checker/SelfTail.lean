@@ -370,7 +370,7 @@ theorem selfTail_start (runtime : Runtime World) {f : ssa.SsaFunction} {base : N
       ∃ ty, TyIs f p ty ∧ (laneOf f A x.val).map valTypeCode = some (valTypeCode ty))
     (hnr : ∀ v : ssa.ValId, ps1.readable.val[v.val]? = some true → ¬ RawId f v) :
     let regs := (selfEntry runtime s base values).frame.regs
-    let Es := BeamcProofs.CertCheck.BootSrc.bootEs regs entry E.literal E.names
+    let Es := BeamcProofs.CertCheck.BootSrc.bootEs regs entry E.literal E.names E.rawMark
     EnvDenote ar1 Es f entry ps1 regs (0, 0) ∧ EnvTyped f Es ∧ Es.literal = E.literal ∧
       Es.names = E.names ∧
       ∀ (q : Nat) (x : U32) (p : ssa.ValId), a.val[q]? = some x → entry[q]? = some p →
@@ -399,7 +399,7 @@ theorem selfTail_start (runtime : Runtime World) {f : ssa.SsaFunction} {base : N
         exact List.getElem?_eq_none (by omega)
       rw [hn] at hx
       cases hx
-  obtain ⟨h1, h2, h3, h4⟩ := BeamcProofs.CertCheck.BootSrc.boot_src (ar := ar1) (names := E.names)
+  obtain ⟨h1, h2, h3, h4⟩ := BeamcProofs.CertCheck.BootSrc.boot_src (ar := ar1) (names := E.names) (mark := E.rawMark)
     hnone (CutBoot.constRegs_entry uniq _ entry regs) hty envT.2 hnr
   refine ⟨h1, h2, h3, h4, fun q x p hx hp => ?_⟩
   rw [(params q x p hx hp).1]

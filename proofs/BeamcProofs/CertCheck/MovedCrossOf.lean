@@ -91,7 +91,7 @@ theorem movedInv_close {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {ent
       (fun alv ha u hu => ⟨aliveLt alv ha u hu, hlv alv ha u hu⟩) hc.fv
   obtain ⟨M, hM, -⟩ := hc.hm.mem
   obtain ⟨Ew, hEw, vw', -⟩ := epochAt_of hc srt bm rb fF pv' hep' vs es' al'
-    (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old (by rw [view']; exact vw) memAt' hM hnames.2 top rc
+    (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old (by rw [view']; exact vw) memAt' hM hnames.2.1 top rc
   have hM0 : ma y.2.1.epoch.val = some M := by rw [← ema, ← hep]; exact hM
   rw [hep] at hEw
   rw [em]

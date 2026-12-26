@@ -398,13 +398,13 @@ theorem entry_contract {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   let w := paramWc X.entry X.arch.cArgs s0.m.regs cw
   -- the parameters' words and values
   have hP : ∀ u, IsParam X.entry u → ∃ t x, X.f.val_types.val[u]? = some t ∧
-      (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names).val u = some x ∧
+      (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names X.rawMark).val u = some x ∧
       BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog s0) t (w u) x := by
     rintro u ⟨j, u', hj, rfl⟩
     have hjl : j < X.entry.length := (List.getElem?_eq_some_iff.mp hj).1
     obtain ⟨v, hv⟩ : ∃ v, args[j]? = some v :=
       ⟨args[j]'(by rw [count]; exact hjl), List.getElem?_eq_getElem _⟩
-    have hes : (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names).val u'.val
+    have hes : (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names X.rawMark).val u'.val
         = some v := by
       rw [BeamcProofs.CertCheck.BootSrc.bootEs_val u', BeamcProofs.CertCheck.BootGlue.slot_at ea.nodup hj]
       exact hv

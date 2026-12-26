@@ -21,10 +21,6 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 variable {World : Type}
 
-/-- The atom that starts a raw stack trace in memory. TRIAL placeholder: to be the environment's own
-field, linked to `ConstArea.rawMark`. -/
-def rawMarkOf (_ : Env) : Nat := 0
-
 /-- `a` (memory) and `b` (register) are one raw stack trace, of one class. -/
 def RawView (mark : Nat) (a b : Option FullVal) : Prop :=
   ∃ cls rest, a = some (.tuple (.atom mark :: .atom (Beam.classAtom cls) :: rest)) ∧
@@ -32,7 +28,7 @@ def RawView (mark : Nat) (a b : Option FullVal) : Prop :=
 
 /-- What the environment says of a register: the same value, or for a marked id a `RawView`. -/
 def RegIs (E : Env) (raw : Prop) (a b : Option FullVal) : Prop :=
-  (¬ raw → a = b) ∧ (raw → RawView (rawMarkOf E) a b)
+  (¬ raw → a = b) ∧ (raw → RawView E.rawMark a b)
 
 theorem RegIs.of_eq {E : Env} {raw : Prop} {a b : Option FullVal} (n : ¬ raw) (h : a = b) :
     RegIs E raw a b := ⟨fun _ => h, fun r => absurd r n⟩

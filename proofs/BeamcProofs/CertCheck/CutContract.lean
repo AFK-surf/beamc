@@ -202,10 +202,14 @@ theorem CutCtx.LinkOk.literal {X : CutCtx World} (h : X.LinkOk) {E : WEnv} (hE :
 argument). -/
 def CutCtx.linked (X : CutCtx World) (n : Nat) : Prop := (X.litAddr n).isSome = true
 
-/-- **The source environment's names and `Fresh` keys**: the program's atom names, and no meaning for a `Fresh` node
+/-- The atom that starts a raw stack trace in the run's memory (`MachEv.RawTrace`). -/
+def CutCtx.rawMark (X : CutCtx World) : Nat := X.prog.literals.rawMark
+
+/-- **The source environment's names, `Fresh` keys and raw mark**: the program's atom names, no meaning for a `Fresh` node
 (`Wexpand.SrcFreshNone`: `Es` is the boot's or the last cut's, and no hop gives a key one). The end checks' word rules
-read it (END-WORDS). -/
-def CutCtx.SrcNames (X : CutCtx World) (Es : Env) : Prop := Es.names = X.names.names ∧ ∀ n, Es.fresh n = none
+read it (END-WORDS). The mark is the run's. -/
+def CutCtx.SrcNames (X : CutCtx World) (Es : Env) : Prop :=
+  Es.names = X.names.names ∧ (∀ n, Es.fresh n = none) ∧ Es.rawMark = X.rawMark
 
 /-- The src block of cut `c` (`cuts[c].1` is its label in the machine code, `CutCert.cuts`' g block). -/
 def cutBlock (X : CutCtx World) (c : Nat) : Nat := ((X.cert.cut.cuts.val[c]?).map (·.2.val)).getD 0

@@ -27,32 +27,33 @@ open BeamcProofs.SsaSym.Ext (absArena absNode)
 
 /-- The src environment at the entry. -/
 noncomputable def bootEs (regs : RegFile) (entry : List BeamcCore.Opt.ssa.ValId)
-    (lit : Nat → Option FullVal) (names : List String) : Env :=
+    (lit : Nat → Option FullVal) (names : List String) (mark : Nat) : Env :=
   open Classical in
   { val := fun n => if h : ∃ v : BeamcCore.Opt.ssa.ValId, v.val = n
       then regs (slot entry (Classical.choose h)) else none
     literal := lit
-    names := names }
+    names := names
+    rawMark := mark }
 
-theorem bootEs_val {regs entry lit names} (v : BeamcCore.Opt.ssa.ValId) :
-    (bootEs regs entry lit names).val v.val = regs (slot entry v) := by
+theorem bootEs_val {regs entry lit names mark} (v : BeamcCore.Opt.ssa.ValId) :
+    (bootEs regs entry lit names mark).val v.val = regs (slot entry v) := by
   have h : ∃ w : BeamcCore.Opt.ssa.ValId, w.val = v.val := ⟨v, rfl⟩
   have e : Classical.choose h = v := UScalar.eq_of_val_eq (Classical.choose_spec h)
   simp only [bootEs, dif_pos h, e]
 
 /-- **The src side of the entry contract.** -/
 theorem boot_src {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
-    {regs : RegFile} {lit : Nat → Option FullVal} {names : List String} {ar : Arena}
+    {regs : RegFile} {lit : Nat → Option FullVal} {names : List String} {mark : Nat} {ar : Arena}
     {ps : certcheck_mach.path_check.P}
     (hnone : ∀ i ∈ ps.env.val, i = ssa_sym.sym.NONE)
-    (hcr : BeamcProofs.SsaSym.Ext.ConstRegs f (bootEs regs entry lit names) entry regs (0, 0))
+    (hcr : BeamcProofs.SsaSym.Ext.ConstRegs f (bootEs regs entry lit names mark) entry regs (0, 0))
     (hty : ∀ (v : BeamcCore.Opt.ssa.ValId) t x, f.val_types.val[v.val]? = some t →
       regs (slot entry v) = some x → LaneValue t x)
     (hlitT : ∀ n x, lit n = some x → FullVal.TermShape x)
     (hnr : ∀ v : BeamcCore.Opt.ssa.ValId, ps.readable.val[v.val]? = some true → ¬ BeamcProofs.SsaSym.Ext.RawId f v) :
-    BeamcProofs.SsaSym.Ext.EnvDenote ar (bootEs regs entry lit names) f entry ps regs (0, 0) ∧
-      EnvTyped f (bootEs regs entry lit names) ∧ (bootEs regs entry lit names).literal = lit ∧
-      (bootEs regs entry lit names).names = names := by
+    BeamcProofs.SsaSym.Ext.EnvDenote ar (bootEs regs entry lit names mark) f entry ps regs (0, 0) ∧
+      EnvTyped f (bootEs regs entry lit names mark) ∧ (bootEs regs entry lit names mark).literal = lit ∧
+      (bootEs regs entry lit names mark).names = names := by
   have none : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat),
       (BeamcProofs.SsaSym.Ext.envOf ps)[v.val]? = some i → i = BeamcProofs.SsaSym.NONE := by
     intro v i hv

@@ -121,6 +121,6 @@ theorem statics_of {World : Type} {E : CutEnv World} {p : ssa.SsaProgram}
   envT := typed
   literals := literals
   hnames := src.1
-  fresh := src.2
+  fresh := src.2.1
 
 end BeamcProofs.Top.CutStatics

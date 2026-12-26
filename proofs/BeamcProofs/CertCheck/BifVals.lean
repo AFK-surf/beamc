@@ -546,7 +546,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     have preS : arS.nodes.val <+: a.nodes.val := ext_prefix ((frz.trans (Fa.trans Fc)).2 nova bd)
     have env2 := envDenote_prefix at1.env p02
     obtain ⟨E, Ew, ρ0, ρ, φ, hP, cohE, old, vle, snd, mvs⟩ := bar_val coh1 fa preA fF
-      BeamcProofs.CertCheck.BootShape.termLane side aliveLt envT hnames.2
+      BeamcProofs.CertCheck.BootShape.termLane side aliveLt envT hnames.2.1
       (fun j t v hj h => (ValLinkV.grow preS vin link).1 j t v (lt_of_lt_of_le hj preA.length_le) h)
       (heapTop_at (kept_stop R gcG ht hpc hsg hi (fun _ h => by cases h) fa) zin hreg al8)
     obtain ⟨-, -, rec3⟩ := id (hrec z.2.1 logZ)

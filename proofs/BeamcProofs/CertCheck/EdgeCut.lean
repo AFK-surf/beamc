@@ -339,7 +339,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   refine ⟨he, S.md, by rw [hcb]; exact S.pc, hfunc, hpcc, by rw [hcb]; exact S.reach, S.safe, viewLe_refl _,
     by rw [hproc]; exact hctx, ?_⟩
   refine StartCoh.cut_run (vals := EdgeEnd.seenVal Es arE { psE with env := v16 }) (Es0 := Es) hdc (hk _ hdc)
-    (hfacts _) hloc hP rfl (fun ar1 work work1 ar2 st2 env rd lits2 hsr _ => ?_) ?_ ?_
+    (hfacts _) hloc hP S.names.2.2 (fun ar1 work work1 ar2 st2 env rd lits2 hsr _ => ?_) ?_ ?_
   · obtain ⟨sw, l0, h0⟩ := StartWords.startRun_words hdc (hk _ hdc) (hfacts _) hsr
     exact region_at hc0.region zin' sep osep hP0.1.1.2.1.symm hP0.1.1.2.2.symm (l0.trans wlo.symm) (h0.trans whi.symm)
       sw.room sw.tags

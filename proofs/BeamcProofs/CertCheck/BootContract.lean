@@ -78,7 +78,7 @@ noncomputable abbrev runBase (X : CutWalk.CutCtx World) (σs : State World)
     (σt : BeamcProofs.Sim.MachEv.State World) (ps : List U32) (view : BeamcProofs.Sim.HeapView)
     (entryCsr : Nat → BitVec 64) (spE ctxW : BitVec 64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) :
     WEnv :=
-  bootE (wArena ar) (vnOf X.f (bootEs σs.frame.regs X.entry X.link.literal X.names.names)
+  bootE (wArena ar) (vnOf X.f (bootEs σs.frame.regs X.entry X.link.literal X.names.names X.rawMark)
     (IsParam ps)) view (Reads.ofState σt.m) entryCsr spE ctxW X.syms
 
 noncomputable abbrev runE (X : CutWalk.CutCtx World) (σs : State World)
@@ -104,7 +104,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
       ∀ x ∈ (X.cert.contracts.val[c]).mach_locs.val, BootEntry.EntryLocR ps X.abi.arg_locs.val x)
     (hfacts : ∀ (hi : c < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[c]).facts.val = [])
     (hP : ∀ u, IsParam ps u → ∃ t x, X.f.val_types.val[u]? = some t ∧
-      (bootEs σs.frame.regs X.entry X.link.literal X.names.names).val u = some x ∧
+      (bootEs σs.frame.regs X.entry X.link.literal X.names.names X.rawMark).val u = some x ∧
       BeamcProofs.Sim.LaneRepr pin.view t (w u) x)
     (hw : ∀ (u : U32) (j : Nat) (r : U32), ps[j]? = some u → X.abi.arg_locs.val[j]? = some (.Reg r) →
       (Reads.ofState σt.m).reg r.val = w u.val)
@@ -119,7 +119,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
         BeamcProofs.CertCheck.ZonesIn.ZonesAt X.arch X.mabi X.prog σt Zn)
     (hcb : cutBlock X c = 0)
     (hcr : BeamcProofs.SsaSym.Ext.ConstRegs X.f
-      (bootEs σs.frame.regs X.entry X.link.literal X.names.names) X.entry σs.frame.regs (0, 0))
+      (bootEs σs.frame.regs X.entry X.link.literal X.names.names X.rawMark) X.entry σs.frame.regs (0, 0))
     (hty : ∀ (v : BeamcCore.Opt.ssa.ValId) t x, X.f.val_types.val[v.val]? = some t →
       σs.frame.regs (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry v) = some x →
       LaneValue t x)
@@ -152,7 +152,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
       exact ⟨u, hn fa.2.2.1, j, u, hj, rfl⟩
   have henvr := CutWalk.StartRun.env_eq hsr
   have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
-  let Es := bootEs σs.frame.regs X.entry X.link.literal X.names.names
+  let Es := bootEs σs.frame.regs X.entry X.link.literal X.names.names X.rawMark
   let R := Reads.ofState σt.m
   let vn := vnOf X.f Es (IsParam ps)
   let E := bootE (wArena ar) vn pin.view R entryCsr pin.sp pin.ctx X.syms
@@ -173,14 +173,14 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
       have hv := Classical.choose_spec h
       exact hty _ t x (by rw [hv]; exact ht) hx
     · cases hx
-  refine ⟨Zn, Es, _, _, _, coh, hzi, ?_, htyp, rfl, ⟨rfl, fun _ => rfl⟩, ⟨boot_valLink (by rfl),
+  refine ⟨Zn, Es, _, _, _, coh, hzi, ?_, htyp, rfl, ⟨rfl, fun _ => rfl, rfl⟩, ⟨boot_valLink (by rfl),
       BeamcProofs.CertCheck.VnLane.vnLane_boot (BeamcProofs.CertCheck.VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl, rfl, ?_, ?_,
     ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
   · intro p he hr
     rw [hcb]
     have hn : ∀ i ∈ p.env.val, i = ssa_sym.sym.NONE := by rw [he]; exact hnone
     exact (boot_src (ar := BeamcProofs.SsaSym.Ext.absArena ar) (lit := X.link.literal)
-      (names := X.names.names) (f := X.f) (entry := X.entry) (regs := σs.frame.regs) (ps := p)
+      (names := X.names.names) (mark := X.rawMark) (f := X.f) (entry := X.entry) (regs := σs.frame.regs) (ps := p)
       hn hcr hty hlitT (by rw [hr]; exact hnr _ _ _ _ _ _ _ _ hsr)).1
   · rintro i ⟨v, hv, -⟩
     simpa [wArena] using (List.getElem?_eq_some_iff.mp hv).1
