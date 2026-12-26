@@ -462,7 +462,7 @@ theorem gcOut_lanes (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
       X.f.val_types.val[u.val]? = some .Term) ∨ WordNode y.1 b.val := by
     obtain ⟨-, -, -, -, E, _, _, -, -, -, -, -, -, -, -, -, -, -, hP⟩ := coh
     intro b hm
-    have kn : ViewFacts X.f Zn npin y.1 y.2.1 E.view := hP.2.known
+    have kn : ViewFacts X.f Zn npin y.1 y.2.1 E.view := hP.2.known.1
     rcases kn.2 b hm with h | ⟨h, -⟩
     · exact .inl h
     · exact .inr h

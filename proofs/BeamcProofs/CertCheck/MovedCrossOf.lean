@@ -87,10 +87,11 @@ theorem movedInv_close {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {ent
       (fun j t v hj hv => link j t v (Nat.lt_of_lt_of_le hj preN.length_le) (by rw [evn] at hv; exact hv))
       (fun w v hr => BeamcProofs.CertCheck.BootShape.termLane w v
         (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr)) lt
-      (fun p hp => ll p hp arB ⟨List.prefix_refl _, id⟩ faB.2.2.1 faB.2.2.2.1 faB.1) lb es
+      (fun p hp => ll p hp arB ⟨List.prefix_refl _, id⟩ faB.2.2.1 faB.2.2.2.1 faB.1) lb es.toEnvSide
       (fun alv ha u hu => ⟨aliveLt alv ha u hu, hlv alv ha u hu⟩) hc.fv
   obtain ⟨M, hM, -⟩ := hc.hm.mem
-  obtain ⟨Ew, hEw, vw', -⟩ := epochAt_of hc srt bm rb fF pv' hep' vs es' al'
+  obtain ⟨Ew, hEw, vw', -⟩ := epochAt_of hc srt bm rb fF pv' hep' vs
+    ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩ al'
     (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old (by rw [view']; exact vw) memAt' hM hnames.2 top rc
   have hM0 : ma y.2.1.epoch.val = some M := by rw [← ema, ← hep]; exact hM
   rw [hep] at hEw
@@ -127,7 +128,8 @@ theorem rec_next (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
   obtain ⟨h1, h2⟩ := hlog _ _ _ hs q (congrArg Prod.fst hq)
   have hqe : q.epoch = psS0.epoch := congrArg (fun x => x.2.1) hq
   have hqp : q.past = psS0.past := congrArg (fun x => x.2.2.2.2.2.2.2.1) hq
-  refine ⟨h1, h2, fun e => ?_, fun _ p hm e => ?_⟩
+  refine ⟨h1, h2, fun e => ?_, fun _ p hm e => ?_,
+    BeamcProofs.CertCheck.CutWalk.gcs_sub R ht hy hs (congrArg Prod.fst hq)⟩
   · rw [hqe, eE, hep] at e
     rw [← e] at le
     omega

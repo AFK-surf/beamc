@@ -779,9 +779,70 @@ theorem rule_sound_W_EXACT_EQ_IMM {Side : SideT} (hwx : WexpandSoundThm Side) :
       (exact_eq_imm_decides (rule_ret h) hov (Wexpand.Grows.refl _) hp hlit V.names).1).elim
   | _ => simp at h
 
-/-- What `W_TERM_CMP`'s four tries give, against the arena they leave. -/
+/-- `lit_cmp_epoch` names an epoch of a comparison, or none. -/
+theorem carried_epoch {b floor y ep : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {w w' : Std.U64}
+    {body : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)}
+    (h : (if b = ssa_sym.sym.NONE then ok (false, ar, w) else if y < floor then ok (false, ar, w)
+      else if y >= ep then ok (false, ar, w) else body) = ok (true, ar', w')) :
+    b ≠ ssa_sym.sym.NONE ∧ floor.val ≤ y.val ∧ y.val ≤ ep.val ∧ body = ok (true, ar', w') := by
+  by_cases h1 : b = ssa_sym.sym.NONE
+  · rw [if_pos h1] at h; ok_inj h; exact h.1.elim
+  rw [if_neg h1] at h
+  by_cases h2 : y < floor
+  · rw [if_pos h2] at h; ok_inj h; exact h.1.elim
+  rw [if_neg h2] at h
+  by_cases h3 : y >= ep
+  · rw [if_pos h3] at h; ok_inj h; exact h.1.elim
+  rw [if_neg h3] at h
+  have e2 : ¬ y.val < floor.val := fun e => h2 ((UScalar.lt_equiv _ _).mpr e)
+  have e3 : ¬ ep.val ≤ y.val := fun e => h3 ((UScalar.le_equiv _ _).mpr e)
+  exact ⟨h1, by omega, by omega, h⟩
+
+/-- **A comparison made in an earlier epoch since the last collection** (`term_cmp_carried`) decides the condition:
+the operands' words are expanded over that epoch's loads, whose memory holds the epoch's view (`RunFacts.carry`). -/
+theorem term_cmp_carried_cond {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {op : Std.U16} {a b cond lit ep : Std.U32} {pol holds : Bool} {work work' : Std.U64}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} {E : WEnv} {ρ : Nat → BitVec 64}
+    (h : certcheck_mach.path_check.term_cmp_carried ar ps op a b lit pol holds ep work = ok (true, ar', work'))
+    (hget : ar.nodes.val[cond.val]? = some (.Op op a b) ∨
+      ∃ o : Std.U16, op = o ||| 32768#u16)
+    (hov : ar'.overflow = false) (hin : EpochLit ps ep lit) (hp : PathVal (wArena ar') E ρ)
+    (vs : ValSem f V ar' E)
+    (hlits : ∀ now, certcheck_mach.path_check.lits_at ps ep = ok now → LitsTrue ρ now)
+    (hlit : LitTrue ρ lit.val pol) (hsome : (E.valNode cond.val).isSome) (hawf : ArenaWF ar')
+    (facts : RunFacts V ps ep ar' E ρ) : CondIs E cond.val holds := by
+  unfold certcheck_mach.path_check.term_cmp_carried at h
+  dsimp only at h
+  obtain ⟨floor, hfl, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨y, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hb, lo, hi, h⟩ := carried_epoch h
+  obtain ⟨alv, halv, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨now, hnow, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨wb, ar2, work2⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+  first | simp only [uncurry_apply_pair] at h | dsimp only at h | skip
+  by_cases ha0 : wa = ssa_sym.sym.NONE
+  · rw [if_pos ha0] at h; ok_inj h; exact h.1.elim
+  rw [if_neg ha0] at h
+  by_cases hb0 : wb = ssa_sym.sym.NONE
+  · rw [if_pos hb0] at h; ok_inj h; exact h.1.elim
+  rw [if_neg hb0] at h
+  obtain ⟨k, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases k
+  · rw [if_neg (by simp)] at h; ok_inj h; exact h.1.elim
+  rw [if_pos rfl] at h
+  have hr := rule_ret h
+  have g2 : Wexpand.Grows ar2 ar' := grows_of_gtw (g := fun x => x.2) gtw_term_cmp_rule hr
+  have dec := term_cmp_decides hr hov (Wexpand.Grows.refl _) hp hlit hin (facts.cmp floor hfl)
+  rcases hget with hget | ⟨o, rfl⟩
+  · exact cmp_cond (E := { E with epoch := y.val }) Wexpand.wexpandSoundThm hget hwa (.inr ⟨hb, _, hwb⟩) ha0 g2 hov
+      (pathVal_epoch hp _) rfl ⟨vs.sem, vs.typed, vs.denoteTyped⟩ (hlits now hnow) hsome hawf
+      (facts.carry floor hfl y lo hi now hnow f _) (alive_deref (facts.alive alv halv)) dec
+  · exact (cmpOp_fails dec.1).elim
+
+/-- What `W_TERM_CMP`'s four tries give, against the arena they leave; or the carried comparison is taken. -/
 theorem term_cmp_any {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : certcheck_word.Lits}
-    {op : Std.U16} {wa wb lit ep : Std.U32} {pol holds : Bool} {work2 work' : Std.U64}
+    {op : Std.U16} {a b wa wb lit ep : Std.U32} {pol holds : Bool} {work2 work' : Std.U64}
     {V : BeamcProofs.SsaSym.Env} {ps : certcheck_mach.path_check.P} {E : WEnv} {ρ : Nat → BitVec 64}
     (h : (do
       let i ← certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref ps.gc_epochs) ep
@@ -795,36 +856,40 @@ theorem term_cmp_any {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pre : certchec
           if b4 = true then ok (true, ar5, work2)
           else do
             let (b5, ar6) ← certcheck_mach.path_check.term_eq_fast_rule ar5 op wa wb lit pol holds
-            ok (b5, ar6, work2)) = ok (true, ar', work'))
+            if b5 = true then ok (true, ar6, work2)
+            else certcheck_mach.path_check.term_cmp_carried ar6 ps op a b lit pol holds ep work2) =
+        ok (true, ar', work'))
     (hwa0 : wa ≠ ssa_sym.sym.NONE) (hov : ar'.overflow = false) (hin : EpochLit ps ep lit)
     (hp : PathVal (wArena ar') E ρ) (hpre : LitsTrue ρ pre) (hlit : LitTrue ρ lit.val pol)
     (hawf : ArenaWF ar') (facts : RunFacts V ps ep ar' E ρ) :
-    Wexpand.Grows ar2 ar' ∧ CmpOp op wb ∧
+    (Wexpand.Grows ar2 ar' ∧ CmpOp op wb ∧
       ∀ va vb, FullRepr E.view (ρ wa.val) va → FullRepr E.view (ρ wb.val) vb →
-        Decides V.names op va vb holds := by
+        Decides V.names op va vb holds) ∨
+    ∃ ar6, Wexpand.Grows ar2 ar6 ∧
+      certcheck_mach.path_check.term_cmp_carried ar6 ps op a b lit pol holds ep work2 = ok (true, ar', work') := by
   have gr := Wexpand.Grows.refl ar'
   replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i, hi, h⟩ := h
   rcases or_rule h with h | ⟨ar3, h3, h⟩
-  · exact ⟨grows_of_gtw (g := fun x => x.2) gtw_term_cmp_rule h,
+  · exact .inl ⟨grows_of_gtw (g := fun x => x.2) gtw_term_cmp_rule h,
       term_cmp_decides h hov gr hp hlit hin (facts.cmp i hi)⟩
   have g3 : Wexpand.Grows ar2 ar3 := grows_of_gtw (g := fun x => x.2) gtw_term_cmp_rule h3
   rcases or_rule h with h | ⟨ar4, h4, h⟩
-  · exact ⟨g3.trans (grows_of_gtw (g := fun x => x.2) gtw_term_order_rule h),
+  · exact .inl ⟨g3.trans (grows_of_gtw (g := fun x => x.2) gtw_term_order_rule h),
       term_order_decides h hwa0 hov gr hp hpre hlit V.names⟩
   have g4 : Wexpand.Grows ar3 ar4 := grows_of_gtw (g := fun x => x.2) gtw_term_order_rule h4
   rcases or_rule h with h | ⟨ar5, h5, h⟩
-  · exact ⟨g3.trans (g4.trans (grows_of_gtw (g := fun x => x.2) gtw_exact_eq_imm_rule h)),
+  · exact .inl ⟨g3.trans (g4.trans (grows_of_gtw (g := fun x => x.2) gtw_exact_eq_imm_rule h)),
       exact_eq_imm_decides h hov gr hp hlit V.names⟩
   have g5 : Wexpand.Grows ar4 ar5 := grows_of_gtw (g := fun x => x.2) gtw_exact_eq_imm_rule h5
-  have h := rule_ret h
-  exact ⟨g3.trans (g4.trans (g5.trans (grows_of_gtw (g := fun x => x.2) gtw_term_eq_fast_rule h))),
-    term_eq_fast_decides h hov hawf.2 gr hp hlit facts.lit V.names⟩
+  rcases or_rule h with h | ⟨ar6, h6, h⟩
+  · exact .inl ⟨g3.trans (g4.trans (g5.trans (grows_of_gtw (g := fun x => x.2) gtw_term_eq_fast_rule h))),
+      term_eq_fast_decides h hov hawf.2 gr hp hlit facts.lit V.names⟩
+  · exact .inr ⟨ar6, g3.trans (g4.trans (g5.trans (grows_of_gtw (g := fun x => x.2) gtw_term_eq_fast_rule h6))), h⟩
 
 set_option maxHeartbeats 2000000 in
 /-- **`W_TERM_CMP`**: a term comparison from the resolved runtime compare, two smalls' order, an
-immediate operand, or the inline equality tests. -/
-theorem rule_sound_W_TERM_CMP {Side : SideT} (hwx : WexpandSoundThm Side) :
-    RuleSoundRun Side certcheck_word.W_TERM_CMP RunFacts := by
+immediate operand, the inline equality tests, or a runtime compare of an earlier epoch since the last collection. -/
+theorem rule_sound_W_TERM_CMP : RuleSoundRun Wexpand.WexpandSideAt certcheck_word.W_TERM_CMP RunFacts := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hin hp hep vs hpre hlits hlit
     hsome hll hpl hsl hawf hsP hsQ facts
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
@@ -844,8 +909,13 @@ theorem rule_sound_W_TERM_CMP {Side : SideT} (hwx : WexpandSoundThm Side) :
     replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := h
     replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := h
     obtain ⟨hwa0, -, h⟩ := rule_gate h
-    obtain ⟨g2, dec⟩ := term_cmp_any h hwa0 hov hin hp hpre hlit hawf facts
-    exact cmp_cond hwx hget hwa (second_opnd hwb) hwa0 g2 hov hp hep vs (hlits now hnow) hsome hawf
+    rcases term_cmp_any h hwa0 hov hin hp hpre hlit hawf facts with ⟨g2, dec⟩ | ⟨ar6, g6, h⟩
+    swap
+    · have g1 := second_grows (second_opnd hwb)
+      have g0 := Wexpand.wexpandFrameThm _ _ _ _ _ _ _ _ _ hwa
+      exact term_cmp_carried_cond h (.inl (prefix_get (g0.1.trans (g1.1.trans g6.1)) hget)) hov hin hp vs hlits hlit
+        hsome hawf facts
+    exact cmp_cond Wexpand.wexpandSoundThm hget hwa (second_opnd hwb) hwa0 g2 hov hp hep vs (hlits now hnow) hsome hawf
       (hsP alv halv now hnow) (alive_deref (facts.alive alv halv)) dec
   | Fails op a b =>
     simp only at h
@@ -856,7 +926,9 @@ theorem rule_sound_W_TERM_CMP {Side : SideT} (hwx : WexpandSoundThm Side) :
     replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := h
     replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := h
     obtain ⟨hwa0, -, h⟩ := rule_gate h
-    exact (cmpOp_fails (term_cmp_any h hwa0 hov hin hp hpre hlit hawf facts).2.1).elim
+    rcases term_cmp_any h hwa0 hov hin hp hpre hlit hawf facts with ⟨-, dec⟩ | ⟨ar6, -, h⟩
+    · exact (cmpOp_fails dec.1).elim
+    · exact term_cmp_carried_cond h (.inr ⟨op, rfl⟩) hov hin hp vs hlits hlit hsome hawf facts
   | _ => simp at h
 
 end BeamcProofs.RouteB.Cut.Word

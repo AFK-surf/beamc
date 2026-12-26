@@ -7853,6 +7853,41 @@ mod path_check {
         }
     }
 
+    /// The epoch of the resolved comparison whose word the literal `lit` tests (`NONE`: another literal).
+    fn lit_cmp_epoch(ar: &Arena, lit: u32) -> u32 {
+        let t = match ar.get(lit) {
+            Node::SetCC(_, p, _) => p,
+            _ => return NONE,
+        };
+        match term_cmp_of(ar.get(t)) {
+            Some((_, _, _, y, _)) => y,
+            None => NONE,
+        }
+    }
+
+    /// `W_TERM_CMP` for a comparison made in an epoch `y` before the literal's, with no collection since
+    /// (BIFCMP-EPOCH-CARRY): the operands' words are those of `y`, where a field of an operand is a load of
+    /// `y`'s memory. No object of the epoch's view moved or changed since, so `y`'s memory has its words too.
+    #[allow(clippy::too_many_arguments)]
+    fn term_cmp_carried(ar: &mut Arena, ps: &P, op: u16, a: u32, b: u32, lit: u32, pol: bool, holds: bool, ep: u32, work: &mut u64) -> bool {
+        let floor = gc_floor(&ps.gc_epochs, ep);
+        let y = lit_cmp_epoch(ar, lit);
+        if b == NONE || y < floor || y >= ep {
+            return false;
+        }
+        let alive = alive_at(ps, ep);
+        let now = lits_at(ps, ep);
+        let wa = wexpand(ar, &now, &alive, a, y, work);
+        let wb = wexpand(ar, &now, &alive, b, y, work);
+        if wa == NONE || wb == NONE {
+            return false;
+        }
+        if !value_leaves_kept(ar, a, b, wa, wb) {
+            return false;
+        }
+        term_cmp_rule(ar, op, wa, wb, lit, pol, holds, floor, ep)
+    }
+
     /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
     /// The operands' words are expanded in the literal's epoch `ep` (the target memory the literal
     /// was taken in: the decision is about the words of that moment).
@@ -7896,6 +7931,7 @@ mod path_check {
                 || term_order_rule(ar, pre, op, wa, wb, lit, pol, holds)
                 || exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
                 || term_eq_fast_rule(ar, op, wa, wb, lit, pol, holds)
+                || term_cmp_carried(ar, ps, op, a, b, lit, pol, holds, ep, work)
         } else if rule == W_EXACT_EQ_IMM {
             exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
         } else if rule == crate::certcheck_word::W_TERM_ADD && !holds {
@@ -9156,12 +9192,38 @@ mod path_check {
     }
 
     /// Is `got` a word of value node `v` in epoch `ep` by the record: its name there, a word that
-    /// reads named values, or the object the epoch built? A value or a call's result that is not
-    /// computed from others has no word but its own, which the caller compared.
+    /// reads named values, the object the epoch built, or a word it had since the last collection?
+    /// A value or a call's result that is not computed from others has no word but its own, which
+    /// the caller compared.
     fn moved_is(ar: &mut Arena, ps: &P, v: u32, ep: u32, got: u32, work: &mut u64) -> bool {
         if v == NONE || got == NONE || src_leaf(ar, v) {
             return false;
         }
+        if moved_by_name(ar, ps, v, ep, got, work) {
+            true
+        } else {
+            word_carried(ar, ps, v, ep, got, work)
+        }
+    }
+
+    /// Is `got` a word that value node `v` had in an epoch before `ep`, with no collection since
+    /// (BIFCMP-EPOCH-CARRY)? No term moved, so the word stands for the value in `ep` too: the literals and the
+    /// leaves are those of `ep`, and a field is a load of the earlier epoch's memory, which holds the view's words.
+    fn word_carried(ar: &mut Arena, ps: &P, v: u32, ep: u32, got: u32, work: &mut u64) -> bool {
+        let alive = alive_at(ps, ep);
+        let now = lits_at(ps, ep);
+        let mut y = gc_floor(&ps.gc_epochs, ep);
+        while y < ep {
+            if wexpand(ar, &now, &alive, v, y, work) == got {
+                return true;
+            }
+            y += 1;
+        }
+        false
+    }
+
+    /// `moved_is` by the names the collections gave.
+    fn moved_by_name(ar: &mut Arena, ps: &P, v: u32, ep: u32, got: u32, work: &mut u64) -> bool {
         let m = moved_words(ar, ps, v, ep, work);
         if view_is(ar, ps, &m.last, v, ep, got, work) {
             true
@@ -10976,6 +11038,81 @@ mod path_check {
             assert!(!moved_is(&mut ar, &ps, hd, 2, old, &mut w));
             // The result of `UnboxI64` is no term: a collection's name is never its word.
             assert!(!moves(&ar, raw) && !moves(&ar, t) && moves(&ar, get));
+        }
+
+        /// BIFCMP-EPOCH-CARRY: a field read in epoch 1 still stands for its value in epoch 2 when epoch 2 was
+        /// opened by a term comparison; a collection that opened epoch 2 refuses it, and so does a later epoch's
+        /// word, another field's, and a value whose leaf is not alive in epoch 2.
+        #[test]
+        fn a_word_is_carried_over_a_comparison_and_not_over_a_collection() {
+            use crate::ssa_sym::ssa::OP_TUPLE_GET;
+            let mut ar = Arena::new();
+            let mut w = 0u64;
+            let t = ar.val(0);
+            let i0 = ar.intern(Node::Int(0));
+            let get = ar.intern(Node::Op(OP_TUPLE_GET, t, i0));
+            let six = ar.imm(6);
+            let a = ar.add(t, six, false);
+            let k14 = ar.imm(14);
+            let a1 = ar.add(t, k14, false);
+            let at0 = ar.intern(Node::Load(a, 0));
+            let at1 = ar.intern(Node::Load(a, 1));
+            let at3 = ar.intern(Node::Load(a, 3));
+            let other = ar.intern(Node::Load(a1, 1));
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.epoch = 3;
+            ps.gc_epochs = alloc::vec![1];
+            ps.alive.push((2, alloc::vec![t]));
+            assert!(moved_is(&mut ar, &ps, get, 2, at1, &mut w));
+            // Before the collection that opened epoch 1.
+            assert!(!moved_is(&mut ar, &ps, get, 2, at0, &mut w));
+            assert!(!moved_is(&mut ar, &ps, get, 2, at3, &mut w));
+            assert!(!moved_is(&mut ar, &ps, get, 2, other, &mut w));
+            // No leaf is alive in epoch 3.
+            assert!(!moved_is(&mut ar, &ps, get, 3, at1, &mut w));
+            ps.gc_epochs.push(2);
+            assert!(!word_carried(&mut ar, &ps, get, 2, at1, &mut w));
+        }
+
+        /// BIFCMP-EPOCH-CARRY for `W_TERM_CMP`: the comparison made in epoch 1 loads the operand's field from
+        /// epoch 1's memory; its literal is taken in epoch 2.
+        #[test]
+        fn a_comparison_of_a_field_decides_in_the_next_epoch() {
+            use crate::ssa_sym::ssa::{OP_CMP, OP_TUPLE_GET};
+            let mut ar = Arena::new();
+            let mut w = 0u64;
+            let t = ar.val(0);
+            let b = ar.val(1);
+            let i0 = ar.intern(Node::Int(0));
+            let get = ar.intern(Node::Op(OP_TUPLE_GET, t, i0));
+            let six = ar.imm(6);
+            let a = ar.add(t, six, false);
+            let z = ar.imm(0);
+            let lt = cond_code(Cond::Lt);
+            let mut lit = |of: u32, ep: u32| {
+                let l = ar.intern(Node::Load(a, of));
+                let c = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * (TERM_CMP_WRITES * ep + 3), l, b));
+                ar.intern(Node::SetCC(lt, c, z))
+            };
+            let (l1, l0, mixed) = (lit(1, 1), lit(0, 0), lit(0, 1));
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.epoch = 2;
+            ps.gc_epochs = alloc::vec![1];
+            ps.alive.push((2, alloc::vec![t, b]));
+            assert!(term_cmp_carried(&mut ar, &ps, OP_CMP + 4, get, b, l1, true, true, 2, &mut w));
+            assert!(term_cmp_carried(&mut ar, &ps, OP_CMP + 5, get, b, l1, true, false, 2, &mut w));
+            assert!(!term_cmp_carried(&mut ar, &ps, OP_CMP + 4, get, b, l1, true, false, 2, &mut w));
+            assert!(!term_cmp_carried(&mut ar, &ps, OP_CMP + 4, b, get, l1, true, true, 2, &mut w));
+            // Made before the collection that opened epoch 1; made in epoch 1 of a word of epoch 0.
+            assert!(!term_cmp_carried(&mut ar, &ps, OP_CMP + 4, get, b, l0, true, true, 2, &mut w));
+            assert!(!term_cmp_carried(&mut ar, &ps, OP_CMP + 4, get, b, mixed, true, true, 2, &mut w));
+            // An operand that is not alive in epoch 2 has no word there.
+            ps.alive[0].1 = alloc::vec![b];
+            assert!(!term_cmp_carried(&mut ar, &ps, OP_CMP + 4, get, b, l1, true, true, 2, &mut w));
+            ps.alive[0].1 = alloc::vec![t, b];
+            // A collection opened epoch 2.
+            ps.gc_epochs.push(2);
+            assert!(!term_cmp_carried(&mut ar, &ps, OP_CMP + 4, get, b, l1, true, true, 2, &mut w));
         }
 
         /// MOVED-OK: the name of an object the closed epoch built (`MState.past`, `W_ALLOC`).

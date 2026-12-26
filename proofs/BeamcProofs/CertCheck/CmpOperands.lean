@@ -334,7 +334,7 @@ theorem operands_repr (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
       simpa [ofExtracted] using this
     exact lit_term lk lf hp.1.2 hp.2.sees (lin i n hn) (hc.pv.literal i n hw)
   obtain ⟨v, hv⟩ := known_repr R0 gcG hA ht hy src vnl nf pre terms
-    (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1) fa hp.2.known hc.pv cv pn evn hm hw lit kn'
+    (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1) fa hp.2.known.1 hc.pv cv pn evn hm hw lit kn'
   rw [word] at hv
   exact ⟨v, hv.mono vw⟩
 
