@@ -310,7 +310,10 @@ theorem body_between (hkn : k ≤ n) (hb : InvBody (P.X g) eC pin c cm ma pw (P.
       obtain ⟨⟨q, e⟩, h1, h2⟩ := ih (by omega)
       obtain ⟨⟨q', e'⟩, h3⟩ :=
         body_step hP h0 hz thunk T hg F hin no nS nW np moved (i := k + d) (by omega) (by omega) h1 h2
-      exact ⟨⟨q', e'.trans (congrArg (fun s => MidState.movePc s q') e)⟩, h3⟩
+      have twice : MidState.movePc (τ.st (k + d)) q' = MidState.movePc (τ.st k) q' := by
+        rw [e]
+        first | done | rfl
+      exact ⟨⟨q', e'.trans twice⟩, h3⟩
   have h := key (n - k) (by omega)
   rw [show k + (n - k) = n by omega] at h
   exact h
