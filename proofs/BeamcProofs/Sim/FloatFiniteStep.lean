@@ -292,26 +292,28 @@ theorem lookIn_floatFinite {runtime : Runtime World} (hw : WorldStoreFloatFinite
     have hlook := hw.look _ _ msgs w h.2 hl
     exact ⟨mailbox_enqueueAll msgs h.1 hlook.1, hlook.2⟩
 
-/-- A poll's messages are its fetch's, and it leaves the world of that fetch or the one it began in. -/
-theorem wait_floatFinite {runtime : Runtime World} (hw : WorldStoreFloatFinite runtime ok)
-    (world : World) (pid : EntityId) (duration : Option Nat) (hok : ok world) :
-    (∀ msgs, (runtime.wait world pid duration).1 = .arrived msgs → ∀ m ∈ msgs, m.2.FloatFinite) ∧
-      (∀ msgs, (runtime.wait world pid duration).1 = .timedOut msgs →
-        ∀ m ∈ msgs, m.2.FloatFinite) ∧
-      ok (runtime.wait world pid duration).2 := by
-  have hf := hw.fetch world pid hok
-  refine ⟨fun msgs h => ?_, fun msgs h => ?_, ?_⟩
-  · rw [Runtime.wait_arrived (Prod.ext h rfl)]; exact hf.1
-  · rw [Runtime.wait_timedOut (Prod.ext h rfl)]; exact hf.1
-  · simp only [Runtime.wait]
-    split
-    · exact hok
-    · split
-      · exact hf.2.2
-      · split <;> exact hf.2.2
-
 theorem mailbox_ff_reset' {mb : Mailbox} (h : mb.FloatFinite) : mb.reset.FloatFinite :=
   ⟨h.1, fun _ hm => by cases hm⟩
+
+/-- What a poll of a wait leaves (`Runtime.waitIn`). -/
+theorem waitIn_floatFinite {runtime : Runtime World} (hw : WorldStoreFloatFinite runtime ok)
+    {process : Process World} (h : process.mailbox.FloatFinite ∧ ok process.world) (duration : Option Nat) :
+    (runtime.waitIn process duration).process.mailbox.FloatFinite ∧
+      ok (runtime.waitIn process duration).process.world := by
+  unfold Runtime.waitIn
+  split
+  · exact h
+  · rename_i messages world looked
+    have came := hw.look _ _ messages world h.2 looked
+    have kept := mailbox_enqueueAll messages h.1 came.1
+    dsimp only
+    split
+    · exact ⟨⟨kept.1, kept.2⟩, came.2⟩
+    · split
+      · exact ⟨mailbox_ff_reset' kept, came.2⟩
+      · split
+        · exact ⟨⟨kept.1, kept.2⟩, came.2⟩
+        · exact ⟨kept, came.2⟩
 
 
 theorem properList_floatFinite :
@@ -559,17 +561,18 @@ theorem waitTimeout_floatFinite {runtime : Runtime World} (hw : WorldStoreFloatF
     by_cases h0 : duration = some 0
     · rw [if_pos h0]; exact ⟨h.1, h.2.1, mailbox_ff_reset' h.2.2.1, h.2.2.2⟩
     · rw [if_neg h0]
-      have hwait := wait_floatFinite hw s.process.world s.process.pid duration h.2.2.2
+      have hwait := waitIn_floatFinite hw h.2.2 duration
       split
-      · rename_i msgs heq
+      · rename_i process heq
+        rw [heq] at hwait
         refine step_prepend (jump_floatFinite ?_ runtime resume) _
-        exact ⟨h.1, h.2.1, mailbox_enqueueAll msgs h.2.2.1 (hwait.1 msgs heq), hwait.2.2⟩
-      · rename_i msgs heq
-        split
-        · exact ⟨h.1, h.2.1, mailbox_ff_reset' (mailbox_enqueueAll msgs h.2.2.1 (hwait.2.1 msgs heq)),
-            hwait.2.2⟩
-        · exact ⟨h.1, h.2.1, h.2.2.1, hwait.2.2⟩
-      · exact ⟨h.1, h.2.1, h.2.2.1, hwait.2.2⟩
+        exact ⟨h.1, h.2.1, hwait.1, hwait.2⟩
+      · rename_i process heq
+        rw [heq] at hwait
+        exact ⟨h.1, h.2.1, hwait.1, hwait.2⟩
+      · rename_i process heq
+        rw [heq] at hwait
+        exact ⟨h.1, h.2.1, hwait.1, hwait.2⟩
 
 /-! ## The program's static operands -/
 
@@ -981,6 +984,13 @@ theorem nifCall_ok {runtime : Runtime World} (hw : WorldStoreFloatFinite runtime
     (ha : ∀ a ∈ vals, a.FloatFinite) : StepFloatFinite ok (nifCall runtime s m f vals) :=
   apply_ok hw nifExports nifFuns h (.atom m) (.atom f) ha .tail
 
+theorem waitValue_floatFinite (runtime : Runtime World) {value : FullVal} (hv : value.FloatFinite) :
+    (waitValue runtime value).FloatFinite := by
+  unfold waitValue
+  split
+  · exact hv
+  · exact .atom _
+
 theorem execWait_floatFinite {runtime : Runtime World} (hw : WorldStoreFloatFinite runtime ok)
     {s : State World} (h : State.FloatFinite ok s) {value : FullVal} (hv : value.FloatFinite)
     (timedOut : Option Nat) {resume : Edge} (he : Edge.FloatFinite resume) :
@@ -1072,7 +1082,7 @@ theorem execExt_ok {runtime : Runtime World} (hw : WorldStoreFloatFinite runtime
     simp only [execExt]
     split
     · rename_i v hv
-      exact execWait_floatFinite hw h (read_floatFinite h.1.1 hb.1 hv) _ hb.2
+      exact execWait_floatFinite hw h (waitValue_floatFinite runtime (read_floatFinite h.1.1 hb.1 hv)) _ hb.2
     · trivial
   | recvWaitForever resume =>
     exact execWait_floatFinite hw h (.atom _) _ hb
