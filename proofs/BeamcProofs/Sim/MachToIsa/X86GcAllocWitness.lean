@@ -18,8 +18,8 @@ check compares them with that output again. Its caller `f/1` is the one suspende
 `gcAlloc_collect_consistent` proves both halves of the contract and the whole `RowSat` of the table's own row for that
 step, so the row is satisfiable where it has something to say: with room missing before and a root that must move. It
 does not say that beamrt behaves like this (trusted, `META-RT`; probed by machev-probe), and not that a run of the
-certified image reaches the site: no admitted opcode allocates yet (`NARROW` (1)). Parts of `RowSat` that say little on
-this sample, so are not witnessed here: the process has no old generation or heap fragment (`off`), no off-heap binary
+certified image reaches the site: `put_tuple2` is admitted (`NARROW` (1)), but no such run is followed here. Parts of
+`RowSat` that say little on this sample, so are not witnessed here: the process has no old generation or heap fragment (`off`), no off-heap binary
 (`bins`), an empty mailbox and process dictionary, no peer term, no pending exception, and no root in a callee-saved
 register or in a caller's frame.
 -/

@@ -32,7 +32,7 @@ import BeamcProofs.Top.ProgOfImage
 import BeamcProofs.Top.NativeOpFactsX86Cert
 import BeamcProofs.Top.ImageFuns
 import BeamcProofs.Top.EntriesRun
-import BeamcProofs.Top.DecodeProj
+import BeamcProofs.Top.DecodeProjData
 import BeamcProofs.Top.LiftHopGeneral
 import BeamcProofs.Top.CertifiedX86Only
 import BeamcProofs.Top.FunIndexTop

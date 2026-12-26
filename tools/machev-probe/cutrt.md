@@ -71,7 +71,7 @@ Two things are **not measured on a certified image**:
 
 | entry | the build refuses a function that needs it for |
 |---|---|
-| `GcAlloc` | an instruction outside the allowlist (`narrow:instr`); the model has its relocation (#2390). With `--cut-switch` the selection check accepts the function itself |
+| `GcAlloc` | strict only: `linear_check` refuses a function that allocates. With `--cut-switch` the build accepts one (`crates/beamc-bench/tests/cut_gc_alloc.rs`); no image of this probe has one yet |
 | `MakeFun` | on that run, the relocation, and an instruction outside the allowlist (`narrow:instr`). Since then both are admitted; see below |
 | `BifAdd`, `BifSub` | a relocation to the entry's thunk that the machine model does not have (`unmodeled_relocs`), and an instruction outside the allowlist (`narrow:instr`). With `--cut-switch` the selection check accepts the function itself |
 | `ApplyFun`, `ApplyMfa`, `BifMul`, `RecvPeek`, `RecvNext`, `RecvWait`, `RecvRemove`, `Prim`, `BsStartMatch`, `BsMatch` | the relocation, and with `--cut-switch` no certificate for the call (`no-cert:op:CallRt`) |

@@ -2383,16 +2383,20 @@ theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
     (projOk_of_ref proj_deallocate) (projOk_of_ref proj_initYregs) proj_swap
     (projOk_of_ref proj_getHd) (projOk_of_ref proj_eqExact) proj_selectVal proj_selectArity
 
-/-- Every admitted instruction of a decoded module lowers under the source front end. -/
+/-- The instruction has an opcode and a shape whose projection is proved. -/
+def Projects (ins : BeamInstr) : Prop :=
+  ∃ spec, ProjOk spec ∧ ins.opcode.val = spec.opcode ∧ spec.shape ins
+
+/-- Every instruction of a decoded module with a proved projection lowers under the source front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     {lits : List (Option FullVal)} (litsTotal : ∀ i, i < m.literals.val.length → ∃ v, lits[i]? = some (some v))
     {ctx : Context} (hctx : moduleContext link m lits = some ctx)
-    {i : Nat} {ins : BeamInstr} (insAt : m.code.val[i]? = some ins) (f0 : LiftAdmit.Admitted ins)
+    {i : Nat} {ins : BeamInstr} (insAt : m.code.val[i]? = some ins) (f0 : Projects ins)
     {pc : Nat} (hpc : ctx.offsets[i]? = some pc) :
     (LiftGuard.lowerSource ctx pc ins).isSome := by
-  obtain ⟨spec, specMem, op, shape, _⟩ := f0
-  exact projects_all spec specMem hd hm atomsIn narrow litsTotal hctx insAt op shape hpc
+  obtain ⟨spec, proj, op, shape⟩ := f0
+  exact proj hd hm atomsIn narrow litsTotal hctx insAt op shape hpc
 
 end Lower
 
@@ -2441,7 +2445,7 @@ theorem projectSource_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     (atomsUnique : m.atoms.val.Nodup)
     (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
-    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) (literals : List (Option FullVal))
+    (f0 : ∀ ins ∈ m.code.val, Projects ins) (literals : List (Option FullVal))
     (litsTotal : ∀ i, i < m.literals.val.length → ∃ v, literals[i]? = some (some v)) :
     ∃ p, LiftGuard.projectSource link m literals = some p := by
   subst hm
@@ -2814,7 +2818,8 @@ theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Opt.ssa.program.ModC
               simp only at hj
               exact ids.1 ⟨r, rm, hj⟩
 
-/-- **`DECODE-PROJ` on the narrow build**, from the narrow check's table facts. -/
+/-- **`DECODE-PROJ` on the narrow build**, from the narrow check's table facts and the projection of
+each instruction (`f0`). -/
 theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
     {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
@@ -2824,6 +2829,7 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
     (tables : ∀ m ∈ st.beam.modules.val, TablesNarrow m)
+    (f0 : ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, Projects ins)
     (litsTotal : ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
       ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v))
     (namesDistinct : ∀ (i j : Nat) (m m' : BeamModule), st.beam.modules.val[i]? = some m →
@@ -2831,7 +2837,6 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     ∃ raw names, LiftSourceNames.projectModules link plan
       (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
   have planProg : plan.prog = st.beam := LiftProgram.prepared_program (deferOnLoad := false) prepared
-  have f0 := Narrow.CompileSpec.f0Instr compiled
   -- every module's facts
   have facts : ∀ k m, st.beam.modules.val[k]? = some m →
       ∃ mc, plan.ctx.mods.val[k]? = some mc ∧ atomId link m 0 = some mc.mod_atom.val ∧
@@ -2922,36 +2927,6 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     rw [(tables m (List.mem_of_getElem? hm)).moduleAtom,
       (tables m' (List.mem_of_getElem? hm')).moduleAtom] at firsts
     exact namesDistinct k k' m m' hm hm' (Option.some.inj firsts)
-
-/-- **`DECODE-PROJ` in the certified build**: `check_narrow` (`first_wide_module`,
-`first_untabled_module`) gives the narrow check's table facts, so the reference front end projects
-every program the certified build compiles. -/
-theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
-    {link : Linkage} (linked : link.names = st.core.atom_table.val)
-    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
-    (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
-      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
-    (litsTotal : ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
-      ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v)) :
-    ∃ raw names, LiftSourceNames.projectModules link plan
-      (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
-  have h := compiled.narrow
-  rw [(CertMode.certified (mode := bm))] at h
-  obtain ⟨⟨narrow, _, _, _⟩, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
-  have untabled := first_untabled_module_ok ht tge
-  refine sourceProjects_narrow compiled linked prepared inFragment
-    (fun m mem => ?_) litsTotal (fun i j m m' hm hm' same => ?_)
-  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
-    exact (untabled i hi).1
-  · obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hm
-    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hm'
-    rcases Nat.lt_trichotomy i j with lt | eq | gt
-    · exact absurd same.symm ((untabled i hi).2 j hj lt)
-    · exact eq
-    · exact absurd same ((untabled j hj).2 i hi gt)
 
 end Compiled
 

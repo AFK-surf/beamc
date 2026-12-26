@@ -4,12 +4,13 @@
 //! (`finish_certified`: `verify_encoded_layout_certified`), which reads the `admitted` column of
 //! the runtime-entry table. The strict route's linear check refuses the allocating function.
 //!
-//! The whole certified build refuses this module earlier, on either route: `put_tuple2` is not in
-//! `CERTIFIED_OPCODES` (SCOPE_REJECT `NARROW`).
+//! The whole certified build takes the module on the CUT route (`compile_program_certified_cut`)
+//! and refuses it on the strict one.
 
 use beamc_core::certcheck_mach::check_program_cut;
 use beamc_core::mach::{MachOp, RtSym};
 use beamc_core::mach_verify::linear::linear_check_certified;
+use beamc_core::witness::ProgramWitness;
 use beamc_core::Target;
 
 #[test]
@@ -31,4 +32,21 @@ fn selected_code_that_allocates_is_encoded_on_the_cut_route_only() {
     let out = beamc_core::finish_certified(&s.mach, target, s.reflection)
         .unwrap_or_else(|e| panic!("encoding ({}): {}", e.stage, e.message));
     assert!(out.relocs.iter().any(|r| r.symbol == "beamrt_gc_alloc_thunk"));
+}
+
+#[test]
+fn the_certified_build_accepts_an_allocating_module_on_the_cut_route_only() {
+    let raw: &[u8] = include_bytes!("fixtures/gc_alloc.beam");
+    let target = Target::LinuxX86_64;
+    let mut witness = ProgramWitness::default();
+    let (low, mach) = beamc_core::certified_selection(&[raw], target, &witness)
+        .unwrap_or_else(|e| panic!("selection ({}): {}", e.stage, e.message));
+    witness.cut_certs = beamc_oracle::cut_cert::cut_certs_any(&low, &mach).0;
+    let out = beamc_core::compile_program_certified_cut(&[raw], target, &witness)
+        .unwrap_or_else(|e| panic!("CUT route ({}): {}", e.stage, e.message));
+    assert!(out.program.relocs.iter().any(|r| r.symbol == "beamrt_gc_alloc_thunk"));
+    let strict = beamc_core::compile_program_certified(&[raw], target, &witness)
+        .map(|_| ())
+        .expect_err("the strict route accepts an allocating module");
+    assert_eq!(strict.stage, "linear_check", "{}", strict.message);
 }
