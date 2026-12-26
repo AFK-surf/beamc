@@ -209,6 +209,6 @@ theorem followedAt_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
     (hcert : ∀ g fc, cert.funcs g = some fc → g < P.nfun) {σ0 : State World} (b : Boot P mabi cert s0 σ0)
     (τ : Traj (edgeW P mabi) s0) (h : RunOwes row τ) :
     MacroFacts.FollowedAt (follow_of R0 S ulens hne hX hcert b τ h) :=
-  ⟨rfl, ⟨arr P τ.st, rfl⟩, rfl⟩
+  ⟨rfl, ⟨arr P τ.st, rfl⟩, rfl, fun _ _ _ h => h.2.2.2.2.2⟩
 
 end BeamcProofs.RouteB.Checker.FollowRun
