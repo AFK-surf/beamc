@@ -9,6 +9,7 @@ import BeamcProofs.RouteB.Checker.MakeFunPreRun
 import BeamcProofs.RouteB.Checker.PidRun
 import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.PrimPreRun
+import BeamcProofs.RouteB.Checker.RtOutExc
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
 import BeamcProofs.RouteB.Checker.RtOutResolver
 import BeamcProofs.RouteB.Checker.RtOutRun
@@ -30,22 +31,24 @@ and the static facts of the program; `StubRun.runsOwe_of` takes it as `steps`. B
   `regions` is `StepsRun.regions_run`;
 * `StepFacts`: `homes` is `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`,
   `resume` is `BarTgtRun.resume_run`, `out` at a direct builtin call is `RtOutRun.out_direct`, at a
-  packed resolver's `RtOutResolver.out_resolver`, and at a `MakeFun` `RtOutMakeFun.out_makeFun`.
+  packed resolver's `RtOutResolver.out_resolver`, at a `MakeFun` `RtOutMakeFun.out_makeFun`, and at a `Prim`
+  `RtOutExc.out_prim`.
 
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`); `prop`
 (RAISE-PROP-CODE: `CutPropCode.raise_code`); `CallersStat`, what the frames below a raise ask of the program
 (`CutCallers.callersStat_of`); `BifLink`, `BifKeys` and `Keys` (BIF-KEY); `MakeFunOk`, what the image says of every
-`MakeFun` call (MAKEFUN-CALL-RUN: `CutMakeFun.makeFunOk_wprog`); and `ops`, the runtime entries the program calls.
+`MakeFun` call (MAKEFUN-CALL-RUN: `CutMakeFun.makeFunOk_wprog`); `PrimOk`, what it says of every `Prim` call
+(PRIM-OF-IMAGE: `CutPrim.primOk_wprog`); and `ops`, the runtime entries the program calls.
 
 `RtOps`: of a program whose `CallRt`s are `Yield`, `GcAlloc`, `Raise`, `GrowStack`, `BifCmp`, `MakeFun` and `Prim`
 (`Top/CutRtOps.lean`, a finished encoding's), the only entries called at a `.rtcall` step beside `Yield` and `GcAlloc`
-are `MakeFun` and `Prim` (`rt_owed`): the producer ends a segment at a `Raise`, so its step is no barrier (`raise_new_end`), refuses
-`CallRt GrowStack` (`grow_refused`), and gives `BifCmp`'s call the barrier `B_BIFCMP`, whose step is a `.plain` one. The
-guard's condition at a `CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield`, `GcAlloc` and `Raise` have none, a
-followed run is at no `CallRt GrowStack`, at `BifCmp`, whose operands must be terms, it is `CmpOperandsRun.rtPre_bifCmp`
-(TERMCMP-OPERAND-WORDS), at `MakeFun`, whose arguments must name a closure of the image, it is
-`MakeFunPreRun.rtPre_makeFun`, and at `Prim`, whose exception must be pending or its raw stack trace there, it is
-`PrimPreRun.rtPre_prim`.
+are `MakeFun` and `Prim` (`rt_owed`): the producer ends a segment at a `Raise`, so its step is no barrier
+(`raise_new_end`), refuses `CallRt GrowStack` (`grow_refused`), and gives `BifCmp`'s call the barrier `B_BIFCMP`,
+whose step is a `.plain` one. The guard's condition at a `CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield`,
+`GcAlloc` and `Raise` have none, a followed run is at no `CallRt GrowStack`, at `BifCmp`, whose operands must be
+terms, it is `CmpOperandsRun.rtPre_bifCmp` (TERMCMP-OPERAND-WORDS), at `MakeFun`, whose arguments must name a closure
+of the image, it is `MakeFunPreRun.rtPre_makeFun`, and at `Prim`, whose exception must be pending or its raw stack
+trace there, it is `PrimPreRun.rtPre_prim`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.RtOps
@@ -286,7 +289,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     (BL : RtOutRun.BifLink P names σ0.process.pid) (BK : GuardPreRun.BifKeys P)
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : ResolverKey.Keys P unpack exportOf)
-    (MF : RtOutMakeFun.MakeFunOk P abiReal)
+    (MF : RtOutMakeFun.MakeFunOk P abiReal) (PO : RtOutPrim.PrimOk P)
     (ops : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim) :
     StepsOwe (selfRun τ) row := by
@@ -325,6 +328,9 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
   have MF1 : RtOutMakeFun.MakeFunOk (selfProg τ) abiReal := fun g hg ci m cl hC n0 o hop hr => by
     obtain ⟨f, n, target, M⟩ := MF g hg ci m cl hC n0 o hop hr
     exact ⟨f, n, target, M.bar, M.src, M.mach⟩
+  have PO1 : RtOutPrim.PrimOk (selfProg τ) := fun g hg ci m cl hC n0 hop code key r1 h1 h2 h3 =>
+    have M := PO g hg ci m cl hC n0 hop code key r1 h1 h2 h3
+    ⟨M.desc, M.count, M.prop⟩
   have callers : ∀ m pc cal, InLen τ.len m → P.tbl.calleeAt P.prog (τ.st m).func pc = some cal →
       ¬ CallChecks.Quiet cal → ∀ fr ∈ (τ.st m).frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧
         CutUnwind.RetSite P fr.func fr.retOp := fun m pc cal hin hc nq =>
@@ -407,12 +413,15 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
             exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
           rcases A.op with ⟨f, n, e⟩ | ⟨sym, n, e, h1, h2⟩
           swap
-          · obtain rfl := RtOps.rt_makeFun (S1.fn g hg).table A (fun f pc s sp h => by
+          · rcases RtOps.rt_owed (S1.fn g hg).table A (fun f pc s sp h => by
               rw [(S1.shared g hg).2.1] at h
-              exact ops f pc s sp h) e h1 h2
-            exact RtOutMakeFun.out_makeFun R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
-              (epochOpens_self R0 τ) (retsOpen_self τ) MF1 init0 here1 hop trav ep hI hp hx hl hk arm stack A he ra run
-              stop pk e
+              exact ops f pc s sp h) e h1 h2 with rfl | rfl
+            · exact RtOutMakeFun.out_makeFun R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+                (epochOpens_self R0 τ) (retsOpen_self τ) MF1 init0 here1 hop trav ep hI hp hx hl hk arm stack A he ra
+                run stop pk e
+            · exact RtOutExc.out_prim R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) (CS.next g hg) cs
+                (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 callers here1 hop trav ep hI hp hx hl hk arm stack A
+                he ra run stop pk e
           rcases RtOutRun.thunk_of_call S1 hg (G1 g hg) A e with h | h
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
               (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm

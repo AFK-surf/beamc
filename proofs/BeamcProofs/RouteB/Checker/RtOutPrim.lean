@@ -53,11 +53,13 @@ variable {World : Type}
 
 /-! ## The premise -/
 
-/-- **What the image says of one accepted primitive call** `cl` of function `g`, of the code `code`: on every straight run
-of the function's own code into the call the descriptor argument names that primitive, and the count argument is the count
+/-- **What the image says of one accepted primitive call** `cl` of function `g`, of the code `code`: on every straight
+run of the function's own code into the call the descriptor argument names that primitive, and the count argument is the
+count
 the producer read; and after the call the check
 against `0` leads into a propagation code that loads the non-value. -/
-structure PrimCall (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (code : U32) : Prop where
+structure PrimCall (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (code : U32) :
+    Prop where
   desc : ∃ j : Nat, j < cl.pos.val ∧ Straight (P.W g).mf.ops.val j cl.pos.val ∧
     ∀ (ms : Nat → MState), LineRun (P.W g).mf.ops.val ms j cl.pos.val →
       (ms cl.pos.val).env = P.prog.consts g →
@@ -185,7 +187,8 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       -- the barrier's results are the paired values, terms
       ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
-          ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧ ResNamed ar psT ps' step := by
+          ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
+        ResNamed ar psT ps' step := by
   have F := S.fn g hg
   obtain ⟨eA, -⟩ := S.shared g hg
   obtain ⟨-, a, ha⟩ := barrier_at hi
@@ -270,7 +273,8 @@ theorem prim_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       ((code = 18#u32 ∧ pop = .GetException ∧ ds.val.length = 3) ∨
         (code = 22#u32 ∧ pop = .ReRaise ∧ ds.val.length = 0)) ∧
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
-          ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧ ResNamed ar psT ps' step := by
+          ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
+        ResNamed ar psT ps' step := by
   obtain ⟨a, code, nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, h1, h2, h3, -, h4, h5, h6, h7, h8, h9⟩ :=
     prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call hop al8
   exact ⟨a, code, nr, n, immB, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, h1, h2, h3, h4, h5, h6, h7, h8,
@@ -388,7 +392,7 @@ section Run
 open BeamcProofs.CertCheck.CallMove
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.RouteB.Checker.BranchHopOf
-open BeamcProofs.RouteB.Checker.CutUnwind (PropSite)
+open BeamcProofs.RouteB.Checker.CutUnwind (PropSite RetSite)
 open BeamcProofs.RouteB.Checker.EmptySteps
 open BeamcProofs.RouteB.Checker.GcRun (row_run)
 open BeamcProofs.RouteB.Checker.MacroBounds
@@ -406,7 +410,8 @@ open BeamcProofs.Top (InLen)
 variable {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
 
 set_option maxHeartbeats 1000000 in
-/-- **What a primitive's call is**: a `ReRaise`, which raised (`PrimSite`), or a `GetException`, the source at its row. -/
+/-- **What a primitive's call is**: a `ReRaise`, which raised (`PrimSite`), or a `GetException`, the source at its
+row. -/
 theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) {g : Nat} (hg : g < P.nfun)
     (nx : ∀ (ci : Usize) (h : ci.val < (P.X g).segs.val.length), NextOk (P.X g).segs.val[ci.val])
     {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl)
