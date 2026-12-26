@@ -152,10 +152,9 @@ theorem link_bifs : BifFirstExactN link core.atom_table.val := by
   simp [link, linkWith, builtin]
 
 /-- A runtime with the program's atoms, in which a wait can end by its timer. The atoms the program does not name come
-after its 37. The world is a clock: each fetch moves it by 5, and a timed wait is over once it shows the wait's timeout
-(`first_poll_waits`, `second_poll_times_out`). No message arrives. `look` keeps its default: the source and
-the SSA read it as no change (`Runtime.lookIn`), but the machine's `recvPeek` needs an answer, so this runtime is no
-witness for the machine. -/
+after its 37. The world is a clock: each look moves it by 5, and a timed wait is over once it shows the wait's timeout
+(`first_poll_waits`, `second_poll_times_out`). No message arrives: a fetch brings nothing and leaves the clock as it
+is. Nothing here is said of the machine on this runtime. -/
 def runtime : Runtime Nat where
   atoms := ⟨25, 37⟩
   tryClauseAtom := 27
@@ -168,14 +167,28 @@ def runtime : Runtime Nat where
   invokeBif w _ := (.returned .nil, w)
   send w _ _ _ := (.returned .nil, w)
   atomNames := core.atom_table.val
-  fetch clock _ := ({}, clock + 5)
+  fetch clock _ := ({}, clock)
+  look clock _ := some ([], clock + 5)
   expired clock _ timeout := decide (timeout ≤ clock)
 
-/-- From clock 0 the first poll of `after 10` finds nothing and suspends the process. -/
-theorem first_poll_waits (pid : EntityId) : runtime.wait 0 pid (some 10) = (.blocked, 5) := rfl
+/-- From clock 0, after a scan of an empty mailbox, the first poll of `after 10` finds nothing and suspends the
+process. -/
+theorem first_poll_waits {process : Process Nat} (scanned : process.mailbox = ({} : Mailbox).setPeeked none)
+    (start : process.world = 0) :
+    runtime.waitIn process (some 10) = .blocked { process with world := 5 } := by
+  obtain ⟨_, _, _, _, _⟩ := process
+  cases scanned
+  cases start
+  rfl
 
 /-- The poll after it answers that the time is over, so the `after` body is run. -/
-theorem second_poll_times_out (pid : EntityId) : runtime.wait 5 pid (some 10) = (.timedOut [], 10) := rfl
+theorem second_poll_times_out {process : Process Nat} (scanned : process.mailbox = ({} : Mailbox).setPeeked none)
+    (later : process.world = 5) :
+    runtime.waitIn process (some 10) = .timedOut { process with world := 10, mailbox := {} } := by
+  obtain ⟨_, _, _, _, _⟩ := process
+  cases scanned
+  cases later
+  rfl
 
 theorem runtime_atoms : RuntimeAtomsAgree core.atom_table.val runtime where
   erlang := Or.inl (by decide +kernel)
