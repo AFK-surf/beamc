@@ -123,7 +123,7 @@ theorem runStat_self (R0 : Reads) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames 
   stub := stub
   mem := mem
   xret := xret
-  keep := keep
+  keep := fun m h q => ⟨(keep m h q).own, (keep m h q).exc⟩
   slots := slots
   opens := fun h c π' => slotOpens_run (R := baseRun τ) R0 (oneCut_of rfl) (atrav_withProph (R := baseRun τ) h) c π'
 
@@ -134,7 +134,8 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
     (hne : ∃ L, L ∈ P.ulens) :
     WholeObligations (selfProg τ) mabi (selfRun τ)
       (wholeChecked (selfProg τ) mabi (selfRun τ) (StackR (selfProg τ) mabi (selfRun τ) row)) := by
-  have r := runStat_self R0 h0 hz h.abs h.stub h.mem h.xret h.steps.keep h.steps.slots
+  have r := runStat_self R0 h0 hz h.abs h.stub h.mem h.xret
+    (fun m l q => ⟨(h.steps.keep m l q).own, (h.steps.keep m l q).exc⟩) h.steps.slots
   refine WholeRun.whole_of R0 (S _ _ _) r (fun x hx => EmptySteps.cutB (P := P) (len := τ.len) x hx) ?_
     (stepW_of R0 (S _ _ _) r h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs
