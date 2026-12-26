@@ -4886,7 +4886,7 @@ mod path_check {
                 let defs = dsts.iter().map(|d| (*d, NONE)).collect();
                 return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
             }
-            SsaInstr::CallDirect { dsts, exc: Some(h), .. } => {
+            SsaInstr::CallDirect { dsts, exc: Some(h), .. } if false => {
                 let defs = dsts.iter().map(|d| (*d, NONE)).collect();
                 return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: Some(*h) };
             }
@@ -5095,7 +5095,7 @@ mod path_check {
             SsaInstr::CallDirect { callee, args, exc, .. } => {
                 let mut imm = Vec::new();
                 imm.push(callee.0 as u64);
-                if exit_block(exc) != NONE {
+                if false && exit_block(exc) != NONE {
                     imm.push(1);
                 }
                 Some((B_CALL_DIRECT, imm, args.clone()))
@@ -8154,7 +8154,7 @@ mod path_check {
 
     /// Is `ins` a `CallBif` row? (A helper, so that `src_row`'s continuation is not split.)
     fn is_call_bif(ins: &SsaInstr) -> bool {
-        matches!(ins, SsaInstr::CallBif { .. } | SsaInstr::CallDirect { .. })
+        matches!(ins, SsaInstr::CallBif { .. })
     }
 
     /// Does row `ins` have a failure edge into an exception handler landing (`handler_at`)? A

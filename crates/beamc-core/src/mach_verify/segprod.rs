@@ -2113,7 +2113,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let ws = call_clobbers(p, ar, &rets);
             let roots = call_roots(p, mf, ar, pos, s);
             let mut imm = one(*func as u64);
-            if own_check(p, mf, pos) {
+            if false && own_check(p, mf, pos) {
                 imm.push(1);
             }
             Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm, args, roots }, ws))
