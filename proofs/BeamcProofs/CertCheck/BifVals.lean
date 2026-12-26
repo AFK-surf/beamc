@@ -461,9 +461,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       ((∃ b k sb ins key, PairRow X σ1 b k sb ins key ∧ op = key.1 ∧ imm.val = key.2.1.val ∧
         args.val.length = key.2.2.val.length ∧
         (∀ d m fn us eg, ins = .CallBif d m fn us eg → ResNamed ar psT ps' step) ∧
-        -- a paired result of the barrier is the row's destination (SRC-ROW-AT-DST), so a term
-        (∀ d, BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [d] →
-          X.f.val_types.val[d.val]? = some .Term → SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr →
+        -- a paired result of the barrier is a destination of the row (SRC-ROW-AT-DST), so a term
+        ((∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
+          X.f.val_types.val[d.val]? = some .Term) → SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr →
           ar2.overflow = false → ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
             ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∧
         (∀ vs, (∀ d a x, ins ≠ .Prim d .ReRaise a x) →
@@ -678,25 +678,28 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       rw [hbz] at hb1
       cases hb1
       exact e
-    have resTy : ∀ d, BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [d] →
-        X.f.val_types.val[d.val]? = some .Term → ∀ r ∈ rr.val, ∀ u, ar.nodes.val[r.val]? = some (.Val u) →
+    have resTy : (∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
+        X.f.val_types.val[d.val]? = some .Term) → ∀ r ∈ rr.val, ∀ u, ar.nodes.val[r.val]? = some (.Val u) →
         X.f.val_types.val[u.val]? = some .Term := by
-      intro dst one ty r hr u hu
+      intro ty r hr u hu
       cases hbind with
       | send h => exact absurd h (plain _ _ _ _)
       | results _ _ _ dst1 =>
-        have hd0 : s3.defs.val.map (·.1) = [dst] := hd0.trans one
-        have l : 1 = rr.val.length := by
-          have h := congrArg List.length hd0
-          rw [List.length_map] at h
-          exact h.symm.trans hlen
-        obtain ⟨x, ex⟩ := List.length_eq_one_iff.mp l.symm
-        rw [ex] at hr
-        obtain rfl := List.mem_singleton.mp hr
-        have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd (dst1 dst r hd0 ex)
+        obtain ⟨j, hj, ej⟩ := List.getElem_of_mem hr
+        have hjd : j < (s3.defs.val.map (·.1)).length := by
+          rw [List.length_map, hlen]
+          exact hj
+        have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd
+          (dst1 j _ r (List.getElem?_eq_getElem hjd) (by rw [List.getElem?_eq_getElem hj, ej]))
         rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at h
-        cases h
-        exact ty
+        have e : u = (s3.defs.val.map (·.1))[j] := by
+          have h := Option.some.inj h
+          injection h
+        have m : u ∈ s3.defs.val.map (·.1) := by
+          rw [e]
+          exact List.getElem_mem hjd
+        rw [hd0] at m
+        exact ty u m
     have rows := S.rows b' (List.getElem?_eq_some_iff.mp hsb).1
     have dom := BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses
     have klen : args.val.length = key.2.2.val.length := by
@@ -709,7 +712,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
-        fun d one ty sf tr ct no2 bar hbT r hr => ?_,
+        fun ty sf tr ct no2 bar hbT r hr => ?_,
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
           (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) ins (List.mem_of_getElem? hins)
             np u (sub u hu)) ty reads,
@@ -717,7 +720,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     · subst e
       exact .inr (bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb runs hn)
     · rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
-      exact resTy d one ty r hr
+      exact resTy ty r hr
   · -- a `TailCallBif`: the src walk ends there
     have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
     -- the barrier is no `B_TAIL_APPLY`, so the terminator is no dynamic tail apply
@@ -938,7 +941,9 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     obtain ⟨vs, reads⟩ := callBif_reads r.code r.hb md r.pc r.hk edge (safeFrom_now safe)
     subst hkus
     exact ⟨σ1, tr1, m, f, vs, fail.isSome, st1, er1, pk, md, ab, safe, hbimm.trans hkimm,
-      .row rfl edge r.code r.hb r.hk r.pc reads ty.1, fun _ => named _ _ _ _ _ rfl, resTy dst rfl ty.1,
+      .row rfl edge r.code r.hb r.hk r.pc reads ty.1, fun _ => named _ _ _ _ _ rfl, resTy (fun d hd => by
+        obtain rfl : d = dst := List.mem_singleton.mp hd
+        exact ty.1),
       fin.1 vs (by intros; simp) (fun _ h => h) ty.2 reads⟩
   · exact ⟨σ1, tr1, m, fn, vs, own, st1, er1, pk, md, ab, safe, himm, row, named, resTy, repr⟩
 

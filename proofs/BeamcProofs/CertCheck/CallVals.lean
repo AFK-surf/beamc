@@ -678,7 +678,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       obtain ⟨x, ex⟩ := List.length_eq_one_iff.mp (show rr.val.length = 1 by omega)
       rw [ex] at hr
       obtain rfl := List.mem_singleton.mp hr
-      have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd (dst1 d r (hd0.trans ed) ex)
+      have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd (dst1 0 d r (by rw [hd0, ed]; rfl) (by rw [ex]; rfl))
       rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? (p3.trans (ext_prefix (p02.trans pc2))) hu] at h
       cases h
       rw [ed]

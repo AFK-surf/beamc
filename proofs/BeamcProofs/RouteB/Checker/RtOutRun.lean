@@ -396,7 +396,7 @@ theorem runs_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     {σb : MachEv.State World} {ret : BitVec 64} (hQ : Q σ1 σ')
     (ends : ∀ (R' : Reads) (st2 : certcheck_mach.MState) (res : List U32),
       (∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret) →
-        CallEnd (P.X g) (heapView (P.X g).arch (P.X g).prog σb) R' st2 res σ1 σ')
+        ∀ {A : BeamcProofs.SsaSym.W.WArena}, CallEnd (P.X g) A (heapView (P.X g).arch (P.X g).prog σb) R' st2 res σ1 σ')
     (tgt : ∀ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
       (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
         cl),

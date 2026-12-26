@@ -5,7 +5,7 @@ import BeamcProofs.SsaSym.SrcRowBarrier
 
 `envDenote_bar`: when the row that pairs a barrier has returned, with its value `v` written to the row's
 destination, the walk's environment at the next row denotes the registers. The row defines at most one
-value (`bar_row_dests`; `GetException` defines three and is not this theorem's); the walk binds it to the barrier's result, a node that denotes `v`, or, for a
+value (`bar_row_dests`; `GetException` defines three: `envDenote_writes`); the walk binds it to the barrier's result, a node that denotes `v`, or, for a
 `Send`, to the message's own node (`envDenote_send`).
 -/
 
@@ -113,6 +113,117 @@ theorem envDenote_bar {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry : 
     rw [b1, hd]
     simp [same.1]
   · rw [hd] at one; simp at one
+
+/-- The register file after the writes `vs` to the destinations `ds`, in order. -/
+def writesOf (entry : List ssa.ValId) (ds : List ssa.ValId) (vs : List FullVal) (regs : RegFile) : RegFile :=
+  (ds.zip vs).foldl (fun g p => g.write (slot entry p.1) p.2) regs
+
+/-- **A value after a row's writes**: no destination, and untouched on both sides; or one, with some write's symbol and
+that write's value. -/
+theorem writes_at (entry : List ssa.ValId) (w : ssa.ValId) : ∀ (ds : List ssa.ValId) (rs : List U32) (vs : List FullVal)
+    (e : List Nat) (regs : RegFile), ds.length = rs.length → ds.length = vs.length →
+    (w ∉ ds ∧ ((ds.zip rs).foldl (fun e p => e.set p.1.val p.2.val) e)[w.val]? = e[w.val]? ∧
+      writesOf entry ds vs regs (slot entry w) = regs (slot entry w)) ∨
+    ∃ (j : Nat) (r : U32) (v : FullVal), ds[j]? = some w ∧ rs[j]? = some r ∧ vs[j]? = some v ∧
+      writesOf entry ds vs regs (slot entry w) = some v ∧
+      ∀ i, ((ds.zip rs).foldl (fun e p => e.set p.1.val p.2.val) e)[w.val]? = some i → i = r.val := by
+  intro ds
+  induction ds with
+  | nil => exact fun _ _ _ _ _ _ => .inl ⟨by simp, rfl, rfl⟩
+  | cons d ds ih =>
+    intro rs vs e regs h1 h2
+    cases rs with
+    | nil => simp at h1
+    | cons r rs =>
+    cases vs with
+    | nil => simp at h2
+    | cons v vs =>
+    have h1 : ds.length = rs.length := by simpa using h1
+    have h2 : ds.length = vs.length := by simpa using h2
+    rcases ih rs vs (e.set d.val r.val) (regs.write (slot entry d) v) h1 h2 with ⟨a, b, c⟩ | ⟨j, r', v', a, b, c, x, y⟩
+    · by_cases hw : w = d
+      · subst hw
+        refine .inr ⟨0, r, v, rfl, rfl, rfl, c.trans (by simp [RegFile.write]), fun i hi => ?_⟩
+        have hi : (e.set w.val r.val)[w.val]? = some i := b.symm.trans hi
+        by_cases hl : w.val < e.length
+        · simp [hl] at hi
+          exact hi.symm
+        · simp [hl] at hi
+      · have hv : w.val ≠ d.val := fun h => hw (UScalar.eq_of_val_eq h)
+        refine .inl ⟨by simp [hw, a], b.trans (List.getElem?_set_ne hv.symm), c.trans ?_⟩
+        simp only [RegFile.write]
+        rw [if_neg (fun h => hw (slot_injective entry h).symm)]
+    · exact .inr ⟨j + 1, r', v', a, b, c, x, y⟩
+
+open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs Defines) in
+/-- **`EnvDenote` after a paired barrier's row with any number of destinations** (`GetException`: three). `vals`: each
+result's node denotes what the row wrote to its destination, or for the raw stack trace the tuple that it is in memory
+(EXC-RAW). -/
+theorem envDenote_writes {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {ps ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs : RegFile} {b k : Nat}
+    {blk : ssa.SsaBlock} {ins : ssa.SsaInstr} {rs : List U32} {vs : List FullVal}
+    (env : EnvDenote ar E f entry ps regs (b, k)) (pre : ar <+: ar')
+    (hb : f.blocks.val[b]? = some blk) (hk : blk.instrs.val[k]? = some ins) (uniq : UniqueDefs f)
+    (len : (verifierDestinations ins).length = rs.length) (lenV : (verifierDestinations ins).length = vs.length)
+    (nc : ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n))
+    (same : envOf ps1 = envOf ps ∧ ps1.readable = ps.readable)
+    (bind : Binds ps1 ps' (verifierDestinations ins) rs)
+    (vals : ∀ (j : Nat) d r v, (verifierDestinations ins)[j]? = some d → rs[j]? = some r → vs[j]? = some v →
+      r.val < ar'.length ∧ r.val ≠ NONE ∧ RegIs E (RawId f d) (denote ar' E r.val) (some v) ∧
+      (laneOf f ar' r.val).map valTypeCode = (valType f d).map valTypeCode) :
+    EnvDenote ar' E f entry ps' (writesOf entry (verifierDestinations ins) vs regs) (b, k + 1) := by
+  obtain ⟨b1, b2⟩ := bind
+  have hread : ps'.readable = ps.readable := by rw [b2]; exact same.2
+  rw [same.1] at b1
+  obtain ⟨e1, e2, e3, e4, e5⟩ := envDenote_prefix env pre
+  have at_ := fun w => writes_at entry w (verifierDestinations ins) rs vs (envOf ps) regs len lenV
+  rw [← b1] at at_
+  refine ⟨fun w i hw ni => ?_, fun w hw r => ?_, ?_, fun w i hw ni => ?_, fun w i hw ni => ?_⟩
+  · rcases at_ w with ⟨-, h1, h2⟩ | ⟨j, r, v, hd, hr, hv, h1, h2⟩
+    · rw [h1] at hw
+      rw [h2]
+      exact e1 w i hw ni
+    · obtain rfl := h2 i hw
+      obtain ⟨a, -, c, -⟩ := vals j w r v hd hr hv
+      rw [h1]
+      exact ⟨a, c⟩
+  · rcases at_ w with ⟨-, h1, h2⟩ | ⟨j, r', v, hd, hr, hv, -, h2⟩
+    · rw [h1] at hw
+      rw [h2]
+      exact e2 w hw (by rw [← hread]; exact r)
+    · exact absurd (h2 _ hw).symm (vals j w r' v hd hr hv).2.1
+  · intro blk' ins' w n mb mi hr dom
+    have absent : w ∉ verifierDestinations ins := by
+      intro mem
+      obtain ⟨bi, hbi, ebi⟩ := List.getElem_of_mem mb
+      obtain ⟨ki, hki, eki⟩ := List.getElem_of_mem mi
+      have d1 : Defines f w b (some k) := ⟨blk, ins, hb, hk, mem⟩
+      have d2 : Defines f w bi (some ki) :=
+        ⟨blk', ins', by rw [List.getElem?_eq_getElem hbi, ebi], by rw [List.getElem?_eq_getElem hki, eki],
+          recipe_dst_mem hr⟩
+      obtain ⟨rfl, hkk⟩ := BeamcProofs.Opt.Extracted.SinkLayout.Defines.unique uniq d1 d2
+      cases hkk
+      have e1' : blk' = blk := by
+        rw [← ebi]; rw [List.getElem?_eq_getElem hbi] at hb; exact Option.some.inj hb
+      subst e1'
+      have e2' : ins' = ins := by
+        rw [← eki]; rw [List.getElem?_eq_getElem hki] at hk; exact Option.some.inj hk
+      subst e2'
+      exact nc _ _ hr
+    rcases at_ w with ⟨-, -, h2⟩ | ⟨j, _, _, hd, -⟩
+    · rw [h2]
+      exact e3 blk' ins' w n mb mi hr ((defDominates_back hb hk dom).resolve_left absent)
+    · exact absurd (List.mem_of_getElem? hd) absent
+  · rcases at_ w with ⟨-, h1, -⟩ | ⟨j, r, v, hd, hr, hv, -, h2⟩
+    · rw [h1] at hw
+      exact e4 w i hw ni
+    · obtain rfl := h2 i hw
+      exact (vals j w r v hd hr hv).2.2.2
+  · rcases at_ w with ⟨-, h1, h2⟩ | ⟨j, r, v, -, -, -, h1, -⟩
+    · rw [h1] at hw
+      rw [h2]
+      exact e5 w i hw ni
+    · exact ⟨v, h1⟩
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
 /-- **`EnvDenote` after a paired `Send`**: the walk binds the row's destination to the message's own

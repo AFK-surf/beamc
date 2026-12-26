@@ -34,12 +34,12 @@ def Binds (ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (vs : List 
   envOf ps' = (vs.zip rs).foldl (fun e p => e.set p.1.val p.2.val) (envOf ps) ∧
     ps' = { ps with env := ps'.env }
 
-/-- What a paired row binds: the barrier's results to its definitions, a single one being its definition's own leaf
+/-- What a paired row binds: the barrier's results to its definitions, each being its definition's own leaf
 (SRC-ROW-AT-DST; `arp`: the arena at the pair, before the exception check); a `Send`'s to its message, whose type is the definition's (SEND-TYPE). -/
 inductive BarBinds (f : ssa.SsaFunction) (ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P)
     (ins : ssa.SsaInstr) (defs : List ssa.ValId) (r : List U32) (arp ar3 ar' : ssa_sym.sym.Arena) : Prop
   | results : (∀ a b c d, ins ≠ .Send a b c d) → Binds ps1 ps' defs r → ar' = ar3 →
-      (∀ d x, defs = [d] → r = [x] → arp.nodes.val[x.val]? = some (.Val d)) → BarBinds f ps1 ps' ins defs r arp ar3 ar'
+      (∀ (j : Nat) d x, defs[j]? = some d → r[j]? = some x → arp.nodes.val[x.val]? = some (.Val d)) → BarBinds f ps1 ps' ins defs r arp ar3 ar'
   | send {dst dest msg reds v} : ins = .Send dst dest msg reds →
       BeamcCore.CertCheck.certcheck_mach.path_check.src_val ar3 f ps1 msg = ok (v, ar') →
       ar'.overflow = false → v ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE →
@@ -89,17 +89,19 @@ theorem is_val_of_true {ar : ssa_sym.sym.Arena} {n : U32} {v : ssa.ValId}
     rw [g, e]
   all_goals exact absurd (Result.ok_injective h) (by simp)
 
-/-- **The one result of a paired row is its destination's leaf** (`results_are_dsts`; SRC-ROW-AT-DST). -/
-theorem results_are_dsts_one {ar : ssa_sym.sym.Arena} {defs : Slice (ssa.ValId × U32)} {res : Slice U32}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts ar defs res = ok true) {d : ssa.ValId}
-    {r : U32} (hd : defs.val.map (·.1) = [d]) (hr : res.val = [r]) : ar.nodes.val[r.val]? = some (.Val d) := by
-  have hl : defs.val.length = 1 := by simpa using congrArg List.length hd
-  have hsl : (Slice.len defs).val = 1 := by simpa [Slice.len] using hl
+/-- **Each result of a paired row is its destination's leaf** (`results_are_dsts`; SRC-ROW-AT-DST). -/
+theorem results_are_dsts_at {ar : ssa_sym.sym.Arena} {defs : Slice (ssa.ValId × U32)} {res : Slice U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts ar defs res = ok true) (j : Nat) {d : ssa.ValId}
+    {r : U32} (hd : (defs.val.map (·.1))[j]? = some d) (hr : res.val[j]? = some r) :
+    ar.nodes.val[r.val]? = some (.Val d) := by
+  have hj : j < (Slice.len defs).val := by
+    have := (List.getElem?_eq_some_iff.mp hd).1
+    simpa [Slice.len] using this
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts
     BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun s : Bool × Usize => s.1 = true → 0 < s.2.val → ar.nodes.val[r.val]? = some (.Val d))
-    (fun b => b = true → ar.nodes.val[r.val]? = some (.Val d)) (fun s s' _ hs => ?_) (fun s b hI hs => ?_) _ _
+    (fun s : Bool × Usize => s.1 = true → j < s.2.val → ar.nodes.val[r.val]? = some (.Val d))
+    (fun b => b = true → ar.nodes.val[r.val]? = some (.Val d)) (fun s s' hI hs => ?_) (fun s b hI hs => ?_) _ _
     (fun _ h0 => absurd h0 (by simp)) h rfl
   · rcases s with ⟨ok1, i⟩
     change BeamcCore.CertCheck.certcheck_mach.path_check.results_are_dsts_loop.body ar defs res ok1 i =
@@ -117,24 +119,28 @@ theorem results_are_dsts_one {ar : ssa_sym.sym.Arena} {defs : Slice (ssa.ValId �
     bindv hs as b2 with hb2
     bindv hs as i2 with hi2
     cases Result.ok_injective hs
-    intro ht _
+    intro ht hji
     have ht : b2 = true := ht
     subst ht
-    have i0 : i.val = 0 := by
-      have : i.val < (Slice.len defs).val := hlt
-      omega
+    have hs2 := UScalar.add_equiv i 1#usize
+    rw [hi2] at hs2
+    simp at hs2
+    have hji : j < i2.val := hji
+    by_cases old : j < i.val
+    · exact hI rfl old
+    have i0 : i.val = j := by omega
     obtain ⟨h1, e1⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
     obtain ⟨h2, e2⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hv
     have ex : x = r := by
       have := List.getElem?_eq_getElem h1
       rw [← e1, i0, hr] at this
-      simpa using this.symm
+      exact (Option.some.inj this).symm
     have ev : vi = d := by
       have h3 : (defs.val.map (·.1))[i.val]? = some vi := by
         rw [List.getElem?_map, List.getElem?_eq_getElem h2, ← e2]
         rfl
-      rw [hd, i0] at h3
-      simpa using h3.symm
+      rw [i0, hd] at h3
+      exact (Option.some.inj h3).symm
     rw [← ex, ← ev]
     exact is_val_of_true hb2
   · rcases s with ⟨ok1, i⟩
@@ -159,7 +165,7 @@ theorem results_are_dsts_one {ar : ssa_sym.sym.Arena} {defs : Slice (ssa.ValId �
       simp only [ControlFlow.done.injEq] at e
       refine hI (e.trans hb) ?_
       have : ¬ i.val < (Slice.len defs).val := hlt
-      show 0 < i.val
+      show j < i.val
       omega
 
 /-- **What the exception check did on a row that goes on** (U1): nothing (a `Send`), or `exc_decide` answered `VALID`
@@ -376,7 +382,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
     exact ⟨.inl hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, .inr ⟨_, hh, hex⟩,
       .results ns (row_loop0_binds hl) rfl
-      fun _ _ hd hr => results_are_dsts_one hb3 (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
+      fun j _ _ hd hr => results_are_dsts_at hb3 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
         (by rw [BeamcProofs.Ssa.deref_val]; exact hr)⟩
   · -- Effect
     rename_i hk
@@ -408,7 +414,7 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
     exact ⟨.inr hk, key, ps1, _, r, _, _, _, ho, hp, hov3, hlen, .inr ⟨_, hh, hex⟩,
       .results ns (row_loop1_binds hl) rfl
-      fun _ _ hd hr => results_are_dsts_one hb3 (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
+      fun j _ _ hd hr => results_are_dsts_at hb3 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
         (by rw [BeamcProofs.Ssa.deref_val]; exact hr)⟩
   · -- Marker
     exfalso

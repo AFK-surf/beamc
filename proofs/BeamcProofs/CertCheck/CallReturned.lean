@@ -30,7 +30,7 @@ open BeamcProofs.CertCheck.Walk (Facts ValUniq)
 open BeamcProofs.CertCheck.PendPin (Pend PendFree PendVal ValAt)
 open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.CertCheck.SubstState (Below)
-open BeamcProofs.CertCheck.RetWord (pwOf pwVal_at not_pend_of_reg)
+open BeamcProofs.CertCheck.RetWord (pwOf pwVal_at pwVal_place wordAt not_pend_of_reg)
 open BeamcProofs.CertCheck.ResVal (ResVal)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
@@ -44,21 +44,31 @@ open BeamcProofs.Sim (HeapView LaneRepr)
 
 variable {World : Type}
 
+/-- **A paired `GetException` has returned**: the source landed with its three values, and each result of the barrier
+is at a place (a register or a `ctx` word) whose word represents its destination's value. -/
+def ExcRow (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
+    (res : List Std.U32) (ins : BeamcCore.Opt.ssa.SsaInstr) (σ1 σ' : State World) : Prop :=
+  ∃ vs, ExcLand X ins σ1 σ' vs ∧ ∀ (j : Nat) d r v, (verifierDestinations ins)[j]? = some d → res[j]? = some r →
+    vs[j]? = some v → ∃ t p y, X.f.val_types.val[d.val]? = some t ∧ BeamcProofs.CertCheck.BarPlace.Has A st2 p r.val ∧
+      LaneRepr hv' t (wordAt X R' p) y ∧ SameVal X d y v
+
 /-- **A paired call has returned**: the source stepped from the row at `σ1` to `σ'`, and a register that holds a
 result `r` of the barrier (`res`) after it represents, in the machine's heap view `hv'`, the source's value of it.
 `row`: a call with a next row; `tail`: a `LeftTerm`, where the source waits (`σ' = σ1`: its step is owed until
 the target's `Return`).
 Only for a call that **returned normally**: one that raised to a block of the function is `CallRaised`; one that
-raised out of it has no such `σ'` (TAIL-BIF-RAISE, CC_COVER). -/
-structure CallBack (X : CutCtx World) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
+raised out of it has no such `σ'` (TAIL-BIF-RAISE, CC_COVER). `A`: the walk's nodes after the barrier, which a `ctx`
+word's address is read in (`ExcRow`). -/
+structure CallBack (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
     (res : List Std.U32) (σ1 σ' : State World) : Prop where
   row : ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ins key, X.f.blocks.val[b]? = some sb →
     sb.instrs.val[k]? = some ins → certcheck_mach.path_check.barrier_key ins = ok (some key) →
     σ1.frame.point.pc = blockPc X.f X.base b + k →
-    SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
+    (SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
       ∀ d r, (∀ a b c e, ins ≠ .Send a b c e) → verifierDestinations ins = [d] → res = [r] →
         ∀ q, RegHolds st2 q r.val → ∃ t v, X.f.val_types.val[d.val]? = some t ∧
-          σ'.frame.regs (slot X.entry d) = some v ∧ LaneRepr hv' t (R'.reg q) v
+          σ'.frame.regs (slot X.entry d) = some v ∧ LaneRepr hv' t (R'.reg q) v) ∨
+      ExcRow X A hv' R' st2 res ins σ1 σ'
   /-- A `Send`'s answer is its message and a builtin's is a value: both are terms. -/
   term : ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ins, X.f.blocks.val[b]? = some sb →
     sb.instrs.val[k]? = some ins → σ1.frame.point.pc = blockPc X.f X.base b + k →
@@ -78,9 +88,9 @@ structure CallRaised (X : CutCtx World) (R' : Reads) (st2 : certcheck_mach.MStat
   word : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = BeamcProofs.Sim.MachEv.theNonValue
 
 /-- **How a paired call ended** at the row that has it: it came back, or it raised to a block of the function. -/
-def CallEnd (X : CutCtx World) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
+def CallEnd (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
     (res : List Std.U32) (σ1 σ' : State World) : Prop :=
-  CallBack X hv' R' st2 res σ1 σ' ∨ CallRaised X R' st2 res σ1 σ'
+  CallBack X A hv' R' st2 res σ1 σ' ∨ CallRaised X R' st2 res σ1 σ'
 
 /-- **A held result's pin after the barrier is a register's word.** -/
 theorem barPin_held {ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
@@ -147,7 +157,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     {trs : BeamcProofs.Spec.Trace} (run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs trs σ1)
     (stop : AtBarrier X.f X.base σ1)
     (back : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-      CallEnd X (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ')
+      CallEnd X (wArena ar2) (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ')
     (one : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] →
       ∃ q, RegHolds st2 q r.val)
     -- a path on which the row raised, at a call that returned
@@ -192,8 +202,15 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   · -- a row
     intro Es b' sb z σ2 tr2 run2 _ at2 hsb _ ins key hins hkey hna
     obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
-    obtain ⟨h3, h4⟩ := B.row b' _ sb ins key hsb hins hkey at2.pc
-    refine ⟨h3, fun d r ns hd hbar hp hnp hv => ?_, fun hsend bar r hbar hr hp hnv => ?_⟩
+    rcases B.row b' _ sb ins key hsb hins hkey at2.pc with ⟨h3, h4⟩ | ⟨vs, L, vals⟩
+    swap
+    · -- a `GetException`
+      refine .inr ⟨vs, L, fun bar hbar j d r v hd hr hv hp hnp hva => ?_⟩
+      obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
+      obtain ⟨t, q, w, ht', hh, rep, sv⟩ := vals j d r v hd hr hv
+      exact ⟨w, pwVal_place hpc hsg ht hi hte fa2 uq ba pfB (regs := fun _ => some w) hp hnp hva hh
+        ⟨t, w, ht', rfl, rep⟩, sv⟩
+    refine .inl ⟨h3, fun d r ns hd hbar hp hnp hv => ?_, fun hsend bar r hbar hr hp hnv => ?_⟩
     swap
     · -- a `Send`'s answer: the word its register holds, the pinned one
       obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
@@ -227,7 +244,7 @@ variable {X : CutCtx World} {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
 
 /-- **`CallBack` at a row with one term destination** that came back with a value. `held`: a register that holds a result
 holds the returned word. -/
-theorem callBack_row {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
+theorem callBack_row {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
     {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb)
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + k) {ins : BeamcCore.Opt.ssa.SsaInstr}
     (hk : sb.instrs.val[k]? = some ins) {dst : BeamcCore.Opt.ssa.ValId} (one : verifierDestinations ins = [dst])
@@ -235,7 +252,7 @@ theorem callBack_row {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState}
     (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret)
     (land : SrcRet X.runtime X.code X.entry ins σ1 σ')
     (repr : ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr hv' .Term ret v) :
-    CallBack X hv' R' st2 res σ1 σ' := by
+    CallBack X A hv' R' st2 res σ1 σ' := by
   have hlt := (List.getElem?_eq_some_iff.mp hk).1
   refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_,
     fun b' k' sb' ins hb' hins pc' _ r hr q hq hnv => by
@@ -247,7 +264,7 @@ theorem callBack_row {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState}
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
     obtain rfl := Option.some.inj (hk.symm.trans hins)
-    refine ⟨land, fun d r _ hd hr q hq => ?_⟩
+    refine .inl ⟨land, fun d r _ hd hr q hq => ?_⟩
     obtain rfl : dst = d := by simpa using one.symm.trans hd
     obtain ⟨v, h1, h2⟩ := repr
     exact ⟨.Term, v, term, h1, by rw [held r hr q hq]; exact h2⟩
@@ -255,9 +272,33 @@ theorem callBack_row {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState}
     obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt) (Nat.le_refl _) (pc.symm.trans pc')
     omega
 
+/-- **`CallBack` at a `GetException` row** that came back (`back`). -/
+theorem callBack_exc {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
+    {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb)
+    (pc : σ1.frame.point.pc = blockPc X.f X.base b + k) {ins : BeamcCore.Opt.ssa.SsaInstr}
+    (hk : sb.instrs.val[k]? = some ins) (back : ExcRow X A hv' R' st2 res ins σ1 σ') :
+    CallBack X A hv' R' st2 res σ1 σ' := by
+  have hlt := (List.getElem?_eq_some_iff.mp hk).1
+  refine ⟨fun b' k' sb' ins' key hb' hins _ pc' => ?_, fun b' k' sb' ins' hb' hins pc' ho => ?_,
+    fun b' sb' hb' _ pc' => ?_⟩
+  · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
+      (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
+    obtain rfl := Option.some.inj (hk.symm.trans hins)
+    exact .inr back
+  · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
+      (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
+    obtain rfl := Option.some.inj (hk.symm.trans hins)
+    obtain ⟨_, L, -⟩ := back
+    obtain ⟨_, _, _, e⟩ := L.exc
+    rw [e] at ho
+    rcases ho with ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h
+  · exfalso
+    obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt) (Nat.le_refl _) (pc.symm.trans pc')
+    omega
+
 /-- **`CallBack` at a `CallBif` row** that came back with a value: from `BifReturn.callBif_both`'s conclusion.
 `term`: the destination is a `Term` (`SameArgs.callBif_types`, from `wf`'s acceptance); `held`: a register that holds a result holds the returned word. -/
-theorem callBack_callBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
+theorem callBack_callBif {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
     {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb)
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + k) {dst : BeamcCore.Opt.ssa.ValId} {m fn : Std.U32}
     {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
@@ -266,17 +307,17 @@ theorem callBack_callBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MSt
     (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret)
     (land : SrcRet X.runtime X.code X.entry (.CallBif dst m fn args edge) σ1 σ')
     (repr : ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr hv' .Term ret v) :
-    CallBack X hv' R' st2 res σ1 σ' :=
+    CallBack X A hv' R' st2 res σ1 σ' :=
   callBack_row hb pc hk rfl term held land repr
 
 /-- **`CallBack` at a `TailCallBif`** that came back with a value: from `BifReturn.tailBif_both`'s conclusion. -/
-theorem callBack_tailBif {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
+theorem callBack_tailBif {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
     {σ1 : State World} (hb : X.f.blocks.val[b]? = some sb)
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length) {ret : BitVec 64}
     (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret)
     (gone : ∃ v, SrcGone X σ1 v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       LaneRepr hv' .Term ret v) :
-    CallBack X hv' R' st2 res σ1 σ1 := by
+    CallBack X A hv' R' st2 res σ1 σ1 := by
   refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_,
     fun b' k' sb' ins hb' hins pc' => by
       have hlt := (List.getElem?_eq_some_iff.mp hins).1
