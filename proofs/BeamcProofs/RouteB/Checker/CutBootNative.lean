@@ -14,7 +14,7 @@ compiled code with on x86-64 (`Top.x86BootState`: G1's `BootEnteredCore` after t
 * `x86BootState_bootCtxArgs` — `BootCtxArgs`: every argument of the boot is in an argument register
   when the call has at most `|cArgs|` arguments, so no argument has a `ctx`-word location. That
   bound is the native boot's own premise (`exports` of `Top.General.nativeMachEvConcl_x86_of`,
-  `hfit` of `x86BootState_machBoot`), which the certified build enforces: `check_narrow` refuses
+  `hfit` of `x86BootState_machBootAt`), which the certified build enforces: `check_narrow` refuses
   every function with more than 6 parameters (SCOPE_REJECT NARROW item (2)).
 
 `x86BootState` is the stub's whole post-state, shift included (`xentryOutX86`, memory

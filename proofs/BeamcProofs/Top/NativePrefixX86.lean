@@ -199,7 +199,8 @@ related state under the guard is `Good`. -/
 def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Reloc) (dataAddr : String → Option (BitVec 64)) (lim : Nat)
     (model : NativeModel X86St World) (target : BeamcCore.Opt.Target) (st : Stages)
     (img obj : Image) (bootRet : BitVec 64) (literals : ConstArea)
-    (i : MachEvInst) (G : MachEvInst → MachEv.State World → Prop) : Prop :=
+    (i : MachEvInst) (G : MachEvInst → MachEv.State World → Prop)
+    (Start : Nat → List FullVal → Process World → EventState X86St World → Prop) : Prop :=
   InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
     i.prog.literals = literals ∧ ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
     LitSees st i.prog ∧
@@ -211,6 +212,8 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
         call.entry lowered = some point →
         SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
+    (∀ g args process native, Start g args process native →
+      ∃ s0, outer.related native s0 [] ∧ MachBootAt i g args process s0) ∧
     (∀ {t m owed}, outer.related t m owed →
       G i m →
       (∀ k tr m', RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) m k tr m' →
@@ -235,11 +238,12 @@ theorem nativeMachEvConcl_prefix {World : Type} {code pad : List Std.U8}
     {model : NativeModel X86St World} {target : BeamcCore.Opt.Target} {st : Stages}
     {img obj : Image} {bootRet : BitVec 64} {literals : ConstArea}
     {i : MachEvInst} {G : MachEvInst → MachEv.State World → Prop}
+    {Start : Nat → List FullVal → Process World → EventState X86St World → Prop}
     (h : NativeMachEvConclX86In code relocs dataAddr (code ++ pad).length model target st img obj bootRet
-      literals i G) :
+      literals i G Start) :
     NativeMachEvConclFor (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
-      model target st img obj bootRet literals i G := by
-  obtain ⟨hinst, hret, hlit, hpo, hsees, outer, hboot, hprog, good, worlds⟩ := h
+      model target st img obj bootRet literals i G Start := by
+  obtain ⟨hinst, hret, hlit, hpo, hsees, outer, hboot, hstart, hprog, good, worlds⟩ := h
   have edges : ∀ {t : EventState X86St World}, Good code (code ++ pad).length obj.redsSites t →
       ∀ {o t'}, NativeEdge (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr) (x86RedsBackend (code ++ pad))
         model obj t o t' ↔ NativeEdge (x86LTSR code relocs dataAddr) (x86RedsBackend code) model obj t o t' :=
@@ -248,7 +252,7 @@ theorem nativeMachEvConcl_prefix {World : Type} {code pad : List Std.U8}
       model obj i (G i) :=
     { outer with
       continuing := fun {_ _ _} r g {_ _} e => outer.continuing r g ((edges (good r g)).mp e) }
-  refine ⟨hinst, hret, hlit, hpo, hsees, outer', hboot, ?_, fun rel => worlds rel⟩
+  refine ⟨hinst, hret, hlit, hpo, hsees, outer', hboot, hstart, ?_, fun rel => worlds rel⟩
   intro t m owed r g nofault progress
   rcases hprog r g nofault progress with ⟨events, t', e⟩ | fin | stop
   · exact Or.inl ⟨events, t', (edges (good r g)).mpr e⟩

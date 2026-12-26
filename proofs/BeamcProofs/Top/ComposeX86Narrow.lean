@@ -75,6 +75,23 @@ def FirstLocal {i : MachEvInst} {guard : MachEv.State World → Prop}
       (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu ∨
         ∃ e, model.abi.envEndAt t.cpu t.world e
 
+/-- **The selection hop from one start** `s0` of the machine to one start `σ0` of the lowered program, under the
+guard: related there with nothing owed, the guard on every related state, and dead ends matched by stuck lowered runs. -/
+def HopFrom (i : MachEvInst) (guard : MachEv.State World → Prop) (runtime : Runtime World) (lowered : FullSsa.Program)
+    (s0 : MachEv.State World) (σ0 : FullMachine.State World) : Prop :=
+  ∃ hop : RankedSimulationRel (MachEvStep i.arch i.abi i.prog (i.tbl World) runtime)
+      (Ends i.arch i.abi i.prog (i.tbl World))
+      (stepEdge (resumeStep (FullSsa.step runtime lowered)))
+      (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime lowered)))),
+    hop.related s0 σ0 [] ∧
+    (∀ {m s owed}, hop.related m s owed → guard m) ∧
+    ∀ {m s owed}, hop.related m s owed →
+      (¬ ∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) runtime m trace m') →
+      (¬ ∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) →
+      ¬ MidStop i.arch i.abi i.prog (i.tbl World) m →
+      ∃ n trace s', Segment (resumeStep (FullSsa.step runtime lowered)) s n trace s' ∧
+        FullSsa.step runtime lowered s' = .stuck
+
 /-- The selection hop read at the boot split points of the processes `Pr`. The composition needs only the
 processes the model boots (`backendSim_of_hops`): a law of the runtime stated at the calling process's pid
 (R-RT-FETCH-COMMUTE) is a premise at these, not at every pid. The CUT build takes it there; the certified
@@ -87,18 +104,7 @@ def MachSimAtBootOf (i : MachEvInst) (guard : MachEv.State World → Prop) (st :
     -- admitted BIFs commute with early fetches (FETCH-LOCAL)
     runtime.ArrivalsOk i.prog.f0Adm →
     SafeFrom (FullSsa.step runtime lowered) (State.initial point process call.args) →
-    ∃ hop : RankedSimulationRel (MachEvStep i.arch i.abi i.prog (i.tbl World) runtime)
-        (Ends i.arch i.abi i.prog (i.tbl World))
-        (stepEdge (resumeStep (FullSsa.step runtime lowered)))
-        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime lowered)))),
-      hop.related s0 (State.initial point process call.args) [] ∧
-      (∀ {m s owed}, hop.related m s owed → guard m) ∧
-      ∀ {m s owed}, hop.related m s owed →
-        (¬ ∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) runtime m trace m') →
-        (¬ ∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) →
-        ¬ MidStop i.arch i.abi i.prog (i.tbl World) m →
-        ∃ n trace s', Segment (resumeStep (FullSsa.step runtime lowered)) s n trace s' ∧
-          FullSsa.step runtime lowered s' = .stuck
+    HopFrom i guard runtime lowered s0 (State.initial point process call.args)
 
 /-- V2's narrow `machSim` read at the boot split point (`machSim_narrow_live`'s conclusion), for every
 process. -/
@@ -131,18 +137,20 @@ noncomputable def stripHop {M S : Type} {midEdge : M → Trace → M → Prop}
       (stepEdge (resumeStep (stripStep low))) (stepEnds (resumeStep (stripStep low))) :=
   RankedSimulationRel.stripUpTo hop
 
-/-- **`BackendSim` from the two hops** (any ISA). -/
-theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop}
-    (outer : FirstHopI isa reds model obj i guard)
-    (boot : ∀ call process native, model.boot obj call process native → ∀ point,
-      call.entry lowered = some point →
-      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
-      ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0)
-    (local_ : FirstLocal outer) {Pr : Process World → Prop}
-    (mach : MachSimAtBootOf i guard st model.runtime lowered Pr)
-    (isBooted : ∀ call process native, model.boot obj call process native → Pr process)
-    (one : model.runtime.ArrivalsOk i.prog.f0Adm) :
-    BackendSim isa reds model obj lowered := by
+/-- **A native simulation and native progress from one start** (any ISA): the first hop related at `native` and `s0`,
+the second hop from `s0` to `σ0`, where the lowered program is safe. What starts the process does not matter: an exported
+call (`backendSim_of_hops`) or a local fun. -/
+theorem simulates_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop}
+    (outer : FirstHopI isa reds model obj i guard) (local_ : FirstLocal outer) {native : EventState isa.St World}
+    {s0 : MachEv.State World} {σ0 : FullMachine.State World} (rel0 : outer.related native s0 [])
+    (second : HopFrom i guard model.runtime lowered s0 σ0) (safe : SafeFrom (FullSsa.step model.runtime lowered) σ0) :
+    (∃ sim : NativeSimulation (stripEdge (NativeEdge isa reds model obj)) (EventFinal model.abi.strip)
+        (resumeStep (stripStep (FullSsa.step model.runtime lowered))), sim.related native σ0 []) ∧
+      ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
+        (∃ events next, NativeEdge isa reds model obj reached events next) ∨
+          (∃ last final, EventFinal model.abi reached last final) ∨ model.abi.failStopAt reached.cpu ∨
+            ∃ e, model.abi.envEndAt reached.cpu reached.world e := by
+  obtain ⟨hop, relH, hg, dead⟩ := second
   let outerS : RankedSimulationRel (stripEdge (NativeEdge isa reds model obj))
       (stripEnds (EventFinal model.abi))
       (stripEdge (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime))
@@ -151,18 +159,13 @@ theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop
     (RankedSimulationRel.strip outer).mono (fun h => h) (fun h => h) (fun h => h)
       (fun h => stripEnds_endsUpTo h)
   refine ⟨?_, ?_⟩
-  · intro call process native booted point entry safe
-    obtain ⟨s0, rel0, mb⟩ := boot call process native booted point entry safe
-    obtain ⟨hop, relH, hg, -⟩ := mach call process s0 mb (isBooted call process native booted) point entry one safe
-    obtain ⟨sim, related⟩ := composeAt outerS (stripHop hop)
+  · obtain ⟨sim, related⟩ := composeAt outerS (stripHop hop)
       (fun {m s owed} related => by obtain ⟨raw, r, -⟩ := related; exact hg r)
       (show outerS.related native s0 [] from ⟨[], rel0, rfl⟩)
-      (show (stripHop hop).related s0 (State.initial point process call.args) [] from ⟨[], relH, rfl⟩)
+      (show (stripHop hop).related s0 σ0 [] from ⟨[], relH, rfl⟩)
     rw [eventFinal_strip]
     exact ⟨sim, related⟩
-  · intro call process native booted point entry safe trace reached path
-    obtain ⟨s0, rel0, mb⟩ := boot call process native booted point entry safe
-    obtain ⟨hop, relH, hg, dead⟩ := mach call process s0 mb (isBooted call process native booted) point entry one safe
+  · intro trace reached path
     have prog := progress_of_hops_avoid (low := stripStep (FullSsa.step model.runtime lowered))
       (fun t => model.abi.failStopAt t.cpu ∨ ∃ e, model.abi.envEndAt t.cpu t.world e) (MidStop i.arch i.abi i.prog (i.tbl World))
       (fun m => m.outcome = .fault)
@@ -202,13 +205,32 @@ theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop
         rw [resumeStep_stripStep]
         exact seg.strip)
       (show outerS.related native s0 [] from ⟨[], rel0, rfl⟩)
-      (show (stripHop hop).related s0 (State.initial point process call.args) [] from
+      (show (stripHop hop).related s0 σ0 [] from
         ⟨[], relH, rfl⟩)
       (SafeFrom.stripStep safe)
     rcases prog _ _ (eventPath_strip path) with ⟨e, t', raw, step, -⟩ | ⟨l, f, raw, f', ended, -, -⟩ | stop
     · exact .inl ⟨raw, t', step⟩
     · exact .inr (.inl ⟨raw, f', ended⟩)
     · exact .inr (.inr stop)
+
+/-- **`BackendSim` from the two hops** (any ISA). -/
+theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop}
+    (outer : FirstHopI isa reds model obj i guard)
+    (boot : ∀ call process native, model.boot obj call process native → ∀ point,
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0)
+    (local_ : FirstLocal outer) {Pr : Process World → Prop}
+    (mach : MachSimAtBootOf i guard st model.runtime lowered Pr)
+    (isBooted : ∀ call process native, model.boot obj call process native → Pr process)
+    (one : model.runtime.ArrivalsOk i.prog.f0Adm) :
+    BackendSim isa reds model obj lowered := by
+  have both := fun call process native (booted : model.boot obj call process native) point entry safe => by
+    obtain ⟨s0, rel0, mb⟩ := boot call process native booted point entry safe
+    exact simulates_of_hops i outer local_ rel0
+      (mach call process s0 mb (isBooted call process native booted) point entry one safe) safe
+  exact ⟨fun call process native booted point entry safe => (both call process native booted point entry safe).1,
+    fun call process native booted point entry safe => (both call process native booted point entry safe).2⟩
 
 /-- **`BACKEND-COMPOSE` on linux-x86_64, narrow**: `Stmt.composeAt .LinuxX86_64`'s conclusion
 for one run, from K2's first hop (`native`) and V2's narrow `machSim` at the boot split point
