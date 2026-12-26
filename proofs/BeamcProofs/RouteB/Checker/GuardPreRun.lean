@@ -249,7 +249,7 @@ theorem resolver_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
     obtain ⟨hk, g, hw⟩ := kind_of_step I hc ha hr h6
     exact ⟨a1, k, m, fn, n, imm, xs, roots, ar1, h1, h2, h3, h4, h5.trans g, hk, him, hadm, c.pA, r0, rets, ar2,
       c.arA, hri, hr0, hrets, by rw [← hw]; exact hcc, hcr, g⟩
-  · have hj := tl (EventTgt.tailRes_of hr hf hop)
+  · have hj := tl (EventTgt.tailRes_of hr (.inl ⟨_, _, hf, hop⟩))
     rw [hr, hop] at e
     obtain ⟨a1, k, m, fn, n, h1, h2, -, h3, -, hadm, -, -, -, xs, imm, roots, ws, _, _, r8, _, _, _, _, _, ar1, ar2,
       ar3, ar4, hx, him, hr8, hcc, hcr, hfw, -, hi, -, -, -, -, -, s0, -⟩ :=
@@ -541,11 +541,10 @@ theorem thunk_of_body (F : FnFacts P g) (S : FnStat P mabi sigs g) (arch : (P.X 
     {f k0 : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallFunc f k0)) (big : 4294967040 ≤ f.val) :
     mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok f ∨ mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f := by
   obtain ⟨ci, c, j, steps, a, pin, -, I, ne, hc, -, hcop, -⟩ := call_here F S arch h hop
-  rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, k0, hcop⟩)) with ⟨kind, ws, hr⟩ | ⟨-, f', n', hf, hop'⟩
+  rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, k0, hcop⟩)) with ⟨kind, ws, hr⟩ | ⟨-, ho⟩
   swap
-  · rw [hcop] at hop'
-    cases hop'
-    exact .inr hf
+  · rw [hcop] at ho
+    exact .inr ho.callFunc
   have e := c.eq
   rw [hr, hcop] at e
   obtain ⟨t1, ht1⟩ : ∃ t, mach_verify.segprod.THUNK_CALL_BIF_DIRECT = ok t := by
@@ -717,7 +716,7 @@ theorem guardPre_of {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : 
     obtain ⟨cl, a1, k, m, fn, a, hfn, hcop, hp, hri, h2, h3, h4, vs, hv⟩ :=
       resolver_vals S.call F SF arch body hop hf
     have ha := arg1_at init hin run hfn F.code hp hcop hri
-      (fun cal h => by rw [hc] at h; cases h; rw [S.prod.next]; exact fun e => by cases e) h2 h3
+      (fun cal h => by rw [hc] at h; cases h; rw [S.prod.next _ (.inl rfl)]; exact fun e => by cases e) h2 h3
     obtain ⟨m', f', a', hu, hb⟩ := key_followed K S.prod init (fun g hg => (S.fn g hg).table)
       (fun g hg => (S.fn g hg).args) hin run so H hc
     have e : unpack (P.arch.arg (τ.st n).m 1) = some (m.val, fn.val, a.val) := by

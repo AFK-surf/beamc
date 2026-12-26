@@ -328,6 +328,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>, want_ops: &
             SsaTerm::Return(_)
                 | SsaTerm::TailCallDirect { .. }
                 | SsaTerm::TailCallBif { .. }
+                | SsaTerm::TailCallApply { .. }
                 | SsaTerm::Unreachable
                 | SsaTerm::Raise { .. }
         );
@@ -523,8 +524,8 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32) -> Vec<
         let mut uses: Vec<ValId> = Vec::new();
         term_uses(&blk.term, &mut uses);
         let ops: Vec<u32> = uses.iter().map(|_| ar.fresh()).collect();
-        if matches!(blk.term, SsaTerm::TailCallBif { .. }) {
-            // A tail BIF call: the BIF barrier at the terminator's step, then the return.
+        if matches!(blk.term, SsaTerm::TailCallBif { .. } | SsaTerm::TailCallApply { .. }) {
+            // A tail BIF call or dynamic apply: its barrier at the terminator's step, then the return.
             p.barrier_rows.push(row);
             bar_ops.push(B_CALL_BIF);
         }

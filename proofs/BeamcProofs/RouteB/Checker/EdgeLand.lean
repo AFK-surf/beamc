@@ -278,8 +278,9 @@ theorem cutFrame_edge {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : U
   cases hc'
   have rest := (I.lp _ _ hc).2
   have nt : ¬ TailAt W cl σt d y := by
-    rintro ⟨⟨-, _, _, _, _, -, h, -⟩, -⟩
-    rcases ops with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e.symm.trans h
+    rintro ⟨⟨-, h, -⟩, -⟩
+    rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;>
+      rcases ops with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ <;> cases e.symm.trans h
   have hd : d = cl.sp := by
     rcases pos with ⟨a, -⟩ | h | h
     · exact (BeamcProofs.CertCheck.OpenTgt.absorb_offset a).symm

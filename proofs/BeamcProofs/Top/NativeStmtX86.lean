@@ -194,7 +194,10 @@ theorem nativeMachEv_x86_enc {World : Type} {obj : Image}
     ⟨hv, agrees, ht, htext, hsmaps, hatoms, boots.2,
       ProgOfImageX86.instX86_progOfImage (W := World) ht hl hsmaps hatoms hfun hsyms agrees
         (EncInX86.narrowWit_of_certified hv) (ExportsX86Cert.xentries_of_certified hv)
-        EncodeVerify.Rows.encodedRowsSound hwalk csrRows hfits rfl⟩
+        EncodeVerify.Rows.encodedRowsSound hwalk csrRows hfits rfl,
+      fun m f a e he =>
+        have ⟨g, _, hg, _⟩ := FinishExports.exports_of_finish _ _ _ _ _ _ hfin hfun m f a e he
+        ⟨g, hg⟩⟩
   refine ⟨final, out, w, sites, steps, rets, enc, ?_⟩
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
     hatoms hsyms agrees EncodeVerify.Rows.encodedRowsSound
