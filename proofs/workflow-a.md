@@ -98,13 +98,13 @@ theorem compile_inFragment (spec : CompileSpec certifiedMode raw target witness 
 
 ## 头条判定用的最终陈述 `Stmt.endToEnd`（`Top/General.lean`，主控 12-11 17:50 要求）
 
-- `endToEnd_all : Stmt.endToEnd`：x86-64 与 AArch64 两条的合取。任意 `raw`，`prod.driver raw target witness = some obj` ⇒ 可启动性 ∧ `∃ source, SourceOfModules model.link (canonicalOrder raw) source ∧ EndToEndRefines … obj source`。
+- `endToEnd_all : Stmt.endToEnd`（`Top/Headline.lean`）：严格构建 `Stmt.endToEndStrict`（x86-64 与 AArch64 两条的合取）与 CUT 构建 `Stmt.endToEndCut`（x86-64）的合取；以下写的是严格那半。任意 `raw`，`prod.driver raw target witness = some obj` ⇒ 可启动性 ∧ `∃ source, SourceOfModules model.link (canonicalOrder raw) source ∧ EndToEndRefines … obj source`。
 - 前提只有：`FixedModel prod target`；模型固定条款 `model.Coherent`、`model.InternedAtomsAgree`、`model.BootsAtExports`，以及新的加载器条款 `model.link.names = obj.atoms`（运行时登记对象自带的 `beamc_atom_table`，与程序无关）。
 - 由「认证构建 Ok」在证明里推出、不再作前提：
   - `LinkAgrees`（认证 run 上）：加载器条款 + `DriverAgrees`（新增 `obj.atoms = img.atoms`）+ `imageAtoms_general`（`IMAGE-ATOMS`，E／V1b，挂 `META-EXTRACT-ENCODE`）；
   - `InFragmentAll`：`inFragment_general`（E1）；
   - `EndToEndObligations`：`openObligations_general`。
 - 定义改动：`Image` 加字段 `atoms`（`Image.ofCompiled` 取 `CompiledTables.atoms`，F0 表已有）；`DriverAgrees` 加 `obj.atoms = img.atoms`。
-- `endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd` 已证（无 `sorry`）；`endToEnd_all` 保留，待 `GeneralObligations` 全部字段证完后 `= endToEnd_of_obligations generalObligations`。`certifiedObligations_all` 降为中间段 `obligations`。
+- `endToEndStrict_all = endToEndStrict_of_obligations generalObligations`（`Top/Closure.lean`）。`certifiedObligations_all` 降为中间段 `obligations`。
 - `imageAtoms`：属主 V1b。`check_atoms` 可靠性引理 12-12 08:00，拼成 `img.atoms = st.core.atom_table.val` 12-12 20:00。「`verify_encoded_layout = ok`」与 `img = Image.ofCompiled out` 挂 `META-EXTRACT-ENCODE`（认证构建走 `beamc-driver` `pipeline.rs:1984` `assemble_verified` 分块校验，分块 ≡ 单块 `verify_encoded_layout` 属驱动侧论证，同 `DRIVER-PIPELINE`）。`st.mach` 原子表 = `st.core` 原子表这一环由 A 从 `CompileSpec` 给出。
 - `encodedRows`：#1259 `EncodeVerify.EncodedRowsSound` 形状对上；`retAddr := retOf ∘ retsRow`、`retained := keptOf ∘ retsRow` 见证由 A 在 `backendParts` 构造，同挂上面的 META。

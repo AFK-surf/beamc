@@ -265,7 +265,7 @@ for line in open(b2_p):
     elif c[0] == "#check":
         b2_check = c[1]
     elif c[0] == "#cut":
-        sys.exit("combine: b2.tsv was measured with B2_CUT_SWITCH=1 (Route B), not the headline's certified build")
+        sys.exit("combine: b2.tsv was measured with B2_CUT_SWITCH=1 (the --cut-switch build); reading (b) is of the strict certified build")
 for k in ("functions", "b2", "fn_only"):
     if k not in b2_counts:
         sys.exit(f"combine: b2.tsv has no #count {k}")
