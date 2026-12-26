@@ -2712,6 +2712,8 @@ fn reset_hibernating_process(p: &mut Process) {
     p.ctx.x_regs[1..].fill(Eterm::NIL.0);
     p.raw_trace.clear();
     p.roots.clear();
+    #[cfg(not(target_arch = "wasm32"))]
+    p.clear_inet_cache();
     p.live_x = 1;
     p.trap = None;
     p.set_resume_fn(0);
@@ -4110,7 +4112,14 @@ fn handle_signal(p: &mut Process, s: Signal) {
         | Signal::MonitorDown { .. }
         | Signal::Exit { .. }
             if p.pending_exit.is_some() => {}
-        Signal::Msg(m) => p.enqueue_msg(m, false),
+        Signal::Msg(mut m) => {
+            if p.mbox.data() == MessageQueueData::OnHeap && p.max_heap.size() == 0 {
+                if let Some(root) = m.frag.try_relocate_into_young(m.term, p) {
+                    m = OwnedTerm::on_receiver_heap(root);
+                }
+            }
+            p.enqueue_msg(m, false);
+        }
         Signal::InlineMsg(msg) => {
             let avail = (p.ctx.heap_limit() as usize).saturating_sub(p.ctx.heap_top() as usize);
             let words = msg.words();
@@ -4124,9 +4133,11 @@ fn handle_signal(p: &mut Process, s: Signal) {
             };
             p.enqueue_msg(owned, false);
         }
-        Signal::MsgBatch { frag, terms } => {
+        Signal::MsgBatch { mut frag, mut terms } => {
             if p.mbox.data() == crate::mailbox::MessageQueueData::OnHeap {
-                p.attach_frag(frag);
+                if p.max_heap.size() != 0 || !frag.try_relocate_batch_into_young(&mut terms, p) {
+                    p.attach_frag(frag);
+                }
                 for term in terms {
                     p.enqueue_msg(OwnedTerm::on_receiver_heap(term), false);
                 }
@@ -4136,14 +4147,24 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 }
             }
         }
-        Signal::AliasMsg { alias, msg } => {
+        Signal::AliasMsg { alias, mut msg } => {
             if p.aliases.iter().any(|a| a.0 == alias) {
+                if p.mbox.data() == MessageQueueData::OnHeap && p.max_heap.size() == 0 {
+                    if let Some(root) = msg.frag.try_relocate_into_young(msg.term, p) {
+                        msg = OwnedTerm::on_receiver_heap(root);
+                    }
+                }
                 p.enqueue_msg(msg, false);
                 alias_replied(p, alias);
             }
         }
-        Signal::PrioMsg { alias, msg } => {
+        Signal::PrioMsg { alias, mut msg } => {
             if let Some(&(_, alias_priority)) = p.aliases.iter().find(|a| a.0 == alias) {
+                if p.mbox.data() == MessageQueueData::OnHeap && p.max_heap.size() == 0 {
+                    if let Some(root) = msg.frag.try_relocate_into_young(msg.term, p) {
+                        msg = OwnedTerm::on_receiver_heap(root);
+                    }
+                }
                 p.enqueue_msg(msg, alias_priority);
                 alias_replied(p, alias);
             }
@@ -4953,6 +4974,8 @@ fn finalize(pr: ProcRef, reason: OwnedTerm) {
     // A process that exits (or is killed) while waiting in `receive ... after` takes its timer
     // with it, and a fault injected for it and not taken.
     disarm_recv_timer(p);
+    #[cfg(not(target_arch = "wasm32"))]
+    p.clear_inet_cache();
     pr.sh.state.store(ST_EXITED, Ordering::SeqCst);
     pr.sh.alive.store(false, Ordering::SeqCst);
     crate::system_logger::process_exited(me);
