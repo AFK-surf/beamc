@@ -326,8 +326,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       simpa [BeamcProofs.Ssa.deref_val] using this
     · have := fw1 q (by simpa using hq) hq3
       simp only [List.getElem_map] at this
-      rw [this, ← rq]
-      exact dr.congr rawq
+      exact Eq.mpr (congrArg (RegIs E _ _) (this.trans rq.symm)) (dr.congr rawq)
     · have gl := edge_arg_lanes alanes eok ht (by simpa using alen') q (by simpa using hq2) _
         (List.getElem?_eq_getElem hq)
       simpa using gl
