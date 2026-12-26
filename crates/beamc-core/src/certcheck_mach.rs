@@ -1261,7 +1261,7 @@ fn raw_block_ok(f: &crate::ssa::SsaFunction, b: &crate::ssa::SsaBlock, raw: &[bo
 
 /// **EXC-RAW**: a raw stack trace (`raw = raw_vals(f)`) is only passed on to a block parameter that
 /// holds nothing else, or read by `ReRaise`, which reads nothing else as its trace. A parameter of
-/// `f` (block 0) is none. EXC-PENDING at the entry: block 0 is no handler landing, so a function
+/// `f` (block 0) is none. Block 0 is no handler landing either: a function
 /// entered by a call has no exception to land with.
 fn raw_flow_ok(f: &crate::ssa::SsaFunction, raw: &[bool]) -> bool {
     let mut ok = f.blocks.is_empty() || none_raw(&f.blocks[0].params, 0, raw);
@@ -5627,8 +5627,6 @@ mod path_check {
         /// not a `B_BIFCMP` boundary), in order (BIFCMP-EPOCH-CARRY): a value's representation
         /// is unchanged from one of them until the next.
         gc_epochs: Vec<u32>,
-        /// EXC-PENDING: the src has an exception to land with (FullSsa's `frame.caught`).
-        pending: bool,
         /// WORD-ALIVE: `(epoch, leaves)`, the `Val` / `Fresh` leaves alive in each epoch of the
         /// path (`wexpand`'s `alive`). Epoch 0: the leaves of the start contract's values
         /// (`start_alive`); each boundary: `boundary_alive`.
@@ -6654,7 +6652,6 @@ mod path_check {
             decided: Vec::new(),
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
-            pending: false,
             alive: Vec::new(),
             moved: Vec::new(),
             past: Vec::new(),
@@ -8287,7 +8284,6 @@ mod path_check {
                 _ => SrcOut::Bad(CC_END),
             };
         }
-        ps.pending = handler_at(f, start as usize);
         let mut out = SrcOut::Bad(CC_END);
         let mut bi = 0;
         let mut going = true;
@@ -8336,7 +8332,7 @@ mod path_check {
         // SELF-TAIL-ENTRY: the self tail call's edge replaces the frame, so it is the src
         // path's last step (the walk never carries this activation's bindings into the next).
         let last_only = by_term && ends_in_self_tail(f, b);
-        match lands(f, ps, res) {
+        match res {
             SrcOut::Edge(t, a) => {
                 if bi + 1 < pc.f_blocks.len() {
                     if last_only || pc.f_blocks[bi + 1] != t || !bind_params(f, ps, t, &a) {
@@ -8349,42 +8345,6 @@ mod path_check {
                 }
             }
             other => (other, false),
-        }
-    }
-
-    /// EXC-PENDING at the end of a block: the src enters a handler landing (`handler_at`) exactly
-    /// with an exception pending, and never leaves the function with one.
-    fn lands(f: &SsaFunction, ps: &P, o: SrcOut) -> SrcOut {
-        match o {
-            SrcOut::Bad(x) => SrcOut::Bad(x),
-            SrcOut::Edge(t, a) => {
-                if handler_at(f, t as usize) == ps.pending {
-                    SrcOut::Edge(t, a)
-                } else {
-                    SrcOut::Bad(CC_UNDEF)
-                }
-            }
-            other => {
-                if ps.pending {
-                    SrcOut::Bad(CC_UNDEF)
-                } else {
-                    other
-                }
-            }
-        }
-    }
-
-    /// EXC-PENDING at row `ins`: a landing primitive takes the pending exception, and only runtime
-    /// checks come before it (`handler_at`'s shape). `false`: refuse the row.
-    fn pending_row(ps: &mut P, ins: &SsaInstr) -> bool {
-        match ins {
-            SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. } => true,
-            SsaInstr::Prim { op: crate::ssa::PrimOp::GetException | crate::ssa::PrimOp::CatchValue, .. } => {
-                let had = ps.pending;
-                ps.pending = false;
-                had
-            }
-            _ => !ps.pending,
         }
     }
 
@@ -8649,7 +8609,7 @@ mod path_check {
         // it does not jump to a failure block: not related on this side, as `tgt_cover` refuses
         // a target barrier with a handler (`CC_COVER`). A BIF call's handler edge is (U1, below:
         // the target's exception check is a plain branch into the handler).
-        if handler_edge_unrelated(f, ins) || !pending_row(ps, ins) {
+        if handler_edge_unrelated(f, ins) {
             return RowOut::Bad(CC_UNDEF);
         }
         let s = instr_sym(ar, f, ins, &args);
@@ -8749,7 +8709,6 @@ mod path_check {
                 let ex = exc_decide(ar, ps, px, &res, handler, takes, work);
                 if ex == EXC_RAISED {
                     clear_defs(ps, &s.defs);
-                    ps.pending = handler_at(f, handler as usize);
                     return RowOut::Left(handler, Vec::new());
                 }
                 if ex != VALID {
@@ -9524,7 +9483,6 @@ mod path_check {
             decided: Vec::new(),
             term_res: Vec::new(),
             gc_epochs: Vec::new(),
-            pending: false,
             alive: Vec::new(),
             moved: Vec::new(),
             past: Vec::new(),
@@ -10443,7 +10401,6 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
-                pending: false,
                 alive: Vec::new(),
                 moved: Vec::new(),
                 past: Vec::new(),
@@ -10516,7 +10473,6 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
             gc_epochs: Vec::new(),
-                pending: false,
                 alive: Vec::new(),
                 moved: Vec::new(),
                 past: Vec::new(),
@@ -11438,7 +11394,6 @@ mod path_check {
                 decided: Vec::new(),
                 term_res: Vec::new(),
                 gc_epochs: Vec::new(),
-                pending: false,
                 alive: Vec::new(),
                 moved: Vec::new(),
                 past: Vec::new(),
@@ -11771,12 +11726,13 @@ mod path_check {
             assert_eq!(check_mach_listed(&mut ar4, &f, &any_facts(&f), &[s0, s1], &cd, &bif_abi()), CC_DECIDE);
         }
 
-        /// EXC-PENDING: `b0: r = CallBif m:n(x) [exc -> b1]; return r`, `b1` a landing and a cut. The
-        /// target's landing segment is the `B_PRIM` barrier, its results in `ctx.x_regs`, then
-        /// `ret x_regs[k]`. A landing primitive needs the exception and takes it; nothing but a
-        /// runtime check comes before it, and no other edge enters the landing.
+        /// `b0: r = CallBif m:n(x) [exc -> b1]; return r`, `b1` a landing and a cut. The target's
+        /// landing segment is the `B_PRIM` barrier, its results in `ctx.x_regs`, then `ret x_regs[k]`.
+        /// That the source holds an exception there is no check's: `GetException` has no step
+        /// without one, and `handler_at`'s shape lets nothing but runtime checks and one jump come
+        /// between the raise and the landing (Lean `CaughtPos`).
         #[test]
-        fn a_landing_takes_the_pending_exception() {
+        fn a_landing_reads_the_ctx_x_registers() {
             use crate::ssa::PrimOp;
             let prim = |op: PrimOp, ds: &[u32]| SsaInstr::Prim { dsts: ds.iter().map(|d| ValId(*d)).collect(), op, args: Vec::new(), fail: None };
             // `b1` alone is walked: from the landing cut to the return.
@@ -11836,39 +11792,6 @@ mod path_check {
             assert_ne!(go(alloc::vec![get()], 2, (PrimOp::GetException, 1, 0), alloc::vec![(0, 0)]), VALID);
             assert_ne!(go(alloc::vec![get()], 2, reads(0), Vec::new()), VALID);
             assert_ne!(go(alloc::vec![prim(PrimOp::GetException, &[2, 3])], 2, reads(0), alloc::vec![(0, 0)]), VALID, "two results");
-            // A second landing row: the exception is gone.
-            assert_eq!(go(alloc::vec![get(), get()], 2, reads(0), alloc::vec![(0, 0)]), CC_UNDEF);
-        }
-
-        /// EXC-PENDING's two rules alone: which rows run with an exception pending, and which edges
-        /// enter a landing.
-        #[test]
-        fn only_a_raise_enters_a_landing() {
-            use crate::ssa::PrimOp;
-            let get = SsaInstr::Prim { dsts: alloc::vec![ValId(0), ValId(1), ValId(2)], op: PrimOp::GetException, args: Vec::new(), fail: None };
-            let blk = |id: u32, instrs: Vec<SsaInstr>, term| SsaBlock { id: BlockId(id), params: Vec::new(), instrs, term };
-            let ret = || SsaTerm::Return(alloc::vec![ValId(0)]);
-            let to = |b: u32| SsaTerm::Jump { target: BlockId(b), args: Vec::new() };
-            // b1 a landing, b2 a trampoline into it, b3 plain.
-            let f = func(
-                alloc::vec![blk(0, Vec::new(), ret()), blk(1, alloc::vec![get.clone()], ret()), blk(2, Vec::new(), to(1)), blk(3, Vec::new(), ret())],
-                alloc::vec![ValType::Term; 3],
-            );
-            for pending in [false, true] {
-                for b in 0..4 {
-                    let mut ps = start_p(Vec::new(), Vec::new());
-                    ps.pending = pending;
-                    let ok = matches!(lands(&f, &ps, SrcOut::Edge(b, Vec::new())), SrcOut::Edge(..));
-                    assert_eq!(ok, pending == (b == 1 || b == 2), "pending {pending}, into b{b}");
-                }
-                let mut ps = start_p(Vec::new(), Vec::new());
-                ps.pending = pending;
-                assert!(pending_row(&mut ps, &SsaInstr::HeapCheck { words: 4 }));
-                assert_eq!(ps.pending, pending);
-                assert_eq!(pending_row(&mut ps, &bif_fn(0, 1, false).blocks[0].instrs[0]), !pending);
-                assert_eq!(pending_row(&mut ps, &get), pending);
-                assert!(!ps.pending);
-            }
         }
 
         /// U1 with the exception edge into a plain failure block (no handler, no
