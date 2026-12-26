@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.SegStep
 import BeamcProofs.CertCheck.LiveWalk
 import BeamcProofs.CertCheck.TermCmpCoh
 import BeamcProofs.CertCheck.BarrierRow
+import BeamcProofs.CertCheck.NameField
 
 /-!
 # The walk of a segment (rule 5): moves that only substitute
@@ -743,19 +744,24 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
   (cohAtP_write frameStable_true R R' h c.toP fa nnv sia (fun E ρ φ hc _ => eff E ρ φ hc) mtv cmp nfv mta nfr).toCohAt
 
 set_option maxHeartbeats 2000000 in
-/-- **`branch_facts` only adds facts**: the arena is unchanged, the state gains tag / size facts. -/
+/-- **`branch_facts` only adds facts**: the arena is unchanged, the state gains tag / size facts, and a field of a
+term's object among its terms (`Grown`). -/
 theorem branchFacts_shape {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bool}
     (h : certcheck_mach.branch_facts ar st c taken = ok (ar', st')) :
-    ar' = ar ∧ ∃ t z, st' = { st with tags := t, sizes := z } := by
-  have fin : ∀ t z, (ok (ar, { st with tags := t, sizes := z }) : Result (Arena × MState)) =
-      ok (ar', st') → ar' = ar ∧ ∃ t z, st' = { st with tags := t, sizes := z } := by
-    intro t z e
+    ar' = ar ∧ ∃ t z tm, st' = { st with tags := t, sizes := z, terms := tm } ∧
+      BeamcProofs.CertCheck.NameField.Grown ar st tm := by
+  have fin : ∀ t z tm, BeamcProofs.CertCheck.NameField.Grown ar st tm →
+      (ok (ar, { st with tags := t, sizes := z, terms := tm }) : Result (Arena × MState)) = ok (ar', st') →
+      ar' = ar ∧ ∃ t z tm, st' = { st with tags := t, sizes := z, terms := tm } ∧
+        BeamcProofs.CertCheck.NameField.Grown ar st tm := by
+    intro t z tm g e
     have e := Result.ok_injective e
     simp only [Prod.mk.injEq] at e
-    exact ⟨e.1.symm, t, z, e.2.symm⟩
+    exact ⟨e.1.symm, t, z, tm, e.2.symm, g⟩
   have triv : (ok (ar, st) : Result (Arena × MState)) = ok (ar', st') →
-      ar' = ar ∧ ∃ t z, st' = { st with tags := t, sizes := z } :=
-    fun e => fin st.tags st.sizes e
+      ar' = ar ∧ ∃ t z tm, st' = { st with tags := t, sizes := z, terms := tm } ∧
+        BeamcProofs.CertCheck.NameField.Grown ar st tm :=
+    fun e => fin st.tags st.sizes st.terms (.inl rfl) e
   unfold certcheck_mach.branch_facts at h
   obtain ⟨n, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases n
@@ -781,13 +787,17 @@ theorem branchFacts_shape {ar ar' : Arena} {st st' : MState} {c : U32} {taken : 
         simp only [↓reduceIte] at h
         by_cases hk1 : k = abi.TAG_PRIMARY_BOXED
         · rw [if_pos hk1] at h
+          obtain ⟨st1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨tm, rfl, g⟩ := BeamcProofs.CertCheck.NameField.nameField_grown h1
           obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          exact fin v st.sizes h
+          exact fin v st.sizes tm (g.imp id fun g => ⟨w, g⟩) h
         rw [if_neg hk1] at h
         by_cases hk2 : k = abi.TAG_PRIMARY_LIST
         · rw [if_pos hk2] at h
+          obtain ⟨st1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨tm, rfl, g⟩ := BeamcProofs.CertCheck.NameField.nameField_grown h1
           obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          exact fin v st.sizes h
+          exact fin v st.sizes tm (g.imp id fun g => ⟨w, g⟩) h
         rw [if_neg hk2] at h
         exact triv h
       case Load a e =>
@@ -805,7 +815,7 @@ theorem branchFacts_shape {ar ar' : Arena} {st st' : MState} {c : U32} {taken : 
                 obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-                exact fin st.tags v h
+                exact fin st.tags v st.terms (.inl rfl) h
               · exact triv h
             · exact triv h
           · exact triv h
@@ -833,8 +843,8 @@ theorem cohAtP_branch {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar a
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, rc, hp⟩ := cohAtP_substR hP R hs c0 fa nnv
   have cv2 := BeamcProofs.CertCheck.LiveWalk.cov_branchFacts hb cv
     (BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt (substS R hs).1.1.1.1)
-  obtain ⟨rfl, t, z, rfl⟩ := branchFacts_shape hb
-  refine ⟨ba, bm, ⟨rb.1, rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
+  obtain ⟨rfl, t, z, tm, rfl, g⟩ := branchFacts_shape hb
+  refine ⟨ba, bm, ⟨rb.1, g.below rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
   exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
     facts E ρ φ hc hp pn evn ema opq cv lt ll vw⟩
 

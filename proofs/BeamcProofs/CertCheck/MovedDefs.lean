@@ -128,6 +128,14 @@ theorem PastVal.keep (h : PastVal f V a q mv cur npin v) (hp : ∀ x, npin' x = 
   obtain ⟨b, hb, r⟩ := (hm m hmem h0).2 e
   exact ⟨b, (hp _).trans hb, fun x hx => FullRepr.mono le (r x hx)⟩
 
+/-- More nodes pinned. -/
+theorem PastVal.pins (h : PastVal f V a q mv cur npin v) (more : ∀ x w, npin x = some w → npin' x = some w) :
+    PastVal f V a q mv cur npin' v := by
+  obtain ⟨Ev, rv, hv, Mv, hE, hm⟩ := h
+  refine ⟨Ev, rv, hv, Mv, hE, fun m hmem h0 => ⟨(hm m hmem h0).1, fun e => ?_⟩⟩
+  obtain ⟨b, hb, r⟩ := (hm m hmem h0).2 e
+  exact ⟨b, more _ _ hb, r⟩
+
 /-- **The epoch closes** at a valuation `(E, ρ)` that has the pinned words, in a view above the one the names were
 right in, and the next one opens with the names `nw`. -/
 theorem PastVal.close (h : PastVal f V a q mv cur npin v) {cur' : U32} (hc : cur'.val = cur.val + 1) {E : WEnv}

@@ -80,7 +80,7 @@ theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : Sta
     TermLane ar2 roots stA.regs.val carry.val vn' := by
   obtain ⟨arS, Es, preS, typed, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hy vo.1
   have leaf : ∀ b ∈ y.2.1.terms.val, (∃ u, y.1.nodes.val[b.val]? = some (.Val u) ∧
-      X.f.val_types.val[u.val]? = some .Term) ∨ ∃ k, y.1.nodes.val[b.val]? = some (.Fresh k) := by
+      X.f.val_types.val[u.val]? = some .Term) ∨ WordNode y.1 b.val := by
     intro b hm
     rcases known.2 b hm with h | ⟨h, -⟩
     · exact .inl h

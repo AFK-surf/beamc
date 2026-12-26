@@ -470,7 +470,7 @@ theorem iter_epoch (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         exact ⟨e.1.symm, e.2.1.symm, fun k hk => by rw [← e.2.2.2.1] at hk; cases hk⟩
     obtain ⟨rfl, rfl, nogc⟩ := fin
-    obtain ⟨e21, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+    obtain ⟨e21, t, z, tm, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
     subst e21
     exact .inl ⟨step_epoch (substS R hs).1.1, fun _ => nogc⟩
   case h_6 hk =>

@@ -589,6 +589,7 @@ fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
             // Operands in either order (the arena orders commutative operands by id).
             let (w, m) = if ar.imm_of(y).is_some() { (x, y) } else { (y, x) };
             if ar.imm_of(m) == Some(crate::abi::TAG_PRIMARY_MASK) && (k == crate::abi::TAG_PRIMARY_BOXED || k == crate::abi::TAG_PRIMARY_LIST) {
+                name_field(ar, st, w);
                 st.tags.push((w, k));
             }
         }
@@ -600,6 +601,50 @@ fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
         }
         _ => {}
     }
+}
+
+/// Is `x` a word read this epoch from a field of an object a term names: the head or tail of a cons
+/// cell, or an element of a tuple (`region_of`, less the header at offset -2)? A field of a term is a
+/// term (`FullRepr`), and the epoch's entry memory holds every word of the object.
+fn is_field(ar: &Arena, st: &MState, x: u32) -> bool {
+    match ar.get(x) {
+        Node::Load(a, e) => {
+            let (_, k) = base_off(ar, a);
+            e == st.epoch && k != -2 && region_of(ar, st, a, 8) == RG_HEAP
+        }
+        _ => false,
+    }
+}
+
+/// A field `x` of a term whose tag a branch establishes becomes a base of `region_of` (`st.terms`),
+/// for the fields of the object it points at. Before any fact is about it: the facts of a word of
+/// `st.terms` are read as facts of the term.
+fn name_field(ar: &Arena, st: &mut MState, x: u32) {
+    if is_field(ar, st, x) && !contains(&st.terms, x) && !has_tag(&st.tags, x) && !has_size(&st.sizes, x) {
+        st.terms.push(x);
+    }
+}
+
+/// Is a tag fact about `x`?
+fn has_tag(xs: &[(u32, u64)], x: u32) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < xs.len() && !found {
+        found = xs[i].0 == x;
+        i += 1;
+    }
+    found
+}
+
+/// Is a size fact about `x`?
+fn has_size(xs: &[(u32, i64)], x: u32) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < xs.len() && !found {
+        found = xs[i].0 == x;
+        i += 1;
+    }
+    found
 }
 
 /// Is `k` the header word of a tuple (`make_header(HDR_TUPLE, n)`)?
@@ -2025,15 +2070,16 @@ pub fn is_immediate_term(ar: &Arena, x: u32) -> bool {
 }
 
 /// Are the first two of `args` (the operands of a term comparison) words the walk knows to be terms:
-/// a word of `st.terms`, or a constant (`is_immediate_term`)? The runtime reads a boxed operand's
-/// object, so a word that is no term (a raw constant, an entry register no contract names, a stack
-/// address, `NONE`) must not reach it (CMP-OPERANDS).
+/// a word of `st.terms`, a field of an object one names (`is_field`), or a constant
+/// (`is_immediate_term`)? The runtime reads a boxed operand's object, so a word that is no term (a raw
+/// constant, an entry register no contract names, a stack address, `NONE`) must not reach it
+/// (CMP-OPERANDS).
 pub fn cmp_operands_ok(ar: &Arena, st: &MState, args: &[u32]) -> bool {
     args.len() >= 2 && is_known_term(ar, st, args[0]) && is_known_term(ar, st, args[1])
 }
 
 fn is_known_term(ar: &Arena, st: &MState, x: u32) -> bool {
-    x != NONE && (contains(&st.terms, x) || is_immediate_term(ar, x))
+    x != NONE && (contains(&st.terms, x) || is_field(ar, st, x) || is_immediate_term(ar, x))
 }
 
 /// What the walk stops at.
@@ -4048,6 +4094,46 @@ mod tests {
             branch_facts(&mut ar, &mut st, eq, true);
             assert_eq!(st.tags, alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)]);
         }
+    }
+
+    /// A field of a term's object is a term: a comparison may take it, and a branch on its tag makes
+    /// it a base, so its own fields are heap words. An object's header, a word of an older epoch,
+    /// and a word some fact is already about are not.
+    #[test]
+    fn fields_of_terms_are_terms() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let (t, m3) = (ar.val(1), ar.imm(3));
+        let (hdr_at, one_at) = (ar.imm((-2i64) as u64), ar.imm(6));
+        st.terms.push(t);
+        st.tags.push((t, crate::abi::TAG_PRIMARY_BOXED));
+        st.sizes.push((t, 2));
+        let (h, a) = (ar.intern(Node::Add(t, hdr_at)), ar.intern(Node::Add(t, one_at)));
+        let (header, field, old) = (ar.intern(Node::Load(h, 0)), ar.intern(Node::Load(a, 0)), ar.intern(Node::Load(a, 1)));
+        assert!(cmp_operands_ok(&ar, &st, &[t, field]));
+        assert!(!cmp_operands_ok(&ar, &st, &[t, header]));
+        assert!(!cmp_operands_ok(&ar, &st, &[t, old]));
+        let two = ar.imm(crate::abi::TAG_PRIMARY_BOXED);
+        let boxed = |ar: &mut Arena, x: u32| {
+            let m = ar.intern(Node::And(x, m3));
+            ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), m, two))
+        };
+        for (x, named) in [(field, true), (header, false), (old, false)] {
+            let mut s = st.clone();
+            let c = boxed(&mut ar, x);
+            branch_facts(&mut ar, &mut s, c, false);
+            assert_eq!(s.terms, alloc::vec![t]);
+            branch_facts(&mut ar, &mut s, c, true);
+            assert_eq!(s.terms, if named { alloc::vec![t, x] } else { alloc::vec![t] });
+            // The object `x` points at: its header word is on the heap once `x` is a base.
+            let at = ar.intern(Node::Add(x, hdr_at));
+            assert_eq!(region_of(&ar, &s, at, 8) == RG_HEAP, named);
+        }
+        let mut s = st.clone();
+        s.sizes.push((field, 3));
+        let c = boxed(&mut ar, field);
+        branch_facts(&mut ar, &mut s, c, true);
+        assert_eq!(s.terms, alloc::vec![t]);
     }
 
     #[test]

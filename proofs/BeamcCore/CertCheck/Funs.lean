@@ -29538,6 +29538,155 @@ def certcheck_mach.is_tuple_header (k : Std.U64) : Result Bool := do
   let i3 ← lift (i2 ||| abi.TAG_PRIMARY_HEADER)
   ok (i1 = i3)
 
+/-- [beamc_core::certcheck_mach::is_field]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.is_field
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (x : Std.U32) :
+  Result Bool
+  := do
+  let n ← ssa_sym.sym.Arena.get ar x
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load a e =>
+    let (_, k) ← certcheck_mach.base_off ar a
+    if e = st.epoch
+    then
+      if k != (-2)#i64
+      then
+        let i ← certcheck_mach.region_of ar st a 8#u8
+        ok (i = certcheck_mach.RG_HEAP)
+      else ok false
+    else ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+
+/-- [beamc_core::certcheck_mach::has_tag]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.has_tag_loop.body
+  (xs : Slice (Std.U32 × Std.U64)) (x : Std.U32) (i : Std.Usize) (found : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i1 := Slice.len xs
+  if i < i1
+  then
+    if found
+    then ok (done found)
+    else
+      let (i2, _) ← Slice.index_usize xs i
+      let i3 ← i + 1#usize
+      ok (cont (i3, i2 = x))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::has_tag]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.has_tag_loop
+  (xs : Slice (Std.U32 × Std.U64)) (x : Std.U32) (i : Std.Usize) (found : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (i1, found1) => certcheck_mach.has_tag_loop.body xs x i1 found1)
+    (i, found)
+
+/-- [beamc_core::certcheck_mach::has_tag]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.has_tag
+  (xs : Slice (Std.U32 × Std.U64)) (x : Std.U32) : Result Bool := do
+  certcheck_mach.has_tag_loop xs x 0#usize false
+
+/-- [beamc_core::certcheck_mach::has_size]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.has_size_loop.body
+  (xs : Slice (Std.U32 × Std.I64)) (x : Std.U32) (i : Std.Usize) (found : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i1 := Slice.len xs
+  if i < i1
+  then
+    if found
+    then ok (done found)
+    else
+      let (i2, _) ← Slice.index_usize xs i
+      let i3 ← i + 1#usize
+      ok (cont (i3, i2 = x))
+  else ok (done found)
+
+/-- [beamc_core::certcheck_mach::has_size]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.has_size_loop
+  (xs : Slice (Std.U32 × Std.I64)) (x : Std.U32) (i : Std.Usize) (found : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (i1, found1) => certcheck_mach.has_size_loop.body xs x i1 found1)
+    (i, found)
+
+/-- [beamc_core::certcheck_mach::has_size]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.has_size
+  (xs : Slice (Std.U32 × Std.I64)) (x : Std.U32) : Result Bool := do
+  certcheck_mach.has_size_loop xs x 0#usize false
+
+/-- [beamc_core::certcheck_mach::name_field]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.name_field
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (x : Std.U32) :
+  Result certcheck_mach.MState
+  := do
+  let b ← certcheck_mach.is_field ar st x
+  if b
+  then
+    let s := alloc.vec.Vec.deref st.terms
+    let b1 ← certcheck_mach.contains s x
+    if b1
+    then ok st
+    else
+      let s1 := alloc.vec.Vec.deref st.tags
+      let b2 ← certcheck_mach.has_tag s1 x
+      if b2
+      then ok st
+      else
+        let s2 := alloc.vec.Vec.deref st.sizes
+        let b3 ← certcheck_mach.has_size s2 x
+        if b3
+        then ok st
+        else let v ← alloc.vec.Vec.push st.terms x
+             ok { st with terms := v }
+  else ok st
+
 /-- [beamc_core::certcheck_mach::branch_facts]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.branch_facts
@@ -29644,13 +29793,15 @@ def certcheck_mach.branch_facts
           then
             if k = abi.TAG_PRIMARY_BOXED
             then
-              let v ← alloc.vec.Vec.push st.tags (w, k)
-              ok (ar, { st with tags := v })
+              let st1 ← certcheck_mach.name_field ar st w
+              let v ← alloc.vec.Vec.push st1.tags (w, k)
+              ok (ar, { st1 with tags := v })
             else
               if k = abi.TAG_PRIMARY_LIST
               then
-                let v ← alloc.vec.Vec.push st.tags (w, k)
-                ok (ar, { st with tags := v })
+                let st1 ← certcheck_mach.name_field ar st w
+                let v ← alloc.vec.Vec.push st1.tags (w, k)
+                ok (ar, { st1 with tags := v })
               else ok (ar, st)
           else ok (ar, st)
         | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok (ar, st)
@@ -35141,7 +35292,11 @@ def certcheck_mach.is_known_term
     let b ← certcheck_mach.contains s x
     if b
     then ok true
-    else certcheck_mach.is_immediate_term ar x
+    else
+      let b1 ← certcheck_mach.is_field ar st x
+      if b1
+      then ok true
+      else certcheck_mach.is_immediate_term ar x
   else ok false
 
 /-- [beamc_core::certcheck_mach::cmp_operands_ok]:

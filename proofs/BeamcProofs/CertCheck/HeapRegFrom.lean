@@ -956,7 +956,7 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         exact ⟨e.1.symm, e.2.1.symm⟩
     obtain ⟨rfl, rfl⟩ := fin
-    obtain ⟨e21, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+    obtain ⟨e21, t, z, tm, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
     subst e21
     have s1 := (substS R hs).1.1
     have hH1 : HeapRegFrom ar' st1 := heapRegFrom_step s1 srt' hH

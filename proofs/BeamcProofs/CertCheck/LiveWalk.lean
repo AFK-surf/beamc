@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.LiveRebuild
 import BeamcProofs.CertCheck.SubstState
 import BeamcProofs.CertCheck.SegStep
+import BeamcProofs.CertCheck.NameField
 
 /-!
 # `LiveCover` along the walk's moves
@@ -537,27 +538,31 @@ theorem kid_plain {ar : Arena} {i : Nat} {n : BeamcCore.Opt.ssa_sym.sym.Node} {k
   ⟨_, BeamcProofs.CertCheck.Rebuild.w_plain hn hd, nv, k, hk, rfl⟩
 
 set_option maxHeartbeats 2000000 in
-/-- **`branch_facts`' new tag facts name nodes the condition reaches.** -/
+/-- **`branch_facts`' new tag facts, and its new term, name nodes the condition reaches.** -/
 theorem branchFacts_tags {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bool}
     (h : certcheck_mach.branch_facts ar st c taken = ok (ar', st')) :
     ar' = ar ∧ st'.regs = st.regs ∧ st'.flags = st.flags ∧ st'.mem = st.mem ∧
-      st'.epoch_regs = st.epoch_regs ∧ st'.terms = st.terms ∧
+      st'.epoch_regs = st.epoch_regs ∧
+      (∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ Reaches (wArena ar) c.val t.val) ∧
       ∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ Reaches (wArena ar) c.val e.1.val := by
-  have fin : ∀ t z, (∀ e ∈ t.val, e ∈ st.tags.val ∨ Reaches (wArena ar) c.val e.1.val) →
-      (ok (ar, { st with tags := t, sizes := z }) : Result (Arena × MState)) = ok (ar', st') →
+  have fin : ∀ t z tm, (∀ e ∈ t.val, e ∈ st.tags.val ∨ Reaches (wArena ar) c.val e.1.val) →
+      (∀ t ∈ tm.val, t ∈ st.terms.val ∨ Reaches (wArena ar) c.val t.val) →
+      (ok (ar, { st with tags := t, sizes := z, terms := tm }) : Result (Arena × MState)) = ok (ar', st') →
       ar' = ar ∧ st'.regs = st.regs ∧ st'.flags = st.flags ∧ st'.mem = st.mem ∧
-      st'.epoch_regs = st.epoch_regs ∧ st'.terms = st.terms ∧
+      st'.epoch_regs = st.epoch_regs ∧
+      (∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ Reaches (wArena ar) c.val t.val) ∧
       ∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ Reaches (wArena ar) c.val e.1.val := by
-    intro t z ht e
+    intro t z tm ht hm e
     have e := Result.ok_injective e
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl⟩ := e
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, ht⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, hm, ht⟩
   have triv : (ok (ar, st) : Result (Arena × MState)) = ok (ar', st') →
       ar' = ar ∧ st'.regs = st.regs ∧ st'.flags = st.flags ∧ st'.mem = st.mem ∧
-      st'.epoch_regs = st.epoch_regs ∧ st'.terms = st.terms ∧
+      st'.epoch_regs = st.epoch_regs ∧
+      (∀ t ∈ st'.terms.val, t ∈ st.terms.val ∨ Reaches (wArena ar) c.val t.val) ∧
       ∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ Reaches (wArena ar) c.val e.1.val :=
-    fun e => fin st.tags st.sizes (fun e he => .inl he) e
+    fun e => fin st.tags st.sizes st.terms (fun e he => .inl he) (fun t ht => .inl ht) e
   unfold certcheck_mach.branch_facts at h
   obtain ⟨n, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have hn' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn
@@ -599,18 +604,30 @@ theorem branchFacts_tags {ar ar' : Arena} {st st' : MState} {c : U32} {taken : B
           rcases List.mem_append.mp he with he | he
           · exact .inl he
           · rw [List.mem_singleton.mp he]; exact .inr reach
+        have named : ∀ {tm : alloc.vec.Vec U32} {P : Prop}, (tm = st.terms ∨ tm.val = st.terms.val ++ [w] ∧ P) →
+            ∀ t ∈ tm.val, t ∈ st.terms.val ∨ Reaches (wArena ar) c.val t.val := by
+          rintro tm P (rfl | ⟨e, -⟩) t ht
+          · exact .inl ht
+          · rw [e] at ht
+            rcases List.mem_append.mp ht with ht | ht
+            · exact .inl ht
+            · rw [List.mem_singleton.mp ht]; exact .inr reach
         cases b1
         · simp only [Bool.false_eq_true, ↓reduceIte] at h; exact triv h
         simp only [↓reduceIte] at h
         by_cases hk1 : k = abi.TAG_PRIMARY_BOXED
         · rw [if_pos hk1] at h
+          obtain ⟨st1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨tm, rfl, g⟩ := BeamcProofs.CertCheck.NameField.nameField_grown h1
           obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          exact fin v st.sizes (pushed v hv) h
+          exact fin v st.sizes tm (pushed v hv) (named g) h
         rw [if_neg hk1] at h
         by_cases hk2 : k = abi.TAG_PRIMARY_LIST
         · rw [if_pos hk2] at h
+          obtain ⟨st1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨tm, rfl, g⟩ := BeamcProofs.CertCheck.NameField.nameField_grown h1
           obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          exact fin v st.sizes (pushed v hv) h
+          exact fin v st.sizes tm (pushed v hv) (named g) h
         rw [if_neg hk2] at h
         exact triv h
       case Load a e =>
@@ -628,7 +645,7 @@ theorem branchFacts_tags {ar ar' : Arena} {st st' : MState} {c : U32} {taken : B
                 obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-                exact fin st.tags v (fun e he => .inl he) h
+                exact fin st.tags v st.terms (fun e he => .inl he) (fun t ht => .inl ht) h
               · exact triv h
             · exact triv h
           · exact triv h
@@ -637,7 +654,7 @@ theorem branchFacts_tags {ar ar' : Arena} {st st' : MState} {c : U32} {taken : B
     all_goals exact triv h
   all_goals exact triv h
 
-/-- **A branch's facts keep the cover**: the new tag facts are on nodes the condition's result
+/-- **A branch's facts keep the cover**: the new tag facts and the new term are nodes the condition's result
 reaches. -/
 theorem cov_branchFacts {L : Nat → Prop} {ar1 ar2 : Arena} {st1 st2 : MState} {c : U32}
     {taken : Bool} (hb : certcheck_mach.branch_facts ar1 st1 c taken = ok (ar2, st2))
@@ -653,7 +670,10 @@ theorem cov_branchFacts {L : Nat → Prop} {ar1 ar2 : Arena} {st1 st2 : MState} 
     · have r := rc' T g no sm wf
       exact fun y hy hv => r y ((Reaches.of_prefix (wArena_prefix g.1) hr).trans hy) hv
   · rw [ee] at he; exact old (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
-  · rw [et] at ht; exact old (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
+  · rcases et t ht with ht | hr
+    · exact old (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
+    · have r := rc' T g no sm wf
+      exact fun y hy hv => r y ((Reaches.of_prefix (wArena_prefix g.1) hr).trans hy) hv
   · rw [ef] at hne ⊢; exact c1 _ (.inr ⟨hne, rfl⟩) T g no sm wf
 
 end BeamcProofs.CertCheck.LiveWalk

@@ -315,7 +315,7 @@ theorem iter_slot (R : Reads) (s : opt_verify.seg.Segment)
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         exact ⟨e.1.symm, e.2.1.symm, fun a b c hk => by rw [← e.2.2.2.1] at hk; cases hk⟩
     obtain ⟨rfl, rfl, nof⟩ := fin
-    obtain ⟨e21, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+    obtain ⟨e21, t, z, tm, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
     subst e21
     refine ⟨?_, fun _ a b c he => absurd he (nof a b c)⟩
     exact prefix_of_eq (congrArg (·.val) (step_mem (substS R hs).1.1))

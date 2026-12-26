@@ -51,11 +51,13 @@ theorem cutEnvV_opens {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64
     rw [hep.mem]; exact memOpen
   · exact BeamcProofs.RouteB.Cut.Word.heapView_in_mem off a x (vle.1 a x hx)
 
-/-- A `Fresh` node is no value leaf of the word arena. -/
-theorem fresh_not_val {ar : Arena} {x : Nat} {u k : U32} (hn : ar.nodes.val[x]? = some (.Fresh k)) :
-    (wArena ar)[x]? ≠ some (.Val u) := by
-  rw [wArena_plain hn (by simp [decodeLeaf])]
-  simp [ofExtracted]
+/-- A `WordNode` is no value leaf of the word arena. -/
+theorem word_not_val {ar : Arena} {x : Nat} {u : U32} (hn : WordNode ar x) : (wArena ar)[x]? ≠ some (.Val u) := by
+  rcases hn with ⟨k, hn⟩ | ⟨a, e, hn⟩
+  · rw [wArena_plain hn (by simp [decodeLeaf])]
+    simp [ofExtracted]
+  · rw [wArena_plain hn (by simp [decodeLeaf])]
+    simp [ofExtracted]
 
 /-- **`ViewFacts` after a collecting barrier**: over the run of `finish_barrier` (`run`) and of its collection
 (`out`), from the facts before the call (`hk`). `newT`: `BarTerms.barTerms_at`. `zone`: the new heap zone has
@@ -91,12 +93,11 @@ theorem viewFacts_barrier {f : BeamcCore.Opt.ssa.SsaFunction} {Zn Zn' : BeamcPro
   rcases List.mem_append.mp ht with ht | ht
   · obtain ⟨hm, ⟨u, hu⟩, -⟩ := hT t ht
     rw [hB] at hm
-    rcases hk.2 t hm with h | ⟨⟨k, hf⟩, -⟩
+    rcases hk.2 t hm with h | ⟨hf, -⟩
     · exact .inl (TermLeaf.mono (pre0.trans pR2) h)
-    · exact absurd hu (fresh_not_val
-        (BeamcProofs.CertCheck.AddSound.prefix_getElem? ((pre0.trans pRB).trans pBA) hf))
+    · exact absurd hu (word_not_val (hf.mono ((pre0.trans pRB).trans pBA)))
   · rcases (newT t ht).2 with ⟨k, hf⟩ | h
-    · exact .inr ⟨⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pR2 hf⟩, retT t ht ⟨k, hf⟩⟩
+    · exact .inr ⟨.inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pR2 hf⟩, retT t ht ⟨k, hf⟩⟩
     · exact .inl (TermLeaf.mono pR2 h)
 
 /-- **An unpaired result's pin is the word its register holds** (`barPin`): `viewFacts_barrier`'s `retT`, when

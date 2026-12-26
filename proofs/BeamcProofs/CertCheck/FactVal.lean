@@ -210,14 +210,14 @@ theorem branchFacts_new {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bo
             · rw [BitVec.and_comm]; exact congrArg _ em
           rw [← and3_toNat, ← ep, e, eq', BitVec.toNat_ofNat]
           exact Nat.mod_eq_of_lt k.bv.isLt
-        have pushed : ∀ v, alloc.vec.Vec.push st.tags (w, k) = ok v →
-            (ok (ar, { st with tags := v }) : Result (Arena × MState)) = ok (ar', st') →
+        have pushed : ∀ v tm, alloc.vec.Vec.push st.tags (w, k) = ok v →
+            (ok (ar, { st with tags := v, terms := tm }) : Result (Arena × MState)) = ok (ar', st') →
             FactsKept st st' ∨ ∃ w, (∃ e ∈ st'.tags.val, e.1 = w) ∧
               (∀ e ∈ st'.tags.val, e ∈ st.tags.val ∨ e.1 = w) ∧ (∀ e ∈ st'.sizes.val, e ∈ st.sizes.val ∨ e.1 = w) ∧
               ∀ E ρ m x, PathVal (wArena ar) E ρ → LitTrue ρ c.val taken → E.memAt st.epoch.val = some m →
                 (∀ a y, E.view.stable a = some y → BeamcProofs.Sim.Memory.words m a = some y) →
                 BeamcProofs.Sim.FullRepr E.view (ρ w.val) x → ObjFacts st w x → ObjFacts st' w x := by
-          intro v hv e
+          intro v tm hv e
           have e := Result.ok_injective e
           simp only [Prod.mk.injEq] at e
           have hv' := BeamcProofs.Ssa.push_ok _ _ _ hv
@@ -235,13 +235,17 @@ theorem branchFacts_new {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bo
             exact (repr_tag r).1.symm.trans (sem E ρ pv lt)
         by_cases hk1 : k = abi.TAG_PRIMARY_BOXED
         · rw [if_pos hk1] at h
+          obtain ⟨st1, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨tm, rfl, -⟩ := BeamcProofs.CertCheck.NameField.nameField_grown h1
           obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
-          exact pushed v hv h
+          exact pushed v tm hv h
         rw [if_neg hk1] at h
         by_cases hk2 : k = abi.TAG_PRIMARY_LIST
         · rw [if_pos hk2] at h
+          obtain ⟨st1, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨tm, rfl, -⟩ := BeamcProofs.CertCheck.NameField.nameField_grown h1
           obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
-          exact pushed v hv h
+          exact pushed v tm hv h
         rw [if_neg hk2] at h
         exact .inl (triv h)
       case Load a e =>

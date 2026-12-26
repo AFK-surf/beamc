@@ -58,23 +58,57 @@ theorem cohAtP_imp_coh {P Q : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.
   let ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, h E ρ φ hc lt cv pn evn hp⟩
 
-/-- **`ViewFacts` across a branch**: its new fact holds of the term an unpaired result's pin represents. -/
+/-- **What a branch's new terms are** (`name_field`): each term of `st'` that was none of `st` is a node of the walk's
+own whose word represents a term, of which the state's facts are true. -/
+def NewTerms (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st st' : certcheck_mach.MState) (E : WEnv)
+    (ρ : Nat → BitVec 64) : Prop :=
+  ∀ t ∈ st'.terms.val, t ∉ st.terms.val →
+    WordNode ar t.val ∧ ∃ x, BeamcProofs.Sim.FullRepr E.view (ρ t.val) x ∧ BeamcProofs.CertCheck.FactDefs.ObjFacts st' t x
+
+/-- The pins `npin`, and each new term of `st'` pinned to its word. -/
+noncomputable def termPins (npin : Nat → Option (BitVec 64)) (st st' : certcheck_mach.MState) (ρ : Nat → BitVec 64)
+    (n : Nat) : Option (BitVec 64) :=
+  open Classical in if ∃ t ∈ st'.terms.val, t ∉ st.terms.val ∧ t.val = n then some (ρ n) else npin n
+
+theorem termPins_le {npin : Nat → Option (BitVec 64)} {st st' : certcheck_mach.MState} {ρ : Nat → BitVec 64} {n : Nat}
+    (pn : BeamcProofs.CertCheck.Walk.Pinned npin n ρ) : ∀ x w, npin x = some w → termPins npin st st' ρ x = some w := by
+  intro x w h
+  unfold termPins
+  split
+  · rw [(pn x w h).2]
+  · exact h
+
+theorem termPins_pinned {npin : Nat → Option (BitVec 64)} {st st' : certcheck_mach.MState} {ρ : Nat → BitVec 64} {n : Nat}
+    (pn : BeamcProofs.CertCheck.Walk.Pinned npin n ρ) (below : ∀ t ∈ st'.terms.val, t.val < n) :
+    BeamcProofs.CertCheck.Walk.Pinned (termPins npin st st' ρ) n ρ := by
+  intro x w h
+  unfold termPins at h
+  split at h
+  · rename_i e
+    obtain ⟨t, ht, -, rfl⟩ := e
+    exact ⟨below t ht, Option.some.inj h⟩
+  · exact pn x w h
+
+/-- **`ViewFacts` across a branch**: its new fact holds of the term an unpaired result's pin represents, and a new term
+is one at its pin (`NewTerms`). -/
 theorem viewFacts_branch {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.CertCheck.Region.Zones}
     {npin : Nat → Option (BitVec 64)} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
     {c : U32} {taken : Bool} (h : certcheck_mach.branch_facts ar st c taken = ok (ar', st'))
     {E : WEnv} {ρ : Nat → BitVec 64} {m : BeamcProofs.Sim.Memory} (pv : PathVal (wArena ar) E ρ)
     (lt : LitTrue ρ c.val taken) (hm : E.memAt st.epoch.val = some m)
     (vw : ∀ a y, E.view.stable a = some y → BeamcProofs.Sim.Memory.words m a = some y)
-    {n : Nat} (pn : BeamcProofs.CertCheck.Walk.Pinned npin n ρ) (k : ViewFacts f Zn npin ar st E.view) :
-    ViewFacts f Zn npin ar' st' E.view := by
+    {n : Nat} (pn : BeamcProofs.CertCheck.Walk.Pinned npin n ρ) (k : ViewFacts f Zn npin ar st E.view)
+    (nt : NewTerms ar st st' E ρ) : ViewFacts f Zn (termPins npin st st' ρ) ar' st' E.view := by
   have h0 := h
-  obtain ⟨rfl, t, z, est⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape h0
-  have ht : st'.terms = st.terms := by rw [est]
+  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape h0
   refine ⟨k.1, fun b hb => ?_⟩
-  rw [ht] at hb
-  rcases k.2 b hb with hu | ⟨hf, w, x, hw, hr, ho⟩
+  by_cases old : b ∈ st.terms.val
+  swap
+  · obtain ⟨wn, x, hr, ho⟩ := nt b hb old
+    exact .inr ⟨wn, _, x, if_pos ⟨b, hb, old, rfl⟩, hr, ho⟩
+  rcases k.2 b old with hu | ⟨hf, w, x, hw, hr, ho⟩
   · exact .inl hu
-  · refine .inr ⟨hf, w, x, hw, hr, branchFacts_obj h pv lt hm vw (fun _ => ?_) ho⟩
+  · refine .inr ⟨hf, w, x, termPins_le pn _ _ hw, hr, branchFacts_obj h pv lt hm vw (fun _ => ?_) ho⟩
     rw [(pn _ _ hw).2]
     exact hr
 
@@ -270,7 +304,7 @@ theorem cohAtP_branch_true {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.
       evalC (wArena ar) E ρ R cond.val = BeamcProofs.Sim.boolWord taken) :
     ∃ E ρ, PathVal (wArena ar2) E ρ ∧ LitTrue ρ c.val taken ∧
       BeamcProofs.CertCheck.Walk.Pinned pin ar2.nodes.val.length ρ := by
-  obtain ⟨rfl, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+  obtain ⟨rfl, t, z, tm, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, -, -, -, -, pn, -, hp⟩ :=
     BeamcProofs.CertCheck.Walk.cohAtP_substR hP R hs c0 fa nnv
   exact ⟨E, ρ, hc.pv, litTrue_of_arm R hs hne mt nf hc (arm E ρ φ (Coh.back (substS R hs).1.1 hc) hp), pn⟩
@@ -299,7 +333,7 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
       BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2) :
     BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits' (ar2, st2) := by
   have hlt := branchFacts_lt hb
-  obtain ⟨rfl, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+  obtain ⟨rfl, t, z, tm, rfl, grown⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
   have ss := (substS R hs).1
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, rc, hp⟩ :=
     BeamcProofs.CertCheck.Walk.cohAtP_substR hP R hs c0 fa nnv
@@ -314,7 +348,7 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
     rcases List.mem_append.mp hp with hp | hp
     · exact h1 p hp
     · rw [List.mem_singleton] at hp; subst hp; exact h2
-  exact ⟨ba, bm, ⟨rb.1, rb.2⟩, each lb hlt, E, ρ, φ,
+  exact ⟨ba, bm, ⟨rb.1, grown.below rb.2⟩, each lb hlt, E, ρ, φ,
     ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
       facts E ρ φ hc true1 rl hp pn evn ecm ema opq cv lt ll vw⟩, opq, cv2, each lt true1, each ll rl, vw, ci, ecm, ema, evn, pn, hp⟩
 
@@ -358,7 +392,8 @@ theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcPro
 literal is, asked of the walk's own valuations only: over the machine's zones `Zn`, at `InvBody`'s value map and
 pins (`ValOf`), in an environment of the walk (`CutEnvV`: the zone holds the epoch's view, and each base
 in `st.terms` is a `Term` value's leaf or a node pinned to a term's word), live at the state's nodes and at the
-literal's. `st2` is what `branch_facts` makes of the condition's substitution. The shape of P1's `StepPrem.branch`.
+literal's. `st2` is what `branch_facts` makes of the condition's substitution. And a term the branch adds, a field of
+a term's object, represents a term (`NewTerms`). The shape of P1's `StepPrem.branch`.
 Proved: `BranchFactsOf.branchFactsAt_of`. -/
 def BranchFactsAt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (W : SegCalls) (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
@@ -369,13 +404,16 @@ def BranchFactsAt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : Entry
   ∀ cond ar1 st1, certcheck_mach.subst y.1 y.2.1 cond = ok (cc, ar1, st1) →
     ∀ ar2, certcheck_mach.branch_facts ar1 st1 cc taken = ok (ar2, st2) → Facts ar2 → ∀ Zn vn npin,
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
-    ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 pw y psT vn npin → ∀ E ρ φ,
+    ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 pw y psT vn npin → (∀ E ρ φ,
       Coh Zn (Reads.ofState (seen X W ci σt y).m) ar1 st1 E ρ φ →
       LitTrue ρ cc.val taken → RL E.live ar1 cc.val → CutEnvV X entryCsr pin ma Zn npin y psT E →
       BeamcProofs.CertCheck.Walk.Pinned npin ar1.nodes.val.length ρ → E.valNode = vn → E.cmpMem = cm →
       E.memAt = ma → BeamcProofs.CertCheck.Extend.OpqFree E → Cov E.live ar1 st1 → LitsTrue ρ psT.lits →
       LitsRL E.live ar1 psT.lits → E.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) →
-      BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2
+      BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st2) ∧
+    ∀ E ρ, PathVal (wArena ar1) E ρ → LitTrue ρ cc.val taken → CutEnvV X entryCsr pin ma Zn npin y psT E →
+      BeamcProofs.CertCheck.Walk.Pinned npin ar1.nodes.val.length ρ → E.valNode = vn → Cov E.live ar1 st2 →
+      NewTerms ar1 y.2.1 st2 E ρ
 
 /-- **What the machine's hop at a branch keeps** (`σt` before the `Jcc`, `σt'` after): it reads the same
 words, its heap view and zones stay, and it stands at the call of the arm's first step. -/
@@ -446,23 +484,22 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [← Result.ok_injective hl]
     exact BeamcProofs.Ssa.push_ok _ _ _ h1
   have ss := (substS (Reads.ofState σt.m) hs).1
-  obtain ⟨ea, t, z, est⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hbf
+  obtain ⟨ea, t, z, tm, est, grown⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hbf
   have pre : ay.nodes.val <+: ar.nodes.val := by rw [ea]; exact ss.1.1.1
   have hep : st.epoch = sy.epoch := by rw [est]; exact ss.1.2.2.2.2.1
-  have hterms : st.terms = sy.terms := by
-    rw [est]
-    exact ss.1.2.2.2.2.2.2.2.1
+  have hterms : st1.terms = sy.terms := ss.1.2.2.2.2.2.2.2.1
   -- the machine goes the path's way here, so the path still has its source
   have hsrc := srcPart_of_branch (Reads.ofState σt.m) gcG ht hpc hsg hi fa
     (by rw [ea]; exact branchFacts_lt hbf)
     (cohAtP_branch_true (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
       hs hne hbf hco fa nnv mt nfl
       (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)) hsrc
+  have factsV := facts cond ar1 st1 hs ar hbf fa Zn vn npin hzi (valOf_of hsrc hpp vnl nf)
   -- the target's valuation
   have co := cohAtP_branch_lit (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) _
     hs hne hbf hlv hco fa nnv mt nfl
     (fun E ρ φ hc hp => (arm stp ch hstp hch Zn E ρ φ hc hp.1).1 cond th el hk)
-    (facts cond ar1 st1 hs ar hbf fa Zn vn npin hzi (valOf_of hsrc hpp vnl nf))
+    (factsV.1)
   -- the state before the facts are recorded, and what the epoch's memory holds
   have kept1 : FactsKept sy st1 := .of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1
   have hep1 : st1.epoch = sy.epoch := ss.1.2.2.2.2.1
@@ -501,18 +538,38 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [hep]
     intro alv ha x hx
     exact hal.mono pre alv ((BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha) x hx
-  refine ⟨Zn, vn, npin, ?_, hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, nf2,
-    mvi.keep pre (by rw [est]; exact congrArg (·.val) (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2.1) hep (fun _ => rfl)
-      hop.view⟩, hpp.keep pre fun _ _ => rfl,
+  -- the new terms are pinned to their words in this valuation
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, h⟩ := co
+  have more := termPins_le (st := sy) (st' := st) pn
+  have pins : BeamcProofs.CertCheck.Walk.Pinned (termPins npin sy st ρ) ar.nodes.val.length ρ :=
+    termPins_pinned pn rb.2
+  refine ⟨Zn, vn, termPins npin sy st ρ, ?_, hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, nf2,
+    (mvi.pins more).keep pre
+      (by rw [est]; exact congrArg (·.val) (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2.1) hep (fun _ => rfl)
+      hop.view⟩, hpp.keep pre fun x hx => by
+        obtain ⟨k, w, -, -, hw⟩ := hpp x hx
+        exact (more _ _ hw).trans hw.symm,
     ⟨pf, al'⟩, ?_, hop.tgt⟩
   · rw [hop.reads]
-    refine BeamcProofs.CertCheck.Walk.CohAtP.viewMono hop.view (cohAtP_imp_coh co fun E ρ φ hc lt _ pn _ h => ⟨h.1, ?_⟩)
+    refine BeamcProofs.CertCheck.Walk.CohAtP.viewMono hop.view
+      ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pins, h.1, ?_⟩
     simp only
     rw [hep]
     obtain ⟨m, hm, hw⟩ := mem1 E h
     have pv : PathVal (wArena ar1) E ρ := by rw [← ea]; exact hc.pv
-    refine epochEnv_known (h.2.mono fun u hu => ?_) (viewFacts_branch hbf pv (last ρ lt) hm hw pn
-      (h.2.known.keep ss.1.1.1 (by exact ss.1.2.2.2.2.2.2.2.1) (fun _ => rfl) kept1))
+    have nt : NewTerms ar1 st1 st E ρ := by
+      have r := factsV.2 E ρ pv (last ρ lt) h (by rw [← ea]; exact pn) evn (by rw [← ea]; exact cv)
+      unfold NewTerms at r ⊢
+      rw [hterms]
+      exact r
+    have vf := viewFacts_branch hbf pv (last ρ lt) hm hw pn
+      (h.2.known.keep ss.1.1.1 (by exact hterms) (fun _ => rfl) kept1) nt
+    have same : termPins npin st1 st ρ = termPins npin sy st ρ := by
+      funext n
+      unfold termPins
+      rw [hterms]
+    rw [same] at vf
+    refine epochEnv_known (h.2.mono fun u hu => ?_) vf
     obtain ⟨⟨alv, ha, x, hx, rfl⟩, hvn, hnp⟩ := hu
     exact BeamcProofs.CertCheck.Walk.AliveVal.back hal pre
       ⟨⟨alv, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, x, hx, rfl⟩, hvn, hnp⟩
@@ -523,6 +580,6 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       rfl rfl (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
       (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h => h)
     obtain ⟨w, hw, hrep⟩ := h
-    exact ⟨w, hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono hop.view hrep⟩
+    exact ⟨w, more _ _ hw, BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono hop.view hrep⟩
 
 end BeamcProofs.CertCheck.CutWalk

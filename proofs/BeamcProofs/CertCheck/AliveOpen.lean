@@ -72,10 +72,9 @@ theorem viewFacts_gc {f : BeamcCore.Opt.ssa.SsaFunction} {Zn Zn' : BeamcProofs.C
   rw [eT, est2] at ht
   obtain ⟨hm, ⟨u, hu⟩, -⟩ := hT t ht
   rw [hB] at hm
-  rcases hk.2 t hm with h | ⟨⟨k, hf⟩, -⟩
+  rcases hk.2 t hm with h | ⟨hf, -⟩
   · exact .inl (BeamcProofs.CertCheck.BarTerms.TermLeaf.mono (p02.trans p2F) h)
-  · exact absurd hu (BeamcProofs.CertCheck.BarOpen.fresh_not_val
-      (BeamcProofs.CertCheck.AddSound.prefix_getElem? p02 hf))
+  · exact absurd hu (BeamcProofs.CertCheck.BarOpen.word_not_val (hf.mono p02))
 
 /-- **`CutEnvV` in the epoch a collecting `Gc` step opens**, over the collection's live set `GcLive`, as
 `GcSite.move` asks it (the epoch is the collected state's, `st2`): `E` is the environment at `apply_gc`'s base

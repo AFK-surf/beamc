@@ -232,7 +232,7 @@ theorem iter_inArena (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segmen
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         exact ⟨e.1.symm, e.2.1.symm⟩
     obtain ⟨rfl, rfl⟩ := fin
-    obtain ⟨e21, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+    obtain ⟨e21, t, z, tm, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
     subst e21
     have ia1 := inArena_sstep (substS R hs).1 no' ia
     exact ia1

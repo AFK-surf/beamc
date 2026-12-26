@@ -82,7 +82,7 @@ theorem termVal_lane {f : BeamcCore.Opt.ssa.SsaFunction} {ar arS : Arena} {Es : 
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} (envT : EnvTyped f Es) (typed : TypedOps f (absArena arS))
     (link : ValLinkV arS arS vn Es) (lane : VnLane vn) (pre : ar.nodes.val <+: arS.nodes.val)
     (leaf : ∀ b ∈ T, (∃ u, ar.nodes.val[b.val]? = some (.Val u) ∧ f.val_types.val[u.val]? = some .Term) ∨
-      ∃ k, ar.nodes.val[b.val]? = some (.Fresh k))
+      WordNode ar b.val)
     {x : U32} (h : TermVal ar T x) {l : BeamcCore.Opt.ssa.ValType} {v : FullVal} (hvn : vn x.val = some (l, v)) :
     l = .Term := by
   obtain ⟨n, hn, h⟩ := h
@@ -95,10 +95,12 @@ theorem termVal_lane {f : BeamcCore.Opt.ssa.SsaFunction} {ar arS : Arena} {Es : 
     rw [ha]
     cases n
     case Val u =>
-      rcases leaf x h with ⟨u', hu, ty⟩ | ⟨k, hk⟩
+      rcases leaf x h with ⟨u', hu, ty⟩ | ⟨k, hk⟩ | ⟨a, e, hk⟩
       · rw [hn] at hu
         cases hu
         exact ty
+      · rw [hn] at hk
+        cases hk
       · rw [hn] at hk
         cases hk
     case Op op a b =>
@@ -457,7 +459,7 @@ theorem gcOut_lanes (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
   obtain ⟨arS, Es, preS, typed, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hr vo.1
   have lane : VnLane vn := vo.2.2.2.1
   have leaf : ∀ b ∈ y.2.1.terms.val, (∃ u, y.1.nodes.val[b.val]? = some (.Val u) ∧
-      X.f.val_types.val[u.val]? = some .Term) ∨ ∃ k, y.1.nodes.val[b.val]? = some (.Fresh k) := by
+      X.f.val_types.val[u.val]? = some .Term) ∨ WordNode y.1 b.val := by
     obtain ⟨-, -, -, -, E, _, _, -, -, -, -, -, -, -, -, -, -, -, hP⟩ := coh
     intro b hm
     have kn : ViewFacts X.f Zn npin y.1 y.2.1 E.view := hP.2.known

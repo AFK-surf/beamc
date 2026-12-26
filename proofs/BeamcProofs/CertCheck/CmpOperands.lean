@@ -11,7 +11,7 @@ term of the walk's state or a tagged immediate (`operand_known`).
 
 * `imm_repr`: a word `is_immediate_term` accepts represents a small integer, a local pid or port, `[]` or an atom.
 * `known_repr`: so a known term's word represents a value in the walk's view: a `Term` value's leaf by the coherent
-  valuation, a pinned node by `ViewFacts`, an immediate by its bits.
+  valuation, a pinned node by `ViewFacts`, a field of a term's object by `FieldVal`, an immediate by its bits.
 * `bifcmp_args`: the producer reads the two nodes from the registers of C arguments 1 and 2.
 * `operands_repr`: at the walk's `InvBody`, the machine's arguments 1 and 2 represent values in the machine's heap view.
 -/
@@ -133,10 +133,11 @@ theorem imm_repr {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {x : U32}
 
 /-! ## The check -/
 
-/-- A known term: not `NONE`, and in `st.terms` or an immediate. -/
+/-- A known term: not `NONE`, and in `st.terms`, a field of a term's object, or an immediate. -/
 theorem known_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {x : U32}
     (h : certcheck_mach.is_known_term ar st x = ok true) :
-    x ≠ ssa_sym.sym.NONE ∧ (x ∈ st.terms.val ∨ certcheck_mach.is_immediate_term ar x = ok true) := by
+    x ≠ ssa_sym.sym.NONE ∧ (x ∈ st.terms.val ∨ certcheck_mach.is_field ar st x = ok true ∨
+      certcheck_mach.is_immediate_term ar x = ok true) := by
   unfold certcheck_mach.is_known_term at h
   split at h
   swap
@@ -145,7 +146,12 @@ theorem known_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.
   refine ⟨by simpa using hne, ?_⟩
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b with
-  | false => exact .inr h
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1 with
+    | false => exact .inr (.inr h)
+    | true => exact .inr (.inl hb1)
   | true =>
     have := BeamcProofs.CertCheck.Region.contains_mem hb
     rw [BeamcProofs.Ssa.deref_val] at this
@@ -216,27 +222,26 @@ theorem known_repr (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : BeamcProofs.CertCheck.PendPin.Rets} {ep : Nat}
     {rv : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv)
-    (lane : BeamcProofs.CertCheck.VnLane.VnLane vn) {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (lane : BeamcProofs.CertCheck.VnLane.VnLane vn)
+    (nf : BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 vn) {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st1 : certcheck_mach.MState} (pre : y.1.nodes.val <+: ar1.nodes.val) (terms : st1.terms = y.2.1.terms)
-    (fa : Facts ar1) {Zn : BeamcProofs.CertCheck.Region.Zones} {npin : Nat → Option (BitVec 64)} {E : WEnv}
+    (kept : BeamcProofs.CertCheck.FactDefs.FactsKept y.2.1 st1) (fa : Facts ar1)
+    {Zn : BeamcProofs.CertCheck.Region.Zones} {npin : Nat → Option (BitVec 64)} {E : WEnv}
     {ρ : Nat → BitVec 64} (known : ViewFacts X.f Zn npin y.1 y.2.1 E.view) (pv : PathVal (wArena ar1) E ρ)
     (cv : BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1)
-    (pn : BeamcProofs.CertCheck.Walk.Pinned npin ar1.nodes.val.length ρ) (evn : E.valNode = vn) {x : U32}
+    (pn : BeamcProofs.CertCheck.Walk.Pinned npin ar1.nodes.val.length ρ) (evn : E.valNode = vn)
+    {m : BeamcProofs.Sim.Memory} (hm : E.memAt st1.epoch.val = some m)
+    (vw : ∀ a w, E.view.stable a = some w → BeamcProofs.Sim.Memory.words m a = some w) {x : U32}
     (h : certcheck_mach.is_known_term ar1 st1 x = ok true) : ∃ v, FullRepr E.view (ρ x.val) v := by
-  rcases (known_cases h).2 with hm | hi
-  · have hb : x ∈ y.2.1.terms.val := by rw [← terms]; exact hm
-    rcases known.2 x hb with ⟨u, hu, ty⟩ | ⟨-, w, v, hp, hr, -⟩
-    · have hv : ((wArena ar1)[x.val]?.any isValueNode) = true := by
-        rw [BeamcProofs.CertCheck.Rebuild.w_plain (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hu)
-          (by simp [decodeLeaf])]
-        rfl
-      have live := cv x.val (.inl (.inr (.inr (.inr (.inr ⟨x, hm, rfl⟩))))) ar1
-        ⟨List.prefix_refl _, id⟩ fa.2.2.1 fa.2.2.2.1 fa.1 x.val .refl hv
-      obtain ⟨l, v, hvn, hr⟩ := pv.value x.val live hv
-      rw [evn] at hvn
-      obtain rfl := BeamcProofs.CertCheck.BranchFactsOf.termLeaf_lane R gcG hA ht hy src lane hu ty hvn
-      exact ⟨v, hr⟩
-    · exact ⟨v, by rw [(pn _ _ hp).2]; exact hr⟩
+  have held : ∀ b ∈ st1.terms.val, ∃ v, FullRepr E.view (ρ b.val) v ∧
+      BeamcProofs.CertCheck.FactDefs.ObjFacts st1 b v := fun b hb => by
+    obtain ⟨v, hr, ho⟩ := BeamcProofs.CertCheck.BranchFactsOf.term_repr R gcG hA ht hy src lane nf pre fa known pv cv pn
+      evn (terms ▸ hb) hb
+    exact ⟨v, hr, ho.keep kept⟩
+  rcases (known_cases h).2 with hx | hf | hi
+  · obtain ⟨v, hr, -⟩ := held x hx
+    exact ⟨v, hr⟩
+  · exact BeamcProofs.CertCheck.FieldVal.isField_repr hf pv hm vw held
   · obtain ⟨k, hk, r⟩ := imm_repr hi
     have hw : (wArena ar1)[x.val]? = some (.Imm k) := by
       have := BeamcProofs.CertCheck.Rebuild.w_plain hk (by simp [decodeLeaf])
@@ -270,7 +275,7 @@ theorem operands_repr (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     (hreg : ∀ j, j < 2 → ∃ (hj : j < xs.val.length) (a b : XA),
       mach_verify.segprod.reg p a (r j) sp = ok (xs.val[j], b) ∧ Grows b arF) :
     ∀ j, j < 2 → ∃ v, FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (σt.m.regs (r j).val) v := by
-  obtain ⟨Zn, vn, npin, co, -, ⟨-, vnl, -⟩, -, -, src, -⟩ := hb
+  obtain ⟨Zn, vn, npin, co, -, ⟨-, vnl, -, nf, -⟩, -, -, src, -⟩ := hb
   replace src := srcPart_of_stop R0 ht hpc hsg hi (.inr (.inl ⟨_, rfl⟩)) src
   rw [hseen] at co
   have ss := BeamcProofs.CertCheck.CovIter.sstep_resolveAll (Reads.ofState σt.m) hr
@@ -296,7 +301,11 @@ theorem operands_repr (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
   have word : ρ a.val[j].val = σt.m.regs (r j).val := by
     rw [BeamcProofs.CertCheck.Rebuild.good_word good wr'.tree wr'.not_flags hc]
     exact wr'.eval hc.pv
-  obtain ⟨v, hv⟩ := known_repr R0 gcG hA ht hy src vnl pre terms fa hp.2.known hc.pv cv pn evn kn'
+  obtain ⟨m, hm, hw⟩ := hp.2.view
+  have hep : S0.epoch = y.2.1.epoch := ss.1.2.2.2.2.1
+  rw [hp.2.epoch, ← hep] at hm
+  obtain ⟨v, hv⟩ := known_repr R0 gcG hA ht hy src vnl nf pre terms
+    (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1) fa hp.2.known hc.pv cv pn evn hm hw kn'
   rw [word] at hv
   exact ⟨v, hv.mono vw⟩
 

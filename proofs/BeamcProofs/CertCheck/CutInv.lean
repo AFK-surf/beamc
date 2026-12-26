@@ -462,17 +462,27 @@ theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci 
   · exact .inr ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, v, g1, g2, g3, g4, g5, g6, g7, g8, g9,
       g10, g11, g12, fun a => le r v (g13 a), g14⟩
 
+/-- **A word the walk names by a node of its own**: a call's raw result (`Fresh`), or a word read from an object
+(`Load`; in `st.terms`, a field of a term: `name_field`). -/
+def WordNode (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (t : Nat) : Prop :=
+  (∃ k, ar.nodes.val[t]? = some (.Fresh k)) ∨ ∃ a e, ar.nodes.val[t]? = some (.Load a e)
+
+theorem WordNode.mono {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} (pre : ar.nodes.val <+: ar'.nodes.val) {t : Nat}
+    (h : WordNode ar t) : WordNode ar' t :=
+  h.imp (fun ⟨k, h⟩ => ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre h⟩)
+    fun ⟨a, e, h⟩ => ⟨a, e, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre h⟩
+
 /-- **What the walk knows of its epoch's heap view** `v` at the state `(ar, st)` (ZONE-ALLOC (2), BRANCH-FACTS):
 the heap zone has every word `v` reads, so every word of an object a term named when the epoch opened
 (`ZonesIn.ZonesAt`); and each base in `st.terms` is the leaf of a `Term`-typed value (whose word represents its
-value, `PathVal`) or a `Fresh` node pinned to a word that represents some term in `v` (a barrier's unpaired
-result), of which the state's tag and size facts are true (`ObjFacts`; for a value's leaf `NodeFacts` says so).
+value, `PathVal`) or a `WordNode` pinned to a word that represents some term in `v` (a barrier's unpaired
+result, or a field of a term), of which the state's tag and size facts are true (`ObjFacts`; for a value's leaf `NodeFacts` says so).
 A branch's tag or size fact is about such a base. -/
 def ViewFacts (f : BeamcCore.Opt.ssa.SsaFunction) (Zn : BeamcProofs.CertCheck.Region.Zones) (npin : Nat → Option (BitVec 64))
     (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach.MState) (v : BeamcProofs.Sim.HeapView) : Prop :=
   (∀ a x, v.stable a = some x → Zn.heap a 8) ∧
     ∀ t ∈ st.terms.val, (∃ u, ar.nodes.val[t.val]? = some (.Val u) ∧ f.val_types.val[u.val]? = some .Term) ∨
-      (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∧
+      WordNode ar t.val ∧
         ∃ w x, npin t.val = some w ∧ BeamcProofs.Sim.LaneRepr v .Term w x ∧
           BeamcProofs.CertCheck.FactDefs.ObjFacts st t x
 
@@ -484,9 +494,9 @@ theorem ViewFacts.keep {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.Cer
     ViewFacts f Zn npin' ar' st' v := by
   refine ⟨h.1, fun t hm => ?_⟩
   rw [ht] at hm
-  rcases h.2 t hm with ⟨u, hu, ty⟩ | ⟨⟨k, hk⟩, w, x, hw, hr, ho⟩
+  rcases h.2 t hm with ⟨u, hu, ty⟩ | ⟨hk, w, x, hw, hr, ho⟩
   · exact .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hu, ty⟩
-  · exact .inr ⟨⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩, w, x, (hp _).trans hw, hr, ho.keep hf⟩
+  · exact .inr ⟨hk.mono pre, w, x, (hp _).trans hw, hr, ho.keep hf⟩
 
 /-- `ViewFacts` under more pins. -/
 theorem ViewFacts.pins {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.CertCheck.Region.Zones}
@@ -550,6 +560,16 @@ theorem MovedInv.keep {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
   exact (h m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names
     fun i t v hi hv => link i t v (Nat.lt_of_lt_of_le hi pre.length_le) hv).keep hp
       (BeamcProofs.CertCheck.MovedWords.trim_mono le)
+
+/-- `MovedInv` under more pins. -/
+theorem MovedInv.pins {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {mv : List (Std.U32 × Std.U32 × Std.U32)} {cur : Std.U32}
+    {npin npin' : Nat → Option (BitVec 64)} {hv : BeamcProofs.Sim.HeapView}
+    {ma : Nat → Option BeamcProofs.Sim.Memory} (h : MovedInv X pi ci ar0 w0 vn ar mv cur npin hv ma)
+    (more : ∀ x w, npin x = some w → npin' x = some w) : MovedInv X pi ci ar0 w0 vn ar mv cur npin' hv ma :=
+  fun m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names link =>
+    (h m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names link).pins more
 
 /-- `MovedInv` at a value map that says more: the src walk's links at it are links at the old one. -/
 theorem MovedInv.of_le {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
