@@ -750,15 +750,14 @@ theorem calls_return {runtime : Runtime World} (called : String) : CallReturns r
 theorem marked_returns {runtime : Runtime World} (names : runtime.atomNames = real.link.names) :
     MarkedReturns runtime real := marked_of_calls names calls_return
 
-/-- **Every state the folded source reaches from a clean entry at an exported function has typed registers**, for a
+/-- **Every state the folded source reaches from a clean entry at a function of the tables has typed registers**, for a
 program of `ProgramShape` on a runtime with the link's atom names: `typed_reachable` with both premises proved. -/
 theorem typed_of_shape {runtime : Runtime World} (shape : LiftFamilySites.ProgramShape real.beam)
     (names : runtime.atomNames = real.link.names) {entry s : State World} (clean : LiftCleanEntry.CleanEntry entry)
-    {f a pc : Nat} (exported : real.folded.tables.exports entry.frame.point.modAtom f a = .function pc)
-    (starts : entry.frame.point.pc = pc)
+    (tabled : LiftCleanEntry.TabledEntry real.folded entry)
     (reached : BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable
       (resumeStep (LiftGuard.sourceStep runtime real.folded)) entry s) :
     BeamcProofs.Sim.BeamToSsa.LiftHeldRegs.StateHeld (Held real) s :=
-  typed_reachable ⟨shape.toPlainBytecode, shape.ranges⟩ (marked_returns names) clean exported starts reached
+  typed_reachable ⟨shape.toPlainBytecode, shape.ranges⟩ (marked_returns names) clean tabled reached
 
 end BeamcProofs.Top.LiftMarkedBif

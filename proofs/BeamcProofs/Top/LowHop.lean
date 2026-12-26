@@ -27,4 +27,18 @@ theorem lowHop_generic {World : Type}
     StageResumable runtime external funIndex p (loweredProgram p low) :=
   Sim.SsaToMach.LowerRtProgram.DomainShape.lowHop_certified_ext runtime cert run before outside ids
 
+/-- **`lowHop` from every local fun** (`BOOT-CLOSURE`): the same stage, entered through the fun table. -/
+theorem lowHop_local {World : Type}
+    (runtime : Runtime World) {p : ssa.SsaProgram} {target : Target}
+    {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
+    (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
+    {external : Exports} {funIndex : Option Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {source : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
+    (outside : ∀ f ∈ p.functions.val,
+      Sim.SsaToMach.LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
+    (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds p) :
+    StageLocalResumable runtime external funIndex p (loweredProgram p low) :=
+  (Sim.SsaToMach.LowerRtProgram.DomainShape.lowHop_entered_ext runtime cert run before outside ids).2
+
 end BeamcProofs.Top

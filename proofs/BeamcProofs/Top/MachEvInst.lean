@@ -219,6 +219,35 @@ structure MachBoot {W : Type} (i : MachEvInst) (st : Stages) (call : Opt.FullPas
   /-- The heap register is 8-aligned (`BootEnteredCore.hpAlign`). -/
   heapAlign : (s0.m.regs i.arch.heapReg).toNat % 8 = 0
 
+/-- **A process start at function `g`** with the arguments `args`: `MachBoot` without an export. A process may also
+start at a local fun (`BOOT-CLOSURE`), which no export names; the machine state is the same. -/
+structure MachBootAt {W : Type} (i : MachEvInst) (g : Nat) (args : List FullVal) (process : Process W)
+    (s0 : MachEv.State W) : Prop where
+  init : Init i.arch i.abi i.prog g s0
+  argsRepr : ∀ (j : Nat) (v : FullVal), args[j]? = some v →
+    LaneRepr (heapView i.arch i.prog s0) .Term (argWord i.arch i.abi s0 j) v
+  world : s0.proc.world = process.world
+  mailbox : ArgsRepr (heapView i.arch i.prog s0) s0.proc.mailbox
+    (process.mailbox.messages.map (·.value))
+  pid : s0.proc.pid = process.pid
+  mbox : s0.proc.mbox = MailboxW.ofWords process.mailbox s0.proc.mailbox
+  heapAlign : (s0.m.regs i.arch.heapReg).toNat % 8 = 0
+
+/-- A booted call starts at the function its export names. -/
+theorem MachBoot.startsAt {W : Type} {i : MachEvInst} {st : Stages} {call : Opt.FullPassSound.ExportedCall}
+    {process : Process W} {s0 : MachEv.State W} (b : MachBoot i st call process s0) :
+    ∃ g, machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g ∧
+      MachBootAt i g call.args process s0 := by
+  obtain ⟨g, named, init⟩ := b.init
+  exact ⟨g, named, init, b.argsRepr, b.world, b.mailbox, b.pid, b.mbox, b.heapAlign⟩
+
+/-- A start at the function an export names is a booted call. -/
+theorem MachBootAt.machBoot {W : Type} {i : MachEvInst} {st : Stages} {call : Opt.FullPassSound.ExportedCall}
+    {process : Process W} {s0 : MachEv.State W} {g : Nat} (b : MachBootAt i g call.args process s0)
+    (named : machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g) :
+    MachBoot i st call process s0 :=
+  ⟨⟨g, named, b.init⟩, b.argsRepr, b.world, b.mailbox, b.pid, b.mbox, b.heapAlign⟩
+
 /-- `MachBoot.argsRepr` for an argument in a register. -/
 theorem MachBoot.argsRepr_reg {W : Type} {i : MachEvInst} {st : Stages}
     {call : Opt.FullPassSound.ExportedCall} {process : Process W} {s0 : MachEv.State W}

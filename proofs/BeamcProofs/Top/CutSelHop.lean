@@ -15,7 +15,8 @@ import BeamcProofs.Top.MachSimOfRuns
   (`FollowStub.follow_all`), with its macro steps (`StubRun.macroFacts_run`) and its resettling
   (`MacroWindow.settles_of`); the guard is a premise at the reachable states, and no reachable state is dead
   (`CutDead.not_dead`, with `CutNoTrap.noTrap_reach`);
-* `machSimAtBootOf_of_followed`: the program is the instance's (`FollowedProg`), so `machSimAtBoot_of_runs` applies;
+* `machSimAtBootOf_of_followed`: the program is the instance's (`FollowedProg`), so `hopFrom_of_runs` applies
+  from each start (`hopFrom_of_followed`);
 * the followed program at a run is `CutHeapRow.followed_of_run`, the guard `CutHeapRow.guardRunsX86_cut`.
 
 `composeCut_all` proves `Stmt.composeCut`, whose own premises (the loader clause and R-RT-FETCH-COMMUTE among them)
@@ -136,6 +137,31 @@ theorem runFacts_followed (S : ∀ cm ma pw, ProgStat (withProph P cm ma pw) mab
 
 end Runs
 
+/-- **The selection hop from one process start** of an instance the followed program is about, from the guard along the
+runs. `wired` is as in `CutFollowBoot.boot_of_machBoot`. -/
+theorem hopFrom_of_followed {i : MachEvInst} {runtime : Runtime World} {lowered : FullSsa.Program}
+    {cert : MachRel.Cert} {Pr : Process World → Prop} {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs}
+    (F : FollowedProg i runtime lowered cert Pr P row sigs) (ap : RecvTotal.RetApart i.arch)
+    {rows : Nat → Option (Nat × List FLoc)} {g : Nat} {args : List FullVal} {process : Process World}
+    {s0 : MachEv.State World} {point : Point} (pr : Pr process) (mb : MachBootAt i g args process s0)
+    (wired : ∃ f fc, Init i.arch i.abi i.prog f s0 ∧ cert.funcs s0.func = some fc ∧
+      BootOk i.arch i.abi i.prog runtime s0 fc process args ∧ point = ⟨fc.modAtom, fc.base⟩)
+    (guard : GuardRuns i.arch i.abi i.prog (i.tbl World) rows runtime s0)
+    (safe : SafeFrom (FullSsa.step runtime lowered) (State.initial point process args)) :
+    HopFrom i (GuardHopLC i.arch i.abi i.prog (i.tbl World) rows) runtime lowered s0
+      (State.initial point process args) := by
+  have b : Boot P i.abi cert s0 (State.initial point process args) :=
+    CutFollowBoot.boot_of_machBoot F.arch F.prog mb (by rw [F.runtime]; exact wired)
+      (by rw [F.runtime, F.code]; exact safe)
+  have h := runFacts_followed (guard := GuardHopLC P.arch i.abi P.prog P.tbl rows) F.stat F.ulens F.ulensNe F.bootX
+    F.funcs b (F.owes _ _ b pr) (by rw [F.arch]; exact ap)
+    (fun {n tr t} p => by
+      rw [edgeW, F.arch, F.prog, F.tbl, F.runtime] at p
+      rw [F.arch, F.prog, F.tbl]
+      exact guard t ⟨n, tr, p⟩) liveGuard_of
+  rw [edgeW, F.arch, F.prog, F.tbl, F.runtime, F.code] at h
+  exact hopFrom_of_runs h
+
 /-- **The selection hop at the boot split points** of an instance the followed program is about, from the guard along
 the runs. `wired` is what `machBoot_wiring_cut` gives of a call. -/
 theorem machSimAtBootOf_of_followed {i : MachEvInst} {runtime : Runtime World} {lowered : FullSsa.Program}
@@ -151,20 +177,10 @@ theorem machSimAtBootOf_of_followed {i : MachEvInst} {runtime : Runtime World} {
       SafeFrom (FullSsa.step runtime lowered) (State.initial point process call.args) →
       GuardRuns i.arch i.abi i.prog (i.tbl World) rows runtime s0) :
     MachSimAtBootOf i (GuardHopLC i.arch i.abi i.prog (i.tbl World) rows) st runtime lowered Pr' := by
-  refine machSimAtBoot_of_runs fun call process s0 mb pr' point entered _ safe => ?_
-  have w := wired call process s0 mb point entered
-  have G := guard call process s0 mb pr' point entered safe
-  have b : Boot P i.abi cert s0 (State.initial point process call.args) :=
-    CutFollowBoot.boot_of_machBoot F.arch F.prog mb (by rw [F.runtime]; exact w)
-      (by rw [F.runtime, F.code]; exact safe)
-  have h := runFacts_followed (guard := GuardHopLC P.arch i.abi P.prog P.tbl rows) F.stat F.ulens F.ulensNe F.bootX
-    F.funcs b (F.owes _ _ b (pr process pr')) (by rw [F.arch]; exact ap)
-    (fun {n tr t} p => by
-      rw [edgeW, F.arch, F.prog, F.tbl, F.runtime] at p
-      rw [F.arch, F.prog, F.tbl]
-      exact G t ⟨n, tr, p⟩) liveGuard_of
-  rw [edgeW, F.arch, F.prog, F.tbl, F.runtime, F.code] at h
-  exact h
+  intro call process s0 mb pr' point entered _ safe
+  obtain ⟨g, -, start⟩ := mb.startsAt
+  exact hopFrom_of_followed F ap (pr process pr') start (wired call process s0 mb point entered)
+    (guard call process s0 mb pr' point entered safe) safe
 
 /-- **CUT-SELHOP at a CUT run** (`composeCut_of`'s `hselhop`). -/
 theorem selHopX86_cut {prod : Production} {raw : List (Slice Std.U8)} {wit : witness.ProgramWitness}

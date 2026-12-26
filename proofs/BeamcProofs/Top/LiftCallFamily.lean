@@ -20,7 +20,7 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Top.LiftHopGeneric
-open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry caughtInv_reachable)
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry TabledEntry caughtInv_reachable)
 open BeamcProofs.Top.LiftFamilySites
 open BeamcProofs.Top.LiftFloatFamilySites (float_lowered)
 open BeamcProofs.Top.LiftOpcodeOrigin (InstrOrigin Origin lowered_origin)
@@ -164,7 +164,7 @@ theorem call_placed {World : Type} {runtime : Runtime World} {core : ssa.SsaProg
     {entry s t : State World} {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
     (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
-    (exported : ExportedEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (exported : TabledEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (agree : StatesAgree core lifted s t) (fetched : folded.fetch s.frame.point = some instruction)
     (family : instrFamily instruction = .call) :

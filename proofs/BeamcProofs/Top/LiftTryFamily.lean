@@ -17,7 +17,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
-open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry caughtInv_reachable uncaught_placed_or_piece
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry TabledEntry caughtInv_reachable uncaught_placed_or_piece
   resumed_not_stuck)
 open BeamcProofs.Top.LiftExecOutcome (ExecOutcome)
 open BeamcProofs.Top.LiftFamilySites
@@ -169,7 +169,7 @@ theorem placed_try {op : Nat} {instruction : LiftGuard.SourceInstruction}
 theorem uncaught_outcome {linkedEntry : State World} {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
     (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
-    (exported : ExportedEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (exported : TabledEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (_entryAgree : StatesAgree core lifted entry linkedEntry)
     (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (fetched : folded.fetch s.frame.point = some instruction) (family : instrFamily instruction = .try)

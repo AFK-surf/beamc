@@ -36,16 +36,24 @@ structure CleanEntry (entry : State World) : Prop where
 theorem cleanEntry_initial (point : Point) (process : Process World) (args : List FullVal) :
     CleanEntry (State.initial point process args) := ⟨rfl, rfl, rfl⟩
 
-/-- The entry stands at the start of an exported function. A clean state can stand anywhere else, and then its
-registers need not have the types the lifter found there. -/
-def ExportedEntry (folded : LiftGuard.SourceProgram) (entry : State World) : Prop :=
-  ∃ f a, folded.tables.exports entry.frame.point.modAtom f a = .function entry.frame.point.pc
+/-- The entry stands where a table of the program names a function: an exported function (a booted call) or a local
+fun (a process started at a closure). A clean state can stand anywhere else, and then its registers need not have the
+types the lifter found there. -/
+def TabledEntry (folded : LiftGuard.SourceProgram) (entry : State World) : Prop :=
+  (∃ f a, folded.tables.exports entry.frame.point.modAtom f a = .function entry.frame.point.pc) ∨
+    ∃ i e, folded.tables.funs entry.frame.point.modAtom i = some e ∧ e.pc = entry.frame.point.pc
 
 /-- A booted call (`SourceBoot`) starts at an exported function; folding closure tails keeps the exports. -/
-theorem exportedEntry_boot {core : ssa.SsaProgram} (real : RealLift core) {modAtom funAtom pc : Nat}
+theorem tabledEntry_boot {core : ssa.SsaProgram} (real : RealLift core) {modAtom funAtom pc : Nat}
     {process : Process World} {args : List FullVal}
     (exported : real.canonical.tables.exports modAtom funAtom args.length = .function pc) :
-    ExportedEntry real.folded (State.initial ⟨modAtom, pc⟩ process args) := ⟨funAtom, args.length, exported⟩
+    TabledEntry real.folded (State.initial ⟨modAtom, pc⟩ process args) :=
+  .inl ⟨funAtom, args.length, exported⟩
+
+/-- A process started at a local fun of the program starts at an entry of the fun table. -/
+theorem tabledEntry_local {folded : LiftGuard.SourceProgram} {modAtom index : Nat} {e : LocalFunEntry}
+    {process : Process World} {args : List FullVal} (found : folded.tables.funs modAtom index = some e) :
+    TabledEntry folded (State.initial ⟨modAtom, e.pc⟩ process args) := .inr ⟨index, e, found, rfl⟩
 
 /-- `CAUGHT-AT-HEAD` holds at a clean entry. -/
 theorem CleanEntry.caughtInv {entry : State World} (clean : CleanEntry entry)

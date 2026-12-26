@@ -135,12 +135,14 @@ def NativeMachEvConclAt {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend
     (∀ {t m owed}, outer.related t m owed → t.world = m.proc.world)
 
 /-- `NativeMachEvConclAt` with its instance named: what `NativeMachEvConclAt` says of some instance, said of
-`i`. The x86-64 hop proves it at the instance of the validated encoding (`nativeMachEv_x86_enc`), which the CUT build's
+`i`, and the same of the other starts `Start` (`BOOT-CLOSURE`: a process that starts at a local fun, which no
+exported call names). The x86-64 hop proves it at the instance of the validated encoding (`nativeMachEv_x86_enc`), which the CUT build's
 second hop is asked at (`SelHopX86`). -/
 def NativeMachEvConclFor {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (target : BeamcCore.Opt.Target) (st : Stages)
     (img obj : Image) (bootRet : BitVec 64) (literals : ConstArea)
-    (i : MachEvInst) (G : MachEvInst → MachEv.State World → Prop) : Prop :=
+    (i : MachEvInst) (G : MachEvInst → MachEv.State World → Prop)
+    (Start : Nat → List FullVal → Process World → EventState isa.St World → Prop) : Prop :=
   InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
     i.prog.literals = literals ∧
     -- the instance is a program the object describes (`ProgOfImage`: its return points' rows are
@@ -158,6 +160,9 @@ def NativeMachEvConclFor {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacken
         call.entry lowered = some point →
         SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
+    -- any other start of the runtime (`Start g args process native`: the native state enters function `g`)
+    (∀ g args process native, Start g args process native →
+      ∃ s0, outer.related native s0 [] ∧ MachBootAt i g args process s0) ∧
     -- local progress
     (∀ {t m owed}, outer.related t m owed →
       G i m →
@@ -180,8 +185,11 @@ theorem NativeMachEvConclFor.at {World : Type} {isa : Spec.Mach.LTS} {reds : Red
     {model : NativeModel isa.St World} {target : BeamcCore.Opt.Target} {st : Stages}
     {img obj : Image} {bootRet : BitVec 64} {literals : ConstArea} {i : MachEvInst}
     {G : MachEvInst → MachEv.State World → Prop}
-    (h : NativeMachEvConclFor isa reds model target st img obj bootRet literals i G) :
-    NativeMachEvConclAt isa reds model target st img obj bootRet literals G := ⟨i, h⟩
+    {Start : Nat → List FullVal → Process World → EventState isa.St World → Prop}
+    (h : NativeMachEvConclFor isa reds model target st img obj bootRet literals i G Start) :
+    NativeMachEvConclAt isa reds model target st img obj bootRet literals G :=
+  let ⟨inst, ret, lits, progOf, sees, outer, boot, _, progress, worlds⟩ := h
+  ⟨i, inst, ret, lits, progOf, sees, outer, boot, progress, worlds⟩
 
 /-- The conclusion under a guard gives it under a stronger one: the instance, the relation and the
 boot clause are the same. -/

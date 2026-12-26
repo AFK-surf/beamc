@@ -120,7 +120,7 @@ def WaitsAll : Prop :=
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
     Setting runtime core real lifted folded → ProgramShape real.beam →
-    LiftVisibleExports.BifFirstExactN real.link real.link.names → CleanEntry entry → ExportedEntry folded entry →
+    LiftVisibleExports.BifFirstExactN real.link real.link.names → CleanEntry entry → TabledEntry folded entry →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
     ∃ waiting, WaitsCovered runtime core folded lifted entry linkedEntry waiting
@@ -239,20 +239,19 @@ end
 
 /-! ## `CoverageAll` -/
 
-/-- **`CoverageAll` from the open families, the entry and the waiting pairs.** -/
-theorem coverageAll_of_rest (sites : ∀ fam ∈ openFamilies, FamilySites fam)
-    (stops : ∀ fam ∈ openFamilies, FamilyStops fam) (entries : EntryAgreeAll) (waits : WaitsAll) : CoverageAll := by
-  intro World runtime core _ real lifted folded setting shape bifs input projected call process start s boot entry
-    safe
-  obtain ⟨prefixEvents, landed, prefixSteps, quiet, agreement⟩ :=
-    entries runtime core real lifted folded setting shape bifs input projected call process start s boot entry safe
-  have clean : CleanEntry start := by
-    obtain ⟨_, _, rfl⟩ := boot
-    exact cleanEntry_initial _ _ _
-  have exported : ExportedEntry folded start := by
-    obtain ⟨_, exports, rfl⟩ := boot
-    rw [setting.fold]
-    exact exportedEntry_boot real exports
+/-- **The coverage from one entry**: any clean entry at a function of the tables, once the target reaches, silently, a
+state that agrees with it. -/
+theorem coverage_of_entry (sites : ∀ fam ∈ openFamilies, FamilySites fam)
+    (stops : ∀ fam ∈ openFamilies, FamilyStops fam) (waits : WaitsAll) {World : Type} {runtime : Runtime World}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
+    {folded : LiftGuard.SourceProgram} (setting : Setting runtime core real lifted folded)
+    (shape : ProgramShape real.beam) (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    {start booted landed : State World} {prefixEvents : Trace} (clean : CleanEntry start)
+    (exported : TabledEntry folded start) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) start)
+    (prefixSteps : Steps (LiftSsaExt.step runtime lifted) booted prefixEvents landed)
+    (quiet : eraseInternalEvents prefixEvents = [])
+    (agreement : LiftMixed.StatesAgree core lifted start landed) :
+    ∃ rc : LiftResumable.ResumableCoverage core runtime folded lifted, rc.Entry start booted := by
   obtain ⟨waiting, waited⟩ :=
     waits runtime core real lifted folded start landed setting shape bifs clean exported safe agreement
   have covered : JoinedCovered runtime core folded lifted start landed
@@ -278,5 +277,21 @@ theorem coverageAll_of_rest (sites : ∀ fam ∈ openFamilies, FamilySites fam)
       .inr (waited.suspends s t sourceWait atEnd resumed events setup raw reached targetReached joins blocked run
         last) }
   exact ⟨resumableOf prefixSteps quiet covered, ⟨[], .refl _⟩, Or.inr ⟨rfl, rfl⟩⟩
+
+/-- **`CoverageAll` from the open families, the entry and the waiting pairs.** -/
+theorem coverageAll_of_rest (sites : ∀ fam ∈ openFamilies, FamilySites fam)
+    (stops : ∀ fam ∈ openFamilies, FamilyStops fam) (entries : EntryAgreeAll) (waits : WaitsAll) : CoverageAll := by
+  intro World runtime core _ real lifted folded setting shape bifs input projected call process start s boot entry
+    safe
+  obtain ⟨prefixEvents, landed, prefixSteps, quiet, agreement⟩ :=
+    entries runtime core real lifted folded setting shape bifs input projected call process start s boot entry safe
+  have clean : CleanEntry start := by
+    obtain ⟨_, _, rfl⟩ := boot
+    exact cleanEntry_initial _ _ _
+  have exported : TabledEntry folded start := by
+    obtain ⟨_, exports, rfl⟩ := boot
+    rw [setting.fold]
+    exact tabledEntry_boot real exports
+  exact coverage_of_entry sites stops waits setting shape bifs clean exported safe prefixSteps quiet agreement
 
 end BeamcProofs.Top.LiftCoverageRest

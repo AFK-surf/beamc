@@ -24,7 +24,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
-open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry placed_immediates placed_layout)
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry TabledEntry placed_immediates placed_layout)
 open BeamcProofs.Top.LiftFamilySites
 open BeamcProofs.Top.LiftOpcodeStops
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
@@ -43,7 +43,7 @@ structure PlacedImage {World : Type} (runtime : Runtime World) (core : ssa.SsaPr
   /-- The runtime's BIF table (TCB row `R-RT-BIFTABLE`). -/
   bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names
   clean : CleanEntry entry
-  exported : ExportedEntry folded entry
+  exported : TabledEntry folded entry
   safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry
   reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s
   agree : StatesAgree core lifted s t

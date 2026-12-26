@@ -69,6 +69,13 @@ theorem entry_eq (call : BeamcProofs.Opt.FullPassSound.ExportedCall) : call.entr
   rw [CodeExt.exports_eq s.twinProgs hT hU]
 
 include hU extNone in
+/-- The entry of a local fun of `U` lies in no chain interior. -/
+theorem local_safe {m i : Nat} {e : FullMachine.LocalFunEntry} (found : UU.funs m i = some e) :
+    ∀ c, ChainsExt.chainsOf s hT ff runtime c → ¬ c.Interior ⟨m, e.pc⟩ := fun c hc hint =>
+  (ReachExt.entries_good (s := s) (hT := hT) (ff := ff) (runtime := runtime) hU extNone).funs _ _ _ found
+    ⟨c, hc, hint⟩
+
+include hU extNone in
 /-- An exported entry of `U` lies in no chain interior. -/
 theorem entry_safe : ∀ c, ChainsExt.chainsOf s hT ff runtime c →
     ∀ (call : BeamcProofs.Opt.FullPassSound.ExportedCall) pt, call.entry UU = some pt → ¬ c.Interior pt := by
@@ -86,9 +93,9 @@ theorem entry_safe : ∀ c, ChainsExt.chainsOf s hT ff runtime c →
 include s hT hU ff nh hverify hd ids exportArity extNone in
 /-- **`T ⊑ U`** on `programExt`. -/
 theorem split_stage_ext :
-    BeamcProofs.Top.StageResumable runtime external funIndex (replaceFunction p sl u) (replaceFunction p sl g) := by
+    BeamcProofs.Top.StageEntered runtime external funIndex (replaceFunction p sl u) (replaceFunction p sl g) := by
   have code := splitCodeExt s hT hU ff nh hverify hd ids exportArity extNone runtime
-  refine ⟨UU, TT, hU, hT, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨UU, TT, hU, hT, ?_, ?_, ?_, ?_⟩, UU, TT, hU, hT, ?_, ?_⟩
   · have tU := hU
     have tT := hT
     rw [programExt_eq_with] at tU tT
@@ -97,11 +104,18 @@ theorem split_stage_ext :
   · rw [CodeExt.funs_eq s.twinProgs hT hU]
   · intro call
     rw [entry_eq s hT hU]
-  · intro call process sU sT _ valid hs ht
+  · intro call process sU sT _ _ hs ht
     rw [entry_eq s hT hU, hs] at ht
     cases Option.some.inj ht
     intro safe
-    exact ⟨StepExt.splitHop code (entry_safe s hT hU ff extNone runtime) call process sU valid hs safe⟩
+    exact ⟨StepExt.splitHop code sU process call.args
+      (fun c hc => entry_safe s hT hU ff extNone runtime c hc call sU hs) safe⟩
+  · rw [CodeExt.funs_eq s.twinProgs hT hU]
+  · intro m i eU eT process args hs ht
+    rw [CodeExt.funs_eq s.twinProgs hT hU, hs] at ht
+    cases Option.some.inj ht
+    intro safe
+    exact ⟨StepExt.splitHop code ⟨m, eU.pc⟩ process args (local_safe s hT hU ff extNone runtime hs) safe⟩
 end
 
 /-- **`split_wide_ops` is a resumable stage on `programExt`**: the program with the split function
@@ -117,7 +131,7 @@ theorem wide_stage_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
       id.val = u.id.val → a = f.param_types.val.length)
     (outside : LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
     {World : Type} (runtime : Runtime World) :
-    BeamcProofs.Top.StageResumable runtime external funIndex p (replaceFunction p sl g) := by
+    BeamcProofs.Top.StageEntered runtime external funIndex p (replaceFunction p sl g) := by
   have umod : u.mod_atom = f.mod_atom := by rw [s.uShape]
   have extNone : ∀ n a pc, external u.mod_atom.val n a = .function pc → False :=
     fun n a pc h => outside n a pc (by rw [← umod]; exact h)
