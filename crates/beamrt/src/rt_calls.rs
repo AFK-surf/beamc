@@ -73,6 +73,10 @@ pub(crate) fn happened(pid: u64, event: impl FnOnce() -> Event) {
 
 /// A term as text: a collection moves terms, so words are no way to compare them.
 pub(crate) fn show(t: Eterm) -> String {
+    // (The decimal digits of a very wide integer take a debug build seconds: its limbs.)
+    if let Some(int) = t.is_bignum().then(|| crate::bignum::Int::from_term(t)).flatten().filter(|int| int.mag.len() > 2_000) {
+        return format!("{}{:x?}", if int.neg { "-" } else { "" }, int.mag);
+    }
     String::from_utf8_lossy(&bif::display_bytes(t)).into_owned()
 }
 

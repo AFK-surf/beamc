@@ -7910,6 +7910,11 @@ mod tests {
                 ("keyfind", 3) => vec![Eterm::small(7), Eterm::small(1), Eterm::NIL],
                 ("length", 1) => vec![Eterm::NIL],
                 ("integer_to_list", 1) => vec![crate::atom::atom("not_an_integer")],
+                ("--", 2) => vec![Eterm::NIL, Eterm::NIL],
+                ("bsl" | "bsr" | "div", 2) => vec![Eterm::small(12), Eterm::small(2)],
+                ("merge", 2) => vec![crate::atom::atom("not_a_map"), Eterm::NIL],
+                ("keymember", 3) => vec![Eterm::small(7), Eterm::small(1), Eterm::NIL],
+                ("binary_to_list" | "list_to_binary", 1) => vec![crate::atom::atom("no_bytes")],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)

@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 41;
+pub const ADMITTED_COUNT: usize = 49;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -197,6 +197,27 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
         collects: true, suspends: true, may_exit: true, fetch_local: true },
     // The decimal digits; of a large integer in steps (`b_integer_to_list`, `bignum::to_list`).
     Admitted { module: "erlang", function: "integer_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The left list without the first equal element for each of the right one's (`b_subtract`).
+    Admitted { module: "erlang", function: "--", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The shifts (`b_bsl`, `b_bsr`) and the quotient (`b_div`); of large integers in steps (`bignum::arithmetic`).
+    Admitted { module: "erlang", function: "bsl", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "bsr", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "div", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The pairs of both maps, the right one's where a key is in both (`b_maps_merge`).
+    Admitted { module: "maps", function: "merge", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // Whether `lists:keyfind/3` finds a tuple (`b_keymember`).
+    Admitted { module: "lists", function: "keymember", arity: 3, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // Bytes to a list and back (`b_binary_to_list`, `b_list_to_binary`).
+    Admitted { module: "erlang", function: "binary_to_list", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "list_to_binary", arity: 1, footprint: 0,
         collects: true, suspends: true, may_exit: true, fetch_local: true },
 ];
 
