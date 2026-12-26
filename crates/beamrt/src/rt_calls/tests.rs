@@ -1523,9 +1523,11 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
 /// A value that `persistent_term:get/1` hands out is the stored words themselves. Here another thread replaces and
 /// erases them all the time, also while the process asks and while it collects: what the process holds stays word
 /// for word where it was until it collects, and equal after that.
+/// It goes on until a change came during a get and during a collection: the other thread may wait for a processor.
 #[test]
 fn a_borrowed_term_stays_while_another_replaces_it() {
     const ROUNDS: usize = 600;
+    const LONGEST: std::time::Duration = std::time::Duration::from_secs(60);
     const HELD: usize = 6;
     in_a_process_alone("rt_calls::tests::a_borrowed_term_stays_while_another_replaces_it", |p| {
         bif::link_all_bif_families();
@@ -1574,7 +1576,13 @@ fn a_borrowed_term_stays_while_another_replaces_it() {
             let _over = Over(allowed);
             let differ = |a: &AtomicUsize, b: &AtomicUsize| a.load(Ordering::SeqCst) != b.load(Ordering::SeqCst);
             let meanwhile = || usize::from(differ(begun_before, begun_after) || differ(changed_before, changed_after));
-            for r in 0..ROUNDS {
+            let start = std::time::Instant::now();
+            for r in 0.. {
+                let all = in_get > 0 && in_collection > 0 && answers.len() == stored.len() && moved > 0;
+                if r >= ROUNDS && (all || start.elapsed() > LONGEST) {
+                    println!("{r} rounds in {:?}", start.elapsed());
+                    break;
+                }
                 allowed.fetch_add(3, Ordering::SeqCst);
                 let answer = Eterm(call(p, beamrt_call_bif_direct as *const (), [get, key.0, 0, 0]));
                 in_get += meanwhile();
@@ -1603,7 +1611,8 @@ fn a_borrowed_term_stays_while_another_replaces_it() {
                     // Full, so that a word is enough to collect. (Asking for more than is free grows the heap each time.)
                     let top = p.ctx.heap_top();
                     p.ctx.set_heap_limit(top);
-                    allowed.fetch_add(8, Ordering::SeqCst);
+                    // 21 in four rounds, no multiple of 5, or the same gets would find the same terms each time.
+                    allowed.fetch_add(9, Ordering::SeqCst);
                     call(p, beamrt_gc_alloc_thunk as *const (), [1, 0, 0]);
                     in_collection += meanwhile();
                     moved += slots.iter().zip(before).filter(|(slot, before)| p.dict.get(**slot) != *before).count();
