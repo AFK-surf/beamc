@@ -249,6 +249,8 @@ structure SrcRet (runtime : Runtime World) (code : FullSsa.Program) (entry : Lis
   val : ∀ d, verifierDestinations ins = [d] → ∃ v, σ'.frame.regs = σ.frame.regs.write (slot entry d) v ∧
     ∀ dst dest msg reds, ins = .Send dst dest msg reds → σ.frame.regs (slot entry msg) = some v
   safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) σ'
+  /-- `GetException` takes the exception the frame holds; any other row leaves it. -/
+  caught : σ'.frame.caught = BeamcProofs.CertCheck.CaughtLink.caughtAfter ins σ.frame.caught
 
 /-- `Ok` at a barrier's row covers the barrier's epoch. -/
 theorem epochOk_at {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}

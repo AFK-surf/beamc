@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.CalleeStep
 import BeamcProofs.RouteB.Checker.MacroEnds
 import BeamcProofs.CertCheck.WorldAhead
+import BeamcProofs.CertCheck.CaughtLink
 
 /-!
 # The stack relation of a running machine (WHOLE-STACK, CUT-P-ENDS; LV)
@@ -9,7 +10,8 @@ import BeamcProofs.CertCheck.WorldAhead
 the source (`WorldAhead.Ahead`, CUT-WORLD-AHEAD: it reads no frame, so a pop needs nothing for it), the running
 function returning what its caller expects (`CutWhole.RetChain`), the source with no handler in any frame
 (`CutUnwindEntry.NoHandlers`: the source walk refuses a call with one, so a raise ends the
-run). It is what `wholeChecked`'s
+run), and what the source's frame holds of a caught exception being what the machine has pending
+(`CaughtLink.CaughtLink`). It is what `wholeChecked`'s
 `Stack` is to be: a related state then never ends other than at an exit
 (`endsAtRunning_stackR`, `CutWhole.EndsAtRunningW`).
 -/
@@ -33,7 +35,7 @@ def StackR (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv
   (σt.outcome = .running ∧ σt.proc.pendingExit = none) ∧
     StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs σt ∧
     BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σs σt ∧ RetChain P ks σt.func ∧
-    NoHandlers σs
+    NoHandlers σs ∧ BeamcProofs.CertCheck.CaughtLink.CaughtLink P.arch mabi P.prog σs σt
 
 /-- A step into a running state carries `StackR` with `StackK`, the relation of the worlds and `RetChain`. -/
 theorem StackR.step (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
@@ -43,9 +45,9 @@ theorem StackR.step (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime σt tr σt') (run : σt'.outcome = .running)
     (k : StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks' σs' σt')
     (a : BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σs' σt') (rc : RetChain P ks' σt'.func)
-    (nh : NoHandlers σs') :
+    (nh : NoHandlers σs') (cl : BeamcProofs.CertCheck.CaughtLink.CaughtLink P.arch mabi P.prog σs' σt') :
     StackR P mabi R row ks' σs' σt' :=
-  ⟨⟨run, noPending_step keep noPeek e h.1.2⟩, k, a, rc, nh⟩
+  ⟨⟨run, noPending_step keep noPeek e h.1.2⟩, k, a, rc, nh, cl⟩
 
 /-- **`EndsAtRunningW` at the stack relation**: no related state other than an exit ends. -/
 theorem endsAtRunning_stackR
