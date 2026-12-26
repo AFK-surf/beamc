@@ -247,16 +247,29 @@ theorem tailRes_mfa {W : SegCalls} {c : BeamcProofs.CertCheck.SegprodTrace.Call 
   exact (BeamcProofs.RouteB.E2.one_op_tailRes h.2.1 e).1
 
 /-- **The walk at a step a tail resolver call pushed after its `Barrier`** (its `Float`, its
-`End Return`; LV 12-22): the result is still in `x_regs[0]`, the return register holds
-`beamc_xret`. -/
+`End Return`; LV 12-22): the return register holds the resolver's answer, `beamc_xret` with the result still in
+`x_regs[0]`, or an exported function's x-entry. -/
 def TailStep (W : SegCalls) (ci : Std.Usize) (y : BeamcProofs.RouteB.Checker.Walk.WState) : Prop :=
   ∃ c, W.C ci y.2.2.1.step.val = some c ∧ TailRes W c ∧ c.pB.steps.val.length < y.2.2.1.step.val
+
+/-- **The word a tail resolver's call returns, as the walk reads it** (its `End Return` names one). The resolver ran a
+builtin (it answered `beamc_xret`): the result, in `x_regs[0]`. It found an export: nothing is returned here, the jump
+enters that function, and the walk reads a term that stands for no value of the run (`[]`); `x_regs[0]` is the
+function's first argument then, or no term where it takes none. -/
+def tailResult (X : CutCtx World) (σ : BeamcProofs.Sim.MachEv.State World) : BitVec 64 :=
+  if σ.m.regs X.arch.retReg = X.prog.xret then BeamcProofs.Sim.MachEv.ctxWord X.mabi σ (.xReg 0)
+  else BitVec.ofNat 64 termNil.toNat
+
+/-- Where the resolver ran a builtin it is the result. -/
+theorem tailResult_xret {X : CutCtx World} {σ : BeamcProofs.Sim.MachEv.State World}
+    (h : σ.m.regs X.arch.retReg = X.prog.xret) :
+    tailResult X σ = BeamcProofs.Sim.MachEv.ctxWord X.mabi σ (.xReg 0) := if_pos h
 
 /-- `σ` with the resolver's result in the return register, as `TailJmpInd` to `beamc_xret` puts
 it (`MachEv.xret`'s `RetPost` on `s.m.set retReg (ctxWord abi s (.xReg 0))`). -/
 def resultIn (X : CutCtx World) (σ : BeamcProofs.Sim.MachEv.State World) :
     BeamcProofs.Sim.MachEv.State World :=
-  { σ with m := σ.m.set X.arch.retReg (BeamcProofs.Sim.MachEv.ctxWord X.mabi σ (.xReg 0)) }
+  { σ with m := σ.m.set X.arch.retReg (tailResult X σ) }
 
 open Classical in
 /-- **The machine as the walk reads it** (LV 12-22): `σ` itself, but at a tail resolver's `Float` /
