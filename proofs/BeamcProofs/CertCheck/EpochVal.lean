@@ -21,7 +21,7 @@ open BeamcProofs.SsaSym (Env)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.YoungBelowHeap0
 open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal applyWrites RegHolds FlagState)
-open BeamcProofs.RouteB.Cut.Word (ValSem EnvSide AliveLive LitFlag)
+open BeamcProofs.RouteB.Cut.Word (ValSem EnvSide EnvSpan AliveLive LitFlag)
 open BeamcProofs.RouteB.Cut.Wexpand (SrcFreshNone)
 open BeamcProofs.CertCheck.CutWalk (EndFacts)
 
@@ -38,6 +38,7 @@ structure RecOf (psT : P) (st : certcheck_mach.MState) (q : P) : Prop where
     certcheck_mach.path_check.alive_at psT st.epoch = ok alv
   now : st.epoch = q.epoch → HeapRec st q.mem.val q.heap q.heap0 q.room
   past : st.epoch ≠ q.epoch → ∀ p ∈ q.past.val, p.epoch = st.epoch → HeapRec st p.mem.val p.heap p.heap0 p.room
+  gcs : ∀ g ∈ psT.gc_epochs.val, g ∈ q.gc_epochs.val
 
 /-- **What the machine owes at the heap register**: its word is aligned, and the machine's view reads its memory from
 `yl` (where the epoch's allocations begin) up to it. -/
@@ -91,7 +92,7 @@ theorem epochAt_of {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {V : E
     (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st E ρ φ)
     (srt : BeamcProofs.CertCheck.SubstState.Below (ar, st)) (bm : BeamcProofs.CertCheck.SegStep.BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length) (fF : EndFacts f S a) {E' : WEnv}
-    (pv : PathVal (wArena a) E' ρ') (hep : E'.epoch = st.epoch.val) (vs : ValSem f V a E') (es : EnvSide S V E')
+    (pv : PathVal (wArena a) E' ρ') (hep : E'.epoch = st.epoch.val) (vs : ValSem f V a E') (es : EnvSpan S V psT.gc_epochs.val E')
     (al : AliveLive a psT st.epoch E')
     (one : ∀ p ∈ psT.lits.v.val, BeamcProofs.RouteB.Checker.MachInv.LitTrue ρ' p.1.val p.2 ∧
       LitFlag (wArena a) ρ' p.1.val)
@@ -121,9 +122,20 @@ theorem epochAt_of {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {V : E
       ptr := es.ptr
       cmp := BeamcProofs.RouteB.E2.TermCmp.cmpLaw_of_viewCmp rfl }
   refine ⟨Ew, ⟨pvw, vsw, trim_le, fun lits alv hl ha seed hseed ar0 arW u w work work1 h ne pre nov x hx => ?_,
+    fun lits alv hl ha y hy ar0 arW u w work work1 h ne pre nov x hx => ?_,
     fun e => regionOK_of hc srt bm rb old hM H (r.now e),
     fun ne p hp e => regionOK_of hc srt bm rb old hM H (r.past ne p hp e)⟩, rfl, le⟩
-  have el := r.lits lits hl
+  all_goals have el := r.lits lits hl
+  swap
+  · obtain ⟨s, hs, h'⟩ := BeamcProofs.RouteB.Cut.Wexpand.wexpand_eq h
+    have esy := (es.sub r.gcs).at_ (y := y.val) (by rw [hep]; exact hy)
+    have vsy : ValSem f V a { E' with epoch := y.val } := ⟨vs.sem, vs.typed, vs.denoteTyped⟩
+    refine BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vle
+      (BeamcProofs.RouteB.Cut.Wexpand.wexpand_from_at (BeamcProofs.RouteB.Cut.Word.pathVal_epoch pv y.val)
+        fF.1.2.2.2.1 fF.1.2.2.1 vsy esy fF.2.2.2.2 src rfl (fun p hp => (one p (el ▸ hp)).1)
+        (fun p hp => (one p (el ▸ hp)).2) (fun p hp => by rw [hs] at hp; cases hp) (fun z hz _ _ => ?_) h' ne pre
+        nov hx)
+    exact (al alv (r.alive alv ha) z (by rw [BeamcProofs.Ssa.deref_val] at hz; exact hz)).1
   refine BeamcProofs.RouteB.Cut.Wexpand.wexpand_from_at pvw fF.1.2.2.2.1 fF.1.2.2.1 vsw esw fF.2.2.2.2 src
     (show Ew.epoch = st.epoch.val from hep) (fun p hp => (one p (el ▸ hp)).1) (fun p hp => (one p (el ▸ hp)).2)
     hseed (fun y hy _ _ => ?_) h ne pre nov hx

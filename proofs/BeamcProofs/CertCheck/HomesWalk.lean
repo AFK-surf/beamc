@@ -442,7 +442,7 @@ theorem iter_fixed (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         exact ⟨e.1.symm, e.2.1.symm⟩
     obtain ⟨rfl, rfl⟩ := fin
-    obtain ⟨e21, t, z, rfl⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
+    obtain ⟨e21, t, z, tm, rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape hb
     subst e21
     exact step_fixed (substS R hs).1.1
   case h_6 hk =>

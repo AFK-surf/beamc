@@ -58,6 +58,7 @@ structure RecAt (psT : certcheck_mach.path_check.P) (st : certcheck_mach.MState)
   lits : ∀ ls, certcheck_mach.path_check.lits_at q st.epoch = ok ls → ls.v.val = psT.lits.v.val
   alive : ∀ alv, certcheck_mach.path_check.alive_at q st.epoch = ok alv →
     certcheck_mach.path_check.alive_at psT st.epoch = ok alv
+  gcs : ∀ g ∈ psT.gc_epochs.val, g ∈ q.gc_epochs.val
 
 /-- **A src walk's record at a barrier.** -/
 theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
@@ -102,7 +103,8 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
     · exact (later_of_collected c he2).1
   obtain ⟨le2, ⟨nm, em, fm⟩, -⟩ := l1.trans lat
   obtain ⟨le3, -, np, ep, fp⟩ := lat
-  refine ⟨fun m hm hle => ?_, fun p hp he => ?_, ?_, by rw [hqs]; exact srcStart_seed hs, hlits.1, hlits.2.2⟩
+  refine ⟨fun m hm hle => ?_, fun p hp he => ?_, ?_, by rw [hqs]; exact srcStart_seed hs, hlits.1, hlits.2.2,
+    gcs_sub R ht hy hs (congrArg Prod.fst hq)⟩
   · rw [hqm, mE, em] at hm
     rcases List.mem_append.mp hm with hm | hm
     · exact hm
@@ -142,7 +144,7 @@ theorem recAt_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : St
 /-- `RecAt` as `epochAt_of` asks it. -/
 theorem RecAt.of {psT q : certcheck_mach.path_check.P} {st : certcheck_mach.MState} (h : RecAt psT st q) :
     BeamcProofs.CertCheck.MovedWords.RecOf psT st q :=
-  ⟨h.lits, h.alive, fun e => absurd h.later (by rw [e]; exact Nat.lt_irrefl _), fun _ => h.closed⟩
+  ⟨h.lits, h.alive, fun e => absurd h.later (by rw [e]; exact Nat.lt_irrefl _), fun _ => h.closed, h.gcs⟩
 
 /-- **The heap register at a stop of the target walk**: in its arena, above the epoch's allocation base, the ABI's. -/
 theorem kept_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize}
@@ -224,7 +226,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st)) (fa : Facts ar) (pre : ar.nodes.val <+: a.nodes.val)
     (fF : EndFacts X.f X.linked a)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
-    (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
+    (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSpan X.linked Es psT.gc_epochs.val E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val,
         ((wArena ar)[u.val]?.any isValueNode) = true → E.live u.val)
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
@@ -249,7 +251,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     coh_extend_val (q := psT) (ep := st.epoch) (lits := psT.lits) pre kids kids' wf' fF.2.2.1 envT hc.pv hE
       (fun j t v hj hv => link j t v hj (by rw [evn] at hv; exact hv))
       (fun w v hr => termL w v (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr)) lt
-      (fun p hp => ll p hp ar ⟨List.prefix_refl _, id⟩ fa.2.2.1 fa.2.2.2.1 fa.1) lb es
+      (fun p hp => ll p hp ar ⟨List.prefix_refl _, id⟩ fa.2.2.1 fa.2.2.2.1 fa.1) lb es.toEnvSide
       (fun alv ha u hu => ⟨aliveLt alv ha u hu, hlv alv ha u hu⟩) hc.fv
   refine ⟨E, E', ρ, ρ', φ, hP, hc, old, by rw [view']; exact vw, fun alv ls ha hls => ?_, ?_⟩
   rotate_left
@@ -258,7 +260,8 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       simp only [BeamcProofs.SsaSym.Ext.absArena, List.length_map, BeamcProofs.SsaSym.NONE]
       have := fF.2.1; omega
     obtain ⟨M, hM, -⟩ := hc.hm.mem
-    obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv' hep' vs es' al'
+    obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv' hep' vs
+      ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩ al'
       (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old (by rw [view']; exact vw) memAt' hM src top rc.of
     exact BeamcProofs.CertCheck.MovedWords.movedIsSound_of (mvi M (by rw [← ema]; exact hM)) fF.1.2.2.1 bd
       fF.1.2.2.2.1 hEw (by rw [vw']; exact BeamcProofs.Sim.HeapView.Le.refl _)

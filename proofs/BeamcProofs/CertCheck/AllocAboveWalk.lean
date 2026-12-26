@@ -222,7 +222,7 @@ theorem iter_heap0 (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Segment)
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         exact ⟨e.1.symm, e.2.1.symm⟩
     obtain ⟨rfl, rfl⟩ := fin
-    obtain ⟨-, t, z, rfl⟩ := branchFacts_shape hb
+    obtain ⟨-, t, z, tm, rfl, -⟩ := branchFacts_shape hb
     exact .inl (sameAlloc_of_step (substS R hs).1.1)
   case h_6 hk =>
     -- Join

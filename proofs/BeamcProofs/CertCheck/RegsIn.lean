@@ -1256,7 +1256,7 @@ theorem iter_ks (P : Nat → Prop) (R : Reads) (s : opt_verify.seg.Segment) (cho
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         exact ⟨e.1.symm, e.2.1.symm⟩
     obtain ⟨rfl, rfl⟩ := fin
-    obtain ⟨rfl, t, z, rfl⟩ := branchFacts_shape hb
+    obtain ⟨rfl, t, z, tm, rfl, -⟩ := branchFacts_shape hb
     exact ks_trans (ks_subst P R hs) (ks_same ⟨List.prefix_refl _, id⟩ rfl rfl)
   case h_6 hk =>
     -- Join

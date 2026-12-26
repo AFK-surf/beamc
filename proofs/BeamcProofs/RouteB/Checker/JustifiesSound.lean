@@ -276,19 +276,22 @@ theorem EpochOk.run {S : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {V : 
     ∃ (E : WEnv) (ρ : Nat → BitVec 64), EpochRun f V a ps ep E ρ ∧ (E.valNode i).isSome := by
   obtain ⟨E, ρ, pv, hep, vs, es, al, now, ent, cmp⟩ := h
   have pv' : PathVal (wArena a) (fillVal V a E) ρ := fillVal_pathVal pv
-  have es' : EnvSide S V (fillVal V a E) := es.keep rfl rfl rfl rfl fun _ _ h => h
+  have es' : EnvSpan S V ps.gc_epochs.val (fillVal V a E) := es.keep rfl rfl rfl rfl fun _ _ h => h
   refine ⟨fillVal V a E, ρ,
     { path := pv', epoch := hep, sem := fillVal_valSem vs, now := fun nw hn => ?_,
       lit := fun st l p e => ⟨(ent st l p e).1, (ent st l p e).2.1⟩, entries := fun pre hpre => ?_,
-      facts := RunFacts.of_epoch pv' es' al lin cmp }, fillVal_isSome hi⟩
+      facts := RunFacts.of_epoch pv' es'.toEnvSide al lin cmp fun floor hf y h1 h2 nw hn g alive =>
+        wexpandSideAt_of (f := g) (pathVal_epoch pv' y.val) small nov
+          (es'.at_ (y := y.val) (by rw [show (fillVal V a E).epoch = ep.val from hep]; exact noGc_of_floor hf h1 h2)) lin src
+          rfl (now nw hn).2.2.2 alive }, fillVal_isSome hi⟩
   · obtain ⟨lt, ll, -, lf⟩ := now nw hn
-    exact ⟨lt, ll, wexpandSideAt_of pv' small nov es' lin src hep lf⟩
+    exact ⟨lt, ll, wexpandSideAt_of pv' small nov es'.toEnvSide lin src hep lf⟩
   · have key : ∀ p ∈ pre.v.val, LitTrue ρ p.1.val p.2 ∧ LiveSub E a p.1 ∧ p.1.val < a.nodes.val.length ∧
         LitFlag (wArena a) ρ p.1.val := fun p hp => by
       obtain ⟨st, e⟩ := hpre p hp
       exact ent st _ _ e
     exact ⟨fun p hp => (key p hp).1, fun p hp => (key p hp).2.1,
-      wexpandSideAt_of pv' small nov es' lin src hep fun p hp => (key p hp).2.2.2⟩
+      wexpandSideAt_of pv' small nov es'.toEnvSide lin src hep fun p hp => (key p hp).2.2.2⟩
 
 /-! ## The decision rule -/
 
