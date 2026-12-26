@@ -696,7 +696,7 @@ fn in_the_child(test: &str, run: impl FnOnce()) {
 }
 
 /// The exit reason of a compiled process that runs `body`: `normal` if the body returns.
-fn exit_reason_of(body: fn(&mut Process)) -> crate::heap::OwnedTerm {
+pub(crate) fn exit_reason_of(body: fn(&mut Process)) -> crate::heap::OwnedTerm {
     extern "C" fn entry(ctx: *mut ProcessCtx) -> u64 {
         let body = BODY.lock().unwrap().take().unwrap();
         let frame: [AtomicU64; 512] = core::array::from_fn(|i| AtomicU64::new(0x5aa5_0000 | i as u64));

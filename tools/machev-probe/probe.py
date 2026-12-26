@@ -33,11 +33,8 @@ SYMS = {
     "beamrt_apply_fun_thunk": "rt.ApplyFun",
     # C26 (U-RT-APPLYMFA-TERMS (2)): CallRt ApplyMfa, the dynamic M:F(Args) of CallApply /
     # TailCallApply (`beamrt_apply_mfa_thunk(ctx, M, F, Arity)`). ApplyMfaPacked and an ApplyFun of
-    # an export fun tail-jump into it: `Entry._stop` drops that second entry of the same call
-    # (for non-SPEC_ROWS, right before `snap()` after `purge_restores(rsp, r15)`; and as a fallback
-    # before `pending.setdefault`, "same call reached a second entry symbol": a pending call of the
-    # same ctx whose return slot is this one, any row), so an rt.ApplyMfa event is a compiled call
-    # of the thunk.
+    # an export fun jump into its twin `apply_mfa_or_arg_row`, which is not probed, so an rt.ApplyMfa
+    # event is a compiled call of the thunk.
     "beamrt_apply_mfa_thunk": "rt.ApplyMfa",
     # B1 (RT-BLOCKING-THUNK): CallRt RecvWait (`beamrt_recv_wait_thunk` -> the blocking_thunk!
     # `beamrt_recv_wait`, which re-runs `recv_wait_impl` after each BLOCK, the process switched out)

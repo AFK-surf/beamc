@@ -192,7 +192,7 @@ theorem applyMfa_answer {sig} {row : AbiRow} {s s' : State W} {tr : Trace} {src 
     obtain ⟨vm, vf, -, -, hs⟩ := hs
     split at hs
     · split at hs
-      · exact lift hs
+      · exact lift hs.2
       · exact .inr (.inl hs.2.2.1)
     · exact .inr (.inl hs.2.2.1)
 

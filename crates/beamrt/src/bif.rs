@@ -4910,6 +4910,21 @@ fn gated_bif(_: &mut Process, _: &[Eterm]) -> BifResult {
 /// observe distinct codegen-unit copies under optimization.
 static GATED_BIF: BifFn = gated_bif;
 
+/// The builtin `idx` of this image's index is not admitted by name (never so outside a certified image).
+pub(crate) fn is_gated(idx: usize) -> bool {
+    index().entries[idx].f as usize == GATED_BIF as usize
+}
+
+/// Ends a certified instance at the builtin `idx` unless it is admitted by name: a dynamic call of
+/// compiled code does not read the argument rows (`exports::resolve_mfa_by_name`, R-RT-BIF-GATE).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn gate_by_name(idx: usize) {
+    if is_gated(idx) {
+        let b = &index().entries[idx];
+        crate::fatal::gated("builtin", b.module, b.name, Some(b.arity.into()));
+    }
+}
+
 /// BIF index for `{M, F, A}` (atoms), used by compiled code through `beamrt_call_bif`.
 #[inline]
 pub fn lookup(m: Eterm, f: Eterm, arity: usize) -> Option<usize> {
