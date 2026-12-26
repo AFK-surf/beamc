@@ -286,14 +286,14 @@ theorem regSet_sameAlloc {st st' : MState} {r x : U32} (h : certcheck_mach.reg_s
 
 /-- `finish_barrier`'s write loop changes only registers and flags. -/
 theorem finishBarrierLoop2_sameAlloc {ws : alloc.vec.Vec opt_verify.seg.Write}
-    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {ok1 ok2 : Bool}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {ok1 : Bool}
     {j : Std.Usize}
-    (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st', ok2)) :
+    (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st')) :
     SameAlloc st st' := by
   unfold certcheck_mach.finish_barrier_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun x => SameAlloc st x.2.1)
-    (fun y => SameAlloc st y.2.1) ?_ ?_ _ _ ⟨rfl, rfl, rfl⟩ h
-  · rintro ⟨a, s, o, k⟩ x' hp step
+    (fun y => SameAlloc st y.2) ?_ ?_ _ _ ⟨rfl, rfl, rfl⟩ h
+  · rintro ⟨a, s, k⟩ x' hp step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
     rw [ite_eq_iff] at step
@@ -303,25 +303,20 @@ theorem finishBarrierLoop2_sameAlloc {ws : alloc.vec.Vec opt_verify.seg.Write}
       · peel_bind step as w
         peel_bind step as ⟨a1, v⟩
         change (Std.bind _ _) = _ at step
-        peel_bind step as ⟨s1, o2⟩ with hm
+        peel_bind step as s1 with hm
         peel_bind step as j1
         ok_inj step; subst step
         have g : SameAlloc s s1 := by
           split at hm
-          · peel_bind hm as s2 with hs2
-            ok_inj hm
-            obtain ⟨rfl, -⟩ := hm
-            exact regSet_sameAlloc hs2
-          · ok_inj hm
-            obtain ⟨rfl, -⟩ := hm
+          · exact regSet_sameAlloc hm
+          · ok_inj hm; subst hm
             exact ⟨rfl, rfl, rfl⟩
-          · ok_inj hm
-            obtain ⟨rfl, -⟩ := hm
+          · ok_inj hm; subst hm
             exact ⟨rfl, rfl, rfl⟩
         exact hp.trans g
       · simp at step
     · simp at step
-  · rintro ⟨a, s, o, k⟩ y hp step
+  · rintro ⟨a, s, k⟩ y hp step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
     rw [ite_eq_iff] at step
@@ -364,7 +359,8 @@ theorem finishBarrier_heap0 {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {s : opt_
         try simp only at h
         peel_bind h as st2 with hne
         peel_bind h
-        peel_bind h as ⟨ar2, st3, ok2⟩ with hl2
+        peel_bind h
+        peel_bind h as ⟨ar2, st3⟩ with hl2
         peel_bind h
         ok_inj h
         obtain ⟨-, -, rfl, -⟩ := h

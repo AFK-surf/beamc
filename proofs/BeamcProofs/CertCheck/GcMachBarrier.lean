@@ -178,12 +178,14 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       pin e.2.val = some (R'.reg e.1.val))
     (termsHeld : ∀ t ∈ terms.val, ∀ k, ar.nodes.val[t.val]? = some (.Val k) →
       t ∈ results.val ∧ ∃ e ∈ st'.regs.val, e.2 = t)
+    (noMem : NoMemVal stp.writes.val)
     {hv hv' : BeamcProofs.Sim.HeapView}
     (site : BarSite Zn Zn' R R' hv hv' pin vn roots sv results arB stB st' csrW P P') :
     GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots sv arB stB ar' st' P P' := by
   classical
   intro fa ba rb E ρ φ hc hP hpin hvn ema opq cv lt ll vw
   have evn := hvn
+  have mem' : st'.mem = c := run.mem_eq noMem
   obtain ⟨g, view', vle', hP', gImm, gReg, gSlot, gImmV, gZone, gRes⟩ := site.move E ρ φ hc hP hpin hvn cv vw
   replace gReg := fun r hr => And.intro (gReg r hr).1
     fun v h => (gReg r hr).2 v (BeamcProofs.Sim.FullRepr.mono vw h)
@@ -193,7 +195,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   obtain ⟨vv, T, G, Z, Mv, Pa, hstA, ⟨hl2, -⟩, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
-  obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
+  obtain ⟨fg2, est3, -, -, hregs⟩ := wi
   obtain ⟨wf', fu', no', sm', -⟩ := fa
   -- the arenas
   have pB : ar.nodes.val <+: arB.nodes.val := ch.1.1.1
@@ -240,7 +242,6 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   have hep : ie.val = stB.epoch.val + 1 := by
     have := UScalar.add_equiv stA.epoch 1#u32
     rw [hie] at this; simp at this; rw [← hepA]; omega
-  have mem' : st'.mem = c := by rw [est', est3]
   have epoch' : st'.epoch = ie := by rw [est', est3, est2]
   have tags' : st'.tags = G := by rw [est', est3, est2, hstA]
   have terms' : st'.terms.val = T.val ++ terms.val := by

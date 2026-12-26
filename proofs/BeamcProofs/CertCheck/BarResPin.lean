@@ -220,7 +220,7 @@ theorem written_new (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {
     (hy : n0 ≤ y.val) (hy1 : y.val < ar1.nodes.val.length) (hr : RegHolds st' r y.val) :
     ∃ j, ∃ (hj : j < ws.val.length), WritesReg ws.val j r ∧ ws.val[j].val = y := by
   obtain ⟨-, hg, hst2, -, wi, ⟨v1, -, est'⟩, -, -, -, -, -⟩ := run
-  obtain ⟨fgA, -, -, -, -, hregs⟩ := wi
+  obtain ⟨fgA, -, -, -, hregs⟩ := wi
   have noA : arA.overflow = false := no_back fgA.2.1 no'
   have h1A : ar1.nodes.val.length ≤ arA.nodes.val.length :=
     (BeamcProofs.CertCheck.ApplyGcSpec.barrierGc_grow R hg).1.length_le
@@ -258,7 +258,7 @@ theorem regOne_c (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {st 
     (hr : RegHolds st' r y.val) (hr' : RegHolds st' r' y.val) : r = r' := by
   obtain ⟨j1, hj1, hw1, hv1⟩ := written_new R run no' ba belowA hy hy1 hr
   obtain ⟨j2, hj2, hw2, hv2⟩ := written_new R run no' ba belowA hy hy1 hr'
-  obtain ⟨k, mono⟩ := run.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨k, mono⟩ := run.2.2.2.2.2.2.2.2.2.2.1
   have hnn : ws.val[j1].val ≠ ssa_sym.sym.NONE := by
     intro hn
     rw [hv1] at hn

@@ -632,11 +632,11 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     (old : ∀ u, AliveVal ar ps st.epoch u → E.live u) :
     ∀ u, AliveVal ar2 ps1 st2.epoch u → BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ u := by
   obtain ⟨nw, prev, hp, hnw, hal⟩ := barrier_table h hcol bp
-  obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, wlen, wall, -⟩ := run
+  obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, wlen, wall, -, -, -, mr⟩ := run
   obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, -, -, hcar0, g12, hlen, hreg, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
-  obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
+  obtain ⟨fg2, est3, -, -, hregs⟩ := wi
   have noA : arA.overflow = false := by
     cases ho : arA.overflow
     · rfl
@@ -645,7 +645,7 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     cases ho : arB.overflow
     · rfl
     · rw [g12.2.1 ho] at noA; cases noA
-  have mem' : st2.mem = c := by rw [est', est3]
+  have mem' : st2.mem.val = c.val ++ FinishBarrier.memWrites ws.val := by rw [est']; exact mr.mem
   have ub' : st2.unboxed = stB.unboxed := by rw [est', est3, est2, hstA]
   have regs' : st2.regs = st3.regs := by rw [est']
   have old_at : ∀ {i : Nat} {k : U32}, ar2.nodes.val[i]? = some (.Val k) →
@@ -679,7 +679,11 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
         omega
       · rw [no] at ho; cases ho
     · rw [mem'] at he
-      exact .inl (carry_gcLive hc noB s8 slotTree (hcar e he) hkB hl)
+      rcases List.mem_append.mp he with he | he
+      · exact .inl (carry_gcLive hc noB s8 slotTree (hcar e he) hkB hl)
+      · have hm := (mr.vals e he).2.2
+        obtain ⟨e', he', h2⟩ := resHeld e.2.2 (by simpa [BeamcProofs.Ssa.deref_val] using hm)
+        exact .inr ⟨e', he', h2 ▸ hm, by rw [h2], kk, wVal hkB⟩
   · -- a result: a paired `Val`, held by a register
     have hx' : x ∈ res.val := by simpa [BeamcProofs.Ssa.deref_val] using hx
     obtain ⟨e, he, rfl⟩ := resHeld x hx'

@@ -929,32 +929,32 @@ theorem fbLoop0_locs {results : Slice U32} {stp : opt_verify.seg.SymStep} {r}
 set_option maxHeartbeats 3000000 in
 /-- **`finish_barrier`'s loop 2 adds only the registers its writes name.** -/
 theorem fbLoop2_keys {ws : alloc.vec.Vec opt_verify.seg.Write} {ar ar' : Arena} {st st' : MState}
-    {ok1 ok2 : Bool} {j : Usize}
-    (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st', ok2)) :
+    {ok1 : Bool} {j : Usize}
+    (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st')) :
     fixedF st' = fixedF st ∧ ∀ q y, RegHolds st' q y →
       (∃ w ∈ ws.val, ∃ rr, w.loc = .Reg rr ∧ rr.val = q) ∨ ∃ y', RegHolds st q y' := by
   unfold certcheck_mach.finish_barrier_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x : Arena × MState × Bool × Usize => fixedF x.2.1 = fixedF st ∧ ∀ q y, RegHolds x.2.1 q y →
+    (fun x : Arena × MState × Usize => fixedF x.2.1 = fixedF st ∧ ∀ q y, RegHolds x.2.1 q y →
       (∃ w ∈ ws.val, ∃ rr, w.loc = .Reg rr ∧ rr.val = q) ∨ ∃ y', RegHolds st q y')
-    (fun y : Arena × MState × Bool => fixedF y.2.1 = fixedF st ∧ ∀ q y', RegHolds y.2.1 q y' →
+    (fun y : Arena × MState => fixedF y.2 = fixedF st ∧ ∀ q y', RegHolds y.2 q y' →
       (∃ w ∈ ws.val, ∃ rr, w.loc = .Reg rr ∧ rr.val = q) ∨ ∃ y'', RegHolds st q y'')
     ?cont ?done _ _ ⟨rfl, fun q y hq => .inr ⟨y, hq⟩⟩ h
   case done =>
-    rintro ⟨a, s, o, k⟩ y hinv step
+    rintro ⟨a, s, k⟩ y hinv step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
     split at step
     · split at step
       · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
         okc step
       · okc step; exact hinv
     · okc step; exact hinv
   case cont =>
-    rintro ⟨a, s, o, k⟩ ⟨a', s', o', k'⟩ hinv step
+    rintro ⟨a, s, k⟩ ⟨a', s', k'⟩ hinv step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
     split at step
@@ -962,18 +962,16 @@ theorem fbLoop2_keys {ws : alloc.vec.Vec opt_verify.seg.Write} {ar ar' : Arena} 
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨hiw, hwe⟩ := vidx_ok _ _ _ hw
         obtain ⟨⟨a1, v⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨s1, o2⟩, hs1, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨s1, hs1, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-        obtain ⟨-, rfl, -, -⟩ := e
+        obtain ⟨-, rfl, -⟩ := e
         obtain ⟨hh, hk⟩ := hinv
         have hwm : w ∈ ws.val := by subst hwe; exact List.getElem_mem hiw
         split at hs1
         next r hloc =>
-          obtain ⟨st2, hst2, hs1⟩ := (bind_eq_ok _ _ _).mp hs1
-          okc hs1
-          obtain ⟨hh', hk'⟩ := reg_set_keys hst2
+          obtain ⟨hh', hk'⟩ := reg_set_keys hs1
           refine ⟨hh'.trans hh, fun q y hq => ?_⟩
           rcases hk' q y hq with rfl | ⟨y', h'⟩
           · exact .inl ⟨w, hwm, r, hloc, rfl⟩
@@ -1078,8 +1076,9 @@ theorem ks_finishBarrier (P : Nat → Prop) (R : Reads) {ar ar' : Arena}
       | some c =>
         try dsimp only at h
         obtain ⟨st2, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨cm, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨⟨ar2, st3, ok2⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨ar2, st3⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
         try dsimp only at h
         obtain ⟨v1, -, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h

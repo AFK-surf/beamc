@@ -253,7 +253,7 @@ theorem written_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {
     (hold : ¬ RegHolds st r y.val) (hy1 : y.val < ar1.nodes.val.length) (hr : RegHolds st' r y.val) :
     ∃ j, ∃ (hj : j < ws.val.length), WritesReg ws.val j r ∧ ws.val[j].val = y := by
   obtain ⟨-, hg, hst2, -, wi, ⟨v1, -, est'⟩, -, -, -, -, -⟩ := run
-  obtain ⟨fgA, -, -, -, -, hregs⟩ := wi
+  obtain ⟨fgA, -, -, -, hregs⟩ := wi
   have noA : arA.overflow = false := by
     cases ho : arA.overflow with
     | false => rfl
@@ -333,7 +333,7 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   obtain rfl := hex
   obtain ⟨j1, hj1, hw1, hv1⟩ := written_old reads0 run no2 ba1 (hold r) hx1 hr
   obtain ⟨j2, hj2, hw2, hv2⟩ := written_old reads0 run no2 ba1 (hold r') hx1 hr'
-  obtain ⟨m, mono⟩ := run.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨m, mono⟩ := run.2.2.2.2.2.2.2.2.2.2.1
   have hnn : ws.val[j1].val ≠ ssa_sym.sym.NONE := by
     intro hn
     rw [hv1] at hn
@@ -563,7 +563,8 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
 
-/-- **A result of the event is held by a register after it** (BAR-RES-HELD, for the results the record names). -/
+/-- **A result of the event is held by a register after it** (BAR-RES-HELD, for the results the record names), when
+the step gives no memory word a value. -/
 theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std.U64} {j : Nat}
     {y : WState} {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} {ar ar2 : Arena}
     {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {step op imm args}
@@ -573,7 +574,9 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
-    (fa : Facts ar2) (ba : Below (ar, st)) {bar : certcheck_mach.path_check.Bar}
+    (fa : Facts ar2) (ba : Below (ar, st))
+    (noMem : ∀ stp, X.segs.val[ci.val].steps.val[step.val]? = some stp →
+      BeamcProofs.CertCheck.FinishBarrierRun.NoMemVal stp.writes.val) {bar : certcheck_mach.path_check.Bar}
     (hbar : ps'.bars.val[psT.bars.val.length]? = some bar) {t : Std.U32} (hm : t ∈ bar.results.val) :
     ∃ r, RegHolds st2 r t.val := by
   obtain ⟨vals, ar1, res, terms, hvals, l1, hfin, hb⟩ := barrier_finish hte
@@ -601,7 +604,7 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
       · exact (h no1).2
     have hv : u.val = 4294967295 := by rw [he]; exact BeamcProofs.CertCheck.Coh.none_val
     omega
-  obtain ⟨e, he, het⟩ := BeamcProofs.CertCheck.BarrierSorted.results_held' reads0 hfin ba.1 nn t
+  obtain ⟨e, he, het⟩ := BeamcProofs.CertCheck.BarrierSorted.results_held' reads0 hfin ba.1 nn noMem t
     (by rw [BeamcProofs.Ssa.deref_val]; exact hm)
   exact ⟨e.1.val, e, he, rfl, by rw [het]⟩
 
@@ -621,8 +624,7 @@ theorem pwVal_at {X : CutCtx World} {R : Arena → Std.U64 → Nat → Reads} {H
     (fa : Facts ar2) (uq : ValUniq ar2) (ba : Below (ar, st)) (pf : PendFree psT psT.lits (ar, st))
     {regs : BeamcProofs.Spec.FullMachine.RegFile}
     {d : BeamcCore.Opt.ssa.ValId} {x : Std.U32} (hp : Pend psT x.val) (hnp : ¬ Pend ps' x.val)
-    (hv : ValAt ar x.val d.val) {bar : certcheck_mach.path_check.Bar}
-    (hbar : ps'.bars.val[psT.bars.val.length]? = some bar) (hm : x ∈ bar.results.val)
+    (hv : ValAt ar x.val d.val) (held : ∃ r, RegHolds st2 r x.val)
     (row : ∀ r, RegHolds st2 r x.val → ∃ t v, X.f.val_types.val[d.val]? = some t ∧ regs (slot X.entry d) = some v ∧
         BeamcProofs.Sim.LaneRepr (H (j + 1)) t ((R ar0 w0 (j + 1)).reg r) v) :
     (pwOf X R H ci pi ar0 w0).val d.val = regs (slot X.entry d) := by
@@ -632,7 +634,7 @@ theorem pwVal_at {X : CutCtx World} {R : Arena → Std.U64 → Nat → Reads} {H
   have h : BarAt X pi ci ar0 w0 j d.val x.val st2 :=
     ⟨hpc, hs, y, psT, ps', lits, ar, ar2, st, cur, cur2, step, op, imm, args, ht, iter_running hi, hi, hte,
       ⟨hp, hnp, hv⟩, ⟨fa, uq⟩, ba, fun r' hr' => not_pend_of_reg pf fa0 hr' hv hp⟩
-  obtain ⟨r, hr⟩ := result_held hs hpc ht hi hte fa ba hbar hm
+  obtain ⟨r, hr⟩ := held
   obtain ⟨t, v, hty, hreg, rep⟩ := row r hr
   rw [pwOf_val h hr hty rep, hreg]
 

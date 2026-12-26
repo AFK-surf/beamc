@@ -462,6 +462,16 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr noNone fun h => fc.noSave0 g (by rw [frame, h]; rfl)
   have M := r.mem kr hin
   obtain ⟨top, lo⟩ := stack_between (R := R) (m := k.1) hk hin
+  -- a register holds the result of a call with one
+  have one : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q, bar.results.val = [q] →
+      ∃ x, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 x q.val := by
+    intro bar hbar q hq
+    obtain ⟨_, _, _, coh, -⟩ := id H.body
+    have ba := (BeamcProofs.CertCheck.CutWalk.stop_coh
+      (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) H.iter H.facts H.noNew coh).1
+    exact BeamcProofs.CertCheck.RetWord.result_held hs H.hpc H.tgt H.iter H.event H.facts2 ba
+      (fun stp h => by rw [← Option.some.inj (hstp.symm.trans h)]; exact onlyR.noMem) hbar
+      (by rw [hq]; exact List.mem_singleton_self _)
   -- the prophecies
   obtain ⟨RR, HH, pw1, pw2, pw3⟩ := pwo trav hA hT1 rfl
   have memOpen : P.ma g k0 pi ar0 w0 st2.epoch.val = some (R.T.st kr).m.mem :=
@@ -511,7 +521,7 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
         hroles (deref_val _) (fun q x hq => sin.1 q x hq) hcc (by simpa only [deref_val] using hw))
     rw [eA, eP] at h
     exact h
-  refine ⟨⟨hca.trans cb.ctxAddr, pc, ?_, ?_⟩, RR, HH, pw1, pw2, pw3⟩
+  refine ⟨⟨hca.trans cb.ctxAddr, pc, ?_, ?_, one⟩, RR, HH, pw1, pw2, pw3⟩
   · exact movedCross_bar gcG hA ct hlt H.tgt H.hpc hs alive H.iter H.event H.facts2 hstp hka col (G.chk ci hs) F.call.lk
       F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (hin.le hk)).al8) (by rw [eP]; exact M.omem)
       memOpen mach

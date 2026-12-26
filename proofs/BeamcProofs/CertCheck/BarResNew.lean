@@ -119,7 +119,7 @@ theorem written_with {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MSt
     by_contra hc
     rw [List.getElem?_eq_none (by simp only [wArena, List.length_map]; omega)] at hv
     simp at hv
-  obtain ⟨fgA, -, -, -, -, hregs⟩ := wi
+  obtain ⟨fgA, -, -, -, hregs⟩ := wi
   have noA : arA.overflow = false := by
     cases hA : arA.overflow
     · rfl
@@ -171,7 +171,7 @@ theorem resOne_of {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState
   have hv := ht.1
   obtain ⟨j1, hj1, hw1, hv1⟩ := written_with run out no' rnew e1 h1 hr hv
   obtain ⟨j2, hj2, hw2, hv2⟩ := written_with run out no' rnew e2 h2 (heq ▸ hr) (heq ▸ hv)
-  obtain ⟨k, mono⟩ := run.2.2.2.2.2.2.2.2.2.2
+  obtain ⟨k, mono⟩ := run.2.2.2.2.2.2.2.2.2.2.1
   have hnn : ws.val[j1].val ≠ ssa_sym.sym.NONE := by
     intro hn
     rw [hv1] at hn

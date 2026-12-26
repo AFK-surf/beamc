@@ -657,7 +657,8 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
         try simp only at h
         peel_bind h as st2 with hne
         peel_bind h
-        peel_bind h as ⟨ar2, st3, ok2⟩ with hl2
+        peel_bind h
+        peel_bind h as ⟨ar2, st3⟩ with hl2
         peel_bind h
         ok_inj h
         obtain ⟨-, -, rfl, -⟩ := h

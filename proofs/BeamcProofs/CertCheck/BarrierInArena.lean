@@ -94,21 +94,21 @@ theorem bnd_barrier (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_v
 
 set_option maxHeartbeats 2000000 in
 /-- **The write loop puts nodes of its arena in the registers.** -/
-theorem loop2_lt {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MState} {ok2 : Bool}
-    (h : certcheck_mach.finish_barrier_loop2 ar0 st0 ws true 0#usize = ok (ar2, st3, ok2))
+theorem loop2_lt {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MState}
+    (h : certcheck_mach.finish_barrier_loop2 ar0 st0 ws true 0#usize = ok (ar2, st3))
     (hs : Sorted st0.regs.val) (h0 : ∀ r y, RegHolds st0 r y → y < ar0.nodes.val.length)
     (hw : ∀ j (hj : j < ws.val.length), ws.val[j].val ≠ ssa_sym.sym.NONE →
       ws.val[j].val.val < ar0.nodes.val.length) :
     ar2.overflow = false → ∀ r y, RegHolds st3 r y → y < ar2.nodes.val.length := by
   unfold certcheck_mach.finish_barrier_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success
-    (fun (x : Arena × MState × Bool × Usize) =>
-      certcheck_mach.finish_barrier_loop2.body ws x.1 x.2.1 x.2.2.1 x.2.2.2)
+    (fun (x : Arena × MState × Usize) =>
+      certcheck_mach.finish_barrier_loop2.body ws true x.1 x.2.1 x.2.2)
     (fun x => ar0.nodes.val <+: x.1.nodes.val ∧ Sorted x.2.1.regs.val ∧
       (x.1.overflow = false → ∀ r y, RegHolds x.2.1 r y → y < x.1.nodes.val.length))
-    (fun y => y.1.overflow = false → ∀ r x, RegHolds y.2.1 r x → x < y.1.nodes.val.length)
+    (fun y => y.1.overflow = false → ∀ r x, RegHolds y.2 r x → x < y.1.nodes.val.length)
     ?_ ?_ _ _ ⟨List.prefix_refl _, hs, fun _ => h0⟩ h
-  · rintro ⟨ar1, st1, ok1, j⟩ ⟨ar1', st1', ok1', j'⟩ ⟨pre, srt, bnd⟩ step
+  · rintro ⟨ar1, st1, j⟩ ⟨ar1', st1', j'⟩ ⟨pre, srt, bnd⟩ step
     dsimp only at pre srt bnd ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
@@ -117,11 +117,11 @@ theorem loop2_lt {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MSta
       · obtain ⟨w, hiw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨hwl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hiw
         obtain ⟨⟨ar3, v⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨st4, ok4⟩, hst, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨st4, hst, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨j4, -, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+        obtain ⟨rfl, rfl, rfl⟩ := e
         -- the value node is in the arena after it
         have hval : ar1.nodes.val <+: ar3.nodes.val ∧ (ar1.overflow = true → ar3.overflow = true) ∧
             (ar3.overflow = false → v.val < ar3.nodes.val.length) := by
@@ -148,11 +148,7 @@ theorem loop2_lt {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MSta
         | Reg r =>
           rw [hloc] at hst
           dsimp only at hst
-          obtain ⟨st2, hrs, hst⟩ := (bind_eq_ok _ _ _).mp hst
-          have e := Result.ok_injective hst
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl⟩ := e
-          obtain ⟨srt2, -, iff2⟩ := reg_set_spec srt hrs
+          obtain ⟨srt2, -, iff2⟩ := reg_set_spec srt hst
           refine ⟨srt2, fun no r' y hr => ?_⟩
           rcases (iff2 r' y).mp hr with ⟨-, hy⟩ | ⟨-, hr1⟩
           · rw [hy]; exact hlt no
@@ -160,22 +156,18 @@ theorem loop2_lt {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MSta
         | Mem a wd =>
           rw [hloc] at hst
           dsimp only at hst
-          have e := Result.ok_injective hst
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl⟩ := e
+          cases Result.ok_injective hst
           exact ⟨srt, old⟩
         | Flags =>
           rw [hloc] at hst
           dsimp only at hst
-          have e := Result.ok_injective hst
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl⟩ := e
+          cases Result.ok_injective hst
           exact ⟨srt, old⟩
       · have e := Result.ok_injective step
         simp at e
     · have e := Result.ok_injective step
       simp at e
-  · rintro ⟨ar1, st1, ok1, j⟩ ⟨ar1', st1', ok1'⟩ ⟨-, -, bnd⟩ step
+  · rintro ⟨ar1, st1, j⟩ ⟨ar1', st1'⟩ ⟨-, -, bnd⟩ step
     dsimp only at bnd ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
@@ -183,17 +175,17 @@ theorem loop2_lt {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MSta
     · split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨ar3, v⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨st4, ok4⟩, hst, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨st4, hst, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨j4, hj4, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp at e
       · have e := Result.ok_injective step
         simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, -⟩ := e
+        obtain ⟨rfl, rfl⟩ := e
         exact bnd
     · have e := Result.ok_injective step
       simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, -⟩ := e
+      obtain ⟨rfl, rfl⟩ := e
       exact bnd
 
 /-- **`InArena` after an accepted `Barrier` event.** -/
@@ -219,9 +211,9 @@ theorem inArena_event (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena} 
     BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 hf
       fun _ _ _ _ _ _ h => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R h ia.1.1
   have g1A := BeamcProofs.CertCheck.PendBarrier.barrierGc_grows R run.2.1
-  obtain ⟨-, hg, hst2, hvt, wi, ⟨v1, hv1, rfl⟩, wlen, wall, hl2, srtA, -⟩ := run
+  obtain ⟨-, hg, hst2, hvt, wi, ⟨v1, hv1, rfl⟩, wlen, wall, hl2, srtA, -, mr⟩ := run
   obtain ⟨ie, ve, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
-  obtain ⟨fg, est3, srt3, -, -, -⟩ := wi
+  obtain ⟨fg, est3, srt3, -, -⟩ := wi
   have gA2 : Grows arA ar2 := ⟨fg.1, fg.2.1⟩
   have noA := ovf_of_grows gA2 no
   have no1 := ovf_of_grows g1A noA
@@ -241,13 +233,16 @@ theorem inArena_event (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Arena} 
   have regs := loop2_lt hl2 srtA
     (fun r y ⟨e, he, _, hy⟩ => by rw [← hy]; exact bA.reg e he)
     (fun j hj hne => hres _ ((wall j hj (by omega)).2.2 hne)) no
-  have em : st3.mem = c := by rw [est3]
+  have em : st3.mem.val = c.val ++ FinishBarrier.memWrites ws.val := mr.mem
   have ef : st3.flags = ssa_sym.sym.NONE := by rw [est3]
   have et : st3.terms = v := by rw [est3]
   have er : st3.room = 0#i64 := by rw [est3]
   refine ⟨⟨srt3, regs, .inl ef⟩, fun e he => ?_, fun hr => ?_, fun t ht => ?_⟩
-  · have he' : e ∈ c.val := by rw [← em]; exact he
-    exact ⟨lt_of_lt_of_le (bA.mem e he').1 hAl, lt_of_lt_of_le (bA.mem e he').2 hAl⟩
+  · have he' : e ∈ c.val ++ FinishBarrier.memWrites ws.val := by rw [← em]; exact he
+    rcases List.mem_append.mp he' with he' | he'
+    · exact ⟨lt_of_lt_of_le (bA.mem e he').1 hAl, lt_of_lt_of_le (bA.mem e he').2 hAl⟩
+    · obtain ⟨-, ha, hv⟩ := mr.vals e he'
+      exact ⟨lt_of_lt_of_le ((FinishBarrierRun.ctxXNode_of ha).mono g1A.1).lt hAl, lt_of_lt_of_le (hres _ hv) hAl⟩
   · have hr' : st3.room > 0#i64 := hr
     rw [er] at hr'
     exact absurd hr' (by decide)

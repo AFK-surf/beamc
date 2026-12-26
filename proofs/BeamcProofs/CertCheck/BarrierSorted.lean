@@ -277,10 +277,11 @@ theorem results_held' (R : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena} 
     {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
     (hs : Sorted st.regs.val)
-    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE) :
+    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE)
+    (noMem : ∀ stp, s.steps.val[step.val]? = some stp → FinishBarrierRun.NoMemVal stp.writes.val) :
     ∀ t ∈ results.val, ∃ e ∈ st'.regs.val, e.2 = t :=
   BeamcProofs.CertCheck.BarResHeld.results_held h
-    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) nonNone
+    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) nonNone noMem
 
 /-! ### BAR-RES-NONNONE (P1, 12-21): every result is a node, not `NONE`
 
@@ -317,9 +318,10 @@ theorem results_held'' {P : BeamcProofs.SsaSym.W.WEnv → Prop} (R : Reads) {s :
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
     (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st))
     (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
-      ∃ k, ar.nodes.val[y.val]? = some (.Val k)) :
+      ∃ k, ar.nodes.val[y.val]? = some (.Val k))
+    (noMem : ∀ stp, s.steps.val[step.val]? = some stp → FinishBarrierRun.NoMemVal stp.writes.val) :
     ∀ t ∈ results.val, ∃ e ∈ st'.regs.val, e.2 = t :=
-  results_held' R h c.1.1 (nonNone_of_nodes (cohAtP_small c) resNodes)
+  results_held' R h c.1.1 (nonNone_of_nodes (cohAtP_small c) resNodes) noMem
 
 /-- **`GcMachBarrier.gcMach_of_barrier`'s `termsHeld`**, discharged: the term facts are results
 (`tsub`, `TgtBarrier.termSubset_sub`) and every result is held (`results_held''`). -/
@@ -330,9 +332,10 @@ theorem termsHeld_of {P : BeamcProofs.SsaSym.W.WEnv → Prop} (R : Reads) {s : o
     (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st))
     (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
       ∃ k, ar.nodes.val[y.val]? = some (.Val k))
-    (tsub : ∀ t ∈ terms.val, t ∈ results.val) :
+    (tsub : ∀ t ∈ terms.val, t ∈ results.val)
+    (noMem : ∀ stp, s.steps.val[step.val]? = some stp → FinishBarrierRun.NoMemVal stp.writes.val) :
     ∀ t ∈ terms.val, ∀ k, ar.nodes.val[t.val]? = some (.Val k) →
       t ∈ results.val ∧ ∃ e ∈ st'.regs.val, e.2 = t :=
-  fun t ht _ _ => ⟨tsub t ht, results_held'' R h c resNodes t (tsub t ht)⟩
+  fun t ht _ _ => ⟨tsub t ht, results_held'' R h c resNodes noMem t (tsub t ht)⟩
 
 end BeamcProofs.CertCheck.BarrierSorted

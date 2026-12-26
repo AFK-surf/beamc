@@ -168,6 +168,14 @@ theorem named_barrier (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt
       fun e he => cv _ (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩)))),
       fun t ht => cv _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))⟩
 
+/-- The address of a `ctx` x register reaches no value node. -/
+theorem rl_ctxX {L : Nat → Prop} {ar : Arena} {x : Nat} (h : FinishBarrierRun.CtxXNode ar x) : RL L ar x := by
+  intro T g _ _ _ y hy hv
+  obtain ⟨w, hw, rfl | ⟨c, rfl⟩ | ⟨b, k, rfl⟩ | ⟨b, k, rfl⟩⟩ := (h.mono g.1).reach hy
+  all_goals
+    rw [hw] at hv
+    simp [isValueNode] at hv
+
 /-- **The state after the barrier's writes**: a written register is a result or a new `Fresh` node. -/
 theorem cov_finish {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState} {step : U32}
     {results terms : Slice U32} {stp : opt_verify.seg.SymStep} {ws : alloc.vec.Vec SegWrite}
@@ -175,12 +183,13 @@ theorem cov_finish {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MStat
     (run : FinishRun s ar st step results terms ar' st' stp ws c arA stA st2 v st3) {L : Nat → Prop}
     (n : Named L arA stA.regs.val c.val stA.tags.val stA.terms.val)
     (res : ∀ r ∈ results.val, RL L arA r.val) (trm : ∀ t ∈ terms.val, t ∈ results.val)
+    (gA : Grows ar arA)
     (lt : ∀ r x, RegHolds st' r x → x < ar'.nodes.val.length) : Grows arA ar' ∧ Cov L ar' st' := by
-  obtain ⟨-, -, hst2, hvt, wi, ⟨v1, hv1, rfl⟩, wlen, wall, -, -⟩ := run
+  obtain ⟨-, -, hst2, hvt, wi, ⟨v1, hv1, rfl⟩, wlen, wall, -, -, -, mr⟩ := run
   obtain ⟨ie, ve, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
-  obtain ⟨fg, est3, -, -, -, hregs⟩ := wi
+  obtain ⟨fg, est3, -, -, hregs⟩ := wi
   have gr : Grows arA ar' := ⟨fg.1, fg.2.1⟩
-  have em : st3.mem = c := by rw [est3]
+  have em : st3.mem.val = c.val ++ FinishBarrier.memWrites ws.val := mr.mem
   have ef : st3.flags = ssa_sym.sym.NONE := by rw [est3]
   have et : st3.terms = v := by rw [est3]
   have eg : st3.tags = stA.tags := by rw [est3]
@@ -203,10 +212,15 @@ theorem cov_finish {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MStat
   refine ⟨gr, fun x hx => ?_⟩
   rcases hx with (⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, -⟩
   · exact reg e he
-  · have he' : e ∈ c.val := by rw [← em]; exact he
-    rcases hx with rfl | rfl
-    · exact (n.mem e he').1.mono gr
-    · exact (n.mem e he').2.mono gr
+  · have he' : e ∈ c.val ++ FinishBarrier.memWrites ws.val := by rw [← em]; exact he
+    rcases List.mem_append.mp he' with he' | he'
+    · rcases hx with rfl | rfl
+      · exact (n.mem e he').1.mono gr
+      · exact (n.mem e he').2.mono gr
+    · obtain ⟨-, ha, hv⟩ := mr.vals e he'
+      rcases hx with rfl | rfl
+      · exact (rl_ctxX (FinishBarrierRun.ctxXNode_of ha)).mono (grows_trans gA gr)
+      · exact (res _ hv).mono gr
   · have he' : e ∈ stA.tags.val := by rw [← eg]; exact he
     exact (n.tag e he').mono gr
   · have he' : e ∈ st3.regs.val := by rw [← hv1]; exact he
@@ -271,7 +285,7 @@ theorem pendFree_barrier (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
   have nm := named_barrier R run.2.1 ba1 hom1 cv
   obtain ⟨gA2, cv2⟩ := cov_finish run nm
     (fun r hr => (hres r (by rwa [BeamcProofs.Ssa.deref_val] at hr)).mono g1A)
-    (fun t ht => trm t (by rwa [BeamcProofs.Ssa.deref_val] at ht)) sia.1.2.1
+    (fun t ht => trm t (by rwa [BeamcProofs.Ssa.deref_val] at ht)) g1A sia.1.2.1
   exact ⟨cv2, fun p hp =>
     ((pf.2 p (hsub p hp)).mono (grows_trans g01 (grows_trans g1A gA2))).monoL down⟩
 

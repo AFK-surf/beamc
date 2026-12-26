@@ -33,6 +33,15 @@ open BeamcProofs.CertCheck.FinishBarrier (WritesReg)
 def OnlyRets (rets : List U32) (ws : List opt_verify.seg.Write) : Prop :=
   ∀ w ∈ ws, w.val ≠ opt_verify.seg.NONE → ∃ r ∈ rets, w.loc = .Reg r
 
+/-- Such writes give no memory word a value. -/
+theorem OnlyRets.noMem {rets : List U32} {ws : List opt_verify.seg.Write} (h : OnlyRets rets ws) :
+    BeamcProofs.CertCheck.FinishBarrierRun.NoMemVal ws := by
+  intro w hw a wd hl
+  by_contra hn
+  obtain ⟨r, -, hr⟩ := h w hw hn
+  rw [hl] at hr
+  cases hr
+
 theorem OnlyRets.push {rets : List U32} {ws ws' : alloc.vec.Vec opt_verify.seg.Write} {w : opt_verify.seg.Write}
     (h : OnlyRets rets ws.val) (hw : w.val ≠ opt_verify.seg.NONE → ∃ r ∈ rets, w.loc = .Reg r)
     (e : alloc.vec.Vec.push ws w = ok ws') : OnlyRets rets ws'.val := by

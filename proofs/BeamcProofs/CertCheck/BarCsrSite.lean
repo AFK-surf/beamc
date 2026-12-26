@@ -104,7 +104,7 @@ theorem written_at_false {ws : Slice opt_verify.seg.Write} {r : U32}
         · subst hji
           intro e
           unfold certcheck_mach.write_is_at at hb
-          rw [e, BeamcProofs.CertCheck.BarResHeld.loc_eq_reg_self] at hb
+          rw [e, BeamcProofs.CertCheck.FinishBarrierRun.loc_eq_reg_self] at hb
           exact absurd (Result.ok_injective hb) (by decide)
         · exact inv (Result.ok_injective hf1) j hj (by omega)
     · simp at hx

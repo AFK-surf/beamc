@@ -2011,6 +2011,12 @@ theorem effect_ok {ar ar' : ssa_sym.sym.Arena} {dst : ssa.ValId} {r : ssa_sym.ss
   refine ⟨List.prefix_refl _, Or.inr ⟨rfl, ?_⟩⟩
   simp [absInstrSym, absKind, hv, none_val]
 
+/-- A list goes through `ListN` and back. -/
+theorem listN_id {α : Type} (xs : List α) : (Data.ListN.ListN.fromList xs).toList = xs := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih => simp [Data.ListN.ListN.fromList, Data.ListN.ListN.toList, ih]
+
 /-- **The admitted primitives** (`ADMITTED_PRIMS`): `GetException` (18) and `ReRaise` (22), each a `BAR_PRIM` barrier with
 its results in the x registers. -/
 theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify.linear.table.AdmittedPrim}
@@ -2052,7 +2058,7 @@ theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify
           exact List.mem_of_getElem? hx
       unfold BeamcCore.CertCheck.mach_verify.linear.table.ADMITTED_PRIMS
         BeamcCore.CertCheck.mach_verify.linear.table.BAR_PRIM at mem
-      simp only [Std.Array.make, List.mem_cons, List.not_mem_nil, or_false] at mem
+      simp only [Std.Array.make, listN_id, List.mem_cons, List.not_mem_nil, or_false] at mem
       rcases mem with rfl | rfl
       · exact ⟨hcode, rfl, .inl ⟨hcode.symm, rfl⟩⟩
       · exact ⟨hcode, rfl, .inr ⟨hcode.symm, rfl⟩⟩
@@ -2072,36 +2078,57 @@ theorem prim_row_bar {code : Std.U32} {r : BeamcCore.CertCheck.mach_verify.linea
     (h : BeamcCore.CertCheck.mach_verify.linear.table.prim_row code = ok (some r)) : r.barrier = 7#u32 :=
   (prim_row_ok h r rfl).2.1
 
+/-- A serialised primitive whose code is neither 18 nor 22. -/
+def NotExc (m : Result (Std.U32 × alloc.vec.Vec Std.U8)) : Prop :=
+  ∀ c o, m = ok (c, o) → c.val ≠ 18 ∧ c.val ≠ 22
+
+theorem notExc_ok {c : Std.U32} {o : alloc.vec.Vec Std.U8} (h1 : c.val ≠ 18) (h2 : c.val ≠ 22) :
+    NotExc (ok (c, o)) := by
+  intro c' o' h
+  rw [← (Prod.mk.inj (Result.ok_injective h)).1]
+  exact ⟨h1, h2⟩
+
+theorem notExc_bind {α : Type} {g : Result α} {f : α → Result (Std.U32 × alloc.vec.Vec Std.U8)}
+    (h : ∀ a, NotExc (f a)) : NotExc (do let a ← g; f a) := by
+  intro c o e
+  obtain ⟨a, -, e⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp e
+  exact h a c o e
+
+/-- `serialize_prim` gives every other primitive another code. -/
+theorem serialize_prim_notExc {op : ssa.PrimOp} (out : alloc.vec.Vec Std.U8) (h1 : op ≠ .GetException)
+    (h2 : op ≠ .ReRaise) : NotExc (BeamcCore.CertCheck.encode.serialize_prim op out) := by
+  unfold BeamcCore.CertCheck.encode.serialize_prim
+  cases op
+  case GetException => exact absurd rfl h1
+  case ReRaise => exact absurd rfl h2
+  all_goals
+    clear h1 h2
+    repeat' first
+      | with_reducible refine notExc_ok ?_ ?_
+      | with_reducible refine notExc_bind fun _ => ?_
+      | dsimp only
+      | split
+    all_goals simp [BeamcCore.CertCheck.encode.PRIM_CATCH_VALUE, BeamcCore.CertCheck.encode.PRIM_OP_CORE_ONLY]
+
 /-- `serialize_prim`'s codes 18 and 22 are `GetException` and `ReRaise`. -/
 theorem serialize_prim_exc {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.U8} {code : Std.U32}
     (h : BeamcCore.CertCheck.encode.serialize_prim op out = ok (code, out')) :
     (code = 18#u32 → op = .GetException) ∧ (code = 22#u32 → op = .ReRaise) := by
-  have fin : ∀ {c : Std.U32} {o : alloc.vec.Vec Std.U8}, ok (c, o) = ok (code, out') → c.val ≠ 18 → c.val ≠ 22 →
-      (code = 18#u32 → op = .GetException) ∧ (code = 22#u32 → op = .ReRaise) := by
-    intro c o e n1 n2
-    have e := (Prod.mk.inj (Result.ok_injective e)).1
-    subst e
-    exact ⟨fun k => absurd (by rw [k]; rfl) n1, fun k => absurd (by rw [k]; rfl) n2⟩
-  unfold BeamcCore.CertCheck.encode.serialize_prim at h
-  cases op
-  case GetException =>
+  by_cases h1 : op = .GetException
+  · subst h1
+    unfold BeamcCore.CertCheck.encode.serialize_prim at h
     have e := (Prod.mk.inj (Result.ok_injective h)).1
     subst e
     exact ⟨fun _ => rfl, fun k => absurd (congrArg UScalar.val k)
       (by simp [BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION])⟩
-  case ReRaise =>
-    have e := (Prod.mk.inj (Result.ok_injective h)).1
-    subst e
-    exact ⟨fun k => absurd (congrArg UScalar.val k) (by simp), fun _ => rfl⟩
-  all_goals
-    try dsimp only at h
-    repeat' first
-      | (obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h)
-      | split at h
-      | dsimp only at h
-    all_goals exact fin h
-      (by simp [BeamcCore.CertCheck.encode.PRIM_CATCH_VALUE, BeamcCore.CertCheck.encode.PRIM_OP_CORE_ONLY])
-      (by simp [BeamcCore.CertCheck.encode.PRIM_CATCH_VALUE, BeamcCore.CertCheck.encode.PRIM_OP_CORE_ONLY])
+  · by_cases h2 : op = .ReRaise
+    · subst h2
+      unfold BeamcCore.CertCheck.encode.serialize_prim at h
+      have e := (Prod.mk.inj (Result.ok_injective h)).1
+      subst e
+      exact ⟨fun k => absurd (congrArg UScalar.val k) (by simp), fun _ => rfl⟩
+    · obtain ⟨n1, n2⟩ := serialize_prim_notExc out h1 h2 code out' h
+      exact ⟨fun k => absurd (by rw [k]; rfl) n1, fun k => absurd (by rw [k]; rfl) n2⟩
 
 /-- `prim_key`'s code of a primitive with an admitted row names one of the two. -/
 theorem prim_key_exc {op : ssa.PrimOp} {code : Std.U32} {key : alloc.vec.Vec Std.U64}

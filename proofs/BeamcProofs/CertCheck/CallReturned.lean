@@ -30,7 +30,7 @@ open BeamcProofs.CertCheck.Walk (Facts ValUniq)
 open BeamcProofs.CertCheck.PendPin (Pend PendFree PendVal ValAt)
 open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
 open BeamcProofs.CertCheck.SubstState (Below)
-open BeamcProofs.CertCheck.RetWord (pwOf pwVal_at result_held not_pend_of_reg)
+open BeamcProofs.CertCheck.RetWord (pwOf pwVal_at not_pend_of_reg)
 open BeamcProofs.CertCheck.ResVal (ResVal)
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
@@ -108,7 +108,8 @@ theorem leftWord_of_row {ps' : certcheck_mach.path_check.P} {lits : certcheck_wo
 
 set_option maxHeartbeats 1000000 in
 /-- **`SrcPart` across a paired barrier whose call has ended.** `run`, `stop`: the source's silent run to the
-row, one for every path; `back`: how the call ended there, back with a value or raised (`CallEnd`). -/
+row, one for every path; `back`: how the call ended there, back with a value or raised (`CallEnd`); `one`: a register
+holds the result of a call with one. -/
 theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} (hA : Accepted X pi ci ar0 w0) {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
@@ -147,6 +148,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (stop : AtBarrier X.f X.base σ1)
     (back : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
       CallEnd X (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ')
+    (one : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] →
+      ∃ q, RegHolds st2 q r.val)
     -- a path on which the row raised, at a call that returned
     (off : RaisedOff X) (small : X.f.blocks.val.length < 2 ^ 32) :
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0) st2.epoch.val
@@ -172,7 +175,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       B.row fun bar r hbar hr => ?_
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
-      (result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _))
+      (one _ hbar r hr)
     rw [hpin, B.word r hr q hq]
   refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat
     ?_ ?_ ?_
@@ -185,7 +188,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     refine ⟨h4, hp, h3.imp fun v h5 bar r hbar hr => ?_⟩
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     exact leftWord_of_row pf' fa2 resV
-      (result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _)) (h5 r hr)
+      (one _ hbar r hr) (h5 r hr)
   · -- a row
     intro Es b' sb z σ2 tr2 run2 _ at2 hsb _ ins key hins hkey hna
     obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
@@ -194,15 +197,15 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     swap
     · -- a `Send`'s answer: the word its register holds, the pinned one
       obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
-      obtain ⟨q, hq⟩ := result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _)
+      obtain ⟨q, hq⟩ := one _ hbar r hr
       obtain ⟨k0, w, hv, hw, hpin⟩ := pp r.val hp
       refine B.term b' _ sb ins hsb hins at2.pc (.inl hsend) r hr q hq ?_
       rw [BeamcProofs.CertCheck.RetWord.pwRet_of hpc hsg ht hi hte fa2 uq ba pfB pf' q r.val k0 w hq hp hv hw]
       exact Option.some.inj (hpin.symm.trans hnv)
     obtain ⟨bar, hbar, hr⟩ := hbar
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
-    exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv hbar
-      (by rw [hr]; exact List.mem_singleton_self _) (h4 d r ns hd hr)
+    exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv (one _ hbar r hr)
+      (h4 d r ns hd hr)
   · -- a raised row
     intro arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ2 tr2 Es h1 h2 hrais hn run2 at2
     obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
@@ -214,7 +217,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     refine off hA ht hpc hsg hi hte _ (fun bar r hbar hr => ?_) arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 hrais hn
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
-      (result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _))
+      (one _ hbar r hr)
     exact ⟨_, hpin, B.term b' _ sb _ h2.hsb hcb at2.pc (.inr ⟨d, m, fn, xs, _, rfl⟩) r hr q hq⟩
 
 /-! ## A builtin's call -/
