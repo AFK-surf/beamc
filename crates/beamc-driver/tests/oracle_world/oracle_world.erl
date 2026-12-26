@@ -209,7 +209,10 @@ error_cases() ->
     Cases = [{"erlang:error/1", [{atom, [undef]}, {tuple, [{badmatch, [1]}]}, {string, ["text"]}, {big_list, [seq(1, 1000)]}, {map, [#{a => 1.5}]}]},
              {"erlang:error/2", [{args, [badarg, [a, {b}, "c"]]}, {no_args, [badarg, []]}, {none, [badarg, none]}, {big, [seq(1, 1000), [seq(1, 1000)]]},
                                  {improper, [badarg, [a | b]]}, {not_a_list, [badarg, {a}]}]},
-             {"erlang:error/3", [{info, [badarg, [a, 1], [Info]]}, {info_none, [badarg, none, [Info]]}, {no_options, [badarg, [a], []]}]}],
+             {"erlang:error/3", [{info, [badarg, [a, 1], [Info]]}, {info_none, [badarg, none, [Info]]}, {no_options, [badarg, [a], []]},
+                                 {last_info, [badarg, [a], [Info, {error_info, #{cause => last}}]]}, {other_option, [badarg, [a], [Info, {x, 1}]]},
+                                 {atom_option, [badarg, [a], [x, Info]]}, {info_no_map, [badarg, [a], [Info, {error_info, 1}]]},
+                                 {improper_options, [badarg, [a], [Info | x]]}]}],
     [[begin
           record({N, Label, Form}, fun() -> bif(error, As, Form) end),
           record({N, {trace, Label}, Form}, fun() -> try bif(error, As, Form) catch error:R:Trace -> {top, R =:= hd(As), caller(Form, Trace)} end end)

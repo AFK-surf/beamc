@@ -1244,19 +1244,19 @@ pub(crate) fn bif_failure_with(
     BLOCK
 }
 
+/// The options of `erlang:error/3`, as OTP 29.1.2 reads them (`error_3`, `erts/emulator/beam/bif.c`):
+/// the last `{error_info, Map}`, and none at all if the list is improper or has any other element.
 fn error_info_from_options(options: Eterm) -> Option<Eterm> {
     options.proper_list_len()?;
     let key = crate::atom!("error_info");
+    let mut info = None;
     for item in options.list_iter() {
-        if item.is_tuple() {
-            if let &[k, map_term] = item.tuple_elems() {
-                if k == key && map_term.is_map() {
-                    return Some(map_term);
-                }
-            }
+        match item.is_tuple().then(|| item.tuple_elems()) {
+            Some(&[k, map]) if k == key && map.is_map() => info = Some(map),
+            _ => return None,
         }
     }
-    None
+    info
 }
 
 /// Whether an error raised by `entry` gets the BIF's own frame `{M, F, Args, Info}` on top
