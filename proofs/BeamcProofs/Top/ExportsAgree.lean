@@ -85,26 +85,23 @@ private theorem entries_ne_zero {out : BeamcCore.Verify.encode.CompiledProgram} 
   · cases h
     assumption
 
-/-- **The image entry is the x-entry of the callee the linker selects.** -/
-theorem entry_xentry {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) {m f a x : Nat}
-    (found : img.entries m f a = some x) :
-    ∃ callee, (programLink (funIndex := none) st.core).exportId m f a = some callee ∧
-      ∃ ma ar, img.funcs[callee.val]? = some (x, ma, ar) := by
-  have coreExports := machCoreExports prod raw target witness st img bm run
-  obtain ⟨eR, extra, e1, -, -, out, finished, rfl, -⟩ := run
-  rw [CertMode.certified (mode := bm)] at finished
+/-- **An image entry's export row**: the first row of the selected program with its key names a selected function, and
+the entry is that function's x-entry. It is not `0`. -/
+theorem entry_row {End : Type} {ends : BeamcCore.Orch.PipelineEnds End} {eR e1 : End} {mach : mach.PhysMachProgram}
+    {target : Target} {out : BeamcCore.Verify.encode.CompiledProgram}
+    (finished : BeamcCore.Orch.finish_checked ends eR mach target true = ok (.Ok out, e1)) {m f a x : Nat}
+    (found : (Image.ofProgram out).entries m f a = some x) :
+    x ≠ 0 ∧ ∃ r, mach.exports.val.find? (fun e => e.1.val == m && e.2.1.val == f && e.2.2.1.val == a) = some r ∧
+      r.2.2.2.val < mach.functions.val.length ∧
+      ∃ fn, out.funcs.val[r.2.2.2.val]? = some fn ∧ fn.xentry.val = x := by
   have nz := entries_ne_zero found
-  obtain ⟨g, hg, hat, hx, -⟩ :=
-    FinishExports.exports_of_finish prod.ends eR st.mach target out e1 finished rfl m f a x found
+  obtain ⟨g, hg, hat, hx, -⟩ := FinishExports.exports_of_finish ends eR mach target out e1 finished rfl m f a x found
   obtain ⟨out', w, sites, steps, rets, hv, -, -⟩ :=
-    FinishExports.finish_exports_same prod.ends eR st.mach target true out e1 finished
-  obtain ⟨hids, -, -⟩ :=
-    BeamcProofs.EncodeVerify.Certified.verify_certified_exports st.mach out' w _ (by simpa using hv)
+    FinishExports.finish_exports_same ends eR mach target true out e1 finished
+  obtain ⟨hids, -, -⟩ := BeamcProofs.EncodeVerify.Certified.verify_certified_exports mach out' w _ (by simpa using hv)
   -- the export row `machFuncOfExport` reads, and its function index
   unfold machFuncOfExport at hg
-  cases hfind : st.mach.exports.val.find?
+  cases hfind : mach.exports.val.find?
       (fun e => e.1.val == m && e.2.1.val == f && e.2.2.1.val == a) with
   | none => simp [hfind] at hg
   | some r =>
@@ -115,24 +112,37 @@ theorem entry_xentry {prod : Production} {raw : List (Slice Std.U8)} {target : T
     have gfid : g = fid.val := by
       simp only [beq_iff_eq] at gid
       omega
-    refine ⟨fid, ?_, ?_⟩
-    · rw [exportId_eq_find, ← coreExports, hfind]
-      rfl
-    · -- the x-entry
-      obtain ⟨-, xe⟩ := x86FuncAt_some hat
-      rw [hx] at xe
-      unfold x86XEntryOf at xe
-      rw [← gfid]
-      cases hfun : out.funcs.val[g]? with
-      | none =>
-        rw [hfun] at xe
-        simp only [Option.map_none, Option.getD_none] at xe
-        exact absurd xe.symm nz
-      | some fn =>
-        rw [hfun] at xe
-        simp only [Option.map_some, Option.getD_some] at xe
-        refine ⟨fn.mod_atom.val, fn.arity.val, ?_⟩
-        simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hfun, xe]
+    refine ⟨nz, _, rfl, by rw [← gfid]; exact glt, ?_⟩
+    -- the x-entry
+    obtain ⟨-, xe⟩ := x86FuncAt_some hat
+    rw [hx] at xe
+    unfold x86XEntryOf at xe
+    rw [← gfid]
+    cases hfun : out.funcs.val[g]? with
+    | none =>
+      rw [hfun] at xe
+      simp only [Option.map_none, Option.getD_none] at xe
+      exact absurd xe.symm nz
+    | some fn =>
+      rw [hfun] at xe
+      simp only [Option.map_some, Option.getD_some] at xe
+      exact ⟨fn, rfl, xe⟩
+
+/-- **The image entry is the x-entry of the callee the linker selects.** -/
+theorem entry_xentry {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) {m f a x : Nat}
+    (found : img.entries m f a = some x) :
+    ∃ callee, (programLink (funIndex := none) st.core).exportId m f a = some callee ∧
+      ∃ ma ar, img.funcs[callee.val]? = some (x, ma, ar) := by
+  have coreExports := machCoreExports prod raw target witness st img bm run
+  obtain ⟨eR, extra, e1, -, -, out, finished, rfl, -⟩ := run
+  rw [CertMode.certified (mode := bm)] at finished
+  obtain ⟨-, r, hfind, -, fn, hfun, xe⟩ := entry_row finished found
+  refine ⟨r.2.2.2, ?_, fn.mod_atom.val, fn.arity.val, ?_⟩
+  · rw [exportId_eq_find, ← coreExports, hfind]
+    rfl
+  · simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hfun, xe]
 
 /-- **`ImportResolvesExport` on a certified run** (`importResolvesExport_real`'s argument, from the
 run's own `lift_program`, `lift_prepare` and projection instead of a `Setting`). -/
