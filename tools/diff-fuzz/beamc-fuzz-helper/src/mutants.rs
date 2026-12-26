@@ -1,15 +1,21 @@
 //! Changed inputs of the certified checks, for `stage-trace` (`U-AENEAS-BREADTH`): programs the compiler itself never
 //! makes, each made from a seed, so that the refusals of the strict linear check and of the encoding validator run too.
 
-use beamc_core::abi::GcRootKind;
+use beamc_core::Target;
+use beamc_core::abi::{GcLocKind, GcRootKind};
 use beamc_core::beam::{BeamArg, BeamInstr, BeamModule, BeamProgram};
+use beamc_core::certcheck_derive::{Step, AX_HDR, AX_IMM_NE, AX_SATURATE, AX_SEED, AX_TERMCMP, AX_TYPE, AX_TYPE_INV, AX_WEQ, AX_W_FWD};
+use beamc_core::certfmt::{Cert, Decision, LocMeaning, ValExpr};
 use beamc_core::encode::{verify, CompiledProgram, EncodeWitness};
 use beamc_core::lower_rt::LowProgram;
 use beamc_core::mach::{AluOp, Cond, FloatBin, MachOp, PhysMachFunction, PhysMachProgram, RtSym, ShiftOp, SymRef};
+use beamc_core::mach_verify::segprod;
 use beamc_core::ssa::{
     BlockId, BsKind, BsSegment, CmpOp, FloatOp, FuncId, InlineBif, IntBitOp, LitNode, PrimOp, RecordName, RecordRef, RecordScope, SsaBlock, SsaInstr, SsaProgram, SsaTerm,
     SwitchCase, SwitchKey, SwitchKind, TypeTest, ValId, ValType,
 };
+use beamc_core::ssa_sym::sym::{shift_code, Arena, Node, NONE};
+use beamc_core::witness::ValFact;
 
 pub struct Random(u64);
 
@@ -1183,4 +1189,89 @@ fn exc_key(m: &mut PhysMachProgram) -> Option<()> {
         return Some(());
     }
     None
+}
+
+/// `certs` with every decision of path `path` of the first function justified by a derivation (`Decision::Derive`) of `steps`.
+fn derived(certs: &[Cert], path: usize, steps: &[Step]) -> Vec<Cert> {
+    let mut out = certs.to_vec();
+    let px = &mut out[0].paths[path];
+    px.derive_steps = steps.to_vec();
+    for d in &mut px.decisions {
+        if let Decision::FromTgtWord { step, .. } | Decision::Derive { step, .. } = *d {
+            *d = Decision::Derive { step, first: 0, count: steps.len() as u32 };
+        }
+    }
+    out
+}
+
+/// `m` with `op` before the first return of its first function: the steps the certificates name keep their numbers.
+fn before_ret(m: &PhysMachProgram, op: MachOp) -> Option<PhysMachProgram> {
+    let mut p = m.clone();
+    let ops = &mut p.functions.first_mut()?.ops;
+    ops.insert(ops.iter().position(|o| *o == MachOp::Ret)?, op);
+    Some(p)
+}
+
+/// A constant in a callee-saved register a collection takes as a root (`certcheck_mach::is_immediate_word`).
+fn root_imm(m: &PhysMachProgram) -> Option<PhysMachProgram> {
+    let mut p = m.clone();
+    let f = p.functions.first_mut()?;
+    let saves = |s: &u32| f.safepoints.get(*s as usize).is_some_and(|s| s.roots.iter().any(|r| r.loc_kind == GcLocKind::SavedCsrMask && r.reg_or_slot & 1 == 1));
+    let at = f.ops.iter().position(|o| matches!(o, MachOp::CallFunc { safepoint, .. } if saves(safepoint)))?;
+    f.ops.insert(at, MachOp::MovRI { dst: beamc_core::mach::X86_CSR[0], imm: beamc_core::abi::TERM_NIL });
+    Some(p)
+}
+
+/// The selected program `m` and its certificates `certs`, one of the two changed in one place of the first function: what the cut
+/// check reads and the search that makes the certificates never writes, and operations no program of the certified build has. A
+/// certificate is not trusted, so the check has to refuse or accept each by its own rules.
+pub fn odd_certs(low: &LowProgram, m: &PhysMachProgram, certs: &[Cert]) -> Vec<(String, PhysMachProgram, Vec<Cert>)> {
+    let mut out = Vec::new();
+    let Some(first) = certs.first() else { return out };
+    let step = |row: u16, k: u64| Step { row, a: NONE, b: NONE, c: NONE, d: NONE, k };
+    let rows = [("type", AX_TYPE), ("type_inv", AX_TYPE_INV), ("hdr", AX_HDR), ("weq", AX_WEQ), ("imm_ne", AX_IMM_NE), ("termcmp", AX_TERMCMP), ("saturate", AX_SATURATE)];
+    for path in (0..first.paths.len()).filter(|p| !first.paths[*p].decisions.is_empty()) {
+        for (what, row) in rows {
+            for k in 0..2 {
+                out.push((format!("{what}.{path}.{k}"), m.clone(), derived(certs, path, &[step(AX_SEED, 0), step(row, k)])));
+            }
+        }
+    }
+    let r = beamc_core::mach::X86_REGS;
+    let ops = [
+        ("setcc", MachOp::SetCC { cond: Cond::Ne, dst: r.s0 }),
+        ("div", MachOp::DivRem { rem: false }),
+        ("to_float", MachOp::IntToFloat { dst: r.fs0, src: r.s0 }),
+        ("fmul", MachOp::FloatBin { op: FloatBin::Mul, dst: r.fs1, lhs: r.fs0, rhs: r.fs1 }),
+    ];
+    out.extend(ops.into_iter().filter_map(|(what, op)| before_ret(m, op).map(|p| (what.into(), p, certs.to_vec()))));
+    // The word domain of a shift, which no decision of a program asks for.
+    if let Some(p) = before_ret(m, MachOp::Shift { op: ShiftOp::Shl, dst: r.s0, amt: 3 }) {
+        let mut ar = Arena::new();
+        let sigs: Vec<(u32, u32)> = p.functions.iter().map(|f| (f.nparams, f.nrets)).collect();
+        let made = segprod::produce(&mut ar, &p.functions[0], Target::LinuxX86_64, low.functions[0].ssa.blocks.len(), &sigs, &low.atom_table).is_ok();
+        let shift = (0..).take_while(|n| ar.has(*n)).find(|n| matches!(ar.get(*n), Node::Shift(s, ..) if s == shift_code(ShiftOp::Shl)));
+        if let (true, Some(n), Some(path)) = (made, shift, first.paths.iter().position(|p| !p.decisions.is_empty())) {
+            out.push(("shl".into(), p, derived(certs, path, &[step(AX_SEED, 0), Step { a: n, ..step(AX_W_FWD, 0) }])));
+        }
+    }
+    out.extend(root_imm(m).map(|p| ("root_imm".into(), p, certs.to_vec())));
+    // A value the path reads that no contract names; a location said to hold an operation's result; a fact about a value.
+    let mut changed = |what: &str, change: fn(&mut Cert)| {
+        let mut c = certs.to_vec();
+        change(&mut c[0]);
+        out.push((what.into(), m.clone(), c));
+    };
+    changed("unlisted", |c| c.contracts.iter_mut().for_each(|k| k.mach_locs.retain(|l| matches!(l.1, LocMeaning::EntryWord { .. }))));
+    changed("operation", |c| {
+        for (_, l) in c.contracts.iter_mut().flat_map(|k| k.mach_locs.iter_mut()) {
+            if let LocMeaning::Val { e, .. } = l {
+                if let ValExpr::Val(v) = *e {
+                    *e = ValExpr::UnboxI64(v);
+                }
+            }
+        }
+    });
+    changed("fact", |c| c.cut.inv.iter_mut().for_each(|i| i.facts.push((0, ValFact::SmallInt { lo: 0, hi: 1 }))));
+    out
 }

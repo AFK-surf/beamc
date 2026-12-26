@@ -66,7 +66,9 @@ tests/fixtures/stage/changed_b00226.changed
 tests/fixtures/stage/changed_c00343.changed
 tests/fixtures/stage/changed_d00006.changed
 tests/fixtures/stage/cv_bin.beam
-tests/fixtures/stage/cv_fun.beam
+--cut tests/fixtures/stage/cv_fun.beam
+--cut tests/fixtures/stage/cv_fun_one.beam
+tests/fixtures/stage/cv_wait_far.beam
 tests/fixtures/stage/cv_fun_d.beam
 tests/fixtures/stage/cv_lit.beam
 tests/fixtures/stage/cv_lit_a.beam
@@ -91,6 +93,11 @@ tests/fixtures/stage/cv_tail_apply.changed
 --cut tests/fixtures/stage/cv_admit.beam
 --cut crates/beamc-bench/tests/fixtures/call_exc.beam
 --cut tests/fixtures/stage/cv_cut_loop.beam
+--cut tests/fixtures/stage/cv_cut_mix.beam
+--cut --certs tests/fixtures/stage/cv_cut_keep.beam
+--cut --certs tests/fixtures/stage/cv_cut_sel.beam
+--cut --certs tests/fixtures/stage/cv_cut_bin.beam
+--cut --certs tests/fixtures/stage/cv_cut_const.beam
 tests/fixtures/stage/cv_send.beam
 tests/fixtures/stage/nr.beam
 tests/fixtures/stage/nr2.beam
