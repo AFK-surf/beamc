@@ -36,8 +36,8 @@ operand checks on those types, so a value outside them is a stuck source run (cl
   `maps:size/1`, `binary_part/3`, `binary:part/3`, `integer_to_binary/1`, `binary_to_integer/1`,
   `element/2`, `tuple_size/1`, `is_map_key/2`, `maps:is_key/2`, `maps:find/2`, `map_get/2`,
   `maps:get/2,3`, `maps:put/3`, `maps:update/3`, `min/2`, `max/2`, `abs/1`, `is_integer/3`, `<`,
-  `=<`, `>`, `>=`) or through a flat-map thunk. None of the 8 builtins the certified gate admits
-  (`ADMITTED`) is in `inline_call`.
+  `=<`, `>`, `>=`) or through a flat-map thunk. Of the builtins the certified gate admits
+  (`ADMITTED`) only `self/0` and `hd/1` are in `inline_call`, and the certified build calls these two.
 - Values are read whole: maps through the HAMT, a binary of any layout by its bit size, a NIF
   resource as a reference.
 - exit 4: a result outside its type. exit 2: a result not read, not named or not judged, a probe

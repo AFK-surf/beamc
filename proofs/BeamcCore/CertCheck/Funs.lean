@@ -68411,8 +68411,8 @@ def mach_verify.linear.table.admitted_row
     Visibility: public -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.ADMITTED
-  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 41#usize :=
-  Array.make 41#usize [
+  : Array BeamcCore.MachVerify.mach_verify.linear.table.Admitted 43#usize :=
+  Array.make 43#usize [
     ({
        module := (toStr "erlang"),
        function := (toStr "get_module_info"),
@@ -68822,6 +68822,26 @@ def mach_verify.linear.table.ADMITTED
        suspends := true,
        may_exit := true,
        fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "hd"),
+       arity := 1#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
+     } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "self"),
+       arity := 0#usize,
+       footprint := mach_verify.linear.table.FP_WORLD,
+       collects := true,
+       suspends := false,
+       may_exit := true,
+       fetch_local := true
      } : BeamcCore.MachVerify.mach_verify.linear.table.Admitted)
     ]
 
@@ -68838,7 +68858,7 @@ def mach_verify.linear.table.admitted_at
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 41#usize
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 43#usize
 
 /-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop body 0:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'

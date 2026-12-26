@@ -1357,7 +1357,9 @@ while beamrt writes and returns. `AbiTable.WellFormed` states it for every machi
 which fails for such rows and must become per-state for them; today every row's `writtenSlots` is
 empty. Not in `bifDirect`'s: `F0Builtin`. A key outside it is
 reachable, and beamrt fail-stops there (R-RT-BIF-GATE, exit 78, listed in META-RT `failStopAt`),
-as the model does: a call there needs no successor. -/
+as the model does: a call there needs no successor. (But for the keys the thunk answers by itself,
+`tl/1`, `not/1`, `tuple_size/1` and others, `Spec/F0Builtins.lean`, ninth batch: beamrt returns there;
+a certified call site has none of them.) -/
 def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → Prop
   | .yield, _ => True
   | .raise, _ => True
@@ -1432,7 +1434,8 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
 and beamrt does not return either. Two kinds. `bifDirect`, a key outside `F0Builtin` (=
 `certified.rs` `ADMITTED`): the **instance** fail-stops (R-RT-BIF-GATE, `bif_fast.rs` `gate_direct`
-→ `fatal::gated`, exit 78, META-RT `failStopAt`); a certified call site is never there (`tail_bif_direct`'s
+→ `fatal::gated`, exit 78, META-RT `failStopAt`), or, for the few keys the thunk answers before
+the gate (`Spec/F0Builtins.lean`, ninth batch), beamrt returns; a certified call site is never there (`tail_bif_direct`'s
 certificate gives `F0Builtin`, `TailBifDirect.lean`). If #1772's argument-admitted BIF rows (`certified.rs` `ARG_ADMITTED`) land,
 beamrt returns at such keys outside `F0Builtin` (ARG-ROW-NOT-IN-ROWSEM, triggered by #1772 landing): this arm then admits
 them (C2's #1790 interface), K2's #1864; #1772 must not land before #1864 (or lands in the same train). `grow`, no room for the frame: the **process**

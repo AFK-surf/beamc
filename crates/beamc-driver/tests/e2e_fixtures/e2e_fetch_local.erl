@@ -104,6 +104,9 @@ main() ->
         {integer_to_list_1, fun() -> {integer_to_list(id(-12)), integer_to_list(id(1 bsl 70))} end},
         {integer_to_list_1_badarg, fun() -> integer_to_list(id(a)) end},
         {integer_to_list_1_long, fun() -> integer_to_list(id(-(1 bsl 100000))) end},
+        {hd_1, fun() -> erlang:hd(id([{h, large(40, #{})}, 2])) end},
+        {hd_1_badarg, fun() -> erlang:hd(id([])) end},
+        {self_0, fun() -> erlang:self() end},
         {pt_put_2_map_key, fun() -> persistent_term:put(large(40, #{}), id(#{a => [1]})) end},
         %% argument rows (`ARG_ADMITTED`, K2 #1772): process_flag/2 of trap_exit and of
         %% message_queue_data (the latter moves the queue off the heap with signals still on the

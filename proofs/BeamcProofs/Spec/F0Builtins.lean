@@ -272,6 +272,23 @@ Evidence: `rt_calls::tests` `a_builtin_that_yields_part_way_does_nothing_else` (
 `signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer` and
 `an_exit_that_comes_while_a_builtin_yields_ends_the_process_there`; `sfrows.erl` `bif_direct_rows8/0` (C11: each of them has to yield
 in a probed call); answers against OTP 29.1.2: `oracle_world`.
+Ninth batch (`hd/1`, `self/0`; lead 12-26). Read for both: it writes no `pending_exit`, sets no heap limit and
+fetches no signals (`bifKeepsExit`, above), puts none in its caller's queue, allocates nothing and does not
+yield. The certified build calls both (`mach/inline_bif.rs` `inline_call`, `no_tables`); the default build has them inline. Probe evidence: `cuthd.S`
+(`cutrt.sh`, a certified image) and `sfrows.erl` `bif_direct_rows9/0` (a default build, so only the calls it does not
+have inline: `self/0` and the raising `hd/1`); answers against OTP 29.1.2: `oracle_world`.
+* `erlang:hd/1` (`b_hd`): the head of a non-empty list, **the word in the cell, not a copy**, so a term the argument
+  already reaches; `badarg` for any other term. In the pure table (`pureBif`), as the bitwise operations: `Runtime.bifStep`
+  gives `inlineBifOutcome`, asks no oracle, the world stays and there is no `evBif`.
+* `erlang:self/0` (`b_self`): the caller's own pid, set at its spawn and written by nothing after; never raised.
+**beamrt answers both without entering its OS stack.** `beamrt_call_bif_direct` (`asm_ctx.rs`) has paths of its own for them,
+taken when no collection is pending (`heap_top ≠ heap_limit`) and no NIF replaces a function of the module: `self/0` loads
+`ctx.pid`, `hd/1` of a cons loads the head; `hd/1` of another term goes on to the common path and raises there. These paths
+return the same word as `b_self` and `b_hd`, charge one reduction in the pinned register, write no memory (no `ctx` word, no
+heap word, nothing on the stack or below SP), do not collect, raise or suspend, and change caller-saved registers only,
+which is less than the row allows (`osBodyRow`). Like the thunk's other paths of this kind (`length/1`, `=:=` and
+`=/=`, which are admitted; `not/1`, `tl/1`, `tuple_size/1`, `map_size/1`, `byte_size/1`, ten `is_*/1`) they do not pass `R-RT-BIF-GATE`: what keeps the keys
+outside this list from them is the certificate of the call site, not the gate.
 -/
 namespace BeamcProofs.Spec
 
@@ -290,7 +307,7 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "error", 1), ("erlang", "error", 2), ("erlang", "error", 3), ("erlang", "throw", 1),
     ("erlang", "atom_to_list", 1), ("erlang", "=:=", 2), ("erlang", "=/=", 2),
     ("erlang", "++", 2), ("lists", "member", 2), ("lists", "reverse", 2), ("lists", "keyfind", 3),
-    ("erlang", "length", 1), ("erlang", "integer_to_list", 1)]
+    ("erlang", "length", 1), ("erlang", "integer_to_list", 1), ("erlang", "hd", 1), ("erlang", "self", 0)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins

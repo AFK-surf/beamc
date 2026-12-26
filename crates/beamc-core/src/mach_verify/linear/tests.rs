@@ -703,11 +703,18 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "integer_to_list", 2),
         ("erlang", "integer_to_binary", 1),
         ("erlang", "list_to_integer", 1),
+        ("erlang", "hd", 0),
+        ("erlang", "hd", 2),
+        ("erlang", "tl", 1),
+        ("erlang", "element", 2),
+        ("erlang", "self", 1),
+        ("lists", "hd", 1),
+        ("ets", "self", 0),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 41);
+    assert_eq!(ADMITTED.len(), 43);
 }
 
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
@@ -813,7 +820,8 @@ fn f0_builtins_match_the_lean_spec() {
     }
 }
 
-/// `direct_bif::INLINE_BIFS` mirrors the selector's `inline_call` match row by row.
+/// `direct_bif::INLINE_BIFS` mirrors the patterns of the selector's `inline_call` match row by row: the default
+/// build's inline forms. What an arm answers is not read: under `no_tables` those of `self/0` and `hd/1` give `None`.
 #[test]
 fn inline_bifs_match_the_selector() {
     let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/mach/inline_bif.rs"));
