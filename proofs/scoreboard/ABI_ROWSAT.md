@@ -40,9 +40,10 @@ Scope clauses used below (not gaps of a row, recorded once):
     BIF bodies (`b_display` writes stdout directly, `bif.rs:2996`; `b_halt`, `b_load_nif`,
     `b_get_module_info`, `bif.rs:2951-3330`; the Fable seat read the same bodies). The boot entry
     fetches once (`call_xentry`, `exports.rs:1021`), which `BootOk.ahead` carries.
-    **Since the eighth builtin batch (12-25)** the scheduler also fetches while one of the six builtins that yield
+    **Since the eighth builtin batch (12-25)** the scheduler also fetches while one of the builtins that yield
     part-way (`Admitted.suspends`: `++/2`, `lists:member/2`, `lists:reverse/2`, `lists:keyfind/3`, `length/1`,
-    `integer_to_list/1`) is switched out in a bifDirect / applyMfaPacked call: `prepare_slice` again, once before each
+    `integer_to_list/1`; since the ninth batch, 12-26, also `--/2`, `bsl/2`, `bsr/2`, `div/2`, `maps:merge/2`,
+    `lists:keymember/3`, `binary_to_list/1`, `list_to_binary/1`) is switched out in a bifDirect / applyMfaPacked call: `prepare_slice` again, once before each
     turn; the builtin's own code fetches nothing.
   * **Clause 1, arrivals come after the row's own effect** (`signals runtime w₁ …`,
     `MachEv.lean:929`). On Yield the fetch is after the suspend's effect, as the clause orders it;

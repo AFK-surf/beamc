@@ -1754,7 +1754,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 41] = [
+    const COVERED: [&str; 49] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -1796,6 +1796,14 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "lists:keyfind/3",
         "erlang:length/1",
         "erlang:integer_to_list/1",
+        "erlang:--/2",
+        "erlang:bsl/2",
+        "erlang:bsr/2",
+        "erlang:div/2",
+        "maps:merge/2",
+        "lists:keymember/3",
+        "erlang:binary_to_list/1",
+        "erlang:list_to_binary/1",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -1906,6 +1914,30 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{integer_to_list_1,true}",
             "{integer_to_list_1_badarg,true}",
             "{integer_to_list_1_long,true}",
+            "{subtract_2,true}",
+            "{subtract_2_bad,true}",
+            "{subtract_2_long,true}",
+            "{bsl_2,true}",
+            "{bsl_2_bad,true}",
+            "{bsl_2_long,true}",
+            "{bsr_2,true}",
+            "{bsr_2_bad,true}",
+            "{bsr_2_long,true}",
+            "{div_2,true}",
+            "{div_2_bad,true}",
+            "{div_2_long,true}",
+            "{maps_merge_2,true}",
+            "{maps_merge_2_bad,true}",
+            "{maps_merge_2_long,true}",
+            "{keymember_3,true}",
+            "{keymember_3_bad,true}",
+            "{keymember_3_long,true}",
+            "{binary_to_list_1,true}",
+            "{binary_to_list_1_bad,true}",
+            "{binary_to_list_1_long,true}",
+            "{list_to_binary_1,true}",
+            "{list_to_binary_1_bad,true}",
+            "{list_to_binary_1_long,true}",
             "{pt_put_2_map_key,true}",
             "{process_flag_2_trap_exit,true}",
             "{process_flag_2_message_queue_data,true}",

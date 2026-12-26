@@ -304,6 +304,24 @@ Evidence: `rt_calls::tests` `a_builtin_that_yields_part_way_does_nothing_else` (
 `signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer` and
 `an_exit_that_comes_while_a_builtin_yields_ends_the_process_there`; `sfrows.erl` `bif_direct_rows8/0` (C11: each of them has to yield
 in a probed call); answers against OTP 29.1.2: `oracle_world`.
+Ninth batch (eight more that yield part-way, by the same rule; lead 12-26): `--/2`, `bsl/2`, `bsr/2`, `div/2`, `maps:merge/2`,
+`lists:keymember/3`, `binary_to_list/1` and `list_to_binary/1`. (`maps:to_list/1` and `list_to_integer/1` yield so too, but OTP has
+them in Erlang: no builtins by `erlang:is_builtin/3`, `f0_builtins_are_otp_bifs`.) Each keeps its state in
+`Process.trap` (`bif.rs` `set_trap` / `take_trap`) and yields through nothing else, so what is said of the eighth batch about what is
+kept, the caller and an exit holds for them. None reads or writes the world or the signal queue, writes `Process.pending_exit`, sets a
+heap limit or calls `fetch_signals`.
+* `erlang:'--'/2` (`b_subtract`): the left list without, for each element of the right one, the first that is exactly equal; `badarg`
+  if either is no proper list. The right list is counted first, in a table outside the heap that is part of the state.
+* `erlang:'bsl'/2`, `'bsr'/2`, `'div'/2` (`b_bsl`, `b_bsr`, `b_div`; `bignum::arithmetic`): small operands at once, large ones in steps of
+  a limb over an output outside the heap; `badarith` on what is no integer and on a division by 0, `system_limit` on a result wider
+  than the widest integer.
+* `maps:merge/2` (`b_maps_merge`): the keys of both, with the right one's value where both have it; `{badmap, X}` on the first argument
+  that is no map. Large maps are built outside the heap in steps (`map::MapBuilder`) and then put on it.
+* `lists:keymember/3` (`b_keymember`): `b_keyfind` with `true` for a tuple; its yields are `b_keyfind`'s.
+* `erlang:binary_to_list/1` (`b_binary_to_list`): the bytes; `badarg` on what is no binary.
+* `erlang:list_to_binary/1` (`b_list_to_binary`): the bytes of a nested list of bytes and binaries; `badarg` on anything else. What it has
+  written so far is outside the heap; the result, if long, is a binary counted by references, which the process owns.
+Evidence: the same three tests of `rt_calls`; `sfrows.erl` `bif_direct_rows9/0`; `oracle_world`.
 -/
 namespace BeamcProofs.Spec
 
@@ -322,7 +340,10 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "error", 1), ("erlang", "error", 2), ("erlang", "error", 3), ("erlang", "throw", 1),
     ("erlang", "atom_to_list", 1), ("erlang", "=:=", 2), ("erlang", "=/=", 2),
     ("erlang", "++", 2), ("lists", "member", 2), ("lists", "reverse", 2), ("lists", "keyfind", 3),
-    ("erlang", "length", 1), ("erlang", "integer_to_list", 1)]
+    ("erlang", "length", 1), ("erlang", "integer_to_list", 1),
+    ("erlang", "--", 2), ("erlang", "bsl", 2), ("erlang", "bsr", 2), ("erlang", "div", 2),
+    ("maps", "merge", 2), ("lists", "keymember", 3), ("erlang", "binary_to_list", 1),
+    ("erlang", "list_to_binary", 1)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
