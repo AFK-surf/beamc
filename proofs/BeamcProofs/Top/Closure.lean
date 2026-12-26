@@ -2,7 +2,7 @@
 # The headline, closed (V5)
 
 `generalObligations`: every stage interface of `GeneralObligations` by its `<field>_all`;
-`endToEnd_all : Stmt.endToEnd` (the headline row of `General.stages.tsv`) and
+`endToEndStrict_all : Stmt.endToEndStrict` (the first conjunct of the headline, `Top/Headline.lean`) and
 `certifiedObligations_all`. Reservations: README "The headline and its reservations".
 -/
 import BeamcProofs.Top.General
@@ -30,9 +30,9 @@ theorem generalObligations : GeneralObligations where
   compose := compose_all
   litSeesOfRun := litSeesOfRun_all
 
-/-- **The headline** (`General.stages.tsv` stage `headline`). -/
-theorem endToEnd_all : Stmt.endToEnd :=
-  endToEnd_of_obligations generalObligations
+/-- **The headline of the strict certified build**, the first conjunct of `endToEnd_all` (`Top/Headline.lean`). -/
+theorem endToEndStrict_all : Stmt.endToEndStrict :=
+  endToEndStrict_of_obligations generalObligations
 
 /-- Workflow A's theorem for every input (stage `obligations`). -/
 theorem certifiedObligations_all : Stmt.certifiedObligations :=

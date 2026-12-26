@@ -7,7 +7,7 @@ import BeamcProofs.Top.R10.CompiledData
 
 `premises_r10`: one native model of the object the production driver writes for `tests/fixtures/r10/r10.beam` with
 `--certified --cut-switch` (`Top/R10/CompiledData.lean`) satisfies at once every premise `Stmt.endToEndCut`
-(`Top/CutStmt.lean`) puts on the runtime, and starts a process:
+(`Top/General.lean`) puts on the runtime, and starts a process:
 
 * `LoadsImage`, every field, at the object's own signature table (`loadsImage_r10`);
 * `FetchCommuteAtBoot` (R-RT-FETCH-COMMUTE), the premise the strict headline does not take (`fetchCommute_r10`);
