@@ -80600,7 +80600,7 @@ def certcheck_mach.path_check.check_function_cut
       match r with
       | core.result.Result.Ok _ =>
         let cert ← Slice.index_usize certs fi
-        let ar ← BeamcCore.Opt.ssa_sym.sym.Arena.new
+        let ar ← ssa_sym.sym.Arena.new
         let i1 := alloc.vec.Vec.len lf.ssa.blocks
         let s := alloc.vec.Vec.deref cert.cut.cuts
         let s1 := alloc.vec.Vec.deref low.atom_table
@@ -80622,7 +80622,7 @@ def certcheck_mach.path_check.check_function_cut
                   nparams mf.saved_csr_mask
               let i2 := alloc.vec.Vec.len lf.ssa.val_types
               let vals ←
-                alloc.vec.Vec.resize BeamcCore.Opt.witness.ValFact.Insts.CoreCloneClone
+                alloc.vec.Vec.resize witness.ValFact.Insts.CoreCloneClone
                   (alloc.vec.Vec.new BeamcCore.Opt.witness.ValFact) i2 BeamcCore.Opt.witness.ValFact.Any
               let s5 := alloc.vec.Vec.deref vals
               let s6 := alloc.vec.Vec.deref out.segs
