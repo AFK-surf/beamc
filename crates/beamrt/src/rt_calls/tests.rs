@@ -371,6 +371,82 @@ fn term_comparison_does_nothing_else() {
     });
 }
 
+/// `RowSem.arith`: the result is the specification's (`mixedArithmetic`, `arithClass`), or `THE_NON_VALUE` with its
+/// exception. The integers are judged by `i128`, a word for one that fits and a bignum for one that does not.
+#[test]
+fn addition_and_subtraction_do_nothing_else() {
+    in_a_process_alone("rt_calls::tests::addition_and_subtraction_do_nothing_else", |p| {
+        let other = furnish(p);
+        signals_waiting(p, other);
+        let rows = [("BifAdd", beamrt_bif_add_thunk as *const ()), ("BifSub", beamrt_bif_sub_thunk as *const ())];
+        let (max, min) = (crate::term::MAX_SMALL as i128, crate::term::MIN_SMALL as i128);
+        let integers = [0, 1, -1, max, min, max + 1, min - 1, 1 << 64, -(1 << 64), (1 << 100) + 12345, -(1 << 100)];
+        for a in integers {
+            for b in integers {
+                let args = [heap::make_int_i128(p, a).0, heap::make_int_i128(p, b).0, 0];
+                for ((key, thunk), expected) in rows.into_iter().zip([a + b, a - b]) {
+                    let result = Eterm(quiet(p, key, thunk, args, &[], &[]));
+                    assert_eq!(show(result), expected.to_string(), "{key} {a} {b}");
+                    assert_eq!(result.is_small(), (min..=max).contains(&expected), "{key} {a} {b}");
+                    assert_eq!(p.ctx.exc_class, abi::EXC_NONE);
+                }
+            }
+        }
+        let float = |p: &mut Process, value: f64| heap::make_float(p, value);
+        let big = heap::make_int_i128(p, 1 << 100);
+        // Halfway between two floats (they are 2^48 apart here): to the even one, below and above. Past every
+        // float: no finite result.
+        let (down, up) = ((1 << 100) + (1 << 47), (1 << 100) + (3 << 47));
+        let ties = [down, up].map(|n: i128| heap::make_int_i128(p, n));
+        let past = heap::make_bignum(p, false, &[&[0; 16][..], &[1]].concat());
+        let numbers = [
+            (float(p, 1.5), 1.5),
+            (float(p, -0.0), -0.0),
+            (float(p, 0.0), 0.0),
+            (float(p, 1.0e308), 1.0e308),
+            (float(p, -1.0e308), -1.0e308),
+            (Eterm::small(2), 2.0),
+            (big, 2f64.powi(100)),
+            (ties[0], 2f64.powi(100)),
+            (ties[1], 2f64.powi(100) + 2f64.powi(49)),
+            (past, f64::INFINITY),
+        ];
+        let no_number = [Eterm::OK, Eterm::NIL, heap::make_binary(p, &[1]), heap::make_tuple(p, &[Eterm::small(1)])];
+        let (badarith, limit) = ((abi::EXC_ERROR, "badarith".to_owned()), (abi::EXC_ERROR, "system_limit".to_owned()));
+        for (a, x) in numbers {
+            for (b, y) in numbers.into_iter().filter(|(b, _)| a.is_float() || b.is_float()) {
+                for ((key, thunk), expected) in rows.into_iter().zip([x + y, x - y]) {
+                    let result = quiet(p, key, thunk, [a.0, b.0, 0], &[], &[]);
+                    if expected.is_finite() {
+                        assert_eq!(Eterm(result).float_value().to_bits(), expected.to_bits(), "{key} {x} {y}");
+                        assert_eq!(p.ctx.exc_class, abi::EXC_NONE);
+                    } else {
+                        assert_eq!((result, raised(p)), (abi::TERM_THE_NON_VALUE, badarith.clone()), "{key} {x} {y}");
+                    }
+                }
+            }
+            for other in no_number {
+                for (key, thunk) in rows {
+                    for args in [[a.0, other.0, 0], [other.0, a.0, 0], [other.0, other.0, 0]] {
+                        assert_eq!((quiet(p, key, thunk, args, &[], &[]), raised(p)), (abi::TERM_THE_NON_VALUE, badarith.clone()));
+                    }
+                }
+            }
+        }
+        // The largest integer there is, and one past it.
+        let largest = [false, true].map(|negative| heap::make_bignum(p, negative, &vec![u64::MAX; crate::bignum::BIG_ARITY_MAX]));
+        for (args, (key, thunk)) in [[largest[0].0, largest[0].0, 0], [largest[0].0, largest[1].0, 0]].into_iter().zip(rows) {
+            assert_eq!((quiet(p, key, thunk, args, &[], &[]), raised(p)), (abi::TERM_THE_NON_VALUE, limit.clone()));
+        }
+        // A result that needs more words than the heap has left goes beside it: nothing is collected.
+        let (collections, free) = (p.heap.gc_count, p.heap_free());
+        assert!(free < crate::bignum::BIG_ARITY_MAX);
+        let result = Eterm(quiet(p, "BifSub", rows[1].1, [largest[0].0, Eterm::small(1).0, 0], &[], &[]));
+        assert_eq!(quiet(p, "BifAdd", rows[0].1, [result.0, largest[1].0, 0], &[], &[]), Eterm::small(-1).0);
+        assert_eq!(p.heap.gc_count, collections);
+    });
+}
+
 /// `RowSem.gcAlloc`: whether there is room, or it takes a minor or a major collection or a larger heap.
 /// The binary nobody refers to is freed, the one the dictionary holds is not.
 #[test]
@@ -1260,10 +1336,12 @@ fn a_pending_exit_stays() {
         p.mbox.peek();
         let one = Eterm::small(1).0;
         type Call<'a> = (&'a str, *const (), [u64; 3], &'a [Event], &'a [&'a str]);
-        let calls: [Call; 6] = [
+        let calls: [Call; 8] = [
             ("Raise", beamrt_raise_thunk as *const (), [abi::EXC_ERROR, one, 0], &[], &[]),
             ("grow", beamrt_grow_stack_thunk as *const (), [64, 0, 0], &[], &[]),
             ("BifCmp", beamrt_bif_cmp_thunk as *const (), [one, one, 0], &[], &[]),
+            ("BifAdd", beamrt_bif_add_thunk as *const (), [one, one, 0], &[], &[]),
+            ("BifSub", beamrt_bif_sub_thunk as *const (), [one, one, 0], &[], &[]),
             ("recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &["mailbox_scan"]),
             ("RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[Event::Received("1".into())], &["mailbox", "mailbox_scan"]),
             ("Send", beamrt_send_thunk as *const (), [other.0, one, 0], &[Event::Sent(show(other), "1".into())], &["processes"]),
@@ -1421,13 +1499,16 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
 
         let queued = p.mbox.peek().unwrap();
         let held = p.dict.get(crate::atom!("old")).unwrap();
+        let (one, big) = (Eterm::small(1).0, heap::make_bignum(p, false, &[1, 1]).0);
         type Call<'a> = (&'a str, *const (), [u64; 3], &'a [Event], &'a [&'a str]);
         let sent = [Event::Sent(show(other), show(held))];
         let received = [Event::Received(show(queued))];
-        let calls: [Call; 7] = [
+        let calls: [Call; 9] = [
             ("Raise", beamrt_raise_thunk as *const (), [abi::EXC_ERROR, held.0, 0], &[], &[]),
             ("grow", beamrt_grow_stack_thunk as *const (), [100_000, 0, 0], &[], &[]),
             ("BifCmp", beamrt_bif_cmp_thunk as *const (), [held.0, queued.0, 0], &[], &[]),
+            ("BifAdd", beamrt_bif_add_thunk as *const (), [one, big, 0], &[], &[]),
+            ("BifSub", beamrt_bif_sub_thunk as *const (), [one, big, 0], &[], &[]),
             ("Send", beamrt_send_thunk as *const (), [other.0, held.0, 0], &sent, &["processes"]),
             ("RecvPeek", beamrt_recv_peek_thunk as *const (), [0; 3], &[], &[]),
             ("RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &received, &["mailbox", "mailbox_scan"]),

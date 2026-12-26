@@ -173,11 +173,16 @@ theorem barrierGc_sorted (R : Reads) {ar ar1 : Arena} {st st1 : MState}
       obtain ⟨sv, -, h⟩ := (bind_eq_ok _ _ _).mp h
       exact gcBoundary_sorted R h hs
     · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h <;>
-      (have e := Result.ok_injective h
-       simp only [Prod.mk.injEq] at e
-       obtain ⟨-, -, rfl⟩ := e
-       exact hs)
+      split at h
+      · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        exact hs
+      · have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        exact hs
   | _ =>
     try dsimp only at h
     have e := Result.ok_injective h

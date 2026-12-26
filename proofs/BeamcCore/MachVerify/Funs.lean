@@ -29720,6 +29720,11 @@ def mach_verify.linear.matcher.Mx.row_sync
           mach_verify.linear.matcher.fail (toStr
             "primitive dispatch row on the linear route") w
         ok (core.result.Result.Err f, self)
+      | BeamcCore.Verify.mach_verify.linear.table.RtResult.Arith =>
+        let f ←
+          mach_verify.linear.matcher.fail (toStr
+            "arithmetic row on the linear route") w
+        ok (core.result.Result.Err f, self)
     else
       let i1 ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
@@ -29931,6 +29936,11 @@ def mach_verify.linear.matcher.Mx.row_sync
           let f ←
             mach_verify.linear.matcher.fail (toStr
               "primitive dispatch row on the linear route") w
+          ok (core.result.Result.Err f, self)
+        | BeamcCore.Verify.mach_verify.linear.table.RtResult.Arith =>
+          let f ←
+            mach_verify.linear.matcher.fail (toStr
+              "arithmetic row on the linear route") w
           ok (core.result.Result.Err f, self)
 
 /-- [beamc_core::mach_verify::linear::matcher::{beamc_core::mach_verify::linear::matcher::Mx}::term_args]:
@@ -34622,6 +34632,8 @@ def mach_verify.linear.matcher.Mx.fixed
                     { w with st := { a1 with regs := a2 } })
               | BeamcCore.Verify.mach_verify.linear.table.RtResult.PrimDispatch =>
                 ok (core.result.Result.Ok (), self3, { w with st := a1 })
+              | BeamcCore.Verify.mach_verify.linear.table.RtResult.Arith =>
+                ok (core.result.Result.Ok (), self3, { w with st := a1 })
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r2 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -38810,6 +38822,18 @@ def mach_verify.linear.matcher.fall_into
         fall := mach_verify.linear.matcher.NONE
     }
 
+/-- [beamc_core::mach_verify::linear::table::BAR_SUB]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_SUB : Std.U32 := 9#u32
+
+/-- [beamc_core::mach_verify::linear::table::BAR_ADD]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.BAR_ADD : Std.U32 := 8#u32
+
 /-- [beamc_core::mach_verify::linear::table::BAR_PRIM]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
@@ -38886,7 +38910,7 @@ def mach_verify.linear.table.FP_MAILBOX : Std.U8 := 4#u8
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
 @[global_simps, irreducible]
 def mach_verify.linear.table.RT_ENTRIES
-  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 16#usize) := do
+  : Result (Array BeamcCore.Verify.mach_verify.linear.table.RtEntry 18#usize) := do
   let i ← mach_verify.linear.table.CTX_EXC
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
@@ -38895,7 +38919,7 @@ def mach_verify.linear.table.RT_ENTRIES
     lift (mach_verify.linear.table.FP_WORLD |||
       mach_verify.linear.table.FP_MAILBOX)
   ok
-    (Array.make 16#usize [
+    (Array.make 18#usize [
       {
         key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.Yield,
         kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.RtYield,
@@ -39167,6 +39191,40 @@ def mach_verify.linear.table.RT_ENTRIES
         writes_heap := false,
         fail_sentinel := none,
         barrier := 0#u32
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifAdd,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecValue,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Arith,
+        writes_heap := true,
+        fail_sentinel := (some abi.TERM_THE_NON_VALUE),
+        barrier := mach_verify.linear.table.BAR_ADD
+      },
+      {
+        key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifSub,
+        kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.SpecValue,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := false,
+        admitted := false,
+        fetch_local := true,
+        args := 2#u8,
+        results := 1#u8,
+        result := BeamcCore.Verify.mach_verify.linear.table.RtResult.Arith,
+        writes_heap := true,
+        fail_sentinel := (some abi.TERM_THE_NON_VALUE),
+        barrier := mach_verify.linear.table.BAR_SUB
       }
       ])
 

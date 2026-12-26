@@ -12,7 +12,7 @@ and the cut walk's `CohAtW`):
 
 * the growth with the state fixed pins the new `Fresh` results to the words `fz` the composer
   takes from the run (`FinishBarrierWalk.cohAtP_grow_pin`);
-* every `Barrier` event collects (`CutEndLabel.barrierEv_collects`), and a collecting barrier keeps `CohAtP` with the pins dropped (`BarrierSorted.cohAtP_finishBarrier_c'`,
+* a barrier whose row collects (`CPrem`'s third conjunct) keeps `CohAtP` with the pins dropped (`BarrierSorted.cohAtP_finishBarrier_c'`,
   FINISH-BARRIER-SORTED discharged).
 
 The premises on the arena `finish_barrier` runs on (`ar1`, which only `tgt_event` sees) are asked

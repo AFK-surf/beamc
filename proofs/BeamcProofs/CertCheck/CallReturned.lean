@@ -186,8 +186,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     exact leftWord_of_row pf' fa2 resV
       (result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _)) (h5 r hr)
   · -- a row
-    intro Es b' sb z σ2 tr2 run2 _ at2 hsb _ ins key hins hkey
-    obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey)
+    intro Es b' sb z σ2 tr2 run2 _ at2 hsb _ ins key hins hkey hna
+    obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
     obtain ⟨h3, h4⟩ := B.row b' _ sb ins key hsb hins hkey at2.pc
     refine ⟨h3, fun d r ns hd hbar hp hnp hv => ?_, fun hsend bar r hbar hr hp hnv => ?_⟩
     swap
@@ -205,10 +205,13 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   · -- a raised row
     intro arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ2 tr2 Es h1 h2 hrais hn run2 at2
     obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
-    obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey)
+    obtain ⟨d, m, fn, xs, t, hcb⟩ := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
+    have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
+      obtain rfl := Option.some.inj (hins.symm.trans hcb)
+      rfl
+    obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey hna)
     refine off hA ht hpc hsg hi hte _ (fun bar r hbar hr => ?_) arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 hrais hn
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
-    obtain ⟨d, m, fn, xs, t, hcb⟩ := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
     obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
       (result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _))
     exact ⟨_, hpin, B.term b' _ sb _ h2.hsb hcb at2.pc (.inr ⟨d, m, fn, xs, _, rfl⟩) r hr q hq⟩

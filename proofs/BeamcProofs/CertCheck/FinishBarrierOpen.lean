@@ -64,7 +64,8 @@ theorem barrierGc_epoch (R : Reads) (lits : certcheck_word.Lits) {ar ar1 : Arena
       rw [est]; exact hep
     · obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
-      · have e := Result.ok_injective h
+      · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         rw [e.2.2]
       · have e := Result.ok_injective h

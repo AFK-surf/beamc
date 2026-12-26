@@ -800,6 +800,16 @@ theorem prim_query_call_nd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunctio
   unfold mach_verify.segprod.prim_query_call at h
   nd_base
 
+set_option maxHeartbeats 1000000 in
+theorem arith_call_nd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
+    {pos : Usize} {s : I64} {op : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : NotDone x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.arith_call at h
+  nd_base
+
 theorem rt_row_call_nd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
     {x : core.result.Result mach_verify.segprod.Op U16 × Prod' × XA}
@@ -808,10 +818,12 @@ theorem rt_row_call_nd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   rintro hr
   dsimp only at hr
   subst hr
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
-  rcases h with ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩
+  obtain ⟨_, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
+  rcases h with ⟨_, _, _, _, _, ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩⟩ |
+    ⟨_, _, h⟩
   · cases h
   · exact prim_query_call_nd h rfl
+  · exact arith_call_nd h rfl
 
 set_option hygiene false in
 macro "nd_auto" : tactic => `(tactic| (

@@ -522,7 +522,7 @@ theorem raise_followed :
         (gSsa.blocks.val[1]?).bind (·.instrs.val[0]?) = some (.Line 3#u32)) ∧
       (∀ j < 10, FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true j) = .next [] (RaiseSrc.S true (j + 1))) ∧
       FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true 10) = .done [.evExit exc] (.exited exc) := by
-  obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked ssaProg none pos
+  obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked ssaProg none pos fun _ _ _ _ h => rtCalls h
   have X : CutWholeBoot.BootX (P D W) abiReal (certCut low ssaProg) :=
     CutWholeBootOf.bootX_cutCtxOf (P D W) _ ssaProg none (fun _ _ => rfl) A.acc linked.arch rfl rfl rfl rfl
       (fun g hg => (owes A g hg).ver) (fun g hg => (owes A g hg).fits)

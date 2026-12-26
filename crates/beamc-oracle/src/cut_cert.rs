@@ -35,7 +35,7 @@ use beamc_core::certcheck::{
 };
 use beamc_core::certcheck_mach::{
     barrier_is_boundary, barrier_key, check_mach, check_mach_listed, instr_sym_mach, CM_ALIAS, CM_CHOICE, CM_DEPTH,
-    CM_SEGMENT,
+    CM_SEGMENT, B_ADD, B_CALL_BIF, B_SUB,
 };
 
 use beamc_core::certcheck_word::{
@@ -72,6 +72,8 @@ const MAX_DERIVE_EPOCHS: usize = 2;
 
 type R<T> = Result<T, String>;
 const MAX_SRC_DEPTH: usize = 64;
+/// Per src path: at most this many term `+` / `-` rows are tried as the runtime's slow path.
+const MAX_ARITH_ROWS: usize = 10;
 
 /// A short name of `check_mach` reject code `c`.
 pub fn code_name(c: u8) -> &'static str {
@@ -301,7 +303,7 @@ struct SrcCtx<'a> {
 }
 
 /// SSA paths from cut block `s` to cut block `want` (`Some`) or to an exit (`None`).
-fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcPath> {
+fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>, want_ops: &[u32]) -> Vec<SrcPath> {
     let f = cx.f;
     let mut out = Vec::new();
     // DFS: (block, blocks so far, arms so far, op of each defined bool so far).
@@ -410,14 +412,47 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
             stops: Vec::new(),
         });
     }
-    for p in out.iter_mut() {
-        annotate(ar, f, p);
+    // A term `+` / `-` is decided by the path's branches or done by the runtime's slow path: one
+    // variant per choice whose barriers are the target path's.
+    let mut all = Vec::new();
+    for p in out {
+        let n = p.blocks.iter().zip(&p.arms).map(|(&b, &a)| arith_rows(f, b, a)).sum::<usize>().min(MAX_ARITH_ROWS);
+        for slow in 0..1u32 << n {
+            if n > 0 && slow.count_ones() as usize != want_ops.iter().filter(|o| **o == B_ADD || **o == B_SUB).count() {
+                continue;
+            }
+            let mut q = p.clone();
+            let ops = annotate(ar, f, &mut q, slow);
+            if n == 0 || ops == want_ops {
+                all.push(q);
+            }
+        }
     }
-    out
+    all
+}
+
+/// The term `+` / `-` rows a src path runs in block `b` when it leaves it by `arm`.
+fn arith_rows(f: &SsaFunction, b: u32, arm: u32) -> usize {
+    let blk = &f.blocks[b as usize];
+    let fr = beamc_core::opt_verify::cut::failure_row(blk, arm);
+    let n = if fr == NONE { blk.instrs.len() } else { fr as usize };
+    blk.instrs[..n].iter().filter(|i| is_term_arith(f, i)).count()
+}
+
+fn is_term_arith(f: &SsaFunction, ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::Add { dst, overflow: None, .. } | SsaInstr::Sub { dst, overflow: None, .. } => {
+            f.val_types[dst.0 as usize] == beamc_core::ssa::ValType::Term
+        }
+        _ => false,
+    }
 }
 
 /// The decisions and barrier rows a src path needs (mirrors `certcheck_mach`'s src walk).
-fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
+/// Bit `i` of `slow`: the path's `i`-th term `+` / `-` is the runtime's. The barrier ops, in order.
+fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32) -> Vec<u32> {
+    let mut bar_ops: Vec<u32> = Vec::new();
+    let mut nth = 0u32;
     let mut defop: Vec<(u32, u16)> = Vec::new();
     let mut row: u32 = 0;
     for bi in 0..p.blocks.len() {
@@ -431,7 +466,13 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
             let args: Vec<u32> = uses.iter().map(|_| ar.fresh()).collect();
             let s = instr_sym_mach(ar, f, ins, &args);
             let takes = fr != NONE && fr as usize == k;
-            match s.kind {
+            let kind = if s.kind == Kind::Raising && is_term_arith(f, ins) {
+                nth += 1;
+                if nth <= 32 && slow >> (nth - 1) & 1 == 1 { Kind::Raising } else { Kind::Fallible }
+            } else {
+                s.kind
+            };
+            match kind {
                 Kind::Fallible => {
                     let (rules, op) = match ar.get(s.fails) {
                         Node::Fails(op, _, _) => (rules_of_op(op, true), Some(op)),
@@ -453,8 +494,9 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
                     }
                 }
                 Kind::Effect | Kind::Raising => {
-                    if barrier_key(ins).is_some() {
+                    if let Some((op, ..)) = barrier_key(ins) {
                         p.barrier_rows.push(row);
+                        bar_ops.push(op);
                     }
                     if matches!(ins, SsaInstr::CallBif { exc: Some(_), .. }) {
                         // Whether the call raised (checker `exc_decide`): the literal of its own
@@ -484,6 +526,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
         if matches!(blk.term, SsaTerm::TailCallBif { .. }) {
             // A tail BIF call: the BIF barrier at the terminator's step, then the return.
             p.barrier_rows.push(row);
+            bar_ops.push(B_CALL_BIF);
         }
         if let SsaTerm::Switch { cases, kind, .. } = &blk.term {
             // One decision per key compared, up to the taken one (all keys for the default arm).
@@ -538,6 +581,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
         }
         row += 1;
     }
+    bar_ops
 }
 
 fn cx_cut_blocks(f: &SsaFunction, cut_labels: &[u32]) -> Vec<bool> {
@@ -1211,7 +1255,14 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 .lits
                 .iter()
                 .any(|&(st, pol)| pol && exc_sets[ci].contains(&st));
-            let cands = src_paths(&mut ar, &cx, cut_blocks[ci], want);
+            let ops: Vec<u32> = barriers
+                .iter()
+                .filter_map(|b| match &segs[ci].steps[b.0 as usize].kind {
+                    StepKind::Barrier { op, .. } => Some(*op),
+                    _ => None,
+                })
+                .collect();
+            let cands = src_paths(&mut ar, &cx, cut_blocks[ci], want, &ops);
             if cands.is_empty() {
                 failures.push((exc_path, None, want.is_some()));
                 continue;

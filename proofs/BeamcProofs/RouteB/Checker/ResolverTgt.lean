@@ -300,7 +300,7 @@ theorem noStep_jcc (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = 
   obtain rfl := noStub_of_prop hb ho
   have e := c.eq
   rw [hop] at e
-  have hj := one_op_jcc_eq e
+  have hj := one_op_jcc_eq c.noArith e
   obtain ⟨tp, htp⟩ : ∃ tp, mach_verify.segprod.label_at c.pB l = ok tp := by
     have h := hj
     unfold mach_verify.segprod.jcc at h
