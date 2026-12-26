@@ -42,7 +42,11 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("erlang", "length", 1), ("erlang", "integer_to_list", 1),
     ("erlang", "--", 2), ("erlang", "bsl", 2), ("erlang", "bsr", 2), ("erlang", "div", 2),
     ("maps", "merge", 2), ("lists", "keymember", 3), ("erlang", "binary_to_list", 1),
-    ("erlang", "list_to_binary", 1)]
+    ("erlang", "list_to_binary", 1),
+    ("erlang", "list_to_atom", 1), ("erlang", "is_atom", 1), ("erlang", "byte_size", 1), ("erlang", "-", 1),
+    ("erlang", "-", 2), ("erlang", "float_to_list", 1), ("erts_internal", "binary_to_integer", 2),
+    ("ets", "first", 1), ("ets", "next", 2), ("ets", "delete", 2), ("ets", "delete_object", 2), ("ets", "new", 2),
+    ("erlang", "make_ref", 0)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
@@ -117,6 +121,10 @@ boolean, `erlang:length/1` an integer, `erlang:integer_to_list/1` a list of inte
 `erlang:'--'/2` returns a list of elements of its first argument, `maps:merge/2` a map of the keys and values of its
 arguments, `erlang:'bsl'/2`, `'bsr'/2` and `'div'/2` an integer, `lists:keymember/3` a boolean, `erlang:binary_to_list/1` a list of integers,
 `erlang:list_to_binary/1` a binary; or they raise an atom or `{badmap, Argument}`.
+`erlang:list_to_atom/1` returns an atom, `is_atom/1` a boolean, `byte_size/1` an integer, `erlang:'-'/1` and `'-'/2` a number,
+`float_to_list/1` a list of integers, `erts_internal:binary_to_integer/2` an integer or an atom; `ets:first/1` and `ets:next/2` a copy of a
+stored key, `ApplyFree` as what is stored is, or an atom; `ets:delete/2` and `ets:delete_object/2` return `true`, `ets:new/2` an atom or a
+local reference, `erlang:make_ref/0` a local reference; or they raise an atom. A deletion and a new table store no term.
 A raise's reason is an atom or a tuple of atoms and the arguments. Tested: machev-probe C9
 on every admitted builtin's returned value and raised exception reason (no export fun naming
 `erlang:apply/2,3`, no code-0 fun); the stack-trace half rests on reading the code

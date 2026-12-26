@@ -1178,10 +1178,11 @@ fn lambdas_are_the_same_whichever_is_first() {
 #[test]
 fn nothing_admitted_turns_tracing_on() {
     use beamc_core::mach_verify::linear::table::ADMITTED;
-    let on = ["trace", "trace_pattern", "trace_info", "system_monitor", "system_profile", "system_flag", "seq_trace"];
+    let on = ["system_monitor", "system_profile", "system_flag", "seq_trace"];
     assert!(!ADMITTED.is_empty());
     for row in ADMITTED {
-        assert!(!on.contains(&row.function) && !["trace", "seq_trace", "dbg", "erts_internal"].contains(&row.module), "{}:{}", row.module, row.function);
+        let tracing = row.function.starts_with("trace") || on.contains(&row.function) || ["trace", "seq_trace", "dbg"].contains(&row.module);
+        assert!(!tracing, "{}:{}", row.module, row.function);
     }
 }
 
@@ -1270,7 +1271,14 @@ fn builtins_answer_through_the_thunks() {
         let far = crate::term::make_ext_pid(p, crate::atom!("far@host"), 1, 0, 1);
         let two = heap::make_list(p, &[Eterm::small(1), object]);
         let (bytes, byte_list) = (heap::make_binary(p, &[1, 2]), heap::make_list(p, &[1, 2].map(Eterm::small)));
-        let cases: [Case; 70] = [
+        // (An object that is taken out of the table, the table's others.)
+        crate::ets::whereis(table.0).unwrap().insert(p.pid().0, &[Eterm::small(5), Eterm::small(6)].map(|key| heap::make_tuple(p, &[key]).0)).unwrap();
+        let (ordered, sixth) = (crate::atom!("thunk_ordered"), heap::make_tuple(p, &[Eterm::small(6)]));
+        let opts = crate::ets::TableOpts { named_table: true, ty: crate::ets::TableType::OrderedSet, ..Default::default() };
+        crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
+        crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
+        let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
+        let cases: [Case; 95] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1343,6 +1351,31 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "binary_to_list", vec![Eterm::OK], Err((error, "badarg"))),
             ("erlang", "list_to_binary", vec![byte_list], Ok("<<1,2>>")),
             ("erlang", "list_to_binary", vec![two], Err((error, "badarg"))),
+            ("erlang", "list_to_atom", vec![digits], Ok("ok")),
+            ("erlang", "list_to_atom", vec![two], Err((error, "badarg"))),
+            ("erlang", "is_atom", vec![Eterm::OK], Ok("true")),
+            ("erlang", "is_atom", vec![two], Ok("false")),
+            ("erlang", "byte_size", vec![bytes], Ok("2")),
+            ("erlang", "byte_size", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "-", vec![Eterm::small(7)], Ok("-7")),
+            ("erlang", "-", vec![Eterm::OK], Err((error, "badarith"))),
+            ("erlang", "-", vec![Eterm::small(7), Eterm::small(9)], Ok("-2")),
+            ("erlang", "-", vec![Eterm::small(7), Eterm::OK], Err((error, "badarith"))),
+            ("erlang", "float_to_list", vec![float], Ok("\"1.50000000000000000000e+00\"")),
+            ("erlang", "float_to_list", vec![Eterm::small(1)], Err((error, "badarg"))),
+            ("erts_internal", "binary_to_integer", vec![decimal, Eterm::small(10)], Ok("-12")),
+            ("erts_internal", "binary_to_integer", vec![bytes, Eterm::small(10)], Ok("badarg")),
+            ("ets", "first", vec![ordered], Ok("6")),
+            ("ets", "first", vec![Eterm::OK], Err((error, "badarg"))),
+            ("ets", "next", vec![ordered, Eterm::small(6)], Ok("ok")),
+            ("ets", "next", vec![table, Eterm::FALSE], Err((error, "badarg"))),
+            ("ets", "delete", vec![table, Eterm::small(5)], Ok("true")),
+            ("ets", "delete", vec![Eterm::OK, Eterm::small(5)], Err((error, "badarg"))),
+            ("ets", "delete_object", vec![table, sixth], Ok("true")),
+            ("ets", "delete_object", vec![table, Eterm::OK], Err((error, "badarg"))),
+            ("ets", "new", vec![table, Eterm::NIL], Ok("a reference")),
+            ("ets", "new", vec![table, Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "make_ref", vec![], Ok("a reference")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1362,7 +1395,12 @@ fn builtins_answer_through_the_thunks() {
             assert_eq!(key.is_none(), ["get_module_info", "halt", "load_nif", "nif_error", "display", "put", "nodes"].contains(&name), "{name}");
             let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
             let event = [Event::Builtin(format!("{module}:{name}/{arity}"))];
-            let changed: &[&str] = if name == "display" { &["output"] } else { &[] };
+            let changed: &[&str] = match (name, answers) {
+                ("display", _) => &["output"],
+                ("new", Ok(_)) => &["ets", "scheduler.rs:NEXT_REF"],
+                ("make_ref", _) => &["scheduler.rs:NEXT_REF"],
+                _ => &[],
+            };
             let direct = key.map(|key| {
                 let args = [key, word(0), word(1), word(2)];
                 let answer = quiet(p, "bifDirect", beamrt_call_bif_direct as *const (), args, &event, changed);
@@ -1385,7 +1423,12 @@ fn builtins_answer_through_the_thunks() {
                 Ok(expected) => {
                     assert_eq!(status, exports::xret_addr() as u64, "{name}");
                     for (answer, exception) in direct.into_iter().chain([applied]) {
-                        assert!(if expected == "_" { answer.is_small() } else { show(answer) == expected }, "{name}: {}", show(answer));
+                        let right = match expected {
+                            "_" => answer.is_small(),
+                            "a reference" => answer.is_local_ref(),
+                            _ => show(answer) == expected,
+                        };
+                        assert!(right, "{name}: {}", show(answer));
                         assert_eq!(exception.0, abi::EXC_NONE);
                     }
                 }
@@ -2375,6 +2418,50 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "binary_to_list", |_| vec![Eterm::OK]),
     ("erlang", "list_to_binary", |p| vec![heap::make_list(p, &[Eterm::small(7); 100])]),
     ("erlang", "list_to_binary", |p| vec![few(p, Eterm::NIL)]),
+    // An atom there is, one there is not, what is no name.
+    ("erlang", "list_to_atom", |p| vec![heap::make_charlist(p, "commute_table")]),
+    ("erlang", "list_to_atom", |p| vec![heap::make_charlist(p, "commute_new_atom")]),
+    ("erlang", "list_to_atom", |p| vec![few(p, Eterm::NIL)]),
+    ("erlang", "is_atom", |_| vec![Eterm::OK]),
+    ("erlang", "is_atom", |_| vec![Eterm::small(1)]),
+    ("erlang", "byte_size", |p| vec![heap::make_binary(p, &[7; 100])]),
+    ("erlang", "byte_size", |_| vec![Eterm::OK]),
+    ("erlang", "-", |p| vec![heap::make_int_i128(p, 1 << 100)]),
+    ("erlang", "-", |_| vec![Eterm::OK]),
+    ("erlang", "-", |p| vec![heap::make_int_i128(p, 1 << 100), Eterm::small(-1)]),
+    ("erlang", "-", |_| vec![Eterm::small(1), Eterm::OK]),
+    ("erlang", "float_to_list", |p| vec![heap::make_float(p, 1.5)]),
+    ("erlang", "float_to_list", |_| vec![Eterm::small(1)]),
+    ("erts_internal", "binary_to_integer", |p| vec![heap::make_binary(p, b"-12"), Eterm::small(10)]),
+    ("erts_internal", "binary_to_integer", |p| vec![heap::make_binary(p, b"x"), Eterm::small(10)]),
+    ("ets", "first", |p| vec![rows(p, crate::ets::TableType::Set)]),
+    ("ets", "first", |p| vec![rows(p, crate::ets::TableType::OrderedSet)]),
+    ("ets", "first", |_| vec![crate::atom!("commute_table")]),
+    ("ets", "first", |_| vec![Eterm::OK]),
+    ("ets", "first", |p| vec![anothers(p)]),
+    ("ets", "next", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    // (The key need not be there: the one after it.)
+    ("ets", "next", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::small(1)]),
+    ("ets", "next", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
+    ("ets", "next", |p| vec![anothers(p), Eterm::OK]),
+    ("ets", "delete", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    ("ets", "delete", |p| vec![rows(p, crate::ets::TableType::Bag), Eterm::OK]),
+    ("ets", "delete", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK]),
+    ("ets", "delete", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
+    ("ets", "delete", |p| vec![anothers(p), Eterm::OK]),
+    // One of the two rows of a key.
+    ("ets", "delete_object", |p| {
+        let table = rows(p, crate::ets::TableType::Bag);
+        vec![table, heap::make_tuple(p, &[Eterm::OK, Eterm::small(2)])]
+    }),
+    ("ets", "delete_object", |p| vec![rows(p, crate::ets::TableType::OrderedSet), heap::make_tuple(p, &[Eterm::OK, Eterm::small(2)])]),
+    ("ets", "delete_object", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    ("ets", "delete_object", |p| vec![anothers(p), heap::make_tuple(p, &[Eterm::OK])]),
+    ("ets", "new", |_| vec![crate::atom!("commute_unnamed"), Eterm::NIL]),
+    ("ets", "new", |p| vec![crate::atom!("commute_named"), heap::make_list(p, &[crate::atom!("named_table"), crate::atom!("public")])]),
+    ("ets", "new", |p| vec![crate::atom!("commute_table"), heap::make_list(p, &[crate::atom!("named_table")])]),
+    ("ets", "new", |_| vec![crate::atom!("commute_unnamed"), Eterm::OK]),
+    ("erlang", "make_ref", |_| vec![]),
     ("erlang", "monotonic_time", |_| vec![crate::atom!("second")]),
     ("erlang", "monotonic_time", |_| vec![Eterm::OK]),
     ("erlang", "monotonic_time", |_| vec![Eterm::small(0)]),
@@ -2536,7 +2623,8 @@ const ORDER: &str = "BEAMRT_COMMUTE";
 const NEVER_RAISE: &[(&str, &str, &str)] =
     &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2"),
       ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"),
-      ("erlang", "=:=", "2"), ("erlang", "=/=", "2")];
+      ("erlang", "=:=", "2"), ("erlang", "=/=", "2"), ("erlang", "is_atom", "1"), ("erts_internal", "binary_to_integer", "2"),
+      ("erlang", "make_ref", "0")];
 
 /// `[{ok, 1}, {ok, 2}, {ok, 3} | tail]`.
 fn few(p: &mut Process, tail: Eterm) -> Eterm {
