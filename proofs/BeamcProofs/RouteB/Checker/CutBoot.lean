@@ -226,7 +226,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (fun _ _ _ _ hl => absurd (ea.inRegs _ (List.mem_of_getElem? hl)) (by rintro ⟨_, h⟩; cases h))
     (fun _ _ => rfl) ?_ hcb
     (constRegs_entry ea.unique _ _ _) hty ea.litTerms
-    (BeamcProofs.CertCheck.StartCoh.start_raw (hk _) ea.rawEntry)
+    (BeamcProofs.CertCheck.StartCoh.start_raw hk ea.rawEntry)
   intro ar0 work work1 ar1 st env rd lits hsr _
   obtain ⟨es, -, hlo, hhi⟩ :=
     BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr
@@ -464,7 +464,7 @@ theorem entry_contract {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   refine BeamcProofs.CertCheck.BootContract.boot_run (ps := X.entry) (pin := pin) (w := w)
     hk hfe (by rw [hregs]; exact hP) hw hwc (fun _ _ => rfl) ?_ hcb (constRegs_entry ea.unique _ _ _)
     (by rw [hregs]; exact hty) ea.litTerms
-    (BeamcProofs.CertCheck.StartCoh.start_raw (hk _) ea.rawEntry)
+    (BeamcProofs.CertCheck.StartCoh.start_raw hk ea.rawEntry)
   intro ar0 work work1 ar1 st env rd lits hsr _
   obtain ⟨es, -, hlo, hhi⟩ :=
     BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr
