@@ -12,8 +12,8 @@
 #                                    `compile_certified`
 #   `set_cut_switch`                 called once outside tests: main.rs, at `--cut-switch`
 # The switch starts off, and without `--certified` it is an error (`cut_switch_check`).
-# Lean: the headline is stated at `certifiedMode` (`CERTIFIED_BUILD`) and `cutSwitch_certifiedMode`
-# proves the bit is 0 there.
+# Lean: the strict half of the headline is stated at `certifiedMode` (`CERTIFIED_BUILD`), where
+# `cutSwitch_certifiedMode` proves the bit is 0, the CUT half at `cutMode`, for the driver with the switch.
 #
 # `check-cut-switch-unset.sh --self-test` checks that each rule refuses its own violation, and that an
 # unchanged copy is accepted.

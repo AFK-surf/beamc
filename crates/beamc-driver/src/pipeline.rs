@@ -1891,8 +1891,8 @@ static CUT_ROUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// CUT-SWITCH (`--certified --cut-switch`, default off): Route B accepts the certified build's
 /// selection (core `compile_program_certified_cut`, on `beamc-oracle::cut_cert`'s certificates)
-/// instead of the strict linear checker; see `compile_cut` in `lib.rs`. The headline theorem is
-/// stated for the switch off.
+/// instead of the strict linear checker; see `compile_cut` in `lib.rs`. The headline theorem has
+/// one half for each setting (`Stmt.endToEndStrict`, `Stmt.endToEndCut`).
 pub fn set_cut_switch(on: bool) {
     CUT_ROUTE.store(on, std::sync::atomic::Ordering::Relaxed);
 }

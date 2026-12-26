@@ -1,5 +1,5 @@
 #!/bin/bash
-# CUT-RT-EVIDENCE (SCOPE-CUTSWITCH, #1923): the MachEv row check on certified images, the strict build's and the
+# CUT-RT-EVIDENCE (#1923): the MachEv row check on certified images, the strict build's and the
 # `--cut-switch` build's. As twin.sh, it probes a twin of the image `beamc --certified` wrote, and only when twin_gate.py finds
 # the certified image's segments in it. Which runtime entries a certified image can call is read, not assumed:
 #   reached      PROGRAMS below, each built both ways and probed: the calls of every entry of `abi_names/native_thunk.rs`;

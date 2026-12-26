@@ -7,6 +7,14 @@
 # Closed: CUT-STRUCT-UNCHECKED (#2382); with #2359: CUT-HEAP-BUMP, CUT-SELHOP, CUT-P-START,
 # CUT-P-STEP-HOP, CSR-PHYSREG-ROOT, CUT-P-STEP-SRC, CUT-P-ENDS, CUT-P-BOOT, CUT-P-DEAD, CUT-P-GUARD.
 # What holds only because the certified build does not admit an operation is counted by CUT-UNADMITTED-ROWS (SCOPE_VERIFY.jsonl).
-# Not counted: CUT-WITNESS (non-vacuity), CUT-RT-EVIDENCE (test evidence of trusted rows), BIFCMP-ROW-TRUSTED (a trusted assertion).
+# Not counted: BIFCMP-ROW-TRUSTED (a trusted assertion); CUT-WITNESS (non-vacuity), what is left of it (V2 / LV): a --cut-switch
+# object with a call of a non-leaf callee that has a frame, calls in turn, and has at least one root or saved register (r10's
+# functions save none, Top/R10/CutObjectProg.lean); and a model that returns from beamrt_grow_stack_thunk, beamrt_raise_thunk and
+# beamrt_call_bif_direct on a CUT object (the one of Top/R10/CutObjectLive.lean
+# stops there); an instance of RowSem.termCmp at a BifCmp call of a compiled object (V2): none exists (#2406); and an instance of
+# RowSem.makeFun at a MakeFun call of a compiled object, with the premises of makeFunLink_of_op there (LV; the way X86GcAllocWitness
+# does it for GcAlloc): none exists. makeFunLink_nondegenerate is on a made-up lambda row (objF0Lam), and the example programs of the
+# CUT theorems (CutStats, R10.Stats, RaiseWitness, MacroFactsWitness) make no closure, so MakeFunOk holds of them with nothing to
+# show (#2437).
 # The file stays: a new premise of the CUT headline is a row here.
 #kind list keyed

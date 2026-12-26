@@ -1,6 +1,6 @@
 # CUT-RT-EVIDENCE: the MachEv row check on certified images
 
-`SCOPE-CUTSWITCH` (#1923): a `--cut-switch` image reaches runtime rows that the strict build's images do not. `cutrt.sh`
+#1923: a `--cut-switch` image reaches runtime rows that the strict build's images do not. `cutrt.sh`
 measures those rows on images the certified driver wrote. It builds small programs with `beamc --certified`, strict and
 with `--cut-switch`, probes a twin of each image whose `PT_LOAD` segments `twin_gate.py` found equal to the certified
 image's, and has `check.py` judge every call. An entry of `abi_names/native_thunk.rs` that no image calls is **untested,
