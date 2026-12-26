@@ -35,7 +35,9 @@ closure call with no exception edge (`call_fun` / `call_fun2`, 75 / 178) is a ro
 needs nothing of closure creations takes `fun _ _ => True`. A comparison (39 to 44) is a row
 with no exception edge; its `Branch` is the block's terminator. List cells and tuples are built
 (`put_list`, `put_tuple2`) and read (`get_list`, `get_hd`, `get_tl`, `get_tuple_element`). A BIF call
-(`bif0`–`bif3`, `gc_bif1`–`gc_bif3`) and the `+`, `-`, `*` the lifter makes of one have no failure edge. -/
+(`bif0`–`bif3`, `gc_bif1`–`gc_bif3`) and the `+`, `-`, `*` the lifter makes of one have no failure edge. A remote call
+(`call_ext`) is a `CallDirect`, a `CallBif` or, for an import that resolves to neither, a `CallApply`
+(`check_narrow` refuses the function that keeps one, `ssa::program::refused_instr`). -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
   | .HeapCheck _ | .ConsHead _ _ | .ConsTail _ _ | .MakeCons _ _ _ | .MakeTuple _ _ _
@@ -43,7 +45,7 @@ def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .Prim _ op _ none => F0Prim op
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | .MakeFun _ id free => made id free.val.length
-  | .CallFun _ _ _ none => True
+  | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
   | .CallBif _ _ _ _ none | .Add _ _ _ none | .Sub _ _ _ none | .Mul _ _ _ none => True
   | _ => False
 
