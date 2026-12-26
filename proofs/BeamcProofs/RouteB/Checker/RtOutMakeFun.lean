@@ -309,16 +309,15 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
     rfl
   obtain ⟨σ1, tr1, run, -, -, md, stop, safe, arms⟩ :=
     bar_pair R0 CutStepGlue.gcGrows H.path.2.1 H.tgt H.hpc hs H.iter H.event
-      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six)))
-      (fun e => absurd (e.symm.trans (hopE.trans six)) (by
-        unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)) H.body seenA H.facts H.noNew
+      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six))) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, fin⟩ | ⟨e, -⟩
-  swap
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rotate_left
   · exact absurd (e.symm.trans (hopE.trans six)) key_ne_makeFun.2.1
+  · exact absurd (e.symm.trans (hopE.trans six)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
   obtain ⟨dst, id0, free, rfl, hkimm, hkus⟩ := key_makeFun r.hkey (hbop.symm.trans hopE)
   have e := hkimm.symm.trans (hbimm.symm.trans (hii.trans himm))
   simp only [List.cons.injEq, and_true] at e
