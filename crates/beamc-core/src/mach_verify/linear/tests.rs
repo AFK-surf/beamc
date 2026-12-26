@@ -682,11 +682,20 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "bsr", 2),
         ("ets", "get", 1),
         ("maps", "get", 2),
+        ("erlang", "error", 0),
+        ("erlang", "error", 4),
+        ("erlang", "throw", 0),
+        ("erlang", "raise", 3),
+        ("erlang", "atom_to_list", 2),
+        ("erlang", "atom_to_binary", 1),
+        ("erlang", "=:=", 1),
+        ("erlang", "==", 2),
+        ("erlang", "/=", 2),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 28);
+    assert_eq!(ADMITTED.len(), 35);
 }
 
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
