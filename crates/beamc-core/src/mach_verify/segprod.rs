@@ -3012,12 +3012,12 @@ fn nothrow_closed(mach: &PhysMachProgram, nt: &[bool]) -> bool {
     ok
 }
 
-/// The value of `cret` by which the call `op` says it raised: 0 for the resolvers and the
-/// primitives (`table::prim_fail_sentinel`), `THE_NON_VALUE` for every other call. `None`: no call,
-/// a runtime call that leaves no exception (`rt_quiet`), `Raise`, whose exit the producer checks (`ERR_RAISE_TAIL`), or a tail jump, whose
-/// callee answers this function's caller. A receive's calls and a `Query` primitive have no
-/// such value and never raise; they are asked for the check all the same, so a program with one is
-/// refused. No function `check_mach` accepts has one today.
+/// The value of `cret` by which the call `op` says it raised: 0 for the resolvers and the admitted primitives,
+/// `THE_NON_VALUE` for every other call. `None`: no call, a runtime call that leaves no exception (`rt_quiet`), `Raise`,
+/// whose exit the producer checks (`ERR_RAISE_TAIL`), or a tail jump, whose callee answers this function's caller.
+/// A receive's calls have no such value and never raise, and a `Query` primitive answers 0 for false: `check_mach`
+/// admits neither, and refuses a program with one. Whoever admits one gives it an arm, a primitive's read off its
+/// descriptor (`table::prim_fail_sentinel`), not off `RtSym::Prim` alone.
 fn exc_value(op: &MachOp) -> Option<u64> {
     match op {
         MachOp::CallFunc { func, .. } => {

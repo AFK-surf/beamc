@@ -18,8 +18,15 @@ const T: Target = Target::LinuxX86_64;
 /// `fixtures/exc_land.erl`, compiled.
 const LAND: &[u8] = include_bytes!("fixtures/exc_land.beam");
 
+/// `fixtures/exc_whole.erl`, compiled: `t` and `r` of `exc_land`, without its old-style `catch`.
+const WHOLE: &[u8] = include_bytes!("fixtures/exc_whole.beam");
+
+fn select_from(beam: &[u8]) -> Selected {
+    selected_program(&[beam], T, |b, c| beamc_oracle::analyze_program_for(b, c, T)).unwrap()
+}
+
 fn select() -> Selected {
-    selected_program(&[LAND], T, |b, c| beamc_oracle::analyze_program_for(b, c, T)).unwrap()
+    select_from(LAND)
 }
 
 fn sigs(s: &Selected) -> Vec<(u32, u32)> {
@@ -65,6 +72,23 @@ fn a_raise_caught_in_its_own_function_is_certified() {
     let c = index(&s, "c");
     assert_eq!(prims(&s, c), vec![PrimOp::CatchValue]);
     assert!(cert(&s, c).is_none());
+}
+
+/// A whole program with both primitives passes every check, CALL-PROP-CHECK's last one included. Without the
+/// check after a primitive it does not.
+#[test]
+fn a_whole_program_that_catches_is_certified() {
+    let mut s = select_from(WHOLE);
+    let n = s.mach.functions.len();
+    let certs: Vec<Cert> = (0..n).map(|i| cert(&s, i).unwrap_or_else(|| panic!("no certificate for function {i}"))).collect();
+    assert_eq!(prims(&s, index(&s, "t")), vec![PrimOp::GetException]);
+    let r = index(&s, "r");
+    assert_eq!(prims(&s, r), vec![PrimOp::GetException, PrimOp::ReRaise]);
+    assert_eq!(check_program_cut(&s.low, T, &s.mach, &certs), (n, VALID));
+    let ops = &mut s.mach.functions[r].ops;
+    let call = ops.iter().rposition(|o| matches!(o, MachOp::CallRt { sym: RtSym::Prim, .. })).unwrap();
+    ops.drain(call + 1..call + 3);
+    assert_eq!(check_program_cut(&s.low, T, &s.mach, &certs).0, r);
 }
 
 /// CALL-PROP-CHECK takes the check of a primitive's own failure, which compares with 0: the whole program
