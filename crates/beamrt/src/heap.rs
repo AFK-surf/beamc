@@ -280,16 +280,19 @@ const fn slab_slot_stride(cls: usize, words: usize) -> usize {
 
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
-fn alloc_from_slab(cls: usize, words: usize) -> Option<*mut u64> {
+fn alloc_from_slab_in<const TRACK_ALLOC_INFO: bool>(
+    sc_slot: &SlabClassSlot,
+    cls: usize,
+    shard: usize,
+    words: usize,
+    alloc_slab: impl FnOnce() -> Option<*mut u8>,
+) -> Option<*mut u64> {
     let stride = slab_slot_stride(cls, words);
-    let shard = slab_shard();
     {
-        let mut sc = SLAB_CLASSES[shard][cls]
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut sc = sc_slot.lock().unwrap_or_else(|e| e.into_inner());
         let slab = sc.partial_head;
         if !slab.is_null() {
-            // SAFETY: `slab` is live and uniquely synchronized by `SLAB_CLASSES[shard][cls]`.
+            // SAFETY: `slab` is live and uniquely synchronized by `sc_slot`.
             unsafe {
                 let ptr = if !(*slab).free_head.is_null() {
                     let slot = (*slab).free_head;
@@ -309,8 +312,10 @@ fn alloc_from_slab(cls: usize, words: usize) -> Option<*mut u64> {
             }
         }
     }
-    let raw = memory::alloc_small_slab()?;
-    crate::alloc_info::carrier_new(SMALL_SLAB_BYTES, true);
+    let raw = alloc_slab()?;
+    if TRACK_ALLOC_INFO {
+        crate::alloc_info::carrier_new(SMALL_SLAB_BYTES, true);
+    }
     let slab = raw.cast::<SlabHeader>();
     let cap = (SMALL_SLAB_WORDS - SMALL_SLAB_HDR_WORDS) / stride;
     debug_assert!(cap >= 1);
@@ -330,9 +335,7 @@ fn alloc_from_slab(cls: usize, words: usize) -> Option<*mut u64> {
         raw.cast::<u64>().add(SMALL_SLAB_HDR_WORDS)
     };
     {
-        let mut sc = SLAB_CLASSES[shard][cls]
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut sc = sc_slot.lock().unwrap_or_else(|e| e.into_inner());
         #[cfg(test)]
         {
             sc.live_slabs += 1;
@@ -347,15 +350,14 @@ fn alloc_from_slab(cls: usize, words: usize) -> Option<*mut u64> {
 
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
-unsafe fn free_to_slab(ptr: *mut u64) {
+unsafe fn free_to_slab_in<const TRACK_ALLOC_INFO: bool>(
+    sc_slot: &SlabClassSlot,
+    ptr: *mut u64,
+    free_slab: impl FnOnce(*mut u8),
+) {
     let slab = ((ptr as usize) & !SMALL_SLAB_MASK) as *mut SlabHeader;
-    // `cls` and `shard` are immutable for the lifetime of the slab.
-    let cls = (*slab).cls as usize;
-    let shard = (*slab).shard as usize;
     let empty = {
-        let mut sc = SLAB_CLASSES[shard][cls]
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut sc = sc_slot.lock().unwrap_or_else(|e| e.into_inner());
         debug_assert!((*slab).live > 0);
         (*slab).live -= 1;
         if (*slab).live == 0 {
@@ -378,9 +380,36 @@ unsafe fn free_to_slab(ptr: *mut u64) {
         }
     };
     if empty {
-        crate::alloc_info::carrier_drop(SMALL_SLAB_BYTES, true);
-        memory::free_small_slab(slab as *mut u8);
+        if TRACK_ALLOC_INFO {
+            crate::alloc_info::carrier_drop(SMALL_SLAB_BYTES, true);
+        }
+        free_slab(slab as *mut u8);
     }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+fn alloc_from_slab(cls: usize, words: usize) -> Option<*mut u64> {
+    let shard = slab_shard();
+    alloc_from_slab_in::<true>(
+        &SLAB_CLASSES[shard][cls],
+        cls,
+        shard,
+        words,
+        memory::alloc_small_slab,
+    )
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+unsafe fn free_to_slab(ptr: *mut u64) {
+    let slab = ((ptr as usize) & !SMALL_SLAB_MASK) as *mut SlabHeader;
+    // `cls` and `shard` are immutable for the lifetime of the slab.
+    let cls = (*slab).cls as usize;
+    let shard = (*slab).shard as usize;
+    free_to_slab_in::<true>(&SLAB_CLASSES[shard][cls], ptr, |p| unsafe {
+        memory::free_small_slab(p);
+    });
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
@@ -5094,55 +5123,76 @@ mod tests {
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
-    fn total_live_slabs(cls: usize) -> usize {
-        SLAB_CLASSES
-            .iter()
-            .map(|shard| shard[cls].lock().unwrap_or_else(|e| e.into_inner()).live_slabs)
-            .sum()
-    }
-
-    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
     #[test]
     fn small_slab_reuses_freed_slots_under_one_percent_survival() {
         // Multi-round churn keeping 1% of allocations alive per round (replacing previous
-        // survivors so total live count stays constant): freed slots in partial slabs must be
-        // reused rather than mapping new slabs every round.
+        // survivors so total live count stays constant) against an isolated `SlabClassSlot`
+        // + real-mmap `TestSlabCarrierPool`, so parallel `cargo test` threads cannot skew
+        // slab or carrier counts: freed slots in partial slabs must be reused rather than
+        // mapping new slabs every round, and every empty slab must reclaim cleanly on drop.
         for &(words, batch, stride) in &[(12usize, 4_000usize, 100usize), (233, 1_000, 33)] {
             let cls = small_slab_class(words).unwrap();
-            let before = total_live_slabs(cls);
-            let mut survivors: Vec<BlockAllocation> = Vec::new();
+            let class_slot = SlabClassSlot::new();
+            let pool = memory::TestSlabCarrierPool::new();
+            let live_slabs = || class_slot.lock().unwrap_or_else(|e| e.into_inner()).live_slabs;
+            let mut survivors: Vec<*mut u64> = Vec::new();
             let mut after_r1 = 0usize;
             let mut peak_after_r1 = 0usize;
             for round in 0..8 {
                 let mut cur = Vec::with_capacity(batch);
-                for _ in 0..batch {
-                    cur.push(BlockAllocation::new(words));
+                for i in 0..batch {
+                    let ptr = alloc_from_slab_in::<false>(&class_slot, cls, 0, words, || {
+                        pool.alloc_slab()
+                    })
+                    .expect("alloc isolated slab slot");
+                    unsafe {
+                        ptr.write(((round as u64) << 32) | (i as u64));
+                    }
+                    cur.push(ptr);
                 }
                 let mut next_surv = Vec::with_capacity(batch / stride + 1);
-                for (i, b) in cur.into_iter().enumerate() {
+                for (i, ptr) in cur.into_iter().enumerate() {
                     if i % stride == 0 {
-                        next_surv.push(b);
+                        next_surv.push(ptr);
+                    } else {
+                        unsafe {
+                            free_to_slab_in::<false>(&class_slot, ptr, |p| pool.free_slab(p));
+                        }
+                    }
+                }
+                for ptr in survivors.drain(..) {
+                    unsafe {
+                        free_to_slab_in::<false>(&class_slot, ptr, |p| pool.free_slab(p));
                     }
                 }
                 survivors = next_surv;
-                let live_now = total_live_slabs(cls).saturating_sub(before);
+                let live_now = live_slabs();
                 if round == 0 {
                     after_r1 = live_now;
                 } else {
                     peak_after_r1 = peak_after_r1.max(live_now);
                 }
             }
-            // Round 1 fills at most `ceil(batch / cap)` slabs; rounds 2..8 reuse freed slots
-            // in those slabs instead of growing linearly with round count (8x would fail).
+            // Round 1 fills `ceil(batch / cap)` slabs; rounds 2..8 reuse freed slots in those
+            // slabs instead of growing linearly with round count (8x would fail).
             assert!(
-                peak_after_r1 <= after_r1 + 4,
+                peak_after_r1 <= after_r1 + 2,
                 "words={words}: slab count grew across churn rounds (r1={after_r1}, peak={peak_after_r1})"
             );
-            drop(survivors);
-            let after_drop = total_live_slabs(cls);
+            for ptr in survivors.drain(..) {
+                unsafe {
+                    free_to_slab_in::<false>(&class_slot, ptr, |p| pool.free_slab(p));
+                }
+            }
+            let after_drop = live_slabs();
+            assert_eq!(
+                after_drop, 0,
+                "words={words}: empty slabs leaked (after={after_drop})"
+            );
             assert!(
-                after_drop <= before + 2,
-                "words={words}: empty slabs leaked (before={before}, after={after_drop})"
+                pool.carrier_count() <= memory::SPARE_CARRIER_CAP,
+                "words={words}: excess 2 MiB carriers did not unmap (carriers={})",
+                pool.carrier_count()
             );
         }
     }
@@ -5150,15 +5200,82 @@ mod tests {
     #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
     #[test]
     fn small_slab_carriers_pack_into_2mib_vmas_and_reclaim_concurrently() {
-        // 4 concurrent threads allocating 2,000 x 233-word blocks each (~15 MiB total, ~240
-        // slabs = ~8 carriers at peak) with a barrier at peak live occupancy: slabs must pack
-        // into 2 MiB carriers (~32 slabs/carrier) rather than per-slab VMAs, peak carriers
-        // must exceed `SPARE_CARRIER_CAP`, and empty carriers must unmap once freed.
-        let carriers_before = memory::slab_carrier_count();
+        // 1. Isolated real-mmap 2 MiB carrier pool under 4 concurrent threads (256 x 64 KiB
+        //    slabs = 16 MiB total -> ~8 carriers at 32 slabs/carrier): verifies packing,
+        //    real `madvise` + `munmap` reclamation of every excess empty 2 MiB carrier back
+        //    to exact `SPARE_CARRIER_CAP`, and data integrity with zero interference from
+        //    parallel `cargo test` threads sharing the process-global `SLAB_POOL`.
+        let pool = std::sync::Arc::new(memory::TestSlabCarrierPool::new());
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(5));
         let handles: Vec<_> = (0..4)
             .map(|tid| {
+                let pool = std::sync::Arc::clone(&pool);
                 let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let mut live: Vec<Option<*mut u8>> = (0..64)
+                        .map(|i| {
+                            let ptr = pool.alloc_slab().expect("alloc 64 KiB slab");
+                            assert_eq!((ptr as usize) & SMALL_SLAB_MASK, 0);
+                            unsafe {
+                                ptr.cast::<u64>().write(((tid as u64) << 32) | (i as u64));
+                            }
+                            Some(ptr)
+                        })
+                        .collect();
+                    barrier.wait();
+                    barrier.wait();
+                    for i in (0..live.len()).step_by(2) {
+                        if let Some(ptr) = live[i].take() {
+                            unsafe { pool.free_slab(ptr) };
+                        }
+                    }
+                    for (i, slot) in live.iter().enumerate() {
+                        if let Some(ptr) = *slot {
+                            unsafe {
+                                assert_eq!(ptr.cast::<u64>().read(), ((tid as u64) << 32) | (i as u64));
+                            }
+                        }
+                    }
+                    for slot in live.into_iter().flatten() {
+                        unsafe { pool.free_slab(slot) };
+                    }
+                })
+            })
+            .collect();
+        barrier.wait();
+        let carriers_peak = pool.carrier_count();
+        barrier.wait();
+        for h in handles {
+            h.join().unwrap();
+        }
+        // 256 slabs require at least 8 carriers (32 slabs/carrier) and at most 11 even if all
+        // 4 threads race on a fresh carrier simultaneously; excess empty carriers must unmap.
+        assert!(
+            carriers_peak >= 8,
+            "256 slabs should occupy at least 8 carriers: peak={carriers_peak}"
+        );
+        assert!(
+            carriers_peak <= 12,
+            "256 slabs failed to pack into 2 MiB carriers: peak={carriers_peak}"
+        );
+        let carriers_after = pool.carrier_count();
+        let unmapped = pool.unmapped_carriers();
+        assert_eq!(
+            carriers_after,
+            memory::SPARE_CARRIER_CAP,
+            "excess empty 2 MiB carriers did not unmap: peak={carriers_peak}, after={carriers_after}, unmapped={unmapped}"
+        );
+        assert_eq!(
+            unmapped,
+            carriers_peak - memory::SPARE_CARRIER_CAP,
+            "expected every excess 2 MiB carrier to call munmap: peak={carriers_peak}, unmapped={unmapped}"
+        );
+        drop(pool);
+
+        // 2. Concurrent `BlockAllocation::new(233)` stress through the sharded `SLAB_CLASSES`
+        //    allocator verifying data integrity across interleaved partial drops.
+        let handles: Vec<_> = (0..4)
+            .map(|tid| {
                 std::thread::spawn(move || {
                     let mut live: Vec<Option<BlockAllocation>> = (0..2_000)
                         .map(|i| {
@@ -5169,9 +5286,6 @@ mod tests {
                             Some(b)
                         })
                         .collect();
-                    // Hold peak allocation while the main thread measures packed carrier count.
-                    barrier.wait();
-                    barrier.wait();
                     for i in (0..live.len()).step_by(2) {
                         live[i] = None;
                     }
@@ -5186,34 +5300,9 @@ mod tests {
                 })
             })
             .collect();
-        barrier.wait();
-        let carriers_peak = memory::slab_carrier_count();
-        barrier.wait();
         for h in handles {
             h.join().unwrap();
         }
-        // ~240 slabs pack into ~8 carriers (32 slabs/carrier); allow headroom for concurrent
-        // tests and shard partial slabs, while proving both packing (<< 240 VMAs) and growth
-        // above `SPARE_CARRIER_CAP` so reclaim below actually unmaps carriers.
-        assert!(
-            carriers_peak >= carriers_before + memory::SPARE_CARRIER_CAP + 2,
-            "peak carriers did not exceed SPARE_CARRIER_CAP: before={carriers_before}, peak={carriers_peak}"
-        );
-        assert!(
-            carriers_peak <= carriers_before + 16,
-            "~240 slabs failed to pack into 2 MiB carriers: before={carriers_before}, peak={carriers_peak}"
-        );
-        let carriers_after = memory::slab_carrier_count();
-        assert!(
-            carriers_after + 2 <= carriers_peak,
-            "2 MiB slab carriers did not unmap after drop: before={carriers_before}, peak={carriers_peak}, after={carriers_after}"
-        );
-        // Allow small headroom for carriers pinned by concurrent `cargo test` processes; exact
-        // `SPARE_CARRIER_CAP` accounting is verified deterministically by `slab_pool_tests`.
-        assert!(
-            carriers_after <= carriers_before + memory::SPARE_CARRIER_CAP + 4,
-            "2 MiB slab carriers leaked: before={carriers_before}, peak={carriers_peak}, after={carriers_after}"
-        );
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
