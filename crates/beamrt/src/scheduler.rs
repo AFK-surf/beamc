@@ -7915,12 +7915,19 @@ mod tests {
                 ("merge", 2) => vec![crate::atom::atom("not_a_map"), Eterm::NIL],
                 ("keymember", 3) => vec![Eterm::small(7), Eterm::small(1), Eterm::NIL],
                 ("binary_to_list" | "list_to_binary", 1) => vec![crate::atom::atom("no_bytes")],
+                ("list_to_atom" | "is_atom" | "byte_size" | "float_to_list" | "-", 1) => vec![Eterm::small(7)],
+                ("-", 2) => vec![Eterm::small(7), Eterm::small(8)],
+                ("binary_to_integer", 2) => vec![crate::atom::atom("no_bytes"), Eterm::small(10)],
+                ("first", 1) => vec![crate::atom::atom("not_a_table")],
+                ("next" | "delete" | "delete_object", 2) => vec![crate::atom::atom("not_a_table"), Eterm::small(1)],
+                ("new", 2) => vec![crate::atom::atom("fetch_local_table"), Eterm::NIL],
+                ("make_ref", 0) => vec![],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
             };
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
                 .unwrap_or_else(|| panic!("{}:{}/{} not in the BIF table", row.module, row.function, row.arity));
             for trap_exit in [true, false] {
-                let same = if row.function == "alias" { same_fresh_ref } else { same_answer };
+                let same = if ["alias", "make_ref", "new"].contains(&row.function) { same_fresh_ref } else { same_answer };
                 if let Err(e) = fetch_local_differential_by(idx, &args, trap_exit, same) {
                     panic!("{}:{}/{} (trap_exit {trap_exit}): {e}", row.module, row.function, row.arity);
                 }

@@ -21,7 +21,7 @@ main() ->
                                              nif_error_cases(), exit_cases(), error_cases(), throw_cases(), atom_to_list_cases(), exact_cases(), monotonic_time_cases(),
                                              table_cases(), alias_cases(), system_time_cases(),
                                              remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), get_cases(),
-                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), yielding_cases(), more_yielding_cases(), send_cases(), wait_cases()
+                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), yielding_cases(), more_yielding_cases(), term_cases(), key_cases(), table_making_cases(), make_ref_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -104,7 +104,20 @@ s('div', [X, Y]) -> R = erlang:'div'(X, Y), id(R);
 s(merge, [A, B]) -> R = maps:merge(A, B), id(R);
 s(keymember, [K, N, L]) -> R = lists:keymember(K, N, L), id(R);
 s(binary_to_list, [B]) -> R = erlang:binary_to_list(B), id(R);
-s(list_to_binary, [L]) -> R = erlang:list_to_binary(L), id(R).
+s(list_to_binary, [L]) -> R = erlang:list_to_binary(L), id(R);
+s(list_to_atom, [L]) -> R = erlang:list_to_atom(L), id(R);
+s(is_atom, [X]) -> R = erlang:is_atom(X), id(R);
+s(byte_size, [B]) -> R = erlang:byte_size(B), id(R);
+s('-', [X]) -> R = erlang:'-'(X), id(R);
+s('-', [X, Y]) -> R = erlang:'-'(X, Y), id(R);
+s(float_to_list, [X]) -> R = erlang:float_to_list(X), id(R);
+s({erts_internal, binary_to_integer}, [B, N]) -> R = erts_internal:binary_to_integer(B, N), id(R);
+s({ets, first}, [T]) -> R = ets:first(T), id(R);
+s({ets, next}, [T, K]) -> R = ets:next(T, K), id(R);
+s({ets, delete}, [T, K]) -> R = ets:delete(T, K), id(R);
+s({ets, delete_object}, [T, O]) -> R = ets:delete_object(T, O), id(R);
+s({ets, new}, [N, O]) -> R = ets:new(N, O), id(R);
+s({erlang, make_ref}, []) -> R = erlang:make_ref(), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -153,7 +166,20 @@ t('div', [X, Y]) -> erlang:'div'(X, Y);
 t(merge, [A, B]) -> maps:merge(A, B);
 t(keymember, [K, N, L]) -> lists:keymember(K, N, L);
 t(binary_to_list, [B]) -> erlang:binary_to_list(B);
-t(list_to_binary, [L]) -> erlang:list_to_binary(L).
+t(list_to_binary, [L]) -> erlang:list_to_binary(L);
+t(list_to_atom, [L]) -> erlang:list_to_atom(L);
+t(is_atom, [X]) -> erlang:is_atom(X);
+t(byte_size, [B]) -> erlang:byte_size(B);
+t('-', [X]) -> erlang:'-'(X);
+t('-', [X, Y]) -> erlang:'-'(X, Y);
+t(float_to_list, [X]) -> erlang:float_to_list(X);
+t({erts_internal, binary_to_integer}, [B, N]) -> erts_internal:binary_to_integer(B, N);
+t({ets, first}, [T]) -> ets:first(T);
+t({ets, next}, [T, K]) -> ets:next(T, K);
+t({ets, delete}, [T, K]) -> ets:delete(T, K);
+t({ets, delete_object}, [T, O]) -> ets:delete_object(T, O);
+t({ets, new}, [N, O]) -> ets:new(N, O);
+t({erlang, make_ref}, []) -> erlang:make_ref().
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -750,6 +776,99 @@ bitwise_cases() ->
           || {L, X, Y} <- [{itself, Widest, Widest}, {zero, Widest, 0}, {minus_one, Widest, -1}, {negative, -Widest, 1}, {both_negative, -Widest, -Half}], Form <- [s, t, a]],
          bifs(N, F, [{float, [1.0, 1]}, {float_right, [1, 1.0]}, {atom, [a, 1]}, {atom_right, [1 bsl 70, a]}, {nil, [[], []]}, {binary, [<<1>>, 1]}])
      end || {N, F} <- [{"erlang:band/2", {erlang, 'band'}}, {"erlang:bor/2", {erlang, 'bor'}}, {"erlang:bxor/2", {erlang, 'bxor'}}]].
+
+%% ---- of a term alone
+term_cases() ->
+    Big = 1 bsl 70, Self = self(), <<_, Part/binary>> = id(<<"xabc">>), <<_:3, Unaligned:3/binary, _/bits>> = id(<<16#0102030405:40>>),
+    %% (the characters of the name, each in a tuple, as for atom_to_list/1)
+    [record({"erlang:list_to_atom/1", L, Form}, fun() -> {r, A} = bif(list_to_atom, [Cs], Form), {r, {is_atom(A), [{C} || C <- atom_to_list(A)]}} end)
+     || {L, Cs} <- [{plain, "oracle_atom"}, {there, "hello"}, {empty, ""}, {quoted, "Hello world\n"}, {latin1, [16#e5, 16#ff]}, {unicode, [16#3b1, 16#4e2d, 16#1f600]}, {nul, [0]},
+                    {longest, lists_dup(255, $x)}, {longest_unicode, lists_dup(255, 16#4e2d)}, {too_long, lists_dup(256, $x)}, {surrogate, [16#d800]}, {highest, [16#10ffff]}, {past_highest, [16#110000]},
+                    {negative, [-1]}, {big, [Big]}, {float, [97.0]}, {nested, ["ab"]}, {of_atoms, [a]}, {improper, [$a | $b]}, {improper_binary, [$a | <<"b">>]}, {binary, <<"abc">>}, {atom, abc}, {integer, 97}], Form <- [s, t, a]],
+    record({"erlang:list_to_atom/1", same, all}, fun() -> [element(2, bif(list_to_atom, [id("oracle_") ++ integer_to_list(id(17))], Form)) =:= oracle_17 || Form <- [s, t, a]] end),
+    Terms = [a, '', true, undefined, 1, -1, Big, 1.5, [], [a], "abc", {}, {a}, <<>>, <<"abc">>, <<5:3>>, #{}, #{a => 1}, Self, make_ref(), fun(X) -> {X, Self} end, fun erlang:display/1],
+    [record({"erlang:is_atom/1", every, Form}, fun() -> {r, [element(2, bif(is_atom, [X], Form)) || X <- Terms]} end) || Form <- [s, t, a]],
+    [record({"erlang:byte_size/1", every, Form}, fun() -> {r, [try element(2, bif(byte_size, [X], Form)) catch error:R -> R end || X <- Terms]} end) || Form <- [s, t, a]],
+    bifs("erlang:byte_size/1", byte_size, [{part, [Part]}, {unaligned, [Unaligned]}, {bits, [<<1:9>>]}, {long, [<<0:80000>>]}, {long_bits, [<<0:80001>>]}, {atom, [a]}, {list, [[1]]}]),
+    Ints = [0, 1, -1, 7, -7, (1 bsl 59) - 1, 1 bsl 59, -(1 bsl 59), -(1 bsl 59) - 1, (1 bsl 63) - 1, 1 bsl 63, -(1 bsl 63), (1 bsl 64) - 1, 1 bsl 64, -(1 bsl 64), (1 bsl 127) - 1, -(1 bsl 128) + 5, 1 bsl 2000],
+    Floats = [0.0, -0.0, 1.5, -1.5, 1.0e-10, 0.1, 5.0e-324, 2.2250738585072014e-308, 1.7976931348623157e308, -1.7976931348623157e308, 9007199254740993.0, 123456789.125],
+    [record({"erlang:-/1", every, Form}, fun() -> {r, [element(2, bif('-', [X], Form)) || X <- Ints ++ Floats]} end) || Form <- [s, t, a]],
+    [record({"erlang:-/2", {by_all, X}, Form}, fun() -> {r, [try element(2, bif('-', [X, Y], Form)) catch error:R -> R end || Y <- Ints ++ Floats ++ [1 bsl 1023, 1 bsl 1025]]} end) || X <- Ints ++ Floats, Form <- [s, t, a]],
+    bifs("erlang:-/1", '-', [{atom, [a]}, {nil, [[]]}, {binary, [<<1>>]}, {string, ["1"]}, {tuple, [{1}]}]),
+    bifs("erlang:-/2", '-', [{atom, [a, 1]}, {atom_right, [1, a]}, {atom_right_of_float, [1.5, a]}, {atom_right_of_big, [Big, a]}, {nil, [[], []]}, {binary, [<<1>>, 1]}, {lists, [[1], [1]]}, {both, [a, b]}]),
+    [record({"erlang:float_to_list/1", {every, X}, Form}, fun() -> bif(float_to_list, [X], Form) end) || X <- Floats, Form <- [s, t, a]],
+    bifs("erlang:float_to_list/1", float_to_list, [{integer, [1]}, {big, [Big]}, {atom, [a]}, {string, ["1.0"]}]),
+    BI = {erts_internal, binary_to_integer}, NI = "erts_internal:binary_to_integer/2",
+    Digits = [<<"0">>, <<"-0">>, <<"+7">>, <<"00012">>, <<"-12">>, <<"1010">>, <<"zZ">>, <<"ff">>, <<"FF">>, <<>>, <<"-">>, <<"+">>, <<"--1">>, <<" 1">>, <<"1 ">>, <<"1_0">>, <<"1.0">>, <<"576460752303423487">>, <<"576460752303423488">>, <<"-576460752303423488">>,
+              <<"99999999999999999">>, <<"999999999999999999">>, <<"9999999999999999999">>, <<"123456789012345678901234567890">>, <<"12345678901234567890123456789x">>, <<"000000000000000000000000000000000000000001">>],
+    [record({NI, {base, N}, Form}, fun() -> {r, [element(2, bif(BI, [B, N], Form)) || B <- Digits]} end) || N <- [2, 8, 10, 16, 36], Form <- [s, t, a]],
+    bifs(NI, BI, [{base_one, [<<"1">>, 1]}, {base_past, [<<"1">>, 37]}, {base_atom, [<<"1">>, a]}, {base_float, [<<"1">>, 10.0]}, {base_big, [<<"1">>, Big]}, {list, ["1", 10]}, {atom, [a, 10]}, {integer, [1, 10]}, {bits, [<<1:9>>, 10]}, {part, [part_of(<<"x123">>), 10]}]).
+part_of(B) -> <<_, Part/binary>> = id(B), Part.
+
+%% ---- the keys of a table, one after the other, and taking objects out. The order of a table that is not ordered is no one's: sorted.
+key_cases() ->
+    S = self(), Big = 1 bsl 70,
+    Owner = spawn(fun() -> S ! {tables, [begin T = ets:new(oracle_others, [A]), ets:insert(T, {k, 1}), T end || A <- [private, protected, public]]}, receive stop -> ok end end),
+    Others = receive {tables, Ts} -> zip([private, protected, public], Ts) end,
+    Types = [set, ordered_set, bag, duplicate_bag],
+    Keys = [1, 2.0, 1.5, Big, a, "s", {t, [1]}, #{k => 1}, map(40, #{}), <<0:800>>, [], -7],
+    Objects = [{K, V} || K <- Keys, V <- [1, 2]] ++ [{K, 1} || K <- Keys],
+    Full = fun(Ty) -> T = ets:new(oracle_keys, [Ty]), ets:insert(T, Objects), T end,
+    Walk = fun(Ty, T, Form) -> {r, First} = bif({ets, first}, [T], Form), In = walk(T, First, Form), case Ty of ordered_set -> In; _ -> sort(In) end end,
+    _ = [[record({"ets:first/1", {walk, Ty}, Form}, fun() -> T = Full(Ty), W = Walk(Ty, T, Form), ets:delete(T), {r, shown(W)} end),
+      record({"ets:first/1", {empty, Ty}, Form}, fun() -> T = ets:new(oracle_empty, [Ty]), R = bif({ets, first}, [T], Form), ets:delete(T), R end),
+      record({"ets:next/2", {after_no_key, Ty}, Form},
+             fun() -> T = Full(Ty), R = [try element(2, bif({ets, next}, [T, K], Form)) catch error:E -> E end || K <- [none, 0, 1.75, {t}, {t, [1.0]}]], ets:delete(T), R end),
+      record({"ets:next/2", {equal_not_same, Ty}, Form}, fun() -> T = ets:new(oracle_one, [Ty]), ets:insert(T, {1, a}), R = [try_(fun() -> bif({ets, next}, [T, K], Form) end) || K <- [1, 1.0]], ets:delete(T), R end),
+      record({"ets:delete/2", {each, Ty}, Form},
+             fun() -> T = Full(Ty), R = [{element(2, bif({ets, delete}, [T, K], Form)), ets:lookup(T, K), ets:info(T, size)} || K <- Keys ++ [a, none]], ets:delete(T), {r, R} end),
+      record({"ets:delete/2", {equal_not_same, Ty}, Form}, fun() -> T = Full(Ty), R = [{bif({ets, delete}, [T, K], Form), ets:info(T, size)} || K <- [1.0, 2]], ets:delete(T), R end),
+      record({"ets:delete_object/2", {each, Ty}, Form},
+             fun() -> T = Full(Ty), R = [{element(2, bif({ets, delete_object}, [T, O], Form)), [V || {_, V} <- sort(ets:lookup(T, element(1, O)))], ets:info(T, size)} || O <- [{K, V} || K <- Keys, V <- [2, 3, 1]]], ets:delete(T), {r, R} end),
+      record({"ets:delete_object/2", {equal_not_same, Ty}, Form},
+             fun() -> T = Full(Ty), R = [{bif({ets, delete_object}, [T, O], Form), ets:info(T, size)} || O <- [{1.0, 1}, {1, 1.0}, {2, 2}, {1, 1, 1}, {none}]], ets:delete(T), R end)]
+     || Ty <- Types, Form <- [s, t, a]],
+    [begin
+         bifs("ets:first/1", {ets, first}, [{{others, A}, [T]}]), bifs("ets:next/2", {ets, next}, [{{others, A}, [T, k]}]),
+         bifs("ets:delete_object/2", {ets, delete_object}, [{{others, A}, [T, {k, 2}]}]), bifs("ets:delete/2", {ets, delete}, [{{others, A}, [T, k]}])
+     end || {A, T} <- Others],
+    Gone = ets:new(oracle_gone, [named_table]), ets:delete(Gone), T2 = ets:new(oracle_keypos, [{keypos, 2}]),
+    [begin
+         bifs("ets:first/1", {ets, first}, [{L, [T]}]), bifs("ets:next/2", {ets, next}, [{L, [T, 1]}]), bifs("ets:delete/2", {ets, delete}, [{L, [T, 1]}]), bifs("ets:delete_object/2", {ets, delete_object}, [{L, [T, {1}]}])
+     end || {L, T} <- [{none, no_such_table}, {deleted, Gone}, {integer, 1}, {string, "oracle_keys"}, {reference, make_ref()}]],
+    bifs("ets:delete_object/2", {ets, delete_object}, [{no_tuple, [T2, a]}, {too_short, [T2, {1}]}, {long_enough, [T2, {1, 2}]}, {list, [T2, [{1, 2}]]}, {empty_tuple, [T2, {}]}]),
+    Owner ! stop.
+walk(_, '$end_of_table', _) -> [];
+walk(T, K, Form) -> {r, Next} = bif({ets, next}, [T, K], Form), [K | walk(T, Next, Form)].
+%% (the pairs of a large map are printed in the order of its hash, which is no one's)
+shown(Ks) -> [case K of #{40 := _} -> large_map; _ -> K end || K <- Ks].
+
+table_making_cases() ->
+    N = "ets:new/2", F = {ets, new}, Self = self(),
+    About = fun(T) -> [case ets:info(T, I) of Self -> self; X -> X end || I <- [name, named_table, type, keypos, protection, size, owner, heir, read_concurrency, write_concurrency, compressed]] end,
+    [record({N, L, Form},
+            fun() ->
+                    {r, T} = bif(F, [oracle_made, Os], Form),
+                    R = {is_reference(T) orelse T, About(T), try_(fun() -> ets:insert(T, {a, b}) end), ets:info(T, size)}, ets:delete(T), {r, R}
+            end)
+     || {L, Os} <- [{none, []}, {named, [named_table]}, {last_type, [bag, ordered_set]}, {last_access, [public, private]}, {twice, [named_table, named_table]}, {second, [{keypos, 2}]}, {third, [{keypos, 3}]}, {last_keypos, [{keypos, 3}, {keypos, 1}]},
+                    {no_heir, [{heir, none}]}, {compressed, [compressed]}, {concurrent, [{read_concurrency, true}, {write_concurrency, true}]}, {not_concurrent, [{read_concurrency, false}, {write_concurrency, false}]},
+                    {auto, [{write_concurrency, auto}]}, {ordered_concurrent, [ordered_set, {write_concurrency, true}]}, {counters, [{decentralized_counters, true}]}]
+         ++ [{O, [O]} || O <- [set, ordered_set, bag, duplicate_bag, public, protected, private]], Form <- [s, t, a]],
+    [record({N, new_every_time, Form}, fun() -> {r, A} = bif(F, [oracle_made, []], Form), {r, B} = bif(F, [oracle_made, []], Form), R = A =/= B, ets:delete(A), ets:delete(B), R end) || Form <- [s, t, a]],
+    [record({N, name_in_use, Form}, fun() -> T = ets:new(oracle_taken, [named_table]), R = try_(fun() -> bif(F, [oracle_taken, [named_table]], Form) end), {r, U} = bif(F, [oracle_taken, []], Form), ets:delete(T), ets:delete(U), R end) || Form <- [s, t, a]],
+    [record({N, dies_with_its_owner, Form},
+            fun() -> {P, Ref} = spawn_monitor(fun() -> {r, _} = bif(F, [oracle_short_lived, [named_table, public]], Form) end), receive {'DOWN', Ref, process, P, normal} -> ok end, gone(oracle_short_lived, 100) end) || Form <- [s, t, a]],
+    bifs(N, F, [{unknown, [oracle_bad, [foo]]}, {atom, [oracle_bad, set]}, {improper, [oracle_bad, [set | bag]]}, {integer_option, [oracle_bad, [1]]}, {keypos_zero, [oracle_bad, [{keypos, 0}]]}, {keypos_negative, [oracle_bad, [{keypos, -1}]]},
+                {keypos_atom, [oracle_bad, [{keypos, a}]]}, {keypos_float, [oracle_bad, [{keypos, 1.0}]]}, {heir_alone, [oracle_bad, [heir]]}, {heir_atom, [oracle_bad, [{heir, a, 1}]]},
+                {read_other, [oracle_bad, [{read_concurrency, maybe_so}]]}, {write_other, [oracle_bad, [{write_concurrency, 1}]]}, {triple, [oracle_bad, [{keypos, 1, 1}]]}, {string_name, ["oracle_bad", []]}, {integer_name, [1, []]}, {binary_name, [<<"oracle_bad">>, []]}]).
+%% (the table goes while its owner ends, not before)
+gone(_, 0) -> still_there;
+gone(T, I) -> case ets:whereis(T) of undefined -> gone; _ -> receive after 10 -> gone(T, I - 1) end end.
+
+make_ref_cases() ->
+    M = {erlang, make_ref},
+    [record({"erlang:make_ref/0", new_every_time, Form}, fun() -> Rs = [element(2, bif(M, [], Form)) || _ <- seq(1, 100)], {r, {[R || R <- Rs, not is_reference(R)], len(sort(Rs)), len([x || R <- Rs, R =:= hd(Rs)]), node(hd(Rs))}} end) || Form <- [s, t, a]].
 
 %% ---- send
 

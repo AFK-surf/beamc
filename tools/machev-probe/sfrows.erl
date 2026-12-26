@@ -208,7 +208,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -391,6 +391,53 @@ merge_tail(A, B) -> maps:merge(A, B).
 keymember_tail(K, N, L) -> lists:keymember(K, N, L).
 binary_to_list_tail(B) -> binary_to_list(B).
 list_to_binary_tail(L) -> list_to_binary(L).
+%% erlang:list_to_atom/1 (there, new, no name), is_atom/1, byte_size/1 (a binary on the heap and off it, a part, bits), '-'/1 and
+%% '-'/2 (small, wide, floats), float_to_list/1, erts_internal:binary_to_integer/2, ets:first/1 and next/2 (keys that are copied: a map, a
+%% binary off the heap, a wide integer), ets:delete/2 and delete_object/2 (what was got before stays), ets:new/2 and make_ref/0,
+%% each in a tail position
+bif_direct_rows10() ->
+    ok = list_to_atom_tail(id("ok")), A = list_to_atom_tail("sf_bd_" ++ id("made")), A = list_to_atom_tail("sf_bd_" ++ id("made")),
+    badarg = try list_to_atom_tail(id([a])) catch error:R1 -> R1 end, system_limit = try list_to_atom_tail(bd_name(id(256))) catch error:R2 -> R2 end,
+    [true, false, false] = [is_atom_tail(X) || X <- [a, 1, id([a])]],
+    Big = binary:copy(id(<<"abcdefgh">>), 100), <<_, Part:7/binary, _/binary>> = Big,
+    [3, 800, 7, 2] = [byte_size_tail(B) || B <- [id(<<1, 2, 3>>), Big, Part, id(<<1:9>>)]], badarg = try byte_size_tail(id(a)) catch error:R3 -> R3 end,
+    W = 1 bsl 100, [-7, W, 1.5] = [minus_tail(X) || X <- [7, id(-W), id(-1.5)]], badarith = try minus_tail(id(a)) catch error:R4 -> R4 end,
+    [-2, 0, 1, 1.5] = [minus_tail(X, Y) || {X, Y} <- [{7, 9}, {id(W), W}, {id(W), W - 1}, {2, id(0.5)}]], badarith = try minus_tail(id(1), id(a)) catch error:R5 -> R5 end,
+    %% ('-'/2 above is the inline subtraction; the builtin is called in a try and by a name known at run time)
+    [[-2, 0, 1, 1.5, badarith] = [try F(X, Y) catch error:E -> E end || {X, Y} <- [{7, 9}, {id(W), W}, {id(W), W - 1}, {2, id(0.5)}, {1, id(a)}]] || F <- [fun minus_try/2, fun minus_apply/2]],
+    "1.50000000000000000000e+00" = float_to_list_tail(id(1.5)), badarg = try float_to_list_tail(id(1)) catch error:R6 -> R6 end,
+    [-12, 255, badarg, big] = [binary_to_integer_tail(B, N) || {B, N} <- [{<<"-12">>, 10}, {<<"ff">>, 16}, {<<"x">>, 10}, {binary:copy(<<"7">>, id(40)), 10}]],
+    Keys = [k, {t, [1]}, bd_map(40, #{}), <<0:800>>, W, 1.5],
+    Ts = [begin T = ets_new_tail(id(sf_bd_new), [Ty]), ets:insert(T, [{K, V} || K <- Keys, V <- [1, 2]]), T end || Ty <- [set, ordered_set, bag]],
+    Got = [walk(T, ets_first_tail(T)) || T <- Ts], [true, true, true] = [{G -- Keys, length(G)} =:= {[], 6} || G <- Got],
+    badarg = try ets_next_tail(hd(Ts), id(no_key)) catch error:R7 -> R7 end, badarg = try ets_first_tail(id(sf_bd_no_table)) catch error:R8 -> R8 end,
+    [[true = ets_delete_object_tail(T, {K, 2}) || K <- Keys] || T <- Ts], [0, 0, 6] = [ets:info(T, size) || T <- Ts],
+    [[true = ets_delete_tail(T, K) || K <- Keys] || T <- Ts], [0, 0, 0] = [ets:info(T, size) || T <- Ts],
+    '$end_of_table' = ets_first_tail(hd(Ts)), badarg = try ets_delete_tail(id(sf_bd_no_table), k) catch error:R9 -> R9 end,
+    badarg = try ets_delete_object_tail(hd(Ts), id(k)) catch error:R10 -> R10 end, [ets:delete(T) || T <- Ts],
+    sf_bd_named = ets_new_tail(id(sf_bd_named), [named_table]), badarg = try ets_new_tail(id(sf_bd_named), [named_table]) catch error:R11 -> R11 end, ets:delete(sf_bd_named),
+    erlang:garbage_collect(), [true, true, true] = [{G -- Keys, length(G)} =:= {[], 6} || G <- Got],
+    Ref1 = make_ref_tail(), Ref2 = make_ref_tail(), true = is_reference(Ref1), false = Ref1 =:= Ref2,
+    {bif_direct_rows10, ok}.
+bd_name(0) -> [];
+bd_name(N) -> [$x | bd_name(N - 1)].
+walk(_, '$end_of_table') -> [];
+walk(T, K) -> [K | walk(T, ets_next_tail(T, K))].
+list_to_atom_tail(L) -> erlang:list_to_atom(L).
+is_atom_tail(X) -> erlang:is_atom(X).
+byte_size_tail(B) -> erlang:byte_size(B).
+minus_tail(X) -> erlang:'-'(X).
+minus_tail(X, Y) -> erlang:'-'(X, Y).
+minus_try(X, Y) -> try erlang:'-'(X, Y) catch error:R -> R end.
+minus_apply(X, Y) -> M = id(erlang), F = id('-'), M:F(X, Y).
+float_to_list_tail(X) -> erlang:float_to_list(X).
+binary_to_integer_tail(B, N) -> erts_internal:binary_to_integer(B, N).
+ets_new_tail(N, O) -> ets:new(N, O).
+ets_first_tail(T) -> ets:first(T).
+ets_next_tail(T, K) -> ets:next(T, K).
+ets_delete_tail(T, K) -> ets:delete(T, K).
+ets_delete_object_tail(T, O) -> ets:delete_object(T, O).
+make_ref_tail() -> erlang:make_ref().
 append_tail(A, B) -> A ++ B.
 member_tail(X, L) -> lists:member(X, L).
 reverse_tail(L, T) -> lists:reverse(L, T).

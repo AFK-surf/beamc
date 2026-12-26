@@ -4177,7 +4177,7 @@ bif_family!("beamrt_bif_family_ets", ETS_FAMILY, "ets", None;
     "lookup_element"/3 => crate::bif_ext::ets_lookup_element,
     "lookup_element"/4 => crate::bif_ext::ets_lookup_element,
     "member"/2 => crate::bif_ext::ets_member,
-    "delete"/1 => crate::bif_ext::ets_delete,
+    "delete"/1 => crate::bif_ext::ets_delete_table,
     "delete"/2 => crate::bif_ext::ets_delete,
     "delete_object"/2 => crate::bif_ext::ets_delete_object,
     "delete_all_objects"/1 => crate::bif_ext::ets_delete_all_objects,
