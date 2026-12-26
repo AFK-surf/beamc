@@ -59,12 +59,12 @@ theorem walkX86_of_followed {obj : Image} {model : NativeModel (X86StOf obj.text
       Narrow.EntryParamsTerm fc) :
     WalkX86 obj model st bootRet literals Pr := by
   intro final out w sites steps rets enc call process s0 lowered point pr built entered safe mb
-  obtain ⟨g, hg, -⟩ := mb.init
+  obtain ⟨g, hg, start⟩ := mb.startsAt
   obtain ⟨P, row, sigs, F, W⟩ := followed final out w sites steps rets enc lowered built
     (Nat.zero_lt_of_lt (machFuncOfExport_lt hg))
   have wired := CutMachBoot.machBoot_wiring_cut (runtime := model.runtime) built ids sameLen selId lowExports
     machExports exportArity ne terms call process s0 mb point entered
-  exact W s0 _ (CutFollowBoot.boot_of_machBoot F.arch F.prog mb (by rw [F.runtime]; exact wired)
+  exact W s0 _ (CutFollowBoot.boot_of_machBoot F.arch F.prog start (by rw [F.runtime]; exact wired)
     (by rw [F.runtime, F.code]; exact safe)) pr
 
 end BeamcProofs.Top.CutWalkX86

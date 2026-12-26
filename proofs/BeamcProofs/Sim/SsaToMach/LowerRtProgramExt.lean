@@ -63,7 +63,7 @@ theorem tail_stage {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.Fu
     {external : Exports} (outG : LowerRtReductionLink.ExternalOutside external g0.mod_atom.val)
     {A : FullSsa.Program} (hA : programExt q external funIndex = some A) :
     (∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external funIndex = some N) ∧
-      BeamcProofs.Top.StageResumable runtime external funIndex q
+      BeamcProofs.Top.StageEntered runtime external funIndex q
         (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) := by
   have reds := LowerRtPlacement.insert_cycle_reductions_layout inserted
   have heap := LowerRtPlacement.rebuild_heap_checks_layout rebuilt
@@ -106,7 +106,7 @@ theorem certified_step {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
     {A : FullSsa.Program} (hA : programExt q external funIndex = some A)
     (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds q) (rows : ExportArity q) :
     (∃ N, programExt (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) external funIndex = some N) ∧
-      BeamcProofs.Top.StageResumable runtime external funIndex q
+      BeamcProofs.Top.StageEntered runtime external funIndex q
         (BeamcProofs.Opt.Extracted.Pipeline.replaceFunction q i out) := by
   have inP : f ∈ q.functions.val := List.mem_of_getElem? at_
   obtain ⟨base, placed⟩ := exists_module_function_at inP
@@ -307,8 +307,8 @@ theorem exportArity_of_rows {p : ssa.SsaProgram}
     omega
   · cases hrow
 
-/-- **`lowHop` in the certified build, on `programExt`**: the type of the `lowHop` field. -/
-theorem lowHop_certified_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {World : Type}
+/-- **`lowHop` in the certified build, on `programExt`**, from the exported entries and from the local funs. -/
+theorem lowHop_entered_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {World : Type}
     (runtime : Runtime World) {p : ssa.SsaProgram} {target : Target}
     {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
     (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
@@ -316,7 +316,7 @@ theorem lowHop_certified_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreTo
     (before : programExt p external funIndex = some source)
     (outside : ∀ f ∈ p.functions.val, LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
     (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds p) :
-    BeamcProofs.Top.StageResumable runtime external funIndex p (BeamcProofs.Top.loweredProgram p low) := by
+    BeamcProofs.Top.StageEntered runtime external funIndex p (BeamcProofs.Top.loweredProgram p low) := by
   obtain ⟨all, _, hlen, each⟩ := lower_program_functions run
   have rows : ExportArity p := exportArity_of_rows
     (LowerRtSplitWide.Gate.export_rows_arity_spec (lower_program_arity cert run))
@@ -328,14 +328,14 @@ theorem lowHop_certified_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreTo
     intro k hk
     simpa [gs] using certified_ids cert (each k (by omega) hk)
   have chain : ∀ k ≤ p.functions.val.length,
-      BeamcProofs.Top.StageResumable runtime external funIndex p (prefixed p gs k) ∧
+      BeamcProofs.Top.StageEntered runtime external funIndex p (prefixed p gs k) ∧
         ∃ A, programExt (prefixed p gs k) external funIndex = some A := by
     intro k
     induction k with
     | zero =>
       intro _
       rw [prefixed_zero]
-      exact ⟨BeamcProofs.Top.StageResumable.refl before, source, before⟩
+      exact ⟨BeamcProofs.Top.StageEntered.refl before, source, before⟩
     | succ k ih =>
       intro hk
       obtain ⟨stages, A, hA⟩ := ih (by omega)
@@ -355,6 +355,18 @@ theorem lowHop_certified_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreTo
       exact ⟨stages.trans st, N, hN⟩
   have final := (chain p.functions.val.length le_rfl).1
   rwa [prefixed_all p low hlen] at final
+
+/-- **`lowHop` in the certified build, on `programExt`**: the type of the `lowHop` field. -/
+theorem lowHop_certified_ext {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {World : Type}
+    (runtime : Runtime World) {p : ssa.SsaProgram} {target : Target}
+    {mode : U64} {low : lower_rt.LowProgram} (cert : mode &&& build_mode.CERTIFIED ≠ 0#u64)
+    (run : lower_rt.lower_program_mode p target mode = ok (.Ok low))
+    {external : Exports} {source : FullSsa.Program}
+    (before : programExt p external funIndex = some source)
+    (outside : ∀ f ∈ p.functions.val, LowerRtReductionLink.ExternalOutside external f.mod_atom.val)
+    (ids : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds p) :
+    BeamcProofs.Top.StageResumable runtime external funIndex p (BeamcProofs.Top.loweredProgram p low) :=
+  (lowHop_entered_ext runtime cert run before outside ids).1
 
 /-- **The lowered program translates** in the certified build, the program `p` translating
 (`programExt`), the optimized program being the lifted one. -/
