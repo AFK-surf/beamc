@@ -24,6 +24,7 @@ crates/beamc-driver/tests/e2e_fixtures/e2e_bs_get_all.beam
 crates/beamc-driver/tests/e2e_fixtures/l4h/gleam@dict.beam
 --cut crates/beamc-driver/tests/popular_apps_fixtures/gaps/pa_gap_json_decode.beam
 --cut otp:error_handler
+--cut crates/beamc-bench/tests/fixtures/flow_ops.beam
 crates/beamc-driver/tests/e2e_fixtures/static_nif_app/ebin/beamc_bundle_nif.beam
 otp:xmerl_otpsgml
 crates/beamc-driver/tests/e2e_fixtures/e2e_nrec_a.beam
