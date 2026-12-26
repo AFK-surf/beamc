@@ -36,7 +36,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Sim.BeamToSsa.LiftLiteral (oneValue)
 open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Top.LiftReadPrefix
-open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry)
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry TabledEntry)
 open BeamcProofs.Top.LiftCoverageRest (WaitsAll WaitsCovered)
 open BeamcProofs.Top.LiftFamilySites
 open BeamcProofs.Top.LiftOpcodeSites

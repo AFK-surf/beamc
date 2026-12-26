@@ -13,12 +13,22 @@ namespace BeamcProofs.Sim.SsaToMach.LowerRtSplitWide.StepExt
 
 open Aeneas Aeneas.Std BeamcCore.Opt
 open BeamcProofs.Spec BeamcProofs.Spec.FullMachine BeamcProofs.Spec.FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append ProgramReachable
-  Segment StutteringSimulation)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append Segment
+  StutteringSimulation)
 open BeamcProofs.Top (SafeFrom resumeStep)
 open Chain Step Scrub
 
 variable {World : Type}
+
+/-- The states a process reaches from a start at any point: an exported call or a local fun. The split's invariants
+hold from every initial state, whose frame has no handler and whose stack is empty. -/
+inductive StartReachable (runtime : Runtime World) (program : FullSsa.Program) : State World → Prop
+  | start (point : FullMachine.Point) (process : Process World) (args : List FullVal) :
+      StartReachable runtime program (State.initial point process args)
+  | next {before after : State World} {trace : Trace} : StartReachable runtime program before →
+      FullSsa.step runtime program before = .next trace after → StartReachable runtime program after
+  | blocked {before after : State World} {trace : Trace} : StartReachable runtime program before →
+      FullSsa.step runtime program before = .blocked trace after → StartReachable runtime program after
 
 /-- What the simulation needs of the two programs, with the fresh slots `F` of the frames at the
 points `In`. -/
@@ -38,16 +48,16 @@ structure SplitCodeExt (runtime : Runtime World) (T U : FullSsa.Program) (chains
   chainIn : ∀ c, chains c → ∀ pc, c.a ≤ pc → pc ≤ c.a + c.rows.length → In ⟨c.m, pc⟩
   failIn : ∀ c tg, chains c → c.wide.failBlock = some tg → In ⟨c.m, tg⟩
   /-- An exception raised in a reachable frame of `U` lands outside every chain interior. -/
-  landOk : ∀ u, ProgramReachable runtime U u → ∀ (p : Process World) e tr u',
+  landOk : ∀ u, StartReachable runtime U u → ∀ (p : Process World) e tr u',
     ({ u with process := p } : State World).raise e = .next tr u' → ∀ c, chains c → ¬ c.Interior u'.frame.point
   /-- The wide row reads no fresh slot. -/
   wideClean : ∀ c, chains c → ∀ o ∈ c.wide.args, CleanOp (In := In) (F := F) ⟨c.m, c.a⟩ o
   /-- `U` enters the interior of a chain only from inside that chain. -/
-  entry : ∀ u u' tr, ProgramReachable runtime U u →
+  entry : ∀ u u' tr, StartReachable runtime U u →
     (FullSsa.step runtime U u = .next tr u' ∨ FullSsa.step runtime U u = .blocked tr u') →
     ∀ c, chains c → c.Interior u'.frame.point → c.InRange u.frame.point
   /-- Reachable states of `U` keep handlers and saved callers on their side, return slots clean. -/
-  inv : ∀ u, ProgramReachable runtime U u → Inv (In := In) (F := F) u
+  inv : ∀ u, StartReachable runtime U u → Inv (In := In) (F := F) u
   /-- Every row of `U` outside the chains reads and writes no fresh slot. -/
   rowOk : ∀ (s : State World) b, (∀ c, chains c → ¬ c.InRange s.frame.point) →
     (U.blocks s.currentModule)[s.frame.point.pc]? = some b → BlockOk (In := In) (F := F) s b
@@ -111,9 +121,9 @@ variable {runtime : Runtime World} {T U : FullSsa.Program} {chains : ChainSite �
 /-- The simulation relation (target `t` of `T`, source `u` of `U`). -/
 def Related (runtime : Runtime World) (U : FullSsa.Program) (chains : ChainSite → Prop)
     (In : FullMachine.Point → Prop) (F : Nat → Prop) (t u : State World) : Prop :=
-  ProgramReachable runtime U u ∧ SafeFrom (FullSsa.step runtime U) u ∧
+  StartReachable runtime U u ∧ SafeFrom (FullSsa.step runtime U) u ∧
     ((state In F t = state In F u ∧ ∀ c, chains c → ¬ c.Interior t.frame.point) ∨
-      ∃ c i t0 u0, chains c ∧ state In F t0 = state In F u0 ∧ ProgramReachable runtime U u0 ∧
+      ∃ c i t0 u0, chains c ∧ state In F t0 = state In F u0 ∧ StartReachable runtime U u0 ∧
         Inside runtime c i t0 u0 t u)
 
 /-- How `U` matches one step of `T` from related states. -/
@@ -132,7 +142,7 @@ def Match (runtime : Runtime World) (U : FullSsa.Program) (chains : ChainSite �
 
 /-- **One step of `T` off every chain**, matched by one step of `U`. -/
 theorem shared_match (code : SplitCodeExt runtime T U chains In F) {t u : State World}
-    (heq : state In F t = state In F u) (r : ProgramReachable runtime U u)
+    (heq : state In F t = state In F u) (r : StartReachable runtime U u)
     (safe : SafeFrom (FullSsa.step runtime U) u)
     (off : ∀ c, chains c → ¬ c.InRange t.frame.point) :
     Match runtime U chains In F u (FullSsa.step runtime T t) := by
@@ -260,8 +270,8 @@ variable {runtime : Runtime World} {T U : FullSsa.Program} {chains : ChainSite �
 /-- **One step of `T` inside a chain**, matched by `U`. -/
 theorem chain_match (code : SplitCodeExt runtime T U chains In F)
     {c : ChainSite} (hc : chains c) {i : Nat} {t0 u0 t u : State World}
-    (rel0 : state In F t0 = state In F u0) (r0 : ProgramReachable runtime U u0)
-    (r : ProgramReachable runtime U u)
+    (rel0 : state In F t0 = state In F u0) (r0 : StartReachable runtime U u0)
+    (r : StartReachable runtime U u)
     (safe : SafeFrom (FullSsa.step runtime U) u) (ins : Inside runtime c i t0 u0 t u) :
     Match runtime U chains In F u (FullSsa.step runtime T t) := by
   obtain ⟨t0At, u0At, lt, ⟨Ri, Pi, pre, rfl⟩, uB, uA⟩ := ins
@@ -330,7 +340,7 @@ theorem chain_match (code : SplitCodeExt runtime T U chains In F)
         have pad : c.uRow i = hc0 := by simp [ChainSite.uRow]; omega
         refine ⟨_, _, _, ?_, erase_gc, fun h => absurd h (by omega), fun _ => ⟨trA, wideOk⟩⟩
         rw [uStep i lt u0 hmu, pad, hc0_step]
-    have reached : ProgramReachable runtime U (place u0 (c.a + i + 1) RU PU) := .next r hu
+    have reached : StartReachable runtime U (place u0 (c.a + i + 1) RU PU) := .next r hu
     have safe' := SafeFrom.after safe (Segment.resume (.cons hu (.nil _)))
     refine ⟨1, trU ++ [], _, by omega, .cons hu (.nil _), ⟨reached, safe', ?_⟩,
       by rw [List.append_nil, eraseU, trT]⟩
@@ -508,7 +518,7 @@ variable {runtime : Runtime World} {T U : FullSsa.Program} {chains : ChainSite �
   {In : FullMachine.Point → Prop} {F : Nat → Prop}
 
 theorem outside_match (code : SplitCodeExt runtime T U chains In F) {t u : State World}
-    (heq : state In F t = state In F u) (r : ProgramReachable runtime U u)
+    (heq : state In F t = state In F u) (r : StartReachable runtime U u)
     (safe : SafeFrom (FullSsa.step runtime U) u)
     (notInt : ∀ c, chains c → ¬ c.Interior t.frame.point) :
     Match runtime U chains In F u (FullSsa.step runtime T t) := by
@@ -557,18 +567,14 @@ def splitSimulation (code : SplitCodeExt runtime T U chains In F) :
     rw [executed] at m
     exact m
 
-/-- The hop from an exported entry of `U` (the same entry of `T`). -/
-def splitHop (code : SplitCodeExt runtime T U chains In F)
-    (entryOk : ∀ c, chains c → ∀ (call : BeamcProofs.Opt.FullPassSound.ExportedCall) pt,
-      call.entry U = some pt → ¬ c.Interior pt)
-    (call : BeamcProofs.Opt.FullPassSound.ExportedCall) (process : Process World)
-    (point : FullMachine.Point) (valid : call.ValidFor U) (entry : call.entry U = some point)
-    (safe : SafeFrom (FullSsa.step runtime U) (State.initial point process call.args)) :
+/-- The hop from a start outside every chain interior (the same start of `T`). -/
+def splitHop (code : SplitCodeExt runtime T U chains In F) (point : FullMachine.Point) (process : Process World)
+    (args : List FullVal) (outside : ∀ c, chains c → ¬ c.Interior point)
+    (safe : SafeFrom (FullSsa.step runtime U) (State.initial point process args)) :
     BeamcProofs.Top.ResumableHop (FullSsa.step runtime T) (FullSsa.step runtime U)
-      (State.initial point process call.args) (State.initial point process call.args) :=
+      (State.initial point process args) (State.initial point process args) :=
   .ofStuttering (splitSimulation code)
-    ⟨.entry call process point valid entry, safe,
-      Or.inl ⟨rfl, fun c hc => entryOk c hc call point entry⟩⟩
+    ⟨.start point process args, safe, Or.inl ⟨rfl, outside⟩⟩
     (fun rel stuck => by
       have m := related_match code rel
       rw [stuck] at m

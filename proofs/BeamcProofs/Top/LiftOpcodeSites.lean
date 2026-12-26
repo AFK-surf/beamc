@@ -20,7 +20,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
-open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry MatchPiecePrim caughtInv_reachable placed_immediates
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry TabledEntry MatchPiecePrim caughtInv_reachable placed_immediates
   placed_layout)
 open BeamcProofs.Top.LiftFamilySites
 open BeamcProofs.Top.LiftFloatFamilySites (float_lowered)
@@ -89,7 +89,7 @@ structure PlacedAt {World : Type} (runtime : Runtime World) (core : ssa.SsaProgr
   /-- The runtime's BIF table (TCB row `R-RT-BIFTABLE`). -/
   bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names
   clean : CleanEntry entry
-  exported : ExportedEntry folded entry
+  exported : TabledEntry folded entry
   safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry
   reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s
   agree : StatesAgree core lifted s t
@@ -342,7 +342,7 @@ theorem placed_or_piece {World : Type} {runtime : Runtime World} {core : ssa.Ssa
     {entry s t : State World} {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
     (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
-    (exported : ExportedEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (exported : TabledEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (reached : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry s)
     (agree : StatesAgree core lifted s t) (fetched : folded.fetch s.frame.point = some instruction)
     (family : PlacedFamily (instrFamily instruction)) :

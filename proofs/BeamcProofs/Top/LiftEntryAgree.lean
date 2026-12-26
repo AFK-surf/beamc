@@ -16,6 +16,28 @@ open BeamcProofs.Top.LiftHopGeneric
 open BeamcProofs.Top.LiftFamilySites
 open BeamcProofs.Opt.FullPassSound (ExportedCall)
 
+/-- A start whose frames are a callee entry's agrees: it has no caller, so nothing is saved. -/
+theorem agree_of_callee {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {lifted : LiftSsaExt.Program} {source target : Point} {args : List FullVal}
+    (process : Process World)
+    (entered : LiftMixed.CalleeEntry core lifted ⟨source, fun i => args[i]?, [], none⟩
+      ⟨target, fun i => args[i]?, [], none⟩) :
+    ∃ events landed, Steps (LiftSsaExt.step runtime lifted) (State.initial target process args) events landed ∧
+      eraseInternalEvents events = [] ∧
+      LiftMixed.StatesAgree core lifted (State.initial source process args) landed := by
+  obtain ⟨body, count, path, paired, -⟩ := entered
+  obtain ⟨events, landed, steps, quiet, frameEq, stackEq, processEq⟩ :=
+    LiftMixed.LandingPrefix.run ⟨count, path⟩ runtime (State.initial target process args) rfl
+  refine ⟨events, landed, steps, quiet, ⟨?_, ?_, ?_⟩⟩
+  · rw [frameEq]
+    rcases paired with site | pending
+    · exact .inl site
+    · exact .inr (.inr (.inl pending))
+  · rw [stackEq]
+    exact .nil
+  · rw [processEq]
+    rfl
+
 /-- **G2b**, for every program of the shape. -/
 theorem entry_agree_all : LiftCoverageRest.EntryAgreeAll := by
   intro World runtime core _ real lifted folded setting shape bifs input built call process start s boot entryAt _
@@ -42,19 +64,8 @@ theorem entry_agree_all : LiftCoverageRest.EntryAgreeAll := by
   obtain rfl : targetPc = tpc := by
     obtain ⟨_, linkedAt, -, -⟩ := resolves.2.1
     exact congrArg Prod.snd (Option.some.inj (linkedAt.symm.trans calleeAt))
-  obtain ⟨body, count, path, paired, -⟩ := calleeEntry_real
+  exact agree_of_callee runtime process (calleeEntry_real
     (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0) uniqueIds setting shape.codeFits resolves
-    call.args rfl
-  obtain ⟨events, landed, steps, quiet, frameEq, stackEq, processEq⟩ :=
-    LiftMixed.LandingPrefix.run ⟨count, path⟩ runtime (State.initial ⟨call.modAtom, targetPc⟩ process call.args) rfl
-  refine ⟨events, landed, steps, quiet, ⟨?_, ?_, ?_⟩⟩
-  · rw [frameEq]
-    rcases paired with site | pending
-    · exact .inl site
-    · exact .inr (.inr (.inl pending))
-  · rw [stackEq]
-    exact .nil
-  · rw [processEq]
-    rfl
+    call.args rfl)
 
 end BeamcProofs.Top.LiftEntryAgree
