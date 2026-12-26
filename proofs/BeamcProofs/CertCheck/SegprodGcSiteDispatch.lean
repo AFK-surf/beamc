@@ -134,22 +134,18 @@ theorem segSound_gc_callRt {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : S
 
 open BeamcProofs.Ssa (bind_eq_ok) in
 set_option maxHeartbeats 1000000 in
-/-- `one_op` on a `Jcc` is `jcc`, keeping the stack offset and the path. -/
+/-- `one_op` on a `Jcc` is `jcc`, keeping the stack offset and the path, where the function has no arithmetic call. -/
 theorem one_op_jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16} {cond : beamc_core.mach.Cond} {label : U32}
+    (na : BeamcProofs.CertCheck.SegprodTrace.NoArith mf)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond label) pos sp start onPath first prev
       sub = ok (r, p', ar', sp', onPath', first', prev', sub')) :
     mach_verify.segprod.jcc p mf ar pos sp cond label onPath first prev sub =
-      ok (r, p', ar', first', prev', sub') ∧ sp' = sp ∧ onPath' = onPath := by
-  unfold mach_verify.segprod.one_op at h
-  obtain ⟨⟨r1, p1, ar1, f1, pr1, sb1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
-  exact ⟨hx, rfl, rfl⟩
+      ok (r, p', ar', first', prev', sub') ∧ sp' = sp ∧ onPath' = onPath :=
+  BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_na na h
 
 /-! ## The walk's stack offset: `0` or `-frame` (`OffOK`)
 
@@ -525,7 +521,7 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
   rw [hr] at h
   generalize c.op = op at h hop
   subst hop
-  obtain ⟨hj, hsp, -⟩ := one_op_jcc h
+  obtain ⟨hj, hsp, -⟩ := one_op_jcc c.noArith h
   obtain ⟨roots, kept, hgc, hroots, hok, hcs, -⟩ := jcc_stub_gc hst hj
   obtain ⟨hn, hl⟩ := hcs hcolS
   obtain ⟨q, -, -, sg, hsg, room, -, hk, huniq⟩ := hgc

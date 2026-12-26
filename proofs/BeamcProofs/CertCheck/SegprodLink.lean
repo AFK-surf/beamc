@@ -189,6 +189,18 @@ theorem prim_query_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunctio
   unfold mach_verify.segprod.prim_query_call at h
   so_auto
 
+set_option maxHeartbeats 1000000 in
+/-- **`arith_call`** (the slow path of a term `+` / `-`) yields an error or a `Barrier` step, never a
+`Goto`. -/
+theorem arith_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
+    {pos : Usize} {s : I64} {op : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : StepOnly x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.arith_call at h
+  so_auto
+
 set_option maxHeartbeats 2000000 in
 /-- **`rt_row_call`** (#1771: `CallRt`'s runtime-row barrier) yields an error or a `Barrier` step,
 never a `Goto`. Peeled like `rt_row_call_p`. -/
@@ -206,7 +218,7 @@ theorem rt_row_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     | (cases Result.ok_injective hx
        dsimp only
        -- #1750's `PrimDispatch` arm: `prim_query_call`'s own result
-       exact prim_query_call_so ‹_›)
+       first | exact prim_query_call_so ‹_› | exact arith_call_so ‹_›)
     | (cases Result.ok_injective hx
        dsimp only
        -- the `?` Break leaf: `from_residual` of a `Result Never _` is never `Ok`
@@ -951,14 +963,10 @@ theorem one_op_lk_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mac
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     Lk p first prev (.Jcc x0 x1) pos sp r p' first' prev' sub sub' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  obtain ⟨y, hy, h1⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨r1, p1, ar1, f1, v1, s1⟩ := y
-  have e := Result.ok_injective h1
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
-  exact jcc_lk hy
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  · exact ⟨good_refl _ _ _, .inl rfl, ⟨[], by simp, fun t ht => by simp at ht⟩, fun _ _ _ => .inl ⟨rfl, rfl, rfl⟩,
+      fun k ws hk => absurd hk (past_check_noStep hr k ws)⟩
+  · exact jcc_lk h1
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_lk_Label {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

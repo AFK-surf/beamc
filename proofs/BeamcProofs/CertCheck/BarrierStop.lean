@@ -104,7 +104,11 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       rintro ⟨b2, sb2, hb2, pc2, -⟩
       obtain ⟨rfl, h⟩ := pos_uniq h2.hsb hb2 (Nat.le_of_lt hz) (Nat.le_refl _) (at1.pc.symm.trans pc2)
       omega
-    refine ⟨at1.atRow h2.hsb hins hkey, fun h => absurd h nt, fun L => ?_⟩
+    obtain ⟨_, _, _, _, _, hcb⟩ := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
+    have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
+      obtain rfl := Option.some.inj (hins.symm.trans hcb)
+      rfl
+    refine ⟨at1.atRow h2.hsb hins hkey hna, fun h => absurd h nt, fun L => ?_⟩
     have := raised_ahead (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais L
     omega
   rotate_left
@@ -132,6 +136,15 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     obtain ⟨rfl, h⟩ := pos_uniq h2.hsb hb2 (Nat.le_of_lt hz) (Nat.le_refl _) (at1.pc.symm.trans pc2)
     omega
   refine ⟨?_, fun h => absurd h nt, fun h => absurd h nl⟩
+  have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
+    intro he
+    have := h2.blk
+    rw [he] at this; simp at this
+  obtain ⟨-, -, logZ, curZ, -⟩ := src_sync_facts_of hA hs
+    (srcSync_row (b0 := cutBlock X c) (hpc := hpc) (hpx := hpx) h1 h2) hnb0 (fun _ he => absurd he hne)
+  have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
+      some { step, op, imm, args, results := res, epoch := st.epoch } := by
+    rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
   have hleft := h2.left
   have hsb := h2.hsb
   have hbu := h2.hbu
@@ -145,11 +158,11 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   cases takes with
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
-    simp only at hq
-    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, -, -, -, -, -, key, -, -, -, -, -, -, hkey, -⟩ :=
+    simp only at hq hbz
+    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, s3, arb, -, -, -, key, _, _, _, _, _, _, hkey, hpb, -⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rw [hbu, hsb] at hb
     cases hb
-    exact at1.atRow hsb hins hkey
+    exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz (lk.op hsg hi))
 
 end BeamcProofs.CertCheck.CutWalk

@@ -559,6 +559,7 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa2 : Facts ar2) {stp : opt_verify.seg.SymStep} {op' : U32}
     {imm' : alloc.vec.Vec U64} {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (hstp : X.segs.val[ci.val].steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op' imm' args' ro)
+    (hcol' : certcheck_mach.barrier_collects op' = ok true)
     {arC : BeamcCore.Opt.ssa_sym.sym.Arena} (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true)
     (lk : X.LinkOk) (lf : X.LitFacts)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
@@ -590,7 +591,7 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
       (Reads.ofState (seen X W ci σt y).m) hg cs.1.1)
   obtain rfl : stp = stp' := Option.some.inj (hstp.symm.trans run.1)
   obtain ⟨op1, imm1, args1, ro1, sv, hk1, -, hgb⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c run.2.1
-    (BeamcProofs.CertCheck.CutEndLabel.barrierEv_collects hi stp hstp)
+    (fun op1 imm1 args1 roots1 k1 => by rw [hk] at k1; cases k1; exact hcol')
   obtain rfl : ro = ro1 := by
     rw [hk] at hk1
     simp only [opt_verify.seg.StepKind.Barrier.injEq] at hk1

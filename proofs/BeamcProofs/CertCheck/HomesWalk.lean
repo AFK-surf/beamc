@@ -240,11 +240,16 @@ theorem barrierGcStep_fixed (R : BeamcProofs.SsaSym.W.Reads) {ar ar1 : Arena} {s
       · rfl
       · exact step_fixed (a := (ar, st)) (b := (arA, stA)) ch.1
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
-      split at hbg <;>
-      (have e := Result.ok_injective hbg
-       simp only [Prod.mk.injEq] at e
-       obtain ⟨-, -, rfl⟩ := e
-       rfl)
+      split at hbg
+      · obtain ⟨_, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
+        have e := Result.ok_injective hbg
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        rfl
+      · have e := Result.ok_injective hbg
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl⟩ := e
+        rfl
   | _ =>
     try dsimp only at hbg
     have e := Result.ok_injective hbg

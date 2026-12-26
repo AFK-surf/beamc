@@ -72,7 +72,7 @@ theorem quiet_row {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
   subst ha
   simp [Std.Array.make] at hmem
   rcases hn with rfl | rfl | rfl <;>
-    rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;> simp_all
+    rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;> simp_all
 
 theorem quiet_exc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {q : Usize}
     {s : beamc_core.mach.RtSym} {k : U64} (hs : QuietSym s) :
