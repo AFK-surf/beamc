@@ -68,6 +68,7 @@ theorem linked : LinkedX86 env machProg where
   funcs := rfl
   frame := fun _ => rfl
   mask := fun _ => rfl
+  nparams := fun _ => rfl
   roots := fun _ _ => rfl
   xret := rfl
   tbl := ⟨_, _, rfl⟩
@@ -334,7 +335,7 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
     RunsOwe (P D W) abiReal calleeRow σ0 s0 :=
   owes_of (rd := runData prog) (names := low.atom_table.val) accepted linked A (CutCallers.ulensOf_ok prog)
     (progStat A) ⟨Nat.le_refl _, fun i n h => (atomNames i n h).symm⟩ (bifKeys_of linked A rfl atomNames)
-    (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl atomNames)
+    (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl atomNames (fun _ _ _ _ h => by cases h))
     bifLink (fun _ _ _ _ h => rtCalls h) s0 σ0 b Runtime.arrivalWitness_fetchCommute
 
 end Owes

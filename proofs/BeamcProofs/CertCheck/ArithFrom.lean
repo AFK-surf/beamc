@@ -47,6 +47,10 @@ theorem row_arith {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
        simp [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
          mach_verify.linear.table.BAR_PRIM, mach_verify.linear.table.BAR_CALL_APPLY] at hr)
 
+/-- A dynamic tail apply's barrier is no arithmetic one. -/
+theorem tailApply_notArith : ¬ IsArith mach_verify.segprod.B_TAIL_APPLY := by
+  unfold IsArith mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide
+
 section Step
 variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)}
   {atoms : Slice String} {ar ar' : XA} {pos start : Usize} {sp sp' : I64} {on_path on' : alloc.vec.Vec U32}
@@ -118,6 +122,8 @@ theorem step_rt_arith {sym : beamc_core.mach.RtSym} {k : U32}
   case Raise =>
     obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
     cases ho
+  case ApplyMfa =>
+    exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa h).1 _ _)
   case BifCmp =>
     obtain ⟨-, -, _a3, _ex, _x, _y, _z, _a1, _a2, _ar1, _ar2, _ar3, _ws0, _ar4, _n, _i4, _ar5, _q, _ws1,
       _args, _v, -, -, -, -, -, -, -, -, _e, -, -, -, -, _h0, -, -, -, ho⟩ :=
@@ -164,6 +170,8 @@ theorem arith_from (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep}
     rw [hk] at s
     have q := (ne.new j b' lo hb').2
     rw [s] at q
-    exact bif_notArith ((show b = _ from q) ▸ hb)
+    rcases (show b = _ ∨ b = _ from q) with q | q
+    · exact bif_notArith (q ▸ hb)
+    · exact tailApply_notArith (q ▸ hb)
 
 end BeamcProofs.CertCheck.SegprodTrace
