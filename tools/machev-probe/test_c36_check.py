@@ -160,6 +160,9 @@ def main():
     assert judge(read(BEFORE), collected=False)[1] == [] and len(judge(read(BEFORE))[1]) == 5
     kept = dict(BEFORE, prio=[], ord=[OLD + 2], dict=[], monitors=[], roots=[], links=[OLD + 34])
     assert judge(read(kept), pre=read(kept), heap=[HEAP[0], (HEAP[1][0], HEAP[0][1])])[1] == []
+    # collected twice in one call: the heap is in the block it started in again; what lies past its top there is still stale
+    assert judge(read(BEFORE), heap=[HEAP[0], HEAP[0]])[1] == []
+    assert len(judge(read(BEFORE), heap=[HEAP[0], ((YOUNG, YOUNG), None)])[1]) == 5
     # not read: undecided before, red after; a tag of no kind is not read
     assert judge(read(AFTER), pre=read(BEFORE, odd=YOUNG + 1))[0]["c36-undecided"] == 1
     assert judge(read(AFTER, odd=TO + 1))[1] == ["C36 mailbox"]

@@ -272,8 +272,38 @@ a list. A raise (`exports.rs` `bif_failure_with`) writes `exc_class`, `exc_reaso
 allocates for `error/2,3`'s trace and for the frame of `atom_to_list/1`'s `badarg`. An allocation does not collect
 (`Process::alloc_words`, as above). None of these functions calls `kill_with`, `stack_exhausted`, `Proc::exit` or
 `fetch_signals`, writes `Process.max_heap` or asks to be suspended.
-Not admitted: `++/2`, `lists:member/2`, `lists:reverse/2`, `lists:keyfind/3`, `length/1`, `integer_to_list/1` (they yield
-part-way on a long list or a large integer).
+Eighth batch (builtins that yield part-way; lead 12-25): `++/2`, `lists:member/2`, `lists:reverse/2`,
+`lists:keyfind/3`, `length/1` and `integer_to_list/1` give up the processor on a long list or a large integer
+(`Err(EXC_TRAP)`, reason `Y_YIELD`) and go on where they stopped: the only rows with `suspends = true`. **The rule for such
+a row**: the builtin's answer and its exception depend on its arguments alone (`footprint = 0`), it reads and writes no
+world and no signal queue. So what other processes do while it is out changes nothing in it: the call is one
+`Runtime.bifStep`, and what the scheduler fetches meanwhile is the row's own `Runtime.Fetches`, as at a `Yield`. Read
+for all six:
+* **what is kept while it is out** (`Process.trap`): where it is in the list, the part of the answer built so far, for a large
+  integer its magnitude. These point into the heap, so no collection runs until the builtin has answered
+  (`gc.rs` `mapped_stack`, `collect_at_suspend`, the sweep of persistent terms; `scheduler.rs` `prepare_slice` keeps the system
+  tasks). The arguments wait in the x registers and are given again.
+* **the caller**: the thunk gives up the processor as `Yield` does (`bif_fast.rs` `suspend_direct`, `beamrt_t2_suspend`): the
+  switch frame lies below the caller's SP, the callee-saved registers are put back before the return.
+* **an exit**: the builtin fetches nothing. The scheduler fetches before each turn (`prepare_slice`) and ends the process
+  there if the fetch brought an exit: the call does not return (`Killed`, the row's exit clause).
+  The builtins themselves leave a fetched exit as it was (`bifKeepsExit`): none writes `Process.pending_exit`, sets a
+  heap limit or calls `fetch_signals`.
+The builtins:
+* `erlang:'++'/2` (`b_append`): a copy of the left list in front of the right operand, whatever that is; the left list itself if the
+  right one is `[]`; `badarg` if the left one is no proper list.
+* `lists:member/2` (`b_member`): whether an element is exactly equal; `badarg` on an improper list with none.
+* `lists:reverse/2` (`b_reverse2`): the elements in reverse order in front of the second argument; `badarg` if the first is no
+  proper list.
+* `lists:keyfind/3` (`b_keyfind`): the first tuple whose element at the position is equal (`==`), or `false`; `badarg` on a position
+  that is no positive small integer, and on an improper list with no such tuple.
+* `erlang:length/1` (`b_length`): the number of elements; `badarg` on what is no proper list.
+* `erlang:integer_to_list/1` (`b_integer_to_list`; a large integer: `bignum::to_list`, division by a power of ten in steps): the
+  decimal digits; `badarg` on what is no integer.
+Evidence: `rt_calls::tests` `a_builtin_that_yields_part_way_does_nothing_else` (a collection wanted meanwhile included),
+`signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer` and
+`an_exit_that_comes_while_a_builtin_yields_ends_the_process_there`; `sfrows.erl` `bif_direct_rows8/0` (C11: each of them has to yield
+in a probed call); answers against OTP 29.1.2: `oracle_world`.
 -/
 namespace BeamcProofs.Spec
 
@@ -290,7 +320,9 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "whereis", 1), ("erlang", "get", 1), ("erlang", "node", 0), ("erlang", "nodes", 0),
     ("erlang", "node", 1), ("erlang", "band", 2), ("erlang", "bor", 2), ("erlang", "bxor", 2),
     ("erlang", "error", 1), ("erlang", "error", 2), ("erlang", "error", 3), ("erlang", "throw", 1),
-    ("erlang", "atom_to_list", 1), ("erlang", "=:=", 2), ("erlang", "=/=", 2)]
+    ("erlang", "atom_to_list", 1), ("erlang", "=:=", 2), ("erlang", "=/=", 2),
+    ("erlang", "++", 2), ("lists", "member", 2), ("lists", "reverse", 2), ("lists", "keyfind", 3),
+    ("erlang", "length", 1), ("erlang", "integer_to_list", 1)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins

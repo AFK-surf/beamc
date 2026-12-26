@@ -35,7 +35,7 @@ hop's to rule out, not this premise's. Exits compare class and reason only, as t
 since #1199 (`STRIP`). A process that returns with an exit signal it has fetched is killed there
 (`killed`, `SCOPE-LANDING-PENDING`), as on the `MachEv` side (`MachEv.Killed`); the landing reads the
 world for it (`Runtime.fetchedExit`). No run of a certified x86-64 program that starts without a
-fetched exit gets there with one (`landing_alive_x86`); a program with a `RecvPeek` call may.
+fetched exit gets there with one (`landing_alive_x86`, `landing_alive_x86_cut`); a program with a `RecvPeek` call may.
 
 What is trusted is unchanged (`TCB`): `META-RT` already said these things in prose; this makes
 them a premise the proof can use and a reader can check (`PREMISES` 7 → 8).
@@ -182,7 +182,7 @@ the boot landing `ret`:
   fetched and not acted on (`runtime.fetchedExit w`, beamrt's `Process.pending_exit`):
   `exit_reason_at_exit` takes it over the returned value. The landing does not fetch, so an exit
   that is only queued (`pendingExit`) does not count. A run of a certified x86-64 program from a
-  world without a fetched exit does not end so (`landing_alive_x86`); `RecvPeek` does return with
+  world without a fetched exit does not end so (`landing_alive_x86`, `landing_alive_x86_cut`); `RecvPeek` does return with
   one, and no certified program calls it yet.
 Necessary conditions only (at `ret`, `ReturnLanding.killed` has both directions). The site is read off
 the image's relocations; both exits are the oracle's, whose faithfulness is trusted (`TCB-ORACLE`,

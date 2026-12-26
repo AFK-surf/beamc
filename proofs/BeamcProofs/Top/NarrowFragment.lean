@@ -8,7 +8,7 @@ import BeamcProofs.Top.NarrowLiteralsTotal
 `InFragmentRest` (the `InFragment` fields `check_fragment` does not decide) holds on every module a
 certified run compiles:
 * the three opcode groups (`F7` metadata, `S6` `put_record`, `S7` field lists) are disjoint
-  from the narrow build's allowlist (`LiftAdmit.admittedSpecs`), and
+  from the narrow build's allowlist (`LiftAdmit.admittedSpecs`, `LiftAdmit.wideOps`), and
   `check_narrow` admits only allowlisted instructions (`Narrow.CompileSpec.f0Instr`), so each
   `GroupLowers` holds with no instruction to lower;
 * `atomsUnique` (`U1`): `check_narrow` refuses a module whose atom table repeats a name
@@ -20,16 +20,19 @@ With `CompileSpec.inFragment_of_rest` and `CompileSpec.literalsTotal` (the liter
 namespace BeamcProofs.Top
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
-open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq)
+open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Certified admittedSpecs OpSpec opcodes_eq wideOpcodes)
 
 /-- A group none of whose opcodes is allowlisted lowers on a module of allowlisted instructions:
 no instruction of the module is in the group. -/
 theorem groupLowers_of_f0 {link : Frontend.Linkage} {m : beamc_core.beam.BeamModule}
     {literals : List (Option Spec.FullVal)} {ops : List Nat}
-    (f0 : ∀ ins ∈ m.code.val, Admitted ins) (disjoint : ∀ n ∈ ops, n ∉ admittedSpecs.map OpSpec.opcode) :
+    (f0 : ∀ ins ∈ m.code.val, Certified ins)
+    (disjoint : ∀ n ∈ ops, n ∉ admittedSpecs.map OpSpec.opcode ∧ n ∉ wideOpcodes) :
     Fragment.GroupLowers link m literals ops := by
   intro _ _ index ins hins member
-  exact absurd (f0 ins (List.mem_of_getElem? hins)).opcode_mem (disjoint _ member)
+  rcases (f0 ins (List.mem_of_getElem? hins)).opcode_mem with inside | inside
+  · exact absurd inside (disjoint _ member).1
+  · exact absurd inside (disjoint _ member).2
 
 /-- **`InFragmentRest` on every module of a certified compilation** (narrow build). -/
 theorem Narrow.CompileSpec.inFragmentRest {raw : List (Slice Std.U8)} {target : Target}

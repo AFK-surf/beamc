@@ -7,9 +7,9 @@ For a function of the F0 fragment (`F0Function`: F0 opcodes, `move` from an
 x register or an immediate, `func_info` once, between a leading label and the
 entry label), the production `lift_function` output
 
-* has only F0 rows (`lift_function_f0_rows`) and F0 terminators (`lift_function_f0_terms`); the
-  only `Raise` is `func_info`'s `function_clause` row, class `error`, kept by
-  `compact_and_mark_loops` when a clause that does not match jumps to it (`REFERENCE-F0-RAISE`).
+* has only F0 rows (`lift_function_f0`) and F0 terminators (`lift_function_f0_terms`); a `Raise`
+  has class `error`: `func_info`'s `function_clause` row is kept by `compact_and_mark_loops` when a
+  clause that does not match jumps to it (`REFERENCE-F0-RAISE`).
 
 The premises are the shape `scan_functions` and `validate_module` give every
 decoded function; without the entry label right after `func_info` the entry
@@ -34,7 +34,7 @@ variable {direct made : ssa.FuncId → Nat → Prop}
 /-- The shape of an F0 function in its module, as `scan_functions` and
 `validate_module` give it. -/
 structure F0Function (m : beam.BeamModule) (info : ssa.program.FuncInfo) : Prop where
-  code : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins
+  code : ∀ ins ∈ m.code.val, LiftAdmit.Certified ins
   noLabel : ∀ p, info.start.val < p → p ≤ info.info_idx.val → opAt m.code p ≠ some beam.opcodes.OP_LABEL
   entryLabel : opAt m.code (info.info_idx.val + 1) = some beam.opcodes.OP_LABEL
   order : info.start.val < info.info_idx.val ∧ info.info_idx.val + 1 < info.end.val
@@ -119,7 +119,7 @@ theorem label_cast {v : U64} (small : (UScalar.cast .Usize v).val < 2 ^ 32) :
 pushed by a `try` (104) or `catch` (62) of the module (`LiftHandlerOrigin.handler_analysis_ok`),
 and F0 code has neither. -/
 theorem prepared_no_handlers {input : LiftInput} {info : ssa.program.FuncInfo} {ready : FnLift}
-    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins) :
+    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins) :
     ∀ (k : Nat) st, ready.entry_state.val[k]? = some (some st) → st.val = [] := by
   obtain ⟨labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, effectsRun, pruneRun,
     handlerRun, liveRun⟩ := prepared
@@ -171,7 +171,7 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     (blocksEmpty : ready.blocks.val = []) (numbersEmpty : ready.ssa_of.val = [])
     (bounds : Boundaries input.m.code ready.fi ready.bstart ready.bend ready.label_block)
     (labelsSmall : ready.label_block.val.length < 2 ^ 32) (fits : ready.fi.end.val + 2 < 2 ^ 32)
-    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins) (calls : CallsDirect direct made input)
+    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins) (calls : CallsDirect direct made input)
     (infoOnly : ∀ (i : Nat) ins, ready.fi.info_idx.val < i → i < ready.fi.end.val →
       input.m.code.val[i]? = some ins → ins.opcode ≠ 2#u16)
     (headLines : ∀ (i : Nat) ins, ready.fi.start.val < i → i < ready.fi.info_idx.val →
@@ -489,7 +489,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
   exact LiftF0Compact.compacted_f0 width compacted rows
 
 /-- The terminators of the lift of an F0 function: `Return`, `Jump`, `TailCallDirect`,
-`TailCallBif`, `TailCallApply`, `Unreachable`, or the `func_info` block's `Raise` of class
+`TailCallBif`, `TailCallApply`, `Unreachable`, or a `Raise` of class
 `error`. -/
 theorem lift_function_f0_terms {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
     {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
@@ -498,46 +498,5 @@ theorem lift_function_f0_terms {prog : beam.BeamProgram} {ctx : ssa.program.Prog
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
     ∀ blk ∈ f.blocks.val, LiftF0Compact.F0TermOut (fun _ _ => True) blk.term :=
   fun blk member => (lift_function_f0 shape (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).2
-
-/-- (a) Every row of the lift of an F0 function is an F0 row, a non-tail direct call with no
-exception edge (`call`, 4), a closure creation (`make_fun3`, 171), a non-tail closure call with
-no exception edge (`call_fun` / `call_fun2`, 75 / 178), a module literal's constant
-(`move {literal, i}`), a call of an `F0Prim` primitive with no exception edge (`nif_start`, 179),
-or a cons head (`get_hd`, 162). -/
-theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
-    {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
-    (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
-      F0Function m info)
-    (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val,
-      BeamcProofs.SsaSym.F0Row ins ∨ (∃ dsts c args, ins = .CallDirect dsts c args none) ∨
-        (∃ d c free, ins = .MakeFun d c free) ∨ (∃ d fn args, ins = .CallFun d fn args none) ∨
-        (∃ d id, ins = .ConstLiteral d id) ∨
-        (∃ d op args, ins = .Prim d op args none ∧ LiftF0Compact.F0Prim op) ∨ ∃ d src, ins = .ConsHead d src := by
-  intro blk member ins inside
-  have row := (lift_function_f0 (direct := fun _ _ => True) shape
-    (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).1 ins inside
-  unfold BeamcProofs.SsaSym.F0Row
-  cases ins <;> try simp only [F0Emit] at row
-  all_goals first
-    | exact .inl (.inl ⟨_, _, rfl⟩)
-    | exact .inl (.inr (.inl ⟨_, _, rfl⟩))
-    | exact .inl (.inr (.inr (.inl ⟨_, rfl⟩)))
-    | exact .inl (.inr (.inr (.inr rfl)))
-    | exact .inr (.inr (.inl ⟨_, _, _, rfl⟩))
-    | exact .inr (.inr (.inr (.inr (.inl ⟨_, _, rfl⟩))))
-    | exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))))
-    | (rename_i dsts c args exc
-       cases exc
-       · exact .inr (.inl ⟨dsts, c, args, rfl⟩)
-       · simp only [F0Emit] at row)
-    | (rename_i d fn args exc
-       cases exc
-       · exact .inr (.inr (.inr (.inl ⟨d, fn, args, rfl⟩)))
-       · simp only [F0Emit] at row)
-    | (rename_i d op args exc
-       cases exc
-       · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨d, op, args, rfl, row⟩)))))
-       · simp only [F0Emit] at row)
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

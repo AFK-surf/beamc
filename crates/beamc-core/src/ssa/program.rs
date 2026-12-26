@@ -1229,18 +1229,18 @@ fn assemble_program(
 
 // ---- The narrow certified build (fail-closed allowlist) ----
 
-/// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
+/// The BEAM opcodes the certified build accepts with an entry of the admission table
+/// (`LiftAdmit.admittedSpecs`), beside the data and test opcodes (`data_opcode`): the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
-/// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153
-/// (`LiftAdmit.admittedSpecs`), and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178
-/// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function` 77 /
-/// `is_function2` 115 with the tests family, FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers
-/// (`LiftAdmit.specSwap`; a y operand waits for the frame family), and `get_hd` 162 from an x register into
-/// an x register (`LiftAdmit.specGetHd`), and `is_eq_exact` 43 (`LiftAdmit.specEqExact`), and `select_val` 59
+/// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153,
+/// and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178
+/// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function2` 115 stays out,
+/// FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers (`LiftAdmit.specSwap`; a y operand
+/// waits for the frame family), and `is_eq_exact` 43 (`LiftAdmit.specEqExact`), and `select_val` 59
 /// and `select_tuple_arity` 60 with at least two key / label pairs (`LiftAdmit.specSelectVal`,
 /// `LiftAdmit.specSelectArity`, `SELECT-ONE-PAIR`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 24] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 43, 59, 60, 61, 64, 75, 78, 153, 162, 169, 171, 172, 178];
+pub const CERTIFIED_OPCODES: [u16; 23] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 43, 59, 60, 61, 64, 75, 78, 153, 169, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1349,6 +1349,8 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         // `select_val` / `select_tuple_arity Src Fail [Key, Label, ...]` (`LiftAdmit.selectValShape`):
         // `select_pairs_narrow` checks the list operand's pairs.
         select_val_narrow(&ins.args)
+    } else if data_opcode(ins.opcode) {
+        data_narrow(ins.opcode, &ins.args)
     } else if !opcode_allowed(ins.opcode) {
         false
     } else if ins.opcode == 172 {
@@ -1377,9 +1379,6 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             && (matches!(ins.args[1], BeamArg::XReg(_)) || !matches!(ins.args[0], BeamArg::LiteralRef(_)))
     } else if ins.opcode == 169 {
         // `swap R1 R2` between two x registers (`LiftAdmit.swapShape`).
-        ins.args.len() == 2 && matches!(ins.args[0], BeamArg::XReg(_)) && matches!(ins.args[1], BeamArg::XReg(_))
-    } else if ins.opcode == 162 {
-        // `get_hd Src Dst` from an x register into an x register (`LiftAdmit.getHdShape`).
         ins.args.len() == 2 && matches!(ins.args[0], BeamArg::XReg(_)) && matches!(ins.args[1], BeamArg::XReg(_))
     } else if ins.opcode == 43 {
         // `is_eq_exact Fail A B` (`LiftAdmit.eqExactShape`): a non-zero fail label and two
@@ -1435,6 +1434,82 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     } else {
         true
     }
+}
+
+/// The opcodes that build or read a tuple or a list cell, or test one term (`LiftAdmit.wideOps`):
+/// the type tests 45..=53, 55..=57, 77, 114 and 129, `test_arity` 58, `is_tagged_tuple` 159, `get_list` 65,
+/// `get_tuple_element` 66, `put_list` 69, `get_hd` 162, `get_tl` 163 and `put_tuple2` 164. They take any
+/// operand `validate_module` accepts (typed registers, literals and big integers too), but for the
+/// shapes `data_narrow` checks.
+fn data_opcode(op: u16) -> bool {
+    if op <= 53 {
+        op >= 45
+    } else if op <= 58 {
+        op >= 55
+    } else {
+        op == 65
+            || op == 66
+            || op == 69
+            || op == 77
+            || op == 114
+            || op == 129
+            || op == 159
+            || op == 162
+            || op == 163
+            || op == 164
+    }
+}
+
+/// The operand shapes the proofs read of a data or test opcode: a non-zero fail label
+/// for `is_atom` 48, `is_nil` 52, `is_nonempty_list` 56, `is_tuple` 57 and `test_arity` 58
+/// (`LiftAdmit.failShape`), an arity of `test_arity` that fits a `u32` (`LiftAdmit.testArityShape`),
+/// and elements of `put_tuple2` that are sources (`LiftAdmit.putTupleShape`). `validate_module`
+/// (`narrowed_positions`) already bounds that arity; it is checked again here so that the shape
+/// follows from this check alone.
+fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
+    if op == 48 || op == 52 || op == 56 || op == 57 {
+        args.len() == 2 && nonzero_label(&args[0])
+    } else if op == 58 {
+        args.len() == 3
+            && nonzero_label(&args[0])
+            && match &args[2] {
+                BeamArg::Unsigned(n) => *n <= u32::MAX as u64,
+                _ => false,
+            }
+    } else if op == 164 {
+        args.len() == 2
+            && match &args[1] {
+                BeamArg::List(items) => all_sources(items),
+                _ => false,
+            }
+    } else {
+        true
+    }
+}
+
+/// Every item is a source operand (`beam::validate::is_source`).
+fn all_sources(items: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < items.len() {
+        if !matches!(
+            items[k],
+            BeamArg::XReg(_)
+                | BeamArg::YReg(_)
+                | BeamArg::TypedReg { .. }
+                | BeamArg::Atom(_)
+                | BeamArg::Nil
+                | BeamArg::LiteralInt(_)
+                | BeamArg::BigInt(_)
+                | BeamArg::LiteralRef(_)
+                | BeamArg::FloatBits(_)
+                | BeamArg::Char(_)
+        ) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
 }
 
 /// `make_fun3`'s operands in the narrow fragment: a FunT index, an x register destination, and a
@@ -1586,7 +1661,8 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
 /// not resolve to a local export or a builtin), a builtin call of `erlang:apply/2` or `/3` (the
-/// runtime unwraps those before the export table, `resolve_call`), or a caught `send`. `refused_block` also refuses a
+/// runtime unwraps those before the export table, `resolve_call`), a caught `send`, or a float
+/// constant that is not finite. `refused_block` also refuses a
 /// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
 /// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
 /// kept, across modules too, unless its callee's name resolves BIF first (`bif_named_callee`); so
@@ -1606,13 +1682,14 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         }
         SsaInstr::Prim {
             dsts,
-            op: PrimOp::Cmp(_),
+            op: PrimOp::Cmp(_) | PrimOp::TypeTest(_) | PrimOp::TestArity(_) | PrimOp::IsTaggedTuple { .. },
             fail,
             ..
         } => {
-            // A comparison (`is_eq_exact`): one `Bool` destination and no exception edge
-            // (`LiftHopF0Reference.CmpTyped`, the unboxed row `CoreToFullSsaF0Ext.CmpRow`; the
-            // lifter makes it with `new_val(Bool)`, `lift_guard`).
+            // A comparison (`is_eq_exact`) or a type, arity or tagged-tuple test: one `Bool`
+            // destination and no exception edge (`LiftHopF0Reference.CmpTyped`, the unboxed rows
+            // `CoreToFullSsaF0Ext.CmpRow` and `TestRow`; the lifter makes it with
+            // `new_val(Bool)`, `lift_guard`).
             !cmp_row_ok(val_types, dsts, fail.is_none())
         }
         SsaInstr::ConstLiteral { dst, lit } => {
@@ -1635,9 +1712,11 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
                 || apply_bif(lifted, *mod_atom, *fun_atom, args.len())
         }
+        // A float constant that is an infinity or a NaN: no Erlang float is one (`FLOAT-FINITE`).
+        SsaInstr::ConstFloatBits { bits, .. } => !float_bits_finite(*bits),
         // Any other primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`),
         // which no admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT).
-        // With the comparison arm above, every kept `Prim` row is a query row or a comparison row
+        // With the arm above, every kept `Prim` row is a query row, a comparison row or a test row
         // (`LiftHopF0Reference.refFunctionNif_of_rows` reads this).
         SsaInstr::Prim {
             dsts,
@@ -1647,6 +1726,13 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         } => !nif_query_row(val_types, dsts, op, args, fail.is_none()),
         _ => false,
     }
+}
+
+/// Whether the double with these bits is finite: its exponent field is not all ones. An Erlang float
+/// is always finite; `beam::etf` refuses any other in a literal chunk, but a float operand of the
+/// code chunk (`beam::reader`) is not checked there.
+fn float_bits_finite(bits: u64) -> bool {
+    (bits >> 52) & 0x7FF != 0x7FF
 }
 
 /// The `-nifs` stub's query row (`lift.rs` `lift_nif_start`): `loaded = NifStart [M, F, A]` with no
@@ -1666,7 +1752,7 @@ fn nif_query_row(
     }
 }
 
-/// A comparison row's destinations: exactly one, typed `Bool`, and no exception edge.
+/// A comparison or test row's destinations: exactly one, typed `Bool`, and no exception edge.
 fn cmp_row_ok(val_types: &[ValType], dsts: &[ValId], no_fail: bool) -> bool {
     if no_fail && dsts.len() == 1 {
         let d = dsts[0].0 as usize;
@@ -1717,7 +1803,7 @@ fn ids_below(ids: &[u32], k: usize) -> bool {
 
 /// A pool node the reference translation converts once its children have
 /// (`CoreToFullSsa.literalNode`): every child an earlier node, a map with as many keys as values,
-/// a bitstring within its bytes, no native record, and no export fun `fun erlang:apply/2,3`
+/// a bitstring within its bytes, a finite float (`FLOAT-FINITE`), no native record, and no export fun `fun erlang:apply/2,3`
 /// (`RowSem.applyFun` has no successor for it, APPLY-VIA-CALLFUN-MACH; LIT-POOL-NO-APPLY-FUN).
 fn pool_node_narrow(lifted: &SsaProgram, node: &LitNode, k: usize) -> bool {
     match node {
@@ -1727,6 +1813,7 @@ fn pool_node_narrow(lifted: &SsaProgram, node: &LitNode, k: usize) -> bool {
             keys.len() == values.len() && ids_below(keys, k) && ids_below(values, k)
         }
         LitNode::Binary { bytes, bit_size } => *bit_size <= (bytes.len() as u64) * 8,
+        LitNode::FloatBits(bits) => float_bits_finite(*bits),
         LitNode::NativeRecord { .. } => false,
         LitNode::ExternalFun {
             mod_atom,
@@ -2730,7 +2817,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
-/// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register); a
+/// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register,
+///   and the data and test opcodes, `data_opcode` with `data_narrow`); a
 ///   fallthrough into a label is allowed (the lift hop covers it, `FALLTHROUGH-SITE-F0`);
 /// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
@@ -2738,7 +2826,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
 ///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
-/// - every comparison (`Prim Cmp`) writes one `Bool` value and has no exception edge (`cmp_row_ok`);
+/// - every comparison and every type, arity or tagged-tuple test (`Prim`) writes one `Bool` value and has no
+///   exception edge (`cmp_row_ok`);
 /// - every switch has at least two cases (`SELECT-ONE-PAIR`);
 /// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
@@ -3696,6 +3785,38 @@ mod literal_move_tests {
         assert!(pool_node_narrow(&p, &ef(2, 1, 2), 0));
         assert!(pool_node_narrow(&p, &ef(0, 3, 2), 0));
     }
+
+    /// FLOAT-FINITE: an infinity or a NaN is refused as a pool node and as a float constant; every
+    /// finite double, the largest, the least and both zeros among them, is kept.
+    #[test]
+    fn non_finite_float_constants_are_refused() {
+        let p = SsaProgram::default();
+        let konst = |bits: u64| SsaInstr::ConstFloatBits { dst: crate::ssa::ValId(0), bits };
+        // 0.0, -0.0, 1.5, the largest double and its negation, the least normal and subnormal ones
+        for bits in [
+            0,
+            0x8000_0000_0000_0000,
+            0x3FF8_0000_0000_0000,
+            0x7FEF_FFFF_FFFF_FFFF,
+            0xFFEF_FFFF_FFFF_FFFF,
+            0x0010_0000_0000_0000,
+            1,
+        ] {
+            assert!(pool_node_narrow(&p, &LitNode::FloatBits(bits), 0));
+            assert!(!refused_instr(&p, &[], &konst(bits)));
+        }
+        // the infinities, a quiet NaN of each sign, a signalling NaN
+        for bits in [
+            0x7FF0_0000_0000_0000,
+            0xFFF0_0000_0000_0000,
+            0x7FF8_0000_0000_0000,
+            0xFFF8_0000_0000_0000,
+            0x7FF0_0000_0000_0001,
+        ] {
+            assert!(!pool_node_narrow(&p, &LitNode::FloatBits(bits), 0));
+            assert!(refused_instr(&p, &[], &konst(bits)));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3795,6 +3916,36 @@ mod local_bif_call_tests {
 mod frames_tests {
     use super::*;
     use crate::beam::BeamInstr;
+
+    /// The data and test opcodes (`data_opcode`) on any validated operand, and the shapes
+    /// `data_narrow` refuses.
+    #[test]
+    fn data_and_tests_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        use BeamArg::{Atom, Label, List, LiteralInt, LiteralRef, TypedReg, Unsigned, XReg, YReg};
+        let typed = || TypedReg { reg: 0, is_y: true, type_idx: 0 };
+        for op in CERTIFIED_OPCODES {
+            assert!(opcode_allowed(op) && !data_opcode(op), "{op}");
+        }
+        for op in [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129] {
+            assert!(narrow_instr(&ins(op, alloc::vec![Label(3), typed()])), "{op}");
+        }
+        for op in [48, 52, 56, 57] {
+            assert!(!narrow_instr(&ins(op, alloc::vec![Label(0), XReg(0)])), "{op}");
+        }
+        let arity = |label: u32, n: u64| ins(58, alloc::vec![Label(label), XReg(0), Unsigned(n)]);
+        assert!(narrow_instr(&arity(3, u32::MAX as u64)));
+        assert!(!narrow_instr(&arity(3, u32::MAX as u64 + 1)));
+        assert!(!narrow_instr(&arity(0, 2)));
+        assert!(narrow_instr(&ins(159, alloc::vec![Label(3), XReg(0), Unsigned(2), Atom(1)])));
+        assert!(narrow_instr(&ins(65, alloc::vec![typed(), XReg(1), YReg(0)])));
+        assert!(narrow_instr(&ins(66, alloc::vec![XReg(0), Unsigned(1), YReg(0)])));
+        assert!(narrow_instr(&ins(69, alloc::vec![LiteralRef(0), LiteralInt(i64::MAX), XReg(0)])));
+        assert!(narrow_instr(&ins(162, alloc::vec![YReg(0), XReg(0)])));
+        assert!(narrow_instr(&ins(163, alloc::vec![typed(), YReg(0)])));
+        assert!(narrow_instr(&ins(164, alloc::vec![XReg(0), List(alloc::vec![Atom(1), typed(), LiteralRef(0)])])));
+        assert!(!narrow_instr(&ins(164, alloc::vec![XReg(0), List(alloc::vec![Label(3)])])));
+    }
 
     /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts (a heap
     /// need, here and in `test_heap`, also as an alloc list), `move`

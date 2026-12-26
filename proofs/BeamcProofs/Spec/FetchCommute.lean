@@ -59,7 +59,7 @@ the mailbox, and only a wait's own poll answers "timed out".
   admitting any of them needs this clause revisited;
 * nobody names a reference beamrt has not given out yet (`list_to_ref/1` and `binary_to_term` are not
   admitted): a signal for the alias an `alias/1` call makes is sent after that call, so its batch
-  cannot be fetched before the call and is never in `msgs` (an admitted BIF drains nowhere inside);
+  cannot be fetched before the call and is never in `msgs` (`alias/1` drains nowhere inside: only the builtins that yield part-way are out while the scheduler fetches);
 * only fetches that bring no exit: one that does ends the process inside the runtime call.
 
 **For a call that raises as for one that returns.** A builtin's call with an exception edge is admitted

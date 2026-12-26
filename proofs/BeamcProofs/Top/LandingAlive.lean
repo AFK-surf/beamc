@@ -20,8 +20,8 @@ The proof keeps, along the machine run (`MachEvStep`), that no exit is pending a
 the world moves only by an admitted BIF, a send and fetches (`Runtime.ArrivalsOk`), and a certified
 program has no call of `RecvPeek` (`certified_noPeek`).
 
-AArch64 is not covered (its first hop is not proved; the certified build refuses the target), nor
-is a CUT build (`CertifiedRunCut`: `certified_noPeek` and this theorem are about `CertifiedRun`).
+A CUT build has the same theorem (`LandingAliveCut.lean`, `landing_alive_x86_cut`). AArch64 is not
+covered (its first hop is not proved; the certified build refuses the target).
 -/
 
 namespace BeamcProofs.Sim.MachEv
@@ -258,6 +258,76 @@ theorem beamProgram_ext {a b : BeamcCore.Lift.beam.BeamProgram}
   congr 1
   exact (alloc.vec.Vec.eq_iff _ _).mpr h
 
+/-- **The lowered program starts where the source does, and is safe there**: the front half of a run
+at any build mode, from its obligations. -/
+theorem lowBoot_of_source {World : Type} {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+    {model : NativeModel isa.St World} {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop}
+    {mode : Std.U64} {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
+    {img obj : Image} (spec : CompileSpec mode raw target witness extra st)
+    (interned : model.InternedAtomsAgree) (names : model.link.names = st.core.atom_table.val)
+    (obligations : OpenObligations isa reds model block mode st witness img obj)
+    {source : LiftGuard.SourceProgram} (sourceOf : SourceOfModules model.link raw source)
+    {call : Opt.FullPassSound.ExportedCall} {process : Process World} {native : EventState isa.St World}
+    (booted : model.boot obj call process native) {start : FullMachine.State World}
+    (entry : SourceBoot source call process start)
+    (safe : SafeFrom (LiftGuard.sourceStep model.runtime source) start) :
+    ∃ point, call.entry obligations.backend.lowered = some point ∧
+      SafeFrom (FullSsa.step model.runtime obligations.backend.lowered)
+        (FullMachine.State.initial point process call.args) := by
+  obtain ⟨beam, decoded, plan, rawSource, srcNames, prepared, projected, rfl⟩ := sourceOf
+  have beamEq : beam = st.beam :=
+    beamProgram_ext ((decoded_unique decoded spec.decoded).trans spec.program.symm)
+  subst beamEq
+  obtain ⟨point, lowEntry, chain⟩ := obligations.chain spec.optimized interned names booted
+  have lift := obligations.liftHop plan rawSource srcNames prepared projected call process native start
+    booted entry
+  obtain ⟨hop⟩ := SafeHop.trans lift chain safe
+  exact ⟨point, lowEntry, hop.safe safe⟩
+
+/-- **A native run that lands is alive**, from its two hops through the machine (`second`, read at the
+machine's boot state `s0`, gives the first hop's guard), when no call site has `RecvPeek`'s row. The
+certified and the CUT build differ in the hops alone. -/
+theorem landing_alive_of_hops {World : Type} {obj : Image}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World} {funs : FunSignatures}
+    {bootRet : BitVec 64} {literals : ConstArea} (env : LoadsImageX86 model funs bootRet literals)
+    {st : Stages} {i : MachEvInst} {guard : MachEv.State World → Prop}
+    (arr : model.runtime.ArrivalsOk i.prog.f0Adm)
+    (noPeek : ∀ g k c, (i.tbl World).calleeAt i.prog g k = some c → ((i.tbl World).row c).sem ≠ .recvPeek)
+    (outer : NativeHopAt (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj i
+      guard)
+    (worlds : ∀ {t m owed}, outer.related t m owed → t.world = m.proc.world)
+    {S : Type} {midEnds : MachEv.State World → Trace → Final → Prop} {srcEdge : S → Trace → S → Prop}
+    {srcEnds : S → Trace → Final → Prop}
+    (second : RankedSimulationRel (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) midEnds
+      srcEdge srcEnds)
+    (guarded : ∀ {m s owed}, second.related m s owed → guard m)
+    {call : Opt.FullPassSound.ExportedCall} {process : Process World}
+    {native reached : EventState (X86StOf obj.text obj.relocs) World} {s0 : MachEv.State World} {σ0 : S}
+    {owed owed₂ : Trace} (rel0 : outer.related native s0 owed) (relH : second.related s0 σ0 owed₂)
+    (mb : MachBoot i st call process s0) (fresh : model.runtime.fetchedExit process.world = none)
+    {trace : Trace}
+    (path : EventPath (NativeEdge (x86LTSR obj.text obj.relocs model.link.dataAddr)
+      (x86RedsBackend obj.text) model obj) native trace reached)
+    (landed : x86View.pc reached.cpu = bootRet.toNat) :
+    ¬ model.abi.envEndAt reached.cpu reached.world .killed ∧
+      ∃ last final, EventFinal model.abi reached last final := by
+  -- the machine reaches the landing's state without fetching an exit
+  obtain ⟨m, _, _, _, seg, related⟩ := machPath_of_native outer second guarded path rel0 relH
+  have alive0 : Unkilled model.runtime s0 := by
+    obtain ⟨_, -, init⟩ := mb.init
+    exact ⟨init.2.2.2.2.2.2.2.2.1, by rw [mb.world]; exact fresh⟩
+  have alive : Unkilled model.runtime m := relSeg_unkilled arr noPeek seg alive0
+  have notKilled : ¬ model.abi.envEndAt reached.cpu reached.world .killed := fun killed => by
+    have held := (env.marks.landing.killed _ _ landed).mp killed
+    rw [worlds related, alive.2] at held
+    cases held
+  refine ⟨notKilled, ?_⟩
+  rcases env.marks.landing.done _ reached.world landed with ⟨v, h⟩ | ⟨e, h⟩ | h
+  · exact ⟨_, _, .returned h notKilled⟩
+  · exact ⟨_, _, .exited h notKilled⟩
+  · exact absurd h notKilled
+
 /-- **The landing of a certified run is alive (x86-64; `SCOPE-LANDING-PENDING`).** Under the
 headline's premises (`Stmt.endToEnd`, its x86-64 half): for the source program `source` the raw
 modules denote, take a process the loader starts in a world where no exit has been fetched
@@ -297,15 +367,8 @@ theorem landing_alive_x86 {World : Type} {obj : Image}
     env.loads.trans (agrees.2.2.2.1.trans (imageAtoms_general generalObligations run))
   obtain ⟨obligations⟩ := openObligations_general (model := model) generalObligations run agrees names env
   -- the source is safe, so the lowered program is
-  obtain ⟨beam, decoded, plan, rawSource, srcNames, prepared, projected, rfl⟩ := sourceOf
-  have beamEq : beam = st.beam :=
-    beamProgram_ext ((decoded_unique decoded spec.decoded).trans spec.program.symm)
-  subst beamEq
-  obtain ⟨point, lowEntry, chain⟩ := obligations.chain spec.optimized env.interned names booted
-  have lift := obligations.liftHop plan rawSource srcNames prepared projected call process native start
-    booted entry
-  obtain ⟨hop⟩ := SafeHop.trans lift chain safe
-  have lowSafe := hop.safe safe
+  obtain ⟨point, lowEntry, lowSafe⟩ :=
+    lowBoot_of_source spec env.interned names obligations sourceOf booted entry safe
   -- the two hops through the machine, as in `compose_all`
   have litRun := litSeesOfRun_all World prod raw witness st img obj model obj.funs bootRet literals run
     agrees env
@@ -322,21 +385,7 @@ theorem landing_alive_x86 {World : Type} {obj : Image}
   obtain ⟨second, relH, guarded, -⟩ :=
     machSimAtBoot_ofRun run obligations.backend env agrees i inst ret progOf litSees call process s0 mb
       trivial point lowEntry arr lowSafe
-  -- the machine reaches the landing's state without fetching an exit
-  obtain ⟨m, _, _, _, seg, related⟩ := machPath_of_native outer second guarded path rel0 relH
-  have alive0 : Unkilled model.runtime s0 := by
-    obtain ⟨_, -, init⟩ := mb.init
-    exact ⟨init.2.2.2.2.2.2.2.2.1, by rw [mb.world]; exact fresh⟩
-  have alive : Unkilled model.runtime m :=
-    relSeg_unkilled arr (fun g k c => certified_noPeek run inst g k c) seg alive0
-  have notKilled : ¬ model.abi.envEndAt reached.cpu reached.world .killed := fun killed => by
-    have held := (env.marks.landing.killed _ _ landed).mp killed
-    rw [worlds related, alive.2] at held
-    cases held
-  refine ⟨notKilled, ?_⟩
-  rcases env.marks.landing.done _ reached.world landed with ⟨v, h⟩ | ⟨e, h⟩ | h
-  · exact ⟨_, _, .returned h notKilled⟩
-  · exact ⟨_, _, .exited h notKilled⟩
-  · exact absurd h notKilled
+  exact landing_alive_of_hops env arr (certified_noPeek run inst) outer worlds second guarded rel0 relH mb
+    fresh path landed
 
 end BeamcProofs.Top.General
