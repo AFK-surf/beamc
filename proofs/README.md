@@ -201,7 +201,10 @@ Reservations, each with its row:
    model states as one boot of `M:F` (`spawn_common` `exports.rs:2476` → `apply_entry` `:2319` →
    `resolve_call` `:1593`, unwrapping before any export; OTP 29.1.2 `beam_common.c:1467`). The image
    has no `erlang:apply/2,3` entry, derived (`bootExported_narrow`, `source_export_not_apply`); the
-   sentence itself is trusted (META-LOAD; tested against OTP by `e2e_spawn_apply_enters_the_export_with_otp_preloaded_erlang`). A run ends when compiled code returns to the runtime, which is not a process
+   sentence itself is trusted (META-LOAD; tested against OTP by `e2e_spawn_apply_enters_the_export_with_otp_preloaded_erlang`). `spawn(Fun)` of a local
+   closure starts at its lambda's x-entry, which no export names: no headline covers it; for the CUT build
+   `CutLocalEnd.localStartsCut_all` states the same refinement from there, vacuous until a certified build admits
+   `MakeFun` (`BOOT-CLOSURE`). A run ends when compiled code returns to the runtime, which is not a process
    exit: the same process can be entered again (a restart after `hibernate/3`, `stdio::user_entry`,
    the boot segments below, which no certified executable has), each entry its own `entered` state. The certified build refuses every module with an
    `-on_load` hook (SCOPE_REJECT CERTIFIED-NO-ON-LOAD, #1546), so no `-on_load` hook runs.
