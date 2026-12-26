@@ -1,5 +1,6 @@
 import BeamcProofs.SsaSym.Extracted
 import BeamcProofs.SsaSym.Term
+import BeamcProofs.SsaSym.Typed
 import BeamcProofs.Opt.FullPassSound.Gvn.VerifierReads
 
 /-!
@@ -88,9 +89,9 @@ structure RawFlow (f : ssa.SsaFunction) : Prop where
     (RawId f u ↔ RawId f p)
   /-- A parameter of the function is none: a call passes none. -/
   entry : ∀ blk0, f.blocks.val[0]? = some blk0 → ∀ p ∈ blk0.params.val, ¬ RawId f p
-  /-- `ReRaise` reads a raw stack trace, then a reason that is none. -/
+  /-- `ReRaise` reads a raw stack trace, then a reason that is none; both are terms. -/
   reraise : ∀ blk ∈ f.blocks.val, ∀ d a x, .Prim d .ReRaise a x ∈ blk.instrs.val →
-    ∃ t r, a.val = [t, r] ∧ RawId f t ∧ ¬ RawId f r
+    ∃ t r, a.val = [t, r] ∧ RawId f t ∧ ¬ RawId f r ∧ TyIs f t .Term ∧ TyIs f r .Term
 
 /-- The two exception primitives are effects, or have no recipe: their rows are barriers of their own. -/
 theorem recipe_raw_prim {f : ssa.SsaFunction} {d a : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}

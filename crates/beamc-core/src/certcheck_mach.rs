@@ -1198,12 +1198,31 @@ fn none_raw(vs: &[crate::ssa::ValId], from: usize, raw: &[bool]) -> bool {
     ok
 }
 
+/// `v` is of type `Term`.
+fn is_term(f: &crate::ssa::SsaFunction, v: crate::ssa::ValId) -> bool {
+    let i = v.0 as usize;
+    if i < f.val_types.len() {
+        match f.val_types[i] {
+            crate::ssa::ValType::Term => true,
+            _ => false,
+        }
+    } else {
+        false
+    }
+}
+
+/// The trace and the reason `ReRaise` reads (`args`, two of them) are terms: the runtime reads both
+/// words as terms, and `wf` asks no type of them.
+fn raise_terms(f: &crate::ssa::SsaFunction, args: &[crate::ssa::ValId]) -> bool {
+    is_term(f, args[0]) && is_term(f, args[1])
+}
+
 /// `ReRaise` reads a raw trace first and nowhere else (the runtime would take a tuple of the same
-/// shape apart, the source would not); any other instruction reads none.
-fn raw_instr_ok(ins: &crate::ssa::SsaInstr, raw: &[bool]) -> bool {
+/// shape apart, the source would not), then a term; any other instruction reads no raw trace.
+fn raw_instr_ok(f: &crate::ssa::SsaFunction, ins: &crate::ssa::SsaInstr, raw: &[bool]) -> bool {
     match ins {
         crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::ReRaise, args, .. } => {
-            if args.len() == 2 && is_raw(raw, args[0]) {
+            if args.len() == 2 && is_raw(raw, args[0]) && raise_terms(f, args) {
                 none_raw(args, 1, raw)
             } else {
                 false
@@ -1251,7 +1270,7 @@ fn raw_block_ok(f: &crate::ssa::SsaFunction, b: &crate::ssa::SsaBlock, raw: &[bo
     let mut ok = raw_term_ok(&b.term, raw);
     let mut i = 0;
     while i < b.instrs.len() {
-        if !raw_instr_ok(&b.instrs[i], raw) || !raw_exit_ok(f, &b.instrs[i], raw) {
+        if !raw_instr_ok(f, &b.instrs[i], raw) || !raw_exit_ok(f, &b.instrs[i], raw) {
             ok = false;
         }
         i += 1;
@@ -3411,6 +3430,12 @@ mod tests {
             ("too many arguments", func(ret(0), Vec::new(), to(2, &[2, 2, 3]), Vec::new(), ret(5))),
         ] {
             assert!(!ok(&f), "{what}");
+        }
+        // The runtime reads both words as terms: neither is of another type.
+        for (x, ty) in [(5, ValType::I64), (5, ValType::Bool), (4, ValType::I64)] {
+            let mut f = good.clone();
+            f.val_types[x] = ty;
+            assert!(!ok(&f), "{x} {ty:?}");
         }
         // No operation takes one, in any node: its lane is not `Term`.
         for (x, want) in [(2, true), (3, false), (4, false)] {

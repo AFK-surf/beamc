@@ -763,7 +763,7 @@ theorem raw_edge_ok_spec {f : Fn} {e : Edge} {raw : Slice Bool} (h : certcheck_m
       exact all q (by simp) (List.getElem?_eq_some_iff.mp hp).1 u p hu hp
   · exact absurd (Result.ok_injective h) (by decide)
 
-theorem raw_instr_ok_spec {ins : Ins} {raw : Slice Bool} (h : certcheck_mach.raw_instr_ok ins raw = ok true)
+theorem raw_instr_ok_spec {f : Fn} {ins : Ins} {raw : Slice Bool} (h : certcheck_mach.raw_instr_ok f ins raw = ok true)
     (ne : ∀ d a x, ins ≠ .Prim d .ReRaise a x) : ∀ u ∈ symOperands ins, ¬ Marked raw.val u := by
   have key : (do
       let us ← BeamcCore.CertCheck.ssa.verify.instr_uses ins (alloc.vec.Vec.new V)
@@ -783,10 +783,48 @@ theorem raw_instr_ok_spec {ins : Ins} {raw : Slice Bool} (h : certcheck_mach.raw
     | _ => exact key h
   | _ => exact key h
 
-/-- **What `ReRaise` may read**: a marked value, then one that is not. -/
-theorem raw_reraise_spec {d a : alloc.vec.Vec V} {x : Option BeamcCore.Opt.ssa.BlockId} {raw : Slice Bool}
-    (h : certcheck_mach.raw_instr_ok (.Prim d .ReRaise a x) raw = ok true) :
-    ∃ t r, a.val = [t, r] ∧ Marked raw.val t ∧ ¬ Marked raw.val r := by
+theorem is_term_spec {f : Fn} {v : V} (h : certcheck_mach.is_term f v = ok true) :
+    BeamcProofs.SsaSym.TyIs f v .Term := by
+  unfold certcheck_mach.is_term at h
+  peel_bind h as i with hi
+  have ei := cast_val hi
+  try dsimp only at h
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  peel_bind h as vt with hv
+  obtain ⟨hlt, ev⟩ := vidx_ok _ _ _ hv
+  have e : vt = .Term := by
+    cases vt with
+    | Term => rfl
+    | _ => exact absurd (Result.ok_injective h) (by decide)
+  show f.val_types.val[v.val]? = some .Term
+  rw [← ei, List.getElem?_eq_getElem hlt, ← ev, e]
+
+theorem raise_terms_spec {f : Fn} {args : Slice V} (h : certcheck_mach.raise_terms f args = ok true)
+    {t r : V} (e : args.val = [t, r]) :
+    BeamcProofs.SsaSym.TyIs f t .Term ∧ BeamcProofs.SsaSym.TyIs f r .Term := by
+  unfold certcheck_mach.raise_terms at h
+  peel_bind h as t' with ht
+  peel_bind h as b with hb
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hbt
+  peel_bind h as r' with hr
+  obtain ⟨_, et⟩ := sidx_ok _ _ _ ht
+  obtain ⟨_, er⟩ := sidx_ok _ _ _ hr
+  have e0 : t' = t := by simpa [e] using et
+  have e1 : r' = r := by simpa [e] using er
+  rw [hbt, e0] at hb
+  rw [e1] at h
+  exact ⟨is_term_spec hb, is_term_spec h⟩
+
+/-- **What `ReRaise` may read**: a marked value, then one that is not, both terms. -/
+theorem raw_reraise_spec {f : Fn} {d a : alloc.vec.Vec V} {x : Option BeamcCore.Opt.ssa.BlockId} {raw : Slice Bool}
+    (h : certcheck_mach.raw_instr_ok f (.Prim d .ReRaise a x) raw = ok true) :
+    ∃ t r, a.val = [t, r] ∧ Marked raw.val t ∧ ¬ Marked raw.val r ∧
+      BeamcProofs.SsaSym.TyIs f t .Term ∧ BeamcProofs.SsaSym.TyIs f r .Term := by
   unfold certcheck_mach.raw_instr_ok at h
   dsimp only at h
   split at h
@@ -799,6 +837,12 @@ theorem raw_reraise_spec {d a : alloc.vec.Vec V} {x : Option BeamcCore.Opt.ssa.B
   swap
   · exact absurd (Result.ok_injective h) (by decide)
   rename_i hbt
+  peel_bind h as b1 with hb1
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i hbt1
+  rw [hbt1] at hb1
   have l2 : a.val.length = 2 := by
     have e := congrArg UScalar.val hlen
     simpa using e
@@ -806,7 +850,8 @@ theorem raw_reraise_spec {d a : alloc.vec.Vec V} {x : Option BeamcCore.Opt.ssa.B
   obtain ⟨t', r, e⟩ := List.length_eq_two.mp l2
   have e0 : t = t' := by simpa [e] using et
   subst e0
-  refine ⟨t, r, e, (is_raw_iff hb).mp hbt, none_raw_spec h 1 r (by simp) ?_⟩
+  refine ⟨t, r, e, (is_raw_iff hb).mp hbt, none_raw_spec h 1 r (by simp) ?_,
+    raise_terms_spec hb1 (by rw [deref_val, e])⟩
   rw [deref_val, e]
   rfl
 
@@ -869,12 +914,12 @@ theorem raw_term_ok_spec {t : Trm} {raw : Slice Bool} (h : certcheck_mach.raw_te
 theorem raw_block_ok_spec {f : Fn} {b : BeamcCore.Opt.ssa.SsaBlock} {raw : Slice Bool}
     (h : certcheck_mach.raw_block_ok f b raw = ok true) :
     (∀ u ∈ termReads b.term, ¬ Marked raw.val u) ∧
-      ∀ ins ∈ b.instrs.val, certcheck_mach.raw_instr_ok ins raw = ok true := by
+      ∀ ins ∈ b.instrs.val, certcheck_mach.raw_instr_ok f ins raw = ok true := by
   unfold certcheck_mach.raw_block_ok at h
   peel_bind h as ok1 with h1
   unfold certcheck_mach.raw_block_ok_loop at h
   have over_all := all_loop (P := fun k => ∀ ins, b.instrs.val[k]? = some ins →
-    certcheck_mach.raw_instr_ok ins raw = ok true) (n := b.instrs.val.length) ?hc5 ?hd5 h
+    certcheck_mach.raw_instr_ok f ins raw = ok true) (n := b.instrs.val.length) ?hc5 ?hd5 h
   case hc5 =>
     intro a i r j step
     dsimp only at step

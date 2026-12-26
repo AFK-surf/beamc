@@ -32602,10 +32602,42 @@ def certcheck_mach.none_raw
   := do
   certcheck_mach.none_raw_loop vs raw true «from»
 
+/-- [beamc_core::certcheck_mach::is_term]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.is_term
+  (f : BeamcCore.Opt.ssa.SsaFunction) (v : BeamcCore.Opt.ssa.ValId) : Result Bool := do
+  let i ← lift (UScalar.cast .Usize v)
+  let i1 := alloc.vec.Vec.len f.val_types
+  if i < i1
+  then
+    let vt ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValType)
+        f.val_types i
+    match vt with
+    | BeamcCore.Opt.ssa.ValType.Term => ok true
+    | BeamcCore.Opt.ssa.ValType.I64 => ok false
+    | BeamcCore.Opt.ssa.ValType.F64 => ok false
+    | BeamcCore.Opt.ssa.ValType.Bool => ok false
+    | BeamcCore.Opt.ssa.ValType.RawHeapPtr => ok false
+  else ok false
+
+/-- [beamc_core::certcheck_mach::raise_terms]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.raise_terms
+  (f : BeamcCore.Opt.ssa.SsaFunction) (args : Slice BeamcCore.Opt.ssa.ValId) : Result Bool := do
+  let vi ← Slice.index_usize args 0#usize
+  let b ← certcheck_mach.is_term f vi
+  if b
+  then let vi1 ← Slice.index_usize args 1#usize
+       certcheck_mach.is_term f vi1
+  else ok false
+
 /-- [beamc_core::certcheck_mach::raw_instr_ok]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.raw_instr_ok
-  (ins : BeamcCore.Opt.ssa.SsaInstr) (raw : Slice Bool) : Result Bool := do
+  (f : BeamcCore.Opt.ssa.SsaFunction) (ins : BeamcCore.Opt.ssa.SsaInstr) (raw : Slice Bool) :
+  Result Bool
+  := do
   match ins with
   | BeamcCore.Opt.ssa.SsaInstr.ConstSmall _ _ =>
     let us ← ssa.verify.instr_uses ins (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId)
@@ -32826,7 +32858,10 @@ def certcheck_mach.raw_instr_ok
         if b
         then
           let s := alloc.vec.Vec.deref args
-          certcheck_mach.none_raw s 1#usize raw
+          let b1 ← certcheck_mach.raise_terms f s
+          if b1
+          then certcheck_mach.none_raw s 1#usize raw
+          else ok false
         else ok false
       else ok false
     | BeamcCore.Opt.ssa.PrimOp.Raise _ =>
@@ -33036,7 +33071,7 @@ def certcheck_mach.raw_block_ok_loop.body
     let si ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.SsaInstr)
         v i
-    let b ← certcheck_mach.raw_instr_ok si raw
+    let b ← certcheck_mach.raw_instr_ok f si raw
     let ok2 ←
       if b
       then
