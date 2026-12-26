@@ -209,7 +209,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -382,6 +382,28 @@ bif_direct_rows9() ->
     Bothered = [few_reductions(F) || F <- Fs],
     receive {'DOWN', Mon, process, S, normal} -> ok end,
     {bif_direct_rows9, Alone, Bothered =:= Alone, bothered(0)}.
+%% rem/2, iolist_to_binary/1, integer_to_list/2, maps:keys/1, maps:from_list/1 and lists:keysearch/3, likewise
+bif_direct_rows12() ->
+    L = mk(3000, []), M = mk(3000, id(improper)), R = mk(3000, [{id(k), 7}]),
+    Wide = id(1) bsl 200000, Map = numbers(1, 3000, #{}), Bytes = [I band 127 || I <- L] ++ [I band 127 || I <- L],
+    Fs = [fun() -> rem_tail(id(1) bsl 40000, id(-(1 bsl 20000) + 1)) =:= id(1) end, fun() -> rem_tail(Wide, id(0)) end,
+          fun() -> byte_size(iolist_to_binary_tail(Bytes)) end, fun() -> iolist_to_binary_tail(M) end, fun() -> iolist_to_binary_tail(id(<<1>>)) end,
+          fun() -> length(integer_to_list_tail(id(1 bsl 20000), 7)) end, fun() -> integer_to_list_tail(id(1), id(1)) end,
+          fun() -> length(keys_tail(Map)) end, fun() -> keys_tail(id([])) end,
+          fun() -> from_list_tail([{I, {I}} || I <- L]) =:= Map end, fun() -> from_list_tail(M) end,
+          fun() -> keysearch_tail(id(k), 1, R) end, fun() -> keysearch_tail(id(none), 1, M) end],
+    Alone = [few_reductions(F) || F <- Fs],
+    Me = self(),
+    {S, Mon} = spawn_monitor(fun() -> bother(Me, 50) end),
+    Bothered = [few_reductions(F) || F <- Fs],
+    receive {'DOWN', Mon, process, S, normal} -> ok end,
+    {bif_direct_rows12, Alone, Bothered =:= Alone, bothered(0)}.
+rem_tail(A, B) -> A rem B.
+iolist_to_binary_tail(L) -> iolist_to_binary(L).
+integer_to_list_tail(I, B) -> integer_to_list(I, B).
+keys_tail(M) -> maps:keys(M).
+from_list_tail(L) -> maps:from_list(L).
+keysearch_tail(K, N, L) -> lists:keysearch(K, N, L).
 numbers(I, N, M) when I > N -> M;
 numbers(I, N, M) -> numbers(I + 1, N, M#{I => {I}}).
 subtract_tail(A, B) -> A -- B.

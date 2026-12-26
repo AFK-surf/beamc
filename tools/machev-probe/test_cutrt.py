@@ -146,8 +146,8 @@ for name, program, text, returned, want in OUT:
 class Nm:
     stdout = ""
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cutrt.sh")) as f:
-    ROWS = {l.split(" ")[0]: l.split(" ")[2].strip().strip('"') for l in f if l.startswith(("cutalloc ", "cutyield ", "cutint "))}
-if sorted(ROWS) != ["cutalloc", "cutint", "cutyield"]:
+    ROWS = {l.split(" ")[0]: l.split(" ")[2].strip().strip('"') for l in f if l.startswith(("cutalloc ", "cutyield ", "cutint ", "cutmap "))}
+if sorted(ROWS) != ["cutalloc", "cutint", "cutmap", "cutyield"]:
     print("FAIL: cutrt.sh's rows of the programs that raise on a wrong answer: %r" % ROWS); bad += 1
 NATIVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/abi_names/native_thunk.rs")
 ENDS = [("halt", "thunk.applyMfaPacked", 0), ("raise", "rt.Raise", 1)]
@@ -184,7 +184,7 @@ for name, events, want in LATES:
     if rc != want or (want and err.getvalue() != "cutrt: cutlate: not decided: no builtin raised after the process was switched out in it\n"):
         print("FAIL cutlate, %s: %d %r" % (name, rc, err.getvalue())); bad += 1
 suspends = {m for m, s in check.admitted_builtins().items() if s}
-listed = {m for ms in cutrt.SWITCHED.values() for m in ms} | cutrt.NOT_SWITCHED
+listed = {m for ms in cutrt.SWITCHED.values() for m in ms}
 if suspends != listed:
     print("FAIL: ADMITTED's builtins that yield part-way and cutrt.py's differ: %s" % sorted(suspends ^ listed)); bad += 1
 # the summary: an entry that no program calls is refused only when every function of cutnot.erl that calls it is

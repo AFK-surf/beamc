@@ -21,7 +21,7 @@ main() ->
                                              nif_error_cases(), exit_cases(), error_cases(), throw_cases(), atom_to_list_cases(), exact_cases(), monotonic_time_cases(),
                                              table_cases(), alias_cases(), system_time_cases(),
                                              remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), get_cases(),
-                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), yielding_cases(), more_yielding_cases(), head_cases(), self_cases(), term_cases(), key_cases(), table_making_cases(), make_ref_cases(), send_cases(), wait_cases()
+                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), yielding_cases(), more_yielding_cases(), text_and_map_cases(), head_cases(), self_cases(), term_cases(), key_cases(), table_making_cases(), make_ref_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -55,6 +55,9 @@ module(reverse) -> lists;
 module(keyfind) -> lists;
 module(keymember) -> lists;
 module(merge) -> maps;
+module(keys) -> maps;
+module(from_list) -> maps;
+module(keysearch) -> lists;
 module(_) -> erlang.
 
 s(get_module_info, [M]) -> R = erlang:get_module_info(M), id(R);
@@ -119,6 +122,12 @@ s({ets, next}, [T, K]) -> R = ets:next(T, K), id(R);
 s({ets, delete}, [T, K]) -> R = ets:delete(T, K), id(R);
 s({ets, delete_object}, [T, O]) -> R = ets:delete_object(T, O), id(R);
 s({ets, new}, [N, O]) -> R = ets:new(N, O), id(R);
+s('rem', [X, Y]) -> R = erlang:'rem'(X, Y), id(R);
+s(iolist_to_binary, [X]) -> R = erlang:iolist_to_binary(X), id(R);
+s(integer_to_list, [X, Y]) -> R = erlang:integer_to_list(X, Y), id(R);
+s(keys, [X]) -> R = maps:keys(X), id(R);
+s(from_list, [X]) -> R = maps:from_list(X), id(R);
+s(keysearch, [X, Y, Z]) -> R = lists:keysearch(X, Y, Z), id(R);
 s({erlang, make_ref}, []) -> R = erlang:make_ref(), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -183,6 +192,12 @@ t({ets, next}, [T, K]) -> ets:next(T, K);
 t({ets, delete}, [T, K]) -> ets:delete(T, K);
 t({ets, delete_object}, [T, O]) -> ets:delete_object(T, O);
 t({ets, new}, [N, O]) -> ets:new(N, O);
+t('rem', [X, Y]) -> erlang:'rem'(X, Y);
+t(iolist_to_binary, [X]) -> erlang:iolist_to_binary(X);
+t(integer_to_list, [X, Y]) -> erlang:integer_to_list(X, Y);
+t(keys, [X]) -> maps:keys(X);
+t(from_list, [X]) -> maps:from_list(X);
+t(keysearch, [X, Y, Z]) -> lists:keysearch(X, Y, Z);
 t({erlang, make_ref}, []) -> erlang:make_ref().
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -504,6 +519,56 @@ more_yielding_cases() ->
                 {"erlang:binary_to_list/1", binary_to_list, [{long, [binary:copy(<<"abcdefg">>, 30000)]}]},
                 {"erlang:list_to_binary/1", list_to_binary, [{long, [Bytes]}, {long_improper, [improper_bytes(N)]}, {long_bad, [Bytes ++ [256]]}]}]).
 
+%% `rem/2`, `iolist_to_binary/1`, `integer_to_list/2`, `maps:keys/1`, `maps:from_list/1`, `lists:keysearch/3`
+text_and_map_cases() ->
+    Big = 1 bsl 70,
+    Ints = [0, 1, -1, 2, 7, -7, (1 bsl 59) - 1, 1 bsl 59, -(1 bsl 59), -(1 bsl 59) - 1, (1 bsl 63) - 1, 1 bsl 63, -(1 bsl 63), (1 bsl 64) - 1, 1 bsl 64, -(1 bsl 64), (1 bsl 127) - 1, -(1 bsl 128) + 5,
+            16#123456789abcdef0123456789abcdef0123456789abcdef, -16#fedcba9876543210fedcba9876543210fedcba9876543210],
+    [record({"erlang:rem/2", {by_all, X}, Form}, fun() -> {r, [element(2, bif('rem', [X, Y], Form)) || Y <- Ints, Y =/= 0]} end) || X <- Ints, Form <- [s, t, a]],
+    bifs("erlang:rem/2", 'rem', [{float, [1.0, 1]}, {float_right, [1, 1.0]}, {atom, [a, 1]}, {atom_right, [Big, a]}, {nil, [[], []]}, {binary, [<<1>>, 1]}, {by_zero, [1, 0]}, {zero_by_zero, [0, 0]}, {big_by_zero, [Big, 0]}]),
+    [record({"erlang:integer_to_list/2", {in_every_base, X}, Form}, fun() -> {r, [element(2, bif(integer_to_list, [X, B], Form)) || B <- seq(2, 36)]} end) || X <- Ints, Form <- [s, t, a]],
+    bifs("erlang:integer_to_list/2", integer_to_list, [{L, [X, B]} || {L, X, B} <- [{base_1, 1, 1}, {base_0, 1, 0}, {base_37, 1, 37}, {negative_base, 1, -10}, {big_base, 1, Big}, {float_base, 1, 10.0}, {atom_base, 1, a},
+        {big_base_1, Big, 1}, {float, 1.0, 10}, {atom, a, 10}, {both, a, a}, {binary, <<"1">>, 10}]]),
+    <<_, Part/binary>> = id(<<"xabc">>), <<_:3, Unaligned:3/binary, _/bits>> = id(<<16#0102030405:40>>),
+    bifs("erlang:iolist_to_binary/1", iolist_to_binary,
+         [{bytes, [[1, 0, 255]]}, {nil, [[]]}, {nested, [[1, [2, [<<3, 4>>], []], [[]] | <<5>>]]}, {part, [[Part, Unaligned]]}, {binary_tail, [[<<"a">> | <<"b">>]]}, {byte_tail, [[1 | 2]]}, {too_big, [[256]]}, {negative, [[-1]]},
+          {float, [[1.0]]}, {big, [[Big]]}, {atom_inside, [[1, a]]}, {tuple_inside, [[{1}]]}, {bits, [[<<1:3>>]]}, {bits_to_a_byte, [[<<1:3>>, <<1:5>>]]}, {bits_tail, [[1 | <<1:3>>]]}, {binary, [<<"a">>]}, {a_part, [Part]},
+          {unaligned, [Unaligned]}, {empty, [<<>>]}, {long_binary, [binary:copy(<<"ab">>, 200)]}, {bits_alone, [<<1:3>>]}, {bits_alone_9, [<<1:9>>]}, {atom, [a]}, {integer, [1]}, {map, [#{}]}]),
+    %% (the order of the keys is OTP's only for a small map without atoms: OTP29_CONFORMANCE.md)
+    bifs("maps:keys/1", keys, [{empty, [#{}]}, {ints, [#{3 => a, 1 => b, 2 => c}]}, {full, [values(1, 32, #{})]}, {one, [#{a => 1}]}, {mixed, [#{<<"k">> => 1, 1 => 2, [] => 3, {x} => 4, 1.0 => 5, Big => 6}]}, {atom, [a]}, {list, [[{1, 2}]]}, {nil, [[]]}, {tuple, [{}]}]),
+    [record({"maps:keys/1", {sorted, S}, Form}, fun() -> {r, R} = bif(keys, [map(S, #{})], Form), {r, sort(R)} end) || S <- [31, 32, 33, 34, 100, 1000], Form <- [s, t, a]],
+    [record({"maps:keys/1", {twice, S}, Form}, fun() -> M = map(S, #{}), {r, R} = bif(keys, [M], Form), {r, [K || {K, _} <- maps:to_list(M)] =:= R} end) || S <- [5, 33, 1000], Form <- [s, t, a]],
+    bifs("maps:from_list/1", from_list, [{L, [As]} || {L, As} <- [{nil, []}, {one, [{a, 1}]}, {last_wins, [{1, a}, {2, b}, {1, c}]}, {equal_not_same, [{1, a}, {1.0, b}]}, {atom, a}, {no_pair, [{1, a}, b]}, {triple, [{1, a, b}]}, {single, [{1}]}, {empty_tuple, [{}]},
+        {improper, [{1, a} | b]}, {improper_pair, [{1, a} | {2, b}]}, {map, #{}}, {binary, <<>>}, {list_pair, [[1, 2]]}]]),
+    [record({"maps:from_list/1", {pairs, S, Again}, Form},
+            fun() ->
+                    L = [{I, {I}} || I <- seq(1, S)], {r, R} = bif(from_list, [L ++ [{I, again} || I <- seq(1, Again)]], Form),
+                    {r, {map_size(R), R =:= again(Again, map(S, #{})), [maps:get(K, R, none) || K <- [0, 1, Again, Again + 1, S, S + 1]]}}
+            end) || S <- [31, 32, 33, 34, 100, 1000], Again <- [0, 1, 20], Form <- [s, t, a]],
+    %% (OTP 29.1.2's own from_list/1 may never end for a list with an error when it is short of reductions, seen with 100
+    %% pairs and more, so these calls and the long ones start with a whole budget, where it answers)
+    [record({"maps:from_list/1", {bad_after, S, Bad}, Form}, fun() -> erlang:yield(), bif(from_list, [with_tail([{I, I} || I <- seq(1, S)], Bad)], Form) end) || S <- [31, 32, 33, 100], Bad <- [[x], x, [{1}], [[1 | 2]]], Form <- [s, t, a]],
+    Rows = [{a, 1}, x, {}, {b}, {b, 2}, {1, 2.0}],
+    bifs("lists:keysearch/3", keysearch,
+         [{first, [a, 1, Rows]}, {second_element, [2, 2, Rows]}, {short_tuples, [b, 1, Rows]}, {equal_not_same, [1.0, 1, Rows]}, {not_there, [c, 1, Rows]}, {past_every_tuple, [a, 1 bsl 40, Rows]},
+          {nil, [a, 1, []]}, {map, [#{a => 1.0}, 2, [{1, #{a => 1}}, {2, #{a => id(1.0)}}]]}, {zero, [a, 0, Rows]}, {negative, [a, -1, Rows]}, {float, [a, 1.0, Rows]}, {big, [a, Big, Rows]},
+          {atom_position, [a, a, Rows]}, {zero_of_nil, [a, 0, []]}, {improper_there, [a, 1, [{a} | b]]}, {improper_not_there, [c, 1, [{a} | b]]}, {atom, [a, 1, a]}]),
+    N = 200000, L = seq(1, N), Improper = improper(N, x), Keys = with_tail(L, [{k, 7}]), One = id(1), Long = (One bsl 100000) - 1, Wide = (One bsl 2000000) - 1, Half = Wide bsr 1800000,
+    Bytes = [I band 127 || I <- L], Pairs = [{I, I} || I <- seq(1, 20000)],
+    long_cases([{"erlang:rem/2", 'rem', [{long, [-Half, Long - 1]}, {long_by_small, [Wide, 7]}]},
+                {"erlang:iolist_to_binary/1", iolist_to_binary, [{long, [Bytes]}, {long_improper, [improper_bytes(N)]}, {long_bad, [Bytes ++ [256]]}, {long_binaries, [[<<"abc">> || _ <- seq(1, 50000)]]}]},
+                {"erlang:integer_to_list/2", integer_to_list, [{long, [Long, 7]}, {long_negative, [-Long, 36]}, {long_binary, [Long, 2]}]},
+                {"maps:from_list/1", from_list, [{long, [Pairs]}, {long_improper, [with_tail(Pairs, x)]}, {long_bad, [Pairs ++ [x]]}]},
+                {"lists:keysearch/3", keysearch, [{long, [7, 2, Keys]}, {long_not_there, [a, 1, Keys]}, {long_improper, [a, 1, Improper]}]}]),
+    %% (the keys of a large map: any order, but the same in every form)
+    Map = values(1, 50000, #{}),
+    [record({"maps:keys/1", long, Form}, fun() -> {r, R} = bif(keys, [Map], Form), {r, {len(R), sum(R, 0), R =:= [K || {K, _} <- maps:to_list(Map)]}} end) || Form <- [s, t, a]].
+
+again(0, M) -> M;
+again(N, M) -> again(N - 1, M#{N => again}).
+sum([X | L], S) -> sum(L, S + X);
+sum([], S) -> S.
+
 improper_bytes(0) -> x;
 improper_bytes(N) -> [N band 255 | improper_bytes(N - 1)].
 %% `M#{From => From, ..., To => To}`
@@ -512,7 +577,7 @@ values(From, To, M) -> values(From + 1, To, M#{From => From}).
 
 %% each case printed as a digest, and the first of each builtin again with interference
 long_cases(Cases) ->
-    [record({N, Label, Form}, fun() -> {r, R} = bif(F, As, Form), {r, digest(R)} end) || {N, F, LAs} <- Cases, {Label, As} <- LAs, Form <- [s, t, a]],
+    [record({N, Label, Form}, fun() -> erlang:yield(), {r, R} = bif(F, As, Form), {r, digest(R)} end) || {N, F, LAs} <- Cases, {Label, As} <- LAs, Form <- [s, t, a]],
     [begin
          record({N, signals_meanwhile, Form},
                 fun() -> in_its_own_process(

@@ -13,8 +13,9 @@ production build's images (`run.sh`). x86-64 only.
 
 Run 51777054817 (2026-12-25), on main `d4d0fd288`; the lines of `cutcmp`: run 51930169330 (2026-12-26), on main
 `e6cbd4594` with `BifCmp` admitted (#2406); the lines of `cutord`: run 52010362012 (2026-12-26), on the change that admits
-`is_lt` and `is_ge` (#2429); the lines of `cutalloc`, `cutyield` and `cutint`: run 52016344428 (2026-12-26), on the change that
-admits `call_ext` (`8deb9a23a`). The `cuthd`
+`is_lt` and `is_ge` (#2429); the lines of `cutalloc`: run 52016344428 (2026-12-26), on the change that
+admits `call_ext` (`8deb9a23a`); the lines of `cutyield`, `cutint` and `cutmap`: run 52051969182 (2026-12-27), on the twelfth batch
+(`5d19225ce`). The `cuthd`
 lines: run 52019604831, 12-26; the `ApplyMfa` lines and those of the `cutdyn` programs: run 52042813331, 12-27; the line of `cutlate`:
 run 52020937229 (2026-12-26), on the change that adds it. Calls are the ones compiled code makes.
 
@@ -23,7 +24,8 @@ run 52020937229 (2026-12-26), on the change that adds it. Calls are the ones com
 | `GrowStack` | refused | 6 calls, 6 returns | `cutrows` (1,024 frames deep) |
 | `GrowStack` | refused | 6, 6 | `cutheap` (the same, with a list on the heap) |
 | `GcAlloc` | refused | 3, 3 | `cutalloc` (tuples and lists, until the heap is full) |
-| `GcAlloc` | refused | 2, 2 | `cutyield` (one-pair lists after long ones) |
+| `GcAlloc` | refused | 1, 1 | `cutyield` (one-pair lists after long ones) |
+| `GcAlloc` | refused | 7, 7 | `cutmap` (1,295-key map pairs and copies) |
 | `Yield` | refused | 1, 1 | `cutrows` (over 4,000 reductions) |
 | `Yield` | refused | 1, 1 | `cutyield` (the same) |
 | `Raise` | 1, 1 | 1, 1 | `cutraise` (no clause matches) |
@@ -31,8 +33,9 @@ run 52020937229 (2026-12-26), on the change that adds it. Calls are the ones com
 | `CallBifDirect` | 1, 1 | 1, 1 | `cutbif` (`erlang:monotonic_time/1`) |
 | `CallBifDirect` | refused | 1, 1 | `cutret` (the same, returning to a frame) |
 | `CallBifDirect` | refused | 1, 1 | `cutexit` (`erlang:exit/1`, raising to a frame) |
-| `CallBifDirect` | refused | 602, 602 | `cutyield` (nine builtins on lists and bytes, returning into the middle of a function) |
-| `CallBifDirect` | refused | 515, 515 | `cutint` (five builtins on large integers, the same) |
+| `CallBifDirect` | refused | 730, 730 | `cutyield` (eleven builtins on lists and bytes, returning into the middle of a function) |
+| `CallBifDirect` | refused | 708, 708 | `cutint` (six builtins on large integers, the same) |
+| `CallBifDirect` | refused | 178, 178 | `cutmap` (three builtins on 1,295-key maps, the same) |
 | `CallBifDirect` | refused | 3, 3 | `cuthd` (`self/0`, `hd/1` of a list, `hd/1` of an atom, raising `badarg`) |
 | `CallBifDirect` | refused | 20, 20 | `cutlate` (`++` 14 times, `length/1` 6 times, the last raising `badarg` to a frame) |
 | `ApplyMfaPacked` | 1, 1 | 1, 1 | `cutpacked` (`erlang:display/1`) |
@@ -84,29 +87,33 @@ when no root is in a stack slot, in a register or moved, or when one is undecide
 is 4,000 reductions, so each is called at least 64 times on a list of 2,049 pairs, 8,192 bytes or an integer of up to 1,000,000
 bits, and the process is switched out in some of the calls (C11):
 
-| builtin | calls | switched out in | program |
-|---|---|---|---|
-| `++/2` | 89 | 2 | `cutyield` |
-| `--/2` | 64 | 2 | `cutyield` |
-| `length/1` | 64 | 2 | `cutyield` |
-| `lists:member/2` | 64 | 2 | `cutyield` |
-| `lists:keyfind/3` | 64 | 2 | `cutyield` |
-| `lists:keymember/3` | 64 | 1 | `cutyield` |
-| `lists:reverse/2` | 64 | 2 | `cutyield` |
-| `list_to_binary/1` | 65 | 9 | `cutyield` |
-| `binary_to_list/1` | 64 | 2 | `cutyield` |
-| `bsl/2` | 67 | 8 | `cutint` |
-| `bsr/2` | 256 | 55 | `cutint` |
-| `div/2` | 64 | 64 | `cutint` |
-| `integer_to_list/1` | 64 | 51 | `cutint` |
+| builtin | switched out in | program |
+|---|---|---|
+| `++/2` | 3 (0 with fetch) | `cutyield` |
+| `--/2` | 2 (0) | `cutyield` |
+| `length/1` | 2 (0), 13 (0), 1 (0) | `cutyield`, `cutint`, `cutmap` |
+| `lists:member/2` | 2 (0) | `cutyield` |
+| `lists:keyfind/3` | 2 (1) | `cutyield` |
+| `lists:keymember/3` | 1 (0) | `cutyield` |
+| `lists:keysearch/3` | 2 (0) | `cutyield` |
+| `lists:reverse/2` | 2 (0) | `cutyield` |
+| `list_to_binary/1` | 8 (1) | `cutyield` |
+| `iolist_to_binary/1` | 8 (1) | `cutyield` |
+| `binary_to_list/1` | 2 (0) | `cutyield` |
+| `bsl/2` | 8 (1) | `cutint` |
+| `bsr/2` | 54 (6) | `cutint` |
+| `div/2` | 64 (12) | `cutint` |
+| `rem/2` | 64 (11) | `cutint` |
+| `integer_to_list/1` | 50 (11) | `cutint` |
+| `integer_to_list/2` | 52 (23) | `cutint` |
+| `maps:from_list/1` | 6 (0) | `cutmap` |
+| `maps:keys/1` | 3 (1) | `cutmap` |
+| `maps:merge/2` | 5 (0) | `cutmap` |
 
-C9 judged every result, and C21 and C10 every root: none undecided. A collection ran in some of these calls too: C21 compared 192
-roots across one in `cutyield` and 632 in `cutint`, of which 10 and 14 moved. In 3 calls of `cutyield` and 20 of `cutint` the
-process was switched out and its heap collected. How often a call is switched out is this run's; that each builtin is, at least
+C9 judged every result, and C21 and C10 every root: none undecided. A collection ran in some of these calls too: C21 compared 199
+CSR roots across one in `cutyield`, 389 in `cutint` and 48 in `cutmap` (plus 450 and 44 stack slots in `cutint` and `cutmap`), of which 11, 14 and 21 moved. How often a call is switched out is this run's; that each builtin is, at least
 once, is what `cutrt.py` asks for (`SWITCHED`, which `test_cutrt.py` holds against `ADMITTED`; exit 2). Two things are **not measured
 on a certified image**:
-- **`maps:merge/2`**, which `ADMITTED` marks so too. It needs a map: no admitted instruction makes one, and a literal's address is
-  refused (below). It is measured on the production build's image only (`sfrows`, `run.sh`).
 - **A signal that ends the process** while it is switched out in the call: no process here is sent one. `sfrows` has one, as above.
 
 **One that raises after the process was switched out in it.** `cutlate` calls `length/1` on 8,192 elements five times, then on

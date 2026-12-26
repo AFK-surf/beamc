@@ -692,27 +692,31 @@ fn f0_builtin_matches_the_list() {
         ("lists", "append", 2),
         ("lists", "member", 3),
         ("lists", "reverse", 1),
-        ("lists", "keysearch", 3),
+        ("lists", "keysearch", 2),
         ("lists", "keyfind", 2),
         ("lists", "length", 1),
         ("erlang", "length", 2),
-        ("erlang", "integer_to_list", 2),
+        ("erlang", "integer_to_list", 3),
         ("erlang", "integer_to_binary", 1),
         ("lists", "subtract", 2),
         ("erlang", "--", 1),
         ("erlang", "bsl", 1),
-        ("erlang", "rem", 2),
+        ("erlang", "rem", 1),
         ("erlang", "/", 2),
         ("maps", "merge", 3),
         // (OTP has these two, and `list_to_integer/2`, in Erlang.)
         ("maps", "to_list", 1),
         ("erlang", "list_to_integer", 1),
-        ("maps", "keys", 1),
-        ("maps", "from_list", 1),
+        ("maps", "values", 1),
+        ("maps", "from_list", 2),
+        ("maps", "from_keys", 2),
         ("lists", "keymember", 2),
         ("erlang", "binary_to_list", 3),
         ("erlang", "bitstring_to_list", 1),
-        ("erlang", "iolist_to_binary", 1),
+        ("erlang", "iolist_to_binary", 2),
+        ("erlang", "iolist_size", 1),
+        ("unicode", "characters_to_list", 2),
+        ("unicode", "characters_to_binary", 2),
         ("erlang", "list_to_integer", 2),
         ("erlang", "hd", 0),
         ("erlang", "hd", 2),
@@ -745,7 +749,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(ADMITTED.len(), 64);
+    assert_eq!(ADMITTED.len(), 70);
 }
 
 /// `ARG_ADMITTED`: `arg_row_from` walks exactly the rows of a name in table order; no row's name
@@ -2143,6 +2147,12 @@ fn rt_entries_invariants() {
         ("lists", "keymember", 3),
         ("erlang", "binary_to_list", 1),
         ("erlang", "list_to_binary", 1),
+        ("erlang", "rem", 2),
+        ("erlang", "iolist_to_binary", 1),
+        ("erlang", "integer_to_list", 2),
+        ("maps", "keys", 1),
+        ("maps", "from_list", 1),
+        ("lists", "keysearch", 3),
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();

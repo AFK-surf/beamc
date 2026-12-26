@@ -49,13 +49,14 @@ cutdynnone cut rt.ApplyMfa
 cutalloc cut rt.GcAlloc,thunk.applyMfaPacked
 cutyield cut thunk.bifDirect,thunk.applyMfaPacked
 cutint cut thunk.bifDirect,thunk.applyMfaPacked
+cutmap cut thunk.bifDirect,thunk.applyMfaPacked
 cutlate cut thunk.bifDirect"
 certified() { # driver, build, program, output
   local switch=(); [ "$2" = cut ] && switch=(--cut-switch)
   env -i PATH=/usr/bin:/bin HOME="$HOME" "$out/beamc-$1" --certified "${switch[@]}" --target x86_64-linux --emit exe \
     --runtime "$rt" --entry "$3:main/0" -o "$4" "$out/wd/$3.beam"
 }
-erlc -o "$out/wd" "$here"/{cutrows,cutpacked,cutbif,cutraise,cutret,cutheap,cutdeep,cutexit,cutbad,cutcmp,cutord,cuttry,cutfun,cutdyn,cutdynbad,cutdynundef,cutdynexit,cutdynname,cutdynnone,cutalloc,cutyield,cutint,cutlate,cutnot}.erl "$here/cuthd.S" || die "erlc"
+erlc -o "$out/wd" "$here"/{cutrows,cutpacked,cutbif,cutraise,cutret,cutheap,cutdeep,cutexit,cutbad,cutcmp,cutord,cuttry,cutfun,cutdyn,cutdynbad,cutdynundef,cutdynexit,cutdynname,cutdynnone,cutalloc,cutyield,cutint,cutmap,cutlate,cutnot}.erl "$here/cuthd.S" || die "erlc"
 "$out/beamc-cert" --target x86_64-linux --emit exe --keep-symbols --runtime "$target/machev-dw/runtime/libbeamrt.a" --entry cutrows:main/0 \
   -o "$out/dw.exe" "$out/wd/cutrows.beam" > "$out/dw-build.log" 2>&1 || { tail -5 "$out/dw-build.log"; die "debug-info build failed"; }
 LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; die "layout.py failed"; }
