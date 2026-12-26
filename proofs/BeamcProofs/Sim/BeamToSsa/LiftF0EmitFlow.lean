@@ -1,11 +1,10 @@
-import BeamcProofs.Sim.BeamToSsa.LiftF0EmitData
-import BeamcProofs.Sim.BeamToSsa.LiftHandlerStack
+import BeamcProofs.Sim.BeamToSsa.LiftF0EmitBif
 
 /-! The lifter's emitters on the comparisons, `trim` and the opcodes that raise `error`: every row is
 an F0 row whatever the operands are, so `EmitOk` holds for any operand shape. With the tuple, list
-and type-test opcodes (`LiftF0EmitData.lean`) this is `emits_wide`, and with the admission table's
-cases (`emits_all`) the dispatcher on every instruction the certified build accepts
-(`lift_instr_f0`). -/
+and type-test opcodes (`LiftF0EmitData.lean`) and the BIF instructions (`LiftF0EmitBif.lean`) this is
+`emits_wide`, and with the admission table's cases (`emits_all`) the dispatcher on every instruction
+the certified build accepts (`lift_instr_f0`). -/
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
@@ -228,7 +227,7 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   simp only [wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   iterate 15 exact emit_typeTest (by simp [typeTestOps])
   · rw [show (58#u16 : U16).val = 58 by simp]; exact emit_testArity
   · rw [show (159#u16 : U16).val = 159 by simp]; exact emit_isTaggedTuple
@@ -244,6 +243,8 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   · rw [show (73#u16 : U16).val = 73 by simp]; exact emit_ifEnd
   · exact emit_tagged (.inr (.inl rfl))
   · exact emit_tagged (.inr (.inr rfl))
+  · rw [show (9#u16 : U16).val = 9 by simp]; exact emit_bif0
+  iterate 6 exact emit_bif_wide (by simp [namedBifOps])
 
 /-- One accepted instruction keeps the rows good and the frame. A raise may be in any
 block (`F0TermOk`), so `raiseAt` is not needed by any opcode. -/
