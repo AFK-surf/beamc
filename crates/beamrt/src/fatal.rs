@@ -172,6 +172,24 @@ pub fn stack_too_low(lo: usize) -> ! {
     unsafe { libc::_exit(EXIT_OUT_OF_MEMORY) }
 }
 
+/// Ends the runtime instance: the OS refused to spawn a runtime worker thread (e.g. `EAGAIN`
+/// or `ENOMEM` when starting a dirty scheduler pool lazily on first use). Like
+/// [`out_of_memory`], this is OS resource exhaustion, not a runtime invariant bug.
+#[cfg(not(target_arch = "wasm32"))]
+#[cold]
+#[inline(never)]
+pub fn thread_spawn_failed(name: &str) -> ! {
+    if enter() {
+        let mut line = Line::new();
+        line.push(b"beamrt: fatal: out of memory: cannot spawn ");
+        line.push(name.as_bytes());
+        line.push_end(b" thread\n");
+        report(line.as_bytes(), End::Exit(EXIT_OUT_OF_MEMORY));
+    }
+    // SAFETY: `_exit` ends the process at once; nothing runs after it.
+    unsafe { libc::_exit(EXIT_OUT_OF_MEMORY) }
+}
+
 /// The line before the abort of a process that overflowed its stack reservation
 /// (`scheduler::check_stack_overflow`), written to file descriptor 2 directly ([`report`])
 /// rather than through `std`'s stderr, which a test harness captures and loses on abort.

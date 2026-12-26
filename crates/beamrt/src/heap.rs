@@ -75,12 +75,369 @@ const SMALL_POOL_MAX_WORDS: usize = 32 * 1024;
 // The small pool also reuses size-classed blocks for short-lived fragments.
 const FRAG_POOL_MAX_WORDS: usize = 256;
 
+/// Small-block slab allocator + medium-block carrier placement (Unix, non-Miri):
+///
+/// * `small_class` allocations up to [`SMALL_SLAB_MAX_WORDS`] (1,597 words: all 13 fragment
+///   classes `4..=256` + first 5 heap ladder sizes `233..=1597`) are carved from 64 KiB-aligned
+///   slabs managed per `(shard, size_class)` (`SLAB_CLASSES`, 8 shards indexed by scheduler)
+///   and backed by 2 MiB-aligned anonymous carriers (`memory::alloc_small_slab`), eliminating
+///   both glibc's per-page `mprotect(4096)` storm and cross-scheduler slab lock contention
+///   while keeping `BlockAllocation` (16 B), `MbufHeader` (24 B), and `OwnedTerm` (16 B)
+///   unchanged.
+/// * Larger small-ladder sizes (`2584..=10946` words, 20–85 KiB) are placed in the runtime's
+///   1 MiB page-granularity `carrier::Carriers` (`memory::binary_carriers()`), storing a
+///   16-byte [`CarrierTag`] in the trailing page slack right after the `words` payload so
+///   `BlockAllocation` and `MbufHeader` stay unchanged and 100k medium heaps pack into ~2,400
+///   mappings (well below Linux's default `vm.max_map_count` of 65,530).
+///
+/// # Small-slab invariants & fragmentation bound
+///
+/// 1. Every slab starts with a 64-byte [`SlabHeader`] (`SMALL_SLAB_HDR_WORDS = 8`, storing its
+///    immutable `cls` and `shard`); slots are placed at `8 * (SMALL_SLAB_HDR_WORDS + i * stride)`
+///    where `stride` is `words` for fragment classes and `words.next_multiple_of(8)` (64-byte
+///    cache-line aligned) for heap-ladder classes (`233..=1597` words), so every slot is
+///    disjoint from every other live allocation and adjacent process heaps never share a
+///    64-byte cache line.
+/// 2. Freed slots are pushed onto their slab's intrusive LIFO freelist (every slot is at least
+///    4 words = 32 bytes >= `size_of::<*mut u8>()`) and the slab is linked at the head of its
+///    owning shard's `partial` list. Subsequent allocations on that shard always allocate from
+///    an existing partial slab before requesting a new 64 KiB slab from the 2 MiB carrier pool.
+/// 3. A slab whose `live` count drops to 0 is unlinked from `partial` and released outside
+///    the shard lock to `memory::free_small_slab`, which keeps up to
+///    `memory::SPARE_SLAB_CAP` (64 slabs = 4 MiB globally) warm for zero-fault LIFO reuse and
+///    releases physical pages of overflow slabs with `MADV_DONTNEED`/`MADV_FREE` without
+///    splitting the 2 MiB carrier VMA. Whole 2 MiB carriers are `munmap`ped once completely
+///    empty beyond the 2-carrier spare budget. `alloc_info::carrier_new`/`carrier_drop`
+///    accounts whole 64 KiB slabs when they enter and leave active class use.
+/// 4. Fragmentation & VMA-count bound: one live block keeps its 64 KiB slab resident, so in
+///    the worst case (every live block alone in its own slab) resident slab memory is at most
+///    `live_blocks * SMALL_SLAB_BYTES + memory::SPARE_SLAB_CAP * SMALL_SLAB_BYTES` (plus at
+///    most 1 partial slab per active `(shard, class)`). Because 32 slabs share one 2 MiB VMA
+///    and freed slabs are released via `madvise` rather than per-slab `munmap`, VMA usage is
+///    1 VMA per 2 MiB (nearly 128 GiB when carriers are full under Linux's default
+///    `vm.max_map_count` of 65,530; less when carriers are sparse or alongside other mappings).
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const SMALL_SLAB_BYTES: usize = memory::SMALL_SLAB_BYTES;
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const SMALL_SLAB_MASK: usize = SMALL_SLAB_BYTES - 1;
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const SMALL_SLAB_WORDS: usize = SMALL_SLAB_BYTES / 8;
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const SMALL_SLAB_HDR_WORDS: usize = 8; // 64 bytes: keeps 8/16-word blocks 64 B-aligned.
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const SMALL_SLAB_MAX_WORDS: usize = 1597;
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const SLAB_SHARDS: usize = 8;
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const CARRIER_TAG_WORDS: usize = 2;
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const _: () = assert!(SLAB_SHARDS <= u8::MAX as usize && SLAB_SHARDS.is_power_of_two());
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const _: () = assert!(SMALL_CLASSES <= u8::MAX as usize);
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[repr(C)]
+struct CarrierTag {
+    shard: u32,
+    slot: u32,
+    bytes: usize,
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const _: () = assert!(core::mem::size_of::<CarrierTag>() == CARRIER_TAG_WORDS * 8);
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[repr(C, align(64))]
+struct SlabHeader {
+    cap: usize,
+    live: usize,
+    bump: usize,
+    free_head: *mut u8,
+    prev: *mut SlabHeader,
+    next: *mut SlabHeader,
+    cls: u8,
+    shard: u8,
+    in_partial: bool,
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+const _: () = assert!(core::mem::size_of::<SlabHeader>() == SMALL_SLAB_HDR_WORDS * 8);
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+fn small_slab_class(words: usize) -> Option<usize> {
+    if words <= SMALL_SLAB_MAX_WORDS {
+        small_class(words)
+    } else {
+        None
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+fn is_carrier_class(words: usize) -> bool {
+    words > SMALL_SLAB_MAX_WORDS && small_class(words).is_some()
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+struct SlabClass {
+    partial_head: *mut SlabHeader,
+    #[cfg(test)]
+    live_slabs: usize,
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+unsafe impl Send for SlabClass {}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+impl SlabClass {
+    const fn new() -> Self {
+        Self {
+            partial_head: core::ptr::null_mut(),
+            #[cfg(test)]
+            live_slabs: 0,
+        }
+    }
+
+    #[inline]
+    unsafe fn push_partial(&mut self, slab: *mut SlabHeader) {
+        debug_assert!(!(*slab).in_partial);
+        let head = self.partial_head;
+        (*slab).prev = core::ptr::null_mut();
+        (*slab).next = head;
+        if !head.is_null() {
+            (*head).prev = slab;
+        }
+        self.partial_head = slab;
+        (*slab).in_partial = true;
+    }
+
+    #[inline]
+    unsafe fn unlink_partial(&mut self, slab: *mut SlabHeader) {
+        debug_assert!((*slab).in_partial);
+        let prev = (*slab).prev;
+        let next = (*slab).next;
+        if !prev.is_null() {
+            (*prev).next = next;
+        } else {
+            self.partial_head = next;
+        }
+        if !next.is_null() {
+            (*next).prev = prev;
+        }
+        (*slab).prev = core::ptr::null_mut();
+        (*slab).next = core::ptr::null_mut();
+        (*slab).in_partial = false;
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[repr(align(64))]
+struct SlabClassSlot(Mutex<SlabClass>);
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+impl SlabClassSlot {
+    const fn new() -> Self {
+        Self(Mutex::new(SlabClass::new()))
+    }
+
+    #[inline]
+    fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, SlabClass>> {
+        self.0.lock()
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+static SLAB_CLASSES: [[SlabClassSlot; SMALL_CLASSES]; SLAB_SHARDS] =
+    [const { [const { SlabClassSlot::new() }; SMALL_CLASSES] }; SLAB_SHARDS];
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+fn slab_shard() -> usize {
+    let idx = memory::carrier_shard();
+    if idx != usize::MAX {
+        return idx & (SLAB_SHARDS - 1);
+    }
+    thread_local! {
+        static FALLBACK_SHARD: usize = {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            NEXT.fetch_add(1, Ordering::Relaxed) & (SLAB_SHARDS - 1)
+        };
+    }
+    FALLBACK_SHARD.with(|&s| s)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+const fn slab_slot_stride(cls: usize, words: usize) -> usize {
+    if cls >= SMALL_FRAG_CLASSES {
+        words.next_multiple_of(8)
+    } else {
+        words
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+fn alloc_from_slab(cls: usize, words: usize) -> Option<*mut u64> {
+    let stride = slab_slot_stride(cls, words);
+    let shard = slab_shard();
+    {
+        let mut sc = SLAB_CLASSES[shard][cls]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let slab = sc.partial_head;
+        if !slab.is_null() {
+            // SAFETY: `slab` is live and uniquely synchronized by `SLAB_CLASSES[shard][cls]`.
+            unsafe {
+                let ptr = if !(*slab).free_head.is_null() {
+                    let slot = (*slab).free_head;
+                    (*slab).free_head = slot.cast::<*mut u8>().read();
+                    slot.cast::<u64>()
+                } else {
+                    let idx = (*slab).bump;
+                    debug_assert!(idx < (*slab).cap);
+                    (*slab).bump = idx + 1;
+                    slab.cast::<u64>().add(SMALL_SLAB_HDR_WORDS + idx * stride)
+                };
+                (*slab).live += 1;
+                if (*slab).live == (*slab).cap {
+                    sc.unlink_partial(slab);
+                }
+                return Some(ptr);
+            }
+        }
+    }
+    let raw = memory::alloc_small_slab()?;
+    crate::alloc_info::carrier_new(SMALL_SLAB_BYTES, true);
+    let slab = raw.cast::<SlabHeader>();
+    let cap = (SMALL_SLAB_WORDS - SMALL_SLAB_HDR_WORDS) / stride;
+    debug_assert!(cap >= 1);
+    // SAFETY: `raw` is a fresh `SMALL_SLAB_BYTES`-aligned mapping of `SMALL_SLAB_WORDS` words.
+    let first = unsafe {
+        slab.write(SlabHeader {
+            cap,
+            live: 1,
+            bump: 1,
+            free_head: core::ptr::null_mut(),
+            prev: core::ptr::null_mut(),
+            next: core::ptr::null_mut(),
+            cls: cls as u8,
+            shard: shard as u8,
+            in_partial: false,
+        });
+        raw.cast::<u64>().add(SMALL_SLAB_HDR_WORDS)
+    };
+    {
+        let mut sc = SLAB_CLASSES[shard][cls]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        {
+            sc.live_slabs += 1;
+        }
+        if cap > 1 {
+            // SAFETY: `slab` is initialized and not yet in `partial`.
+            unsafe { sc.push_partial(slab) };
+        }
+    }
+    Some(first)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+unsafe fn free_to_slab(ptr: *mut u64) {
+    let slab = ((ptr as usize) & !SMALL_SLAB_MASK) as *mut SlabHeader;
+    // `cls` and `shard` are immutable for the lifetime of the slab.
+    let cls = (*slab).cls as usize;
+    let shard = (*slab).shard as usize;
+    let empty = {
+        let mut sc = SLAB_CLASSES[shard][cls]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        debug_assert!((*slab).live > 0);
+        (*slab).live -= 1;
+        if (*slab).live == 0 {
+            if (*slab).in_partial {
+                sc.unlink_partial(slab);
+            }
+            #[cfg(test)]
+            {
+                sc.live_slabs -= 1;
+            }
+            true
+        } else {
+            let slot = ptr.cast::<u8>();
+            slot.cast::<*mut u8>().write((*slab).free_head);
+            (*slab).free_head = slot;
+            if !(*slab).in_partial {
+                sc.push_partial(slab);
+            }
+            false
+        }
+    };
+    if empty {
+        crate::alloc_info::carrier_drop(SMALL_SLAB_BYTES, true);
+        memory::free_small_slab(slab as *mut u8);
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+fn alloc_from_carrier(words: usize) -> Option<*mut u64> {
+    let total_bytes = words.checked_add(CARRIER_TAG_WORDS)?.checked_mul(8)?;
+    let run = memory::binary_carriers().alloc(memory::carrier_shard(), total_bytes)?;
+    let ptr = run.ptr.cast::<u64>();
+    // SAFETY: `run.bytes >= (words + CARRIER_TAG_WORDS) * 8` and `ptr` is page-aligned, so
+    // `ptr.add(words)` is 8-byte aligned and holds `CarrierTag` outside the `[0, words)` payload.
+    unsafe {
+        ptr.add(words).cast::<CarrierTag>().write(CarrierTag {
+            shard: run.shard,
+            slot: run.slot,
+            bytes: run.bytes,
+        });
+    }
+    crate::alloc_info::carrier_new(run.bytes, true);
+    Some(ptr)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+unsafe fn free_to_carrier(ptr: *mut u64, words: usize) {
+    let tag = ptr.add(words).cast::<CarrierTag>().read();
+    crate::alloc_info::carrier_drop(tag.bytes, true);
+    memory::binary_carriers().free(crate::carrier::Run {
+        ptr: ptr.cast::<u8>(),
+        bytes: tag.bytes,
+        shard: tag.shard,
+        slot: tag.slot,
+    });
+}
+
 impl BlockAllocation {
     fn new(words: usize) -> Self {
         let layout = Layout::array::<u64>(words).expect("heap block too large");
-        let mapped = !cfg!(target_arch = "wasm32") && words >= POOL_MIN_WORDS;
-        let ptr = memory::alloc_block(layout, mapped);
-        crate::alloc_info::carrier_new(words * 8, mapped);
+        #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+        let ptr = if let Some(cls) = small_slab_class(words) {
+            alloc_from_slab(cls, words)
+                .unwrap_or_else(|| crate::fatal::out_of_memory(layout.size()))
+        } else if is_carrier_class(words) {
+            alloc_from_carrier(words)
+                .unwrap_or_else(|| crate::fatal::out_of_memory(layout.size()))
+        } else {
+            let mapped = words >= POOL_MIN_WORDS;
+            let ptr = memory::alloc_block(layout, mapped);
+            crate::alloc_info::carrier_new(words * 8, mapped);
+            ptr
+        };
+        #[cfg(any(target_arch = "wasm32", miri))]
+        let ptr = {
+            let mapped = !cfg!(target_arch = "wasm32") && words >= POOL_MIN_WORDS;
+            let ptr = memory::alloc_block(layout, mapped);
+            crate::alloc_info::carrier_new(words * 8, mapped);
+            ptr
+        };
         Self { ptr, words }
     }
 
@@ -88,22 +445,54 @@ impl BlockAllocation {
     /// the instance: the collector then tries an exact-size space).
     fn try_new(words: usize) -> Option<Self> {
         let layout = Layout::array::<u64>(words).ok()?;
-        let mapped = !cfg!(target_arch = "wasm32") && words >= POOL_MIN_WORDS;
-        let ptr = memory::try_alloc_block(layout, mapped);
-        if ptr.is_null() {
-            return None;
-        }
-        crate::alloc_info::carrier_new(words * 8, mapped);
+        #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+        let ptr = if let Some(cls) = small_slab_class(words) {
+            alloc_from_slab(cls, words)?
+        } else if is_carrier_class(words) {
+            alloc_from_carrier(words)?
+        } else {
+            let mapped = words >= POOL_MIN_WORDS;
+            let ptr = memory::try_alloc_block(layout, mapped);
+            if ptr.is_null() {
+                return None;
+            }
+            crate::alloc_info::carrier_new(words * 8, mapped);
+            ptr
+        };
+        #[cfg(any(target_arch = "wasm32", miri))]
+        let ptr = {
+            let mapped = !cfg!(target_arch = "wasm32") && words >= POOL_MIN_WORDS;
+            let ptr = memory::try_alloc_block(layout, mapped);
+            if ptr.is_null() {
+                return None;
+            }
+            crate::alloc_info::carrier_new(words * 8, mapped);
+            ptr
+        };
         Some(Self { ptr, words })
     }
 }
 
 impl Drop for BlockAllocation {
     fn drop(&mut self) {
-        let mapped = !cfg!(target_arch = "wasm32") && self.words >= POOL_MIN_WORDS;
-        if self.words != 0 {
-            crate::alloc_info::carrier_drop(self.words * 8, mapped);
+        if self.words == 0 {
+            return;
         }
+        #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+        if small_slab_class(self.words).is_some() {
+            // SAFETY: every `small_slab_class` allocation came from a `SMALL_SLAB_BYTES`-aligned
+            // slab whose `SlabHeader` lives at offset 0.
+            unsafe { free_to_slab(self.ptr) };
+            return;
+        }
+        #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+        if is_carrier_class(self.words) {
+            // SAFETY: every `is_carrier_class` allocation came from `alloc_from_carrier(self.words)`.
+            unsafe { free_to_carrier(self.ptr, self.words) };
+            return;
+        }
+        let mapped = !cfg!(target_arch = "wasm32") && self.words >= POOL_MIN_WORDS;
+        crate::alloc_info::carrier_drop(self.words * 8, mapped);
         let layout = Layout::array::<u64>(self.words).expect("layout");
         // SAFETY: this allocation uniquely owns the buffer created with this layout.
         unsafe { memory::free_block(self.ptr, layout, mapped) };
@@ -4557,5 +4946,223 @@ mod tests {
         let frag14 = HeapFrag::with_capacity(14);
         let slab_words = if header_words == 2 { 16 } else { 20 };
         assert_eq!(frag14.allocated_bytes(), slab_words * 8);
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+    #[test]
+    fn small_slab_allocations_are_aligned_and_reclaim_cross_thread() {
+        struct RawAllocs(Vec<BlockAllocation>);
+        unsafe impl Send for RawAllocs {}
+        // Allocate enough 12-word (96 B) and 233-word blocks on a fresh thread to span
+        // multiple 64 KiB slabs, write distinct markers, then drop them on another thread
+        // so cross-thread `BlockAllocation::drop` exercises exact slab refcounting, freelist
+        // reclamation, and slab release.
+        for &(words, count) in &[(12usize, 1600usize), (233, 400), (2584, 8)] {
+            let made = std::thread::spawn(move || {
+                let mut v = Vec::with_capacity(count);
+                for i in 0..count {
+                    let b = BlockAllocation::new(words);
+                    assert_eq!(b.words, words);
+                    if words <= SMALL_SLAB_MAX_WORDS {
+                        let off = (b.ptr as usize) & SMALL_SLAB_MASK;
+                        assert!(off >= SMALL_SLAB_HDR_WORDS * 8);
+                        assert!(off + words * 8 <= SMALL_SLAB_BYTES);
+                    }
+                    unsafe {
+                        b.ptr.write(i as u64);
+                        b.ptr.add(words - 1).write((i as u64) ^ 0x55aa);
+                    }
+                    v.push(b);
+                }
+                RawAllocs(v)
+            })
+            .join()
+            .unwrap();
+            std::thread::spawn(move || {
+                for (i, b) in made.0.iter().enumerate() {
+                    unsafe {
+                        assert_eq!(b.ptr.read(), i as u64);
+                        assert_eq!(b.ptr.add(words - 1).read(), (i as u64) ^ 0x55aa);
+                    }
+                }
+                drop(made);
+            })
+            .join()
+            .unwrap();
+        }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+    fn total_live_slabs(cls: usize) -> usize {
+        SLAB_CLASSES
+            .iter()
+            .map(|shard| shard[cls].lock().unwrap_or_else(|e| e.into_inner()).live_slabs)
+            .sum()
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+    #[test]
+    fn small_slab_reuses_freed_slots_under_one_percent_survival() {
+        // Multi-round churn keeping 1% of allocations alive per round (replacing previous
+        // survivors so total live count stays constant): freed slots in partial slabs must be
+        // reused rather than mapping new slabs every round.
+        for &(words, batch, stride) in &[(12usize, 4_000usize, 100usize), (233, 1_000, 33)] {
+            let cls = small_slab_class(words).unwrap();
+            let before = total_live_slabs(cls);
+            let mut survivors: Vec<BlockAllocation> = Vec::new();
+            let mut after_r1 = 0usize;
+            let mut peak_after_r1 = 0usize;
+            for round in 0..8 {
+                let mut cur = Vec::with_capacity(batch);
+                for _ in 0..batch {
+                    cur.push(BlockAllocation::new(words));
+                }
+                let mut next_surv = Vec::with_capacity(batch / stride + 1);
+                for (i, b) in cur.into_iter().enumerate() {
+                    if i % stride == 0 {
+                        next_surv.push(b);
+                    }
+                }
+                survivors = next_surv;
+                let live_now = total_live_slabs(cls).saturating_sub(before);
+                if round == 0 {
+                    after_r1 = live_now;
+                } else {
+                    peak_after_r1 = peak_after_r1.max(live_now);
+                }
+            }
+            // Round 1 fills at most `ceil(batch / cap)` slabs; rounds 2..8 reuse freed slots
+            // in those slabs instead of growing linearly with round count (8x would fail).
+            assert!(
+                peak_after_r1 <= after_r1 + 4,
+                "words={words}: slab count grew across churn rounds (r1={after_r1}, peak={peak_after_r1})"
+            );
+            drop(survivors);
+            let after_drop = total_live_slabs(cls);
+            assert!(
+                after_drop <= before + 2,
+                "words={words}: empty slabs leaked (before={before}, after={after_drop})"
+            );
+        }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+    #[test]
+    fn small_slab_carriers_pack_into_2mib_vmas_and_reclaim_concurrently() {
+        // 4 concurrent threads allocating 2,000 x 233-word blocks each (~15 MiB total, ~240
+        // slabs = ~8 carriers at peak) with a barrier at peak live occupancy: slabs must pack
+        // into 2 MiB carriers (~32 slabs/carrier) rather than per-slab VMAs, peak carriers
+        // must exceed `SPARE_CARRIER_CAP`, and empty carriers must unmap once freed.
+        let carriers_before = memory::slab_carrier_count();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(5));
+        let handles: Vec<_> = (0..4)
+            .map(|tid| {
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let mut live: Vec<Option<BlockAllocation>> = (0..2_000)
+                        .map(|i| {
+                            let b = BlockAllocation::new(233);
+                            unsafe {
+                                b.ptr.write(((tid as u64) << 32) | (i as u64));
+                            }
+                            Some(b)
+                        })
+                        .collect();
+                    // Hold peak allocation while the main thread measures packed carrier count.
+                    barrier.wait();
+                    barrier.wait();
+                    for i in (0..live.len()).step_by(2) {
+                        live[i] = None;
+                    }
+                    for (i, slot) in live.iter().enumerate() {
+                        if let Some(b) = slot {
+                            unsafe {
+                                assert_eq!(b.ptr.read(), ((tid as u64) << 32) | (i as u64));
+                            }
+                        }
+                    }
+                    drop(live);
+                })
+            })
+            .collect();
+        barrier.wait();
+        let carriers_peak = memory::slab_carrier_count();
+        barrier.wait();
+        for h in handles {
+            h.join().unwrap();
+        }
+        // ~240 slabs pack into ~8 carriers (32 slabs/carrier); allow headroom for concurrent
+        // tests and shard partial slabs, while proving both packing (<< 240 VMAs) and growth
+        // above `SPARE_CARRIER_CAP` so reclaim below actually unmaps carriers.
+        assert!(
+            carriers_peak >= carriers_before + memory::SPARE_CARRIER_CAP + 2,
+            "peak carriers did not exceed SPARE_CARRIER_CAP: before={carriers_before}, peak={carriers_peak}"
+        );
+        assert!(
+            carriers_peak <= carriers_before + 16,
+            "~240 slabs failed to pack into 2 MiB carriers: before={carriers_before}, peak={carriers_peak}"
+        );
+        let carriers_after = memory::slab_carrier_count();
+        assert!(
+            carriers_after + 2 <= carriers_peak,
+            "2 MiB slab carriers did not unmap after drop: before={carriers_before}, peak={carriers_peak}, after={carriers_after}"
+        );
+        // Allow small headroom for carriers pinned by concurrent `cargo test` processes; exact
+        // `SPARE_CARRIER_CAP` accounting is verified deterministically by `slab_pool_tests`.
+        assert!(
+            carriers_after <= carriers_before + memory::SPARE_CARRIER_CAP + 4,
+            "2 MiB slab carriers leaked: before={carriers_before}, peak={carriers_peak}, after={carriers_after}"
+        );
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+    #[test]
+    fn medium_heap_blocks_pack_into_carriers_without_vma_explosion() {
+        // 2,584-word blocks (24 KiB page-rounded) pack ~42 per 1 MiB carrier rather than
+        // creating one mmap VMA per block (which would hit vm.max_map_count).
+        let (carriers_before, _, _) = memory::binary_carriers().census();
+        let mut live: Vec<Option<BlockAllocation>> = (0..4_000)
+            .map(|_| Some(BlockAllocation::new(2584)))
+            .collect();
+        let (carriers_full, _, _) = memory::binary_carriers().census();
+        assert!(
+            carriers_full - carriers_before <= 160,
+            "4,000 x 2584-word blocks used {} carriers (expected ~96)",
+            carriers_full - carriers_before
+        );
+        // Drop every other block (worst-case interleaving), then reallocate 2,000 more.
+        for i in (0..live.len()).step_by(2) {
+            live[i] = None;
+        }
+        for i in (0..live.len()).step_by(2) {
+            let b = BlockAllocation::new(2584);
+            unsafe {
+                b.ptr.write(i as u64);
+                b.ptr.add(2583).write((i as u64) ^ 0xaa55);
+            }
+            live[i] = Some(b);
+        }
+        let (carriers_reused, _, _) = memory::binary_carriers().census();
+        assert!(
+            carriers_reused - carriers_before <= 180,
+            "interleaved churn inflated carriers to {} (expected reuse near {})",
+            carriers_reused - carriers_before,
+            carriers_full - carriers_before
+        );
+        for (i, slot) in live.iter().enumerate() {
+            if i % 2 == 0 {
+                let b = slot.as_ref().unwrap();
+                unsafe {
+                    assert_eq!(b.ptr.read(), i as u64);
+                    assert_eq!(b.ptr.add(2583).read(), (i as u64) ^ 0xaa55);
+                }
+            }
+        }
+        drop(live);
+        let (carriers_after, _, _) = memory::binary_carriers().census();
+        assert!(
+            carriers_after <= carriers_before + 4,
+            "medium carrier blocks leaked: before={carriers_before}, after={carriers_after}"
+        );
     }
 }

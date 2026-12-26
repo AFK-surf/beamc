@@ -830,7 +830,8 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("gc.rs", "CODE", InWorld("gc.rs:CODE_GEN")),
     ("gc.rs", "CODE_SNAPSHOT STACK_MAP_CACHE", CACHE),
     ("gc.rs", "GC_MAJOR GC_MINOR GC_WORDS_COPIED GC_WORDS_RECLAIMED", Inside("statistics(garbage_collection) alone tells")),
-    ("heap.rs", "BLOCK_POOL SHARED_BLOCKS SHARED_BLOCKS_COUNT SMALL_DEPOT", MEMORY),
+    ("heap.rs", "BLOCK_POOL SHARED_BLOCKS SHARED_BLOCKS_COUNT SLAB_CLASSES SMALL_DEPOT", MEMORY),
+    ("heap.rs", "FALLBACK_SHARD NEXT", CACHE),
     (
         "heap.rs",
         "INLINE_LITERALS LITERALS LITERAL_BYTES LITERAL_MAX LITERAL_MIN LITERAL_WRITER UNORDERED_LITERAL_MAX UNORDERED_LITERAL_MIN",
@@ -895,7 +896,7 @@ const STATICS: &[(&str, &str, Static)] = &[
     ("stdio.rs", "CURRENT_USER", WORD),
     ("stdio.rs", "STANDARD_ERROR USER", FIXED),
     ("sys/unix/fd.rs", "ONCE", FIXED),
-    ("sys/unix/memory.rs", "CARRIERS", MEMORY),
+    ("sys/unix/memory.rs", "CARRIERS SLAB_POOL", MEMORY),
     ("system_logger.rs", "TARGET", WORD),
     ("trace.rs", "SEQ_GENERATION SEQ_TRACER TIMESTAMP_SEQUENCE", WORD),
     ("trace.rs", "SESSIONS", InWorld("trace_sessions")),
@@ -1003,7 +1004,7 @@ fn local_funs_are_built_only_where_listed() {
 /// Where the runtime ends the whole instance by itself, how often a file does it so, and when: META-RT's list of what
 /// `abi.failStopAt` marks. A panic is one more way (`fatal::panicked`, the hook of every program).
 const ENDS: &[(&str, &str, usize, &str)] = &[
-    ("fatal.rs", "libc::_exit(", 5, "no memory, no unmapping, a stack mapped too low; a call, or a local fun, a certified image does not admit; its line waits over a second"),
+    ("fatal.rs", "libc::_exit(", 6, "no memory, no unmapping, a stack mapped too low, a worker thread the OS would not spawn; a call, or a local fun, a certified image does not admit; its line waits over a second"),
     ("fatal.rs", "std::process::abort(", 3, "a collection that left too little room; a panic; its line waits over a second"),
     ("bif.rs", "std::process::exit(", 2, "erlang:halt/2"),
     ("bif.rs", "std::process::abort(", 1, "erlang:halt/2 with abort"),
@@ -1476,10 +1477,12 @@ fn a_call_that_does_not_collect_keeps_the_heap() {
             assert!(lost[0].starts_with(what), "{what}: {lost:?}");
         }
         assert_eq!(HeapParts::now(p).lost_since(&whole), [""; 0]);
-        let limit = p.ctx.heap_limit();
-        p.ctx.set_heap_limit(usize::MAX as *mut u64);
-        assert!(!whole.overlaps(p).is_empty());
-        p.ctx.set_heap_limit(limit);
+        // Verify `overlaps` detects an overlap with the young heap regardless of address order.
+        let mut bad = HeapParts::now(p);
+        bad.words.push(("overlap probe", p.heap.young.start() as usize, vec![0]));
+        let overlap = bad.overlaps(p);
+        assert_eq!(overlap.len(), 1, "{overlap:?}");
+        assert!(overlap[0].contains(" over "), "{overlap:?}");
         // A literal area, apart from all of them, for the calls below.
         static AREA: [u64; 4] = [0; 4];
         heap::register_literal_area(AREA.as_ptr() as usize, 32);

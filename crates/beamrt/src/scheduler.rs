@@ -484,12 +484,6 @@ pub fn start(#[cfg_attr(target_arch = "wasm32", allow(unused_variables))] config
                 .expect("spawn scheduler thread");
             let _ = rt.schedulers[i].thread.set(h.thread().clone());
         }
-        for i in 0..rt.config.dirty_cpu {
-            spawn_dirty_thread(false, i);
-        }
-        for i in 0..rt.config.dirty_io {
-            spawn_dirty_thread(true, i);
-        }
     }
     rt
 }
@@ -2894,6 +2888,7 @@ pub struct DirtyPool {
     /// Capped at `in_flight` so a single dirty job never keeps multiple schedulers spinning.
     pub(crate) handoff_spinners: crate::pad::CachePadded<AtomicUsize>,
     pub(crate) wall_time: Vec<crate::scheduler_diag::WallTime>,
+    started: std::sync::Once,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2907,7 +2902,16 @@ impl DirtyPool {
             last_push_ns: AtomicU64::new(0),
             handoff_spinners: crate::pad::CachePadded::new(AtomicUsize::new(0)),
             wall_time: (0..threads).map(|_| Default::default()).collect(),
+            started: std::sync::Once::new(),
         }
+    }
+
+    fn ensure_started(&self) {
+        self.started.call_once(|| {
+            for i in 0..self.wall_time.len() {
+                spawn_dirty_thread(self.io, i);
+            }
+        });
     }
     fn push(&self, pr: ProcRef, now_ns: u64) {
         self.last_push_ns.store(now_ns, Ordering::Relaxed);
@@ -2955,6 +2959,7 @@ impl Drop for InFlightGuard<'_> {
 fn enqueue_dirty_process(pr: ProcRef, io: bool) {
     let rt = runtime();
     let pool = if io { &rt.dirty_io } else { &rt.dirty_cpu };
+    pool.ensure_started();
     pool.push(pr, rt.now_ns());
 }
 
@@ -2989,7 +2994,13 @@ fn spawn_dirty_thread(io: bool, i: usize) {
                 pool.wall_time[i].end();
             }
         })
-        .expect("spawn dirty scheduler");
+        .unwrap_or_else(|_| {
+            crate::fatal::thread_spawn_failed(if io {
+                "dirty-io scheduler"
+            } else {
+                "dirty-cpu scheduler"
+            })
+        });
 }
 
 /// Implementation detail of [`run_dirty`]: executes the pending dirty call (on the dirty
