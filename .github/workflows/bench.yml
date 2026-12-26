@@ -11,8 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {mode: t10, sha: acd164e7b593f6ecd0c4783cbeb8f53dee068144}
-          - {mode: t101, sha: 201f8063e32c56b3d29b70069545e025644bf679}
+          - {mode: t10, sha: f5b791dea9638f0e24546f222a29aa46f5e9e1e0}
+          - {mode: t101, sha: 436bc224eddf4ab45e49bec2948102034399636f}
     env:
       V1B_MODE: ${{ matrix.mode }}
     steps:
