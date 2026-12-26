@@ -2109,10 +2109,14 @@ theorem proj_deallocate : ProjRefOk LiftAdmit.specDeallocate := by
 
 theorem proj_allocateHeap : ProjRefOk LiftAdmit.specAllocateHeap := by
   proj_start
-  obtain ⟨n, hp, k, h⟩ := shape
-  have e : lowerInstruction ctx pc ins = some [.exec (.gcSafepoint hp.val) [] []] := by
+  obtain ⟨n, heap, k, h⟩ := shape
+  obtain ⟨_, hshape⟩ := check_instr_operands_parts hops
+  obtain ⟨_, _, _, pheap, _⟩ := check_loader_shape_parts hshape
+  obtain ⟨w, need⟩ := Option.isSome_iff_exists.mp ((heap_need_ok_true pheap).1 op heap (by simp [h]))
+  have e : lowerInstruction ctx pc ins = Option.map (· :: [])
+      (do let w ← heapNeed heap; return FullBeam.Instr.exec (.gcSafepoint w) [] []) := by
     simp only [lowerInstruction, op, h]; rfl
-  simp [e]
+  simp [e, need]
 
 private theorem mapM_isSome_y {regs : List BeamArg} (h : ∀ r ∈ regs, (yRegister r).isSome) :
     (regs.mapM yRegister).isSome := by
