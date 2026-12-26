@@ -168,15 +168,15 @@ end Producer
 
 /-! ## The `.rtcall` step -/
 
-/-- **The runtime entry called at a `.rtcall` step, if neither `Yield` nor `GcAlloc`, is `MakeFun`**, in a program whose
-`CallRt`s are `Yield`, `GcAlloc`, `Raise`, `GrowStack`, `BifCmp` and `MakeFun`. -/
-theorem rt_makeFun {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
+/-- **The runtime entry called at a `.rtcall` step, if neither `Yield` nor `GcAlloc`, is `MakeFun` or `Prim`**, in a
+program whose `CallRt`s are `Yield`, `GcAlloc`, `Raise`, `GrowStack`, `BifCmp`, `MakeFun` and `Prim`. -/
+theorem rt_owed {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     {σt : BeamcProofs.Sim.MachEv.State World} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (A : RtAt P g pin σt ci y cl)
     (ops : ∀ f pc s sp, (P.X g).prog.opAt f pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim)
     {sym : beamc_core.mach.RtSym} {n : U32} (hop : cl.op = .CallRt sym n) (hY : sym ≠ .Yield)
-    (hG : sym ≠ .GcAlloc) : sym = .MakeFun := by
+    (hG : sym ≠ .GcAlloc) : sym = .MakeFun ∨ sym = .Prim := by
   obtain ⟨hs, a, b, imm, args, roots, ha, hk, -, nb⟩ := A.bar
   obtain ⟨-, _, _, _, hfn, hI, -⟩ := A.pos
   have hat : (P.X g).prog.opAt (P.X g).func cl.pos.val = some (.CallRt sym n) := by
@@ -184,7 +184,7 @@ theorem rt_makeFun {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin
     exact hop ▸ cl.atOp
   have eq := cl.eq
   rw [hop] at eq
-  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact absurd rfl hY
   · exact absurd rfl hG
   · exfalso
@@ -222,7 +222,8 @@ theorem rt_makeFun {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin
     rw [hk] at hk'
     injection hk' with e
     exact nb e
-  · rfl
+  · exact .inl rfl
+  · exact .inr rfl
 
 end Checker
 
