@@ -56,7 +56,7 @@ def translate(e):
     thunk is entered before it leaves the process's stack, so no `site` says otherwise."""
     pre, post = side(e["pre"]), side(e["post"])
     if e["callee"] == "rt.RecvWait" and post["rt"]["context_switches"] > pre["rt"]["context_switches"]:
-        post["rw"] = {"polls": [[0, 0, check.RW_BLOCK]]}  # it was switched out, so it blocked
+        post["rw"] = {"polls": [[0, check.RW_BLOCK, None]]}  # it was switched out, so it blocked
     if e["callee"] == "grow":
         # the prologue calls it by `mov x10, x30; bl`: the x30 the row keeps is the one it finds in x10
         pre["regs"]["x30"] = pre["regs"]["x10"]

@@ -592,11 +592,10 @@ def timeoutValue (runtime : Runtime World) : FullVal → Option (Option Nat)
   | _ => none
 
 /-- `wait_timeout` / `wait` (OTP 29.1.2 `beam_emu` `i_wait_timeout` + `wait`): arm the timer and
-suspend until a new message or the timeout. Messages already in the mailbox do not end the wait,
-whether examined or not: a `receive` with clauses only reaches it after `loop_rec` found no
-unexamined message, and a clauseless `receive after T` (`{label,L}. {wait_timeout,{f,L},T}`,
-`timer:sleep/1`) waits `T` whatever the mailbox holds (beamrt `recv_wait_body` with
-`ignore_msgs`). -/
+suspend until a new message or the timeout. A message is new when it came after the scan found no more
+or, where no such scan came before (a clauseless `receive after T`: `{label,L}. {wait_timeout,{f,L},T}`,
+`timer:sleep/1`), after the wait began; one that was there before, examined or not, does not end the
+wait (`Runtime.waitIn`; OTP 29.1.2 by `e2e_recv_wake`). -/
 def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (timeout : FullVal) :
     TracedStep (State World) :=
   match timeoutValue runtime timeout with
@@ -607,23 +606,10 @@ def waitTimeout (runtime : Runtime World) (s : State World) (resume : Nat) (time
     if duration = some 0 then
       .next [] { s.advance with process := { s.process with mailbox := s.process.mailbox.reset } }
     else
-      let (outcome, world) := runtime.wait s.process.world s.process.pid duration
-      let next := { s with process := { s.process with world } }
-      match outcome with
-      | .arrived messages =>
-        let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg)
-          s.process.mailbox
-        let next := { next with process := { next.process with mailbox } }
-        (jump runtime next resume).prepend [.evYield]
-      | .timedOut messages =>
-        if duration.isSome then
-          let mailbox := messages.foldl (fun mb (priority, msg) => mb.enqueue priority msg)
-            next.process.mailbox
-          .next [.evYield] { next.advance with process := { next.process with
-            mailbox := mailbox.reset } }
-        -- Unreachable by definition: `Runtime.wait` reads `expired` only for a finite duration.
-        else .blocked [.evYield] next
-      | .blocked => .blocked [.evYield] next
+      match runtime.waitIn s.process duration with
+      | .arrived process => (jump runtime { s with process } resume).prepend [.evYield]
+      | .timedOut process => .next [.evYield] { s.advance with process }
+      | .blocked process => .blocked [.evYield] { s with process }
 
 theorem enterCall_currentModule (s : State World) (point : Point) (args : List FullVal)
     (mode : CallMode) {tr : Trace} {next : State World}
@@ -980,12 +966,9 @@ theorem plain_waitTimeout (runtime : Runtime World) (s : State World) (resume : 
   · split
     · exact plain
     · split
-      split
       · rw [PlainResult.prepend]
         exact plain_jump runtime _ resume plain
-      · split
-        · exact plain
-        · trivial
+      · exact plain
       · exact plain
 
 end BeamcProofs.Spec.FullMachine

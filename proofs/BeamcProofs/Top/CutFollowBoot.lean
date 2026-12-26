@@ -27,7 +27,7 @@ variable {W : Type}
 /-- The mailbox over the words of `mb`'s messages decodes to `mb`. -/
 theorem mboxRepr_ofWords {h : HeapView} {mb : Mailbox} {ws : List (BitVec 64)}
     (repr : ArgsRepr h ws (mb.messages.map (·.value))) : MboxRepr h (MailboxW.ofWords mb ws) mb :=
-  ⟨MailboxW.ofWords_messages repr, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨MailboxW.ofWords_messages repr, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **CUT-WORLD-AHEAD at the boot split point**: one pid, one world, the mailboxes related, nothing fetched. -/
 theorem ahead_of_machBoot {i : MachEvInst} {st : Stages} {call : Opt.FullPassSound.ExportedCall}
