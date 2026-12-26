@@ -2058,7 +2058,11 @@ theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify
           exact List.mem_of_getElem? hx
       unfold BeamcCore.CertCheck.mach_verify.linear.table.ADMITTED_PRIMS
         BeamcCore.CertCheck.mach_verify.linear.table.BAR_PRIM at mem
-      simp only [Std.Array.make, listN_id, List.mem_cons, List.not_mem_nil, or_false] at mem
+      first
+        | change e ∈ [_, _] at mem
+        | (simp only [Std.Array.make] at mem; change e ∈ [_, _] at mem)
+        | (simp only [Std.Array.make] at mem; erw [listN_id] at mem)
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
       rcases mem with rfl | rfl
       · exact ⟨hcode, rfl, .inl ⟨hcode.symm, rfl⟩⟩
       · exact ⟨hcode, rfl, .inr ⟨hcode.symm, rfl⟩⟩

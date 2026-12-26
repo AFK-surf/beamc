@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.E2.Apply
 import BeamcProofs.Opt.EscapeLoop
+import BeamcProofs.SsaSym.Extracted
 
 /-!
 # E2 producer, T14: `CallRt sym ⇒ Barrier{row}` by the runtime-entry table (L1)
