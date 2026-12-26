@@ -1,6 +1,6 @@
 //! Exceptions caught in the function that raised them, on compiled programs: a builtin raises, the
-//! handler lands on `GetException` (`try`) or `CatchValue` (`catch`), and `ReRaise` sends on what no
-//! clause takes.
+//! handler lands on `GetException` (`try`), and `ReRaise` sends on what no clause takes. An
+//! old-style `catch` (`CatchValue`) is refused: its value holds the stack trace the model erases.
 use beamc_bench::headline::{selected_program, Selected};
 use beamc_core::abi::CTX_OFF_X_REGS;
 use beamc_core::certcheck_mach::check_function_cut;
@@ -54,13 +54,16 @@ fn prims(s: &Selected, i: usize) -> Vec<PrimOp> {
 #[test]
 fn a_raise_caught_in_its_own_function_is_certified() {
     let s = select();
-    let want = [("t", vec![PrimOp::GetException]), ("c", vec![PrimOp::CatchValue]), ("r", vec![PrimOp::GetException, PrimOp::ReRaise])];
+    let want = [("t", vec![PrimOp::GetException]), ("r", vec![PrimOp::GetException, PrimOp::ReRaise])];
     for (name, ops) in want {
         let i = index(&s, name);
         assert_eq!(prims(&s, i), ops, "{name}");
         let c = cert(&s, i).unwrap_or_else(|| panic!("no certificate for {name}"));
         assert_eq!(verdict(&s, i, &c), VALID, "{name}");
     }
+    let c = index(&s, "c");
+    assert_eq!(prims(&s, c), vec![PrimOp::CatchValue]);
+    assert!(cert(&s, c).is_none());
 }
 
 /// Wrong code after the primitive: refused with the old certificate, and the search finds no other.
@@ -69,7 +72,7 @@ fn a_landing_that_misreads_the_exception_is_refused() {
     let s = select();
     // The x registers whose value the function uses (`t` also reads the class and the stacktrace, and
     // drops them).
-    for (name, used) in [("t", vec![1]), ("c", vec![0]), ("r", vec![0, 1, 2])] {
+    for (name, used) in [("t", vec![1]), ("r", vec![0, 1, 2])] {
         let i = index(&s, name);
         let c = cert(&s, i).unwrap();
         let refused = |what: &str, ops: Vec<MachOp>| {

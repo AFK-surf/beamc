@@ -4993,7 +4993,7 @@ mod tests {
         };
         let cmp = |a, imm| MachOp::CmpRI { a, imm };
         let jcc = |cond| MachOp::Jcc { cond, label: 1 };
-        for (op, n, res) in [(PrimOp::GetException, 0u64, 3usize), (PrimOp::CatchValue, 0, 1), (PrimOp::ReRaise, 2, 0)] {
+        for (op, n, res) in [(PrimOp::GetException, 0u64, 3usize), (PrimOp::ReRaise, 2, 0)] {
             let mut ar = Arena::new();
             let m = call(&op, n, alloc::vec![cmp(ri.cret, 0), jcc(Cond::Eq)]);
             let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).unwrap();

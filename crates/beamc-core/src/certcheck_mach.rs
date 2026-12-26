@@ -3465,6 +3465,8 @@ mod tests {
         assert!(barrier_rt_row(crate::mach_verify::segprod::B_SEND).is_none());
         assert!(!barrier_is_boundary(crate::mach_verify::segprod::B_SEND));
         assert!(barrier_collects(crate::mach_verify::segprod::B_SEND));
+        // A primitive's barrier too, whatever the thunk's own row says: `GetException` collects.
+        assert!(barrier_collects(crate::mach_verify::linear::table::BAR_PRIM));
         let mut r = row;
         r.collects = true;
         assert!(!row_is_boundary(r));
@@ -11499,7 +11501,8 @@ mod path_check {
                 }
             }
             assert_ne!(go(alloc::vec![get()], 2, reads(3), alloc::vec![(0, 0)]), VALID, "an x register it does not write");
-            assert_eq!(go(alloc::vec![prim(PrimOp::CatchValue, &[2])], 2, (PrimOp::CatchValue, 1, 0), alloc::vec![(0, 0)]), VALID);
+            // `CatchValue` is not admitted (STACKTRACE-NIL).
+            assert_ne!(go(alloc::vec![prim(PrimOp::CatchValue, &[2])], 2, (PrimOp::CatchValue, 1, 0), alloc::vec![(0, 0)]), VALID);
             assert_eq!(go(alloc::vec![SsaInstr::RedsCheck { cost: 1 }, get()], 2, reads(0), alloc::vec![(0, 1)]), VALID, "behind a runtime check");
             // Another primitive's barrier; fewer results than the row has; no pair.
             assert_eq!(go(alloc::vec![get()], 2, (PrimOp::CatchValue, 1, 0), alloc::vec![(0, 0)]), CC_SYNC);
@@ -11507,7 +11510,7 @@ mod path_check {
             assert_ne!(go(alloc::vec![get()], 2, reads(0), Vec::new()), VALID);
             assert_ne!(go(alloc::vec![prim(PrimOp::GetException, &[2, 3])], 2, reads(0), alloc::vec![(0, 0)]), VALID, "two results");
             // A second landing row: the exception is gone.
-            assert_eq!(go(alloc::vec![get(), prim(PrimOp::CatchValue, &[2])], 2, reads(0), alloc::vec![(0, 0)]), CC_UNDEF);
+            assert_eq!(go(alloc::vec![get(), get()], 2, reads(0), alloc::vec![(0, 0)]), CC_UNDEF);
         }
 
         /// EXC-PENDING's two rules alone: which rows run with an exception pending, and which edges

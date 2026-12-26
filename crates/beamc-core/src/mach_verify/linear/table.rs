@@ -534,9 +534,10 @@ pub struct AdmittedPrim {
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
-pub const ADMITTED_PRIMS: [AdmittedPrim; 3] = [
+pub const ADMITTED_PRIMS: [AdmittedPrim; 2] = [
     AdmittedPrim { code: 18, result: PrimResult::XRegs(3), collects: true, barrier: BAR_PRIM }, // PrimOp::GetException (P2)
-    AdmittedPrim { code: 19, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM }, // PrimOp::CatchValue (P2)
+    // 19, `CatchValue`, stays out while the model erases stack traces (STACKTRACE-NIL): it puts the
+    // real trace in the term it returns, `{'EXIT', {Reason, Trace}}`.
     AdmittedPrim { code: 22, result: PrimResult::XRegs(0), collects: true, barrier: BAR_PRIM }, // PrimOp::ReRaise (P2)
     // AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM },
     //   // PrimOp::IsFunctionArity (example row, not admitted)

@@ -743,7 +743,7 @@ fn admitted_prims_match_the_lean_spec() {
         assert_eq!(prim_admitted(code), codes.contains(&code), "code {code}");
     }
     use crate::ssa::PrimOp;
-    let ops = [(PrimOp::GetException, 3), (PrimOp::CatchValue, 1), (PrimOp::ReRaise, 0)];
+    let ops = [(PrimOp::GetException, 3), (PrimOp::ReRaise, 0)];
     assert_eq!(ADMITTED_PRIMS.len(), ops.len());
     for (r, (op, n)) in ADMITTED_PRIMS.iter().zip(ops) {
         assert_eq!(r.code, crate::encode::prim_key(&op).0, "{op:?}");
