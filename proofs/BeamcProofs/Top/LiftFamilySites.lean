@@ -7,7 +7,7 @@ import BeamcProofs.Top.NarrowSends
 `FamilySites fam` is the obligation of one family of `LiftHopGeneric.Family`, and `continuing_of_families`
 the `continuing` part of the coverage from all of them.
 
-The entry is a booted call's (`CleanEntry`, `ExportedEntry`). An agreeing entry pair may also stand at a
+The entry is a booted call's or a local fun's (`CleanEntry`, `TabledEntry`). An agreeing entry pair may also stand at a
 handler with an exception already caught (`CaughtLanding`); nothing is claimed from such an entry.
 
 `ProgramShape` is what the sites proved so far need of the program: its size, its literals, its tables, its
@@ -33,7 +33,7 @@ open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Top.LiftHopGeneric
-open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry PlainBytecode plain_of_narrow resumed_extend)
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry TabledEntry PlainBytecode plain_of_narrow resumed_extend)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
 /-- The size, literals, tables, labels, BIF imports, `bs_match` operands, select keys, function extents, exports and
@@ -106,7 +106,7 @@ def FamilySites (fam : Family) : Prop :=
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
     Setting runtime core real lifted folded → ProgramShape real.beam →
-    LiftVisibleExports.BifFirstExactN real.link real.link.names → CleanEntry entry → ExportedEntry folded entry →
+    LiftVisibleExports.BifFirstExactN real.link real.link.names → CleanEntry entry → TabledEntry folded entry →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
     ∀ (s t s' : State World) (events : Trace) (instruction : LiftGuard.SourceInstruction),
@@ -125,7 +125,7 @@ theorem continuing_of_families (families : ∀ fam, FamilySites fam) {World : Ty
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry linkedEntry e l : State World}
     (setting : Setting runtime core real lifted folded) (shape : ProgramShape real.beam)
     (bifs : LiftVisibleExports.BifFirstExactN real.link real.link.names) (clean : CleanEntry entry)
-    (exported : ExportedEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
+    (exported : TabledEntry folded entry) (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (entryAgree : LiftMixed.StatesAgree core lifted entry linkedEntry)
     (sourceFrom : Reachable (resumeStep (LiftGuard.sourceStep runtime folded)) entry e)
     (targetFrom : Reachable (resumeStep (LiftSsaExt.step runtime lifted)) linkedEntry l) :

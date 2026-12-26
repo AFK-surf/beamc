@@ -145,7 +145,9 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     NativeMachEvConclFor (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model .LinuxX86_64
       st (Image.ofProgram final) obj bootRet literals
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr)
-      (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) := by
+      (fun i => GuardHopLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj))
+      (StartX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr)
+        model.runtime literals bootRet) := by
   have bifKeys : directBifKey obj = directBifKeyOf st.mach.atom_table.val := by
     obtain ⟨a, b, e, hm⟩ :=
       Orch.verify_encoded_layout_meta st.mach out w _ (certified_layout_same _ _ _ _ hv)

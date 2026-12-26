@@ -18,7 +18,7 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcProofs.Top.LiftHopGeneric
-open BeamcProofs.Top.LiftCleanEntry (CleanEntry ExportedEntry caughtInv_reachable placed_layout resumed_not_stuck)
+open BeamcProofs.Top.LiftCleanEntry (CleanEntry TabledEntry caughtInv_reachable placed_layout resumed_not_stuck)
 open BeamcProofs.Top.LiftFamilySites
 open BeamcProofs.Top.LiftFloatFamilySites (float_lowered)
 open BeamcProofs.Top.LiftOpcodeOrigin (lowered_origin)
