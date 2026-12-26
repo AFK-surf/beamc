@@ -39481,6 +39481,13 @@ def ssa.program.nif_query_row
         else ok false
   else ok false
 
+/-- [beamc_core::ssa::program::float_bits_finite]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.float_bits_finite (bits : Std.U64) : Result Bool := do
+  let i ← bits >>> 52#i32
+  let i1 ← lift (i &&& 2047#u64)
+  ok (i1 != 2047#u64)
+
 /-- [beamc_core::ssa::program::refused_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.refused_instr
@@ -39506,7 +39513,9 @@ def ssa.program.refused_instr
     else ok true
   | ssa.SsaInstr.ConstAtom _ _ => ok false
   | ssa.SsaInstr.ConstNil _ => ok false
-  | ssa.SsaInstr.ConstFloatBits _ _ => ok false
+  | ssa.SsaInstr.ConstFloatBits _ bits =>
+    let b ← ssa.program.float_bits_finite bits
+    ok (¬ b)
   | ssa.SsaInstr.BoxI64 _ _ => ok false
   | ssa.SsaInstr.UnboxI64 _ _ _ => ok false
   | ssa.SsaInstr.Add _ _ _ _ => ok false
@@ -39963,7 +39972,7 @@ def ssa.program.pool_node_narrow
   | ssa.LitNode.BigInt _ _ => ok true
   | ssa.LitNode.Atom _ => ok true
   | ssa.LitNode.Nil => ok true
-  | ssa.LitNode.FloatBits _ => ok true
+  | ssa.LitNode.FloatBits bits => ssa.program.float_bits_finite bits
   | ssa.LitNode.Tuple ids =>
     let s := alloc.vec.Vec.deref ids
     ssa.program.ids_below s k

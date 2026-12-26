@@ -18,8 +18,9 @@ escript tools/machev-probe/orc/r1.escript out/r1-cases.txt out/summary.json hell
 
 ## calltypes.sh: every called builtin's results against `beam_call_types`
 
-`calltypes.sh [sfrows] [hello88]` (called by `../run.sh`, so by the MachEv row check in CI) runs the
-steps above on `sfrows` and on hello88 (the headline's module list, a production build) and gates
+`calltypes.sh [sfrows] [hello88] [sffloat]` (called by `../run.sh`, so by the MachEv row check in CI) runs the
+steps above on `sfrows`, on hello88 (the headline's module list, a production build) and on
+`float/sffloat.erl` and gates
 them: a value a builtin or NIF returned must lie in the return type OTP 29.1.2's
 `beam_call_types:types/3` gives for the types of that call's arguments, and each argument in the
 argument type it gives (`erlc` narrows an argument to it once the call has returned). `erlc` drops
@@ -40,7 +41,16 @@ operand checks on those types, so a value outside them is a stuck source run (cl
   (`ADMITTED`) is in `inline_call`.
 - Values are read whole: maps through the HAMT, a binary of any layout by its bit size, a NIF
   resource as a reference.
-- exit 4: a result outside its type. exit 2: a result not read, not named or not judged, a probe
+- Floats (R-RT-FLOAT-FINITE, `TCB-ORACLE`): no result, argument or received message may hold a float that
+  is not finite (exponent all ones), at any depth, a fun's captures included; `ana.py` counts the floats
+  it read by place (`#FLOATS`) and exits 4 on one that is not. `sffloat` makes floats at their limits by
+  every way it can (conversions, arithmetic, `math`, external terms, float segments, a message), passes
+  each through the process dictionary so that one made in machine code is read too, and checks that OTP's
+  refusals are refusals; a run that does not end normally, or gives fewer than 40 floats, exits 2.
+  A message must be read whole: one over the node limit (`ORC_LIMIT`), or with a node not read, exits 2.
+  Not looked at for floats: what a builtin raised and an exit reason, the arguments of a call that raised or did
+  not return, and an argument of more than `ORC_ARG_LIMIT` nodes.
+- exit 4: a result outside its type, or such a float. exit 2: a result not read, not named or not judged, a probe
   error, a run that did not reach its end, a program with no judged result, or another OTP version.
   `test_calltypes.py` (run first) is the negative control.
 - Also exit 2: a dispatch that returned neither a builtin's answer nor a function entry of the image

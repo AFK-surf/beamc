@@ -26,15 +26,16 @@
 # false, as LiftGuard does (FullPrim TypeTest.check / nonTermAnswer; the source half of TYPETEST-OPERAND),
 # except test_arity / is_native_record / is_record_accessible, which read the operand unchecked and stay
 # undefined (static: beam_validator, S-ARITY). What remains is trust, counted: C2 a BIF result in
-# beam_call_types' return type (probed in CI for the results returned through a runtime entry, not for the BIFs the selector inlines: tools/machev-probe/orc/calltypes.sh) and C5 finite floats (TCB_UNTESTED
-# U-RT-FLOAT-FINITE). C4 (a local fun with no matching funs entry or signature, a legacy fun) raises as beamrt does
+# beam_call_types' return type (probed in CI for the results returned through a runtime entry, not for the BIFs the selector inlines: tools/machev-probe/orc/calltypes.sh) and C5 finite floats: proved of what a certified run
+# computes (Top/FloatFiniteReach.lean run_floatFinite), trusted of what beamrt hands over (R-RT-FLOAT-FINITE, TCB-ORACLE),
+# with a gate in CI on every float the probe reads (calltypes.sh; closed U-RT-FLOAT-FINITE). C4 (a local fun with no matching funs entry or signature, a legacy fun) raises as beamrt does
 # (FullMachine.unresolvedLocalExc: system_limit past 256 arguments and captures, else {badfun, F} with the
 # module loaded and error:undef without it, R-RT-MODLOADED; legacyFunExc {badfun, F}), in callFun,
 # enterLocalFun and unwrapApply; the stop sites fault alike because the lifted closure table has no entry
 # the folded source lacks (ClosureTablesF0's last conjunct). A fun of the image with a wrong uniq is
 # {badfun, F} and never runs the image's code (e2e_beamrt_tests.rs, e2e_newfun_etf.erl). Probes: SF's tools/machev-probe/orc (hello88, main 04f139d9: A1 0 of 240 infinite waits,
-# R1 0 of 1,071 judged returns over 43 MFAs, R3 0) and orc/float (9 floats, 0 non-finite; NaN / Inf
-# external terms refused with badarg).
+# R1 0 of 1,071 judged returns over 43 MFAs, R3 0) and orc/calltypes.sh (329 floats, 147 of them in orc/float/sffloat.erl, 182 in sfrows, none in hello88,
+# 0 non-finite; NaN / Inf external terms refused with badarg).
 # hv = the rows below + every TCB_UNTESTED row not listed in HELLO_VACUOUS_EXCLUDED (fail closed: a trusted clause no
 # probe on hello88 decides counts; read from TCB_UNTESTED.jsonl so a new untested row counts at once; SF 15:10).
 # judged_on: the build whose real run the rows were decided on, `production` or `certified`; set by
