@@ -993,16 +993,25 @@ fn decode_beam_stdin() {
     }
 }
 
-/// `orch-trace <module.beam>...`: the certified build of these modules as one program, once as it is and
+/// `orch-trace [--cut] <module.beam>...`: the certified build of these modules as one program (with `--cut`, the one
+/// with CUT-SWITCH, on the oracle's certificates, which `CERTS` prints), once as it is and
 /// once with each change to what the ends hand back: `CASE <change>`, then one `<FIELD> <Debug>`
 /// line per part of the run (`beamc_core::orch_trace::OrchTrace`).
-fn orch_trace(paths: &[String]) {
-    use beamc_core::orch_trace::{trace_certified, CHANGES};
+fn orch_trace(args: &[String]) {
+    use beamc_core::orch_trace::{trace_certified, Change, CHANGES};
+    let cut = args.first().is_some_and(|a| a == "--cut");
+    let paths = &args[usize::from(cut)..];
     let raws: Vec<Vec<u8>> = paths.iter().map(|p| fs::read(p).unwrap_or_else(|e| panic!("{p}: {e}"))).collect();
     let refs: Vec<&[u8]> = raws.iter().map(Vec::as_slice).collect();
+    let certs = cut.then(|| cut_certs(&refs));
     for change in CHANGES {
-        let t = trace_certified(&refs, change);
+        // only the cut route takes a program with a local fun row
+        if change == Change::FunRow && !cut {
+            continue;
+        }
+        let t = trace_certified(&refs, certs.as_deref(), change);
         println!("CASE {change:?}");
+        println!("CERTS {certs:?}");
         println!("RECORDED {:?}", t.recorded);
         println!("EXTRA {:?}", t.extra);
         println!("MACH {:?}", t.mach);
@@ -1017,10 +1026,21 @@ fn orch_trace(paths: &[String]) {
     }
 }
 
+#[cfg(feature = "stages")]
+fn cut_certs(raws: &[&[u8]]) -> Vec<beamc_core::certfmt::Cert> {
+    let (low, mach) = beamc_core::certified_selection(raws, beamc_core::Target::LinuxX86_64, &Default::default()).expect("selection");
+    beamc_oracle::cut_cert::cut_certs_any(&low, &mach).0
+}
+
+#[cfg(not(feature = "stages"))]
+fn cut_certs(_: &[&[u8]]) -> Vec<beamc_core::certfmt::Cert> {
+    panic!("orch-trace --cut needs the feature `stages`")
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("usage: beamc-fuzz-helper <emit-x86|emit-a64> <count> <seed> | decode-beam | f0-trace [path] | orch-trace <module.beam>... | stage-trace [--cut] <module.beam>... (feature `stages`)");
+        eprintln!("usage: beamc-fuzz-helper <emit-x86|emit-a64> <count> <seed> | decode-beam | f0-trace [path] | orch-trace [--cut] <module.beam>... | stage-trace [--cut] <module.beam>... (feature `stages`)");
         std::process::exit(2);
     }
     match args[1].as_str() {

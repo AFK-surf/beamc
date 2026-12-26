@@ -5,7 +5,10 @@
 # (symbols only, not numeric literals; comment lines do not count):
 #   `CUT_SWITCH`                     defined and set in beamc-core/src/build_mode.rs, read
 #                                    (`& build_mode::CUT_SWITCH`) in beamc-core/src/lib.rs
-#   `with_cut_switch` (pub(crate))   called once outside tests: `compile_program_certified_cut`
+#   `with_cut_switch` (pub(crate))   called outside tests by `compile_program_certified_cut` and by
+#                                    `orch_trace::trace_certified`
+#   `trace_certified`                called by its unit test and by beamc-fuzz-helper, which prints what
+#                                    crossed the ends and writes no image
 #   `compile_program_certified_cut`  called by the driver's `compile_cut` and by the measurement
 #                                    tool b2-census, which writes no image
 #   `compile_cut`                    called once, under `if pipeline::cut_switch()` in
@@ -51,6 +54,13 @@ EOF
 crates/beamc-core/src/build_mode.rs:pub(crate) const fn with_cut_switch(mode: u64) -> u64 {
 crates/beamc-core/src/lib.rs:build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD),
 crates/beamc-core/src/lib.rs:let cut_mode = build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD);
+crates/beamc-core/src/orch_trace.rs:Some(_) => build_mode::with_cut_switch(build_mode::CERTIFIED_BUILD),
+EOF
+  expect trace_certified <<'EOF'
+crates/beamc-core/src/orch_trace.rs:let trace = trace_certified(&[raw], None, change);
+crates/beamc-core/src/orch_trace.rs:pub fn trace_certified(raw_modules: &[&[u8]], cut_certs: Option<&[certfmt::Cert]>, change: Change) -> OrchTrace {
+tools/diff-fuzz/beamc-fuzz-helper/src/main.rs:let t = trace_certified(&refs, certs.as_deref(), change);
+tools/diff-fuzz/beamc-fuzz-helper/src/main.rs:use beamc_core::orch_trace::{trace_certified, Change, CHANGES};
 EOF
   expect compile_program_certified_cut <<'EOF'
 crates/beamc-bench/src/bin/b2-census.rs:match beamc_core::compile_program_certified_cut(&slices, target, &w) {
@@ -115,6 +125,7 @@ self_test() {
   refuses crates/beamc-driver/src/lib.rs 's/let certified = if pipeline::cut_switch() {/let certified = if true {/' 'the driver always takes Route B'
   refuses crates/beamc-driver/src/main.rs 's/"--cut-switch" => {/"--cut-switch" | "--certified" => {/' '--certified alone sets the switch'
   refuses crates/beamc-driver/src/pipeline.rs '/static CUT_ROUTE/s/new(false)/new(true)/' 'the switch starts on'
+  refuses crates/beamc-driver/src/lib.rs 's/^fn compile_cut(/use beamc_core::orch_trace::trace_certified;\n&/' 'the driver has the trace of the cut build'
   return "$bad"
 }
 

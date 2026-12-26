@@ -1,7 +1,8 @@
 /-
 The extracted orchestration of the certified build, run and compared with the Rust one (`U-ORCH-GLUE`):
 `compile_program_with` (`BeamcCore/Orch`) over the hand-written cross-slice glue
-(`BeamcCore/Orch/FunsExternal.lean`) and `listModules` (`Top/Pipeline.lean`), in the certified mode.
+(`BeamcCore/Orch/FunsExternal.lean`) and `listModules` (`Top/Pipeline.lean`), in the certified mode, or for a case with certificates with
+CUT-SWITCH too (`compile_program_certified_cut`).
 
 usage: lake env lean --run DiffFuzzMain/OrchRunner.lean <cases.json> <out.jsonl>
 (`scripts/orch-diff.py` writes the cases from a Rust run and compares the output with it.)
@@ -25,6 +26,8 @@ import BeamcProofs.DiffFuzz.RunEncoder
 
 open Lean Elab Command Aeneas Aeneas.Std Aeneas.Std.Result
 open BeamcProofs.DiffFuzz.LeanSource BeamcProofs.DiffFuzz.F0Stages
+
+derive_missing Lean.FromJson BeamcCore.Opt.certfmt.Cert
 
 set_option maxRecDepth 100000 in
 set_option maxHeartbeats 3000000 in
@@ -52,6 +55,8 @@ structure Case where
   id : String
   modules : List (Slice Std.U8)
   extra : List Nat
+  /-- With them, the build is the one with CUT-SWITCH. -/
+  cutCerts : Option (alloc.vec.Vec BeamcCore.Opt.certfmt.Cert)
   encoded : Option (Answer Encoded)
   reflected : Option (Answer Reflected)
 
@@ -78,9 +83,12 @@ def ends (c : Case) : BeamcCore.Orch.PipelineEnds Seen where
   reflection s out := ok (answer "reflection" { s with validated := some out } c.reflected)
 
 def run (c : Case) : Json :=
+  let mode := if c.cutCerts.isSome then BeamcProofs.Top.certifiedMode ||| BeamcCore.Orch.build_mode.CUT_SWITCH
+    else BeamcProofs.Top.certifiedMode
+  let certs := c.cutCerts.getD (alloc.vec.Vec.new _)
   let (result, seen) : Json × Option Seen :=
     match (Ran.BeamcCore.Orch.compile_program_with BeamcProofs.Top.listModules (ends c) c.modules
-        .LinuxX86_64 witness BeamcProofs.Top.certifiedMode ({} : Seen)).match with
+        .LinuxX86_64 { witness with cut_certs := certs } mode ({} : Seen)).match with
     | .ok (.Ok out, seen) => (Json.mkObj [("Ok", toJson out)], some seen)
     | .ok (.Err e, seen) => (Json.mkObj [("Err", toJson e.message)], some seen)
     | .vis _ _ => (Json.str "panic", none)
@@ -100,7 +108,9 @@ def parseCase (j : Json) : Except String Case := do
     let v : alloc.vec.Vec Std.U8 ← fromJson? m
     return slice v.val
   let extra ← (← (← j.getObjVal? "extra").getArr?).toList.mapM Json.getNat?
-  return { id := ← (← j.getObjVal? "id").getStr?, modules, extra
+  let certs ← j.getObjVal? "cut_certs"
+  let cutCerts ← if certs.isNull then pure none else some <$> fromJson? certs
+  return { id := ← (← j.getObjVal? "id").getStr?, modules, extra, cutCerts
            encoded := ← parseAnswer (← j.getObjVal? "encoded")
            reflected := ← parseAnswer (← j.getObjVal? "reflected") }
 

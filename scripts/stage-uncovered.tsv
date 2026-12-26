@@ -1,14 +1,12 @@
 # Extracted functions no program of scripts/stage-programs*.txt executes; written by scripts/stage-cover.py, which says
 # what the columns are. Constants and derived impls are not listed.
-# Measured on the git trees: crates/beamc-core e0aa5b954111a09c2418576e3503e91e46b01729, proofs/BeamcCore 589ca95c9df4a7bc7785bc998a0317a80bdb425f
+# Measured on the git trees: crates/beamc-core 87a81b092da6edbd114772cdb7632d3f92d2ff9e, proofs/BeamcCore e3d3614bf212e48c90e184b1ab7bc37a620b2d38
 slice	state	scope	function
 Attach	orch-diff	certified	beamc_core::module_reflection::link_reflection
-CertCheck	guarded	cut	<beamc_core::certcheck_word::Lits>::has
 CertCheck	guarded	cut	beamc_core::certcheck_mach::path_check::fix_lit
 CertCheck	guarded	cut	beamc_core::certcheck_mach::path_check::fixnum_fact
 CertCheck	guarded	cut	beamc_core::certcheck_mach::path_check::is_call_bif
 CertCheck	guarded	cut	beamc_core::certcheck_word::eq_lit
-CertCheck	guarded	cut	beamc_core::certcheck_word::no_ovf
 CertCheck	guarded	cut	beamc_core::encode::bs_kind_code
 CertCheck	guarded	cut	beamc_core::encode::put_bytes_padded
 CertCheck	guarded	cut	beamc_core::mach_verify::linear::table::admitted_prim_at
@@ -17,7 +15,6 @@ CertCheck	guarded	cut	beamc_core::mach_verify::segprod::four
 CertCheck	guarded	cut	beamc_core::mach_verify::segprod::prim_desc_before
 CertCheck	guarded	cut	beamc_core::mach_verify::segprod::prim_exc_value
 CertCheck	guarded	cut	beamc_core::mach_verify::segprod::prim_query_call
-CertCheck	guarded	cut	beamc_core::ssa_sym::ssa::all3
 CertCheck	not executed	none	<beamc_core::ssa_sym::sym::Arena>::clear
 CertCheck	not executed	none	beamc_core::certcheck::any_none
 CertCheck	not executed	none	beamc_core::certcheck::barrier
@@ -241,9 +238,6 @@ Mach	not executed	none	beamc_core::mach::select_and_validate
 Mach	not executed	none	beamc_core::mach::select_and_validate_with_external
 Mach	not executed	none	beamc_core::mach::select_function
 Mach	not executed	none	beamc_core::mach::select_function_with_match_ctx
-MachVerify	guarded	certified	<beamc_core::mach_verify::linear::matcher::Mx>::make_fun_at
-MachVerify	guarded	certified	<beamc_core::mach_verify::linear::matcher::Mx>::row_sync
-MachVerify	guarded	certified	<beamc_core::mach_verify::linear::matcher::Mx>::xvals_ok
 MachVerify	not executed	none	beamc_core::mach_verify::linear::linear_check
 Opt	not executed	default	<beamc_core::opt::escape::NoescapeRun>::enqueue_live_claim
 Opt	not executed	default	<beamc_core::ssa_sym::sym::Arena>::clear
@@ -325,7 +319,6 @@ Opt	not executed	default	beamc_core::opt_verify::sym_of
 Opt	not executed	default	beamc_core::opt_verify::syms_of
 Opt	not executed	default	beamc_core::opt_verify::types_prefix
 Opt	not executed	default	beamc_core::opt_verify::validate_same_cfg
-Opt	not executed	default	beamc_core::ssa_sym::ssa::all3
 Opt	not executed	none	<beamc_core::opt::util::BitSet>::is_subset
 Opt	not executed	none	<beamc_core::opt::util::BitSet>::union_with
 Opt	not executed	none	beamc_core::mach::block_summary
@@ -364,24 +357,24 @@ Opt/Stages	not executed	none	beamc_core::opt::add_scalar_stats
 Opt/Stages	not executed	none	beamc_core::opt::add_verify_stats
 Opt/Stages	not executed	none	beamc_core::opt::opt_fail
 Opt/Stages	not executed	none	beamc_core::opt::soft_rt_ok_one
-Orch	guarded	certified	beamc_core::closure_rows::free_ok
-Orch	guarded	certified	beamc_core::closure_rows::imm_load
-Orch	guarded	certified	beamc_core::closure_rows::index_ok
-Orch	guarded	certified	beamc_core::closure_rows::make_fun_site
-Orch	guarded	certified	beamc_core::closure_rows::reg_copy
-Orch	guarded	certified	beamc_core::closure_rows::xentry_load
 Orch	orch-diff	certified	beamc_core::certified_no_on_load
 Orch	orch-diff	certified	beamc_core::certified_reflection_etf
 Orch	orch-diff	certified	beamc_core::certified_target
 Orch	orch-diff	certified	beamc_core::closure_rows::check_linked_indices
 Orch	orch-diff	certified	beamc_core::closure_rows::check_linked_keys_unique
 Orch	orch-diff	certified	beamc_core::closure_rows::check_local_funs
+Orch	orch-diff	certified	beamc_core::closure_rows::free_ok
+Orch	orch-diff	certified	beamc_core::closure_rows::imm_load
+Orch	orch-diff	certified	beamc_core::closure_rows::index_ok
 Orch	orch-diff	certified	beamc_core::closure_rows::is_make_fun
 Orch	orch-diff	certified	beamc_core::closure_rows::make_fun_args
 Orch	orch-diff	certified	beamc_core::closure_rows::make_fun_counts
+Orch	orch-diff	certified	beamc_core::closure_rows::make_fun_site
 Orch	orch-diff	certified	beamc_core::closure_rows::rd32
+Orch	orch-diff	certified	beamc_core::closure_rows::reg_copy
 Orch	orch-diff	certified	beamc_core::closure_rows::table_rows
 Orch	orch-diff	certified	beamc_core::closure_rows::table_start
+Orch	orch-diff	certified	beamc_core::closure_rows::xentry_load
 Orch	orch-diff	certified	beamc_core::compile_program_with
 Orch	orch-diff	certified	beamc_core::extends_strings
 Orch	orch-diff	certified	beamc_core::finish_checked
