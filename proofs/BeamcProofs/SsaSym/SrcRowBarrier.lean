@@ -194,6 +194,17 @@ def BarNext (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     ExcNext px ins s3 r ar3 ps1 w1 ar4 ps2 w' ∧
     BarBinds f ps2 ps' ins (s3.defs.val.map (·.1)) r.val ar3 ar4 ar'
 
+theorem barNext_of {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
+    {s0 s3 : ssa_sym.ssa.InstrSym} {ar2 ar' : ssa_sym.sym.Arena} (es : ReadAs ins s0 s3)
+    (h : BarNext f px ps w ins s3 ar2 ar' ps' w') : BarNext f px ps w ins s0 ar2 ar' ps' w' := by
+  obtain ⟨k0, d0, f0, x0⟩ := s0
+  obtain ⟨k3, d3, f3, x3⟩ := s3
+  obtain ⟨hk, h⟩ := h
+  have hk' := es.effect hk
+  obtain ⟨rfl, rfl, rfl⟩ : d3 = d0 ∧ f3 = f0 ∧ x3 = x0 := ⟨es.1, es.2.1, es.2.2.1⟩
+  exact ⟨hk', h⟩
+
 /-- A binding loop binds in order. -/
 theorem binds_of_loop {vs : List ssa.ValId} {rs : List U32}
     (body : BeamcCore.CertCheck.certcheck_mach.path_check.P × Usize →
@@ -300,9 +311,10 @@ theorem srcTail_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail at h
   bindv h as b2 with hb2
   bad_if b2 as hb2f in h
-  bindv h as ⟨s3, ar2⟩ with hq
+  bindv h as ⟨s0, ar2⟩ with hq
   bad_if ar2.overflow as hov in h
-  refine ⟨by rw [hb2, hb2f], s3, ar2, hq, hov, ?_⟩
+  kindv h as s0, s3 with es
+  refine ⟨by rw [hb2, hb2f], s0, ar2, hq, hov, barNext_of es ?_⟩
   split at h
   · -- Pure
     exfalso
@@ -418,9 +430,10 @@ theorem srcTailSend_barrier {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend at h
   bindv h as b2 with hb2
   bad_if b2 as hb2f in h
-  bindv h as ⟨s3, ar2⟩ with hq
+  bindv h as ⟨s0, ar2⟩ with hq
   bad_if ar2.overflow as hov in h
-  refine ⟨by rw [hb2, hb2f], s3, ar2, hq, hov, ?_⟩
+  kindv h as s0, s3 with es
+  refine ⟨by rw [hb2, hb2f], s0, ar2, hq, hov, barNext_of es ?_⟩
   split at h
   · -- Pure
     exfalso

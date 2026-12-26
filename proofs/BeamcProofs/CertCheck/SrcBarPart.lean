@@ -87,7 +87,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 →
       X.f.blocks.val[b']? = some sb → z.2.1.next_pair.val = psT.bars.val.length →
       ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
-        certcheck_mach.path_check.barrier_key ins = ok (some key) → SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
+        certcheck_mach.path_check.barrier_key ins = ok (some key) → BeamcProofs.SsaSym.Ext.addSub ins = false → SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
         (∀ d r, (∀ a b c e, ins ≠ .Send a b c e) → verifierDestinations ins = [d] →
           (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ bar.results.val = [r]) → Pend psT r.val →
           ¬ Pend ps' r.val → ValAt ar r.val d.val → pw.val d.val = σ'.frame.regs (slot X.entry d)) ∧
@@ -157,7 +157,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       hn at1 link' vin' (pend.of_push gz rfl fun _ hb => hb)
       (gone arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' m fn args h1 h2 hidx hterm hst hnp1 hn Es σ1 tr1
         envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1))
-  exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 hs
+  exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 (lk.op hsg hi) hs
     S hnames h1 h2 hstep hl hq hn at1 link' vin'
     (pend.of_push gz rfl fun _ hb => hb)
     (land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn))

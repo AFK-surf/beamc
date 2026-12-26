@@ -41,6 +41,11 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
       (.applyMfa .terms exportOf) xWritesX0
   | .rt .BifCmp =>
     { osBodyRow false false [] (fun _ => 0) .termCmp with regsKept := [arch.heapReg, arch.redsReg] }
+  -- R-RT-BifAdd/Sub: new rows.
+  | .rt .BifAdd =>
+    osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) (.arith .add)
+  | .rt .BifSub =>
+    osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) (.arith .sub)
   -- Front C #1704's send and receive rows (F2), written by hand before they moved onto the table.
   | .rt .Send => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .send
   | .rt .RecvPeek => osBodyRow false true [] (fun _ => 0) .recvPeek
