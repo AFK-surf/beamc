@@ -4,7 +4,8 @@
 usage: cutrt.py image <build> <program> <rows> <dir> <native_thunk.rs>      a line per entry; exit 1 when a call of one of
                                                                             `rows` was not probed, or one was not judged,
                                                                             or a fun, a comparison or a collection was not decided,
-                                                                            or a builtin that yields part-way was not seen to
+                                                                            or a builtin that yields part-way was not seen to,
+                                                                            or a builtin of NAMED_CALLS was not called as often
        cutrt.py summary <cutrt.tsv> <census strict> <census cut> <native_thunk.rs>   a line per entry; exit 1 when one is
                                                                             neither called nor refused by either build,
                                                                             or not called though a function that calls it is taken
@@ -137,6 +138,18 @@ def yields_not_decided(program, check, calls, returns):
     return out + saved_undecided(check, c)
 
 
+# program -> its calls of the builtins it is there for, all of them judged (C9): one less, and it ended before its last call
+NAMED_CALLS = {"cuthd": {"erlang:self/0": 1, "erlang:hd/1": 2}}
+
+
+def named_calls_missing(program, check):
+    """The builtins of NAMED_CALLS whose results check.txt judged (C9, R-RT-BIF-APPLYFREE) another number of times than the program calls them."""
+    want = NAMED_CALLS.get(program, {})
+    line = re.search(r"^- C9 R-RT-BIF-APPLYFREE: admitted builtins' results checked \d+ \((.*)\)$", check, re.M)
+    seen = {k: int(v) for k, v in (kv.rsplit(" ", 1) for kv in line.group(1).split(", "))} if line and want else {}
+    return ["%s: %d results judged, not %d" % (m, seen.get(m, 0), n) for m, n in want.items() if seen.get(m, 0) != n]
+
+
 def image(build, program, rows, d, src):
     names = {l.split()[-1] for l in subprocess.run(["nm", os.path.join(d, "symfile")], capture_output=True, text=True, check=True).stdout.splitlines()}
     calls, returns, collected = collections.Counter(), collections.Counter(), 0
@@ -161,7 +174,8 @@ def image(build, program, rows, d, src):
     if missing:
         print("cutrt: %s is there for %s, which it did not call" % (program, ", ".join(missing)), file=sys.stderr)
     undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(program, check, calls) + \
-        gc_not_decided(check, calls, returns, collected, "rt.GcAlloc" in rows.split(",")) + yields_not_decided(program, check, calls, returns)
+        gc_not_decided(check, calls, returns, collected, "rt.GcAlloc" in rows.split(",")) + \
+        named_calls_missing(program, check) + yields_not_decided(program, check, calls, returns)
     if undecided:
         print("cutrt: %s: not decided: %s" % (program, "; ".join(undecided)), file=sys.stderr)
     return 1 if missing or unjudged or undecided else 0

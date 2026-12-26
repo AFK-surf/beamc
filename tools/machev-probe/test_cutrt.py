@@ -102,6 +102,15 @@ for name, roots, collected, want in (("none collected", (0, 0, 0, 0, 0), 0, 0), 
     got = cutrt.gc_not_decided(GC % (roots + STACK), collections.Counter({"rt.GcAlloc": 3}), collections.Counter({"rt.GcAlloc": 3}), collected, False)
     if len(got) != want:
         print("FAIL GcAlloc of another program, %s: %r, not %d" % (name, got, want)); bad += 1
+# C9's line of the admitted builtins' results: cuthd is there for 1 call of self/0 and 2 of hd/1
+RESULTS = "- C9 R-RT-BIF-APPLYFREE: admitted builtins' results checked %d (%s)\n"
+INFO, SELF, HD = "erlang:get_module_info/2 1", "erlang:self/0 1", "erlang:hd/1 %d"
+NAMED = [("all calls", "cuthd", RESULTS % (4, ", ".join((INFO, HD % 2, SELF))), 0), ("it ended at the first hd/1", "cuthd", RESULTS % (3, ", ".join((INFO, HD % 1, SELF))), 1),
+         ("no self/0", "cuthd", RESULTS % (3, ", ".join((INFO, HD % 2))), 1), ("no line", "cuthd", "", 2), ("another program", "cutbif", "", 0)]
+for name, program, text, want in NAMED:
+    got = cutrt.named_calls_missing(program, text)
+    if len(got) != want:
+        print("FAIL C9, %s: %r, not %d" % (name, got, want)); bad += 1
 # a program of SWITCHED: C11's line (each builtin switched out in a call), and C9's, C21's and C18's of its 22 direct calls
 C11 = "- C11 admitted builtins that yield part-way (calls switched out, of them with a signal fetch meanwhile): %s; processes ended by an exit meanwhile: 0\n"
 YIELD = ("- thunk.bifDirect        events     22  no-return    0  hard-failures 0  csr-moved-as-root 0  c9-results %d (undecided %d)  c11 22  c10-roots 9 (moved 6, of them weak 0, kept outside the evacuated block 3, undecided %d)\n"
@@ -167,5 +176,5 @@ names = [k for c in ("C16", "C17") for k in check.OBSERVED[c][1]] + ["c17-none-u
 for k in names:
     if not cutrt.NOT_DECIDED.search(k):
         print("FAIL: %s is not read as not decided" % k); bad += 1
-print("test_cutrt: %d cases" % (len(CASES) + 14 + len(CMPS) + len(GCS) + 2 + len(OUT) + 1 + len(ENDS) * len(ROWS) + len(SUMMARY) + len(names)))
+print("test_cutrt: %d cases" % (len(CASES) + 14 + len(CMPS) + len(GCS) + 2 + len(NAMED) + len(OUT) + 1 + len(ENDS) * len(ROWS) + len(SUMMARY) + len(names)))
 sys.exit(1 if bad else 0)

@@ -61,7 +61,9 @@ no handler, so the code leaves it. **A raise into a handler of the calling funct
 
 **The thunk's own paths.** `beamrt_call_bif_direct` answers `self/0` and `hd/1` of a cons by itself. In `cuthd` both calls
 returned with ctx as it was, `saved_pc` included, which the common path writes (as at `hd/1` of the atom). The program is
-assembly, for it calls the two as a function's last call, which erlc writes as a `bif` instruction and a return.
+assembly, for it calls the two as a function's last call, which erlc writes as a `bif` instruction and a return. `cutrt.py`
+asks for exactly one result of `self/0` and two of `hd/1` (`NAMED_CALLS`; exit 2), so a wrong `badarg` for the list, which ends the program
+a call early, is seen. That the two returned the right word is not asked here: `asm_ctx.rs`'s unit test has it.
 
 **A full heap (`GcAlloc`).** `cutalloc` puts tuples and lists on the heap until compiled code's own check for room fails, while six
 terms made before are held in a frame and in callee-saved registers. All 3 calls collected and returned. C21 compared the roots
