@@ -642,7 +642,9 @@ impl Drop for TestSlabCarrierPool {
     fn drop(&mut self) {
         let pool = self.0.get_mut().unwrap_or_else(|e| e.into_inner());
         for c in pool.carriers.drain(..) {
-            debug_assert_eq!(c.free_mask, u32::MAX, "TestSlabCarrierPool dropped with live slabs");
+            if !std::thread::panicking() {
+                debug_assert_eq!(c.free_mask, u32::MAX, "TestSlabCarrierPool dropped with live slabs");
+            }
             unsafe { unmap_or_end(c.base as *mut u8, SLAB_CARRIER_BYTES) };
         }
     }

@@ -414,9 +414,13 @@ unsafe fn free_to_slab(ptr: *mut u64) {
 
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
-fn alloc_from_carrier(words: usize) -> Option<*mut u64> {
+fn alloc_from_carrier_in<const TRACK_ALLOC_INFO: bool>(
+    carriers: &crate::carrier::Carriers<memory::MmapSource>,
+    shard: usize,
+    words: usize,
+) -> Option<*mut u64> {
     let total_bytes = words.checked_add(CARRIER_TAG_WORDS)?.checked_mul(8)?;
-    let run = memory::binary_carriers().alloc(memory::carrier_shard(), total_bytes)?;
+    let run = carriers.alloc(shard, total_bytes)?;
     let ptr = run.ptr.cast::<u64>();
     // SAFETY: `run.bytes >= (words + CARRIER_TAG_WORDS) * 8` and `ptr` is page-aligned, so
     // `ptr.add(words)` is 8-byte aligned and holds `CarrierTag` outside the `[0, words)` payload.
@@ -427,21 +431,41 @@ fn alloc_from_carrier(words: usize) -> Option<*mut u64> {
             bytes: run.bytes,
         });
     }
-    crate::alloc_info::carrier_new(run.bytes, true);
+    if TRACK_ALLOC_INFO {
+        crate::alloc_info::carrier_new(run.bytes, true);
+    }
     Some(ptr)
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(miri)))]
 #[inline]
-unsafe fn free_to_carrier(ptr: *mut u64, words: usize) {
+unsafe fn free_to_carrier_in<const TRACK_ALLOC_INFO: bool>(
+    carriers: &crate::carrier::Carriers<memory::MmapSource>,
+    ptr: *mut u64,
+    words: usize,
+) {
     let tag = ptr.add(words).cast::<CarrierTag>().read();
-    crate::alloc_info::carrier_drop(tag.bytes, true);
-    memory::binary_carriers().free(crate::carrier::Run {
+    if TRACK_ALLOC_INFO {
+        crate::alloc_info::carrier_drop(tag.bytes, true);
+    }
+    carriers.free(crate::carrier::Run {
         ptr: ptr.cast::<u8>(),
         bytes: tag.bytes,
         shard: tag.shard,
         slot: tag.slot,
     });
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+fn alloc_from_carrier(words: usize) -> Option<*mut u64> {
+    alloc_from_carrier_in::<true>(memory::binary_carriers(), memory::carrier_shard(), words)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(miri)))]
+#[inline]
+unsafe fn free_to_carrier(ptr: *mut u64, words: usize) {
+    free_to_carrier_in::<true>(memory::binary_carriers(), ptr, words);
 }
 
 impl BlockAllocation {
@@ -5310,50 +5334,65 @@ mod tests {
     fn medium_heap_blocks_pack_into_carriers_without_vma_explosion() {
         // 2,584-word blocks (24 KiB page-rounded) pack ~42 per 1 MiB carrier rather than
         // creating one mmap VMA per block (which would hit vm.max_map_count).
-        let (carriers_before, _, _) = memory::binary_carriers().census();
-        let mut live: Vec<Option<BlockAllocation>> = (0..4_000)
-            .map(|_| Some(BlockAllocation::new(2584)))
+        // Isolate from concurrent tests sharing `memory::binary_carriers()`.
+        let carriers = crate::carrier::Carriers::new(memory::MmapSource::system(), 2);
+        let (carriers_before, _, _) = carriers.census();
+        assert_eq!(carriers_before, 0);
+        let mut live: Vec<Option<*mut u64>> = (0..4_000)
+            .map(|_| Some(alloc_from_carrier_in::<false>(&carriers, 0, 2584).unwrap()))
             .collect();
-        let (carriers_full, _, _) = memory::binary_carriers().census();
+        let (carriers_full, _, _) = carriers.census();
         assert!(
-            carriers_full - carriers_before <= 160,
+            carriers_full <= 160,
             "4,000 x 2584-word blocks used {} carriers (expected ~96)",
-            carriers_full - carriers_before
+            carriers_full
         );
         // Drop every other block (worst-case interleaving), then reallocate 2,000 more.
         for i in (0..live.len()).step_by(2) {
-            live[i] = None;
+            let ptr = live[i].take().unwrap();
+            unsafe { free_to_carrier_in::<false>(&carriers, ptr, 2584) };
         }
         for i in (0..live.len()).step_by(2) {
-            let b = BlockAllocation::new(2584);
+            let ptr = alloc_from_carrier_in::<false>(&carriers, 0, 2584).unwrap();
             unsafe {
-                b.ptr.write(i as u64);
-                b.ptr.add(2583).write((i as u64) ^ 0xaa55);
+                ptr.write(i as u64);
+                ptr.add(2583).write((i as u64) ^ 0xaa55);
             }
-            live[i] = Some(b);
+            live[i] = Some(ptr);
         }
-        let (carriers_reused, _, _) = memory::binary_carriers().census();
+        let (carriers_reused, _, _) = carriers.census();
         assert!(
-            carriers_reused - carriers_before <= 180,
+            carriers_reused <= 180,
             "interleaved churn inflated carriers to {} (expected reuse near {})",
-            carriers_reused - carriers_before,
-            carriers_full - carriers_before
+            carriers_reused,
+            carriers_full
         );
         for (i, slot) in live.iter().enumerate() {
             if i % 2 == 0 {
-                let b = slot.as_ref().unwrap();
+                let ptr = slot.unwrap();
                 unsafe {
-                    assert_eq!(b.ptr.read(), i as u64);
-                    assert_eq!(b.ptr.add(2583).read(), (i as u64) ^ 0xaa55);
+                    assert_eq!(ptr.read(), i as u64);
+                    assert_eq!(ptr.add(2583).read(), (i as u64) ^ 0xaa55);
                 }
             }
         }
-        drop(live);
-        let (carriers_after, _, _) = memory::binary_carriers().census();
+        for slot in live.drain(..) {
+            let ptr = slot.unwrap();
+            unsafe { free_to_carrier_in::<false>(&carriers, ptr, 2584) };
+        }
+        let (carriers_after, _, _) = carriers.census();
         assert!(
-            carriers_after <= carriers_before + 4,
+            carriers_after <= 4,
             "medium carrier blocks leaked: before={carriers_before}, after={carriers_after}"
         );
+        // Smoke-check the production BlockAllocation::new(2584) routing as well.
+        let smoke = BlockAllocation::new(2584);
+        unsafe {
+            smoke.ptr.write(0xdead_beef);
+            smoke.ptr.add(2583).write(0x55aa_55aa);
+            assert_eq!(smoke.ptr.read(), 0xdead_beef);
+            assert_eq!(smoke.ptr.add(2583).read(), 0x55aa_55aa);
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

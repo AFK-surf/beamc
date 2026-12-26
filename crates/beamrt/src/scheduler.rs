@@ -95,7 +95,7 @@ impl Default for Config {
 ///   is never starved by a transient load blip.
 /// - `spin_skip_until_ns` (`SPIN_SKIP_COOLDOWN_NS` = 15 ms): decoupled idle-spin suppression window
 ///   used solely by `should_skip_idle_spin` so oversubscribed schedulers do not repeatedly resume
-///   50 µs busy-spinning every 5 ms against competing OS threads while recovering quickly after
+///   idle busy-spinning every 5 ms against competing OS threads while recovering quickly after
 ///   transient host-load blips on normal hosts.
 #[cfg(not(target_arch = "wasm32"))]
 struct OversubscriptionBackoff {
@@ -247,14 +247,21 @@ fn observe_park_wakeup(
     should_reset_spin_misses(wake_lat, sent_ns, park_start_ns, spin_ns)
 }
 
+/// Minimum arrival window (50 µs) after parking that still resets `consecutive_spin_misses`,
+/// decoupled from `DEFAULT_SPIN_US` so platforms with 25–100 µs baseline wakeup latency do not
+/// stay locked out of spinning when default idle spin is shorter.
+#[cfg(not(target_arch = "wasm32"))]
+const MIN_SPIN_RESET_WINDOW_NS: u64 = 50_000;
+
 /// Returns true when a completed park wakeup indicates spinning would be productive again:
 /// either the OS woke the thread quickly (`< FAST_WAKE_RESET_NS`), or new work arrived
-/// within one spin window of parking (`sent_ns - park_start_ns < spin_ns`, preventing
-/// permanent spin-miss lockout on platforms whose baseline wake latency is 25–100 us).
+/// shortly after parking (`sent_ns - park_start_ns < spin_ns.max(MIN_SPIN_RESET_WINDOW_NS)`,
+/// preventing permanent spin-miss lockout on platforms whose baseline wake latency is 25–100 us).
 #[inline]
 #[cfg(not(target_arch = "wasm32"))]
 fn should_reset_spin_misses(wake_lat: u64, sent_ns: u64, park_start_ns: u64, spin_ns: u64) -> bool {
-    wake_lat < FAST_WAKE_RESET_NS || sent_ns.saturating_sub(park_start_ns) < spin_ns
+    wake_lat < FAST_WAKE_RESET_NS
+        || sent_ns.saturating_sub(park_start_ns) < spin_ns.max(MIN_SPIN_RESET_WINDOW_NS)
 }
 
 pub struct Runtime {
@@ -345,7 +352,7 @@ const _: () = assert!(
 const SPIN_BACKOFF_COOLDOWN_NS: u64 = 5_000_000;
 /// Decoupled cooldown (ns) during which idle schedulers skip busy-waiting after observing
 /// oversubscription (15 ms). Kept separate from `SPIN_BACKOFF_COOLDOWN_NS` so oversubscribed
-/// hosts suppress 50 µs spin bursts without starving peer wakeups or locking normal hosts for long.
+/// hosts suppress idle spin bursts without starving peer wakeups or locking normal hosts for long.
 #[cfg(not(target_arch = "wasm32"))]
 const SPIN_SKIP_COOLDOWN_NS: u64 = 15_000_000;
 /// Park-wakeup scheduling delay (ns) indicating CPU oversubscription (on an uncontended host
