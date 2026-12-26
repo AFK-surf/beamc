@@ -234,6 +234,12 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have klists := not_getD (l := objF0.atoms) (s := "lists") (by decide) (by decide)
   have klen := not_getD (l := objF0.atoms) (s := "length") (by decide) (by decide)
   have kitl := not_getD (l := objF0.atoms) (s := "integer_to_list") (by decide) (by decide)
+  have ksub := not_getD (l := objF0.atoms) (s := "--") (by decide) (by decide)
+  have kbsl := not_getD (l := objF0.atoms) (s := "bsl") (by decide) (by decide)
+  have kbsr := not_getD (l := objF0.atoms) (s := "bsr") (by decide) (by decide)
+  have kdiv := not_getD (l := objF0.atoms) (s := "div") (by decide) (by decide)
+  have kbtl := not_getD (l := objF0.atoms) (s := "binary_to_list") (by decide) (by decide)
+  have kltb := not_getD (l := objF0.atoms) (s := "list_to_binary") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
@@ -243,7 +249,8 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
     ⟨hm, -, -⟩ | ⟨hm, -, -⟩ |
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
     ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
-    ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
+    ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -285,6 +292,14 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hm (klists m)
   · exact absurd hf (klen f)
   · exact absurd hf (kitl f)
+  · exact absurd hf (ksub f)
+  · exact absurd hf (kbsl f)
+  · exact absurd hf (kbsr f)
+  · exact absurd hf (kdiv f)
+  · exact absurd hm (kmaps m)
+  · exact absurd hm (klists m)
+  · exact absurd hf (kbtl f)
+  · exact absurd hf (kltb f)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/
