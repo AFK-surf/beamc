@@ -30,25 +30,29 @@ theorem isField_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mac
   cases n
   case Load a e =>
     obtain ⟨⟨b, k⟩, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    change (if e = st.epoch then _ else _) = ok true at h
-    split at h
+    change (if e = st.epoch then (if (k != (-2)#i64) = true then
+      Aeneas.Std.bind (certcheck_mach.region_of ar st a 8#u8) (fun i => ok (decide (i = certcheck_mach.RG_HEAP)))
+      else ok false) else ok false) = ok true at h
+    by_cases he : e = st.epoch
     swap
-    · cases Result.ok_injective h
-    rename_i he
-    subst he
-    split at h
+    · rw [if_neg he] at h
+      cases Result.ok_injective h
+    rw [if_pos he] at h
+    by_cases hk : (k != (-2)#i64) = true
     swap
-    · cases Result.ok_injective h
-    rename_i hk
+    · rw [if_neg hk] at h
+      cases Result.ok_injective h
+    rw [if_pos hk] at h
     obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
     have er : r = certcheck_mach.RG_HEAP := of_decide_eq_true (Result.ok_injective h)
     subst er
     rw [region_of_eq] at hr
     obtain ⟨⟨b', k'⟩, hb', hr⟩ := (bind_eq_ok _ _ _).mp hr
-    cases Result.ok_injective (hb.symm.trans hb')
+    obtain ⟨e1, e2⟩ := Prod.mk.inj (Result.ok_injective (hb.symm.trans hb'))
+    subst e1 e2
     obtain ⟨n1, -, hr⟩ := (bind_eq_ok _ _ _).mp hr
     have ne : ∀ {r1 r2 : U8}, r1.val ≠ r2.val → r1 ≠ r2 := fun h e => h (congrArg _ e)
-    refine ⟨a, b, k, hn', hb, by simpa using hk, ?_⟩
+    refine ⟨a, b, k, by rw [← he]; exact hn', hb, by simpa using hk, ?_⟩
     rcases regionAt_cases hr (ne (by unfold certcheck_mach.RG_HEAP certcheck_mach.RG_NONE; decide)) with
       ⟨-, e, -⟩ | ⟨-, e, -⟩ | ⟨-, -, ⟨e, -⟩ | ⟨-, tw⟩⟩
     · exact absurd e (ne (by unfold certcheck_mach.RG_HEAP certcheck_mach.RG_STACK; decide))
@@ -76,10 +80,9 @@ def scanBody {β : Type} (xs : Slice (U32 × β)) (x : U32) (i : Usize) (found :
 theorem scan_false {β : Type} {xs : Slice (U32 × β)} {x : U32}
     (h : loop (fun p : Usize × Bool => scanBody xs x p.1 p.2) (0#usize, false) = ok false) :
     ∀ e ∈ xs.val, e.1 ≠ x := by
-  have post := loop_success (fun p : Usize × Bool => scanBody xs x p.1 p.2)
+  refine loop_success (fun p : Usize × Bool => scanBody xs x p.1 p.2)
     (fun p => p.2 = false → ∀ j (hj : j < xs.val.length), j < p.1.val → xs.val[j].1 ≠ x)
-    (fun b => b = false → ∀ e ∈ xs.val, e.1 ≠ x) ?_ ?_ _ _ (fun _ j _ hj => absurd hj (Nat.not_lt_zero j)) h rfl
-  · exact post
+    (fun b => b = false → ∀ e ∈ xs.val, e.1 ≠ x) ?_ ?_ (0#usize, false) false (fun _ j _ hj => by simp at hj) h rfl
   · rintro ⟨i, f⟩ ⟨i', f'⟩ inv step hf'
     unfold scanBody at step
     dsimp only at step inv hf' ⊢
@@ -122,7 +125,7 @@ theorem scan_false {β : Type} {xs : Slice (U32 × β)} {x : U32}
       cases Result.ok_injective step
       obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
       refine inv hb j hj ?_
-      have : ¬ i.val < xs.val.length := by simpa using hi
+      have : ¬ i.val < xs.val.length := by simpa [Slice.len] using hi
       omega
 
 theorem hasTag_false {xs : Slice (U32 × U64)} {x : U32} (h : certcheck_mach.has_tag xs x = ok false) :

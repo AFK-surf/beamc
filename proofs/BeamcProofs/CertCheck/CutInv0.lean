@@ -260,7 +260,11 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     fun E cv ll vw em hE => ⟨hE.1, BeamcProofs.CertCheck.Walk.EpochEnv.opens em hsm
       (fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem sd.off a x (vw.1 a x hx))
       (fun x w hx => by rw [hE.2, hvw', hvw]; exact sd.sees x w hx) (hsl E.live cv)
-        ⟨fun a x hx => hzi.view a x (vw.1 a x hx), fun t ht => .inl (hst t ht)⟩⟩
+        ⟨⟨fun a x hx => hzi.view a x (vw.1 a x hx), fun t ht => .inl (hst t ht)⟩,
+          .here (fun y hy => by
+              have h0 := (BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr g hov4).epoch
+              have := hy.1; omega)
+            ⟨_, hsm, fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem sd.off a x (vw.1 a x hx)⟩⟩⟩
   -- nothing is moved yet
   have hmv : ∀ {vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {hv' : BeamcProofs.Sim.HeapView},
       MovedInv X pi ci ar0 w0 vn' ar4 st.moved.val st.epoch npin hv' (ma pi ar0 w0) :=

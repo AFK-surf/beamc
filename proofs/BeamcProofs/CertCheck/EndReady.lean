@@ -1086,7 +1086,7 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     {b0 b k : Nat} {arS : BeamcCore.Opt.ssa_sym.sym.Arena} {psS : certcheck_mach.path_check.P} {Es : Env}
     (sy : SrcSync X pi b0 arS0 psS0 wS0 b k arS psS)
     (hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [])
-    (side : ∀ E, P E → E.epoch = y.2.1.epoch.val ∧ EnvSide X.linked Es E ∧
+    (side : ∀ E, P E → E.epoch = y.2.1.epoch.val ∧ EnvSpan X.linked Es psT.gc_epochs.val E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv → ∀ u ∈ alv.val,
         ((wArena y.1)[u.val]?.any isValueNode) = true → E.live u.val)
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv →
@@ -1113,7 +1113,8 @@ theorem ok_at_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
       certcheck_mach.path_check.lits_at psT y.2.1.epoch := by
     simp only [certcheck_mach.path_check.lits_at, hl.2.1, hl.2.2.2.1]
   have cur : EpochOk X.linked X.f Es arS psS y.2.1.epoch := by
-    refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ ?_ es
+    refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ ?_
+      (es.sub fun g hg => by rw [hl.2.2.2.2.2]; exact hg)
       (fun alv ha u hu => ⟨aliveLt alv (sameA _ ▸ ha) u hu, hlv alv (sameA _ ▸ ha) u hu⟩) hc.fv ci.1
     · intro j t v hj hv
       rw [evn] at hv
@@ -1162,7 +1163,7 @@ theorem last_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
     {npin : Nat → Option (BitVec 64)} {P : WEnv → Prop}
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (y.1, y.2.1)) (fa : Facts y.1)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
-    (side : ∀ E, P E → E.epoch = y.2.1.epoch.val ∧ EnvSide X.linked Es E ∧
+    (side : ∀ E, P E → E.epoch = y.2.1.epoch.val ∧ EnvSpan X.linked Es psT.gc_epochs.val E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv → ∀ u ∈ alv.val,
         ((wArena y.1)[u.val]?.any isValueNode) = true → E.live u.val)
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv →
@@ -1254,7 +1255,7 @@ theorem end_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     {npin : Nat → Option (BitVec 64)} {P : WEnv → Prop}
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (y.1, y.2.1)) (fa : Facts y.1)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
-    (side : ∀ E, P E → E.epoch = y.2.1.epoch.val ∧ EnvSide X.linked Es E ∧
+    (side : ∀ E, P E → E.epoch = y.2.1.epoch.val ∧ EnvSpan X.linked Es psT.gc_epochs.val E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv → ∀ u ∈ alv.val,
         ((wArena y.1)[u.val]?.any isValueNode) = true → E.live u.val)
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv →

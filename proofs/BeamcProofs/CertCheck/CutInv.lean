@@ -510,14 +510,15 @@ theorem ViewFacts.pins {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.Cer
 
 /-- **What the walk's environment satisfies** at the walk state `y` (record `psT`) of an activation
 (`WalkEnvS`): the activation's words, and the facts of `y`'s epoch: the run's memories `ma`, a view held
-by the epoch's memory that reads the constant area, what is known of that view (`Vw`: `ViewFacts`), and the
-alive value nodes live. The current epoch's
+by the epoch's memory that reads the constant area, what is known of that view (`Vw`: `ViewFacts`), the memories
+since the last collection holding it too (`SpanMem`), and the alive value nodes live. The current epoch's
 `EpochOk` comes from it when the epoch closes. -/
 abbrev CutEnv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
     (ma : Nat → Option BeamcProofs.Sim.Memory) (Vw : BeamcProofs.Sim.HeapView → Prop)
     (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P) : WEnv → Prop :=
   BeamcProofs.CertCheck.Walk.WalkEnvS entryCsr pin.sp pin.ctx X.syms X.prog.literals
-    (BeamcProofs.CertCheck.Walk.AliveVal y.1 psT y.2.1.epoch) y.2.1.epoch.val ma Vw
+    (BeamcProofs.CertCheck.Walk.AliveVal y.1 psT y.2.1.epoch) y.2.1.epoch.val ma
+    fun v => Vw v ∧ BeamcProofs.RouteB.Cut.Word.SpanMem ma psT.gc_epochs.val y.2.1.epoch.val v
 
 /-- `CutEnv` over the walk's zones `Zn` and node pins `npin`: what it knows of the epoch's view is `ViewFacts`. -/
 abbrev CutEnvV (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)

@@ -48,7 +48,7 @@ theorem LitsIn.of_prefix {S : Nat → Prop} {T T' : BeamcCore.Opt.ssa_sym.sym.Ar
   exact h i n (by rw [← ht, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hi).1]; exact hi)
 
 /-- **`Ok`'s clause for one epoch**: a valuation of the epoch, its environment's side facts
-(`EnvSide`), the epoch's alive leaves live (`AliveLive`), the epoch's literals true, live, old
+(`EnvSpan`), the epoch's alive leaves live (`AliveLive`), the epoch's literals true, live, old
 and with their flags' meaning (`LitFlag`), and the comparisons those literals read since the last
 collection (`gc_floor`) right (`TermCmpRun`). `EpochOk.run` (`JustifiesSound.lean`) turns it into what a
 decision asks of the epoch. -/
@@ -56,7 +56,7 @@ def EpochOk (S : Nat → Prop) (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcPro
     (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) (ep : Std.U32) : Prop :=
   ∃ (Ew : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64),
     PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧
-    EnvSide S V Ew ∧ AliveLive a q ep Ew ∧
+    EnvSpan S V q.gc_epochs.val Ew ∧ AliveLive a q ep Ew ∧
     (∀ now, certcheck_mach.path_check.lits_at q ep = ok now →
       LitsTrue ρ now ∧ LitsLive Ew a now ∧ (∀ p ∈ now.v.val, p.1.val < a.nodes.val.length) ∧
         ∀ p ∈ now.v.val, LitFlag (wArena a) ρ p.1.val) ∧
@@ -182,7 +182,7 @@ theorem EpochOk.lits {S f V a} {q q' : certcheck_mach.path_check.P} {ep : Std.U3
   have sameL : certcheck_mach.path_check.lits_at q' ep = certcheck_mach.path_check.lits_at q ep := by
     simp only [certcheck_mach.path_check.lits_at, hl, he]
   obtain ⟨Ew, ρ, pv, hep, vs, es, al, lts, inner, cmp⟩ := h
-  exact ⟨Ew, ρ, pv, hep, vs, es, al.record hv, fun now hn => lts now (by rw [← sameL]; exact hn),
+  exact ⟨Ew, ρ, pv, hep, vs, by rw [hg]; exact es, al.record hv, fun now hn => lts now (by rw [← sameL]; exact hn),
     fun st l p e2 => inner st l p (by rw [← ha]; exact e2),
     fun floor hf => (cmp floor (by rw [← hg]; exact hf)).record ha⟩
 

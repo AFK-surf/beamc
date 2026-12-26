@@ -563,13 +563,13 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
       rw [hterms]
       exact r
     have vf := viewFacts_branch hbf pv (last ρ lt) hm hw pn
-      (h.2.known.keep ss.1.1.1 (by exact hterms) (fun _ => rfl) kept1) nt
+      (h.2.known.1.keep ss.1.1.1 (by exact hterms) (fun _ => rfl) kept1) nt
     have same : termPins npin st1 st ρ = termPins npin sy st ρ := by
       funext n
       unfold termPins
       rw [hterms]
     rw [same] at vf
-    refine epochEnv_known (h.2.mono fun u hu => ?_) vf
+    refine epochEnv_known (h.2.mono fun u hu => ?_) ⟨vf, h.2.known.2⟩
     obtain ⟨⟨alv, ha, x, hx, rfl⟩, hvn, hnp⟩ := hu
     exact BeamcProofs.CertCheck.Walk.AliveVal.back hal pre
       ⟨⟨alv, (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).trans ha, x, hx, rfl⟩, hvn, hnp⟩

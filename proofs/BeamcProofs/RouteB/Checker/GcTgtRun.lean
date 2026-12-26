@@ -325,7 +325,7 @@ theorem GcAt.opens {eC csrW : Nat → BitVec 64} {Zn Zn' : BeamcProofs.CertCheck
   exact BeamcProofs.CertCheck.AliveOpen.cutEnvV_gc hP out H.event
     (notBif (by rw [hk]; exact H.step.at_) H.kind) H.facts.2.2.1 s8 tree coh nt hep (p01.trans (p12.trans p23))
     H.alive (by rw [H.x86]; exact viewLe_refl _) H.omem H.memOpen (fun _ _ h => heapView_literal sep H.osep h)
-    (by rw [e1, e2]; exact BeamcProofs.CertCheck.AliveOpen.viewFacts_gc hP.2.known out zone)
+    (by rw [e1, e2]; exact BeamcProofs.CertCheck.AliveOpen.viewFacts_gc hP.2.known.1 out zone)
 
 end At
 

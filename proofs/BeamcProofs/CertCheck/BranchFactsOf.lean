@@ -141,14 +141,14 @@ theorem branchFactsAt_of (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → 
     obtain ⟨a, _, _, hn, -⟩ := BeamcProofs.CertCheck.NameField.isField_cases hf
     obtain ⟨x, hr⟩ := BeamcProofs.CertCheck.FieldVal.isField_repr hf pv hm hw fun b hb => by
       rw [ht1] at hb
-      obtain ⟨v, hr, ho⟩ := term_repr (Reads.ofState σt.m) gcG hA ht hy src vnl nf pre fa hE.2.known pv cv pn evn hb
+      obtain ⟨v, hr, ho⟩ := term_repr (Reads.ofState σt.m) gcG hA ht hy src vnl nf pre fa hE.2.known.1 pv cv pn evn hb
         (old2 b hb)
       exact ⟨v, hr, ho.keep kept1⟩
     exact ⟨.inr ⟨a, _, hn⟩, x, hr, branchFacts_obj hbf pv lt hm hw (fun _ => hr)
       ⟨fun e he h => absurd h (nt e he), fun e he h => absurd h (ns e he)⟩⟩
   refine ⟨?_, new⟩
   intro E ρ φ hc lt rl hE pn evn _ _ _ cv _ _ _
-  have kn : ViewFacts X.f Zn npin y.1 y.2.1 E.view := hE.2.known
+  have kn : ViewFacts X.f Zn npin y.1 y.2.1 E.view := hE.2.known.1
   obtain ⟨m, hm, hw⟩ := mem hE
   have cv2 := BeamcProofs.CertCheck.LiveWalk.cov_branchFacts hbf cv rl
   rw [ea] at cv2

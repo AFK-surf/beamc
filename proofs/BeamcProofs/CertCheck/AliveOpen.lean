@@ -110,6 +110,7 @@ theorem cutEnvV_gc {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {pin :
   rw [← e]
   exact cutEnvV_opens (y' := (arE, stE, cur2, ev, b)) hE vle off memOpen sees
     (aliveVal_gc out h hb no s8 slotTree hc nt hep pre ai hE.2.live) known
+    ((BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.1 _ rfl hb)
 
 /-- **`CutEnvV` in the epoch a collecting barrier opens**, over its live set `BarLive`: `E` is the environment
 at the boundary's base `(arB, stB)`, `(ar, st)` the state at the barrier event, in the epoch of `y`. -/
@@ -148,5 +149,6 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
   cutEnvV_opens (y' := (ar2, st2, cur2, ev, b)) hE vle off memOpen sees
     (aliveVal_barrier h hcol bp run out no s8 slotTree hc nt valsVal resHeld pre (hep ▸ ai.mono preY)
       fun u hu => hE.2.live u (by rw [← hep] at hu; exact hu.back ai preY)) known
+    ((BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.2 _ _ _ _ rfl hcol)
 
 end BeamcProofs.CertCheck.AliveOpen

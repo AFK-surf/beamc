@@ -527,15 +527,12 @@ theorem view_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) {seed : Slice (U32 ×
     obtain ⟨rfl, rfl, -⟩ := e
     exact alloc_sound G le_rfl sd hq ho ne fr hx
 
-/-- **An accepted `moved_is` finds a word of the value** (MOVED-OK). -/
-theorem moved_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) : MovedIsSound V (rv ep.val) a ps ep (hv ep.val) := by
-  intro ar a1 v got work work1 h fr x hx
-  obtain ⟨vne, gne, -⟩ := moved_is_leaf h
-  unfold certcheck_mach.path_check.moved_is at h
-  rw [if_neg vne, if_neg gne] at h
-  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · cases Result.ok_injective h
+/-- **An accepted `moved_by_name` finds a word of the value.** -/
+theorem moved_by_name_sound (G : Epochs f V a ps ep Ev rv hv Mv) {ar a1 : Arena} {v got : U32} {work work1 : U64}
+    (h : certcheck_mach.path_check.moved_by_name ar ps v ep got work = ok (true, a1, work1))
+    (gne : got ≠ ssa_sym.sym.NONE) (fr : Fr a1 a) {x : FullVal} (hx : denote (absArena a) V v.val = some x) :
+    LaneRepr (hv ep.val) (valLane x) (rv ep.val got.val) x := by
+  unfold certcheck_mach.path_check.moved_by_name at h
   obtain ⟨⟨m, ar1, w1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨b1, ar2, w2⟩, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at hv1 h
@@ -556,6 +553,77 @@ theorem moved_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) : MovedIsSound V (rv
     split at h
     · cases Result.ok_injective h
     · exact view_is_sound G (by rw [BeamcProofs.Ssa.deref_val]; exact sf) h gne fr hx
+
+/-- **An accepted `word_carried` finds a word of the value**: one it had since the last collection
+(BIFCMP-EPOCH-CARRY). -/
+theorem word_carried_sound (G : Epochs f V a ps ep Ev rv hv Mv) {ar a1 : Arena} {v got : U32} {work work1 : U64}
+    (h : certcheck_mach.path_check.word_carried ar ps v ep got work = ok (true, a1, work1))
+    (gne : got ≠ ssa_sym.sym.NONE) (fr : Fr a1 a) {x : FullVal} (hx : denote (absArena a) V v.val = some x) :
+    LaneRepr (hv ep.val) (valLane x) (rv ep.val got.val) x := by
+  unfold certcheck_mach.path_check.word_carried at h
+  obtain ⟨alive, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨now, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨floor, hf, h⟩ := (bind_eq_ok _ _ _).mp h
+  unfold certcheck_mach.path_check.word_carried_loop at h
+  refine loop_success _ (fun s : Arena × U64 × U32 => floor.val ≤ s.2.2.val)
+    (fun r : Bool × Arena × U64 => r.1 = true → Fr r.2.1 a →
+      LaneRepr (hv ep.val) (valLane x) (rv ep.val got.val) x) ?_ ?_ (ar, work, floor)
+    (true, a1, work1) (show floor.val ≤ floor.val from le_rfl) h rfl fr
+  · rintro ⟨ar0, w0, y⟩ x' inv step
+    unfold certcheck_mach.path_check.word_carried_loop.body at step
+    try dsimp only at step inv
+    split at step
+    swap
+    · cases Result.ok_injective step
+    obtain ⟨⟨w, ar2, w2⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+    try dsimp only at step
+    split at step
+    · cases Result.ok_injective step
+    obtain ⟨y1, hy, step⟩ := (bind_eq_ok _ _ _).mp step
+    cases Result.ok_injective step
+    have := BeamcProofs.CertCheck.CutWalk.add1_u32 _ _ hy
+    simp only
+    omega
+  · rintro ⟨ar0, w0, y⟩ r inv step
+    unfold certcheck_mach.path_check.word_carried_loop.body at step
+    try dsimp only at step inv
+    split at step
+    swap
+    · cases Result.ok_injective step
+      exact fun h => absurd h Bool.false_ne_true
+    rename_i hlt
+    obtain ⟨⟨w, ar2, w2⟩, hw, step⟩ := (bind_eq_ok _ _ _).mp step
+    try dsimp only at step
+    split at step
+    swap
+    · obtain ⟨y1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    rename_i e
+    cases Result.ok_injective step
+    subst e
+    intro _ fr2
+    obtain ⟨p, nv⟩ := G.pre fr2
+    have hlt' : y.val < ep.val := hlt
+    exact (G.all ep le_rfl).carry now alive hn ha y
+      (BeamcProofs.RouteB.Cut.Word.noGc_of_floor hf inv hlt'.le) _ _ _ _ _ _ hw gne p nv x hx
+
+/-- **An accepted `moved_is` finds a word of the value** (MOVED-OK). -/
+theorem moved_is_sound (G : Epochs f V a ps ep Ev rv hv Mv) : MovedIsSound V (rv ep.val) a ps ep (hv ep.val) := by
+  intro ar a1 v got work work1 h fr x hx
+  obtain ⟨vne, gne, -⟩ := moved_is_leaf h
+  unfold certcheck_mach.path_check.moved_is at h
+  rw [if_neg vne, if_neg gne] at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨⟨b1, ar1, w1⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  split at h
+  · rename_i hb
+    subst hb
+    cases Result.ok_injective h
+    exact moved_by_name_sound G hm gne fr hx
+  · exact word_carried_sound G h gne fr hx
 
 end Look
 

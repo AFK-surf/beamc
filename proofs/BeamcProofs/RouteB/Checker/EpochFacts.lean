@@ -2,6 +2,7 @@ import BeamcProofs.RouteB.Checker.WordRule
 import BeamcProofs.RouteB.Checker.ViewMem
 import BeamcProofs.RouteB.E2.TermCmpCarry
 import BeamcProofs.CertCheck.Tactics
+import BeamcProofs.CertCheck.LoopSamples
 
 /-!
 # What an epoch's valuation must carry for the word rules (B3; EVENT-STEP)
@@ -60,6 +61,138 @@ theorem EnvSide.keep {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {E E' : WEn
     exact ⟨w, hl n w hw, by rw [hv]; exact r⟩
   ptr := h.ptr.keep hl
   cmp := fun x M wa wb => by rw [hv, hc]; exact h.cmp x M wa wb
+
+/-- **Epoch `y` is not separated from `e` by a collection**: none of the recorded collection epochs lies in
+`(y, e]`. -/
+def NoGc (gcs : List Std.U32) (y e : Nat) : Prop := y ≤ e ∧ ∀ g ∈ gcs, g.val ≤ y ∨ e < g.val
+
+/-- A longer record has fewer such pairs. -/
+theorem NoGc.sub {gcs gcs' : List Std.U32} {y e : Nat} (hs : ∀ g ∈ gcs, g ∈ gcs') (h : NoGc gcs' y e) :
+    NoGc gcs y e := ⟨h.1, fun g hg => h.2 g (hs g hg)⟩
+
+/-- **`gc_floor` is at or after every collection up to `ep`.** -/
+theorem gc_floor_le {gcs : Slice Std.U32} {ep floor : Std.U32}
+    (h : certcheck_mach.path_check.gc_floor gcs ep = ok floor) :
+    ∀ g ∈ gcs.val, g.val ≤ ep.val → g.val ≤ floor.val := by
+  unfold certcheck_mach.path_check.gc_floor certcheck_mach.path_check.gc_floor_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x : Std.U32 × Std.Usize => ∀ (j : Nat) (hj : j < gcs.val.length), j < x.2.val →
+      gcs.val[j].val ≤ ep.val → gcs.val[j].val ≤ x.1.val)
+    (fun y => ∀ g ∈ gcs.val, g.val ≤ ep.val → g.val ≤ y.val) ?_ ?_ _ _ (fun j _ h0 => by simp at h0) h
+  · rintro ⟨f, i⟩ x' hI hb
+    unfold certcheck_mach.path_check.gc_floor_loop.body at hb
+    dsimp only at hb hI
+    rw [ite_eq_iff] at hb
+    rcases hb with ⟨-, hb⟩ | ⟨-, hb⟩
+    · peel_bind hb as i2 with hx
+      peel_bind hb as f1 with hf
+      peel_bind hb as i3 with h3
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.cont.injEq] at e
+      subst e
+      obtain ⟨hlt, hget⟩ := BeamcProofs.CertCheck.Samples.sidx_ok hx
+      have hi3 : i3.val = i.val + 1 := by
+        have := UScalar.add_equiv i 1#usize; rw [h3] at this; simp at this; omega
+      have hf1 : f.val ≤ f1.val ∧ (i2.val ≤ ep.val → i2.val ≤ f1.val) := by
+        split at hf
+        · split at hf
+          · rename_i hgt
+            obtain rfl := Result.ok_injective hf
+            have : f.val < i2.val := hgt
+            exact ⟨by omega, fun _ => le_rfl⟩
+          · rename_i hgt
+            obtain rfl := Result.ok_injective hf
+            have : ¬ f.val < i2.val := hgt
+            exact ⟨le_rfl, fun _ => by omega⟩
+        · rename_i hle
+          obtain rfl := Result.ok_injective hf
+          exact ⟨le_rfl, fun h => absurd h hle⟩
+      intro j hj hji hle
+      simp only at hji ⊢
+      rcases Nat.lt_or_eq_of_le (show j ≤ i.val by omega) with hl | rfl
+      · exact (hI j hj hl hle).trans hf1.1
+      · rw [← hget] at hle ⊢
+        exact hf1.2 hle
+    · simp at hb
+  · rintro ⟨f, i⟩ y hI hb
+    unfold certcheck_mach.path_check.gc_floor_loop.body at hb
+    dsimp only at hb hI
+    rw [ite_eq_iff] at hb
+    rcases hb with ⟨-, hb⟩ | ⟨hn, hb⟩
+    · peel_bind hb
+      peel_bind hb
+      peel_bind hb
+      simp at hb
+    · have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      intro g hg hle
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hg
+      have hn' : ¬ i.val < gcs.val.length := by simpa [Slice.len] using hn
+      exact hI j hj (by omega) hle
+
+/-- The epochs from the floor on are not separated from `ep` by a collection. -/
+theorem noGc_of_floor {q : certcheck_mach.path_check.P} {ep floor y : Std.U32}
+    (h : certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref q.gc_epochs) ep = ok floor)
+    (h1 : floor.val ≤ y.val) (h2 : y.val ≤ ep.val) : NoGc q.gc_epochs.val y.val ep.val :=
+  ⟨h2, fun g hg => (Nat.lt_or_ge ep.val g.val).symm.imp
+    (fun hl => (gc_floor_le h g (by rw [BeamcProofs.Ssa.deref_val]; exact hg) hl).trans h1) id⟩
+
+/-- **The memories since the last collection hold the view**: a comparison's call opens an epoch and moves no
+term, so the entry memory of every epoch back to the last collection has the view's stable words. -/
+def SpanMem (mem : Nat → Option BeamcProofs.Sim.Memory) (gcs : List Std.U32) (e : Nat)
+    (v : BeamcProofs.Sim.HeapView) : Prop :=
+  ∀ y, NoGc gcs y e → ∃ m, mem y = some m ∧
+    ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x
+
+/-- The span of an epoch no earlier one reaches: its own memory. -/
+theorem SpanMem.here {mem : Nat → Option BeamcProofs.Sim.Memory} {gcs : List Std.U32} {e : Nat}
+    {v : BeamcProofs.Sim.HeapView} (one : ∀ y, NoGc gcs y e → y = e)
+    (h : ∃ m, mem e = some m ∧ ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x) :
+    SpanMem mem gcs e v := fun y hy => by rw [one y hy]; exact h
+
+/-- **Where a collection opens the epoch**, the span is that epoch. -/
+theorem SpanMem.gc {mem : Nat → Option BeamcProofs.Sim.Memory} {gcs : List Std.U32} {g : Std.U32}
+    {v : BeamcProofs.Sim.HeapView} (hg : g ∈ gcs)
+    (h : ∃ m, mem g.val = some m ∧ ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x) :
+    SpanMem mem gcs g.val v := .here (fun y hy => by have := hy.1; have := hy.2 g hg; omega) h
+
+/-- **Where a call that moves nothing opens the epoch**, the span goes on. -/
+theorem SpanMem.next {mem : Nat → Option BeamcProofs.Sim.Memory} {gcs gcs' : List Std.U32} {e e' : Nat}
+    {v : BeamcProofs.Sim.HeapView} (h : SpanMem mem gcs e v) (hs : ∀ g ∈ gcs, g ∈ gcs') (he : e + 1 = e')
+    (hn : ∃ m, mem e' = some m ∧ ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x) :
+    SpanMem mem gcs' e' v := fun y hy => by
+  rcases Nat.lt_or_eq_of_le hy.1 with hl | rfl
+  · refine h y ⟨by omega, fun g hg => ?_⟩
+    have := hy.2 g (hs g hg)
+    omega
+  · exact hn
+
+/-- **The environment's side facts, with the memories since the last collection** (`gcs`: the record's
+`gc_epochs`). -/
+structure EnvSpan (S : Nat → Prop) (V : BeamcProofs.SsaSym.Env) (gcs : List Std.U32) (E : WEnv) : Prop
+    extends EnvSide S V E where
+  span : SpanMem E.memAt gcs E.epoch E.view
+
+theorem EnvSpan.keep {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {gcs : List Std.U32} {E E' : WEnv}
+    (h : EnvSpan S V gcs E) (hv : E'.view = E.view) (he : E'.epoch = E.epoch) (hm : E'.memAt = E.memAt)
+    (hc : E'.termCmpWord = E.termCmpWord)
+    (hl : ∀ n w, E.literal n = some w → E'.literal n = some w) : EnvSpan S V gcs E' where
+  toEnvSide := h.toEnvSide.keep hv he hm hc hl
+  span := by rw [hv, he, hm]; exact h.span
+
+theorem EnvSpan.sub {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {gcs gcs' : List Std.U32} {E : WEnv}
+    (hs : ∀ g ∈ gcs, g ∈ gcs') (h : EnvSpan S V gcs E) : EnvSpan S V gcs' E where
+  toEnvSide := h.toEnvSide
+  span := fun y hy => h.span y (hy.sub hs)
+
+/-- The side facts at an earlier epoch of the span. -/
+theorem EnvSpan.at_ {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {gcs : List Std.U32} {E : WEnv}
+    (h : EnvSpan S V gcs E) {y : Nat} (hy : NoGc gcs y E.epoch) : EnvSide S V { E with epoch := y } where
+  view := h.span y hy
+  lit := h.lit
+  ptr := h.ptr
+  cmp := h.cmp
 
 /-- **`lit_ep_of` reads the log.** -/
 theorem _root_.BeamcProofs.CertCheck.WalkRecord.lit_ep_mem {q : certcheck_mach.path_check.P} {step : Std.U32} {lit : Std.U32} {pol : Bool}

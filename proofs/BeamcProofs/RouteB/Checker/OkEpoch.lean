@@ -255,13 +255,13 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
     (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length)
     (now : ∀ now, certcheck_mach.path_check.lits_at q ep = ok now → ∀ p ∈ now.v.val, p ∈ lits.v.val)
     (at_ : ∀ step lit pol, (step, lit, pol, ep) ∈ q.lit_at.val → (lit, pol) ∈ lits.v.val)
-    (es : EnvSide S V E) (al : AliveLive a q ep E)
+    (es : EnvSpan S V q.gc_epochs.val E) (al : AliveLive a q ep E)
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ)
     (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ) : EpochOk S f V a' q ep := by
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', -, -, -, -, oldN⟩ :=
-    coh_extend pre kids kids' wf' typed envT pv hep link termL lt live below es al fv
-  exact ⟨E', ρ', pv', hep', vs, es', al', fun nw hn =>
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN⟩ :=
+    coh_extend pre kids kids' wf' typed envT pv hep link termL lt live below es.toEnvSide al fv
+  exact ⟨E', ρ', pv', hep', vs, ⟨es', by rw [view', mem', hep', ← hep]; exact es.span⟩, al', fun nw hn =>
     ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,
       fun p hp => (one p (now nw hn p hp)).2.2.1, fun p hp => (one p (now nw hn p hp)).2.2.2⟩,
     fun st l p e2 => one (l, p) (at_ st l p e2),
@@ -317,15 +317,15 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
     (below : ∀ p ∈ lits.v.val, p.1.val < a.nodes.val.length)
     (now : ∀ now, certcheck_mach.path_check.lits_at q ep = ok now → ∀ p ∈ now.v.val, p ∈ lits.v.val)
     (at_ : ∀ step lit pol, (step, lit, pol, ep) ∈ q.lit_at.val → (lit, pol) ∈ lits.v.val)
-    (es : EnvSide S V E)
+    (es : EnvSpan S V q.gc_epochs.val E)
     (al : ∀ alv, certcheck_mach.path_check.alive_at q ep = ok alv → ∀ u ∈ alv.val,
       u.val < a.nodes.val.length ∧ (((wArena a)[u.val]?.any isValueNode) = true → E.live u.val))
     {φ : Nat → BeamcProofs.RouteB.Checker.MachInv.FlagState}
     (fv : BeamcProofs.RouteB.Checker.MachInv.FlagsVal (wArena a) ρ φ)
     (tv : BeamcProofs.RouteB.E2.TermCmp.TermCmpVal (wArena a) E ρ) : EpochOk S f V a' q ep := by
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', -, -, -, -, oldN⟩ :=
-    coh_extend_val pre kids kids' wf' typed envT pv hep link termL lt live below es al fv
-  exact ⟨E', ρ', pv', hep', vs, es', al', fun nw hn =>
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', mem', -, -, -, oldN⟩ :=
+    coh_extend_val pre kids kids' wf' typed envT pv hep link termL lt live below es.toEnvSide al fv
+  exact ⟨E', ρ', pv', hep', vs, ⟨es', by rw [view', mem', hep', ← hep]; exact es.span⟩, al', fun nw hn =>
     ⟨fun p hp => (one p (now nw hn p hp)).1, fun p hp => (one p (now nw hn p hp)).2.1,
       fun p hp => (one p (now nw hn p hp)).2.2.1, fun p hp => (one p (now nw hn p hp)).2.2.2⟩,
     fun st l p e2 => one (l, p) (at_ st l p e2),
