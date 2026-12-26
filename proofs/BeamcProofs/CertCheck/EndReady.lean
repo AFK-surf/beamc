@@ -10,7 +10,8 @@ import BeamcProofs.CertCheck.SrcOff
 path's last step, the walk's `End` event:
 
 * `src_walk_end`: what an accepted path's src walk returns goes with the segment end its target walk stops at
-  (`EndPairs`: `exit_ok` for an exit, `raise_ok` for a raise, a cut's `Edge` for an edge);
+  (`EndPairs`: `exit_ok` for an exit, `raise_ok` for a raise, a cut's `Edge` for an edge), and at a raise what
+  `csr_raise_ok` accepted (`RaiseCsr`);
 * `walk_to_end`: from a sync point with every pair consumed the src walk runs silently (`Sil`) to the
   terminator that exits;
 * `ok_at_end`: the run invariant `Ok` there. The last epoch is still open, so its literals are those the target
@@ -125,6 +126,17 @@ def EdgeCheck (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sy
     (∃ wd, BeamcProofs.CertCheck.EndLocs.EndLocs X.f { psE with env := v16 } wd ek.mach_locs.val arE st6 arF) ∧
     EndFacts X.f X.linked arF
 
+/-- **A raise's callee-saved registers**: where the src walk ends in the raise `(cl, r)`, the arena `ar` the raise's
+words were compared in (`raise_ok`) and the check that each register's home holds its entry leaf there
+(`csr_raise_ok`), at the target walk's last state. For the registers the propagation code hands the caller
+(`RaiseHomes.homes_end`). -/
+def RaiseCsr (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
+    (e : opt_verify.seg.SegEnd) (arE : BeamcCore.Opt.ssa_sym.sym.Arena) (psE : certcheck_mach.path_check.P)
+    (wE cl : Std.U64) (r : Std.U32) : Prop :=
+  ∃ arT stT ar6 st6 ar w, TgtEndAt X pi ci ar0 w0 e arT stT ∧ EndSt X arT stT ar6 st6 ∧
+    certcheck_mach.path_check.raise_ok arE psE cl r e wE = ok (opt_verify.VALID, ar, w) ∧
+    certcheck_mach.path_check.csr_raise_ok ar st6 = ok opt_verify.VALID
+
 /-- **`path`'s last check**: what the src walk returned, against the segment end. The arena an exit's words were
 compared in has the facts of the path's last one (`EndFacts`). -/
 def EndPairs (f : BeamcCore.Opt.ssa.SsaFunction) (S : Nat → Prop) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -150,7 +162,8 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE) ∧
       TgtEnd X pi ci ar0 w0 e ∧ EndPairs X.f X.linked arE psE wE e fo ∧
       (∀ ts, fo = .Exit ts → ExitCsr X pi ci ar0 w0 e ts) ∧
-      ∀ t a, fo = .Edge t a → EdgeCheck X pi ci ar0 w0 e arE psE t a := by
+      (∀ t a, fo = .Edge t a → EdgeCheck X pi ci ar0 w0 e arE psE t a) ∧
+      ∀ cl r, fo = .Raise cl r → RaiseCsr X pi ci ar0 w0 e arE psE wE cl r := by
   obtain ⟨a, w, h, hE, -⟩ := hA
   have h0 := h
   obtain ⟨hpcl, hpxl, hsegl, hkl, ar4, w1, st, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
@@ -247,12 +260,12 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
     exact h
   have ne : certcheck.CC_END ≠ opt_verify.VALID := BeamcProofs.CertCheck.PathRank.valid_ne_end.symm
   cases fo with
-  | Bad _ => exact ⟨trivial, fun _ h => (by cases h), fun _ _ h => by cases h⟩
+  | Bad _ => exact ⟨trivial, fun _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ h => by cases h⟩
   | Edge t a' =>
     have h2 := key rfl h
     cases e with
     | Edge block args =>
-      refine ⟨⟨block, args, rfl⟩, fun _ h => (by cases h), fun t1 a1 hta => ?_⟩
+      refine ⟨⟨block, args, rfl⟩, fun _ h => (by cases h), fun t1 a1 hta => ?_, fun _ _ h => by cases h⟩
       obtain ⟨rfl, rfl⟩ : t = t1 ∧ a' = a1 := by cases hta; exact ⟨rfl, rfl⟩
       have hst : EndSt X ar5' st3' ar7 stH3 := ⟨stH, hpv, stH2, hp0, rm, hh1, hh2, hh3⟩
       have fr : Fr ar7 ar8 := PathGrows.gt_src_walk _ hsrc
@@ -354,7 +367,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
       ok_inj h2
       obtain ⟨rfl, rfl, -⟩ := h2
       refine ⟨⟨ar10, w4, hex, PathGrows.endFacts_down (PathGrows.gt_csr_exit_ok _ hcs) hE⟩, fun ts hts => ?_,
-        fun _ _ h => by cases h⟩
+        fun _ _ h => (by cases h), fun _ _ h => by cases h⟩
       cases hts
       exact ⟨ar5', st3', ar7, stH3, ar10, _, st7, hte, ⟨stH, hpv, stH2, hp0, rm, hh1, hh2, hh3⟩,
         (PathGrows.gt_src_walk _ hsrc).trans (PathGrows.gt_exit_ok _ hex), hcs, hE⟩
@@ -368,11 +381,13 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
     rcases h2 with ⟨hc, h2⟩ | ⟨hc, h2⟩
     · subst hc
       change (Std.bind _ _) = _ at h2
-      obtain ⟨c2, -, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+      obtain ⟨c2, hc2, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
       change ok _ = _ at h2
       ok_inj h2
-      obtain ⟨-, rfl, -⟩ := h2
-      exact ⟨⟨_, w4, hex, hE⟩, fun _ h => (by cases h), fun _ _ h => by cases h⟩
+      obtain ⟨rfl, rfl, -⟩ := h2
+      refine ⟨⟨_, w4, hex, hE⟩, fun _ h => (by cases h), fun _ _ h => (by cases h), fun cl r1 hts => ?_⟩
+      cases hts
+      exact ⟨ar5', st3', ar7, stH3, _, w4, hte, ⟨stH, hpv, stH2, hp0, rm, hh1, hh2, hh3⟩, hex, hc2⟩
     · ok_inj h2; exact absurd h2.1 hc
 
 /-- The target walk stops at one end: the `End` event a walk state's next iteration raises is the path's, with the

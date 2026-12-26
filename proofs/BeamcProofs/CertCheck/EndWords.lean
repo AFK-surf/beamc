@@ -3,6 +3,7 @@ import BeamcProofs.CertCheck.NoNewValue
 import BeamcProofs.CertCheck.HeapRegFrom
 import BeamcProofs.CertCheck.EpochVal
 import BeamcProofs.CertCheck.ApplyGcMem
+import BeamcProofs.CertCheck.CsrHomesOk
 import BeamcProofs.CertCheck.WalkGcStep
 import BeamcProofs.RouteB.Checker.SideOf
 import BeamcProofs.RouteB.Checker.AllocWord
@@ -250,6 +251,9 @@ structure EndVal (X : CutCtx World) (Es : Env) (hv : BeamcProofs.Sim.HeapView) (
   mread : ∀ {ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena} {a x : Std.U32},
     certcheck_mach.mem_read ar2 st4 a 8#u8 = ok (x, ar3) → x ≠ ssa_sym.sym.NONE →
     ar3.nodes.val <+: arF.nodes.val → ar3.overflow = false → RT.mem.read64 (ρ a.val) = ρ x.val
+  /-- A word `slot_bound` finds in the walk's memory is the machine's at the address. -/
+  bound : ∀ {a x : Std.U32}, certcheck_mach.slot_bound arF st4 a = ok x → x ≠ ssa_sym.sym.NONE →
+    RT.mem.read64 (ρ a.val) = ρ x.val
 
 /-- **The coherence the end checks' valuation extends**: at the src walk's start `(arS0, st4)`, under a pinned
 environment `P`, with the same words on that arena's nodes. The registers' own words are read there
@@ -376,7 +380,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     exact r
   have hMr' : RT.mem = applyWrites ρ' M psE.mem.val := hMr.trans (memw M).symm
   refine ⟨E', ρ', ⟨pv', hepE', vs, ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
-    fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_, moved, srt.1, ?_⟩, ⟨Zn, E, ρ, φ, hP, hc, old⟩,
+    fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_, moved, srt.1, ?_, ?_⟩, ⟨Zn, E, ρ, φ, hP, hc, old⟩,
     fun sp ctx h => ?_⟩
   · obtain ⟨h1, h2⟩ := pn x w h
     rw [old x h1]; exact h2
@@ -391,6 +395,25 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     have hb := bm _ (List.getElem_mem hj)
     rw [old _ hb.1, old _ hb.2]
     exact hc.hm.facts.2 M hM j hj hf
+  · intro a x hb hx
+    obtain ⟨d, hr⟩ := BeamcProofs.CertCheck.CsrHomesOk.slot_bound_read hb
+    have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) pv'
+    have ap := BeamcProofs.CertCheck.Region.regionApart_of (List.prefix_refl _) pv' val
+      (hc.region.extend (E' := E') (ρ' := ρ') spE ctxE rb old
+        (BeamcProofs.CertCheck.Region.RegionSame.refl _)).apart
+    have hd : d = true := by
+      cases d with
+      | true => rfl
+      | false => exact absurd ((BeamcProofs.CertCheck.MemRead.mem_read_loop_spec hr).2 rfl).1 hx
+    rw [hMr', mp]
+    have fh : BeamcProofs.CertCheck.MemReadSem.FactsHold (fun x => ρ' x.val) st4 M := by
+      intro j hj hf
+      have hb := bm _ (List.getElem_mem hj)
+      show M.read64 (ρ' st4.mem.val[j].1.val) = ρ' st4.mem.val[j].2.2.val
+      rw [old _ hb.1, old _ hb.2]
+      exact hc.hm.facts.2 M hM j hj hf
+    have hs := (BeamcProofs.CertCheck.MemReadSem.mem_read_sem val ap hr hc.mem8 M fh).1 hd hx
+    exact hs
   · exact ⟨spE.trans (h E hP).1, ctxE.trans (h E hP).2⟩
   intro a a1 v w work work1 run ne fr x hx
   have h0 : psS0.heap0 ≠ ssa_sym.sym.NONE := by rw [← hheap0]; exact alloc_word_heap0 run ne

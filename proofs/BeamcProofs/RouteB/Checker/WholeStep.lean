@@ -62,7 +62,7 @@ open BeamcProofs.RouteB.Checker.EnterArm (Enterable XEntryAbi)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf)
 open BeamcProofs.RouteB.Checker.MidState (movePc)
-open BeamcProofs.RouteB.Checker.RaiseClause (RaiseSite)
+open BeamcProofs.RouteB.Checker.RaiseClause (RaiseAt RaiseSite)
 open BeamcProofs.RouteB.Checker.RetClause (RetAbi)
 open BeamcProofs.RouteB.Checker.RtcallClause (RtAt RtOut)
 open BeamcProofs.RouteB.Checker.StackRun
@@ -265,7 +265,8 @@ structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π :
       (P.W g).atoms), (P.W g).C ci m = some cl → ∀ n, cl.op = .CallRt .Raise n →
     RaiseSite P mabi g (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1)
   /-- After the raise's row the callers and the entry words are where the source's raise has them. -/
-  raiseLand : P.kind g p i = .raise → ∀ σ1 tr1 cls o x,
+  raiseLand : P.kind g p i = .raise → ∀ ci y cl σ1 tr1 cls o x, RaiseAt P g eC pin (R.T.st k.1) ci y cl →
+    k.2 = R.E k.1 → BranchRun P R.T.st k.1 →
     ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 → ProcKeep σs σ1 →
     ((P.X g).code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some (.control (.throwException cls o (.constant .nil))) →
     o.read σ1.frame.regs = some x → UnwStacked P mabi R (StackR P mabi R row) σ1 k'.1

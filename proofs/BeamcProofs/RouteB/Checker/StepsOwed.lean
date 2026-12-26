@@ -7,6 +7,7 @@ import BeamcProofs.RouteB.Checker.GuardPreRun
 import BeamcProofs.RouteB.Checker.HopLimit
 import BeamcProofs.RouteB.Checker.MakeFunPreRun
 import BeamcProofs.RouteB.Checker.PidRun
+import BeamcProofs.RouteB.Checker.RaiseHere
 import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.PrimPreRun
 import BeamcProofs.RouteB.Checker.RtOutExc
@@ -30,6 +31,7 @@ and the static facts of the program; `StubRun.runsOwe_of` takes it as `steps`. B
 * `ExitFacts`: `runs` is `StayRunsOf.runs_of`, `stub` is `StubStaysRun.stubStays_run`, `next` is `PlainLand.next_run`,
   `regions` is `StepsRun.regions_run`;
 * `StepFacts`: `homes` is `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`,
+  `raiseLand` is `RaiseHere.unwStacked_raise`,
   `resume` is `BarTgtRun.resume_run`, `out` at a direct builtin call is `RtOutRun.out_direct`, at a
   packed resolver's `RtOutResolver.out_resolver`, at a `MakeFun` `RtOutMakeFun.out_makeFun`, and at a `Prim`
   `RtOutExc.out_prim`.
@@ -406,6 +408,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           · show CutUnwind.PropCode P.arch P.prog (τ.st k.1).func ops pcs
             rw [hf]
             exact h3
+        raiseLand := fun _ _ _ _ _ _ _ _ _ A he br run pk at_ read =>
+          RaiseHere.unwStacked_raise S1 rs x86 hg (frame g hg) cs here1 hop A he br stack hs.2.1 hs.2.2 run pk at_ read
         out := fun hk ci y cl σ1 tr1 A he ra run _ stop pk => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1
@@ -425,10 +429,10 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           rcases RtOutRun.thunk_of_call S1 hg (G1 g hg) A e with h | h
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
               (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm
-              stack A he ra run stop pk e h
+              stack hs.2.1 hs.2.2 A he ra run stop pk e h
           · exact RtOutResolver.out_resolver R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
               (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 init0 here1 callers hop trav ep hI hp hx hl hk arm
-              stack A he ra run stop pk e h }
+              stack hs.2.1 hs.2.2 A he ra run stop pk e h }
   · intro g eC pin c π i σs k ev k' ks k0 hg trav ep hI hleft hs hop p hp hx arm
     obtain ⟨_, stack, -⟩ := hs.1
     exact exits g eC pin c π i σs k ev k' ks k0 _ hg trav ep hI stack hop p hp hx arm
