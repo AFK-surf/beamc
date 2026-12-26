@@ -468,8 +468,8 @@ pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
         collects: true, ctx_writes: 0, suspends: true, may_exit: true, admitted: false,
         fetch_local: false,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
-    // `ApplyMfa` (V1b CallRt rows, #1737): fetch_local true (R-RT-ROW-DATA); no `MachEv` row, so
-    // not admitted.
+    // `ApplyMfa` (V1b CallRt rows, #1737): fetch_local true (R-RT-ROW-DATA); not admitted
+    // until its call is matched with the source's (TAIL-APPLY-RUN).
     RtEntry { key: NativeThunk::ApplyMfa, kind: RtKind::Resolver, footprint: FP_WORLD,
         collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false,
         fetch_local: true, args: 3, results: 1, result: RtResult::Resolver, writes_heap: true,

@@ -48,6 +48,7 @@ use beamc_core::certfmt::{
 use beamc_core::certcheck_derive::{Step, AX_SATURATE, AX_SEED};
 use beamc_core::lower_rt::LowProgram;
 use beamc_core::mach::{reg_info, MachOp, PhysMachFunction, PhysMachProgram, RegInfo};
+use beamc_core::mach_verify::segprod::B_TAIL_APPLY;
 use beamc_core::opt_verify::cut::{CutCert, CutInv, PathCert, PathEnd, ValExpr};
 use beamc_core::opt_verify::seg::{SegEnd, Segment, StepKind, NONE};
 use beamc_core::opt_verify::VALID;
@@ -328,6 +329,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>, want_ops: &
             SsaTerm::Return(_)
                 | SsaTerm::TailCallDirect { .. }
                 | SsaTerm::TailCallBif { .. }
+                | SsaTerm::TailCallApply { .. }
                 | SsaTerm::Unreachable
                 | SsaTerm::Raise { .. }
         );
@@ -523,10 +525,15 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32) -> Vec<
         let mut uses: Vec<ValId> = Vec::new();
         term_uses(&blk.term, &mut uses);
         let ops: Vec<u32> = uses.iter().map(|_| ar.fresh()).collect();
-        if matches!(blk.term, SsaTerm::TailCallBif { .. }) {
-            // A tail BIF call: the BIF barrier at the terminator's step, then the return.
+        // A tail BIF call or dynamic apply: its barrier at the terminator's step, then the return.
+        let tail_op = match blk.term {
+            SsaTerm::TailCallBif { .. } => Some(B_CALL_BIF),
+            SsaTerm::TailCallApply { .. } => Some(B_TAIL_APPLY),
+            _ => None,
+        };
+        if let Some(op) = tail_op {
             p.barrier_rows.push(row);
-            bar_ops.push(B_CALL_BIF);
+            bar_ops.push(op);
         }
         if let SsaTerm::Switch { cases, kind, .. } = &blk.term {
             // One decision per key compared, up to the taken one (all keys for the default arm).
