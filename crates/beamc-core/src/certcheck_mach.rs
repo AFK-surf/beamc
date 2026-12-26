@@ -3413,6 +3413,10 @@ mod tests {
         // Read by nobody, and passed round a loop.
         assert!(ok(&func(ret(0), Vec::new(), ret(2), Vec::new(), ret(5))));
         assert!(ok(&func(ret(0), Vec::new(), to(2, &[3, 2]), Vec::new(), to(2, &[4, 5]))));
+        // An ordinary branch into a landing is accepted: no rule asks for a pending exception there. The source has no step
+        // at `GetException` without one, so `SafeFrom` leaves such a run out (Lean `CaughtPos`).
+        let into = SsaTerm::Branch { cond: ValId(0), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(1), else_args: Vec::new() };
+        assert!(ok(&func(into, Vec::new(), to(2, &[3, 2]), alloc::vec![raise(4, 5)], ret(5))));
         let tuple = SsaInstr::MakeTuple { dst: ValId(5), elems: v(&[3]), stack_alloc: false };
         let is = SsaTerm::Branch { cond: ValId(3), then_bb: BlockId(2), then_args: v(&[3, 2]), else_bb: BlockId(2), else_args: v(&[3, 2]) };
         let fail = SsaInstr::Prim { dsts: Vec::new(), op: PrimOp::IsFunctionArity, args: v(&[0, 0]), fail: Some(BlockId(2)) };
