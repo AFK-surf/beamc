@@ -4125,7 +4125,7 @@ def LeftTerm (t : ssa.SsaTerm) : Prop :=
 
 /-- The two rows that take a pending exception out of the frame (`ExtBlock.landing`). -/
 def LandRow (ins : ssa.SsaInstr) : Prop :=
-  ∃ ds op as fl, ins = .Prim ds op as fl ∧ (op = .GetException ∨ op = .CatchValue)
+  ∃ ds op xs fl, ins = .Prim ds op xs fl ∧ (op = .GetException ∨ op = .CatchValue)
 
 /-- A row the walk passes in silence: it has no barrier key, or is an `Add` / `Sub`; and it is no landing. -/
 def QuietRow (ins : ssa.SsaInstr) : Prop :=
@@ -4214,7 +4214,7 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
   refine ⟨?_, ?_⟩
   swap
   · -- a landing is no row the walk passes: it has no recipe but an effect's
-    rintro ⟨ds, op, as, fl, rfl, hop⟩
+    rintro ⟨ds, op, xs, fl, rfl, hop⟩
     refine nu ?_
     rcases hop with rfl | rfl
     all_goals
@@ -5759,7 +5759,7 @@ theorem callBif_edge_row (runtime : Runtime World) {s : State World}
     simp only [nop, List.isEmpty_nil, if_true, Option.some.injEq] at hfail
     rw [← hfail]
   | some edge =>
-    refine .inr ⟨edge, ⟨hT, ?_⟩, ?_⟩
+    refine .inr ⟨edge, ⟨rfl, ?_⟩, ?_⟩
     · unfold exceptionTarget at hT
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hT
       obtain ⟨kind, -, rfl⟩ := hT

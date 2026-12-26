@@ -203,7 +203,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
       X.abi.arg_locs.val[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) := by
     rw [hent]; exact ea.hasLoc
   have hP := BeamcProofs.CertCheck.BootGlue.boot_hP (lit := X.link.literal)
-    (names := X.names.names) boot nd ea.argRegs harg
+    (names := X.names.names) (mark := X.rawMark) boot nd ea.argRegs harg
   have hty := BeamcProofs.CertCheck.BootGlue.boot_hty boot ea.argRegs harg
   have hw := BeamcProofs.CertCheck.BootGlue.boot_hw (regs := s0.m.regs) nd ea.argRegs
   rw [hent, hfn] at hP
