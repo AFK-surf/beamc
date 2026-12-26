@@ -53,13 +53,14 @@ open BeamcProofs.RouteB.Checker.ArenaFrame BeamcProofs.RouteB.Checker.JustifiesF
   BeamcProofs.RouteB.Checker.SrcFrame in
 set_option maxHeartbeats 1000000 in
 /-- **An accepted path has a running walk state at every step of its trace**, whose arena is well formed, has one node
-per value and has register read leaves at role registers only. -/
+per value, has register read leaves at role registers only and names linked literals only. -/
 theorem tgtAt_factsL {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {tr : List (Nat × Nat)}
     (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) :
     ∀ i, i < tr.length → ∃ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧
       Facts y.1 ∧ ValUniq y.1 ∧ BeamcProofs.CertCheck.RegsIn.LeavesIn
-        (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) y.1 := by
+        (fun r => ∃ q ∈ (alloc.vec.Vec.deref X.abi.reg_roles).val, q.val = r) y.1 ∧
+      BeamcProofs.RouteB.Cut.Word.LitsIn X.linked y.1 := by
   obtain ⟨hpc, hpx, arS0, psS0, wS0, fo, arE, psE, wE, hstart, hsrc, -, -, hE, hL⟩ := src_walk_of_acceptedL hA
   obtain ⟨_, _, hseg, w1, ar3, st, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem, ar6, st4, heap,
     st5, heap0, st0, st6, room, al, hsr, hal, hpr, htr, hbf, hloop, -, hh1, -, -, -, e6, -⟩ := hstart
@@ -83,9 +84,9 @@ theorem tgtAt_factsL {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨y, psi, w1', hr, gy⟩ := walk_at hw (fun _ k hk => by cases hk) i (by omega)
   exact ⟨y, psi, lits, ⟨hpc, hpx, hseg, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htr, hbf, w1'⟩,
     hr, facts_back' (a := (y.1, y.2.1)) (b := (ar5, st3)) gy h5.1, h5.2.2.2.1.of_prefix gy.1,
-    l5.of_prefix gy.1⟩
+    l5.of_prefix gy.1, h5.2.2.2.2.of_prefix gy.1⟩
 
-/-- `tgtAt_factsL` without the leaves. -/
+/-- `tgtAt_factsL` without the leaves and the literals. -/
 theorem tgtAt_facts {X : CutCtx World} {pi ci : Std.Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {tr : List (Nat × Nat)}
     (hA : Accepted X pi ci ar0 w0) (ht : PathTrace X pi ci tr) :

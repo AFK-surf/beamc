@@ -35280,6 +35280,45 @@ def certcheck_mach.is_immediate_term
   | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
   | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
 
+/-- [beamc_core::certcheck_mach::is_literal]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.is_literal
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (x : Std.U32) : Result Bool := do
+  let n ← ssa_sym.sym.Arena.get ar x
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok true
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+
 /-- [beamc_core::certcheck_mach::is_known_term]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.is_known_term
@@ -35296,7 +35335,11 @@ def certcheck_mach.is_known_term
       let b1 ← certcheck_mach.is_field ar st x
       if b1
       then ok true
-      else certcheck_mach.is_immediate_term ar x
+      else
+        let b2 ← certcheck_mach.is_immediate_term ar x
+        if b2
+        then ok true
+        else certcheck_mach.is_literal ar x
   else ok false
 
 /-- [beamc_core::certcheck_mach::cmp_operands_ok]:

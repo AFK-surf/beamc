@@ -2070,8 +2070,8 @@ pub fn is_immediate_term(ar: &Arena, x: u32) -> bool {
 }
 
 /// Are the first two of `args` (the operands of a term comparison) words the walk knows to be terms:
-/// a word of `st.terms`, a field of an object one names (`is_field`), or a constant
-/// (`is_immediate_term`)? The runtime reads a boxed operand's object, so a word that is no term (a raw
+/// a word of `st.terms`, a field of an object one names (`is_field`), a constant
+/// (`is_immediate_term`), or a literal's address (`is_literal`)? The runtime reads a boxed operand's object, so a word that is no term (a raw
 /// constant, an entry register no contract names, a stack address, `NONE`) must not reach it
 /// (CMP-OPERANDS).
 pub fn cmp_operands_ok(ar: &Arena, st: &MState, args: &[u32]) -> bool {
@@ -2079,7 +2079,13 @@ pub fn cmp_operands_ok(ar: &Arena, st: &MState, args: &[u32]) -> bool {
 }
 
 fn is_known_term(ar: &Arena, st: &MState, x: u32) -> bool {
-    x != NONE && (contains(&st.terms, x) || is_field(ar, st, x) || is_immediate_term(ar, x))
+    x != NONE && (contains(&st.terms, x) || is_field(ar, st, x) || is_immediate_term(ar, x) || is_literal(ar, x))
+}
+
+/// Is `x` the address of a literal? Its object in the image is a term (`encode::verify::lits`), and a
+/// literal the arena names is one the code takes the address of (`lit_leaves_ok`), so it is linked.
+fn is_literal(ar: &Arena, x: u32) -> bool {
+    matches!(ar.get(x), Node::Literal(_))
 }
 
 /// What the walk stops at.
@@ -3324,6 +3330,8 @@ mod tests {
         assert!(cmp_operands_ok(&ar, &st, &[small, t, NONE]));
         let sp = ar.intern(Node::SpEntry);
         let junk = ar.imm(0x1234_5678);
+        let lit = ar.intern(Node::Literal(7));
+        assert!(cmp_operands_ok(&ar, &st, &[lit, t]));
         for bad in [raw, sp, junk, NONE] {
             assert!(!cmp_operands_ok(&ar, &st, &[t, bad]));
             assert!(!cmp_operands_ok(&ar, &st, &[bad, t]));

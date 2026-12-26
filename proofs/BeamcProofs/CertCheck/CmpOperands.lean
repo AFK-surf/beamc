@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.BifCmpEff
 import BeamcProofs.CertCheck.BranchFactsOf
+import BeamcProofs.CertCheck.EnvSideLit
 import BeamcProofs.CertCheck.SameArgs
 import BeamcProofs.CertCheck.SrcOff
 
@@ -7,11 +8,13 @@ import BeamcProofs.CertCheck.SrcOff
 # The operands of a runtime comparison are terms (TERMCMP-OPERAND-WORDS; P1)
 
 An accepted `B_BIFCMP` step passed `cmp_operands_ok`: each of the barrier's first two resolved argument nodes is a known
-term of the walk's state or a tagged immediate (`operand_known`).
+term of the walk's state, a tagged immediate or a literal's address (`operand_known`).
 
 * `imm_repr`: a word `is_immediate_term` accepts represents a small integer, a local pid or port, `[]` or an atom.
+* `literal_leaf`: a word `is_literal` accepts is a `Literal` node.
 * `known_repr`: so a known term's word represents a value in the walk's view: a `Term` value's leaf by the coherent
-  valuation, a pinned node by `ViewFacts`, a field of a term's object by `FieldVal`, an immediate by its bits.
+  valuation, a pinned node by `ViewFacts`, a field of a term's object by `FieldVal`, an immediate by its bits,
+  a literal's address by the image (`EnvSideLit.lit_term`).
 * `bifcmp_args`: the producer reads the two nodes from the registers of C arguments 1 and 2.
 * `operands_repr`: at the walk's `InvBody`, the machine's arguments 1 and 2 represent values in the machine's heap view.
 -/
@@ -133,11 +136,21 @@ theorem imm_repr {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {x : U32}
 
 /-! ## The check -/
 
-/-- A known term: not `NONE`, and in `st.terms`, a field of a term's object, or an immediate. -/
+/-- `is_literal`: the node is a literal's address. -/
+theorem literal_leaf {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {x : U32}
+    (h : certcheck_mach.is_literal ar x = ok true) : ∃ n, ar.nodes.val[x.val]? = some (.Literal n) := by
+  unfold certcheck_mach.is_literal at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hx := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+  cases n
+  case Literal n => exact ⟨n, hx⟩
+  all_goals cases Result.ok_injective h
+
+/-- A known term: not `NONE`, and in `st.terms`, a field of a term's object, an immediate, or a literal's address. -/
 theorem known_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {x : U32}
     (h : certcheck_mach.is_known_term ar st x = ok true) :
     x ≠ ssa_sym.sym.NONE ∧ (x ∈ st.terms.val ∨ certcheck_mach.is_field ar st x = ok true ∨
-      certcheck_mach.is_immediate_term ar x = ok true) := by
+      certcheck_mach.is_immediate_term ar x = ok true ∨ certcheck_mach.is_literal ar x = ok true) := by
   unfold certcheck_mach.is_known_term at h
   split at h
   swap
@@ -150,7 +163,12 @@ theorem known_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
     cases b1 with
-    | false => exact .inr (.inr h)
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases b2 with
+      | false => exact .inr (.inr (.inr h))
+      | true => exact .inr (.inr (.inl hb2))
     | true => exact .inr (.inl hb1)
   | true =>
     have := BeamcProofs.CertCheck.Region.contains_mem hb
@@ -231,14 +249,15 @@ theorem known_repr (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     (cv : BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1)
     (pn : BeamcProofs.CertCheck.Walk.Pinned npin ar1.nodes.val.length ρ) (evn : E.valNode = vn)
     {m : BeamcProofs.Sim.Memory} (hm : E.memAt st1.epoch.val = some m)
-    (vw : ∀ a w, E.view.stable a = some w → BeamcProofs.Sim.Memory.words m a = some w) {x : U32}
+    (vw : ∀ a w, E.view.stable a = some w → BeamcProofs.Sim.Memory.words m a = some w)
+    (lit : ∀ (i : Nat) n, ar1.nodes.val[i]? = some (.Literal n) → ∃ v, FullRepr E.view (ρ i) v) {x : U32}
     (h : certcheck_mach.is_known_term ar1 st1 x = ok true) : ∃ v, FullRepr E.view (ρ x.val) v := by
   have held : ∀ b ∈ st1.terms.val, ∃ v, FullRepr E.view (ρ b.val) v ∧
       BeamcProofs.CertCheck.FactDefs.ObjFacts st1 b v := fun b hb => by
     obtain ⟨v, hr, ho⟩ := BeamcProofs.CertCheck.BranchFactsOf.term_repr R gcG hA ht hy src lane nf pre fa known pv cv pn
       evn (terms ▸ hb) hb
     exact ⟨v, hr, ho.keep kept⟩
-  rcases (known_cases h).2 with hx | hf | hi
+  rcases (known_cases h).2 with hx | hf | hi | hl
   · obtain ⟨v, hr, -⟩ := held x hx
     exact ⟨v, hr⟩
   · exact BeamcProofs.CertCheck.FieldVal.isField_repr hf pv hm vw held
@@ -248,12 +267,15 @@ theorem known_repr (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
       simpa [ofExtracted] using this
     rw [pv.imm _ _ hw]
     exact r _
+  · obtain ⟨n, hn⟩ := literal_leaf hl
+    exact lit _ n hn
 
 /-- **The machine's arguments 1 and 2 at an accepted `B_BIFCMP` step represent values** in the machine's heap view.
 `hr`, `hok`: the iteration resolved the barrier's arguments and accepted the operands; `hreg`: the producer read the two
 nodes from the registers `r`; `hrc`, `hrs`: the context and stack registers hold the walk's entry words; `hi`: the walk
 stops there with a `Gc` event, so the path has its source (`srcPart_of_stop`). -/
 theorem operands_repr (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World}
+    (lk : X.LinkOk) (lf : X.LitFacts)
     {σt : BeamcProofs.Sim.MachEv.State World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
@@ -268,6 +290,7 @@ theorem operands_repr (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     {xs a : alloc.vec.Vec U32} {A0 : BeamcCore.Opt.ssa_sym.sym.Arena} {S0 : certcheck_mach.MState}
     (hr : certcheck_mach.resolve_all y.1 y.2.1 (alloc.vec.Vec.deref xs) = ok (a, A0, S0))
     (hok : certcheck_mach.cmp_operands_ok A0 S0 (alloc.vec.Vec.deref a) = ok true) (fa : Facts A0)
+    (lin : BeamcProofs.RouteB.Cut.Word.LitsIn X.linked A0)
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena A0))
     {p : mach_verify.segprod.Prod} {sp : I64} {arF : XA} (room : arF.overflow = false)
     (grow : arF.nodes.val <+: y.1.nodes.val)
@@ -304,8 +327,14 @@ theorem operands_repr (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
   obtain ⟨m, hm, hw⟩ := hp.2.view
   have hep : S0.epoch = y.2.1.epoch := ss.1.2.2.2.2.1
   rw [hp.2.epoch, ← hep] at hm
+  have lit : ∀ (i : Nat) n, A0.nodes.val[i]? = some (.Literal n) → ∃ v, FullRepr E.view (ρ i) v := by
+    intro i n hn
+    have hw : (wArena A0)[i]? = some (.Literal n) := by
+      have := BeamcProofs.CertCheck.Rebuild.w_plain hn (by simp [decodeLeaf])
+      simpa [ofExtracted] using this
+    exact lit_term lk lf hp.1.2 hp.2.sees (lin i n hn) (hc.pv.literal i n hw)
   obtain ⟨v, hv⟩ := known_repr R0 gcG hA ht hy src vnl nf pre terms
-    (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1) fa hp.2.known hc.pv cv pn evn hm hw kn'
+    (.of_eq (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).1) fa hp.2.known hc.pv cv pn evn hm hw lit kn'
   rw [word] at hv
   exact ⟨v, hv.mono vw⟩
 
