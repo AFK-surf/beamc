@@ -109,7 +109,7 @@ theorem epochOk_close {X : CutCtx World} {ar arS : BeamcCore.Opt.ssa_sym.sym.Are
     (coh : BeamcProofs.CertCheck.Walk.CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st)) (fa : Facts ar)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
     (pre : ar.nodes.val <+: arS.nodes.val) (okS : ArOK X.linked arS) {Es : Env}
-    (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
+    (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSpan X.linked Es psT.gc_epochs.val E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val,
         ((wArena ar)[u.val]?.any isValueNode) = true → E.live u.val)
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
@@ -119,14 +119,15 @@ theorem epochOk_close {X : CutCtx World} {ar arS : BeamcCore.Opt.ssa_sym.sym.Are
     (rec : (∀ now, certcheck_mach.path_check.lits_at psS st.epoch = ok now → now.v.val = psT.lits.v.val) ∧
       (∀ stp lit pol, (stp, lit, pol, st.epoch) ∈ psS.lit_at.val → (lit, pol) ∈ psT.lits.v.val) ∧
       ∀ alv, certcheck_mach.path_check.alive_at psS st.epoch = ok alv →
-        certcheck_mach.path_check.alive_at psT st.epoch = ok alv) :
+        certcheck_mach.path_check.alive_at psT st.epoch = ok alv)
+    (gcs : ∀ g ∈ psT.gc_epochs.val, g ∈ psS.gc_epochs.val) :
     EpochOk X.linked X.f Es arS psS st.epoch := by
   obtain ⟨hnow, hat, hal⟩ := rec
   obtain ⟨nov, bd, fu⟩ := okS
   obtain ⟨kidsS, wfS, -⟩ := fu _ (List.prefix_refl _)
   obtain ⟨-, -, -, lb, E, ρ, φ, hc, -, -, lt, ll, vw, ci, -, -, evn, -, hP⟩ := coh
   obtain ⟨hE, es, hlv⟩ := side E hP
-  refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ hat es
+  refine epochOk_of_coh_val pre (fu _ pre).1 kidsS wfS typed envT hc.pv hE ?_ ?_ lt ?_ lb ?_ hat (es.sub gcs)
     (fun alv ha u hu => ⟨aliveLt alv (hal alv ha) u hu, hlv alv (hal alv ha) u hu⟩) hc.fv ci.1
   · intro i t v hi hv
     rw [evn] at hv
@@ -321,6 +322,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
       (List.prefix_refl _) hlit hnames
     have cur' : EpochOk X.linked X.f Es arS psS y.2.1.epoch :=
       epochOk_close (psT := psT) coh fa termL pre okS side aliveLt envT link typedS (hrec psS logS)
+        (gcs_sub R ht hy hs logS)
     refine ⟨eps.1, fun s0 lit pol ep hl hlt => ?_⟩
     rw [hep] at hlt
     rcases Nat.lt_succ_iff_lt_or_eq.mp hlt with hlt | he

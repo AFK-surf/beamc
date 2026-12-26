@@ -261,13 +261,17 @@ theorem linkOk_inst (mod : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?
   lit := fun n a h => syms g n a h
   noArith := noArith_of_calls hW
 
-/-- `FnOwes.lits`: the run's own literal facts (`LitSeesOfRun`, `LitPtrOfRun`). -/
+/-- `FnOwes.lits`: the run's own literal facts (`LitSeesOfRun`, `LitPtrOfRun`, `litTotal_of_cut`). -/
 theorem litFacts_inst {literals : ConstArea} (area : i.prog.literals = literals)
-    (sees : LitSeesOfRun st dataAddr literals) (ptr : LitPtrOfRun st dataAddr) {g : Nat} {d : CutFnData} :
+    (sees : LitSeesOfRun st dataAddr literals) (ptr : LitPtrOfRun st dataAddr)
+    (total : ∀ n, LeaLit st n → ∃ v, (programLink (lowOf st) t).literal n.val = some v) {g : Nat} {d : CutFnData} :
     (cutCtxOf (instEnv i runtime lowered st dataAddr) (lowOf st) t g d).LitFacts where
   index := fun _ h => litAddr_lt h
   repr := fun _ _ _ h val _ view => litAddr_repr sees h (by rw [← area]; exact view) val
   ptr := fun _ _ h => litAddr_ptr ptr h
+  value := fun n h => by
+    obtain ⟨_, ha⟩ := Option.isSome_iff_exists.mp h
+    exact total n (litAddr_some ha).1
 
 /-- `FnOwes.takes`: every literal the code takes the address of is linked, its kinds covered. -/
 theorem takes_inst {literals : ConstArea} (kinds : LitKindsX86 st) (sees : LitSeesOfRun st dataAddr literals)

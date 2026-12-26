@@ -392,7 +392,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     rw [he]
     have h2 := h.2.mono (Av' := BeamcProofs.CertCheck.Walk.AliveVal y'.1 psT y.2.1.epoch)
       fun u hu => hu.back hfr.2 pre
-    exact ⟨h2.epoch, h2.mem, h2.view, h2.sees, h2.live, h2.known.keep pre terms hkeep kept⟩
+    exact ⟨h2.epoch, h2.mem, h2.view, h2.sees, h2.live, h2.known.1.keep pre terms hkeep kept, h2.known.2⟩
   refine ⟨Zn, vn, npin', hco2, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm,
       hpc.2.2.2.1.keep kept pre, hpc.2.2.2.2.keep pre moved he hkeep ((hop Zn).prem hr').choose_spec.2.2.2⟩, hpp.keep pre
       (fun x _ => hkeep x), ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
