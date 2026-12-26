@@ -398,7 +398,8 @@ structure PrimSite (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (s : 
   raised : CutUnwindEntry.RowRaises P mabi (P.tbl.row (.rt .Prim)) σ1 s
 
 /-- **What a runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. `land`: where it raised,
-the callers are as the unwinding needs them (`CutWhole.UnwStacked`). -/
+the callers are as the unwinding needs them (`CutWhole.UnwStacked`); after a resolver's row, which the step ends with
+only because it raised (`UnwindArm.resolver_arm`), it is asked at that row's end. -/
 inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g c k0 : Nat) (π' : Nat → Nat) (i : Nat)
     (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World)) (σs σ1 : State World) (k : Nat × Nat)
@@ -408,7 +409,8 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
         (R.T.st k'.1) (Answered P mabi (P.X g) Stack ks (R.T.st k'.1) ev))
       (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   | bif (site : BifSite P s ev σ1) (land : UnwStacked P mabi R Stack σ1 k'.1)
-  | resolver (site : ResolverSite P mabi s σ1) (land : UnwStacked P mabi R Stack σ1 k'.1)
+  | resolver (site : ResolverSite P mabi s σ1)
+      (land : ∀ i, R.T.st i = s → k'.1 = i + 1 → UnwStacked P mabi R Stack σ1 (i + 1))
   | prim (site : PrimSite P mabi R s σ1) (land : UnwStacked P mabi R Stack σ1 k'.1)
 
 /-! ## The clause -/

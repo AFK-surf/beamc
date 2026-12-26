@@ -165,7 +165,7 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     {r : U8} {imm : I32} (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0) (fold : ¬ StepAt P s.func (s.m.pc + 2)) (hz0 : mabi.excClassOf 0 = none)
     (hraised : ∀ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal → RowRaises P mabi (P.tbl.row cal) σs s)
-    (land : UnwStacked P mabi R Stack σs k'.1) :
+    (land : ∀ i, R.T.st i = s → k'.1 = i + 1 → UnwStacked P mabi R Stack σs (i + 1)) :
     eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
       ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by
   obtain ⟨cal, hcs, hcr⟩ := hr.1
@@ -189,7 +189,7 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := resolver_lands (Stack := Stack) hP hA hRB hE hW cl hin hcs hL hops hpc h0 hpend hfr hk
     (hW.next cal hcr)
-    lp below hr hcmp himm hload fold hz0 (hraised cal hcs) land 0
+    lp below hr hcmp himm hload fold hz0 (hraised cal hcs) (land i rfl rfl) 0
   exact ⟨h1, depth_row rfl hsi hrun (BeamcProofs.Sim.F0.step_call' hcs (R.T.step i hin)).2 (hW.next cal hcr), _, h2⟩
 
 end BeamcProofs.RouteB.Checker.UnwindArm

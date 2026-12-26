@@ -7,6 +7,8 @@ import BeamcProofs.RouteB.Checker.BifRaise
 import BeamcProofs.RouteB.Checker.CallChecks
 import BeamcProofs.RouteB.Checker.GuardPreRun
 import BeamcProofs.RouteB.Checker.OwnCheck
+import BeamcProofs.RouteB.Checker.Pending
+import BeamcProofs.RouteB.Checker.RunSites
 import BeamcProofs.RouteB.Checker.StackRun
 import BeamcProofs.RouteB.Checker.StayRunsOf
 
@@ -21,7 +23,8 @@ some signal fetches behind, makes the same one at its row (`direct_pair`: the pa
   `stack_after`.
 * It raised and the code checks the call itself (`own_check`, U1): the source leaves by the row's exception edge
   (`callBif_both_threw`), the machine goes on at the next op; the rest as for a call that returned (`runs_raised`).
-* It raised and the exception leaves the frame: `BifSite`, the source's raise by `BifRaise.raised_same`.
+* It raised and the exception leaves the frame: `BifSite`, the source's raise by `BifRaise.raised_from`, and what the
+  unwinding carries from there (`UnwStacked`) by `unwStacked_here`.
 
 `out_direct` is `RtcallClause.RtOut` there; `StepsOwed.steps_owed` takes it as `StepFacts.out`. `thunk_of_call`: a
 `CallFunc` at a `.rtcall` step calls the direct builtin thunk or the packed resolver.
@@ -70,6 +73,7 @@ open BeamcProofs.RouteB.Checker.MachInv (RegHolds)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.RouteB.Checker.OwnCheck
+open BeamcProofs.RouteB.Checker.RaiseFrom (RaisesFrom)
 open BeamcProofs.RouteB.Checker.RtcallArm (Answered src_rtcall)
 open BeamcProofs.RouteB.Checker.RtcallClause
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic)
@@ -649,6 +653,33 @@ theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
     exact rc
   · exact (nh.keep pk.handlers pk.stack).keep shand sstack
 
+/-- **What the unwinding starts with** (`CutWhole.UnwStacked`), the machine at `n` with the frame that raised still up or
+with none to take down, the source at its raise: `g` is the source there, at the process the raise leads to. -/
+theorem unwStacked_here {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
+    (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
+    {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {n : Nat}
+    (here : RunHere P dep (R.T.st n))
+    (up : dep (R.T.st n).func (R.T.st n).m.pc = true ∨ P.prog.frameSize (R.T.st n).func = 0) {σ1 g : State World}
+    {pre : Trace} {e : Exception} (rf : RaisesFrom P.runtime P.code σ1 pre e g) (tn : e.stacktrace = .nil)
+    {ks : List (Kont World)} (stack : StackR P abiReal R row ks g (R.T.st n))
+    (ent : EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st n)) ks (R.T.st n)) (pend : Pend P R ks n) :
+    UnwStacked P abiReal R (StackR P abiReal R row) σ1 n := by
+  refine ⟨pre, e, g, ks, homeCsr P.arch P.prog (R.T.st n), rf, tn, ⟨stack, ent, pend⟩,
+    fun K hK => .inl ⟨?_, fun _ _ => rfl⟩⟩
+  cases ks with
+  | nil => simp at hK
+  | cons K1 ks =>
+    obtain rfl : K1 = K := by simpa using hK
+    have kc : CalleeRun.KeptChain P.arch abiReal P.prog (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog)
+      (K1.call :: ks.map Kont.call) (R.T.st n) := stack.2.1.2
+    cases kc with
+    | cons top _ _ _ =>
+      have fc := S.ret.fc
+      have fr := top.frames
+      have tp := top.lims.1
+      rw [x86] at fc fr ⊢
+      exact RunSites.atCall_of_frame cs.run fc here.frames up fr tp
+
 /-! ## The call -/
 
 section Run
@@ -676,7 +707,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       (R.T.st k.1))
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hk : P.kind g p i = .rtcall)
     (arm : OnArm (P.X g) eC pin c π i p (R.T.st k.1)) {ks : List (Kont World)}
-    (stack : StackR P abiReal R row ks σs (R.T.st k.1)) {ci : Usize} {y : WState}
+    (stack : StackR P abiReal R row ks σs (R.T.st k.1)) (entC : EntryCsr P abiReal eC ks (R.T.st k.1))
+    (pend : Pend P R ks k.1) {ci : Usize} {y : WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {σ1 : State World} {tr1 : Trace}
     (A : RtAt P g pin (R.T.st k.1) ci y cl) (he : k.2 = R.E k.1)
     (ra : ∃ pi ar0 w0 t ch, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
@@ -858,7 +890,28 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     | false =>
       -- the exception leaves the frame
       have nl : ¬ LocalCheck P g cl.pos.val := not_localCheck_of_own rest hown
-      refine .bif ⟨⟨_, hcal', (by rintro (h | h) <;> cases h), next, sem⟩, ?_, ?_, ?_⟩
+      have reprX : ArgsRepr (heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
+          ((List.range nr.val).map fun j => P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m (2 + j)) us := by
+        rw [eA, eP]
+        exact repr
+      have stepX : (P.X g).runtime.bifStep (movePc (R.T.st k.1) cl.pos.val).proc.world
+          ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us = (.raised e, w₁, tr) := by
+        rw [e4, eP]
+        exact hstep
+      have nh1 : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+      obtain ⟨trs, pr, t1, called, rf⟩ := BifRaise.raised_from bifRow md naX buX nh1.1 flX
+        (by rw [vlen]; exact adm) ahX modX sameX reprX stepX
+      rw [e4] at called
+      rw [e4, e5] at rf
+      have up : dep (R.T.st k'.1).func (R.T.st k'.1).m.pc = true := by
+        rw [fE, pE]
+        exact (cs.run.depth.next _ _ _ hopP (by unfold BeamcProofs.Top.DepthKeeping; simp)).trans
+          (cs.run.depth.callFunc _ _ _ _ hopP)
+      have land : UnwStacked P abiReal R (StackR P abiReal R row) σ1 k'.1 :=
+        unwStacked_here S x86 cs hereE (.inl up) rf ans.2.2.2
+          (after none nofun { σ1 with process := pr } rfl id called (.of_eq rfl)) (ent entC)
+          (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend)
+      refine .bif ⟨⟨_, hcal', (by rintro (h | h) <;> cases h), next, sem⟩, ?_, ?_, ?_⟩ land
       · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.code g cl.pos.val f n hopP hth nl
         refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
         · show P.prog.funcs[(R.T.st k.1).func]? = some ops
@@ -878,18 +931,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         subst e1 e2 e3
         rw [argsRepr_functional hrepr repr] at hst
         have ho := congrArg Prod.fst (hstep.symm.trans hst)
-        have reprX : ArgsRepr (heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
-            ((List.range nr.val).map fun j => P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m (2 + j)) us := by
-          rw [eA, eP]
-          exact repr
-        have stepX : (P.X g).runtime.bifStep (movePc (R.T.st k.1) cl.pos.val).proc.world
-            ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us = (.raised e, w₁, tr) := by
-          rw [e4, eP]
-          exact hstep
-        obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.1.keep pk.handlers pk.stack) flX
-          (by rw [vlen]; exact adm) ahX modX sameX reprX stepX
-        rw [e4, e5] at t2
-        exact ⟨e, trs, ho.symm, t1.trans (congrArg eraseInternalEvents hev.symm), t2⟩
+        exact ⟨e, trs, ho.symm, t1.trans (congrArg eraseInternalEvents hev.symm), BifRaise.ends_noHandlers rf nh1⟩
   | returned v =>
     have hv : FullRepr (heapView P.arch P.prog (R.T.st k'.1)) ((R.T.st k'.1).m.regs P.arch.retReg) v := ans
     have nf : ¬ AtFail P (R.T.st k'.1) := by
