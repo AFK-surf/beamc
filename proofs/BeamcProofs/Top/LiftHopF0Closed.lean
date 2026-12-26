@@ -185,7 +185,6 @@ theorem liftHop_f0_closed
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
   have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
     DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits, narrow,
-    NarrowLiterals.recordFreeLiterals_of_narrow narrow,
     NarrowFacts.noApplyCall_of_narrow narrow⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow

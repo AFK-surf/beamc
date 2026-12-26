@@ -535,7 +535,7 @@ theorem float_family_outcomes : FloatOutcomes := by
     obtain ⟨f, rfl, floatF, same⟩ := image_float image float
     obtain rfl := LiftGuard.SourceInstruction.reference.inj same
     obtain ⟨l, low, rfl⟩ := float_lowered lowered
-    exact float_decoded setting fits.codeFits site (placed_immediates setting fits.recordFree site) stopAt
+    exact float_decoded setting fits.codeFits site (placed_immediates setting site) stopAt
       within found facts below low floatF fetched
       (fun single => inBlock runtime core real lifted folded s t ins (.reference (.exec op a w fl)) setting site
         found (by subst single; simpa using lowered)) agree.process moves

@@ -243,13 +243,12 @@ private theorem fold_push_keeps_slot {α β : Type} (nodes : List α)
 /-- The FullSSA lookup for an existing slot is unaffected by later nodes. -/
 theorem literalTable_append {before after : ssa.SsaProgram} {extra : List ssa.LitNode} {j : Nat}
     (pool : after.literals.val = before.literals.val ++ extra)
-    (records : after.records = before.records)
     (inside : j < before.literals.val.length) :
     (CoreToFullSsa.literalTable after)[j]? = (CoreToFullSsa.literalTable before)[j]? := by
   have inTable : j < (CoreToFullSsa.literalTable before).size := by
     rwa [CoreToFullSsa.literalTable_size]
   unfold CoreToFullSsa.literalTable at inTable ⊢
-  rw [pool, records, List.foldl_append]
+  rw [pool, List.foldl_append]
   exact fold_push_keeps_slot extra _ _ j inTable
 
 /-- A prepared literal retains both its Rust index and the FullSSA value
@@ -261,8 +260,7 @@ theorem rebase_prepared_literal {base delta lit : U32}
     (atBlock : source.blocks.val[blockIndex]? = some b)
     (atInstr : b.instrs.val[instrIndex]? = some (.ConstLiteral dst lit))
     (below : lit.val < base.val) (boundary : base.val = prepared.literals.val.length)
-    (pool : final.literals.val = prepared.literals.val ++ extra)
-    (records : final.records = prepared.records) :
+    (pool : final.literals.val = prepared.literals.val ++ extra) :
     (∃ updated, out.blocks.val[blockIndex]? = some updated ∧
       updated.instrs.val[instrIndex]? = some (.ConstLiteral dst lit)) ∧
       (CoreToFullSsa.programLink (funIndex := none) final).literal lit.val =
@@ -273,7 +271,7 @@ theorem rebase_prepared_literal {base delta lit : U32}
   have same : shifted = lit := UScalar.eq_of_val_eq sameVal
   subst shifted
   refine ⟨⟨updated, atUpdated, atRelocated⟩, ?_⟩
-  exact congrArg Option.join (literalTable_append pool records (boundary ▸ below))
+  exact congrArg Option.join (literalTable_append pool (boundary ▸ below))
 
 /-- For a function-local literal, the preceding functions contribute the
 append offset. The shifted slot selects the function's own node and its
@@ -289,8 +287,7 @@ theorem rebase_own_literal {base delta lit : U32}
     (boundary : base.val = prepared.length) (offset : delta.val = prior.length)
     (atOwned : own[lit.val - base.val]? = some node)
     (pool : assembled.literals.val = (prepared ++ prior) ++ own)
-    (finalPool : final.literals.val = assembled.literals.val ++ later)
-    (records : final.records = assembled.records) :
+    (finalPool : final.literals.val = assembled.literals.val ++ later) :
     ∃ updated shifted, out.blocks.val[blockIndex]? = some updated ∧
       updated.instrs.val[instrIndex]? = some (.ConstLiteral dst shifted) ∧
       shifted.val = lit.val + prior.length ∧ assembled.literals.val[shifted.val]? = some node ∧
@@ -309,7 +306,7 @@ theorem rebase_own_literal {base delta lit : U32}
   have atNode : assembled.literals.val[shifted.val]? = some node := by
     rwa [pool, List.getElem?_append_right afterPrefix, targetIndex]
   refine ⟨updated, shifted, atUpdated, atRelocated, shiftedByPrior, atNode, ?_⟩
-  exact congrArg Option.join (literalTable_append finalPool records
+  exact congrArg Option.join (literalTable_append finalPool
     (List.getElem?_eq_some_iff.mp atNode).1)
 
 private theorem literal_step (runtime : Runtime World) (code : FullSsa.Program)
@@ -349,7 +346,6 @@ theorem rebase_prepared_literal_steps (runtime : Runtime World)
     (atInstr : b.instrs.val[instrIndex]? = some (.ConstLiteral dst lit))
     (below : lit.val < base.val) (boundary : base.val = prepared.literals.val.length)
     (pool : final.literals.val = prepared.literals.val ++ extra)
-    (records : final.records = prepared.records)
     (resolved : (CoreToFullSsa.programLink (funIndex := none) prepared).literal lit.val = some value)
     (typed : source.val_types.val[dst.val]? = some .Term)
     (beforeCode : (before.blocks state.currentModule)[state.frame.point.pc]? =
@@ -360,7 +356,7 @@ theorem rebase_prepared_literal_steps (runtime : Runtime World)
     (∃ updated, out.blocks.val[blockIndex]? = some updated ∧
       updated.instrs.val[instrIndex]? = some (.ConstLiteral dst lit)) ∧
     FullSsa.step runtime after state = FullSsa.step runtime before state := by
-  obtain ⟨relocated, lookup⟩ := rebase_prepared_literal run atBlock atInstr below boundary pool records
+  obtain ⟨relocated, lookup⟩ := rebase_prepared_literal run atBlock atInstr below boundary pool
   have typedOut : out.val_types.val[dst.val]? = some .Term := by
     rwa [(rebase_literals_spec run).1]
   have resolvedFinal : (CoreToFullSsa.programLink (funIndex := none) final).literal lit.val = some value := lookup.trans resolved
@@ -384,7 +380,6 @@ theorem rebase_own_literal_step (runtime : Runtime World) (code : FullSsa.Progra
     (atOwned : own[lit.val - base.val]? = some node)
     (pool : assembled.literals.val = (prepared ++ prior) ++ own)
     (finalPool : final.literals.val = assembled.literals.val ++ later)
-    (records : final.records = assembled.records)
     (resolved : (CoreToFullSsa.programLink (funIndex := none) assembled).literal (lit.val + prior.length) = some value)
     (typed : source.val_types.val[dst.val]? = some .Term)
     (placed : ∀ shifted, shifted.val = lit.val + prior.length →
@@ -397,7 +392,7 @@ theorem rebase_own_literal_step (runtime : Runtime World) (code : FullSsa.Progra
       FullSsa.step runtime code state =
         .next [] (state.advance.withRegs (state.frame.regs.write (CoreToFullSsa.slot entry dst) value)) := by
   obtain ⟨updated, shifted, readBlock, readInstr, shiftedIndex, readNode, lookup⟩ :=
-    rebase_own_literal run atBlock atInstr ownIndex boundary offset atOwned pool finalPool records
+    rebase_own_literal run atBlock atInstr ownIndex boundary offset atOwned pool finalPool
   have typedOut : out.val_types.val[dst.val]? = some .Term := by
     rw [(rebase_literals_spec run).1]
     exact typed

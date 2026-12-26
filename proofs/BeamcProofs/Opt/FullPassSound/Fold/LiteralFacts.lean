@@ -46,8 +46,8 @@ private theorem lookup_node {α β : Type} (build : Array β → α → β)
 theorem reference_float_literal_table {p : ssa.SsaProgram} {id : U32} {bits : U64}
     (found : p.literals.val[id.val]? = some (.FloatBits bits)) :
     (CoreToFullSsa.literalTable p)[id.val]? = some (some (.floatBits (UInt64.ofNat bits.val))) := by
-  obtain ⟨earlier, decoded⟩ := lookup_node ((coreLowering% literalNode) p.records.val) (base := #[]) found
-  have value : (coreLowering% literalNode) p.records.val earlier (.FloatBits bits) =
+  obtain ⟨earlier, decoded⟩ := lookup_node (coreLowering% literalNode) (base := #[]) found
+  have value : (coreLowering% literalNode) earlier (.FloatBits bits) =
       some (.floatBits (UInt64.ofNat bits.val)) := rfl
   rw [value] at decoded
   simpa only [CoreToFullSsa.literalTable, Array.size_empty, Nat.zero_add] using decoded
@@ -59,7 +59,7 @@ private theorem literal_node_fact {core : ssa.SsaProgram} {id : U32} {node : ssa
     (transfer : opt.facts.lit_fact core.literals.deref id = ok learned)
     (tupleFits : ∀ elements, node = .Tuple elements → elements.val.length < 2 ^ 32) :
     gamma learned (factValue value) ∧ FactWellFormed learned := by
-  obtain ⟨earlier, interpreted⟩ := lookup_node ((coreLowering% literalNode) core.records.val)
+  obtain ⟨earlier, interpreted⟩ := lookup_node (coreLowering% literalNode)
     (base := #[]) found
   unfold CoreToFullSsa.literalTable at actual
   simp only [Array.size_empty, Nat.zero_add] at interpreted

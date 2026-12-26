@@ -26,7 +26,7 @@ theorem match_pieces : PieceSites := by
   have layout := LiftCleanEntry.placed_layout setting shape.toPlainBytecode piece.site
   exact ⟨none, piece.continuing placementPieces inBlockWidth placementInsideAll uniqueIds placementFits
     registersBelow placementEntered setting shape.codeFits agree layout.2.1
-    (LiftCleanEntry.placed_immediates setting shape.recordFree piece.site)
+    (LiftCleanEntry.placed_immediates setting piece.site)
     (shape.untyped _ layout.1 _ (List.mem_of_getElem? piece.fetched) piece.opcode)
     (LiftCleanEntry.caughtInv_reachable setting clean reached)⟩
 

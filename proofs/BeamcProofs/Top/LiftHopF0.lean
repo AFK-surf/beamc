@@ -106,9 +106,6 @@ structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
   /-- The narrow certified build accepted the program (the source of every fact above; the closure
   cases read its tables, `TablesNarrow`, and literal scan from it). -/
   narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())
-  /-- No module literal holds a native record (the narrow check's literal scan): a placed
-  `move {literal, i}` reads the reference value of literal `i` (`LiftB0Literal.move_literal_ref`). -/
-  recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals real.beam
   /-- `CALL-NO-APPLY-BIF` (`NarrowFacts.noApplyCall_of_narrow`): no builtin call, tail or not, is
   `erlang:apply/2,3`. -/
   noApplyCall : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d m fn args exc,

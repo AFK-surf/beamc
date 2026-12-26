@@ -131,7 +131,7 @@ theorem layout_eq (ctx : CoreToFullSsa.ExtCtx) (modAtom nameAtom : Nat) :
 private theorem placed_literal {core : ssa.SsaProgram} {pool : List ssa.LitNode}
     (grown : pool <+: core.literals.val) (small : pool.length < 2 ^ 32) {id : U32} {node : ssa.LitNode}
     (placed : Placed pool id node) {v : FullVal}
-    (value : ∀ pre, CoreToFullSsa.literalNodeSpec core.records.val pre node = some v) :
+    (value : ∀ pre, CoreToFullSsa.literalNodeSpec pre node = some v) :
     (CoreToFullSsa.literalTable core)[id.val]?.join = some v := by
   obtain ⟨k, idVal, found⟩ := placed
   have inside := (List.getElem?_eq_some_iff.mp found).1
