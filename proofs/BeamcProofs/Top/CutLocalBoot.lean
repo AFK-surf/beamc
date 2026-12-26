@@ -75,10 +75,10 @@ theorem closure_of_lambdaCode {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) 
       (hlinked _ _ hidx r hrlt).1
     rw [rn, rm] at row
     exact (hiff rfl mod g n).mp row
-  obtain ⟨cf', k, hcf', hk, -, only⟩ := Orch.LocalFuns.closure_row_funIndex ends e0 e1 m target true img h hidx closure
+  obtain ⟨cf', k, hcf', hk, -, uniq⟩ := Orch.LocalFuns.closure_row_funIndex ends e0 e1 m target true img h hidx closure
   rw [hcf] at hcf'
   obtain rfl := Option.some.inj hcf'
-  have same := congrArg Prod.snd (only _ hmem hx.symm)
+  have same := congrArg Prod.snd (uniq _ hmem hx.symm)
   exact ⟨g, cf, hg, hcf, ha, closure, by rw [hk]; exact congrArg some same.symm⟩
 
 /-- **The function of a lambda of the object along a compile run** (see the module doc): function `g` of every stage. -/
@@ -87,7 +87,7 @@ structure LambdaRows (st : Stages) (obj : Image) (mod index arity n : Nat) (code
   core : ∃ f : ssa.SsaFunction, st.core.functions.val[g]? = some f ∧ f.id.val = g ∧ f.mod_atom.val = mod ∧
     f.conv = .Boxed ∧ f.param_types.val.length = arity + n
   low : ∃ lf : lower_rt.LowFunction, st.low.functions.val[g]? = some lf ∧ lf.ssa.id.val = g ∧
-    lf.ssa.mod_atom.val = mod ∧ (entryOf lf.ssa).length = arity + n
+    lf.ssa.mod_atom.val = mod ∧ (General.entryOf lf.ssa).length = arity + n
   mach : ∃ mf : mach.PhysMachFunction, st.mach.functions.val[g]? = some mf ∧ mf.nparams.val = arity + n
   key : st.funIndex mod g = some (index, n)
   /-- No other function of the module has the FunT index. -/
@@ -116,7 +116,7 @@ theorem lambda_rows {prod : Production} {raw : List (Slice Std.U8)} {target : Ta
     (CutEntryTerms.recheck_code (spec.rechecked (CertMode.certified (mode := bm))) g lf hlf)
   refine ⟨g, xentry, ⟨f, hf, hfi, hfm, hfb, params⟩, ⟨lf, hlf, hli, hlm, ?_⟩,
     ⟨mf, hmf, by rw [MakeFunLinkOfImage.sel_nparams spec hmf hlf, hlp, params]⟩, hkey, ?_⟩
-  · simp only [entryOf, List.getElem?_eq_getElem h0, Option.map_some, Option.getD_some]
+  · simp only [General.entryOf, List.getElem?_eq_getElem h0, Option.map_some, Option.getD_some]
     rw [hp, ← hpt, hlp, params]
   · -- the module's FunT names one function per index
     intro id k' other
