@@ -895,6 +895,47 @@ mod certified_build_tests {
         assert!(hit[0] & ssa::NARROW_FN_BIF != 0, "{:?}", r.functions);
     }
 
+    /// The narrow build accepts `call_ext`, `call_ext_last` and `swap` of y registers, and refuses a
+    /// `call_ext` or `call_ext_last` whose import is neither a function of the program nor a BIF: its
+    /// lift is a fallback `apply` (`refused_instr`, `refused_block`).
+    #[test]
+    fn certified_build_admits_remote_calls_and_swap() {
+        use beam::opcodes::{OP_CALL_EXT, OP_CALL_EXT_LAST, OP_SWAP};
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/stage/cv_swap.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        for op in [OP_CALL_EXT, OP_CALL_EXT_LAST, OP_SWAP] {
+            assert!(m.code.iter().any(|i| i.opcode == op), "opcode {op}");
+        }
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let applies = |p: &ssa::SsaProgram| {
+            p.functions.iter().flat_map(|f| f.blocks.iter()).flat_map(|b| b.instrs.iter())
+                .filter(|i| matches!(i, ssa::SsaInstr::CallApply { .. })).count()
+        };
+        let tail_applies = |p: &ssa::SsaProgram| {
+            p.functions.iter().flat_map(|f| f.blocks.iter())
+                .filter(|b| matches!(b.term, ssa::SsaTerm::TailCallApply { .. })).count()
+        };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        assert_eq!((applies(&core_ssa), tail_applies(&core_ssa)), (0, 0));
+        ssa::program::check_narrow(&prog, &core_ssa, true).expect("narrow");
+        // One of the two calls alone now names `maps:cv_swap/2`, which nothing defines.
+        for (op, counts) in [(OP_CALL_EXT, (1, 0)), (OP_CALL_EXT_LAST, (0, 1))] {
+            let mut prog = prog.clone();
+            let m = &mut prog.modules[0];
+            let name = m.atoms.iter().position(|a| *a == m.name).expect("the module's name") as u32;
+            let call = m.code.iter().position(|i| i.opcode == op).expect("the call");
+            let beam::BeamArg::Unsigned(import) = m.code[call].args[1] else { panic!("an import") };
+            let unknown = beam::ImportEntry { mod_atom: m.imports[import as usize].mod_atom, fun_atom: name, arity: 2 };
+            m.imports.push(unknown);
+            m.code[call].args[1] = beam::BeamArg::Unsigned((m.imports.len() - 1) as u64);
+            let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+            assert_eq!((applies(&core_ssa), tail_applies(&core_ssa)), counts);
+            let refused = ssa::program::check_narrow(&prog, &core_ssa, true).unwrap_err();
+            assert!(refused.message.starts_with("fallback apply"), "{refused:?}");
+        }
+    }
+
     /// Adds an import of `m`'s own one-argument export and returns its index.
     fn own_export_import(m: &mut beam::BeamModule) -> u64 {
         let own = m.atoms.iter().position(|a| *a == m.name).expect("the module's name") as u32;
