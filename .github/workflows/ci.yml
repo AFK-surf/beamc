@@ -280,6 +280,17 @@ jobs:
       - name: Install cargo-nextest
         if: steps.check-paths.outputs.skip != 'true'
         uses: taiki-e/install-action@nextest
+      # The tests that compare with stock OTP; without BEAMC_OTP29_BIN they fail here.
+      - uses: erlef/setup-beam@v1
+        if: steps.check-paths.outputs.skip != 'true'
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - name: Point the OTP 29 differential tests at it
+        if: steps.check-paths.outputs.skip != 'true'
+        run: |
+          echo "BEAMC_OTP29_BIN=$(dirname "$(command -v erl)")" >> "$GITHUB_ENV"
+          echo "BEAMC_OTP29=$(erl -noshell -eval 'io:put_chars(code:root_dir()), halt().')" >> "$GITHUB_ENV"
       # nextest runs the test binaries side by side; .config/nextest.toml runs the timing tests
       # alone and keeps the binaries with fixed scratch paths to one test at a time. It does not
       # run doctests: `cargo test --doc` does.
@@ -472,6 +483,17 @@ jobs:
       - name: Install cargo-nextest
         if: steps.check-paths.outputs.skip != 'true'
         uses: taiki-e/install-action@nextest
+      # As in `check`.
+      - uses: erlef/setup-beam@v1
+        if: steps.check-paths.outputs.skip != 'true'
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - name: Point the OTP 29 differential tests at it
+        if: steps.check-paths.outputs.skip != 'true'
+        run: |
+          echo "BEAMC_OTP29_BIN=$(dirname "$(command -v erl)")" >> "$GITHUB_ENV"
+          echo "BEAMC_OTP29=$(erl -noshell -eval 'io:put_chars(code:root_dir()), halt().')" >> "$GITHUB_ENV"
       # backend_tests' x86-64 object checks need binutils that read x86-64; the native AArch64
       # objdump cannot disassemble it. Installed while clippy runs.
       # The `cfg(target_arch = "aarch64")` code is linted only here.
@@ -493,6 +515,12 @@ jobs:
           cargo nextest run --workspace --no-fail-fast --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' || status=$?
           cargo test --workspace --doc --no-fail-fast --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' || status=$?
           exit "$status"
+      # `ignored` because they need an OTP installation. About a minute, on this job only.
+      - name: Network, TLS and release tests against OTP 29
+        if: steps.check-paths.outputs.skip != 'true'
+        run: |
+          cargo nextest run --workspace --no-fail-fast --run-ignored ignored-only --config 'profile.dev.package."*".opt-level=2' --config 'profile.dev.package.beamrt.opt-level=1' --config 'profile.dev.package.beamc-driver.opt-level=1' \
+            -E '(binary_id(beamc-driver::net_tls_e2e_tests) | binary_id(beamrt::net_tests)) & test(/^otp29_/) - test(=otp29_network_benchmark)'
       - name: Drop Cargo units this build did not use (main)
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: |

@@ -73,6 +73,7 @@ CI_JOB_SPECS: dict[str, dict[str, Any]] = {
             EXACT_TREE_STEP,
             "Install x86-64 binutils, and clippy",
             "Test",
+            "Network, TLS and release tests against OTP 29",
         ),
         "cache_prefix": "ci-check-aarch64-v7-Linux-nodebug-",
         "inputs": "check",
