@@ -303,7 +303,7 @@ theorem propCode_fold {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat}
     (hjcc : ops[a + 1]? = some (.Jcc .Eq l)) (hl : LabelAt ops l lp)
     (hu : ∀ k', LabelAt ops l k' → k' = lp) (hle : lp ≤ i2)
     (hblk : ∀ j, lp ≤ j → j < i2 → ∃ op, ops[j]? = some op ∧ BlockOp arch prog g op)
-    (hret : ops[i2]? = some .Ret) :
+    (hret : ops[i2]? = some .Ret) (once : PopsOnce ops lp i2) :
     PropCode arch prog g ops (foldPcs a lp i2) := by
   have hlen := foldPcs_length a lp i2 hle
   have none_cmp : ∀ t, lp + t ≤ i2 → ∀ (a' : Std.U8) (imm' : Std.I32), ops[lp + t]? ≠ some (.CmpRI a' imm') := by
@@ -315,7 +315,7 @@ theorem propCode_fold {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat}
       rcases hb with ⟨x, hx⟩ | ⟨d, imm', hx, -⟩ | ⟨fr, hx, -⟩ <;> cases hx
     · rw [show lp + t = i2 by omega, hret] at h
       cases h
-  refine ⟨by omega, ?_, ⟨i2, ?_, hret⟩, ?_, ?_⟩
+  refine ⟨by omega, ?_, ⟨i2, ?_, hret⟩, ?_, ?_, ?_⟩
   · intro k hk
     rcases k with _ | _ | t
     · exact .cmp hcmp hc himm
@@ -352,5 +352,18 @@ theorem propCode_fold {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat}
       cases h
     · simp only [foldPcs, List.getElem_cons_succ, List.getElem_map, List.getElem_range] at h
       exact none_cmp t (by omega) a' imm' h
+  · intro k m hk hm hkm f f' h h'
+    obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    rcases k with _ | _ | k
+    · have h1 : ops[a]? = some (.FrameExit f) := h
+      rw [hcmp] at h1
+      cases h1
+    · have h1 : ops[a + 1]? = some (.FrameExit f) := h
+      rw [hjcc] at h1
+      cases h1
+    obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
+    simp only [foldPcs, List.getElem_cons_succ, List.getElem_map, List.getElem_range] at h h'
+    have h2 : lp + m ≠ i2 := fun e => by rw [e, hret] at h'; cases h'
+    exact once _ _ (Nat.le_add_right _ _) (by omega) (by omega) f f' h h'
 
 end BeamcProofs.RouteB.Checker.CutUnwindEntry
