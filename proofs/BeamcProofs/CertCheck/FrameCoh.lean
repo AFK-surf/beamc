@@ -245,7 +245,7 @@ theorem frameExit_set {s s' : BeamcProofs.Sim.MachEv.State W} {tr : BeamcProofs.
     {r0 : Nat} (h0 : r0 ≠ Arch.x86.spReg) (h1 : r0 ∉ sv.map (·.val)) (v : BitVec 64) :
     ExitReads sv f.val (s.m.regs Arch.x86.spReg) Arch.x86.spReg
         (Reads.ofState (s.m.set r0 v)) (Reads.ofState (s'.m.set r0 v)) ∧
-      s'.m.mem = s.m.mem ∧ s'.proc = s.proc := by
+      s'.m.mem = s.m.mem ∧ s'.proc = s.proc ∧ s'.m.regs r0 = s.m.regs r0 := by
   have ne : ∀ (m : BeamcProofs.Sim.MState) r, r ≠ r0 → (m.set r0 v).regs r = m.regs r :=
     fun m r hr => Function.update_of_ne hr _ _
   have eq : ∀ m : BeamcProofs.Sim.MState, (m.set r0 v).regs r0 = v :=
@@ -288,16 +288,17 @@ theorem frameExit_set {s s' : BeamcProofs.Sim.MachEv.State W} {tr : BeamcProofs.
   | frameNop _ h2 hz =>
     rcases h2 with h2 | h2 <;> rw [hop] at h2 <;> cases h2
     -- a zero frame saves no register
-    refine ⟨mk _ (fun j hj => absurd hj (by omega)) (fun r _ _ => rfl) rfl, rfl, rfl⟩
+    refine ⟨mk _ (fun j hj => absurd hj (by omega)) (fun r _ _ => rfl) rfl, rfl, rfl, rfl⟩
   | frameEnter _ h2 _ _ _ => rw [hop] at h2; cases h2
   | frameExit _ h2 _ post =>
     rw [hop] at h2; cases h2
     rw [hsv] at post
     obtain ⟨-, rld, -, hk, hmem, -⟩ := post
     refine ⟨mk _ (fun j hj => ?_) (fun r hr1 hr2 => hk r hr1 hr2 (fun lr slot hlr => ?_)) hmem,
-      hmem, rfl⟩
+      hmem, rfl, hk r0 h0 h1 (fun lr slot hlr => ?_)⟩
     · have := rld j (by simpa using hj)
       simpa [Arch.x86] using this
+    · simp [Arch.x86] at hlr
     · simp [Arch.x86] at hlr
   | trap _ h2 => rw [hop] at h2; cases h2
   | jumpTable _ h2 => rw [hop] at h2; cases h2

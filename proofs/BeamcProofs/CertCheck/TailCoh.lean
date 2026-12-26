@@ -66,15 +66,15 @@ theorem tail_eff {X : CutCtx World} {W : SegCalls} {ci : Std.Usize} {pin : Entry
   rw [harch] at h hsp saved hret
   have hne : (Arch.x86).retReg ≠ (Arch.x86).spReg := by decide
   -- the word `seen` puts in the return register is the same before and after
-  obtain ⟨-, hmem, hproc⟩ := frameExit_set h hpc saved room hne hret 0
-  have hv : ctxWord X.mabi σt' (.xReg 0) = ctxWord X.mabi σt (.xReg 0) := by
-    unfold ctxWord
-    rw [hmem, hproc]
-  obtain ⟨x, -, -⟩ := frameExit_set h hpc saved room hne hret (ctxWord X.mabi σt (.xReg 0))
-  have e1 : (resultIn X σt).m = σt.m.set (Arch.x86).retReg (ctxWord X.mabi σt (.xReg 0)) := by
+  obtain ⟨-, hmem, hproc, hr0⟩ := frameExit_set h hpc saved room hne hret 0
+  have hv : tailResult X σt' = tailResult X σt := by
+    unfold tailResult ctxWord
+    rw [harch, hr0, hmem, hproc]
+  obtain ⟨x, -, -, -⟩ := frameExit_set h hpc saved room hne hret (tailResult X σt)
+  have e1 : (resultIn X σt).m = σt.m.set (Arch.x86).retReg (tailResult X σt) := by
     unfold resultIn
     rw [harch]
-  have e2 : (resultIn X σt').m = σt'.m.set (Arch.x86).retReg (ctxWord X.mabi σt (.xReg 0)) := by
+  have e2 : (resultIn X σt').m = σt'.m.set (Arch.x86).retReg (tailResult X σt) := by
     unfold resultIn
     rw [harch, hv]
   rw [e1, e2, harch]
