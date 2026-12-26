@@ -1,7 +1,7 @@
 %% cutrt.sh's program for the rows with a term on the heap, under --cut-switch. A builtin that allocates (info/0) is called until
 %% the heap is collected, with its first list live in the caller's frame; then the stack grows under that list, and the list is
 %% the argument no clause matches: ApplyMfaPacked with a collection, GrowStack, Raise. No function has two calls before its
-%% last one, where erlc emits trim, which the certified build does not admit.
+%% last one, so erlc emits no trim.
 -module(cutheap).
 -export([main/0]).
 -compile(no_type_opt).

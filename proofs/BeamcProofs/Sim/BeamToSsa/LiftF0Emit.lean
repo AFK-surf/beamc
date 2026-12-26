@@ -1266,7 +1266,7 @@ theorem lift_swap_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Sl
 
 `EmitOk spec`: the lifter's dispatcher on an instruction of `spec`'s opcode and shape keeps the
 rows good and the frame. Each entry's case is its arm of the old opcode split of
-`lift_instr_f0` (`LiftF0EmitData.lean`), moved out verbatim behind the common `emit_start` preamble. -/
+`lift_instr_f0` (`LiftF0EmitFlow.lean`), moved out verbatim behind the common `emit_start` preamble. -/
 
 /-- The `emits` field: one admitted instruction keeps the rows good and the frame. A raise
 may be in any block (`F0TermOk`), so the premise on `func_info`'s block is not needed by any entry. -/
