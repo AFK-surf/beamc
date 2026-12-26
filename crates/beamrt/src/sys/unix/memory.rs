@@ -1,4 +1,5 @@
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::Mutex;
 
 #[cfg(target_os = "linux")]
 use libc::MADV_NOHUGEPAGE;
@@ -337,4 +338,302 @@ pub(crate) unsafe fn unmap_single(ptr: *mut u8, bytes: usize) {
     let page = source.page();
     // SAFETY: caller contract.
     unsafe { source.unmap(ptr, bytes.div_ceil(page) * page, page) };
+}
+
+pub(crate) const SMALL_SLAB_BYTES: usize = 64 * 1024;
+const SLAB_CARRIER_SLOTS: usize = 32;
+const SLAB_CARRIER_BYTES: usize = SLAB_CARRIER_SLOTS * SMALL_SLAB_BYTES; // 2 MiB
+const SLAB_CARRIER_MASK: usize = SLAB_CARRIER_BYTES - 1;
+/// Maximum warm (resident) empty 64 KiB slabs kept across all shards and classes (4 MiB
+/// total). Freed slabs beyond this cap release their physical pages via `MADV_RELEASE`
+/// (`MADV_DONTNEED` on Linux, `MADV_FREE` on macOS/OpenBSD) without splitting the 2 MiB
+/// carrier VMA.
+pub(crate) const SPARE_SLAB_CAP: usize = 64;
+/// Maximum completely empty 2 MiB slab carriers retained before `munmap`ping excess empty
+/// carriers back to the OS (4 MiB VA, at most 2 VMAs).
+pub(crate) const SPARE_CARRIER_CAP: usize = 2;
+
+struct SlabCarrier {
+    base: usize,
+    /// Bit `i` is 1 iff slot `i` (`base + i * SMALL_SLAB_BYTES`) is free.
+    free_mask: u32,
+    /// Bit `i` is 1 iff slot `i` is free and still warm in `warm_stack`.
+    warm_mask: u32,
+}
+
+struct SlabCarrierPool {
+    carriers: Vec<SlabCarrier>,
+    warm_stack: Vec<usize>,
+    /// Lower bound on the first carrier index with `free_mask != 0`, keeping cold-slab
+    /// allocation amortized O(1) while growing across many full 2 MiB carriers.
+    first_free: usize,
+    /// Exact count of carriers currently having `free_mask == u32::MAX`.
+    empty_carriers: usize,
+}
+
+impl SlabCarrierPool {
+    const fn new() -> Self {
+        Self {
+            carriers: Vec::new(),
+            warm_stack: Vec::new(),
+            first_free: 0,
+            empty_carriers: 0,
+        }
+    }
+
+    fn take_existing(&mut self) -> Option<*mut u8> {
+        if let Some(addr) = self.warm_stack.pop() {
+            let carrier_base = addr & !SLAB_CARRIER_MASK;
+            let slot = (addr - carrier_base) / SMALL_SLAB_BYTES;
+            let bit = 1u32 << slot;
+            let idx = self
+                .carriers
+                .binary_search_by_key(&carrier_base, |c| c.base)
+                .expect("warm slab carrier missing");
+            let c = &mut self.carriers[idx];
+            debug_assert!((c.free_mask & bit) != 0 && (c.warm_mask & bit) != 0);
+            if c.free_mask == u32::MAX {
+                self.empty_carriers -= 1;
+            }
+            c.free_mask &= !bit;
+            c.warm_mask &= !bit;
+            if c.free_mask == 0 && idx == self.first_free {
+                self.first_free = idx + 1;
+            }
+            return Some(addr as *mut u8);
+        }
+        // Single-pass scan from `first_free`: prefer partially-filled carriers first so live
+        // slabs pack into fewer 2 MiB carriers and completely empty carriers can drain/unmap,
+        // while advancing `first_free` past any leading full carriers.
+        let mut partial_idx = None;
+        let mut first_empty = None;
+        let mut idx = self.first_free;
+        while idx < self.carriers.len() {
+            let fm = self.carriers[idx].free_mask;
+            if fm == 0 {
+                if idx == self.first_free {
+                    self.first_free = idx + 1;
+                }
+            } else if fm != u32::MAX {
+                partial_idx = Some(idx);
+                break;
+            } else if first_empty.is_none() {
+                first_empty = Some(idx);
+            }
+            idx += 1;
+        }
+        let pick = partial_idx.or(first_empty)?;
+        let carrier = &mut self.carriers[pick];
+        if carrier.free_mask == u32::MAX {
+            self.empty_carriers -= 1;
+        }
+        let slot = carrier.free_mask.trailing_zeros() as usize;
+        let bit = 1u32 << slot;
+        carrier.free_mask &= !bit;
+        carrier.warm_mask &= !bit;
+        if carrier.free_mask == 0 && pick == self.first_free {
+            self.first_free = pick + 1;
+        }
+        Some((carrier.base + slot * SMALL_SLAB_BYTES) as *mut u8)
+    }
+
+    fn insert_carrier(&mut self, aligned: usize) {
+        let idx = self.carriers.partition_point(|c| c.base < aligned);
+        self.carriers.insert(
+            idx,
+            SlabCarrier {
+                base: aligned,
+                // Slot 0 is handed out immediately; slots 1..31 are untouched (0 resident pages).
+                free_mask: !1u32,
+                warm_mask: 0,
+            },
+        );
+        self.first_free = self.first_free.min(idx);
+    }
+
+    /// Marks `addr` free in its carrier. Returns `Some(carrier_base)` when the whole
+    /// 2 MiB carrier became empty beyond `SPARE_CARRIER_CAP` and was removed for `munmap`.
+    fn release_slot(&mut self, addr: usize, keep_warm: bool) -> Option<usize> {
+        let carrier_base = addr & !SLAB_CARRIER_MASK;
+        let slot = (addr - carrier_base) / SMALL_SLAB_BYTES;
+        let bit = 1u32 << slot;
+        let idx = self
+            .carriers
+            .binary_search_by_key(&carrier_base, |c| c.base)
+            .expect("freed slab carrier missing");
+        let became_empty = {
+            let c = &mut self.carriers[idx];
+            debug_assert_eq!(c.free_mask & bit, 0);
+            c.free_mask |= bit;
+            if keep_warm {
+                c.warm_mask |= bit;
+            }
+            c.free_mask == u32::MAX
+        };
+        self.first_free = self.first_free.min(idx);
+        if became_empty {
+            self.empty_carriers += 1;
+        }
+        if keep_warm {
+            self.warm_stack.push(addr);
+        }
+        if became_empty && self.empty_carriers > SPARE_CARRIER_CAP {
+            let removed = self.carriers.remove(idx);
+            self.empty_carriers -= 1;
+            self.first_free = self.first_free.min(self.carriers.len());
+            if removed.warm_mask != 0 {
+                self.warm_stack
+                    .retain(|&a| (a & !SLAB_CARRIER_MASK) != carrier_base);
+            }
+            return Some(carrier_base);
+        }
+        debug_assert_eq!(
+            self.empty_carriers,
+            self.carriers.iter().filter(|c| c.free_mask == u32::MAX).count()
+        );
+        debug_assert!(self.carriers[..self.first_free].iter().all(|c| c.free_mask == 0));
+        None
+    }
+}
+
+static SLAB_POOL: Mutex<SlabCarrierPool> = Mutex::new(SlabCarrierPool::new());
+
+/// Allocates one [`SMALL_SLAB_BYTES`]-aligned 64 KiB slab carved from a 2 MiB-aligned
+/// anonymous carrier. Reuses warm LIFO spares first, then cold slots in existing partially-used
+/// carriers, and only maps a fresh 2 MiB carrier (1 VMA for 32 slabs) when all existing
+/// carriers are full.
+pub(crate) fn alloc_small_slab() -> Option<*mut u8> {
+    if let Some(ptr) = SLAB_POOL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_existing()
+    {
+        return Some(ptr);
+    }
+    let page = page_size().unwrap_or(4096);
+    if page == 0 || page > SMALL_SLAB_BYTES || !SMALL_SLAB_BYTES.is_multiple_of(page) {
+        return None;
+    }
+    let total = SLAB_CARRIER_BYTES.checked_add(SLAB_CARRIER_BYTES - page)?;
+    // SAFETY: anonymous private mapping of `total` bytes; unaligned head/tail trimmed
+    // immediately so each carrier occupies a single 2 MiB-aligned VMA.
+    let raw = unsafe {
+        mmap(
+            core::ptr::null_mut(),
+            total,
+            PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANON,
+            -1,
+            0,
+        )
+    };
+    if raw == MAP_FAILED {
+        return None;
+    }
+    let raw_u8 = raw.cast::<u8>();
+    let raw_addr = raw_u8 as usize;
+    let aligned = raw_addr.next_multiple_of(SLAB_CARRIER_BYTES);
+    let head = aligned - raw_addr;
+    let tail = total - head - SLAB_CARRIER_BYTES;
+    unsafe {
+        if head > 0 {
+            unmap_or_end(raw_u8, head);
+        }
+        if tail > 0 {
+            unmap_or_end(raw_u8.add(head + SLAB_CARRIER_BYTES), tail);
+        }
+        #[cfg(target_os = "linux")]
+        libc::madvise(
+            aligned as *mut core::ffi::c_void,
+            SLAB_CARRIER_BYTES,
+            MADV_NOHUGEPAGE,
+        );
+    }
+    {
+        let mut pool = SLAB_POOL.lock().unwrap_or_else(|e| e.into_inner());
+        pool.insert_carrier(aligned);
+    }
+    Some(aligned as *mut u8)
+}
+
+/// Returns an empty slab from [`alloc_small_slab`] to its 2 MiB carrier. Up to
+/// [`SPARE_SLAB_CAP`] (4 MiB) slabs stay warm for zero-fault LIFO reuse; overflow slabs
+/// release their physical pages with `MADV_RELEASE` before becoming allocatable again so
+/// RSS drops immediately without splitting VMAs, and whole 2 MiB carriers are `munmap`ped
+/// once completely empty beyond [`SPARE_CARRIER_CAP`].
+///
+/// # Safety
+/// `ptr` came from `alloc_small_slab()` and has no remaining live references.
+pub(crate) unsafe fn free_small_slab(ptr: *mut u8) {
+    let addr = ptr as usize;
+    let (need_madvise, unmap_base) = {
+        let mut pool = SLAB_POOL.lock().unwrap_or_else(|e| e.into_inner());
+        if pool.warm_stack.len() < SPARE_SLAB_CAP {
+            (false, pool.release_slot(addr, true))
+        } else {
+            // Keep this slot marked allocated while we release its physical pages outside
+            // the lock so no other thread can reuse `ptr` before `madvise` finishes.
+            (true, None)
+        }
+    };
+    let unmap_base = if need_madvise {
+        // SAFETY: `ptr` is uniquely owned and still marked allocated in its carrier.
+        unsafe { libc::madvise(ptr.cast(), SMALL_SLAB_BYTES, MADV_RELEASE) };
+        let mut pool = SLAB_POOL.lock().unwrap_or_else(|e| e.into_inner());
+        pool.release_slot(addr, false)
+    } else {
+        unmap_base
+    };
+    if let Some(carrier_base) = unmap_base {
+        // SAFETY: carrier was completely empty and removed from `SLAB_POOL`.
+        unsafe { unmap_or_end(carrier_base as *mut u8, SLAB_CARRIER_BYTES) };
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn slab_carrier_count() -> usize {
+    SLAB_POOL
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .carriers
+        .len()
+}
+
+#[cfg(test)]
+mod slab_pool_tests {
+    use super::*;
+
+    #[test]
+    fn slab_carrier_pool_packs_tracks_first_free_and_reclaims_excess_empty_carriers() {
+        let mut pool = SlabCarrierPool::new();
+        let mut addrs = Vec::new();
+        // Simulate 8 distinct 2 MiB-aligned carriers, filling all 32 slots in each.
+        for c in 0..8usize {
+            let base = (c + 1) * SLAB_CARRIER_BYTES;
+            pool.insert_carrier(base);
+            addrs.push(base);
+            for _ in 1..SLAB_CARRIER_SLOTS {
+                let p = pool.take_existing().expect("partial carrier must satisfy slot") as usize;
+                assert_eq!(p & !SLAB_CARRIER_MASK, base);
+                addrs.push(p);
+            }
+            assert_eq!(pool.first_free, c + 1);
+            assert_eq!(pool.empty_carriers, 0);
+            assert!(pool.take_existing().is_none());
+        }
+        assert_eq!(pool.carriers.len(), 8);
+
+        // Release all slots cold (keep_warm = false): excess empty carriers beyond
+        // `SPARE_CARRIER_CAP` must be returned for `munmap` in exact order.
+        let mut unmapped = Vec::new();
+        for addr in addrs {
+            if let Some(base) = pool.release_slot(addr, false) {
+                unmapped.push(base);
+            }
+        }
+        assert_eq!(unmapped.len(), 8 - SPARE_CARRIER_CAP);
+        assert_eq!(pool.carriers.len(), SPARE_CARRIER_CAP);
+        assert_eq!(pool.empty_carriers, SPARE_CARRIER_CAP);
+        assert_eq!(pool.first_free, 0);
+    }
 }

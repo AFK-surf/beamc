@@ -1,6 +1,7 @@
-//! Carriers for off-heap binary payloads of at least one page: memory the runtime maps itself
-//! and gives back to the OS as soon as no payload uses it, whatever thread allocated or frees
-//! it (OTP's `binary_alloc` carriers, `erts/emulator/beam/erl_alloc_util.c`).
+//! Carriers for page-granularity runtime payloads (off-heap refc binaries of at least one page
+//! and medium process heap blocks in `heap.rs`): memory the runtime maps itself and gives back
+//! to the OS as soon as no payload uses it, whatever thread allocated or frees it (OTP's
+//! `binary_alloc` / `eheap_alloc` carriers, `erts/emulator/beam/erl_alloc_util.c`).
 //!
 //! With the C allocator, a payload freed on any thread goes back to the arena of the thread
 //! that allocated it, and the free space in the middle of an arena stays in the process; with
@@ -34,12 +35,13 @@
 //!
 //! Every carrier and every single block is one mapping, so their number counts against
 //! `vm.max_map_count` on Linux (65,530 by default; e.g. 64 GiB of live carriers).
-//! 2. Each run is freed exactly once (its owner, a refc binary, frees it when its reference
-//!    count reaches zero). Setting and clearing a run's bits, and taking an empty carrier out of
-//!    its shard, happen under that shard's lock (a free on another thread takes the lock of
-//!    the run's shard); the pool of empty carriers has a lock of its own, always taken after a
-//!    shard's, never before. So no allocation can be handed pages of a carrier that is being
-//!    unmapped or moved, and a free can run on any thread.
+//! 2. Each run is freed exactly once (its owner — a refc binary when its reference count
+//!    reaches zero, or a medium heap `BlockAllocation` on drop — frees it). Setting and clearing
+//!    a run's bits, and taking an empty carrier out of its shard, happen under that shard's lock
+//!    (a free on another thread takes the lock of the run's shard); the pool of empty carriers
+//!    has a lock of its own, always taken after a shard's, never before. So no allocation can
+//!    be handed pages of a carrier that is being unmapped or moved, and a free can run on any
+//!    thread.
 //! 3. A run's usable size is the page-rounded size it was allocated with; writers stay within it.
 //! 4. Fragmentation bound: one live run keeps its whole carrier mapped, so in the worst case
 //!    (every live run alone in its carrier) mapped run memory is at most
