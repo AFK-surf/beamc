@@ -91,7 +91,8 @@ theorem envDenote_bar {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry : 
     (val : ∀ d r, verifierDestinations ins = [d] → rs = [r] → ∃ v, r.val < ar'.length ∧ r.val ≠ NONE ∧
       denote ar' E r.val = some v ∧ (laneOf f ar' r.val).map valTypeCode = (valType f d).map valTypeCode ∧
       regs' = regs.write (slot entry d) v)
-    (none' : verifierDestinations ins = [] → regs' = regs) :
+    (none' : verifierDestinations ins = [] → regs' = regs) (rf : RawFlow f)
+    (ng : ∀ d a x, ins ≠ .Prim d .GetException a x) :
     EnvDenote ar' E f entry ps' regs' (b, k + 1) := by
   obtain ⟨b1, b2⟩ := bind
   have hread : ps'.readable = ps.readable := by rw [b2]; exact same.2
@@ -103,6 +104,7 @@ theorem envDenote_bar {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry : 
     obtain ⟨r, rfl⟩ : ∃ r, rs = [r] := List.length_eq_one_iff.mp (by simpa using len.symm)
     obtain ⟨v, h1, h2, h3, h4, rfl⟩ := val d r hd rfl
     refine envDenote_define env pre hb hk hd uniq h1 h3 h2 ?_ hread (fun n hn => absurd hn (nc d n)) h4
+      (rf.dst blk (List.mem_of_getElem? hb) ins (List.mem_of_getElem? hk) ng d (by rw [hd]; simp))
     rw [b1, hd]
     simp [same.1]
   · rw [hd] at one; simp at one
@@ -123,16 +125,20 @@ theorem envDenote_send {ar ar3 ar' : ssa_sym.sym.Arena} {E : Env} {f : ssa.SsaFu
     (ne : v ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE)
     (upd : envOf ps' = (envOf ps1).set dst.val v.val) (hps : ps' = { ps1 with env := ps'.env })
     (sendT : (valType f msg).map valTypeCode = (valType f dst).map valTypeCode)
-    (hx : regs (slot entry msg) = some x) :
+    (hx : regs (slot entry msg) = some x) (rf : RawFlow f) :
     EnvDenote (absArena ar') E f entry ps' (regs.write (slot entry dst) x) (b, k + 1) := by
   have ne' : v.val ≠ NONE := fun h => ne (UScalar.eq_of_val_eq (h.trans none_val.symm))
   have env3 : EnvDenote (absArena ar3) E f entry ps1 regs (b, k) :=
     envDenote_keep (envDenote_prefix env pre) same.1 same.2
-  obtain ⟨p1, h1, h2⟩ := src_val_sound hv nov bound env3 dom ne'
+  obtain ⟨p1, h1, h2⟩ := src_val_sound hv nov bound env3 dom ne' rf
+    (rf.row blk (List.mem_of_getElem? hb) _ (List.mem_of_getElem? hk) (by intros; simp) msg
+      (by simp [symOperands, instrOperands]))
   obtain ⟨-, h3⟩ := src_val_lane hv nov bound (fun w j hw nj => (env3.1 w j hw nj).1) env3.2.2.2.1
     (fun ins' d n h => dsafe ins' [] d _ (.inl (const_recipe h []))) ne'
   refine envDenote_define env (pre.trans p1) hb hk rfl uniq h1 (by rw [h2, hx]) ne' ?_
     (by rw [hps]; exact same.2) (fun n hn => by simp [baseRecipe] at hn) (h3.trans sendT)
+    (rf.dst blk (List.mem_of_getElem? hb) _ (List.mem_of_getElem? hk) (by intros; simp) dst
+      (by simp [verifierDestinations]))
   rw [upd, same.1]
 
 end BeamcProofs.SsaSym.Ext
