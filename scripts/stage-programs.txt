@@ -85,6 +85,7 @@ tests/fixtures/stage/cv_switch.beam
 tests/fixtures/stage/cv_switch_wide.beam
 tests/fixtures/stage/cv_merge.beam
 tests/fixtures/stage/cv_bif_import.beam
+tests/fixtures/stage/cv_bif0_import.beam
 tests/fixtures/stage/cv_tail_call.changed
 tests/fixtures/stage/cv_tail_only.changed
 tests/fixtures/stage/cv_tail_ext.changed
@@ -98,6 +99,7 @@ tests/fixtures/stage/cv_tail_apply.changed
 --cut --certs tests/fixtures/stage/cv_cut_sel.beam
 --cut --certs tests/fixtures/stage/cv_cut_bin.beam
 --cut --certs tests/fixtures/stage/cv_cut_const.beam
+--cut tests/fixtures/stage/cv_cut_arith.beam
 tests/fixtures/stage/cv_send.beam
 tests/fixtures/stage/nr.beam
 tests/fixtures/stage/nr2.beam
