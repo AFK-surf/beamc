@@ -24,8 +24,7 @@ callee (`funcAt`), the callee's module is the closure's, its FunT index (`Prog.f
 lowered closure's key, and the image's lambda table (`ConstArea.lambda`) has the closure at that
 x-entry with its arity and capture count (`MakeFunLink.lambda`). A certified compile run gives all four
 for every `CallRt MakeFun` of its program (`Top/MakeFunLinkOfImage.lean`, `makeFunLink_of_op`).
-`MakeFun` is not admitted (`CERTIFIED_RT_THUNKS`; the closure identity
-gate is `Top/ClosureKeyUnique.lean`, `U-RT-FUN-ROWS` is open); this file is the Lean row its admission needs.
+`MakeFun` is admitted (`RT_ENTRIES`; the closure identity gate is `Top/ClosureKeyUnique.lean`).
 -/
 import BeamcProofs.Sim.F0.ColdCollect
 import BeamcProofs.Sim.F0.Return
