@@ -167,6 +167,7 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
         rcases fn_cases row with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> rw [e] <;> rfl
       link := linkOk_inst instanceOf_f0.modAtom
         (fun _ n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun) (A.acc g hg)
+        (A.calls g hg)
       lits :=
         { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
           repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
@@ -324,7 +325,7 @@ theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
         ∀ cert s0 σ0, FollowRun.Boot P abiReal cert s0 σ0 → FollowStub.RunsOwe P abiReal calleeRow σ0 s0 := by
   have names : ThunkReturnLive.runtimeLive.atomNames = stF0.mach.atom_table.val := ComposeWitness.atoms_eq
   obtain ⟨sigs, D, W, -, A⟩ := exists_data h (linked_f0 ThunkReturnLive.runtimeLive) (lowOf stF0) none
-    (by rw [funcs_len3]; decide)
+    (by rw [funcs_len3]; decide) (rt_of_all rt_f0)
   exact ⟨progF0 ThunkReturnLive.runtimeLive D W, _, instanceOf_f0.funcs, funcs_len3,
     stats_of_data h names ThunkReturnLive.runtimeLive_bifStep_outcome ThunkReturnLive.runtimeLive_bifStep_world A,
     owes_of_data h names ThunkReturnLive.runtimeLive_bifStep_outcome ThunkReturnLive.runtimeLive_bifStep_world A⟩

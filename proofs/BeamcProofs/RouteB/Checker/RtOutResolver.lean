@@ -659,7 +659,7 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     rwa [deref_val] at h
   obtain ⟨r1, hr1, er1, -⟩ := F.rets ci _ cl H.call
   obtain rfl : r0 = r1 := Option.some.inj (hr0.symm.trans hr1)
-  refine ⟨a, imm0, xs, ro, σ1, tr1, m, fn, nr, vs, ha, ⟨hk, ⟨q, rets, ar1, arc, ard, hq, hcc, hcr, gA⟩, noNone,
+  refine ⟨a, imm0, xs, ro, σ1, tr1, m, fn, nr, vs, ha, ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_bif, ⟨q, rets, ar1, arc, ard, hq, hcc, hcr, gA⟩, noNone,
     UScalar.cast .U32 r0, ?_, ?_⟩, run, stop, md, safe, bifRow, resTy (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, ?_,
     f0Builtin_of_check (K.atoms _ hg) adm, h16, repr⟩
   · exact (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans er1
@@ -949,7 +949,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     have I := F.table.inv ci hs
     have hy := BeamcProofs.RouteB.Checker.Walk.iter_running H.iter
     obtain ⟨_, _, _, -, -, -, -, -, -, tpc⟩ := id H.body
-    obtain ⟨hka, ⟨_, _, _, _, _, -, -, hcr, -⟩, noNone, -⟩ := id BS
+    obtain ⟨hka, -, ⟨_, _, _, _, _, -, -, hcr, -⟩, noNone, -⟩ := id BS
     obtain ⟨a', ha', hn'⟩ := BeamcProofs.CertCheck.OpenTgt.event_next H.iter H.event (.inl ⟨_, _, _, _, rfl⟩)
     obtain rfl : a = a' := Option.some.inj (ha.symm.trans ha')
     obtain ⟨a2, sT⟩ := stepTo_of H.iter H.event (.inl ⟨_, _, _, _, rfl⟩)
@@ -998,7 +998,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BS.noNone
       fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
     rw [x86] at fr
-    exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H fr
+    exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H ha BS.kind BS.col fr
   -- the source's half
   have back : BifBack P.arch P.prog P.runtime (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1) (R.T.ev j1) w₁
       (fun j => xWord abiReal (movePc (R.T.st k.1) cl.pos.val) j) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) m.val

@@ -612,16 +612,7 @@ theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     (ho : c.op = .Jcc cond l) : JccShape c.pB c.pA mf c.sp l c.r := by
   have h := c.eq
   rw [ho] at h
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  obtain ⟨y, hy, h1⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨r1, p1, ar1, f1, v1, s1⟩ := y
-  have e := Result.ok_injective h1
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨er, ep, -⟩ := e
-  have sh := jcc_shape hy
-  rw [er, ep] at sh
-  exact sh
+  exact jcc_shape (one_op_jcc_na c.noArith h).1
 
 /-- **An `End` a `Jcc` call pushed is its cut edge**: the call returned `Done`, the edge is its last
 step and its one end, it leads to the cut at the branch's label (or a cold stub's `back`), and the step
