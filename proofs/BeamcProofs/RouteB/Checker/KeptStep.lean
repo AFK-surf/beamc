@@ -9,7 +9,7 @@ What the running activation has kept of a pending caller (`CalleeRun.Kept`) is k
 it (`AheadStay.StaysAt`): read off the frames and the stack limit at the two ends (`StoreRun.RunHere`), no walk.
 
 * `silent_mem`: a step at no runtime call that keeps the frames and the outcome changes no byte of `[entry slot,
-  stackTop)`, and not the stack limit;
+  stackTop)`, not the stack limit and none of the exception words;
 * `kept_off`: so it keeps the caller, whose live stack starts right above the entry slot (`RunSites.entrySlot_of_run`);
 * `kept_row`: a quiet runtime row keeps it: one that collects by `CalleeKept.kept_call`, any other by `kept_call_nc`;
 * `keeps_stay`: a step that stays, either way;
@@ -28,6 +28,7 @@ open BeamcProofs.RouteB.Checker.RowStep (running_of_step)
 open BeamcProofs.RouteB.Checker.RunFrames
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic StoreFacts)
 open BeamcProofs.RouteB.Checker.RunProbe
+open BeamcProofs.RouteB.Checker.ExcField (IsExc exc_congr exc_stack exc_xentry)
 open BeamcProofs.RouteB.Checker.RunSites (entrySlot_of_run)
 open BeamcProofs.RouteB.Checker.StoreRun (RunHere limFacts_of tblFacts_of)
 open BeamcProofs.RouteB.Checker.WholeStep (ProgStat)
@@ -39,8 +40,8 @@ open BeamcProofs.SsaSym (Sigs)
 section Machine
 variable {W : Type} {prog : Prog} {tbl : AbiTable W} {dep : Nat → Nat → Bool} {runtime : Runtime W}
 
-/-- **What a step at no runtime call that stays in its activation writes**: no byte from the entry slot up, and not the
-stack limit. -/
+/-- **What a step at no runtime call that stays in its activation writes**: no byte from the entry slot up, not the stack
+limit and none of the exception words. -/
 theorem silent_mem {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl dep)
     (I : FrInv abiReal prog tbl dep s) (x : XExtraSep abiReal prog s)
     (store : ∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) →
@@ -48,7 +49,8 @@ theorem silent_mem {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
     (noDiv : ∀ rem, prog.opAt s.func s.m.pc ≠ some (.DivRem rem))
     (noc : tbl.calleeAt prog s.func s.m.pc = none) (h : MachEvStep Arch.x86 abiReal prog tbl runtime s tr s')
     (fr : s'.frames = s.frames) (out : s'.outcome = s.outcome) :
-    KeepsAbove (entrySlot prog dep s) s.stackTop.toNat s.m.mem s'.m.mem ∧ lim s' = lim s := by
+    KeepsAbove (entrySlot prog dep s) s.stackTop.toNat s.m.mem s'.m.mem ∧ lim s' = lim s ∧
+      ∀ f, IsExc f → ctxWord abiReal s' f = ctxWord abiReal s f := by
   have ap : CtxApart abiReal s := I.ctxOut
   have top := I.chain.top
   have low := I.low
@@ -62,13 +64,14 @@ theorem silent_mem {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
     have opAt : ∀ o, ops[s.m.pc]? = some o → prog.opAt s.func s.m.pc = some o := fun o ho => by
       simp [Prog.opAt, hops, ho]
     rcases machStep_mem hstep with e | ⟨r, b, off, hop, e⟩ | ⟨rem, hop, -, -⟩
-    · refine ⟨?_, lim_congr rfl fun i _ => ?_⟩
+    · refine ⟨?_, lim_congr rfl fun i _ => ?_, fun f _ => exc_congr rfl fun i _ => ?_⟩
       · show KeepsAbove _ _ _ m'.mem
         rw [e]; exact KeepsAbove.refl
-      · show m'.mem _ = _
+      all_goals
+        show m'.mem _ = _
         rw [e]
     · have w := store r b off (opAt _ hop)
-      refine ⟨?_, lim_congr rfl fun j hj => ?_⟩
+      refine ⟨?_, lim_congr rfl fun j hj => ?_, fun f hf => exc_congr rfl fun j hj => ?_⟩
       · show KeepsAbove _ _ _ m'.mem
         rw [e]; exact KeepsAbove.refl.write w.low
       · show m'.mem _ = s.m.mem _
@@ -76,6 +79,11 @@ theorem silent_mem {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
         by_contra hne
         obtain ⟨i, hi, e'⟩ := write64_changed hne
         exact w.limit i hi j hj e'.symm
+      · show m'.mem _ = s.m.mem _
+        rw [e]
+        by_contra hne
+        obtain ⟨i, hi, e'⟩ := write64_changed hne
+        exact w.exc f hf i hi j hj e'.symm
     · exact absurd (opAt _ hop) (noDiv rem)
   | rtCall _ hc => rw [noc] at hc; cases hc
   | callFunc => have l := congrArg List.length fr; simp at l
@@ -88,21 +96,24 @@ theorem silent_mem {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
   | tailFunc _ _ _ _ post =>
     rename_i f m' _ _ _ _
     obtain ⟨-, mem, -⟩ := post
-    refine ⟨?_, lim_congr rfl fun i _ => ?_⟩
+    refine ⟨?_, lim_congr rfl fun i _ => ?_, fun f _ => exc_congr rfl fun i _ => ?_⟩
     · show KeepsAbove _ _ _ m'.mem
       rw [mem]; exact KeepsAbove.refl
-    · show m'.mem _ = _
+    all_goals
+      show m'.mem _ = _
       rw [mem]
   | tailInd _ _ _ _ post xp =>
     rename_i r f m₁ m' _ _ _ _
     obtain ⟨-, mem, -⟩ := post
     obtain ⟨hn, -, -, -, xm, -⟩ := xp
-    refine ⟨?_, lim_congr rfl fun i hi => ?_⟩
+    refine ⟨?_, lim_congr rfl fun i hi => ?_, fun f hf => exc_congr rfl fun i hi => ?_⟩
     · show KeepsAbove _ _ _ m'.mem
       rw [xm, mem]
       exact keepsAbove_xentry x hn low I.ctxOut KeepsAbove.refl
     · show m'.mem _ = _
       rw [xm, lim_xentry ap x hn i hi, mem]
+    · show m'.mem _ = _
+      rw [xm, exc_xentry ap x hn hf i hi, mem]
   | callXret _ _ _ _ room post rpost =>
     rename_i r n m₁ m' _ _ _ _
     obtain ⟨-, mem, -⟩ := post
@@ -112,11 +123,12 @@ theorem silent_mem {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
     have room' : s.stackLo.toNat + 8 ≤ (s.m.regs 4).toNat := room
     have sub8 : (s.m.regs 4 - BitVec.ofNat 64 8).toNat = (s.m.regs 4).toNat - 8 := by
       rw [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
-    refine ⟨?_, lim_stack ap rfl (stack_word (b := s.m.regs 4 - BitVec.ofNat 64 8) (by omega) (by omega) e)⟩
+    have wr := stack_word (s := s) (b := s.m.regs 4 - BitVec.ofNat 64 8) (by omega) (by omega) e
+    refine ⟨?_, lim_stack ap rfl wr, fun f hf => exc_stack ap hf rfl wr⟩
     show KeepsAbove _ _ _ m'.mem
     rw [e]
     exact KeepsAbove.refl.write (below_bytes (by omega) (by omega))
-  | frameNop => exact ⟨KeepsAbove.refl, lim_congr rfl fun _ _ => rfl⟩
+  | frameNop => exact ⟨KeepsAbove.refl, lim_congr rfl fun _ _ => rfl, fun _ _ => rfl⟩
   | frameEnter _ _ _ room post =>
     rename_i frame m' _ _ _
     obtain ⟨-, -, -, -, mem, -⟩ := post
@@ -133,14 +145,16 @@ theorem silent_mem {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl
       have := p.isLt
       omega
     exact ⟨fun p hp => .inl (by have := (wr p hp).2; omega),
-      lim_stack ap rfl fun p hp => ⟨(wr p hp).1, by have := (wr p hp).2; omega⟩⟩
+      lim_stack ap rfl fun p hp => ⟨(wr p hp).1, by have := (wr p hp).2; omega⟩,
+      fun f hf => exc_stack ap hf rfl fun p hp => ⟨(wr p hp).1, by have := (wr p hp).2; omega⟩⟩
   | frameExit _ _ _ post =>
     rename_i frame m' _ _ _
     obtain ⟨-, -, -, -, mem, -⟩ := post
-    refine ⟨?_, lim_congr rfl fun i _ => ?_⟩
+    refine ⟨?_, lim_congr rfl fun i _ => ?_, fun f _ => exc_congr rfl fun i _ => ?_⟩
     · show KeepsAbove _ _ _ m'.mem
       rw [mem]; exact KeepsAbove.refl
-    · show m'.mem _ = _
+    all_goals
+      show m'.mem _ = _
       rw [mem]
   | jumpTable _ hop hdense => rw [noDense st hop] at hdense; cases hdense
 
@@ -163,7 +177,7 @@ theorem kept_off {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tbl d
     (view : (heapView Arch.x86 prog s).Le (heapView Arch.x86 prog s')) {q : MachEv.State W}
     (site : SiteOk Arch.x86 abiReal prog q) (k : Kept Arch.x86 abiReal prog q s) :
     Kept Arch.x86 abiReal prog q s' := by
-  obtain ⟨ka, L⟩ := silent_mem st I x store noDiv noc h fr out
+  obtain ⟨ka, L, -⟩ := silent_mem st I x store noDiv noc h fr out
   have lims := stack_step h
   have proc : s'.proc = s.proc := by
     cases h with
