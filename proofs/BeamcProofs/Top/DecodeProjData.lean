@@ -1,10 +1,8 @@
 /-
 The decode projection (`DecodeProj.ProjOk`, the `projects` field of the admission table) of the
 opcodes that build and read tuples and lists and test types: `put_list`, `get_list`, `put_tuple2`,
-`get_tuple_element`, `get_hd`, `get_tl`, the type tests, `test_arity` and `is_tagged_tuple`. They are
-the certified build's data and test opcodes (`LiftAdmit.wideOps`), beside the admission table
-(`LiftAdmit.admittedSpecs`, `projects_all`): `projects_wide`. Together they give `DECODE-PROJ` in the
-certified build (`CompileSpec.sourceProjects`).
+`get_tuple_element`, `get_hd`, `get_tl`, the type tests, `test_arity` and `is_tagged_tuple`.
+`DecodeProjFlow.lean` has the other opcodes of `LiftAdmit.wideOps` and collects them.
 
 Each spec has the weakest shape `lowerSource` needs once `beam::decode_module` has accepted the
 module (`Operands`: operand kinds, ranges and labels), so any stricter shape an admission entry
@@ -27,8 +25,7 @@ open Aeneas Aeneas.Std Result beamc_core beam
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Frontend
 open BeamcProofs.Sim.BeamToSsa
-open BeamcProofs.Sim.BeamToSsa.LiftAdmit (anyShape failShape testArityShape putTupleShape Certified wideOps
-  wideOpcodes wideShape wide_val)
+open BeamcProofs.Sim.BeamToSsa.LiftAdmit (anyShape failShape testArityShape putTupleShape)
 open private lookupOp from BeamcProofs.Frontend.DecodeShapeOps
 open private shape_LS shape_LSUA is_type_test_of from BeamcProofs.Top.LoaderShapeDecode
 open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
@@ -476,74 +473,5 @@ theorem proj_testArity : ProjOk ⟨58, testArityShape⟩ := by
   obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source s (by simp [args]) src)
   apply lowerSource_of_guard
   simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, op58, args, fits, ht, hx]
-
-/-! ### The certified build -/
-
-/-- **The projection of every data and test opcode.** -/
-theorem projects_wide : ∀ n ∈ wideOpcodes, ProjOk ⟨n, wideShape n⟩ := by
-  intro n mem
-  simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_guard (.inl rfl)
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_guard (.inr (.inl rfl))
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_guard (.inr (.inr (.inl rfl)))
-  · exact proj_guard (.inr (.inr (.inr rfl)))
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_typeTest (by simp [typeTestOpcodes])
-  · exact proj_testArity
-  · exact proj_isTaggedTuple
-  · exact proj_getList
-  · exact proj_getTupleElement
-  · exact proj_putList
-  · exact proj_getHdTl (.inl rfl)
-  · exact proj_getHdTl (.inr rfl)
-  · exact proj_putTuple2
-
-/-- Every instruction the certified build accepts has a proved projection. -/
-theorem projects_certified {ins : BeamInstr} (h : Certified ins) : Projects ins := by
-  rcases h with ⟨spec, mem, op, shape, _⟩ | ⟨mem, shape⟩
-  · exact ⟨spec, projects_all spec mem, op, shape⟩
-  · exact ⟨⟨ins.opcode.val, wideShape ins.opcode.val⟩, projects_wide _ (wide_val mem), rfl, shape⟩
-
-/-- **`DECODE-PROJ` in the certified build**: `check_narrow` (`first_wide_module`,
-`first_untabled_module`) gives the narrow check's table facts, so the reference front end projects
-every program the certified build compiles. -/
-theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
-    {link : Linkage} (linked : link.names = st.core.atom_table.val)
-    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
-    (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
-      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
-    (litsTotal : ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
-      ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v)) :
-    ∃ raw names, LiftSourceNames.projectModules link plan
-      (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
-  have h := compiled.narrow
-  rw [(CertMode.certified (mode := bm))] at h
-  obtain ⟨⟨narrow, _, _, _⟩, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
-  have untabled := first_untabled_module_ok ht tge
-  refine sourceProjects_narrow compiled linked prepared inFragment
-    (fun m mem => ?_)
-    (fun m mem ins inside => projects_certified (Narrow.CompileSpec.f0Instr compiled m mem ins inside)) litsTotal (fun i j m m' hm hm' same => ?_)
-  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
-    exact (untabled i hi).1
-  · obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hm
-    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hm'
-    rcases Nat.lt_trichotomy i j with lt | eq | gt
-    · exact absurd same.symm ((untabled i hi).2 j hj lt)
-    · exact eq
-    · exact absurd same ((untabled j hj).2 i hi gt)
 
 end BeamcProofs.Top.DecodeProj
