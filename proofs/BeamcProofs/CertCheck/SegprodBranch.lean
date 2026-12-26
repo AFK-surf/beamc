@@ -330,6 +330,16 @@ theorem prim_query_call_nb {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunctio
   unfold mach_verify.segprod.prim_query_call at h
   nb_base
 
+set_option maxHeartbeats 1000000 in
+theorem arith_call_nb {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
+    {pos : Usize} {s : I64} {op : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : StepNB x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.arith_call at h
+  nb_base
+
 set_option maxHeartbeats 2000000 in
 theorem rt_row_call_nb {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
@@ -344,7 +354,7 @@ theorem rt_row_call_nb {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     | (simp at hx; done)
     | (cases Result.ok_injective hx
        dsimp only
-       exact prim_query_call_nb ‹_›)
+       first | exact prim_query_call_nb ‹_› | exact arith_call_nb ‹_›)
     | (cases Result.ok_injective hx
        dsimp only
        exact fun k ws hk => (by first
@@ -709,14 +719,9 @@ theorem one_op_new_Jcc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc x0 x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     New (OpQ ar ar' (.Jcc x0 x1)) p p' ∧ StepNB r := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  obtain ⟨⟨r1, p1, a1, f1, v1, s1⟩, hx, h2⟩ := (bind_eq_ok _ _ _).mp h
-  simp only [uncurry_eq] at h2
-  have e := Result.ok_injective h2
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, rfl, -⟩ := e
-  exact ⟨jcc_new hx, jcc_nb hx⟩
+  rcases one_op_jcc_split h with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, -, hr⟩ | ⟨h1, rfl, rfl⟩
+  · exact ⟨New.refl _, fun k ws hk => absurd hk (past_check_noStep hr k ws)⟩
+  · exact ⟨jcc_new h1, jcc_nb h1⟩
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_new_DivRem {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

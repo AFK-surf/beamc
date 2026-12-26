@@ -110,14 +110,16 @@ theorem stop_step (R : Reads) (lits : certcheck_word.Lits) {s : opt_verify.seg.S
   subst hr
   exact (stop_chain R (lits := lits) s choices hi).1
 
-/-- **At a barrier the homes hold the entry words**: every barrier the walk stops at collects
-(`CutEndLabel.barrierEv_collects`), and a collecting barrier asks `csr_homes_ok` of the state it stands in. -/
+/-- **At a barrier whose row collects the homes hold the entry words**: a collecting barrier asks `csr_homes_ok` of the state it stands in. -/
 theorem homes_barrier (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin}
     {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {i : Nat} {y : WState}
     {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     {seg : opt_verify.seg.Segment} {choices : Slice U32} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {step op : U32} {imm : alloc.vec.Vec U64}
-    {args : alloc.vec.Vec U32} (hi : Iter seg choices y (ar, st, cur, .Barrier step op imm args, false))
+    {args : alloc.vec.Vec U32} (hi : Iter seg choices y (ar, st, cur, .Barrier step op imm args, false)) {a : SymStep}
+    (ha : seg.steps.val[step.val]? = some a) {op0 : U32} {imm0 : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32}
+    {ro : alloc.vec.Vec opt_verify.seg.Loc} (hka : a.kind = .Barrier op0 imm0 xs ro)
+    (hcol : certcheck_mach.barrier_collects op0 = ok true)
     (hte : certcheck_mach.path_check.tgt_event ar seg st psT cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (fa2 : Facts ar2) (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
@@ -150,7 +152,12 @@ theorem homes_barrier (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat 
   obtain ⟨stp, ws, c, arA, stA, _, _, _, hstp, hgc, -⟩ :=
     BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 hf
       fun _ _ _ _ _ _ h => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R0 h c1.1.1
-  have col := BeamcProofs.CertCheck.CutEndLabel.barrierEv_collects hi stp hstp
+  have col : ∀ op1 imm1 args1 roots1, stp.kind = .Barrier op1 imm1 args1 roots1 →
+      certcheck_mach.barrier_collects op1 = ok true := by
+    intro op1 imm1 args1 roots1 k1
+    rw [← Option.some.inj (ha.symm.trans hstp), hka] at k1
+    cases k1
+    exact hcol
   obtain ⟨op', imm', args', roots, _, hk, -⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c hgc col
   rw [hk] at hgc
   exact homes_words c2 fa1 tab
@@ -158,7 +165,8 @@ theorem homes_barrier (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat 
 
 /-! ## A direct call is made inside the frame -/
 
-/-- **A direct call is made where the frame is entered, or by a function that saves nothing.** -/
+/-- **A direct call is made where the frame is entered, or by a function that saves nothing**, at a `B_CALL_DIRECT`
+step. -/
 theorem call_framed {W : SegCalls} {ci : Usize} {y : WState} {s : opt_verify.seg.Segment} {arms : Slice U32}
     {cl : Call W.mf W.sigs W.atoms} {func n : U32}
     (I : Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci)) (ne : NoErr (W.C ci))
@@ -166,7 +174,9 @@ theorem call_framed {W : SegCalls} {ci : Usize} {y : WState} {s : opt_verify.seg
     {arC ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
     {step op imm args} (hi : Iter s arms y (ar, st, cur, .Barrier step op imm args, false))
     (chk : opt_verify.seg.check_segment arC s = ok true) {saved : List Nat}
-    (sv0 : W.mf.frame_size = 0#u32 → saved = []) : cl.sp.val ≠ 0 ∨ saved = [] := by
+    (sv0 : W.mf.frame_size = 0#u32 → saved = []) : (cl.sp.val ≠ 0 ∨ saved = []) ∧
+      ∃ a imm0 xs roots, s.steps.val[y.2.2.1.step.val]? = some a ∧
+        a.kind = .Barrier mach_verify.segprod.B_CALL_DIRECT imm0 xs roots := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨ary, sty, cury, evy, ry⟩ := y
   simp only at hc hy
@@ -199,7 +209,7 @@ theorem call_framed {W : SegCalls} {ci : Usize} {y : WState} {s : opt_verify.seg
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone
       (step_tree_roots (BeamcProofs.CertCheck.SegCheckSound.check_segment_steps chk _ a ha).2 hk)
     rw [BeamcProofs.Ssa.deref_val] at h
-    exact BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr h sv0
+    exact ⟨BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr h sv0, a, imm0, xs, roots, ha, hk⟩
 
 /-! ## At a `.call` step -/
 
@@ -214,6 +224,17 @@ theorem stop_plain {s : opt_verify.seg.Segment} {choices : Slice U32} {y : WStat
   subst hr
   unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
   exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier hi rfl).2.2
+
+/-- The step a barrier's event names is the walk's. -/
+theorem stop_at {s : opt_verify.seg.Segment} {choices : Slice U32} {y : WState}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {step op imm args}
+    (hi : Iter s choices y (ar, st, cur, .Barrier step op imm args, false)) : step = y.2.2.1.step := by
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  obtain ⟨ar0, st0, cur0, ev0, run⟩ := y
+  simp only at hr
+  subst hr
+  unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
+  exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier hi rfl).1
 
 section Here
 variable {P : WProg World} {mabi : MachEv.Abi} {sigs : Sigs} {g : Nat} {c k0 i : Nat} {π : Nat → Nat} {p : CPath}
@@ -301,7 +322,7 @@ theorem call_up : P.prog.saved Arch.x86 g ≠ [] →
   rw [x86] at fc
   exact bar_up x86 S frame H.toBarHere
     (call_framed (S.table.inv ci H.hs) (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs)
-      fun h => fc.noSave0 g (by rw [frame, h]; rfl))
+      fun h => fc.noSave0 g (by rw [frame, h]; rfl)).1
 
 /-- The save slots fit in the frame. -/
 theorem saved_fit {P : MachEv.Prog} (fc : FrameCert Arch.x86 P) (g : Nat) :
@@ -315,6 +336,9 @@ include x86 Sh hg S fc frame in
 /-- **At a call made inside the frame**, or by a function that saves nothing, **the homes hold the entry words**. -/
 theorem homes_bar (R0 : Reads) (gcG : GcGrows)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
+    {a : SymStep} (ha : ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a) {op0 : U32}
+    {imm0 : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (hka : a.kind = .Barrier op0 imm0 xs ro) (hcol : certcheck_mach.barrier_collects op0 = ok true)
     (fr : cl.sp.val ≠ 0 ∨ P.prog.saved Arch.x86 g = []) :
     ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog σt r = eC r := by
   have up := bar_up x86 S frame H fr
@@ -324,16 +348,19 @@ theorem homes_bar (R0 : Reads) (gcG : GcGrows)
   rw [es] at coh
   have slots := S.slots
   rw [x86] at fc slots ⊢
-  exact homes_barrier R0 gcG H.tgt H.iter H.event H.facts2 H.noNew H.noNew2 coh (by rw [hf]; exact slots)
-    (by rw [hf]; exact saved_fit fc g) (by rw [hf]; exact up)
+  have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a :=
+    (congrArg (fun z : U32 => ((P.X g).segs.val[ci.val]'H.hs).steps.val[z.val]?) (stop_at H.iter)).trans ha
+  exact homes_barrier R0 gcG H.tgt H.iter ha' hka hcol H.event H.facts2 H.noNew H.noNew2 coh
+    (by rw [hf]; exact slots) (by rw [hf]; exact saved_fit fc g) (by rw [hf]; exact up)
 
 include x86 Sh hg S G fc frame H in
 /-- **`StepFacts.homes`**: at a direct call of an accepted run the homes hold the entry words. -/
 theorem homes_call (R0 : Reads) (gcG : GcGrows) :
     ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog σt r = eC r := by
-  exact homes_bar x86 Sh hg S fc frame R0 gcG H.toBarHere
-    (call_framed (S.table.inv ci H.hs) (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs)
-      fun h => by rw [← x86]; exact fc.noSave0 g (by rw [frame, h]; rfl))
+  obtain ⟨fr, a, imm0, xs, ro, ha, hk⟩ :=
+    call_framed (S.table.inv ci H.hs) (S.table.noErr ci H.hs) H.call H.isCall H.direct H.iter (G.chk ci H.hs)
+      (saved := P.prog.saved Arch.x86 g) fun h => by rw [← x86]; exact fc.noSave0 g (by rw [frame, h]; rfl)
+  exact homes_bar x86 Sh hg S fc frame R0 gcG H.toBarHere ha hk BeamcProofs.CertCheck.BarrierRow.collects_direct fr
 
 end Here
 

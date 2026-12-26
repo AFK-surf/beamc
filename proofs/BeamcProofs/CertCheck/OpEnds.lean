@@ -229,6 +229,16 @@ theorem prim_query_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunct
   unfold mach_verify.segprod.prim_query_call at h
   se_base
 
+set_option maxHeartbeats 1000000 in
+theorem arith_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
+    {pos : Usize} {s : I64} {op : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : StepNEnd x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.arith_call at h
+  se_base
+
 set_option maxHeartbeats 2000000 in
 theorem rt_row_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
@@ -243,7 +253,7 @@ theorem rt_row_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     | (simp at hx; done)
     | (cases Result.ok_injective hx
        dsimp only
-       exact prim_query_call_nEnd ‹_›)
+       first | exact prim_query_call_nEnd ‹_› | exact arith_call_nEnd ‹_›)
     | (cases Result.ok_injective hx
        dsimp only
        exact fun k ws hk => (by first

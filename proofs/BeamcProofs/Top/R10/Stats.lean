@@ -225,7 +225,8 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
             rw [mod_r10 row]
             have all : ∀ g < 5, linkR.modAtom g = 31 := by decide
             exact all g (by rw [← funcs_len]; exact hg)
-          lit := fun _ _ h => by cases h }
+          lit := fun _ _ h => by cases h
+          noArith := noArith_of_calls (A.calls g hg) }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
@@ -390,6 +391,7 @@ theorem together_r10 :
         ∀ fr : MachFrame, fr.func = 0 → fr.retOp = 12 →
           ∃ L ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L fr := by
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted_r10 linked_r10 progR none (by rw [funcs_len]; decide)
+    (rt_of_all rt_r10)
   have stats := stats_of_data accepted_r10 A
   exact ⟨wholeR D W, exportR, rfl, funcs_len, rfl, stats, owes_of_data accepted_r10 A, raise_call A,
     call_checked rfl rfl stats.callers⟩

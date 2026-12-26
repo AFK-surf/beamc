@@ -56,8 +56,9 @@ no handler, so the code leaves it. **A raise into a handler of the calling funct
 | entry | the build refuses a function that needs it for |
 |---|---|
 | `GcAlloc` | an instruction outside the allowlist (`narrow:instr`); the model has its relocation (#2390). With `--cut-switch` the selection check accepts the function itself |
-| `MakeFun`, `BifCmp` | a relocation to the entry's thunk that the machine model does not have (`unmodeled_relocs`); `MakeFun` also an instruction outside the allowlist (`narrow:instr`; `cutfun.erl` is refused there). With `--cut-switch` the selection check accepts the function itself |
-| `ApplyFun`, `ApplyMfa`, `BifAdd`, `BifSub`, `BifMul`, `RecvPeek`, `RecvNext`, `RecvWait`, `RecvRemove`, `Prim`, `BsStartMatch`, `BsMatch` | the relocation, and with `--cut-switch` no certificate for the call (`no-cert:op:CallRt`) |
+| `BifCmp` | strict only: `linear_check` refuses it (`uncovered:Prim`). `--cut-switch` admits it and takes `cutnot.erl`'s `cmp/2`, and no program here calls it yet: untested on a certified image, and until one does `cutrt.sh` says so and never exits 0 (`neither called nor refused`, exit 2; owner V2, #2406) |
+| `MakeFun`, `BifAdd`, `BifSub` | a relocation to the entry's thunk that the machine model does not have (`unmodeled_relocs`), and an instruction outside the allowlist (`narrow:instr`; `cutfun.erl` is refused there). With `--cut-switch` the selection check accepts the function itself |
+| `ApplyFun`, `ApplyMfa`, `BifMul`, `RecvPeek`, `RecvNext`, `RecvWait`, `RecvRemove`, `Prim`, `BsStartMatch`, `BsMatch` | the relocation, and with `--cut-switch` no certificate for the call (`no-cert:op:CallRt`) |
 | `Send`, `FlatMapPut1`, `FlatMapGet1` | the relocation, and with `--cut-switch` no certificate (`check_mach:END`, `native-thunk`) |
 | `BifDiv`, `BifRem` | nothing: no instruction of the compiler calls them (`div` and `rem` go through `CallBifDirect`) |
 | `GrowStack`, `Yield` | strict only: `linear_check` refuses `cutrows.erl` (`Prim`) and, for `GrowStack`, `cutheap.erl` (`CallDirect`) |
