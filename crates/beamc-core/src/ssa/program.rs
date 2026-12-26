@@ -1235,12 +1235,11 @@ fn assemble_program(
 /// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153,
 /// and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178
 /// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function2` 115 stays out,
-/// FUNT-ISFUNCTION-77-115), and `swap` 169 between two x registers (`LiftAdmit.specSwap`; a y operand
-/// waits for the frame family), and `select_val` 59
+/// FUNT-ISFUNCTION-77-115), and `select_val` 59
 /// and `select_tuple_arity` 60 with at least two key / label pairs (`LiftAdmit.specSelectVal`,
 /// `LiftAdmit.specSelectArity`, `SELECT-ONE-PAIR`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 22] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 59, 60, 61, 64, 75, 78, 153, 169, 171, 172, 178];
+pub const CERTIFIED_OPCODES: [u16; 21] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 59, 60, 61, 64, 75, 78, 153, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1368,9 +1367,6 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
             && narrow_src(&ins.args[0])
             && plain_reg(&ins.args[1])
             && (matches!(ins.args[1], BeamArg::XReg(_)) || !matches!(ins.args[0], BeamArg::LiteralRef(_)))
-    } else if ins.opcode == 169 {
-        // `swap R1 R2` between two x registers (`LiftAdmit.swapShape`).
-        ins.args.len() == 2 && matches!(ins.args[0], BeamArg::XReg(_)) && matches!(ins.args[1], BeamArg::XReg(_))
     } else if ins.opcode == 4 || ins.opcode == 6 {
         // `call Arity Label` / `call_only Arity Label` (`LiftAdmit.localCallShape`).
         ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Label(_))
@@ -1420,15 +1416,20 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     }
 }
 
-/// The opcodes that build or read a tuple or a list cell, test or compare terms, trim the frame or
-/// raise an error (`LiftAdmit.wideOps`): the comparisons 39..=44, the type tests 45..=53, 55..=57,
-/// 77, 114 and 129, `test_arity` 58, `is_tagged_tuple` 159, `get_list` 65, `get_tuple_element` 66,
+/// The opcodes that build or read a tuple or a list cell, test or compare terms, trim the frame, call
+/// another module, swap two registers or raise an error (`LiftAdmit.wideOps`): the comparisons 39..=44,
+/// the type tests 45..=53, 55..=57, 77, 114 and 129, `test_arity` 58, `is_tagged_tuple` 159, `get_list` 65, `get_tuple_element` 66,
 /// `put_list` 69, `get_hd` 162, `get_tl` 163, `put_tuple2` 164, `trim` 136, `badmatch` 72, `if_end` 73,
-/// `case_end` 74, `badrecord` 180 and the BIF instructions (`bif_opcode`). They take any operand
-/// `validate_module` accepts (typed registers, literals and big integers too), but for the shapes
-/// `data_narrow` checks.
+/// `case_end` 74, `badrecord` 180, `swap` 169, the remote calls `call_ext` 7 and `call_ext_last` 8 and the
+/// BIF instructions (`bif_opcode`). They take any operand `validate_module` accepts (typed registers,
+/// literals and big integers too), but for the shapes `data_narrow` checks. `validate_module` bounds the
+/// arity of a remote call by 255 and checks it against its import; a call that resolves to neither a
+/// function of the program nor a BIF is refused after lifting (`refused_instr`).
+#[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates.
 fn data_opcode(op: u16) -> bool {
     if bif_opcode(op) {
+        true
+    } else if op == 7 || op == 8 {
         true
     } else if op <= 53 {
         op >= 39
@@ -1449,6 +1450,7 @@ fn data_opcode(op: u16) -> bool {
             || op == 162
             || op == 163
             || op == 164
+            || op == 169
             || op == 180
     }
 }
@@ -1474,13 +1476,13 @@ fn zero_label(a: &BeamArg) -> bool {
 }
 
 /// The operands of a `data_opcode` that `validate_module` does not settle: a non-zero fail label
-/// for the comparisons (the opcodes up to 44), `is_atom` 48, `is_nil` 52, `is_nonempty_list` 56,
+/// for the comparisons (39..=44), `is_atom` 48, `is_nil` 52, `is_nonempty_list` 56,
 /// `is_tuple` 57 and `test_arity` 58 (`LiftAdmit.failShape`), an arity of `test_arity` that fits a `u32` (`LiftAdmit.testArityShape`;
 /// the lifter narrows it), elements of `put_tuple2` that are sources (`LiftAdmit.putTupleShape`), and
 /// the fail label 0 of a BIF instruction with operands (`LiftAdmit.noFailShape`): the failure edge of a
 /// guard BIF is an exception edge, which no certified row has yet (`LiftF0Compact.F0Emit`).
 fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
-    if op == OP_BIF0 {
+    if op == OP_BIF0 || op == 7 || op == 8 {
         true
     } else if bif_opcode(op) {
         args.len() >= 4 && zero_label(&args[0])
@@ -2841,10 +2843,11 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
-/// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register); a
+/// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, `data_opcode`, a `move` from a narrow source into an x register); a
 ///   fallthrough into a label is allowed (the lift hop covers it, `FALLTHROUGH-SITE-F0`);
-/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
-///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
+/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`): every `call_ext`,
+///   `call_ext_last` and `call_ext_only` resolved to a function of the program (`CallDirect` /
+///   `TailCallDirect`) or to a builtin (`CallBif` / `TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
 /// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
 ///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
@@ -3904,7 +3907,7 @@ mod frames_tests {
 
     /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts (a heap
     /// need, here and in `test_heap`, also as an alloc list), `move`
-    /// over plain X and Y registers, `init_yregs` of Y registers; a `swap` of a Y register stays outside.
+    /// over plain X and Y registers, `init_yregs` of Y registers, `swap` of any two registers.
     #[test]
     fn data_and_tests_in_the_narrow_fragment() {
         let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
@@ -3928,6 +3931,9 @@ mod frames_tests {
             assert!(narrow_instr(&ins(op, alloc::vec![typed()])), "{op}");
         }
         assert!(narrow_instr(&ins(73, alloc::vec![])));
+        assert!(narrow_instr(&ins(169, alloc::vec![typed(), YReg(1)])));
+        assert!(narrow_instr(&ins(7, alloc::vec![Unsigned(2), Unsigned(0)])));
+        assert!(narrow_instr(&ins(8, alloc::vec![Unsigned(2), Unsigned(0), Unsigned(1)])));
         assert!(narrow_instr(&ins(OP_BIF0, alloc::vec![Unsigned(0), XReg(0)])));
         let gc = |op: u16| op == OP_GC_BIF1 || op == OP_GC_BIF2 || op == OP_GC_BIF3;
         for op in [OP_BIF1, OP_BIF2, OP_BIF3, OP_GC_BIF1, OP_GC_BIF2, OP_GC_BIF3] {
@@ -3945,7 +3951,7 @@ mod frames_tests {
             assert!(!narrow_instr(&call(Label(3))), "{op}");
             assert!(!narrow_instr(&ins(op, alloc::vec![])), "{op}");
         }
-        for op in [8, 12, 123, 126, 151, 153, 184, 186] {
+        for op in [12, 123, 126, 151, 153, 184, 186] {
             assert!(!data_opcode(op), "{op}");
         }
         for op in [38, 54, 59, 71, 75, 135, 137, 179, 181] {
@@ -3980,7 +3986,7 @@ mod frames_tests {
         assert!(!narrow_instr(&ins(2, alloc::vec![BeamArg::Atom(0), BeamArg::Atom(1), Unsigned(256)])));
         assert!(narrow_instr(&ins(64, alloc::vec![YReg(0), XReg(1)])));
         assert!(narrow_instr(&ins(64, alloc::vec![XReg(0), YReg(1)])));
-        assert!(!narrow_instr(&ins(169, alloc::vec![XReg(0), YReg(1)])));
+        assert!(narrow_instr(&ins(169, alloc::vec![XReg(0), YReg(1)])));
         assert!(narrow_instr(&ins(172, alloc::vec![List(alloc::vec![YReg(0), YReg(2)])])));
         assert!(!narrow_instr(&ins(172, alloc::vec![List(alloc::vec![XReg(0)])])));
         assert!(!narrow_instr(&ins(172, alloc::vec![YReg(0)])));

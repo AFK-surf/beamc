@@ -181,6 +181,10 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
       cases exc
       · trivial
       · simp only [LiftF0Compact.F0Emit] at emit
+    case CallApply d m n args exc =>
+      cases exc
+      · trivial
+      · simp only [LiftF0Compact.F0Emit] at emit
     case Add d l r exc =>
       cases exc
       · trivial
