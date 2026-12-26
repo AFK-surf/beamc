@@ -182,6 +182,11 @@ pub struct MState {
     /// (`gc_stable`, GC-STABLE-UNBOXED). Filled from `f.val_types`, never from the certificate;
     /// empty: no value is unboxed.
     pub unboxed: Vec<bool>,
+    /// `raw[u]`: src value `u` is a raw stack trace (EXC-RAW, `raw_vals`). A collection moves its
+    /// word like a term's (`terms`), but the tuple it points at is not the value's: no size fact
+    /// (`branch_facts`) and no term comparison (`cmp_operands_ok`) may be about it. Filled from the
+    /// SSA, never from the certificate; empty: no value is one.
+    pub raw: Vec<bool>,
     /// `(word, primary tag)`: this path's branches showed `word & 3 == tag` (`branch_facts`).
     pub tags: Vec<(u32, u64)>,
     /// `(word, words)`: this path's branches showed the header at `word - 2` is exactly a
@@ -235,6 +240,7 @@ impl MState {
             stack_hi: 0,
             terms: Vec::new(),
             unboxed: Vec::new(),
+            raw: Vec::new(),
             tags: Vec::new(),
             sizes: Vec::new(),
             heap_reg: NONE,
@@ -569,7 +575,8 @@ fn contains(xs: &[u32], x: u32) -> bool {
 /// header word, read in the current epoch), `q = Imm(h)` a tuple header and `w` a boxed pointer
 /// (`tags`): the object at `w` has `1 + arity(h)` words (`sizes`). A size is recorded for tuples
 /// only: it then says what `w`'s value is, a tuple of `arity(h)` elements, which a collection
-/// keeps, not only what the heap held when the header was read.
+/// keeps, not only what the heap held when the header was read. So none is recorded for a raw stack
+/// trace, a tuple in memory whose value is not one.
 fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
     let (cc, p, q) = match ar.get(c) {
         Node::SetCC(cc, p, q) => (cc, p, q),
@@ -594,11 +601,19 @@ fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
         }
         Node::Load(a, e) => {
             let (w, off) = base_off(ar, a);
-            if off == -2 && e == st.epoch && is_tuple_header(k) && fact_of(&st.tags, w) == crate::abi::TAG_PRIMARY_BOXED {
+            if off == -2 && e == st.epoch && is_tuple_header(k) && fact_of(&st.tags, w) == crate::abi::TAG_PRIMARY_BOXED && !raw_word(ar, st, w) {
                 st.sizes.push((w, 1 + (k >> crate::abi::HDR_ARITY_SHIFT) as i64));
             }
         }
         _ => {}
+    }
+}
+
+/// Is `w` the word of a raw stack trace (`MState.raw`)?
+fn raw_word(ar: &Arena, st: &MState, w: u32) -> bool {
+    match ar.get(w) {
+        Node::Val(u) => is_raw(&st.raw, crate::ssa::ValId(u)),
+        _ => false,
     }
 }
 
@@ -1039,8 +1054,231 @@ fn op_lanes(o: u16) -> Option<(u8, u8, u8)> {
     }
 }
 
+/// EXC-RAW: the raw stack trace, the third result of `GetException`, is no term of the source (a
+/// tuple in memory, `.rawStacktrace` in Lean), so its SSA type `Term` does not say what its word
+/// holds. `raw_vals(f)[v]`: value `v` is one, or a block parameter some edge passes one to.
+fn raw_vals(f: &crate::ssa::SsaFunction) -> Vec<bool> {
+    let mut raw = Vec::new();
+    raw.resize(f.val_types.len(), false);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        raw_defs(&f.blocks[b].instrs, &mut raw);
+        b += 1;
+    }
+    // (Most functions have none; this runs once per path.)
+    if !any_true(&raw) {
+        return raw;
+    }
+    let edges = arg_edges(f);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        let mut e = 0;
+        while e < edges.len() {
+            if raw_pass(f, &edges[e], &mut raw) {
+                grew = true;
+            }
+            e += 1;
+        }
+    }
+    raw
+}
+
+fn any_true(xs: &[bool]) -> bool {
+    let mut any = false;
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i] {
+            any = true;
+        }
+        i += 1;
+    }
+    any
+}
+
+fn is_raw(raw: &[bool], v: crate::ssa::ValId) -> bool {
+    let i = v.0 as usize;
+    if i < raw.len() {
+        raw[i]
+    } else {
+        false
+    }
+}
+
+fn raw_defs(instrs: &[crate::ssa::SsaInstr], raw: &mut Vec<bool>) {
+    let mut i = 0;
+    while i < instrs.len() {
+        if let crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::GetException, dsts, .. } = &instrs[i] {
+            if dsts.len() > 2 && (dsts[2].0 as usize) < raw.len() {
+                raw[dsts[2].0 as usize] = true;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// The edges of `f` that pass arguments to block parameters (a failure edge passes none).
+fn arg_edges(f: &crate::ssa::SsaFunction) -> Vec<(u32, Vec<crate::ssa::ValId>)> {
+    let mut out = Vec::new();
+    let mut b = 0;
+    while b < f.blocks.len() {
+        term_edges(&f.blocks[b].term, &mut out);
+        b += 1;
+    }
+    out
+}
+
+fn term_edges(t: &crate::ssa::SsaTerm, out: &mut Vec<(u32, Vec<crate::ssa::ValId>)>) {
+    match t {
+        crate::ssa::SsaTerm::Jump { target, args } => out.push((target.0, args.clone())),
+        crate::ssa::SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
+            out.push((then_bb.0, then_args.clone()));
+            out.push((else_bb.0, else_args.clone()));
+        }
+        crate::ssa::SsaTerm::Switch { cases, default, default_args, .. } => {
+            let mut k = 0;
+            while k < cases.len() {
+                out.push((cases[k].target.0, cases[k].args.clone()));
+                k += 1;
+            }
+            out.push((default.0, default_args.clone()));
+        }
+        _ => {}
+    }
+}
+
+/// Mark the parameters edge `e` passes a raw trace to. `true`: one was not marked yet.
+fn raw_pass(f: &crate::ssa::SsaFunction, e: &(u32, Vec<crate::ssa::ValId>), raw: &mut Vec<bool>) -> bool {
+    let mut grew = false;
+    if (e.0 as usize) < f.blocks.len() {
+        let ps = &f.blocks[e.0 as usize].params;
+        let mut i = 0;
+        while i < ps.len() && i < e.1.len() {
+            let p = ps[i].0 as usize;
+            if is_raw(raw, e.1[i]) && p < raw.len() && !raw[p] {
+                raw[p] = true;
+                grew = true;
+            }
+            i += 1;
+        }
+    }
+    grew
+}
+
+/// Edge `e` passes a raw trace exactly to the parameters marked as one.
+fn raw_edge_ok(f: &crate::ssa::SsaFunction, e: &(u32, Vec<crate::ssa::ValId>), raw: &[bool]) -> bool {
+    if (e.0 as usize) < f.blocks.len() {
+        let ps = &f.blocks[e.0 as usize].params;
+        let mut ok = ps.len() == e.1.len();
+        let mut i = 0;
+        while i < ps.len() && ok {
+            ok = is_raw(raw, ps[i]) == is_raw(raw, e.1[i]);
+            i += 1;
+        }
+        ok
+    } else {
+        false
+    }
+}
+
+fn none_raw(vs: &[crate::ssa::ValId], from: usize, raw: &[bool]) -> bool {
+    let mut ok = true;
+    let mut i = from;
+    while i < vs.len() {
+        if is_raw(raw, vs[i]) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// `ReRaise` reads a raw trace first and nowhere else (the runtime would take a tuple of the same
+/// shape apart, the source would not); any other instruction reads none.
+fn raw_instr_ok(ins: &crate::ssa::SsaInstr, raw: &[bool]) -> bool {
+    match ins {
+        crate::ssa::SsaInstr::Prim { op: crate::ssa::PrimOp::ReRaise, args, .. } => {
+            if args.len() == 2 && is_raw(raw, args[0]) {
+                none_raw(args, 1, raw)
+            } else {
+                false
+            }
+        }
+        _ => {
+            let mut us = Vec::new();
+            crate::ssa::verify::instr_uses(ins, &mut us);
+            none_raw(&us, 0, raw)
+        }
+    }
+}
+
+/// A terminator reads no raw trace but as an edge argument (`raw_edge_ok`).
+fn raw_term_ok(t: &crate::ssa::SsaTerm, raw: &[bool]) -> bool {
+    match t {
+        crate::ssa::SsaTerm::Jump { .. } => true,
+        crate::ssa::SsaTerm::Branch { cond, .. } => !is_raw(raw, *cond),
+        crate::ssa::SsaTerm::Switch { val, .. } => !is_raw(raw, *val),
+        _ => {
+            let mut us = Vec::new();
+            crate::ssa::verify::term_uses(t, &mut us);
+            none_raw(&us, 0, raw)
+        }
+    }
+}
+
+/// The failure or exception edge of `ins`, if any, passes no argument: no parameter of its target
+/// is a raw trace.
+fn raw_exit_ok(f: &crate::ssa::SsaFunction, ins: &crate::ssa::SsaInstr, raw: &[bool]) -> bool {
+    match crate::ssa::verify::instr_edge(ins) {
+        Some(h) => {
+            let t = h.0 as usize;
+            if t < f.blocks.len() {
+                none_raw(&f.blocks[t].params, 0, raw)
+            } else {
+                false
+            }
+        }
+        None => true,
+    }
+}
+
+fn raw_block_ok(f: &crate::ssa::SsaFunction, b: &crate::ssa::SsaBlock, raw: &[bool]) -> bool {
+    let mut ok = raw_term_ok(&b.term, raw);
+    let mut i = 0;
+    while i < b.instrs.len() {
+        if !raw_instr_ok(&b.instrs[i], raw) || !raw_exit_ok(f, &b.instrs[i], raw) {
+            ok = false;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// **EXC-RAW**: a raw stack trace (`raw = raw_vals(f)`) is only passed on to a block parameter that
+/// holds nothing else, or read by `ReRaise`, which reads nothing else as its trace. A parameter of
+/// `f` (block 0) is none.
+fn raw_flow_ok(f: &crate::ssa::SsaFunction, raw: &[bool]) -> bool {
+    let mut ok = f.blocks.is_empty() || none_raw(&f.blocks[0].params, 0, raw);
+    let mut b = 0;
+    while b < f.blocks.len() {
+        if !raw_block_ok(f, &f.blocks[b], raw) {
+            ok = false;
+        }
+        b += 1;
+    }
+    let edges = arg_edges(f);
+    let mut e = 0;
+    while e < edges.len() {
+        if !raw_edge_ok(f, &edges[e], raw) {
+            ok = false;
+        }
+        e += 1;
+    }
+    ok
+}
+
 /// The lane of node `x` (`LANE_NONE`: no node, or one that is no value; Lean `laneOf`).
-fn node_lane(ar: &Arena, f: &crate::ssa::SsaFunction, x: u32) -> u8 {
+fn node_lane(ar: &Arena, f: &crate::ssa::SsaFunction, raw: &[bool], x: u32) -> u8 {
     let i = x as usize;
     if i >= ar.nodes.len() {
         return LANE_NONE;
@@ -1048,7 +1286,9 @@ fn node_lane(ar: &Arena, f: &crate::ssa::SsaFunction, x: u32) -> u8 {
     match ar.nodes[i] {
         Node::Val(v) => {
             let vi = v as usize;
-            if vi < f.val_types.len() {
+            if is_raw(raw, crate::ssa::ValId(v)) {
+                LANE_RAW
+            } else if vi < f.val_types.len() {
                 type_lane(f.val_types[vi])
             } else {
                 LANE_NONE
@@ -1067,17 +1307,17 @@ fn node_lane(ar: &Arena, f: &crate::ssa::SsaFunction, x: u32) -> u8 {
 }
 
 /// Operation `o` on `x` and `y` (`NONE`: absent) has the operand lanes its code asks.
-fn op_fits(ar: &Arena, f: &crate::ssa::SsaFunction, o: u16, x: u32, y: u32) -> bool {
+fn op_fits(ar: &Arena, f: &crate::ssa::SsaFunction, raw: &[bool], o: u16, x: u32, y: u32) -> bool {
     match op_lanes(o) {
         Some((la, lb, _)) => {
-            if node_lane(ar, f, x) != la {
+            if node_lane(ar, f, raw, x) != la {
                 false
             } else if y == NONE {
                 true
             } else if lb == LANE_NONE {
                 false
             } else {
-                node_lane(ar, f, y) == lb
+                node_lane(ar, f, raw, y) == lb
             }
         }
         None => false,
@@ -1085,28 +1325,30 @@ fn op_fits(ar: &Arena, f: &crate::ssa::SsaFunction, o: u16, x: u32, y: u32) -> b
 }
 
 /// `Op(OP_MAKE_TUPLE, list, Int(n))` is read with its operands swapped, as in `kids_needed`.
-fn node_typed(ar: &Arena, f: &crate::ssa::SsaFunction, n: Node) -> bool {
+fn node_typed(ar: &Arena, f: &crate::ssa::SsaFunction, raw: &[bool], n: Node) -> bool {
     match n {
         Node::Op(o, a, b) => {
             if o == crate::ssa_sym::ssa::OP_MAKE_TUPLE {
-                op_fits(ar, f, o, b, a)
+                op_fits(ar, f, raw, o, b, a)
             } else {
-                op_fits(ar, f, o, a, b)
+                op_fits(ar, f, raw, o, a, b)
             }
         }
-        Node::Fails(o, a, b) => op_fits(ar, f, o, a, b),
+        Node::Fails(o, a, b) => op_fits(ar, f, raw, o, a, b),
         _ => true,
     }
 }
 
 /// Every operation node (`Op`, `Fails`) of the arena is of a known code, on operands of the lanes
-/// that code asks (SRC-TYPED, Lean `TypedOps`). The meaning of a value node, and so every word
+/// that code asks (SRC-TYPED, Lean `TypedOps`), and the raw stack traces of `f`, which no operation
+/// takes, flow as EXC-RAW allows. The meaning of a value node, and so every word
 /// rule about one, is read at these lanes; an operation outside them has no value.
 pub fn typed_ops_ok(ar: &Arena, f: &crate::ssa::SsaFunction) -> bool {
-    let mut ok = true;
+    let raw = raw_vals(f);
+    let mut ok = raw_flow_ok(f, &raw);
     let mut i = 0usize;
     while i < ar.nodes.len() {
-        if !node_typed(ar, f, ar.nodes[i]) {
+        if !node_typed(ar, f, &raw, ar.nodes[i]) {
             ok = false;
         }
         i += 1;
@@ -2025,7 +2267,7 @@ pub fn is_immediate_term(ar: &Arena, x: u32) -> bool {
 }
 
 /// Are the first two of `args` (the operands of a term comparison) words the walk knows to be terms:
-/// a word of `st.terms`, or a constant (`is_immediate_term`)? The runtime reads a boxed operand's
+/// a word of `st.terms` that is no raw stack trace, or a constant (`is_immediate_term`)? The runtime reads a boxed operand's
 /// object, so a word that is no term (a raw constant, an entry register no contract names, a stack
 /// address, `NONE`) must not reach it (CMP-OPERANDS).
 pub fn cmp_operands_ok(ar: &Arena, st: &MState, args: &[u32]) -> bool {
@@ -2033,7 +2275,7 @@ pub fn cmp_operands_ok(ar: &Arena, st: &MState, args: &[u32]) -> bool {
 }
 
 fn is_known_term(ar: &Arena, st: &MState, x: u32) -> bool {
-    x != NONE && (contains(&st.terms, x) || is_immediate_term(ar, x))
+    x != NONE && (is_immediate_term(ar, x) || (contains(&st.terms, x) && !raw_word(ar, st, x)))
 }
 
 /// What the walk stops at.
@@ -3109,6 +3351,66 @@ mod tests {
         assert!(!typed_ops_ok(&ar, &f));
     }
 
+    /// EXC-RAW: `b1: (c, r, s) = GetException; jump b2(s, r)`, `b2(p, q): ReRaise p, q`, and the ways
+    /// a raw stack trace may not go, or something else may not be taken for one.
+    #[test]
+    fn a_raw_stack_trace_only_reaches_reraise() {
+        use crate::ssa::{BlockId, PrimOp, SsaBlock, SsaInstr, SsaTerm, ValId, ValType};
+        let v = |xs: &[u32]| xs.iter().map(|x| ValId(*x)).collect::<Vec<_>>();
+        let prim = |op, ds: &[u32], us: &[u32]| SsaInstr::Prim { dsts: v(ds), op, args: v(us), fail: None };
+        let blk = |id, ps: &[u32], instrs, term| SsaBlock { id: BlockId(id), params: v(ps), instrs, term };
+        let to = |t, us: &[u32]| SsaTerm::Jump { target: BlockId(t), args: v(us) };
+        let ret = |x| SsaTerm::Return(v(&[x]));
+        // Values: 0 the parameter, 1..=3 the results of `GetException`, 4 and 5 the parameters of `b2`.
+        let func = |b0: SsaTerm, more: Vec<SsaInstr>, t1: SsaTerm, i2: Vec<SsaInstr>, t2: SsaTerm| {
+            let mut i1 = alloc::vec![prim(PrimOp::GetException, &[1, 2, 3], &[])];
+            i1.extend(more);
+            crate::ssa::SsaFunction {
+                id: crate::ssa::FuncId(0),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 1,
+                conv: crate::ssa::CallConv::Boxed,
+                param_types: alloc::vec![ValType::Term],
+                ret_types: alloc::vec![ValType::Term],
+                blocks: alloc::vec![blk(0, &[0], Vec::new(), b0), blk(1, &[], i1, t1), blk(2, &[4, 5], i2, t2)],
+                val_types: alloc::vec![ValType::Term; 6],
+            }
+        };
+        let raise = |a, b| prim(PrimOp::ReRaise, &[], &[a, b]);
+        let ok = |f: &crate::ssa::SsaFunction| typed_ops_ok(&Arena::new(), f);
+        let good = func(ret(0), Vec::new(), to(2, &[3, 2]), alloc::vec![raise(4, 5)], ret(5));
+        assert!(ok(&good));
+        assert_eq!(raw_vals(&good), [false, false, false, true, true, false]);
+        // Read by nobody, and passed round a loop.
+        assert!(ok(&func(ret(0), Vec::new(), ret(2), Vec::new(), ret(5))));
+        assert!(ok(&func(ret(0), Vec::new(), to(2, &[3, 2]), Vec::new(), to(2, &[4, 5]))));
+        let tuple = SsaInstr::MakeTuple { dst: ValId(5), elems: v(&[3]), stack_alloc: false };
+        let is = SsaTerm::Branch { cond: ValId(3), then_bb: BlockId(2), then_args: v(&[3, 2]), else_bb: BlockId(2), else_args: v(&[3, 2]) };
+        let fail = SsaInstr::Prim { dsts: Vec::new(), op: PrimOp::IsFunctionArity, args: v(&[0, 0]), fail: Some(BlockId(2)) };
+        for (what, f) in [
+            ("returned", func(ret(0), Vec::new(), ret(3), Vec::new(), ret(5))),
+            ("returned through a parameter", func(ret(0), Vec::new(), to(2, &[3, 2]), Vec::new(), ret(4))),
+            ("put in a tuple", func(ret(0), alloc::vec![tuple], ret(2), Vec::new(), ret(2))),
+            ("raised as the reason", func(ret(0), alloc::vec![raise(3, 3)], ret(2), Vec::new(), ret(5))),
+            ("branched on", func(ret(0), Vec::new(), is, Vec::new(), ret(5))),
+            ("a term raised as the trace", func(ret(0), alloc::vec![raise(0, 2)], ret(2), Vec::new(), ret(5))),
+            ("a parameter that is one or a term", func(to(2, &[0, 0]), Vec::new(), to(2, &[3, 2]), Vec::new(), ret(5))),
+            ("a parameter of the function", func(ret(0), Vec::new(), to(0, &[3]), Vec::new(), ret(5))),
+            ("a parameter a failure edge fills", func(ret(0), alloc::vec![fail], to(2, &[3, 2]), Vec::new(), ret(5))),
+            ("too many arguments", func(ret(0), Vec::new(), to(2, &[2, 2, 3]), Vec::new(), ret(5))),
+        ] {
+            assert!(!ok(&f), "{what}");
+        }
+        // No operation takes one, in any node: its lane is not `Term`.
+        for (x, want) in [(2, true), (3, false), (4, false)] {
+            let mut ar = Arena::new();
+            let n = ar.val(x);
+            ar.intern(Node::Op(crate::ssa_sym::ssa::OP_CONS_HEAD, n, NONE));
+            assert_eq!(typed_ops_ok(&ar, &good), want, "{x}");
+        }
+    }
+
     /// `arena_facts_ok`: a built arena passes; a kid at or above its node, two `Fresh` nodes
     /// with one key, or a key past `MAX_NODES` fails.
     #[test]
@@ -3341,6 +3643,12 @@ mod tests {
             assert!(!cmp_operands_ok(&ar, &st, &[bad, t]));
         }
         assert!(!cmp_operands_ok(&ar, &st, &[t]));
+        // A raw stack trace is among `st.terms`, for the collector alone.
+        st.terms.push(raw);
+        assert!(cmp_operands_ok(&ar, &st, &[t, raw]));
+        st.raw = alloc::vec![false, false, true];
+        assert!(!cmp_operands_ok(&ar, &st, &[t, raw]));
+        assert!(!cmp_operands_ok(&ar, &st, &[raw, t]));
     }
 
     /// WORD-ALIVE across the `B_BIFCMP` boundary: it does not collect, so a `Val` leaf no
@@ -4209,6 +4517,14 @@ mod tests {
         assert!(st8.sizes.is_empty());
         branch_facts(&mut ar, &mut st8, eq, true);
         assert_eq!(st8.sizes, alloc::vec![(t, 3)]);
+        // Nor for a raw stack trace: its tag is one, its tuple is not its value.
+        let mut st9 = MState::new();
+        st9.raw = alloc::vec![false; 16];
+        let Node::Val(u) = ar.get(t) else { panic!("{:?}", ar.get(t)) };
+        st9.raw[u as usize] = true;
+        branch_facts(&mut ar, &mut st9, ne, false);
+        branch_facts(&mut ar, &mut st9, eq, true);
+        assert_eq!((st9.tags, st9.sizes), (alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)], Vec::new()));
     }
 
     /// A collection keeps the tag / term / size facts of root values and GC-stable words only: a fact
@@ -6283,6 +6599,7 @@ mod path_check {
         // Target start state from the contract.
         let mut st = MState::new();
         st.unboxed = unboxed_lanes(f);
+        st.raw = raw_vals(f);
         st.stack_lo = abi.stack_lo;
         st.heap_reg = abi.heap_reg;
         st.stack_hi = abi.stack_hi;
