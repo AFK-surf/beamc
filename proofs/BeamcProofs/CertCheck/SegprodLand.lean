@@ -842,9 +842,9 @@ as `rsp` and `ctx` as `r15`, which is not SP and there is no link register (`pro
 other target, `SegprodRi.produce_target`). -/
 theorem landPrem_ri {World : Type} {X : CutWalk.CutCtx World} (harch : X.arch = Arch.x86)
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
-    {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {target : BeamcCore.Opt.Target} {nb : Usize}
+    {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut} {p0 : mach_verify.segprod.Prod}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = Result.ok (.Ok out, arF))
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = Result.ok (.Ok out, arF))
     (hri : ∃ ri, BeamcCore.CertCheck.mach.reg_info target = Result.ok ri ∧
       mach_verify.segprod.regs_of ri = Result.ok p0.ri)
     {c : SegprodTrace.Call mf sigs atoms} (hrest : SegprodTrace.Rest p0 c.pB) :
@@ -861,9 +861,9 @@ theorem landPrem_ri {World : Type} {X : CutWalk.CutCtx World} (harch : X.arch = 
 `csrs` (`rbx`, `rbp`, `r12`), and `ctx` is `r15`. -/
 theorem landPrem_sv {World : Type} {X : CutWalk.CutCtx World} (harch : X.arch = Arch.x86)
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
-    {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {target : BeamcCore.Opt.Target} {nb : Usize}
+    {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut} {p0 : mach_verify.segprod.Prod}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = Result.ok (.Ok out, arF))
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = Result.ok (.Ok out, arF))
     (hri : ∃ ri, BeamcCore.CertCheck.mach.reg_info target = Result.ok ri ∧
       mach_verify.segprod.regs_of ri = Result.ok p0.ri)
     {c : SegprodTrace.Call mf sigs atoms} (hrest : SegprodTrace.Rest p0 c.pB) :

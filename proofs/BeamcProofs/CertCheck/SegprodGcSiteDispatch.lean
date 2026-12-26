@@ -271,8 +271,9 @@ theorem frame_fits_zero {mf : BeamcCore.Mach.mach.PhysMachFunction} (hz : mf.fra
 check (`produce_frame_ok`), a zero one has no saved CSRs (`ERR_FRAME`), so `0 ≤ 0`. -/
 theorem frame_fits_of_produce {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {target : BeamcCore.Opt.Target} {nblocks : Usize}
+    {cuts : Slice (U32 × U32)}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nblocks sigs atoms = ok (.Ok out, ar')) :
+    (h : mach_verify.segprod.produce ar mf target nblocks cuts sigs atoms = ok (.Ok out, ar')) :
     mach_verify.segprod.frame_fits mf = ok true := by
   obtain ⟨hmf, hff⟩ := BeamcProofs.RouteB.E2.produce_frame_ok h
   by_cases hz : mf.frame_size = 0#u32

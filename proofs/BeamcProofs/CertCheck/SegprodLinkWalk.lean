@@ -438,12 +438,12 @@ theorem cast_u32_val {a : Usize} {b : U32} (h : lift (UScalar.cast .U32 a) = ok 
   rw [← Result.ok_injective h]
   exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by simpa [UScalarTy.numBits] using ha)
 
-/-- **One iteration of the cuts loop** adds label `b` when it is bound. -/
-theorem produce_loop1_body_cuts {nb b : Usize} {lp : alloc.vec.Vec Usize}
+/-- **One iteration of the cuts loop** adds label `b` when it is bound and next in the certificate's list. -/
+theorem produce_loop1_body_cuts {nb b : Usize} {cuts : Slice (U32 × U32)} {lp : alloc.vec.Vec Usize}
     {co cl cb : alloc.vec.Vec U32}
     {x' : alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Usize}
     (hnb : nb.val < 2 ^ 32) (inv : CutsI nb.val lp.val co.val cl.val) (hb0 : b.val ≠ 0)
-    (h : mach_verify.segprod.produce_loop1.body nb lp co cl cb b = ok (cont x')) :
+    (h : mach_verify.segprod.produce_loop1.body nb cuts lp co cl cb b = ok (cont x')) :
     CutsI nb.val lp.val x'.1.val x'.2.1.val ∧ x'.2.2.2.val ≠ 0 := by
   unfold mach_verify.segprod.produce_loop1.body at h
   by_cases hc : b < nb
@@ -467,6 +467,14 @@ theorem produce_loop1_body_cuts {nb b : Usize} {lp : alloc.vec.Vec Usize}
     split at hy
     · rename_i hne
       have hne' : i ≠ mach_verify.segprod.NOPOS := by simpa using hne
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      split at hy
+      swap
+      · have e := Result.ok_injective hy
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -⟩ := e
+        exact inv
       obtain ⟨pr, hpr, hy⟩ := (bind_eq_ok _ _ _).mp hy
       obtain ⟨hblt, hset⟩ := vec_index_mut_ok hpr
       obtain ⟨a, back⟩ := pr
@@ -519,15 +527,15 @@ theorem produce_loop1_body_cuts {nb b : Usize} {lp : alloc.vec.Vec Usize}
     cases Result.ok_injective h
 
 /-- **The cuts loop** (`produce_loop1`) keeps `CutsI`. -/
-theorem produce_loop1_cuts {nb b : Usize} {lp : alloc.vec.Vec Usize}
+theorem produce_loop1_cuts {nb b : Usize} {cuts : Slice (U32 × U32)} {lp : alloc.vec.Vec Usize}
     {co cl cb : alloc.vec.Vec U32} {y : alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32}
     (hnb : nb.val < 2 ^ 32) (inv : CutsI nb.val lp.val co.val cl.val) (hb0 : b.val ≠ 0)
-    (h : mach_verify.segprod.produce_loop1 nb lp co cl cb b = ok y) :
+    (h : mach_verify.segprod.produce_loop1 nb cuts lp co cl cb b = ok y) :
     CutsI nb.val lp.val y.1.val y.2.1.val := by
   unfold mach_verify.segprod.produce_loop1 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Usize) =>
-      mach_verify.segprod.produce_loop1.body nb lp x.1 x.2.1 x.2.2.1 x.2.2.2)
+      mach_verify.segprod.produce_loop1.body nb cuts lp x.1 x.2.1 x.2.2.1 x.2.2.2)
     (fun x => CutsI nb.val lp.val x.1.val x.2.1.val ∧ x.2.2.2.val ≠ 0)
     (fun y => CutsI nb.val lp.val y.1.val y.2.1.val) ?_ ?_ (co, cl, cb, b) y ⟨inv, hb0⟩ h
   · rintro ⟨a1, a2, a3, a4⟩ x' ⟨ha, h0⟩ hs
@@ -547,20 +555,20 @@ theorem produce_loop1_cuts {nb b : Usize} {lp : alloc.vec.Vec Usize}
 
 /-- `produce`'s copies of the cuts loop (one per path of its extraction) are the loop. -/
 theorem produce_loop5_eq : mach_verify.segprod.produce_loop5 = mach_verify.segprod.produce_loop1 := by
-  funext nb lp co cl cb b
+  funext nb cuts lp co cl cb b
   unfold mach_verify.segprod.produce_loop5 mach_verify.segprod.produce_loop1
     mach_verify.segprod.produce_loop5.body mach_verify.segprod.produce_loop1.body
   rfl
 
 theorem produce_loop9_eq : mach_verify.segprod.produce_loop9 = mach_verify.segprod.produce_loop1 := by
-  funext nb lp co cl cb b
+  funext nb cuts lp co cl cb b
   unfold mach_verify.segprod.produce_loop9 mach_verify.segprod.produce_loop1
     mach_verify.segprod.produce_loop9.body mach_verify.segprod.produce_loop1.body
   rfl
 
 theorem produce_loop13_eq :
     mach_verify.segprod.produce_loop13 = mach_verify.segprod.produce_loop1 := by
-  funext nb lp co cl cb b
+  funext nb cuts lp co cl cb b
   unfold mach_verify.segprod.produce_loop13 mach_verify.segprod.produce_loop1
     mach_verify.segprod.produce_loop13.body mach_verify.segprod.produce_loop1.body
   rfl
@@ -678,7 +686,7 @@ theorem produce_loop14_eq : mach_verify.segprod.produce_loop14 = mach_verify.seg
 `VerifyBuildSegments`): the scan, the cuts loop, then block 0's label under the fresh id `nl`, the label count
 or the block count. -/
 theorem produce_cut_tab {mf : BeamcCore.Mach.mach.PhysMachFunction} {nb i nl n1 i3 : Usize}
-    {lp0 : alloc.vec.Vec Usize} {y0 : alloc.vec.Vec Usize × Bool} {co0 cl0 : alloc.vec.Vec U32}
+    {cuts : Slice (U32 × U32)} {lp0 : alloc.vec.Vec Usize} {y0 : alloc.vec.Vec Usize × Bool} {co0 cl0 : alloc.vec.Vec U32}
     {y : alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32}
     {x : alloc.vec.Vec Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32}
     (h0 : ¬ nb = 0#usize)
@@ -691,7 +699,7 @@ theorem produce_cut_tab {mf : BeamcCore.Mach.mach.PhysMachFunction} {nb i nl n1 
     (hco : alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new U32) (alloc.vec.Vec.len y0.1)
       opt_verify.seg.NONE = ok co0)
     (hcl : alloc.vec.Vec.push (alloc.vec.Vec.new U32) 0#u32 = ok cl0)
-    (hl1 : mach_verify.segprod.produce_loop1 nb y0.1 co0 cl0 cl0 1#usize = ok y)
+    (hl1 : mach_verify.segprod.produce_loop1 nb cuts y0.1 co0 cl0 cl0 1#usize = ok y)
     (h6 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Usize) y0.1 0#usize = ok i3)
     (h7 : (if (i3 != mach_verify.segprod.NOPOS) = true then do
         let (_, index_mut_back) ←
@@ -3258,7 +3266,7 @@ theorem entry_cut_label {co : alloc.vec.Vec U32} {b : Bool}
 
 /-- **`cut_of` maps no label at or past the block count**: the cuts loop goes over the blocks, and the entry's own cut
 is label 0's. -/
-theorem produce_cut_high {nb nl i3 : Usize}
+theorem produce_cut_high {nb nl i3 : Usize} {cuts : Slice (U32 × U32)}
     {lp1 : alloc.vec.Vec Usize} {co0 cl0 : alloc.vec.Vec U32}
     {y : alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32}
     {x : alloc.vec.Vec Usize × alloc.vec.Vec U32 × alloc.vec.Vec U32 × alloc.vec.Vec U32}
@@ -3266,7 +3274,7 @@ theorem produce_cut_high {nb nl i3 : Usize}
     (hco : alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new U32) (alloc.vec.Vec.len lp1)
       opt_verify.seg.NONE = ok co0)
     (hcl : alloc.vec.Vec.push (alloc.vec.Vec.new U32) 0#u32 = ok cl0)
-    (hl1 : mach_verify.segprod.produce_loop1 nb lp1 co0 cl0 cl0 1#usize = ok y)
+    (hl1 : mach_verify.segprod.produce_loop1 nb cuts lp1 co0 cl0 cl0 1#usize = ok y)
     (h7 : (if (i3 != mach_verify.segprod.NOPOS) = true then do
         let (_, index_mut_back) ←
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) y.1 0#usize
@@ -3365,9 +3373,9 @@ segment's first step's call is reached from a cut's start, the starts being `pro
 `all_segs` stops at the first refused cut, so fewer segments than cuts means a refusal). The label table is the
 scan's (`ScanTab`), `p0.frame` the first `FrameEnter`'s (`produce_loop2`), and no label past the blocks has a cut.
 All of it, the label facts aside, is of a function with no arithmetic call (`NoArith`). -/
-theorem produce_link_scan {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+theorem produce_link_scan {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     LabelsOK mf ∧ (NoArith mf → ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
@@ -3476,9 +3484,9 @@ theorem produce_link_scan {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Us
             | (rw [← produce_loop13_eq]; assumption)) ‹_›)
 
 /-- `produce_link_scan` without the scans. -/
-theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     LabelsOK mf ∧ (NoArith mf → ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
@@ -3494,9 +3502,9 @@ theorem produce_link_tab {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usi
   exact ⟨p0, starts, sps, fr, h1, h2, h3, h4, h5, h6, h7⟩
 
 /-- `produce_link_tab` without the cut table. -/
-theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     LabelsOK mf ∧ (NoArith mf → ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
         mach_verify.segprod.regs_of ri = ok p0.ri) ∧
@@ -3510,9 +3518,9 @@ theorem produce_link {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
 
 /-- **E2-SEGSOUND-PREMISES (1)-(2) on the cut route**: an accepted `produce` (its labels check,
 `ERR_LABELS`) gives `LabelsOK mf`: every `Label l` below `num_labels`, each bound once. -/
-theorem produce_labels {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+theorem produce_labels {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     LabelsOK mf :=
   (produce_link h).1
 
@@ -3544,9 +3552,9 @@ private theorem small_of {mf : BeamcCore.Mach.mach.PhysMachFunction} {nb i nl i1
 set_option maxHeartbeats 3000000 in
 /-- **An accepted `produce` has fewer than `2 ^ 32 - 1` blocks and labels**: it refuses a count that reaches `NONE`
 (`ERR_LABELS`). -/
-theorem produce_small {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize}
+theorem produce_small {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (h : mach_verify.segprod.produce ar mf target nb sigs atoms = ok (.Ok out, arF)) :
+    (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     nb.val + 1 < 2 ^ 32 ∧ mf.num_labels.val + 1 < 2 ^ 32 := by
   unfold mach_verify.segprod.produce at h
   rw [bind_eq_ok] at h
