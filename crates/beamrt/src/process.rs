@@ -365,6 +365,11 @@ impl ProcHeap {
     }
 
     #[inline]
+    pub(crate) fn charge_bin_vheap_words(&mut self, words: usize) {
+        self.bin_vheap_words = self.bin_vheap_words.saturating_add(words);
+    }
+
+    #[inline]
     pub(crate) fn attach_frag(&mut self, frag: HeapFrag) {
         if frag.is_empty() {
             return;
@@ -812,6 +817,10 @@ pub struct Process {
     pub(crate) long_message_queue: Option<u64>,
     pub(crate) literal_borrower: bool,
     pub(crate) literal_sweep_requested: bool,
+    /// Two-slot MRU cache of `(port_id, Arc<Driver>)` for steady-state socket I/O,
+    /// invalidated lock-free via `Driver::is_port_removed()` when a port leaves `PortTable`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) inet_cache: [(u64, Option<Arc<crate::net::prim_inet::Driver>>); 2],
 }
 
 unsafe impl Send for Process {}
@@ -1015,6 +1024,25 @@ impl Process {
             long_message_queue: None,
             literal_borrower: false,
             literal_sweep_requested: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            inet_cache: [(0, None), (0, None)],
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    pub(crate) fn clear_inet_cache(&mut self) {
+        self.inet_cache[0] = (0, None);
+        self.inet_cache[1] = (0, None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    pub(crate) fn clear_removed_inet_cache(&mut self) {
+        for slot in &mut self.inet_cache {
+            if slot.1.as_ref().is_some_and(|d| d.is_port_removed()) {
+                *slot = (0, None);
+            }
         }
     }
 

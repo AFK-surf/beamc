@@ -1812,6 +1812,107 @@ impl HeapFrag {
         }
     }
 
+    /// Relocates a small single-chunk fragment (`<= 64` words) directly onto `p`'s young heap
+    /// when `p` uses an on-heap mailbox, has no `max_heap_size` cap, and has enough free young
+    /// space, then immediately returns the fragment's `Block` to the thread-local pool.
+    ///
+    /// Keeps `p.heap.frags` empty for steady-state small-message actors, eliminating `attach_frag`,
+    /// multi-range `from`-space sorting/binary-search during minor GC, and 64-block GC drop bursts.
+    #[inline]
+    pub(crate) fn try_relocate_into_young(
+        &mut self,
+        root: Eterm,
+        p: &mut crate::process::Process,
+    ) -> Option<Eterm> {
+        let mut single = [root];
+        if self.try_relocate_batch_into_young(&mut single, p) {
+            Some(single[0])
+        } else {
+            None
+        }
+    }
+
+    /// Relocates a small single-chunk fragment (`<= 64` words) onto `p`'s young heap and rebases
+    /// all `roots` in place. Returns `false` (leaving `self`, `roots`, and `p` untouched) if the
+    /// fragment is empty, multi-chunk, larger than `RELOCATE_MSG_MAX_WORDS`, or does not fit in
+    /// `p`'s currently free young space.
+    #[inline]
+    pub(crate) fn try_relocate_batch_into_young(
+        &mut self,
+        roots: &mut [Eterm],
+        p: &mut crate::process::Process,
+    ) -> bool {
+        const RELOCATE_MSG_MAX_WORDS: usize = 64;
+        let tail = self.tail;
+        if tail.is_null() {
+            return false;
+        }
+        unsafe {
+            if (*tail).next != tail {
+                return false;
+            }
+            let used_words = (*tail).used_words as usize;
+            if used_words == 0 || used_words > RELOCATE_MSG_MAX_WORDS {
+                return false;
+            }
+            let used_bytes = used_words * core::mem::size_of::<u64>();
+            let dst = p.ctx.heap_top();
+            let avail_bytes = (p.ctx.heap_limit() as usize).saturating_sub(dst as usize);
+            if used_bytes > avail_bytes {
+                return false;
+            }
+
+            let src = MbufHeader::data_start(tail);
+            let src_addr = src as usize;
+            let dst_addr = dst as usize;
+            let delta = dst_addr.wrapping_sub(src_addr);
+
+            core::ptr::copy_nonoverlapping(src, dst, used_words);
+            p.ctx.set_heap_top(dst.add(used_words));
+
+            let rebase = |slot: &mut u64| {
+                let raw = *slot;
+                let tag = raw & abi::TAG_PRIMARY_MASK;
+                if tag == abi::TAG_PRIMARY_LIST || tag == abi::TAG_PRIMARY_BOXED {
+                    let addr = (raw - tag) as usize;
+                    if addr.wrapping_sub(src_addr) < used_bytes {
+                        *slot = (addr.wrapping_add(delta) as u64) | tag;
+                    }
+                }
+            };
+            scan_range_with(dst, dst.add(used_words), rebase);
+            for root in roots {
+                rebase(&mut root.0);
+            }
+
+            if !(*tail).mso.is_empty() {
+                let objects = (*tail).mso.take();
+                let mut charged_words = 0usize;
+                for &obj in objects.as_slice() {
+                    let offset = (obj as usize).wrapping_sub(src_addr);
+                    debug_assert!(offset < used_bytes);
+                    let moved = dst.cast::<u8>().add(offset).cast::<u64>();
+                    charged_words = charged_words.saturating_add(offheap_binary_words(moved));
+                    p.heap.mso.push(moved);
+                }
+                if charged_words != 0 {
+                    p.heap.charge_bin_vheap_words(charged_words);
+                    if p.heap.binary_gc_due() {
+                        p.ctx.set_heap_limit(p.ctx.heap_top());
+                    }
+                }
+                drop(objects);
+            }
+
+            self.tail = core::ptr::null_mut();
+            let allocation = MbufHeader::into_block_allocation(tail);
+            drop(Block {
+                allocation: ManuallyDrop::new(allocation),
+            });
+            true
+        }
+    }
+
     /// Takes all MSO entries across all chunks (ownership of off-heap refs moves to caller).
     pub fn take_mso(&mut self) -> FragMso {
         if self.tail.is_null() {
@@ -5164,5 +5265,59 @@ mod tests {
             carriers_after <= carriers_before + 4,
             "medium carrier blocks leaked: before={carriers_before}, after={carriers_after}"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn try_relocate_batch_into_young_rebases_terms_mso_and_binary_gc_trigger() {
+        let mut p = crate::process::Process::new(
+            990_411,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        // Build a single-chunk fragment holding two nested messages: one with a HeapBin and
+        // one with a large refc binary (exceeding default bin_vheap_limit so binary_gc_due fires).
+        let mut frag = HeapFrag::with_capacity(32);
+        let small_bin = make_binary(&mut frag, b"hello-world");
+        let msg1 = make_tuple(&mut frag, &[crate::atom!("kv"), Eterm::small(7), small_bin]);
+        let big_bytes = vec![0x5Au8; 512 * 1024];
+        let big_bin = make_binary(&mut frag, &big_bytes);
+        let msg2 = make_tuple(&mut frag, &[crate::atom!("tcp"), Eterm::small(9), big_bin]);
+        let mut roots = [msg1, msg2];
+
+        let young_start = p.heap.young.start() as usize;
+        let top_before = p.ctx.heap_top() as usize;
+        assert!(frag.try_relocate_batch_into_young(&mut roots, &mut p));
+        assert!(frag.is_empty());
+        let top_after = p.ctx.heap_top() as usize;
+        assert!(top_after > top_before);
+        // Both rebased roots point into the newly occupied young-heap region.
+        for r in roots {
+            let addr = r.boxed_ptr() as usize;
+            assert!(addr >= top_before && addr < top_after && addr >= young_start);
+        }
+        assert_eq!(roots[0].tuple_elems()[0], crate::atom!("kv"));
+        assert_eq!(roots[0].tuple_elems()[1], Eterm::small(7));
+        assert_eq!(
+            crate::binary::as_bytes(roots[0].tuple_elems()[2]),
+            Some(b"hello-world".as_slice())
+        );
+        assert_eq!(roots[1].tuple_elems()[0], crate::atom!("tcp"));
+        assert_eq!(
+            crate::binary::as_bytes(roots[1].tuple_elems()[2]),
+            Some(big_bytes.as_slice())
+        );
+        assert_eq!(p.heap.mso.len(), 1);
+        assert!(p.heap.binary_gc_due());
+        assert_eq!(p.ctx.heap_limit(), p.ctx.heap_top());
+
+        // When heap_limit == heap_top (no free young room), relocation returns false untouched.
+        let mut frag2 = HeapFrag::with_capacity(8);
+        let m3 = make_tuple(&mut frag2, &[crate::atom!("wait"), Eterm::small(1)]);
+        let mut r3 = [m3];
+        assert!(!frag2.try_relocate_batch_into_young(&mut r3, &mut p));
+        assert!(!frag2.is_empty());
+        assert_eq!(r3[0], m3);
     }
 }
