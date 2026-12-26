@@ -75813,18 +75813,6 @@ def mach_verify.segprod.all_segs
   then ok (core.result.Result.Err err, p1, ar1)
   else ok (core.result.Result.Ok (segs, excs), p1, ar1)
 
-/-- [beamc_core::mach_verify::segprod::cut_at]:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs', lines 388:0-394:1 -/
-def mach_verify.segprod.cut_at
-  (cuts : Slice (Std.U32 × Std.U32)) (i : Std.Usize) (l : Std.U32) :
-  Result Bool
-  := do
-  let i1 := Slice.len cuts
-  if i < i1
-  then let (i2, _) ← Slice.index_usize cuts i
-       ok (i2 = l)
-  else ok false
-
 /-- [beamc_core::mach_verify::segprod::entry_label_uncut]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.entry_label_uncut
@@ -75882,6 +75870,18 @@ def mach_verify.segprod.entry_label_uncut
     | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
     | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
     | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::mach_verify::segprod::cut_at]:
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
+def mach_verify.segprod.cut_at
+  (cuts : Slice (Std.U32 × Std.U32)) (i : Std.Usize) (l : Std.U32) :
+  Result Bool
+  := do
+  let i1 := Slice.len cuts
+  if i < i1
+  then let (i2, _) ← Slice.index_usize cuts i
+       ok (i2 = l)
+  else ok false
 
 /-- [beamc_core::mach_verify::segprod::regs_of]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
