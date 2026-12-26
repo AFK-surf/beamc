@@ -358,6 +358,22 @@ theorem wfTyped_lowOf (cs : CompileSpec mode raw target wit extra st) (cert : ce
   exact BeamcProofs.SsaSym.wfTyped_of_check_function
     (checks gu (by rw [hgu]; exact (List.getElem?_eq_some_iff.mp hf).1)) (by rw [hgu]; exact hf)
 
+/-- An export's function has the export's module: in the lifted program, and so in the lowered one. -/
+theorem export_mod [CertMode mode] (cs : CompileSpec mode raw target wit extra st) {m n a : Nat} {id : ssa.FuncId}
+    (hx : (programLink (funIndex := none) (lowOf st)).exportId m n a = some id)
+    {lf : BeamcCore.Mach.lower_rt.LowFunction} (hlf : st.low.functions.val[id.val]? = some lf) : lf.ssa.mod_atom.val = m := by
+  have hq : st.optimized = st.core := optimized_eq_core cs.optimized CertMode.certified
+  have hxc : (programLink (funIndex := none) st.core).exportId m n a = some id := by
+    rw [BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId] at hx ⊢
+    rw [← hq]
+    exact hx
+  obtain ⟨f, hf, -, hm⟩ := export_function_of_lift cs.lifted hxc
+  obtain ⟨f', hf', -, hm', -⟩ := lowered_header (CertMode.lowerRt (mode := mode)) cs.lowered id.val lf hlf
+  rw [hq, hf] at hf'
+  cases Option.some.inj hf'
+  rw [hm']
+  exact hm
+
 /-- **`progStat_of`'s `exports`** (EXPORTS-NOT-BUILTIN): an export the program link resolves is that function in the
 linked code, and the runtime does not read its name as `erlang:apply`. -/
 theorem exports_lowOf [CertMode mode] (cs : CompileSpec mode raw target wit extra st)
@@ -372,20 +388,10 @@ theorem exports_lowOf [CertMode mode] (cs : CompileSpec mode raw target wit extr
   have cert : certified mode = true := CertMode.certified
   have hx : (programLink (funIndex := none) (lowOf st)).exportId m n a = some id := hx
   have hc : (programLink (funIndex := none) (lowOf st)).callee id = some (cf, pc) := hc
-  have hq : st.optimized = st.core := optimized_eq_core cs.optimized cert
-  -- the export's function has the export's module, in the lifted program and so in the lowered one
-  have hxc : (programLink (funIndex := none) st.core).exportId m n a = some id := by
-    rw [BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId] at hx ⊢
-    rw [← hq]
-    exact hx
-  obtain ⟨f, hf, -, hm⟩ := export_function_of_lift cs.lifted hxc
   obtain ⟨hcf, -, -⟩ := programLink_callee_parts hc
   rw [hp_lowOf, List.getElem?_map, Option.map_eq_some_iff] at hcf
   obtain ⟨lf, hlf, rfl⟩ := hcf
-  obtain ⟨f', hf', -, hm', -⟩ := lowered_header (CertMode.lowerRt (mode := mode)) cs.lowered id.val lf hlf
-  rw [hq, hf] at hf'
-  cases Option.some.inj hf'
-  have hmod : lf.ssa.mod_atom.val = m := by rw [hm']; exact hm
+  have hmod : lf.ssa.mod_atom.val = m := export_mod cs hx hlf
   subst hmod
   have e := BeamcProofs.Sim.F0.programExt_exports_callee built hc hx
   exact ⟨e, exportsApplyFree_of_compileSpec cs cert built names _ _ _ _ e⟩

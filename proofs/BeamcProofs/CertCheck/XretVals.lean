@@ -101,9 +101,9 @@ theorem xret_end_at {arms : Slice U32} {arE : BeamcCore.Opt.ssa_sym.sym.Arena} {
   simp only [lift, bind_ok, hnd]
   exact hint
 
-/-- **At a tail resolver's exit the source returns the values the word in `x_regs[0]` represents.** `rets0`: the
-producer's first return register is the architecture's and none of its pinned ones; `one`: at most one result
-(`RetChain`); `pre`: the walk's arena extends the producer's (ON-ARM). -/
+/-- **At a tail resolver's exit the source returns the values that the word the walk reads there represents**
+(`tailResult`). `rets0`: the producer's first return register is the architecture's and none of its pinned ones; `one`:
+at most one result (`RetChain`); `pre`: the walk's arena extends the producer's (ON-ARM). -/
 theorem xret_vals {c : Nat} {pi : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {i : Nat}
     {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {stp : U32} {e : opt_verify.seg.SegEnd} (R : Reads)
@@ -134,7 +134,7 @@ theorem xret_vals {c : Nat} {pi : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
       FullSsa.step X.runtime X.code σ1 = returnValues σ1 vs ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1 ∧
       List.Forall₂ (fun t v => BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) t
-        (BeamcProofs.Sim.MachEv.ctxWord X.mabi σt (.xReg 0)) v) X.f.ret_types.val vs ∧
+        (tailResult X σt) v) X.f.ret_types.val vs ∧
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨r, hr, hr', nctx, nsp⟩ := rets0
   obtain ⟨xs, vals, rfl, runs, gr, hres, nn⟩ := xret_end_at hsg I en hc tl last hy hi hr nctx nsp
