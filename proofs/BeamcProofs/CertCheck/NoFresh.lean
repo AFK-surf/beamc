@@ -121,26 +121,28 @@ theorem pair_results_allVal_or_map {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : B
           certcheck_mach.path_check.src_row_at f pc ss = ok (some (b, k, false)) ∧
           f.blocks.val[b.val]? = some sb ∧
           sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa (some t)) := by
+  have hG : Grows ar r.2.1 := (BeamcProofs.CertCheck.PairedVal.pair_results_fresh (seen0 := []) h (by simp)).1
+  refine ⟨hG, ?_⟩
   unfold certcheck_mach.path_check.pair_results at h
   peel_bind h as o with ho
   rcases o with _ | ⟨b, k, left⟩
-  · ok_inj h; subst h; exact ⟨grows_refl ar, fun _ hv => by simp at hv⟩
+  · ok_inj h; subst h; intro _ hv; simp at hv
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb with hsb
     peel_bind h as row with hrow
     peel_bind h as send
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · ok_inj h; subst h; exact ⟨grows_refl ar, fun _ hv => by simp at hv⟩
+    · ok_inj h; subst h; intro _ hv; simp at hv
     · peel_bind h as o1
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · ok_inj h; subst h; exact ⟨grows_refl ar, fun _ hv => by simp at hv⟩
+      · ok_inj h; subst h; intro _ hv; simp at hv
       · rw [ite_eq_iff] at h
         rcases h with ⟨hl, h⟩ | ⟨hl, h⟩
         · ok_inj h; subst h
-          exact ⟨grows_refl ar, fun vs' hv => .inl (.inr fun t ht => by
-            simp at hv; subst hv; simp [alloc.vec.Vec.new] at ht)⟩
+          intro vs' hv; exact .inl (.inr fun t ht => by
+            simp at hv; subst hv; simp [alloc.vec.Vec.new] at ht)
         · have hlF : left = false := by
             cases left with
             | true => exact absurd rfl hl
@@ -149,24 +151,24 @@ theorem pair_results_allVal_or_map {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : B
           peel_bind h as o1'
           rw [ite_eq_iff] at h
           rcases h with ⟨-, h⟩ | ⟨-, h⟩
-          · ok_inj h; subst h; exact ⟨grows_refl ar, fun _ hv => by simp at hv⟩
+          · ok_inj h; subst h; intro _ hv; simp at hv
           rw [if_neg (by decide : ¬ (false = true))] at h
           peel_bind h as defs
           peel_bind h as b2 with hb2
-          peel_bind h as ⟨ar0, vs0⟩ with hf
           cases b2 with
           | false =>
+            peel_bind h as ⟨ar0, vs0⟩ with hf
             simp only [Bool.false_eq_true, ↓reduceIte] at hf
             ok_inj hf
             obtain ⟨rfl, rfl⟩ := hf
             peel_bind h as ⟨ar1, seen1, vs1, dup⟩ with hlp
-            obtain ⟨g, hv⟩ := pair_results_loop_allVal hlp (.inr fun t ht => by simp [alloc.vec.Vec.new] at ht)
+            obtain ⟨-, hv⟩ := pair_results_loop_allVal hlp (.inr fun t ht => by simp [alloc.vec.Vec.new] at ht)
             change (ite _ _ _) = _ at h
             rw [ite_eq_iff] at h
             rcases h with ⟨-, h⟩ | ⟨-, h⟩
-            · ok_inj h; subst h; exact ⟨g, fun _ hv => by simp at hv⟩
+            · ok_inj h; subst h; intro _ hv; simp at hv
             · ok_inj h; subst h
-              exact ⟨g, fun vs' hv' => .inl (by simp at hv'; subst hv'; exact hv)⟩
+              intro vs' hv'; exact .inl (by simp at hv'; subst hv'; exact hv)
           | true =>
             have hmap : ∃ ds pa t, row = .Prim ds .MapGetElements pa (some t) := by
               cases row with
@@ -179,34 +181,10 @@ theorem pair_results_allVal_or_map {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : B
             obtain ⟨ds, pa, t, rfl⟩ := hmap
             obtain ⟨blt, hsb'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
             obtain ⟨klt, hrow'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hrow
-            simp only [↓reduceIte] at hf
-            have g0 : Grows ar ar0 ∧ ∀ t ∈ vs0.val,
-                BeamcProofs.CertCheck.PairedVal.FreshVal [] ar.nodes.val.length ar0 t := by
-              peel_bind hf as ⟨i, ar2⟩ with hfr
-              peel_bind hf as vs1 with hpush1
-              ok_inj hf; obtain ⟨rfl, rfl⟩ := hf
-              obtain ⟨pre', ovf', -⟩ := BeamcProofs.CertCheck.Rebuild.fresh_grow hfr
-              refine ⟨⟨pre', ovf'⟩, fun t ht => ?_⟩
-              have hvp : vs1.val = [i] := by
-                rw [BeamcProofs.Ssa.push_ok _ _ _ hpush1]; simp [alloc.vec.Vec.new]
-              rw [hvp, List.mem_singleton] at ht; subst ht
-              cases hov : ar2.overflow with
-              | true => exact .inl hov
-              | false =>
-                obtain ⟨hid, hnd⟩ := BeamcProofs.CertCheck.SubstState.fresh_node hfr hov
-                exact .inr (.inr ⟨_, by rw [hid, hnd]; simp, by rw [hid]; simp⟩)
-            peel_bind h as ⟨ar1, seen1, vs1, dup⟩ with hlp
-            obtain ⟨g1, -, -⟩ := BeamcProofs.CertCheck.PairedVal.pair_results_loop_fresh
-              (seen0 := []) (n0 := ar.nodes.val.length) hlp (by simp) g0.2
-            have g := grows_tr g0.1 g1
-            change (ite _ _ _) = _ at h
-            rw [ite_eq_iff] at h
-            rcases h with ⟨-, h⟩ | ⟨-, h⟩
-            · ok_inj h; subst h; exact ⟨g, fun _ hv => by simp at hv⟩
-            · ok_inj h; subst h
-              exact ⟨g, fun _ _ => .inr ⟨b, k, sb, ds, pa, t, ho,
-                by rw [List.getElem?_eq_getElem blt, ← hsb'],
-                by rw [List.getElem?_eq_getElem klt, ← hrow']⟩⟩
+            intro _ _
+            exact .inr ⟨b, k, sb, ds, pa, t, ho,
+              by rw [List.getElem?_eq_getElem blt, ← hsb'],
+              by rw [List.getElem?_eq_getElem klt, ← hrow']⟩
 
 /-- Every entry of `paired_results` is either all `Val` leaves (or overflow), or comes from a
 `MapGetElements` row with a failure edge. -/
