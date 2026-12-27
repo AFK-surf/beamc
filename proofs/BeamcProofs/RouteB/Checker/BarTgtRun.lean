@@ -461,9 +461,7 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
       (R.T.st k.1) (R.T.st kr) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
     (∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
       HH (i + 1) = MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st kr) ∧
-      RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m) ∧
-    (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q, bar.results.val = [q] →
-      ∃ x, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 x q.val) := by
+      RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m) := by
   have hs := H.hs
   have F := S.fn g hg
   have I := F.table.inv ci hs
@@ -620,9 +618,9 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
   · exact ⟨T.1, T.2, one⟩
   rintro _ ⟨q, hq, rfl⟩
   obtain rfl := List.mem_singleton.mp hq
-  show (∃ v, LaneRepr _ .Term (σv.m.regs q.val) v) ∨ (σv.m.regs q.val = _ ∧ _)
+  show (∃ v, LaneRepr _ .Term (σv.m.regs q.val) v) ∨ (σv.m.regs q.val = _ ∧ _) ∨ _
   rw [hcret]
-  exact hv
+  exact hv.imp id .inl
 
 /-- **Back from a call that is no packed resolver's** the walk is at the op after the call, and reads the machine as it is. -/
 theorem back_at (S : ProgStat P mabi row sigs) {g : Nat} (hg : g < P.nfun)
@@ -805,7 +803,7 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     have h1 := ret.2.1
     have h2 := ret.2.2.2.2.2 (kr - 1) (by omega) m hm
     omega
-  exact barTgt_run R0 gcG S r x86 hg G B hmf frame epo pwo H.toBarHere H.isCall (packed_ne H.direct) named ha
+  have T := barTgt_run R0 gcG S r x86 hg G B hmf frame epo pwo H.toBarHere H.isCall (packed_ne H.direct) named ha
     ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_direct, ⟨cl.pB, _, arc, arc2, cl.arA, rfl, hcc, hcr, gA⟩, noNone, cret, hcret, onlyR a ha⟩
     (by have := ret.2.1; omega) hin trav.1 S.ret.row.collects cb (.inl ⟨v, hv⟩) resTy (by
       intro ⟨hopB, _⟩
@@ -817,6 +815,7 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
         unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
         decide
       exact this hopB)
+  exact ⟨T.1, T.2.1⟩
 
 /-- **`StepFacts.resume`**: what the walk after a call of a compiled function holds at the return, at every accepted run
 of the call's step. -/
