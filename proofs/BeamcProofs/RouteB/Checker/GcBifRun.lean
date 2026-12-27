@@ -372,7 +372,6 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
     MovedCross (P.X g) eC eC pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
       (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps' := by
   have view := view_bif S r x86 hg hop hs hb sT hk here he run st'
-  have hmem := memOpen_run hr hpc hs hT hi hte R0 epo ha
   have F := S.fn g hg
   have I := F.table.inv ci hs
   obtain ⟨eA, eP, -, eR, -, eF⟩ := S.shared g hg
@@ -402,6 +401,7 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
   have iaz : InArena (ar, st) :=
     (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 CutStepGlue.gcGrows hTi (.inr fun _ h => by cases h) fa).1
   obtain ⟨terms, room, ej⟩ := bif_iter R0 hi sT.at_ hk iay fa
+  have hmem := memKept_run hr hpc hs hT hi hte R0 epo ha (by rw [ej]; exact bifcmp_step_true sT.at_ hk)
   have nnv := (BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hA ht hlt hT hpc hs hi hte).1
   have swf := BeamcProofs.CertCheck.BifCmpSwf.segWF_bifcmp
     (fun a n h => fay.1 a n (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix pre) h)) (G.chk ci hs)

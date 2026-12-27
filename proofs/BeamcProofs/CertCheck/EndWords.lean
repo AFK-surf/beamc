@@ -174,7 +174,7 @@ theorem coh_end_st (R : Reads) {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
     (fa : Facts arS0) (nn : NoNewVal (wArena y.1) (wArena ar))
     {P : WEnv → Prop} (hP : FrameStable P) {Zn : BeamcProofs.CertCheck.Region.Zones}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {npin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     (coh : CohAtP P Zn R hv cm ma vn npin lits (y.1, y.2.1)) :
@@ -231,7 +231,7 @@ theorem alloc_word_heap0 {ar a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certche
 with the src walk's last record `psE`, at the machine's reads `RT` and heap view `hv`. `st4` is the target walk's
 state the registers are read in. -/
 structure EndVal (X : CutCtx World) (Es : Env) (hv : BeamcProofs.Sim.HeapView) (RT : Reads)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (npin : Nat → Option (BitVec 64)) (entryCsr : Nat → BitVec 64)
+    (ma : BeamcProofs.SsaSym.W.Openings) (npin : Nat → Option (BitVec 64)) (entryCsr : Nat → BitVec 64)
     (st4 : certcheck_mach.MState) (arF : BeamcCore.Opt.ssa_sym.sym.Arena) (psE : certcheck_mach.path_check.P)
     (E : WEnv) (ρ : Nat → BitVec 64) : Prop where
   pv : PathVal (wArena arF) E ρ
@@ -282,7 +282,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     (hmem : psS0.mem.val = st.mem.val) (hlog : Log psS0 = Log psT) (held : Held psE = Held psS0)
     (seed0 : psS0.seed.val = [])
     {entryCsr : Nat → BitVec 64} {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {npin : Nat → Option (BitVec 64)}
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (arS0, st4)) (fa0 : Facts arS0)

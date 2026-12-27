@@ -98,7 +98,7 @@ theorem litsKept_out {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF : 
 
 /-- **`GcPremPin` from the collection's site** (P3's `gcMach_of_site`), the checker's half from the walk. -/
 theorem gcPremPin_of_site {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' : Reads}
-    {hv hv' : BeamcProofs.Sim.HeapView} {ma : Nat → Option BeamcProofs.Sim.Memory} {pin : Nat → Option (BitVec 64)}
+    {hv hv' : BeamcProofs.Sim.HeapView} {ma : BeamcProofs.SsaSym.W.Openings} {pin : Nat → Option (BitVec 64)}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {lits : certcheck_word.Lits}
     {ar arF ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {st stF : certcheck_mach.MState}
     {roots kept : Slice opt_verify.seg.Loc} {room : Std.U32} {en : Bool} {P P' : WEnv → Prop}
@@ -107,7 +107,7 @@ theorem gcPremPin_of_site {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' : 
     (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length) (s8 : Slots8 roots)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val → ad.val < ar.nodes.val.length ∧
       MachTree (wArena ar) ad.val ∧ isFlagsLeaf ((wArena ar)[ad.val]?) = false)
-    (memOpen : ma stF.epoch.val = some R'.mem)
+    (memOpen : ma.Opens stF.epoch.val R'.mem hv')
     (mach : ∀ saved ar1 st1 ar2 st2, GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF →
       TermLane ar2 roots st2.regs.val st2.mem.val vn ∧
       (∀ i w, (wArena ar1)[i]? = some w → BeamcProofs.CertCheck.Collect.unbVal (ubS st1) w = true →
@@ -138,7 +138,7 @@ machine's half `mach` (P3's `SegprodGcSite.gcSite_collect*` / `gcSite_keep`, `He
 `GcOpening.heapPrem_zonesOf`). -/
 theorem gcTgt_of_site {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) → (Nat → Option (BitVec 64)) → Prop}
     {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pin : EntryPin} {W : SegCalls} {ci : Std.Usize}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
     {ar ar2 ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
@@ -157,7 +157,7 @@ theorem gcTgt_of_site {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVa
     (lb : ∀ p ∈ psT.lits.v.val, p.1.val < y.1.nodes.val.length) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ (alloc.vec.Vec.deref ro).val → ad.val < y.1.nodes.val.length ∧
       MachTree (wArena y.1) ad.val ∧ isFlagsLeaf ((wArena y.1)[ad.val]?) = false)
-    (memOpen : ma st.epoch.val = some σt'.m.mem)
+    (memOpen : ma.Opens st.epoch.val σt'.m.mem (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
     (mach : ∀ Zn vn npin, Vo vn npin → BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn → ∃ Zn',
       BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt' Zn' ∧
       ∀ saved ar1 st1 ar3 st3, GcOut (Reads.ofState (seen X W ci σt y).m) ps'.lits y.1 y.2.1 (alloc.vec.Vec.deref ro)
@@ -183,7 +183,8 @@ theorem gcTgt_of_site {Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVa
     (pend_gc_step (Reads.ofState (seen X W ci σt y).m) hi hte hstp hk fa ba hom pf pendVal).1
   obtain ⟨Zn', hz', m⟩ := mach Zn vn npin vo hz
   refine ⟨Zn', hz', gcPremPin_of_site hom no fa (gc_lits_kept hte) (fun p hp => lb p (sub p hp)) s8 slotTree ?_ m⟩
+  refine ⟨?_, memOpen.2⟩
   show _ = some (seen X W ci σt' _).m.mem
-  rw [seen_mem]; exact memOpen
+  rw [seen_mem]; exact memOpen.1
 
 end BeamcProofs.CertCheck.CutWalk

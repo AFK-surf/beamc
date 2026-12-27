@@ -876,7 +876,9 @@ theorem Call.goto_next (c : Call mf sigs atoms) {q : Usize} (hr : c.r = .Ok (.Go
     · cases hat
       exact .inr ⟨l, label_at_val hla hne⟩
   · rw [hr, hop] at e
-    obtain ⟨h1, -, -⟩ := one_op_jcc_na c.noArith e
+    rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, -, hp⟩ | ⟨h1, -, -⟩
+    · rcases past_check_cases hp with ⟨-, g, h, hg⟩ | ⟨-, h⟩ <;> cases h
+      exact .inl hg
     have h2 := h1
     unfold mach_verify.segprod.jcc at h2
     obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp h2

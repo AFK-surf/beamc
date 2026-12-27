@@ -52,7 +52,7 @@ variable {World : Type}
 
 /-- **The machine's homes at a call inside the frame are the checker's table.** `slots`: the checker's table is the
 mask's (CHECKMACH-CSR-SLOTS); `up`: a function that saves a register is entered, SP its frame below the entry SP. -/
-theorem homesAt_up {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : Nat → Option Memory}
+theorem homesAt_up {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : BeamcProofs.SsaSym.W.Openings}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {npin : Nat → Option (BitVec 64)} {y : WState}
     {psT : certcheck_mach.path_check.P} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {s : MachEv.State World} {P : MachEv.Prog} (fa : Facts ar) (tab : HomesTab X.abi.csr_slots.val (ar, st))
@@ -73,7 +73,7 @@ theorem homesAt_up {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} 
       exact (up hs).2
 
 /-- **Where `csr_homes_ok` accepted inside the frame, the homes hold the entry words** (`homesAt_up`'s premises). -/
-theorem homes_words {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : Nat → Option Memory}
+theorem homes_words {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : BeamcProofs.SsaSym.W.Openings}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {npin np : Nat → Option (BitVec 64)} {hv : HeapView}
     {cm : Nat → Nat → Option Memory} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {lits : certcheck_word.Lits} {y : WState} {psT : certcheck_mach.path_check.P}
@@ -124,7 +124,7 @@ theorem homes_barrier (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {eC : Nat 
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (fa2 : Facts ar2) (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar))
     (nnv2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2))
-    {ma : Nat → Option Memory} {Zn : BeamcProofs.CertCheck.Region.Zones} {npin np : Nat → Option (BitVec 64)}
+    {ma : BeamcProofs.SsaSym.W.Openings} {Zn : BeamcProofs.CertCheck.Region.Zones} {npin np : Nat → Option (BitVec 64)}
     {hv : HeapView} {cm : Nat → Nat → Option Memory}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {ls : certcheck_word.Lits} {s : MachEv.State World}
     {P : MachEv.Prog}

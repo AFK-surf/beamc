@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.ArithFrom
 import BeamcProofs.CertCheck.CallRet
 import BeamcProofs.CertCheck.CallStops
 import BeamcProofs.RouteB.Checker.EmptyCall
@@ -12,6 +13,7 @@ from the invariant at the call and no fact of the callee.
 
 * `call_onlyR`: the call's segment step gives a value to the return register alone;
 * `same_step`: every accepted run of the step is at the same producer call;
+* `noArithAt_of`: they stop at no arithmetic barrier, when that call is no arithmetic one (`NotArith`);
 * `resume_ok`: `ResumeOk` at the continuation the source pushed (`callCont`).
 
 `ResumeOk` speaks of any return, a callee that raised included. `term`: a compiled callee has one result, a term, so
@@ -283,6 +285,47 @@ end Runs
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 
+/-- **The producer's call is not the runtime's addition or subtraction.** -/
+def NotArith {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    (cl : Call mf sigs atoms) : Prop :=
+  ∀ s n, cl.op = .CallRt s n → s ≠ .BifAdd ∧ s ≠ .BifSub
+
+theorem notArith_func {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
+    {cl : Call mf sigs atoms} {f n : U32} (h : cl.op = .CallFunc f n) : NotArith cl := by
+  intro s n' h'
+  rw [h] at h'
+  cases h'
+
+/-- **At a call that is no arithmetic one no accepted run of the step stops at an arithmetic barrier** (`arith_from`). -/
+theorem noArithAt_of {g : Nat} (T : TableOf P g) {c : Nat} {π' : Nat → Nat} {i : Nat} {pi0 ci0 : Usize}
+    {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {w1 : U64} {tr0 : List (Nat × Nat)}
+    (h0 : RunAt (P.X g) c π' i pi0 ci0 ar1 w1 tr0) {n0 ch0 : Nat} (hn0 : tr0[i]? = some (n0, ch0))
+    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc0 : (P.W g).C ci0 n0 = some cl) (na : NotArith cl) :
+    NoArithAt (P.X g) c π' i := by
+  intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ht hi hb
+  have I := T.inv ci hs
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  obtain ⟨stp, imm', args', roots', hstp, hk⟩ := BeamcProofs.CertCheck.CutEndLabel.barrierEv_step hi
+  have hst : step = y.2.2.1.step := by
+    obtain ⟨ary, sty, cury, evy, ry⟩ := y
+    simp only at hy
+    subst hy
+    unfold Iter at hi
+    exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier hi rfl).1
+  rw [hst] at hstp
+  have hlt := (List.getElem?_eq_some_iff.mp hstp).1
+  obtain ⟨ch, hn⟩ := (BeamcProofs.RouteB.Checker.EmptyMoved.step_of_trace ht hr.2.2.1 hy).resolve_right (by
+    have := I.cap
+    omega)
+  obtain ⟨e1, e2⟩ := same_step hr h0 hn hn0
+  obtain ⟨c', s, n, hc', hop, hs', -⟩ := BeamcProofs.CertCheck.SegprodTrace.arith_from I hstp hk
+    (fun c hc cond l hop => BeamcProofs.RouteB.Checker.EmptyArrive.jcc_notBarrier (W := P.W g) I hop hstp hc _ _ _ _ hk)
+    hb
+  rw [e1, e2, hc0] at hc'
+  obtain rfl := Option.some.inj hc'
+  obtain ⟨a, b⟩ := na s n hop
+  exact hs'.elim a b
+
 /-- **`ResumeOk` at a call of a compiled function**: once the callee has returned, on both sides, the caller's invariant
 holds at its next step. `σ1` is the source's `CallDirect` row (`CallVals.call_vals`), `hr0` … `hc0` one accepted run of
 the step, at the producer's call `cl`. -/
@@ -334,6 +377,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
     · exact hx.2.2 m (by omega)
   have ln : LeftNone (P.X g) c (push π i (p.choice i)) (i + 1) := by
     obtain ⟨σ2, tr2, run2, -, stop2, -, -, h⟩ := call_stops R0 gcG S F.paths F.acc hp hx hl hsrc hI
+      (noArithAt_of T hr0 hn0 hc0 (notArith_func hop))
     obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
     exact h nt
   obtain ⟨e1, e2, -, e4, e5, -⟩ := Sh g hg
@@ -352,7 +396,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
   obtain rfl : ds.val = ds' := dests_uniq hds
   have runs : CallRuns (P.X g) eC (Callee.homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0)
       (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
-    refine ⟨TG, fun σ2 tr2 run2 stop2 _ => ⟨σs', rfl, ?_⟩⟩
+    refine ⟨noArithAt_of T hr0 hn0 hc0 (notArith_func hop), TG, fun σ2 tr2 run2 stop2 _ => ⟨σs', rfl, ?_⟩⟩
     obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
     intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte bar hbar
     obtain ⟨fa, vu, fa2⟩ := facts_next hr hpc hs ht hi hte

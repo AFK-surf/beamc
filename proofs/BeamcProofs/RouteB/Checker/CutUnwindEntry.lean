@@ -145,8 +145,10 @@ theorem unwW_entry_raise {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
   obtain ⟨hc1, hc2, -⟩ := hctx
   have hp0 := pcs_zero hpos h0
   obtain ⟨st, hst⟩ := htr
-  refine ⟨htr0, e, ops, pcs, hpos, hsrc, rfl, by rw [hfunc]; exact hops, by rw [hfunc]; exact hpc,
-    by rw [hpc', hp0], hout, ⟨.inl hret, fun a imm h => (hc0 a imm (by rw [← hp0]; exact h)).trans hret.symm⟩,
+  refine ⟨htr0, e, ops, pcs, hpos, hsrc, rfl, by rw [hfunc]; exact hops, by rw [hfunc]; exact hpc.run,
+    by rw [hpc', hp0], hout, ⟨.inl hret, fun r v hc => by
+      obtain ⟨rfl, a, imm, h, rfl⟩ := hpc.carries_zero h0 hc
+      exact hret.trans (hc0 a imm h).symm⟩,
     fun l hl => ?_, hpend', by rw [hc1]; exact hcls0,
     ⟨⟨e.cls, e.reason, st⟩, ⟨by rw [hc1]; exact hcls, by rw [hc2]; exact (hRK hbuf).1 _ _ hrea,
       hst⟩, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩
@@ -198,8 +200,10 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
     rw [h, hz] at h1
     cases h1
   refine ⟨e, trs, htr, hsrc, hret, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
-    by rw [hfunc]; exact hpc, by rw [hpc', hp0], hout,
-    ⟨.inl hret, fun a imm h => (hc0 a imm (by rw [← hp0]; exact h)).trans hret.symm⟩, fun l hl => ?_, hpend', hcls,
+    by rw [hfunc]; exact hpc.run, by rw [hpc', hp0], hout,
+    ⟨.inl hret, fun r v hc => by
+      obtain ⟨rfl, a, imm, h, rfl⟩ := hpc.carries_zero h0 hc
+      exact hret.trans (hc0 a imm h).symm⟩, fun l hl => ?_, hpend', hcls,
     ⟨e, hexc, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩
   rw [hp0] at hl
   exact absurd hl (hj0 l)
@@ -273,8 +277,77 @@ theorem unwW_entry_applyMfa {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.
     rw [h, hz] at h1
     cases h1
   refine ⟨hret, e, trs, htr, hsrc, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
+    by rw [hfunc]; exact hpc.run, by rw [hpc', hp0], hout,
+    ⟨.inr hload, fun r v hc => by
+      obtain ⟨rfl, a, imm, h, rfl⟩ := hpc.carries_zero h0 hc
+      exact hret.trans (hc0 a imm h).symm⟩, fun l hl => ?_, hpend', hcls,
+    ⟨e, hexc, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩
+  rw [hp0] at hl
+  exact absurd hl (hj0 l)
+
+/-- **Whatever a row does from `σt`, it throws**: it answers the non-value with an exception recorded that the source's
+run from `σs` ends with, owing the row's events. -/
+def RowThrows (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (σs : State World)
+    (σt : MachEv.State World) : Prop :=
+  row.sem ≠ .recvPeek ∧ ∀ (tr : Trace) (σt' : MachEv.State World),
+    MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals row σt tr σt' →
+    σt'.m.regs P.arch.retReg = MachEv.theNonValue ∧ ∃ e trs,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
+      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧ MachEv.ExcOf P.arch mabi P.prog σt' e
+
+/-- **The runtime's addition or subtraction whose operands are no numbers** (`RowSem.arith`): it throws what the source's
+operation raises, with no event. -/
+theorem rowThrows_arith {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {σs : State World}
+    {σt : MachEv.State World} {op : I64Op} (hsem : row.sem = .arith op) {va vb : FullVal} {e : Exception}
+    (ha : FullRepr (MachEv.heapView P.arch P.prog σt) (P.arch.arg σt.m 1) va)
+    (hb : FullRepr (MachEv.heapView P.arch P.prog σt) (P.arch.arg σt.m 2) vb)
+    (hv : arithClass (mixedArithmetic op.floatOp op.eval va vb) = .error e)
+    (hsrc : stepEnds (low P.runtime P.code) σs ([] ++ [.evExit e]) (.exited e)) : RowThrows P mabi row σs σt := by
+  refine ⟨by rw [hsem]; nofun, fun tr σt' hrs => ?_⟩
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hS, -⟩ := hrs
+  rw [hsem] at hS
+  unfold MachEv.RowSem.holds at hS
+  obtain ⟨rfl, -, va', vb', ha', hb', hout⟩ := hS
+  obtain rfl := FullRepr.functional ha' ha
+  obtain rfl := FullRepr.functional hb' hb
+  rw [hv] at hout
+  exact ⟨hout.1, e, [], rfl, hsrc, hout.2⟩
+
+/-- **A row that throws, before its window** (ARITH-CALL-RUN): it lands the target at step 0 of the code after it, whose
+check reads the return register (`hc0`), over the window's moves and reloads. -/
+theorem unwW_entry_throws {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow}
+    {σs : State World} {σt σt' : MachEv.State World} {tr : Trace}
+    {ops : List mach.MachOp} {pcs : List Nat}
+    (hops : P.prog.funcs[σt.func]? = some ops) (hpc : RunCode P.arch P.prog σt.func ops pcs)
+    (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
+    (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
+    (hpend : σt.proc.pendingExit = none)
+    (hfr : ∀ fr ∈ σt.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hres : row.resumes = .next)
+    (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
+    (hz : mabi.excClassOf 0 = none)
+    (hrs : MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals row σt tr σt')
+    (hraised : RowThrows P mabi row σs σt) :
+    σt'.m.regs P.arch.retReg = MachEv.theNonValue ∧ ∃ e trs,
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
+      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧
+      unwW P mabi pcs.length 0 σs σt' := by
+  have hpend' := hk _ _ _ _ hrs hraised.1 hpend
+  have hpos : 0 < pcs.length := hpc.pos
+  obtain ⟨hret, e, trs, htr, hsrc, hexc⟩ := hraised.2 _ _ hrs
+  obtain ⟨hR, hout, -⟩ := hrs
+  rw [hres] at hR
+  obtain ⟨hpc', hfunc, hfrs, -, -⟩ := hR
+  have hp0 := pcs_zero hpos h0
+  have hcls : MachEv.ctxWord mabi σt' .excClass ≠ 0 := fun h => by
+    have h1 := hexc.1
+    rw [h, hz] at h1
+    cases h1
+  refine ⟨hret, e, trs, htr, hsrc, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
     by rw [hfunc]; exact hpc, by rw [hpc', hp0], hout,
-    ⟨.inr hload, fun a imm h => (hc0 a imm (by rw [← hp0]; exact h)).trans hret.symm⟩, fun l hl => ?_, hpend', hcls,
+    ⟨.inl hret, fun r v hc => by
+      obtain ⟨rfl, rfl⟩ := hc0 r v hc
+      exact hret⟩, fun l hl => ?_, hpend', hcls,
     ⟨e, hexc, rfl, rfl⟩, by rw [hfrs]; exact hfr⟩
   rw [hp0] at hl
   exact absurd hl (hj0 l)
