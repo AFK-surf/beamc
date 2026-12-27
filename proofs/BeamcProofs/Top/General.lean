@@ -757,7 +757,7 @@ theorem realLift_all : Stmt.realLift := by
 /-- `REFERENCE-F0` at a certified run, under the run's FunT index table and any external table
 (`REFERENCE-F0-RAISE`): every function of the lifter's output is F0 rows `programExt` accepts
 (`RefFunctionNif`: the reference rows, the `-nifs` stub's query rows, the unboxed comparison rows of
-`is_eq_exact`, the list-cell rows `ConsRow` and the type and shape test rows `TestRow`). The argument
+`is_eq_exact`, the list-cell rows `ConsRow`, the type and shape test rows `TestRow` and the map rows `MapRow`). The argument
 reads only the run's beam program, plan and lift, never the linkage;
 the narrow check gives its inputs (`NarrowFacts`, `directTailsLinked_of_lift`,
 `directCallsLinked_of_lift`, `makeFunsLinked_of_lift`, `literalsLinked_of_narrow`). The single source

@@ -68,14 +68,14 @@ def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
 
 /-- **NIFSTART-EMIT**, comparison and test rows: every primitive row a function keeps is the `-nifs` stub's
 query (`CoreToFullSsa.NifStartQuery`: `NifStart` on three operands, no exception edge, one destination
-`boolRep` reads), a comparison with no exception edge (the lift of `is_eq_exact`) or a type, arity or
-tagged-tuple test into one `Bool` (`CoreToFullSsa.TestRow`), `check_narrow`'s
-`refused_instr` (`nif_query_row`, `cmp_row_ok`). -/
+`boolRep` reads), a comparison with no exception edge (the lift of `is_eq_exact`), a type, arity,
+tagged-tuple or map-key test into one `Bool` (`CoreToFullSsa.TestRow`) or a map row
+(`CoreToFullSsa.MapOp`), `check_narrow`'s `refused_instr` (`nif_query_row`, `cmp_row_ok`). -/
 def PrimRows (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
     BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
       CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨ ((∃ k, op = .Cmp k) ∧ exc = none) ∨
-        CoreToFullSsa.TestRow f (.Prim d op args exc)
+        CoreToFullSsa.TestRow f (.Prim d op args exc) ∨ CoreToFullSsa.MapOp op exc
 
 /-- Every comparison row (`Prim Cmp`, the lift of `is_eq_exact`) with no exception edge writes one
 `Bool` value (the narrow build's fail-closed check `cmp_row_ok`). -/
@@ -123,7 +123,7 @@ theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
     cases Result.ok_injective verified
 
 /-- A verified function whose rows are F0 output rows is accepted by the full-form translation: the
-reference translation's rows, the `-nifs` stub's query rows, the comparison rows (`CmpRow`), the switches of at
+reference translation's rows, the `-nifs` stub's query rows, the comparison, test and map rows, the switches of at
 least two cases (`SwitchTerm`), and the `func_info` block's raise of class `error`. -/
 theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
@@ -144,7 +144,7 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
     (prims : ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨ ((∃ k, op = .Cmp k) ∧ exc = none) ∨
-          CoreToFullSsa.TestRow f (.Prim d op args exc))
+          CoreToFullSsa.TestRow f (.Prim d op args exc) ∨ CoreToFullSsa.MapOp op exc)
     (cmps : ∀ b ∈ f.blocks.val, ∀ dsts k args,
       BeamcCore.Opt.ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
       ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool)
@@ -157,11 +157,22 @@ theorem refFunctionNif_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ss
     have emit := (rows b member).1 ins inside
     cases ins
     case Prim d op args exc =>
-      rcases prims b member d op args exc inside with query | ⟨⟨k, rfl⟩, rfl⟩ | test
+      rcases prims b member d op args exc inside with query | ⟨⟨k, rfl⟩, rfl⟩ | test | map
       · exact .inr (.inl query)
       · obtain ⟨dd, hd, ty⟩ := cmps b member d k args inside
         exact .inr (.inr (.inl (by simp [CoreToFullSsa.CmpRow, CoreToFullSsa.boxedFor, hd, ty])))
-      · exact .inr (.inr (.inr (.inr test)))
+      · exact .inr (.inr (.inr (.inr (.inl test))))
+      · refine .inr (.inr (.inr (.inr (.inr (CoreToFullSsa.MapRow.of_op map fun e he => ?_)))))
+        obtain ⟨k, atK⟩ := List.getElem?_of_mem member
+        have kIn := (List.getElem?_eq_some_iff.mp atK).1
+        obtain ⟨j, jIn, atJ⟩ := List.getElem_of_mem inside
+        have hb := (List.getElem?_eq_some_iff.mp atK).2
+        have ok : BeamcProofs.Ssa.ExcOK f (.Prim d op args exc) := by
+          have h := (blocksOk k kIn).2 j (by rw [hb]; exact jIn)
+          simp only [hb, atJ] at h
+          exact h
+        obtain ⟨ht, empty⟩ := ok e he
+        exact ⟨_, List.getElem?_eq_getElem ht, empty⟩
     case MakeCons d head tail => exact .inr (.inr (.inr (.inl trivial)))
     all_goals refine .inl ?_
     all_goals try simp only [LiftF0Compact.F0Emit] at emit
