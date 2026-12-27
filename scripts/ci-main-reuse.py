@@ -176,6 +176,7 @@ CHECK_EXTRA_INPUT_FILES: tuple[str, ...] = (
     "tests/fixtures/data_ops.beam",
     "tests/fixtures/f0/f0.beam",
     "tests/fixtures/proc_ring.beam",
+    "tests/fixtures/stage/cv_cut_send.beam",
     "tests/fixtures/stage/cv_swap.beam",
     "tests/fixtures/stage/cv_yreg.beam",
 )

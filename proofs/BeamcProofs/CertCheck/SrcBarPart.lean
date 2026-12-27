@@ -91,11 +91,9 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
         certcheck_mach.path_check.barrier_key ins = ok (some key) → BeamcProofs.SsaSym.Ext.addSub ins = false →
         (SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
-        (∀ d r, (∀ a b c e, ins ≠ .Send a b c e) → verifierDestinations ins = [d] →
+        (∀ d r, verifierDestinations ins = [d] →
           (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧ bar.results.val = [r]) → Pend psT r.val →
-          ¬ Pend ps' r.val → ValAt ar r.val d.val → pw.val d.val = σ'.frame.regs (slot X.entry d)) ∧
-        ((∃ a b c e, ins = .Send a b c e) → ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar →
-          bar.results.val = [r] → Pend psT r.val → npin r.val ≠ some BeamcProofs.Sim.MachEv.theNonValue)) ∨
+          ¬ Pend ps' r.val → ValAt ar r.val d.val → pw.val d.val = σ'.frame.regs (slot X.entry d))) ∨
         ExcRet X psT ps' ar pw ins σ1 σ')
     -- a path on which the row raised claims the other outcome
     {npin' : Nat → Option (BitVec 64)}

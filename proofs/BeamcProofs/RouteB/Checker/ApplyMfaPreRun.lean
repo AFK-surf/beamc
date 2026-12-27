@@ -262,9 +262,7 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
         rw [hopE]
         unfold BeamcProofs.CertCheck.BarrierRow.IsArith certcheck_mach.path_check.B_TAIL_APPLY mach_verify.segprod.B_ADD
           mach_verify.segprod.B_SUB
-        decide)
-      (fun e => absurd (e.symm.trans hopE) (by
-        unfold certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_TAIL_APPLY; decide)) hb hseen fa nnv
+        decide) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
       (argWord := applyWord P.arch mabi s)
       (fun coh e1 e2 => apply_words A.xr A.hoff hx hri hres nn fa.1 (gr.1.trans grown)

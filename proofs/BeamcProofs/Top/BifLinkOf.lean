@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.RtOutRun
+import BeamcProofs.RouteB.Checker.RtOutSend
 import BeamcProofs.Top.CutCallers
 import BeamcProofs.Top.CutInst
 
@@ -11,6 +12,7 @@ given for the whole program `CutProg.wprog` of an accepted `check_program_cut` o
 * `bifLink_of`, over any environment: `code` and `res`, the propagation code after a direct builtin's and a packed
   resolver's call, from `CutPropCode` (P4), their lengths being among the run's (`CutCallers.UlensOk`); the other
   fields are premises;
+* `sendCode_of`, over any environment: `RtOutSend.SendCode`, the check after each `send`, from `CutPropCode.send_code`;
 * `bifLink_inst`, at the instance `instX86` of a finished encoding: `atoms`, `exports`, `notApply` and `xret0` are
   proved from the run and the loader's premises below.
 
@@ -27,7 +29,9 @@ namespace BeamcProofs.Top.BifLinkOf
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutWalk (SegCalls)
 open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.OwnCheck (not_localCheck_of_checkAt)
 open BeamcProofs.RouteB.Checker.RtOutRun (BifLink)
+open BeamcProofs.RouteB.Checker.RtOutSend (SendCode)
 open BeamcProofs.Sim
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
 open BeamcProofs.Spec FullMachine
@@ -36,7 +40,7 @@ open BeamcProofs.Top.CutCallers (UlensOk)
 open BeamcProofs.Top.CutCtxOf
 open BeamcProofs.Top.CutInst (instEnv linkedX86_inst)
 open BeamcProofs.Top.CutProg
-open BeamcProofs.Top.CutPropCode (bif_code resolver_code)
+open BeamcProofs.Top.CutPropCode (bif_code resolver_code send_code)
 open BeamcProofs.Top.General
 
 variable {World : Type}
@@ -64,6 +68,22 @@ theorem bifLink_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     obtain ⟨-, ops, pcs, h1, h2, h3, h4, h5, h6⟩ := resolver_code rd h L A hop hf
     exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩
   xret0 := xret0
+
+/-- **`SendCode` of an accepted program** on x86-64, over any environment: the producer folds the check after a `send`. -/
+theorem sendCode_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
+    {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Usize} {sigs : Slice (U32 × U32)} {E : CutEnv World}
+    {p : BeamcCore.Opt.ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {D : Nat → CutFnData} {W : Nat → SegCalls} {rd : RunData}
+    (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs = ok (k, opt_verify.VALID))
+    (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) (U : UlensOk E.prog rd.ulens) :
+    SendCode (wprog E p t mach'.functions.val.length D W rd) := by
+  intro g pc n hop
+  obtain ⟨⟨q, l, rfl, K⟩, ops, pcs, h1, h2, h3, h4, r, imm, h5, hv⟩ := send_code (rd := rd) h L A hop
+  refine ⟨not_localCheck_of_checkAt (P := wprog E p t mach'.functions.val.length D W rd) K, ops, pcs,
+    U g ops _ h2 h3.1 h1, h2, h3, h4, fun l' e => ?_, fun a i e => ?_⟩
+  · cases h5.symm.trans e
+  · cases h5.symm.trans e
+    exact hv
 
 /-- **`BifLink` at a finished encoding of a certified run**, under the loader's names. -/
 theorem bifLink_inst {mode : U64} {raw : List (Slice Std.U8)} {wit : BeamcCore.Opt.witness.ProgramWitness}
