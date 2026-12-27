@@ -1224,7 +1224,10 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, 
         return
     a = aw >> 4
     if atoms is None or m >= len(atoms) or f >= len(atoms):
-        stats[(c, "fun-undecided")] += 1
+        # a name outside the linked table is no export's: `undef`. On another answer it is not decided (only a certified
+        # image ends at a builtin so named)
+        undef = tag == "c26" and atoms is not None and fo["rax"] == 0 and exc_error is not None and fo["excClass"] == exc_error and atom_is(fo["excReason"], "undef")
+        stats[(c, tag + "-unlinked-undef" if undef else "fun-undecided")] += 1
         return
     mn, fn = atoms[m], atoms[f]
     raised = exc_error is not None and fo["excClass"] == exc_error
@@ -1297,7 +1300,7 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, 
     # the export's x-entry (`encode/mod.rs` `xentry_symbol`, `beamx__<mod>__<fun>__<arity>`, names
     # `mangle_into`-escaped) or, for a function gdb names by its dotted alias, `beamx.<mod>.<fun>`
     # (gdb shows the dotted alias with each name `mangle_into`-escaped, `beamx.init.get_5fargument`)
-    if not is_xentry(rs, mn, fn, a):
+    if not (is_xentry(rs, mn, fn, a) or unnamed_entry(rs, (m, f, a), exports)):
         fail(label + " export entry", "%s:%s/%d returned %s" % (mn, fn, a, rs or hex(fo["rax"])))
     entry_addr_check(c, tag, label, (m, f, a), fo["rax"], exports, stats, fail)
     if any(v is None for v in fi["x"][:a] + fo["x"][:a]):
@@ -1321,6 +1324,12 @@ def entry_addr_check(c, tag, label, key, rax, exports, stats, fail):
     stats[(c, tag + "-export-addr")] += 1
     if rax != want:
         fail(label + " export entry address", "returned %#x, the image's export row has %#x" % (rax, want))
+
+def unnamed_entry(rs, key, exports):
+    """Is the word returned at no symbol (gdb's answer), as all compiled code of a certified image is, with
+    an address in the image's row for `key` to compare it with? Then `entry_addr_check` alone decides it.
+    Any other image keeps its symbols: there such a word is no x-entry."""
+    return "--certified-image" in sys.argv and rs.startswith("No symbol matches ") and exports is not None and exports.get(key) is not None
 
 def mangle(name):
     """`encode/mod.rs` `mangle_into`: alphanumerics kept, every other byte `_%02x`."""
@@ -1449,7 +1458,7 @@ def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, ex
             # `exportOf = some entry`: the export's own x-entry. Its arguments are C25's, past x15 only
             stats[(c, "c26-packed-export-entry")] += 1
             stats[(c, "c26-packed-export-args-undecided")] += n <= 16
-            if not is_xentry(rs, atoms[m], atoms[f], n):
+            if not (is_xentry(rs, atoms[m], atoms[f], n) or unnamed_entry(rs, (m, f, n), exports)):
                 fail("C26 applyMfaPacked export entry", "%s returned %s" % (mfa, rs or hex(rax)))
             entry_addr_check(c, "c26-packed", "C26 applyMfaPacked", (m, f, n), rax, exports, stats, fail)
         return
@@ -2796,14 +2805,14 @@ def main():
           "a listed export answered undef %d; builtin outside ADMITTED %d), past xMax %d, undecided %d; "
           "rt.ApplyMfa calls %d: badarg %d, undef past xMax %d, admitted builtin %d (raised %d), export entry %d, exportOf = none undef %d "
           "(undecided %d, listed export undef %d), erlang:apply unwrapped (not covered) %d, builtin outside ADMITTED (not covered) %d, "
-          "undecided %d" %
+          "undecided %d, undef by an atom outside the linked table %d" %
           ("" if exports is not None else " [no export table: exportOf = none undecided]",
            cs("c26-packed-none-undef"), cs("c26-packed-none-undecided"), cs("c26-packed-listed-undef"),
            cs("c26-packed-nonadmitted-builtin-row-not-covered"), cs("c26-packed-undef-xmax"), cs("c26-undecided"),
            cs("c26-checked"), cs("c26-badarg"), cs("c26-undef-xmax"), cs("c26-export-builtin"), cs("c26-export-builtin-raised"),
            cs("c26-export-entry"), cs("c26-none-undef"), cs("c26-none-undecided"), cs("c26-export-listed-undef"),
            cs("c26-export-apply-row-not-covered"), cs("c26-export-nonadmitted-builtin-row-not-covered"),
-           stats[("rt.ApplyMfa", "fun-undecided")]))
+           stats[("rt.ApplyMfa", "fun-undecided")], cs("c26-unlinked-undef")))
     print("- C17 / C26 entry returned against the image's own export row: ApplyFun %d, ApplyMfa %d, packed %d; undecided %d" % (
         cs("c17-export-addr"), cs("c26-export-addr"), cs("c26-packed-export-addr"),
         cs("c17-export-addr-undecided") + cs("c26-export-addr-undecided") + cs("c26-packed-export-addr-undecided")))

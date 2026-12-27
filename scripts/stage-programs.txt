@@ -100,6 +100,8 @@ tests/fixtures/stage/cv_tail_apply.changed
 --cut tests/fixtures/stage/cv_admitted.beam
 --cut tests/fixtures/stage/cv_yreg.beam
 --cut crates/beamc-driver/tests/fixtures/eq_exact.beam
+--cut crates/beamc-driver/tests/fixtures/dyn_tail.beam
+--cut crates/beamc-driver/tests/fixtures/dyn_tail_apply.beam
 --cut crates/beamc-bench/tests/fixtures/call_exc.beam
 --cut tests/fixtures/stage/cv_cut_loop.beam
 --cut tests/fixtures/stage/cv_cut_mix.beam
