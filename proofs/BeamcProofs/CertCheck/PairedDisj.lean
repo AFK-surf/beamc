@@ -65,12 +65,14 @@ theorem pair_results_loop_disj {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
           rcases hnode with hh | hn
           · rw [hh] at ho2; cases ho2
           have hnotin : i1 ∉ U ++ v.val := fun hin => by
-            obtain ⟨k0, hk0, hks⟩ := hm i1 hin
-            have := BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hk0
-            rw [hn] at this
-            simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at this
-            subst this
-            exact hni hks
+            rcases hm i1 hin with ⟨j0, hj0⟩ | ⟨k0, hk0, hks⟩
+            · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hj0
+              rw [hn] at this; cases this
+            · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hk0
+              rw [hn] at this
+              simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at this
+              subst this
+              exact hni hks
           dsimp only
           rw [BeamcProofs.Ssa.push_ok _ _ _ hvs2, BeamcProofs.Ssa.push_ok _ _ _ hsn2,
             ← List.append_assoc]
@@ -81,12 +83,13 @@ theorem pair_results_loop_disj {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
             intro e
             exact hnotin (e ▸ hx)
           · rcases List.mem_append.mp ht with ht | ht
-            · obtain ⟨k0, hk0, hks⟩ := hm t ht
-              exact ⟨k0, BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hk0,
-                List.mem_append_left _ hks⟩
+            · rcases hm t ht with ⟨j0, hj0⟩ | ⟨k0, hk0, hks⟩
+              · exact .inl ⟨j0, BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hj0⟩
+              · exact .inr ⟨k0, BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hk0,
+                  List.mem_append_left _ hks⟩
             · simp only [List.mem_singleton] at ht
               subst ht
-              exact ⟨vi, hn, List.mem_append_right _ (List.mem_singleton_self _)⟩
+              exact .inr ⟨vi, hn, List.mem_append_right _ (List.mem_singleton_self _)⟩
     · simp at step
   · rintro ⟨a, sn, v, dp, k⟩ y hI step
     unfold certcheck_mach.path_check.pair_results_loop.body at step
@@ -136,8 +139,61 @@ theorem pair_results_disj {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
           subst hv
           simpa [alloc.vec.Vec.new] using hU
         peel_bind h as defs
+        peel_bind h as b2
+        peel_bind h as ⟨ar0, vs0⟩ with hf
+        have h0 : NInv ar0 seen.val (U ++ vs0.val) := by
+          rw [ite_eq_iff] at hf
+          rcases hf with ⟨-, hf⟩ | ⟨-, hf⟩
+          · peel_bind hf as ⟨i, ar2⟩ with hfr
+            peel_bind hf as vs1 with hpush1
+            ok_inj hf
+            obtain ⟨rfl, rfl⟩ := hf
+            intro ho0
+            unfold ssa_sym.sym.Arena.impl.fresh at hfr
+            peel_bind hfr as i1
+            peel_bind hfr as i2 with hi2
+            rw [BeamcProofs.CertCheck.ArenaFacts.max_nodes_eq] at hi2
+            have hi2' := (Result.ok_injective hi2).symm
+            subst hi2'
+            try dsimp only at hfr
+            split at hfr
+            · ok_inj hfr; obtain ⟨-, rfl⟩ := hfr; cases ho0
+            · peel_bind hfr as id with hid
+              peel_bind hfr as ns with hpush
+              ok_inj hfr; obtain ⟨rfl, rfl⟩ := hfr
+              have hnp : ns.val = ar.nodes.val ++ [.Fresh i1] := by
+                unfold alloc.vec.Vec.push at hpush; dsimp only at hpush
+                split at hpush
+                · rw [← Result.ok_injective hpush]; simp
+                · simp at hpush
+              have hvp : vs1.val = [id] := by
+                unfold alloc.vec.Vec.push at hpush1; dsimp only at hpush1
+                split at hpush1
+                · rw [← Result.ok_injective hpush1]; simp [alloc.vec.Vec.new]
+                · simp at hpush1
+              have eid : id.val = ar.nodes.val.length := by
+                have e := Result.ok_injective hid
+                rw [← e]
+                exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+              obtain ⟨ndU, hmU⟩ := hU ho0
+              have hpre : ar.nodes.val <+: ns.val := ⟨[.Fresh i1], hnp.symm⟩
+              have hnotin : id ∉ U := fun hin => by
+                rcases hmU id hin with ⟨_, h⟩ | ⟨_, h, _⟩
+                · have := (List.getElem?_eq_some_iff.mp h).1; omega
+                · have := (List.getElem?_eq_some_iff.mp h).1; omega
+              rw [hvp]
+              refine ⟨List.nodup_append.mpr ⟨ndU, List.nodup_singleton _, fun x hx y hy e => ?_⟩, fun t ht => ?_⟩
+              · rw [List.mem_singleton] at hy; subst hy; exact hnotin (e ▸ hx)
+              · rcases List.mem_append.mp ht with ht | ht
+                · rcases hmU t ht with ⟨j0, hj0⟩ | ⟨k0, hk0, hks⟩
+                  · exact .inl ⟨j0, BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hj0⟩
+                  · exact .inr ⟨k0, BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hk0, hks⟩
+                · rw [List.mem_singleton] at ht; subst ht
+                  exact .inl ⟨i1, by rw [hnp, eid]; simp⟩
+          · ok_inj hf; obtain ⟨rfl, rfl⟩ := hf
+            simpa [alloc.vec.Vec.new] using hU
         peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
-        have N := pair_results_loop_disj (U := U) hl (by simpa [alloc.vec.Vec.new] using hU)
+        have N := pair_results_loop_disj (U := U) hl h0
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
