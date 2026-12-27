@@ -402,9 +402,11 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     obtain rfl := List.mem_singleton.mp hu
     obtain ⟨k, hk1⟩ :=
       tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ u hbar' hr
-    obtain ⟨_, ⟨v2, hv2, -⟩, -⟩ := pend u.val hp
-    rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2] at hk1
-    simp at hk1
+    rcases pend u.val hp with ⟨j, hj⟩ | ⟨_, ⟨v2, hv2, -⟩, -⟩
+    · rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj] at hk1
+      simp at hk1
+    · rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2] at hk1
+      simp at hk1
   rw [evn]
   refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1,
