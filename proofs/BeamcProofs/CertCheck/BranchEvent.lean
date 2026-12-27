@@ -365,8 +365,9 @@ def ValOf (X : CutCtx World) (c : Nat) (σs : State World) (hv : BeamcProofs.Sim
   SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val (LeftWord hv npin) ∧
     BeamcProofs.CertCheck.PendPin.PendPinned pw.word y.1 psT npin ∧
     -- the value map at the pending results: `PendVal`'s half, from either case of `SrcPart`
-    ((∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0) → ∀ x, Pend psT x → ∃ k,
-      vn x = (pw.val k).map fun v => (valLane v, v)) ∧
+    ((∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0) → ∀ x, Pend psT x →
+      (∃ j, y.1.nodes.val[x]? = some (.Fresh j)) ∨
+        ∃ k, vn x = (pw.val k).map fun v => (valLane v, v)) ∧
     BeamcProofs.CertCheck.VnLane.VnLane vn ∧ NodeFacts y.1 y.2.1 vn
 
 /-- `InvBody`'s own value map and pins satisfy `ValOf`. -/
@@ -383,10 +384,12 @@ theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcPro
   rintro ⟨arS0, psS0, wS0, hs⟩ x hx
   rcases src arS0 psS0 wS0 hs with ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, pv, -⟩ |
     ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, pv, -⟩
-  · obtain ⟨k, -, -, h⟩ := pv x hx
-    exact ⟨k, h⟩
-  · obtain ⟨k, -, -, h⟩ := pv x hx
-    exact ⟨k, h⟩
+  · rcases pv x hx with ⟨j, hj⟩ | ⟨k, -, -, h⟩
+    · exact .inl ⟨j, hj⟩
+    · exact .inr ⟨k, h⟩
+  · rcases pv x hx with ⟨j, hj⟩ | ⟨k, -, -, h⟩
+    · exact .inl ⟨j, hj⟩
+    · exact .inr ⟨k, h⟩
 
 /-- **BRANCH-FACTS at a branch event** (B, Fable 12-22): the new state's tag and size facts are true where the
 literal is, asked of the walk's own valuations only: over the machine's zones `Zn`, at `InvBody`'s value map and
