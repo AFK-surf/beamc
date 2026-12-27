@@ -285,22 +285,22 @@ theorem jcc_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.Prod} {mf :
     kr_auto
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) keeps the resolver record. -/
+/-- **`apply_tail`** (`CallRt ApplyMfa`/`ApplyFun` before a tail jump) keeps the resolver record. -/
 theorem apply_mfa_tail_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.Prod}
     {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (r, p', ar', first', prev')) :
     Kr T pos0 p p' := by
-  unfold mach_verify.segprod.apply_mfa_tail at h
+  unfold mach_verify.segprod.apply_tail at h
   kr_auto
 
-/-- **`apply_mfa_call`** (`CallRt ApplyMfa` before a `CallInd`) keeps `last_callind` and may record its own position. -/
+/-- **`apply_call`** (`CallRt ApplyMfa`/`ApplyFun` before a `CallInd`) keeps `last_callind` and may record its own position. -/
 theorem apply_mfa_call_kr {T : Prop} (ht : T) {p p' : mach_verify.segprod.Prod}
     {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok (r, p', ar')) : Kr T pos p p' := by
+    (h : mach_verify.segprod.apply_call p mf ar pos s op lead = ok (r, p', ar')) : Kr T pos p p' := by
   rcases apply_mfa_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, -, rfl⟩
   · exact Kr.refl _
   · exact Kr.resolvedPos _ _ ht
@@ -519,9 +519,10 @@ theorem one_op_kr_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
-      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr (x0 = .ApplyMfa) pos p p' := by
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr (x0 = .ApplyMfa ∨ x0 = .ApplyFun) pos p p' := by
   cases x0 with
-  | ApplyMfa => exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_kr h.2) fun h => apply_mfa_call_kr rfl h.2.1
+  | ApplyMfa => exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_kr h.2) fun h => apply_mfa_call_kr (.inl rfl) h.2.1
+  | ApplyFun => exact (one_op_applyFun h).1.elim (fun h => apply_mfa_tail_kr h.2) fun h => apply_mfa_call_kr (.inr rfl) h.2.1
   | _ =>
     unfold mach_verify.segprod.one_op at h
     simp only at h
@@ -743,10 +744,11 @@ theorem one_op_kr_FloatCmp {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : Be
   simp only at h
   kr_auto
 
-/-- A resolver's call: of the packed resolver's thunk, or `CallRt ApplyMfa` (`E2.ResOp`). -/
+/-- A resolver's call: of the packed resolver's thunk, `CallRt ApplyMfa`, or `CallRt ApplyFun` (`E2.ResOp`). -/
 def ResCall (op : beamc_core.mach.MachOp) : Prop :=
   (∃ func k, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func ∧ op = .CallFunc func k) ∨
-    ∃ k, op = .CallRt .ApplyMfa k
+    (∃ k, op = .CallRt .ApplyMfa k) ∨
+    ∃ k, op = .CallRt .ApplyFun k
 
 /-- **`one_op` keeps the resolver record** at every op but a `CallInd`; a resolver's call may set `resolver_pos` to its
 own position. -/
@@ -777,7 +779,9 @@ theorem one_op_kr {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
   · exact one_op_kr_Jcc h
   · exact one_op_kr_DivRem h
   · exact (one_op_kr_CallFunc h).imp fun ht => .inl ⟨_, _, ht, rfl⟩
-  · exact (one_op_kr_CallRt h).imp fun e => .inr ⟨_, congrArg (beamc_core.mach.MachOp.CallRt · _) e⟩
+  · exact (one_op_kr_CallRt h).imp fun e =>
+      e.elim (fun e => .inr (.inl ⟨_, congrArg (beamc_core.mach.MachOp.CallRt · _) e⟩))
+        (fun e => .inr (.inr ⟨_, congrArg (beamc_core.mach.MachOp.CallRt · _) e⟩))
   · exact one_op_kr_TailJmpFunc h
   · exact one_op_kr_GrowStack h
   · exact one_op_kr_FrameEnter h

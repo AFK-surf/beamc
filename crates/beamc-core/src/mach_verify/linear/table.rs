@@ -648,7 +648,8 @@ pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
     RtEntry { key: NativeThunk::MakeFun, kind: RtKind::Resolver, footprint: 0, collects: true,
         ctx_writes: 0, suspends: false, may_exit: true, admitted: true, fetch_local: true,
         args: 3, results: 1, result: RtResult::Fresh, writes_heap: true, fail_sentinel: None, barrier: BAR_MAKE_FUN },
-    RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: 0, collects: true,
+    // An export fun runs what `ApplyMfa` does, builtins included: `FP_WORLD`.
+    RtEntry { key: NativeThunk::ApplyFun, kind: RtKind::Resolver, footprint: FP_WORLD, collects: true,
         ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
         args: 2, results: 1, result: RtResult::Resolver, writes_heap: true, fail_sentinel: Some(0), barrier: BAR_CALL_FUN },
     // The shared primitive thunk (`beamrt_prim` -> `prim_impl`, `beamrt/src/prim.rs:1676-1718`;
