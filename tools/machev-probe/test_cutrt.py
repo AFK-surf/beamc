@@ -84,6 +84,30 @@ for name, program, text, want in CMPS + [("a program without comparisons", "cutr
     got = cutrt.cmps_not_decided(program, text or "", collections.Counter({} if text is None else {"rt.BifCmp": 4}))
     if len(got) != want:
         print("FAIL C29, %s: %r, not %d" % (name, got, want)); bad += 1
+# C26's line, check.py's words, of the dynamic calls
+DYN = ("- C26 applyMfa undef / terms (U-RT-APPLYMFA-TERMS): packed exportOf = none answered undef 0 (no export table: undef class only 0; "
+       "a listed export answered undef 0; builtin outside ADMITTED 2), past xMax 0, undecided 0; "
+       "rt.ApplyMfa calls %d: badarg %d, undef past xMax %d, admitted builtin %d (raised %d), export entry %d, exportOf = none undef %d "
+       "(undecided %d, listed export undef %d), erlang:apply unwrapped (not covered) %d, builtin outside ADMITTED (not covered) %d, "
+       "undecided %d, undef by an atom outside the linked table %d\n")
+SAID = cutrt.DYN_GATED["cutdynname"]
+DYNS = [("decided", "cutdyn", DYN % (5, 0, 0, 2, 0, 3, 0, 0, 0, 0, 0, 0, 0), 5, 5, "", 0), ("no line", "cutdyn", "", 5, 5, "", 1),
+        *(("column %d" % i, "cutdyn", DYN % tuple(9 if j == i else v for j, v in enumerate((5, 0, 0, 2, 0, 3, 0, 0, 0, 0, 0, 0, 0))), 5, 5, "", 1) for i in range(13)),
+        ("a call that did not return", "cutdyn", DYN % (4, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0), 5, 4, "", 3),
+        ("badarg", "cutdynbad", DYN % (1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), 1, 1, "", 0),
+        ("undef", "cutdynundef", DYN % (1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0), 1, 1, "", 0),
+        ("a builtin that raises", "cutdynexit", DYN % (1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0), 1, 1, "", 0),
+        ("an unlinked name", "cutdynnone", DYN % (1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1), 1, 1, "", 0),
+        ("an unlinked name, another answer", "cutdynnone", DYN % (1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0), 1, 1, "", 2),
+        ("the instance ended at the call", "cutdynname", "", 1, 0, SAID, 0), ("it ended elsewhere", "cutdynname", "", 1, 0, "", 1),
+        ("it did not end", "cutdynname", DYN % (1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1), 1, 1, "", 4),
+        ("a program not listed", "cutrows", "", 1, 1, "", 1), ("a program without dynamic calls", "cutrows", "", 0, 0, "", 0)]
+for name, program, text, made, returned, said, want in DYNS:
+    with tempfile.NamedTemporaryFile("w") as log:
+        log.write(said); log.flush()
+        got = cutrt.applies_not_decided(program, text, collections.Counter({"rt.ApplyMfa": made}), collections.Counter({"rt.ApplyMfa": returned}), log.name)
+    if len(got) != want:
+        print("FAIL C26, %s: %r, not %d" % (name, got, want)); bad += 1
 # C18's and C21's lines of GcAlloc, check.py's words: (slots, registers, moved, undecided, truncated), (calls, undecided, truncated, incomplete)
 GC = ("- C21 rt.GcAlloc at its calls that collected: stack slots %d, registers %d; at all its calls: moved %d, undecided %d, truncated %d\n"
       "- C18 rt.GcAlloc         calls %d  stack words compared 90  root-slot writes 4 (in 1 calls)  undecided %d  truncated %d  chain-incomplete %d  red 0\n"
@@ -167,5 +191,5 @@ names = [k for c in ("C16", "C17") for k in check.OBSERVED[c][1]] + ["c17-none-u
 for k in names:
     if not cutrt.NOT_DECIDED.search(k):
         print("FAIL: %s is not read as not decided" % k); bad += 1
-print("test_cutrt: %d cases" % (len(CASES) + 14 + len(CMPS) + len(GCS) + 2 + len(OUT) + 1 + len(ENDS) * len(ROWS) + len(SUMMARY) + len(names)))
+print("test_cutrt: %d cases" % (len(CASES) + 14 + len(CMPS) + len(DYNS) + len(GCS) + 2 + len(OUT) + 1 + len(ENDS) * len(ROWS) + len(SUMMARY) + len(names)))
 sys.exit(1 if bad else 0)

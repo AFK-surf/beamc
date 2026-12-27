@@ -2142,8 +2142,8 @@ def entryOf : Callee → Option RtEntry
   | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true, false⟩
   -- R-RT-ApplyMfa (K2 #1773): the dynamic `M:F(Args)`, the same resolver as `ApplyMfaPacked`
   -- (whose thunk tail-jumps into it), so its columns; kind `resolver` (`sel_dyn_call` /
-  -- `sel_dyn_tail`); not admitted.
-  | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, false⟩
+  -- `sel_dyn_tail`).
+  | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, true⟩
   | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, true⟩
   -- R-RT-BifAdd/Sub: `+` and `-` on any two terms; not admitted.
   | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, false⟩

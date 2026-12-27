@@ -15,7 +15,7 @@ Run 51777054817 (2026-12-25), on main `d4d0fd288`; the lines of `cutcmp`: run 51
 `e6cbd4594` with `BifCmp` admitted (#2406); the lines of `cutord`: run 52010362012 (2026-12-26), on the change that admits
 `is_lt` and `is_ge` (#2429); the lines of `cutalloc`, `cutyield` and `cutint`: run 52016344428 (2026-12-26), on the change that
 admits `call_ext` (`8deb9a23a`). The `cuthd`
-lines: run 52019604831, 12-26. Calls are the ones compiled code makes.
+lines: run 52019604831, 12-26; the `ApplyMfa` lines and those of the `cutdyn` programs: run 52042813331, 12-27. Calls are the ones compiled code makes.
 
 | entry | strict | `--cut-switch` | program |
 |---|---|---|---|
@@ -42,13 +42,20 @@ lines: run 52019604831, 12-26. Calls are the ones compiled code makes.
 | `ApplyMfaPacked` | refused | 1, 0 | `cutrows`, `cutalloc`, `cutyield`, `cutint` (`erlang:halt/2`), each |
 | `ApplyMfaPacked` | refused | 6, 5 | `cutcmp` (`erlang:get_module_info/2` 5 times, `erlang:halt/2`) |
 | `ApplyMfaPacked` | refused | 3, 2 | `cutord` (the same: twice, `erlang:halt/2`) |
+| `ApplyMfaPacked` | refused | 1, 1 | `cutdynname`, `cutdynnone` (`erlang:get_module_info/2`), each |
+| `ApplyMfa` | refused | 5, 5 | `cutdyn` (3 exports with 0, 1 and 4 arguments; `erlang:display/1`, `erlang:get_module_info/1`) |
+| `ApplyMfa` | refused | 1, 1 | `cutdynbad` (the module is `[]`: `badarg`) |
+| `ApplyMfa` | refused | 1, 1 | `cutdynundef` (a function that is no export and no builtin: `undef`) |
+| `ApplyMfa` | refused | 1, 1 | `cutdynexit` (`erlang:exit/1`, raising to a frame) |
+| `ApplyMfa` | refused | 1, 1 | `cutdynnone` (a name outside the linked atom table, no builtin's: `undef`) |
+| `ApplyMfa` | refused | 1, 0 | `cutdynname` (a name outside the linked atom table, `whereis`: the instance ends) |
 | `BifCmp` | refused | 3, 3 | `cutcmp` (`=:=`) |
 | `BifCmp` | refused | 6, 6 | `cutord` (`<` 3 times, `>=` 3 times) |
 
 0 failed clauses. What is judged at a return: C1, C2, C4, C5 (SP, ctx, saved registers), C20, C22, C24, C27, C31, C33, and A1
 (no exit pending); at `GcAlloc`, `Yield` and the two builtin thunks also C18 (the stack outside the root slots) and C36; at
 `GrowStack`, `Raise` and `BifCmp` C28 (the heap is as it was); at `BifCmp` C29 (the answer); at the builtin thunks C35 and,
-for the result, C9 and C11.
+for the result, C9 and C11; at `ApplyMfa` C18 and the answer, C26.
 
 **A builtin that returns into compiled code** is what `--cut-switch` adds. In `cutret`, `cutheap` and `cutdeep` a small function
 ends in it and is called from a frame, which holds a value in every call but the first of the last two. In `cutyield` and
@@ -128,6 +135,21 @@ One thing is **not measured on a certified image**:
   (`reflection_etf::allowed`). Two maps, flat and hashed, equal and not, are compared on the production build's image only
   (`sfrows`, `run.sh`).
 
+**What `ApplyMfa` is measured on.** Only a tail call `M:F(Args)` is built, and none with two or three arguments (`segprod.rs`,
+`apply_mfa_tail`: that may be `erlang:apply`, of which the model has no step) or more than 16. C26 compared the answer of all 9 calls that returned:
+an export's x-entry 3 times, `beamc_xret` twice, an exception 4 times. A certified image keeps no symbol for compiled code, so the
+x-entry is decided by its address in the image's own export table alone; the arguments in the x registers were unchanged. The
+resolver reads that same table, so C26 cannot see a row that names the wrong function. `cutdyn` matches the result of each export
+call before it makes the next call, so an unexpected result changes the counts `DYN_ANSWERS` asks for; the proof has
+`Top/ExportsAgree.lean` (APPLY-CALLEE-AGREE). A name
+that only a module attribute holds is not in the linked atom table, and the model has no name for it: it says `undef`. beamrt knows
+the name and would run the builtin; a certified image ends there instead (`bif::gate_by_name`), which `cutdynname` shows for
+`erlang:whereis/1`, a builtin that is admitted (`fail-stop: certified image: builtin erlang:whereis/1 is not admitted`). An answer other than the ones a program is there for (`cutrt.py`, `DYN_ANSWERS`), one C26 leaves
+undecided or does not cover, or another end than that line, makes the program not measured (exit 2). **Not measured on a certified
+image**: a collection in the call (none ran in these, so C21 moved nothing), a builtin that yields part-way called this
+way, and a builtin whose name is in the linked atom table but which is not admitted (the image is to end at `bif::gate_by_name`,
+R-RT-BIF-GATE; `cutdynname` is the case of a name that is not in the table).
+
 ## What no image calls
 
 | entry | the build refuses a function that needs it for |
@@ -135,7 +157,8 @@ One thing is **not measured on a certified image**:
 | `GcAlloc` | strict only: `linear_check` refuses a function that allocates. With `--cut-switch` the build accepts one (`crates/beamc-bench/tests/cut_gc_alloc.rs`); `cutalloc.erl` calls it |
 | `MakeFun` | on that run, the relocation, and an instruction outside the allowlist (`narrow:instr`). Since then both are admitted; see below |
 | `BifAdd`, `BifSub` | a relocation to the entry's thunk that the machine model does not have (`unmodeled_relocs`). With `--cut-switch` the selection check accepts the function itself |
-| `ApplyFun`, `ApplyMfa`, `BifMul`, `RecvPeek`, `RecvNext`, `RecvWait`, `RecvRemove`, `Prim`, `BsStartMatch`, `BsMatch` | the relocation, and with `--cut-switch` no certificate for the call (`no-cert:op:CallRt`) |
+| `ApplyMfa` | strict only: `linear_check` refuses each `cutdyn` program (`CallDirect`, `CallBif`) |
+| `ApplyFun`, `BifMul`, `RecvPeek`, `RecvNext`, `RecvWait`, `RecvRemove`, `Prim`, `BsStartMatch`, `BsMatch` | the relocation, and with `--cut-switch` no certificate for the call (`no-cert:op:CallRt`) |
 | `Send`, `FlatMapPut1`, `FlatMapGet1` | the relocation, and with `--cut-switch` no certificate (`check_mach:END`, `native-thunk`) |
 | `BifDiv`, `BifRem` | nothing: no instruction of the compiler calls them (`div` and `rem` go through `CallBifDirect`) |
 | `BifCmp` | strict only: `linear_check` refuses `cutcmp.erl` and `cutord.erl` (`CallDirect`), and a function that compares by itself (`Prim`) |
