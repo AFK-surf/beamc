@@ -171,6 +171,10 @@ E2E_CASES = [
         invocations=(Invocation(("foo", "bar baz")),)),
     e2e("e2e_persistent_term_get_raises_badarg_for_absent_key", "persistent_term_missing_key"),
     e2e("e2e_cmp_thunk_matches_otp_across_all_boundaries", "e2e_cmp_thunk"),
+    e2e("e2e_user_io_stack_exhaustion_ends_only_the_io_server", "e2e_user_io_stack",
+        modes=("normal", "reds", "stack", "min-budget", "cps")),
+    e2e("e2e_stack_exhaustion_is_uncatchable_system_limit", "e2e_wasm_stack_exhaust",
+        modes=("normal", "reds", "min-budget", "cps")),
 ]
 
 for test, module, inputs in [
@@ -257,8 +261,6 @@ CLBG_CASES += [
 SKIPS = {
     "e2e_beamrt": {
         "e2e_check_io_reports_the_inherited_file_descriptor_limit": "OS RLIMIT_NOFILE",
-        "e2e_user_io_stack_exhaustion_ends_only_the_io_server": (
-            "native stack reservation and GrowStack (R-GROW); Wasm runs on stack chunks in linear memory"),
         "e2e_user_io_restarted_user_refuses_input": (
             "OS stdin pipe written while the program runs; the Wasm user server has no stdin port"),
         "e2e_executable_arguments_precede_linked_init_server_calls": "on-disk OTP release and ERTS bindir",

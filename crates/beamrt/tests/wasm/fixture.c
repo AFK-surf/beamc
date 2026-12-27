@@ -97,7 +97,7 @@ enum Size {
 
 static int scenario = 6;
 static u32 phase, failure_line, boot_calls, tail_calls, deep_links;
-static Term owner, port_id, victim, sleeping;
+static Term owner, port_id, victim, sleeping, overflow_child;
 static u32 tail_limit, tail_parent_sp, tagged_before, raw_before, match_before;
 
 #define CHECK(test) do { \
@@ -643,6 +643,13 @@ static NOINLINE int deep_down(Context *ctx, u32 sp, Term remaining) {
 }
 
 static int die(Context *ctx, u32 sp) {
+    if (xregs(ctx)[0] == ATOM(SYSTEM_LIMIT)) {
+        publish(ctx, sp, SITE_ROOT);
+        CHECK(beamrt_wasm_stack_grow(ctx, sp, 128U << 20, cross_link) == 0);
+        CHECK(*word(ctx, CTX_OFF_EXC_CLASS) == 0);
+        CHECK(frame(sp)->site == SITE_ROOT);
+        return EXEC_SUSPENDED;
+    }
     CHECK(xregs(ctx)[0] == owner);
     sp = push(ctx, sp, LARGE_FRAME);
     save(ctx, sp, S_KILL, unexpected_resume);
@@ -677,7 +684,7 @@ static int hibernate_child(Context *ctx, u32 sp) {
 
 static int shutdown_mail(Context *ctx, u32 sp, Term value) {
     CHECK(value == 0);
-    enum { SLEEP_READY = 1, VICTIM_READY = 2, WOKE = 4, DOWN = 8 };
+    enum { SLEEP_READY = 1, VICTIM_READY = 2, WOKE = 4, DOWN = 8, OVERFLOW_DOWN = 16, TRIGGERED = 32 };
     for (;;) {
         Term message = beamrt_recv_peek(ctx);
         if (message == TERM_THE_NON_VALUE) {
@@ -700,15 +707,23 @@ static int shutdown_mail(Context *ctx, u32 sp, Term value) {
         } else {
             const Term *notification = elements(message, 5);
             CHECK(notification[0] == ATOM(DOWN) && notification[2] == ATOM(PROCESS));
-            CHECK(notification[3] == victim && notification[4] == ATOM(KILLED));
-            phase |= DOWN;
+            if (notification[3] == overflow_child) {
+                CHECK(notification[4] == ATOM(SYSTEM_LIMIT));
+                phase |= OVERFLOW_DOWN;
+            } else {
+                CHECK(notification[3] == victim && notification[4] == ATOM(KILLED));
+                phase |= DOWN;
+            }
         }
         CHECK(phase != previous);
-        if (phase == (SLEEP_READY | VICTIM_READY)) {
+        if ((phase & (SLEEP_READY | VICTIM_READY)) == (SLEEP_READY | VICTIM_READY)
+            && !(phase & TRIGGERED)) {
+            phase |= TRIGGERED;
             (void)bif(ctx, A_MONITOR, (Term[]){ ATOM(PROCESS), victim }, 2);
             CHECK(bif(ctx, A_EXIT, (Term[]){ victim, ATOM(KILL) }, 2) == ATOM(TRUE));
             CHECK(beamrt_send(ctx, sleeping, ATOM(READY), 0) == ATOM(READY));
-        } else if (phase == (SLEEP_READY | VICTIM_READY | WOKE | DOWN)) {
+        }
+        if (phase == (SLEEP_READY | VICTIM_READY | TRIGGERED | WOKE | DOWN | OVERFLOW_DOWN)) {
             MUSTTAIL return done(ctx, sp + SMALL_FRAME, ATOM(OK));
         }
     }
@@ -718,6 +733,9 @@ static int deep_done(Context *ctx, u32 sp, Term count) {
     CHECK(count == 4096 && deep_links > 2);
     save(ctx, sp, S_SHUTDOWN, shutdown_mail);
     reserve(ctx, 2);
+    overflow_child = spawn(ctx, ATOM(DIE), cons(ctx, ATOM(SYSTEM_LIMIT), TERM_NIL), TERM_NIL);
+    (void)bif(ctx, A_MONITOR, (Term[]){ ATOM(PROCESS), overflow_child }, 2);
+    reserve(ctx, 2);
     sleeping = spawn(ctx, ATOM(HIBERNATE_CHILD), cons(ctx, owner, TERM_NIL), TERM_NIL);
     reserve(ctx, 2);
     victim = spawn(ctx, ATOM(DIE), cons(ctx, owner, TERM_NIL), TERM_NIL);
@@ -726,15 +744,6 @@ static int deep_done(Context *ctx, u32 sp, Term count) {
 
 static int scenario_lifecycle(Context *ctx, u32 sp) {
     owner = *word(ctx, CTX_OFF_PID);
-
-    // A failed growth leaves the existing root readable.
-    publish(ctx, sp, SITE_ROOT);
-    CHECK(beamrt_wasm_stack_grow(ctx, sp, 128U << 20, cross_link) == 0);
-    CHECK(*word(ctx, CTX_OFF_EXC_CLASS) == EXC_ERROR);
-    CHECK(*word(ctx, CTX_OFF_EXC_REASON) == ATOM(SYSTEM_LIMIT));
-    CHECK(frame(sp)->site == SITE_ROOT);
-    *word(ctx, CTX_OFF_EXC_CLASS) = 0;
-    *word(ctx, CTX_OFF_EXC_REASON) = TERM_NIL;
 
     // Force an empty chunk replacement before the deep non-tail recursion.
     u32 first = push(ctx, sp, LARGE_FRAME);

@@ -1,7 +1,9 @@
 //! Downward-growing, non-moving BEAM frames in Wasm linear memory.
 
-use crate::bif::Exc;
-use crate::process::{from_ctx, Process, ProcessCtx};
+use crate::heap::OwnedTerm;
+use crate::process::{from_ctx, PendingExit, Process, ProcessCtx};
+use crate::{scheduler, Eterm};
+use beamc_core::abi;
 use beamc_wasm_abi::{ChunkLink, FrameHeader, SITE_CHUNK_LINK, SITE_ROOT};
 use core::alloc::Layout;
 use core::mem::{align_of, size_of};
@@ -253,7 +255,8 @@ pub(crate) fn bind_root(p: &mut Process, continuation: u32) -> u32 {
 }
 
 /// The compiler calls this before writing a frame that does not fit. Zero
-/// reports system_limit, leaving the previous stack and walk anchor valid.
+/// ends the process with system_limit (no catchable exception), leaving the
+/// previous stack and walk anchor valid.
 #[no_mangle]
 pub unsafe extern "C" fn beamrt_wasm_stack_grow(
     ctx: *mut ProcessCtx,
@@ -287,7 +290,16 @@ fn grow(p: &mut Process, sp: u32, need: u32, link_cont: u32, replace_empty: bool
             new_sp as u32
         }
         None => {
-            crate::exports::fail(p, Exc::system_limit());
+            if p.stack
+                .as_ref()
+                .is_some_and(|s| s.contains_frame(sp as usize))
+            {
+                p.ctx.set_saved_sp(sp as usize);
+            }
+            p.pending_exit = PendingExit::Some(OwnedTerm::immediate(Eterm::from_atom(
+                abi::ATOM_SYSTEM_LIMIT,
+            )));
+            scheduler::mark_exit(p);
             0
         }
     }

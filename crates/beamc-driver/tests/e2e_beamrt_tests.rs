@@ -1697,6 +1697,26 @@ fn e2e_user_io_stack_exhaustion_ends_only_the_io_server() {
     );
 }
 
+/// Stack exhaustion cannot be caught by `try ... catch` or legacy `catch` on native or Wasm:
+/// only the overflowing process ends with `system_limit`, and the instance continues (#1770).
+#[test]
+fn e2e_stack_exhaustion_is_uncatchable_system_limit() {
+    let exe = build_exe(
+        "e2e_wasm_stack_exhaust",
+        &[e2e_fixture("e2e_wasm_stack_exhaust.beam")],
+        "e2e_wasm_stack_exhaust",
+        true,
+    );
+    assert_eq!(
+        lines(&run_exe(&exe, &[])),
+        [
+            "{try_down,system_limit}",
+            "{catch_down,system_limit}",
+            "after_overflow",
+        ]
+    );
+}
+
 /// The restarted `user` refuses input, as in OTP 29.1.2, where `user_drv` keeps the old server as
 /// its current group and answers reads from any other `{error, enotsup}` (`user_drv.erl:496-504`).
 /// The old server reads `first`, is killed; the test then writes `second` and closes stdin.

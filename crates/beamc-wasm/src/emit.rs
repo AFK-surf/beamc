@@ -2322,18 +2322,15 @@ impl Emitter<'_, '_> {
         b.tee(temp);
         b.byte(0x45);
         b.open(0x04);
+        // On failure `grow` has marked the process to exit with `system_limit`;
+        // return suspended straight to the driver without running catch handlers.
         if direct {
             b.failure_values(&self.f.ret_types);
-            b.const_i64(direct::EXCEPTION);
-            b.byte(0x0f);
+            b.const_i64(direct::SUSPENDED);
         } else {
-            b.get(CTX);
-            b.get(SP);
-            b.failure_values(&self.f.ret_types);
-            b.get(SP);
-            b.load(I32, CONT);
-            b.return_call_indirect(self.plan.returns.sig);
+            b.const_i32(EXEC_SUSPENDED as u32);
         }
+        b.byte(0x0f);
         b.byte(0x0b);
         if direct {
             self.global.boundary.sync_in(b, direct::ST);
