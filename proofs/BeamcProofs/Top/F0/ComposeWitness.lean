@@ -74,7 +74,7 @@ def iF0 : MachEvInst where
 theorem progOfImage_r (W : Type) :
     ProgOfImage Arch.x86 objF0 noLiterals bootRetBV progR (tblF0 W) :=
   let h := progOfImage_f0 W
-  ⟨h.table, h.stackRoots, h.frameSize, h.csrMask, h.walked, h.atomName, h.atomCount, h.bifFirst, h.literals,
+  ⟨h.table, h.stackRoots, h.frameSize, h.csrMask, h.walked, h.safepoint, h.atomName, h.atomCount, h.bifFirst, h.literals,
     h.entryRet,
     h.funcCount, h.funcAt, h.modAtom, h.funIndexAt, h.bifOfKey, h.xret⟩
 

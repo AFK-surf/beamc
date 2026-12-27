@@ -674,7 +674,8 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       VerifyLocalX86.encAddr out addrs g k := fun g k => by
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (encAddr_lt out addrs g k)
   refine
-    { table := ?_, stackRoots := ?_, frameSize := ?_, csrMask := ?_, walked := ?_, atomName := ?_,
+    { table := ?_, stackRoots := ?_, frameSize := ?_, csrMask := ?_, walked := ?_,
+      safepoint := fun _ _ h => machStackRoots_safepoint (mach := st.mach) rfl h, atomName := ?_,
       atomCount := ?_, bifFirst := ?_,
       literals := rfl,
       entryRet := rfl, funcCount := ?_, funcAt := ?_, modAtom := ?_, bifOfKey := hbif,
