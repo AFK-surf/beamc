@@ -243,7 +243,7 @@ theorem makeFun_lands
     (by intros; simp)⟩, ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩, ?_, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
-    exact ⟨_, rfl, fun _ _ _ _ h => by cases h⟩
+    exact ⟨_, rfl⟩
   · simp [State.withRegs, RegFile.write]
 
 end Source
@@ -312,8 +312,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       (by
         rw [hopE.trans six]
         unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
-        decide)
-      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six))) H.body seenA H.facts H.noNew
+        decide) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
@@ -565,7 +564,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     rw [← hk0]
     exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
   have named : n0 ≠ opt_verify.seg.NONE := by
-    rcases (cs.run.rowRoots g cl.pos.val _ hcal coll).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
+    rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
     · cases h.symm.trans hopP
     · cases h.symm.trans hopP
     · cases Option.some.inj (h.symm.trans hopP)
@@ -588,7 +587,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, resTy, -⟩ :=
       makeFun_pair R0 S hg G H hcop hr M al8
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
-      (Nat.le_of_lt hlt) hin' trav' coll cb (.inl ⟨_, hv⟩) resTy
+      (Nat.le_of_lt hlt) hin' trav' cb (cb.rootsMove coll) (.inl ⟨_, hv⟩) resTy
     refine ⟨T, fun bar hbar => ?_⟩
     rw [seen_back H.hs (F.table.inv ci H.hs) (F.table.noErr ci H.hs) (F.fwd ci H.hs) H.iter H.event H.call ops T.1.pc]
     exact held_core R0 S hg H ha BS rfl hbar

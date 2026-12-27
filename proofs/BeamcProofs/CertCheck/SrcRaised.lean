@@ -400,7 +400,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     | false =>
     simp only at hq hn at1 logZ curZ preZ okZ'
     obtain ⟨blk, ins, uses, argsv, ara, hb, hins, -, hsy, -, -, -, s3, arb, hsym, -, -, key, psp, arp,
-      rr, w1p, psq, arc, hkey, hpb, novp, -, hexc, hbind⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
+      rr, w1p, psq, arc, hkey, hpb, novp, -, hexc, -, hbA, -⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
         (fun e => by rw [e] at hq; omega)
     rw [h2.hbu, h2.hsb] at hb
     cases hb
@@ -414,8 +414,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     have hins' := hins
     rw [hse, hke, hi1] at hins'
     obtain rfl := Option.some.inj hins'
-    rcases hexc with ⟨⟨_, _, _, _, hsend⟩, -⟩ | ⟨handler, hexit, hex⟩
-    · cases hsend
+    obtain ⟨handler, hexit, hex⟩ := hexc
     rw [callBif_sym_exit hsym] at hexit
     have hh : handler = t := by
       unfold certcheck_mach.path_check.exit_block at hexit
@@ -430,9 +429,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     have bdc : (absArena arc).length < NONE := by
       obtain ⟨nov1', bd1, -⟩ := okZ'
       have bd1' : (absArena ar1).length + 4 < NONE := bd1
-      cases hbind with
-      | results _ _ e => subst e; omega
-      | send he _ _ _ _ _ => cases he
+      subst hbA
+      omega
     have pz : arz.nodes.val <+: arc.nodes.val := ext_prefix (F.2 novc bdc)
     obtain ⟨nb1, held⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb
     obtain ⟨bar1, hbar1, hrr, -, -⟩ := pair_barrier_shape hpb

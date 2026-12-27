@@ -504,7 +504,8 @@ theorem entry_row_at (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
     (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal) (next : (P.tbl.row cal).resumes = .next)
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t')
     {eC : Nat → BitVec 64} (homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog t r = eC r)
-    (reg : (P.tbl.row cal).collects = false → ∀ r ∈ Arch.x86.csrs, RegHome Arch.x86 P.prog t r)
+    (keep : (P.tbl.row cal).collects = false → ∀ r ∈ Arch.x86.csrs,
+      homeCsr Arch.x86 P.prog t' r = homeCsr Arch.x86 P.prog t r)
     {ks : List (Kont World)} (top : ∀ kt ∈ ks.head?, SiteOk P.arch abiReal P.prog kt.call ∧
       Kept P.arch abiReal P.prog kt.call t) (ent : EntryCsr P abiReal eC ks t) :
     EntryCsr P abiReal (homeCsr P.arch P.prog t') ks t' := by
@@ -513,7 +514,7 @@ theorem entry_row_at (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
   · rw [x86] at sat homes
     refine entryCsr_congr (fun r hr => ?_) fc ?_ (fun kt hkt => ?_) ent
     · rw [x86] at hr ⊢
-      rw [homeCsr_nc sat hc next hr (reg hc r hr)]
+      rw [keep hc r hr]
       exact homes r hr
     · rw [x86]
       exact sat.viewLe_of_nc hc fun _ => here.extra
@@ -551,11 +552,12 @@ theorem entry_inline (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
     (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal) (next : (P.tbl.row cal).resumes = .next)
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t')
     {eC : Nat → BitVec 64} (homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog t r = eC r)
-    (reg : (P.tbl.row cal).collects = false → ∀ r ∈ Arch.x86.csrs, RegHome Arch.x86 P.prog t r)
+    (keep : (P.tbl.row cal).collects = false → ∀ r ∈ Arch.x86.csrs,
+      homeCsr Arch.x86 P.prog t' r = homeCsr Arch.x86 P.prog t r)
     {ks : List (Kont World)} {σs : State World} (stack : CalleeRun.StackK P abiReal R row
       (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog) ks σs t0) (ent : EntryCsr P abiReal eC ks t0) :
     EntryCsr P abiReal (homeCsr P.arch P.prog t') ks t' := by
-  refine entry_row_at S x86 cs here hcal next sat homes reg (fun kt hkt => ?_) ?_
+  refine entry_row_at S x86 cs here hcal next sat homes keep (fun kt hkt => ?_) ?_
   · obtain ⟨site, top⟩ := top_of_stack stack kt hkt
     refine ⟨site, ?_⟩
     rw [ht]

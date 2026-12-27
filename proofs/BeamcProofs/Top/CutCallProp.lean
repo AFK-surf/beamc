@@ -533,6 +533,39 @@ theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
         · exact absurd h (arithChecked_callFunc hop')
     · simp at h
 
+/-- **A `send` that passes**: the folded check against the non-value follows. -/
+theorem send_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool}
+    {ops : Slice beamc_core.mach.MachOp} {labels : Slice Std.Usize} {nb : Std.Usize} {cret : Std.U8}
+    {frame : Std.U32} {k : Std.Usize} {n : Std.U32}
+    (h : mach_verify.segprod.call_checked low nt ops labels nb cret frame k = ok true)
+    (hop : ops.val[k.val]? = some (.CallRt .Send n)) :
+    mach_verify.segprod.check_follows ops labels nb cret frame abi.TERM_THE_NON_VALUE k = ok true := by
+  have hat : Slice.index_usize ops k = ok (.CallRt .Send n) := by
+    simp only [Slice.index_usize]
+    rw [show ops[k]? = ops.val[k.val]? from rfl, hop]
+  unfold mach_verify.segprod.call_checked at h
+  simp only [hat, bind_ok] at h
+  have hv : mach_verify.segprod.exc_value (.CallRt .Send n) = ok (some abi.TERM_THE_NON_VALUE) := by
+    simp [mach_verify.segprod.exc_value, mach_verify.segprod.rt_quiet]
+  have hq : mach_verify.segprod.quiet_op (.CallRt .Send n) nt = ok false := by
+    simp [mach_verify.segprod.quiet_op, mach_verify.segprod.rt_quiet]
+  have hr : mach_verify.segprod.returned_as_is ops frame k = ok false := by
+    unfold mach_verify.segprod.returned_as_is
+    simp [hat, mach_verify.segprod.is_bif_direct]
+  rw [hv] at h
+  simp only [bind_ok, hq, hr, Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · simp at h
+  unfold mach_verify.segprod.exc_checked at h
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b1 with
+  | true => exact hb1
+  | false =>
+    unfold mach_verify.segprod.own_checked mach_verify.segprod.arith_checked at h
+    simp [hat, mach_verify.segprod.is_bif_direct, mach_verify.segprod.is_arith_call] at h
+
 /-- From op `a` the function leaves with the return register as it is. -/
 def Leaves (ops : List beamc_core.mach.MachOp) (frame : Std.U32) (a : Nat) : Prop :=
   (frame = 0#u32 ∧ ops[a]? = some .Ret) ∨
