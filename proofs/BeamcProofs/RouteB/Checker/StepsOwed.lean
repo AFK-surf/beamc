@@ -9,6 +9,7 @@ import BeamcProofs.RouteB.Checker.MakeFunPreRun
 import BeamcProofs.RouteB.Checker.PidRun
 import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.RtOutApplyMfa
+import BeamcProofs.RouteB.Checker.RtOutArith
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
 import BeamcProofs.RouteB.Checker.RtOutResolver
 import BeamcProofs.RouteB.Checker.RtOutRun
@@ -405,14 +406,14 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           · show CutUnwind.PropCode P.arch P.prog (τ.st k.1).func ops pcs
             rw [hf]
             exact h3
-        arith := fun _ _ _ cl _ hna _ _ => by
-          exfalso
-          apply hna
-          intro s n hopc
-          have hopP : P.prog.opAt g cl.pos.val = some (.CallRt s n) := by
-            simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
-            exact hopc ▸ cl.atOp
-          rcases ops g cl.pos.val s n hopP with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩
+        arith := fun hk ci y cl A hna he ra => by
+          have hl : i + 1 < p.shape.len := by
+            have h1 := hx.2.1
+            by_contra h
+            exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
+          exact RtOutArith.out_arith R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+            (epochOpens_self R0 τ) (retsOpen_self τ) init0 here1 callers hop trav ep hI hp hx hl hk arm
+            stack A hna he ra
         out := fun hk ci y cl σ1 tr1 A _ he ra run _ stop pk => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1
