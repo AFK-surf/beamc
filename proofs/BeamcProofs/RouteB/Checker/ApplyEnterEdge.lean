@@ -92,13 +92,13 @@ theorem callInd_enters {s s' : MachEv.State W} {tr : Trace} {r : U8} {n : U32} {
       obtain ⟨h0, h1, h2, h3⟩ := keeps_x86 r hr
       exact (xreg_keep xp h0).trans (post.2.2.1 _ h1 h2 h3)
     have xm := xp.2.2.2.2.1
-    refine ⟨rfl, ?_, rfl, rfl, rfl, rfl, rfl, xp.2.2.2.1.trans post.2.2.2.1, regs, ?_, fun a ha => ?_, ?_, m₁, xp⟩
+    refine ⟨rfl, rfl, ?_, rfl, rfl, rfl, rfl, rfl, xp.2.2.2.1.trans post.2.2.2.1, regs, ?_, fun a ha => ?_, ?_, m₁, xp⟩
     · show (⟨s.func, s.m.pc + 1, m'.regs Arch.x86.spReg⟩ :: s.frames : List MachFrame) = _
       rw [sp]
       rfl
     · have v1 := (CallArm.call_mem (prog := prog) (f := f)
         (fr := ⟨s.func, s.m.pc + 1, m'.regs Arch.x86.spReg⟩ :: s.frames) sep (fun _ => rfl) room top post heap1).1
-      let s₁ : MachEv.State World := { s with
+      let s₁ : MachEv.State W := { s with
         m := m₁, func := f, entered := false, frames := ⟨s.func, s.m.pc + 1, m'.regs Arch.x86.spReg⟩ :: s.frames }
       refine Eq.trans (XEnter.heapView_xentry (s := s₁) xm rfl ((regs _ (.inr (.inr rfl))).trans heap1.symm)
         fun j hj => ?_) v1
