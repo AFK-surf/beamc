@@ -20,7 +20,9 @@ open BeamcProofs.Opt.FullPassSound.Gvn (verifierDestinations)
 
 theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat}
     {ds : List ssa.ValId} (h : recipe f ins args = .effect ds) :
-    verifierDestinations ins = ds ∧ ((∀ d a x, ins ≠ .Prim d .GetException a x) → ds.length ≤ 1) ∧
+    verifierDestinations ins = ds ∧
+      ((∀ d a x, ins ≠ .Prim d .GetException a x) →
+        (∀ d a x, ins ≠ .Prim d .MapGetElements a x) → ds.length ≤ 1) ∧
       ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
   cases ins <;> simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
     first
@@ -30,10 +32,11 @@ theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : L
          -- which of the two primitives the row is: `split` leaves it as an equation
          try (have e := ‹ssa.SsaInstr.Prim _ _ _ _ = ssa.SsaInstr.Prim _ _ _ _›; cases e)
          refine ⟨by simp_all [verifierDestinations], ?_, fun d n => ?_⟩
-         · intro ng
+         · intro ng nm
            first
              | exact absurd rfl (ng _ _ _)
-             | (clear ng; first | (simp; done) | (simp_all; done) | (simp_all; omega))
+             | exact absurd rfl (nm _ _ _)
+             | (clear ng nm; first | (simp; done) | (simp_all; done) | (simp_all; omega))
          · simp only [baseRecipe]; (repeat' split) <;> first | (simp; done) | (simp_all; done))
 
 theorem recipe_raising_nokey {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {d t u}
@@ -61,7 +64,7 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
   cases hrc : recipe f ins (args.val.map (·.val)) <;> rw [hrc] at RR <;> simp only [RecipeR] at RR
   case effect ds =>
     obtain ⟨h1, h2, h3⟩ := recipe_effect_dests hrc
-    refine ⟨?_, by rw [h1]; exact fun h1' _ => h2 h1', RR.1, h3⟩
+    refine ⟨?_, by rw [h1]; exact h2, RR.1, h3⟩
     have e2 := congrArg InstrSym.defs RR.2
     simp only [absInstrSym] at e2
     have e3 := congrArg (List.map Prod.fst) e2
@@ -83,25 +86,18 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
     simpa [Function.comp_def, verifierDestinations] using e3
   case effectExits ds x =>
     -- `MapGetElements` with an exception edge
-    have ⟨h1, h2⟩ : ds = verifierDestinations ins ∧ ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
-      cases ins <;> simp only [recipe] at hrc
-      all_goals try exact absurd hrc (by (repeat' split) <;> simp)
-      rename_i dsts op pa fl
-      cases op <;> cases fl <;> simp_all [verifierDestinations, baseRecipe]
-    refine ⟨?_, ?_, RR.1, h2⟩
-    · have e2 := congrArg InstrSym.defs RR.2
-      simp only [absInstrSym] at e2
-      have e3 := congrArg (List.map Prod.fst) e2
-      simp only [List.map_map] at e3
-      rw [h1]
-      simpa [Function.comp_def] using e3
-    · intro _ hnm
-      exfalso
-      cases ins <;> simp only [recipe] at hrc
-      all_goals try exact absurd hrc (by (repeat' split) <;> simp)
-      rename_i dsts op pa fl
-      cases op <;> cases fl <;> simp_all
-      exact hnm dsts pa _ rfl
+    obtain ⟨dvec, avec, rfl⟩ := recipe_effectExits hrc
+    have h1 : ds = dvec.val := by
+      simp only [recipe] at hrc
+      split at hrc <;> cases hrc
+      rfl
+    refine ⟨?_, fun _ hnm => absurd rfl (hnm dvec avec _), RR.1, fun d' n h => by simp [baseRecipe] at h⟩
+    have e2 := congrArg InstrSym.defs RR.2
+    simp only [absInstrSym] at e2
+    have e3 := congrArg (List.map Prod.fst) e2
+    simp only [List.map_map] at e3
+    rw [h1]
+    simpa [Function.comp_def, verifierDestinations] using e3
   all_goals (exfalso; rcases hk with hk | hk <;> simp_all [absInstrSym, absKind, InstrSym.other])
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in

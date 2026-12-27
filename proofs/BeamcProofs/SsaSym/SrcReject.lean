@@ -127,6 +127,7 @@ theorem src_row_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       first | exact nv_undef hx | exact nv_unlisted hx | exact nv_format hx | exact nv_end hx
     · exact srcTail_nv _ (iteB_t hkb h)
   case Send => exact srcTailSend_nv _ h
+  case Prim => exact (by nv_crawl : Res _ (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID)) _ h
   all_goals exact srcTail_nv _ h
 
 theorem src_switch_nv {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}

@@ -82,6 +82,14 @@ theorem gt_exc_decide {ar : Arena} {ps : certcheck_mach.path_check.P} {px : Beam
   unfold certcheck_mach.path_check.exc_decide
   kcrawl
 
+/-- The prim branch check's decision only grows the arena. -/
+theorem gt_prim_branch_decide {ar : Arena} {ps : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}
+    {flag : Std.U32} {takes : Bool} {work : Std.U64} :
+    GT ar (certcheck_mach.path_check.prim_branch_decide ar ps px flag takes work) (fun x => x.2.1) := by
+  have j1 := @gt_just
+  unfold certcheck_mach.path_check.prim_branch_decide
+  kcrawl
+
 /-- The exception check of a row that goes on, too. -/
 theorem gt_exc_next {px : BeamcCore.Opt.certfmt.PathExt} {ins : BeamcCore.Opt.ssa.SsaInstr}
     {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
@@ -167,6 +175,13 @@ theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
     · exact g1.trans (gt_srcTail _ (iteB_t hkb h))
   case Send x0 x1 x2 x3 => exact g1.trans (gt_srcTailSend _ h)
   case ConstSmall x0 x1 => exact g1.trans (gt_srcTail _ h)
+  case Prim x0 x1 x2 x3 =>
+    have j0 := @gt_instr_sym
+    have j1 := @gt_just
+    have j2 := @gt_pair_barrier
+    have j3 := @gt_exc_decide
+    have j4 := @gt_prim_branch_decide
+    exact g1.trans ((by kcrawl : GT ar1 _ (fun x => x.2.1)) _ h)
   all_goals exact g1.trans (gt_srcTail (ins := _) _ h)
 
 /-! ## Terminators -/
