@@ -297,14 +297,7 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
             show ((machProg.functions.val[g]?).map (·.mod_atom.val)).getD 0 = (D g).lf.ssa.mod_atom.val
             rw [(A.acc g hg).mf, ← modAtom_of_accepts (A.acc g hg)]
             rfl
-          lit := fun _ _ h => by cases h
-          noArith := noArith_of_calls (A.calls g hg) (fun k s n hk => by
-            have hop : prog.opAt g k = some (.CallRt s n) := by
-              have hfg : prog.funcs[g]? = some (W g).mf.ops.val := by
-                show (machProg.functions.val.map (·.ops.val))[g]? = _
-                rw [List.getElem?_map, (A.acc g hg).mf, Option.map_some, A.mf g hg]
-              simp [MachEv.Prog.opAt, hfg, hk]
-            rcases rtCalls hop with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩) }
+          lit := fun _ _ h => by cases h }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h

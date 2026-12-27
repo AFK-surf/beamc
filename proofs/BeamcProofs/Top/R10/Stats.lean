@@ -238,14 +238,7 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
             rw [mod_r10 row]
             have all : ∀ g < 5, linkR.modAtom g = 31 := by decide
             exact all g (by rw [← funcs_len]; exact hg)
-          lit := fun _ _ h => by cases h
-          noArith := noArith_of_calls (A.calls g hg) (fun k s n hk => by
-            have hop : linkR.opAt g k = some (.CallRt s n) := by
-              have hfg : linkR.funcs[g]? = some (W g).mf.ops.val := by
-                show (machR.functions.val.map (·.ops.val))[g]? = _
-                rw [List.getElem?_map, (A.acc g hg).mf, Option.map_some, A.mf g hg]
-              simp [MachEv.Prog.opAt, hfg, hk]
-            rcases rt_of_all rt_r10 g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩) }
+          lit := fun _ _ h => by cases h }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h

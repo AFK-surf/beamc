@@ -231,42 +231,18 @@ variable {i : MachEvInst} {runtime : Runtime World} {lowered : FullSsa.Program} 
   {dataAddr : String → Option (BitVec 64)}
   {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
 
-/-- **`LinkOk.noArith`**: the producer's calls (`W`) make no arithmetic barrier when the function has no
-`CallRt BifAdd` / `BifSub` (`arith_from`). -/
-theorem noArith_of_calls {X : CutCtx World} {tg : Target} {W : SegCalls} (hW : CutCalls.CallsOf X tg W)
-    (na : ∀ (k : Nat) (s : beamc_core.mach.RtSym) (n : U32), W.mf.ops.val[k]? = some (.CallRt s n) →
-      s ≠ .BifAdd ∧ s ≠ .BifSub) :
-    ∀ s ∈ X.segs.val, ∀ a ∈ s.steps.val, ∀ b imm args roots, a.kind = .Barrier b imm args roots →
-      ¬ BeamcProofs.CertCheck.BarrierRow.IsArith b := by
-  intro s hs a ha b imm args roots hk hb
-  obtain ⟨n, hn, rfl⟩ := List.getElem_of_mem hs
-  obtain ⟨j, hj⟩ := List.getElem?_of_mem ha
-  have hcap : X.segs.val.length ≤ Std.Usize.max := X.segs.property
-  obtain ⟨ci, rfl⟩ : ∃ ci : Std.Usize, ci.val = n := ⟨UScalar.ofNatCore n (by scalar_tac), rfl⟩
-  have I := hW.inv ci hn
-  obtain ⟨c, sy, sp, -, hop, hsy, -⟩ := BeamcProofs.CertCheck.SegprodTrace.arith_from I hj hk
-    (fun c hc cond l hop => BeamcProofs.RouteB.Checker.EmptyArrive.jcc_notBarrier (W := W) I hop hj hc _ _ _ _ hk) hb
-  have ⟨h1, h2⟩ := na c.pos.val sy sp (by rw [c.atOp, hop])
-  exact hsy.elim h1 h2
-
-/-- `FnOwes.link`: the module, the word a literal's `LeaSym` writes (`litAddr_syms` at `instX86`), and `noArith`
-(`noArith_of_calls`). -/
+/-- `FnOwes.link`: the module and the word a literal's `LeaSym` writes (`litAddr_syms` at `instX86`). -/
 theorem linkOk_inst (mod : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0)
     (syms : ∀ g (n : U32) a, litAddr st dataAddr n.val = some a → (i.prog.consts g).syms (.Literal n) = a)
     {p : ssa.SsaProgram}
     {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Target} {certs : Slice certfmt.Cert}
-    {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData} (hd : d.Accepts low target st.mach certs sigs g)
-    {tg : Target} {W : SegCalls}
-    (hW : CutCalls.CallsOf (cutCtxOf (instEnv i runtime lowered st dataAddr) p t g d) tg W)
-    (na : ∀ (k : Nat) (s : beamc_core.mach.RtSym) (n : U32), W.mf.ops.val[k]? = some (.CallRt s n) →
-      s ≠ .BifAdd ∧ s ≠ .BifSub) :
+    {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData} (hd : d.Accepts low target st.mach certs sigs g) :
     (cutCtxOf (instEnv i runtime lowered st dataAddr) p t g d).LinkOk where
   modm := by
     show i.prog.modAtom g = d.lf.ssa.mod_atom.val
     rw [mod, hd.mf, ← modAtom_of_accepts hd]
     rfl
   lit := fun n a h => syms g n a h
-  noArith := noArith_of_calls hW na
 
 /-- `FnOwes.lits`: the run's own literal facts (`LitSeesOfRun`, `LitPtrOfRun`, `litTotal_of_cut`). -/
 theorem litFacts_inst {literals : ConstArea} (area : i.prog.literals = literals)

@@ -336,15 +336,6 @@ theorem pair_notArith {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
   cases hb'
   exact key_arith hkey (e ▸ na)
 
-/-- **The walk stops at no arithmetic barrier.** -/
-theorem CutCtx.LinkOk.op {X : CutCtx World} (lk : X.LinkOk) {ci : Std.Usize} (hsg : ci.val < X.segs.val.length)
-    {choices : Slice Std.U32} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor} {step op imm args}
-    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val] choices y
-      (ar, st, cur, .Barrier step op imm args, false)) : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op := by
-  obtain ⟨stp, imm', args', roots', hs, hk⟩ := BeamcProofs.CertCheck.CutEndLabel.barrierEv_step hi
-  exact lk.noArith _ (List.getElem_mem hsg) stp (List.mem_of_getElem? hs) _ _ _ _ hk
-
 set_option maxHeartbeats 3000000 in
 /-- **The src side after a paired barrier's call returned.** `σ0`: the state the machine is paired with, `σ'` itself or,
 after an arithmetic call, one a silent run before it (`Lag`). -/

@@ -228,15 +228,7 @@ theorem owes (A : ProgData low machProg certs sigs env src none D W) (g : Nat)
             show ((machProg.functions.val[g]?).map (·.mod_atom.val)).getD 0 = (D g).lf.ssa.mod_atom.val
             rw [(A.acc g hg).mf, ← modAtom_of_accepts (A.acc g hg)]
             rfl
-          lit := fun _ _ h => by cases h
-          noArith := noArith_of_calls (A.calls g hg) (fun k s n hk => by
-            have hmf : (W g).mf ∈ machProg.functions.val := by
-              rw [A.mf g hg]
-              exact List.mem_of_getElem? (A.acc g hg).mf
-            have h : ∀ f ∈ machProg.functions.val, ∀ op ∈ f.ops.val,
-                (match op with | .CallRt .BifAdd _ | .CallRt .BifSub _ => false | _ => true) = true := by decide +kernel
-            have hok := h _ hmf _ (List.mem_of_getElem? hk)
-            constructor <;> rintro rfl <;> simp at hok) }
+          lit := fun _ _ h => by cases h }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
