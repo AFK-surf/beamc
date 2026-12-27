@@ -2381,7 +2381,9 @@ theorem prim_defs_ok_map_arity {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args 
           cases b1 <;> simp_all
         subst hne
         refine ⟨(fun he => ?_), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
-        simp [core.slice.Slice.is_empty, he] at hb1
+        unfold core.slice.Slice.is_empty at hb1
+        simp only [Result.ok.injEq, decide_eq_false_iff_not, not_not, he, List.length_nil] at hb1
+        exact absurd (by rw [Slice.len_val, he]; rfl) hb1
       · exact absurd (show false = true from Result.ok_injective h) (by decide)
     · have hop : op = .MapGetElements := ak.2.1 c
       subst hop
@@ -2514,10 +2516,12 @@ theorem map_prim_args_ok_loop_sound (f : ssa.SsaFunction) (args : Slice ssa.ValI
             subst hvtt
             have hsp := alloc.vec.Vec.index_usize_spec f.val_types idx hltf
             obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp hsp
-            have eq : z = vt := Result.ok_injective (hz.symm.trans hvt)
+            have eq : z = .Term := Result.ok_injective (hz.symm.trans hvt)
             rw [← hidxv, List.getElem?_eq_getElem (by simpa using hltf), hzv.symm, eq]
           · exact absurd (Result.ok_injective hok2') (by decide)
-        · exact hI rfl j (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp (hi3v ▸ hjl)) hje) hjlen
+        · change j < i3'.val at hjl
+          rw [hi3v] at hjl
+          exact hI rfl j (Nat.lt_of_le_of_ne (Nat.lt_succ_iff.mp hjl) hje) hjlen
       · simp only [Result.ok.injEq] at hbody
         cases hbody
 
