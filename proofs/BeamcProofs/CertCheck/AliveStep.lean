@@ -342,8 +342,9 @@ theorem aliveIn_event (R : BeamcProofs.SsaSym.W.Reads) (bgc : BarrierGcGrowsP)
       rcases l1.2.2.2 x hx with hin | hnew
       · rcases hv with h0 | ⟨e, hee, hes, rfl⟩
         · rw [h0] at hin; cases hin
-        · obtain ⟨k, hk⟩ := rv e hee x hin
-          refine ⟨lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hk).1 g.1.length_le, ?_⟩
+        · have hlt : x.val < ar.nodes.val.length := by
+            rcases rv e hee x hin with ⟨_, hk⟩ | ⟨_, hk⟩ <;> exact (List.getElem?_eq_some_iff.mp hk).1
+          refine ⟨lt_of_lt_of_le hlt g.1.length_le, ?_⟩
           rintro ⟨e', he', hn, w, hw, hwx⟩
           rw [hr] at he'
           obtain rfl : w = x := UScalar.eq_of_val_eq hwx
@@ -354,8 +355,8 @@ theorem aliveIn_event (R : BeamcProofs.SsaSym.W.Reads) (bgc : BarrierGcGrowsP)
         refine ⟨lt_of_lt_of_le hi g1.1.length_le, ?_⟩
         rintro ⟨e', he', -, w, hw, hwx⟩
         rw [hr] at he'
-        obtain ⟨k, hk⟩ := rv e' he' w hw
-        have := (List.getElem?_eq_some_iff.mp hk).1
+        have hlt : w.val < ar.nodes.val.length := by
+          rcases rv e' he' w hw with ⟨_, hk⟩ | ⟨_, hk⟩ <;> exact (List.getElem?_eq_some_iff.mp hk).1
         omega
   | Gc k =>
     obtain ⟨ep', nw, prev, h1, rfl, hp, hal, hbars, sub⟩ := gc_alive h

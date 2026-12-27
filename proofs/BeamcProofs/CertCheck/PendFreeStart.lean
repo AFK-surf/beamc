@@ -69,7 +69,8 @@ theorem valsVal_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx 
     (hy : ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) (no : y.1.overflow = false)
     {step : Std.U32} {vals : alloc.vec.Vec Std.U32}
     (hv : vals.val = [] ∨ ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2 = vals) :
-    ∀ t ∈ vals.val, ∃ k, y.1.nodes.val[t.val]? = some (.Val k) := by
+    ∀ t ∈ vals.val, (∃ k, y.1.nodes.val[t.val]? = some (.Val k)) ∨
+      ∃ j, y.1.nodes.val[t.val]? = some (.Fresh j) := by
   unfold TgtAt at ht
   obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
   have g := walkRun_grow R gcG (barGrows gcG) hw (.inr hy)
