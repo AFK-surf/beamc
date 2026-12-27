@@ -2171,19 +2171,39 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
   by_cases h8 : op = .HasMapFields
   · subst h8; unfold BeamcCore.CertCheck.encode.serialize_prim at h
     have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-    exact ⟨fun _ => rfl, fun k => by cases k, fun k => by cases k, fun k => by cases k, fun k => by cases k, fun k => by cases k⟩
+    exact ⟨fun _ => rfl,
+      fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide),
+      fun k => absurd (congrArg UScalar.val k) (by decide)⟩
   · by_cases h11 : op = .MapGetElements
     · subst h11; unfold BeamcCore.CertCheck.encode.serialize_prim at h
       have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-      exact ⟨fun k => by cases k, fun _ => rfl, fun k => by cases k, fun k => by cases k, fun k => by cases k, fun k => by cases k⟩
+      exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
+        fun _ => rfl,
+        fun k => absurd (congrArg UScalar.val k) (by decide),
+        fun k => absurd (congrArg UScalar.val k) (by decide),
+        fun k => absurd (congrArg UScalar.val k) (by decide),
+        fun k => absurd (congrArg UScalar.val k) (by decide)⟩
     · by_cases h12 : op = .MapPutAssoc
       · subst h12; unfold BeamcCore.CertCheck.encode.serialize_prim at h
         have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-        exact ⟨fun k => by cases k, fun k => by cases k, fun _ => rfl, fun k => by cases k, fun k => by cases k, fun k => by cases k⟩
+        exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
+          fun k => absurd (congrArg UScalar.val k) (by decide),
+          fun _ => rfl,
+          fun k => absurd (congrArg UScalar.val k) (by decide),
+          fun k => absurd (congrArg UScalar.val k) (by decide),
+          fun k => absurd (congrArg UScalar.val k) (by decide)⟩
       · by_cases h13 : op = .MapPutExact
         · subst h13; unfold BeamcCore.CertCheck.encode.serialize_prim at h
           have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-          exact ⟨fun k => by cases k, fun k => by cases k, fun k => by cases k, fun _ => rfl, fun k => by cases k, fun k => by cases k⟩
+          exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
+            fun k => absurd (congrArg UScalar.val k) (by decide),
+            fun k => absurd (congrArg UScalar.val k) (by decide),
+            fun _ => rfl,
+            fun k => absurd (congrArg UScalar.val k) (by decide),
+            fun k => absurd (congrArg UScalar.val k) (by decide)⟩
         · by_cases h18 : op = .GetException
           · subst h18; unfold BeamcCore.CertCheck.encode.serialize_prim at h
             have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
@@ -2196,7 +2216,12 @@ theorem serialize_prim_admitted {op : ssa.PrimOp} {out out' : alloc.vec.Vec Std.
           · by_cases h22 : op = .ReRaise
             · subst h22; unfold BeamcCore.CertCheck.encode.serialize_prim at h
               have e := (Prod.mk.inj (Result.ok_injective h)).1; subst e
-              exact ⟨fun k => by cases k, fun k => by cases k, fun k => by cases k, fun k => by cases k, fun k => by cases k, fun _ => rfl⟩
+              exact ⟨fun k => absurd (congrArg UScalar.val k) (by decide),
+                fun k => absurd (congrArg UScalar.val k) (by decide),
+                fun k => absurd (congrArg UScalar.val k) (by decide),
+                fun k => absurd (congrArg UScalar.val k) (by decide),
+                fun k => absurd (congrArg UScalar.val k) (by decide),
+                fun _ => rfl⟩
             · obtain ⟨n8, n11, n12, n13, n18, n22⟩ := serialize_prim_notAdm out h8 h11 h12 h13 h18 h22 code out' h
               exact ⟨fun k => absurd (by rw [k]; rfl) n8,
                 fun k => absurd (by rw [k]; rfl) n11,
@@ -2254,7 +2279,7 @@ theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args : Sli
     · rw [hr] at h
       have e : Slice.len dsts = 1#usize := of_decide_eq_true (Result.ok_injective h)
       have ev : dsts.val.length = 1 := by
-        calc dsts.val.length = (Slice.len dsts).val := by simp [Slice.len_val, Slice.length]
+        calc dsts.val.length = (Slice.len dsts).val := by simp [Slice.length]
           _ = 1 := by rw [e]; rfl
       exact .inl ⟨ak.1 c, ev⟩
     · rw [hr] at h
@@ -2263,9 +2288,7 @@ theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args : Sli
       · rename_i hge
         obtain ⟨i3, hi3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e : Slice.len dsts = i3 := of_decide_eq_true (Result.ok_injective h)
-        have hsub : i3.val = (Slice.len args).val - 1 := by
-          have := UScalar.sub_equiv (Slice.len args) 1#usize
-          rw [hi3] at this; simp at this; omega
+        have hsub : i3.val = (Slice.len args).val - 1 := by scalar_tac
         have hge' : 2 ≤ (Slice.len args).val := hge
         have ha : (Slice.len args).val = args.val.length := by simp [Slice.len_val, Slice.length]
         have hd : (Slice.len dsts).val = dsts.val.length := by simp [Slice.len_val, Slice.length]
@@ -2392,6 +2415,7 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
       | _ =>
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
         simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
+        try rfl
   all_goals
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
     simp only [Std.bind_ok]
