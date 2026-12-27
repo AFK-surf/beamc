@@ -150,8 +150,8 @@ theorem pair_results_allVal_or_map {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : B
           rw [ite_eq_iff] at h
           rcases h with ⟨-, h⟩ | ⟨-, h⟩
           · ok_inj h; subst h; exact ⟨grows_refl ar, fun _ hv => by simp at hv⟩
-          · rw [if_neg (by decide : ¬ (false = true))] at h
-            peel_bind h as defs
+          rw [if_neg (by decide : ¬ (false = true))] at h
+          peel_bind h as defs
           peel_bind h as b2 with hb2
           peel_bind h as ⟨ar0, vs0⟩ with hf
           cases b2 with
@@ -470,8 +470,26 @@ theorem row_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.op
     simp only [Option.some.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -⟩ := e
     exact ⟨eb.trans hb.symm, ek⟩
-  exact pair_barrier_check_map (by rwa [hb]) hins hkey hpb hrow_at
-    (congrArg (·.1.1.1) hh) (by omega) (by omega) hp
+  obtain ⟨bar, hb1, hq, _⟩ := BeamcProofs.CertCheck.CutWalk.pair_barrier_pairs hpb
+  obtain ⟨bar', hb1', hop', himm'⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
+  have ebar : bar' = bar := Option.some.inj (hb1'.symm.trans hb1)
+  rw [ebar] at hop' himm'
+  have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
+  have e0 := hp.1
+  refine ⟨by omega, fun idx hidx => ?_⟩
+  rw [eb]
+  by_cases hin : idx = ps.next_pair.val
+  · subst hin
+    refine ⟨_, bar, hq, by rw [← e0]; exact hb1, rfl, fun b' k' sb' ds pa t hsr hsb' hins' => ?_⟩
+    obtain ⟨eb', ek'⟩ := hrow_at b' k' sb' ds pa t hsr hsb' hins'
+    rw [eb', hb] at hsb'
+    rw [h2] at hsb'
+    obtain rfl := Option.some.inj hsb'
+    rw [ek', hins] at hins'
+    obtain rfl := Option.some.inj hins'
+    obtain ⟨hkop, hkimm⟩ := mapGetElements_key hkey
+    exact ⟨hop'.trans hkop, by rw [himm']; exact hkimm⟩
+  · exact hp.2 idx (by omega)
 
 /-- A taken row keeps `PairedKey`. -/
 theorem taken_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
@@ -526,7 +544,7 @@ theorem rows_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.o
       (BeamcProofs.CertCheck.CutWalk.ContStep (BeamcProofs.CertCheck.CutWalk.blkBody f px bu fr0 n))
       z z1)
     (hss : z.2.1.step.val = S + z.2.2.2.1.val) (hz0 : z.2.2.2.1.val = 0)
-    (hl0 : z.2.2.2.2 = none) (nb : ∀ e, z1.2.2.2.2 ≠ some (.Bad e))
+    {hl0 : z.2.2.2.2 = none} (nb : ∀ e, z1.2.2.2.2 ≠ some (.Bad e))
     (hp : PairedKey f pc px z.2.1) :
     z1.2.1.step.val = S + z1.2.2.2.1.val ∧
       (z1.2.2.2.2 = none → ∀ j, z.2.2.2.1.val ≤ j → j < z1.2.2.2.1.val → ¬ (fr0 ≠ ssa_sym.sym.NONE ∧ fr0.val = j)) ∧
