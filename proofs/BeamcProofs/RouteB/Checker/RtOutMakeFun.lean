@@ -587,11 +587,15 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       makeFun_pair R0 S hg G H hcop hr M al8
     have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
       intro ⟨hopB, _⟩
-      obtain ⟨-, -, -, -, -, -, -, -, -, hk', -⟩ :=
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, hkind, _⟩ :=
         makeFun_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha
-      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha hk'
+      obtain ⟨est, -⟩ := barrier_at H.iter
+      have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
+        rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
+        exact ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hkind
       rw [← eop] at hopB
-      exact absurd hopB (by unfold certcheck_mach.path_check.B_PRIM; decide)
+      exact absurd hopB (by unfold mach_verify.linear.table.BAR_MAKE_FUN certcheck_mach.path_check.B_PRIM; decide)
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
       (Nat.le_of_lt hlt) hin' trav' coll cb (.inl ⟨_, hv⟩) resTy notMap
     refine ⟨T, fun bar hbar => ?_⟩

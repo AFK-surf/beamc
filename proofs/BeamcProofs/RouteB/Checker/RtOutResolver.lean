@@ -882,9 +882,13 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     rw [e0, asBack_ret]
   have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
     intro ⟨hopB, _⟩
-    have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha BS.kind
+    obtain ⟨est, -⟩ := barrier_at H.iter
+    have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
+      rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
+      exact ha
+    have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' BS.kind
     rw [← eop] at hopB
-    exact absurd hopB (by unfold certcheck_mach.path_check.B_PRIM; decide)
+    exact absurd hopB (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide)
   refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H sc named ha BS (Nat.le_of_lt hlt) hin'
     trav' S.ret.row.collects pc cbV seenV vV rfl (.inl ?_) resTy notMap, fun bar hbar => ?_⟩
   · obtain ⟨v, hv⟩ := hv
