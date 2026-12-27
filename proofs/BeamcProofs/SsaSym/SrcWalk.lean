@@ -3019,9 +3019,10 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h3 := congrArg (·.val) (src_row_loop61_pair hloop)
           have h4 : ps2.next_pair = ps1.next_pair := by
             split at hb4
-            · simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm
-            all_goals try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
-            split at hb4 <;> simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4 <;> exact hb4.1.symm
+            · simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact congrArg (·.next_pair) hb4.1.symm
+            all_goals first
+              | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact congrArg (·.next_pair) hb4.1.symm)
+              | (split at hb4 <;> simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4 <;> exact congrArg (·.next_pair) hb4.1.symm)
           have h4v := congrArg (·.val) h4
           have hnp := congrArg (·.val) noPair
           omega
@@ -3048,9 +3049,10 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h3 := congrArg (·.val) (src_row_loop60_pair hloop)
           have h4 : ps2.next_pair = ps1.next_pair := by
             split at hb4
-            · simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm
-            all_goals try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
-            split at hb4 <;> simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4 <;> exact hb4.1.symm
+            · simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact congrArg (·.next_pair) hb4.1.symm
+            all_goals first
+              | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact congrArg (·.next_pair) hb4.1.symm)
+              | (split at hb4 <;> simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4 <;> exact congrArg (·.next_pair) hb4.1.symm)
           have h4v := congrArg (·.val) h4
           have hnp := congrArg (·.val) noPair
           omega
@@ -3087,9 +3089,10 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h3 := congrArg (·.val) (src_row_loop63_pair hloop)
           have h4 : ps2.next_pair = ps1.next_pair := by
             split at hb4
-            · simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm
-            all_goals try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
-            split at hb4 <;> simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4 <;> exact hb4.1.symm
+            · simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact congrArg (·.next_pair) hb4.1.symm
+            all_goals first
+              | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact congrArg (·.next_pair) hb4.1.symm)
+              | (split at hb4 <;> simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4 <;> exact congrArg (·.next_pair) hb4.1.symm)
           have h4v := congrArg (·.val) h4
           have hnp := congrArg (·.val) noPair
           omega
@@ -3116,9 +3119,10 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h3 := congrArg (·.val) (src_row_loop62_pair hloop)
           have h4 : ps2.next_pair = ps1.next_pair := by
             split at hb4
-            · simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm
-            all_goals try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
-            split at hb4 <;> simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4 <;> exact hb4.1.symm
+            · simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact congrArg (·.next_pair) hb4.1.symm
+            all_goals first
+              | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact congrArg (·.next_pair) hb4.1.symm)
+              | (split at hb4 <;> simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4 <;> exact congrArg (·.next_pair) hb4.1.symm)
           have h4v := congrArg (·.val) h4
           have hnp := congrArg (·.val) noPair
           omega
@@ -3268,7 +3272,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       bad_if ar3.overflow as hov3 in h7
       rcases paired with _ | r
       · exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
-      bindv h7 as ⟨ps2, work2, b4⟩ with hb4
+      obtain ⟨⟨ps2, work2, b4⟩, hb4, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
       cases b4
       · have hnotMg : ∀ ds a e, ssa.SsaInstr.Prim x0 x1 x2 x3 ≠ .Prim ds .MapGetElements a (some e) := by
           rintro ds a e he
@@ -3276,8 +3280,9 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4
           cases hb4.2.2
         have hps2 : ps2 = ps1 ∧ work2 = w1 := by
-          split at hb4 <;> try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
-          split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
+          split at hb4 <;> first
+            | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
+            | (split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩))
         obtain ⟨rfl, rfl⟩ := hps2
         simp only [Bool.false_eq_true, ↓reduceIte] at h7
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7
@@ -3367,7 +3372,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       bad_if ar3.overflow as hov3 in h7
       rcases paired with _ | r
       · exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
-      bindv h7 as ⟨ps2, work2, b4⟩ with hb4
+      obtain ⟨⟨ps2, work2, b4⟩, hb4, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
       cases b4
       · have hnotMg : ∀ ds a e, ssa.SsaInstr.Prim x0 x1 x2 x3 ≠ .Prim ds .MapGetElements a (some e) := by
           rintro ds a e he
@@ -3375,8 +3380,9 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4
           cases hb4.2.2
         have hps2 : ps2 = ps1 ∧ work2 = w1 := by
-          split at hb4 <;> try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
-          split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
+          split at hb4 <;> first
+            | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
+            | (split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩))
         obtain ⟨rfl, rfl⟩ := hps2
         simp only [Bool.false_eq_true, ↓reduceIte] at h7
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7
@@ -4859,8 +4865,7 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
           all_goals cases h1
       · left
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
-        simp only [Std.bind_ok]
-        cases op <;> simp_all
+        cases op <;> simp_all [Std.bind_ok] <;> rfl
     | none =>
       left
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
@@ -6581,8 +6586,11 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
       (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp)) hxA hkA with h | ⟨ds, hrc, -, -⟩
     · exact h
     · exfalso
-      cases ins <;> simp only [recipe, extRecipe, baseRecipe] at hrc <;> (repeat' split at hrc) <;> simp_all
-      all_goals exact hnotMap _ _ _ rfl
+      cases ins <;> simp only [recipe] at hrc
+      case Prim dsts op pa fl =>
+        cases op <;> cases fl <;> simp_all [recipe]
+        · exact hnotMap dsts pa _ rfl
+      all_goals (simp only [extRecipe, baseRecipe] at hrc; split at hrc <;> simp_all)
   rw [BeamcProofs.Ssa.deref_val] at hrc
   obtain ⟨ma, fa, xs, rfl⟩ := recipe_effectExit hrc
   obtain ⟨tblk, ht, hpl, br, -, -, -, bothers, -⟩ := bind_params_spec bind
