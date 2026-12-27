@@ -648,6 +648,155 @@ pub(crate) fn parse_list(p: &mut Process, list: Eterm, radix: u32) -> BifResult 
     }
 }
 
+enum BinParsePhase {
+    LeadingZeros,
+    Validate,
+    Accumulate,
+}
+
+struct ParseBinary {
+    len: usize,
+    pos: usize,
+    digits_start: usize,
+    radix: u32,
+    chunk: u64,
+    per: usize,
+    take: usize,
+    carry: Option<u128>,
+    limb: usize,
+    output: Magnitude,
+    phase: BinParsePhase,
+}
+
+/// Resumable `binary_to_integer/1,2` for binaries (and byte-multiple sub-binaries) longer
+/// than `SMALL_INT_TEXT`. Preserves `Int::parse`'s exact OTP 29 check order: sign, leading
+/// zeros, `text_size_exceeds` (`system_limit`), digit validation (`badarg`),
+/// `digits_exceed_limit` (`system_limit`), then accumulates in `radix_chunk` groups one
+/// limb per step so texts near `BIG_ARITY_MAX` yield on the reduction budget.
+pub(crate) fn parse_binary(p: &mut Process, bin: Eterm, radix: u32) -> BifResult {
+    let aligned = crate::binary::as_bytes(bin);
+    let (base, bit_off) = if aligned.is_none() {
+        if !bin.is_bitstring() {
+            return Err(Exc::badarg());
+        }
+        let (base, off, _) = crate::binary::parts(bin);
+        (base, off)
+    } else {
+        (core::ptr::null(), 0)
+    };
+    let byte_at = |i: usize| -> u8 {
+        match aligned {
+            Some(bytes) => bytes[i],
+            None => crate::binary::read_bits(base, bit_off + 8 * i as u64, 8) as u8,
+        }
+    };
+    let mut state = if let Some(state) = take_trap::<ParseBinary>(p, BIF_BIGNUM_PARSE) {
+        *state
+    } else {
+        let len = match aligned {
+            Some(bytes) => bytes.len(),
+            None => {
+                let (_, _, bits) = crate::binary::parts(bin);
+                if !bits.is_multiple_of(8) {
+                    return Err(Exc::badarg());
+                }
+                (bits / 8) as usize
+            }
+        };
+        if len == 0 {
+            return Err(Exc::badarg());
+        }
+        let (neg, body_start) = match byte_at(0) {
+            b'-' => (true, 1),
+            b'+' => (false, 1),
+            _ => (false, 0),
+        };
+        if body_start == len {
+            return Err(Exc::badarg());
+        }
+        let (chunk, per) = super::radix_chunk(u64::from(radix));
+        ParseBinary {
+            len,
+            pos: body_start,
+            digits_start: body_start,
+            radix,
+            chunk,
+            per,
+            take: per,
+            carry: None,
+            limb: 0,
+            output: Magnitude::new(neg),
+            phase: BinParsePhase::LeadingZeros,
+        }
+    };
+    let mut work = 0;
+    loop {
+        match state.phase {
+            BinParsePhase::LeadingZeros => {
+                if state.pos == state.len {
+                    return Ok(Eterm::small(0));
+                }
+                if byte_at(state.pos) == b'0' {
+                    state.pos += 1;
+                } else {
+                    let size = (state.len - state.pos) as u64;
+                    if super::text_size_exceeds(size, state.radix) {
+                        return Err(Exc::system_limit());
+                    }
+                    state.digits_start = state.pos;
+                    state.phase = BinParsePhase::Validate;
+                }
+            }
+            BinParsePhase::Validate => {
+                if state.pos < state.len {
+                    if !char::from(byte_at(state.pos)).is_digit(state.radix) {
+                        return Err(Exc::badarg());
+                    }
+                    state.pos += 1;
+                } else {
+                    let digits_len = state.len - state.digits_start;
+                    if super::digits_exceed_limit(digits_len as u64, state.radix) {
+                        return Err(Exc::system_limit());
+                    }
+                    state.pos = state.digits_start;
+                    let rem = digits_len % state.per;
+                    state.take = if rem == 0 { state.per } else { rem };
+                    state.phase = BinParsePhase::Accumulate;
+                }
+            }
+            BinParsePhase::Accumulate => {
+                if let Some(carry) = state.carry.take() {
+                    if let Some(limb) = state.output.limbs.get_mut(state.limb) {
+                        let v = u128::from(*limb) * u128::from(state.chunk) + carry;
+                        *limb = v as u64;
+                        state.carry = Some(v >> 64);
+                        state.limb += 1;
+                    } else if carry != 0 {
+                        state.output.limbs.push(carry as u64);
+                    }
+                } else if state.pos < state.len {
+                    let end = state.pos + state.take;
+                    let mut value = 0u64;
+                    let r = u64::from(state.radix);
+                    for i in state.pos..end {
+                        value = value * r
+                            + u64::from(char::from(byte_at(i)).to_digit(state.radix).unwrap_or(0));
+                    }
+                    state.pos = end;
+                    state.take = state.per;
+                    state.limb = 0;
+                    state.carry = Some(u128::from(value));
+                } else if let Some(result) = state.output.step(p) {
+                    return result;
+                }
+            }
+        }
+        if budget_chunk(p, &mut work) {
+            return Err(set_trap(p, BIF_BIGNUM_PARSE, state));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -741,5 +890,145 @@ mod tests {
         let result = Int::from_term(product).unwrap();
         assert!(result.neg);
         assert_eq!(result.mag, reference_product(&a, &b));
+    }
+
+    #[test]
+    fn parse_binary_matches_int_parse_and_yields_in_slices() {
+        use crate::process::{Entry, MIN_HEAP_SIZE};
+
+        let make_proc = |heap_size| {
+            Process::new(
+                1,
+                Entry::Rust(None),
+                heap_size,
+                crate::asm_ctx::alloc_stack(64 * 1024),
+            )
+        };
+        // Check order: text_size_exceeds before bad digits, bad digits before digits_exceed_limit.
+        {
+            let mut p = make_proc(MIN_HEAP_SIZE);
+            let too_long_10 = heap::make_binary(&mut p, &vec![b'x'; 1_262_612]);
+            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            assert_eq!(parse_binary(&mut p, too_long_10, 10), Err(Exc::system_limit()));
+
+            let bad_at_limit_10 = heap::make_binary(&mut p, &vec![b'x'; 1_262_611]);
+            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            assert_eq!(parse_binary(&mut p, bad_at_limit_10, 10), Err(Exc::badarg()));
+
+            let over_big_10 = heap::make_binary(&mut p, &vec![b'1'; 1_262_594]);
+            let mut trapped = false;
+            let err = loop {
+                p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+                match parse_binary(&mut p, over_big_10, 10) {
+                    Ok(v) => panic!("expected system_limit, got {v}"),
+                    Err(e) if e.is_trap() => trapped = true,
+                    Err(e) => break e,
+                }
+            };
+            assert_eq!(err, Exc::system_limit());
+            assert!(trapped, "1.26M-digit validation must yield");
+
+            let too_long_2 = heap::make_binary(&mut p, &vec![b'x'; 4_194_305]);
+            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            assert_eq!(parse_binary(&mut p, too_long_2, 2), Err(Exc::system_limit()));
+
+            // Leading zeros reduce to 0 or a small int.
+            let zeros = heap::make_binary(&mut p, &[b'0'; 200]);
+            let neg_zeros = {
+                let mut v = vec![b'-'];
+                v.extend([b'0'; 200]);
+                heap::make_binary(&mut p, &v)
+            };
+            let padded_42 = {
+                let mut v = vec![b'+'];
+                v.extend([b'0'; 200]);
+                v.extend_from_slice(b"42");
+                heap::make_binary(&mut p, &v)
+            };
+            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            assert_eq!(parse_binary(&mut p, zeros, 10), Ok(Eterm::small(0)));
+            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            assert_eq!(parse_binary(&mut p, neg_zeros, 10), Ok(Eterm::small(0)));
+            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            assert_eq!(parse_binary(&mut p, padded_42, 10), Ok(Eterm::small(42)));
+        }
+        // Aligned and unaligned sub-binary, forced to yield with reds_left = 1.
+        for radix in [2u32, 10, 16, 36] {
+            let mut text = Vec::with_capacity(2048);
+            text.push(if radix % 2 == 0 { b'-' } else { b'+' });
+            for i in 0..2000usize {
+                let d = (i * 7 + 3) % radix as usize;
+                text.push(DIGITS[d]);
+            }
+            let expected = Int::parse(&text, radix).unwrap();
+
+            for unaligned in [false, true] {
+                let mut p = make_proc(MIN_HEAP_SIZE * 4);
+                let bin = if unaligned {
+                    let mut shifted = vec![0u8; text.len() + 1];
+                    for (i, &b) in text.iter().enumerate() {
+                        shifted[i] |= b >> 1;
+                        shifted[i + 1] |= b << 7;
+                    }
+                    let backing = heap::make_binary(&mut p, &shifted);
+                    heap::make_sub_binary(&mut p, backing, 1, (text.len() * 8) as u64)
+                } else {
+                    heap::make_binary(&mut p, &text)
+                };
+                let mut yields = 0;
+                let got = loop {
+                    p.ctx.reds_left = 1;
+                    match parse_binary(&mut p, bin, radix) {
+                        Ok(t) => break t,
+                        Err(e) if e.is_trap() => yields += 1,
+                        Err(e) => panic!("radix {radix} unaligned={unaligned} err={e:?}"),
+                    }
+                };
+                assert!(yields > 10, "expected multiple yields, got {yields}");
+                assert_eq!(Int::from_term(got).unwrap(), expected);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn parse_binary_soft_rt_near_big_arity_max() {
+        use crate::process::{Entry, MIN_HEAP_SIZE};
+        use std::time::Instant;
+
+        const DIGITS_LEN: usize = 1_262_593;
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            MIN_HEAP_SIZE.max(256 * 1024),
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let text = vec![b'1'; DIGITS_LEN];
+        let bin = heap::make_binary(&mut p, &text);
+        let mut slice_us = Vec::new();
+        let total_start = Instant::now();
+        let got = loop {
+            p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+            let t0 = Instant::now();
+            let res = parse_binary(&mut p, bin, 10);
+            slice_us.push(t0.elapsed().as_micros() as u64);
+            match res {
+                Ok(t) => break t,
+                Err(e) if e.is_trap() => {}
+                Err(e) => panic!("unexpected err: {e:?}"),
+            }
+        };
+        let total_ms = total_start.elapsed().as_secs_f64() * 1000.0;
+        let limbs = Int::from_term(got).unwrap().mag.len();
+        slice_us.sort_unstable();
+        let n = slice_us.len();
+        let p50 = slice_us[n / 2];
+        let p99 = slice_us[(n * 99) / 100];
+        let max = *slice_us.last().unwrap();
+        eprintln!(
+            "b2i soft_rt: digits={DIGITS_LEN} slices={n} total={total_ms:.1}ms p50={p50}us p99={p99}us max={max}us limbs={limbs}"
+        );
+        assert!(n > 100, "expected many preemption slices, got {n}");
+        assert!(limbs <= crate::bignum::BIG_ARITY_MAX);
     }
 }

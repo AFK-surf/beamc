@@ -1397,7 +1397,10 @@ fn b_binary_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
     let r = radix_arg(a)?;
     let bin = a[0];
     if let Some(bytes) = crate::binary::as_bytes(bin) {
-        return parse_integer_bytes(p, bytes, r);
+        if bytes.len() <= SMALL_INT_TEXT {
+            return parse_integer_bytes(p, bytes, r);
+        }
+        return crate::bignum::parse_binary(p, bin, r);
     }
     parse_unaligned_binary_int(p, bin, r)
 }
@@ -1419,7 +1422,7 @@ fn parse_unaligned_binary_int(p: &mut Process, bin: Eterm, r: u32) -> BifResult 
         }
         return parse_integer_bytes(p, bytes, r);
     }
-    parse_integer_bytes(p, &crate::binary::to_bytes(bin), r)
+    crate::bignum::parse_binary(p, bin, r)
 }
 fn b_list_to_float(p: &mut Process, a: &[Eterm]) -> BifResult {
     let s = charlist_to_string(a[0]).ok_or_else(Exc::badarg)?;
