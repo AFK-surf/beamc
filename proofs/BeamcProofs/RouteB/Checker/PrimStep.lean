@@ -331,7 +331,9 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
       | some e =>
         cases op with
         | MapGetElements => exact .inr ⟨rfl, e, rfl⟩
-        | _ => exact absurd (Result.ok_injective h) (by simp)
+        | _ =>
+          simp only [core.option.Option.is_some, ↓reduceIte, bind_ok] at h
+          exact absurd (Result.ok_injective h) (by simp)
     cases fl with
     | none =>
       dsimp only at h
@@ -379,7 +381,9 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
             have d := BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb
             simp only [BeamcProofs.Ssa.deref_val] at d
             exact ⟨ds, .MapGetElements, _, some e, code, rfl, rfl, hk, hfl, d⟩
-      | _ => exact absurd (Result.ok_injective h) (by simp)
+      | _ =>
+        simp only [core.option.Option.is_some, ↓reduceIte, bind_ok] at h
+        exact absurd (Result.ok_injective h) (by simp)
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   all_goals
