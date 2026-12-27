@@ -402,11 +402,13 @@ theorem mapGet_barrier_key {ds pa edge key}
   split at hkey
   · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
     split at h
-    · exact finish h
+    · simp only [bind_ok, ite_true] at h
+      exact finish h
     · exact absurd (Result.ok_injective h) (by simp)
   · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
     split at h
-    · exact finish h
+    · simp only [bind_ok, ite_true] at h
+      exact finish h
     · exact absurd (Result.ok_injective h) (by simp)
 
 /-- **A path whose row raised, at a call that returned, has lost its source** (`SRC-OFF`): `exc_decide` took the path's
