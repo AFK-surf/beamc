@@ -68,6 +68,17 @@ def getMapShape (ins : beam.BeamInstr) : Prop :=
       ∀ (k : Nat) (hk : k < l.val.length),
         (k % 2 = 0 → Frontend.IsSource l.val[k]) ∧ (k % 2 = 1 → Frontend.IsReg l.val[k])
 
+/-- `update_record Hint Size Src Dst [Pos, Val...]` (`ssa::program::update_record_narrow`): an atom
+hint, a size fitting `u32`, a source operand and at least one pair of a 1-based `Unsigned` position
+within `size` and a source value. -/
+def updateRecordShape (ins : beam.BeamInstr) : Prop :=
+  ∃ (i : U32) (size : U64) (src dst : beam.BeamArg) (l : alloc.vec.Vec beam.BeamArg),
+    ins.args.val = [.Atom i, .Unsigned size, src, dst, .List l] ∧
+      size.val ≤ U32.max ∧ Frontend.IsSource src ∧ l.val.length % 2 = 0 ∧ 2 ≤ l.val.length ∧
+      ∀ (k : Nat) (hk : k < l.val.length),
+        (k % 2 = 0 → ∃ v : U64, l.val[k] = .Unsigned v ∧ 0 < v.val ∧ v.val ≤ size.val) ∧
+          (k % 2 = 1 → Frontend.IsSource l.val[k])
+
 /-- A BIF call whose error is raised: its fail label is 0, so the lifter emits no failure edge. -/
 def noFailShape (ins : beam.BeamInstr) : Prop := ins.args.val[0]? = some (.Label 0#u32)
 
@@ -80,20 +91,20 @@ def bifOpcodes : List Nat := [9, 10, 11, 185, 124, 125, 152]
 `put_tuple2` 164, the comparisons 39–44, `trim` 136, `badmatch` 72, `if_end` 73, `case_end` 74,
 `badrecord` 180, the BIF instructions (`bifOpcodes`), the remote calls `call_ext` 7 and
 `call_ext_last` 8, `swap` 169, `move` 64, `make_fun3` 171, `select_val` 59, `select_tuple_arity` 60,
-`is_map` 156, `apply` 112, `apply_last` 113, `put_map_assoc` 154, `put_map_exact` 155, `has_map_fields` 157 and
-`get_map_elements` 158. -/
+`is_map` 156, `apply` 112, `apply_last` 113, `put_map_assoc` 154, `put_map_exact` 155, `has_map_fields` 157,
+`get_map_elements` 158 and `update_record` 181. -/
 def wideOps : List U16 :=
   [45#u16, 46#u16, 47#u16, 48#u16, 49#u16, 50#u16, 51#u16, 52#u16, 53#u16, 55#u16, 56#u16, 57#u16,
     77#u16, 114#u16, 129#u16, 58#u16, 159#u16, 65#u16, 66#u16, 69#u16, 162#u16, 163#u16, 164#u16,
     39#u16, 40#u16, 41#u16, 42#u16, 43#u16, 44#u16, 136#u16, 72#u16, 73#u16, 74#u16, 180#u16,
     9#u16, 10#u16, 11#u16, 185#u16, 124#u16, 125#u16, 152#u16, 7#u16, 8#u16, 169#u16,
-    64#u16, 171#u16, 59#u16, 60#u16, 156#u16, 112#u16, 113#u16, 154#u16, 155#u16, 157#u16, 158#u16]
+    64#u16, 171#u16, 59#u16, 60#u16, 156#u16, 112#u16, 113#u16, 154#u16, 155#u16, 157#u16, 158#u16, 181#u16]
 
 /-- `wideOps` as numbers. -/
 def wideOpcodes : List Nat :=
   [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 58, 159, 65, 66, 69, 162, 163, 164,
     39, 40, 41, 42, 43, 44, 136, 72, 73, 74, 180, 9, 10, 11, 185, 124, 125, 152, 7, 8, 169,
-    64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158]
+    64, 171, 59, 60, 156, 112, 113, 154, 155, 157, 158, 181]
 
 /-- What `ssa::program::data_narrow` checks of an opcode's operands. The comparisons are the opcodes
 up to 44 that are neither a remote call nor a BIF instruction. -/
@@ -108,13 +119,14 @@ def wideShape (op : Nat) : beam.BeamInstr → Prop :=
   else if op = 154 ∨ op = 155 then putMapShape
   else if op = 157 then mapKeysShape
   else if op = 158 then getMapShape
+  else if op = 181 then updateRecordShape
   else anyShape
 
 theorem wide_val {op : U16} (mem : op ∈ wideOps) : op.val ∈ wideOpcodes := by
   simp only [wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
 
 theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps := by
   have lit : ∀ {x : U16}, x ∈ wideOps → op.val = x.val → op ∈ wideOps := fun inside same => by
@@ -124,7 +136,7 @@ theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps :
     h | h | h | h | h | h | h | h | h | h | h | h |
     h | h | h | h | h | h | h | h | h | h |
     h | h | h | h | h | h | h | h | h | h |
-    h | h | h | h | h | h | h | h | h | h | h
+    h | h | h | h | h | h | h | h | h | h | h | h
   · exact lit (x := 45#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 46#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 47#u16) (by simp [wideOps]) (by simp [h])
@@ -180,6 +192,7 @@ theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps :
   · exact lit (x := 155#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 157#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 158#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 181#u16) (by simp [wideOps]) (by simp [h])
 
 /-- **An instruction the certified build accepts**: an admitted one, or one of `wideOps`
 with its shape. -/

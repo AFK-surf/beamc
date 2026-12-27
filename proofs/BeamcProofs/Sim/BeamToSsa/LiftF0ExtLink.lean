@@ -163,6 +163,10 @@ theorem map_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Na
       exact put (r := .prim ⟨.putMapExact, args.val.map (CoreToFullSsa.operand entry),
         dsts.val.map (CoreToFullSsa.slot entry), none⟩)
         (by simp [CoreToFullSsa.instr, CoreToFullSsa.prim, continuation])
+    case UpdateRecord.none size idxs inplace =>
+      exact put (r := .prim ⟨.updateRecord size.val (idxs.val.map (·.val)), args.val.map (CoreToFullSsa.operand entry),
+        dsts.val.map (CoreToFullSsa.slot entry), none⟩)
+        (by simp [CoreToFullSsa.instr, CoreToFullSsa.prim, continuation])
     case MapGetElements.some e =>
       obtain ⟨b, found, empty⟩ := row
       have next := LiftSsaExt.continuation_some (base := base) found empty
