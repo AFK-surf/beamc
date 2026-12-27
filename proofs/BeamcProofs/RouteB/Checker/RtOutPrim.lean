@@ -324,6 +324,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         (code = 11#u32 ∧ pop = .MapGetElements ∧ 2 ≤ us.val.length ∧ ds.val.length = us.val.length - 1) ∨
         (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
         (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
+      (fl = none ∨ (pop = .MapGetElements ∧ ∃ h, fl = some h)) ∧
       (code = 12#u32 ∨ code = 13#u32 →
         ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
@@ -356,7 +357,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
-  obtain ⟨ds, pop, us, fl, code', rfl, hkus, hpk, _, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
+  obtain ⟨ds, pop, us, fl, code', rfl, hkus, hpk, hfl, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
   have ec : code' = code := by
     have h1 := prim_key_head hpk
     have h2 := prim_key_head hpk'
@@ -393,7 +394,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       all_goals cases ep.symm.trans e
   refine ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, run, pk, stop, safe,
     ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, r.uniq⟩,
-    by rw [← hkus, ← klen]; exact hlen, hmap, ?_⟩
+    by rw [← hkus, ← klen]; exact hlen, hmap, hfl, ?_⟩
   · have h := fin.2 vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
     rw [hkus] at h
     exact h
@@ -613,7 +614,8 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         ((code = 8#u32 ∧ pop = .HasMapFields ∧ ds.val.length = 1) ∨
           (code = 11#u32 ∧ pop = .MapGetElements ∧ 2 ≤ us.val.length ∧ ds.val.length = us.val.length - 1) ∨
           (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
-          (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) := by
+          (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
+        (fl = none ∨ (pop = .MapGetElements ∧ ∃ h, fl = some h)) := by
   have F := S.fn g hg
   obtain ⟨-, -, -, -, -, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
@@ -637,14 +639,14 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     ⟨code, nr, n, immB, xs, ro, B⟩ | ⟨code, n, immB, xs, ro, B⟩
   swap
   · -- map primitive (8/11/12/13)
-    obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, fl, run', -, stop', -, Q, hlen, hmap, -⟩ :=
+    obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, fl, run', -, stop', -, Q, hlen, hmap, hfl, -⟩ :=
       map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call
         hcop (r.mem k.1 hin).al8 ha B
     obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
     rw [eσ] at Q
     have Q : SrcMapPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds pop us fl :=
       ⟨Q.rows, Q.hb, Q.hk, Q.md, Q.pc, Q.raw, Q.words, Q.uniq⟩
-    exact .inr (.inr ⟨a, code, n, immB, xs, ro, b, kb, sb, ds, pop, us, fl, B, Q, hlen, hmap⟩)
+    exact .inr (.inr ⟨a, code, n, immB, xs, ro, b, kb, sb, ds, pop, us, fl, B, Q, hlen, hmap, hfl⟩)
   obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, run', stop', safe, Q, -, hcase, -⟩ :=
     prim_pair R0 S hg H hcop (r.mem k.1 hin).al8 ha B
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop

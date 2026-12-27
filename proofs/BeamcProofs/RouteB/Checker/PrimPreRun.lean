@@ -197,7 +197,7 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
   · have hB0ne : (7#u32 : U32) ≠ mach_verify.segprod.B_BIFCMP := by unfold mach_verify.segprod.B_BIFCMP; decide
     obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, -⟩ :=
       barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha B.kind hB0ne
-    obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, -, pk, -, safe, Q, len, hmap⟩ :=
+    obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, -, pk, -, safe, Q, len, hmap, -, -⟩ :=
       map_prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8 ha B
     exact .inr ⟨ci, _, c, a, code, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, fl, tp.1.trans F.func, hc, hcop, hp,
       B, pk, safe, Q, len, hmap⟩
