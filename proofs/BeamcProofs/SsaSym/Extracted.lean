@@ -2383,7 +2383,7 @@ theorem prim_defs_ok_map_arity {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args 
         refine ⟨(fun he => ?_), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
         unfold core.slice.Slice.is_empty at hb1
         simp only [Result.ok.injEq, decide_eq_false_iff_not, not_not, he, List.length_nil] at hb1
-        exact absurd (by rw [Slice.len_val, he]; rfl) hb1
+        exact absurd (by simp [Slice.length, he]) hb1
       · exact absurd (show false = true from Result.ok_injective h) (by decide)
     · have hop : op = .MapGetElements := ak.2.1 c
       subst hop
