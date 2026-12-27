@@ -1,6 +1,8 @@
 name: Benchmark
 on:
   workflow_dispatch:
+  push:
+    branches: [wip/v1b-map]
 permissions:
   contents: read
 jobs:
