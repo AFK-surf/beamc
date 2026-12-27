@@ -5,10 +5,10 @@ import BeamcProofs.Top.CutPropCode
 # `CallersStat` of an accepted program (EXC-UNWIND-MULTI, P4)
 
 `CallersRun.callers_run`'s premise on the program, for `CutProg.wprog` of an accepted `check_program_cut`, from
-`CutPropCode.call_code` (the check and the propagation code after a call), `CutCallNt.callNt_of` (every `CallInd` is a
-packed resolver's) and `check_segment` (`NextOk`). `UlensOk` asks the lengths of propagation codes the run is given
-(`RunData.ulens`, any list) to hold every length a code of the program may have, as `ulensOf` does; `raiseCode_of` is
-`CutPropCode.raise_code` with its length among them.
+`CutPropCode.call_code` and `ind_code` (the check and the propagation code after a call), `CutCallNt.callNt_of` (every
+`CallInd` is a resolver's) and `check_segment` (`NextOk`). `UlensOk` asks the lengths of propagation codes the run is
+given (`RunData.ulens`, any list) to hold every length a code of the program may have, as `ulensOf` does; `raiseCode_of`
+is `CutPropCode.raise_code` with its length among them.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -83,7 +83,16 @@ theorem callersStat_of (h : certcheck_mach.path_check.check_program_cut low .Lin
         exact ⟨L', U g ops L' ho h3 h1, h2⟩
   ind := by
     obtain ⟨-, -, -, hi⟩ := callNt_of (rd := rd) h L A
-    exact hi
+    obtain ⟨nt, cret, C⟩ := callProp_of_cut h
+    intro g pc r sf hop
+    obtain ⟨K, ops, ho, hs⟩ := ind_code rd h L A C hop
+    refine ⟨hi g pc r sf hop, K, fun fr e1 e2 => ?_⟩
+    obtain ⟨L', h1, h2⟩ := hs fr e1 e2
+    have h3 : 0 < L' := by
+      obtain ⟨_, pcs, -, hc, hl, -⟩ := h2
+      rw [← hl]
+      exact hc.1
+    exact ⟨L', U g ops L' ho h3 h1, h2⟩
   next g hg ci hci := by
     have hd := A.acc g hg
     have hci' : ci.val < (D g).segs.val.length := hci

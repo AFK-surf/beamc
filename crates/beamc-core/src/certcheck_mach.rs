@@ -5392,9 +5392,10 @@ mod path_check {
         let dst = match ins {
             SsaInstr::CallBif { dst, exc: None, .. } => Some(*dst),
             SsaInstr::Send { dst, .. } => Some(*dst),
+            // A dynamic apply (`B_CALL_APPLY`); one with an exception edge stays unmapped.
+            SsaInstr::CallApply { dst, exc: None, .. } => Some(*dst),
             // Runtime-table producer rows (T14): `MakeFun`, paired by `barrier_key` (`B_MAKE_FUN`).
-            // The apply / fun-call resolver rows (`CallApply` / `CallFun`) are refused by the
-            // producer (E2-APPLYMFA-RESTATE), so they stay unmapped here.
+            // A fun call's resolver row (`CallFun`) is refused by the producer, so it stays unmapped here.
             SsaInstr::MakeFun { dst, .. } => Some(*dst),
             _ => None,
         };
