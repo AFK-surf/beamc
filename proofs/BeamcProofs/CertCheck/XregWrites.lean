@@ -198,7 +198,7 @@ theorem xreg_results_loop_writes {ar ar' : XA} {n c ph : U32} {ws0 ws : alloc.ve
             exact (BeamcProofs.CertCheck.AddSound.intern_node hk (ga.1.trans pre3) no2).1
           have hs := (BeamcProofs.CertCheck.AddSound.add_sound (ρ := ρ) ha).2.2 T sv pre3 no
           rw [hs, hcx, sv.imm _ _ hkT]
-          have ekv : kv.bv = BitVec.ofNat 64 (ctxOffXRegs + 8 * i.val) := by
+          have ekv : U64.bv kv = BitVec.ofNat 64 (ctxOffXRegs + 8 * i.val) := by
             rw [← kval]
             exact u64_bv_ofNat kv
           rw [ekv]

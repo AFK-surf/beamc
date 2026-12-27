@@ -566,7 +566,7 @@ theorem finish_barrier_spec {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st
         obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl, -⟩ := e
+        obtain ⟨-, rfl, rfl, -⟩ := e
         have hiv : (UScalar.cast .Usize step).val = step.val := by simp
         obtain ⟨len, -, -, all⟩ := bind
         obtain ⟨ie, ve, hie, hve, est2⟩ := new_epoch_eq hst2
