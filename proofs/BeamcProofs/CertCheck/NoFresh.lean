@@ -582,4 +582,237 @@ theorem rows_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.o
       subst hleft
       exact absurd rfl (nb e)
 
+open BeamcProofs.CertCheck.CutWalk in
+/-- **One block of the walk that goes on** keeps `PairedKey`. -/
+theorem cnt_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {x x1 : WSt}
+    (hs : ContStep (walkBody f px pc) x x1) (nb : ∀ e, x1.2.2.2.1 ≠ .Bad e)
+    (hg : x1.2.2.2.2.2 = true) (c : Cnt f pc x.2.2.2.2.1.val x.2.1.step.val)
+    (hp : PairedKey f pc px x.2.1) :
+    Cnt f pc x1.2.2.2.2.1.val x1.2.1.step.val ∧ PairedKey f pc px x1.2.1 := by
+  obtain ⟨ar, ps, w, out, bi, going⟩ := x
+  obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, hbi1, rfl⟩ := walk_cont hs
+  simp only at hg nb c hp ⊢
+  subst hg
+  obtain ⟨bu, ps2, ⟨hbi, arm, sb, fr, nfail, arR, psR, wR, left, k1, hbu, harm, hsb, hfr, -, chR, stop, tl⟩,
+    after⟩ := src_block_spec hblk nb
+  have e1 : ps1.step.val = ps2.step.val ∧ (PairedKey f pc px ps2 → PairedKey f pc px ps1) := by
+    rcases after with ⟨t, a, -, ⟨-, -, -, hbp⟩ | ⟨h, -⟩⟩ | ⟨-, h, -⟩
+    · have hh := BeamcProofs.SsaSym.Ext.bind_params_held hbp
+      exact ⟨congrArg (·.2.val) hh, fun h =>
+        h.keep (congrArg (·.1.1.1) hh) (bind_params_pair hbp) (bind_params_bar hbp)⟩
+    · cases h
+    · cases h
+  have nbR : ∀ e, left ≠ some (.Bad e) := by
+    intro e he
+    rcases tl with ⟨hl, -⟩ | ⟨hl, -⟩
+    · rw [he] at hl; exact nb e (Option.some.inj hl).symm
+    · rw [he] at hl; cases hl
+  obtain ⟨r1, r2, r3, -⟩ := rows_count chR rfl nbR
+  simp only at r1 r2 r3
+  obtain ⟨-, -, hpR⟩ := rows_pairedKey c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
+    hbu rfl chR (by simp) (by simp) nbR hp
+  have cN : Cnt f pc (bi.val + 1) (ps.step.val + width sb fr) :=
+    .next c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
+  have e2 : ps2.step.val = ps.step.val + width sb fr ∧ PairedKey f pc px ps2 := by
+    rcases tl with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, ht⟩, hst, rfl⟩
+    · obtain ⟨h1, h2⟩ := r3 (by rw [hl]; simp)
+      have wv : width sb fr = fr.val + 1 := if_neg h1
+      exact ⟨by omega, hpR⟩
+    · have hk : k1.val = sb.instrs.val.length := by
+        have a1 : k1.val ≤ sb.instrs.val.length := rows_k_le chR (Nat.zero_le _)
+        have a2 : sb.instrs.val.length ≤ k1.val := by
+          rcases stop with h | h
+          · exact h
+          · exact absurd hl h
+        omega
+      have hN := no_failure_row hfr (fun j hj => r2 hl j (by omega) (by omega))
+      have wv : width sb fr = sb.instrs.val.length + 1 := if_pos hN
+      have sv := succ32 hst
+      rcases src_term_pair ht hsb nb with kp | ⟨-, -, -, ⟨ts, rfl⟩, -⟩
+      · have ks : ps3.step.val = psR.step.val := congrArg (·.2.2.2.val) kp
+        refine ⟨by simp only; omega, ?_⟩
+        exact hpR.keep (congrArg (·.2.2.1.1.1) kp) (congrArg (·.1) kp) (congrArg (·.2.1) kp)
+      · exfalso
+        rcases after with ⟨t, a, h, -⟩ | ⟨-, h, -⟩
+        · cases h
+        · cases h
+  rw [add1 hbi1, e1.1, e2.1]
+  exact ⟨cN, e1.2 e2.2⟩
+
+open BeamcProofs.CertCheck.CutWalk in
+/-- **Along the src walk**, `PairedKey` is preserved. -/
+theorem walk_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {x y xe : WSt}
+    (ch : Relation.ReflTransGen (ContStep (walkBody f px pc)) x y)
+    (nb : ∀ e, xe.2.2.2.1 ≠ .Bad e) (c : Cnt f pc x.2.2.2.2.1.val x.2.1.step.val)
+    (hp : PairedKey f pc px x.2.1) :
+    Relation.ReflTransGen (ContStep (walkBody f px pc)) y xe → y.2.2.2.2.2 = true →
+      Cnt f pc y.2.2.2.2.1.val y.2.1.step.val ∧ PairedKey f pc px y.2.1 := by
+  induction ch with
+  | refl => exact fun _ _ => ⟨c, hp⟩
+  | @tail u v _ hs ih =>
+    intro rest hg
+    have gu : u.2.2.2.2.2 = true := by
+      obtain ⟨ar, ps, w, out, bi, going⟩ := u
+      exact (walk_cont hs).1
+    obtain ⟨c1, p1⟩ := ih (.head hs rest) gu
+    exact cnt_pairedKey hs (step_nb hs rest nb) hg c1 p1
+
+open BeamcProofs.CertCheck.CutWalk in
+/-- **The walk's last block, left along an edge or exit**, keeps `PairedKey`. -/
+theorem edge_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {x x1 : WSt}
+    (hs : ContStep (walkBody f px pc) x x1) (nb : ∀ e, x1.2.2.2.1 ≠ .Bad e)
+    (c : Cnt f pc x.2.2.2.2.1.val x.2.1.step.val)
+    (hp : PairedKey f pc px x.2.1) :
+    PairedKey f pc px x1.2.1 := by
+  obtain ⟨ar, ps, w, out, bi, going⟩ := x
+  obtain ⟨-, -, o, more, ar1, ps1, w1, bi1, hblk, -, rfl⟩ := walk_cont hs
+  simp only at nb c hp ⊢
+  obtain ⟨bu, ps2, ⟨hbi, arm, sb, fr, nfail, arR, psR, wR, left, k1, hbu, harm, hsb, hfr, -, chR, stop, tl⟩,
+    after⟩ := src_block_spec hblk nb
+  have e1 : PairedKey f pc px ps2 → PairedKey f pc px ps1 := by
+    rcases after with ⟨_, _, -, ⟨-, -, -, hbp⟩ | ⟨-, -, e⟩⟩ | ⟨-, -, h⟩
+    · have hh := BeamcProofs.SsaSym.Ext.bind_params_held hbp
+      exact fun h => h.keep (congrArg (·.1.1.1) hh) (bind_params_pair hbp) (bind_params_bar hbp)
+    · rw [e]; exact id
+    · exact fun h => h
+  have nbR : ∀ e, left ≠ some (.Bad e) := by
+    intro e he
+    rcases tl with ⟨hl, -⟩ | ⟨hl, -⟩
+    · rw [he] at hl; exact nb e (Option.some.inj hl).symm
+    · rw [he] at hl; cases hl
+  obtain ⟨-, -, hpR⟩ := rows_pairedKey c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
+    hbu rfl chR (by simp) (by simp) nbR hp
+  refine e1 ?_
+  rcases tl with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, ht⟩, hst, rfl⟩
+  · exact hpR
+  · rcases src_term_pair ht hsb nb with kp | ⟨-, -, -, ⟨ts, rfl⟩, -⟩
+    · exact hpR.keep (congrArg (·.2.2.1.1.1) kp) (congrArg (·.1) kp) (congrArg (·.2.1) kp)
+    · exact hpR
+
+open BeamcProofs.CertCheck.CutWalk BeamcProofs.CertCheck.BarStepOnce in
+/-- **No `Fresh` flag node in a non-`MapGetElements` barrier's paired results** on an accepted path. -/
+theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows)
+    {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {tr : List (Nat × Nat)} (ct : PathTrace X pi ci tr)
+    {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    (sf : SegFwd X.segs.val[ci.val])
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {step op imm args}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (fa2 : BeamcProofs.CertCheck.Walk.Facts ar2)
+    (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) :
+    ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j) := by
+  intro e he hes t ht_in j hfresh
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  have gEv := tgt_event_grow (barGrows gcG) hte
+  have fa : BeamcProofs.CertCheck.Walk.Facts ar :=
+    BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
+  have gY := iter_grow hi (good_of_event hte)
+  obtain ⟨hpc', hpx, arS0, psS0, wS0, fo, arE, psE, wE, hs, hwalk, hbad, hall⟩ :=
+    src_walk_of_accepted hA
+  have nbE : ∀ e', fo ≠ .Bad e' := by
+    intro e' he'
+    have := hbad e' he'
+    subst this
+    exact src_walk_nv hwalk he'
+  obtain ⟨-, hpairE⟩ := hall nbE
+  -- extract paired_results call from TgtAt
+  have ht_copy := ht
+  obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, hw⟩ := ht
+  have hbr : psT.bar_res = br := by
+    simpa [startP] using BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
+  rw [hbr] at he
+  obtain ⟨g34, hallOrMap⟩ := paired_results_allVal_or_map hpr
+  have no4 : ar4.overflow = false :=
+    BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
+      (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) fa2.2.2.1
+  rcases hallOrMap e he with hAV | ⟨idx, ts, ss, b, k, sb, ds, pa, tf, hq, he1, hsr, hsb, hrow⟩
+  · rcases hAV with ho4 | hvals
+    · rw [ho4] at no4; cases no4
+    · obtain ⟨kv, hkv⟩ := hvals t ht_in
+      have pre4 : ar4.nodes.val <+: ar.nodes.val :=
+        (walkRun_grow R0 gcG (barGrows gcG) (WalkRun.iter hw hi) (.inl rfl)).1
+      have hval : ar.nodes.val[t.val]? = some (.Val kv) :=
+        BeamcProofs.CertCheck.AddSound.prefix_getElem? pre4 hkv
+      rw [hval] at hfresh
+      cases hfresh
+  · -- PairedKey holds at psE
+    obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nbE (by intro h; cases h)
+    have pkE : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psE := by
+      obtain ⟨s0, np0, nb0⟩ := srcStart_zero hs
+      have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
+        rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
+      have pk0 : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psS0 :=
+        ⟨by omega, fun idx' hidx' => by omega⟩
+      cases hg : gE with
+      | true => exact (walk_pairedKey chE nbE c0 pk0 .refl hg).2
+      | false =>
+        subst hg
+        have hne_end : (arS0, psS0, wS0, .Bad certcheck.CC_END, (0#usize : Std.Usize), true) ≠
+            (arE, psE, wE, fo, biE, false) := by intro heq; cases heq
+        rcases Relation.ReflTransGen.cases_tail chE with hrefl | ⟨xPrev, chPrev, stepLast⟩
+        · exact absurd hrefl.symm hne_end
+        · have gu : xPrev.2.2.2.2.2 = true := (walk_cont stepLast).1
+          obtain ⟨cPrev, pkPrev⟩ := walk_pairedKey chPrev nbE c0 pk0 (.single stepLast) gu
+          exact edge_pairedKey stepLast nbE cPrev pkPrev
+    have hidx_lt : idx < psE.next_pair.val := by
+      rw [hpairE]
+      exact (List.getElem?_eq_some_iff.mp hq).1
+    obtain ⟨q', bar', hq', hb', hqb, hmap⟩ := pkE.2 idx hidx_lt
+    have eqq : q' = (ts, ss) := Option.some.inj (hq'.symm.trans hq)
+    subst eqq
+    obtain ⟨hkop, hkimm⟩ := hmap b k sb ds pa tf hsr hsb hrow
+    have hbar_step : bar'.step = step := by rw [← hqb, ← he1, hes]
+    have hbars_eq : psE.bars = psS0.bars :=
+      congrArg (·.1) (walk_cursors chE nbE).log
+    rw [hbars_eq] at hb'
+    -- current barrier is at psS0.bars[psT.bars.len]
+    obtain ⟨vals, ar1, res, terms, -, l1, hfin, hbars_app⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+    set bar : certcheck_mach.path_check.Bar :=
+      { step, op, imm, args, results := res, epoch := st.epoch }
+    have hb_cur : ps'.bars.val[psT.bars.val.length]? = some bar := by
+      rw [hbars_app]
+      simp [bar]
+    obtain ⟨_, _, hbarS, hbarP, -⟩ := tgt_bar_pend R0 gcG ht_copy hs hpc hsg sf ct hi hte fa2.2.2.1 (gEv.1)
+    rw [hbarP] at hb_cur
+    obtain rfl := Option.some.inj hb_cur
+    -- bars are strictly increasing in step
+    obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ := tgt_rest R0 ht_copy hy hs
+    obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep runT hw
+    obtain ⟨_, _, crun⟩ := ct
+    have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
+        { step := 0#u32, choice := 0#u32 } tr := by
+      unfold CurRun; simpa [BeamcProofs.Ssa.deref_val] using crun
+    have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
+      rw [show psS0.bars = psET.bars from congrArg (·.1) hlogT]
+      exact bars_pairwise_lt sf wET rfl cr0 rfl
+    have hidx_eq : idx = psT.bars.val.length := by
+      have hpw := List.pairwise_iff_getElem.mp hpwS
+      obtain ⟨h1, e1⟩ := List.getElem?_eq_some_iff.mp hb'
+      obtain ⟨h2, e2⟩ := List.getElem?_eq_some_iff.mp hbarS
+      rcases Nat.lt_trichotomy idx psT.bars.val.length with lt | eq | gt
+      · have hlt_st := hpw idx psT.bars.val.length h1 h2 lt
+        rw [e1, e2, hbar_step] at hlt_st
+        simp only [bar] at hlt_st
+        omega
+      · exact eq
+      · have hlt_st := hpw psT.bars.val.length idx h2 h1 gt
+        rw [e1, e2, hbar_step] at hlt_st
+        simp only [bar] at hlt_st
+        omega
+    subst hidx_eq
+    have ebar : bar' = bar := Option.some.inj (hb'.symm.trans hbarS)
+    subst ebar
+    exact notMap ⟨hkop, hkimm⟩
+
 end BeamcProofs.CertCheck.NoFresh
