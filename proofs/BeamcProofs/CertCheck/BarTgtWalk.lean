@@ -650,8 +650,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     have retOf : ∀ p x, Has (wArena arB) st2 p x → Pend psT x →
         (∃ k, ar.nodes.val[x]? = some (.Val k)) → Ret p := by
       intro p x hr hp ⟨n, hn⟩
+      obtain ⟨e, he, -, u, hu, rfl⟩ := id hp
       exact BeamcProofs.CertCheck.BarRetReg.result_place R run onlyB fa2 ba1 fa1.2.2.2.1
-        (fun r h => BeamcProofs.CertCheck.RetWord.not_pend_of_reg pf fa h (x := x) ⟨n, hn, rfl⟩ hp) (pf.1.mono g01)
+        (fun r h => BeamcProofs.CertCheck.RetWord.not_pend_of_reg pf fa h ⟨n, hn, rfl⟩ hp) (pf.1.mono g01)
         (fun h => h hp) (prefix_getElem? pre1 hn) hr
     have up2 : ∀ {p x}, Has (wArena arB) st2 p x → Has (wArena ar2) st2 p x := fun h => h.mono (wArena_prefix gB2.1)
     -- the returned word
@@ -737,7 +738,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         exact ⟨e, he, UScalar.eq_of_val_eq h2⟩
       | ctx off => exact absurd hf (noFresh (memNamed off (retF _ t htm hf hpB)) t htm)
     have retT : ∀ t ∈ (alloc.vec.Vec.deref terms).val, (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) →
-        ∃ w x, BeamcProofs.CertCheck.BarOpen.barPin ps' npin (fzOf ar ar1 ar2 st2 pin.ctx R') st2 R' t.val = some w ∧
+        ∃ w x, barPin ps' npin (fzOf ar ar1 ar2 st2 pin.ctx R') st2 R' t.val = some w ∧
           BeamcProofs.Sim.LaneRepr (heapView X.arch X.prog σt') .Term w x ∧
           BeamcProofs.CertCheck.FactDefs.ObjFacts st2 t x := by
       intro t ht hf
@@ -753,7 +754,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         omega
       obtain ⟨x, hx⟩ := (retW (.reg (Classical.choose hr)) (retF (.reg (Classical.choose hr)) e.2 ht hf (Classical.choose_spec hr))).resolve_right fun hn =>
         noFresh hn.2 e.2 ht hf
-      exact ⟨_, x, by unfold BeamcProofs.CertCheck.BarOpen.barPin; rw [if_neg np, dif_pos hr], hx,
+      exact ⟨_, x, by unfold barPin; rw [if_neg np, dif_pos hr], hx,
         (nf.fresh (tnew _ ht hf) x).keep (BeamcProofs.CertCheck.TagsWalk.tgt_event_facts R hte)⟩
     have known : ∀ E, CutEnvV X eC pin ma Zn npin y psT E →
         ViewFacts X.f Zn' (barPin ps' npin (fzOf ar ar1 ar2 st2 pin.ctx R') st2 R') ar2 st2 (heapView X.arch X.prog σt') :=
@@ -793,7 +794,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         rw [ctxE E hE]
         exact BarResPin.resPin_of (fz := fzOf ar ar1 ar2 st2 pin.ctx R') bp.1 l1 once fa1.2.2.1 gB (preY.trans preB) vo.2.1
           (fun p x n w hrx hpx hvx hw => by
-            rw [cxE p (retOf p x hrx hpx ⟨hvx.choose, hvx.choose_spec.1⟩), ← hRR]
+            rw [cxE p (retOf p x hrx hpx ⟨hvx.choose, prefix_getElem? preY hvx.choose_spec.1⟩), ← hRR]
             exact BeamcProofs.CertCheck.RetWord.pwRet_place hpc hsg ht hi hte fa2 uq2 ba pf pf2 p x n w (up2 hrx) hpx
               (hvx.mono preY) hw) p y hm hr k hkB)
       (BeamcProofs.CertCheck.BarrierSorted.termsHeld_of R bp.2.2.2.1 c1 resNodes bp.2.2.1 gB.1)

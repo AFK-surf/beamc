@@ -770,8 +770,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp hkey
         dsimp only at h
         split at h
-        · dsimp only at h
-          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           split at h
           · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
             cases o1 with
@@ -783,7 +782,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           · exact absurd (Result.ok_injective h) (by simp)
         · exact absurd (Result.ok_injective h) (by simp)
       rw [hbop, hkop] at *
-      simp at *
+      exact absurd (by decide : (7#u32) = 7#u32) (by assumption)
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
