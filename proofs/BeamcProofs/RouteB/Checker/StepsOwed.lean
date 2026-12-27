@@ -47,8 +47,8 @@ and `ApplyMfa`, the only entries called at a `.rtcall` step beside `Yield` and `
 guard's condition at a `CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield`, `GcAlloc` and `Raise` have none, a
 followed run is at no `CallRt GrowStack`, at `BifCmp`, whose operands must be terms, it is `CmpOperandsRun.rtPre_bifCmp`
 (TERMCMP-OPERAND-WORDS), at `MakeFun`, whose arguments must name a closure of the image, it is
-`MakeFunPreRun.rtPre_makeFun`, and at `ApplyMfa`, whose module and function must be terms and whose argument count is
-neither 2 nor 3, it is `ApplyMfaPreRun.rtPre_applyMfa`.
+`MakeFunPreRun.rtPre_makeFun`, and at `ApplyMfa`, whose module, function and arguments must be terms, it is
+`ApplyMfaPreRun.rtPre_applyMfa`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.RtOps
@@ -421,7 +421,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                 exact e ▸ cl.atOp
               have AL0 := AL g cl.pos.val n hopP
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
-                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.code, AL0.rows⟩
+                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows⟩
               exact RtOutApplyEnter.out_applyMfa R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2

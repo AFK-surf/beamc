@@ -1042,14 +1042,14 @@ theorem apply_words_grows {p : mach_verify.segprod.Prod} {ar ar' : XA} {n : U32}
   unfold mach_verify.segprod.apply_words at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨_, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  try dsimp only at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨_, ar2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  try dsimp only at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨_, ar3⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  try dsimp only at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have g := (reg_grows h1).trans ((reg_grows h2).trans (xreg_words_grows h3))
   split at h <;>

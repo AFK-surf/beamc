@@ -13,8 +13,8 @@ import BeamcProofs.RouteB.E2.T14MakeFunCall
   (`applyMfa_step`): `B_TAIL_APPLY` at a tail call, `B_CALL_APPLY` elsewhere. The target walk takes it
   (`GuardPreRun.barrier_next`); the source runs to the paired `TailCallApply` or `CallApply` and is not stuck there, so
   it reads its operands, and the words represent them (`BifVals.bar_pair`);
-* **the arity** (`arity_at`): C argument 3 is the count the producer read before the call. It is neither 2 nor 3, so the
-  call is no `erlang:apply/2,3`, whose domain asks for the argument values too (`RowSem.pre`).
+* **the arity** (`arity_at`): C argument 3 is the count the producer read before the call. The row's domain asks for the
+  argument values of `erlang:apply/2,3` and of a builtin (`RowSem.pre`); they are there at any count.
 
 The consumer is `StepsOwed`'s `RtOps.rtPre_of`, at an `ApplyMfa` call.
 -/
@@ -126,7 +126,7 @@ theorem applyMfa_cases (hc : W.C ci j = some c) (ne : NoErr (W.C ci)) {k0 : U32}
     exact .inr ⟨⟨_, _, _, _, hr.trans (congrArg core.result.Result.Ok eq)⟩, hs⟩
   · exact .inl (EventTgt.tailRes_of hr (.inr ⟨_, hop⟩))
 
-/-- **The first step of a `CallRt ApplyMfa`**: the count it read before the call, neither 2 nor 3, and its barrier on
+/-- **The first step of a `CallRt ApplyMfa`**: the count it read before the call, and its barrier on
 the module, the function and the first x registers; the locations it writes and its roots, `q` the producer as they were
 read. The barrier says whether the call is a tail call's. -/
 theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci))
@@ -135,7 +135,7 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
     ∃ op0 a3 k imm xs roots ar1, ((op0 = mach_verify.segprod.B_TAIL_APPLY ∧ TailRes W c) ∨
         (op0 = mach_verify.segprod.B_CALL_APPLY ∧ ∃ ws, c.r = .Ok (.Step (.Barrier op0 imm xs roots) ws))) ∧
       c.pB.ri.args.val[3]? = some a3 ∧
-      mach_verify.segprod.count_before W.mf c.pos a3 = ok (some k) ∧ k.val ≠ 2 ∧ k.val ≠ 3 ∧
+      mach_verify.segprod.count_before W.mf c.pos a3 = ok (some k) ∧
       ApplyArgs c.pB c.sp c.arB ar1 k xs.val ∧ Grows ar1 W.arF ∧
       a.kind = .Barrier op0 imm xs roots ∧ imm.val = [] ∧
       ∃ (q : mach_verify.segprod.Prod) (r0 : U8) (rets : Slice U32) (ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena),
@@ -154,20 +154,19 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
   · -- no tail call
     rw [hr, hop] at e
     obtain ⟨-, hcall, hpA, -, -⟩ := one_op_applyMfa_step e
-    obtain ⟨a1, a2, a3, k, h1, h2, h3, hk, k2, k3, kx, -, -, w1, w2, xs, args, roots, r8, ara, arb, ar1, ar2, hw1, hw2,
+    obtain ⟨a1, a2, a3, k, h1, h2, h3, hk, kx, -, -, w1, w2, xs, args, roots, r8, ara, arb, ar1, ar2, hw1, hw2,
       hx, hargs, hr8, hcc, hcr, eq⟩ := BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
     obtain ⟨hk', g, hw⟩ := kind_of_step I hc ha hr (by rw [hpA])
     simp only [opt_verify.seg.StepKind.Barrier.injEq, true_and] at eq
     obtain ⟨rfl, rfl, rfl⟩ := eq
-    exact ⟨_, a3, k, _, _, _, ar1, .inr ⟨rfl, _, hr⟩, h3, hk, fun e => k2 (UScalar.eq_of_val_eq e),
-      fun e => k3 (UScalar.eq_of_val_eq e),
+    exact ⟨_, a3, k, _, _, _, ar1, .inr ⟨rfl, _, hr⟩, h3, hk,
       ⟨⟨a1, a2, w1, w2, ara, arb, xs, h1, h2, hw1, hw2, hx, hargs⟩, count16 kx⟩,
       ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g, hk', by simp [alloc.vec.Vec.new],
       c.pA, r8, _, ar2, c.arA, by rw [hpA], hr8, rfl, by rw [← hw]; exact hcc, hcr, g⟩
   have hr := hT.1
   have hj := tl hT
   rw [hr, hop] at e
-  obtain ⟨a1, a2, a3, k, h1, h2, h3, hk, k2, k3, kx, -, -, -, w1, w2, xs, args, roots, ws, _, _, r8, _, _, _, _, _,
+  obtain ⟨a1, a2, a3, k, h1, h2, h3, hk, kx, -, -, -, w1, w2, xs, args, roots, ws, _, _, r8, _, _, _, _, _,
     ara, arb, ar1, ar2, ar3, ar4, hw1, hw2, hx, hargs, hr8, hcc, hcr, hfw, -, hi, -, -, -, -, -, s0, -⟩ :=
     BeamcProofs.RouteB.E2.apply_mfa_tail_ok (one_op_applyMfa_done e).1
   have k16 : k.val ≤ 16 := count16 kx
@@ -181,8 +180,8 @@ theorem applyMfa_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (n
     cases hb
     have hw : ws = a.writes := same.2.1
     have g3 : Grows ar3 W.arF := ((frame_exit_writes_grows hfw).trans (intern_grows' hi)).trans pre
-    exact ⟨_, a3, k, _, args, roots, ar1, .inl ⟨rfl, hT⟩, h3, hk, fun e => k2 (UScalar.eq_of_val_eq e),
-      fun e => k3 (UScalar.eq_of_val_eq e), ⟨⟨a1, a2, w1, w2, ara, arb, xs, h1, h2, hw1, hw2, hx, hargs⟩, k16⟩,
+    exact ⟨_, a3, k, _, args, roots, ar1, .inl ⟨rfl, hT⟩, h3, hk,
+      ⟨⟨a1, a2, w1, w2, ara, arb, xs, h1, h2, hw1, hw2, hx, hargs⟩, k16⟩,
       ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g3,
       kind_of_skel same.1 (fun _ _ _ h => by cases h), by simp [alloc.vec.Vec.new],
       c.pB, r8, _, ar2, ar3, rfl, hr8, rfl,
@@ -285,7 +284,7 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
     ∃ (c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (a3 : U8) (k : U64) (vm vf : FullVal) (vs : List FullVal),
       s.func = g ∧ c.op = .CallRt .ApplyMfa k0 ∧ s.m.pc = c.pos.val ∧ c.pB.ri.args.val.map (·.val) = P.arch.cArgs ∧
       c.pB.ri.args.val[3]? = some a3 ∧ mach_verify.segprod.count_before (P.W g).mf c.pos a3 = ok (some k) ∧
-      k.val ≠ 2 ∧ k.val ≠ 3 ∧ FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 1) vm ∧
+      FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 1) vm ∧
       FullRepr (heapView P.arch P.prog s) (P.arch.arg s.m 2) vf ∧
       ArgsRepr (heapView P.arch P.prog s) ((List.range k.val).map fun i => xWord mabi s i) vs := by
   obtain ⟨-, eC, pin, c0, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
@@ -295,7 +294,7 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
-  obtain ⟨op0, a3, k, imm0, xs, ro, ar1, which, h3, hk3, n2, n3, hx, gr, hk, -⟩ :=
+  obtain ⟨op0, a3, k, imm0, xs, ro, ar1, which, h3, hk3, hx, gr, hk, -⟩ :=
     applyMfa_step I (S.table.noErr ci hs) hc hcop ha tl
   have isA : IsApply op0 := which.imp And.left And.left
   have hri := S.args ci _ c hc
@@ -331,7 +330,7 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
     · exact ⟨vm, vf, vs, repr⟩
   rw [hlen, arch, F.prog] at repr
   obtain ⟨rm, rf, rv⟩ := applyWord_split repr
-  exact ⟨c, a3, k, vm, vf, vs, tp.1.trans F.func, hcop, hp, hri, h3, hk3, n2, n3, rm, rf, rv⟩
+  exact ⟨c, a3, k, vm, vf, vs, tp.1.trans F.func, hcop, hp, hri, h3, hk3, rm, rf, rv⟩
 
 end Machine
 
@@ -364,8 +363,8 @@ theorem arity_at {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
   exact v mm lr
 
 /-- **GUARD-PRE at `CallRt ApplyMfa`** (`GuardPreRun.RtPre` for that symbol): at every dynamic apply of a followed run
-the row's domain holds: the module and the function are terms, the arity is not that of `erlang:apply/2,3`, and the x
-registers of a builtin's arguments represent values. Used by `RtOps.rtPre_of`. -/
+the row's domain holds: the module and the function are terms, and the x registers of the arguments represent values, as
+`erlang:apply/2,3` and a builtin ask. Used by `RtOps.rtPre_of`. -/
 theorem rtPre_applyMfa {P : WProg World} {s0 : MachEv.State World} {σ0 : State World} {row : MachEv.AbiRow}
     {sigs : Sigs} {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
     (x86 : P.arch = MachEv.Arch.x86) {τ : Traj (edgeW P abiReal) s0} {n : Nat} (hin : InLen τ.len n)
@@ -410,7 +409,7 @@ theorem rtPre_applyMfa {P : WProg World} {s0 : MachEv.State World} {σ0 : State 
     rw [tbl]
     exact ⟨ex, rfl, rfl⟩
   have F := S.facts g body.1
-  obtain ⟨c, a3, k, vm, vf, vs, hf, hcop, hp, hri, h3, hk3, n2, n3, rm, rf, rv⟩ :=
+  obtain ⟨c, a3, k, vm, vf, vs, hf, hcop, hp, hri, h3, hk3, rm, rf, rv⟩ :=
     applyMfa_vals S.call F (S.fn g body.1) (S.shared g body.1).1 body (memHere_run b n hin (so.mem n hin)).al8 hop
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have ar := arity_at init hin run hf F.code hp hcop hri
@@ -422,7 +421,11 @@ theorem rtPre_applyMfa {P : WProg World} {s0 : MachEv.State World} {σ0 : State 
   have ar : (MachEv.Arch.x86.arg (τ.st n).m 3).toNat = k.val := by rw [ar]; rfl
   rw [sem]
   refine ⟨vm, vf, rm, rf, fun modAtom funAtom _ _ _ => ?_⟩
-  rw [ar, if_neg (by rw [P.prog.isApply_arity _ _ n2 n3]; exact Bool.false_ne_true)]
-  exact ⟨fun h => h.2.2.elim n2 n3, fun _ => ⟨vs, rv⟩⟩
+  rw [ar]
+  by_cases unwraps : P.prog.isApply modAtom funAtom k.val = true
+  · rw [if_pos unwraps]
+    exact ⟨vs, rv⟩
+  · rw [if_neg unwraps]
+    exact ⟨fun h => unwraps (MachEv.Prog.isApply_iff.mpr h), fun _ => ⟨vs, rv⟩⟩
 
 end BeamcProofs.RouteB.Checker.ApplyMfaPreRun
