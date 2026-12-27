@@ -283,7 +283,7 @@ theorem primRows_of_narrow {prog : beam.BeamProgram}
   intro f fMem b bMem d op args exc mem
   rcases kept_prim (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem) with
     cmp | ⟨test, rfl, dst, dstsEq, typed⟩ | ⟨rfl, rfl, three, dst, dstsEq, typed⟩ |
-    ⟨rfl | rfl, rfl⟩ | ⟨rfl, _, rfl⟩
+    ⟨rfl | rfl | ⟨_, _, _, rfl⟩, rfl⟩ | ⟨rfl, _, rfl⟩
   · exact .inr (.inl cmp)
   · rw [Narrow.deref_val'] at typed
     exact .inr (.inr (.inl ⟨by rcases test with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | rfl <;> trivial,

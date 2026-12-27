@@ -38307,6 +38307,161 @@ def ssa.program.source_operand (a : beam.BeamArg) : Result Bool := do
   | beam.BeamArg.Nil => ok true
   | beam.BeamArg.Char _ => ok true
 
+/-- [beamc_core::ssa::program::update_record_pos]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.update_record_pos
+  (a : beam.BeamArg) (size : Std.U64) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok false
+  | beam.BeamArg.Unsigned pos =>
+    if pos >= 1#u64
+    then ok (pos <= size)
+    else ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::ssa::program::update_record_pairs_narrow]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.update_record_pairs_narrow_loop.body
+  (items : Slice beam.BeamArg) (size : Std.U64) (all : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len items
+  if k < i
+  then
+    let i1 ← k % 2#usize
+    let all1 ←
+      if i1 = 0#usize
+      then
+        do
+        let ba ← Slice.index_usize items k
+        let b ← ssa.program.update_record_pos ba size
+        if b
+        then ok all
+        else ok false
+      else
+        do
+        let ba ← Slice.index_usize items k
+        let b ← ssa.program.source_operand ba
+        if b
+        then ok all
+        else ok false
+    let k1 ← k + 1#usize
+    ok (cont (all1, k1))
+  else ok (done all)
+
+/-- [beamc_core::ssa::program::update_record_pairs_narrow]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.update_record_pairs_narrow_loop
+  (items : Slice beam.BeamArg) (size : Std.U64) (all : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (all1, k1) => ssa.program.update_record_pairs_narrow_loop.body items
+      size all1 k1)
+    (all, k)
+
+/-- [beamc_core::ssa::program::update_record_pairs_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.update_record_pairs_narrow
+  (items : Slice beam.BeamArg) (size : Std.U64) : Result Bool := do
+  let i := Slice.len items
+  let i1 ← i % 2#usize
+  let all ←
+    if i1 = 0#usize
+    then let i2 := Slice.len items
+         ok (i2 >= 2#usize)
+    else ok false
+  ssa.program.update_record_pairs_narrow_loop items size all 0#usize
+
+/-- [beamc_core::ssa::program::update_record_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.update_record_narrow
+  (args : Slice beam.BeamArg) : Result Bool := do
+  let i := Slice.len args
+  if i = 5#usize
+  then
+    let ba ← Slice.index_usize args 0#usize
+    let b ←
+      match ba with
+      | beam.BeamArg.LiteralInt _ => ok false
+      | beam.BeamArg.BigInt _ => ok false
+      | beam.BeamArg.Atom _ => ok true
+      | beam.BeamArg.XReg _ => ok false
+      | beam.BeamArg.YReg _ => ok false
+      | beam.BeamArg.FReg _ => ok false
+      | beam.BeamArg.Label _ => ok false
+      | beam.BeamArg.LiteralRef _ => ok false
+      | beam.BeamArg.FloatBits _ => ok false
+      | beam.BeamArg.List _ => ok false
+      | beam.BeamArg.AllocList _ => ok false
+      | beam.BeamArg.TypedReg _ _ _ => ok false
+      | beam.BeamArg.Unsigned _ => ok false
+      | beam.BeamArg.Nil => ok false
+      | beam.BeamArg.Char _ => ok false
+    if b
+    then
+      let ba1 ← Slice.index_usize args 1#usize
+      match ba1 with
+      | beam.BeamArg.LiteralInt _ => ok false
+      | beam.BeamArg.BigInt _ => ok false
+      | beam.BeamArg.Atom _ => ok false
+      | beam.BeamArg.XReg _ => ok false
+      | beam.BeamArg.YReg _ => ok false
+      | beam.BeamArg.FReg _ => ok false
+      | beam.BeamArg.Label _ => ok false
+      | beam.BeamArg.LiteralRef _ => ok false
+      | beam.BeamArg.FloatBits _ => ok false
+      | beam.BeamArg.List _ => ok false
+      | beam.BeamArg.AllocList _ => ok false
+      | beam.BeamArg.TypedReg _ _ _ => ok false
+      | beam.BeamArg.Unsigned size =>
+        let i1 ← lift (UScalar.cast .U64 core.num.U32.MAX)
+        if size <= i1
+        then
+          let ba2 ← Slice.index_usize args 2#usize
+          let b1 ← ssa.program.source_operand ba2
+          if b1
+          then
+            let ba3 ← Slice.index_usize args 4#usize
+            match ba3 with
+            | beam.BeamArg.LiteralInt _ => ok false
+            | beam.BeamArg.BigInt _ => ok false
+            | beam.BeamArg.Atom _ => ok false
+            | beam.BeamArg.XReg _ => ok false
+            | beam.BeamArg.YReg _ => ok false
+            | beam.BeamArg.FReg _ => ok false
+            | beam.BeamArg.Label _ => ok false
+            | beam.BeamArg.LiteralRef _ => ok false
+            | beam.BeamArg.FloatBits _ => ok false
+            | beam.BeamArg.List l =>
+              let s := alloc.vec.Vec.deref l
+              ssa.program.update_record_pairs_narrow s size
+            | beam.BeamArg.AllocList _ => ok false
+            | beam.BeamArg.TypedReg _ _ _ => ok false
+            | beam.BeamArg.Unsigned _ => ok false
+            | beam.BeamArg.Nil => ok false
+            | beam.BeamArg.Char _ => ok false
+          else ok false
+        else ok false
+      | beam.BeamArg.Nil => ok false
+      | beam.BeamArg.Char _ => ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::ssa::program::map_pairs_narrow]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -38750,7 +38905,11 @@ def ssa.program.data_narrow
                                     else
                                       if op = 158#u16
                                       then ssa.program.get_map_narrow args
-                                      else ok true
+                                      else
+                                        if op = 181#u16
+                                        then
+                                          ssa.program.update_record_narrow args
+                                        else ok true
 
 /-- [beamc_core::ssa::program::data_opcode]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -38842,7 +39001,11 @@ def ssa.program.data_opcode (op : Std.U16) : Result Bool := do
                                                         else
                                                           if op = 171#u16
                                                           then ok true
-                                                          else ok (op = 180#u16)
+                                                          else
+                                                            if op = 180#u16
+                                                            then ok true
+                                                            else
+                                                              ok (op = 181#u16)
 
 /-- [beamc_core::ssa::program::narrow_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -39772,12 +39935,7 @@ def ssa.program.refused_instr
       let b := core.option.Option.is_none fail1
       let b1 ← ssa.program.nif_query_row val_types s po s1 b
       ok (¬ b1)
-    | ssa.PrimOp.UpdateRecord _ _ _ =>
-      let s := alloc.vec.Vec.deref dsts
-      let s1 := alloc.vec.Vec.deref args
-      let b := core.option.Option.is_none fail1
-      let b1 ← ssa.program.nif_query_row val_types s po s1 b
-      ok (¬ b1)
+    | ssa.PrimOp.UpdateRecord _ _ _ => ok (core.option.Option.is_some fail1)
     | ssa.PrimOp.MapGetElements => ok (core.option.Option.is_none fail1)
     | ssa.PrimOp.MapPutAssoc => ok (core.option.Option.is_some fail1)
     | ssa.PrimOp.MapPutExact => ok (core.option.Option.is_some fail1)

@@ -27,7 +27,7 @@ def F0Prim : ssa.PrimOp → Prop
   | .NifStart => True
   | .Cmp _ => True
   | .TypeTest _ | .TestArity _ | .IsTaggedTuple _ _ | .HasMapFields => True
-  | .MapPutAssoc | .MapPutExact => True
+  | .MapPutAssoc | .MapPutExact | .UpdateRecord _ _ _ => True
   | _ => False
 
 /-- The primitives an F0 row may call with a failure edge (`Prim d op args (some e)`): only

@@ -83,20 +83,21 @@ def TestRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .Prim dsts op _ none => TestOp op ∧ boolRep f dsts.val = some false
   | _ => False
 
-/-- A map row as the lifter emits it: `put_map_assoc` and `put_map_exact` with failure label zero
-(no exception edge, they raise), and `get_map_elements`, whose edge names a block without
-parameters. `CoreToFullSsa.instr` translates each (`LiftF0ExtLink.map_pair`). -/
+/-- A map or tuple-update row as the lifter emits it: `put_map_assoc`, `put_map_exact` and
+`update_record` with no exception edge (they raise), and `get_map_elements`, whose edge names a
+block without parameters. `CoreToFullSsa.instr` translates each (`LiftF0ExtLink.map_pair`). -/
 def MapRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .Prim _ .MapPutAssoc _ none => True
   | .Prim _ .MapPutExact _ none => True
+  | .Prim _ (.UpdateRecord _ _ _) _ none => True
   | .Prim _ .MapGetElements _ (some e) => ∃ b, f.blocks.val[e.val]? = some b ∧ b.params.val = []
   | _ => False
 
-/-- The operation and exception edge of a map row the narrow build keeps (`check_narrow`'s
-`refused_instr`); `MapRow` adds that the edge of `get_map_elements` names a block without parameters
-(`MapRow.of_op`), which the verifier gives. -/
+/-- The operation and exception edge of a map or tuple-update row the narrow build keeps
+(`check_narrow`'s `refused_instr`); `MapRow` adds that the edge of `get_map_elements` names a block
+without parameters (`MapRow.of_op`), which the verifier gives. -/
 def MapOp : ssa.PrimOp → Option ssa.BlockId → Prop
-  | .MapPutAssoc, none | .MapPutExact, none | .MapGetElements, some _ => True
+  | .MapPutAssoc, none | .MapPutExact, none | .UpdateRecord _ _ _, none | .MapGetElements, some _ => True
   | _, _ => False
 
 theorem MapRow.of_op {f : ssa.SsaFunction} {d args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
