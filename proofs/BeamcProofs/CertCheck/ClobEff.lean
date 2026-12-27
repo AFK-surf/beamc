@@ -413,7 +413,7 @@ theorem clobAt_call {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U
     | _ => exact (g : False).elim
   · dsimp only at ho hs hr ⊢
     subst ho hr
-    exact jcc_stub_clob hs (BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hs nofun eq).1
+    exact jcc_stub_clob hs (BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hs (by simp) eq).1
 
 /-- **Clobbers say nothing of the machine**: they are the effect of no move. -/
 theorem stepEffect_clob {A : WArena} {E : WEnv} {R : Reads} {ws : List opt_verify.seg.Write}
