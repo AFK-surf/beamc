@@ -181,7 +181,7 @@ theorem gcOut_sorted {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF : 
 target side's answer (`iter`, `event`), the step and its call (`step`, `kind`). The function: its segments, checked in
 the producer's arena (`chk`), and its frame. The machine after the step `σt'`: its regions apart, the memory where the
 epoch opens (`memOpen`). -/
-structure GcAt (X : CutCtx World) (W : SegCalls) (ci : Usize) (pin : EntryPin) (ma : Nat → Option Memory)
+structure GcAt (X : CutCtx World) (W : SegCalls) (ci : Usize) (pin : EntryPin) (ma : BeamcProofs.SsaSym.W.Openings)
     (σt σt' : MachEv.State World) (s : opt_verify.seg.Segment) (choices : Slice U32) (y : WState)
     (psT ps' : certcheck_mach.path_check.P) (ar ar2 : Arena) (st st2 : certcheck_mach.MState)
     (cur cur2 : certcheck_mach.Cursor) (k : U32) (a : SymStep) (cl : Call W.mf W.sigs W.atoms) (sp rm : U32)
@@ -213,10 +213,10 @@ structure GcAt (X : CutCtx World) (W : SegCalls) (ci : Usize) (pin : EntryPin) (
   sep : MachEv.Separated X.arch X.mabi σt'
   osep : MachEv.OffSeparated X.mabi X.prog σt'
   omem : MachEv.OffInMem X.prog σt'
-  memOpen : ma st2.epoch.val = some σt'.m.mem
+  memOpen : ma.Opens st2.epoch.val σt'.m.mem (MachEv.heapView X.arch X.prog σt')
 
 section At
-variable {X : CutCtx World} {W : SegCalls} {ci : Usize} {pin : EntryPin} {ma : Nat → Option Memory}
+variable {X : CutCtx World} {W : SegCalls} {ci : Usize} {pin : EntryPin} {ma : BeamcProofs.SsaSym.W.Openings}
   {σt σt' : MachEv.State World} {s : opt_verify.seg.Segment} {choices : Slice U32} {y : WState}
   {psT ps' : certcheck_mach.path_check.P} {ar ar2 : Arena} {st st2 : certcheck_mach.MState}
   {cur cur2 : certcheck_mach.Cursor} {k : U32} {a : SymStep} {cl : Call W.mf W.sigs W.atoms} {sp rm : U32}
@@ -328,7 +328,8 @@ theorem GcAt.opens {eC csrW : Nat → BitVec 64} {Zn Zn' : BeamcProofs.CertCheck
   rw [H.x86] at sep
   exact BeamcProofs.CertCheck.AliveOpen.cutEnvV_gc hP out H.event
     (notBif (by rw [hk]; exact H.step.at_) H.kind) H.facts.2.2.1 s8 tree coh nt hep (p01.trans (p12.trans p23))
-    H.alive (by rw [H.x86]; exact viewLe_refl _) H.omem H.memOpen (fun _ _ h => heapView_literal sep H.osep h)
+    H.alive (by rw [H.x86]; exact viewLe_refl _) H.omem
+    (by have h := H.memOpen; rw [H.x86] at h; exact h) (fun _ _ h => heapView_literal sep H.osep h)
     (by rw [e1, e2]; exact BeamcProofs.CertCheck.AliveOpen.viewFacts_gc hP.2.known.1 out zone)
 
 end At
@@ -346,7 +347,7 @@ theorem none_eq : ssa_sym.sym.NONE = opt_verify.seg.NONE := by
 
 /-- What `gcTgt_walk` asks of the machine (`mach`), with the entry words after the step at the homes. -/
 def SiteAt (X : CutCtx World) (W : SegCalls) (ci : Usize) (eC : Nat → BitVec 64) (pin : EntryPin)
-    (ma : Nat → Option Memory) (σt σt' : MachEv.State World) (y : WState) (psT ps' : certcheck_mach.path_check.P)
+    (ma : BeamcProofs.SsaSym.W.Openings) (σt σt' : MachEv.State World) (y : WState) (psT ps' : certcheck_mach.path_check.P)
     (ar ar2 : Arena) (st st2 : certcheck_mach.MState) (cur2 : certcheck_mach.Cursor) (sp rm : U32)
     (ro ke : alloc.vec.Vec opt_verify.seg.Loc) (Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) →
       (Nat → Option (BitVec 64)) → Prop) : Prop :=
@@ -369,7 +370,7 @@ def SiteAt (X : CutCtx World) (W : SegCalls) (ci : Usize) (eC : Nat → BitVec 6
           ar st4 st)
 
 section Site
-variable {X : CutCtx World} {W : SegCalls} {ci : Usize} {pin : EntryPin} {ma : Nat → Option Memory}
+variable {X : CutCtx World} {W : SegCalls} {ci : Usize} {pin : EntryPin} {ma : BeamcProofs.SsaSym.W.Openings}
   {σt σt' : MachEv.State World} {s : opt_verify.seg.Segment} {choices : Slice U32} {y : WState}
   {psT ps' : certcheck_mach.path_check.P} {ar ar2 : Arena} {st st2 : certcheck_mach.MState}
   {cur cur2 : certcheck_mach.Cursor} {k : U32} {a : SymStep} {cl : Call W.mf W.sigs W.atoms} {sp rm : U32}

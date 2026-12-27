@@ -29,7 +29,7 @@ open BeamcProofs.CertCheck.SegStep (BelowM)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 
@@ -103,7 +103,7 @@ theorem cohAtP_collect_pin {P : WEnv → Prop} (hP : FrameStable P) {R R' : Read
         (isValueNode w = true ∨ ∃ k, w = .Fresh k)) ∨
       (∃ k, (wArena ar')[x]? = some (.Csr k) ∧ R'.reg r = (E0.csr k.val).getD 0))
     (flags : st'.flags = ssa_sym.sym.NONE)
-    (memEnv : E0.memAt st'.epoch.val = some R'.mem)
+    (memEnv : E0.memAt.Opens st'.epoch.val R'.mem E0.view)
     (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
       R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
         collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
@@ -157,7 +157,7 @@ theorem cohAtP_collect {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {
         (isValueNode w = true ∨ ∃ k, w = .Fresh k)) ∨
       (∃ k, (wArena ar')[x]? = some (.Csr k) ∧ R'.reg r = (E0.csr k.val).getD 0))
     (flags : st'.flags = ssa_sym.sym.NONE)
-    (memEnv : E0.memAt st'.epoch.val = some R'.mem)
+    (memEnv : E0.memAt.Opens st'.epoch.val R'.mem E0.view)
     (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
       R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
         collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
@@ -203,7 +203,7 @@ theorem cohAtP_collect_keepPend {P : WEnv → Prop} (hP : FrameStable P) {R R' :
         (isValueNode w = true ∨ ∃ k, w = .Fresh k)) ∨
       (∃ k, (wArena ar')[x]? = some (.Csr k) ∧ R'.reg r = (E0.csr k.val).getD 0))
     (flags : st'.flags = ssa_sym.sym.NONE)
-    (memEnv : E0.memAt st'.epoch.val = some R'.mem)
+    (memEnv : E0.memAt.Opens st'.epoch.val R'.mem E0.view)
     (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
       R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
         collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
@@ -260,7 +260,7 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
         (isValueNode w = true ∨ ∃ k, w = .Fresh k)) ∨
       (∃ k, (wArena ar')[x]? = some (.Csr k) ∧ R'.reg r = (E0.csr k.val).getD 0))
     (flags : st'.flags = ssa_sym.sym.NONE)
-    (memEnv : E0.memAt st'.epoch.val = some R'.mem)
+    (memEnv : E0.memAt.Opens st'.epoch.val R'.mem E0.view)
     (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
       R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
         collectVal (wArena ar') E0 ρ φ fv e.2.2.val)

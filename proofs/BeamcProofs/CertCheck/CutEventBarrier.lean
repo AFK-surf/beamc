@@ -39,8 +39,9 @@ open BeamcProofs.RouteB.Checker.MachInv
 variable {World : Type}
 
 open Classical in
-/-- **A collecting `Barrier` event keeps `InvBody`**: the node pins dropped except on the still
-pending paired results (`PendPinned`, P1's `keepPend`). -/
+/-- **A `Barrier` event keeps `InvBody`**. At a collecting one (`CPrem`) the node pins are dropped except on the still
+pending paired results (`PendPinned`, P1's `keepPend`) and what the state after forces; at one that moves nothing the
+valuation after it is given. -/
 theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     {entryCsr' : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
@@ -63,15 +64,19 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     (fz : Nat → Option (BitVec 64))
     -- the pins of the new valuation: the pending results' and any word the new state forces
     {npin' : Nat → Option (BitVec 64)}
-    (prem : CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
+    (prem : (CPrem (Zn := Zn) (hv := hv) (BeamcProofs.CertCheck.PendPin.Pend ps') R (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi ar0 w0) vn npin fz ps'.lits ar
       seg st psT cur step ar2 st2 cur2 P
       (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
-        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'))
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') ∧
+      ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
+        Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w) ∨
+      CohAtP (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') Zn'
+        (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+        (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (cm pi ar0 w0) (ma pi ar0 w0) vn npin' ps'.lits (ar2, st2))
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word ar psT npin)
     (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = (npin x).or (fz x))
-    (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
-      Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w)
     (src : SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi ar0 w0) st2.epoch.val
         (LeftWord (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') npin') ∨
       SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin')
@@ -90,12 +95,12 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
     InvBody X entryCsr' pin c cm ma pw W σs' σt' pi ci ar0 w0
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps' :=
   have hps := tgtEvent_barrier_ps h
-  have hco' := CohAtP.repin (cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc R _ h
+  have hco' := prem.elim (fun prem => CohAtP.repin (cohAtP_event_barrier_c hP (frameStable_walkEnvS _ _ _ _ _ _ _ _ _) bgc R _ h
       (CohAtP.lits_sub coh (BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub R h)) fa sia nnvR fz _
-      (pendStable_walkEnvS fun _ h => h.2.2) prem) (fun x w hx => by
+      (pendStable_walkEnvS fun _ h => h.2.2) prem.1) (fun x w hx => by
         by_cases hp : BeamcProofs.CertCheck.PendPin.Pend ps' x
         · exact .inl (by simp only [hp, ↓reduceIte]; rw [← keepP x hp]; exact hx)
-        · exact .inr (forced x w hp hx))
+        · exact .inr (prem.2 x w hp hx))) id
   ⟨Zn', vn, npin', hco', zi, ⟨hpc, vnl, sm, nf, mvi hco'⟩,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy => by

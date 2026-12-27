@@ -22,7 +22,7 @@ open BeamcProofs.RouteB.Cut.Word (EnvSpan)
 variable {World : Type}
 
 theorem cutEnv_side {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {entryCsr : Nat → BitVec 64}
-    {pin : EntryPin} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {pin : EntryPin} {ma : BeamcProofs.SsaSym.W.Openings}
     {Vw : BeamcProofs.Sim.HeapView → Prop}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {ep : Std.U32} {Es : BeamcProofs.SsaSym.Env}

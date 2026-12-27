@@ -60,7 +60,7 @@ theorem coh_of_value (L : Nat → Prop)
     h.pv.literal, h.pv.xentry, h.pv.xret, h.pv.primDesc, h.pv.add, h.pv.sub, h.pv.band, h.pv.bor,
     h.pv.bxor, h.pv.mul, h.pv.shift, h.pv.load, h.pv.setCC, h.pv.opaqueOp, h.pv.loadNarrow⟩
   fv := h.fv
-  hm := ⟨h.hm.regs, h.hm.flags, h.hm.mem, h.hm.facts⟩
+  hm := ⟨h.hm.regs, h.hm.flags, h.hm.mem, h.hm.facts, h.hm.view⟩
   noOvf := h.noOvf
   small := h.small
   mem8 := h.mem8
@@ -102,7 +102,7 @@ theorem i64_inj {a b : BitVec 64} (h : Int64.ofInt a.toInt = Int64.ofInt b.toInt
 until EFF-ENV-FIXED; kept only for `gcMach_fixes`, which needs nothing of the environment after
 the collection (`True`): the refutation does not depend on the entry words. -/
 def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (lits : certcheck_word.Lits) (roots saved : Slice opt_verify.seg.Loc) (ar1 : Arena)
+    (ma : BeamcProofs.SsaSym.W.Openings) (lits : certcheck_word.Lits) (roots saved : Slice opt_verify.seg.Loc) (ar1 : Arena)
     (st1 : MState) (ar2 : Arena) (st' : MState) : Prop :=
   Facts ar2 → Below (ar1, st1) → BeamcProofs.CertCheck.Region.RegionBelow st1 ar1.nodes.val.length →
   ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → E.memAt = ma → OpqFree E →
@@ -113,7 +113,7 @@ def GcMach (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' 
 /-- **`GcMach` keeps the word of every value node a register holds**: with the other hypotheses of
 `GcMach` met by one valuation, a register of the collected state holding a value node `x` holds
 `ρ x`, its word **before** the collection. A collection that moves that term has no `GcMach`. -/
-theorem gcMach_fixes {hv hv' : BeamcProofs.Sim.HeapView} {ma : Nat → Option BeamcProofs.Sim.Memory}
+theorem gcMach_fixes {hv hv' : BeamcProofs.Sim.HeapView} {ma : BeamcProofs.SsaSym.W.Openings}
     {lits : certcheck_word.Lits} {roots saved : Slice opt_verify.seg.Loc} {ar2 : Arena} {st' : MState}
     (m : GcMach Zn Zn' R R' hv hv' ma lits roots saved ar st ar2 st')
     (fa : Facts ar2) (ba : Below (ar, st))

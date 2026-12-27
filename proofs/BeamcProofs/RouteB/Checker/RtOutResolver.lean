@@ -1177,7 +1177,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 h4 =>
     stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.sem]; nofun) (by rw [K.sem]; rfl) sat PP own1 stack pk
       h1 h2 free h4 (effect σ' h3)
-  exact .returned land _ (runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX.1 flX.2 ahX modX sameX hev fE
+  exact .returned land _ (runs_back R0 S hg hI H
+    (BeamcProofs.RouteB.Checker.CallResume.notArith_func hcop) run stop bifRow md safe naX buX backX flX.1 flX.2 ahX modX sameX hev fE
     after tgt) ent
 
 end Call

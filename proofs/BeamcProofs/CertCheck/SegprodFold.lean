@@ -282,17 +282,6 @@ theorem jcc_fold {ar ar' : XA} {pos : Usize} {s : I64} {label : U32}
   simp only [Prod.mk.injEq] at e
   exact ⟨⟨g, e.1.symm⟩, e.2.1.symm⟩
 
-/-- `one_op` on a `Jcc` is `jcc`, where the function has no arithmetic call. -/
-theorem one_op_jcc_eq (na : NoArith mf) {ar ar' : XA} {cond : beamc_core.mach.Cond}
-    {l : U32} {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
-    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
-    {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev
-      sub = ok (r, p', ar', sp', onPath', first', prev', sub')) :
-    mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub =
-      ok (r, p', ar', first', prev', sub') :=
-  (one_op_jcc_na na h).1
-
 /-- **Where one call folds a `Jcc`, every call does**: `c` is an absorbed `Jcc` (it goes on with no
 step pushed), `c'` another call at its position; then `c'` goes on with no step pushed too. -/
 theorem Call.fold_congr {c c' : Call mf sigs atoms} (k : CallOk p0 c) (k' : CallOk p0 c')
@@ -309,10 +298,22 @@ theorem Call.fold_congr {c c' : Call mf sigs atoms} (k : CallOk p0 c) (k' : Call
     exact (Option.some.inj h1).symm
   have e := c.eq
   rw [hr, hop] at e
-  have hj := one_op_jcc_eq c.noArith e
   have e' := c'.eq
   rw [hop', hpos] at e'
-  have hj' := one_op_jcc_eq c.noArith e'
+  by_cases hc : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) c.pB.ri.cret c.pos = ok true
+  · -- the folded check of an arithmetic call
+    obtain ⟨-, -, hp⟩ := one_op_jcc_arith e hc
+    obtain ⟨hpA, -, hp'⟩ := one_op_jcc_arith e' (by rw [rr.ri]; exact hc)
+    refine ⟨?_, by rw [hpA]⟩
+    rcases past_check_cases hp' with ⟨-, g, h, -⟩ | ⟨hb', -⟩
+    · exact ⟨g, h⟩
+    · rw [propBlock_congr rr] at hb'
+      rcases past_check_cases hp with ⟨hb, -⟩ | ⟨-, h⟩
+      · rw [hb] at hb'
+        cases Result.ok_injective hb'
+      · cases h
+  have hj := (one_op_jcc_plain e hc).1
+  have hj' := (one_op_jcc_plain e' (by rw [rr.ri]; exact hc)).1
   have hst : mach_verify.segprod.stub_at c.pB mf l = ok none := by
     have hj1 := hj
     unfold mach_verify.segprod.jcc at hj1

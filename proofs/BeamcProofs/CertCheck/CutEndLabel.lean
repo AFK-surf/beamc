@@ -91,10 +91,11 @@ theorem tgtEvent_cur {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
       peel_bind h
       peel_bind h
       peel_bind h
+      peel_bind h
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+      · peel_bind h; peel_bind h; peel_bind h; peel_bind h
         ok_inj h
         obtain ⟨-, -, -, -, rfl⟩ := h
         exact finishBarrier_cur hf

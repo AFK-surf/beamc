@@ -2145,9 +2145,9 @@ def entryOf : Callee → Option RtEntry
   -- `sel_dyn_tail`).
   | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, true⟩
   | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, true⟩
-  -- R-RT-BifAdd/Sub: `+` and `-` on any two terms; not admitted.
-  | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, false⟩
-  | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, false⟩
+  -- R-RT-BifAdd/Sub: `+` and `-` on any two terms; admitted on the cut route (ARITH-CALL-RUN).
+  | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, true⟩
+  | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, true⟩
   -- The send and receive rows (Front C #1704; R-RT-SEND, R-RT-MAILBOX): not admitted (CUT-UNADMITTED-ROWS).
   | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld ||| fpMailbox, false, excFields, false, false, false⟩
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩

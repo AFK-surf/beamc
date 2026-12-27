@@ -259,7 +259,6 @@ theorem segSound {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 
     {atoms : Slice String} {ar arF : SegprodSound.XA} {target : BeamcCore.Opt.Target} {nb : Usize}
     {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (na : NoArith mf)
     (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
@@ -279,7 +278,7 @@ theorem segSound {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 
         ∀ {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState},
         OpPrem mf c.pB c.op E ops m m' → PinInv c.pB E m c.sp →
         StepOut c.pB c.pA c.sp' T E m m' kind ws := by
-  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat⟩ := (produce_link h).2 na
+  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat⟩ := (produce_link h).2
   refine ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat, ?_⟩
   intro s C I j c kind ws hc hr cov E ρ T cs g no swf ops m m' P pin
   have gc := (inv_call_grows I hc).trans g
@@ -296,7 +295,6 @@ theorem segSound_full {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice 
     {atoms : Slice String} {ar arF : SegprodSound.XA} {target : BeamcCore.Opt.Target} {nb : Usize}
     {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
-    (na : NoArith mf)
     (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     ∃ (p0 : mach_verify.segprod.Prod) (starts : Slice Usize) (sps : Slice I64) (fr : I64),
       (∃ ri, BeamcCore.CertCheck.mach.reg_info target = ok ri ∧
@@ -316,7 +314,7 @@ theorem segSound_full {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice 
         ∀ {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState},
         OpPrem mf c.pB c.op E ops m m' → PinInv c.pB E m c.sp →
         StepOutFull c.pB c.pA c.sp' T E m m' kind ws := by
-  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat⟩ := (produce_link h).2 na
+  obtain ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat⟩ := (produce_link h).2
   refine ⟨p0, starts, sps, fr, hri, hfr, hst, hs, hat, ?_⟩
   intro s C I j c kind ws hc hr dat E ρ T cs g no swf ops m m' P pin
   have gc := (inv_call_grows I hc).trans g
