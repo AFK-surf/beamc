@@ -197,16 +197,16 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
     ⟨e, by rw [est'] at he; exact he, h1, h2⟩
   have sf : ∀ {α : Type} (f : MState → α), (∀ s w, f { s with epoch_regs := w } = f s) → f st2 = f st3 :=
     fun f h => (congrArg f est').trans (h _ _)
-  have emem : st2.mem = cc := (sf (·.mem) fun _ _ => rfl).trans (congrArg MState.mem est3)
-  have eterms : st2.terms = v := (sf (·.terms) fun _ _ => rfl).trans (congrArg MState.terms est3)
-  have etags : st2.tags = st.tags := (sf (·.tags) fun _ _ => rfl).trans (congrArg MState.tags est3)
-  have esizes : st2.sizes = st.sizes := (sf (·.sizes) fun _ _ => rfl).trans (congrArg MState.sizes est3)
-  have eflags : st2.flags = ssa_sym.sym.NONE := (sf (·.flags) fun _ _ => rfl).trans (congrArg MState.flags est3)
-  have elo : st2.stack_lo = st.stack_lo := (sf (·.stack_lo) fun _ _ => rfl).trans (congrArg MState.stack_lo est3)
-  have ehi : st2.stack_hi = st.stack_hi := (sf (·.stack_hi) fun _ _ => rfl).trans (congrArg MState.stack_hi est3)
-  have eroom : st2.room = 0#i64 := (sf (·.room) fun _ _ => rfl).trans (congrArg MState.room est3)
+  have emem : st2.mem = cc := (sf (·.mem) fun _ _ => rfl).trans (congrArg certcheck_mach.MState.mem est3)
+  have eterms : st2.terms = v := (sf (·.terms) fun _ _ => rfl).trans (congrArg certcheck_mach.MState.terms est3)
+  have etags : st2.tags = st.tags := (sf (·.tags) fun _ _ => rfl).trans (congrArg certcheck_mach.MState.tags est3)
+  have esizes : st2.sizes = st.sizes := (sf (·.sizes) fun _ _ => rfl).trans (congrArg certcheck_mach.MState.sizes est3)
+  have eflags : st2.flags = ssa_sym.sym.NONE := (sf (·.flags) fun _ _ => rfl).trans (congrArg certcheck_mach.MState.flags est3)
+  have elo : st2.stack_lo = st.stack_lo := (sf (·.stack_lo) fun _ _ => rfl).trans (congrArg certcheck_mach.MState.stack_lo est3)
+  have ehi : st2.stack_hi = st.stack_hi := (sf (·.stack_hi) fun _ _ => rfl).trans (congrArg certcheck_mach.MState.stack_hi est3)
+  have eroom : st2.room = 0#i64 := (sf (·.room) fun _ _ => rfl).trans (congrArg certcheck_mach.MState.room est3)
   have emf : st2.mem_facts.val = st2.mem.val.length := by
-    rw [emem, (sf (·.mem_facts) fun _ _ => rfl).trans (congrArg MState.mem_facts est3)]
+    rw [emem, (sf (·.mem_facts) fun _ _ => rfl).trans (congrArg certcheck_mach.MState.mem_facts est3)]
     simp
   have eregs : st2.epoch_regs.val = st2.regs.val := by
     rw [est']
@@ -237,9 +237,11 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
       obtain ⟨e, he, h1, rfl⟩ := id h
       exact BeamcProofs.CertCheck.BarResPin.regOne_c R run no2 fa1.2.2.2.1 ba1 (n0 := ar.nodes.val.length)
         (fun r x h => ba.2.1 r x h) (by simpa [BeamcProofs.Ssa.deref_val] using nd) hx hx1 h h'
-    · refine BeamcProofs.CertCheck.FinishBarrierRun.freshOne_of_loop2 (n := ar1.nodes.val.length) ba1.1 (le_refl _)
-        (fun r y hr => ba1.2.1 r y hr) (fun r1 _ y hr1 _ hy => ?_) (fun j hj hne => ?_) hl2 no2 r r' x (to3 h) (to3 h')
+    · refine BeamcProofs.CertCheck.FinishBarrierRun.freshOne_of_loop2 (n := ar1.nodes.val.length) ?_ (le_refl _)
+        ?_ (fun r1 _ y hr1 _ hy => ?_) (fun j hj hne => ?_) hl2 no2 r r' x (to3 h) (to3 h')
         (by omega)
+      · exact ba1.1
+      · exact fun r y hr => ba1.2.1 r y hr
       · have := ba1.2.1 r1 y hr1
         simp only at this
         omega

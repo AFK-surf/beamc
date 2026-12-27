@@ -81,7 +81,14 @@ theorem checkAt_absorbed {p0 : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     · rw [← propBlock_congr ok'.pb.2]
       exact hb
     · cases h
-  obtain ⟨-, -, -, -, -, -, -, -, imm, k, o1, conv, hp⟩ := jcc_goto e hst
+  have hstn : mach_verify.segprod.stub_at c.pB mf l = ok none := by
+    have e' := e
+    unfold mach_verify.segprod.jcc at e'
+    obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp e'
+    cases o with
+    | none => exact ho
+    | some sb => exact absurd ho (hst sb)
+  obtain ⟨-, -, -, -, -, -, -, -, imm, k, o1, conv, hp⟩ := jcc_goto e hstn
   obtain ⟨h2, q, hq, hx, hb⟩ := p_prop_spec hp
   have hpos : c.pos.val = q.val + 2 := by omega
   have o1 : mf.ops.val[q.val + 1]? = some (.CmpRI p0.ri.cret imm) := by

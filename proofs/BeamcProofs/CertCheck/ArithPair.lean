@@ -30,7 +30,8 @@ open BeamcProofs.CertCheck.PendPin (Pend PendFree)
 open BeamcProofs.CertCheck.RetWord (pwOf pwVal_at)
 open BeamcProofs.CertCheck.SegprodTrace hiding Grows
 open BeamcProofs.CertCheck.TailVals
-open BeamcProofs.CertCheck.Walk (Facts Below InArena ValUniq)
+open BeamcProofs.CertCheck.SubstState (Below)
+open BeamcProofs.CertCheck.Walk (Facts InArena ValUniq)
 open BeamcProofs.RouteB.Checker.ArenaFrame (Fr)
 open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers)
 open BeamcProofs.RouteB.Checker.MachInv (wArena FlagState RegHolds)
