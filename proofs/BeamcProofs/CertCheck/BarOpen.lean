@@ -32,7 +32,8 @@ open BeamcProofs.CertCheck.SegStep (wArena_plain)
 variable {World : Type}
 
 /-- **The walk's environment where a call opens an epoch** (VIEWMEM-WALK). `entryCsr'`: the entry words of the
-new epoch, any (a collection may move them; the old ones are not read). `gcs`: the call collected. -/
+new epoch, any (a collection may move them; the old ones are not read). `gcs`: the record starts
+the new epoch afresh, as every barrier does (`tgt_event_gcs`). -/
 theorem cutEnvV_opens {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pin : EntryPin}
     {ma : BeamcProofs.SsaSym.W.Openings} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
     {npin npin' : Nat → Option (BitVec 64)} {y y' : BeamcProofs.RouteB.Checker.Walk.WState}

@@ -1321,6 +1321,7 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
             certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
       peel_bind h
       peel_bind h
+      peel_bind h
       peel_bind h as b1
       have fin : ar2 = ar3 → st2 = st1 → KS P (ar, st) (ar2, st2) := by
         rintro rfl rfl
@@ -1329,7 +1330,7 @@ theorem ks_tgtEvent (P : Nat → Prop) (R : Reads) {ar ar2 : BeamcCore.Opt.ssa_s
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+      · peel_bind h; peel_bind h; peel_bind h; peel_bind h
         ok_inj h; subst h
         exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1 (Prod.mk.inj (Prod.mk.inj (Prod.mk.inj hr).2).2).1
       · peel_bind h; peel_bind h; peel_bind h; peel_bind h

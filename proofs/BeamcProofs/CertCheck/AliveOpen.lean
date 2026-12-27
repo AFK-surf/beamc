@@ -149,6 +149,6 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
   cutEnvV_opens (y' := (ar2, st2, cur2, ev, b)) hE vle off memOpen sees
     (aliveVal_barrier h hcol bp run out no s8 slotTree hc nt valsVal resHeld pre (hep ▸ ai.mono preY)
       fun u hu => hE.2.live u (by rw [← hep] at hu; exact hu.back ai preY)) known
-    (by rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.2.1 _ _ _ _ rfl hcol]; simp)
+    (by rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.2.1 _ _ _ _ rfl]; simp)
 
 end BeamcProofs.CertCheck.AliveOpen

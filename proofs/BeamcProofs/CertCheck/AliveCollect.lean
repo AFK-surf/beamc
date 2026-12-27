@@ -588,13 +588,13 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MS
   · subst hb
     peel_bind h as L
     peel_bind h as v13
+    peel_bind h
     peel_bind h as b1 with hb1
     obtain rfl := Result.ok_injective (hb1.symm.trans hcol)
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨hne, -⟩
     · peel_bind h as l1'
-      peel_bind h as v11
       peel_bind h as now with hnow
       peel_bind h as v12 with h12
       peel_bind h as v16 with h16

@@ -136,13 +136,13 @@ theorem bar_lits_kept {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : ce
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · peel_bind h as L
     peel_bind h as v13
+    peel_bind h
     peel_bind h as b1 with hb1
     obtain rfl := Result.ok_injective (hb1.symm.trans hcol)
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨hne, -⟩
     · peel_bind h as l1 with hfl
-      peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h
