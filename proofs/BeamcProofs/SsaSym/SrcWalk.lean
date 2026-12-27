@@ -4960,8 +4960,8 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
     | some e => exact absurd rfl (nx dst e)
   case Send dst dest msg reds => exact absurd rfl (ne [dst])
   case MakeFun dst callee free => exact absurd rfl (ne [dst])
-  case CallApply dst md fn xs exc => exact absurd rfl (ne [dst])
-  case CallFun dst fn xs exc => exact absurd rfl (ne [dst])
+  case CallApply dst md fn xs exc => exact absurd rfl nu
+  case CallFun dst fn xs exc => exact absurd rfl nu
   all_goals first
     | exact .inr rfl
     | (exact .inl (by intro _ hk; simp [BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key] at hk); done)
