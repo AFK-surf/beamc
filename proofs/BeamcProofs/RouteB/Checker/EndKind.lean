@@ -112,14 +112,16 @@ theorem op_ret {ci : Usize}
     (I : BeamcProofs.CertCheck.SegprodTrace.Inv W.mf W.sigs W.atoms W.p0 s.steps.val W.arF (W.C ci))
     (en : EndsInv (W.C ci) s.steps.val s.ends.val) {n : Nat} {a : SymStep} (ha : s.steps.val[n]? = some a)
     (hE : a.kind = .End) {c : Call W.mf W.sigs W.atoms} (hc : W.C ci n = some c) (hk : kindOfStep s n = .ret) :
-    c.op = .Ret ∨ ((∃ f k, c.op = .CallFunc f k) ∨ ∃ k, c.op = .CallRt .ApplyMfa k) ∨ c.op = .Trap := by
+    c.op = .Ret ∨ ((∃ f k, c.op = .CallFunc f k) ∨ (∃ k, c.op = .CallRt .ApplyMfa k) ∨
+      ∃ k, c.op = .CallRt .ApplyFun k) ∨ c.op = .Trap := by
   obtain ⟨e, h1, h2⟩ := end_entry I en ha hE hc (by rw [hk]; simp)
   rw [hk] at h1
   cases hop : c.op <;> rw [hop] at h2 <;> simp only [EndFrom] at h2 <;> try exact h2.elim
   case CallRt s k =>
-    rcases h2 with ⟨-, _, _, rfl⟩ | ⟨rfl, -⟩
+    rcases h2 with ⟨-, _, _, rfl⟩ | ⟨rfl | rfl, -⟩
     · cases h1
-    · exact .inr (.inl (.inr ⟨k, rfl⟩))
+    · exact .inr (.inl (.inr (.inl ⟨k, rfl⟩)))
+    · exact .inr (.inl (.inr (.inr ⟨k, rfl⟩)))
   case TailJmpFunc => obtain ⟨_, _, rfl⟩ := h2; cases h1
   case CallFunc f k => exact .inr (.inl (.inl ⟨f, k, rfl⟩))
   case Ret => exact .inl rfl

@@ -975,7 +975,7 @@ private theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci :
   rotate_left
   · exfalso
     have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
-    rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩
+    rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩ | ⟨fn, bargs, hterm⟩
     · obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
       have e := hopOf hpb; rw [e] at ia
       exact BeamcProofs.CertCheck.ArithStep.key_notArith.2.1 ia
@@ -983,6 +983,14 @@ private theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci :
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
       have e := hopOf hpb; rw [e] at ia
       exact BeamcProofs.CertCheck.ArithStep.key_notArith.2.2.2.2.2.2.2 ia
+    · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+        BeamcProofs.SsaSym.Ext.src_term_fun hst (fun _ h => by cases h) hsb hterm
+      have e := hopOf hpb; rw [e] at ia
+      exact absurd ia (by
+        unfold BeamcProofs.CertCheck.BarrierRow.IsArith BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_FUN
+          BeamcCore.CertCheck.mach_verify.segprod.B_ADD BeamcCore.CertCheck.mach_verify.segprod.B_SUB
+        simp only
+        decide)
   · exfalso
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
     obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ :=
@@ -1655,7 +1663,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             hstTo (F.fwd ci' hsg)
             (by rw [(I'.lp _ _ hc').2.ri, eA]; exact F.ri.1)
             (by rw [(I'.lp _ _ hc').2.ri, eA]; exact F.ri.2)
-            hr0 hcal (by rcases hsym with rfl | rfl <;> intro h <;> rcases h with ⟨_, _, h⟩ | h <;> cases h) next
+            hr0 hcal (by rcases hsym with rfl | rfl <;> intro h <;> rcases h with ⟨_, _, h⟩ | h | h <;> cases h) next
         have seenV : seen (P.X g) (P.W g) ci' (R.T.st k'.1) (restart ar2 st2 cur2) = R.T.st k'.1 :=
           seen_back hsg I' ne' (F.fwd ci' hsg) hi' hte' hc'
             (.inl ⟨sym, n0, hcop, .inr (by rcases hsym with rfl | rfl <;> simp [BeamcProofs.RouteB.E2.RowSym])⟩)
@@ -2264,7 +2272,7 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
   rotate_left
   · exfalso
     have hsb : (P.X g).f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
-    rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩
+    rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩ | ⟨fn, bargs, hterm⟩
     · obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
       have h := hopOf hpb; dsimp only at h
       exact BeamcProofs.CertCheck.ArithStep.key_notArith.2.1 (h ▸ ia)
@@ -2272,6 +2280,14 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
       have h := hopOf hpb; dsimp only at h
       exact BeamcProofs.CertCheck.ArithStep.key_notArith.2.2.2.2.2.2.2 (h ▸ ia)
+    · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+        BeamcProofs.SsaSym.Ext.src_term_fun hst (fun _ h => by cases h) hsb hterm
+      have h := hopOf hpb; dsimp only at h
+      exact absurd (h ▸ ia) (by
+        unfold BeamcProofs.CertCheck.BarrierRow.IsArith BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_FUN
+          BeamcCore.CertCheck.mach_verify.segprod.B_ADD BeamcCore.CertCheck.mach_verify.segprod.B_SUB
+        simp only
+        decide)
   · exfalso
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := raised_callBif hA hs0 (hpc := hpc) (hpx := hpx) h1 h2 hrais
     obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 hrais

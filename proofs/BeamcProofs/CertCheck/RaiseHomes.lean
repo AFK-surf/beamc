@@ -109,7 +109,7 @@ theorem raise_up {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Usize}
         exact hs (by rw [hf]; exact h)
     · rw [hop] at h
       exact h
-    · rcases h.1.2.1 with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases hop.symm.trans h
+    · rcases h.1.2.1 with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases hop.symm.trans h
   obtain ⟨hd, he⟩ := hen.resolve_left hd0
   refine ⟨he, ?_⟩
   have hdb : d.bv = -(BitVec.ofNat 64 W.mf.frame_size.val) := by
