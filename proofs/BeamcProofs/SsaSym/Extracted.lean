@@ -2294,7 +2294,7 @@ theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args : Sli
           obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp sp
           have eq : z = i3 := Result.ok_injective (hz.symm.trans hi3)
           subst eq
-          exact hzv
+          exact hzv.1
         have ha : (Slice.len args).val = args.val.length := by simp [Slice.length]
         have hd : (Slice.len dsts).val = dsts.val.length := by simp [Slice.length]
         exact .inr (.inl ⟨ak.2.1 c, by omega, by rw [← hd, e, hsub, ha]⟩)
@@ -2419,9 +2419,7 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
       cases o with
       | MapGetElements => exact absurd rfl (h5 d a e)
       | _ =>
-        unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
-        simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
-        rfl
+        simp [BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym]
   all_goals
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
     simp only [Std.bind_ok]
@@ -2461,7 +2459,7 @@ theorem wrap_ext_map_get_some {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f (.Prim d .MapGetElements a (some e)) args = ok (r, ar') := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
   dsimp only at h
-  simp only [Std.bind_ok] at h
+  simp only [Std.bind_ok, ↓reduceIte] at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases b with
   | false =>
@@ -4582,7 +4580,8 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
         by_cases hlen : dsts.val.length = 1
         · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
           obtain ⟨rfl, rfl⟩ := rr
-          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands] at lowered
+          obtain ⟨dst, hdl⟩ := List.length_eq_one_iff.mp hlen
+          simp [instrExt, callEdge, instr, prim, primExt, testPrim, primitiveWithOperands, lowerPrimitive, hdl] at lowered
           subst lowered
           exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
@@ -4596,7 +4595,7 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
           unfold InstrSound; trivial
         | none =>
           obtain ⟨rfl, rfl⟩ := rr
-          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands] at lowered
+          simp [instrExt, callEdge, instr, prim, primExt, testPrim, primitiveWithOperands, lowerPrimitive] at lowered
           subst lowered
           exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
       · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
@@ -4608,7 +4607,8 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
         by_cases hlen : dsts.val.length = 1
         · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
           obtain ⟨rfl, rfl⟩ := rr
-          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands] at lowered
+          obtain ⟨dst, hdl⟩ := List.length_eq_one_iff.mp hlen
+          simp [instrExt, callEdge, instr, prim, primExt, testPrim, primitiveWithOperands, lowerPrimitive, hdl] at lowered
           subst lowered
           exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
@@ -4620,7 +4620,8 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
         by_cases hlen : dsts.val.length = 1
         · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
           obtain ⟨rfl, rfl⟩ := rr
-          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands] at lowered
+          obtain ⟨dst, hdl⟩ := List.length_eq_one_iff.mp hlen
+          simp [instrExt, callEdge, instr, prim, primExt, testPrim, primitiveWithOperands, lowerPrimitive, hdl] at lowered
           subst lowered
           exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2

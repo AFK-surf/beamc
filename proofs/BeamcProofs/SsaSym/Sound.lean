@@ -36,6 +36,10 @@ def effectArgs : Block → Option (List Operand × List Nat)
     | _ => none
   | .prim ⟨.send, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.makeFun _, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.hasMapFields, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.getMapElements, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.putMapAssoc, args, writes, none⟩ => some (args, writes)
+  | .prim ⟨.putMapExact, args, writes, none⟩ => some (args, writes)
   | _ => none
 
 /-- What `instr_sym`'s result says about the lowered row `row`. A `marker` row's trace and
