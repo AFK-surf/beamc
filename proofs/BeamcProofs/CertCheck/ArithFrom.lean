@@ -100,7 +100,7 @@ theorem step_rt_arith {sym : beamc_core.mach.RtSym} {k : U32}
   · have hrc := one_op_callRt_row' hr h
     obtain ⟨nt, r, hnt, hrow, -, -, -, -, hres⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok hrc
     have hbr : b = r.barrier := by
-      rcases hres with ⟨_, _, -, -, ⟨-, -, -, _, _, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
+      rcases hres with ⟨_, _, -, -, ⟨-, -, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
         ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨-, -, ha⟩
       · exact bar_op_eq ho
       · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, hq | hq⟩
