@@ -127,7 +127,7 @@ theorem want_word_env {a a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Op
 /-- **The words of a cut's contract where a path ends**: every location holds its meaning's word, and a named value's
 word represents the value the source's register holds, in its declared lane. -/
 theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView} {RT : Reads}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64}
+    {ma : BeamcProofs.SsaSym.W.Openings} {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64}
     {st4 : certcheck_mach.MState} {arE arF : BeamcCore.Opt.ssa_sym.sym.Arena} {psF : certcheck_mach.path_check.P}
     {E : WEnv} {ρ : Nat → BitVec 64} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {t : U32}
     {σs σ1 : State World} {tr : BeamcProofs.Spec.Trace}

@@ -258,6 +258,11 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
   -- the source is at its `TailCallApply`
   obtain ⟨σ1, tr1, -, -, -, -, -, -, arms⟩ :=
     bar_pair (Reads.ofState s.m) CutStepGlue.gcGrows hA ht hpc hs hi hte
+      (by
+        rw [hopE]
+        unfold BeamcProofs.CertCheck.BarrierRow.IsArith certcheck_mach.path_check.B_TAIL_APPLY mach_verify.segprod.B_ADD
+          mach_verify.segprod.B_SUB
+        decide)
       (fun e => absurd (e.symm.trans hopE) (by
         unfold certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_TAIL_APPLY; decide)) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn

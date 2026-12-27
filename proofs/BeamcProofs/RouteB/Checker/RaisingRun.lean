@@ -1,5 +1,7 @@
+import BeamcProofs.RouteB.Checker.ArithCode
 import BeamcProofs.RouteB.Checker.EmptySel
 import BeamcProofs.RouteB.Checker.HeapStepRun
+import BeamcProofs.RouteB.Checker.PProp
 import BeamcProofs.RouteB.Checker.RunBounds
 
 /-!
@@ -7,7 +9,9 @@ import BeamcProofs.RouteB.Checker.RunBounds
 
 * `unw_of`: a walk position outside `Raising` is at no unwinding jump. At the folded check's `Jcc`, taken, the step
   before was its `CmpRI` with the exception's word in the return register (`AtFail`); at the `Jmp` after
-  `CallRt Raise`, the step before was that call. The walk's other positions are at no such op.
+  `CallRt Raise`, the step before was that call. At a failed addition's or subtraction's `Jcc` the run came through the
+  whole window from the call (`arith_back`), so the state is in propagation code since then (`BifRaised`). The walk's
+  other positions are at no such op.
 * `retSafe_of`: a return whose value the return register represents lands at no check that fails: the caller's check
   compares with the non-value, which represents nothing.
 * `body_here`, `tgtPc_here`, `pinCtx_here`: the walk's position from the invariant and a listed path that extends it.
@@ -22,7 +26,9 @@ open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodSound (call_exc_value_spec p_prop_spec jcc_goto imm_cast_bv)
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
+open BeamcProofs.RouteB.Checker.ArithCode (window_op window_imm)
 open BeamcProofs.RouteB.Checker.BranchHopOf (absorbed_noStub)
+open BeamcProofs.RouteB.Checker.CutUnwind (WinOp ms_movRR ms_load)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.EmptyWire (trajOf)
@@ -58,26 +64,217 @@ theorem exc_direct {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phys
 section
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {s0 : MachEv.State World}
 
-/-- **The check an absorbed `Jcc` ends**, as the producer reads it. -/
+/-- **The check an absorbed `Jcc` ends**, as the producer reads it: a call's (`CheckAt`), or an arithmetic call's. -/
 theorem checkAt_absorbed {p0 : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} (c : Call mf sigs atoms) {l : U32} (hop : c.op = .Jcc .Eq l)
     {g : Usize} (hr : c.r = .Ok (.Goto g)) (np : c.pA.steps.val.length = c.pB.steps.val.length) (ok' : CallOk p0 c) :
-    ∃ (q : Usize) (imm : I32), c.pos.val = q.val + 2 ∧ CheckAt p0 mf q l ∧
-      mf.ops.val[q.val + 1]? = some (.CmpRI p0.ri.cret imm) := by
+    (∃ (q : Usize) (imm : I32), c.pos.val = q.val + 2 ∧ CheckAt p0 mf q l ∧
+      mf.ops.val[q.val + 1]? = some (.CmpRI p0.ri.cret imm)) ∨
+    (mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p0.ri.cret c.pos = ok true ∧
+      mach_verify.segprod.prop_block p0 mf l = ok true) := by
   have hst := absorbed_noStub c hop hr np
   have e := c.eq
   rw [hop, hr] at e
-  obtain ⟨-, -, -, -, -, -, -, -, imm, k, o1, conv, hp⟩ := jcc_goto (one_op_jcc_eq c.noArith e) hst
+  rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, hc, hp⟩ | ⟨e, -, -⟩
+  · refine .inr ⟨by rw [← ok'.pb.2.ri]; exact hc, ?_⟩
+    rcases past_check_cases hp with ⟨hb, -⟩ | ⟨-, h⟩
+    · rw [← propBlock_congr ok'.pb.2]
+      exact hb
+    · cases h
+  have hstn : mach_verify.segprod.stub_at c.pB mf l = ok none := by
+    have e' := e
+    unfold mach_verify.segprod.jcc at e'
+    obtain ⟨o, ho, -⟩ := (bind_eq_ok _ _ _).mp e'
+    cases o with
+    | none => exact ho
+    | some sb => exact absurd ho (hst sb)
+  obtain ⟨-, -, -, -, -, -, -, -, imm, k, o1, conv, hp⟩ := jcc_goto e hstn
   obtain ⟨h2, q, hq, hx, hb⟩ := p_prop_spec hp
   have hpos : c.pos.val = q.val + 2 := by omega
   have o1 : mf.ops.val[q.val + 1]? = some (.CmpRI p0.ri.cret imm) := by
     rw [show q.val + 1 = c.pos.val - 1 by omega, o1, ok'.pb.2.ri]
   have hat : mf.ops.val[c.pos.val]? = some (.Jcc .Eq l) := by rw [c.atOp, hop]
-  refine ⟨q, imm, hpos, ⟨?_, by rw [← hpos]; exact hat, imm, k, o1, conv, fun p hri hl => ?_⟩, o1⟩
+  refine .inl ⟨q, imm, hpos, ⟨?_, by rw [← hpos]; exact hat, imm, k, o1, conv, fun p hri hl => ?_⟩, o1⟩
   · rw [← propBlock_congr ok'.pb.2]
     exact hb
   · exact call_exc_value_congr (hri.trans ok'.pb.2.ri.symm) (fun r n h => (hl r n h).trans
       (UScalar.eq_of_val_eq (ok'.ci.2 .Eq l q.val r n p0.ri.cret imm hat hpos h o1)).symm) hx
+
+/-! ## Back through an arithmetic call's window -/
+
+/-- Before the check's `Jcc` the window is moves, reloads and the check. -/
+theorem window_win {ops : List beamc_core.mach.MachOp} {cret : U8} {c q : Nat} {l : U32}
+    (w : ArithWindow ops cret c q l) {i : Nat} (h1 : c < i) (h2 : i < q) : ∃ op, ops[i]? = some op ∧ WinOp op := by
+  obtain ⟨i0, r, imm, start, hle, loads, hcmp, conv, -⟩ := w
+  rcases Nat.lt_or_ge i i0 with h | h
+  · rcases start with ⟨rfl, -⟩ | ⟨rfl, hm⟩
+    · omega
+    · obtain rfl : i = c + 1 := by omega
+      exact ⟨_, hm, .move⟩
+  rcases Nat.lt_or_ge (i + 1) q with h3 | h3
+  · obtain ⟨d, b, o, ho, -⟩ := loads i h h3
+    exact ⟨_, ho, .load⟩
+  · obtain rfl : i = q - 1 := by omega
+    exact ⟨_, hcmp, .check (window_imm conv)⟩
+
+/-- The code checks no arithmetic call itself whose window the producer folded. -/
+theorem window_noLocal {ops : List beamc_core.mach.MachOp} {cret : U8} {c q : Nat} {l l' : U32}
+    (w : ArithWindow ops cret c q l) (h : ops[c + 2]? = some (.Jcc .Eq l')) : l' = l := by
+  obtain ⟨i0, r, imm, start, hle, loads, hcmp, -, hjcc⟩ := w
+  have hi : i0 ≤ c + 2 ∧ c + 1 ≤ i0 := by rcases start with ⟨h, -⟩ | ⟨h, -⟩ <;> omega
+  rcases Nat.lt_or_ge (c + 2 + 1) q with h3 | h3
+  · obtain ⟨_, _, _, ho, -⟩ := loads (c + 2) hi.1 h3
+    rw [h] at ho
+    cases ho
+  rcases Nat.lt_or_ge (c + 2) q with h4 | h4
+  · rw [show q - 1 = c + 2 by omega, h] at hcmp
+    cases hcmp
+  · rw [show q = c + 2 by omega, h] at hjcc
+    cases hjcc
+    rfl
+
+/-- The only edge at a register move. -/
+theorem step_movRR {s s' : MachEv.State World} {tr : Trace} {d r : U8}
+    (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
+    (hop : P.prog.opAt s.func s.m.pc = some (.MovRR d r)) : s'.m = (s.m.set d.val (s.m.regs r.val)).adv := by
+  cases e with
+  | localOp _ hf ms _ => exact ms_movRR ms (PProp.ops_of_opAt hf hop)
+  | rtCall _ hc => simp [MachEv.AbiTable.calleeAt, hop] at hc
+  | _ => simp_all
+
+/-- The only edge at a reload. -/
+theorem step_load {s s' : MachEv.State World} {tr : Trace} {d b : U8} {o : I32}
+    (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
+    (hop : P.prog.opAt s.func s.m.pc = some (.Load d b o)) : s'.m = (s.m.load64 d.val b.val o).adv := by
+  cases e with
+  | localOp _ hf ms _ => exact ms_load ms (PProp.ops_of_opAt hf hop)
+  | rtCall _ hc => simp [MachEv.AbiTable.calleeAt, hop] at hc
+  | _ => simp_all
+
+/-- **Where the check of an arithmetic call fails, the run came from the call** (at `c`) through every op of the window,
+and the call handed back the non-value. -/
+theorem arith_back {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0) {k : Nat} (hin : InLen τ.len k)
+    (run : (τ.st k).outcome = .running) {g : Nat} (hf : (τ.st k).func = g) {ops : List beamc_core.mach.MachOp}
+    (at_ : ∀ j, P.prog.opAt g j = ops[j]?) {cret : U8} {c : Nat} {l : U32} {y : beamc_core.mach.RtSym} {n : U32}
+    (hcall : ops[c]? = some (.CallRt y n)) (w : ArithWindow ops cret c (τ.st k).m.pc l)
+    (hcond : (τ.st k).m.condition .Eq = some true) :
+    ∃ i, k = i + ((τ.st k).m.pc - c) ∧ c < (τ.st k).m.pc ∧
+      (∀ s, i + s ≤ k → (τ.st (i + s)).func = g ∧ (τ.st (i + s)).m.pc = c + s) ∧
+      (τ.st (i + 1)).m.regs cret.val = MachEv.theNonValue := by
+  generalize hq : (τ.st k).m.pc = q at w ⊢
+  have wop := fun i => window_op w (i := i)
+  obtain ⟨i0, r, imm, start, hle, loads, hcmp, conv, -⟩ := w
+  have hi0 : c + 1 ≤ i0 := by rcases start with ⟨h, -⟩ | ⟨h, -⟩ <;> omega
+  -- the positions, backwards
+  have back : ∀ t, c + t ≤ q → ∃ i, k = i + t ∧ (τ.st i).func = g ∧ (τ.st i).m.pc = q - t := by
+    intro t
+    induction t with
+    | zero => exact fun _ => ⟨k, rfl, hf, hq⟩
+    | succ t ih =>
+      intro ht
+      obtain ⟨i, hk, hfi, hpi⟩ := ih (by omega)
+      have hri : (τ.st i).outcome = .running := by
+        rcases Nat.eq_zero_or_pos t with rfl | h
+        · rw [show i = k by omega]
+          exact run
+        · exact edge_running (τ.step i (hin.le (by omega)))
+      obtain ⟨op, ho, hc⟩ := wop (q - (t + 1) + 1) (by omega) (by omega)
+      have ho' : P.prog.opAt g (q - (t + 1) + 1) = some op := by rw [at_]; exact ho
+      obtain ⟨i', rfl, hf', hp'⟩ := pred_at (p := q - (t + 1)) h0 hz (hin.le (by omega)) hri hfi (by omega)
+        (by rcases hc with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;>
+              simp [MachEv.AbiTable.calleeAt, ho'])
+        (fun l' h => by
+          rw [ho'] at h
+          rcases hc with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> cases h)
+        (by
+          rintro ⟨-, h⟩
+          rcases Nat.lt_or_ge c (q - (t + 1)) with h1 | h1
+          · obtain ⟨op', ho1, hc'⟩ := wop (q - (t + 1)) h1 (by omega)
+            rw [at_, ho1] at h
+            rcases hc' with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;>
+              rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
+          · rw [at_, show q - (t + 1) = c by omega, hcall] at h
+            rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
+      exact ⟨i', by omega, hf', hp'⟩
+  obtain ⟨i, hk, -, -⟩ := back (q - c) (by omega)
+  have pos : ∀ s, i + s ≤ k → (τ.st (i + s)).func = g ∧ (τ.st (i + s)).m.pc = c + s := by
+    intro s hs
+    obtain ⟨j, hj, hfj, hpj⟩ := back (q - c - s) (by omega)
+    obtain rfl : j = i + s := by omega
+    exact ⟨hfj, by omega⟩
+  have opAt : ∀ s, i + s ≤ k → P.prog.opAt (τ.st (i + s)).func (τ.st (i + s)).m.pc = ops[c + s]? := by
+    intro s hs
+    rw [(pos s hs).1, (pos s hs).2, at_]
+  -- what the check read
+  have hr0 : (τ.st (i + (q - 1 - c))).m.regs r.val = MachEv.theNonValue := by
+    have hopi := opAt (q - 1 - c) (by omega)
+    rw [show c + (q - 1 - c) = q - 1 by omega, hcmp] at hopi
+    have hs := τ.step (i + (q - 1 - c)) (hin.le (by omega))
+    rw [show i + (q - 1 - c) + 1 = k by omega] at hs
+    obtain ⟨-, e1⟩ := BeamcProofs.RouteB.E2.step_cmpRI hopi hs
+    rw [e1, MState.condition_of_flags _ .Eq nofun (a := (τ.st (i + (q - 1 - c))).m.regs r.val)
+      (b := imm.bv.signExtend 64) rfl] at hcond
+    rw [← window_imm conv]
+    simpa [cmpCond] using hcond
+  -- the reloads leave it
+  have hr1 : ∀ t, i0 + t ≤ q - 1 → (τ.st (i + (q - 1 - t - c))).m.regs r.val = MachEv.theNonValue := by
+    intro t
+    induction t with
+    | zero => exact fun _ => hr0
+    | succ t ih =>
+      intro ht
+      have h := ih (by omega)
+      obtain ⟨d, b, o, ho, hne⟩ := loads (q - 1 - (t + 1)) (by omega) (by omega)
+      have hopi := opAt (q - 1 - (t + 1) - c) (by omega)
+      rw [show c + (q - 1 - (t + 1) - c) = q - 1 - (t + 1) by omega, ho] at hopi
+      have e1 := step_load (τ.step (i + (q - 1 - (t + 1) - c)) (hin.le (by omega))) hopi
+      rw [show i + (q - 1 - t - c) = i + (q - 1 - (t + 1) - c) + 1 by omega, e1] at h
+      have hn : r.val ≠ d.val := fun e => hne (UScalar.eq_of_val_eq e.symm)
+      simpa [MState.adv, MState.load64, MState.set, Function.update_of_ne hn] using h
+  have hr2 := hr1 (q - 1 - i0) (by omega)
+  rw [show q - 1 - (q - 1 - i0) - c = i0 - c by omega] at hr2
+  refine ⟨i, hk, by omega, pos, ?_⟩
+  rcases start with ⟨rfl, rfl⟩ | ⟨rfl, hmv⟩
+  · rw [show c + 1 - c = 1 by omega] at hr2
+    exact hr2
+  · have hopi := opAt 1 (by omega)
+    rw [hmv] at hopi
+    have e1 := step_movRR (τ.step (i + 1) (hin.le (by omega))) hopi
+    rw [show i + (c + 2 - c) = i + 1 + 1 by omega, e1] at hr2
+    simpa [MState.adv, MState.set] using hr2
+
+/-- **Where the check of an arithmetic call fails, the run is in propagation code** since the call. -/
+theorem inProp_arith {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0) {k : Nat}
+    (hin : InLen τ.len k) (run : (τ.st k).outcome = .running) {g : Nat} (T : TableOf P g) (hf : (τ.st k).func = g)
+    (hcret : (P.W g).p0.ri.cret.val = P.arch.retReg) {c : Nat} {l : U32} {y : beamc_core.mach.RtSym} {n : U32}
+    (hcall : (P.W g).mf.ops.val[c]? = some (.CallRt y n)) (hy : y = .BifAdd ∨ y = .BifSub)
+    (w : ArithWindow (P.W g).mf.ops.val (P.W g).p0.ri.cret c (τ.st k).m.pc l)
+    (hb : mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l = ok true)
+    (hcond : (τ.st k).m.condition .Eq = some true) : InProp P τ.st k := by
+  have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
+    intro j
+    simp [MachEv.Prog.opAt, T.code]
+  obtain ⟨i, hk, hlt, pos, hret⟩ := arith_back h0 hz hin run hf at_ hcall w hcond
+  obtain ⟨hfi, hpi⟩ := pos 0 (by omega)
+  rw [Nat.add_zero] at hfi hpi
+  have hopi : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.CallRt y n) := by
+    rw [hfi, hpi, at_]
+    exact hcall
+  refine .inl ⟨i, by omega, .inr ⟨.rt y, by simp [MachEv.AbiTable.calleeAt, hopi], ?_, .inr ⟨y, n, hopi, hy⟩,
+    by rw [← hcret]; exact hret, ?_⟩, fun m h1 h2 => .inl ?_⟩
+  · rcases hy with rfl | rfl <;> rintro (h | h) <;> cases h
+  · rintro ⟨q', l', -, -, hj, hn⟩
+    rw [hfi] at hj hn
+    rw [hpi] at hj
+    exact hn (by rw [window_noLocal w hj]; exact hb)
+  · obtain ⟨s, rfl⟩ := Nat.exists_eq_add_of_lt h1
+    obtain ⟨hfm, hpm⟩ := pos (s + 1) (by omega)
+    obtain ⟨hfn, hpn⟩ := pos (s + 1 + 1) (by omega)
+    rw [show i + s + 1 = i + (s + 1) by omega]
+    obtain ⟨op, ho, hw⟩ := window_win w (i := c + (s + 1)) (by omega) (by omega)
+    refine ⟨_, by rw [hfm]; exact T.code, by rw [hfm]; exact hfn, .inr ⟨op, by rw [hpm]; exact ho, hw, ?_⟩⟩
+    rw [hpm]
+    exact hpn
 
 /-- **A walk position outside `Raising` is at no unwinding jump.** -/
 theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0) {k : Nat}
@@ -107,7 +304,18 @@ theorem unw_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames
       | goto ca hx hr nps ok' _ _ =>
         have hp : ca.pos.val = (τ.st k).m.pc := congrArg Prod.fst hx
         have hop2 : ca.op = .Jcc .Eq l := Option.some.inj (ca.atOp.symm.trans (by rw [hp]; exact hop1))
-        obtain ⟨q, imm, hpos, K, o1⟩ := checkAt_absorbed ca hop2 hr nps ok'
+        rcases checkAt_absorbed ca hop2 hr nps ok' with ⟨q, imm, hpos, K, o1⟩ | ⟨hac, hb⟩
+        swap
+        · have hlt := (List.getElem?_eq_some_iff.mp ca.atOp).1
+          obtain ⟨c0, y0, n0, l0, hcall, hy, w⟩ := arith_check_window hac hlt
+          have hl : l0 = l := by
+            obtain ⟨_, _, _, -, -, -, -, -, hj⟩ := id w
+            rw [ca.atOp, hop2] at hj
+            cases hj
+            rfl
+          subst hl
+          rw [hp] at w
+          exact nr (.inl (inProp_arith h0 hz hin run T hf (hP.cret g) hcall hy w hb hcond))
         have oj : P.prog.opAt g (q.val + 1 + 1) = some (.Jcc .Eq l) := by
           rw [at_, show q.val + 1 + 1 = (τ.st k).m.pc by omega]
           exact hop1

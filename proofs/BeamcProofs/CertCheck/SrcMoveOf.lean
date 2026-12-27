@@ -73,6 +73,7 @@ def SrcCall (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) (T : MTrace X
     Inv X entryCsr pin (cm k0) (ma k0) (pw k0) W c π i σs (T.st k.1) → p ∈ paths →
     Extends p c π i → OnArm X entryCsr pin c π i p (T.st k.1) → AheadX X σs (T.st k.1) →
     (semOfTrace X mabi T B E).tgtStep k ev k' → i + 1 < p.shape.len → p.shape.src i = true →
+    NoArithAt X c (push π i (p.choice i)) i ∧
     (∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur
         step op imm args ps' ar2 st2 cur2, TgtAt X pi ci ar0 w0 i y psT lits →
@@ -212,13 +213,14 @@ theorem eventPrem_stay (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {paths : 
       bar := fun a b d e he => absurd he (nbar a b d e) }
 
 /-- **What the machine and the call's row owe at a paired call** (`SrcCall`'s conclusion at one step), over the step's
-accepted runs: `tgt`, each one's target half; `ret`, where the source is when the call has returned (`Q`: past the
+accepted runs: `na`, the call is no arithmetic one; `tgt`, each one's target half; `ret`, where the source is when the call has returned (`Q`: past the
 row, `Moved`, or still at a tail BIF's) and what every path reads of its answer. -/
 structure CallRuns (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
     (cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm)
     (ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa)
     (pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets) (W : SegCalls) (π' : Nat → Nat) (i : Nat)
     (σs : State World) (σt σt' : BeamcProofs.Sim.MachEv.State World) (Q : State World → State World → Prop) : Prop where
+  na : NoArithAt X c π' i
   tgt : ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur
       step op imm args ps' ar2 st2 cur2, TgtAt X pi ci ar0 w0 i y psT lits →
@@ -290,7 +292,7 @@ theorem call_at (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X)
   obtain ⟨hpc, hsg, -⟩ := id hr.2.2.1
   obtain ⟨moves, hm⟩ := src_of_run hP hp hext hr hsg
   obtain ⟨σ1, tr1, σ', run, er1, pk, hQ, evt⟩ := call_move R0 gcG S hI
-    (fun j hj => by unfold push; rw [if_neg (by omega)]) hr hpc hsg (hm.symm.trans hsrc)
+    (fun j hj => by unfold push; rw [if_neg (by omega)]) runs.na hr hpc hsg (hm.symm.trans hsrc)
     (fun pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hb hi hte fa => by
       have h := runs.tgt pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hb hi
         hte fa
@@ -327,9 +329,9 @@ theorem srcMove_of (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat
         exact eventPrem_stay R0 gcG hP hp hext hsrc hr hpc hs ht hb hi hte fa
           (prem pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev' ps' ar2 st2 cur2 ht hb hi hte fa)
     | true =>
-      obtain ⟨prem, -, ret⟩ := call k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
+      obtain ⟨na, prem, -, ret⟩ := call k0 entryCsr pin c π i σs k ev k' p htv hat hI hp hext harm hA hstep hlt hsrc
       obtain ⟨σ1, tr1, σ', run, er1, -, ⟨e, hres, her, hA'⟩, evt⟩ :=
-        call_at (Q := Moved X (T.st k'.1) ev) R0 gcG S hP acc hp hext hlt hsrc hI ⟨prem, fun σ1 tr1 h1 h2 h3 => by
+        call_at (Q := Moved X (T.st k'.1) ev) R0 gcG S hP acc hp hext hlt hsrc hI ⟨na, prem, fun σ1 tr1 h1 h2 h3 => by
           obtain ⟨e, σ', a, b, c, d⟩ := ret σ1 tr1 h1 h2 h3
           exact ⟨σ', ⟨e, a, b, c⟩, d⟩⟩
       have her : eraseInternalEvents (tr1 ++ e) = eraseInternalEvents ev := by

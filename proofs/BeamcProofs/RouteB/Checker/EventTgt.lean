@@ -195,7 +195,7 @@ theorem jcc_event (sf : SegFwd s) {cond : beamc_core.mach.Cond} {l : U32} (ho : 
   have pF : ¬ BeamcProofs.CertCheck.ArmsReach.Plain .Float := id
   have pE : ¬ BeamcProofs.CertCheck.ArmsReach.Plain .End := id
   have pB : ∀ x t e, ¬ BeamcProofs.CertCheck.ArmsReach.Plain (.Branch x t e) := fun _ _ _ => id
-  obtain ⟨o, ho'⟩ := jcc_stub c ho
+  obtain ⟨o, ho'⟩ := jcc_stub c ho (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
   cases o with
   | none =>
     exfalso

@@ -38,7 +38,7 @@ theorem regionFacts_dropAlloc {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64}
 `B_BIFCMP` event, after P1's `cohAtP_bifcmp`). -/
 theorem cohAtP_dropAlloc {P : WEnv → Prop} {Zn : Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState} (hr : ¬ a.2.room > 0#i64)

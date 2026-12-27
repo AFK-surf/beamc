@@ -185,7 +185,7 @@ theorem stop_coh {P : WEnv → Prop} (hP : FrameStable P) {R : Reads} {s : opt_v
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter s choices y (ar, st, cur, .Barrier step op imm args, false))
     (fa : Facts ar) (nnv : NoNewVal (wArena y.1) (wArena ar))
     {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     (c : CohAtP P Zn R hv cm ma vn pin lits (y.1, y.2.1)) :
@@ -233,7 +233,7 @@ theorem barrier_ready (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {
     {Es : Env}
     -- the target's valuation before the step
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {npin : Nat → Option (BitVec 64)} {P : WEnv → Prop} (hP : FrameStable P)
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (y.1, y.2.1)) (fa : Facts ar)

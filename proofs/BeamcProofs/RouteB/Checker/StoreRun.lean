@@ -54,7 +54,7 @@ open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.CertCheck.Walk (Facts SegWF)
 open BeamcProofs.RouteB.Checker.AbsorbedOf
-open BeamcProofs.RouteB.Checker.CutUnwind (PropCode PropOp)
+open BeamcProofs.RouteB.Checker.CutUnwind (RunCode IsWin)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.FollowRun
@@ -105,30 +105,32 @@ theorem machStep_jmp {ops : List beamc_core.mach.MachOp} {m m' : MState} (h : Ma
   | _ => all_goals (exfalso; simp_all)
 
 /-- **Past the activation's `FrameExit`**: at the op that ends it, or in a propagation code after an op that is no
-`CmpRI`, from where the code goes on over labels, jumps and the non-value's load to its `Ret`. -/
+compare, move or reload, from where the code goes on over labels, jumps and the non-value's load to its `Ret`. -/
 def AfterExit (P : WProg World) (s : MachEv.State World) : Prop :=
   (∃ op, P.prog.opAt s.func s.m.pc = some op ∧ EndOp op) ∨
   ∃ ops pcs i, ∃ (hi : i + 1 < pcs.length), P.prog.funcs[s.func]? = some ops ∧
-    PropCode P.arch P.prog s.func ops pcs ∧ (∀ a v, ops[pcs[i]]? ≠ some (.CmpRI a v)) ∧ s.m.pc = pcs[i + 1]
+    RunCode P.arch P.prog s.func ops pcs ∧ (∀ op, ops[pcs[i]]? = some op → ¬ IsWin op) ∧ s.m.pc = pcs[i + 1]
 
 /-- The ops past a `FrameExit`. -/
 theorem afterExit_op {P : WProg World} {s : MachEv.State World} (h : AfterExit P s) :
     ∃ op, P.prog.opAt s.func s.m.pc = some op ∧
       (EndOp op ∨ (∃ l, op = .Label l) ∨ (∃ l, op = .Jmp l) ∨ (∃ d v, op = .MovRI d v) ∨ ∃ f, op = .FrameExit f) := by
-  rcases h with ⟨op, ho, he⟩ | ⟨ops, pcs, i, hi, hf, ⟨-, hsteps, ⟨last, hl, hret⟩, hjcc, hcmp⟩, hn, hp⟩
+  rcases h with ⟨op, ho, he⟩ | ⟨ops, pcs, i, hi, hf, code, hn, hp⟩
   · exact ⟨op, ho, .inl he⟩
+  obtain ⟨-, hsteps, ⟨last, hl, hret⟩, hjcc, -⟩ := id code
+  have n1 := code.next_std hi hn
   have at_ : ∀ o, ops[pcs[i + 1]]? = some o → P.prog.opAt s.func s.m.pc = some o := by
     intro o h
     rw [opAt_of hf, hp]
     exact h
   rcases Nat.lt_or_ge (i + 1 + 1) pcs.length with h | h
-  · have hs := hsteps (i + 1) h
+  · have hs := (hsteps (i + 1) h).std n1
     generalize pcs[i + 1 + 1] = q at hs
     cases hs with
-    | cmp h1 _ _ => exact absurd h1 (hcmp i hi _ _)
+    | cmp h1 _ _ => exact (n1 _ h1 trivial).elim
     | jcc h1 _ _ =>
       obtain ⟨a, v, h2⟩ := hjcc i hi _ h1
-      exact absurd h2 (hn a v)
+      exact (hn _ h2 trivial).elim
     | label h1 => exact ⟨_, at_ _ h1, .inr (.inl ⟨_, rfl⟩)⟩
     | jmp h1 _ _ => exact ⟨_, at_ _ h1, .inr (.inr (.inl ⟨_, rfl⟩))⟩
     | movNV h1 _ _ => exact ⟨_, at_ _ h1, .inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))⟩
@@ -146,8 +148,8 @@ theorem afterExit_local {P : WProg World} {s : MachEv.State World} (h : AfterExi
   · rw [opAt_of hops] at ho
     exact absurd he (machStep_not_end step ho)
   obtain rfl : ops = ops' := Option.some.inj (hops.symm.trans hf)
-  obtain ⟨-, hsteps, ⟨last, hl, hret⟩, hjcc, hcmp⟩ := id code
-  have n1 := hcmp i hi
+  obtain ⟨-, hsteps, ⟨last, hl, hret⟩, hjcc, -⟩ := id code
+  have n1 := code.next_std hi hn
   rcases Nat.lt_or_ge (i + 1 + 1) pcs.length with h | h
   · refine .inr ⟨ops, pcs, i + 1, h, hf, code, n1, ?_⟩
     show m'.pc = pcs[i + 1 + 1]
@@ -161,13 +163,13 @@ theorem afterExit_local {P : WProg World} {s : MachEv.State World} (h : AfterExi
     have fr := step.not_frame
     have jmp := fun l => machStep_jmp step (l := l)
     rw [hp] at next fr jmp
-    have hs := hsteps (i + 1) h
+    have hs := (hsteps (i + 1) h).std n1
     generalize pcs[i + 1 + 1] = q at hs ⊢
     cases hs with
-    | cmp h1 _ _ => exact absurd h1 (n1 _ _)
+    | cmp h1 _ _ => exact (n1 _ h1 trivial).elim
     | jcc h1 _ _ =>
       obtain ⟨a, v, h2⟩ := hjcc i hi _ h1
-      exact absurd h2 (hn a v)
+      exact (hn _ h2 trivial).elim
     | label h1 => exact next (fun l h => by rw [h1] at h; cases h) (fun c l h => by rw [h1] at h; cases h)
     | jmp h1 _ hu =>
       obtain ⟨k, h2, e⟩ := jmp _ h1
@@ -366,9 +368,9 @@ theorem afterExit_prop {s : MachEv.State World} (h : OnProp P s) {f : U32}
   rw [opAt_of hf, hp] at hop
   rcases Nat.lt_or_ge (j + 1) pcs.length with h | h
   · refine .inr ⟨ops, pcs, j, h, by rw [fn]; exact hf, by rw [fn]; exact code,
-      fun a v e => (by rw [hop] at e; cases e), ?_⟩
+      fun op e hw => (by rw [hop] at e; cases e; exact hw), ?_⟩
     rw [pc, hp]
-    have hs := hsteps j h
+    have hs := (hsteps j h).std fun op e hw => (by rw [hop] at e; cases e; exact hw)
     generalize pcs[j + 1] = q at hs ⊢
     cases hs with
     | cmp h1 _ _ => rfl
@@ -391,7 +393,7 @@ theorem prop_not_store {s : MachEv.State World} (h : OnProp P s) (r b : U8) (off
   obtain ⟨ops, pcs, j, hj, hf, ⟨-, hsteps, ⟨last, hl, hret⟩, -⟩, hp⟩ := h
   rw [opAt_of hf, hp] at hop
   rcases Nat.lt_or_ge (j + 1) pcs.length with h | h
-  · have hs := hsteps j h
+  · have hs := (hsteps j h).std fun op e hw => (by rw [hop] at e; cases e; exact hw)
     generalize pcs[j + 1] = q at hs
     cases hs with
     | cmp h1 _ _ => rw [hop] at h1; cases h1

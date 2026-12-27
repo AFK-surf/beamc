@@ -125,7 +125,8 @@ theorem bootContract_cutCtxOf
     ∃ e eC pin, CutContract (cutCtxOf E p t g d) eC pin e
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0 ∧
       (∀ W, BeamcProofs.CertCheck.CutFrame.CutFrame (cutCtxOf E p t g d) W pin e s0) ∧
-      BeamcProofs.CertCheck.CutFrame.CutHeap (cutCtxOf E p t g d).prog pin.view s0 := by
+      BeamcProofs.CertCheck.CutFrame.CutHeap (cutCtxOf E p t g d).arch (cutCtxOf E p t g d).prog
+        pin.view s0 := by
   have hl := hd.listed
   have hc : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs .LinuxX86_64 := by
     rw [harch]; rfl

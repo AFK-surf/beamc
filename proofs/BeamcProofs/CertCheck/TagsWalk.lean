@@ -586,13 +586,13 @@ theorem tgt_event_facts (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt
     rcases h with ⟨hb, h⟩ | ⟨-, h⟩
     · peel_bind h as L
       peel_bind h as v13
+      peel_bind h
       peel_bind h as b1
       obtain ⟨ear, est⟩ : ar3 = ar2 ∧ st1 = st2 := by
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
         · peel_bind h as l1'
-          peel_bind h as v11
           peel_bind h as now
           peel_bind h as v12
           peel_bind h as v16
