@@ -413,7 +413,8 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
 
 /-- **A barrier's step is new to the walk** (BAR-STEP-ONCE), and the results the pairing gives it are distinct. -/
 theorem bar_once (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Usize} {ar0 : Arena} {w0 : U64} {tr : List (Nat × Nat)}
-    (ct : PathTrace X pi ci tr) {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (ct : PathTrace X pi ci tr) (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) {ar : Arena} {st : certcheck_mach.MState} {cur : certcheck_mach.Cursor}
     {step op imm args}
     (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
@@ -635,7 +636,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
   have mt : ∀ {t : U32}, t ∈ terms.val → t ∈ (alloc.vec.Vec.deref terms).val := fun h => by
     rwa [BeamcProofs.Ssa.deref_val]
   obtain ⟨_, _, nres, _, -, -, -, -, -, hl, -⟩ := bp.2.2.2.2
-  obtain ⟨once, nodup⟩ := bar_once R gcG ct ht hi chk fy.2.2.1 bp.1
+  obtain ⟨once, nodup⟩ := bar_once R gcG ct hpc hsg ht hi chk fy.2.2.1 bp.1
   have ba1 : Below (ar1, st) :=
     ⟨ba.1, fun r x h => lt_of_lt_of_le (ba.2.1 r x h) pre1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf pre1.length_le⟩

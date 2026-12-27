@@ -334,10 +334,10 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
     ⟨_, List.getElem?_eq_getElem (I.lt hc')⟩
   have hk' := edge_end I ha' es hc'
   have hcy : (P.W g).C ci y'.2.2.1.step.val = some c := hc'
-  have hlt : c.pB.steps.val.length < c.pA.steps.val.length := by
+  have hltC : c.pB.steps.val.length < c.pA.steps.val.length := by
     obtain ⟨lo, b, hb, -⟩ := pushed_step I (jcc_noStep hop) ha' hc'
     exact Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1
-  obtain ⟨o, hst⟩ := jcc_stub c hop hlt
+  obtain ⟨o, hst⟩ := jcc_stub c hop hltC
   have hst0 := (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
   cases o with
   | some sb =>

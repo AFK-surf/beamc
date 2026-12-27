@@ -527,7 +527,7 @@ theorem pair_at (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht :
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr1 = [] ∧ ProcKeep σs σ1 ∧
       BeamcProofs.RouteB.Cut.Word.SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1 ∧
       (EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es) ∧
-      (ValLinkV z.1 z.1 vn Es ∧ VnIn z.1 vn) ∧ PendVal pw z.1 psT vn Es ∧
+      (ValLinkV z.1 z.1 vn Es ∧ VnIn z.1 vn) ∧ BeamcProofs.CertCheck.PendPin.PendVal pw z.1 psT vn Es ∧
       -- a pair whose operands the source reads, `a` an arena after it
       ∀ {a2 a3 a : BeamcCore.Opt.ssa_sym.sym.Arena} {q : certcheck_mach.path_check.P} {w1 w2 : U64}
         {rr : alloc.vec.Vec U32} {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}

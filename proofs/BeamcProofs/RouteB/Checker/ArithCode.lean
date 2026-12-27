@@ -356,7 +356,6 @@ theorem leaves_regs_all {a b : Usize} (h : mach_verify.segprod.leaves_regs p mf 
   rintro ⟨o1, x⟩ hI
   dsimp only at hI ⊢
   unfold mach_verify.segprod.leaves_regs_loop.body
-  dsimp only
   split
   swap
   · rename_i hx
@@ -423,7 +422,8 @@ theorem fails_out_inv {k q : Usize} (h : mach_verify.segprod.fails_out p mf k q 
         unfold mach.Cond.Insts.CoreCmpPartialEqCond.eq at hb1
         exact absurd (Result.ok_injective hb1) (by simp)
     subst el
-    refine ⟨h, fun j h1 h2 d hd => ?_⟩
+    refine ⟨by obtain ⟨i1, hi1, hp⟩ := (bind_eq_ok _ _ _).mp h; rw [hl'] at hi1; cases Result.ok_injective hi1; exact hp,
+      fun j h1 h2 d hd => ?_⟩
     rcases hd with ⟨s, ho⟩ | ⟨b, o, ho⟩
     · exact op_leaves_heap (leaves_regs_all hb j (by omega) h2 _ ho) (.inl ⟨s, rfl⟩)
     · exact op_leaves_heap (leaves_regs_all hb j (by omega) h2 _ ho) (.inr ⟨b, o, rfl⟩)

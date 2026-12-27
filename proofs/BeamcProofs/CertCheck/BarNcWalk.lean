@@ -169,7 +169,7 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
   have md : ∀ {t : U32}, t ∈ res.val → t ∈ (alloc.vec.Vec.deref res).val := fun h => by
     rwa [BeamcProofs.Ssa.deref_val]
   obtain ⟨_, _, nres, _, -, -, -, -, -, hl, -⟩ := bp.2.2.2.2
-  obtain ⟨once, -⟩ := bar_once R gcG ct ht hi chk fy.2.2.1 bp.1
+  obtain ⟨once, -⟩ := bar_once R gcG ct hpc hsg ht hi chk fy.2.2.1 bp.1
   have ba1 : Below (ar1, st) :=
     ⟨ba.1, fun r x h => lt_of_lt_of_le (ba.2.1 r x h) pre1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf pre1.length_le⟩
