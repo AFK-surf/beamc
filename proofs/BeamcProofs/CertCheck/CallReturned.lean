@@ -181,7 +181,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   rcases B with B | B
   swap
   · -- the call raised
-    refine srcPart_barrier_raised R0 gcG hA ht hpc hsg hi hte src coh fa lk lf al nnv termL stat small run stop
+    refine srcPart_barrier_raised R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat small run stop
       B.row fun bar r hbar hr => ?_
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
