@@ -323,7 +323,12 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       ((code = 8#u32 ∧ pop = .HasMapFields ∧ ds.val.length = 1) ∨
         (code = 11#u32 ∧ pop = .MapGetElements ∧ 2 ≤ us.val.length ∧ ds.val.length = us.val.length - 1) ∨
         (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
-        (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) := by
+        (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
+      (code = 12#u32 ∨ code = 13#u32 →
+        ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
+          ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
+        ResNamed ar psT ps' step) := by
   have F := S.fn g hg
   obtain ⟨eA, -⟩ := S.shared g hg
   obtain ⟨ar1, hxw, gr⟩ := B.words
@@ -347,7 +352,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, -, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
@@ -388,10 +393,31 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       all_goals cases ep.symm.trans e
   refine ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, run, pk, stop, safe,
     ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, r.uniq⟩,
-    by rw [← hkus, ← klen]; exact hlen, hmap⟩
-  have h := fin.2 vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
-  rw [hkus] at h
-  exact h
+    by rw [← hkus, ← klen]; exact hlen, hmap, ?_⟩
+  · have h := fin.2 vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
+    rw [hkus] at h
+    exact h
+  · intro hc1213
+    have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
+      intro ⟨_, himm⟩
+      have h1 := prim_key_head hpk'
+      rw [← hii, himm] at h1
+      have : code.val = 11 := by
+        have := congrArg (·.toNat) (Option.some.inj h1)
+        simpa using this
+      rcases hc1213 with rfl | rfl <;> simp at this
+    have dty : ∀ d ∈ ds.val, (P.X g).f.val_types.val[d.val]? = some .Term := by
+      intro d hd
+      have ty : BeamcProofs.SsaSym.PrimTyped (P.X g).f pop ds.val us.val :=
+        (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)
+      rcases hc1213 with rfl | rfl
+      · have ep := cc.2.2.1 rfl
+        rw [ep] at ty
+        exact ty.2.2 d hd
+      · have ep := cc.2.2.2.1 rfl
+        rw [ep] at ty
+        exact ty.2.2 d hd
+    exact fun tr ct no => ⟨resTy notMap dty (F.fwd ci hs) tr ct no, nmd notMap (F.fwd ci hs) tr ct no⟩
 
 /-- **Both sides at an exception primitive's call** (SAME-REQUEST): the barrier's step, and the source at its row of
 the same primitive, with as many operands. -/
@@ -590,7 +616,12 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         ((code = 8#u32 ∧ pop = .HasMapFields ∧ ds.val.length = 1) ∨
           (code = 11#u32 ∧ pop = .MapGetElements ∧ 2 ≤ us.val.length ∧ ds.val.length = us.val.length - 1) ∨
           (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
-          (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) := by
+          (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
+      (code = 12#u32 ∨ code = 13#u32 →
+        ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
+          ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
+        ResNamed ar psT ps' step) := by
   have F := S.fn g hg
   obtain ⟨-, -, -, -, -, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
@@ -614,7 +645,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     ⟨code, nr, n, immB, xs, ro, B⟩ | ⟨code, n, immB, xs, ro, B⟩
   swap
   · -- map primitive (8/11/12/13)
-    obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, fl, run', -, stop', -, Q, hlen, hmap⟩ :=
+    obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, fl, run', -, stop', -, Q, hlen, hmap, -⟩ :=
       map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call
         hcop (r.mem k.1 hin).al8 ha B
     obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
