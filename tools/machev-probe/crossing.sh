@@ -49,7 +49,7 @@ measure() { # name, beamc's arguments...
   (cd "$out/wd" && timeout 60 "$out/$n.exe") > "$out/$n.native" 2>&1 || die "$n fails outside qemu"
   (cd "$out/wd" && timeout 300 "$qemu/qemu-$arch" -plugin "$out/crossing.so,$plugin,out=$out/$n.crossings" "$out/$n.exe") > "$out/$n.out" 2>&1 ||
     { tail -5 "$out/$n.out"; die "$n fails under qemu"; }
-  cmp "$out/$n.native" "$out/$n.out" || die "$n prints something else under qemu"
+  cmp "$out/$n.native" "$out/$n.out" || { diff -u "$out/$n.native" "$out/$n.out" || true; die "$n prints something else under qemu"; }
   echo "# $n"
   python3 "$here/crossing.py" "${image[@]}" --record "$out/$n.crossings" || rc=$?
   case "$rc" in 0) ;; 3) status=4;; *) exit 2;; esac

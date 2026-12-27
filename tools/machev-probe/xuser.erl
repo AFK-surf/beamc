@@ -14,9 +14,10 @@ main() ->
     GL = group_leader(),
     Ref0 = request(GL, 0, [self()], []),
     A = receive {prio_alias, Alias} -> Alias after 5000 -> erlang:display(no_alias), halt(2) end,
-    reply(Ref0),
+    erlang:display(reply(Ref0)),
     Refs = [request(GL, K, [], []) || K <- [1, 2, 3]] ++ [request(A, K, [], [priority]) || K <- [4, 5]],
-    [reply(Ref) || Ref <- Refs],
+    Replies = [reply(Ref) || Ref <- Refs],
+    [erlang:display(R) || R <- Replies],
     ok.
 
 request(To, K, Extra, Opts) ->
@@ -27,8 +28,8 @@ request(To, K, Extra, Opts) ->
 
 reply(Ref) ->
     receive
-        {io_reply, Ref, R} -> erlang:display({io_reply, R})
-    after 5000 -> erlang:display(timeout)
+        {io_reply, Ref, R} -> {io_reply, R}
+    after 5000 -> timeout
     end.
 
 %% request 0 runs in the I/O server: the alias is the server's own
