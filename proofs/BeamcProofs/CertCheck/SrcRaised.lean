@@ -560,7 +560,7 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
         have a7 : i7.val = k1.val := by
           have := Result.ok_injective hi7
           rw [← this]
-          show k1.val % 4294967296 = k1.val
+          simp only [UScalar.val_cast]
           exact Nat.mod_eq_of_lt (by omega)
         have heq7 : i7 = fr0 := UScalar.eq_of_val_eq (by omega)
         have ho_eq := (Result.ok_injective ho).symm
@@ -1079,7 +1079,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
                   · rw [he'] at hl'; cases hl'
                 obtain ⟨-, -, -, r4'⟩ := rows_count chR' rfl nbR'
                 have hpR' := r4' hpPrev
-                rcases after' with ⟨_, _, h', -⟩ | ⟨_, h', -⟩
+                rcases after' with ⟨_, _, h', -⟩ | ⟨_, h', rfl⟩
                 · cases h'
                 · rcases tl' with ⟨_, -, rfl, -⟩ | ⟨_, -, ps3', st3', ⟨_, -, ht'⟩, _, rfl⟩
                   · intro idx hidx
@@ -1119,7 +1119,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
                   · rw [he'] at hl'; cases hl'
                 obtain ⟨-, -, -, r4'⟩ := rows_count chR' rfl nbR'
                 have hpR' := r4' hpPrev
-                rcases after' with ⟨_, _, h', -⟩ | ⟨_, h', -⟩
+                rcases after' with ⟨_, _, h', -⟩ | ⟨_, h', rfl⟩
                 · cases h'
                 · rcases tl' with ⟨_, -, rfl, -⟩ | ⟨_, -, ps3', st3', ⟨_, -, ht'⟩, _, rfl⟩
                   · intro idx hidx
@@ -1171,11 +1171,9 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           (by rw [hbuZ]; exact h2.hsb) harmZ hfrZ hss_eq
           (by rw [← frv]; exact (List.getElem?_eq_some_iff.mp (by rw [frv]; exact hins)).1)
           frn frv.symm hx'
-        have heq_opt : some (bu', kk', lf') = some (b'', k'', true) :=
-          Result.ok_injective (hx'.symm.trans hleft_eq)
         have hlf_true : lf' = true := by
-          simpa using congrArg (Option.map (·.2.2)) heq_opt
-        exact absurd hrm (by rw [hnil' hlf_true]; simp)
+          simpa using congrArg (Option.map (·.2.2)) hleft_eq
+        exact absurd hin (by rw [hnil' hlf_true]; simp)
       · obtain ⟨lo, -⟩ := hnew no1
         obtain ⟨e', he', -, v', hv', hvr'⟩ := hpx'
         have g4 : ar4.nodes.val <+: y.1.nodes.val := (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
