@@ -11,7 +11,8 @@ places it starts:
 * after a `CallRt Raise` (`raise_jmp`, `jmp_code`): the producer took the call, so its next op jumps to the propagation
   block (`raise_leaves`, `ERR_RAISE_TAIL`);
 * after a call with its check (`check_code`): `CheckAt`'s `CmpRI`, `Jcc Eq` and block. `check_val`: the check of a
-  direct call is against `0` for the packed resolver and against the non-value for every other callee;
+  direct call is against `0` for the packed resolver and against the non-value for every other callee, a `CallInd`'s
+  against the non-value (`check_val_ind`); `fold_code`: the code after any check;
 * after a direct builtin call whose answer is returned as it is (`tail_code`).
 
 `block_of` is the block itself. A label's position in the producer's table is where the code binds it only for a label
@@ -211,6 +212,26 @@ theorem code_of_check (F : CodeFacts arch prog g p mf) {q : Usize} {l : U32} (K 
     propCode_fold o1 F.cret hv K.jcc hl (fun k' h' => F.uniq l _ _ h' hl) hle blk hret, rfl,
     ⟨m - a + 2, hi, Nat.zero_le _, d, w, by rw [e]; exact hm⟩⟩
 
+/-- **The code after a check**, which loads the non-value. -/
+abbrev fold_code := @code_of_check
+
+/-- **A `CallInd`'s check** compares with the non-value. -/
+theorem check_val_ind {q : Usize} {l n : U32} {r : U8} (K : CheckAt p mf q l)
+    (hop : mf.ops.val[q.val]? = some (.CallInd r n)) :
+    ∃ imm : I32, mf.ops.val[q.val + 1]? = some (.CmpRI p.ri.cret imm) ∧
+      imm.bv.signExtend 64 = MachEv.theNonValue := by
+  obtain ⟨imm, k, o1, ⟨i1, h1, h2⟩, hk⟩ := K.cmp
+  have h := hk { p with last_callind := q } rfl fun _ _ _ => rfl
+  have hb := imm_cast_bv h1 h2
+  unfold mach_verify.segprod.call_exc_value at h
+  rw [ResolverTgt.index_of hop] at h
+  simp only [bind_ok] at h
+  refine ⟨imm, o1, ?_⟩
+  split at h
+  · rename_i e
+    rw [← hb, e]
+    exact nv_bv
+  · cases Result.ok_injective h
 /-- **The code after a direct call with its check**, which loads the non-value. -/
 theorem check_code (F : CodeFacts arch prog g p mf) {q : Usize} {l f n : U32} (K : CheckAt p mf q l)
     (hop : mf.ops.val[q.val]? = some (.CallFunc f n)) :

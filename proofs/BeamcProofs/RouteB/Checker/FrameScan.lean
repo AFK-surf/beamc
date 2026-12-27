@@ -5,8 +5,9 @@ import BeamcProofs.CertCheck.SegprodLinkWalk
 # The producer's frame is the function's (CALL-PROP-CHECK, P4)
 
 `produce` takes the size of the first `FrameEnter` as the frame (`produce_loop2`). With check 61 accepted
-(`frame_depth_ok`) every `FrameEnter` has the function's `frame_size`, and at a `CallFunc` the frame is up, so there is
-one: `frame_of_call`, what `PropAtBlock.propBlock_of_propAt` and `CheckFollows.check_of_follows` ask of the frame.
+(`frame_depth_ok`) every `FrameEnter` has the function's `frame_size`, and at a `CallFunc` or a `CallInd` the frame is
+up, so there is one: `frame_of_call`, what `PropAtBlock.propBlock_of_propAt` and `CheckFollows.check_of_follows` ask of
+the frame.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -130,18 +131,22 @@ theorem firstEnter_loop {ops : Slice beamc_core.mach.MachOp} (n : Nat) : ∀ (k 
 
 /-! ## At a call -/
 
+/-- The calls the frame is up at. -/
+def UpOp (op : beamc_core.mach.MachOp) : Prop := (∃ f n, op = .CallFunc f n) ∨ ∃ r n, op = .CallInd r n
+
 open BeamcProofs.Sim BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.CertCheck BeamcProofs.Sim.F0.CertBridge in
-/-- **At a `CallFunc` the frame is up**: the frame is nonzero and some op enters it. -/
+/-- **At a `CallFunc` or a `CallInd` the frame is up**: the frame is nonzero and some op enters it. -/
 theorem StructAcc_call {target : BeamcCore.Opt.Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {x : BeamcCore.MachVerify.mach_verify.cert.Fx}
-    (h : BeamcProofs.CertCheck.StructFacts.StructAcc target mf x) {k : Nat} {f n : U32}
-    (hk : mf.ops.val[k]? = some (.CallFunc f n)) : mf.frame_size.val ≠ 0 ∧ Enters mf.ops.val := by
+    (h : BeamcProofs.CertCheck.StructFacts.StructAcc target mf x) {k : Nat} {op : beamc_core.mach.MachOp}
+    (hk : mf.ops.val[k]? = some op) (hu : UpOp op) : mf.frame_size.val ≠ 0 ∧ Enters mf.ops.val := by
   obtain ⟨q, kc, hq, -, hd⟩ := frame_depth_ok_ok' (arch := archOfTarget target) h.depth
   have hops : (absFx x (archOfTarget target)).ops = mf.ops.val := by rw [absFx_ops, h.hmf]
-  have ha := frameDepthB_at hd (k := k) (op := .CallFunc f n) (by rw [hops]; exact hk)
+  have ha := frameDepthB_at hd (k := k) (op := op) (by rw [hops]; exact hk)
   have hup : depthB (absFx x (archOfTarget target)) q.val kc.val k = true := by
-    simp only [frameDepthAt, depthHereB, Bool.and_eq_true] at ha
-    exact ha.1.1
+    rcases hu with ⟨f, n, rfl⟩ | ⟨r, n, rfl⟩ <;>
+      (simp only [frameDepthAt, depthHereB, Bool.and_eq_true] at ha
+       exact ha.1.1)
   refine ⟨fun e => frame_of_depth hup (h.frame.trans e), ?_⟩
   have hqn : q.val ≠ NONE := by
     simp only [depthB, Bool.and_eq_true, decide_eq_true_eq] at hup
@@ -155,14 +160,14 @@ theorem StructAcc_call {target : BeamcCore.Opt.Target} {mf : BeamcCore.Mach.mach
   · rw [h.hmf] at e
     first | exact e | simpa using e
 
-/-- **The producer's frame is the function's** in a function that calls a compiled function. -/
+/-- **The producer's frame is the function's** in a function with such a call. -/
 theorem frame_of_call {target : BeamcCore.Opt.Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {x : BeamcCore.MachVerify.mach_verify.cert.Fx} {fr : Option U32}
     (h : BeamcProofs.CertCheck.StructFacts.StructAcc target mf x)
-    (hs : mach_verify.segprod.produce_loop2 mf.ops none 0#usize = ok fr) {k : Nat} {f n : U32}
-    (hk : mf.ops.val[k]? = some (.CallFunc f n)) :
+    (hs : mach_verify.segprod.produce_loop2 mf.ops none 0#usize = ok fr) {k : Nat} {op : beamc_core.mach.MachOp}
+    (hk : mf.ops.val[k]? = some op) (hu : UpOp op) :
     fr = if mf.frame_size = 0#u32 then none else some mf.frame_size := by
-  obtain ⟨hnz, he⟩ := StructAcc_call h hk
+  obtain ⟨hnz, he⟩ := StructAcc_call h hk hu
   obtain ⟨f', rfl, j, hj⟩ := frameScan hs he
   have e : f' = mf.frame_size := UScalar.eq_of_val_eq (h.frameOp (.inl hj)).2.2.2.1
   rw [if_neg (fun e0 => hnz (by rw [e0]; rfl)), e]

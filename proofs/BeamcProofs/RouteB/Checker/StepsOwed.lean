@@ -9,6 +9,7 @@ import BeamcProofs.RouteB.Checker.MakeFunPreRun
 import BeamcProofs.RouteB.Checker.PidRun
 import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.PrimPreRun
+import BeamcProofs.RouteB.Checker.RtOutApplyEnter
 import BeamcProofs.RouteB.Checker.RtOutApplyMfa
 import BeamcProofs.RouteB.Checker.RtOutExc
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
@@ -33,7 +34,7 @@ and the static facts of the program; `StubRun.runsOwe_of` takes it as `steps`. B
 * `StepFacts`: `homes` is `StepsRun`'s, `site` is `StepSites.site_of_run`, `raise` is `StepsRun.raise_run`,
   `resume` is `BarTgtRun.resume_run`, `out` at a direct builtin call is `RtOutRun.out_direct`, at a
   packed resolver's `RtOutResolver.out_resolver`, at a `MakeFun` `RtOutMakeFun.out_makeFun`, at an `ApplyMfa`
-  `RtOutApplyMfa.out_applyMfa`, and at a `Prim` `RtOutExc.out_prim`.
+  `RtOutApplyEnter.out_applyMfa`, and at a `Prim` `RtOutExc.out_prim`.
 
 Named premises: the static facts per function (`MoveStat`, `StubStat`, `BifStat`, `SegStat`); `prop`
 (RAISE-PROP-CODE: `CutPropCode.raise_code`); `CallersStat`, what the frames below a raise ask of the program
@@ -344,7 +345,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
         CutUnwind.RetSite P fr.func fr.retOp := fun m pc cal hin hc nq =>
     CallersRun.callers_run S0 CS init.2.2.1 init.2.1 (fun k hk => by
       obtain ⟨_, _, _, h⟩ := so.before k hk
-      exact h k (Nat.le_refl k)) so.stub so.xret hin hc nq
+      exact h k (Nat.le_refl k)) so.stub hin hc nq
   have here1 : ∀ n, InLen τ.len n → (τ.st n).outcome = .running → RunHere (selfProg τ) dep (τ.st n) :=
     fun n hin run =>
       have R := here n hin run
@@ -414,7 +415,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           · show CutUnwind.PropCode P.arch P.prog (τ.st k.1).func ops pcs
             rw [hf]
             exact h3
-        out := fun hk ci y cl σ1 tr1 A he ra run _ stop pk => by
+        out := fun hk ci y cl σ1 tr1 A he ra run er1 stop pk => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1
             by_contra h
@@ -432,10 +433,11 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                 exact e ▸ cl.atOp
               have AL0 := AL g cl.pos.val n hopP
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
-                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.code⟩
-              exact RtOutApplyMfa.out_applyMfa R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.code, AL0.rows⟩
+              exact RtOutApplyEnter.out_applyMfa R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
-                arm stack A he ra run stop pk e
+                arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
+                fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r
             · exact RtOutExc.out_prim R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) (CS.next g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 callers here1 hop trav ep hI hp hx hl hk arm stack A
                 he ra run stop pk e

@@ -542,15 +542,15 @@ theorem one_op_applyMfaPacked_tail {func k0 : Std.U32}
 /-! ## The tail resolver over the packed or the unpacked call -/
 
 /-- The loop that appends the x registers' words to `[m, f]`. -/
-theorem apply_mfa_tail_loop_val {args xs out : alloc.vec.Vec Std.U32}
-    (h : mach_verify.segprod.apply_mfa_tail_loop args xs 0#usize = ok out) : out.val = args.val ++ xs.val := by
-  unfold mach_verify.segprod.apply_mfa_tail_loop at h
+theorem apply_words_loop_val {args xs out : alloc.vec.Vec Std.U32}
+    (h : mach_verify.segprod.apply_words_loop args xs 0#usize = ok out) : out.val = args.val ++ xs.val := by
+  unfold mach_verify.segprod.apply_words_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun x => x.2.val ≤ xs.val.length ∧ x.1.val = args.val ++ xs.val.take x.2.val)
     (fun y => y.val = args.val ++ xs.val) ?_ ?_ (args, 0#usize) out ⟨by simp, by simp⟩ h
   · rintro ⟨a, i⟩ ⟨a', i'⟩ ⟨hi, ha⟩ step
     dsimp only at hi ha step ⊢
-    unfold mach_verify.segprod.apply_mfa_tail_loop.body at step
+    unfold mach_verify.segprod.apply_words_loop.body at step
     dsimp only at step
     split at step
     swap
@@ -569,7 +569,7 @@ theorem apply_mfa_tail_loop_val {args xs out : alloc.vec.Vec Std.U32}
     simp
   · rintro ⟨a, i⟩ y ⟨hi, ha⟩ step
     dsimp only at hi ha step ⊢
-    unfold mach_verify.segprod.apply_mfa_tail_loop.body at step
+    unfold mach_verify.segprod.apply_words_loop.body at step
     dsimp only at step
     split at step
     · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -582,6 +582,40 @@ theorem apply_mfa_tail_loop_val {args xs out : alloc.vec.Vec Std.U32}
       subst e
       have hl : xs.val.length ≤ i.val := by scalar_tac
       rw [ha, List.take_of_length_le hl]
+
+set_option maxHeartbeats 1000000 in
+/-- **The argument words of a dynamic call** (`apply_words`): argument registers 1 and 2, the module and the function,
+then the first `n` x registers. -/
+theorem apply_words_ok {n : Std.U32} {args : alloc.vec.Vec Std.U32} {ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (h : mach_verify.segprod.apply_words p ar n sp = ok (.Ok args, ar1)) :
+    ∃ a1 a2 w1 w2 xs ara arb, p.ri.args.val[1]? = some a1 ∧ p.ri.args.val[2]? = some a2 ∧
+      mach_verify.segprod.reg p ar a1 sp = ok (w1, ara) ∧ mach_verify.segprod.reg p ara a2 sp = ok (w2, arb) ∧
+      mach_verify.segprod.xreg_words arb n = ok (.Ok xs, ar1) ∧ args.val = w1 :: w2 :: xs.val := by
+  unfold mach_verify.segprod.apply_words at h
+  obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨w1, ara⟩, hw1, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨as0, has0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨a2, ha2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨w2, arb⟩, hw2, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨as1, has1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar2⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨xs, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · exfalso
+    try dsimp only at h
+    res_close
+  try dsimp only at h
+  obtain ⟨args2, hargs, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+  obtain ⟨rfl, rfl⟩ := e
+  exact ⟨a1, a2, w1, w2, xs, ara, arb, vidx_some ha1, vidx_some ha2, hw1, hw2, hx, by
+    rw [apply_words_loop_val hargs, vec_push_val has1, vec_push_val has0]
+    simp⟩
 
 /-- **What an accepted `apply_mfa_tail` did** (`CallRt ApplyMfa`; `CmpRI cret, 0; Jcc Eq; FrameExit; TailJmpInd cret`):
 the argument count `k` (`count_before`) is neither 2 nor 3 and at most the x registers' count, the call's shape is a
@@ -664,29 +698,18 @@ theorem apply_mfa_tail_ok
   rw [hobt] at hob
   obtain ⟨hop, hsp⟩ := own_frame_exit_ok hob
   have hi2v : i2.val = pos.val + 3 := uadd_val' hi2
-  obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨w1, ara⟩, hw1, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨as0, has0, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨a2, ha2, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨w2, arb⟩, hw2, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨as1, has1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain rfl := lift_eq hi7
-  obtain ⟨⟨r, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar1⟩, haw, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
-  rcases branch_cases hcf with ⟨xs, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  rcases branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
   swap
   · exfalso
     try dsimp only at h
     res_close
   try dsimp only at h
-  obtain ⟨args, hargs, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hav : args.val = w1 :: w2 :: xs.val := by
-    rw [apply_mfa_tail_loop_val hargs, vec_push_val has1, vec_push_val has0]
-    simp
+  obtain ⟨a1, a2, w1, w2, xs, ara, arb, ha1, ha2, hw1, hw2, hx, hav⟩ := apply_words_ok haw
   obtain ⟨r8, hr8, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨r0, hr0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -743,10 +766,95 @@ theorem apply_mfa_tail_ok
   subst e0 es e9
   obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, -, c10, c11, c12⟩ :=
     SegprodTrace.push_three hp1 hl1 hp3 hl2 hp5 hl3
-  exact ⟨a1, a2, a3, k, vidx_some ha1, vidx_some ha2, vidx_some ha3, hk, k2, k3, kx, htb,
+  exact ⟨a1, a2, a3, k, ha1, ha2, vidx_some ha3, hk, k2, k3, kx, htb,
     by rw [← hi2v]; exact hop, hsp, w1, w2, xs, args, roots, ws, wx, vs, r8, nd, v, b, x, e, ara, arb, ar1, ar2, ar3,
     ar4, hw1, hw2, hx, hav, vidx_some hr8, hws, hroots, hwx, hnd, hv,
     BeamcProofs.CertCheck.SegprodData.one_ok hvs, c1, c2, c3, c4, c5, c6, c7, c8, c10, c11, c12⟩
+
+set_option maxHeartbeats 1000000 in
+/-- **What an accepted `apply_mfa_call` did** (`CallRt ApplyMfa`; `CmpRI cret, 0; Jcc Eq; CallInd cret`): the argument
+count `k` (`count_before`) is neither 2 nor 3 and at most the x registers' count, the safepoint of the call and that of
+the `CallInd` have the same roots, and the step it hands back is the `B_CALL_APPLY` barrier on `[m, f]` and the first
+`k` x registers, whose writes clobber the call's registers with the return register the only result. -/
+theorem apply_mfa_call_ok {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.apply_mfa_call p mf ar pos sp = ok (.Ok (.Step kind ws), p', ar')) :
+    ∃ a1 a2 a3 k, p.ri.args.val[1]? = some a1 ∧ p.ri.args.val[2]? = some a2 ∧ p.ri.args.val[3]? = some a3 ∧
+      mach_verify.segprod.count_before mf pos a3 = ok (some k) ∧ k ≠ 2#u64 ∧ k ≠ 3#u64 ∧
+      ¬ k > UScalar.cast .U64 BeamcCore.CertCheck.abi.CTX_X_REG_COUNT ∧
+      p' = { p with resolved := none, resolver_pos := pos } ∧
+      (∃ sp1 q sp2, mach_verify.segprod.call_safepoint mf pos = ok sp1 ∧ q.val = pos.val + 3 ∧
+        mach_verify.segprod.call_safepoint mf q = ok sp2 ∧
+        mach_verify.segprod.same_safepoint mf sp1 sp2 = ok true) ∧
+      ∃ w1 w2 xs args roots r8 ara arb ar1 ar2,
+        mach_verify.segprod.reg p ar a1 sp = ok (w1, ara) ∧
+        mach_verify.segprod.reg p ara a2 sp = ok (w2, arb) ∧
+        mach_verify.segprod.xreg_words arb (UScalar.cast .U32 k) = ok (.Ok xs, ar1) ∧
+        args.val = w1 :: w2 :: xs.val ∧
+        p.ri.rets.val[0]? = some r8 ∧
+        mach_verify.segprod.call_clobbers p' ar1
+          (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r8])) = ok (ws, ar2) ∧
+        mach_verify.segprod.call_roots p' mf ar2 pos sp = ok (roots, ar') ∧
+        kind = .Barrier mach_verify.segprod.B_CALL_APPLY (alloc.vec.Vec.new Std.U64) args roots := by
+  unfold mach_verify.segprod.apply_mfa_call at h
+  obtain ⟨a3, ha3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨o, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none =>
+    have e := Result.ok_injective h
+    simp at e
+  | some k =>
+  try dsimp only at h
+  split at h
+  · have e := Result.ok_injective h
+    simp at e
+  rename_i k2
+  split at h
+  · have e := Result.ok_injective h
+    simp at e
+  rename_i k3
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := lift_eq hi1
+  split at h
+  · have e := Result.ok_injective h
+    simp at e
+  rename_i kx
+  obtain ⟨sp1, hs1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sp2, hs2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · have e := Result.ok_injective h
+    simp at e
+  rename_i hst
+  rw [hst] at hsb
+  obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain rfl := lift_eq hi5
+  obtain ⟨⟨r, ar1⟩, haw, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+  swap
+  · exfalso
+    try dsimp only at h
+    res_close
+  try dsimp only at h
+  obtain ⟨a1, a2, w1, w2, xs, ara, arb, ha1, ha2, hw1, hw2, hx, hav⟩ := apply_words_ok haw
+  obtain ⟨r8, hr8, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hr0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ws1, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+  obtain ⟨⟨rfl, rfl⟩, rfl, rfl⟩ := e
+  have e0 := lift_eq hr0
+  have es := lift_eq hs
+  subst e0 es
+  exact ⟨a1, a2, a3, k, ha1, ha2, vidx_some ha3, hk, k2, k3, kx, rfl, ⟨sp1, q, sp2, hs1, uadd_val' hq, hs2, hsb⟩,
+    w1, w2, xs, args, roots, r8, ara, arb, ar1, ar2, hw1, hw2, hx, hav, vidx_some hr8, hws, hroots, rfl⟩
 
 /-- **The calls of a resolver**: `CallFunc` on the packed resolver's thunk, and `CallRt ApplyMfa`. -/
 def ResOp (op : beamc_core.mach.MachOp) : Prop :=
@@ -827,7 +935,7 @@ theorem one_op_tailRes {op : beamc_core.mach.MachOp} (ho : ResOp op)
       simp only [pb] at ht
       exact ht
     all_goals rfl
-  · obtain ⟨h, e, -, -⟩ := SegprodTrace.one_op_applyMfa h
+  · obtain ⟨h, e, -, -⟩ := SegprodTrace.one_op_applyMfa_done h
     obtain ⟨_, _, _, _, -, -, -, -, -, -, -, ht, hfe, hsp, _, _, _, args, roots, ws, wx, vs, r8, nd, v, b, x, e', _, _,
       ar1,
       ar2, ar3, ar4, -, -, -, -, hr8, hcc, hcr, hfw, hnd, hi, hvs, c1, c2, c3, c4, c5, c6, c7, c8, -⟩ :=

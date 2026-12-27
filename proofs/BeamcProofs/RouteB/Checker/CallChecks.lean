@@ -14,9 +14,8 @@ So a frame without a check, or of a function in `NT`, has only functions of `NT`
 step: `stackOk_run`), and where the machine is at a runtime call that may raise, every frame has its check
 (`checked_of_raise`).
 
-`Ck g a`: op `a` of function `g` starts a check. A `CallInd` enters no function: it is a packed resolver's, which
-answered `beamc_xret` (`callInd_none`). Named premises, of the producer: `NtSet`, `site`, and `ind`, every `CallInd` is
-a resolver's.
+`Ck g a`: op `a` of function `g` starts a check. A `CallInd` always has one. Named premises, of the producer: `NtSet`,
+`site`, and `ind`, the check after every `CallInd`. `OfResolver`: a `CallInd` is a resolver's.
 
 **A direct builtin call whose result is returned as it is** (`[Label;] [FrameExit;] Ret` after it) needs no check: its
 code is a `PropCode` (`propCode_tail`), and it returns the non-value exactly where the builtin raised
@@ -28,13 +27,8 @@ open Aeneas Aeneas.Std Result
 namespace BeamcProofs.RouteB.Checker.CallChecks
 
 open BeamcCore.CertCheck
-open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf ResolverOk)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns (edgeW)
-open BeamcProofs.RouteB.Checker.MacroBounds (Resolved AtPacked)
-open BeamcProofs.RouteB.Checker.MacroPred (edge_running resolver_back)
-open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf resolver_ops)
-open BeamcProofs.RouteB.Checker.ResolverTgt (over_check)
 open BeamcProofs.RouteB.Checker.CutUnwind (PropOp PropCode)
 open BeamcProofs.RouteB.Checker.CutUnwindEntry (BlockOp)
 open BeamcProofs.Top (Traj InLen)
@@ -90,7 +84,7 @@ theorem stackOk_step (nt : NtSet P NT) {s s' : MachEv.State World} {tr : Trace}
     (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
     (site : ∀ f n, P.prog.opAt s.func s.m.pc = some (.CallFunc f n) → P.tbl.thunkOf f.val = none →
       Ck s.func (s.m.pc + 1) ∨ NT f.val)
-    (ind : ∀ r n, P.prog.opAt s.func s.m.pc = some (.CallInd r n) → P.prog.funcAt (s.m.regs r.val) = none)
+    (ind : ∀ r n, P.prog.opAt s.func s.m.pc = some (.CallInd r n) → Ck s.func (s.m.pc + 1))
     (H : StackOk NT Ck s.frames s.func) : StackOk NT Ck s'.frames s'.func := by
   cases h with
   | callFunc _ hop ht =>
@@ -99,8 +93,10 @@ theorem stackOk_step (nt : NtSet P NT) {s s' : MachEv.State World} {tr : Trace}
     · exact (site _ _ hop ht).resolve_left c
     · exact (nt _ c _ _ hop).2
   | callInd _ hop hf =>
-    rw [ind _ _ hop] at hf
-    cases hf
+    refine ⟨fun c => ?_, H⟩
+    rcases c with c | c
+    · exact absurd (ind _ _ hop) c
+    · exact (nt _ c _ _ hop).elim
   | tailFunc _ hop => exact H.to fun n => (nt _ n _ _ hop).2
   | tailInd _ hop => exact H.to fun n => (nt _ n _ _ hop).elim
   | ret _ _ hfr =>
@@ -129,7 +125,7 @@ theorem stackOk_run (nt : NtSet P NT) {s0 : MachEv.State World} {τ : Traj (edge
     (site : ∀ k, InLen τ.len (k + 1) → ∀ f sf, P.prog.opAt (τ.st k).func (τ.st k).m.pc = some (.CallFunc f sf) →
       P.tbl.thunkOf f.val = none → Ck (τ.st k).func ((τ.st k).m.pc + 1) ∨ NT f.val)
     (ind : ∀ k, InLen τ.len (k + 1) → ∀ r sf, P.prog.opAt (τ.st k).func (τ.st k).m.pc = some (.CallInd r sf) →
-      P.prog.funcAt ((τ.st k).m.regs r.val) = none) :
+      Ck (τ.st k).func ((τ.st k).m.pc + 1)) :
     ∀ k, InLen τ.len k → StackOk NT Ck (τ.st k).frames (τ.st k).func
   | 0, _ => by
     rw [τ.start, h0]
@@ -138,62 +134,11 @@ theorem stackOk_run (nt : NtSet P NT) {s0 : MachEv.State World} {τ : Traj (edge
     stackOk_step nt (τ.step k hin) (site k hin) (ind k hin)
       (stackOk_run nt h0 site ind k (hin.le (Nat.le_succ k)))
 
-/-- **Op `pc` of `g` is the `CallInd` of a packed resolver's call**: the resolver is three ops before it. -/
+/-- **Op `pc` of `g` is the `CallInd` of a resolver's call**: the resolver is three ops before it. -/
 def OfResolver (P : WProg World) (g pc : Nat) : Prop :=
-  ∃ (q : Usize) (f n : U32), pc = q.val + 3 ∧ mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧
-    P.prog.opAt g q.val = some (.CallFunc f n) ∧
+  ∃ (q : Usize) (op : beamc_core.mach.MachOp), pc = q.val + 3 ∧ BeamcProofs.RouteB.E2.ResOp op ∧
+    P.prog.opAt g q.val = some op ∧
     mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf q = ok true
-
-/-- **A resolver's `CallInd` enters no function**: the resolver answered `beamc_xret`, still in the return register. -/
-theorem callInd_none (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj (edgeW P mabi) s0}
-    (h0 : s0.frames = []) (hz : s0.m.pc = 0) {n : Nat} (RO : ResolverOk P τ.st n) {k : Nat} (hk : k < n)
-    (hin : InLen τ.len (k + 1)) (T : TableOf P (τ.st k).func) {r : U8} {sf : U32}
-    (hop : P.prog.opAt (τ.st k).func (τ.st k).m.pc = some (.CallInd r sf))
-    (hr : OfResolver P (τ.st k).func (τ.st k).m.pc) : P.prog.funcAt ((τ.st k).m.regs r.val) = none := by
-  obtain ⟨g, hf⟩ : ∃ g, (τ.st k).func = g := ⟨_, rfl⟩
-  rw [hf] at T hop hr
-  obtain ⟨q, f, m, hp, hth, hcall, hres⟩ := hr
-  have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
-    intro j
-    simp [MachEv.Prog.opAt, T.code]
-  obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
-  rw [← at_] at o1 o2 o3
-  rw [hp, o3] at hop
-  cases hop
-  have hcal : P.tbl.calleeAt P.prog g q.val = some (.thunk .applyMfaPacked) := by
-    simp [MachEv.AbiTable.calleeAt, hcall, RO.thunk f hth]
-  -- the run was at the resolver, which returned
-  obtain ⟨i, rfl, f0, p0, ne⟩ := resolver_back h0 hz (hin.le (Nat.le_succ k)) (edge_running (τ.step k hin)) hf hp
-    (by simp [MachEv.AbiTable.calleeAt, o3]) (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
-  have ne' : (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0 := by
-    rw [hP.cret] at ne
-    simpa using ne
-  have rs : Resolved P τ.st i :=
-    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, q, p0, .inl (by rw [f0]; exact hres)⟩, ne'⟩
-  -- its row's step, the compare and the untaken `Jcc`
-  obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' (by rw [f0, p0]; exact hcal) (τ.step i (hin.le (by omega)))
-  unfold MachEv.RowSat at hrow
-  obtain ⟨hresu, -⟩ := hrow
-  rw [hP.next _ (.inl rfl)] at hresu
-  obtain ⟨p1, f1, -⟩ := hresu
-  rw [p0] at p1
-  rw [f0] at f1
-  obtain ⟨-, h3⟩ := over_check hP T f1 p1 o1 o2 ne'
-  obtain ⟨-, -, e3, -⟩ := h3 (hin.le (Nat.le_succ _))
-  rw [e3, hP.cret, RO.xret i (by omega) rs (by unfold AtPacked; rw [f0, p0]; exact hcal)]
-  exact RO.noEntry
-
-/-- **`stackOk_run` from the producer's facts**: `site`, a call without a check is to a function of `NT`; `ind`, every
-`CallInd` is a resolver's. -/
-theorem stackOk_of (nt : NtSet P NT) (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj (edgeW P mabi) s0}
-    (h0 : s0.frames = []) (hz : s0.m.pc = 0) (RO : ∀ n, InLen τ.len n → ResolverOk P τ.st n)
-    (T : ∀ k, InLen τ.len (k + 1) → TableOf P (τ.st k).func)
-    (site : ∀ g pc f sf, P.prog.opAt g pc = some (.CallFunc f sf) → P.tbl.thunkOf f.val = none →
-      Ck g (pc + 1) ∨ NT f.val)
-    (ind : ∀ g pc r sf, P.prog.opAt g pc = some (.CallInd r sf) → OfResolver P g pc) :
-    ∀ k, InLen τ.len k → StackOk NT Ck (τ.st k).frames (τ.st k).func :=
-  stackOk_run nt h0 (fun _ _ f sf h ht => site _ _ f sf h ht) fun k hin r sf h =>
-    callInd_none hP h0 hz (RO _ hin) (Nat.lt_succ_self k) hin (T k hin) h (ind _ _ r sf h)
 
 /-- **A function at a runtime call that may raise is not in `NT`.** -/
 theorem not_nt_of_raise (nt : NtSet P NT) {g pc : Nat} {c : MachEv.Callee}

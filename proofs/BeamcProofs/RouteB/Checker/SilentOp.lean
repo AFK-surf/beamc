@@ -104,6 +104,7 @@ theorem callRt_bar {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.ve
          (first
            | (have hso := rt_row_call_bar hx)
            | (have hso := apply_mfa_tail_bar hx)
+           | (have hso := apply_mfa_call_bar hx)
            | skip)
          (try simp only [uncurry_eq] at h2)
          (try simp only at h2)
@@ -296,8 +297,22 @@ theorem silent_call (ne : NoErr (W.C ci)) (nt : ¬ TailRes W c) :
     by_cases hm : sym = .ApplyMfa
     · subst hm
       rcases rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
-      · rw [hop] at e
-        exact absurd hr (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
+      · exfalso
+        rw [hr, hop] at e
+        obtain ⟨-, -, hp, -, args, roots, ho⟩ := one_op_applyMfa_step e
+        cases ho
+        have hlen : c.pA.steps = c.pB.steps := by rw [hp]
+        obtain ⟨c1, h1, o, -⟩ := I.get j a ha
+        rw [hc] at h1
+        cases h1
+        cases o with
+        | stepped hr' _ same _ =>
+          exact StepBar.not_sil (r := c.r) (fun _ _ h => by rw [hr] at h; cases h; exact ⟨_, _, _, _, rfl⟩) _ _ hr'
+            (sil_of_skel same.1 hk)
+        | @inCall lo b hb _ _ =>
+          have hlt := (List.getElem?_eq_some_iff.mp hb).1
+          rw [hlen] at hlt
+          omega
       · exact (nt (tailRes_of hr ho)).elim
     rw [hop] at e
     exact (hs (np hop (by simp [PairOp, hy, hg, hm])) (StepBar.not_sil (callRt_bar hy hg e))).elim

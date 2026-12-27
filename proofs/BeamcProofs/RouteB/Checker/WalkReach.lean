@@ -34,22 +34,22 @@ def AbsorbedAt (P : WProg World) (st : Nat → MachEv.State World) (g i : Nat) :
     ca.pA.steps.val.length = ca.pB.steps.val.length → CallOk (P.W g).p0 ca →
     ((st (i + 1)).func = g ∧ (st (i + 1)).m.pc = q.val) ∨ UnwindJump P (st i)
 
-/-- **One absorbed op's step** along the run `st` in function `g`. -/
-def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g : Nat) : Prop :=
-  ∀ i, AbsorbedAt P st g i
+/-- **One absorbed op's step** along the run `st` from position `k` in function `g`. -/
+def AbsorbedStep (P : WProg World) (st : Nat → MachEv.State World) (g k : Nat) : Prop :=
+  ∀ i, k ≤ i → AbsorbedAt P st g i
 
 /-- **Over the absorbed ops the run comes to where they lead**, or to an unwinding jump. -/
-theorem reach_call {st : Nat → MachEv.State World} {g : Nat} (step : AbsorbedStep P st g)
+theorem reach_call {st : Nat → MachEv.State World} {g k0 : Nat} (step : AbsorbedStep P st g k0)
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
-    ∀ k, (st k).func = g → (st k).m.pc = x.1 →
+    ∀ k, k0 ≤ k → (st k).func = g → (st k).m.pc = x.1 →
       (∃ i, k ≤ i ∧ (st i).func = g ∧ (st i).m.pc = y.1) ∨ ∃ i, k ≤ i ∧ UnwindJump P (st i) := by
   induction a with
-  | refl x => exact fun k hf hp => .inl ⟨k, Nat.le_refl k, hf, hp⟩
+  | refl x => exact fun k _ hf hp => .inl ⟨k, Nat.le_refl k, hf, hp⟩
   | goto ca hx hr np lp nc rest ih =>
-    intro k hf hp
+    intro k h0 hf hp
     subst hx
-    rcases step k ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
-    · rcases ih (k + 1) hf' hp' with ⟨i, hi, h⟩ | ⟨i, hi, h⟩
+    rcases step k h0 ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
+    · rcases ih (k + 1) (by omega) hf' hp' with ⟨i, hi, h⟩ | ⟨i, hi, h⟩
       · exact .inl ⟨i, by omega, h⟩
       · exact .inr ⟨i, by omega, h⟩
     · exact .inr ⟨k, Nat.le_refl k, hu⟩
@@ -57,15 +57,15 @@ theorem reach_call {st : Nat → MachEv.State World} {g : Nat} (step : AbsorbedS
 /-- **From the walk's position the run comes to the call of the current step** (at a cut `Label`,
 where another segment starts, if that is what the step's call is), or to an unwinding jump. -/
 theorem reach_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hg : (P.X g).func = g)
-    (step : AbsorbedStep P st g) {pin : EntryPin} {ci : Usize}
-    {y : BeamcProofs.RouteB.Checker.Walk.WState} {k : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {k : Nat} (step : AbsorbedStep P st g k) {pin : EntryPin}
+    {ci : Usize}
     (h : TgtPc (P.X g) (P.W g) pin ci (st k) y)
     (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (st k) d y) :
     (∃ i c, k ≤ i ∧ (st i).func = g ∧ (P.W g).C ci y.2.2.1.step.val = some c ∧
         (st i).m.pc = c.pos.val) ∨ (∃ i, k ≤ i ∧ UnwindJump P (st i)) ∨
       ∃ c d, (P.W g).C ci y.2.2.1.step.val = some c ∧ TailAt (P.W g) c (st k) d y := by
   obtain ⟨hf, -, c, d, -, -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := h
-  · rcases reach_call step ha k (hf.trans hg) rfl with ⟨i, hi, hfi, hp⟩ | h
+  · rcases reach_call step ha k (Nat.le_refl k) (hf.trans hg) rfl with ⟨i, hi, hfi, hp⟩ | h
     · exact .inl ⟨i, c, hi, hfi, hc, hp⟩
     · exact .inr (.inl h)
   · exact .inr (.inr ⟨c, d, hc, tl⟩)
@@ -137,23 +137,7 @@ theorem absorbedAt_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
     rw [e]
     exact ⟨hf, by simp [MState.adv, MState.setFlags, hp, cmpRI_goto ca hr hl]⟩
 
-/-- **`AbsorbedStep` of a followed infinite run** (`absorbedAt_of` at every position). -/
-theorem absorbedStep_of {mabi : MachEv.Abi} {s0 : MachEv.State World}
-    {τ : BeamcProofs.Top.Traj (BeamcProofs.RouteB.Checker.CutWholeRuns.edgeW P mabi) s0} {g : Nat}
-    (hinf : τ.len = none) (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val)
-    (below : LabelsBelow (P.W g).mf) (uniq : BeamcProofs.Sim.F0.LabelsUnique (P.W g).mf.ops.val)
-    (indirect : ∀ i (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) reg n,
-      (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) → CallOk (P.W g).p0 ca →
-      ca.op = .CallInd reg n →
-      (τ.st (i + 1)).func = g ∧ (τ.st (i + 1)).m.pc = (τ.st i).m.pc + 1)
-    (folded : ∀ i (ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) (q : Usize) c l,
-      (τ.st i).func = g → (τ.st i).m.pc = ca.pos.val → ca.r = .Ok (.Goto q) →
-      ca.pA.steps.val.length = ca.pB.steps.val.length → CallOk (P.W g).p0 ca → ca.op = .Jcc c l →
-      ¬ Produced P (τ.st i)) :
-    AbsorbedStep P τ.st g := fun i =>
-  absorbedAt_of (by rw [hinf]; intro n hn; cases hn) hfn below uniq (indirect i) (folded i)
-
-/-- **A `CallInd` of `beamc_xret` comes back at the next op** (`indirect` of `absorbedStep_of`, from
+/-- **A `CallInd` of `beamc_xret` comes back at the next op** (`indirect` of `absorbedAt_of`, from
 the resolver's result: it returned `beamc_xret`, which is no function entry). -/
 theorem indirect_of_xret {mabi : MachEv.Abi} {s s' : MachEv.State World} {tr : BeamcProofs.Spec.Trace} {reg : U8}
     {n : U32} (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s')
@@ -196,9 +180,9 @@ the walk runs into. `cutLabel`: the `Label`s a segment has a step for are the cu
 the walk's current step is not the `Label` the machine is at (at a cut point the run is followed by
 the path that starts there). -/
 theorem later_of_tgtPc {st : Nat → MachEv.State World} {g : Nat} (hlt : g < P.nfun)
-    (hg : (P.X g).func = g) (step : AbsorbedStep P st g)
+    (hg : (P.X g).func = g) {k : Nat} (step : AbsorbedStep P st g k)
     (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb)
-    {pin : EntryPin} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState} {k : Nat}
+    {pin : EntryPin} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     (h : TgtPc (P.X g) (P.W g) pin ci (st k) y)
     (cutLabel : ∀ c l, (P.W g).C ci y.2.2.1.step.val = some c → c.op = .Label l →
       ∃ e, e < (P.X g).cert.cut.cuts.val.length ∧ c.pos.val = cutPc (P.X g) e)

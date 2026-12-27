@@ -50,9 +50,26 @@ theorem tailRes_end {W : SegCalls} {ci : Usize} {steps : List SymStep}
     rcases hop with ⟨f, n, hop⟩ | ⟨n, hop⟩
     swap
     · rcases EventTgt.rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
-      · have e := c.eq
-        rw [hop] at e
-        exact absurd hr (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
+      · exfalso
+        have e := c.eq
+        rw [hr, hop] at e
+        obtain ⟨-, -, hp, -, args, roots, ho⟩ := one_op_applyMfa_step e
+        cases ho
+        have same : c.pA.steps = c.pB.steps := by rw [hp]
+        obtain ⟨c1, hc1, o, -⟩ := I.get j a ha
+        rw [hc] at hc1
+        cases hc1
+        cases o with
+        | @stepped kind' ws' hr' hj sm pre =>
+          have s := sm.1
+          rw [hE] at s
+          have h1 : kind' = .End := kind_of_skel s.symm fun _ _ _ h => by cases h
+          subst h1
+          cases hr.symm.trans hr'
+        | inCall lo hb _ _ =>
+          have := (List.getElem?_eq_some_iff.mp hb).1
+          rw [same] at this
+          omega
       · exact EventTgt.tailRes_of hr ho
     rcases EventTgt.rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · exfalso

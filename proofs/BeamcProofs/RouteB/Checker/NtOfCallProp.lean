@@ -6,7 +6,7 @@ import BeamcProofs.RouteB.Checker.LabelTables
 import BeamcProofs.Top.CutCallProp
 
 /-!
-# The premises `nt` and `site` of `CallChecks.stackOk_of`, from an accepted CUT build (P4)
+# The premises `nt` and `site` of `CallChecks.stackOk_run`, from an accepted CUT build (P4)
 
 `CutCallProp.CallProp` is what `cut_calls` accepting says of the program's calls. `NT` is the set of functions with
 their bit in its `nt`:
@@ -14,7 +14,7 @@ their bit in its `nt`:
 * `ntSet_of`: `NT` is closed (`CallChecks.NtSet`), from `CallProp.closed`;
 * `site_of`: a call of a compiled function goes to a function of `NT` or has the check after it, from
   `CallProp.checked`. The third way to pass, a builtin's answer returned as it is, is a thunk's;
-* `checkAt_of_scan`: the check is one the producer folds (`RetSiteOf.CheckAt`); `resolver_call_of`: a packed resolver's
+* `checkAt_of_scan`: the check is one the producer folds (`RetSiteOf.CheckAt`); `resolver_call_of`: a resolver's
   ops with that check are the producer's resolver call.
 
 `Top/CutCallNt.lean` has them of an accepted program.
@@ -93,17 +93,18 @@ theorem site_of {Ck : Nat → Nat → Prop} (C : CallProp low target prog nt cre
 
 /-! ## An accepted `check_follows` is a `CheckAt` -/
 
+/-- `exc`: `v` is what the producer takes as the call's exception. -/
 theorem checkAt_of_follows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {labels : Slice Usize} {nb : Usize} {frame : U32} {q : Usize} {f n : U32} {v : U64}
-    (hop : mf.ops.val[q.val]? = some (.CallFunc f n))
-    (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
+    {labels : Slice Usize} {nb : Usize} {frame : U32} {q : Usize} {v : U64}
+    (exc : ∀ p' : mach_verify.segprod.Prod, (∀ r n, mf.ops.val[q.val]? = some (.CallInd r n) → p'.last_callind = q) →
+      mach_verify.segprod.call_exc_value p' mf q v = ok true)
     (h : mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb p.ri.cret frame v q = ok true)
     (small : labels.val.length ≤ opt_verify.seg.NONE.val)
     (cut : ∀ l : U32, nb.val ≤ l.val → mach_verify.segprod.cut_of p l = ok opt_verify.seg.NONE)
     (pos : ∀ (l : U32) (x : Usize), labels.val[l.val]? = some x → p.label_pos.val[l.val]? = some x)
     (fr : p.frame = if frame = 0#u32 then none else some frame) : ∃ l, CheckAt p mf q l := by
-  obtain ⟨l, hp, hj, imm, hc, hi, he⟩ := check_of_follows hop hv h small cut pos fr
-  exact ⟨l, hp, hj, imm, v, hc, hi, fun p' _ _ => he p'⟩
+  obtain ⟨l, hp, hj, imm, hc, hi⟩ := check_of_follows h small cut pos fr
+  exact ⟨l, hp, hj, imm, v, hc, hi, fun p' _ last => exc p' last⟩
 
 /-- `cut_of` of a label past the blocks, from the producer's table (`produce_link_scan`). -/
 theorem cutOf_high {p : mach_verify.segprod.Prod} {nb : Usize}
@@ -132,22 +133,24 @@ theorem cutOf_high {p : mach_verify.segprod.Prod} {nb : Usize}
 
 /-- **`checkAt_of_follows` on what `produce` accepting gives** (`SegprodTrace.produce_link_scan`): the label table is
 the scan's and the frame the first `FrameEnter`'s, no label past the blocks has a cut, and
-labels are fewer than `NONE`. So all four premises hold in a function `check_func_struct` accepts. -/
+labels are fewer than `NONE`; `up`: a call the frame is up at. So all four premises hold in a function
+`check_func_struct` accepts. -/
 theorem checkAt_of_scan {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {x : BeamcCore.MachVerify.mach_verify.cert.Fx} {labels : alloc.vec.Vec Usize} {nb q : Usize} {f n : U32} {v : U64}
+    {x : BeamcCore.MachVerify.mach_verify.cert.Fx} {labels : alloc.vec.Vec Usize} {nb q : Usize} {v : U64}
     (A : BeamcProofs.CertCheck.StructFacts.StructAcc target mf x)
     (hl : mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels)
     (S : BeamcProofs.CertCheck.SegprodTrace.ScanTab mf p.label_pos.val)
     (F : mach_verify.segprod.produce_loop2 mf.ops none 0#usize = ok p.frame)
-    (hop : mf.ops.val[q.val]? = some (.CallFunc f n))
-    (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
+    (up : ∃ (j : Nat) (op : beamc_core.mach.MachOp), mf.ops.val[j]? = some op ∧ FrameScan.UpOp op)
+    (exc : ∀ p' : mach_verify.segprod.Prod, (∀ r n, mf.ops.val[q.val]? = some (.CallInd r n) → p'.last_callind = q) →
+      mach_verify.segprod.call_exc_value p' mf q v = ok true)
     (h : mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) (alloc.vec.Vec.deref labels) nb p.ri.cret
       mf.frame_size v q = ok true)
     (H : ∀ (l : Nat) (c : U32), nb.val ≤ l → p.cut_of.val[l]? = some c → c = opt_verify.seg.NONE) :
     ∃ l, CheckAt p mf q l :=
-  checkAt_of_follows hop hv h (by rw [deref_val]; exact LabelTables.labelTable_small hl) (cutOf_high H)
+  checkAt_of_follows exc h (by rw [deref_val]; exact LabelTables.labelTable_small hl) (cutOf_high H)
     (fun l y hy => LabelTables.labelPos_of_scan hl S l y (by rwa [deref_val] at hy))
-    (FrameScan.frame_of_call A F hop)
+    (let ⟨_, _, hj, hu⟩ := up; FrameScan.frame_of_call A F hj hu)
 
 /-! ## A resolver's `CallInd` -/
 
