@@ -90,13 +90,33 @@ structure PrimStep (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (a : SymStep) (
     mach_verify.segprod.xreg_results ar2 ws0 nr = ok (a.writes, ar3) ∧
     mach_verify.segprod.call_roots c.pB W.mf ar3 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF
 
+/-- `xreg_words` rejects counts above `CTX_X_REG_COUNT`. -/
+theorem xreg_words_ok_le {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {n : U32} {xs : alloc.vec.Vec U32}
+    (h : mach_verify.segprod.xreg_words ar n = ok (.Ok xs, ar1)) :
+    n.val ≤ abi.CTX_X_REG_COUNT.val := by
+  unfold mach_verify.segprod.xreg_words at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have ei : i.val = n.val := by
+    have h' : UScalar.cast .Usize n = i := by
+      first | exact Result.ok_injective hi | (simp only [lift] at hi; exact Result.ok_injective hi)
+    rw [← h']
+    exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  split at h
+  · have e := Result.ok_injective h; simp at e
+  · rename_i hle
+    have : i.val ≤ abi.CTX_X_REG_COUNT.val := by
+      first | exact Nat.le_of_not_lt hle | (simp only [not_lt] at hle; exact hle)
+    omega
+
 /-- **The producer's step `a` at a map primitive's call `c`** (`HasMapFields`=8, `MapGetElements`=11,
 `MapPutAssoc`=12, `MapPutExact`=13). -/
 structure MapPrimStep (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (a : SymStep) (code n : U32)
     (key : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (roots : alloc.vec.Vec opt_verify.seg.Loc) : Prop where
   desc : ∃ r1, W.p0.ri.args.val[1]? = some r1 ∧
     mach_verify.segprod.prim_desc_before W.mf c.pos r1 = ok (some (code, key))
-  count : ∃ r2 k, W.p0.ri.args.val[2]? = some r2 ∧ mach_verify.segprod.count_before W.mf c.pos r2 = ok (some k)
+  count : ∃ r2 k, W.p0.ri.args.val[2]? = some r2 ∧ mach_verify.segprod.count_before W.mf c.pos r2 = ok (some k) ∧
+    (if code = 11#u32 then k.val % 2 ^ 32 = n.val ∧ 2 ≤ n.val ∧ n.val ≤ 65535
+     else k.val ≤ 65535 ∧ n = UScalar.cast .U32 k)
   row : code = 8#u32 ∨ code = 11#u32 ∨ code = 12#u32 ∨ code = 13#u32
   ans : ∃ ws, c.r = .Ok (.Step (.Barrier 7#u32 key xs roots) ws)
   kind : a.kind = .Barrier 7#u32 key xs roots
@@ -123,7 +143,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     cases hfresh
   have R := (I.lp _ _ hc).2
   obtain ⟨-, bar, cases_⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok hprow prow rfl
-  rcases hdisp with ⟨hqp, hk, hq⟩ | ⟨⟨nr, hnr⟩, hk, hq⟩ | ⟨htp, n, hbr | hq⟩
+  rcases hdisp with ⟨hqp, hk, hq⟩ | ⟨⟨nr, hnr⟩, hk, hq⟩ | ⟨htp, n, hnge, hnle, hmod, hbr | hq⟩
   · -- `Query`: `HasMapFields` (8)
     have hc8 : code = 8#u32 := by
       rcases cases_ with ⟨hc, -⟩ | ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨-, e'⟩
@@ -137,7 +157,8 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
     rw [R.ri] at hr1 hr2
     rw [h2] at hr2
-    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩, .inl hc8, ⟨ws, hr⟩, hkd,
+    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+      ⟨r2, k, by simpa using hr2, hcount, by rw [hc8]; simp [hk]⟩, .inl hc8, ⟨ws, hr⟩, hkd,
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g⟩⟩
   · -- `XRegs nr`: `MapPutAssoc` (12), `MapPutExact` (13), `GetException` (18), `ReRaise` (22)
     rcases cases_ with ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨hc12, h1⟩ | ⟨hc13, h1⟩ | ⟨hc18, h3⟩ | ⟨hc22, h0⟩
@@ -152,7 +173,8 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
       obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
       rw [R.ri] at hr1 hr2
       rw [h2] at hr2
-      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩,
+      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+        ⟨r2, k, by simpa using hr2, hcount, by rw [hc12]; simp [hk]⟩,
         .inr (.inr (.inl hc12)), ⟨ws, hr⟩, hkd,
         ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
     · -- `MapPutExact` (13)
@@ -164,7 +186,8 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
       obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
       rw [R.ri] at hr1 hr2
       rw [h2] at hr2
-      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩,
+      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+        ⟨r2, k, by simpa using hr2, hcount, by rw [hc13]; simp [hk]⟩,
         .inr (.inr (.inr hc13)), ⟨ws, hr⟩, hkd,
         ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
     · -- `GetException` (18)
@@ -223,7 +246,8 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
     rw [R.ri] at hr1 hr2
     rw [h2] at hr2
-    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩, .inr (.inl hc11),
+    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+      ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp [hmod, hnge, hnle]⟩, .inr (.inl hc11),
       ⟨ws, hr⟩, hkd,
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
   · -- `XRegsTail` exc-folds: `MapGetElements` (11)
@@ -240,7 +264,8 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
     rw [R.ri] at hr1 hr2
     rw [h2] at hr2
-    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩, .inr (.inl hc11),
+    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
+      ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp [hmod, hnge, hnle]⟩, .inr (.inl hc11),
       ⟨ws, hr⟩, hkd,
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
 

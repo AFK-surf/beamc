@@ -79,10 +79,11 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
                 mach_verify.segprod.prim_query_call p mf ar pos s prow key (UScalar.cast .U32 k) =
                   ok (.Ok o, ar')) ∨
              (prow.result = .XRegsTail ∧
-                ∃ n, mach_verify.segprod.prim_xregs_tail_branch_call p mf ar pos s prow key n =
+                ∃ n, 2 ≤ n.val ∧ n.val ≤ 65535 ∧ k.val % 2 ^ 32 = n.val ∧
+                  (mach_verify.segprod.prim_xregs_tail_branch_call p mf ar pos s prow key n =
                     ok (.Ok o, ar') ∨
                   mach_verify.segprod.prim_query_call p mf ar pos s prow key n =
-                    ok (.Ok o, ar')))))) ∨
+                    ok (.Ok o, ar'))))))) ∨
        (r.result = .Arith ∧ p' = p ∧
           mach_verify.segprod.arith_call p mf ar pos s r.barrier = ok (.Ok o, ar'))) := by
   unfold mach_verify.segprod.rt_row_call at h
@@ -273,30 +274,60 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     | XRegsTail =>
       rw [hpr] at h
       dsimp only at h
-      obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨c1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨c1, hc1, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨i5, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
       swap
       · have e := Result.ok_injective h; simp at e
+      rename_i hge
       split at h
       swap
       · have e := Result.ok_injective h; simp at e
-      obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      rename_i hle
+      obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hc1_ge : 2 ≤ c1.val := by
+        first | exact hge | exact UScalar.le_equiv.mp hge | (simp at hge; scalar_tac)
+      have hc1_le : c1.val ≤ 65535 := by
+        first | exact hle | exact UScalar.le_equiv.mp hle | (simp at hle; scalar_tac)
+      have en : n.val = c1.val := by
+        have h' : UScalar.cast .U32 c1 = n := by
+          first | exact Result.ok_injective hn | (simp only [lift] at hn; exact Result.ok_injective hn)
+        rw [← h']
+        exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+      have hi3' : i3 = 4294967296#u64 := by
+        unfold abi_names.PRIM_BRANCH_ONLY at hi3
+        revert hi3; decide
+      have hi4' : i4 = ~~~i3 := by
+        first | exact (Result.ok_injective hi4).symm | (simp only [lift] at hi4; exact (Result.ok_injective hi4).symm)
+      have hc1' : c1 = k &&& i4 := by
+        first | exact (Result.ok_injective hc1).symm | (simp only [lift] at hc1; exact (Result.ok_injective hc1).symm)
+      have hmod : k.val % 2 ^ 32 = n.val := by
+        rw [en, hc1', hi4', hi3']
+        show (k.bv &&& ~~~4294967296#64).toNat = _
+        have h1 : k.val % 2 ^ 32 = (k.bv &&& ~~~4294967296#64).toNat % 2 ^ 32 := by
+          have : (k.bv &&& ~~~4294967296#64).toNat % 2 ^ 32 = k.bv.toNat % 2 ^ 32 := by
+            rw [Nat.mod_eq_mod_iff_mod_eq_sub, BitVec.toNat_and]
+            · simp [Nat.and_two_pow_sub_one_eq_mod]
+          exact this.symm
+        have hlt : (k.bv &&& ~~~4294967296#64).toNat < 2 ^ 32 := by
+          have : (k.bv &&& ~~~4294967296#64).toNat = c1.val := by rw [← hc1', ← hi4', ← hi3']
+          omega
+        rw [h1, Nat.mod_eq_of_lt hlt]
       split at h
       · obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, rfl⟩ := e
         exact .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, Or.inr ⟨hres, rfl, i1, code,
-          key, prow, vidx_some hi1, ho1, ho2, .inr (.inr ⟨hpr, n, .inl hq⟩)⟩⟩
+          key, prow, vidx_some hi1, ho1, ho2, .inr (.inr ⟨hpr, n, by omega, by omega, hmod, .inl hq⟩)⟩⟩
       · obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, rfl⟩ := e
         exact .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, Or.inr ⟨hres, rfl, i1, code,
-          key, prow, vidx_some hi1, ho1, ho2, .inr (.inr ⟨hpr, n, .inr hq⟩)⟩⟩
+          key, prow, vidx_some hi1, ho1, ho2, .inr (.inr ⟨hpr, n, by omega, by omega, hmod, .inr hq⟩)⟩⟩
   · -- Arith
     rename_i hres
     obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
