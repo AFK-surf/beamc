@@ -2,7 +2,7 @@
 addresses relative to beamc_code_start), its static atom table (MFA names), for C11 / rt-rows, and
 the rows of its export table (`beamc_export_table`, encode/mod.rs: a u32 count, a u32 tag, then the
 rows, plain or compact), as globals.json's "exports": [module atom, function atom, arity, x-entry
-offset from `beamc_code_start`]. C17 / C26 decide `exportOf` with it, exporttab.py checks it.
+offset from `beamc_code_start`], and the ids of the atoms `erlang` and `apply` ("apply_atoms"). C17 / C26 decide `exportOf` with it, exporttab.py checks it.
 usage: globals.py EXE GLOBALS_JSON ATOMS_BIN   (run.sh, xxrun.sh)"""
 import json, subprocess, sys
 exe, gout, aout = sys.argv[1:]
@@ -98,6 +98,11 @@ if etab:
               % (etab, count, extra, why or "short read"), file=sys.stderr)
 else:
     print("globals.py: no beamc_export_table symbol", file=sys.stderr)
-json.dump(g, open(gout, "w"))
 if tab:
     open(aout, "wb").write(read(*tab))
+    # `erlang` and `apply`: the calls funcells.py `unwrapped` reads (C26)
+    from check import atom_names
+    names = atom_names(aout) or []
+    if "erlang" in names and "apply" in names:
+        g["apply_atoms"] = [names.index("erlang"), names.index("apply")]
+json.dump(g, open(gout, "w"))

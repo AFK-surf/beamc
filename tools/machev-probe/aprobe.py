@@ -241,6 +241,7 @@ frames.SM = {r[0]: r for r in json.load(open(os.environ["APROBE_SM"]))["rows"]}
 termfp.rd, termfp.rd64, termfp.DEC_LIMIT = rd, rd64, int(os.environ.get("APROBE_DECODE_LIMIT", "20000"))
 frames.CODE_START = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start")) & MASK
 funcells.rd, funcells.rd64, funcells.where, funcells.LAYOUT, funcells.CTXOFF, funcells.DEC_LIMIT = rd, rd64, where, LAYOUT, CTXOFF, termfp.DEC_LIMIT
+funcells.APPLY = funcells.apply_atoms(os.environ.get("APROBE_GLOBALS"))
 OUT.write(json.dumps({"code_start": frames.CODE_START}) + "\n")
 symbol = {p[2]: int(p[0], 16) for p in (l.split() for l in subprocess.run(
     ["nm", gdb.current_progspace().filename], capture_output=True, text=True, check=True).stdout.splitlines()) if len(p) == 3}

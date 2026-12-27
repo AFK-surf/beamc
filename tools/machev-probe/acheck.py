@@ -80,13 +80,6 @@ def row_check(e, t, stats, fail, atoms, dbif, image):
         stats[(e["callee"], "back")] += 1
         return
     row = ROW[e["callee"]]
-
-    live = live_x(e, row)
-    check.frame_check(t, row, ROWS, REGNO, stats, check.x_moved(e["callee"], live, stats, fail))
-    named = lambda some: {REGNO[ROWS["arch"]["csrs"][k]] for k in some}
-    roots = (lambda: (named(e["roots"]["model"]), named(e["roots"]["real"]), e["roots"]["complete"])) if "roots" in e else None
-    check.csr_check(t, row, ROWS["arch"], REGNO, roots, stats, fail)
-    check.c18_check(t, stats, fail)
     a = e["pre"]["x"]
     named_by = [w >> 6 if w & 0x3F == 0x0B else -1 for w in (a["x1"], a["x2"])] if e["callee"] == "rt.ApplyMfa" else []
     mfa = None
@@ -95,6 +88,13 @@ def row_check(e, t, stats, fail, atoms, dbif, image):
         packed = a["x1"] if not named_by else max(0, named_by[0]) | max(0, named_by[1]) << 16 | (a["x3"] & 0xFFFF) << 32
         mfa = check.packed_mfa(packed, atoms)
     outside = check.outside_row(mfa[0], e["post"].get("entered")) if mfa else None
+    row = check.row_at(e["callee"], row, outside)
+    live = live_x(e, row)
+    check.frame_check(t, row, ROWS, REGNO, stats, check.x_moved(e["callee"], live, stats, fail))
+    named = lambda some: {REGNO[ROWS["arch"]["csrs"][k]] for k in some}
+    roots = (lambda: (named(e["roots"]["model"]), named(e["roots"]["real"]), e["roots"]["complete"])) if "roots" in e else None
+    check.csr_check(t, row, ROWS["arch"], REGNO, roots, stats, fail)
+    check.c18_check(t, stats, fail)
     past = max(0, mfa[1] - ROWS["abi"]["xRegs"]) if mfa else 0
     check.xextra_check(t, stats, fail, buf_roots=past, apply_unwrap=outside == "apply-unwrap")
     if "fun_in" in e["pre"]:

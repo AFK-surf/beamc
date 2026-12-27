@@ -364,7 +364,7 @@ private theorem unwrapApply_floatFinite_aux (runtime : Runtime World) :
       Unwrapped.FloatFinite (unwrapApply runtime modAtom funAtom args)
   | 0, _, _, _, hn, _ => absurd hn (Nat.not_lt_zero _)
   | n + 1, modAtom, funAtom, args, hn, ha => by
-    rw [unwrapApply.eq_def]
+    rw [unwrapApply_eq]
     split
     · split
       · rename_i modVal funVal argsVal _

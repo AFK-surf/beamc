@@ -51,7 +51,8 @@ def Admitted (atoms : Slice String) (m f n : U32) : Prop :=
 
 /-- **The resolver's row and names** (of the program): the row reads the key's three 16-bit fields (`Top`'s
 `unpackMfa`), the producer's atoms have the program's names, and the packed thunk's id is the resolver's only; the
-resolver of terms (`CallRt ApplyMfa`) reads the same export table, whose addresses are x-entries. -/
+resolver of terms (`CallRt ApplyMfa`) reads the same export table, whose addresses are x-entries
+(`entries`), or a local fun's code, which the program names a function at (`codes`). -/
 structure Keys (P : WProg World) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   sem : (P.tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed unpack) exportOf
@@ -60,10 +61,12 @@ structure Keys (P : WProg World) (unpack : BitVec 64 → Option (Nat × Nat × N
   uniq : ∀ f : U32, P.tbl.thunkOf f.val = some .applyMfaPacked → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f
   terms : (P.tbl.row (.rt .ApplyMfa)).sem = .applyMfa .terms exportOf
   entries : ∀ m f a w, exportOf m f a = some w → RunFrames.XEntry P.prog w
+  codes : ∀ w g, P.prog.funcAt w = some g → RunFrames.XEntry P.prog w
 
 /-- What `RunInd` asks of the resolvers' rows. -/
 theorem Keys.rows {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (K : Keys P unpack exportOf) : RunInd.ResolverRows P.prog P.tbl unpack exportOf := ⟨K.sem, K.terms, K.entries⟩
+    (K : Keys P unpack exportOf) : RunInd.ResolverRows P.prog P.tbl unpack exportOf :=
+  ⟨K.sem, K.terms, K.entries, K.codes⟩
 
 /-- **What the producer read at a resolver**: argument 1's register, the constant it found there, its decoding, and
 that the target is admitted. -/
