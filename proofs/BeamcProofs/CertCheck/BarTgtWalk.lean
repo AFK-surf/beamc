@@ -869,7 +869,10 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
     (cxE : ∀ p, Ret p → p.word pin.ctx (RR ar0 w0 (i + 1)) = wordAt X (RR ar0 w0 (i + 1)) p)
     (retW : ∀ p, Ret p →
       (∃ v, LaneRepr (heapView X.arch X.prog σt') .Term (wordAt X (RR ar0 w0 (i + 1)) p) v) ∨
-      (wordAt X (RR ar0 w0 (i + 1)) p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step))
+      (wordAt X (RR ar0 w0 (i + 1)) p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step) ∨
+      (∃ b : Bool, wordAt X (RR ar0 w0 (i + 1)) p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? ≠ some .Term))
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term)
