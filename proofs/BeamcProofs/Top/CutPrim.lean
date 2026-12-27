@@ -38,7 +38,7 @@ variable {World : Type}
 /-- A program that calls no primitive asks nothing of its image. -/
 theorem primOk_of_none {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sigs}
     (S : ProgStat P mabi row sigs) (no : ∀ g pc sp, P.prog.opAt g pc ≠ some (.CallRt .Prim sp)) : PrimOk P := by
-  intro g hg _ _ cl _ n0 hop _ _ _ _ _ _
+  intro g hg _ _ cl _ n0 hop _ _ _ _ _
   refine absurd ?_ (no g cl.pos.val n0)
   simp only [MachEv.Prog.opAt, (S.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
   exact cl.atOp.trans (congrArg some hop)
@@ -84,7 +84,7 @@ variable {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach
 theorem primOk_wprog (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
     (U : CutCallers.UlensOk E.prog rd.ulens) (I : PrimsLinked E.prog mach') :
     PrimOk (wprog E p t mach'.functions.val.length D W rd) := by
-  intro g hg ci m cl hC n0 hop code key r1 hr1 hdesc chk
+  intro g hg ci m cl hC n0 hop code key r1 hr1 hdesc
   have hg : g < mach'.functions.val.length := hg
   have hC : (W g).C ci m = some cl := hC
   have hr1 : (W g).p0.ri.args.val[1]? = some r1 := hr1
@@ -94,7 +94,7 @@ theorem primOk_wprog (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : Pr
   have hpf : mach'.functions.val[g]? = some (W g).mf := by
     rw [A.mf g hg]
     exact (A.acc g hg).mf
-  refine ⟨?_, fun r2 k hr2 hk => ?_, ?_⟩
+  refine ⟨?_, fun r2 k hr2 hk => ?_, fun chk => ?_⟩
   · obtain ⟨j, l, pd, hj, str, hop', hpd, hkey, main⟩ := prim_desc_before_value hdesc
     refine ⟨j, hj, str, fun ms run henv => ?_⟩
     have henv : (ms cl.pos.val).env = E.prog.consts g := henv

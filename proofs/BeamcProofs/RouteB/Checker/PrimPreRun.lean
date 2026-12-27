@@ -143,7 +143,6 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
   obtain ⟨r2, cnt, hr2, hcnt, small, en⟩ := B.count
   obtain ⟨l, imm, K, o1, i1, e1, e2⟩ := B.check
   have C := PO g hg ci m cl hC k hcop code key r1 hr1 hdesc
-    ⟨l, imm, K, o1, (BeamcProofs.CertCheck.SegprodSound.imm_cast_bv e1 e2).symm.trans rfl⟩
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have line : ∀ j, j < cl.pos.val → Straight (P.W g).mf.ops.val j cl.pos.val →
       ∃ ms : Nat → MState, LineRun (P.W g).mf.ops.val ms j cl.pos.val ∧ (τ.st n).m = ms cl.pos.val ∧

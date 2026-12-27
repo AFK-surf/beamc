@@ -314,7 +314,7 @@ theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sig
       rcases h with ⟨_, _, _, _, ⟨_, hp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ho⟩ |
         ⟨_, hp, _, _, _, _, _, _, hr, hq⟩⟩ | ⟨_, hp, ha⟩
       · exact ⟨hp, _, _, _, _, _, ho⟩
-      · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, hq | hq⟩
+      · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, _, _, _, hq | hq⟩
         · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hr hq
           exact ⟨hp, _, _, _, _, _, ho⟩
         · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hr hq

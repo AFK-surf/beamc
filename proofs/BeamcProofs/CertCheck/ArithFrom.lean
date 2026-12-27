@@ -103,7 +103,7 @@ theorem step_rt_arith {sym : beamc_core.mach.RtSym} {k : U32}
       rcases hres with ⟨_, _, -, -, ⟨-, -, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
         ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨-, -, ha⟩
       · exact bar_op_eq ho
-      · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, hq | hq⟩
+      · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, _, _, _, hq | hq⟩
         · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
           rw [bar_op_eq ho] at hb
           exact absurd hb (by unfold IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)

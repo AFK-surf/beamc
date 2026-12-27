@@ -336,8 +336,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
   have MF1 : RtOutMakeFun.MakeFunOk (selfProg τ) abiReal := fun g hg ci m cl hC n0 o hop hr => by
     obtain ⟨f, n, target, M⟩ := MF g hg ci m cl hC n0 o hop hr
     exact ⟨f, n, target, M.bar, M.src, M.mach⟩
-  have PO1 : RtOutPrim.PrimOk (selfProg τ) := fun g hg ci m cl hC n0 hop code key r1 h1 h2 h3 =>
-    have M := PO g hg ci m cl hC n0 hop code key r1 h1 h2 h3
+  have PO1 : RtOutPrim.PrimOk (selfProg τ) := fun g hg ci m cl hC n0 hop code key r1 h1 h2 =>
+    have M := PO g hg ci m cl hC n0 hop code key r1 h1 h2
     ⟨M.desc, M.count, M.prop⟩
   have callers : ∀ m pc cal, InLen τ.len m → P.tbl.calleeAt P.prog (τ.st m).func pc = some cal →
       ¬ CallChecks.Quiet cal → ∀ fr ∈ (τ.st m).frames, ∃ L' ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L' fr ∧

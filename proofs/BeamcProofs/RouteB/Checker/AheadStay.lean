@@ -115,7 +115,7 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
           ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨-, -, ha⟩
         · cases ho
           exact absurd hl (nb _ _ _ _)
-        · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, hq | hq⟩
+        · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, _, _, _, hq | hq⟩
           · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
             cases ho
             exact absurd hl (nb _ _ _ _)

@@ -495,7 +495,7 @@ theorem step_direct_rt {sym : beamc_core.mach.RtSym} {k : U32}
     rcases hres with ⟨_, _, -, -, ⟨hf, -, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
       ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨hf, -, ha⟩
     · exact absurd (bar_op_eq ho).symm (rt_row_step_ne_direct hrow (.inl hf))
-    · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, hq | hq⟩
+    · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, _, _, _, hq | hq⟩
       · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
         exact absurd (bar_op_eq ho) (by unfold mach_verify.segprod.B_CALL_DIRECT; decide)
       · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq

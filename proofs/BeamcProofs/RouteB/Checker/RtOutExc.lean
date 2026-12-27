@@ -544,7 +544,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   obtain ⟨r1, hr1, hdesc⟩ := B.desc
   obtain ⟨l, im, K, o1, i1, e1, e2⟩ := B.check
   have hz : im.bv.signExtend 64 = 0 := (BeamcProofs.CertCheck.SegprodSound.imm_cast_bv e1 e2).symm.trans rfl
-  have C := PO g hg ci _ cl A.call n0 hcop 18#u32 immB r1 hr1 hdesc ⟨l, im, K, o1, hz⟩
+  have C := PO g hg ci _ cl A.call n0 hcop 18#u32 immB r1 hr1 hdesc
   have isGet : P.prog.primOf (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1).toNat = some 18 := by
     obtain ⟨j0, hj0, str, main⟩ := C.desc
     obtain ⟨ms, lr, hm, henv⟩ := BeamcProofs.RouteB.E2.lineRun_of_init (σ := R.T.st) (ev := R.T.ev) (K := j)

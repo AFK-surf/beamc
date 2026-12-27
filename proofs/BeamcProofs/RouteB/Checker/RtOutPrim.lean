@@ -68,19 +68,19 @@ structure PrimCall (P : WProg World) (g : Nat) (cl : Call (P.W g).mf (P.W g).sig
     mach_verify.segprod.count_before (P.W g).mf cl.pos r2 = ok (some k) →
     ∃ j : Nat, j < cl.pos.val ∧ Straight (P.W g).mf.ops.val j cl.pos.val ∧
       ∀ (ms : Nat → MState), LineRun (P.W g).mf.ops.val ms j cl.pos.val → P.arch.arg (ms cl.pos.val) 2 = k.bv
-  prop : ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), P.prog.funcs[g]? = some ops ∧ pcs.length ∈ P.ulens ∧
+  prop : (∃ (l : U32) (imm : I32), BeamcProofs.RouteB.Checker.RetSiteOf.CheckAt (P.W g).p0 (P.W g).mf cl.pos l ∧
+      (P.W g).mf.ops.val[cl.pos.val + 1]? = some (.CmpRI (P.W g).p0.ri.cret imm) ∧ imm.bv.signExtend 64 = 0) →
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), P.prog.funcs[g]? = some ops ∧ pcs.length ∈ P.ulens ∧
     PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (cl.pos.val + 1) ∧ Loads ops pcs 0 ∧
     ∃ r imm, ops[cl.pos.val + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
 
 /-- **The image's primitives are the producer's** (named premise, of the program): `PrimCall` at every `Prim` call the
-producer accepted, of the code whose key its barrier has, with the check against `0` it asked after the call. -/
+producer accepted, of the code whose key its barrier has. -/
 def PrimOk (P : WProg World) : Prop :=
   ∀ g, g < P.nfun → ∀ ci m (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci m = some cl →
     ∀ n0, cl.op = .CallRt .Prim n0 → ∀ (code : U32) (key : alloc.vec.Vec U64) (r1 : U8),
       (P.W g).p0.ri.args.val[1]? = some r1 →
       mach_verify.segprod.prim_desc_before (P.W g).mf cl.pos r1 = ok (some (code, key)) →
-      (∃ (l : U32) (imm : I32), BeamcProofs.RouteB.Checker.RetSiteOf.CheckAt (P.W g).p0 (P.W g).mf cl.pos l ∧
-        (P.W g).mf.ops.val[cl.pos.val + 1]? = some (.CmpRI (P.W g).p0.ri.cret imm) ∧ imm.bv.signExtend 64 = 0) →
       PrimCall P g cl code
 
 /-! ## The source's row -/
@@ -493,7 +493,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
   obtain ⟨r1, hr1, hdesc⟩ := B.desc
   obtain ⟨l, imm, K, o1, i1, e1, e2⟩ := B.check
   have hz : imm.bv.signExtend 64 = 0 := (BeamcProofs.CertCheck.SegprodSound.imm_cast_bv e1 e2).symm.trans rfl
-  have C := PO g hg ci _ cl A.call n0 hcop 22#u32 immB r1 hr1 hdesc ⟨l, imm, K, o1, hz⟩
+  have C := PO g hg ci _ cl A.call n0 hcop 22#u32 immB r1 hr1 hdesc
   have named : P.prog.primOf (P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 1).toNat = some 22 := by
     obtain ⟨j0, hj0, str, main⟩ := C.desc
     obtain ⟨ms, lr, hm, henv⟩ := BeamcProofs.RouteB.E2.lineRun_of_init (σ := R.T.st) (ev := R.T.ev) (K := j)
@@ -525,7 +525,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     rw [e, hopS] at ho'
     cases ho'
     rcases hs.2.2.2.2.2 _ _ rfl with h | h <;> cases h
-  · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := C.prop
+  · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := C.prop ⟨l, imm, K, o1, hz⟩
     refine ⟨ops, pcs, ⟨h2, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
     · show P.prog.funcs[(R.T.st k.1).func]? = some ops
       rw [fk]

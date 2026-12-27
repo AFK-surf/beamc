@@ -833,7 +833,7 @@ theorem rt_row_call_nd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   rcases h with ⟨_, _, _, _, ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩⟩ |
     ⟨_, _, h⟩
   · cases h
-  · rcases h with ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, _, h | h⟩
+  · rcases h with ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, _, _, _, _, h | h⟩
     · exact prim_query_call_nd h rfl
     · exact prim_query_call_nd h rfl
     · exact prim_xregs_tail_branch_call_nd h rfl

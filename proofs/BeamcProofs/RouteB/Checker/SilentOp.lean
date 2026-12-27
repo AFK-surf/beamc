@@ -96,7 +96,7 @@ theorem rt_row_call_bar {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
     ⟨_, _, h⟩
   · cases h
     exact ⟨_, _, _, _, rfl⟩
-  · rcases h with ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, _, h | h⟩
+  · rcases h with ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, _, _, _, _, h | h⟩
     · exact prim_query_call_bar h k ws rfl
     · exact prim_query_call_bar h k ws rfl
     · exact prim_xregs_tail_branch_call_bar h k ws rfl
