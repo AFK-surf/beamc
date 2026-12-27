@@ -2461,8 +2461,8 @@ theorem wrap_ext_map_get_some {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   dsimp only at h
   simp only [Std.bind_ok] at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at hb
   obtain rfl : b = true := Result.ok_injective hb
-  dsimp only at h
   simp only [eq_self, ↓reduceIte] at h
   obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
@@ -4590,8 +4590,8 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
           | none => simp [hty] at lowered
           | some vt =>
             cases vt <;> simp [hty] at lowered
-            all_goals (subst lowered; exact ⟨_, by simp [effectArgs, hdl],
-              mapM_read_of_argsDenote (by simpa [symOperands, instrOperands] using operands)⟩)
+            all_goals (subst lowered; exact ⟨pargs.val.map (operand entry), by simp [effectArgs, hdl],
+              mapM_read_of_argsDenote operands⟩)
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
     case MapGetElements =>
       simp only [recipe] at rr
@@ -4607,8 +4607,8 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
             Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor,
             rawFailure] at lowered
           subst lowered
-          exact ⟨_, by simp [effectArgs, Function.comp_def],
-            mapM_read_of_argsDenote (by simpa [symOperands, instrOperands] using operands)⟩
+          exact ⟨pargs.val.map (operand entry), by simp [effectArgs, Function.comp_def],
+            mapM_read_of_argsDenote operands⟩
       · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
     case MapPutAssoc =>
       simp only [recipe] at rr
@@ -4623,8 +4623,8 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
             Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor,
             rawFailure, hdl] at lowered
           subst lowered
-          exact ⟨_, by simp [effectArgs, hdl],
-            mapM_read_of_argsDenote (by simpa [symOperands, instrOperands] using operands)⟩
+          exact ⟨pargs.val.map (operand entry), by simp [effectArgs, hdl],
+            mapM_read_of_argsDenote operands⟩
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
     case MapPutExact =>
       simp only [recipe] at rr
@@ -4639,8 +4639,8 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
             Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor,
             rawFailure, hdl] at lowered
           subst lowered
-          exact ⟨_, by simp [effectArgs, hdl],
-            mapM_read_of_argsDenote (by simpa [symOperands, instrOperands] using operands)⟩
+          exact ⟨pargs.val.map (operand entry), by simp [effectArgs, hdl],
+            mapM_read_of_argsDenote operands⟩
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
     all_goals first
       | (
