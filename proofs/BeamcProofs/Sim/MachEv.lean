@@ -1064,7 +1064,7 @@ def xArgsRepr (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (n : Nat) (a
 /-- Evaluate a map primitive (`hasMapFields`, `getMapElements`, `putMapAssoc`, `putMapExact`) with
 the process identity and world; map primitives never read or change `reds`, `heap`, or `mailbox`. -/
 def evalMapPrim (runtime : Runtime W) (s : State W) (op : Prim) (args : List FullVal) : PrimOutcome W :=
-  Prim.eval runtime 0 ⟨s.proc.pid, 0, #[], [], s.proc.world⟩ op args
+  Prim.eval runtime 0 ⟨s.proc.pid, 0, #[], {}, s.proc.world⟩ op args
 
 /-- **A builtin call the certified runtime runs** (R-RT-BIF-GATE): the builtin is admitted by name
 (`F0Builtin`, `certified.rs` `ADMITTED`), or an argument row of `ARG_ADMITTED` admits these
