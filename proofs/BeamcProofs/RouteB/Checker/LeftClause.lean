@@ -151,12 +151,13 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
   rotate_left
   · obtain ⟨tl, last⟩ := tailRes_end (T.inv ci H.hs) (T.noErr ci H.hs) H.step H.isEnd H.call hf
     have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → (∀ f n, o ≠ .CallFunc f n) →
-        (∀ n, o ≠ .CallRt .ApplyMfa n) → False := fun h h1 h2 => by
-      rcases hf with ⟨f, n, hf⟩ | ⟨n, hf⟩
+        (∀ n, o ≠ .CallRt .ApplyMfa n) → (∀ n, o ≠ .CallRt .ApplyFun n) → False := fun h h1 h2 h3 => by
+      rcases hf with ⟨f, n, hf⟩ | ⟨n, hf⟩ | ⟨n, hf⟩
       · exact h1 f n (h.symm.trans hf)
       · exact h2 n (h.symm.trans hf)
+      · exact h3 n (h.symm.trans hf)
     have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
-      (fun _ h => nop h nofun nofun) (fun _ _ h => nop h nofun nofun) fun h => EmptySel.lead_notTail h tl
+      (fun _ h => nop h nofun nofun nofun) (fun _ _ h => nop h nofun nofun nofun) fun h => EmptySel.lead_notTail h tl
     obtain ⟨safe, leaves, hcsr⟩ := BeamcProofs.CertCheck.LeftVals.left_xret_vals R0 gcG H.path.2.1 H.tgt H.hpc
       H.hs H.iter H.body (H.left la) H.facts H.run lk lf S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call tl last (by rw [e1]; exact rets0 _ _ _ H.call)
@@ -180,13 +181,29 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
         hrg heap
       exact ⟨σs', evs', .inl h1, .inr h2⟩
     have hx : (R.T.st k.1).m.regs cl.pB.ri.cret.val = P.prog.xret := by
-      rcases hf with ⟨f, n, hf⟩ | ⟨n, hf⟩
+      rcases hf with ⟨f, n, hf⟩ | ⟨n, hf⟩ | ⟨n, hf⟩
       · exact xr hfn cl ((T.inv ci H.hs).ok _ _ H.call) tl hf hpc4
       · -- the resolver ran a builtin
         obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
         replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
         have ap := TailApplyLeft.tailApply_at R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
           (T.noErr ci H.hs) (sf ci H.hs) tl hf H.tgt H.run H.here H.call (by omega) src
+        obtain ⟨_, -, -, tw⟩ := hs.1
+        rcases (tw.2 (by rw [hfn]; exact ap)).2 with ⟨_, _, _, _, h⟩ | h
+        · exact absurd h (LeftArm.gone_low Sh hg gone)
+        · rw [cret]
+          exact h
+      · -- the closure call's resolver ran a builtin
+        obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
+        replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
+        obtain ⟨bar, hb, ho⟩ := TailApplyLeft.tail_lastBar R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
+          (T.noErr ci H.hs) (sf ci H.hs) tl _ _ _ _ _ H.tgt H.run H.here H.call (by omega)
+        have ho' : bar.op = certcheck_mach.path_check.B_TAIL_FUN := by
+          rw [ho, hf]
+          show mach_verify.segprod.B_TAIL_FUN = _
+          unfold mach_verify.segprod.B_TAIL_FUN certcheck_mach.path_check.B_TAIL_FUN
+          rfl
+        have ap := BeamcProofs.CertCheck.CutWalk.tailBar_apply R0 H.path.2.1 H.tgt H.run hb (.inr ho') src
         obtain ⟨_, -, -, tw⟩ := hs.1
         rcases (tw.2 (by rw [hfn]; exact ap)).2 with ⟨_, _, _, _, h⟩ | h
         · exact absurd h (LeftArm.gone_low Sh hg gone)
@@ -218,7 +235,7 @@ theorem left_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
-    (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
+    (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨safe, leaves, hcsr⟩ := BeamcProofs.CertCheck.LeftVals.left_ret_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs
     H.iter H.body (H.left la) H.facts H.run lk lf S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
     (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hret

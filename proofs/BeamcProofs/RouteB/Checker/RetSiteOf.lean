@@ -301,10 +301,7 @@ theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sig
     · exact h
     · exfalso
       rcases ops with ⟨sym, _, h, hs⟩ | ⟨_, _, h, nf⟩ <;> rw [h] at ho
-      · obtain rfl := ho.callRt
-        rcases hs with h | h
-        · cases h
-        · exact h
+      · rcases ho.callRt with rfl | rfl <;> (rcases hs with h | h <;> first | cases h | exact h)
       · exact nf ho.callFunc
   have e := c.eq
   rw [hr] at e
@@ -454,10 +451,7 @@ theorem stepAt_after (T : TableOf P g) (hg : g < P.nfun) {ci : Usize} (hs : ci.v
       rw [show q0.val = c.pos.val by omega, c.atOp] at hat
       obtain rfl := Option.some.inj hat
       rcases ops with ⟨sym, _, h, hs⟩ | ⟨_, _, h, nf⟩ <;> rw [h] at ho0
-      · obtain rfl := ho0.callRt
-        rcases hs with h | h
-        · cases h
-        · exact h
+      · rcases ho0.callRt with rfl | rfl <;> (rcases hs with h | h <;> first | cases h | exact h)
       · exact nf ho0.callFunc
   refine ⟨hg, ci, hs, _, c', I.lt hc', hc', pos, fun l h => ?_⟩
   have h' := c'.atOp
@@ -502,17 +496,21 @@ theorem stepAt_afterResolver (T : TableOf P g) (hg : g < P.nfun) {ci : Usize}
     (.Step (.Barrier op imm args roots) ws) := by
     have ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
         ∃ f n, c.op = .CallFunc f n := by
-      rcases ho with ⟨f, n, -, h⟩ | ⟨n, h⟩
+      rcases ho with ⟨f, n, -, h⟩ | ⟨n, h⟩ | ⟨n, h⟩
       · exact .inr (.inr ⟨f, n, h⟩)
+      · exact .inl ⟨_, n, h, nofun⟩
       · exact .inl ⟨_, n, h, nofun⟩
     rcases EventTgt.rt_answer hC ne ops with ⟨kind, ws, hr⟩ | ⟨hr, ho'⟩
     · have e := c.eq
-      rcases ho with ⟨f, n, -, hop⟩ | ⟨n, hop⟩
+      rcases ho with ⟨f, n, -, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩
       · rw [hop] at e
         obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws hr
         exact ⟨op, imm, args, roots, ws, hr⟩
       · rw [hop, hr] at e
         obtain ⟨-, -, -, -, args, roots, h⟩ := one_op_applyMfa_step e
+        exact ⟨_, _, args, roots, ws, hr.trans (congrArg _ h)⟩
+      · rw [hop, hr] at e
+        obtain ⟨-, -, -, -, args, roots, h⟩ := one_op_applyFun_step e
         exact ⟨_, _, args, roots, ws, hr.trans (congrArg _ h)⟩
     · exfalso
       obtain ⟨_, _, -, -, o3', -⟩ := tail_ops (tailRes_mfa (EventTgt.tailRes_of hr ho'))
@@ -567,7 +565,7 @@ theorem stepAt_afterResolver (T : TableOf P g) (hg : g < P.nfun) {ci : Usize}
       obtain ⟨q0, op0, hv, ho0, hat, -⟩ := cmpRI_resolver c2 hr2 hop
       rw [show q0.val = c.pos.val + 3 by omega, o3] at hat
       obtain rfl := Option.some.inj hat
-      rcases ho0 with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases h
+      rcases ho0 with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
   refine ⟨hg, ci, hs, _, c', I.lt hc', hc', pos, fun l h => ?_⟩
   have h' := c'.atOp
   rw [pos, cmp] at h'

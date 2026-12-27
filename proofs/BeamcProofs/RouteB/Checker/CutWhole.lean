@@ -748,9 +748,10 @@ theorem realized_oweL (P : WProg World) (σs : State World) (h : oweL P σs ≠ 
     exact (List.dropLast_prefix tr).filter _
   · exact absurd rfl h
 
-/-- **The callees that resolve a dynamic call**: the packed thunk (of a builtin's name) and `ApplyMfa` itself. Each
+/-- **The callees that resolve a dynamic call**: the packed thunk (of a builtin's name), `ApplyMfa`, and `ApplyFun`. Each
 answers `beamc_xret`, an exported function's x-entry, or `0` (`RunInd.Answer`). -/
-def ResolverCallee (c : MachEv.Callee) : Prop := c = .thunk .applyMfaPacked ∨ c = .rt .ApplyMfa
+def ResolverCallee (c : MachEv.Callee) : Prop :=
+  c = .thunk .applyMfaPacked ∨ c = .rt .ApplyMfa ∨ c = .rt .ApplyFun
 
 /-- **The machine is past a tail resolver's failure check**: at its `FrameExit` or at the `TailJmpInd` after it. -/
 def AtTailExit (P : WProg World) (s : MachEv.State World) : Prop :=
