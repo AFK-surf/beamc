@@ -181,7 +181,10 @@ theorem call_op_ne_prim {W : SegCalls} {ci : Usize} {steps : List opt_verify.seg
   | stepped hr' _ same _ =>
     rw [hr] at hr'
     cases hr'
-    exact ⟨imm0, xs, roots, same.1⟩
+    have hs := same.1
+    cases hk : stp.kind <;> simp [skel, fresh, hk] at hs
+    obtain ⟨rfl, -⟩ := hs
+    exact ⟨_, _, _, hk⟩
 
 /-! ## The accepted runs at the call -/
 
@@ -431,7 +434,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
         List.getElem?_eq_getElem hlt_stp
       obtain ⟨imm', args', ro', hk'⟩ := call_op_ne_prim I (T.noErr ci hs) hc hop direct ha
       have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi (by rwa [hst]) hk'
-      rw [eop] at hopB
+      rw [← eop] at hopB
       have : mach_verify.segprod.B_CALL_DIRECT ≠ certcheck_mach.path_check.B_PRIM := by
         unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
         decide
