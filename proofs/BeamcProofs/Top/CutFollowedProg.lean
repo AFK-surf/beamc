@@ -30,12 +30,11 @@ import BeamcProofs.Top.StubStatOf
 `CutProg.wprog` of the data the accepted `check_program_cut` gives (`CutProg.exists_data`). It gives with it
 what the guard takes of the same runs (`CutGuardX86.WalkAt`, CUT-P-GUARD): the walk's facts and the landing value.
 
-At a finished encoding the only `CallRt` entries a `.rtcall` step calls, beside the collection points, are `MakeFun` and
-`Prim` (`RtOps.rt_owed`). What the image says of a `MakeFun` call (`MakeFunOk`, `MakeFunLinked`) is `CutMakeFun`'s, from
-the run's end (`hfin`, `linked`), the driver and the loaded lambda table. What it says of a `Prim` call (`PrimOk`) is
-`CutPrim.primOk_wprog`'s, from the encoding (PRIM-OF-IMAGE, `PrimOfImage.primsLinked_inst`).
-`owes_of` and `walk_of` also take a program that calls `ApplyMfa`, which the certified encoding does not admit yet; what
-the image says of that call (`ApplyOk`) is `ApplyLinkOf`'s.
+At a finished encoding the only `CallRt` entries a `.rtcall` step calls, beside the collection points, are `MakeFun`,
+`ApplyMfa` and `Prim` (`RtOps.rt_owed`; `CutRtOps`). What the image says of a `MakeFun` call (`MakeFunOk`,
+`MakeFunLinked`) is `CutMakeFun`'s, from the run's end (`hfin`, `linked`), the driver and the loaded lambda table. What it
+says of a `Prim` call (`PrimOk`) is `CutPrim.primOk_wprog`'s, from the encoding (PRIM-OF-IMAGE,
+`PrimOfImage.primsLinked_inst`), and of an `ApplyMfa` call (`ApplyOk`) `ApplyLinkOf`'s.
 
 Proved here from the run: the static facts of every function (`ProgStat`, `MoveStat`, `StubStat`, `BifStat`, `SegStat`,
 `CallersStat`), the resolver's and the builtins' keys (`KeysOf.keys_of`, P4; `bifKeys_of`), the propagation codes, and
@@ -382,11 +381,6 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
   -- a dynamic apply's names and code
   have AL := ApplyLinkOf.applyLink_inst (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
     (directBifKey obj) addrOf).prog) cs enc hfin driver built loads bifTable interned h A U
-  have rt8 : ∀ g pc s sp, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
-      addrOf).prog.opAt g pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim :=
-    fun g pc s sp h => by rcases rt g pc s sp h with h | h | h | h | h | h | h <;> simp [h]
   have PO := CutPrim.primOk_wprog (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
     (directBifKey obj) addrOf).prog) (progStruct_of_cut h) L A U (PrimOfImage.primsLinked_inst enc)
   have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
@@ -415,9 +409,9 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         (fun pid commute =>
           BifLinkOf.bifLink_inst cs cert enc built loads (otpBifTableN_of_exact bifTable) interned arrivals
             commute h A U)
-        MF (fun _ _ _ _ => AL) PO rt8 }
+        MF (fun _ _ _ _ => AL) PO rt }
   exact ⟨_, _, _, F, fun s0 σ0 b commute =>
     walk_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
-      addrOf).prog) L A stat F.ulens F.ulensNe F.bootX F.funcs BK K MF ML PO rt8 b (F.owes s0 σ0 b commute)⟩
+      addrOf).prog) L A stat F.ulens F.ulensNe F.bootX F.funcs BK K MF ML PO rt b (F.owes s0 σ0 b commute)⟩
 
 end BeamcProofs.Top.CutFollowedProg

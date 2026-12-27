@@ -202,7 +202,7 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
   /-- Whatever the run's prophecies are. -/
   prog : ∀ cm ma pw, ProgStat (withProph P cm ma pw) abiReal row ssigs
   code : ∃ dep fl, CodeStatic P.prog P.tbl dep fl
-  /-- What the certified encoding admits: `owes_of`'s and `walk_of`'s premise `rt`, and no `ApplyMfa`. -/
+  /-- `owes_of`'s and `walk_of`'s premise `rt`. The samples have no `ApplyMfa`, which the certified encoding admits too. -/
   rt : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
     s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim
   /-- What the image says of the `MakeFun` calls. The samples have none. -/
@@ -244,7 +244,7 @@ theorem fetchCommute_of_still {runtime : Runtime World}
   rw [still, still]
   exact h
 
-/-- Whether an op is no call of a runtime entry the certified encoding refuses. -/
+/-- Whether an op is no call of a runtime entry the certified encoding refuses, and none of `ApplyMfa`. -/
 def rtAdmitted : beamc_core.mach.MachOp → Bool
   | .CallRt s _ => match s with
     | .Yield => true
@@ -398,7 +398,8 @@ theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
         ∀ cert s0 σ0, FollowRun.Boot P abiReal cert s0 σ0 → FollowStub.RunsOwe P abiReal calleeRow σ0 s0 := by
   have names : ThunkReturnLive.runtimeLive.atomNames = stF0.mach.atom_table.val := ComposeWitness.atoms_eq
   obtain ⟨sigs, D, W, -, A⟩ := exists_data h (linked_f0 ThunkReturnLive.runtimeLive) (lowOf stF0) none
-    (by rw [funcs_len3]; decide) (rt_of_all rt_f0)
+    (by rw [funcs_len3]; decide)
+    (fun g pc s sp hop => by rcases rt_of_all rt_f0 g pc s sp hop with h | h | h | h | h | h | h <;> simp [h])
   exact ⟨progF0 ThunkReturnLive.runtimeLive D W, _, instanceOf_f0.funcs, funcs_len3,
     stats_of_data h names ThunkReturnLive.runtimeLive_bifStep_outcome ThunkReturnLive.runtimeLive_bifStep_world A,
     owes_of_data h names ThunkReturnLive.runtimeLive_bifStep_outcome ThunkReturnLive.runtimeLive_bifStep_world A⟩

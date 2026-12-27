@@ -165,6 +165,20 @@ for name, exports, rax, key, red in (
     if f != red or st[("rt.ApplyMfa", key)] != 1:
         errors.append("terms export, %s: fails %r, stats %r" % (name, f, dict(st)))
 
+# an address at no symbol (all compiled code of a certified image): the row's address alone decides it, and without one it is red
+NAMELESS = "No symbol matches 4198400."
+for name, addr, rax, red in (
+        ("own address", 0x400000, 0x401000, []),
+        ("another address", 0x400000, 0x401040, ["export entry address"]),
+        ("no code start", None, 0x401000, ["export entry"])):
+    e = copy.deepcopy(CASES["export"]); fo(e).update(rax=rax, rax_sym=NAMELESS)
+    _, f = run_terms(e, check.export_map(LISTS, addr))
+    if f != ["C26 applyMfa terms " + x for x in red]:
+        errors.append("terms export at no symbol, %s: fails %r" % (name, f))
+    _, f = packed(1, rax, 0, 0, f="reverse", exports=check.export_map([[A["sfrows"], A["reverse"], 1, 0x1000]], addr), rax_sym=NAMELESS)
+    if f != ["C26 applyMfaPacked " + x for x in red]:
+        errors.append("packed export at no symbol, %s: fails %r" % (name, f))
+
 # C26 terms with the export table: a missing export answered with an entry is red, its undef counted
 st, f = run_terms(copy.deepcopy(CASES["undef"]), EXPORTS)
 if f or st[("rt.ApplyMfa", "c26-none-undef")] != 1:
@@ -181,4 +195,4 @@ for e in errors:
     print("test_c26_check: " + e)
 if errors:
     sys.exit(1)
-print("test_c26_check: %d recorded answers pass, %d alterations turn C26 red" % (len(CASES) + 15, len(MUTATIONS) + 17))
+print("test_c26_check: %d recorded answers pass, %d alterations turn C26 red" % (len(CASES) + 17, len(MUTATIONS) + 21))
