@@ -162,6 +162,7 @@ theorem progOfImage_f0 (W : Type) :
       have h2 : Sim.F0.WitnessStF0.mfs[g]? = none := List.getElem?_eq_none (by rw [mfs_len]; omega)
       show ((Sim.F0.WitnessStF0.mfs[g]?).map (·.mod_atom.val)).getD 0 = _
       rw [h1, h2]; rfl
+  primOf _ := rfl
   bifOfKey := rfl
   xret := rfl
   funIndexAt g := by

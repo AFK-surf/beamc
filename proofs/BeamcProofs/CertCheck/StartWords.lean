@@ -525,7 +525,7 @@ theorem startRun_words {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt
     StartWords f (cert.contracts.val[c]).mach_locs.val abi.heap_reg ar0 ar st lits ∧
       st.stack_lo = abi.stack_lo ∧ st.stack_hi = abi.stack_hi := by
   obtain ⟨hkc, hic, st0, st1, st2, arH, ar1, ar2, vub, homes, v11, v14, l0, bf, hnew, -, hhome,
-    ⟨alive0, arA, hal0, hl0⟩, hhr, hcl, rfl, hlits, -, -, -, -, hsf⟩ := h
+    ⟨alive0, arA, hal0, _, -, hl0⟩, hhr, hcl, rfl, hlits, -, -, -, -, hsf⟩ := h
   have g0 := (BootRun.csr_home_nodes_grows hhome).trans (start_alive_grows hk hal0)
   unfold certcheck_mach.MState.new at hnew
   have e0 := Result.ok_injective hnew

@@ -461,7 +461,8 @@ fn has_prefix(b: &[u8]) -> bool {
 /// the literal area: `finish_checked` links the reflection table after this check by rewriting that
 /// word and appending to `.rodata` (`module_reflection::link_reflection`), so the final image's
 /// literal areas are the bytes checked here. The encoder lays the literal area out after the atom
-/// and export tables, so no real image is refused.
+/// and export tables, so no real image is refused. `check_prims` asks the same of the primitive table,
+/// which the encoder writes last.
 fn export_header_before(out: &CompiledProgram, pure: u32) -> bool {
     match super::export_table_offset(out) {
         Some(eo) => eo <= pure as usize && pure as usize - eo >= 8,
@@ -710,7 +711,8 @@ pub(super) fn table_range(out: &CompiledProgram, name: &str) -> Option<(usize, u
 /// order of first use (function order, then local order), and the blob is exactly the distinct
 /// payloads ordered by `(length, bytes)`, each row pointing at its payload's place there. So every
 /// byte of the table is determined by the program (an offset to another copy of the same bytes,
-/// or of an empty payload, is rejected too).
+/// or of an empty payload, is rejected too). The table starts after the export table's header, so the
+/// final image's primitive table is the one checked here (`export_header_before`).
 pub(super) fn check_prims(prog: &PhysMachProgram, out: &CompiledProgram) -> Result<(), CompileError> {
     // Every descriptor of the program, serialized.
     let mut ops: Vec<u32> = Vec::new();
@@ -731,6 +733,7 @@ pub(super) fn check_prims(prog: &PhysMachProgram, out: &CompiledProgram) -> Resu
     };
     let blob = 8 + 16 * rows;
     let mut ok = rd32(t, 4) == Some(0) && blob <= t.len();
+    ok = ok && export_header_before(out, a as u32);
     // Expected rows: first occurrences of each distinct descriptor (sorted grouping).
     let order = sort_desc(&ops, &payloads, false);
     let first = group_firsts(&ops, &payloads, &order);
@@ -1030,5 +1033,50 @@ mod tests {
         assert_eq!(offset_of!(LiteralAreaHeader, ro_base), 0);
         assert_eq!(offset_of!(PackedLiteralAreaHeader, ro_base), 0);
         assert_eq!(offset_of!(PackedLiteralAreaHeader, storage_base), super::STORAGE_BASE);
+    }
+
+    /// A primitive table that does not start after the export table's header is refused:
+    /// `link_reflection` rewrites that header's second word after the check.
+    #[test]
+    fn prim_table_after_export_header() {
+        use super::*;
+        use crate::encode::{DefinedSymbol, SymSection};
+        let prog = PhysMachProgram {
+            atom_table: Vec::new(),
+            functions: Vec::new(),
+            exports: Vec::new(),
+            literals: Vec::new(),
+            on_load: Vec::new(),
+            records: Vec::new(),
+        };
+        fn sym(name: &str, offset: u32) -> DefinedSymbol {
+            let section = SymSection::Rodata;
+            DefinedSymbol { name: name.into(), section, offset, size: 8, global: true, is_func: false }
+        }
+        // No descriptor: the table is its zero header.
+        fn out(export: u32, prim: u32) -> CompiledProgram {
+            CompiledProgram {
+                target: crate::Target::LinuxX86_64,
+                atom_table: Vec::new(),
+                text: Vec::new(),
+                relocs: Vec::new(),
+                funcs: Vec::new(),
+                rodata: alloc::vec![0; 24],
+                relro: Vec::new(),
+                literal_bss_size: 0,
+                relro_relocs: Vec::new(),
+                symbols: alloc::vec![sym(abi::SYM_EXPORT_TABLE, export), sym(abi::SYM_PRIM_TABLE, prim)],
+                stack_maps: Vec::new(),
+                pcln: Vec::new(),
+                reflection_atoms: Vec::new(),
+                reds_sites: Vec::new(),
+                step_addrs: Vec::new(),
+                safepoint_rets: Vec::new(),
+            }
+        }
+        assert!(check_prims(&prog, &out(0, 8)).is_ok());
+        assert!(check_prims(&prog, &out(8, 8)).is_err());
+        assert!(check_prims(&prog, &out(4, 8)).is_err());
+        assert!(check_prims(&prog, &out(16, 8)).is_err());
     }
 }

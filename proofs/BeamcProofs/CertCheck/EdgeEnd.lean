@@ -210,6 +210,30 @@ structure SrcVals (Es : Env) (ar : Arena) (ps : certcheck_mach.path_check.P)
   readable : ∀ v : BeamcCore.Opt.ssa.ValId, N v.val → (envOf ps)[v.val]? = some BeamcProofs.SsaSym.NONE →
     ps.readable.val[v.val]? = some true → Es.val v.val = vx v
 
+/-- **What the walk's environment sees of value `v`**: the word its node denotes, or the readable value. A marked
+value (EXC-RAW) is the tuple it is in memory; any other is its register's (`RegIs`). -/
+def seenVal (Es : Env) (ar : Arena) (ps : certcheck_mach.path_check.P) (v : Nat) :
+    Option BeamcProofs.Spec.FullVal :=
+  match (envOf ps)[v]? with
+  | some i => if i = BeamcProofs.SsaSym.NONE then Es.val v else denote (absArena ar) Es i
+  | none => none
+
+theorem seenVal_bound {Es : Env} {ar : Arena} {ps : certcheck_mach.path_check.P} {v i : Nat}
+    (h : (envOf ps)[v]? = some i) (ne : i ≠ BeamcProofs.SsaSym.NONE) :
+    seenVal Es ar ps v = denote (absArena ar) Es i := by
+  unfold seenVal; rw [h]; exact if_neg ne
+
+theorem seenVal_readable {Es : Env} {ar : Arena} {ps : certcheck_mach.path_check.P} {v : Nat}
+    (h : (envOf ps)[v]? = some BeamcProofs.SsaSym.NONE) : seenVal Es ar ps v = Es.val v := by
+  unfold seenVal; rw [h]; exact if_pos rfl
+
+/-- The seen values are the path's, where the bound ones have nodes. -/
+theorem srcVals_seen {Es : Env} {ar : Arena} {ps : certcheck_mach.path_check.P} {N : Nat → Prop}
+    (lt : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), N v.val → (envOf ps)[v.val]? = some i →
+      i ≠ BeamcProofs.SsaSym.NONE → i < (absArena ar).length) :
+    SrcVals Es ar ps (fun v => seenVal Es ar ps v.val) N :=
+  ⟨fun v i hN hv ne => ⟨lt v i hN hv ne, (seenVal_bound hv ne).symm⟩, fun _ _ hv _ => (seenVal_readable hv).symm⟩
+
 /-- `src_val`'s node of a named value denotes it, in any later arena of the checks. -/
 theorem src_val_named {ar a arA : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path_check.P}
     {vx : BeamcCore.Opt.ssa.ValId → Option BeamcProofs.Spec.FullVal} {N : Nat → Prop}

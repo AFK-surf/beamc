@@ -81,7 +81,7 @@ theorem finishRun_epoch (R : Reads) (lits : certcheck_word.Lits) {s : opt_verify
     {c : alloc.vec.Vec (U32 × U8 × U32)} {v : alloc.vec.Vec U32}
     (run : FinishRun s ar st step results terms ar' st' stp ws c arA stA st2 v st3) :
     st'.epoch.val = st.epoch.val + 1 := by
-  obtain ⟨-, hg, hst2, -, ⟨-, est3, -, -, -, -⟩, ⟨v1, -, est'⟩, -⟩ := run
+  obtain ⟨-, hg, hst2, -, ⟨-, est3, -, -, -⟩, ⟨v1, -, est'⟩, -⟩ := run
   have hA := barrierGc_epoch R lits hg
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
   have hep : ie.val = st.epoch.val + 1 := by

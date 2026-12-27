@@ -6,6 +6,7 @@ import BeamcProofs.RouteB.Checker.UnwindLand
 
 * `raise_arm`: `StepW`'s `.raise` clause, at a hop from the boundary whose walk is at the `CallRt Raise`;
 * `bif_arm`: the raising case of its `.rtcall` clause, at a builtin's call;
+* `prim_arm`: the same at a primitive that raised (`ReRaise`);
 * `resolver_arm`: the same at a resolver that raised (RAISE-RESOLVER), a call's or a tail call's.
 
 `RowStep.op_step` gives the machine step the hop ends with, `UnwindLand` the contract after it. The premises speak
@@ -113,6 +114,28 @@ theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := bif_lands (Stack := Stack) hP hA hRB hE hin hci hL hops hpc h0 hpend hfr hk hres nres hj0 hc0
     remote hsem hz0 hraised 0
+  exact ⟨h1, depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
+
+/-- **`StepW`'s `.rtcall` clause, a primitive that raised**: its check, against `0`, is folded (`site`), and the
+propagation block loads the non-value. -/
+theorem prim_arm (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
+    (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf) {r : U8} {imm : I32} {sf : U32}
+    (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Prim sf))
+    (ns : ∀ i, InLen R.T.len i → R.T.st i = s → ¬ InStub P R.T.st i) (site : RetSite P s.func (s.m.pc + 1))
+    (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0) (hload : Loads ops pcs 0)
+    (hz0 : mabi.excClassOf 0 = none) (hraised : RowRaises P mabi (P.tbl.row cal) σs s) :
+    eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
+      ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by
+  obtain ⟨i, -, rfl, rfl, hin, hsi, -, -, hr⟩ :=
+    call_step hRB fr0 hz thunk T Sh (cl g hg) hg hhop he run ht hc hcal nres
+  have hci : P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = some cal := by
+    rw [hsi]
+    show P.tbl.calleeAt P.prog (R.T.st k.1).func c.pos.val = _
+    rw [ht.1.trans (Sh g hg).2.2.2.2.2]
+    exact hcal
+  obtain rfl : s = R.T.st i := hs.trans hsi.symm
+  obtain ⟨h1, h2⟩ := prim_lands (Stack := Stack) hP hA hRB hE hW cl hin hci hL hops hpc h0 hpend hfr hk hres lp below
+    hop (ns i (hin.le (Nat.le_succ i)) rfl) site hcmp himm hload hz0 hraised 0
   exact ⟨h1, depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
 end Arm

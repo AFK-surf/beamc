@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.CaughtPos
 import BeamcProofs.CertCheck.CutEndLabel
 import BeamcProofs.CertCheck.MachSymsEnv
 import BeamcProofs.CertCheck.NoNewValue
@@ -31,6 +32,7 @@ namespace BeamcProofs.RouteB.Checker.HeapMovesRun
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.CaughtPos (Held)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.SegprodDispatch (DataOp OpPrem)
 open BeamcProofs.CertCheck.SegprodTrace
@@ -66,7 +68,7 @@ variable {P : WProg World} {mabi : MachEv.Abi}
 
 /-- **At a boundary of a run the whole-program instance follows** the machine is at a walk position past the boundary's
 empty steps, or at an op of a propagation code, after which the run is at a boundary (`WalkPos.atB_run`, with the walk
-position itself). -/
+position itself and the stack relation of the same source state). -/
 theorem walkB_run {R : WRun P mabi} {Stack : List (Kont World) → State World → MachEv.State World → Prop}
     (ob : CutDepth.ObligationsD (wholeChecked P mabi R Stack) (wdepthT R) (oweW P))
     (fn : ∀ g, g < P.nfun → FnFacts P g)
@@ -76,18 +78,20 @@ theorem walkB_run {R : WRun P mabi} {Stack : List (Kont World) → State World �
     {k : Nat} (rel : ∃ x σ, RelI (wholeChecked P mabi R Stack) x σ (k, 0))
     (run : (R.T.st k).outcome = .running)
     (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt) (hin : InLen R.T.len k) :
-    (∃ g pin ci y, OnWalk R g pin ci y (k, R.E k)) ∨
+    (∃ σs, (∃ g pin ci y, OnWalkAt R g pin ci y (k, R.E k) σs) ∧
+        ∃ ks, Stack ks σs (R.T.st k) ∨ StackL P mabi Stack ks σs (R.T.st k)) ∨
       (OnProp P (R.T.st k) ∧ (InLen R.T.len (k + 1) → R.B (k + 1))) := by
   obtain ⟨x, σ, hx⟩ := rel
   obtain ⟨x', σ', hx'⟩ := rel_full ob run hin (R.E k) 0 (Nat.zero_add _) hx
   have key : ∀ {c : Nat} {π : Nat → Nat} {i : Nat},
       (wholeChecked P mabi R Stack).Inv c π i σ' (k, R.E k) →
       (∃ p ∈ (wholeChecked P mabi R Stack).paths, Extends p c π i) →
-      (∃ g pin ci y, OnWalk R g pin ci y (k, R.E k)) ∨
+      (∃ σs, (∃ g pin ci y, OnWalkAt R g pin ci y (k, R.E k) σs) ∧
+          ∃ ks, Stack ks σs (R.T.st k) ∨ StackL P mabi Stack ks σs (R.T.st k)) ∨
         (OnProp P (R.T.st k) ∧ (InLen R.T.len (k + 1) → R.B (k + 1))) := by
     intro c π i hI hex
-    rcases onWalk_or_prop fn len lastNoCall hI hex with h | ⟨L, j, σ1, hj, hu, hp⟩
-    · exact .inl h
+    rcases onWalk_or_prop_stack fn len lastNoCall hI hex with h | ⟨L, j, σ1, hj, hu, hp⟩
+    · exact .inl ⟨σ', h⟩
     · refine .inr ⟨?_, fun hlt => (hp.2 0 (by omega) fun m e => hlt m e).1⟩
       obtain ⟨_, ops, pcs, hj, -, -, hf, hcode, hp, -⟩ := unw _ _ _ _ hu
       exact ⟨ops, pcs, _, hj, hf, hcode, hp⟩
@@ -102,7 +106,7 @@ theorem walkB_run {R : WRun P mabi} {Stack : List (Kont World) → State World �
 
 variable {s0 : MachEv.State World} {σ0 : State World}
 
-/-- **`walkB_run` of a followed run.** -/
+/-- **`walkB_run` of a followed run**, with what the source's frame holds of a caught exception. -/
 theorem walkB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) (hF : MacroFacts.FollowedAt F)
     (fn : ∀ g, g < P.nfun → FnFacts P g)
     (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
@@ -110,7 +114,8 @@ theorem walkB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ
       (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
     (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt)
     {k : Nat} (hin : InLen τ.len k) (run : (τ.st k).outcome = .running) (hb : B P τ.st k) :
-    (∃ g pin ci y, OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k)) ∨
+    (∃ σs, (∃ g pin ci y, OnWalkAt (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) σs) ∧
+        Held P.arch mabi P.prog P.code σs (τ.st k)) ∨
       (OnProp P (τ.st k) ∧ (InLen τ.len (k + 1) → B P τ.st (k + 1))) := by
   rcases walkB_run (P := withProph P F.cm F.ma F.pw)
     (R := runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) (Stack := F.Stack) F.obl.obl
@@ -118,8 +123,11 @@ theorem walkB_followed {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ
     (by
       obtain ⟨_, _, σ, _, _, -, ⟨x, hx, -, -⟩, -⟩ :=
         F.boundaries.settled k (show F.B k by rw [hF.bounds]; exact hb) hin
-      exact ⟨x, σ, hx⟩) run unw hin with h | ⟨h, hn⟩
-  · exact .inl h
+      exact ⟨x, σ, hx⟩) run unw hin with ⟨σs, h, ks, st | ⟨pr, st, -⟩⟩ | ⟨h, hn⟩
+  · exact .inl ⟨σs, h, hF.held ks σs _ st⟩
+  · -- `Held` reads the frame and the callers, not the process
+    have hd := hF.held ks _ _ st
+    exact .inl ⟨σs, h, ⟨⟨hd.link.1, hd.link.2⟩, hd.pos⟩⟩
   · refine .inr ⟨h, fun hi => ?_⟩
     have h1 : F.B (k + 1) := hn hi
     rw [hF.bounds] at h1
@@ -198,12 +206,13 @@ variable (hg : g < P.nfun) (F : FnFacts P g) {k n : Nat} (hin : InLen τ.len n) 
   (moved : ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (τ.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
 
 include hP h0 hz thunk T hg F hin no nS nW np moved in
-/-- **A step before the next boundary keeps the walk's invariant**, for the same walk state: it is an absorbed op's, and
-only moves the pc. -/
+/-- **A step before the next boundary only moves the pc and keeps the walk's invariant**, for the same walk state: it is
+an absorbed op's. -/
 theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
     (hb : InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st i) pi ci ar0 w0 y psT)
     (ne : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st i) d y) :
-    InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st (i + 1)) pi ci ar0 w0 y psT ∧
+    (∃ q, τ.st (i + 1) = MidState.movePc (τ.st i) q) ∧
+      InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st (i + 1)) pi ci ar0 w0 y psT ∧
       ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st (i + 1)) d y := by
   have hin' : InLen τ.len (i + 1) := hin.le hi
   have hst := τ.step i hin'
@@ -218,7 +227,8 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
   have outW : ∀ j, k ≤ j → j ≤ n → ¬ InWindow P τ.st j := fun j h1 h2 h => nW (window_stays h h1 h2 no)
   have noB : ¬ B P τ.st (i + 1) := no (i + 1) (by omega) hi
   have hfn : P.prog.funcs[(τ.st i).func]? = some (P.W g).mf.ops.val := by rw [hf]; exact F.code
-  have body : InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st (i + 1)) pi ci ar0 w0 y psT := by
+  obtain ⟨mv, body⟩ : (∃ q, τ.st (i + 1) = MidState.movePc (τ.st i) q) ∧
+      InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st (i + 1)) pi ci ar0 w0 y psT := by
     rcases MidState.tgtPc_head' tp with
       ⟨c1, hc, hp⟩ | ⟨ca, q, hp, hr, np', lp, next⟩ | ⟨c1, d, hc, tl⟩ | ⟨c1, d, hc, ed⟩
     · -- at the walk's current call: the next position is a boundary, or this one is
@@ -243,9 +253,11 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
       rcases goto_op ca hr with ⟨l, hl⟩ | ⟨l, hl⟩ | ⟨cc, l, hl⟩ | ⟨reg, m, hl⟩ | ⟨reg, imm, hl⟩
       · obtain ⟨-, e, hsp⟩ := absorb_label_step ca hr hl hst hop hp.symm
         rw [e]
+        refine ⟨⟨_, rfl⟩, ?_⟩
         exact MidState.invBody_goto hb (next hsp)
       · obtain ⟨-, e, hsp⟩ := absorb_jmp_step ca hr hl (labelPosOK_of_lp lp.pb.1 T.below l) T.uniq hfn hst hop
         rw [e]
+        refine ⟨⟨_, rfl⟩, ?_⟩
         exact MidState.invBody_goto hb (next hsp)
       · obtain ⟨hq, hsp, rfl⟩ := MidState.absorbed_jcc ca hr np' hl
         rw [hl] at hop
@@ -258,6 +270,7 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
             have hm : ({ τ.st i with m := (τ.st i).m.adv } : MachEv.State World) = MidState.movePc (τ.st i) q.val := by
               simp only [MidState.movePc, MState.adv, MState.goto, hq, hp]
             rw [e, hm]
+            refine ⟨⟨_, rfl⟩, ?_⟩
             exact MidState.invBody_goto hb (next hsp)
           | true =>
             exact (noB (b_of_unwind (.inl ⟨l, hop, not_produced_of_fold T hf hp.symm hr np' lp hl, hcond⟩))).elim
@@ -273,26 +286,34 @@ theorem body_step {i : Nat} (hki : k ≤ i) (hi : i + 1 ≤ n)
         · exact outW (j + 1) hki (by omega) ⟨j, by omega, by omega, ⟨res, z⟩, fun _ => by omega⟩
     · exact (noB (tail_of hP h0 hz hin' thunk F.code hf (I.ok _ _ hc) tl)).elim
     · exact (ne c1 d hc ed).elim
-  refine ⟨body, fun c1 d hc ed => ?_⟩
+  refine ⟨mv, body, fun c1 d hc ed => ?_⟩
   have hf1 : (τ.st (i + 1)).func = g := (tpOf body).1.trans F.func
   exact noB (.inl ⟨(EmptyMoved.edgeAt_atCut F hg hs I hf1 hc ed).1, outS _ (by omega) hi⟩)
 
 include hP h0 hz thunk T hg F hin no nS nW np moved in
-/-- **The walk's invariant at every position before the next boundary**, for the walk state of the boundary `k`. -/
+/-- **The walk's invariant at every position before the next boundary**, for the walk state of the boundary `k`; the
+machine there differs from the boundary's in the pc alone. -/
 theorem body_between (hkn : k ≤ n) (hb : InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st k) pi ci ar0 w0 y psT)
     (notEdge : ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st k) d y) :
-    InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st n) pi ci ar0 w0 y psT ∧
+    (∃ q, τ.st n = MidState.movePc (τ.st k) q) ∧
+      InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st n) pi ci ar0 w0 y psT ∧
       ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st n) d y := by
   have key : ∀ d, k + d ≤ n →
-      InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st (k + d)) pi ci ar0 w0 y psT ∧
+      (∃ q, τ.st (k + d) = MidState.movePc (τ.st k) q) ∧
+        InvBody (P.X g) eC pin c cm ma pw (P.W g) σs (τ.st (k + d)) pi ci ar0 w0 y psT ∧
         ∀ c d', (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st (k + d)) d' y := by
     intro d
     induction d with
-    | zero => exact fun _ => ⟨hb, notEdge⟩
+    | zero => exact fun _ => ⟨⟨(τ.st k).m.pc, rfl⟩, hb, notEdge⟩
     | succ d ih =>
       intro h
-      obtain ⟨h1, h2⟩ := ih (by omega)
-      exact body_step hP h0 hz thunk T hg F hin no nS nW np moved (i := k + d) (by omega) (by omega) h1 h2
+      obtain ⟨⟨q, e⟩, h1, h2⟩ := ih (by omega)
+      obtain ⟨⟨q', e'⟩, h3⟩ :=
+        body_step hP h0 hz thunk T hg F hin no nS nW np moved (i := k + d) (by omega) (by omega) h1 h2
+      have twice : MidState.movePc (τ.st (k + d)) q' = MidState.movePc (τ.st k) q' := by
+        rw [e]
+        first | done | rfl
+      exact ⟨⟨q', e'.trans twice⟩, h3⟩
   have h := key (n - k) (by omega)
   rw [show k + (n - k) = n by omega] at h
   exact h
@@ -481,31 +502,61 @@ def AtBody (P : WProg World) (g : Nat) (s : MachEv.State World) : Prop :=
     PathTrace (P.X g) pi ci tr ∧ i < tr.length ∧ TgtAt (P.X g) pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧
     Facts y.1
 
-/-- **At a position of a followed run outside the cold stubs and the resolvers' calls** the walk's invariant holds, or
-the run is at an op of a propagation code. -/
-theorem here_followed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
+/-- `AtBody` with the source's state `σs`. -/
+def AtBodyAt (P : WProg World) (g : Nat) (s : MachEv.State World) (σs : State World) : Prop :=
+  g < P.nfun ∧ ∃ (eC : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
+    (cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm) (ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa)
+    (pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets) (pi ci : Usize)
+    (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (y : WState) (psT : certcheck_mach.path_check.P)
+    (lits : certcheck_word.Lits) (tr : List (Nat × Nat)) (i : Nat),
+    InvBody (P.X g) eC pin c cm ma pw (P.W g) σs s pi ci ar0 w0 y psT ∧ Accepted (P.X g) pi ci ar0 w0 ∧
+    PathTrace (P.X g) pi ci tr ∧ i < tr.length ∧ TgtAt (P.X g) pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧
+    Facts y.1
+
+theorem AtBodyAt.at {P : WProg World} {g : Nat} {s : MachEv.State World} {σs : State World} (h : AtBodyAt P g s σs) :
+    AtBody P g s := by
+  obtain ⟨hg, eC, pin, c, cm, ma, pw, pi, ci, ar0, w0, y, psT, lits, tr, i, h⟩ := h
+  exact ⟨hg, eC, pin, c, cm, ma, pw, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, h⟩
+
+/-- **At a position of a followed run outside the cold stubs and the resolvers' calls** the walk's invariant holds, and
+of the same source state `Held`: what its frame holds of a caught exception is what the machine has pending. Or the run
+is at an op of a propagation code. -/
+theorem here_held {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
     {τ : Traj (edgeW P mabi) s0} {n j : Nat} (hin : InLen τ.len n) (hj : j ≤ n)
     (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n) (nS : ¬ InStub P τ.st j)
-    (nW : ¬ InWindow P τ.st j) : (∃ g, AtBody P g (τ.st j)) ∨ OnProp P (τ.st j) := by
+    (nW : ¬ InWindow P τ.st j) :
+    (∃ g σs, AtBodyAt P g (τ.st j) σs ∧ Held P.arch mabi P.prog P.code σs (τ.st j)) ∨ OnProp P (τ.st j) := by
   obtain ⟨_, _, _, _, init, -⟩ := b.boot
   obtain ⟨F, hF, owes, -⟩ := H
   obtain ⟨k, hk, hb, no⟩ := last_boundary (b_zero hF) j
   have hkn : k ≤ n := hk.trans hj
   rcases walkB_followed F hF S.facts (len_of S.trace) (lastNoCall_of S.trace)
       (fun _ _ _ _ h => by rw [S.unw] at h; exact h) (hin.le hkn) (run k hkn) hb with
-    ⟨g, pin, ci, y, hw⟩ | ⟨hp, hn⟩
-  · obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, trav, hA, ht, hlt, hT, hr, fa, hbk⟩ := id hw
+    ⟨σs, ⟨g, pin, ci, y, hw⟩, hd⟩ | ⟨hp, hn⟩
+  · obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, trav, hA, ht, hlt, hT, hr, fa, hbk⟩ := id hw
     have np : ¬ InProp P τ.st k := by
       have h : ¬ F.U k := trav.2.2
       rw [hF.prop] at h
       exact not_inProp_of h
-    obtain ⟨hbn, -⟩ := body_between S.prod init.2.2.1 init.2.1 S.thunk (S.fn g hg).table hg (S.facts g hg)
-      (hin.le hj) no nS nW np (owes.moved k hkn hb g pin ci y hw) hk hbk (owes.notEdge k hkn hb g pin ci y hw)
-    exact .inl ⟨g, hg, eC, pin, _, _, _, _, σs, pi, ci, ar0, w0, y, psT, lits, tr, i, hbn, hA, ht, hlt, hT, hr, fa⟩
+    obtain ⟨⟨q, e⟩, hbn, -⟩ := body_between S.prod init.2.2.1 init.2.1 S.thunk (S.fn g hg).table hg (S.facts g hg)
+      (hin.le hj) no nS nW np (owes.moved k hkn hb g pin ci y hw.on) hk hbk
+      (owes.notEdge k hkn hb g pin ci y hw.on)
+    refine .inl ⟨g, σs, ⟨hg, eC, pin, _, _, _, _, pi, ci, ar0, w0, y, psT, lits, tr, i, hbn, hA, ht, hlt, hT, hr, fa⟩,
+      hd.mach fun ex h => ?_⟩
+    -- the pc is not read by `ExcOf`
+    rw [e]
+    exact h
   · rcases Nat.lt_or_ge k j with h | h
     · exact (no (k + 1) (by omega) h (hn (hin.le (by omega)))).elim
     · obtain rfl : k = j := by omega
       exact .inr hp
+
+/-- `here_held` without the exception. -/
+theorem here_followed {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)
+    {τ : Traj (edgeW P mabi) s0} {n j : Nat} (hin : InLen τ.len n) (hj : j ≤ n)
+    (run : ∀ k, k ≤ n → (τ.st k).outcome = .running) (H : FollowedTo σ0 τ n) (nS : ¬ InStub P τ.st j)
+    (nW : ¬ InWindow P τ.st j) : (∃ g, AtBody P g (τ.st j)) ∨ OnProp P (τ.st j) :=
+  (here_held b S hin hj run H nS nW).imp_left fun ⟨g, _, h, _⟩ => ⟨g, h.at⟩
 
 /-- **HEAP-BUMP-8 at a local step from a running state of a followed run.** `stub`: inside a cold stub (T6, G7). -/
 theorem moves_local {cert : MachRel.Cert} (b : Boot P mabi cert s0 σ0) (S : ProgStat P mabi row sigs)

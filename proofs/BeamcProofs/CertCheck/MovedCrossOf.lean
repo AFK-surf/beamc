@@ -92,7 +92,7 @@ theorem movedInv_close {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {ent
   obtain ⟨M, hM, -⟩ := hc.hm.mem
   obtain ⟨Ew, hEw, vw', -⟩ := epochAt_of hc srt bm rb fF pv' hep' vs
     ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩ al'
-    (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old (by rw [view']; exact vw) memAt' hM hnames.2 top rc
+    (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old (by rw [view']; exact vw) memAt' hM hnames.2.1 top rc
   have hM0 : ma y.2.1.epoch.val = some M := by rw [← ema, ← hep]; exact hM
   rw [hep] at hEw
   rw [em]
@@ -432,15 +432,15 @@ theorem movedCross_bifcmp (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr'
 
 /-- **A register the write loop does not write keeps its node** (`finish_barrier`). -/
 theorem loop2_kept {ws : alloc.vec.Vec opt_verify.seg.Write} {ar0 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {st0 st3 : certcheck_mach.MState} {ok2 : Bool} (hs : Sorted st0.regs.val)
-    (h : certcheck_mach.finish_barrier_loop2 ar0 st0 ws true 0#usize = ok (ar2, st3, ok2)) {r x : Nat}
+    {st0 st3 : certcheck_mach.MState} (hs : Sorted st0.regs.val)
+    (h : certcheck_mach.finish_barrier_loop2 ar0 st0 ws true 0#usize = ok (ar2, st3)) {r x : Nat}
     (hold : RegHolds st0 r x) (nw : ∀ w ∈ ws.val, ∀ q, w.loc = .Reg q → r ≠ q.val) : RegHolds st3 r x := by
   unfold certcheck_mach.finish_barrier_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success
-    (fun (x : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × Bool × Usize) =>
-      certcheck_mach.finish_barrier_loop2.body ws x.1 x.2.1 x.2.2.1 x.2.2.2)
-    (fun y => Sorted y.2.1.regs.val ∧ RegHolds y.2.1 r x) (fun y => RegHolds y.2.1 r x) ?_ ?_ _ _ ⟨hs, hold⟩ h
-  · rintro ⟨a, s, o, j⟩ ⟨a', s', o', j'⟩ ⟨srt, I⟩ step
+    (fun (x : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × Usize) =>
+      certcheck_mach.finish_barrier_loop2.body ws true x.1 x.2.1 x.2.2)
+    (fun y => Sorted y.2.1.regs.val ∧ RegHolds y.2.1 r x) (fun y => RegHolds y.2 r x) ?_ ?_ _ _ ⟨hs, hold⟩ h
+  · rintro ⟨a, s, j⟩ ⟨a', s', j'⟩ ⟨srt, I⟩ step
     try dsimp only at srt I ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
     try dsimp only at step
@@ -449,40 +449,32 @@ theorem loop2_kept {ws : alloc.vec.Vec opt_verify.seg.Write} {ar0 ar2 : BeamcCor
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨hwl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hw
         obtain ⟨⟨ar3, v⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨st4, ok4⟩, hst, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨st4, hst, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨j4, -, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+        obtain ⟨rfl, rfl, rfl⟩ := e
         cases hloc : ws.val[j.val].loc with
         | Reg q =>
           rw [hloc] at hst
           try dsimp only at hst
-          obtain ⟨st2, hrs, hst⟩ := (bind_eq_ok _ _ _).mp hst
-          have e := Result.ok_injective hst
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl⟩ := e
-          obtain ⟨srt2, -, iff2⟩ := BeamcProofs.CertCheck.RegFile.reg_set_spec srt hrs
+          obtain ⟨srt2, -, iff2⟩ := BeamcProofs.CertCheck.RegFile.reg_set_spec srt hst
           exact ⟨srt2, (iff2 _ _).mpr (.inr ⟨nw _ (List.getElem_mem hwl) q hloc, I⟩)⟩
         | Mem a wd =>
           rw [hloc] at hst
           try dsimp only at hst
-          have e := Result.ok_injective hst
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl⟩ := e
+          cases Result.ok_injective hst
           exact ⟨srt, I⟩
         | Flags =>
           rw [hloc] at hst
           try dsimp only at hst
-          have e := Result.ok_injective hst
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl⟩ := e
+          cases Result.ok_injective hst
           exact ⟨srt, I⟩
       · have e := Result.ok_injective step
         simp at e
     · have e := Result.ok_injective step
       simp at e
-  · rintro ⟨a, s, o, j⟩ ⟨a', s', o'⟩ ⟨srt, I⟩ step
+  · rintro ⟨a, s, j⟩ ⟨a', s'⟩ ⟨srt, I⟩ step
     try dsimp only at srt I ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
     try dsimp only at step
@@ -490,17 +482,17 @@ theorem loop2_kept {ws : alloc.vec.Vec opt_verify.seg.Write} {ar0 ar2 : BeamcCor
     · (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨ar3, v⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨st4, ok4⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨st4, -, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨j4, -, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp at e
       · have e := Result.ok_injective step
         simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl⟩ := e
+        obtain ⟨rfl, rfl⟩ := e
         exact I
     · have e := Result.ok_injective step
       simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl⟩ := e
+      obtain ⟨rfl, rfl⟩ := e
       exact I
 
 set_option maxHeartbeats 1000000 in

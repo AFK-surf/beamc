@@ -53,6 +53,8 @@ def abiTableRowV0 (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Na
   | .rt .RecvRemove =>
     { osBodyRow false false [] (fun _ => 0) .recvRemove with mayExhaust := false }
   | .rt .RecvWait => { osBodyRow true true [] (fun _ => 0) .recvWait with resumes := .poll }
+  -- R-RT-GetException / R-RT-ReRaise: a new row.
+  | .rt .Prim => osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .prim
   | _ => unmodeledRow
 
 /-- **Every row is unchanged.** -/

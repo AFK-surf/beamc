@@ -145,12 +145,15 @@ fn every_event_is_recorded() {
 }
 
 /// [`observe`], but for new atoms that are the runtime's own words: it makes each when it first needs it
-/// (the names of the builtins together, with the table of them), where OTP has them from the start. Only
+/// (the names of the builtins together, with the table of them), where OTP has them from the start
+/// (but for the mark of a raw trace, which OTP has not). Only
 /// what asks whether an atom is there, or how many there are, tells, and none of it is admitted. Any other new atom
 /// counts.
 fn observe_naming<R>(p: &mut Process, f: impl FnOnce(&mut Process) -> R) -> (R, Seen) {
-    const OWN_WORDS: [&str; 11] =
-        ["badsig", "-fun-", "apply", "erl_erts_errors", "error_info", "infinity", "line", "module", "noproc", "process", "DOWN"];
+    const OWN_WORDS: [&str; 12] = [
+        "badsig", "-fun-", "apply", "erl_erts_errors", "error_info", "infinity", "line", "module", "noproc", "process", "DOWN",
+        "$beamrt_raw_stacktrace",
+    ];
     let before = crate::atom::count();
     let (result, mut seen) = observe(p, f);
     let own = |id| {
@@ -323,6 +326,50 @@ fn raise_does_nothing_else() {
             assert_eq!(quiet(p, "Raise", beamrt_raise_thunk as *const (), [class, reason.0, 0], &[], &[]), abi::TERM_THE_NON_VALUE);
             assert_eq!(quiet(p, "Raise", beamrt_raise_thunk as *const (), [0, 0, 0], &[], &[]), abi::TERM_THE_NON_VALUE);
             assert_eq!(raised(p), (class, "{ok,1}".into()));
+        }
+    });
+}
+
+/// `RowSem.prim`: `GetException` gives the pending exception as terms, and `ReRaise` makes it pending again with
+/// the class its raw trace carries and with the reason given: for a trace of few addresses, of so many that they
+/// are an off-heap binary, with the frame of a builtin, and for a list given to `erlang:raise/3`.
+#[test]
+fn handler_primitives_do_nothing_else() {
+    in_a_process_alone("rt_calls::tests::handler_primitives_do_nothing_else", |p| {
+        // `TableHeader`, then the `PrimTableEntry` of `GetException` and of `ReRaise`.
+        static TABLE: [u32; 10] = [2, 0, 18, 0, 0, 0, 22, 0, 0, 0];
+        crate::prim::set_prim_table(TABLE.as_ptr() as usize);
+        let other = furnish(p);
+        signals_waiting(p, other);
+        let prim = beamrt_prim_thunk as *const ();
+        let name = |class| match class {
+            abi::EXC_ERROR => "error",
+            abi::EXC_EXIT => "exit",
+            _ => "throw",
+        };
+        for class in [abi::EXC_ERROR, abi::EXC_EXIT, abi::EXC_THROW] {
+            for (addresses, trace) in [(0, "none"), (1, "none"), (8, "none"), (9, "none"), (64, "none"), (3, "frame"), (0, "list")] {
+                let reason = heap::make_tuple(p, &[Eterm::OK, Eterm::small(1)]);
+                let frame = match trace {
+                    "frame" => heap::make_tuple(p, &[crate::atom!("erlang"), crate::atom!("exit"), Eterm::small(1), Eterm::NIL]),
+                    "list" => heap::make_list(p, &[Eterm::OK]),
+                    _ => Eterm::NIL,
+                };
+                let shown = show(frame);
+                (p.ctx.exc_class, p.ctx.exc_reason, p.ctx.exc_trace) = (class, reason.0, frame.0);
+                p.raw_trace = (1..=addresses).map(|i| 0x1000 * i).collect();
+                let addresses = p.raw_trace.clone();
+                assert_eq!(quiet(p, "Prim", prim, [0, 0, 0], &[], &[]), 1);
+                assert_eq!(p.ctx.exc_class, abi::EXC_NONE);
+                assert_eq!((show(p.x(0)), show(p.x(1))), (name(class).into(), "{ok,1}".into()));
+                p.raw_trace.clear();
+                p.ctx.exc_trace = Eterm::NIL.0;
+                p.set_x(0, p.x(2));
+                p.set_x(1, Eterm::small(5));
+                assert_eq!(quiet(p, "Prim", prim, [1, 2, 0], &[], &[]), 0);
+                assert_eq!((&p.raw_trace, show(Eterm(p.ctx.exc_trace))), (&addresses, shown));
+                assert_eq!(raised(p), (class, "5".into()));
+            }
         }
     });
 }
@@ -1815,7 +1862,7 @@ fn an_exit_taken_in_a_call_ends_the_process_there() {
         p.dict.put(Eterm::OK, list);
         assert!(p.gc_wanted() && p.pending_exit.is_none());
     }
-    let cases: [(&str, Body); 12] = [
+    let cases: [(&str, Body); 13] = [
         ("Yield", |p| {
             kill(p);
             call(p, beamrt_yield_thunk as *const (), [0; 3]);
@@ -1871,6 +1918,13 @@ fn an_exit_taken_in_a_call_ends_the_process_there() {
             too_large(p);
             let key = direct_key("erlang", "monotonic_time", 1).unwrap();
             call(p, beamrt_call_bif_direct as *const (), [key, crate::atom!("second").0, 0]);
+        }),
+        ("Prim, heap", |p| {
+            // A primitive table (`TableHeader`, one `PrimTableEntry`) whose descriptor 0 is `GetException`.
+            static TABLE: [u32; 6] = [1, 0, 18, 0, 0, 0];
+            crate::prim::set_prim_table(TABLE.as_ptr() as usize);
+            too_large(p);
+            call(p, beamrt_prim_thunk as *const (), [0, 0, 0]);
         }),
         ("Yield, heap", |p| {
             too_large(p);

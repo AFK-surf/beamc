@@ -609,7 +609,7 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MS
 
 /-- **ALIVE-LIVE at a collecting barrier**: the new epoch's alive value nodes are in `BarLive`, the live
 set after it, at the boundary's base `(arB, stB)`. `resHeld` is BAR-RES-HELD
-(`BarrierSorted.results_held''`), `valsVal` BAR-TERMS-FRESH (`PendFreeStart.valsVal_at`); `old` and `ai` as in `aliveVal_gc`. -/
+(`BarrierSorted.results_has''`), `valsVal` BAR-TERMS-FRESH (`PendFreeStart.valsVal_at`); `old` and `ai` as in `aliveVal_gc`. -/
 theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar ar2 : Arena}
     {st st2 : MState} {ps ps1 : certcheck_mach.path_check.P} {cur cur2 cur3 : certcheck_mach.Cursor}
     {step op imm args}
@@ -627,16 +627,16 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
       MachTree (wArena arB) ad.val ∧ isFlagsLeaf ((wArena arB)[ad.val]?) = false)
     (hc : Coh Zn R arB stB E ρ φ) (nt : UnbLane arB stB E)
     (valsVal : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k))
-    (resHeld : ∀ y ∈ res.val, ∃ e ∈ st2.regs.val, e.2 = y)
+    (resHeld : ∀ y ∈ res.val, ∃ p, BarPlace.Has (wArena arB) st2 p y.val)
     (pre : ar.nodes.val <+: ar2.nodes.val) (ai : AliveIn ar ps st.epoch)
     (old : ∀ u, AliveVal ar ps st.epoch u → E.live u) :
     ∀ u, AliveVal ar2 ps1 st2.epoch u → BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ u := by
   obtain ⟨nw, prev, hp, hnw, hal⟩ := barrier_table h hcol bp
-  obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, wlen, wall, -⟩ := run
+  obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, wlen, wall, -, -, -, mr⟩ := run
   obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, -, -, hcar0, g12, hlen, hreg, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
-  obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
+  obtain ⟨fg2, est3, -, -, hregs⟩ := wi
   have noA : arA.overflow = false := by
     cases ho : arA.overflow
     · rfl
@@ -645,7 +645,7 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     cases ho : arB.overflow
     · rfl
     · rw [g12.2.1 ho] at noA; cases noA
-  have mem' : st2.mem = c := by rw [est', est3]
+  have mem' : st2.mem.val = c.val ++ FinishBarrier.memWrites ws.val := by rw [est']; exact mr.mem
   have ub' : st2.unboxed = stB.unboxed := by rw [est', est3, est2, hstA]
   have regs' : st2.regs = st3.regs := by rw [est']
   have old_at : ∀ {i : Nat} {k : U32}, ar2.nodes.val[i]? = some (.Val k) →
@@ -673,16 +673,20 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
       · have hj' : j < stp.writes.val.length := by rw [← wlen]; exact hj
         have hm := (wall j hj hj').2.2 hne
         rw [← (UScalar.eq_of_val_eq hy : e.2 = ws.val[j].val)] at hm
-        exact .inr ⟨e, he, hm, rfl, kk, wVal hkB⟩
+        exact .inr ⟨_, BarPlace.Has.of_reg he, ⟨_, hm, rfl⟩, kk, wVal hkB⟩
       · have h1 := (List.getElem?_eq_some_iff.mp hkB).1
         have h2 := g12.1.length_le
         omega
       · rw [no] at ho; cases ho
     · rw [mem'] at he
-      exact .inl (carry_gcLive hc noB s8 slotTree (hcar e he) hkB hl)
-  · -- a result: a paired `Val`, held by a register
+      rcases List.mem_append.mp he with he | he
+      · exact .inl (carry_gcLive hc noB s8 slotTree (hcar e he) hkB hl)
+      · have hm := (mr.vals e he).2.2
+        obtain ⟨p, hp⟩ := resHeld e.2.2 (by simpa [BeamcProofs.Ssa.deref_val] using hm)
+        exact .inr ⟨p, hp, ⟨_, hm, rfl⟩, kk, wVal hkB⟩
+  · -- a result: a paired `Val`, held at a place
     have hx' : x ∈ res.val := by simpa [BeamcProofs.Ssa.deref_val] using hx
-    obtain ⟨e, he, rfl⟩ := resHeld x hx'
+    obtain ⟨p, hp⟩ := resHeld x hx'
     -- a value node among the results is a `Val` leaf
     have pB : arR.nodes.val <+: arB.nodes.val := ch.1.1.1
     have pR : arR.nodes.val <+: ar2.nodes.val := (pB.trans g12.1).trans fg2.1
@@ -690,9 +694,9 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
       cases ho : arR.overflow
       · rfl
       · rw [ch.1.1.2 ho] at noB; cases noB
-    obtain ⟨kk, hkk⟩ : ∃ kk, ar2.nodes.val[e.2.val]? = some (.Val kk) := by
+    obtain ⟨kk, hkk⟩ : ∃ kk, ar2.nodes.val[x.val]? = some (.Val kk) := by
       obtain ⟨p0, -, fr, mem⟩ := bp.2.1
-      rcases mem e.2 hx' with hm | hnew
+      rcases mem x hx' with hm | hnew
       · obtain ⟨kk, hk⟩ := valsVal _ hm
         exact ⟨kk, prefix_getElem? (p0.trans pR) hk⟩
       · obtain ⟨lo, hi⟩ := hnew noR
@@ -701,6 +705,6 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
         rw [hf] at hn
         rw [BeamcProofs.CertCheck.SegStep.wArena_plain hn (by simp [decodeLeaf])] at hv
         simp [ofExtracted, isValueNode] at hv
-    exact .inr ⟨e, he, hx, rfl, kk, wVal (old_at hkk)⟩
+    exact .inr ⟨p, hp, ⟨_, hx, rfl⟩, kk, wVal (old_at hkk)⟩
 
 end BeamcProofs.CertCheck.AliveCollect

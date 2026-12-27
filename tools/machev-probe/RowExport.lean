@@ -31,7 +31,7 @@ def sfSem : RowSem → String
   | .applyMfa _ _ => "applyMfa" | .grow => "grow" | .makeFun => "makeFun" | .applyFun _ => "applyFun"
   | .gcAlloc => "gcAlloc" | .termCmp => "termCmp" | .arith _ => "arith"
   | .recvPeek => "recvPeek" | .recvNext => "recvNext" | .recvRemove => "recvRemove"
-  | .recvWait => "recvWait" | .send => "send"
+  | .recvWait => "recvWait" | .send => "send" | .prim => "prim"
   | .unmodeled => "unmodeled"
 
 def sfRes : Resume → String | .next => "next" | .restart => "restart" | .poll => "poll"
@@ -58,7 +58,9 @@ def sfJson (arch : Arch) (rmw : Bool) (fr : String) : String :=
     ("rt.MakeFun", (sfTbl arch).row (.rt .MakeFun)), ("rt.ApplyFun", (sfTbl arch).row (.rt .ApplyFun)),
     ("rt.GcAlloc", (sfTbl arch).row (.rt .GcAlloc)), ("rt.BifCmp", (sfTbl arch).row (.rt .BifCmp))]
   -- the entries check.py holds to C1 / C2 / C4 / C5 only (their own clauses are C26 and C34)
-  let others := [("rt.ApplyMfa", (sfTbl arch).row (.rt .ApplyMfa)), ("rt.Send", (sfTbl arch).row (.rt .Send)),
+  -- `rt.Prim` on x86-64 only: aprobe.py does not tell the primitives apart
+  let others := (if arch.raPush = 0 then [] else [("rt.Prim", (sfTbl arch).row (.rt .Prim))]) ++
+    [("rt.ApplyMfa", (sfTbl arch).row (.rt .ApplyMfa)), ("rt.Send", (sfTbl arch).row (.rt .Send)),
     ("rt.RecvPeek", (sfTbl arch).row (.rt .RecvPeek)), ("rt.RecvNext", (sfTbl arch).row (.thunk .recvNext)),
     ("rt.RecvRemove", (sfTbl arch).row (.rt .RecvRemove)), ("rt.RecvWait", (sfTbl arch).row (.rt .RecvWait))]
   let offs := (sfFields abiReal).map (fun p => sfQ p.1 ++ ": " ++ toString (abiReal.ctxOff p.2))

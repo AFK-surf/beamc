@@ -177,6 +177,7 @@ structure certcheck_mach.MState where
   stack_hi : Std.I64
   terms : alloc.vec.Vec Std.U32
   unboxed : alloc.vec.Vec Bool
+  raw : alloc.vec.Vec Bool
   tags : alloc.vec.Vec (Std.U32 × Std.U64)
   sizes : alloc.vec.Vec (Std.U32 × Std.I64)
   heap_reg : Std.U32
@@ -297,6 +298,7 @@ structure certcheck_mach.Cursor where
 @[discriminant isize]
 inductive mach_verify.linear.table.PrimResult where
 | Query : mach_verify.linear.table.PrimResult
+| XRegs : Std.U32 → mach_verify.linear.table.PrimResult
 
 /-- [beamc_core::mach_verify::linear::table::AdmittedPrim]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'

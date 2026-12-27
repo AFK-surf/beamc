@@ -1,6 +1,6 @@
 import BeamcProofs.RouteB.Checker.RunStep
 import BeamcProofs.RouteB.Checker.RunInd
-import BeamcProofs.RouteB.Checker.RunProbe
+import BeamcProofs.RouteB.Checker.ExcField
 import BeamcProofs.RouteB.Checker.CutGuardOf
 import BeamcProofs.RouteB.Checker.HeapRun
 import BeamcProofs.Sim.MachEvXShiftReal
@@ -50,12 +50,15 @@ structure StoreFacts (prog : Prog) (dep : Nat → Nat → Bool) (s : MachEv.Stat
     s.stackTop.toNat ≤ (a + BitVec.ofNat 64 i).toNat
   limit : ∀ i < 8, ∀ j < 8,
     a + BitVec.ofNat 64 i ≠ s.proc.ctxAddr + 16#64 + BitVec.ofNat 64 j
+  /-- No byte of the pending exception's words. -/
+  exc : ∀ f, ExcField.IsExc f → ∀ i < 8, ∀ j < 8,
+    a + BitVec.ofNat 64 i ≠ s.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f) + BitVec.ofNat 64 j
 
 /-- **What the walk owes of a running state `s`, at its own op** (x86-64). -/
 structure WalkFacts (prog : Prog) (tbl : AbiTable World) (dep : Nat → Nat → Bool) (s : MachEv.State World) :
     Prop where
   /-- A `Store` through another register than SP writes only bytes that may be written, none in
-  `[entry slot, stackTop)` and none of the stack limit. -/
+  `[entry slot, stackTop)`, none of the stack limit and none of the exception words. -/
   store : OffSeparated abiReal prog s → BinsSeparated abiReal s → ∀ r b off,
     prog.opAt s.func s.m.pc = some (.Store r b off) → b.val ≠ 4 →
     StoreFacts prog dep s (s.m.addr b.val off)
@@ -195,11 +198,15 @@ theorem store_of {s : MachEv.State World} (cs : CodeStatic prog tbl dep fl)
     have esp : (s.m.regs b.val).toNat = (s.m.regs Arch.x86.spReg).toNat := by rw [hb]; rfl
     have e := addr_nonneg (m := s.m) (b := b) h0 (by omega)
     refine ⟨wordKeeps_stack I.ctxOut os bs (by omega) (by omega),
-      below_bytes (by omega) (by omega), fun i hi j hj he => ?_⟩
-    have o := (lim_bytes I.ctxOut j hj).2
-    rw [← he, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) (by omega),
-      Nat.mod_eq_of_lt (by omega)] at o
-    omega
+      below_bytes (by omega) (by omega), fun i hi j hj he => ?_, fun f hf i hi j hj he => ?_⟩
+    · have o := (lim_bytes I.ctxOut j hj).2
+      rw [← he, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) (by omega),
+        Nat.mod_eq_of_lt (by omega)] at o
+      omega
+    · have o := (ExcField.exc_bytes I.ctxOut hf j hj).2
+      rw [← he, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) (by omega),
+        Nat.mod_eq_of_lt (by omega)] at o
+      omega
   · exact w r b off hop hb
 
 /-- **`store_of` from the walk's facts.** -/

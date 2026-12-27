@@ -693,7 +693,7 @@ theorem progLamSyms_image : ProgOfImage Arch.x86 objF0Lam (litsOf objF0Lam.lambd
     progLamSyms tblLam :=
   let h := progLam_image
   ⟨h.table, h.stackRoots, h.frameSize, h.csrMask, h.walked, h.atomName, h.atomCount, h.bifFirst,
-    h.literals, h.entryRet, h.funcCount, h.funcAt, h.modAtom, h.funIndexAt, h.bifOfKey, h.xret⟩
+    h.literals, h.entryRet, h.funcCount, h.funcAt, h.modAtom, h.funIndexAt, h.primOf, h.bifOfKey, h.xret⟩
 
 /-- **`makeFunLink_of_image` is not vacuous (R10)**: function 2 of `objF0Lam`, the lambda `(31, 0)` of no
 argument and one capture at x-entry 368, is linked. The object's lambda row is made up. -/
