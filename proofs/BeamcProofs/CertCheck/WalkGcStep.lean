@@ -186,9 +186,12 @@ def GcMachPin (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv h
 leave their words alone (`GcMachAt.toK`): a node the states name is GC-stable (reaching no `Term`
 value), a value node (not in `K`), a `Fresh` or an entry word. -/
 def PendOK (K : Nat → Prop) (lits : certcheck_word.Lits) (ar1 : Arena) (st1 st' : MState) : Prop :=
-  ∀ y, K y → (∃ k, ar1.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∧
-    ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st1 y ∧ ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st' y ∧
-    ∀ p ∈ lits.v.val, ¬ Reaches (wArena ar1) p.1.val y
+  ∀ y, K y →
+    ((∃ k, ar1.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∨
+      ∃ j, ar1.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j)) ∧
+    ((∃ k, ar1.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) →
+      ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st1 y ∧ ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st' y ∧
+      ∀ p ∈ lits.v.val, ¬ Reaches (wArena ar1) p.1.val y)
 
 /-- **`P'` does not depend on the pending results `K` being live**: dropping them from the live set
 keeps it. `GcMachAt.toK` drops them (a pending `Term` result keeps its old word, which the new view
@@ -250,7 +253,21 @@ theorem GcMachAt.toK {K : Nat → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Z
   let fv2 : Nat → BitVec 64 := fun y => if K y then ρ y else fv y
   let live2 : Nat → Prop := fun y =>
     live' y ∧ (K y → ∃ w, (wArena ar1)[y]? = some w ∧ unbVal (ubS st1) w = true)
-  have nK : ∀ x, StateNode st' x → ¬ K x := fun x hx hk => (pk x hk).2.2.1 (.inl hx)
+  have fv2_eq_fv : ∀ x, StateNode st' x → fv2 x = fv x := by
+    intro x hx
+    by_cases hk : K x
+    · rcases (pk x hk).1 with hv | ⟨j, hj⟩
+      · exact absurd (.inl hx) ((pk x hk).2 hv).2.1
+      · rw [fvK hk, hfv x (.Fresh j) (BeamcProofs.CertCheck.SegStep.wArena_plain hj (by simp [decodeLeaf])) rfl]
+    · exact fvn hk
+  have nKV : ∀ x, StateNode st' x → ∀ w, (wArena ar2)[x]? = some w → isValueNode w = true → ¬ K x := by
+    intro x hx w hw hv hk
+    rcases (pk x hk).1 with hval' | ⟨j, hj⟩
+    · exact ((pk x hk).2 hval').2.1 (.inl hx)
+    · have hj' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj
+      have hjw : (wArena ar2)[x]? = some (.Fresh j) :=
+        BeamcProofs.CertCheck.SegStep.wArena_plain hj' (by simp [decodeLeaf])
+      rw [hjw] at hw; cases hw; simp [isValueNode] at hv
   have fvK : ∀ {x}, K x → fv2 x = ρ x := fun h => if_pos h
   have fvn : ∀ {x}, ¬ K x → fv2 x = fv x := fun h => if_neg h
   have hfv2 : ∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv2 i = ρ i := by
@@ -275,13 +292,13 @@ theorem GcMachAt.toK {K : Nat → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Z
       rw [BeamcProofs.CertCheck.Extend.ρx_new wf (Nat.zero_le _),
         BeamcProofs.CertCheck.Extend.ρx_new wf (Nat.zero_le _), hw]
       rcases h with hv | ⟨k, rfl⟩ | ⟨k, rfl⟩
-      · have e := fvn (nK x hx)
+      · have e := fv2_eq_fv x hx
         cases w <;> first | exact e | (simp [isValueNode] at hv)
-      · exact fvn (nK x hx)
+      · exact fv2_eq_fv x hx
       · rfl
   refine ⟨E0, fv2, live2, fun y h => fvK h,
     ps E0 live' live2 (fun _ h => h.1) (fun _ h hk => ⟨h, fun k => absurd k hk⟩) hp', ag, ecm, ema, evn, opq, vw, hfv2, hub2, ?_, rKept, rImm,
-    ?_, rCsr, fun x hx w hw hv => ⟨liveV x hx w hw hv, fun h => absurd h (nK x hx)⟩,
+    ?_, rCsr, fun x hx w hw hv => ⟨liveV x hx w hw hv, fun h => absurd h (nKV x hx w hw hv)⟩,
     fun x hx hs y w r hw hu => ⟨unbLive x hx hs y w r hw hu, fun _ => ⟨w, hw, hu⟩⟩, memEnv, ?_, ?_,
     ?_, ?_⟩
   · rintro i w hw hv ⟨hl, hk⟩
@@ -293,7 +310,7 @@ theorem GcMachAt.toK {K : Nat → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Z
     · rw [fvn h]; exact h2
   · intro e he hx
     rw [rMoved e he hx]
-    exact (fvn (nK _ (.inl ⟨e, he, rfl⟩))).symm
+    exact (fv2_eq_fv _ (.inl ⟨e, he, rfl⟩)).symm
   · intro e he
     rw [ev _ (.inr (.inl ⟨e, he, .inl rfl⟩)), ev _ (.inr (.inl ⟨e, he, .inr rfl⟩))]
     exact mem e he
@@ -305,13 +322,25 @@ theorem GcMachAt.toK {K : Nat → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Z
   · intro p hp
     refine ⟨fun y r => ?_, (kept p hp).2⟩
     obtain ⟨w, hw, nl, hv, he⟩ := (kept p hp).1 y r
-    exact ⟨w, hw, nl, fun h => (fvn fun hk => (pk y hk).2.2.2 p hp r).trans (hv h), he⟩
+    refine ⟨w, hw, nl, fun h => (fvn fun hk => ?_).trans (hv h), he⟩
+    rcases (pk y hk).1 with hval' | ⟨j, hj⟩
+    · exact ((pk y hk).2 hval').2.2 p hp r
+    · have hjw : (wArena ar1)[y]? = some (.Fresh j) :=
+        BeamcProofs.CertCheck.SegStep.wArena_plain hj (by simp [decodeLeaf])
+      rw [hjw] at hw; cases hw; simp [isValueNode] at h
   · intro p hp T g no sm wfT y hy hv
     refine ⟨litsLive p hp T g no sm wfT y hy hv, fun hk => ?_⟩
     obtain ⟨w, hw, -⟩ := (kept p hp).1 _ .refl
-    exact absurd (BeamcProofs.CertCheck.LiveStep.Reaches.down (wArena_prefix (pre.trans g.1)) wfT
-      (List.getElem?_eq_some_iff.mp hw).1 hy)
-      ((pk y hk).2.2.2 p hp)
+    rcases (pk y hk).1 with hval' | ⟨j, hj⟩
+    · exact absurd (BeamcProofs.CertCheck.LiveStep.Reaches.down (wArena_prefix (pre.trans g.1)) wfT
+        (List.getElem?_eq_some_iff.mp hw).1 hy)
+        (((pk y hk).2 hval').2.2 p hp)
+    · have hj' := BeamcProofs.CertCheck.AddSound.prefix_getElem? (pre.trans g.1) hj
+      have hjw : (wArena T)[y]? = some (.Fresh j) :=
+        BeamcProofs.CertCheck.SegStep.wArena_plain hj' (by simp [decodeLeaf])
+      have := BeamcProofs.CertCheck.LiveStep.Reaches.down (wArena_prefix (pre.trans g.1)) wfT
+        (List.getElem?_eq_some_iff.mp hw).1 hy
+      rw [hjw] at hv; simp [isValueNode] at hv
 
 section classify
 

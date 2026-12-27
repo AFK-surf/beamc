@@ -222,7 +222,8 @@ theorem cohAtP_collect_keepPend {P : WEnv → Prop} (hP : FrameStable P) {R R' :
     (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P { E0 with live := live' })
     {pin : Nat → Option (BitVec 64)} (Pend : Nat → Prop) [DecidablePred Pend]
     (pn : ∀ y w, Pend y → pin y = some w → y < ar.nodes.val.length ∧ ρ y = w)
-    (pendVal : ∀ y, Pend y → ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k))
+    (pendVal : ∀ y, Pend y → (∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∨
+      ∃ j, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j))
     (pendKeep : ∀ y, Pend y → fv y = ρ y) :
     CohAtP P Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits (ar', st') := by
   refine cohAtP_collect_pin hP hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags
@@ -232,14 +233,20 @@ theorem cohAtP_collect_keepPend {P : WEnv → Prop} (hP : FrameStable P) {R R' :
   by_cases hpx : Pend x
   · rw [if_pos hpx] at hx
     obtain ⟨hl, hw⟩ := pn x w hpx hx
-    obtain ⟨k, hk⟩ := pendVal x hpx
-    have hk' : ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k) :=
-      BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk
-    refine ⟨lt_of_lt_of_le hl pre.length_le, ?_⟩
-    show ρx (wArena ar') 0 E0 ρ φ fv φ x = w
-    rw [ρx_new wf (Nat.zero_le _), BeamcProofs.CertCheck.SegStep.wArena_plain hk' (by simp [decodeLeaf])]
-    show fv x = w
-    rw [pendKeep x hpx, hw]
+    rcases pendVal x hpx with ⟨k, hk⟩ | ⟨j, hj⟩
+    · have hk' : ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k) :=
+        BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk
+      refine ⟨lt_of_lt_of_le hl pre.length_le, ?_⟩
+      show ρx (wArena ar') 0 E0 ρ φ fv φ x = w
+      rw [ρx_new wf (Nat.zero_le _), BeamcProofs.CertCheck.SegStep.wArena_plain hk' (by simp [decodeLeaf])]
+      show fv x = w
+      rw [pendKeep x hpx, hw]
+    · have hj' : ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j) :=
+        BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj
+      refine ⟨lt_of_lt_of_le hl pre.length_le, ?_⟩
+      show ρx (wArena ar') 0 E0 ρ φ fv φ x = w
+      rw [ρx_new wf (Nat.zero_le _), BeamcProofs.CertCheck.SegStep.wArena_plain hj' (by simp [decodeLeaf])]
+      exact hw
   · rw [if_neg hpx] at hx; cases hx
 
 /-- `cohAtP_collect` at `True`. -/

@@ -136,7 +136,8 @@ theorem pend_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar
     {ps : certcheck_mach.path_check.P} (fa : BeamcProofs.CertCheck.Walk.Facts arF)
     (ba : BeamcProofs.CertCheck.SubstState.Below (ar, st))
     {arH : Arena} (hom : BeamcProofs.CertCheck.HomesSp.HomesInv arH (ar, st)) (pf : PendFree ps lits (ar, st))
-    (pendVal : ∀ y, Pend ps y → ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) :
+    (pendVal : ∀ y, Pend ps y → (∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k)) ∨
+      ∃ j, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh j)) :
     BeamcProofs.CertCheck.WalkGcStep.PendOK (Pend ps) lits ar1 st1 st2 ∧ PendFree ps lits (arF, stF) := by
   have hom1 := (BeamcProofs.CertCheck.HomesSp.homesInv_gc out hom).1
   have c1 : Cov (fun i => ¬ Pend ps i) ar1 st1 := by
@@ -156,14 +157,16 @@ theorem pend_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar
     BeamcProofs.CertCheck.Walk.facts_back' (a := (ar1, st)) (b := (ar2, st)) g12 fa2
   have lr : LitsRL (fun i => ¬ Pend ps i) ar1 lits := fun p hp => (pf.2 p hp).mono g01
   refine ⟨fun y hy => ?_, cF, fun p hp => (lr p hp).mono (grows_trans g12 g2F)⟩
-  obtain ⟨k, hk⟩ := pendVal y hy
-  have hk1 := BeamcProofs.CertCheck.AddSound.prefix_getElem? g01.1 hk
-  have hv1 := BeamcProofs.CertCheck.PendFree.val_isValue hk1
-  have hv2 := BeamcProofs.CertCheck.PendFree.val_isValue
-    (BeamcProofs.CertCheck.AddSound.prefix_getElem? g12.1 hk1)
-  refine ⟨⟨k, hk1⟩, fun hs => ?_, fun hs => ?_, fun p hp hr => ?_⟩
-  · exact BeamcProofs.CertCheck.PendFree.reachL_here (c1 y hs) fa1.2.2.1 fa1.2.2.2.1 fa1.1 y .refl hv1 hy
-  · exact BeamcProofs.CertCheck.PendFree.reachL_here (c2 y hs) fa2.2.2.1 fa2.2.2.2.1 fa2.1 y .refl hv2 hy
-  · exact BeamcProofs.CertCheck.PendFree.reachL_here (lr p hp) fa1.2.2.1 fa1.2.2.2.1 fa1.1 y hr hv1 hy
+  rcases pendVal y hy with ⟨k, hk⟩ | ⟨j, hj⟩
+  · have hk1 := BeamcProofs.CertCheck.AddSound.prefix_getElem? g01.1 hk
+    have hv1 := BeamcProofs.CertCheck.PendFree.val_isValue hk1
+    have hv2 := BeamcProofs.CertCheck.PendFree.val_isValue
+      (BeamcProofs.CertCheck.AddSound.prefix_getElem? g12.1 hk1)
+    refine ⟨.inl ⟨k, hk1⟩, fun _ => ⟨fun hs => ?_, fun hs => ?_, fun p hp hr => ?_⟩⟩
+    · exact BeamcProofs.CertCheck.PendFree.reachL_here (c1 y hs) fa1.2.2.1 fa1.2.2.2.1 fa1.1 y .refl hv1 hy
+    · exact BeamcProofs.CertCheck.PendFree.reachL_here (c2 y hs) fa2.2.2.1 fa2.2.2.2.1 fa2.1 y .refl hv2 hy
+    · exact BeamcProofs.CertCheck.PendFree.reachL_here (lr p hp) fa1.2.2.1 fa1.2.2.2.1 fa1.1 y hr hv1 hy
+  · have hj1 := BeamcProofs.CertCheck.AddSound.prefix_getElem? g01.1 hj
+    exact ⟨.inr ⟨j, hj1⟩, fun ⟨_, hk1⟩ => by rw [hj1] at hk1; cases hk1⟩
 
 end BeamcProofs.CertCheck.PendCollect

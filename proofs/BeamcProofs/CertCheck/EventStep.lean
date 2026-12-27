@@ -220,7 +220,8 @@ theorem pend_gc_step (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice S
     {arH : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hom : BeamcProofs.CertCheck.HomesSp.HomesInv arH (y.1, y.2.1))
     (pf : PendFree psT psT.lits (y.1, y.2.1))
-    (pendVal : ∀ x, Pend psT x → ∃ v, y.1.nodes.val[x]? = some (.Val v)) :
+    (pendVal : ∀ x, Pend psT x → (∃ v, y.1.nodes.val[x]? = some (.Val v)) ∨
+      ∃ j, y.1.nodes.val[x]? = some (.Fresh j)) :
     (∀ saved ar1 st1 ar3 st3, BeamcProofs.CertCheck.ApplyGcSpec.GcOut R ps'.lits
       y.1 y.2.1 (alloc.vec.Vec.deref ro) (alloc.vec.Vec.deref ke) rm (sp != ssa_sym.sym.NONE) saved ar1 st1
       ar3 st3 ar st → BeamcProofs.CertCheck.WalkGcStep.PendOK (Pend ps') ps'.lits ar1 st1 st3) ∧
