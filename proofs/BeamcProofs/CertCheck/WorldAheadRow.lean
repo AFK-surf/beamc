@@ -1,13 +1,12 @@
 import BeamcProofs.CertCheck.WorldAhead
-import BeamcProofs.Spec.FetchCommute
 
 /-!
-# A runtime call keeps the machine some signal fetches ahead (CUT-WORLD-AHEAD; Front C)
+# A runtime call keeps the machine some messages ahead (CUT-WORLD-AHEAD; Front C)
 
 `Ahead.row`: one lemma for every row of the ABI table that does not move the mailbox itself. Such a row
 does its own effect, then fetches (`RowSat`'s arrivals): the fetched messages join `pending`. What its own
 effect did to the two worlds is `EffectAhead`: nothing on either side, or one builtin call on each side
-(`Runtime.FetchCommute`). `RowSem.holds_world` reads off the machine side of it.
+(`Runtime.Apart.builtin`). `RowSem.holds_world` reads off the machine side of it.
 
 Not covered: `Send` (its effect is neither of the two) and the receive rows. No admitted row is one.
 -/
@@ -114,35 +113,32 @@ structure EffectAhead (runtime : Runtime World) (commutes : Nat → Nat → Nat 
       σs'.process.world = (runtime.bifStep σs.process.world callerMod modAtom funAtom args).2.1 ∧
       w₁ = (runtime.bifStep w callerMod modAtom funAtom args).2.1
 
-theorem EffectAhead.fetches {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
-    {pid : EntityId} (fc : runtime.FetchCommute pid commutes) {σs σs' : State World} {w w₁ : World}
+theorem EffectAhead.apart {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
+    {pid : EntityId} {σs σs' : State World} {w w₁ : World}
     (e : EffectAhead runtime commutes σs σs' w w₁) {pending : List (Bool × FullVal)}
-    (f : runtime.Fetches pid σs.process.world pending none w) :
-    runtime.Fetches pid σs'.process.world pending none w₁ := by
+    (f : runtime.Apart pid commutes σs.process.world pending w) :
+    runtime.Apart pid commutes σs'.process.world pending w₁ := by
   rcases e.world with ⟨rfl, hs⟩ | ⟨callerMod, modAtom, funAtom, args, adm, hs, rfl⟩
   · rw [hs]; exact f
-  · rw [hs]; exact fc _ _ _ callerMod _ _ _ adm f
+  · rw [hs]; exact .builtin callerMod _ _ _ adm f
 
-/-- **A runtime call keeps the machine some fetches ahead**, for every row that does not move the mailbox
-itself. `own` is the row's own effect; the clause is taken at the calling process, the source's pid; `guard` is
+/-- **A runtime call keeps the machine some messages ahead**, for every row that does not move the mailbox
+itself. `own` is the row's own effect; `guard` is
 needed only by a row that touches the overflow buffer. -/
 theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Prog}
     {signals : Runtime World → World → EntityId → List (Bool × FullVal) → Option FullVal → World → Prop}
     (sig : ∀ {w pid msgs exit w'}, signals runtime w pid msgs exit w' → runtime.Fetches pid w msgs exit w')
-    {commutes : Nat → Nat → Nat → Prop} {σs σs' : State World}
-    (fc : runtime.FetchCommute σs.process.pid commutes)
-    {row : AbiRow} {σt σt' : MachEv.State World} {tr : Trace}
+    {σs σs' : State World} {row : AbiRow} {σt σt' : MachEv.State World} {tr : Trace}
     (ahead : Ahead runtime arch prog σs σt) (sat : RowSat arch abi prog runtime signals row σt tr σt')
     (plain : row.sem.ownsMailbox = false) (guard : row.TouchesBuf abi σt.m → XExtraSep abi prog σt)
     (alive : σt.proc.pendingExit = none)
     (own : ∀ w₁, RowSem.holds arch abi prog runtime row.sem σt tr w₁ σt' →
-      EffectAhead runtime commutes σs σs' σt.proc.world w₁) :
+      EffectAhead runtime prog.f0Adm σs σs' σt.proc.world w₁) :
     Ahead runtime arch prog σs' σt' := by
   obtain ⟨pid, pending, f, mbox⟩ := ahead
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, heap, w₁, holds, arr, ⟨pidT, -, exits⟩, -⟩ := sat
   have alive' := exits (fun h => by rw [h] at plain; cases plain) alive
   have eff := own w₁ holds
-  rw [pid] at fc
   -- The words the call kept.
   have keep : WordsKeep (heapView arch prog σt) (heapView arch prog σt') σt.proc.mailbox σt'.proc.mailbox := by
     split at heap
@@ -174,7 +170,7 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
       · rw [hm, List.drop_length, hc]; rfl
   obtain ⟨msgs, fm, new, ctl⟩ := arrived
   refine ⟨by rw [eff.pid, pidT, pid], pending ++ msgs, ?_, ?_⟩
-  · rw [pidT]; exact (eff.fetches fc f).trans fm
+  · rw [pidT]; exact fm.apart (eff.apart f)
   · rw [eff.mailbox, enqueueAll_append]
     exact mbox.arrive keep new ctl
 
@@ -182,7 +178,7 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
 
 /-- **The one builtin call `modAtom:funAtom/arity` a row made** from `s`: its arguments are the values of the words
 `argWord`, and it answered `outcome`, with the row's world `w₁` and trace `tr`. The gate ran it (`F0BifCall`): by
-name, or by an argument row, of which `fetch_commutes` is not claimed (`Runtime.F0FetchCommute`): that the name is
+name, or by an argument row, of which `fetch_commutes` is not claimed (`Runtime.F0FetchApart`): that the name is
 an `F0Builtin` is the call site's fact, from its checker. -/
 def BifCalled (arch : Arch) (prog : Prog) (runtime : Runtime World) (s : MachEv.State World) (tr : Trace)
     (w₁ : World) (argWord : Nat → BitVec 64) (modAtom funAtom arity : Nat) : Prop :=

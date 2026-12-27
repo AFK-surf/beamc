@@ -10,7 +10,7 @@ import BeamcProofs.Top.R10.CompiledData
 (`Top/General.lean`) puts on the runtime, and starts a process:
 
 * `LoadsImage`, every field, at the object's own signature table (`loadsImage_r10`);
-* `FetchCommuteAtBoot` (R-RT-FETCH-COMMUTE), the premise the strict headline does not take (`fetchCommute_r10`);
+* `FetchApartAtBoot` (R-RT-FETCH-APART), the premise the strict headline does not take (`fetchApart_r10`);
 * the call `r10:f(a)` meets `BootArgs`, and the model boots it at the object's entry (`r10_boots`).
 
 The object is one the strict certified build does not make: that build refuses the sample (checked by the test that
@@ -24,8 +24,8 @@ that `LoadsImage.thunkReturn` is not about an empty range.
   runtime entry. So `THUNK-RETURN` holds because the instance stops there, not because a runtime call returns, and
   nothing here is evidence that beamrt satisfies the premises (`META-RT`, `TCB-ORACLE`, `CUT-RT-EVIDENCE`).
   `Top/R10/CutObjectLive.lean` has a model of this object whose `ApplyMfaPacked` and `Yield` calls return.
-* Nothing arrives in the model's world, which has one state, so `FetchCommuteAtBoot` holds for that reason;
-  `Spec/FetchCommute.lean` has a runtime where a message does arrive.
+* Nothing arrives in the model's world, which has one state, so `FetchApartAtBoot` holds for that reason;
+  `Spec/FetchApart.lean` has a runtime where a message does arrive.
 * The two premises on the driver are not in `premises_r10`. `FixedModelCut` is satisfiable
   (`fixedModelCut_checkedDriverCut`), but that the extracted orchestration returns this object on `r10.beam`
   (`prod.driver raw .LinuxX86_64 witness = some objR10`) is not proved: that the bytes are the driver's is checked by
@@ -296,9 +296,9 @@ theorem loadsImage_r10 :
     litLoaded := litLoaded_r10
     lambdas := lambdaCode_r10.symm }
 
-/-- R-RT-FETCH-COMMUTE at every process the model boots. -/
-theorem fetchCommute_r10 : General.FetchCommuteAtBoot (obj := objR10) modelR10 :=
-  fun _ _ _ _ => Runtime.OneProcess.fetchCommute oneProcess_r10
+/-- R-RT-FETCH-APART at every process the model boots. -/
+theorem fetchApart_r10 : General.FetchApartAtBoot (obj := objR10) modelR10 :=
+  fun _ _ _ _ => Runtime.OneProcess.fetchApart oneProcess_r10
 
 /-- `r10:f(a)`: the atoms `r10`, `f` and `a` are 31, 32 and 35. -/
 def callF : BeamcProofs.Opt.FullPassSound.ExportedCall := ⟨31, 32, [.atom 35]⟩
@@ -317,9 +317,9 @@ theorem r10_boots : ∃ native, modelR10.boot objR10 callF process0 native :=
 driver writes for `r10.beam` with `--certified --cut-switch`, and a call the headline covers boots there. -/
 theorem premises_r10 :
     General.LoadsImageX86 (obj := objR10) modelR10 objR10.funs bootRetBV noLiterals ∧
-      General.FetchCommuteAtBoot (obj := objR10) modelR10 ∧
+      General.FetchApartAtBoot (obj := objR10) modelR10 ∧
       BootArgs objR10.funs callF.args process0 ∧
       ∃ native, modelR10.boot objR10 callF process0 native :=
-  ⟨loadsImage_r10, fetchCommute_r10, callF_covered, r10_boots⟩
+  ⟨loadsImage_r10, fetchApart_r10, callF_covered, r10_boots⟩
 
 end BeamcProofs.Top.R10.CutObject

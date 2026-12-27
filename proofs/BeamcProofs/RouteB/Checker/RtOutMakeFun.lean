@@ -417,8 +417,7 @@ theorem stack_makeFun {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R :
     exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc here.frames here.probe here'.probe
       here.heap.sep here.extra hcal next (by rw [sem]; rfl) sat site ka'
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
-    refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h)
-      (commutes := fun _ _ _ => False) (fun _ _ _ _ _ _ _ h _ => h.elim) ahead1 sat (by rw [sem]; rfl)
+    refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h) ahead1 sat (by rw [sem]; rfl)
       (fun _ => here.extra) np1 fun w₁ hh => ?_
     rw [sem] at hh
     exact effect_of_quiet pk hh.2.1

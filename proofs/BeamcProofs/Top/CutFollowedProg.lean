@@ -41,7 +41,7 @@ what every run from a boot state owes (`StubRun.runsOwe_of`, `StepsOwed.steps_ow
 
 Premises of the runtime and the loader (fields of `NativeModel.LoadsImage`): `loads`, `bifTable`, `interned`,
 `arrivals`, `lambdas`. `litSees` and `litPtr` are the run's own literal facts (`litSeesOfRun_of_cut`, `litPtrOfRun_of_cut`).
-R-RT-FETCH-COMMUTE (TCB-ORACLE), a law of the runtime stated at a process's pid, is not asked of every process
+R-RT-FETCH-APART (TCB-ORACLE), a law of the runtime stated at a process's pid, is not asked of every process
 a boot state can have: `followedProg_of`'s `FollowedProg` is of the processes it holds at (`Pr`).
 -/
 
@@ -187,7 +187,7 @@ variable {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach
   {rd : RunData} {row : MachEv.AbiRow} {ssigs : Sigs} {cert : MachRel.Cert} {names : List String}
 
 /-- **`FollowedProg.owes`** of an accepted program over any environment with the x86-64 instance's code, at the
-processes R-RT-FETCH-COMMUTE holds at. -/
+processes R-RT-FETCH-APART holds at. -/
 theorem owes_of
     (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, BeamcCore.CertCheck.opt_verify.VALID))
@@ -197,7 +197,7 @@ theorem owes_of
     (BK : BifKeys (wprog E p t mach'.functions.val.length D W rd))
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys (wprog E p t mach'.functions.val.length D W rd) unpack exportOf)
-    (BL : ∀ pid, E.runtime.F0FetchCommute pid names →
+    (BL : ∀ pid, E.runtime.F0FetchApart pid names →
       BifLink (wprog E p t mach'.functions.val.length D W rd) names pid)
     (MF : MakeFunOk (wprog E p t mach'.functions.val.length D W rd) abiReal)
     (AL : ApplyOk (wprog E p t mach'.functions.val.length D W rd) exportOf)
@@ -205,9 +205,9 @@ theorem owes_of
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
         s = .ApplyMfa) :
     ∀ s0 σ0, Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0 →
-      E.runtime.F0FetchCommute σ0.process.pid names →
+      E.runtime.F0FetchApart σ0.process.pid names →
       RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0 := by
-  intro s0 σ0 b commute
+  intro s0 σ0 b apart
   have st := progStruct_of_cut h
   obtain ⟨unpack', exportOf', htbl⟩ := L.tbl
   obtain ⟨dep, fl, cs⟩ := CodeStaticCut.codeStatic_of_cut (World := World) (unpack := unpack') (exportOf := exportOf') h
@@ -224,7 +224,7 @@ theorem owes_of
     (fun g hg => StubStatOf.stubStat_of st L A hg) (fun g hg => MoveStatOf.bifStat_of A hg cmp)
     (fun g hg => SegStatOf.segStat_of st L A hg) cs L.arch frame
     (fun g hg ci m cl hC n hop => CutCallers.raiseCode_of h L A U hg hC hop) so
-    (CutCallers.callersStat_of h L A U) (BL _ commute) BK K AL MF rt
+    (CutCallers.callersStat_of h L A U) (BL _ apart) BK K AL MF rt
 
 /-- **What the guard takes of a run from a boot state** (`CutGuardX86.WalkAt`, CUT-P-GUARD): the walk's facts at the
 running states, for every depth table with `CodeStatic`, and the landing value at every state. GUARD-PRE's runtime
@@ -294,8 +294,8 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     (lambdas : literals.lambda = obj.lambdaCode) :
     ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
       addrOf) runtime lowered (certCut st.low (lowOf st))
-      (fun process => runtime.F0FetchCommute process.pid link.names) P row sigs ∧
-      ∀ s0 σ0, Boot P abiReal (certCut st.low (lowOf st)) s0 σ0 → runtime.F0FetchCommute σ0.process.pid link.names →
+      (fun process => runtime.F0FetchApart process.pid link.names) P row sigs ∧
+      ∀ s0 σ0, Boot P abiReal (certCut st.low (lowOf st)) s0 σ0 → runtime.F0FetchApart σ0.process.pid link.names →
         WalkAt (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf) runtime
           s0 := by
   have cert : certified mode = true := CertMode.certified
@@ -379,7 +379,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .ApplyMfa :=
     fun g pc s sp h => by rcases rt g pc s sp h with h | h | h | h | h | h <;> simp [h]
   have F : FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
-      runtime lowered (certCut st.low (lowOf st)) (fun process => runtime.F0FetchCommute process.pid link.names)
+      runtime lowered (certCut st.low (lowOf st)) (fun process => runtime.F0FetchApart process.pid link.names)
       (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
           runtime lowered st addrOf) (lowOf st) (some st.funIndex) st.mach.functions.val.length D W
         (runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog))
@@ -400,12 +400,12 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         rw [(CutHeader.cut_header_of_cut h rfl).2.1] at hlt
         exact hlt
       owes := owes_of h L A U stat cmp BK K
-        (fun pid commute =>
-          BifLinkOf.bifLink_inst cs cert enc built loads (otpBifTableN_of_exact bifTable) interned arrivals
-            commute h A U)
+        (fun pid apart =>
+          BifLinkOf.bifLink_inst cs cert enc built loads (otpBifTableN_of_exact bifTable) interned
+            apart h A U)
         MF (fun _ _ _ _ => AL) rt7 }
-  exact ⟨_, _, _, F, fun s0 σ0 b commute =>
+  exact ⟨_, _, _, F, fun s0 σ0 b apart =>
     walk_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
-      addrOf).prog) L A stat F.ulens F.ulensNe F.bootX F.funcs BK K MF ML rt7 b (F.owes s0 σ0 b commute)⟩
+      addrOf).prog) L A stat F.ulens F.ulensNe F.bootX F.funcs BK K MF ML rt7 b (F.owes s0 σ0 b apart)⟩
 
 end BeamcProofs.Top.CutFollowedProg

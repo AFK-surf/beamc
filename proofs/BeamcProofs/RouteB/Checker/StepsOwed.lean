@@ -320,7 +320,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     ⟨(SS g hg).arch, (SS g hg).real, (SS g hg).hreg, (SS g hg).chk, (SS g hg).nw, (SS g hg).free,
       (SS g hg).keep, (SS g hg).logic, (SS g hg).csrs⟩
   have BL1 : RtOutRun.BifLink (selfProg τ) names σ0.process.pid :=
-    ⟨BL.atoms, BL.exports, BL.notApply, BL.fetch, BL.commute, BL.code, BL.res, BL.xret0⟩
+    ⟨BL.atoms, BL.exports, BL.notApply, BL.apart, BL.code, BL.res, BL.xret0⟩
   have pids : ∀ m, InLen τ.len m → (τ.st m).proc.pid = σ0.process.pid := fun m hin =>
     (PidRun.run_pid τ m hin).trans b.ahead.pid.symm
   have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg,

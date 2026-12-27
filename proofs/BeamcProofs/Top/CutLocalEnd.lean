@@ -11,7 +11,7 @@ the x-entry of a lambda: `spawn(fun () -> ... end)` names no export, only a clos
 capture count the object's lambda table (`Image.lambdaCode`) turns into a code address.
 
 `localStartsCut_all` is the CUT headline's conclusion for these starts, under the premises of `Stmt.endToEndCut`, and
-R-RT-FETCH-COMMUTE at the started process's pid (`LocalStartsRefine`; `FetchCommuteAtBoot` asks it only at the
+R-RT-FETCH-APART at the started process's pid (`LocalStartsRefine`; `FetchApartAtBoot` asks it only at the
 processes `model.boot` starts): the source program has the fun, and every native execution from its x-entry, with the arguments and
 then the captured values, refines the source from the fun's label. What such a start is (`LocalBoot`): the entry state
 beamrt builds (`ExportBoot.entered`, `META-LOAD`) at the lambda's address in place of an export's.
@@ -68,7 +68,7 @@ def LocalStartsRefine {obj : Image} (model : NativeModel (X86StOf obj.text obj.r
     (literals : ConstArea) (source : BeamToSsa.LiftGuard.SourceProgram) : Prop :=
   ∀ b : BootX86 World obj bootRet literals,
     ∀ mod index arity n args process native, LocalBoot b mod index arity n args process native →
-      model.runtime.F0FetchCommute process.pid model.link.names →
+      model.runtime.F0FetchApart process.pid model.link.names →
       ∃ entry, source.tables.funs mod index = some entry ∧ entry.signature = ⟨arity, n⟩ ∧
         (SafeFrom (BeamToSsa.LiftGuard.sourceStep model.runtime source) (State.initial ⟨mod, entry.pc⟩ process args) →
           NativeRefinesObs
@@ -86,14 +86,14 @@ variable {prod : Production} {raw : List (Slice Std.U8)} {wit : witness.ProgramW
 table gives. As `composeCut_all`, whose two hops it takes at this start. -/
 theorem backend_local (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
     (env : LoadsImageX86 model obj.funs bootRet literals) (agrees : DriverAgrees obj img)
-    (law : FetchCommuteAtBoot model) {lowered : FullSsa.Program}
+    (law : FetchApartAtBoot model) {lowered : FullSsa.Program}
     (built : programExt (lowOf st) (linkExternal model.link) (some st.funIndex) = some lowered)
     (b : BootX86 World obj bootRet literals) {mod index arity n g : Nat} {code : UInt64}
     (rows : LambdaRows st obj mod index arity n code g) {entry : LocalFunEntry}
     (at' : lowered.funs mod index = some entry) {args : List FullVal} (width : args.length = arity + n)
     {process : Process World} {native : EventState (X86StOf obj.text obj.relocs) World}
     (entered : b.entered code.toNat args process native.cpu) (world : native.world = process.world)
-    (commute : model.runtime.F0FetchCommute process.pid model.link.names)
+    (apart : model.runtime.F0FetchApart process.pid model.link.names)
     (safe : SafeFrom (FullSsa.step model.runtime lowered) (State.initial ⟨mod, entry.pc⟩ process args)) :
     (∃ sim : NativeSimulation
           (stripEdge (NativeEdge (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj))
@@ -130,7 +130,7 @@ theorem backend_local (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
     intro s0 mb
     have owed := walk s0 (State.initial ⟨mod, entry.pc⟩ process args)
       (CutFollowBoot.boot_of_machBoot F.arch F.prog mb (by rw [F.runtime]; exact wired s0 mb)
-        (by rw [F.runtime, F.code]; exact safe)) commute
+        (by rw [F.runtime, F.code]; exact safe)) apart
     obtain ⟨_, _, _, cs, -, -⟩ := run
     exact guardRuns_instX86 cs certified_cutMode cutSwitch_cutMode enc.layout enc.text enc.stackMaps enc.agrees
       enc.landing enc.progOf (CutGuardX86.xentries_inst cs certified_cutMode cutSwitch_cutMode enc) hg mb.init
@@ -146,15 +146,15 @@ theorem backend_local (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
         rw [hmf, width, ← params]; rfl
       fits := Nat.le_succ_of_le (b.entered_args entered)
       ahead := fun s0 mb k tr m' path => (guard s0 mb m' ⟨k, tr, path⟩).1.1
-      heapAhead := fun s0 mb => x86HeapAhead_of_followed F rfl commute mb (wired s0 mb) safe }
+      heapAhead := fun s0 mb => x86HeapAhead_of_followed F rfl apart mb (wired s0 mb) safe }
   exact simulates_of_hops _ outer local_ related
-    (hopFrom_of_followed F BeamcProofs.RouteB.Checker.RecvTotal.retApart_x86 commute mb (wired s0 mb) (guard s0 mb)
+    (hopFrom_of_followed F BeamcProofs.RouteB.Checker.RecvTotal.retApart_x86 apart mb (wired s0 mb) (guard s0 mb)
       safe) safe
 
 /-- **A CUT run's object refines the source from every lambda's x-entry**, for the run's own source program. -/
 theorem localStarts_of_run (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
     (env : LoadsImageX86 model obj.funs bootRet literals) (agrees : DriverAgrees obj img)
-    (law : FetchCommuteAtBoot model) :
+    (law : FetchApartAtBoot model) :
     ∃ source, SourceProgramOf model.link st.beam source ∧ LocalStartsRefine model bootRet literals source := by
   have run' := run.run
   have names : model.link.names = st.core.atom_table.val :=
@@ -191,7 +191,7 @@ theorem localStarts_of_run (run : CertifiedRunCut prod raw .LinuxX86_64 wit st i
   obtain rfl := Option.some.inj hA
   refine ⟨BeamToSsa.LiftSourceNames.canonicalModules nms rawSource,
     ⟨plan, rawSource, nms, prepared, projected, rfl⟩, ?_⟩
-  intro b mod index arity n args process native ⟨code, found, width, entered, world⟩ commute
+  intro b mod index arity n args process native ⟨code, found, width, entered, world⟩ apart
   obtain ⟨g, rows⟩ := lambda_rows (bm := cutMode) run' agrees found
   obtain ⟨inputEntry, inputAt, inputSig⟩ := input_entry rows full
   obtain ⟨sourceEntry, sourceAt, sourceSig⟩ :=
@@ -201,18 +201,18 @@ theorem localStarts_of_run (run : CertifiedRunCut prod raw .LinuxX86_64 wit st i
   have lift := LiftHopLocal.liftHop_local_of_shape real shape env.bifTable linked' full' model.runtime env.interned
     sourceAt inputAt process args (by rw [inputSig]; exact width)
   obtain ⟨hop⟩ := SafeHop.trans lift (lowHop mod index inputEntry lowEntry process args inputAt lowAt) safe
-  have native := backend_local run env agrees law built b rows lowAt width entered world commute
+  have native := backend_local run env agrees law built b rows lowAt width entered world apart
   exact resumable_refines_safe_obs hop safe (fun safeMid => (native safeMid).1) (fun safeMid => (native safeMid).2)
 
 end
 
-/-- **`BOOT-CLOSURE` for the CUT build**: under the premises of `Stmt.endToEndCut` (and R-RT-FETCH-COMMUTE at each
+/-- **`BOOT-CLOSURE` for the CUT build**: under the premises of `Stmt.endToEndCut` (and R-RT-FETCH-APART at each
 started process's pid, in `LocalStartsRefine`), the source program the driver's raw
 modules denote is refined by every process beamrt starts at a lambda of the object. -/
 theorem localStartsCut_all {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World) (prod : Production)
     (raw : List (Slice Std.U8)) (wit : witness.ProgramWitness) (bootRet : BitVec 64) (literals : ConstArea)
     (fixed : FixedModelCut prod .LinuxX86_64) (env : LoadsImageX86 model obj.funs bootRet literals)
-    (law : FetchCommuteAtBoot model) (ran : prod.driver raw .LinuxX86_64 wit = some obj) :
+    (law : FetchApartAtBoot model) (ran : prod.driver raw .LinuxX86_64 wit = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       LocalStartsRefine model bootRet literals source := by
   obtain ⟨img, compiledImg, agrees⟩ := fixed.driverChecked raw wit obj ran

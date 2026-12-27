@@ -12,11 +12,11 @@ given for the whole program `CutProg.wprog` of an accepted `check_program_cut` o
   resolver's call, from `CutPropCode` (P4), their lengths being among the run's (`CutCallers.UlensOk`); the other
   fields are premises;
 * `bifLink_inst`, at the instance `instX86` of a finished encoding: `atoms`, `exports`, `notApply` and `xret0` are
-  proved from the run and the loader's premises below, `fetch` is `LoadsImage.arrivals`'s.
+  proved from the run and the loader's premises below.
 
 Premises of `bifLink_inst` on the runtime and the loader, not proved of any compiled program: `loads`, `bifTable`
-(R-RT-BIFTABLE), `interned` and `arrivals` (R-RT-FETCH-LOCAL), all fields of `NativeModel.LoadsImage`; and `commute`
-(R-RT-FETCH-COMMUTE, TCB-ORACLE), which no field of `LoadsImage` gives: the CUT statement takes it (`FetchCommuteAtBoot`),
+(R-RT-BIFTABLE) and `interned`, all fields of `NativeModel.LoadsImage`; and `apart`
+(R-RT-FETCH-APART, TCB-ORACLE), which no field of `LoadsImage` gives: the CUT statement takes it (`FetchApartAtBoot`),
 at the pid of the boot's process, which `PidRun.run_pid` keeps along the run.
 -/
 
@@ -50,14 +50,13 @@ theorem bifLink_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) (U : UlensOk E.prog rd.ulens)
     {names : List String} {pid : EntityId} (atoms : ∀ n, E.prog.atomName n = names.getD n "")
     (exports : ∀ m f a, F0Builtin (E.prog.atomName m) (E.prog.atomName f) a → E.code.exports m f a = .builtin)
-    (notApply : BeamcProofs.Sim.F0.F0ApplyFree E.runtime E.prog) (fetch : E.runtime.FetchLocal E.prog.f0Adm)
-    (commute : E.runtime.F0FetchCommute pid names) (xret0 : E.prog.xret ≠ 0) :
+    (notApply : BeamcProofs.Sim.F0.F0ApplyFree E.runtime E.prog)
+    (apart : E.runtime.F0FetchApart pid names) (xret0 : E.prog.xret ≠ 0) :
     BifLink (wprog E p t mach'.functions.val.length D W rd) names pid where
   atoms := atoms
   exports := exports
   notApply := notApply
-  fetch := fetch
-  commute := commute
+  apart := apart
   code g pc f n hop hf own := by
     obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := bif_code rd h L A hop hf own
     exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩
@@ -77,8 +76,8 @@ theorem bifLink_inst {mode : U64} {raw : List (Slice Std.U8)} {wit : BeamcCore.O
     {ft : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
     (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) ft = some lowered)
     {runtime : Runtime World} (loads : link.names = obj.atoms) (bifTable : OtpBifTableN link link.names)
-    (interned : RuntimeAtomsAgree link.names runtime) (arrivals : runtime.ArrivalsOk (MachEv.linkF0Adm link.names))
-    {pid : EntityId} (commute : runtime.F0FetchCommute pid link.names)
+    (interned : RuntimeAtomsAgree link.names runtime)
+    {pid : EntityId} (apart : runtime.F0FetchApart pid link.names)
     {certs : Slice BeamcCore.Opt.certfmt.Cert} {k : Usize} {sigs : Slice (U32 × U32)}
     {p : BeamcCore.Opt.ssa.SsaProgram} {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
     {D : Nat → CutFnData} {W : Nat → SegCalls} {rd : RunData}
@@ -105,13 +104,9 @@ theorem bifLink_inst {mode : U64} {raw : List (Slice Std.U8)} {wit : BeamcCore.O
       addrOf).prog.atomName n = link.names.getD n "" := fun n => by
     rw [names]
     exact inst.atomName n
-  refine bifLink_of h (linkedX86_inst enc runtime lowered) A U atomName ?_ ?_ ?_ commute ?_
+  refine bifLink_of h (linkedX86_inst enc runtime lowered) A U atomName ?_ ?_ apart ?_
   · exact hexp_of_compileSpec cs cert (eqs.1.trans eqs.2.1) built (by rw [lowNames]; exact bifTable) inst
   · exact f0ApplyFree_of_names inst ((RuntimeAtomsAgree.names interned).trans names)
-  · show runtime.FetchLocal (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
-      addrOf).prog.f0Adm
-    rw [MachEv.Prog.f0Adm_eq_link atomName]
-    exact arrivals.fetchLocal
   · exact (XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ enc.layout) st.mach.functions.val.length).2
 
 end BeamcProofs.Top.BifLinkOf

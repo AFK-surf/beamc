@@ -62,7 +62,7 @@ and a spawn request's, the reason of an exit not yet fetched or not yet sent.
 The world a call leaves may have other processes' writes to the shared stores (ETS, persistent_term)
 folded in, so the clause also says that every other writer keeps `ok`. The signals they send are not
 brought by a call: a world has them from the start, each in the fetch that will deliver it, and a call
-does not move one to another fetch (`Spec/FetchCommute.lean`, `Runtime.pendingExit`); `ok` speaks of
+does not move one to another fetch (`Spec/FetchApart.lean`, `Runtime.pendingExit`); `ok` speaks of
 them as of every message in flight. That half is a **closed-world multi-process premise**: Lean has no induction
 over all processes together. Its basis is who can build such a fun at all:
 * compiled code: no literal is one (`pool_no_apply_of_narrow`), its own closures are `.local`, and a

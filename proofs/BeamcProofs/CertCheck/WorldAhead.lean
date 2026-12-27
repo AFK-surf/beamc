@@ -1,12 +1,13 @@
 import BeamcProofs.Sim.MachEv
 import BeamcProofs.Sim.MailboxW
+import BeamcProofs.Spec.FetchApart
 
 /-!
-# The machine is some signal fetches ahead of the source (CUT-WORLD-AHEAD; LV, with V5, Front C, Fable)
+# The machine is some messages ahead of the source (CUT-WORLD-AHEAD; LV, with V5, Front C, Fable)
 
-F0's `MachRel.ahead` for the cut route: the two processes have one pid, the machine's world is the source's after
-some fetches of its signals (`pending`: the machine fetches at rows the source has no counterpart for, `Yield`),
-and its mailbox is the source's with `pending` enqueued. It reads the two current processes and no frame, so it
+F0's `MachRel.ahead` for the cut route: the two processes have one pid, the machine's world has fetched
+messages the source's has not (`pending`: the machine fetches at rows the source has no counterpart for, `Yield`;
+`Runtime.Apart`, over the builtins admitted by name), and its mailbox is the source's with `pending` enqueued. It reads the two current processes and no frame, so it
 holds at every index of a run, the callee's included, and a pop of the stack needs nothing for it.
 
 It is a conjunct of the whole-program `Stack` (`StackRun.StackR`), not of `CutContract`. The `unwind` indices carry
@@ -61,11 +62,11 @@ theorem enqueueAll_append (mb : Mailbox) (m₁ m₂ : List (Bool × FullVal)) :
     enqueueAll mb (m₁ ++ m₂) = enqueueAll (enqueueAll mb m₁) m₂ := by
   simp [enqueueAll, List.foldl_append]
 
-/-- **The machine is some fetches ahead of the source.** -/
+/-- **The machine is some messages ahead of the source.** -/
 structure Ahead (runtime : Runtime World) (arch : MachEv.Arch) (prog : MachEv.Prog)
     (σs : State World) (σt : MachEv.State World) : Prop where
   pid : σs.process.pid = σt.proc.pid
-  world : ∃ pending, runtime.Fetches σt.proc.pid σs.process.world pending none σt.proc.world ∧
+  world : ∃ pending, runtime.Apart σt.proc.pid prog.f0Adm σs.process.world pending σt.proc.world ∧
     MboxRepr (MachEv.heapView arch prog σt) σt.proc.mbox (enqueueAll σs.process.mailbox pending)
 
 /-- The mailbox's words keep their values where the heap view grows. -/
@@ -92,6 +93,6 @@ theorem Ahead.start {runtime : Runtime World} {arch : MachEv.Arch} {prog : MachE
     (world : σs.process.world = σt.proc.world)
     (mbox : MboxRepr (MachEv.heapView arch prog σt) σt.proc.mbox σs.process.mailbox) :
     Ahead runtime arch prog σs σt :=
-  ⟨pid, [], by rw [world]; exact .done _, mbox⟩
+  ⟨pid, [], by rw [world]; exact .same _, mbox⟩
 
 end BeamcProofs.CertCheck.WorldAhead

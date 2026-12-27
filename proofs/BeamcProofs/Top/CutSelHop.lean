@@ -19,7 +19,7 @@ import BeamcProofs.Top.MachSimOfRuns
   from each start (`hopFrom_of_followed`);
 * the followed program at a run is `CutHeapRow.followed_of_run`, the guard `CutHeapRow.guardRunsX86_cut`.
 
-`composeCut_all` proves `Stmt.composeCut`, whose own premises (the loader clause and R-RT-FETCH-COMMUTE among them)
+`composeCut_all` proves `Stmt.composeCut`, whose own premises (the loader clause and R-RT-FETCH-APART among them)
 stay, and `endToEndCut_all` the headline for the CUT build, `Stmt.endToEndCut`, with `openCut_all`
 (`Top/CutFront.lean`). It is the second conjunct of `endToEnd_all` (`Top/Headline.lean`).
 -/
@@ -188,7 +188,7 @@ theorem selHopX86_cut {prod : Production} {raw : List (Slice Std.U8)} {wit : wit
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea} {lowered : FullSsa.Program}
     (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
     (built : programExt (lowOf st) (linkExternal model.link) (some st.funIndex) = some lowered)
-    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) (law : FetchCommuteAtBoot model) :
+    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) (law : FetchApartAtBoot model) :
     SelHopX86 obj model st bootRet literals lowered fun process =>
       ∃ call native, model.boot obj call process native := by
   intro final out w sites steps rets enc

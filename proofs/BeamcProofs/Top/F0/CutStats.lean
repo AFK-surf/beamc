@@ -18,8 +18,7 @@ are all there.
 `Stats` leaves out what those theorems take of a run: the boot state (`Boot`), what the run did so far (`SoFar`) and `steps` of `runsOwe_of` (it is `steps_owed`'s conclusion). That `P` has a
 boot state is not shown, so `owes_of_data` says what a run from one owes, not that there is a run.
 The runtime is the model `ThunkReturnLive.runtimeLive`, whose world says only whether the exit signal has been
-fetched, and whose builtins neither read nor change it; what its clauses `FetchLocal` and `F0FetchCommute` ask of
-beamrt is not shown here. The whole program is taken without a function-value table (`none`),
+fetched, and whose builtins neither read nor change it; what the clause `F0FetchApart` asks of beamrt is not shown here. The whole program is taken without a function-value table (`none`),
 where a finished build has the program's own; the sample makes no function value.
 
 No fact is taken from the compiler's run (`F0-RUN-TRACE`): the linked program is `ComposeWitness.instanceOf_f0`, the
@@ -221,22 +220,6 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
   stub : ∀ g, g < P.nfun → StubStat P g
   seg : ∀ g, g < P.nfun → SegStat P g
 
-/-- `FETCH-LOCAL` of a runtime whose builtins answer the same in every world. -/
-theorem fetchLocal_of_same {runtime : Runtime World}
-    (same : ∀ w w' callerMod modAtom funAtom args, (runtime.bifStep w' callerMod modAtom funAtom args).1 =
-      (runtime.bifStep w callerMod modAtom funAtom args).1)
-    (admitted : Nat → Nat → Nat → Prop) : runtime.FetchLocal admitted := by
-  intro pid w w' msgs callerMod modAtom funAtom args _ _
-  exact same w w' callerMod modAtom funAtom args
-
-/-- `R-RT-FETCH-COMMUTE` of a runtime whose builtins leave the world as it was, at every process. -/
-theorem fetchCommute_of_still {runtime : Runtime World}
-    (still : ∀ w callerMod modAtom funAtom args, (runtime.bifStep w callerMod modAtom funAtom args).2.1 = w)
-    (pid : EntityId) (names : List String) : runtime.F0FetchCommute pid names := by
-  intro w w' msgs callerMod modAtom funAtom args _ h
-  rw [still, still]
-  exact h
-
 /-- Whether an op is no call of a runtime entry the certified encoding refuses. -/
 def rtAdmitted : beamc_core.mach.MachOp → Bool
   | .CallRt s _ => match s with
@@ -295,9 +278,7 @@ theorem stats_of_data {k : Usize}
     (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs =
       ok (k, BeamcCore.CertCheck.opt_verify.VALID))
     (names : runtime.atomNames = stF0.mach.atom_table.val)
-    (same : ∀ w w' callerMod modAtom funAtom args, (runtime.bifStep w' callerMod modAtom funAtom args).1 =
-      (runtime.bifStep w callerMod modAtom funAtom args).1)
-    (still : ∀ w callerMod modAtom funAtom args, (runtime.bifStep w callerMod modAtom funAtom args).2.1 = w)
+    (apart : ∀ pid, runtime.F0FetchApart pid stF0.mach.atom_table.val)
     (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W) :
     Stats (progF0 runtime D W) calleeRow (sigsOf (lowOf stF0)) iF0.exportOf stF0.mach.atom_table.val := by
   have L := linked_f0 runtime
@@ -320,8 +301,8 @@ theorem stats_of_data {k : Usize}
       bifKeys := bifKeys_of (rd := runData iF0.prog) L A
         (instanceOf_f0.bifOfKey.trans (congrArg directBifKeyOf atoms_low.symm)) atomName_f0
       bifLink := fun pid => BifLinkOf.bifLink_of (rd := runData iF0.prog) h L A U instanceOf_f0.atomName hexpF0
-        (f0ApplyFree_of_table instanceOf_f0.atomName names) (fetchLocal_of_same same _)
-        (fetchCommute_of_still still pid _) instanceOf_f0.xretNe
+        (f0ApplyFree_of_table instanceOf_f0.atomName names) (apart pid)
+        instanceOf_f0.xretNe
       raise := fun g hg ci j c hC n hop => CutCallers.raiseCode_of (rd := runData iF0.prog) h L A U hg hC hop
       frame := fun g hg => (StubStatOf.mfIn_of L A hg).frame
       regs := fun g hg => by
@@ -340,19 +321,17 @@ theorem owes_of_data {k : Usize}
     (h : certcheck_mach.path_check.check_program_cut stF0.low .LinuxX86_64 stF0.mach certs =
       ok (k, BeamcCore.CertCheck.opt_verify.VALID))
     (names : runtime.atomNames = stF0.mach.atom_table.val)
-    (same : ∀ w w' callerMod modAtom funAtom args, (runtime.bifStep w' callerMod modAtom funAtom args).1 =
-      (runtime.bifStep w callerMod modAtom funAtom args).1)
-    (still : ∀ w callerMod modAtom funAtom args, (runtime.bifStep w callerMod modAtom funAtom args).2.1 = w)
+    (apart : ∀ pid, runtime.F0FetchApart pid stF0.mach.atom_table.val)
     (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W) (cert : MachRel.Cert)
     (s0 : MachEv.State World) (σ0 : FullMachine.State World)
     (b : FollowRun.Boot (progF0 runtime D W) abiReal cert s0 σ0) :
     FollowStub.RunsOwe (progF0 runtime D W) abiReal calleeRow σ0 s0 := by
-  have S := stats_of_data h names same still A
+  have S := stats_of_data h names apart A
   exact CutFollowedProg.owes_of (rd := runData iF0.prog) h (linked_f0 runtime) A (CutCallers.ulensOf_ok iF0.prog)
     S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h)
     (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h <;> simp [h]) s0 σ0 b
-    (fetchCommute_of_still still σ0.process.pid stF0.mach.atom_table.val)
+    (apart σ0.process.pid)
 
 end
 
@@ -366,10 +345,11 @@ theorem stats_f0 {certs : Slice certfmt.Cert} {k : Usize}
         Stats P calleeRow (sigsOf (lowOf stF0)) exportOf stF0.mach.atom_table.val ∧
         ∀ cert s0 σ0, FollowRun.Boot P abiReal cert s0 σ0 → FollowStub.RunsOwe P abiReal calleeRow σ0 s0 := by
   have names : ThunkReturnLive.runtimeLive.atomNames = stF0.mach.atom_table.val := ComposeWitness.atoms_eq
+  have apart : ∀ pid, ThunkReturnLive.runtimeLive.F0FetchApart pid stF0.mach.atom_table.val := fun _ =>
+    Runtime.fetchApart_of_same ThunkReturnLive.runtimeLive_bifStep_outcome (fun _ _ _ _ _ => rfl) fun _ _ => rfl
   obtain ⟨sigs, D, W, -, A⟩ := exists_data h (linked_f0 ThunkReturnLive.runtimeLive) (lowOf stF0) none
     (by rw [funcs_len3]; decide) (rt_of_all rt_f0)
   exact ⟨progF0 ThunkReturnLive.runtimeLive D W, _, instanceOf_f0.funcs, funcs_len3,
-    stats_of_data h names ThunkReturnLive.runtimeLive_bifStep_outcome ThunkReturnLive.runtimeLive_bifStep_world A,
-    owes_of_data h names ThunkReturnLive.runtimeLive_bifStep_outcome ThunkReturnLive.runtimeLive_bifStep_world A⟩
+    stats_of_data h names apart A, owes_of_data h names apart A⟩
 
 end BeamcProofs.Top.F0.CutStats

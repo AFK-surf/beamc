@@ -21,7 +21,7 @@ native simulation. As on the certified build (`compose_all` / `compose_x86_first
 `composeCut_of` proves `Stmt.composeCut` from these three premises, each once a named row of
 `scoreboard/CUT_COMPOSE_PREMISES.jsonl`. All three are proved at every CUT run (`CutHeapRow.lean`, `CutSelHop.lean`),
 so `Stmt.composeCut` is (`composeCut_all`, `CutSelHop.lean`). Each may use
-`FetchCommuteAtBoot model` (R-RT-FETCH-COMMUTE at the pid of each process the model boots), a premise of
+`FetchApartAtBoot model` (R-RT-FETCH-APART at the pid of each process the model boots), a premise of
 `Stmt.composeCut`.
 -/
 
@@ -57,7 +57,7 @@ theorem composeCut_of
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
-      FetchCommuteAtBoot model →
+      FetchApartAtBoot model →
       GuardRunsX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native)
     (hheap : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
@@ -65,7 +65,7 @@ theorem composeCut_of
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : ConstArea),
       CertifiedRunCut prod raw .LinuxX86_64 witness st img →
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
-      FetchCommuteAtBoot model →
+      FetchApartAtBoot model →
       HeapAheadX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native)
     (hselhop : ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
@@ -75,7 +75,7 @@ theorem composeCut_of
       ∀ (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text)
         model x86Block st img obj (linkExternal model.link)),
       LoadsImageX86 model funs bootRet literals → DriverAgrees obj img → model.Coherent →
-      FetchCommuteAtBoot model →
+      FetchApartAtBoot model →
       SelHopX86 obj model st bootRet literals parts.lowered fun process =>
         ∃ call native, model.boot obj call process native) :
     Stmt.composeCut := by
