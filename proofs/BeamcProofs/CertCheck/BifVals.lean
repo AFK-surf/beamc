@@ -1041,24 +1041,32 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       have hna := key_arith hkey (hop5 ▸ na)
       have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
         intro he; have := h2.blk; rw [he] at this; simp at this
-      have sync : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 t'.val 0 z'.1 z'.2.1 := by
+      have fF : EndFacts X.f X.linked z'.1 := by
         obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
-        obtain ⟨bi1, ⟨psL, hs1, hbk, hbd⟩ | ⟨hs1, hbl⟩⟩ := raised_walk (rtg_to_last h1 chE last) last nb h2 hstep hl
+        obtain ⟨bi1, ⟨psL, hs1, hbk, hbd⟩ | ⟨hs1, -⟩⟩ := raised_walk (rtg_to_last h1 chE last) last nb h2 hstep hl
         · rw [bind_params_nil htb hpar hnil] at hbd
           have hL : z'.2.1 = psL := by
             have := Result.ok_injective hbd
             simpa using this
           rw [← hL] at hs1
-          exact .inl ⟨hpc, hpx, .inr ⟨_, _, _, _, bi1, h1.tail hs1, hbk, .inl ⟨rfl, rfl, rfl⟩⟩⟩
-        · obtain ⟨arm, harm, hfr⟩ := h2.harm
-          obtain ⟨bb, hbb, hbv⟩ := Option.map_eq_some_iff.mp h2.blk
-          rw [hbl] at harm hbb
-          refine .inr ⟨hpc, hpx, _, t', a', bi1, false, h1.tail hs1, ?_, hnil,
-            ⟨bb, arm, fr, sb, _, _, _, _, t', hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
-              by rw [frv]; exact hins⟩, rfl, rfl⟩
-          unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
-          simp
-      have fF := endFacts_sync hA hs sync
+          exact endFacts_sync hA hs (.inl ⟨hpc, hpx, .inr ⟨_, _, _, _, bi1, h1.tail hs1, hbk, .inl ⟨rfl, rfl, rfl⟩⟩⟩)
+        · obtain ⟨_, _, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk', hbad', -⟩ := src_walk_of_accepted hA
+          obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
+          have nb' : ∀ e, fo ≠ .Bad e := by
+            intro e he; have := hbad' e he; subst this; exact src_walk_nv hwalk' he
+          obtain ⟨biE, gE, chE', last'⟩ := src_walk_trace hwalk' nb' hne
+          have hdone : walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
+              (z'.1, z'.2.1, z'.2.2.1, .Edge t' a', bi1, false) =
+              ok (done (.Edge t' a', z'.1, z'.2.1, z'.2.2.1)) := by
+            unfold walkBody certcheck_mach.path_check.src_walk_loop1.body; simp
+          have hreach := rtg_to_last (h1.tail hs1) chE' last'
+          have heq : (z'.1, z'.2.1, z'.2.2.1, .Edge t' a', bi1, false) = (arE, psE, wE, fo, biE, gE) := by
+            rcases Relation.ReflTransGen.cases_head hreach with e | ⟨_, hcont, _⟩
+            · exact e
+            · rw [hdone] at hcont; cases Result.ok_injective hcont
+          have harE : z'.1 = arE := congrArg (·.1) heq
+          rw [harE]
+          exact end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk'
       have Fe : Fr a3 z'.1 := BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_branch_decide _ hpd
       have Fz : Fr z.1 a2 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
         (BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym)
