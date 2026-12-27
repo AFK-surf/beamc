@@ -592,6 +592,7 @@ extract_mach_verify() {
     --start-from crate::mach_verify::linear::linear_check_certified
     --start-from crate::mach_verify::linear::certify
     --start-from crate::mach_verify::linear::strict_result
+    --start-from crate::mach_verify::linear::table::arg_row_from
     --start-from crate::mach_verify::cert::check_func_cert)
   for item in "${MACH_VERIFY_OPAQUE[@]}"; do args+=(--opaque "$item"); done
   (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \

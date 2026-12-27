@@ -27,7 +27,8 @@ open BeamcCore.CertCheck
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Sim
-open BeamcProofs.Sim.MachEv (Arch Abi Prog RowSem heapView ArgsRepr xWord ctxWord resolveMfa theNonValue)
+open BeamcProofs.Sim.MachEv (Arch Abi Prog RowSem heapView ArgsRepr F0BifCall xWord ctxWord resolveMfa
+  theNonValue)
 open BeamcProofs.CertCheck.SrcBif (Called charge_keeps)
 open BeamcProofs.CertCheck.WorldAhead (argsRepr_functional Ahead)
 open BeamcProofs.CertCheck.CutWalk (CutCtx SrcRet SrcGone)
@@ -45,7 +46,7 @@ structure BifBack (arch : Arch) (prog : Prog) (runtime : Runtime World) (s s' : 
     (w₁ : World) (argWord : Nat → BitVec 64) (ret : BitVec 64) (modAtom funAtom arity : Nat) (args : List FullVal)
     (v : FullVal) : Prop where
   len : args.length = arity
-  adm : F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity
+  adm : F0BifCall prog s.proc.pid modAtom funAtom args
   repr : ArgsRepr (heapView arch prog s) ((List.range arity).map argWord) args
   step : runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom args = (.returned v, w₁, tr)
   word : FullRepr (heapView arch prog s') ret v
@@ -77,12 +78,12 @@ theorem resolve_back {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
       BifBack arch prog runtime s s' tr w₁ (fun i => xWord abi s i) (ctxWord abi s' (.xReg 0))
         modAtom funAtom arity args v := by
   obtain ⟨-, -, h⟩ := h
-  rw [if_pos adm] at h
-  obtain ⟨args, outcome, repr, step, out⟩ := h
+  rw [if_pos (Or.inl adm)] at h
+  obtain ⟨args, outcome, repr, call, step, out⟩ := h
   cases outcome with
   | raised e => exact absurd out.1 value
   | returned v =>
-    exact ⟨args, v, out.1, by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, step, out.2⟩
+    exact ⟨args, v, out.1, by simpa using (List.Forall₂.length_eq repr).symm, call, repr, step, out.2⟩
 
 /-- **The source gets the machine's answer**: the same request, from a world some fetches behind. -/
 theorem BifBack.answer {arch : Arch} {prog : Prog} {runtime : Runtime World} {s s' : MachEv.State World}
