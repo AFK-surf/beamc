@@ -116,7 +116,6 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         (movePc (R.T.st k.1) cl.pos.val)) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
-:= by
   have F := S.fn g hg
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   have e0 : P.arch.retReg = 0 := by rw [x86]; rfl

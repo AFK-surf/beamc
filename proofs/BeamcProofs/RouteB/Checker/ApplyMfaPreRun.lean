@@ -12,7 +12,7 @@ import BeamcProofs.RouteB.E2.T14MakeFunCall
   (`CmpOperandsRun.current_rt`), whose first step is a barrier on C arguments 1 and 2 and the first x registers
   (`applyMfa_step`): `B_TAIL_APPLY` at a tail call, `B_CALL_APPLY` elsewhere. The target walk takes it
   (`GuardPreRun.barrier_next`); the source runs to the paired `TailCallApply` or `CallApply` and is not stuck there, so
-  it reads its operands, and the words represent them (`BifVals.bar_pair`, `apply_arms`);
+  it reads its operands, and the words represent them (`BifVals.bar_pair`);
 * **the arity** (`arity_at`): C argument 3 is the count the producer read before the call. It is neither 2 nor 3, so the
   call is no `erlang:apply/2,3`, which the row has no meaning for.
 
