@@ -366,7 +366,7 @@ def ValOf (X : CutCtx World) (c : Nat) (σs : State World) (hv : BeamcProofs.Sim
     BeamcProofs.CertCheck.PendPin.PendPinned pw.word y.1 psT npin ∧
     -- the value map at the pending results: `PendVal`'s half, from either case of `SrcPart`
     ((∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0) → ∀ x, Pend psT x →
-      (∃ arS j, arS.nodes.val[x]? = some (.Fresh j)) ∨
+      (∃ (arS : BeamcCore.Opt.ssa_sym.sym.Arena) j, arS.nodes.val[x]? = some (.Fresh j)) ∨
         ∃ k, vn x = (pw.val k).map fun v => (valLane v, v)) ∧
     BeamcProofs.CertCheck.VnLane.VnLane vn ∧ NodeFacts y.1 y.2.1 vn
 

@@ -550,12 +550,9 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
           BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc novc bdc.1 (dst1 j d r (by rw [d1]; exact hd) hr)
         obtain ⟨l3, l3n, l3v⟩ := pendR r (List.mem_of_getElem? hr) preZ' d node1
-        obtain ⟨k', ⟨v2, hv2, rfl⟩, hEs, -⟩ := by
-          rcases pend r.val l3 with ⟨j, hj⟩ | h
-          · exfalso
-            have := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj
-            rw [node1] at this; cases this
-          · exact h
+        obtain ⟨k', ⟨v2, hv2, rfl⟩, hEs, -⟩ := (pend r.val l3).resolve_left fun ⟨j, hj⟩ => by
+          have := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj
+          rw [node1] at this; cases this
         have node := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2
         rw [node1] at node
         simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at node
@@ -584,12 +581,9 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
         BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc novc bdc.1 (dst1 0 d r (by rw [d1, hd]; rfl) (by rw [hr]; rfl))
       obtain ⟨l3, l3n, l3v⟩ := pendR r (by rw [hr]; exact List.mem_singleton_self _) preZ' d node1
-      obtain ⟨k', ⟨v2, hv2, rfl⟩, hEs, -⟩ : ∃ k', ValAt z.1 r.val k' ∧ Es.val k' = pw.val k' ∧
-            vn r.val = (pw.val k').map fun v => (valLane v, v) := by
-          rcases pend r.val l3 with ⟨j, hj⟩ | h
-          · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj
-            rw [node1] at this; cases this
-          · exact h
+      obtain ⟨k', ⟨v2, hv2, rfl⟩, hEs, -⟩ := (pend r.val l3).resolve_left fun ⟨j, hj⟩ => by
+        have := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj
+        rw [node1] at this; cases this
       have node := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2
       rw [node1] at node
       simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at node
@@ -644,12 +638,9 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
           BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc novc bdc.1 (dst1 j d r (by rw [d1]; exact hd) hj)
         obtain ⟨l3, l3n, l3v⟩ := pendR r hrm preZ' d node1
-        obtain ⟨k', ⟨v2, hv2, rfl⟩, -, hvx⟩ := by
-          rcases pend r.val l3 with ⟨j, hj⟩ | h
-          · exfalso
-            have := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj
-            rw [node1] at this; cases this
-          · exact h
+        obtain ⟨k', ⟨v2, hv2, rfl⟩, -, hvx⟩ := (pend r.val l3).resolve_left fun ⟨j, hj⟩ => by
+          have := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj
+          rw [node1] at this; cases this
         have node := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2
         rw [node1] at node
         simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at node
@@ -670,12 +661,9 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
         BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc novc bdc.1 (dst1 0 d r (by rw [d1, hd]; rfl) (by rw [hr0]; rfl))
       obtain ⟨l3, l3n, l3v⟩ := pendR r hrm preZ' d node1
-      obtain ⟨k', ⟨v2, hv2, rfl⟩, -, hvx⟩ : ∃ k', ValAt z.1 r.val k' ∧ Es.val k' = pw.val k' ∧
-            vn r.val = (pw.val k').map fun v => (valLane v, v) := by
-          rcases pend r.val l3 with ⟨j, hj⟩ | h
-          · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj
-            rw [node1] at this; cases this
-          · exact h
+      obtain ⟨k', ⟨v2, hv2, rfl⟩, -, hvx⟩ := (pend r.val l3).resolve_left fun ⟨j, hj⟩ => by
+        have := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj
+        rw [node1] at this; cases this
       have node := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2
       rw [node1] at node
       simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at node
