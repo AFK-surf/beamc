@@ -315,10 +315,9 @@ theorem mapGet_barrier_key {ds pa edge key}
     (hkey : certcheck_mach.path_check.barrier_key (.Prim ds .MapGetElements pa edge) = ok (some key)) :
     key.1 = certcheck_mach.path_check.B_PRIM ∧ key.2.1.val[0]? = some 11#u64 := by
   unfold certcheck_mach.path_check.barrier_key at hkey
-  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
-  dsimp only at h
-  split at h
-  · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  dsimp only at hkey
+  split at hkey
+  · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
     split at h
     · obtain ⟨o1, ho1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       cases o1 with
@@ -390,7 +389,7 @@ theorem mapGet_barrier_key {ds pa edge key}
           have h0 : k0.val[0]? = some 11#u64 := by simp [hk0']
           exact BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre h0
     · exact absurd (Result.ok_injective h) (by simp)
-  · exact absurd (Result.ok_injective h) (by simp)
+  · exact absurd (Result.ok_injective hkey) (by simp)
 
 /-- **A path whose row raised, at a call that returned, has lost its source** (`SRC-OFF`): `exc_decide` took the path's
 decision with the call's first literal, `SetCC(Eq, r, THE_NON_VALUE)` true, and the word `r` is pinned to is another. A
