@@ -506,7 +506,7 @@ theorem ctxXNode_of {ar : Arena} {a : U32} (h : certcheck_mach.ctx_x_reg_addr ar
     CtxXNode ar a.val := by
   unfold certcheck_mach.ctx_x_reg_addr at h
   obtain ⟨⟨b, k⟩, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
+  try dsimp only at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hn' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn
   have hctx : ar.nodes.val[b.val]? = some .Ctx := by
@@ -518,12 +518,12 @@ theorem ctxXNode_of {ar : Arena} {a : U32} (h : certcheck_mach.ctx_x_reg_addr ar
   have hn0' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn0
   cases n0 with
   | Add x y =>
-    dsimp only at hb
+    try dsimp only at hb
     obtain ⟨n1, hn1, hb⟩ := (bind_eq_ok _ _ _).mp hb
     have hn1' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn1
     cases n1 with
     | Imm c =>
-      dsimp only at hb
+      try dsimp only at hb
       obtain ⟨i, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
       have e := Result.ok_injective hb
       simp only [Prod.mk.injEq] at e
@@ -535,12 +535,12 @@ theorem ctxXNode_of {ar : Arena} {a : U32} (h : certcheck_mach.ctx_x_reg_addr ar
       obtain ⟨rfl, -⟩ := e
       exact .inl hctx
   | Sub x y =>
-    dsimp only at hb
+    try dsimp only at hb
     obtain ⟨n1, hn1, hb⟩ := (bind_eq_ok _ _ _).mp hb
     have hn1' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn1
     cases n1 with
     | Imm c =>
-      dsimp only at hb
+      try dsimp only at hb
       obtain ⟨i, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
       obtain ⟨j, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
       have e := Result.ok_injective hb
@@ -655,6 +655,9 @@ def FinishRun (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
 def NoMemVal (writes : List opt_verify.seg.Write) : Prop :=
   ∀ w ∈ writes, ∀ a wd, w.loc = .Mem a wd → w.val = opt_verify.seg.NONE
 
+theorem seg_none : opt_verify.seg.NONE = ssa_sym.sym.NONE := by
+  unfold opt_verify.seg.NONE ssa_sym.sym.NONE; rfl
+
 /-- A run is a `FinishOut`. -/
 theorem FinishRun.out {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} {step : U32}
     {results terms : Slice U32} {ar' : Arena} {st' : MState} {stp : opt_verify.seg.SymStep}
@@ -678,10 +681,10 @@ theorem FinishRun.mem_eq {s : opt_verify.seg.Segment} {ar : Arena} {st : MState}
     obtain ⟨j, hj, hl, -⟩ := FinishBarrier.mem_memWrites.mp he
     have hj' : j < stp.writes.val.length := wlen ▸ hj
     rw [(wall j hj hj').1] at hl
-    exact (mr.writes _ (List.getElem_mem hj') _ _ hl).1 (nm _ (List.getElem_mem hj') _ _ hl)
+    exact (mr.writes _ (List.getElem_mem hj') _ _ hl).1 ((nm _ (List.getElem_mem hj') _ _ hl).trans seg_none)
   have hm := mr.mem
   rw [e0, List.append_nil] at hm
-  exact Subtype.ext hm
+  exact alloc.vec.Vec.ext _ _ hm
 
 set_option maxHeartbeats 3000000 in
 /-- **An accepted `finish_barrier` is a run** (`finish_barrier_spec` with the write loop's
@@ -726,7 +729,7 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
         obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl, -⟩ := e
+        obtain ⟨-, rfl, rfl, -⟩ := e
         have hiv : (UScalar.cast .Usize step).val = step.val := by simp
         obtain ⟨len, -, -, all⟩ := bind
         obtain ⟨ie, ve, hie, hve, est2⟩ := new_epoch_eq hst2

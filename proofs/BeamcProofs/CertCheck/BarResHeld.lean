@@ -28,7 +28,7 @@ open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.RegFile
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.CertCheck.BarPlace (Has ctxOff_of)
-open BeamcProofs.CertCheck.FinishBarrierRun (CtxXNode NoMemVal barrier_writes_ok_spec ctxXNode_of)
+open BeamcProofs.CertCheck.FinishBarrierRun (CtxXNode NoMemVal barrier_writes_ok_spec ctxXNode_of seg_none)
 
 /-- **Loop 0 uses every bound result**: each of the first `k` results is the value of some write. -/
 theorem loop0_used {results : Slice U32} {stp : opt_verify.seg.SymStep}
@@ -49,7 +49,7 @@ theorem loop0_used {results : Slice U32} {stp : opt_verify.seg.SymStep}
   · rintro ⟨ws1, k1, i1, ok1⟩ ⟨ws2, k2, i2, ok2⟩ I step
     dsimp only at I ⊢
     unfold certcheck_mach.finish_barrier_loop0.body at step
-    dsimp only at step
+    try dsimp only at step
     (try dsimp only at step) <;> split at step
     · (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -115,7 +115,7 @@ theorem loop0_used {results : Slice U32} {stp : opt_verify.seg.SymStep}
   · rintro ⟨ws1, k1, i1, ok1⟩ ⟨ws2, k2, ok2⟩ I step
     dsimp only at I ⊢
     unfold certcheck_mach.finish_barrier_loop0.body at step
-    dsimp only at step
+    try dsimp only at step
     (try dsimp only at step) <;> split at step
     · (try dsimp only at step) <;> split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -167,7 +167,7 @@ theorem loop0_order {results : Slice U32} {stp : opt_verify.seg.SymStep}
   · rintro ⟨ws1, k1, i1, ok1⟩ ⟨ws2, k2, i2, ok2⟩ I step hok2
     dsimp only at I hok2 ⊢
     unfold certcheck_mach.finish_barrier_loop0.body at step
-    dsimp only at step
+    try dsimp only at step
     split at step
     · rename_i hlt
       split at step
@@ -195,8 +195,7 @@ theorem loop0_order {results : Slice U32} {stp : opt_verify.seg.SymStep}
             simp only [Prod.mk.injEq] at e
             obtain ⟨rfl, rfl, rfl⟩ := e
             refine ⟨_, BeamcProofs.Ssa.push_ok _ _ _ hws4, ?_, fun h => absurd hn h⟩
-            rw [vt, if_neg fun h => h hn, hk]
-            rfl
+            rw [vt, if_neg fun h => h hn, hk, Nat.add_zero]
           · rename_i hn
             split at hb
             · obtain ⟨l, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -236,7 +235,7 @@ theorem loop0_order {results : Slice U32} {stp : opt_verify.seg.SymStep}
   · rintro ⟨ws1, k1, i1, ok1⟩ ⟨ws2, k2, ok2⟩ I step hok2
     dsimp only at I hok2 ⊢
     unfold certcheck_mach.finish_barrier_loop0.body at step
-    dsimp only at step
+    try dsimp only at step
     split at step
     · split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -281,7 +280,7 @@ theorem loop2_held {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MS
   · rintro ⟨ar1, st1, j⟩ ⟨ar1', st1', j'⟩ ⟨srt, I⟩ step
     dsimp only at srt I ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
-    dsimp only at step
+    try dsimp only at step
     (try dsimp only at step) <;> split at step
     · rename_i hlt
       have hlt' : j.val < ws.val.length := by simpa [alloc.vec.Vec.len] using hlt
@@ -350,7 +349,7 @@ theorem loop2_held {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MS
   · rintro ⟨ar1, st1, j⟩ ⟨ar1', st1'⟩ ⟨srt, I⟩ step
     dsimp only at srt I ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
-    dsimp only at step
+    try dsimp only at step
     (try dsimp only at step) <;> split at step
     · rename_i hlt
       (try dsimp only at step) <;> split at step
@@ -420,7 +419,7 @@ theorem results_placed {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : M
         obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl, -⟩ := e
+        obtain ⟨-, rfl, rfl, -⟩ := e
         have hiv : (UScalar.cast .Usize step).val = step.val := by simp
         have hidx : s.steps.val[step.val]? = some stp := by
           have hiv' : i.val = step.val := by
@@ -448,8 +447,8 @@ theorem results_placed {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : M
           exact (wok i hi').2.1 c hc j hj' hji
         have w := FinishBarrier.loop2_spec (st0 := { st2 with
           flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) rfl hs0 h2
-        have hm := FinishBarrier.barrierMem_spec hcm
-        rw [BeamcProofs.Ssa.deref_val] at hm
+        have hmem := FinishBarrier.barrierMem_spec hcm
+        rw [BeamcProofs.Ssa.deref_val] at hmem
         have held := loop2_held (st0 := { st2 with
           flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) hs0 uniq h2
         intro t ht
@@ -471,9 +470,9 @@ theorem results_placed {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : M
           obtain ⟨-, -, hx⟩ := (wok j hj').2.2 a wd hl
           obtain ⟨off, ho⟩ := ctxOff_of (ctxXNode_of hx)
           have em : st3.mem = cm := congrArg certcheck_mach.MState.mem w.2.1
-          refine .inr ⟨⟨stp, hidx, fun n => hne' (n _ (List.getElem_mem hj') _ _ hl)⟩, off, (a, wd, results.val[m]), ?_, ho, rfl⟩
+          refine .inr ⟨⟨stp, hidx, fun n => hne' ((n _ (List.getElem_mem hj') _ _ hl).trans seg_none)⟩, off, (a, wd, results.val[m]), ?_, ho, rfl⟩
           show (a, wd, results.val[m]) ∈ st3.mem.val
-          rw [em, hm]
+          rw [em, hmem]
           exact List.mem_append_right _ (FinishBarrier.mem_memWrites.mpr ⟨j, hj, hcw, hjv⟩)
     · have e := Result.ok_injective h
       simp at e
@@ -546,7 +545,7 @@ theorem results_at {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MStat
     obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl, rfl, -⟩ := e
+    obtain ⟨-, rfl, rfl, -⟩ := e
     have srt1 := sorted stp c ar1 st1 _ hidx hg
     obtain ⟨ie, ve, hie, hve, est2⟩ := FinishBarrier.new_epoch_eq hst2
     have hs0 : Sorted st2.regs.val := by
