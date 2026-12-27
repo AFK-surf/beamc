@@ -1160,6 +1160,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nc_rows import NC_EXTRA  # noqa: E402
 from termfp import KINDS  # noqa: E402
 import excprim  # noqa: E402  (C37)
+import mapprim  # noqa: E402  (C38)
 
 def sym_module(sym):
     """The module of an x-entry's symbol (`beamx__<mod>__<fun>__<arity>[__f<id>]`, each name
@@ -2449,8 +2450,11 @@ def main():
                           atoms, fun_ids, exc_err, funtab, exports)
                 repr_note(e, fr_allows if fr is not None else None, stats, fails, reprk)
             if e["callee"] == "rt.Prim":
-                excprim.check(e, atoms, fr_allows if fr is not None else None, prim_marks, stats,
-                              lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+                _fl = lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg))
+                if (e["pre"].get("prim") or {}).get("op") in mapprim.MAP_OPS:
+                    mapprim.check(e, stats, _fl)
+                else:
+                    excprim.check(e, atoms, fr_allows if fr is not None else None, prim_marks, stats, _fl)
             if e["callee"] == "rt.Send" and fr is not None:
                 send_args_check(e, fr_allows, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"):

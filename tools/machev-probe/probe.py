@@ -59,6 +59,7 @@ NC_STAR = {callee for callee, _ in _NCB.values()}
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
 import excprim  # noqa: E402  (C37: GetException / ReRaise; no gdb)
+import mapprim  # noqa: E402  (C38: map primitives; no gdb)
 import funcells  # noqa: E402  (C16 / C17 / C25 / C26: what the calls on funs read; no gdb)
 # C22 (XEXTRA-PIN-PROBE): ProcessCtx.x_extra and its buffer (funcells.py)
 from funcells import CTX_BYTES, CTX_OFF_X_EXTRA, CTX_X_MAX_ARGS, FUN_ROWS, HDR, X_EXTRA_COUNT, fun_regions, value, xx_state  # noqa: E402
@@ -1070,7 +1071,7 @@ class Entry(gdb.Breakpoint):
         if counter[0] >= LIMIT:
             return False
         fr = None
-        if self.callee == "rt.Prim" and prim_op(int(gdb.selected_frame().read_register("rsi")) & MASK) not in (excprim.GET_EXCEPTION, excprim.RE_RAISE):
+        if self.callee == "rt.Prim" and prim_op(int(gdb.selected_frame().read_register("rsi")) & MASK) not in (excprim.GET_EXCEPTION, excprim.RE_RAISE) + mapprim.MAP_OPS:
             return False
         if self.callee not in SPEC_ROWS:
             fr = gdb.selected_frame()
