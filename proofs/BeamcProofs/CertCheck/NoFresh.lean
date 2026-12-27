@@ -724,7 +724,7 @@ theorem edge_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
             (by
               rw [show (bart.step, psR.step).2 = psR.step from rfl, ← hstep3]
               have := st3.hBounds
-              simp [UScalarTy.U32.numBits] at this ⊢
+              change st3.val < 4294967296 at this
               omega) hsr
           cases this
 
