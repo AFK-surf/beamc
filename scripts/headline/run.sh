@@ -24,7 +24,10 @@
 #        <out-dir>/b3/b3.json      reading (b3): where hello88 halts at the runtime gate (b3.py; needs gdb)
 #        <out-dir>/b3/b3-gate-log.{json,tsv}  every call the gate would refuse, by MFA (b3.py --gate log)
 #        <out-dir>/summary.txt     the one-line summary, also the last line on stdout (<= 140 chars)
-# exit:  0 measured. Non-zero: not measured, and the last line on stdout and on stderr is
+#        <out-dir>/headline-cut.json, summary-cut.txt, cut/  the same readings of the CUT build
+#                                  (`beamc --certified --cut-switch`), a status of its own (cut.sh)
+# exit:  0 measured. 3: the headline is measured, the CUT build is not (cut.sh says why on stderr).
+#        Any other: not measured, and the last line on stdout and on stderr is
 #        `not measured: <reason>`; nothing is left in <out-dir> that could be taken for a number.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,7 +41,7 @@ stage="setup"
 not_measured() {
   echo "not measured: $1" >&2
   echo "not measured: $1"
-  rm -f "$out/headline.json" "$out/summary.txt"
+  rm -f "$out"/{headline.json,summary.txt,headline-cut.json,summary-cut.txt}
   exit "${2:-1}"
 }
 trap 'not_measured "$stage failed (exit $?)"' ERR
@@ -62,7 +65,7 @@ else
   [ -z "$(git status --porcelain --untracked-files=no | head -1)" ] || sha="$sha-dirty"
 fi
 mkdir -p "$out"
-rm -rf "$out"/alone "$out"/b1; rm -f "$out"/{b2.tsv,headline.json,headline.json.tmp,summary.txt,raw.json,functions.tsv,functions-alone.tsv,truth.json,proved.json,provenance.json,mutants.json,programs.json,mutants-selection.json,mutants-selection.tsv,mutants-lower_rt.log}
+rm -rf "$out"/alone "$out"/b1 "$out"/cut; rm -f "$out"/{headline-cut.json,summary-cut.txt,b2.tsv,headline.json,headline.json.tmp,summary.txt,raw.json,functions.tsv,functions-alone.tsv,truth.json,proved.json,provenance.json,mutants.json,programs.json,mutants-selection.json,mutants-selection.tsv,mutants-lower_rt.log}
 
 stage="census (headline bin)"
 FNS="$out/functions.tsv" cargo run --release -q -p beamc-bench --bin headline -- "${beams[@]}" > "$out/raw.json"
@@ -127,7 +130,8 @@ while read -r m; do
   [ ${#f[@]} -eq 1 ] || not_measured "hello88: ${#f[@]} files for module $m under $OTP/lib/*/ebin" 2
   h88+=("${f[0]}")
 done < "$here/hello88.txt"
-# `B2_CUT_SWITCH=1` would measure the `--cut-switch` build; reading (b) is of the strict one (`Stmt.endToEndStrict`).
+# `B2_CUT_SWITCH=1` would measure the `--cut-switch` build (cut.sh does); reading (b) of this line is of the
+# strict one (`Stmt.endToEndStrict`).
 env -u B2_CUT_SWITCH cargo run --release -q -p beamc-bench --bin b2-census -- "${h88[@]}" > "$out/b2.tsv"
 stage="reading (b1): hello88's certified binary run against erl (b1.py)"
 # b1 = binary ∧ exit 0 ∧ stdout == erl ∧ gate 0 (lead 12-15), the first condition that fails named.
@@ -152,4 +156,8 @@ python3 "$here/combine.py" "$out/raw.json" "$out/functions.tsv" "$out/truth.json
   "$out/provenance.json" "$out/mutants.json" "$out/summary.txt" "$out/functions-alone.tsv" "$out/programs.json" \
   "$out/b2.tsv" "$out/b3/b3.json" "$out/b1/b1.json" > "$out/headline.json.tmp"
 mv "$out/headline.json.tmp" "$out/headline.json"
+# The CUT build, last: a failure there leaves the headline above as measured.
+cut_rc=0
+bash "$here/cut.sh" "$out" "$root/target/release/beamc" "$rt" "$OTP" "$sha" "${h88[@]}" || cut_rc=3
 cat "$out/summary.txt"
+exit "$cut_rc"

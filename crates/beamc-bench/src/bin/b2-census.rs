@@ -34,8 +34,17 @@
 //! produces (`certcheck_mach::check_function_cut`; `check_mach:<code>` when refused); (b1) is
 //! `compile_program_certified_cut` with those certificates, which also runs the program-level
 //! checks (`check_program_cut`: signatures, header, calls). `#cut` lines count the three classes.
+//! `#cut_program` lines are those program-level checks on their own, each `ok` or what it refuses:
+//! `sigs` and `header` their first refusal, `calls` (`cut_calls`, i.e. `segprod::calls_checked`) every function it refuses. (b1)
+//! stops at the first refusal of all, so it hides them. They are listed, never counted in (b2);
+//! `calls` says how many of its functions (b2) counts.
 
 use beamc_bench::headline::{selected_program, Verdict};
+use beamc_core::certcheck_mach::cut_header;
+use beamc_core::lower_rt::LowProgram;
+use beamc_core::mach::{MachOp, PhysMachProgram};
+use beamc_core::mach_verify::segprod::{calls_checked, mach_nothrow};
+use beamc_core::opt_verify::VALID;
 use beamc_core::beam::{check_fragment, decode_module, opcodes::OP_FUNC_INFO, take_reflection_chunks, BeamArg, BeamProgram};
 use beamc_core::mach_verify::linear::{linear_check_certified, LinearVerdict};
 use beamc_core::ssa::{
@@ -75,6 +84,26 @@ fn fn_count_of(s: &beamc_bench::headline::Selected, m: &str) -> usize {
 fn fail(msg: String) -> ! {
     eprintln!("b2-census: {msg}");
     std::process::exit(1);
+}
+
+/// Every function `check_program_cut`'s last check (`calls_checked`) refuses, not only the first: a refused function is put aside (its code
+/// replaced by code with no call that keeps whether it can raise, which is all the check reads of
+/// it elsewhere) and the check runs again. `None`: it refuses the program as a whole.
+fn cut_calls_refused(low: &LowProgram, target: Target, mach: &PhysMachProgram) -> Option<Vec<usize>> {
+    let nothrow = mach_nothrow(mach);
+    let mut rest = mach.clone();
+    let mut refused = Vec::new();
+    loop {
+        let i = calls_checked(low, &rest, target);
+        if i == rest.functions.len() {
+            return Some(refused);
+        }
+        if refused.last() == Some(&i) {
+            return None;
+        }
+        rest.functions[i].ops = if nothrow[i] { Vec::new() } else { vec![MachOp::TailJmpInd { reg: 0 }] };
+        refused.push(i);
+    }
 }
 
 fn names_of(b: u8, names: &[(u8, &'static str)]) -> String {
@@ -243,6 +272,7 @@ fn main() {
     let mut o = String::new();
     let _ = writeln!(o, "name\tmodule_info\tmodule\tnarrow\tlower_rt\tselection\tunmodeled_relocs\tsaved_csr_mask\tsafepoints\tfn_ok\tb2\tthunks\tprims");
     let (mut total, mut n_fn, mut n_b2, mut n_csr) = (0usize, 0usize, 0usize, 0usize);
+    let mut in_b2: HashSet<usize> = HashSet::new();
     let mut stage_ok = [0usize; 4];
     let mut by_sym: BTreeMap<String, usize> = BTreeMap::new();
     // PrimOp kind -> (functions relocating against PRIM with it, of which PRIM is their only
@@ -270,7 +300,7 @@ fn main() {
                 Some(Some(why)) => format!("no-cert:{why}"),
                 Some(None) => {
                     let code = beamc_core::certcheck_mach::check_function_cut(&s.low, target, &s.mach, &cut_certs, &cut_sigs, i);
-                    if code == beamc_core::opt_verify::VALID {
+                    if code == VALID {
                         "accept".to_string()
                     } else {
                         format!("check_mach:{}({code})", beamc_oracle::cut_cert::code_name(code))
@@ -300,6 +330,9 @@ fn main() {
             total += 1;
             n_fn += fn_ok as usize;
             n_b2 += b2 as usize;
+            if b2 {
+                in_b2.insert(i);
+            }
             n_csr += csr as usize;
             for (k, ok) in oks.iter().enumerate() {
                 stage_ok[k] += *ok as usize;
@@ -372,6 +405,34 @@ fn main() {
     }
     for (k, n) in &cut_count {
         let _ = writeln!(o, "#cut\t{k}\t{n}\t(functions, module_info excluded)");
+    }
+    if cut {
+        // An export may name a function that is not there (`CUT_EXPORT_ARITY`).
+        let name = |i: usize| {
+            s.low.functions.get(i).map_or_else(
+                || format!("no function {i}"),
+                |f| format!("{}:{}/{}", s.low.atom_table[f.ssa.mod_atom as usize], s.low.atom_table[f.ssa.fun_atom as usize], f.ssa.arity),
+            )
+        };
+        let sigs = (0..s.low.functions.len()).find(|&i| s.mach.functions[i].nparams as usize != s.low.functions[i].ssa.blocks.first().map_or(0, |b| b.params.len()));
+        let _ = writeln!(o, "#cut_program\tsigs\t{}", sigs.map_or("ok".into(), name));
+        let (i, code) = cut_header(&s.low, &s.mach);
+        let _ = writeln!(o, "#cut_program\theader\t{}", if code == VALID { "ok".into() } else { format!("{} (code {code})", name(i)) });
+        match cut_calls_refused(&s.low, target, &s.mach) {
+            None => {
+                let _ = writeln!(o, "#cut_program\tcalls\tthe program as a whole");
+            }
+            Some(v) if v.is_empty() => {
+                let _ = writeln!(o, "#cut_program\tcalls\tok");
+            }
+            Some(v) => {
+                let n = v.iter().filter(|i| in_b2.contains(i)).count();
+                let _ = writeln!(o, "#cut_program\tcalls\t{} functions (module_info included), {n} of them counted in b2", v.len());
+                for i in v {
+                    let _ = writeln!(o, "#cut_calls\t{}\t{}", name(i), if in_b2.contains(&i) { "b2" } else { "-" });
+                }
+            }
+        }
     }
     let _ = writeln!(o, "#check\tnarrow_report agrees with check_narrow on the program and on {} modules alone ({} clear)", agree.0, agree.1);
     let _ = writeln!(o, "#pool\t{}\t(literal pool nodes: {})", if nr.pool { "refused" } else { "clear" }, lifted.literals.len());

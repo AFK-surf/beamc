@@ -2,7 +2,9 @@
 """Reading (b1): hello88 is a certified binary that runs as erl does with the runtime gate never firing
 (lead 12-15: b1 = binary ∧ exit 0 ∧ stdout == erl ∧ gate 0).
 
-usage: b1.py <beamc> <libbeamrt.a> <otp-root> <out-dir> <beamc sha> <hello88 .beam>...
+usage: b1.py [--cut-switch] <beamc> <libbeamrt.a> <otp-root> <out-dir> <beamc sha> <hello88 .beam>...
+
+With --cut-switch the build is `beamc --certified --cut-switch` (cut.sh); nothing else differs.
 
 The four conditions, checked in this order; the reading names the first that fails:
   binary  `beamc --certified` builds hello88 (hello88.txt, entry init:boot/1, OTP's start.boot,
@@ -25,6 +27,9 @@ Exit 0 when measured (whatever the verdict); non-zero when the measurement itsel
 """
 import json, os, re, subprocess, sys, tempfile
 
+build = ["--certified"]
+if sys.argv[1:2] == ["--cut-switch"]:
+    build.append(sys.argv.pop(1))
 beamc, rt, otp, out, sha = sys.argv[1:6]
 beams = sys.argv[6:]
 TIMEOUT = 20
@@ -54,13 +59,13 @@ def tail(s, n=3):
 
 
 boot_args = ["-noshell", "-s", "hello", "main", "-s", "init", "stop"]
-res = {"beamc_sha": sha, "program": "hello88 (hello88.txt), entry init:boot/1, certified build (beamc --certified)",
+res = {"beamc_sha": sha, "program": "hello88 (hello88.txt), entry init:boot/1, certified build (beamc %s)" % " ".join(build),
        "definition": "b1 = binary ∧ exit 0 ∧ stdout == erl ∧ gate 0, checked in that order; `failed` names the first "
                      "condition that does not hold (a gated run is `gate`, not `exit`)",
        "yes": False, "failed": None, "gate_at": None}
 with tempfile.TemporaryDirectory(dir=out) as d:
     exe = os.path.join(d, "hello88-b1.exe")
-    cmd = [beamc, "--certified", "--target", "x86_64-linux", "--emit", "exe", "--entry", "init:boot/1",
+    cmd = [beamc] + build + ["--target", "x86_64-linux", "--emit", "exe", "--entry", "init:boot/1",
            "--runtime", rt, "-o", exe, "--keep-boot", os.path.join(otp, "bin", "start.boot"), "--keep-module", "hello"] \
         + [x for a in boot_args for x in ("--boot-arg", a)] + beams
     rc, so, se = sh(cmd)

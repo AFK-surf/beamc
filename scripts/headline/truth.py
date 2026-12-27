@@ -3,7 +3,8 @@
 calls core `compile_program_certified`, on each compilation unit. Exit 0 when every unit ran
 (accepted or rejected); non-zero only when the measurement itself could not run.
 
-usage: truth.py <beamc> <otp-root> <functions.tsv> <out.json>
+usage: truth.py [--cut-switch] <beamc> <otp-root> <functions.tsv> <out.json>
+  with --cut-switch the build is `beamc --certified --cut-switch` (cut.sh); nothing else differs
 
 Units:
   otp      every module of OTP as one program (the headline's unit)
@@ -17,6 +18,10 @@ rejected, crashes or runs out of time counts as not compiled, with the driver's 
 """
 import collections, concurrent.futures, glob, json, os, subprocess, sys, tempfile, time
 
+build, entry = ["--certified"], "compile_program_certified"
+if sys.argv[1:2] == ["--cut-switch"]:
+    build.append(sys.argv.pop(1))
+    entry = "compile_program_certified_cut"
 beamc, otp, fns_path, out_path = sys.argv[1:5]
 TIMEOUT = int(os.environ.get("HEADLINE_UNIT_TIMEOUT", "1800"))
 JOBS = int(os.environ.get("HEADLINE_JOBS", "4"))
@@ -53,7 +58,7 @@ def run(unit):
         obj = os.path.join(d, "out.o")
         t = time.time()
         try:
-            p = subprocess.run([beamc, "--certified", "--target", "x86_64-linux", "--emit", "check", "-o", obj] + files,
+            p = subprocess.run([beamc] + build + ["--target", "x86_64-linux", "--emit", "check", "-o", obj] + files,
                                capture_output=True, text=True, timeout=TIMEOUT)
             rc, msg = p.returncode, (p.stderr.strip() or p.stdout.strip())
         except subprocess.TimeoutExpired:
@@ -85,7 +90,7 @@ mods_r = [r for r in results if r["unit"].startswith("mod:")]
 for r in mods_r:
     r["app"] = app_of[r["unit"][4:]]
 json.dump({
-    "driver": "beamc --certified --emit check (core compile_program_certified, nothing written)",
+    "driver": f"beamc {' '.join(build)} --emit check (core {entry}, nothing written)",
     "otp": whole,
     "apps": {
         "total": len(apps_r),
@@ -94,7 +99,7 @@ json.dump({
         "units": apps_r,
     },
     "modules": {
-        "definition": "each .beam of OTP compiled alone as one program by beamc --certified; calls "
+        "definition": "each .beam of OTP compiled alone as one program by beamc " + " ".join(build) + "; calls "
                       "to other modules are external (linkExternal: linked as imports, their "
                       "definitions not part of the program)",
         "total": len(mods_r),

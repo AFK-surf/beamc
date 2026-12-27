@@ -170,6 +170,15 @@ never put in their place:
 The per-module count (`1-mod N / M`) is a single-module-world number, kept in item 11 as an appendix
 only.
 
+**The CUT build has a line of its own**, `beamc/headline-cut` (`scripts/headline/cut.sh` /
+`combine_cut.py`, `headline-cut.json`): (b1), (b2), `1-mod` and `prog` as defined above, of
+`beamc --certified --cut-switch`. The two lines are never added up: a build runs one checker, and
+each accepts functions the other refuses. `thm` is the same `endToEnd_all`, whose CUT half is x86-64
+only. `check_program_cut`'s checks of the program as a whole are listed beside its (b2), not taken
+off it; when one refuses a function (b2) counts, or the program itself, the line says so
+(`b2 N(-K calls)/M`, `b2 N(header refused)/M`). Its `mut esc` is `not measured`: the escapes of the strict line are `linear_check`'s.
+It has no (b3) and no `hv`, so a `yes` in its (b1) does not by itself make hello verified-compiled.
+
 **Premises that stay in the statement** (proved means: under exactly these, for every input):
 - `FixedModel prod .LinuxX86_64` in the strict half, `FixedModelCut prod .LinuxX86_64` in the CUT half: the driver is the certified orchestration at that half's mode (`--certified`, `--certified --cut-switch`), as loaded (META-DRIVER).
 - `prod.driver raw target witness = some obj`: the statement speaks only of inputs the driver accepts.
@@ -368,7 +377,7 @@ Reservations, each with its row:
     closure (`scripts/headline/hello88.txt`: the modules of hello plus `erl_init`, `zlib`,
     `erl_tracer`, `prim_buffer`, `prim_socket`, `prim_net`). **Its values are the headline's** (the
     `beamc/headline` status on main and its JSON, computed by `scripts/headline/run.sh` /
-    `combine.py` from the commit under test); no reading is kept here, since a number written down
+    `combine.py` from the commit under test, the CUT build's in `beamc/headline-cut`); no reading is kept here, since a number written down
     goes stale with the next train:
     - **(b1)** the `b1` field: `yes`, or `no(<first condition that fails>)` (`b1.py`);
     - **hello-vacuous** the `hv` field, counted by `combine.py` from the registers: the rows of

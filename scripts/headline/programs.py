@@ -2,7 +2,7 @@
 """The headline's `programs` unit: real entry programs built by the certified build into
 executables, run, and compared with OTP's `erl` on the same program.
 
-usage: programs.py <beamc> <libbeamrt.a> <otp-root> <out.json>
+usage: programs.py [--cut-switch] <beamc> <libbeamrt.a> <otp-root> <out.json>
   reads programs.tsv (beside this script) and programs/*.erl; for each entry:
     1. erlc (the OTP's own) compiles its sources;
     2. `beamc --certified --target x86_64-linux --emit exe --entry <entry>` builds it (with the
@@ -18,6 +18,8 @@ usage: programs.py <beamc> <libbeamrt.a> <otp-root> <out.json>
   n = entries. Exit 0 when every entry was measured; non-zero only when the measurement itself
   could not run (erlc or the files missing).
 
+With --cut-switch the certified build is `beamc --certified --cut-switch` (cut.sh); nothing else differs.
+
 What is compared is the exit code and the output (stdout, then stderr, on both sides), not the
 entry's return value: an entry that prints nothing (ok0) only shows the program builds, runs and
 exits 0 as erl does. `erl`'s output is compared after dropping what the emulator prints about its own environment
@@ -25,6 +27,9 @@ exits 0 as erl does. `erl`'s output is compared after dropping what the emulator
 """
 import glob, json, os, re, subprocess, sys, tempfile
 
+build = ['--certified']
+if sys.argv[1:2] == ['--cut-switch']:
+    build.append(sys.argv.pop(1))
 beamc, runtime, otp, out_p = sys.argv[1:5]
 here = os.path.dirname(os.path.abspath(__file__))
 erlc = os.path.join(otp, 'bin', 'erlc')
@@ -84,7 +89,7 @@ with tempfile.TemporaryDirectory() as d:
         row = {'name': name, 'entry': entry, 'what': what, 'modules': mods, 'otp_boot': otp_boot}
         for mode in ('certified', 'plain'):
             exe = os.path.join(wd, f'{name}.{mode}.exe')
-            cmd = [beamc] + (['--certified'] if mode == 'certified' else []) + [
+            cmd = [beamc] + (build if mode == 'certified' else []) + [
                 '--target', 'x86_64-linux', '--emit', 'exe', '--entry', entry, '--runtime', runtime,
                 '-o', exe] + beams + extra
             rc, so, se = sh(cmd)
@@ -112,7 +117,7 @@ with tempfile.TemporaryDirectory() as d:
 k = sum(u['verdict'] == 'pass' for u in units)
 json.dump({
     'definition': 'entry programs (scripts/headline/programs.tsv) the certified build (beamc '
-                  '--certified --emit exe) builds into an executable that runs and prints what '
+                  f'{" ".join(build)} --emit exe) builds into an executable that runs and prints what '
                   'erl prints on the same entry (stdout then stderr), exit 0 both; the return value is '
                   'not compared, so an entry printing nothing checks only that it runs; k of n',
     'passed': k, 'total': len(units),
