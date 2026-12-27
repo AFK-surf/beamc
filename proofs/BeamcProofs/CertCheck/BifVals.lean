@@ -238,6 +238,66 @@ theorem key_makeFun {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne_makeFun.2.2.2.2.2.2.1
       | exact absurd hop key_ne_makeFun.2.2.2.2.2.2.2
 
+/-- The other barriers' codes are not `send`'s. -/
+theorem key_ne_send : certcheck_mach.path_check.B_CALL_DIRECT ≠ 4#u32 ∧
+    certcheck_mach.path_check.B_CALL_BIF ≠ 4#u32 ∧
+    certcheck_mach.path_check.B_CALL_APPLY ≠ 4#u32 ∧
+    certcheck_mach.path_check.B_MAKE_FUN ≠ 4#u32 ∧
+    certcheck_mach.path_check.B_CALL_FUN ≠ 4#u32 ∧
+    certcheck_mach.path_check.B_PRIM ≠ 4#u32 ∧
+    certcheck_mach.path_check.B_ADD ≠ 4#u32 ∧
+    certcheck_mach.path_check.B_SUB ≠ 4#u32 := by
+  unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
+    certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_MAKE_FUN certcheck_mach.path_check.B_CALL_FUN
+    certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_ADD certcheck_mach.path_check.B_SUB
+  decide
+
+set_option maxHeartbeats 1000000 in
+/-- **The row whose key is `B_SEND` is a `Send`**: the key has no immediate, and its operands are the destination and the
+message. -/
+theorem key_send {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key))
+    (hop : key.1 = mach_verify.segprod.B_SEND) :
+    ∃ dst pid msg reds, ins = .Send dst pid msg reds ∧ key.2.1.val = [] ∧ key.2.2.val = [pid, msg] := by
+  unfold certcheck_mach.path_check.barrier_key at h
+  unfold mach_verify.segprod.B_SEND at hop
+  cases ins
+  case Send dst pid msg reds =>
+    obtain ⟨a, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    exact ⟨dst, pid, msg, reds, rfl, rfl, BeamcProofs.SsaSym.Ext.cc_uses_eq ha⟩
+  all_goals exfalso
+  all_goals try exact absurd (Result.ok_injective h) (by simp)
+  case Prim ds op args o =>
+    cases o with
+    | some _ => exact absurd (Result.ok_injective h) (by simp)
+    | none =>
+      dsimp only at h
+      split at h
+      · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some imm =>
+        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Option.some.inj (Result.ok_injective h)
+        subst e
+        exact absurd hop key_ne_send.2.2.2.2.2.1
+  all_goals
+    iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    first
+      | exact absurd hop key_ne_send.1
+      | exact absurd hop key_ne_send.2.1
+      | exact absurd hop key_ne_send.2.2.1
+      | exact absurd hop key_ne_send.2.2.2.1
+      | exact absurd hop key_ne_send.2.2.2.2.1
+      | exact absurd hop key_ne_send.2.2.2.2.2.2.1
+      | exact absurd hop key_ne_send.2.2.2.2.2.2.2
+
 /-- **A `TailCallBif`'s pair is of its operands**, in an arena its operands' symbols grew (`src_term_bif`, which does
 not say where that arena comes from). -/
 theorem term_bif_syms {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}

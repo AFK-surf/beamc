@@ -193,6 +193,41 @@ theorem check_val {q : Usize} {l f n : U32} (K : CheckAt p mf q l)
     rw [← hb, hk0]
     exact nv_bv
 
+/-- **What a `send`'s check compares with**: the non-value. -/
+theorem check_val_send {q : Usize} {l n : U32} (K : CheckAt p mf q l)
+    (hop : mf.ops.val[q.val]? = some (.CallRt .Send n)) :
+    ∃ imm : I32, mf.ops.val[q.val + 1]? = some (.CmpRI p.ri.cret imm) ∧
+      imm.bv.signExtend 64 = MachEv.theNonValue := by
+  obtain ⟨imm, k, o1, ⟨i1, h1, h2⟩, hk⟩ := K.cmp
+  have h := hk p rfl fun r m e => by
+    rw [hop] at e
+    cases e
+  unfold mach_verify.segprod.call_exc_value at h
+  rw [ResolverTgt.index_of hop] at h
+  simp only [bind_ok] at h
+  have hk0 : k = abi.TERM_THE_NON_VALUE := of_decide_eq_true (Result.ok_injective h)
+  refine ⟨imm, o1, ?_⟩
+  rw [← imm_cast_bv h1 h2, hk0]
+  exact nv_bv
+
+/-- **The code from a call's check on**, against the non-value or `0`: it loads the non-value. -/
+theorem fold_code (F : CodeFacts arch prog g p mf) {q : Usize} {l : U32} (K : CheckAt p mf q l) {imm : I32}
+    (o1 : mf.ops.val[q.val + 1]? = some (.CmpRI p.ri.cret imm))
+    (hv : imm.bv.signExtend 64 = MachEv.theNonValue ∨ imm.bv.signExtend 64 = 0) :
+    ∃ pcs : List Nat, pcs.length ≤ mf.ops.val.length + 3 ∧ PropCode arch prog g mf.ops.val pcs ∧
+      pcs[0]? = some (q.val + 1) ∧ Loads mf.ops.val pcs 0 := by
+  obtain ⟨a, i2, hl, hle, hret, blk, m, d, w, hm1, hm2, hm⟩ :=
+    block_of F (F.jump _ l (.inr ⟨_, K.jcc⟩)) K.prop
+  have h2 := (List.getElem?_eq_some_iff.mp hret).1
+  have hlen := foldPcs_length (q.val + 1) a i2 hle
+  have hi : m - a + 2 < (foldPcs (q.val + 1) a i2).length := by omega
+  have e : (foldPcs (q.val + 1) a i2)[m - a + 2]'hi = m := by
+    simp only [foldPcs, List.getElem_cons_succ, List.getElem_map, List.getElem_range]
+    omega
+  exact ⟨foldPcs (q.val + 1) a i2, by omega,
+    propCode_fold o1 F.cret hv K.jcc hl (fun k' h' => F.uniq l _ _ h' hl) hle blk hret, rfl,
+    m - a + 2, hi, Nat.zero_le _, d, w, by rw [e]; exact hm⟩
+
 /-- **The code after a direct call with its check**, which loads the non-value. -/
 theorem check_code (F : CodeFacts arch prog g p mf) {q : Usize} {l f n : U32} (K : CheckAt p mf q l)
     (hop : mf.ops.val[q.val]? = some (.CallFunc f n)) :
@@ -202,18 +237,8 @@ theorem check_code (F : CodeFacts arch prog g p mf) {q : Usize} {l f n : U32} (K
       ((mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ imm.bv.signExtend 64 = 0) ∨
         (mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f ∧ imm.bv.signExtend 64 = MachEv.theNonValue)) := by
   obtain ⟨imm, o1, hv⟩ := check_val K hop
-  obtain ⟨a, i2, hl, hle, hret, blk, m, d, w, hm1, hm2, hm⟩ :=
-    block_of F (F.jump _ l (.inr ⟨_, K.jcc⟩)) K.prop
-  have h2 := (List.getElem?_eq_some_iff.mp hret).1
-  have hlen := foldPcs_length (q.val + 1) a i2 hle
-  have hi : m - a + 2 < (foldPcs (q.val + 1) a i2).length := by omega
-  have e : (foldPcs (q.val + 1) a i2)[m - a + 2]'hi = m := by
-    simp only [foldPcs, List.getElem_cons_succ, List.getElem_map, List.getElem_range]
-    omega
-  refine ⟨foldPcs (q.val + 1) a i2, imm, by omega,
-    propCode_fold o1 F.cret (hv.elim (fun h => .inr h.2) fun h => .inl h.2) K.jcc hl
-      (fun k' h' => F.uniq l _ _ h' hl) hle blk hret, rfl,
-    ⟨m - a + 2, hi, Nat.zero_le _, d, w, by rw [e]; exact hm⟩, o1, hv⟩
+  obtain ⟨pcs, h1, h2, h3, h4⟩ := fold_code F K o1 (hv.elim (fun h => .inr h.2) fun h => .inl h.2)
+  exact ⟨pcs, imm, h1, h2, h3, h4, o1, hv⟩
 
 /-! ## After a call whose answer is returned as it is -/
 
