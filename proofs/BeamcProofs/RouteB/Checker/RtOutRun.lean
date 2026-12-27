@@ -816,11 +816,13 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     have eo : oc2 = oc := Result.ok_injective (hown2.symm.trans hown)
     have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
       intro ⟨hopB, _⟩
-      obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hk', -⟩ :=
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hkind, _⟩ :=
         GuardPreRun.direct_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hf hcop ha
       obtain ⟨est, -⟩ := barrier_at H.iter
-      have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by rw [est]; exact ha
-      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hk'
+      have ha' : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
+        rw [show step.val = y.2.2.1.step.val from congrArg (·.val) est]
+        exact ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hkind
       rw [← eop] at hopB
       have : certcheck_mach.path_check.B_CALL_BIF ≠ certcheck_mach.path_check.B_PRIM := by
         unfold certcheck_mach.path_check.B_CALL_BIF certcheck_mach.path_check.B_PRIM
