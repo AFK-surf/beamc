@@ -312,7 +312,7 @@ theorem arith_lands (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.c
     cases h
   · rw [arithIns_dests] at hd
     obtain rfl : d = d' := by simpa using hd
-    exact ⟨_, rfl, fun _ _ _ _ h => by cases op <;> cases h⟩
+    exact ⟨_, rfl⟩
   · simp [State.withRegs, RegFile.write]
 
 end BeamcProofs.CertCheck.ArithStep
