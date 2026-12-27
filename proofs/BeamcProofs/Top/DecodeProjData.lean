@@ -162,6 +162,7 @@ structure Operands (ctx : Context) (d : BeamModule) (ins : BeamInstr) : Prop whe
   item : ∀ l, .List l ∈ ins.args.val → ∀ a ∈ l.val, IsSource a → Loader.SrcOk ctx a
   itemLabel : ∀ l, .List l ∈ ins.args.val → ∀ k, .Label k ∈ l.val → k.val ≠ 0 → Loader.LabelOk ctx (.Label k)
   dest : ∀ a ∈ ins.args.val, IsReg a → Loader.RegOk a
+  itemDest : ∀ l, .List l ∈ ins.args.val → ∀ a ∈ l.val, IsReg a → Loader.RegOk a
   label : ∀ l, .Label l ∈ ins.args.val → l.val ≠ 0 → Loader.LabelOk ctx (.Label l)
   atom : ∀ i, .Atom i ∈ ins.args.val → Loader.AtomOk ctx (.Atom i)
   info : ∃ oi, beam.opcodes.op_info (UScalar.cast .U32 ins.opcode) = ok (some oi) ∧
@@ -238,6 +239,7 @@ theorem operands_of_decoded {link : Linkage} {m d : BeamModule} {bytes : Slice U
     fun l lm k km nz => Loader.labelOk_of hctx code hl
       (fun i im => check_instr_operands_arity (ops i im)) nz (items_in_range hr lm _ km),
     fun a am reg => Loader.regOk_of reg (rng a am),
+    fun l lm a am reg => Loader.regOk_of reg (items_in_range hr lm a am),
     fun l lm nz => Loader.labelOk_of hctx code hl
       (fun i im => check_instr_operands_arity (ops i im)) nz (rng _ lm),
     fun i im => Loader.atomOk_of hctx atoms (by rw [← atoms]; exact atomsIn) (rng _ im),

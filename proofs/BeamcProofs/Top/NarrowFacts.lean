@@ -270,27 +270,31 @@ theorem constTyped_of_narrow {prog : beam.BeamProgram}
   rwa [Narrow.deref_val'] at r
 
 /-- **`PrimRows core`** (NIFSTART-EMIT and comparison rows) from the narrow check: every primitive row
-a lifted function keeps is the `-nifs` stub's query (`nif_query_row`), or a comparison or a type,
-arity or tagged-tuple test with no exception edge (`cmp_row_ok`). -/
+a lifted function keeps is the `-nifs` stub's query (`nif_query_row`), a comparison or a type,
+arity, tagged-tuple or map-key test with no exception edge (`cmp_row_ok`), or a map row (`MapOp`). -/
 theorem primRows_of_narrow {prog : beam.BeamProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         BeamcProofs.Opt.Extracted.CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨
           ((∃ k, op = .Cmp k) ∧ exc = none) ∨
-          BeamcProofs.Opt.Extracted.CoreToFullSsa.TestRow f (.Prim d op args exc) := by
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.TestRow f (.Prim d op args exc) ∨
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.MapOp op exc := by
   intro f fMem b bMem d op args exc mem
   rcases kept_prim (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem) with
-    cmp | ⟨test, rfl, dst, dstsEq, typed⟩ | ⟨rfl, rfl, three, dst, dstsEq, typed⟩
+    cmp | ⟨test, rfl, dst, dstsEq, typed⟩ | ⟨rfl, rfl, three, dst, dstsEq, typed⟩ |
+    ⟨rfl | rfl, rfl⟩ | ⟨rfl, _, rfl⟩
   · exact .inr (.inl cmp)
   · rw [Narrow.deref_val'] at typed
-    exact .inr (.inr ⟨by rcases test with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> trivial, by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep, dstsEq, typed]⟩)
-  left
-  rw [Narrow.deref_val'] at typed
-  refine ⟨?_, ?_⟩
-  · match h : args.val, three with
-    | [x, y, z], _ => exact ⟨x, y, z, rfl⟩
-  · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep, dstsEq, typed]
+    exact .inr (.inr (.inl ⟨by rcases test with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | rfl <;> trivial,
+      by simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep, dstsEq, typed]⟩))
+  · left
+    rw [Narrow.deref_val'] at typed
+    refine ⟨?_, ?_⟩
+    · match h : args.val, three with
+      | [x, y, z], _ => exact ⟨x, y, z, rfl⟩
+    · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep, dstsEq, typed]
+  all_goals exact .inr (.inr (.inr trivial))
 
 /-- **`CmpTyped core`** from the narrow check (`cmp_row_ok`): every comparison row with no
 exception edge writes one `Bool` value. -/

@@ -338,6 +338,6 @@ theorem lowOf_noFloatBox {mode : Std.U64} [CertMode mode] {raw : List (Slice Std
   rw [hq]
   rintro g hg b hb i hi dsts args fail rfl
   rcases Narrow.kept_prim (((Narrow.check_narrow_ok narrow).2.1 g hg b hb).1 _ hi) with
-    ⟨⟨_, e⟩, _⟩ | ⟨⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩, _⟩ | ⟨_, e, _⟩ <;> cases e
+    ⟨⟨_, e⟩, _⟩ | ⟨⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ | e, _⟩ | ⟨_, e, _⟩ | ⟨e | e, _⟩ | ⟨e, _⟩ <;> cases e
 
 end BeamcProofs.Top.FloatFiniteLowered

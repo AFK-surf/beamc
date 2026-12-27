@@ -7,10 +7,8 @@ import BeamcProofs.Top.NarrowLiteralsTotal
 
 `InFragmentRest` (the `InFragment` fields `check_fragment` does not decide) holds on every module a
 certified run compiles:
-* the three opcode groups (`F7` metadata, `S6` `put_record`, `S7` field lists) are disjoint
-  from the narrow build's allowlist (`LiftAdmit.admittedSpecs`, `LiftAdmit.wideOps`), and
-  `check_narrow` admits only allowlisted instructions (`Narrow.CompileSpec.f0Instr`), so each
-  `GroupLowers` holds with no instruction to lower;
+* the three opcode groups (`F7` metadata, `S6` `put_record`, `S7` field lists): every instruction
+  `check_narrow` admits lowers under the reference front end (`DecodeProj.CompileSpec.groupLowers`);
 * `atomsUnique` (`U1`): `check_narrow` refuses a module whose atom table repeats a name
   (`Narrow.CompileSpec.atomsUnique`).
 
@@ -20,32 +18,21 @@ With `CompileSpec.inFragment_of_rest` and `CompileSpec.literalsTotal` (the liter
 namespace BeamcProofs.Top
 
 open Aeneas Aeneas.Std Result BeamcCore.Opt
-open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Certified admittedSpecs OpSpec opcodes_eq wideOpcodes)
-
-/-- A group none of whose opcodes is allowlisted lowers on a module of allowlisted instructions:
-no instruction of the module is in the group. -/
-theorem groupLowers_of_f0 {link : Frontend.Linkage} {m : beamc_core.beam.BeamModule}
-    {literals : List (Option Spec.FullVal)} {ops : List Nat}
-    (f0 : ∀ ins ∈ m.code.val, Certified ins)
-    (disjoint : ∀ n ∈ ops, n ∉ admittedSpecs.map OpSpec.opcode ∧ n ∉ wideOpcodes) :
-    Fragment.GroupLowers link m literals ops := by
-  intro _ _ index ins hins member
-  rcases (f0 ins (List.mem_of_getElem? hins)).opcode_mem with inside | inside
-  · exact absurd inside (disjoint _ member).1
-  · exact absurd inside (disjoint _ member).2
 
 /-- **`InFragmentRest` on every module of a certified compilation** (narrow build). -/
 theorem Narrow.CompileSpec.inFragmentRest {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
-    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) (link : Frontend.Linkage) :
+    {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) {link : Frontend.Linkage}
+    (linked : link.names = st.core.atom_table.val) :
     ∀ i m, st.beam.modules.val[i]? = some m →
       InFragmentRest link m (moduleLiterals link st.beam.modules.val i) := by
   intro i m hm
   have mem := List.mem_of_getElem? hm
-  have f0 := Narrow.CompileSpec.f0Instr compiled m mem
-  exact { metadata := groupLowers_of_f0 f0 (by rw [opcodes_eq]; decide)
-          putRecord := groupLowers_of_f0 f0 (by rw [opcodes_eq]; decide)
-          fieldLists := groupLowers_of_f0 f0 (by rw [opcodes_eq]; decide)
+  have lowers := DecodeProj.CompileSpec.groupLowers compiled linked
+    (Narrow.CompileSpec.moduleLiteralsTotal compiled link linked) hm
+  exact { metadata := lowers _
+          putRecord := lowers _
+          fieldLists := lowers _
           atomsUnique := Narrow.CompileSpec.atomsUnique compiled m mem }
 
 namespace General
@@ -55,7 +42,7 @@ theorem inFragment_all : Stmt.inFragment := by
   intro World isa model prod raw target witness st img bm _ run linked i m hm
   obtain ⟨_, _, _, cs, -, -⟩ := run
   exact cs.inFragment_of_rest linked (Narrow.CompileSpec.literalsTotal cs model.link linked)
-    (Narrow.CompileSpec.inFragmentRest cs model.link) i m hm
+    (Narrow.CompileSpec.inFragmentRest cs linked) i m hm
 
 end General
 

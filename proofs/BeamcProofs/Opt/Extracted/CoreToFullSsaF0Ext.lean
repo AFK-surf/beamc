@@ -71,22 +71,47 @@ def ConsRow : ssa.SsaInstr → Prop
   | .MakeCons _ _ _ => True
   | _ => False
 
-/-- The primitives the lifter emits for `is_integer` … `is_boolean`, `test_arity` and
-`is_tagged_tuple`. -/
+/-- The primitives the lifter emits for `is_integer` … `is_boolean`, `test_arity`,
+`is_tagged_tuple` and `has_map_fields`. -/
 def TestOp : ssa.PrimOp → Prop
-  | .TypeTest _ | .TestArity _ | .IsTaggedTuple _ _ => True
+  | .TypeTest _ | .TestArity _ | .IsTaggedTuple _ _ | .HasMapFields => True
   | _ => False
 
-/-- A type, arity or tagged-tuple test with no exception edge into one unboxed `Bool`, as the lifter
+/-- A type, arity, tagged-tuple or map-key test with no exception edge into one unboxed `Bool`, as the lifter
 emits it: `instrExt` and the lift's linker lower it to the same row (`LiftF0ExtLink.test_pair`). -/
 def TestRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .Prim dsts op _ none => TestOp op ∧ boolRep f dsts.val = some false
   | _ => False
 
-/-- A row `programExt` accepts on F0 functions with NifStart stubs, comparison, list cell and test
-rows. -/
+/-- A map row as the lifter emits it: `put_map_assoc` and `put_map_exact` with failure label zero
+(no exception edge, they raise), and `get_map_elements`, whose edge names a block without
+parameters. `CoreToFullSsa.instr` translates each (`LiftF0ExtLink.map_pair`). -/
+def MapRow (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .Prim _ .MapPutAssoc _ none => True
+  | .Prim _ .MapPutExact _ none => True
+  | .Prim _ .MapGetElements _ (some e) => ∃ b, f.blocks.val[e.val]? = some b ∧ b.params.val = []
+  | _ => False
+
+/-- The operation and exception edge of a map row the narrow build keeps (`check_narrow`'s
+`refused_instr`); `MapRow` adds that the edge of `get_map_elements` names a block without parameters
+(`MapRow.of_op`), which the verifier gives. -/
+def MapOp : ssa.PrimOp → Option ssa.BlockId → Prop
+  | .MapPutAssoc, none | .MapPutExact, none | .MapGetElements, some _ => True
+  | _, _ => False
+
+theorem MapRow.of_op {f : ssa.SsaFunction} {d args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
+    {exc : Option ssa.BlockId} (map : MapOp op exc)
+    (edge : ∀ e, exc = some e → ∃ b, f.blocks.val[e.val]? = some b ∧ b.params.val = []) :
+    MapRow f (.Prim d op args exc) := by
+  cases op <;> cases exc <;> first
+    | exact map.elim
+    | exact trivial
+    | exact edge _ rfl
+
+/-- A row `programExt` accepts on F0 functions with NifStart stubs, comparison, list cell, test and
+map rows. -/
 def RefInstrNif (link : Link) (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Prop :=
-  RefInstr link f i ∨ NifStartQuery f i ∨ CmpRow f i ∨ ConsRow i ∨ TestRow f i
+  RefInstr link f i ∨ NifStartQuery f i ∨ CmpRow f i ∨ ConsRow i ∨ TestRow f i ∨ MapRow f i
 
 /-- A multi-way switch of at least two cases (`select_val`, `SELECT-ONE-PAIR`) whose case and
 fallback edges name blocks of matching arity: `termBlockExt` lowers it to the extended `select`
@@ -110,7 +135,7 @@ theorem lowerSelect_many {kind : SelectKind} {slot : Nat} {cs : List (FullVal ×
   match cs, two with
   | _ :: _ :: _, _ => cases kind <;> rfl
 
-/-- A function of F0 rows, NifStart queries, comparison, list cell and test rows, and switches
+/-- A function of F0 rows, NifStart queries, comparison, list cell, test and map rows, and switches
 `programExt` accepts. -/
 def RefFunctionNif (link : Link) (f : ssa.SsaFunction) : Prop :=
   f.blocks.val ≠ [] ∧ ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, RefInstrNif link f ins) ∧ RefTermNif link f b.term
@@ -134,7 +159,7 @@ theorem RefFunctionNif.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunction
       generalize b.term = t at sw nsw
       cases t <;> simp only [SwitchTerm] at sw
       exact absurd rfl (nsw _ _ _ _ _)
-  rcases (ok.2 b member).1 ins inside with ref | query | cmp | cons | test
+  rcases (ok.2 b member).1 ins inside with ref | query | cmp | cons | test | map
   · exact ref
   · cases ins with
     | Prim d op args exc => exact absurd inside (noPrim b member d op args exc)
@@ -148,6 +173,9 @@ theorem RefFunctionNif.ext {link : Link} {f : ssa.SsaFunction} (ok : RefFunction
   · cases ins with
     | Prim d op args exc => exact absurd inside (noPrim b member d op args exc)
     | _ => simp [TestRow] at test
+  · cases ins with
+    | Prim d op args exc => exact absurd inside (noPrim b member d op args exc)
+    | _ => simp [MapRow] at map
 
 theorem exceptionClass_error : exceptionClass beamc_core.abi.EXC_ERROR = some .error := by
   simp [exceptionClass, beamc_core.abi.EXC_ERROR]
@@ -180,18 +208,20 @@ theorem noHandler_of_nif_rows {link : Link} {f : ssa.SsaFunction}
     exfalso
     obtain ⟨row, rowMem, d, a, landing⟩ := handlerAt_landing hk
     rcases landing with member | member
-    · rcases rows row rowMem _ member with ref | query | cmp | cons | test
+    · rcases rows row rowMem _ member with ref | query | cmp | cons | test | map
       · simp [RefInstr] at ref
       · simp [NifStartQuery] at query
       · simp [CmpRow] at cmp
       · simp [ConsRow] at cons
       · simp [TestRow, TestOp] at test
-    · rcases rows row rowMem _ member with ref | query | cmp | cons | test
+      · simp [MapRow] at map
+    · rcases rows row rowMem _ member with ref | query | cmp | cons | test | map
       · simp [RefInstr] at ref
       · simp [NifStartQuery] at query
       · simp [CmpRow] at cmp
       · simp [ConsRow] at cons
       · simp [TestRow, TestOp] at test
+      · simp [MapRow] at map
 
 theorem blockExt_isSome {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {link : Link} {b : ssa.SsaBlock} {index : Nat} (noHandler : ∀ e, handlerAt f e = none)

@@ -20,12 +20,21 @@ variable {direct made : ssa.FuncId → Nat → Prop}
 
 /-- The primitives an F0 row may call (`Prim d op args none`): a whitelist, one line per
 `PrimOp`. `NifStart` is the `-nifs` stub's check (`lift_nif_start`, NIFSTART-ADMIT); `Cmp` is a
-comparison (39–44) and the tests are `is_integer` … `is_boolean`, `test_arity` and
-`is_tagged_tuple`; their `Branch` is the block's terminator. -/
+comparison (39–44) and the tests are `is_integer` … `is_boolean`, `test_arity`, `is_tagged_tuple` and
+`has_map_fields`; their `Branch` is the block's terminator. `put_map_assoc` and `put_map_exact` with fail
+label 0 have no edge. -/
 def F0Prim : ssa.PrimOp → Prop
   | .NifStart => True
   | .Cmp _ => True
-  | .TypeTest _ | .TestArity _ | .IsTaggedTuple _ _ => True
+  | .TypeTest _ | .TestArity _ | .IsTaggedTuple _ _ | .HasMapFields => True
+  | .MapPutAssoc | .MapPutExact => True
+  | _ => False
+
+/-- The primitives an F0 row may call with a failure edge (`Prim d op args (some e)`): only
+`get_map_elements`, whose edge goes to a block of no parameters that jumps to the fail label
+(`FnLift.trampoline`). -/
+def F0EdgePrim : ssa.PrimOp → Prop
+  | .MapGetElements => True
   | _ => False
 
 /-- The rows the lifter emits for the F0 fragment. A non-tail direct call (`call`, 4) has one
@@ -37,12 +46,14 @@ with no exception edge; its `Branch` is the block's terminator. List cells and t
 (`put_list`, `put_tuple2`) and read (`get_list`, `get_hd`, `get_tl`, `get_tuple_element`). A BIF call
 (`bif0`–`bif3`, `gc_bif1`–`gc_bif3`) and the `+`, `-`, `*` the lifter makes of one have no failure edge. A remote call
 (`call_ext`) is a `CallDirect`, a `CallBif` or, for an import that resolves to neither, a `CallApply`
-(`check_narrow` refuses the function that keeps one, `ssa::program::refused_instr`). -/
+(`check_narrow` refuses the function that keeps one, `ssa::program::refused_instr`). Only `get_map_elements` has a failure
+edge (`F0EdgePrim`). -/
 def F0Emit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
   | .HeapCheck _ | .ConsHead _ _ | .ConsTail _ _ | .MakeCons _ _ _ | .MakeTuple _ _ _
   | .TupleGet _ _ _ => True
   | .Prim _ op _ none => F0Prim op
+  | .Prim _ op _ (some _) => F0EdgePrim op
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
@@ -64,43 +75,54 @@ def RowsOk (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (blocks : L
   ∀ (k : Nat) (blk : ssa.SsaBlock), blocks[k]? = some blk →
     (∀ ins ∈ blk.instrs.val, F0Emit direct made ins) ∧ F0TermOk direct avoid k blk.term
 
-theorem instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct made ins) : ssa.verify.instr_edge ins = ok none := by
-  cases ins <;> try simp_all [F0Emit, ssa.verify.instr_edge]
-  case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
-  case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
-  case Prim exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
-  all_goals (rename_i exc; cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge])
-
-theorem set_instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct made ins) (map : Slice U32) :
-    ssa.verify.set_instr_edge ins map = ok ins := by
-  cases ins <;> try simp_all [F0Emit, ssa.verify.set_instr_edge]
-  case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
-  case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
-  case Prim exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
-  all_goals (rename_i exc; cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge])
+/-- Compaction renumbers a row's edge and keeps the rest of the row, so an F0 row stays one. -/
+theorem set_instr_edge_f0 {ins moved : ssa.SsaInstr} (shape : F0Emit direct made ins) {map : Slice U32}
+    (run : ssa.verify.set_instr_edge ins map = ok moved) : F0Emit direct made moved := by
+  by_cases edge : ∃ d op args e, ins = .Prim d op args (some e)
+  · obtain ⟨d, op, args, e, rfl⟩ := edge
+    simp only [ssa.verify.set_instr_edge] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    exact shape
+  · have same : ssa.verify.set_instr_edge ins map = ok ins := by
+      cases ins <;> try simp_all [F0Emit, ssa.verify.set_instr_edge]
+      case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
+      case CallFun exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
+      case Prim exc =>
+        cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
+        exact absurd rfl (edge _)
+      all_goals (rename_i exc; cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge])
+    rw [same] at run
+    obtain rfl := Result.ok_injective run
+    exact shape
 
 private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc.vec.Vec ssa.SsaInstr}
     (rows : ∀ ins ∈ instrs.val, F0Emit direct made ins)
     (run : ssa.verify.compact_and_mark_loops_core_loop1_loop0 map instrs 0#usize = ok result) :
-    result.val = instrs.val := by
+    ∀ ins ∈ result.val, F0Emit direct made ins := by
   unfold ssa.verify.compact_and_mark_loops_core_loop1_loop0 at run
-  refine loop_success _ (fun state : alloc.vec.Vec ssa.SsaInstr × Usize => state.1.val = instrs.val)
-    (fun result => result.val = instrs.val) ?_ ?_ _ _ rfl run
-  · rintro ⟨cur, j⟩ next same step
-    change cur.val = instrs.val at same
+  refine loop_success _
+    (fun state : alloc.vec.Vec ssa.SsaInstr × Usize => ∀ ins ∈ state.1.val, F0Emit direct made ins)
+    (fun result => ∀ ins ∈ result.val, F0Emit direct made ins) ?_ ?_ _ _ rows run
+  · rintro ⟨cur, j⟩ next held step
+    change ∀ ins ∈ cur.val, F0Emit direct made ins at held
     simp only [ssa.verify.compact_and_mark_loops_core_loop1_loop0.body] at step
     split at step
     · obtain ⟨⟨si, back⟩, siAt, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨inside, rfl, rfl⟩ := vidx_mut_ok _ _ _ _ siAt
       obtain ⟨si', edgeRun, step⟩ := (bind_eq_ok _ _ _).mp step
-      rw [set_instr_edge_f0 (rows _ (same ▸ List.getElem_mem inside))] at edgeRun
-      obtain rfl := Result.ok_injective edgeRun
+      have moved := set_instr_edge_f0 (held _ (List.getElem_mem inside)) edgeRun
       obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
-      change (cur.set j cur.val[j.val]).val = instrs.val
-      rw [alloc.vec.Vec.set_val_eq, List.set_getElem_self, same]
+      change ∀ ins ∈ (cur.set j si').val, F0Emit direct made ins
+      rw [alloc.vec.Vec.set_val_eq]
+      intro ins member
+      rcases List.mem_or_eq_of_mem_set member with old | rfl
+      · exact held ins old
+      · exact moved
     · cases Result.ok_injective step
-  · rintro ⟨cur, j⟩ final same step
+  · rintro ⟨cur, j⟩ final held step
     simp only [ssa.verify.compact_and_mark_loops_core_loop1_loop0.body] at step
     split at step
     · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -108,7 +130,7 @@ private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc
       obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
     · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-      exact same
+      exact held
 
 /-- The terminators left after compaction: what `F0TermOk` allows, a raise of class `error`
 wherever compaction placed its block. -/
@@ -217,7 +239,7 @@ theorem compacted_f0 {avoid : Nat} {source output : alloc.vec.Vec ssa.SsaBlock}
     obtain ⟨instrsOk, termOk⟩ := rows k source.val[k] (List.getElem?_eq_getElem kSource)
     obtain ⟨_, _, instrsRun, termRun⟩ := remapped
     refine ⟨?_, ?_⟩
-    · rw [instructions, remap_instrs_f0 instrsOk instrsRun]
-      exact header_f0 instrsOk
+    · rw [instructions]
+      exact header_f0 (remap_instrs_f0 instrsOk instrsRun)
     · rw [shape]
       exact remap_term_out termRun termOk
