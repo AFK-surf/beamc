@@ -274,21 +274,17 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
   have hkA : (BeamcProofs.SsaSym.Ext.absInstrSym s3).kind = .effect ∨
       (BeamcProofs.SsaSym.Ext.absInstrSym s3).kind = .raising := by
     rcases hkind with h | h <;> simp [BeamcProofs.SsaSym.Ext.absInstrSym, BeamcProofs.SsaSym.Ext.absKind, h]
-  obtain ⟨dd, hrc, -, -⟩ : ∃ dd, BeamcProofs.SsaSym.Ext.recipe X.f ins (args.val.map (·.val)) = .effectExit dd t ∧
-      BeamcProofs.SsaSym.Ext.absArena ar2 = BeamcProofs.SsaSym.Ext.absArena ar2 ∧
-      BeamcProofs.SsaSym.Ext.absInstrSym s3 = ⟨.effect, [(dd, BeamcProofs.SsaSym.NONE)], BeamcProofs.SsaSym.NONE, some t⟩ := by
-    rcases BeamcProofs.SsaSym.Ext.recipeR_exit
-      (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp))
-      (by simp [BeamcProofs.SsaSym.Ext.absInstrSym, hx] : _ = some t) hkA with h | ⟨ds, hrc, -, -⟩
-    · exact h
-    · exfalso
-      cases ins with
-      | Prim dsts op pa fl =>
-        cases op <;> cases fl <;> simp_all [BeamcProofs.SsaSym.Ext.recipe]
-        exact hnotMap dsts pa _ rfl
-      | _ =>
-        simp only [BeamcProofs.SsaSym.Ext.recipe] at hrc
-        all_goals try exact absurd hrc (by (repeat' split) <;> simp)
+  obtain ⟨dd, hrc, -, -⟩ := (BeamcProofs.SsaSym.Ext.recipeR_exit
+    (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp))
+    (by simp [BeamcProofs.SsaSym.Ext.absInstrSym, hx] : _ = some t) hkA).resolve_right fun ⟨ds, hrc, -, -⟩ => by
+    cases ins with
+    | Prim dsts op pa fl =>
+      cases op <;> cases fl <;> simp only [BeamcProofs.SsaSym.Ext.recipe] at hrc
+      all_goals try cases hrc
+      exact hnotMap dsts pa _ rfl
+    | _ =>
+      simp only [BeamcProofs.SsaSym.Ext.recipe] at hrc
+      all_goals first | cases hrc | ((repeat' split at hrc) <;> cases hrc)
   obtain ⟨m, fn, xs, rfl⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExit hrc
   exact ⟨dd, m, fn, xs, t, hins⟩
 
