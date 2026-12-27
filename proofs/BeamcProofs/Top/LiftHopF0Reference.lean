@@ -47,7 +47,7 @@ def DirectCallsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
     BeamcCore.Opt.ssa.SsaInstr.CallDirect dsts c args none ∈ b.instrs.val →
     CoreToFullSsa.DirectCallOk (CoreToFullSsa.programLink (funIndex := none) core) f c args.val
 
-/-- A program without direct tail calls (`CompileSpec.tailBifOnly`) has them all linked. -/
+/-- A program without direct tail calls has them all linked. -/
 theorem directTailsLinked_of_none {core : BeamcCore.Opt.ssa.SsaProgram}
     (none : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ c args, b.term ≠ .TailCallDirect c args) :
     DirectTailsLinked core :=

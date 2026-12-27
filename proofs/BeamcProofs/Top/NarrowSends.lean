@@ -7,7 +7,7 @@ Outside a handler the lifter emits `Send` for a `send` (20). Under one it emits 
 with an exception edge. The two are different events of the runtime (`evSend` of `Runtime.send`, `evBif` of
 `Runtime.invokeBif`), so the runs do not agree there. The narrow certified build refuses such a program
 (`ssa.program.caught_send`), and `sendsUncaught_of_narrow` states that alone: nothing here says that a program has no
-`apply`, which `Narrow.KeptProgram` says too.
+`CallApply`, which `Narrow.KeptProgram` says too.
 -/
 
 namespace BeamcProofs.Top.NarrowSends
@@ -58,6 +58,6 @@ theorem kept_callBif_not_send {pr : ssa.SsaProgram} {vt : Slice ssa.ValType} {d 
 /-- **`RECV-SEND-CAUGHT` in the narrow certified build.** -/
 theorem sendsUncaught_of_narrow {prog : beam.BeamProgram} {core : ssa.SsaProgram}
     (narrow : ssa.program.check_narrow prog core true = ok (.Ok ())) : SendsUncaught core :=
-  fun f fMem b bMem _ _ _ _ _ mem => kept_callBif_not_send (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
+  fun f fMem b bMem _ _ _ _ _ mem => kept_callBif_not_send (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem)
 
 end BeamcProofs.Top.NarrowSends

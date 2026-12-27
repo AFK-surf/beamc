@@ -38615,36 +38615,39 @@ def ssa.program.data_opcode (op : Std.U16) : Result Bool := do
                           if op = 77#u16
                           then ok true
                           else
-                            if op = 114#u16
+                            if op = 113#u16
                             then ok true
                             else
-                              if op = 129#u16
+                              if op = 114#u16
                               then ok true
                               else
-                                if op = 136#u16
+                                if op = 129#u16
                                 then ok true
                                 else
-                                  if op = 156#u16
+                                  if op = 136#u16
                                   then ok true
                                   else
-                                    if op = 159#u16
+                                    if op = 156#u16
                                     then ok true
                                     else
-                                      if op = 162#u16
+                                      if op = 159#u16
                                       then ok true
                                       else
-                                        if op = 163#u16
+                                        if op = 162#u16
                                         then ok true
                                         else
-                                          if op = 164#u16
+                                          if op = 163#u16
                                           then ok true
                                           else
-                                            if op = 169#u16
+                                            if op = 164#u16
                                             then ok true
                                             else
-                                              if op = 171#u16
+                                              if op = 169#u16
                                               then ok true
-                                              else ok (op = 180#u16)
+                                              else
+                                                if op = 171#u16
+                                                then ok true
+                                                else ok (op = 180#u16)
 
 /-- [beamc_core::ssa::program::narrow_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -40529,7 +40532,7 @@ def ssa.program.refused_block
     | ssa.SsaTerm.Switch _ _ cases _ _ =>
       let i := alloc.vec.Vec.len cases
       ok (i < 2#usize)
-    | ssa.SsaTerm.TailCallApply _ _ _ => ok true
+    | ssa.SsaTerm.TailCallApply _ _ _ => ok false
     | ssa.SsaTerm.TailCallFun _ _ => ok false
     | ssa.SsaTerm.TailCallBif mod_atom fun_atom args =>
       let i := alloc.vec.Vec.len args

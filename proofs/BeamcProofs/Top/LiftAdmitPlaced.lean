@@ -587,7 +587,7 @@ theorem placed_callExtOnly : PlacedOk LiftAdmit.specCallExtOnly := by
       rw [beam] at hstep
       simp [invokeExport_of_not_apply _ _ _ _ _ notApplyFn, invokeResolved, sourceExport, enterCall,
         TracedStep.prepend] at hstep
-  · -- `apply`: the row would end in `TailCallApply`, which the narrow build has none of
+  · -- `apply`: the row would end in `TailCallApply`, which this chain's premise excludes
     exfalso
     obtain ⟨_, _, _, _, finished, closedAt⟩ := LiftF0Import.call_ext_only_closes_apply found opcode16 args
       imported dispatch site.active site.prefixAt

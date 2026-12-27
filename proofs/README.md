@@ -187,8 +187,8 @@ Reservations, each with its row:
    certified build accepts is a measured number (headline reading (b)), not part of the theorem.
    Open: FAILSTOP-SCOPE.
 2. **Narrow fragment only.** The certified build accepts only programs inside the narrow fragment
-   (SCOPE_REJECT `NARROW`: F0 opcodes, no literal-reading instruction, no fallback
-   apply, no caught send, linux-x86_64, … with the widening list); anything else is refused
+   (SCOPE_REJECT `NARROW`: F0 opcodes, no literal-reading instruction, no
+   apply that is not a tail call, no caught send, linux-x86_64, … with the widening list); anything else is refused
    (fail-closed), so the statement is vacuous there. Of closures, only the cut route
    (`--cut-switch`) accepts making one (`MakeFun`); calling one (`ApplyFun`) is refused on both routes.
 3. **AArch64 by refusal, and in the strict half only.** The AArch64 conjunct of `Stmt.endToEndStrict` holds because the
