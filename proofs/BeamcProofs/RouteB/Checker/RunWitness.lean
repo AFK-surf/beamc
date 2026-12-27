@@ -207,7 +207,7 @@ theorem runStatic : RunStatic prog (tbl (W := W)) dep where
     unfold AbiTable.calleeAt at hc
     split at hc
     · rename_i h; opc h
-    · cases hc; cases (col : false = true)
+    · cases hc; rcases col with col | col <;> cases col
     · simp [tbl, abiTable] at hc
     · cases hc
   noPoll := RunGuard.noPoll_abiTable fun g k n h => by opc h

@@ -98,17 +98,6 @@ theorem loop_keeps_field {β : Type}
     (fun x x' hx hs => by have := hb x _ hs; simp only at this; rw [this, hx])
     (fun x y hx hs => by have := hb x _ hs; simp only at this; rw [this, hx]) st p rfl h
 
-/-- A `Send` row has no exception edge. -/
-theorem send_no_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {dst dest msg : ssa.ValId} {reds : Bool}
-    {args : Slice U32} {s3 : ssa_sym.ssa.InstrSym}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f (.Send dst dest msg reds) args =
-      ok (s3, ar')) : s3.exit = none := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
-  simp only [Std.bind_ok] at h
-  bindv h as defs with hd
-  cases Result.ok_injective h
-  rfl
-
 /-- A row taken past `takes_without_edge` has an exception edge. -/
 theorem edge_of_taken {handler : U32} {bt : Bool}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.takes_without_edge true handler = ok bt) (hf : bt = false) :
@@ -336,161 +325,12 @@ theorem srcTail_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction
   · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
   · exact absurd h bad_ne
 
-theorem srcTailSend_pair {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
-    {args : alloc.vec.Vec U32} {w w' : U64} {dst msg : ssa.ValId}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args false w = ok (.Next, ar', ps', w')) :
-    Cursors ps ps' := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend at h
-  bindv h as b2 with hb2
-  bad_if b2 as hb2f in h
-  bindv h as ⟨s0, ar2⟩ with hq
-  bad_if ar2.overflow as hov in h
-  kindv h as s0, s3 with es
-  split at h
-  · -- Pure
-    replace h := iteB_f (c := false) rfl h
-    bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
-    bindv h as ⟨vi, i1⟩ with hx
-    bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
-    bindv h as i2 with hi2
-    bindv h as ⟨z, back⟩ with hm
-    obtain ⟨-, rfl, -⟩ := ok_next h
-    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
-  · -- Fallible
-    bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
-    bad_ifp s3.fails = BeamcCore.CertCheck.ssa_sym.sym.NONE as hfn in h
-    bindv h as ⟨o, ps1⟩ with hnd
-    rcases o with _ | d
-    · exact absurd h bad_ne
-    bindv h as ⟨just, ar3, w1⟩ with hj
-    bad_if ar3.overflow as hov3 in h
-    cases just
-    · exact absurd (iteB_f rfl h) bad_ne
-    replace h := iteB_t rfl h
-    bindv h as dv with hdv
-    replace h := iteB_f (c := false) rfl h
-    bindv h as ⟨vi, i1⟩ with hx
-    bindv h as i2 with hi2
-    bindv h as ⟨z, back⟩ with hm
-    obtain ⟨-, rfl, -⟩ := ok_next h
-    obtain ⟨n, rfl⟩ := next_dec_shape hnd
-    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
-  · -- Raising
-    bindv h as handler with hh
-    bindv h as bt with hbt
-    bad_if bt as hbtf in h
-    bindv h as o with ho
-    rcases o with _ | key
-    · exact absurd h bad_ne
-    bindv h as ⟨paired, ar3, ps1, w1⟩ with hp
-    bad_if ar3.overflow as hov3 in h
-    rcases paired with _ | r
-    · exact absurd h bad_ne
-    bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
-    bindv h as ⟨v, ar4⟩ with hv
-    bad_if ar4.overflow as hov4 in h
-    bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as hvn in h
-    bindv h as b3 with hb3
-    cases b3
-    · exact absurd (iteB_f rfl h) bad_ne
-    replace h := iteB_t rfl h
-    bindv h as i2 with hi2
-    bindv h as ⟨z, back⟩ with hm
-    obtain ⟨-, rfl, -⟩ := ok_next h
-    have h1 := pair_barrier_next hp
-    obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
-    exact ⟨h3, Or.inr ⟨h1, h2⟩⟩
-  · -- Effect
-    bindv h as handler with hh
-    bindv h as bt with hbt
-    bad_if bt as hbtf in h
-    bindv h as o with ho
-    rcases o with _ | key
-    · exact absurd h bad_ne
-    bindv h as ⟨paired, ar3, ps1, w1⟩ with hp
-    bad_if ar3.overflow as hov3 in h
-    rcases paired with _ | r
-    · exact absurd h bad_ne
-    bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h
-    bindv h as ⟨v, ar4⟩ with hv
-    bad_if ar4.overflow as hov4 in h
-    bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as hvn in h
-    bindv h as b3 with hb3
-    cases b3
-    · exact absurd (iteB_f rfl h) bad_ne
-    replace h := iteB_t rfl h
-    bindv h as i2 with hi2
-    bindv h as ⟨z, back⟩ with hm
-    obtain ⟨-, rfl, -⟩ := ok_next h
-    have h1 := pair_barrier_next hp
-    obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
-    exact ⟨h3, Or.inr ⟨h1, h2⟩⟩
-  · -- Marker
-    replace h := iteB_f (c := false) rfl h
-    obtain ⟨-, rfl, -⟩ := ok_next h
-    exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
-  · exact absurd h bad_ne
-
-theorem srcTailSend_taken_ne_next {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
-    {args : alloc.vec.Vec U32} {w w' : U64} {dst dest msg : ssa.ValId} {reds : Bool}
-    (hins : ins = .Send dst dest msg reds)
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args true w = ok (.Next, ar', ps', w')) :
-    False := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend at h
-  bindv h as b2 with hb2
-  bad_if b2 as hb2f in h
-  bindv h as ⟨s0, ar2⟩ with hq
-  bad_if ar2.overflow as hov in h
-  kindv h as s0, s3 with es
-  split at h
-  · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
-  · bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
-    bad_ifp s3.fails = BeamcCore.CertCheck.ssa_sym.sym.NONE as hfn in h
-    bindv h as ⟨o, ps1⟩ with hnd
-    rcases o with _ | d
-    · exact absurd h bad_ne
-    bindv h as ⟨just, ar3, w1⟩ with hj
-    bad_if ar3.overflow as hov3 in h
-    cases just
-    · exact absurd (iteB_f rfl h) bad_ne
-    replace h := iteB_t rfl h
-    bindv h as dv with hdv
-    replace h := iteB_t (c := true) rfl h
-    cases hx : s3.exit with
-    | none => rw [hx] at h; exact absurd h bad_ne
-    | some tt =>
-      rw [hx] at h
-      exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
-  · -- a `Send` has no exception edge, so its row is never taken
-    bindv h as handler with hh
-    bindv h as bt with hbt
-    bad_if bt as hbtf in h
-    rw [hins] at hq
-    rw [es.2.2.1, send_no_exit hq] at hh
-    unfold BeamcCore.CertCheck.certcheck_mach.path_check.exit_block at hh
-    exact edge_of_taken hbt hbtf (Result.ok_injective hh).symm
-  · -- a `Send` has no exception edge, so its row is never taken
-    bindv h as handler with hh
-    bindv h as bt with hbt
-    bad_if bt as hbtf in h
-    rw [hins] at hq
-    rw [es.2.2.1, send_no_exit hq] at hh
-    unfold BeamcCore.CertCheck.certcheck_mach.path_check.exit_block at hh
-    exact edge_of_taken hbt hbtf (Result.ok_injective hh).symm
-  · exact absurd (iteB_t (c := true) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
-  · exact absurd h bad_ne
-
-/-- **A `Next` row ran one of the two row tails**, from the row's walk state. -/
+/-- **A `Next` row ran the row tail**, from the row's walk state. -/
 theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {takes : Bool}
     {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k takes w = ok (.Next, ar', ps', w')) :
-    ∃ ins args ar1, BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args takes w = ok (.Next, ar', ps', w') ∨
-      ∃ dst dest msg reds, ins = .Send dst dest msg reds ∧
-        BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args takes w =
-          ok (.Next, ar', ps', w') := by
+    ∃ ins args ar1, BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args takes w = ok (.Next, ar', ps', w') := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row at h
   bindv h as blk with hb
   bindv h as ins with hi
@@ -506,9 +346,8 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bindv h as hk with hhk
     cases hkb : hk
     · exact absurd (iteB_f hkb h) bad_ne
-    · exact Or.inl (iteB_t hkb h)
-  case Send => exact Or.inr ⟨_, _, _, _, rfl, h⟩
-  all_goals exact Or.inl h
+    · exact iteB_t hkb h
+  all_goals exact h
 
 /-- **A `Next` row keeps the pair counter or consumes one pair.** -/
 theorem src_row_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -516,9 +355,8 @@ theorem src_row_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w')) :
     Cursors ps ps' := by
-  obtain ⟨_, _, _, h | ⟨_, _, _, _, hins, h⟩⟩ := src_row_tail h
-  · exact srcTail_pair h
-  · exact srcTailSend_pair h
+  obtain ⟨_, _, _, h⟩ := src_row_tail h
+  exact srcTail_pair h
 
 /-- **The taken failure row leaves the block.** -/
 theorem src_row_taken_ne_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -526,8 +364,7 @@ theorem src_row_taken_ne_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {w w' : U64} :
     BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w ≠ ok (.Next, ar', ps', w') := by
   intro h
-  obtain ⟨_, _, _, h | ⟨_, _, _, _, hins, h⟩⟩ := src_row_tail h
-  · exact srcTail_taken_ne_next h
-  · exact srcTailSend_taken_ne_next hins h
+  obtain ⟨_, _, _, h⟩ := src_row_tail h
+  exact srcTail_taken_ne_next h
 
 end BeamcProofs.SsaSym.Ext
