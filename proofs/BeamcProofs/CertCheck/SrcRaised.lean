@@ -309,12 +309,13 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {σs σ1 σ' : State World}
     {rv rv' : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val rv)
     -- the target's valuation before the step
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {Vw : BeamcProofs.Sim.HeapView → Prop}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {npin : Nat → Option (BitVec 64)}
     (coh : BeamcProofs.CertCheck.Walk.CohAtP (CutEnv X entryCsr pin ma Vw y psT) Zn RT hv cm ma vn npin
       psT.lits (y.1, y.2.1)) (fa : Facts ar) (lk : X.LinkOk) (lf : X.LitFacts)
@@ -346,8 +347,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   intro arS0 psS0 wS0 hs
   obtain ⟨-, -, -, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   obtain ⟨he2, -, -, bar0, hbS, hbT, hbe⟩ := barrier_lits R ht hy hs hpc hsg hi hte
-  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, pend, eps, reach, safe⟩ |
+  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
+    hnames, ⟨link, vin⟩, pend, eps, reach, safe⟩ |
     ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · -- the source has left: it has no barrier pair to come
@@ -359,10 +360,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) (Vw := Vw) hep al pre
     hlit hnames
-  obtain ⟨hpx, x', b', sb, bu, fr, z, σ2, tr2, h1, h2, h5, hn, st1, -, at1, -, g, -⟩ :=
+  obtain ⟨hpx, x', b', sb, bu, fr, z, σ2, tr2, h1, h2, h5, hn, st1, er1, at1, -, g, pk1⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
       hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+  obtain ⟨tr2, st1, -, -⟩ := sil.1.andThen st1 er1 pk1
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
   have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
     srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
@@ -405,7 +407,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     have hbz : ps.bars.val[ps.next_bar.val]? =
         some { step, op, imm, args, results := res, epoch := st.epoch } := by
       rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
-    have hnas := pair_notArith hpb hkey hbz (lk.op hsg hi)
+    have hnas := pair_notArith hpb hkey hbz na
     obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey hnas)
     obtain ⟨hse, hke⟩ := pos_uniq hb1 h2.hsb (Nat.le_of_lt lt1)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1.symm.trans at1.pc)
@@ -536,7 +538,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ sync
-  refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, sync, by rw [hbars, hq, hn]; simp, md', by rw [pc', Nat.add_zero], by
+  refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, σ', .refl _, sync, by rw [hbars, hq, hn]; simp, md', by rw [pc', Nat.add_zero], by
       rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl,
     S.envT, S.literals, hnames, ValLinkV.grow n01 vin' link', pendZ.of_push n01 hps.1 hps.2, ?_, reach',
     BeamcProofs.SsaSym.Ext.safeFrom_next at1.safe hres⟩

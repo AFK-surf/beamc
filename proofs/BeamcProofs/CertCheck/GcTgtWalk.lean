@@ -438,7 +438,7 @@ theorem gcOut_lanes (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Gc k) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa : Facts ar)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {pr : BeamcProofs.CertCheck.PendPin.Rets}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {Zn : BeamcProofs.CertCheck.Region.Zones}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {npin : Nat → Option (BitVec 64)}
     (vo : ValOf X c σs hv pi ci ar0 w0 pr y psT vn npin)
@@ -506,7 +506,8 @@ theorem gcTgt_walk (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : Nat 
     (hstp : X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some stp) (hk : stp.kind = .Gc sp ro ke rm)
     {arC : Arena} (pre : arC.nodes.val <+: y.1.nodes.val)
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true)
-    (s8 : Slots8 (alloc.vec.Vec.deref ro)) (memOpen : ma pi ar0 w0 st.epoch.val = some σt'.m.mem)
+    (s8 : Slots8 (alloc.vec.Vec.deref ro)) 
+    (memOpen : (ma pi ar0 w0).Opens st.epoch.val σt'.m.mem (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
     (mach : ∀ Zn vn npin,
       ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT vn npin →
       BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn → ∃ Zn',

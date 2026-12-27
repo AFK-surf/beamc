@@ -236,8 +236,7 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
             rw [mod_r10 row]
             have all : ∀ g < 5, linkR.modAtom g = 31 := by decide
             exact all g (by rw [← funcs_len]; exact hg)
-          lit := fun _ _ h => by cases h
-          noArith := noArith_of_calls (A.calls g hg) }
+          lit := fun _ _ h => by cases h }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h

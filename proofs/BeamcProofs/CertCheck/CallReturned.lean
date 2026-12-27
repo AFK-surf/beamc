@@ -122,6 +122,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     (fa2 : Facts ar2) (uq : ValUniq ar2) (ba : Below (ar, st)) (pfB : PendFree psT psT.lits (ar, st))
     (pf' : PendFree ps' ps'.lits (ar2, st2))
     -- the prophecy, read off the target's run
@@ -132,7 +133,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     -- the target's valuation before the step
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {Vw : HeapView → Prop}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {npin fz : Nat → Option (BitVec 64)}
     (coh : BeamcProofs.CertCheck.Walk.CohAtP (CutEnv X entryCsr pin ma Vw y psT) Zn RT hv cm ma vn npin
       psT.lits (y.1, y.2.1)) (fa : Facts ar) (lk : X.LinkOk) (lf : X.LitFacts)
@@ -168,13 +169,13 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   rcases B with B | B
   swap
   · -- the call raised
-    refine srcPart_barrier_raised R0 gcG hA ht hpc hsg hi hte src coh fa lk lf al nnv termL stat small run stop
+    refine srcPart_barrier_raised R0 gcG hA ht hpc hsg hi hte na src coh fa lk lf al nnv termL stat small run stop
       B.row fun bar r hbar hr => ?_
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
       (result_held hsg hpc ht hi hte fa2 ba hbar (by rw [hr]; exact List.mem_singleton_self _))
     rw [hpin, B.word r hr q hq]
-  refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat
+  refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na no2 src coh fa lk lf al nnv termL stat
     ?_ ?_ ?_
   · -- a `TailCallBif`
     intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _

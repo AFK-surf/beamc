@@ -91,7 +91,7 @@ variable {World : Type}
 noncomputable def runData (prog : MachEv.Prog) : RunData where
   ulens := CutCallers.ulensOf prog
   cm := fun _ _ _ _ _ _ _ => none
-  ma := fun _ _ _ _ _ _ => none
+  ma := fun _ _ _ _ _ => .none
   pw := fun _ _ _ _ _ _ => none
 
 /-- The summary row of a compiled callee. -/
@@ -224,7 +224,12 @@ theorem owes_of
     (fun g hg => StubStatOf.stubStat_of st L A hg) (fun g hg => MoveStatOf.bifStat_of A hg cmp)
     (fun g hg => SegStatOf.segStat_of st L A hg) cs L.arch frame
     (fun g hg ci m cl hC n hop => CutCallers.raiseCode_of h L A U hg hC hop) so
+<<<<<<< d0f370cc1
     (CutCallers.callersStat_of h L A U) (BL _ apart) BK K AL MF rt
+=======
+    (CutCallers.callersStat_of h L A U) (BL _ commute) BK K AL MF
+    (fun g hg => CutPropCode.codeFacts_of st L A hg) regs U rt
+>>>>>>> 294b06407827cdbd56f651481dfb4c759f8e2b51
 
 /-- **What the guard takes of a run from a boot state** (`CutGuardX86.WalkAt`, CUT-P-GUARD): the walk's facts at the
 running states, for every depth table with `CodeStatic`, and the landing value at every state. GUARD-PRE's runtime
@@ -336,7 +341,6 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         fits := fits g hg
         ret := ret g hg
         link := linkOk_inst (fun _ => rfl) (fun g _ _ ha => litAddr_syms ha g) (A.acc g hg)
-          (A.calls g hg)
         lits := litFacts_inst rfl litSees litPtr
           fun _ hn => litTotal_of_cut cert cs h (LitTables.lower_literals cs.lowered) (some st.funIndex) hn
         takes := takes_inst (litKinds_of_cut h (LitTables.lower_literals cs.lowered)) litSees (A.acc g hg)

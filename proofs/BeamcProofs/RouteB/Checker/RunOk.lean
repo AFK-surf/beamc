@@ -166,11 +166,13 @@ theorem TermCmpRun.record {names : List String} {q q' : certcheck_mach.path_chec
     (h : TermCmpRun names q floor ep a E ρ) : TermCmpRun names q' floor ep a E ρ :=
   fun lit i k x y e n b ⟨st, pol, hm⟩ => h lit i k x y e n b ⟨st, pol, by rw [← ha]; exact hm⟩
 
-/-- Where every comparison node has the contract, those the epoch's literals read have it. -/
+/-- Where every comparison node has the contract, those the epoch's literals read have it: the epochs
+from the floor on opened with the view. -/
 theorem TermCmpRun.of_true {names : List String} {q : certcheck_mach.path_check.P} {floor ep : Std.U32}
     {a : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv} {ρ : Nat → BitVec 64}
-    (h : BeamcProofs.RouteB.E2.TermCmp.CmpTrue names (wArena a) E ρ) : TermCmpRun names q floor ep a E ρ :=
-  fun _ i k x y e n b _ _ hn hk hb he hw _ _ => h i k x y e n b hn hk hb he hw
+    (h : BeamcProofs.RouteB.E2.TermCmp.CmpTrue names (wArena a) E ρ)
+    (hv : ∀ e, floor.val ≤ e → e ≤ ep.val → E.memAt.view e = E.view) : TermCmpRun names q floor ep a E ρ :=
+  fun _ i k x y e n b _ _ hn hk hb he hw h1 h2 => h i k x y e n b hn hk hb he hw (hv e h1 h2)
 
 /-! ## What the invariant reads of the record -/
 

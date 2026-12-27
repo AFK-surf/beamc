@@ -92,7 +92,7 @@ def E : WEnv where
   valNode := fun _ => none
   view := ⟨fun _ => none, fun _ => none, .empty⟩
   epoch := 0
-  memAt := fun _ => some memG
+  memAt := ⟨fun _ => some memG, fun _ => ⟨fun _ => none, fun _ => none, .empty⟩⟩
   spEntry := sp0
   ctx := ctx0
   csr := fun _ => some 0
@@ -230,7 +230,7 @@ theorem coh {m : BeamcProofs.Sim.MState} {x : U32} (hx : x.val < 7) (hm : m.mem 
   have len : ar.nodes.val.length = 7 := rfl
   refine ⟨⟨by simp [BeamcProofs.CertCheck.RegFile.Sorted, st, vec], ?_, .inl none_eq⟩, ?_,
     ⟨fun _ => ?_, ?_⟩, fun p hp => (by cases hp), E, ρ, φ,
-    ⟨pathVal, flagsVal, ⟨?_, fun h => absurd rfl h, ⟨memG, rfl, hm⟩, ⟨by simp [st, vec], ?_⟩⟩, rfl,
+    ⟨pathVal, flagsVal, ⟨?_, fun h => absurd rfl h, ⟨memG, rfl, hm⟩, ⟨by simp [st, vec], ?_⟩, rfl⟩, rfl,
       by simp [ar, vec], ?_, region x⟩, fun _ _ _ _ => rfl, ?_, fun p hp => (by cases hp),
     fun p hp => (by cases hp), BeamcProofs.Sim.HeapView.Le.refl _, ⟨?_, fun _ _ _ _ => rfl⟩, rfl, rfl,
     rfl, fun x w h => (by cases h), rfl, rfl, rfl⟩

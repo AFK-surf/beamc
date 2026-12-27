@@ -35,7 +35,7 @@ open BeamcProofs.Sim (cmpCond)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 
@@ -111,7 +111,9 @@ theorem cohMove_exL (R : Reads) {ar ar' : Arena} {st st1 : MState}
   have stmem : st1.mem = st.mem := s01.1.2.2.2.1
   have step_ : st1.epoch = st.epoch := s01.1.2.2.2.2.1
   have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold s01.1.2.2.2.2.2
-  refine ⟨⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, ?_, reg1⟩,
+  refine ⟨⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, by
+      show E.view = E.memAt.view st1.epoch.val
+      rw [step_]; exact hc.hm.view⟩, noOvf, small, ?_, reg1⟩,
     fun k a b hk => opq k a b hk, rfl, rfl, ρold, hLE⟩
   · rcases af.1 r x hx with h0 | nf
     · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
@@ -314,7 +316,7 @@ in the memory the runtime compares in).
 (`MachEv.heapView`) at this point; `Relocated` keeps representations only from the machine's
 view, so a collection needs it (`gcSite_collect`). -/
 def CohAt (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProofs.Sim.HeapView)
-    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : BeamcProofs.SsaSym.W.Openings)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (pin : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits) (a : Arena × MState) : Prop :=
   Below a ∧ BelowM a ∧ BeamcProofs.CertCheck.Region.RegionBelow a.2 a.1.nodes.val.length ∧
@@ -438,7 +440,7 @@ theorem frameStable_walkEnv (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) 
 `FrameStable` (`cohAtP_*`), so one proof serves `CohAt` (`P := True`) and `CohAtW`. -/
 def CohAtP (P : WEnv → Prop) (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads)
     (hv : BeamcProofs.Sim.HeapView)
-    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : BeamcProofs.SsaSym.W.Openings)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (pin : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits) (a : Arena × MState) : Prop :=
   Below a ∧ BelowM a ∧ BeamcProofs.CertCheck.Region.RegionBelow a.2 a.1.nodes.val.length ∧
@@ -450,7 +452,7 @@ def CohAtP (P : WEnv → Prop) (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Re
 
 theorem CohAtP.toCohAt {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
     (c : CohAtP P Zn R hv cm ma vn pin lits a) : CohAt Zn R hv cm ma vn pin lits a :=
@@ -459,7 +461,7 @@ theorem CohAtP.toCohAt {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zo
 
 theorem CohAt.toP {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
     (c : CohAt Zn R hv cm ma vn pin lits a) : CohAtP (fun _ => True) Zn R hv cm ma vn pin lits a :=
@@ -470,7 +472,7 @@ theorem CohAt.toP {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
 (`Frame`) and the run's constants `Y` fixed. What a step's `eff` can be discharged at; the steps keep it by the `cohAtP_*` lemmas
 with `frameStable_walkEnv`. The cut walk carries it at the machine's constants (`CutCtx.syms`). -/
 def CohAtW (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProofs.Sim.HeapView)
-    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : BeamcProofs.SsaSym.W.Openings)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (pin : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits)
     (entryCsr : Nat → BitVec 64) (sp ctx : BitVec 64) (Y : Syms) (a : Arena × MState) : Prop :=
@@ -479,7 +481,7 @@ def CohAtW (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (hv : BeamcProo
 theorem CohAtP.imp {P Q : WEnv → Prop} (h : ∀ E, P E → Q E)
     {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
     (c : CohAtP P Zn R hv cm ma vn pin lits a) : CohAtP Q Zn R hv cm ma vn pin lits a :=
@@ -497,7 +499,7 @@ theorem heapViewLe_trans {h1 h2 h3 : BeamcProofs.Sim.HeapView} (a : h1.Le h2) (b
 it, STORE-REGION; the heap register only rises), so `CohAt` moves to the new view. -/
 theorem CohAt.viewMono {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv hv' : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
     (le : hv.Le hv') (c : CohAt Zn R hv cm ma vn pin lits a) : CohAt Zn R hv' cm ma vn pin lits a := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn⟩ := c
@@ -523,7 +525,7 @@ def Forced (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (a : Arena × M
 words keeps `CohAt`. -/
 theorem CohAt.repin {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {pin pin' : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
     (c : CohAt Zn R hv cm ma vn pin lits a)
     (h : ∀ x w, pin' x = some w → pin x = some w ∨ Forced Zn R a x w) :
@@ -536,7 +538,7 @@ theorem CohAt.repin {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
 
 theorem CohAtP.viewMono {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv hv' : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
     (le : hv.Le hv') (c : CohAtP P Zn R hv cm ma vn pin lits a) : CohAtP P Zn R hv' cm ma vn pin lits a := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
@@ -544,7 +546,7 @@ theorem CohAtP.viewMono {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Z
 
 theorem CohAtP.repin {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {pin pin' : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
     (c : CohAtP P Zn R hv cm ma vn pin lits a)
     (h : ∀ x w, pin' x = some w → pin x = some w ∨ Forced Zn R a x w) :
@@ -845,7 +847,7 @@ theorem cohAtP_branch {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar a
     (BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt (substS R hs).1.1.1.1)
   obtain ⟨rfl, t, z, tm, rfl, g⟩ := branchFacts_shape hb
   refine ⟨ba, bm, ⟨rb.1, g.below rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
-  exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
+  exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts, hc.hm.view⟩, hc.noOvf, hc.small, hc.mem8,
     facts E ρ φ hc hp pn evn ema opq cv lt ll vw⟩
 
 /-- **A branch keeps `CohAt`** (`cohAtP_branch` at `True`). -/

@@ -4,7 +4,7 @@ import BeamcProofs.CertCheck.SlotStep
 /-!
 # `MEMAT-PROPHECY` at a `B_BIFCMP` opening (P1, 12-21)
 
-`BifCmpWalk.cohAt_bifcmp`'s named premise `memOpen : ma st'.epoch = some R'.mem`. The `B_BIFCMP`
+The memory half of `BifCmpWalk.cohAt_bifcmp`'s premise `memOpen`: `ma st'.epoch = some R'.mem`. The `B_BIFCMP`
 boundary raises the epoch (`new_epoch`: `epoch + 1`, after `resolve_all` and `apply_writes`, which
 keep it: `SlotStep`), so the point after it opens its epoch (`MemAtProphecy.Opening`), and the path's
 prophecy `memAtOf` is that point's memory there (`memAtOf_open`, given `SLOT-MONO` along the run).
@@ -12,8 +12,6 @@ prophecy `memAtOf` is that point's memory there (`memAtOf_open`, given `SLOT-MON
 * `bifcmp_epoch_lt`: the epoch after an accepted `B_BIFCMP` iteration is above the one before.
 * `memOpen_bifcmp`: `memOpen` for the prophecy `memAtOf Rs sts i`, at a run point `j` whose
   predecessor is the state before the boundary and which is the state after it.
-* `cohAtP_bifcmp_run`: `BifCmpWalk.cohAtP_bifcmp` with `memOpen` discharged that way (`SlotMono`
-  remaining, LV's `SLOT-MONO`).
 -/
 
 namespace BeamcProofs.CertCheck.BifCmpOpen
@@ -34,7 +32,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
@@ -122,46 +120,5 @@ theorem memOpen_bifcmp {Rs : Nat → Reads} {sts : Nat → MState} {i j : Nat}
   have op : Opening sts j := .inr ⟨hpos, by rw [hprev, hcur]; exact lt⟩
   have := memAtOf_open (R := Rs) mono hj op
   rwa [hcur] at this
-
-/-- **BIFCMP-WALK on a run** (`cohAtP_bifcmp` with `memOpen` discharged): the walk's prophecy is
-the run's (`ma = memAtOf Rs sts i`), the call's reads after it are the run's at `j` (`R' = Rs j`),
-the states before and after it are the run's at `j - 1` and `j`, and the run has `SLOT-MONO`. -/
-theorem cohAtP_bifcmp_run {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) (s : opt_verify.seg.Segment)
-    (choices : Slice U32) {Rs : Nat → Reads} {sts : Nat → MState} {i j : Nat}
-    {ar ar' : Arena} {st st' : MState} {cur cur' : certcheck_mach.Cursor}
-    {ev ev' : certcheck_mach.Ev} {run' : Bool} (stp : opt_verify.seg.SymStep)
-    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
-    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
-      ok (ControlFlow.cont (ar', st', cur', ev', run')))
-    (hstp : s.steps.val[cur.step.val]? = some stp)
-    (hk : stp.kind = .Barrier mach_verify.segprod.B_BIFCMP imm args ro)
-    (c : CohAtP P Zn R hv cm (memAtOf Rs sts i) vn pin lits (ar, st)) (fa : Facts ar')
-    (sia : InArena (ar', st'))
-    (nnv : NoNewVal (wArena ar) (wArena ar'))
-    (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
-    (eff : ∀ {Zn} A S, (∃ a A0 S0, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) =
-        ok (a, A0, S0) ∧ A = A0 ∧ S = S0) →
-      ∀ E ρ φ, Coh Zn R A S E ρ φ → P E →
-      StepEffect (wArena A) E R (BeamcProofs.CertCheck.BifCmpWalk.callReads (alloc.vec.Vec.deref stp.writes).val R (Rs j))
-        (alloc.vec.Vec.deref stp.writes).val)
-    (regs1 : ∀ a A0 S0 A S, certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      ∀ r x, RegHolds S r x → ¬ BeamcProofs.CertCheck.BifCmpWalk.WritesReg (alloc.vec.Vec.deref stp.writes).val r →
-        (Rs j).reg r = R.reg r)
-    (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes)) (cmp : CmpAt cm R st)
-    (kept : ∀ a A0 S0 A S carry,
-      certcheck_mach.resolve_all ar st (alloc.vec.Vec.deref args) = ok (a, A0, S0) →
-      certcheck_mach.apply_writes A0 S0 (alloc.vec.Vec.deref stp.writes) = ok (true, A, S) →
-      certcheck_mach.noncollect_frame_carry A { S with flags := ssa_sym.sym.NONE }
-        mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
-      ∀ E ρ φ, Coh Zn { Rs j with mem := R.mem } A S E ρ φ → P E → ∀ e ∈ carry.val,
-        (Rs j).mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
-    (mono : SlotMono sts i) (hj : j ≤ i) (hpos : 0 < j)
-    (hprev : sts (j - 1) = st) (hcur : sts j = st') :
-    CohAtP P Zn (Rs j) hv cm (memAtOf Rs sts i) vn pin lits (ar', st') :=
-  BeamcProofs.CertCheck.BifCmpWalk.cohAtP_bifcmp hP R (Rs j) s choices stp h hstp hk c fa sia nnv
-    nobad eff regs1 swf cmp kept
-    (memOpen_bifcmp mono hj hpos hprev hcur
-      (bifcmp_epoch_lt hP R s choices stp h hstp hk c fa nnv nobad))
 
 end BeamcProofs.CertCheck.BifCmpOpen

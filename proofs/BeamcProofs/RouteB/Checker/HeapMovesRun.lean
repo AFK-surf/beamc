@@ -319,12 +319,26 @@ theorem prop_keep {P : WProg World} (ua : CutUnwind.UnwArch P.arch P.prog) {s : 
     (step : MachStep ops s.m m') : m'.regs P.arch.heapReg = s.m.regs P.arch.heapReg := by
   by_contra keep
   obtain ⟨op, hop, dat, ncmp⟩ := HeapStepRun.machStep_data step keep
-  obtain ⟨ops', pcs, j, hj, hf', ⟨-, hsteps, ⟨last, hl, hret⟩, -⟩, hp⟩ := h
+  obtain ⟨ops', pcs, j, hj, hf', code, hp⟩ := h
+  obtain ⟨-, hsteps, ⟨last, hl, hret⟩, -⟩ := id code
   obtain rfl : ops = ops' := Option.some.inj (hops.symm.trans hf')
   rw [hp] at hop
   rcases Nat.lt_or_ge (j + 1) pcs.length with h | h
   · have hs := hsteps j h
     generalize pcs[j + 1] = q at hs
+    rcases hs with hs | ⟨op', h1, hw, -⟩
+    swap
+    · cases hw with
+      | check _ => rw [hop] at h1; cases h1; exact ncmp _ _ rfl
+      | move =>
+        refine keep ?_
+        rw [CutUnwind.ms_movRR step (by rw [hp]; exact h1)]
+        simp [MState.adv, MState.set, Function.update_of_ne (code.heap j hj _ (.inl ⟨_, h1⟩)).symm]
+      | load =>
+        refine keep ?_
+        rw [CutUnwind.ms_load step (by rw [hp]; exact h1)]
+        simp [MState.adv, MState.load64, MState.set,
+          Function.update_of_ne (code.heap j hj _ (.inr ⟨_, _, h1⟩)).symm]
     cases hs with
     | cmp h1 _ _ => rw [hop] at h1; cases h1; exact ncmp _ _ rfl
     | jcc h1 _ _ => rw [hop] at h1; cases h1; exact dat.1

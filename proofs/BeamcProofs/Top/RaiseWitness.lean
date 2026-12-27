@@ -297,8 +297,7 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
             show ((machProg.functions.val[g]?).map (·.mod_atom.val)).getD 0 = (D g).lf.ssa.mod_atom.val
             rw [(A.acc g hg).mf, ← modAtom_of_accepts (A.acc g hg)]
             rfl
-          lit := fun _ _ h => by cases h
-          noArith := noArith_of_calls (A.calls g hg) }
+          lit := fun _ _ h => by cases h }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
@@ -469,9 +468,9 @@ theorem raising : ∀ j, 25 ≤ j → j ≤ 30 → Raising (P D W) (RaiseRun.H t
     have h3 : m < 30 := by omega
     have h4 : 25 < m := h1
     interval_cases m
-    · exact .inl ⟨gOps, rfl, rfl, .label (l := 4#u32) rfl⟩
-    · exact .inl ⟨gOps, rfl, rfl, .movNV (d := 0#u8) (imm := 19#u64) rfl rfl (by decide)⟩
-    · exact .inl ⟨gOps, rfl, rfl, .frameExit (fr := 8#u32) rfl rfl (by decide)⟩
+    · exact .inl ⟨gOps, rfl, rfl, .inl (.label (l := 4#u32) rfl)⟩
+    · exact .inl ⟨gOps, rfl, rfl, .inl (.movNV (d := 0#u8) (imm := 19#u64) rfl rfl (by decide))⟩
+    · exact .inl ⟨gOps, rfl, rfl, .inl (.frameExit (fr := 8#u32) rfl rfl (by decide))⟩
     · exact .inr ⟨rfl, by omega⟩
 
 /-- **No traversal is at such a position**, on any followed run of the program that is this one (`STEP-RAISED`): `f`'s

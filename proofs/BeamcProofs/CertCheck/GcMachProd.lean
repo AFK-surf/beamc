@@ -108,7 +108,7 @@ structure GcSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapV
   move : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → P E → E.valNode = vn → BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 →
     E.view.Le hv →
     ∃ (g : BitVec 64 → BitVec 64) (view' : BeamcProofs.Sim.HeapView),
-      view'.Le hv' ∧
+      view' = hv' ∧
       -- the walk's predicate after the event, at the new view, epoch, entry words and live set
       P' { E with view := view', epoch := st'.epoch.val, csr := fun k => some (csrW k),
                   live := GcLive R roots ar1 E ρ } ∧
@@ -190,7 +190,7 @@ A register or carried CSR home slot holding `Csr(k)` holds the new entry word `c
 (`GcSite.csr`), which is `E0`'s: `E0` differs from `E` in the entry words as well as in the view and
 the epoch, and no GC-stable node or kept literal reads one (`CsrAgree`).
 Named premise `memOpen` (MEMAT-PROPHECY at the new epoch's opening, LV `memAtOf_open`): the path's
-prophecy `ma` (the walk's `E.memAt = ma`) of the new epoch is the machine's memory after the
+prophecy `ma` (the walk's `E.memAt = ma`) of the new epoch is the machine's memory and view after the
 collection. `E0` keeps `E.memAt` (the prophecy), so a load of a later epoch another path left in the
 shared arena keeps its word. -/
 theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Lits}
@@ -213,8 +213,8 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       unbVal (ApplyGc.ubS st1) w = true → ¬ TermNode (wArena ar1) E i)
     (addrNoVal : ∀ e ∈ st2.mem.val, ∀ y w, Reaches (wArena ar1) e.1.val y →
       (wArena ar1)[y]? = some w → isValueNode w = false)
-    {ma : Nat → Option BeamcProofs.Sim.Memory} (memOpen : ma st2.epoch.val = some R'.mem)
-    {hv hv' : BeamcProofs.Sim.HeapView} (site : GcSite Zn Zn' R R' hv hv' vn roots saved ar1 st1 st2 csrW en P P')
+    {ma : BeamcProofs.SsaSym.W.Openings} {hv hv' : BeamcProofs.Sim.HeapView} (memOpen : ma.Opens st2.epoch.val R'.mem hv')
+    (site : GcSite Zn Zn' R R' hv hv' vn roots saved ar1 st1 st2 csrW en P P')
     (pin : Nat → Option (BitVec 64)) :
     GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots saved ar1 st1 ar2 st2 P P' := by
   classical
@@ -459,7 +459,7 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
     intro x k hk hs
     obtain ⟨w, hw, -, -, -, hc'⟩ := hs x .refl
     rw [hk] at hw; cases hw; simp [isCsr] at hc'
-  refine ⟨E0, fv, live', hP', ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨E0, fv, live', hP', ag, rfl, rfl, rfl, opq, vle' ▸ BeamcProofs.Sim.HeapView.Le.refl _, hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_⟩
   · -- value nodes: their new words represent their values in the new view
     intro i w hw hv ⟨hi, hl, hheld⟩
@@ -566,8 +566,8 @@ theorem gcMach_of_site {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.Li
       · obtain ⟨w, hw, -⟩ := hs _ .refl
         exact absurd (lt1 hw) (by omega)
     · exact unbOld _ (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩))))
-  · show E.memAt _ = _
-    rw [ema]; exact memOpen
+  · show E.memAt.Opens _ _ view'
+    rw [ema, vle']; exact memOpen
   · -- the carried words hold their values' new words
     intro e he
     have hs := addrStable e he

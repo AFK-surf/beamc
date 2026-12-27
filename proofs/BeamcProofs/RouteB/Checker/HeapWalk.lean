@@ -38,7 +38,7 @@ set_option maxHeartbeats 1000000 in
 machine's heap register before and after the step (`CutInv.seen` changes the return register only). -/
 theorem heapMoves_iter {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {s s' : MachEv.State World}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : HeapView} {cm : Nat → Nat → Option Memory}
-    {ma : Nat → Option Memory} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
+    {ma : BeamcProofs.SsaSym.W.Openings} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     (zi : ZonesIn abi s Zn) (al8 : (s.m.regs arch.heapReg).toNat % 8 = 0)
     {st st' : certcheck_mach.MState} (hname : st.heap_reg.val = arch.heapReg)

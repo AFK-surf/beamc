@@ -293,6 +293,16 @@ theorem fzNew_of (ar ar1 : Arena) (st2 : MState) (R' : Reads) :
   · rename_i hx; exact hx
   · cases h
 
+/-- `fzOf` is only on nodes a register holds after the barrier. -/
+theorem fzOf_held {ar ar1 : Arena} {st2 : MState} {R' : Reads} {x : Nat} {w : BitVec 64}
+    (h : fzOf ar ar1 st2 R' x = some w) : ∃ r, RegHolds st2 r x := by
+  unfold fzOf at h
+  split at h
+  · split at h
+    · assumption
+    · cases h
+  · cases h
+
 /-- `fzOf` at a new result a register holds is that register's word, when one register holds it. -/
 theorem fzOf_reg {ar ar1 : Arena} {st2 : MState} {R' : Reads} {r y : Nat}
     (hy : ar.nodes.val.length ≤ y ∧ y < ar1.nodes.val.length) (hr : RegHolds st2 r y)

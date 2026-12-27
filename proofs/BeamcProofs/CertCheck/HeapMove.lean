@@ -30,7 +30,7 @@ open BeamcProofs.CertCheck.Region (RegionFacts RegionSame)
 open BeamcProofs.CertCheck.YoungBelowHeap0
 
 variable {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : BeamcProofs.Sim.HeapView}
-variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
 

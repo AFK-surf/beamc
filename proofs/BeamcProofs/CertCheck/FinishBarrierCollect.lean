@@ -53,7 +53,7 @@ open BeamcProofs.CertCheck.LiveWalk (StateNodeF)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
@@ -113,7 +113,7 @@ its node (for a `Fresh` result: its pin, the word `cohAt_grow_pin` gave it) and,
 that it is live and represents the paired source value in `hv'` (the pairing fact and the barrier's
 `RowSat`; **BAR-RES-REPR**). -/
 def BarGcPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
-    (hv hv' : BeamcProofs.Sim.HeapView) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (hv hv' : BeamcProofs.Sim.HeapView) (ma : BeamcProofs.SsaSym.W.Openings)
     (pin : Nat → Option (BitVec 64))
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment)
     (step : U32) (ar : Arena) (st : MState) (results terms : Slice U32) (ar' : Arena) (st' : MState)

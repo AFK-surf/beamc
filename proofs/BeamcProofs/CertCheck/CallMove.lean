@@ -95,6 +95,15 @@ structure CallPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
 
+/-- **No accepted run of the step stops at an arithmetic barrier.** There the paths of one machine step pair with the
+same row of the source, the row it stands at (`sil_det`); an arithmetic call has its own rule (`ArithRuns`). -/
+def NoArithAt (X : CutCtx World) (c : Nat) (π' : Nat → Nat) (i : Nat) : Prop :=
+  ∀ pi ci ar0 w0 tr, RunAt X c π' i pi ci ar0 w0 tr →
+    ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits ar st cur step op imm
+      args, TgtAt X pi ci ar0 w0 i y psT lits →
+    Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false) → ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op
+
 /-- **One path's `EventPrem` when the paired call has returned** (`back`): `srcPart_barrier_back` gives the source's
 half, whatever the valuation. `pwE`: the run's prophecy is the one read off the target's run. -/
 theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat X)
@@ -112,7 +121,8 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
-      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa2 : Facts ar2)
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op) (fa2 : Facts ar2)
     (P : CallPrem X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 X.segs.val[ci.val] y psT ps' ar st cur
       step
       ar2 st2 cur2)
@@ -138,7 +148,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     simp only [certcheck_mach.Ev.Barrier.injEq] at e
     obtain ⟨rfl, rfl, rfl, rfl⟩ := e
     refine ⟨P.sia, P.nnv, P.nnv2, P.tgt, ?_⟩
-    intro Zn vn npin fz coh al pp src
+    intro Zn vn npin fz coh _ _ al pp src
     have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
     have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
     have coh' := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi fa P.nnv coh
@@ -151,7 +161,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     have pre : y.1.nodes.val <+: ar.nodes.val :=
       rtg_grow R0 gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
         (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
-    have key := srcPart_barrier_back R0 gcG hA ht hpc hsg (S.fwd _ hsg) ct hi hte fa2
+    have key := srcPart_barrier_back R0 gcG hA ht hpc hsg (S.fwd _ hsg) ct hi hte na fa2
       (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 (pendFree_stop R0 hi coh.1 pf) P.op.pf src coh fa S.lk S.lf
       al P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat
       (fz := fz) (pp.keep pre fun _ _ => rfl)
@@ -204,7 +214,7 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {π π' : Nat → Nat} {i : Nat}
     {Q : State World → State World → Prop}
-    (hI : Inv X entryCsr pin cm ma pw W c π i σs σt) (same : ∀ j < i, π' j = π j)
+    (hI : Inv X entryCsr pin cm ma pw W c π i σs σt) (same : ∀ j < i, π' j = π j) (na : NoArithAt X c π' i)
     -- one accepted path that is at the call
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {tr : List (Nat × Nat)}
     (hr : RunAt X c π' i pi ci ar0 w0 tr) (hpc : pi.val < X.cert.cut.paths.val.length)
@@ -270,7 +280,8 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
     have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
     obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
     rw [hbars, List.length_append, List.length_singleton]
-    exact barrier_stop R0 gcG hr.2.1 ht hpc hsg hi hte src coh faR S.lk S.lf al
+    exact barrier_stop R0 gcG hr.2.1 ht hpc hsg hi hte
+      (na pi ci ar0 w0 tr hr hpc hsg y psT lits ar st cur step op imm args ht hi) src coh faR S.lk S.lf al
       P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat
   obtain ⟨hci, hA, ct, hlt, hpre⟩ := id hr
   obtain ⟨y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht, hrun, fa, vu, hi, hte, fa2⟩ :=
@@ -288,7 +299,8 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
   obtain ⟨σ2, tr2, run2, -, stop2, -, side⟩ := stops pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args
     ps' ar2 st2 cur2 ht hb hi hte fa2
   obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
-  exact ⟨side, eventPrem_call R0 gcG S hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hs hb hi hte fa2 P pwE hH hR run stop
+  exact ⟨side, eventPrem_call R0 gcG S hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hs hb hi hte
+    (na pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ht hi) fa2 P pwE hH hR run stop
     (back pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht hi hte)⟩
 
 /-- **A silent run and one more step is a move of the source** (`SrcPlus`). -/

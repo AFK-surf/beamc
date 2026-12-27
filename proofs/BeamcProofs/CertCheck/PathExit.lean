@@ -220,8 +220,8 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
     (hwalk : certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE)) :
     ∃ Es arT σ1 tr bu sb t, SrcAtEnd X vn X.cert.paths.val[pi.val] arE fo Es arT σs σ1 tr bu sb t := by
-  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
+  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
+    hnames, ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
   swap
   · exact absurd hleft (srcPart_noLeft nl hs)
   have S := stat Es envT hlit hnames
@@ -230,6 +230,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, arT, ps', w', hterm, frT⟩, finE, st1, er1, at1, pk1⟩ :=
     end_ready R gcG hA ht nb nedge hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
       reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+  obtain ⟨tr, st1, er1, pk1⟩ := sil.1.andThen st1 er1 pk1
   subst hbu
   have rows := S.rows _ (List.getElem?_eq_some_iff.mp hsb).1
   obtain ⟨t, low, row⟩ := term_row rows hsb (by

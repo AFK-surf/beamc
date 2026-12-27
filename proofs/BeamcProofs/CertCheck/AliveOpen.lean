@@ -80,7 +80,7 @@ theorem viewFacts_gc {f : BeamcCore.Opt.ssa.SsaFunction} {Zn Zn' : BeamcProofs.C
 `GcSite.move` asks it (the epoch is the collected state's, `st2`): `E` is the environment at `apply_gc`'s base
 `(ar1, st1)`, `y` a walk state of the epoch that closes. -/
 theorem cutEnvV_gc {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {pin : EntryPin}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
+    {ma : BeamcProofs.SsaSym.W.Openings} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
     {npin npin' : Nat → Option (BitVec 64)} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps ps1 : certcheck_mach.path_check.P} {E : WEnv} (hE : CutEnvV X entryCsr pin ma Zn npin y ps E)
     {R : Reads} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} {roots saved : Slice opt_verify.seg.Loc} {en : Bool}
@@ -99,7 +99,7 @@ theorem cutEnvV_gc {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {pin :
     (ai : AliveIn y.1 ps y.2.1.epoch)
     {σt' : BeamcProofs.Sim.MachEv.State World} {view' : BeamcProofs.Sim.HeapView}
     (vle : view'.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
-    (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma stE.epoch.val = some σt'.m.mem)
+    (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma.Opens stE.epoch.val σt'.m.mem view')
     (sees : view'.Sees X.prog.literals)
     (known : ViewFacts X.f Zn' npin' arE stE view') :
     CutEnvV X csrW pin ma Zn' npin' (arE, stE, cur2, ev, b) ps1
@@ -110,12 +110,12 @@ theorem cutEnvV_gc {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {pin :
   rw [← e]
   exact cutEnvV_opens (y' := (arE, stE, cur2, ev, b)) hE vle off memOpen sees
     (aliveVal_gc out h hb no s8 slotTree hc nt hep pre ai hE.2.live) known
-    ((BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.1 _ rfl hb)
+    (by rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.1 _ rfl hb]; simp)
 
 /-- **`CutEnvV` in the epoch a collecting barrier opens**, over its live set `BarLive`: `E` is the environment
 at the boundary's base `(arB, stB)`, `(ar, st)` the state at the barrier event, in the epoch of `y`. -/
 theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {pin : EntryPin}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
+    {ma : BeamcProofs.SsaSym.W.Openings} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones}
     {npin npin' : Nat → Option (BitVec 64)} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {ps ps1 : certcheck_mach.path_check.P} {E : WEnv} (hE : CutEnvV X entryCsr pin ma Zn npin y ps E)
     {R : Reads} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} {roots saved : Slice opt_verify.seg.Loc}
@@ -140,7 +140,7 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
     (pre : ar.nodes.val <+: ar2.nodes.val) (ai : AliveIn y.1 ps y.2.1.epoch)
     {σt' : BeamcProofs.Sim.MachEv.State World} {view' : BeamcProofs.Sim.HeapView}
     (vle : view'.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
-    (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma st2.epoch.val = some σt'.m.mem)
+    (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma.Opens st2.epoch.val σt'.m.mem view')
     (sees : view'.Sees X.prog.literals)
     (known : ViewFacts X.f Zn' npin' ar2 st2 view') :
     CutEnvV X csrW pin ma Zn' npin' (ar2, st2, cur2, ev, b) ps1
@@ -149,6 +149,6 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
   cutEnvV_opens (y' := (ar2, st2, cur2, ev, b)) hE vle off memOpen sees
     (aliveVal_barrier h hcol bp run out no s8 slotTree hc nt valsVal resHeld pre (hep ▸ ai.mono preY)
       fun u hu => hE.2.live u (by rw [← hep] at hu; exact hu.back ai preY)) known
-    ((BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.2 _ _ _ _ rfl hcol)
+    (by rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.2.1 _ _ _ _ rfl]; simp)
 
 end BeamcProofs.CertCheck.AliveOpen

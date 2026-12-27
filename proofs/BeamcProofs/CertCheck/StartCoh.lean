@@ -88,7 +88,7 @@ theorem start_cohAtE {Zn : Region.Zones} {f : BeamcCore.Opt.ssa.SsaFunction}
     (hvn : E.valNode = bootValNode (wArena ar) vn)
     (hP : ∀ u, Named locs u → ∃ t x, vn u = some (t, x) ∧ BeamcProofs.Sim.LaneRepr E.view t (w u) x)
     (hloc : LocHolds locs R E.spEntry E.ctx w entryCsr) (hcsr : ∀ k, E.csr k = some (entryCsr k))
-    (hd : R.reg hr.val = d) (hmemE : E.memAt 0 = some R.mem)
+    (hd : R.reg hr.val = d) (hmemE : E.memAt 0 = some R.mem) (hviewE : E.view = E.memAt.view 0)
     (hrg : Region.RegionFacts Zn (Eb (wArena ar) E ρ φ w d flv (bootLive (wArena ar) (Named locs)))
       (ρb (wArena ar) E ρ φ w d flv) st) :
     CohAtE Zn R lits (ar, st) (Eb (wArena ar) E ρ φ w d flv (bootLive (wArena ar) (Named locs)))
@@ -137,7 +137,7 @@ theorem start_cohAtE {Zn : Region.Zones} {f : BeamcCore.Opt.ssa.SsaFunction}
     es.memFacts (fun M hM j hj _ => by
       have hM' : E.memAt 0 = some M := by rw [es.epoch] at hM; exact hM
       rw [hmemE] at hM'; cases hM'
-      exact memFact _ (List.getElem_mem hj))
+      exact memFact _ (List.getElem_mem hj)) (by rw [es.epoch]; exact hviewE)
   · -- registers
     intro r x hx
     rcases regs r x hx with ⟨rg, m, hin, rfl, h⟩ | ⟨hrr, k, h⟩
@@ -369,7 +369,7 @@ theorem cut_run {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σs
   have coh := start_cohAtE (Zn := Zn) (R := Reads.ofState σt.m) (E := cutBase X σs σt _ entryCsr pin ar)
     (ρ := fun _ => 0) (φ := fun _ => (none, none)) (w := w) (entryCsr := entryCsr)
     (d := (Reads.ofState σt.m).reg X.abi.heap_reg.val) (flv := fun _ => (none, none))
-    es fa bootE_opqFree rfl (vnOf_hP hP') hloc (fun _ => rfl) rfl rfl hz
+    es fa bootE_opqFree rfl (vnOf_hP hP') hloc (fun _ => rfl) rfl rfl rfl hz
   refine ⟨Zn, cutEs σs.frame.regs X.entry X.link.literal X.names.names _, _, _, _, coh, hzi, ?_, htyp, rfl,
     ⟨rfl, fun _ => rfl⟩, ⟨boot_valLink (by rfl), VnLane.vnLane_boot (VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl,
     rfl, ?_, ?_, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩

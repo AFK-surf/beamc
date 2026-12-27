@@ -189,7 +189,7 @@ theorem call_roots_row {P : MachEv.Prog} {g : Nat} {mf : BeamcCore.Mach.mach.Phy
 /-- **`BarMach` at the return of a call** (`cb`): `q` the call's op, `d` its stack offset, `rs` the roots of its
 StackMap row. `σv` is the machine the call came back to, as the walk reads it: `σt'`, or at a packed resolver `σt'`
 with the builtin's result in the return register and the pc after the call. -/
-theorem barMach_call {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : Nat → Option Memory}
+theorem barMach_call {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : BeamcProofs.SsaSym.W.Openings}
     {npin : Nat → Option (BitVec 64)} {y : WState} {psT : certcheck_mach.path_check.P}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {σt σt' σv : MachEv.State World} {row : MachEv.AbiRow} {q : Nat} {d : I64}
     {arA ar : Arena} {st st2 : certcheck_mach.MState} {stp : opt_verify.seg.SymStep}
@@ -464,13 +464,18 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
   obtain ⟨top, lo⟩ := stack_between (R := R) (m := k.1) hk hin
   -- the prophecies
   obtain ⟨RR, HH, pw1, pw2, pw3⟩ := pwo trav hA hT1 rfl
-  have memOpen : P.ma g k0 pi ar0 w0 st2.epoch.val = some (R.T.st kr).m.mem :=
-    epo trav hA H.tgt hT1 hy rfl (by
+  have memOpen : (P.ma g k0 pi ar0 w0).Opens st2.epoch.val (R.T.st kr).m.mem
+      (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st kr)) := by
+    obtain ⟨h1, h2, -⟩ := epo trav hA H.tgt hT1 hy rfl (by
       have h1 := BeamcProofs.CertCheck.SlotRun.event_barrier_epoch R0 H.event
       have h2 : st.epoch = y.2.1.epoch := (stop_sstep R0 H.iter).1.2.2.2.2.1
       show y.2.1.epoch.val < st2.epoch.val
       rw [← h2]
       exact h1)
+    exact ⟨h1, h2 (by
+      show ps'.gc_epochs.val ≠ _
+      rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs H.event).2.2.1 _ _ _ _ rfl]
+      simp)⟩
   -- the machine's half
   have x86X : (P.X g).arch = Arch.x86 := eA.trans x86
   obtain ⟨rs, rowR, hroot, s8, own⟩ := call_roots_row (P := P.prog) (g := g) (by rw [← x86]; exact hmf)
@@ -514,7 +519,7 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
   refine ⟨⟨hca.trans cb.ctxAddr, pc, ?_, ?_⟩, RR, HH, pw1, pw2, pw3⟩
   · exact movedCross_bar gcG hA ct hlt H.tgt H.hpc hs alive H.iter H.event H.facts2 hstp hka col (G.chk ci hs) F.call.lk
       F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (hin.le hk)).al8) (by rw [eP]; exact M.omem)
-      memOpen mach
+      memOpen.1 mach
   refine barTgt_walk gcG hA ct hlt H.tgt H.hpc hs H.body H.iter H.event H.facts2 uq2 sia2 hstp hka col pre (G.chk ci hs)
     (fun ad w h => s8 ad w (by rwa [deref_val] at h)) (by rw [eP]; exact M.omem) ?_ memOpen
     (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR (fun q hq => ?_) resTy mach

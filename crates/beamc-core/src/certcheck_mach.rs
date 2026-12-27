@@ -5326,9 +5326,9 @@ mod path_check {
         /// The paired results that are `Term`-lane values (`f.val_types[dst] == Term`): only
         /// these enter `st.terms` (`finish_barrier`), so every `Val` there is a term.
         term_res: Vec<u32>,
-        /// The epochs a collection started on this path (a `Gc` step or a collecting barrier;
-        /// not a `B_BIFCMP` boundary), in order (BIFCMP-EPOCH-CARRY): a value's representation
-        /// is unchanged from one of them until the next.
+        /// The epochs a `Gc` step or a barrier started on this path (not a `B_BIFCMP` boundary), in
+        /// order (BIFCMP-EPOCH-CARRY): from one of them until the next no value moves and no call
+        /// builds an object.
         gc_epochs: Vec<u32>,
         /// WORD-ALIVE: `(epoch, leaves)`, the `Val` / `Fresh` leaves alive in each epoch of the
         /// path (`wexpand`'s `alive`). Epoch 0: the leaves of the start contract's values
@@ -6838,9 +6838,11 @@ mod path_check {
                 let terms = barrier_terms(ar, &ps.bar_res, step, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
                     ps.lits_ep.push((epoch, ps.lits.v.clone()));
+                    // No word is carried over a barrier: one that does not collect may still build objects
+                    // (`B_ADD`, `B_SUB`), which the closed epoch's memory does not have.
+                    ps.gc_epochs.push(st.epoch);
                     if barrier_collects(op) {
                         filter_lits(ar, &mut ps.lits, st.epoch, &st.unboxed);
-                        ps.gc_epochs.push(st.epoch);
                         let now = boundary_alive(ar, st, &prev, &res);
                         ps.alive.push((st.epoch, now));
                     } else {
@@ -7278,8 +7280,8 @@ mod path_check {
         }
     }
 
-    /// The epoch of the last collection at or before epoch `ep` (`gc_epochs`; 0 when none): no
-    /// value moved between it and `ep` (BIFCMP-EPOCH-CARRY).
+    /// The last epoch of `gc_epochs` at or before epoch `ep` (0 when none): no value moved between it
+    /// and `ep` (BIFCMP-EPOCH-CARRY).
     pub(super) fn gc_floor(gc_epochs: &[u32], ep: u32) -> u32 {
         let mut f = 0;
         let mut i = 0;
@@ -11128,6 +11130,27 @@ mod path_check {
             assert!(!moved_is(&mut ar, &ps, get, 3, at1, &mut w));
             ps.gc_epochs.push(2);
             assert!(!word_carried(&mut ar, &ps, get, 2, at1, &mut w));
+        }
+
+        /// Every barrier starts the words of BIFCMP-EPOCH-CARRY afresh, one that does not collect too.
+        #[test]
+        fn no_word_is_carried_over_a_barrier() {
+            for op in [B_ADD, B_SUB, B_CALL_BIF] {
+                let mut ar = Arena::new();
+                let mut seg = bif_seg(&mut ar, 0, 1, 0);
+                let mut st = MState::new();
+                for c in crate::mach::X86_CSR {
+                    let n = ar.intern(Node::Csr(c));
+                    reg_set(&mut st, c as u32, n);
+                }
+                let (r, a, sp) = (ar.intern(in_reg(0)), ar.val(0), ar.intern(Node::SpEntry));
+                reg_set(&mut st, 0, a);
+                seg.steps[0].kind = StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![r, r, sp], roots: Vec::new() };
+                let mut ps = start_p(Vec::new(), Vec::new());
+                let ev = Ev::Barrier { step: 0, op, imm: Vec::new(), args: alloc::vec![a, a, sp] };
+                assert_eq!(tgt_event(&mut ar, &seg, &mut st, &mut ps, &mut Cursor { step: 0, choice: 0 }, ev), (VALID, None));
+                assert_eq!((st.epoch, ps.gc_epochs), (1, alloc::vec![1]));
+            }
         }
 
         /// BIFCMP-EPOCH-CARRY for `W_TERM_CMP`: the comparison made in epoch 1 loads the operand's field from

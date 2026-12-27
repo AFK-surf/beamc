@@ -9,6 +9,7 @@ import BeamcProofs.RouteB.Checker.MakeFunPreRun
 import BeamcProofs.RouteB.Checker.PidRun
 import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.RtOutApplyMfa
+import BeamcProofs.RouteB.Checker.RtOutArith
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
 import BeamcProofs.RouteB.Checker.RtOutResolver
 import BeamcProofs.RouteB.Checker.RtOutRun
@@ -291,6 +292,10 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (K : ResolverKey.Keys P unpack exportOf)
     (AL : RtOutApplyMfa.ApplyOk P exportOf) (MF : RtOutMakeFun.MakeFunOk P abiReal)
+    (CF : ∀ g, g < P.nfun → P.prog.funcs[g]? = some (P.W g).mf.ops.val ∧
+      PropCodeOf.CodeFacts P.arch P.prog g (P.W g).p0 (P.W g).mf)
+    (regs : ∀ g, g < P.nfun → StubStays.RegsAre P.arch (P.W g).p0)
+    (U : ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (n : Nat), P.prog.funcs[g]? = some ops → 0 < n → n ≤ ops.length + 3 → n ∈ P.ulens)
     (ops : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
         s = .ApplyMfa) :
@@ -405,7 +410,16 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           · show CutUnwind.PropCode P.arch P.prog (τ.st k.1).func ops pcs
             rw [hf]
             exact h3
-        out := fun hk ci y cl σ1 tr1 A he ra run _ stop pk => by
+        arith := fun hk ci y cl A hna he ra => by
+          have hl : i + 1 < p.shape.len := by
+            have h1 := hx.2.1
+            by_contra h
+            exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
+          exact RtOutArith.out_arith R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+            (CF g hg).2 (regs g hg) U
+            (epochOpens_self R0 τ) (retsOpen_self τ) init0 here1 callers hop trav ep hI hp hx hl hk arm
+            stack A hna he ra
+        out := fun hk ci y cl σ1 tr1 A _ he ra run _ stop pk => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1
             by_contra h
