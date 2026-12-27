@@ -262,7 +262,7 @@ theorem inProp_arith {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
     exact hcall
   refine .inl ⟨i, by omega, .inr ⟨.rt y, by simp [MachEv.AbiTable.calleeAt, hopi], ?_, .inr ⟨y, n, hopi, hy.imp_right .inl⟩,
     by rw [← hcret]; exact hret, ?_⟩, fun m h1 h2 => .inl ?_⟩
-  · rcases hy with rfl | rfl <;> rintro (h | h) <;> cases h
+  · rcases hy with rfl | rfl <;> rintro (h | h | h) <;> cases h
   · rintro ⟨q', l', -, -, hj, hn⟩
     rw [hfi] at hj hn
     rw [hpi] at hj
