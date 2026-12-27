@@ -187,7 +187,11 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
       lits :=
         { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
           repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
-          ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun }
+          ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
+          value := fun n h => by
+            change (litAddr stF0 (fun _ => none) n.val).isSome = true at h
+            rw [noAddr_f0] at h
+            cases h }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_f0 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of loweredLive_eq rfl idsF0 row (ver_f0 row)
         (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
