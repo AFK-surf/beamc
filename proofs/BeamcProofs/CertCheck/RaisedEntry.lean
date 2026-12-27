@@ -313,7 +313,7 @@ theorem pair_results_bif {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
     peel_bind h as b2
     peel_bind h as ⟨ar1, vs⟩
     peel_bind h as ⟨ar2, seen1, vs1, dup⟩
-    dsimp only at h
+    change (if dup = true then _ else _) = _ at h
     split at h <;> (rw [← Result.ok_injective h]; simp)
 
 set_option maxHeartbeats 2000000 in
