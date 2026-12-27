@@ -281,6 +281,42 @@ theorem acc_of_propOps {nb : Usize} {frame : U32} {i7 : Usize}
       acc_exit hi11 f0 hope (acc_past cut (by simp) hr (acc_ret hr' hopr))
     exact acc_past cut (by simp) he a1
 
+/-- **The block the whole-program check accepts leaves the frame**, if the function has one. -/
+theorem exit_of_propAt {labels : Slice Usize} {nb : Usize} {cret : U8} {frame l : U32}
+    (h : mach_verify.segprod.prop_at (alloc.vec.Vec.deref mf.ops) labels nb cret frame l = ok true)
+    (h0 : frame ≠ 0#u32) : ∃ k : Nat, mf.ops.val[k]? = some (.FrameExit frame) := by
+  unfold mach_verify.segprod.prop_at at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  split at h
+  · simp at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · simp at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  unfold mach_verify.segprod.prop_ops at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  split at h
+  · simp at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · simp at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨e, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · simp at h
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | false => simp at h
+  | true => exact ⟨e.val, by rw [dget hmo, isExit hb]⟩
+
 /-- **The producer accepts the block the whole-program check accepts.** `pos`: both read the label at one op. `frame`:
 the producer's frame is the function's. -/
 theorem propBlock_of_propAt {labels : Slice Usize} {nb : Usize} {frame l : U32}

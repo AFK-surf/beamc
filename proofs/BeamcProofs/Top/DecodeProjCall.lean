@@ -259,4 +259,25 @@ theorem proj_swapWide : ProjOk ⟨169, anyShape⟩ := by
     (Loader.kind_dest (Loader.kindAt spec_DD kinds 1 (by simp) _ rfl b (by simp [args]))))
   exact lowerSource_of_data (by simp [LiftGuard.decodeData, op, args, hx, hy])
 
+/-! ### `send` -/
+
+set_option maxRecDepth 4096 in
+theorem opInfo_20 : beam.opcodes.op_info 20#u32 = ok (some
+    { «name» := toStr "send", arity := 0#u8, spec := toStr "", obsolete := false }) := by
+  apply lookupOp _ 20#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+/-- `send` 20, without operands. -/
+theorem proj_send : ProjOk ⟨20, anyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 20 := op
+  obtain ⟨len, -⟩ := o.entry (X := 20#u32) (by rw [op]; rfl) opInfo_20
+  have args : ins.args.val = [] := List.eq_nil_of_length_eq_zero (by simpa using len)
+  apply Loader.lowerSource_of_lowerInstruction
+  simp [lowerInstruction, op, args, lowerSingle]
+
 end BeamcProofs.Top.DecodeProj

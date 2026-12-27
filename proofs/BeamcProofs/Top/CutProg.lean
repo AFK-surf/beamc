@@ -296,7 +296,7 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (pos : 0 < mach'.functions.val.length)
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub) :
+        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .Send) :
     ∃ (sigs : Slice (U32 × U32)) (D : Nat → CutFnData) (W : Nat → SegCalls),
       BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ProgData low mach' certs sigs E p t D W := by
   obtain ⟨sigs, ⟨hsigs, hnrets⟩, hall⟩ := accepts_of_checkProgramCut h

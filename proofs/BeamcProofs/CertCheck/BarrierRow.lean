@@ -270,6 +270,12 @@ theorem collects_makeFun : certcheck_mach.barrier_collects mach_verify.linear.ta
   simp (config := { decide := true }) [IsArith, mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.segprod.B_BIFCMP,
     mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
 
+/-- A `send` collects. -/
+theorem collects_send : certcheck_mach.barrier_collects mach_verify.segprod.B_SEND = ok true := by
+  rw [barrier_collects_eq]
+  simp (config := { decide := true }) [IsArith, mach_verify.segprod.B_SEND, mach_verify.segprod.B_BIFCMP,
+    mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+
 /-- **`barrier_keeps_frame`** holds exactly at the three barriers whose rows do not collect. -/
 theorem barrier_keeps_frame_eq (op : Std.U32) :
     certcheck_mach.barrier_keeps_frame op =

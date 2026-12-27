@@ -49,8 +49,8 @@ structure RunStatic (prog : Prog) (tbl : AbiTable W) (dep : Nat → Nat → Bool
   pushRoots : ∀ g k, ((∃ f n, prog.opAt g k = some (.CallFunc f n) ∧ tbl.thunkOf f.val = none) ∨
       (∃ r n, prog.opAt g k = some (.CallInd r n))) →
     SafepointCallAt prog g k ∧ (prog.stackRoots g (k + 1)).isSome
-  /-- So does a runtime call that may collect. -/
-  rowRoots : ∀ g k c, tbl.calleeAt prog g k = some c → (tbl.row c).collects = true →
+  /-- So does a runtime call that may collect, and `Send`, which the checker compares as a barrier. -/
+  rowRoots : ∀ g k c, tbl.calleeAt prog g k = some c → ((tbl.row c).collects = true ∨ c = .rt .Send) →
     SafepointCallAt prog g k ∧ (prog.stackRoots g (k + 1)).isSome
   /-- No runtime call polls: a row that resumes at its own call site (`CallRt RecvWait`, which
   suspends) is refused. -/
