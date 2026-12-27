@@ -773,7 +773,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       rw [hbz] at hb1; cases hb1
       have hop5 : op = key.1 := hbop
       have hna := key_arith hkey (hop5 ▸ na)
-      have Fe : Fr a3p ar4 := BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_branch_decide _ hpd
+      have Fe : Fr a3p a := BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_branch_decide _ hpd
       have Fz : Fr arz a2 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
         (BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym)
       have rows := S.rows b' (List.getElem?_eq_some_iff.mp hsb).1
@@ -786,14 +786,14 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         simpa using h
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
         .inl ⟨b', k.val, sb, .Prim ds .MapGetElements pa (some e), key,
-          ⟨rows, hsb, hins, at1.pc, hkey, fun _ _ _ _ _ e' => by cases e', S.raw, S.uniq⟩,
-          hbop, hbimm, klen, fun _ _ _ _ _ e' => by cases e',
-          fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop)),
-          fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop)),
-          fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
+          ⟨rows, hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq⟩,
+          hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
+          (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
+          (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
+          (fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
             (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) _ (List.mem_of_getElem? hins)
-              np u (sub u hu)) ty reads,
-          fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2⟩⟩
+              np u (sub u hu)) ty reads),
+          (fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2)⟩⟩
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
@@ -1031,10 +1031,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er
     obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
     rcases tk with ⟨hnotMap, -, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ |
-        ⟨⟨ds0, pa0, rfl⟩, -, -, key, rr, a3, ps3, w3, ps4, hkey, hpb, -⟩
+        ⟨⟨ds0, pa0, rfl⟩, -, -, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, ⟨flag, -, hpd⟩, -⟩
     swap
-    · obtain ⟨⟨ds0, pa0, rfl⟩, -, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, ⟨flag, -, hpd⟩, -⟩ := tk
-      obtain ⟨tne, tb, htb, hpar⟩ := BeamcProofs.CertCheck.SrcRaised.prim_handler_ok S.struct small h2.hsb hins
+    · obtain ⟨tne, tb, htb, hpar⟩ := BeamcProofs.CertCheck.SrcRaised.prim_handler_ok S.struct small h2.hsb hins
       obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key hkey
       obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
@@ -1051,11 +1050,14 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             simpa using this
           rw [← hL] at hs1
           exact .inl ⟨hpc, hpx, .inr ⟨_, _, _, _, bi1, h1.tail hs1, hbk, .inl ⟨rfl, rfl, rfl⟩⟩⟩
-        · exfalso
-          obtain ⟨arm, harm, hfr⟩ := h2.harm
+        · obtain ⟨arm, harm, hfr⟩ := h2.harm
           obtain ⟨bb, hbb, hbv⟩ := Option.map_eq_some_iff.mp h2.blk
           rw [hbl] at harm hbb
-          exact absurd (by rw [hbimm]; exact hkimm) fun _ => by cases hnil
+          refine .inr ⟨hpc, hpx, _, t', a', bi1, false, h1.tail hs1, ?_, hnil,
+            ⟨bb, arm, fr, sb, _, _, _, _, t', hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
+              by rw [frv]; exact hins⟩, rfl, rfl⟩
+          unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
+          simp
       have fF := endFacts_sync hA hs sync
       have Fe : Fr a3 z'.1 := BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_branch_decide _ hpd
       have Fz : Fr z.1 a2 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
@@ -1070,14 +1072,14 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         simpa using h
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
         .inl ⟨b', z.2.2.2.1.val, sb, .Prim ds0 .MapGetElements pa0 (some t'), key,
-          ⟨rows, h2.hsb, hins, at1.pc, hkey, fun _ _ _ _ _ e' => by cases e', S.raw, S.uniq⟩,
-          hbop, hbimm, klen, fun _ _ _ _ _ e' => by cases e',
-          fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop)),
-          fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop)),
-          fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
+          ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq⟩,
+          hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
+          (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
+          (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
+          (fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
             (fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins)
-              np u (sub u hu)) ty reads,
-          fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2⟩⟩
+              np u (sub u hu)) ty reads),
+          (fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2)⟩⟩
     have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
