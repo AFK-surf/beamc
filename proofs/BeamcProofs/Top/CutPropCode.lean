@@ -114,7 +114,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
   have hg := (List.getElem?_eq_some_iff.mp hmf).1
   obtain ⟨code, F⟩ := codeFacts_of st L A hg
   have em : (W g).mf = mf := (A.mf g hg).trans (Option.some.inj ((A.acc g hg).mf.symm.trans hmf))
-  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g hg
+  obtain ⟨lf, mf', labels, arg1, arg2, hlf, hmf', hlab, hall⟩ := C.checked g hg
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
   -- the producer's check
@@ -137,7 +137,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
       obtain ⟨f0, hf0⟩ := packed_ok
       rw [hf0]
       exact congrArg ok (UScalar.eq_of_val_eq (by have := packed_val hf0; omega))
-  rcases callFunc_inv hq (by rw [deref_val]; exact ho) with h1 | h1 | ⟨v, hv, h1⟩ | h1
+  rcases callFunc_inv hq ho with h1 | h1 | ⟨v, hv, h1⟩ | h1
   · exact .inl h1
   · obtain ⟨⟨f', n', ho', hb⟩, hl⟩ := returnedAsIs_inv h1
     rw [deref_val] at ho' hl

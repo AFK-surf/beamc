@@ -117,10 +117,10 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
     mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f ∧ (W g).mf = mf ∧
       ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
   obtain ⟨lt, -, -⟩ := CutHeader.cut_header_of_cut h rfl
-  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
+  obtain ⟨lf, mf', labels, arg1, arg2, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
-  rcases callFunc_inv hq (by rw [deref_val]; exact hop) with h1 | h1 | ⟨v, hv, h1⟩ | h1
+  rcases callFunc_inv hq hop with h1 | h1 | ⟨v, hv, h1⟩ | h1
   · have h2 := (List.getElem?_eq_some_iff.mp h1).1
     rw [C.ntLen] at h2
     omega
