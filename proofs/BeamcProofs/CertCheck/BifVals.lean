@@ -802,14 +802,17 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
                 obtain ⟨_, e2⟩ := Prod.mk.inj (Result.ok_injective hk1)
                 subst e2
                 have hi1' : i1 = 11#u64 := by
-                  have : (11#u64 : Std.U64) = i1 := by simpa [UScalar.cast] using hi1
-                  exact this.symm
+                  have h' : UScalar.cast .U64 11#u32 = i1 := Result.ok_injective hi1
+                  rw [← h']
+                  apply UScalar.eq_of_val_eq
+                  rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
+                  rfl
                 subst hi1'
                 have hk0' : k0.val = [11#u64] := by
                   simpa using BeamcProofs.CertCheck.SubstMemo.vec_push_ok hk0
                 have hpre : k0.val <+: k2.val := by
                   unfold encode.prim_key_loop at hlp
-                  exact BeamcProofs.CertCheck.CutWalk.loop_success _ (fun s => k0.val <+: s.1.val)
+                  exact BeamcProofs.Opt.Escape.loop_success _ (fun s => k0.val <+: s.1.val)
                     (fun r => k0.val <+: r.val) (fun ⟨a, idx⟩ r hp hb => by
                       unfold encode.prim_key_loop.body at hb
                       split at hb
