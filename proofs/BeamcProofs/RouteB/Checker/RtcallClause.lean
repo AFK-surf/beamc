@@ -435,7 +435,7 @@ inductive ArithOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (runs : ArithRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1)
         (R.T.st k'.1) v ret)
       (silent : eraseInternalEvents ev = [])
-      (stack : ∀ σ', ProcKeep σs σ' → Stack ks σ' (R.T.st k'.1))
+      (stack : σs.frame.caught = none → ∀ σ', ProcKeep σs σ' → Stack ks σ' (R.T.st k'.1))
       (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   | raised (e : Exception) (err : BeamcProofs.CertCheck.ArithStep.arithRes o va vb = .error e)
       (site : ∀ σ1, FullSsa.step P.runtime P.code σ1 = .done [.evExit e] (.exited e) → ArithSite P mabi s σ1)
@@ -479,6 +479,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .rtcall) {ks : List (Kont World)}
     (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
     (nh : NoHandlers σs)
+    (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σs)
     (hreg : (P.X g).abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE →
       (P.X g).abi.heap_reg.val = (P.X g).arch.heapReg)
     (al8 : ((R.T.st k.1).m.regs (P.X g).arch.heapReg).toNat % 8 = 0)
@@ -541,11 +542,12 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     rcases O with ⟨land, eC', v, ret, val, runs, silent, stack, ent'⟩ | ⟨e, err, site⟩
     · -- it returned: every path's source is past its own row
       have nx := next_of land
+      have nc := arith_free R0 gcG CS hreg al8 F.paths F.acc hp hx hl hsrc hI reads (by rw [e5]; exact pos)
       obtain ⟨σs', trs, plus, er, pk, ln, hI'⟩ := inv_arith R0 gcG gcG.2 CS hreg al8 F.paths F.acc hp hx hl hsrc hI
-        reads nh val runs (opens k' (.hop trav.1 hop nx.1.1 nx.1.2.1))
+        reads nh nc val runs (opens k' (.hop trav.1 hop nx.1.1 nx.1.2.1))
       rw [e4, e5] at plus
       refine .inl ⟨σs', trs, er.trans silent.symm, ?_, StepArm.resume_arm hg hp hx hk trav hop nx hI'
-        ⟨stack σs' pk, ent' ent, pend_hop nr hRB hop nx.1.2.1.ge pend⟩ ln⟩
+        ⟨stack nc σs' pk, ent' ent, pend_hop nr hRB hop nx.1.2.1.ge pend⟩ ln⟩
       obtain ⟨e1, s1, es, -, h1, r, rfl⟩ := plus
       exact ⟨s1, e1, es, h1, RetArm.srcSteps_of r, rfl⟩
     · -- it raised, and so does the row of a path
@@ -565,7 +567,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI (noArithAt_of T ra hn A.call na)
   have O := out ci y cl σ1 tr1 A na he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
   rw [e4, e5] at run
-  rcases O with ⟨land, eC', runs, ent'⟩ | site | site
+  rcases O with ⟨land, eC', runs, ent'⟩ | site | site | site
   · -- the call returned
     have nx := next_of land
     rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs opens (ent' ent)

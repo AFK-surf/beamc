@@ -92,8 +92,8 @@ structure ArithRuns (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) 
       ar2 st2 cur2 ∧
     (∃ RR H, pw pi = pwOf X RR H ci pi ∧ H (i + 1) = heapView X.arch X.prog σt' ∧
       RR ar0 w0 (i + 1) = Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m) ∧
-    ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ q, RegHolds st2 q r.val →
-      (Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m).reg q = ret
+    ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, (∃ q, RegHolds st2 q r.val) ∧
+      ∀ q, RegHolds st2 q r.val → (Reads.ofState (seen X W ci σt' (restart ar2 st2 cur2)).m).reg q = ret
 
 /-- A state a silent run goes on from is at no tail call. -/
 theorem quiet_notTail {X : CutCtx World} {σ : State World} (q : Quiet X.f X.base X.m σ) : ¬ AtTail X σ := by
@@ -197,6 +197,21 @@ theorem arith_first (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     start_at R0 gcG S hreg al8 hA ct hlt' ht hpc hsg hb hi hte fa2
       (reads pi ci ar0 w0 tr hr hpc hsg y psT lits ar st cur step op imm args ht hi) coh zin mvi al src hs⟩
 
+/-- **The source holds no exception at an arithmetic call**, its frame being at a point `CaughtPos` allows. -/
+theorem arith_free (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
+    (hreg : X.abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) (hP : PathsOf X paths)
+    (acc : ∀ x ci, ci < X.segs.val.length → PathOfCut X.cert.cut x ci →
+      ∃ (pi ci' : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64),
+        pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
+    (hp : p ∈ paths) (hext : Extends p c π i) (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true)
+    (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
+    (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb)
+    (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σs) : σs.frame.caught = none := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, free, -⟩ :=
+    arith_first R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads
+  exact free pos
+
 /-- **The operation raises**: the source runs silently to the row of a path, and its step there ends the run with the
 operation's exception, no handler being above it. -/
 theorem arith_raises (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
@@ -211,7 +226,7 @@ theorem arith_raises (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (he : arithRes o va vb = .error e) :
     ∃ σ1 tr1, ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
       ProcKeep σs σ1 ∧ FullSsa.step X.runtime X.code σ1 = .done [.evExit e] (.exited e) := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, -, -, bad, -⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, -, -, -, bad, -⟩ :=
     arith_first R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads
   exact ⟨σ1, tr1, run, er, pk, bad e he (nh.keep pk.handlers pk.stack)⟩
 
@@ -226,6 +241,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     (hp : p ∈ paths) (hext : Extends p c π i) (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true)
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
     (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb) (nh : NoHandlers σs)
+    (nc : σs.frame.caught = none)
     (hv : arithRes o va vb = .ok v)
     (runs : ArithRuns X entryCsr entryCsr' pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' v ret) :
     ∃ σs' tr1, ResPlus (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σs' ∧ eraseInternalEvents tr1 = [] ∧
@@ -253,8 +269,8 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     rw [List.append_nil]
     exact er
   obtain ⟨σs', ⟨tr1, plus, er, pk⟩, common⟩ := next_common (P := Quiet X.f X.base X.m) (runtime := X.runtime)
-    (code := X.code) nh.1 (G := G) (fun σ ⟨tr1, r, e, k⟩ => ⟨tr1, r.via, e, k⟩) (by
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, q, -, -, good⟩ :=
+    (code := X.code) nh.1 nc (G := G) (fun σ ⟨tr1, r, e, k⟩ => ⟨tr1, r.via, e, k⟩) (by
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, q, -, -, -, good⟩ :=
         arith_first R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads
       obtain ⟨σ', next, pk', -⟩ := good v hv
       exact ⟨σ', inG run er pk q next pk'⟩)
@@ -291,7 +307,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   refine ⟨P.sia, P.nnv, P.nnv2, P.tgt, ?_⟩
   intro Zn vn npin fz coh zin mvi al pp src
   refine .inl fun arS0 psS0 wS0 hs0 => .inl ?_
-  obtain ⟨σ1, tr2, run, er2, pk2, q, -, -, good⟩ :=
+  obtain ⟨σ1, tr2, run, er2, pk2, q, -, -, -, good⟩ :=
     start_at R0 gcG S hreg al8 hA ct hlt' ht hpc hs hb hi hte fa2 A coh zin mvi al src hs0
   obtain ⟨σ', next, pk', land⟩ := good v hv
   exact land RR H (by rw [pwE]) ret (by rw [hH]; exact runs.repr) (by rw [hR]; exact held) σs'
@@ -308,6 +324,7 @@ theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : Call
     (hp : p ∈ paths) (hext : Extends p c π i) (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true)
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
     (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb) (nh : NoHandlers σs)
+    (nc : σs.frame.caught = none)
     (hv : arithRes o va vb = .ok v)
     (runs : ArithRuns X entryCsr entryCsr' pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' v ret)
     (opens : SlotOpens X c cm (push π i (p.choice i)) i σt') :
@@ -315,7 +332,7 @@ theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : Call
       ProcKeep σs σs' ∧ LeftNone X c (push π i (p.choice i)) (i + 1) ∧
       Inv X entryCsr' pin cm ma pw W c (push π i (p.choice i)) (i + 1) σs' σt' := by
   obtain ⟨σs', tr1, plus, er, pk, evt⟩ :=
-    arith_move R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads nh hv runs
+    arith_move R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads nh nc hv runs
   have no : ∀ pi ci ar0 w0 tr, RunAt X c (push π i (p.choice i)) i pi ci ar0 w0 tr →
       ∀ (hpc : pi.val < X.cert.cut.paths.val.length) (hs : ci.val < X.segs.val.length) y psT lits y',
       TgtAt X pi ci ar0 w0 i y psT lits → Iter X.segs.val[ci.val]

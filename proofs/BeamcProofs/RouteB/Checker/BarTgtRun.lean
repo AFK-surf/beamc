@@ -553,7 +553,7 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
   refine ⟨⟨hca.trans cb.ctxAddr, pc, ?_, ?_, one⟩, RR, HH, pw1, pw2, pw3⟩
   · exact movedCross_bar gcG hA ct hlt H.tgt H.hpc hs alive H.iter H.event H.facts2 hstp hka col (G.chk ci hs) F.call.lk
       F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (hin.le hk)).al8) (by rw [eP]; exact M.omem)
-      memOpen mach
+      memOpen.1 mach
   exact barTgt_places gcG hA ct hlt H.tgt H.hpc hs H.body H.iter H.event H.facts2 uq2 sia2 hstp hka col pre (G.chk ci hs)
     (fun ad w h => s8 ad w (by rwa [deref_val] at h)) (by rw [eP]; exact M.omem)
     (by

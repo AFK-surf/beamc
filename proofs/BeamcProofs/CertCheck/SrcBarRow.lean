@@ -412,7 +412,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         ((∃ a b c e, ins = .Send a b c e) → ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar →
           bar.results.val = [r] → Pend psT r.val → npin r.val ≠ some BeamcProofs.Sim.MachEv.theNonValue)) ∨
       ExcRet X psT ps' ar pw ins σ1 σ') :
-    ∃ b k arS psS, ∃ (Es : Env),
+    ∃ b k arS psS, ∃ (Es : Env) (σp : State World),
+      Lag X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS σ0 σp ∧
       SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
       psS.next_pair.val = ps'.bars.val.length ∧
       σp.currentModule = X.m ∧ σp.frame.point.pc = blockPc X.f X.base b + k ∧
@@ -642,7 +643,10 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   rw [evn]
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
   have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ syZ'
-  refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, syZ', by rw [hlen']; simp only; omega,
+  have rows' : SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b' k1.val ar1 { ps1 with step := st1 } :=
+    srcRows_row (hpc := hpc) (hpx := hpx) h1 h2'
+  refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, σ', ⟨sil0, .inr ⟨rows', fun _ => hne, by simp only; omega⟩⟩,
+    syZ', by rw [hlen']; simp only; omega,
     md1.trans at1.md, by rw [pc1, at1.pc, hk1v]; omega, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.envDenote_keep envN rfl rfl,
     S.envT, S.literals, hnames, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, by

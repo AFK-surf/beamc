@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.BifVals
+import BeamcProofs.CertCheck.CaughtPos
 import BeamcProofs.RouteB.Checker.CutUnwindEntry
 
 /-!
@@ -19,6 +20,7 @@ namespace BeamcProofs.CertCheck.ArithStep
 
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.BarrierRow (IsArith)
+open BeamcProofs.CertCheck.CaughtPos (CaughtPos IsCheck quiet_no_land via_some)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers unwind_noHandler)
 open BeamcProofs.Ssa (bind_eq_ok)
@@ -74,7 +76,7 @@ theorem ResN.through {P : State World → Prop} {runtime : Runtime World} {code 
 /-- **The state the runs have in common**: of the states `G`, each a silent run from `s`, one is first, and a silent run
 leads from it to each of them. -/
 theorem next_common {P : State World → Prop} {runtime : Runtime World} {code : Program} {s : State World}
-    (nh : s.frame.handlers = []) {G : State World → Prop}
+    (nh : s.frame.handlers = []) (nc : s.frame.caught = none) {G : State World → Prop}
     (hG : ∀ σ, G σ → ∃ tr, ResVia P runtime code s tr σ ∧ eraseInternalEvents tr = [] ∧ ProcKeep s σ)
     (ne : ∃ σ, G σ) :
     ∃ σ, G σ ∧ ∀ σ', G σ' → ∃ tr, ResVia P runtime code σ tr σ' ∧ eraseInternalEvents tr = [] ∧ ProcKeep σ σ' := by
@@ -92,7 +94,8 @@ theorem next_common {P : State World → Prop} {runtime : Runtime World} {code :
   obtain ⟨tr2, h2, rfl⟩ := r.through h' (Nat.find_min' ex ⟨σ', tr', g', h'⟩)
   rw [eraseInternalEvents_append] at er'
   exact ⟨tr2, h2, (List.append_eq_nil_iff.mp er').2, pk'.world.trans pk.world.symm, pk'.mailbox.trans pk.mailbox.symm,
-    pk'.pid.trans pk.pid.symm, pk'.stack.trans pk.stack.symm, fun _ => pk'.handlers nh⟩
+    pk'.pid.trans pk.pid.symm, pk'.stack.trans pk.stack.symm, fun _ => pk'.handlers nh,
+    fun x h => absurd (pk'.caught x h) (by rw [nc]; nofun)⟩
 
 /-! ## The row -/
 
@@ -162,7 +165,9 @@ theorem key_arithRow {ins : BeamcCore.Opt.ssa.SsaInstr}
     | some _ => exact absurd (Result.ok_injective h) (by simp)
     | none =>
       dsimp only at h
+      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
+      swap
       · exact absurd (Result.ok_injective h) (by simp)
       obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
       cases o1 with
@@ -240,13 +245,13 @@ theorem lowered_arith {f : BeamcCore.Opt.ssa.SsaFunction} {base : Nat} {entry : 
 variable {X : CutCtx World} {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {σ : State World} {op : I64Op}
   {d l r : BeamcCore.Opt.ssa.ValId}
 
-/-- The source's code at the row. -/
-theorem step_arithRow (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+/-- The row in the source's code. -/
+theorem arithRow_at (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
     (pc : σ.frame.point.pc = blockPc X.f X.base b + k) (hk : sb.instrs.val[k]? = some (arithIns op d l r))
     (ty : X.f.val_types.val[d.val]? = some .Term) :
-    FullSsa.step X.runtime X.code σ = FullSsa.execPrim X.runtime σ
-      ⟨op.boxedPrim, [l, r].map (operand X.entry), [slot X.entry d], none⟩ := by
+    (X.code.blocks σ.currentModule)[σ.frame.point.pc]? =
+      some (.prim ⟨op.boxedPrim, [l, r].map (operand X.entry), [slot X.entry d], none⟩) := by
   obtain ⟨blk, rws, hb', hbe, hcode⟩ := rows
   obtain rfl : sb = blk := Option.some.inj (hb.symm.trans hb')
   obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
@@ -255,8 +260,38 @@ theorem step_arithRow (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.lin
   have e : rw' = .prim ⟨op.boxedPrim, [l, r].map (operand X.entry), [slot X.entry d], none⟩ :=
     Option.some.inj ((instr_of_instrExt nc (by cases op <;> rfl) (by cases op <;> rfl) lowered).symm.trans
       (lowered_arith op ty))
-  rw [step_at (by rw [md, pc]; exact hcode k rw' hrw), e]
+  subst e
+  rw [md, pc]
+  exact hcode k _ hrw
+
+/-- The source's step at the row. -/
+theorem step_arithRow (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = blockPc X.f X.base b + k) (hk : sb.instrs.val[k]? = some (arithIns op d l r))
+    (ty : X.f.val_types.val[d.val]? = some .Term) :
+    FullSsa.step X.runtime X.code σ = FullSsa.execPrim X.runtime σ
+      ⟨op.boxedPrim, [l, r].map (operand X.entry), [slot X.entry d], none⟩ := by
+  rw [step_at (arithRow_at rows hb md pc hk ty)]
   rfl
+
+/-- **A frame a silent run leads from to an arithmetic row holds no exception**: the row is no landing's (`CaughtPos`),
+and a silent run keeps what the frame holds. -/
+theorem arithRow_free (rows : ∀ b, b < X.f.blocks.val.length → RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (at_ : (X.code.blocks σ.currentModule)[σ.frame.point.pc]? =
+      some (.prim ⟨op.boxedPrim, [l, r].map (operand X.entry), [slot X.entry d], none⟩))
+    {σ0 : State World} {tr : Trace} (run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σ0 tr σ)
+    (pk : ProcKeep σ0 σ) (h : CaughtPos X.code σ0) : σ0.frame.caught = none := by
+  have nc : ∀ row, IsCheck row → row ≠ .prim ⟨op.boxedPrim, [l, r].map (operand X.entry), [slot X.entry d], none⟩ := by
+    intro row c
+    cases c <;> cases op <;> simp [I64Op.boxedPrim]
+  have n : σ.frame.caught = none :=
+    (h.quiet rows run pk).none_at_row at_ (fun c => nc _ c rfl) (fun _ _ => nofun) (fun _ => nofun)
+  cases e : σ0.frame.caught with
+  | none => rfl
+  | some x =>
+    have k := (via_some (fun _ q => quiet_no_land rows q) run e (h x.1 x.2 e)).1
+    rw [n] at k
+    cases k
 
 /-- The operands are read where the source does not get stuck. -/
 theorem arith_reads (hs : FullSsa.step X.runtime X.code σ = FullSsa.execPrim X.runtime σ
@@ -307,7 +342,8 @@ theorem arith_lands (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.c
       SrcRet X.runtime X.code X.entry (arithIns op d l r) σ σ' ∧ ProcKeep σ σ' ∧
       σ'.frame.regs (slot X.entry d) = some v := by
   refine ⟨_, BeamcProofs.Top.resumeStep_next hs, ⟨rfl, rfl, fun h => ?_, fun d' hd => ?_,
-    safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs)⟩, ⟨rfl, rfl, rfl, rfl, id⟩, ?_⟩
+    safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs), fun _ _ _ h => by cases op <;> cases h⟩,
+    ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩, ?_⟩
   · rw [arithIns_dests] at h
     cases h
   · rw [arithIns_dests] at hd

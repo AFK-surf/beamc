@@ -475,15 +475,20 @@ theorem stack_arith {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
     {cal : MachEv.Callee} (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal)
     (next : (P.tbl.row cal).resumes = .next) {op : I64Op} (sem : (P.tbl.row cal).sem = .arith op) {tr : Trace}
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t') {ks : List (Kont World)}
-    {σs σ' : State World} (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ') :
+    {σs σ' : State World} (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ')
+    (nc : σs.frame.caught = none) :
     StackR P abiReal R row ks σ' t' := by
-  obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh⟩ := stack
+  obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh, hd⟩ := stack
   have cb := CallContract.rowSat_callBack sat next here.extra
   have ahead1 : Ahead P.runtime P.arch P.prog σs t := AheadStay.ahead_move ht ahead
   have np1 : t.proc.pendingExit = none := (congrArg (fun s => s.proc.pendingExit) ht).trans npend
   have fr : t'.frames = t0.frames := cb.frames.trans (congrArg (fun s => s.frames) ht)
   have fn' : t'.func = t0.func := cb.func.trans (congrArg (fun s => s.func) ht)
-  refine ⟨⟨cb.running, ?_⟩, ?_, ?_, ?_, ?_⟩
+  have nc' : σ'.frame.caught = none := by
+    cases e : σ'.frame.caught with
+    | none => rfl
+    | some x => exact absurd (pk.caught x e) (by rw [nc]; nofun)
+  refine ⟨⟨cb.running, ?_⟩, ?_, ?_, ?_, ?_, .of_none nc' (hd.clear.of_eq pk.stack)⟩
   · exact S.keep _ _ _ _ sat (by rw [sem]; nofun) np1
   · refine CalleeRun.stackK_keep sk pk.stack fr fun a site ka => ?_
     have ka' : CalleeRun.Kept P.arch abiReal P.prog a t := by
@@ -1047,7 +1052,8 @@ private theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci :
       rw [hres1] at ex
       rw [ex] at hrRes
       obtain rfl := List.mem_singleton.mp hrRes
-      have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd (dst1 d r hd0' (by rw [hres1]; exact ex))
+      have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd
+        (dst1 0 d r (by rw [hd0']; rfl) (by rw [hres1, ex]; rfl))
       rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at h
       cases h
       exact t1
@@ -1400,7 +1406,15 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         have ba0 := (stop_coh
           (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi'
           faAr' nnv coh0).1
-        refine ⟨⟨cb.ctxAddr, ?_, ?_, ?_⟩, ⟨RR, HH, pw1, pw2, pw3⟩, ?_⟩
+        have onlyW : BeamcProofs.CertCheck.BarRetReg.OnlyRets [UScalar.cast .U32 cl.pB.ri.cret] a.writes.val := by
+          rw [hwsa]
+          exact BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc
+        have heldW : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val,
+            ∃ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q r.val := fun bar hbar r hr =>
+          BeamcProofs.CertCheck.RetWord.result_held hsg hpc ht' hi' hte' fa2' ba0
+            (fun stp h => by rw [hstp] at h; cases h; exact onlyW.noMem) hbar hr
+        refine ⟨⟨cb.ctxAddr, ?_, ?_, ?_, fun bar hbar r e =>
+          heldW bar hbar r (by rw [e]; exact List.mem_singleton_self _)⟩, ⟨RR, HH, pw1, pw2, pw3⟩, ?_⟩
         · -- TgtPc
           exact hTgtPc
         · -- MovedCross
@@ -1641,14 +1655,12 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             hresTy coh0.1 pf0 al0 (by rwa [pw1] at vo) coh hM
           exact ⟨Zn', fz, .inr ⟨hcoh', hfz⟩, zin'⟩
         · -- ret value held
-          intro bar hbar r' hr' q hq
+          intro bar hbar r' hr'
           have hcret_val : (UScalar.cast .U32 cl.pB.ri.cret).val = P.arch.retReg := by
             have hc8 : (UScalar.cast .U32 cl.pB.ri.cret).val = cl.pB.ri.cret.val := by
               rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (Nat.lt_trans cl.pB.ri.cret.bv.isLt (by decide))
             rw [hc8, (I'.lp _ _ hc').2.ri]; exact S.prod.cret g
-          have onlyR : BeamcProofs.CertCheck.BarRetReg.OnlyRets [UScalar.cast .U32 cl.pB.ri.cret] a.writes.val := by
-            rw [hwsa]
-            exact BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc
+          refine ⟨heldW bar hbar r' hr', fun q hq => ?_⟩
           have hbars : bar.results.val = [r'] := by
             obtain ⟨i0, ss, nres, res, hi0, hss, hrc, hres_len, hb_eq⟩ := tgt_event_bar_len hte'
             rw [hb_eq] at hbar
@@ -1671,10 +1683,10 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           exact BeamcProofs.CertCheck.CallRet.call_held R0 CutStepGlue.gcGrows ct ht' hpc hsg (F.fwd ci' hsg) hi' hte'
             fa2' ba0 (pendFree_stop R0 hi' coh0.1 pf0)
             (cret := UScalar.cast .U32 cl.pB.ri.cret)
-            (fun stp h => by rw [hstp] at h; cases h; exact onlyR)
+            (fun stp h => by rw [hstp] at h; cases h; exact onlyW)
             (by rw [seenV, hcret_val]; rfl) hbar r' hbars q hq
-      · intro σ' pk
-        exact stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk
+      · intro nc σ' pk
+        exact stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk nc
       · intro ent
         have hsg0 : ci.val < (P.X g).segs.val.length := A.bar.1
         obtain ⟨-, opB0, immB0, xsB0, roB0, wsB0, hr0⟩ := BeamcProofs.RouteB.Checker.RetSiteOf.hands_barrier
@@ -2276,7 +2288,14 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
       rcases hu with rfl | rfl
       · exact t2
       · exact t3
-    have args2 := fin hpb Fe fF Fz (fun u hu => dom u (by rw [syo, ← hkv]; exact hu)) ty (by rw [hkv]; exact reads)
+    have reads2 : (key.2.2.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM
+        (BeamcProofs.Spec.FullSsa.Operand.read σ1.frame.regs) = some vs := by
+      rw [hkv]; exact reads
+    have args2 := BeamcProofs.CertCheck.BifVals.argsRepr_of_words
+      (by have := (BeamcProofs.CertCheck.SameArgs.reads_at reads2).1; omega)
+      (fun u hu => S1.raw.row sb (List.mem_of_getElem? hsb) _ (List.mem_of_getElem? hins)
+        (fun _ _ _ h => by cases ho : arithOp opB <;> rw [ho] at h <;> cases h) u (by rw [syo, ← hkv]; exact hu))
+      (fin hpb Fe fF Fz (fun u hu => dom u (by rw [syo, ← hkv]; exact hu)) ty reads2)
     rw [hkv] at args2
     rw [eA, eP, x86] at args2
     unfold ArgsRepr at args2

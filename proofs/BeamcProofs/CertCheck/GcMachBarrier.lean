@@ -177,7 +177,6 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       pin y.val = some (p.word E.ctx R'))
     (termsHeld : ∀ t ∈ terms.val, ∀ k, ar.nodes.val[t.val]? = some (.Val k) →
       t ∈ results.val ∧ ∃ p, Has (wArena arB) st' p t.val)
-    {hv hv' : BeamcProofs.Sim.HeapView}
     (site : BarSite Zn Zn' R R' hv hv' pin vn roots sv results arB stB st' csrW P P') :
     GcMachPin Zn Zn' R R' hv hv' ma pin vn lits roots sv arB stB ar' st' P P' := by
   classical
@@ -701,7 +700,8 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
     · exact ⟨lt_of_lt_of_le (List.getElem?_eq_some_iff.mp hk).1 lenB, .inr ⟨k, wValB (liftB hk)⟩⟩
   have regsE : ∀ e ∈ st'.epoch_regs.val, e ∈ st'.regs.val := by
     intro e he; rw [← er']; exact he
-  refine ⟨E0, fv, live', hP', ag, rfl, rfl, rfl, opq, vle', hfv, hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨E0, fv, live', hP', ag, rfl, rfl, rfl, opq, vle' ▸ BeamcProofs.Sim.HeapView.Le.refl _, hfv,
+    hub, ?_, site.keptReg, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     ?_, ?_, ?_⟩
   · -- value nodes: their new words represent their values in the new view
     have resRepr : ∀ i, (∃ p, Has (wArena arB) st' p i ∧ (∃ y ∈ results.val, y.val = i) ∧
@@ -844,8 +844,8 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
           obtain ⟨k0, hk0⟩ := hk0
           obtain ⟨hr, p, hp⟩ := termsHeld t ht k0 hk0
           exact unbRes _ hb (.inr ⟨k, hk, p, t, hr, rfl, hp⟩)
-  · show E.memAt _ = _
-    rw [ema]; exact memOpen
+  · show E.memAt.Opens _ _ view'
+    rw [ema, vle']; exact memOpen
   · -- the memory words hold their values' new words
     intro e he'
     have hs := memStable e he'

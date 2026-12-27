@@ -658,7 +658,7 @@ theorem barrier_stay {s : opt_verify.seg.Segment} {ar1 ar2 : BeamcCore.Opt.ssa_s
     st2.moved = st.moved ∧ st2.past = st.past := by
   obtain ⟨stp', ws, c, arA, stA, stN, v, st3, hs, hg, hst2, -, wi, ⟨v1, -, rfl⟩, -⟩ := out
   obtain rfl : stp = stp' := Option.some.inj (hstp.symm.trans hs)
-  obtain ⟨-, -, rfl⟩ := BeamcProofs.CertCheck.PendBarrier.barrierGc_nc hg
+  obtain ⟨-, -, rfl⟩ := BeamcProofs.CertCheck.BarResPin.barrierGc_nc hg
     fun op1 imm1 args1 roots1 k1 => by rw [hk] at k1; cases k1; exact hnc
   obtain ⟨ie, ve, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
   obtain ⟨-, est3, -⟩ := wi
