@@ -134,6 +134,34 @@ theorem homeCsr_nc {prog : MachEv.Prog} {runtime : Runtime World} {signals} {row
     exact h
   rw [homeCsr_reg h, homeCsr_reg h', hh.1 r hr]
 
+/-- **A row that resumes at the next op and does not collect keeps every home**, the save slots of the activation's own
+frame among them. The stack growth is the one call made before the frame is entered. -/
+theorem homeCsr_row {tbl : MachEv.AbiTable World} {prog : MachEv.Prog} {dep : Nat → Nat → Bool}
+    {runtime : Runtime World} (st : RunStatic prog tbl dep) (tf : TblFacts tbl) (fc : Callee.FrameCert Arch.x86 prog)
+    {t t' : MachEv.State World} {tr : Trace} (I : FrInv abiReal prog tbl dep t) (x : MachEv.XExtraSep abiReal prog t)
+    {c : MachEv.Callee} (hc : tbl.calleeAt prog t.func t.m.pc = some c) (hg : c ≠ .grow)
+    (next : (tbl.row c).resumes = .next) (hcol : (tbl.row c).collects = false)
+    (sat : MachEv.RowSat Arch.x86 abiReal prog runtime tbl.signals (tbl.row c) t tr t') {r : Nat}
+    (hr : r ∈ Arch.x86.csrs) : homeCsr Arch.x86 prog t' r = homeCsr Arch.x86 prog t r := by
+  have cb := rowSat_callBack sat next x
+  obtain ⟨-, up⟩ := body_of_callee st hc hg
+  have chain := RunSites.chainUp_flat st I up
+  have en : Callee.FrameUp Arch.x86 prog t := up.elim (fun h => .inl (I.entered h)) fun h => .inr (fc.noSave0 _ h)
+  rw [Callee.homeCsr_eq (en.imp cb.entered fun h => by rw [cb.func]; exact h), Callee.homeCsr_eq en, cb.func, cb.sp]
+  cases hs : MachEv.saveSlot Arch.x86 prog t.func (t.m.regs Arch.x86.spReg) r with
+  | none =>
+    have hh := cb.heap
+    simp only [hcol, Bool.false_eq_true, ↓reduceIte] at hh
+    exact hh.1 r hr
+  | some b =>
+    obtain ⟨o, rfl, -, ho, ho8⟩ := Callee.saveSlot_in saveLayout_x86 fc hs
+    have htop := Callee.chain_le chain.2
+    have h8 := chain.1
+    have w := CalleeRun.word_nc hcol (tf.noSlots c) rfl (Nat.le_refl _) cb ((t.m.regs Arch.x86.spReg).toNat + o)
+      ⟨by omega, by omega⟩ (by omega)
+    rw [BitVec.ofNat_add, BitVec.ofNat_toNat, BitVec.setWidth_eq] at w
+    exact w
+
 /-! ## The entry words of a pending caller across a collecting row -/
 
 /-- **A collecting row keeps the caller's half of the entry words** (`CalleeKept.entry_back`), the homes before it at
@@ -442,7 +470,8 @@ theorem entry_row_at (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
     (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal) (next : (P.tbl.row cal).resumes = .next)
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t')
     {eC : Nat → BitVec 64} (homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog t r = eC r)
-    (reg : (P.tbl.row cal).collects = false → ∀ r ∈ Arch.x86.csrs, RegHome Arch.x86 P.prog t r)
+    (keep : (P.tbl.row cal).collects = false → ∀ r ∈ Arch.x86.csrs,
+      homeCsr Arch.x86 P.prog t' r = homeCsr Arch.x86 P.prog t r)
     {ks : List (Kont World)} (top : ∀ kt ∈ ks.head?, SiteOk P.arch abiReal P.prog kt.call ∧
       Kept P.arch abiReal P.prog kt.call t) (ent : EntryCsr P abiReal eC ks t) :
     EntryCsr P abiReal (homeCsr P.arch P.prog t') ks t' := by
@@ -451,7 +480,7 @@ theorem entry_row_at (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
   · rw [x86] at sat homes
     refine entryCsr_congr (fun r hr => ?_) fc ?_ (fun kt hkt => ?_) ent
     · rw [x86] at hr ⊢
-      rw [homeCsr_nc sat hc next hr (reg hc r hr)]
+      rw [keep hc r hr]
       exact homes r hr
     · rw [x86]
       exact sat.viewLe_of_nc hc fun _ => here.extra
@@ -489,11 +518,12 @@ theorem entry_inline (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
     (hcal : P.tbl.calleeAt P.prog t.func t.m.pc = some cal) (next : (P.tbl.row cal).resumes = .next)
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t')
     {eC : Nat → BitVec 64} (homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog t r = eC r)
-    (reg : (P.tbl.row cal).collects = false → ∀ r ∈ Arch.x86.csrs, RegHome Arch.x86 P.prog t r)
+    (keep : (P.tbl.row cal).collects = false → ∀ r ∈ Arch.x86.csrs,
+      homeCsr Arch.x86 P.prog t' r = homeCsr Arch.x86 P.prog t r)
     {ks : List (Kont World)} {σs : State World} (stack : CalleeRun.StackK P abiReal R row
       (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog) ks σs t0) (ent : EntryCsr P abiReal eC ks t0) :
     EntryCsr P abiReal (homeCsr P.arch P.prog t') ks t' := by
-  refine entry_row_at S x86 cs here hcal next sat homes reg (fun kt hkt => ?_) ?_
+  refine entry_row_at S x86 cs here hcal next sat homes keep (fun kt hkt => ?_) ?_
   · obtain ⟨site, top⟩ := top_of_stack stack kt hkt
     refine ⟨site, ?_⟩
     rw [ht]
