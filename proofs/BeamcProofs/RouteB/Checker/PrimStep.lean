@@ -62,10 +62,10 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
   have i1 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 1#usize = ok r1 :=
     index_of (by simpa using h1)
   rw [i1]
-  simp only [bind_ok, desc, hp]
-  unfold mach_verify.linear.table.prim_fail_sentinel
-  rw [hr]
-  simp [core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+  have hs : mach_verify.linear.table.prim_fail_sentinel prow = ok (some 0#u64) := by
+    unfold mach_verify.linear.table.prim_fail_sentinel
+    rw [hr]
+  simp [desc, hp, hs, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
     BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
 
 section Producer
@@ -127,7 +127,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
   obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv fold
   rw [R.ri] at o1
   rw [prop_block_congr R] at hpb
-  refine ⟨code, nr, _, imm, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hk, rfl⟩, hcode,
+  refine ⟨code, nr, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount, hk, rfl⟩, hcode,
     ⟨l, _, ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ => ?_⟩⟩, o1, him⟩, ⟨ws, hr⟩, hkd,
     ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
     ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩⟩

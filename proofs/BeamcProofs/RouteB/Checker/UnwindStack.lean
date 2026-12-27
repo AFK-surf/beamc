@@ -91,14 +91,14 @@ theorem code_keep (A : UnwArch P.arch P.prog) {s s' : MachEv.State World} {tr : 
     exact loc _ h trivial fun m' ms => by
       obtain ⟨k, -, rfl⟩ := ms_jmp ms h
       exact ⟨rfl, fun _ _ => rfl⟩
-  | @movNV _ d imm h hd _ =>
+  | @movNV d imm h hd _ =>
     subst hp
     exact loc _ h trivial fun m' ms => by
       rw [ms_movRI ms h]
       refine ⟨rfl, fun r hr => ?_⟩
       show Function.update s.m.regs d.val imm.bv r = _
       exact Function.update_of_ne (by rw [hd]; exact hr) _ _
-  | @frameExit _ fr h hf hnz =>
+  | @frameExit fr h hf hnz =>
     subst hp
     obtain ⟨-, m', post, rfl⟩ := frameExit_step hs (hopAt _ h) hnz
     exact ⟨PProp.calleeAt_none (hopAt _ h) nofun nofun nofun, rfl, rfl, rfl, rfl, rfl, post.2.2.2.2.1,
