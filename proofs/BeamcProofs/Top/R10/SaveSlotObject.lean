@@ -22,7 +22,7 @@ objects saves one.
 
 ## What it does not show
 
-* No collection is run: a related state in which that slot's word moves is `CSR-SAVESLOT-NONDEGENERATE`'s (K2).
+* No collection is run: a state in which that slot's word moves is in `Top/R10/SaveSlotCollect.lean`.
 * `caller_root_in_save_slot` is about every state of the shape a call of `g/2` from `f/2` leaves; that a run from the
   boot reaches one is not shown.
 * `machS` is the compiler's selected program, printed by the test that checks the file; that the object's code was
@@ -152,6 +152,7 @@ theorem progOfImage_saveSlot (W : Type) :
     refine hne ?_
     unfold AbiTable.calleeAt
     rw [hop]
+  safepoint _ _ h := machStackRoots_safepoint rfl h
   atomName _ := rfl
   atomCount := Nat.le_refl _
   bifFirst := rfl
