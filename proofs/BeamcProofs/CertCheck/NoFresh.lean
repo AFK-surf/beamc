@@ -748,7 +748,7 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (fa2 : BeamcProofs.CertCheck.Walk.Facts ar2)
     (notMapFail : op = certcheck_mach.path_check.B_PRIM → imm.val[0]? = some 11#u64 →
-      ∀ b k sb ds pa tf,
+      ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ds pa tf,
         X.f.blocks.val[b]? = some sb →
         sb.instrs.val[k]? = some (BeamcCore.Opt.ssa.SsaInstr.Prim ds .MapGetElements pa (some tf)) →
         False) :
