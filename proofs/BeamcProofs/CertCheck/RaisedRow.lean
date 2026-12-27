@@ -63,7 +63,7 @@ theorem raisedAt_exc {x : WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu :
       obtain rfl := Option.some.inj hb
       refine ⟨_, _, _, _, _, ins, uses, args, ara, arb, s3, ⟨_, hstep, rfl⟩, hrow, hins, hu, hs, nov1,
         hn, hec, hq3, nov2, ?_, ha⟩
-      rcases tk with tk | tk
+      rcases tk with tk | tk | tk
       · exfalso
         -- a fallible row's edge consumes no pair
         obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
@@ -71,6 +71,8 @@ theorem raisedAt_exc {x : WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu :
         simp only at hq
         omega
       · exact tk
+      · exfalso
+        sorry
 
 /-- The raised row has a barrier key. -/
 theorem raisedAt_row {x : WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu : Std.Usize} {fr : Std.U32}
@@ -78,7 +80,7 @@ theorem raisedAt_row {x : WSt} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {bu :
     ∃ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins ∧
       certcheck_mach.path_check.barrier_key ins = ok (some key) := by
   obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -,
-    ⟨-, -, key, -, -, -, -, -, hkey, -⟩, -⟩ :=
+    ⟨-, -, -, key, -, -, -, -, -, hkey, -⟩, -⟩ :=
     raisedAt_exc h2 h
   exact ⟨ins, key, hins, hkey⟩
 
@@ -250,7 +252,7 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z) :
     ∃ d m fn xs t, sb.instrs.val[z.2.2.2.1.val]? = some (.CallBif d m fn xs (some t)) := by
   obtain ⟨t, a, ar', ps', w', ins, uses, args, ar1, ar2, s3, ⟨z', hstep, rfl⟩, -, hins, -, -, -, -, -, hq, nov2,
-    ⟨hkind, hx, key, r, ar3, ps1, w1, ps2, -, hp, nov3, -, -, hex, -⟩, -⟩ := raisedAt_exc h2 h
+    ⟨hnotMap, hkind, hx, key, r, ar3, ps1, w1, ps2, -, hp, nov3, -, -, hex, -⟩, -⟩ := raisedAt_exc h2 h
   obtain ⟨hpc', hpx', arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, -⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
   have nb : ∀ e, fo ≠ .Bad e := by
@@ -272,9 +274,19 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
   have hkA : (BeamcProofs.SsaSym.Ext.absInstrSym s3).kind = .effect ∨
       (BeamcProofs.SsaSym.Ext.absInstrSym s3).kind = .raising := by
     rcases hkind with h | h <;> simp [BeamcProofs.SsaSym.Ext.absInstrSym, BeamcProofs.SsaSym.Ext.absKind, h]
-  obtain ⟨dd, hrc, -, -⟩ := BeamcProofs.SsaSym.Ext.recipeR_exit
-    (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp))
-    (by simp [BeamcProofs.SsaSym.Ext.absInstrSym, hx] : _ = some t) hkA
+  obtain ⟨dd, hrc, -, -⟩ : ∃ dd, BeamcProofs.SsaSym.Ext.recipe X.f ins (args.val.map (·.val)) = .effectExit dd t ∧
+      BeamcProofs.SsaSym.Ext.absArena ar2 = BeamcProofs.SsaSym.Ext.absArena ar2 ∧
+      BeamcProofs.SsaSym.Ext.absInstrSym s3 = ⟨.effect, [(dd, BeamcProofs.SsaSym.Ext.NONE)], BeamcProofs.SsaSym.Ext.NONE, some t⟩ := by
+    rcases BeamcProofs.SsaSym.Ext.recipeR_exit
+      (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp))
+      (by simp [BeamcProofs.SsaSym.Ext.absInstrSym, hx] : _ = some t) hkA with h | ⟨ds, hrc, -, -⟩
+    · exact h
+    · exfalso
+      cases ins <;> simp only [BeamcProofs.SsaSym.Ext.recipe] at hrc
+      all_goals try exact absurd hrc (by (repeat' split) <;> simp)
+      rename_i dsts op pa fl
+      cases op <;> cases fl <;> simp_all
+      exact hnotMap dsts pa _ rfl
   obtain ⟨m, fn, xs, rfl⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExit hrc
   exact ⟨dd, m, fn, xs, t, hins⟩
 

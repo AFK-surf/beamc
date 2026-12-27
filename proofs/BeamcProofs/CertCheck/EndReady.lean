@@ -619,11 +619,14 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
       obtain rfl : sb = blk := Option.some.inj (hsb.symm.trans hb)
       rw [(htk.mp rfl).2] at hi
       obtain rfl := Option.some.inj (hins.symm.trans hi)
-      rcases tk with ⟨hk, -⟩ | tk
+      rcases tk with ⟨hk, -⟩ | tk | tk
       · rw [callBif_sym_kind hq] at hk
         rcases hk with hk | ⟨hk, -⟩ <;> cases hk
       · refine ⟨BeamcProofs.SsaSym.Ext.takenExc_next tk, ?_⟩
-        obtain ⟨-, -, key, r, ar3, ps2, w2, ps3, -, hp, -⟩ := tk
+        obtain ⟨-, -, -, key, r, ar3, ps2, w2, ps3, -, hp, -⟩ := tk
+        exact pair_barrier_bars hp
+      · refine ⟨BeamcProofs.SsaSym.Ext.takenPrim_next tk, ?_⟩
+        obtain ⟨-, -, -, key, r, ar3, ps2, w2, ps3, -, hp, -⟩ := tk
         exact pair_barrier_bars hp
 
 /-- No row past the failure row runs in the block. -/

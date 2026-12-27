@@ -252,14 +252,19 @@ theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     Kept ps ps' ∨ (ps'.next_pair.val = ps.next_pair.val + 1 ∧ ps'.next_bar.val = ps.next_bar.val + 1 ∧
       RowHeld ps' = RowHeld ps) := by
   obtain ⟨blk, ins, uses, args, ar1', -, -, -, -, -, -, -, s3, ar2, -, -, tk, -⟩ := src_row_taken h
-  rcases tk with tk | tk
+  rcases tk with tk | tk | tk
   · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
     obtain ⟨n', rfl⟩ := next_dec_shape hnd
     exact .inl rfl
   · have h1 := takenExc_next tk
-    obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+    obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
     obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
     obtain ⟨n, rfl⟩ := exc_decide_shape hex
+    exact .inr ⟨h1, h2, h3⟩
+  · have h1 := BeamcProofs.SsaSym.Ext.takenPrim_next tk
+    obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, -, hp, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+    obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
+    obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
     exact .inr ⟨h1, h2, h3⟩
 
 /-- The taken row, as the pairing cursors see it: like any row, they stay or both move by one. -/

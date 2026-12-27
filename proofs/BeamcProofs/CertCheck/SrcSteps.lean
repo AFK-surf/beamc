@@ -571,27 +571,44 @@ theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certche
     (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w')) :
     ps'.step.val = ps.step.val ∧ (Paired px ps → Paired px ps') := by
   obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, tk, -⟩ := src_row_taken h
-  rcases tk with tk | tk
+  rcases tk with tk | tk | tk
   · obtain ⟨-, vi, i1, d, ps2, -, hnd, -, -, -, _, -, rfl⟩ := tk
     obtain ⟨n', rfl⟩ := next_dec_shape hnd
     exact ⟨rfl, fun hp => hp.keep rfl rfl rfl⟩
-  obtain ⟨-, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
-  have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
-  obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
-  obtain ⟨n, rfl⟩ := exc_decide_shape hex
-  refine ⟨congrArg (·.2.val) hh, fun hp => ?_⟩
-  obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
-  have eb : ps1.bars = ps.bars := congrArg (·.1.1.1) hh
-  have e0 := hp.1
-  refine ⟨show ps1.next_bar.val = ps1.next_pair.val by omega, fun i hi => ?_⟩
-  have hi' : i < ps1.next_pair.val := hi
-  show ∃ q b, px.pairs.val[i]? = some q ∧ ps1.bars.val[i]? = some b ∧ q.1 = b.step ∧
-    b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY
-  rw [eb]
-  by_cases hin : i = ps.next_pair.val
-  · subst hin
-    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl, by rw [hop]; exact barrier_key_ne_tail hkey⟩
-  · exact hp.2 i (by omega)
+  · obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, -, -, hex, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+    have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
+    obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
+    obtain ⟨n, rfl⟩ := exc_decide_shape hex
+    refine ⟨congrArg (·.2.val) hh, fun hp => ?_⟩
+    obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
+    have eb : ps1.bars = ps.bars := congrArg (·.1.1.1) hh
+    have e0 := hp.1
+    refine ⟨show ps1.next_bar.val = ps1.next_pair.val by omega, fun i hi => ?_⟩
+    have hi' : i < ps1.next_pair.val := hi
+    show ∃ q b, px.pairs.val[i]? = some q ∧ ps1.bars.val[i]? = some b ∧ q.1 = b.step ∧
+      b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY
+    rw [eb]
+    by_cases hin : i = ps.next_pair.val
+    · subst hin
+      exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl, by rw [hop]; exact barrier_key_ne_tail hkey⟩
+    · exact hp.2 i (by omega)
+  · obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+    have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
+    obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
+    obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
+    refine ⟨congrArg (·.2.val) hh, fun hp => ?_⟩
+    obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
+    have eb : ps1.bars = ps.bars := congrArg (·.1.1.1) hh
+    have e0 := hp.1
+    refine ⟨show ps1.next_bar.val = ps1.next_pair.val by omega, fun i hi => ?_⟩
+    have hi' : i < ps1.next_pair.val := hi
+    show ∃ q b, px.pairs.val[i]? = some q ∧ ps1.bars.val[i]? = some b ∧ q.1 = b.step ∧
+      b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY
+    rw [eb]
+    by_cases hin : i = ps.next_pair.val
+    · subst hin
+      exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl, by rw [hop]; exact barrier_key_ne_tail hkey⟩
+    · exact hp.2 i (by omega)
 
 /-- **Along a block's rows** (none of them failed): the counter goes with the row index, a row that did not leave is
 not the taken failure row, the one that left is, and the pairs consumed stay named. -/
