@@ -1884,10 +1884,6 @@ theorem clear_defs_ok {v : Slice (ssa.ValId × U32)} {ps ps' : BeamcCore.CertChe
     rw [(clear_body hs).2 y rfl]
     exact hx
 
-/-- U1: a BIF call with an exception edge `t` whose exception check decided it raised: the
-row paired its barrier (rule 6), its result is a fresh word (`results_named`),
-and `exc_decide` justified `SetCC(Eq, result, THE_NON_VALUE)`
-true, leaving to `t` with no arguments. -/
 /-- **`prim_branch_decide` only advances `next_dec`.** -/
 theorem prim_branch_decide_shape {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
     {px : BeamcCore.Opt.certfmt.PathExt} {flag : U32} {takes : Bool} {w w' : U64} {ex : U8}
@@ -1955,11 +1951,11 @@ theorem src_row_loop60_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.
   · unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop60.body at hs
     dsimp only at hs
     split at hs
-    · bindv hs as i1
-      bindv hs as i2
-      bindv hs as ⟨vi, _⟩
-      bindv hs as i3
-      bindv hs as ⟨_, back⟩
+    · bindv hs as i1 with hi1
+      bindv hs as i2 with hi2
+      bindv hs as ⟨vi, _⟩ with hvi
+      bindv hs as i3 with hi3
+      bindv hs as ⟨_, back⟩ with hback
       have e := Result.ok_injective hs
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       rw [← e.1]; exact hp
@@ -1967,11 +1963,11 @@ theorem src_row_loop60_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.
   · unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop60.body at hs
     dsimp only at hs
     split at hs
-    · bindv hs as i1
-      bindv hs as i2
-      bindv hs as ⟨vi, _⟩
-      bindv hs as i3
-      bindv hs as ⟨_, back⟩
+    · bindv hs as i1 with hi1
+      bindv hs as i2 with hi2
+      bindv hs as ⟨vi, _⟩ with hvi
+      bindv hs as i3 with hi3
+      bindv hs as ⟨_, back⟩ with hback
       cases hs
     · have e := Result.ok_injective hs
       simp only [ControlFlow.done.injEq] at e
@@ -2010,6 +2006,10 @@ theorem takenPrim_pairs {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathEx
   rw [e] at h1
   omega
 
+/-- U1: a BIF call with an exception edge `t` whose exception check decided it raised: the
+row paired its barrier (rule 6), its result is a fresh word (`results_named`),
+and `exc_decide` justified `SetCC(Eq, result, THE_NON_VALUE)`
+true, leaving to `t` with no arguments. -/
 def TakenExc (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64) (ins : ssa.SsaInstr)
     (s3 : ssa_sym.ssa.InstrSym) (ar2 ar' : ssa_sym.sym.Arena) (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P)
@@ -2050,18 +2050,19 @@ theorem takenRow_of {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
       TakenPrim f px ps w ins s0 ar2 ar' ps' w' t) ∧ R := by
   obtain ⟨k0, d0, f0, x0⟩ := s0
   obtain ⟨k3, d3, f3, x3⟩ := s3
-  obtain ⟨⟨hk, h⟩ | ⟨hk, h⟩, hR⟩ := h
+  obtain ⟨⟨hk, h⟩ | ⟨hnm, hk, h⟩, hR⟩ := h
   · have hk' := es.fallible hk
     obtain ⟨rfl, rfl, rfl⟩ : d3 = d0 ∧ f3 = f0 ∧ x3 = x0 := ⟨es.1, es.2.1, es.2.2.1⟩
     exact ⟨.inl ⟨hk', h⟩, hR⟩
   · have hk' := es.effect hk
     obtain ⟨rfl, rfl, rfl⟩ : d3 = d0 ∧ f3 = f0 ∧ x3 = x0 := ⟨es.1, es.2.1, es.2.2.1⟩
-    exact ⟨.inr (.inl ⟨hk', h⟩), hR⟩
+    exact ⟨.inr (.inl ⟨hnm, hk', h⟩), hR⟩
 
 theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {w w' : U64} {t : U32} {a : alloc.vec.Vec U32}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args true w = ok (.Left t a, ar', ps', w')) :
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args true w = ok (.Left t a, ar', ps', w'))
+    (hnm : ∀ ds a e, ins ≠ .Prim ds .MapGetElements a (some e) := by intros; simp) :
     BeamcCore.CertCheck.certcheck_mach.path_check.handler_edge_unrelated f ins = ok false ∧ ∃ s3 ar2,
       BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args.deref = ok (s3, ar2) ∧ ar2.overflow = false ∧
       (TakenOut px ps w ins s3 ar2 ar' ps' w' t ∨ TakenExc f px ps w ins s3 ar2 ar' ps' w' t ∨
@@ -2135,7 +2136,7 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
               BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED at h0
             revert h0; decide
         | some e => rw [hs] at hh; cases Result.ok_injective hh; rfl
-      refine ⟨Or.inr ⟨Or.inl hk, hx, key, r, ar3, ps1, w1, ps2, ho, hp, hov3, ?_, hres, hex, clear_defs_ok hcl⟩, rfl⟩
+      refine ⟨Or.inr ⟨hnm, Or.inl hk, hx, key, r, ar3, ps1, w1, ps2, ho, hp, hov3, ?_, hres, hex, clear_defs_ok hcl⟩, rfl⟩
       simpa using hlr
     · replace h := iteP_f hr h
       bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in h
@@ -2179,7 +2180,7 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
               BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED at h0
             revert h0; decide
         | some e => rw [hs] at hh; cases Result.ok_injective hh; rfl
-      refine ⟨Or.inr ⟨Or.inr hk, hx, key, r, ar3, ps1, w1, ps2, ho, hp, hov3, ?_, hres, hex, clear_defs_ok hcl⟩, rfl⟩
+      refine ⟨Or.inr ⟨hnm, Or.inr hk, hx, key, r, ar3, ps1, w1, ps2, ho, hp, hov3, ?_, hres, hex, clear_defs_ok hcl⟩, rfl⟩
       simpa using hlr
     · replace h := iteP_f hr h
       bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in h
@@ -2885,8 +2886,8 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   case CallFun x0 x1 x2 x3 =>
     exact srcTail_next (ins := (.CallFun x0 x1 x2 x3)) h7 noPair
   case Prim x0 x1 x2 x3 =>
-    cases x1 <;> cases x3
-    case MapGetElements.some e =>
+    by_cases hmg : ∃ e, x1 = .MapGetElements ∧ x3 = some e
+    · obtain ⟨e, rfl, rfl⟩ := hmg
       bindv h7 as b2 with hb2
       bad_if b2 as hb2f in h7
       bindv h7 as ⟨s0, ar2⟩ with hq
@@ -2954,8 +2955,9 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         replace h7 := iteB_t rfl h7
         bindv h7 as i3 with hi3
         bindv h7 as ⟨ex, ar4, ps3, w3⟩ with hpd
-        cases hex : (ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED)
-        · replace h7 := iteP_f (by rw [hex]; decide) h7
+        by_cases hex : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED
+        · exact absurd (iteP_t hex h7) bad_ne
+        · replace h7 := iteP_f hex h7
           bad_if (ex != BeamcCore.Opt.opt_verify.VALID) as hval in h7
           bindv h7 as ps4 with hloop
           have e := Result.ok_injective h7
@@ -2966,7 +2968,6 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           rw [← e.2.2.1] at noPair
           have := congrArg (·.val) noPair
           omega
-        · exact absurd (iteP_t (by rw [hex]; decide) h7) bad_ne
       · exfalso
         bindv h7 as handler with hh
         bindv h7 as b3 with hb3
@@ -2988,8 +2989,9 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         replace h7 := iteB_t rfl h7
         bindv h7 as i3 with hi3
         bindv h7 as ⟨ex, ar4, ps3, w3⟩ with hpd
-        cases hex : (ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED)
-        · replace h7 := iteP_f (by rw [hex]; decide) h7
+        by_cases hex : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED
+        · exact absurd (iteP_t hex h7) bad_ne
+        · replace h7 := iteP_f hex h7
           bad_if (ex != BeamcCore.Opt.opt_verify.VALID) as hval in h7
           bindv h7 as ps4 with hloop
           have e := Result.ok_injective h7
@@ -3000,11 +3002,10 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           rw [← e.2.2.1] at noPair
           have := congrArg (·.val) noPair
           omega
-        · exact absurd (iteP_t (by rw [hex]; decide) h7) bad_ne
-      · exact Or.inl ⟨rfl, rfl, by
-          have e := Result.ok_injective h7
-          simp only [Prod.mk.injEq] at e; exact e.2.2.1.symm⟩
-    all_goals exact srcTail_next (ins := .Prim x0 _ x2 _) h7 noPair
+      · obtain ⟨rfl, rfl, rfl⟩ := ok_next h7
+        exact Or.inl ⟨rfl, rfl, rfl, rfl⟩
+    · exact srcTail_next (ins := .Prim x0 x1 x2 x3) (by
+        cases x1 <;> cases x3 <;> first | exact absurd ⟨_, rfl, rfl⟩ hmg | exact h7) noPair
 
 /-- **`src_row` with a taken failure**, decomposed. -/
 theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -3104,8 +3105,8 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   case CallFun x0 x1 x2 x3 =>
     exact srcTail_taken (ins := (.CallFun x0 x1 x2 x3)) h7
   case Prim x0 x1 x2 x3 =>
-    cases x1 <;> cases x3
-    case MapGetElements.some e =>
+    by_cases hmg : ∃ e, x1 = .MapGetElements ∧ x3 = some e
+    · obtain ⟨e, rfl, rfl⟩ := hmg
       bindv h7 as b2 with hb2
       bad_if b2 as hb2f in h7
       bindv h7 as ⟨s0, ar2⟩ with hq
@@ -3132,9 +3133,9 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         | none => rw [hx] at h7; exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
         | some tt =>
           rw [hx] at h7
-          have e := Result.ok_injective h7
-          simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e
-          obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+          have e' := Result.ok_injective h7
+          simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e'
+          obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e'
           have hk' := es.fallible hk
           have hx' : s0.exit = some t := by rw [← es.2.2.1]; exact hx
           exact ⟨Or.inl ⟨hk', _, _, d, ps1, by rw [← es.1]; exact hv, hnd, hj, hov3, hx', _, hdv, rfl⟩, rfl⟩
@@ -3159,20 +3160,13 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         replace h7 := iteB_t rfl h7
         bindv h7 as i3 with hi3
         bindv h7 as ⟨ex, ar4, ps3, w3⟩ with hpd
-        cases hex : (ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED)
-        · replace h7 := iteP_f (by rw [hex]; decide) h7
-          bad_if (ex != BeamcCore.Opt.opt_verify.VALID) as hval in h7
-          bindv h7 as ps4 with hloop
-          exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
-        · replace h7 := iteP_t (by rw [hex]; decide) h7
+        by_cases hex : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED
+        · replace h7 := iteP_t hex h7
           bindv h7 as ps4 with hcl
           have e' := Result.ok_injective h7
           simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e'
           obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e'
           have hcl' := clear_defs_ok hcl
-          have hhandler : handler = t := by
-            have := congrArg (·.1) (show (handler, a) = (t, a) from by rfl)
-            exact this
           have hx' : s0.exit = some t := by
             rw [← es.2.2.1]
             unfold BeamcCore.CertCheck.certcheck_mach.path_check.exit_block at hh
@@ -3191,11 +3185,13 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h0 : r.val[0]? = some i3 := by
             simp only [core.slice.index.SliceIndexUsizeSlice] at hi3
             exact hi3
-          have heq : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED := by
-            simpa using hex
-          rw [heq] at hpd
+          rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inl hk), hx', key, r, ar3, ps1, w1, ps3,
             ho, hp, hov3, ⟨i3, h0, hpd⟩, hcl'⟩), rfl⟩
+        · replace h7 := iteP_f hex h7
+          bad_if (ex != BeamcCore.Opt.opt_verify.VALID) as hval in h7
+          bindv h7 as ps4 with hloop
+          exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
       · rename_i hk
         bindv h7 as handler with hh
         bindv h7 as b3 with hb3
@@ -3217,12 +3213,8 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         replace h7 := iteB_t rfl h7
         bindv h7 as i3 with hi3
         bindv h7 as ⟨ex, ar4, ps3, w3⟩ with hpd
-        cases hex : (ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED)
-        · replace h7 := iteP_f (by rw [hex]; decide) h7
-          bad_if (ex != BeamcCore.Opt.opt_verify.VALID) as hval in h7
-          bindv h7 as ps4 with hloop
-          exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
-        · replace h7 := iteP_t (by rw [hex]; decide) h7
+        by_cases hex : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED
+        · replace h7 := iteP_t hex h7
           bindv h7 as ps4 with hcl
           have e' := Result.ok_injective h7
           simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e'
@@ -3246,13 +3238,17 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h0 : r.val[0]? = some i3 := by
             simp only [core.slice.index.SliceIndexUsizeSlice] at hi3
             exact hi3
-          have heq : ex = BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED := by
-            simpa using hex
-          rw [heq] at hpd
+          rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inr hk), hx', key, r, ar3, ps1, w1, ps3,
             ho, hp, hov3, ⟨i3, h0, hpd⟩, hcl'⟩), rfl⟩
+        · replace h7 := iteP_f hex h7
+          bad_if (ex != BeamcCore.Opt.opt_verify.VALID) as hval in h7
+          bindv h7 as ps4 with hloop
+          exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
       · exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
-    all_goals exact srcTail_taken (ins := .Prim x0 _ x2 _) h7
+    · exact srcTail_taken (ins := .Prim x0 x1 x2 x3) (by
+        cases x1 <;> cases x3 <;> first | exact absurd ⟨_, rfl, rfl⟩ hmg | exact h7)
+        (fun _ _ _ he => by cases he; exact hmg ⟨_, rfl, rfl⟩)
 
 open BeamcProofs.Ssa (push_ok) in
 /-- `verify::instr_uses` lists `symOperands`. -/
