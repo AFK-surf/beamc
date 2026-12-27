@@ -153,7 +153,7 @@ theorem srcPart_of_stop (R : Reads) {X : CutCtx World} {c : Nat} {σs : State Wo
   rcases h with h | h
   · exact h
   intro arS0 psS0 wS0 hs
-  obtain ⟨A, B, stp, cc, r, nv, e, i, tk, w, _, hl, -, he, -⟩ := h arS0 psS0 wS0 hs
+  obtain ⟨A, B, stp, cc, r, nv, e, i, tk, _, w, _, hl, -, he, -⟩ := h arS0 psS0 wS0 hs
   exact (stop_lits R ht hs hpc hsg hi hev hl _ (List.mem_append_right _ List.mem_cons_self) he).elim
 
 /-- **A path has its source at a branch the machine takes its way**: `tr`, a valuation of the walk's arena at which the
