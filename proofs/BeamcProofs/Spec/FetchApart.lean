@@ -122,7 +122,8 @@ def Runtime.F0FetchApart (runtime : Runtime World) (pid : EntityId) (names : Lis
 
 /-- BIFs known to break the admission rule `fetch_commutes`, or not yet cleared of it (SF's audit,
 12-22; `exit/2,3` and `exit_signal/2,3` to itself, `monitor/2,3` of a dead process or name,
-`group_leader/2` against a queued request of the same kind: Fable, E). **Not complete**: a BIF not listed here may still break the rule, and every
+`group_leader/2` against a queued request of the same kind: Fable, E), and those that ask another process for
+something a fetch answers, with the `erts_internal` calls they make. **Not complete**: a BIF not listed here may still break the rule, and every
 admission has to read it. -/
 def fetchCommuteBreakers : List (String × String × Nat) :=
   [("erlang", "process_flag", 2), ("erlang", "process_flag", 3), ("erlang", "link", 1), ("erlang", "link", 2),
@@ -131,7 +132,11 @@ def fetchCommuteBreakers : List (String × String × Nat) :=
     ("erlang", "group_leader", 2), ("erlang", "exit", 2), ("erlang", "exit", 3),
     ("erlang", "exit_signal", 2), ("erlang", "exit_signal", 3), ("erlang", "monitor", 2),
     ("erlang", "monitor", 3), ("erlang", "send", 2), ("erlang", "send", 3),
-    ("erlang", "!", 2)]
+    ("erlang", "!", 2), ("erlang", "is_process_alive", 1), ("erlang", "suspend_process", 1),
+    ("erlang", "suspend_process", 2), ("erlang", "garbage_collect", 2), ("erlang", "check_process_code", 2),
+    ("erts_internal", "is_process_alive", 2), ("erts_internal", "suspend_process", 2),
+    ("erts_internal", "group_leader", 2), ("erts_internal", "group_leader", 3), ("erts_internal", "process_flag", 3),
+    ("erts_internal", "request_system_task", 3), ("erts_internal", "request_system_task", 4)]
 
 /-- None of them is admitted by name: admitting one breaks this proof, not the clause silently. -/
 theorem f0Builtins_no_breaker : ∀ b ∈ fetchCommuteBreakers, b ∉ f0Builtins := by decide
