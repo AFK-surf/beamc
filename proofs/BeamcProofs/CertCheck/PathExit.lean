@@ -313,7 +313,7 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     BeamcProofs.SsaSym.Ext.step_at A.row, A.safe,
     BeamcProofs.SsaSym.Ext.src_exit_rows X.runtime X.code X.names
       (A.stat.rows _ (List.getElem?_eq_some_iff.mp A.block).1) A.block A.low hterm env1 wfZ bd A.stat.pterm A.reach
-      A.nbif, exitTyped_of A.block hterm env1 bd A.nbif A.envT A.typed ⟨A.md, A.low⟩⟩
+      A.nbif A.stat.raw, exitTyped_of A.block hterm env1 bd A.nbif A.envT A.typed ⟨A.md, A.low⟩⟩
 
 /-- **The source at the raise of an accepted path.** Its terminator throws the class the code `cl` names, with the value
 the walk's reason node denotes and no stacktrace. -/
@@ -332,7 +332,7 @@ theorem src_raise {X : CutCtx World} {vn : Nat → Option (BeamcCore.Opt.ssa.Val
   obtain ⟨arZ, ps, arm, w, ps', w', hterm, env1, wfZ⟩ := A.term
   have bd : (absArena arT).length < NONE := by have := (arOK_down A.fr A.fin).2.1; omega
   obtain ⟨-, reason, cls, hrt, hcls, rfl, den, -, -⟩ := BeamcProofs.SsaSym.Ext.src_raise_sound A.block A.low hterm env1
-    wfZ bd A.stat.pterm A.reach
+    wfZ bd A.stat.pterm A.reach A.stat.raw
   have hrow := BeamcProofs.SsaSym.Ext.step_at (runtime := X.runtime) A.row
   -- the reason is defined, or the source would be stuck
   obtain ⟨x, hx⟩ : ∃ x, (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry reason).read σ1.frame.regs =

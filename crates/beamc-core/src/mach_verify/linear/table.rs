@@ -441,6 +441,9 @@ pub enum PrimResult {
     /// event (Lean: the primitive's `RowSem` query arm, `tr = []`, `w₁ = world`). The result is
     /// `cret` alone (no x-register results); the barrier's result.
     Query,
+    /// `n` terms in `ctx.x_regs[0..n]` with `cret` = 1, or `cret` = 0 with an exception pending. The
+    /// barrier's results are those `n` words; `cret` is only checked (`prim_fail_sentinel`).
+    XRegs(u32),
 }
 
 /// The source barriers a producer row stands for (`certcheck_mach::path_check::B_*`).
@@ -468,8 +471,8 @@ pub(crate) struct RtEntry {
     /// A pending exit may leave through `exit_helper` on return.
     pub(crate) may_exit: bool,
     /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
-    /// in the model before it is admitted: `ApplyFun`. `GcAlloc`, `MakeFun` and `BifCmp` are called on
-    /// the cut route only (the strict certificate has no row for them). `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
+    /// in the model before it is admitted: `ApplyFun`. `GcAlloc`, `MakeFun`, `Prim` and `BifCmp` are
+    /// called on the cut route only (the strict certificate has no row for them). `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
     /// and its Lean row lemma (`Sim/F0/TailBifDirect.lean`); `GrowStack` since `STACK-EXIT` closed.
     pub(crate) admitted: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
@@ -577,10 +580,14 @@ pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
     // own (`prim_impl`, `beamrt/src/prim.rs`), not a call's: what a call does is the row of the
     // primitive its descriptor names (`ADMITTED_PRIMS`; `call_exc_value` reads that row's
     // sentinel, `prim_fail_sentinel`, so the thunk row has none). Calling convention
-    // `ctx, desc, n` (`args: 2` the count's position), result `cret`. No `MachEv` row yet, so not
-    // admitted.
-    RtEntry { key: NativeThunk::Prim, kind: RtKind::PrimDispatch, footprint: FP_WORLD, collects: false,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true,
+    // `ctx, desc, n` (`args: 2` the count's position), result `cret`.
+    // Its `MachEv` row (`RowSem.prim`, R-RT-GetException / R-RT-ReRaise) tells the primitives apart by the
+    // descriptor and is the bound over them: `collects` is `GetException`'s, `ReRaise` never does.
+    // Admitted, so `certified_rt_symbol` lets every call of the thunk through: it sees the symbol, not the
+    // primitive. What keeps another primitive out is the producer (`prim_row`, on the descriptor) and, in
+    // the statement, `RowSem.pre`.
+    RtEntry { key: NativeThunk::Prim, kind: RtKind::PrimDispatch, footprint: FP_WORLD, collects: true,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true, fetch_local: true,
         args: 2, results: 1, result: RtResult::PrimDispatch, writes_heap: true, fail_sentinel: None, barrier: BAR_PRIM },
     // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
     // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
@@ -676,7 +683,11 @@ pub struct AdmittedPrim {
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
-pub const ADMITTED_PRIMS: [AdmittedPrim; 0] = [
+pub const ADMITTED_PRIMS: [AdmittedPrim; 2] = [
+    AdmittedPrim { code: 18, result: PrimResult::XRegs(3), collects: true, barrier: BAR_PRIM }, // PrimOp::GetException (P2)
+    // 19, `CatchValue`, stays out while the model erases stack traces (STACKTRACE-NIL): it puts the
+    // real trace in the term it returns, `{'EXIT', {Reason, Trace}}`.
+    AdmittedPrim { code: 22, result: PrimResult::XRegs(0), collects: false, barrier: BAR_PRIM }, // PrimOp::ReRaise (P2)
     // AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM },
     //   // PrimOp::IsFunctionArity (example row, not admitted)
 ];
@@ -717,13 +728,8 @@ pub fn prim_admitted(code: u32) -> bool {
 pub fn prim_fail_sentinel(r: AdmittedPrim) -> Option<u64> {
     match r.result {
         PrimResult::Query => None,
+        PrimResult::XRegs(_) => Some(0),
     }
-}
-
-/// Whether one call of the primitive thunk `t` running primitive row `b` may collect: either may.
-#[allow(dead_code)] // read by the collecting-row statement (R-RT-ROW-DATA), with the first collecting primitive
-pub(crate) fn prim_call_collects(t: RtEntry, b: AdmittedPrim) -> bool {
-    t.collects || b.collects
 }
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a

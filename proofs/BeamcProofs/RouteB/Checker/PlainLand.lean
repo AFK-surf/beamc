@@ -685,7 +685,7 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
       (by rw [hn]; exact gc_lt hr hs hT hy hstp hk I.cap) hc
     obtain rfl : a' = a := Option.some.inj (S'.at_.symm.trans hstp)
     rcases quiet_op S' I (T.noErr ci hs) hk with q | ⟨cond, l, hj⟩
-    · obtain ⟨cal, hcal, qc⟩ := stay_callee q hopc
+    · obtain ⟨cal, hcal, qc, -⟩ := stay_callee q hopc
       have nres : ¬ CutWhole.ResolverCallee cal := by
         rintro (rfl | rfl) <;> rcases qc with h | h | h | h | h | h <;> cases h
       obtain ⟨nl, nx⟩ := callee_plain hopc hcal

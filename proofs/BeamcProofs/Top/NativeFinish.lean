@@ -7,7 +7,8 @@ import BeamcProofs.Top.Orch
 `verify_encoded_layout_certified` (the certified build, `certified = true`) or
 `verify_encoded_layout`, and the finished program is `out` with the validator's sites, step
 addresses and safepoint returns written in (the text, relocations, functions and target are
-`out`'s). `Stmt.nativeMachEv` reads its instance (`instX86`) off these.
+`out`'s). `Stmt.nativeMachEv` reads its instance (`instX86`) off these. `finish_checked_full` adds what happened to
+`.rodata`: the reflection table was linked in at the export table (`link_reflection`).
 -/
 
 namespace BeamcProofs.Top
@@ -28,7 +29,8 @@ theorem target_eq_of_ne_false {a b : Target} {r : Bool}
          BeamcCore.Opt.Target.read_discriminant] at h
        simp_all)
 
-theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR : E)
+/-- **What an accepted `finish_checked` returns**, with the link that made the finished `.rodata`. -/
+theorem finish_checked_full {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR : E)
     (mach : mach.PhysMachProgram) (target : Target) (c : Bool) (final : encode.CompiledProgram)
     (e1 : E) (h : BeamcCore.Orch.finish_checked ends eR mach target c = ok (.Ok final, e1)) :
     ∃ (out : encode.CompiledProgram) (w : encode.EncodeWitness)
@@ -36,11 +38,15 @@ theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR 
       (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))),
       (if c then encode.verify.verify_encoded_layout_certified mach out w
         else encode.verify.verify_encoded_layout mach out w) = ok (.Ok (sites, steps, rets)) ∧
-      final.target = out.target ∧ final.text = out.text ∧
+      (final.target = out.target ∧ final.text = out.text ∧
       final.relocs = out.relocs ∧ final.funcs = out.funcs ∧ final.symbols = out.symbols ∧
       final.reds_sites = sites ∧ final.step_addrs = steps ∧ final.safepoint_rets = rets ∧
       final.stack_maps = out.stack_maps ∧ final.atom_table = out.atom_table ∧
-      out.target = target := by
+      out.target = target) ∧
+      ∃ (off : Std.Usize) (tail : Slice Std.U8) (lf : Bool),
+        encode.verify.export_table_offset
+          { out with reds_sites := sites, step_addrs := steps, safepoint_rets := rets } = ok (some off) ∧
+        BeamcCore.Attach.module_reflection.link_reflection out.rodata off tail lf = ok (.Ok (), final.rodata) := by
   unfold BeamcCore.Orch.finish_checked at h
   rw [bind_eq_ok] at h
   obtain ⟨⟨r, ends1⟩, -, h⟩ := h
@@ -99,7 +105,7 @@ theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR 
                 obtain ⟨_, -, _, -, h⟩ := h
                 simp at h
               rw [bind_eq_ok] at h
-              obtain ⟨o, -, h⟩ := h
+              obtain ⟨o, ho, h⟩ := h
               cases o with
               | none =>
                 simp only [bind_eq_ok] at h
@@ -108,18 +114,36 @@ theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR 
               | some off =>
                 simp only at h
                 rw [bind_eq_ok] at h
-                obtain ⟨⟨r3, v⟩, -, h⟩ := h
+                obtain ⟨⟨r3, v⟩, hlink, h⟩ := h
                 cases r3 with
-                | Ok _ =>
+                | Ok u =>
                   try simp only at h
                   have := Result.ok_injective h
                   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at this
                   obtain ⟨rfl, -⟩ := this
-                  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, htgt⟩
+                  cases u
+                  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, htgt⟩, off, _, local_funs, ho, hlink⟩
                 | Err _ =>
                   simp [bind_eq_ok] at h
             · simp only [bind_eq_ok] at h
               obtain ⟨_, -, _, -, h⟩ := h
               simp at h
+
+/-- `finish_checked_full` without the link. -/
+theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR : E)
+    (mach : mach.PhysMachProgram) (target : Target) (c : Bool) (final : encode.CompiledProgram)
+    (e1 : E) (h : BeamcCore.Orch.finish_checked ends eR mach target c = ok (.Ok final, e1)) :
+    ∃ (out : encode.CompiledProgram) (w : encode.EncodeWitness)
+      (sites : alloc.vec.Vec (Std.U32 × Std.U32)) (steps : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+      (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))),
+      (if c then encode.verify.verify_encoded_layout_certified mach out w
+        else encode.verify.verify_encoded_layout mach out w) = ok (.Ok (sites, steps, rets)) ∧
+      final.target = out.target ∧ final.text = out.text ∧
+      final.relocs = out.relocs ∧ final.funcs = out.funcs ∧ final.symbols = out.symbols ∧
+      final.reds_sites = sites ∧ final.step_addrs = steps ∧ final.safepoint_rets = rets ∧
+      final.stack_maps = out.stack_maps ∧ final.atom_table = out.atom_table ∧
+      out.target = target := by
+  obtain ⟨out, w, sites, steps, rets, hv, same, -⟩ := finish_checked_full ends eR mach target c final e1 h
+  exact ⟨out, w, sites, steps, rets, hv, same⟩
 
 end BeamcProofs.Top

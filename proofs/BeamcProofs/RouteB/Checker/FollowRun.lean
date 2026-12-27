@@ -123,7 +123,7 @@ theorem runStat_self (R0 : Reads) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames 
   stub := stub
   mem := mem
   xret := xret
-  keep := keep
+  keep := fun m h q => ⟨(keep m h q).own, (keep m h q).exc⟩
   slots := slots
   opens := fun h c π' => slotOpens_run (R := baseRun τ) R0 (oneCut_of rfl) (atrav_withProph (R := baseRun τ) h) c π'
 
@@ -134,7 +134,8 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
     (hne : ∃ L, L ∈ P.ulens) :
     WholeObligations (selfProg τ) mabi (selfRun τ)
       (wholeChecked (selfProg τ) mabi (selfRun τ) (StackR (selfProg τ) mabi (selfRun τ) row)) := by
-  have r := runStat_self R0 h0 hz h.abs h.stub h.mem h.xret h.steps.keep h.steps.slots
+  have r := runStat_self R0 h0 hz h.abs h.stub h.mem h.xret
+    (fun m l q => ⟨(h.steps.keep m l q).own, (h.steps.keep m l q).exc⟩) h.steps.slots
   refine WholeRun.whole_of R0 (S _ _ _) r (fun x hx => EmptySteps.cutB (P := P) (len := τ.len) x hx) ?_
     (stepW_of R0 (S _ _ _) r h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs
@@ -158,7 +159,8 @@ theorem Boot.stack {cert : MachRel.Cert} {σ0 : State World} (h : Boot P mabi ce
     {row : MachEv.AbiRow} (ret : (P.X s0.func).f.ret_types.val = [.Term]) : StackR P mabi R row [] σ0 s0 := by
   obtain ⟨_, _, _, _, init, -, -, e, -⟩ := h.boot
   exact ⟨⟨init.2.2.2.1, init.2.2.2.2.2.2.2.2.1⟩, CalleeRun.stackK_nil (by rw [e]; rfl) init.2.2.1, h.ahead, ret,
-    by rw [e]; exact ⟨rfl, fun _ h => absurd h List.not_mem_nil⟩⟩
+    by rw [e]; exact ⟨rfl, fun _ h => absurd h List.not_mem_nil⟩,
+    by rw [e]; exact .of_none rfl fun _ h => absurd h List.not_mem_nil⟩
 
 /-- **Position 0 of a run from a boot state is a cut point.** -/
 theorem Boot.cut {cert : MachRel.Cert} {σ0 : State World} (h : Boot P mabi cert s0 σ0) (hX : BootX P mabi cert)
@@ -208,6 +210,6 @@ theorem followedAt_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
     (hcert : ∀ g fc, cert.funcs g = some fc → g < P.nfun) {σ0 : State World} (b : Boot P mabi cert s0 σ0)
     (τ : Traj (edgeW P mabi) s0) (h : RunOwes row τ) :
     MacroFacts.FollowedAt (follow_of R0 S ulens hne hX hcert b τ h) :=
-  ⟨rfl, ⟨arr P τ.st, rfl⟩, rfl⟩
+  ⟨rfl, ⟨arr P τ.st, rfl⟩, rfl, fun _ _ _ h => h.2.2.2.2.2⟩
 
 end BeamcProofs.RouteB.Checker.FollowRun

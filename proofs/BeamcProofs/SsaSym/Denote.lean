@@ -26,6 +26,8 @@ structure Env where
   literal : Nat → Option FullVal := fun _ => none
   /-- The atom names the term order reads (`CoreToFullSsa.ExtCtx.names`), for `OP_CMP`. -/
   names : List String := []
+  /-- The atom that starts a raw stack trace in memory (`Sim.ConstArea.rawMark`). -/
+  rawMark : Nat := 0
 
 /-- `Prim.eval` outcome of a primitive that neither reads nor changes the process. -/
 inductive PureOutcome where

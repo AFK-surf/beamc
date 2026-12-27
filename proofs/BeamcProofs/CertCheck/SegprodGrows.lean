@@ -681,9 +681,41 @@ theorem call_roots_grows_x {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     (h : mach_verify.segprod.call_roots p mf ar pos sp = ok y) : Grows ar y.2 := by
   obtain ⟨_, _⟩ := y; exact call_roots_grows h
 
+theorem xreg_results_loop_grows {ar : XA} {n c ph : U32} {out : alloc.vec.Vec opt_verify.seg.Write} {i : Usize}
+    {y : alloc.vec.Vec opt_verify.seg.Write × XA}
+    (h : mach_verify.segprod.xreg_results_loop ar n out c ph i = ok y) : Grows ar y.2 := by
+  unfold mach_verify.segprod.xreg_results_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : XA × alloc.vec.Vec opt_verify.seg.Write × Usize) =>
+      mach_verify.segprod.xreg_results_loop.body n c ph x.1 x.2.1 x.2.2)
+    (fun z => Grows ar z.1) (fun z => Grows ar z.2) ?_ ?_ (ar, out, i) y (Grows.refl _) h
+  · intro x x' hx hb
+    refine hx.trans ?_
+    have h := hb
+    clear hb
+    unfold mach_verify.segprod.xreg_results_loop.body at h
+    grows_auto0
+  · intro x z hx hb
+    refine hx.trans ?_
+    have h := hb
+    clear hb
+    unfold mach_verify.segprod.xreg_results_loop.body at h
+    grows_auto0
+
+/-- **`xreg_results`** (a primitive's result writes to the ctx x registers) only grows the arena. -/
+theorem xreg_results_grows_x {ar : XA} {ws : alloc.vec.Vec opt_verify.seg.Write} {n : U32}
+    {y : alloc.vec.Vec opt_verify.seg.Write × XA}
+    (h : mach_verify.segprod.xreg_results ar ws n = ok y) : Grows ar y.2 := by
+  unfold mach_verify.segprod.xreg_results at h
+  obtain ⟨⟨c, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨⟨ph, ar2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  exact (intern_grows' h1).trans ((imm_grows' h2).trans (xreg_results_loop_grows h))
+
 set_option maxHeartbeats 1000000 in
-/-- **`prim_query_call`** (#1750's `PrimDispatch` row, a `Query` primitive's barrier) only grows the
-arena: like `rt_row_call`'s `Fresh` arm, through `xreg_words`, `call_clobbers` and `call_roots`. -/
+/-- **`prim_query_call`** (#1750's `PrimDispatch` row, an admitted primitive's barrier) only grows the
+arena: like `rt_row_call`'s `Fresh` arm, through `xreg_words`, `call_clobbers`, `xreg_results` and `call_roots`. -/
 theorem prim_query_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar : XA} {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim}
     {key : alloc.vec.Vec U64} {n : U32}
@@ -700,9 +732,11 @@ theorem prim_query_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
        try have g1 := xreg_words_grows_x (by assumption)
        try have g2 := call_clobbers_grows_x (by assumption)
        try have g3 := call_roots_grows_x (by assumption)
+       try have g4 := xreg_results_grows_x (by assumption)
        first
          | exact Grows.refl _
          | exact g1.trans (g2.trans g3)
+         | exact g1.trans (g2.trans (g4.trans g3))
          | exact g1)
 
 set_option maxHeartbeats 1000000 in

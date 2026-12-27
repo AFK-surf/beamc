@@ -60,6 +60,9 @@ variable {World : Type}
 and return registers, and the shape the checker asks of a cut's contract (CUT-POS, CUT-P-START). -/
 structure EdgeStat (X : CutCtx World) (sigs : BeamcProofs.SsaSym.Sigs) : Prop where
   stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es
+  /-- The lowered program has the function's rows (`stat`'s first field, with no valuation). -/
+  rows : ∀ b, b < X.f.blocks.val.length →
+    BeamcProofs.SsaSym.Ext.RowsAt X.names X.code X.m X.f X.base X.entry X.link b
   heap : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg
   ret : X.arch.heapReg ≠ X.arch.retReg
   entry : ∀ blk0, X.f.blocks.val[0]? = some blk0 → X.entry = blk0.params.val
@@ -159,7 +162,7 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
     · exact .inl ⟨_, e⟩
     · exact .inr (.inl ⟨_, e⟩)
     · exact .inr (.inr ⟨cond, l, e⟩)
-  obtain ⟨σ1, tr1, -, er, pk, plus, con⟩ := out (by rw [hst]; exact hq)
+  obtain ⟨σ1, tr1, quiet, er, pk, plus, con⟩ := out (by rw [hst]; exact hq)
   have hend : p.shape.endCut = ec.val := by
     rw [hpe]
     exact BeamcProofs.CertCheck.CutEndLabel.endCutOfTrace_eq
@@ -188,12 +191,14 @@ theorem plain_edge (R0 : Reads) (gcG : GcGrows) {P : WProg World} {mabi : MachEv
       rw [e1, e2] at h1 r
       exact ⟨s1, _, es, h1, srcSteps_of r, rfl⟩
   · rw [if_neg hl, hend]
-    obtain ⟨⟨run0, np⟩, sk, ahead, rc, nh⟩ := stack
+    obtain ⟨⟨run0, np⟩, sk, ahead, rc, nh, hd⟩ := stack
     refine ⟨hcut, eC, _, ⟨con, frame, BeamcProofs.CertCheck.CutFrame.cutHeap_of sep osep omem⟩,
       ⟨⟨by rw [hst]; exact run0, by rw [hst]; exact np⟩,
       CalleeRun.stackK_keep sk pk.stack (by rw [hst] <;> rfl)
         (fun _ _ h => by rw [hst]; exact AheadStay.kept_move h), ?_, by rw [hst]; exact rc,
-        nh.keep pk.handlers pk.stack⟩, ?_,
+        nh.keep pk.handlers pk.stack, by
+          rw [hst]
+          exact hd.keep pk (pos_quiet Sh hg S.rows hd.pos quiet pk) (fun _ h => h)⟩, ?_,
       pend_hop nr hRB hop (by rw [hst]) pend⟩ <;> rw [hst]
     swap
     · refine EntryCsrOf.entryCsr_congr (t := R.T.st k.1) (fun _ _ => rfl) fc ?_ (fun _ _ => .of_mem rfl) ent

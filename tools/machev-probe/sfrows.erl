@@ -38,12 +38,13 @@ main() ->
     LX = live_x_rows(id(5)),
     EN = entity_rows(),
     MR = mfa_rows(),
+    XC = exc_rows(),
     BC = bifcmp_rows(),
     BD = bif_direct_rows(),
     AR = arg_rows(),
     SX = stack_exit_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, KR, PR, LX, EN, MR, BC, BD, AR, SX, WF}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, KR, PR, LX, EN, MR, XC, BC, BD, AR, SX, WF}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -788,6 +789,29 @@ fun_rows() ->
     %% `element/2` on the reasons returns a fun inside a cell: C9 on FullRepr.closure
     {R0, R1, element(4, R3), element(1, element(2, B1)), element(1, element(2, B2)), EX,
      length(EB), element(1, element(2, EA)), element(1, element(2, EU)), XF}.
+%% C37 (U-RT-EXC-PRIMS): GetException and ReRaise, the start and the end of a handler. `after` re-raises whatever it is
+%% given: each class; few return addresses and more than eight (a binary off the heap); the frame of a failing builtin; a
+%% list given to erlang:raise/3; and a collection asked for (by the binary) when the handler starts.
+exc_rows() ->
+    %% more return addresses than the default eight are kept only when asked for
+    D = erlang:system_flag(backtrace_depth, id(64)),
+    L = [exc_shape(F) || F <- [fun() -> throw(id({t, [1]})) end,
+                               fun() -> exc_deep(id(12)) end,
+                               fun() -> atom_to_list(id(5)) end,
+                               fun() -> erlang:raise(id(exit), id({r, 1.5}), id([{?MODULE, exc_rows, 0, []}])) end]],
+    erlang:system_flag(backtrace_depth, D),
+    %% a new process, whose binary limit no earlier binary has raised
+    Me = self(),
+    spawn(fun() -> Me ! {sf_exc_big, exc_shape(fun exc_big/0)} end),
+    L ++ [receive {sf_exc_big, R} -> R end].
+%% the binary asks for a collection, and nothing between it and the handler allocates: no heap check collects first
+exc_big() ->
+    N = byte_size(binary:copy(id(<<7>>), id(600000))),
+    if N < 1 -> N end.
+exc_shape(F) -> try exc_after(F) catch C:R -> {C, R} end.
+exc_after(F) -> try F() after put(sf_exc, id(1)) end.
+exc_deep(0) -> erlang:error({deep, [0]});
+exc_deep(N) -> [N | exc_deep(N - 1)].
 %% C26 (U-RT-APPLYMFA-TERMS): CallRt ApplyMfa, the dynamic M:F(Args) (`id/1` hides the module
 %% and the function from erlc): an export of this module, an admitted builtin, a missing export
 %% (undef), a non-atom module and a non-atom function (badarg, before the arity), and a call to a

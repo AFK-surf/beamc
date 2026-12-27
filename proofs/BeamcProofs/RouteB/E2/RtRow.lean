@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.E2.Apply
 import BeamcProofs.Opt.EscapeLoop
+import BeamcProofs.SsaSym.Extracted
 
 /-!
 # E2 producer, T14: `CallRt sym ⇒ Barrier{row}` by the runtime-entry table (L1)
@@ -16,7 +17,7 @@ row in `RT_ENTRIES` (`mach_verify::linear::table::rt_row`) is produced from that
   - **`PrimDispatch`** (the shared primitive thunk): the opcode `code` of the descriptor
     `PrimDesc` loaded into `ri.args[1]` before the call (`prim_desc_before`, with its pairing key
     `key = code :: payload`, `encode::prim_key`) has an admitted row (`prim_row`,
-    `ADMITTED_PRIMS`), and the call is that row's (`prim_query_call`): for a `Query` row one
+    `ADMITTED_PRIMS`), and the call is that row's (`prim_query_call`): one
     `Barrier row.barrier key args roots` step (`prim_query_call_ok`).
   - **`Arith`** (`BifAdd`, `BifSub`): the slow path of a term `+` / `-` (`arith_call`), one
     `Barrier row.barrier [] [a, b, sp] []` step on the two operands and the stack pointer, the
@@ -296,24 +297,37 @@ theorem arith_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
   rw [vec_push_val hv3, vec_push_val hv2, vec_push_val hv1]
   rfl
 
-/-- **`prim_query_call`**: an accepted call of an admitted primitive row is, for a `Query` row,
-one `Barrier row.barrier key args roots` step (`key` the descriptor's, opcode and payload) on the first `n` X-register words, its writes
-`call_clobbers [cret]` (the barrier's result in `cret`). -/
+/-- **`prim_query_call`**: an accepted call of an admitted primitive row with `nr` x-register results is one
+`Barrier row.barrier key args roots` step (`key` the descriptor's, opcode and payload) on the first `n` X-register words.
+Its writes are the call's clobbers (`cret` has no value) and the `nr` results (`xreg_results`), and the failure check right
+after the call is folded into the propagation block (`exc_folds`). -/
 theorem prim_query_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
-    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n : Std.U32}
-    {o : mach_verify.segprod.Op} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n nr : Std.U32}
+    {o : mach_verify.segprod.Op} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} (hr : row.result = .XRegs nr)
     (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok (.Ok o, ar')) :
-    row.barrier ≠ 0#u32 ∧
+    row.barrier ≠ 0#u32 ∧ mach_verify.segprod.exc_folds p mf pos 0#u64 = ok true ∧
       ∃ args ar1, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧
-      ∃ ws ar2 roots, mach_verify.segprod.call_clobbers p ar1
-          (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar2) ∧
-        mach_verify.segprod.call_roots p mf ar2 pos s = ok (roots, ar') ∧
+      ∃ ws0 ar2 ws ar3 roots, mach_verify.segprod.call_clobbers p ar1
+          (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2) ∧
+        mach_verify.segprod.xreg_results ar2 ws0 nr = ok (ws, ar3) ∧
+        mach_verify.segprod.call_roots p mf ar3 pos s = ok (roots, ar') ∧
         o = .Step (.Barrier row.barrier key args roots) ws := by
   unfold mach_verify.segprod.prim_query_call at h
+  rw [hr] at h
+  dsimp only at h
   split at h
   · have e := Result.ok_injective h; simp at e
   rename_i hbar
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · have e := Result.ok_injective h; simp at e
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · have e := Result.ok_injective h; simp at e
+  rename_i hbt
+  obtain rfl : b = true := hbt
   obtain ⟨⟨rx, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -325,21 +339,32 @@ theorem prim_query_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     have e := Result.ok_injective h
     simp at e
   try dsimp only at h
-  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ws0, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ws, ar3⟩, hxr, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨⟨roots, ar4⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
   obtain ⟨rfl, rfl⟩ := e
-  have ec : UScalar.cast .U32 p.ri.cret = c := by
-    first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
-  have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
+  have es : Array.to_slice (Std.Array.empty Std.U32) = sl := by
     first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
-  subst ec es
-  exact ⟨hbar, args, ar1, hx, ws, ar2, roots, hws, hroots, rfl⟩
+  subst es
+  exact ⟨hbar, hb, args, ar1, hx, ws0, ar2, ws, ar3, roots, hws, hxr, hroots, rfl⟩
+
+/-- **A call of an admitted primitive is a `BAR_PRIM` barrier step.** -/
+theorem prim_row_call_bar {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {code : Std.U32}
+    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n : Std.U32}
+    {o : mach_verify.segprod.Op} (hr : mach_verify.linear.table.prim_row code = ok (some row))
+    (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok (.Ok o, ar')) :
+    ∃ args roots ws, o = .Step (.Barrier 7#u32 key args roots) ws := by
+  obtain ⟨nr, hx⟩ := BeamcProofs.SsaSym.Ext.prim_row_xregs hr
+  obtain ⟨-, -, args, _, -, _, _, ws, _, roots, -, -, -, ho⟩ := prim_query_call_ok hx h
+  rw [BeamcProofs.SsaSym.Ext.prim_row_bar hr] at ho
+  exact ⟨args, roots, ws, ho⟩
 
 /-! ## `call_ind`: the `CallInd` on the resolver right before it -/
 

@@ -236,6 +236,14 @@ theorem maxFn_ty {v : BeamcCore.Opt.ssa.ValId} {t : BeamcCore.Opt.ssa.ValType} (
   · rw [hn] at h; simp at h; exact h.symm
   · omega
 
+theorem max_noExc : ∀ blk ∈ BeamcProofs.CertCheck.Witness.maxFn.blocks.val, ∀ ins ∈ blk.instrs.val, ∀ d a x,
+    ins ≠ .Prim d .GetException a x := by
+  intro blk hb ins hi d a x e
+  subst e
+  rw [maxFn_blocks] at hb
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+  rcases hb with rfl | rfl | rfl <;> simp [Witness.vec] at hi
+
 /-- The entry contract's locations: parameters `0`, `1` in registers `0`, `1`. -/
 theorem max_hk : ∀ (hc : 0 < Witness.maxCert.contracts.val.length),
     ∀ x ∈ (Witness.maxCert.contracts.val[0]).mach_locs.val,
@@ -279,6 +287,7 @@ theorem boot_max (runtime : Runtime World) (segs : Slice opt_verify.seg.Segment)
     (fun u j off hj hr => by rcases j with _ | _ | j <;> (try simp at hj) <;> cases hr)
     (fun _ _ => rfl) ?_ rfl ?_ ?_
     (fun _ _ h => by cases h)
+    (fun _ _ _ _ _ _ _ _ _ v _ => BeamcProofs.SsaSym.Ext.rawId_none max_noExc v)
   · -- hP
     rintro u ⟨j, u', hj, rfl⟩
     rcases j with _ | _ | j

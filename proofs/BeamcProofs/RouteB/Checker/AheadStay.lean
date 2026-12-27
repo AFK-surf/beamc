@@ -112,10 +112,12 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
           ok (.Ok (.Step kind ws), c.pA, c.arA) → StayOp c.op := fun h => by
         obtain ⟨_, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
         rcases h with ⟨_, _, -, -, -, ⟨-, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
-          ⟨-, -, _, _, _, _, -, -, hp, -⟩⟩ | ⟨-, -, ha⟩
+          ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨-, -, ha⟩
         · cases ho
           exact absurd hl (nb _ _ _ _)
-        · cases BeamcProofs.SsaSym.Ext.prim_row_ok_none hp
+        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
+          cases ho
+          exact absurd hl (nb _ _ _ _)
         · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
             BeamcProofs.RouteB.E2.arith_call_ok ha
           cases ho
@@ -204,21 +206,29 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
 
 /-- What the machine calls at such an op. -/
 theorem stay_callee {g pc : Nat} {op : beamc_core.mach.MachOp} (h : StayOp op) (hop : P.prog.opAt g pc = some op) :
-    ∃ cal, P.tbl.calleeAt P.prog g pc = some cal ∧ QuietCallee cal := by
+    ∃ cal, P.tbl.calleeAt P.prog g pc = some cal ∧ QuietCallee cal ∧ cal ≠ .rt .Raise := by
   unfold MachEv.AbiTable.calleeAt
   rw [hop]
   rcases h with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
-  · exact ⟨_, rfl, .inl rfl⟩
-  · exact ⟨_, rfl, .inr (.inl rfl)⟩
-  · exact ⟨_, rfl, .inr (.inr (.inr (.inl rfl)))⟩
-  · exact ⟨_, rfl, .inr (.inr (.inr (.inr (.inl rfl))))⟩
+  · exact ⟨_, rfl, .inl rfl, nofun⟩
+  · exact ⟨_, rfl, .inr (.inl rfl), nofun⟩
+  · exact ⟨_, rfl, .inr (.inr (.inr (.inl rfl))), nofun⟩
+  · exact ⟨_, rfl, .inr (.inr (.inr (.inr (.inl rfl)))), nofun⟩
 
 /-! ## One machine step -/
 
-/-- **`s → s'` keeps every pending caller**: what is kept of it at `s` (`CalleeRun.Kept`) is kept at `s'`. -/
-def KeepsCallers (P : WProg World) (mabi : MachEv.Abi) (s s' : MachEv.State World) : Prop :=
-  ∀ c, CalleeRun.SiteOk P.arch mabi P.prog c → CalleeRun.Kept P.arch mabi P.prog c s →
+/-- **`s → s'` keeps every pending caller and the pending exception.** `own`: what is kept of a caller at `s`
+(`CalleeRun.Kept`) is kept at `s'`; `exc`: the exception `ctx` has pending at `s` (`MachEv.ExcOf`) it has at `s'`. -/
+structure KeepsCallers (P : WProg World) (mabi : MachEv.Abi) (s s' : MachEv.State World) : Prop where
+  own : ∀ c, CalleeRun.SiteOk P.arch mabi P.prog c → CalleeRun.Kept P.arch mabi P.prog c s →
     CalleeRun.Kept P.arch mabi P.prog c s'
+  exc : ∀ e, MachEv.ExcOf P.arch mabi P.prog s e → MachEv.ExcOf P.arch mabi P.prog s' e
+
+theorem KeepsCallers.refl (s : MachEv.State World) : KeepsCallers P mabi s s := ⟨fun _ _ h => h, fun _ h => h⟩
+
+theorem KeepsCallers.trans {s s1 s2 : MachEv.State World} (a : KeepsCallers P mabi s s1)
+    (b : KeepsCallers P mabi s1 s2) : KeepsCallers P mabi s s2 :=
+  ⟨fun c sc h => b.own c sc (a.own c sc h), fun e h => b.exc e (a.exc e h)⟩
 
 /-- Moving the pc keeps the callers. -/
 theorem kept_move {arch : MachEv.Arch} {prog : MachEv.Prog} {s t : MachEv.State World} {q : Nat}
@@ -228,7 +238,7 @@ theorem kept_move {arch : MachEv.Arch} {prog : MachEv.Prog} {s t : MachEv.State 
 theorem keeps_move {s s1 s' : MachEv.State World} {q : Nat} (e : s1 = movePc s q) (h : KeepsCallers P mabi s1 s') :
     KeepsCallers P mabi s s' := by
   subst e
-  exact fun c sc k => h c sc (kept_move k)
+  exact ⟨fun c sc k => h.own c sc (kept_move k), h.exc⟩
 
 /-- The step from `s` is no collection's. -/
 def NoMove (P : WProg World) (s : MachEv.State World) : Prop :=
@@ -257,13 +267,14 @@ theorem Kept.trans {σs : State World} {s s1 s2 : MachEv.State World} {e1 e2 : T
   alive := b.alive
   frames := b.frames.trans a.frames
   outcome := b.outcome.trans a.outcome
-  callers := fun c sc h => b.callers c sc (a.callers c sc h)
+  callers := a.callers.trans b.callers
 
-/-- **A step that stays**: at no runtime call, the heap view growing, or a quiet row's. -/
+/-- **A step that stays**: at no runtime call, the heap view growing, or a quiet row's other than `Raise`'s, which gives
+`ctx` another exception. -/
 def StaysAt (P : WProg World) (s s' : MachEv.State World) : Prop :=
   (P.tbl.calleeAt P.prog s.func s.m.pc = none ∧ s'.frames = s.frames ∧ s'.outcome = s.outcome ∧
       (MachEv.heapView P.arch P.prog s).Le (MachEv.heapView P.arch P.prog s')) ∨
-    ∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ QuietCallee c
+    ∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ QuietCallee c ∧ c ≠ .rt .Raise
 
 /-- **A step of the run that stays and is no collection's leaves the pending callers' slot roots**
 (`KeptStep.slots_stay`). -/
@@ -310,7 +321,7 @@ theorem kept_step {σs : State World} {s s' : MachEv.State World} {tr : Trace}
     (h : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') (q : StaysAt P s s')
     (a : Ahead P.runtime P.arch P.prog σs s) (np : s.proc.pendingExit = none)
     (keep : KeepsCallers P mabi s s') : Kept P mabi σs s tr s' := by
-  rcases q with ⟨off, fr, out, view⟩ | ⟨c, hc, q⟩
+  rcases q with ⟨off, fr, out, view⟩ | ⟨c, hc, q, -⟩
   · have hp := proc_off h off
     obtain rfl := silent_off h off
     exact ⟨rfl, a.keep rfl rfl rfl (by rw [hp]) (by rw [hp]) (by rw [hp]) view, by rw [hp]; exact np, fr, out, keep⟩
@@ -354,7 +365,7 @@ theorem kept_run (T : WTrace P mabi) {σs : State World} : ∀ n k,
     Ahead P.runtime P.arch P.prog σs (T.st k) → (T.st k).proc.pendingExit = none →
     (∀ m, InLen T.len (m + 1) → StaysAt P (T.st m) (T.st (m + 1)) → KeepsCallers P mabi (T.st m) (T.st (m + 1))) →
     Kept P mabi σs (T.st k) (T.evs k n) (T.st (k + n))
-  | 0, _, _, a, np, _ => ⟨rfl, a, np, rfl, rfl, fun _ _ h => h⟩
+  | 0, _, _, a, np, _ => ⟨rfl, a, np, rfl, rfl, .refl _⟩
   | n + 1, k, h, a, np, keep => by
     obtain ⟨hin, q⟩ := h k (Nat.le_refl k) (by omega)
     have h1 : Kept P mabi σs (T.st k) (T.ev k) (T.st (k + 1)) := kept_step htbl (T.step k hin) q a np (keep k hin q)
@@ -419,7 +430,7 @@ theorem kept_empty {R : WRun P mabi} {σs : State World} {k k' : Nat × Nat} {ev
     (hop : R.T.hop R.B R.E k ev k') (he : k.2 ≠ R.E k.1) (a : Ahead P.runtime P.arch P.prog σs (R.T.st k.1))
     (np : (R.T.st k.1).proc.pendingExit = none) : Kept P mabi σs (R.T.st k.1) ev (R.T.st k'.1) := by
   rcases hop with ⟨-, rfl, rfl, -⟩ | ⟨h, -⟩
-  · exact ⟨rfl, a, np, rfl, rfl, fun _ _ h => h⟩
+  · exact ⟨rfl, a, np, rfl, rfl, .refl _⟩
   · exact absurd h he
 
 /-- **Each step inside a cold stub stays** (named premise; T6, G7), the stub entered by the macro step from `k`: its
@@ -450,11 +461,11 @@ theorem kept_call (CL : CutLabels P g) {pin : EntryPin} {ci : Usize} {y : WState
     unfold MachEv.Prog.opAt
     rw [T.code]
     exact c.atOp
-  obtain ⟨cal, hcal, qc⟩ := stay_callee q hopc
+  obtain ⟨cal, hcal, qc, nr⟩ := stay_callee q hopc
   have nres : ¬ CutWhole.ResolverCallee cal := by
     rintro (rfl | rfl) <;> rcases qc with h | h | h | h | h | h <;> cases h
   obtain ⟨i, -, hk', hev, hin, hsi, -⟩ := call_step hRB h0 hz thunk T Sh CL hg hop he run ht hc hcal nres
-  refine kept_one htbl hk' hev hin hsi (.inr ⟨cal, ?_, qc⟩) ahead np keep
+  refine kept_one htbl hk' hev hin hsi (.inr ⟨cal, ?_, qc, nr⟩) ahead np keep
   rw [hsi]
   show P.tbl.calleeAt P.prog (R.T.st k.1).func c.pos.val = _
   rw [hf]

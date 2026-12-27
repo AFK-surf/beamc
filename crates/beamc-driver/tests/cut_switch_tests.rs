@@ -51,6 +51,17 @@ fn a_closure_is_made_by_route_b_only() {
     assert_eq!(strict.map(|_| ()).map_err(|e| e.stage), Err("linear_check"));
 }
 
+/// No image calls the primitive thunk for a primitive without a row. The image's own check admits the
+/// thunk whatever it runs (`certified_rt_symbol` sees the symbol), so the refusal comes earlier: the lift's allowlist
+/// has no `try` or `catch` yet, `GetException` and `ReRaise` included, and behind it the cut check tells the
+/// primitives apart (`cut_exc_land.rs`, `another_primitive_in_its_place_is_refused`).
+#[test]
+fn a_module_with_a_catch_is_refused() {
+    let raws: [&[u8]; 1] = [include_bytes!("../../beamc-bench/tests/fixtures/exc_land.beam")];
+    let r = beamc_core::compile_program_certified_cut(&raws, X86, &ProgramWitness::default());
+    assert_eq!(r.map(|_| ()).map_err(|e| e.stage), Err("ssa_lift"));
+}
+
 /// F0 is accepted by both routes; the selected program is the same, so the image is too.
 #[test]
 fn f0_route_b_accepts_and_the_image_is_route_a_s() {

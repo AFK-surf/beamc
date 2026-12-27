@@ -45,6 +45,8 @@ SYMS = {
     "beamrt_recv_remove_thunk": "rt.RecvRemove",
     # RowSat's machine clauses only (C1 / C2 / C4 / C5 and the memory clauses): RowSem.send itself is U-RT-CALLS'
     "beamrt_send_thunk": "rt.Send",
+    # C37 (U-RT-EXC-PRIMS): the calls of a handler's GetException and ReRaise only (excprim.py); the descriptor tells
+    "beamrt_prim_thunk": "rt.Prim",
 }
 RECV_ROWS = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
 # C28 (R-RT-NC-VIEW): the checker's non-collecting barriers (`B_BIFCMP`, `B_ADD`, `B_SUB`, certcheck_mach.rs), rows
@@ -56,6 +58,7 @@ SYMS.update({sym: callee for callee, sym in _NCB.values()})
 NC_STAR = {callee for callee, _ in _NCB.values()}
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
+import excprim  # noqa: E402  (C37: GetException / ReRaise; no gdb)
 import funcells  # noqa: E402  (C16 / C17 / C25 / C26: what the calls on funs read; no gdb)
 # C22 (XEXTRA-PIN-PROBE): ProcessCtx.x_extra and its buffer (funcells.py)
 from funcells import CTX_BYTES, CTX_OFF_X_EXTRA, CTX_X_MAX_ARGS, FUN_ROWS, HDR, X_EXTRA_COUNT, fun_regions, value, xx_state  # noqa: E402
@@ -973,6 +976,9 @@ class Ret(gdb.Breakpoint):
                         cand[f] = struct.unpack_from("<Q", ctx, o)[0]
                     s["decoded"] = {k: decode(v, (eid, k)) for k, v in cand.items()}
                     s["rax_sym"] = where(s["regs"]["rax"])
+                if sym == "rt.Prim" and s["ctx"]:
+                    s["prim"] = excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)
+                    s["prim"]["gc"] = gc_hits.get(s["regs"]["r15"], 0)
                 if eid in FRAMES.c18_pre:
                     s["c18"] = FRAMES.c18_leave(eid, s["regs"]["rsp"])
                 if sym in NC_ROWS and pre.get("c28") is not None:
@@ -1035,6 +1041,16 @@ class SpecBlock(gdb.Breakpoint):
             ERR.write('specblock\n' + traceback.format_exc()); ERR.flush()
         return False
 
+PRIM_OPS = [None]
+def prim_op(desc):
+    """The opcode of descriptor `desc` in the image's primitive table (read from the image, not through the runtime)."""
+    if PRIM_OPS[0] is None:
+        PRIM_OPS[0] = excprim.prim_ops(rd, int(gdb.parse_and_eval("(unsigned long)&beamc_prim_table")))
+        if PRIM_OPS[0] is None:
+            raise RuntimeError("beamc_prim_table was not read")
+    return PRIM_OPS[0][desc]
+
+
 class Entry(gdb.Breakpoint):
     def __init__(self, name):
         # The Spec rows' helpers are `os_thunk!`s, which start with `push rbp; mov rbp, rsp`: a
@@ -1042,7 +1058,7 @@ class Entry(gdb.Breakpoint):
         # debug info), where [rsp] is not the return address. `*name` is the first instruction.
         # rt.ApplyMfa is entered by a tail jump too (ApplyMfaPacked, an export ApplyFun): at its first
         # instruction [rsp] is the compiled call site's return address either way.
-        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] in NC_STAR or SYMS[name] in ("rt.ApplyMfa", "rt.Send") or SYMS[name] in RECV_ROWS - {"rt.RecvWait"} else name, internal=True)
+        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] in NC_STAR or SYMS[name] in ("rt.ApplyMfa", "rt.Send", "rt.Prim") or SYMS[name] in RECV_ROWS - {"rt.RecvWait"} else name, internal=True)
         self.callee = SYMS[name]
     def stop(self):
         try:
@@ -1054,6 +1070,8 @@ class Entry(gdb.Breakpoint):
         if counter[0] >= LIMIT:
             return False
         fr = None
+        if self.callee == "rt.Prim" and prim_op(int(gdb.selected_frame().read_register("rsi")) & MASK) not in (excprim.GET_EXCEPTION, excprim.RE_RAISE):
+            return False
         if self.callee not in SPEC_ROWS:
             fr = gdb.selected_frame()
             rsp = int(fr.read_register("rsp")) & MASK
@@ -1142,6 +1160,9 @@ class Entry(gdb.Breakpoint):
                            "a": cmpval.tree(s["regs"]["rsi"], fp_word, rd, DEC_LIMIT),
                            "b": cmpval.tree(s["regs"]["rdx"], fp_word, rd, DEC_LIMIT),
                            "da": decode(s["regs"]["rsi"], (eid, "a")), "db": decode(s["regs"]["rdx"], (eid, "b"))}
+        if self.callee == "rt.Prim" and s["ctx"]:
+            s["prim"] = {"op": prim_op(s["regs"]["rsi"]), "nargs": s["regs"]["rdx"], "gc": gc_hits.get(s["regs"]["r15"], 0),
+                         "at": excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)}
         if self.callee == "rt.Raise":
             # beamrt_raise_thunk(ctx, class, reason): the reason, for C32
             s["reason"] = decode(s["regs"]["rdx"], (eid, "reason"))

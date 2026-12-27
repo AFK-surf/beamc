@@ -394,6 +394,7 @@ def f0EntryState : certcheck_mach.MState where
   stack_hi := 8#i64
   terms := alloc.vec.Vec.new _
   unboxed := alloc.vec.Vec.new _
+  raw := alloc.vec.Vec.new _
   tags := alloc.vec.Vec.new _
   sizes := alloc.vec.Vec.new _
   heap_reg := ssa_sym.sym.NONE

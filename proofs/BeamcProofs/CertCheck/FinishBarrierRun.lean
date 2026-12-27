@@ -36,19 +36,19 @@ from registers holding arena nodes with at most one holding each node at or abov
 whose values (other than `NONE`) lie below `n`, the registers after the loop hold each node at or
 above `n` in one register (without overflow). -/
 theorem freshOne_of_loop2 {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 st3 : MState}
-    {ok0 ok2 : Bool} {n : Nat} (hs : Sorted st0.regs.val) (hn : n ≤ ar0.nodes.val.length)
+    {ok0 : Bool} {n : Nat} (hs : Sorted st0.regs.val) (hn : n ≤ ar0.nodes.val.length)
     (below : ∀ r y, RegHolds st0 r y → y < ar0.nodes.val.length) (one0 : OneAbove st0 n)
     (vals : ∀ j (hj : j < ws.val.length), ws.val[j].val ≠ ssa_sym.sym.NONE → ws.val[j].val.val < n)
-    (h : certcheck_mach.finish_barrier_loop2 ar0 st0 ws ok0 0#usize = ok (ar2, st3, ok2))
+    (h : certcheck_mach.finish_barrier_loop2 ar0 st0 ws ok0 0#usize = ok (ar2, st3))
     (no : ar2.overflow = false) : OneAbove st3 n := by
   unfold certcheck_mach.finish_barrier_loop2 at h
   refine (BeamcProofs.Opt.Escape.loop_success
-    (fun (x : Arena × MState × Bool × Usize) =>
-      certcheck_mach.finish_barrier_loop2.body ws x.1 x.2.1 x.2.2.1 x.2.2.2)
+    (fun (x : Arena × MState × Usize) =>
+      certcheck_mach.finish_barrier_loop2.body ws ok0 x.1 x.2.1 x.2.2)
     (fun x => LoopOne ar0 n x.1 x.2.1)
-    (fun y => y.1.overflow = false → OneAbove y.2.1 n)
+    (fun y => y.1.overflow = false → OneAbove y.2 n)
     ?_ ?_ _ _ ?_ h) no
-  · rintro ⟨ar1, st1, ok1, j⟩ ⟨ar1', st1', ok1', j'⟩ I step
+  · rintro ⟨ar1, st1, j⟩ ⟨ar1', st1', j'⟩ I step
     dsimp only at I ⊢
     obtain ⟨srt, len1, inv⟩ := I
     unfold certcheck_mach.finish_barrier_loop2.body at step
@@ -60,11 +60,11 @@ theorem freshOne_of_loop2 {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 s
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨hwl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hw
         obtain ⟨⟨ar3, v⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨st4, ok4⟩, hst, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨st4, hst, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨j4, hj4, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+        obtain ⟨rfl, rfl, rfl⟩ := e
         try dsimp only
         -- the value: below `n`, or (without overflow) the new node at the old arena's length
         have hval : ar1.nodes.val.length ≤ ar3.nodes.val.length ∧
@@ -93,11 +93,7 @@ theorem freshOne_of_loop2 {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 s
         | Reg r =>
           rw [hloc] at hst
           dsimp only at hst
-          obtain ⟨st2, hrs, hst⟩ := (bind_eq_ok _ _ _).mp hst
-          have e := Result.ok_injective hst
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl⟩ := e
-          obtain ⟨srt2, -, iff2⟩ := reg_set_spec srt hrs
+          obtain ⟨srt2, -, iff2⟩ := reg_set_spec srt hst
           refine ⟨srt2, le_trans len1 hval.1, fun h3 => ?_⟩
           obtain ⟨bl, one⟩ := inv (hval.2.1 h3)
           refine ⟨fun r' y hr => ?_, fun r1 r2 y h1 h2 hy => ?_⟩
@@ -122,18 +118,14 @@ theorem freshOne_of_loop2 {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 s
         | Mem a wd =>
           rw [hloc] at hst
           dsimp only at hst
-          have e := Result.ok_injective hst
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl⟩ := e
+          cases Result.ok_injective hst
           refine ⟨srt, le_trans len1 hval.1, fun h3 => ?_⟩
           obtain ⟨bl, one⟩ := inv (hval.2.1 h3)
           exact ⟨fun r' y hr => lt_of_lt_of_le (bl r' y hr) hval.1, one⟩
         | Flags =>
           rw [hloc] at hst
           dsimp only at hst
-          have e := Result.ok_injective hst
-          simp only [Prod.mk.injEq] at e
-          obtain ⟨rfl, rfl⟩ := e
+          cases Result.ok_injective hst
           refine ⟨srt, le_trans len1 hval.1, fun h3 => ?_⟩
           obtain ⟨bl, one⟩ := inv (hval.2.1 h3)
           exact ⟨fun r' y hr => lt_of_lt_of_le (bl r' y hr) hval.1, one⟩
@@ -141,7 +133,7 @@ theorem freshOne_of_loop2 {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 s
         simp only [reduceCtorEq] at e
     · have e := Result.ok_injective step
       simp only [reduceCtorEq] at e
-  · rintro ⟨ar1, st1, ok1, j⟩ ⟨ar1', st1', ok1'⟩ I step hno
+  · rintro ⟨ar1, st1, j⟩ ⟨ar1', st1'⟩ I step hno
     dsimp only at I hno ⊢
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
@@ -149,17 +141,17 @@ theorem freshOne_of_loop2 {ws : alloc.vec.Vec SegWrite} {ar0 ar2 : Arena} {st0 s
     · split at step
       · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨⟨ar3, v⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
-        obtain ⟨⟨st4, ok4⟩, hst, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨st4, hst, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨j4, hj4, step⟩ := (bind_eq_ok _ _ _).mp step
         have e := Result.ok_injective step
         simp at e
       · have e := Result.ok_injective step
         simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl⟩ := e
+        obtain ⟨rfl, rfl⟩ := e
         exact (I.2.2 hno).2
     · have e := Result.ok_injective step
       simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl⟩ := e
+      obtain ⟨rfl, rfl⟩ := e
       exact (I.2.2 hno).2
   · exact ⟨hs, le_refl _, fun _ => ⟨below, one0⟩⟩
 
@@ -306,6 +298,332 @@ theorem loop0_mono {results : Slice U32} {stp : opt_verify.seg.SymStep}
       obtain ⟨rfl, rfl, -⟩ := e
       exact I
 
+/-! ## What `barrier_writes_ok` accepts -/
+
+section
+open ControlFlow
+
+theorem loc_eq_reg_self (c : U32) :
+    opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq (.Reg c) (.Reg c) = ok true := by
+  simp [opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq, read_discriminant,
+    opt_verify.seg.Loc.read_discriminant, core.cmp.impls.PartialEqU32.eq, lift]
+
+/-- `written_before ws i (Reg c) = false`: no write before `i` is to `Reg c`. -/
+theorem written_before_spec {ws : Slice SegWrite} {i : Usize} {c : U32}
+    (h : certcheck_mach.written_before ws i (.Reg c) = ok false) :
+    ∀ j (hj : j < ws.val.length), j < i.val → ws.val[j].loc ≠ .Reg c := by
+  unfold certcheck_mach.written_before certcheck_mach.written_before_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Bool × Usize) => certcheck_mach.written_before_loop.body ws i (.Reg c) x.1 x.2)
+    (fun x => x.1 = false → ∀ j (hj : j < ws.val.length), j < x.2.val → ws.val[j].loc ≠ .Reg c)
+    (fun y => y = false → ∀ j (hj : j < ws.val.length), j < i.val → ws.val[j].loc ≠ .Reg c)
+    ?_ ?_ (false, 0#usize) false (fun _ j _ h0 => absurd h0 (by simp)) h rfl
+  · rintro ⟨f1, j1⟩ ⟨f2, j2⟩ I step hf2
+    dsimp only at I hf2 ⊢
+    unfold certcheck_mach.written_before_loop.body at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
+      · rename_i _ hlt
+        obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨hwl, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
+        obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨f3, hf3, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨j3, hj3, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        have ej := BeamcProofs.Ssa.add1_ok _ _ hj3
+        cases b with
+        | true =>
+          simp only [↓reduceIte] at hf3
+          cases Result.ok_injective hf3
+          cases hf2
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hf3
+          cases Result.ok_injective hf3
+          intro j hj hj2 heq
+          rcases Nat.lt_or_ge j j1.val with hlt2 | hge2
+          · exact I hf2 j hj hlt2 heq
+          · have : j = j1.val := by omega
+            subst this
+            unfold certcheck_mach.write_is_at at hb
+            rw [heq, loc_eq_reg_self] at hb
+            cases Result.ok_injective hb
+      · have e := Result.ok_injective step
+        simp at e
+    · have e := Result.ok_injective step
+      simp at e
+  · rintro ⟨f1, j1⟩ y I step hy
+    dsimp only at I hy ⊢
+    unfold certcheck_mach.written_before_loop.body at step
+    (try dsimp only at step) <;> split at step
+    · (try dsimp only at step) <;> split at step
+      · obtain ⟨w, hw, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨f3, hf3, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨j3, hj3, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp at e
+      · rename_i hge
+        have e := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at e
+        subst e
+        intro j hj _
+        have hge' : ¬ j1.val < ws.val.length := by simpa [Slice.len] using hge
+        exact I hy j hj (by omega)
+    · rename_i hge
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      intro j hj hji
+      have hge' : ¬ j1.val < i.val := by simpa using hge
+      exact I hy j hj (by omega)
+
+/-- What `barrier_write_ok ar writes i` accepts. -/
+theorem barrier_write_ok_spec {ar : Arena} {writes : Slice SegWrite} {i : Usize}
+    (h : certcheck_mach.barrier_write_ok ar writes i = ok true) :
+    ∃ (hi : i.val < writes.val.length),
+      (writes.val[i.val].val ≠ ssa_sym.sym.NONE → writes.val[i.val].loc ≠ .Flags) ∧
+      (∀ c, writes.val[i.val].loc = .Reg c → ∀ j (hj : j < writes.val.length), j < i.val →
+        writes.val[j].loc ≠ .Reg c) ∧
+      ∀ a wd, writes.val[i.val].loc = .Mem a wd → writes.val[i.val].val ≠ ssa_sym.sym.NONE ∧ wd = 8#u8 ∧
+        certcheck_mach.ctx_x_reg_addr ar a = ok true := by
+  unfold certcheck_mach.barrier_write_ok at h
+  obtain ⟨w, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hil, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hw
+  refine ⟨hil, ?_, ?_, ?_⟩
+  · intro hne hl
+    rw [hl] at h
+    have e := Result.ok_injective h
+    simp only [decide_eq_true_eq] at e
+    exact absurd e hne
+  · intro c hl j hj hji
+    rw [hl] at h
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    cases b with
+    | true => simp at e
+    | false => exact written_before_spec hb j hj hji
+  · intro a wd hl
+    rw [hl] at h
+    dsimp only at h
+    split at h
+    · rename_i hne
+      split at h
+      · rename_i hwd
+        obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b with
+        | true => exact ⟨fun he => by rw [he] at hne; simp at hne, hwd, hb⟩
+        | false =>
+          have e := Result.ok_injective h
+          simp at e
+      · have e := Result.ok_injective h
+        simp at e
+    · have e := Result.ok_injective h
+      simp at e
+
+/-- What `barrier_writes_ok ar writes` accepts: every write. -/
+theorem barrier_writes_ok_spec {ar : Arena} {writes : Slice SegWrite}
+    (h : certcheck_mach.barrier_writes_ok ar writes = ok true) :
+    ∀ i (hi : i < writes.val.length),
+      (writes.val[i].val ≠ ssa_sym.sym.NONE → writes.val[i].loc ≠ .Flags) ∧
+      (∀ c, writes.val[i].loc = .Reg c → ∀ j (hj : j < writes.val.length), j < i →
+        writes.val[j].loc ≠ .Reg c) ∧
+      ∀ a wd, writes.val[i].loc = .Mem a wd → writes.val[i].val ≠ ssa_sym.sym.NONE ∧ wd = 8#u8 ∧
+        certcheck_mach.ctx_x_reg_addr ar a = ok true := by
+  unfold certcheck_mach.barrier_writes_ok certcheck_mach.barrier_writes_ok_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Bool × Usize) => certcheck_mach.barrier_writes_ok_loop.body ar writes x.1 x.2)
+    (fun x => x.1 = true → ∀ i (hi : i < writes.val.length), i < x.2.val →
+      (writes.val[i].val ≠ ssa_sym.sym.NONE → writes.val[i].loc ≠ .Flags) ∧
+      (∀ c, writes.val[i].loc = .Reg c → ∀ j (hj : j < writes.val.length), j < i →
+        writes.val[j].loc ≠ .Reg c) ∧
+      ∀ a wd, writes.val[i].loc = .Mem a wd → writes.val[i].val ≠ ssa_sym.sym.NONE ∧ wd = 8#u8 ∧
+        certcheck_mach.ctx_x_reg_addr ar a = ok true)
+    (fun y => y = true → ∀ i (hi : i < writes.val.length),
+      (writes.val[i].val ≠ ssa_sym.sym.NONE → writes.val[i].loc ≠ .Flags) ∧
+      (∀ c, writes.val[i].loc = .Reg c → ∀ j (hj : j < writes.val.length), j < i →
+        writes.val[j].loc ≠ .Reg c) ∧
+      ∀ a wd, writes.val[i].loc = .Mem a wd → writes.val[i].val ≠ ssa_sym.sym.NONE ∧ wd = 8#u8 ∧
+        certcheck_mach.ctx_x_reg_addr ar a = ok true)
+    ?_ ?_ (true, 0#usize) true (fun _ i _ h0 => absurd h0 (by simp)) h rfl
+  · rintro ⟨o1, i1⟩ ⟨o2, i2⟩ I step ho2
+    dsimp only at I ho2 ⊢
+    unfold certcheck_mach.barrier_writes_ok_loop.body at step
+    (try dsimp only at step) <;> split at step
+    · obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have ei := BeamcProofs.Ssa.add1_ok _ _ hi3
+      cases b with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at ho3
+        cases Result.ok_injective ho3
+        cases ho2
+      | true =>
+        simp only [↓reduceIte] at ho3
+        cases Result.ok_injective ho3
+        obtain ⟨hil, s1, s2, s3⟩ := barrier_write_ok_spec hb
+        intro i hi hii
+        rcases Nat.lt_or_ge i i1.val with hlt2 | hge2
+        · exact I ho2 i hi hlt2
+        · have : i = i1.val := by omega
+          subst this
+          exact ⟨s1, s2, s3⟩
+    · have e := Result.ok_injective step
+      simp at e
+  · rintro ⟨o1, i1⟩ y I step hy
+    dsimp only at I hy ⊢
+    unfold certcheck_mach.barrier_writes_ok_loop.body at step
+    (try dsimp only at step) <;> split at step
+    · obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o3, ho3, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp at e
+    · rename_i hge
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      intro i hi
+      have hge' : ¬ i1.val < writes.val.length := by simpa [Slice.len] using hge
+      exact I hy i hi (by omega)
+
+end
+
+/-! ## The address of a `ctx` x register -/
+
+/-- The node of a `ctx` x register's address: `Ctx`, or `Ctx` plus or minus an immediate. -/
+def CtxXNode (ar : Arena) (x : Nat) : Prop :=
+  ar.nodes.val[x]? = some .Ctx ∨ ∃ (b k : U32) (c : U64),
+    (ar.nodes.val[x]? = some (.Add b k) ∨ ar.nodes.val[x]? = some (.Sub b k)) ∧
+    ar.nodes.val[b.val]? = some .Ctx ∧ ar.nodes.val[k.val]? = some (.Imm c)
+
+theorem ctxXNode_of {ar : Arena} {a : U32} (h : certcheck_mach.ctx_x_reg_addr ar a = ok true) :
+    CtxXNode ar a.val := by
+  unfold certcheck_mach.ctx_x_reg_addr at h
+  obtain ⟨⟨b, k⟩, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hn' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn
+  have hctx : ar.nodes.val[b.val]? = some .Ctx := by
+    cases n with
+    | Ctx => exact hn'
+    | _ => cases Result.ok_injective h
+  unfold certcheck_mach.base_off at hb
+  obtain ⟨n0, hn0, hb⟩ := (bind_eq_ok _ _ _).mp hb
+  have hn0' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn0
+  cases n0 with
+  | Add x y =>
+    try dsimp only at hb
+    obtain ⟨n1, hn1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    have hn1' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn1
+    cases n1 with
+    | Imm c =>
+      try dsimp only at hb
+      obtain ⟨i, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      have e := Result.ok_injective hb
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, -⟩ := e
+      exact .inr ⟨_, _, c, .inl hn0', hctx, hn1'⟩
+    | _ =>
+      have e := Result.ok_injective hb
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, -⟩ := e
+      exact .inl hctx
+  | Sub x y =>
+    try dsimp only at hb
+    obtain ⟨n1, hn1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    have hn1' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn1
+    cases n1 with
+    | Imm c =>
+      try dsimp only at hb
+      obtain ⟨i, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨j, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      have e := Result.ok_injective hb
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, -⟩ := e
+      exact .inr ⟨_, _, c, .inr hn0', hctx, hn1'⟩
+    | _ =>
+      have e := Result.ok_injective hb
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, -⟩ := e
+      exact .inl hctx
+  | _ =>
+    have e := Result.ok_injective hb
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, -⟩ := e
+    exact .inl hctx
+
+theorem CtxXNode.mono {ar ar' : Arena} (pre : ar.nodes.val <+: ar'.nodes.val) {x : Nat} (h : CtxXNode ar x) :
+    CtxXNode ar' x := by
+  have up := fun {i : Nat} {n : BeamcCore.Opt.ssa_sym.sym.Node} (hk : ar.nodes.val[i]? = some n) =>
+    BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk
+  rcases h with h | ⟨b, k, c, h, hb, hk⟩
+  · exact .inl (up h)
+  · exact .inr ⟨b, k, c, h.imp up up, up hb, up hk⟩
+
+theorem CtxXNode.lt {ar : Arena} {x : Nat} (h : CtxXNode ar x) : x < ar.nodes.val.length := by
+  rcases h with h | ⟨b, k, c, h | h, -, -⟩ <;> exact (List.getElem?_eq_some_iff.mp h).1
+
+/-- Every node such an address reaches is `Ctx`, an immediate, or the sum itself: no value node, no read leaf. -/
+theorem CtxXNode.reach {ar : Arena} {x : Nat} (h : CtxXNode ar x) {y : Nat}
+    (hy : BeamcProofs.CertCheck.Live.Reaches (wArena ar) x y) :
+    ∃ w, (wArena ar)[y]? = some w ∧ (w = .Ctx ∨ (∃ c, w = .Imm c) ∨ (∃ b k, w = .Add b k) ∨ ∃ b k, w = .Sub b k) := by
+  have plain : ∀ {i : Nat} {n : BeamcCore.Opt.ssa_sym.sym.Node}, ar.nodes.val[i]? = some n → decodeLeaf n = none →
+      (wArena ar)[i]? = some (BeamcProofs.SsaSym.W.ofExtracted n) := fun hk hd =>
+    BeamcProofs.CertCheck.SegStep.wArena_plain hk hd
+  have ctx : ∀ {i : Nat}, ar.nodes.val[i]? = some .Ctx → BeamcProofs.CertCheck.Live.Reaches (wArena ar) i y →
+      (wArena ar)[y]? = some .Ctx := by
+    intro i hi hr
+    have hw := plain hi rfl
+    rcases Relation.ReflTransGen.cases_head hr with rfl | ⟨d, ⟨w', hw', -, k, hk, -⟩, -⟩
+    · exact hw
+    · rw [hw] at hw'; cases hw'
+      simp [BeamcProofs.SsaSym.W.ofExtracted, BeamcProofs.CertCheck.EvalStable.kidsW] at hk
+  have imm : ∀ {i : Nat} {c : U64}, ar.nodes.val[i]? = some (.Imm c) →
+      BeamcProofs.CertCheck.Live.Reaches (wArena ar) i y → (wArena ar)[y]? = some (.Imm c) := by
+    intro i c hi hr
+    have hw := plain hi rfl
+    rcases Relation.ReflTransGen.cases_head hr with rfl | ⟨d, ⟨w', hw', -, k, hk, -⟩, -⟩
+    · exact hw
+    · rw [hw] at hw'; cases hw'
+      simp [BeamcProofs.SsaSym.W.ofExtracted, BeamcProofs.CertCheck.EvalStable.kidsW] at hk
+  rcases h with h | ⟨b, k, c, h | h, hb, hk⟩
+  · exact ⟨_, ctx h hy, .inl rfl⟩
+  · have hw := plain h rfl
+    rcases Relation.ReflTransGen.cases_head hy with rfl | ⟨d, ⟨w', hw', -, k', hk', rfl⟩, hr⟩
+    · exact ⟨_, hw, .inr (.inr (.inl ⟨b, k, rfl⟩))⟩
+    · rw [hw] at hw'; cases hw'
+      simp only [BeamcProofs.SsaSym.W.ofExtracted, BeamcProofs.CertCheck.EvalStable.kidsW, List.mem_cons,
+        List.not_mem_nil, or_false] at hk'
+      rcases hk' with rfl | rfl
+      · exact ⟨_, ctx hb hr, .inl rfl⟩
+      · exact ⟨_, imm hk hr, .inr (.inl ⟨c, rfl⟩)⟩
+  · have hw := plain h rfl
+    rcases Relation.ReflTransGen.cases_head hy with rfl | ⟨d, ⟨w', hw', -, k', hk', rfl⟩, hr⟩
+    · exact ⟨_, hw, .inr (.inr (.inr ⟨b, k, rfl⟩))⟩
+    · rw [hw] at hw'; cases hw'
+      simp only [BeamcProofs.SsaSym.W.ofExtracted, BeamcProofs.CertCheck.EvalStable.kidsW, List.mem_cons,
+        List.not_mem_nil, or_false] at hk'
+      rcases hk' with rfl | rfl
+      · exact ⟨_, ctx hb hr, .inl rfl⟩
+      · exact ⟨_, imm hk hr, .inr (.inl ⟨c, rfl⟩)⟩
+
+/-- **The memory writes of an accepted barrier** (`GetException`'s results in the `ctx` x registers): the memory
+facts after it are the carried ones `c` and the writes', each an 8-byte word of a `ctx` x register that holds a
+result. A step that writes no word of memory has no such write. -/
+structure MemRun (ar : Arena) (results : List U32) (writes ws : List SegWrite) (c m : List (U32 × U8 × U32)) :
+    Prop where
+  mem : m = c ++ FinishBarrier.memWrites ws
+  writes : ∀ w ∈ writes, ∀ a wd, w.loc = .Mem a wd → w.val ≠ ssa_sym.sym.NONE ∧ wd = 8#u8 ∧
+    certcheck_mach.ctx_x_reg_addr ar a = ok true
+  vals : ∀ e ∈ FinishBarrier.memWrites ws, e.2.1 = 8#u8 ∧ certcheck_mach.ctx_x_reg_addr ar e.1 = ok true ∧
+    e.2.2 ∈ results
+
 /-- **One accepted `finish_barrier` run**, by its parts (`FinishOut`'s, and the write loop's
 equation, which `freshOne` reads). -/
 def FinishRun (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U32)
@@ -317,8 +635,8 @@ def FinishRun (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
   certcheck_mach.new_epoch st1 = ok st2 ∧
   v.val = st2.terms.val ++ terms.val ∧
   WritesInv ws.val ar1
-    { st2 with flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }
-    ar' st3 true ws.val.length ∧
+    { st2 with flags := ssa_sym.sym.NONE, mem := st3.mem, terms := v, mem_facts := alloc.vec.Vec.len st3.mem }
+    ar' st3 ws.val.length ∧
   (∃ v1 : alloc.vec.Vec (U32 × U32), v1.val = st3.regs.val ∧ st' = { st3 with epoch_regs := v1 }) ∧
   ws.val.length = stp.writes.val.length ∧
   (∀ j (hj : j < ws.val.length) (hj' : j < stp.writes.val.length),
@@ -326,11 +644,19 @@ def FinishRun (s : opt_verify.seg.Segment) (ar : Arena) (st : MState) (step : U3
     (stp.writes.val[j].val = ssa_sym.sym.NONE → ws.val[j].val = ssa_sym.sym.NONE) ∧
     (ws.val[j].val ≠ ssa_sym.sym.NONE → ws.val[j].val ∈ results.val)) ∧
   certcheck_mach.finish_barrier_loop2 ar1
-    { st2 with flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }
-    ws true 0#usize = ok (ar', st3, true) ∧
+    { st2 with flags := ssa_sym.sym.NONE, mem := st3.mem, terms := v, mem_facts := alloc.vec.Vec.len st3.mem }
+    ws true 0#usize = ok (ar', st3) ∧
   Sorted st1.regs.val ∧
   -- loop 0 binds the results in order (BAR-RES-NEW `resOne`)
-  ∃ k, Mono results ws.val k
+  (∃ k, Mono results ws.val k) ∧
+  MemRun ar results.val stp.writes.val ws.val c.val st3.mem.val
+
+/-- The step names no memory word it gives a value to (every barrier whose results come back in registers). -/
+def NoMemVal (writes : List opt_verify.seg.Write) : Prop :=
+  ∀ w ∈ writes, ∀ a wd, w.loc = .Mem a wd → w.val = opt_verify.seg.NONE
+
+theorem seg_none : opt_verify.seg.NONE = ssa_sym.sym.NONE := by
+  unfold opt_verify.seg.NONE ssa_sym.sym.NONE; rfl
 
 /-- A run is a `FinishOut`. -/
 theorem FinishRun.out {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} {step : U32}
@@ -340,7 +666,25 @@ theorem FinishRun.out {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} {s
     (h : FinishRun s ar st step results terms ar' st' stp ws c ar1 st1 st2 v st3) :
     FinishBarrier.FinishOut s ar st step results terms ar' st' :=
   ⟨stp, ws, c, ar1, st1, st2, v, st3, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1,
-    h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.1⟩
+    h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.2.mem⟩
+
+/-- **The carried facts are all** of a barrier that gives no memory word a value. -/
+theorem FinishRun.mem_eq {s : opt_verify.seg.Segment} {ar : Arena} {st : MState} {step : U32}
+    {results terms : Slice U32} {ar' : Arena} {st' : MState} {stp : opt_verify.seg.SymStep}
+    {ws : alloc.vec.Vec SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)} {ar1 : Arena} {st1 : MState}
+    {st2 : MState} {v : alloc.vec.Vec U32} {st3 : MState}
+    (h : FinishRun s ar st step results terms ar' st' stp ws c ar1 st1 st2 v st3)
+    (nm : NoMemVal stp.writes.val) : st'.mem = c := by
+  obtain ⟨-, -, -, -, -, ⟨v1, -, rfl⟩, wlen, wall, -, -, -, mr⟩ := h
+  have e0 : FinishBarrier.memWrites ws.val = [] := by
+    refine List.eq_nil_iff_forall_not_mem.mpr fun e he => ?_
+    obtain ⟨j, hj, hl, -⟩ := FinishBarrier.mem_memWrites.mp he
+    have hj' : j < stp.writes.val.length := wlen ▸ hj
+    rw [(wall j hj hj').1] at hl
+    exact (mr.writes _ (List.getElem_mem hj') _ _ hl).1 ((nm _ (List.getElem_mem hj') _ _ hl).trans seg_none)
+  have hm := mr.mem
+  rw [e0, List.append_nil] at hm
+  exact alloc.vec.Vec.ext _ _ hm
 
 set_option maxHeartbeats 3000000 in
 /-- **An accepted `finish_barrier` is a run** (`finish_barrier_spec` with the write loop's
@@ -356,7 +700,7 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
   obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hil, estp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp
   try dsimp only at h
-  obtain ⟨bw, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨bw, hbw, h⟩ := (bind_eq_ok _ _ _).mp h
   cases bw with
   | false => simp at h
   | true =>
@@ -379,12 +723,13 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
       | some c =>
         try dsimp only at h
         obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨cm, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨⟨ar2, st3, ok2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨ar2, st3⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
-        obtain ⟨rfl, rfl, rfl, -⟩ := e
+        obtain ⟨-, rfl, rfl, -⟩ := e
         have hiv : (UScalar.cast .Usize step).val = step.val := by simp
         obtain ⟨len, -, -, all⟩ := bind
         obtain ⟨ie, ve, hie, hve, est2⟩ := new_epoch_eq hst2
@@ -399,10 +744,25 @@ theorem finish_barrier_spec1 {s : opt_verify.seg.Segment} {ar ar' : Arena} {st s
           rw [estp, ← hiv']; exact List.getElem?_eq_getElem hil
         have srt1 := sorted stp c ar1 st1 _ hidx hg
         have w := loop2_spec (st0 := { st2 with
-          flags := ssa_sym.sym.NONE, mem := c, terms := v, mem_facts := alloc.vec.Vec.len c }) rfl (by rw [est2]; exact srt1) h2 rfl
+          flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm }) rfl (by rw [est2]; exact srt1) h2
+        obtain rfl : st3.mem = cm := congrArg certcheck_mach.MState.mem w.2.1
+        have hm := FinishBarrier.barrierMem_spec hcm
+        rw [BeamcProofs.Ssa.deref_val] at hm
+        have wok := barrier_writes_ok_spec hbw
+        simp only [BeamcProofs.Ssa.deref_val] at wok
+        have mr : MemRun ar results.val stp.writes.val ws.val c.val st3.mem.val := by
+          refine ⟨hm, fun w hw a wd hl => ?_, fun e he => ?_⟩
+          · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hw
+            exact (wok j hj).2.2 a wd hl
+          · obtain ⟨j, hj, hl, hv⟩ := FinishBarrier.mem_memWrites.mp he
+            have hj' : j < stp.writes.val.length := len ▸ hj
+            rw [(all j hj hj').1] at hl
+            obtain ⟨hn, h8, hx⟩ := (wok j hj').2.2 _ _ hl
+            exact ⟨h8, hx, hv ▸ (all j hj hj').2.2.2 hn⟩
         exact ⟨stp, ws, c, ar1, st1, st2, v, st3, hidx, hg, hst2, loop1_zero hv, w,
-          ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len, all, h2, srt1,
-          k.val, loop0_mono h0⟩
+          ⟨v1, BeamcProofs.CertCheck.ApplyGcSpec.clone_val hv1, rfl⟩, len,
+          fun j hj hj' => ⟨(all j hj hj').1, (all j hj hj').2.1, (all j hj hj').2.2.1⟩, h2, srt1,
+          ⟨k.val, loop0_mono h0⟩, mr⟩
     · have e := Result.ok_injective h
       simp at e
   · have e := Result.ok_injective h

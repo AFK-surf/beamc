@@ -254,7 +254,7 @@ theorem litAt_of_spec {mode : Std.U64} (hmode : certified mode = true) {prod : P
     have hn' : st.core.literals.val[j]? = some (.Map keys values) := by rw [← hopt]; exact hn
     exact LiteralMapKeys.literal_map_pool_keys_nodup_of_narrow narrow hn'
       (hks.imp fun {_ _} e => by simp [LiteralMapKeys.litVal, e])
-  obtain ⟨-, -, -, -, _, -, -, -, -, -, -, -, hlit⟩ := agrees
+  obtain ⟨-, -, -, -, _, -, -, -, -, -, -, -, -, hlit⟩ := agrees
   -- the literal's name
   obtain ⟨-, -, -, -, -, -, -, names, lea, -⟩ := Lits.check_spec checked
   have hlen : n.val < st.mach.literals.val.length :=

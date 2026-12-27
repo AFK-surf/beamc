@@ -21,7 +21,7 @@ from the producer and the call's row:
   pushes one inside its call (`ExtB`: the steps a call pushes before the walk's own are not
   `B_BIFCMP` ones), and the step an op returns is `B_BIFCMP` only for `CallRt BifCmp`
   (`step_bifcmp_op`: `Send` is `B_SEND`, `CallFunc` `B_CALL_DIRECT` / `B_CALL_BIF`, a table row
-  `RT_ENTRIES`' `Fresh` barrier, none 16; `ADMITTED_PRIMS` is empty; the rest are `Gc` / `Done`).
+  `RT_ENTRIES`' `Fresh` barrier, none 16; an admitted primitive's is 7; the rest are `Gc` / `Done`).
 * Its writes are `call_clobbers_pinned_kept [cret]`'s locations (`one_op_bifCmp`), so a role
   register the step does not write is a CSR, SP, `ctx`, `heap` or `reds` (`BarNcKeep`):
   `keepRoles_bifcmp` (every role register; P1's `regs1`) and `keepW_bifcmp` (the registers the walk
@@ -492,9 +492,10 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
       obtain ⟨_nt, r, -, hrow, -, -, -, -, hres⟩ :=
         BeamcProofs.RouteB.E2.rt_row_call_ok hrc
       rcases hres with ⟨_, _, -, -, -, ⟨hf, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
-        ⟨-, -, _, _, _, _, -, -, hp, -⟩⟩ | ⟨hf, -, ha⟩
+        ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨hf, -, ha⟩
       · exact absurd (bar_op_eq ho).symm (rt_row_step_ne hrow (.inl hf))
-      · cases BeamcProofs.SsaSym.Ext.prim_row_ok_none hp
+      · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
+        exact absurd (bar_op_eq ho) (by unfold mach_verify.segprod.B_BIFCMP; decide)
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
           BeamcProofs.RouteB.E2.arith_call_ok ha
         exact absurd (bar_op_eq ho).symm (rt_row_step_ne hrow (.inr hf))
