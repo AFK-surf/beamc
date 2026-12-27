@@ -96,6 +96,7 @@ structure MapPrimStep (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (a : SymStep
     (key : alloc.vec.Vec U64) (xs : alloc.vec.Vec U32) (roots : alloc.vec.Vec opt_verify.seg.Loc) : Prop where
   desc : ∃ r1, W.p0.ri.args.val[1]? = some r1 ∧
     mach_verify.segprod.prim_desc_before W.mf c.pos r1 = ok (some (code, key))
+  count : ∃ r2 k, W.p0.ri.args.val[2]? = some r2 ∧ mach_verify.segprod.count_before W.mf c.pos r2 = ok (some k)
   row : code = 8#u32 ∨ code = 11#u32 ∨ code = 12#u32 ∨ code = 13#u32
   ans : ∃ ws, c.r = .Ok (.Step (.Barrier 7#u32 key xs roots) ws)
   kind : a.kind = .Barrier 7#u32 key xs roots
@@ -134,8 +135,9 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
     obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
     obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
-    rw [R.ri] at hr1
-    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, .inl hc8, ⟨ws, hr⟩, hkd,
+    rw [R.ri] at hr1 hr2
+    rw [h2] at hr2
+    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩, .inl hc8, ⟨ws, hr⟩, hkd,
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g⟩⟩
   · -- `XRegs nr`: `MapPutAssoc` (12), `MapPutExact` (13), `GetException` (18), `ReRaise` (22)
     rcases cases_ with ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨hc12, h1⟩ | ⟨hc13, h1⟩ | ⟨hc18, h3⟩ | ⟨hc22, h0⟩
@@ -148,8 +150,10 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
       simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
       obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
       obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
-      rw [R.ri] at hr1
-      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, .inr (.inr (.inl hc12)), ⟨ws, hr⟩, hkd,
+      rw [R.ri] at hr1 hr2
+      rw [h2] at hr2
+      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩,
+        .inr (.inr (.inl hc12)), ⟨ws, hr⟩, hkd,
         ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
     · -- `MapPutExact` (13)
       obtain ⟨-, -, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
@@ -158,8 +162,10 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
       simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
       obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
       obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
-      rw [R.ri] at hr1
-      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, .inr (.inr (.inr hc13)), ⟨ws, hr⟩, hkd,
+      rw [R.ri] at hr1 hr2
+      rw [h2] at hr2
+      exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩,
+        .inr (.inr (.inr hc13)), ⟨ws, hr⟩, hkd,
         ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
     · -- `GetException` (18)
       have hnr3 : nr = 3#u32 := by rw [hnr] at h3; exact Option.some.inj (congrArg some (by cases h3; rfl))
@@ -215,8 +221,10 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
     obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
     obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
-    rw [R.ri] at hr1
-    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, .inr (.inl hc11), ⟨ws, hr⟩, hkd,
+    rw [R.ri] at hr1 hr2
+    rw [h2] at hr2
+    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩, .inr (.inl hc11),
+      ⟨ws, hr⟩, hkd,
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
   · -- `XRegsTail` exc-folds: `MapGetElements` (11)
     have hc11 : code = 11#u32 := by
@@ -230,8 +238,10 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
     obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
     obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
-    rw [R.ri] at hr1
-    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, .inr (.inl hc11), ⟨ws, hr⟩, hkd,
+    rw [R.ri] at hr1 hr2
+    rw [h2] at hr2
+    exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩, ⟨r2, k, by simpa using hr2, hcount⟩, .inr (.inl hc11),
+      ⟨ws, hr⟩, hkd,
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
 
 end Producer

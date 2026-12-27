@@ -76,11 +76,13 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
-  obtain ⟨_, _, _, _, _, _, B0⟩ := prim_step I (SF.table.noErr ci hs) hc hcop ha
+  have B0kind : ∃ op imm xs ro, a.kind = .Barrier op imm xs ro ∧ op ≠ mach_verify.segprod.B_BIFCMP := by
+    rcases prim_step I (SF.table.noErr ci hs) hc hcop ha with ⟨_, _, _, _, _, _, B0⟩ | ⟨_, _, _, _, _, B0⟩
+    · exact ⟨7#u32, _, _, _, B0.kind, by unfold mach_verify.segprod.B_BIFCMP; decide⟩
+    · exact ⟨7#u32, _, _, _, B0.kind, by unfold mach_verify.segprod.B_BIFCMP; decide⟩
+  obtain ⟨_, _, _, _, hB0kind, hB0ne⟩ := B0kind
   obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, -⟩ :=
-    barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha B0.kind (by
-      unfold mach_verify.segprod.B_BIFCMP
-      decide)
+    barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha hB0kind hB0ne
   obtain ⟨a, code, nr, n, key, xs, ro, σ1, tr1, b, k, sb, ds, pop, us, -, B, -, pk, -, safe, Q, len, hcase,
     -⟩ := prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8
   exact ⟨ci, _, c, a, code, nr, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, tp.1.trans F.func, hc, hcop, hp, B, pk, safe,
