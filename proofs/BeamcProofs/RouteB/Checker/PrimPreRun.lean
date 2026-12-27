@@ -80,48 +80,35 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
     · unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
-        BeamcProofs.Opt.Extracted.CoreToFullSsa.testPrim, Option.bind_eq_bind, Option.bind_some] at lowered
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.testPrim, Option.bind_eq_bind, Option.bind_some,
+        Option.none_bind, Option.some_bind, pure, BeamcProofs.Opt.Extracted.CoreToFullSsa.resultRep,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] at lowered
       cases hbr : BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep (P.X g).f ds.val with
       | none => simp [hbr] at lowered
       | some boxed =>
-        simp only [hbr, Option.bind_some] at lowered
-        cases hfl : fl with
-        | none =>
-          simp only [hfl, Option.bind_some, Option.some.injEq] at lowered
-          exact ⟨.test .hasMapFields boxed, _, none, lowered.symm, .inl ⟨rfl, boxed, rfl⟩⟩
-        | some tgt =>
-          simp only [hfl] at lowered
-          cases hfe : (P.X g).f.blocks.val[tgt.val]? with
-          | none => simp [hfe] at lowered
-          | some _ =>
-            simp only [Option.bind_eq_bind, Option.some.injEq] at lowered
-            split at lowered
-            · cases lowered
-            · rename_i failure _
-              simp only [Option.some.injEq] at lowered
-              exact ⟨.test .hasMapFields boxed, _, failure, lowered.symm, .inl ⟨rfl, boxed, rfl⟩⟩
+        simp only [hbr, Option.bind_some, Option.some_bind] at lowered
+        cases hcont : lowered with
+        | _ =>
+          split at lowered
+          · cases lowered
+          · rename_i failure _
+            simp only [Option.some.injEq] at lowered
+            exact ⟨.test .hasMapFields boxed, _, failure, lowered.symm, .inl ⟨rfl, boxed, rfl⟩⟩
     · all_goals
       unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
-        Option.bind_eq_bind, Option.bind_some] at lowered
-      cases hfl : fl with
-      | none =>
-        simp only [hfl, Option.bind_some, Option.some.injEq] at lowered
+        Option.bind_eq_bind, Option.bind_some, Option.none_bind, Option.some_bind, pure,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.resultRep,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] at lowered
+      split at lowered
+      · cases lowered
+      · rename_i failure _
+        simp only [Option.some.injEq] at lowered
         first
-        | exact ⟨.reference .getMapElements, _, none, lowered.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
-        | exact ⟨.reference .putMapAssoc, _, none, lowered.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
-        | exact ⟨.reference .putMapExact, _, none, lowered.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
-      | some tgt =>
-        simp only [hfl] at lowered
-        split at lowered
-        · cases lowered
-        · rename_i failure _
-          simp only [Option.some.injEq] at lowered
-          first
-          | exact ⟨.reference .getMapElements, _, failure, lowered.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
-          | exact ⟨.reference .putMapAssoc, _, failure, lowered.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
-          | exact ⟨.reference .putMapExact, _, failure, lowered.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
+        | exact ⟨.reference .getMapElements, _, failure, lowered.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
+        | exact ⟨.reference .putMapAssoc, _, failure, lowered.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
+        | exact ⟨.reference .putMapExact, _, failure, lowered.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
   obtain ⟨ep, writes, failure, hrw_eq, hep⟩ := hshape
   have stuck_of_reads_none :
       ∀ (hnone : (us.val.map (operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = none), False := by
@@ -142,11 +129,13 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
     refine absurd ?_ (safeFrom_now safe)
     rw [hst, hrw_eq]
     unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
+    have heval_has : Prim.hasMapFields.eval (P.X g).runtime σ1.currentModule σ1.process [] = .malformed := rfl
+    have heval_get : Prim.getMapElements.eval (P.X g).runtime σ1.currentModule σ1.process [] = .malformed := rfl
     rcases hep with ⟨h, boxed, rfl⟩ | ⟨h, rfl⟩ | ⟨h, rfl⟩ | ⟨h, rfl⟩
     · split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec, FullSsa.execExt,
-        FullSsa.execExtPrimitive, hreads, FullSsa.ExtPrim.eval, Prim.eval, FullPrim.mapGetMany]
+        FullSsa.execExtPrimitive, hreads, FullSsa.ExtPrim.eval, heval_has]
     · split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec, FullSsa.execExt,
-        FullSsa.execExtPrimitive, FullSsa.execPrim, hreads, FullSsa.ExtPrim.eval, Prim.eval, FullPrim.mapGetMany]
+        FullSsa.execExtPrimitive, FullSsa.execPrim, hreads, FullSsa.ExtPrim.eval, heval_get]
     · rcases hhg with h' | h' <;> cases h.symm.trans h'
     · rcases hhg with h' | h' <;> cases h.symm.trans h'
 
