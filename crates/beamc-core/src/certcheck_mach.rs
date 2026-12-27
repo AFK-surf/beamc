@@ -5405,13 +5405,16 @@ mod path_check {
         }
         if let SsaInstr::Prim { dsts, op, args, fail: None } = ins {
             // An admitted primitive with no failure edge (`B_PRIM`): it defines its row's results.
-            if prim_defs_ok(dsts, op, args) {
+            if prim_defs_ok(dsts, op, args) && map_prim_args_ok(f, op, args) {
                 return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: None };
             }
         }
         if let SsaInstr::Prim { dsts, op, args, fail: Some(h) } = ins {
             // Branch-only map read (`MapGetElements`): defines `dsts` on success, branches to `h` on miss.
-            if matches!(op, crate::ssa::PrimOp::MapGetElements) && prim_defs_ok(dsts, op, args) {
+            if matches!(op, crate::ssa::PrimOp::MapGetElements)
+                && prim_defs_ok(dsts, op, args)
+                && map_prim_args_ok(f, op, args)
+            {
                 return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: Some(*h) };
             }
         }
@@ -5436,13 +5439,45 @@ mod path_check {
         out
     }
 
-    /// Is `op` an admitted primitive that defines as many values as `dsts` names?
+    /// Are all operands of a map primitive typed `ValType::Term`?
+    fn map_prim_args_ok(f: &SsaFunction, op: &crate::ssa::PrimOp, args: &[ValId]) -> bool {
+        let is_map = matches!(
+            op,
+            crate::ssa::PrimOp::HasMapFields
+                | crate::ssa::PrimOp::MapGetElements
+                | crate::ssa::PrimOp::MapPutAssoc
+                | crate::ssa::PrimOp::MapPutExact
+        );
+        if !is_map {
+            return true;
+        }
+        let mut i = 0;
+        while i < args.len() {
+            let idx = args[i].0 as usize;
+            if idx >= f.val_types.len() || f.val_types[idx] != crate::ssa::ValType::Term {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// Is `op` an admitted primitive that defines as many values as `dsts` names (and checks map arity)?
     fn prim_defs_ok(dsts: &[ValId], op: &crate::ssa::PrimOp, args: &[ValId]) -> bool {
         let (code, _) = crate::encode::prim_key(op);
         match crate::mach_verify::linear::table::prim_row(code) {
             Some(r) => match r.result {
-                crate::mach_verify::linear::table::PrimResult::Query => dsts.len() == 1,
-                crate::mach_verify::linear::table::PrimResult::XRegs(n) => dsts.len() == n as usize,
+                crate::mach_verify::linear::table::PrimResult::Query => {
+                    dsts.len() == 1
+                        && (!matches!(op, crate::ssa::PrimOp::HasMapFields) || !args.is_empty())
+                }
+                crate::mach_verify::linear::table::PrimResult::XRegs(n) => {
+                    dsts.len() == n as usize
+                        && (!matches!(
+                            op,
+                            crate::ssa::PrimOp::MapPutAssoc | crate::ssa::PrimOp::MapPutExact
+                        ) || args.len() % 2 == 1)
+                }
                 crate::mach_verify::linear::table::PrimResult::XRegsTail => {
                     args.len() >= 2 && dsts.len() == args.len() - 1
                 }
