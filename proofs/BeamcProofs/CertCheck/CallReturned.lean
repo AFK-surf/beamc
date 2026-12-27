@@ -167,11 +167,11 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have hbar0_eq : bar0 = { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [hbars] at hbar0
     exact Option.some.inj (hbar0.symm.trans List.getElem?_concat_length)
-  have gF : Grow (ar1, st) (ar2, st2) := finishBarrier_grow gcG.2 hfin
+  have gF := finishBarrier_grow gcG.2 hfin
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF no2
   have ht_copy := ht
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al_t, -, -, hpr, -, -, hw⟩ := ht
   have ht := ht_copy
   have hbr_eq : psT.bar_res = br := by
     have := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
@@ -181,7 +181,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) no2
   have resV_ar : ResVal psT ar := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (hw.iter hi)
     (.inr fun _ h => by cases h)
-    (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
+    (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al_t) rfl hpr no4)
   have notPend_res : ∀ r ∈ bar0.results.val, ¬ Pend ps' r.val := by
     intro r hr hp
     rw [hbar0_eq] at hr
@@ -195,7 +195,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     · rcases hv with hnil | ⟨e, he, hes, hev⟩
       · rw [hnil] at hmem_v; cases hmem_v
       · rw [← hev] at hmem_v
-        have hdisj := BeamcProofs.CertCheck.PairedDisj.paired_results_disj hpr no4
+        have hdisj := BeamcProofs.CertCheck.PairedVal.paired_results_disj hpr no4
           e (by rw [← hbr_eq]; exact he) e' (by rw [← hbr_eq]; exact he') r hmem_v
           (by have := UScalar.eq_of_val_eq hur; rw [← this]; exact hu)
         exact hstep_ne (by rw [← hdisj, hes])
