@@ -210,6 +210,9 @@ structure CallTgt (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (p
   mv : MovedCross X entryCsr entryCsr' pin c cm ma pw W σs σt σt' pi ci ar0 w0 y (restart ar2 st2 cur2) psT ps'
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
+  /-- A register holds the result of a call with one (`RetWord.result_held`). -/
+  one : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] →
+    ∃ q, RegHolds st2 q r.val
 
 /-- **`CallPrem` at a paired barrier**, before an accepted path's last step. -/
 theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64}
@@ -243,6 +246,7 @@ theorem callPrem_of (R : Reads) (gcG : GcGrows) {X : CutCtx World} {entryCsr ent
       sia := sia
       nnv := n1
       nnv2 := n2
-      tgt := P.tgt }
+      tgt := P.tgt
+      one := P.one }
 
 end BeamcProofs.CertCheck.CallMove

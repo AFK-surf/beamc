@@ -202,7 +202,7 @@ theorem enter_left (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt 
   obtain ⟨x1, x2, -, x4, x5, x6⟩ := Sh f hh
   have hpr' := hpr _ _ src
   have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next safe src
-  obtain ⟨⟨-, noexit⟩, sk, ahead, rc, nh⟩ := stack
+  obtain ⟨⟨-, noexit⟩, sk, ahead, rc, nh, hd⟩ := stack
   refine ⟨_, evs, ⟨_, evs, [], src, .refl _, (List.append_nil _).symm⟩, .cut f (P.entry f),
     List.mem_append_right _ (List.mem_map.mpr ⟨f, List.mem_range.mpr hh, rfl⟩), ?_, ?_⟩
   swap
@@ -230,12 +230,12 @@ theorem enter_left (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt 
       (by rw [x1]; exact (hreg _ (.inr (.inl rfl))).trans (hcx.trans (by rw [hproc]))) rfl hent
   · rw [x1, x2]
     exact cutHeap_of heap.1 heap.2.1 heap.2.2
-  · refine ⟨⟨hout.trans run, by rw [hproc]; exact noexit⟩, ⟨stackW_keep sk.1 rfl j3, ?_⟩, ?_, ?_, rfl, nh.2⟩
+  · refine ⟨⟨hout.trans run, by rw [hproc]; exact noexit⟩, ⟨stackW_keep sk.1 rfl j3, ?_⟩, ?_, ?_, ⟨rfl, nh.2⟩, .of_none rfl fun q hq => hd.clear q hq⟩
     · cases ks with
       | nil => exact .nil _
       | cons K ks =>
         cases sk.2 with
-        | cons top site at_ rest => exact .cons (keep k.1 hin' stays _ site top) site at_ rest
+        | cons top site at_ rest => exact .cons ((keep k.1 hin' stays).own _ site top) site at_ rest
     · exact ahead.keep (by rw [hpr']) (by rw [hpr']) (by rw [hpr']) (by rw [hproc]) (by rw [hproc]) (by rw [hproc]) view
     · rw [j1]
       exact retChain_of ((one _ hg).trans (one f hh).symm) rc

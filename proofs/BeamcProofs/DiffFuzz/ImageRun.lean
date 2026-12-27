@@ -124,15 +124,35 @@ theorem funs_eq (out : Program) : funs out = programFuns out := by
   unfold funs programFuns
   rw [funRows_eq]
 
+/-- `programPrims`, runnable. -/
+def prims (out : Program) : List Nat :=
+  match (BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_PRIM_TABLE).match with
+  | .ok (.Ok ab) => primRowsOf ((out.rodata.val.drop ab.1.val).take (ab.2.val - ab.1.val))
+  | _ => []
+
+theorem prims_eq (out : Program) : prims out = programPrims out := by
+  unfold prims programPrims
+  by_cases h : ∃ ab : Std.Usize × Std.Usize,
+      BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_PRIM_TABLE = ok (.Ok ab)
+  · rw [dif_pos h]
+    have hr : (BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_PRIM_TABLE).match =
+        .ok (.Ok h.choose) := Result.match.isOk.mpr h.choose_spec
+    rw [hr]
+  · rw [dif_neg h]
+    split
+    · next a hr => exact absurd ⟨a, Result.match.isOk.mp hr⟩ h
+    · rfl
+
 /-- `Image.ofProgram`, runnable. -/
 def image (out : Program) : Image :=
   { Image.ofCompiled (tables out) with
     funs := funs out
     localFuns := (funRows out).getD []
+    prims := prims out
     litProg := some out }
 
 theorem image_eq (out : Program) : image out = Image.ofProgram out := by
   unfold image Image.ofProgram
-  rw [tables_eq, funs_eq, funRows_eq]
+  rw [tables_eq, funs_eq, funRows_eq, prims_eq]
 
 end BeamcProofs.DiffFuzz.ImageRun

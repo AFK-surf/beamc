@@ -1,17 +1,18 @@
 import BeamcProofs.CertCheck.EventBarrier
 import BeamcProofs.CertCheck.BarResNew
+import BeamcProofs.CertCheck.BifCmpWalk
 
 /-! # BAR-RES-REPR, the pins of a barrier's results (LV)
 
-`GcMachBarrier.gcMach_of_barrier` asks that a result a register holds after the barrier is pinned to
-that register's word after the call: `resFresh` (a new `Fresh` result) and `resPin` (a paired `Val`
+`GcMachBarrier.gcMach_of_barrier` asks that a result a place (a register, a `ctx` word: `BarPlace`) holds after the
+barrier is pinned to that place's word after the call: `resFresh` (a new `Fresh` result) and `resPin` (a paired `Val`
 of a non-`Term` lane). Both are proved here from the event's parts, at the composer's pins
 `(npin x).or (fz x)`:
 
 * **a new result** (`tgt_event_loop1` made it, at or above the event's arena length `n0`) has no pin
   in `npin` (`Walk.Pinned` pins only nodes of the arena) and gets the composer's word `fzOf`: the
-  word after the call of a register holding it. Only one register holds it (`regOne_c`): no register
-  held it before the event, the collection only keeps register nodes or makes new ones above the
+  word after the call of a place holding it. Only one place holds it (`placeOne_c`): a carried memory word is
+  no `Fresh`, no register held it before the event, the collection only keeps register nodes or makes new ones above the
   grown arena (`gcBoundary_regsFrom`), so it was written by the barrier's write loop, which binds the
   distinct results in order (`FinishRun`'s `Mono`);
 * **a paired result** is pending at the event (`resPend`: its `bar_res` entry's step is the one being
@@ -31,6 +32,8 @@ open BeamcProofs.CertCheck.SubstState (Below SStep sstep_same sstep_refl sstep_t
 open BeamcProofs.CertCheck.FinishBarrierRun (FinishRun)
 open BeamcProofs.CertCheck.FinishBarrier (WritesReg)
 open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.CertCheck.ApplyGcSpec (BoundaryOut)
+open BeamcProofs.CertCheck.BarPlace
 
 local macro "okc " h:ident : tactic =>
   `(tactic| first
@@ -124,15 +127,15 @@ theorem gcBoundary_regsFrom (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, st1, ok1, carry⟩, h0, h⟩ :=
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
-  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, h⟩ :=
-    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, h⟩ :=
+    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨cl, hcl, h⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp h
   obtain ⟨old, hold, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨⟨ar3, v8⟩, h2, h⟩ := (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨stM, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   have s0 := gcLoop0_sstep R h0
-  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
+  obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
     BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
   obtain ⟨fg, hlen, hreg⟩ := BeamcProofs.CertCheck.ApplyGc.loop2_spec h2
   unfold certcheck_mach.gc_filter_facts at hf
@@ -206,7 +209,65 @@ theorem barrierGc_regsFrom (R : Reads) {ar ar1 : Arena} {st st1 : MState}
     obtain ⟨-, -, rfl⟩ := e
     exact fun _ _ hr => .inl hr
 
-/-! ## One register per new result -/
+/-! ## Collecting or not -/
+
+/-- **A non-collecting barrier's `barrier_gc_step`** moves nothing, and carries only writes of the epoch
+(`noncollect_frame_carry`). -/
+theorem barrierGc_nc {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
+    {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
+    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1))
+    (nc : ∀ op imm args roots, kind = .Barrier op imm args roots →
+      certcheck_mach.barrier_collects op = ok false) :
+    (∀ e ∈ c.val, e ∈ st.mem.val) ∧ ar1 = ar ∧ st1 = st := by
+  unfold certcheck_mach.barrier_gc_step at h
+  cases kind with
+  | Barrier op imm args roots =>
+    obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [nc op imm args roots rfl] at hb
+    cases Result.ok_injective hb
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨c1, hc1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Option.some.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      refine ⟨fun e he => ?_, rfl, rfl⟩
+      obtain ⟨k, hk, rfl, -⟩ := BeamcProofs.CertCheck.BifCmpWalk.frameCarry_spec hc1 e he
+      exact List.getElem_mem hk
+    · have e := Result.ok_injective h
+      simp at e
+  | _ =>
+    have e := Result.ok_injective h
+    simp at e
+
+/-- **`barrier_gc_step`, accepted**: a collecting boundary, or nothing changes and only writes of the epoch are
+carried. -/
+theorem barrierGc_cases (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
+    {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
+    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1)) :
+    (∃ roots saved arB stB, BoundaryOut R (certcheck_word.Lits.mk (alloc.vec.Vec.new _)) ar st roots saved true c true
+      arB stB ar1 st1) ∨ ((∀ e ∈ c.val, e ∈ st.mem.val) ∧ ar1 = ar ∧ st1 = st) := by
+  have col : (∀ op imm args roots, kind = .Barrier op imm args roots →
+        certcheck_mach.barrier_collects op = ok true) ∨
+      ∀ op imm args roots, kind = .Barrier op imm args roots →
+        certcheck_mach.barrier_collects op = ok false := by
+    have h' := h
+    unfold certcheck_mach.barrier_gc_step at h'
+    cases kind with
+    | Barrier op imm args roots =>
+      obtain ⟨b, hb, -⟩ := (bind_eq_ok _ _ _).mp h'
+      cases b
+      · exact .inr fun _ _ _ _ e => by cases e; exact hb
+      · exact .inl fun _ _ _ _ e => by cases e; exact hb
+    | _ => exact .inl fun _ _ _ _ e => by cases e
+  rcases col with hc | hc
+  · obtain ⟨op, imm, args, roots, sv, -, -, hgb⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c h hc
+    obtain ⟨arB, stB, out⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.gcBoundary_some R hgb
+    exact .inl ⟨_, _, arB, stB, out⟩
+  · exact .inr (barrierGc_nc h hc)
+
+/-! ## One place per new result -/
 
 /-- **A register holding a new result after the barrier was written with it**: `y` is a node of the
 grown arena `ar1` at or above `n0`, and before the barrier registers hold only nodes below `n0`. -/
@@ -220,7 +281,7 @@ theorem written_new (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {
     (hy : n0 ≤ y.val) (hy1 : y.val < ar1.nodes.val.length) (hr : RegHolds st' r y.val) :
     ∃ j, ∃ (hj : j < ws.val.length), WritesReg ws.val j r ∧ ws.val[j].val = y := by
   obtain ⟨-, hg, hst2, -, wi, ⟨v1, -, est'⟩, -, -, -, -, -⟩ := run
-  obtain ⟨fgA, -, -, -, -, hregs⟩ := wi
+  obtain ⟨fgA, -, -, -, hregs⟩ := wi
   have noA : arA.overflow = false := no_back fgA.2.1 no'
   have h1A : ar1.nodes.val.length ≤ arA.nodes.val.length :=
     (BeamcProofs.CertCheck.ApplyGcSpec.barrierGc_grow R hg).1.length_le
@@ -243,9 +304,24 @@ theorem written_new (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {
     · omega
     · rw [no'] at hyv; cases hyv
 
-/-- **One register per new result** (`resFresh`'s): two registers holding one new result after the
-barrier are one register. -/
-theorem regOne_c (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {st st' : MState}
+/-- **`written_new` at any place**, for a node no carried word is (`nc`). -/
+theorem placed_new (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {stp : opt_verify.seg.SymStep}
+    {ws : alloc.vec.Vec SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)} {arA : Arena}
+    {stA st2 st3 : MState} {v : alloc.vec.Vec U32}
+    (run : FinishRun s ar1 st step results terms ar' st' stp ws c arA stA st2 v st3)
+    (no' : ar'.overflow = false) (ba : Below (ar1, st)) {n0 : Nat}
+    (belowA : ∀ r y, RegHolds st r y → y < n0) {y : U32} (nc : ∀ e ∈ c.val, e.2.2.val ≠ y.val)
+    (hy : n0 ≤ y.val) (hy1 : y.val < ar1.nodes.val.length) {A : WArena} {p : Place} (hr : Has A st' p y.val) :
+    ∃ j, ∃ (hj : j < ws.val.length), WritesP A ws.val j p ∧ ws.val[j].val = y := by
+  cases p with
+  | reg r => exact written_new R run no' ba belowA hy hy1 hr
+  | ctx off =>
+    obtain ⟨j, hj, hw, hv⟩ := written_ctx run nc hr
+    exact ⟨j, hj, hw, UScalar.eq_of_val_eq hv⟩
+
+/-- **One place per new result** (`resFresh`'s): two places holding one new result after the barrier are one. -/
+theorem placeOne_c (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {st st' : MState}
     {step : U32} {results terms : Slice U32} {stp : opt_verify.seg.SymStep}
     {ws : alloc.vec.Vec SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)} {arA : Arena}
     {stA st2 st3 : MState} {v : alloc.vec.Vec U32}
@@ -254,11 +330,11 @@ theorem regOne_c (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {st 
     {n0 : Nat} (belowA : ∀ r y, RegHolds st r y → y < n0)
     (nd : ∀ m1 m2 (h1 : m1 < results.val.length) (h2 : m2 < results.val.length),
       results.val[m1] = results.val[m2] → n0 ≤ results.val[m1].val → m1 = m2)
-    {r r' : Nat} {y : U32} (hy : n0 ≤ y.val) (hy1 : y.val < ar1.nodes.val.length)
-    (hr : RegHolds st' r y.val) (hr' : RegHolds st' r' y.val) : r = r' := by
-  obtain ⟨j1, hj1, hw1, hv1⟩ := written_new R run no' ba belowA hy hy1 hr
-  obtain ⟨j2, hj2, hw2, hv2⟩ := written_new R run no' ba belowA hy hy1 hr'
-  obtain ⟨k, mono⟩ := run.2.2.2.2.2.2.2.2.2.2
+    {y : U32} (nc : ∀ e ∈ c.val, e.2.2.val ≠ y.val) (hy : n0 ≤ y.val) (hy1 : y.val < ar1.nodes.val.length)
+    {A : WArena} {p p' : Place} (hr : Has A st' p y.val) (hr' : Has A st' p' y.val) : p = p' := by
+  obtain ⟨j1, hj1, hw1, hv1⟩ := placed_new R run no' ba belowA nc hy hy1 hr
+  obtain ⟨j2, hj2, hw2, hv2⟩ := placed_new R run no' ba belowA nc hy hy1 hr'
+  obtain ⟨k, mono⟩ := run.2.2.2.2.2.2.2.2.2.2.1
   have hnn : ws.val[j1].val ≠ ssa_sym.sym.NONE := by
     intro hn
     rw [hv1] at hn
@@ -267,25 +343,21 @@ theorem regOne_c (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {st 
   have hj := mono.inj (P := fun t => n0 ≤ t.val) nd hj1 hj2 hnn
     (by show n0 ≤ ws.val[j1].val.val; rw [hv1]; exact hy) (by rw [hv1, hv2])
   subst hj
-  obtain ⟨_, r1, hl1, hr1⟩ := hw1
-  obtain ⟨_, r2, hl2, hr2⟩ := hw2
-  rw [hl1] at hl2
-  cases hl2
-  rw [← hr1, ← hr2]
+  exact hw1.inj hw2
 
 /-! ## The composer's words -/
 
 /-- **The composer's words `fz`** at a barrier: on a node the event's results made (`[|ar|, |ar1|)`),
-the word a register holding it has after the call; nothing elsewhere. -/
-noncomputable def fzOf (ar ar1 : Arena) (st2 : MState) (R' : Reads) : Nat → Option (BitVec 64) :=
+the word a place holding it has after the call (`cx`: the address of `ctx`); nothing elsewhere. -/
+noncomputable def fzOf (ar ar1 ar2 : Arena) (st2 : MState) (cx : BitVec 64) (R' : Reads) : Nat → Option (BitVec 64) :=
   open Classical in fun x =>
     if ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length then
-      (if h : ∃ r, RegHolds st2 r x then some (R'.reg (Classical.choose h)) else none)
+      (if h : ∃ p, Has (wArena ar2) st2 p x then some ((Classical.choose h).word cx R') else none)
     else none
 
 /-- **`fzNew`** (`EventBarrier.CPrem`): `fzOf` is only on the event's new result nodes. -/
-theorem fzNew_of (ar ar1 : Arena) (st2 : MState) (R' : Reads) :
-    ∀ x w, fzOf ar ar1 st2 R' x = some w →
+theorem fzNew_of (ar ar1 ar2 : Arena) (st2 : MState) (cx : BitVec 64) (R' : Reads) :
+    ∀ x w, fzOf ar ar1 ar2 st2 cx R' x = some w →
       ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length := by
   intro x w h
   unfold fzOf at h
@@ -293,15 +365,15 @@ theorem fzNew_of (ar ar1 : Arena) (st2 : MState) (R' : Reads) :
   · rename_i hx; exact hx
   · cases h
 
-/-- `fzOf` at a new result a register holds is that register's word, when one register holds it. -/
-theorem fzOf_reg {ar ar1 : Arena} {st2 : MState} {R' : Reads} {r y : Nat}
-    (hy : ar.nodes.val.length ≤ y ∧ y < ar1.nodes.val.length) (hr : RegHolds st2 r y)
-    (one : ∀ r', RegHolds st2 r' y → r' = r) :
-    fzOf ar ar1 st2 R' y = some (R'.reg r) := by
+/-- `fzOf` at a new result a place holds is that place's word, when one place holds it. -/
+theorem fzOf_place {ar ar1 ar2 : Arena} {st2 : MState} {cx : BitVec 64} {R' : Reads} {p : Place} {y : Nat}
+    (hy : ar.nodes.val.length ≤ y ∧ y < ar1.nodes.val.length) (hr : Has (wArena ar2) st2 p y)
+    (one : ∀ p', Has (wArena ar2) st2 p' y → p' = p) :
+    fzOf ar ar1 ar2 st2 cx R' y = some (p.word cx R') := by
+  have hex : ∃ p, Has (wArena ar2) st2 p y := ⟨p, hr⟩
   unfold fzOf
-  rw [if_pos hy, dif_pos ⟨r, hr⟩]
-  exact congrArg (fun q => some (R'.reg q))
-    (one _ (Classical.choose_spec (⟨r, hr⟩ : ∃ r, RegHolds st2 r y)))
+  rw [if_pos hy, dif_pos hex]
+  exact congrArg (fun q : Place => some (q.word cx R')) (one _ (Classical.choose_spec hex))
 
 /-! ## `resFresh` and `resPin` -/
 
@@ -321,16 +393,18 @@ theorem res_new_nodup {ar ar1 : Arena} {nres : Std.Usize} {vals res : alloc.vec.
   · exact (List.Nodup.getElem_inj_iff (hnew.2 no1)).mp he
 
 set_option maxHeartbeats 1000000 in
-/-- **`resFresh`** (`gcMach_of_barrier`'s premise, at the composer's pins): a `Fresh` result a register
-holds after the barrier is pinned to that register's word after the call. `hl`: the event's results
+/-- **`resFresh`** (`gcMach_of_barrier`'s premise, at the composer's pins): a `Fresh` result a place holds after the
+collecting barrier is pinned to that place's word after the call. `hl`: the event's results
 (`BarParts`), `valsVal`: BAR-TERMS-FRESH. -/
-theorem resFresh_of (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar1 ar' arB : Arena}
+theorem resFresh_of (R R' : Reads) (cx : BitVec 64) {s : opt_verify.seg.Segment} {ar ar1 ar' arB : Arena}
     {st st' : MState} {step : U32} {vals res terms : alloc.vec.Vec U32} {nres : Std.Usize}
     {stp : opt_verify.seg.SymStep}
     {ws : alloc.vec.Vec SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)} {arA : Arena}
     {stA st2 st3 : MState} {v : alloc.vec.Vec U32}
     (run : FinishRun s ar1 st step (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) ar' st' stp
       ws c arA stA st2 v st3)
+    {lits : certcheck_word.Lits} {roots sv : Slice opt_verify.seg.Loc} {stB : MState}
+    (out : BoundaryOut R lits ar1 st roots sv true c true arB stB arA stA)
     (hl : certcheck_mach.path_check.tgt_event_loop1 ar nres (alloc.vec.Vec.new U32) vals 0#usize =
       ok (ar1, res))
     (valsVal : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k))
@@ -338,16 +412,16 @@ theorem resFresh_of (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar1 ar' arB 
     (no1 : ar1.overflow = false) (gB : BeamcProofs.CertCheck.AddSound.Grows ar1 arB)
     {npin : Nat → Option (BitVec 64)} {ρ : Nat → BitVec 64}
     (pn : BeamcProofs.CertCheck.Walk.Pinned npin ar.nodes.val.length ρ) :
-    ∀ e ∈ st'.regs.val, e.2 ∈ (alloc.vec.Vec.deref res).val → ∀ k,
-      (wArena arB)[e.2.val]? = some (.Fresh k) →
-      (npin e.2.val).or (fzOf ar ar1 st' R' e.2.val) = some (R'.reg e.1.val) := by
-  intro e he hres k hk
+    ∀ p, ∀ y ∈ (alloc.vec.Vec.deref res).val, Has (wArena arB) st' p y.val → ∀ k,
+      (wArena arB)[y.val]? = some (.Fresh k) →
+      (npin y.val).or (fzOf ar ar1 ar' st' cx R' y.val) = some (p.word cx R') := by
+  intro p y hres hr k hk
   have l1 := BeamcProofs.CertCheck.TgtBarrier.loop1_spec hl rfl
-  have hres' : e.2 ∈ res.val := by simpa [BeamcProofs.Ssa.deref_val] using hres
+  have hres' : y ∈ res.val := by simpa [BeamcProofs.Ssa.deref_val] using hres
   have valsLt : ∀ t ∈ vals.val, t.val < ar.nodes.val.length := fun t ht => by
     obtain ⟨k', hk'⟩ := valsVal t ht
     exact (List.getElem?_eq_some_iff.mp hk').1
-  have new : ar.nodes.val.length ≤ e.2.val ∧ e.2.val < ar1.nodes.val.length := by
+  have new : ar.nodes.val.length ≤ y.val ∧ y.val < ar1.nodes.val.length := by
     rcases l1.2.2.2 _ hres' with hv | hn
     · exfalso
       obtain ⟨k', hk'⟩ := valsVal _ hv
@@ -355,8 +429,8 @@ theorem resFresh_of (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar1 ar' arB 
       rw [BeamcProofs.CertCheck.SegStep.wArena_plain hB (by simp [decodeLeaf])] at hk
       simp [ofExtracted] at hk
     · exact hn no1
-  have hnp : npin e.2.val = none := by
-    cases hp : npin e.2.val with
+  have hnp : npin y.val = none := by
+    cases hp : npin y.val with
     | none => rfl
     | some w =>
       have := (pn _ _ hp).1
@@ -365,11 +439,17 @@ theorem resFresh_of (R R' : Reads) {s : opt_verify.seg.Segment} {ar ar1 ar' arB 
     ⟨ba.1, fun r x hr => lt_of_lt_of_le (ba.2.1 r x hr) l1.1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf l1.1.length_le⟩
   have nd := res_new_nodup hl no1 valsLt
-  have hr : RegHolds st' e.1.val e.2.val := ⟨e, he, rfl, rfl⟩
+  have noB : arB.overflow = false ∧ arB.nodes.val <+: ar'.nodes.val := by
+    obtain ⟨-, -, -, -, ⟨fgA, -⟩, -⟩ := run
+    obtain ⟨vv, T, G, Z, Mv, Pa, -, -, -, -, -, -, fgB, -⟩ := out
+    exact ⟨no_back fgB.2.1 (no_back fgA.2.1 no'), fgB.1.trans fgA.1⟩
+  have nc : ∀ k', (wArena arB)[y.val]? ≠ some (.Csr k') := fun k' hk' => by rw [hk] at hk'; cases hk'
+  have ncar := carry_ne out noB.1 (.inr ⟨k, hk⟩) nc
+  have hr2 := hr.mono (wArena_prefix noB.2)
   rw [hnp, Option.none_or]
-  refine fzOf_reg new hr fun r' hr' => ?_
-  exact regOne_c R run no' sm ba1 (n0 := ar.nodes.val.length) (fun r x h => ba.2.1 r x h)
-    (by simpa [BeamcProofs.Ssa.deref_val] using nd) new.1 new.2 hr' hr
+  refine fzOf_place new hr2 fun p' hr' => ?_
+  exact placeOne_c R run no' sm ba1 (n0 := ar.nodes.val.length) (fun r x h => ba.2.1 r x h)
+    (by simpa [BeamcProofs.Ssa.deref_val] using nd) ncar new.1 new.2 hr' hr2
 
 /-- **A result that is a value node is pending** at the event: it is one of the paired values, whose
 `bar_res` entry's step the walk has not passed (`once`, BAR-STEP-ONCE). -/
@@ -394,23 +474,23 @@ theorem resPend {ps : certcheck_mach.path_check.P} {ar ar1 arB : Arena} {step : 
     simp [ofExtracted] at hk
 
 /-- **`resPin`** (`gcMach_of_barrier`'s premise, at the composer's pins), for every lane: a paired
-result a register holds after the barrier is pinned to that register's word after the call. Named
-premise `pwRet`: the prophecy word is what the call left in the register. -/
+result a place holds after the barrier is pinned to that place's word after the call. Named
+premise `pwRet`: the prophecy word is what the call left there. -/
 theorem resPin_of {pw npin fz : Nat → Option (BitVec 64)} {ps : certcheck_mach.path_check.P}
-    {ar ar1 arB : Arena} {st' : MState} {step : U32} {vals res : alloc.vec.Vec U32} {R' : Reads}
+    {ar ar1 arB : Arena} {st' : MState} {step : U32} {vals res : alloc.vec.Vec U32} {cx : BitVec 64} {R' : Reads}
     (hv : vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals)
     (l1 : BeamcProofs.CertCheck.TgtBarrier.L1Inv ar vals.val ar1 res.val)
     (once : ∀ b ∈ ps.bars.val, b.step ≠ step) (no1 : ar1.overflow = false)
     (gB : BeamcProofs.CertCheck.AddSound.Grows ar1 arB)
     {arP : Arena} (pp : PendPinned pw arP ps npin)
-    (pwRet : ∀ r y k w, RegHolds st' r y → Pend ps y → ValAt arP y k → pw k = some w →
-      R'.reg r = w) :
-    ∀ e ∈ st'.regs.val, e.2 ∈ (alloc.vec.Vec.deref res).val → ∀ k,
-      (wArena arB)[e.2.val]? = some (.Val k) →
-      (npin e.2.val).or (fz e.2.val) = some (R'.reg e.1.val) := by
-  intro e he hres k hk
-  have hres' : e.2 ∈ res.val := by simpa [BeamcProofs.Ssa.deref_val] using hres
-  exact BeamcProofs.CertCheck.EventBarrier.resPin_pend pp pwRet ⟨e, he, rfl, rfl⟩
-    (resPend hv l1 once no1 gB hres' hk)
+    (pwRet : ∀ p y k w, Has (wArena arB) st' p y → Pend ps y → ValAt arP y k → pw k = some w →
+      p.word cx R' = w) :
+    ∀ p, ∀ y ∈ (alloc.vec.Vec.deref res).val, Has (wArena arB) st' p y.val → ∀ k,
+      (wArena arB)[y.val]? = some (.Val k) →
+      (npin y.val).or (fz y.val) = some (p.word cx R') := by
+  intro p y hres hr k hk
+  have hres' : y ∈ res.val := by simpa [BeamcProofs.Ssa.deref_val] using hres
+  have hp := resPend hv l1 once no1 gB hres' hk
+  exact BeamcProofs.CertCheck.EventBarrier.resPin_pend pp hp fun k w hk hw => pwRet p _ k w hr hp hk hw
 
 end BeamcProofs.CertCheck.BarResPin

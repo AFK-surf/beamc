@@ -197,6 +197,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   refine ⟨hpcl, hpxl, hsegl, hkl, ?_⟩
   pb h
   pb h as vub
+  pb h as vraw
   pb h as ⟨homes, ar0⟩
   pb h as ⟨alive0, ar0a⟩
   pb h as ⟨ar1, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1

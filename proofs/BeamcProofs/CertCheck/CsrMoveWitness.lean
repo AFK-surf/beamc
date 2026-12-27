@@ -64,6 +64,7 @@ def st (ep : U32) (past : alloc.vec.Vec certcheck_mach.Past := vec []) : Coh.MSt
   stack_hi := 0#i64
   terms := vec []
   unboxed := vec []
+  raw := vec []
   tags := vec []
   sizes := vec []
   heap_reg := none32

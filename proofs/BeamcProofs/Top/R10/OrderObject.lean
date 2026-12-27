@@ -155,6 +155,7 @@ theorem progOfImage_order (W : Type) :
     show none = objO.funIndexOf g
     unfold Image.funIndexOf
     cases objO.funcs[g]? <;> rfl
+  primOf _ := rfl
   bifOfKey := rfl
   xret := by decide +kernel
 

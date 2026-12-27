@@ -143,8 +143,9 @@ theorem finishBarrier_rec (R : Reads) {ar ar' : Arena} {s : opt_verify.seg.Segme
           exact g1
         · change (Std.bind _ _) = _ at h
           peel_bind h as st2 with hne
+          peel_bind h as cm
           peel_bind h as v
-          peel_bind h as ⟨ar2, st3, ok2⟩ with hl
+          peel_bind h as ⟨ar2, st3⟩ with hl
           peel_bind h as v1
           ok_inj h
           obtain ⟨-, rfl, rfl, -⟩ := h

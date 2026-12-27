@@ -169,6 +169,7 @@ theorem progOfImage_saveSlot (W : Type) :
     show none = objS.funIndexOf g
     unfold Image.funIndexOf
     cases objS.funcs[g]? <;> rfl
+  primOf _ := rfl
   bifOfKey := rfl
   xret := by decide +kernel
 

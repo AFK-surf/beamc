@@ -55,6 +55,26 @@ theorem rows_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : Beam
   obtain rfl : lf = d.lf := Option.some.inj (hlf.symm.trans hd.lf)
   exact rowsFit_of hn
 
+/-- A verified function's results are slots of `val_types`. -/
+theorem dest_bound {f : ssa.SsaFunction} (ver : VerifiedFacts f) (rows : RowsFit f.blocks.val) :
+    ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val,
+      ∀ v ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins, v.val < f.val_types.val.length := by
+  obtain ⟨G0, defs, run0, hcol, _, _⟩ := ver.dom
+  have bounded := (BeamcProofs.Opt.FullPassSound.Gvn.collect_defs_layout
+    (BeamcProofs.Opt.FullPassSound.Gvn.verifier_definition_nodes_fit run0 (BeamcProofs.Opt.Preserve.so_instr_sum_lt rows))
+    hcol).2
+  intro blk hb ins hi v hv
+  apply bounded
+  exact List.mem_flatMap.mpr ⟨blk, hb, List.mem_append_right _ (List.mem_flatMap.mpr ⟨ins, hi, hv⟩)⟩
+
+/-- **EXC-RAW of an accepted function** (`typed_ops_ok`'s `raw_flow_ok`). -/
+theorem rawFlow_of_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
+    {certs : Slice certfmt.Cert} {target : Target} {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData}
+    (hd : d.Accepts low target mach' certs sigs g) (ver : VerifiedFacts d.lf.ssa) :
+    BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa :=
+  BeamcProofs.CertCheck.TypedOpsOk.rawFlow_of_checkMach hd.checked
+    (BeamcProofs.RouteB.nodup_of_verified ver (rows_of_accepts hd)) (dest_bound ver (rows_of_accepts hd))
+
 /-! ## The rows of the program -/
 
 theorem forall₂_left {α β : Type} {R : α → β → Prop} {l : List α} {l' : List β} (h : List.Forall₂ R l l')
@@ -96,7 +116,7 @@ theorem statics_of {World : Type} {E : CutEnv World} {p : ssa.SsaProgram}
     {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {external : Exports} {g : Nat} {d : CutFnData}
     (built : programExt p external t = some E.code) (names : E.names = ExtCtx.ofProgram p)
     (ids : Opt.FullPassSound.Gvn.FunctionIds p) (row : p.functions.val[g]? = some d.lf.ssa)
-    (ver : VerifiedFacts d.lf.ssa) (rows : RowsFit d.lf.ssa.blocks.val)
+    (ver : VerifiedFacts d.lf.ssa) (rows : RowsFit d.lf.ssa.blocks.val) (raw : BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa)
     {Es : Env} (typed : EnvTyped (cutCtxOf E p t g d).f Es)
     (literals : Es.literal = (cutCtxOf E p t g d).link.literal) (src : (cutCtxOf E p t g d).SrcNames Es) :
     Statics (cutCtxOf E p t g d) Es where
@@ -110,9 +130,10 @@ theorem statics_of {World : Type} {E : CutEnv World} {p : ssa.SsaProgram}
   pterm := BeamcProofs.RouteB.PosScoped.ptermScoped ver rows
   struct := ver.struct
   dsafe := BeamcProofs.SsaSym.Ext.dstSafe _
+  raw := raw
   envT := typed
   literals := literals
   hnames := src.1
-  fresh := src.2
+  fresh := src.2.1
 
 end BeamcProofs.Top.CutStatics

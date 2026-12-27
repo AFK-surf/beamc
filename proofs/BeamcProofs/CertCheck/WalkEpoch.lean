@@ -141,14 +141,14 @@ theorem applyGc_epoch (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {st stF 
 
 /-- `finish_barrier`'s write loop keeps the epoch. -/
 theorem finishBarrierLoop2_epoch {ws : alloc.vec.Vec opt_verify.seg.Write}
-    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {ok1 ok2 : Bool}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {ok1 : Bool}
     {j : Std.Usize}
-    (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st', ok2)) :
+    (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st')) :
     st'.epoch = st.epoch := by
   unfold certcheck_mach.finish_barrier_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.2.1.epoch = st.epoch)
-    (fun y => y.2.1.epoch = st.epoch) ?_ ?_ _ _ rfl h
-  · rintro ⟨a, s, o, k⟩ x' hp step
+    (fun y => y.2.epoch = st.epoch) ?_ ?_ _ _ rfl h
+  · rintro ⟨a, s, k⟩ x' hp step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
     rw [ite_eq_iff] at step
@@ -158,25 +158,20 @@ theorem finishBarrierLoop2_epoch {ws : alloc.vec.Vec opt_verify.seg.Write}
       · peel_bind step as w
         peel_bind step as ⟨a1, v⟩
         change (Std.bind _ _) = _ at step
-        peel_bind step as ⟨s1, o2⟩ with hm
+        peel_bind step as s1 with hm
         peel_bind step as j1
         ok_inj step; subst step
         have g : s1.epoch = s.epoch := by
           split at hm
-          · peel_bind hm as s2 with hs2
-            ok_inj hm
-            obtain ⟨rfl, -⟩ := hm
-            exact regSet_epoch hs2
-          · ok_inj hm
-            obtain ⟨rfl, -⟩ := hm
+          · exact regSet_epoch hm
+          · ok_inj hm; subst hm
             rfl
-          · ok_inj hm
-            obtain ⟨rfl, -⟩ := hm
+          · ok_inj hm; subst hm
             rfl
         exact g.trans hp
       · simp at step
     · simp at step
-  · rintro ⟨a, s, o, k⟩ y hp step
+  · rintro ⟨a, s, k⟩ y hp step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
     rw [ite_eq_iff] at step
@@ -262,8 +257,9 @@ theorem finishBarrier_epoch (R : BeamcProofs.SsaSym.W.Reads)
           exact absurd e.1 (by simp)
         · change (Std.bind _ _) = _ at h
           peel_bind h as st2 with hne
+          peel_bind h as cm
           peel_bind h as v
-          peel_bind h as ⟨ar2, st3, ok2⟩ with hl
+          peel_bind h as ⟨ar2, st3⟩ with hl
           peel_bind h as v1
           ok_inj h
           obtain ⟨-, -, rfl, -⟩ := h

@@ -181,11 +181,11 @@ theorem entryAbiCtx_of {X : CutCtx World} {target : BeamcCore.Opt.Target}
     (hn : X.entry.length = nparams.val)
     (hfit : nparams.val ≤ (BeamcProofs.CertCheck.CutArgLoc.regArgs target).length + 16)
     (harch : X.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs target)
-    (hlit : X.link.literal = (programLink p t).literal) :
+    (hlit : X.link.literal = (programLink p t).literal) (raw : BeamcProofs.SsaSym.Ext.RawFlow X.f) :
     EntryAbiCtx X BeamcProofs.Sim.F0.AbiWitness.abiReal := by
   obtain ⟨b0, hh, -⟩ := BeamcProofs.Opt.FullPassSound.Gvn.verified_entry ver
   have hps := hentry b0 hh
-  refine ⟨⟨b0, ?_, hps⟩, ?_, argLocsCut_of_cut_abi habi hn hfit harch, ?_, ?_, ?_⟩
+  refine ⟨⟨b0, ?_, hps⟩, ?_, argLocsCut_of_cut_abi habi hn hfit harch, ?_, ?_, ?_, ?_⟩
   · cases hb : X.f.blocks.val with
     | nil => rw [hb] at hh; cases hh
     | cons a l =>
@@ -198,6 +198,9 @@ theorem entryAbiCtx_of {X : CutCtx World} {target : BeamcCore.Opt.Target}
       (BeamcProofs.Opt.FullPassSound.Gvn.verified_entry_nodup ver fits hh)
   · rw [(BeamcProofs.CertCheck.CutArgLoc.cut_abi_arg_locs habi hfit).1, hn]
   · exact BeamcProofs.Opt.FullPassSound.Gvn.verified_unique_destinations ver fits
+  · intro p' hp'
+    rw [← hps] at hp'
+    exact raw.entry b0 (by rw [← List.head?_eq_getElem?]; exact hh) p' hp'
   · intro n x hx
     rw [hlit] at hx
     exact programLink_literal_termShape p t n x hx

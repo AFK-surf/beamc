@@ -221,7 +221,7 @@ theorem startRun_homes {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt
     ∃ homes ar1, certcheck_mach.csr_home_nodes ar0 (alloc.vec.Vec.deref abi.csr_slots) =
       ok (homes, ar1) ∧ st.csr_homes = homes := by
   obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l0, bf0,
-    -, -, hch, ⟨alive0, arA, -, hloop⟩, hheapRd, -, hst, -⟩ := h
+    -, -, hch, ⟨alive0, arA, -, _, -, hloop⟩, hheapRd, -, hst, -⟩ := h
   refine ⟨homes, ar1, hch, ?_⟩
   have e1 : st1.csr_homes = homes := pathLoop0_homes hloop
   have e2 : st2.csr_homes = st1.csr_homes := by

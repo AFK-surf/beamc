@@ -101,9 +101,11 @@ theorem step_rt_arith {sym : beamc_core.mach.RtSym} {k : U32}
     obtain ⟨nt, r, hnt, hrow, -, -, -, -, hres⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok hrc
     have hbr : b = r.barrier := by
       rcases hres with ⟨_, _, -, -, -, ⟨-, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
-        ⟨-, -, _, _, _, _, -, -, hp, -⟩⟩ | ⟨-, -, ha⟩
+        ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨-, -, ha⟩
       · exact bar_op_eq ho
-      · cases BeamcProofs.SsaSym.Ext.prim_row_ok_none hp
+      · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
+        rw [bar_op_eq ho] at hb
+        exact absurd hb (by unfold IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; decide)
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
           BeamcProofs.RouteB.E2.arith_call_ok ha
         exact bar_op_eq ho
