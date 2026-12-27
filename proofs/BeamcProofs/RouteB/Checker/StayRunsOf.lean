@@ -347,7 +347,8 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
         rw [e] at held
         have hm := Q.homes_grow ho (Zn := Zn) fa1 Q.tab eC npin
         exact ⟨homes_at coh held hm, fun _ => regHome_grow hm⟩
-    exact entry_inline S x86 cs rfl hereI h7 next sat (by rw [x86]; exact key.1) key.2 stack ent
+    exact entry_inline S x86 cs rfl hereI h7 next sat (by rw [x86]; exact key.1)
+      (fun h r hr => homeCsr_nc (by rw [← x86]; exact sat) h next hr (key.2 h r hr)) stack ent
   · -- a branch to a cold stub
     obtain ⟨sb, Bs⟩ := GcStubSite.stub_handed sT I (F.fwd ci hs) hk ho
     have here' : ∀ m, k.1 ≤ m → m ≤ k'.1 → RunHere P dep (R.T.st m) := fun m _ h => here m h

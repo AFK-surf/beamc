@@ -1468,7 +1468,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       runtime.send s.proc.world s.proc.pid dest msg = (outcome, w₁) ∧
       match outcome with
       | .returned _ => tr = [.evSend s.proc.pid dest msg] ∧ s'.m.regs arch.retReg = arch.arg s.m 2
-      | .raised e => tr = [] ∧ s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
+      | .raised e => tr = [] ∧ s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e ∧ e.stacktrace = .nil
   | .prim, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     ((prog.primOf (arch.arg s.m 1).toNat = some primGetException ∧ arch.arg s.m 2 = 0 ∧
@@ -2148,8 +2148,8 @@ def entryOf : Callee → Option RtEntry
   -- R-RT-BifAdd/Sub: `+` and `-` on any two terms; admitted on the cut route (ARITH-CALL-RUN).
   | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, true⟩
   | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, true⟩
-  -- The send and receive rows (Front C #1704; R-RT-SEND, R-RT-MAILBOX): not admitted (CUT-UNADMITTED-ROWS).
-  | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld ||| fpMailbox, false, excFields, false, false, false⟩
+  -- The send row (Front C #1704; R-RT-SEND) and the receive rows (R-RT-MAILBOX), which are not admitted (CUT-UNADMITTED-ROWS).
+  | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld, false, excFields, false, false, true⟩
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩
   | .thunk .recvNext => some ⟨.thunk .recvNext, .rtRecv, fpMailbox, false, [], false, false, false⟩
   | .rt .RecvRemove => some ⟨.rt .RecvRemove, .rtRecv, fpMailbox, false, [], false, false, false⟩
@@ -2256,7 +2256,7 @@ theorem entryOf_mem {c : Callee} {e : RtEntry} (h : entryOf c = some e) :
   · simp [entryOf] at h; subst h; simp [rtEntries, entryOf]
 
 /-- Every admitted entry's footprint is within the certified one (a row in the model before it is
-admitted, the receive rows' `fpMailbox` and `Send`'s `fpWorld ||| fpMailbox`, need not be), and a `Spec` kind does not suspend
+admitted, the receive rows' `fpMailbox`, need not be), and a `Spec` kind does not suspend
 (Fable, v2.1). Not in the headline closure (`abiTable` reads only `rowOf` / `entryOf`): a check of
 the table, not part of the statement. -/
 theorem rtEntries_ok : ∀ e ∈ rtEntries, (e.admitted = true → e.footprint &&& certifiedFootprint = e.footprint) ∧

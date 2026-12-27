@@ -546,8 +546,8 @@ pub(crate) struct RtEntry {
     /// A pending exit may leave through `exit_helper` on return.
     pub(crate) may_exit: bool,
     /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
-    /// in the model before it is admitted: `ApplyFun`. `GcAlloc`, `MakeFun`, `Prim`, `ApplyMfa`, `BifCmp`, `BifAdd` and
-    /// `BifSub` are called on the cut route only (the strict certificate has no row for them).
+    /// in the model before it is admitted: `ApplyFun`. `GcAlloc`, `MakeFun`, `Prim`, `ApplyMfa`, `BifCmp`, `BifAdd`,
+    /// `BifSub` and `Send` are called on the cut route only (the strict certificate has no row for them).
     /// `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
     /// and its Lean row lemma (`Sim/F0/TailBifDirect.lean`); `GrowStack` since `STACK-EXIT` closed.
     pub(crate) admitted: bool,
@@ -667,17 +667,18 @@ pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
         args: 2, results: 1, result: RtResult::PrimDispatch, writes_heap: true, fail_sentinel: None, barrier: BAR_PRIM },
     // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
     // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
-    // `CallRt Send` (R-RT-SEND, Front C #1704; not admitted). Source: `exports.rs:1940-1952`
+    //
+    // `CallRt Send` (R-RT-SEND, Front C #1704). Source: `exports.rs:1940-1952`
     // `send_impl` (`os_thunk!`): `reds_left -= 1`, `scheduler::send(Some(p), dest, msg, false)`,
-    // `badarg` through `fail` (CTX_EXC) on a bad destination. Footprint world and mailbox, as RC's
-    // classification (`data/rc-rt-rows` `erlang:send/2`): a message to `self()` lands in the
-    // caller's own queue. collects false (the message is copied into the receiver, the caller's
+    // `badarg` through `fail` (CTX_EXC) on a bad destination. Footprint world: a message to
+    // `self()` goes on the caller's inbound queue, which is the world's, and into its mailbox only by a
+    // later fetch. collects false (the message is copied into the receiver, the caller's
     // heap is not allocated), suspends false (no trap / wait in `send_impl`; native targets and
     // WASI, where `port::port_message` drops `from`, `port.rs:2005-2011`: on the bare wasm reactor a
     // busy host port suspends the sender, `enqueue_command` -> `host_queue::send_host`), may_exit
     // false (no pending exit is read), fetch_local true (it does not read the inbound queue).
-    RtEntry { key: NativeThunk::Send, kind: RtKind::RtSend, footprint: FP_WORLD | FP_MAILBOX,
-        collects: false, ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false,
+    RtEntry { key: NativeThunk::Send, kind: RtKind::RtSend, footprint: FP_WORLD,
+        collects: false, ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true,
         fetch_local: true,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
     RtEntry { key: NativeThunk::RecvPeek, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
