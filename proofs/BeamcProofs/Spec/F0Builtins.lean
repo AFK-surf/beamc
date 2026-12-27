@@ -46,9 +46,9 @@ sources). The checked values are the builtin columns of `ADMITTED`
 An entry must also keep the exit signal its caller has fetched
 (`Runtime.ArrivalsOk.bifKeepsExit`, `SCOPE-LANDING-PENDING`): its code writes no `pending_exit`,
 sets no heap limit (`max_heap_size`; what a collection over one writes is not in
-`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for every entry: from
-the fifth batch on, each batch says so where it is listed below; the 18 entries before it were checked
-at `main` `63289423c` (Front C and Fable 12-25, #2379), native build: the entry function of each, all non-test
+`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 70 entries: the
+two of the fifth batch and those of the sixth to the twelfth where they are listed below,
+the other 18 at `main` `63289423c` (Front C and Fable 12-25, #2379), native build: the entry function of each, all non-test
 code that sets `Process.pending_exit` (`kill_with`, `stack_exhausted`, `Proc::exit`,
 `MaxHeap::allow_collection`) and the callers of `fetch_signals`; no entry function calls one. Not
 followed to the end: the `load` callbacks of the built-in NIF libraries (`load_nif/2`), the inside
@@ -245,7 +245,6 @@ or `fetch_signals`, writes `Process.max_heap` or asks to be suspended; nor does 
 `bignum.rs`, `heap.rs`, `term.rs`, `dist.rs` or `proc_dict.rs`, which they call, name any of the first four.
 Not admitted: `erlang:system_info/1` (some keys go through the mailbox: it needs argument rows), `erlang:raise/3` (beamrt
 drops the stack trace given; `docs/OTP29_CONFORMANCE.md`).
-Not admitted: `ets:delete/2` (rt-rows suspends trap).
 Seventh batch (exceptions, `atom_to_list/1`, exact equality; lead 12-25): builtins that #2384's check of
 direct calls refuses, calls in any position. None puts a signal in its caller's queue or reads it, and none
 reads or writes the world. Probe evidence: `sfrows.erl` `bif_direct_rows7/0`; answers against OTP 29.1.2:
@@ -324,6 +323,52 @@ heap limit or calls `fetch_signals`.
 * `erlang:list_to_binary/1` (`b_list_to_binary`): the bytes of a nested list of bytes and binaries; `badarg` on anything else. What it has
   written so far is outside the heap; the result, if long, is a binary counted by references, which the process owns.
 Evidence: the same three tests of `rt_calls`; `sfrows.erl` `bif_direct_rows9/0`; `oracle_world`.
+Tenth batch (terms, a subtraction, the keys of an ETS table, new tables and references; lead 12-26). None yields, fetches signals, puts
+one in its caller's queue, writes `pending_exit` or sets a heap limit (read at the head of the ninth batch, native build). Answers against
+OTP 29.1.2: `oracle_world`. Probe evidence: `sfrows.erl` `bif_direct_rows10/0`.
+* `erlang:list_to_atom/1` (`b_list_to_atom`, `atom::try_intern`): the atom of that name, made if there is none; `badarg` on what is no
+  list of characters, `system_limit` on a name of more than 255. The atom table only grows and gives a name the same atom each time.
+* `erlang:is_atom/1` (`b_is_atom`): a boolean, never raised. `erlang:byte_size/1` (`b_byte_size`): the bytes of a bitstring, a part of one
+  counted as a whole; `badarg` on another term. They read a word, or the header of the argument.
+* `erlang:'-'/1`, `erlang:'-'/2` (`neg`, `sub`): of small integers, large ones and floats; `badarith` on another term and on a float that
+  is not finite, `system_limit` on an integer wider than the widest. They do not yield, however wide the operands are.
+* `byte_size/1` and `'-'/2` are of the pure tables (`pureBif`, `pureArith`, `Spec/PureBif.lean`), as the sixth batch's bitwise
+  operations: `Runtime.bifStep` gives the model's answer, no oracle is asked and the world stays, so their rows hold of beamrt only if
+  it answers just that (`TCB-ORACLE`). `is_atom/1` and `'-'/1` are not: the oracle answers them.
+* `erlang:float_to_list/1` (`bif_apps::float_to_list`): the 20 digits after the point in a list; `badarg` on what is no float.
+* `erts_internal:binary_to_integer/2` (`binary_to_integer_small`): the integer of a few digits, or an atom in its place: `badarg` on what is
+  no number in that base, `big` on more digits than it does itself (then `erlang.erl` goes on). It never raises.
+* `ets:first/1`, `ets:next/2` (`ets_first`, `ets_next`): a copy of a key, or `'$end_of_table'`; `badarg` for no table, one the caller may
+  not read, and in a table that is not ordered for a key that is not there. The key is copied under the table's lock.
+* `ets:delete/2`, `ets:delete_object/2` (`ets_delete`, `ets_delete_object`): `true`, with the objects under the key, or those equal to the one
+  given, out of the table; `badarg` for no table and one the caller may not write. What was in them goes with them: nothing on the
+  heap of a process points into a table, readers hold copies. `ets:delete/1` is another function (`ets_delete_table`, it yields
+  part-way through a large table) and is not admitted.
+* `ets:new/2` (`ets_new`): a table of the caller's, by its name or a new reference; `badarg` on unknown options and on a name in use. The table goes
+  when its owner ends (`finalize`), which no fetched signal does by itself.
+* `erlang:make_ref/0` (`b_make_ref`): a reference no other has, from the one counter; never raised.
+Of these, the tables, the atom table and the counter are the world; taking the caller's signals first changes none of them
+(`Spec/FetchCommute.lean`): a table changes by a call of some process, not by a signal its owner takes.
+Not admitted: `erlang:put/2`, `erlang:erase/0,1`: the contract of a collecting call keeps every entry of the caller's dictionary at its place
+(`Sim/MachEv.lean`, `Relocated`, `WordsKeep`), which these do not (`proofs/scoreboard/TCB_UNTESTED.jsonl`).
+Evidence: `rt_calls::tests` `builtins_answer_through_the_thunks` and the `COMMUTE` cases.
+Eleventh batch (six more that yield part-way, by the rule of the eighth and ninth; lead 12-26): `rem/2`, `iolist_to_binary/1`,
+`integer_to_list/2`, `maps:keys/1`, `maps:from_list/1` and `lists:keysearch/3`. What is said of the ninth
+batch holds of them: the state is in `Process.trap`, they yield through nothing else, and none reads or writes the world or the signal
+queue, writes `Process.pending_exit`, sets a heap limit or calls `fetch_signals`.
+* `erlang:'rem'/2` (`b_rem`; `bignum::arithmetic`): as `'div'/2`; `badarith` on what is no integer and on 0. It is of the pure table
+  (`pureBif`), as `'div'/2` is: `Runtime.bifStep` gives the model's answer (`TCB-ORACLE`).
+* `erlang:iolist_to_binary/1` (`b_iolist_to_binary`): as `list_to_binary/1`, but for a binary, which is itself the answer.
+* `erlang:integer_to_list/2` (`b_integer_to_list`): as `integer_to_list/1` in a base of 2 to 36; `badarg` on another base.
+* `maps:keys/1` (`b_maps_keys`): the keys in the order the map holds them; `{badmap, X}` on what is no map. That order is a matter of the
+  term on the heap, not of the map's value: equal maps built in two ways may give two orders (more than 32 keys, one of them a literal of
+  the module), and OTP's order is another one (`docs/OTP29_CONFORMANCE.md`). So its answer is the oracle's at each call, as what
+  `erlang:display/1` prints of a map is, and no model function of the value; a collection keeps the order.
+* `maps:from_list/1` (`b_maps_from_list`): the map of a list of pairs, a key's last value; `badarg` on anything else. Large ones are
+  built as `maps:merge/2` builds them.
+* `lists:keysearch/3` (`b_keysearch`): `{value, Tuple}` for what `b_keyfind` finds, else `false`; its yields are `b_keyfind`'s.
+Not admitted: `unicode:characters_to_list/2`: in UTF-16 and UTF-32 the rest it answers beside an error is nested in another way than OTP's.
+Evidence: the same three tests of `rt_calls`; `sfrows.erl` `bif_direct_rows11/0`; `oracle_world`.
 Port family (family 11; lead ruling 12-17 12:08 (a), RC): **audited, not admitted.** `hello`'s OTP boot
 makes 13 port calls (hello88, measured 12-16): `erlang:open_port/2` ×2, `erts_internal:port_control/3`
 ×7, `erts_internal:port_command/3` ×1, `erlang:port_close/1` ×1, `erlang:port_set_data/2` ×1,
@@ -413,7 +458,13 @@ def f0Builtins : List (String × String × Nat) :=
     ("erlang", "length", 1), ("erlang", "integer_to_list", 1),
     ("erlang", "--", 2), ("erlang", "bsl", 2), ("erlang", "bsr", 2), ("erlang", "div", 2),
     ("maps", "merge", 2), ("lists", "keymember", 3), ("erlang", "binary_to_list", 1),
-    ("erlang", "list_to_binary", 1), ("erlang", "hd", 1), ("erlang", "self", 0)]
+    ("erlang", "list_to_binary", 1), ("erlang", "hd", 1), ("erlang", "self", 0),
+    ("erlang", "list_to_atom", 1), ("erlang", "is_atom", 1), ("erlang", "byte_size", 1), ("erlang", "-", 1),
+    ("erlang", "-", 2), ("erlang", "float_to_list", 1), ("erts_internal", "binary_to_integer", 2),
+    ("ets", "first", 1), ("ets", "next", 2), ("ets", "delete", 2), ("ets", "delete_object", 2), ("ets", "new", 2),
+    ("erlang", "make_ref", 0),
+    ("erlang", "rem", 2), ("erlang", "iolist_to_binary", 1), ("erlang", "integer_to_list", 2),
+    ("maps", "keys", 1), ("maps", "from_list", 1), ("lists", "keysearch", 3)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where
