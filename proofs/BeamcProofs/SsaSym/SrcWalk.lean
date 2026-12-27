@@ -3288,6 +3288,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
             | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
             | (split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩))
         obtain ⟨rfl, rfl⟩ := hps2
+        dsimp only at h7b
         rw [if_neg (by decide)] at h7b
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7b
         bindv h7b as b5 with hb5
@@ -3328,7 +3329,8 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4
           exact ⟨hb4.1.symm, hb4.2.1.symm⟩
         obtain ⟨rfl, rfl⟩ := hps2
-        rw [if_pos rfl] at h7b
+        dsimp only at h7b
+        rw [ite_eq_left rfl] at h7b
         bindv h7b as i2 with hi2
         bad_if (alloc.vec.Vec.len r != i2) as hlr in h7b
         bindv h7b as s5 with hs5
@@ -3391,6 +3393,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
             | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
             | (split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩))
         obtain ⟨rfl, rfl⟩ := hps2
+        dsimp only at h7b
         rw [if_neg (by decide)] at h7b
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7b
         bindv h7b as b5 with hb5
@@ -3431,7 +3434,8 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4
           exact ⟨hb4.1.symm, hb4.2.1.symm⟩
         obtain ⟨rfl, rfl⟩ := hps2
-        rw [if_pos rfl] at h7b
+        dsimp only at h7b
+        rw [ite_eq_left rfl] at h7b
         bindv h7b as i2 with hi2
         bad_if (alloc.vec.Vec.len r != i2) as hlr in h7b
         bindv h7b as s5 with hs5
@@ -4881,12 +4885,9 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
         cases b
         · simp only [Bool.false_eq_true, ↓reduceIte]
         · simp only [↓reduceIte, core.option.Option.is_some]
-          have hmatch : (match op with
-            | BeamcCore.Opt.ssa.PrimOp.MapGetElements => ok true
-            | _ => ok false) = ok false := by
-            cases op <;> first | exact absurd rfl hop | rfl
-          rw [hmatch]
-          simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
+          cases op <;> first
+            | exact absurd rfl hop
+            | simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
     | none =>
       left
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
@@ -6310,8 +6311,9 @@ theorem recipe_effectExits {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List 
     cases op <;> cases o <;> simp only [recipe, extRecipe, baseRecipe] at h
     all_goals first
       | (cases h; done)
+      | (exact ⟨dvec, avec, rfl⟩)
       | (split at h <;> first | exact ⟨dvec, avec, rfl⟩ | cases h)
-      | ((repeat' split at h) <;> cases h)
+      | ((repeat' split at h) <;> first | exact ⟨dvec, avec, rfl⟩ | cases h)
   all_goals first
     | (simp [recipe] at h; done)
     | (simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all)
