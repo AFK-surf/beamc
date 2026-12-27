@@ -79,7 +79,7 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
   have R := ((X.inv ci hci).lp j c hC).2
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1
-  obtain ⟨a, i2, hl, hle, hret, blk, m, d, w, hm1, hm2, hm⟩ := block_of F (F.jump _ l (.inr ⟨_, o2⟩)) hb
+  obtain ⟨a, i2, hl, hle, hret, blk, once, m, d, w, hm1, hm2, hm⟩ := block_of F (F.jump _ l (.inr ⟨_, o2⟩)) hb
   have h2 := (List.getElem?_eq_some_iff.mp hret).1
   have hlen := foldPcs_length (c.pos.val + 1) a i2 hle
   have hi : m - a + 2 < (foldPcs (c.pos.val + 1) a i2).length := by omega
@@ -87,7 +87,7 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     simp only [foldPcs, List.getElem_cons_succ, List.getElem_map, List.getElem_range]
     omega
   exact ⟨_, foldPcs (c.pos.val + 1) a i2, by omega, code,
-    propCode_fold o1 F.cret (.inr rfl) o2 hl (fun k' h' => F.uniq l _ _ h' hl) hle blk hret, rfl,
+    propCode_fold o1 F.cret (.inr rfl) o2 hl (fun k' h' => F.uniq l _ _ h' hl) hle blk hret once, rfl,
     ⟨m - a + 2, hi, Nat.zero_le _, d, w, by rw [e]; exact hm⟩, _, _, o1, rfl⟩
 
 /-! ## The export table -/
