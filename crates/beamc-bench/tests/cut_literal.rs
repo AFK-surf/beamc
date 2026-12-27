@@ -1,5 +1,6 @@
 //! A literal's address on the cut route (`CUT_LITERAL_LEA`): compiled functions that take one are
-//! accepted, and refused once the literal holds an exported fun or is not the source's.
+//! accepted (including an exported fun of arity below 256), and refused once the literal holds an
+//! exported fun of arity 256 or more, a native record, or is not the source's.
 use beamc_bench::headline::{selected_program, Selected};
 use beamc_core::certcheck::CC_END;
 use beamc_core::certcheck_mach::{check_program_cut, CUT_LITERAL_LEA};
@@ -46,12 +47,23 @@ fn a_covered_literals_address_is_accepted() {
         assert_eq!(literal_leas(&s.mach.functions[id(&s, name)]).len(), 1, "{name}");
     }
     assert_eq!(check_program_cut(&s.low, T, &s.mach, &c), (c.len(), VALID));
-    // The same code is refused once the tuple of `t` holds an exported fun.
+    // An exported fun of arity below 256 is accepted; arity 256 or more and a native record are
+    // refused.
     let t = id(&s, "t");
     let lit = literal_leas(&s.mach.functions[t])[0] as usize;
     let LitNode::Tuple(ids) = &s.low.literals[lit] else { panic!("{:?}", s.low.literals[lit]) };
     let child = ids[0] as usize;
     s.low.literals[child] = LitNode::ExternalFun { mod_atom: 0, fun_atom: 0, arity: 0 };
+    assert_eq!(check_program_cut(&s.low, T, &s.mach, &c), (c.len(), VALID));
+    s.low.literals[child] = LitNode::ExternalFun { mod_atom: 0, fun_atom: 0, arity: 256 };
+    assert_eq!(check_program_cut(&s.low, T, &s.mach, &c), (t, CUT_LITERAL_LEA));
+    s.low.literals[child] = LitNode::NativeRecord {
+        mod_atom: 0,
+        name_atom: 0,
+        exported: false,
+        field_atoms: vec![],
+        values: vec![],
+    };
     assert_eq!(check_program_cut(&s.low, T, &s.mach, &c), (t, CUT_LITERAL_LEA));
 }
 
