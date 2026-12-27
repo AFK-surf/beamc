@@ -707,7 +707,9 @@ theorem edge_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
         BeamcProofs.SsaSym.Ext.src_term_left ht hsb hleft_t
       obtain ⟨bart, hbt, hpt, -⟩ := pair_barrier_pairs hpb_t
       obtain ⟨_, _, hps3_eq⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb_t
-      refine ⟨by simp only; have := hpR.1; omega, fun idx hidx => ?_⟩
+      obtain ⟨_, hh_t⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb_t
+      have hstep3 : ps3.step.val = psR.step.val := congrArg (·.2.val) hh_t
+      refine ⟨by simp only; rw [hb_inc, hp_inc, hpR.1], fun idx hidx => ?_⟩
       simp only at hidx ⊢
       by_cases hlt_idx : idx < psR.next_pair.val
       · obtain ⟨q, b, hq, hb, hqb, hm⟩ := hpR.2 idx hlt_idx
@@ -716,8 +718,10 @@ theorem edge_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
         subst hidx_eq
         refine ⟨(bart.step, psR.step), bart, hpt, ?_, rfl, fun b' k' sb' ds pa tf hsr _ _ => ?_⟩
         · rw [hps3_eq]; simpa [hpR.1] using hbt
-        · have := src_row_at_term c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
-            (by rw [hN]; simp [width]; omega) (by omega) hsr
+        · subst hN
+          have := src_row_at_term c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
+            (by show psR.step.val = ps.step.val + sb.instrs.val.length; omega)
+            (by have := st3.hBounds; omega) hsr
           cases this
 
 open BeamcProofs.CertCheck.CutWalk BeamcProofs.CertCheck.BarStepOnce in
@@ -819,7 +823,7 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
     obtain ⟨_, _, hbarS, hbarP, -⟩ := tgt_bar_pend R0 gcG ht_copy hs hpc hsg sf ct hi hte fa2.2.2.1 pre2
     rw [hbarP] at hb_cur
     have ebar_def := Option.some.inj hb_cur
-    rw [← ebar_def] at hbarS
+    rw [ebar_def] at hbarS
     -- bars are strictly increasing in step
     obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ := tgt_rest R0 ht_copy hy hs
     obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep runT hw
