@@ -3,6 +3,7 @@ import BeamcProofs.Top.FunIndexTable
 import BeamcProofs.Top.LiftFunTEntry
 import BeamcProofs.Top.FunTablesDecoded
 import BeamcProofs.Top.LiftAtomMap
+import BeamcProofs.Sim.BeamToSsa.LiftNarrowRows
 
 /-! # REFERENCE-MAKEFUN: every lifted `MakeFun` row is accepted under the plan's FunT index table
 
@@ -174,7 +175,8 @@ theorem callsMade_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : Bea
     have := (DecodeProj.first_untabled_module_ok ht tge k hk).1
     rwa [(List.getElem?_eq_some_iff.mp atModule).2] at this
   -- the instruction's shape
-  obtain ⟨i', dst, l', argsEq, _⟩ := (Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).makeFun op
+  obtain ⟨i', dst, l', argsEq, _⟩ :=
+    (Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).makeFun op
   rw [argsEq] at at0 at2
   simp only [List.getElem?_cons_zero, Option.some.injEq] at at0
   subst at0
@@ -249,7 +251,7 @@ theorem makeFunsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : 
     ⟨⟨BitVec.ofNat _ i⟩, by
       simp only [UScalar.val]; rw [BitVec.toNat_ofNat]
       exact Nat.mod_eq_of_lt (by have := core.functions.property; have := (List.getElem?_eq_some_iff.mp atI).1; scalar_tac)⟩
-  obtain ⟨_, _, run, _⟩ :=
+  obtain ⟨lits, _, run, _⟩ :=
     (LiftProgram.lift_program_functions_rows lifted).2 index f (by rw [indexVal]; exact atI)
   obtain ⟨infoF, _, mcF, infoFAt, _, mcFAt, _, _, _⟩ := LiftFunction.lift_function_metadata run
   obtain ⟨modules, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
@@ -265,6 +267,50 @@ theorem makeFunsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : 
       exact callsMade_of_narrow lifts prepares decoded narrow atModule mcFAt rfl rfl) run
   have emit := (rows b bMember).1 _ inside
   simp only [LiftF0Compact.F0Emit] at emit
+  exact emit f d free rfl
+
+/-- Handler-tolerant **REFERENCE-MAKEFUN**: uses `LiftNarrowRows.lift_function_direct`, with no
+`admitted_not_push` / `admitted_not_handler` / `f0Function_of_ranges` premise. -/
+theorem makeFunsLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
+      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
+    MakeFunsLinked core (some (funIndexOf plan)) := by
+  intro f member b bMember d id free inside
+  obtain ⟨i, atI⟩ := List.getElem?_of_mem member
+  obtain ⟨plan', prepared, _, lifted, _⟩ := LiftProgram.lift_program_tables lifts
+  obtain rfl : plan = plan' := by
+    have h := prepares.symm.trans prepared
+    exact Std.core.result.Result.Ok.inj (Result.ok_injective h)
+  obtain ⟨index, indexVal⟩ : ∃ index : Usize, index.val = i :=
+    ⟨⟨BitVec.ofNat _ i⟩, by
+      simp only [UScalar.val]; rw [BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by have := core.functions.property; have := (List.getElem?_eq_some_iff.mp atI).1; scalar_tac)⟩
+  obtain ⟨lits, _, run, _⟩ :=
+    (LiftProgram.lift_program_functions_rows lifted).2 index f (by rw [indexVal]; exact atI)
+  obtain ⟨infoF, _, mcF, infoFAt, _, mcFAt, _, _, _⟩ := LiftFunction.lift_function_metadata run
+  obtain ⟨modules, _, _, _⟩ := Narrow.check_narrow_ok narrow
+  have rows := LiftNarrowRows.lift_function_direct (direct := fun _ _ => True) (made := MadeRef core plan)
+    (fun info m mc atInfo atModule atMc => by
+      rw [infoFAt] at atInfo
+      obtain rfl := Option.some.inj atInfo
+      rw [mcFAt] at atMc
+      obtain rfl := Option.some.inj atMc
+      have cm := callsMade_of_narrow lifts prepares decoded narrow atModule mcFAt
+        (input := ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mcF, alloc.vec.Vec.deref lits⟩) rfl rfl
+      refine ⟨cm.1, cm.2.1, fun ins insMem op => ⟨fun x at2 => ?_, cm.2.2 ins insMem op⟩⟩
+      have mMem := List.mem_of_getElem? atModule
+      obtain ⟨_, _, l, hshape, _⟩ :=
+        (Narrow.narrow_instr_true ((modules m mMem).1 ins insMem)).makeFun op
+      rw [hshape] at at2
+      simp at at2
+      exact ⟨l, at2.symm⟩)
+    run
+  have emit := (rows b bMember).1 _ inside
+  simp only [LiftNarrowCall.DirectRow] at emit
   exact emit f d free rfl
 
 end BeamcProofs.Top.LiftHopGeneric
