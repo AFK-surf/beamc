@@ -3148,10 +3148,15 @@ private theorem instr_sym_map_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunc
   obtain ⟨b1, hb1, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
   cases b1
   · simp only [Bool.false_eq_true, ↓reduceIte] at hq
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at hq
+    simp only [core.option.Option.is_some, ↓reduceIte] at hq
+    obtain ⟨r', hr', hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
     have e1 := Result.ok_injective hq
     simp only [Prod.mk.injEq] at e1
     rw [← e1.1] at hx
-    simp [BeamcCore.CertCheck.ssa_sym.ssa.other] at hx
+    simp only [BeamcCore.CertCheck.ssa_sym.ssa.other, Result.ok.injEq] at hr'
+    rw [← hr'] at hx
+    simp at hx
   · simp only [↓reduceIte] at hq
     obtain ⟨v, -, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
     have e1 := Result.ok_injective hq
@@ -3389,8 +3394,9 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
             | some tt => rw [hx0] at hh; cases Result.ok_injective hh; rfl
           have h0 : r.val[0]? = some i3 := by
             obtain ⟨lt0, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi3
-            rw [← hget]; exact List.getElem?_eq_getElem lt0
-          have he : e = handler := instr_sym_map_exit hq (by rw [← es.2.2.1]; exact hx')
+            rw [List.getElem?_eq_getElem (by simpa using lt0)]
+            exact congrArg some hget
+          have he : e = handler := instr_sym_map_exit hq (by rw [es.2.2.1]; exact hx')
           subst he
           rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inl hk), hx', key, r, ar3, ps2, work2, ps3,
@@ -3498,8 +3504,9 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
             | some tt => rw [hx0] at hh; cases Result.ok_injective hh; rfl
           have h0 : r.val[0]? = some i3 := by
             obtain ⟨lt0, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi3
-            rw [← hget]; exact List.getElem?_eq_getElem lt0
-          have he : e = handler := instr_sym_map_exit hq (by rw [← es.2.2.1]; exact hx')
+            rw [List.getElem?_eq_getElem (by simpa using lt0)]
+            exact congrArg some hget
+          have he : e = handler := instr_sym_map_exit hq (by rw [es.2.2.1]; exact hx')
           subst he
           rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inr hk), hx', key, r, ar3, ps2, work2, ps3,
@@ -4954,8 +4961,8 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
   case Send dst dest msg reds => exact absurd rfl (ne [dst])
   case MakeFun dst callee free => exact absurd rfl (ne [dst])
   all_goals first
-    | exact .inl (by intro _ hk; simp [BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key] at hk)
     | exact .inr rfl
+    | (exact .inl (by intro _ hk; simp [BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key] at hk); done)
     | exact absurd rfl nu
 
 /-- A `Next` row that pairs no barrier has no barrier key, or is an `Add` / `Sub`. -/
@@ -6348,7 +6355,9 @@ theorem recipe_effectExits {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List 
   case Prim dvec op avec o =>
     cases op <;> cases o <;> simp only [recipe, extRecipe, baseRecipe] at h
     case MapGetElements.some =>
-      split at h <;> first | (exact ⟨dvec, avec, rfl⟩) | (cases h; done)
+      split at h
+      · exact ⟨dvec, avec, rfl⟩
+      · cases h
     all_goals first
       | (cases h; done)
       | ((repeat' split at h) <;> first | (cases h; done) | (exact ⟨dvec, avec, rfl⟩))
