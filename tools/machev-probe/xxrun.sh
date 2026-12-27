@@ -37,7 +37,7 @@ python3 "$here/globals.py" "$out/sfxx.exe" "$out/globals.json" "$out/atoms.bin"
 python3 "$here/exporttab.py" "$out/sfxx.exe" "$out/globals.json" "$out/atoms.bin" | tee "$out/exporttab.txt" || {
   rc=$?; echo "::error title=MachEv row check::exporttab.py (sfxx): $(tail -1 "$out/exporttab.txt")"; exit "$rc"; }
 python3 "$here/sm-extract.py" "$out/sfxx.exe" "$out/sm.bin" > /dev/null
-python3 "$here/funtab-extract.py" "$out/sfxx.exe" "$out/funtab.json"
+python3 "$here/funtab-extract.py" "$out/sfxx.exe" "$out/funtab.json" --packed
 "$target/release/sm-dump" "$out/sm.bin" > "$out/sm.json"
 (cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_GLOBALS="$out/globals.json" PROBE_STACK=4096 PROBE_DECODE_LIMIT=${PROBE_DECODE_LIMIT:-450000} \
   timeout 7200 gdb -q -batch -x "$here/probe.py" --args "$out/sfxx.exe" > "$out/gdb.log" 2>&1)
@@ -46,6 +46,11 @@ status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" \
   --atoms "$out/atoms.bin" --globals "$out/globals.json" --funtab "$out/funtab.json" --packed-args > "$out/check.txt" || status=$?
 cat "$out/check.txt"
+# C16 / C17 decide the descriptor against the image's local fun table: not read is a probe failure
+if grep -q "funidx-undecided" "$out/check.txt"; then
+  echo "::error title=MachEv row check::C16 / C17 funidx-undecided (sfxx): the image's local fun table was not read (funtab.json)"
+  exit 2
+fi
 # C17 / C26 decide `exportOf = none` with the image's export table: not read is a probe failure
 if grep -q "no export table: exportOf = none undecided" "$out/check.txt"; then
   echo "::error title=MachEv row check::C26 read no export table (globals.py, beamc_export_table)"; exit 2
