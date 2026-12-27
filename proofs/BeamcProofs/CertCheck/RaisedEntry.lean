@@ -311,8 +311,8 @@ theorem pair_results_bif {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
     simp
   · peel_bind h as defs
     peel_bind h as b2
-    dsimp only at h
-    peel_bind h as ⟨ar1, seen1, vs, dup⟩
+    peel_bind h as ⟨ar1, vs⟩
+    peel_bind h as ⟨ar2, seen1, vs1, dup⟩
     split at h <;> (rw [← Result.ok_injective h]; simp)
 
 set_option maxHeartbeats 2000000 in
