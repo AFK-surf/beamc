@@ -395,7 +395,7 @@ theorem invBody_silent {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     exact ⟨h2.epoch, h2.mem, h2.view, h2.sees, h2.live, h2.known.1.keep pre terms hkeep kept, h2.known.2⟩
   refine ⟨Zn, vn, npin', hco2, hzi', ⟨hpc.1.trans ((hop Zn).ctxAddr hr').symm, hpc.2.1, sm,
       hpc.2.2.2.1.keep kept pre, hpc.2.2.2.2.keep pre moved he hkeep ((hop Zn).prem hr').choose_spec.2.2.2⟩, hpp.keep pre
-      (fun x _ => hkeep x), ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
+      (fun x _ _ => hkeep x), ⟨pf Zn (hop Zn) hr' hco.1 hfr.1,
       by rw [he]; exact hfr.2.mono pre⟩,
     ?_, (hop Zn).tgt pin hr' htp⟩
   rw [hep]
