@@ -46,9 +46,9 @@ sources). The checked values are the builtin columns of `ADMITTED`
 An entry must also keep the exit signal its caller has fetched
 (`Runtime.ArrivalsOk.bifKeepsExit`, `SCOPE-LANDING-PENDING`): its code writes no `pending_exit`,
 sets no heap limit (`max_heap_size`; what a collection over one writes is not in
-`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 35 entries: the
-two of the fifth batch, the eight of the sixth and the seven of the seventh where they are listed below,
-the other 18 at `main` `63289423c` (Front C and Fable 12-25, #2379), native build: the entry function of each, all non-test
+`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for every entry: from
+the fifth batch on, each batch says so where it is listed below; the 18 entries before it were checked
+at `main` `63289423c` (Front C and Fable 12-25, #2379), native build: the entry function of each, all non-test
 code that sets `Process.pending_exit` (`kill_with`, `stack_exhausted`, `Proc::exit`,
 `MaxHeap::allow_collection`) and the callers of `fetch_signals`; no entry function calls one. Not
 followed to the end: the `load` callbacks of the built-in NIF libraries (`load_nif/2`), the inside
@@ -276,7 +276,7 @@ allocates for `error/2,3`'s trace and for the frame of `atom_to_list/1`'s `badar
 `fetch_signals`, writes `Process.max_heap` or asks to be suspended.
 Eighth batch (builtins that yield part-way; lead 12-25): `++/2`, `lists:member/2`, `lists:reverse/2`,
 `lists:keyfind/3`, `length/1` and `integer_to_list/1` give up the processor on a long list or a large integer
-(`Err(EXC_TRAP)`, reason `Y_YIELD`) and go on where they stopped: the only rows with `suspends = true`. **The rule for such
+(`Err(EXC_TRAP)`, reason `Y_YIELD`) and go on where they stopped: the first rows with `suspends = true`. **The rule for such
 a row**: the builtin's answer and its exception depend on its arguments alone (`footprint = 0`), it reads and writes no
 world and no signal queue. So what other processes do while it is out changes nothing in it: the call is one
 `Runtime.bifStep`, and what the scheduler fetches meanwhile is the row's own `Runtime.Fetches`, as at a `Yield`. Read
