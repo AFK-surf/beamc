@@ -93,7 +93,7 @@ theorem _root_.BeamcProofs.CertCheck.Walk.CohAtP.congrReads {a : Arena × MState
   have h0 := hc.hm
   exact ⟨hc.pv, hc.fv,
     ⟨fun r x h => (hr r x h).trans (h0.regs r x h), fun h => by rw [hf]; exact h0.flags h,
-      by rw [hm]; exact h0.mem, h0.facts⟩,
+      by rw [hm]; exact h0.mem, h0.facts, h0.view⟩,
     hc.noOvf, hc.small, hc.mem8, hc.region⟩
 
 /-- **From the reads with SP / `ctx` put back to the machine's own**: a state that holds no node in

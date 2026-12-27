@@ -221,7 +221,8 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
       ((∃ k, A.nodes.val[t.val]? = some (.Fresh k)) ∨ L t.val) ∧ ∀ e ∈ st.tags.val, e.1 ≠ t)
     (hold : ∀ E ρ φ, Coh Zn R A st E ρ φ → P E → ∀ e ∈ st2.mem.val, R'.mem.read64 (ρ e.1.val) = ρ e.2.2.val)
     (zs : Zn'.stack = Zn.stack) (zc : Zn'.ctx = Zn.ctx) (zh : ∀ a w, Zn.heap a w → Zn'.heap a w)
-    (env : ∀ E, P E → P' { E with view := hv', epoch := st2.epoch.val, live := fun i => E.live i ∨ L i }) :
+    (env : ∀ E, P E → E.view.Le hv →
+      P' { E with view := hv', epoch := st2.epoch.val, live := fun i => E.live i ∨ L i }) :
     CohAtP P' Zn' R' hv' cm ma vn pin lits (A, st2) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   have heldM := hold E ρ φ hc hp
@@ -290,6 +291,6 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
         · exact new _ h
     · exact absurd fl hne
   exact ⟨sia.1, sia.2.1, sia.2.2, lb, _, ρ, φ, hc', opq, cov, lt, fun p hp => (ll p hp).monoL hl,
-    BeamcProofs.Sim.HeapView.Le.refl _, ci.congr rfl rfl rfl rfl, ecm, ema, evn, pn, env E hp⟩
+    BeamcProofs.Sim.HeapView.Le.refl _, ci.congr rfl rfl rfl rfl, ecm, ema, evn, pn, env E hp vw⟩
 
 end BeamcProofs.CertCheck.BarNcState
