@@ -26,7 +26,7 @@ open BeamcProofs.CertCheck.SegprodGcStub (GoesOnAt falls_to_true stub_at_spec Sc
 open BeamcProofs.RouteB.Checker.AbsorbedOf (TableOf)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns
-open BeamcProofs.RouteB.Checker.CutUnwind (PropCode PropOp)
+open BeamcProofs.RouteB.Checker.CutUnwind (RunCode IsWin)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow
 open BeamcProofs.RouteB.Checker.ResolverTgt (resolver_prop tail_prop)
@@ -109,11 +109,11 @@ theorem call_falls {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
 
 /-- **A propagation code goes to no cold stub**: the stub scan comes to its `Ret` before any runtime call. -/
 theorem noStub_of_code {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {p : mach_verify.segprod.Prod}
-    {mf : BeamcCore.Mach.mach.PhysMachFunction} {pcs : List Nat} (hc : PropCode arch prog g mf.ops.val pcs)
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {pcs : List Nat} (hc : RunCode arch prog g mf.ops.val pcs)
     (lp : LP mf p.label_pos) (below : LabelsBelow mf) {j : Nat} (hj : j < pcs.length) {cond : beamc_core.mach.Cond}
     {l : U32} (hop : mf.ops.val[pcs[j]]? = some (.Jcc cond l)) {sb : mach_verify.segprod.Stub}
     (hst : mach_verify.segprod.stub_at p mf l = ok (some sb)) : False := by
-  obtain ⟨-, steps, ⟨last, hl, hret⟩, -⟩ := hc
+  obtain ⟨-, steps, ⟨last, hl, hret⟩, -⟩ := id hc
   -- the last op is the `Ret`
   have lt : ∀ k (hk : k < pcs.length), mf.ops.val[pcs[k]]? ≠ some .Ret → k + 1 < pcs.length := by
     intro k hk h
@@ -127,7 +127,7 @@ theorem noStub_of_code {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {p : 
   have hj1 := lt j hj (by rw [hop]; simp)
   -- the `Jcc`'s target
   obtain ⟨hla, huq⟩ : LabelAt mf.ops.val l pcs[j + 1] ∧ ∀ k', LabelAt mf.ops.val l k' → k' = pcs[j + 1] := by
-    have h := steps j hj1
+    have h := (steps j hj1).std fun op e hw => (by rw [hop] at e; cases e; exact hw)
     generalize pcs[j + 1] = q at h
     cases h with
     | jcc h1 h2 h3 =>
@@ -145,21 +145,32 @@ theorem noStub_of_code {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {p : 
     rw [LabelAt, hl', UScalar.eq_of_val_eq h3]
   have hla' : mf.ops.val[pcs[j + 1]]? = some (.Label l) := hla
   have hj2 := lt (j + 1) hj1 (by rw [hla']; simp)
+  -- past the `Jcc` there is no op of a window
+  have nw : ∀ m (hm : m < pcs.length), j + 1 ≤ m → ∀ op, mf.ops.val[pcs[m]]? = some op → ¬ IsWin op := by
+    intro m
+    induction m with
+    | zero => exact fun _ h => absurd h (by omega)
+    | succ m ih =>
+      intro hm hle
+      rcases Nat.lt_or_ge j m with h | h
+      · exact hc.next_std hm (ih (by omega) h)
+      · obtain rfl : m = j := by omega
+        exact fun op e hw => by rw [hla'] at e; cases e; exact hw
   -- the scan stays on the code, before its call
-  have inv : sc.back = opt_verify.seg.NONE ∧ sc.called = false ∧ ∃ m, ∃ hm : m < pcs.length, sc.i.val = pcs[m] := by
+  have inv : sc.back = opt_verify.seg.NONE ∧ sc.called = false ∧ ∃ m, ∃ hm : m < pcs.length, j + 1 ≤ m ∧ sc.i.val = pcs[m] := by
     clear hb
     induction run with
     | refl =>
-      refine ⟨rfl, rfl, j + 2, hj2, ?_⟩
+      refine ⟨rfl, rfl, j + 2, hj2, by omega, ?_⟩
       have h1 := BeamcProofs.Ssa.add1_ok _ _ hi0
-      have h := steps (j + 1) hj2
+      have h := (steps (j + 1) hj2).std (nw (j + 1) hj1 (Nat.le_refl _))
       show i0.val = _
       generalize pcs[j + 1 + 1] = q at h
       cases h with
       | label _ => omega
       | cmp h1 _ _ | jcc h1 _ _ | jmp h1 _ _ | movNV h1 _ _ | frameExit h1 _ _ => rw [hla'] at h1; cases h1
     | @tail s1 s2 _ st ih =>
-      obtain ⟨hb1, hc1, m, hm, him⟩ := ih
+      obtain ⟨hb1, hc1, m, hm, hjm, him⟩ := ih
       obtain ⟨-, op, hop1, hs⟩ := st
       rw [him] at hop1
       have hnr : mf.ops.val[pcs[m]]? ≠ some .Ret := by
@@ -168,8 +179,8 @@ theorem noStub_of_code {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {p : 
         cases e
         exact hs
       have hm1 := lt m hm hnr
-      have h := steps m hm1
-      refine (show _ ∧ _ ∧ s2.i.val = pcs[m + 1] from ?_).imp_right fun h => ⟨h.1, m + 1, hm1, h.2⟩
+      have h := (steps m hm1).std (nw m hm hjm)
+      refine (show _ ∧ _ ∧ s2.i.val = pcs[m + 1] from ?_).imp_right fun h => ⟨h.1, m + 1, hm1, by omega, h.2⟩
       generalize pcs[m + 1] = q at h
       cases h with
       | label h1 =>

@@ -52,13 +52,13 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
 section Rel
 variable {L j : Nat} {σs : State World} {σt σt' : MachEv.State World} {tr : Trace}
 
-/-- **A step of the code is a `PropOp`**, in the same function. -/
+/-- **A step of the code is a `RunOp`**, in the same function. -/
 theorem code_step (hj : j + 1 < L) (hu : unwW P mabi L j σs σt)
     (hs : MachEvStep P.arch mabi P.prog P.tbl P.runtime σt tr σt') :
     ∃ ops, P.prog.funcs[σt.func]? = some ops ∧ σt'.func = σt.func ∧
-      PropOp P.arch P.prog σt.func ops σt.m.pc σt'.m.pc := by
+      RunOp P.arch P.prog σt.func ops σt.m.pc σt'.m.pc := by
   obtain ⟨_, ops, pcs, hjl, -, hlen, hops, hpc, hpcj, -, -, hflg, -⟩ := hu
-  have hpo := hpc.2.1 j (by omega)
+  have hpo := hpc.steps j (by omega)
   rw [← hpcj] at hpo hflg
   generalize pcs[j + 1] = p1 at hpo
   have hopAt : ∀ op, ops[σt.m.pc]? = some op → P.prog.opAt σt.func σt.m.pc = some op := by
@@ -66,6 +66,24 @@ theorem code_step (hj : j + 1 < L) (hu : unwW P mabi L j σs σt)
     simp [MachEv.Prog.opAt, hops, h]
   refine ⟨ops, hops, ?_⟩
   suffices h : σt'.func = σt.func ∧ σt'.m.pc = p1 by rw [h.2]; exact ⟨h.1, hpo⟩
+  rcases hpo with hpo | ⟨op, hop, hw, rfl⟩
+  swap
+  · cases hw with
+    | check _ =>
+      obtain ⟨-, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
+      rw [hops] at hf2; cases hf2
+      have hm' := ms_cmpRI hm hop; subst hm'
+      exact ⟨rfl, by simp [MState.adv, MState.setFlags]⟩
+    | move =>
+      obtain ⟨-, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
+      rw [hops] at hf2; cases hf2
+      have hm' := ms_movRR hm hop; subst hm'
+      exact ⟨rfl, by simp [MState.adv, MState.set]⟩
+    | load =>
+      obtain ⟨-, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
+      rw [hops] at hf2; cases hf2
+      have hm' := ms_load hm hop; subst hm'
+      exact ⟨rfl, by simp [MState.adv, MState.load64, MState.set]⟩
   cases hpo with
   | cmp hop _ _ =>
     obtain ⟨-, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
@@ -75,7 +93,7 @@ theorem code_step (hj : j + 1 < L) (hu : unwW P mabi L j σs σt)
   | jcc hop _ huniq =>
     obtain ⟨-, ops2, m', hf2, hm, rfl⟩ := localOp_step hs (hopAt _ hop) trivial
     rw [hops] at hf2; cases hf2
-    have hfl := hflg _ hop
+    obtain ⟨w, hfl⟩ := hflg _ hop
     rcases ms_jcc hm hop with ⟨_, k', hk', rfl⟩ | ⟨hc, _⟩
     · exact ⟨rfl, huniq k' hk'⟩
     · simp [MState.condition, hfl, cmpCond] at hc
@@ -128,7 +146,8 @@ theorem code_taken (hu : unwW P mabi L j σs σt) {l : U32} (hop : opOf P σt = 
   have h : ops[pcs[j]]? = some (.Jcc .Eq l) := by
     rw [← hpcj]
     simpa [opOf, MachEv.Prog.opAt, hops] using hop
-  simp [MState.condition, hflg l h, cmpCond]
+  obtain ⟨w, hw⟩ := hflg l h
+  simp [MState.condition, hw, cmpCond]
 
 /-- **The code goes to no cold stub.** -/
 theorem code_noStub (hW : ProducerOf P) (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
@@ -199,12 +218,12 @@ theorem code_next {L j k : Nat} {σs : State World} (hL : L ∈ P.ulens) (hin : 
   have h := ((unwStep_of P mabi hP hA L j σs _ _ _ hL (by omega) (by rw [hP]; exact hu) (R.T.step k hin)).1 hj).2.1
   rwa [hP] at h
 
-/-- Step `m` of the run is a `PropOp`. -/
+/-- Step `m` of the run is a `RunOp`. -/
 def PropAt (P : WProg World) (st : Nat → MachEv.State World) (m : Nat) : Prop :=
   ∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
-    PropOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc
+    RunOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc
 
-/-- **The run through the code**: `m` steps on, the relation is at step `j + m` and every step was a `PropOp`. -/
+/-- **The run through the code**: `m` steps on, the relation is at step `j + m` and every step was a `RunOp`. -/
 theorem run_code {i L j k : Nat} {σs : State World} (hL : L ∈ P.ulens)
     (mid : ∀ m, i < m → m < k → PropAt P R.T.st m) (hu : unwW P mabi L j σs (R.T.st k)) :
     ∀ m, j + m < L → InLen R.T.len (k + m) → unwW P mabi L (j + m) σs (R.T.st (k + m)) ∧

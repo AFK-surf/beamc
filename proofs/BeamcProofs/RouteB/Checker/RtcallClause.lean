@@ -244,10 +244,14 @@ structure Landed (R : WRun P mabi) (g : Nat) (k k' : Nat × Nat) : Prop where
   prop : ¬ Raising P R.T.st k'.1
   window : ¬ InWindow P R.T.st k'.1
 
-/-- No op of a propagation code calls the runtime. -/
+/-- No op the target unwinds through calls the runtime. -/
 theorem propOp_notCall {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {ops : List beamc_core.mach.MachOp}
-    {pc pc' : Nat} (h : PropOp arch prog g ops pc pc') {op : beamc_core.mach.MachOp} (hop : ops[pc]? = some op) :
+    {pc pc' : Nat} (h : RunOp arch prog g ops pc pc') {op : beamc_core.mach.MachOp} (hop : ops[pc]? = some op) :
     (∀ s n, op ≠ .CallRt s n) ∧ (∀ n, op ≠ .GrowStack n) ∧ ∀ f n, op ≠ .CallFunc f n := by
+  rcases h with h | ⟨op', h, hw, -⟩
+  swap
+  · obtain rfl : op = op' := Option.some.inj (hop.symm.trans h)
+    exact ⟨by rintro _ _ rfl; cases hw, by rintro _ rfl; cases hw, by rintro _ _ rfl; cases hw⟩
   cases h with
   | cmp h _ _ => rw [hop] at h; cases h; exact ⟨nofun, nofun, nofun⟩
   | jcc h _ _ => rw [hop] at h; cases h; exact ⟨nofun, nofun, nofun⟩
@@ -385,6 +389,21 @@ structure ResolverSite (P : WProg World) (mabi : MachEv.Abi) (s : MachEv.State W
   fold : ¬ StepAt P s.func (s.m.pc + 2)
   raised : ∀ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal → CutUnwindEntry.RowRaises P mabi (P.tbl.row cal) σ1 s
 
+/-- **The runtime's addition or subtraction at `s` that raised** (ARITH-CALL-RUN): the code after it is its window, the
+folded check and the propagation block; the check reads the call's answer. -/
+structure ArithSite (P : WProg World) (mabi : MachEv.Abi) (s : MachEv.State World) (σ1 : State World) : Prop where
+  at_ : AtArith P s
+  row : ∃ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal ∧ ¬ CutWhole.ResolverCallee cal ∧
+    (P.tbl.row cal).resumes = .next ∧ CutUnwindEntry.RowThrows P mabi (P.tbl.row cal) σ1 s
+  prop : ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧
+    P.prog.funcs[s.func]? = some ops ∧ RunCode P.arch P.prog s.func ops pcs ∧ pcs[0]? = some (s.m.pc + 1) ∧
+    (∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l)) ∧
+    ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue
+  quiet : s.proc.pendingExit = none
+  callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
+  /-- the exception leaves the frame -/
+  remote : ¬ LocalCheck P s.func s.m.pc
+
 /-- **What a runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. -/
 inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g c k0 : Nat) (π' : Nat → Nat) (i : Nat)
@@ -396,6 +415,7 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   | bif (site : BifSite P s ev σ1)
   | resolver (site : ResolverSite P mabi s σ1)
+  | arith (site : ArithSite P mabi s σ1)
 
 /-! ## The clause -/
 
@@ -453,7 +473,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   obtain ⟨σ1, tr1, run, er, stop, pk, -⟩ := call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI
   have O := out ci y cl σ1 tr1 A he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
   rw [e4, e5] at run
-  rcases O with ⟨land, eC', runs, ent'⟩ | site | site
+  rcases O with ⟨land, eC', runs, ent'⟩ | site | site | site
   · -- the call returned
     have nx := (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
@@ -489,5 +509,14 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.resolver_arm (Stack := Stack) hP hA hRB hE hW CL h0 hz thunk
       T hg hop he (br he) hfg a rfl site.at_ pa.len pa.code pa.block pa.first pa.quiet pa.callers keep lp below hcmp
       himm hload site.fold hz0 site.raised)))
+  · -- the runtime's addition or subtraction raised
+    obtain ⟨cal, hcal, nres, next, throws⟩ := site.row
+    obtain ⟨ops, pcs, len, code, block, first, hj0, hc0⟩ := site.prop
+    have hcal' : P.tbl.calleeAt P.prog g cl.pos.val = some cal := by
+      have h : P.tbl.calleeAt P.prog (R.T.st k.1).func cl.pos.val = some cal := hcal
+      rwa [hfg] at h
+    exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.arith_arm (Stack := Stack) hP hA hRB hE CL h0 hz thunk Sh T
+      hg hop he (br he) A.pos A.call hcal' nres rfl len code block first site.quiet site.callers keep next site.at_ hj0
+      hc0 site.remote hz0 throws)))
 
 end BeamcProofs.RouteB.Checker.RtcallClause

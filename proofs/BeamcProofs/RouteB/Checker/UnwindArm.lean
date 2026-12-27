@@ -6,7 +6,8 @@ import BeamcProofs.RouteB.Checker.UnwindLand
 
 * `raise_arm`: `StepW`'s `.raise` clause, at a hop from the boundary whose walk is at the `CallRt Raise`;
 * `bif_arm`: the raising case of its `.rtcall` clause, at a builtin's call;
-* `resolver_arm`: the same at a resolver that raised (RAISE-RESOLVER), a call's or a tail call's.
+* `resolver_arm`: the same at a resolver that raised (RAISE-RESOLVER), a call's or a tail call's;
+* `arith_arm`: the same at the runtime's addition or subtraction (ARITH-CALL-RUN).
 
 `RowStep.op_step` gives the machine step the hop ends with, `UnwindLand` the contract after it. The premises speak
 of `s`, the machine at the call: the boundary's state with the pc at the call's op; and of `σs`, the source at the row
@@ -116,6 +117,41 @@ theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
   exact ⟨h1, depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
 end Arm
+
+/-- **`StepW`'s `.rtcall` clause at the runtime's addition or subtraction that raised** (ARITH-CALL-RUN). -/
+theorem arith_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB : R.B = B P R.T.st)
+    (hE : R.E = E P R.T.st R.T.len) (cl : ∀ g, g < P.nfun → CutLabels P g)
+    (fr0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
+    (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f → P.tbl.thunkOf f.val = some .applyMfaPacked)
+    (Sh : P.Shared) {g : Nat} (T : TableOf P g) (hg : g < P.nfun)
+    {k k' : Nat × Nat} {ev : List (semM P mabi).Ev} (hhop : R.T.hop R.B R.E k ev k') (he : k.2 = R.E k.1)
+    (run : BranchRun P R.T.st k.1) {pin : EntryPin} {ci : Usize} {y : WState}
+    (ht : TgtPc (P.X g) (P.W g) pin ci (R.T.st k.1) y) {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (hc : (P.W g).C ci y.2.2.1.step.val = some c) {cal : MachEv.Callee}
+    (hcal : P.tbl.calleeAt P.prog g c.pos.val = some cal) (nres : ¬ CutWhole.ResolverCallee cal)
+    {s : MachEv.State World} (hs : s = movePc (R.T.st k.1) c.pos.val) {σs : State World}
+    {ops : List beamc_core.mach.MachOp} {pcs : List Nat} (hL : pcs.length ∈ P.ulens)
+    (hops : P.prog.funcs[s.func]? = some ops) (hpc : RunCode P.arch P.prog s.func ops pcs)
+    (h0 : pcs[0]? = some (s.m.pc + 1)) (hpend : s.proc.pendingExit = none)
+    (hfr : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row cal).resumes = .next)
+    (at_ : AtArith P s) (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
+    (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
+    (remote : ¬ LocalCheck P s.func s.m.pc) (hz0 : mabi.excClassOf 0 = none)
+    (hraised : RowThrows P mabi (P.tbl.row cal) σs s) :
+    eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
+      ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by
+  obtain ⟨i, -, rfl, rfl, hin, hsi, -, -, hr⟩ :=
+    call_step hRB fr0 hz thunk T Sh (cl g hg) hg hhop he run ht hc hcal nres
+  have hci : P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = some cal := by
+    rw [hsi]
+    show P.tbl.calleeAt P.prog (R.T.st k.1).func c.pos.val = _
+    rw [ht.1.trans (Sh g hg).2.2.2.2.2]
+    exact hcal
+  obtain rfl : s = R.T.st i := hs.trans hsi.symm
+  obtain ⟨h1, h2⟩ := arith_lands (Stack := Stack) hP hA hRB hE hin hci hL hops hpc h0 hpend hfr hk hres nres at_ hj0 hc0
+    remote hz0 hraised 0
+  exact ⟨h1, depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
 /-- **`StepW`'s `.rtcall` clause at a resolver that raised** (RAISE-RESOLVER): just after the resolver
 is a boundary by `InProp`. `a`: the walk comes to the call over absorbed ops (`TgtPc`); `fold`: the producer goes over
