@@ -165,7 +165,7 @@ theorem key_callBif {ins : BeamcCore.Opt.ssa.SsaInstr}
         obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Option.some.inj (Result.ok_injective h)
         subst e
-        simp [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at *
+        simp [certcheck_mach.path_check.B_PRIM] at *
     | none =>
       dsimp only at h
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -248,7 +248,7 @@ theorem key_makeFun {ins : BeamcCore.Opt.ssa.SsaInstr}
         obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Option.some.inj (Result.ok_injective h)
         subst e
-        simp [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at *
+        simp [certcheck_mach.path_check.B_PRIM] at *
     | none =>
       dsimp only at h
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -543,6 +543,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (notSend : op ≠ certcheck_mach.path_check.B_SEND)
+    (notMap : op = certcheck_mach.path_check.B_PRIM → imm.val[0]? ≠ some 11#u64)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
@@ -765,24 +766,65 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     · exfalso
       obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
-      have hkop : key.1 = 7#u32 := by
+      have ⟨hkop, hkimm⟩ : key.1 = 7#u32 ∧ key.2.1.val[0]? = some 11#u64 := by
         subst eins; unfold certcheck_mach.path_check.barrier_key at hkey
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp hkey
         dsimp only at h
         split at h
         · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
           split at h
-          · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          · obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
             cases o1 with
             | none => exact absurd (Result.ok_injective h) (by simp)
-            | some _ =>
+            | some imm1 =>
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              have e := Option.some.inj (Result.ok_injective h); rw [← e]
-              rfl
+              have e := Option.some.inj (Result.ok_injective h)
+              rw [← e]
+              refine ⟨by simp [certcheck_mach.path_check.B_PRIM], ?_⟩
+              unfold certcheck_mach.path_check.prim_query_key at ho1
+              obtain ⟨⟨code, k1⟩, hk1, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
+              obtain ⟨o2, -, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
+              cases o2 with
+              | none => simp at ho1
+              | some _ =>
+                have e3 := Option.some.inj (Result.ok_injective ho1)
+                subst e3
+                unfold encode.prim_key at hk1
+                obtain ⟨⟨c1, p1⟩, hser, hk1⟩ := (bind_eq_ok _ _ _).mp hk1
+                have hc1 : c1 = 11#u32 := by
+                  unfold encode.serialize_prim at hser
+                  simp only [Result.ok.injEq, Prod.mk.injEq] at hser
+                  exact hser.1.symm
+                subst hc1
+                obtain ⟨i1, hi1, hk1⟩ := (bind_eq_ok _ _ _).mp hk1
+                obtain ⟨k0, hk0, hk1⟩ := (bind_eq_ok _ _ _).mp hk1
+                obtain ⟨k2, hlp, hk1⟩ := (bind_eq_ok _ _ _).mp hk1
+                obtain ⟨_, e2⟩ := Prod.mk.inj (Result.ok_injective hk1)
+                subst e2
+                have hi1' : i1 = 11#u64 := by
+                  have := Result.ok_injective (by simpa [UScalar.cast] using hi1)
+                  simpa using this.symm
+                subst hi1'
+                have hk0' : k0.val = [11#u64] := by
+                  simpa using BeamcProofs.CertCheck.SubstMemo.vec_push_ok hk0
+                have hpre : k0.val <+: k2.val := by
+                  unfold encode.prim_key_loop at hlp
+                  exact loop_prefix _ (fun ⟨a, idx⟩ r hb => by
+                    unfold encode.prim_key_loop.body at hb
+                    split at hb
+                    · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                      obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                      obtain ⟨a', ha', hb⟩ := (bind_eq_ok _ _ _).mp hb
+                      obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                      cases Result.ok_injective hb
+                      exact BeamcProofs.CertCheck.AddSound.vec_push_prefix ha'
+                    · cases Result.ok_injective hb
+                      exact List.prefix_refl _) _ _ hlp
+                have h0 : k0.val[0]? = some 11#u64 := by simp [hk0']
+                exact BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre h0
           · exact absurd (Result.ok_injective h) (by simp)
         · exact absurd (Result.ok_injective h) (by simp)
-      rw [hbop, hkop] at *
-      exact absurd (by decide : (7#u32) = 7#u32) (by assumption)
+      exact notMap (hbop.trans hkop) (by rw [hbimm]; exact hkimm)
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
@@ -1151,7 +1193,11 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (fun e => by
       rw [e] at hopE
       unfold mach_verify.segprod.B_CALL_BIF at hopE
-      exact key_ne.2.2.1 hopE) hb hseen fa nnv lk lf stat
+      exact key_ne.2.2.1 hopE)
+    (fun e => by
+      rw [e] at hopE
+      unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM at hopE
+      exact absurd hopE (by decide)) hb hseen fa nnv lk lf stat
     small wf hreg al8 hres nn words
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, -, fin⟩ |
     ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩ | ⟨e, -⟩

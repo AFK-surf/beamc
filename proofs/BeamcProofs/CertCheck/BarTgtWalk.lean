@@ -754,7 +754,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         omega
       obtain ⟨x, hx⟩ := (retW (.reg (Classical.choose hr)) (retF (.reg (Classical.choose hr)) e.2 ht hf (Classical.choose_spec hr))).resolve_right fun hn =>
         noFresh hn.2 e.2 ht hf
-      exact ⟨_, x, by unfold barPin; rw [if_neg np, dif_pos hr], hx,
+      exact ⟨_, x, by unfold barPin; rw [if_neg np, dif_pos hr]; rfl, hx,
         (nf.fresh (tnew _ ht hf) x).keep (BeamcProofs.CertCheck.TagsWalk.tgt_event_facts R hte)⟩
     have known : ∀ E, CutEnvV X eC pin ma Zn npin y psT E →
         ViewFacts X.f Zn' (barPin ps' npin (fzOf ar ar1 ar2 st2 pin.ctx R') st2 R') ar2 st2 (heapView X.arch X.prog σt') :=
