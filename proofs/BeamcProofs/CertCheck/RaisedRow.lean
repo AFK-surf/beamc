@@ -310,86 +310,104 @@ theorem raised_ahead {c n : Nat} (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCor
   have := raised_pair_le_tail h1 c2 chE last nb h2 h r2 hk hbif
   omega
 
+private theorem mapGet_prim_query_key {imm1 : alloc.vec.Vec Std.U64}
+    (ho1 : certcheck_mach.path_check.prim_query_key .MapGetElements = ok (some imm1)) :
+    imm1.val[0]? = some 11#u64 := by
+  unfold certcheck_mach.path_check.prim_query_key at ho1
+  obtain ⟨⟨code, k1⟩, hk1, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+  obtain ⟨o2, -, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
+  cases o2 with
+  | none => simp at ho1
+  | some _ =>
+    have e3 := Option.some.inj (Result.ok_injective ho1)
+    subst e3
+    unfold encode.prim_key at hk1
+    obtain ⟨⟨c1, p1⟩, hser, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
+    have hc1 : c1 = 11#u32 := by
+      unfold encode.serialize_prim at hser
+      simp only [Result.ok.injEq, Prod.mk.injEq] at hser
+      exact hser.1.symm
+    subst hc1
+    obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
+    obtain ⟨k0, hk0, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
+    obtain ⟨k2, hlp, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
+    obtain ⟨_, e2⟩ := Prod.mk.inj (Result.ok_injective hk1)
+    subst e2
+    have hi1' : i1 = 11#u64 := by
+      have h' : UScalar.cast .U64 11#u32 = i1 := Result.ok_injective hi1
+      rw [← h']
+      apply UScalar.eq_of_val_eq
+      rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
+      rfl
+    subst hi1'
+    have hk0' : k0.val = [11#u64] := by
+      simpa using BeamcProofs.CertCheck.SubstMemo.vec_push_ok hk0
+    have hpre : k0.val <+: k2.val := by
+      unfold encode.prim_key_loop at hlp
+      exact BeamcProofs.Opt.Escape.loop_success _ (fun s => k0.val <+: s.1.val)
+        (fun r => k0.val <+: r.val)
+        (fun ⟨a, idx⟩ ⟨a', idx'⟩ hp hb => by
+          unfold encode.prim_key_loop.body at hb
+          by_cases hlt : idx < p1.len
+          · simp only [hlt, ite_true] at hb
+            obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨a1, ha1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            cases Result.ok_injective hb
+            have := BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha1
+            exact hp.trans (by rw [this]; exact List.prefix_append _ _)
+          · simp only [hlt, ite_false] at hb
+            cases Result.ok_injective hb)
+        (fun ⟨a, idx⟩ r hp hb => by
+          unfold encode.prim_key_loop.body at hb
+          by_cases hlt : idx < p1.len
+          · simp only [hlt, ite_true] at hb
+            obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
+            cases Result.ok_injective hb
+          · simp only [hlt, ite_false] at hb
+            cases Result.ok_injective hb
+            exact hp)
+        (k0, 0#usize) k2 (List.prefix_refl _) hlp
+    have h0 : k0.val[0]? = some 11#u64 := by simp [hk0']
+    exact BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre h0
+
 /-- The barrier key of a `MapGetElements` instruction has opcode `B_PRIM` and first immediate `11`. -/
 theorem mapGet_barrier_key {ds pa edge key}
     (hkey : certcheck_mach.path_check.barrier_key (.Prim ds .MapGetElements pa edge) = ok (some key)) :
     key.1 = certcheck_mach.path_check.B_PRIM ∧ key.2.1.val[0]? = some 11#u64 := by
+  have finish :
+      (do
+        let o1 ← certcheck_mach.path_check.prim_query_key .MapGetElements
+        match o1 with
+        | none => ok none
+        | some imm1 => do
+          let v ← alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone pa
+          ok (some (certcheck_mach.path_check.B_PRIM, imm1, v))) = ok (some key) →
+      key.1 = certcheck_mach.path_check.B_PRIM ∧ key.2.1.val[0]? = some 11#u64 := by
+    intro hk
+    obtain ⟨o1, ho1, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+    cases o1 with
+    | none => exact absurd (Result.ok_injective hk) (by simp)
+    | some imm1 =>
+      obtain ⟨_, -, hk⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk
+      have e := Option.some.inj (Result.ok_injective hk)
+      rw [← e]
+      exact ⟨rfl, mapGet_prim_query_key ho1⟩
   unfold certcheck_mach.path_check.barrier_key at hkey
   dsimp only at hkey
   split at hkey
   · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
     split at h
-    · obtain ⟨o1, ho1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      cases o1 with
-      | none => exact absurd (Result.ok_injective h) (by simp)
-      | some imm1 =>
-        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        have e := Option.some.inj (Result.ok_injective h)
-        rw [← e]
-        refine ⟨by simp [certcheck_mach.path_check.B_PRIM], ?_⟩
-        unfold certcheck_mach.path_check.prim_query_key at ho1
-        obtain ⟨⟨code, k1⟩, hk1, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
-        obtain ⟨o2, -, ho1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ho1
-        cases o2 with
-        | none => simp at ho1
-        | some _ =>
-          have e3 := Option.some.inj (Result.ok_injective ho1)
-          subst e3
-          unfold encode.prim_key at hk1
-          obtain ⟨⟨c1, p1⟩, hser, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
-          have hc1 : c1 = 11#u32 := by
-            unfold encode.serialize_prim at hser
-            simp only [Result.ok.injEq, Prod.mk.injEq] at hser
-            exact hser.1.symm
-          subst hc1
-          obtain ⟨i1, hi1, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
-          obtain ⟨k0, hk0, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
-          obtain ⟨k2, hlp, hk1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hk1
-          obtain ⟨_, e2⟩ := Prod.mk.inj (Result.ok_injective hk1)
-          subst e2
-          have hi1' : i1 = 11#u64 := by
-            have h' : UScalar.cast .U64 11#u32 = i1 := Result.ok_injective hi1
-            rw [← h']
-            apply UScalar.eq_of_val_eq
-            rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
-            rfl
-          subst hi1'
-          have hk0' : k0.val = [11#u64] := by
-            simpa using BeamcProofs.CertCheck.SubstMemo.vec_push_ok hk0
-          have hpre : k0.val <+: k2.val := by
-            unfold encode.prim_key_loop at hlp
-            exact BeamcProofs.Opt.Escape.loop_success _ (fun s => k0.val <+: s.1.val)
-              (fun r => k0.val <+: r.val)
-              (fun ⟨a, idx⟩ ⟨a', idx'⟩ hp hb => by
-                unfold encode.prim_key_loop.body at hb
-                by_cases hlt : idx < p1.len
-                · simp only [hlt, ite_true] at hb
-                  obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
-                  obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
-                  obtain ⟨a1, ha1, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
-                  obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
-                  cases Result.ok_injective hb
-                  have := BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha1
-                  exact hp.trans (by rw [this]; exact List.prefix_append _ _)
-                · simp only [hlt, ite_false] at hb
-                  cases Result.ok_injective hb)
-              (fun ⟨a, idx⟩ r hp hb => by
-                unfold encode.prim_key_loop.body at hb
-                by_cases hlt : idx < p1.len
-                · simp only [hlt, ite_true] at hb
-                  obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
-                  obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
-                  obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
-                  obtain ⟨_, -, hb⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hb
-                  cases Result.ok_injective hb
-                · simp only [hlt, ite_false] at hb
-                  cases Result.ok_injective hb
-                  exact hp)
-              (k0, 0#usize) k2 (List.prefix_refl _) hlp
-          have h0 : k0.val[0]? = some 11#u64 := by simp [hk0']
-          exact BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre h0
+    · exact finish h
     · exact absurd (Result.ok_injective h) (by simp)
-  · exact absurd (Result.ok_injective hkey) (by simp)
+  · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hkey
+    split at h
+    · exact finish h
+    · exact absurd (Result.ok_injective h) (by simp)
 
 /-- **A path whose row raised, at a call that returned, has lost its source** (`SRC-OFF`): `exc_decide` took the path's
 decision with the call's first literal, `SetCC(Eq, r, THE_NON_VALUE)` true, and the word `r` is pinned to is another. A
