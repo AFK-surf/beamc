@@ -3149,7 +3149,7 @@ private theorem instr_sym_map_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunc
   cases b1
   · simp only [Bool.false_eq_true, ↓reduceIte] at hq
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at hq
-    simp only [core.option.Option.is_some, ↓reduceIte] at hq
+    simp only [core.option.Option.is_some, ite_self, ↓reduceIte] at hq
     obtain ⟨r', hr', hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
     have e1 := Result.ok_injective hq
     simp only [Prod.mk.injEq] at e1
@@ -3395,8 +3395,8 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h0 : r.val[0]? = some i3 := by
             obtain ⟨lt0, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi3
             rw [List.getElem?_eq_getElem (by simpa using lt0)]
-            exact congrArg some hget
-          have he : e = handler := instr_sym_map_exit hq (by rw [es.2.2.1]; exact hx')
+            exact congrArg some hget.symm
+          have he : e = handler := instr_sym_map_exit hq hx'
           subst he
           rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inl hk), hx', key, r, ar3, ps2, work2, ps3,
@@ -3505,8 +3505,8 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h0 : r.val[0]? = some i3 := by
             obtain ⟨lt0, hget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi3
             rw [List.getElem?_eq_getElem (by simpa using lt0)]
-            exact congrArg some hget
-          have he : e = handler := instr_sym_map_exit hq (by rw [es.2.2.1]; exact hx')
+            exact congrArg some hget.symm
+          have he : e = handler := instr_sym_map_exit hq hx'
           subst he
           rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inr hk), hx', key, r, ar3, ps2, work2, ps3,
@@ -4960,6 +4960,8 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
     | some e => exact absurd rfl (nx dst e)
   case Send dst dest msg reds => exact absurd rfl (ne [dst])
   case MakeFun dst callee free => exact absurd rfl (ne [dst])
+  case CallApply dst md fn xs exc => exact absurd rfl (ne [dst])
+  case CallFun dst fn xs exc => exact absurd rfl (ne [dst])
   all_goals first
     | exact .inr rfl
     | (exact .inl (by intro _ hk; simp [BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key] at hk); done)
@@ -6356,7 +6358,7 @@ theorem recipe_effectExits {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List 
     cases op <;> cases o <;> simp only [recipe, extRecipe, baseRecipe] at h
     case MapGetElements.some =>
       split at h
-      · exact ⟨dvec, avec, rfl⟩
+      · cases h; exact ⟨dvec, avec, rfl⟩
       · cases h
     all_goals first
       | (cases h; done)
