@@ -2326,15 +2326,16 @@ def probeOk (fx : Fx) : Bool :=
       !decide (s1.val ∈ fx.arch.cArgs) && decide (s0 ≠ s1)
   | _, _, _, _, _ => false
 
-/-- `cert::STACK_GUARD`: a frame of at most this many bytes needs no stack probe (the ABI's
-`stackGuard`, `stackGuard_eq_abi`). -/
-def stackGuard : Nat := 18544
+/-- `LEAF_MAX_FRAME_NO_GROW`: a frame of at most this many bytes needs no stack probe. Below the
+ABI's `stackGuard` (`leafFrameMax_le_abi`): the runtime writes below a call's SP
+(`R-RT-STACK-LIMIT`). -/
+def leafFrameMax : Nat := 512
 
-theorem stackGuard_eq_abi : stackGuard = abiReal.stackGuard := rfl
+theorem leafFrameMax_le_abi : leafFrameMax ≤ abiReal.stackGuard := by decide
 
 /-- `entry_cert`. -/
 def entryCert (fx : Fx) : Bool :=
-  (decide (fx.frame ≤ stackGuard) && entryBody fx 0) || (probeOk fx && entryBody fx 5)
+  (decide (fx.frame ≤ leafFrameMax) && entryBody fx 0) || (probeOk fx && entryBody fx 5)
 
 theorem nodup_idx {vs : List ssa.ValId} (hn : vs.Nodup) {i j : Nat} {a : ssa.ValId}
     (hi : vs[i]? = some a) (hj : vs[j]? = some a) : i = j := by
@@ -2452,7 +2453,7 @@ theorem entryCert_of {W : Type} {thunkOf : Nat → Option ThunkKind}
   simp only [entryCert, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
   rcases h with ⟨hg, hb⟩ | ⟨hp, hb⟩
   · obtain ⟨moves, ok⟩ := entryBodyOk_of (modAtom := modAtom) (base := base) fits hentry hb
-    exact ⟨fx.ops, moves, fits.hops, .inl ⟨by rw [fits.frame]; exact hg, ok⟩⟩
+    exact ⟨fx.ops, moves, fits.hops, .inl ⟨by rw [fits.frame]; exact le_trans hg leafFrameMax_le_abi, ok⟩⟩
   · obtain ⟨moves, ok⟩ := entryBodyOk_of (modAtom := modAtom) (base := base) fits hentry hb
     exact ⟨fx.ops, moves, fits.hops, .inr ⟨probeOk_of fits hp, ok⟩⟩
 

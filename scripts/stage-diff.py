@@ -52,7 +52,7 @@ CONTROL_DIFFERS = {"cert.x86.select", "cert.x86.verify", "cert.a64.select", "pro
 # answers yes or no also refused at least once.
 ODD_SELECTS = ["key_unsigned_wide", "key_int_wide", "key_literal", "label_zero", "label_kind", "no_pair", "one_pair", "odd_items", "fail_zero", "subject_constant", "no_list", "two_operands"]
 # The programs `mutants.rs` changes for one check of the cut route each, and the code that check refuses with.
-ODD_CUTS = {"cert.x86.cut_csr_base": 60, "cert.x86.cut_jump_table": 74, "cert.x86.cut_bif_cmp_raw": 60, "cert.x86.cut_heap_check": 60, "cert.x86.cut_stub_words": 60, "cert.x86.cut_exc_key": 42}
+ODD_CUTS = {"cert.x86.cut_csr_base": 60, "cert.x86.cut_jump_table": 74, "cert.x86.cut_bif_cmp_raw": 60, "cert.x86.cut_heap_check": 60, "cert.x86.cut_stub_words": 60, "cert.x86.cut_exc_key": 42, "cert.x86.cut_leaf_frame": 74}
 # The certificates, and programs with them, `mutants::odd_certs` changes for the cut check, and the code of a refusal.
 ODD_CERTS = {"cert.x86.cert_fact": 40, "cert.x86.cert_operation": 40, "cert.x86.cert_unlisted": 43, "cert.x86.cert_div": 74, "cert.x86.cert_fmul": 74,
              "cert.x86.cert_to_float": 48, "cert.x86.cert_root_imm": 42, "cert.x86.cert_shl": 41,

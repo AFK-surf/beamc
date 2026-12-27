@@ -443,11 +443,12 @@ theorem entry_body_small {q : Usize} (h : mach_verify.cert.entry_body x q = .ok 
       · cases Result.ok_injective h
     all_goals cases Result.ok_injective h
 
-/-- The extracted stack guard is the mirror's (`CertCheck.stackGuard`): the one place the constant
-of `cert::STACK_GUARD` enters the Bridge. When the Rust constant changes, re-extraction breaks this
-lemma only, and `stackGuard` follows. -/
-theorem stack_guard_val : (mach_verify.cert.STACK_GUARD).val = stackGuard := by
-  simp [mach_verify.cert.STACK_GUARD, stackGuard]
+/-- The extracted no-probe frame bound is the mirror's (`CertCheck.leafFrameMax`): the one place
+the constant `LEAF_MAX_FRAME_NO_GROW` enters the Bridge. When the Rust constant changes,
+re-extraction breaks this lemma only, and `leafFrameMax` follows. -/
+theorem leaf_frame_max_val :
+    (UScalar.cast .U64 abi_names.native_thunk.LEAF_MAX_FRAME_NO_GROW).val = leafFrameMax := by
+  simp [abi_names.native_thunk.LEAF_MAX_FRAME_NO_GROW, leafFrameMax]
 
 /-! ## `entry_cert` -/
 
@@ -457,11 +458,12 @@ theorem entry_cert_ok (ar : ArchRel x.a arch)
     (hprobe : ∀ {p : Bool}, mach_verify.cert.probe_ok x = .ok p → p = probeOk (absFx x arch))
     {b : Bool} (h : mach_verify.cert.entry_cert x = .ok b) : b = entryCert (absFx x arch) := by
   unfold mach_verify.cert.entry_cert at h
+  simp only [lift, bind_ok] at h
   unfold entryCert
   split at h
   · rename_i hg
-    have hgv : x.frame.val ≤ stackGuard := by
-      rw [← stack_guard_val]; exact (UScalar.le_equiv _ _).mp hg
+    have hgv : x.frame.val ≤ leafFrameMax := by
+      rw [← leaf_frame_max_val]; exact (UScalar.le_equiv _ _).mp hg
     obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
     have e0 : b0 = entryBody (absFx x arch) 0 := entry_body_ok ar small hb0
     simp only [absFx_frame, hgv, decide_true, Bool.true_and]
@@ -479,9 +481,9 @@ theorem entry_cert_ok (ar : ArchRel x.a arch)
         have : p = false := by simpa using hpt
         rw [this]; rfl
   · rename_i hg
-    have hgv : ¬ x.frame.val ≤ stackGuard := by
+    have hgv : ¬ x.frame.val ≤ leafFrameMax := by
       intro q; apply hg; apply (UScalar.le_equiv _ _).mpr
-      rw [stack_guard_val]; exact q
+      rw [leaf_frame_max_val]; exact q
     simp only [absFx_frame, hgv, decide_false, Bool.false_and, Bool.false_or]
     obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
     have ep := hprobe hp

@@ -1084,11 +1084,11 @@ pub fn image(image: &CompiledProgram, seed: u64) -> CompiledProgram {
 }
 
 /// `m` changed in one place each, for one check of the cut route each. Some program of `scripts/stage-programs.txt` is refused
-/// only by that check: without it the changed program is accepted (`f0` for `csr_base` and `jump_table`,
+/// only by that check: without it the changed program is accepted (`f0` for `csr_base`, `jump_table` and `leaf_frame`,
 /// `call_exc` for `bif_cmp_raw` and `exc_key`, `oracle_world_info` for the others). The certificates of `m` still fit.
 pub fn odd_cuts(m: &PhysMachProgram) -> Vec<(&'static str, PhysMachProgram)> {
     let mut out = Vec::new();
-    for (what, change) in [("csr_base", csr_base as fn(&mut PhysMachProgram) -> Option<()>), ("jump_table", jump_table), ("bif_cmp_raw", bif_cmp_raw), ("heap_check", heap_check), ("stub_words", stub_words), ("exc_key", exc_key)] {
+    for (what, change) in [("csr_base", csr_base as fn(&mut PhysMachProgram) -> Option<()>), ("jump_table", jump_table), ("bif_cmp_raw", bif_cmp_raw), ("heap_check", heap_check), ("stub_words", stub_words), ("exc_key", exc_key), ("leaf_frame", leaf_frame)] {
         let mut p = m.clone();
         if change(&mut p).is_some() {
             out.push((what, p));
@@ -1162,6 +1162,24 @@ fn stub_words(m: &mut PhysMachProgram) -> Option<()> {
     let f = m.functions.iter_mut().find(|f| f.ops.iter().any(gc_alloc))?;
     let at = f.ops.iter().position(gc_alloc)?;
     f.ops.insert(at, MachOp::MovRR { dst: words, src: beamc_core::mach::X86_ARGS[0] });
+    Some(())
+}
+
+/// A function that calls no compiled function and does not check the stack, its frame made longer than such a function may have
+/// (R-RT-STACK-LIMIT, reason 114 of `cert::cut_shape_why`). The added words are above all it uses.
+fn leaf_frame(m: &mut PhysMachProgram) -> Option<()> {
+    let more = beamc_core::abi_names::native_thunk::LEAF_MAX_FRAME_NO_GROW;
+    let limit = beamc_core::abi::CTX_OFF_STACK_LIMIT as i32;
+    let f = m.functions.iter_mut().find(|f| {
+        f.ops.iter().any(|o| matches!(o, MachOp::FrameEnter { .. }))
+            && !f.ops.iter().any(|o| matches!(o, MachOp::CallFunc { func, .. } if (*func as usize) < 0x8000_0000) || matches!(o, MachOp::CallInd { .. }) || matches!(o, MachOp::Load { off, .. } if *off == limit))
+    })?;
+    f.frame_size += more;
+    for op in &mut f.ops {
+        if let MachOp::FrameEnter { frame } | MachOp::FrameExit { frame } = op {
+            *frame += more;
+        }
+    }
     Some(())
 }
 
