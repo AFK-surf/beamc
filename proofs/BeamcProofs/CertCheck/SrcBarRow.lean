@@ -5,6 +5,7 @@ import BeamcProofs.CertCheck.PairedDisj
 import BeamcProofs.CertCheck.PendFreeStart
 import BeamcProofs.CertCheck.ExcVn
 import BeamcProofs.CertCheck.RetWord
+import BeamcProofs.CertCheck.SrcSteps
 import BeamcProofs.SsaSym.SrcBarDenote
 
 /-!
@@ -815,7 +816,7 @@ variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt
 private theorem pair_results_send_none {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
     {bu k : Std.Usize} {lf : Bool} {sb : BeamcCore.Opt.ssa.SsaBlock}
-    {a b c : BeamcCore.Opt.ssa.ValId} {d : Std.U32}
+    {a b c : BeamcCore.Opt.ssa.ValId} {d : Bool}
     (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r)
     (hrow : certcheck_mach.path_check.src_row_at f pc ss = ok (some (bu, k, lf)))
     (hsb : f.blocks.val[bu.val]? = some sb)
@@ -829,13 +830,13 @@ private theorem pair_results_send_none {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f
   subst this
   peel_bind h as sb' with hsb'
   obtain ⟨_, hsb_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb'
-  have : sb' = sb := Option.some.inj ((by rw [hsb_eq] : f.blocks.val[bu.val]? = some sb').symm.trans hsb)
-  subst this
+  have hsb_eq' : sb' = sb := Option.some.inj ((by rw [hsb_eq] : f.blocks.val[bu.val]? = some sb').symm.trans hsb)
+  subst sb'
   peel_bind h as row with hrow'
   obtain ⟨_, hrow_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hrow'
-  have : row = .Send a b c d :=
+  have hrow_eq' : row = .Send a b c d :=
     Option.some.inj ((by rw [hrow_eq] : sb.instrs.val[k.val]? = some row).symm.trans hins)
-  subst this
+  subst row
   peel_bind h as send with hsend
   simp only [Result.ok.injEq] at hsend
   subst hsend
@@ -850,7 +851,7 @@ private theorem paired_results_not_send {ar ar' : BeamcCore.Opt.ssa_sym.sym.Aren
     ∀ e ∈ out.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (bu k : Std.Usize) (lf : Bool),
       px.pairs.val[i]? = some p ∧ e.1 = p.1 ∧
       certcheck_mach.path_check.src_row_at f pc p.2 = ok (some (bu, k, lf)) ∧
-      ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (a b c : BeamcCore.Opt.ssa.ValId) (d : Std.U32),
+      ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (a b c : BeamcCore.Opt.ssa.ValId) (d : Bool),
         f.blocks.val[bu.val]? = some sb → sb.instrs.val[k.val]? = some (.Send a b c d) → False := by
   unfold certcheck_mach.path_check.paired_results at h
   peel_bind h as seen0 with hsn
@@ -858,19 +859,19 @@ private theorem paired_results_not_send {ar ar' : BeamcCore.Opt.ssa_sym.sym.Aren
   have inv : ∀ e ∈ out1.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (bu k : Std.Usize) (lf : Bool),
       px.pairs.val[i]? = some p ∧ e.1 = p.1 ∧
       certcheck_mach.path_check.src_row_at f pc p.2 = ok (some (bu, k, lf)) ∧
-      ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (a b c : BeamcCore.Opt.ssa.ValId) (d : Std.U32),
+      ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (a b c : BeamcCore.Opt.ssa.ValId) (d : Bool),
         f.blocks.val[bu.val]? = some sb → sb.instrs.val[k.val]? = some (.Send a b c d) → False := by
     unfold certcheck_mach.path_check.paired_results_loop at hl
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun s => ∀ e ∈ s.2.1.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (bu k : Std.Usize) (lf : Bool),
         px.pairs.val[i]? = some p ∧ e.1 = p.1 ∧
         certcheck_mach.path_check.src_row_at f pc p.2 = ok (some (bu, k, lf)) ∧
-        ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (a b c : BeamcCore.Opt.ssa.ValId) (d : Std.U32),
+        ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (a b c : BeamcCore.Opt.ssa.ValId) (d : Bool),
           f.blocks.val[bu.val]? = some sb → sb.instrs.val[k.val]? = some (.Send a b c d) → False)
       (fun s => ∀ e ∈ s.2.1.val, ∃ (i : Nat) (p : Std.U32 × Std.U32) (bu k : Std.Usize) (lf : Bool),
         px.pairs.val[i]? = some p ∧ e.1 = p.1 ∧
         certcheck_mach.path_check.src_row_at f pc p.2 = ok (some (bu, k, lf)) ∧
-        ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (a b c : BeamcCore.Opt.ssa.ValId) (d : Std.U32),
+        ∀ (sb : BeamcCore.Opt.ssa.SsaBlock) (a b c : BeamcCore.Opt.ssa.ValId) (d : Bool),
           f.blocks.val[bu.val]? = some sb → sb.instrs.val[k.val]? = some (.Send a b c d) → False)
       ?_ ?_ _ _ (fun e he => by simp [alloc.vec.Vec.new] at he) hl
     · rintro ⟨a, ou, sn, k1, i⟩ x' hou step
@@ -1084,7 +1085,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     rw [← d1, List.length_map]; exact hlen
   -- the environment at the next row
   have envN : EnvDenote (absArena ar1) Es X.f X.entry ps1 σ'.frame.regs (b', k.val + 1) := by
-    rcases back with ⟨retI, pwVal, -⟩ | ⟨vs, L, vals⟩
+    rcases back with ⟨retI, pwVal⟩ | ⟨vs, L, vals⟩
     swap
     · -- `GetException`: each destination
       obtain ⟨_, _, _, eins⟩ := L.exc
@@ -1206,11 +1207,11 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       exfalso
       obtain ⟨vals, ar1, resS, nwS, prevS, hvS, l1S, g1S, -, -, -, hb1S⟩ :=
         BeamcProofs.CertCheck.AliveStep.barrier_alive gcG.2 hte
-      have hresBS : bar.results = resS := by
+      have hresBS : bar0.results = resS := by
         rw [hb1S, List.getElem?_append_right (Nat.le_refl _)] at hbar'
         simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar'
         rw [← hbar']
-      have hstepBS : bar.step = step := by
+      have hstepBS : bar0.step = step := by
         rw [hb1S, List.getElem?_append_right (Nat.le_refl _)] at hbar'
         simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar'
         rw [← hbar']
@@ -1316,7 +1317,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
               | Bad eE => exact absurd rfl (nbE eE)
         have hbarZ_eq : psE.bars = psS0.bars :=
           congrArg (·.1) (walk_cursors chE nbE).log
-        have hstep_eq : (psS0.bars.val[j']?).map (·.step) = some bar.step := by
+        have hstep_eq : (psS0.bars.val[j']?).map (·.step) = some bar0.step := by
           obtain ⟨q', b', hq', hb', hqb'⟩ := hpairE_inv j' hlt_j
           rw [hp'] at hq'; obtain rfl := Option.some.inj hq'
           rw [hbarZ_eq] at hb'
