@@ -2373,30 +2373,24 @@ theorem prim_defs_ok_map_arity {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args 
       subst hop
       rw [hr] at h
       split at h
-      · obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        have hbt : b = true := Result.ok_injective hb.symm
-        subst hbt
-        dsimp only at h
+      · simp only [Std.bind_ok, ↓reduceIte] at h
         obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have hne : b1 = false := by
           have := Result.ok_injective h
           cases b1 <;> simp_all
         subst hne
-        refine ⟨fun he => ?_, fun h' => by rcases h' with h' | h' <;> cases h'⟩
+        refine ⟨(fun he => ?_), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
         simp [core.slice.Slice.is_empty, he] at hb1
       · exact absurd (show false = true from Result.ok_injective h) (by decide)
     · have hop : op = .MapGetElements := ak.2.1 c
       subst hop
-      exact ⟨fun h' => by cases h', fun h' => by rcases h' with h' | h' <;> cases h'⟩
+      exact ⟨(fun h' => by cases h'), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
     · have hop : op = .MapPutAssoc := ak.2.2.1 c
       subst hop
       rw [hr] at h
       obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
-      · obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        have hbt : b = true := Result.ok_injective hb.symm
-        subst hbt
-        dsimp only at h
+      · simp only [Std.bind_ok, ↓reduceIte] at h
         obtain ⟨i3, hi3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have heq : i3 = 1#usize := of_decide_eq_true (Result.ok_injective h)
         have hval : i3.val = (Slice.len args).val % 2 := by
@@ -2414,10 +2408,7 @@ theorem prim_defs_ok_map_arity {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args 
       rw [hr] at h
       obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       split at h
-      · obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        have hbt : b = true := Result.ok_injective hb.symm
-        subst hbt
-        dsimp only at h
+      · simp only [Std.bind_ok, ↓reduceIte] at h
         obtain ⟨i3, hi3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have heq : i3 = 1#usize := of_decide_eq_true (Result.ok_injective h)
         have hval : i3.val = (Slice.len args).val % 2 := by
@@ -2432,10 +2423,10 @@ theorem prim_defs_ok_map_arity {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args 
       · exact absurd (show false = true from Result.ok_injective h) (by decide)
     · have hop : op = .GetException := ak.2.2.2.2.1 c
       subst hop
-      exact ⟨fun h' => by cases h', fun h' => by rcases h' with h' | h' <;> cases h'⟩
+      exact ⟨(fun h' => by cases h'), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
     · have hop : op = .ReRaise := ak.2.2.2.2.2 c
       subst hop
-      exact ⟨fun h' => by cases h', fun h' => by rcases h' with h' | h' <;> cases h'⟩
+      exact ⟨(fun h' => by cases h'), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
 
 /-- **Loop invariant of `map_prim_args_ok_loop`**: returning `true` implies every operand is `.Term`. -/
 theorem map_prim_args_ok_loop_sound (f : ssa.SsaFunction) (args : Slice ssa.ValId) (ok1 : Bool) (i : Std.Usize)
@@ -2459,7 +2450,7 @@ theorem map_prim_args_ok_loop_sound (f : ssa.SsaFunction) (args : Slice ssa.ValI
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop.body at hbody
     cases ok0 with
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, done.injEq] at hbody
+      simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at hbody
       cases hbody
     | true =>
       simp only [↓reduceIte] at hbody
@@ -2472,7 +2463,11 @@ theorem map_prim_args_ok_loop_sound (f : ssa.SsaFunction) (args : Slice ssa.ValI
         cases Result.ok_injective hbody
       · rename_i hge
         intro j hjl
-        exact hI rfl j (by simp [Slice.length] at hge; omega) hjl
+        have hge' : args.val.length ≤ i0.val := by
+          have : ¬ (i0.val < (Slice.len args).val) := hge
+          simp only [Slice.length] at this ⊢
+          omega
+        exact hI rfl j (by omega) hjl
   · rintro ⟨ok2, i3⟩ hbody
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop.body at hbody
     cases ok0 with
@@ -2498,7 +2493,7 @@ theorem map_prim_args_ok_loop_sound (f : ssa.SsaFunction) (args : Slice ssa.ValI
           obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp sp
           have eq : z = i3' := Result.ok_injective (hz.symm.trans hi3')
           subst eq; exact hzv
-        refine ⟨fun hokt j hjl hjlen => ?_, by omega⟩
+        refine ⟨fun hokt j hjl hjlen => ?_, by dsimp only; omega⟩
         subst hokt
         by_cases hje : j = i0.val
         · subst hje
@@ -2511,8 +2506,10 @@ theorem map_prim_args_ok_loop_sound (f : ssa.SsaFunction) (args : Slice ssa.ValI
           split at hok2'
           · rename_i hltf
             obtain ⟨vt, hvt, heq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hok2'
-            unfold ssa.ValType.Insts.CoreCmpPartialEqValType.eq at heq
-            have hvtt : vt = .Term := by cases vt <;> simp_all
+            rw [BeamcCore.CertCheck.ssa.ValType.Insts.CoreCmpPartialEqValType.eq] at heq
+            have hvtt : vt = .Term := by
+              have := Result.ok_injective heq
+              cases vt <;> simp_all [valTypeCode, read_discriminant]
             subst hvtt
             have hsp := alloc.vec.Vec.index_spec (core.slice.index.SliceIndexUsizeSlice ssa.ValType)
               f.val_types idx hltf
@@ -2520,7 +2517,7 @@ theorem map_prim_args_ok_loop_sound (f : ssa.SsaFunction) (args : Slice ssa.ValI
             have eq : z = vt := Result.ok_injective (hz.symm.trans hvt)
             rw [← hidxv, List.getElem?_eq_getElem (by simpa using hltf), hzv.symm, eq]
           · exact absurd (Result.ok_injective hok2') (by decide)
-        · exact hI rfl j (by omega) hjlen
+        · exact hI rfl j (by have := hi3v; omega) hjlen
       · simp only [Result.ok.injEq] at hbody
         cases hbody
 
