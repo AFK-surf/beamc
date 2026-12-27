@@ -97,7 +97,7 @@ structure CallExc (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) 
   k : Nat
   sb : BeamcCore.Opt.ssa.SsaBlock
   ins : BeamcCore.Opt.ssa.SsaInstr
-  key : Std.U32
+  key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId
   hb : X.f.blocks.val[b]? = some sb
   hk : sb.instrs.val[k]? = some ins
   hkey : certcheck_mach.path_check.barrier_key ins = ok (some key)
