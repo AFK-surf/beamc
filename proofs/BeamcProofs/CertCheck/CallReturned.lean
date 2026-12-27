@@ -250,7 +250,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
     obtain ⟨d, m, fn, xs, t, hcb⟩ := (raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais).resolve_right
       fun ⟨ds, pa, t, hpr⟩ => by
-        obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hpr hkey rfl)
+        obtain rfl := Option.some.inj (hins.symm.trans hpr)
+        obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey rfl)
         exact B.not_mapGet b' _ sb ds pa t h2.hsb hpr at2.pc
     have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
       obtain rfl := Option.some.inj (hins.symm.trans hcb)
@@ -311,13 +312,13 @@ theorem callBack_exc {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck
     CallBack X A hv' R' st2 res σ1 σ' := by
   have hlt := (List.getElem?_eq_some_iff.mp hk).1
   refine ⟨fun b' k' sb' ins' key hb' hins _ pc' => ?_, fun b' k' sb' ins' hb' hins pc' ho => ?_,
-    fun b' k' sb' ds pa t hb' hins pc' => by
+    (fun b' k' sb' ds pa t hb' hins pc' => by
       obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
       obtain rfl := Option.some.inj (hk.symm.trans hins)
       obtain ⟨_, L, -⟩ := back
       obtain ⟨_, _, _, e⟩ := L.exc
-      cases e,
+      cases e),
     fun b' sb' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')

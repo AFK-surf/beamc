@@ -528,16 +528,11 @@ theorem raised_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
     (hn : z.2.1.next_pair.val = psT.bars.val.length) :
     ∃ e ∈ psT.bar_res.val, e.1 = step := by
   obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 h
-  have ⟨key, hkey, hpb⟩ : ∃ key,
-      certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
-      ∃ r ar3 ps1 w1, certcheck_mach.path_check.pair_barrier _ X.f X.cert.paths.val[pi.val] z.2.1 key _ =
-        ok (some r, ar3, ps1, w1) := by
-    rcases tk with ⟨-, -, -, key, r, ar3, ps1, w1, -, hkey, hpb, -⟩ |
-      ⟨-, -, -, key, r, ar3, ps1, w1, -, hkey, hpb, -⟩ <;>
-      exact ⟨key, hkey, r, ar3, ps1, w1, hpb⟩
   obtain ⟨z', t', a', hstep, hl, -⟩ := id h
   obtain ⟨-, -, -, -, -, frv⟩ := raisedAt_step hstep hl
-  exact bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb (fun _ => Nat.le_of_eq frv.symm) hn
+  rcases tk with ⟨-, -, -, key, _, _, _, _, _, hkey, hpb, -⟩ |
+      ⟨-, -, -, key, _, _, _, _, _, hkey, hpb, -⟩ <;>
+    exact bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb (fun _ => Nat.le_of_eq frv.symm) hn
 
 /-! ## The term facts of a barrier with an entry -/
 
