@@ -1371,7 +1371,7 @@ theorem src_switch_edge {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
       certcheck_mach.path_check.src_val ar f ps val = ok (vsym, arv) ∧ arv.overflow = false ∧
       vsym ≠ ssa_sym.sym.NONE ∧ arT.overflow = false ∧
       certcheck_mach.path_check.has_none ea.deref = ok false ∧ ar'.overflow = false ∧
-      ((∃ (last : Std.Usize), ∃ v1 v2 i ps1 w1 (targs : Slice BeamcCore.Opt.ssa.ValId),
+      ((∃ (last : Std.Usize), ∃ v1 v2 i ps1 w1, ∃ (targs : Slice BeamcCore.Opt.ssa.ValId),
           last.val = (if a.val < cases.val.length then a.val + 1 else cases.val.length) ∧
           certcheck_mach.path_check.switch_is_tuple arv ps px ta vsym w = ok (1#u8, arT, psT, wT) ∧
           certcheck_mach.path_check.src_switch_loop arT.nodes arT.table arT.fresh arT.overflow px psT cases wT ta a
