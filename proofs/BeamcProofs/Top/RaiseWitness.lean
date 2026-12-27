@@ -350,7 +350,8 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
     RunsOwe (P D W) abiReal calleeRow σ0 s0 :=
   owes_of (rd := runData prog) (names := low.atom_table.val) accepted linked A (CutCallers.ulensOf_ok prog)
     (progStat A) ⟨Nat.le_refl _, fun i n h => (atomNames i n h).symm⟩ (bifKeys_of linked A rfl atomNames)
-    (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl atomNames (fun _ _ _ _ h => by cases h))
+    (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl atomNames (fun _ _ _ _ h => by cases h)
+      (fun _ _ h => by cases h))
     bifLink
     (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noMakeFun)
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using rtCalls h)

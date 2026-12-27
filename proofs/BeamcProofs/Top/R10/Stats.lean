@@ -144,6 +144,12 @@ theorem entries_r10 (m f a : Nat) (w : BitVec 64) (h : exportR m f a = some w) :
   have all : ∀ g < 5, linkR.funcAt (entryR g) = some g ∧ g < linkR.funcs.length ∧ linkR.nparams g ≤ 256 := by decide
   exact ⟨g, all g (by rw [← funcs_len]; exact machFuncOfExport_lt hg)⟩
 
+/-- Every address the program names a function at is that function's x-entry. -/
+theorem codes_r10 (w : BitVec 64) (g : Nat) (h : linkR.funcAt w = some g) : RunFrames.XEntry linkR w := by
+  have found : (List.range 5).find? (fun g => entryR g == w) = some g := h
+  have all : ∀ g < 5, g < linkR.funcs.length ∧ linkR.nparams g ≤ 256 := by decide
+  exact ⟨g, h, all g (List.mem_range.mp (List.mem_of_find?_eq_some found))⟩
+
 theorem atomNames_r10 : BeamcProofs.RouteB.E2.TermCmp.AtomNames (ExtCtx.ofProgram progR).names linkR := by
   refine ⟨le_refl _, fun k n hk => ?_⟩
   show n = atoms.val.getD k ""
@@ -281,7 +287,7 @@ theorem stats_of_data {k : Usize}
       code := ⟨dep, fl, code⟩
       rt := rt_of_all rt_r10
       callers := CutCallers.callersStat_of (rd := runData linkR) h L A U
-      keys := KeysOf.keys_of (rd := runData linkR) A rfl atomName_r10 entries_r10
+      keys := KeysOf.keys_of (rd := runData linkR) A rfl atomName_r10 entries_r10 codes_r10
       bifKeys := bifKeys_of (rd := runData linkR) L A rfl atomName_r10
       bifLink := fun pid => BifLinkOf.bifLink_of (rd := runData linkR) h L A U (fun _ => rfl) builtins_r10
         (f0ApplyFree_of_table (table := atoms.val) (fun _ => rfl) rfl) (fetchLocal_of_same runtimeR_same _)

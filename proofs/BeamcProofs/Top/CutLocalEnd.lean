@@ -133,7 +133,8 @@ theorem backend_local (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
         (by rw [F.runtime, F.code]; exact safe)) commute
     obtain ⟨_, _, _, cs, -, -⟩ := run
     exact guardRuns_instX86 cs certified_cutMode cutSwitch_cutMode enc.layout enc.text enc.stackMaps enc.agrees
-      enc.landing enc.progOf (CutGuardX86.xentries_inst cs certified_cutMode cutSwitch_cutMode enc) hg mb.init
+      enc.landing enc.progOf (CutGuardX86.xentries_inst cs certified_cutMode cutSwitch_cutMode enc)
+      (CutGuardX86.xentry_of_funcAt cs certified_cutMode cutSwitch_cutMode) hg mb.init
       owed.1 owed.2
   obtain ⟨s0, related, mb⟩ := start g args process native
     { entered := b.entered_isa entered

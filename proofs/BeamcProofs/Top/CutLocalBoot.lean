@@ -1,4 +1,5 @@
 import BeamcProofs.Top.CutHeapRow
+import BeamcProofs.Top.ImageLambdas
 import BeamcProofs.Top.MakeFunLinkOfImage
 
 /-!
@@ -28,58 +29,8 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (programLink programExt)
 open BeamcProofs.Top BeamcProofs.Top.General
 open BeamcProofs.Top.CutCtxOf (certCut cutFuncCert)
 open BeamcProofs.Top.CutHeapRow (BootFacts)
-open BeamcProofs.Top.Orch.LocalFuns (MachClosure)
+open BeamcProofs.Top.ImageLambdas (closure_of_lambdaCode)
 open private decodedMember from BeamcProofs.Top.ImageFuns
-
-/-- **A lambda of the object is a closure of the selected program**: function `g` of the image, of the lambda's module,
-with its arity and captures as parameters, whose FunT index in the image is the lambda's. -/
-theorem closure_of_lambdaCode {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e0 e1 : E)
-    {beam : BeamcCore.Lift.beam.BeamProgram} (m : mach.PhysMachProgram) (target : Target)
-    (img : BeamcCore.Verify.encode.CompiledProgram)
-    (h : BeamcCore.Orch.finish_checked ends e0 m target true = ok (.Ok img, e1))
-    (linked : LinkedRowsChecked beam m img) {obj : Image} (funcs : obj.funcs = (Image.ofProgram img).funcs)
-    (rows : obj.localFuns = (Image.ofProgram img).localFuns) {mod index arity n : Nat} {code : UInt64}
-    (found : obj.lambdaCode mod index arity n = some code) :
-    ∃ (g : Nat) (cf : BeamcCore.Verify.encode.CompiledFunc),
-      obj.funcs[g]? = some (code.toNat, mod, arity + n) ∧ img.funcs.val[g]? = some cf ∧
-      cf.arity.val = arity + n ∧ MachClosure m target mod g n ∧ (Image.ofProgram img).funIndexOf g = some index := by
-  obtain ⟨g, hg, hmem, hnz⟩ := ClosureLambda.lambdaCode_spec found
-  have hg' := hg
-  rw [funcs] at hg'
-  simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, List.getElem?_map,
-    Option.map_eq_some_iff, Prod.mk.injEq] at hg'
-  obtain ⟨cf, hcf, hx, -, ha⟩ := hg'
-  obtain ⟨tail, first, rowsN, hL, -, hiff, hlinked⟩ :=
-    Orch.LocalFuns.finish_checked_linked_rows ends e0 e1 m target true img h
-  obtain ⟨keys, fi, ff, -, -, hidx, -⟩ := linked
-  have hloc : (Image.ofProgram img).localFuns =
-      (rowsOf tail.val first.val rowsN.val).zip (rowIndicesOf tail.val first.val rowsN.val) := by
-    simp [Image.ofProgram, hL]
-  rw [rows] at hmem
-  -- the lambda's row, and the function the rows find by its x-entry
-  have closure : MachClosure m target mod g n := by
-    have hmem' := hmem
-    rw [hloc] at hmem'
-    obtain ⟨r, hr⟩ := List.mem_iff_getElem?.mp hmem'
-    rw [List.getElem?_zip_eq_some] at hr
-    obtain ⟨hr1, -⟩ := hr
-    simp only [rowsOf, List.getElem?_map] at hr1
-    obtain ⟨r1, hr1, e1'⟩ := Option.map_eq_some_iff.mp hr1
-    obtain ⟨hrlt, hrv1⟩ := List.getElem?_eq_some_iff.mp hr1
-    rw [List.getElem_range] at hrv1
-    subst hrv1
-    rw [List.length_range] at hrlt
-    simp only [Prod.mk.injEq] at e1'
-    obtain ⟨rx, rn, rm⟩ := e1'
-    have row := ImageFuns.tailFuns_row hrlt hcf (by rw [hx]; exact hnz) (hx.trans rx.symm)
-      (hlinked _ _ hidx r hrlt).1
-    rw [rn, rm] at row
-    exact (hiff rfl mod g n).mp row
-  obtain ⟨cf', k, hcf', hk, -, uniq⟩ := Orch.LocalFuns.closure_row_funIndex ends e0 e1 m target true img h hidx closure
-  rw [hcf] at hcf'
-  obtain rfl := Option.some.inj hcf'
-  have same := congrArg Prod.snd (uniq _ hmem hx.symm)
-  exact ⟨g, cf, hg, hcf, ha, closure, by rw [hk]; exact congrArg some same.symm⟩
 
 /-- **The function of a lambda of the object along a compile run** (see the module doc): function `g` of every stage. -/
 structure LambdaRows (st : Stages) (obj : Image) (mod index arity n : Nat) (code : UInt64) (g : Nat) : Prop where

@@ -2239,14 +2239,14 @@ fn own_frame_exit(mf: &PhysMachFunction, at: usize, sp: i64) -> bool {
 /// resolver, then the exit's reloads and the return of its result, as `TailMfa`. The resolver answers
 /// `beamc_xret` after running a builtin, whose value the jump returns; or an export's x-entry, which
 /// the jump enters in this function's place: there the source's row is the tail call itself, made at
-/// the `End`. A count of 2 or 3 is refused: only `erlang:apply/2,3` has a dynamic target of its own,
-/// a step the machine model does not have.
+/// the `End`. `erlang:apply/2,3` may be the target: the resolver unwraps it, as the source's row does, and
+/// may then answer a local fun's x-entry, entered the same way.
 fn apply_mfa_tail(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, first: &mut u32, prev: &mut u32) -> Result<Op, u16> {
     let n = match count_before(mf, pos, p.ri.args[3]) {
         Some(k) => k,
         None => return Err(ERR_CALLRT),
     };
-    if n == 2 || n == 3 || n > CTX_X_REG_COUNT as u64 {
+    if n > CTX_X_REG_COUNT as u64 {
         return Err(ERR_CALLRT);
     }
     if !tail_mfa_at(p, mf, pos) {
@@ -2276,13 +2276,13 @@ fn apply_mfa_tail(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usiz
 /// resolver for the whole call, as the packed resolver's (`call_ind` adds no step). The resolver runs a
 /// builtin itself and answers `beamc_xret`; or it answers an export's x-entry, which the `CallInd` runs.
 /// So the call collects under two safepoints, the resolver's and the `CallInd`'s: one barrier has one
-/// list of roots, so they must be the same. A count of 2 or 3 is refused, as in `apply_mfa_tail`.
+/// list of roots, so they must be the same.
 fn apply_mfa_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64) -> Result<Op, u16> {
     let n = match count_before(mf, pos, p.ri.args[3]) {
         Some(k) => k,
         None => return Err(ERR_CALLRT),
     };
-    if n == 2 || n == 3 || n > CTX_X_REG_COUNT as u64 {
+    if n > CTX_X_REG_COUNT as u64 {
         return Err(ERR_CALLRT);
     }
     if !same_safepoint(mf, call_safepoint(mf, pos), call_safepoint(mf, pos + 3)) {
@@ -4898,7 +4898,7 @@ mod tests {
     }
 
     /// `ApplyMfa` in the tail shape: one `B_TAIL_APPLY` barrier on `m`, `f` and the X registers, the
-    /// exit's reload, the return. Two or three arguments, an unknown count, another shape or another
+    /// exit's reload, the return. Past the X registers, an unknown count, another shape or another
     /// frame: refused.
     #[test]
     fn a_dynamic_tail_apply_is_one_barrier_and_the_return() {
@@ -4923,7 +4923,7 @@ mod tests {
         };
         let jump = MachOp::TailJmpInd { reg: ri.cret };
         let n = |imm| MachOp::MovRI { dst: ri.args[3], imm };
-        for k in [0u64, 1, 4, CTX_X_REG_COUNT as u64] {
+        for k in [0u64, 1, 2, 3, 4, CTX_X_REG_COUNT as u64] {
             let mut ar = Arena::new();
             let out = produce(&mut ar, &tail(n(k), 32, jump.clone()), Target::LinuxX86_64, 1, &[], &[]).unwrap();
             let seg = &out.segs[0];
@@ -4939,9 +4939,7 @@ mod tests {
                 _ => panic!("no barrier"),
             }
         }
-        for k in [2u64, 3, CTX_X_REG_COUNT as u64 + 1] {
-            assert!(matches!(run(&tail(n(k), 32, jump.clone())), Err(ERR_CALLRT)), "{}", k);
-        }
+        assert!(matches!(run(&tail(n(CTX_X_REG_COUNT as u64 + 1), 32, jump.clone())), Err(ERR_CALLRT)));
         let unknown = MachOp::Load { dst: ri.args[3], base: ri.sp, off: 0 };
         assert!(matches!(run(&tail(unknown, 32, jump.clone())), Err(ERR_CALLRT)));
         assert!(matches!(run(&tail(n(1), 32, MachOp::TailJmpInd { reg: 1 })), Err(ERR_CALLRT)));
@@ -4950,7 +4948,7 @@ mod tests {
     }
 
     /// `ApplyMfa` in the call shape: one `B_CALL_APPLY` barrier on `m`, `f` and the X registers, no step
-    /// for the checks and the `CallInd`. Two or three arguments, an unknown count, another shape, or a
+    /// for the checks and the `CallInd`. Past the X registers, an unknown count, another shape, or a
     /// `CallInd` that collects under other roots: refused.
     #[test]
     fn a_dynamic_apply_is_one_barrier() {
@@ -4977,7 +4975,7 @@ mod tests {
             mf(ops, 32, 1, alloc::vec![slot(Vec::new()), slot(Vec::new()), slot(alloc::vec![crate::abi::StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: crate::abi::GcRootKind::TaggedTerm, reg_or_slot: 8 }])])
         };
         let n = |imm| MachOp::MovRI { dst: ri.args[3], imm };
-        for k in [0u64, 1, 4, CTX_X_REG_COUNT as u64] {
+        for k in [0u64, 1, 2, 3, 4, CTX_X_REG_COUNT as u64] {
             let mut ar = Arena::new();
             let out = produce(&mut ar, &call(n(k), ri.cret, 1), Target::LinuxX86_64, 1, &[], &[]).unwrap();
             let seg = &out.segs[0];
@@ -4992,9 +4990,7 @@ mod tests {
                 _ => panic!("no barrier"),
             }
         }
-        for k in [2u64, 3, CTX_X_REG_COUNT as u64 + 1] {
-            assert!(matches!(run(&call(n(k), ri.cret, 1)), Err(ERR_CALLRT)), "{}", k);
-        }
+        assert!(matches!(run(&call(n(CTX_X_REG_COUNT as u64 + 1), ri.cret, 1)), Err(ERR_CALLRT)));
         let unknown = MachOp::Load { dst: ri.args[3], base: ri.sp, off: 0 };
         assert!(matches!(run(&call(unknown, ri.cret, 1)), Err(ERR_CALLRT)));
         assert!(matches!(run(&call(n(1), 1, 1)), Err(ERR_CALLRT)));

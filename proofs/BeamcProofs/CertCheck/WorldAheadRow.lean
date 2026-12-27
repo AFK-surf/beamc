@@ -18,7 +18,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Sim.MailboxW (MsgRepr)
 open BeamcProofs.Sim.MachEv (Arch Abi Prog AbiRow RowSat RowSem WordsKeep XExtraSep heapView ArgsRepr
-  F0BifCall resolveMfa xWord)
+  F0BifCall resolveMfa resolveUnwrapped resolveLocal xWord)
 
 variable {World : Type}
 
@@ -216,6 +216,30 @@ theorem resolveMfa_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runt
     · exact .inl h.2.1
     · exact .inl h.2.1
 
+/-- The same of the call `erlang:apply/2,3` unwraps to: its arguments are the elements of the list it was given. -/
+theorem resolveUnwrapped_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime World}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s s' : MachEv.State World} {tr : Trace} {w₁ : World}
+    {u : Unwrapped} (h : resolveUnwrapped arch abi prog runtime exportOf s tr w₁ s' u) :
+    w₁ = s.proc.world ∨ ∃ m f xs evs cost, u = .call m f xs evs cost ∧ F0BifCall prog s.proc.pid m f xs ∧
+      ∃ outcome, runtime.bifStep s.proc.world (prog.modAtom s.func) m f xs = (outcome, w₁, tr) := by
+  cases u with
+  | call m f xs evs cost =>
+    obtain ⟨-, -, h⟩ := h
+    split at h
+    · obtain ⟨outcome, adm, step, -⟩ := h
+      exact .inr ⟨m, f, xs, evs, cost, rfl, adm, outcome, step⟩
+    · split at h
+      · exact .inl h.2.1
+      · exact .inl h.2.1
+  | localFun fv m index arity caps xs evs cost =>
+    simp only [resolveUnwrapped, resolveLocal] at h
+    split at h
+    · split at h
+      · exact .inl h.2.1
+      · exact .inl h.2.1
+    · exact .inl h.2.1
+  | raise e evs cost => exact .inl h.2.1
+
 /-- **A row's own effect on the world**, `Send` and the receive rows apart: none, or one admitted builtin call.
 With `FetchLocal` for the source's answer, the second case is the machine side of `EffectAhead`'s. -/
 theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime World} {sem : RowSem}
@@ -227,8 +251,14 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
       (∃ modAtom funAtom arity, prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
         BifCalled arch prog runtime s tr w₁ (fun i => arch.arg s.m (2 + i)) modAtom funAtom arity) ∨
       -- The resolver (`ApplyMfaPacked`, `ApplyMfa`, `ApplyFun` of an export): the x registers.
-      ∃ modAtom funAtom arity, MfaNamed arch prog s modAtom funAtom arity sem ∧
-        BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom arity := by
+      (∃ modAtom funAtom arity, MfaNamed arch prog s modAtom funAtom arity sem ∧
+        BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom arity) ∨
+      -- `ApplyMfa` of `erlang:apply/2,3`: the builtin it unwraps to, on the elements of the argument list.
+      ∃ modAtom funAtom arity vals m f xs evs cost outcome, MfaNamed arch prog s modAtom funAtom arity sem ∧
+        ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => xWord abi s i)) vals ∧
+        unwrapApplyBy prog.isApply modAtom funAtom vals = .call m f xs evs cost ∧
+        F0BifCall prog s.proc.pid m f xs ∧
+        runtime.bifStep s.proc.world (prog.modAtom s.func) m f xs = (outcome, w₁, tr) := by
   cases sem with
   | yield => exact .inl h.2
   | raise => exact .inl h.2.1
@@ -247,26 +277,32 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
     | packed unpack =>
       obtain ⟨m, f, a, named, h⟩ := h
       split at h
-      · exact (resolveMfa_world h).imp id fun c => .inr ⟨m, f, a, named, c⟩
+      · exact (resolveMfa_world h).imp id fun c => .inr (.inl ⟨m, f, a, named, c⟩)
       · exact .inl h.2.1
     | terms =>
       obtain ⟨vm, vf, rm, rf, h⟩ := h
       split at h
       · split at h
-        · exact (resolveMfa_world h.2).imp id fun c => .inr ⟨_, _, _, ⟨rm, rf, rfl⟩, c⟩
+        · split at h
+          · obtain ⟨-, vals, repr, h⟩ := h
+            rcases resolveUnwrapped_world h with h | ⟨m, f, xs, evs, cost, un, adm, outcome, step⟩
+            · exact .inl h
+            · exact .inr (.inr (.inr ⟨_, _, _, vals, m, f, xs, evs, cost, outcome, ⟨rm, rf, rfl⟩, repr, un, adm, step⟩))
+          · exact (resolveMfa_world h.2).imp id fun c => .inr (.inl ⟨_, _, _, ⟨rm, rf, rfl⟩, c⟩)
         · exact .inl h.2.1
       · exact .inl h.2.1
   | applyFun exportOf =>
     obtain ⟨fv, vals, rfun, len, -, -, h⟩ := h
     split at h
-    · split at h
+    · simp only [resolveLocal] at h
+      split at h
       · split at h
         · exact .inl h.2.1
         · exact .inl h.2.1
       · exact .inl h.2.1
     · split at h
       · rename_i eq
-        exact (resolveMfa_world h).imp id fun c => .inr ⟨_, _, _, ⟨_, rfun, len.trans eq.symm⟩, c⟩
+        exact (resolveMfa_world h).imp id fun c => .inr (.inl ⟨_, _, _, ⟨_, rfun, len.trans eq.symm⟩, c⟩)
       · exact .inl h.2.1
     · exact h.elim
     · exact .inl h.2.1

@@ -51,8 +51,8 @@ producer ends a segment at a `Raise`, so its step is no barrier (`raise_new_end`
 at a `CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield`, `GcAlloc` and `Raise` have none, a followed run is at no
 `CallRt GrowStack`, at `BifCmp`, whose operands must be terms, it is `CmpOperandsRun.rtPre_bifCmp`
 (TERMCMP-OPERAND-WORDS), at `MakeFun`, whose arguments must name a closure of the image, it is
-`MakeFunPreRun.rtPre_makeFun`, at `ApplyMfa`, whose module and function must be terms and whose argument count is
-neither 2 nor 3, it is `ApplyMfaPreRun.rtPre_applyMfa`, and at `Prim`, whose exception must be pending or its raw stack
+`MakeFunPreRun.rtPre_makeFun`, at `ApplyMfa`, whose module, function and arguments must be terms, it is
+`ApplyMfaPreRun.rtPre_applyMfa`, and at `Prim`, whose exception must be pending or its raw stack
 trace there, it is `PrimPreRun.rtPre_prim`.
 -/
 
@@ -333,7 +333,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
   have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg,
     fun g hg => BK.atoms g hg⟩
   have K1 : ResolverKey.Keys (selfProg τ) unpack exportOf := ⟨K.sem, K.unpack, fun g hg => K.atoms g hg, K.uniq,
-    K.terms, K.entries⟩
+    K.terms, K.entries, K.codes⟩
   have MF1 : RtOutMakeFun.MakeFunOk (selfProg τ) abiReal := fun g hg ci m cl hC n0 o hop hr => by
     obtain ⟨f, n, target, M⟩ := MF g hg ci m cl hC n0 o hop hr
     exact ⟨f, n, target, M.bar, M.src, M.mach⟩
@@ -433,7 +433,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                 exact e ▸ cl.atOp
               have AL0 := AL g cl.pos.val n hopP
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
-                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.code, AL0.rows⟩
+                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows⟩
               exact RtOutApplyEnter.out_applyMfa R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
