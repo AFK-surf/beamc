@@ -172,10 +172,12 @@ theorem invBody_event_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' 
     | gc _ _ _ _ _ _ _ _ h _ _ => exact h
   have hbars : ∀ b ∈ psT.bars.val, b ∈ ps'.bars.val := fun b hb => by rw [hbars']; exact hb
   have hres := BeamcProofs.CertCheck.ResVal.tgtEvent_barRes hte
-  have keep : ∀ x, Pend ps' x → npin' x = npin x := fun x hx => by
-    obtain ⟨_, w, -, -, hw⟩ := hpp x (BeamcProofs.CertCheck.PendPin.Pend.of_push hres hbars hx)
-    rw [hw]
-    exact more x w ((keep0 x hx).trans hw)
+  have keep : ∀ x, Pend ps' x → (∀ j, y.1.nodes.val[x]? ≠ some (.Fresh j)) → npin' x = npin x :=
+    fun x hx hnf => by
+      obtain ⟨_, w, -, -, hw⟩ := (hpp x (BeamcProofs.CertCheck.PendPin.Pend.of_push hres hbars hx)).resolve_left
+        fun ⟨j, hj⟩ => hnf j hj
+      rw [hw]
+      exact more x w ((keep0 x hx).trans hw)
   have mvi' := mc Zn vn npin vn Zn' npin' (valOf_of hsrc hpp vnl nf) hco hzi mvi hco' fun r x h => by
     rw [hnp]; exact holdPin_held h
   exact ⟨Zn', vn, npin', hco', hzi', ⟨hpx.trans hctx.symm, vnl, sm, nf.keep
@@ -437,7 +439,8 @@ them), and a node a register of the new state holds takes that register's word: 
 `Fresh` node in the return register, is pinned to the returned word (`LeftWord`). -/
 noncomputable def barPin (ps' : certcheck_mach.path_check.P) (npin fz : Nat → Option (BitVec 64))
     (st2 : certcheck_mach.MState) (R' : Reads) (x : Nat) : Option (BitVec 64) :=
-  if Pend ps' x then (npin x).or (fz x)
+  if Pend ps' x then ((npin x).or (fz x)).or
+    (if h : ∃ r, RegHolds st2 r x then some (R'.reg (Classical.choose h)) else none)
   else if h : ∃ r, RegHolds st2 r x then some (R'.reg (Classical.choose h)) else none
 
 /-- A node held by register `r` is pinned to its word. -/
@@ -539,15 +542,32 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
     ⟨nf.tagsIn, nf.sizesIn, fun t v h1 h2 => nf.val t v h1 (excVn_term h2)⟩
   exact invBody_event_barrier_c bgc hte (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
     (cohAtP_excVn coh' (BeamcProofs.CertCheck.CallMove.pendFree_stop (Reads.ofState (seen X W ci σt y).m) hi hco.1 hpf))
-    fa sia nnv2 fz prem (hpp.keep pre fun _ _ => rfl)
-    (npin' := barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)) (fun x hx => by unfold barPin; rw [if_pos hx])
+    fa sia nnv2 fz prem (hpp.keep pre fun _ _ _ => rfl)
+    (npin' := barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m))
+    (fun x hx => ⟨fun w hw => by unfold barPin; rw [if_pos hx, hw]; rfl,
+      fun w hw => by
+        unfold barPin at hw
+        rw [if_pos hx] at hw
+        cases h1 : (npin x).or (fz x) with
+        | some v => rw [h1] at hw; cases hw; exact .inl rfl
+        | none =>
+          rw [h1] at hw
+          dsimp only [Option.or] at hw
+          split at hw
+          · rename_i hr
+            have hs := Classical.choose_spec hr
+            cases hw
+            exact .inr ⟨sia.1.2.1 _ _ hs, fun E ρ φ hc => (hc.hm.regs _ _ hs).symm⟩
+          · cases hw⟩)
     (barPin_forced sia) (src Zn vn npin fz hco hal hpp hsrc)
     (fun hco' => (mc Zn vn npin _ Zn' _ (valOf_of hsrc hpp vnl nf) hco hzi mvi hco' fun r x h => by
+      unfold barPin
       by_cases hp : Pend ps' x
-      · have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
-        obtain ⟨_, w, -, -, hw⟩ := hpp x (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hp)
-        exact ⟨w, by unfold barPin; rw [if_pos hp, hw]; rfl⟩
-      · exact ⟨_, by unfold barPin; rw [if_neg hp, dif_pos ⟨r, h⟩]⟩).of_le fun _ _ h => excVn_some h) pf al hzi'
+      · rw [if_pos hp]
+        cases (npin x).or (fz x) with
+        | some v => exact ⟨v, rfl⟩
+        | none => exact ⟨_, by simp [Option.or, dif_pos ⟨r, h⟩]⟩
+      · exact ⟨_, by rw [if_neg hp, dif_pos ⟨r, h⟩]⟩).of_le fun _ _ h => excVn_some h) pf al hzi'
     (hpx.trans hctx.symm) (vnLane_excVn vnl) sm (nfE.keep
       (BeamcProofs.CertCheck.FactDefs.FactsKept.trans (BeamcProofs.CertCheck.TagsWalk.iter_factsKept (Reads.ofState σt.m) hi (fun _ _ h => by cases h)
         (fun _ _ _ _ h => by cases h))

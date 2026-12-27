@@ -69,7 +69,10 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
       (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' npin'
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'))
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word ar psT npin)
-    (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = (npin x).or (fz x))
+    (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x →
+      (∀ w, (npin x).or (fz x) = some w → npin' x = some w) ∧
+      (∀ w, npin' x = some w → (npin x).or (fz x) = some w ∨
+        Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w))
     (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
       Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w)
     (src : SrcPart X c σs' pi ci ar0 w0 ps' vn (pw pi ar0 w0) st2.epoch.val
@@ -94,13 +97,15 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
       (CohAtP.lits_sub coh (BeamcProofs.CertCheck.WalkRecord.barrier_lits_sub R h)) fa sia nnvR fz _
       (pendStable_walkEnvS fun _ h => h.2.2) prem) (fun x w hx => by
         by_cases hp : BeamcProofs.CertCheck.PendPin.Pend ps' x
-        · exact .inl (by simp only [hp, ↓reduceIte]; rw [← keepP x hp]; exact hx)
+        · rcases (keepP x hp).2 w hx with h' | h'
+          · exact .inl (by simp only [hp, ↓reduceIte]; exact h')
+          · exact .inr h'
         · exact .inr (forced x w hp hx))
   ⟨Zn', vn, npin', hco', zi, ⟨hpc, vnl, sm, nf, mvi hco'⟩,
     pp.of_push (tgt_event_grow (fun _ _ _ _ _ _ _ _ _ _ h => finishBarrier_grow bgc h) h).1
       hps.1 hps.2 (fun y hy nF => by
       rcases pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy) with ⟨j, hj⟩ | ⟨_, w, -, -, hw⟩
       · exact absurd hj (nF j)
-      · rw [keepP y hy, hw]; rfl), ⟨pf, al⟩, src, tpc⟩
+      · rw [(keepP y hy).1 w (by rw [hw]; rfl), hw]), ⟨pf, al⟩, src, tpc⟩
 
 end BeamcProofs.CertCheck.CutWalk
