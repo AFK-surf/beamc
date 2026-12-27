@@ -148,7 +148,18 @@ theorem key_callBif {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
     cases o with
-    | some _ => exact absurd (Result.ok_injective h) (by simp)
+    | some _ =>
+      dsimp only at h
+      split at h
+      · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases o1 with
+        | none => exact absurd (Result.ok_injective h) (by simp)
+        | some imm =>
+          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := Option.some.inj (Result.ok_injective h)
+          subst e
+          simp [certcheck_mach.path_check.B_CALL_BIF] at *
+      · exact absurd (Result.ok_injective h) (by simp)
     | none =>
       dsimp only at h
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -214,7 +225,18 @@ theorem key_makeFun {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
     cases o with
-    | some _ => exact absurd (Result.ok_injective h) (by simp)
+    | some _ =>
+      dsimp only at h
+      split at h
+      · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases o1 with
+        | none => exact absurd (Result.ok_injective h) (by simp)
+        | some imm =>
+          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := Option.some.inj (Result.ok_injective h)
+          subst e
+          simp [certcheck_mach.path_check.B_CALL_BIF] at *
+      · exact absurd (Result.ok_injective h) (by simp)
     | none =>
       dsimp only at h
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -736,10 +758,14 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp hkey
         dsimp only at h
         split at h
-        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e := Option.some.inj (Result.ok_injective h); rw [← e]
+        · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases o1 with
+          | none => exact absurd (Result.ok_injective h) (by simp)
+          | some _ =>
+            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            have e := Option.some.inj (Result.ok_injective h); rw [← e]
         · exact absurd (Result.ok_injective h) (by simp)
-      exact absurd (hbop.trans hkop) (by unfold certcheck_mach.path_check.B_CALL_BIF; decide)
+      exact absurd (hbop.trans hkop) (by decide)
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
@@ -834,7 +860,12 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
                 (walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) no2
               exact BeamcProofs.CertCheck.ResVal.resVal_run R gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
                 (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env' rd' lits bf br trs al') rfl hpr no4)
-            exact BeamcProofs.CertCheck.ResVal.valsVal_of hvals resV r hv
+            rcases BeamcProofs.CertCheck.ResVal.valsVal_of hvals resV r hv with hV | ⟨j, hj⟩
+            · exact hV
+            · exfalso
+              have h1 := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre1 hj
+              rw [h] at h1
+              cases h1
           · exfalso
             obtain ⟨-, lt1⟩ := hv no1
             have h0 := List.getElem?_eq_getElem lt1

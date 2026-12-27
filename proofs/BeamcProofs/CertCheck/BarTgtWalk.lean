@@ -240,11 +240,13 @@ theorem cPrem_of_parts {K : Nat → Prop} {R R' : Reads} {Zn Zn' : Zones} {hv hv
 theorem valAt_back {a b : Arena} (pre : a.nodes.val <+: b.nodes.val) {ps : certcheck_mach.path_check.P}
     (rv : ResVal ps a) {x k : Nat} (hp : Pend ps x) (h : ValAt b x k) : ValAt a x k := by
   obtain ⟨e, he, -, u, hu, rfl⟩ := hp
-  obtain ⟨n, hn⟩ := rv e he u hu
   obtain ⟨m, hm, hk⟩ := h
-  have e1 := (prefix_getElem? pre hn).symm.trans hm
-  simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at e1
-  exact ⟨n, hn, by rw [e1]; exact hk⟩
+  rcases rv e he u hu with ⟨n, hn⟩ | ⟨n, hn⟩
+  · have e1 := (prefix_getElem? pre hn).symm.trans hm
+    simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at e1
+    exact ⟨n, hn, by rw [e1]; exact hk⟩
+  · have e1 := (prefix_getElem? pre hn).symm.trans hm
+    simp at e1
 
 /-- **What the source's half says of the pending results**, at the target walk's arena: the prophecy's values. -/
 theorem pendVal_of_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Usize}
@@ -259,8 +261,14 @@ theorem pendVal_of_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
   have back : ∀ {arS : Arena} {Es : Env}, y.1.nodes.val <+: arS.nodes.val → PendVal pw arS psT vn Es →
       PendVal pw y.1 psT vn Es := fun pre pv x hp => by
-    obtain ⟨k, hv, h1, h2⟩ := pv x hp
-    exact ⟨k, valAt_back pre rvl hp hv, h1, h2⟩
+    rcases pv x hp with ⟨j, hj⟩ | ⟨k, hv, h1, h2⟩
+    · left
+      obtain ⟨e, he, -, u, hu, rfl⟩ := hp
+      rcases rvl e he u hu with ⟨n, hn⟩ | ⟨j', hj'⟩
+      · have e1 := (prefix_getElem? pre hn).symm.trans hj; simp at e1
+      · exact ⟨j', hj'⟩
+    · right
+      exact ⟨k, valAt_back pre rvl hp hv, h1, h2⟩
   rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, sy, -, -, -, -, -, -, -, -, pv, -⟩ |
     ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, -, -, -, -, -, -, -, -, preS, -, -, -, -, -, -, -, pv, -⟩
   · exact ⟨Es, back (pre0.trans (src_sync_arena hA hs sy h0).2.1) pv⟩
@@ -436,6 +444,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term)
+    (noF : ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j))
     (ba0 : Below (y.1, y.2.1)) (pf0 : PendFree psT psT.lits (y.1, y.2.1)) (al0 : AliveIn y.1 psT y.2.1.epoch)
     {Zn Zn' : Zones} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {npin : Nat → Option (BitVec 64)}
     (vo : ValOf X c σs (heapView X.arch X.prog σt) pi ci ar0 w0 (pwOf X RR H ci pi ar0 w0) y psT vn npin)
@@ -473,7 +482,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
   obtain ⟨arH, homY⟩ := BeamcProofs.CertCheck.StartGrows.homesInv_tgtAt' R gcG ht (.inl hr)
   have hom : HomesInv arH (ar, st) := BeamcProofs.CertCheck.HomesSp.homesInv_step ss.1 homY
   obtain ⟨rv0, dj⟩ := BeamcProofs.CertCheck.PendBarrier.res_at gcG R ht hr fy.2.2.1
-  have rv : ResVal psT ar := fun e he v hv => (rv0 e he v hv).imp fun k hk => prefix_getElem? preY hk
+  have rv : ResVal psT ar := fun e he v hv =>
+    (rv0 e he v hv).imp (fun ⟨k, hk⟩ => ⟨k, prefix_getElem? preY hk⟩) (fun ⟨j, hj⟩ => ⟨j, prefix_getElem? preY hj⟩)
   have pf2 := BeamcProofs.CertCheck.PendBarrier.pendFree_barrier R hte ba hom rv dj sia2 pf
   obtain ⟨hrb, hbs⟩ := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
   have down : ∀ x, ¬ Pend psT x → ¬ Pend ps' x := fun x hn hp => hn (hp.of_push hrb hbs)
@@ -492,7 +502,13 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     exact BeamcProofs.CertCheck.StartUnboxed.startRun_unboxed hsr
   -- the event's parts
   obtain ⟨vals, ar1, res, terms, bp, hbars⟩ := barrier_bar hte
-  have valsVal := BeamcProofs.CertCheck.ResVal.valsVal_of bp.1 rv
+  have valsVal : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k) := by
+    intro t ht
+    rcases BeamcProofs.CertCheck.ResVal.valsVal_of bp.1 rv t ht with hV | ⟨j, hj⟩
+    · exact hV
+    · rcases bp.1 with h0 | ⟨e, he, hes, rfl⟩
+      · rw [h0] at ht; cases ht
+      · exact absurd hj (noF e he hes t ht j)
   have hbar : ps'.bars.val[psT.bars.val.length]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [hbars, List.getElem?_append_right le_rfl]; simp
@@ -585,13 +601,18 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
       rintro x ⟨n, hn, h⟩
       refine excVn_keep fun hp => ?_
       obtain ⟨e, he, -, u, hu, hux⟩ := id hp
-      obtain ⟨k, hk⟩ := rv e he u hu
-      rw [hux] at hk
-      have hkB := prefix_getElem? preB hk
-      obtain rfl : n = .Val k := Option.some.inj (hn.symm.trans (prefix_getElem? gBA.1 hkB))
-      exact BeamcProofs.CertCheck.PendFree.reachL_here
-        (cvB x.val (.inl (.inr (.inr (.inr (.inr ⟨x, h, rfl⟩)))))) faB.2.2.1 faB.2.2.2.1 faB.1 x.val .refl
-        (BeamcProofs.CertCheck.PendFree.val_isValue hkB) hp
+      rcases rv e he u hu with ⟨k, hk⟩ | ⟨j, hj⟩
+      · rw [hux] at hk
+        have hkB := prefix_getElem? preB hk
+        obtain rfl : n = .Val k := Option.some.inj (hn.symm.trans (prefix_getElem? gBA.1 hkB))
+        exact BeamcProofs.CertCheck.PendFree.reachL_here
+          (cvB x.val (.inl (.inr (.inr (.inr (.inr ⟨x, h, rfl⟩)))))) faB.2.2.1 faB.2.2.2.1 faB.1 x.val .refl
+          (BeamcProofs.CertCheck.PendFree.val_isValue hkB) hp
+      · rw [hux] at hj
+        have hjB := prefix_getElem? preB hj
+        have hja := prefix_getElem? gBA.1 hjB
+        rw [hn] at hja
+        exact absurd hja (by cases n <;> simp at h ⊢)
     have laneA : ∀ E, CutEnvV X eC pin ma Zn npin y psT E → E.valNode = excVn psT ps' npin vn →
         TermLane arA (alloc.vec.Vec.deref ro) stA.regs.val cc.val (excVn psT ps' npin vn) := fun E hE _ =>
       BeamcProofs.CertCheck.BarTermRoots.termLane_barrier gcG hA ht hr vo hE.2.known.1 hterms (preY.trans pre1) out
@@ -626,10 +647,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     have onlyB : OnlyPlaces (wArena arB) Ret stp'.writes.val := (onlyR2 run.1).mono (wArena_prefix preB)
     have ctxE : ∀ E, CutEnvV X eC pin ma Zn npin y psT E → E.ctx = pin.ctx := fun E hE => hE.1.1.2.2
     -- a place that holds a pending result is one the call returns in
-    have retOf : ∀ p x, Has (wArena arB) st2 p x → Pend psT x → Ret p := by
-      intro p x hr hp
-      obtain ⟨e, he, -, u, hu, rfl⟩ := id hp
-      obtain ⟨n, hn⟩ := rv e he u hu
+    have retOf : ∀ p x, Has (wArena arB) st2 p x → Pend psT x →
+        (∃ k, ar.nodes.val[x]? = some (.Val k)) → Ret p := by
+      intro p x hr hp ⟨n, hn⟩
       exact BeamcProofs.CertCheck.BarRetReg.result_place R run onlyB fa2 ba1 fa1.2.2.2.1
         (fun r h => BeamcProofs.CertCheck.RetWord.not_pend_of_reg pf fa h ⟨n, hn, rfl⟩ hp) (pf.1.mono g01)
         (fun h => h hp) (prefix_getElem? pre1 hn) hr
@@ -645,8 +665,11 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           · rw [h0] at hin; cases hin
           · exact ⟨e', he', fun b hb hbs => once b hb (hbs.trans hes), y, hin, rfl⟩
         have hrx := up2 hhas
-        obtain ⟨n, hvx, -, hvn⟩ := pv y.val hp
-        have hq : Ret p := retOf p y.val hhas hp
+        rcases pv y.val hp with ⟨j, hj⟩ | ⟨n, hvx, -, hvn⟩
+        · exfalso
+          have hjB := BeamcProofs.CertCheck.SegStep.wArena_plain (prefix_getElem? (pre1.trans gB.1) hj) (by simp [decodeLeaf])
+          rw [hkB] at hjB; cases hjB
+        have hq : Ret p := retOf p y.val hhas hp ⟨hvx.choose, hvx.choose_spec.1⟩
         rw [cxE p hq]
         have hty : X.f.val_types.val[n]? = some .Term := by
           obtain ⟨m, hm1, hm2⟩ := hvx
@@ -714,7 +737,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
       heldF
       (fun x hx => by
         obtain ⟨e, he, -, u, hu, rfl⟩ := hx.of_push hrb hbs
-        exact (rv e he u hu).imp fun k hk => prefix_getElem? pre2 hk)
+        exact (rv e he u hu).imp (fun ⟨k, hk⟩ => ⟨k, prefix_getElem? pre2 hk⟩)
+          (fun ⟨j, hj⟩ => ⟨j, prefix_getElem? pre2 hj⟩))
       (fun r t htm hf hr => (retW (.reg r) (retF (.reg r) t htm hf hr)).resolve_right fun hn =>
         noFresh hn.2 t htm hf)
       nf (BeamcProofs.CertCheck.TagsWalk.tgt_event_facts R hte) tnew
@@ -754,9 +778,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           fa1.2.2.1 gB pn)
       (fun E hE p y hm hr k hkB _ => by
         rw [ctxE E hE]
-        exact BarResPin.resPin_of (fz := fzOf ar ar1 ar2 st2 pin.ctx R') bp.1 l1 once fa1.2.2.1 gB vo.2.1
+        exact BarResPin.resPin_of (fz := fzOf ar ar1 ar2 st2 pin.ctx R') bp.1 l1 once fa1.2.2.1 gB (preY.trans preB) vo.2.1
           (fun p x n w hrx hpx hvx hw => by
-            rw [cxE p (retOf p x hrx hpx), ← hRR]
+            rw [cxE p (retOf p x hrx hpx ⟨n, hvx.1⟩), ← hRR]
             exact BeamcProofs.CertCheck.RetWord.pwRet_place hpc hsg ht hi hte fa2 uq2 ba pf pf2 p x n w (up2 hrx) hpx
               (hvx.mono preY) hw) p y hm hr k hkB)
       (BeamcProofs.CertCheck.BarrierSorted.termsHeld_of R bp.2.2.2.1 c1 resNodes bp.2.2.1 gB.1)
@@ -772,18 +796,21 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     have faB : Facts arB := BeamcProofs.CertCheck.Walk.facts_back' (a := (arB, stB)) (b := (ar2, st2))
       ⟨gB2.1, gB2.2⟩ fa2
     have g0B : Grows ar arB := BeamcProofs.CertCheck.LiveWalk.grows_trans g01 gB
-    obtain ⟨k, hkx⟩ : ∃ k, ar.nodes.val[x]? = some (.Val k) := by
+    obtain ⟨k, hkx⟩ | ⟨j, hjx⟩ :
+        (∃ k, ar.nodes.val[x]? = some (.Val k)) ∨ ∃ j, ar.nodes.val[x]? = some (.Fresh j) := by
       obtain ⟨e, he, -, u, hu, rfl⟩ := hx.of_push hrb hbs
       exact rv e he u hu
-    have hkB := prefix_getElem? g0B.1 hkx
-    have cvB : Cov (fun i => ¬ Pend ps' i) arB stB := (base _ (fun _ => ba1) ((pf.1.monoL down).mono g01)).2
-    refine ⟨⟨k, hkB⟩, fun h => ?_, fun h => ?_, fun p hp h => ?_⟩
-    · exact BeamcProofs.CertCheck.PendFree.reachL_here (cvB x h) faB.2.2.1 faB.2.2.2.1 faB.1 x .refl
-        (BeamcProofs.CertCheck.PendFree.val_isValue hkB) hx
-    · exact BeamcProofs.CertCheck.PendFree.reachL_here (pf2.1 x h) fa2.2.2.1 fa2.2.2.2.1 fa2.1 x .refl
-        (BeamcProofs.CertCheck.PendFree.val_isValue (prefix_getElem? gB2.1 hkB)) hx
-    · exact BeamcProofs.CertCheck.PendFree.reachL_here (((pf.2 p (hsub p hp)).monoL down).mono g0B) faB.2.2.1
-        faB.2.2.2.1 faB.1 x h (BeamcProofs.CertCheck.PendFree.val_isValue hkB) hx
+    · have hkB := prefix_getElem? g0B.1 hkx
+      have cvB : Cov (fun i => ¬ Pend ps' i) arB stB := (base _ (fun _ => ba1) ((pf.1.monoL down).mono g01)).2
+      refine ⟨.inl ⟨k, hkB⟩, fun _ => ⟨fun h => ?_, fun h => ?_, fun p hp h => ?_⟩⟩
+      · exact BeamcProofs.CertCheck.PendFree.reachL_here (cvB x h) faB.2.2.1 faB.2.2.2.1 faB.1 x .refl
+          (BeamcProofs.CertCheck.PendFree.val_isValue hkB) hx
+      · exact BeamcProofs.CertCheck.PendFree.reachL_here (pf2.1 x h) fa2.2.2.1 fa2.2.2.2.1 fa2.1 x .refl
+          (BeamcProofs.CertCheck.PendFree.val_isValue (prefix_getElem? gB2.1 hkB)) hx
+      · exact BeamcProofs.CertCheck.PendFree.reachL_here (((pf.2 p (hsub p hp)).monoL down).mono g0B) faB.2.2.1
+          faB.2.2.2.1 faB.1 x h (BeamcProofs.CertCheck.PendFree.val_isValue hkB) hx
+    · have hjB := prefix_getElem? g0B.1 hjx
+      refine ⟨.inr ⟨j, hjB⟩, fun ⟨k, hk⟩ => by rw [hjB] at hk; cases hk⟩
 
 /-- **`BarTgt` at a call of an accepted path, from the machine's half** (BAR-TGT, the checker's half): the call
 returns in the places `Ret`. -/
@@ -821,6 +848,7 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term)
+    (noF : ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j))
     (mach : ∀ Zn npin, ZonesIn X.mabi σt Zn → ∃ Zn', BarMach X σt σt' (Reads.ofState (seen X W ci σt y).m)
       (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) eC'
       (CutEnvV X eC pin (ma pi ar0 w0) Zn npin y psT) (alloc.vec.Vec.deref ro) stp ar st st2 Zn Zn') :
@@ -835,7 +863,7 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
   obtain ⟨fz, h⟩ := barPrem_walk gcG hA ct hlt ht hpc hsg hi hte fa2 uq2 sia2 hstp hk hcol' pre chk s8 off sees memOpen
     (BeamcProofs.CertCheck.SlotRun.seen_mem X W ci σt'
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true))
-    hRR hH onlyR cxE retW memNamed resTy coh0.1 pf0 al0 vo coh M
+    hRR hH onlyR cxE retW memNamed resTy noF coh0.1 pf0 al0 vo coh M
   exact ⟨Zn', fz, h, M.zones⟩
 
 /-- `barTgt_places` at a call that returns in the registers `rets`. -/
@@ -869,6 +897,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
       ((RR ar0 w0 (i + 1)).reg q.val = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step))
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term)
+    (noF : ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j))
     (mach : ∀ Zn npin, ZonesIn X.mabi σt Zn → ∃ Zn', BarMach X σt σt' (Reads.ofState (seen X W ci σt y).m)
       (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) eC'
       (CutEnvV X eC pin (ma pi ar0 w0) Zn npin y psT) (alloc.vec.Vec.deref ro) stp ar st st2 Zn Zn') :
@@ -877,6 +906,6 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' :=
   barTgt_places gcG hA ct hlt ht hpc hsg hb hi hte fa2 uq2 sia2 hstp hk hcol' pre chk s8 off sees memOpen pwE hRR hH
     (onlyR.places _) (by rintro _ ⟨q, -, rfl⟩; rfl) (by rintro _ ⟨q, hq, rfl⟩; exact retW q hq)
-    (by rintro off ⟨q, -, h⟩; cases h) resTy mach
+    (by rintro off ⟨q, -, h⟩; cases h) resTy noF mach
 
 end BeamcProofs.CertCheck.BarTgtWalk
