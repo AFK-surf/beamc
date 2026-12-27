@@ -904,7 +904,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       have one : bar.results.val = [r'] := by
         rw [resEq sf tr ct no2 bar hbT]
         exact hr'
-      obtain ⟨n, hf⟩ := tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hidx hleft hst hn bar r' hbT one
+      obtain ⟨n, hf, -⟩ := tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hidx hleft hst hn bar r' hbT one
       rw [one] at hr
       obtain rfl := List.mem_singleton.mp hr
       rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at hf

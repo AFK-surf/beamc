@@ -201,7 +201,7 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
       ok (.Exit ts, ar', ps1, w'))
     (hn : z.2.1.next_pair.val = psT.bars.val.length) :
     ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val = [r] →
-      ∃ k, ar'.nodes.val[r.val]? = some (.Fresh k) := by
+      ∃ k, ar'.nodes.val[r.val]? = some (.Fresh k) ∧ ¬ Pend psT r.val := by
   intro bar r hbarT hr
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
@@ -291,7 +291,29 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     have h1' : ar1.nodes.val[r.val]? = some ar1.nodes.val[r.val] := List.getElem?_eq_getElem hi'
     obtain ⟨k, hkn⟩ := l1.2.2.1 no1 _ _ lo h1'
     rw [hkn] at h1'
-    exact ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? (g1.1.trans (pre2.trans (preZ.trans n01))) h1'⟩
+    refine ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? (g1.1.trans (pre2.trans (preZ.trans n01))) h1', ?_⟩
+    rintro ⟨e, he, -, v, hv, hvr⟩
+    unfold TgtAt at ht
+    obtain ⟨_, _, _, w1, ar3, st0', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, hw⟩ := ht
+    have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
+    have g4 : ar4.nodes.val <+: y.1.nodes.val := (walkRun_grow R gcG (barGrows gcG) hw (.inl hy)).1
+    have g42 := walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)
+    have no4 : ar4.overflow = false := by
+      cases h0 : ar4.overflow
+      · rfl
+      · exfalso
+        have := g42.2 h0
+        simp [no2] at this
+    have gy := BeamcProofs.RouteB.Checker.WalkStateAt.iter_grow hi
+      (BeamcProofs.RouteB.Checker.WalkStateAt.good_of_event hte)
+    obtain ⟨_, hfr⟩ := BeamcProofs.CertCheck.PairedVal.paired_results_fresh hpr
+    have hlen : v.val < ar4.nodes.val.length := by
+      rcases hfr e (by rw [hbr] at he; exact he) v hv with h | ⟨_, h, -⟩ | ⟨_, h, -⟩
+      · rw [no4] at h; cases h
+      · exact (List.getElem?_eq_some_iff.mp h).1
+      · exact (List.getElem?_eq_some_iff.mp h).1
+    have hlenG : ar4.nodes.val.length ≤ ar.nodes.val.length := (g4.trans gy.1).length_le
+    omega
 
 set_option maxHeartbeats 2000000 in
 /-- **The src side after a barrier paired with a `LeftTerm`** (SRC-TAIL-LEFT). -/
@@ -400,17 +422,13 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     simp only at hu
     rw [hr] at hu
     obtain rfl := List.mem_singleton.mp hu
-    obtain ⟨k, hk1⟩ :=
+    obtain ⟨_, hnp⟩ :=
       tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ u hbar' hr
-    rcases pend u.val hp with ⟨j, hj⟩ | ⟨_, ⟨v2, hv2, -⟩, -⟩
-    · rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj] at hk1
-      simp at hk1
-    · rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hv2] at hk1
-      simp at hk1
+    exact hnp hp
   rw [evn]
   refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1,
-    tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr, hgone.imp fun _ h _ =>
+    (tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr).imp fun _ h => h.1, hgone.imp fun _ h _ =>
       h _ r hbar' hr, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
     by rw [h2.hbu]; exact hpcσ, fun _ _ _ _ _ hw => ?_⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩
