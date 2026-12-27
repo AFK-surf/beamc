@@ -813,17 +813,18 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
                 have hpre : k0.val <+: k2.val := by
                   unfold encode.prim_key_loop at hlp
                   exact BeamcProofs.Opt.Escape.loop_success _ (fun s => k0.val <+: s.1.val)
-                    (fun r => k0.val <+: r.val) (fun ⟨a, idx⟩ r hp hb => by
+                    (fun r => k0.val <+: r.val)
+                    (fun ⟨a, idx⟩ ⟨a', idx'⟩ hp hb => by
                       unfold encode.prim_key_loop.body at hb
                       split at hb
                       · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        obtain ⟨a', ha', hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        obtain ⟨a1, ha1, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         cases Result.ok_injective hb
-                        exact hp.trans (BeamcProofs.CertCheck.AddSound.vec_push_prefix ha')
-                      · cases Result.ok_injective hb
-                        exact hp)
+                        have := BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha1
+                        exact hp.trans (by rw [this]; exact List.prefix_append _ _)
+                      · simp at hb)
                     (fun ⟨a, idx⟩ r hp hb => by
                       unfold encode.prim_key_loop.body at hb
                       split at hb
@@ -831,7 +832,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        cases Result.ok_injective hb
+                        simp at hb
                       · cases Result.ok_injective hb
                         exact hp)
                     (k0, 0#usize) k2 (List.prefix_refl _) hlp
