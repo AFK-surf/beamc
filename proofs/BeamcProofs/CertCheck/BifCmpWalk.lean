@@ -599,8 +599,12 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
     (swf.mono (wArena_prefix ch.1.1.1)) (fun _ => CmpAt.step (a := (ar, st)) (b := (ar1, st1)) ch.1 cmp)
   have c3 : CohAtP P Zn { R' with mem := R.mem } hv cm ma vn pin lits (ar2, st2) :=
     cohAtP_regs c2 (fun r x hx => callReads_held (regs1 _ _ _ _ _ hr hw r x hx)) rfl rfl
+  have hepoch : st2.epoch = st.epoch := by
+    rw [g2.2.2.2.2.1, ch.1.1.2.2.2.2.1]
+  have memOpen' : ma.Carries st2.epoch.val st3.epoch.val R'.mem := by
+    rw [hepoch]; exact memOpen
   exact cohAtP_newEpochCarry hP { R' with mem := R.mem } R' c3 rfl (kept _ _ _ _ _ _ hr hw hcar)
-    hcar hst3 memOpen sia
+    hcar hst3 memOpen' sia
 
 /-- `cohAtP_bifcmp` at `True`. Its `eff` cannot hold at a real step (EFF-ENV-FIXED). -/
 theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32)
