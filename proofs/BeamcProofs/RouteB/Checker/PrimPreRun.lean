@@ -85,19 +85,30 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
       simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
       obtain ⟨boxed, _, failure, _, h⟩ := lowered
       exact ⟨.test .hasMapFields boxed, _, failure, h.symm, .inl ⟨rfl, boxed, rfl⟩⟩
-    · all_goals
+    all_goals
       unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
         Option.bind_eq_bind, Option.bind_none, Option.bind_some, pure,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.resultRep,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] at lowered
-      simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
-      obtain ⟨failure, _, h⟩ := lowered
-      first
-      | exact ⟨.reference .getMapElements, _, failure, h.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
-      | exact ⟨.reference .putMapAssoc, _, failure, h.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
-      | exact ⟨.reference .putMapExact, _, failure, h.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
+      split at lowered
+      · rename_i body hb
+        rw [Option.bind_eq_some_iff] at hb
+        obtain ⟨failure, _, hf⟩ := hb
+        simp only [Option.some.injEq] at hf lowered
+        subst hf lowered
+        first
+        | exact ⟨.reference .getMapElements, _, failure, rfl, .inr (.inl ⟨rfl, rfl⟩)⟩
+        | exact ⟨.reference .putMapAssoc, _, failure, rfl, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
+        | exact ⟨.reference .putMapExact, _, failure, rfl, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
+      · rename_i other hb
+        rw [Option.bind_eq_some_iff] at hb
+        obtain ⟨_, _, hf⟩ := hb
+        cases hf
+      · rename_i hb
+        simp only [Option.bind_eq_none_iff] at hb
+        cases lowered
   obtain ⟨ep, writes, failure, hrw_eq, hep⟩ := hshape
   have stuck_of_reads_none :
       ∀ (hnone : (us.val.map (operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = none), False := by
