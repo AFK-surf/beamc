@@ -1297,7 +1297,23 @@ mod tests {
                     assert!(!inline, "{name} {target:?} tail={tail}: {ops:?}");
                 }
                 let certified = select_bif_mode(target, "erlang", "tl", 1, tail, false, true);
-                assert_eq!(certified, select_bif(target, "erlang", "tl", 1, tail, false), "tl {target:?} tail={tail}");
+                // `tl` stays inline: the two builds differ only from the slow call's failure check on
+                // (`direct_checks`).
+                let plain = select_bif(target, "erlang", "tl", 1, tail, false);
+                let same = certified.iter().zip(&plain).take_while(|(a, b)| a == b).count();
+                assert!(
+                    certified == plain
+                        || matches!(
+                            (&certified[same - 1], &certified[same], &certified[same + 1], &plain[same]),
+                            (
+                                MachOp::CmpRI { .. },
+                                MachOp::Jcc { cond: Cond::Eq, .. },
+                                MachOp::Jmp { label },
+                                MachOp::Jcc { cond: Cond::Ne, label: past }
+                            ) if label == past
+                        ),
+                    "tl {target:?} tail={tail}: {certified:?}"
+                );
             }
         }
     }

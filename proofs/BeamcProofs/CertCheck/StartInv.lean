@@ -36,12 +36,12 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
     {pw : Std.Usize → BeamcProofs.CertCheck.PendPin.PathRets} {σt : BeamcProofs.Sim.MachEv.State World}
-    -- the run's memory of the start's epoch is the machine's (`StartSide.mem`)
+    -- the start's epoch opens with the machine's memory and the entry view (`StartSide.mem`)
     (hma : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-      TgtAt X pi ci ar0 w0 0 y psT lits → ma pi ar0 w0 y.2.1.epoch.val = some σt.m.mem)
+      TgtAt X pi ci ar0 w0 0 y psT lits → (ma pi ar0 w0).Opens y.2.1.epoch.val σt.m.mem pin.view)
     (pwAll : PairedWords X c pw) :
     StartLiftOb X entryCsr pin c cm ma pw σt := by
-  intro pi ci ar0 w0 y psT lits hci hacc ht fa pf Zn E ρ φ hco hcsr hsp hctx hsy hvw
+  intro pi ci ar0 w0 y psT lits hci hacc ht fa pf Zn E ρ φ hco hcsr hsp hctx hsy evw hvw
   have words := pwAll pi ci ar0 w0 y psT lits hci hacc ht
   have hm := hma pi ci ar0 w0 y psT lits hci hacc ht
   unfold TgtAt at ht
@@ -52,7 +52,8 @@ theorem startLift_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
     rfl hpr no
   have sh := BeamcProofs.CertCheck.StartNodes.startShape_of_startRun hsr (paired_results_grow hpr) no
   simp only at hm
-  rw [sh.epoch] at hm
+  rw [sh.epoch, ← evw] at hm
+  rw [← evw] at hvw
   exact BeamcProofs.CertCheck.StartLift.cohAtP_start
     (P := fun E' => WalkEnv entryCsr pin.sp pin.ctx X.syms E' ∧ E'.view = E.view)
     (fun E1 E2 a h => ⟨frameStable_walkEnv entryCsr pin.sp pin.ctx X.syms E1 E2 a h.1, a.2.1.trans h.2⟩)

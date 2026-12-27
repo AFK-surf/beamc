@@ -35,7 +35,7 @@ theorem cohAtP_bifcmp_at_step {World : Type} {W : CutWalk.SegCalls} {ci : Usize}
     {signals : BeamcProofs.Spec.Runtime World → World → BeamcProofs.Spec.EntityId →
       List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → World → Prop}
     {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {npin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     {entryCsr : Nat → BitVec 64} {pin : CutWalk.EntryPin} {Y : Syms}
@@ -97,7 +97,7 @@ theorem cohAtP_bifcmp_at_step {World : Type} {W : CutWalk.SegCalls} {ci : Usize}
     -- the other rows
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (Reads.ofState (st (k + n)).m) ms)
-    (memOpen : ma ms'.epoch.val = some (Reads.ofState m'.m).mem) :
+    (memOpen : ma.Carries ms.epoch.val ms'.epoch.val (Reads.ofState m'.m).mem) :
     CohAtP Q0 Zn (Reads.ofState m'.m) hv cm ma vn npin lits
       (ar', ms') := by
   obtain ⟨⟨kc, hone, -⟩, g, hreg, hsp', hctx', ent⟩ :=

@@ -147,7 +147,7 @@ def E : WEnv where
   valNode := fun _ => none
   view := view
   epoch := 0
-  memAt := fun _ => some memV
+  memAt := ⟨fun _ => some memV, fun _ => view⟩
   spEntry := sp0
   ctx := ctx0
   csr := fun _ => none
@@ -315,11 +315,11 @@ theorem regions : BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st := by
   · rintro b k w hw ht
     exact absurd ht (BeamcProofs.CertCheck.BootRegion.not_termWord rfl)
 
-theorem coh : CohAtP (fun E => E.ctx = ctx0) Zn (rd s) view (fun _ _ => none) (fun _ => some memV) (fun _ => none)
+theorem coh : CohAtP (fun E => E.ctx = ctx0) Zn (rd s) view (fun _ _ => none) ⟨fun _ => some memV, fun _ => view⟩ (fun _ => none)
     (fun _ => none) lits (ar, st) := by
   obtain ⟨b1, b2, b3⟩ := inArena
   refine ⟨b1, b2, b3, fun p hp => (by cases hp), E, ρ, φ,
-    ⟨pathVal, flagsVal, ⟨?_, fun h => absurd rfl h, ⟨memV, rfl, rfl⟩, ⟨Nat.zero_le _, ?_⟩⟩, rfl,
+    ⟨pathVal, flagsVal, ⟨?_, fun h => absurd rfl h, ⟨memV, rfl, rfl⟩, ⟨Nat.zero_le _, ?_⟩, rfl⟩, rfl,
       by simp [ar, vec], ?_, regions⟩, fun _ _ _ _ => rfl, ?_, fun p hp => (by cases hp),
     fun p hp => (by cases hp), BeamcProofs.Sim.HeapView.Le.refl _, ⟨?_, fun _ _ _ _ => rfl⟩, rfl, rfl,
     rfl, fun x w h => (by cases h), rfl⟩

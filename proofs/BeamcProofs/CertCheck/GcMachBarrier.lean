@@ -87,7 +87,7 @@ structure BarSite (Zn Zn' : Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.Heap
   move : ∀ E ρ φ, Coh Zn R arB stB E ρ φ → P E → Pinned pin arB.nodes.val.length ρ → E.valNode = vn →
     BeamcProofs.CertCheck.LiveWalk.Cov E.live arB stB → E.view.Le hv →
     ∃ (g : BitVec 64 → BitVec 64) (view' : BeamcProofs.Sim.HeapView),
-      view'.Le hv' ∧
+      view' = hv' ∧
       P' { E with view := view', epoch := st'.epoch.val, csr := fun k => some (csrW k),
                   live := BarLive R roots results arB st' E ρ } ∧
       (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧
@@ -160,7 +160,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       unbVal (ApplyGc.ubS stB) w = true → ¬ TermNode (wArena arB) E i)
     (addrNoVal : ∀ e ∈ st'.mem.val, ∀ y w, Reaches (wArena arB) e.1.val y →
       (wArena arB)[y]? = some w → isValueNode w = false)
-    {ma : Nat → Option BeamcProofs.Sim.Memory} (memOpen : ma st'.epoch.val = some R'.mem)
+    {ma : BeamcProofs.SsaSym.W.Openings} {hv hv' : BeamcProofs.Sim.HeapView} (memOpen : ma.Opens st'.epoch.val R'.mem hv')
     (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
       ∃ k, ar.nodes.val[y.val]? = some (.Val k))
     (termsRes : ∀ t ∈ terms.val, (∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∨

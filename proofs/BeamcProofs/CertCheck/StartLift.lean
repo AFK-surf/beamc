@@ -100,18 +100,18 @@ set_option maxHeartbeats 1000000 in
 /-- **The path start's `CohAtP` with the run's prophecies and the pending results' pins**, from the
 contract's `CohAtE`: `pendVal` (a pending result is a `Val` leaf, `PendFreeStart.resVal_start`),
 `pf` (`pendFree_start`), `pwAll` (the call's returned word is prophesied for every pending result's value)
-and `hma` (the prophecy's memory at epoch 0 is the machine's at the start). -/
+and `hma` (epoch 0 opens in the prophecy with the machine's memory and the view at the start). -/
 theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
     {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {hv : BeamcProofs.Sim.HeapView}
     {ar : Arena} {st : MState} {lits : certcheck_word.Lits} {E : WEnv} {ρ : Nat → BitVec 64}
-    {φ : Nat → FlagState} (cm : Nat → Nat → Option Memory) (ma : Nat → Option Memory)
+    {φ : Nat → FlagState} (cm : Nat → Nat → Option Memory) (ma : BeamcProofs.SsaSym.W.Openings)
     (ps : certcheck_mach.path_check.P) (pw : Nat → Option (BitVec 64))
     (hc : BeamcProofs.CertCheck.CutWalk.CohAtE Zn R lits (ar, st) E ρ φ) (fa : Facts ar)
     (sh : StartShape ar st lits) (pf : PendFree ps lits (ar, st))
     (pendVal : ∀ y, Pend ps y →
       ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k))
     (pwAll : ∀ y (k : U32), Pend ps y → ar.nodes.val[y]? = some (.Val k) → ∃ w, pw k.val = some w)
-    (hma : ma 0 = some R.mem) (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E)
+    (hma : ma.Opens 0 R.mem E.view) (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E)
     (vw : E.view.Le hv)
     (hp : P { startEnvP E cm ma with live := fun i => E.live i ∧ ¬ Pend ps i }) :
     ∃ npin, CohAtP P Zn R hv cm ma E.valNode npin lits (ar, st) ∧ PendPinned pw ar ps npin := by
@@ -188,7 +188,7 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
       rfl
     · exact .inl ⟨h, rfl, hx⟩
   case memEnv =>
-    show ma st.epoch.val = some R.mem
+    show ma.Opens st.epoch.val R.mem E.view
     rw [sh.epoch]; exact hma
   case mem =>
     intro e he

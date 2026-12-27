@@ -133,7 +133,7 @@ theorem vnLane_excVn {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Opt
 /-- **The walk's valuation at the barrier under the new map**: no state node and no literal reaches a pending result,
 and the environment names none (`AliveVal`). -/
 theorem cohAtP_excVn {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {Vw : BeamcProofs.Sim.HeapView → Prop}
+    {ma : BeamcProofs.SsaSym.W.Openings} {Vw : BeamcProofs.Sim.HeapView → Prop}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {hv : BeamcProofs.Sim.HeapView}
     {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}

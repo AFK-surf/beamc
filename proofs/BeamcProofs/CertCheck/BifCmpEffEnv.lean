@@ -155,7 +155,7 @@ theorem coh_literal {R : Reads} {A : Arena} {S : MState} {E : WEnv} {ρ : Nat �
     · rw [kid fl _ p h (by simp [kidsW]), kid fl _ q h (by simp [kidsW])]; exact fv.add fl p q h
     · rw [old j (ne j _ h (by simp))]; exact fv.cond j k ci fl c cond h h1 h2 h3 h4
   · obtain ⟨M, hM, hmem⟩ := hm.mem
-    refine ⟨fun r x hx => ?_, hm.flags, ⟨M, hM, ?_⟩, hm.facts.1, fun M' hM' j hj hjf => ?_⟩
+    refine ⟨fun r x hx => ?_, hm.flags, ⟨M, hM, ?_⟩, ⟨hm.facts.1, fun M' hM' j hj hjf => ?_⟩, hm.view⟩
     · rw [old x (fun e => regs r (e ▸ hx))]; exact hm.regs r x hx
     · rw [hmem]
       exact (BeamcProofs.CertCheck.SegStep.applyWrites_congr _ M

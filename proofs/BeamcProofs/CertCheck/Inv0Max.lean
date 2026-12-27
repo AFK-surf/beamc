@@ -119,15 +119,18 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
     inv0_body (boot_maxW runtime arch prog tbl process σt init hyh hra) R gcG (Inv0Witness.srcStartBlock hX) sd lift tpc
       sr pwT 0#usize 0#usize ar0 0#u64 (by simp) hA y psT lits ht fa vu
   obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog tbl)
-  rcases hsrc arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ |
-    ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpos, -⟩
-  swap
-  · -- at the start no barrier has passed
-    exfalso
+  -- at the start no barrier has passed
+  have hb0 : psT.bars.val.length = 0 := by
     unfold TgtAt at ht
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hw⟩ := ht
     obtain ⟨-, rfl⟩ := WalkRun.zero hw rfl
-    simp [startP, alloc.vec.Vec.new] at hpos
+    simp [startP, alloc.vec.Vec.new]
+  rcases hsrc arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, _, ⟨-, hlag⟩, hsync, hnp, -, -, henv, hty, -, -, hlink, -⟩ |
+    ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpos, -⟩
+  swap
+  · omega
+  -- so the path is where the machine is
+  obtain rfl := hlag.resolve_right fun h => by have := h.2.2; omega
   exact ⟨Zn, vn, npin, hc, arS0, psS0, wS0, hs, b, k, arS, psS, Es, hsync, henv, hlink.1, hty⟩
 
 end BeamcProofs.CertCheck.Inv0Max

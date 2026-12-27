@@ -124,14 +124,15 @@ theorem boot_cohAtE {Zn : BeamcProofs.CertCheck.Region.Zones}
     (hfx : ∀ M, (Eb (wArena ar) E ρ φ w d flv L).memAt st.epoch.val = some M →
       ∀ j (hj : j < st.mem.val.length), j < st.mem_facts.val →
       M.read64 (ρb (wArena ar) E ρ φ w d flv st.mem.val[j].1.val) =
-        ρb (wArena ar) E ρ φ w d flv st.mem.val[j].2.2.val) :
+        ρb (wArena ar) E ρ φ w d flv st.mem.val[j].2.2.val)
+    (hvw : E.view = E.memAt.view st.epoch.val) :
     BeamcProofs.CertCheck.CutWalk.CohAtE Zn R lits (ar, st) (Eb (wArena ar) E ρ φ w d flv L)
       (ρb (wArena ar) E ρ φ w d flv) (φb (wArena ar) E ρ φ w d flv) := by
   obtain ⟨wf, fu, no, sm, -⟩ := fa
   have pv := boot_pathVal wf fu opq ρ φ w d flv L hnv
   have fv := extend_flagsVal (fv := bootFv (wArena ar) w d) (flv := flv) (E := E) wf opq
     (List.nil_prefix) rfl (flagsVal_nil ρ φ)
-  refine ⟨b, bm, rb, by simp [hl], ⟨pv, fv, ⟨hreg, ?_, hmem, hmf, hfx⟩, no, sm, mem8, hrg⟩, opq, cov,
+  refine ⟨b, bm, rb, by simp [hl], ⟨pv, fv, ⟨hreg, ?_, hmem, ⟨hmf, hfx⟩, hvw⟩, no, sm, mem8, hrg⟩, opq, cov,
     by simp [LitsTrue, hl], by simp [BeamcProofs.CertCheck.LiveWalk.LitsRL, hl]⟩
   intro h
   exact (h (by rw [hfl]; exact BeamcProofs.CertCheck.Coh.none_val)).elim

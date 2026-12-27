@@ -91,25 +91,26 @@ theorem segSound_gc_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     {atoms : Slice String} (c : Call mf sigs atoms) {kind : opt_verify.seg.StepKind}
     {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step kind ws)) (g : GcOp c.op) :
     GcStepOut mf sigs atoms c c.arA kind ws ∧ BeamcProofs.CertCheck.AddSound.Grows c.arB c.arA := by
-  obtain ⟨pB, arB, op, pos, sp, start, onPath, first, prev, sub, r, pA, arA, sp', onPath', first',
-    prev', sub', na, atOp, eq⟩ := c
-  simp only at hr g
-  subst hr
-  cases op with
+  have eq := c.eq
+  rw [hr] at eq
+  have g' : GcOp c.op := g
+  cases hop : c.op with
   | GrowStack frame =>
+    rw [hop] at eq
     obtain ⟨roots, hk, hw, ha, hs, h0, h1⟩ := e2_gcGrow eq
     obtain ⟨_args, _roots, _ha, hc, -⟩ := one_op_growStack eq
     obtain ⟨hv, -, st, hst, hfl⟩ := BeamcProofs.RouteB.E2.push_rt_clobbers_ok hc
-    subst ha
-    exact ⟨⟨⟨roots, hk, h0, h1⟩, hw, hs, (SegprodTrace.push_rt_clobbers_ext hc).rest.ri, hv,
-      st, hst, hfl⟩, grows_refl' _⟩
+    refine ⟨⟨?_, hw, hs, (SegprodTrace.push_rt_clobbers_ext hc).rest.ri, hv, st, hst, hfl⟩,
+      by rw [ha]; exact grows_refl' _⟩
+    dsimp only [GcOut]; rw [hop]; exact ⟨roots, hk, h0, h1⟩
   | CallRt sym safepoint =>
-    obtain ⟨roots, hk, hw, hs, hg, ha, hrow, hn⟩ := e2_gcCallRt g eq
-    obtain ⟨_keep, _roots, _hk, hc, -⟩ := one_op_callRtGc g eq
+    rw [hop] at eq g'
+    obtain ⟨roots, hk, hw, hs, hg, ha, hrow, hn⟩ := e2_gcCallRt g' eq
+    obtain ⟨_keep, _roots, _hk, hc, -⟩ := one_op_callRtGc g' eq
     obtain ⟨hv, -, st, hst, hfl⟩ := BeamcProofs.RouteB.E2.push_rt_clobbers_ok hc
-    exact ⟨⟨⟨roots, hk, ha, hrow, fun h => (hn h).1⟩, hw, hs,
-      (SegprodTrace.push_rt_clobbers_ext hc).rest.ri, hv, st, hst, hfl⟩, hg⟩
-  | _ => exact (g : False).elim
+    refine ⟨⟨?_, hw, hs, (SegprodTrace.push_rt_clobbers_ext hc).rest.ri, hv, st, hst, hfl⟩, hg⟩
+    dsimp only [GcOut]; rw [hop]; exact ⟨roots, hk, ha, hrow, fun h => (hn h).1⟩
+  | _ => rw [hop] at g'; exact (g' : False).elim
 
 open BeamcProofs.CertCheck.SegprodTrace in
 /-- **`segSound_gc`** (E2 T6, the segment): in a step assignment `Inv` against `p0` (what

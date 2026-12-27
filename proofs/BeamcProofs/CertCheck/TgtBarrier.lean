@@ -393,10 +393,11 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     peel_bind h
     peel_bind h
     peel_bind h
+    peel_bind h
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+    · peel_bind h; peel_bind h; peel_bind h; peel_bind h
       ok_inj h
       obtain ⟨-, rfl, rfl, -, rfl⟩ := h
       exact ⟨vals, ar1, res, terms, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,

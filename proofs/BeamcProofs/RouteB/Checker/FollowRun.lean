@@ -139,7 +139,7 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
   refine WholeRun.whole_of R0 (S _ _ _) r (fun x hx => EmptySteps.cutB (P := P) (len := τ.len) x hx) ?_
     (stepW_of R0 (S _ _ _) r h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs
-  exact startFacts_run (baseRun τ) hs.2.2.1 hs.2.2.2 (((S P.cm P.ma P.pw).fn g hg).sorted c) (h.start g hg c)
+  exact startFacts_run (baseRun τ) hs.2.2.1 hs.2.2.2.1 hs.2.2.2.2 (((S P.cm P.ma P.pw).fn g hg).sorted c) (h.start g hg c)
 
 /-! ## The boot -/
 
