@@ -7788,6 +7788,16 @@ fn sel_switch(
     let s0 = s.ri.s0;
     let s1 = s.ri.s1;
     let r = get(s, val, s1)?;
+    if kind == SwitchKind::TupleArity {
+        let l_not_tuple = new_label(s);
+        let l_ok = new_label(s);
+        boxed_subtag_check(s, r, s0, HDR_TUPLE, l_not_tuple);
+        emit(s, MachOp::Jmp { label: l_ok });
+        emit(s, MachOp::Label(l_not_tuple));
+        edge_moves(s, default, default_args)?;
+        emit(s, MachOp::Jmp { label: default.0 });
+        emit(s, MachOp::Label(l_ok));
+    }
     let key_reg = switch_key_register(s, kind, r, s1);
     if switch_opt::select(s, key_reg, kind, cases, default, default_args)? {
         return Ok(());

@@ -420,14 +420,31 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>, want_ops: &
     let mut all = Vec::new();
     for p in out {
         let n = p.blocks.iter().zip(&p.arms).map(|(&b, &a)| arith_rows(f, b, a)).sum::<usize>().min(MAX_ARITH_ROWS);
+        let has_ta_default = p.blocks.last().zip(p.arms.last()).is_some_and(|(&b, &a)| {
+            let blk = &f.blocks[b as usize];
+            match &blk.term {
+                SsaTerm::Switch { kind: SwitchKind::TupleArity, cases, .. } => {
+                    let nfail = blk.instrs.iter().filter(|i| instr_edge(i).is_some()).count() as u32;
+                    a.saturating_sub(nfail) as usize == cases.len()
+                }
+                _ => false,
+            }
+        });
         for slow in 0..1u32 << n {
             if n > 0 && slow.count_ones() as usize != want_ops.iter().filter(|o| **o == B_ADD || **o == B_SUB).count() {
                 continue;
             }
             let mut q = p.clone();
-            let ops = annotate(ar, f, &mut q, slow);
+            let ops = annotate(ar, f, &mut q, slow, false);
             if n == 0 || ops == want_ops {
                 all.push(q);
+            }
+            if has_ta_default {
+                let mut q2 = p.clone();
+                let ops2 = annotate(ar, f, &mut q2, slow, true);
+                if n == 0 || ops2 == want_ops {
+                    all.push(q2);
+                }
             }
         }
     }
@@ -453,7 +470,7 @@ fn is_term_arith(f: &SsaFunction, ins: &SsaInstr) -> bool {
 
 /// The decisions and barrier rows a src path needs (mirrors `certcheck_mach`'s src walk).
 /// Bit `i` of `slow`: the path's `i`-th term `+` / `-` is the runtime's. The barrier ops, in order.
-fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32) -> Vec<u32> {
+fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32, not_tuple: bool) -> Vec<u32> {
     let mut bar_ops: Vec<u32> = Vec::new();
     let mut nth = 0u32;
     let mut defop: Vec<(u32, u16)> = Vec::new();
@@ -549,13 +566,19 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath, slow: u32) -> Vec<
                 p.decisions.push(vec![W_TYPE_SET]);
                 p.derive.push(DeriveCand {
                     rows: derive_rows(Some(is_tuple), false),
-                    holds: true,
+                    holds: !not_tuple,
                     nbar: p.barrier_rows.len() as u32,
                 });
             }
             let nfail = blk.instrs.iter().filter(|i| instr_edge(i).is_some()).count() as u32;
             let a = arm.saturating_sub(nfail) as usize;
-            let keys = if a < cases.len() { a + 1 } else { cases.len() };
+            let keys = if *kind == SwitchKind::TupleArity && not_tuple {
+                0
+            } else if a < cases.len() {
+                a + 1
+            } else {
+                cases.len()
+            };
             for j in 0..keys {
                 p.stop(bi, Some(j));
                 p.decisions.push(rules.clone());

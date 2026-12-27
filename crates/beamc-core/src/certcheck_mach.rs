@@ -9364,21 +9364,24 @@ mod path_check {
     // The nested match stays: clippy's guard form would put `justifies` (which takes `&mut Arena`)
     // into a match guard, outside the Aeneas subset.
     #[allow(clippy::collapsible_match)]
-    fn switch_is_tuple(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, ta: bool, v: u32, work: &mut u64) -> bool {
+    fn switch_is_tuple(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, ta: bool, v: u32, work: &mut u64) -> u8 {
         if !ta {
-            return true;
+            return 1;
         }
         let cond = ar.intern(Node::Op(OP_TYPE_TEST + 12, v, NONE));
         match next_dec(ps, px) {
             Some(d) => {
                 if justifies(ar, ps, px, d, cond, true, work) {
                     ps.decided.push((cond, true));
-                    true
+                    1
+                } else if justifies(ar, ps, px, d, cond, false, work) {
+                    ps.decided.push((cond, false));
+                    2
                 } else {
-                    false
+                    0
                 }
             }
-            None => false,
+            None => 0,
         }
     }
 
@@ -9388,10 +9391,9 @@ mod path_check {
     /// a `Branch` condition (`justifies`: `W_EXACT_EQ_IMM` on the key's immediate word).
     /// `Switch { kind: TupleArity }` (U2) on small keys `>= 0`: the same tree over
     /// `TestArity(val, key)` (`W_HDR_ARITY`, the target's `[w - 2] >> 6` compare), after one
-    /// decision whether `val` is a tuple (`TypeTest(Tuple)`): on a non-tuple the src select takes
-    /// the default while `TestArity` means nothing, so the arity decisions are only taken once
-    /// `val` is decided a tuple; a path that does not decide it a tuple is refused (fail-closed),
-    /// the default arm included.
+    /// decision whether `val` is a tuple (`TypeTest(Tuple)`): when false, the switch takes the
+    /// default arm with no arity decisions; when true, it takes the arity decision tree. A path
+    /// that does not decide `is_tuple` is refused (fail-closed).
     fn src_switch(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, val: ValId, kind: crate::ssa::SwitchKind, cases: &[crate::ssa::SwitchCase], default: crate::ssa::BlockId, default_args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
         // Both switch kinds named: a new kind does not compile here instead of being read as
         // `Exact` (fail-closed).
@@ -9420,10 +9422,24 @@ mod path_check {
         }
         // U2: a tuple-arity switch first decides whether the value is a tuple (helpers, no
         // branch here: Aeneas would copy the loop into each arm of a branch before it).
-        let mut ok = switch_is_tuple(ar, ps, px, ta, v, work);
+        let tup = switch_is_tuple(ar, ps, px, ta, v, work);
         if ar.overflow {
             return SrcOut::Bad(REJECT_SIZE);
         }
+        if tup == 2 {
+            if a != n {
+                return SrcOut::Bad(CC_DECIDE);
+            }
+            let edge_args = syms(ar, f, ps, default_args);
+            if ar.overflow {
+                return SrcOut::Bad(REJECT_SIZE);
+            }
+            if has_none(&edge_args) {
+                return SrcOut::Bad(CC_UNLISTED);
+            }
+            return SrcOut::Edge(default.0, edge_args);
+        }
+        let mut ok = tup == 1;
         // Keys `0..=a` (the taken one last, `holds`), or all `n` keys for the default.
         let last = if a < n { a + 1 } else { n };
         // No early return inside the loop (Aeneas): a failed decision stops the walk through `ok`.
@@ -10430,7 +10446,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
                 cut_rank: alloc::vec![0],
             };
@@ -10754,7 +10770,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![px(Vec::new())],
                 cut_rank: alloc::vec![0],
             }
@@ -10912,7 +10928,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
                 cut_rank: alloc::vec![0],
             }
@@ -10978,7 +10994,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![px(alloc::vec![d(1)]), px(alloc::vec![d(1), d(4)]), px(alloc::vec![d(1), d(4)])],
                 cut_rank: alloc::vec![0],
             }
@@ -11112,7 +11128,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![
                     with_pre(alloc::vec![ts, ts, ka(5)]),
                     with_pre(alloc::vec![ts, ts, ka(5), ka(8)]),
@@ -11159,6 +11175,77 @@ mod path_check {
             let mut ar5 = Arena::new();
             let seg5 = arity_switch_seg(&mut ar5, HDR_TUPLE, 2, 3);
             assert_eq!(check_mach(&mut ar5, &g, &any_facts(&g), &[seg5], &arity_switch_cert(), &one), CC_DECIDE);
+        }
+
+        /// A `TupleArity` switch with no preceding SSA `is_tuple` row accepts the target's own
+        /// `is_tuple` check when a non-tuple goes to `default`, and refuses a non-tuple decision
+        /// on any case arm.
+        #[test]
+        fn tuple_arity_switch_nontuple_goes_to_default() {
+            use crate::abi::HDR_TUPLE;
+            use crate::certfmt::WordPremise;
+            use crate::ssa::{SwitchCase, SwitchKey};
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
+            let ret = |i: u32| SsaBlock { id: BlockId(i), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: Vec::new(),
+                term: SsaTerm::Switch {
+                    val: ValId(0),
+                    kind: crate::ssa::SwitchKind::TupleArity,
+                    cases: alloc::vec![
+                        SwitchCase { key: SwitchKey::Small(2), target: BlockId(1), args: Vec::new() },
+                        SwitchCase { key: SwitchKey::Small(3), target: BlockId(2), args: Vec::new() },
+                    ],
+                    default: BlockId(3),
+                    default_args: Vec::new(),
+                },
+            };
+            let f = func(alloc::vec![b0, ret(1), ret(2), ret(3)], alloc::vec![ValType::Term]);
+            let ts = Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 1 };
+            let ka = |step: u32| Decision::FromTgtWord { step, rule: W_HDR_ARITY, first: 0, count: 0 };
+            let sw = |g: Vec<u32>, arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let with_pre = |d: Vec<Decision>| {
+                let mut p = px(d);
+                p.word_premises = alloc::vec![WordPremise::TgtLit { step: 1, polarity: true }];
+                p
+            };
+            let mk_cert = |d_non_boxed: Decision, case0_is_tuple: Decision| Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![
+                        sw(alloc::vec![0, 0, 0], 0, 1),
+                        sw(alloc::vec![0, 0, 1, 0], 1, 2),
+                        sw(alloc::vec![0, 0, 1, 1], 2, 3),
+                        sw(alloc::vec![0, 1], 2, 3),
+                        sw(alloc::vec![1], 2, 3),
+                    ],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
+                paths: alloc::vec![
+                    with_pre(alloc::vec![case0_is_tuple, ka(5)]),
+                    with_pre(alloc::vec![ts, ka(5), ka(8)]),
+                    with_pre(alloc::vec![ts, ka(5), ka(8)]),
+                    with_pre(alloc::vec![ts]),
+                    px(alloc::vec![d_non_boxed]),
+                ],
+                cut_rank: alloc::vec![0],
+            };
+            let tag_ts = Decision::FromTgtWord { step: 1, rule: W_TYPE_SET, first: 0, count: 0 };
+            let mut ar = Arena::new();
+            let seg = arity_switch_seg(&mut ar, HDR_TUPLE, 2, 3);
+            assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[seg], &mk_cert(tag_ts, ts), &one), VALID);
+            // Claiming a case arm (not default) on `is_tuple = false` is refused.
+            let mut ar2 = Arena::new();
+            let seg2 = arity_switch_seg(&mut ar2, HDR_TUPLE, 2, 3);
+            let mut c_bad = mk_cert(tag_ts, tag_ts);
+            c_bad.cut.paths[0] = sw(alloc::vec![1], 0, 1);
+            c_bad.paths[0] = px(alloc::vec![tag_ts]);
+            assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[seg2], &c_bad, &one), CC_DECIDE);
         }
 
         /// The atom table of the BIF tests: `erlang:abs/1` resolves BIF first, `lists:reverse/1`
@@ -11214,7 +11301,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![p],
                 cut_rank: alloc::vec![0],
             }
@@ -12359,7 +12446,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![with_pre(d(3, 1)), with_pre(d(3, 1)), px(alloc::vec![d(1, 0)])],
                 cut_rank: alloc::vec![0],
             }
@@ -12689,7 +12776,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
                 cut_rank: alloc::vec![0],
             }
@@ -12786,7 +12873,7 @@ mod path_check {
                         inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                         pure: Vec::new(),
                     },
-                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                    contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                     paths: alloc::vec![
                         boxed(alloc::vec![d(3, W_HDR_ARITY, 1), d(3, W_HDR_ARITY, 1)]),
                         boxed(alloc::vec![hdr_fail]),
@@ -12912,7 +12999,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![pre(d(5, premises), premises), pre(d(5, 2), 2), pre(d(3, 1), 1), px(alloc::vec![d(1, 0)])],
                 cut_rank: alloc::vec![0],
             }
@@ -12986,7 +13073,7 @@ mod path_check {
                     inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
                     pure: Vec::new(),
                 },
-                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term.clone())])],
                 paths: alloc::vec![px(alloc::vec![d(1, 0)]), with_pre(d(3, n)), with_pre(d(3, n))],
                 cut_rank: alloc::vec![0],
             }
