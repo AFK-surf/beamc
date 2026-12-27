@@ -627,7 +627,7 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, ProjOk ⟨n, wideShape n⟩ := by
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
@@ -672,6 +672,7 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, ProjOk ⟨n, wideShape n⟩ := by
   · exact proj_selectWide (.inl rfl)
   · exact proj_selectWide (.inr rfl)
   · exact proj_isMap
+  · exact proj_apply
   · exact proj_applyLast
 
 /-- Every instruction the certified build accepts has a proved projection. -/
