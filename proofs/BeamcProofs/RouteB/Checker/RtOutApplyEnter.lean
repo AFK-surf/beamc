@@ -131,7 +131,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
   have FF := S.facts g hg
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
-  have ho : BeamcProofs.RouteB.E2.ResOp cl.op := .inr ⟨n, hcop⟩
+  have ho : BeamcProofs.RouteB.E2.ResOp cl.op := .inr (.inl ⟨n, hcop⟩)
   have nt : ¬ AtTail (P.X g) σ1 := not_atTail cRow.hb cRow.hk cRow.pc
   have hsrc := src_rtcall FF S.trace F.segs hp (Nat.lt_of_succ_lt hl) hk
   have same : ∀ m < i + 1, shiftCh (chOf p (i + 1)) (fun _ => 0) m = push π i (p.choice i) m := by
@@ -196,7 +196,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
   have runs : CallRuns (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0)
       (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
-    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H run stop rfl (fun R' st2 res held =>
+    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop rfl (fun R' st2 res held =>
       .inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land
         ⟨v, by rw [hframe]; simp [RegFile.write], by rw [eA, eP]; exact hv⟩)) ?_
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
@@ -283,7 +283,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
   obtain ⟨hlt, hin', hB, nB⟩ := macro_at r hop he
   have hin : InLen R.T.len k.1 := hin'.le (Nat.le_of_lt hlt)
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
-  have ho : BeamcProofs.RouteB.E2.ResOp cl.op := .inr ⟨n, hcop⟩
+  have ho : BeamcProofs.RouteB.E2.ResOp cl.op := .inr (.inl ⟨n, hcop⟩)
   obtain ⟨hs, -⟩ := id A.bar
   -- the row
   obtain ⟨coll, next⟩ : (P.tbl.row (.rt .ApplyMfa)).collects = true ∧ (P.tbl.row (.rt .ApplyMfa)).resumes = .next := by
@@ -484,7 +484,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
     rw [CallTrans.asBack_self] at h'
     exact h'
   have named : n ≠ opt_verify.seg.NONE := by
-    rcases (cs.run.rowRoots g cl.pos.val _ hcal coll).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
+    rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
     · cases h.symm.trans hopP
     · cases h.symm.trans hopP
     · cases Option.some.inj (h.symm.trans hopP)
@@ -652,9 +652,9 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       (movePc (R.T.st k.1) cl.pos.val) := by
   by_cases hT : TailRes (P.W g) cl
   · exact out_tailApply R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here callers hop trav ep hI hp hx hl
-      hk arm stack A he ra run stop pk hcop hT
+      hk arm stack csrs pend A he ra run stop pk hcop hT
   · exact RtOutCallApply.out_callApply R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here callers hop trav
-      ep hI hp hx hl hk arm stack A he ra run stop pk hcop hT fun j kj res hj ne ret =>
+      ep hI hp hx hl hk arm stack csrs pend A he ra run stop pk hcop hT fun j kj res hj ne ret =>
         enter_function R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here hop trav ep hI hp hx hl hk arm stack
           A he ra run stop pk hcop sil csrs pend regions hT kj res hj ne ret
 

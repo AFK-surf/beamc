@@ -233,6 +233,12 @@ theorem b_call_apply_ne : mach_verify.segprod.B_TAIL_APPLY ≠ mach_verify.segpr
 theorem b_call_apply_ne' : mach_verify.segprod.B_CALL_APPLY ≠ mach_verify.segprod.B_BIFCMP := by
   unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_BIFCMP; decide
 
+theorem b_tail_fun_ne : mach_verify.segprod.B_TAIL_FUN ≠ mach_verify.segprod.B_BIFCMP := by
+  unfold mach_verify.segprod.B_TAIL_FUN mach_verify.segprod.B_BIFCMP; decide
+
+theorem b_call_fun_ne : mach_verify.segprod.B_CALL_FUN ≠ mach_verify.segprod.B_BIFCMP := by
+  unfold mach_verify.segprod.B_CALL_FUN mach_verify.segprod.B_BIFCMP; decide
+
 set_option hygiene false in
 macro "nb_tac" : tactic => `(tactic| (
   intro _ _ _ _ hk
@@ -242,7 +248,9 @@ macro "nb_tac" : tactic => `(tactic| (
       | exact b_call_bif_ne
       | exact b_call_direct_ne
       | exact b_send_ne
-      | exact b_call_apply_ne))
+      | exact b_call_apply_ne
+      | exact b_tail_fun_ne
+      | exact hop))
 
 set_option hygiene false in
 macro "extb_step" : tactic => `(tactic| (
@@ -256,7 +264,7 @@ macro "extb_step" : tactic => `(tactic| (
     | refine (ExtB.of_len (Ext.resolved _ _) rfl).trans ((push_step_extB hx (by nb_tac)).trans ?_)
     | refine (ExtB.of_len (Ext.resolvedPos _ _ _) rfl).trans ((push_step_extB hx (by nb_tac)).trans ?_)
     | refine (rt_row_call_extB hx).trans ?_
-    | refine (apply_mfa_tail_extB hx).trans ?_
+    | refine (apply_mfa_tail_extB hx (by first | exact b_call_apply_ne | exact b_tail_fun_ne)).trans ?_
     | refine (apply_mfa_call_extB hx).trans ?_
     | refine (call_ind_extB hx).trans ?_
     | skip))
@@ -304,22 +312,23 @@ theorem one_op_extB_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.M
   simp only at h
   extb_auto
 
-/-- **`apply_mfa_call`** (`CallRt ApplyMfa` before a `CallInd`) pushes no step. -/
+/-- **`apply_call`** (`CallRt ApplyMfa`/`ApplyFun` before a `CallInd`) pushes no step. -/
 theorem apply_mfa_call_extB {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok (r, p', ar')) : ExtB p p' := by
+    (h : mach_verify.segprod.apply_call p mf ar pos s op lead = ok (r, p', ar')) : ExtB p p' := by
   rcases apply_mfa_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, -, rfl⟩
   · exact ExtB.refl _
   · exact ExtB.of_len (Ext.resolvedPos _ _ _) rfl
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) pushes no `B_BIFCMP` barrier. -/
+/-- **`apply_tail`** (`CallRt ApplyMfa`/`ApplyFun` before a tail jump) pushes no `B_BIFCMP` barrier. -/
 theorem apply_mfa_tail_extB {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) : ExtB p p' := by
-  unfold mach_verify.segprod.apply_mfa_tail at h
+    (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (r, p', ar', first', prev'))
+    (hop : op ≠ mach_verify.segprod.B_BIFCMP) : ExtB p p' := by
+  unfold mach_verify.segprod.apply_tail at h
   extb_auto
 
 set_option maxHeartbeats 3000000 in
@@ -527,6 +536,9 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     case ApplyMfa =>
       obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step h
       exact absurd (bar_op_eq ho).symm b_call_apply_ne'
+    case ApplyFun =>
+      obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyFun_step h
+      exact absurd (bar_op_eq ho).symm b_call_fun_ne
     case BifCmp => exact ⟨k, rfl⟩
     case Send =>
       obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
