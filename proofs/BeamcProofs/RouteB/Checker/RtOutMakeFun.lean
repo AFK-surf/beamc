@@ -585,11 +585,18 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, -, resTy, -⟩ :=
       makeFun_pair R0 S hg G H hcop hr M al8
+    have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
+      intro ⟨hopB, _⟩
+      obtain ⟨-, -, -, -, -, -, -, -, -, hk', -⟩ :=
+        makeFun_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha hk'
+      rw [← eop] at hopB
+      exact absurd hopB (by unfold certcheck_mach.path_check.B_PRIM; decide)
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
-      (Nat.le_of_lt hlt) hin' trav' coll cb (.inl ⟨_, hv⟩) resTy
+      (Nat.le_of_lt hlt) hin' trav' coll cb (.inl ⟨_, hv⟩) resTy notMap
     refine ⟨T, fun bar hbar => ?_⟩
     rw [seen_back H.hs (F.table.inv ci H.hs) (F.table.noErr ci H.hs) (F.fwd ci H.hs) H.iter H.event H.call ops T.1.pc]
-    exact held_core R0 S hg H ha BS rfl hbar
+    exact held_core R0 S hg H ha BS rfl hbar notMap
   -- the homes
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
     obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob

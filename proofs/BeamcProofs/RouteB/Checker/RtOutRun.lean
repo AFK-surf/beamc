@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.BifRaise
 import BeamcProofs.CertCheck.CallStops
+import BeamcProofs.CertCheck.NoFresh
 import BeamcProofs.CertCheck.SameRequest
 import BeamcProofs.CertCheck.WorldAheadRow
 import BeamcProofs.RouteB.Checker.BarTgtRun
@@ -311,7 +312,8 @@ theorem held_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     {imm0 : alloc.vec.Vec U64} {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (BS : BarStep P g ci y.2.2.1.step.val cl a op0 imm0 xs ro) {R' : Reads} {ret : BitVec 64}
     (hret : R'.reg P.arch.retReg = ret) {bar : certcheck_mach.path_check.Bar}
-    (hbar : ps'.bars.val[psT.bars.val.length]? = some bar) :
+    (hbar : ps'.bars.val[psT.bars.val.length]? = some bar)
+    (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) :
     ∀ r, bar.results.val = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret := by
   have F := S.fn g hg
   have hs := H.hs
@@ -322,6 +324,8 @@ theorem held_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   obtain ⟨hst, -⟩ := barrier_at H.iter
   refine BeamcProofs.CertCheck.CallRet.call_held R0 CutStepGlue.gcGrows H.path.2.2.1 H.tgt H.hpc hs (F.fwd ci hs) H.iter
     H.event H.facts2 ba (pendFree_stop R0 H.iter coh.1 pf) (cret := cret) (fun stp h => ?_) ?_ hbar
+    (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
+      H.hpc hs (F.fwd ci hs) H.iter H.event H.facts2 notMap)
   · rw [hst] at h
     cases Option.some.inj (ha.symm.trans h)
     exact onlyR
@@ -336,14 +340,15 @@ theorem held_here (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (BS : BarStep P g ci y.2.2.1.step.val cl a op0 imm0 xs ro) {σt' : MachEv.State World}
     (pc : TgtPc (P.X g) (P.W g) pin ci σt' (restart ar2 st2 cur2)) {bar : certcheck_mach.path_check.Bar}
-    (hbar : ps'.bars.val[psT.bars.val.length]? = some bar) :
+    (hbar : ps'.bars.val[psT.bars.val.length]? = some bar)
+    (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) :
     ∀ r, bar.results.val = [r] → ∀ q, RegHolds st2 q r.val →
       (Reads.ofState (seen (P.X g) (P.W g) ci σt' (restart ar2 st2 cur2)).m).reg q = σt'.m.regs P.arch.retReg := by
   have F := S.fn g hg
   have hseen := seen_func H.hs (F.table.inv ci H.hs) (F.table.noErr ci H.hs) (F.fwd ci H.hs) H.iter H.event H.call hop
     np pc
   rw [hseen]
-  exact held_core R0 S hg H ha BS rfl hbar
+  exact held_core R0 S hg H ha BS rfl hbar notMap
 
 /-- **The same call read in the function's own context.** -/
 theorem own_ctx (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {names : List String} {pid : EntityId}
@@ -809,9 +814,19 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, oc2, ha, BS, -, -, -, -, hown2, -, resN, resTy, -, -, -⟩ :=
       direct_pair R0 S hg G BK H hcop hf np al8 key1
     have eo : oc2 = oc := Result.ok_injective (hown2.symm.trans hown)
+    have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
+      intro ⟨hopB, _⟩
+      obtain ⟨-, -, -, -, -, -, -, -, -, hk', -⟩ :=
+        GuardPreRun.direct_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hf hcop ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha hk'
+      rw [← eop] at hopB
+      have : certcheck_mach.path_check.B_CALL_BIF ≠ certcheck_mach.path_check.B_PRIM := by
+        unfold certcheck_mach.path_check.B_CALL_BIF certcheck_mach.path_check.B_PRIM
+        decide
+      exact this hopB
     have T := barTgt_run R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H hcop np named ha BS
-      (Nat.le_of_lt hlt) hin' trav' coll cb (hv.imp id fun h => ⟨h.1, resN (eo.trans h.2)⟩) resTy
-    exact ⟨T, fun bar hbar => held_here R0 S hg H hcop np ha BS T.1.pc hbar⟩
+      (Nat.le_of_lt hlt) hin' trav' coll cb (hv.imp id fun h => ⟨h.1, resN (eo.trans h.2)⟩) resTy notMap
+    exact ⟨T, fun bar hbar => held_here R0 S hg H hcop np ha BS T.1.pc hbar notMap⟩
   -- the homes
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
     obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob

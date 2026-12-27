@@ -434,8 +434,16 @@ theorem prim_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat R) (x8
     obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id H.body
     rw [eA, hctx]
     exact h.trans cb.ctxAddr.symm
+  have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
+    intro ⟨_, himm⟩
+    obtain ⟨_, hii, -, -⟩ := BeamcProofs.CertCheck.SameArgs.iter_args H.iter ha B.kind
+    obtain ⟨r1, -, hdesc⟩ := B.desc
+    obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+    have h1 := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
+    rw [hii, himm] at h1
+    rcases B.row with ⟨hc, -⟩ | ⟨hc, -⟩ <;> subst hc <;> cases Option.some.inj h1
   refine ⟨barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BA hk hin trav
-    coll pc cb (by rw [seenB]) rfl rfl onlyR ?_ ?_ (fun _ _ => nmd) ?_ resTy, seenB⟩
+    coll pc cb (by rw [seenB]) rfl rfl onlyR ?_ ?_ (fun _ _ => nmd) ?_ resTy notMap, seenB⟩
   · rintro _ ⟨j, -, rfl⟩
     show (R.T.st kr).m.mem.read64 (pin.ctx + _) =
       (R.T.st kr).m.mem.read64 ((R.T.st kr).m.regs (P.X g).arch.ctxReg + _)

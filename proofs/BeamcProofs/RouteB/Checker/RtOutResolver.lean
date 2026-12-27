@@ -880,12 +880,17 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     exact asBack_view.symm
   have hr0 : (asBack (R.T.st k'.1) w (cl.pos.val + 1)).m.regs P.arch.retReg = w := by
     rw [e0, asBack_ret]
+  have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
+    intro ⟨hopB, _⟩
+    have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha BS.kind
+    rw [← eop] at hopB
+    exact absurd hopB (by unfold certcheck_mach.path_check.B_PRIM; decide)
   refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H sc named ha BS (Nat.le_of_lt hlt) hin'
-    trav' S.ret.row.collects pc cbV seenV vV rfl (.inl ?_) resTy, fun bar hbar => ?_⟩
+    trav' S.ret.row.collects pc cbV seenV vV rfl (.inl ?_) resTy notMap, fun bar hbar => ?_⟩
   · obtain ⟨v, hv⟩ := hv
     exact ⟨v, by rw [hr0]; exact hv⟩
   · rw [seenV]
-    exact held_core R0 S hg H ha BS (R' := Reads.ofState (asBack (R.T.st k'.1) w (cl.pos.val + 1)).m) hr0 hbar
+    exact held_core R0 S hg H ha BS (R' := Reads.ofState (asBack (R.T.st k'.1) w (cl.pos.val + 1)).m) hr0 hbar notMap
 
 set_option maxHeartbeats 1000000 in
 /-- **What a packed resolver's call did** (`StepFacts.out` there): its builtin returned, the source past its row or
