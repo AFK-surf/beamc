@@ -81,7 +81,10 @@ theorem send_vals (F : FnFacts P g) (S : FnStat P mabi sigs g)
   -- the source is at its row
   obtain ⟨σ1, tr1, -, -, -, md, -, safe, arms⟩ :=
     bar_pair (Reads.ofState s.m) CutStepGlue.gcGrows hA ht hpc hs hi hte
-      hb hseen fa nnv
+      (by
+        rw [hopE.trans four]
+        unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+        decide) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
       (argWord := fun j => P.arch.arg s.m (1 + j))
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs hri hres nn fa.1 (gr.1.trans grown)

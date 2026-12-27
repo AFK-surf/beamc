@@ -127,8 +127,8 @@ theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
 
 end Land
 
-/-- **The runtime's addition or subtraction that raised** (ARITH-CALL-RUN), at its call: the code after it is its window,
-the folded check and the propagation block. -/
+/-- **The runtime's addition, subtraction or send that raised** (ARITH-CALL-RUN, SEND-CALL-RUN), at its call: the code
+after it is its window, if it has one, the folded check and the propagation block. -/
 theorem arith_lands (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB : R.B = B P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) {i : Nat} (hin : InLen R.T.len (i + 1)) {c : MachEv.Callee}
     (hc : P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = some c) {σs : State World}
@@ -137,7 +137,7 @@ theorem arith_lands (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB
     (h0 : pcs[0]? = some ((R.T.st i).m.pc + 1)) (hpend : (R.T.st i).proc.pendingExit = none)
     (hfr : ∀ fr ∈ (R.T.st i).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row c).resumes = .next)
-    (nres : ¬ CutWhole.ResolverCallee c) (at_ : AtArith P (R.T.st i))
+    (nres : ¬ CutWhole.ResolverCallee c) (at_ : AtRtRaise P (R.T.st i))
     (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
     (remote : ¬ LocalCheck P (R.T.st i).func (R.T.st i).m.pc) (hz : mabi.excClassOf 0 = none)

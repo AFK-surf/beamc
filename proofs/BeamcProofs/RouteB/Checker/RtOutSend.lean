@@ -8,7 +8,7 @@ At a `.rtcall` step whose call is `CallRt Send` the machine sends its third C ar
 some signal fetches behind, sends the same message to the same destination at its `Send` row (`send_pair`).
 
 `out_send` is what the call did: it returned, the message in the return register (`RtcallClause.RtOut.returned`), or it
-failed and the exception leaves the frame (`SendSite`). A send has one outcome on both sides (`BifLink.apart`,
+failed and the exception leaves the frame (`RtOut.send`, `ArithSite`). A send has one outcome on both sides (`BifLink.apart`,
 FETCH-APART's `send`), and both have sent, so the machine is as many fetches ahead as before (`effect_of_send`). The row
 does not collect: the caller's roots, homes and entry words stay (`CalleeRun.rootsMove_nc`, `GcRun.homeCsr_row`), while
 the barrier is one that does.
@@ -35,12 +35,12 @@ open BeamcProofs.RouteB.Checker.BarTgtRun (BarStep RetsOpen barHere_of_run barTg
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CallClause (BarHere)
 open BeamcProofs.RouteB.Checker.CallHomes (bar_at homes_bar)
-open BeamcProofs.RouteB.Checker.CallResume (facts_next seen_back)
+open BeamcProofs.RouteB.Checker.CallResume (NotArith facts_next seen_back)
 open BeamcProofs.RouteB.Checker.Callee (AtCall homeCsr saveLayout_x86)
 open BeamcProofs.RouteB.Checker.CalleeRun (SiteOk)
 open BeamcProofs.RouteB.Checker.CutCompose (low)
 open BeamcProofs.RouteB.Checker.CutUnwind
-open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers unwind_noHandler)
+open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers RowThrows unwind_noHandler)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptySteps
 open BeamcProofs.RouteB.Checker.GcBifRun (BifStat)
@@ -143,7 +143,7 @@ theorem send_words {arch : Arch} {p : mach_verify.segprod.Prod} {s : I64} {a1 a2
 
 end Producer
 
-/-! ## The premise, and the site that failed -/
+/-! ## The premise -/
 
 /-- **After every `send` the code checks its answer** (named premise, of the program; RAISE-PROP-CODE): against the
 non-value, and a failing check goes to a block that takes the frame down and returns. No handler of the function's own
@@ -154,25 +154,6 @@ def SendCode (P : WProg World) : Prop :=
       P.prog.funcs[g]? = some ops ∧ PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (pc + 1) ∧
       (∀ l, ops[pc + 1]? ≠ some (.Jcc .Eq l)) ∧
       ∀ a imm, ops[pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue
-
-/-- **Whatever a row does from `σt`, it throws**: it answers the non-value with an exception recorded that the source's
-run from `σs` ends with, owing the row's events. -/
-def RowThrows (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (σs : State World)
-    (σt : MachEv.State World) : Prop :=
-  row.sem ≠ .recvPeek ∧ ∀ (tr : Trace) (σt' : MachEv.State World),
-    MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals row σt tr σt' →
-    σt'.m.regs P.arch.retReg = MachEv.theNonValue ∧ ∃ e trs, eraseInternalEvents trs = eraseInternalEvents tr ∧
-      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧ MachEv.ExcOf P.arch mabi P.prog σt' e
-
-/-- **A `send` at `s` that failed**, the source at its row in `σ1`. -/
-structure SendSite (P : WProg World) (mabi : MachEv.Abi) (s : MachEv.State World) (σ1 : State World) : Prop where
-  at_ : ∃ n, opOf P s = some (.CallRt .Send n)
-  row : ∃ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal ∧ ¬ CutWhole.ResolverCallee cal ∧
-    (P.tbl.row cal).resumes = .next ∧ RowThrows P mabi (P.tbl.row cal) σ1 s
-  prop : ∃ ops pcs, PropAfter P s ops pcs ∧ (∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l)) ∧
-    ∀ a imm, ops[s.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue
-  /-- the exception leaves the frame -/
-  remote : ¬ LocalCheck P s.func s.m.pc
 
 /-! ## The source's row -/
 
@@ -311,7 +292,10 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
     rfl
   obtain ⟨σ1, tr1, run, -, -, md, stop, safe, arms⟩ :=
     bar_pair R0 CutStepGlue.gcGrows H.path.2.1 H.tgt H.hpc hs H.iter H.event
-      H.body seenA H.facts H.noNew
+      (by
+        rw [hopE.trans four]
+        unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+        decide) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := fun j => P.arch.arg σt.m (1 + j))
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
@@ -370,6 +354,7 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
 theorem runs_send (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
+    (nar : NotArith cl)
     {σ1 σ' : State World} {tr1 : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -398,7 +383,7 @@ theorem runs_send (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (Answered P mabi (P.X g) Stack ks σb ev) := by
   have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
     Or.inl ⟨not_atTail hb hins pcs, ⟨ev, hs1, rfl⟩, after⟩
-  exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
+  exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar run stop hQ
     (fun R' st2 res held => .inl (callBack_row hb pcs hins rfl ty held land ⟨v, val, hv⟩)) tgt
 
 end Here
@@ -482,7 +467,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1) {n0 : U32} (hcop : cl.op = .CallRt .Send n0) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
-      (movePc (R.T.st k.1) cl.pos.val) ∨ SendSite P abiReal (movePc (R.T.st k.1) cl.pos.val) σ1 := by
+      (movePc (R.T.st k.1) cl.pos.val) := by
   have F := S.fn g hg
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
@@ -548,8 +533,8 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   cases outcome with
   | raised e =>
     -- the exception leaves the frame
-    refine .inr ⟨⟨n0, ?_⟩, ⟨_, hcal', (by rintro (h | h) <;> cases h), next, ?_⟩,
-      ⟨opsC, pcsC, ⟨len, ?_, ?_, first, stack.1.2, ?_⟩, noJcc, nvC⟩, ?_⟩
+    refine .send ⟨⟨.Send, n0, ?_, .inr (.inr rfl)⟩, ⟨_, hcal', (by rintro (h | h) <;> cases h), next, ?_⟩,
+      ⟨opsC, pcsC, len, ?_, ?_, first, noJcc, fun r v hc => ?_⟩, stack.1.2, ?_, ?_⟩
     · show P.prog.opAt (R.T.st k.1).func cl.pos.val = _
       rw [fk]
       exact hopP
@@ -562,15 +547,16 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     · show P.prog.funcs[(R.T.st k.1).func]? = some opsC
       rw [fk]
       exact code
-    · show PropCode P.arch P.prog (R.T.st k.1).func opsC pcsC
+    · show RunCode P.arch P.prog (R.T.st k.1).func opsC pcsC
       rw [fk]
-      exact block
+      exact block.run
+    · obtain ⟨rfl, a, imm, h, rfl⟩ := block.carries_zero first hc
+      exact ⟨rfl, nvC a imm h⟩
     · exact callers k.1 cl.pos.val (.rt .Send) hin (by rw [fk]; exact hcal) (fun h => h)
     · show ¬ LocalCheck P (R.T.st k.1).func cl.pos.val
       rw [fk]
       exact nl
   | returned res =>
-  left
   obtain ⟨htr, hret⟩ := ans
   have hv : FullRepr (heapView P.arch P.prog (R.T.st k'.1)) ((R.T.st k'.1).m.regs P.arch.retReg) m' := by
     have hh := cb.heap
@@ -655,7 +641,11 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
       (fun _ r hr => GcRun.homeCsr_row cs.run tf fc hereS.frames hereS.extra hcal' (by nofun) next coll
         (by rw [← x86]; exact sat) hr) stack.2.1 ent
-  exact runs_send R0 S hg hI H run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv)
+  have nar : NotArith cl := fun s n h => by
+    rw [hcop] at h
+    cases h
+    exact ⟨nofun, nofun⟩
+  exact runs_send R0 S hg hI H nar run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv)
     (stack_send S x86 cs rfl hereS hereE hcal' next sem sat stack pk sstack shand hd hm src) tgt
 
 end Run

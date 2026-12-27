@@ -1984,7 +1984,8 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         · simp at hpcs0
         · exact Nat.succ_pos _
       refine .raised e hval fun σ1 hlast => ?_
-      refine ⟨⟨sym, n0, by show opOf P (movePc (R.T.st k.1) cl.pos.val) = _; simp [opOf, MachEv.Prog.opAt, F.table.code, movePc, fk]; exact cl.atOp.trans (congrArg some hcop), hsym⟩,
+      refine ⟨⟨sym, n0, by show opOf P (movePc (R.T.st k.1) cl.pos.val) = _; simp [opOf, MachEv.Prog.opAt, F.table.code, movePc, fk]; exact cl.atOp.trans (congrArg some hcop),
+          hsym.imp_right .inl⟩,
         ⟨.rt sym, by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hcal,
           by rcases hsym with rfl | rfl <;> simp [CutWhole.ResolverCallee], next, ?_⟩,
         ⟨(P.W g).mf.ops.val, pcs, U g _ _ hcode hpos hlen, by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hcode,
