@@ -770,7 +770,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         refine ⟨es.effect (.inl hk), key, ps2, ar3, r, work2, ps1x, ar4, ho, hp, hov3, by rw [← hdefs]; exact hlen,
           .inr ⟨handler, by rw [← es.2.2.1]; exact hh, hex⟩, ?_⟩
         rw [← hdefs]
-        exact .results (by rw [List.length_map]; exact hlen) (row_loop61_binds hl) rfl
+        exact .results (by intros; simp) (row_loop61_binds hl) rfl
           (fun j _ _ hd hr => results_are_dsts_at hb3 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
             (by rw [BeamcProofs.Ssa.deref_val]; exact hr))
       · right
@@ -855,7 +855,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         refine ⟨es.effect (.inr hk), key, ps2, ar3, r, work2, ps1x, ar4, ho, hp, hov3, by rw [← hdefs]; exact hlen,
           .inr ⟨handler, by rw [← es.2.2.1]; exact hh, hex⟩, ?_⟩
         rw [← hdefs]
-        exact .results (by rw [List.length_map]; exact hlen) (row_loop63_binds hl) rfl
+        exact .results (by intros; simp) (row_loop63_binds hl) rfl
           (fun j _ _ hd hr => results_are_dsts_at hb3 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
             (by rw [BeamcProofs.Ssa.deref_val]; exact hr))
       · right
