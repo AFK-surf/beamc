@@ -706,15 +706,13 @@ private theorem pair_results_send_none {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f
     Option.some.inj ((List.getElem?_eq_getElem hlt_b).symm.trans hsb)
   peel_bind h as row with hrow'
   obtain ⟨hlt_r, hrow_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hrow'
-  have hlt_r' : k.val < (f.blocks.val[bu.val]'hlt_b).instrs.val.length := by
-    rw [← hsb_eq]; exact hlt_r
-  have hrow_at : (f.blocks.val[bu.val]'hlt_b).instrs.val[k.val]'hlt_r' = .Send a b c d := by
-    have h2 : sb.instrs.val[k.val]? = some ((f.blocks.val[bu.val]'hlt_b).instrs.val[k.val]'hlt_r') := by
-      rw [← hsb_at]; exact List.getElem?_eq_getElem hlt_r'
-    exact Option.some.inj (h2.symm.trans hins)
+  have hrow_is : row = .Send a b c d := by
+    have h1 : sb'.instrs.val[k.val]? = some row := by rw [hrow_eq]; exact List.getElem?_eq_getElem hlt_r
+    have h2 : sb'.instrs.val[k.val]? = some (.Send a b c d) := by rw [hsb_eq, hsb_at]; exact hins
+    exact Option.some.inj (h1.symm.trans h2)
   peel_bind h as send with hsend
   have hsend' : send = true := by
-    rw [hrow_at] at hsend
+    rw [hrow_is] at hsend
     exact (Result.ok_injective hsend).symm
   subst send
   rw [if_pos rfl] at h
@@ -1160,7 +1158,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
           obtain ⟨b'', k'', l'', hpos_eq, hb''_eq, hk''_eq⟩ := src_row_at_pos cZ hbiZ
             (by rw [hbuZ]; exact h2.hsb) harmZ hfrZ hss_eq hknZ hrunsZ hx'
           obtain ⟨rfl, rfl, rfl⟩ : b'' = bu' ∧ k'' = kk' ∧ l'' = lf' := by
-            have := Option.some.inj hpos_eq
+            have := (Option.some.inj hpos_eq).symm
             exact ⟨congrArg (·.1) this, congrArg (·.2.1) this, congrArg (·.2.2) this⟩
           obtain ⟨a0, b0, c0s, d0, hins0⟩ := hsend
           exact hns' sb a0 b0 c0s d0
