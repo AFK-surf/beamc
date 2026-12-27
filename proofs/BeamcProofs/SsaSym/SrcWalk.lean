@@ -6105,6 +6105,18 @@ theorem src_switch_not_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as c4 in h
   bindv h as ⟨t, art, pst, wt⟩ with ht
   bad_if art.overflow as c4b in h
+  by_cases hnt : t = 2#u8
+  · replace h := iteP_t hnt h
+    by_cases hne : i != Slice.len cases
+    · have e' := Result.ok_injective (iteP_t hne h); simp at e'
+    replace h := iteP_f hne h
+    bindv h as ⟨ea, ar2⟩ with hea
+    bad_if ar2.overflow as c7 in h
+    bindv h as b3 with hb3
+    bad_if b3 as c8 in h
+    have e' := Result.ok_injective h
+    simp at e'
+  replace h := iteP_f hnt h
   bindv h as last with hl
   bindv h as ⟨v1, v2, i3, b1, ps1, w1, ok1⟩ with hlp
   bad_if b1 as c5 in h
@@ -6279,6 +6291,18 @@ theorem src_switch_not_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as c4 in h
   bindv h as ⟨t, art, pst, wt⟩ with ht
   bad_if art.overflow as c4b in h
+  by_cases hnt : t = 2#u8
+  · replace h := iteP_t hnt h
+    by_cases hne : i != Slice.len cases
+    · have e' := Result.ok_injective (iteP_t hne h); simp at e'
+    replace h := iteP_f hne h
+    bindv h as ⟨ea, ar2⟩ with hea
+    bad_if ar2.overflow as c7 in h
+    bindv h as b3 with hb3
+    bad_if b3 as c8 in h
+    have e' := Result.ok_injective h
+    simp at e'
+  replace h := iteP_f hnt h
   bindv h as last with hl
   bindv h as ⟨v1, v2, i3, b1, ps1, w1, ok1⟩ with hlp
   bad_if b1 as c5 in h
