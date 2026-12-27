@@ -468,8 +468,9 @@ pub(crate) struct RtEntry {
     /// A pending exit may leave through `exit_helper` on return.
     pub(crate) may_exit: bool,
     /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
-    /// in the model before it is admitted: `ApplyFun`. `GcAlloc`, `MakeFun` and `BifCmp` are called on
-    /// the cut route only (the strict certificate has no row for them). `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
+    /// in the model before it is admitted: `ApplyFun`. `GcAlloc`, `MakeFun`, `BifCmp`, `BifAdd` and
+    /// `BifSub` are called on the cut route only (the strict certificate has no row for them).
+    /// `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
     /// and its Lean row lemma (`Sim/F0/TailBifDirect.lean`); `GrowStack` since `STACK-EXIT` closed.
     pub(crate) admitted: bool,
     /// `fetchLocal` (as `Admitted::fetch_local`); only builtin rows must say true, so `Yield` says false.
@@ -634,11 +635,11 @@ pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
     // collects; it fetches no signal, reads no pending exit and does not suspend (an `os_thunk`).
     // `BifMul` has no row: `mul_impl` may yield.
     RtEntry { key: NativeThunk::BifAdd, kind: RtKind::SpecValue, footprint: 0, collects: false,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true,
         fetch_local: true, args: 2, results: 1, result: RtResult::Arith, writes_heap: true,
         fail_sentinel: Some(crate::abi::TERM_THE_NON_VALUE), barrier: BAR_ADD },
     RtEntry { key: NativeThunk::BifSub, kind: RtKind::SpecValue, footprint: 0, collects: false,
-        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true,
         fetch_local: true, args: 2, results: 1, result: RtResult::Arith, writes_heap: true,
         fail_sentinel: Some(crate::abi::TERM_THE_NON_VALUE), barrier: BAR_SUB },
 ];
