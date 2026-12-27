@@ -1033,7 +1033,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     rcases tk with ⟨hnotMap, -, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ |
         ⟨⟨ds0, pa0, rfl⟩, -, -, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, ⟨flag, -, hpd⟩, -⟩
     swap
-    · obtain ⟨tne, tb, htb, hpar⟩ := BeamcProofs.CertCheck.SrcRaised.prim_handler_ok S.struct small h2.hsb hins
+    · obtain ⟨tne, tb, htb, hpar⟩ := prim_handler_ok S.struct small h2.hsb hins
       obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key hkey
       obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
