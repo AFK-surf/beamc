@@ -876,7 +876,7 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   have hr0 : (asBack (R.T.st k'.1) w (cl.pos.val + 1)).m.regs P.arch.retReg = w := by
     rw [e0, asBack_ret]
   refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H sc named ha BS (Nat.le_of_lt hlt) hin'
-    trav' S.ret.row.collects pc cbV seenV vV rfl (.inl ?_) resTy, fun bar hbar => ?_⟩
+    trav' pc cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inl ?_) resTy, fun bar hbar => ?_⟩
   · obtain ⟨v, hv⟩ := hv
     exact ⟨v, by rw [hr0]; exact hv⟩
   · rw [seenV]

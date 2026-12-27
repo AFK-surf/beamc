@@ -549,7 +549,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, -, -, -, -, resTy, -⟩ :=
       makeFun_pair R0 S hg G H hcop hr M al8
     have T := barTgt_back R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H ops (.inr ⟨_, hcop⟩) named ha BS
-      (Nat.le_of_lt hlt) hin' trav' coll cb (.inl ⟨_, hv⟩) resTy
+      (Nat.le_of_lt hlt) hin' trav' cb (cb.rootsMove coll) (.inl ⟨_, hv⟩) resTy
     refine ⟨T, fun bar hbar => ?_⟩
     rw [seen_back H.hs (F.table.inv ci H.hs) (F.table.noErr ci H.hs) (F.fwd ci H.hs) H.iter H.event H.call ops T.1.pc]
     exact held_core R0 S hg H ha BS rfl hbar
