@@ -176,7 +176,7 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
         (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
         (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
       (BeamcProofs.SsaSym.AllTy (P.X g).f us.val .Term ∧
-        ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1)))) := by
+        ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1))) := by
   obtain ⟨hg, eC, pin, c0, cm, ma, pw, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
   have F := S.facts g hg
   have SF := S.fn g hg
