@@ -6,9 +6,9 @@ import BeamcProofs.Top.LiftClosureCallSites
 Any module and function value, and any callee: code, a builtin, a fault, or an unwrapped `erlang:apply/2,3`.
 `apply_sites` and `apply_stops` hold with or without an open handler.
 
-`apply_last_site` asks that no handler is open. The lifter emits a tail call without an exception edge there, so a call
-that faults under an open handler lands in the source's own function and in the target's caller. `erlc` emits no such
-code (`beam_validator`: `unfinished_catch_try`), but the lifter does not refuse it.
+`apply_last_site` asks that no handler is open: a tail call has no exception edge, so one that faults under an open
+handler would land in the source's own function and in the target's caller. The lifter refuses such a call
+(`LiftTailDispatch.tail_dispatch_empty`), and `erlc` emits none (`beam_validator`: `unfinished_catch_try`).
 -/
 
 namespace BeamcProofs.Top.LiftApplySites

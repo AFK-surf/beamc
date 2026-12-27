@@ -11,7 +11,7 @@ At a placement whose source instruction is `call_ext_only n i` of a real lifter 
 lifter closes the placement's row with the tail call its import resolves to
 (`call_ext_only_closes`, `call_ext_only_closes_apply`). That row is a block of an installed
 function of the program, so the narrow build's `tailBif` (no `TailCallDirect`, no
-`TailCallApply`, `CompileSpec.tailBifOnly`) leaves only `Callee::Bif`.
+`TailCallApply`, `F0TailBif.noTailApply`) leaves only `Callee::Bif`.
 
 This file has the lifter-side part: the closed row is a row of the program.
 -/

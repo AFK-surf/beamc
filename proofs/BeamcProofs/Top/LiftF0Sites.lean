@@ -300,9 +300,8 @@ link contract): where the source's call continues, at an external call `callExt 
 `values` on a state without handlers (as every reachable state of an F0 program, `f0Unhandled`),
 and a target state of the same module that fetches `callApply` of the atoms `m`, `f` and the same
 values, both sides enter code, or call a returning builtin, directly or after unwrapping
-`erlang:apply/2,3` (`ApplyCallee`). The narrow build gives it vacuously (`applyCallees_of_noApply`:
-no `callApply` row); the switch that admits `apply` gives it from `LiftApplyF0.ApplyCalleeF0` (owner
-V5). -/
+`erlang:apply/2,3` (`ApplyCallee`). A program with no `callApply` row has it vacuously
+(`applyCallees_of_noApply`); any other has it from `LiftApplyF0.ApplyCalleeF0`. -/
 def ApplyCallees {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram)
     [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram) (entry : State World) : Prop :=
@@ -320,7 +319,7 @@ def ApplyCallees {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram
     modOp.read ready.frame.regs = some (.atom m) → funOp.read ready.frame.regs = some (.atom f) →
     ApplyCallee runtime core folded lifted s ready m f values
 
-/-- The narrow build has no `callApply` row (`F0NoApply`), so `ApplyCallees` holds vacuously. -/
+/-- With no `callApply` row (`F0NoApply`) `ApplyCallees` holds vacuously. -/
 theorem applyCallees_of_noApply {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
     [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} (setting : Setting runtime core real lifted folded)

@@ -22,7 +22,6 @@ import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.LiftAtomSite
 import BeamcProofs.Top.LiftHopSharedFacts
 import BeamcProofs.Top.Narrow
-import BeamcProofs.Top.NarrowApply
 import BeamcProofs.Frontend.LabelsUnique
 import BeamcProofs.Top.LiftHopF0EntryExists
 import BeamcProofs.Top.LiftHopF0Inside

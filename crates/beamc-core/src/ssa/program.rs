@@ -1234,8 +1234,8 @@ fn assemble_program(
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
 /// `test_heap` 16, `return` 19, `jump` 61, `call_ext_only` 78, `line` 153,
 /// and the FunT switch's `call_fun` 75 and `call_fun2` 178
-/// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function2` 115 stays out,
-/// FUNT-ISFUNCTION-77-115). `move`, `make_fun3` and the switches are `data_opcode`s.
+/// (`apply` 112 stays out until its call is matched with the source's; `is_function2` 115 stays out,
+/// FUNT-ISFUNCTION-77-115). `move`, `make_fun3`, the switches and `apply_last` 113 are `data_opcode`s.
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
 pub const CERTIFIED_OPCODES: [u16; 17] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 61, 75, 78, 153, 172, 178];
 
@@ -1395,8 +1395,9 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 /// `case_end` 74, `badrecord` 180, `swap` 169, the remote calls `call_ext` 7 and `call_ext_last` 8 and the
 /// BIF instructions (`bif_opcode`). They take any operand `validate_module` accepts (typed registers,
 /// literals and big integers too), but for the shapes `data_narrow` checks. `validate_module` bounds the
-/// arity of a remote call by 255 and checks it against its import; a call that resolves to neither a
-/// function of the program nor a BIF is refused after lifting (`refused_instr`).
+/// arity of a remote call by 255 and checks it against its import; a call that returns here and resolves to
+/// neither a function of the program nor a BIF is refused after lifting (`refused_instr`).
+/// `apply_last` 113 is the dynamic tail call.
 #[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates.
 fn data_opcode(op: u16) -> bool {
     if bif_opcode(op) {
@@ -1416,6 +1417,7 @@ fn data_opcode(op: u16) -> bool {
             || op == 73
             || op == 74
             || op == 77
+            || op == 113
             || op == 114
             || op == 129
             || op == 136
@@ -1642,11 +1644,10 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
 /// not resolve to a local export or a builtin), a builtin call of `erlang:apply/2` or `/3` (the
 /// runtime unwraps those before the export table, `resolve_call`), a caught `send`, or a float
-/// constant that is not finite. `refused_block` also refuses a
-/// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
-/// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
-/// kept, across modules too, unless its callee's name resolves BIF first (`bif_named_callee`); so
-/// is a closure (`MakeFun`).
+/// constant that is not finite. A tail `apply` (`TailCallApply`) is kept. A direct call
+/// (`CallDirect`, `TailCallDirect`) names a function of the program itself (`FuncId`, resolved by
+/// the lifter to a local or in-program export), so it is kept, across modules too, unless its
+/// callee's name resolves BIF first (`bif_named_callee`); so is a closure (`MakeFun`).
 fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
@@ -2006,7 +2007,6 @@ fn first_wide_pool_node(lifted: &SsaProgram) -> usize {
 
 fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock) -> bool {
     let mut bad = match &b.term {
-        SsaTerm::TailCallApply { .. } => true,
         SsaTerm::TailCallBif {
             mod_atom,
             fun_atom,
@@ -2819,9 +2819,10 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, and the `move`,
 ///   data, closure, test, comparison, switch, trim, error, remote call, `swap` and BIF opcodes, `data_opcode` with `data_narrow`); a
 ///   fallthrough into a label is allowed (the lift hop covers it, `FALLTHROUGH-SITE-F0`);
-/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`): every `call_ext`,
-///   `call_ext_last` and `call_ext_only` resolved to a function of the program (`CallDirect` /
-///   `TailCallDirect`) or to a builtin (`CallBif` / `TailCallBif`);
+/// - the lifted program has no `apply` that returns to its caller (`CallApply`): every `call_ext` resolved
+///   to a function of the program (`CallDirect`) or to a builtin (`CallBif`). A tail `apply`
+///   (`TailCallApply`: `apply_last`, or a `call_ext_last` / `call_ext_only` of a function outside the
+///   program) is accepted here with any argument count; the checker of selected code bounds the count;
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
 /// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
 ///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
@@ -3946,6 +3947,8 @@ mod frames_tests {
         assert!(narrow_instr(&ins(169, alloc::vec![typed(), YReg(1)])));
         assert!(narrow_instr(&ins(7, alloc::vec![Unsigned(2), Unsigned(0)])));
         assert!(narrow_instr(&ins(8, alloc::vec![Unsigned(2), Unsigned(0), Unsigned(1)])));
+        assert!(narrow_instr(&ins(113, alloc::vec![Unsigned(2), Unsigned(1)])));
+        assert!(!narrow_instr(&ins(112, alloc::vec![Unsigned(2)])));
         assert!(narrow_instr(&ins(OP_BIF0, alloc::vec![Unsigned(0), XReg(0)])));
         let gc = |op: u16| op == OP_GC_BIF1 || op == OP_GC_BIF2 || op == OP_GC_BIF3;
         for op in [OP_BIF1, OP_BIF2, OP_BIF3, OP_GC_BIF1, OP_GC_BIF2, OP_GC_BIF3] {
