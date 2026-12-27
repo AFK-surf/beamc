@@ -247,7 +247,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     rw [R.ri] at hr1 hr2
     rw [h2] at hr2
     exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
-      ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp [hmod, hnge, hnle]⟩, .inr (.inl hc11),
+      ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp only [↓reduceIte]; exact ⟨hmod, hnge, hnle⟩⟩, .inr (.inl hc11),
       ⟨ws, hr⟩, hkd,
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
   · -- `XRegsTail` exc-folds: `MapGetElements` (11)
@@ -265,7 +265,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     rw [R.ri] at hr1 hr2
     rw [h2] at hr2
     exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
-      ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp [hmod, hnge, hnle]⟩, .inr (.inl hc11),
+      ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp only [↓reduceIte]; exact ⟨hmod, hnge, hnle⟩⟩, .inr (.inl hc11),
       ⟨ws, hr⟩, hkd,
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
 
