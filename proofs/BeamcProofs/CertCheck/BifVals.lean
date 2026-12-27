@@ -766,8 +766,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     · exfalso
       obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
-      have ⟨hkop, hkimm⟩ := mapGet_barrier_key (eins ▸ hkey)
-      exact notMap (hbop.trans (by unfold certcheck_mach.path_check.B_PRIM; exact hkop)) (by rw [hbimm]; exact hkimm)
+      obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key (eins ▸ hkey)
+      exact notMap (hbop.trans hkop) (by rw [hbimm]; exact hkimm)
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
@@ -1004,7 +1004,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     have er := Result.ok_injective hrow2
     simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er
     obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
-    rcases tk with ⟨-, -, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ |
+    rcases tk with ⟨hnotMap, -, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ |
         ⟨⟨ds0, pa0, rfl⟩, -, -, key, rr, a3, ps3, w3, ps4, hkey, hpb, -⟩
     swap
     · exfalso
@@ -1012,11 +1012,12 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       rw [hbz] at hb1; cases hb1
       obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key hkey
       exact notMap (hbop.trans hkop) (by rw [hbimm]; exact hkimm)
+    have notPrim : ∀ ds1 pa1 t1, (↑sb.instrs : List _)[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
+      fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
-      fun ⟨ds1, pa1, t1, hpr⟩ => by rw [hins] at hpr; cases hpr
+      fun ⟨ds1, pa1, t1, hpr⟩ => absurd hpr (notPrim ds1 pa1 t1)
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
-    have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn
-      (fun ds1 pa1 t1 hpr => by rw [hins] at hpr; cases hpr)
+    have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn notPrim
     obtain rfl : t0 = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hexit)
     obtain ⟨tne, tb, htb, hpar⟩ := hand hins
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
