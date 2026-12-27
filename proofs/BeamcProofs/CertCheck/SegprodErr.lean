@@ -72,7 +72,8 @@ macro "nz_leaf" : tactic => `(tactic| (
          mach_verify.segprod.ERR_PACKED_MFA_TAIL, mach_verify.segprod.ERR_PACKED_MFA_NONTAIL,
          mach_verify.segprod.ERR_FRAME, mach_verify.segprod.ERR_CALLIND_UNRESOLVED,
          mach_verify.segprod.ERR_NATIVE_THUNK, mach_verify.segprod.ERR_CALLEE_UNKNOWN,
-         mach_verify.segprod.ERR_ARITH_CHECK, mach_verify.segprod.ERR_MISSING_LABEL] at h1
+         mach_verify.segprod.ERR_ARITH_CHECK, mach_verify.segprod.ERR_MISSING_LABEL,
+         mach_verify.segprod.ERR_APPLY_ROOTS] at h1
        done)))
 
 set_option hygiene false in
@@ -95,6 +96,8 @@ macro "nz_auto" : tactic => `(tactic| (
          | (have hz := arith_call_nz hx)
          | (have hz := rt_row_call_nz hx)
          | (have hz := apply_mfa_tail_nz hx)
+         | (have hz := apply_words_nz hx)
+         | (have hz := apply_mfa_call_nz hx)
          | skip)
        (try simp only [uncurry_eq] at h2)
        (try simp only at h2)
@@ -201,6 +204,27 @@ theorem rt_row_call_nz {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   have h := hx
   clear hx
   unfold mach_verify.segprod.rt_row_call at h
+  nz_auto
+
+theorem apply_words_nz {p : Prod'} {ar : XA} {n : U32} {s : I64}
+    {x : core.result.Result (alloc.vec.Vec U32) U16 × XA}
+    (hx : mach_verify.segprod.apply_words p ar n s = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.apply_words at h
+  nz_auto
+
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_call`** (`CallRt ApplyMfa` before a `CallInd`) is refused with an `ERR_*` constant only. -/
+theorem apply_mfa_call_nz {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {s : I64}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok x) : ErrNZ x.1 := by
+  obtain ⟨r, p', ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.apply_mfa_call at h
   nz_auto
 
 set_option maxHeartbeats 3000000 in

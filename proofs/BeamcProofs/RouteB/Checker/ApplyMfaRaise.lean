@@ -6,10 +6,12 @@ import BeamcProofs.RouteB.Checker.BifRaise
 
 `CallRt ApplyMfa` answers `0` for a module or a function that is no atom (`badarg`), for a name that is neither a
 builtin nor an export (`undef`), and for a builtin that raises. The source at its `TailCallApply` (`BifVals.ApplyRow`)
-raises the same exception:
+or at its `CallApply` (`BifVals.CallApplyRow`), unwinds the same exception:
 
-* `applyRow_badarg`, `applyRow_undef`, `applyRow_raised`: the source's step unwinds it from the process after the call
-  (`RaiseFrom.RaisesFrom`), one for each; with no handler in any frame that ends the run (`BifRaise.ends_noHandlers`);
+* `applyRow_step`, `callApplyRow_step`: the source's step is the call of the values it reads (`ApplyStep`);
+* `apply_badarg`, `apply_undef`, `apply_raised` (and `applyRow_*` at `TailCallApply`): the source's step unwinds it from
+  the process after the call (`RaiseFrom.RaisesFrom`), one for each; with no handler in any frame that ends the run
+  (`BifRaise.ends_noHandlers`);
 * `rowRaises_terms`: the row's side (`CutUnwindEntry.RowRaises`), the twin of `CutUnwindEntry.rowRaises_packed`.
 
 The consumer is `RtcallClause.ResolverSite.raised` at an `ApplyMfa` call.
@@ -19,11 +21,12 @@ open Aeneas Aeneas.Std Result
 
 namespace BeamcProofs.RouteB.Checker.ApplyMfaRaise
 
-open BeamcProofs.CertCheck.BifReturn (step_tailApply)
-open BeamcProofs.CertCheck.BifVals (ApplyRow)
+open BeamcProofs.CertCheck.BifReturn (step_callApply step_tailApply)
+open BeamcProofs.CertCheck.BifVals (ApplyRow CallApplyRow)
 open BeamcProofs.CertCheck.CutWalk (CutCtx)
 open BeamcProofs.CertCheck.SrcBif (Called charge_keeps)
 open BeamcProofs.CertCheck.TailVals (charge_erase)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.RouteB.Checker.CutCompose (low)
 open BeamcProofs.RouteB.Checker.CutUnwindEntry (RowRaises)
@@ -44,9 +47,22 @@ section Source
 variable {X : CutCtx World} {σ : State World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
   {m fn : BeamcCore.Opt.ssa.ValId} {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {vm vf : FullVal} {vs : List FullVal}
 
+/-- **The source's step is a dynamic apply** of `vm`, `vf` and `vs`, which answers as `mode` says. -/
+def ApplyStep (X : CutCtx World) (σ : State World) (vm vf : FullVal) (vs : List FullVal) (mode : CallMode) : Prop :=
+  FullSsa.step X.runtime X.code σ = apply X.runtime X.code.exports X.code.funs σ vm vf vs mode
+
+/-- The source's step at a `CallApply` is the call of its operands' values. -/
+theorem callApplyRow_step {k : Nat} {dst : BeamcCore.Opt.ssa.ValId}
+    (row : CallApplyRow X σ b k sb dst m fn us vm vf vs) (md : σ.currentModule = X.m) :
+    ApplyStep X σ vm vf vs (.keep (slot X.entry dst)) := by
+  unfold ApplyStep
+  rw [(step_callApply row.code row.hb md row.pc row.hk row.nc).2]
+  simp only [execTerm, row.mod, row.func, row.args]
+
 /-- The source's step at a `TailCallApply` is the call of its operands' values. -/
 theorem applyRow_step (row : ApplyRow X σ b sb m fn us vm vf vs) (md : σ.currentModule = X.m) :
-    FullSsa.step X.runtime X.code σ = apply X.runtime X.code.exports X.code.funs σ vm vf vs .tail := by
+    ApplyStep X σ vm vf vs .tail := by
+  unfold ApplyStep
   rw [step_tailApply row.code row.hb md row.pc row.term]
   simp only [execTerm, row.mod, row.func, row.args]
 
@@ -58,14 +74,14 @@ theorem apply_atoms (runtime : Runtime World) (exports : Exports) (funs : FunEnt
         (invokeExport runtime exports funs (s.charge runtime 1).2 a f args mode)) := rfl
 
 /-- **A module or a function that is no atom**: `badarg`. -/
-theorem applyRow_badarg (row : ApplyRow X σ b sb m fn us vm vf vs) (md : σ.currentModule = X.m)
+theorem apply_badarg {mode : CallMode} (step : ApplyStep X σ vm vf vs mode)
     (clear : σ.frame.handlers = []) (bad : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) :
     ∃ trs pr, eraseInternalEvents trs = [] ∧ ProcKeep σ { σ with process := pr } ∧
       RaisesFrom X.runtime X.code σ trs badarg { σ with process := pr } := by
   obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ X.runtime 1
   refine ⟨(σ.charge X.runtime 1).1, (σ.charge X.runtime 1).2.process, charge_erase σ 1,
     ⟨c1, c2, c3, rfl, id, fun _ => id⟩, low_of_unwind ?_ clear⟩
-  rw [applyRow_step row md]
+  rw [show FullSsa.step X.runtime X.code σ = _ from step]
   unfold apply
   rw [show σ.charge X.runtime 1 = ((σ.charge X.runtime 1).1, (σ.charge X.runtime 1).2) from rfl]
   simp only
@@ -74,9 +90,9 @@ theorem applyRow_badarg (row : ApplyRow X σ b sb m fn us vm vf vs) (md : σ.cur
   · rfl
 
 /-- **A name the source's export table does not have**: `undef`. -/
-theorem applyRow_undef {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) (.atom f) vs)
-    (md : σ.currentModule = X.m) (clear : σ.frame.handlers = [])
-    (notApply : X.runtime.isApply a f vs.length = false) (undefined : X.code.exports a f vs.length = .undefined) :
+theorem apply_undef {a f : Nat} {mode : CallMode} (step : ApplyStep X σ (.atom a) (.atom f) vs mode)
+    (clear : σ.frame.handlers = []) (notApply : X.runtime.isApply a f vs.length = false)
+    (undefined : X.code.exports a f vs.length = .undefined) :
     ∃ trs pr, eraseInternalEvents trs = [] ∧ ProcKeep σ { σ with process := pr } ∧
       RaisesFrom X.runtime X.code σ trs ⟨.error, .atom atomUndef, .nil⟩ { σ with process := pr } := by
   obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ X.runtime 1
@@ -84,16 +100,16 @@ theorem applyRow_undef {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) (
     ⟨c1, c2, c3, rfl, id, fun _ => id⟩, low_of_unwind ?_ clear⟩
   · rw [eraseInternalEvents_append, charge_erase σ 1]
     rfl
-  · rw [applyRow_step row md, apply_atoms, invokeExport_of_not_apply _ _ _ _ _ notApply]
+  · rw [show FullSsa.step X.runtime X.code σ = _ from step, apply_atoms,
+      invokeExport_of_not_apply _ _ _ _ _ notApply]
     simp only [invokeResolved, undefined]
     exact tprepend_prepend _ _ _
 
 /-- **A builtin that raises `e`**: owing the builtin's events. -/
-theorem applyRow_raised {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) (.atom f) vs)
-    (md : σ.currentModule = X.m) (clear : σ.frame.handlers = [])
-    (notApply : X.runtime.isApply a f vs.length = false) (builtin : X.code.exports a f vs.length = .builtin)
-    (plain : ∀ address, FullVal.matchCtx address ∉ vs) {e : Exception}
-    (raised : (X.runtime.bifStep σ.process.world σ.currentModule a f vs).1 = .raised e) :
+theorem apply_raised {a f : Nat} {mode : CallMode} (step : ApplyStep X σ (.atom a) (.atom f) vs mode)
+    (clear : σ.frame.handlers = []) (notApply : X.runtime.isApply a f vs.length = false)
+    (builtin : X.code.exports a f vs.length = .builtin) (plain : ∀ address, FullVal.matchCtx address ∉ vs)
+    {e : Exception} (raised : (X.runtime.bifStep σ.process.world σ.currentModule a f vs).1 = .raised e) :
     ∃ trs pr, eraseInternalEvents trs =
         eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f vs).2.2 ∧
       Called X.runtime σ { σ with process := pr } a f vs ∧
@@ -111,11 +127,37 @@ theorem applyRow_raised {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) 
     ?_, ⟨by rw [hb], c2, c3⟩, low_of_unwind ?_ clear⟩
   · rw [eraseInternalEvents_append, eraseInternalEvents_append, charge_erase σ 1]
     rfl
-  · rw [applyRow_step row md, apply_atoms, invokeExport_of_not_apply _ _ _ _ _ notApply]
+  · rw [show FullSsa.step X.runtime X.code σ = _ from step, apply_atoms,
+      invokeExport_of_not_apply _ _ _ _ _ notApply]
     simp only [invokeResolved, builtin, show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb]
     show TracedStep.prepend (σ.charge X.runtime 1).1 (TracedStep.prepend [.evApply a f vs] (TracedStep.prepend tb
       (unwind { (σ.charge X.runtime 1).2.process with world := w } e σ.frame σ.stack))) = _
     rw [tprepend_prepend, tprepend_prepend, List.append_assoc]
+
+
+theorem applyRow_badarg (row : ApplyRow X σ b sb m fn us vm vf vs) (md : σ.currentModule = X.m)
+    (clear : σ.frame.handlers = []) (bad : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) :
+    ∃ trs pr, eraseInternalEvents trs = [] ∧ ProcKeep σ { σ with process := pr } ∧
+      RaisesFrom X.runtime X.code σ trs badarg { σ with process := pr } :=
+  apply_badarg (applyRow_step row md) clear bad
+
+theorem applyRow_undef {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) (.atom f) vs)
+    (md : σ.currentModule = X.m) (clear : σ.frame.handlers = [])
+    (notApply : X.runtime.isApply a f vs.length = false) (undefined : X.code.exports a f vs.length = .undefined) :
+    ∃ trs pr, eraseInternalEvents trs = [] ∧ ProcKeep σ { σ with process := pr } ∧
+      RaisesFrom X.runtime X.code σ trs ⟨.error, .atom atomUndef, .nil⟩ { σ with process := pr } :=
+  apply_undef (applyRow_step row md) clear notApply undefined
+
+theorem applyRow_raised {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) (.atom f) vs)
+    (md : σ.currentModule = X.m) (clear : σ.frame.handlers = [])
+    (notApply : X.runtime.isApply a f vs.length = false) (builtin : X.code.exports a f vs.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ vs) {e : Exception}
+    (raised : (X.runtime.bifStep σ.process.world σ.currentModule a f vs).1 = .raised e) :
+    ∃ trs pr, eraseInternalEvents trs =
+        eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f vs).2.2 ∧
+      Called X.runtime σ { σ with process := pr } a f vs ∧
+      RaisesFrom X.runtime X.code σ trs e { σ with process := pr } :=
+  apply_raised (applyRow_step row md) clear notApply builtin plain raised
 
 end Source
 

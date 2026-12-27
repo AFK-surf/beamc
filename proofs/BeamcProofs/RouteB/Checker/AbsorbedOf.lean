@@ -10,8 +10,8 @@ import BeamcProofs.CertCheck.SegprodFold
 * a folded check has no step in any segment (`not_produced_of_fold`: every call at its position folds it,
   `Call.fold_congr`), so when it is taken it is an unwinding jump;
 * an absorbed `CallInd` ends a resolver's call (`call_ind_resolver`): the run was at that resolver three
-  steps before (`MacroPred.resolver_back`), which returned `beamc_xret`, still in the return register, so the
-  `CallInd` comes back at the next op (`indirect_of`);
+  steps before (`MacroPred.resolver_back`), so its step ends at a boundary (`absorbed_inside`), and where the
+  resolver returned `beamc_xret`, still in the return register, it comes back at the next op (`indirect_of`);
 * a tail resolver's `FrameExit` and `TailJmpInd` each end at a boundary (`tail_owed`, `MacroPred.after_tail`).
 
 Named premise (`ResolverOk.xret`; LV's `event`, `applyMfa_builtin_ret` with the producer's `f0_builtin`
@@ -87,6 +87,27 @@ theorem resolver_call_at_congr {p p' : mach_verify.segprod.Prod} (r : Rest p p')
     exact hrest
 
 set_option maxHeartbeats 1000000 in
+/-- **A resolver's call that hands a barrier back**, no tail call: the four ops have the resolver's shape, and the call
+pushed nothing and left the offset. -/
+theorem barrier_of_resOp {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA} {pos start : Usize}
+    {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32} {first first' prev prev' : U32}
+    {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {o : beamc_core.mach.MachOp}
+    (ho : BeamcProofs.RouteB.E2.ResOp o) {op : U32}
+    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar o pos sp start onPath first prev sub =
+      ok (.Ok (.Step (.Barrier op imm args roots) ws), p', ar', sp', onPath', first', prev', sub')) :
+    p'.steps = p.steps ∧ sp' = sp ∧ mach_verify.segprod.resolver_call_at p' mf pos = ok true := by
+  rcases ho with ⟨f, k0, hf, rfl⟩ | ⟨k0, rfl⟩
+  · obtain ⟨_, _, _, _, _, -, -, -, -, hpA, hsp, -, hrA, -⟩ :=
+      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf h
+    exact ⟨by rw [hpA], hsp, hrA⟩
+  · obtain ⟨hr, -, hpA, hsp, -⟩ := one_op_applyMfa_step h
+    subst hpA
+    exact ⟨rfl, hsp, resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
+      (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr⟩
+
 /-- **A `CallInd` the producer goes over ends the resolver's call three ops before it.** -/
 theorem call_ind_resolver {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {pos i : Usize} {reg : U8}
@@ -195,14 +216,13 @@ theorem not_produced_of_fold {g : Nat} (T : TableOf P g) {s : MachEv.State World
     omega
 
 /-- **An absorbed `CallInd` comes back at the next op** (`indirect` of `absorbedAt_of`), where the resolver three
-steps before it gave `xret` (`xr`). -/
+steps before it gave `xret` (`xr`; one that gave a function's entry goes there). -/
 theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = [])
     (hz : s0.m.pc = 0) {i : Nat} (hin : InLen τ.len (i + 1))
     (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →
       P.tbl.thunkOf f.val = some .applyMfaPacked)
     (noEntry : P.prog.funcAt P.prog.xret = none)
-    (xr : ∀ j, i = j + 3 → Resolved P τ.st j → AtPacked P (τ.st j) →
-      (τ.st (j + 1)).m.regs P.arch.retReg = P.prog.xret)
+    (xr : ∀ j, i = j + 3 → Resolved P τ.st j → (τ.st (j + 1)).m.regs P.arch.retReg = P.prog.xret)
     {g : Nat} (T : TableOf P g) {ca : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {q : Usize} {reg : U8}
     {k : U32} (hf : (τ.st i).func = g) (hp : (τ.st i).m.pc = ca.pos.val) (hr : ca.r = .Ok (.Goto q))
     (ok' : CallOk (P.W g).p0 ca) (hop : ca.op = .CallInd reg k) :
@@ -212,12 +232,11 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
     simp [MachEv.Prog.opAt, T.code]
   obtain ⟨hreg, hne, hpos, hres⟩ := Call_callInd_resolver ca hr hop
   have hri : ca.pB.ri = (P.W g).p0.ri := ok'.pb.2.ri
-  obtain ⟨func, k1, hth, hcall⟩ := ok'.res hne
+  obtain ⟨op0, ho, hcall⟩ := ok'.res hne
   obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
   have hres0 := resolver_call_at_congr ok'.pb.2 hres
   rw [← at_] at hcall o1 o2 o3
-  have hcal : P.tbl.calleeAt P.prog g ca.pB.resolver_pos.val = some (.thunk .applyMfaPacked) := by
-    simp [MachEv.AbiTable.calleeAt, hcall, thunk func hth]
+  obtain ⟨cal, hcal, hcrs⟩ := ResolverOp.callee_of_resOp thunk ho hcall
   -- the run was at the resolver
   obtain ⟨j, rfl, f0, p0, ne⟩ := resolver_back h0 hz (hin.le (Nat.le_succ i))
     (edge_running (τ.step i hin)) hf (hp.trans hpos) (by simp [MachEv.AbiTable.calleeAt, o3])
@@ -227,14 +246,14 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
     rw [hcr] at ne
     simpa using ne
   have rs : Resolved P τ.st j :=
-    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩
-  have hx := xr j rfl rs (by unfold AtPacked; rw [f0, p0]; exact hcal)
+    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, hcrs⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩
+  have hx := xr j rfl rs
   -- the resolver returns to the compare
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' (by rw [f0, p0]; exact hcal)
     (τ.step j (hin.le (by omega)))
   unfold MachEv.RowSat at hrow
   obtain ⟨hresu, -⟩ := hrow
-  rw [hP.next _ (.inl rfl)] at hresu
+  rw [hP.next _ hcrs] at hresu
   obtain ⟨p1, f1, -⟩ := hresu
   rw [p0] at p1
   rw [f0] at f1
@@ -264,26 +283,14 @@ theorem indirect_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.f
   obtain ⟨a, b⟩ := indirect_of_xret (τ.step (j + 3) hin) hop3 hx3 noEntry
   exact ⟨a.trans hf, b⟩
 
-/-- **`BoundaryOwes.absorbed`**: every absorbed op of a run goes where the producer goes on, or is an
-unwinding jump. -/
-theorem absorbed_owed (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = [])
-    (hz : s0.m.pc = 0) {n : Nat} (hin : InLen τ.len n) (R : ResolverOk P τ.st n)
-    (T : ∀ g, g < P.nfun → TableOf P g) : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P τ.st g i := by
-  intro g hg i hi
-  have hin' : InLen τ.len (i + 1) := hin.le hi
-  exact absorbedAt_of hin' (T g hg).code (T g hg).below (T g hg).uniq
-    (fun _ _ _ _ hf hp hr ok' hop => indirect_of hP h0 hz hin' R.thunk R.noEntry
-      (fun j e rs => R.xret j (by omega) rs) (T g hg) hf hp hr ok' hop)
-    (fun _ _ _ _ hf hp hr np ok' hop => not_produced_of_fold (T g hg) hf hp hr np ok' hop)
-
-/-- **Before the next boundary an absorbed op needs no resolver's answer** (`xret`): the position past an absorbed
-`CallInd` is `AfterWindow`, a boundary. -/
+/-- **`BoundaryOwes.absorbed`: an absorbed op whose step ends at no boundary** goes where the producer goes on, or is
+an unwinding jump. It is no resolver's `CallInd`: the position past one is `AfterWindow`. -/
 theorem absorbed_inside (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = [])
     (hz : s0.m.pc = 0) {n : Nat} (R : ResolverOk P τ.st n) {g : Nat} (T : TableOf P g) {i : Nat}
     (hin : InLen τ.len (i + 1)) (nb : ¬ B P τ.st (i + 1)) : AbsorbedAt P τ.st g i :=
   absorbedAt_of hin T.code T.below T.uniq
     (fun _ _ _ _ hf hp hr ok' hop => indirect_of hP h0 hz hin R.thunk R.noEntry
-      (fun j e rs _ => (nb (.inr (.inr (.inl ⟨j, rs, .inl (by omega)⟩)))).elim) T hf hp hr ok' hop)
+      (fun j e rs => (nb (.inr (.inr (.inl ⟨j, rs, .inl (by omega)⟩)))).elim) T hf hp hr ok' hop)
     (fun _ _ _ _ hf hp hr np ok' hop => not_produced_of_fold T hf hp hr np ok' hop)
 
 /-- **After a tail resolver's `FrameExit` / `TailJmpInd`** the run is at a boundary. -/
@@ -336,7 +343,7 @@ theorem boundaryOwes_of (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} (F : F
       OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →
       ∀ c d, (P.W g).C ci y.2.2.1.step.val = some c → ¬ EdgeAt (P.W g) c (τ.st k) d y) :
     BeamcProofs.RouteB.Checker.WalkPos.BoundaryOwes F n where
-  absorbed := absorbed_owed hP h0 hz hin R T
+  absorbed g hg _ hi nb := absorbed_inside hP h0 hz R (T g hg) (hin.le hi) nb
   moved := moved
   notEdge := notEdge
   tail := tail_owed hP F h0 hz hin R.thunk func fun g hg => (T g hg).code

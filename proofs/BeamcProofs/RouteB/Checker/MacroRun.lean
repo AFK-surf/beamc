@@ -47,7 +47,7 @@ theorem macroFacts_followed {thunkOf : Nat → Option MachEv.ThunkKind}
     rcases atB_followed F hF fn len lastNoCall unw (all (k + 1)) (run _) (owes _ (all _) (run _)) k
       (Nat.le_succ k) hb with hw | ⟨-, hn⟩
     · exact RunPos.later_of_atWalk hw
-        (fun g hg i => (owes (i + 1) (all _) (run _)).absorbed g hg i (Nat.lt_succ_self i)) (back hinf)
+        (fun g hg i nb => (owes (i + 1) (all _) (run _)).absorbed g hg i (Nat.lt_succ_self i) nb) (back hinf)
     · exact ⟨k + 1, Nat.lt_succ_self k, hn (Nat.lt_succ_self k)⟩
 
 end BeamcProofs.RouteB.Checker.MacroRun

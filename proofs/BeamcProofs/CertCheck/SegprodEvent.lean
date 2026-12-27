@@ -925,6 +925,16 @@ theorem apply_mfa_tail_bar {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
   unfold mach_verify.segprod.apply_mfa_tail at h
   bar_auto
 
+/-- **`apply_mfa_call`** (`CallRt ApplyMfa` before a `CallInd`) hands back a `Barrier`. -/
+theorem apply_mfa_call_bar {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar : XA} {pos : Usize} {s : I64}
+    {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
+    (hx : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok x) : StepBar x.1 := by
+  obtain ⟨r, p', ar'⟩ := x
+  rcases apply_mfa_call_cases hx with ⟨⟨e, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩
+  · exact nofun
+  · exact fun k ws hk => by cases hk; exact ⟨_, _, _, _, rfl⟩
+
 set_option maxHeartbeats 2000000 in
 theorem callFunc_bar {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}

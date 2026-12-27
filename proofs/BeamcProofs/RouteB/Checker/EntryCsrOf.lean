@@ -10,6 +10,7 @@ import BeamcProofs.Sim.F0.TailDirect
 contract starts with the registers it is entered with as entry words (`CutBoot.entry_contract`). Consumers: `StepW`'s
 `.call` and `.tail` clauses, with `StepArm.enter_arm`.
 
+* `entryCsr_enter`: a callee entered with the callee-saved registers the pushed caller holds;
 * `entryCsr_call`: at a call the pushed caller is the machine at the call, and the call keeps the registers;
 * `entryCsr_tail`: at a tail call the registers are back at the activation's own entry words (`back`; the end check's,
   `CsrWords.exit_csrs`), which its callers know;
@@ -45,21 +46,13 @@ theorem entryCsr_congr {eC eC' : Nat → BitVec 64} (h : ∀ r ∈ P.arch.csrs, 
           obtain rfl := lvlLoc_reg hl
           exact h r (regRoot_csr c hx)⟩, h2⟩
 
-/-- **A call**: the callee's entry registers are what the caller held at the call (`hK`: the pushed state is the
-machine at the call, `hC`: with the caller's own entry words; `slots`: the call writes only below the caller's live
-stack). -/
-theorem entryCsr_call (keeps : ∀ r ∈ P.arch.csrs, r ∉ P.arch.havoc ∧ r ≠ P.arch.spReg ∧ P.arch.raReg ≠ some r)
-    {s s' : MachEv.State World} {env : MachConsts} {ra : BitVec 64}
-    (post : MachEv.CallPost P.arch ra s.m env s'.m) {K : Kont World} {ks : List (Kont World)}
-    (hK : K.call.m.regs = s.m.regs) {eC : Nat → BitVec 64} (hC : K.entryCsr = eC)
-    (c : FrameCert P.arch P.prog) (slots : SameRoots P.arch P.prog K.call K.call s')
+/-- **A callee entered with the callee-saved registers its pushed caller holds** (`reg`), whatever the way there: a call,
+or an indirect call through an x-entry stub, which loads the parameters. -/
+theorem entryCsr_enter {s' : MachEv.State World} {K : Kont World} {ks : List (Kont World)}
+    (reg : ∀ r ∈ P.arch.csrs, s'.m.regs r = K.call.m.regs r) (c : FrameCert P.arch P.prog)
+    (slots : SameRoots P.arch P.prog K.call K.call s')
     (view : (MachEv.heapView P.arch P.prog K.call).Le (MachEv.heapView P.arch P.prog s'))
-    (h : EntryCsr P mabi eC ks K.call) : EntryCsr P mabi (fun r => s'.m.regs r) (K :: ks) s' := by
-  subst hC
-  have reg : ∀ r ∈ P.arch.csrs, s'.m.regs r = K.call.m.regs r := fun r hr => by
-    obtain ⟨h1, h2, h3⟩ := keeps r hr
-    rw [hK]
-    exact post.2.2.1 r h1 h2 h3
+    (h : EntryCsr P mabi K.entryCsr ks K.call) : EntryCsr P mabi (fun r => s'.m.regs r) (K :: ks) s' := by
   refine ⟨⟨fun r hr _ => reg r hr, fun i r v _ hr _ _ hv => ?_,
     (Callee.RootsMoved.refl K.call).congr fun i x hi hx => ?_⟩, h⟩
   · show FullRepr _ (s'.m.regs r) v
@@ -72,6 +65,22 @@ theorem entryCsr_call (keeps : ∀ r ∈ P.arch.csrs, r ∉ P.arch.havoc ∧ r �
     | reg r =>
       obtain rfl := lvlLoc_reg hl
       exact reg r (regRoot_csr c hx)
+
+/-- **A call**: the callee's entry registers are what the caller held at the call (`hK`: the pushed state is the
+machine at the call, `hC`: with the caller's own entry words; `slots`: the call writes only below the caller's live
+stack). -/
+theorem entryCsr_call (keeps : ∀ r ∈ P.arch.csrs, r ∉ P.arch.havoc ∧ r ≠ P.arch.spReg ∧ P.arch.raReg ≠ some r)
+    {s s' : MachEv.State World} {env : MachConsts} {ra : BitVec 64}
+    (post : MachEv.CallPost P.arch ra s.m env s'.m) {K : Kont World} {ks : List (Kont World)}
+    (hK : K.call.m.regs = s.m.regs) {eC : Nat → BitVec 64} (hC : K.entryCsr = eC)
+    (c : FrameCert P.arch P.prog) (slots : SameRoots P.arch P.prog K.call K.call s')
+    (view : (MachEv.heapView P.arch P.prog K.call).Le (MachEv.heapView P.arch P.prog s'))
+    (h : EntryCsr P mabi eC ks K.call) : EntryCsr P mabi (fun r => s'.m.regs r) (K :: ks) s' := by
+  subst hC
+  refine entryCsr_enter (fun r hr => ?_) c slots view h
+  obtain ⟨h1, h2, h3⟩ := keeps r hr
+  rw [hK]
+  exact post.2.2.1 r h1 h2 h3
 
 /-- **A tail call**: the callee's entry registers are the activation's own entry words. `s`: the machine at the
 `TailJmpFunc`, `σt` with its pc moved. -/
