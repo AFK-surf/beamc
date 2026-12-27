@@ -269,6 +269,7 @@ theorem progOfImage_mk (W : Type) : ProgOfImage Arch.x86 objMk litsMk bootRetBV 
     exact this
   modAtom _ := rfl
   funIndexAt _ := rfl
+  primOf _ := rfl
   bifOfKey := rfl
   xret := rfl
 

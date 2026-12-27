@@ -33,7 +33,7 @@ namespace BeamcProofs.RouteB.Checker.Rule6Args
 
 open BeamcCore.CertCheck
 open BeamcProofs.SsaSym BeamcProofs.SsaSym.W
-open BeamcProofs.SsaSym.Ext (absArena EnvDenote DefDominates ext_prefix src_val_sound src_val_ov
+open BeamcProofs.SsaSym.Ext (RawId RegIs src_val_regis absArena EnvDenote DefDominates ext_prefix src_val_sound src_val_ov
   src_val_prefix envDenote_prefix clone_u32)
 open BeamcProofs.Spec.FullMachine (RegFile)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot)
@@ -97,7 +97,7 @@ theorem gt_arg_word {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ss
     exact f1.trans (gt_wexpand _ h)
 
 /-- One argument word: its operand's src node, and the word represents what the node denotes. -/
-theorem arg_word_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+theorem arg_word_regis {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
     {u ep w : Std.U32} {work work1 : Std.U64} {alive : alloc.vec.Vec Std.U32}
     {ls : certcheck_word.Lits} (hal : certcheck_mach.path_check.alive_at ps ep = ok alive)
@@ -106,12 +106,13 @@ theorem arg_word_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaS
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr ar1 ar') (nov : ar'.overflow = false)
     (bd : (absArena ar').length < NONE)
     {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
-    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos) :
-    ∃ n : Std.U32, denote (absArena ar') V n.val = regs (slot entry u) ∧
+    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos)
+    (rf : BeamcProofs.SsaSym.Ext.RawFlow f) :
+    ∃ n : Std.U32, RegIs V (RawId f u) (denote (absArena ar') V n.val) (regs (slot entry u)) ∧
       ∀ {Ew : WEnv} {ρ : Nat → BitVec 64},
         WexpandSound V Ew ρ ar' ls (alloc.vec.Vec.deref alive) ep →
         (∀ u ∈ (alloc.vec.Vec.deref alive).val, Ew.live u.val) →
-        ∀ x, regs (slot entry u) = some x → LaneRepr Ew.view (valLane x) (ρ w.val) x := by
+        ∀ x, denote (absArena ar') V n.val = some x → LaneRepr Ew.view (valLane x) (ρ w.val) x := by
   unfold certcheck_mach.path_check.arg_word at h
   obtain ⟨⟨vn, arA⟩, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   simp only [uncurry_apply_pair] at h
@@ -127,15 +128,16 @@ theorem arg_word_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaS
     obtain ⟨nov1, pre1⟩ := fr_down fin nov bd
     have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
     have vne' : vn.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
-    obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env dom vne'
-    have hd : denote (absArena ar') V vn.val = regs (slot entry u) := by
-      rw [denote_prefix V preA vn.val inA, den]
+    obtain ⟨-, inA, den⟩ := src_val_regis hv novA bdA env dom vne' rf
+    have hd : RegIs V (RawId f u) (denote (absArena ar') V vn.val) (regs (slot entry u)) := by
+      rw [denote_prefix V preA vn.val inA]
+      exact den
     have small : ar'.nodes.val.length ≤ 4294967295 := by
       have := bd; simp only [absArena, List.length_map] at this; exact Nat.le_of_lt this
     exact ⟨vn, hd, fun ws live x hx =>
       ws _ _ _ _ _ _ h ne (ext_prefix pre1) nov1
         (BeamcProofs.RouteB.Cut.Wexpand.liveVals_of_alive small h ne
-          ⟨ext_prefix pre1, fun e => by rw [nov1] at e; cases e⟩ live) x (by rw [hd, hx])⟩
+          ⟨ext_prefix pre1, fun e => by rw [nov1] at e; cases e⟩ live) x hx⟩
 
 theorem gt_arg_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {ps : certcheck_mach.path_check.P} {u epoch got : Std.U32} {work : Std.U64} :
@@ -197,22 +199,24 @@ theorem laneRepr_le {h h' : HeapView} (le : h.Le h') {t : BeamcCore.Opt.ssa.ValT
     {v : BeamcProofs.Spec.FullVal} (r : LaneRepr h t w v) : LaneRepr h' t w v := by
   cases t <;> first | exact BeamcProofs.Sim.FullRepr.mono le r | exact r
 
-/-- **One accepted argument**: its operand's src node, and the word represents what the node denotes. -/
-theorem arg_ok_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+/-- **One accepted argument**: its operand's src node, and the word represents what the node denotes; for a raw stack
+trace that is its tuple in memory (`RegIs`). -/
+theorem arg_ok_regis {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
     {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
     {u ep got : Std.U32} {work work1 : Std.U64}
     (h : certcheck_mach.path_check.arg_ok ar f ps u ep got work = ok (true, ar1, work1))
     (fin : Fr ar1 ar') (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
     {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
-    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos) :
-    ∃ n : Std.U32, denote (absArena ar') V n.val = regs (slot entry u) ∧
+    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos)
+    (rf : BeamcProofs.SsaSym.Ext.RawFlow f) :
+    ∃ n : Std.U32, RegIs V (RawId f u) (denote (absArena ar') V n.val) (regs (slot entry u)) ∧
       ∀ {Ew : WEnv} {ρ : Nat → BitVec 64} {hv : HeapView},
         (∀ alv ls, certcheck_mach.path_check.alive_at ps ep = ok alv →
           certcheck_mach.path_check.lits_at ps ep = ok ls →
           WexpandSound V Ew ρ ar' ls (alloc.vec.Vec.deref alv) ep ∧
             ∀ u ∈ (alloc.vec.Vec.deref alv).val, Ew.live u.val) →
         Ew.view.Le hv → MovedIsSound V ρ ar' ps ep hv →
-        ∀ x, regs (slot entry u) = some x → LaneRepr hv (valLane x) (ρ got.val) x := by
+        ∀ x, denote (absArena ar') V n.val = some x → LaneRepr hv (valLane x) (ρ got.val) x := by
   rcases arg_ok_run h with ⟨run, ne⟩ | ⟨aW, aV, v, wW, f0, hv, vne, f1, run⟩
   · obtain ⟨alv, ls, hal, hls⟩ : ∃ alv ls, certcheck_mach.path_check.alive_at ps ep = ok alv ∧
         certcheck_mach.path_check.lits_at ps ep = ok ls := by
@@ -225,7 +229,7 @@ theorem arg_ok_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
       · obtain ⟨al, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         obtain ⟨now, h2, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         exact ⟨al, now, h1, h2⟩
-    obtain ⟨n, hd, hw⟩ := arg_word_sound hal hls run ne fin nov bd env dom
+    obtain ⟨n, hd, hw⟩ := arg_word_regis hal hls run ne fin nov bd env dom rf
     exact ⟨n, hd, fun snd le _ x hx => laneRepr_le le (hw (snd _ _ hal hls).1 (snd _ _ hal hls).2 x hx)⟩
   · obtain ⟨novA, preA⟩ := fr_down (f1.trans fin) nov bd
     have bdA : (absArena aV).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
@@ -233,9 +237,28 @@ theorem arg_ok_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
     have bdW : (absArena aW).length < NONE := Nat.lt_of_le_of_lt preW.length_le bdA
     have vne' : v.val ≠ NONE := fun e =>
       vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
-    obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA (envDenote_prefix env (fr_down f0 novW bdW).2) dom vne'
-    have hd : denote (absArena ar') V v.val = regs (slot entry u) := by rw [denote_prefix V preA v.val inA, den]
-    exact ⟨v, hd, fun _ _ ms x hx => ms _ _ _ _ _ _ run fin x (hd.trans hx)⟩
+    obtain ⟨-, inA, den⟩ := src_val_regis hv novA bdA (envDenote_prefix env (fr_down f0 novW bdW).2) dom vne' rf
+    exact ⟨v, by rw [denote_prefix V preA v.val inA]; exact den, fun _ _ ms x hx => ms _ _ _ _ _ _ run fin x hx⟩
+
+/-- `arg_ok_regis` at an operand that is no raw stack trace: the word represents its register's value. -/
+theorem arg_ok_sound {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
+    {ar ar1 ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certcheck_mach.path_check.P}
+    {u ep got : Std.U32} {work work1 : Std.U64}
+    (h : certcheck_mach.path_check.arg_ok ar f ps u ep got work = ok (true, ar1, work1))
+    (fin : Fr ar1 ar') (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
+    {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    (env : EnvDenote (absArena ar) V f entry ps regs pos) (dom : DefDominates f u pos)
+    (rf : BeamcProofs.SsaSym.Ext.RawFlow f) (nr : ¬ BeamcProofs.SsaSym.Ext.RawId f u) :
+    ∃ n : Std.U32, denote (absArena ar') V n.val = regs (slot entry u) ∧
+      ∀ {Ew : WEnv} {ρ : Nat → BitVec 64} {hv : HeapView},
+        (∀ alv ls, certcheck_mach.path_check.alive_at ps ep = ok alv →
+          certcheck_mach.path_check.lits_at ps ep = ok ls →
+          WexpandSound V Ew ρ ar' ls (alloc.vec.Vec.deref alv) ep ∧
+            ∀ u ∈ (alloc.vec.Vec.deref alv).val, Ew.live u.val) →
+        Ew.view.Le hv → MovedIsSound V ρ ar' ps ep hv →
+        ∀ x, regs (slot entry u) = some x → LaneRepr hv (valLane x) (ρ got.val) x := by
+  obtain ⟨n, ri, hw⟩ := arg_ok_regis h fin nov bd env dom rf
+  exact ⟨n, ri.1 nr, fun snd le ms x hx => hw snd le ms x ((ri.1 nr).trans hx)⟩
 
 /-- What one accepted argument of `bar_args_ok`'s loop leaves: the `arg_ok` run that accepted argument `j`'s word, framed
 between the start arena and the current one. -/
@@ -399,7 +422,8 @@ theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.S
     (nov : ar'.overflow = false) (bd : (absArena ar').length < NONE)
     {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
     (env : EnvDenote (absArena ar) V f entry ps regs pos)
-    (dom : ∀ u ∈ key.2.2.val, DefDominates f u pos) :
+    (dom : ∀ u ∈ key.2.2.val, DefDominates f u pos) (rf : BeamcProofs.SsaSym.Ext.RawFlow f)
+    (nr : ∀ u ∈ key.2.2.val, ¬ BeamcProofs.SsaSym.Ext.RawId f u) :
     absArena ar <+: absArena ar' ∧
       ps' = { ps with next_bar := ps'.next_bar, next_pair := ps'.next_pair } ∧
       ps'.next_bar.val = ps.next_bar.val + 1 ∧ ps'.next_pair.val = ps.next_pair.val + 1 ∧
@@ -475,7 +499,7 @@ theorem pair_barrier_args {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.S
       have bd0 : (absArena a0).length < NONE := Nat.lt_of_le_of_lt pre0.length_le bd
       obtain ⟨-, preA0⟩ := fr_down f0 nov0 bd0
       obtain ⟨n, hd, hw⟩ := arg_ok_sound run f1 nov bd (envDenote_prefix env preA0)
-        (dom _ (by simp [alloc.vec.Vec.deref]))
+        (dom _ (by simp [alloc.vec.Vec.deref])) rf (nr _ (by simp [alloc.vec.Vec.deref]))
       exact ⟨n, by simpa [alloc.vec.Vec.deref] using hd, fun Ew ρ hv ws live le ms v hr => hw
         (fun alv' ls' ha hl => by
           obtain rfl := Result.ok_injective (hal.symm.trans ha)

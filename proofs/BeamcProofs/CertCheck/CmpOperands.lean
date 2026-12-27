@@ -146,7 +146,8 @@ theorem literal_leaf {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {x : U32}
   case Literal n => exact ⟨n, hx⟩
   all_goals cases Result.ok_injective h
 
-/-- A known term: not `NONE`, and in `st.terms`, a field of a term's object, an immediate, or a literal's address. -/
+/-- A known term: not `NONE`, and in `st.terms` (and no raw stack trace), a field of a term's object, an immediate, or a
+literal's address. -/
 theorem known_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {x : U32}
     (h : certcheck_mach.is_known_term ar st x = ok true) :
     x ≠ ssa_sym.sym.NONE ∧ (x ∈ st.terms.val ∨ certcheck_mach.is_field ar st x = ok true ∨
@@ -159,21 +160,26 @@ theorem known_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.
   refine ⟨by simpa using hne, ?_⟩
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b with
+  | true => exact .inr (.inr (.inl hb))
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
     cases b1 with
+    | true => exact .inr (.inr (.inr hb1))
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
       obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
       cases b2 with
-      | false => exact .inr (.inr (.inr h))
-      | true => exact .inr (.inr (.inl hb2))
-    | true => exact .inr (.inl hb1)
-  | true =>
-    have := BeamcProofs.CertCheck.Region.contains_mem hb
-    rw [BeamcProofs.Ssa.deref_val] at this
-    exact .inl this
+      | true => exact .inr (.inl hb2)
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b3 with
+        | false => cases Result.ok_injective h
+        | true =>
+          have := BeamcProofs.CertCheck.Region.contains_mem hb3
+          rw [BeamcProofs.Ssa.deref_val] at this
+          exact .inl this
 
 /-- **`cmp_operands_ok`**: the first two arguments are known terms. -/
 theorem operand_known {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {xs : Slice U32}

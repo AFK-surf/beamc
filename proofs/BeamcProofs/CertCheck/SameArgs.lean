@@ -206,7 +206,8 @@ theorem argRun_node {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
     (nov : a.overflow = false) (bd : (absArena a).length < NONE)
     {entry : List BeamcCore.Opt.ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
     (env : EnvDenote (absArena ar) V f entry ps regs pos) (dsafe : DstSafe f) (hj : j < us.length)
-    (dom : DefDominates f us[j] pos) :
+    (dom : DefDominates f us[j] pos) (rf : BeamcProofs.SsaSym.Ext.RawFlow f)
+    (nr : ¬ BeamcProofs.SsaSym.Ext.RawId f us[j]) :
     ∃ i, denote (absArena a) V i = regs (slot entry us[j]) ∧
       (laneOf f (absArena a) i).map valTypeCode = (valType f us[j]).map valTypeCode := by
   obtain ⟨a0, arA, vn, f0, hv, vne, f1⟩ := run.src hj
@@ -216,7 +217,7 @@ theorem argRun_node {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.
   obtain ⟨novA, preA⟩ := fr_down f1 nov bd
   have bdA : (absArena arA).length < NONE := Nat.lt_of_le_of_lt preA.length_le bd
   have vne' : vn.val ≠ NONE := fun e => vne (UScalar.eq_of_val_eq (by rw [e, BeamcProofs.SsaSym.Ext.none_val]))
-  obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env0 dom vne'
+  obtain ⟨-, inA, den⟩ := src_val_sound hv novA bdA env0 dom vne' rf nr
   obtain ⟨-, lane⟩ := src_val_lane hv novA bdA (fun w i hw hn => (env0.1 w i hw hn).1) env0.2.2.2.1
     (fun ins' d n hr => dsafe ins' [] d _ (.inl (const_recipe hr []))) vne'
   exact ⟨vn.val, by rw [denote_prefix V preA vn.val inA, den], by rw [laneOf_prefix preA inA]; exact lane⟩
@@ -247,15 +248,17 @@ theorem same_of_pair {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym
     (live : ∀ u ∈ (alloc.vec.Vec.deref alive).val, Ew.live u.val) {hv : BeamcProofs.Sim.HeapView}
     (le : Ew.view.Le hv) (ms : MovedIsSound V ρ ar' ps bar.epoch hv) {vs : List FullVal}
     (reads : (key.2.2.val.map (operand entry)).mapM (Operand.read regs) = some vs) {argWord : Nat → BitVec 64}
-    (words : ∀ j (hj : j < bar.args.val.length), ρ bar.args.val[j].val = argWord j) :
+    (words : ∀ j (hj : j < bar.args.val.length), ρ bar.args.val[j].val = argWord j)
+    (rf : BeamcProofs.SsaSym.Ext.RawFlow f) (nr : ∀ u ∈ key.2.2.val, ¬ BeamcProofs.SsaSym.Ext.RawId f u) :
     ArgsRepr hv ((List.range key.2.2.val.length).map argWord) vs := by
-  obtain ⟨-, -, -, -, bar1, hb1, -, -, -, hden⟩ := pair_barrier_args h nov bd env dom
+  obtain ⟨-, -, -, -, bar1, hb1, -, -, -, hden⟩ := pair_barrier_args h nov bd env dom rf nr
   obtain rfl := Option.some.inj (hb1.symm.trans hbar)
   obtain ⟨bar2, hb2, runs⟩ := pair_barrier_runs h
   obtain rfl := Option.some.inj (hb2.symm.trans hbar)
   refine same_of_args (hden alive ls hal hls) sound live le ms reads (lanes_of_types envT ty (fun u hu x hx => ?_) reads) words
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hu
   obtain ⟨i, den, lane⟩ := argRun_node (runs j hj) nov bd env (BeamcProofs.SsaSym.Ext.dstSafe f) hj (dom _ hu)
+    rf (nr _ hu)
   exact ⟨_, i, tyA, den.trans hx, lane⟩
 
 /-! ## `words` -/

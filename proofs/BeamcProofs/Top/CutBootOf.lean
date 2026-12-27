@@ -113,6 +113,7 @@ theorem bootContract_cutCtxOf
     (harch : E.arch = BeamcProofs.Sim.MachEv.Arch.x86)
     (ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa)
     (fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32)
+    (raw : BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa)
     {s0 : BeamcProofs.Sim.MachEv.State World}
     (init : BeamcProofs.Sim.MachEv.Init E.arch BeamcProofs.Sim.F0.AbiWitness.abiReal E.prog g s0)
     {fc : BeamcProofs.Sim.MachRel.FuncCert} (hfc : (certCut low p).funcs g = some fc)
@@ -144,7 +145,7 @@ theorem bootContract_cutCtxOf
       rw [harch]; decide
   obtain ⟨e, -, -, ⟨l, hl', h0⟩, eC, pin, ⟨hsp, hctx, hview⟩, h⟩ :=
     bootContract_ctx (X := cutCtxOf E p t g d) hl rfl init (fcLink_cutCtxOf hd E p t hfc)
-      (entryAbiCtx_cutCtxOf hd E p t ver fits hc) boot hbc safe hrg
+      (entryAbiCtx_cutCtxOf hd E p t ver fits hc raw) boot hbc safe hrg
   obtain ⟨-, -, -, -, hent, -, -, hcr, -, -, -, -, -, -, -, sep, omem, osep, -⟩ := id init
   refine ⟨e, eC, pin, h, fun W => BeamcProofs.CertCheck.CutFrame.cutFrame_entry hl' h0 (hcr.trans hctx.symm) hsp.symm
     hent, ?_⟩
@@ -163,6 +164,7 @@ theorem bootAt_cutCtxOf
     (harch : E.arch = BeamcProofs.Sim.MachEv.Arch.x86)
     (ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa)
     (fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32)
+    (raw : BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa)
     {paths : List CPath} {M : Nat} {cutRank : Nat → Nat}
     {Exit : State World → BeamcProofs.Sim.MachEv.State World → Prop}
     {s0 : BeamcProofs.Sim.MachEv.State World}
@@ -184,7 +186,7 @@ theorem bootAt_cutCtxOf
     (ahead : AheadX (cutCtxOf E p t g d) (State.initial ⟨fc.modAtom, fc.base⟩ process args) s0) :
     ∃ x, RelI (cutChecked (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal paths M
       cutRank T B Cut Ep W cm ma pw Exit) x (State.initial ⟨fc.modAtom, fc.base⟩ process args) k := by
-  obtain ⟨e, eC, pin, h, -⟩ := bootContract_cutCtxOf hd E p t harch ver fits init hfc boot safe
+  obtain ⟨e, eC, pin, h, -⟩ := bootContract_cutCtxOf hd E p t harch ver fits raw init hfc boot safe
   refine ⟨.atCut e, ?_⟩
   show _ ∧ ∃ entryCsr pin, CutContract (cutCtxOf E p t g d) entryCsr pin e _ (T.st k.1) ∧
     AheadX (cutCtxOf E p t g d) _ (T.st k.1)

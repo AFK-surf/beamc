@@ -69,13 +69,13 @@ theorem boot_hw {entry : List BeamcCore.Opt.ssa.ValId} {cArgs : List Nat}
 theorem boot_hP {arch : BeamcProofs.Sim.MachEv.Arch} {abi : BeamcProofs.Sim.MachEv.Abi}
     {prog : BeamcProofs.Sim.MachEv.Prog} {runtime : Runtime W} {s0 : BeamcProofs.Sim.MachEv.State W}
     {fc : BeamcProofs.Sim.MachRel.FuncCert} {process : Process W} {args : List FullVal}
-    {al : List BeamcCore.Opt.certfmt.MachLoc} {lit : Nat → Option FullVal} {names : List String}
+    {al : List BeamcCore.Opt.certfmt.MachLoc} {lit : Nat → Option FullVal} {names : List String} {mark : Nat}
     (ok : BeamcProofs.Sim.F0.BootOk arch abi prog runtime s0 fc process args)
     (nd : (fc.entry.map (fun e : U32 => e.val)).Nodup)
     (hal : ∀ (j : Nat) (r : U32), al[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) → arch.cArgs[j]? = some r.val)
     (harg : ∀ j : Nat, j < fc.entry.length → ∃ r : U32, al[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r)) :
     ∀ u, IsParam fc.entry u → ∃ t x, fc.fn.val_types.val[u]? = some t ∧
-      (bootEs (fun n => args[n]?) fc.entry lit names).val u = some x ∧
+      (bootEs (fun n => args[n]?) fc.entry lit names mark).val u = some x ∧
       BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView arch prog s0) t
         (paramW fc.entry arch.cArgs s0.m.regs u) x := by
   rintro u ⟨j, u', hj, rfl⟩

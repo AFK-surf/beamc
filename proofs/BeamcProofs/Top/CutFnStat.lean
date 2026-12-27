@@ -301,6 +301,10 @@ theorem edgeStat_of (hd : d.Accepts low .LinuxX86_64 mach' certs sigs g) (E : Cu
       (cutCtxOf E p t g d).SrcNames Es → Statics (cutCtxOf E p t g d) Es) :
     EdgeStat (cutCtxOf E p t g d) (sigsOf p) where
   stat := stat
+  rows := (stat ⟨fun _ => none, fun _ => none, (cutCtxOf E p t g d).link.literal, (cutCtxOf E p t g d).names.names,
+      (cutCtxOf E p t g d).rawMark⟩
+    ⟨fun _ _ _ _ h => by simp at h, BeamcProofs.RouteB.Checker.CutBootEntry.programLink_literal_termShape p t⟩ rfl
+    ⟨rfl, fun _ => rfl, rfl⟩).rows
   heap _ := by
     show d.abi.heap_reg.val = E.arch.heapReg
     rw [harch]

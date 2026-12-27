@@ -180,7 +180,7 @@ theorem terms_startRun {f : BeamcCore.Opt.ssa.SsaFunction} {cert : BeamcCore.Opt
     {st : certcheck_mach.MState} {env : alloc.vec.Vec U32} {rd : alloc.vec.Vec Bool} {lits : certcheck_word.Lits}
     (h : StartRun f cert abi bifs c ar0 work work1 ar st env rd lits) : TermLeaves f ar st := by
   obtain ⟨hkc, hic, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l0, bf,
-    hnew, -, -, ⟨alive0, arA, -, hloop⟩, hheap, hv11, hst, hl0, -, -, -, -, hfacts⟩ := h
+    hnew, -, -, ⟨alive0, arA, -, _, -, hloop⟩, hheap, hv11, hst, hl0, -, -, -, -, hfacts⟩ := h
   unfold certcheck_mach.MState.new at hnew
   obtain rfl := Result.ok_injective hnew
   obtain ⟨nm, tl⟩ := path_loop0_terms (f := f) (by

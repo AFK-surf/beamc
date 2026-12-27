@@ -230,6 +230,10 @@ structure Prog where
   x-entry; the lift's `funIndexOf`): the identity `beamrt_make_fun` gives its closures. `none`
   (the default, no closure) leaves `RowSem.makeFun` / `applyFun` with no behaviour. -/
   funIndexAt : Nat → Option Nat := fun _ => none
+  /-- The primitive code of a descriptor word (`CallRt Prim`'s argument 1), as beamrt reads it
+  (`prim.rs` `descriptor`: the row's opcode in `beamc_prim_table`, no row past its count). The object's
+  own table (`ProgOfImage.primOf`). The default (no descriptor) leaves `RowSem.prim` with no behaviour. -/
+  primOf : Nat → Option Nat := fun _ => none
   /-- The dense jump tables of each function (MACHEV-JUMP-TABLE): `denseTables f d = some ts` when
   function `f` has a `Dense` `JumpTable` (`mach.rs` `SwitchTableKind::Dense`) whose dispatch label
   is `d`, with target labels `ts` (index `i` in `s0` jumps to `ts[i]`). `BSearch` / `Value` tables
@@ -721,6 +725,20 @@ def ExcOf (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (e : Exception) 
   FullRepr (heapView arch prog s) (ctxWord abi s .excReason) e.reason ∧
   abi.traceRepr (heapView arch prog s) (ctxWord abi s .excTrace) s.proc.excTrace e.stacktrace
 
+/-- **beamrt's raw stack trace** of an exception of class `cls` in a register: the tuple
+`{$beamrt_raw_stacktrace, Class, Addresses}` or, with a failing BIF's frame on top, a fourth element
+(`prim.rs` `raw_stacktrace`; a trace given to `raise/3` takes the place of the addresses). The source's value
+is `.rawStacktrace cls .nil` (STACKTRACE-NIL); compiled code only hands it to `ReRaise` (EXC-RAW), so no
+`FullRepr` names it. -/
+def RawTrace (h : HeapView) (w : BitVec 64) (cls : ExcClass) : Prop :=
+  ∃ rest : List FullVal, (rest.length = 1 ∨ rest.length = 2) ∧
+    FullRepr h w (.tuple (.atom h.consts.rawMark :: .atom (Beam.classAtom cls) :: rest))
+
+/-- `beamc_core::encode::PRIM_GET_EXCEPTION` and `PRIM_RE_RAISE`'s value: the primitive codes `RowSem.prim`
+knows (`prim_codes_match_the_lean_row` compares them with the Rust encoder's). -/
+def primGetException : Nat := 18
+def primReRaise : Nat := 22
+
 /-- The exit a pending exit signal causes. -/
 def exitOf (reason : FullVal) : Exception := ⟨.exit, reason, .nil⟩
 
@@ -948,6 +966,16 @@ inductive RowSem where
   or `THE_NON_VALUE` with `badarg` pending. A message to the process itself arrives later, by a
   fetch (`deliver_to_pid` pushes it on the inbound queue). -/
   | send
+  /-- `CallRt Prim` (`beamrt_prim(ctx, desc, nargs)`, `prim.rs` `prim_impl`), for the two primitives of a handler,
+  told apart by the descriptor (`Prog.primOf` of argument 1); any other one has no behaviour.
+  * `GetException` (R-RT-GetException, `nargs = 0`): the pending exception as terms, its class atom, its
+    reason and its raw trace (`RawTrace`) in `x_regs[0..3)`; returns `1`. It collects first
+    (`may_create_offheap_binary`: the addresses may be an off-heap binary) and a pending exit leaves
+    there (`mayExit`).
+  * `ReRaise` (R-RT-ReRaise, `nargs = 2`): the raw trace in `x_regs[0]` and a reason in `x_regs[1]` become the
+    pending exception again, of the class the trace carries; returns `0`. It neither collects nor reads a pending
+    exit; the row allows both. -/
+  | prim
   | unmodeled
 
 /-- The rows that move the mailbox themselves (`RowSem.holds` states their whole mailbox
@@ -1441,6 +1469,18 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       match outcome with
       | .returned _ => tr = [.evSend s.proc.pid dest msg] ∧ s'.m.regs arch.retReg = arch.arg s.m 2
       | .raised e => tr = [] ∧ s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
+  | .prim, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    ((prog.primOf (arch.arg s.m 1).toNat = some primGetException ∧ arch.arg s.m 2 = 0 ∧
+        ∃ e, ExcOf arch abi prog s e ∧ e.stacktrace = .nil ∧
+          s'.m.regs arch.retReg = 1 ∧
+          FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) (.atom (Beam.classAtom e.cls)) ∧
+          FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 1)) e.reason ∧
+          RawTrace (heapView arch prog s') (ctxWord abi s' (.xReg 2)) e.cls) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primReRaise ∧ arch.arg s.m 2 = 2 ∧
+        ∃ cls reason, RawTrace (heapView arch prog s) (ctxWord abi s (.xReg 0)) cls ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) reason ∧
+          s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨cls, reason, .nil⟩))
   | .unmodeled, _, _, _, _ => False
 
 /-- **The domain of a row** (`THUNK-RETURN-ROWPRE`): the conditions on the calling state under
@@ -1531,6 +1571,15 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
   | .send, s =>
     ∃ dest msg, FullRepr (heapView arch prog s) (arch.arg s.m 1) dest ∧
       FullRepr (heapView arch prog s) (arch.arg s.m 2) msg
+  -- `Prim`: the descriptor names one of the two primitives, with its own argument count.
+  -- `GetException` needs a pending exception (its class word is one: `class_atom`), `ReRaise` a raw trace and
+  -- a value.
+  | .prim, s =>
+    (prog.primOf (arch.arg s.m 1).toNat = some primGetException ∧ arch.arg s.m 2 = 0 ∧
+        ∃ e, ExcOf arch abi prog s e ∧ e.stacktrace = .nil) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primReRaise ∧ arch.arg s.m 2 = 2 ∧
+        ∃ cls reason, RawTrace (heapView arch prog s) (ctxWord abi s (.xReg 0)) cls ∧
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) reason)
   | .unmodeled, _ => False
 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
@@ -1646,6 +1695,10 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
   | send =>
     obtain ⟨dest, msg, -, h1, h2, -⟩ := h
     exact ⟨dest, msg, h1, h2⟩
+  | prim =>
+    obtain ⟨-, -, ⟨hp, hn, e, he, ht, -⟩ | ⟨hp, hn, cls, reason, h1, h2, -⟩⟩ := h
+    · exact .inl ⟨hp, hn, e, he, ht⟩
+    · exact .inr ⟨hp, hn, cls, reason, h1, h2⟩
   | unmodeled => exact h.elim
 
 /-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,
@@ -2003,6 +2056,8 @@ inductive RtKind where
   /-- The receive thunks (`RecvPeek` / `recvNext` / `RecvRemove` / `RecvWait`, Front C's #1704
   rows; `rowOf` dispatches on the key, as for `resolver`). -/
   | rtRecv
+  /-- The primitive thunk (`CallRt Prim`): the row is the primitive's its descriptor names. -/
+  | primDispatch
   deriving DecidableEq
 
 /-- The `Spec*` kinds. -/
@@ -2065,7 +2120,8 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-BifCmp. Every other callee has no ent
 | `CallRt RecvPeek` | rtRecv | no | no | yes (R-RT-MAILBOX, `loop_rec`; `exit_helper`) |
 | `CallFunc RecvNext` | rtRecv | no | no | no (R-RT-MAILBOX, `loop_rec_end`) |
 | `CallRt RecvRemove` | rtRecv | no | no | no (R-RT-MAILBOX, `remove_message`) |
-| `CallRt RecvWait` | rtRecv | yes | yes | yes (`WorldAhead.Ahead.recvWait`, blocking thunk, polls; `exit_helper`) | -/
+| `CallRt RecvWait` | rtRecv | yes | yes | yes (`WorldAhead.Ahead.recvWait`, blocking thunk, polls; `exit_helper`) |
+| `CallRt Prim` | primDispatch | yes (`prim_impl`, before `GetException`; the bound over the primitives of `RowSem.prim`) | no | yes (`exit_helper` after that collection) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true, true⟩
   | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true, true⟩
@@ -2098,13 +2154,15 @@ def entryOf : Callee → Option RtEntry
   | .thunk .recvNext => some ⟨.thunk .recvNext, .rtRecv, fpMailbox, false, [], false, false, false⟩
   | .rt .RecvRemove => some ⟨.rt .RecvRemove, .rtRecv, fpMailbox, false, [], false, false, false⟩
   | .rt .RecvWait => some ⟨.rt .RecvWait, .rtRecv, fpMailbox, true, [], true, true, false⟩
+  -- R-RT-GetException / R-RT-ReRaise: one thunk, one row, the bound of the two.
+  | .rt .Prim => some ⟨.rt .Prim, .primDispatch, fpWorld, true, excFields, false, true, true⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
     .rt .MakeFun, .rt .ApplyFun, .rt .ApplyMfa, .rt .BifCmp, .rt .BifAdd, .rt .BifSub, .rt .Send, .rt .RecvPeek, .thunk .recvNext,
-    .rt .RecvRemove, .rt .RecvWait].filterMap entryOf
+    .rt .RecvRemove, .rt .RecvWait, .rt .Prim].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
 fields; for `resolver` the key does (`MakeFun` → `.makeFun`, `ApplyFun` → `.applyFun`, `ApplyMfa` →
@@ -2153,6 +2211,8 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     | .specSign => { osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .termCmp with
         regsKept := [arch.heapReg, arch.redsReg] }
     | .rtSend => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .send
+    -- `liveX = 0`: `GetException` reads no x register (`nargs = 0`); `ReRaise` never collects.
+    | .primDispatch => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .prim
     -- `recv_next` / `recv_remove` neither allocate nor fetch: no exhaustion, no exit.
     | .rtRecv =>
       match e.key with

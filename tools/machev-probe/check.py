@@ -1159,6 +1159,7 @@ FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun", "rt.ApplyMfa"}
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nc_rows import NC_EXTRA  # noqa: E402
 from termfp import KINDS  # noqa: E402
+import excprim  # noqa: E402  (C37)
 
 def sym_module(sym):
     """The module of an x-entry's symbol (`beamx__<mod>__<fun>__<arity>[__f<id>]`, each name
@@ -2108,7 +2109,7 @@ def c24_check(callee, pre, post, stats, fail):
 # The clauses a `probe:` verdict of hv_probe.py cites, and B1 and C34: a failure of one is red in
 # report mode too (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
 # allows and the probe does not follow (C5: an x register of a collecting row), never red.
-GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 C35 C36 F1".split())
+GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 C35 C36 C37 F1".split())
 
 # What a clause of GATED counts when it compared a call, and when it could not: on a run that is there to
 # measure it (sfrows, `--entity-rows`) the first must not be 0 and the second must be. The others a verdict
@@ -2128,6 +2129,7 @@ OBSERVED = {
     "C27": (("c27",), ("c27-undecided",)),
     "C28": (("c28", "c28-pterm", "c28-pterm-retired", "c28-mso-pterm"), ("c28-undecided",)),
     "C35": (("c35",), ("c35-undecided",)),
+    "C37": (("c37-get", "c37-reraise", "c37-collected", "c37-trace-heapbin", "c37-trace-refcbin", "c37-trace-cons", "c37-trace-frame"), ("c37-undecided",)),
     "C36": (("c36", *("c36-moved:" + k for k in procroots.LISTS)), ("c36-undecided",)),
 }
 
@@ -2384,6 +2386,7 @@ def main():
                     for k in d["kinds"]:
                         if not fr_allows(k[0], k[1], d["kinds"]):
                             t["args"]["x%d:%s" % (j, k[0])] += 1
+    prim_marks = set()
     for e in evs:
         if e["callee"] not in R:
             # a probed runtime call outside rows.json's `rows`: the clauses below; the frame rule for `others`
@@ -2436,6 +2439,9 @@ def main():
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
                 repr_note(e, fr_allows if fr is not None else None, stats, fails, reprk)
+            if e["callee"] == "rt.Prim":
+                excprim.check(e, atoms, fr_allows if fr is not None else None, prim_marks, stats,
+                              lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] == "rt.Send" and fr is not None:
                 send_args_check(e, fr_allows, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"):
@@ -2749,6 +2755,10 @@ def main():
         ks = sorted(k for (cc, k) in stats if cc == c and (k.startswith(pre) or k.startswith("fun-") or k.startswith("funidx-")))
         if ks:
             print("- %s %s: %s" % (pre.upper(), c, ", ".join("%s %d" % (k, stats[(c, k)]) for k in ks)))
+    ks = sorted(k for (cc, k) in stats if cc == "rt.Prim" and k.startswith("c37"))
+    if ks:
+        print("- C37 rt.Prim (GetException, ReRaise): %s; failures %d" % (", ".join("%s %d" % (k, stats[("rt.Prim", k)]) for k in ks),
+              sum(len(v) for k, v in fails.items() if k[1].startswith("C37"))))
     b1 = lambda k: stats[("rt.RecvWait", k)]
     print("- B1 RecvWait (RT-BLOCKING-THUNK): calls returned %d (checked %d, undecided %d), polls %d, polls whose fetches were counted %d (undecided %d), blocked calls %d, blocked polls %d, CSR roots relocated during the wait %d, ended in the call %d, failures %d" %
           (b1("events") - noret["rt.RecvWait"], b1("b1-checked"), b1("b1-undecided"), b1("b1-polls"), b1("b1-fetch-polls"), b1("b1-fetch-undecided"), b1("b1-blocked-calls"), b1("b1-blocked-polls"), b1("b1-csr-relocated"),

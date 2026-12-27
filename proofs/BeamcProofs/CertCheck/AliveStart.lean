@@ -873,7 +873,7 @@ theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64
   obtain ⟨wf, -, no, sm, -⟩ := fa
   -- the start's preamble
   obtain ⟨hkc, hic, st0, st1, st2, a1, a2, a3, vub, homes, v11, v14, l0, bf0,
-    hst0, -, hch, ⟨alive0, arA, hal0, hloop⟩, hheap, -, est, -, -, -, -, -, hfacts⟩ := hsr
+    hst0, -, hch, ⟨alive0, arA, hal0, _, -, hloop⟩, hheap, -, est, -, -, -, -, -, hfacts⟩ := hsr
   obtain ⟨hk', homes', a1', alive0', arA', hch', hal0', hpush⟩ := hal
   rw [hch] at hch'
   simp only [Result.ok.injEq, Prod.mk.injEq] at hch'
