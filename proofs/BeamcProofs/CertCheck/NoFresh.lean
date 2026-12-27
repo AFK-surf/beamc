@@ -156,7 +156,7 @@ theorem pair_results_allVal_or_map {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : B
           peel_bind h as ⟨ar0, vs0⟩ with hf
           cases b2 with
           | false =>
-            dsimp only at hf
+            simp only [Bool.false_eq_true, ↓reduceIte] at hf
             ok_inj hf
             obtain ⟨rfl, rfl⟩ := hf
             peel_bind h as ⟨ar1, seen1, vs1, dup⟩ with hlp
@@ -169,25 +169,39 @@ theorem pair_results_allVal_or_map {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : B
               exact ⟨g, fun vs' hv' => .inl (by simp at hv'; subst hv'; exact hv)⟩
           | true =>
             have hmap : ∃ ds pa t, row = .Prim ds .MapGetElements pa (some t) := by
-              cases row <;> try (simp at hb2)
-              rename_i ds po pa o2
-              cases po <;> try (simp at hb2)
-              cases o2 with
-              | none => simp at hb2
-              | some t => exact ⟨ds, pa, t, rfl⟩
+              cases row with
+              | Prim ds po pa o2 =>
+                cases po <;> (try cases (Result.ok_injective hb2))
+                cases o2 with
+                | none => cases (Result.ok_injective hb2)
+                | some t => exact ⟨ds, pa, t, rfl⟩
+              | _ => cases (Result.ok_injective hb2)
             obtain ⟨ds, pa, t, rfl⟩ := hmap
             obtain ⟨blt, hsb'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
             obtain ⟨klt, hrow'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hrow
+            simp only [↓reduceIte] at hf
             have g0 : Grows ar ar0 := by
-              dsimp only at hf
               peel_bind hf as ⟨i, ar2⟩ with hfr
               peel_bind hf as vs1
               ok_inj hf; obtain ⟨rfl, rfl⟩ := hf
               obtain ⟨pre', ovf', -⟩ := BeamcProofs.CertCheck.Rebuild.fresh_grow hfr
               exact ⟨pre', ovf'⟩
             peel_bind h as ⟨ar1, seen1, vs1, dup⟩ with hlp
-            obtain ⟨g1, -, -⟩ := BeamcProofs.CertCheck.PairedVal.pair_results_loop_fresh
-              (seen0 := []) (n0 := 0) hlp (by simp) (fun _ _ => .inl rfl)
+            have g1 : Grows ar0 ar1 :=
+              (BeamcProofs.CertCheck.PairedVal.pair_results_loop_fresh
+                (seen0 := []) (n0 := ar0.nodes.val.length) hlp (by simp) (by
+                  intro t ht
+                  peel_bind hf as ⟨i, ar2⟩ with hfr
+                  peel_bind hf as vs1 with hpush1
+                  ok_inj hf; obtain ⟨rfl, rfl⟩ := hf
+                  have hvp : vs1.val = [i] := by
+                    rw [BeamcProofs.Ssa.push_ok _ _ _ hpush1]; simp [alloc.vec.Vec.new]
+                  rw [hvp, List.mem_singleton] at ht; subst ht
+                  cases hov : ar0.overflow with
+                  | true => exact .inl hov
+                  | false =>
+                    obtain ⟨hid, hnd⟩ := BeamcProofs.CertCheck.SubstState.fresh_node hfr hov
+                    exact .inr (.inr ⟨_, by rw [hid, hnd]; simp, by rw [hid]; simp⟩))).1
             have g := grows_tr g0 g1
             change (ite _ _ _) = _ at h
             rw [ite_eq_iff] at h
