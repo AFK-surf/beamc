@@ -124,7 +124,7 @@ theorem applyMfa_cases (hc : W.C ci j = some c) (ne : NoErr (W.C ci)) {k0 : U32}
     rw [hr, hop] at e
     obtain ⟨hs, -, -, -, args, roots, eq⟩ := one_op_applyMfa_step e
     exact .inr ⟨⟨_, _, _, _, hr.trans (congrArg core.result.Result.Ok eq)⟩, hs⟩
-  · exact .inl (EventTgt.tailRes_of hr (.inr ⟨_, hop⟩))
+  · exact .inl (EventTgt.tailRes_of hr (.inr (.inl ⟨_, hop⟩)))
 
 /-- **The first step of a `CallRt ApplyMfa`**: the count it read before the call, and its barrier on
 the module, the function and the first x registers; the locations it writes and its roots, `q` the producer as they were
@@ -323,7 +323,7 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
   obtain ⟨vm, vf, vs, repr⟩ : ∃ vm vf vs, ArgsRepr (heapView (P.X g).arch (P.X g).prog s)
       ((List.range args.val.length).map (applyWord P.arch mabi s)) (vm :: vf :: vs) := by
     rcases arms with ⟨b, n, sb, ins, key, r, hbop, -, -, -, -, reads⟩ | ⟨e, -⟩ |
-      ⟨-, -, -, b, sb, m, fn, us, vm, vf, vs, -, repr⟩
+      ⟨-, -, -, b, sb, m, fn, us, vm, vf, vs, -, repr⟩ | ⟨e, -⟩
     · rcases isA with e | e
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailApply_code))) (barrier_key_ne_tail r.hkey)
       · obtain ⟨_, _, _, _, vm, vf, vs, -, hins, -, mem, ty, rd⟩ :=
@@ -332,6 +332,11 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
         exact ⟨vm, vf, vs, reads.2.1 _ (by rw [hins]; intro _ _ _; nofun) mem ty rd⟩
     · exact absurd (hopE.symm.trans e) isA.ne_bif
     · exact ⟨vm, vf, vs, repr⟩
+    · exfalso
+      rcases isA with h | h <;> rw [hopE, h] at e <;>
+        first
+        | exact absurd e (by unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_TAIL_FUN; decide)
+        | exact absurd e (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_FUN; decide)
   rw [hlen, arch, F.prog] at repr
   obtain ⟨rm, rf, rv⟩ := applyWord_split repr
   exact ⟨c, a3, k, vm, vf, vs, tp.1.trans F.func, hcop, hp, hri, h3, hk3, rm, rf, rv⟩

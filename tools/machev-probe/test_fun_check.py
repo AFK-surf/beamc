@@ -225,17 +225,18 @@ for name, ev, alter, key in COUNTED:
     if st[("rt.ApplyFun", key)] != 1 or f:
         errors.append("%s: not counted as %s alone (%r %r)" % (name, key, dict(st), f))
 
-# an export of erlang:apply/2,3 is the row's no-behaviour case (APPLY-VIA-CALLFUN-MACH), not checked
+# an export of erlang:apply/2,3 is unwrapped by resolveUnwrapped (C17 delegates to unwrap_check)
 events = copy.deepcopy(evs)
 ex = by("export_badarity", events)
 fi(ex)["fun"].update({"m": (25 << 6) | 0x0B, "f": (77 << 6) | 0x0B, "arity_word": (2 << 4) | 0xF})
+fi(ex)["uw"] = [{"n": 2, "cells": 0, "nil": False}]
 atoms_apply = atoms + ["?"] * max(0, 78 - len(atoms))
 atoms_apply[77] = "apply"
 st, ids, f = collections.Counter(), {}, []
 for e in events:
     check.fun_check(e, st, lambda cl, msg: f.append(cl), atoms_apply, ids, EXC_ERROR)
-if st[("rt.ApplyFun", "c17-export-apply-row-not-covered")] != 1 or f:
-    errors.append("export of erlang:apply/2 not counted apart: %r %r" % (dict(st), f))
+if st[("rt.ApplyFun", "c26-uw-badarg-improper")] != 1 or "C26 applyMfa unwrap badarg" not in f:
+    errors.append("export of erlang:apply/2 did not run unwrap_check: %r %r" % (dict(st), f))
 
 # a local closure past CTX_X_MAX_ARGS (300 captures): `resolve_local_fun` raises
 # system_limit (exports.rs:1810-1813); counted and checked, red when it returns an entry or another

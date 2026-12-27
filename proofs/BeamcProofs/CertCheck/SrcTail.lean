@@ -39,9 +39,9 @@ theorem term_bif_arm {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
     (h : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (o, ar', ps', w'))
     (nb : ∀ e, o ≠ .Bad e) (hb : f.blocks.val[b.val]? = some blk) (hbif : LeftTerm blk.term) :
     arm = 0#u32 := by
-  rcases hbif with ⟨m, fn, args, hbif⟩ | ⟨m, fn, args, hbif⟩
-  swap
-  · exact (BeamcProofs.SsaSym.Ext.src_term_apply h nb hb hbif).1
+  rcases hbif with ⟨m, fn, args, hbif⟩ | ⟨m, fn, args, hbif⟩ | ⟨fn, args, hbif⟩
+  case inr.inl => exact (BeamcProofs.SsaSym.Ext.src_term_apply h nb hb hbif).1
+  case inr.inr => exact (BeamcProofs.SsaSym.Ext.src_term_fun h nb hb hbif).1
   have bad : ∀ {c : Std.U8} {a a' : BeamcCore.Opt.ssa_sym.sym.Arena} {q q' : certcheck_mach.path_check.P}
       {d d' : Std.U64}, ok (certcheck_mach.path_check.SrcOut.Bad c, a, q, d) ≠ ok (o, a', q', d') := fun e => by
     have e' := Result.ok_injective e
@@ -80,12 +80,12 @@ theorem term_bif_exit {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
   | Edge t a =>
     exfalso
     have h2 := (src_term_edge h hb).2
-    rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> rw [h'] at h2 <;> simp at h2
+    rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ | ⟨_, _, h'⟩ <;> rw [h'] at h2 <;> simp at h2
   | Raise c r =>
     exfalso
     obtain ⟨_, _, _, h2, -⟩ := src_term_raise h hb
     rw [h2] at hbif
-    rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h'
+    rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ | ⟨_, _, h'⟩ <;> cases h'
 
 /-- **From a row at a `LeftTerm` the src walk ends at its exit**: its last state is the one `src_term` leaves. -/
 theorem walk_end_tail {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
