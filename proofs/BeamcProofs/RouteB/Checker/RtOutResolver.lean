@@ -342,19 +342,20 @@ theorem land_of {st : Nat → MachEv.State World} {k i j : Nat} (br : BranchRun 
               unfold opOf MachEv.Prog.opAt at h3
               rw [hos] at h3
               exact h3
-            rcases ho with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩
+            rcases ho with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
             · exact (propOp_notCall p hop').2.2 _ _ rfl
+            · exact (propOp_notCall p hop').1 _ _ rfl
             · exact (propOp_notCall p hop').1 _ _ rfl
           · rw [hop] at h3
             cases h3
-            rcases ho with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases h
+            rcases ho with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
         · rcases hu with (⟨_, h3, -⟩ | ⟨_, _, _, h3, -⟩) | ⟨_, hc, ne, -⟩
           · rw [hop] at h3
             cases h3
-            rcases ho with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases h
+            rcases ho with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
           · rw [hop] at h3
             cases h3
-            rcases ho with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases h
+            rcases ho with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
           · obtain ⟨_, hc', hr'⟩ := atR.1
             cases hc'.symm.trans hc
             exact ne hr'
@@ -468,17 +469,21 @@ theorem resOp_answer {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sigs
     (∃ op imm args roots ws, c.r = .Ok (.Step (.Barrier op imm args roots) ws)) ∨ TailRes W c := by
   have ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
       ∃ f n, c.op = .CallFunc f n := by
-    rcases ho with ⟨f, n, -, h⟩ | ⟨n, h⟩
+    rcases ho with ⟨f, n, -, h⟩ | ⟨n, h⟩ | ⟨n, h⟩
     · exact .inr (.inr ⟨f, n, h⟩)
     · exact .inl ⟨.ApplyMfa, n, h, by nofun⟩
+    · exact .inl ⟨.ApplyFun, n, h, by nofun⟩
   rcases EventTgt.rt_answer hc ne ops with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
   · have e := c.eq
-    rcases ho with ⟨f, n, -, h⟩ | ⟨n, h⟩
+    rcases ho with ⟨f, n, -, h⟩ | ⟨n, h⟩ | ⟨n, h⟩
     · rw [hr, h] at e
       obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws rfl
       exact .inl ⟨_, _, _, _, _, hr⟩
     · rw [hr, h] at e
       obtain ⟨-, -, -, -, args, roots, eq⟩ := one_op_applyMfa_step e
+      exact .inl ⟨_, _, _, _, _, hr.trans (congrArg core.result.Result.Ok eq)⟩
+    · rw [hr, h] at e
+      obtain ⟨-, -, -, -, args, roots, eq⟩ := one_op_applyFun_step e
       exact .inl ⟨_, _, _, _, _, hr.trans (congrArg core.result.Result.Ok eq)⟩
   · exact .inr (EventTgt.tailRes_of hr ho)
 

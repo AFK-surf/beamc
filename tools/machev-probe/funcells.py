@@ -254,7 +254,11 @@ def fun_in(callee, args, ctx, ctx_hex, heap_top, gc):
     out = {"a1": a1, "a2": a2, "a3": a3, "x": x_values(ctx_hex, min(n, CTX_X_MAX_ARGS), ctx), "n": n, "heap_top": heap_top,
            "gc": gc, "a1_sym": where(a1) if callee == "rt.MakeFun" else None}
     if callee == "rt.ApplyFun":
-        out.update(fun=fun_cell(a1), fun_value=value(a1))
+        fun = fun_cell(a1)
+        out.update(fun=fun, fun_value=value(a1))
+        if (APPLY is not None and fun.get("kind") == "export" and a2 in (2, 3)
+                and (fun["m"], fun["f"]) == APPLY and fun["arity_word"] == (a2 << 4) | 0xF):
+            out["uw"] = unwrapped(fun["m"], fun["f"], a2, x_words(ctx_hex, a2))
     if callee == "rt.ApplyMfa":
         out.update(m_value=value(a1), f_value=value(a2))
         if APPLY is not None and (a1, a2) == APPLY and a3 in (2, 3):

@@ -24,10 +24,11 @@ open BeamcProofs.CertCheck.StructFacts
 
 /-! ## 105 -/
 
-/-- Ops `j`, `j + 1`, `j + 2` are a resolver's call (`CallFunc` on the packed thunk, `CallRt ApplyMfa`), the test of
-its answer and the branch on a raise. -/
+/-- Ops `j`, `j + 1`, `j + 2` are a resolver's call (`CallFunc` on the packed thunk, `CallRt ApplyMfa`, `CallRt ApplyFun`),
+the test of its answer and the branch on a raise. -/
 structure ResolverAt (ops : List mach.MachOp) (cret : U8) (j : Nat) : Prop where
-  call : (∃ f n, ops[j]? = some (.CallFunc f n) ∧ f.val = 2 ^ 32 - 4) ∨ ∃ n, ops[j]? = some (.CallRt .ApplyMfa n)
+  call : (∃ f n, ops[j]? = some (.CallFunc f n) ∧ f.val = 2 ^ 32 - 4) ∨
+    (∃ n, ops[j]? = some (.CallRt .ApplyMfa n)) ∨ ∃ n, ops[j]? = some (.CallRt .ApplyFun n)
   cmp : ops[j + 1]? = some (.CmpRI cret 0#i32)
   jcc : ∃ l, ops[j + 2]? = some (.Jcc .Eq l)
 
@@ -45,17 +46,15 @@ theorem packed_ok {op : mach.MachOp}
 
 theorem resolver_ok {op : mach.MachOp}
     (h : BeamcCore.CertCheck.mach_verify.cert.is_resolver_call op = ok true) :
-    (∃ f n, op = .CallFunc f n ∧ f.val = 2 ^ 32 - 4) ∨ ∃ n, op = .CallRt .ApplyMfa n := by
+    (∃ f n, op = .CallFunc f n ∧ f.val = 2 ^ 32 - 4) ∨ (∃ n, op = .CallRt .ApplyMfa n) ∨
+      ∃ n, op = .CallRt .ApplyFun n := by
   cases op with
   | CallRt sym n =>
-    refine .inr ⟨n, ?_⟩
-    unfold BeamcCore.CertCheck.mach_verify.cert.is_resolver_call
-      BeamcCore.CertCheck.mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq at h
+    unfold BeamcCore.CertCheck.mach_verify.cert.is_resolver_call at h
     cases sym <;> first
-      | rfl
-      | (exfalso
-         revert h
-         simp (config := { decide := true }) [read_discriminant, beamc_core.mach.RtSym.read_discriminant])
+      | exact .inr (.inl ⟨n, rfl⟩)
+      | exact .inr (.inr ⟨n, rfl⟩)
+      | cases Result.ok_injective h
   | _ => exact .inl (packed_ok h)
 
 theorem cmp_zero_ok {op : mach.MachOp} {r : U8}
@@ -132,9 +131,10 @@ theorem resolver_head_ok {ops : Slice mach.MachOp} {cret : U8} {k : Usize}
   obtain ⟨l, rfl⟩ := jcc_eq_ok h
   obtain rfl := cmp_zero_ok hb1
   refine ⟨?_, a1, ⟨l, a2⟩⟩
-  rcases resolver_ok hb with ⟨f, n, rfl, hf⟩ | ⟨n, rfl⟩
+  rcases resolver_ok hb with ⟨f, n, rfl, hf⟩ | ⟨n, rfl⟩ | ⟨n, rfl⟩
   · exact .inl ⟨f, n, a0, hf⟩
-  · exact .inr ⟨n, a0⟩
+  · exact .inr (.inl ⟨n, a0⟩)
+  · exact .inr (.inr ⟨n, a0⟩)
 
 theorem usub_eq {k i c : Usize} (h : k - c = ok i) : i.val + c.val = k.val := by
   have := UScalar.sub_equiv k c

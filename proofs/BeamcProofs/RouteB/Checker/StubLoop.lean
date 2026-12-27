@@ -373,7 +373,7 @@ theorem quiet_step {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sigs W
   · obtain ⟨kind, ws, hr⟩ := ok (.inl ⟨sym, k, h, by rcases hs with rfl | rfl <;> nofun⟩)
       fun ho => by
         rw [h] at ho
-        rcases hs with rfl | rfl <;> cases ho.callRt
+        rcases hs with rfl | rfl <;> (rcases ho.callRt with h' | h' <;> cases h')
     rw [hr, h] at e
     rcases hs with rfl | rfl
     · obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_yield_pair e

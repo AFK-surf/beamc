@@ -32,7 +32,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.RouteB.Checker.ApplyUnwrapRow
 open BeamcProofs.RouteB.Checker.CutCompose (low)
-open BeamcProofs.RouteB.Checker.CutUnwindEntry (RowRaises)
+open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers RowRaises unwind_noHandler)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.RaiseFrom (RaisesFrom low_of_unwind)
 open BeamcProofs.Sim
@@ -86,6 +86,47 @@ theorem apply_badarg {mode : CallMode} (step : ApplyStep X σ vm vf vs mode)
   split
   · exact absurd ⟨rfl, rfl⟩ (bad _ _)
   · rfl
+
+/-- **A call that raises whatever its state**: the source unwinds `e` from the process after the charge. -/
+theorem apply_ends_from {a f : Nat} {mode : CallMode} (step : ApplyStep X σ (.atom a) (.atom f) vs mode)
+    (clear : σ.frame.handlers = []) {e : Exception} (raises : ∀ s : State World,
+      run X.runtime X.code.exports X.code.funs s mode (unwrapApply X.runtime a f vs) = s.raise e) :
+    ∃ trs pr, eraseInternalEvents trs = [] ∧ ProcKeep σ { σ with process := pr } ∧
+      RaisesFrom X.runtime X.code σ trs e { σ with process := pr } := by
+  obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ X.runtime 1
+  obtain ⟨trs, her, h0⟩ := applyStep_unwrapped step
+  refine ⟨trs, (σ.charge X.runtime 1).2.process, her, ⟨c1, c2, c3, rfl, id, fun _ => id⟩, low_of_unwind ?_ clear⟩
+  rw [h0, raises]
+  rfl
+
+/-- **A builtin that raises `e`**: the source unwinds `e`, owing the builtin's events. `a`, `f`, `xs`: what the call
+unwraps to. -/
+theorem apply_raised_from {m₀ f₀ a f c : Nat} {xs : List FullVal} {evs : Trace} {mode : CallMode}
+    (step : ApplyStep X σ (.atom m₀) (.atom f₀) vs mode) (clear : σ.frame.handlers = [])
+    (unwraps : unwrapApply X.runtime m₀ f₀ vs = .call a f xs evs c)
+    (builtin : X.code.exports a f xs.length = .builtin) (plain : ∀ address, FullVal.matchCtx address ∉ xs)
+    {e : Exception} (raised : (X.runtime.bifStep σ.process.world σ.currentModule a f xs).1 = .raised e) :
+    ∃ trs pr, eraseInternalEvents trs =
+        eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.2 ∧
+      RaisesFrom X.runtime X.code σ trs e { σ with process := pr } ∧
+      pr = { (σ.charge X.runtime 1).2.process with world := (X.runtime.bifStep σ.process.world σ.currentModule a f xs).2.1 } := by
+  obtain ⟨c1, -, -, -⟩ := charge_keeps σ X.runtime 1
+  rcases hb : X.runtime.bifStep σ.process.world σ.currentModule a f xs with ⟨o, w, tb⟩
+  rw [hb] at raised
+  simp only at raised
+  subst raised
+  have hcb : X.runtime.callBif (σ.charge X.runtime 1).2.process σ.currentModule a f xs =
+      (.raised e, { (σ.charge X.runtime 1).2.process with world := w }, tb) := by
+    unfold Runtime.callBif
+    rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
+  obtain ⟨trs, her, h0⟩ := applyStep_unwrapped step
+  refine ⟨trs ++ tb, { (σ.charge X.runtime 1).2.process with world := w }, ?_, low_of_unwind ?_ clear, rfl⟩
+  · simp [eraseInternalEvents_append, her]
+  · rw [h0, unwraps]
+    simp only [run, invokeResolved, builtin, show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb]
+    show TracedStep.prepend trs (TracedStep.prepend tb
+      (unwind { (σ.charge X.runtime 1).2.process with world := w } e σ.frame σ.stack)) = _
+    exact tprepend_prepend _ _ _
 
 /-- **A call that raises whatever its state**: the run's end, no event shown. -/
 theorem apply_ends {a f : Nat} {mode : CallMode} (step : ApplyStep X σ (.atom a) (.atom f) vs mode)

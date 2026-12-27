@@ -351,7 +351,7 @@ theorem one_op_ie_FloatCmp {x0} {x1}
 set_option maxHeartbeats 2000000 in
 /-- A `CallRt` other than a collection's and a tail resolver's. -/
 theorem one_op_ie_CallRt {sym : beamc_core.mach.RtSym} {k} (hy : sym ≠ .Yield) (hg : sym ≠ .GcAlloc)
-    (hm : sym ≠ .ApplyMfa)
+    (hm : sym ≠ .ApplyMfa) (hf : sym ≠ .ApplyFun)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt sym k) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : New IsEnd p p' := by
   unfold mach_verify.segprod.one_op at h
@@ -359,6 +359,7 @@ theorem one_op_ie_CallRt {sym : beamc_core.mach.RtSym} {k} (hy : sym ≠ .Yield)
   | Yield => exact absurd rfl hy
   | GcAlloc => exact absurd rfl hg
   | ApplyMfa => exact absurd rfl hm
+  | ApplyFun => exact absurd rfl hf
   | _ =>
     try simp only at h
     ie_auto
@@ -366,7 +367,8 @@ theorem one_op_ie_CallRt {sym : beamc_core.mach.RtSym} {k} (hy : sym ≠ .Yield)
 /-- **The ops a call pushes a step at, other than an `End`.** -/
 def PairOp (op : beamc_core.mach.MachOp) : Prop :=
   (∃ f n, op = .CallFunc f n) ∨ (∃ n, op = .GrowStack n) ∨ (∃ n, op = .CallRt .Yield n) ∨
-    (∃ n, op = .CallRt .GcAlloc n) ∨ (∃ n, op = .CallRt .ApplyMfa n) ∨ ∃ cond l, op = .Jcc cond l
+    (∃ n, op = .CallRt .GcAlloc n) ∨ (∃ n, op = .CallRt .ApplyMfa n) ∨ (∃ n, op = .CallRt .ApplyFun n) ∨
+    ∃ cond l, op = .Jcc cond l
 
 /-- **At any other op a call pushes `End`s only.** -/
 theorem one_op_ie {op : beamc_core.mach.MachOp} (no : ¬ PairOp op)
@@ -387,12 +389,13 @@ theorem one_op_ie {op : beamc_core.mach.MachOp} (no : ¬ PairOp op)
   · exact one_op_ie_CmpRI h
   · exact one_op_ie_SetCC h
   · exact one_op_ie_Jmp h
-  · exact (no (.inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))))).elim
+  · exact (no (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩))))))).elim
   · exact one_op_ie_DivRem h
   · exact (no (.inl ⟨_, _, rfl⟩)).elim
   · exact one_op_ie_CallRt (fun e => no (.inr (.inr (.inl ⟨_, by rw [e]⟩))))
       (fun e => no (.inr (.inr (.inr (.inl ⟨_, by rw [e]⟩)))))
-      (fun e => no (.inr (.inr (.inr (.inr (.inl ⟨_, by rw [e]⟩)))))) h
+      (fun e => no (.inr (.inr (.inr (.inr (.inl ⟨_, by rw [e]⟩))))))
+      (fun e => no (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, by rw [e]⟩))))))) h
   · exact one_op_ie_TailJmpFunc h
   · exact (no (.inr (.inl ⟨_, rfl⟩))).elim
   · exact one_op_ie_FrameEnter h
