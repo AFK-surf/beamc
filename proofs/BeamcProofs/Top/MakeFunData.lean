@@ -10,8 +10,10 @@ refuses it (the test checks both). `tablesMk`: the certified image as `CompiledT
 bytes. `viewObjMk`: that object's data view (`encode::verify::objfile::data_view`,
 `Image.litProg`).
 `localFunsMk`: the object's local fun rows, as the runtime finds them at start-up (`Image.localFuns`).
+`machMk`: the selected program whose certified encoding has that text.
 -/
 import BeamcProofs.Top.ImageOf
+import BeamcCore.Mach.Types
 
 namespace BeamcProofs.Top.MakeFunData
 
@@ -106,5 +108,115 @@ def viewObjMk : encode.CompiledProgram where
 
 /-- LinuxX86_64: that object's local fun rows, `((x-entry, captures, module atom), FunT index)`. -/
 def localFunsMk : List ((Nat × Nat × Nat) × Nat) := [((445, 1, 31), 0)]
+
+/-- `make/1`, selected. -/
+def machMk0 : BeamcCore.Mach.mach.PhysMachFunction where
+  id := 0#u32
+  mod_atom := 31#u32
+  fun_atom := 32#u32
+  arity := 1#u16
+  nparams := 1#u32
+  nrets := 1#u32
+  frame_size := 8#u32
+  saved_csr_mask := 0#u8
+  num_labels := 7#u32
+  ops := alloc.vec.Vec.from [
+    .FrameEnter 8#u32, .MovRR 0#u8 7#u8, .AluRI .Sub 14#u8 (1)#i32, .Jcc .Le 5#u32, .Label 6#u32, .Store 0#u8 15#u8 (104)#i32,
+    .LeaSym 6#u8 (.XEntry 3#u32), .MovRI 2#u8 1#u64, .MovRR 1#u8 2#u8, .CallRt .MakeFun 1#u32, .FrameExit 8#u32, .Ret,
+    .Trap, .Label 5#u32, .Store 0#u8 4#u8 (0)#i32, .MovRR 7#u8 15#u8, .CallRt .Yield 0#u32, .Load 0#u8 4#u8 (0)#i32,
+    .Jmp 6#u32] (by scalar_tac)
+  jump_tables := alloc.vec.Vec.new _
+  safepoints := alloc.vec.Vec.from [
+    { line := 0#u32, roots := alloc.vec.Vec.from [{ loc_kind := .StackSlot, root_kind := .TaggedTerm, reg_or_slot := 0#i16 }] (by scalar_tac) },
+    { line := 0#u32, roots := alloc.vec.Vec.from [] (by scalar_tac) }] (by scalar_tac)
+  regalloc := {
+    func := 0#u32, frame_size := 0#u32,
+    assignments := alloc.vec.Vec.from [(0#u32, .Reg 0#u8), (1#u32, .Reg 0#u8), (3#u32, .Reg 0#u8)] (by scalar_tac) }
+  regalloc_source := .Baseline
+  prims := alloc.vec.Vec.new _
+
+/-- `module_info/0`, selected. -/
+def machMk1 : BeamcCore.Mach.mach.PhysMachFunction where
+  id := 1#u32
+  mod_atom := 31#u32
+  fun_atom := 33#u32
+  arity := 0#u16
+  nparams := 0#u32
+  nrets := 1#u32
+  frame_size := 8#u32
+  saved_csr_mask := 0#u8
+  num_labels := 7#u32
+  ops := alloc.vec.Vec.from [
+    .FrameEnter 8#u32, .AluRI .Sub 14#u8 (1)#i32, .Jcc .Le 5#u32, .Label 6#u32, .MovRI 0#u8 1995#u64, .Store 0#u8 15#u8 (104)#i32,
+    .MovRI 6#u8 4297195545#u64, .CallFunc 4294967292#u32 1#u32, .CmpRI 0#u8 (0)#i32, .Jcc .Eq 2#u32, .FrameExit 8#u32, .TailJmpInd 0#u8,
+    .Trap, .Label 5#u32, .MovRR 7#u8 15#u8, .CallRt .Yield 0#u32, .Jmp 6#u32, .Label 2#u32,
+    .MovRI 0#u8 19#u64, .FrameExit 8#u32, .Ret] (by scalar_tac)
+  jump_tables := alloc.vec.Vec.new _
+  safepoints := alloc.vec.Vec.from [
+    { line := 0#u32, roots := alloc.vec.Vec.from [] (by scalar_tac) },
+    { line := 0#u32, roots := alloc.vec.Vec.from [] (by scalar_tac) }] (by scalar_tac)
+  regalloc := {
+    func := 1#u32, frame_size := 0#u32,
+    assignments := alloc.vec.Vec.from [(1#u32, .Reg 0#u8)] (by scalar_tac) }
+  regalloc_source := .Baseline
+  prims := alloc.vec.Vec.new _
+
+/-- `module_info/1`, selected. -/
+def machMk2 : BeamcCore.Mach.mach.PhysMachFunction where
+  id := 2#u32
+  mod_atom := 31#u32
+  fun_atom := 33#u32
+  arity := 1#u16
+  nparams := 1#u32
+  nrets := 1#u32
+  frame_size := 8#u32
+  saved_csr_mask := 0#u8
+  num_labels := 7#u32
+  ops := alloc.vec.Vec.from [
+    .FrameEnter 8#u32, .MovRR 0#u8 7#u8, .AluRI .Sub 14#u8 (1)#i32, .Jcc .Le 5#u32, .Label 6#u32, .MovRI 1#u8 1995#u64,
+    .Store 1#u8 15#u8 (104)#i32, .Store 0#u8 15#u8 (112)#i32, .MovRI 6#u8 8592162841#u64, .CallFunc 4294967292#u32 1#u32, .CmpRI 0#u8 (0)#i32, .Jcc .Eq 2#u32,
+    .FrameExit 8#u32, .TailJmpInd 0#u8, .Trap, .Label 5#u32, .Store 0#u8 4#u8 (0)#i32, .MovRR 7#u8 15#u8,
+    .CallRt .Yield 0#u32, .Load 0#u8 4#u8 (0)#i32, .Jmp 6#u32, .Label 2#u32, .MovRI 0#u8 19#u64, .FrameExit 8#u32,
+    .Ret] (by scalar_tac)
+  jump_tables := alloc.vec.Vec.new _
+  safepoints := alloc.vec.Vec.from [
+    { line := 0#u32, roots := alloc.vec.Vec.from [{ loc_kind := .StackSlot, root_kind := .TaggedTerm, reg_or_slot := 0#i16 }] (by scalar_tac) },
+    { line := 0#u32, roots := alloc.vec.Vec.from [] (by scalar_tac) }] (by scalar_tac)
+  regalloc := {
+    func := 2#u32, frame_size := 0#u32,
+    assignments := alloc.vec.Vec.from [(0#u32, .Reg 0#u8), (1#u32, .Reg 0#u8), (3#u32, .Reg 1#u8)] (by scalar_tac) }
+  regalloc_source := .Baseline
+  prims := alloc.vec.Vec.new _
+
+/-- `-make/1-fun-0- /2`, selected. -/
+def machMk3 : BeamcCore.Mach.mach.PhysMachFunction where
+  id := 3#u32
+  mod_atom := 31#u32
+  fun_atom := 35#u32
+  arity := 2#u16
+  nparams := 2#u32
+  nrets := 1#u32
+  frame_size := 0#u32
+  saved_csr_mask := 0#u8
+  num_labels := 5#u32
+  ops := alloc.vec.Vec.from [
+    .MovRR 0#u8 7#u8, .MovRR 1#u8 6#u8, .MovRR 0#u8 1#u8, .Ret, .Trap] (by scalar_tac)
+  jump_tables := alloc.vec.Vec.new _
+  safepoints := alloc.vec.Vec.from [
+    ] (by scalar_tac)
+  regalloc := {
+    func := 3#u32, frame_size := 0#u32,
+    assignments := alloc.vec.Vec.from [(0#u32, .Reg 0#u8), (1#u32, .Reg 1#u8), (2#u32, .Reg 0#u8)] (by scalar_tac) }
+  regalloc_source := .Baseline
+  prims := alloc.vec.Vec.new _
+
+/-- The selected program. -/
+def machMk : BeamcCore.Mach.mach.PhysMachProgram where
+  atom_table := alloc.vec.Vec.from ["false", "true", "ok", "error", "undefined", "badarg", "badarith", "badmatch", "function_clause", "case_clause", "if_clause", "undef", "badarity", "badfun", "badmap", "badkey", "badrecord", "system_limit", "normal", "kill", "killed", "exit", "throw", "nil", "dynamic_code_loading_disabled", "erlang", "!", "try_clause", "all", "error_handler", "undefined_function", "closure", "make", "module_info", "get_module_info", "-make/1-fun-0-"] (by scalar_tac)
+  functions := alloc.vec.Vec.from [machMk0, machMk1, machMk2, machMk3] (by scalar_tac)
+  exports := alloc.vec.Vec.from [(31#u32, 33#u32, 1#u32, 2#u32), (31#u32, 33#u32, 0#u32, 1#u32), (31#u32, 32#u32, 1#u32, 0#u32)] (by scalar_tac)
+  literals := alloc.vec.Vec.new _
+  on_load := alloc.vec.Vec.new _
+  records := alloc.vec.Vec.new _
 
 end BeamcProofs.Top.MakeFunData

@@ -26,11 +26,10 @@ row beamrt finds in it at start-up. Its lambda table is not empty (`lambdaCode_m
 
 ## What it does not show
 
-* `machMk` is the Rust compiler's output of `cargo run -p beamc-bench --example cut_dump --
-  crates/beamc-driver/tests/fixtures/closure.beam`, written here by a script. The output's sha256 is
-  `ce7a138587e62e16aba5b8e0dfa36cadb06d1f682526f6c87401fac19c332ead`. No check compares `machMk` with that output
-  again, and that the object's code was encoded from it is not proved. The return addresses are read off the object's
-  stack map, and `ProgOfImage` checks each clause against the object's own row there.
+* That the encoder turns `machMk` into the object's text is not proved: the test that prints both checks it, by
+  encoding the selected program again. The test selects it without the oracle's register allocation, so its
+  `regalloc_source` need not be the driver's; no statement here reads that field. What the link and the row need of the
+  text is the object's stack map, and `ProgOfImage` checks each clause against the object's own row there.
 * The premises of `makeFunLink_of_op` about the compile run (`CompileSpec`, `finish_checked`, `LinkedRowsChecked`) are
   not instantiated: no compile run is evaluated in Lean here. What that theorem concludes of a run, the site and the
   link, is proved of this object directly.
@@ -43,82 +42,9 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Top.LoadsImageWitness (bootRetBV noLiterals)
 open BeamcProofs.Ssa (spec_iff_ok)
 open BeamcProofs.Top.ProgOfImageF0 (spCall spCall_of spCall_lt)
-open BeamcProofs.Top.F0.RunData (vec)
-open BeamcProofs.Top.MakeFunData (tablesMk tablesObjMk viewObjMk localFunsMk)
+open BeamcProofs.Top.MakeFunData (tablesMk tablesObjMk viewObjMk localFunsMk machMk machMk0)
 
 set_option maxRecDepth 100000
-
-/-! ## The selected program -/
-
-/-- `make/1`, selected for x86-64. -/
-def mach0 : BeamcCore.Mach.mach.PhysMachFunction :=
-  .mk 0#u32 31#u32 32#u32 1#u16 1#u32 1#u32 8#u32 0#u8 7#u32
-    (vec (α := beamc_core.mach.MachOp) [.FrameEnter 8#u32, .MovRR 0#u8 7#u8,
-      .AluRI .Sub 14#u8 1#i32, .Jcc .Le 5#u32, .Label 6#u32, .Store 0#u8 15#u8 104#i32,
-      .LeaSym 6#u8 (.XEntry 3#u32), .MovRI 2#u8 1#u64, .MovRR 1#u8 2#u8, .CallRt .MakeFun 1#u32,
-      .FrameExit 8#u32, .Ret, .Trap, .Label 5#u32, .Store 0#u8 4#u8 0#i32, .MovRR 7#u8 15#u8,
-      .CallRt .Yield 0#u32, .Load 0#u8 4#u8 0#i32, .Jmp 6#u32])
-    (vec [])
-    (vec (α := BeamcCore.Mach.mach.MachSafepoint)
-      [.mk 0#u32 (vec [.mk .StackSlot .TaggedTerm 0#i16]), .mk 0#u32 (vec [])])
-    (.mk 0#u32 0#u32 (vec (α := BeamcCore.Opt.ssa.ValId × BeamcCore.Opt.witness.PhysLoc)
-      [(0#u32, .Reg 0#u8), (1#u32, .Reg 0#u8), (3#u32, .Reg 0#u8)]))
-    .BaselineAfterRejectedWitness (vec [])
-
-/-- `module_info/0`, selected for x86-64. -/
-def mach1 : BeamcCore.Mach.mach.PhysMachFunction :=
-  .mk 1#u32 31#u32 33#u32 0#u16 0#u32 1#u32 8#u32 0#u8 7#u32
-    (vec (α := beamc_core.mach.MachOp) [.FrameEnter 8#u32, .AluRI .Sub 14#u8 1#i32,
-      .Jcc .Le 5#u32, .Label 6#u32, .MovRI 0#u8 1995#u64, .Store 0#u8 15#u8 104#i32,
-      .MovRI 6#u8 4297195545#u64, .CallFunc 4294967292#u32 1#u32, .CmpRI 0#u8 0#i32,
-      .Jcc .Eq 2#u32, .FrameExit 8#u32, .TailJmpInd 0#u8, .Trap, .Label 5#u32, .MovRR 7#u8 15#u8,
-      .CallRt .Yield 0#u32, .Jmp 6#u32, .Label 2#u32, .MovRI 0#u8 19#u64, .FrameExit 8#u32, .Ret])
-    (vec [])
-    (vec (α := BeamcCore.Mach.mach.MachSafepoint)
-      [.mk 0#u32 (vec []), .mk 0#u32 (vec [])])
-    (.mk 1#u32 0#u32 (vec (α := BeamcCore.Opt.ssa.ValId × BeamcCore.Opt.witness.PhysLoc)
-      [(1#u32, .Reg 0#u8)]))
-    .Witness (vec [])
-
-/-- `module_info/1`, selected for x86-64. -/
-def mach2 : BeamcCore.Mach.mach.PhysMachFunction :=
-  .mk 2#u32 31#u32 33#u32 1#u16 1#u32 1#u32 8#u32 0#u8 7#u32
-    (vec (α := beamc_core.mach.MachOp) [.FrameEnter 8#u32, .MovRR 0#u8 7#u8,
-      .AluRI .Sub 14#u8 1#i32, .Jcc .Le 5#u32, .Label 6#u32, .MovRI 1#u8 1995#u64,
-      .Store 1#u8 15#u8 104#i32, .Store 0#u8 15#u8 112#i32, .MovRI 6#u8 8592162841#u64,
-      .CallFunc 4294967292#u32 1#u32, .CmpRI 0#u8 0#i32, .Jcc .Eq 2#u32, .FrameExit 8#u32,
-      .TailJmpInd 0#u8, .Trap, .Label 5#u32, .Store 0#u8 4#u8 0#i32, .MovRR 7#u8 15#u8,
-      .CallRt .Yield 0#u32, .Load 0#u8 4#u8 0#i32, .Jmp 6#u32, .Label 2#u32, .MovRI 0#u8 19#u64,
-      .FrameExit 8#u32, .Ret])
-    (vec [])
-    (vec (α := BeamcCore.Mach.mach.MachSafepoint)
-      [.mk 0#u32 (vec [.mk .StackSlot .TaggedTerm 0#i16]), .mk 0#u32 (vec [])])
-    (.mk 2#u32 0#u32 (vec (α := BeamcCore.Opt.ssa.ValId × BeamcCore.Opt.witness.PhysLoc)
-      [(0#u32, .Reg 0#u8), (1#u32, .Reg 0#u8), (3#u32, .Reg 1#u8)]))
-    .BaselineAfterRejectedWitness (vec [])
-
-/-- The lambda `fun(_) -> X end`, selected for x86-64. -/
-def mach3 : BeamcCore.Mach.mach.PhysMachFunction :=
-  .mk 3#u32 31#u32 35#u32 2#u16 2#u32 1#u32 0#u32 0#u8 5#u32
-    (vec (α := beamc_core.mach.MachOp) [.MovRR 0#u8 7#u8, .MovRR 1#u8 6#u8, .MovRR 0#u8 1#u8,
-      .Ret, .Trap])
-    (vec [])
-    (vec (α := BeamcCore.Mach.mach.MachSafepoint)
-      [])
-    (.mk 3#u32 0#u32 (vec (α := BeamcCore.Opt.ssa.ValId × BeamcCore.Opt.witness.PhysLoc)
-      [(0#u32, .Reg 0#u8), (1#u32, .Reg 1#u8), (2#u32, .Reg 0#u8)]))
-    .BaselineAfterRejectedWitness (vec [])
-
-/-- The selected program. -/
-def machMk : BeamcCore.Mach.mach.PhysMachProgram :=
-  .mk (vec ["false", "true", "ok", "error", "undefined", "badarg", "badarith", "badmatch", "function_clause",
-      "case_clause", "if_clause", "undef", "badarity", "badfun", "badmap", "badkey", "badrecord", "system_limit",
-      "normal", "kill", "killed", "exit", "throw", "nil", "dynamic_code_loading_disabled", "erlang", "!", "try_clause",
-      "all", "error_handler", "undefined_function", "closure", "make", "module_info", "get_module_info",
-      "-make/1-fun-0-"])
-    (vec [mach0, mach1, mach2, mach3])
-    (vec [(31#u32, (33#u32, (1#u32, 2#u32))), (31#u32, (33#u32, (0#u32, 1#u32))), (31#u32, (32#u32, (1#u32, 0#u32)))])
-    (vec []) (vec []) (vec [])
 
 /-! ## The object -/
 
@@ -304,7 +230,7 @@ theorem usize_sub {x y z : Usize} (h : y.val ≤ x.val) (hz : z.val = x.val - y.
 argument and one capture. -/
 theorem makeFun_site :
     ∃ args, BeamcCore.Orch.closure_rows.make_fun_args .LinuxX86_64 = ok args ∧
-      BeamcCore.Orch.closure_rows.make_fun_site (alloc.vec.Vec.deref mach0.ops) 9#usize args =
+      BeamcCore.Orch.closure_rows.make_fun_site (alloc.vec.Vec.deref machMk0.ops) 9#usize args =
         ok (some (3#u32, 1#u32, 1#u32)) := by
   refine ⟨(6#u8, 2#u8, 1#u8), ?_, ?_⟩
   · unfold BeamcCore.Orch.closure_rows.make_fun_args
@@ -315,9 +241,9 @@ theorem makeFun_site :
   · have s6 : (9#usize - 3#usize : Result Usize) = ok 6#usize := usize_sub (by simp) (by simp)
     have s7 : (9#usize - 2#usize : Result Usize) = ok 7#usize := usize_sub (by simp) (by simp)
     have s8 : (9#usize - 1#usize : Result Usize) = ok 8#usize := usize_sub (by simp) (by simp)
-    have o6 := slice_at (alloc.vec.Vec.deref mach0.ops) 6#usize (.LeaSym 6#u8 (.XEntry 3#u32)) rfl
-    have o7 := slice_at (alloc.vec.Vec.deref mach0.ops) 7#usize (.MovRI 2#u8 1#u64) rfl
-    have o8 := slice_at (alloc.vec.Vec.deref mach0.ops) 8#usize (.MovRR 1#u8 2#u8) rfl
+    have o6 := slice_at (alloc.vec.Vec.deref machMk0.ops) 6#usize (.LeaSym 6#u8 (.XEntry 3#u32)) rfl
+    have o7 := slice_at (alloc.vec.Vec.deref machMk0.ops) 7#usize (.MovRI 2#u8 1#u64) rfl
+    have o8 := slice_at (alloc.vec.Vec.deref machMk0.ops) 8#usize (.MovRR 1#u8 2#u8) rfl
     have c1 : UScalar.cast .U32 (1#u64) = 1#u32 := UScalar.eq_of_val_eq (by simp)
     have lt3 : ¬ (9#usize : Usize) < 3#usize := by scalar_tac
     have small : (1#u64 : U64) < 4294967296#u64 := by decide

@@ -422,6 +422,8 @@ struct CutSample {
     about: &'static str,
     /// The object's local fun rows are printed (`localFuns<name>`); otherwise it has none.
     local_funs: bool,
+    /// The selected program is printed (`mach<name>`).
+    mach: bool,
 }
 
 /// `f/1` calls `g/1` and does not return its result. The object of the CUT build's `LoadsImage` witness
@@ -433,6 +435,7 @@ const R10: CutSample = CutSample {
     namespace: "Top.R10.CompiledData",
     about: "The R10 sample (`f(X) -> g(X), done.`: a call that is not a tail call)",
     local_funs: false,
+    mach: false,
 };
 
 /// `make/1` makes a closure over its argument. The object of the `MakeFun` witness
@@ -444,6 +447,7 @@ const CLOSURE: CutSample = CutSample {
     namespace: "Top.MakeFunData",
     about: "The closure sample (`make(X) -> fun(_) -> X end.`: a `MakeFun` with one capture)",
     local_funs: true,
+    mach: true,
 };
 
 /// `raw` on x86-64, built by the production driver as `beamc --certified --cut-switch` builds it: the
@@ -499,8 +503,14 @@ fn lean_cut(raw: &[u8], sample: &CutSample) -> String {
         writeln!(s, "`localFuns{name}`: the object's local fun rows, as the runtime finds them at start-up (`Image.localFuns`).")
             .unwrap();
     }
-    s.push_str("-/\n");
-    write!(s, "import BeamcProofs.Top.ImageOf\n\nnamespace BeamcProofs.{namespace}\n\n").unwrap();
+    if sample.mach {
+        writeln!(s, "`mach{name}`: the selected program whose certified encoding has that text.").unwrap();
+    }
+    s.push_str("-/\nimport BeamcProofs.Top.ImageOf\n");
+    if sample.mach {
+        s.push_str("import BeamcCore.Mach.Types\n");
+    }
+    write!(s, "\nnamespace BeamcProofs.{namespace}\n\n").unwrap();
     s.push_str("open Aeneas Aeneas.Std beamc_core BeamcProofs.Top BeamcCore.Verify\n\nset_option maxRecDepth 100000\n\n");
     sample_tables(&mut s, name, &out, &back, &dv);
     if sample.local_funs {
@@ -510,11 +520,28 @@ fn lean_cut(raw: &[u8], sample: &CutSample) -> String {
             .unwrap();
         writeln!(s, "def localFuns{name} : List ((Nat × Nat × Nat) × Nat) := [{}]", rows.join(", ")).unwrap();
     }
+    if sample.mach {
+        s.push('\n');
+        mach_program(&mut s, name, &selected(raw, &out).0);
+        s.truncate(s.trim_end().len());
+        s.push('\n');
+    }
     write!(s, "\nend BeamcProofs.{namespace}\n").unwrap();
     s
 }
 
-/// A Mach op as a Lean `mach.MachOp` literal; the ops the save-slot sample has.
+/// The selected program whose certified encoding is `raw`'s CUT build `out`, and per function each
+/// safepoint's return address.
+fn selected(raw: &[u8], out: &encode::CompiledProgram) -> (PhysMachProgram, Vec<Vec<u32>>) {
+    let (machp, staged, returns, _) = stages(raw, Target::LinuxX86_64);
+    assert_eq!(staged.text, out.text, "the stages reproduce the CUT build's text");
+    assert_eq!(staged.stack_maps, out.stack_maps, "the stages reproduce the CUT build's stack maps");
+    assert_eq!(staged.relocs, out.relocs, "the stages reproduce the CUT build's relocations");
+    assert_eq!(staged.atom_table, out.atom_table, "the stages reproduce the CUT build's atoms");
+    (machp, returns)
+}
+
+/// A Mach op as a Lean `mach.MachOp` literal; the ops the samples have.
 fn op(o: &mach::MachOp) -> String {
     use mach::MachOp as M;
     match *o {
@@ -535,6 +562,7 @@ fn op(o: &mach::MachOp) -> String {
         M::GrowStack { frame } => format!(".GrowStack {frame}#u32"),
         M::FrameEnter { frame } => format!(".FrameEnter {frame}#u32"),
         M::FrameExit { frame } => format!(".FrameExit {frame}#u32"),
+        M::LeaSym { dst, sym: mach::SymRef::XEntry(f) } => format!(".LeaSym {dst}#u8 (.XEntry {f}#u32)"),
         M::TailJmpInd { reg } => format!(".TailJmpInd {reg}#u8"),
         M::Ret => String::from(".Ret"),
         M::Trap => String::from(".Trap"),
@@ -560,8 +588,9 @@ fn mach_program(s: &mut String, name: &str, p: &PhysMachProgram) {
                 witness::PhysLoc::SpillSlot(o) => format!("({}#u32, .SpillSlot ({o})#i32)", v.0),
             })
             .collect();
-        let fun = &p.atom_table[f.fun_atom as usize];
-        writeln!(s, "/-- `{fun}/{}`, selected. -/", f.arity).unwrap();
+        // A lambda's name ends in `-`, and `-/` would end the comment.
+        let fun = format!("{}/{}", p.atom_table[f.fun_atom as usize], f.arity).replace("-/", "- /");
+        writeln!(s, "/-- `{fun}`, selected. -/").unwrap();
         writeln!(s, "def mach{name}{i} : BeamcCore.Mach.mach.PhysMachFunction where").unwrap();
         writeln!(s, "  id := {}#u32\n  mod_atom := {}#u32\n  fun_atom := {}#u32", f.id.0, f.mod_atom, f.fun_atom).unwrap();
         writeln!(s, "  arity := {}#u16\n  nparams := {}#u32\n  nrets := {}#u32", f.arity, f.nparams, f.nrets).unwrap();
@@ -619,11 +648,7 @@ fn lean_program(raw: &[u8], sample: &ProgSample) -> (String, mach::PhysMachProgr
     let ProgSample { title, beam, lean, name } = sample;
     let module = Path::new(lean).file_stem().and_then(|m| m.to_str()).expect("a file name");
     let (out, back, dv) = cut_object(raw, false);
-    let (machp, staged, returns, _) = stages(raw, Target::LinuxX86_64);
-    assert_eq!(staged.text, out.text, "the stages reproduce the CUT build's text");
-    assert_eq!(staged.stack_maps, out.stack_maps, "the stages reproduce the CUT build's stack maps");
-    assert_eq!(staged.relocs, out.relocs, "the stages reproduce the CUT build's relocations");
-    assert_eq!(staged.atom_table, out.atom_table, "the stages reproduce the CUT build's atoms");
+    let (machp, returns) = selected(raw, &out);
     let mut s = String::new();
     write!(
         s,
