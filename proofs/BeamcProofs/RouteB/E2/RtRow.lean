@@ -475,7 +475,7 @@ variable {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFuncti
 `rt_row_call`. -/
 def RowSym : beamc_core.mach.RtSym → Prop
   | .RecvPeek | .RecvWait | .RecvRemove | .BifAdd | .BifSub | .BifMul | .BifDiv
-  | .BifRem | .ApplyFun | .MakeFun | .Prim | .BsStartMatch | .BsMatch => True
+  | .BifRem | .MakeFun | .Prim | .BsStartMatch | .BsMatch => True
   | _ => False
 
 /-- **T14 dispatch**: `one_op` on `CallRt sym` for a `RowSym` is `rt_row_call`, the walk state

@@ -80,7 +80,8 @@ theorem after_packed_ok {pos : Usize} (h : mach_verify.segprod.after_packed_reso
     exact ⟨q, _, hq, hqv, .inl ⟨func, n, hf, rfl⟩, hat⟩
   | CallRt sym n =>
     cases sym
-    case ApplyMfa => exact ⟨q, _, hq, hqv, .inr ⟨n, rfl⟩, hat⟩
+    case ApplyMfa => exact ⟨q, _, hq, hqv, .inr (.inl ⟨n, rfl⟩), hat⟩
+    case ApplyFun => exact ⟨q, _, hq, hqv, .inr (.inr ⟨n, rfl⟩), hat⟩
     all_goals simp at h
   | _ => simp at h
 

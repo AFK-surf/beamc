@@ -230,16 +230,16 @@ theorem rt_row_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
                 | (cases hk <;> trivial))⟩)
 
 set_option maxHeartbeats 3000000 in
-/-- **What `apply_mfa_call` hands back** (`CallRt ApplyMfa` before a `CallInd`): a refusal with the producer as it was,
-or the `B_CALL_APPLY` barrier, with the resolver recorded and no step pushed. -/
+/-- **What `apply_call` hands back** (`CallRt ApplyMfa`/`ApplyFun` before a `CallInd`): a refusal with the producer
+as it was, or the `op` barrier, with the resolver recorded and no step pushed. -/
 theorem apply_mfa_call_cases {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok (r, p', ar')) :
+    (h : mach_verify.segprod.apply_call p mf ar pos s op lead = ok (r, p', ar')) :
     ((∃ e, r = .Err e) ∧ p' = p) ∨ ∃ args roots ws,
-      r = .Ok (.Step (.Barrier mach_verify.segprod.B_CALL_APPLY (alloc.vec.Vec.new Std.U64) args roots) ws) ∧
+      r = .Ok (.Step (.Barrier op (alloc.vec.Vec.new Std.U64) args roots) ws) ∧
         p' = { p with resolved := none, resolver_pos := pos } := by
-  unfold mach_verify.segprod.apply_mfa_call at h
+  unfold mach_verify.segprod.apply_call at h
   repeat' (first
     | (have e := Result.ok_injective h
        simp only [Prod.mk.injEq] at e
@@ -256,26 +256,26 @@ theorem apply_mfa_call_cases {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.M
     | (simp only at h)
     | (dsimp only at h))
 
-/-- **`apply_mfa_call`** hands its barrier back or is refused. -/
+/-- **`apply_call`** hands its barrier back or is refused. -/
 theorem apply_mfa_call_so {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar : XA} {pos : Usize} {s : I64}
+    {ar : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
-    (hx : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok x) : StepOnly x.1 := by
+    (hx : mach_verify.segprod.apply_call p mf ar pos s op lead = ok x) : StepOnly x.1 := by
   obtain ⟨r, p', ar'⟩ := x
   rcases apply_mfa_call_cases hx with ⟨⟨e, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩
   · exact ⟨nofun, nofun⟩
   · exact ⟨nofun, fun k ws hk => by cases hk; trivial⟩
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) ends the walk or is refused. -/
+/-- **`apply_tail`** (`CallRt ApplyMfa`/`ApplyFun` before a tail jump) ends the walk or is refused. -/
 theorem apply_mfa_tail_so {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar : XA} {pos : Usize} {s : I64} {first prev : U32}
+    {ar : XA} {pos : Usize} {s : I64} {first prev : U32} {op : U32} {lead : Usize}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA × U32 × U32}
-    (hx : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok x) : StepOnly x.1 := by
+    (hx : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok x) : StepOnly x.1 := by
   obtain ⟨r, p', ar', first', prev'⟩ := x
   have h := hx
   clear hx
-  unfold mach_verify.segprod.apply_mfa_tail at h
+  unfold mach_verify.segprod.apply_tail at h
   repeat' (first
     | (have e := ok_fst h
        subst e
@@ -812,11 +812,11 @@ macro "lk_auto5" : tactic => `(tactic| (
 set_option maxHeartbeats 3000000 in
 /-- It hands no step back. -/
 theorem apply_mfa_tail_nst {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (r, p', ar', first', prev')) :
     ∀ k ws, r ≠ .Ok (.Step k ws) := by
-  unfold mach_verify.segprod.apply_mfa_tail at h
+  unfold mach_verify.segprod.apply_tail at h
   repeat' (first
     | (have e := ok_fst h
        subst e
@@ -831,23 +831,23 @@ theorem apply_mfa_tail_nst {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
     | (dsimp only at h))
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`**: a barrier, the frame exit's `Float` and an `End`, linked in a row after the pending step. -/
+/-- **`apply_tail`**: a barrier, the frame exit's `Float` and an `End`, linked in a row after the pending step. -/
 theorem apply_mfa_tail_lk {op : beamc_core.mach.MachOp} {sub : alloc.vec.Vec mach_verify.segprod.Task}
     {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {bar : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    (h : mach_verify.segprod.apply_tail p mf ar pos s first prev bar lead = ok (r, p', ar', first', prev')) :
     Lk p first prev op pos s r p' first' prev' sub sub := by
-  unfold mach_verify.segprod.apply_mfa_tail at h
+  unfold mach_verify.segprod.apply_tail at h
   lk_auto5
 
-/-- **`apply_mfa_call`** pushes no step: the pending one and the first stay. -/
+/-- **`apply_call`** pushes no step: the pending one and the first stay. -/
 theorem apply_mfa_call_lk {op : beamc_core.mach.MachOp} {first prev : U32}
     {sub : alloc.vec.Vec mach_verify.segprod.Task} {p p' : mach_verify.segprod.Prod}
     {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64}
+    {ar ar' : XA} {pos : Usize} {s : I64} {bar : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok (r, p', ar')) :
+    (h : mach_verify.segprod.apply_call p mf ar pos s bar lead = ok (r, p', ar')) :
     Lk p first prev op pos s r p' first prev sub sub := by
   have so := apply_mfa_call_so h
   have same : p'.steps = p.steps := by
@@ -866,7 +866,8 @@ theorem one_op_applyMfa_step {kind : StepKind} {ws : alloc.vec.Vec opt_verify.se
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyMfa k) pos sp start onPath first prev sub =
       ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
     mach_verify.segprod.resolver_call_at p mf pos = ok true ∧
-      mach_verify.segprod.apply_mfa_call p mf ar pos sp = ok (.Ok (.Step kind ws), p', ar') ∧
+      mach_verify.segprod.apply_call p mf ar pos sp mach_verify.segprod.B_CALL_APPLY 2#usize =
+        ok (.Ok (.Step kind ws), p', ar') ∧
       p' = { p with resolved := none, resolver_pos := pos } ∧ sp' = sp ∧
       ∃ args roots, mach_verify.segprod.Op.Step kind ws =
         .Step (.Barrier mach_verify.segprod.B_CALL_APPLY (alloc.vec.Vec.new Std.U64) args roots) ws := by
@@ -881,9 +882,38 @@ theorem one_op_applyMfa_step {kind : StepKind} {ws : alloc.vec.Vec opt_verify.se
 theorem one_op_applyMfa_done
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyMfa k) pos sp start onPath first prev sub =
       ok (.Ok .Done, p', ar', sp', onPath', first', prev', sub')) :
-    mach_verify.segprod.apply_mfa_tail p mf ar pos sp first prev = ok (.Ok .Done, p', ar', first', prev') ∧
+    mach_verify.segprod.apply_tail p mf ar pos sp first prev mach_verify.segprod.B_TAIL_APPLY 2#usize =
+      ok (.Ok .Done, p', ar', first', prev') ∧
       sp' = sp ∧ onPath' = onPath ∧ sub' = sub := by
   obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, hs⟩ := one_op_applyMfa h
+  · exact ⟨h1, hs⟩
+  · rcases apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, e, -⟩ <;> cases e
+
+/-- **A `CallRt ApplyFun` that hands a step back** is a dynamic call's: its step is the `B_CALL_FUN` barrier. -/
+theorem one_op_applyFun_step {kind : StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyFun k) pos sp start onPath first prev sub =
+      ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
+    mach_verify.segprod.resolver_call_at p mf pos = ok true ∧
+      mach_verify.segprod.apply_call p mf ar pos sp mach_verify.segprod.B_CALL_FUN 1#usize =
+        ok (.Ok (.Step kind ws), p', ar') ∧
+      p' = { p with resolved := none, resolver_pos := pos } ∧ sp' = sp ∧
+      ∃ args roots, mach_verify.segprod.Op.Step kind ws =
+        .Step (.Barrier mach_verify.segprod.B_CALL_FUN (alloc.vec.Vec.new Std.U64) args roots) ws := by
+  obtain ⟨⟨-, h1⟩ | ⟨hb, h1, -, -⟩, hs, -, -⟩ := one_op_applyFun h
+  · exact absurd rfl (apply_mfa_tail_nst h1 _ _)
+  · rcases apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨args, roots, ws', e, hp⟩
+    · cases e
+    · cases e
+      exact ⟨hb, h1, hp, hs, args, roots, rfl⟩
+
+/-- **A `CallRt ApplyFun` that ends the walk** is a tail call's. -/
+theorem one_op_applyFun_done
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyFun k) pos sp start onPath first prev sub =
+      ok (.Ok .Done, p', ar', sp', onPath', first', prev', sub')) :
+    mach_verify.segprod.apply_tail p mf ar pos sp first prev mach_verify.segprod.B_TAIL_FUN 1#usize =
+      ok (.Ok .Done, p', ar', first', prev') ∧
+      sp' = sp ∧ onPath' = onPath ∧ sub' = sub := by
+  obtain ⟨⟨-, h1⟩ | ⟨-, h1, -, -⟩, hs⟩ := one_op_applyFun h
   · exact ⟨h1, hs⟩
   · rcases apply_mfa_call_cases h1 with ⟨⟨_, e⟩, -⟩ | ⟨_, _, _, e, -⟩ <;> cases e
 
@@ -1378,6 +1408,10 @@ theorem one_op_lk_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
   cases x0 with
   | ApplyMfa =>
     obtain ⟨⟨-, h1⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyMfa h
+    · exact apply_mfa_tail_lk h1
+    · exact apply_mfa_call_lk h1
+  | ApplyFun =>
+    obtain ⟨⟨-, h1⟩ | ⟨-, h1, rfl, rfl⟩, rfl, -, rfl⟩ := one_op_applyFun h
     · exact apply_mfa_tail_lk h1
     · exact apply_mfa_call_lk h1
   | _ =>

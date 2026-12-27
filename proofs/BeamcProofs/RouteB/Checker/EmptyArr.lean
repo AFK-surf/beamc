@@ -124,7 +124,7 @@ theorem lead_window {len : Option Nat} {k i : Nat} (hki : k ≤ i) (abs : ∀ m,
     obtain ⟨c, hc, hcr⟩ := hr.1.1
     rintro (⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, _, e, -⟩) <;>
       (unfold opOf at e; simp [MachEv.AbiTable.calleeAt, e] at hc <;>
-        (subst hc; rcases hcr with h | h <;> cases h))
+        (subst hc; rcases hcr with h | h | h <;> cases h))
   refine if_neg ?_
   rintro ⟨-, j, hkj, -, nb, -, nw, hj⟩
   rcases Nat.lt_trichotomy j i with h | rfl | h
