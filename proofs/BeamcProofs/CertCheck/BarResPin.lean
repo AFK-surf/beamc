@@ -482,7 +482,7 @@ theorem resPin_of {pw npin fz : Nat → Option (BitVec 64)} {ps : certcheck_mach
     (l1 : BeamcProofs.CertCheck.TgtBarrier.L1Inv ar vals.val ar1 res.val)
     (once : ∀ b ∈ ps.bars.val, b.step ≠ step) (no1 : ar1.overflow = false)
     (gB : BeamcProofs.CertCheck.AddSound.Grows ar1 arB)
-    {arP : Arena} (pp : PendPinned pw arP ps npin)
+    {arP : Arena} (prePB : arP.nodes.val <+: arB.nodes.val) (pp : PendPinned pw arP ps npin)
     (pwRet : ∀ p y k w, Has (wArena arB) st' p y → Pend ps y → ValAt arP y k → pw k = some w →
       p.word cx R' = w) :
     ∀ p, ∀ y ∈ (alloc.vec.Vec.deref res).val, Has (wArena arB) st' p y.val → ∀ k,
@@ -491,6 +491,11 @@ theorem resPin_of {pw npin fz : Nat → Option (BitVec 64)} {ps : certcheck_mach
   intro p y hres hr k hk
   have hres' : y ∈ res.val := by simpa [BeamcProofs.Ssa.deref_val] using hres
   have hp := resPend hv l1 once no1 gB hres' hk
-  exact BeamcProofs.CertCheck.EventBarrier.resPin_pend pp hp fun k w hk hw => pwRet p _ k w hr hp hk hw
+  exact BeamcProofs.CertCheck.EventBarrier.resPin_pend pp hp
+    (fun j hj => by
+      have := BeamcProofs.CertCheck.SegStep.wArena_plain
+        (BeamcProofs.CertCheck.AddSound.prefix_getElem? prePB hj) (by simp [decodeLeaf])
+      rw [hk] at this; cases this)
+    fun k w hk hw => pwRet p _ k w hr hp hk hw
 
 end BeamcProofs.CertCheck.BarResPin

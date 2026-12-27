@@ -359,6 +359,7 @@ P1 / P2) and that word represents it in the view after the call (CALLPOST, LV); 
 theorem pairRepr_of_pend {pw npin fz : Nat → Option (BitVec 64)} {psT : certcheck_mach.path_check.P}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {hv' : BeamcProofs.Sim.HeapView} {ar ar1 : Arena} {st2 : MState} {terms : alloc.vec.Vec U32}
+    (pre : ar.nodes.val <+: ar1.nodes.val)
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw ar psT npin)
     (pend : ∀ (y : Nat) k, ar1.nodes.val[y]? = some (.Val k) →
       ((∃ r, RegHolds st2 r y) ∨ ∃ t ∈ (alloc.vec.Vec.deref terms).val, t.val = y) →
@@ -371,19 +372,23 @@ theorem pairRepr_of_pend {pw npin fz : Nat → Option (BitVec 64)} {psT : certch
       ∃ t v w, vn y = some (t, v) ∧ ((npin y).or (fz y)) = some w ∧
         BeamcProofs.Sim.LaneRepr hv' t w v := by
   intro y k hk hn
-  obtain ⟨j, w, hj, hpw, hnp⟩ := pp y (pend y k hk hn)
-  obtain ⟨t, v, hvn, hr⟩ := retRepr y k j w hk hn hj hpw
-  exact ⟨t, v, w, hvn, by simp [hnp], hr⟩
+  rcases pp y (pend y k hk hn) with ⟨j', hj'⟩ | ⟨j, w, hj, hpw, hnp⟩
+  · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj'
+    rw [hk] at this; cases this
+  · obtain ⟨t, v, hvn, hr⟩ := retRepr y k j w hk hn hj hpw
+    exact ⟨t, v, w, hvn, by simp [hnp], hr⟩
 
 /-- **`resPin` from the pending pins** (BAR-RES-REPR): a pending result is pinned to the word `W` a place holds, when
 the prophecy's word for it is that one (`pwRet`: what the call left there). -/
 theorem resPin_pend {pw npin fz : Nat → Option (BitVec 64)} {psT : certcheck_mach.path_check.P}
     {ar : Arena} (pp : BeamcProofs.CertCheck.PendPin.PendPinned pw ar psT npin) {y : Nat} {W : BitVec 64}
     (hp : BeamcProofs.CertCheck.PendPin.Pend psT y)
+    (nF : ∀ j, ar.nodes.val[y]? ≠ some (.Fresh j))
     (pwRet : ∀ k w, BeamcProofs.CertCheck.PendPin.ValAt ar y k → pw k = some w → W = w) :
     ((npin y).or (fz y)) = some W := by
-  obtain ⟨k, w, hk, hpw, hnp⟩ := pp y hp
-  rw [pwRet k w hk hpw]
-  simp [hnp]
+  rcases pp y hp with ⟨j, hj⟩ | ⟨k, w, hk, hpw, hnp⟩
+  · exact absurd hj (nF j)
+  · rw [pwRet k w hk hpw]
+    simp [hnp]
 
 end BeamcProofs.CertCheck.EventBarrier

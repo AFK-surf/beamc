@@ -128,10 +128,14 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
   have fvN : ∀ y, ¬ Pend ps y → startFv ps (pwAt ar pw) ρ y = ρ y := fun y hy => if_neg hy
   have hfv : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = false → startFv ps (pwAt ar pw) ρ i = ρ i := by
     intro i w hw hv0
-    refine fvN i fun hy => ?_
-    rcases pendW i hy with ⟨k, hk⟩ | ⟨j, hj⟩
-    · rw [hk] at hw; cases hw; simp [isValueNode] at hv0
-    · rw [hj] at hw; cases hw; simp [isValueNode] at hv0
+    by_cases hy : Pend ps i
+    · rcases pendW i hy with ⟨k, hk⟩ | ⟨j, hj⟩
+      · rw [hk] at hw; cases hw; simp [isValueNode] at hv0
+      · rcases pendVal i hy with ⟨k, hk⟩ | ⟨j', hj'⟩
+        · have := BeamcProofs.CertCheck.SegStep.wArena_plain hk (by simp [decodeLeaf])
+          rw [hj] at this; cases this
+        · simp [startFv, hy, pwAt, hj']
+    · exact fvN i hy
   have np : ∀ x y w, RL (fun i => ¬ Pend ps i) ar x → Reaches (wArena ar) x y →
       (wArena ar)[y]? = some w → isValueNode w = true → ¬ Pend ps y := fun x y w h hy hw hv1 =>
     h ar refl no sm wf y hy (by rw [hw]; simpa using hv1)
@@ -228,12 +232,10 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
         rw [ρx_new wf (Nat.zero_le _), hk]
         show startFv ps (pwAt ar pw) ρ x = w
         simp [startFv, hpx, hx]
-      · simp [pwAt, hj] at hx
-        -- Wait: `wArena` has `.Fresh j`, so `ar.nodes` has `.Fresh j` too!
-        exact False.elim (by
-          cases ha : ar.nodes.val[x]? with
-          | none => simp [wArena, ha] at hj
-          | some n => cases n <;> simp [wArena, ha, decodeLeaf] at hj; simp [ha] at hx)
+      · rcases pendVal x hpx with ⟨k, hk⟩ | ⟨j', hj'⟩
+        · have := BeamcProofs.CertCheck.SegStep.wArena_plain hk (by simp [decodeLeaf])
+          rw [hj] at this; cases this
+        · simp [pwAt, hj'] at hx
     · rw [ite_eq_right hpx] at hx; cases hx
   · rcases pendVal y hy with ⟨k, hk⟩ | ⟨j, hj⟩
     · obtain ⟨w, hw⟩ := pwAll y k hy hk
