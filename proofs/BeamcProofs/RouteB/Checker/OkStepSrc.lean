@@ -1613,7 +1613,7 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     intro vval hv
     rw [hsk]
     obtain ⟨nd, facts⟩ := facts vval ((tup bT (fin.of_prefix (ext_prefix (pL.trans pS)))).2 vval hv).2
-      (by rw [← denote_prefix V (pT bT) _ (vl bV).1]; exact hv)
+      (by rw [denote_prefix V (pT bT) _ (vl bV).1]; exact hv)
     exact ⟨nd.prefix pS, fun j' hj hc => facts j' (by rw [hlast]; split <;> omega) hc⟩
   · -- `is_tuple` decided false: route directly to `default`, no key decisions.
     have gS : SGrow f arT ar' := by
@@ -1639,8 +1639,5 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     have hne : decide (j' = a.val) = false := by simp; omega
     rw [hne]
     simp only [swKind, BeamcProofs.Spec.FullSsa.SelectKind.matches]
-    cases vval with
-    | tuple fs => exact absurd rfl (hnt fs)
-    | _ => rfl
 
 end BeamcProofs.RouteB.Cut.Word
