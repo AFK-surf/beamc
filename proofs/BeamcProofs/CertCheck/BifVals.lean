@@ -150,16 +150,22 @@ theorem key_callBif {ins : BeamcCore.Opt.ssa.SsaInstr}
     cases o with
     | some _ =>
       dsimp only at h
+      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
-      · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        cases o1 with
-        | none => exact absurd (Result.ok_injective h) (by simp)
-        | some imm =>
-          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e := Option.some.inj (Result.ok_injective h)
-          subst e
-          simp [certcheck_mach.path_check.B_CALL_BIF] at *
+      swap
       · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some imm =>
+        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Option.some.inj (Result.ok_injective h)
+        subst e
+        simp [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at *
     | none =>
       dsimp only at h
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -227,16 +233,22 @@ theorem key_makeFun {ins : BeamcCore.Opt.ssa.SsaInstr}
     cases o with
     | some _ =>
       dsimp only at h
+      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
-      · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        cases o1 with
-        | none => exact absurd (Result.ok_injective h) (by simp)
-        | some imm =>
-          obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e := Option.some.inj (Result.ok_injective h)
-          subst e
-          simp [certcheck_mach.path_check.B_CALL_BIF] at *
+      swap
       · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some imm =>
+        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Option.some.inj (Result.ok_injective h)
+        subst e
+        simp [certcheck_mach.path_check.B_PRIM, certcheck_mach.path_check.B_CALL_BIF] at *
     | none =>
       dsimp only at h
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -758,14 +770,20 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp hkey
         dsimp only at h
         split at h
-        · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          cases o1 with
-          | none => exact absurd (Result.ok_injective h) (by simp)
-          | some _ =>
-            obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-            have e := Option.some.inj (Result.ok_injective h); rw [← e]
+        · dsimp only at h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            cases o1 with
+            | none => exact absurd (Result.ok_injective h) (by simp)
+            | some _ =>
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              have e := Option.some.inj (Result.ok_injective h); rw [← e]
+              rfl
+          · exact absurd (Result.ok_injective h) (by simp)
         · exact absurd (Result.ok_injective h) (by simp)
-      exact absurd (hbop.trans hkop) (by decide)
+      rw [hbop, hkop] at *
+      simp at *
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
@@ -863,7 +881,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             rcases BeamcProofs.CertCheck.ResVal.valsVal_of hvals resV r hv with hV | ⟨j, hj⟩
             · exact hV
             · exfalso
-              have h1 := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre1 hj
+              have h1 := BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hj
               rw [h] at h1
               cases h1
           · exfalso
