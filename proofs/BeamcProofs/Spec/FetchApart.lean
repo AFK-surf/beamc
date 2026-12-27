@@ -82,6 +82,10 @@ has to read this clause again.
   printed stack tells how far the process has got: its memory, reductions, place in the code, last
   calls, and whether it has a priority alias yet (`alias/1` makes one). None of the three is admitted;
   admitting any of them needs this clause revisited;
+* nor has one asked it for anything a fetch answers (`is_process_alive/1`, `group_leader/2`, `process_flag/3`,
+  `suspend_process/1,2`, `garbage_collect/2`, `check_process_code/2`): the answer goes on the asker's queue, so a send to
+  the asker would come after it on the side that has fetched the request and before it on the other, and `look` ends in two
+  worlds. No admitted builtin asks; one that does needs this clause revisited;
 * nobody names a reference beamrt has not given out yet (`list_to_ref/1` and `binary_to_term` are not
   admitted): a signal for the alias an `alias/1` call makes is sent after that call, so its batch
   cannot be fetched before the call and is never in `msgs` (`alias/1` drains nowhere inside: only the builtins that yield part-way are out while the scheduler fetches);
