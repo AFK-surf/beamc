@@ -148,7 +148,12 @@ theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
               peel_bind hfr as ns with hpush
               ok_inj hfr
               obtain ⟨-, rfl⟩ := hfr
-              exact ⟨⟨[.Fresh i1], (BeamcProofs.SsaSym.Ext.vec_push_ok hpush).symm⟩, fun ho => ho⟩
+              exact ⟨⟨[.Fresh i1], by
+                unfold alloc.vec.Vec.push at hpush
+                dsimp only at hpush
+                split at hpush
+                · rw [← Result.ok_injective hpush]; simp
+                · simp at hpush⟩, fun ho => ho⟩
           · ok_inj hf
             obtain ⟨rfl, -⟩ := hf
             exact grows_refl ar
