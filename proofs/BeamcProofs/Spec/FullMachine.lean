@@ -269,7 +269,7 @@ theorem returnCall_next (s : State World) (mode : CallMode) (val : FullVal) {tra
 /-! ### `erlang:apply/2,3` (R2c-b, APPLY-ERLANG-STUB)
 
 beamrt `resolve_call` (`exports.rs`) unwraps `erlang:apply/2,3` before the export table is read,
-one level at a time (1 reduction per level once the argument list is proper), and resolves the
+one level at a time (no reduction of its own: the call into `apply` was charged), and resolves the
 new target again. The source does the same in `invokeExport`, before `invokeResolved` (the
 export-table lookup, unchanged). Model clause (R-RT-ApplyMfaPacked, `TCB.jsonl`): no NIF is
 installed for `erlang:apply/2,3`, so beamrt's NIF lookup (before `is_apply`) never takes them. -/
@@ -367,17 +367,19 @@ def Unwrapped.after (evs : Trace) (cost : Nat) : Unwrapped → Unwrapped
 `apply_fun`; APPLY-OTP-DIVERGENCE D1 / D2, #1884). An improper argument list is `badarg`. A list of
 256 to 1023 arguments fits no function (`MAX_ARG` 255): `apply/3` is `undef` (after `badarg` for a
 non-atom `M` or `F`), `apply/2` is `badarity` for a fun and `badfun` otherwise; 1024 or more is
-`system_limit` (`MAX_REG`). No level costs a reduction (the call into `apply` was charged). -/
-def unwrapApply (runtime : Runtime World) (modAtom funAtom : Nat) (args : List FullVal) :
+`system_limit` (`MAX_REG`). No level costs a reduction (the call into `apply` was charged).
+`isApply` says which names are `erlang:apply/2,3`: the runtime's (`unwrapApply`), or a machine
+program's (`MachEv.Prog.isApply`, `RowSem.applyMfa`). -/
+def unwrapApplyBy (isApply : Nat → Nat → Nat → Bool) (modAtom funAtom : Nat) (args : List FullVal) :
     Unwrapped :=
-  if runtime.isApply modAtom funAtom args.length then
+  if isApply modAtom funAtom args.length then
     match args with
     | [modVal, funVal, argsVal] =>
       match h : argsVal.properList? with
       | some xs =>
         match modVal, funVal with
         | .atom m, .atom f =>
-          if xs.length < 256 then (unwrapApply runtime m f xs).after [.evApply m f xs] 0
+          if xs.length < 256 then (unwrapApplyBy isApply m f xs).after [.evApply m f xs] 0
           else if xs.length < 1024 then .raise ⟨.error, .atom atomUndef, .nil⟩ [] 0
           else .raise ⟨.error, .atom atomSystemLimit, .nil⟩ [] 0
         | _, _ => .raise badarg [] 0
@@ -395,7 +397,7 @@ def unwrapApply (runtime : Runtime World) (modAtom funAtom : Nat) (args : List F
         if xs.length < 256 then
           match funVal with
           | .fn (.exported m f arity) _ =>
-            if xs.length = arity then (unwrapApply runtime m f xs).after [.evApply m f xs] 0
+            if xs.length = arity then (unwrapApplyBy isApply m f xs).after [.evApply m f xs] 0
             else .raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argsVal]], .nil⟩ [] 0
           | .fn (.local m index arity) captures =>
             .localFun funVal m index arity captures xs [.evFunCall (.local m index arity) xs] 0
@@ -418,6 +420,59 @@ decreasing_by
     simp only [List.cons.sizeOf_spec, List.nil.sizeOf_spec]
     omega
 
+/-- The unwrapping of the source machine: by the runtime's atom names (`Runtime.isApply`). -/
+def unwrapApply (runtime : Runtime World) (modAtom funAtom : Nat) (args : List FullVal) :
+    Unwrapped :=
+  unwrapApplyBy runtime.isApply modAtom funAtom args
+
+/-- One level of `unwrapApply`. -/
+theorem unwrapApply_eq (runtime : Runtime World) (modAtom funAtom : Nat) (args : List FullVal) :
+    unwrapApply runtime modAtom funAtom args =
+    if runtime.isApply modAtom funAtom args.length then
+      match args with
+      | [modVal, funVal, argsVal] =>
+        match _h : argsVal.properList? with
+        | some xs =>
+          match modVal, funVal with
+          | .atom m, .atom f =>
+            if xs.length < 256 then (unwrapApply runtime m f xs).after [.evApply m f xs] 0
+            else if xs.length < 1024 then .raise ⟨.error, .atom atomUndef, .nil⟩ [] 0
+            else .raise ⟨.error, .atom atomSystemLimit, .nil⟩ [] 0
+          | _, _ => .raise badarg [] 0
+        | none =>
+          -- An improper list: `badarg`, unless `apply` walked `MAX_REG` cells first (`system_limit`,
+          -- after `badarg` for a non-atom `M` / `F`, as `resolve_call`'s `bad_mfa`).
+          match modVal, funVal with
+          | .atom _, .atom _ =>
+            if 1024 ≤ argsVal.consCells then .raise ⟨.error, .atom atomSystemLimit, .nil⟩ [] 0
+            else .raise badarg [] 0
+          | _, _ => .raise badarg [] 0
+      | [funVal, argsVal] =>
+        match _h : argsVal.properList? with
+        | some xs =>
+          if xs.length < 256 then
+            match funVal with
+            | .fn (.exported m f arity) _ =>
+              if xs.length = arity then (unwrapApply runtime m f xs).after [.evApply m f xs] 0
+              else .raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argsVal]], .nil⟩ [] 0
+            | .fn (.local m index arity) captures =>
+              .localFun funVal m index arity captures xs [.evFunCall (.local m index arity) xs] 0
+            | .fn (.legacy _) _ => .raise (legacyFunExc funVal) [] 0
+            | _ => .raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩ [] 0
+          else if xs.length < 1024 then
+            match funVal with
+            | .fn _ _ => .raise ⟨.error, .tuple [.atom atomBadarity, .tuple [funVal, argsVal]], .nil⟩ [] 0
+            | _ => .raise ⟨.error, .tuple [.atom atomBadfun, funVal], .nil⟩ [] 0
+          else .raise ⟨.error, .atom atomSystemLimit, .nil⟩ [] 0
+        | none =>
+          if 1024 ≤ argsVal.consCells then .raise ⟨.error, .atom atomSystemLimit, .nil⟩ [] 0
+          else .raise badarg [] 0
+      | _ => .call modAtom funAtom args [] 0
+    else .call modAtom funAtom args [] 0
+  := by
+  unfold unwrapApply
+  rw [unwrapApplyBy.eq_def]
+
 /-- An event of an unwrapped level: `evApply` (`apply/3`, an exported fun of `apply/2`) or
 `evFunCall` (a local fun of `apply/2`). -/
 def _root_.BeamcProofs.Spec.Event.IsUnwrap : Event → Prop
@@ -437,12 +492,17 @@ theorem Unwrapped.events_after (evs : Trace) (cost : Nat) (u : Unwrapped)
 
 /-- **Only `evApply` / `evFunCall` events** come out of `erlang:apply/2,3` unwrapping (no
 return, exit or BIF event). -/
-theorem unwrapApply_events (runtime : Runtime World) (modAtom funAtom : Nat) (args : List FullVal) :
-    ∀ e ∈ (unwrapApply runtime modAtom funAtom args).events, e.IsUnwrap := by
-  fun_induction unwrapApply runtime modAtom funAtom args
+theorem unwrapApplyBy_events (isApply : Nat → Nat → Nat → Bool) (modAtom funAtom : Nat)
+    (args : List FullVal) :
+    ∀ e ∈ (unwrapApplyBy isApply modAtom funAtom args).events, e.IsUnwrap := by
+  fun_induction unwrapApplyBy isApply modAtom funAtom args
   all_goals first
     | exact Unwrapped.events_after _ _ _ (by simp [Event.IsUnwrap]) ‹_›
     | simp [Unwrapped.events, Event.IsUnwrap]
+
+theorem unwrapApply_events (runtime : Runtime World) (modAtom funAtom : Nat) (args : List FullVal) :
+    ∀ e ∈ (unwrapApply runtime modAtom funAtom args).events, e.IsUnwrap :=
+  unwrapApplyBy_events runtime.isApply modAtom funAtom args
 
 /-- A call of `M:F(Args)` that is not `erlang:apply/2,3`: the export table at `(M, F, N)`. -/
 def invokeResolved (runtime : Runtime World) (exports : Exports) (s : State World)

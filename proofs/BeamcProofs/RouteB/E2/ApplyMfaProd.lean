@@ -618,14 +618,14 @@ theorem apply_words_ok {n : Std.U32} {args : alloc.vec.Vec Std.U32} {ar1 : Beamc
     simp⟩
 
 /-- **What an accepted `apply_mfa_tail` did** (`CallRt ApplyMfa`; `CmpRI cret, 0; Jcc Eq; FrameExit; TailJmpInd cret`):
-the argument count `k` (`count_before`) is neither 2 nor 3 and at most the x registers' count, the call's shape is a
+the argument count `k` (`count_before`) is at most the x registers' count, the call's shape is a
 tail resolver's, and the `FrameExit` leaves the function's own frame. It pushed three steps, linked in a row from
 `prev`: the `B_TAIL_APPLY` barrier on `[m, f]` and the first `k` x registers, the frame exit's reloads, and the `End`
 that returns `rets[0]`. -/
 theorem apply_mfa_tail_ok
     (h : mach_verify.segprod.apply_mfa_tail p mf ar pos sp first prev = ok (.Ok .Done, p', ar', first', prev')) :
     ∃ a1 a2 a3 k, p.ri.args.val[1]? = some a1 ∧ p.ri.args.val[2]? = some a2 ∧ p.ri.args.val[3]? = some a3 ∧
-      mach_verify.segprod.count_before mf pos a3 = ok (some k) ∧ k ≠ 2#u64 ∧ k ≠ 3#u64 ∧
+      mach_verify.segprod.count_before mf pos a3 = ok (some k) ∧
       ¬ k > UScalar.cast .U64 BeamcCore.CertCheck.abi.CTX_X_REG_COUNT ∧
       mach_verify.segprod.tail_mfa_at p mf pos = ok true ∧
       mf.ops.val[pos.val + 3]? = some (.FrameExit mf.frame_size) ∧
@@ -667,14 +667,6 @@ theorem apply_mfa_tail_ok
     simp at e
   | some k =>
   try dsimp only at h
-  split at h
-  · have e := Result.ok_injective h
-    simp at e
-  rename_i k2
-  split at h
-  · have e := Result.ok_injective h
-    simp at e
-  rename_i k3
   obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain rfl := lift_eq hi1
   split at h
@@ -766,20 +758,20 @@ theorem apply_mfa_tail_ok
   subst e0 es e9
   obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, -, c10, c11, c12⟩ :=
     SegprodTrace.push_three hp1 hl1 hp3 hl2 hp5 hl3
-  exact ⟨a1, a2, a3, k, ha1, ha2, vidx_some ha3, hk, k2, k3, kx, htb,
+  exact ⟨a1, a2, a3, k, ha1, ha2, vidx_some ha3, hk, kx, htb,
     by rw [← hi2v]; exact hop, hsp, w1, w2, xs, args, roots, ws, wx, vs, r8, nd, v, b, x, e, ara, arb, ar1, ar2, ar3,
     ar4, hw1, hw2, hx, hav, vidx_some hr8, hws, hroots, hwx, hnd, hv,
     BeamcProofs.CertCheck.SegprodData.one_ok hvs, c1, c2, c3, c4, c5, c6, c7, c8, c10, c11, c12⟩
 
 set_option maxHeartbeats 1000000 in
 /-- **What an accepted `apply_mfa_call` did** (`CallRt ApplyMfa`; `CmpRI cret, 0; Jcc Eq; CallInd cret`): the argument
-count `k` (`count_before`) is neither 2 nor 3 and at most the x registers' count, the safepoint of the call and that of
+count `k` (`count_before`) is at most the x registers' count, the safepoint of the call and that of
 the `CallInd` have the same roots, and the step it hands back is the `B_CALL_APPLY` barrier on `[m, f]` and the first
 `k` x registers, whose writes clobber the call's registers with the return register the only result. -/
 theorem apply_mfa_call_ok {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
     (h : mach_verify.segprod.apply_mfa_call p mf ar pos sp = ok (.Ok (.Step kind ws), p', ar')) :
     ∃ a1 a2 a3 k, p.ri.args.val[1]? = some a1 ∧ p.ri.args.val[2]? = some a2 ∧ p.ri.args.val[3]? = some a3 ∧
-      mach_verify.segprod.count_before mf pos a3 = ok (some k) ∧ k ≠ 2#u64 ∧ k ≠ 3#u64 ∧
+      mach_verify.segprod.count_before mf pos a3 = ok (some k) ∧
       ¬ k > UScalar.cast .U64 BeamcCore.CertCheck.abi.CTX_X_REG_COUNT ∧
       p' = { p with resolved := none, resolver_pos := pos } ∧
       (∃ sp1 q sp2, mach_verify.segprod.call_safepoint mf pos = ok sp1 ∧ q.val = pos.val + 3 ∧
@@ -804,14 +796,6 @@ theorem apply_mfa_call_ok {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec o
     simp at e
   | some k =>
   try dsimp only at h
-  split at h
-  · have e := Result.ok_injective h
-    simp at e
-  rename_i k2
-  split at h
-  · have e := Result.ok_injective h
-    simp at e
-  rename_i k3
   obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain rfl := lift_eq hi1
   split at h
@@ -853,7 +837,7 @@ theorem apply_mfa_call_ok {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec o
   have e0 := lift_eq hr0
   have es := lift_eq hs
   subst e0 es
-  exact ⟨a1, a2, a3, k, ha1, ha2, vidx_some ha3, hk, k2, k3, kx, rfl, ⟨sp1, q, sp2, hs1, uadd_val' hq, hs2, hsb⟩,
+  exact ⟨a1, a2, a3, k, ha1, ha2, vidx_some ha3, hk, kx, rfl, ⟨sp1, q, sp2, hs1, uadd_val' hq, hs2, hsb⟩,
     w1, w2, xs, args, roots, r8, ara, arb, ar1, ar2, hw1, hw2, hx, hav, vidx_some hr8, hws, hroots, rfl⟩
 
 /-- **The calls of a resolver**: `CallFunc` on the packed resolver's thunk, and `CallRt ApplyMfa`. -/
@@ -936,7 +920,7 @@ theorem one_op_tailRes {op : beamc_core.mach.MachOp} (ho : ResOp op)
       exact ht
     all_goals rfl
   · obtain ⟨h, e, -, -⟩ := SegprodTrace.one_op_applyMfa_done h
-    obtain ⟨_, _, _, _, -, -, -, -, -, -, -, ht, hfe, hsp, _, _, _, args, roots, ws, wx, vs, r8, nd, v, b, x, e', _, _,
+    obtain ⟨_, _, _, _, -, -, -, -, -, ht, hfe, hsp, _, _, _, args, roots, ws, wx, vs, r8, nd, v, b, x, e', _, _,
       ar1,
       ar2, ar3, ar4, -, -, -, -, hr8, hcc, hcr, hfw, hnd, hi, hvs, c1, c2, c3, c4, c5, c6, c7, c8, -⟩ :=
       apply_mfa_tail_ok h
