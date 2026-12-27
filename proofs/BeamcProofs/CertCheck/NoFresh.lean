@@ -721,7 +721,11 @@ theorem edge_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
         · subst hN
           have := src_row_at_term c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
             (by show psR.step.val = ps.step.val + sb.instrs.val.length; omega)
-            (by have := st3.hBounds; omega) hsr
+            (by
+              rw [show (bart.step, psR.step).2 = psR.step from rfl, ← hstep3]
+              have := st3.hBounds
+              simp [UScalarTy.U32.numBits] at this ⊢
+              omega) hsr
           cases this
 
 open BeamcProofs.CertCheck.CutWalk BeamcProofs.CertCheck.BarStepOnce in
@@ -789,7 +793,7 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
     obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nbE hne
     have pkE : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psE := by
       have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
-        rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
+        rw [s0]; exact Cnt.zero
       have pk0 : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psS0 :=
         ⟨by omega, fun idx' hidx' => by omega⟩
       cases hg : gE with
