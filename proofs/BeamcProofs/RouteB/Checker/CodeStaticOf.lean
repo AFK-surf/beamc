@@ -198,7 +198,7 @@ theorem collecting_of_row {thunkOf : Nat → Option ThunkKind} {g k : Nat}
 
 /-! ## The bundle -/
 
-/-- The packed resolver's call (105), in the run induction's terms. -/
+/-- A resolver's call (105), in the run induction's terms. -/
 theorem resolver_of {thunkOf : Nat → Option ThunkKind} (ht : thunkOf = reservedThunk) {g j : Nat}
     {ops : List beamc_core.mach.MachOp} (hf : P.funcs[g]? = some ops) (r : ResolverAt ops 0#u8 j)
     (last : (∃ n, P.opAt g (j + 3) = some (.CallInd 0#u8 n)) ∨
@@ -284,7 +284,7 @@ theorem codeStatic_of_progStruct (h : ProgStruct low mach) (hin : ProgIn mach P)
     constructor
     · intro g k r n hop
       obtain ⟨ops, hf, hk⟩ := BeamcProofs.Sim.F0.CertCheck.opAt_ops hop
-      obtain ⟨rfl, j, rfl, hr, -⟩ := h.callInd hin g ops k r n hf hk
+      obtain ⟨rfl, j, rfl, hr⟩ := h.callInd hin g ops k r n hf hk
       exact ⟨rfl, j, rfl, resolver_of rfl hf hr (.inl ⟨n, hop⟩)⟩
     · intro g k r hop
       obtain ⟨ops, hf, hk⟩ := BeamcProofs.Sim.F0.CertCheck.opAt_ops hop

@@ -78,8 +78,8 @@ theorem arr_jcc {mabi : MachEv.Abi} {i : Nat} {tr : Trace} {cond : beamc_core.ma
 theorem arr_stub {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : StubBack P st k) : arr P st k = 1 :=
   arr_one hc hp (.inl h)
 
-/-- Past a resolver's call. -/
-theorem arr_window {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : AfterWindow P st k) : arr P st k = 1 :=
+/-- Past a resolver's call that entered no callee. -/
+theorem arr_window {k : Nat} (hc : Cut P st k) (hp : ¬ InProp P st k) (h : PastWindow P st k) : arr P st k = 1 :=
   arr_one hc hp (.inr (.inl h))
 
 /-- **Where a callee returned.** -/
@@ -93,7 +93,7 @@ theorem arr_absorbed {i : Nat} (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWin
   refine if_neg ?_
   rintro ⟨-, -, h | h | ⟨i', h, h', -⟩ | ⟨i', h, h', -⟩⟩
   · exact hs h
-  · exact hw h
+  · exact hw h.1
   · obtain rfl : i' = i := by omega
     exact hpr h'
   · obtain rfl : i' = i := by omega
