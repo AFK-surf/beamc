@@ -485,9 +485,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have hins' := hins
   rw [hse, hke, hi1] at hins'
   obtain rfl := Option.some.inj hins'
-  rcases tk with ⟨-, -, hx, key, rr, ar3, ps1, w1, ps2, hkey, hp, nov3, -, hnm, hex, hcl⟩ | ⟨⟨_, _, hpr⟩, -⟩
-  swap
-  · cases hpr
+  have tk : BeamcProofs.SsaSym.Ext.TakenExc _ _ _ _ _ _ _ _ _ _ _ := by
+    rcases tk with tk | ⟨⟨_, _, hpr⟩, -⟩
+    · exact tk
+    · cases hpr
+  obtain ⟨-, -, hx, key, rr, ar3, ps1, w1, ps2, hkey, hp, nov3, -, hnm, hex, hcl⟩ := id tk
   have htt : t = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hx)
   rw [htt] at htb
   -- where the walk is: at the edge's block, or past the last one
