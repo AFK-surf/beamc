@@ -76,6 +76,38 @@ theorem resolveMfa_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
     · obtain ⟨-, rfl, -⟩ := h
       exact none_
 
+/-- `resolveMfa_unkilled` of the call `erlang:apply/2,3` unwraps to. -/
+theorem resolveUnwrapped_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
+    (argExit : F0ArgKeepsExit prog.atomName runtime)
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : State W} {tr : Trace} {w₁ : W}
+    {s' : State W} {u : FullMachine.Unwrapped}
+    (h : resolveUnwrapped arch abi prog runtime exportOf s tr w₁ s' u)
+    (none_ : runtime.fetchedExit s.proc.world = none) : runtime.fetchedExit w₁ = none := by
+  cases u with
+  | call m f xs evs cost =>
+    obtain ⟨-, -, h⟩ := h
+    split at h
+    · obtain ⟨_, admitted, step, -⟩ := h
+      exact bifStep_unkilled arr argExit admitted step none_
+    · split at h
+      · obtain ⟨-, rfl, -⟩ := h
+        exact none_
+      · obtain ⟨-, rfl, -⟩ := h
+        exact none_
+  | localFun fv m index arity caps xs evs cost =>
+    simp only [resolveUnwrapped, resolveLocal] at h
+    split at h
+    · split at h
+      · obtain ⟨-, rfl, -⟩ := h
+        exact none_
+      · obtain ⟨-, rfl, -⟩ := h
+        exact none_
+    · obtain ⟨-, rfl, -⟩ := h
+      exact none_
+  | raise e evs cost =>
+    obtain ⟨-, rfl, -⟩ := h
+    exact none_
+
 /-- **The row's own effect fetches no exit** and returns, for every row but the two that look. -/
 theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
     (argExit : F0ArgKeepsExit prog.atomName runtime)
@@ -105,7 +137,10 @@ theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
       obtain ⟨vm, vf, -, -, h⟩ := h
       split at h
       · split at h
-        · exact resolveMfa_unkilled arr argExit h.2 hw
+        · split at h
+          · obtain ⟨-, _, -, h⟩ := h
+            exact resolveUnwrapped_unkilled arr argExit h hw
+          · exact resolveMfa_unkilled arr argExit h.2 hw
         · obtain ⟨-, rfl, -⟩ := h
           exact hw
       · obtain ⟨-, rfl, -⟩ := h
@@ -119,7 +154,8 @@ theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
   | applyFun exportOf =>
     obtain ⟨fv, vals, -, -, -, -, h⟩ := h
     split at h
-    · split at h
+    · simp only [resolveLocal] at h
+      split at h
       · split at h
         · obtain ⟨-, rfl, -⟩ := h
           exact hw

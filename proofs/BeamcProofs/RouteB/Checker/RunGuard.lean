@@ -133,10 +133,13 @@ structure RunInv (prog : Prog) (tbl : AbiTable World) (dep : Nat → Nat → Boo
   probe : ProbeInv prog tbl dep s
   mem : InMem abiReal prog s
 
-/-- **The concrete table's resolver rows**, when every export's address is a function's x-entry. -/
+/-- **The concrete table's resolver rows**, when every export's address, and every address the program
+names a function at, is a function's x-entry. -/
 theorem resolverRows_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
-    (entries : ∀ m f a w, exportOf m f a = some w → XEntry prog w) :
-    ResolverRows prog (abiTable (W := World) arch thunkOf unpack exportOf) unpack exportOf := ⟨rfl, rfl, entries⟩
+    (entries : ∀ m f a w, exportOf m f a = some w → XEntry prog w)
+    (codes : ∀ w g, prog.funcAt w = some g → XEntry prog w) :
+    ResolverRows prog (abiTable (W := World) arch thunkOf unpack exportOf) unpack exportOf :=
+  ⟨rfl, rfl, entries, codes⟩
 
 /-- The boot state has its frames. -/
 theorem frInv_init {f : Nat} {s0 : MachEv.State World} (st : RunStatic prog tbl dep)
