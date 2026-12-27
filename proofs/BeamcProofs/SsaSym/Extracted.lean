@@ -2462,7 +2462,7 @@ theorem wrap_ext_map_get_some {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   simp only [Std.bind_ok] at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   dsimp only at hb
-  obtain rfl : b = true := Result.ok_injective hb
+  obtain rfl : b = true := Result.ok_injective hb.symm
   simp only [eq_self, ↓reduceIte] at h
   obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   split at h
