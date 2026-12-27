@@ -560,7 +560,7 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
         have a7 : i7.val = k1.val := by
           have := Result.ok_injective hi7
           rw [← this]
-          exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by omega)
+          exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
         have heq7 : i7 = fr0 := UScalar.eq_of_val_eq (by omega)
         have ho_eq := (Result.ok_injective ho).symm
         rw [heq7] at ho_eq
@@ -589,6 +589,7 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
           · exact h'
       · rcases inv with ⟨-, hle, -⟩ | h'
         · exfalso
+          have hg' : pc.f_blocks.val.length ≤ bi.val := Nat.le_of_not_lt g
           have := (List.getElem?_eq_some_iff.mp h1).1; omega
         · ok_inj step
           obtain ⟨rfl, rfl⟩ := step
@@ -1081,25 +1082,39 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
                 · cases h'
                 · rcases tl' with ⟨_, -, h', -⟩ | ⟨_, -, ps3', st3', ⟨_, -, ht'⟩, _, rfl⟩
                   · cases h'
-                  · have e1' : ps1' = ps3' := by
-                      rcases h' with ⟨-, _, rfl⟩ | ⟨-, _, _, rfl⟩ <;> rfl
-                    rw [e1']
-                    rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbE with kp' | ⟨-, -, -, -, hbif'⟩
-                    · intro idx hidx
-                      obtain ⟨q, b, hq, hb, hqb, -⟩ := (hpR'.keep (congrArg (·.2.2.1.1.1) kp') (congrArg (·.1) kp') (congrArg (·.2.1) kp')).2 idx hidx
-                      exact ⟨q, b, hq, hb, hqb⟩
-                    · obtain ⟨_, _, _, _, _, _, hpb', -⟩ := BeamcProofs.SsaSym.Ext.src_term_left ht' hsb' nbE hbif'
-                      obtain ⟨bar', hb', hq', _⟩ := pair_barrier_pairs hpb'
-                      have c1' := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb'
-                      obtain ⟨-, hh'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb'
-                      have eb' : ps3'.bars = psR'.bars := congrArg (·.1.1.1) hh'
-                      have e0' := hpR'.1
-                      intro idx hidx
-                      by_cases hlast : idx = psR'.next_pair.val
-                      · subst hlast
-                        exact ⟨_, bar', hq', by rw [eb', ← e0']; exact hb', rfl⟩
-                      · obtain ⟨q, b, hq, hb, hqb, -⟩ := hpR'.2 idx (by omega)
-                        exact ⟨q, b, hq, by rw [eb']; exact hb, hqb⟩
+                  · rcases h' with ⟨-, _, rfl⟩ | ⟨-, _, _, rfl⟩
+                    · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbE with kp' | ⟨-, -, -, -, hbif'⟩
+                      · intro idx hidx
+                        obtain ⟨q, b, hq, hb, hqb, -⟩ := (hpR'.keep (congrArg (·.2.2.1.1.1) kp') (congrArg (·.1) kp') (congrArg (·.2.1) kp')).2 idx hidx
+                        exact ⟨q, b, hq, hb, hqb⟩
+                      · obtain ⟨_, _, _, _, _, _, hpb', -⟩ := BeamcProofs.SsaSym.Ext.src_term_left ht' hsb' nbE hbif'
+                        obtain ⟨bar', hb', hq', _⟩ := pair_barrier_pairs hpb'
+                        have c1' := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb'
+                        obtain ⟨-, hh'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb'
+                        have eb' : ps3'.bars = psR'.bars := congrArg (·.1.1.1) hh'
+                        have e0' := hpR'.1
+                        intro idx hidx
+                        by_cases hlast : idx = psR'.next_pair.val
+                        · subst hlast
+                          exact ⟨_, bar', hq', by rw [eb', ← e0']; exact hb', rfl⟩
+                        · obtain ⟨q, b, hq, hb, hqb, -⟩ := hpR'.2 idx (by omega)
+                          exact ⟨q, b, hq, by rw [eb']; exact hb, hqb⟩
+                    · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbE with kp' | ⟨-, -, -, -, hbif'⟩
+                      · intro idx hidx
+                        obtain ⟨q, b, hq, hb, hqb, -⟩ := (hpR'.keep (congrArg (·.2.2.1.1.1) kp') (congrArg (·.1) kp') (congrArg (·.2.1) kp')).2 idx hidx
+                        exact ⟨q, b, hq, hb, hqb⟩
+                      · obtain ⟨_, _, _, _, _, _, hpb', -⟩ := BeamcProofs.SsaSym.Ext.src_term_left ht' hsb' nbE hbif'
+                        obtain ⟨bar', hb', hq', _⟩ := pair_barrier_pairs hpb'
+                        have c1' := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb'
+                        obtain ⟨-, hh'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb'
+                        have eb' : ps3'.bars = psR'.bars := congrArg (·.1.1.1) hh'
+                        have e0' := hpR'.1
+                        intro idx hidx
+                        by_cases hlast : idx = psR'.next_pair.val
+                        · subst hlast
+                          exact ⟨_, bar', hq', by rw [eb', ← e0']; exact hb', rfl⟩
+                        · obtain ⟨q, b, hq, hb, hqb, -⟩ := hpR'.2 idx (by omega)
+                          exact ⟨q, b, hq, by rw [eb']; exact hb, hqb⟩
               | Raise cR rR =>
                 obtain ⟨arP, psP, wP, outP, biP, gP⟩ := xPrev
                 obtain ⟨-, -, o, more, ar1', ps1', w1', bi1', hblk', -, heq'⟩ := walk_cont stepLast
@@ -1120,11 +1135,17 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
                 · cases h'
                 · rcases tl' with ⟨_, -, h', -⟩ | ⟨_, -, ps3', st3', ⟨_, -, ht'⟩, _, rfl⟩
                   · cases h'
-                  · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbE with kp' | ⟨-, -, -, ⟨_, h'⟩, -⟩
-                    · intro idx hidx
-                      obtain ⟨q, b, hq, hb, hqb, -⟩ := (hpR'.keep (congrArg (·.2.2.1.1.1) kp') (congrArg (·.1) kp') (congrArg (·.2.1) kp')).2 idx hidx
-                      exact ⟨q, b, hq, hb, hqb⟩
-                    · cases h'
+                  · rcases h' with ⟨-, _, rfl⟩ | ⟨-, _, _, rfl⟩
+                    · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbE with kp' | ⟨-, -, -, ⟨_, h'⟩, -⟩
+                      · intro idx hidx
+                        obtain ⟨q, b, hq, hb, hqb, -⟩ := (hpR'.keep (congrArg (·.2.2.1.1.1) kp') (congrArg (·.1) kp') (congrArg (·.2.1) kp')).2 idx hidx
+                        exact ⟨q, b, hq, hb, hqb⟩
+                      · cases h'
+                    · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbE with kp' | ⟨-, -, -, ⟨_, h'⟩, -⟩
+                      · intro idx hidx
+                        obtain ⟨q, b, hq, hb, hqb, -⟩ := (hpR'.keep (congrArg (·.2.2.1.1.1) kp') (congrArg (·.1) kp') (congrArg (·.2.1) kp')).2 idx hidx
+                        exact ⟨q, b, hq, hb, hqb⟩
+                      · cases h'
               | Bad eE => exact absurd rfl (nbE eE)
         have hbarZ_eq : psE.bars = psS0.bars :=
           congrArg (·.1) (walk_cursors chE nbE).log
@@ -1145,7 +1166,9 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           have heq_idx : (⟨j', by simp [hlen1]⟩ : Fin (psS0.bars.val.map (·.step)).length) =
               ⟨psT.bars.val.length, by simp [hlen2]⟩ := by
             apply this
-            simpa [List.getElem?_eq_some_iff.mp hb1', List.getElem?_eq_some_iff.mp hbS] using hbs1
+            simp only [List.getElem_map]
+            rw [(List.getElem?_eq_some_iff.mp hb1').2, (List.getElem?_eq_some_iff.mp hbS).2]
+            exact hbs1
           exact hne_j (congrArg Fin.val heq_idx)
         -- at `j' = z.2.1.next_pair.val`, `p'` is the current raised `CallBif` row
         have hj_z : j' = z.2.1.next_pair.val := hj_eq.trans hpairZ_eq.symm
@@ -1163,8 +1186,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           (by rw [← frv]; exact (List.getElem?_eq_some_iff.mp (by rw [frv]; exact hins)).1)
           frn frv.symm hx'
         rw [hleft_eq] at hx'
-        have heq_res := Option.some.inj (Result.ok_injective hx')
-        cases heq_res
+        cases hx'
         exact absurd hrm (by rw [hnil' rfl]; simp)
       · obtain ⟨lo, -⟩ := hnew no1
         obtain ⟨e', he', -, v', hv', hvr'⟩ := hpx'
