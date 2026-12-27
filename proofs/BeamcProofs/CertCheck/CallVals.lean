@@ -547,7 +547,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   | false =>
   simp only at hq fF hbz logZ p3 at1 frz hn
   obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, nov1, -, hedge, s3, a2, hsym, nov2, hkind, key, psp, a3p,
-    rr, w1p, psq, a3, hkey, hpb, nov3p, hlen, hexc, hbind⟩ :=
+    rr, w1p, psq, a3, hkey, hpb, nov3p, hlen, hexc, -, hbA, dst1⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
   rw [hbu, hsb] at hbk
   cases hbk
@@ -569,10 +569,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac),
       UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] at h'
     exact UScalar.eq_of_val_eq h'.symm
-  obtain rfl : a = a3 := by
-    cases hbind with
-    | results _ _ e => exact e
-    | send h => cases h
+  obtain rfl : a = a3 := hbA
   -- the arenas
   have bd : (absArena a).length < BeamcProofs.SsaSym.NONE := by
     simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
@@ -603,23 +600,20 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     (wf.2 b' sb hsb).1 _ (List.mem_of_getElem? hins)
   have own : ∀ r ∈ res.val, ∀ u, arS0.nodes.val[r.val]? = some (.Val u) → u ∈ ds.val := by
     intro r hr u hu
-    cases hbind with
-    | send h => cases h
-    | results _ _ _ dst1 =>
-      have hd0 : s3.defs.val.map (·.1) = ds.val := hd0
-      have l : ds.val.length = rr.val.length := by rw [← hd0, List.length_map]; exact hlen
-      rw [← hres1] at hr
-      have pos := List.length_pos_of_mem hr
-      have hd1 : ds.val.length ≤ 1 := hd1
-      obtain ⟨d, ed⟩ := List.length_eq_one_iff.mp (show ds.val.length = 1 by omega)
-      obtain ⟨x, ex⟩ := List.length_eq_one_iff.mp (show rr.val.length = 1 by omega)
-      rw [ex] at hr
-      obtain rfl := List.mem_singleton.mp hr
-      have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd (dst1 d r (hd0.trans ed) ex)
-      rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? (p3.trans (ext_prefix (p02.trans pc2))) hu] at h
-      cases h
-      rw [ed]
-      exact List.mem_singleton_self _
+    have hd0 : s3.defs.val.map (·.1) = ds.val := hd0
+    have l : ds.val.length = rr.val.length := by rw [← hd0, List.length_map]; exact hlen
+    rw [← hres1] at hr
+    have pos := List.length_pos_of_mem hr
+    have hd1 : ds.val.length ≤ 1 := hd1
+    obtain ⟨d, ed⟩ := List.length_eq_one_iff.mp (show ds.val.length = 1 by omega)
+    obtain ⟨x, ex⟩ := List.length_eq_one_iff.mp (show rr.val.length = 1 by omega)
+    rw [ex] at hr
+    obtain rfl := List.mem_singleton.mp hr
+    have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd (dst1 d r (hd0.trans ed) ex)
+    rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? (p3.trans (ext_prefix (p02.trans pc2))) hu] at h
+    cases h
+    rw [ed]
+    exact List.mem_singleton_self _
   refine ⟨σ1, tr1, b', k.val, sb, ds, us, t, ps, rs, st1, er1, pk, at1.md,
     ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, rfl⟩⟩, at1.pc, hsb, hins, hdc, hstepS, at1.safe,
     hps, hrs, tyd, hd1, ⟨arS0, psS0, wS0, hs, p2, fun bar hb r hr u hu => ?_⟩, fun vs reads => ?_⟩

@@ -120,7 +120,7 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
   -- the source is at its row
   obtain ⟨σ1, tr1, -, -, -, md, -, safe, arms⟩ :=
     bar_pair (Reads.ofState s.m) CutStepGlue.gcGrows hA ht hpc hs hi hte
-      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six))) hb hseen fa nnv
+      hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
       (argWord := fun j => xWord mabi s j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words A.xr A.hoff hxw hres nn fa.1

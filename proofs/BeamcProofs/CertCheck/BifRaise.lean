@@ -171,7 +171,7 @@ theorem callBif_both_edge {σ : State World} {σt σt' : MachEv.State World}
     by rw [er, evs], hst, callBif_edge_handlers rows hb md pc hk ht nop reads hs⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
-    exact ⟨v, hregs, fun _ _ _ _ h => by cases h⟩
+    exact ⟨v, hregs⟩
   · exact safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs)
   · rw [hregs]
     simp [RegFile.write]

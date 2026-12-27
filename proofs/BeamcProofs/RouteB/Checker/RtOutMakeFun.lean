@@ -243,7 +243,7 @@ theorem makeFun_lands
     ⟨rfl, rfl, rfl, rfl, id⟩, ?_, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
-    exact ⟨_, rfl, fun _ _ _ _ h => by cases h⟩
+    exact ⟨_, rfl⟩
   · simp [State.withRegs, RegFile.write]
 
 end Source
@@ -309,7 +309,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
     rfl
   obtain ⟨σ1, tr1, run, -, -, md, stop, safe, arms⟩ :=
     bar_pair R0 CutStepGlue.gcGrows H.path.2.1 H.tgt H.hpc hs H.iter H.event
-      (fun e => key_ne_makeFun.2.2.2.1 (e.symm.trans (hopE.trans six))) H.body seenA H.facts H.noNew
+      H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1

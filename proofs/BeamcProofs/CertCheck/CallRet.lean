@@ -139,7 +139,7 @@ theorem callBack_callDirect {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.
     · cases tys
       cases repr
       obtain rfl : σ1.frame.regs = regs := by simpa [RegFile.writeMany] using hw
-      exact ⟨⟨hmd, hpc', fun _ => hregs, (fun d h => by rw [vd] at h; cases h), safe⟩, fun d r _ h => by cases h⟩
+      exact ⟨⟨hmd, hpc', fun _ => hregs, (fun d h => by rw [vd] at h; cases h), safe⟩, fun d r h => by cases h⟩
     · cases tys with
       | @cons _ t _ _ ht hn =>
         cases hn
@@ -147,10 +147,10 @@ theorem callBack_callDirect {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.
         | @cons _ v _ _ hv hn =>
           cases hn
           obtain rfl : σ1.frame.regs.write (slot X.entry d) v = regs := by simpa [RegFile.writeMany] using hw
-          refine ⟨⟨hmd, hpc', (fun h => by rw [vd] at h; cases h), fun d' h => ?_, safe⟩, fun d' r _ h hr q hq => ?_⟩
+          refine ⟨⟨hmd, hpc', (fun h => by rw [vd] at h; cases h), fun d' h => ?_, safe⟩, fun d' r h hr q hq => ?_⟩
           · rw [vd] at h
             cases h
-            exact ⟨v, hregs, fun _ _ _ _ h => by cases h⟩
+            exact ⟨v, hregs⟩
           · cases h
             exact ⟨t, v, ht, by rw [hregs]; simp [RegFile.write], by rw [held r hr q hq]; exact hv⟩
     · simp at one
