@@ -206,14 +206,14 @@ theorem resolver_of {thunkOf : Nat → Option ThunkKind} (ht : thunkOf = reserve
         P.opAt g (j + 4) = some (.TailJmpInd 0#u8))) :
     Resolver P (abiTable (W := World) Arch.x86 thunkOf unpack exportOf) g j where
   call := by
-    rcases r.call with ⟨f, n, e, hv⟩ | ⟨n, e⟩
-    swap
-    · exact ⟨_, by rw [opAt_of hf]; exact e, .inr ⟨n, rfl⟩⟩
-    refine ⟨_, by rw [opAt_of hf]; exact e, .inl ⟨f, n, rfl, ?_⟩⟩
-    show thunkOf f.val = _
-    rw [ht, hv]
-    unfold reservedThunk
-    rw [if_neg (by decide), if_pos rfl]
+    rcases r.call with ⟨f, n, e, hv⟩ | ⟨n, e⟩ | ⟨n, e⟩
+    · refine ⟨_, by rw [opAt_of hf]; exact e, .inl ⟨f, n, rfl, ?_⟩⟩
+      show thunkOf f.val = _
+      rw [ht, hv]
+      unfold reservedThunk
+      rw [if_neg (by decide), if_pos rfl]
+    · exact ⟨_, by rw [opAt_of hf]; exact e, .inr (.inl ⟨n, rfl⟩)⟩
+    · exact ⟨_, by rw [opAt_of hf]; exact e, .inr (.inr ⟨n, rfl⟩)⟩
   cmp := by rw [opAt_of hf]; exact r.cmp
   jcc := by obtain ⟨l, e⟩ := r.jcc; exact ⟨l, by rw [opAt_of hf]; exact e⟩
   last := last

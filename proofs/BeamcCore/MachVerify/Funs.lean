@@ -39658,7 +39658,7 @@ def mach_verify.linear.table.RT_ENTRIES
       {
         key := BeamcCore.Mach.abi_names.native_thunk.NativeThunk.ApplyFun,
         kind := BeamcCore.Verify.mach_verify.linear.table.RtKind.Resolver,
-        footprint := 0#u8,
+        footprint := mach_verify.linear.table.FP_WORLD,
         collects := true,
         ctx_writes := i,
         suspends := false,

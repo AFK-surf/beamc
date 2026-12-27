@@ -56,12 +56,14 @@ structure CallersStat (P : WProg World) : Prop where
   next : ∀ g, g < P.nfun → ∀ (ci : Usize) (h : ci.val < (P.X g).segs.val.length), NextOk (P.X g).segs.val[ci.val]
 
 /-- The calls the stack's frames are of: a direct one, or a resolver. -/
-def FrameCall (op : beamc_core.mach.MachOp) : Prop := (∃ f n, op = .CallFunc f n) ∨ ∃ n, op = .CallRt .ApplyMfa n
+def FrameCall (op : beamc_core.mach.MachOp) : Prop :=
+  (∃ f n, op = .CallFunc f n) ∨ (∃ n, op = .CallRt .ApplyMfa n) ∨ ∃ n, op = .CallRt .ApplyFun n
 
 theorem frameCall_resOp {op : beamc_core.mach.MachOp} (h : BeamcProofs.RouteB.E2.ResOp op) : FrameCall op := by
-  rcases h with ⟨f, n, -, h⟩ | ⟨n, h⟩
+  rcases h with ⟨f, n, -, h⟩ | ⟨n, h⟩ | ⟨n, h⟩
   · exact .inl ⟨f, n, h⟩
-  · exact .inr ⟨n, h⟩
+  · exact .inr (.inl ⟨n, h⟩)
+  · exact .inr (.inr ⟨n, h⟩)
 
 /-- An op of a propagation code is no call. -/
 theorem no_call_prop {s : MachEv.State World} (h : OnProp P s) {op : beamc_core.mach.MachOp} (hc : FrameCall op) :
@@ -77,14 +79,14 @@ theorem no_call_prop {s : MachEv.State World} (h : OnProp P s) {op : beamc_core.
     swap
     · rw [h] at e
       cases e
-      cases hw <;> rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
+      cases hw <;> rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
     cases h with
-    | cmp h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
-    | jcc h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
-    | label h => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
-    | jmp h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
-    | movNV h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
-    | frameExit h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
+    | cmp h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+    | jcc h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+    | label h => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+    | jmp h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+    | movNV h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
+    | frameExit h _ _ => rw [h] at e; cases e; rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
   rcases Nat.lt_or_ge (j + 1) pcs.length with h | h
   · exact key (steps j h) ho
   · have e : pcs[j] = last := by
@@ -92,7 +94,7 @@ theorem no_call_prop {s : MachEv.State World} (h : OnProp P s) {op : beamc_core.
       exact Option.some.inj hl
     rw [e, hret] at ho
     cases ho
-    rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h
+    rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
 
 /-- **A call the run comes to is a producer's**: it has a step there. -/
 theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} (hin : InLen τ.len i)
@@ -104,26 +106,27 @@ theorem stepAt_call (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i : Nat} 
     have e : ca.op = op := Option.some.inj ((call_opAt ca hfn hp).symm.trans hop)
     rcases goto_op ca hr with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;>
       (have h' := h.symm.trans e
-       rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h'.trans h)
+       rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.trans h)
   · refine ⟨hlt, ci, hs, j, ca, hj, hC, hp, fun l hl => ?_⟩
     have e : ca.op = op := Option.some.inj ((call_opAt ca hfn hp.symm).symm.trans hop)
     have h' := hl.symm.trans e
-    rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h'.trans h
+    rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.trans h
   · exfalso
     rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;>
       (have h' := Option.some.inj (h.symm.trans hop)
-       rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h'.trans h)
+       rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.trans h)
   · exact absurd hop (no_call_prop h hc)
   · obtain ⟨op', ho, hl⟩ := stub h
     obtain rfl := Option.some.inj (ho.symm.trans hop)
-    rcases hc with ⟨f, n, h⟩ | ⟨n, h⟩
+    rcases hc with ⟨f, n, h⟩ | ⟨n, h⟩ | ⟨n, h⟩
     · exact absurd h (hl.2.1 f n)
+    · rcases hl.2.2.2.2.2 _ _ h with h | h <;> cases h
     · rcases hl.2.2.2.2.2 _ _ h with h | h <;> cases h
   · obtain ⟨-, op', ho, h⟩ := window_op hP hin h
     obtain rfl := Option.some.inj (ho.symm.trans hop)
     rcases h with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, h⟩ <;>
       (have h' := h
-       rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ <;> cases h'.symm.trans h)
+       rcases hc with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> cases h'.symm.trans h)
 
 /-- **Where the machine is in a function with a runtime call that may raise, every frame is at its propagation site**
 (`RaiseSite.callers`; `RtcallClause`'s, for a direct builtin and a resolver). The call is anywhere in the

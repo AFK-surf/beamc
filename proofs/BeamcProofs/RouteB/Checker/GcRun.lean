@@ -382,12 +382,13 @@ theorem inline_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : St
       obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
         -, -, -, -, -, -, -, -, _, -, -, -, -, _, -, -, -, ho⟩ := BeamcProofs.RouteB.E2.one_op_bifCmp e
       cases ho
-  have nres : ¬ CutWhole.ResolverCallee cal := by rcases hq with rfl | rfl | rfl <;> (rintro (h | h) <;> cases h)
+  have nres : ¬ CutWhole.ResolverCallee cal := by
+    rcases hq with rfl | rfl | rfl <;> (rintro (h | h | h) <;> cases h)
   obtain ⟨i, tr, h1, h2, h3, h4, h5, h6, -⟩ := row_run S r hg hop he run tpc sT.call hcal nres
   exact ⟨cal, i, tr, h1, h2, h3, h4, hcal, nres, h5, by rw [htbl]; rcases hq with rfl | rfl | rfl <;> rfl,
     fun m => by rw [htbl]; rcases hq with rfl | rfl | rfl <;> rfl,
     fun m => noBuf S cal m (by rcases hq with rfl | rfl | rfl <;> nofun) (fun h => nres (.inl h))
-      (fun h => nres (.inr h)), h6, op⟩
+      (fun h => nres (.inr (.inl h))), h6, op⟩
 
 include S r hg G hop hr hpc hs hT hb hi hte fa2 sT hk in
 /-- **`StayTgt.gc` and `.mv` from the collection's site**, the entry words after the step those at the homes. -/

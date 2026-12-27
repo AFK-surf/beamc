@@ -45,7 +45,7 @@ variable {W : SegCalls} {ci : Usize} {steps : List SymStep} {c : Call W.mf W.sig
 
 theorem lead_notTail (h : LeadCall c) : ¬ TailRes W c := by
   rintro ⟨-, ho, -⟩
-  rcases ho with ⟨_, _, -, hop⟩ | ⟨_, hop⟩ <;>
+  rcases ho with ⟨_, _, -, hop⟩ | ⟨_, hop⟩ | ⟨_, hop⟩ <;>
     rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> (rw [hop] at h; cases h)
 
 /-- Its first step is no `End Edge`. -/

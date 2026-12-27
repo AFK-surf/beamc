@@ -509,7 +509,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.rt .Prim) := by
     simp [MachEv.AbiTable.calleeAt, hopP]
   obtain ⟨j, tr, hkj, hk', hinj, hsj, hcal', sat, hev⟩ := row_run S r hg hop he br A.pos A.call hcal
-    (by rintro (h | h) <;> cases h)
+    (by rintro (h | h | h) <;> cases h)
   have hk0 : k' = (k'.1, 0) := by rw [hk']
   have hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
@@ -622,7 +622,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     rw [← e', hz, hret] at hr
     exact absurd hr (by decide)
   have land : Landed R g k k' := landed_next r.B r.frames r.pc S.thunk F.table S.shared
-    (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by rintro (h | h) <;> cases h) next
+    (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by rintro (h | h | h) <;> cases h) next
     (fun j' _ h => by
       rintro ⟨cal, h1, -, h2, -⟩
       rw [h] at h1 h2
