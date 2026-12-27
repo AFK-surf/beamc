@@ -63537,12 +63537,12 @@ def certcheck_mach.path_check.tgt_event
     then
       let v15 ← alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Bool)) l.v
       let v16 ← alloc.vec.Vec.push v3 (st.epoch, v15)
+      let v17 ← alloc.vec.Vec.push v10 st1.epoch
       let b1 ← certcheck_mach.barrier_collects op
       if b1
       then
         let s6 := alloc.vec.Vec.deref st1.unboxed
         let l1 ← certcheck_mach.path_check.filter_lits ar2 l st1.epoch s6
-        let v17 ← alloc.vec.Vec.push v10 st1.epoch
         let s7 := alloc.vec.Vec.deref prev
         let s8 := alloc.vec.Vec.deref res
         let now ← certcheck_mach.path_check.boundary_alive ar2 st1 s7 s8
@@ -63581,8 +63581,8 @@ def certcheck_mach.path_check.tgt_event
       else
         let now ← alloc.vec.CloneVec.clone core.clone.CloneU32 prev
         let now1 ← certcheck_mach.path_check.tgt_event_loop2 res now 0#usize
-        let v17 ← alloc.vec.Vec.push v11 (st1.epoch, now1)
-        let v18 ←
+        let v18 ← alloc.vec.Vec.push v11 (st1.epoch, now1)
+        let v19 ←
           alloc.vec.Vec.push v4
             ({ step, op, imm, args, results := res, epoch := st.epoch } :
             certcheck_mach.path_check.Bar)
@@ -63593,7 +63593,7 @@ def certcheck_mach.path_check.tgt_event
             lits := l,
             lit_at := v2,
             lits_ep := v16,
-            bars := v18,
+            bars := v19,
             next_bar := i1,
             next_pair := i2,
             next_dec := i3,
@@ -63607,8 +63607,8 @@ def certcheck_mach.path_check.tgt_event
             bar_res := v7,
             decided := v8,
             term_res := v9,
-            gc_epochs := v10,
-            alive := v17,
+            gc_epochs := v17,
+            alive := v18,
             moved := v12,
             past := v13,
             seed := v14

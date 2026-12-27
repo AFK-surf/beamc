@@ -110,13 +110,13 @@ theorem barParts_of {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MS
   · subst hb
     peel_bind h
     peel_bind h
+    peel_bind h
     peel_bind h as b1
     obtain ⟨rfl, rfl, rfl⟩ : ar3 = ar2 ∧ st1 = st2 ∧ cur1 = cur2 := by
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · peel_bind h
-        peel_bind h
         peel_bind h
         peel_bind h
         peel_bind h
@@ -252,12 +252,12 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
     dsimp only at hb3 hr6
     peel_bind h
     peel_bind h
+    peel_bind h
     peel_bind h as b1
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h
-      peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h as v11 with hpush

@@ -300,12 +300,12 @@ theorem tgt_event_cursor {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verif
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h
       peel_bind h
+      peel_bind h
       peel_bind h as b1
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · peel_bind h as l1
-        peel_bind h as v11
         peel_bind h as now
         peel_bind h as v12
         peel_bind h as v13

@@ -354,6 +354,7 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
             certcheck_mach.MState × certcheck_mach.path_check.P × certcheck_mach.Cursor) = rr at h
       peel_bind h
       peel_bind h
+      peel_bind h
       peel_bind h as b1
       have fin : ar2 = ar3 → Grow (ar, st) (ar2, st2) := by
         intro e; subst e
@@ -363,7 +364,7 @@ theorem tgt_event_grow (bar : BarGrows) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Aren
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+      · peel_bind h; peel_bind h; peel_bind h; peel_bind h
         ok_inj h; subst h
         exact fin (Prod.mk.inj (Prod.mk.inj hr).2).1
       · peel_bind h; peel_bind h; peel_bind h; peel_bind h
