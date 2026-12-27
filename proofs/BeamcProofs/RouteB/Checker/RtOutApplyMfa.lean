@@ -496,7 +496,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       rw [if_neg ne]
       exact fullRepr_nil
   have named : n ≠ opt_verify.seg.NONE := by
-    rcases (cs.run.rowRoots g cl.pos.val _ hcal coll).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
+    rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
     · cases h.symm.trans hopP
     · cases h.symm.trans hopP
     · cases Option.some.inj (h.symm.trans hopP)

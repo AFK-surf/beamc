@@ -406,7 +406,7 @@ theorem callSiteOk_of {s : MachEv.State World} (st : RunStatic prog tbl dep) (tf
       | none => simp [hf] at h
       | some ops => exact ⟨ops, op, rfl, by simpa [hf] using h⟩
   obtain ⟨ops, op, hf, hop⟩ := hop
-  refine ⟨room, by omega, ?_, I.ctx, ?_, fun col => ⟨(st.rowRoots _ _ _ hc col).2,
+  refine ⟨room, by omega, ?_, I.ctx, ?_, fun col => ⟨(st.rowRoots _ _ _ hc (.inl col)).2,
     fun fr hfr => (I.calls fr hfr).2.1⟩⟩
   · refine callAlign_of st.cs hf hop hc al ?_
     by_cases hg : c = .grow
@@ -454,7 +454,7 @@ theorem guardRuns_of_walk (ro : RowsOf prog rows) {f : Nat} {s0 : MachEv.State W
       writes := fun _ os bs xs => stepWritesKeep_of_walk cs I J P w os bs xs
       tail := fun _ r => cs.run.tail _ _ r
       frames := fun _ => ⟨entrySlot prog dep t, I.chain,
-        fun c hc col => ⟨⟨(cs.run.rowRoots _ _ _ hc col).1, fun n e => by
+        fun c hc col => ⟨⟨(cs.run.rowRoots _ _ _ hc (.inl col)).1, fun n e => by
           obtain rfl := Option.some.inj (hc.symm.trans (callee_of_callRt e))
           rw [tf.bifCmp] at col; cases col⟩, (body_of_callee cs.run hc (by
           rintro rfl; rw [tf.grow] at col; cases col)).1⟩,
