@@ -478,17 +478,18 @@ private theorem pair_results_send_none {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f
   have := Result.ok_injective ho
   subst this
   peel_bind h as sb' with hsb'
-  obtain ⟨_, hsb_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb'
-  have hsb_eq' : sb' = sb := Option.some.inj ((by rw [hsb_eq] : f.blocks.val[bu.val]? = some sb').symm.trans hsb)
+  obtain ⟨hlt_b, hsb_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb'
+  have hsb_eq' : sb' = sb :=
+    Option.some.inj ((by rw [List.getElem?_eq_getElem hlt_b, ← hsb_eq] : f.blocks.val[bu.val]? = some sb').symm.trans hsb)
   subst sb'
   peel_bind h as row with hrow'
-  obtain ⟨_, hrow_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hrow'
+  obtain ⟨hlt_r, hrow_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hrow'
   have hrow_eq' : row = .Send a b c d :=
-    Option.some.inj ((by rw [hrow_eq] : sb.instrs.val[k.val]? = some row).symm.trans hins)
+    Option.some.inj ((by rw [List.getElem?_eq_getElem hlt_r, ← hrow_eq] : sb.instrs.val[k.val]? = some row).symm.trans hins)
   subst row
   peel_bind h as send with hsend
-  simp only [Result.ok.injEq] at hsend
-  subst hsend
+  have hsend' : send = true := (Result.ok_injective hsend).symm
+  subst send
   rw [if_pos rfl] at h
   ok_inj h; subst h; simp at hv
 
@@ -674,7 +675,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
     rtg_grow R gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   intro arS0 psS0 wS0 hs
-  obtain ⟨-, -, -, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
+  obtain ⟨-, -, ⟨-, pre2⟩, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, vin⟩, pend, eps, reach, safe⟩ |
     ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
@@ -736,6 +737,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
           obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ :=
             tgt_rest R ht_copy hy hs
           obtain ⟨nET, wET⟩ := walkRun_append_mstep runT hwS
+          have ct_copy := ct
           obtain ⟨_, _, crun⟩ := ct
           have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
               { step := 0#u32, choice := 0#u32 } tr := by
@@ -821,11 +823,15 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
                         obtain ⟨q, b, hq, hb, hqb, -⟩ := hp3.2 idx hidx
                         exact ⟨q, b, hq, hb, hqb⟩
                       · cases h'
+                | Raise _ _ =>
+                  intro idx hidx
+                  obtain ⟨q, b, hq, hb, hqb, -⟩ := (walk_count chPrev nbE c0 paired0 (.single stepLast) gu).2.2 idx hidx
+                  exact ⟨q, b, hq, hb, hqb⟩
                 | Bad eE => exact absurd rfl (nbE eE)
           have hbarZ_eq : psE.bars = psS0.bars :=
             congrArg (·.1) (walk_cursors chE nbE).log
           have hbS : psS0.bars.val[psT.bars.val.length]? = some bar := by
-            obtain ⟨_, resB, hbarB, hbarB', -⟩ := tgt_bar_pend R gcG ht_copy hs hpc hsg sf ct hi hte no2 pre2
+            obtain ⟨_, resB, hbarB, hbarB', -⟩ := tgt_bar_pend R gcG ht_copy hs hpc hsg sf ct_copy hi hte no2 pre2
             rw [hbarB'] at hbar'; obtain rfl := Option.some.inj hbar'; exact hbarB
           have hstep_eq : (psS0.bars.val[j']?).map (·.step) = some bar.step := by
             obtain ⟨q', b', hq', hb', hqb'⟩ := hpairE_inv j' hlt_j
@@ -860,14 +866,14 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
           | false =>
           obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, _, _, _, _, hbnS⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_barrier hrowS (fun e => by rw [e] at hq; omega)
-          have hpbS : ∃ key0 psp0 arp0 rr0 w1p0 psq0 arc0,
-              certcheck_mach.path_check.pair_barrier arp0 X.cert.paths.val[pi.val] psp0 key0 =
-                ok (some (rr0, psq0, w1p0), arc0) ∧ psp0.next_pair = psZ.next_pair := by
+          obtain ⟨_, _, _, _, _, _, _, hpb0, hpEq0⟩ :
+              ∃ key0 psp0 arp0 rr0 w1p0 psq0 arc0,
+                certcheck_mach.path_check.pair_barrier arp0 X.f X.cert.paths.val[pi.val] psp0 key0 w1p0 =
+                  ok (some (rr0, arc0, psq0, w1p0)) ∧ psp0.next_pair = psZ.next_pair := by
             rcases hbnS with ⟨_, key0, psp0, arp0, rr0, w1p0, psq0, arc0, _, hpb0, -⟩ |
               ⟨_, -, key0, psp0, arp0, rr0, w1p0, psq0, arc0, _, hpb0, -⟩
             · exact ⟨key0, psp0, arp0, rr0, w1p0, psq0, arc0, hpb0, rfl⟩
             · exact ⟨key0, psp0, arp0, rr0, w1p0, psq0, arc0, hpb0, rfl⟩
-          obtain ⟨_, _, _, _, _, _, _, hpb0, hpEq0⟩ := hpbS
           obtain ⟨barz, -, hpz, -⟩ := pair_barrier_pairs hpb0
           rw [hpEq0] at hpz
           rw [hj_z, hpz] at hp'
