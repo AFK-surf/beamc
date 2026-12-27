@@ -188,7 +188,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     intro L
     have := left_ahead hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := 0) h1 r') L
     omega
-  have after := fun (σ' σ0 : State World) sil0 => srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte fa2.2.2.1
+  have after := fun (σ' σ0 : State World) sil0 => srcPart_barrier_row (c := c) R gcG hA ht hpc hsg sf ct hi hte fa2.2.2.1
     (pw := pw) (npin := npin) hs S hnames (hpx := hpx) (σ' := σ') (σ0 := σ0) sil0 h1 h2 hstep hl
     hq hn at1 link vin pend
   have hleft := h2.left
