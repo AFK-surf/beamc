@@ -269,7 +269,9 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   obtain ⟨σ1, tr1, run, -, -, md, stop, safe, arms⟩ :=
     bar_pair R0 CutStepGlue.gcGrows H.path.2.1 H.tgt H.hpc hs H.iter H.event
       (fun e => absurd (e.symm.trans hopE) (by
-        unfold certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_TAIL_APPLY; decide)) H.body seenA H.facts
+        unfold certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_TAIL_APPLY; decide))
+      (fun e => absurd (e.symm.trans hopE) (by
+        unfold certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_TAIL_APPLY; decide)) H.body seenA H.facts
       H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := applyWord P.arch mabi σt)
       (fun coh e1 e2 => apply_words S.call.xr S.call.hoff hx (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
