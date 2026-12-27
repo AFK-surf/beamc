@@ -46,7 +46,7 @@ sources). The checked values are the builtin columns of `ADMITTED`
 An entry must also keep the exit signal its caller has fetched
 (`Runtime.ArrivalsOk.bifKeepsExit`, `SCOPE-LANDING-PENDING`): its code writes no `pending_exit`,
 sets no heap limit (`max_heap_size`; what a collection over one writes is not in
-`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 70 entries: the
+`Runtime.fetchedExit`), and does not fetch signals and then return. Checked for all 81 entries: the
 two of the fifth batch and those of the sixth to the twelfth where they are listed below,
 the other 18 at `main` `63289423c` (Front C and Fable 12-25, #2379), native build: the entry function of each, all non-test
 code that sets `Process.pending_exit` (`kill_with`, `stack_exhausted`, `Proc::exit`,
@@ -369,6 +369,14 @@ queue, writes `Process.pending_exit`, sets a heap limit or calls `fetch_signals`
 * `lists:keysearch/3` (`b_keysearch`): `{value, Tuple}` for what `b_keyfind` finds, else `false`; its yields are `b_keyfind`'s.
 Not admitted: `unicode:characters_to_list/2`: in UTF-16 and UTF-32 the rest it answers beside an error is nested in another way than OTP's.
 Evidence: the same three tests of `rt_calls`; `sfrows.erl` `bif_direct_rows11/0`; `oracle_world`.
+Thirteenth batch (pure tuple and map reads, term order comparisons, non-yielding map updates; lead 12-27).
+None yields, fetches signals, puts one in its caller's queue, writes `pending_exit` or sets a heap limit.
+All 10 that also have an `INLINE_BIFS` entry are routed through `CallBifDirect` in the certified build; `maps:take/2` is always direct.
+* `erlang:element/2` (`b_element`), `erlang:tuple_size/1` (`b_tuple_size`): pure tuple reads; `badarg` on wrong term or out-of-range index.
+* `erlang:map_size/1` (`b_map_size`), `erlang:map_get/2` (`b_map_get` -> `b_maps_get`), `erlang:is_map_key/2` (`b_is_map_key`), `maps:find/2` (`b_maps_find`): pure map reads; `{badmap, X}` or `{badkey, K}`.
+* `maps:put/3` (`b_maps_put`), `maps:take/2` (`b_maps_take`): allocate the new map (and result tuple for `take`) on the process heap (`map::put`, `map::take`); `{badmap, X}`; never yield.
+* `erlang:>=/2` (`b_ge`), `erlang:max/2` (`b_max`), `erlang:min/2` (`b_min`): term order comparison (`term::cmp`); never yield or allocate.
+Evidence: the same three tests of `rt_calls`; `sfrows.erl` `bif_direct_rows13/0`; `oracle_world`.
 Port family (family 11; lead ruling 12-17 12:08 (a), RC): **audited, not admitted.** `hello`'s OTP boot
 makes 13 port calls (hello88, measured 12-16): `erlang:open_port/2` ×2, `erts_internal:port_control/3`
 ×7, `erts_internal:port_command/3` ×1, `erlang:port_close/1` ×1, `erlang:port_set_data/2` ×1,
@@ -464,7 +472,11 @@ def f0Builtins : List (String × String × Nat) :=
     ("ets", "first", 1), ("ets", "next", 2), ("ets", "delete", 2), ("ets", "delete_object", 2), ("ets", "new", 2),
     ("erlang", "make_ref", 0),
     ("erlang", "rem", 2), ("erlang", "iolist_to_binary", 1), ("erlang", "integer_to_list", 2),
-    ("maps", "keys", 1), ("maps", "from_list", 1), ("lists", "keysearch", 3)]
+    ("maps", "keys", 1), ("maps", "from_list", 1), ("lists", "keysearch", 3),
+    ("erlang", "element", 2), ("erlang", "map_get", 2), ("erlang", ">=", 2),
+    ("maps", "find", 2), ("erlang", "is_map_key", 2), ("erlang", "map_size", 1),
+    ("maps", "put", 3), ("erlang", "tuple_size", 1), ("erlang", "max", 2),
+    ("erlang", "min", 2), ("maps", "take", 2)]
 
 /-- A pattern of an argument row (`ARG_ADMITTED`'s `ArgPat`). -/
 inductive F0ArgPat where

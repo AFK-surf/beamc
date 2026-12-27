@@ -21,7 +21,7 @@ main() ->
                                              nif_error_cases(), exit_cases(), error_cases(), throw_cases(), atom_to_list_cases(), exact_cases(), monotonic_time_cases(),
                                              table_cases(), alias_cases(), system_time_cases(),
                                              remove_cases(), insert_cases(), member_cases(), put_cases(), lookup_cases(), get_cases(),
-                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), yielding_cases(), more_yielding_cases(), head_cases(), self_cases(), text_and_map_cases(), term_cases(), key_cases(), table_making_cases(), make_ref_cases(), send_cases(), wait_cases()
+                                             whereis_cases(), dictionary_cases(), node_cases(), bitwise_cases(), yielding_cases(), more_yielding_cases(), head_cases(), self_cases(), text_and_map_cases(), term_cases(), key_cases(), table_making_cases(), make_ref_cases(), pure_tuple_map_cases(), send_cases(), wait_cases()
                                      end),
             receive {'DOWN', Ref, process, P, normal} -> erlang:display({'case', 'end'}) end;
         N -> erlang:display(before_halt), halt_case(list_to_integer(N))
@@ -128,7 +128,18 @@ s(integer_to_list, [X, Y]) -> R = erlang:integer_to_list(X, Y), id(R);
 s(keys, [X]) -> R = maps:keys(X), id(R);
 s(from_list, [X]) -> R = maps:from_list(X), id(R);
 s(keysearch, [X, Y, Z]) -> R = lists:keysearch(X, Y, Z), id(R);
-s({erlang, make_ref}, []) -> R = erlang:make_ref(), id(R).
+s({erlang, make_ref}, []) -> R = erlang:make_ref(), id(R);
+s({erlang, element}, [I, T]) -> R = erlang:element(I, T), id(R);
+s({erlang, tuple_size}, [T]) -> R = erlang:tuple_size(T), id(R);
+s({erlang, map_size}, [M]) -> R = erlang:map_size(M), id(R);
+s({erlang, map_get}, [K, M]) -> R = erlang:map_get(K, M), id(R);
+s({erlang, is_map_key}, [K, M]) -> R = erlang:is_map_key(K, M), id(R);
+s({maps, find}, [K, M]) -> R = maps:find(K, M), id(R);
+s({maps, put}, [K, V, M]) -> R = maps:put(K, V, M), id(R);
+s({maps, take}, [K, M]) -> R = maps:take(K, M), id(R);
+s({erlang, '>='}, [X, Y]) -> R = erlang:'>='(X, Y), id(R);
+s({erlang, max}, [X, Y]) -> R = erlang:max(X, Y), id(R);
+s({erlang, min}, [X, Y]) -> R = erlang:min(X, Y), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
 t(get_module_info, [M, I]) -> erlang:get_module_info(M, I);
@@ -198,7 +209,18 @@ t(integer_to_list, [X, Y]) -> erlang:integer_to_list(X, Y);
 t(keys, [X]) -> maps:keys(X);
 t(from_list, [X]) -> maps:from_list(X);
 t(keysearch, [X, Y, Z]) -> lists:keysearch(X, Y, Z);
-t({erlang, make_ref}, []) -> erlang:make_ref().
+t({erlang, make_ref}, []) -> erlang:make_ref();
+t({erlang, element}, [I, T]) -> erlang:element(I, T);
+t({erlang, tuple_size}, [T]) -> erlang:tuple_size(T);
+t({erlang, map_size}, [M]) -> erlang:map_size(M);
+t({erlang, map_get}, [K, M]) -> erlang:map_get(K, M);
+t({erlang, is_map_key}, [K, M]) -> erlang:is_map_key(K, M);
+t({maps, find}, [K, M]) -> maps:find(K, M);
+t({maps, put}, [K, V, M]) -> maps:put(K, V, M);
+t({maps, take}, [K, M]) -> maps:take(K, M);
+t({erlang, '>='}, [X, Y]) -> erlang:'>='(X, Y);
+t({erlang, max}, [X, Y]) -> erlang:max(X, Y);
+t({erlang, min}, [X, Y]) -> erlang:min(X, Y).
 
 %% `{r, Result}` or `{Class, Reason}`
 try_(F) -> try F() catch C:R -> {C, R} end.
@@ -973,6 +995,24 @@ gone(T, I) -> case ets:whereis(T) of undefined -> gone; _ -> receive after 10 ->
 make_ref_cases() ->
     M = {erlang, make_ref},
     [record({"erlang:make_ref/0", new_every_time, Form}, fun() -> Rs = [element(2, bif(M, [], Form)) || _ <- seq(1, 100)], {r, {[R || R <- Rs, not is_reference(R)], len(sort(Rs)), len([x || R <- Rs, R =:= hd(Rs)]), node(hd(Rs))}} end) || Form <- [s, t, a]].
+
+
+pure_tuple_map_cases() ->
+    M0 = #{a => 1, b => 2},
+    T0 = {x, y, z},
+    bifs("erlang:element/2", {erlang, element}, [{first, [1, T0]}, {third, [3, T0]}, {zero, [0, T0]}, {past_end, [4, T0]}, {non_tuple, [1, ok]}, {bad_idx, [a, T0]}]),
+    bifs("erlang:tuple_size/1", {erlang, tuple_size}, [{ok, [T0]}, {empty, [{}]}, {bad, [ok]}]),
+    bifs("erlang:map_size/1", {erlang, map_size}, [{ok, [M0]}, {empty, [#{}]}, {bad, [ok]}]),
+    bifs("erlang:map_get/2", {erlang, map_get}, [{hit, [a, M0]}, {miss, [z, M0]}, {bad, [a, ok]}]),
+    bifs("erlang:is_map_key/2", {erlang, is_map_key}, [{hit, [a, M0]}, {miss, [z, M0]}, {bad, [a, ok]}]),
+    bifs("maps:find/2", {maps, find}, [{hit, [a, M0]}, {miss, [z, M0]}, {bad, [a, ok]}]),
+    [record({"maps:put/3", new, Form}, fun() -> {r, M} = bif({maps, put}, [c, 3, M0], Form), {r, sort(maps:to_list(M))} end) || Form <- [s, t, a]],
+    [record({"maps:put/3", replace, Form}, fun() -> {r, M} = bif({maps, put}, [a, 9, M0], Form), {r, sort(maps:to_list(M))} end) || Form <- [s, t, a]],
+    bifs("maps:put/3", {maps, put}, [{bad, [a, 1, ok]}]),
+    bifs("maps:take/2", {maps, take}, [{hit, [a, M0]}, {miss, [z, M0]}, {bad, [a, ok]}]),
+    bifs("erlang:>=/2", {erlang, '>='}, [{eq, [2, 2]}, {lt, [1, 2]}, {gt, [3, 2]}, {float_int, [1.0, 1]}]),
+    bifs("erlang:max/2", {erlang, max}, [{num, [2, 3]}, {eq, [1, 1.0]}, {eq_rev, [1.0, 1]}]),
+    bifs("erlang:min/2", {erlang, min}, [{num, [2, 3]}, {eq, [1, 1.0]}, {eq_rev, [1.0, 1]}]).
 
 %% ---- send
 
