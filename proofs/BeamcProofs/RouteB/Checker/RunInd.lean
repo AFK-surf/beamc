@@ -63,12 +63,14 @@ structure IndStatic (prog : Prog) (tbl : AbiTable W) : Prop where
     r = 0#u8 ∧ ∃ j, k = j + 4 ∧ (∃ fr, prog.opAt g (j + 3) = some (.FrameExit fr)) ∧
       Resolver prog tbl g j
 
-/-- The resolvers' rows in the runtime table, and that an export's address is a function's x-entry. -/
+/-- The resolvers' rows in the runtime table, and that an export's address (`entries`) and every address the program
+names a function at (`codes`: the local fun `erlang:apply/2` unwraps to) is a function's x-entry. -/
 structure ResolverRows (prog : Prog) (tbl : AbiTable W) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   packed : (tbl.row (.thunk .applyMfaPacked)).sem = .applyMfa (.packed unpack) exportOf
   terms : (tbl.row (.rt .ApplyMfa)).sem = .applyMfa .terms exportOf
   entries : ∀ m f a w, exportOf m f a = some w → XEntry prog w
+  codes : ∀ w g, prog.funcAt w = some g → XEntry prog w
 
 /-- The resolver's answer: the builtin's return stub, `0` when it raised, or a function's x-entry. -/
 def Answer (prog : Prog) (s : MachEv.State W) : Prop :=
@@ -250,10 +252,11 @@ theorem IndInv.step {s s' : MachEv.State W} {tr : Trace} (st : RunStatic prog tb
           (∀ fr, op ≠ .FrameExit fr) → IndInv prog tbl s' := by
         intro src op hsem hop h2 h3 h4 j R
         have ans : Answer prog s' := by
-          rcases BeamcProofs.RouteB.E2.applyMfa_answer sat' hsem with h | h | ⟨m, g, a, h⟩
+          rcases BeamcProofs.RouteB.E2.applyMfa_answer sat' hsem with h | h | ⟨m, g, a, h⟩ | ⟨g, h⟩
           · exact .inl h
           · exact .inr (.inl h)
           · exact .inr (.inr (pr.entries m g a _ h))
+          · exact .inr (.inr (pr.codes _ g h))
         have hj : ∀ {k : Nat} {o : mach.MachOp}, s.m.pc = k → prog.opAt s'.func k = some o → op = o := by
           intro k o e h
           rw [fn, ← e, hop] at h

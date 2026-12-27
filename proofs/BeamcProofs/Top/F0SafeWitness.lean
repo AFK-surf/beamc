@@ -132,7 +132,7 @@ private theorem unwrap_atom2 (runtime : Runtime World) (E G a : Nat) (arg : Full
     (hap : runtime.isApply E G 2 = true) :
     ∃ exc, unwrapApply runtime E G [.atom a, arg] = .raise exc [] 1 ∨
       unwrapApply runtime E G [.atom a, arg] = .raise exc [] 0 := by
-  rw [unwrapApply]
+  rw [unwrapApply_eq]
   have hap' : runtime.isApply E G [FullVal.atom a, arg].length = true := hap
   simp only [hap', ↓reduceIte]
   repeat' (first | exact ⟨_, .inr rfl⟩ | (intro _ _ h; cases h) | split)

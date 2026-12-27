@@ -93,6 +93,7 @@ theorem guardRuns_of_static {mach : mach.PhysMachProgram} {final out : encode.Co
     (pio : ProgOfImage Arch.x86 obj literals bootRet P
       (abiTable (W := World) Arch.x86 reservedThunk unpackMfa exportOf))
     (entries : ∀ m f a w, exportOf m f a = some w → XEntry P w)
+    (codes : ∀ w g, P.funcAt w = some g → XEntry P w)
     (entry : f < mach.functions.val.length) (init : MachEv.Init Arch.x86 abiReal P f s0)
     (walk : ∀ dep fl,
       CodeStatic P (abiTable (W := World) Arch.x86 reservedThunk unpackMfa exportOf) dep fl →
@@ -108,8 +109,28 @@ theorem guardRuns_of_static {mach : mach.PhysMachProgram} {final out : encode.Co
   obtain ⟨dep, fl, cs⟩ := static
   exact guardRuns_of_walk
     (rowsOf_of_progOfImage pio (entryNoRow_of_layout (certified_layout_same _ _ _ _ hv) htext hsm agrees lt))
-    cs tblFacts_abiTable limFacts_abiTable (resolverRows_abiTable entries)
+    cs tblFacts_abiTable limFacts_abiTable (resolverRows_abiTable entries codes)
     (by rw [hfuncs, List.length_map]; exact entry) init (walk dep fl cs) landing
+
+/-- **Every address `instX86`'s program names a function at is an x-entry**, of a function with at most 256
+parameters (CUT-NPARAMS). -/
+theorem xentry_of_funcAt {mode : Std.U64} {raw : List (Slice Std.U8)}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} {img : Image} {bootRet : BitVec 64} {literals : ConstArea}
+    {bifOfKey : Nat → Option (Nat × Nat × Nat)} {addrOf : String → Option (BitVec 64)}
+    {out : encode.CompiledProgram} {w : encode.EncodeWitness} {steps : alloc.vec.Vec (alloc.vec.Vec Std.U32)}
+    (cs : CompileSpec mode raw .LinuxX86_64 witness extra st) (cert : certified mode = true)
+    (cut : cutSwitch mode = true) (v : BitVec 64) (g : Nat)
+    (hg : (instX86 st img out w steps bootRet literals bifOfKey addrOf).prog.funcAt v = some g) :
+    XEntry (instX86 st img out w steps bootRet literals bifOfKey addrOf).prog v := by
+  have lt := (x86FuncAt_some hg).1
+  refine ⟨g, hg, ?_, ?_⟩
+  · show g < (st.mach.functions.val.map (·.ops.val)).length
+    rw [List.length_map]
+    exact lt
+  · show ((st.mach.functions.val[g]?).map (·.nparams.val)).getD 0 ≤ 256
+    rw [List.getElem?_eq_getElem lt]
+    exact CutNparams.nparams_le_max_of_compileSpec cs cert cut g _ (List.getElem?_eq_getElem lt)
 
 /-- **Every export's address at `instX86` is the x-entry of a function** of the program, with at most 256 parameters. -/
 theorem xentries_inst {mode : Std.U64} {raw : List (Slice Std.U8)}
@@ -128,14 +149,7 @@ theorem xentries_inst {mode : Std.U64} {raw : List (Slice Std.U8)}
   simp only [instX86, Option.map_eq_some_iff] at h
   obtain ⟨e, he, rfl⟩ := h
   obtain ⟨g, hg⟩ := enc.exports m f a e he
-  have lt := (x86FuncAt_some hg).1
-  refine ⟨g, hg, ?_, ?_⟩
-  · show g < (st.mach.functions.val.map (·.ops.val)).length
-    rw [List.length_map]
-    exact lt
-  · show ((st.mach.functions.val[g]?).map (·.nparams.val)).getD 0 ≤ 256
-    rw [List.getElem?_eq_getElem lt]
-    exact CutNparams.nparams_le_max_of_compileSpec cs cert cut g _ (List.getElem?_eq_getElem lt)
+  exact xentry_of_funcAt cs cert cut _ g hg
 
 /-- **`GuardRuns` at `instX86`** of a CUT build: the first hop's guard along the runs the native hop is
 proved on, from a start at any function `f`. -/
@@ -158,6 +172,9 @@ theorem guardRuns_instX86 {mode : Std.U64} {raw : List (Slice Std.U8)}
       ((instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).tbl World))
     (entries : ∀ m f a v,
       (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).exportOf m f a = some v →
+        XEntry (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).prog v)
+    (codes : ∀ v g,
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).prog.funcAt v = some g →
         XEntry (instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).prog v)
     (entry : f < st.mach.functions.val.length)
     (init : MachEv.Init Arch.x86 abiReal
@@ -184,7 +201,7 @@ theorem guardRuns_instX86 {mode : Std.U64} {raw : List (Slice Std.U8)}
       ((instX86 st (Image.ofProgram final) out w steps bootRet literals bifOfKey dataAddr).tbl World)
       (objRows Arch.x86 obj) runtime s0 := by
   obtain ⟨fi, h⟩ := check_of_compileSpec cs cert cut
-  refine guardRuns_of_static ?_ rfl hv htext hsm agrees lt pio entries entry init
+  refine guardRuns_of_static ?_ rfl hv htext hsm agrees lt pio entries codes entry init
     walk landing
   exact CodeStaticCut.codeStatic_of_cut h rfl (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
     (XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length).1

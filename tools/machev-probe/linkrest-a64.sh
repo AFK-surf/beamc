@@ -67,7 +67,7 @@ entries() { # program, xcheck.py's options for it
   return $rc
 }
 aprobe() { # program, the record's name
-  APROBE_OUT="$out/$2.jsonl" APROBE_LAYOUT="$out/layout.json" APROBE_SM="$out/$1-sm.json" APROBE_DECODE_LIMIT=450000 \
+  APROBE_OUT="$out/$2.jsonl" APROBE_LAYOUT="$out/layout.json" APROBE_SM="$out/$1-sm.json" APROBE_GLOBALS="$out/$1-globals.json" APROBE_DECODE_LIMIT=450000 \
     timeout 1200 gdb -q -batch -x "$here/aprobe.py" --args "$out/$1.exe" > "$out/$2.gdb" 2>&1
 }
 tables() { # program: what the image has, its atoms and exports, its stack maps, its local funs

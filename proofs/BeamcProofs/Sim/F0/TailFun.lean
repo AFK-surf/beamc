@@ -670,7 +670,7 @@ theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
     rw [hfv] at branch
     cases target with
     | «local» m index arity =>
-      simp only at branch
+      simp only [resolveLocal] at branch
       by_cases har : arity = vals.length
       · rw [if_pos har] at branch
         have hfit := capsFit m index arity caps hfv har
