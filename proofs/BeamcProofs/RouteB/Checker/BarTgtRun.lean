@@ -799,7 +799,8 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     (by have := ret.2.1; omega) hin trav.1 S.ret.row.collects cb (.inl ⟨v, hv⟩) resTy (by
       intro ⟨hopB, _⟩
       obtain ⟨est, -⟩ := barrier_at H.iter
-      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter (by rwa [est]) hk
+      have ha' : (P.X g).segs.val[ci.val].steps.val[step.val]? = some a := by rw [est]; exact ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hk
       rw [← eop] at hopB
       have : mach_verify.segprod.B_CALL_DIRECT ≠ certcheck_mach.path_check.B_PRIM := by
         unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
