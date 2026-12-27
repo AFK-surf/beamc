@@ -93821,6 +93821,313 @@ def mach.omit_safepoints
     let ops1 ← mach.omit_safepoints_loop2 ops remap2 0#usize
     ok (ops1, safepoints2)
 
+/-- [beamc_core::mach::label_at_op]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.label_at_op
+  (ops : Slice mach.MachOp) («at» : Std.Usize) : Result Std.U32 := do
+  let i := Slice.len ops
+  if «at» < i
+  then
+    let mo ← Slice.index_usize ops «at»
+    match mo with
+    | mach.MachOp.Label l => ok l
+    | mach.MachOp.MovRR _ _ => ok core.num.U32.MAX
+    | mach.MachOp.MovRI _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Load _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Store _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Lea _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.AluRR _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.AluRI _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.MulOvf _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Shift _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.CmpRR _ _ => ok core.num.U32.MAX
+    | mach.MachOp.CmpRI _ _ => ok core.num.U32.MAX
+    | mach.MachOp.SetCC _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Jmp _ => ok core.num.U32.MAX
+    | mach.MachOp.Jcc _ _ => ok core.num.U32.MAX
+    | mach.MachOp.DivRem _ => ok core.num.U32.MAX
+    | mach.MachOp.CallFunc _ _ => ok core.num.U32.MAX
+    | mach.MachOp.CallRt _ _ => ok core.num.U32.MAX
+    | mach.MachOp.TailJmpFunc _ => ok core.num.U32.MAX
+    | mach.MachOp.GrowStack _ => ok core.num.U32.MAX
+    | mach.MachOp.FrameEnter _ => ok core.num.U32.MAX
+    | mach.MachOp.FrameExit _ => ok core.num.U32.MAX
+    | mach.MachOp.Ret => ok core.num.U32.MAX
+    | mach.MachOp.Trap => ok core.num.U32.MAX
+    | mach.MachOp.LeaSym _ _ => ok core.num.U32.MAX
+    | mach.MachOp.PrimDesc _ _ => ok core.num.U32.MAX
+    | mach.MachOp.CallInd _ _ => ok core.num.U32.MAX
+    | mach.MachOp.TailJmpInd _ => ok core.num.U32.MAX
+    | mach.MachOp.LoadIdx _ _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Bswap _ _ => ok core.num.U32.MAX
+    | mach.MachOp.RorRI _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatBin _ _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatSqrt _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatNeg _ _ => ok core.num.U32.MAX
+    | mach.MachOp.IntToFloat _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatToInt _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatCmp _ _ => ok core.num.U32.MAX
+  else ok core.num.U32.MAX
+
+/-- [beamc_core::mach::turned_check]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop_body]
+def mach.turned_check_loop.body
+  (ops : Slice mach.MachOp) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i1 := Slice.len ops
+  if i < i1
+  then
+    let i2 ← mach.label_at_op ops i
+    if i2 != core.num.U32.MAX
+    then let i3 ← i + 1#usize
+         ok (cont i3)
+    else ok (done i)
+  else ok (done i)
+
+/-- [beamc_core::mach::turned_check]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop]
+def mach.turned_check_loop
+  (ops : Slice mach.MachOp) (i : Std.Usize) : Result Std.Usize := do
+  loop
+    (fun i1 => mach.turned_check_loop.body ops i1)
+    i
+
+/-- [beamc_core::mach::turned_check]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.turned_check
+  (ops : Slice mach.MachOp) («at» : Std.Usize) (ret : Std.U8) :
+  Result Std.U32
+  := do
+  if «at» = 0#usize
+  then ok core.num.U32.MAX
+  else
+    let i ← «at» - 1#usize
+    let mo ← Slice.index_usize ops i
+    let mo1 ← Slice.index_usize ops «at»
+    match mo with
+    | mach.MachOp.Label _ => ok core.num.U32.MAX
+    | mach.MachOp.MovRR _ _ => ok core.num.U32.MAX
+    | mach.MachOp.MovRI _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Load _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Store _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Lea _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.AluRR _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.AluRI _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.MulOvf _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Shift _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.CmpRR _ _ => ok core.num.U32.MAX
+    | mach.MachOp.CmpRI _ imm =>
+      match mo1 with
+      | mach.MachOp.Label _ => ok core.num.U32.MAX
+      | mach.MachOp.MovRR _ _ => ok core.num.U32.MAX
+      | mach.MachOp.MovRI _ _ => ok core.num.U32.MAX
+      | mach.MachOp.Load _ _ _ => ok core.num.U32.MAX
+      | mach.MachOp.Store _ _ _ => ok core.num.U32.MAX
+      | mach.MachOp.Lea _ _ _ => ok core.num.U32.MAX
+      | mach.MachOp.AluRR _ _ _ => ok core.num.U32.MAX
+      | mach.MachOp.AluRI _ _ _ => ok core.num.U32.MAX
+      | mach.MachOp.MulOvf _ _ => ok core.num.U32.MAX
+      | mach.MachOp.Shift _ _ _ => ok core.num.U32.MAX
+      | mach.MachOp.CmpRR _ _ => ok core.num.U32.MAX
+      | mach.MachOp.CmpRI _ _ => ok core.num.U32.MAX
+      | mach.MachOp.SetCC _ _ => ok core.num.U32.MAX
+      | mach.MachOp.Jmp _ => ok core.num.U32.MAX
+      | mach.MachOp.Jcc c label =>
+        match c with
+        | mach.Cond.Eq => ok core.num.U32.MAX
+        | mach.Cond.Ne =>
+          let i1 ← lift (UScalar.hcast .I32 beamc_core.abi.TERM_THE_NON_VALUE)
+          if imm = i1
+          then
+            let i2 ← «at» + 1#usize
+            let i3 ← mach.turned_check_loop ops i2
+            let i4 := Slice.len ops
+            if i3 < i4
+            then
+              let mo2 ← Slice.index_usize ops i3
+              match mo2 with
+              | mach.MachOp.Label _ => ok core.num.U32.MAX
+              | mach.MachOp.MovRR _ _ => ok core.num.U32.MAX
+              | mach.MachOp.MovRI dst imm1 =>
+                if dst = ret
+                then
+                  if imm1 = beamc_core.abi.TERM_THE_NON_VALUE
+                  then ok label
+                  else ok core.num.U32.MAX
+                else ok core.num.U32.MAX
+              | mach.MachOp.Load _ _ _ => ok core.num.U32.MAX
+              | mach.MachOp.Store _ _ _ => ok core.num.U32.MAX
+              | mach.MachOp.Lea _ _ _ => ok core.num.U32.MAX
+              | mach.MachOp.AluRR _ _ _ => ok core.num.U32.MAX
+              | mach.MachOp.AluRI _ _ _ => ok core.num.U32.MAX
+              | mach.MachOp.MulOvf _ _ => ok core.num.U32.MAX
+              | mach.MachOp.Shift _ _ _ => ok core.num.U32.MAX
+              | mach.MachOp.CmpRR _ _ => ok core.num.U32.MAX
+              | mach.MachOp.CmpRI _ _ => ok core.num.U32.MAX
+              | mach.MachOp.SetCC _ _ => ok core.num.U32.MAX
+              | mach.MachOp.Jmp _ => ok core.num.U32.MAX
+              | mach.MachOp.Jcc _ _ => ok core.num.U32.MAX
+              | mach.MachOp.DivRem _ => ok core.num.U32.MAX
+              | mach.MachOp.CallFunc _ _ => ok core.num.U32.MAX
+              | mach.MachOp.CallRt _ _ => ok core.num.U32.MAX
+              | mach.MachOp.TailJmpFunc _ => ok core.num.U32.MAX
+              | mach.MachOp.GrowStack _ => ok core.num.U32.MAX
+              | mach.MachOp.FrameEnter _ => ok core.num.U32.MAX
+              | mach.MachOp.FrameExit _ => ok core.num.U32.MAX
+              | mach.MachOp.Ret => ok core.num.U32.MAX
+              | mach.MachOp.Trap => ok core.num.U32.MAX
+              | mach.MachOp.LeaSym _ _ => ok core.num.U32.MAX
+              | mach.MachOp.PrimDesc _ _ => ok core.num.U32.MAX
+              | mach.MachOp.CallInd _ _ => ok core.num.U32.MAX
+              | mach.MachOp.TailJmpInd _ => ok core.num.U32.MAX
+              | mach.MachOp.LoadIdx _ _ _ _ => ok core.num.U32.MAX
+              | mach.MachOp.Bswap _ _ => ok core.num.U32.MAX
+              | mach.MachOp.RorRI _ _ => ok core.num.U32.MAX
+              | mach.MachOp.FloatBin _ _ _ _ => ok core.num.U32.MAX
+              | mach.MachOp.FloatSqrt _ _ => ok core.num.U32.MAX
+              | mach.MachOp.FloatNeg _ _ => ok core.num.U32.MAX
+              | mach.MachOp.IntToFloat _ _ => ok core.num.U32.MAX
+              | mach.MachOp.FloatToInt _ _ => ok core.num.U32.MAX
+              | mach.MachOp.FloatCmp _ _ => ok core.num.U32.MAX
+            else ok core.num.U32.MAX
+          else ok core.num.U32.MAX
+        | mach.Cond.Lt => ok core.num.U32.MAX
+        | mach.Cond.Le => ok core.num.U32.MAX
+        | mach.Cond.Gt => ok core.num.U32.MAX
+        | mach.Cond.Ge => ok core.num.U32.MAX
+        | mach.Cond.Ult => ok core.num.U32.MAX
+        | mach.Cond.Ule => ok core.num.U32.MAX
+        | mach.Cond.Ugt => ok core.num.U32.MAX
+        | mach.Cond.Uge => ok core.num.U32.MAX
+        | mach.Cond.Ovf => ok core.num.U32.MAX
+        | mach.Cond.NoOvf => ok core.num.U32.MAX
+        | mach.Cond.MulOvf => ok core.num.U32.MAX
+        | mach.Cond.Unord => ok core.num.U32.MAX
+        | mach.Cond.Ord => ok core.num.U32.MAX
+      | mach.MachOp.DivRem _ => ok core.num.U32.MAX
+      | mach.MachOp.CallFunc _ _ => ok core.num.U32.MAX
+      | mach.MachOp.CallRt _ _ => ok core.num.U32.MAX
+      | mach.MachOp.TailJmpFunc _ => ok core.num.U32.MAX
+      | mach.MachOp.GrowStack _ => ok core.num.U32.MAX
+      | mach.MachOp.FrameEnter _ => ok core.num.U32.MAX
+      | mach.MachOp.FrameExit _ => ok core.num.U32.MAX
+      | mach.MachOp.Ret => ok core.num.U32.MAX
+      | mach.MachOp.Trap => ok core.num.U32.MAX
+      | mach.MachOp.LeaSym _ _ => ok core.num.U32.MAX
+      | mach.MachOp.PrimDesc _ _ => ok core.num.U32.MAX
+      | mach.MachOp.CallInd _ _ => ok core.num.U32.MAX
+      | mach.MachOp.TailJmpInd _ => ok core.num.U32.MAX
+      | mach.MachOp.LoadIdx _ _ _ _ => ok core.num.U32.MAX
+      | mach.MachOp.Bswap _ _ => ok core.num.U32.MAX
+      | mach.MachOp.RorRI _ _ => ok core.num.U32.MAX
+      | mach.MachOp.FloatBin _ _ _ _ => ok core.num.U32.MAX
+      | mach.MachOp.FloatSqrt _ _ => ok core.num.U32.MAX
+      | mach.MachOp.FloatNeg _ _ => ok core.num.U32.MAX
+      | mach.MachOp.IntToFloat _ _ => ok core.num.U32.MAX
+      | mach.MachOp.FloatToInt _ _ => ok core.num.U32.MAX
+      | mach.MachOp.FloatCmp _ _ => ok core.num.U32.MAX
+    | mach.MachOp.SetCC _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Jmp _ => ok core.num.U32.MAX
+    | mach.MachOp.Jcc _ _ => ok core.num.U32.MAX
+    | mach.MachOp.DivRem _ => ok core.num.U32.MAX
+    | mach.MachOp.CallFunc _ _ => ok core.num.U32.MAX
+    | mach.MachOp.CallRt _ _ => ok core.num.U32.MAX
+    | mach.MachOp.TailJmpFunc _ => ok core.num.U32.MAX
+    | mach.MachOp.GrowStack _ => ok core.num.U32.MAX
+    | mach.MachOp.FrameEnter _ => ok core.num.U32.MAX
+    | mach.MachOp.FrameExit _ => ok core.num.U32.MAX
+    | mach.MachOp.Ret => ok core.num.U32.MAX
+    | mach.MachOp.Trap => ok core.num.U32.MAX
+    | mach.MachOp.LeaSym _ _ => ok core.num.U32.MAX
+    | mach.MachOp.PrimDesc _ _ => ok core.num.U32.MAX
+    | mach.MachOp.CallInd _ _ => ok core.num.U32.MAX
+    | mach.MachOp.TailJmpInd _ => ok core.num.U32.MAX
+    | mach.MachOp.LoadIdx _ _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.Bswap _ _ => ok core.num.U32.MAX
+    | mach.MachOp.RorRI _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatBin _ _ _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatSqrt _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatNeg _ _ => ok core.num.U32.MAX
+    | mach.MachOp.IntToFloat _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatToInt _ _ => ok core.num.U32.MAX
+    | mach.MachOp.FloatCmp _ _ => ok core.num.U32.MAX
+
+/-- [beamc_core::mach::direct_checks]: loop body 0:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop_body]
+def mach.direct_checks_loop.body
+  (ops : alloc.vec.Vec mach.MachOp) (ret : Std.U8) (next_label : Std.U32)
+  (out : alloc.vec.Vec mach.MachOp) (i : Std.Usize) :
+  Result (ControlFlow (Std.U32 × (alloc.vec.Vec mach.MachOp) × Std.Usize)
+    ((alloc.vec.Vec mach.MachOp) × Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len ops
+  if i < i1
+  then
+    let s := alloc.vec.Vec.deref ops
+    let past ← mach.turned_check s i ret
+    let (next_label1, out1) ←
+      if past = core.num.U32.MAX
+      then
+        do
+        let mo ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            mach.MachOp) ops i
+        let mo1 ← mach.MachOp.Insts.CoreCloneClone.clone mo
+        let out2 ← alloc.vec.Vec.push out mo1
+        ok (next_label, out2)
+      else
+        do
+        let s1 := alloc.vec.Vec.deref ops
+        let i2 ← i + 1#usize
+        let block ← mach.label_at_op s1 i2
+        let «to» ←
+          if block = core.num.U32.MAX
+          then ok next_label
+          else ok block
+        let out2 ←
+          alloc.vec.Vec.push out (mach.MachOp.Jcc mach.Cond.Eq «to»)
+        let out3 ← alloc.vec.Vec.push out2 (mach.MachOp.Jmp past)
+        if block = core.num.U32.MAX
+        then
+          let out4 ← alloc.vec.Vec.push out3 (mach.MachOp.Label «to»)
+          let next_label2 ← next_label + 1#u32
+          ok (next_label2, out4)
+        else ok (next_label, out3)
+    let i2 ← i + 1#usize
+    ok (cont (next_label1, out1, i2))
+  else ok (done (out, next_label))
+
+/-- [beamc_core::mach::direct_checks]: loop 0:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+@[rust_loop]
+def mach.direct_checks_loop
+  (ops : alloc.vec.Vec mach.MachOp) (next_label : Std.U32) (ret : Std.U8)
+  (out : alloc.vec.Vec mach.MachOp) (i : Std.Usize) :
+  Result ((alloc.vec.Vec mach.MachOp) × Std.U32)
+  := do
+  loop
+    (fun (next_label1, out1, i1) => mach.direct_checks_loop.body ops ret
+      next_label1 out1 i1)
+    (next_label, out, i)
+
+/-- [beamc_core::mach::direct_checks]:
+    Source: 'crates/beamc-core/src/mach.rs' -/
+def mach.direct_checks
+  (ops : alloc.vec.Vec mach.MachOp) (enabled : Bool) (next_label : Std.U32)
+  (ret : Std.U8) :
+  Result ((alloc.vec.Vec mach.MachOp) × Std.U32)
+  := do
+  if enabled
+  then
+    let i := alloc.vec.Vec.len ops
+    let out := alloc.vec.Vec.with_capacity mach.MachOp i
+    mach.direct_checks_loop ops next_label ret out 0#usize
+  else ok (ops, next_label)
+
 /-- [beamc_core::mach::append_propagation]:
     Source: 'crates/beamc-core/src/mach.rs' -/
 def mach.append_propagation
@@ -95265,11 +95572,12 @@ def mach.select_function_mode
                 lift (alloc.vec.Vec.deref_mut s11.jump_tables)
               let (ops1, s23, i8) ←
                 mach.peephole.run s21 s22 s11.next_label ri target
-              let ops2 ← mach.target_barriers target ops1
-              let i9 := alloc.vec.Vec.len low.ssa.param_types
-              let i10 ← lift (UScalar.cast .U32 i9)
-              let i11 := alloc.vec.Vec.len low.ssa.ret_types
-              let i12 ← lift (UScalar.cast .U32 i11)
+              let (ops2, i9) ← mach.direct_checks ops1 no_tables i8 i7
+              let ops3 ← mach.target_barriers target ops2
+              let i10 := alloc.vec.Vec.len low.ssa.param_types
+              let i11 ← lift (UScalar.cast .U32 i10)
+              let i12 := alloc.vec.Vec.len low.ssa.ret_types
+              let i13 ← lift (UScalar.cast .U32 i12)
               let v1 := deref_mut_back1 s23
               ok (core.result.Result.Ok
                 {
@@ -95277,12 +95585,12 @@ def mach.select_function_mode
                   mod_atom := low.ssa.mod_atom,
                   fun_atom := low.ssa.fun_atom,
                   arity := low.ssa.arity,
-                  nparams := i10,
-                  nrets := i12,
+                  nparams := i11,
+                  nrets := i13,
                   frame_size := frame1,
                   saved_csr_mask,
-                  num_labels := i8,
-                  ops := ops2,
+                  num_labels := i9,
+                  ops := ops3,
                   jump_tables := v1,
                   safepoints := val3,
                   regalloc := wit1,

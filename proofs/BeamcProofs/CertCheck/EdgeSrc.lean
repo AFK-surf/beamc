@@ -546,8 +546,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     (wf : WfTyped sigs X.f) (sig : sigs.params X.f.id = some X.f.param_types.val) :
     ∃ Es σ1 tr, SrcAtEdge X vn arE { psE with env := v16 } t N Es σs σ1 tr ∧ EdgeRun X pi σs σ1 tr := by
   have nb : ∀ e, certcheck_mach.path_check.SrcOut.Edge t a ≠ .Bad e := fun _ h => by cases h
-  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
+  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
+    hnames, ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
   swap
   · exact absurd hleft (srcPart_noLeft nl hs)
   have S := stat Es envT hlit hnames
@@ -559,7 +559,15 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   obtain ⟨linkE, vinE⟩ := ValLinkV.grow
     (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin link
   have bind := bind_of_loop4 hsb hlen h4
-  rcases sy with sy | ov
+  -- a source ahead of the machine's is at a row of a path with source blocks (`Lag`)
+  obtain ⟨sil0, lag⟩ := sil
+  have sy : (SrcRows X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
+      ((X.cert.cut.paths.val[pi.val]).f_blocks.val = [] → σs = σp)) ∨
+      (SrcOver X pi arS0 psS0 wS0 b k arS psS ∧ σs = σp) := by
+    rcases lag with e | ⟨rows, ne, -⟩
+    · exact sy.imp (fun h => ⟨h, fun _ => e.symm⟩) fun h => ⟨h, e.symm⟩
+    · exact .inl ⟨rows, fun h => absurd h (ne hpc)⟩
+  rcases sy with ⟨sy, stays⟩ | ⟨ov, rfl⟩
   swap
   · -- a raise left the path's last block: the source is in the edge's block already, which binds no parameter
     obtain ⟨t', a', he, ha, hr, har, hps, hb, hk⟩ := src_over_end ov hwalk nb
@@ -585,6 +593,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       fun _ => .inl ⟨.inr hr, rfl, rfl⟩⟩
   by_cases hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val = []
   · -- no source block: the source stays at the start cut's block
+    obtain rfl := stays hne
     obtain ⟨⟨hc, hct⟩, hbp, rfl⟩ := src_walk_empty_edge hwalk hne
     obtain ⟨_, _, ⟨-, rfl, rfl, rfl, rfl⟩ | ⟨_, _, _, _, bi, -, hbk, -⟩⟩ := sy
     swap
@@ -612,7 +621,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   rcases h with hsil | ⟨bu, sb', z', ps', n, arm, args, hbu, hterm, hsil, hst, hps⟩
   · -- an edge inside the function
     obtain ⟨b1, k1, st1, hsil, hed⟩ := hsil _ bind
-    obtain ⟨σ0, tr0, run0, er0, at0', pk0⟩ := sil_quiet S hsil σs at0
+    obtain ⟨σ0, tr0, run0, er0, at0', pk0⟩ := sil_quiet S hsil σp at0
+    obtain ⟨tr0, run0, er0, pk0⟩ := sil0.andThen run0 er0 pk0
     obtain ⟨σ1, tr1, run1, er1, at1, pk1⟩ := silEdge_quiet S hed σ0 at0'
     have run := run1.after run0
     exact ⟨Es, σ1, tr0 ++ tr1,
@@ -629,7 +639,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       fun _ => .inr ⟨hne, nr, run⟩⟩
   · -- the direct tail call to the function itself
     simp only at hsil hst hps
-    obtain ⟨σ1, tr, run, er, at1, pk⟩ := sil_quiet S hsil σs at0
+    obtain ⟨σ1, tr, run, er, at1, pk⟩ := sil_quiet S hsil σp at0
+    obtain ⟨tr, run, er, pk⟩ := sil0.andThen run er pk
     obtain ⟨blk0, values, -, ht0, rfl, h0, he0, hla, hvl, hden, hstep, er1, md1, pc1, params, -, -, reach1⟩ :=
       src_term_selfTail X.runtime X.code X.names (S.rows _ (List.getElem?_eq_some_iff.mp hbu).1) hbu hterm hst
         ⟨at1.md, at1.pc⟩ at1.env at1.ok.2.1.1 bdE S.uniq S.pterm at1.reach at1.safe S.dsafe hentry callee wf sig S.raw

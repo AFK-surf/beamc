@@ -46,7 +46,7 @@ structure SavedUp (slots : List (U32 × I64)) (P : MachEv.Prog) (s : MachEv.Stat
 
 /-- **Where `csr_homes_ok` accepted at a path's end the homes hold the entry words.** The check reads its arena `arF`,
 the machine's slots are the table's in the src walk's first one, `arS0`: the two valuations agree there. -/
-theorem homes_end {X : CutCtx World} {Es : Env} {hv : HeapView} {ma : Nat → Option Memory}
+theorem homes_end {X : CutCtx World} {Es : Env} {hv : HeapView} {ma : Openings}
     {npin : Nat → Option (BitVec 64)} {eC : Nat → BitVec 64} {st4 : certcheck_mach.MState}
     {arS0 arF : BeamcCore.Opt.ssa_sym.sym.Arena} {psE : certcheck_mach.path_check.P} {E : WEnv} {ρ : Nat → BitVec 64}
     {pin : EntryPin} {P : MachEv.Prog} {s : MachEv.State World} {slots : List (U32 × I64)}

@@ -245,8 +245,7 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
             rw [mod_r10 row]
             have all : ∀ g < 5, linkR.modAtom g = 31 := by decide
             exact all g (by rw [← funcs_len]; exact hg)
-          lit := fun _ _ h => by cases h
-          noArith := noArith_of_calls (A.calls g hg) }
+          lit := fun _ _ h => by cases h }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
@@ -305,7 +304,7 @@ theorem owes_of_data {k : Usize}
   exact CutFollowedProg.owes_of (rd := runData linkR) h linked_r10 A (CutCallers.ulensOf_ok linkR) S.prog
     atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h) S.prims
-    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h <;> simp [h])
+    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes_r10 A g hg).raw) s0 σ0 b
     (runtimeR_apart σ0.process.pid)
 

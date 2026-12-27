@@ -4,8 +4,7 @@ import BeamcProofs.RouteB.E2.T14MakeFun
 /-!
 # No arithmetic barrier without an arithmetic call (PAIRED-ARITH)
 
-`arith_from`: a segment of a function without `CallRt BifAdd` / `BifSub` (`Call.noArith`) has no step whose barrier is
-`B_ADD` or `B_SUB`. A `CallFunc` hands back `B_CALL_DIRECT` or `B_CALL_BIF` (`step_func_bar`), and a `CallRt` the
+`arith_from`: a step whose barrier is `B_ADD` or `B_SUB` is what a `CallRt BifAdd` / `BifSub` handed back. A `CallFunc` hands back `B_CALL_DIRECT` or `B_CALL_BIF` (`step_func_bar`), and a `CallRt` the
 barrier of its own `RT_ENTRIES` row (`row_arith`: only `BifAdd` and `BifSub` have these two).
 -/
 
@@ -140,13 +139,15 @@ end Step
 variable {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
   {p0 : mach_verify.segprod.Prod} {steps : List SymStep} {ar : XA} {C : Nat → Option (Call mf sigs atoms)}
 
-/-- **No step of a function without arithmetic calls has an arithmetic barrier** (`nc`: no `Jcc` pushes a barrier,
+/-- **An arithmetic barrier is an arithmetic call's step** (`nc`: no `Jcc` pushes a barrier,
 `EmptyArrive.jcc_notBarrier`). -/
 theorem arith_from (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep} (ha : steps[j]? = some a)
     {b : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
     (hk : a.kind = .Barrier b imm args roots)
-    (nc : ∀ c : Call mf sigs atoms, C j = some c → ∀ cond l, c.op ≠ .Jcc cond l) : ¬ IsArith b := by
-  intro hb
+    (nc : ∀ c : Call mf sigs atoms, C j = some c → ∀ cond l, c.op ≠ .Jcc cond l) (hb : IsArith b) :
+    ∃ (c : Call mf sigs atoms) (s : beamc_core.mach.RtSym) (n : U32), C j = some c ∧ c.op = .CallRt s n ∧
+      (s = .BifAdd ∨ s = .BifSub) ∧ ∃ ws, c.r = .Ok (.Step (.Barrier b imm args roots) ws) ∧
+        Same (fresh (.Barrier b imm args roots) ws) a := by
   obtain ⟨c, hc, o, -⟩ := I.get j a ha
   have ops := bar_from I ha hk hc (nc c hc)
   have e := c.eq
@@ -163,17 +164,16 @@ theorem arith_from (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep}
     rw [hr] at e
     rcases ops with ⟨f, n, h⟩ | ⟨s, n, h⟩ <;> rw [h] at e
     · rcases step_func_bar e with rfl | rfl
-      · exact direct_notArith hb
-      · exact bif_notArith hb
-    · have na := c.noArith _ s n (by rw [← h]; exact c.atOp)
-      exact (step_rt_arith e hb).elim na.1 na.2
+      · exact (direct_notArith hb).elim
+      · exact (bif_notArith hb).elim
+    · exact ⟨c, s, n, hc, h, step_rt_arith e hb, ws, hr, same⟩
   | @inCall lo b' hb' same pre =>
     have s := same.1
     rw [hk] at s
     have q := (ne.new j b' lo hb').2
     rw [s] at q
     rcases (show b = _ ∨ b = _ from q) with q | q
-    · exact bif_notArith (q ▸ hb)
-    · exact tailApply_notArith (q ▸ hb)
+    · exact (bif_notArith (q ▸ hb)).elim
+    · exact (tailApply_notArith (q ▸ hb)).elim
 
 end BeamcProofs.CertCheck.SegprodTrace

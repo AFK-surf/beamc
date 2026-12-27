@@ -126,9 +126,9 @@ def rd (m : BeamcProofs.Sim.Memory) : Reads := ⟨fun _ => new, m, none, none, n
 def c0 (k : Nat) : BitVec 64 := if k = 3 then old else new
 def c1 (_ : Nat) : BitVec 64 := new
 
-def ma (e : Nat) : Option BeamcProofs.Sim.Memory := if e = 0 then some m0 else some m1
-
 def view : BeamcProofs.Sim.HeapView := ⟨fun _ => none, fun _ => none, .empty⟩
+
+def ma : Openings := ⟨fun e => if e = 0 then some m0 else some m1, fun _ => view⟩
 
 def E : WEnv where
   valNode := fun _ => none
@@ -238,7 +238,7 @@ theorem before {Zn : BeamcProofs.CertCheck.Region.Zones}
   obtain ⟨b1, b2, b3⟩ := inArena 0#u32
   have hmem : (st 0#u32).mem.val = [(2#u32, 8#u8, 3#u32)] := rfl
   refine ⟨b1, b2, b3, fun p hp => (by cases hp), E, ρ, φ,
-    ⟨pathVal, flagsVal, ⟨?_, fun h => absurd rfl h, ⟨m0, rfl, ?_⟩, ⟨by simp [st, vec], ?_⟩⟩, rfl,
+    ⟨pathVal, flagsVal, ⟨?_, fun h => absurd rfl h, ⟨m0, rfl, ?_⟩, ⟨by simp [st, vec], ?_⟩, rfl⟩, rfl,
       by simp [ar, vec], ?_, hz⟩, fun _ _ _ _ => rfl, ?_, fun p hp => (by cases hp),
     fun p hp => (by cases hp), BeamcProofs.Sim.HeapView.Le.refl _, ⟨?_, fun _ _ _ _ => rfl⟩, rfl, rfl,
     rfl, fun x w h => (by cases h), rfl, rfl, rfl⟩
@@ -336,10 +336,11 @@ theorem prem (Zn : BeamcProofs.CertCheck.Region.Zones) :
       fun _ _ _ t v h => (by rw [evn] at h; cases h)⟩
   · rintro E ρ φ _ _ evn i w _ _ ⟨-, v, h⟩
     rw [evn] at h; cases h
-  · show ma ep.val = some m1
+  · refine ⟨?_, rfl⟩
+    show ma ep.val = some m1
     have : ep.val = 1 := by rw [hep, hep1]; rfl
     rw [this]; rfl
-  · refine ⟨fun E ρ φ _ hf _ _ le => ⟨id, view, BeamcProofs.Sim.HeapView.Le.refl _,
+  · refine ⟨fun E ρ φ _ hf _ _ le => ⟨id, view, rfl,
       ⟨rfl, hf.2.1, hf.2.2⟩, fun _ _ => rfl,
       fun _ _ => ⟨fun _ => rfl, fun _ h => h⟩,
       fun ad w hm => (by cases hm), fun _ _ _ h => h.mono le, fun b k w _ hw _ => ?_⟩, fun _ _ _ _ _ => rfl,

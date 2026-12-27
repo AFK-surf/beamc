@@ -64,7 +64,8 @@ open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf)
 open BeamcProofs.RouteB.Checker.MidState (movePc)
 open BeamcProofs.RouteB.Checker.RaiseClause (RaiseAt RaiseSite)
 open BeamcProofs.RouteB.Checker.RetClause (RetAbi)
-open BeamcProofs.RouteB.Checker.RtcallClause (RtAt RtOut)
+open BeamcProofs.RouteB.Checker.CallResume (NotArith)
+open BeamcProofs.RouteB.Checker.RtcallClause (ArithOut RtAt RtOut)
 open BeamcProofs.RouteB.Checker.StackRun
 open BeamcProofs.RouteB.Checker.StubBounds (StubLike)
 open BeamcProofs.RouteB.Checker.TailClause (Callees TailAbi)
@@ -270,8 +271,15 @@ structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π :
     ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 → ProcKeep σs σ1 →
     ((P.X g).code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some (.control (.throwException cls o (.constant .nil))) →
     o.read σ1.frame.regs = some x → UnwStacked P mabi R (StackR P mabi R row) σ1 k'.1
-  /-- What a runtime call did. -/
-  out : P.kind g p i = .rtcall → ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → k.2 = R.E k.1 →
+  /-- What a call of the runtime's addition or subtraction did. -/
+  arith : P.kind g p i = .rtcall → ∀ ci y cl, RtAt P g pin (R.T.st k.1) ci y cl → ¬ NotArith cl → k.2 = R.E k.1 →
+    (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
+      t[i]? = some (y.2.2.1.step.val, ch)) →
+    ∃ o va vb, ArithReads (P.X g) pin c (P.W g) (push π i (p.choice i)) i (R.T.st k.1) o va vb ∧
+      ArithOut P mabi R (StackR P mabi R row) g c k0 (push π i (p.choice i)) i eC pin ks σs k ev k'
+        (movePc (R.T.st k.1) cl.pos.val) o va vb
+  /-- What another runtime call did. -/
+  out : P.kind g p i = .rtcall → ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → NotArith cl → k.2 = R.E k.1 →
     (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
       t[i]? = some (y.2.2.1.step.val, ch)) →
     ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
@@ -344,7 +352,11 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       S.thunk r.abs S.shared S.trace S.keep S.exc0 (fun g ops h => S.lp g (S.all g ops h))
       (fun g ops h => S.below g (S.all g ops h)) hg G.table G.segs
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) G.call G.room hop stubB trav ep hI (G.grow i)
-      br hs.1.1.1 hp hx hk hs.2.1 S.ret.nr hs.2.2 (A.out hk) (fun _ h => r.opens h _ _)
+      br hs.1.1.1 hp hx hk hs.2.1 S.ret.nr hs.2.2 hs.1.2.2.2.2.1 hs.1.2.2.2.2.2.pos
+      (fun h => G.edge.heap (by rwa [show BeamcCore.CertCheck.ssa_sym.sym.NONE = BeamcCore.Opt.ssa_sym.sym.NONE by
+        rw [BeamcCore.CertCheck.ssa_sym.sym.NONE, BeamcCore.Opt.ssa_sym.sym.NONE]]))
+      (by rw [(S.shared g hg).1]; exact M.al8)
+      (A.arith hk) (A.out hk) (fun _ h => r.opens h _ _)
 
 /-- **`StepL` at `StackR`.** -/
 theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
