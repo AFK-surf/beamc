@@ -256,7 +256,8 @@ theorem left_ret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   obtain ⟨hr0, hr⟩ := List.getElem?_eq_some_iff.mp hr
   rw [regs 0 h0 hr0, hr, hr']
 
-/-- **At a tail resolver's exit** `x_regs[0]` represents the answer. `rets0`, `pre`: `XretVals.xret_vals`'. -/
+/-- **At a tail resolver's exit** the word the walk reads there (`tailResult`) represents the answer. `rets0`, `pre`:
+`XretVals.xret_vals`'. -/
 theorem left_xret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hpc : pi.val < X.cert.cut.paths.val.length)
     (hsg : ci.val < X.segs.val.length)
@@ -281,7 +282,7 @@ theorem left_xret_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0
     (csrs : ∀ r ∈ X.arch.csrs, r ∈ ([3, 5, 12] : List Nat) ∧ r ≠ X.arch.retReg) :
     BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
       SrcLeaves X σs (BeamcProofs.Sim.FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt)
-        (BeamcProofs.Sim.MachEv.ctxWord X.mabi σt (.xReg 0))) ∧
+        (tailResult X σt)) ∧
       ∀ r ∈ X.arch.csrs, σt.m.regs r = entryCsr r := by
   obtain ⟨r, hr, hr', nctx, nsp⟩ := rets0
   obtain ⟨xs, vals, rfl, runs, gr, hres, nn⟩ := xret_end_at hsg I en hc tl last hy hi hr nctx nsp

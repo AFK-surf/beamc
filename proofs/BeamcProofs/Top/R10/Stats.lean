@@ -71,6 +71,7 @@ def linkR : MachEv.Prog where
   bifOfKey := directBifKeyOf machR.atom_table.val
   atomName n := machR.atom_table.val.getD n ""
   atomCount := machR.atom_table.val.length
+  bifFirst := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN machR.atom_table.val
   nparams g := ((machR.functions.val[g]?).map (·.nparams.val)).getD 0
 
 /-- The export table: the entry of the exported function. -/
@@ -292,7 +293,9 @@ theorem owes_of_data {k : Usize}
     FollowStub.RunsOwe (wholeR D W) abiReal calleeRow σ0 s0 := by
   have S := stats_of_data h A
   exact CutFollowedProg.owes_of (rd := runData linkR) h linked_r10 A (CutCallers.ulensOf_ok linkR) S.prog
-    atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun S.rt s0 σ0 b
+    atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
+    (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h)
+    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h <;> simp [h]) s0 σ0 b
     (fetchCommute_of_still runtimeR_still σ0.process.pid atoms.val)
 
 end

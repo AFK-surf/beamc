@@ -9,7 +9,7 @@ import BeamcProofs.Top.ThunkReturnLive
 The certified encoder refuses an object that relocates against a runtime thunk whose row is not admitted, so every
 `CallRt` of the program is `Yield`, `GcAlloc`, `Raise`, `GrowStack`, `BifCmp` or `MakeFun` (`rt_op_of_layout`). What this
 gives on a followed run is `RouteB/Checker/StepsOwed.lean`'s `RtOps`: the only runtime entry owed at a `.rtcall` step is
-`MakeFun` (`RtOps.rt_makeFun`; `Yield` and `GcAlloc` are the walk's collection points and `BifCmp`'s call is a `.plain`
+`MakeFun` (`RtOps.rt_barrier`; `Yield` and `GcAlloc` are the walk's collection points and `BifCmp`'s call is a `.plain`
 step), and the guard's condition holds at every `CallRt` (`RtOps.rtPre_of`; `BifCmp`'s row and `MakeFun`'s have one).
 
 This holds of every image the certified build finishes today. A row admitted later changes

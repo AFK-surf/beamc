@@ -17,8 +17,8 @@ program adds to those before it.
 
 `--reach R` sorts what was not executed, or is unmatched, by who can reach it. R is written by `CERT_REACH_OUT=R lake env lean
 DiffFuzzMain/CertReach.lean` in `proofs/`. A function's scope is the first of these that reaches it:
-  certified  the certified build in the mode `Stmt.endToEnd` speaks of
-  cut        the certified build with CUT_SWITCH, which that statement excludes
+  certified  the strict certified build (`Stmt.endToEndStrict`)
+  cut        the certified build with CUT_SWITCH (`Stmt.endToEndCut`)
   default    the default build
   none       none of them
 The state `guarded` is that of a function the certified build cannot run, for the reason `scripts/stage-guarded.tsv` gives in each of its

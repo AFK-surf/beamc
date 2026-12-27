@@ -88,6 +88,7 @@ def prog : MachEv.Prog where
   bifOfKey := directBifKeyOf low.atom_table.val
   atomName := fun n => low.atom_table.val.getD n ""
   atomCount := low.atom_table.val.length
+  bifFirst := fun _ _ _ => False
   nparams := fun g => ((machProg.functions.val[g]?).map (·.nparams.val)).getD 0
 
 noncomputable def env : CutEnv Bool where
@@ -271,6 +272,7 @@ theorem runsOwe (A : ProgData low machProg certs sigs env src none D W) (s0 : Ma
     bifLink
     (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw)
       fun _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
+    (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
     (fun _ _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
     s0 σ0 b Runtime.arrivalWitness_fetchCommute
 

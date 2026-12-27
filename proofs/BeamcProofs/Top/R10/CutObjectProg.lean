@@ -12,7 +12,7 @@ range, and `ProgOfImage`'s clauses on a return point (the stack-map row's roots,
 the row is there) hold at the return point of a call of compiled code (`call_row_r10`), which no F0 object has. On the
 roots and the saved registers they say little here: the row at that return point (35) has no root, and no function of the
 sample saves a register (`row_of`). An object whose called function has a frame, calls in turn and has a root or a saved
-register is still owed (`CUT-WITNESS`, `SCOPE-CUTSWITCH`).
+register is still owed (`CSR-SAVESLOT-NONDEGENERATE`, `scoreboard/F0_HOP_PREMISES.jsonl`).
 
 `Sample.machR` is the Rust compiler's output printed at an earlier commit (its header says so); that it is what the
 object's code was encoded from is not proved. The return addresses are read off the object's stack map (`rowsR10`), and
@@ -57,6 +57,7 @@ noncomputable def progR10 : Prog where
   bifOfKey := directBifKey objR10
   atomName := fun n => objR10.atoms.getD n ""
   atomCount := objR10.atoms.length
+  bifFirst := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.BifFirstN objR10.atoms
   nparams g := ((machR.functions.val[g]?).map (·.nparams.val)).getD 0
 
 /-- The runtime table `ProgOfImage.table` names for `objR10`. -/
@@ -129,6 +130,7 @@ theorem progOfImage_r10 (W : Type) :
     cases hnone
   atomName _ := rfl
   atomCount := Nat.le_refl _
+  bifFirst := rfl
   literals := rfl
   entryRet := rfl
   funcCount := by decide +kernel

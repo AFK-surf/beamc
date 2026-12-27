@@ -806,7 +806,7 @@ theorem tail_fun_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
             exact keep i h1 _ before
           | none =>
             rw [hx] at br
-            obtain ⟨htr, -, hzero, hexc⟩ := br
+            obtain ⟨htr, -, hzero, hexc, -⟩ := br
             obtain ⟨se, runE, ends⟩ := raiseEnd _ hzero hexc
             refine ⟨se, runE, ?_⟩
             simp only [if_pos rfl]

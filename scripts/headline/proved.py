@@ -63,7 +63,7 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.']*")
 STMT = MODULE + ".Stmt."
 HEADLINE = (MODULE + ".endToEnd_all", STMT + "endToEnd")
 CLEAN = {"propext", "Classical.choice", "Quot.sound"}
-CLOSURE_SHA256 = "bc0059f2c36dae65ddb2667ef1c8742c104bd399ed21508dc6715e5d6695d251"  # 3003 constants, gate pin for train e1a52a43e2 on main 48746242
+CLOSURE_SHA256 = "30c067cb16a5dc5505b90dba4cd1b524a43cadcfb59eca42c8fc279710f24ef6"  # 3013 constants, gate pin for train 89c919e617 on main 072687a5
 CLOSURE_LEAN = r"""open Lean in
 #eval show CoreM Unit from do
   let env ← getEnv
@@ -164,7 +164,7 @@ EXTRA = {}
 
 # Headline reading (a) (proofs/README.md, "The headline and its reservations"): the headline row,
 # its axioms, and how many of the six fields of `GeneralObligations` (the statements
-# `endToEnd_all` is assembled from, `Top/Closure.lean`) are proved, by their `_all` rows. A field
+# the strict half of `endToEnd_all` is assembled from, `Top/Closure.lean`) are proved, by their `_all` rows. A field
 # whose row is not in the table counts as not proved.
 G_FIELDS = ("literalsTotal_all", "inFragment_all", "imageAtoms_all", "bootExported_all",
             "exportsEntered_all", "compose_all")
