@@ -92,6 +92,13 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : ConstAr
   does not collect, so neither needs a row. -/
   walked : ∀ g k, SafepointCallAt prog g k → tbl.calleeAt prog g k ≠ some (.rt .BifCmp) →
     obj.stackMap (prog.retAddr g (k + 1)).toNat ≠ none
+  /-- **Roots only after a call with a safepoint**: a return point with roots is that of a call that names a stack-map
+  row, so the clauses above bind every return point the collector may walk (`CallSiteOk` asks for roots at the collecting
+  call's and at each frame's). Without this clause `ThunkReturnAllX86` also asks the runtime about a program whose
+  collecting call has no safepoint and which says it saves no register, against the object's row there: it fails for a
+  runtime that moves a caller's root in a save slot (`R10.SaveSlotAll.not_thunkReturn_B`). The programs of the certified
+  build meet it (`machStackRoots_safepoint`). -/
+  safepoint : ∀ g k, (prog.stackRoots g k).isSome → ∃ j, k = j + 1 ∧ SafepointCallAt prog g j
   /-- The atom names are the object's atom table. -/
   atomName : ∀ n, prog.atomName n = obj.atoms.getD n ""
   /-- The atom count is within the object's atom table (`RowSem.termCmp` names atoms only below
@@ -120,5 +127,46 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : ConstAr
   bifOfKey : prog.bifOfKey = directBifKey obj
   /-- `beamc_xret`, where an `apply` the runtime ran returns to. -/
   xret : obj.xret.map (BitVec.ofNat 64) = some prog.xret
+
+/-! ## The selected program's roots follow calls with a safepoint -/
+
+/-- The op before `k` names a stack-map row of `f`, so it is a call with a safepoint. -/
+theorem safepointCall_of_callSafepoint {prog : Prog} {f : BeamcCore.Mach.mach.PhysMachFunction} {g k : Nat} {sp : Std.U32}
+    (ops : ∀ j op, f.ops.val[j]? = some op → prog.opAt g j = some op) (h : callSafepoint f k = some sp)
+    (ne : sp.val ≠ noSafepoint) : ∃ j, k = j + 1 ∧ SafepointCallAt prog g j := by
+  cases k with
+  | zero => simp [callSafepoint] at h
+  | succ j =>
+    refine ⟨j, rfl, ?_⟩
+    simp only [callSafepoint] at h
+    split at h
+    · next e =>
+      obtain rfl := Option.some.inj h
+      exact .inl ⟨_, _, ops _ _ e, ne⟩
+    · next e =>
+      obtain rfl := Option.some.inj h
+      exact .inr (.inl ⟨_, _, ops _ _ e, ne⟩)
+    · next e =>
+      obtain rfl := Option.some.inj h
+      exact .inr (.inr ⟨_, _, ops _ _ e, ne⟩)
+    · cases h
+
+/-- **`ProgOfImage.safepoint` for a program with a selected program's ops and roots.** -/
+theorem machStackRoots_safepoint {prog : Prog} {csrs : List Nat} {mach : BeamcCore.Mach.mach.PhysMachProgram} {g k : Nat}
+    (funcs : prog.funcs = mach.functions.val.map (·.ops.val)) (h : (machStackRoots csrs mach g k).isSome) :
+    ∃ j, k = j + 1 ∧ SafepointCallAt prog g j := by
+  unfold machStackRoots at h
+  cases hf : mach.functions.val[g]? with
+  | none => simp [hf] at h
+  | some f =>
+    cases hs : callSafepoint f k with
+    | none => simp [hf, hs] at h
+    | some sp =>
+      refine safepointCall_of_callSafepoint (fun j op hj => ?_) hs fun e => ?_
+      · show (prog.funcs[g]?).bind (·[j]?) = _
+        rw [funcs, List.getElem?_map, hf]
+        exact hj
+      · have e' : sp.val = 2 ^ 32 - 1 := e
+        simp [hf, hs, e'] at h
 
 end BeamcProofs.Top

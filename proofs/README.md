@@ -343,8 +343,10 @@ Reservations, each with its row:
    machev-probe on real runs). For the CUT half, on the object the driver writes for `r10.beam` with
    `--certified --cut-switch`: `premises_r10` (`Top/R10/CutObject.lean`: `LoadsImage` and
    `FetchCommuteAtBoot` together, and a call that boots) and `premises_r10_live`
-   (`Top/R10/CutObjectLive.lean`: the same under a runtime whose yield and packed resolver return). What no
-   compiled example shows yet is counted: `CSR-SAVESLOT-NONDEGENERATE` and `ABI-ROWS-NONDEGENERATE`.
+   (`Top/R10/CutObjectLive.lean`: the same under a runtime whose yield and packed resolver return). On the
+   object for `saveslot.beam`, a runtime that moves a caller's root in its callee's save slot meets THUNK-RETURN
+   for every program of the object (`saveSlot_moves`, `Top/R10/SaveSlotCollect.lean`). What no compiled example
+   shows yet is counted: `ABI-ROWS-NONDEGENERATE`.
 9. **Real-object evidence of the certified run.** `CertifiedRun` on a real object rests on
    F0-RUN-TRACE (`RunTrace.compiled`, checked out of the kernel by `f0-rundata.sh --check`: the
    extracted loops do not reduce in the kernel); premises 2–8 of `Stmt.nativeMachEv` have
