@@ -2459,17 +2459,15 @@ theorem wrap_ext_map_get_some {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f (.Prim d .MapGetElements a (some e)) args = ok (r, ar') := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
   dsimp only at h
-  simp only [Std.bind_ok, ↓reduceIte] at h
+  simp only [Std.bind_ok, Bool.true_eq_true, ↓reduceIte] at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  cases b with
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    exact .inr h
-  | true =>
-    simp only [↓reduceIte] at h
+  split at h
+  · rename_i hbt
+    simp only [hbt] at hb
     obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact .inl ⟨hb, rfl, v, hv, rfl⟩
+  · exact .inr h
 
 /-- `instr_sym_ext`'s recipe at any admitted primitive is unsupported. -/
 theorem extRecipe_exc {f : ssa.SsaFunction} {d a : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
@@ -4581,9 +4579,13 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
         · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
           obtain ⟨rfl, rfl⟩ := rr
           obtain ⟨dst, hdl⟩ := List.length_eq_one_iff.mp hlen
-          simp [instrExt, callEdge, instr, prim, primExt, testPrim, primitiveWithOperands, lowerPrimitive, hdl] at lowered
-          subst lowered
-          exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+          simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+            Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor,
+            rawFailure, hdl] at lowered
+          split at lowered
+          · subst lowered; exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+          · subst lowered; exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+          · simp at lowered
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
     case MapGetElements =>
       simp only [recipe] at rr
@@ -4595,7 +4597,9 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
           unfold InstrSound; trivial
         | none =>
           obtain ⟨rfl, rfl⟩ := rr
-          simp [instrExt, callEdge, instr, prim, primExt, testPrim, primitiveWithOperands, lowerPrimitive] at lowered
+          simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+            Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor,
+            rawFailure] at lowered
           subst lowered
           exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
       · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
@@ -4608,7 +4612,9 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
         · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
           obtain ⟨rfl, rfl⟩ := rr
           obtain ⟨dst, hdl⟩ := List.length_eq_one_iff.mp hlen
-          simp [instrExt, callEdge, instr, prim, primExt, testPrim, primitiveWithOperands, lowerPrimitive, hdl] at lowered
+          simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+            Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor,
+            rawFailure, hdl] at lowered
           subst lowered
           exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
@@ -4621,7 +4627,9 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
         · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
           obtain ⟨rfl, rfl⟩ := rr
           obtain ⟨dst, hdl⟩ := List.length_eq_one_iff.mp hlen
-          simp [instrExt, callEdge, instr, prim, primExt, testPrim, primitiveWithOperands, lowerPrimitive, hdl] at lowered
+          simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+            Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor,
+            rawFailure, hdl] at lowered
           subst lowered
           exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
         · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
