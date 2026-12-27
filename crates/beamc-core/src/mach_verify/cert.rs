@@ -2126,80 +2126,6 @@ fn make_fun_row(fx: &Fx, prog: &LowProgram, i: usize, dst: ValId, callee: u32, f
     }
 }
 
-/// `TailFunRowOk` (Lean: `Sim/F0/TailFun.lean`, R-RT-ApplyFun through `RowSem.applyFun`;
-/// `TailMfaRowOk`'s continuation): the arguments into `X(i)`, `A(1) ~ fun`, `A(2) = n`
-/// (`ctx` implicit: the native thunk reads the pinned register), `CallRt ApplyFun`, `CmpRI CRET, 0`, `Jcc Eq` to the
-/// propagation fragment, the frame left, `TailJmpInd CRET`.
-// Not yet called: TailCallFun's row: checked by `check_row` once the Lean row is in (12-21, U-RT-FUN-ROWS); until then the certified build refuses it.
-#[allow(dead_code)]
-fn tail_fun_row(fx: &Fx, i: usize, fun: ValId, args: &[ValId]) -> Result<(), u16> {
-    if !fx.ty_is(fun, ValType::Term) || args.len() > CTX_X_REG_COUNT {
-        return Err(75);
-    }
-    let k = fx.op_at(i) as usize;
-    let mend = moves_end(&fx.mf.ops, k);
-    let call_ok = match fx.op(mend) {
-        Some(MachOp::CallRt { sym: RtSym::ApplyFun, safepoint }) => safepoint != crate::mach::NO_SAFEPOINT,
-        _ => false,
-    };
-    let cmp_ok = matches!(fx.op(mend + 1), Some(MachOp::CmpRI { a, imm: 0 }) if a == fx.a.ret);
-    let cold = match fx.op(mend + 2) {
-        Some(MachOp::Jcc { cond: Cond::Eq, label }) => fx.label_pos(label),
-        _ => NONE,
-    };
-    if !(call_ok && cmp_ok && cold != NONE) {
-        return Err(75);
-    }
-    let ktail = match fx.exit_ops(mend + 3) {
-        Some(x) => x,
-        None => return Err(76),
-    };
-    let tail_ok = matches!(fx.op(ktail), Some(MachOp::TailJmpInd { reg }) if reg == fx.a.ret);
-    let a1 = fx.a.c_args[1];
-    let a2 = fx.a.c_args[2];
-    let fun_ok = match fx.loc(i, fun.0) {
-        Some(l) => fx.msrc(k, mend, Src::Reg(a1)) == src_of_vloc(l),
-        None => false,
-    };
-    let n_ok = fx.msrc(k, mend, Src::Reg(a2)) == Src::Imm(args.len() as u64);
-    let mut j = 0;
-    let mut args_ok = true;
-    while args_ok && j < args.len() {
-        let off = (CTX_OFF_X_REGS as u64) + 8 * (j as u64);
-        let here = match fx.loc(i, args[j].0) {
-            Some(l) => fx.msrc(k, mend, Src::Ctxw(off)) == src_of_vloc(l),
-            None => false,
-        };
-        if !(fx.ty_is(args[j], ValType::Term) && here) {
-            args_ok = false;
-        }
-        j += 1;
-    }
-    let c0 = cold as usize + 1;
-    let ce = moves_end(&fx.mf.ops, c0);
-    let kret = fx.exit_ops(ce);
-    let cold_ok = fx.moves_ok(c0, ce)
-        && fx.msrc(c0, ce, Src::Reg(fx.a.ret)) == Src::Imm(TERM_THE_NON_VALUE)
-        && match kret {
-            Some(x) => matches!(fx.op(x), Some(MachOp::Ret)),
-            None => false,
-        };
-    if fx.moves_ok(k, mend)
-        && tail_ok
-        && fun_ok
-        && n_ok
-        && args_ok
-        && cold_ok
-        && call_cert(fx, mend, 16)
-        && roots_in_frame(fx)
-        && ra_frame(fx)
-    {
-        Ok(())
-    } else {
-        Err(77)
-    }
-}
-
 /// A literal node `ConstLiteral` materialises by `LeaSym _ (Literal n)` (the selector's
 /// `sel_const_literal`): not one of the immediates (`Small`, `Atom`, `Nil`), which it
 /// materialises as constants.
@@ -2943,10 +2869,14 @@ fn is_packed_call(op: &MachOp) -> bool {
     }
 }
 
-/// A resolver's call: the packed thunk's, or `ApplyMfa` with the name in registers.
+/// A resolver's call: the packed thunk's, `ApplyMfa` with the name in registers, or `ApplyFun`.
 fn is_resolver_call(op: &MachOp) -> bool {
     match op {
-        MachOp::CallRt { sym, .. } => *sym == RtSym::ApplyMfa,
+        MachOp::CallRt { sym, .. } => match sym {
+            RtSym::ApplyMfa => true,
+            RtSym::ApplyFun => true,
+            _ => false,
+        },
         _ => is_packed_call(op),
     }
 }
@@ -4441,7 +4371,7 @@ mod struct_tests {
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![ind(0)]), Ok(()));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![exit.clone(), tail.clone()]), Ok(()));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![exit.clone(), MachOp::TailJmpInd { reg: 1 }]), Err(105));
-        // The resolver that takes the name in registers, and a runtime call that is none.
+        // The resolvers that take the target in registers, and a runtime call that is none.
         let by = |sym, last: alloc::vec::Vec<MachOp>| {
             let mut body = alloc::vec![MachOp::CallRt { sym, safepoint: 0 }, test0(0), MachOp::Jcc { cond: Cond::Eq, label: 2 }];
             body.extend(last);
@@ -4450,8 +4380,10 @@ mod struct_tests {
         };
         assert_eq!(by(crate::mach::RtSym::ApplyMfa, alloc::vec![exit.clone(), tail.clone()]), Ok(()));
         assert_eq!(by(crate::mach::RtSym::ApplyMfa, alloc::vec![ind(0)]), Ok(()));
-        assert_eq!(by(crate::mach::RtSym::ApplyFun, alloc::vec![ind(0)]), Err(105));
-        assert_eq!(by(crate::mach::RtSym::ApplyFun, alloc::vec![exit.clone(), tail.clone()]), Err(105));
+        assert_eq!(by(crate::mach::RtSym::ApplyFun, alloc::vec![exit.clone(), tail.clone()]), Ok(()));
+        assert_eq!(by(crate::mach::RtSym::ApplyFun, alloc::vec![ind(0)]), Ok(()));
+        assert_eq!(by(crate::mach::RtSym::MakeFun, alloc::vec![ind(0)]), Err(105));
+        assert_eq!(by(crate::mach::RtSym::MakeFun, alloc::vec![exit.clone(), tail.clone()]), Err(105));
         assert_eq!(resolver(test0(0), Cond::Eq, alloc::vec![ind(1)]), Err(105));
         assert_eq!(resolver(test0(1), Cond::Eq, alloc::vec![ind(0)]), Err(105));
         assert_eq!(resolver(test0(0), Cond::Ne, alloc::vec![ind(0)]), Err(105));

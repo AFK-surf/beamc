@@ -124,18 +124,19 @@ theorem stepped_of (np : ¬ BeamcProofs.CertCheck.SegprodTrace.PairOp c.op) :
 include hc in
 /-- A collection call that was not refused with a nonzero code is `ClobEff`'s. -/
 theorem gcCall_of (ne : NoErr (W.C ci)) (l : LeadCall c) : GcCall c := by
-  have ans : ∀ (ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise ∧ sym ≠ .ApplyMfa) ∨ ∃ n, c.op = .GrowStack n),
+  have ans : ∀ (ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise ∧ sym ≠ .ApplyMfa ∧ sym ≠ .ApplyFun) ∨
+        ∃ n, c.op = .GrowStack n),
       ∃ kind ws, c.r = .Ok (.Step kind ws) := fun ops => by
-    rcases rt_answer hc ne (ops.imp (fun ⟨s, k, h, r, _⟩ => ⟨s, k, h, r⟩) .inl) with h | ⟨-, ho⟩
+    rcases rt_answer hc ne (ops.imp (fun ⟨s, k, h, r, _, _⟩ => ⟨s, k, h, r⟩) .inl) with h | ⟨-, ho⟩
     · exact h
-    · rcases ops with ⟨_, _, h, -, na⟩ | ⟨n, h⟩
+    · rcases ops with ⟨_, _, h, -, na, nf⟩ | ⟨n, h⟩
       · rw [h] at ho
-        exact absurd ho.callRt na
+        exact (ho.callRt.elim na nf).elim
       · exact absurd h (ho.ne_growStack n)
   rcases l with ⟨n, h⟩ | ⟨n, h⟩ | ⟨n, h⟩ | ⟨cond, l, sb, h, hs⟩
   · exact .inl ⟨by rw [h]; trivial, ans (.inr ⟨n, h⟩)⟩
-  · exact .inl ⟨by rw [h]; trivial, ans (.inl ⟨_, n, h, nofun, nofun⟩)⟩
-  · exact .inl ⟨by rw [h]; trivial, ans (.inl ⟨_, n, h, nofun, nofun⟩)⟩
+  · exact .inl ⟨by rw [h]; trivial, ans (.inl ⟨_, n, h, nofun, nofun, nofun⟩)⟩
+  · exact .inl ⟨by rw [h]; trivial, ans (.inl ⟨_, n, h, nofun, nofun, nofun⟩)⟩
   · refine .inr ⟨cond, l, sb, ?_⟩
     cases hr : c.r with
     | Ok o => exact ⟨o, h, hs, rfl⟩
@@ -160,7 +161,7 @@ theorem silent_kind (ne : NoErr (W.C ci)) : SilentAt c j := by
   swap
   · exact .clob (gcCall_of hc ne l) l hj
   have np : AdvOp c.op = true → ¬ BeamcProofs.CertCheck.SegprodTrace.PairOp c.op := by
-    rintro h (⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩) <;> rw [e] at h <;> simp [AdvOp] at h
+    rintro h (⟨_, _, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩) <;> rw [e] at h <;> simp [AdvOp] at h
   by_cases hE : ∃ f, c.op = .FrameEnter f
   · obtain ⟨f, hf⟩ := hE
     obtain ⟨kind, ws, hr, hj⟩ := stepped_of I ha hk hc (np (by rw [hf]; rfl))

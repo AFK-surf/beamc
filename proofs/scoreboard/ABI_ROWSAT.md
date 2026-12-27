@@ -187,13 +187,14 @@ grow}"; it is discharged inside the narrow hop by the per-row flights above. Wid
 its flight, and a line of this table before admitting a new callee.
 
 **CLOSED OSBODY-XREG-WRITES** (was `SPEC_MISMATCH.jsonl`, owner V2; closed by #1949): `osBodyWrites`
-(`Sim/MachEv.lean`) takes the x registers a row writes (`xw`, every one by default). Two of
-the three collecting rows with live x registers, `applyMfaPacked` (the packed arity) and `ApplyFun`
-(`Arity`), write `x0` only (`xWritesX0`), so their live ctx x registers `x1..x(min(liveX,16)-1)`
-are roots of that collection and `Relocated` keeps them, as beamrt's `collect_at_call` does
-(RT-COLLECT-CONTRACT, `TCB.jsonl`); `x0` is the builtin's result or the callee's first argument,
-which `RowSem` states itself. The third, `CallRt ApplyMfa` (`Arity`), writes every x register and buffer word:
-it unwraps `erlang:apply/2,3` and writes the unwrapped arguments over them, and `RowSem.applyMfa .terms`
+(`Sim/MachEv.lean`) takes the x registers a row writes (`xw`, every one by default). Only one of
+the three collecting rows with live x registers, `applyMfaPacked` (the packed arity), writes `x0`
+only (`xWritesX0`), so its live ctx x registers `x1..x(min(liveX,16)-1)` are roots of that
+collection and `Relocated` keeps them, as beamrt's `collect_at_call` does (RT-COLLECT-CONTRACT,
+`TCB.jsonl`); `x0` is the builtin's result or the callee's first argument, which `RowSem` states
+itself. The other two, `CallRt ApplyMfa` and `CallRt ApplyFun` (`Arity`), write every x register and
+buffer word (`bufWrites := true`): they unwrap `erlang:apply/2,3` and write the unwrapped arguments
+over them, and `RowSem.applyMfa .terms`
 states what they hold at the return (APPLY-ERLANG-STUB). At the other two rows the resolver paths that rewrite `x[0..)` (`erlang:apply/2,3`
 unwrapped, `apply_past_max_arity`, `resolve_unloaded_export`) are where `RowSem` has no successor
 or a certified image never goes (`certified::gate_on_load_hooks`). Every other row keeps

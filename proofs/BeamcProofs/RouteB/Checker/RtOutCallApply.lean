@@ -127,7 +127,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   obtain ⟨hlt, hin', hB, nB⟩ := macro_at r hop he
   have hin : InLen R.T.len k.1 := hin'.le (Nat.le_of_lt hlt)
   have br := r.branch S hg trav hop hI ⟨p, hp, hx⟩
-  have ho : BeamcProofs.RouteB.E2.ResOp cl.op := .inr ⟨n, hcop⟩
+  have ho : BeamcProofs.RouteB.E2.ResOp cl.op := .inr (.inl ⟨n, hcop⟩)
   -- the row
   obtain ⟨coll, next⟩ : (P.tbl.row (.rt .ApplyMfa)).collects = true ∧ (P.tbl.row (.rt .ApplyMfa)).resumes = .next := by
     obtain ⟨thunkOf, unpack', exportOf', htbl⟩ := S.tbl

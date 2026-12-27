@@ -1092,8 +1092,8 @@ takes it over with R2c-a, #1773). Its clauses in the resolver's order:
   module behind an `-on_load` hook, and a certified image has none
   (`certified::gate_on_load_hooks`);
 * then `erlang:apply/2,3`, which the resolver unwraps before any lookup (`is_apply`, `:1650`):
-  no successor here. `RowSem.applyMfa .terms` unwraps it before it reads this (`resolveUnwrapped`);
-  an export fun that names it is APPLY-VIA-CALLFUN-MACH;
+  no successor here. `RowSem.applyMfa .terms` unwraps it before it reads this (`resolveUnwrapped`),
+  as `RowSem.applyFun` does for an export fun;
 * the `on_load` control calls (`:1668-1723`) are not told apart: they fall into the arms below,
   which a certified image never returns through (`gate_on_load_control` fail-stops first,
   `Halts`);
@@ -1438,10 +1438,14 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       match fv with
       | .fn (.local m index arity) caps =>
         resolveLocal arch abi prog s tr w₁ s' fv m index arity caps vals
-      -- An export fun: `fun.word_term(2) != arity` is `badarity` (`exports.rs:1616`), else
-      -- `M:F/A` goes through the MFA loop (`resolveMfa`).
+      -- An export fun: `fun.word_term(2) != arity` is `badarity` (`exports.rs`), else the thunk jumps to
+      -- `beamrt_apply_mfa_thunk` with its name: the dynamic call `M:F(vals)`, `erlang:apply/2,3` unwrapped
+      -- as there (`.applyMfa .terms`; any other name is `.call m f vals`), no argument row taken
       | .fn (.exported m f arity) _ =>
-        if arity = vals.length then resolveMfa arch abi prog runtime exportOf s tr w₁ s' m f arity
+        if arity = vals.length then
+          (prog.isApply m f arity = true →
+            ∀ m f n, prog.isApply m f n = true → runtime.nifLoaded s.proc.world m f n = false) ∧
+          resolveUnwrapped arch abi prog runtime exportOf s tr w₁ s' (FullMachine.unwrapApplyBy prog.isApply m f vals)
         else
           tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadarity,
@@ -1640,11 +1644,8 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
       FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
       (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ abi.xMax ∧
       ArgsRepr (heapView arch prog s) ((List.range vals.length).map (fun i => xWord abi s i))
-        vals ∧
-      -- an export fun of that arity: the MFA loop's calling-state part (`resolveMfaPre`)
-      (∀ m f arity caps, fv = .fn (.exported m f arity) caps → arity = vals.length →
-        resolveMfaPre arch abi prog s m f arity) ∧
-      (∀ l caps, fv ≠ .fn (.legacy l) caps)
+        vals
+      -- no word represents a legacy fun, nor a remote one (`FullRepr.not_legacy`, `FullRepr.closure`)
       -- a local closure is this image's lambda by its representation (`FullRepr.closure`,
       -- `ClosureLambda.closure_is_lambda`)
   -- `beamrt_gc_alloc(ctx, need)` reads only `need` (argument 1, any u64) of the argument registers and
@@ -1731,7 +1732,7 @@ def RowSem.gate (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W →
       FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
       (arch.arg s.m 2).toNat = vals.length ∧
       ∀ m f arity caps, fv = .fn (.exported m f arity) caps → arity = vals.length →
-        resolveMfaGate arch abi prog exportOf s m f arity
+        resolveUnwrappedGate prog exportOf (FullMachine.unwrapApplyBy prog.isApply m f vals)
   | .grow, s => ∀ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) →
       s.stackLo.toNat + abi.stackGuard + 16 + (frame.val + 15) / 16 * 16 ≤
         (ctxWord abi s .stackLimit).toNat
@@ -1797,13 +1798,7 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     exact ⟨f, index, caps, h1, h2, h3, h4, h5, FullRepr.local_arity_lt h6, h7⟩
   | applyFun exportOf =>
     obtain ⟨fv, vals, h1, h2, h3, h4, br⟩ := h
-    refine ⟨fv, vals, h1, h2, h3, h4, ?_, ?_⟩
-    · rintro m f arity caps rfl ha
-      dsimp only at br
-      rw [if_pos ha] at br
-      exact resolveMfaPre_of_resolveMfa br
-    · rintro l caps rfl
-      exact br.elim
+    exact ⟨fv, vals, h1, h2, h3, h4⟩
   | gcAlloc => trivial
   | termCmp =>
     obtain ⟨-, -, -, va, vb, h1, h2, -⟩ := h
@@ -1876,7 +1871,7 @@ theorem RowSem.dom_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     rintro m f arity caps rfl ha
     dsimp only at br
     rw [if_pos ha] at br
-    exact resolveMfaGate_of_resolveMfa br
+    exact resolveUnwrappedGate_of_resolveUnwrapped br.2
   | grow =>
     obtain ⟨-, -, frame, hop, h1, h2⟩ := h
     intro frame' hop'
@@ -2118,18 +2113,16 @@ def osBodyWrites (writes : List CtxField) (xw : Nat → Bool := fun _ => true) :
   | .xReg i => xw i
   | f => decide (f ∈ writes)
 
-/-- The x registers the MFA loop rows write (`ApplyMfaPacked`, `ApplyFun`): `x0` only. The loop
+/-- The x registers the packed MFA's row writes (`ApplyMfaPacked`): `x0` only. The loop
 collects first, with x registers `0..arity` as roots (`collect_at_call(p, live_x)`,
 `exports.rs:1578`), then either returns an x-entry with the arguments in place, runs a builtin
-whose result goes to `x_regs[0]` (`run_bif_xregs`), raises (`undef`, `badarity`, `badfun`,
-`system_limit`: `fail` writes no x register), or (`ApplyFun`, a local closure) writes the
-captures from `x[Arity]` on (`resolve_local_fun`, `:1896`), above the live registers: a
+whose result goes to `x_regs[0]` (`run_bif_xregs`), raises (`undef`: `fail` writes no x register): a
 collecting row may change an x register it does not write (`RowSat`'s ctx clause), only the roots
 below `liveX` are kept. The resolver's paths that rewrite `x[0..)` (`erlang:apply/2,3` unwrapped;
-`resolve_unloaded_export`, an `on_load` pending module) are those where these two rows have no
+`resolve_unloaded_export`, an `on_load` pending module) are those where this row has no
 successor or a certified image never goes (`resolveMfa` excludes `erlang:apply/2,3`;
-`certified::gate_on_load_hooks`), see `ABI_ROWSAT.md` OSBODY-XREG-WRITES. `CallRt ApplyMfa` does
-unwrap `erlang:apply/2,3` (`resolveUnwrapped`): its row writes every x register. -/
+`certified::gate_on_load_hooks`), see `ABI_ROWSAT.md` OSBODY-XREG-WRITES. `CallRt ApplyMfa` and
+`CallRt ApplyFun` do unwrap `erlang:apply/2,3` (`resolveUnwrapped`): their rows write every x register. -/
 def xWritesX0 : Nat → Bool := fun i => i == 0
 
 /-- An OSBODY row (R-RT-OSBODY): every register but SP / `ctx` / the CSRs clobbered, the common
@@ -2269,12 +2262,12 @@ def entryOf : Callee → Option RtEntry
   -- R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): collects / mayExit / ctxWrites are #1631's row
   -- (`osBodyRow true true [] / excFields`). The columns #1631 did not state: kind `resolver` (both
   -- return through the resolver selectors `sel_make_fun` / `sel_dyn_call`, README rows); footprint 0
-  -- (MakeFun builds on the caller's heap, ApplyFun reads the closure cell: no source state beyond
-  -- the heap, which is `collects`); suspends false, the thunk's own value as for ApplyMfaPacked
+  -- for MakeFun (it builds on the caller's heap: no source state beyond the heap, which is
+  -- `collects`), the world for ApplyFun (an export fun runs what `ApplyMfa` does, builtins too); suspends false, the thunk's own value as for ApplyMfaPacked
   -- (`blocking_thunk!` does not trap on a local closure; machev-probe on #1808: 6 MakeFun and 63
   -- ApplyFun calls, every one returned).
   | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true, true⟩
-  | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true, false⟩
+  | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, fpWorld, true, excFields, false, true, false⟩
   -- R-RT-ApplyMfa (K2 #1773): the dynamic `M:F(Args)`, the same resolver as `ApplyMfaPacked`
   -- (whose thunk tail-jumps into it), so its columns; kind `resolver` (`sel_dyn_call` /
   -- `sel_dyn_tail`).
@@ -2333,8 +2326,9 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
       match e.key with
       | .rt .MakeFun => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) .makeFun
       | .rt .ApplyFun =>
+        -- every x register and buffer word, as the dynamic `ApplyMfa` below
         { osBodyRow e.collects e.mayExit e.ctxWrites (fun m => (arch.arg m 2).toNat)
-            (.applyFun exportOf) xWritesX0 with bufWrites := fun _ => true }
+            (.applyFun exportOf) with bufWrites := fun _ => true }
       | .rt .ApplyMfa =>
         -- every x register and buffer word: `erlang:apply/2,3` unwrapped stores the argument list there
         { osBodyRow e.collects e.mayExit e.ctxWrites (fun m => (arch.arg m 3).toNat)
@@ -2434,7 +2428,7 @@ theorem Prog.f0Adm_eq_link {prog : Prog} {names : List String}
 `SCOPE-LANDING-PENDING`, `TCB-ORACLE`): when it returns or raises, the process holds the fetched exit
 it held before. `Runtime.ArrivalsOk.bifKeepsExit` says this of the builtins admitted by name and is
 false of `process_flag/2` as a whole (`max_heap_size`), so the calls the argument rows admit are
-stated apart, by their arguments, as `F0ArgFetchLocal` (`Sim/F0/TailFun.lean`) does for
+stated apart, by their arguments, as `F0ArgFetchLocal` did for
 `FETCH-LOCAL`. It covers the 8 rows of `f0ArgBuiltins` and no other: whoever adds a row checks it
 again. Not in the headline's premises; `landing_alive_x86` and `landing_alive_x86_cut` take it.
 `atomName` reads the loaded atom table. -/
@@ -2455,10 +2449,10 @@ theorem abiTable_applyMfaPacked_noBufWrite (arch : Arch) (thunkOf : Nat → Opti
 `OSBODY-XREG-WRITES`, `SPEC_MISMATCH.jsonl`): every collecting row that writes an x register
 `i > 0` (`osBodyWrites`, by default every one) has `liveX = 0`, so a live x register `0 < i <
 liveX` of a collecting row is a root (`machRoots`) and `Relocated` keeps it. Today the collecting
-rows with `liveX > 0` are `ApplyMfaPacked` (the packed arity) and `ApplyFun` (`Arity`), both
-writing `x0` only (`xWritesX0`), and the exception `CallRt ApplyMfa` (`Arity`): it unwraps
-`erlang:apply/2,3`, which stores the argument list in the x registers, so it counts them all
-written. What its callee reads there is stated by `RowSem.applyMfa` itself, not by the frame: the
+row with `liveX > 0` is `ApplyMfaPacked` (the packed arity),
+writing `x0` only (`xWritesX0`), besides the exceptions `CallRt ApplyMfa` and `CallRt ApplyFun` (`Arity`): they unwrap
+`erlang:apply/2,3`, which stores the argument list in the x registers, so they count them all
+written. What their callee reads there is stated by `RowSem.applyMfa` / `applyFun` itself, not by the frame: the
 arguments kept at an export (`resolveMfa`), the list's elements at an export or a local fun it
 unwraps to (`resolveVals`, `resolveLocal`). A row that gives a collecting row live x registers while still
 counting them written breaks this theorem, and its PR names the x registers the row really
@@ -2467,13 +2461,14 @@ theorem abiTable_collect_xWrites (arch : Arch) (thunkOf : Nat → Option ThunkKi
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee) (m : MState) (i : Nat)
     (hc : ((abiTable (W := W) arch thunkOf unpack exportOf).row c).collects = true)
-    (hi : 0 < i) (ha : c ≠ .rt .ApplyMfa)
+    (hi : 0 < i) (ha : c ≠ .rt .ApplyMfa) (hf : c ≠ .rt .ApplyFun)
     (hw : ((abiTable (W := W) arch thunkOf unpack exportOf).row c).ctxWrites (.xReg i) = true) :
     ((abiTable (W := W) arch thunkOf unpack exportOf).row c).liveX m = 0 := by
   rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;>
     first
     | rfl
     | exact absurd rfl ha
+    | exact absurd rfl hf
     | (exfalso; revert hc; decide)
     | (exfalso; revert hw
        show xWritesX0 i = true → False

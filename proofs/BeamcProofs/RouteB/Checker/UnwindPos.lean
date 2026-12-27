@@ -413,7 +413,7 @@ theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.
   · obtain ⟨c, hc, hr⟩ := h.1
     simp only [MachEv.AbiTable.calleeAt, hop, Option.some.injEq] at hc
     subst hc
-    rcases hr with h | h <;> cases h
+    rcases hr with h | h | h <;> cases h
   · subst h
     obtain ⟨-, -, -, op, ho, h4⟩ :=
       resolver_at hW (τ := EmptyWire.trajOf R) (hin.le (by omega)) hres (Nat.lt_succ_self i) (by omega)

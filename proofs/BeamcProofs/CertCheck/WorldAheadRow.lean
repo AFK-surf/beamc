@@ -250,10 +250,11 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
       -- `CallBifDirect`: the key names the builtin, the arguments are the C argument registers after it.
       (∃ modAtom funAtom arity, prog.bifOfKey (arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) ∧
         BifCalled arch prog runtime s tr w₁ (fun i => arch.arg s.m (2 + i)) modAtom funAtom arity) ∨
-      -- The resolver (`ApplyMfaPacked`, `ApplyMfa`, `ApplyFun` of an export): the x registers.
+      -- The resolver (`ApplyMfaPacked`, `ApplyMfa`): the x registers.
       (∃ modAtom funAtom arity, MfaNamed arch prog s modAtom funAtom arity sem ∧
         BifCalled arch prog runtime s tr w₁ (fun i => xWord abi s i) modAtom funAtom arity) ∨
-      -- `ApplyMfa` of `erlang:apply/2,3`: the builtin it unwraps to, on the elements of the argument list.
+      -- `ApplyMfa` of `erlang:apply/2,3`, `ApplyFun` of an export: the builtin it unwraps to, on the elements of the
+      -- argument list (of any other name, the call itself).
       ∃ modAtom funAtom arity vals m f xs evs cost outcome, MfaNamed arch prog s modAtom funAtom arity sem ∧
         ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => xWord abi s i)) vals ∧
         unwrapApplyBy prog.isApply modAtom funAtom vals = .call m f xs evs cost ∧
@@ -292,7 +293,7 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
         · exact .inl h.2.1
       · exact .inl h.2.1
   | applyFun exportOf =>
-    obtain ⟨fv, vals, rfun, len, -, -, h⟩ := h
+    obtain ⟨fv, vals, rfun, len, -, repr, h⟩ := h
     split at h
     · simp only [resolveLocal] at h
       split at h
@@ -302,7 +303,10 @@ theorem holds_world {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W
       · exact .inl h.2.1
     · split at h
       · rename_i eq
-        exact (resolveMfa_world h).imp id fun c => .inr (.inl ⟨_, _, _, ⟨_, rfun, len.trans eq.symm⟩, c⟩)
+        rcases resolveUnwrapped_world h.2 with h | ⟨m, f, xs, evs, cost, un, adm, outcome, step⟩
+        · exact .inl h
+        · exact .inr (.inr (.inr ⟨_, _, _, vals, m, f, xs, evs, cost, outcome, ⟨_, rfun, len.trans eq.symm⟩,
+            eq.symm ▸ repr, un, adm, step⟩))
       · exact .inl h.2.1
     · exact h.elim
     · exact .inl h.2.1

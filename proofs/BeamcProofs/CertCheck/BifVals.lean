@@ -192,15 +192,15 @@ theorem key_ne_apply : certcheck_mach.path_check.B_CALL_DIRECT ≠ 3#u32 ∧
 
 /-- The key's loop appends the arguments. -/
 theorem key_loop_val {args a out : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
-    (h : certcheck_mach.path_check.barrier_key_loop0 args a 0#usize = ok out) : out.val = a.val ++ args.val := by
-  unfold certcheck_mach.path_check.barrier_key_loop0 at h
+    (h : certcheck_mach.path_check.barrier_key_loop args a 0#usize = ok out) : out.val = a.val ++ args.val := by
+  unfold certcheck_mach.path_check.barrier_key_loop at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (x : alloc.vec.Vec BeamcCore.Opt.ssa.ValId × Usize) =>
-      certcheck_mach.path_check.barrier_key_loop0.body args x.1 x.2)
+      certcheck_mach.path_check.barrier_key_loop.body args x.1 x.2)
     (fun x => x.2.val ≤ args.val.length ∧ x.1.val = a.val ++ args.val.take x.2.val)
     (fun y => y.val = a.val ++ args.val) ?_ ?_ (a, 0#usize) out ⟨Nat.zero_le _, by simp⟩ h
   · rintro ⟨u, k⟩ y' ⟨-, ih⟩ hb
-    unfold certcheck_mach.path_check.barrier_key_loop0.body at hb
+    unfold certcheck_mach.path_check.barrier_key_loop.body at hb
     dsimp only at hb ih
     split at hb
     · obtain ⟨x, hx, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -219,7 +219,7 @@ theorem key_loop_val {args a out : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
       rw [BeamcProofs.Ssa.push_ok _ _ _ ha1, ih, hv, List.take_succ_eq_append_getElem hlt, List.append_assoc]
     · cases Result.ok_injective hb
   · rintro ⟨u, k⟩ y' ⟨le, ih⟩ hb
-    unfold certcheck_mach.path_check.barrier_key_loop0.body at hb
+    unfold certcheck_mach.path_check.barrier_key_loop.body at hb
     dsimp only at hb ih le
     split at hb
     · obtain ⟨x, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -235,6 +235,61 @@ theorem key_loop_val {args a out : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
         simp [alloc.vec.Vec.len] at this
         omega
       rw [ih, List.take_of_length_le ge]
+
+/-- `fun_operands_loop` appends the slice of arguments. -/
+theorem fun_operands_loop_val {args : Slice BeamcCore.Opt.ssa.ValId} {a out : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.fun_operands_loop args a 0#usize = ok out) : out.val = a.val ++ args.val := by
+  unfold certcheck_mach.path_check.fun_operands_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : alloc.vec.Vec BeamcCore.Opt.ssa.ValId × Usize) =>
+      certcheck_mach.path_check.fun_operands_loop.body args x.1 x.2)
+    (fun x => x.2.val ≤ args.val.length ∧ x.1.val = a.val ++ args.val.take x.2.val)
+    (fun y => y.val = a.val ++ args.val) ?_ ?_ (a, 0#usize) out ⟨Nat.zero_le _, by simp⟩ h
+  · rintro ⟨u, k⟩ y' ⟨-, ih⟩ hb
+    unfold certcheck_mach.path_check.fun_operands_loop.body at hb
+    dsimp only at hb ih
+    split at hb
+    · obtain ⟨x, hx, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨a1, ha1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨k1, hk1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.cont.injEq] at e
+      subst e
+      obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hx
+      have s := UScalar.add_equiv k 1#usize
+      rw [hk1] at s
+      simp at s
+      have hv : k1.val = k.val + 1 := by omega
+      refine ⟨by dsimp only; omega, ?_⟩
+      dsimp only
+      rw [BeamcProofs.Ssa.push_ok _ _ _ ha1, ih, hv, List.take_succ_eq_append_getElem hlt, List.append_assoc]
+    · cases Result.ok_injective hb
+  · rintro ⟨u, k⟩ y' ⟨le, ih⟩ hb
+    unfold certcheck_mach.path_check.fun_operands_loop.body at hb
+    dsimp only at hb ih le
+    split at hb
+    · obtain ⟨x, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨a1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨k1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      cases Result.ok_injective hb
+    · next hk =>
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      have ge : args.val.length ≤ k.val := by
+        have : ¬ k.val < (Slice.len args).val := hk
+        simp [Slice.len] at this
+        omega
+      rw [ih, List.take_of_length_le ge]
+
+/-- `fun_operands` prepends the fun value to its arguments. -/
+theorem fun_operands_val {fn : BeamcCore.Opt.ssa.ValId} {args : Slice BeamcCore.Opt.ssa.ValId}
+    {out : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.fun_operands fn args = ok out) : out.val = fn :: args.val := by
+  unfold certcheck_mach.path_check.fun_operands at h
+  obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [fun_operands_loop_val h, BeamcProofs.Ssa.push_ok _ _ _ ha1]
+  simp
 
 set_option maxHeartbeats 1000000 in
 /-- **The row whose key is `B_CALL_APPLY` is a `CallApply`**, the key's operands its module, its function and its
@@ -288,6 +343,68 @@ theorem key_callApply {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne_apply.2.2.2.2.1
       | exact absurd hop key_ne_apply.2.2.2.2.2.2.1
       | exact absurd hop key_ne_apply.2.2.2.2.2.2.2
+
+/-- The other barriers' codes are not `CallFun`'s. -/
+theorem key_ne_callFun : certcheck_mach.path_check.B_CALL_DIRECT ≠ 5#u32 ∧
+    certcheck_mach.path_check.B_CALL_BIF ≠ 5#u32 ∧
+    certcheck_mach.path_check.B_CALL_APPLY ≠ 5#u32 ∧
+    certcheck_mach.path_check.B_SEND ≠ 5#u32 ∧
+    certcheck_mach.path_check.B_MAKE_FUN ≠ 5#u32 ∧
+    certcheck_mach.path_check.B_PRIM ≠ 5#u32 ∧
+    certcheck_mach.path_check.B_ADD ≠ 5#u32 ∧
+    certcheck_mach.path_check.B_SUB ≠ 5#u32 := by
+  unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
+    certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_MAKE_FUN
+    certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_ADD certcheck_mach.path_check.B_SUB
+  decide
+
+set_option maxHeartbeats 1000000 in
+/-- **The row whose key is `B_CALL_FUN` is a `CallFun`**, the key's operands its function and its arguments. -/
+theorem key_callFun {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key))
+    (hop : key.1 = certcheck_mach.path_check.B_CALL_FUN) :
+    ∃ dst f us fail, ins = .CallFun dst f us fail ∧ key.2.1.val = [] ∧ key.2.2.val = f :: us.val := by
+  unfold certcheck_mach.path_check.B_CALL_FUN at hop
+  unfold certcheck_mach.path_check.barrier_key at h
+  cases ins
+  case CallFun dst f us fail =>
+    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    exact ⟨dst, f, us, fail, rfl, by simp [alloc.vec.Vec.new],
+      by simpa [BeamcProofs.Ssa.deref_val] using fun_operands_val hv⟩
+  all_goals exfalso
+  all_goals try exact absurd (Result.ok_injective h) (by simp)
+  case Prim ds op args o =>
+    cases o with
+    | some _ => exact absurd (Result.ok_injective h) (by simp)
+    | none =>
+      dsimp only at h
+      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some imm =>
+        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Option.some.inj (Result.ok_injective h)
+        subst e
+        exact absurd hop key_ne_callFun.2.2.2.2.2.1
+  all_goals
+    iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    first
+      | exact absurd hop key_ne_callFun.1
+      | exact absurd hop key_ne_callFun.2.1
+      | exact absurd hop key_ne_callFun.2.2.1
+      | exact absurd hop key_ne_callFun.2.2.2.1
+      | exact absurd hop key_ne_callFun.2.2.2.2.1
+      | exact absurd hop key_ne_callFun.2.2.2.2.2.2.1
+      | exact absurd hop key_ne_callFun.2.2.2.2.2.2.2
 
 /-- The other barriers' codes are not `MakeFun`'s. -/
 theorem key_ne_makeFun : certcheck_mach.path_check.B_CALL_DIRECT ≠ 6#u32 ∧
@@ -467,6 +584,42 @@ theorem term_scoped_apply {f : BeamcCore.Opt.ssa.SsaFunction} {b : Nat} {blk : B
   · rw [hr, v, BeamcProofs.Ssa.deref_val]
     simpa [hus] using hu
 
+/-- **A `TailCallFun`'s operands are defined** where it is reached. -/
+theorem term_scoped_fun {f : BeamcCore.Opt.ssa.SsaFunction} {b : Nat} {blk : BeamcCore.Opt.ssa.SsaBlock}
+    {fn : BeamcCore.Opt.ssa.ValId} {args us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f)
+    (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b, blk.instrs.val.length))
+    (hb : f.blocks.val[b]? = some blk) (hfun : blk.term = .TailCallFun fn args)
+    (hus : us.val = fn :: args.val) : ∀ u ∈ us.val, DefDominates f u (b, blk.instrs.val.length) := by
+  have max := us.property
+  rw [hus] at max
+  simp only [List.length_cons] at max
+  obtain ⟨o1, e1, v1⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
+    (alloc.vec.Vec.push_spec (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) fn (by simp [alloc.vec.Vec.new]; omega))
+  have v : o1.val = [fn] := by rw [v1]; simp [alloc.vec.Vec.new]
+  obtain ⟨r, er, hr⟩ := BeamcProofs.SsaSym.Ext.push_all_ex (alloc.vec.Vec.deref args) o1
+    (by rw [v, BeamcProofs.Ssa.deref_val]; simp only [List.length_cons, List.length_nil]; omega)
+  intro u hu
+  refine pterm b blk hb reach r ?_ u ?_
+  · rw [hfun]
+    unfold BeamcCore.Opt.opt.ir.term_uses
+    exact (bind_eq_ok _ _ _).2 ⟨o1, e1, er⟩
+  · rw [hr, v, BeamcProofs.Ssa.deref_val]
+    simpa [hus] using hu
+
+/-- **A `TailCallFun`'s function and arguments are `Term`s.** -/
+theorem tailFun_types {sigs : Sigs} {f : BeamcCore.Opt.ssa.SsaFunction} (wf : WfTyped sigs f) {b : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hb : f.blocks.val[b]? = some sb) {fn : BeamcCore.Opt.ssa.ValId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (hfun : sb.term = .TailCallFun fn args) :
+    BeamcProofs.SsaSym.AllTy f (fn :: args.val) .Term := by
+  have h := (wf.2 b sb hb).2
+  rw [hfun] at h
+  obtain ⟨hf, ha⟩ := h
+  intro u hu
+  rcases List.mem_cons.mp hu with rfl | hu
+  · exact hf
+  · exact ha u hu
+
 /-! ## The source reads its operands -/
 
 section Source
@@ -539,6 +692,23 @@ theorem tailApply_reads {σ : State World} (rows : RowsAt X.names X.code X.m X.f
       | none => simp only [hm, hf, hr] at ns; exact absurd rfl ns
       | some vs => exact ⟨vm, vf, vs, rfl, rfl, rfl⟩
 
+/-- **A `TailCallFun` that is not stuck reads its function and its arguments.** -/
+theorem tailFun_reads {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length) {fn : BeamcCore.Opt.ssa.ValId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (hfun : sb.term = .TailCallFun fn args)
+    (ns : FullSsa.step X.runtime X.code σ ≠ .stuck) :
+    ∃ vf vs, (operand X.entry fn).read σ.frame.regs = some vf ∧
+      (args.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs := by
+  rw [BeamcProofs.CertCheck.BifReturn.step_tailFun rows hb md pc hfun] at ns
+  simp only [execTerm] at ns
+  cases hf : (operand X.entry fn).read σ.frame.regs with
+  | none => simp only [hf] at ns; exact absurd rfl ns
+  | some vf =>
+    cases hr : (args.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) with
+    | none => simp only [hf, hr] at ns; exact absurd rfl ns
+    | some vs => exact ⟨vf, vs, rfl, rfl⟩
+
 /-- **A `CallApply` that is not stuck reads its module, its function and its arguments** (`tailApply_reads`). -/
 theorem callApply_reads {σ : State World} {vals : List Operand} {o1 o2 : Operand} {mode : CallMode}
     (hs : FullSsa.step X.runtime X.code σ = execTerm X.runtime X.code σ (.callApply o1 o2 vals mode))
@@ -556,6 +726,20 @@ theorem callApply_reads {σ : State World} {vals : List Operand} {o1 o2 : Operan
       cases hr : vals.mapM (Operand.read σ.frame.regs) with
       | none => simp only [hm, hf, hr] at ns; exact absurd rfl ns
       | some vs => exact ⟨vm, vf, vs, rfl, rfl, rfl⟩
+
+/-- **A `CallFun` that is not stuck reads its function and its arguments** (`tailFun_reads`). -/
+theorem callFun_reads {σ : State World} {vals : List Operand} {o1 : Operand} {mode : CallMode}
+    (hs : FullSsa.step X.runtime X.code σ = execTerm X.runtime X.code σ (.callClosure o1 vals mode))
+    (ns : FullSsa.step X.runtime X.code σ ≠ .stuck) :
+    ∃ vf vs, o1.read σ.frame.regs = some vf ∧ vals.mapM (Operand.read σ.frame.regs) = some vs := by
+  rw [hs] at ns
+  simp only [execTerm] at ns
+  cases hf : o1.read σ.frame.regs with
+  | none => simp only [hf] at ns; exact absurd rfl ns
+  | some vf =>
+    cases hr : vals.mapM (Operand.read σ.frame.regs) with
+    | none => simp only [hf, hr] at ns; exact absurd rfl ns
+    | some vs => exact ⟨vf, vs, rfl, rfl⟩
 
 end Source
 
@@ -586,6 +770,31 @@ structure CallApplyRow {World : Type} (X : CutCtx World) (σ : State World) (b k
   nc : BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base (.CallApply dst m fn us none)
   pc : σ.frame.point.pc = blockPc X.f X.base b + k
   mod : (operand X.entry m).read σ.frame.regs = some vm
+  func : (operand X.entry fn).read σ.frame.regs = some vf
+  args : (us.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs
+  ty : X.f.val_types.val[dst.val]? = some .Term
+
+/-- **The source at a `TailCallFun`**: its registers hold the fun `vf` and the arguments `vs`. -/
+structure FunRow {World : Type} (X : CutCtx World) (σ : State World) (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
+    (fn : BeamcCore.Opt.ssa.ValId) (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (vf : FullVal)
+    (vs : List FullVal) : Prop where
+  code : RowsAt X.names X.code X.m X.f X.base X.entry X.link b
+  hb : X.f.blocks.val[b]? = some sb
+  term : sb.term = .TailCallFun fn us
+  pc : σ.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length
+  func : (operand X.entry fn).read σ.frame.regs = some vf
+  args : (us.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs
+
+/-- **The source at a `CallFun` row** without an exception edge: its registers hold the fun `vf` and the arguments
+`vs`; its destination is a term. -/
+structure CallFunRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Nat)
+    (sb : BeamcCore.Opt.ssa.SsaBlock) (dst fn : BeamcCore.Opt.ssa.ValId)
+    (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (vf : FullVal) (vs : List FullVal) : Prop where
+  code : RowsAt X.names X.code X.m X.f X.base X.entry X.link b
+  hb : X.f.blocks.val[b]? = some sb
+  hk : sb.instrs.val[k]? = some (.CallFun dst fn us none)
+  nc : BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base (.CallFun dst fn us none)
+  pc : σ.frame.point.pc = blockPc X.f X.base b + k
   func : (operand X.entry fn).read σ.frame.regs = some vf
   args : (us.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs
   ty : X.f.val_types.val[dst.val]? = some .Term
@@ -665,6 +874,29 @@ theorem PairRow.callApply {World : Type} {X : CutCtx World} {σ : State World} {
   · rw [hus]
     simp [List.mapM_cons, rm, rf, reads]
 
+/-- **The row paired with a closure call's barrier is a `CallFun`** the source reads its operands at: the key's
+operands are its function and its arguments, all terms. -/
+theorem PairRow.callFun {World : Type} {X : CutCtx World} {σ : State World} {b k : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (r : PairRow X σ b k sb ins key)
+    (hop : key.1 = certcheck_mach.path_check.B_CALL_FUN) {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (md : σ.currentModule = X.m) (ns : FullSsa.step X.runtime X.code σ ≠ .stuck) :
+    ∃ dst fn us vf vs, CallFunRow X σ b k sb dst fn us vf vs ∧ ins = .CallFun dst fn us none ∧
+      key.2.1.val = [] ∧ (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) ∧
+      AllTy X.f key.2.2.val .Term ∧
+      (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some (vf :: vs) := by
+  obtain ⟨dst, fn, us, fail, rfl, himm, hus⟩ := key_callFun r.hkey hop
+  have nc := r.noCaught (by nofun)
+  obtain ⟨rfl, hs⟩ := BeamcProofs.CertCheck.BifReturn.step_callFun r.code r.hb md r.pc r.hk nc
+  obtain ⟨vf, vs, rf, reads⟩ := callFun_reads hs ns
+  have ty := SameArgs.callFun_types wf r.hb r.hk
+  refine ⟨dst, fn, us, vf, vs, ⟨r.code, r.hb, r.hk, nc, r.pc, rf, reads, ty.1⟩, rfl, himm,
+    fun u hu => ?_, by rw [hus]; exact ty.2, ?_⟩
+  · rw [hus] at hu
+    exact hu
+  · rw [hus]
+    simp [List.mapM_cons, rf, reads]
+
 set_option maxHeartbeats 1000000 in
 /-- **The pair at a call's barrier**: the source runs silently to the row paired with the barrier; the argument words
 represent the values it reads there. The row is an SSA row the walk goes past, or a builtin's: a `TailCallBif`, or a
@@ -736,7 +968,15 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (m fn : BeamcCore.Opt.ssa.ValId)
           (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (vm vf : FullVal) (vs : List FullVal),
           ApplyRow X σ1 b sb m fn us vm vf vs ∧
-          ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) (vm :: vf :: vs))) := by
+          ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) (vm :: vf :: vs)) ∨
+      (op = certcheck_mach.path_check.B_TAIL_FUN ∧ imm.val = [] ∧
+        (SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false →
+          ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+            ar.nodes.val[r.val]? ≠ some (.Val u)) ∧
+        ∃ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (fn : BeamcCore.Opt.ssa.ValId)
+          (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (vf : FullVal) (vs : List FullVal),
+          FunRow X σ1 b sb fn us vf vs ∧
+          ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) (vf :: vs))) := by
   have na := lk.op hsg hi
   obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := srcPart_of_stop R ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
@@ -1068,8 +1308,29 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       obtain rfl := List.mem_singleton.mp hr
       rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at hf
       cases hf
-    rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩
-    swap
+    rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩ | ⟨fn, bargs, hterm⟩
+    · -- a `TailCallBif`
+      obtain ⟨uses, ops, a2, kimm, rr, hsy, hpb, hkimm⟩ := term_bif_syms hst hsb hterm
+      have dom := term_scoped_bif S.pterm reach' h2.hsb hterm
+      obtain ⟨vs, reads⟩ := tailBif_reads rows h2.hsb at1.md pcT hterm ns
+      have Fz : Fr z.1 a2 := BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy
+      obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
+      rw [hbz] at hb1
+      cases hb1
+      obtain ⟨_, _, res', r', hp', hr', -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
+      have e' : res' = res := by
+        obtain ⟨bar, hb1, e, -⟩ := pair_barrier_shape hp'
+        rw [hbz] at hb1
+        cases hb1
+        exact e
+      have hr1 : res.val = [r'] := by rw [← e']; exact hr'
+      refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inr ⟨pcT, hleft⟩⟩, at1.safe,
+        .inr (.inl ⟨hbop, m, fn, vs, false, by simpa using hbimm.trans hkimm, .tail rfl rows h2.hsb hterm pcT reads,
+          (fun h => by cases h),
+          fun sf tr ct no2 bar hbT r hr u hu => absurd hu (own hpb Fz hr1 sf tr ct no2 bar hbT r hr u),
+          fin hpb (Fr.refl _) fF Fz (by rw [hidx]; exact dom)
+            (fun u hu => S.raw.term sb (List.mem_of_getElem? h2.hsb) u (by rw [hterm]; exact hu))
+            (SameArgs.tailBif_types wf h2.hsb hterm) reads⟩)⟩
     · -- a `TailCallApply`
       obtain ⟨-, uses, ops, a2, ts', us, rr, r', hsy, -, hus, hpb, hr', -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
@@ -1087,7 +1348,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         cases hb1
         exact e
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inr ⟨pcT, hleft⟩⟩, at1.safe,
-        .inr (.inr ⟨hbop, by simpa [alloc.vec.Vec.new] using hbimm, own hpb Fz (by rw [← e']; exact hr'),
+        .inr (.inr (.inl ⟨hbop, by simpa [alloc.vec.Vec.new] using hbimm, own hpb Fz (by rw [← e']; exact hr'),
           b', sb, m, fn, bargs, vm, vf, vs,
           ⟨rows, h2.hsb, hterm, pcT, rm, rf, reads⟩,
           fin hpb (Fr.refl _) fF Fz (by rw [hidx]; exact dom)
@@ -1096,31 +1357,40 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
               rw [hterm]
               rw [hus] at hu
               exact hu))
-            (by show AllTy X.f us.val .Term; rw [hus]; exact SameArgs.tailApply_types wf h2.hsb hterm) ?_⟩)⟩
+            (by show AllTy X.f us.val .Term; rw [hus]; exact SameArgs.tailApply_types wf h2.hsb hterm) ?_⟩))⟩
       show (us.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = _
       rw [hus]
       simp [List.mapM_cons, rm, rf, reads]
-    obtain ⟨uses, ops, a2, kimm, rr, hsy, hpb, hkimm⟩ := term_bif_syms hst hsb hterm
-    have dom := term_scoped_bif S.pterm reach' h2.hsb hterm
-    obtain ⟨vs, reads⟩ := tailBif_reads rows h2.hsb at1.md pcT hterm ns
-    have Fz : Fr z.1 a2 := BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy
-    obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
-    rw [hbz] at hb1
-    cases hb1
-    obtain ⟨_, _, res', r', hp', hr', -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
-    have e' : res' = res := by
-      obtain ⟨bar, hb1, e, -⟩ := pair_barrier_shape hp'
+    · -- a `TailCallFun`
+      obtain ⟨-, uses, ops, a2, ts', us, rr, r', hsy, -, hus, hpb, hr', -⟩ :=
+        BeamcProofs.SsaSym.Ext.src_term_fun hst (fun _ h => by cases h) hsb hterm
+      have hus : us.val = fn :: bargs.val := by
+        rw [fun_operands_val hus, BeamcProofs.Ssa.deref_val]
+      have dom := term_scoped_fun S.pterm reach' h2.hsb hterm hus
+      obtain ⟨vf, vs, rf, reads⟩ := tailFun_reads rows h2.hsb at1.md pcT hterm ns
+      have Fz : Fr z.1 a2 := BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy
+      obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
       rw [hbz] at hb1
       cases hb1
-      exact e
-    have hr1 : res.val = [r'] := by rw [← e']; exact hr'
-    refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inr ⟨pcT, hleft⟩⟩, at1.safe,
-      .inr (.inl ⟨hbop, m, fn, vs, false, by simpa using hbimm.trans hkimm, .tail rfl rows h2.hsb hterm pcT reads,
-        (fun h => by cases h),
-        fun sf tr ct no2 bar hbT r hr u hu => absurd hu (own hpb Fz hr1 sf tr ct no2 bar hbT r hr u),
-        fin hpb (Fr.refl _) fF Fz (by rw [hidx]; exact dom)
-          (fun u hu => S.raw.term sb (List.mem_of_getElem? h2.hsb) u (by rw [hterm]; exact hu))
-          (SameArgs.tailBif_types wf h2.hsb hterm) reads⟩)⟩
+      have e' : rr = res := by
+        obtain ⟨bar, hb1, e, -⟩ := pair_barrier_shape hpb
+        rw [hbz] at hb1
+        cases hb1
+        exact e
+      refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inr ⟨pcT, hleft⟩⟩, at1.safe,
+        .inr (.inr (.inr ⟨hbop, by simpa [alloc.vec.Vec.new] using hbimm, own hpb Fz (by rw [← e']; exact hr'),
+          b', sb, fn, bargs, vf, vs,
+          ⟨rows, h2.hsb, hterm, pcT, rf, reads⟩,
+          fin hpb (Fr.refl _) fF Fz (by rw [hidx]; exact dom)
+            (fun u hu => S.raw.term sb (List.mem_of_getElem? h2.hsb) u (by
+              have hu : u ∈ us.val := hu
+              rw [hterm]
+              rw [hus] at hu
+              exact hu))
+            (by show AllTy X.f us.val .Term; rw [hus]; exact tailFun_types wf h2.hsb hterm) ?_⟩))⟩
+      show (us.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = _
+      rw [hus]
+      simp [List.mapM_cons, rf, reads]
   · -- a `CallBif` that the path says raised
     have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
@@ -1265,7 +1535,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       exact key_ne.2.2.1 hopE) hb hseen fa nnv lk lf stat
     small wf hreg al8 hres nn words
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, -, fin⟩ |
-    ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩ | ⟨e, -⟩
+    ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩ | ⟨e, -⟩ | ⟨e, -⟩
   · obtain ⟨dst, m, f, us, fail, rfl, hkimm, hkus⟩ := key_callBif r.hkey (hbop.symm.trans hopE)
       (fun _ _ _ _ _ e => (r.edge _ _ _ _ _ e).1)
     have ty := SameArgs.callBif_types wf r.hb r.hk
@@ -1282,6 +1552,8 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
   · exact ⟨σ1, tr1, m, fn, vs, own, st1, er1, pk, md, ab, safe, himm, row, named, resTy, repr⟩
   · rw [e] at hopE
     exact absurd hopE (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_TAIL_APPLY; decide)
+  · rw [e] at hopE
+    exact absurd hopE (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_TAIL_FUN; decide)
 
 /-- `bif_pair`'s argument words alone. -/
 theorem bif_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)

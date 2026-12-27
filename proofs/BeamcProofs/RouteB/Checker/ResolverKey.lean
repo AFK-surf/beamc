@@ -60,13 +60,14 @@ structure Keys (P : WProg World) (unpack : BitVec 64 → Option (Nat × Nat × N
   atoms : ∀ g, g < P.nfun → ∀ i s, (P.W g).atoms.val[i]? = some s → P.prog.atomName i = s
   uniq : ∀ f : U32, P.tbl.thunkOf f.val = some .applyMfaPacked → mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f
   terms : (P.tbl.row (.rt .ApplyMfa)).sem = .applyMfa .terms exportOf
+  fun_ : (P.tbl.row (.rt .ApplyFun)).sem = .applyFun exportOf
   entries : ∀ m f a w, exportOf m f a = some w → RunFrames.XEntry P.prog w
   codes : ∀ w g, P.prog.funcAt w = some g → RunFrames.XEntry P.prog w
 
 /-- What `RunInd` asks of the resolvers' rows. -/
 theorem Keys.rows {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (K : Keys P unpack exportOf) : RunInd.ResolverRows P.prog P.tbl unpack exportOf :=
-  ⟨K.sem, K.terms, K.entries, K.codes⟩
+  ⟨K.sem, K.terms, K.fun_, K.entries, K.codes⟩
 
 /-- **What the producer read at a resolver**: argument 1's register, the constant it found there, its decoding, and
 that the target is admitted. -/

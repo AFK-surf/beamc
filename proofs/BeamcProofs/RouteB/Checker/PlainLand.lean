@@ -147,9 +147,13 @@ theorem dull_notRes {s : MachEv.State World} {op : beamc_core.mach.MachOp} (hop 
     ¬ ∃ c, P.tbl.calleeAt P.prog s.func s.m.pc = some c ∧ CutWhole.ResolverCallee c := by
   rintro ⟨c, h, hr⟩
   rcases dull_callee hop d h with ⟨y, q, rfl⟩ | rfl
-  · rcases hr with e | e <;> cases e
-    rcases q with q | q | q <;> cases q
-  · rcases hr with e | e <;> cases e
+  · rcases hr with e | e | e
+    · cases e
+    · cases e
+      rcases q with q | q | q <;> cases q
+    · cases e
+      rcases q with q | q | q <;> cases q
+  · rcases hr with e | e | e <;> cases e
 
 section Table
 variable {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
@@ -687,7 +691,7 @@ theorem next_run {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row si
     rcases quiet_op S' I (T.noErr ci hs) hk with q | ⟨cond, l, hj⟩
     · obtain ⟨cal, hcal, qc, -⟩ := stay_callee q hopc
       have nres : ¬ CutWhole.ResolverCallee cal := by
-        rintro (rfl | rfl) <;> rcases qc with h | h | h | h | h | h <;> cases h
+        rintro (rfl | rfl | rfl) <;> rcases qc with h | h | h | h | h | h <;> cases h
       obtain ⟨nl, nx⟩ := callee_plain hopc hcal
       obtain ⟨d', ha'⟩ := absorb_of_callee S.thunk tpc hc hopc hcal nres
       refine land_op r.B r.frames r.pc S.thunk htbl S.prod T hg CL hop he run nr hf hs hc ha' (dull_stay q) nl ?_ ?_

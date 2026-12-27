@@ -166,18 +166,19 @@ theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX
 theorem applyMfa_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) (A : ProgData low mach' certs sigs E p t D W)
     (C : CallProp low .LinuxX86_64 mach' nt cret) {g : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    (hmf : mach'.functions.val[g]? = some mf) {j : Nat} {n : U32} (hop : mf.ops.val[j]? = some (.CallRt .ApplyMfa n))
+    (hmf : mach'.functions.val[g]? = some mf) {j : Nat} {op : beamc_core.mach.MachOp} (hop : mf.ops.val[j]? = some op)
+    (hres : (∃ n, op = .CallRt .ApplyMfa n) ∨ ∃ n, op = .CallRt .ApplyFun n)
     (up : ∃ (j : Nat) (op : beamc_core.mach.MachOp), mf.ops.val[j]? = some op ∧ FrameScan.UpOp op) :
     (W g).mf = mf ∧ ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
   obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
   obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
   obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
-  obtain ⟨v, hv, h1⟩ := indirect_inv hq (by rw [deref_val]; exact hop) (.inr ⟨n, rfl⟩)
+  obtain ⟨v, hv, h1⟩ := indirect_inv hq (by rw [deref_val]; exact hop) (.inr hres)
   obtain rfl : (0#u64 : U64) = v := by
     unfold mach_verify.segprod.exc_value at hv
-    exact Option.some.inj (Result.ok_injective hv)
+    rcases hres with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact Option.some.inj (Result.ok_injective hv)
   obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab up
-    (fun _ _ => ResolverOp.exc_resolver hop (.inr ⟨n, rfl⟩)) h1
+    (fun _ _ => ResolverOp.exc_resolver hop (.inr hres)) h1
   exact ⟨em, q, l, rfl, hck⟩
 
 /-- **`CallChecks.stackOk_run`'s premises `nt` and `site`, and `OfResolver` at every `CallInd`**, of the whole program
@@ -212,10 +213,13 @@ theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
     obtain ⟨op, o0, hres, em, q, l, rfl, hb, o2, -⟩ : ∃ op, mf.ops.val[j]? = some op ∧
         BeamcProofs.RouteB.E2.ResOp op ∧ (W g).mf = mf ∧
         ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
-      rcases R.call with ⟨f, n, o0, hf⟩ | ⟨n, o0⟩
+      rcases R.call with ⟨f, n, o0, hf⟩ | ⟨n, o0⟩ | ⟨n, o0⟩
       · obtain ⟨hth, K⟩ := resolver_checked h A C hmf o0 hf
         exact ⟨_, o0, .inl ⟨f, n, hth, rfl⟩, K⟩
-      · exact ⟨_, o0, .inr ⟨n, rfl⟩, applyMfa_checked h A C hmf o0 ⟨_, _, ho, .inr ⟨r, sf, rfl⟩⟩⟩
+      · exact ⟨_, o0, .inr (.inl ⟨n, rfl⟩),
+          applyMfa_checked h A C hmf o0 (.inl ⟨n, rfl⟩) ⟨_, _, ho, .inr ⟨r, sf, rfl⟩⟩⟩
+      · exact ⟨_, o0, .inr (.inr ⟨n, rfl⟩),
+          applyMfa_checked h A C hmf o0 (.inr ⟨n, rfl⟩) ⟨_, _, ho, .inr ⟨r, sf, rfl⟩⟩⟩
     have hc : (W g).p0.ri.cret = 0#u8 := UScalar.eq_of_val_eq ((A.cret g).trans rfl)
     refine ⟨q, op, rfl, hres, ?_, ?_⟩
     · show E.prog.opAt g q.val = _

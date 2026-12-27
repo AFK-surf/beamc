@@ -314,10 +314,11 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans (hopE.trans six)) key_ne_makeFun.2.1
   · exact absurd (e.symm.trans (hopE.trans six)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
+  · exact absurd (e.symm.trans (hopE.trans six)) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
   obtain ⟨dst, id0, free, rfl, hkimm, hkus⟩ := key_makeFun r.hkey (hbop.symm.trans hopE)
   have e := hkimm.symm.trans (hbimm.symm.trans (hii.trans himm))
   simp only [List.cons.injEq, and_true] at e
@@ -508,7 +509,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.rt .MakeFun) := by
     simp [MachEv.AbiTable.calleeAt, hopP]
   obtain ⟨j, tr, hkj, hk', hinj, hsj, hcal', sat, hev⟩ := row_run S r hg hop he br A.pos A.call hcal
-    (by rintro (h | h) <;> cases h)
+    (by rintro (h | h | h) <;> cases h)
   have hk0 : k' = (k'.1, 0) := by rw [hk']
   have hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
@@ -553,7 +554,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   -- where it lands
   have nf : ¬ AtFail P (R.T.st k'.1) := noFail_makeFun fE pE (cl.atOp.trans (congrArg some hcop))
   have land : Landed R g k k' := landed_next r.B r.frames r.pc S.thunk F.table S.shared
-    (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by rintro (h | h) <;> cases h) next
+    (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal (by rintro (h | h | h) <;> cases h) next
     (fun j' h _ => not_bifRaised (h := heapView P.arch P.prog (R.T.st k'.1)) (v := .fn target vs)
       (by rw [← h]; exact hv))
     (fun sp h => by rw [hcop] at h; cases h) nf

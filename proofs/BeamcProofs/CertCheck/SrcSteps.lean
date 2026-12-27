@@ -485,6 +485,62 @@ theorem key_ne_tail : certcheck_mach.path_check.B_CALL_DIRECT ≠ certcheck_mach
     certcheck_mach.path_check.B_SUB certcheck_mach.path_check.B_TAIL_APPLY
   decide
 
+/-- No row's code is a tail fun call's. -/
+theorem key_ne_tailFun : certcheck_mach.path_check.B_CALL_DIRECT ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
+    certcheck_mach.path_check.B_CALL_BIF ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
+    certcheck_mach.path_check.B_CALL_APPLY ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
+    certcheck_mach.path_check.B_SEND ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
+    certcheck_mach.path_check.B_CALL_FUN ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
+    certcheck_mach.path_check.B_MAKE_FUN ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
+    certcheck_mach.path_check.B_PRIM ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
+    certcheck_mach.path_check.B_ADD ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
+    certcheck_mach.path_check.B_SUB ≠ certcheck_mach.path_check.B_TAIL_FUN := by
+  unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
+    certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_CALL_FUN
+    certcheck_mach.path_check.B_MAKE_FUN certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_ADD
+    certcheck_mach.path_check.B_SUB certcheck_mach.path_check.B_TAIL_FUN
+  decide
+
+set_option maxHeartbeats 1000000 in
+/-- **No row has a tail fun call's key**: only the terminator `TailCallFun` pairs its barrier. -/
+theorem barrier_key_ne_tailFun {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key)) :
+    key.1 ≠ certcheck_mach.path_check.B_TAIL_FUN := by
+  unfold certcheck_mach.path_check.barrier_key at h
+  cases ins
+  case Prim ds op args o =>
+    cases o with
+    | some _ => exact absurd (Result.ok_injective h) (by simp)
+    | none =>
+      dsimp only at h
+      obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨o1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some imm =>
+        obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have e := Option.some.inj (Result.ok_injective h)
+        subst e
+        exact key_ne_tailFun.2.2.2.2.2.2.1
+  all_goals try exact absurd (Result.ok_injective h) (by simp)
+  all_goals
+    iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    first
+      | exact key_ne_tailFun.1
+      | exact key_ne_tailFun.2.1
+      | exact key_ne_tailFun.2.2.1
+      | exact key_ne_tailFun.2.2.2.1
+      | exact key_ne_tailFun.2.2.2.2.1
+      | exact key_ne_tailFun.2.2.2.2.2.1
+      | exact key_ne_tailFun.2.2.2.2.2.2.2.1
+      | exact key_ne_tailFun.2.2.2.2.2.2.2.2
+
 set_option maxHeartbeats 1000000 in
 /-- **No row has a tail apply's key**: only the terminator `TailCallApply` pairs its barrier. -/
 theorem barrier_key_ne_tail {ins : BeamcCore.Opt.ssa.SsaInstr}
@@ -530,7 +586,7 @@ walk ends). -/
 def Paired (px : BeamcCore.Opt.certfmt.PathExt) (p : certcheck_mach.path_check.P) : Prop :=
   p.next_bar.val = p.next_pair.val ∧ ∀ i < p.next_pair.val, ∃ q b,
     px.pairs.val[i]? = some q ∧ p.bars.val[i]? = some b ∧ q.1 = b.step ∧
-      b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY
+      b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧ b.op ≠ certcheck_mach.path_check.B_TAIL_FUN
 
 theorem Paired.keep {px : BeamcCore.Opt.certfmt.PathExt} {p q : certcheck_mach.path_check.P} (h : Paired px p)
     (hb : q.bars = p.bars) (h1 : q.next_pair = p.next_pair) (h2 : q.next_bar = p.next_bar) : Paired px q := by
@@ -561,7 +617,8 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
   rw [eb]
   by_cases hin : i = ps.next_pair.val
   · subst hin
-    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl, by rw [hop]; exact barrier_key_ne_tail hkey⟩
+    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl,
+      by rw [hop]; exact barrier_key_ne_tail hkey, by rw [hop]; exact barrier_key_ne_tailFun hkey⟩
   · exact hp.2 i (by omega)
 
 /-- **A row that leaves its block along an edge** keeps the counter, and `Paired`: a fallible row's edge consumes no
@@ -586,11 +643,12 @@ theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certche
   refine ⟨show ps1.next_bar.val = ps1.next_pair.val by omega, fun i hi => ?_⟩
   have hi' : i < ps1.next_pair.val := hi
   show ∃ q b, px.pairs.val[i]? = some q ∧ ps1.bars.val[i]? = some b ∧ q.1 = b.step ∧
-    b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY
+    b.op ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧ b.op ≠ certcheck_mach.path_check.B_TAIL_FUN
   rw [eb]
   by_cases hin : i = ps.next_pair.val
   · subst hin
-    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl, by rw [hop]; exact barrier_key_ne_tail hkey⟩
+    exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl,
+      by rw [hop]; exact barrier_key_ne_tail hkey, by rw [hop]; exact barrier_key_ne_tailFun hkey⟩
   · exact hp.2 i (by omega)
 
 /-- **Along a block's rows** (none of them failed): the counter goes with the row index, a row that did not leave is

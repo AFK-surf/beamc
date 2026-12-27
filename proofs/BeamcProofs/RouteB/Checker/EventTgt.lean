@@ -94,8 +94,10 @@ theorem rt_answer {j : Nat} (hc : W.C ci j = some c) (ne : NoErr (W.C ci))
       rcases ops with ⟨sym, k, hop, hs⟩ | ⟨n, hop⟩ | ⟨f, n, hop⟩
       · rw [hop] at e
         by_cases ha : sym = .ApplyMfa
-        · exact .inr ⟨rfl, .inr ⟨k, by rw [hop, ha]⟩⟩
-        · exact absurd rfl (one_op_nd_CallRt hs ha e)
+        · exact .inr ⟨rfl, .inr (.inl ⟨k, by rw [hop, ha]⟩)⟩
+        · by_cases hf : sym = .ApplyFun
+          · exact .inr ⟨rfl, .inr (.inr ⟨k, by rw [hop, hf]⟩)⟩
+          · exact absurd rfl (one_op_nd_CallRt hs ha hf e)
       · rw [hop] at e
         obtain ⟨⟨_, h⟩, -⟩ := BeamcProofs.RouteB.E2.one_op_growStack_pair e
         cases h
@@ -321,8 +323,8 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
     (next : ∀ cal, P.tbl.calleeAt P.prog g c.pos.val = some cal → (P.tbl.row cal).resumes = .next)
     (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0)
-    (xa : (∃ n, c.op = .CallRt .ApplyMfa n) → ∀ i, k' = i + 4 → Resolved P τ.st i → (τ.st i).func = g →
-      (τ.st i).m.pc = c.pos.val → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
+    (xa : (∃ n, c.op = .CallRt .ApplyMfa n ∨ c.op = .CallRt .ApplyFun n) → ∀ i, k' = i + 4 → Resolved P τ.st i →
+      (τ.st i).func = g → (τ.st i).m.pc = c.pos.val → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
     (stub : ∀ cond l sb, c.op = .Jcc cond l →
       mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) →
         AtBack P (τ.st k') sb ∧ ∃ p, BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp p) :
@@ -350,18 +352,39 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         obtain ⟨-, -, -, -, args, roots, ho⟩ := one_op_applyMfa_step e
         cases ho
         exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
-          (.inr ⟨n, hop⟩) hr ret' (xa ⟨n, hop⟩)
+          (.inr (.inl ⟨n, hop⟩)) hr ret' (xa ⟨n, .inl hop⟩)
+      by_cases haf : ∃ n, c.op = .CallRt .ApplyFun n
+      · obtain ⟨n, hop⟩ := haf
+        have e := c.eq
+        rw [hop, hr] at e
+        obtain ⟨-, -, -, -, args, roots, ho⟩ := one_op_applyFun_step e
+        cases ho
+        exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
+          (.inr (.inr ⟨n, hop⟩)) hr ret' (xa ⟨n, .inr hop⟩)
       · refine tgtPc_row h0 hz RO.thunk T Sh CL hg hlt hin hB nB R hs ht S sf spR ctxR hr hcal (fun h => ?_)
           (next cal hcal)
-        rcases h with h | rfl
+        rcases h with h | h | h
         · exact nres h
-        obtain ⟨op, hop, ho⟩ := ResolverOp.resOp_of_callee uniq hcal (.inr rfl)
-        have hopc : P.prog.opAt g c.pos.val = some c.op := by simp [MachEv.Prog.opAt, T.code, c.atOp]
-        cases hopc.symm.trans hop
-        rcases ho with ⟨f, n, hf, h⟩ | ⟨n, h⟩
-        · rw [h] at hop
-          simp [MachEv.AbiTable.calleeAt, hop, RO.thunk f hf] at hcal
-        · exact ham ⟨n, h⟩
+        · subst h
+          obtain ⟨op, hop, ho⟩ := ResolverOp.resOp_of_callee uniq hcal (.inr (.inl rfl))
+          have hopc : P.prog.opAt g c.pos.val = some c.op := by simp [MachEv.Prog.opAt, T.code, c.atOp]
+          cases hopc.symm.trans hop
+          rcases ho with ⟨f, n, hf, h⟩ | ⟨n, h⟩ | ⟨n, h⟩
+          · rw [h] at hop
+            simp [MachEv.AbiTable.calleeAt, hop, RO.thunk f hf] at hcal
+          · exact ham ⟨n, h⟩
+          · rw [h] at hop
+            simp [MachEv.AbiTable.calleeAt, hop] at hcal
+        · subst h
+          obtain ⟨op, hop, ho⟩ := ResolverOp.resOp_of_callee uniq hcal (.inr (.inr rfl))
+          have hopc : P.prog.opAt g c.pos.val = some c.op := by simp [MachEv.Prog.opAt, T.code, c.atOp]
+          cases hopc.symm.trans hop
+          rcases ho with ⟨f, n, hf, h⟩ | ⟨n, h⟩ | ⟨n, h⟩
+          · rw [h] at hop
+            simp [MachEv.AbiTable.calleeAt, hop, RO.thunk f hf] at hcal
+          · rw [h] at hop
+            simp [MachEv.AbiTable.calleeAt, hop] at hcal
+          · exact haf ⟨n, h⟩
     · exact tgtPc_tailResolver h0 hz hP T Sh hg RO.thunk CL hlt hin hB nB R hs ht S spR ctxR (tailRes_of hr ho)
         ret'
   rcases event_op I S.at_ (not_notEv S.plain) S.call with h | h | h | ⟨cond, l, ho⟩

@@ -125,10 +125,11 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
       (argWord := fun j => xWord mabi s j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words A.xr A.hoff hxw hres nn fa.1
         (gr.1.trans grown) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr S.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, -, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, -, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans (hopE.trans six)) key_ne_makeFun.2.1
   · exact absurd (e.symm.trans (hopE.trans six)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
+  · exact absurd (e.symm.trans (hopE.trans six)) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
   obtain ⟨dst, id0, free, rfl, hkimm, hkus⟩ := key_makeFun r.hkey (hbop.symm.trans hopE)
   have e := hkimm.symm.trans (hbimm.symm.trans (hii.trans himm))
   simp only [List.cons.injEq, and_true] at e

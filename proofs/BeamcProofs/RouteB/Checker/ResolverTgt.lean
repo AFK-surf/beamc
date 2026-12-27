@@ -259,7 +259,7 @@ theorem noStep_cmp (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = 
     rw [if_neg (by scalar_tac), hs]
     simp only [bind_ok]
     rw [index_of hat]
-    rcases ho with ⟨f, n, hf, rfl⟩ | ⟨n, rfl⟩ <;> simp [*]
+    rcases ho with ⟨f, n, hf, rfl⟩ | ⟨n, rfl⟩ | ⟨n, rfl⟩ <;> simp [*]
   have h := c.eq
   rw [hop] at h
   unfold mach_verify.segprod.one_op at h
@@ -458,7 +458,7 @@ theorem notB_inside {st : Nat → MachEv.State World} {k i j : Nat} (R : BranchR
     · rintro (⟨_, h, -⟩ | ⟨_, _, _, h, -⟩)
       · exact ho.ne_jcc _ _ (Option.some.inj (hop.symm.trans h))
       · have e := Option.some.inj (hop.symm.trans h)
-        rcases ho with ⟨_, _, -, h'⟩ | ⟨_, h'⟩ <;> cases h'.symm.trans e
+        rcases ho with ⟨_, _, -, h'⟩ | ⟨_, h'⟩ | ⟨_, h'⟩ <;> cases h'.symm.trans e
   rintro (⟨hc, -⟩ | ⟨i0, sb, hi, hat, -, nobk⟩ | ⟨i0, rs0, hi⟩ | (⟨i0, hi, hu, hall⟩ |
       ⟨i0, hi, hi2, rs0, z⟩) | ⟨i0, rfl, hi⟩)
   · exact cut hc
@@ -647,8 +647,8 @@ theorem at_check (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok
     rw [h1, h2, at_]
   have hopc : (P.W g).mf.ops.val[c.pos.val]? = some c.op := c.atOp
   obtain ⟨i, hki, hik, hsi, out, pass⟩ := to_call h0 hz thunk T CL hlt hin hB R hf a
-    (fun _ h => by rcases ho with ⟨_, _, -, e⟩ | ⟨_, e⟩ <;> cases h.symm.trans e)
-    (fun _ h => by rcases ho with ⟨_, _, -, e⟩ | ⟨_, e⟩ <;> cases h.symm.trans e)
+    (fun _ h => by rcases ho with ⟨_, _, -, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ <;> cases h.symm.trans e)
+    (fun _ h => by rcases ho with ⟨_, _, -, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ <;> cases h.symm.trans e)
   have hfi : (τ.st i).func = g := by rw [hsi]; exact hf
   have hpi : (τ.st i).m.pc = c.pos.val := by rw [hsi]; rfl
   have hopi : opOf P (τ.st i) = some c.op := (opm hfi hpi).trans hopc

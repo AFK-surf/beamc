@@ -5394,8 +5394,9 @@ mod path_check {
             SsaInstr::Send { dst, .. } => Some(*dst),
             // A dynamic apply (`B_CALL_APPLY`); one with an exception edge stays unmapped.
             SsaInstr::CallApply { dst, exc: None, .. } => Some(*dst),
+            // A call of a fun (`B_CALL_FUN`), the same.
+            SsaInstr::CallFun { dst, exc: None, .. } => Some(*dst),
             // Runtime-table producer rows (T14): `MakeFun`, paired by `barrier_key` (`B_MAKE_FUN`).
-            // A fun call's resolver row (`CallFun`) is refused by the producer, so it stays unmapped here.
             SsaInstr::MakeFun { dst, .. } => Some(*dst),
             _ => None,
         };
@@ -5459,6 +5460,8 @@ mod path_check {
     pub const B_TAIL_APPLY: u32 = 8;
     pub const B_ADD: u32 = 9;
     pub const B_SUB: u32 = 10;
+    /// A tail call of a fun (`src_tail_apply`), as `B_TAIL_APPLY`.
+    pub const B_TAIL_FUN: u32 = 11;
 
     /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
     /// when it is an admitted primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
@@ -5608,6 +5611,18 @@ mod path_check {
         a
     }
 
+    /// The operands of a fun's call: the fun, the arguments.
+    fn fun_operands(fun: ValId, args: &[ValId]) -> Vec<ValId> {
+        let mut a = Vec::new();
+        a.push(fun);
+        let mut i = 0;
+        while i < args.len() {
+            a.push(args[i]);
+            i += 1;
+        }
+        a
+    }
+
     /// The pairing key of an SSA effect row: `(op, imm, operands)`; `None` for rows that are not
     /// barriers on this side (the checker then rejects them as uncovered).
     pub fn barrier_key(ins: &SsaInstr) -> Option<(u32, Vec<u64>, Vec<ValId>)> {
@@ -5639,14 +5654,7 @@ mod path_check {
                 Some((B_SEND, Vec::new(), a))
             }
             SsaInstr::CallFun { fun_val, args, .. } => {
-                let mut a = Vec::new();
-                a.push(*fun_val);
-                let mut i = 0;
-                while i < args.len() {
-                    a.push(args[i]);
-                    i += 1;
-                }
-                Some((B_CALL_FUN, Vec::new(), a))
+                Some((B_CALL_FUN, Vec::new(), fun_operands(*fun_val, args)))
             }
             SsaInstr::MakeFun { callee, free, .. } => {
                 let mut imm = Vec::new();
@@ -9196,14 +9204,14 @@ mod path_check {
         eq
     }
 
-    /// A dynamic tail apply: one barrier `(B_TAIL_APPLY, [], [m, f, args])`, a key no row has,
-    /// then a return of its result, as a `TailCallBif`. Where the name is an export the callee takes the
+    /// A dynamic tail call: one barrier `(B_TAIL_APPLY, [], [m, f, args])` or `(B_TAIL_FUN, [], [fun, args])`, a
+    /// key no row has, then a return of its result, as a `TailCallBif`. Where the name is an export the callee takes the
     /// function's place, and the return is its own.
-    fn src_tail_apply(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, m: ValId, fun: ValId, args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
+    fn src_tail_apply(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, op: u32, operands: Vec<ValId>, arm: u32, work: &mut u64) -> SrcOut {
         if arm != 0 {
             return SrcOut::Bad(CC_FORMAT);
         }
-        let key = (B_TAIL_APPLY, Vec::new(), apply_operands(m, fun, args));
+        let key = (op, Vec::new(), operands);
         let paired = pair_barrier(ar, f, px, ps, &key, work);
         if ar.overflow {
             return SrcOut::Bad(REJECT_SIZE);
@@ -9266,7 +9274,10 @@ mod path_check {
             };
         }
         if let SsaTerm::TailCallApply { mod_val, fun_val, args } = t {
-            return src_tail_apply(ar, f, px, ps, *mod_val, *fun_val, args, arm, work);
+            return src_tail_apply(ar, f, px, ps, B_TAIL_APPLY, apply_operands(*mod_val, *fun_val, args), arm, work);
+        }
+        if let SsaTerm::TailCallFun { fun_val, args } = t {
+            return src_tail_apply(ar, f, px, ps, B_TAIL_FUN, fun_operands(*fun_val, args), arm, work);
         }
         let ts = term_sym(t, &ops);
         match &ts {
@@ -12150,6 +12161,11 @@ mod path_check {
             assert_eq!(barrier_key(&row).map(|k| k.0), Some(B_CALL_APPLY));
             assert_ne!(B_CALL_APPLY, B_TAIL_APPLY);
             assert_eq!(B_TAIL_APPLY, crate::mach_verify::segprod::B_TAIL_APPLY);
+            let row = SsaInstr::CallFun { dst: ValId(2), fun_val: ValId(0), args: alloc::vec![ValId(1)], exc: None };
+            assert_eq!(barrier_key(&row).map(|k| k.0), Some(B_CALL_FUN));
+            assert_ne!(B_CALL_FUN, B_TAIL_FUN);
+            assert_eq!(B_CALL_FUN, crate::mach_verify::segprod::B_CALL_FUN);
+            assert_eq!(B_TAIL_FUN, crate::mach_verify::segprod::B_TAIL_FUN);
         }
 
         /// `f(p, m) -> p ! m` (`Send`, its value the message) against one `B_SEND` barrier on

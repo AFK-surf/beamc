@@ -11,6 +11,7 @@ import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.PrimPreRun
 import BeamcProofs.RouteB.Checker.RtOutApplyEnter
 import BeamcProofs.RouteB.Checker.RtOutApplyMfa
+import BeamcProofs.RouteB.Checker.RtOutApplyFun
 import BeamcProofs.RouteB.Checker.RtOutExc
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
 import BeamcProofs.RouteB.Checker.RtOutResolver
@@ -52,8 +53,8 @@ at a `CallRt` row (`rtPre_of`, GUARD-PRE's `RtPre`): `Yield`, `GcAlloc` and `Rai
 `CallRt GrowStack`, at `BifCmp`, whose operands must be terms, it is `CmpOperandsRun.rtPre_bifCmp`
 (TERMCMP-OPERAND-WORDS), at `MakeFun`, whose arguments must name a closure of the image, it is
 `MakeFunPreRun.rtPre_makeFun`, at `ApplyMfa`, whose module, function and arguments must be terms, it is
-`ApplyMfaPreRun.rtPre_applyMfa`, and at `Prim`, whose exception must be pending or its raw stack
-trace there, it is `PrimPreRun.rtPre_prim`.
+`ApplyMfaPreRun.rtPre_applyMfa`, at `ApplyFun` it is `ApplyFunPreRun.rtPre_applyFun`, and at `Prim`, whose
+exception must be pending or its raw stack trace there, it is `PrimPreRun.rtPre_prim`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.RtOps
@@ -186,9 +187,9 @@ theorem rt_owed {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (A : RtAt P g pin σt ci y cl)
     (ops : ∀ f pc s sp, (P.X g).prog.opAt f pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim)
+        s = .ApplyMfa ∨ s = .Prim ∨ s = .ApplyFun)
     {sym : beamc_core.mach.RtSym} {n : U32} (hop : cl.op = .CallRt sym n) (hY : sym ≠ .Yield)
-    (hG : sym ≠ .GcAlloc) : sym = .MakeFun ∨ sym = .ApplyMfa ∨ sym = .Prim := by
+    (hG : sym ≠ .GcAlloc) : sym = .MakeFun ∨ sym = .ApplyMfa ∨ sym = .Prim ∨ sym = .ApplyFun := by
   obtain ⟨hs, a, b, imm, args, roots, ha, hk, -, nb⟩ := A.bar
   obtain ⟨-, _, _, _, hfn, hI, -⟩ := A.pos
   have hat : (P.X g).prog.opAt (P.X g).func cl.pos.val = some (.CallRt sym n) := by
@@ -196,7 +197,7 @@ theorem rt_owed {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     exact hop ▸ cl.atOp
   have eq := cl.eq
   rw [hop] at eq
-  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact absurd rfl hY
   · exact absurd rfl hG
   · exfalso
@@ -222,7 +223,7 @@ theorem rt_owed {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     · rw [hr] at eq
       exact grow_refused eq
     · rw [hop] at ho
-      cases ho.callRt
+      exact ho.callRt.elim (fun h => by cases h) (fun h => by cases h)
   · exfalso
     obtain ⟨o, hr⟩ : ∃ o, cl.r = .Ok o := by
       rcases EventTgt.rt_answer A.call (T.noErr ci hs) (.inl ⟨.BifCmp, n, hop, by nofun⟩) with ⟨kind, ws, h⟩ | ⟨h, -⟩
@@ -236,7 +237,8 @@ theorem rt_owed {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     exact nb e
   · exact .inl rfl
   · exact .inr (.inl rfl)
-  · exact .inr (.inr rfl)
+  · exact .inr (.inr (.inl rfl))
+  · exact .inr (.inr (.inr rfl))
 
 end Checker
 
@@ -300,7 +302,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     (AL : RtOutApplyMfa.ApplyOk P exportOf) (MF : RtOutMakeFun.MakeFunOk P abiReal) (PO : RtOutPrim.PrimOk P)
     (ops : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim) :
+        s = .ApplyMfa ∨ s = .Prim ∨ s = .ApplyFun) :
     StepsOwe (selfRun τ) row := by
   have S0 : ProgStat P abiReal row sigs := S P.cm P.ma P.pw
   have S1 : ProgStat (selfProg τ) abiReal row sigs := S _ _ _
@@ -333,7 +335,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
   have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg,
     fun g hg => BK.atoms g hg⟩
   have K1 : ResolverKey.Keys (selfProg τ) unpack exportOf := ⟨K.sem, K.unpack, fun g hg => K.atoms g hg, K.uniq,
-    K.terms, K.entries, K.codes⟩
+    K.terms, K.fun_, K.entries, K.codes⟩
   have MF1 : RtOutMakeFun.MakeFunOk (selfProg τ) abiReal := fun g hg ci m cl hC n0 o hop hr => by
     obtain ⟨f, n, target, M⟩ := MF g hg ci m cl hC n0 o hop hr
     exact ⟨f, n, target, M.bar, M.src, M.mach⟩
@@ -424,16 +426,17 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           swap
           · rcases RtOps.rt_owed (S1.fn g hg).table A (fun f pc s sp h => by
               rw [(S1.shared g hg).2.1] at h
-              exact ops f pc s sp h) e h1 h2 with rfl | rfl | rfl
+              exact ops f pc s sp h) e h1 h2 with rfl | rfl | rfl | rfl
             · exact RtOutMakeFun.out_makeFun R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) MF1 init0 here1 hop trav ep hI hp hx hl hk arm stack A he ra
                 run stop pk e
             · have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .ApplyMfa n) := by
                 simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
                 exact e ▸ cl.atOp
-              have AL0 := AL g cl.pos.val n hopP
+              have AL0 := AL g cl.pos.val n (.inl hopP)
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
-                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows⟩
+                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows,
+                  AL0.codeFun, AL0.rowsFun⟩
               exact RtOutApplyEnter.out_applyMfa R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
@@ -441,6 +444,17 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
             · exact RtOutExc.out_prim R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) (CS.next g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 callers here1 hop trav ep hI hp hx hl hk arm stack A
                 he ra run stop pk e
+            · have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .ApplyFun n) := by
+                simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
+                exact e ▸ cl.atOp
+              have AL0 := AL g cl.pos.val n (.inr hopP)
+              have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
+                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.applies, AL0.code0, AL0.lambda, AL0.code, AL0.rows,
+                  AL0.codeFun, AL0.rowsFun⟩
+              exact RtOutApplyFun.out_applyFun R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+                (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
+                arm stack A he ra run stop pk e er1 hs.2.1 hs.2.2
+                fun f hf' fn pc r => regions_run rfl b S0 G cs x86 frame stub so hin' hf' fn pc r
           rcases RtOutRun.thunk_of_call S1 hg (G1 g hg) A e with h | h
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
               (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm
@@ -534,7 +548,7 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
     (MF : RtOutMakeFun.MakeFunOk P abiReal) (ML : MakeFunPreRun.MakeFunLinked P) (PO : RtOutPrim.PrimOk P)
     (ops : ∀ f pc s sp, P.prog.opAt f pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim) :
+        s = .ApplyMfa ∨ s = .Prim ∨ s = .ApplyFun) :
     RtPre P σ0 s0 := by
   intro τ n hin run so H sym nY nG nR _ _ hc
   obtain ⟨k, hop⟩ : ∃ k, P.prog.opAt (τ.st n).func (τ.st n).m.pc = some (.CallRt sym k) := by
@@ -550,7 +564,7 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
       | none => rw [ht] at h; cases h
       | some t => rw [ht] at h; cases h
     · cases h
-  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact absurd rfl nY
   · exact absurd rfl nG
   · exact absurd rfl nR
@@ -562,6 +576,8 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
   · exact ApplyMfaPreRun.rtPre_applyMfa b S x86 hin run so H hc
   swap
   · exact PrimPreRun.rtPre_prim b S x86 PO hin run so H hc
+  swap
+  · exact ApplyFunPreRun.rtPre_applyFun b S x86 hin run so H hc
   exfalso
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have runs : ∀ j, j ≤ n → (τ.st j).outcome = .running := by
@@ -594,7 +610,7 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
     rw [hr, hcop] at e
     exact grow_refused e
   · rw [hcop] at ho
-    cases ho.callRt
+    exact ho.callRt.elim (fun h => by cases h) (fun h => by cases h)
 
 end Guard
 

@@ -1210,7 +1210,7 @@ def index_check(c, fe, stats, fail, funtab, clause):
 
 _ADMITTED = None
 
-def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, tag="c17", label="C17 applyFun", exports=None):
+def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, tag="c17", label="C17 applyFun", exports=None, unwrap=None):
     """C17's export arm (`RowSem.applyFun` on `FullRepr.exportFun`): a wrong arity is `badarity`; the
     right one is `resolveMfa` of the cell's `M:F/A` (MachEv.lean): no NIF, not `erlang:apply/2,3`,
     an admitted builtin returns through `beamc_xret` (or `0` with its exception), any other MFA
@@ -1259,7 +1259,10 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, 
             fail(label + " export badarity class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
         return
     if mn == "erlang" and fn == "apply" and a in (2, 3):
-        # the resolver unwraps it (`is_apply`); no machine behaviour (APPLY-VIA-CALLFUN-MACH)
+        # the resolver unwraps it (`is_apply`): C17 / C26 check the call it unwraps to (`unwrap_check`)
+        if unwrap is not None:
+            unwrap()
+            return
         stats[(c, tag + "-export-apply-row-not-covered")] += 1
         return
     if arity > 16:
@@ -1884,7 +1887,13 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
         """What the resolver answers for `fun` called with the arguments `fi["x"]` (`RowSem.applyFun`'s cases)."""
         k = fun.get("kind")
         if k == "export":
-            export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, tag, label, exports)
+            def raised_with(name):
+                return (fo["rax"] == 0 and exc_error is not None and fo["excClass"] == exc_error
+                        and atom_is(fo["excReason"], name))
+            def do_unwrap():
+                unwrap_check(c, dict(fi, a1=fun["m"], a2=fun["f"]), fo, stats, fail, raised_with, resolve_fun,
+                             lambda fi_, fun_, ar_, tag_, lbl_: export_check(c, fi_, fo, fun_, ar_, stats, fail, atoms, atom_is, exc_error, tag=tag_, label=lbl_, exports=exports))
+            export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, tag, label, exports, unwrap=do_unwrap if c == "rt.ApplyFun" else None)
             return
         if k == "fun" and not (fun.get("entry") and fun["entry"]["code"] != 0):
             # an HDR_FUN without a FullRepr (descriptor unreadable, or `code = 0`: a remote descriptor

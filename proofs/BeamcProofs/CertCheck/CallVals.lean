@@ -571,11 +571,13 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     rw [hbz] at hb1
     cases hb1
     rw [hopE] at h
-    rcases hopT with e | e <;> rw [e] at h
+    rcases hopT with e | e | e <;> rw [e] at h
     · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_CALL_BIF from h) (by
         unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF; decide)
     · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_TAIL_APPLY from h) (by
         unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_TAIL_APPLY; decide)
+    · exact absurd (show mach_verify.segprod.B_CALL_DIRECT = certcheck_mach.path_check.B_TAIL_FUN from h) (by
+        unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_TAIL_FUN; decide)
   · -- a raised row's pair is a BIF's
     exfalso
     obtain ⟨_, _, _, _, _, hbif⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais

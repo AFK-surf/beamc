@@ -518,7 +518,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       rw [hfg] at h
       simp [MachEv.AbiTable.calleeAt, h]
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.prim_arm (Stack := Stack) hP hA hRB hE hW CL h0 hz thunk Sh
-      T hg hop he (br he) A.pos A.call hcal (by rintro (h | h) <;> cases h) rfl pa.len pa.code pa.block pa.first pa.quiet
+      T hg hop he (br he) A.pos A.call hcal (by rintro (h | h | h) <;> cases h) rfl pa.len pa.code pa.block pa.first pa.quiet
       pa.callers keep site.next lp below hopP site.stub site.site hcmp himm hload hz0 site.raised)))
   · -- a dynamic apply entered its export
     exact .inr (.inr (.inr callee))

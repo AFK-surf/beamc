@@ -636,7 +636,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     have ht1 : t.val = 0 := by rw [ht0]; rfl
     obtain rfl : sb = blk0 := by rw [ht1] at hsb; exact Option.some.inj (hsb.symm.trans h0)
     have nbif : ¬ BeamcProofs.SsaSym.Ext.LeftTerm sb'.term := by
-      rw [hterm]; rintro (⟨_, _, _, h⟩ | ⟨_, _, _, h⟩) <;> cases h
+      rw [hterm]; rintro (⟨_, _, _, h⟩ | ⟨_, _, _, h⟩ | ⟨_, _, h⟩) <;> cases h
     -- a named value is a parameter, bound to its argument
     have named : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat), N v.val →
         (envOf { psE with env := v16 })[v.val]? = some i →

@@ -139,7 +139,7 @@ theorem resolverRows_abiTable {arch : Arch} {thunkOf : Nat → Option ThunkKind}
     (entries : ∀ m f a w, exportOf m f a = some w → XEntry prog w)
     (codes : ∀ w g, prog.funcAt w = some g → XEntry prog w) :
     ResolverRows prog (abiTable (W := World) arch thunkOf unpack exportOf) unpack exportOf :=
-  ⟨rfl, rfl, entries, codes⟩
+  ⟨rfl, rfl, rfl, entries, codes⟩
 
 /-- The boot state has its frames. -/
 theorem frInv_init {f : Nat} {s0 : MachEv.State World} (st : RunStatic prog tbl dep)

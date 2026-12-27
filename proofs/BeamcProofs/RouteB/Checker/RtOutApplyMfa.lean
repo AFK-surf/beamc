@@ -116,15 +116,25 @@ structure ApplyLink (P : WProg World) (exportOf : Nat → Nat → Nat → Option
   rows : ∀ g, g < P.nfun → ∀ ci j (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci j = some cl →
     ∀ n, cl.op = .CallRt .ApplyMfa n → ¬ TailRes (P.W g) cl →
       P.prog.stackRoots g (cl.pos.val + 1) = P.prog.stackRoots g (cl.pos.val + 4)
+  codeFun : ∀ g, g < P.nfun → ∀ ci j (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci j = some cl →
+    ∀ n, cl.op = .CallRt .ApplyFun n →
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧ P.prog.funcs[g]? = some ops ∧
+      PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (cl.pos.val + 1) ∧ Loads ops pcs 0 ∧
+      ∃ r imm, ops[cl.pos.val + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
+  rowsFun : ∀ g, g < P.nfun → ∀ ci j (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci j = some cl →
+    ∀ n, cl.op = .CallRt .ApplyFun n → ¬ TailRes (P.W g) cl →
+      P.prog.stackRoots g (cl.pos.val + 1) = P.prog.stackRoots g (cl.pos.val + 4)
 
 /-- `ApplyLink`, where the program has a dynamic apply (`StepsOwed.steps_owed`'s premise). -/
 def ApplyOk (P : WProg World) (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop :=
-  ∀ g pc n, P.prog.opAt g pc = some (.CallRt .ApplyMfa n) → ApplyLink P exportOf
+  ∀ g pc n, P.prog.opAt g pc = some (.CallRt .ApplyMfa n) ∨ P.prog.opAt g pc = some (.CallRt .ApplyFun n) →
+    ApplyLink P exportOf
 
 /-- A program that has none asks nothing of its image. -/
 theorem applyOk_of_none {P : WProg World} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (no : ∀ g pc n, P.prog.opAt g pc ≠ some (.CallRt .ApplyMfa n)) : ApplyOk P exportOf :=
-  fun g pc n h => absurd h (no g pc n)
+    (no : ∀ g pc n, P.prog.opAt g pc ≠ some (.CallRt .ApplyMfa n) ∧
+      P.prog.opAt g pc ≠ some (.CallRt .ApplyFun n)) : ApplyOk P exportOf :=
+  fun g pc n h => h.elim (absurd · (no g pc n).1) (absurd · (no g pc n).2)
 
 /-- The program and the source unwrap a call to the same one. -/
 theorem ApplyLink.unwraps {P : WProg World} {exportOf : Nat → Nat → Nat → Option (BitVec 64)} (AL : ApplyLink P exportOf)
@@ -350,7 +360,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       ArgsRepr (heapView (P.X g).arch (P.X g).prog σt) ((List.range args.val.length).map (applyWord P.arch mabi σt))
         (vm :: vf :: vs) := by
     rcases arms with ⟨b, n, sb, ins, key, r, hbop, -, -, -, resTy, reads⟩ | ⟨e, -⟩ |
-      ⟨e, -, own, b, sb, m, fn, us, vm, vf, vs, aRow, repr⟩
+      ⟨e, -, own, b, sb, m, fn, us, vm, vf, vs, aRow, repr⟩ | ⟨e, -⟩
     · rcases which with ⟨e, -⟩ | ⟨e, ws, hr⟩
       · exact absurd (hbop.symm.trans (hopE.trans (e.trans tailApply_code))) (barrier_key_ne_tail r.hkey)
       · obtain ⟨dst, m, fn, us, vm, vf, vs, cRow, rfl, -, mem, ty, rd⟩ :=
@@ -369,6 +379,11 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       · refine absurd (e'.symm.trans (hopE.symm.trans e)) ?_
         unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_APPLY
         decide
+    · exfalso
+      rcases isA with h | h <;> rw [hopE, h] at e <;>
+        first
+        | exact absurd e (by unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_TAIL_FUN; decide)
+        | exact absurd e (by unfold mach_verify.segprod.B_CALL_APPLY certcheck_mach.path_check.B_TAIL_FUN; decide)
   rw [hlen, eA, eP] at repr
   obtain ⟨rm, rf, rv⟩ := applyWord_split repr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
@@ -702,7 +717,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   have hr : (R.T.st k'.1).m.regs P.arch.retReg = (R.T.st (j1 + 1)).m.regs P.arch.retReg := by rw [e0, hr]
   have xw : ∀ j, xWord abiReal (R.T.st k'.1) j = xWord abiReal (R.T.st (j1 + 1)) j := xWord_congr hm PP.proc
   have exit : AtTailExit P (R.T.st k'.1) := by
-    refine ⟨cl.pos, ?_, ⟨.rt .ApplyMfa, by rw [fE]; exact hcal, .inr rfl⟩, .inl hpcE⟩
+    refine ⟨cl.pos, ?_, ⟨.rt .ApplyMfa, by rw [fE]; exact hcal, .inr (.inl rfl)⟩, .inl hpcE⟩
     rw [fE]
     exact (MacroPred.tail_mfa_at_congr ((F.table.inv ci hs).ok _ _ A.call).pb.2 _ _).symm.trans (tailRes_mfa hT)
   -- the word the walk reads there
@@ -755,7 +770,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     rw [e5]
     exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
   -- the source waits at its row
-  have atT : AtTail (P.X g) σ1 := ⟨_, _, aRow.hb, aRow.pc, .inr ⟨_, _, _, aRow.term⟩⟩
+  have atT : AtTail (P.X g) σ1 := ⟨_, _, aRow.hb, aRow.pc, .inr (.inl ⟨_, _, _, aRow.term⟩)⟩
   have after : ∀ pr : Process World, (∀ w₂,
       MachEv.RowSem.holds P.arch abiReal P.prog P.runtime (.applyMfa .terms exportOf)
         (movePc (R.T.st k.1) cl.pos.val) (R.T.ev j1) w₂ (R.T.st (j1 + 1)) →

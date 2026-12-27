@@ -485,9 +485,9 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       tailBif_both code hb md pcs safe hbif reads naX buX backX flX adm ahX modX sameX
     rw [e4] at called
     have na : ¬ AtApply (P.X g) σ1 := by
-      rintro ⟨b', sb', hb', pc', _, _, _, ht⟩
-      obtain ⟨rfl, -⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pcs.symm.trans pc')
-      cases hbif.symm.trans ht
+      rintro ⟨b', sb', hb', pc', ⟨_, _, _, ht⟩ | ⟨_, _, ht⟩⟩ <;>
+        (obtain ⟨rfl, -⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_refl _) (pcs.symm.trans pc')
+         cases hbif.symm.trans ht)
     obtain ⟨_, hgone, -⟩ := id gone
     have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ1 :=
       Or.inr ⟨⟨_, _, hb, pcs, .inl ⟨_, _, _, hbif⟩⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
@@ -709,7 +709,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
   have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.thunk .bifDirect) := by
     simp [MachEv.AbiTable.calleeAt, hopP, hth]
   obtain ⟨j, tr, hkj, hk', hinj, hsj, hcal', sat, hev⟩ := row_run S r hg hop he br A.pos A.call hcal
-    (by rintro (h | h) <;> cases h)
+    (by rintro (h | h | h) <;> cases h)
   have hk0 : k' = (k'.1, 0) := by rw [hk']
   have hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
@@ -799,7 +799,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     intro nb nf hv
     have land : Landed R g k k' := landed_next r.B r.frames r.pc S.thunk F.table S.shared
       (cutLabels_of (S.facts g hg) F.entry) hg hop he br A hcal
-      (by rintro (h | h) <;> cases h) next nb
+      (by rintro (h | h | h) <;> cases h) next nb
       (fun sp h => by rw [hcop] at h; cases h) nf
     have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
       rw [← hk0]
@@ -858,7 +858,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     | false =>
       -- the exception leaves the frame
       have nl : ¬ LocalCheck P g cl.pos.val := not_localCheck_of_own rest hown
-      refine .bif ⟨⟨_, hcal', (by rintro (h | h) <;> cases h), next, sem⟩, ?_, ?_, ?_⟩
+      refine .bif ⟨⟨_, hcal', (by rintro (h | h | h) <;> cases h), next, sem⟩, ?_, ?_, ?_⟩
       · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.code g cl.pos.val f n hopP hth nl
         refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
         · show P.prog.funcs[(R.T.st k.1).func]? = some ops

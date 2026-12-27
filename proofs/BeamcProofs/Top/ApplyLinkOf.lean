@@ -1,3 +1,4 @@
+import BeamcProofs.RouteB.Checker.ApplyFunPreRun
 import BeamcProofs.RouteB.Checker.RtOutApplyMfa
 import BeamcProofs.Top.CallStackRoots
 import BeamcProofs.Top.CutCallers
@@ -41,6 +42,7 @@ open BeamcCore.Opt BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutWalk (SegCalls TailRes tailRes_mfa)
 open BeamcProofs.CertCheck.StructProg (ProgStruct)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programLink)
+open BeamcProofs.RouteB.Checker.ApplyFunPreRun (applyFun_cases)
 open BeamcProofs.RouteB.Checker.ApplyMfaPreRun (applyMfa_cases)
 open BeamcProofs.RouteB.Checker.ApplyUnwrapRow (isApply_eq_of_table)
 open BeamcProofs.RouteB.Checker.CutUnwind (PropCode Loads)
@@ -90,6 +92,45 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
       (W g).mf.ops.val[c.pos.val + 2]? = some (.Jcc .Eq l) ∧
       mach_verify.segprod.prop_block c.pB (W g).mf l = ok true := by
     rcases applyMfa_cases hC (X.noErr ci hci) hop with hT | ⟨-, h⟩
+    · obtain ⟨l, _, o1, o2, -, -⟩ := tail_ops (tailRes_mfa hT)
+      exact ⟨l, o1, o2, tail_prop (tailRes_mfa hT) o2⟩
+    · obtain ⟨l, _, o1, o2, -⟩ := resolver_ops h
+      exact ⟨l, o1, o2, resolver_prop h o2⟩
+  have R := ((X.inv ci hci).lp j c hC).2
+  rw [prop_block_congr R] at hb
+  rw [R.ri] at o1
+  obtain ⟨a, i2, hl, hle, hret, blk, m, d, w, hm1, hm2, hm⟩ := block_of F (F.jump _ l (.inr ⟨_, o2⟩)) hb
+  have h2 := (List.getElem?_eq_some_iff.mp hret).1
+  have hlen := foldPcs_length (c.pos.val + 1) a i2 hle
+  have hi : m - a + 2 < (foldPcs (c.pos.val + 1) a i2).length := by omega
+  have e : (foldPcs (c.pos.val + 1) a i2)[m - a + 2]'hi = m := by
+    simp only [foldPcs, List.getElem_cons_succ, List.getElem_map, List.getElem_range]
+    omega
+  exact ⟨_, foldPcs (c.pos.val + 1) a i2, by omega, code,
+    propCode_fold o1 F.cret (.inr rfl) o2 hl (fun k' h' => F.uniq l _ _ h' hl) hle blk hret, rfl,
+    ⟨m - a + 2, hi, Nat.zero_le _, d, w, by rw [e]; exact hm⟩, _, _, o1, rfl⟩
+
+/-- **After a dynamic fun call**: the check against `0`, then the block that loads the non-value. -/
+theorem applyFun_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
+    {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : ssa.SsaProgram}
+    {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
+    {rd : RunData} (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
+    {g : Nat} (hg : g < mach'.functions.val.length) {ci : Usize} {j : Nat}
+    {c : BeamcProofs.CertCheck.SegprodTrace.Call (W g).mf (W g).sigs (W g).atoms} (hC : (W g).C ci j = some c)
+    {n : U32} (hop : c.op = .CallRt .ApplyFun n) :
+    ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ ops.length + 3 ∧
+      (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
+      PropCode (wprog E p t mach'.functions.val.length D W rd).arch
+        (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧
+      pcs[0]? = some (c.pos.val + 1) ∧ Loads ops pcs 0 ∧
+      ∃ r imm, ops[c.pos.val + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0 := by
+  obtain ⟨code, F⟩ := codeFacts_of st L A hg
+  have hci := A.dom g hg ci j c hC
+  have X := A.calls g hg
+  obtain ⟨l, o1, o2, hb⟩ : ∃ l, (W g).mf.ops.val[c.pos.val + 1]? = some (.CmpRI c.pB.ri.cret 0#i32) ∧
+      (W g).mf.ops.val[c.pos.val + 2]? = some (.Jcc .Eq l) ∧
+      mach_verify.segprod.prop_block c.pB (W g).mf l = ok true := by
+    rcases applyFun_cases hC (X.noErr ci hci) hop with hT | ⟨-, h⟩
     · obtain ⟨l, _, o1, o2, -, -⟩ := tail_ops (tailRes_mfa hT)
       exact ⟨l, o1, o2, tail_prop (tailRes_mfa hT) o2⟩
     · obtain ⟨l, _, o1, o2, -⟩ := resolver_ops h
@@ -267,6 +308,63 @@ theorem apply_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
       cases (BeamcProofs.RouteB.E2.vidx_some hop').symm.trans ho
       rcases hs with ⟨s, rfl | ⟨r, rfl⟩⟩ <;> exact (Result.ok_injective h).symm
   have o0 : (W g).mf.ops.val[c.pos.val]? = some (.CallRt .ApplyMfa n) := c.atOp.trans (congrArg some hop)
+  have o3' : (W g).mf.ops.val[q.val]? = some (.CallInd c.pB.ri.cret n1) := by rw [hq]; exact o3
+  obtain rfl := read o0 ⟨_, .inl rfl⟩ s1
+  obtain rfl := read o3' ⟨.Yield, .inr ⟨_, rfl⟩⟩ s2
+  have r1 := CallStackRoots.stackRoots_call L.roots hmf s1 (named o0 rfl) b1
+  have r2 := CallStackRoots.stackRoots_call L.roots hmf s2 (named o3' rfl) b2
+  rw [hq] at r2
+  exact r1.trans ((congrArg (fun rs => some (rs.filterMap
+    (BeamcProofs.Sim.F0.CertBridge.rootAbs MachEv.Arch.x86.csrs))) eqr).trans r2.symm)
+
+/-- **The StackMap rows after a dynamic fun call's resolver and after its `CallInd` have the same roots**, where the
+call is no tail call. -/
+theorem applyFun_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
+    {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : ssa.SsaProgram}
+    {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
+    (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
+    {g : Nat} (hg : g < mach'.functions.val.length) {ci : Usize} {j : Nat}
+    {c : BeamcProofs.CertCheck.SegprodTrace.Call (W g).mf (W g).sigs (W g).atoms} (hC : (W g).C ci j = some c)
+    {n : U32} (hop : c.op = .CallRt .ApplyFun n) (nT : ¬ TailRes (W g) c) :
+    E.prog.stackRoots g (c.pos.val + 1) = E.prog.stackRoots g (c.pos.val + 4) := by
+  have hmf : mach'.functions.val[g]? = some (W g).mf := by
+    rw [A.mf g hg]
+    exact (A.acc g hg).mf
+  have code := ops_of L hmf
+  have at_ : ∀ q, E.prog.opAt g q = (W g).mf.ops.val[q]? := by
+    intro q
+    simp [MachEv.Prog.opAt, code]
+  have hci := A.dom g hg ci j c hC
+  have X := A.calls g hg
+  obtain ⟨⟨imm, args, roots, ws, hr⟩, h⟩ := (applyFun_cases hC (X.noErr ci hci) hop).resolve_left nT
+  obtain ⟨l, n1, -, -, o3⟩ := resolver_ops h
+  have e := c.eq
+  rw [hr, hop] at e
+  obtain ⟨-, hcall, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_applyFun_step e
+  obtain ⟨-, -, -, -, -, -, -, -, ⟨sp1, q, sp2, s1, hq, s2, same⟩, -⟩ :=
+    BeamcProofs.RouteB.E2.apply_fun_call_ok hcall
+  obtain ⟨b1, b2, eqr⟩ := same_safepoint_roots same
+  have named : ∀ {k : Nat} {op : beamc_core.mach.MachOp} {sp : U32}, (W g).mf.ops.val[k]? = some op →
+      mach_verify.cert.collecting_safepoint op = ok (some sp) → sp ≠ opt_verify.seg.NONE := by
+    intro k op sp ho hs e
+    obtain ⟨_, h1, -⟩ := st.rowNamed (progIn_of L) g k op sp ((at_ k).trans ho) hs
+    exact h1 (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
+  have read : ∀ {q : Usize} {op : beamc_core.mach.MachOp} {sp sp' : U32}, (W g).mf.ops.val[q.val]? = some op →
+      (∃ s, op = .CallRt s sp' ∨ ∃ r, op = .CallInd r sp') →
+      mach_verify.segprod.call_safepoint (W g).mf q = ok sp → sp = sp' := by
+    intro q op sp sp' ho hs h
+    have hlt := (List.getElem?_eq_some_iff.mp ho).1
+    unfold mach_verify.segprod.call_safepoint at h
+    try dsimp only at h
+    split at h
+    · rename_i hge
+      have hge' : (alloc.vec.Vec.len (W g).mf.ops).val ≤ q.val := hge
+      simp [alloc.vec.Vec.len] at hge'
+      omega
+    · obtain ⟨op', hop', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases (BeamcProofs.RouteB.E2.vidx_some hop').symm.trans ho
+      rcases hs with ⟨s, rfl | ⟨r, rfl⟩⟩ <;> exact (Result.ok_injective h).symm
+  have o0 : (W g).mf.ops.val[c.pos.val]? = some (.CallRt .ApplyFun n) := c.atOp.trans (congrArg some hop)
   have o3' : (W g).mf.ops.val[q.val]? = some (.CallInd c.pB.ri.cret n1) := by rw [hq]; exact o3
   obtain rfl := read o0 ⟨_, .inl rfl⟩ s1
   obtain rfl := read o3' ⟨.Yield, .inr ⟨_, rfl⟩⟩ s2
@@ -500,7 +598,9 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
     isApply_eq_of_table atoms ((RuntimeAtomsAgree.names interned).trans names), funcAt_zero enc,
     fun m index arity n code hl => ?_,
     fun g hg ci j cl hC n hop => ?_, fun g hg ci j cl hC n hop nT =>
-      apply_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT⟩
+      apply_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT,
+    fun g hg ci j cl hC n hop => ?_, fun g hg ci j cl hC n hop nT =>
+      applyFun_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT⟩
   · obtain ⟨-, g, lt, at_, hm, hx, len, terms⟩ := found hv
     exact ⟨g, lt, at_, hm, hx, len, terms⟩
   · refine missing_inst cs enc hfin driver built bifTable ?_ hn
@@ -510,6 +610,9 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
     exact ⟨few, fun _ g _ hm hi => honly g hm hi⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ :=
       apply_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop
+    exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩
+  · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ :=
+      applyFun_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop
     exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩
 
 end

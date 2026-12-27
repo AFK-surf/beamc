@@ -129,6 +129,12 @@ theorem step_rt_arith {sym : beamc_core.mach.RtSym} {k : U32}
   case ApplyMfa =>
     obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step h
     exact callApply_notArith (bar_op_eq ho ▸ hb)
+  case ApplyFun =>
+    obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyFun_step h
+    exact absurd (bar_op_eq ho ▸ hb) (by
+      unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_CALL_FUN
+        mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+      decide)
   case BifCmp =>
     obtain ⟨-, -, _a3, _ex, _x, _y, _z, _a1, _a2, _ar1, _ar2, _ar3, _ws0, _ar4, _n, _i4, _ar5, _q, _ws1,
       _args, _v, -, -, -, -, -, -, -, -, _e, -, -, -, -, _h0, -, -, -, ho⟩ :=
@@ -175,8 +181,12 @@ theorem arith_from (I : Inv mf sigs atoms p0 steps ar C) {j : Nat} {a : SymStep}
     rw [hk] at s
     have q := (ne.new j b' lo hb').2
     rw [s] at q
-    rcases (show b = _ ∨ b = _ from q) with q | q
+    rcases q with q | q | q
     · exact bif_notArith (q ▸ hb)
     · exact tailApply_notArith (q ▸ hb)
+    · exact absurd (q ▸ hb) (by
+        unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_TAIL_FUN
+          mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+        decide)
 
 end BeamcProofs.CertCheck.SegprodTrace

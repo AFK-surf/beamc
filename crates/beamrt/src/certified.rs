@@ -359,22 +359,42 @@ mod tests {
     }
 
     /// Compiled code's dynamic `M:F(Args)` runs a builtin admitted by name and ends a certified instance at one
-    /// that only an argument row admits, though its packed call and an export fun run it (twice: the second
+    /// that only an argument row admits, though its packed call runs it (twice: the second
     /// call finds what the first one left in the fast MFA cache).
     #[test]
     fn a_dynamic_call_takes_no_argument_row() {
         let out = in_child("certified::tests::a_dynamic_call_takes_no_argument_row", || {
             crate::exports::fast_mfa::enable();
             crate::rt_calls::exit_reason_of(|p| {
-                let export = crate::heap::make_export(p, atom::atom("erlang"), atom::atom("finish_loading"), 1);
                 for _ in 0..2 {
                     assert_eq!(call_from_compiled_code(p, true, "finish_loading", &[Eterm::NIL]), Eterm::OK);
-                    p.set_x(0, Eterm::NIL);
-                    let entry = crate::rt_calls::call(p, crate::asm_ctx::beamrt_apply_fun_thunk as *const (), [export.0, 1]);
-                    assert_eq!((entry, p.x(0)), (crate::exports::xret_addr() as u64, Eterm::OK));
                     assert_eq!(call_from_compiled_code(p, false, "display", &[Eterm::small(4343)]), Eterm::TRUE);
                 }
                 call_from_compiled_code(p, false, "finish_loading", &[Eterm::NIL]);
+            });
+            panic!("the builtin ran")
+        });
+        assert_gated(&out, "builtin erlang:finish_loading/1");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).matches("4343\n").count(), 2);
+    }
+
+    /// So does a call of an export fun, after the packed call as before it.
+    #[test]
+    fn a_call_of_an_export_fun_takes_no_argument_row() {
+        let out = in_child("certified::tests::a_call_of_an_export_fun_takes_no_argument_row", || {
+            crate::exports::fast_mfa::enable();
+            crate::rt_calls::exit_reason_of(|p| {
+                let mut call = |f: &str, arg: Eterm| {
+                    let export = crate::heap::make_export(p, atom::atom("erlang"), atom::atom(f), 1);
+                    p.set_x(0, arg);
+                    let entry = crate::rt_calls::call(p, crate::asm_ctx::beamrt_apply_fun_thunk as *const (), [export.0, 1]);
+                    assert_eq!(entry, crate::exports::xret_addr() as u64);
+                    p.x(0)
+                };
+                for _ in 0..2 {
+                    assert_eq!(call("display", Eterm::small(4343)), Eterm::TRUE);
+                }
+                call("finish_loading", Eterm::NIL);
             });
             panic!("the builtin ran")
         });
