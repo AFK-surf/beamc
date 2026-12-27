@@ -258,6 +258,7 @@ theorem progLam_image : ProgOfImage Arch.x86 objF0Lam (litsOf objF0Lam.lambdaCod
   frameSize := fun _ _ _ h _ => (progLam_noCall h).elim
   csrMask := fun _ _ _ h _ => (progLam_noCall h).elim
   walked := fun _ _ h _ => (progLam_noCall h).elim
+  safepoint := fun _ _ h => Bool.noConfusion (show false = true from h)
   atomName := fun _ => rfl
   atomCount := Nat.le_refl _
   bifFirst := rfl

@@ -110,6 +110,45 @@ theorem modAtom_f0 : ∀ g, g < objF0.funcs.length →
 
 theorem mfs_len : Sim.F0.WitnessStF0.mfs.length = objF0.funcs.length := by decide
 
+/-- F0's roots follow calls with a safepoint: `stackRootsS` reads the safepoint table at the call's safepoint, and no
+function has `NO_SAFEPOINT` many. -/
+theorem roots_f0 {g k : Nat} (h : (progF0.stackRoots g k).isSome) :
+    ∃ j, k = j + 1 ∧ SafepointCallAt progF0 g j := by
+  change (Sim.F0.WitnessStF0.stackRootsS g k).isSome at h
+  have few : ∀ g (hg : g < Sim.F0.WitnessStF0.mfs.length), (Sim.F0.WitnessStF0.mfs[g]).safepoints.val.length < 100 := by
+    decide
+  unfold Sim.F0.WitnessStF0.stackRootsS at h
+  cases hf : Sim.F0.WitnessStF0.mfs[g]? with
+  | none => simp [hf] at h
+  | some f =>
+    obtain ⟨hg, rfl⟩ := List.getElem?_eq_some_iff.mp hf
+    cases hs : Sim.F0.WitnessStF0.callSafepoint (Sim.F0.WitnessStF0.mfs[g]) k with
+    | none => simp [hf, hs] at h
+    | some sp =>
+      have ne : sp.val ≠ noSafepoint := by
+        intro e
+        have none_ : (Sim.F0.WitnessStF0.mfs[g]).safepoints.val[sp.val]? = none :=
+          List.getElem?_eq_none (by have := few g hg; rw [e]; unfold noSafepoint; omega)
+        simp [hf, hs, none_] at h
+      have ops : ∀ j op, (Sim.F0.WitnessStF0.mfs[g]).ops.val[j]? = some op → progF0.opAt g j = some op := by
+        intro j op hj
+        show ((Sim.F0.WitnessStF0.mfs.map (·.ops.val))[g]?).bind (·[j]?) = _
+        rw [List.getElem?_map, hf]
+        exact hj
+      cases k with
+      | zero => simp [Sim.F0.WitnessStF0.callSafepoint] at hs
+      | succ j =>
+        refine ⟨j, rfl, ?_⟩
+        simp only [Sim.F0.WitnessStF0.callSafepoint] at hs
+        split at hs
+        · next e =>
+          obtain rfl := Option.some.inj hs
+          exact .inl ⟨_, _, ops _ _ e, ne⟩
+        · next e =>
+          obtain rfl := Option.some.inj hs
+          exact .inr (.inr ⟨_, _, ops _ _ e, ne⟩)
+        · cases hs
+
 /-- **`ProgOfImage` on `objF0`**: `progF0` with `tblF0` is a program the object describes. -/
 theorem progOfImage_f0 (W : Type) :
     ProgOfImage Arch.x86 objF0 noLiterals bootRetBV progF0 (tblF0 W) where
@@ -144,6 +183,7 @@ theorem progOfImage_f0 (W : Type) :
     unfold rowOk at h
     rw [hnone] at h
     exact hne (by rw [calleeAt_tblF0]; exact isBifCmp_eq h)
+  safepoint _ _ h := roots_f0 h
   atomName _ := rfl
   atomCount := Nat.le_refl _
   bifFirst := rfl

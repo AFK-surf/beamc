@@ -135,27 +135,9 @@ theorem safepointOf_machStackRoots {W : Type} {target : Target} {st : Stages} {i
       (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k := by
   intro g k h _
   rw [inst.stackRoots] at h
-  unfold machStackRoots at h
-  cases hf : st.mach.functions.val[g]? with
-  | none => simp [hf] at h
-  | some f =>
-    have hop : ∀ op, f.ops.val[k]? = some op → i.prog.opAt g k = some op := by
-      intro op hk
-      show (i.prog.funcs[g]?).bind (·[k]?) = _
-      rw [inst.funcs, List.getElem?_map, hf]
-      exact hk
-    simp only [hf, Option.bind_eq_bind, Option.bind_some, callSafepoint] at h
-    cases hk : f.ops.val[k]? with
-    | none => simp [hk] at h
-    | some op =>
-      rw [hk] at h
-      cases op <;> simp at h
-      · rename_i fn sp
-        exact .inl ⟨fn, sp, hop _ hk, fun e => by simp [noSafepoint, e] at h⟩
-      · rename_i sym sp
-        exact .inr (.inr ⟨sym, sp, hop _ hk, fun e => by simp [noSafepoint, e] at h⟩)
-      · rename_i r sp
-        exact .inr (.inl ⟨r, sp, hop _ hk, fun e => by simp [noSafepoint, e] at h⟩)
+  obtain ⟨j, e, safe⟩ := machStackRoots_safepoint inst.funcs h
+  obtain rfl := Nat.succ.inj e
+  exact safe
 
 /-- **The second hop with K2's first-hop guard** (x86-64), in LV's `live` shape: for every
 certificate the narrow check accepts and every boot state of a certified function, the live hop
