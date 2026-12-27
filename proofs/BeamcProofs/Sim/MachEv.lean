@@ -2093,7 +2093,7 @@ def entryOf : Callee → Option RtEntry
   | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, false⟩
   | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, false⟩
   -- The send and receive rows (Front C #1704; R-RT-SEND, R-RT-MAILBOX): not admitted (CUT-UNADMITTED-ROWS).
-  | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld ||| fpMailbox, false, excFields, false, false, false⟩
+  | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld, false, excFields, false, false, true⟩
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩
   | .thunk .recvNext => some ⟨.thunk .recvNext, .rtRecv, fpMailbox, false, [], false, false, false⟩
   | .rt .RecvRemove => some ⟨.rt .RecvRemove, .rtRecv, fpMailbox, false, [], false, false, false⟩
@@ -2196,7 +2196,7 @@ theorem entryOf_mem {c : Callee} {e : RtEntry} (h : entryOf c = some e) :
   · simp [entryOf] at h; subst h; simp [rtEntries, entryOf]
 
 /-- Every admitted entry's footprint is within the certified one (a row in the model before it is
-admitted, the receive rows' `fpMailbox` and `Send`'s `fpWorld ||| fpMailbox`, need not be), and a `Spec` kind does not suspend
+admitted, the receive rows' `fpMailbox`, need not be), and a `Spec` kind does not suspend
 (Fable, v2.1). Not in the headline closure (`abiTable` reads only `rowOf` / `entryOf`): a check of
 the table, not part of the statement. -/
 theorem rtEntries_ok : ∀ e ∈ rtEntries, (e.admitted = true → e.footprint &&& certifiedFootprint = e.footprint) ∧

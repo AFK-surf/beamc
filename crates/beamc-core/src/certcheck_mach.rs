@@ -4969,7 +4969,7 @@ mod path_check {
     /// `instr_sym_ext` for this checker, plus two effects with one result, like `CallDirect`:
     /// `CallBif` with no exception edge (paired with the target's `B_CALL_BIF` barrier by
     /// `barrier_key`, its result the barrier's; `src_row` takes only `bif_first` names) and
-    /// `Send` (the `B_SEND` barrier; its result is the message's own value, `src_row`). Kept here, not in the shared `instr_sym_ext`, so that the
+    /// `Send` (the `B_SEND` barrier, its result the barrier's: the runtime returns the message). Kept here, not in the shared `instr_sym_ext`, so that the
     /// SSA validators (`certcheck`, `opt_verify`) keep their own handling of both. `CallBif`
     /// with an exception edge is related by `src_row` itself (U1: `exc_decide`), not here.
     pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) -> InstrSym {
@@ -6573,8 +6573,7 @@ mod path_check {
     }
 
     /// The result nodes of each paired tgt barrier: for pair `(ts, ss)` whose src row (step `ss`
-    /// of the certificate's src path) is a barrier row with results (not `Send`, whose value is
-    /// its message), the row's defs as `Val(dst)`: a barrier result denotes the returned value's
+    /// of the certificate's src path) is a barrier row with results, the row's defs as `Val(dst)`: a barrier result denotes the returned value's
     /// representation in the current heap, like any `Val`, so it survives a GC as a root (the
     /// `Val` rule) instead of a fresh word that the GC would refresh. Others (a tail call's
     /// result, an unpaired barrier) keep fresh results. A row the path leaves by its failure edge
@@ -6621,8 +6620,7 @@ mod path_check {
         out
     }
 
-    /// The `Val(dst)` results of the barrier row at src step `ss` (`None`: not a barrier row, or
-    /// `Send`, whose result is the message); no result at the row the path leaves by its failure
+    /// The `Val(dst)` results of the barrier row at src step `ss` (`None`: not a barrier row); no result at the row the path leaves by its failure
     /// edge (the call raised); `Err` when a `dst` is already in `seen`.
     fn pair_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, ss: u32, seen: &mut Vec<u32>) -> Result<Option<Vec<u32>>, ()> {
         let (b, k, left) = match src_row_at(f, pc, ss) {
@@ -6630,8 +6628,7 @@ mod path_check {
             None => return Ok(None),
         };
         let row = &f.blocks[b].instrs[k];
-        let send = matches!(row, SsaInstr::Send { .. });
-        if send || barrier_key(row).is_none() {
+        if barrier_key(row).is_none() {
             return Ok(None);
         }
         if left {
@@ -8419,24 +8416,6 @@ mod path_check {
                 if s.defs.len() != res.len() {
                     return RowOut::Bad(CC_SYNC);
                 }
-                if let SsaInstr::Send { dst, msg, .. } = ins {
-                    // `pid ! msg` is `msg`: the def takes the message's own value, not the
-                    // runtime's result word (no runtime fact is needed for it).
-                    let v = src_val(ar, f, ps, msg.0);
-                    if ar.overflow {
-                        return RowOut::Bad(REJECT_SIZE);
-                    }
-                    if v == NONE {
-                        return RowOut::Bad(CC_UNLISTED);
-                    }
-                    // SEND-TYPE: the def's later uses read the message's node, so its lane must be the
-                    // def's own.
-                    if !same_val_type(f, *dst, *msg) {
-                        return RowOut::Bad(CC_SYNC);
-                    }
-                    ps.env[dst.0 as usize] = v;
-                    return RowOut::Next;
-                }
                 // SRC-ROW-AT-DST: each result is this row's own `Val(dst)`, not another row's.
                 // On the raised outcome it is a fresh word: the call returned no value.
                 if !results_named(ar, &s.defs, &res, takes) {
@@ -8460,13 +8439,6 @@ mod path_check {
                 RowOut::Next
             }
         }
-    }
-
-    /// Do values `a` and `b` of `f` have the same type?
-    fn same_val_type(f: &SsaFunction, a: ValId, b: ValId) -> bool {
-        let ai = a.0 as usize;
-        let bi = b.0 as usize;
-        ai < f.val_types.len() && bi < f.val_types.len() && f.val_types[ai] == f.val_types[bi]
     }
 
     /// `src_row`'s check of a paired barrier's results: the row's own `Val(dst)`s, or, when the
@@ -11649,8 +11621,8 @@ mod path_check {
             assert_eq!(B_TAIL_APPLY, crate::mach_verify::segprod::B_TAIL_APPLY);
         }
 
-        /// `f(p, m) -> p ! m` (`Send`, its value the message) against one `B_SEND` barrier on
-        /// `(pid_reg, msg_reg)`, its result in r0, then a return.
+        /// `f(p, m) -> p ! m` (`Send`) against one `B_SEND` barrier on `(pid_reg, msg_reg)`, its result
+        /// in r0, then a return.
         #[test]
         fn send_pairs_with_its_barrier() {
             let b0 = SsaBlock {
@@ -11662,7 +11634,6 @@ mod path_check {
             let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
             let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0, csr_slots: Vec::new(), reg_roles: crate::mach_verify::segprod::reg_roles(crate::Target::LinuxX86_64) };
             let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
-            // The target returns the message register (`ret_reg`), not the runtime's result.
             let seg = |ar: &mut Arena, op: u32, a: u32, b: u32, ret_reg: u32| {
                 let pa = ar.intern(in_reg(a));
                 let pb = ar.intern(in_reg(b));
@@ -11681,25 +11652,19 @@ mod path_check {
             let mut cert = bif_cert();
             cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
             let mut ar = Arena::new();
-            let ok = seg(&mut ar, B_SEND, 0, 1, 1);
+            let ok = seg(&mut ar, B_SEND, 0, 1, 0);
             assert_eq!(check_mach(&mut ar, &f, &any_facts(&f), &[ok], &cert, &two), VALID);
             // Pid and message swapped, or another barrier op: no pair.
             let mut ar2 = Arena::new();
-            let swapped = seg(&mut ar2, B_SEND, 1, 0, 1);
+            let swapped = seg(&mut ar2, B_SEND, 1, 0, 0);
             assert_eq!(check_mach(&mut ar2, &f, &any_facts(&f), &[swapped], &cert, &two), CC_SYNC);
             let mut ar3 = Arena::new();
-            let other = seg(&mut ar3, B_CALL_BIF, 0, 1, 1);
+            let other = seg(&mut ar3, B_CALL_BIF, 0, 1, 0);
             assert_eq!(check_mach(&mut ar3, &f, &any_facts(&f), &[other], &cert, &two), CC_SYNC);
-            // The send's value is the message: the runtime's result word is not it.
+            // The send's value is the runtime's result: the message's own register is not it.
             let mut ar4 = Arena::new();
-            let result = seg(&mut ar4, B_SEND, 0, 1, 0);
-            assert_eq!(check_mach(&mut ar4, &f, &any_facts(&f), &[result], &cert, &two), CC_END);
-            // The send's value is of the message's type: a def of another type is refused.
-            let mut g = f.clone();
-            g.val_types[2] = ValType::I64;
-            let mut ar5 = Arena::new();
-            let mistyped = seg(&mut ar5, B_SEND, 0, 1, 1);
-            assert_eq!(check_mach(&mut ar5, &g, &any_facts(&g), &[mistyped], &cert, &two), CC_SYNC);
+            let message = seg(&mut ar4, B_SEND, 0, 1, 1);
+            assert_eq!(check_mach(&mut ar4, &f, &any_facts(&f), &[message], &cert, &two), CC_END);
         }
 
         /// `f(x, y) -> {x, y}` (`MakeTuple`), the target allocating it at the heap top r13.

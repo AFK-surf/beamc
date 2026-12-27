@@ -528,7 +528,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       MachEv.RowSem.holds P.arch abiReal P.prog P.runtime (.applyMfa .terms exportOf)
         (movePc (R.T.st k.1) cl.pos.val) (R.T.ev j1) w₂ (R.T.st (j1 + 1)) →
       BeamcProofs.CertCheck.WorldAhead.EffectAhead P.runtime
-        P.prog.f0Adm σs { σ1 with process := pr }
+        P.prog.f0Adm (R.T.st k.1).proc.pid σs { σ1 with process := pr }
         (movePc (R.T.st k.1) cl.pos.val).proc.world w₂) →
       StackR P abiReal R row ks { σ1 with process := pr } (R.T.st k'.1) := fun pr eff =>
     stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.terms]; nofun) (by rw [K.terms]; rfl) sat PP own1 stack

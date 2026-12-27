@@ -1232,14 +1232,14 @@ fn assemble_program(
 /// The BEAM opcodes the certified build accepts with an entry of the admission table
 /// (`LiftAdmit.admittedSpecs`), beside the data and test opcodes (`data_opcode`): the narrow first closure, `label` 1,
 /// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
-/// `test_heap` 16, `return` 19, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153,
+/// `test_heap` 16, `return` 19, `send` 20, `jump` 61, `move` 64, `call_ext_only` 78, `line` 153,
 /// and the FunT switch's `call_fun` 75, `make_fun3` 171, `call_fun2` 178
 /// (`apply` 112 / `apply_last` 113 stay out until APPLY-CALLEE-AGREE; `is_function2` 115 stays out,
 /// FUNT-ISFUNCTION-77-115), and `select_val` 59
 /// and `select_tuple_arity` 60 with at least two key / label pairs (`LiftAdmit.specSelectVal`,
 /// `LiftAdmit.specSelectArity`, `SELECT-ONE-PAIR`).
 /// Widening it means adding an opcode here only after its entry of the admission table is proved.
-pub const CERTIFIED_OPCODES: [u16; 21] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 59, 60, 61, 64, 75, 78, 153, 171, 172, 178];
+pub const CERTIFIED_OPCODES: [u16; 22] = [1, 2, 3, 4, 5, 6, 12, 13, 16, 18, 19, 20, 59, 60, 61, 64, 75, 78, 153, 171, 172, 178];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;

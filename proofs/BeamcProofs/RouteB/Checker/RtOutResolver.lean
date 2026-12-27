@@ -551,7 +551,7 @@ theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {
     (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ1) (sstack : σ'.stack = σ1.stack)
     (shand : σ1.frame.handlers = [] → σ'.frame.handlers = [])
     (effect : ∀ w₁, MachEv.RowSem.holds P.arch abiReal P.prog P.runtime (P.tbl.row cal).sem t tr w₁ s1 →
-      EffectAhead P.runtime P.prog.f0Adm σs σ' t.proc.world w₁) :
+      EffectAhead P.runtime P.prog.f0Adm t.proc.pid σs σ' t.proc.world w₁) :
     StackR P abiReal R row ks σ' s' := by
   obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh⟩ := stack
   have cb := CallContract.rowSat_callBack sat next here.extra
