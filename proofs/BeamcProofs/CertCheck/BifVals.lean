@@ -996,7 +996,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           (fun u hu => S.raw.term sb (List.mem_of_getElem? h2.hsb) u (by rw [hterm]; exact hu))
           (SameArgs.tailBif_types wf h2.hsb hterm) reads⟩)⟩
   · -- a `CallBif` that the path says raised
-    have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn
+    obtain ⟨z', t', a', hstep, hl, -⟩ := id hrais
+    obtain ⟨psr, st1', -, hrow, frn, frv⟩ := raisedAt_step hstep hl
     obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, a2, s3, -, hrow2, hins, huses, hsy, -, -, -, hsym, -, tk,
       hnil⟩ := raisedAt_exc h2 hrais
     rw [hrow] at hrow2
@@ -1014,6 +1015,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
       fun ⟨ds1, pa1, t1, hpr⟩ => by rw [hins] at hpr; cases hpr
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
+    have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn
+      (fun ds1 pa1 t1 hpr => by rw [hins] at hpr; cases hpr)
     obtain rfl : t0 = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hexit)
     obtain ⟨tne, tb, htb, hpar⟩ := hand hins
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb

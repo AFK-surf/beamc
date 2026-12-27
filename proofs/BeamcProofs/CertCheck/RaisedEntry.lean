@@ -525,14 +525,19 @@ theorem raised_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
         X.cert.cut.paths.val[pi.val])) (arS0, psS0, wS0, .Bad certcheck.CC_END, 0#usize, true) x')
     (h2 : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z)
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z)
-    (hn : z.2.1.next_pair.val = psT.bars.val.length) :
+    (hn : z.2.1.next_pair.val = psT.bars.val.length)
+    (notPrim : ∀ ds pa t, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds .MapGetElements pa (some t))) :
     ∃ e ∈ psT.bar_res.val, e.1 = step := by
   obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 h
+  rcases tk with ⟨-, -, -, key, _, _, _, _, _, hkey, hpb, -⟩ | ⟨⟨ds, pa, rfl⟩, -⟩
+  swap
+  · exact absurd hins (notPrim ds pa _)
+  obtain ⟨d, m, fn, xs, t, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 h).resolve_right
+    fun ⟨ds, pa, t, hpr⟩ => absurd hpr (notPrim ds pa t)
+  obtain rfl := Option.some.inj (hins0.symm.trans hins)
   obtain ⟨z', t', a', hstep, hl, -⟩ := id h
   obtain ⟨-, -, -, -, -, frv⟩ := raisedAt_step hstep hl
-  rcases tk with ⟨-, -, -, key, _, _, _, _, _, hkey, hpb, -⟩ |
-      ⟨-, -, -, key, _, _, _, _, _, hkey, hpb, -⟩ <;>
-    exact bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb (fun _ => Nat.le_of_eq frv.symm) hn
+  exact bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb (fun _ => Nat.le_of_eq frv.symm) hn
 
 /-! ## The term facts of a barrier with an entry -/
 
