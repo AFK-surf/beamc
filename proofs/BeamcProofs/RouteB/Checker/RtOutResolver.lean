@@ -762,6 +762,7 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         (ro : alloc.vec.Vec opt_verify.seg.Loc),
         ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a ∧
         BarStep P g ci y.2.2.1.step.val cl a op0 imm0 xs ro ∧
+        op0 ≠ certcheck_mach.path_check.B_PRIM ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
           ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term)
     (walk : ∀ (ci : Usize) (hs : ci.val < (P.X g).segs.val.length) (y y' : WState) (a : SymStep),
@@ -862,7 +863,7 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     exact kept_asBack h
   -- the target's half, at every accepted run
   intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H
-  obtain ⟨a, _, _, _, _, ha, BS, resTy⟩ := bar _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H
+  obtain ⟨a, _, _, _, _, ha, BS, hopN, resTy⟩ := bar _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H
   have hs := H.hs
   have I := F.table.inv ci hs
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running H.iter
@@ -888,7 +889,7 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       exact ha
     have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' BS.kind
     rw [← eop] at hopB
-    exact absurd hopB (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide)
+    exact absurd hopB hopN
   refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H sc named ha BS (Nat.le_of_lt hlt) hin'
     trav' S.ret.row.collects pc cbV seenV vV rfl (.inl ?_) resTy notMap, fun bar hbar => ?_⟩
   · obtain ⟨v, hv⟩ := hv
@@ -1090,7 +1091,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
         resolver_pair R0 S hg G K H hcop hf al8 key1
-      exact ⟨a, _, immB, xs, ro, ha, BS, resTy⟩)
+      exact ⟨a, _, immB, xs, ro, ha, BS,
+        by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM; decide, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
       rcases V.shape with ⟨hT, hm, hr, -⟩ | ⟨⟨_, _, _, _, _, hr⟩, hw, -⟩
       · refine ⟨tgtPc_tailResolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg S.thunk CL hlt hin' hB nB br

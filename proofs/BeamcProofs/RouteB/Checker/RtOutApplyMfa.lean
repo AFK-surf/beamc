@@ -531,7 +531,8 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     (fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ H => by
       obtain ⟨a, immB, xs, ro, _, _, _, _, _, _, _, _, _, _, _, _, ha, BS, -, -, -, -, -, resTy, -⟩ :=
         apply_pair R0 S hg G H hcop al8
-      exact ⟨a, _, immB, xs, ro, ha, BS, resTy⟩)
+      exact ⟨a, _, immB, xs, ro, ha, BS,
+        by unfold mach_verify.segprod.B_TAIL_APPLY certcheck_mach.path_check.B_PRIM; decide, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
       refine ⟨tgtPc_tailResolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg S.thunk CL hlt hin' hB nB br
         hs tpc sT spR ctxR hT ret, ?_⟩
