@@ -1,5 +1,7 @@
+import BeamcProofs.CertCheck.ArithMove
 import BeamcProofs.CertCheck.CallStops
 import BeamcProofs.CertCheck.DirectFrom
+import BeamcProofs.RouteB.Checker.CallResume
 import BeamcProofs.RouteB.Checker.RaiseArm
 import BeamcProofs.RouteB.Checker.RetClause
 import BeamcProofs.RouteB.Checker.RtcallArm
@@ -22,6 +24,10 @@ propagation code, in the same frame.
 Named premise `out` (`RtOut`): which of the three it was, from the call's row at the machine's call (`RtAt`) on an
 accepted run of the step, with that case's own: `Landed` and `CallRuns` (BAR-TGT, `BifReturn.callBif_both` /
 `tailBif_both`); `BifSite` (the row, the propagation block after it, the callers' return points, the source's raise of the same request); `ResolverSite`.
+
+A call of the runtime's addition or subtraction (not `CallResume.NotArith`) has its own rule: its source has no row all
+the step's paths stop at, so the source's half is `ArithMove`'s. Named premise `arithOut` (`ArithReads`, `ArithOut`): the
+argument words represent two values, and the operation's value came back or its exception was raised (`ArithSite`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.RtcallClause
@@ -37,6 +43,7 @@ open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.RouteB.Checker.AbsorbedOf
 open BeamcProofs.RouteB.Checker.BranchHopOf
+open BeamcProofs.RouteB.Checker.CallResume (NotArith noArithAt_of)
 open BeamcProofs.RouteB.Checker.CutCompose (low)
 open BeamcProofs.RouteB.Checker.CutUnwind
 open BeamcProofs.RouteB.Checker.CutUnwindEntry
@@ -404,7 +411,24 @@ structure ArithSite (P : WProg World) (mabi : MachEv.Abi) (s : MachEv.State Worl
   /-- the exception leaves the frame -/
   remote : ¬ LocalCheck P s.func s.m.pc
 
-/-- **What a runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. -/
+/-- **What a call of the runtime's addition or subtraction did**, the machine at the call in `s`: the value of `o` on
+`va` and `vb` came back in the word `ret`, or the operation raised. `stack`: the source's states with the world and the
+frames of `σs` are related to the machine after the call. -/
+inductive ArithOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g c k0 : Nat) (π' : Nat → Nat) (i : Nat)
+    (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World)) (σs : State World) (k : Nat × Nat)
+    (ev : Trace) (k' : Nat × Nat) (s : MachEv.State World) (o : I64Op) (va vb : FullVal) : Prop
+  | returned (land : Landed R g k k') (eC' : Nat → BitVec 64) (v : FullVal) (ret : BitVec 64)
+      (val : BeamcProofs.CertCheck.ArithStep.arithRes o va vb = .ok v)
+      (runs : ArithRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1)
+        (R.T.st k'.1) v ret)
+      (silent : eraseInternalEvents ev = [])
+      (stack : ∀ σ', ProcKeep σs σ' → Stack ks σ' (R.T.st k'.1))
+      (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
+  | raised (e : Exception) (err : BeamcProofs.CertCheck.ArithStep.arithRes o va vb = .error e)
+      (site : ∀ σ1, FullSsa.step P.runtime P.code σ1 = .done [.evExit e] (.exited e) → ArithSite P mabi s σ1)
+
+/-- **What another runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. -/
 inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g c k0 : Nat) (π' : Nat → Nat) (i : Nat)
     (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World)) (σs σ1 : State World) (k : Nat × Nat)
@@ -415,7 +439,6 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   | bif (site : BifSite P s ev σ1)
   | resolver (site : ResolverSite P mabi s σ1)
-  | arith (site : ArithSite P mabi s σ1)
 
 /-! ## The clause -/
 
@@ -442,7 +465,17 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) (running : (R.T.st k.1).outcome = .running)
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .rtcall) {ks : List (Kont World)}
     (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
-    (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → k.2 = R.E k.1 →
+    (nh : NoHandlers σs)
+    (hreg : (P.X g).abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE →
+      (P.X g).abi.heap_reg.val = (P.X g).arch.heapReg)
+    (al8 : ((R.T.st k.1).m.regs (P.X g).arch.heapReg).toNat % 8 = 0)
+    (arithOut : ∀ ci y cl, RtAt P g pin (R.T.st k.1) ci y cl → ¬ NotArith cl → k.2 = R.E k.1 →
+      (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
+        t[i]? = some (y.2.2.1.step.val, ch)) →
+      ∃ o va vb, ArithReads (P.X g) pin c (P.W g) (push π i (p.choice i)) i (R.T.st k.1) o va vb ∧
+        ArithOut P mabi R Stack g c k0 (push π i (p.choice i)) i eC pin ks σs k ev k'
+          (movePc (R.T.st k.1) cl.pos.val) o va vb)
+    (out : ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → NotArith cl → k.2 = R.E k.1 →
       (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
         t[i]? = some (y.2.2.1.step.val, ch)) →
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
@@ -470,12 +503,10 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       ip hn A.call nl nj nc
   obtain ⟨-, -, -, e4, e5, e6⟩ := Sh g hg
   have hfg : (R.T.st k.1).func = g := A.pos.1.trans e6
-  obtain ⟨σ1, tr1, run, er, stop, pk, -⟩ := call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI
-  have O := out ci y cl σ1 tr1 A he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
-  rw [e4, e5] at run
-  rcases O with ⟨land, eC', runs, ent'⟩ | site | site | site
-  · -- the call returned
-    have nx := (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
+  -- where a call that landed in the frame leaves the walk
+  have next_of : ∀ land : Landed R g k k', (¬ R.Cut k' ∧ (R.T.st k'.1).frames.length = (R.T.st k.1).frames.length ∧
+      ¬ R.U k'.1) ∧ EmptyPos (P.X g) (P.W g) R.Cut c (push π i (p.choice i)) (i + 1) k' := fun land =>
+    (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
       (fun _ => onArm_barrier F hp hx hsrc fun ci hs => (T.inv ci hs).cap) fun _ =>
       ⟨br he, land.stub, land.func, land.frames, land.prop, land.window, fun ci cl d y h ok _ fl => by
@@ -490,6 +521,40 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
         rw [hRB] at nB
         exact TailCut.tail_notCut (τ := EmptyWire.trajOf R) F hlt hin nB hfg h fl fun _ =>
           tail_of (τ := EmptyWire.trajOf R) hW h0 hz (hin.le hlt) thunk T.code hfg ok h⟩).2 hl
+  by_cases na : NotArith cl
+  swap
+  · -- the runtime's addition or subtraction
+    obtain ⟨o, va, vb, reads, O⟩ := arithOut ci y cl A na he ⟨pi, ar0, w0, t, ch, ra, hn⟩
+    rcases O with ⟨land, eC', v, ret, val, runs, silent, stack, ent'⟩ | ⟨e, err, site⟩
+    · -- it returned: every path's source is past its own row
+      have nx := next_of land
+      obtain ⟨σs', trs, plus, er, pk, ln, hI'⟩ := inv_arith R0 gcG gcG.2 CS hreg al8 F.paths F.acc hp hx hl hsrc hI
+        reads nh val runs (opens k' (.hop trav.1 hop nx.1.1 nx.1.2.1))
+      rw [e4, e5] at plus
+      refine .inl ⟨σs', trs, er.trans silent.symm, ?_, StepArm.resume_arm hg hp hx hk trav hop nx hI'
+        ⟨stack σs' pk, ent' ent, pend_hop nr hRB hop nx.1.2.1.ge pend⟩ ln⟩
+      obtain ⟨e1, s1, es, -, h1, r, rfl⟩ := plus
+      exact ⟨s1, e1, es, h1, RetArm.srcSteps_of r, rfl⟩
+    · -- it raised, and so does the row of a path
+      obtain ⟨σ1, tr1, run, er, -, last⟩ :=
+        arith_raises R0 gcG CS hreg al8 F.paths F.acc hp hx hl hsrc hI reads nh err
+      rw [e4, e5] at run last
+      have site := site σ1 last
+      obtain ⟨cal, hcal, nres, next, throws⟩ := site.row
+      obtain ⟨ops, pcs, len, code, block, first, hj0, hc0⟩ := site.prop
+      have hcal' : P.tbl.calleeAt P.prog g cl.pos.val = some cal := by
+        have h : P.tbl.calleeAt P.prog (R.T.st k.1).func cl.pos.val = some cal := hcal
+        rwa [hfg] at h
+      exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.arith_arm (Stack := Stack) hP hA hRB hE CL h0 hz thunk Sh
+        T hg hop he (br he) A.pos A.call hcal' nres rfl len code block first site.quiet site.callers keep next site.at_
+        hj0 hc0 site.remote hz0 throws)))
+  obtain ⟨σ1, tr1, run, er, stop, pk, -⟩ :=
+    call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI (noArithAt_of T ra hn A.call na)
+  have O := out ci y cl σ1 tr1 A na he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
+  rw [e4, e5] at run
+  rcases O with ⟨land, eC', runs, ent'⟩ | site | site
+  · -- the call returned
+    have nx := next_of land
     rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs opens (ent' ent)
       (pend_hop nr hRB hop nx.1.2.1.ge pend) with h | h
     · exact .inl h
@@ -509,14 +574,5 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.resolver_arm (Stack := Stack) hP hA hRB hE hW CL h0 hz thunk
       T hg hop he (br he) hfg a rfl site.at_ pa.len pa.code pa.block pa.first pa.quiet pa.callers keep lp below hcmp
       himm hload site.fold hz0 site.raised)))
-  · -- the runtime's addition or subtraction raised
-    obtain ⟨cal, hcal, nres, next, throws⟩ := site.row
-    obtain ⟨ops, pcs, len, code, block, first, hj0, hc0⟩ := site.prop
-    have hcal' : P.tbl.calleeAt P.prog g cl.pos.val = some cal := by
-      have h : P.tbl.calleeAt P.prog (R.T.st k.1).func cl.pos.val = some cal := hcal
-      rwa [hfg] at h
-    exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.arith_arm (Stack := Stack) hP hA hRB hE CL h0 hz thunk Sh T
-      hg hop he (br he) A.pos A.call hcal' nres rfl len code block first site.quiet site.callers keep next site.at_ hj0
-      hc0 site.remote hz0 throws)))
 
 end BeamcProofs.RouteB.Checker.RtcallClause
