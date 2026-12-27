@@ -1877,10 +1877,11 @@ crate::blocking_thunk!(
     beamrt_apply_mfa, beamrt_apply_mfa_legacy => resolve_mfa_impl; (ctx: *mut ProcessCtx, m: u64, f: u64, arity: u64); resolver
 );
 
-/// Resolves a fun applied to `arity` args (in `x_regs`) to an x-entry; loads free vars.
+/// Resolves a fun applied to `arity` args (in `x_regs`) to an x-entry; loads free vars. An export fun
+/// runs what the dynamic call of its name does ([`resolve_mfa_by_name`]).
 extern "C" fn resolve_fun_impl(ctx: *mut ProcessCtx, fun: u64, arity: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    resolve_call(p, CallTarget::Fun(Eterm(fun)), arity, false)
+    resolve_call(p, CallTarget::Fun(Eterm(fun)), arity, true)
 }
 
 fn resolve_local_fun(p: &mut Process, fun: Eterm, arity: u64) -> u64 {

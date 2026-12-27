@@ -136,8 +136,8 @@ theorem tgtPc_eventAt (htbl : P.tbl = MachEv.abiTable P.arch thunkOfLinear unpac
     (spR : c.pB.ri.sp.val = (P.X g).arch.spReg) (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg)
     (nc : ∀ f n, c.op = .CallFunc f n → P.tbl.thunkOf f.val ≠ none)
     (np : ¬ InProp P τ.st k')
-    (xa : (∃ n, c.op = .CallRt .ApplyMfa n) → ∀ i, k' = i + 4 → Resolved P τ.st i → (τ.st i).func = g →
-      (τ.st i).m.pc = c.pos.val → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
+    (xa : (∃ n, c.op = .CallRt .ApplyMfa n ∨ c.op = .CallRt .ApplyFun n) → ∀ i, k' = i + 4 → Resolved P τ.st i →
+      (τ.st i).func = g → (τ.st i).m.pc = c.pos.val → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
     (stub : ∀ cond l sb, c.op = .Jcc cond l →
       mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) →
         AtBack P (τ.st k') sb ∧ ∃ p, BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp p) :

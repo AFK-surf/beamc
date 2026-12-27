@@ -61,6 +61,10 @@ theorem keys_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Ma
     show (E.tbl.row _).sem = _
     rw [tbl]
     rfl
+  fun_ := by
+    show (E.tbl.row _).sem = _
+    rw [tbl]
+    rfl
   entries := entries
   codes := codes
 

@@ -350,7 +350,7 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
         (S.rows _ lt) hb hsw h bind' ⟨hs.md, hs.pc⟩ hs.env nov bd S.uniq S.pterm hs.reach
         S.envT S.dsafe S.struct jframe_forall' justOk_forall' S.just fu hs.ok hs.safe S.raw
       have nb : ¬ BeamcProofs.SsaSym.Ext.LeftTerm blk.term := by
-        rw [hsw]; rintro (⟨_, _, _, e⟩ | ⟨_, _, _, e⟩) <;> cases e
+        rw [hsw]; rintro (⟨_, _, _, e⟩ | ⟨_, _, _, e⟩ | ⟨_, _, e⟩) <;> cases e
       exact ⟨s1, tr1, ⟨_, _, [], quiet_term hb ⟨hs.md, hs.pc⟩ nb, st1, .refl _, (List.append_nil _).symm⟩, er1,
         ⟨md1, by simpa using pc1, env1, rc1, Ok.lits rfl rfl ok1, safeFrom_next hs.safe st1⟩, pk1⟩
 
