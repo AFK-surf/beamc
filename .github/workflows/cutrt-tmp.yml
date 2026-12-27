@@ -1,0 +1,28 @@
+name: cutrt rehearsal
+on:
+  push:
+    branches: ["tmp/p4-send-cutrt"]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -yq gdb lld clang
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - run: bash tools/machev-probe/cutrt.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: out
+          path: |
+            target/machev-probe/cutrt/**/*.txt
+            target/machev-probe/cutrt/**/*.tsv
+            target/machev-probe/cutrt/**/*.log
+            target/machev-probe/cutrt/**/*.jsonl
