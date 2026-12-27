@@ -405,7 +405,7 @@ theorem rt_entry_step_ne_direct {i : Usize} {e : BeamcCore.Verify.mach_verify.li
   cases Result.ok_injective h
   have hm : e ∈ a.val := List.mem_of_getElem? hx
   unfold mach_verify.linear.table.RT_ENTRIES at ha
-  iterate 5 (obtain ⟨_, _, ha⟩ := (bind_eq_ok _ _ _).mp ha)
+  iterate 4 (obtain ⟨_, _, ha⟩ := (bind_eq_ok _ _ _).mp ha)
   have ea := Result.ok_injective ha
   subst ea
   unfold mach_verify.segprod.B_CALL_DIRECT

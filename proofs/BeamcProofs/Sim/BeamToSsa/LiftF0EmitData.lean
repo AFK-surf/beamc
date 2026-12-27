@@ -34,6 +34,52 @@ scoped macro "try_ok " r:ident v:ident " else " out:term : tactic => `(tactic| (
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact $out))
 
+/-! ## `send` (`lift_receive`) -/
+
+/-- **`send` (20)** with no handler open: the row `Send` on the open row, a fresh result value, the X registers
+dropped. -/
+theorem lift_send_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) (noHandler : s.hstack.val = []) :
+    Post (FnLift.lift_receive s input a 20#u16 idx) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_receive at run
+  reduce_at run
+  obtain ⟨r, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  try_ok r pid else (Steps.refl good)
+  obtain ⟨r1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  try_ok r1 msg else (Steps.refl good)
+  rw [exc_edge_empty s input idx noHandler, bind_ok] at run
+  obtain ⟨cf2, cf2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf2Run
+  obtain rfl := Result.ok_injective cf2Run
+  reduce_at run
+  obtain ⟨⟨d, s1⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := new_val_steps s _ good _ valRun
+  obtain ⟨s2, sendRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [ssa.lift.send_instr, bind_ok] at sendRun
+  have second := first.trans (emit_f0 s1 _ (by trivial) first.1 _ sendRun)
+  obtain ⟨s3, clobRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨clobShape, _⟩ := LiftFrame.clobber_x_fields clobRun
+  obtain ⟨⟨_, back⟩, slot, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ slot
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  refine ⟨?_, ?_, ?_⟩
+  · rw [clobShape]
+    exact second.1
+  · rw [clobShape]
+    exact second.2.1
+  · rw [clobShape]
+    exact second.2.2
+
+theorem emit_send {operands : beam.BeamInstr → Prop} : EmitOk ⟨20, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 20#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, sendRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_send_f0 s input _ idx good noHandler _ sendRun
+  forward_state <;> exact step.lifted
+
 /-! ## List and tuple opcodes (`lift_data`) -/
 
 /-- `get_list` (65), `get_tuple_element` (66), `put_list` (69), `get_tl` (163) and `put_tuple2`

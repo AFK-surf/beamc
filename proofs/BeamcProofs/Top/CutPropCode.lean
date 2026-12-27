@@ -11,7 +11,8 @@ import BeamcProofs.Top.CutCallNt
 * `call_code`: after a call of a compiled function, a `PropSite`, or the callee raises nothing (`callers`);
 * `bif_code`: after a direct builtin call whose exception the code does not check itself (`LocalCheck`)
   (`RtcallClause.BifSite.prop`);
-* `resolver_code`: after a packed resolver's call (`RtcallClause.ResolverSite.prop`).
+* `resolver_code`: after a packed resolver's call (`RtcallClause.ResolverSite.prop`);
+* `send_code`: after a `CallRt Send` (`RtOutSend.SendCode`).
 
 Where a check follows, the `CheckAt` it is comes with it, for `RetSiteOf.retSite_of` and `not_stepAt_check`. Each code
 is at most three ops longer than its function's.
@@ -32,7 +33,7 @@ open BeamcProofs.RouteB.Checker.MacroBounds (LocalCheck)
 open BeamcProofs.RouteB.Checker.MacroPred (prop_block_congr)
 open BeamcProofs.RouteB.Checker.NtOfCallProp (NtIn)
 open BeamcProofs.RouteB.Checker.PropCodeOf
-open BeamcProofs.RouteB.Checker.RetSiteOf (CheckAt packed_ok)
+open BeamcProofs.RouteB.Checker.RetSiteOf (CheckAt exc_nonValue packed_ok)
 open BeamcProofs.Sim
 open BeamcProofs.Top
 open BeamcProofs.Top.CutCallNt
@@ -146,7 +147,7 @@ theorem direct_code (rd : RunData) (h : certcheck_mach.path_check.check_program_
     rw [← em] at hl
     obtain ⟨pcs, h2, h3, h4, h5, h6⟩ := tail_code F hl
     exact .inr ⟨_, pcs, code, h2, h3, h4, .inl ⟨(thunk_bifDirect hb).1, h5, h6⟩⟩
-  · exact .inr (checked (checkAt_of st A C hlf hmf hlab ho hv h1).2)
+  · exact .inr (checked (checkAt_of st A C hlf hmf hlab (fun _ => excValue_call ho hv) h1).2)
   · -- the function checks the call itself: not so, or its check leads to a propagation block
     obtain ⟨⟨f', n', ho', hb⟩, op1, op2, l, o1, o2, hc, hl, ne, -⟩ := ownChecked_inv h1
     rw [deref_val] at ho' o1 o2
@@ -292,6 +293,32 @@ theorem resolver_code (h : certcheck_mach.path_check.check_program_cut low .Linu
     unfold reservedThunk at hf
     repeat' split at hf
     all_goals first | assumption | cases hf
+
+/-- **After a `send`**: the check against the non-value, which the producer folds, then the block. -/
+theorem send_code (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
+      ok (k, opt_verify.VALID)) (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) {g pc : Nat}
+    {n : U32} (hop : (wprog E p t mach'.functions.val.length D W rd).prog.opAt g pc = some (.CallRt .Send n)) :
+    (∃ (q : Usize) (l : U32), q.val = pc ∧ CheckAt (W g).p0 (W g).mf q l) ∧
+      ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ≤ ops.length + 3 ∧
+        (wprog E p t mach'.functions.val.length D W rd).prog.funcs[g]? = some ops ∧
+        PropCode (wprog E p t mach'.functions.val.length D W rd).arch
+          (wprog E p t mach'.functions.val.length D W rd).prog g ops pcs ∧
+        pcs[0]? = some (pc + 1) ∧
+        ∃ r imm, ops[pc + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = MachEv.theNonValue := by
+  have st := progStruct_of_cut h
+  obtain ⟨nt, cret, C⟩ := callProp_of_cut h
+  obtain ⟨mf, hmf, ho⟩ := codeOf (p := p) (t := t) (D := D) (W := W) (rd := rd) L g pc _ hop
+  have hg := (List.getElem?_eq_some_iff.mp hmf).1
+  obtain ⟨code, F⟩ := codeFacts_of st L A hg
+  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g hg
+  obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
+  obtain ⟨q, rfl, hq⟩ := hall pc (List.getElem?_eq_some_iff.mp ho).1
+  obtain ⟨em, l, K⟩ := checkAt_of st A C hlf hmf hlab (fun _ => exc_nonValue ho (.inr ⟨n, rfl⟩))
+    (send_inv hq (by rw [deref_val]; exact ho))
+  rw [← em] at ho
+  obtain ⟨imm, o1, hv⟩ := check_val_send K ho
+  obtain ⟨pcs, h1, h2, h3, -⟩ := fold_code F K o1 (.inl hv)
+  exact ⟨⟨q, l, rfl, K⟩, _, pcs, h1, code, h2, h3, _, imm, o1, hv⟩
 
 end
 

@@ -125,7 +125,7 @@ pub const ERR_ENTRY_LABEL: u16 = 28;
 pub const ERR_LABELS: u16 = 29;
 /// A direct BIF call to a target that is not an admitted builtin (`f0_builtin`), as the packed
 /// resolver's (`ERR_PACKED_MFA_NONTAIL`): the runtime gate stops the instance there, or, at an
-/// argument row, runs a call FETCH-COMMUTE is not claimed of (R-RT-BIF-GATE); refused.
+/// argument row, runs a call FETCH-APART is not claimed of (R-RT-BIF-GATE); refused.
 pub const ERR_DIRECT_BIF_ADMIT: u16 = 30;
 /// A term arithmetic call whose exception check (`restored_check`) does not go to the propagation block.
 pub const ERR_ARITH_CHECK: u16 = 31;

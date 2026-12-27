@@ -1929,7 +1929,7 @@ fn push_u64_matches_display() {
 /// `table::RT_ENTRIES` is exactly `MachEv.entryOf` in the Lean model, row by row: key, kind,
 /// footprint, collects, ctx writes, suspends, may-exit, admitted (the certified build's column:
 /// the rows of the ABI table do not read it; `EncodeVerify.Relocs.CertifiedRtName` reads it from the
-/// extracted table, and `certifiedRtName_eight` lists the admitted rows).
+/// extracted table, and `certifiedRtName_nine` lists the admitted rows).
 #[test]
 fn rt_entries_match_the_lean_table() {
     use super::table::*;
@@ -2110,7 +2110,7 @@ fn rt_entries_invariants() {
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::BifCmp]);
+    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::Send, T::BifCmp]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,

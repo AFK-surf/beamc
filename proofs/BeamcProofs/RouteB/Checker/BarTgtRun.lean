@@ -194,7 +194,8 @@ theorem barMach_call {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin
     {Zn : BeamcProofs.CertCheck.Region.Zones} {σt σt' σv : MachEv.State World} {row : MachEv.AbiRow} {q : Nat} {d : I64}
     {arA ar : Arena} {st st2 : certcheck_mach.MState} {stp : opt_verify.seg.SymStep}
     {ro : alloc.vec.Vec opt_verify.seg.Loc} {rs : List beamc_core.abi.StackMapRoot} (x86 : X.arch = Arch.x86)
-    (cb : CallContract.CallBack X.arch X.mabi X.prog row (movePc σt q) σv) (hc : row.collects = true)
+    (cb : CallContract.CallBack X.arch X.mabi X.prog row (movePc σt q) σv)
+    (mv : CallContract.RootsMove X.arch X.mabi X.prog row (movePc σt q) σv)
     (hvw : MachEv.heapView X.arch X.prog σt' = MachEv.heapView X.arch X.prog σv)
     (hca : σt'.proc.ctxAddr = σv.proc.ctxAddr)
     (sep : MachEv.Separated X.arch X.mabi σt') (osep : MachEv.OffSeparated X.mabi X.prog σt')
@@ -222,29 +223,32 @@ theorem barMach_call {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin
   have cb' : CallContract.CallBack Arch.x86 X.mabi X.prog row (movePc σt q) σv := by
     rw [← x86]
     exact cb
+  have mv' : CallContract.RootsMove Arch.x86 X.mabi X.prog row (movePc σt q) σv := by
+    rw [← x86]
+    exact mv
   refine ⟨_, z1, z2, z3,
     BeamcProofs.CertCheck.HeapZoneOf.zone_heapView sep osep sep.2.2.2.1 sep.1 (Nat.le_refl _), ?_, ?_⟩
   · intro ws sv arB stB hun hw pre fa tab held
     have hm := homesAt_up (X := X) (eC := eC) (pin := pin) (ma := ma) (Zn := Zn) (npin := npin) (y := y) (psT := psT)
       (s := movePc σt q) (P := X.prog) fa tab slots fit up
     rw [x86]
-    exact BeamcProofs.CertCheck.BarCsrSite.barSite_regs (s := movePc σt q) cb' hc (fun h => (up h).1)
+    exact BeamcProofs.CertCheck.BarCsrSite.barSite_regs (s := movePc σt q) cb' mv'.csrs (fun h => (up h).1)
       (savedOk ws sv hun hw) (fun r h => by rw [deref_val]; exact own r h) hm held
-  · obtain ⟨gf, g0, gm⟩ := cb'.move hc
-    have hh := cb'.heap
-    simp only [hc, ↓reduceIte] at hh
-    obtain ⟨⟨rep, -⟩, -⟩ := hh
+  · obtain ⟨gf, g0, gm⟩ := mv'.move
+    have rep := mv'.repr
     rw [hvw, x86]
     refine ⟨gf, g0, fun r hr => ?_, fun arB stB E ρ φ pre fa coh hP ad w hm => ?_⟩
-    · have hl := rootOf_reg_loc_in_row (abi := X.mabi) (P := X.prog) (s := movePc σt q)
-        (liveX := row.liveX (movePc σt q).m) (written := row.ctxWrites) rowR
+    · have hl := rootOf_reg_loc_in_row (abi := X.mabi) (P := X.prog) (s := { movePc σt q with frames := [] })
+        (liveX := 0) (written := fun _ => true) rowR
         (roots := alloc.vec.Vec.deref ro) (by rw [deref_val]; exact hroot) (by rw [deref_val]; exact noNone) r hr
+      have hl := CallContract.machRoots_own (s := movePc σt q) ▸ hl
       exact ⟨gm _ hl, rep _ hl⟩
     · have hm' : opt_verify.seg.Loc.Mem ad w ∈ ro.val := by rwa [deref_val] at hm
       have e : E.spEntry = pin.sp := hP.1.1.2.1
-      have hl := rootOf_slot_row (abi := X.mabi) (P := X.prog) (s := movePc σt q)
-        (liveX := row.liveX (movePc σt q).m) (written := row.ctxWrites) rowR (hroot _ hm') (T := arB) fa.1
+      have hl := rootOf_slot_row (abi := X.mabi) (P := X.prog) (s := { movePc σt q with frames := [] })
+        (liveX := 0) (written := fun _ => true) rowR (hroot _ hm') (T := arB) fa.1
         (preA.trans pre) noA fa.2.2.2.1 coh.pv (Reads.ofState σt.m) (by rw [e]; exact spa)
+      have hl := CallContract.machRoots_own (s := movePc σt q) ▸ hl
       exact ⟨gm _ hl, rep _ hl⟩
 
 /-- **The stack's bounds are the run's.** -/
@@ -412,9 +416,10 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     (ha : ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a) {op0 : U32} {imm0 : alloc.vec.Vec U64}
     {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (BS : BarStep P g ci y.2.2.1.step.val cl a op0 imm0 xs ro) {kr : Nat} (hk : k.1 ≤ kr) (hin : InLen R.T.len kr)
-    (trav : R.ATrav k0 (i + 1) (kr, 0)) {rowC : MachEv.AbiRow} (coll : rowC.collects = true)
+    (trav : R.ATrav k0 (i + 1) (kr, 0)) {rowC : MachEv.AbiRow}
     (pc : TgtPc (P.X g) (P.W g) pin ci (R.T.st kr) (restart ar2 st2 cur2)) {σv : MachEv.State World}
     (cb : CallContract.CallBack P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) σv)
+    (mv : CallContract.RootsMove P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) σv)
     (seenV : Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m = Reads.ofState σv.m)
     (hvw : MachEv.heapView P.arch P.prog (R.T.st kr) = MachEv.heapView P.arch P.prog σv)
     (hca : (R.T.st kr).proc.ctxAddr = σv.proc.ctxAddr)
@@ -503,7 +508,7 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
       (psT := psT) (Zn := Zn) (σt := R.T.st k.1) (σt' := R.T.st kr) (σv := σv)
       (row := rowC) (q := cl.pos.val) (d := cl.sp) (arA := arR) (ar := ar) (st := st) (st2 := st2) (stp := a)
       (ro := ro) (rs := rs) x86X
-      (by rw [eA, eP, F.mabi]; exact cb) coll (by rw [eA, eP]; exact hvw) hca
+      (by rw [eA, eP, F.mabi]; exact cb) (by rw [eA, eP, F.mabi]; exact mv) (by rw [eA, eP]; exact hvw) hca
       (by rw [eA, F.mabi]; exact M.sep)
       (by rw [eP, F.mabi]; exact M.osep) top lo zi (bar_sp x86 F H) (by rw [eP, hf, ← x86]; exact F.slots)
       (by rw [eP, hf]; exact saved_fit fc86 g) (by rw [eP, hf]; exact up) (by rw [eP, hf]; exact rowR) hroot noNone
@@ -547,8 +552,9 @@ theorem barTgt_back (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     (ha : ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a) {op0 : U32} {imm0 : alloc.vec.Vec U64}
     {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (BS : BarStep P g ci y.2.2.1.step.val cl a op0 imm0 xs ro) {kr : Nat} (hk : k.1 ≤ kr) (hin : InLen R.T.len kr)
-    (trav : R.ATrav k0 (i + 1) (kr, 0)) {rowC : MachEv.AbiRow} (coll : rowC.collects = true)
+    (trav : R.ATrav k0 (i + 1) (kr, 0)) {rowC : MachEv.AbiRow}
     (cb : CallContract.CallBack P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) (R.T.st kr))
+    (mv : CallContract.RootsMove P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) (R.T.st kr))
     (hv : (∃ v, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term ((R.T.st kr).m.regs P.arch.retReg) v) ∨
       ((R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue ∧ ResNamed ar psT ps' step))
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
@@ -587,7 +593,7 @@ theorem barTgt_back (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
       (back_call (abi := mabi) (row := rowC) (by rw [eA, eP]; exact cb) (by rw [eA, eP, hf]; exact fr))
   have seenB : seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2) = R.T.st kr :=
     seen_back hs I ne fwd H.iter H.event H.call hop pc
-  exact barTgt_core R0 gcG S r x86 hg G B hmf frame epo pwo H sc named ha BS hk hin trav coll pc cb (by rw [seenB]) rfl
+  exact barTgt_core R0 gcG S r x86 hg G B hmf frame epo pwo H sc named ha BS hk hin trav pc cb mv (by rw [seenB]) rfl
     rfl hv resTy
 
 /-- `barTgt_back` at a `CallFunc`: a compiled callee's or the direct builtin thunk's. -/
@@ -605,8 +611,9 @@ theorem barTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (
     (ha : ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a) {op0 : U32} {imm0 : alloc.vec.Vec U64}
     {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
     (BS : BarStep P g ci y.2.2.1.step.val cl a op0 imm0 xs ro) {kr : Nat} (hk : k.1 ≤ kr) (hin : InLen R.T.len kr)
-    (trav : R.ATrav k0 (i + 1) (kr, 0)) {rowC : MachEv.AbiRow} (coll : rowC.collects = true)
+    (trav : R.ATrav k0 (i + 1) (kr, 0)) {rowC : MachEv.AbiRow}
     (cb : CallContract.CallBack P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) (R.T.st kr))
+    (mv : CallContract.RootsMove P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) (R.T.st kr))
     (hv : (∃ v, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term ((R.T.st kr).m.regs P.arch.retReg) v) ∨
       ((R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue ∧ ResNamed ar psT ps' step))
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
@@ -617,7 +624,7 @@ theorem barTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (
       HH (i + 1) = MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st kr) ∧
       RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m :=
   barTgt_back R0 gcG S r x86 hg G B hmf frame epo pwo H (.inr ⟨f, n, hop, np⟩) (.inl ⟨f, hop⟩) named ha BS hk hin trav
-    coll cb hv resTy
+    cb mv hv resTy
 
 /-- **The target's half at the return of a call** (`CallTgt`: BAR-TGT), at one accepted run of the call's step, with the
 prophecy of the returned word. `cb`: the machine back from the callee; `hv`: the returned word is a term's. -/
@@ -693,7 +700,7 @@ theorem callTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     omega
   exact barTgt_run R0 gcG S r x86 hg G B hmf frame epo pwo H.toBarHere H.isCall (packed_ne H.direct) named ha
     ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_direct, ⟨cl.pB, _, arc, arc2, cl.arA, rfl, hcc, hcr, gA⟩, noNone, cret, hcret, onlyR a ha⟩
-    (by have := ret.2.1; omega) hin trav.1 S.ret.row.collects cb (.inl ⟨v, hv⟩) resTy
+    (by have := ret.2.1; omega) hin trav.1 cb (cb.rootsMove S.ret.row.collects) (.inl ⟨v, hv⟩) resTy
 
 /-- **`StepFacts.resume`**: what the walk after a call of a compiled function holds at the return, at every accepted run
 of the call's step. -/

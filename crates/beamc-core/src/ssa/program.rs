@@ -1416,11 +1416,11 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 }
 
 /// The opcodes that build or read a tuple or a list cell, test or compare terms, trim the frame, call
-/// another module, swap two registers or raise an error (`LiftAdmit.wideOps`): the comparisons 39..=44,
+/// another module, send a message, swap two registers or raise an error (`LiftAdmit.wideOps`): the comparisons 39..=44,
 /// the type tests 45..=53, 55..=57, 77, 114 and 129, `test_arity` 58, `is_tagged_tuple` 159, `get_list` 65, `get_tuple_element` 66,
 /// `put_list` 69, `get_hd` 162, `get_tl` 163, `put_tuple2` 164, `trim` 136, `badmatch` 72, `if_end` 73,
-/// `case_end` 74, `badrecord` 180, `swap` 169, the remote calls `call_ext` 7 and `call_ext_last` 8 and the
-/// BIF instructions (`bif_opcode`). They take any operand `validate_module` accepts (typed registers,
+/// `case_end` 74, `badrecord` 180, `swap` 169, the remote calls `call_ext` 7 and `call_ext_last` 8, `send` 20 and
+/// the BIF instructions (`bif_opcode`). They take any operand `validate_module` accepts (typed registers,
 /// literals and big integers too), but for the shapes `data_narrow` checks. `validate_module` bounds the
 /// arity of a remote call by 255 and checks it against its import; a call that resolves to neither a
 /// function of the program nor a BIF is refused after lifting (`refused_instr`).
@@ -1428,7 +1428,7 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 fn data_opcode(op: u16) -> bool {
     if bif_opcode(op) {
         true
-    } else if op == 7 || op == 8 {
+    } else if op == 7 || op == 8 || op == 20 {
         true
     } else if op <= 53 {
         op >= 39
@@ -1483,7 +1483,7 @@ fn zero_label(a: &BeamArg) -> bool {
 /// row has yet (`LiftF0Compact.F0Emit`). `validate_module` (`narrowed_positions`) already bounds the
 /// arity of `test_arity`; it is checked again here so that the shape follows from this check alone.
 fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
-    if op == OP_BIF0 || op == 7 || op == 8 {
+    if op == OP_BIF0 || op == 7 || op == 8 || op == 20 {
         true
     } else if bif_opcode(op) {
         args.len() >= 4 && zero_label(&args[0])

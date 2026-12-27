@@ -96,6 +96,7 @@ tests/fixtures/stage/cv_tail_apply.changed
 --cut tests/fixtures/stage/cv_admit.beam
 --cut tests/fixtures/stage/cv_admit_op.beam
 --cut tests/fixtures/stage/cv_alloc.beam
+--cut tests/fixtures/stage/cv_cut_send.beam
 --cut tests/fixtures/stage/cv_refused.beam
 --cut tests/fixtures/stage/cv_admitted.beam
 --cut crates/beamc-driver/tests/fixtures/eq_exact.beam

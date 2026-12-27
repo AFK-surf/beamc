@@ -199,7 +199,7 @@ theorem calls {g k : Nat} {f n : U32} (h : prog.opAt g k = some (.CallFunc f n))
   exact m.1
 
 theorem rtCalls {g k : Nat} {s : beamc_core.mach.RtSym} {sp : U32} (h : prog.opAt g k = some (.CallRt s sp)) :
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun := by
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Send := by
   have m := op_mem h
   simp [gOps, fOps] at m
   rcases m with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp
@@ -344,7 +344,7 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
     bifLink
     (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noMakeFun)
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using rtCalls h)
-    (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h <;> simp [h]) s0 σ0 b
+    (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h <;> simp [h]) s0 σ0 b
     Runtime.arrivalWitness_fetchApart
 
 end Owes

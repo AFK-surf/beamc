@@ -268,8 +268,8 @@ Reservations, each with its row:
    `Sim/F0/ArrivalWitness.lean` (`F0-ARRIVAL-WITNESS`, closed): under `runtimeArrive`, whose every fetch
    delivers a message, `module_info/0`'s run from `s0` steps to `CallRt Yield` (`arrive_run`, five
    concrete `MachEvStep`s) and the yield's `RowSat` successor holds the arrived word
-   (`yield_arrive_rowSat`), and `f0_hop` is instantiated over that runtime (`f0_hop_module_info0_arrive`). Today's certified fragment has no message send or receive
-   and no dynamic call (apply, behaviour callbacks, a fun call to an export, `spawn(Fun)`): the
+   (`yield_arrive_rowSat`), and `f0_hop` is instantiated over that runtime (`f0_hop_module_info0_arrive`). Today's certified fragment has no
+   receive, a message send only on the cut route (`--cut-switch`; the strict route refuses it), and no dynamic call (apply, behaviour callbacks, a fun call to an export, `spawn(Fun)`): the
    build refuses such programs. **Dynamic calls are on the critical path, not a lasting
    reservation:** 538 of the 935 functions hello runs are entered through a dynamic MFA (SF's
    measured run), so hello is certified only once they are (Front B with P1; statement
@@ -298,7 +298,7 @@ Reservations, each with its row:
    without `trap_exit` exits with `system_limit` too, a supervisor sees its child exit abnormally,
    and the ETS tables, registered names and ports the process owns go with it; each other process's
    own theorem still holds, what is lost is the correspondence at the level of the whole system. `GrowStack` is a
-   certified runtime callee (`certifiedRtName_eight`).
+   certified runtime callee (`certifiedRtName_nine`).
 
    *Killed by an exit signal (ENV-END v4, R-RT-FETCH).* An exit signal reaches a process only through
    the runtime's fetch (`Runtime.fetch`), and only when OTP would kill on it (no `trap_exit` and a
@@ -338,10 +338,10 @@ Reservations, each with its row:
    arity and capture count (`ConstArea.lambda`); a map argument is laid out as beamrt builds it, since only such a map has a `FullRepr` (`flatMap` / `hamtMap`); a local closure argument is this image's lambda, since only such a closure has a `FullRepr` (`LoadsImage.lambdas`, `ClosureLambda.closure_is_lambda`). **The theorem does not promise that a
    certified program never stops**: its progress accepts a fail-stop at any thunk entry.
    Joint satisfiability on a real object: `ThunkReturnLive.loadsImage_live` (objF0, all eight
-   fields; its `coherent` is degenerate: on today's certified fragment `Coherent` is vacuous, since
+   fields; its `coherent` is degenerate: on the strict route `Coherent` is vacuous, since
    there is no observable runtime event (CodeQuiet + CERT-RT-RELOCS + THUNK-RETURN's trace equality
-   rule out an `otherEvent` at a thunk entry); a non-degenerate instance comes only once send /
-   receive / apply-to-export enter the certified set (F2, funs / apply): OPEN COHERENT-NONDEGENERATE; Raise / grow rows have no Lean witness: ABI-ROWS-NONDEGENERATE, covered by SF's
+   rule out an `otherEvent` at a thunk entry); on the cut route a `send` is admitted and is such an event, so its first
+   clause speaks of real calls, and no instance here has one yet: OPEN COHERENT-NONDEGENERATE; Raise / grow rows have no Lean witness: ABI-ROWS-NONDEGENERATE, covered by SF's
    machev-probe on real runs). For the CUT half, on the object the driver writes for `r10.beam` with
    `--certified --cut-switch`: `premises_r10` (`Top/R10/CutObject.lean`: `LoadsImage` and
    `FetchApartAtBoot` together, and a call that boots) and `premises_r10_live`
