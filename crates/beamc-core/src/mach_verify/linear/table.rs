@@ -64,7 +64,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 51;
+pub const ADMITTED_COUNT: usize = 70;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -225,6 +225,58 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     // The calling process's own pid (`b_self`, the thunk's own path).
     Admitted { module: "erlang", function: "self", arity: 0, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The atom of a list of characters, made if there is none (`b_list_to_atom`, `atom::try_intern`).
+    Admitted { module: "erlang", function: "list_to_atom", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // A question about the term alone (`b_is_atom`, `b_byte_size`).
+    Admitted { module: "erlang", function: "is_atom", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "byte_size", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The negated number and the difference (`neg`, `sub`); `badarith`, `system_limit`.
+    Admitted { module: "erlang", function: "-", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erlang", function: "-", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // The digits of a float (`float_to_list`), and a small integer out of its digits, or `badarg` or `big` as an
+    // answer (`binary_to_integer_small`).
+    Admitted { module: "erlang", function: "float_to_list", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "erts_internal", function: "binary_to_integer", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // A copy of the first key of an ETS table, and of the one after a key (`ets_first`, `ets_next`).
+    Admitted { module: "ets", function: "first", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "next", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Take the objects under a key, or the equal ones, out of a table (`ets_delete`, `ets_delete_object`).
+    Admitted { module: "ets", function: "delete", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    Admitted { module: "ets", function: "delete_object", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Makes a table of the calling process and returns its name or reference (`ets_new`).
+    Admitted { module: "ets", function: "new", arity: 2, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // A new reference (`b_make_ref`).
+    Admitted { module: "erlang", function: "make_ref", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // Six more that yield part-way, of their arguments alone: the remainder (`b_rem`; of large integers in steps).
+    Admitted { module: "erlang", function: "rem", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The bytes of a nested list of bytes and binaries; a binary is itself (`b_iolist_to_binary`).
+    Admitted { module: "erlang", function: "iolist_to_binary", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The digits in a base of 2 to 36 (`b_integer_to_list`, `bignum::to_list`).
+    Admitted { module: "erlang", function: "integer_to_list", arity: 2, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // The keys of a map in the order it holds them, and a map of a list of pairs, a key's last (`b_maps_keys`, `b_maps_from_list`).
+    Admitted { module: "maps", function: "keys", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    Admitted { module: "maps", function: "from_list", arity: 1, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
+    // `{value, Tuple}` for what `lists:keyfind/3` finds (`b_keysearch`).
+    Admitted { module: "lists", function: "keysearch", arity: 3, footprint: 0,
+        collects: true, suspends: true, may_exit: true, fetch_local: true },
 ];
 
 /// Does row `e` name `module:function/arity`?
