@@ -43,6 +43,15 @@ theorem opInfo_8 : beam.opcodes.op_info 8#u32 = ok (some
   · unfold beam.opcodes.OPCODES; rfl
 
 set_option maxRecDepth 4096 in
+theorem opInfo_113 : beam.opcodes.op_info 113#u32 = ok (some
+    { «name» := toStr "apply_last", arity := 2#u8, spec := toStr "UU", obsolete := false }) := by
+  apply lookupOp _ 113#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
 theorem opInfo_169 : beam.opcodes.op_info 169#u32 = ok (some
     { «name» := toStr "swap", arity := 2#u8, spec := toStr "DD", obsolete := false }) := by
   apply lookupOp _ 169#usize
@@ -174,6 +183,33 @@ theorem proj_callExtLast : ProjOk ⟨8, anyShape⟩ := by
   rw [arity] at hi
   apply Loader.lowerSource_of_lowerInstruction
   simp [lowerInstruction, op, args, lowerSingle, callExt, hi, arguments, small]
+
+/-! ### The dynamic tail call -/
+
+/-- `apply_last` 113 `Arity Dealloc`: `validate::check_bounds` bounds the arity by 255. -/
+theorem proj_applyLast : ProjOk ⟨113, anyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  replace op : ins.opcode.val = 113 := op
+  subst hm
+  have memD : ins ∈ d.code.val := List.mem_of_getElem? insAt
+  obtain ⟨dv, _, ops⟩ := decode_module_operands hd
+  have checked := ops ins memD
+  obtain ⟨oi, hoi, len, kinds⟩ := check_instr_operands_facts checked
+  have kinds' : Loader.Kinds d ins oi.spec := by
+    intro j hj
+    obtain ⟨ha, k⟩ := kinds j hj
+    exact ⟨by simpa using ha, by simpa using k⟩
+  cases Loader.entry_of hoi (X := 113#u32) (by rw [op]; rfl) opInfo_113
+  obtain ⟨a0, a1, h⟩ := Loader.len2 (by simpa using len)
+  obtain ⟨n, rfl⟩ := kind_unsigned (Loader.kindAt spec_UU kinds' 0 (by simp) _ rfl a0 (by simp [h]))
+  obtain ⟨z, rfl⟩ := kind_unsigned (Loader.kindAt spec_UU kinds' 1 (by simp) _ rfl a1 (by simp [h]))
+  obtain ⟨v, at0, small⟩ := DecoderFacts.check_bounds_arity (NarrowStackY.check_instr_operands_bounds checked)
+    (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl
+      (UScalar.eq_of_val_eq (by simp [op, beam.opcodes.OP_APPLY_LAST]))))))))))
+  obtain rfl : n = v := by simpa [h] using at0
+  have byte : n.val ≤ 255 := by scalar_tac
+  apply Loader.lowerSource_of_lowerInstruction
+  simp [lowerInstruction, op, h, lowerSingle, arguments, byte]
 
 /-! ### Register exchange -/
 

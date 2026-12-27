@@ -5,12 +5,12 @@ fail-closed, a program with
 * an instruction outside the allowlist
   (`CERTIFIED_OPCODES` ⊆ the admission table, `BeamcProofs.Sim.BeamToSsa.LiftAdmit.certified_sub_admitted`,
   or an opcode of `data_opcode` (`move`, data, closures, tests, switches, BIFs, remote calls, `swap`), with `data_narrow`'s operand shape);
-* a fallback `apply` in the lifted program (`CallApply` / `TailCallApply`);
+* an `apply` that returns to its caller in the lifted program (`CallApply`; a tail `apply` is kept);
 * a caught `send` (`CallBif erlang:'!'/2` with an exception edge, `RECV-SEND-CAUGHT`).
 
 This file proves what an accepted run gives: every instruction of every compiled module is
 admitted or an instruction of `data_opcode` of its shape (`LiftAdmit.Certified`, `CompileSpec.f0Instr`), and the lifted program has
-no fallback `apply` and no caught `send` (`CompileSpec.noApply`).
+no `CallApply` and no caught `send` (`CompileSpec.kept`).
 -/
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Sim.BeamToSsa.LiftFuncRows
@@ -579,7 +579,7 @@ private theorem ite_true {p : Prop} [Decidable p] {a b : Result Bool} (h : (if p
 private theorem data_opcode_total (op : U16) : ∃ b, ssa.program.data_opcode op = ok b := by
   unfold ssa.program.data_opcode
   rw [bif_opcode_eq, bind_ok]
-  iterate 23 refine ite_total ⟨_, rfl⟩ ?_
+  iterate 24 refine ite_total ⟨_, rfl⟩ ?_
   exact ⟨_, rfl⟩
 
 /-- `data_opcode` holds of the opcodes of `LiftAdmit.wideOps`. -/
@@ -590,7 +590,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
     simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false]
     omega
   have values : op.val = 7 ∨ op.val = 8 ∨ op.val = 169 ∨ (39 ≤ op.val ∧ op.val ≤ 53) ∨ (55 ≤ op.val ∧ op.val ≤ 60) ∨ op.val = 64 ∨ op.val = 65 ∨ op.val = 66 ∨
-      op.val = 69 ∨ op.val = 72 ∨ op.val = 73 ∨ op.val = 74 ∨ op.val = 77 ∨ op.val = 114 ∨ op.val = 129 ∨
+      op.val = 69 ∨ op.val = 72 ∨ op.val = 73 ∨ op.val = 74 ∨ op.val = 77 ∨ op.val = 113 ∨ op.val = 114 ∨ op.val = 129 ∨
       op.val = 136 ∨ op.val = 156 ∨ op.val = 159 ∨ op.val = 162 ∨ op.val = 163 ∨ op.val = 164 ∨ op.val = 171 ∨ op.val = 180 := by
     unfold ssa.program.data_opcode at h
     rw [bif_opcode_eq, bind_ok] at h
@@ -607,7 +607,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
         clear h
         simp only [decide_eq_true_eq] at e
         scalar_tac
-    iterate 18
+    iterate 19
       rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
       · subst c
         decide
@@ -1427,17 +1427,11 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
       subst e
       exact ⟨hb, fun e i2 hi2 => inv e i2 hi2 (by omega)⟩
 
-/-! ### No fallback `apply`, no caught `send` -/
+/-! ### No `CallApply`, no caught `send` -/
 
 /-- An SSA instruction the narrow build does not refuse, in a function with value types `vt`. -/
 def Kept (core : ssa.SsaProgram) (vt : Slice ssa.ValType) (ins : ssa.SsaInstr) : Prop :=
   ssa.program.refused_instr core vt ins = ok false
-
-theorem kept_not_apply {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {ins : ssa.SsaInstr}
-    (h : Kept core vt ins) : ∀ dst m f args exc, ins ≠ .CallApply dst m f args exc := by
-  intro dst m f args exc e
-  subst e
-  simp [Kept, ssa.program.refused_instr] at h
 
 /-- `nif_query_row` accepts only the `-nifs` stub's query: `NifStart` on three operands, no exception
 edge, one `Bool` destination. -/
@@ -1620,12 +1614,11 @@ def NoApplyBif (core : ssa.SsaProgram) (b : ssa.SsaBlock) : Prop :=
        (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
        (args.val.length = 2 ∨ args.val.length = 3))
 
-/-- A block the narrow build does not refuse: no fallback-`apply` tail call, every instruction
+/-- A block the narrow build does not refuse: every instruction
 kept, no `apply` builtin tail call. A direct tail call (`TailCallDirect`, an in-program callee,
-across modules too) is kept. -/
+across modules too) and a tail `apply` (`TailCallApply`) are kept. -/
 def KeptBlock (core : ssa.SsaProgram) (vt : Slice ssa.ValType) (b : ssa.SsaBlock) : Prop :=
-  (∀ m f args, b.term ≠ .TailCallApply m f args) ∧ (∀ ins ∈ b.instrs.val, Kept core vt ins) ∧
-    NoApplyBif core b ∧ (∀ v k cases d args, b.term = .Switch v k cases d args → 2 ≤ cases.val.length)
+  (∀ ins ∈ b.instrs.val, Kept core vt ins) ∧ NoApplyBif core b ∧ (∀ v k cases d args, b.term = .Switch v k cases d args → 2 ≤ cases.val.length)
 
 
 
@@ -1782,11 +1775,7 @@ theorem refused_block_false {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {b 
   unfold ssa.program.refused_block at h
   obtain ⟨bad, hbad, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases bad
-  · have nt : ∀ m f args, b.term ≠ .TailCallApply m f args := by
-      intro m f args e
-      rw [e] at hbad
-      simp at hbad
-    have na : NoApplyBif core b := by
+  · have na : NoApplyBif core b := by
       intro m fn args e
       rw [e] at hbad
       exact apply_bif_false hbad
@@ -1800,13 +1789,12 @@ theorem refused_block_false {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {b 
       have lv := vlen cases
       have : ¬ ((alloc.vec.Vec.len cases).val < 2) := fun c => hf (by scalar_tac)
       omega
-    refine ⟨nt, fun ins mem => ?_, na, two⟩
+    refine ⟨fun ins mem => ?_, na, two⟩
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
     exact block_loop core vt b.instrs 0#usize false h rfl j hj (by simp)
   · cases block_loop_true core vt b.instrs 0#usize false h
 
-/-- **Every function of the lifted program is kept**: no fallback `apply` (instruction or tail
-call), no caught `send`. -/
+/-- **Every function of the lifted program is kept**: no `CallApply`, no caught `send`. -/
 def KeptProgram (core : ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, KeptBlock core (alloc.vec.Vec.deref f.val_types) b
 
@@ -2090,25 +2078,15 @@ theorem CompileSpec.f0Instr {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
   intro m mem ins insMem
   exact narrow_instr_true ((check_narrow_ok h).1 m mem |>.1 ins insMem)
 
-/-- **No fallback `apply`, no caught `send` (E1)**: in the certified build the lifted program
+/-- **No `CallApply`, no caught `send` (E1)**: in the certified build the lifted program
 keeps every function (`KeptProgram`). -/
-theorem CompileSpec.noApply {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+theorem CompileSpec.kept {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
     {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
     KeptProgram st.core := by
   have h := compiled.narrow
   rw [(CertMode.certified (mode := bm))] at h
   exact (check_narrow_ok h).2.1
-
-/-- **No fallback-`apply` tail call** (E1; was `F0TailBifOnly`, C3 ruling 12-12, before the
-narrow build kept in-program direct tail calls): in the certified build no block of the lifted
-program ends in a fallback-`apply` tail call, so a `call_ext_only` import resolved to a builtin
-(`TailCallBif`) or to a function of the program (`TailCallDirect`). -/
-theorem CompileSpec.tailBifOnly {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st) :
-    ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args :=
-  fun f fMem b bMem => (CompileSpec.noApply compiled f fMem b bMem).1
 
 /-- **`F0CodeFits` (E1, statement by Front C, for `ENTRY-LIFT-F0`'s width)**: in the certified
 build every module has at most `u32::MAX` instructions — the body of `LiftHopF0.F0CodeFits real`
@@ -2150,7 +2128,7 @@ theorem CompileSpec.constTyped {raw : List (Slice Std.U8)} {target : BeamcCore.O
       BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term := by
   intro f fMem b bMem d n mem
-  have r := kept_const_term ((CompileSpec.noApply compiled f fMem b bMem).2.1 _ mem)
+  have r := kept_const_term ((CompileSpec.kept compiled f fMem b bMem).1 _ mem)
   rwa [deref_val] at r
 
 /-- **`IMPORT-NO-APPLY-BIF` (E1, C3 12-13; statement agreed with G4-try)**: in the certified
@@ -2162,6 +2140,6 @@ theorem CompileSpec.noApplyBif {raw : List (Slice Std.U8)} {target : BeamcCore.O
       ¬ ((alloc.vec.Vec.deref st.core.atom_table).val[m.val]? = some "erlang" ∧
          (alloc.vec.Vec.deref st.core.atom_table).val[fn.val]? = some "apply" ∧
          (args.val.length = 2 ∨ args.val.length = 3)) :=
-  fun f fMem b bMem => (CompileSpec.noApply compiled f fMem b bMem).2.2.1
+  fun f fMem b bMem => (CompileSpec.kept compiled f fMem b bMem).2.1
 
 end BeamcProofs.Top.Narrow

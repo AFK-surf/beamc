@@ -2013,7 +2013,7 @@ theorem literalsLinked_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core 
       f.val_types.val[d.val]? = some .Term ∧
         ((BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).literal id.val).isSome := by
   intro f fMem b bMem d id mem
-  have kept := ((Narrow.check_narrow_ok h).2.1 f fMem b bMem).2.1 _ mem
+  have kept := ((Narrow.check_narrow_ok h).2.1 f fMem b bMem).1 _ mem
   obtain ⟨ty, lt⟩ := kept_literal kept
   rw [Narrow.deref_val'] at ty
   obtain ⟨v, hv⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.literalTable_values (pool_of_narrow h) id.val lt

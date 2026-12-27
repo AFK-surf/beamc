@@ -62,7 +62,8 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.width {ins : beamc_c
 
 /-- **No `apply` fallback (E1, C3 ruling 12-12).** The linked lifted program of the real output
 has no `callApply` row: every `call_ext_only` resolves at link time to a local export or a builtin.
-The narrow certified build refuses, fail-closed, a program with an `Apply` resolution. -/
+The certified build does not give this: it accepts a tail `apply`. It is a premise of the F0 lift hop alone;
+the certified build's hop is `LiftHopGeneral.liftHop_of_shape`, which takes an `apply` too. -/
 def F0NoApply {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
   ∀ lifted, LiftSsaExt.program core (linkExternal real.link) real.funTable = some lifted →
     ∀ point modOp funOp operands mode, ¬ LiftMixed.ApplyFetch lifted point modOp funOp operands mode
@@ -85,11 +86,11 @@ def DirectImportsExported {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift
         (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink (funIndex := none) core).exportId mg.val fg.val e.arity.val =
           some fid
 
-/-- **The narrow build's tail calls (E1 #1368 `CompileSpec.noApplyBif`, the narrow check's
-`noTailApply` and `direct_imports_exported`, with the runtime's BIF table `R-RT-BIFTABLE`).** No
+/-- **The F0 lift hop's tail calls (E1 #1368 `CompileSpec.noApplyBif`, `direct_imports_exported`, with the runtime's BIF table `R-RT-BIFTABLE`).** No
 block ends in a fallback-`apply` tail call, no BIF tail call names `erlang:apply/2,3`, the runtime
 registers every name the compiler resolves BIF first and no name the program exports, and a direct
-import is the link's export. In-program direct tail calls, across modules too, are kept. -/
+import is the link's export. In-program direct tail calls, across modules too, are kept. `noTailApply` is a
+premise of its own: the certified build accepts a tail `apply`. -/
 structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop where
   table : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table)
   noTailApply : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args

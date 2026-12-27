@@ -81,7 +81,7 @@ theorem kept_finite {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {i : ssa.Ss
 
 theorem constsFinite_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) : ConstsFinite core :=
-  fun f hf b hb i hi => kept_finite (((Narrow.check_narrow_ok h).2.1 f hf b hb).2.1 i hi)
+  fun f hf b hb i hi => kept_finite (((Narrow.check_narrow_ok h).2.1 f hf b hb).1 i hi)
 
 /-! ## The literal table -/
 
@@ -337,7 +337,7 @@ theorem lowOf_noFloatBox {mode : Std.U64} [CertMode mode] {raw : List (Slice Std
   refine lowered_all (p := st.optimized) written_noFloatBox (CertMode.lowerRt (mode := mode)) compiled.lowered ?_ lf hlf
   rw [hq]
   rintro g hg b hb i hi dsts args fail rfl
-  rcases Narrow.kept_prim (((Narrow.check_narrow_ok narrow).2.1 g hg b hb).2.1 _ hi) with
+  rcases Narrow.kept_prim (((Narrow.check_narrow_ok narrow).2.1 g hg b hb).1 _ hi) with
     ⟨⟨_, e⟩, _⟩ | ⟨⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩, _⟩ | ⟨_, e, _⟩ <;> cases e
 
 end BeamcProofs.Top.FloatFiniteLowered
