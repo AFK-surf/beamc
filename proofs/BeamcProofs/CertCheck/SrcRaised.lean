@@ -324,7 +324,7 @@ private theorem bars_pairwise_lt {s : opt_verify.seg.Segment}
         have I := BeamcProofs.CertCheck.CutEndLabel.runInv_walk w' h0 c0
         rcases I.2 rfl with ⟨_, h, -⟩ | ⟨hm, -⟩ | ⟨_, _, _, _, h, _, -⟩ | ⟨_, h, -⟩
         · cases h
-        · cases hm
+        · rcases hm with ⟨_, _, _, h⟩ | ⟨_, _, _, h⟩ | ⟨_, h⟩ <;> cases h
         · simp only [certcheck_mach.Ev.Barrier.injEq] at h; exact h.1.symm
         · cases h
       rw [hbars]
@@ -556,7 +556,7 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
         have a1 := BeamcProofs.SsaSym.Ext.cast_usize_val hk1
         peel_bind ho as i7 with hi7
         have hfr0_lt : fr0.val < 4294967296 := by scalar_tac
-        have hk1_lt : k1.val < 4294967296 := by omega
+        have hk1_eq : k1.val = fr0.val := by omega
         have a7 : i7.val = k1.val := by
           have := Result.ok_injective hi7
           rw [← this]
@@ -587,16 +587,17 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
           rcases inv with ⟨rfl, -⟩ | h'
           · simp [core.option.Option.is_none] at g
           · exact h'
-      · exfalso
-        have g' : pc.f_blocks.val.length ≤ bi.val := Nat.le_of_not_lt g
-        rcases inv with ⟨-, hle, -⟩ | h'
-        · have := (List.getElem?_eq_some_iff.mp h1).1; omega
-        · exact absurd h' (by simp [core.option.Option.is_none])
+      · rcases inv with ⟨-, hle, -⟩ | h'
+        · exfalso
+          have := (List.getElem?_eq_some_iff.mp h1).1; omega
+        · ok_inj step
+          obtain ⟨rfl, rfl⟩ := step
+          exact ⟨rfl, h'⟩
   change (if bad = true then _ else _) = _ at h
   rw [ite_eq_iff] at h
   rcases h with ⟨hbad, -⟩ | ⟨-, h⟩
-  · cases hbad
-  · rw [Result.ok_injective h]; exact post.2
+  · exact absurd (hbad ▸ post.1) (by decide)
+  · rw [← Result.ok_injective h]; exact post.2
 
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
   {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
@@ -1048,6 +1049,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
             obtain ⟨q, b, hq, hb, hqb, -⟩ := (walk_count chE nbE c0 paired0 .refl hg).2.2 idx hidx
             exact ⟨q, b, hq, hb, hqb⟩
           | false =>
+            subst hg
             have hne_end : (arS0, psS0, wS0, .Bad certcheck.CC_END, (0#usize : Std.Usize), true) ≠
                 (arE, psE, wE, fo, biE, false) := by intro heq; cases heq
             rcases Relation.ReflTransGen.cases_tail chE with hrefl | ⟨xPrev, chPrev, stepLast⟩
@@ -1062,19 +1064,16 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
               | Exit tsE =>
                 obtain ⟨arP, psP, wP, outP, biP, gP⟩ := xPrev
                 obtain ⟨-, -, o, more, ar1', ps1', w1', bi1', hblk', -, heq'⟩ := walk_cont stepLast
-                have heqE : psE = ps1' := by
-                  simp only [Prod.mk.injEq] at heq'; exact heq'.2.1
+                simp only [Prod.mk.injEq] at heq'
+                obtain ⟨_, heqE, _, heqO, _, _⟩ := heq'
                 subst heqE
-                have nbO : ∀ x, o ≠ .Bad x := fun x hx => by
-                  subst hx
-                  have := (src_block_bad hblk' rfl)
-                  simp at this
+                subst heqO
                 obtain ⟨bu', ps2', ⟨_, arm', sb', fr', _, arR', psR', wR', left', k1', _, _, hsb', _, _, chR', _, tl'⟩, after'⟩ :=
-                  src_block_spec hblk' nbO
+                  src_block_spec hblk' nbE
                 have nbR' : ∀ e', left' ≠ some (.Bad e') := by
                   intro e' he'
                   rcases tl' with ⟨hl', -⟩ | ⟨hl', -⟩
-                  · rw [he'] at hl'; exact nbO e' (Option.some.inj hl').symm
+                  · rw [he'] at hl'; exact nbE e' (Option.some.inj hl').symm
                   · rw [he'] at hl'; cases hl'
                 obtain ⟨-, -, -, r4'⟩ := rows_count chR' rfl nbR'
                 have hpR' := r4' hpPrev
@@ -1083,16 +1082,16 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
                 · rcases tl' with ⟨_, -, h', -⟩ | ⟨_, -, ps3', st3', ⟨_, -, ht'⟩, _, rfl⟩
                   · cases h'
                   · have e1' : ps1' = ps3' := by
-                      simp only [Prod.mk.injEq] at heq'
-                      exact heq'.2.1.symm
-                    rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbO with kp' | ⟨-, -, -, -, hbif'⟩
+                      rcases h' with ⟨-, _, rfl⟩ | ⟨-, _, _, rfl⟩ <;> rfl
+                    rw [e1']
+                    rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbE with kp' | ⟨-, -, -, -, hbif'⟩
                     · intro idx hidx
                       obtain ⟨q, b, hq, hb, hqb, -⟩ := (hpR'.keep (congrArg (·.2.2.1.1.1) kp') (congrArg (·.1) kp') (congrArg (·.2.1) kp')).2 idx hidx
                       exact ⟨q, b, hq, hb, hqb⟩
-                    · obtain ⟨_, _, _, _, _, _, hpb', -⟩ := BeamcProofs.SsaSym.Ext.src_term_left ht' hsb' nbO hbif'
-                      have ⟨bar', hb', hq', _⟩ := pair_barrier_pairs hpb'
+                    · obtain ⟨_, _, _, _, _, _, hpb', -⟩ := BeamcProofs.SsaSym.Ext.src_term_left ht' hsb' nbE hbif'
+                      obtain ⟨bar', hb', hq', _⟩ := pair_barrier_pairs hpb'
                       have c1' := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb'
-                      have ⟨-, hh'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb'
+                      obtain ⟨-, hh'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb'
                       have eb' : ps3'.bars = psR'.bars := congrArg (·.1.1.1) hh'
                       have e0' := hpR'.1
                       intro idx hidx
@@ -1104,19 +1103,16 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
               | Raise cR rR =>
                 obtain ⟨arP, psP, wP, outP, biP, gP⟩ := xPrev
                 obtain ⟨-, -, o, more, ar1', ps1', w1', bi1', hblk', -, heq'⟩ := walk_cont stepLast
-                have heqE : psE = ps1' := by
-                  simp only [Prod.mk.injEq] at heq'; exact heq'.2.1
+                simp only [Prod.mk.injEq] at heq'
+                obtain ⟨_, heqE, _, heqO, _, _⟩ := heq'
                 subst heqE
-                have nbO : ∀ x, o ≠ .Bad x := fun x hx => by
-                  subst hx
-                  have := (src_block_bad hblk' rfl)
-                  simp at this
+                subst heqO
                 obtain ⟨bu', ps2', ⟨_, arm', sb', fr', _, arR', psR', wR', left', k1', _, _, hsb', _, _, chR', _, tl'⟩, after'⟩ :=
-                  src_block_spec hblk' nbO
+                  src_block_spec hblk' nbE
                 have nbR' : ∀ e', left' ≠ some (.Bad e') := by
                   intro e' he'
                   rcases tl' with ⟨hl', -⟩ | ⟨hl', -⟩
-                  · rw [he'] at hl'; exact nbO e' (Option.some.inj hl').symm
+                  · rw [he'] at hl'; exact nbE e' (Option.some.inj hl').symm
                   · rw [he'] at hl'; cases hl'
                 obtain ⟨-, -, -, r4'⟩ := rows_count chR' rfl nbR'
                 have hpR' := r4' hpPrev
@@ -1124,7 +1120,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
                 · cases h'
                 · rcases tl' with ⟨_, -, h', -⟩ | ⟨_, -, ps3', st3', ⟨_, -, ht'⟩, _, rfl⟩
                   · cases h'
-                  · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbO with kp' | ⟨-, -, -, ⟨_, h'⟩, -⟩
+                  · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht' hsb' nbE with kp' | ⟨-, -, -, ⟨_, h'⟩, -⟩
                     · intro idx hidx
                       obtain ⟨q, b, hq, hb, hqb, -⟩ := (hpR'.keep (congrArg (·.2.2.1.1.1) kp') (congrArg (·.1) kp') (congrArg (·.2.1) kp')).2 idx hidx
                       exact ⟨q, b, hq, hb, hqb⟩
