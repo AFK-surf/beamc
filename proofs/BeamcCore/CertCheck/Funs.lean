@@ -71766,52 +71766,6 @@ def mach_verify.segprod.prim_query_call
           mach_verify.segprod.Op (core.convert.FromSame Std.U16) residual
       ok (r1, ar1)
 
-/-- [beamc_core::mach_verify::segprod::ne_target]:
-    Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
-def mach_verify.segprod.ne_target (op : beamc_core.mach.MachOp) : Result Std.U32 := do
-  match op with
-  | beamc_core.mach.MachOp.Label _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.MovRR _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.MovRI _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.Load _ _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.Store _ _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.Lea _ _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.AluRR _ _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.AluRI _ _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.MulOvf _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.Shift _ _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.CmpRR _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.CmpRI _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.SetCC _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.Jmp _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.Jcc cond label =>
-    let b ← mach.Cond.Insts.CoreCmpPartialEqCond.eq cond beamc_core.mach.Cond.Ne
-    if b
-    then ok label
-    else ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.DivRem _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.CallFunc _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.CallRt _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.TailJmpFunc _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.GrowStack _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.FrameEnter _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.FrameExit _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.Ret => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.Trap => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.LeaSym _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.PrimDesc _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.CallInd _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.TailJmpInd _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.Bswap _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.RorRI _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.FloatNeg _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.IntToFloat _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.FloatToInt _ _ => ok opt_verify.seg.NONE
-  | beamc_core.mach.MachOp.FloatCmp _ _ => ok opt_verify.seg.NONE
-
 /-- [beamc_core::mach_verify::segprod::is_reload]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.is_reload
@@ -71962,12 +71916,7 @@ def mach_verify.segprod.restored_check
       let mo1 ← Slice.index_usize ops i4
       let i6 ← mach_verify.segprod.eq_target mo1
       if i6 = opt_verify.seg.NONE
-      then
-        let mo2 ← Slice.index_usize ops i4
-        let i7 ← mach_verify.segprod.ne_target mo2
-        if i7 = opt_verify.seg.NONE
-        then ok mach_verify.segprod.NOPOS
-        else ok i4
+      then ok mach_verify.segprod.NOPOS
       else ok i4
     else ok mach_verify.segprod.NOPOS
 
@@ -72137,13 +72086,8 @@ def mach_verify.segprod.fails_out
     let mo ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
         mf.ops j
-    let i1 ← mach_verify.segprod.ne_target mo
-    if i1 != opt_verify.seg.NONE
-    then let i2 ← j + 1#usize
-         mach_verify.segprod.prop_from p mf i2
-    else
-      let i2 ← mach_verify.segprod.eq_target mo
-      mach_verify.segprod.prop_block p mf i2
+    let i1 ← mach_verify.segprod.eq_target mo
+    mach_verify.segprod.prop_block p mf i1
   else ok false
 
 /-- [beamc_core::mach_verify::segprod::ERR_ARITH_CHECK]
@@ -72422,22 +72366,16 @@ impl_def mach.Cond.Insts.CoreCmpPartialEqCond : core.cmp.PartialEq beamc_core.ma
 /-- [beamc_core::mach_verify::segprod::past_check]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
 def mach_verify.segprod.past_check
-  (p : mach_verify.segprod.Prod) (pos : Std.Usize) (cond : beamc_core.mach.Cond)
+  (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Std.Usize)
   (label : Std.U32) :
   Result (core.result.Result mach_verify.segprod.Op Std.U16)
   := do
-  let b ←
-    core.cmp.PartialEq.ne.trait_default mach.Cond.Insts.CoreCmpPartialEqCond
-      cond beamc_core.mach.Cond.Ne
+  let b ← mach_verify.segprod.prop_block p mf label
   if b
   then
     let i ← pos + 1#usize
     ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto i))
-  else
-    let «at» ← mach_verify.segprod.label_at p label
-    if «at» = mach_verify.segprod.NOPOS
-    then ok (core.result.Result.Err mach_verify.segprod.ERR_MISSING_LABEL)
-    else ok (core.result.Result.Ok (mach_verify.segprod.Op.Goto «at»))
+  else ok (core.result.Result.Err mach_verify.segprod.ERR_ARITH_CHECK)
 
 /-- [beamc_core::mach_verify::segprod::is_arith_call]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -74299,7 +74237,7 @@ def mach_verify.segprod.one_op
     let b ← mach_verify.segprod.arith_check s p.ri.cret pos
     if b
     then
-      let r ← mach_verify.segprod.past_check p pos cond label
+      let r ← mach_verify.segprod.past_check p mf pos label
       ok (r, p, ar, sp, on_path, first, prev, sub)
     else
       let (r, p1, ar1, first1, prev1, sub1) ←
@@ -84720,14 +84658,8 @@ def mach_verify.segprod.arith_checked
     then ok false
     else
       let mo1 ← Slice.index_usize ops j
-      let i ← mach_verify.segprod.ne_target mo1
-      if i != opt_verify.seg.NONE
-      then
-        let i1 ← j + 1#usize
-        mach_verify.segprod.prop_ops ops nblocks cret frame i1
-      else
-        let i1 ← mach_verify.segprod.eq_target mo1
-        mach_verify.segprod.prop_at ops labels nblocks cret frame i1
+      let i ← mach_verify.segprod.eq_target mo1
+      mach_verify.segprod.prop_at ops labels nblocks cret frame i
   else ok false
 
 /-- [beamc_core::mach_verify::segprod::check_follows]:

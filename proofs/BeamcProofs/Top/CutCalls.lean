@@ -80,7 +80,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
     (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
     (ops : E.prog.funcs[g]? = some d.mf.ops.val) (below : LabelsBelow d.mf)
-    (uniq : BeamcProofs.Sim.F0.LabelsUnique d.mf.ops.val) (na : NoArith d.mf) :
+    (uniq : BeamcProofs.Sim.F0.LabelsUnique d.mf.ops.val) :
     ∃ W : SegCalls, W.mf = d.mf ∧ W.sigs = sigs ∧ W.atoms = alloc.vec.Vec.deref low.atom_table ∧ W.arF = d.arP ∧
       (∀ ci n c, W.C ci n = some c → ci.val < d.segs.val.length) ∧ CallsOf (cutCtxOf E p t g d) target W := by
   classical
@@ -88,7 +88,7 @@ theorem callsOf_accepts {low : BeamcCore.Mach.lower_rt.LowProgram} {target : Bea
   obtain ⟨small, smallL⟩ := produce_small hprod
   obtain ⟨hcuts, hlen, -⟩ := checkMachListed_meta hd.listed
   obtain ⟨p0, starts, sps, fr, hri, hfr, hst, -, hat, htab, hel, hscan, hframe,
-    hhigh⟩ := (produce_link_scan hprod).2 na
+    hhigh⟩ := (produce_link_scan hprod).2
   obtain ⟨nl, hor, tab⟩ := htab (by omega)
   have hnl : nl ≠ opt_verify.seg.NONE.val := by
     have hN := seg_none_u32

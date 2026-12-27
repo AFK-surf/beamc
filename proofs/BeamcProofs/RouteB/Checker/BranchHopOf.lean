@@ -127,29 +127,44 @@ theorem cmpRI_resolver {q : Usize} (hr : c.r = .Ok (.Goto q)) {reg : U8} {imm : 
 variable {cond : beamc_core.mach.Cond} {l : U32} (ho : c.op = .Jcc cond l)
 include ho
 
-/-- A `Jcc` call reads its label's cold stub. -/
-theorem jcc_stub : ∃ o, mach_verify.segprod.stub_at c.pB mf l = ok o := by
+/-- A `Jcc` call that pushed a step reads its label's cold stub. -/
+theorem jcc_stub (lt : c.pB.steps.val.length < c.pA.steps.val.length) :
+    ∃ o, mach_verify.segprod.stub_at c.pB mf l = ok o := by
   have e := c.eq
   rw [ho] at e
-  have h := one_op_jcc_eq c.noArith e
+  have h := (one_op_jcc_pushed e lt).1
   unfold mach_verify.segprod.jcc at h
   obtain ⟨o, h1, -⟩ := (bind_eq_ok _ _ _).mp h
   exact ⟨o, h1⟩
 
 /-- An absorbed `Jcc` leads to no cold stub. -/
 theorem absorbed_noStub {q : Usize} (hr : c.r = .Ok (.Goto q))
-    (np : c.pA.steps.val.length = c.pB.steps.val.length) :
-    mach_verify.segprod.stub_at c.pB mf l = ok none := by
-  obtain ⟨o, h⟩ := jcc_stub c ho
-  cases o with
-  | none => exact h
-  | some stub =>
-    exfalso
-    have e := c.eq
-    rw [hr, ho] at e
-    obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_eq c.noArith e)
-    have := (List.getElem?_eq_some_iff.mp hst).1
-    omega
+    (np : c.pA.steps.val.length = c.pB.steps.val.length) (sb : mach_verify.segprod.Stub) :
+    mach_verify.segprod.stub_at c.pB mf l ≠ ok (some sb) := by
+  intro h
+  have e := c.eq
+  rw [hr, ho] at e
+  obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_stub h nofun e).1
+  have := (List.getElem?_eq_some_iff.mp hst).1
+  omega
+
+/-- **Before an absorbed `Jcc` is its `CmpRI`**, a call's check or an arithmetic call's. -/
+theorem absorbed_cmp {q : Usize} (hr : c.r = .Ok (.Goto q)) (np : c.pA.steps.val.length = c.pB.steps.val.length) :
+    0 < c.pos.val ∧ ∃ r imm, mf.ops.val[c.pos.val - 1]? = some (.CmpRI r imm) := by
+  have e := c.eq
+  rw [hr, ho] at e
+  rcases one_op_jcc_split e with ⟨-, -, -, -, -, -, -, hc, -⟩ | ⟨hj, -, -⟩
+  · obtain ⟨k, _, _, _, -, -, i0, r, imm, h0, h1, -, h2, -⟩ :=
+      arith_check_window hc (List.getElem?_eq_some_iff.mp c.atOp).1
+    exact ⟨by omega, r, imm, h2⟩
+  · have hj1 := hj
+    unfold mach_verify.segprod.jcc at hj1
+    obtain ⟨o, hst, -⟩ := (bind_eq_ok _ _ _).mp hj1
+    cases o with
+    | some sb => exact absurd hst (absorbed_noStub c ho hr np sb)
+    | none =>
+      obtain ⟨-, -, -, -, -, -, -, h0, imm, _, h2, -⟩ := BeamcProofs.CertCheck.SegprodSound.jcc_goto hj hst
+      exact ⟨h0, _, imm, h2⟩
 
 /-- A `Jcc` call that pushed a step, with no cold stub at its label, has the label's position. -/
 theorem jcc_label_ne (hst : mach_verify.segprod.stub_at c.pB mf l = ok none)
@@ -157,7 +172,7 @@ theorem jcc_label_ne (hst : mach_verify.segprod.stub_at c.pB mf l = ok none)
     labelAt c.pB l ≠ mach_verify.segprod.NOPOS.val := by
   have e := c.eq
   rw [ho] at e
-  have h := one_op_jcc_eq c.noArith e
+  have h := (one_op_jcc_pushed e hlt).1
   unfold mach_verify.segprod.jcc at h
   obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
   rw [hst] at ho1
@@ -190,7 +205,7 @@ theorem branch_then {j : Nat} {b : SymStep} (lo : c.pB.steps.val.length ≤ j)
   have no : ∀ {K : List opt_verify.seg.StepKind}, kinds c.pA = kinds c.pB ++ K →
       (∀ k ∈ K, ∀ cd t e, k ≠ .Branch cd t e) → False :=
     fun k1 h => h _ (List.mem_of_getElem? (at_ k1 lo hb)) _ _ _ hk
-  obtain ⟨o, hst⟩ := jcc_stub c ho
+  obtain ⟨o, hst⟩ := jcc_stub c ho (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
   rcases call_shape c ho with ⟨-, -, hs, hn⟩ |
     ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨h0, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
   · cases o with
@@ -322,9 +337,7 @@ theorem onGoto_noStub {s : MachEv.State World} (h : OnGoto P s) (sb : mach_verif
   obtain ⟨hfn, ca, q, hp, hr, np, ok'⟩ := h
   have e : P.prog.opAt s.func s.m.pc = some ca.op := call_opAt ca hfn hp
   have ho : ca.op = .Jcc cd l := Option.some.inj (e.symm.trans hop)
-  have h1 := absorbed_noStub ca ho hr np
-  rw [stub_at_congr ok'.pb.2 l, hst] at h1
-  cases Result.ok_injective h1
+  exact absorbed_noStub ca ho hr np sb ((stub_at_congr ok'.pb.2 l).trans hst)
 
 /-- **A `Jmp` call pushes nothing, or its label is a cut's.** -/
 theorem jmp_call {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
@@ -447,11 +460,7 @@ theorem not_unwind_of {g : Nat} {s : MachEv.State World} (hf : s.func = g)
       have h1 := cb.atOp
       rw [← hp, hop] at h1
       exact (Option.some.inj h1).symm
-    have e := cb.eq
-    rw [hr, hl] at e
-    have hj := one_op_jcc_eq cb.noArith e
-    obtain ⟨-, -, -, -, -, -, -, h0, imm, _, hcmp, -⟩ :=
-      BeamcProofs.CertCheck.SegprodSound.jcc_goto hj (absorbed_noStub cb hl hr np)
+    obtain ⟨h0, _, _, hcmp⟩ := absorbed_cmp cb hl hr np
     exact key (p := cb.pos.val - 1) (by omega) hcmp hop (fun _ h => by cases h) (fun _ _ h => by cases h)
       (fun _ h => by cases h)
   · unfold opOf at hop

@@ -830,114 +830,223 @@ theorem one_op_ext_Jmp {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
 
 /-! ### The folded check of an arithmetic call (`arith_check`, `past_check`) -/
 
-/-- **No op is a `CallRt BifAdd` or `CallRt BifSub`.** The producer folds the exception check of such a call
-(`arith_check`), which only a function that has one can come to. Neither row is admitted, so no certified image has
-the call (`CutRtOps.rt_op_of_linked`): the calls of a segment (`Call`) are stated of these functions
-(`CUT-UNADMITTED-ROWS`). -/
-def NoArith (mf : BeamcCore.Mach.mach.PhysMachFunction) : Prop :=
-  ∀ (k : Nat) s n, mf.ops.val[k]? = some (.CallRt s n) → s ≠ .BifAdd ∧ s ≠ .BifSub
+theorem isCmp_inv {op : beamc_core.mach.MachOp} {r : U8} {k : U64}
+    (h : mach_verify.segprod.is_cmp_value op r k = ok true) :
+    ∃ imm : I32, op = .CmpRI r imm ∧
+      ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok k := by
+  unfold mach_verify.segprod.is_cmp_value at h
+  cases op
+  case CmpRI a imm =>
+    dsimp only at h
+    split at h
+    · rename_i e
+      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨j, hj, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e1 : j = k := of_decide_eq_true (Result.ok_injective h)
+      exact ⟨imm, by rw [e], i, hi, by rw [← e1]; exact hj⟩
+    · cases Result.ok_injective h
+  all_goals cases Result.ok_injective h
 
-/-- `arith_check` finds the call whose check it is. -/
-theorem arith_check_call {mf : BeamcCore.Mach.mach.PhysMachFunction} {cret : U8} {pos : Usize}
-    (h : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) cret pos = ok true) :
-    ∃ (k : Nat) (s : beamc_core.mach.RtSym) (n : U32), mf.ops.val[k]? = some (.CallRt s n) ∧ (s = .BifAdd ∨ s = .BifSub) := by
+/-- **The ops from an arithmetic call at `k` to its folded check at `q`**: the result is in `cret` or moved to `r`,
+the saved registers are reloaded, none of them `r`, and the check compares `r` with the non-value. -/
+def ArithWindow (ops : List beamc_core.mach.MachOp) (cret : U8) (k q : Nat) (l : U32) : Prop :=
+  ∃ (i0 : Nat) (r : U8) (imm : I32),
+    ((i0 = k + 1 ∧ r = cret) ∨ (i0 = k + 2 ∧ ops[k + 1]? = some (.MovRR r cret))) ∧ i0 + 1 ≤ q ∧
+    (∀ i, i0 ≤ i → i + 1 < q → ∃ d b o, ops[i]? = some (.Load d b o) ∧ d ≠ r) ∧
+    ops[q - 1]? = some (.CmpRI r imm) ∧
+    (∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok abi.TERM_THE_NON_VALUE) ∧
+    ops[q]? = some (.Jcc .Eq l)
+
+/-- The reloads `restored_check` goes over. -/
+theorem restored_check_loads {ops : Slice beamc_core.mach.MachOp} {r : U8} {i j : Usize}
+    (h : mach_verify.segprod.restored_check_loop ops i r = ok j) :
+    i.val ≤ j.val ∧ ∀ n, i.val ≤ n → n < j.val → ∃ d b o, ops.val[n]? = some (.Load d b o) ∧ d ≠ r := by
+  unfold mach_verify.segprod.restored_check_loop at h
+  refine BeamcProofs.Ssa.loop_ind _ (fun x : Usize => ops.val.length - x.val)
+    (fun x => i.val ≤ x.val ∧ ∀ n, i.val ≤ n → n < x.val → ∃ d b o, ops.val[n]? = some (.Load d b o) ∧ d ≠ r)
+    (fun y => i.val ≤ y.val ∧ ∀ n, i.val ≤ n → n < y.val → ∃ d b o, ops.val[n]? = some (.Load d b o) ∧ d ≠ r)
+    ?_ i j ⟨Nat.le_refl _, fun n h1 h2 => by omega⟩ h
+  intro x hx
+  unfold mach_verify.segprod.restored_check_loop.body
+  dsimp only
+  split
+  swap
+  · refine ⟨fun y hy => ?_, fun x' hx' => ?_⟩
+    · cases Result.ok_injective hy
+      exact hx
+    · cases Result.ok_injective hx'
+  refine ⟨fun y hy => ?_, fun x' hx' => ?_⟩
+  · obtain ⟨mo, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    obtain ⟨b, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · cases Result.ok_injective hy
+      exact hx
+  · obtain ⟨mo, hmo, hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+    obtain ⟨b, hb, hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+    split at hx'
+    swap
+    · cases Result.ok_injective hx'
+    rename_i hbt
+    subst hbt
+    obtain ⟨x2, hx2, hx'⟩ := (bind_eq_ok _ _ _).mp hx'
+    cases Result.ok_injective hx'
+    have hv := BeamcProofs.Ssa.add1_ok _ _ hx2
+    obtain ⟨hlt, eop⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo
+    refine ⟨⟨by omega, fun n h1 h2 => ?_⟩, by omega⟩
+    rcases Nat.lt_or_ge n x.val with h3 | h3
+    · exact hx.2 n h1 h3
+    obtain rfl : n = x.val := by omega
+    rw [List.getElem?_eq_getElem hlt, ← eop]
+    unfold mach_verify.segprod.is_reload at hb
+    cases mo with
+    | Load d b o => exact ⟨d, b, o, rfl, by simpa using hb⟩
+    | _ => cases Result.ok_injective hb
+
+/-- **What `restored_check` finds after the call at `k`.** -/
+theorem restored_check_window {ops : Slice beamc_core.mach.MachOp} {cret : U8} {k q : Usize}
+    (h : mach_verify.segprod.restored_check ops cret k = ok q) (hne : q ≠ mach_verify.segprod.NOPOS) :
+    ∃ l, ArithWindow ops.val cret k.val q.val l := by
+  unfold mach_verify.segprod.restored_check at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hiv := BeamcProofs.Ssa.add1_ok _ _ hi
+  dsimp only at h
+  obtain ⟨⟨i2, r⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+  dsimp only at h
+  have start : (i2.val = k.val + 1 ∧ r = cret) ∨ (i2.val = k.val + 2 ∧ ops.val[k.val + 1]? = some (.MovRR r cret)) := by
+    split at h2
+    swap
+    · cases Result.ok_injective h2
+      exact .inl ⟨hiv, rfl⟩
+    obtain ⟨mo, hmo, h2⟩ := (bind_eq_ok _ _ _).mp h2
+    obtain ⟨d, hd, h2⟩ := (bind_eq_ok _ _ _).mp h2
+    split at h2
+    swap
+    · cases Result.ok_injective h2
+      exact .inl ⟨hiv, rfl⟩
+    rename_i hdn
+    obtain ⟨i3, hi3, h2⟩ := (bind_eq_ok _ _ _).mp h2
+    cases Result.ok_injective h2
+    have hi3v := BeamcProofs.Ssa.add1_ok _ _ hi3
+    refine .inr ⟨by omega, ?_⟩
+    obtain ⟨hlt, eop⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo
+    rw [← hiv, List.getElem?_eq_getElem hlt, ← eop]
+    have hdn : d ≠ core.num.U8.MAX := by simpa using hdn
+    unfold mach_verify.segprod.move_of at hd
+    cases mo with
+    | MovRR dst src =>
+      dsimp only at hd
+      split at hd
+      · rename_i e
+        rw [e, Result.ok_injective hd]
+      · exact absurd (Result.ok_injective hd).symm hdn
+    | _ => exact absurd (Result.ok_injective hd).symm hdn
+  obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨le, loads⟩ := restored_check_loads hi3
+  obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hi4v := BeamcProofs.Ssa.add1_ok _ _ hi4
+  split at h
+  · exact absurd (Result.ok_injective h).symm hne
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h).symm hne
+  rename_i hbt
+  subst hbt
+  obtain ⟨imm, rfl, conv⟩ := isCmp_inv hb
+  obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · exact absurd (Result.ok_injective h).symm hne
+  rename_i hn
+  obtain rfl := Result.ok_injective h
+  obtain ⟨hlt, eop⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo
+  obtain ⟨hlt1, eop1⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo1
+  have hj : ∃ l, mo1 = .Jcc .Eq l := by
+    unfold mach_verify.segprod.eq_target at hi6
+    cases mo1 with
+    | Jcc cond l =>
+      dsimp only at hi6
+      obtain ⟨b1, hb1, hi6⟩ := (bind_eq_ok _ _ _).mp hi6
+      cases b1 with
+      | false => exact absurd (Result.ok_injective hi6).symm hn
+      | true => rw [SegprodSound.cond_eq_true hb1]; exact ⟨l, rfl⟩
+    | _ => exact absurd (Result.ok_injective hi6).symm hn
+  obtain ⟨l, rfl⟩ := hj
+  refine ⟨l, i2.val, r, imm, start, by omega, fun n h1 h2 => loads n h1 (by omega), ?_, conv, ?_⟩
+  · rw [show i4.val - 1 = i3.val by omega, List.getElem?_eq_getElem hlt, ← eop]
+  · rw [List.getElem?_eq_getElem hlt1, ← eop1]
+
+/-- **`arith_check` finds the call whose check it is**, and the window between them. -/
+theorem arith_check_window {mf : BeamcCore.Mach.mach.PhysMachFunction} {cret : U8} {pos : Usize}
+    (h : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) cret pos = ok true)
+    (hlt : pos.val < mf.ops.val.length) :
+    ∃ (k : Nat) (s : beamc_core.mach.RtSym) (n l : U32), mf.ops.val[k]? = some (.CallRt s n) ∧
+      (s = .BifAdd ∨ s = .BifSub) ∧ ArithWindow mf.ops.val cret k pos.val l := by
   unfold mach_verify.segprod.arith_check at h
   obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
-  · obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨op, hop, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨hlt, eop⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hop
-    have hat : mf.ops.val[i1.val]? = some op := by
-      rw [eop, ← List.getElem?_eq_getElem hlt]
-      simp [alloc.vec.Vec.deref]
-    cases b with
-    | false => simp at h
-    | true =>
-      unfold mach_verify.segprod.is_arith_call at hb
-      cases op with
-      | CallRt s n => cases s <;> first | exact ⟨_, _, _, hat, .inl rfl⟩ | exact ⟨_, _, _, hat, .inr rfl⟩ | simp at hb
-      | _ => simp at hb
+  swap
   · simp at h
+  obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨op, hop, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt1, eop⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hop
+  have hat : mf.ops.val[i1.val]? = some op := by
+    rw [eop, ← List.getElem?_eq_getElem hlt1]
+    simp [alloc.vec.Vec.deref]
+  cases b with
+  | false => simp at h
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain rfl : q = pos := of_decide_eq_true (Result.ok_injective h)
+    have hne : q ≠ mach_verify.segprod.NOPOS := by
+      intro e
+      have h1 : q.val = Usize.max := by rw [e]; unfold mach_verify.segprod.NOPOS; simp [core.num.Usize.MAX]
+      have h2 : mf.ops.val.length ≤ Usize.max := mf.ops.property
+      omega
+    obtain ⟨l, w⟩ := restored_check_window hq hne
+    have w : ArithWindow mf.ops.val cret i1.val q.val l := by simpa [alloc.vec.Vec.deref] using w
+    unfold mach_verify.segprod.is_arith_call at hb
+    cases op with
+    | CallRt s n =>
+      cases s <;> first | exact ⟨_, _, _, l, hat, .inl rfl, w⟩ | exact ⟨_, _, _, l, hat, .inr rfl, w⟩ | simp at hb
+    | _ => simp at hb
 
-theorem NoArith.check {mf : BeamcCore.Mach.mach.PhysMachFunction} (na : NoArith mf) {cret : U8} {pos : Usize} :
-    mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) cret pos ≠ ok true := by
-  intro h
-  obtain ⟨k, s, n, hk, hs⟩ := arith_check_call h
-  exact hs.elim (na k s n hk).1 (na k s n hk).2
+/-- **A folded check is a `Jcc Eq`.** -/
+theorem arith_check_cond {mf : BeamcCore.Mach.mach.PhysMachFunction} {cret : U8} {pos : Usize}
+    (h : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) cret pos = ok true) {cond : beamc_core.mach.Cond}
+    {l : U32} (hat : mf.ops.val[pos.val]? = some (.Jcc cond l)) : cond = .Eq := by
+  obtain ⟨_, _, _, l', -, -, _, _, _, -, -, -, -, -, h'⟩ := arith_check_window h (List.getElem?_eq_some_iff.mp hat).1
+  rw [hat] at h'
+  cases h'
+  rfl
 
-theorem cond_eq_ne {c : beamc_core.mach.Cond}
-    (h : mach.Cond.Insts.CoreCmpPartialEqCond.eq c .Ne = ok true) : c = .Ne := by
-  unfold mach.Cond.Insts.CoreCmpPartialEqCond.eq at h
-  have e := of_decide_eq_true (Result.ok_injective h)
-  cases c
-  all_goals first
-    | rfl
-    | (exfalso
-       have e' := congrArg IScalar.val e
-       simp [read_discriminant, beamc_core.mach.Cond.read_discriminant] at e')
-    | (exfalso
-       have e' := congrArg IScalar.val e
-       simp [read_discriminant, beamc_core.mach.Cond.read_discriminant] at e'
-       omega)
-
-/-- **Where the walk goes on past a folded check**: at the next op for `Jcc Eq` (the exception is not taken), at the
-label for `Jcc Ne`, which the producer refuses where the label has no position. -/
-theorem past_check_cases {p : mach_verify.segprod.Prod} {pos : Usize} {cond : beamc_core.mach.Cond} {l : U32}
-    {r : core.result.Result mach_verify.segprod.Op U16} (h : mach_verify.segprod.past_check p pos cond l = ok r) :
-    (cond ≠ .Ne ∧ ∃ q : Usize, r = .Ok (.Goto q) ∧ q.val = pos.val + 1) ∨
-      (cond = .Ne ∧ ∃ q, mach_verify.segprod.label_at p l = ok q ∧
-        ((q = mach_verify.segprod.NOPOS ∧ r = .Err mach_verify.segprod.ERR_MISSING_LABEL) ∨
-          (q ≠ mach_verify.segprod.NOPOS ∧ r = .Ok (.Goto q)))) := by
+/-- **Past a folded check** the walk goes on at the next op; its label is the propagation block. -/
+theorem past_check_cases {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize}
+    {l : U32} {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.past_check p mf pos l = ok r) :
+    (mach_verify.segprod.prop_block p mf l = ok true ∧ ∃ q : Usize, r = .Ok (.Goto q) ∧ q.val = pos.val + 1) ∨
+      (mach_verify.segprod.prop_block p mf l = ok false ∧ r = .Err mach_verify.segprod.ERR_ARITH_CHECK) := by
   unfold mach_verify.segprod.past_check at h
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hb' : b = true ↔ cond ≠ .Ne := by
-    clear h
-    unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at hb
-    obtain ⟨x, hx, hb⟩ := (bind_eq_ok _ _ _).mp hb
-    have hb := Result.ok_injective hb
-    change mach.Cond.Insts.CoreCmpPartialEqCond.eq cond .Ne = ok x at hx
-    have hx' : x = true ↔ cond = .Ne := by
-      constructor
-      · intro e
-        rw [e] at hx
-        exact cond_eq_ne hx
-      · intro e
-        have t : mach.Cond.Insts.CoreCmpPartialEqCond.eq .Ne .Ne = ok true := by
-          unfold mach.Cond.Insts.CoreCmpPartialEqCond.eq
-          simp
-        rw [e] at hx
-        exact Result.ok_injective (hx.symm.trans t)
-    rw [← hb]
-    clear hx hb
-    cases x <;> simp_all
-  split at h
-  · rename_i hc
+  cases b with
+  | false => exact .inr ⟨hb, (Result.ok_injective h).symm⟩
+  | true =>
+    simp only [↓reduceIte] at h
     obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-    refine .inl ⟨hb'.mp hc, i, (Result.ok_injective h).symm, ?_⟩
-    have := UScalar.add_equiv pos 1#usize
-    rw [hi] at this
-    simp at this
-    omega
-  · rename_i hc
-    have hn : cond = .Ne := by
-      by_contra h1
-      exact hc (hb'.mpr h1)
-    obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
-    refine .inr ⟨hn, q, hq, ?_⟩
-    split at h
-    · rename_i he
-      exact .inl ⟨he, (Result.ok_injective h).symm⟩
-    · rename_i he
-      exact .inr ⟨he, (Result.ok_injective h).symm⟩
+    exact .inl ⟨hb, i, (Result.ok_injective h).symm, BeamcProofs.Ssa.add1_ok _ _ hi⟩
 
 /-- It hands no step back. -/
-theorem past_check_noStep {p : mach_verify.segprod.Prod} {pos : Usize} {cond : beamc_core.mach.Cond} {l : U32}
-    {r : core.result.Result mach_verify.segprod.Op U16} (h : mach_verify.segprod.past_check p pos cond l = ok r) :
-    ∀ k ws, r ≠ .Ok (.Step k ws) := by
+theorem past_check_noStep {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Usize}
+    {l : U32} {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.past_check p mf pos l = ok r) : ∀ k ws, r ≠ .Ok (.Step k ws) := by
   intro k ws e
   subst e
-  rcases past_check_cases h with ⟨-, _, h, -⟩ | ⟨-, _, -, ⟨-, h⟩ | ⟨-, h⟩⟩ <;> cases h
+  rcases past_check_cases h with ⟨-, _, h, -⟩ | ⟨-, h⟩ <;> cases h
 
 /-- **`one_op` on a `Jcc`**: the folded check of an arithmetic call, where the walk goes on and nothing is pushed, or
 `jcc`. -/
@@ -950,7 +1059,7 @@ theorem one_op_jcc_split {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
     (p' = p ∧ ar' = ar ∧ sp' = sp ∧ onPath' = onPath ∧ first' = first ∧ prev' = prev ∧ sub' = sub ∧
       mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p.ri.cret pos = ok true ∧
-      mach_verify.segprod.past_check p pos cond l = ok r) ∨
+      mach_verify.segprod.past_check p mf pos l = ok r) ∨
     (mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub = ok (r, p', ar', first', prev', sub') ∧
       sp' = sp ∧ onPath' = onPath) := by
   unfold mach_verify.segprod.one_op at h
@@ -972,18 +1081,55 @@ theorem one_op_jcc_split {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
     exact .inr ⟨h1, rfl, rfl⟩
 
-/-- **With no arithmetic call `one_op` on a `Jcc` is `jcc`**, the offset and the walk's path kept. -/
-theorem one_op_jcc_na {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} (na : NoArith mf)
+/-- **`one_op` on a `Jcc` that pushed a step is `jcc`**: a folded arithmetic check pushes none. -/
+theorem one_op_jcc_pushed {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16} {cond : beamc_core.mach.Cond} {l : U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev sub =
-      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+      ok (r, p', ar', sp', onPath', first', prev', sub'))
+    (lt : p.steps.val.length < p'.steps.val.length) :
     mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub = ok (r, p', ar', first', prev', sub') ∧
       sp' = sp ∧ onPath' = onPath := by
-  rcases one_op_jcc_split h with ⟨-, -, -, -, -, -, -, hc, -⟩ | h
-  · exact absurd hc na.check
+  rcases one_op_jcc_split h with ⟨hp, -⟩ | h
+  · rw [hp] at lt
+    omega
+  · exact h
+
+/-- **`one_op` on a folded arithmetic check** changes nothing and goes on. -/
+theorem one_op_jcc_arith {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {cond : beamc_core.mach.Cond} {l : U32}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub'))
+    (hc : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p.ri.cret pos = ok true) :
+    p' = p ∧ sp' = sp ∧ mach_verify.segprod.past_check p mf pos l = ok r := by
+  unfold mach_verify.segprod.one_op at h
+  dsimp only at h
+  rw [hc] at h
+  simp only [Std.bind_ok, ↓reduceIte] at h
+  obtain ⟨r1, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, -, rfl, -⟩ := e
+  exact ⟨rfl, rfl, hr⟩
+
+/-- **`one_op` on a `Jcc` that is no folded arithmetic check is `jcc`.** -/
+theorem one_op_jcc_plain {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {cond : beamc_core.mach.Cond} {l : U32}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub'))
+    (hc : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) p.ri.cret pos ≠ ok true) :
+    mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub = ok (r, p', ar', first', prev', sub') ∧
+      sp' = sp ∧ onPath' = onPath := by
+  rcases one_op_jcc_split h with ⟨-, -, -, -, -, -, -, h1, -⟩ | h
+  · exact absurd h1 hc
   · exact h
 
 set_option maxHeartbeats 1000000 in

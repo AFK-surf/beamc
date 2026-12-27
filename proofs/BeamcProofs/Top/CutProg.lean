@@ -306,15 +306,8 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
     intro g hg
     obtain ⟨d, hd⟩ := hall g hg
     obtain ⟨below, uniq⟩ := labels_of st hd.mf
-    have na : NoArith d.mf := fun k s n hk => by
-      have hop : E.prog.opAt g k = some (.CallRt s n) := by
-        show (E.prog.funcs[g]?).bind (·[k]?) = some (.CallRt s n)
-        rw [ops_of L hd.mf]
-        exact hk
-      rcases rt g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl <;>
-        exact ⟨(by intro e; cases e), (by intro e; cases e)⟩
     obtain ⟨w, h1, h2, ha, h3, h4, h5⟩ :=
-      callsOf_accepts hd E p t (ops_of L hd.mf) below uniq na
+      callsOf_accepts hd E p t (ops_of L hd.mf) below uniq
     exact ⟨d, w, hd, h1, h2, h3, h4, h5, ha⟩
   -- past the program, function 0's data
   have one' : ∀ g, ∃ (d : CutFnData) (w : SegCalls), w.p0.ri.cret.val = MachEv.Arch.x86.retReg ∧

@@ -2130,7 +2130,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         }
         MachOp::Jcc { cond, label } => {
             if arith_check(&mf.ops, p.ri.cret, pos) {
-                return past_check(p, pos, *cond, *label);
+                return past_check(p, mf, pos, *label);
             }
             jcc(p, mf, ar, pos, s, *cond, *label, on_path, first, prev, sub)
         }
@@ -2344,15 +2344,12 @@ fn arith_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i6
     Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots: Vec::new() }, ws))
 }
 
-/// The branch at `j`, on whether the word before it is `THE_NON_VALUE`, leaves the function when it is:
-/// `Jcc Eq` to the propagation block, or `Jcc Ne` past it. No path of the segment ends there, so the ops
-/// between the call at `pos` and the branch must leave the caller's registers alone (`leaves_regs`).
+/// The `Jcc Eq` at `j`, on whether the word before it is `THE_NON_VALUE`, goes to the propagation block. No
+/// path of the segment ends there, so the ops between the call at `pos` and the branch must leave the
+/// caller's registers alone (`leaves_regs`).
 fn fails_out(p: &Prod, mf: &PhysMachFunction, pos: usize, j: usize) -> bool {
     if !leaves_regs(p, mf, pos + 1, j) {
         return false;
-    }
-    if ne_target(&mf.ops[j]) != NONE {
-        return prop_from(p, mf, j + 1);
     }
     prop_block(p, mf, eq_target(&mf.ops[j]))
 }
@@ -2421,20 +2418,17 @@ fn is_restore(op: &MachOp) -> bool {
     matches!(op, MachOp::MovRR { .. } | MachOp::Load { .. } | MachOp::CmpRI { .. })
 }
 
-/// Where the walk goes on after the folded check at `pos` (`arith_check`) of a call that returned.
-fn past_check(p: &Prod, pos: usize, cond: Cond, label: u32) -> Result<Op, u16> {
-    if cond != Cond::Ne {
-        return Ok(Op::Goto(pos + 1));
+/// The walk goes on past the folded check at `pos` (`arith_check`) of a call that returned; the branch's
+/// `label` is the propagation block (`fails_out` asked the same at the call).
+fn past_check(p: &Prod, mf: &PhysMachFunction, pos: usize, label: u32) -> Result<Op, u16> {
+    if !prop_block(p, mf, label) {
+        return Err(ERR_ARITH_CHECK);
     }
-    let at = label_at(p, label);
-    if at == NOPOS {
-        return Err(ERR_MISSING_LABEL);
-    }
-    Ok(Op::Goto(at))
+    Ok(Op::Goto(pos + 1))
 }
 
 /// The registers a cold call saved are reloaded before its exception check: from the call at `at`,
-/// `[MovRR r, cret]; Load ..; CmpRI r, THE_NON_VALUE; Jcc Eq/Ne` (`r` is `cret` with no move),
+/// `[MovRR r, cret]; Load ..; CmpRI r, THE_NON_VALUE; Jcc Eq` (`r` is `cret` with no move),
 /// where no load writes `r`. The position of the `Jcc`, `NOPOS` for any other shape.
 fn restored_check(ops: &[MachOp], cret: u8, at: usize) -> usize {
     let mut i = at + 1;
@@ -2449,7 +2443,7 @@ fn restored_check(ops: &[MachOp], cret: u8, at: usize) -> usize {
     while i < ops.len() && is_reload(&ops[i], r) {
         i += 1;
     }
-    if i + 1 >= ops.len() || !is_cmp_value(&ops[i], r, TERM_THE_NON_VALUE) || (eq_target(&ops[i + 1]) == NONE && ne_target(&ops[i + 1]) == NONE) {
+    if i + 1 >= ops.len() || !is_cmp_value(&ops[i], r, TERM_THE_NON_VALUE) || eq_target(&ops[i + 1]) == NONE {
         return NOPOS;
     }
     i + 1
@@ -3058,20 +3052,6 @@ fn eq_target(op: &MachOp) -> u32 {
     }
 }
 
-/// The label a `Ne` branch goes to; `NONE` for every other op.
-fn ne_target(op: &MachOp) -> u32 {
-    match op {
-        MachOp::Jcc { cond, label } => {
-            if *cond == Cond::Ne {
-                *label
-            } else {
-                NONE
-            }
-        }
-        _ => NONE,
-    }
-}
-
 /// From op `at` the function `ops` of frame size `frame` leaves with `cret` as it is:
 /// `FrameExit { frame }; Ret`, or `Ret` in a function with no frame.
 fn leaves_at(ops: &[MachOp], frame: u32, at: usize) -> bool {
@@ -3191,9 +3171,6 @@ fn arith_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, fra
     let j = restored_check(ops, cret, at);
     if j == NOPOS {
         return false;
-    }
-    if ne_target(&ops[j]) != NONE {
-        return prop_ops(ops, nblocks, cret, frame, j + 1);
     }
     prop_at(ops, labels, nblocks, cret, frame, eq_target(&ops[j]))
 }
@@ -3541,20 +3518,17 @@ mod tests {
         // The result or a reload in a register the caller finds as the failure leaves it: pinned, or
         // callee-saved and not saved by this frame (fine once it is).
         let ri = reg_info(Target::LinuxX86_64);
-        let jne = |label| MachOp::Jcc { cond: Cond::Ne, label };
-        let out = |imm| alloc::vec![MachOp::MovRI { dst: 0, imm }, MachOp::FrameExit { frame: 16 }, MachOp::Ret, MachOp::Label(6)];
         let moved = |r| alloc::vec![MachOp::MovRR { dst: r, src: 0 }, cmp(r, nv)];
         let loaded = |r| alloc::vec![mov.clone(), load(r), cmp(11, nv)];
         let eq = |ops: Vec<MachOp>| [ops, alloc::vec![je(5)]].concat();
-        let ne = |ops: Vec<MachOp>| [ops, alloc::vec![jne(6)], out(TERM_THE_NON_VALUE)].concat();
         let csrs = X86_CSR.to_vec();
         for r in [csrs.clone(), alloc::vec![ri.sp, ri.ctx, ri.heap, ri.reds]].concat() {
-            for after in [eq(moved(r)), eq(loaded(r)), ne(moved(r)), ne(loaded(r))] {
+            for after in [eq(moved(r)), eq(loaded(r))] {
                 assert_eq!(bad(after), Some(ERR_ARITH_CHECK), "{r}");
             }
         }
         for (k, r) in csrs.into_iter().enumerate() {
-            for after in [eq(moved(r)), eq(loaded(r)), ne(moved(r)), ne(loaded(r))] {
+            for after in [eq(moved(r)), eq(loaded(r))] {
                 let mut f = arith_fn(RtSym::BifAdd, after);
                 f.saved_csr_mask = 1 << k;
                 assert!(run(&f).is_ok(), "{r}");
@@ -3565,18 +3539,16 @@ mod tests {
         }
         // A reload reads the frame and nothing else.
         let from = |base| alloc::vec![mov.clone(), MachOp::Load { dst: 8, base, off: 0 }, cmp(11, nv)];
-        assert_eq!((bad(eq(from(ri.sp))), bad(ne(from(ri.sp)))), (None, None));
+        assert_eq!(bad(eq(from(ri.sp))), None);
         for base in [ri.ctx, ri.heap, ri.reds, 0, 7, 11] {
-            for after in [eq(from(base)), ne(from(base))] {
-                assert_eq!(bad(after), Some(ERR_ARITH_CHECK), "{base}");
-            }
+            assert_eq!(bad(eq(from(base))), Some(ERR_ARITH_CHECK), "{base}");
         }
-        // The branch the other way: the failure is the code after it, and only as the propagation block.
-        let turned = |label, imm| [alloc::vec![mov.clone(), load(8), cmp(11, nv), jne(label)], out(imm)].concat();
-        let o = run(&arith_fn(RtSym::BifAdd, turned(6, TERM_THE_NON_VALUE))).unwrap();
-        assert!(!o.segs[0].steps.iter().any(|s| matches!(s.kind, StepKind::Branch { .. })) && o.segs[0].ends.len() == 1);
-        assert_eq!(bad(turned(6, 11)), Some(ERR_ARITH_CHECK));
-        assert_eq!(bad(turned(77, TERM_THE_NON_VALUE)), Some(ERR_MISSING_LABEL));
+        // The branch the other way, over the propagation block, is not that check.
+        let turned = alloc::vec![
+            mov.clone(), load(8), cmp(11, nv), MachOp::Jcc { cond: Cond::Ne, label: 6 },
+            MachOp::MovRI { dst: 0, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame: 16 }, MachOp::Ret, MachOp::Label(6),
+        ];
+        assert_eq!(bad(turned), Some(ERR_ARITH_CHECK));
         // `BifMul` may yield: no row.
         assert_eq!(run(&arith_fn(RtSym::BifMul, good)).err(), Some(ERR_CALLRT));
     }
@@ -5195,15 +5167,11 @@ mod tests {
         assert_eq!(go(RtSym::BifAdd, after.clone()), None);
         assert_eq!(go(RtSym::BifSub, after.clone()), None);
         assert_eq!(go(RtSym::BifMul, after.clone()), Some(0));
-        // The branch the other way, over the propagation block.
-        let turned = |imm| {
-            let mut t = after.clone();
-            t[3] = MachOp::Jcc { cond: Cond::Ne, label: 3 };
-            t.extend(alloc::vec![MachOp::MovRI { dst: 0, imm }, MachOp::FrameExit { frame: 8 }, MachOp::Ret, MachOp::Label(3)]);
-            t
-        };
-        assert_eq!(go(RtSym::BifAdd, turned(TERM_THE_NON_VALUE)), None);
-        assert_eq!(go(RtSym::BifAdd, turned(139)), Some(0));
+        // The branch the other way, over the propagation block, is not that check.
+        let mut turned = after.clone();
+        turned[3] = MachOp::Jcc { cond: Cond::Ne, label: 3 };
+        turned.extend(alloc::vec![MachOp::MovRI { dst: 0, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame: 8 }, MachOp::Ret, MachOp::Label(3)]);
+        assert_eq!(go(RtSym::BifAdd, turned), Some(0));
         assert_eq!(go(RtSym::Send, after.clone()), Some(0));
         let mut other = after;
         other[3] = MachOp::Jcc { cond: Cond::Eq, label: 3 };

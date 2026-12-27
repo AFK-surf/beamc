@@ -8,7 +8,7 @@ import BeamcProofs.RouteB.Checker.WalkPos
   at the label the stub jumps back to (`SegprodGcStub.GoesOnAt`): G7's `MacroStub.FallsAt`, from the position of the run
   (`RunPos.Pos`). The producer called `jcc` at the op, on the walk or among the ops it absorbs, and did not refuse it
   (`falls_to`). The `Jcc Eq` of a resolver's call and of a propagation code go to a propagation block, which is no stub
-  (`ResolverTgt.noStub_of_prop`, `noStub_of_code`).
+  (`SegprodTrace.noStub_of_prop`, `noStub_of_code`).
 * `noStub_boundary`: no walk boundary outside propagation code is inside a cold stub (`EmptyWire.step_macro`'s `nst`,
   `BranchRun.stub`, `stubB` of EMPTY-STEPS), from the ops of the stubs (`ops`: G7's `MacroStub.inside_op` and
   `branch_outside`, T6b).
@@ -29,7 +29,7 @@ open BeamcProofs.RouteB.Checker.CutWholeRuns
 open BeamcProofs.RouteB.Checker.CutUnwind (PropCode PropOp)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow
-open BeamcProofs.RouteB.Checker.ResolverTgt (noStub_of_prop resolver_prop tail_prop)
+open BeamcProofs.RouteB.Checker.ResolverTgt (resolver_prop tail_prop)
 open BeamcProofs.RouteB.Checker.RunPos
 open BeamcProofs.Top (Traj InLen)
 open BeamcProofs.Spec FullMachine
@@ -103,7 +103,9 @@ theorem call_falls {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     (ne : ∀ e, c.r = .Err e → e = 0#u16) : GoesOnAt mf.ops.val c.pos.val sb.back := by
   have e := c.eq
   rw [ho] at e
-  exact jcc_falls hst (BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_na c.noArith e).1 ne
+  exact jcc_falls hst (one_op_jcc_stub hst (fun h => by
+    have h1 := congrArg UScalar.val (ne _ h)
+    simp [mach_verify.segprod.ERR_ARITH_CHECK] at h1) e).1 ne
 
 /-- **A propagation code goes to no cold stub**: the stub scan comes to its `Ret` before any runtime call. -/
 theorem noStub_of_code {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {p : mach_verify.segprod.Prod}
