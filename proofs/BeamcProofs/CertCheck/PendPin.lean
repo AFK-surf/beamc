@@ -99,10 +99,13 @@ theorem pendPinned_iff {pw : Nat → Option (BitVec 64)} {ar : BeamcCore.Opt.ssa
 theorem PendPinned.keep {pw : Nat → Option (BitVec 64)} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} {npin npin' : Nat → Option (BitVec 64)}
     (h : PendPinned pw ar ps npin) (pre : ar.nodes.val <+: ar'.nodes.val)
-    (keep : ∀ y, Pend ps y → npin' y = npin y) : PendPinned pw ar' ps npin' := fun y hy => by
+    (keep : ∀ y, Pend ps y → (∀ j, ar.nodes.val[y]? ≠ some (.Fresh j)) → npin' y = npin y) :
+    PendPinned pw ar' ps npin' := fun y hy => by
   rcases h y hy with ⟨j, hj⟩ | ⟨k, w, hv, h1, h2⟩
   · exact .inl ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj⟩
-  · exact .inr ⟨k, w, hv.mono pre, h1, (keep y hy).trans h2⟩
+  · have nF : ∀ j, ar.nodes.val[y]? ≠ some (.Fresh j) := fun j hj => by
+      obtain ⟨v, hvv, -⟩ := hv; rw [hvv] at hj; cases hj
+    exact .inr ⟨k, w, hv.mono pre, h1, (keep y hy nF).trans h2⟩
 
 /-- Passing a barrier (a `Bar` pushed onto `bars`, `bar_res` unchanged) only shrinks `Pend`. -/
 theorem Pend.of_push {ps ps' : certcheck_mach.path_check.P} (hr : ps'.bar_res = ps.bar_res)
@@ -142,9 +145,12 @@ theorem PendPinned.of_push {pw : Nat → Option (BitVec 64)}
     {npin npin' : Nat → Option (BitVec 64)} (h : PendPinned pw ar ps npin)
     (pre : ar.nodes.val <+: ar'.nodes.val)
     (hr : ps'.bar_res = ps.bar_res) (hb : ∀ b ∈ ps.bars.val, b ∈ ps'.bars.val)
-    (keep : ∀ y, Pend ps' y → npin' y = npin y) : PendPinned pw ar' ps' npin' := fun y hy => by
+    (keep : ∀ y, Pend ps' y → (∀ j, ar.nodes.val[y]? ≠ some (.Fresh j)) → npin' y = npin y) :
+    PendPinned pw ar' ps' npin' := fun y hy => by
   rcases h y (Pend.of_push hr hb hy) with ⟨j, hj⟩ | ⟨k, w, hv, h1, h2⟩
   · exact .inl ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj⟩
-  · exact .inr ⟨k, w, hv.mono pre, h1, by rw [keep y hy]; exact h2⟩
+  · have nF : ∀ j, ar.nodes.val[y]? ≠ some (.Fresh j) := fun j hj => by
+      obtain ⟨v, hvv, -⟩ := hv; rw [hvv] at hj; cases hj
+    exact .inr ⟨k, w, hv.mono pre, h1, by rw [keep y hy nF]; exact h2⟩
 
 end BeamcProofs.CertCheck.PendPin

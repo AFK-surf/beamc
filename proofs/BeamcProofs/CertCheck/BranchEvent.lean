@@ -366,7 +366,7 @@ def ValOf (X : CutCtx World) (c : Nat) (σs : State World) (hv : BeamcProofs.Sim
     BeamcProofs.CertCheck.PendPin.PendPinned pw.word y.1 psT npin ∧
     -- the value map at the pending results: `PendVal`'s half, from either case of `SrcPart`
     ((∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0) → ∀ x, Pend psT x →
-      (∃ j, y.1.nodes.val[x]? = some (.Fresh j)) ∨
+      (∃ arS j, arS.nodes.val[x]? = some (.Fresh j)) ∨
         ∃ k, vn x = (pw.val k).map fun v => (valLane v, v)) ∧
     BeamcProofs.CertCheck.VnLane.VnLane vn ∧ NodeFacts y.1 y.2.1 vn
 
@@ -385,10 +385,10 @@ theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcPro
   rcases src arS0 psS0 wS0 hs with ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, pv, -⟩ |
     ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, pv, -⟩
   · rcases pv x hx with ⟨j, hj⟩ | ⟨k, -, -, h⟩
-    · exact .inl ⟨j, hj⟩
+    · exact .inl ⟨_, j, hj⟩
     · exact .inr ⟨k, h⟩
   · rcases pv x hx with ⟨j, hj⟩ | ⟨k, -, -, h⟩
-    · exact .inl ⟨j, hj⟩
+    · exact .inl ⟨_, j, hj⟩
     · exact .inr ⟨k, h⟩
 
 /-- **BRANCH-FACTS at a branch event** (B, Fable 12-22): the new state's tag and size facts are true where the
@@ -549,9 +549,10 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
   refine ⟨Zn, vn, termPins npin sy st ρ, ?_, hop.zones Zn hzi, ⟨hpx.trans hop.ctxAddr.symm, vnl, sm, nf2,
     (mvi.pins more).keep pre
       (by rw [est]; exact congrArg (·.val) (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2.1) hep (fun _ => rfl)
-      hop.view⟩, hpp.keep pre fun x hx => by
-        obtain ⟨k, w, -, -, hw⟩ := hpp x hx
-        exact (more _ _ hw).trans hw.symm,
+      hop.view⟩, hpp.keep pre fun x hx nF => by
+        rcases hpp x hx with ⟨j, hj⟩ | ⟨k, w, -, -, hw⟩
+        · exact absurd hj (nF j)
+        · exact (more _ _ hw).trans hw.symm,
     ⟨pf, al'⟩, ?_, hop.tgt⟩
   · rw [hop.reads]
     refine BeamcProofs.CertCheck.Walk.CohAtP.viewMono hop.view
