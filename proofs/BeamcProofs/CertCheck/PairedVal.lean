@@ -276,7 +276,10 @@ theorem pair_results_fresh {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
             obtain ⟨rfl, rfl⟩ := hf
             unfold ssa_sym.sym.Arena.impl.fresh at hfr
             peel_bind hfr as i1
-            peel_bind hfr as i2
+            peel_bind hfr as i2 with hi2
+            rw [BeamcProofs.CertCheck.ArenaFacts.max_nodes_eq] at hi2
+            have hi2' := (Result.ok_injective hi2).symm
+            subst hi2'
             try dsimp only at hfr
             split at hfr
             · ok_inj hfr
@@ -547,7 +550,10 @@ theorem pair_results_nodup {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
             intro ho0
             unfold ssa_sym.sym.Arena.impl.fresh at hfr
             peel_bind hfr as i1
-            peel_bind hfr as i2
+            peel_bind hfr as i2 with hi2
+            rw [BeamcProofs.CertCheck.ArenaFacts.max_nodes_eq] at hi2
+            have hi2' := (Result.ok_injective hi2).symm
+            subst hi2'
             try dsimp only at hfr
             split at hfr
             · ok_inj hfr; obtain ⟨-, rfl⟩ := hfr; cases ho0
