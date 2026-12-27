@@ -208,7 +208,7 @@ theorem FirstSym.uniq {out : encode.CompiledProgram} {nm : Str} {k k' : Nat} {s 
 theorem next_symbol_first {out : encode.CompiledProgram} {nm : Str} {k : Std.Usize} {s : encode.DefinedSymbol}
     (h : FirstSym out nm k.val s) :
     ∀ n (i : Std.Usize), k.val - i.val = n → i.val ≤ k.val → encode.verify.next_symbol_loop out nm i = ok k := by
-  obtain ⟨hs, name, before⟩ := h
+  obtain ⟨hs, nameEq, before⟩ := h
   have hk := (List.getElem?_eq_some_iff.mp hs).1
   have hlen := out.symbols.property
   intro n
@@ -217,7 +217,7 @@ theorem next_symbol_first {out : encode.CompiledProgram} {nm : Str} {k : Std.Usi
     intro i hn hi
     obtain rfl : i = k := UScalar.eq_of_val_eq (by omega)
     have hne : alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne s.name nm = ok false := by
-      simp [alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne, name]
+      simp [alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne, nameEq]
     unfold encode.verify.next_symbol_loop
     rw [loop.eq_1]
     simp only [encode.verify.next_symbol_loop.body]
@@ -287,7 +287,6 @@ theorem table_of_range {out : encode.CompiledProgram} {nm : Str} {a b : Std.Usiz
   unfold encode.verify.meta.table
   simp only [encode.verify.next_symbol]
   rw [next_symbol_first F _ 0#usize rfl (Nat.zero_le _), bind_ok]
-  dsimp only
   rw [if_neg ne, hs', bind_ok]
   simp only [lift, bind_ok]
   rw [hb', bind_ok, hsec, bind_ok]
@@ -481,10 +480,12 @@ theorem code_verify {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8
   all_goals dsimp only at h
   all_goals
     repeat' first
-      | (cases Result.ok_injective h; first | rfl | (simp [codeOf, encode.PRIM_GET_EXCEPTION, encode.PRIM_CATCH_VALUE,
-          encode.PRIM_OP_CORE_ONLY]; done))
-      | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
+      | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
+          | rfl
+          | (simp [codeOf, encode.PRIM_GET_EXCEPTION, encode.PRIM_CATCH_VALUE,
+              encode.PRIM_OP_CORE_ONLY] <;> done))
       | split at h
+      | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
 
 set_option maxHeartbeats 1600000 in
 /-- `codeOf` is the encoder's code, in the checker's extraction. -/
@@ -495,10 +496,12 @@ theorem code_cert {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} 
   all_goals dsimp only at h
   all_goals
     repeat' first
-      | (cases Result.ok_injective h; first | rfl | (simp [codeOf, BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION,
-          BeamcCore.CertCheck.encode.PRIM_CATCH_VALUE, BeamcCore.CertCheck.encode.PRIM_OP_CORE_ONLY]; done))
-      | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
+      | (simp only [Result.ok.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, _⟩ := h; first
+          | rfl
+          | (simp [codeOf, BeamcCore.CertCheck.encode.PRIM_GET_EXCEPTION, BeamcCore.CertCheck.encode.PRIM_CATCH_VALUE,
+              BeamcCore.CertCheck.encode.PRIM_OP_CORE_ONLY] <;> done))
       | split at h
+      | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
 
 /-- **The checker's `prim_key` and the validator's `serialize_prim` give a descriptor one code.** -/
 theorem code_same {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} {c code : Std.U32}
@@ -506,7 +509,6 @@ theorem code_same {po : BeamcCore.Opt.ssa.PrimOp} {v bs : alloc.vec.Vec Std.U8} 
     (hk : BeamcCore.CertCheck.encode.prim_key po = ok (code, key)) : c.val = code.val := by
   unfold BeamcCore.CertCheck.encode.prim_key at hk
   obtain ⟨⟨code', payload⟩, hs, hk⟩ := (bind_eq_ok _ _ _).mp hk
-  dsimp only at hk
   simp only [lift, bind_ok] at hk
   obtain ⟨_, -, hk⟩ := (bind_eq_ok _ _ _).mp hk
   obtain ⟨_, -, hk⟩ := (bind_eq_ok _ _ _).mp hk
@@ -542,7 +544,7 @@ theorem primsLinked_inst {World : Type} {obj : Image} {st : Stages} {bootRet : B
   have hc := BeamcProofs.EncodeVerify.Exports.rd32_some hcount
   have hr := BeamcProofs.EncodeVerify.Exports.rd32_some hrd
   have hn' := BeamcProofs.EncodeVerify.Exports.rd32_some hn
-  have ed : (alloc.vec.Vec.deref out.rodata).val = out.rodata.val := rfl
+  have ed : (alloc.vec.Vec.deref out.rodata).val = out.rodata.val := by simp [alloc.vec.Vec.deref]
   have tl : t.val.length = b.val - a.val := by
     rw [ht, List.length_take, List.length_drop]
     omega
