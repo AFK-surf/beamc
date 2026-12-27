@@ -535,7 +535,7 @@ theorem callFunc_inv {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice Bool
         · rename_i e
           rw [e] at hb4
           exact .inr (.inr (.inr hb4))
-        · exact absurd h (arithChecked_callFunc hop')
+        · exact absurd h (arithChecked_callFunc (by rw [deref_val]; exact hop'))
     · simp at h
 
 /-- From op `a` the function leaves with the return register as it is. -/
@@ -786,7 +786,7 @@ theorem callFunc_compared {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice
     split at h
     · exact h
     · rename_i hn
-      exact absurd (comparedNext_of h1 hc hb1) hn
+      exact absurd (comparedNext_of (by rw [deref_val]; exact h1) hc hb1) hn
   obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · rename_i e
@@ -795,7 +795,7 @@ theorem callFunc_compared {low : BeamcCore.Mach.lower_rt.LowProgram} {nt : Slice
     unfold Leaves at hl
     exfalso
     rcases hl with (⟨-, hr⟩ | ⟨-, hr, -⟩) | ⟨⟨l, hr⟩, -⟩ <;>
-      · rw [h1] at hr
+      · rw [deref_val, h1] at hr
         cases hr
         unfold mach_verify.segprod.is_cmp_value at hc
         simp at hc

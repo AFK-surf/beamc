@@ -312,9 +312,7 @@ theorem pair_results_bif {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   · peel_bind h as defs
     peel_bind h as b2
     peel_bind h as ⟨ar1, seen1, vs, dup⟩
-    change (ite _ _ _) = _ at h
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (rw [← Result.ok_injective h]; simp)
+    split at h <;> (rw [← Result.ok_injective h]; simp)
 
 set_option maxHeartbeats 2000000 in
 /-- **A pair whose src step `pair_results` answers for has an entry.** -/
