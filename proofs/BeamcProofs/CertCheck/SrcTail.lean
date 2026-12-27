@@ -424,7 +424,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
     obtain rfl := List.mem_singleton.mp hu
     obtain ⟨_, hnp⟩ :=
       tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ u hbar' hr
-    exact hnp hp
+    exact hnp.2 hp
   rw [evn]
   refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1,
