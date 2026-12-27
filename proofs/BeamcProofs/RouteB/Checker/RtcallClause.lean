@@ -258,7 +258,7 @@ theorem propOp_notCall {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {ops 
   rcases h with h | ⟨op', h, hw, -⟩
   swap
   · obtain rfl : op = op' := Option.some.inj (hop.symm.trans h)
-    exact ⟨by rintro _ _ rfl; cases hw, by rintro _ rfl; cases hw, by rintro _ _ rfl; cases hw⟩
+    exact ⟨fun _ _ he => by subst he; cases hw, fun _ he => by subst he; cases hw, fun _ _ he => by subst he; cases hw⟩
   cases h with
   | cmp h _ _ => rw [hop] at h; cases h; exact ⟨nofun, nofun, nofun⟩
   | jcc h _ _ => rw [hop] at h; cases h; exact ⟨nofun, nofun, nofun⟩
