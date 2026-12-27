@@ -293,7 +293,7 @@ private theorem paired_results_from_left {ar ar' : BeamcCore.Opt.ssa_sym.sym.Are
 private theorem walkRun_append_mstep {s : opt_verify.seg.Segment} {ch : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
     {a b : BeamcProofs.CertCheck.WalkRecord.RState}
-    (h : Relation.ReflTransGen (MStep s ch) a b)
+    (h : Relation.ReflTransGen (BeamcProofs.CertCheck.WalkRecord.MStep s ch) a b)
     {n : Nat} (w : WalkRun s ch x0 ps0 n a.1 a.2) :
     ∃ n', WalkRun s ch x0 ps0 n' b.1 b.2 := by
   induction h with
@@ -321,7 +321,7 @@ private theorem bars_pairwise_lt {s : opt_verify.seg.Segment}
     | Barrier step op imm args =>
       obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
       have heq_step : cur.step = step := by
-        have I := BeamcProofs.CertCheck.BarStepOnce.runInv_walk w' h0 c0
+        have I := BeamcProofs.CertCheck.CutEndLabel.runInv_walk w' h0 c0
         rcases I.2 rfl with ⟨_, h, -⟩ | ⟨_, -⟩ | ⟨_, _, _, _, h, _, _⟩ | ⟨_, h, -⟩
         · cases h
         · cases h
@@ -335,14 +335,16 @@ private theorem bars_pairwise_lt {s : opt_verify.seg.Segment}
       have hlt := B.1 (fun _ _ he => by cases he) a ha
       simpa [heq_step] using hlt
     | Branch _ _ _ =>
-      simp only at hte
+      unfold certcheck_mach.path_check.tgt_event at hte
+      dsimp only at hte
       peel_bind hte
       peel_bind hte
       ok_inj hte
       obtain ⟨-, -, -, rfl, -⟩ := hte
       exact ih
     | Fails _ _ _ =>
-      simp only at hte
+      unfold certcheck_mach.path_check.tgt_event at hte
+      dsimp only at hte
       peel_bind hte
       peel_bind hte
       rw [ite_eq_iff] at hte
@@ -353,7 +355,8 @@ private theorem bars_pairwise_lt {s : opt_verify.seg.Segment}
         obtain ⟨-, -, -, rfl, -⟩ := hte
         exact ih
     | Gc _ =>
-      simp only at hte
+      unfold certcheck_mach.path_check.tgt_event at hte
+      dsimp only at hte
       iterate 9 peel_bind hte
       ok_inj hte
       obtain ⟨-, -, -, rfl, -⟩ := hte
@@ -361,7 +364,8 @@ private theorem bars_pairwise_lt {s : opt_verify.seg.Segment}
     | End _ _ =>
       unfold certcheck_mach.path_check.tgt_event at hte; simp at hte
     | Bad _ =>
-      unfold certcheck_mach.path_check.tgt_event at hte; simp at hte
+      simp only [certcheck_mach.path_check.tgt_event] at hte
+      ok_inj hte; simp at hte
 
 set_option maxHeartbeats 2000000 in
 private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -373,11 +377,23 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
     (hfr_ne : fr0 ≠ ssa_sym.sym.NONE) (hfr_k : k = fr0.val)
     {o : Option (Std.Usize × Std.Usize × Bool)} (h : certcheck_mach.path_check.src_row_at f pc ss = ok o) :
     ∃ b' k', o = some (b', k', true) := by
+  have cS_before : ∀ {bj s' : Nat}, Cnt f pc bj s' → ∀ bi < bj,
+      ∃ i sb arm fr, pc.f_blocks.val[bi]? = some i ∧ f.blocks.val[i.val]? = some sb ∧
+        pc.f_arms.val[bi]? = some arm ∧ opt_verify.cut.failure_row sb arm = ok fr := by
+    intro bj s' hc
+    induction hc with
+    | zero => intro bi hb; omega
+    | @next bj' t i' arm' fr' sb' c' q1' q2' q3' q4' ih =>
+      intro bi hb
+      rcases Nat.lt_or_ge bi bj' with lt | ge
+      · exact ih bi lt
+      · obtain rfl : bi = bj' := by omega
+        exact ⟨i', sb', arm', fr', q1', q2', q3', q4'⟩
   have all : ∀ bi ≤ BI, ∃ i sb arm fr, pc.f_blocks.val[bi]? = some i ∧ f.blocks.val[i.val]? = some sb ∧
       pc.f_arms.val[bi]? = some arm ∧ opt_verify.cut.failure_row sb arm = ok fr := by
     intro bi hb
     rcases Nat.lt_or_ge bi BI with lt | ge
-    · exact cS.before bi lt
+    · exact cS_before cS bi lt
     · obtain rfl : bi = BI := by omega
       exact ⟨i, sb, arm, fr0, h1, h2, h3, h4⟩
   have bss : ss.val < 4294967296 := by scalar_tac
@@ -419,7 +435,7 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
       have hb1v := BeamcProofs.SsaSym.Ext.cast_usize_val hb1
       peel_bind step as ⟨s1, o1, d1⟩ with hm
       peel_bind step as bi1 with hbi1
-      have hbi1v := BeamcProofs.CertCheck.CutWalk.add1 hbi1
+      have hbi1v := BeamcProofs.CertCheck.RegRoles.add1 hbi1
       ok_inj step
       obtain ⟨es, eo, ed, eb⟩ := step
       rw [← es, ← eo, ← ed, ← eb]
@@ -465,7 +481,7 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
         rcases hn with ⟨c, hn⟩ | ⟨c, hn⟩
         · have c' : fr ≠ ssa_sym.sym.NONE := by simpa using c
           peel_bind hn as j with hj
-          exact .inr ⟨c', by rw [BeamcProofs.CertCheck.CutWalk.add1 hn, BeamcProofs.SsaSym.Ext.cast_usize_val hj], if_neg c'⟩
+          exact .inr ⟨c', by rw [BeamcProofs.CertCheck.RegRoles.add1 hn, BeamcProofs.SsaSym.Ext.cast_usize_val hj], if_neg c'⟩
         · have c' : fr = ssa_sym.sym.NONE := Classical.byContradiction fun g => c (by simpa using g)
           exact .inl ⟨c', congrArg UScalar.val (Result.ok_injective hn).symm, if_pos c'⟩
       have bst : st.val < 4294967296 := by scalar_tac
@@ -482,7 +498,7 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
             rcases ho with ⟨c2, ho⟩ | ⟨-, ho⟩
             · exfalso
               have a := BeamcProofs.SsaSym.Ext.cast_usize_val hj1
-              have b := BeamcProofs.CertCheck.CutWalk.sub32 hj
+              have b := BeamcProofs.CertCheck.RegRoles.sub32 hj
               have c2' : j1.val < n.val := c2
               have c1' : st.val ≤ ss.val := c1
               rcases hnv with ⟨-, a1, b1⟩ | ⟨-, a1, b1⟩ <;> omega
@@ -528,7 +544,7 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
         swap
         · exact (c1 (show st.val ≤ ss.val by omega)).elim
         peel_bind ho as j with hj
-        have b := BeamcProofs.CertCheck.CutWalk.sub32 hj
+        have b := BeamcProofs.CertCheck.RegRoles.sub32 hj
         peel_bind ho as j1 with hj1
         have a := BeamcProofs.SsaSym.Ext.cast_usize_val hj1
         rw [ite_eq_iff] at ho
@@ -566,10 +582,11 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
           · simp [core.option.Option.is_none] at g
           · exact h'
       · exfalso
-        have g' : pc.f_blocks.val.length ≤ bi.val := g
+        have g' : pc.f_blocks.val.length ≤ bi.val := Nat.le_of_not_lt g
         rcases inv with ⟨-, hle, -⟩ | _
         · have := (List.getElem?_eq_some_iff.mp h1).1; omega
-        · simp [core.option.Option.is_none] at g'
+        · omega
+  dsimp only at h
   rw [ite_eq_iff] at h
   rcases h with ⟨hbad, -⟩ | ⟨-, h⟩
   · cases hbad
@@ -970,7 +987,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
           rw [hb1, List.getElem?_append_right (Nat.le_refl _)] at hbT
           simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbT
           rw [← hbT]; exact hes
-        have hbr' : e ∈ br.val := by rw [← hbr]; exact he
+        have hbr' : e ∈ br.val := by rw [← hbr] at he; exact he
         obtain ⟨j', p', ⟨bu', kk', lf'⟩, hp', hep', hx', hnil'⟩ := paired_results_from_left hpr e hbr'
         -- `bars` along the full target walk are strictly increasing in `.step`
         obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ :=
