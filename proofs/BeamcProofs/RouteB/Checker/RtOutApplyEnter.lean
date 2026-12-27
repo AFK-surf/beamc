@@ -4,16 +4,16 @@ import BeamcProofs.RouteB.Checker.CallTrans
 import BeamcProofs.RouteB.Checker.RtOutCallApply
 
 /-!
-# A dynamic apply that is no tail call enters an export (`StepFacts.out` at `ApplyMfa`; CALL-APPLY-RUN; x86-64)
+# A dynamic apply that is no tail call enters a function (`StepFacts.out` at `ApplyMfa`; CALL-APPLY-RUN; x86-64)
 
-The resolver answered an export's x-entry and the `CallInd` enters it (`ApplyEnterEdge.callInd_enters`), as the source's
+The resolver answered the x-entry of an export, or of a local fun `erlang:apply/2` was given, and the `CallInd` enters it (`ApplyEnterEdge.callInd_enters`), as the source's
 step does at its `CallApply` (`ApplyMfaReturn.callApplyRow_entered`). Both sides are at the function's entry cut, the
 caller pending (`RtOut.entered`): its `Kont` is pushed at the `CallInd`, where the resolver, which may have collected,
 left the machine.
 
-* `resume_export`: `ResumeOk` of that `Kont`: when the export has returned the caller is back as from one call at the
+* `resume_function`: `ResumeOk` of that `Kont`: when the function has returned the caller is back as from one call at the
   resolver (`CallTrans.callBack_trans`), and its `Inv` goes on at the call's one barrier;
-* `enter_export`: the case;
+* `enter_function`: the case;
 * `out_applyMfa`: `RtcallClause.RtOut` at every `ApplyMfa`, a tail call or not; the consumer is
   `StepsOwed.steps_owed`.
 -/
@@ -41,6 +41,7 @@ open BeamcProofs.RouteB.Checker.ApplyEnterEdge (Entered callInd_enters)
 open BeamcProofs.RouteB.Checker.ApplyMfaPreRun
 open BeamcProofs.RouteB.Checker.ApplyMfaRaise
 open BeamcProofs.RouteB.Checker.ApplyMfaReturn
+open BeamcProofs.RouteB.Checker.ApplyUnwrapRow
 open BeamcProofs.RouteB.Checker.BarTgtRun (BarStep RetsOpen barTgt_core bar_lt barrier_at)
 open BeamcProofs.RouteB.Checker.BranchHopOf (cutLabels_of onGoto_noStub)
 open BeamcProofs.RouteB.Checker.CallClause (BarHere)
@@ -99,9 +100,9 @@ variable {World : Type} {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R
 /-! ## The caller's resume -/
 
 set_option maxHeartbeats 1000000 in
-/-- **`ResumeOk` at a dynamic apply that entered an export**, the machine in `t3` at its `CallInd`: `cb1` says it is
+/-- **`ResumeOk` at a dynamic apply that entered a function**, the machine in `t3` at its `CallInd`: `cb1` says it is
 there, its pc aside, as back from a call at the resolver, `rows` that both calls have the same roots. -/
-theorem resume_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86)
+theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86)
     {g : Nat} (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g) (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf)
     (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val) (epo : EpochOpens R) (pwo : RetsOpen R)
     {c k0 i : Nat} {k : Nat × Nat} {π : Nat → Nat} {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World}
@@ -239,8 +240,8 @@ theorem resume_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
 /-! ## The call -/
 
 set_option maxHeartbeats 2000000 in
-/-- **The `CallInd` enters the export the resolver found** (`RtOutCallApply.out_callApply`'s premise `enter`). -/
-theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat}
+/-- **The `CallInd` enters the function the resolver found** (`RtOutCallApply.out_callApply`'s premise `enter`). -/
+theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat}
     (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g) (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf)
     (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) (epo : EpochOpens R)
@@ -298,7 +299,7 @@ theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.rt .ApplyMfa) := by
     simp [MachEv.AbiTable.calleeAt, hopP]
   -- both sides at the call
-  obtain ⟨vm, vf, vs, nr, X⟩ := apply_at R0 S r hg G cs init here hop trav hI hp hx hl hk stack A he ra run stop pk hcop
+  obtain ⟨vm, vf, vs, X⟩ := apply_at R0 S r hg G cs init here hop trav hI hp hx hl hk stack A he ra run stop pk hcop
   obtain ⟨⟨op, imm, args, roots, ws, hr⟩, b, jj, sb, dst, m, fn, us, cRow⟩ := X.src.resolve_left fun h => nT h.1
   have hereS := X.here
   have al8 := (r.mem k.1 hin).al8
@@ -344,21 +345,15 @@ theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   have view13 : heapView P.arch P.prog (R.T.st (j + 3)) = heapView P.arch P.prog (R.T.st (j + 1)) := by
     rw [x86]
     exact PP.view
-  have xw13 : ∀ q, q < 16 → xWord abiReal (R.T.st (j + 3)) q = xWord abiReal (R.T.st (j + 1)) q := by
-    intro q hq
-    have hm : (R.T.st (j + 3)).m.mem = (R.T.st (j + 1)).m.mem := by
-      rw [e3]
-      exact mm
-    rw [xWord_lt (Nat.lt_of_lt_of_le hq S.call.xr), xWord_lt (Nat.lt_of_lt_of_le hq S.call.xr)]
-    unfold ctxWord
-    rw [hm, PP.proc]
-  -- the export
+  have xw13 : ∀ q, xWord abiReal (R.T.st (j + 3)) q = xWord abiReal (R.T.st (j + 1)) q :=
+    xWord_congr (by rw [e3]; exact mm) PP.proc
+  -- the function
   obtain ⟨w₁, hh⟩ := terms_holds Ks sat
-  obtain ⟨a, f, rfl, rfl, ans⟩ := terms_answer hh X.mod X.func X.arity X.small res.2
-  rcases ans with ⟨-, h, -⟩ | ⟨adm, htr, -, hex, args1⟩
+  obtain ⟨m₀, f₀, rfl, rfl, ans⟩ := X.answer AL hh res.2
+  rcases ans with ⟨_, _, _, _, _, -, -, h, -⟩ | ⟨htr, -, h, ys, Q⟩
   · exact absurd h ne
-  obtain ⟨h, hh1, at_, hmX, hexp, plen, terms⟩ := AL.function a f nr _ adm hex
-  subst hmX
+  have hh1 := Q.lt
+  have at_ := Q.entry
   have En := S.enter h hh1
   obtain ⟨x1, x2, -, x4, x5, x6⟩ := S.shared h hh1
   -- the edge
@@ -478,11 +473,9 @@ theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       rw [x86] at h' ⊢
       exact kept_asBack h'
     · rw [Ks.terms] at h'
-      obtain ⟨a', f', ea, ef, h'⟩ := terms_answer h' X.mod X.func X.arity X.small res.2
-      cases ea
-      cases ef
-      rcases h' with ⟨na, -⟩ | ⟨-, -, hw₂, -⟩
-      · exact absurd na adm
+      obtain ⟨_, _, -, -, h'⟩ := X.answer AL h' res.2
+      rcases h' with ⟨_, _, _, _, _, -, -, isXret, -⟩ | ⟨-, hw₂, -⟩
+      · exact absurd isXret ne
       · exact effect_of_quiet pk hw₂
   have csr3 : EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st (j + 3))) ks (R.T.st (j + 3)) := by
     have h' := entry_past x86 (t0 := R.T.st k.1) (t := movePc (R.T.st k.1) cl.pos.val) (s' := R.T.st (j + 3))
@@ -496,9 +489,9 @@ theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     · cases h.symm.trans hopP
     · cases Option.some.inj (h.symm.trans hopP)
       exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
-  have resume := resume_export R0 S r x86 hg G B hmf frame epo pwo hI hp hx hl hk A ra run stop hcop named hr cRow p3
+  have resume := resume_function R0 S r x86 hg G B hmf frame epo pwo hI hp hx hl hk A ra run stop hcop named hr cRow p3
     cb1 (hereS.frames.entered upS) lims3.1 (AL.rows g hg ci _ cl A.call n hcop nT)
-  -- the run lands at the export's entry cut
+  -- the run lands at the function's entry cut
   have hk2 : k'.2 = 0 := by
     rcases id hop with ⟨h, -⟩ | ⟨-, h, -⟩
     · exact absurd he (Nat.ne_of_lt h)
@@ -546,9 +539,10 @@ theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     · show 0 = arr P R.T.st (j + 4)
       exact (arr_enter (i := j + 3) back4 (pastWindow_enter deep) (deep (j + 3) (by omega) (by omega))).symm
   -- the source's step
-  obtain ⟨evs, er2, hstep⟩ := callApplyRow_entered cRow X.md (X.notApply (P.X h).m f) (pc := (P.X h).base) (by
-    rw [e5, X.length]
-    exact hexp)
+  obtain ⟨evs, er2, hstep⟩ := callApplyRow_entered cRow X.md (a := (P.X h).m) (pc := (P.X h).base) (ys := ys)
+    fun s mode => by
+      rw [e4, e5]
+      exact Q.source s mode
   have safe := X.safe
   rw [e4, e5] at hstep safe run
   have hlow := BeamcProofs.Top.resumeStep_next hstep
@@ -581,22 +575,20 @@ theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       (xeA := ctxWord abiReal (R.T.st (j + 3)) .xExtra)
       (xW := fun q => xWord abiReal (R.T.st (j + 3)) q) (n := P.prog.nparams h) (m := m₁) En.cut En.abi En.typed x4
       (by rw [x1]; exact hrs) S.call.hoff S.xabi.x16 (by rw [x1, x86, E.proc]; exact xp) En.params.symm
-      (X.length.trans plen.symm)
+      Q.params.symm
       (by
         have h1 := congrArg List.length hrs
         rw [List.length_map] at h1
         have h2 := En.fit
-        have h3 := X.length
+        have h3 := Q.params
         omega)
       (xreg_apart S.call.hoff S.xabi.x16) (hv := heapView P.arch P.prog (R.T.st (j + 3)))
       (by rw [x1, x2]; exact view34) (fun q h1 h3 => ?_) (E.func.trans x6.symm) E.pc (by rw [x4, x5]; exact safe')
       (by rw [x1]; exact regions4 E.func E.pc run4)
-    have hq : q < nr := by omega
-    rw [terms _ (List.getElem_mem h1)]
-    show FullRepr (heapView P.arch P.prog (R.T.st (j + 3))) (xWord abiReal (R.T.st (j + 3)) q) vs[q]
-    rw [view13, xw13 q (by have := X.le; omega)]
-    refine args1 q hq _ ?_
-    have h' := (List.forall₂_iff_get.mp X.args).2 q (by simpa using hq) h3
+    rw [Q.terms _ (List.getElem_mem h1)]
+    show FullRepr (heapView P.arch P.prog (R.T.st (j + 3))) (xWord abiReal (R.T.st (j + 3)) q) ys[q]
+    rw [view13, xw13 q]
+    have h' := (List.forall₂_iff_get.mp Q.words).2 q (by simpa using h3) h3
     simpa using h'
   · exact cutFrame_entry (List.getElem?_eq_getElem En.cut.lt) (En.cut.pc _)
       (by rw [x1, x86]; exact here4.frames.ctx) rfl E.entered
@@ -623,7 +615,7 @@ theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   · exact EntryCsrOf.entryCsr_enter reg34 S.ret.fc slots34 le34 csr3
 
 /-- **What a dynamic apply's call did** (`StepFacts.out` at `ApplyMfa`), whatever the resolver answered: in a tail call
-`RtOutApplyMfa.out_tailApply`, else `RtOutCallApply.out_callApply`, an export entered at its `CallInd`. -/
+`RtOutApplyMfa.out_tailApply`, else `RtOutCallApply.out_callApply`, a function entered at its `CallInd`. -/
 theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat}
     (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g) (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf)
     (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val) {dep : Nat → Nat → Bool}
@@ -663,7 +655,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       hk arm stack A he ra run stop pk hcop hT
   · exact RtOutCallApply.out_callApply R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here callers hop trav
       ep hI hp hx hl hk arm stack A he ra run stop pk hcop hT fun j kj res hj ne ret =>
-        enter_export R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here hop trav ep hI hp hx hl hk arm stack
+        enter_function R0 S r x86 hg G B hmf frame cs epo pwo BL hpid Ks AL init here hop trav ep hI hp hx hl hk arm stack
           A he ra run stop pk hcop sil csrs pend regions hT kj res hj ne ret
 
 end BeamcProofs.RouteB.Checker.RtOutApplyEnter

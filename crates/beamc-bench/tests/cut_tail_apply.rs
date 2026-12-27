@@ -1,6 +1,6 @@
 //! A dynamic tail apply through the certificate checker on compiled code: `M:F(A)` is taken with a
-//! certificate, and refused once the source calls another name or passes another argument. Counts 2
-//! and 3 have no segment (`segprod::apply_mfa_tail`). `sum` also adds terms on the way, so its paths are
+//! certificate, and refused once the source calls another name or passes another argument. With two
+//! arguments the target may be `erlang:apply/2`, which the resolver unwraps. `sum` also adds terms on the way, so its paths are
 //! matched by the barriers they run.
 use beamc_bench::headline::{selected_program, Selected};
 use beamc_core::certcheck::CC_SYNC;
@@ -82,9 +82,12 @@ fn a_tail_apply_is_certified_with_its_own_operands_only() {
 }
 
 #[test]
-fn a_tail_apply_with_two_arguments_has_no_certificate() {
-    let s = select(TWO);
+fn a_tail_apply_with_two_arguments_is_certified() {
+    let mut s = select(TWO);
     let f = id(&s, "two");
     assert!(applies(&s, f));
-    assert!(cert(&s, f).is_none());
+    let certs: Vec<Cert> = (0..s.mach.functions.len()).map(|i| cert(&s, i).unwrap()).collect();
+    assert_eq!(check_function_cut(&s.low, T, &s.mach, &certs, &sigs(&s), f), VALID);
+    edit(&mut s, f, |_, _, args| args.swap(0, 1));
+    assert_eq!(check_function_cut(&s.low, T, &s.mach, &certs, &sigs(&s), f), CC_SYNC);
 }

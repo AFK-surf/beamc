@@ -168,16 +168,47 @@ theorem resolveMfa_answer {s s' : State W} {tr : Trace} {w₁ : W}
       exact .inr (.inr (by rw [h.2.2.1]; exact hw))
     · exact .inr (.inl h.2.2.1)
 
+/-- `resolveMfa_answer` of what `erlang:apply/2,3` unwraps to: a local fun answers its function's x-entry. -/
+theorem resolveUnwrapped_answer {s s' : State W} {tr : Trace} {w₁ : W}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {u : FullMachine.Unwrapped}
+    (h : resolveUnwrapped arch abi prog runtime exportOf s tr w₁ s' u) :
+    s'.m.regs arch.retReg = prog.xret ∨ s'.m.regs arch.retReg = 0 ∨
+      (∃ m f a, exportOf m f a = some (s'.m.regs arch.retReg)) ∨
+      ∃ g, prog.funcAt (s'.m.regs arch.retReg) = some g := by
+  cases u with
+  | call m f xs evs cost =>
+    obtain ⟨-, -, h⟩ := h
+    split at h
+    · obtain ⟨outcome, -, -, hout⟩ := h
+      cases outcome with
+      | returned v => exact .inl hout.1
+      | raised e => exact .inr (.inl hout.1)
+    · split at h
+      · rename_i w hw
+        exact .inr (.inr (.inl ⟨m, f, xs.length, by rw [h.2.2.1]; exact hw⟩))
+      · exact .inr (.inl h.2.2.1)
+  | localFun fv m index arity caps xs evs cost =>
+    simp only [resolveUnwrapped, resolveLocal] at h
+    split at h
+    · split at h
+      · exact .inr (.inl h.2.2.1)
+      · obtain ⟨-, -, g, -, -, hg, -⟩ := h
+        exact .inr (.inr (.inr ⟨g, hg⟩))
+    · exact .inr (.inl h.2.2.1)
+  | raise e evs cost => exact .inr (.inl h.2.2.1)
+
 /-- **The resolver row's answer** (`RowSem.applyMfa`, of a packed key or of terms), whatever it is called with. -/
 theorem applyMfa_answer {sig} {row : AbiRow} {s s' : State W} {tr : Trace} {src : MfaSrc}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (h : RowSat arch abi prog runtime sig row s tr s') (hsem : row.sem = .applyMfa src exportOf) :
     s'.m.regs arch.retReg = prog.xret ∨ s'.m.regs arch.retReg = 0 ∨
-      ∃ m f a, exportOf m f a = some (s'.m.regs arch.retReg) := by
+      (∃ m f a, exportOf m f a = some (s'.m.regs arch.retReg)) ∨
+      ∃ g, prog.funcAt (s'.m.regs arch.retReg) = some g := by
   have lift : ∀ {tr' : Trace} {w : W} {m f a : Nat}, resolveMfa arch abi prog runtime exportOf s tr' w s' m f a →
       s'.m.regs arch.retReg = prog.xret ∨ s'.m.regs arch.retReg = 0 ∨
-        ∃ m f a, exportOf m f a = some (s'.m.regs arch.retReg) := fun h =>
-    (resolveMfa_answer h).imp_right (Or.imp_right fun h => ⟨_, _, _, h⟩)
+        (∃ m f a, exportOf m f a = some (s'.m.regs arch.retReg)) ∨
+        ∃ g, prog.funcAt (s'.m.regs arch.retReg) = some g := fun h =>
+    (resolveMfa_answer h).imp_right (Or.imp_right fun h => .inl ⟨_, _, _, h⟩)
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hs, -⟩ := h
   rw [hsem] at hs
   cases src with
@@ -192,7 +223,10 @@ theorem applyMfa_answer {sig} {row : AbiRow} {s s' : State W} {tr : Trace} {src 
     obtain ⟨vm, vf, -, -, hs⟩ := hs
     split at hs
     · split at hs
-      · exact lift hs.2
+      · split at hs
+        · obtain ⟨-, vals, -, hs⟩ := hs
+          exact resolveUnwrapped_answer hs
+        · exact lift hs.2
       · exact .inr (.inl hs.2.2.1)
     · exact .inr (.inl hs.2.2.1)
 
