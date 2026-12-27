@@ -807,6 +807,7 @@ class XEntry(gdb.Breakpoint):
 # `send_external`, ...: messages, exits, spawn replies), or of
 # `beamrt::mailbox::SignalQueue::push` where it is not inlined.
 GLOBALS = json.load(open(os.environ["PROBE_GLOBALS"])) if os.environ.get("PROBE_GLOBALS") else {}
+funcells.APPLY = funcells.apply_atoms(os.environ.get("PROBE_GLOBALS"))
 signals = collections.Counter()
 SIGNALS_ON = [False]
 
