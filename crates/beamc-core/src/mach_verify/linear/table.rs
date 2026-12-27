@@ -471,7 +471,7 @@ pub(crate) struct RtEntry {
     /// A pending exit may leave through `exit_helper` on return.
     pub(crate) may_exit: bool,
     /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
-    /// in the model before it is admitted: `ApplyFun`. `GcAlloc`, `MakeFun`, `Prim` and `BifCmp` are
+    /// in the model before it is admitted: `ApplyFun`. `GcAlloc`, `MakeFun`, `Prim`, `ApplyMfa` and `BifCmp` are
     /// called on the cut route only (the strict certificate has no row for them). `CallBifDirect` is admitted with `cert::tail_bif_direct_row`
     /// and its Lean row lemma (`Sim/F0/TailBifDirect.lean`); `GrowStack` since `STACK-EXIT` closed.
     pub(crate) admitted: bool,
@@ -620,10 +620,11 @@ pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
         collects: true, ctx_writes: 0, suspends: true, may_exit: true, admitted: false,
         fetch_local: false,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
-    // `ApplyMfa` (V1b CallRt rows, #1737): fetch_local true (R-RT-ROW-DATA); not admitted
-    // until its call is matched with the source's (TAIL-APPLY-RUN).
+    // `ApplyMfa` (V1b CallRt rows, #1737): the dynamic `M:F(Args)`; fetch_local true (R-RT-ROW-DATA).
+    // Called on the cut route only, as a tail call of at most 16 arguments, not 2 or 3 (`segprod::apply_mfa_tail`);
+    // its call is matched with the source's by TAIL-APPLY-RUN.
     RtEntry { key: NativeThunk::ApplyMfa, kind: RtKind::Resolver, footprint: FP_WORLD,
-        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true,
         fetch_local: true, args: 3, results: 1, result: RtResult::Resolver, writes_heap: true,
         fail_sentinel: Some(0), barrier: BAR_CALL_APPLY },
     // R-RT-BifCmp (`RowSem.termCmp`, the `SpecSign` kind): the term order's sign; it allocates,

@@ -3,7 +3,7 @@
 
 usage: cutrt.py image <build> <program> <rows> <dir> <native_thunk.rs>      a line per entry; exit 1 when a call of one of
                                                                             `rows` was not probed, or one was not judged,
-                                                                            or a fun, a comparison or a collection was not decided,
+                                                                            or a fun, a comparison, a dynamic call or a collection was not decided,
                                                                             or a builtin that yields part-way was not seen to
        cutrt.py summary <cutrt.tsv> <census strict> <census cut> <native_thunk.rs>   a line per entry; exit 1 when one is
                                                                             neither called nor refused by either build,
@@ -76,6 +76,39 @@ def cmps_not_decided(program, check, calls):
     out += ["rt.BifCmp: no %s answer %s" % (kind, k) for kind, ks in CMP_ANSWERS.get(program, {}).items() for k in ks if not answers[kind].get(k)]
     out += [] if slow else ["rt.BifCmp: no slow path"]
     return out + ["rt.BifCmp: undecided %s" % u for u in re.findall(r"undecided (\d+)", line.group(0)) if int(u)]
+
+
+# a program that makes dynamic calls -> the answers of C26's line it is there for, how many; one that is not here fails
+DYN_ANSWERS = {"cutdyn": {"export entry": 3, "admitted builtin": 2}, "cutdynbad": {"badarg": 1}, "cutdynundef": {"exportOf = none undef": 1},
+               "cutdynexit": {"raised": 1}, "cutdynnone": {"undef by an atom outside the linked table": 1}, "cutdynname": {}}
+# the one whose last call ends the instance, and what beamrt says there
+DYN_GATED = {"cutdynname": "beamrt: fail-stop: certified image: builtin erlang:whereis/1 is not admitted"}
+
+
+def applies_not_decided(program, check, calls, returns, log):
+    """What check.txt leaves open of the image's ApplyMfa calls (C26's line): a call that did not return but the one the program is
+    there to end at (DYN_GATED, with beamrt's line in gdb's `log`), an answer other than the ones the program is there for
+    (DYN_ANSWERS), or a return without a decided answer. C26 fails no clause for any of them."""
+    c = "rt.ApplyMfa"
+    if not calls[c]:
+        return []
+    if program not in DYN_ANSWERS:
+        return ["%s: DYN_ANSWERS does not say which answers" % c]
+    out, gated = [], program in DYN_GATED
+    if calls[c] != returns[c] + gated:
+        out.append("%s: %d calls, %d returns" % (c, calls[c], returns[c]))
+    if gated and DYN_GATED[program] not in open(log, errors="replace").read():
+        out.append("%s: beamrt did not say: %s" % (c, DYN_GATED[program]))
+    line = re.search(r"^- C26 applyMfa undef / terms .*?; rt\.ApplyMfa calls (\d+): (.*)$", check, re.M)
+    if not line:
+        return out + ([] if gated and not returns[c] else ["%s: no C26 line" % c])
+    n = collections.Counter()  # "undecided" is there twice
+    for k, v in re.findall(r"([^\d()]+(?:\(not covered\) )?)(\d+)", line.group(2)):
+        n[k.strip(" (,)")] += int(v)
+    want = DYN_ANSWERS[program]
+    if not int(line.group(1)) == returns[c] == sum(want.values()):
+        out.append("%s: %d returns, %s compared, %d expected" % (c, returns[c], line.group(1), sum(want.values())))
+    return out + ["%s: %s %d, not %d" % (c, k, n.get(k, 0), want.get(k, 0)) for k in sorted({*n, *want}) if n.get(k, 0) != want.get(k, 0)]
 
 
 def saved_undecided(check, c):
@@ -161,7 +194,8 @@ def image(build, program, rows, d, src):
     if missing:
         print("cutrt: %s is there for %s, which it did not call" % (program, ", ".join(missing)), file=sys.stderr)
     undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(program, check, calls) + \
-        gc_not_decided(check, calls, returns, collected, "rt.GcAlloc" in rows.split(",")) + yields_not_decided(program, check, calls, returns)
+        gc_not_decided(check, calls, returns, collected, "rt.GcAlloc" in rows.split(",")) + yields_not_decided(program, check, calls, returns) + \
+        applies_not_decided(program, check, calls, returns, os.path.join(d, "gdb.log"))
     if undecided:
         print("cutrt: %s: not decided: %s" % (program, "; ".join(undecided)), file=sys.stderr)
     return 1 if missing or unjudged or undecided else 0
