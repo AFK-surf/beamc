@@ -2600,7 +2600,11 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
         let id = p.aliases[1].0;
         vec![heap::make_ref(p, id, p.id), a_message(p)]
     }),
-    ("a send to itself", "through a port", |p| vec![Eterm::from_port(p.ports[0]), a_message(p)]),
+    // The port answers its owner: a message that asks for nothing would have it send an exit signal instead (`badsig`).
+    ("a send to itself", "through a port", |p| {
+        let connect = heap::make_tuple(p, &[crate::atom!("connect"), p.pid()]);
+        vec![Eterm::from_port(p.ports[0]), heap::make_tuple(p, &[p.pid(), connect])]
+    }),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
