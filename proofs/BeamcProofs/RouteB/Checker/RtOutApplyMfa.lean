@@ -760,7 +760,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     rw [e4] at called
     obtain ⟨_, hgone, -⟩ := id gone
     have hQ : Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σ1 :=
-      Or.inr ⟨atT, rfl, pr, _, ts, congrArg eraseInternalEvents hev, after pr fun w₂ h => by
+      Or.inr ⟨atT, rfl, pr, _, ts, congrArg eraseInternalEvents hev, (after pr fun w₂ h => by
         obtain ⟨_, _, ea, ef, h⟩ := X.answer AL h V.res.2
         cases ea
         cases ef
@@ -770,7 +770,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
             BL.atoms
         · have at_ := Q.entry
           rw [isXret, S.xret] at at_
-          cases at_, tailW_xret S.shared hg hgone exit (hr.trans isXret)⟩
+          cases at_), tailW_xret S.shared hg hgone exit (hr.trans isXret)⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
       S hg hI H run stop hQ (fun R' st2 res held => .inl (callBack_tailBif aRow.hb aRow.pc held gone)) tgt) ent
   · -- a function is about to be entered
@@ -788,7 +788,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       simpa using h
     have ts : TailStep (P.X g) σ1 (σ1.charge (P.X g).runtime 1).2.process [] := .inl ⟨evs, _, hstep, rfl, her⟩
     have hQ : Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σ1 :=
-      Or.inr ⟨atT, rfl, _, _, ts, congrArg eraseInternalEvents (hev.trans htr), after _ fun w₂ h => by
+      Or.inr ⟨atT, rfl, _, _, ts, congrArg eraseInternalEvents (hev.trans htr), (after _ fun w₂ h => by
         obtain ⟨_, _, ea, ef, h⟩ := X.answer AL h V.res.2
         cases ea
         cases ef
@@ -796,7 +796,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         · have at_ := Q.entry
           rw [isXret, S.xret] at at_
           cases at_
-        · exact effect_of_quiet (pk.trans ⟨c1, c2, c3, rfl, id⟩) hw₂,
+        · exact effect_of_quiet (pk.trans ⟨c1, c2, c3, rfl, id⟩) hw₂),
         tailW_entered S.shared hg hstep enter⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
       S hg hI H run stop hQ (fun R' st2 res _ =>
