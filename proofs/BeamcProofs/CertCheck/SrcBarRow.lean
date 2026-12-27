@@ -254,6 +254,8 @@ structure SrcRet (runtime : Runtime World) (code : FullSsa.Program) (entry : Lis
   safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) σ'
   /-- `GetException` has three results, and lands on its own. -/
   one : ∀ d a x, ins ≠ .Prim d .GetException a x
+  /-- `MapGetElements` has multiple results, and lands on its own. -/
+  noMap : ∀ d a x, ins ≠ .Prim d .MapGetElements a x
 
 /-- **`y`, what a word of memory represents, is the source's value `v` of `d`**: the same, or for a raw stack trace the
 tuple that `v` is in memory (EXC-RAW). -/
@@ -464,9 +466,22 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   have hk1v : k1.val = k.val + 1 := by
     have := UScalar.add_equiv k 1#usize
     rw [hk1] at this; simp at this; simpa using this.2.1
-  obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, -, s3, arb, hsym, novb, hkind, key, psp, arp,
-    rr, w1p, psq, arc, hkey, hpb, novp, hlen, hexc, hbind⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
-      (fun e => by rw [e] at hq; omega)
+  obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, -, s3, arb, hsym, novb, hbn⟩ :=
+    BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+  rcases hbn with ⟨hkind, key, psp, arp, rr, w1p, psq, arc, hkey, hpb, novp, hlen, hexc, hbind⟩ |
+    ⟨⟨ds, pa, e, eins⟩, -, key, psp, arp, rr, w1p, psq, arc, _, hkey, hpb, -⟩
+  swap
+  · exfalso
+    rw [h2.hbu, h2.hsb] at hb; cases hb
+    obtain ⟨bar0, hb0, -, -, -, -⟩ := pair_barrier_shape hpb
+    have hbz : ps.bars.val[ps.next_bar.val]? =
+        some { step, op, imm, args, results := res, epoch := st.epoch } := by
+      rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
+    rw [hb0] at hbz; cases hbz
+    rcases ret ins key hins hkey (pair_notArith hpb hkey hb0 na) with ⟨retI, -⟩ | ⟨_, L, -⟩
+    · exact retI.noMap ds pa (some e) eins
+    · obtain ⟨_, _, _, hge⟩ := L.exc
+      rw [eins] at hge; cases hge
   obtain ⟨⟨nd, rfl⟩, novc⟩ := hexc.shape novp
   rw [h2.hbu, h2.hsb] at hb
   cases hb
@@ -554,7 +569,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     | results ns hbd e dst1 =>
       subst e
       rw [d1] at hbd
-      refine BeamcProofs.SsaSym.Ext.envDenote_bar (ps1 := { psp with next_dec := nd }) at1.env p01 hsb hins S.uniq (d2 retI.one) dlen d4 ⟨henv, hread⟩ hbd
+      refine BeamcProofs.SsaSym.Ext.envDenote_bar (ps1 := { psp with next_dec := nd }) at1.env p01 hsb hins S.uniq (d2 retI.one retI.noMap) dlen d4 ⟨henv, hread⟩ hbd
         (fun d r hd hr => ?_) (fun hd => retI.none' hd) S.raw retI.one
       have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
         BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc novc bdc.1 (dst1 0 d r (by rw [d1, hd]; rfl) (by rw [hr]; rfl))
@@ -624,7 +639,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         simp at hvx
     -- one destination, one result
     obtain ⟨r0, hr0⟩ : ∃ r0, rr.val = [r0] :=
-      List.length_eq_one_iff.mp (by have := List.length_pos_of_mem hrm; have := d2 retI.one; omega)
+      List.length_eq_one_iff.mp (by have := List.length_pos_of_mem hrm; have := d2 retI.one retI.noMap; omega)
     obtain rfl : r = r0 := by rw [hr0] at hrm; exact List.mem_singleton.mp hrm
     cases hbind with
     | send hins' _ _ _ _ _ => exact sendW ⟨_, _, _, _, hins'⟩ _ r hbar' hr0 hp

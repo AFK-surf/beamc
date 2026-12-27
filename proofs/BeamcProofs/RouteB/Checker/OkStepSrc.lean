@@ -582,13 +582,16 @@ theorem ok_src_taken {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     -- (`pair_barrier_ok`, P1) and the exception check's decision keep `Ok`.
     (u1 : ∀ blk ins s3 ar2, f.blocks.val[b.val]? = some blk → blk.instrs.val[k.val]? = some ins →
       TakenExc f px ps w ins s3 ar2 ar' ps' w' t →
+      Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF)
+    (u1p : ∀ blk ins s3 ar2, f.blocks.val[b.val]? = some blk → blk.instrs.val[k.val]? = some ins →
+      TakenPrim f px ps w ins s3 ar2 ar' ps' w' t →
       Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF) :
     Ok S f V ar' ps ∧ (NewDec (absArena ar') V ps ps' → Ok S f V ar' ps') ∧ (absArena ar').WF := by
   obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tk, -⟩ :=
     src_row_taken row
   rcases tk with tk | tk | tk
   case inr.inl => exact u1 blk ins s3 ar2 hb hk tk
-  case inr.inr => sorry
+  case inr.inr => exact u1p blk ins s3 ar2 hb hk tk
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, _, -, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨pre2, wfup⟩ := jframe _ _ _ _ _ _ _ _ _ hj nov' (by omega)

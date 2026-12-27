@@ -397,9 +397,24 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
     | false =>
     simp only at hq hn at1 logZ curZ preZ okZ'
-    obtain ⟨blk, ins, uses, argsv, ara, hb, hins, -, hsy, -, -, -, s3, arb, hsym, -, -, key, psp, arp,
-      rr, w1p, psq, arc, hkey, hpb, novp, -, hexc, hbind⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
+    obtain ⟨blk, ins, uses, argsv, ara, hb, hins, -, hsy, -, -, -, s3, arb, hsym, -, hbn⟩ := BeamcProofs.SsaSym.Ext.src_row_barrier hrow
         (fun e => by rw [e] at hq; omega)
+    rcases hbn with ⟨-, key, psp, arp, rr, w1p, psq, arc, hkey, hpb, novp, -, hexc, hbind⟩ |
+      ⟨⟨_, _, _, eins⟩, -, key, psp, arp, rr, w1p, psq, arc, _, hkey, hpb, -⟩
+    swap
+    · exfalso
+      rw [h2.hbu, h2.hsb] at hb; cases hb
+      have hpos := pos_uniq hb1 h2.hsb (Nat.le_of_lt lt1)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1)
+      have hbz : ps.bars.val[ps.next_bar.val]? =
+          some { step, op, imm, args, results := res, epoch := st.epoch } := by
+        rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
+      have hnas := pair_notArith hpb hkey hbz (lk.op hsg hi)
+      obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey hnas)
+      obtain ⟨hse, hke⟩ := hpos (hpc1.symm.trans at1.pc)
+      rw [hse, hke, hi1] at hins
+      have := Option.some.inj hins
+      rw [eins] at this; cases this
     rw [h2.hbu, h2.hsb] at hb
     cases hb
     have hbz : ps.bars.val[ps.next_bar.val]? =

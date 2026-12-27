@@ -551,9 +551,15 @@ theorem row_paired {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certchec
     Paired px ps' := by
   obtain ⟨hh, ⟨c1, c2⟩ | ⟨c1, c2⟩⟩ := src_row_pair h
   · exact hp.keep (congrArg (·.1.1.1) hh) c1 c2
-  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, -, key, psp, arp, rr, w1p, psq, arc, hkey, hpb,
-    -⟩ :=
+  obtain ⟨blk, ins, uses, argsv, ara, -, -, -, -, -, -, -, s3, arb, -, -, hbn⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier h (fun e => by rw [e] at c1; omega)
+  obtain ⟨key, psp, arp, rr, w1p, hkey, hpb⟩ : ∃ key psp arp rr w1p,
+      certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
+      certcheck_mach.path_check.pair_barrier arb f px ps key w = ok (some rr, arp, psp, w1p) := by
+    rcases hbn with ⟨-, key, psp, arp, rr, w1p, _, _, hkey, hpb, -⟩ |
+      ⟨-, -, key, psp, arp, rr, w1p, _, _, _, hkey, hpb, -⟩
+    · exact ⟨key, psp, arp, rr, w1p, hkey, hpb⟩
+    · exact ⟨key, psp, arp, rr, w1p, hkey, hpb⟩
   obtain ⟨bar, hb, hq, hop⟩ := pair_barrier_pairs hpb
   have eb : ps'.bars = ps.bars := congrArg (·.1.1.1) hh
   have e0 := hp.1

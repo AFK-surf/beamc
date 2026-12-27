@@ -240,7 +240,7 @@ theorem makeFun_lands
     simp only [FullSsa.execPrim, reads]
     rfl
   refine ⟨_, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs'),
-    (by intros; simp)⟩, ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩, ?_, rfl, rfl⟩
+    (by intros; simp), (by intros; simp)⟩, ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩, ?_, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
     exact ⟨_, rfl, fun _ _ _ _ h => by cases h⟩

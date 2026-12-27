@@ -604,9 +604,16 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
   simp only at hq fF hbz logZ p3 at1 frz hn
-  obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, nov1, -, hedge, s3, a2, hsym, nov2, hkind, key, psp, a3p,
-    rr, w1p, psq, a3, hkey, hpb, nov3p, hlen, hexc, hbind⟩ :=
+  obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, nov1, -, hedge, s3, a2, hsym, nov2, hbn⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+  rcases hbn with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, nov3p, hlen, hexc, hbind⟩ |
+    ⟨⟨_, _, _, eins⟩, -, key, _, _, _, _, _, _, _, hkey, hpb, -⟩
+  swap
+  · exfalso
+    obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
+    rw [hbz] at hb1; cases hb1
+    obtain ⟨_, _, _, _, hcd, -⟩ := key_callDirect hkey (hbop.symm.trans hopE)
+    rw [eins] at hcd; cases hcd
   rw [hbu, hsb] at hbk
   cases hbk
   have hres1 : rr = res := by
@@ -648,7 +655,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   have preS : arS.nodes.val <+: a.nodes.val :=
     ext_prefix ((frz.trans ((Fa.trans Fb).trans Fc)).2 nova bd)
   obtain ⟨hd0, hd1, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey rfl
-  replace hd1 := hd1 (by intros; simp)
+  replace hd1 := hd1 (by intros; simp) (by intros; simp)
   have env2 := envDenote_prefix at1.env p02
   have dom : ∀ u ∈ us.val, DefDominates X.f u (b', k.val) :=
     BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses

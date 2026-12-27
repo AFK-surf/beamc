@@ -723,9 +723,23 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
     | false =>
     simp only at hq fF hbz logZ p3 at1 frz hn runs
-    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hkind, key, psp, a3p,
-      rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ :=
+    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hbn⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
+    rcases hbn with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
+      ⟨⟨_, _, _, eins⟩, -, key, _, _, _, _, _, _, _, hkey, hpb, -⟩
+    swap
+    · exfalso
+      obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
+      rw [hbz] at hb1; cases hb1
+      have hkop : key.1 = 7#u32 := by
+        subst eins; unfold certcheck_mach.path_check.barrier_key at hkey
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp hkey
+        dsimp only at h
+        split at h
+        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          have e := Option.some.inj (Result.ok_injective h); rw [← e]
+        · exact absurd (Result.ok_injective h) (by simp)
+      exact absurd (hbop.trans hkop) (by unfold certcheck_mach.path_check.B_CALL_BIF; decide)
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb

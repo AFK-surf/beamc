@@ -319,6 +319,7 @@ theorem silEdge_quiet {runtime : Runtime World} {code : Program} {names : ExtCtx
     obtain ⟨okT, ok1, -⟩ := ok_src_taken h wf nov bd
       (fun v i hv ne => ⟨(hs.env.1 v i hv ne).1, hs.env.2.2.2.1 v i hv ne⟩) S.envT S.dsafe
       jframe_forall justOk_forall fu hs.ok (fun _ _ _ _ _ _ tk => (takenExc_pairs tk np).elim)
+      (fun _ _ _ _ _ _ tk => by have := BeamcProofs.SsaSym.Ext.takenPrim_next tk; omega)
     obtain ⟨nd, s1, tr1, st1, er1, md1, pc1, env1, wf1, rc1, pk1⟩ := src_taken_sound runtime code names
       (S.rows _ lt) h np bind' ⟨hs.md, hs.pc⟩ hs.env wf nov bd S.literals S.hnames
       S.uniq S.pscope hs.reach S.just (fun a q q' h1 h2 h3 => Ok.lits h1 h2 h3) okT hs.safe S.raw

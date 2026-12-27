@@ -159,10 +159,11 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
   | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
   | false =>
     simp only at hq hbz
-    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, s3, arb, -, -, -, key, _, _, _, _, _, _, hkey, hpb, -⟩ :=
+    obtain ⟨blk, ins, -, -, -, hb, hins, -, -, -, -, -, s3, arb, -, -, hbn⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rw [hbu, hsb] at hb
     cases hb
-    exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz (lk.op hsg hi))
+    rcases hbn with ⟨-, key, _, _, _, _, _, _, hkey, hpb, -⟩ | ⟨-, -, key, _, _, _, _, _, _, _, hkey, hpb, -⟩ <;>
+      exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz (lk.op hsg hi))
 
 end BeamcProofs.CertCheck.CutWalk

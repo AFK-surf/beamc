@@ -53,14 +53,15 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
     (hk : s3.kind = .Raising ∨ s3.kind = .Effect)
     (hkey : BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key)) (na : addSub ins = false) :
     s3.defs.val.map (·.1) = verifierDestinations ins ∧
-      ((∀ d a x, ins ≠ .Prim d .GetException a x) → (verifierDestinations ins).length ≤ 1) ∧
+      ((∀ d a x, ins ≠ .Prim d .GetException a x) →
+        (∀ d a x, ins ≠ .Prim d .MapGetElements a x) → (verifierDestinations ins).length ≤ 1) ∧
       absArena ar2 = absArena ar1 ∧ ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
   have rel := instr_sym_realizes h nov bound
   have RR := rel.2.resolve_left (by rcases hk with hk | hk <;> simp [absInstrSym, absKind, hk])
   cases hrc : recipe f ins (args.val.map (·.val)) <;> rw [hrc] at RR <;> simp only [RecipeR] at RR
   case effect ds =>
     obtain ⟨h1, h2, h3⟩ := recipe_effect_dests hrc
-    refine ⟨?_, by rw [h1]; exact h2, RR.1, h3⟩
+    refine ⟨?_, by rw [h1]; exact fun h1' _ => h2 h1', RR.1, h3⟩
     have e2 := congrArg InstrSym.defs RR.2
     simp only [absInstrSym] at e2
     have e3 := congrArg (List.map Prod.fst) e2
@@ -74,12 +75,33 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
   case effectExit d x =>
     -- a `CallBif` with an exception edge (U1)
     obtain ⟨m, fn, xs, rfl⟩ := recipe_effectExit hrc
-    refine ⟨?_, fun _ => by simp [verifierDestinations], RR.1, fun d' n h => by simp [baseRecipe] at h⟩
+    refine ⟨?_, fun _ _ => by simp [verifierDestinations], RR.1, fun d' n h => by simp [baseRecipe] at h⟩
     have e2 := congrArg InstrSym.defs RR.2
     simp only [absInstrSym] at e2
     have e3 := congrArg (List.map Prod.fst) e2
     simp only [List.map_map] at e3
     simpa [Function.comp_def, verifierDestinations] using e3
+  case effectExits ds x =>
+    -- `MapGetElements` with an exception edge
+    have ⟨h1, h2⟩ : ds = verifierDestinations ins ∧ ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
+      cases ins <;> simp only [recipe] at hrc
+      all_goals try exact absurd hrc (by (repeat' split) <;> simp)
+      rename_i dsts op pa fl
+      cases op <;> cases fl <;> simp_all [verifierDestinations, baseRecipe]
+    refine ⟨?_, ?_, RR.1, h2⟩
+    · have e2 := congrArg InstrSym.defs RR.2
+      simp only [absInstrSym] at e2
+      have e3 := congrArg (List.map Prod.fst) e2
+      simp only [List.map_map] at e3
+      rw [h1]
+      simpa [Function.comp_def] using e3
+    · intro _ hnm
+      exfalso
+      cases ins <;> simp only [recipe] at hrc
+      all_goals try exact absurd hrc (by (repeat' split) <;> simp)
+      rename_i dsts op pa fl
+      cases op <;> cases fl <;> simp_all
+      exact hnm dsts pa _ rfl
   all_goals (exfalso; rcases hk with hk | hk <;> simp_all [absInstrSym, absKind, InstrSym.other])
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
