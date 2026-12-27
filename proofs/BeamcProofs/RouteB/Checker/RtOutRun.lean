@@ -810,7 +810,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
     rw [← e]
     exact not_localCheck_of_checkAt K
   have named : n ≠ opt_verify.seg.NONE := by
-    rcases (cs.run.rowRoots g cl.pos.val _ hcal coll).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
+    rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
     · cases Option.some.inj (h.symm.trans hopP)
       exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
     · cases h.symm.trans hopP
@@ -847,7 +847,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       direct_pair R0 S hg G BK H hcop hf np al8 key1
     have eo : oc2 = oc := Result.ok_injective (hown2.symm.trans hown)
     have T := barTgt_run R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H hcop np named ha BS
-      (Nat.le_of_lt hlt) hin' trav' coll cb (hv.imp id fun h => ⟨h.1, resN (eo.trans h.2)⟩) resTy
+      (Nat.le_of_lt hlt) hin' trav' cb (cb.rootsMove coll) (hv.imp id fun h => ⟨h.1, resN (eo.trans h.2)⟩) resTy
     exact ⟨T, fun bar hbar => held_here R0 S hg H hcop np ha BS T.1.pc hbar⟩
   -- the homes
   have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by

@@ -81,6 +81,39 @@ theorem rowSat_callBack {runtime : Runtime W} {sig} {row : AbiRow} {s s' : State
     exact ⟨hheap.1 fun _ => xs, hheap.2.2⟩
 
 
+/-- The roots of the caller's own frame at the op after the call: its StackMap row, on SP. -/
+def ownRoots (arch : MachEv.Arch) (prog : MachEv.Prog) (s : State W) : List Loc :=
+  ((prog.stackRoots s.func (s.m.pc + 1)).getD []).map (FLoc.at (s.m.regs arch.spReg))
+
+/-- They are the machine's roots of a call with no pending caller that writes every `ctx` field. -/
+theorem machRoots_own {s : State W} :
+    machRoots arch abi prog { s with frames := [] } (s.m.pc + 1) 0 (fun _ => true) = ownRoots arch prog s := by
+  rw [machRoots_frames_nil rfl]
+  simp [ownRoots]
+
+theorem mem_machRoots_of_own {s : State W} {l : Loc} (h : l ∈ ownRoots arch prog s) {liveX : Nat}
+    {written : CtxField → Bool} : l ∈ machRoots arch abi prog s (s.m.pc + 1) liveX written := by
+  unfold machRoots
+  exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ h))
+
+/-- **What a call does to the roots of the caller's own frame**, whether its row collects or not: they move with their
+values, equal words to equal words, and a CSR that is no root of the machine keeps its word. -/
+structure RootsMove (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog) (row : AbiRow) (s s' : State W) :
+    Prop where
+  csrs : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites →
+    s'.m.regs r = s.m.regs r
+  repr : ∀ l ∈ ownRoots arch prog s, ∀ v, FullRepr (heapView arch prog s) (s.read l) v →
+    FullRepr (heapView arch prog s') (s'.read l) v
+  move : ∃ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) ∧ ∀ l ∈ ownRoots arch prog s,
+    (s.read l &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView arch prog s) (s.read l) v) → s'.read l = g (s.read l)
+
+/-- A row that collects moves them as it moves every root. -/
+theorem CallBack.rootsMove {row : AbiRow} {s s' : State W} (cb : CallBack arch abi prog row s s')
+    (hc : row.collects = true) : RootsMove arch abi prog row s s' := by
+  have hh := cb.heap
+  simp only [hc, ↓reduceIte] at hh
+  obtain ⟨g, g0, gm⟩ := cb.move hc
+  exact ⟨hh.2, fun l hl => hh.1.1 l (mem_machRoots_of_own hl), g, g0, fun l hl => gm l (mem_machRoots_of_own hl)⟩
 
 /-- The first return of a run to the op after `s`'s, in `s`'s function and frames. -/
 def BackAt (s s' : State W) : Prop :=
