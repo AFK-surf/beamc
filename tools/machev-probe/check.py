@@ -334,8 +334,9 @@ def outside_row(mfa, entered):
     """Why the x registers of an applyMfa call are not the row's roots, None when they are. `mfa`: what it was asked
     to call; `entered`: the symbol of the word it returned."""
     if mfa in ("erlang:apply/2", "erlang:apply/3"):
-        # unwrapped by the resolver (C22's predicate): it writes the target's arguments into x0.., and the row has no
-        # successor there (APPLY-VIA-CALLFUN-MACH)
+        # unwrapped by the resolver (C22's predicate): it writes the target's arguments into x0... The packed row has no
+        # successor there (`resolveMfa`); `rt.ApplyMfa`'s says what it answers and counts them all written
+        # (`resolveUnwrapped`), which no check reads yet (APPLY-ERLANG-STUB)
         return "apply-unwrap"
     if (entered or "").split(" in section")[0] == "beamx.error_5fhandler.undefined_5ffunction" and mfa != "error_handler:undefined_function/3":
         # The packed call entered `error_handler:undefined_function/3` (C25's `c25-undefined-function`: the target's
@@ -818,10 +819,10 @@ def xextra_check(e, stats, add_fail, buf_roots=0, apply_unwrap=False):
     arity past x15 a collection may relocate those words (Relocated), so the frame is not compared
     (counted `c22-buffer-rooted`); the probe reads only the buffer's digest, so the words past the roots
     are compared word by word by C25 (`xx_check`). Undecided without
-    the layout or an unreadable buffer. An applyMfaPacked call whose packed key is
-    `erlang:apply/2,3` (`apply_unwrap`): the resolver unwraps it and writes the target's arguments,
-    x_extra included; the row has no successor there (MachEv.lean `resolveMfa`, APPLY-VIA-CALLFUN-MACH),
-    so only its pin is checked (`c22-apply-unwrap-row-not-covered`, as C17's
+    the layout or an unreadable buffer. A call of `erlang:apply/2,3`
+    (`apply_unwrap`): the resolver unwraps it and writes the target's arguments, x_extra included. The
+    packed row has no successor there (MachEv.lean `resolveMfa`), `rt.ApplyMfa`'s counts every word
+    written (`bufWrites`), so only its pin is checked (`c22-apply-unwrap-row-not-covered`, as C17's
     `c17-export-apply-row-not-covered`)."""
     a, b = (e.get("pre") or {}).get("xextra"), (e.get("post") or {}).get("xextra")
     if not a or not b or a.get("stack_lo") is None or a.get("buf") is None or b.get("buf") is None:

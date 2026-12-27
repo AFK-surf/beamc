@@ -14,7 +14,7 @@ import BeamcProofs.RouteB.E2.T14MakeFunCall
   (`GuardPreRun.barrier_next`); the source runs to the paired `TailCallApply` or `CallApply` and is not stuck there, so
   it reads its operands, and the words represent them (`BifVals.bar_pair`);
 * **the arity** (`arity_at`): C argument 3 is the count the producer read before the call. It is neither 2 nor 3, so the
-  call is no `erlang:apply/2,3`, which the row has no meaning for.
+  call is no `erlang:apply/2,3`, whose domain asks for the argument values too (`RowSem.pre`).
 
 The consumer is `StepsOwed`'s `RtOps.rtPre_of`, at an `ApplyMfa` call.
 -/
