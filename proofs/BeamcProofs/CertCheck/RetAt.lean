@@ -260,7 +260,7 @@ theorem endOp_at (hpc : TgtPc X W pin ci σt y) (hc : W.C ci y.2.2.1.step.val = 
     seen X W ci σt y = σt ∧ σt.m.regs c.pB.ri.ctx.val = pin.ctx ∧
       σt.m.regs c.pB.ri.sp.val = pin.sp + c.sp.bv :=
   plainOp_at hpc hc fun h => by
-    rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> rcases hop with h1 | ⟨_, h1⟩ <;> cases h1.symm.trans h
+    rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> rcases hop with h1 | ⟨_, h1⟩ <;> cases h1.symm.trans h
 
 /-- **The words of an end's register locations hold the machine's registers**, in the end checks' valuation `ρ`;
 `sp` is the stack offset the words were read at. -/

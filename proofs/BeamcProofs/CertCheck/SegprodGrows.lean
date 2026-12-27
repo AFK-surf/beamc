@@ -1069,47 +1069,66 @@ theorem one_op_grows_CallRt_Raise {p p' : mach_verify.segprod.Prod} {mf : BeamcC
   simp only at h
   grows_auto4
 
-/-- **`apply_words`** (a dynamic apply's module, function and x registers) only grows the arena. -/
-theorem apply_words_grows {p : mach_verify.segprod.Prod} {ar ar' : XA} {n : U32} {s : I64}
+/-- **`apply_words`** (a dynamic apply's module/fun and x registers) only grows the arena. -/
+theorem apply_words_grows {p : mach_verify.segprod.Prod} {ar ar' : XA} {lead : Usize} {n : U32} {s : I64}
     {r : core.result.Result (alloc.vec.Vec U32) U16}
-    (h : mach_verify.segprod.apply_words p ar n s = ok (r, ar')) : Grows ar ar' := by
+    (h : mach_verify.segprod.apply_words p ar lead n s = ok (r, ar')) : Grows ar ar' := by
   unfold mach_verify.segprod.apply_words at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨_, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨_, ar2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar2, _⟩, h12, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨_, ar3⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  have g := (reg_grows h1).trans ((reg_grows h2).trans (xreg_words_grows h3))
-  split at h <;>
-    (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-     have e := Result.ok_injective h
-     simp only [Prod.mk.injEq] at e
-     obtain ⟨-, rfl⟩ := e
-     exact g)
+  split at h12
+  · obtain ⟨_, -, h12⟩ := (bind_eq_ok _ _ _).mp h12
+    obtain ⟨⟨_, ar3⟩, h2, h12⟩ := (bind_eq_ok _ _ _).mp h12
+    try dsimp only at h12
+    obtain ⟨_, -, h12⟩ := (bind_eq_ok _ _ _).mp h12
+    have e12 := Result.ok_injective h12
+    simp only [Prod.mk.injEq] at e12
+    obtain ⟨rfl, -⟩ := e12
+    obtain ⟨⟨_, ar4⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have g := (reg_grows h1).trans ((reg_grows h2).trans (xreg_words_grows h3))
+    split at h <;>
+      (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+       have e := Result.ok_injective h
+       simp only [Prod.mk.injEq] at e
+       obtain ⟨-, rfl⟩ := e
+       exact g)
+  · have e12 := Result.ok_injective h12
+    simp only [Prod.mk.injEq] at e12
+    obtain ⟨rfl, -⟩ := e12
+    obtain ⟨⟨_, ar4⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have g := (reg_grows h1).trans (xreg_words_grows h3)
+    split at h <;>
+      (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+       have e := Result.ok_injective h
+       simp only [Prod.mk.injEq] at e
+       obtain ⟨-, rfl⟩ := e
+       exact g)
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_call`** (`CallRt ApplyMfa` before a `CallInd`) only grows the arena. -/
+/-- **`apply_call`** (`CallRt ApplyMfa`/`ApplyFun` before a `CallInd`) only grows the arena. -/
 theorem apply_mfa_call_grows {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64}
+    {ar ar' : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok (r, p', ar')) : Grows ar ar' := by
-  unfold mach_verify.segprod.apply_mfa_call at h
+    (h : mach_verify.segprod.apply_call p mf ar pos s op lead = ok (r, p', ar')) : Grows ar ar' := by
+  unfold mach_verify.segprod.apply_call at h
   grows_auto4
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) only grows the arena. -/
+/-- **`apply_tail`** (`CallRt ApplyMfa`/`ApplyFun` before a tail jump) only grows the arena. -/
 theorem apply_mfa_tail_grows {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) :
+    (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (r, p', ar', first', prev')) :
     Grows ar ar' := by
-  unfold mach_verify.segprod.apply_mfa_tail at h
+  unfold mach_verify.segprod.apply_tail at h
   grows_auto4
 
 theorem one_op_grows_CallRt_ApplyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -1120,6 +1139,15 @@ theorem one_op_grows_CallRt_ApplyMfa {p p' : mach_verify.segprod.Prod} {mf : Bea
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyMfa x1) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
   exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_grows h.2) fun h => apply_mfa_call_grows h.2.1
+
+theorem one_op_grows_CallRt_ApplyFun {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {x1}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyFun x1) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
+  exact (one_op_applyFun h).1.elim (fun h => apply_mfa_tail_grows h.2) fun h => apply_mfa_call_grows h.2.1
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_grows_CallRt_Send {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -1278,18 +1306,6 @@ theorem one_op_grows_CallRt_BifCmp {p p' : mach_verify.segprod.Prod} {mf : Beamc
       simp only [Prod.mk.injEq] at e
       obtain ⟨-, -, rfl, -⟩ := e
       exact Grows.refl _
-
-set_option maxHeartbeats 1000000 in
-theorem one_op_grows_CallRt_ApplyFun {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
-    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
-    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
-    {r : core.result.Result mach_verify.segprod.Op U16} {x1}
-    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyFun x1) pos sp start onPath first prev sub =
-      ok (r, p', ar', sp', onPath', first', prev', sub')) : Grows ar ar' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  grows_auto4
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_grows_CallRt_MakeFun {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
