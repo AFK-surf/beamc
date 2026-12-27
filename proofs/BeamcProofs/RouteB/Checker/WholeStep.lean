@@ -344,7 +344,10 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       S.thunk r.abs S.shared S.trace S.keep S.exc0 (fun g ops h => S.lp g (S.all g ops h))
       (fun g ops h => S.below g (S.all g ops h)) hg G.table G.segs
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) G.call G.room hop stubB trav ep hI (G.grow i)
-      br hs.1.1.1 hp hx hk hs.2.1 S.ret.nr hs.2.2 hs.1.2.2.2.2 G.edge.heap (by rw [(S.shared g hg).1]; exact M.al8)
+      br hs.1.1.1 hp hx hk hs.2.1 S.ret.nr hs.2.2 hs.1.2.2.2.2
+      (fun h => G.edge.heap (by rwa [show BeamcCore.CertCheck.ssa_sym.sym.NONE = BeamcCore.Opt.ssa_sym.sym.NONE by
+        rw [BeamcCore.CertCheck.ssa_sym.sym.NONE, BeamcCore.Opt.ssa_sym.sym.NONE]]))
+      (by rw [(S.shared g hg).1]; exact M.al8)
       (A.arith hk) (A.out hk) (fun _ h => r.opens h _ _)
 
 /-- **`StepL` at `StackR`.** -/
