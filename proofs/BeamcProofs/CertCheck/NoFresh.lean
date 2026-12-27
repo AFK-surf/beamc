@@ -77,7 +77,7 @@ theorem pair_results_loop_allVal {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
           obtain ⟨-, hnode, -⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hval
           have hv' : AllVal a2 v2.val := by
             cases hov : a2.overflow with
-            | true => exact .inl rfl
+            | true => exact .inl hov
             | false =>
               rcases hnode with ho | hval_nd
               · rw [hov] at ho; cases ho
@@ -141,12 +141,11 @@ theorem pair_results_allVal_or_map {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : B
         · ok_inj h; subst h
           exact ⟨grows_refl ar, fun vs' hv => .inl (.inr fun t ht => by
             simp at hv; subst hv; simp [alloc.vec.Vec.new] at ht)⟩
-        · have hlF : left = false := by cases left <;> simp_all
+        · have hlF : left = false := by
+            cases left with
+            | true => exact absurd rfl hl
+            | false => rfl
           subst hlF
-          change (ite _ _ _) = _ at h
-          rw [ite_eq_iff] at h
-          rcases h with ⟨-, h⟩ | ⟨-, h⟩
-          · simp at h
           peel_bind h as defs
           peel_bind h as b2 with hb2
           peel_bind h as ⟨ar0, vs0⟩ with hf
@@ -445,7 +444,7 @@ theorem row_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.op
     (runs : fr0 ≠ ssa_sym.sym.NONE → k.val ≤ fr0.val)
     (h : certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w'))
     (hp : PairedKey f pc px ps) : PairedKey f pc px ps' := by
-  obtain ⟨hh, ⟨c1, c2⟩ | ⟨c1, c2⟩⟩ := BeamcProofs.CertCheck.CutWalk.src_row_pair h
+  obtain ⟨hh, ⟨c1, c2⟩ | ⟨c1, c2⟩⟩ := BeamcProofs.SsaSym.Ext.src_row_pair h
   · exact hp.keep (congrArg (·.1.1.1) hh) c1 c2
   obtain ⟨blk, ins, uses, argsv, ara, hbk, hins, -, -, -, -, -, s3, arb, -, -, hbn⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier h (fun e => by rw [e] at c1; omega)
@@ -484,7 +483,7 @@ theorem taken_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.
     (h : certcheck_mach.path_check.src_row ar f px ps b k true w = ok (.Left t a, ar', ps', w'))
     (hp : PairedKey f pc px ps) : PairedKey f pc px ps' := by
   obtain ⟨blk, ins, uses, argsv, ara, hbk, hins, -, -, -, -, -, s3, arb, -, -, tk, -⟩ :=
-    BeamcProofs.CertCheck.CutWalk.src_row_taken h
+    BeamcProofs.SsaSym.Ext.src_row_taken h
   obtain ⟨blt, hbk'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbk
   have eblk : blk = sb := Option.some.inj (by rw [← h2, ← hb, List.getElem?_eq_getElem blt, ← hbk'])
   subst eblk
@@ -534,11 +533,12 @@ theorem rows_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.o
   induction ch with
   | refl => exact ⟨hss, fun _ _ h1 h2 => by omega, hp⟩
   | @tail u v _ hs ih =>
-    obtain ⟨ihs, ihn, ihp⟩ := ih (by intro e; simp)
     obtain ⟨ar, ps, w, k, left⟩ := u
     obtain ⟨hklt, hl, takes, r, ar1, ps1, w1, left1, st1, k1, htk, hrow, hleft, hst, hk1, rfl⟩ :=
       BeamcProofs.CertCheck.CutWalk.blk_cont hs
     subst hl
+    obtain ⟨ihs, ihn, ihp⟩ := ih (by intro e; simp)
+    simp only at ihs ihn ihp nb ⊢
     have kv : k1.val = k.val + 1 := BeamcProofs.CertCheck.RegRoles.add1 hk1
     have sv : st1.val = ps1.step.val + 1 := BeamcProofs.CertCheck.CutWalk.succ32 hst
     have hklt' : k.val < sb.instrs.val.length := by omega
@@ -549,12 +549,12 @@ theorem rows_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.o
     cases r with
     | Next =>
       cases takes with
-      | true => exact absurd hrow BeamcProofs.CertCheck.CutWalk.src_row_taken_ne_next
+      | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
       | false =>
         simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
         subst hleft
         have ks : ps1.step.val = ps.step.val :=
-          congrArg (·.2.val) (BeamcProofs.CertCheck.CutWalk.src_row_pair hrow).1
+          congrArg (·.2.val) (BeamcProofs.SsaSym.Ext.src_row_pair hrow).1
         refine ⟨by simp only; omega, fun _ j h1 h2 hj => ?_, ?_⟩
         · by_cases hjk : j = k.val
           · have := htk.mpr ⟨hj.1, by rw [hj.2, hjk]⟩
@@ -563,7 +563,7 @@ theorem rows_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.o
         · exact (row_pairedKey cS h1 h2 h3 h4 hbu ihs hklt' runs hrow ihp).keep rfl rfl rfl
     | Left t a =>
       cases takes with
-      | false => exact absurd hrow BeamcProofs.CertCheck.CutWalk.src_row_not_left
+      | false => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_not_left
       | true =>
         simp only [certcheck_mach.path_check.row_left, Result.ok.injEq] at hleft
         subst hleft
