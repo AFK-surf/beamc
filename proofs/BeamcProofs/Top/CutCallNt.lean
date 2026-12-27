@@ -5,10 +5,10 @@ import BeamcProofs.Top.CutProg
 /-!
 # The call checks of an accepted program (CALL-PROP-CHECK, P4)
 
-`CallChecks.stackOk_of` asks three things of the whole program: the set `NT` of functions that raise nothing is closed
-(`nt`), a call of a compiled function has its check or goes to a function of `NT` (`site`), and every `CallInd` is a
-packed resolver's (`ind`). `callNt_of` has them of `CutProg.wprog` of an accepted `check_program_cut`, with no premise
-but `exists_data`'s:
+`CallChecks.stackOk_run` asks three things of the whole program: the set `NT` of functions that raise nothing is closed
+(`nt`), a call of a compiled function has its check or goes to a function of `NT` (`site`), and every `CallInd` has its
+check (`ind`: `ind_checked`; the `CallInd` is a resolver's). `callNt_of` has them of `CutProg.wprog` of an accepted
+`check_program_cut`, with no premise but `exists_data`'s:
 
 * `NT` is the bits `cut_calls` computed (`CutCallProp.CallProp`);
 * a check is one the producer folds (`RetSiteOf.CheckAt`), at the op after the call (`CkOf`), what
@@ -26,6 +26,7 @@ open BeamcProofs.CertCheck.CutWalk (SegCalls)
 open BeamcProofs.CertCheck.StructProg (ProgStruct ProgIn)
 open BeamcProofs.RouteB.Checker.CallChecks (NtSet OfResolver)
 open BeamcProofs.RouteB.Checker.CheckFollows
+open BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.NtOfCallProp
 open BeamcProofs.RouteB.Checker.RetSiteOf (CheckAt)
@@ -82,13 +83,15 @@ theorem thunk_bifDirect {f : U32} (h : mach_verify.segprod.THUNK_CALL_BIF_DIRECT
   rw [e]
   rfl
 
-/-- **An accepted check after a call is one the producer folds.** -/
+/-- **An accepted check after a call is one the producer folds.**
+`up`: a call the frame is up at; `exc`: `v` is the call's exception. -/
 theorem checkAt_of (st : ProgStruct low mach') (A : ProgData low mach' certs sigs E p t D W)
     (C : CallProp low .LinuxX86_64 mach' nt cret) {g : Nat} {lf : BeamcCore.Mach.lower_rt.LowFunction}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : alloc.vec.Vec Usize} {q : Usize} {v : U64}
     (hlf : low.functions.val[g]? = some lf) (hmf : mach'.functions.val[g]? = some mf)
     (hl : mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels)
-    (exc : ∀ p' : mach_verify.segprod.Prod, mach_verify.segprod.call_exc_value p' mf q v = ok true)
+    (exc : ∀ p' : mach_verify.segprod.Prod, (∀ r n, mf.ops.val[q.val]? = some (.CallInd r n) → p'.last_callind = q) →
+      mach_verify.segprod.call_exc_value p' mf q v = ok true)
     (h : mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) (alloc.vec.Vec.deref labels)
       (alloc.vec.Vec.len lf.ssa.blocks) cret mf.frame_size v q = ok true) :
     (W g).mf = mf ∧ ∃ l, CheckAt (W g).p0 (W g).mf q l := by
@@ -128,7 +131,7 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
     cases ho'
     have := (thunk_bifDirect hb).1
     omega
-  · obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab (fun _ => excValue_call hop hv) h1
+  · obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab (fun _ _ => excValue_call hop hv) h1
     refine ⟨?_, em, q, l, rfl, hck⟩
     unfold mach_verify.segprod.exc_value at hv
     dsimp only at hv
@@ -142,8 +145,41 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
     have := (thunk_bifDirect hb).1
     omega
 
-/-- **`CallChecks.stackOk_of`'s premises `nt`, `site` and `ind`** of the whole program of an accepted
-`check_program_cut`. -/
+/-- **A `CallInd` has the producer's check**, against the non-value. -/
+theorem ind_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
+      ok (k, opt_verify.VALID)) (A : ProgData low mach' certs sigs E p t D W)
+    (C : CallProp low .LinuxX86_64 mach' nt cret) {g : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (hmf : mach'.functions.val[g]? = some mf) {j : Nat} {r : U8} {n : U32}
+    (hop : mf.ops.val[j]? = some (.CallInd r n)) :
+    (W g).mf = mf ∧ ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
+  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
+  obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
+  obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
+  obtain ⟨v, hv, h1⟩ := indirect_inv hq (by rw [deref_val]; exact hop) (.inl ⟨r, n, rfl⟩)
+  obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab
+    (fun _ last => excValue_ind hop hv (last r n hop)) h1
+  exact ⟨em, q, l, rfl, hck⟩
+
+/-- **A dynamic apply's resolver has the producer's check**, where a `CallInd` follows (`up`). -/
+theorem applyMfa_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
+      ok (k, opt_verify.VALID)) (A : ProgData low mach' certs sigs E p t D W)
+    (C : CallProp low .LinuxX86_64 mach' nt cret) {g : Nat} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (hmf : mach'.functions.val[g]? = some mf) {j : Nat} {n : U32} (hop : mf.ops.val[j]? = some (.CallRt .ApplyMfa n))
+    (up : ∃ (j : Nat) (op : beamc_core.mach.MachOp), mf.ops.val[j]? = some op ∧ FrameScan.UpOp op) :
+    (W g).mf = mf ∧ ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
+  obtain ⟨lf, mf', labels, hlf, hmf', hlab, hall⟩ := C.checked g (List.getElem?_eq_some_iff.mp hmf).1
+  obtain rfl : mf = mf' := Option.some.inj (hmf.symm.trans hmf')
+  obtain ⟨q, rfl, hq⟩ := hall j (List.getElem?_eq_some_iff.mp hop).1
+  obtain ⟨v, hv, h1⟩ := indirect_inv hq (by rw [deref_val]; exact hop) (.inr ⟨n, rfl⟩)
+  obtain rfl : (0#u64 : U64) = v := by
+    unfold mach_verify.segprod.exc_value at hv
+    exact Option.some.inj (Result.ok_injective hv)
+  obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab
+    (fun _ _ => ResolverOp.exc_resolver hop (.inr ⟨n, rfl⟩)) h1
+  exact ⟨em, q, l, rfl, hck⟩
+
+/-- **`CallChecks.stackOk_run`'s premises `nt` and `site`, and `OfResolver` at every `CallInd`**, of the whole program
+of an accepted `check_program_cut`. -/
 theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
       ok (k, opt_verify.VALID)) (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W) :
     ∃ NT : Nat → Prop, NtSet (wprog E p t mach'.functions.val.length D W rd) NT ∧
@@ -166,13 +202,19 @@ theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
   · refine site_of (Ck := CkOf W) C (codeOf L) (fun f hf => ?_) fun g lf mf labels q f n v hlf hmf hl ho hv hc => ?_
     · rw [thunk, (thunk_bifDirect hf).2]
       exact Option.some_ne_none _
-    · obtain ⟨-, l, hck⟩ := checkAt_of st A C hlf hmf hl (fun _ => excValue_call ho hv) hc
+    · obtain ⟨-, l, hck⟩ := checkAt_of st A C hlf hmf hl (fun _ _ => excValue_call ho hv) hc
       exact ⟨q, l, rfl, hck⟩
   · obtain ⟨mf, hmf, ho⟩ := codeOf L g pc _ hop
-    obtain ⟨hr, j, rfl, R, f, n, o0, hf⟩ := st.callInd (progIn_of L) g mf.ops.val pc r sf (ops_of L hmf) ho
-    obtain ⟨hth, em, q, l, rfl, hb, o2, imm, v, o1, -⟩ := resolver_checked h A C hmf o0 hf
+    obtain ⟨hr, j, rfl, R⟩ := st.callInd (progIn_of L) g mf.ops.val pc r sf (ops_of L hmf) ho
+    obtain ⟨op, o0, hres, em, q, l, rfl, hb, o2, -⟩ : ∃ op, mf.ops.val[j]? = some op ∧
+        BeamcProofs.RouteB.E2.ResOp op ∧ (W g).mf = mf ∧
+        ∃ (q : Usize) (l : U32), q.val = j ∧ CheckAt (W g).p0 (W g).mf q l := by
+      rcases R.call with ⟨f, n, o0, hf⟩ | ⟨n, o0⟩
+      · obtain ⟨hth, K⟩ := resolver_checked h A C hmf o0 hf
+        exact ⟨_, o0, .inl ⟨f, n, hth, rfl⟩, K⟩
+      · exact ⟨_, o0, .inr ⟨n, rfl⟩, applyMfa_checked h A C hmf o0 ⟨_, _, ho, .inr ⟨r, sf, rfl⟩⟩⟩
     have hc : (W g).p0.ri.cret = 0#u8 := UScalar.eq_of_val_eq ((A.cret g).trans rfl)
-    refine ⟨q, f, n, rfl, hth, ?_, ?_⟩
+    refine ⟨q, op, rfl, hres, ?_, ?_⟩
     · show E.prog.opAt g q.val = _
       simp [MachEv.Prog.opAt, ops_of L hmf, o0]
     · refine resolver_call_of (n := sf) (l := l) hb ?_ o2 ?_

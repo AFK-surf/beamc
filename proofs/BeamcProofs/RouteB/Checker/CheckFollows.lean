@@ -92,12 +92,21 @@ theorem propAt_lt {ops : Slice beamc_core.mach.MachOp} {labels : Slice Usize} {n
     have : ¬ labels.val.length ≤ i.val := by first | simpa [Slice.len] using hge | scalar_tac
     omega
 
+/-- `excValue_call` at a `CallInd`, where it is the last one the producer went over. -/
+theorem excValue_ind {q : Usize} {r : U8} {n : U32} {v : U64} (hop : mf.ops.val[q.val]? = some (.CallInd r n))
+    (h : mach_verify.segprod.exc_value (.CallInd r n) = ok (some v)) (last : p.last_callind = q) :
+    mach_verify.segprod.call_exc_value p mf q v = ok true := by
+  unfold mach_verify.segprod.exc_value at h
+  have e1 := Option.some.inj (Result.ok_injective h)
+  unfold mach_verify.segprod.call_exc_value
+  rw [index_of hop]
+  simp [← e1, last]
+
 /-- **An accepted `check_follows` after a call is the producer's check**: the
-block passes `prop_block`, and the `CmpRI` and the `Jcc` are right after the call, for the value the producer takes as
-the call's exception (`exc`). The producer's register roles (`cret`), cuts (`cut`), label table (`pos`, `LabelTables.labelPos_of`)
-and frame (`fr`) are the check's. -/
+block passes `prop_block`, and the `CmpRI` and the `Jcc` are right after the call, for the value `v`. The producer's
+register roles (`cret`), cuts (`cut`), label table (`pos`, `LabelTables.labelPos_of`) and frame (`fr`) are the check's.
+-/
 theorem check_of_follows {labels : Slice Usize} {nb : Usize} {frame : U32} {q : Usize} {v : U64}
-    (exc : ∀ p' : mach_verify.segprod.Prod, mach_verify.segprod.call_exc_value p' mf q v = ok true)
     (h : mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) labels nb p.ri.cret frame v q = ok true)
     (small : labels.val.length ≤ opt_verify.seg.NONE.val)
     (cut : ∀ l : U32, nb.val ≤ l.val → mach_verify.segprod.cut_of p l = ok opt_verify.seg.NONE)
@@ -105,8 +114,7 @@ theorem check_of_follows {labels : Slice Usize} {nb : Usize} {frame : U32} {q : 
     (fr : p.frame = if frame = 0#u32 then none else some frame) :
     ∃ l, mach_verify.segprod.prop_block p mf l = ok true ∧ mf.ops.val[q.val + 2]? = some (.Jcc .Eq l) ∧
       ∃ imm : I32, mf.ops.val[q.val + 1]? = some (.CmpRI p.ri.cret imm) ∧
-        (∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok v) ∧
-        ∀ p' : mach_verify.segprod.Prod, mach_verify.segprod.call_exc_value p' mf q v = ok true := by
+        ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok v := by
   obtain ⟨op1, op2, l, h1, h2, h3, h4, h5⟩ := checkFollows_inv h
   rw [deref_val] at h1 h2
   have hl : l ≠ opt_verify.seg.NONE := by
@@ -115,7 +123,7 @@ theorem check_of_follows {labels : Slice Usize} {nb : Usize} {frame : U32} {q : 
     omega
   obtain ⟨imm, rfl, hi⟩ := isCmp_inv h3
   rw [eqTarget_inv h4 hl] at h2
-  exact ⟨l, propBlock_of_propAt h5 cut (fun x hx _ => pos l x hx) fr, h2, imm, h1, hi, exc⟩
+  exact ⟨l, propBlock_of_propAt h5 cut (fun x hx _ => pos l x hx) fr, h2, imm, h1, hi⟩
 
 /-- **What the producer takes a primitive's call by** (`exc_folds`): the check right after it, against `k`, to the
 propagation block. -/

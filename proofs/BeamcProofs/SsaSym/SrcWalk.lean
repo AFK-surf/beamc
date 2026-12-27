@@ -4049,6 +4049,10 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
     cases exc with
     | none => exact absurd rfl (ne [dst])
     | some e => exact absurd rfl (nx dst e)
+  case CallApply dst md fn xs exc =>
+    cases exc with
+    | none => exact absurd rfl (ne [dst])
+    | some e => exact absurd rfl nu
   case Send dst dest msg reds => exact absurd rfl (ne [dst])
   case MakeFun dst callee free => exact absurd rfl (ne [dst])
   all_goals first | exact .inl rfl | exact .inr rfl | exact absurd rfl nu
@@ -5429,6 +5433,7 @@ theorem recipe_effectExit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List N
       simp only [recipe, Recipe.effectExit.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨m, fn, xs, rfl⟩
+  case CallApply d' m fn xs o => cases o <;> simp [recipe, extRecipe, baseRecipe] at h
   all_goals first
     | (simp [recipe] at h; done)
     | (simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all)

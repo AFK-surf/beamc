@@ -17,7 +17,8 @@ the traversal is defined with `E`, so `E` cannot be read off it. From the produc
   `Jmp` to the cut, and when only absorbed ops lay between the last boundary and the `Label`;
 * the tail resolver's three steps each move the machine. The non-tail resolver pushes its `Barrier` only: the producer
   goes over its `CmpRI`, `Jcc` and `CallInd` without a step (BIFCMP-ROW-TRUSTED (a), #2108), so past the window
-  (`AfterWindow`) no step of it is left. Every other call pushes one step.
+  (`AfterWindow`) no step of it is left. Where its `CallInd` entered an export, the callee's path starts there
+  (`PastWindow` is false). Every other call pushes one step.
 
 The entry of a callee and the boot start a path: nothing arrives there. The unwinding relation has no empty steps.
 -/
@@ -42,12 +43,17 @@ def Leads (P : WProg World) (st : Nat → MachEv.State World) (len : Option Nat)
   ¬ InProp P st k ∧ ∃ i, k ≤ i ∧ BeamcProofs.Top.InLen len i ∧ (∀ m, k < m → m ≤ i → ¬ B P st m) ∧
     ¬ InStub P st i ∧ ¬ InWindow P st i ∧ LeadOp P (st i)
 
+/-- **A resolver's call is done at `k`, and its `CallInd` entered no callee**: the frames at `k` are no deeper than at
+one of the four positions before it, which are the resolver's ops. -/
+def PastWindow (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
+  AfterWindow P st k ∧ ∃ i, i < k ∧ k ≤ i + 4 ∧ (st k).frames.length ≤ (st i).frames.length
+
 /-- **The machine came to `k` by a walk step that is not the arriving path's `End Edge`**: back from a stub, a
 resolver's call done, or past an op the producer pushed a step for, other than a `Jmp` (its step to a cut is the
 `End Edge`), a tail jump or a call that entered its callee; or a callee returned, also by the `TailJmpInd` of its tail
 resolver, whose call pushed its steps at the resolver (P4). -/
 def Arrived (P : WProg World) (st : Nat → MachEv.State World) (k : Nat) : Prop :=
-  StubBack P st k ∨ AfterWindow P st k ∨ (∃ i, k = i + 1 ∧ Produced P (st i) ∧
+  StubBack P st k ∨ PastWindow P st k ∨ (∃ i, k = i + 1 ∧ Produced P (st i) ∧
     (∀ l, opOf P (st i) ≠ some (.Jmp l)) ∧ (∀ g, opOf P (st i) ≠ some (.TailJmpFunc g)) ∧
     (∀ r, opOf P (st i) ≠ some (.TailJmpInd r)) ∧ (st (i + 1)).frames.length ≤ (st i).frames.length) ∨
   ∃ i, k = i + 1 ∧ AtEnd P (st i) ∧ (st (i + 1)).frames.length < (st i).frames.length
@@ -79,7 +85,7 @@ theorem cutB {P : WProg World} {st : Nat → MachEv.State World} {len : Option N
 theorem arr_zero (P : WProg World) (st : Nat → MachEv.State World) : arr P st 0 = 0 := by
   unfold arr
   rw [if_neg]
-  rintro ⟨-, -, ⟨i, _, h, -⟩ | ⟨i, -, h | ⟨h, -⟩⟩ | ⟨i, h, -⟩ | ⟨i, h, -⟩⟩ <;> omega
+  rintro ⟨-, -, ⟨i, _, h, -⟩ | ⟨-, i, h, -⟩ | ⟨i, h, -⟩ | ⟨i, h, -⟩⟩ <;> omega
 
 /-- `Followed.cut0`, for a run that starts at a cut point (`MacroBounds.cut_zero`). -/
 theorem cut0 {P : WProg World} {st : Nat → MachEv.State World} (h : Cut P st 0) : CutAt P st (0, 0) :=
@@ -97,9 +103,10 @@ theorem E_prop {P : WProg World} {st : Nat → MachEv.State World} {len : Option
   unfold E
   omega
 
-/-- **Where a callee is entered nothing arrives**: the step pushed a frame, at no stub and past no resolver. -/
+/-- **Where a callee is entered nothing arrives**: the step pushed a frame, at no stub, and the run is past no resolver
+(`EmptyCall.cutAt_entered`), or past one whose `CallInd` entered the callee (`pastWindow_enter`). -/
 theorem arr_enter {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} (hs : ¬ StubBack P st (i + 1))
-    (hw : ¬ AfterWindow P st (i + 1)) (hf : (st i).frames.length < (st (i + 1)).frames.length) :
+    (hw : ¬ PastWindow P st (i + 1)) (hf : (st i).frames.length < (st (i + 1)).frames.length) :
     arr P st (i + 1) = 0 := by
   refine if_neg ?_
   rintro ⟨-, -, h | h | ⟨i', h, -, -, -, -, hle⟩ | ⟨i', h, -, hle⟩⟩
@@ -110,6 +117,14 @@ theorem arr_enter {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} 
   · obtain rfl : i' = i := by omega
     omega
 
+/-- **Where a resolver's `CallInd` entered an export the call is not done**: the frames are deeper than at each of its
+ops. -/
+theorem pastWindow_enter {P : WProg World} {st : Nat → MachEv.State World} {k : Nat}
+    (hf : ∀ i, i < k → k ≤ i + 4 → (st i).frames.length < (st k).frames.length) : ¬ PastWindow P st k := by
+  rintro ⟨-, i, h1, h2, h3⟩
+  have := hf i h1 h2
+  omega
+
 /-- **After a `Jmp` nothing is left of the arriving path**, but where the `Jmp` brings the run back from a stub. -/
 theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l : Aeneas.Std.U32}
     (hs : ¬ StubBack P st (i + 1)) (hw : ¬ AfterWindow P st (i + 1)) (hop : opOf P (st i) = some (.Jmp l)) :
@@ -117,7 +132,7 @@ theorem arr_jmp {P : WProg World} {st : Nat → MachEv.State World} {i : Nat} {l
   refine if_neg ?_
   rintro ⟨-, -, h | h | ⟨i', h, -, hj, -⟩ | ⟨i', h, ⟨op, ho, he⟩, -⟩⟩
   · exact hs h
-  · exact hw h
+  · exact hw h.1
   · obtain rfl : i' = i := by omega
     exact hj l hop
   · obtain rfl : i' = i := by omega
