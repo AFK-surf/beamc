@@ -1,0 +1,26 @@
+name: b3 dyn sample (tmp)
+on:
+  push:
+    branches: [tmp/b3-dyn]
+permissions:
+  contents: read
+jobs:
+  data:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with: {otp-version: '29.1.2', version-type: strict}
+      - run: |
+          rustup update stable && rustup default stable && rustc -V
+          mkdir out
+          for t in tests/fixtures/r10/r10 crates/beamc-driver/tests/fixtures/dyn_tail; do
+            cargo run -q -p beamc-bench --example cut_dump -- $t.beam > out/$(basename $t).dump
+          done
+          BEAMC_F0_REGEN=1 cargo test -p beamc-driver --test f0_compiled_data -- --test-threads=1 | tee out/regen.log
+          git status --short | tee out/status.txt; git diff > out/regen.diff
+          cp proofs/BeamcProofs/Top/R10/DynTailData.lean out/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: dyn, path: out}
