@@ -399,7 +399,7 @@ structure Went (R : WRun P abiReal) (g k k' : Nat) (cl : Call (P.W g).mf (P.W g)
       (R.T.st k').m.regs 0 = (R.T.st (i + 1)).m.regs 0 ∧ (R.T.st k').m.pc = cl.pos.val + 3 ∧
       ∃ n, opOf P (R.T.st k') = some (.FrameExit n)) ∨
     (∃ op imm args roots ws, cl.r = .Ok (.Step (.Barrier op imm args roots) ws)) ∧
-      (R.T.st k').m.regs 0 = ctxWord abiReal (R.T.st (i + 1)) (.xReg 0) ∧
+      k' = i + 4 ∧ (R.T.st k').m.regs 0 = ctxWord abiReal (R.T.st (i + 1)) (.xReg 0) ∧
       (R.T.st k').func = g ∧ (R.T.st k').m.pc = cl.pos.val + 3 + 1 ∧
       ∃ r n, (P.W g).mf.ops.val[cl.pos.val + 3]? = some (.CallInd r n)
 
@@ -462,15 +462,39 @@ theorem went_tail (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arc
   · show P.prog.opAt _ _ = _
     rw [K.func3, K.pc3, at_, o3]
 
+/-- **A resolver's call hands a barrier back**, or it is a tail call's. -/
+theorem resOp_answer {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sigs W.atoms} (hc : W.C ci j = some c)
+    (ne : NoErr (W.C ci)) (ho : BeamcProofs.RouteB.E2.ResOp c.op) :
+    (∃ op imm args roots ws, c.r = .Ok (.Step (.Barrier op imm args roots) ws)) ∨ TailRes W c := by
+  have ops : (∃ sym k, c.op = .CallRt sym k ∧ sym ≠ .Raise) ∨ (∃ n, c.op = .GrowStack n) ∨
+      ∃ f n, c.op = .CallFunc f n := by
+    rcases ho with ⟨f, n, -, h⟩ | ⟨n, h⟩
+    · exact .inr (.inr ⟨f, n, h⟩)
+    · exact .inl ⟨.ApplyMfa, n, h, by nofun⟩
+  rcases EventTgt.rt_answer hc ne ops with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
+  · have e := c.eq
+    rcases ho with ⟨f, n, -, h⟩ | ⟨n, h⟩
+    · rw [hr, h] at e
+      obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws rfl
+      exact .inl ⟨_, _, _, _, _, hr⟩
+    · rw [hr, h] at e
+      obtain ⟨-, -, -, -, args, roots, eq⟩ := one_op_applyMfa_step e
+      exact .inl ⟨_, _, _, _, _, hr.trans (congrArg core.result.Result.Ok eq)⟩
+  · exact .inr (EventTgt.tailRes_of hr ho)
+
+/-- **The macro step of a resolver that returned** (`Went`), tail call or not. `xr`: where the call is no tail call the
+resolver answered `beamc_xret`, so its `CallInd` comes straight back. -/
 theorem went (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun)
     {dep : Nat → Nat → Bool} (here : ∀ m, InLen R.T.len m → (R.T.st m).outcome = .running → RunHere P dep (R.T.st m))
     {k k' : Nat} (hlt : k < k') (hin : InLen R.T.len k') (hB : MacroBounds.B P R.T.st k')
     (nB : ∀ j, k < j → j < k' → ¬ MacroBounds.B P R.T.st j) (br : BranchRun P R.T.st k)
     (run : (R.T.st k).outcome = .running) {pin : EntryPin} {ci : Usize} {y : WState}
-    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (A : RtAt P g pin (R.T.st k) ci y cl) {f n : U32}
-    (hcop : cl.op = .CallFunc f n) (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f)
+    {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (A : RtAt P g pin (R.T.st k) ci y cl)
+    (ho : BeamcProofs.RouteB.E2.ResOp cl.op)
     (ret : ∀ i, k ≤ i → i < k' → R.T.st i = movePc (R.T.st k) cl.pos.val → AtResolver P (R.T.st i) →
-      (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0) : ∃ i, Went R g k k' cl i := by
+      (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0)
+    (xr : ∀ i, k' = i + 4 → Resolved P R.T.st i → R.T.st i = movePc (R.T.st k) cl.pos.val →
+      (R.T.st (i + 1)).m.regs P.arch.retReg = P.prog.xret) : ∃ i, Went R g k k' cl i := by
   have F := S.fn g hg
   have T := F.table
   have CL := cutLabels_of (S.facts g hg) F.entry
@@ -484,17 +508,15 @@ theorem went (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = A
     intro j
     simp [MachEv.Prog.opAt, T.code]
   have e := cl.eq
-  rcases EventTgt.rt_answer A.call ne (.inr (.inr ⟨f, n, hcop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
+  rcases resOp_answer A.call ne ho with ⟨op, imm, args, roots, ws, hr⟩ | hT
   · -- no tail call
-    rw [hr, hcop] at e
-    obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws rfl
-    obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, hrA, -⟩ :=
-      BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf e
+    rw [hr] at e
+    obtain ⟨-, -, hrA⟩ := barrier_of_resOp ho e
     have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf cl.pos = ok true :=
       resolver_call_at_congr (ok'.pb.2.trans (one_op_ext cl.eq).rest) hrA
     obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
     obtain ⟨i, K, rfl⟩ := span_resolver (τ := trajOf R) r.frames r.pc S.prod T S.shared hg S.thunk CL hlt hin hB nB br
-      fk ab hf hcop hres ret
+      fk ab ho hres ret
     have K : AtCheck P g R.T.st k i (i + 4) cl.sp cl.pos.val := K
     obtain ⟨m, e3, mr, mm, mp⟩ := check_run S hg fk (hin.le (by omega)) K o1 o2
     have f1 : (R.T.st (i + 1)).func = g := K.back.func.trans fk
@@ -503,10 +525,6 @@ theorem went (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = A
     -- the row's end
     obtain ⟨cal, hcal, hres'⟩ := K.res.1.1
     have next := S.prod.next _ hres'
-    have packed : AtPacked P (R.T.st i) := by
-      unfold AtPacked MachEv.AbiTable.calleeAt
-      rw [K.pos.2, K.pos.1, at_, cl.atOp, hcop]
-      simp [S.thunk f hf]
     have sat := (BeamcProofs.Sim.F0.step_call' hcal (R.T.step i (hin.le (by omega)))).2
     have hereI := here i (hin.le (by omega)) (by rw [K.here]; exact run)
     have run1 := (CallContract.rowSat_callBack sat next hereI.extra).running
@@ -522,21 +540,21 @@ theorem went (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = A
     rw [x86, e3] at e4
     have hx : m.regs (P.W g).p0.ri.cret.val = P.prog.xret := by
       rw [mr, S.prod.cret]
-      exact r.xret i (hin.le (by omega)) K.res packed
+      exact xr i rfl K.res K.here
     obtain ⟨PP, p4, r4⟩ := past_callXret mr mm here1.heap.sep here1.frames.ctxOut top
       (by rw [f1, mp, at_]; exact o3) hx S.xret e4
     have hop3 : opOf P (R.T.st (i + 3)) = some (.CallInd (P.W g).p0.ri.cret n1) := by
       show P.prog.opAt _ _ = _
       rw [f3, p3, at_, o3]
     refine ⟨i, K.lo, by omega, K.out, K.pass, K.res, K.op, K.here, fun q h1 h2 => ?_, fun _ _ h => ?_, fun h => ?_, PP,
-      .inr ⟨⟨_, _, _, _, _, hr⟩, r4, PP.func.trans f1, by rw [p4, mp], _, _, o3⟩⟩
+      .inr ⟨⟨_, _, _, _, _, hr⟩, rfl, r4, PP.func.trans f1, by rw [p4, mp], _, _, o3⟩⟩
     · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ h2) with h2 | rfl
       · exact K.mid q h1 h2
       · exact ⟨_, hop3, .inr (.inl ⟨_, _, rfl⟩)⟩
     · cases hop3.symm.trans h
     · omega
   · -- a tail call
-    exact went_tail S r x86 hg hlt hin hB nB br A (EventTgt.tailRes_of hr ho) ret
+    exact went_tail S r x86 hg hlt hin hB nB br A hT ret
 
 /-! ## The stack relation after the call -/
 
@@ -695,15 +713,15 @@ theorem resolver_pair {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
 
 /-- **After a resolver that is no tail call the walk reads the machine as it is.** -/
 theorem seen_step (T : TableOf P g) (hs : ci.val < (P.X g).segs.val.length) (sf : SegFwd (P.X g).segs.val[ci.val])
-    {y' : WState} {a : SymStep} (ST : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a cl) {f n : U32}
-    (hop : cl.op = .CallFunc f n) (hf : mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f) {op : U32}
+    {y' : WState} {a : SymStep} (ST : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a cl)
+    (ho : BeamcProofs.RouteB.E2.ResOp cl.op) {op : U32}
     {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
     {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : cl.r = .Ok (.Step (.Barrier op imm args roots) ws)) :
     seen (P.X g) (P.W g) ci σt y' = σt := by
   have I := T.inv ci hs
   have e := cl.eq
-  rw [hr, hop] at e
-  obtain ⟨_, _, _, _, _, -, -, -, -, hpA, -⟩ := BeamcProofs.RouteB.E2.one_op_applyMfaPacked_barrier hf e
+  rw [hr] at e
+  obtain ⟨hpA, -, -⟩ := barrier_of_resOp ho e
   obtain ⟨c', hc', -, -, first⟩ := ST.follows sf I (lastOf_of ST I (.inl (by rw [hpA])))
   unfold seen
   refine if_neg ?_
@@ -1101,7 +1119,14 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   -- the builtin returned
   have ret : ∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
       (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0 := fun i h1 h2 h3 h4 h5 => raised ⟨i, h1, h2, h3, h4, h5⟩
-  obtain ⟨j1, V⟩ := went S r x86 hg here hlt hin' hB nB br stack.1.1 A hcop hf ret
+  have ho : BeamcProofs.RouteB.E2.ResOp cl.op := .inl ⟨f, n, hf, hcop⟩
+  obtain ⟨j1, V⟩ := went S r x86 hg here hlt hin' hB nB br stack.1.1 A ho ret fun i hi rs hsi =>
+    r.xret i (hin'.le (by omega)) rs (by
+      unfold AtPacked
+      rw [hsi]
+      show P.tbl.calleeAt P.prog (R.T.st k.1).func cl.pos.val = _
+      rw [fk]
+      exact hcal)
   have hi1 : InLen R.T.len (j1 + 1) := hin'.le (by have := V.hi; omega)
   have hev : ev = R.T.ev j1 := by
     rcases id hop with ⟨h, -⟩ | ⟨-, -, -, -, -, -, h⟩
@@ -1124,8 +1149,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     exact back0.word
   have fE : (R.T.st k'.1).func = g := PP.func.trans (cb0.func.trans fk)
   have nf : ¬ AtFail P (R.T.st k'.1) := by
-    rcases V.shape with ⟨-, -, -, -, _, ho⟩ | ⟨-, hr, h1, h2, _, _, h3⟩
-    · exact noFail_op ho (by nofun)
+    rcases V.shape with ⟨-, -, -, -, _, hx⟩ | ⟨-, -, hr, h1, h2, _, _, h3⟩
+    · exact noFail_op hx (by nofun)
     · refine noFail_ind F.table h1 h2 h3 (h := heapView P.arch P.prog (R.T.st k'.1)) (v := v) ?_
       rw [e0, hr]
       exact hv
@@ -1144,7 +1169,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         resolver_pair R0 S hg G K H hcop hf al8 key1
       exact ⟨a, _, immB, xs, ro, ha, BS, resTy⟩)
     fun ci hs y y' a tpc sT spR ctxR => by
-      rcases V.shape with ⟨hT, hm, hr, -⟩ | ⟨⟨_, _, _, _, _, hr⟩, hw, -⟩
+      rcases V.shape with ⟨hT, hm, hr, -⟩ | ⟨⟨_, _, _, _, _, hr⟩, -, hw, -⟩
       · refine ⟨tgtPc_tailResolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg S.thunk CL hlt hin' hB nB br
           hs tpc sT spR ctxR hT ret, ?_⟩
         have hw : ctxWord abiReal (R.T.st k'.1) (.xReg 0) = ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0) := by
@@ -1160,8 +1185,12 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       · refine ⟨tgtPc_resolver (τ := trajOf R) r.frames r.pc S.prod F.table S.shared hg
           (by rw [x86]; exact BeamcProofs.Sim.F0.archOk_x86) (by rw [x86]; decide) S.ret.rh
           (len := k'.1) ⟨S.thunk, S.xret, fun i h rs pk => r.xret i (hin'.le h) rs pk⟩ CL hlt (Nat.le_refl _) hin' hB nB
-          br hs tpc sT (F.fwd ci hs) spR ctxR hf hcop hr ret, ?_⟩
-        rw [seen_step F.table hs (F.fwd ci hs) sT hcop hf hr]
+          br hs tpc sT (F.fwd ci hs) spR ctxR ho hr ret fun i hi rs hf hp => r.xret i (hin'.le (by omega)) rs (by
+            unfold AtPacked
+            dsimp only [trajOf] at hf hp
+            rw [hf, hp]
+            exact hcal), ?_⟩
+        rw [seen_step F.table hs (F.fwd ci hs) sT ho hr]
         exact reads_asBack hw
   -- the source's half
   have back : BifBack P.arch P.prog P.runtime (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1) (R.T.ev j1) w₁

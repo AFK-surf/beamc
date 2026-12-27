@@ -12,8 +12,8 @@ determined by the function's ops and the walk's position:
   `CallInd`, `last_callind` is that op's position. It holds of every state at a `Label`, at op 0,
   past the end and after a `Jcc` (`Free`), and a call keeps it to the walk's next position
   (`Call.ci_succ`, `Call.ci_goto`).
-* `ResolverAt mf p`: `resolver_pos` is `NOPOS` or the position of a call of the packed resolver
-  thunk. Every call keeps it (`Call.res`).
+* `ResolverAt mf p`: `resolver_pos` is `NOPOS` or the position of a resolver's call (`ResCall`). Every call keeps it
+  (`Call.res`).
 
 `SegprodLinkWalk` carries both to every call of a segment's table and to every absorbed call
 (`CallOk`).
@@ -30,7 +30,7 @@ open BeamcProofs.CertCheck.SubstMemo (vec_push_ok vec_index_mut_ok)
 /-! ## `Kr`: what a producer call does to the resolver record -/
 
 /-- **A producer call at `pos` keeps `last_callind`**, and `resolver_pos` too unless `T` (the op is
-the packed resolver's call), when it may become `pos`. -/
+a resolver's call), when it may become `pos`. -/
 structure Kr (T : Prop) (pos : Usize) (p p' : mach_verify.segprod.Prod) : Prop where
   ci : p'.last_callind = p.last_callind
   rp : p'.resolver_pos = p.resolver_pos ∨ (T ∧ p'.resolver_pos = pos)
@@ -295,6 +295,16 @@ theorem apply_mfa_tail_kr {T : Prop} {pos0 : Usize} {p p' : mach_verify.segprod.
   unfold mach_verify.segprod.apply_mfa_tail at h
   kr_auto
 
+/-- **`apply_mfa_call`** (`CallRt ApplyMfa` before a `CallInd`) keeps `last_callind` and may record its own position. -/
+theorem apply_mfa_call_kr {T : Prop} (ht : T) {p p' : mach_verify.segprod.Prod}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok (r, p', ar')) : Kr T pos p p' := by
+  rcases apply_mfa_call_cases h with ⟨-, rfl⟩ | ⟨_, _, _, -, rfl⟩
+  · exact Kr.refl _
+  · exact Kr.resolvedPos _ _ ht
+
 /-! ### `one_op`, op by op -/
 
 set_option maxHeartbeats 1000000 in
@@ -503,16 +513,19 @@ theorem one_op_kr_CallFunc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
   kr_auto
 
 set_option maxHeartbeats 3000000 in
-theorem one_op_kr_CallRt {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+theorem one_op_kr_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16} {x0} {x1}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt x0 x1) pos sp start onPath first prev sub =
-      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr T pos p p' := by
-  unfold mach_verify.segprod.one_op at h
-  simp only at h
-  kr_auto
+      ok (r, p', ar', sp', onPath', first', prev', sub')) : Kr (x0 = .ApplyMfa) pos p p' := by
+  cases x0 with
+  | ApplyMfa => exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_kr h.2) fun h => apply_mfa_call_kr rfl h.2.1
+  | _ =>
+    unfold mach_verify.segprod.one_op at h
+    simp only at h
+    kr_auto
 
 set_option maxHeartbeats 1000000 in
 theorem one_op_kr_TailJmpFunc {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
@@ -730,8 +743,13 @@ theorem one_op_kr_FloatCmp {T : Prop} {p p' : mach_verify.segprod.Prod} {mf : Be
   simp only at h
   kr_auto
 
-/-- **`one_op` keeps the resolver record** at every op but a `CallInd`; a call of the packed resolver
-may set `resolver_pos` to its own position. -/
+/-- A resolver's call: of the packed resolver's thunk, or `CallRt ApplyMfa` (`E2.ResOp`). -/
+def ResCall (op : beamc_core.mach.MachOp) : Prop :=
+  (∃ func k, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func ∧ op = .CallFunc func k) ∨
+    ∃ k, op = .CallRt .ApplyMfa k
+
+/-- **`one_op` keeps the resolver record** at every op but a `CallInd`; a resolver's call may set `resolver_pos` to its
+own position. -/
 theorem one_op_kr {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
@@ -740,8 +758,7 @@ theorem one_op_kr {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
     (h : mach_verify.segprod.one_op p mf sigs atoms ar op pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub'))
     (hn : ∀ reg n, op ≠ .CallInd reg n) :
-    Kr (∃ func k, op = .CallFunc func k ∧ mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func)
-      pos p p' := by
+    Kr (ResCall op) pos p p' := by
   cases op
   · exact one_op_kr_Label h
   · exact one_op_kr_MovRR h
@@ -759,8 +776,8 @@ theorem one_op_kr {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Ph
   · exact one_op_kr_Jmp h
   · exact one_op_kr_Jcc h
   · exact one_op_kr_DivRem h
-  · exact (one_op_kr_CallFunc h).imp fun ht => ⟨_, _, rfl, ht⟩
-  · exact one_op_kr_CallRt h
+  · exact (one_op_kr_CallFunc h).imp fun ht => .inl ⟨_, _, ht, rfl⟩
+  · exact (one_op_kr_CallRt h).imp fun e => .inr ⟨_, congrArg (beamc_core.mach.MachOp.CallRt · _) e⟩
   · exact one_op_kr_TailJmpFunc h
   · exact one_op_kr_GrowStack h
   · exact one_op_kr_FrameEnter h
@@ -903,11 +920,9 @@ def CallIndAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (pos : Nat)
     mf.ops.val[q]? = some (.CallInd r n) → mf.ops.val[q + 1]? = some (.CmpRI a v) →
     p.last_callind.val = q)
 
-/-- **`resolver_pos` is `NOPOS` or a call of the packed resolver thunk.** -/
+/-- **`resolver_pos` is `NOPOS` or a resolver's call.** -/
 def ResolverAt (mf : BeamcCore.Mach.mach.PhysMachFunction) (p : mach_verify.segprod.Prod) : Prop :=
-  p.resolver_pos ≠ mach_verify.segprod.NOPOS → ∃ func k,
-    mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok func ∧
-      mf.ops.val[p.resolver_pos.val]? = some (.CallFunc func k)
+  p.resolver_pos ≠ mach_verify.segprod.NOPOS → ∃ op, ResCall op ∧ mf.ops.val[p.resolver_pos.val]? = some op
 
 theorem CallIndAt.congr {pos : Nat} {p p' : mach_verify.segprod.Prod} (h : CallIndAt mf pos p)
     (e : p'.last_callind = p.last_callind) : CallIndAt mf pos p' := by
@@ -979,12 +994,9 @@ theorem Call.res (c : Call mf sigs atoms) (h : ResolverAt mf c.pB) : ResolverAt 
     rcases one_op_callInd e with ⟨-, hp⟩ | ⟨-, hr⟩
     · rw [hp]; exact h
     · exact fun hne => absurd hr hne
-  · rcases (one_op_kr c.eq fun r n e => hn ⟨r, n, e⟩).rp with e | ⟨⟨f, k, hop, ht⟩, e⟩
+  · rcases (one_op_kr c.eq fun r n e => hn ⟨r, n, e⟩).rp with e | ⟨ho, e⟩
     · exact h.congr e
-    · intro _
-      refine ⟨f, k, ht, ?_⟩
-      rw [e, ← hop]
-      exact c.atOp
+    · exact fun _ => ⟨c.op, ho, by rw [e]; exact c.atOp⟩
 
 /-- **A call keeps `CallIndAt` to the next op.** -/
 theorem Call.ci_succ (c : Call mf sigs atoms) (ci : CallIndAt mf c.pos.val c.pB)

@@ -459,6 +459,11 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (land : ∀ i, R.T.st i = s → k'.1 = i + 1 → UnwStacked P mabi R Stack σ1 (i + 1))
   | prim (site : PrimSite P mabi R s σ1) (land : UnwStacked P mabi R Stack σ1 k'.1)
   | send (site : ArithSite P mabi s σ1) (land : UnwStacked P mabi R Stack σ1 k'.1)
+  /-- a dynamic apply's resolver found an exported function `h` of the program and the `CallInd` entered it: both sides
+  are at its entry, the caller pending -/
+  | entered (callee : ∃ h σs' evs, h < P.nfun ∧ (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
+      (semW P mabi R).SrcPlus σs evs σs' ∧
+      (wholeChecked P mabi R Stack).Contract (wc (.cut h (P.entry h))) σs' k')
 
 /-! ## The clause -/
 
@@ -507,10 +512,13 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (∃ σs' evs, (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧ (semW P mabi R).SrcPlus σs evs σs' ∧
       (wholeChecked P mabi R Stack).Contract (wc (.resume g c (chOf p (i + 1)))) σs' k') ∨
     RaiseTo P mabi R Stack σs k ev k' ∨
-    ∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
+    (∃ b σs' evs, ((b = true ∧ (semW P mabi R).SrcPlus σs evs σs') ∨
         (b = false ∧ σs' = σs ∧ evs = [] ∧ wdepthT R k' ≤ wdepthT R k)) ∧
       eraseInternalEvents (ev : Trace) = eraseInternalEvents (List.append evs (oweL P σs')) ∧
-      (wholeChecked P mabi R Stack).Contract (wc (.left g c (chOf p (i + 1)) b)) σs' k' := by
+      (wholeChecked P mabi R Stack).Contract (wc (.left g c (chOf p (i + 1)) b)) σs' k') ∨
+    ∃ h σs' evs, h < P.nfun ∧ (semW P mabi R).erase evs = (semW P mabi R).erase ev ∧
+      (semW P mabi R).SrcPlus σs evs σs' ∧
+      (wholeChecked P mabi R Stack).Contract (wc (.cut h (P.entry h))) σs' k' := by
   have F := fn g hg
   have hl : i + 1 < p.shape.len := by
     have h1 := hx.2.1
@@ -575,13 +583,13 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI (noArithAt_of T ra hn A.call na)
   have O := out ci y cl σ1 tr1 A na he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
   rw [e4, e5] at run
-  rcases O with ⟨land, eC', runs, ent'⟩ | ⟨site, above⟩ | ⟨site, above⟩ | ⟨site, above⟩ | ⟨site, above⟩
+  rcases O with ⟨land, eC', runs, ent'⟩ | ⟨site, above⟩ | ⟨site, above⟩ | ⟨site, above⟩ | ⟨site, above⟩ | callee
   · -- the call returned
     have nx := next_of land
     rcases rtcall_arm R0 gcG Sh hg F T tr segs CS CS.lk CS.lf hp hx hl hk trav hop nx running hI runs opens (ent' ent)
       (pend_hop nr hRB hop nx.1.2.1.ge pend) with h | h
     · exact .inl h
-    · exact .inr (.inr h)
+    · exact .inr (.inr (.inl h))
   · -- a builtin raised
     obtain ⟨cal, hcal, nres, next, hsem⟩ := site.row
     obtain ⟨ops, pcs, pa, hj0, hc0⟩ := site.prop
@@ -616,5 +624,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.arith_arm (Stack := Stack) hP hA hRB hE CL h0 hz thunk Sh
       T hg hop he (br he) A.pos A.call hcal' nres rfl len code block first site.quiet site.callers keep next site.at_
       hj0 hc0 site.remote hz0 throws above)))
+  · -- a dynamic apply entered its export
+    exact .inr (.inr (.inr callee))
 
 end BeamcProofs.RouteB.Checker.RtcallClause

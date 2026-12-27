@@ -298,11 +298,11 @@ theorem cutAt_entered {st : Nat → MachEv.State World} {i : Nat} {tr : Trace}
   refine ⟨⟨hat, hns⟩, ?_⟩
   show 0 = arr P st (i + 1)
   rcases hop with hc | ht
-  · exact (arr_enter hnb hw (hlt hc)).symm
+  · exact (arr_enter hnb (fun h => hw h.1) (hlt hc)).symm
   · refine (if_neg ?_).symm
     rintro ⟨-, -, h | h | ⟨i', h, -, -, hf, -⟩ | ⟨i', h, -, hl⟩⟩
     · exact hnb h
-    · exact hw h
+    · exact hw h.1
     · obtain rfl : i' = i := by omega
       exact hf f ht
     · obtain rfl : i' = i := by omega
