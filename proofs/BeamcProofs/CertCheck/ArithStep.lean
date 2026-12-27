@@ -182,7 +182,6 @@ theorem key_arithRow {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd ia key_notArith.2.2.1
       | exact absurd ia key_notArith.2.2.2.1
       | exact absurd ia key_notArith.2.2.2.2.1
-      | exact absurd ia key_notArith.2.2.2.2.2.1
       | exact absurd ia key_notArith.2.2.2.2.2.2.1
 
 /-- **The row paired with an arithmetic barrier** is the barrier's operation on terms, with no overflow exit: a row
@@ -285,6 +284,8 @@ theorem step_arith (hs : FullSsa.step X.runtime X.code σ = FullSsa.execPrim X.r
       | .ok value => .values [value] σ.process
       | .error exception => .failed exception σ.process := by
     rw [Prim.eval_boxedPrim, arithOutcome_eq_class]
+    unfold arithRes
+    cases arithClass (mixedArithmetic op.floatOp op.eval va vb) <;> rfl
   refine ⟨fun v hv => ?_, fun e he nh => ?_⟩
   · rw [hv] at ev
     rw [hs]
