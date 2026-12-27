@@ -17,6 +17,8 @@ otp:runtime_tools_sup
 otp:snmpa_discovery_handler_default
 otp:math
 otp:records
+# Accepted by the certified build with CUT-SWITCH alone, for its MakeFun.
+--cut tests/fixtures/stage/cv_fun_one.beam
 # Refused, by each of the checks before the encoder that refuses a program here.
 tests/fixtures/native_rec.beam
 tests/fixtures/data_ops.beam

@@ -5,7 +5,7 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsa
 **The reference translation on F0 rows** (C3, `REFERENCE-F0`). A program whose functions are
 nonempty and whose rows are the ones the lifter emits for the F0 fragment after compaction
 (constants typed `Term`, a module literal's constant of a literal the link resolves, `line`,
-reduction checks; `Return`, an arity-correct `Jump`, a builtin
+reduction checks, a builtin call or `+`, `-`, `*` with no failure edge; `Return`, an arity-correct `Jump`, a builtin
 or `apply` tail call, a direct tail call to a linked boxed callee, `Unreachable`), and the closure
 rows of the funs/apply package (`MakeFun`, a non-raising `CallFun` / `CallApply`, `TailCallFun`), is
 in the domain of `CoreToFullSsa.program`, for any `external`. Three rows read the program link:
@@ -20,7 +20,8 @@ namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
 open Aeneas Aeneas.Std
 open BeamcCore.Opt
 open Spec FullMachine FullSsa
-open private smallValue valueType placeFunctions moduleLayout moduleCode directCall from BeamcProofs.Opt.Extracted.CoreToFullSsa
+open private smallValue valueType placeFunctions moduleLayout moduleCode directCall arith continuation
+  from BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 /-- A direct tail call of `f` the reference translation accepts under `link`: exactly when
 `directCall f.mod_atom.val _ link c args .tail` answers (a boxed linked callee of the call's arity,
@@ -43,6 +44,7 @@ def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ | .ConsHead _ _ => True
   | .ConsTail _ _ | .MakeTuple _ _ _ | .TupleGet _ _ _ => True
   | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
+  | .CallBif _ _ _ _ none | .Add _ _ _ none | .Sub _ _ _ none | .Mul _ _ _ none => True
   | .MakeFun _ id free => ∃ callee pc fnEntry, link.callee id = some (callee, pc) ∧
       link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) = some fnEntry ∧
       fnEntry.signature.captures = free.val.length
@@ -91,6 +93,22 @@ theorem instr_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
   case CallApply dst m fn args fail =>
     cases fail with
     | none => simp [instr]
+    | some _ => simp [RefInstr] at ok
+  case CallBif dst m n args fail =>
+    cases fail with
+    | none => simp [instr]
+    | some _ => simp [RefInstr] at ok
+  case Add dst lhs rhs fail =>
+    cases fail with
+    | none => simp [instr, arith, continuation]
+    | some _ => simp [RefInstr] at ok
+  case Sub dst lhs rhs fail =>
+    cases fail with
+    | none => simp [instr, arith, continuation]
+    | some _ => simp [RefInstr] at ok
+  case Mul dst lhs rhs fail =>
+    cases fail with
+    | none => simp [instr, arith, continuation]
     | some _ => simp [RefInstr] at ok
   case MakeFun dst id free =>
     obtain ⟨callee, pc, fnEntry, calleeAt, funsAt, captures⟩ := ok

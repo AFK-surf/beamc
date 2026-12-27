@@ -43,7 +43,7 @@ def F0SrcX : beam.BeamArg → Prop
 theorem F0SrcX.src {a : beam.BeamArg} (h : F0SrcX a) : F0Src a := by
   cases a <;> simp_all [F0SrcX, F0Src]
 
-/-- A comparison operand of F0 (`is_eq_exact`, `narrow_cmp_src`): an x or y register, an atom, `[]`
+/-- A comparison operand of F0 (`is_eq_exact`): an x or y register, an atom, `[]`
 or a small integer; not a module literal. -/
 def F0CmpSrc : beam.BeamArg → Prop
   | .XReg _ | .YReg _ | .Atom _ | .Nil => True
@@ -155,7 +155,8 @@ theorem F0FunSrc.f0Src {f : beam.BeamArg} (h : F0FunSrc f) : LiftF0Rows.F0Src f 
 def callFun2Shape (ins : beam.BeamInstr) : Prop :=
   ∃ (tag f : beam.BeamArg) (n : U64), ins.args.val = [tag, .Unsigned n, f] ∧ n.val ≤ 255 ∧ F0FunSrc f
 
-/-- `swap R1 R2` between two x registers (a y operand waits for the frame family). -/
+/-- `swap R1 R2` between two x registers. The certified build takes `swap` of any registers by
+`LiftAdmitWide.wideOps`; this entry stays as the F0 case. -/
 def swapShape (ins : beam.BeamInstr) : Prop :=
   ∃ (a b : U32), ins.args.val = [.XReg a, .XReg b]
 
@@ -165,7 +166,7 @@ def getHdShape (ins : beam.BeamInstr) : Prop :=
   ∃ (a b : U32), ins.args.val = [.XReg a, .XReg b]
 
 /-- `is_eq_exact Fail A B`: a fail label other than 0 (a block, not the exception edge) and two
-comparison operands (`narrow_instr`'s 43 branch). -/
+comparison operands (the build itself takes any comparison, `data_opcode`). -/
 def eqExactShape (ins : beam.BeamInstr) : Prop :=
   ∃ (l : U32) (a b : beam.BeamArg), ins.args.val = [.Label l, a, b] ∧ l.val ≠ 0 ∧ F0CmpSrc a ∧ F0CmpSrc b
 
@@ -434,7 +435,7 @@ end Admitted
 
 Every opcode the narrow build's `CERTIFIED_OPCODES` lets through has an entry (the direction
 soundness needs; `narrow_instr_true` proves `Admitted` with each entry's shape). The build also takes
-the data and test opcodes (`data_opcode`), which have no entry but `specGetHd`'s
+the data and test opcodes (`data_opcode`), which have no entry but `specGetHd`'s, `specEqExact`'s and `specSwap`'s
 (`LiftAdmitWide.lean`, `Certified`); an entry the build does not let through is harmless. -/
 
 open BeamcCore.Lift in

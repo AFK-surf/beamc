@@ -49,7 +49,8 @@ Two numbers, named for what they are:
   verdict and the build's own message when it refuses.
 Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept
 (summary `mut esc S/s, L/l`: selection escapes S of s mutants, lower_rt escapes L of l mutants;
-both are measured or the whole headline is not measured, so `0/1.6M` is a count, never a gap),
+both are measured or the whole headline is not measured, so `0/1.6M` is a count, never a gap; `S+U?/s`:
+U more that the selection tool cannot decide, shown whenever U is not 0),
 and `unlock` (greedy): which rejection class, fixed next, makes the most modules / applications
 fully accepted by the census (every class of every function, `functions.tsv`'s last column).
 No number here includes the lift stage: the census lists it but only runs lift_program, with no
@@ -442,6 +443,9 @@ def si(n):
     return f"{n / 1e6:.1f}M" if n >= 10**6 else f"{n / 1e3:.1f}k" if n >= 10**3 else str(n)
 
 
+# What the tool could not decide is no escape and no 0: it stands beside the escapes.
+sel_esc = str(mut["selection"]["escapes"]) + (f"+{mut['selection']['undecided']}?" if mut["selection"]["undecided"] else "")
+
 # The theorem and reading (b) lead; the per-module count (the single-module world) follows.
 thm = "proved" if counted else "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked"
 def summary_with(b3_text, b1_text=None, compact=0):
@@ -453,7 +457,7 @@ def summary_with(b3_text, b1_text=None, compact=0):
         thm, b1_text or b1_s, b2_counts["b2"], b2_counts["functions"], b3_text, hv_s,
         pm["compiled"], pm["total"], fn,
         prog, programs["passed"], programs["total"],
-        esc, mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
+        esc, sel_esc, si(mut["selection"]["result"]["mutants"]),
         mut["lower_rt"]["escapes"], si(mut["lower_rt"]["result"]["mutants"]))
 
 

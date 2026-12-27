@@ -3,7 +3,7 @@
 # BIFDIRECT-SUSPENDS is closed (not listed; K2, lead 12-18 09:51, Fable's meaning review): `suspends` is declared
 # per MFA: mach_verify::linear::table::ADMITTED has one row per admitted builtin with its own `suspends`
 # (table.rs Admitted), a call's value is call_suspends(thunk, builtin) = t.suspends || b.suspends, and
-# tests.rs rt_entries_invariants lists the admitted rows that say suspends: true (the six that yield part-way) and
+# tests.rs rt_entries_invariants lists the admitted rows that say suspends: true (those that yield part-way) and
 # asserts that each has footprint 0 (its answer depends on its arguments alone); a row that wrongly says
 # false is caught by machev-probe C11 only where the probed corpus makes the builtin trap, and is otherwise a
 # false R-RT-ROW-DATA datum; one that says true has to be seen switched out in the probed corpus (C11).
