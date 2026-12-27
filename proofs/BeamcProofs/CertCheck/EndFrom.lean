@@ -23,7 +23,8 @@ abbrev EndFrom (op : beamc_core.mach.MachOp) (e : opt_verify.seg.SegEnd) : Prop 
   | .CallFunc _ _ => ∃ vs, e = .Return vs
   | .TailJmpFunc f => ∃ imm args, e = .TailCall (.Direct f) imm args
   | .Trap => e = .Unreachable
-  | .CallRt s _ => (s = .Raise ∧ ∃ c r, e = .Raise c r) ∨ (s = .ApplyMfa ∧ ∃ vs, e = .Return vs)
+  | .CallRt s _ => (s = .Raise ∧ ∃ c r, e = .Raise c r) ∨
+      ((s = .ApplyMfa ∨ s = .ApplyFun) ∧ ∃ vs, e = .Return vs)
   | _ => False
 
 /-- **Every `End` a producer call adds comes with an entry of the sort `Q`.** -/
@@ -110,7 +111,7 @@ macro "eo_step" : tactic => `(tactic| (
     | refine (NewEnds.of_new (push_step_new hx trivial)).trans ?_
     | refine (push_end_newEnds hx (by
         first | exact ⟨_, rfl⟩ | exact ⟨_, _, rfl⟩ | exact .inl ⟨rfl, _, _, rfl⟩
-              | exact .inr ⟨rfl, _, rfl⟩ | rfl)).trans ?_
+              | exact .inr ⟨.inl rfl, _, rfl⟩ | exact .inr ⟨.inr rfl, _, rfl⟩ | rfl)).trans ?_
     | refine (NewEnds.of_new (link_new hx)).trans ?_
     | refine (push_rt_clobbers_newEnds hx).trans ?_
     | refine (NewEnds.of_new (excb_new hx)).trans ?_
@@ -212,21 +213,26 @@ set_option maxHeartbeats 3000000 in
 theorem opFrom_CallFunc {x0} {x1} : OpFrom (.CallFunc x0 x1) := by op_from
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) adds the `Return` of the answer's register alone. -/
-theorem apply_mfa_tail_newEnds {k : U32} {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32}
+/-- **`apply_tail`** (`CallRt ApplyMfa`/`ApplyFun` before a tail jump) adds the `Return` of the answer's register alone. -/
+theorem apply_mfa_tail_newEnds {sym : beamc_core.mach.RtSym} {k : U32}
+    (hsym : sym = .ApplyMfa ∨ sym = .ApplyFun)
+    {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64} {first prev first' prev' : U32} {op : U32} {lead : Usize}
     {r : core.result.Result mach_verify.segprod.Op U16}
-    (h : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok (r, p', ar', first', prev')) : NewEnds
-    (EndFrom (.CallRt .ApplyMfa k)) p p' := by
-  unfold mach_verify.segprod.apply_mfa_tail at h
-  eo_auto
+    (h : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok (r, p', ar', first', prev')) : NewEnds
+    (EndFrom (.CallRt sym k)) p p' := by
+  unfold mach_verify.segprod.apply_tail at h
+  rcases hsym with rfl | rfl <;> eo_auto
 
 set_option maxHeartbeats 3000000 in
 theorem opFrom_CallRt {x0} {x1} : OpFrom (.CallRt x0 x1) := by
   cases x0 with
   | ApplyMfa =>
     intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
-    exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_newEnds h.2) fun h => .of_new (apply_mfa_call_new h.2.1)
+    exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_newEnds (.inl rfl) h.2) fun h => .of_new (apply_mfa_call_new h.2.1)
+  | ApplyFun =>
+    intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
+    exact (one_op_applyFun h).1.elim (fun h => apply_mfa_tail_newEnds (.inr rfl) h.2) fun h => .of_new (apply_mfa_call_new h.2.1)
   | _ => op_from
 
 set_option maxHeartbeats 1000000 in

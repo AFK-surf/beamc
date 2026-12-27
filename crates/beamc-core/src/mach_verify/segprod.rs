@@ -55,6 +55,10 @@ pub const B_CALL_APPLY: u32 = 3;
 pub const B_SEND: u32 = 4;
 /// A dynamic tail apply, `m:f(args)` with `m`, `f` words (`TailCallApply`); no immediate.
 pub const B_TAIL_APPLY: u32 = 8;
+/// A call of a fun, `fun(args)` with `fun` a word (`CallFun`); no immediate.
+pub const B_CALL_FUN: u32 = 5;
+/// A tail call of a fun (`TailCallFun`); no immediate.
+pub const B_TAIL_FUN: u32 = 11;
 /// `CallRt BifCmp` (`beamrt_bif_cmp`): a runtime call on the scheduler's OS stack that may write
 /// the process context (`MachEv.osBodyRow`) but does not collect: a target-only epoch boundary
 /// carrying the comparison's result (BIFCMP-FLOAT-NOT-BARRIER, P1 12-16 11:39). Paired with no
@@ -2216,9 +2220,16 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         // pattern (`CallRt sym ⇒ Barrier{row}`).
         MachOp::CallRt { sym: RtSym::ApplyMfa, .. } => {
             if resolver_call_at(p, mf, pos) {
-                apply_mfa_call(p, mf, ar, pos, s)
+                apply_call(p, mf, ar, pos, s, B_CALL_APPLY, 2)
             } else {
-                apply_mfa_tail(p, mf, ar, pos, s, first, prev)
+                apply_tail(p, mf, ar, pos, s, first, prev, B_TAIL_APPLY, 2)
+            }
+        }
+        MachOp::CallRt { sym: RtSym::ApplyFun, .. } => {
+            if resolver_call_at(p, mf, pos) {
+                apply_call(p, mf, ar, pos, s, B_CALL_FUN, 1)
+            } else {
+                apply_tail(p, mf, ar, pos, s, first, prev, B_TAIL_FUN, 1)
             }
         }
         MachOp::CallRt { sym, .. } => rt_row_call(p, mf, sigs, ar, pos, s, *sym),
@@ -2234,15 +2245,17 @@ fn own_frame_exit(mf: &PhysMachFunction, at: usize, sp: i64) -> bool {
     }
 }
 
-/// `CallRt ApplyMfa` at `pos` with the resolver's tail shape (`tail_mfa_at`): `ctx, m, f, n` in the
-/// argument registers, the call's arguments in the X registers. One `B_TAIL_APPLY` barrier at the
+/// `CallRt ApplyMfa` or `CallRt ApplyFun` at `pos` with the resolver's tail shape (`tail_mfa_at`):
+/// `ctx`, the target's `lead` words (`m, f`, or the fun) and `n` in the argument registers, the call's
+/// arguments in the X registers. One barrier `op` (`B_TAIL_APPLY`, `B_TAIL_FUN`) at the
 /// resolver, then the exit's reloads and the return of its result, as `TailMfa`. The resolver answers
 /// `beamc_xret` after running a builtin, whose value the jump returns; or an export's x-entry, which
 /// the jump enters in this function's place: there the source's row is the tail call itself, made at
 /// the `End`. `erlang:apply/2,3` may be the target: the resolver unwraps it, as the source's row does, and
-/// may then answer a local fun's x-entry, entered the same way.
-fn apply_mfa_tail(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, first: &mut u32, prev: &mut u32) -> Result<Op, u16> {
-    let n = match count_before(mf, pos, p.ri.args[3]) {
+/// may then answer a local fun's x-entry, entered the same way, as does a call of a local fun.
+#[allow(clippy::too_many_arguments)]
+fn apply_tail(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, first: &mut u32, prev: &mut u32, op: u32, lead: usize) -> Result<Op, u16> {
+    let n = match count_before(mf, pos, p.ri.args[lead + 1]) {
         Some(k) => k,
         None => return Err(ERR_CALLRT),
     };
@@ -2255,11 +2268,11 @@ fn apply_mfa_tail(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usiz
     if !own_frame_exit(mf, pos + 3, s) {
         return Err(ERR_FRAME);
     }
-    let args = apply_words(p, ar, n as u32, s)?;
+    let args = apply_words(p, ar, lead, n as u32, s)?;
     let r0 = p.ri.rets[0] as u32;
     let ws = call_clobbers(p, ar, &[r0]);
     let roots = call_roots(p, mf, ar, pos, s);
-    let b = push_step(p, StepKind::Barrier { op: B_TAIL_APPLY, imm: Vec::new(), args, roots }, ws)?;
+    let b = push_step(p, StepKind::Barrier { op, imm: Vec::new(), args, roots }, ws)?;
     link(p, first, *prev, b);
     let ws = frame_exit_writes(mf, ar, s, mf.frame_size as i64);
     let x = push_step(p, StepKind::Float, ws)?;
@@ -2271,14 +2284,14 @@ fn apply_mfa_tail(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usiz
     Ok(Op::Done)
 }
 
-/// `CallRt ApplyMfa` at `pos` with the resolver's call shape (`resolver_call_at`): `ctx, m, f, n` in
-/// the argument registers, the call's arguments in the X registers. One `B_CALL_APPLY` barrier at the
+/// `CallRt ApplyMfa` or `CallRt ApplyFun` at `pos` with the resolver's call shape (`resolver_call_at`):
+/// the registers as `apply_tail`'s. One barrier `op` (`B_CALL_APPLY`, `B_CALL_FUN`) at the
 /// resolver for the whole call, as the packed resolver's (`call_ind` adds no step). The resolver runs a
 /// builtin itself and answers `beamc_xret`; or it answers an export's x-entry, which the `CallInd` runs.
 /// So the call collects under two safepoints, the resolver's and the `CallInd`'s: one barrier has one
 /// list of roots, so they must be the same.
-fn apply_mfa_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64) -> Result<Op, u16> {
-    let n = match count_before(mf, pos, p.ri.args[3]) {
+fn apply_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, op: u32, lead: usize) -> Result<Op, u16> {
+    let n = match count_before(mf, pos, p.ri.args[lead + 1]) {
         Some(k) => k,
         None => return Err(ERR_CALLRT),
     };
@@ -2288,20 +2301,23 @@ fn apply_mfa_call(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usiz
     if !same_safepoint(mf, call_safepoint(mf, pos), call_safepoint(mf, pos + 3)) {
         return Err(ERR_APPLY_ROOTS);
     }
-    let args = apply_words(p, ar, n as u32, s)?;
+    let args = apply_words(p, ar, lead, n as u32, s)?;
     p.resolved = None;
     p.resolver_pos = pos;
     let r0 = p.ri.rets[0] as u32;
     let ws = call_clobbers(p, ar, &[r0]);
     let roots = call_roots(p, mf, ar, pos, s);
-    Ok(Op::Step(StepKind::Barrier { op: B_CALL_APPLY, imm: Vec::new(), args, roots }, ws))
+    Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots }, ws))
 }
 
-/// The words a dynamic apply reads: `m`, `f`, and the X registers of its `n` arguments.
-fn apply_words(p: &Prod, ar: &mut Arena, n: u32, s: i64) -> Result<Vec<u32>, u16> {
+/// The words a dynamic call reads: its target's `lead` words (`m`, `f`, or the fun), and the X registers
+/// of its `n` arguments.
+fn apply_words(p: &Prod, ar: &mut Arena, lead: usize, n: u32, s: i64) -> Result<Vec<u32>, u16> {
     let mut args: Vec<u32> = Vec::new();
     args.push(reg(p, ar, p.ri.args[1], s));
-    args.push(reg(p, ar, p.ri.args[2], s));
+    if lead == 2 {
+        args.push(reg(p, ar, p.ri.args[2], s));
+    }
     let xs = xreg_words(ar, n)?;
     let mut i = 0;
     while i < xs.len() {
@@ -2347,7 +2363,7 @@ fn after_packed_resolver(mf: &PhysMachFunction, pos: usize) -> bool {
     }
     match mf.ops[pos - 1] {
         MachOp::CallFunc { func, .. } => func == THUNK_APPLY_MFA_PACKED,
-        MachOp::CallRt { sym: RtSym::ApplyMfa, .. } => true,
+        MachOp::CallRt { sym: RtSym::ApplyMfa | RtSym::ApplyFun, .. } => true,
         _ => false,
     }
 }
@@ -2561,9 +2577,7 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
         return Err(ERR_CALLRT);
     }
     match row.result {
-        // A `Resolver` row (`ApplyFun`; `ApplyMfa` is `apply_mfa_tail`'s): refused for now. It waits on
-        // R-RT-ApplyFun's admission (#1907) and writes captures into the x registers: its own design
-        // (E2-APPLYMFA-RESTATE, Fable 12-18 01:31).
+        // A `Resolver` row (`ApplyMfa`, `ApplyFun`) has its own rule: `apply_tail`, `apply_call`.
         RtResult::Resolver => Err(ERR_CALLRT),
         RtResult::Fresh => {
             // Arguments `ctx, x-entry, k, n`: the callee, an immediate, the x-register count.
@@ -4872,17 +4886,27 @@ mod tests {
         assert!(matches!(run_atoms(&dyn_fn(packed)), Err(ERR_PACKED_MFA)));
     }
 
-    /// `ApplyMfa` in the tail shape: one `B_TAIL_APPLY` barrier on `m`, `f` and the X registers, the
+    /// The two resolvers that take the call's target in registers: the symbol, the barriers of a call and of a
+    /// tail call, and how many registers the target is (`m` and `f`, or the fun).
+    const DYNAMIC: [(RtSym, u32, u32, usize); 2] = [(RtSym::ApplyMfa, B_CALL_APPLY, B_TAIL_APPLY, 2), (RtSym::ApplyFun, B_CALL_FUN, B_TAIL_FUN, 1)];
+
+    /// A dynamic call in the tail shape: one barrier on the target's words and the X registers, the
     /// exit's reload, the return. Past the X registers, an unknown count, another shape or another
     /// frame: refused.
     #[test]
-    fn a_dynamic_tail_apply_is_one_barrier_and_the_return() {
+    fn a_dynamic_tail_call_is_one_barrier_and_the_return() {
+        for (sym, _, bar, lead) in DYNAMIC {
+            dynamic_tail_call(sym, bar, lead);
+        }
+    }
+
+    fn dynamic_tail_call(sym: RtSym, bar: u32, lead: usize) {
         let ri = reg_info(Target::LinuxX86_64);
         let tail = |count: MachOp, exit: u32, last: MachOp| {
             let ops = alloc::vec![
                 MachOp::FrameEnter { frame: 32 },
                 count,
-                MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint: 0 },
+                MachOp::CallRt { sym, safepoint: 0 },
                 MachOp::CmpRI { a: ri.cret, imm: 0 },
                 MachOp::Jcc { cond: Cond::Eq, label: 1 },
                 MachOp::FrameExit { frame: exit },
@@ -4897,7 +4921,7 @@ mod tests {
             m
         };
         let jump = MachOp::TailJmpInd { reg: ri.cret };
-        let n = |imm| MachOp::MovRI { dst: ri.args[3], imm };
+        let n = |imm| MachOp::MovRI { dst: ri.args[lead + 1], imm };
         for k in [0u64, 1, 2, 3, 4, CTX_X_REG_COUNT as u64] {
             let mut ar = Arena::new();
             let out = produce(&mut ar, &tail(n(k), 32, jump.clone()), Target::LinuxX86_64, 1, &[], &[]).unwrap();
@@ -4907,33 +4931,40 @@ mod tests {
             assert!(matches!(seg.ends[0].1, SegEnd::Return { .. }));
             match &seg.steps[ks.len() - 3].kind {
                 StepKind::Barrier { op, imm, args, .. } => {
-                    assert_eq!((*op, imm.len(), args.len()), (B_TAIL_APPLY, 0, 2 + k as usize));
-                    assert_eq!(args[0], ar.intern(in_reg(ri.args[1] as u32)));
-                    assert_eq!(args[1], ar.intern(in_reg(ri.args[2] as u32)));
+                    assert_eq!((*op, imm.len(), args.len()), (bar, 0, lead + k as usize));
+                    for i in 0..lead {
+                        assert_eq!(args[i], ar.intern(in_reg(ri.args[i + 1] as u32)));
+                    }
                 }
                 _ => panic!("no barrier"),
             }
         }
         assert!(matches!(run(&tail(n(CTX_X_REG_COUNT as u64 + 1), 32, jump.clone())), Err(ERR_CALLRT)));
-        let unknown = MachOp::Load { dst: ri.args[3], base: ri.sp, off: 0 };
+        let unknown = MachOp::Load { dst: ri.args[lead + 1], base: ri.sp, off: 0 };
         assert!(matches!(run(&tail(unknown, 32, jump.clone())), Err(ERR_CALLRT)));
         assert!(matches!(run(&tail(n(1), 32, MachOp::TailJmpInd { reg: 1 })), Err(ERR_CALLRT)));
         assert!(matches!(run(&tail(n(1), 32, MachOp::Ret)), Err(ERR_CALLRT)));
         assert!(matches!(run(&tail(n(1), 16, jump)), Err(ERR_FRAME)));
     }
 
-    /// `ApplyMfa` in the call shape: one `B_CALL_APPLY` barrier on `m`, `f` and the X registers, no step
+    /// A dynamic call in the call shape: one barrier on the target's words and the X registers, no step
     /// for the checks and the `CallInd`. Past the X registers, an unknown count, another shape, or a
     /// `CallInd` that collects under other roots: refused.
     #[test]
-    fn a_dynamic_apply_is_one_barrier() {
+    fn a_dynamic_call_is_one_barrier() {
+        for (sym, bar, _, lead) in DYNAMIC {
+            dynamic_call(sym, bar, lead);
+        }
+    }
+
+    fn dynamic_call(sym: RtSym, bar: u32, lead: usize) {
         let ri = reg_info(Target::LinuxX86_64);
         let nv = TERM_THE_NON_VALUE;
         let call = |count: MachOp, target: u8, sp2: u32| {
             let ops = alloc::vec![
                 MachOp::FrameEnter { frame: 32 },
                 count,
-                MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint: 0 },
+                MachOp::CallRt { sym, safepoint: 0 },
                 MachOp::CmpRI { a: ri.cret, imm: 0 },
                 MachOp::Jcc { cond: Cond::Eq, label: 1 },
                 MachOp::CallInd { reg: target, safepoint: sp2 },
@@ -4949,7 +4980,7 @@ mod tests {
             let slot = |k| MachSafepoint { line: 0, roots: k };
             mf(ops, 32, 1, alloc::vec![slot(Vec::new()), slot(Vec::new()), slot(alloc::vec![crate::abi::StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: crate::abi::GcRootKind::TaggedTerm, reg_or_slot: 8 }])])
         };
-        let n = |imm| MachOp::MovRI { dst: ri.args[3], imm };
+        let n = |imm| MachOp::MovRI { dst: ri.args[lead + 1], imm };
         for k in [0u64, 1, 2, 3, 4, CTX_X_REG_COUNT as u64] {
             let mut ar = Arena::new();
             let out = produce(&mut ar, &call(n(k), ri.cret, 1), Target::LinuxX86_64, 1, &[], &[]).unwrap();
@@ -4958,32 +4989,19 @@ mod tests {
             assert_eq!(bars.len(), 1);
             match bars[0] {
                 StepKind::Barrier { op, imm, args, .. } => {
-                    assert_eq!((*op, imm.len(), args.len()), (B_CALL_APPLY, 0, 2 + k as usize));
-                    assert_eq!(args[0], ar.intern(in_reg(ri.args[1] as u32)));
-                    assert_eq!(args[1], ar.intern(in_reg(ri.args[2] as u32)));
+                    assert_eq!((*op, imm.len(), args.len()), (bar, 0, lead + k as usize));
+                    for i in 0..lead {
+                        assert_eq!(args[i], ar.intern(in_reg(ri.args[i + 1] as u32)));
+                    }
                 }
                 _ => panic!("no barrier"),
             }
         }
         assert!(matches!(run(&call(n(CTX_X_REG_COUNT as u64 + 1), ri.cret, 1)), Err(ERR_CALLRT)));
-        let unknown = MachOp::Load { dst: ri.args[3], base: ri.sp, off: 0 };
+        let unknown = MachOp::Load { dst: ri.args[lead + 1], base: ri.sp, off: 0 };
         assert!(matches!(run(&call(unknown, ri.cret, 1)), Err(ERR_CALLRT)));
         assert!(matches!(run(&call(n(1), 1, 1)), Err(ERR_CALLRT)));
         assert!(matches!(run(&call(n(1), ri.cret, 2)), Err(ERR_APPLY_ROOTS)));
-    }
-
-    /// `ApplyFun`'s `Resolver` row is refused for now.
-    #[test]
-    fn resolver_rows_are_refused() {
-        let ri = reg_info(Target::LinuxX86_64);
-        let body = alloc::vec![
-            MachOp::MovRI { dst: ri.args[2], imm: 1 },
-            MachOp::CallRt { sym: RtSym::ApplyFun, safepoint: 0 },
-            MachOp::CmpRI { a: ri.cret, imm: 0 },
-            MachOp::Jcc { cond: Cond::Eq, label: 1 },
-            MachOp::CallInd { reg: ri.cret, safepoint: 0 },
-        ];
-        assert!(matches!(run_atoms(&dyn_fn(body)), Err(ERR_CALLRT)));
     }
 
     #[test]
