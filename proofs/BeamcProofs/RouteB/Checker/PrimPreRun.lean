@@ -77,38 +77,53 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
        (pop = .MapPutAssoc ∧ ep = .reference .putMapAssoc) ∨
        (pop = .MapPutExact ∧ ep = .reference .putMapExact)) := by
     rcases hmap with rfl | rfl | rfl | rfl
-    · unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
-      simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
-        BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
-        BeamcProofs.Opt.Extracted.CoreToFullSsa.testPrim, Option.bind_eq_bind, Option.bind_some,
-        Option.none_bind, Option.some_bind, pure, BeamcProofs.Opt.Extracted.CoreToFullSsa.resultRep,
-        BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] at lowered
-      cases hbr : BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep (P.X g).f ds.val with
-      | none => simp [hbr] at lowered
-      | some boxed =>
-        simp only [hbr, Option.bind_some, Option.some_bind] at lowered
-        cases hcont : lowered with
-        | _ =>
-          split at lowered
-          · cases lowered
-          · rename_i failure _
-            simp only [Option.some.injEq] at lowered
-            exact ⟨.test .hasMapFields boxed, _, failure, lowered.symm, .inl ⟨rfl, boxed, rfl⟩⟩
+    · cases fl with
+      | none =>
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
+        simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.testPrim, Option.bind_eq_bind, Option.bind_none,
+          Option.bind_some, Option.some_eq_some_iff, pure] at lowered
+        split at lowered <;> try cases lowered
+        rename_i _ _ _ boxed _ _ _ _
+        simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
+        obtain ⟨_, _, h⟩ := lowered
+        exact ⟨.test .hasMapFields boxed, _, _, h.symm, .inl ⟨rfl, boxed, rfl⟩⟩
+      | some tgt =>
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
+        simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.testPrim, Option.bind_eq_bind, Option.bind_none,
+          Option.bind_some, pure] at lowered
+        split at lowered <;> try cases lowered
+        rename_i boxed _
+        simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
+        obtain ⟨failure, _, h⟩ := lowered
+        exact ⟨.test .hasMapFields boxed, _, failure, h.symm, .inl ⟨rfl, boxed, rfl⟩⟩
     · all_goals
       unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
-        Option.bind_eq_bind, Option.bind_some, Option.none_bind, Option.some_bind, pure,
+        Option.bind_eq_bind, Option.bind_none, Option.bind_some, pure,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.resultRep,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] at lowered
-      split at lowered
-      · cases lowered
-      · rename_i failure _
-        simp only [Option.some.injEq] at lowered
+      cases hfl : fl with
+      | none =>
+        rw [hfl] at lowered
+        simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
+        obtain ⟨failure, _, h⟩ := lowered
         first
-        | exact ⟨.reference .getMapElements, _, failure, lowered.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
-        | exact ⟨.reference .putMapAssoc, _, failure, lowered.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
-        | exact ⟨.reference .putMapExact, _, failure, lowered.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
+        | exact ⟨.reference .getMapElements, _, failure, h.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
+        | exact ⟨.reference .putMapAssoc, _, failure, h.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
+        | exact ⟨.reference .putMapExact, _, failure, h.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
+      | some tgt =>
+        rw [hfl] at lowered
+        simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
+        obtain ⟨failure, _, h⟩ := lowered
+        first
+        | exact ⟨.reference .getMapElements, _, failure, h.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
+        | exact ⟨.reference .putMapAssoc, _, failure, h.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
+        | exact ⟨.reference .putMapExact, _, failure, h.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
   obtain ⟨ep, writes, failure, hrw_eq, hep⟩ := hshape
   have stuck_of_reads_none :
       ∀ (hnone : (us.val.map (operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = none), False := by
