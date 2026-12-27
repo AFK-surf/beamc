@@ -145,6 +145,7 @@ theorem progOfImage_r10 (W : Type) :
     show none = objR10.funIndexOf g
     unfold Image.funIndexOf
     cases objR10.funcs[g]? <;> rfl
+  primOf _ := rfl
   bifOfKey := rfl
   xret := rfl
 

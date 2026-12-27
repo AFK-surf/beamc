@@ -246,7 +246,7 @@ theorem startRun_sIn {P : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction} {cer
     obtain ⟨e, he, -⟩ := hq
     rw [er] at he
     simp [alloc.vec.Vec.new] at he
-  obtain ⟨_alive0, _arA, -, hloop⟩ := hloop
+  obtain ⟨_alive0, _arA, -, _, -, hloop⟩ := hloop
   have s1 : SIn P st1 :=
     pathLoop0_sIn (hk _ (List.getElem?_eq_getElem hkc)) hloop (s0 _ rfl rfl)
   have s2 : SIn P st2 := by

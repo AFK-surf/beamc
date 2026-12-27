@@ -171,13 +171,29 @@ def OnWalk (R : WRun P mabi) (g : Nat) (pin : EntryPin) (ci : Std.Usize)
     TgtAt (P.X g) pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧ Facts y.1 ∧
     InvBody (P.X g) eC pin ci.val (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs (R.T.st x.1) pi ci ar0 w0 y psT
 
+/-- `OnWalk` with the source's state `σs`. -/
+def OnWalkAt (R : WRun P mabi) (g : Nat) (pin : EntryPin) (ci : Std.Usize)
+    (y : BeamcProofs.RouteB.Checker.Walk.WState) (x : Nat × Nat) (σs : State World) : Prop :=
+  g < P.nfun ∧ ∃ (k0 : Nat) (eC : Nat → BitVec 64) (pi : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (w0 : Std.U64) (tr : List (Nat × Nat)) (i : Nat) (psT : certcheck_mach.path_check.P)
+    (lits : certcheck_word.Lits),
+    R.Trav g ci.val k0 i x ∧ Accepted (P.X g) pi ci ar0 w0 ∧ PathTrace (P.X g) pi ci tr ∧ i < tr.length ∧
+    TgtAt (P.X g) pi ci ar0 w0 i y psT lits ∧ y.2.2.2.2 = true ∧ Facts y.1 ∧
+    InvBody (P.X g) eC pin ci.val (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs (R.T.st x.1) pi ci ar0 w0 y psT
+
+theorem OnWalkAt.on {R : WRun P mabi} {g : Nat} {pin : EntryPin} {ci : Std.Usize}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {x : Nat × Nat} {σs : State World} (h : OnWalkAt R g pin ci y x σs) :
+    OnWalk R g pin ci y x := by
+  obtain ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, h⟩ := h
+  exact ⟨hg, k0, eC, pi, ar0, w0, tr, i, psT, lits, σs, h⟩
+
 /-- **`Inv` along a listed path** puts the machine at a walk position. -/
 theorem onWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {g : Nat} (hg : g < P.nfun) {p : CPath}
     (hp : p ∈ P.paths g) {m : Nat} (hm : m < p.shape.len) {π : Nat → Nat} (hch : ∀ j < m, p.choice j = π j)
     {σs : State World} {x : Nat × Nat} {k0 : Nat} {eC : Nat → BitVec 64} {pin : EntryPin}
     (trav : R.Trav g p.shape.startCut k0 m x)
     (hinv : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g)
-      p.shape.startCut π m σs (R.T.st x.1)) : ∃ g pin ci y, OnWalk R g pin ci y x := by
+      p.shape.startCut π m σs (R.T.st x.1)) : ∃ g pin ci y, OnWalkAt R g pin ci y x σs := by
   obtain ⟨xp, c, hxp, hsg, tr, hpo, harm, hpe⟩ := ((fn g hg).paths p).mp hp
   have lenp : p.shape.len = tr.length := by rw [hpe]; rfl
   have chp : ∀ j, p.choice j = BeamcProofs.CertCheck.CutShape.choiceAt tr j := fun j => by rw [hpe]; rfl
@@ -188,12 +204,13 @@ theorem onWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {g 
   have hlt : m < tr.length := by omega
   obtain ⟨y, psT, lits, hT, hr, fa, vu⟩ := tgtAt_facts hA ht _ hlt
   rw [cst] at hinv trav
-  exact ⟨g, pin, ci, y, hg, k0, eC, pi, ar0, w0, tr, m, psT, lits, σs, trav, hA, ht, hlt, hT, hr, fa,
+  exact ⟨g, pin, ci, y, hg, k0, eC, pi, ar0, w0, tr, m, psT, lits, trav, hA, ht, hlt, hT, hr, fa,
     hinv pi ci ar0 w0 tr rfl hA ht hlt (fun j hj => (chp j).symm.trans (hch j hj)) y psT lits hT fa vu hr⟩
 
 /-- **Where the whole program's `Inv` holds on a listed piece** the machine is at a walk position, or in a
-propagation code. -/
-theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State World → MachEv.State World → Prop}
+propagation code. At a walk position the stack relation holds too, of the same source state: `Stack`, or `StackL`
+where the source waits at its last row. -/
+theorem onWalk_or_prop_stack {R : WRun P mabi} {Stack : List (Kont World) → State World → MachEv.State World → Prop}
     (fn : ∀ g, g < P.nfun → FnFacts P g)
     (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
     (lastNoCall : ∀ g p, p ∈ P.paths g →
@@ -201,7 +218,8 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
     {n : Nat} {π : Nat → Nat} {i : Nat} {σs : State World} {x : Nat × Nat}
     (hI : (wholeChecked P mabi R Stack).Inv n π i σs x)
     (hex : ∃ p ∈ (wholeChecked P mabi R Stack).paths, Extends p n π i) :
-    (∃ g pin ci y, OnWalk R g pin ci y x) ∨
+    ((∃ g pin ci y, OnWalkAt R g pin ci y x σs) ∧
+        ∃ ks, Stack ks σs (R.T.st x.1) ∨ StackL P mabi Stack ks σs (R.T.st x.1)) ∨
       ∃ L j σ, j < L ∧ P.unw L j σ (R.T.st x.1) ∧ R.UnwPos L j x.1 := by
   obtain ⟨q, hq, hqc, hqi, hqπ⟩ := hex
   have hch : ∀ {p : CPath} {s : Nat} (qch : ∀ j < i, q.choice j = p.choice (s + j)) (hqπ : ∀ j < i, q.choice j = π j),
@@ -227,9 +245,9 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
     have hse : nextEnd P g p s < p.shape.len := by
       rcases nextEnd_cases P g p (s := s) (by omega) with ⟨-, a, -⟩ | h <;> omega
     have hqi' : i < nextEnd P g p s + 1 - s := hqi
-    obtain ⟨k0, eC, pin, ks, trav, -, hinv, -, -⟩ := (left_inv_iff P mabi R Stack g p s b π i σs x).mp hI
-    exact .inl (onWalk_of fn hg hp (by omega)
-      (hch (fun j hj => if_neg (by omega)) fun j hj => hqπ j hj) trav hinv)
+    obtain ⟨k0, eC, pin, ks, trav, -, hinv, stk, -⟩ := (left_inv_iff P mabi R Stack g p s b π i σs x).mp hI
+    exact .inl ⟨onWalk_of fn hg hp (by omega)
+      (hch (fun j hj => if_neg (by omega)) fun j hj => hqπ j hj) trav hinv, ks, .inr stk.1⟩
   · obtain ⟨L, hL, hq⟩ := List.mem_flatMap.mp hq
     obtain ⟨k0, -, rfl⟩ := List.mem_map.mp hq
     have hn : n = wc (.unwind L) := hqc.symm
@@ -243,8 +261,22 @@ theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State Wo
   have slt := start_lt P hs (len g p hp) (lastNoCall g p hp)
   obtain ⟨ql, qse, qel, qst, -, qch⟩ := piece_spec P hq slt
   obtain rfl : n = startOf g p s := hqc.symm.trans qst
-  obtain ⟨k0, eC, pin, ks, trav, -, hinv, -, -⟩ := (whole_inv_iff P mabi R Stack g p s π i σs x).mp hI
-  exact onWalk_of fn hg hp (by omega) (hch (fun j hj => qch j (by omega)) fun j hj => hqπ j (by omega)) trav hinv
+  obtain ⟨k0, eC, pin, ks, trav, -, hinv, stk, -⟩ := (whole_inv_iff P mabi R Stack g p s π i σs x).mp hI
+  exact ⟨onWalk_of fn hg hp (by omega) (hch (fun j hj => qch j (by omega)) fun j hj => hqπ j (by omega)) trav hinv,
+    ks, .inl stk.1⟩
+
+/-- `onWalk_or_prop_stack` without the stack. -/
+theorem onWalk_or_prop {R : WRun P mabi} {Stack : List (Kont World) → State World → MachEv.State World → Prop}
+    (fn : ∀ g, g < P.nfun → FnFacts P g)
+    (len : ∀ g p, p ∈ P.paths g → 0 < p.shape.len)
+    (lastNoCall : ∀ g p, p ∈ P.paths g →
+      (P.kind g p (p.shape.len - 1) ≠ .call ∧ P.kind g p (p.shape.len - 1) ≠ .rtcall))
+    {n : Nat} {π : Nat → Nat} {i : Nat} {σs : State World} {x : Nat × Nat}
+    (hI : (wholeChecked P mabi R Stack).Inv n π i σs x)
+    (hex : ∃ p ∈ (wholeChecked P mabi R Stack).paths, Extends p n π i) :
+    (∃ g pin ci y, OnWalk R g pin ci y x) ∨
+      ∃ L j σ, j < L ∧ P.unw L j σ (R.T.st x.1) ∧ R.UnwPos L j x.1 :=
+  (onWalk_or_prop_stack fn len lastNoCall hI hex).imp_left fun ⟨⟨g, pin, ci, y, h⟩, _⟩ => ⟨g, pin, ci, y, h.on⟩
 
 /-- **Past the empty steps of a boundary** of a running state the relation still holds. -/
 theorem rel_full {R : WRun P mabi} {C : Checked (semW P mabi R)}

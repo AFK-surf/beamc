@@ -287,6 +287,9 @@ structure Image where
   `program::local_fun` looks a closure's x-entry up in (`Image.funIndexOf`, FUNINDEX-OF-IMAGE).
   `DriverAgrees` ties it to the compiled image. -/
   localFuns : List ((Nat × Nat × Nat) × Nat) := []
+  /-- The primitive codes of the rows of `beamc_prim_table`, in row order (`IMAGE-DATA`, `programPrims`): what
+  beamrt's `prim.rs` `descriptor` finds at row `desc`. `DriverAgrees` ties it to the compiled image. -/
+  prims : List Nat := []
   /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
   x-entry calls; `none` if the object defines no such symbol. -/
   xret : Option Nat := none
@@ -490,12 +493,27 @@ noncomputable def programFuns (out : BeamcCore.Verify.encode.CompiledProgram) : 
     let cf ← out.funcs.val.find? fun cf => cf.xentry.val != 0 && cf.xentry.val == row.1.1
     pure ⟨cf.arity.val - row.1.2.1, row.1.2.1⟩
 
+/-- The primitive codes of the rows of a `beamc_prim_table`: the header's row count, then 16-byte rows, the
+opcode first (`PrimTableEntry`; the layout `lits::check_prims` checks). -/
+def primRowsOf (t : List Std.U8) : List Nat :=
+  (List.range (rdv t 0)).map fun r => rdv t (8 + 16 * r)
+
+/-- **The primitive codes of a compiled program's `.rodata`** (`Image.prims`), read at the `beamc_prim_table` symbol.
+A fixed definition of `out`: no proof chooses how it is read. -/
+noncomputable def programPrims (out : BeamcCore.Verify.encode.CompiledProgram) : List Nat :=
+  open Classical in
+  if h : ∃ ab : Std.Usize × Std.Usize,
+      BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_PRIM_TABLE = ok (.Ok ab) then
+    primRowsOf ((out.rodata.val.drop h.choose.1.val).take (h.choose.2.val - h.choose.1.val))
+  else []
+
 /-- **The certified run's image**: the validated `CompiledProgram` (`finish_checked`'s output)
 read as an `Image`. -/
 noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) : Image :=
   { Image.ofCompiled (CompiledTables.ofProgram out) with
     funs := programFuns out
     localFuns := (localFunIndexedRows out).getD []
+    prims := programPrims out
     litProg := some out }
 
 /-- **The FunT index of function `g`'s closures in the object** (FUNINDEX-OF-IMAGE): the
@@ -507,6 +525,10 @@ def Image.funIndexOf (obj : Image) (g : Nat) : Option Nat := do
   let f ← obj.funcs[g]?
   let row ← obj.localFuns.find? fun r => r.1.1 == f.1
   pure row.2
+
+/-- **The primitive a descriptor word names in the object** (PRIM-OF-IMAGE): the code of that row of its
+primitive table, `none` past the last row (beamrt's `descriptor`: `desc >= count`). -/
+def Image.primOf (obj : Image) (w : Nat) : Option Nat := obj.prims[w]?
 
 /-- **The object's lambda table** (`LoadsImage.lambdas`): the x-entry of the lambda of module atom `m`
 and FunT index `index` with `arity` arguments and `n` captures, `none` when the object has no such

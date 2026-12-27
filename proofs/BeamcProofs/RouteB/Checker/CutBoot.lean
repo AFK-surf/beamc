@@ -4,6 +4,7 @@ import BeamcProofs.CertCheck.BootGlue
 import BeamcProofs.CertCheck.CutChecked
 import BeamcProofs.CertCheck.BootRegion
 import BeamcProofs.CertCheck.CutArgLoc
+import BeamcProofs.CertCheck.StartCoh
 import BeamcProofs.Opt.Extracted.SinkReads
 
 /-!
@@ -67,6 +68,8 @@ structure EntryAbi (X : CutCtx World) : Prop where
   hasLoc : ∀ j : Nat, j < X.entry.length → ∃ r : U32, X.abi.arg_locs.val[j]? = some (.Reg r)
   /-- Each value has one definition (`verify_function`). -/
   unique : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
+  /-- No parameter is a raw stack trace (EXC-RAW, `raw_flow_ok`). -/
+  rawEntry : ∀ p ∈ X.entry, ¬ BeamcProofs.SsaSym.Ext.RawId X.f p
   /-- The link's literals are terms. -/
   litTerms : ∀ n x, X.link.literal n = some x → FullVal.TermShape x
 
@@ -200,7 +203,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
       X.abi.arg_locs.val[j]? = some (BeamcCore.Opt.certfmt.MachLoc.Reg r) := by
     rw [hent]; exact ea.hasLoc
   have hP := BeamcProofs.CertCheck.BootGlue.boot_hP (lit := X.link.literal)
-    (names := X.names.names) boot nd ea.argRegs harg
+    (names := X.names.names) (mark := X.rawMark) boot nd ea.argRegs harg
   have hty := BeamcProofs.CertCheck.BootGlue.boot_hty boot ea.argRegs harg
   have hw := BeamcProofs.CertCheck.BootGlue.boot_hw (regs := s0.m.regs) nd ea.argRegs
   rw [hent, hfn] at hP
@@ -223,6 +226,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (fun _ _ _ _ hl => absurd (ea.inRegs _ (List.mem_of_getElem? hl)) (by rintro ⟨_, h⟩; cases h))
     (fun _ _ => rfl) ?_ hcb
     (constRegs_entry ea.unique _ _ _) hty ea.litTerms
+    (BeamcProofs.CertCheck.StartCoh.start_raw hk ea.rawEntry)
   intro ar0 work work1 ar1 st env rd lits hsr _
   obtain ⟨es, -, hlo, hhi⟩ :=
     BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr
@@ -324,6 +328,8 @@ structure EntryAbiCtx (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) : P
   /-- One location per entry parameter (`cut_abi` builds `nparams` of them). -/
   locsLen : X.abi.arg_locs.val.length = X.entry.length
   unique : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
+  /-- No parameter is a raw stack trace (EXC-RAW, `raw_flow_ok`). -/
+  rawEntry : ∀ p ∈ X.entry, ¬ BeamcProofs.SsaSym.Ext.RawId X.f p
   litTerms : ∀ n x, X.link.literal n = some x → FullVal.TermShape x
 
 /-- The word of parameter `u`: its argument register below `|cArgs|`, else its `ctx` word. -/
@@ -392,13 +398,13 @@ theorem entry_contract {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   let w := paramWc X.entry X.arch.cArgs s0.m.regs cw
   -- the parameters' words and values
   have hP : ∀ u, IsParam X.entry u → ∃ t x, X.f.val_types.val[u]? = some t ∧
-      (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names).val u = some x ∧
+      (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names X.rawMark).val u = some x ∧
       BeamcProofs.Sim.LaneRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog s0) t (w u) x := by
     rintro u ⟨j, u', hj, rfl⟩
     have hjl : j < X.entry.length := (List.getElem?_eq_some_iff.mp hj).1
     obtain ⟨v, hv⟩ : ∃ v, args[j]? = some v :=
       ⟨args[j]'(by rw [count]; exact hjl), List.getElem?_eq_getElem _⟩
-    have hes : (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names).val u'.val
+    have hes : (bootEs (fun n => args[n]?) X.entry X.link.literal X.names.names X.rawMark).val u'.val
         = some v := by
       rw [BeamcProofs.CertCheck.BootSrc.bootEs_val u', BeamcProofs.CertCheck.BootGlue.slot_at ea.nodup hj]
       exact hv
@@ -458,6 +464,7 @@ theorem entry_contract {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
   refine BeamcProofs.CertCheck.BootContract.boot_run (ps := X.entry) (pin := pin) (w := w)
     hk hfe (by rw [hregs]; exact hP) hw hwc (fun _ _ => rfl) ?_ hcb (constRegs_entry ea.unique _ _ _)
     (by rw [hregs]; exact hty) ea.litTerms
+    (BeamcProofs.CertCheck.StartCoh.start_raw hk ea.rawEntry)
   intro ar0 work work1 ar1 st env rd lits hsr _
   obtain ⟨es, -, hlo, hhi⟩ :=
     BeamcProofs.CertCheck.BootRun.startRun_entry' (ps := X.entry) hk hfe hsr

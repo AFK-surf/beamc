@@ -101,6 +101,16 @@ theorem gcBoundary_some (R : Reads) {ar ar2 : Arena} {st st2 : MState}
       subst ho
       exact ⟨ar1, st1, out⟩
 
+/-- The address of a `ctx` x register is GC-stable. -/
+theorem ctxX_stable {ar : Arena} {x ep : Nat} {ub : Nat → Bool} (h : FinishBarrierRun.CtxXNode ar x) :
+    Stable (wArena ar) ep ub x := by
+  intro y hy
+  obtain ⟨w, hw, rfl | ⟨c, rfl⟩ | ⟨b, k, rfl⟩ | ⟨b, k, rfl⟩⟩ := h.reach hy
+  · exact ⟨_, hw, .inl rfl, rfl, rfl, rfl⟩
+  · exact ⟨_, hw, .inl rfl, rfl, rfl, rfl⟩
+  · exact ⟨_, hw, .inl rfl, rfl, rfl, rfl⟩
+  · exact ⟨_, hw, .inl rfl, rfl, rfl, rfl⟩
+
 /-- **The machine's half of a collecting barrier**, at the boundary's states (`BoundaryOut`) and
 the state after the barrier `(ar', st')`: the barrier's memory roots are 8 bytes wide, the CSR
 home slots are GC-stable (`CSR-HOME-STABLE`), the saved locations are the registers the barrier does
@@ -177,7 +187,7 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     (prem : BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s step ar st results terms ar' st' P P') :
     CohAtP P' Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') := by
   obtain ⟨stp, ws, cc, arA, stA, st2, vt, st3, run⟩ := FinishBarrierRun.finish_barrier_spec1 h sorted
-  obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -⟩ := id run
+  obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -, -, mr⟩ := id run
   obtain ⟨op, imm, args, roots, sv, hk, hsv, hgb⟩ := barrierGc_c hg (col stp hstp)
   obtain ⟨arB, stB, out⟩ := gcBoundary_some (lits := lits) R hgb
   obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb
@@ -185,7 +195,7 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
   obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
-  obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
+  obtain ⟨fg2, est3, -, -, hregs⟩ := wi
   -- the arenas
   have pB : ar.nodes.val <+: arB.nodes.val := ch.1.1.1
   have pA : arB.nodes.val <+: arA.nodes.val := g12.1
@@ -223,8 +233,8 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     have := UScalar.add_equiv stA.epoch 1#u32
     rw [hie] at this; simp at this; rw [← hepA]; omega
   have flags' : st'.flags = ssa_sym.sym.NONE := by rw [est', est3]
-  have mem' : st'.mem = cc := by rw [est', est3]
-  have facts' : st'.mem_facts = alloc.vec.Vec.len cc := by rw [est', est3]
+  have mem' : st'.mem.val = cc.val ++ FinishBarrier.memWrites ws.val := by rw [est']; exact mr.mem
+  have facts' : st'.mem_facts = alloc.vec.Vec.len st'.mem := by rw [est', est3]
   have epoch' : st'.epoch = ie := by rw [est', est3, est2]
   have tags' : st'.tags = G := by rw [est', est3, est2, hstA]
   have terms' : st'.terms.val = T.val ++ terms.val := by
@@ -280,8 +290,16 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
   have nodeCls : ∀ x, StateNode st' x → Cls arB ar' stB.epoch.val (ubS stB) x := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩)
     · exact holdCls e.1.val _ ⟨e, he, rfl, rfl⟩
-    · rw [mem'] at he; exact (cls_carry preBF homes noB (hcar e he)).1
-    · rw [mem'] at he; exact (cls_carry preBF homes noB (hcar e he)).2
+    · rw [mem'] at he
+      rcases List.mem_append.mp he with he | he
+      · exact (cls_carry preBF homes noB (hcar e he)).1
+      · exact .inl (ctxX_stable ((FinishBarrierRun.ctxXNode_of (mr.vals e he).2.1).mono pB))
+    · rw [mem'] at he
+      rcases List.mem_append.mp he with he | he
+      · exact (cls_carry preBF homes noB (hcar e he)).2
+      · rcases resNodes _ (mr.vals e he).2.2 with ⟨k, hk⟩ | ⟨k, hk⟩
+        · exact freshCls _ k (liftF preF _ _ hk)
+        · exact valCls _ k (liftF preF _ _ hk)
     · rw [tags'] at he; exact heldCls _ (hG e he).2
     · have he' : e ∈ st'.regs.val := by rw [← er']; exact he
       exact holdCls e.1.val _ ⟨e, he', rfl, rfl⟩
@@ -331,6 +349,12 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
         exact .inr (.inl ⟨rMoved e' he' ⟨_, wFresh hk', .inr ⟨k, rfl⟩⟩, _, wFresh hk', .inr ⟨k, rfl⟩⟩)
     · exact .inr (.inl ⟨rMoved e' he' ⟨_, wFresh hk, .inr ⟨k, rfl⟩⟩, _, wFresh hk, .inr ⟨k, rfl⟩⟩)
     · exact .inr (.inl ⟨rMoved e' he' ⟨_, wVal hk, .inl rfl⟩, _, wVal hk, .inl rfl⟩)
+  have mem8 : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 := by
+    intro e he
+    rw [mem'] at he
+    rcases List.mem_append.mp he with he | he
+    · exact carry8 w8 (hcar e he)
+    · exact (mr.vals e he).1
   -- the cover
   have live : ∀ x, StateNodeF st' x →
       (Stable (wArena arB) st'.epoch.val (ubS stB) x ∧
@@ -346,8 +370,8 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     · exact absurd flags' hne
   exact BeamcProofs.CertCheck.WalkGc.cohAtP_collect hP' hc preBF wf fu no sm E0 ag opq0 fv live' hfv hub
     hval regs flags' memEnv
-    (fun e he => ⟨carry8 w8 (hcar e (by rw [← mem']; exact he)), memR e he⟩) region
-    (by rw [facts', mem']; simp [alloc.vec.Vec.len])
+    (fun e he => ⟨mem8 e he, memR e he⟩) region
+    (by rw [facts']; simp [alloc.vec.Vec.len])
     sia live lb lt kept' litsLive vw0 ci.2 (ecm0.trans ecm) (ema0.trans ema) (evn0.trans evn) hp'
 
 set_option maxHeartbeats 3000000 in
@@ -386,7 +410,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
     (pok : BarPendOK Pend R lits s step ar st results terms ar' st') (ps : PendStable P' Pend) :
     CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits (ar', st') := by
   obtain ⟨stp, ws, cc, arA, stA, st2, vt, st3, run⟩ := FinishBarrierRun.finish_barrier_spec1 h sorted
-  obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -⟩ := id run
+  obtain ⟨hstp, hg, hst2, hvt, wi, ⟨v1, hv1, est'⟩, wlen, wall, -, -, -, mr⟩ := id run
   obtain ⟨op, imm, args, roots, sv, hk, hsv, hgb⟩ := barrierGc_c hg (col stp hstp)
   obtain ⟨arB, stB, out⟩ := gcBoundary_some (lits := lits) R hgb
   obtain ⟨w8, homes0, mach0⟩ := prem _ _ _ _ _ _ _ _ run op imm args roots sv hk hsv hgb
@@ -395,7 +419,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
   obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, hep1, -, hcar0, g12, hlen, hreg, hG, hT, -⟩ := out
   have hcar := hcar0 rfl
   obtain ⟨ie, ve, hie, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
-  obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
+  obtain ⟨fg2, est3, -, -, hregs⟩ := wi
   -- the arenas
   have pB : ar.nodes.val <+: arB.nodes.val := ch.1.1.1
   have pA : arB.nodes.val <+: arA.nodes.val := g12.1
@@ -433,8 +457,8 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
     have := UScalar.add_equiv stA.epoch 1#u32
     rw [hie] at this; simp at this; rw [← hepA]; omega
   have flags' : st'.flags = ssa_sym.sym.NONE := by rw [est', est3]
-  have mem' : st'.mem = cc := by rw [est', est3]
-  have facts' : st'.mem_facts = alloc.vec.Vec.len cc := by rw [est', est3]
+  have mem' : st'.mem.val = cc.val ++ FinishBarrier.memWrites ws.val := by rw [est']; exact mr.mem
+  have facts' : st'.mem_facts = alloc.vec.Vec.len st'.mem := by rw [est', est3]
   have epoch' : st'.epoch = ie := by rw [est', est3, est2]
   have tags' : st'.tags = G := by rw [est', est3, est2, hstA]
   have terms' : st'.terms.val = T.val ++ terms.val := by
@@ -489,8 +513,16 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
   have nodeCls : ∀ x, StateNode st' x → Cls arB ar' stB.epoch.val (ubS stB) x := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl | rfl⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩)
     · exact holdCls e.1.val _ ⟨e, he, rfl, rfl⟩
-    · rw [mem'] at he; exact (cls_carry preBF homes noB (hcar e he)).1
-    · rw [mem'] at he; exact (cls_carry preBF homes noB (hcar e he)).2
+    · rw [mem'] at he
+      rcases List.mem_append.mp he with he | he
+      · exact (cls_carry preBF homes noB (hcar e he)).1
+      · exact .inl (ctxX_stable ((FinishBarrierRun.ctxXNode_of (mr.vals e he).2.1).mono pB))
+    · rw [mem'] at he
+      rcases List.mem_append.mp he with he | he
+      · exact (cls_carry preBF homes noB (hcar e he)).2
+      · rcases resNodes _ (mr.vals e he).2.2 with ⟨k, hk⟩ | ⟨k, hk⟩
+        · exact freshCls _ k (liftF preF _ _ hk)
+        · exact valCls _ k (liftF preF _ _ hk)
     · rw [tags'] at he; exact heldCls _ (hG e he).2
     · have he' : e ∈ st'.regs.val := by rw [← er']; exact he
       exact holdCls e.1.val _ ⟨e, he', rfl, rfl⟩
@@ -544,6 +576,12 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
         exact .inr (.inl ⟨rMoved e' he' ⟨_, wFresh hk', .inr ⟨k, rfl⟩⟩, _, wFresh hk', .inr ⟨k, rfl⟩⟩)
     · exact .inr (.inl ⟨rMoved e' he' ⟨_, wFresh hk, .inr ⟨k, rfl⟩⟩, _, wFresh hk, .inr ⟨k, rfl⟩⟩)
     · exact .inr (.inl ⟨rMoved e' he' ⟨_, wVal hk, .inl rfl⟩, _, wVal hk, .inl rfl⟩)
+  have mem8 : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 := by
+    intro e he
+    rw [mem'] at he
+    rcases List.mem_append.mp he with he | he
+    · exact carry8 w8 (hcar e he)
+    · exact (mr.vals e he).1
   -- the cover
   have live : ∀ x, StateNodeF st' x →
       (Stable (wArena arB) st'.epoch.val (ubS stB) x ∧
@@ -559,8 +597,8 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
     · exact absurd flags' hne
   exact BeamcProofs.CertCheck.WalkGc.cohAtP_collect_keepPend hP' hc preBF wf fu no sm E0 ag opq0 fv live' hfv hub
     hval regs flags' memEnv
-    (fun e he => ⟨carry8 w8 (hcar e (by rw [← mem']; exact he)), memR e he⟩) region
-    (by rw [facts', mem']; simp [alloc.vec.Vec.len])
+    (fun e he => ⟨mem8 e he, memR e he⟩) region
+    (by rw [facts']; simp [alloc.vec.Vec.len])
     sia live lb lt kept' litsLive vw0 ci.2 (ecm0.trans ecm) (ema0.trans ema) (evn0.trans evn) hp'
     Pend (fun y w _ hw => pn y w hw)
     (fun y hy => (pk y hy).1) keep

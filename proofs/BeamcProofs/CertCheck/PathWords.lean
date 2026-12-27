@@ -123,7 +123,7 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     rw [e1, hmv, ← k1, k2]
   obtain ⟨E, ρ, ev, ec, spc⟩ := end_val er hepS hmem hlog hh
     (srcStart_seed hs) coh4 fa0 pre0 fF
-    BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h k => congrFun h.1.1.1 k) envT hnames.2
+    BeamcProofs.CertCheck.BootShape.termLane side aliveLt (fun E h k => congrFun h.1.1.1 k) envT hnames.2.1
     (fun j t v hj h => linkF j t v (lt_of_lt_of_le hj pre0.length_le) h) hH hA hhr
     (fun hn => by rw [hreg' hn]; exact al8)
     (fun hn a h1 h2 => by

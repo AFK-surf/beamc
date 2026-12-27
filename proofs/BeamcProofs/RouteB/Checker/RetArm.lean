@@ -88,7 +88,7 @@ theorem stack_back {row : MachEv.AbiRow} {K : Kont World} {ks : List (Kont World
     ∃ σ' rest, returnValues σ1 vs = .next [] σ' ∧ SrcBack K rest vs σ' ∧ TgtBack P mabi row K σt' ∧
       ResTys P K (P.X σt.func).f.ret_types.val ∧ ResumeOk P mabi R row K ∧ StackR P mabi R row ks σ' σt' ∧
       (EntryCsr P mabi K.entryCsr ks K.call → EntryCsr P mabi (Callee.homeCsr P.arch P.prog σt') ks σt') := by
-  obtain ⟨-, sk, ahead, rc, nh⟩ := hs
+  obtain ⟨-, sk, ahead, rc, nh, hd⟩ := hs
   obtain ⟨cts, h0⟩ : ∃ cts, σ0.stack = K.cont :: cts := by
     have h := sk.1
     unfold StackW at h
@@ -108,8 +108,10 @@ theorem stack_back {row : MachEv.AbiRow} {K : Kont World} {ks : List (Kont World
       call
     exact ⟨_, cts, rfl, ⟨regs, hregs, rfl, rfl⟩, tb, rc.1, res, ⟨⟨tb.2.1.running, noexit⟩, sk',
       ahead.keep sw sm sp world mbox pid view, by rw [tb.1.1]; exact rc.2,
-      (nh.2 K.cont (by rw [h0]; exact List.mem_cons_self)).2,
-      fun q hq => nh.2 q (by rw [h0]; exact List.mem_cons_of_mem _ hq)⟩, hent⟩
+      ⟨(nh.2 K.cont (by rw [h0]; exact List.mem_cons_self)).2,
+        fun q hq => nh.2 q (by rw [h0]; exact List.mem_cons_of_mem _ hq)⟩,
+      .of_none (hd.clear K.cont (by rw [h0]; exact List.mem_cons_self))
+        fun q hq => hd.clear q (by rw [h0]; exact List.mem_cons_of_mem _ hq)⟩, hent⟩
 
 /-- **The run's end**: the source's next step ends the run with `v`, and the machine has stopped with a word that
 represents it. -/

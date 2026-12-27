@@ -391,6 +391,35 @@ theorem unwPos_resolver {L k : Nat} {σs : State World} (hin : InLen R.T.len (k 
   · rw [hfn, hpc]
     exact fold
 
+/-- **After a primitive that raised** (`CutUnwindEntry.unwW_entry_applyMfa`'s landing at a `CallRt Prim`): it returned
+`0`, and the check right after it (`site`) is folded. `ns`: the call is in no cold stub. -/
+theorem unwPos_prim {L k : Nat} {σs : State World} {sf : U32} (hin : InLen R.T.len (k + 1))
+    (hop : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = some (.CallRt .Prim sf))
+    (hpc : (R.T.st (k + 1)).m.pc = (R.T.st k).m.pc + 1) (hfn : (R.T.st (k + 1)).func = (R.T.st k).func)
+    {r : U8} {imm : I32} (hcmp : P.prog.opAt (R.T.st k).func ((R.T.st k).m.pc + 1) = some (.CmpRI r imm))
+    (site : RetSite P (R.T.st k).func ((R.T.st k).m.pc + 1)) (ns : ¬ InStub P R.T.st k) (hL : L ∈ P.ulens)
+    (hu : unwW P mabi L 0 σs (R.T.st (k + 1))) : R.UnwPos L 0 (k + 1) := by
+  rw [← hfn, ← hpc] at site
+  have hop1 : opOf P (R.T.st (k + 1)) = some (.CmpRI r imm) := by
+    show P.prog.opAt _ _ = _
+    rw [hfn, hpc]
+    exact hcmp
+  obtain ⟨l, hj⟩ := site.2.2.1
+  refine unwPos_check hP hA hRB hE hW cl lp below hop1 site.1 hj site.2.2.2 (fun _ => ?_) hL hu
+  refine b_check hop1 site.2.1 ns ?_ (fun h => ?_) fun i h hres => ?_
+  · rintro sb ⟨_, _, h, -⟩
+    have h : P.prog.opAt (R.T.st k).func (R.T.st k).m.pc = _ := h
+    cases hop.symm.trans h
+  · obtain ⟨c, hc, hr⟩ := h.1
+    simp only [MachEv.AbiTable.calleeAt, hop, Option.some.injEq] at hc
+    subst hc
+    rcases hr with h | h <;> cases h
+  · subst h
+    obtain ⟨-, -, -, op, ho, h4⟩ :=
+      resolver_at hW (τ := EmptyWire.trajOf R) (hin.le (by omega)) hres (Nat.lt_succ_self i) (by omega)
+    cases Option.some.inj (ho.symm.trans hop)
+    simp at h4
+
 /-- **`unwStep_of_M`'s `enter`**: a code's `Ret` returns into the next frame's code. `ops`: T6. -/
 theorem enter_of
     (ops : ∀ m, InLen R.T.len m → InStub P R.T.st m → ∃ op, opOf P (R.T.st m) = some op ∧ StubLike op) :

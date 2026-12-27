@@ -9,7 +9,8 @@ relation (`CutUnwindEntry`) and the positions (`UnwindPos`). Here the two togeth
 
 * `raise_lands`: a `CallRt Raise`;
 * `bif_lands`: a runtime call of a builtin that raised;
-* `resolver_lands`: a packed resolver whose builtin raised, in a call or a tail call.
+* `resolver_lands`: a packed resolver whose builtin raised, in a call or a tail call;
+* `prim_lands`: a primitive that raised (`ReRaise`).
 
 What is left to the arms: that the macro step ends with step `i` (the call the walk comes to, `OpenTgtOf.to_call`), and
 the premises of `CutUnwindEntry` (N1 .. N5).
@@ -123,6 +124,26 @@ theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
     (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hres hk hz hrow hraised
   exact ⟨by rw [preOf_of hs]; exact he.symm, contract_unwind hP hL hu
     (unwPos_resolver hP hA hRB hE hW cl lp below hin hr hz0 fold hL hu)⟩
+
+/-- **A primitive that raised**, at its call: it answers `0` as a resolver does, and `site` says its check is folded. -/
+theorem prim_lands {r : U8} {imm : I32} {sf : U32}
+    (hop : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.CallRt .Prim sf)) (ns : ¬ InStub P R.T.st i)
+    (site : RetSite P (R.T.st i).func ((R.T.st i).m.pc + 1))
+    (hcmp : ops[(R.T.st i).m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
+    (hload : Loads ops pcs 0) (hz : mabi.excClassOf 0 = none)
+    (hraised : RowRaises P mabi (P.tbl.row c) σs (R.T.st i)) (e' : Nat) :
+    eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
+      (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
+  obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
+  obtain ⟨-, e, trs, he, hs, hu⟩ := unwW_entry_applyMfa hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
+    (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hres hk hz hrow hraised
+  have hR := hrow.1
+  rw [hres] at hR
+  obtain ⟨hpc', hfn, -⟩ := hR
+  have hcmp' : P.prog.opAt (R.T.st i).func ((R.T.st i).m.pc + 1) = some (.CmpRI r imm) := by
+    simp [MachEv.Prog.opAt, hops, hcmp]
+  exact ⟨by rw [preOf_of hs]; exact he.symm, contract_unwind hP hL hu
+    (unwPos_prim hP hA hRB hE hW cl lp below hin hop hpc' hfn hcmp' site ns hL hu)⟩
 
 end Land
 

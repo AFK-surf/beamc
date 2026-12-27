@@ -333,7 +333,8 @@ theorem call_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnF
     call_arm Sh hRB hC hU h0 hz thunk A.lay A.fc A.ck A.push A.ah A.hoff A.xr hg T CL hop he
     (br he) hfn ab hf nt hf' ec ea wf sig sigr (args0 _ _ _ H.call) hs nr (rs _ f n at_) (sep _ f n at_) hctx
     (ctx_at hpos H.call hri) run er
-    (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk (hstep.trans hex) safe hps hrets tyd one hlen hle repr
+    (BeamcProofs.CertCheck.TailVals.charge_erase σ1 1) pk
+    (fun h => pos_quiet Sh hg S.rows h run pk) (hstep.trans hex) safe hps hrets tyd one hlen hle repr
     (by rw [chOf_length]; exact trav) res (hrg _ hf' hfunc.1 hfunc.2.1 hfunc.2.2) heap
   exact ⟨f.val, σs', evs, hf', h1, h2, h3⟩
 
