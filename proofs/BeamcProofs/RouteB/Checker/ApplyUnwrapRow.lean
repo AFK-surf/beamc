@@ -67,18 +67,14 @@ theorem resolveVals_of_resolveMfa {arch : MachEv.Arch} {abi : MachEv.Abi} {prog 
   · rename_i adm
     rw [if_neg adm]
     split at h
-    · rename_i entry he
-      rw [he]
-      obtain ⟨h1, h2, h3, keep⟩ := h
+    · obtain ⟨h1, h2, h3, keep⟩ := h
       refine ⟨h1, h2, h3, ?_⟩
       obtain ⟨len, at'⟩ := List.forall₂_iff_get.mp repr
       refine List.forall₂_iff_get.mpr ⟨by simp, fun i hi hi' => ?_⟩
       have old := at' i (by simpa using hi') hi'
       simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range] at old ⊢
       exact keep i hi' _ old
-    · rename_i he
-      rw [he]
-      exact h
+    · exact h
 
 /-- **The row of a dynamic apply at two atoms, in the source's form**: whatever the argument count, it is
 `resolveUnwrapped` of what the source unwraps the call to. `vals`: the values of the `n` arguments. -/
