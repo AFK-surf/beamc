@@ -189,6 +189,36 @@ theorem step_callApply {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
   rw [step_at (by rw [md, pc]; exact hcode k rw' hrw), e]
   rfl
 
+/-- The source's code at a `CallFun` row without a handler edge (`step_callApply` for a fun call). -/
+theorem step_callFun {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = blockPc X.f X.base b + k) {dst fn : BeamcCore.Opt.ssa.ValId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {fail : Option BeamcCore.Opt.ssa.BlockId}
+    (hk : sb.instrs.val[k]? = some (.CallFun dst fn args fail))
+    (nc : BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base (.CallFun dst fn args fail)) :
+    fail = none ∧ FullSsa.step X.runtime X.code σ = execTerm X.runtime X.code σ
+      (.callClosure (operand X.entry fn) (args.val.map (operand X.entry)) (.keep (slot X.entry dst))) := by
+  obtain ⟨blk, rws, hb', hbe, hcode⟩ := rows
+  obtain rfl : sb = blk := Option.some.inj (hb.symm.trans hb')
+  obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+  obtain ⟨rw', hrw, lowered⟩ := fwd k _ hk
+  have hf : fail = none := by
+    cases fail with
+    | none => rfl
+    | some e =>
+      exfalso
+      have nc' : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base e = none := nc
+      simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge, nc',
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.bifFailure] at lowered
+  subst hf
+  have e : rw' = .control (.callClosure (operand X.entry fn) (args.val.map (operand X.entry))
+      (.keep (slot X.entry dst))) := by
+    simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using lowered.symm
+  refine ⟨rfl, ?_⟩
+  rw [step_at (by rw [md, pc]; exact hcode k rw' hrw), e]
+  rfl
+
 /-- The source's code at a `TailCallBif`. -/
 theorem step_tailBif {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
@@ -231,6 +261,29 @@ theorem step_tailApply {σ : State World} (rows : RowsAt X.names X.code X.m X.f 
   have e : rw' = .control (.callApply (operand X.entry m) (operand X.entry fn)
       (args.val.map (operand X.entry)) .tail) := by
     rw [happ] at lowered
+    simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt,
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.term] using lowered.symm
+  rw [step_at (by rw [md, pc]; exact hcode _ rw' hrw), e]
+  rfl
+
+/-- The source's code at a `TailCallFun` (`step_tailApply` for a fun call). -/
+theorem step_tailFun {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length) {fn : BeamcCore.Opt.ssa.ValId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (hfun : sb.term = .TailCallFun fn args) :
+    FullSsa.step X.runtime X.code σ = execTerm X.runtime X.code σ
+      (.callClosure (operand X.entry fn) (args.val.map (operand X.entry)) .tail) := by
+  obtain ⟨blk, rws, hb', hbe, hcode⟩ := rows
+  obtain rfl : sb = blk := Option.some.inj (hb.symm.trans hb')
+  obtain ⟨hrl, -, back⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+  obtain ⟨rw', hrw⟩ : ∃ row, rws[sb.instrs.val.length]? = some row := ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  have lowered : BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt X.f X.base X.entry sb.term X.link
+      (blockPc X.f X.base b + sb.instrs.val.length) = some rw' := by
+    rcases back _ rw' hrw with ⟨i, hi, -⟩ | ⟨-, htb⟩
+    · simp at hi
+    · exact htb
+  have e : rw' = .control (.callClosure (operand X.entry fn) (args.val.map (operand X.entry)) .tail) := by
+    rw [hfun] at lowered
     simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt,
       BeamcProofs.Opt.Extracted.CoreToFullSsa.term] using lowered.symm
   rw [step_at (by rw [md, pc]; exact hcode _ rw' hrw), e]

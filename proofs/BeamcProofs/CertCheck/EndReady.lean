@@ -912,11 +912,11 @@ theorem walk_to_last (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
         | Bad e => exact nb1 e rfl
         | Edge t a =>
           rcases (src_term_edge hterm hsb).2 with (⟨_, _, h⟩ | ⟨_, _, _, _, _, h⟩) | ⟨_, _, _, _, _, h⟩ | ⟨_, h⟩ <;>
-            (rw [h] at hbif; rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h')
+            (rw [h] at hbif; rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ | ⟨_, _, h'⟩ <;> cases h')
         | Raise c r =>
           obtain ⟨_, _, _, h, -⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
           rw [h] at hbif
-          rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h'
+          rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ | ⟨_, _, h'⟩ <;> cases h'
         | Exit ts =>
           obtain ⟨_, _, _, _, _, _, hpb, -⟩ := src_term_left hterm hsb hbif
           have := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
@@ -1445,7 +1445,7 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
       · obtain ⟨_, _, _, _, _, _, -, -, h, -⟩ := src_term_left hterm2 hsb hbif
         simp [BeamcProofs.SsaSym.Ext.absTermSym] at h
       · rcases (src_term_edge hterm2 hsb).2 with (⟨_, _, h⟩ | ⟨_, _, _, _, _, h⟩) | ⟨_, _, _, _, _, h⟩ | ⟨_, h⟩ <;>
-          (rw [h] at hbif; rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ <;> cases h')
+          (rw [h] at hbif; rcases hbif with ⟨_, _, _, h'⟩ | ⟨_, _, _, h'⟩ | ⟨_, _, h'⟩ <;> cases h')
     · have nbif := hbif
       obtain ⟨_, ops, -, -, -, -, hts, -⟩ := src_term_exit hterm hsb nbif
       have h := BeamcProofs.SsaSym.Ext.term_sym_eq hts

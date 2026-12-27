@@ -150,7 +150,7 @@ theorem inner_next (ne : NoErr (W.C ci)) {j j' : Nat} {a : SymStep} (ha : steps[
     intro ops
     rcases rt_answer hc ne (ops.imp_right .inl) with ⟨kind, ws, hr⟩ | ⟨hr, -⟩ <;> exact ⟨_, hr⟩
   have e := c.eq
-  rcases pair with ⟨f, n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨cond, l, hop⟩
+  rcases pair with ⟨f, n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨n, hop⟩ | ⟨cond, l, hop⟩
   · rcases rt_answer hc ne (.inr (.inr ⟨f, n, hop⟩)) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
     · exfalso
       rw [hop] at e
@@ -171,6 +171,13 @@ theorem inner_next (ne : NoErr (W.C ci)) {j j' : Nat} {a : SymStep} (ha : steps[
     · exfalso
       rw [hr, hop] at e
       have hlen : c.pA.steps = c.pB.steps := by rw [(one_op_applyMfa_step e).2.2.1]
+      rw [hlen] at hjA
+      omega
+    · exact .inl (tailRes_of hr ho)
+  · rcases rt_answer hc ne (.inl ⟨_, n, hop, nofun⟩) with ⟨kind, ws, hr⟩ | ⟨hr, ho⟩
+    · exfalso
+      rw [hr, hop] at e
+      have hlen : c.pA.steps = c.pB.steps := by rw [(one_op_applyFun_step e).2.2.1]
       rw [hlen] at hjA
       omega
     · exact .inl (tailRes_of hr ho)
