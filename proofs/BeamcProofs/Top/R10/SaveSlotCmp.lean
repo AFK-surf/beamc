@@ -20,7 +20,7 @@ around it can be met at a call the compiler makes.
 * The call writes no memory and fetches nothing (the thunk's fast path; its slow path also stores the synchronised
   `ctx` fields, which the row allows).
 * Only the `=:=` half of the row (`exact = 1`). The other half, the order (`exact = 0`, a `<` or `>=`), which the
-  certified build calls too, has no instance at a compiled call yet. The operands are integers; no term with components
+  certified build calls too, is `Top/R10/OrderCmp.lean`'s. The operands are integers; no term with components
   and no atom is compared.
 * The state is chosen; that a run from the boot reaches it is not shown.
 -/
