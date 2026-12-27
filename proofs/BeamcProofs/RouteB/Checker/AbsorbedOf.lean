@@ -105,7 +105,8 @@ theorem barrier_of_resOp {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     exact ⟨by rw [hpA], hsp, hrA⟩
   · obtain ⟨hr, -, hpA, hsp, -⟩ := one_op_applyMfa_step h
     subst hpA
-    exact ⟨rfl, hsp, resolver_call_at_congr ⟨rfl, rfl, rfl, rfl⟩ hr⟩
+    exact ⟨rfl, hsp, resolver_call_at_congr (p := { p with resolved := none, resolver_pos := pos })
+      (p' := p) ⟨rfl, rfl, rfl, rfl⟩ hr⟩
 
 /-- **A `CallInd` the producer goes over ends the resolver's call three ops before it.** -/
 theorem call_ind_resolver {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}

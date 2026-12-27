@@ -1123,6 +1123,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           (len := k'.1) ⟨S.thunk, S.xret, fun i h rs pk => r.xret i (hin'.le h) rs pk⟩ CL hlt (Nat.le_refl _) hin' hB nB
           br hs tpc sT (F.fwd ci hs) spR ctxR ho hr ret fun i hi rs hf hp => r.xret i (hin'.le (by omega)) rs (by
             unfold AtPacked
+            dsimp only [trajOf] at hf hp
             rw [hf, hp]
             exact hcal), ?_⟩
         rw [seen_step F.table hs (F.fwd ci hs) sT ho hr]

@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.SrcBarRow
 import BeamcProofs.RouteB.Checker.ApplyEnterEdge
 import BeamcProofs.RouteB.Checker.CallTrans
 import BeamcProofs.RouteB.Checker.RtOutCallApply
@@ -148,7 +149,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
   unfold ResumeOk
   simp only [chOf_length]
   refine ⟨by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inr hk); rwa [hx.1] at this,
-    leftNone_congr ln same, fun _ _ => rfl, ?_⟩
+    leftNone_congr ln same, fun _ _ => trivial, ?_⟩
   intro kr hret trav rest ts vals σs' back safe tb rt repr
   -- one term came back
   have tT : ts = [.Term] := by
@@ -168,7 +169,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
   obtain ⟨regs, hw, hframe, -⟩ := back
   have hw : some (σ1.frame.regs.write (slot (P.X g).entry dst) v) = some regs := hw
   obtain rfl := Option.some.inj hw
-  have land : BeamcProofs.CertCheck.SrcBarRow.SrcRet (P.X g).runtime (P.X g).code (P.X g).entry
+  have land : BeamcProofs.CertCheck.CutWalk.SrcRet (P.X g).runtime (P.X g).code (P.X g).entry
       (.CallApply dst m fn us none) σ1 σs' := by
     refine ⟨congrArg (fun f => f.point.modAtom) hframe, congrArg (fun f => f.point.pc) hframe, fun h => ?_,
       fun d hd => ?_, by rw [e4, e5]; exact safe⟩
@@ -227,8 +228,8 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
       rw [seen_step F.table hs (F.fwd ci hs) sT ho hr]
       rfl
     refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BS
-      (by omega : k.1 ≤ kr) hin' trav.1 S.ret.row.collects pc cbV seenV (MachEv.heapView_congr rfl rfl rfl) rfl
-      (.inl ⟨v, hv⟩) resTy, fun bar hbar => ?_⟩
+      (by omega : k.1 ≤ kr) hin' trav.1 S.ret.row.collects pc (σv := movePc (R.T.st kr) (cl.pos.val + 1)) cbV seenV
+      (MachEv.heapView_congr rfl rfl rfl) rfl (.inl ⟨v, hv⟩) resTy, fun bar hbar => ?_⟩
     rw [seenV]
     exact held_core R0 S hg H ha BS (R' := Reads.ofState (movePc (R.T.st kr) (cl.pos.val + 1)).m) rfl hbar
   obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=

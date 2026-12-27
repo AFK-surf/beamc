@@ -117,7 +117,7 @@ theorem same_root_eq {a b : beamc_core.abi.StackMapRoot} (h : mach_verify.segpro
   obtain ⟨lb, kb, sb⟩ := b
   unfold mach_verify.segprod.same_root at h
   simp only [BeamcCore.CertCheck.abi.GcLocKind.Insts.CoreCmpPartialEqGcLocKind.eq,
-    BeamcCore.CertCheck.abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind.eq, bind_tc_ok] at h
+    BeamcCore.CertCheck.abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind.eq, bind_ok] at h
   split at h
   swap
   · exact absurd (Result.ok_injective h) (by decide)
@@ -129,10 +129,8 @@ theorem same_root_eq {a b : beamc_core.abi.StackMapRoot} (h : mach_verify.segpro
   have h3 : sa = sb := of_decide_eq_true (Result.ok_injective h)
   subst h3
   cases la <;> cases lb <;> cases ka <;> cases kb <;>
-    first
-    | rfl
-    | exact absurd h1 (by decide)
-    | exact absurd h2 (by decide)
+    simp [read_discriminant, beamc_core.abi.GcLocKind.read_discriminant,
+      beamc_core.abi.GcRootKind.read_discriminant] at h1 h2 ⊢
 
 /-- **`same_safepoint` accepts two safepoints of the function's with equal roots only.** -/
 theorem same_safepoint_roots {mf : BeamcCore.Mach.mach.PhysMachFunction} {a b : U32}
@@ -142,7 +140,7 @@ theorem same_safepoint_roots {mf : BeamcCore.Mach.mach.PhysMachFunction} {a b : 
   have ca : (UScalar.cast .Usize a).val = a.val := UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
   have cb : (UScalar.cast .Usize b).val = b.val := UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
   unfold mach_verify.segprod.same_safepoint at h
-  simp only [lift, bind_tc_ok] at h
+  simp only [lift, bind_ok] at h
   split at h
   · exact absurd (Result.ok_injective h) (by decide)
   split at h
@@ -243,7 +241,7 @@ theorem apply_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
   obtain ⟨l, n1, -, -, o3⟩ := resolver_ops h
   have e := c.eq
   rw [hr, hop] at e
-  obtain ⟨-, hcall, -⟩ := BeamcProofs.CertCheck.SegprodLink.one_op_applyMfa_step e
+  obtain ⟨-, hcall, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_applyMfa_step e
   obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨sp1, q, sp2, s1, hq, s2, same⟩, -⟩ :=
     BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
   obtain ⟨b1, b2, eqr⟩ := same_safepoint_roots same

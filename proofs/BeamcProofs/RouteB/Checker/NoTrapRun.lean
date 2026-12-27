@@ -151,8 +151,7 @@ theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st
   rotate_right
   · exact absurd ed (notEdge c d hc)
   · rcases reach_upto (k0 := k) hfn (fun i h0 hi => step i (by omega) (no (i + 1) (by omega) hi)) ha k
-    (Nat.le_refl k) hk
-      (hf.trans hg) rfl with
+      (Nat.le_refl k) hk (hf.trans hg) rfl with
       h | ⟨i, hki, hij, ⟨hfi, hp⟩ | ⟨hlt', hu⟩⟩
     · exact .inl h
     · have hop : opOf P (st i) = some c.op := call_opAt c (by rw [hfi]; exact hfn) hp

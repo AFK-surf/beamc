@@ -129,7 +129,7 @@ theorem lead_call (fn : ∀ g, g < P.nfun → FnFacts P g) {st : Nat → MachEv.
     (hl : Leads P st len k) : LeadCall c := by
   have F := fn g hg
   obtain ⟨-, j, hkj, hin, no, hst, hw, hop⟩ := hl
-  rcases reach_upto (k0 := k) F.code (fun i h1 h2 => abs g hg i (hin.le h2) (no (i + 1) (by omega) h2)) ha k
+  rcases RunPos.reach_upto (k0 := k) F.code (fun i h1 h2 => abs g hg i (hin.le h2) (no (i + 1) (by omega) h2)) ha k
     (Nat.le_refl k) hkj hf rfl with
     ⟨hfn, ca, q, hpc, hr, np, ok'⟩ | ⟨i, hki, hij, ⟨hfi, hpi⟩ | ⟨hlt, hu⟩⟩
   · exact ((leadCall_of hfn hop rfl hpc ok').not_goto hr np).elim

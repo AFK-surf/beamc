@@ -83,8 +83,8 @@ theorem thunk_bifDirect {f : U32} (h : mach_verify.segprod.THUNK_CALL_BIF_DIRECT
   rw [e]
   rfl
 
-/-- **An accepted check after a call is one the producer folds.** -/
-/-- `up`: a call the frame is up at; `exc`: `v` is the call's exception. -/
+/-- **An accepted check after a call is one the producer folds.**
+`up`: a call the frame is up at; `exc`: `v` is the call's exception. -/
 theorem checkAt_of (st : ProgStruct low mach') (A : ProgData low mach' certs sigs E p t D W)
     (C : CallProp low .LinuxX86_64 mach' nt cret) {g : Nat} {lf : BeamcCore.Mach.lower_rt.LowFunction}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : alloc.vec.Vec Usize} {q : Usize} {v : U64}
