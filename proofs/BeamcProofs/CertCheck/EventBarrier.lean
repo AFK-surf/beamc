@@ -50,7 +50,7 @@ open BeamcProofs.CertCheck.Walk
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
@@ -110,13 +110,13 @@ theorem barParts_of {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st st2 : MS
   · subst hb
     peel_bind h
     peel_bind h
+    peel_bind h
     peel_bind h as b1
     obtain ⟨rfl, rfl, rfl⟩ : ar3 = ar2 ∧ st1 = st2 ∧ cur1 = cur2 := by
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · peel_bind h
-        peel_bind h
         peel_bind h
         peel_bind h
         peel_bind h
@@ -252,12 +252,12 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
     dsimp only at hb3 hr6
     peel_bind h
     peel_bind h
+    peel_bind h
     peel_bind h as b1
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h
-      peel_bind h
       peel_bind h
       peel_bind h
       peel_bind h as v11 with hpush
@@ -284,7 +284,7 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
 
 /-- **The premises of a collecting barrier** on the event's parts (`cohAt_finishBarrier_c`'s). -/
 def CPrem (K : Nat → Prop) (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.Zones) (hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (ma : BeamcProofs.SsaSym.W.Openings)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (pin : Nat → Option (BitVec 64)) (fz : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits)
     (ar : Arena) (seg : opt_verify.seg.Segment) (st : MState) (ps : certcheck_mach.path_check.P)

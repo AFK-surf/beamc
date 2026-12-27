@@ -158,7 +158,7 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
     {signals : BeamcProofs.Spec.Runtime W → W → BeamcProofs.Spec.EntityId →
       List (Bool × BeamcProofs.Spec.FullVal) → Option BeamcProofs.Spec.FullVal → W → Prop}
     {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     {entryCsr : Nat → BitVec 64} {spE ctxE : BitVec 64} {Y : Syms}
@@ -214,7 +214,7 @@ theorem cohAtP_bifcmp_producer_row {m m' : BeamcProofs.Sim.MachEv.State W}
     -- the other rows
     (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (cmp : BeamcProofs.CertCheck.TermCmpSubst.CmpAt cm (Reads.ofState m.m) st)
-    (memOpen : ma st'.epoch.val = some (Reads.ofState m'.m).mem) :
+    (memOpen : ma.Carries st.epoch.val st'.epoch.val (Reads.ofState m'.m).mem) :
     CohAtP Q0 Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
   obtain ⟨w₁, row⟩ := row_of_rowSat hrow rfl
   obtain ⟨a, A0, S0, S1, hr, hw⟩ := bifcmp_inv h hstp hk nobad

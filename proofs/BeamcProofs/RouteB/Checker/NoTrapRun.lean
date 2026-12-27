@@ -118,7 +118,7 @@ def AtProp (P : WProg World) (st : Nat → MachEv.State World) (n k : Nat) : Pro
 /-- An op of the propagation code, its `Ret` too, is no `Trap`. -/
 theorem noTrap_of_prop {s : MachEv.State World} {ops : List beamc_core.mach.MachOp} {pcs : List Nat} {j : Nat}
     (hf : P.prog.funcs[s.func]? = some ops)
-    (hc : BeamcProofs.RouteB.Checker.CutUnwind.PropCode P.arch P.prog s.func ops pcs)
+    (hc : BeamcProofs.RouteB.Checker.CutUnwind.RunCode P.arch P.prog s.func ops pcs)
     (hj : j < pcs.length) (hp : s.m.pc = pcs[j]) : NoTrap P s := by
   intro ht
   have hop : ops[pcs[j]]? = some .Trap := by
@@ -130,7 +130,11 @@ theorem noTrap_of_prop {s : MachEv.State World} {ops : List beamc_core.mach.Mach
   · have hs := steps j h
     generalize pcs[j] = p at hs hop
     generalize pcs[j + 1] = q at hs
-    cases hs <;> simp_all
+    rcases hs with hs | ⟨op, h1, hw, -⟩
+    · cases hs <;> simp_all
+    · rw [hop] at h1
+      cases h1
+      cases hw
   · have e : pcs[j] = last := by
       rw [List.getLast?_eq_getElem?, show pcs.length - 1 = j by omega, List.getElem?_eq_getElem hj] at hl
       exact Option.some.inj hl

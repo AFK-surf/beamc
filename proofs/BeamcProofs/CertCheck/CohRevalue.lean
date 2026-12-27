@@ -28,7 +28,7 @@ theorem RL.and {L M : Nat → Prop} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {x : 
 
 theorem CohAtP.revalue {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones}
     {R : Reads} {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState} {D : Nat → Prop}
@@ -42,7 +42,7 @@ theorem CohAtP.revalue {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zo
   refine ⟨ba, bm, rb, lb, E', ρ, φ, ⟨⟨fun i hl hiv => ?_, pv.imm, pv.fresh, pv.spEntry, pv.ctx, pv.csr,
       pv.callRet, pv.callExc, pv.literal, pv.xentry, pv.xret, pv.primDesc, pv.add, pv.sub, pv.band,
       pv.bor, pv.bxor, pv.mul, pv.shift, pv.load, pv.setCC, pv.opaqueOp, pv.loadNarrow⟩, hc.fv,
-      ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
+      ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts, hc.hm.view⟩, hc.noOvf, hc.small, hc.mem8,
       ⟨hc.region.stack, hc.region.ctx, hc.region.alloc, hc.region.term⟩⟩, opq,
     fun x hx => RL.and (cv x hx) (cov x hx), lt, fun p hp => RL.and (ll p hp) (lrl p hp), vw, ci, ecm,
     ema, rfl, pn, keep E hp⟩
