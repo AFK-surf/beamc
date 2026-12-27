@@ -614,11 +614,13 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     ⟨code, nr, n, immB, xs, ro, B⟩ | ⟨code, n, immB, xs, ro, B⟩
   swap
   · -- map primitive (8/11/12/13)
-    obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, fl, run', stop', -, Q, hlen, hmap⟩ :=
+    obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, fl, run', -, stop', -, Q, hlen, hmap⟩ :=
       map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call
         hcop (r.mem k.1 hin).al8 ha B
     obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
     rw [eσ] at Q
+    have Q : SrcMapPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds pop us fl :=
+      ⟨Q.rows, Q.hb, Q.hk, Q.md, Q.pc, Q.raw, Q.words, Q.uniq⟩
     exact .inr (.inr ⟨a, code, n, immB, xs, ro, b, kb, sb, ds, pop, us, fl, B, Q, hlen, hmap⟩)
   obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, run', stop', safe, Q, -, hcase, -⟩ :=
     prim_pair R0 S hg H hcop (r.mem k.1 hin).al8 ha B
