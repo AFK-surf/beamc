@@ -184,7 +184,7 @@ theorem call_op_ne_prim {W : SegCalls} {ci : Usize} {steps : List opt_verify.seg
     have hs := same.1
     cases hk : stp.kind <;> simp [skel, fresh, hk] at hs
     obtain ⟨rfl, -⟩ := hs
-    exact ⟨_, _, _, hk⟩
+    exact ⟨_, _, _, rfl⟩
 
 /-! ## The accepted runs at the call -/
 
