@@ -626,6 +626,7 @@ private theorem prim_b4_ps_eq {po : ssa.PrimOp} {o : Option ssa.BlockId}
   cases po <;> try (simp only [Result.ok.injEq, Prod.mk.injEq] at h; exact h.1.symm)
   cases o <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at h; exact h.1.symm)
 
+set_option maxHeartbeats 600000 in
 /-- **A `Next` row ran one of the two row tails**, from the row's walk state. -/
 theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {takes : Bool}
@@ -704,7 +705,6 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         clear h
         have hps2 : ps2 = ps1 := by
           split at hb4 <;> try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
-          dsimp only at hb4
           split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
         subst hps2
         dsimp +zetaDelta only at hb
@@ -768,7 +768,6 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         clear h
         have hps2 : ps2 = ps1 := by
           split at hb4 <;> try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
-          dsimp only at hb4
           split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
         subst hps2
         dsimp +zetaDelta only at hb
@@ -874,7 +873,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           replace hb := iteP_f hraised hb
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in hb
           bindv hb as ps2' with hl
-          have hn := (exc_decide_facts hex).2.1 hvalid rfl
+          have hn := (exc_decide_facts hex).2.1 (by simpa [bne] using hvalid) rfl
           simp only [BeamcCore.CertCheck.certcheck_mach.path_check.takes_without_edge, hn] at hbt
           simp at hbt; simp [hbt] at hbtf
         · bindv hb as i2 with hi2
@@ -893,7 +892,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           replace hb := iteP_f hraised hb
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in hb
           bindv hb as ps2' with hl
-          exact absurd hvalid (prim_branch_decide_taken_ne_valid hpd)
+          exact absurd (by simpa [bne] using hvalid) (prim_branch_decide_taken_ne_valid hpd)
       · bindv h as handler with hh
         bindv h as bt with hbt
         bad_if bt as hbtf in h
@@ -923,7 +922,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           replace hb := iteP_f hraised hb
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in hb
           bindv hb as ps2' with hl
-          have hn := (exc_decide_facts hex).2.1 hvalid rfl
+          have hn := (exc_decide_facts hex).2.1 (by simpa [bne] using hvalid) rfl
           simp only [BeamcCore.CertCheck.certcheck_mach.path_check.takes_without_edge, hn] at hbt
           simp at hbt; simp [hbt] at hbtf
         · bindv hb as i2 with hi2
@@ -942,7 +941,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           replace hb := iteP_f hraised hb
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in hb
           bindv hb as ps2' with hl
-          exact absurd hvalid (prim_branch_decide_taken_ne_valid hpd)
+          exact absurd (by simpa [bne] using hvalid) (prim_branch_decide_taken_ne_valid hpd)
       · exact absurd h bad_ne
       · exact absurd h bad_ne
   all_goals exact Or.inl ⟨_, args, ar1, Or.inl h⟩
