@@ -66,14 +66,22 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
   obtain rfl : sb = blk := Option.some.inj (Q.hb.symm.trans hb')
   obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
   obtain ⟨rw', hrw, lowered⟩ := fwd k _ Q.hk
-  have hst : FullSsa.step (P.X g).runtime (P.X g).code σ1 =
-      FullSsa.stepBlock (P.X g).runtime (P.X g).code σ1 rw' := by
-    rw [step_at (by rw [Q.md, Q.pc]; exact hcode k rw' hrw)]
+  have hst : ∀ (rw' : FullSsa.Block),
+      (P.X g).code (P.X g).m (blockPc (P.X g).f (P.X g).base b + k) = some rw' →
+      FullSsa.step (P.X g).runtime (P.X g).code σ1 =
+        match rw' with
+        | .prim body => FullSsa.execPrim (P.X g).runtime σ1 body
+        | .ext body => FullSsa.execExt (P.X g).runtime (P.X g).code σ1 body
+        | .control body => FullSsa.execTerm (P.X g).runtime (P.X g).code σ1 body
+        | .phi _ => .stuck := by
+    intro rw' hrw'
+    rw [step_at (by rw [Q.md, Q.pc]; exact hrw')]
+    cases rw' <;> rfl
   have stuck_of_reads_none :
       ∀ (hnone : (us.val.map (operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = none), False := by
     intro hnone
     refine absurd ?_ (safeFrom_now safe)
-    rw [hst]
+    rw [hst rw' (hcode k rw' hrw)]
     rcases hmap with rfl | rfl | rfl | rfl
     · unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
@@ -82,38 +90,36 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
       cases hbr : BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep (P.X g).f ds.val with
       | none => simp [hbr] at lowered
       | some boxed =>
-        cases hfail : BeamcProofs.Opt.Extracted.CoreToFullSsa.continuation (P.X g).f (P.X g).base fl with
-        | none => simp [hbr, hfail] at lowered
-        | some failure =>
-          simp only [hbr, hfail, Option.bind_some, Option.some.injEq] at lowered
+        simp only [hbr, Option.bind_some] at lowered
+        split at lowered
+        · cases lowered
+        · simp only [Option.some.injEq] at lowered
           subst lowered
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
           split
-          · simp [FullSsa.stepBlock, FullSsa.execExt, FullSsa.execExtPrimitive, hnone]
+          · simp [FullSsa.execExt, FullSsa.execExtPrimitive, hnone]
           · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
-              FullSsa.stepBlock, FullSsa.execExt, FullSsa.execExtPrimitive, hnone]
+              FullSsa.execExt, FullSsa.execExtPrimitive, hnone]
     · all_goals
       unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
         Option.bind_eq_bind, Option.bind_some] at lowered
-      cases hfail : BeamcProofs.Opt.Extracted.CoreToFullSsa.continuation (P.X g).f (P.X g).base fl with
-      | none => simp [hfail] at lowered
-      | some failure =>
-        simp only [hfail, Option.bind_some, Option.some.injEq] at lowered
+      split at lowered
+      · cases lowered
+      · simp only [Option.some.injEq] at lowered
         subst lowered
         unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
         split
-        · simp [FullSsa.stepBlock, FullSsa.execExt, FullSsa.execExtPrimitive, hnone]
-        · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
-            FullSsa.stepBlock, FullSsa.execPrim, hnone]
+        · simp [FullSsa.execExt, FullSsa.execExtPrimitive, hnone]
+        · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.execPrim, hnone]
   cases hreads : (us.val.map (operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) with
   | none => exact absurd hreads stuck_of_reads_none
   | some vs =>
     refine ⟨vs, rfl, fun hhg hnil => ?_⟩
     subst hnil
     refine absurd ?_ (safeFrom_now safe)
-    rw [hst]
+    rw [hst rw' (hcode k rw' hrw)]
     rcases hhg with rfl | rfl
     · unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
@@ -122,33 +128,32 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
       cases hbr : BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep (P.X g).f ds.val with
       | none => simp [hbr] at lowered
       | some boxed =>
-        cases hfail : BeamcProofs.Opt.Extracted.CoreToFullSsa.continuation (P.X g).f (P.X g).base fl with
-        | none => simp [hbr, hfail] at lowered
-        | some failure =>
-          simp only [hbr, hfail, Option.bind_some, Option.some.injEq] at lowered
+        simp only [hbr, Option.bind_some] at lowered
+        split at lowered
+        · cases lowered
+        · simp only [Option.some.injEq] at lowered
           subst lowered
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
           split
-          · simp [FullSsa.stepBlock, FullSsa.execExt, FullSsa.execExtPrimitive, hreads,
+          · simp [FullSsa.execExt, FullSsa.execExtPrimitive, hreads,
               FullSsa.ExtPrim.eval, Prim.eval, FullPrim.mapGetMany]
           · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
-              FullSsa.stepBlock, FullSsa.execExt, FullSsa.execExtPrimitive, hreads,
+              FullSsa.execExt, FullSsa.execExtPrimitive, hreads,
               FullSsa.ExtPrim.eval, Prim.eval, FullPrim.mapGetMany]
     · unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
         Option.bind_eq_bind, Option.bind_some] at lowered
-      cases hfail : BeamcProofs.Opt.Extracted.CoreToFullSsa.continuation (P.X g).f (P.X g).base fl with
-      | none => simp [hfail] at lowered
-      | some failure =>
-        simp only [hfail, Option.bind_some, Option.some.injEq] at lowered
+      split at lowered
+      · cases lowered
+      · simp only [Option.some.injEq] at lowered
         subst lowered
         unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
         split
-        · simp [FullSsa.stepBlock, FullSsa.execExt, FullSsa.execExtPrimitive, hreads,
+        · simp [FullSsa.execExt, FullSsa.execExtPrimitive, hreads,
             FullSsa.ExtPrim.eval, Prim.eval, FullPrim.mapGetMany]
         · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
-            FullSsa.stepBlock, FullSsa.execPrim, hreads, Prim.eval, FullPrim.mapGetMany]
+            FullSsa.execPrim, hreads, Prim.eval, FullPrim.mapGetMany]
 
 /-- **At a primitive's call of a followed run**: the walk's current call `cl`, the producer's step, and the source, some
 silent rows on, at its row of the same primitive. -/
@@ -188,6 +193,7 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
+  set a := ((P.X g).segs.val[ci.val]'hs).steps.val[m]'hlt
   rcases prim_step I (SF.table.noErr ci hs) hc hcop ha with
     ⟨code, nr, n, key, xs, ro, B⟩ | ⟨code, n, key, xs, ro, B⟩
   · have hB0ne : (7#u32 : U32) ≠ mach_verify.segprod.B_BIFCMP := by unfold mach_verify.segprod.B_BIFCMP; decide
@@ -309,10 +315,11 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
     obtain ⟨r1, hr1, hdesc⟩ := B.desc
     obtain ⟨r2, cnt, hr2, hcnt, hcnt_cond⟩ := B.count
     obtain ⟨ar1, hxw, -⟩ := B.words
-    have hn_le_xMax : n1.val ≤ abiReal.xMax := by
+    have hn_le_xRegs : n1.val ≤ abiReal.xRegs := by
       have hle := xreg_words_ok_le hxw
-      have hctx : abi.CTX_X_REG_COUNT.val = abiReal.xMax := by decide
+      have hctx : abi.CTX_X_REG_COUNT.val = abiReal.xRegs := by unfold abi.CTX_X_REG_COUNT abiReal; rfl
       omega
+    have hn_le_xMax : n1.val ≤ abiReal.xMax := le_trans hn_le_xRegs abiReal.xRegs_le
     have C := PO g hg ci m cl hC k hcop code key r1 hr1 hdesc
     have line : ∀ j, j < cl.pos.val → Straight (P.W g).mf.ops.val j cl.pos.val →
         ∃ ms : Nat → MState, LineRun (P.W g).mf.ops.val ms j cl.pos.val ∧ (τ.st n).m = ms cl.pos.val ∧
@@ -348,19 +355,25 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
     obtain ⟨vs, reads, hne⟩ := mapPrim_safe_args Q safe hpop
     have hlen_vs : vs.length = n1.val := by
       rw [(BeamcProofs.CertCheck.SameArgs.reads_at reads).1, len]
-    have hxargs : MachEv.xArgsRepr P.arch abiReal P.prog (τ.st n) n1.val vs := by
+    have hxargs_ex : ∃ ys, MachEv.xArgsRepr P.arch abiReal P.prog (τ.st n) n1.val ys := by
       obtain ⟨eA, eP, -⟩ := S.shared g hg
-      have xr : abiReal.xMax ≤ abiReal.xRegs := by decide
+      have hall : ∀ (j : Nat), j < n1.val → ∃ y,
+          FullRepr (heapView P.arch P.prog (τ.st n)) (MachEv.ctxWord abiReal (τ.st n) (.xReg j)) y := by
+        intro j hj
+        have hj_us : j < us.val.length := by omega
+        have hj_vs : j < vs.length := by omega
+        obtain ⟨y, -, -, hf⟩ := Q.words vs allTy reads j us.val[j] vs[j]
+          (List.getElem?_eq_getElem hj_us) (List.getElem?_eq_getElem hj_vs)
+        rw [eA, eP, MachEv.xWord_lt (i := j) (by omega)] at hf
+        exact ⟨y, hf⟩
+      refine ⟨(List.range n1.val).map (fun j =>
+        if h : j < n1.val then Classical.choose (hall j h) else .nil), ?_⟩
       unfold MachEv.xArgsRepr MachEv.ArgsRepr
-      refine List.forall₂_iff_get.mpr ⟨by simp [hlen_vs], fun j hj1 hj2 => ?_⟩
-      simp only [List.get_eq_getElem, List.getElem_map, List.getElem_range] at *
-      have hj_us : j < us.val.length := by simpa [len] using hj1
-      have hj_vs : j < vs.length := by simpa [hlen_vs] using hj1
-      have hw := Q.words vs allTy reads j us.val[j] vs[j] (List.getElem?_eq_getElem hj_us)
-        (List.getElem?_eq_getElem hj_vs)
-      have hty := allTy us.val[j] (List.getElem_mem hj_us)
-      rw [eA, eP, MachEv.xWord_lt (i := j) (by simp only [List.length_map, List.length_range] at hj1; omega)] at hw
-      exact hw.2.1 hty
+      refine List.forall₂_iff_get.mpr ⟨by simp, fun j hj1 hj2 => ?_⟩
+      have hj : j < n1.val := by simpa using hj1
+      have hspec := Classical.choose_spec (hall j hj)
+      simpa [hj] using hspec
+    obtain ⟨ys, hxargs⟩ := hxargs_ex
     rw [← x86, sem]
     rcases hmap with ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, hge2, -⟩ | ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩
     · -- HasMapFields (8)
@@ -373,14 +386,14 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
         cases hvs : vs with
         | nil => exact absurd hvs this
         | cons _ _ => rw [hvs] at hlen_vs; simp at hlen_vs; omega
-      exact Or.inr (Or.inr (Or.inl ⟨named, by rw [count, ← hn1]; exact ⟨hge1, hn_le_xMax, vs, hxargs⟩⟩))
+      exact Or.inr (Or.inr (Or.inl ⟨named, by rw [count, ← hn1]; exact ⟨hge1, hn_le_xMax, ys, hxargs⟩⟩))
     · -- MapGetElements (11)
       simp only [↓reduceIte] at hcnt_cond
       have hmod : (P.arch.arg (τ.st n).m 2).toNat % MachEv.primBranchOnlyFlag = n1.val := by
         rw [count]
         simpa [MachEv.primBranchOnlyFlag] using hcnt_cond.1
       exact Or.inr (Or.inr (Or.inr (Or.inl
-        ⟨named, by rw [hmod]; exact ⟨hcnt_cond.2.1, hn_le_xMax, vs, hxargs⟩⟩)))
+        ⟨named, by rw [hmod]; exact ⟨hcnt_cond.2.1, hn_le_xMax, ys, hxargs⟩⟩)))
     · -- MapPutAssoc (12)
       simp only [show (12#u32 : U32) = 11#u32 ↔ False by decide, ↓reduceIte] at hcnt_cond
       have hn1 : n1.val = cnt.val := by
@@ -388,7 +401,7 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
         exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
       have ho : n1.val % 2 = 1 := by rw [← len]; exact hodd (.inl rfl)
       exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
-        ⟨named, by rw [count, ← hn1]; exact ⟨by omega, hn_le_xMax, ho, vs, hxargs⟩⟩))))
+        ⟨named, by rw [count, ← hn1]; exact ⟨by omega, hn_le_xMax, ho, ys, hxargs⟩⟩))))
     · -- MapPutExact (13)
       simp only [show (13#u32 : U32) = 11#u32 ↔ False by decide, ↓reduceIte] at hcnt_cond
       have hn1 : n1.val = cnt.val := by
@@ -396,6 +409,6 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
         exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
       have ho : n1.val % 2 = 1 := by rw [← len]; exact hodd (.inr rfl)
       exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
-        ⟨named, by rw [count, ← hn1]; exact ⟨by omega, hn_le_xMax, ho, vs, hxargs⟩⟩))))
+        ⟨named, by rw [count, ← hn1]; exact ⟨by omega, hn_le_xMax, ho, ys, hxargs⟩⟩))))
 
 end BeamcProofs.RouteB.Checker.PrimPreRun
