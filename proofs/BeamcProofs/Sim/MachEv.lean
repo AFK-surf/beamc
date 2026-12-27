@@ -1500,7 +1500,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
           s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨cls, reason, .nil⟩) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primHasMapFields ∧
         let n := (arch.arg s.m 2).toNat
-        2 ≤ n ∧ n ≤ abi.xMax ∧
+        1 ≤ n ∧ n ≤ abi.xMax ∧
         ∃ args, xArgsRepr arch abi prog s n args ∧
           ((∃ vs proc' tr', evalMapPrim runtime s .hasMapFields args = .values vs proc' tr' ∧
               s'.m.regs arch.retReg = 1) ∨
@@ -1519,7 +1519,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
               s'.m.regs arch.retReg = 0 ∧ (¬branchOnly → ExcOf arch abi prog s' e)))) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primMapPutAssoc ∧
         let n := (arch.arg s.m 2).toNat
-        3 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧
+        1 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧
         ∃ args, xArgsRepr arch abi prog s n args ∧
           ((∃ v proc' tr', evalMapPrim runtime s .putMapAssoc args = .values [v] proc' tr' ∧
               s'.m.regs arch.retReg = 1 ∧
@@ -1528,7 +1528,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
               s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e))) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primMapPutExact ∧
         let n := (arch.arg s.m 2).toNat
-        3 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧
+        1 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧
         ∃ args, xArgsRepr arch abi prog s n args ∧
           ((∃ v proc' tr', evalMapPrim runtime s .putMapExact args = .values [v] proc' tr' ∧
               s'.m.regs arch.retReg = 1 ∧
@@ -1636,16 +1636,16 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
           FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) reason) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primHasMapFields ∧
         let n := (arch.arg s.m 2).toNat
-        2 ≤ n ∧ n ≤ abi.xMax ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
+        1 ≤ n ∧ n ≤ abi.xMax ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primMapGetElements ∧
         let n := (arch.arg s.m 2).toNat % primBranchOnlyFlag
         2 ≤ n ∧ n ≤ abi.xMax ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primMapPutAssoc ∧
         let n := (arch.arg s.m 2).toNat
-        3 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
+        1 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primMapPutExact ∧
         let n := (arch.arg s.m 2).toNat
-        3 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧ ∃ args, xArgsRepr arch abi prog s n args)
+        1 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧ ∃ args, xArgsRepr arch abi prog s n args)
   | .unmodeled, _ => False
 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there

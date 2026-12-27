@@ -651,7 +651,7 @@ def PrimBarNext (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     r.val[0]? = some flag ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.prim_branch_decide ar3 ps1 px flag false w1 =
       ok (BeamcCore.CertCheck.opt_verify.VALID, ar4, ps2, w') ∧
-    ps'.next_pair.val = ps1.next_pair.val ∧ ps'.next_bar.val = ps1.next_bar.val
+    ps'.next_pair.val = ps1.next_pair.val ∧ ps'.next_bar.val = ps1.next_bar.val ∧ ar' = ar4
 
 /-- **`src_row` when it consumes a barrier pair**, decomposed. -/
 theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -814,6 +814,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inl hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_⟩
         · rw [hlp, hnd]
         · rw [src_row_loop60_bar hl, hnd]
+        · rfl
     · rename_i hk
       bindv h7 as handler with hh
       bindv h7 as bt with hbt
@@ -899,6 +900,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inr hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_⟩
         · rw [hlp, hnd]
         · rw [src_row_loop62_bar hl, hnd]
+        · rfl
     · exfalso
       replace h7 := iteB_f (c := false) rfl h7
       obtain ⟨-, rfl, -⟩ := ok_next h7
