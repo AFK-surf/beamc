@@ -232,7 +232,7 @@ theorem callBif_lands {σ : State World} (rows : RowsAt X.names X.code X.m X.f X
   refine ⟨_, _, hs', ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_, (by intros; simp)⟩, ⟨w1, w2, w3⟩, ?_, ?_, rfl, rfl, rfl⟩
   · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
   · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
-    exact ⟨v, rfl, fun _ _ _ _ h => by cases h⟩
+    exact ⟨v, rfl⟩
   · exact safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs')
   · simp [State.withRegs, RegFile.write]
   · rw [List.append_nil, eraseInternalEvents_append, e2, List.nil_append, e1]

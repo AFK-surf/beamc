@@ -11,7 +11,7 @@ activation's pinned entry SP, which the stack relation does not carry. All three
 by itself: `RunFrames.FrInv` holds at every running state from boot, and its chain has every pending frame's
 recorded SP.
 
-* `chainUp_of_run`, `frameUp_of_run`, `atCall_of_run`: at a call that pushes a frame;
+* `chainUp_of_run`, `chainUp_flat`, `frameUp_of_run`, `atCall_of_run`: at a call that pushes a frame;
 * `down_of_run`: where the frame is down (a `Ret`, a tail jump), SP is the entry SP the pending call left.
 -/
 
@@ -36,6 +36,16 @@ theorem chainUp_of_run (st : RunStatic prog tbl dep) {t : MachEv.State W} (I : F
   have ea := entrySlot_up (prog := prog) up
   have al := I.align (entrySlot prog dep t) (by cases t.frames <;> simp [slots])
   have fa := (st.cs.frameAlign t.func).resolve_left (st.up _ _ up)
+  exact ⟨by omega, by rw [← ea]; exact chain_of_frameChain I.chain⟩
+
+/-- `chainUp_of_run` where the frame is up, or the function has none. -/
+theorem chainUp_flat (st : RunStatic prog tbl dep) {t : MachEv.State W} (I : FrInv abi prog tbl dep t)
+    (up : dep t.func t.m.pc = true ∨ prog.frameSize t.func = 0) : ChainUp Arch.x86 prog t := by
+  rcases up with up | h0
+  · exact chainUp_of_run st I up
+  have ea : entrySlot prog dep t = (t.m.regs Arch.x86.spReg).toNat + prog.frameSize t.func := by
+    simp [entrySlot, h0]
+  have al := I.align (entrySlot prog dep t) (by cases t.frames <;> simp [slots])
   exact ⟨by omega, by rw [← ea]; exact chain_of_frameChain I.chain⟩
 
 theorem frameUp_of_run {t : MachEv.State W} (I : FrInv abi prog tbl dep t)

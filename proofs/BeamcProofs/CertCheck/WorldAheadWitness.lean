@@ -159,7 +159,7 @@ theorem ahead_witness (abi : Abi) (mem : Memory) :
         obtain ⟨m, f, a, vals, outcome, key, -, -, repr, step, -⟩ := h
         cases key
         have len : vals.length = 1 := by simpa using (List.Forall₂.length_eq repr).symm
-        refine ⟨rfl, rfl, .inr ⟨progW.modAtom σ₁.func, 0, 1, vals, ?_, rfl, by rw [step]⟩⟩
+        refine ⟨rfl, rfl, .inr (.inl ⟨progW.modAtom σ₁.func, 0, 1, vals, ?_, rfl, by rw [step]⟩)⟩
         show F0Builtin _ _ _
         rw [len]; decide
   exact ⟨σ₁, σ₂, _, start, yield, ahead₁, call, ahead₂, rfl, rfl⟩

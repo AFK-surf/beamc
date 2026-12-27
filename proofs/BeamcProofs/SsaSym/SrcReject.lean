@@ -86,14 +86,6 @@ theorem srcTail_nv {ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail
   nv_crawl
 
-theorem srcTailSend_nv {ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
-    {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr} {dst msg : ssa.ValId}
-    {args : alloc.vec.Vec U32} {takes : Bool} {w : U64} :
-    Res (BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend ar1 f px ps ins dst msg args takes w)
-      (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
-  unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTailSend
-  nv_crawl
-
 /-- **A src row does not fail with `VALID`.** -/
 theorem src_row_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {takes : Bool}
@@ -126,7 +118,6 @@ theorem src_row_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       rw [← e]; intro hc; injection hc with hx
       first | exact nv_undef hx | exact nv_unlisted hx | exact nv_format hx | exact nv_end hx
     · exact srcTail_nv _ (iteB_t hkb h)
-  case Send => exact srcTailSend_nv _ h
   all_goals exact srcTail_nv _ h
 
 theorem src_switch_nv {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction}

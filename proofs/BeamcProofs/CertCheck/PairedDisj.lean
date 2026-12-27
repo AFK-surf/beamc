@@ -118,36 +118,32 @@ theorem pair_results_disj {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
     peel_bind h as row
-    peel_bind h as send
+    peel_bind h as o1
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · ok_inj h; subst h; exact ⟨hU, by intro vs hv; simp at hv⟩
-    · peel_bind h as o1
+    · rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · -- the row raised: no value is paired
+        ok_inj h; subst h
+        refine ⟨hU, ?_⟩
+        intro vs' hv
+        simp at hv
+        subst hv
+        simpa [alloc.vec.Vec.new] using hU
+      peel_bind h as defs
+      peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
+      have N := pair_results_loop_disj (U := U) hl (by simpa [alloc.vec.Vec.new] using hU)
+      change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · ok_inj h; subst h; exact ⟨hU, by intro vs hv; simp at hv⟩
-      · rw [ite_eq_iff] at h
-        rcases h with ⟨-, h⟩ | ⟨-, h⟩
-        · -- the row raised: no value is paired
-          ok_inj h; subst h
-          refine ⟨hU, ?_⟩
-          intro vs' hv
-          simp at hv
-          subst hv
-          simpa [alloc.vec.Vec.new] using hU
-        peel_bind h as defs
-        peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
-        have N := pair_results_loop_disj (U := U) hl (by simpa [alloc.vec.Vec.new] using hU)
-        change (ite _ _ _) = _ at h
-        rw [ite_eq_iff] at h
-        rcases h with ⟨-, h⟩ | ⟨-, h⟩
-        · ok_inj h; subst h; exact ⟨N.left, by intro vs' hv; simp at hv⟩
-        · ok_inj h; subst h
-          refine ⟨N.left, ?_⟩
-          intro vs' hv
-          simp at hv
-          subst hv
-          exact N
+      · ok_inj h; subst h; exact ⟨N.left, by intro vs' hv; simp at hv⟩
+      · ok_inj h; subst h
+        refine ⟨N.left, ?_⟩
+        intro vs' hv
+        simp at hv
+        subst hv
+        exact N
 
 /-- Two elements of a list whose images are disjoint parts of a list without repetition, sharing a
 member, are the same. -/

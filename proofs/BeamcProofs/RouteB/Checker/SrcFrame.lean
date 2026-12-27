@@ -83,19 +83,16 @@ theorem gt_exc_decide {ar : Arena} {ps : certcheck_mach.path_check.P} {px : Beam
   kcrawl
 
 /-- The exception check of a row that goes on, too. -/
-theorem gt_exc_next {px : BeamcCore.Opt.certfmt.PathExt} {ins : BeamcCore.Opt.ssa.SsaInstr}
-    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+theorem gt_exc_next {px : BeamcCore.Opt.certfmt.PathExt} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     {r : alloc.vec.Vec Std.U32} {ar3 ar4 : Arena} {ps1 ps2 : certcheck_mach.path_check.P} {w1 w2 : Std.U64}
-    (h : BeamcProofs.SsaSym.Ext.ExcNext px ins s3 r ar3 ps1 w1 ar4 ps2 w2) : Fr ar3 ar4 := by
-  rcases h with ⟨-, rfl, -, -⟩ | ⟨_, -, h⟩
-  · exact Fr.refl _
-  · exact gt_exc_decide _ h
+    (h : BeamcProofs.SsaSym.Ext.ExcNext px s3 r ar3 ps1 w1 ar4 ps2 w2) : Fr ar3 ar4 := by
+  obtain ⟨_, -, h⟩ := h
+  exact gt_exc_decide _ h
 
 /-- A node of the arena at the pair is there after the exception check. -/
-theorem node_exc_next {px : BeamcCore.Opt.certfmt.PathExt} {ins : BeamcCore.Opt.ssa.SsaInstr}
-    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+theorem node_exc_next {px : BeamcCore.Opt.certfmt.PathExt} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     {r : alloc.vec.Vec Std.U32} {ar3 ar4 : Arena} {ps1 ps2 : certcheck_mach.path_check.P} {w1 w2 : Std.U64}
-    (h : BeamcProofs.SsaSym.Ext.ExcNext px ins s3 r ar3 ps1 w1 ar4 ps2 w2) (nov : ar4.overflow = false)
+    (h : BeamcProofs.SsaSym.Ext.ExcNext px s3 r ar3 ps1 w1 ar4 ps2 w2) (nov : ar4.overflow = false)
     (bd : (BeamcProofs.SsaSym.Ext.absArena ar4).length < BeamcProofs.SsaSym.NONE) {x : Nat}
     {n : BeamcCore.Opt.ssa_sym.sym.Node} (g : ar3.nodes.val[x]? = some n) : ar4.nodes.val[x]? = some n :=
   BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.SsaSym.Ext.ext_prefix ((gt_exc_next h).2 nov bd)) g
@@ -120,19 +117,6 @@ theorem gt_srcTail {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
   have j2 := @gt_pair_barrier
   have j3 := @gt_exc_decide
   unfold certcheck_mach.path_check.srcTail
-  kcrawl
-
-set_option maxHeartbeats 2000000 in
-theorem gt_srcTailSend {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
-    {ps : certcheck_mach.path_check.P} {ins : BeamcCore.Opt.ssa.SsaInstr} {dst msg : BeamcCore.Opt.ssa.ValId}
-    {args : alloc.vec.Vec Std.U32} {takes : Bool} {work : Std.U64} :
-    GT ar (certcheck_mach.path_check.srcTailSend ar f px ps ins dst msg args takes work)
-      (fun x => x.2.1) := by
-  have j0 := @gt_instr_sym
-  have j1 := @gt_just
-  have j2 := @gt_pair_barrier
-  have j3 := @gt_src_val
-  unfold certcheck_mach.path_check.srcTailSend
   kcrawl
 
 /-- **A src row only grows the arena.** -/
@@ -165,7 +149,6 @@ theorem gt_src_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
     · have e := Result.ok_injective (iteB_f hkb h)
       subst e; exact g1
     · exact g1.trans (gt_srcTail _ (iteB_t hkb h))
-  case Send x0 x1 x2 x3 => exact g1.trans (gt_srcTailSend _ h)
   case ConstSmall x0 x1 => exact g1.trans (gt_srcTail _ h)
   all_goals exact g1.trans (gt_srcTail (ins := _) _ h)
 

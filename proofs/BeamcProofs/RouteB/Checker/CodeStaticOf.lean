@@ -174,11 +174,11 @@ theorem row_isSome (hin : ProgIn mach P)
     rw [List.getElem?_eq_getElem hlt]
     rfl
 
-/-- A runtime call whose row collects names a safepoint (`collecting_safepoint`). -/
+/-- A runtime call whose row collects, and `Send`, names a safepoint (`collecting_safepoint`). -/
 theorem collecting_of_row {thunkOf : Nat → Option ThunkKind} {g k : Nat}
     {c : BeamcProofs.Sim.MachEv.Callee}
     (hc : (abiTable (W := World) Arch.x86 thunkOf unpack exportOf).calleeAt P g k = some c)
-    (hcol : ((abiTable (W := World) Arch.x86 thunkOf unpack exportOf).row c).collects = true) :
+    (hcol : ((abiTable (W := World) Arch.x86 thunkOf unpack exportOf).row c).collects = true ∨ c = .rt .Send) :
     ∃ op sp, P.opAt g k = some op ∧
       ((∃ f, op = .CallFunc f sp) ∨ (∃ r, op = .CallInd r sp) ∨ ∃ s, op = .CallRt s sp) ∧
       BeamcCore.CertCheck.mach_verify.cert.collecting_safepoint op = .ok (some sp) := by
@@ -188,10 +188,10 @@ theorem collecting_of_row {thunkOf : Nat → Option ThunkKind} {g k : Nat}
     refine ⟨_, n, hop, .inr (.inr ⟨sym, rfl⟩), ?_⟩
     cases hc
     cases sym
-    case Raise => cases hcol
-    case BifCmp => cases hcol
+    case Raise => rcases hcol with h | h <;> cases h
+    case BifCmp => rcases hcol with h | h <;> cases h
     all_goals rfl
-  · cases hc; cases hcol
+  · cases hc; rcases hcol with h | h <;> cases h
   · rename_i f n hop
     exact ⟨_, n, hop, .inl ⟨f, rfl⟩, rfl⟩
   · cases hc

@@ -565,17 +565,6 @@ theorem room_stub (real : mabi = abiReal) {dep : Nat → Nat → Bool} {fl : Nat
 
 /-! ## The activation chain at the branch -/
 
-/-- `RunSites.chainUp_of_run` where the frame is up, or the function has none. -/
-theorem chainUp_flat {prog : MachEv.Prog} {tbl : MachEv.AbiTable World} {dep : Nat → Nat → Bool} {abi : MachEv.Abi}
-    (st : RunStatic prog tbl dep) {t : MachEv.State World} (I : FrInv abi prog tbl dep t)
-    (up : dep t.func t.m.pc = true ∨ prog.frameSize t.func = 0) : Callee.ChainUp Arch.x86 prog t := by
-  rcases up with up | h0
-  · exact RunSites.chainUp_of_run st I up
-  have ea : entrySlot prog dep t = (t.m.regs Arch.x86.spReg).toNat + prog.frameSize t.func := by
-    simp [entrySlot, h0]
-  have al := I.align (entrySlot prog dep t) (by cases t.frames <;> simp [BeamcProofs.RouteB.Checker.FrameChain.slots])
-  exact ⟨by omega, by rw [← ea]; exact RunSites.chain_of_frameChain I.chain⟩
-
 /-- **The callers' activations at a branch to a cold stub that calls a row**: a runtime call of a framed function runs
 with the frame up (`RunStatic.callRt`), and the stub moved neither SP nor the frames before its call. -/
 theorem chain_stub (S : ProgStat P mabi row sigs) {dep : Nat → Nat → Bool}
@@ -608,7 +597,7 @@ theorem chain_stub (S : ProgStat P mabi row sigs) {dep : Nat → Nat → Bool}
       · exact .inr h0
       · exact .inl (cs.run.callRt _ _ _ _ hop h0)
     · exact absurd (Sc.sp.symm.trans e) sp
-  have h := chainUp_flat cs.run hK'.frames up
+  have h := RunSites.chainUp_flat cs.run hK'.frames up
   have e1 : (stt K).func = σt.func := (congrArg MachEv.State.func eK).trans rfl
   have e2 : (stt K).frames = σt.frames := (congrArg MachEv.State.frames eK).trans rfl
   have e3 : (stt K).stackTop = σt.stackTop := (congrArg MachEv.State.stackTop eK).trans rfl
@@ -817,7 +806,8 @@ theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core
     have e := entry_inline S x86 cs rfl h1 (by
       show P.tbl.calleeAt P.prog (R.T.st k).func q = _
       rw [A.func]
-      exact hcal) (by rw [htbl]; rfl) sat homes (fun _ => reg hn) stack ent
+      exact hcal) (by rw [htbl]; rfl) sat homes
+      (fun h r hr => homeCsr_nc (by rw [← x86]; exact sat) h (by rw [htbl]; rfl) hr (reg hn r hr)) stack ent
     rw [moved]
     refine entryCsr_congr (t := R.T.st (i + 1 + (K + 1))) (fun _ _ => rfl) S.ret.fc ?_ (fun _ _ => .of_mem rfl) e
     exact viewLe_refl _
