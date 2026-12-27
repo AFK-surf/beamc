@@ -711,17 +711,4 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
 
 end Run
 
-/-- **Named premise** (to be closed when `wf.rs` checks `want_all(args, Term)` and odd arity for `MapPut*`,
-mirrored by `SsaSym.Typed.PrimArgsTyped` / `certcheck_mach::prim_defs_ok`): at every map primitive row, all operands
-have type `.Term`, and `MapPutAssoc`/`MapPutExact` take an odd number of operands (map + key/value pairs). -/
-def MapPrimOk (P : WProg World) : Prop :=
-  ∀ g, g < P.nfun → ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
-    (ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (pop : BeamcCore.Opt.ssa.PrimOp)
-    (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (fl : Option BeamcCore.Opt.ssa.BlockId),
-    (P.X g).f.blocks.val[b]? = some sb →
-    sb.instrs.val[k]? = some (.Prim ds pop us fl) →
-    (pop = .HasMapFields ∨ pop = .MapGetElements ∨ pop = .MapPutAssoc ∨ pop = .MapPutExact) →
-    BeamcProofs.SsaSym.AllTy (P.X g).f us.val .Term ∧
-    ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1)
-
 end BeamcProofs.RouteB.Checker.RtOutPrim

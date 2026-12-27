@@ -439,14 +439,17 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     (hH : H (i + 1) = heapView X.arch X.prog σt') {Ret : Place → Prop}
     (onlyR : OnlyPlaces (wArena ar) Ret stp.writes.val)
     (cxE : ∀ p, Ret p → p.word pin.ctx R' = wordAt X R' p)
-    (retW : ∀ p, Ret p → (∃ v, LaneRepr (heapView X.arch X.prog σt') .Term (wordAt X R' p) v) ∨
+    (retW : ∀ p, Ret p → ((∃ v, LaneRepr (heapView X.arch X.prog σt') .Term (wordAt X R' p) v) ∧
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∨
       (wordAt X R' p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step) ∨
       (∃ b : Bool, wordAt X R' p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
-          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? ≠ some .Term))
+          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Bool))
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
-      ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term)
+      ar.nodes.val[r.val]? = some (.Val u) →
+        X.f.val_types.val[u.val]? = some .Term ∨ X.f.val_types.val[u.val]? = some .Bool)
     (noF : ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j))
     (ba0 : Below (y.1, y.2.1)) (pf0 : PendFree psT psT.lits (y.1, y.2.1)) (al0 : AliveIn y.1 psT y.2.1.epoch)
     {Zn Zn' : Zones} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {npin : Nat → Option (BitVec 64)}
@@ -675,16 +678,18 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           rw [hkB] at hjB; cases hjB
         have hq : Ret p := retOf p y.val hhas hp ⟨hvx.choose, hvx.choose_spec.1⟩
         rw [cxE p hq]
-        have hty : X.f.val_types.val[n]? = some .Term := by
+        have hty : X.f.val_types.val[n]? = some .Term ∨ X.f.val_types.val[n]? = some .Bool := by
           obtain ⟨m, hm1, hm2⟩ := hvx
           rw [← hm2]
           exact resTy _ hbar y hm m hm1
         have bat := BeamcProofs.CertCheck.RetWord.barAt_of hpc hsg ht hi hte fa2 uq2 ba pf pf2 hp hvx hrx
-        rcases retW p hq with ⟨x, hx⟩ | ⟨hnv, -⟩ | ⟨_, _, -, hne⟩
-        · have rep : LaneRepr (H (i + 1)) .Term (wordAt X (RR ar0 w0 (i + 1)) p) x := by
+        rcases retW p hq with ⟨⟨x, hx⟩, hresT⟩ | ⟨hnv, -⟩ | ⟨bv, hbv, -, hresB⟩
+        · have htyT : X.f.val_types.val[n]? = some .Term := by
+            obtain ⟨m, hm1, hm2⟩ := hvx; rw [← hm2]; exact hresT _ hbar y hm m hm1
+          have rep : LaneRepr (H (i + 1)) .Term (wordAt X (RR ar0 w0 (i + 1)) p) x := by
             rw [hH, hRR]
             exact hx
-          rw [BeamcProofs.CertCheck.RetWord.pwOf_valAt bat hrx hty rep] at hvn
+          rw [BeamcProofs.CertCheck.RetWord.pwOf_valAt bat hrx htyT rep] at hvn
           have hl := (BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr rep).1
           exact ⟨_, x, excVn_some hvn, by rw [hl]; exact hx⟩
         · -- the call raised: no value, and the leaf means the raw word
@@ -695,9 +700,14 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             unfold BeamcProofs.CertCheck.RetWord.retVal
             rw [dif_neg]
             rintro ⟨v, t, ht1, hr1⟩
-            obtain rfl : t = .Term := Option.some.inj (ht1.symm.trans hty)
-            rw [hRR, hnv] at hr1
-            exact BeamcProofs.Sim.FullRepr.not_theNonValue hr1
+            rcases hty with htyT | htyB
+            · obtain rfl : t = .Term := Option.some.inj (ht1.symm.trans htyT)
+              rw [hRR, hnv] at hr1
+              exact BeamcProofs.Sim.FullRepr.not_theNonValue hr1
+            · obtain rfl : t = .Bool := Option.some.inj (ht1.symm.trans htyB)
+              rw [hRR, hnv] at hr1
+              rcases hr1 with ⟨h0, -⟩ | ⟨h1, -⟩ <;>
+                (unfold BeamcProofs.Sim.MachEv.theNonValue at h0 h1 <;> first | exact absurd h0 (by decide) | exact absurd h1 (by decide))
           rw [hno] at hvn
           rcases vo.2.1 y.val hp with ⟨j, hj⟩ | ⟨n', w, hv', hw, hnp⟩
           · exfalso
@@ -714,9 +724,16 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             rfl
           · rw [hnv]
             rfl
-        · obtain ⟨m, hm1, hm2⟩ := hvx
-          rw [← hm2] at hty
-          exact absurd hty (hne _ hbar y hm m hm1)
+        · have htyB : X.f.val_types.val[n]? = some .Bool := by
+            obtain ⟨m, hm1, hm2⟩ := hvx; rw [← hm2]; exact hresB _ hbar y hm m hm1
+          have rep : LaneRepr (H (i + 1)) .Bool (wordAt X (RR ar0 w0 (i + 1)) p) (.bool bv) := by
+            rw [hH, hRR, hbv]
+            cases bv <;> simp [LaneRepr]
+          rw [BeamcProofs.CertCheck.RetWord.pwOf_valAt bat hrx htyB rep] at hvn
+          have hl := (BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr rep).1
+          refine ⟨_, .bool bv, excVn_some hvn, ?_⟩
+          rw [hl, hbv]
+          cases bv <;> simp [LaneRepr]
       · obtain ⟨lo, hi1⟩ := hnew fa1.2.2.1
         obtain ⟨n, hn⟩ := l1.2.2.1 fa1.2.2.1 _ _ lo (List.getElem?_eq_getElem hi1)
         have h1 : ar1.nodes.val[y.val]? = some (.Fresh n) := by rw [List.getElem?_eq_getElem hi1, hn]
@@ -868,14 +885,17 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
     (onlyR : OnlyPlaces (wArena ar) Ret stp.writes.val)
     (cxE : ∀ p, Ret p → p.word pin.ctx (RR ar0 w0 (i + 1)) = wordAt X (RR ar0 w0 (i + 1)) p)
     (retW : ∀ p, Ret p →
-      (∃ v, LaneRepr (heapView X.arch X.prog σt') .Term (wordAt X (RR ar0 w0 (i + 1)) p) v) ∨
+      ((∃ v, LaneRepr (heapView X.arch X.prog σt') .Term (wordAt X (RR ar0 w0 (i + 1)) p) v) ∧
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∨
       (wordAt X (RR ar0 w0 (i + 1)) p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step) ∨
       (∃ b : Bool, wordAt X (RR ar0 w0 (i + 1)) p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
-          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? ≠ some .Term))
+          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Bool))
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
-      ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term)
+      ar.nodes.val[r.val]? = some (.Val u) →
+        X.f.val_types.val[u.val]? = some .Term ∨ X.f.val_types.val[u.val]? = some .Bool)
     (noF : ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j))
     (mach : ∀ Zn npin, ZonesIn X.mabi σt Zn → ∃ Zn', BarMach X σt σt' (Reads.ofState (seen X W ci σt y).m)
       (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) eC'
@@ -933,7 +953,8 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
       (ma pi ar0 w0) σt σt' X.segs.val[ci.val] y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' :=
   barTgt_places gcG hA ct hlt ht hpc hsg hb hi hte fa2 uq2 sia2 hstp hk hcol' pre chk s8 off sees memOpen pwE hRR hH
-    (onlyR.places _) (by rintro _ ⟨q, -, rfl⟩; rfl) (by rintro _ ⟨q, hq, rfl⟩; exact (retW q hq).imp id .inl)
-    (by rintro off ⟨q, -, h⟩; cases h) resTy noF mach
+    (onlyR.places _) (by rintro _ ⟨q, -, rfl⟩; rfl)
+    (by rintro _ ⟨q, hq, rfl⟩; exact (retW q hq).imp (fun h => ⟨h, resTy⟩) .inl)
+    (by rintro off ⟨q, -, h⟩; cases h) (fun bar hb r hr u hu => .inl (resTy bar hb r hr u hu)) noF mach
 
 end BeamcProofs.CertCheck.BarTgtWalk

@@ -729,8 +729,9 @@ theorem edge_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
           cases this
 
 open BeamcProofs.CertCheck.CutWalk BeamcProofs.CertCheck.BarStepOnce in
-/-- **No `Fresh` flag node in a non-`MapGetElements` barrier's paired results** on an accepted path. -/
-theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows)
+/-- **No `Fresh` flag node in a barrier's paired results** on an accepted path, when the barrier's
+source row is not a `MapGetElements` with a failure edge. -/
+theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows)
     {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {tr : List (Nat × Nat)} (ct : PathTrace X pi ci tr)
     {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
@@ -746,7 +747,11 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (fa2 : BeamcProofs.CertCheck.Walk.Facts ar2)
-    (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) :
+    (notMapFail : op = certcheck_mach.path_check.B_PRIM → imm.val[0]? = some 11#u64 →
+      ∀ b k sb ds pa tf,
+        X.f.blocks.val[b]? = some sb →
+        sb.instrs.val[k]? = some (.Prim ds .MapGetElements pa (some tf)) →
+        False) :
     ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j) := by
   intro e he hes t ht_in j hfresh
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
@@ -855,6 +860,28 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
     subst hidx_eq
     have ebar : bar' = bar := Option.some.inj (hb'.symm.trans hbarS)
     subst ebar
-    exact notMap ⟨hkop, hkimm⟩
+    exact notMapFail hkop hkimm b k sb ds pa tf hsb hrow
+
+/-- **No `Fresh` flag node in a non-`MapGetElements` barrier's paired results** on an accepted path. -/
+theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows)
+    {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {tr : List (Nat × Nat)} (ct : PathTrace X pi ci tr)
+    {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState}
+    {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
+    (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
+    (sf : SegFwd X.segs.val[ci.val])
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {step op imm args}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (fa2 : BeamcProofs.CertCheck.Walk.Facts ar2)
+    (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) :
+    ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j) :=
+  noFresh_of_accepted_notMapFail R0 gcG ct hA ht hpc hsg sf hi hte fa2 fun h1 h2 _ _ _ _ _ _ _ _ =>
+    notMap ⟨h1, h2⟩
 
 end BeamcProofs.CertCheck.NoFresh
