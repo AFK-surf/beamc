@@ -306,8 +306,8 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
       have hmod : k.val % 2 ^ 32 = n.val := by
         rw [en, hc1', hi4', hi3']
         have hlt : (k &&& ~~~4294967296#u64).val < 2 ^ 32 := by
-          have : (k &&& ~~~4294967296#u64).val = c1.val := by rw [← hc1', ← hi4', ← hi3']
-          omega
+          have : c1.val < 2 ^ 32 := by omega
+          rwa [hc1', hi4', hi3'] at this
         have hbv : (k &&& ~~~4294967296#u64).val = k.val &&& (~~~4294967296#64).toNat := rfl
         rw [hbv] at hlt ⊢
         have hmod_eq : (k.val &&& (~~~4294967296#64).toNat) % 2 ^ 32 = k.val % 2 ^ 32 := by
