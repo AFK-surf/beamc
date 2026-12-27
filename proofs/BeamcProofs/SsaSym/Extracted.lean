@@ -2290,11 +2290,12 @@ theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args : Sli
         have e : Slice.len dsts = i3 := of_decide_eq_true (Result.ok_injective h)
         have hge' : 2 ≤ (Slice.len args).val := hge
         have hsub : i3.val = (Slice.len args).val - 1 := by
-          obtain ⟨z, hz, hzv⟩ := UScalar.sub_spec (x := Slice.len args) (y := 1#usize) (by scalar_tac)
+          obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+            (UScalar.sub_spec (x := Slice.len args) (y := 1#usize) (by scalar_tac))
           rw [Result.ok_injective (hi3.symm.trans hz)]
           exact hzv
-        have ha : (Slice.len args).val = args.val.length := by simp [Slice.len_val, Slice.length]
-        have hd : (Slice.len dsts).val = dsts.val.length := by simp [Slice.len_val, Slice.length]
+        have ha : (Slice.len args).val = args.val.length := by simp [Slice.length]
+        have hd : (Slice.len dsts).val = dsts.val.length := by simp [Slice.length]
         exact .inr (.inl ⟨ak.2.1 c, by omega, by rw [← hd, e, hsub, ha]⟩)
       · exact absurd (show false = true from Result.ok_injective h) (by decide)
     · rw [hr] at h
@@ -2419,10 +2420,12 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
       | _ =>
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
         simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
+        dsimp only
         rfl
   all_goals
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
     simp only [Std.bind_ok]
+    dsimp only
     rfl
 
 /-- `path_check::instr_sym` at a `Prim` with no failure edge: an admitted primitive is an effect that names none of its
@@ -2455,13 +2458,14 @@ theorem wrap_ext_map_get_some {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         r = ssa_sym.ssa.InstrSym.mk .Effect v BeamcCore.CertCheck.ssa_sym.sym.NONE (some e)) ∨
     BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f (.Prim d .MapGetElements a (some e)) args = ok (r, ar') := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
-  simp only [Std.bind_ok, ↓reduceIte] at h
+  dsimp only at h
+  simp only [Std.bind_ok] at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases b with
   | false => exact .inr h
   | true =>
     obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    cases Result.ok_injective h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact .inl ⟨hb, rfl, v, hv, rfl⟩
 
 /-- `instr_sym_ext`'s recipe at any admitted primitive is unsupported. -/
@@ -2699,7 +2703,7 @@ theorem const_sym_pc {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : s
       baseRecipe f ins [] = .pure dst (.leaf (absNode nd)) := by
   cases ins
   all_goals first | (simp [IsConstInstr] at hc; done) | skip
-  all_goals exact const_sym_ext hc ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h)
+  all_goals exact const_sym_ext hc ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h)
 
 /-! ### Terminators -/
 
