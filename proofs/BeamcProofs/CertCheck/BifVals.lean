@@ -1012,7 +1012,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       rw [hbz] at hb1; cases hb1
       obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key hkey
       exact notMap (hbop.trans hkop) (by rw [hbimm]; exact hkimm)
-    have notPrim : ∀ ds1 pa1 t1, (↑sb.instrs : List _)[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
+    have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
       fun ⟨ds1, pa1, t1, hpr⟩ => absurd hpr (notPrim ds1 pa1 t1)
