@@ -54,7 +54,7 @@ walk's states, and with them the slots, are read off the run from there. -/
 abbrev PathCm : Type := BeamcCore.Opt.ssa_sym.sym.Arena → Std.U64 → Nat → Nat → Option BeamcProofs.Sim.Memory
 
 /-- A path's memory at the opening of each epoch, for each start arena and work of its runs. -/
-abbrev PathMa : Type := BeamcCore.Opt.ssa_sym.sym.Arena → Std.U64 → Nat → Option BeamcProofs.Sim.Memory
+abbrev PathMa : Type := BeamcCore.Opt.ssa_sym.sym.Arena → Std.U64 → BeamcProofs.SsaSym.W.Openings
 
 /-- The returned words. -/
 def Rets.word (pw : Rets) (k : Nat) : Option (BitVec 64) := (pw k).map (·.1)

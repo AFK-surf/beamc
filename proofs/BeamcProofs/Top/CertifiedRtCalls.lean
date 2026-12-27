@@ -9,7 +9,7 @@ import BeamcProofs.Top.NativeFinish
 # The certified runtime callees (G4-try)
 
 `certifiedRtName_ten`: a certified runtime callee (`CertifiedRtName`, E1, CERT-RT-RELOCS) is the symbol of `Yield`,
-`GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`, `BifCmp`, `MakeFun`, `Prim` or `ApplyMfa`, the admitted rows of `RT_ENTRIES`. So a `CallRt`
+`GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`, `BifCmp`, `MakeFun`, `Prim`, `ApplyMfa`, `BifAdd` or `BifSub`, the admitted rows of `RT_ENTRIES`. So a `CallRt`
 of a program the certified validator accepts is one of the admitted rows' (`CutRtOps.rt_op_of_layout`).
 
 `certified_noPeek`: in an instance of a certified x86-64 run, no call site's callee is `CallRt RecvPeek`, the only row that
@@ -34,7 +34,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
 /-- **The certified runtime callees are exactly Yield, GcAlloc, Raise, CallBifDirect,
-ApplyMfaPacked, GrowStack, BifCmp, MakeFun, Prim and ApplyMfa** (Fable P2 on #1652; GrowStack since STACK-EXIT closed, GcAlloc since
+ApplyMfaPacked, GrowStack, BifCmp, MakeFun, Prim, ApplyMfa, BifAdd and BifSub** (Fable P2 on #1652; GrowStack since STACK-EXIT closed, GcAlloc since
 GCALLOC-NOT-INSTANTIATED closed): the admitted rows of the extracted `RT_ENTRIES`, fixed here in a
 hand-written statement, so a PR that admits another thunk changes this theorem (and so a Lean
 statement), not only a Rust bit. -/
@@ -43,7 +43,8 @@ theorem certifiedRtName_ten {nm : Str} (h : CertifiedRtName nm) :
         abi_names.native_thunk.NativeThunk.Raise, abi_names.native_thunk.NativeThunk.CallBifDirect,
         abi_names.native_thunk.NativeThunk.ApplyMfaPacked, abi_names.native_thunk.NativeThunk.GrowStack,
         abi_names.native_thunk.NativeThunk.BifCmp, abi_names.native_thunk.NativeThunk.MakeFun,
-        abi_names.native_thunk.NativeThunk.Prim, abi_names.native_thunk.NativeThunk.ApplyMfa],
+        abi_names.native_thunk.NativeThunk.Prim, abi_names.native_thunk.NativeThunk.ApplyMfa,
+        abi_names.native_thunk.NativeThunk.BifAdd, abi_names.native_thunk.NativeThunk.BifSub],
       ∃ (id : Std.U32) (symbol : Str), abi_names.native_thunk.NativeThunk.func_id nt = ok id ∧
         abi_names.native_thunk.NativeThunk.func_symbol id = ok (some symbol) ∧
         symbol.val = nm.val := by
@@ -186,7 +187,7 @@ theorem recvPeek_not_certified {nm : Str} (h : nm.val = recvPeekBytes) : ¬ Cert
   obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_ten cert
   rw [h] at hval
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid
@@ -255,7 +256,7 @@ theorem recvWait_not_certified {nm : Str} (h : nm.val = recvWaitBytes) : ¬ Cert
   obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_ten cert
   rw [h] at hval
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid

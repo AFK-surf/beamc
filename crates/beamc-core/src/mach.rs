@@ -10688,6 +10688,7 @@ pub fn select_function_mode(
     let pre = peephole::elide_fallthrough_jmps(&all);
     let mut ops = forward_spill_loads(&pre, &ri, &s.rejoin, s.next_label, &s.jump_tables);
     ops = peephole::run(&ops, &mut s.jump_tables, &mut s.next_label, &ri, target);
+    let ops = direct_checks(ops, no_tables, &mut s.next_label, ri.rets[0]);
     let ops = target_barriers(target, ops);
     Ok(PhysMachFunction {
         id: f.id,
@@ -11995,6 +11996,68 @@ fn append_propagation(ops: &mut Vec<MachOp>, needed: bool, label: u32, ret: u8, 
         ops.push(MachOp::FrameExit { frame });
         ops.push(MachOp::Ret);
     }
+}
+
+/// The certified build's exception checks branch to the propagation block, the one form the checker folds
+/// (`segprod` T11): where the branch was turned over the block that follows it (`peephole::rewrite_cfg_op`),
+/// `CmpRI r, THE_NON_VALUE; Jcc Ne past` becomes `CmpRI ..; Jcc Eq block; Jmp past`.
+fn direct_checks(ops: Vec<MachOp>, enabled: bool, next_label: &mut u32, ret: u8) -> Vec<MachOp> {
+    if !enabled {
+        return ops;
+    }
+    let mut out: Vec<MachOp> = Vec::with_capacity(ops.len());
+    let mut i = 0;
+    while i < ops.len() {
+        let past = turned_check(&ops, i, ret);
+        if past == u32::MAX {
+            out.push(ops[i].clone());
+        } else {
+            let block = label_at_op(&ops, i + 1);
+            let to = if block == u32::MAX { *next_label } else { block };
+            out.push(MachOp::Jcc { cond: Cond::Eq, label: to });
+            out.push(MachOp::Jmp { label: past });
+            if block == u32::MAX {
+                out.push(MachOp::Label(to));
+                *next_label += 1;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The label `ops[at]` binds; `u32::MAX` where it binds none.
+fn label_at_op(ops: &[MachOp], at: usize) -> u32 {
+    if at < ops.len() {
+        if let MachOp::Label(l) = &ops[at] {
+            return *l;
+        }
+    }
+    u32::MAX
+}
+
+/// Where `ops[at]` goes when it is an exception check's `Jcc Ne` over the propagation block; `u32::MAX` for
+/// every other op.
+fn turned_check(ops: &[MachOp], at: usize, ret: u8) -> u32 {
+    if at == 0 {
+        return u32::MAX;
+    }
+    let past = match (&ops[at - 1], &ops[at]) {
+        (MachOp::CmpRI { imm, .. }, MachOp::Jcc { cond: Cond::Ne, label }) if *imm == TERM_THE_NON_VALUE as i32 => *label,
+        _ => return u32::MAX,
+    };
+    let mut i = at + 1;
+    while i < ops.len() && label_at_op(ops, i) != u32::MAX {
+        i += 1;
+    }
+    if i < ops.len() {
+        if let MachOp::MovRI { dst, imm } = &ops[i] {
+            if *dst == ret && *imm == TERM_THE_NON_VALUE {
+                return past;
+            }
+        }
+    }
+    u32::MAX
 }
 
 /// Register allocation keeps the original safepoint numbering. Once selection

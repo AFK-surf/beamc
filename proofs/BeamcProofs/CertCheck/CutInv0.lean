@@ -136,7 +136,7 @@ def StartLiftOb (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
     ∀ (Zn : BeamcProofs.CertCheck.Region.Zones) (E : WEnv) ρ φ,
       CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) E ρ φ →
       E.csr = (fun r => some (entryCsr r)) → E.spEntry = pin.sp → E.ctx = pin.ctx → X.syms.Of E →
-      E.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) →
+      E.view = pin.view → pin.view.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) →
       ∃ npin, BeamcProofs.CertCheck.Walk.CohAtP (fun E' =>
           BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E' ∧ E'.view = E.view)
           Zn (Reads.ofState σt.m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (cm pi ar0 w0) (ma pi ar0 w0)
@@ -144,7 +144,8 @@ def StartLiftOb (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPi
         BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word y.1 psT npin
 
 /-- **What the start's epoch is** (START-SIDE): the entry view reads the constant area, the machine's
-memory holds the off-heap words, and the run's memory of the start's epoch is the machine's. From `sorted`
+memory holds the off-heap words, and the start's epoch opens in the run's prophecy with the machine's memory and the
+entry view. From `sorted`
 (the contract names no location twice) and `Inv`'s `Facts` and `ValUniq` the start's alive nodes
 (`start_alive`) are in the arena, no pending result, and live (`AliveStart.aliveNode_start`, B3): the start
 state holds each of them.
@@ -157,7 +158,7 @@ structure StartSide (X : CutCtx World) (c : Nat) (pin : EntryPin)
   sees : pin.view.Sees X.prog.literals
   off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt
   mem : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
-    TgtAt X pi ci ar0 w0 0 y psT lits → ma pi ar0 w0 y.2.1.epoch.val = some σt.m.mem
+    TgtAt X pi ci ar0 w0 0 y psT lits → (ma pi ar0 w0).Opens y.2.1.epoch.val σt.m.mem pin.view
   /-- The prophecy `cm` is right at the start's own slot. -/
   slot : ∀ pi ci ar0 w0 y psT lits, ci.val = c → Accepted X pi ci ar0 w0 →
     TgtAt X pi ci ar0 w0 0 y psT lits → SlotMem (cm pi ar0 w0) y.2.1 σt
@@ -397,7 +398,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     exact hcsr' r (entryCsr r) (by rw [hcsr])
   obtain ⟨npin, hcoF, hpp⟩ := lift' Zn E' ρ' φ' hco' hcsrE (hsp'.trans hsp)
     (hctx'.trans hctx)
-    (BeamcProofs.CertCheck.Walk.wordStable_syms X.syms Ew E' ⟨hsp', hctx', hcsr', hks⟩ hsy) (by rw [hvw', hvw]; exact hview)
+    (BeamcProofs.CertCheck.Walk.wordStable_syms X.syms Ew E' ⟨hsp', hctx', hcsr', hks⟩ hsy) (hvw'.trans hvw) hview
   -- the pending results mean what their calls will return, from here on (`PendVal`)
   have hov4 : ar4.overflow = false := fa.2.2.1
   obtain ⟨scov, slrl⟩ := sr ar0 w0 w1 ar3 st env rd lits hsr
@@ -467,7 +468,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0, room := room,
               moved := st3.moved, past := st3.past },
     BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi ar0 w0) (startP env rd lits bf br tr al') ar4 Es,
-    .inl ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
+    _, .refl _, .inl ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
     BeamcProofs.CertCheck.PendFreeStart.retEnv_typed (pwT pi ar0 w0) htyped, hlit, hnames, ?_, ?_, ?_, hreach,
     hsafe⟩
   · rcases hfb : X.cert.cut.paths.val[pi.val].f_blocks.val with _ | ⟨b, rest⟩

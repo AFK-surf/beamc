@@ -25,7 +25,7 @@ negative slot offset; a `RootOf` slot has a non-negative offset, `gc_roots_row`)
 the argument registers are among the row's kept ones, and one fact about the coherent
 valuation that `Coh` does not carry yet (RULES.md `HEAP-ZONE`, owner V2). The old view's pin
 `E.view ≤ heapView s` (VIEW-PIN) is `GcSite.move`'s hypothesis (#1780, from `CohAt`), and the new
-view is `heapView s'` itself (`view'.Le hv'` by reflexivity):
+view is `heapView s'` itself (`view' = hv'`):
 * `heapZone` (HEAP-ZONE): the term words the collected state names, at their relocated bases,
   lie in the new heap zone `Zn'.heap`; and `Zn'` keeps `Zn`'s stack and `ctx` zones.
 -/
@@ -228,7 +228,7 @@ theorem gcSite_collect_at {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Run
   have guard : ∀ {x : BitVec 64}, (x &&& 3#64 = 3#64 ∨ ∃ v, FullRepr E.view x v) →
       (x &&& 3#64 = 3#64 ∨ ∃ v, FullRepr (heapView Arch.x86 P s) x v) :=
     fun h => h.imp_right fun ⟨v, hv⟩ => ⟨v, FullRepr.mono le hv⟩
-  refine ⟨g, heapView Arch.x86 P s', viewLe_refl' _, frame E ρ φ coh hP evn, gImm, fun r hr => ?_, fun ad w hm => ?_,
+  refine ⟨g, heapView Arch.x86 P s', rfl, frame E ρ φ coh hP evn, gImm, fun r hr => ?_, fun ad w hm => ?_,
     fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv le g gImm gRoots⟩
   · obtain ⟨l, hm, e, e'⟩ := regAt r hr
     rw [e, e']
@@ -348,7 +348,7 @@ theorem gcSite_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProofs.
   have rk : ReprKept arch P s s' := hcol.2.2.1
   have keep := argLocs_kept hroots hargs hkr
   refine ⟨fun E ρ φ coh hP evn cv le => ?_, keptReg, csr, zStack, zCtx⟩
-  refine ⟨id, heapView arch P s', viewLe_refl' _, frame E ρ φ coh hP evn, fun _ _ => rfl, fun r hr => ?_,
+  refine ⟨id, heapView arch P s', rfl, frame E ρ φ coh hP evn, fun _ _ => rfl, fun r hr => ?_,
     fun ad w hm => (argLocs_no_mem hroots hm).elim,
     fun w v t hv => FullRepr.imm t hv, heapZone E ρ φ coh hP evn cv le⟩
   have e : s'.m.regs r.val = s.m.regs r.val := keep r hr

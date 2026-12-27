@@ -408,7 +408,7 @@ set_option maxHeartbeats 1000000 in
 the allocation base (`HeapRegFrom`): the memory after the step is the memory before with `StoreAbove` writes, and the
 heap register does not fall; it is kept, or stays at most `L`, the bound of the allocation zone. -/
 theorem writes_above {P : WEnv → Prop} {Zn : Zones} {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {pin : Nat → Option (BitVec 64)}
     {lits : certcheck_word.Lits} (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st'))
@@ -572,7 +572,7 @@ theorem out_of_storeAbove {World : Type} {arch : Arch} {s : State World} {Zn : Z
 the walk's reads of the machine at `s` / `s'` (`CutInv.seen` may move SP and the pc, not the
 memory or the heap register). -/
 theorem heapView_le_step {World : Type} {arch : Arch} {prog : Prog} {s s' : State World} {P : WEnv → Prop}
-    {Zn : Zones} {hv : HeapView} {cm : Nat → Nat → Option Memory} {ma : Nat → Option Memory}
+    {Zn : Zones} {hv : HeapView} {cm : Nat → Nat → Option Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {pin : Nat → Option (BitVec 64)}
     {lits : certcheck_word.Lits} (R R' : Reads) {ar ar' : Arena} {st st' : Coh.MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st'))
