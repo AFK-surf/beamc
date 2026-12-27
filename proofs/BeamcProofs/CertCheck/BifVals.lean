@@ -516,27 +516,43 @@ private theorem mapOk_of_instr_sym {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     BeamcProofs.SsaSym.AllTy f us.val .Term ∧
     ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1) := by
   have notExt : ssa_sym.ssa.instr_sym_ext ar f (.Prim ds pop us fl) args ≠ ok (s3, ar') := by
+    have hother : ∀ {a : BeamcCore.Opt.ssa_sym.sym.Arena},
+        (do let r ← ssa_sym.ssa.other BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported; ok (r, a)) ≠ ok (s3, ar') := by
+      intro a ho
+      simp only [ssa_sym.ssa.other, bind_ok, Result.ok.injEq, Prod.mk.injEq] at ho
+      obtain ⟨rfl, _⟩ := ho
+      exact hkind rfl
+    have hbase : ssa_sym.ssa.instr_sym ar f (.Prim ds pop us fl) args ≠ ok (s3, ar') := by
+      intro h
+      unfold ssa_sym.ssa.instr_sym at h
+      dsimp only at h
+      split at h
+      · exact hother h
+      · split at h
+        · exact hother h
+        · obtain ⟨vi, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨dt, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            split at h
+            · exact hother h
+            · obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              split at h
+              · rcases hmap with rfl | rfl | rfl | rfl <;> exact hother h
+              · exact hother h
+          · obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            split at h
+            · rcases hmap with rfl | rfl | rfl | rfl <;> exact hother h
+            · exact hother h
     intro hext
     unfold ssa_sym.ssa.instr_sym_ext at hext
     dsimp only at hext
-    unfold ssa_sym.ssa.instr_sym at hext
-    cases fl with
-    | some _ =>
-      simp only [core.option.Option.is_some, ite_true, bind_ok] at hext
-      unfold ssa_sym.ssa.other at hext
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext)
-      exact hkind rfl
-    | none =>
-      simp only [core.option.Option.is_some, Bool.false_eq_true, ite_false] at hext
-      split at hext
-      · split at hext
-        · rcases hmap with rfl | rfl | rfl | rfl <;>
-            (dsimp only at hext; unfold ssa_sym.ssa.other at hext;
-             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext); exact hkind rfl)
-        · unfold ssa_sym.ssa.other at hext
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext); exact hkind rfl
-      · unfold ssa_sym.ssa.other at hext
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext); exact hkind rfl
+    split at hext
+    · split at hext
+      · rcases hmap with rfl | rfl | rfl | rfl <;> exact hbase hext
+      · exact hbase hext
+    · exact hbase hext
   cases fl with
   | none =>
     rcases BeamcProofs.SsaSym.Ext.wrap_ext_prim hsym with ⟨hd, ha, -, -, -, -⟩ | hext
@@ -565,12 +581,6 @@ private theorem mapOk_of_instr_sym {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       · exact absurd rfl hmge
       · simpa [hmge, Std.bind_ok] using hsym
       · simpa [hmge, Std.bind_ok] using hsym
-      · exact absurd (by
-          unfold certcheck_mach.path_check.instr_sym at hsym
-          exact notExt hsym (by simpa using hsym)) id
-      · exact absurd (by
-          unfold certcheck_mach.path_check.instr_sym at hsym
-          exact notExt hsym (by simpa using hsym)) id
 
 /-- **The source at a row paired with a barrier** (key `key`). `edge`: the block of a `CallBif`'s exception edge has an
 id and takes no parameter. -/
@@ -861,7 +871,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         .inl ⟨b', k.val, sb, .Prim ds .MapGetElements pa (some e), key,
           ⟨rows, hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
             fun ds' pop' us' fl' heq hmap => by
-              cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> rw [h] <;> decide) hmap⟩,
+              cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
           (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
@@ -990,7 +1000,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw, S.uniq,
           fun ds' pop' us' fl' heq hmap => by
-            subst heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> rw [h] <;> decide) hmap⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
+            subst heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
         fun _ ty sf tr ct no2 bar hbT r hr => ?_,
         fun _ sf tr ct no2 => .inl fun bar hbT r hr => ?_,
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
@@ -1159,7 +1169,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         .inl ⟨b', z.2.2.2.1.val, sb, .Prim ds0 .MapGetElements pa0 (some t'), key,
           ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
             fun ds' pop' us' fl' heq hmap => by
-              cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> rw [h] <;> decide) hmap⟩,
+              cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
           (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),

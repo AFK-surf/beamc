@@ -933,7 +933,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
       (ma pi ar0 w0) σt σt' X.segs.val[ci.val] y
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ar st cur step psT ps' :=
   barTgt_places gcG hA ct hlt ht hpc hsg hb hi hte fa2 uq2 sia2 hstp hk hcol' pre chk s8 off sees memOpen pwE hRR hH
-    (onlyR.places _) (by rintro _ ⟨q, -, rfl⟩; rfl) (by rintro _ ⟨q, hq, rfl⟩; exact retW q hq)
+    (onlyR.places _) (by rintro _ ⟨q, -, rfl⟩; rfl) (by rintro _ ⟨q, hq, rfl⟩; exact (retW q hq).imp id .inl)
     (by rintro off ⟨q, -, h⟩; cases h) resTy noF mach
 
 end BeamcProofs.CertCheck.BarTgtWalk

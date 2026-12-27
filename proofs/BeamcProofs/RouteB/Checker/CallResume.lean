@@ -420,7 +420,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
       exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier hi rfl).1
     rw [hseen]
     have hheld := call_held R0 gcG hr.2.2.1 ht hpc hs (S.fwd _ hs) hi hte fa2 ba (pendFree_stop R0 hi coh.1 pf)
-      (cret := cret) (fun stp h => onlyR stp (by rwa [hst] at h)) (by rw [hcr]; rfl) hbar (by
+      (cret := cret) (fun stp h => onlyR stp (by rwa [hst] at h)) (by rw [hcr]) hbar (by
         refine BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 gcG hr.2.2.1 hr.2.1 ht hpc hs (S.fwd _ hs)
           hi hte fa2 ?_
         intro ⟨hopB, _⟩
