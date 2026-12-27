@@ -9,7 +9,8 @@ import BeamcProofs.RouteB.Checker.RtOutRun
 `RtOutRun` with the packed resolver's thunk in place of the direct builtin's. The resolver runs the builtin itself, on
 the words of the x registers, leaves the answer in `x_regs[0]` and hands back `beamc_xret`, or `0` when it raised.
 
-* It raised: `ResolverSite`, the source's raise by `BifRaise.raised_same`.
+* It raised: `ResolverSite`, the source's raise by `BifRaise.raised_from`, and what the unwinding carries from
+  there (`UnwStacked`) by `RtOutRun.unwStacked_here`.
 * It returned: the macro step goes on (`ResolverTgt.span_resolver`, `span_tail`) over the untaken check and the
   `CallInd` through `beamc_xret`, or, in a tail call, stops at the `FrameExit`. Those ops emit nothing and leave the
   live stack, the heap and the process as the row left them (`Past`), so the machine is back as from a compiled callee
@@ -44,6 +45,7 @@ open BeamcProofs.RouteB.Checker.CallHomes (bar_at homes_bar)
 open BeamcProofs.RouteB.Checker.Callee (AtCall homeCsr saveLayout_x86)
 open BeamcProofs.RouteB.Checker.CalleeRun (EntryBack Kept SiteOk)
 open BeamcProofs.RouteB.Checker.CutUnwind
+open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptyWire (trajOf)
 open BeamcProofs.RouteB.Checker.GcBifRun (BifStat)
@@ -907,7 +909,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       (R.T.st k.1))
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hk : P.kind g p i = .rtcall)
     (arm : OnArm (P.X g) eC pin c π i p (R.T.st k.1)) {ks : List (Kont World)}
-    (stack : StackR P abiReal R row ks σs (R.T.st k.1)) {ci : Usize} {y : WState}
+    (stack : StackR P abiReal R row ks σs (R.T.st k.1)) (entC : EntryCsr P abiReal eC ks (R.T.st k.1))
+    (pend : Pend P R ks k.1) {ci : Usize} {y : WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {σ1 : State World} {tr1 : Trace}
     (A : RtAt P g pin (R.T.st k.1) ci y cl) (he : k.2 = R.E k.1)
     (ra : ∃ pi ar0 w0 t ch, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
@@ -977,6 +980,33 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     stack.2.2.1.keep pk.world pk.mailbox pk.pid rfl rfl rfl (BeamcProofs.CertCheck.CutWalk.viewLe_refl _)
   obtain ⟨naX, buX, flX, ahX, modX, hmod, sameX⟩ :=
     own_ctx S hg BL (hpid k.1 hin) (s := movePc (R.T.st k.1) cl.pos.val) md A.pos.1 ah1 adm vlen same
+  -- the homes
+  have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
+    obtain ⟨_, _, _, _, _, -, -, hcr, -⟩ := BS.clob
+    have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BS.noNone
+      fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
+    rw [x86] at fr
+    exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H ha BS.kind BS.col fr
+  have free : σ1.frame.caught = none := RtOutRun.free_bif bifRow md (by
+    rw [e5]
+    exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
+  -- the row and a source step that calls the builtin make the same request
+  have effect : ∀ {tr : Trace} {s1 : MachEv.State World} (σ' : State World), Called P.runtime σ1 σ' m.val fn.val vs →
+      ∀ w₁, MachEv.RowSem.holds P.arch abiReal P.prog P.runtime (P.tbl.row (.thunk .applyMfaPacked)).sem
+        (movePc (R.T.st k.1) cl.pos.val) tr w₁ s1 →
+      EffectAhead P.runtime P.prog.f0Adm σs σ'
+        (movePc (R.T.st k.1) cl.pos.val).proc.world w₁ := by
+    intro tr s1 σ' called w₁ hh
+    rw [K.sem] at hh
+    obtain ⟨m', f', a', key', hh⟩ := hh
+    rw [key] at key'
+    cases key'
+    rw [if_pos small] at hh
+    obtain ⟨-, -, hh⟩ := hh
+    rw [if_pos (Or.inl adm)] at hh
+    obtain ⟨us, outcome, repr, call, step, -⟩ := hh
+    exact effect_of_call pk called ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, call, repr, step⟩
+      adm hmod same
   by_cases raised : ∃ i, k.1 ≤ i ∧ i < k'.1 ∧ R.T.st i = movePc (R.T.st k.1) cl.pos.val ∧ AtResolver P (R.T.st i) ∧
       (R.T.st (i + 1)).m.regs P.arch.retReg = 0
   · -- the builtin raised
@@ -994,8 +1024,21 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     cases outcome with
     | returned v => exact absurd (ans.1.symm.trans hz) BL.xret0
     | raised e =>
+      have reprX : ArgsRepr (heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
+          ((List.range nr.val).map fun j => xWord abiReal (movePc (R.T.st k.1) cl.pos.val) j) us := by
+        rw [eA, eP]
+        exact repr
+      have stepX : (P.X g).runtime.bifStep (movePc (R.T.st k.1) cl.pos.val).proc.world
+          ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us = (.raised e, w₁, R.T.ev i) := by
+        rw [e4, eP]
+        exact hstep
+      have nh1 : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+      obtain ⟨trs, pr, t1, called, rf⟩ := BifRaise.raised_from bifRow md naX buX nh1.1 flX.1
+        (by rw [vlen]; exact flX.2) ahX modX sameX reprX stepX
+      rw [e4] at called
+      rw [e4, e5] at rf
       refine .resolver ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR,
-        fun cal h => ?_⟩
+        fun cal h => ?_⟩ fun q hq hkq => ?_
       · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := BL.res g cl.pos.val f n hopP hth
         refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
         · show P.prog.funcs[(R.T.st k.1).func]? = some ops
@@ -1022,19 +1065,39 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           have ho := hstep.symm.trans hst
           simp only [Prod.mk.injEq] at ho
           obtain ⟨ho, -, hev⟩ := ho
-          have reprX : ArgsRepr (heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
-              ((List.range nr.val).map fun j => xWord abiReal (movePc (R.T.st k.1) cl.pos.val) j) us := by
-            rw [eA, eP]
-            exact repr
-          have stepX : (P.X g).runtime.bifStep (movePc (R.T.st k.1) cl.pos.val).proc.world
-              ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us =
-                (.raised e, w₁, R.T.ev i) := by
-            rw [e4, eP]
-            exact hstep
-          obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.1.keep pk.handlers pk.stack) flX.1
-            (by rw [vlen]; exact flX.2) ahX modX sameX reprX stepX
-          rw [e4, e5] at t2
-          exact ⟨e, trs, ho.symm, t1, t2⟩
+          exact ⟨e, trs, ho.symm, t1, BifRaise.ends_noHandlers rf nh1⟩
+      · -- the callers at the row's end
+        have hin1 : InLen R.T.len (q + 1) := hkq ▸ hin'
+        have satq := (BeamcProofs.Sim.F0.step_call' (by rw [hq]; exact hcalS) (R.T.step q hin1)).2
+        rw [hq] at satq
+        have cbq := CallContract.rowSat_callBack satq next hereS.extra
+        have hereq : RunHere P dep (R.T.st (q + 1)) := here _ hin1 cbq.running
+        have fq : (R.T.st (q + 1)).func = g := cbq.func.trans fk
+        have pq : (R.T.st (q + 1)).m.pc = cl.pos.val + 1 := cbq.pc
+        have up : dep (R.T.st (q + 1)).func (R.T.st (q + 1)).m.pc = true := by
+          rw [fq, pq]
+          exact (cs.run.depth.next _ _ _ hopP (by unfold BeamcProofs.Top.DepthKeeping; simp)).trans
+            (cs.run.depth.callFunc _ _ _ _ hopP)
+        have ownq : ∀ a, SiteOk P.arch abiReal P.prog a →
+            Kept P.arch abiReal P.prog a (movePc (R.T.st k.1) cl.pos.val) →
+            Kept P.arch abiReal P.prog a (R.T.st (q + 1)) := fun a sa ka => by
+          have fc := S.ret.fc
+          have sat' := satq
+          rw [x86] at fc sa ka sat' ⊢
+          exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc hereS.frames hereS.probe
+            hereq.probe hereS.heap.sep hereS.extra hcalS next (by rw [K.sem]; rfl) sat' sa ka
+        have stackq : StackR P abiReal R row ks { σ1 with process := pr } (R.T.st (q + 1)) :=
+          stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.sem]; nofun) (by rw [K.sem]; rfl) satq
+            ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩ ownq stack pk rfl id free (.of_eq rfl)
+            (effect _ called)
+        have entq := GcRun.entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcalS next satq homes
+          (fun h => by rw [coll] at h; cases h) stack.2.1 entC
+        have len : (R.T.st k.1).frames.length ≤ (R.T.st k'.1).frames.length := by
+          rw [hkq]
+          exact Nat.le_of_eq (congrArg List.length cbq.frames).symm
+        have pendq := Pending.pend_hop S.ret.nr r.B hop len pend
+        rw [hkq] at pendq
+        exact unwStacked_here S x86 cs hereq (.inl up) rf ans.2.2.2 stackq entq pendq
   -- the builtin returned
   have ret : ∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
       (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0 := fun i h1 h2 h3 h4 h5 => raised ⟨i, h1, h2, h3, h4, h5⟩
@@ -1109,24 +1172,11 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0)) m.val fn.val nr.val us v := by
     rw [eA, eP, e4]
     exact back
-  have free : σ1.frame.caught = none := RtOutRun.free_bif bifRow md (by
-    rw [e5]
-    exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
   have after : ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
       Called P.runtime σ1 σ' m.val fn.val vs → Gains P.code none σ1 σ' →
       StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 h4 =>
     stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.sem]; nofun) (by rw [K.sem]; rfl) sat PP own1 stack pk
-      h1 h2 free h4 fun w₁ hh => by
-        rw [K.sem] at hh
-        obtain ⟨m', f', a', key', hh⟩ := hh
-        rw [key] at key'
-        cases key'
-        rw [if_pos small] at hh
-        obtain ⟨-, -, hh⟩ := hh
-        rw [if_pos (Or.inl adm)] at hh
-        obtain ⟨us, outcome, repr, call, step, -⟩ := hh
-        exact effect_of_call pk h3 ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, call, repr, step⟩
-          adm hmod same
+      h1 h2 free h4 (effect σ' h3)
   exact .returned land _ (runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX.1 flX.2 ahX modX sameX hev fE
     after tgt) ent
 

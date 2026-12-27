@@ -70,6 +70,23 @@ theorem atCall_of_run {s t : MachEv.State W} (I : FrInv abi prog tbl dep t)
   have e8 : Arch.x86.raPush = 8 := rfl
   exact ⟨frameUp_of_run I up, by omega, top⟩
 
+/-- `atCall_of_run` where the frame is up or the function has none. -/
+theorem atCall_of_frame (st : RunStatic prog tbl dep) (fc : FrameCert Arch.x86 prog) {s t : MachEv.State W}
+    (I : FrInv abi prog tbl dep t) (up : dep t.func t.m.pc = true ∨ prog.frameSize t.func = 0)
+    (hfr : t.frames = ⟨s.func, s.m.pc + 1,
+      s.m.regs Arch.x86.spReg - BitVec.ofNat 64 Arch.x86.raPush⟩ :: s.frames)
+    (top : t.stackTop = s.stackTop) : AtCall Arch.x86 prog s t := by
+  rcases up with up | h0
+  · exact atCall_of_run I up hfr top
+  have down : dep t.func t.m.pc = false := by
+    cases h : dep t.func t.m.pc with
+    | false => rfl
+    | true => exact absurd h0 (st.up _ _ h)
+  have ea := entrySlot_down (prog := prog) down
+  have e := (entrySlot_of_run I hfr).2
+  have e8 : Arch.x86.raPush = 8 := rfl
+  exact ⟨.inr (fc.noSave0 _ h0), by omega, top⟩
+
 /-- **Where the frame is down, SP is the entry SP** the pending call at `s` left. -/
 theorem down_of_run {s t : MachEv.State W} (I : FrInv abi prog tbl dep t)
     (down : dep t.func t.m.pc = false)

@@ -12,7 +12,7 @@ checks for the exception (U1) goes on in its frame and does not come here. After
 frame runs `CallRt Raise; Jmp propagate`, after a call that returned the non-value it runs the
 folded check `CmpRI retReg, NV; Jcc Eq propagate` (T11, E2-PPROP), and `propagate` is exactly
 `MovRI retReg, NV; [FrameExit frame]; Ret` (`segprod.rs` `prop_block`), with non-cut labels
-between. `PropOp` is one such op and the op after it, `PropCode` the run of them ending at `Ret`.
+between. `PropOp` is one such op and the op after it, `PropCode` the run of them ending at `Ret` (`PropOps.lean`).
 A `Label` is a machine step (`MachStep.label`), so the code's length `L` counts the labels; the
 lengths a program uses are `WProg.ulens`.
 
@@ -47,41 +47,6 @@ open BeamcProofs.RouteB.Checker
 open Aeneas
 
 variable {World : Type}
-
-/-- **One op of a frame's propagation code** at op `pc` of `ops` (function `g`), and the op `pc'`
-the target goes to next. -/
-inductive PropOp (arch : MachEv.Arch) (prog : MachEv.Prog) (g : Nat) (ops : List mach.MachOp) :
-    Nat → Nat → Prop where
-  /-- The folded check after a call: `CmpRI retReg, NV`; after a packed resolver, `CmpRI retReg, 0`. -/
-  | cmp {pc a imm} : ops[pc]? = some (.CmpRI a imm) → a.val = arch.retReg →
-      (imm.bv.signExtend 64 = MachEv.theNonValue ∨ imm.bv.signExtend 64 = 0) → PropOp arch prog g ops pc (pc + 1)
-  /-- Its `Jcc Eq propagate`, taken (the returned word is the one checked). -/
-  | jcc {pc l k} : ops[pc]? = some (.Jcc .Eq l) → LabelAt ops l k → (∀ k', LabelAt ops l k' → k' = k) →
-      PropOp arch prog g ops pc k
-  /-- A label in between. -/
-  | label {pc l} : ops[pc]? = some (.Label l) → PropOp arch prog g ops pc (pc + 1)
-  /-- After a raise: `Jmp propagate`. -/
-  | jmp {pc l k} : ops[pc]? = some (.Jmp l) → LabelAt ops l k → (∀ k', LabelAt ops l k' → k' = k) →
-      PropOp arch prog g ops pc k
-  /-- `MovRI retReg, NV`. -/
-  | movNV {pc d imm} : ops[pc]? = some (.MovRI d imm) → d.val = arch.retReg →
-      imm.bv = MachEv.theNonValue → PropOp arch prog g ops pc (pc + 1)
-  /-- The frame's `FrameExit` (a framed function). -/
-  | frameExit {pc fr} : ops[pc]? = some (.FrameExit fr) → fr.val = prog.frameSize g →
-      fr.val ≠ 0 → PropOp arch prog g ops pc (pc + 1)
-
-/-- **A frame's propagation code**: the ops `pcs` it runs through, each to the next by `PropOp`,
-the last a `Ret`. -/
-def PropCode (arch : MachEv.Arch) (prog : MachEv.Prog) (g : Nat) (ops : List mach.MachOp)
-    (pcs : List Nat) : Prop :=
-  0 < pcs.length ∧
-  (∀ k (hk : k + 1 < pcs.length), PropOp arch prog g ops pcs[k] pcs[k + 1]) ∧
-  (∃ last, pcs.getLast? = some last ∧ ops[last]? = some .Ret) ∧
-  -- the `Jcc` comes right after its `CmpRI`
-  (∀ k (hk : k + 1 < pcs.length) l, ops[pcs[k + 1]]? = some (.Jcc .Eq l) →
-    ∃ (a : Std.U8) (imm : Std.I32), ops[pcs[k]]? = some (.CmpRI a imm)) ∧
-  -- a check comes first
-  (∀ k (hk : k + 1 < pcs.length) (a : Std.U8) (imm : Std.I32), ops[pcs[k + 1]]? ≠ some (.CmpRI a imm))
 
 /-- **The code still loads the non-value** at step `j` or later (`MovRI retReg, NV`). -/
 def Loads (ops : List mach.MachOp) (pcs : List Nat) (j : Nat) : Prop :=
@@ -140,7 +105,8 @@ def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
 /-! ## The steps of the code -/
 
 /-- The architecture facts the code's steps use (`ArchOk`-style table facts): the return and heap
-registers are neither SP, nor saved, nor the link register, nor clobbered by `Ret`, and differ. -/
+registers are neither SP, nor saved, nor the link register, nor clobbered by `Ret`, and differ; the link register is
+not callee-saved. -/
 structure UnwArch (arch : MachEv.Arch) (prog : MachEv.Prog) : Prop where
   retHeap : arch.retReg ≠ arch.heapReg
   retSp : arch.retReg ≠ arch.spReg
@@ -151,6 +117,7 @@ structure UnwArch (arch : MachEv.Arch) (prog : MachEv.Prog) : Prop where
   heapLr : ∀ lr slot, arch.lr = some (lr, slot) → arch.heapReg ≠ lr
   retHavoc : arch.retReg ∉ arch.havoc
   heapHavoc : arch.heapReg ∉ arch.havoc
+  csrLr : ∀ lr slot, arch.lr = some (lr, slot) → ∀ r ∈ arch.csrs, r ≠ lr
 
 /-- The ops a propagation code runs as local machine steps. -/
 def LocalOp : mach.MachOp → Prop
@@ -357,7 +324,7 @@ theorem unwW_next {P : WProg World} {mabi : MachEv.Abi} {L j : Nat} {σs : State
       σt'.m.flags = some (σt'.m.regs P.arch.retReg, σt'.m.regs P.arch.retReg)) :
     unwW P mabi L (j + 1) σs σt' := by
   refine ⟨e, ops, pcs, hjl, hsrc, hlen, by rw [hfunc]; exact hops, by rw [hfunc]; exact hpc, hpc',
-    by rw [hout]; exact hrun, ⟨hr, fun a imm h => absurd h (hpc.2.2.2.2 j hjl a imm)⟩, hfl, by rw [hp]; exact hpend, by rw [ctxWord_congr hm hp]; exact hcls,
+    by rw [hout]; exact hrun, ⟨hr, fun a imm h => absurd h (hpc.2.2.2.2.1 j hjl a imm)⟩, hfl, by rw [hp]; exact hpend, by rw [ctxWord_congr hm hp]; exact hcls,
     ?_, by rw [hfrs]; exact hfr⟩
   obtain ⟨e', h₁, h₂, h₃⟩ := hexc
   exact ⟨e', (excOf_congr hm hh hp).2 h₁, h₂, h₃⟩
@@ -480,7 +447,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
           { σt with m := m', func := fr.func, frames := rest, entered := true } e₀ ↔
           MachEv.ExcOf P.arch mabi P.prog σt e₀ := by
         intro _; apply excOf_congr hmem hh; rfl
-      refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inr ⟨L', ⟨hL', ?_⟩, erase_append_nil _⟩⟩
+      refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inr ⟨L', rfl, ⟨hL', ?_⟩, erase_append_nil _⟩⟩
       rw [hP]
       refine ⟨e, ops', pcs', hpos', hsrc, hlen', hf', hpc', by rw [hpcm, h00], hrun,
         ⟨.inl ((hkeep _ hA.retHavoc hA.retSp).trans hret), fun a' imm' h => ?_⟩, fun l hl => ?_, hpend,
