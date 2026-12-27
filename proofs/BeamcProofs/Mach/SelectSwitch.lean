@@ -227,8 +227,8 @@ theorem sel_term_switch_direct {s linear out : mach.Sel} {key : U8} {v : ssa.Val
   have required : mach.require true (toStr "switch on non-Term") = ok (.Ok ()) := rfl
   have notTuple : ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind.eq .Exact .TupleArity =
       ok false := by
-    unfold ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind.eq
-    simp
+    simp [ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind.eq, read_discriminant,
+      BeamcCore.Opt.ssa.SwitchKind.read_discriminant]
   simp only [mach.sel_term, mach.sel_switch, term, termOK, required,
     core.result.Result.Insts.CoreOpsTry.branch, bind_ok, loaded] at run
   change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue key)) _ = _ at run

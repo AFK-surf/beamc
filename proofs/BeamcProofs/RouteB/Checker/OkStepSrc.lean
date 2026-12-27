@@ -1332,7 +1332,7 @@ theorem switch_tuple_false_ok {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
       refine ⟨[some .Term], .Bool, opSig_tt (c := 12) (by omega), ?_, rfl⟩
       simp only [LaneFits]; exact vlane) envT okA
   have f2 : FinUnder S A2 := fin.of_prefix (ext_prefix p2)
-  have ok2 : Ok S f V A2 ps := justOkF _ _ _ _ _ _ _ _ _ hj1 nov2 f2 ps ok1
+  have ok2 : Ok S f V A2 ps := justOkF _ _ _ _ _ _ _ _ _ hj1 nov2 (f2 _ (List.prefix_refl _)) ps ok1
   have okj : Ok S f V A' ps := justOk _ _ _ _ _ _ _ _ _ hj2 nov (fin _ (List.prefix_refl _)) ps ok2
   refine ⟨okj, rfl, fun vval dv => ?_⟩
   have hcond : (absArena A1)[cond.val]? = some (.op 112 v.val NONE) := by rw [← opn]; exact r.get
@@ -1371,7 +1371,7 @@ theorem src_switch_edge {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
       certcheck_mach.path_check.src_val ar f ps val = ok (vsym, arv) ∧ arv.overflow = false ∧
       vsym ≠ ssa_sym.sym.NONE ∧ arT.overflow = false ∧
       certcheck_mach.path_check.has_none ea.deref = ok false ∧ ar'.overflow = false ∧
-      ((∃ (last : Std.Usize) v1 v2 i ps1 w1 (targs : Slice BeamcCore.Opt.ssa.ValId),
+      ((∃ (last : Std.Usize), ∃ v1 v2 i ps1 w1 (targs : Slice BeamcCore.Opt.ssa.ValId),
           last.val = (if a.val < cases.val.length then a.val + 1 else cases.val.length) ∧
           certcheck_mach.path_check.switch_is_tuple arv ps px ta vsym w = ok (1#u8, arT, psT, wT) ∧
           certcheck_mach.path_check.src_switch_loop arT.nodes arT.table arT.fresh arT.overflow px psT cases wT ta a
@@ -1614,7 +1614,7 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     rw [hsk]
     obtain ⟨nd, facts⟩ := facts vval ((tup bT (fin.of_prefix (ext_prefix (pL.trans pS)))).2 vval hv).2
       (by rw [← denote_prefix V (pT bT) _ (vl bV).1]; exact hv)
-    exact ⟨nd.congr_prefix pS, facts⟩
+    exact ⟨nd.prefix pS, fun j' hj hc => facts j' (by rw [hlast]; split <;> omega) hc⟩
   · -- `is_tuple` decided false: route directly to `default`, no key decisions.
     have gS : SGrow f arT ar' := by
       unfold certcheck_mach.path_check.syms at hea
@@ -1633,7 +1633,7 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     refine ⟨okE, (wS wT).1, (gV novv bV).1.trans (pT.trans pS), ⟨n, dv, en⟩, a, vsym, arv, av, alen, hsv, novv,
       vne, pT.trans pS, ?_, dargs, arT, .inr ⟨by omega, rfl, rfl⟩, wT, pT, novT, hea⟩
     intro vval hv
-    refine ⟨((tupF.2.2 vval hv).1).congr_prefix pS, fun j' hj hc => ?_⟩
+    refine ⟨NewDec.prefix pS (tupF.2.2 vval hv).1, fun j' hj hc => ?_⟩
     rw [hsk, tupF.2.1]
     have hnt : ∀ fs, vval ≠ .tuple fs := (tupF.2.2 vval hv).2
     have hne : decide (j' = a.val) = false := by simp; omega
@@ -1642,7 +1642,5 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
     cases vval with
     | tuple fs => exact absurd rfl (hnt fs)
     | _ => rfl
-    (by rw [denote_prefix V (pT bT) _ (vl bV).1]; exact hv)
-  exact ⟨nd.prefix pS, fun j' hj hc => facts j' (by rw [hlast]; split <;> omega) hc⟩
 
 end BeamcProofs.RouteB.Cut.Word
