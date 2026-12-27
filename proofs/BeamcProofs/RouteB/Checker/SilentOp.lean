@@ -65,6 +65,25 @@ theorem prim_query_call_bar {pos : Usize} {s : I64} {row : mach_verify.linear.ta
     | (simp only at h)
     | (dsimp only at h))
 
+set_option maxHeartbeats 1000000 in
+theorem prim_xregs_tail_branch_call_bar {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim}
+    {key : alloc.vec.Vec U64} {n : U32}
+    {x : core.result.Result mach_verify.segprod.Op U16 × BeamcCore.Opt.ssa_sym.sym.Arena}
+    (hx : mach_verify.segprod.prim_xregs_tail_branch_call p mf ar pos s row key n = ok x) : StepBar x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.prim_xregs_tail_branch_call at h
+  repeat' (first
+    | bar_leaf
+    | (rw [bind_eq_ok] at h
+       obtain ⟨x, hx, h⟩ := h
+       try simp only [uncurry_eq] at h)
+    | (split at h <;> try subst_vars)
+    | (simp only [uncurry_eq] at h)
+    | (simp only at h)
+    | (dsimp only at h))
+
 theorem rt_row_call_bar {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : StepBar x.1 := by
@@ -73,11 +92,15 @@ theorem rt_row_call_bar {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
   dsimp only at hr
   subst hr
   obtain ⟨_, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
-  rcases h with ⟨_, _, _, _, _, ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩⟩ |
+  rcases h with ⟨_, _, _, _, ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩⟩ |
     ⟨_, _, h⟩
   · cases h
     exact ⟨_, _, _, _, rfl⟩
-  · exact prim_query_call_bar h k ws rfl
+  · rcases h with ⟨-, -, h⟩ | ⟨-, -, h⟩ | ⟨-, _, h | h⟩
+    · exact prim_query_call_bar h k ws rfl
+    · exact prim_query_call_bar h k ws rfl
+    · exact prim_xregs_tail_branch_call_bar h k ws rfl
+    · exact prim_query_call_bar h k ws rfl
   · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, h⟩ :=
       BeamcProofs.RouteB.E2.arith_call_ok h
     cases h

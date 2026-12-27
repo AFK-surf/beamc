@@ -156,6 +156,7 @@ macro "se_step" : tactic => `(tactic| (
     | (have hso := float_un_nEnd hx)
     | (have hso := call_bif_direct_nEnd hx)
     | (have hso := prim_query_call_nEnd hx)
+    | (have hso := prim_xregs_tail_branch_call_nEnd hx)
     | (have hso := rt_row_call_nEnd hx)
     | (have hso := apply_mfa_tail_nEnd hx)
     | (rcases call_ind_cases hx with ⟨e0, rfl⟩ | ⟨i0, rfl⟩)
@@ -232,6 +233,17 @@ theorem prim_query_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunct
   se_base
 
 set_option maxHeartbeats 1000000 in
+theorem prim_xregs_tail_branch_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
+    {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec U64}
+    {n : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.prim_xregs_tail_branch_call p mf ar pos s row key n = ok x) : StepNEnd x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.prim_xregs_tail_branch_call at h
+  se_base
+
+set_option maxHeartbeats 1000000 in
 theorem arith_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
     {pos : Usize} {s : I64} {op : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
     (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : StepNEnd x.1 := by
@@ -255,7 +267,7 @@ theorem rt_row_call_nEnd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     | (simp at hx; done)
     | (cases Result.ok_injective hx
        dsimp only
-       first | exact prim_query_call_nEnd ‹_› | exact arith_call_nEnd ‹_›)
+       first | exact prim_query_call_nEnd ‹_› | exact prim_xregs_tail_branch_call_nEnd ‹_› | exact arith_call_nEnd ‹_›)
     | (cases Result.ok_injective hx
        dsimp only
        exact fun k ws hk => (by first

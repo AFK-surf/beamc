@@ -3408,6 +3408,7 @@ theorem realized_wf_of {ar ar' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInst
   case effect ds => rw [RR.1]; exact wf
   case marker => rw [RR.1]; exact wf
   case effectExit d e => rw [RR.1]; exact wf
+  case effectExits ds e => rw [RR.1]; exact wf
   case unsupported => exact absurd RR.2 hk
 
 theorem push_ex (v : alloc.vec.Vec ssa.ValId) (x : ssa.ValId) (h : v.val.length < Usize.max) :
@@ -3605,6 +3606,9 @@ theorem instr_grow {A A' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {sy
     obtain ⟨rfl, -⟩ := RR
     exact ⟨List.prefix_refl _, NewSrc.refl _, fun w => ⟨w, id⟩⟩
   case effectExit d e =>
+    obtain ⟨rfl, -⟩ := RR
+    exact ⟨List.prefix_refl _, NewSrc.refl _, fun w => ⟨w, id⟩⟩
+  case effectExits ds e =>
     obtain ⟨rfl, -⟩ := RR
     exact ⟨List.prefix_refl _, NewSrc.refl _, fun w => ⟨w, id⟩⟩
   case unsupported =>
@@ -4240,8 +4244,10 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
         simp [hb]
       | true =>
         exfalso
-        rcases prim_defs_ok_spec hb with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ <;> rw [BeamcProofs.Ssa.deref_val] at hl <;>
-          exact ne dsts.val (by simp [recipe, hl])
+        rcases prim_defs_ok_spec hb with ⟨rfl, hl⟩ | ⟨rfl, hge, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ <;>
+          simp only [BeamcProofs.Ssa.deref_val] at hl <;>
+          try simp only [BeamcProofs.Ssa.deref_val] at hge <;>
+          exact ne dsts.val (by simp [recipe, hl, hge])
   case CallDirect dsts callee xs exc =>
     exfalso
     simp only [recipe, extRecipe, baseRecipe] at ne nu
@@ -5648,6 +5654,9 @@ theorem recipeR_exit {ar ar' : Arena} {rc : Recipe} {r : InstrSym} {e : ssa.Bloc
     simp only [Option.some.injEq] at hx
     subst hx
     exact ⟨d, rfl, rfl, rfl⟩
+  | effectExits ds e' =>
+    obtain ⟨rfl, rfl⟩ := rr
+    exact absurd rfl (by simp at hk)
   | marker => obtain ⟨-, rfl⟩ := rr; simp [InstrSym.other] at hk
   | unsupported => obtain ⟨-, k⟩ := rr; rw [k] at hk; simp at hk
 

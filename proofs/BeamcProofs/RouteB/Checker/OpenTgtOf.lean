@@ -272,7 +272,7 @@ theorem lastOf_callee {W : SegCalls} {ci : Usize} {s : opt_verify.seg.Segment} {
         ok (.Ok (.Step kind ws), c.pA, c.arA) → LastOf c y.2.2.1.step.val := fun hs => by
       obtain ⟨_, _, _, _, _, _, _, _, h⟩ :=
         BeamcProofs.RouteB.E2.rt_row_call_ok hs
-      rcases h with ⟨_, _, _, _, _, ⟨-, h, -⟩ | ⟨-, h, -⟩⟩ | ⟨-, h, -⟩ <;> exact eq h
+      rcases h with ⟨_, _, _, _, ⟨-, h, -⟩ | ⟨-, h, -⟩⟩ | ⟨-, h, -⟩ <;> exact eq h
     cases sym with
     | Yield => exact rt (BeamcProofs.RouteB.E2.one_op_yield_pair e).2
     | GcAlloc => exact rt (BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e).2

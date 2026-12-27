@@ -190,6 +190,17 @@ theorem prim_query_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunctio
   so_auto
 
 set_option maxHeartbeats 1000000 in
+theorem prim_xregs_tail_branch_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
+    {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec U64}
+    {n : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.prim_xregs_tail_branch_call p mf ar pos s row key n = ok x) : StepOnly x.1 := by
+  obtain ⟨r, ar'⟩ := x
+  have h := hx
+  clear hx
+  unfold mach_verify.segprod.prim_xregs_tail_branch_call at h
+  so_auto
+
+set_option maxHeartbeats 1000000 in
 /-- **`arith_call`** (the slow path of a term `+` / `-`) yields an error or a `Barrier` step, never a
 `Goto`. -/
 theorem arith_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
@@ -218,7 +229,7 @@ theorem rt_row_call_so {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     | (cases Result.ok_injective hx
        dsimp only
        -- #1750's `PrimDispatch` arm: `prim_query_call`'s own result
-       first | exact prim_query_call_so ‹_› | exact arith_call_so ‹_›)
+       first | exact prim_query_call_so ‹_› | exact prim_xregs_tail_branch_call_so ‹_› | exact arith_call_so ‹_›)
     | (cases Result.ok_injective hx
        dsimp only
        -- the `?` Break leaf: `from_residual` of a `Result Never _` is never `Ok`

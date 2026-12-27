@@ -311,11 +311,18 @@ theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sig
       exact ⟨hp, _, _, _, _, _, ho⟩
     · obtain ⟨_, _, _, _, _, _, _, _, h⟩ :=
         BeamcProofs.RouteB.E2.rt_row_call_ok (BeamcProofs.RouteB.E2.one_op_callRt_row hs e).1
-      rcases h with ⟨_, _, _, _, _, ⟨_, hp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ho⟩ |
+      rcases h with ⟨_, _, _, _, ⟨_, hp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ho⟩ |
         ⟨_, hp, _, _, _, _, _, _, hr, hq⟩⟩ | ⟨_, hp, ha⟩
       · exact ⟨hp, _, _, _, _, _, ho⟩
-      · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hr hq
-        exact ⟨hp, _, _, _, _, _, ho⟩
+      · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, hq | hq⟩
+        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hr hq
+          exact ⟨hp, _, _, _, _, _, ho⟩
+        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hr hq
+          exact ⟨hp, _, _, _, _, _, ho⟩
+        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_xregs_tail_branch_call_bar hr hq
+          exact ⟨hp, _, _, _, _, _, ho⟩
+        · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hr hq
+          exact ⟨hp, _, _, _, _, _, ho⟩
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
           BeamcProofs.RouteB.E2.arith_call_ok ha
         exact ⟨hp, _, _, _, _, _, ho⟩
