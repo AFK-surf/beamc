@@ -35,7 +35,7 @@ open BeamcProofs.RouteB.Checker.MacroBounds (Resolved AtPacked)
 open BeamcProofs.RouteB.Checker.MacroPred (edge_running resolver_back)
 open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf resolver_ops)
 open BeamcProofs.RouteB.Checker.ResolverTgt (over_check)
-open BeamcProofs.RouteB.Checker.CutUnwind (PropOp PropCode)
+open BeamcProofs.RouteB.Checker.CutUnwind (PopsOnce PropOp PropCode)
 open BeamcProofs.RouteB.Checker.CutUnwindEntry (BlockOp)
 open BeamcProofs.Top (Traj InLen)
 open BeamcProofs.Spec FullMachine
@@ -231,7 +231,7 @@ theorem tailPcs_get {a i2 k : Nat} (hk : k < (tailPcs a i2).length) : (tailPcs a
 `i2`. Its first op is no check. -/
 theorem propCode_tail {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {ops : List beamc_core.mach.MachOp}
     {a i2 : Nat} (hle : a ≤ i2) (hblk : ∀ j, a ≤ j → j < i2 → ∃ op, ops[j]? = some op ∧ BlockOp arch prog g op)
-    (hret : ops[i2]? = some .Ret) :
+    (hret : ops[i2]? = some .Ret) (once : PopsOnce ops a i2) :
     PropCode arch prog g ops (tailPcs a i2) ∧ (tailPcs a i2)[0]? = some a ∧
       (∀ c l, ops[a]? ≠ some (.Jcc c l)) ∧ ∀ r imm, ops[a]? ≠ some (.CmpRI r imm) := by
   have hlen := tailPcs_length a i2
@@ -252,7 +252,8 @@ theorem propCode_tail {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {ops :
     intro k hk r imm h
     rcases cls k hk _ h with (⟨x, hx⟩ | ⟨d, i, hx, -⟩ | ⟨fr, hx, -⟩) | hx <;> cases hx
   have h0 : 0 < (tailPcs a i2).length := by omega
-  refine ⟨⟨h0, fun k hk => ?_, ⟨i2, ?_, hret⟩, fun k hk l h => ?_, fun k hk r imm h => ?_⟩, ?_, nj 0 h0, nc 0 h0⟩
+  refine ⟨⟨h0, fun k hk => ?_, ⟨i2, ?_, hret⟩, fun k hk l h => ?_, fun k hk r imm h => ?_,
+    fun k m hk hm hkm f f' h h' => ?_⟩, ?_, nj 0 h0, nc 0 h0⟩
   · rw [tailPcs_get (Nat.lt_of_succ_lt hk), tailPcs_get hk, ← Nat.add_assoc]
     obtain ⟨op, hop, hb⟩ := hblk (a + k) (by omega) (by omega)
     rcases hb with ⟨x, rfl⟩ | ⟨d, i, rfl, hd, hi⟩ | ⟨fr, rfl, hf, hnz⟩
@@ -267,6 +268,10 @@ theorem propCode_tail {arch : MachEv.Arch} {prog : MachEv.Prog} {g : Nat} {ops :
     exact (nj _ hk _ _ h).elim
   · rw [tailPcs_get hk] at h
     exact nc _ hk _ _ h
+  · rw [tailPcs_get hk] at h
+    rw [tailPcs_get hm] at h'
+    have h2 : a + m ≠ i2 := fun e => by rw [e, hret] at h'; cases h'
+    exact once _ _ (Nat.le_add_right _ _) (by omega) (by omega) f f' h h'
   · rw [List.getElem?_eq_getElem h0, tailPcs_get h0]
     rfl
 

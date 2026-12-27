@@ -10,7 +10,9 @@ registers hold (`RaiseVals.raise_vals`); the machine unwinds to the first frame'
 
 Named premises: `RetClause.ret_clause`'s; `RaiseSite`: the raise's row, the propagation block after it and the callers'
 return points at the machine's `CallRt Raise` (RAISE-PROP-CODE, SCOPE-LANDING-PENDING, R-RT-Raise, ABI table); `nh`: the
-source has no handler (N1).
+source has no handler (N1); `land`: the callers and the entry words where the machine is after the row, the source at
+its raise (`UnwStacked`, CUT-WORLD-AHEAD), of what the walk says of the machine at the call (`RaiseAt`;
+`RaiseHere.unwStacked_raise`).
 -/
 
 namespace BeamcProofs.RouteB.Checker.RaiseClause
@@ -37,6 +39,7 @@ open BeamcProofs.RouteB.Checker.RetClause
 open BeamcProofs.RouteB.Checker.UnwindPos
 open BeamcProofs.RouteB.Checker.WalkPos (FnFacts)
 open BeamcProofs.RouteB.Checker.WalkReach (AbsorbedAt)
+open BeamcProofs.SsaSym.Ext (ResVia Quiet ProcKeep)
 open BeamcProofs.SsaSym.W (Reads)
 open BeamcProofs.Top (InLen)
 open BeamcProofs.Spec FullMachine
@@ -58,6 +61,17 @@ structure RaiseSite (P : WProg World) (mabi : MachEv.Abi) (g : Nat) (s s' : Mach
   callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp
   trace : ∃ st, mabi.traceRepr (MachEv.heapView P.arch P.prog s') (MachEv.ctxWord mabi s' .excTrace)
     s'.proc.excTrace st
+
+/-- **The walk at a `CallRt Raise`** `cl` the machine `s` has not run yet: its position, and the entry words at the
+callee-saved registers' homes if the frame is up (`csr_raise_ok`; x86-64). -/
+structure RaiseAt (P : WProg World) (g : Nat) (eC : Nat → BitVec 64) (pin : EntryPin) (s : MachEv.State World)
+    (ci : Usize) (y : BeamcProofs.RouteB.Checker.Walk.WState) (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms) :
+    Prop where
+  pos : TgtPc (P.X g) (P.W g) pin ci s y
+  call : (P.W g).C ci y.2.2.1.step.val = some cl
+  op : ∃ n, cl.op = .CallRt .Raise n
+  homes : BeamcProofs.CertCheck.RaiseHomes.SavedUp (P.X g).abi.csr_slots.val P.prog s pin.sp →
+    ∀ r ∈ MachEv.Arch.x86.csrs, Callee.homeCsr MachEv.Arch.x86 P.prog s r = eC r
 
 /-- **`StepW`'s `.raise` clause.** -/
 theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFacts P g) (hP : P.unw = unwW P mabi)
@@ -85,7 +99,13 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (hk : P.kind g p i = .raise) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
     (site : ∀ ci m (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci m = some cl → ∀ n,
       cl.op = .CallRt .Raise n → RaiseSite P mabi g (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1))
-    (nh : NoHandlers σs) :
+    (nh : NoHandlers σs)
+    (land : ∀ ci y cl σ1 tr1 cls o x, RaiseAt P g eC pin (R.T.st k.1) ci y cl → k.2 = R.E k.1 →
+      BranchRun P R.T.st k.1 →
+      ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →
+      ProcKeep σs σ1 → ((P.X g).code.blocks σ1.currentModule)[σ1.frame.point.pc]? =
+        some (.control (.throwException cls o (.constant .nil))) → o.read σ1.frame.regs = some x →
+      UnwStacked P mabi R Stack σ1 k'.1) :
     RaiseTo P mabi R Stack σs k ev k' := by
   have F := fn g hg
   obtain ⟨pi, ci, ar0, w0, t, y, psT, lits, ar, st, stp, e, a, cl, H⟩ :=
@@ -99,16 +119,18 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
   obtain ⟨e1, e2, -, -, -, -⟩ := Sh g hg
-  obtain ⟨σ1, tr1, a1, a2, xc, cls, o, x, run, er, pk, row, read, h1, h2, hcls, hw, hx'⟩ :=
+  obtain ⟨σ1, tr1, a1, a2, xc, cls, o, x, run, er, pk, row, read, h1, h2, hcls, hw, hx', hom⟩ :=
     BeamcProofs.CertCheck.RaiseVals.raise_vals R0 gcG H.path.2.1 H.tgt H.hpc H.hs H.iter H.body (H.none hno) H.facts
       H.run lk lf S.stat S.heap S.ret (by rw [e1]; exact al8) (T.inv ci H.hs) en no
       (pre _ _ _ _ _ _ _ H.path.2.1 H.tgt) H.pos H.call hr S.wf
   rw [e1, e2] at hx'
+  rw [e2] at hom
   have RS := site _ _ _ H.call _ hr
   obtain ⟨cal, hcal, nres, hres, hsem, hcol, hbuf⟩ := RS.row
   obtain ⟨ops, pcs, l, hL, hops, hpc, hp0, hjmp⟩ := RS.prop
   exact RaiseArm.raise_clause hP hA hRB hE hW CL h0 hz thunk Sh T hg hop he (br he) H.pos H.call hcal nres rfl hL hops
     hpc hp0 RS.quiet RS.callers keep hres hr hjmp hsem hcol hbuf RS.trace (args0 _ _ _ H.call) hxc run er row read
     (nh.keep pk.handlers pk.stack) h1 h2 hcls hw hx'
+      (land _ _ _ _ _ _ _ _ ⟨H.pos, H.call, ⟨_, hr⟩, hom⟩ he (br he) run pk row read)
 
 end BeamcProofs.RouteB.Checker.RaiseClause

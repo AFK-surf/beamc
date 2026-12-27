@@ -252,7 +252,9 @@ theorem onWalk_or_prop_stack {R : WRun P mabi} {Stack : List (Kont World) → St
     obtain ⟨k0, -, rfl⟩ := List.mem_map.mp hq
     have hn : n = wc (.unwind L) := hqc.symm
     subst hn
-    exact .inr ⟨L, i, σs, hqi, by simpa [wholeChecked, WInv, dec_wc] using hI⟩
+    have h : P.unw L i σs (R.T.st x.1) ∧ R.UnwPos L i x.1 ∧ UnwStacked P mabi R Stack σs x.1 := by
+      simpa [wholeChecked, WInv, dec_wc] using hI
+    exact .inr ⟨L, i, σs, hqi, h.1, h.2.1⟩
   left
   obtain ⟨g, hg, hq⟩ := List.mem_flatMap.mp hq
   obtain ⟨p, hp, hq⟩ := List.mem_flatMap.mp hq

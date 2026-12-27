@@ -297,19 +297,41 @@ theorem csr_home_slot_true (st : Coh.MState) (r : U32) :
 
 /-! ## `HomesAt` -/
 
-/-- An address node is not `NONE`. -/
-theorem at_ne_none {T : XA} {a : U32} (h : AT T a) (sm : T.nodes.val.length ≤ 4294967295) :
-    a ≠ ssa_sym.sym.NONE := by
+/-- An address node is in the arena. -/
+theorem at_lt {T : XA} {a : U32} (h : AT T a) : a.val < T.nodes.val.length := by
   have hl : a.val < (wArena T).length := by
     cases h with
     | spEntry h => exact (List.getElem?_eq_some_iff.mp h).1
     | imm h => exact (List.getElem?_eq_some_iff.mp h).1
     | add h => exact (List.getElem?_eq_some_iff.mp h).1
     | sub h => exact (List.getElem?_eq_some_iff.mp h).1
-  have hw : (wArena T).length = T.nodes.val.length := by simp [wArena]
+  simpa [wArena] using hl
+
+/-- An address node is not `NONE`. -/
+theorem at_ne_none {T : XA} {a : U32} (h : AT T a) (sm : T.nodes.val.length ≤ 4294967295) :
+    a ≠ ssa_sym.sym.NONE := by
+  have hl := at_lt h
   intro e
-  rw [e, BeamcProofs.CertCheck.Coh.none_val, hw] at hl
+  rw [e, BeamcProofs.CertCheck.Coh.none_val] at hl
   omega
+
+/-- A home slot's address is a node of the arena. -/
+theorem homeSlot_lt {slots : List (U32 × I64)} {ar : XA} {st : Coh.MState} (tab : HomesTab slots (ar, st))
+    (wf : WFC ar) (no : ar.overflow = false) {r a : U32}
+    (h : certcheck_mach.csr_home_slot st r true = ok a) (hne : a ≠ ssa_sym.sym.NONE) :
+    a.val < ar.nodes.val.length := by
+  obtain ⟨-, ar0, g0, ht⟩ := tab
+  have no0 : ar0.overflow = false := by
+    cases e : ar0.overflow
+    · rfl
+    · have := g0.2 e; rw [no] at this; cases this
+  obtain ⟨a', ha, hc⟩ := csr_home_slot_true st r
+  rw [h] at ha
+  cases Result.ok_injective ha
+  rcases hc with ⟨j, hj⟩ | ⟨e, -⟩
+  · obtain ⟨_, -, -, h3⟩ := ht j _ hj
+    exact at_lt (h3 ar wf g0.1 no no0).1
+  · exact absurd e hne
 
 /-- The saved CSRs of x86-64 are distinct registers below 256. -/
 theorem saved_x86 : ∀ mask : Nat, (savedCsrs Arch.x86.csrs mask).Nodup ∧

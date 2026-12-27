@@ -1,7 +1,9 @@
 import BeamcProofs.RouteB.Checker.CutExitGlue
 import BeamcProofs.RouteB.Checker.CutDepth
 import BeamcProofs.RouteB.Checker.CutPathsOf
-import BeamcProofs.RouteB.Checker.Callee
+import BeamcProofs.RouteB.Checker.CalleeFrame
+import BeamcProofs.RouteB.Checker.PropOps
+import BeamcProofs.RouteB.Checker.RaiseFrom
 import BeamcProofs.CertCheck.CutFrame
 import BeamcProofs.CertCheck.LeftAt
 import BeamcProofs.Sim.MachEvLanding
@@ -836,6 +838,22 @@ def Stacked (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (ks : List (Kont World)) (σs : State World) (k : Nat × Nat) : Prop :=
   Stack ks σs (R.T.st k.1) ∧ EntryCsr P mabi eC ks (R.T.st k.1) ∧ Pend P R ks k.1
 
+/-- **The frame an exception is leaving, called at `s`, on its way out** at `t`, its activation's entry words `eC`: it is
+up, one frame below its caller, the callee-saved registers' homes holding the entry words; or its `FrameExit` is behind
+(`CutUnwind.Popped`) and the registers hold them. -/
+def UnwFrame (P : WProg World) (eC : Nat → BitVec 64) (s t : MachEv.State World) : Prop :=
+  (Callee.AtCall P.arch P.prog s t ∧ ∀ r ∈ P.arch.csrs, Callee.homeCsr P.arch P.prog t r = eC r) ∨
+    ((∃ ops, P.prog.funcs[t.func]? = some ops ∧ CutUnwind.Popped P.arch P.prog t.func ops t.m.pc) ∧
+      ∀ r ∈ P.arch.csrs, t.m.regs r = eC r)
+
+/-- **The stack relation while an exception unwinds** (CUT-WORLD-AHEAD, STEP-RAISED), at position `n` of the run. The
+source waits at its raise and unwinds every frame in one step, the machine frame by frame; so the relation is said of
+`g`, the source with the frames the machine has left already gone (`RaiseFrom.RaisesFrom`). The exception has no trace. -/
+def UnwStacked (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
+    (Stack : List (Kont World) → State World → MachEv.State World → Prop) (σs : State World) (n : Nat) : Prop :=
+  ∃ pre e g ks eC, RaiseFrom.RaisesFrom P.runtime P.code σs pre e g ∧ e.stacktrace = .nil ∧
+    Stacked P mabi R Stack eC ks g (n, 0) ∧ ∀ K ∈ ks.head?, UnwFrame P eC K.call (R.T.st n)
+
 /-- **Cut `c` of function `g` on both sides**: the cut's contract, and two facts of the run that the contract does not
 say and the start of a path from the cut reads: the machine's frame there (`CutFrame.tgtPc_start`), and its heap, with
 the literals in the pinned view (`StartSide.sees`, `off`). -/
@@ -859,7 +877,8 @@ def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
         Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
           (shiftCh ch (fun _ => 0)) ch.length σs (R.T.st k.1) ∧ Stacked P mabi R Stack eC ks σs k ∧
         LeftNone (P.X g) c (shiftCh ch (fun _ => 0)) ch.length
-  | some (.unwind L) => L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st k.1) ∧ R.UnwPos L 0 k.1
+  | some (.unwind L) =>
+      L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st k.1) ∧ R.UnwPos L 0 k.1 ∧ UnwStacked P mabi R Stack σs k.1
   | some (.left g c ch b) =>
       WCut.left g c ch b ∈ lefts P ∧
       ∃ k0 eC pin ks, R.Trav g c k0 ch.length k ∧
@@ -885,7 +904,7 @@ def WInv {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c (shiftCh ch π)
         (ch.length + i) σs (R.T.st k.1) ∧ Stacked P mabi R Stack eC ks σs k ∧
       LeftNone (P.X g) c (shiftCh ch π) (ch.length + i)
-  | some (.unwind L) => P.unw L i σs (R.T.st k.1) ∧ R.UnwPos L i k.1
+  | some (.unwind L) => P.unw L i σs (R.T.st k.1) ∧ R.UnwPos L i k.1 ∧ UnwStacked P mabi R Stack σs k.1
   | some (.left g c ch _) => ∃ k0 eC pin ks, R.Trav g c k0 (ch.length + i) k ∧
       EmptyPos (P.X g) (P.W g) R.Cut c (shiftCh ch π) (ch.length + i) k ∧
       Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c (shiftCh ch π)
@@ -1816,8 +1835,9 @@ frame, and lands in the run's end, the next frame's stub or a caller's resume po
 def UnwStep (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop) : Prop :=
   ∀ L j σs k ev k', L ∈ P.ulens → j < L → P.unw L j σs (R.T.st k.1) → R.UnwPos L j k.1 →
-    (semW P mabi R).tgtStep k ev k' →
-    (j + 1 < L → (semW P mabi R).erase ev = [] ∧ (P.unw L (j + 1) σs (R.T.st k'.1) ∧ R.UnwPos L (j + 1) k'.1) ∧
+    UnwStacked P mabi R Stack σs k.1 → (semW P mabi R).tgtStep k ev k' →
+    (j + 1 < L → (semW P mabi R).erase ev = [] ∧ (P.unw L (j + 1) σs (R.T.st k'.1) ∧ R.UnwPos L (j + 1) k'.1 ∧
+        UnwStacked P mabi R Stack σs k'.1) ∧
       wdepthT R k' ≤ wdepthT R k) ∧
     (j + 1 = L → ∃ σs' evs,
       ((semW P mabi R).SrcPlus σs evs σs' ∨
@@ -1842,20 +1862,24 @@ def UnwStepM (P : WProg World) (mabi : MachEv.Abi) : Prop :=
       ((ExitM P mabi σs' σt' ∧
           eraseInternalEvents (List.append (preOf P σs) ev) =
             eraseInternalEvents (List.append evs (preOf P σs'))) ∨
-        (∃ L', (L' ∈ P.ulens ∧ P.unw L' 0 σs' σt') ∧
+        (∃ L', σs' = σs ∧ (L' ∈ P.ulens ∧ P.unw L' 0 σs' σt') ∧
           eraseInternalEvents (List.append (preOf P σs) ev) =
             eraseInternalEvents (List.append evs (preOf P σs')))))
 
 /-- **`UnwStep` on the run from `UnwStepM`**, when the run steps through a propagation code one
 machine step at a time (`WRun.UnwPos`, beside the relation). `enter` (named premise, UNW-BOUNDARY): where the code's
-last step returns into the next frame's code, that code's positions are the run's. -/
+last step returns into the next frame's code, that code's positions are the run's. `stay`: the stack relation is kept
+where the machine is in a propagation code still (`UnwindStack.unw_stay`). -/
 theorem unwStep_of_M (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop)
     (hM : UnwStepM P mabi)
     (enter : ∀ L σs σs' L' (k : Nat), (∀ n, R.T.len = some n → k < n) → P.unw L (L - 1) σs (R.T.st k) →
-      R.UnwPos L (L - 1) k → L' ∈ P.ulens → P.unw L' 0 σs' (R.T.st (k + 1)) → R.UnwPos L' 0 (k + 1)) :
+      R.UnwPos L (L - 1) k → L' ∈ P.ulens → P.unw L' 0 σs' (R.T.st (k + 1)) → R.UnwPos L' 0 (k + 1))
+    (stay : ∀ L j σs (k k' : Nat × Nat) (ev : List (semM P mabi).Ev), L ∈ P.ulens → j < L →
+      P.unw L j σs (R.T.st k.1) → R.UnwPos L j k.1 → R.T.hop R.B R.E k ev k' → k'.1 = k.1 + 1 →
+      UnwStacked P mabi R Stack σs k.1 → (∃ L' j', P.unw L' j' σs (R.T.st k'.1)) → UnwStacked P mabi R Stack σs k'.1) :
     UnwStep P mabi R Stack := by
-  intro L j σs k ev k' hL hj hu hp hs
+  intro L j σs k ev k' hL hj hu hp hst hs
   have hs' : R.T.hop R.B R.E k ev k' := hs
   have hE := hp.1 hj
   have hB1 : (∀ n, R.T.len = some n → k.1 < n) → R.B (k.1 + 1) := fun hl => (hp.2 0 (by omega) hl).1
@@ -1874,16 +1898,18 @@ theorem unwStep_of_M (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
   rw [← hk1, ← hev'] at hmid hlast
   refine ⟨fun h => ?_, fun h => ?_⟩
   · obtain ⟨a, b, c⟩ := hmid h
-    exact ⟨a, ⟨b, by rw [hk1]; exact hp.next (hlen k.1 hlt)⟩, c⟩
+    exact ⟨a, ⟨b, by rw [hk1]; exact hp.next (hlen k.1 hlt), stay L j σs k k' ev hL hj hu hp hs hk1 hst ⟨_, _, b⟩⟩, c⟩
   · obtain ⟨σs', evs, hmv, hend⟩ := hlast h
     refine ⟨σs', evs, hmv.imp (srcPlus_W R) id, ?_⟩
-    rcases hend with ⟨hx, heq⟩ | ⟨L', ⟨hL', hu'⟩, heq⟩
+    rcases hend with ⟨hx, heq⟩ | ⟨L', hσ, ⟨hL', hu'⟩, heq⟩
     · exact .inl ⟨hx, heq⟩
     · refine .inr (.inl ⟨L', ?_, heq⟩)
       show WContract P R Stack (wc (.unwind L')) σs' k'
       simp only [WContract, dec_wc]
       obtain rfl : j = L - 1 := by omega
-      exact ⟨hL', hu', by rw [hk1]; exact enter L σs σs' L' k.1 (hlen k.1 hlt) hu hp hL' (by rw [← hk1]; exact hu')⟩
+      refine ⟨hL', hu', by rw [hk1]; exact enter L σs σs' L' k.1 (hlen k.1 hlt) hu hp hL' (by rw [← hk1]; exact hu'), ?_⟩
+      rw [hσ] at hu' ⊢
+      exact stay L (L - 1) σs k k' ev hL hj hu hp hs hk1 hst ⟨_, _, hu'⟩
 
 /-- The choices `p0` made before `s`, then `π` from `s` on. -/
 def splice (p0 : CPath) (s : Nat) (π : Nat → Nat) : Nat → Nat :=
@@ -2043,7 +2069,7 @@ theorem unwind_mem (P : WProg World) (mabi : MachEv.Abi)
     (R : WRun P mabi) (Stack : List (Kont World) → State World → MachEv.State World → Prop) {L : Nat}
     {σs : State World} {σt : Nat × Nat}
     (h : (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs σt) : L ∈ P.ulens := by
-  have h' : L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st σt.1) ∧ R.UnwPos L 0 σt.1 := by
+  have h' : L ∈ P.ulens ∧ P.unw L 0 σs (R.T.st σt.1) ∧ R.UnwPos L 0 σt.1 ∧ UnwStacked P mabi R Stack σs σt.1 := by
     simpa [wholeChecked, WContract, dec_wc] using h
   exact h'.1
 
@@ -2211,14 +2237,15 @@ theorem stepOb_whole (P : WProg World) (mabi : MachEv.Abi)
     obtain ⟨k0, -, rfl⟩ := List.mem_map.mp hq0
     have hn : n = wc (.unwind L) := hq0c.symm
     subst hn
-    have hu : P.unw L i σs (R.T.st σt.1) ∧ R.UnwPos L i σt.1 := by simpa [wholeChecked, WInv, dec_wc] using hI
+    have hu : P.unw L i σs (R.T.st σt.1) ∧ R.UnwPos L i σt.1 ∧ UnwStacked P mabi R Stack σs σt.1 := by
+      simpa [wholeChecked, WInv, dec_wc] using hI
     have hil : i < L := hq0i
     have hπ0 : ∀ j < i, π j = 0 := fun j hj => by
       have := hq0π j hj
       have hc : (upath L k0).choice j = (if j + 1 = L then contCode k0 else 0) := rfl
       rw [hc, if_neg (by omega)] at this
       exact this.symm
-    obtain ⟨hmid, hlast⟩ := hU L i σs σt ev σt' hL' hil hu.1 hu.2 hstep
+    obtain ⟨hmid, hlast⟩ := hU L i σs σt ev σt' hL' hil hu.1 hu.2.1 hu.2.2 hstep
     have ext : ∀ k, Extends (upath L k) (wc (.unwind L)) π i := fun k =>
       ⟨rfl, hil, fun j hj => by
         show (if j + 1 = L then contCode k else 0) = π j

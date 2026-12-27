@@ -14,6 +14,7 @@ row (`row_run`), so `GcTgtRun`'s site is the run's:
 * `gcAt_run`: the walk at its event and the machine after the step (`GcTgtRun.GcAt`), from the run's facts;
 * `gcTgt_inline`: `StayTgt.gc`, the entry words after the step those at the callee-saved registers' homes;
 * `pc_inline`, `ctxAddr_inline`: `StayTgt.pc` and `.ctxAddr`;
+* `homeCsr_row`, `entry_nc`: a row that does not collect keeps the homes, wherever they are, and that half with them;
 * `entry_inline`: the pending callers' half of the entry words (`EntryCsr`) goes with them.
 
 `EpochOpens`: where a step opens an epoch the prophecy `ma` is the memory after it; a run with its own prophecies has it
@@ -133,6 +134,39 @@ theorem homeCsr_nc {prog : MachEv.Prog} {runtime : Runtime World} {signals} {row
     rw [he, hf, hsp]
     exact h
   rw [homeCsr_reg h, homeCsr_reg h', hh.1 r hr]
+
+/-- **Such a row keeps every home**, the save slots too: it writes no word of the live stack, where the slots of a frame
+that is up lie. `c`: not the stack growth, which runs before the frame is entered (`homeCsr_nc`). -/
+theorem homeCsr_row {tbl : MachEv.AbiTable World} {prog : MachEv.Prog} {dep : Nat → Nat → Bool}
+    {runtime : Runtime World} (st : RunStatic prog tbl dep) (tf : TblFacts tbl) (fc : Callee.FrameCert Arch.x86 prog)
+    {t t' : MachEv.State World} {tr : Trace} (I : FrInv abiReal prog tbl dep t) (x : MachEv.XExtraSep abiReal prog t)
+    {c : MachEv.Callee} (hc : tbl.calleeAt prog t.func t.m.pc = some c) (hg : c ≠ .grow)
+    (next : (tbl.row c).resumes = .next) (hcol : (tbl.row c).collects = false)
+    (sat : MachEv.RowSat Arch.x86 abiReal prog runtime tbl.signals (tbl.row c) t tr t') {r : Nat}
+    (hr : r ∈ Arch.x86.csrs) : homeCsr Arch.x86 prog t' r = homeCsr Arch.x86 prog t r := by
+  have cb := rowSat_callBack sat next x
+  obtain ⟨-, up⟩ := body_of_callee st hc hg
+  by_cases h : RegHome Arch.x86 prog t r
+  · exact homeCsr_nc sat hcol next hr h
+  obtain ⟨en, hs⟩ := Classical.not_imp.mp h
+  obtain ⟨b, hb⟩ := Option.ne_none_iff_exists'.mp hs
+  have hb' : MachEv.saveSlot Arch.x86 prog t'.func (t'.m.regs Arch.x86.spReg) r = some b := by
+    rw [cb.func, cb.sp]
+    exact hb
+  rw [BeamcProofs.CertCheck.CsrSiteMach.homeCsr_slot en hb,
+    BeamcProofs.CertCheck.CsrSiteMach.homeCsr_slot (cb.entered en) hb']
+  obtain ⟨o, e, -, ho, h8⟩ := Callee.saveSlot_in saveLayout_x86 fc hb
+  have up' : dep t.func t.m.pc = true := up.resolve_right (by omega)
+  have ea := entrySlot_up (prog := prog) up'
+  have top := I.chain.top
+  have ht := t.stackTop.isLt
+  have al := (RunSites.chainUp_of_run st I up').1
+  have eb : b.toNat = (t.m.regs Arch.x86.spReg).toNat + o := by
+    rw [e]
+    exact Callee.toNat_add_ofNat (by omega)
+  have w := CalleeRun.word_nc hcol (tf.noSlots c) (s := t) rfl (Nat.le_refl _) cb b.toNat ⟨by omega, by omega⟩
+    (by omega)
+  rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq] at w
 
 /-! ## The entry words of a pending caller across a collecting row -/
 
@@ -503,6 +537,34 @@ theorem entry_inline (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86)
       exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _
     · rw [ht]
       exact .of_mem rfl
+
+/-- **`EntryCsr` across a row that does not collect** and resumes at the next op, reached from `t0` by a move of the pc:
+`homes`, the entry words after it at the homes (`homeCsr_row`). -/
+theorem entry_nc (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
+    {t0 t t' : MachEv.State World} {q : Nat} (ht : t = movePc t0 q) (here : RunHere P dep t) {tr : Trace}
+    {cal : MachEv.Callee} (next : (P.tbl.row cal).resumes = .next) (hc : (P.tbl.row cal).collects = false)
+    (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t')
+    {eC : Nat → BitVec 64} (homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog t' r = eC r)
+    {ks : List (Kont World)} {σs : State World} (stack : CalleeRun.StackK P abiReal R row
+      (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog) ks σs t0) (ent : EntryCsr P abiReal eC ks t0) :
+    EntryCsr P abiReal (homeCsr P.arch P.prog t') ks t' := by
+  have fc := S.ret.fc
+  have ent' : EntryCsr P abiReal eC ks t := by
+    refine entryCsr_congr (fun _ _ => rfl) fc ?_ (fun _ _ => ?_) ent
+    · rw [ht]
+      exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _
+    · rw [ht]
+      exact .of_mem rfl
+  rw [x86] at sat
+  refine entryCsr_congr homes fc ?_ (fun kt hkt => ?_) ent'
+  · rw [x86]
+    exact sat.viewLe_of_nc hc fun _ => here.extra
+  · obtain ⟨site, top⟩ := top_of_stack stack kt hkt
+    have top' : Kept P.arch abiReal P.prog kt.call t := by
+      rw [ht]
+      exact AheadStay.kept_move top
+    rw [x86] at fc site top' ⊢
+    exact KeptStep.slots_row (tblFacts_of S) fc here.frames here.extra next hc sat site top'
 
 end Entry
 

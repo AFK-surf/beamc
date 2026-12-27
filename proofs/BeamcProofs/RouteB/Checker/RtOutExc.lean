@@ -3,9 +3,10 @@ import BeamcProofs.RouteB.Checker.RtOutPrim
 /-!
 # What a primitive's call did, on the run (`StepFacts.out` at `Prim`; EXC-RAW)
 
-`out_prim` is `RtcallClause.RtOut` at a `CallRt Prim`. A `ReRaise` raised (`RtOutPrim.prim_site`). A `GetException` came
-back: the source, whose frame holds the exception, lands at the next row with its class, its reason and its raw stack
-trace, and the machine is back at the op after the call with the same three in the first three x registers' words.
+`out_prim` is `RtcallClause.RtOut` at a `CallRt Prim`. A `ReRaise` raised (`RtOutPrim.prim_site`), and the callers are
+as the unwinding needs them (`RtOutRun.unwStacked_here`). A `GetException` came back: the source, whose frame holds the
+exception, lands at the next row with its class, its reason and its raw stack trace, and the machine is back at the op
+after the call with the same three in the first three x registers' words.
 
 Its results come back in `ctx` words, not in the return register, so the target's half is `BarTgtRun.barTgt_at` at those
 places (`XPlace`), and what the source reads is an `ExcRow`: `prim_places` says which word holds which of the barrier's
@@ -52,7 +53,7 @@ open BeamcProofs.RouteB.Checker.RtcallArm (Answered)
 open BeamcProofs.RouteB.Checker.RtcallClause
 open BeamcProofs.RouteB.Checker.RtOutMakeFun (stack_makeFun)
 open BeamcProofs.RouteB.Checker.RtOutPrim
-open BeamcProofs.RouteB.Checker.RtOutRun (bar_here not_atTail)
+open BeamcProofs.RouteB.Checker.RtOutRun (bar_here not_atTail unwStacked_here)
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic)
 open BeamcProofs.RouteB.Checker.StackRun
 open BeamcProofs.RouteB.Checker.StayRunsOf (atrav_next macro_at)
@@ -476,7 +477,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       (R.T.st k.1))
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hl : i + 1 < p.shape.len) (hk : P.kind g p i = .rtcall)
     (arm : OnArm (P.X g) eC pin c π i p (R.T.st k.1)) {ks : List (Kont World)}
-    (stack : StackR P abiReal R row ks σs (R.T.st k.1)) {ci : Usize} {y : WState}
+    (stack : StackR P abiReal R row ks σs (R.T.st k.1)) (entC : EntryCsr P abiReal eC ks (R.T.st k.1))
+    (pend : Pend P R ks k.1) {ci : Usize} {y : WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} {σ1 : State World} {tr1 : Trace}
     (A : RtAt P g pin (R.T.st k.1) ci y cl) (he : k.2 = R.E k.1)
     (ra : ∃ pi ar0 w0 t ch, RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
@@ -485,9 +487,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1) {n0 : U32} (hcop : cl.op = .CallRt .Prim n0) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
       (movePc (R.T.st k.1) cl.pos.val) := by
-  rcases prim_site R0 S r hg nx cs PO init callers hop trav hI hp hx hl hk stack A he ra run stop pk hcop with
-    site | ⟨b, kb, sb, ds, us, Q, d3⟩
-  · exact .prim site
+  have split := prim_site R0 S r hg nx cs PO init callers hop trav hI hp hx hl hk stack A he ra run stop pk hcop
   have F := S.fn g hg
   obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
@@ -521,6 +521,33 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     bar_here S hg hp hx hl hk hI A ra
   obtain ⟨a, code, nr, n, immB, xs, ro, σ1', tr1', b', kb', sb', ds', pop', us', ha, B, run', stop', safe, Q', -, hcase,
     -⟩ := prim_pair R0 S hg H hcop al8
+  -- the homes hold the entry words, before the row and after it
+  have nr16 : nr.val ≤ 16 := by
+    rcases B.row with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> first | decide | simp | scalar_tac
+  have BA := prim_answer G H.hs ha nr16 B
+  have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
+    obtain ⟨_, _, _, hcr, -⟩ := BA.roots
+    have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BA.noNone
+      fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
+    rw [x86] at fr
+    exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H ha BA.kind BA.col fr
+  have ent : EntryCsr P abiReal eC ks (R.T.st k.1) →
+      EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) := fun ent =>
+    entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
+      (fun h => by rw [coll] at h; cases h) stack.2.1 ent
+  rcases split with ⟨site, free, e, rf, tn⟩ | ⟨b, kb, sb, ds, us, Q, d3⟩
+  · -- a `ReRaise`: the machine is at the frame's propagation code, the source at its raise
+    have up : dep (R.T.st k'.1).func (R.T.st k'.1).m.pc = true ∨ P.prog.frameSize (R.T.st k'.1).func = 0 := by
+      have fE : (R.T.st k'.1).func = g := cb.func.trans fk
+      have pE : (R.T.st k'.1).m.pc = cl.pos.val + 1 := cb.pc
+      rw [fE, pE]
+      by_cases h0 : P.prog.frameSize g = 0
+      · exact .inr h0
+      · exact .inl ((cs.run.depth.next _ _ _ hopP (by unfold BeamcProofs.Top.DepthKeeping; simp)).trans
+          (cs.run.callRt _ _ _ _ hopP h0))
+    exact .prim site (unwStacked_here S x86 cs hereE up rf tn
+      (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack pk free) (ent entC)
+      (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend))
   obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
   rw [eσ] at safe Q'
   -- the source's row is the `GetException`, so the call's code is
@@ -665,17 +692,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         exact x2
       · show _ = some (FullVal.tuple (.atom (P.X g).prog.literals.rawMark :: _))
         rw [eP]
-  -- the homes
-  have BA := prim_answer G H.hs ha (by first | decide | simp | scalar_tac) B
-  have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
-    obtain ⟨_, _, _, hcr, -⟩ := BA.roots
-    have fr := BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr BA.noNone
-      fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
-    rw [x86] at fr
-    exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H ha BA.kind BA.col fr
-  refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ fun ent =>
-    entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
-      (fun h => by rw [coll] at h; cases h) stack.2.1 ent
+  refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ ent
   exact runs_prim R0 S hg hI H run stop Q.hb Q.hk Q.pc hs1 (hev.trans htr)
     (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt
 
