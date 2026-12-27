@@ -5,9 +5,11 @@ An Aeneas run reads exactly one `.llbc` file (Charon's output) plus its own bina
 and its Lean output is then post-processed by `aeneas-normalize.sh`. The digest covers all of
 it: the normalized `.llbc`, the Aeneas binary (sha256) and version, the flags except `-dest`,
 and the contents of `aeneas-normalize.sh` and of this file. The `.llbc` is normalized first:
-the embedded copies of the Rust source files are dropped, and every Charon source span
+the embedded copies of the Rust source files are dropped, every Charon source span
 (`{file_id, beg, end}`) keeps its file name but loses its line and column numbers (the generated
-Lean keeps `Source: '<file>'` and drops the line numbers likewise), and the host Charon ran on
+Lean keeps `Source: '<file>'` and drops the line numbers likewise), body `comments`
+(`[line, [text, ...]]`) keep their text and order without the line number (item `DocComment` text
+is kept), and the host Charon ran on
 (the target information, and the target triple each type layout is keyed by) is dropped, so a
 digest made on the tha machines (macOS) matches one made in CI (Linux). Moving lines or editing code
 outside the extracted call graph does not change the digest; changing an extracted item, or
@@ -98,6 +100,16 @@ def span(node, files, spans):
     return normalize(node, files, spans)
 
 
+def comments(node):
+    """A body `comments` list: Charon writes `[[line, [text, ...]], ...]`. Keep the comment
+    text and order, dropping the source line number (as `span` drops lines and columns)."""
+    if isinstance(node, list):
+        return [e[1] if (isinstance(e, list) and len(e) == 2 and type(e[0]) is int
+                         and isinstance(e[1], list) and all(isinstance(s, str) for s in e[1]))
+                else e for e in node]
+    return node
+
+
 def normalize(node, files, spans=None):
     if spans is None:
         spans = {}
@@ -109,7 +121,9 @@ def normalize(node, files, spans=None):
             # x86_64-unknown-linux-gnu in CI): the key goes, the layout itself stays.
             node = {**node, 'layout': [{**e, 'key': 'host'} if isinstance(e, dict) and 'key' in e else e
                                        for e in node['layout']]}
-        return {k: span(v, files, spans) if k == 'span' else normalize(v, files, spans)
+        return {k: (span(v, files, spans) if k == 'span' else
+                    comments(v) if k == 'comments' else
+                    normalize(v, files, spans))
                 for k, v in node.items()}
     if isinstance(node, list):
         return [normalize(v, files, spans) for v in node]
