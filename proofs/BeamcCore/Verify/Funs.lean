@@ -34344,9 +34344,6 @@ def mach_verify.linear.table.RT_ENTRIES
   let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
   let i2 ← mach_verify.linear.table.CTX_SAVED_SP
   let i3 ← lift (i1 ||| i2)
-  let i4 ←
-    lift (mach_verify.linear.table.FP_WORLD |||
-      mach_verify.linear.table.FP_MAILBOX)
   ok
     (Array.make 18#usize [
       {
@@ -34505,12 +34502,12 @@ def mach_verify.linear.table.RT_ENTRIES
       {
         key := abi_names.native_thunk.NativeThunk.Send,
         kind := mach_verify.linear.table.RtKind.RtSend,
-        footprint := i4,
+        footprint := mach_verify.linear.table.FP_WORLD,
         collects := false,
         ctx_writes := i,
         suspends := false,
         may_exit := false,
-        admitted := false,
+        admitted := true,
         fetch_local := true,
         args := 0#u8,
         results := 0#u8,

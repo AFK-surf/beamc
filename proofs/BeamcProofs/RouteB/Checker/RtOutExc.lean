@@ -439,7 +439,7 @@ theorem prim_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat R) (x8
     rw [eA, hctx]
     exact h.trans cb.ctxAddr.symm
   refine ⟨barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BA hk hin trav
-    coll pc cb (by rw [seenB]) rfl rfl onlyR ?_ ?_ (fun _ _ => nmd) ?_ resTy, seenB⟩
+    pc cb (cb.rootsMove coll) (by rw [seenB]) rfl rfl onlyR ?_ ?_ (fun _ _ => nmd) ?_ resTy, seenB⟩
   · rintro _ ⟨j, -, rfl⟩
     show (R.T.st kr).m.mem.read64 (pin.ctx + _) =
       (R.T.st kr).m.mem.read64 ((R.T.st kr).m.regs (P.X g).arch.ctxReg + _)
@@ -633,13 +633,13 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
         rw [fk, hopP] at ho
         cases ho
-        rcases hy with e | e <;> cases e)
+        rcases hy with e | e | e <;> cases e)
     (fun sp h => by rw [hcop] at h; cases h) nf
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     rw [← hk0]
     exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
   have named : n0 ≠ opt_verify.seg.NONE := by
-    rcases (cs.run.rowRoots g cl.pos.val _ hcal coll).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
+    rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
     · cases h.symm.trans hopP
     · cases h.symm.trans hopP
     · cases Option.some.inj (h.symm.trans hopP)
