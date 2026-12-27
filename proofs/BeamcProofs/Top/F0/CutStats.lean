@@ -179,7 +179,11 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
         rcases fn_cases row with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> rw [e] <;> rfl
       link := linkOk_inst instanceOf_f0.modAtom
         (fun _ n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun) (A.acc g hg)
-        (A.calls g hg)
+        (A.calls g hg) (fun k s n hk => by
+          have hop : iF0.prog.opAt g k = some (.CallRt s n) := by
+            rw [MachEv.Prog.opAt, A.code g hg, ← (A.acc g hg).mf, ← A.mf g hg]
+            simpa using hk
+          rcases rt_of_all rt_f0 g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩)
       lits :=
         { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
           repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun

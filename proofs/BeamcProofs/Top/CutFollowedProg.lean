@@ -336,7 +336,12 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         fits := fits g hg
         ret := ret g hg
         link := linkOk_inst (fun _ => rfl) (fun g _ _ ha => litAddr_syms ha g) (A.acc g hg)
-          (A.calls g hg)
+          (A.calls g hg) (fun k s n hk => by
+            have hop : (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
+                addrOf).prog.opAt g k = some (.CallRt s n) := by
+              rw [MachEv.Prog.opAt, A.code g hg, ← (A.acc g hg).mf, ← A.mf g hg]
+              simpa using hk
+            rcases rt g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩)
         lits := litFacts_inst rfl litSees litPtr
           fun _ hn => litTotal_of_cut cert cs h (LitTables.lower_literals cs.lowered) (some st.funIndex) hn
         takes := takes_inst (litKinds_of_cut h (LitTables.lower_literals cs.lowered)) litSees (A.acc g hg)
