@@ -25,13 +25,23 @@ open BeamcProofs.CertCheck.StructProg (ProgStruct)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.PropCodeOf (code_of_check)
 open BeamcProofs.RouteB.Checker.RtOutPrim (PrimOk)
+open BeamcProofs.RouteB.Checker.WholeStep (ProgStat)
 open BeamcProofs.RouteB.E2 (LineRun Straight arg_of_ri count_before_value_straight lineRun_env lineRun_keeps
   prim_desc_before_sound straight_cons)
+open BeamcProofs.SsaSym (Sigs)
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg
 open BeamcProofs.Top.CutPropCode (codeFacts_of)
 
 variable {World : Type}
+
+/-- A program that calls no primitive asks nothing of its image. -/
+theorem primOk_of_none {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sigs}
+    (S : ProgStat P mabi row sigs) (no : ∀ g pc sp, P.prog.opAt g pc ≠ some (.CallRt .Prim sp)) : PrimOk P := by
+  intro g hg _ _ cl _ n0 hop _ _ _ _ _ _
+  refine absurd ?_ (no g cl.pos.val n0)
+  simp only [MachEv.Prog.opAt, (S.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
+  exact cl.atOp.trans (congrArg some hop)
 
 theorem machStep_primDesc {ops : List beamc_core.mach.MachOp} {m m' : MState} {d : U8} {l : U32}
     (h : MachStep ops m m') (hop : ops[m.pc]? = some (.PrimDesc d l)) : m'.regs d.val = m.env.prims l := by

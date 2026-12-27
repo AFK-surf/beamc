@@ -42,7 +42,8 @@ open BeamcProofs.Top BeamcProofs.Top.General
 open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst
 open BeamcProofs.Top.CutFollowedProg (runData calleeRow calleeRow_ok bifKeys_of)
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (programExt_exports_of_none)
-open BeamcProofs.Top.F0.CutStats (Stats fetchLocal_of_same fetchCommute_of_still rtAdmitted rt_of_all noMakeFun no_makeFun)
+open BeamcProofs.Top.F0.CutStats (Stats fetchLocal_of_same fetchCommute_of_still rtAdmitted rt_of_all noMakeFun
+  no_makeFun noPrim no_prim)
 open BeamcProofs.Top.LoadsImageWitness (noLiterals)
 open BeamcProofs.Top.R10.Accepted (accepted_r10 raiseEnds raisesG raise_made)
 open BeamcProofs.Top.R10.Sample
@@ -210,6 +211,10 @@ theorem noMakeFun_r10 : ∀ ops ∈ linkR.funcs, ∀ op ∈ ops, noMakeFun op = 
   show ∀ ops ∈ machR.functions.val.map (·.ops.val), ∀ op ∈ ops, noMakeFun op = true
   decide +kernel
 
+theorem noPrim_r10 : ∀ ops ∈ linkR.funcs, ∀ op ∈ ops, noPrim op = true := by
+  show ∀ ops ∈ machR.functions.val.map (·.ops.val), ∀ op ∈ ops, noPrim op = true
+  decide +kernel
+
 /-! ## The witness -/
 
 section
@@ -269,6 +274,8 @@ theorem stats_of_data {k : Usize}
       prog := prog
       makeFun := RtOutMakeFun.makeFunOk_of_none (prog (runData linkR).cm (runData linkR).ma (runData linkR).pw)
         (no_makeFun noMakeFun_r10)
+      prims := CutPrim.primOk_of_none (prog (runData linkR).cm (runData linkR).ma (runData linkR).pw)
+        (no_prim noPrim_r10)
       code := ⟨dep, fl, code⟩
       rt := rt_of_all rt_r10
       callers := CutCallers.callersStat_of (rd := runData linkR) h L A U
@@ -296,7 +303,7 @@ theorem owes_of_data {k : Usize}
     FollowStub.RunsOwe (wholeR D W) abiReal calleeRow σ0 s0 := by
   have S := stats_of_data h A
   exact CutFollowedProg.owes_of (rd := runData linkR) h linked_r10 A (CutCallers.ulensOf_ok linkR) S.prog
-    atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun S.rt s0 σ0 b
+    atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun S.prims S.rt s0 σ0 b
     (fetchCommute_of_still runtimeR_still σ0.process.pid atoms.val)
 
 end

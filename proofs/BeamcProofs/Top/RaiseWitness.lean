@@ -209,6 +209,11 @@ theorem noMakeFun (g k : Nat) (sp : U32) : prog.opAt g k ≠ some (.CallRt .Make
   have m := op_mem h
   simp [gOps, fOps] at m
 
+theorem noPrim (g k : Nat) (sp : U32) : prog.opAt g k ≠ some (.CallRt .Prim sp) := by
+  intro h
+  have m := op_mem h
+  simp [gOps, fOps] at m
+
 /-! ## The exports -/
 
 theorem exported {m n a : Nat} {id : ssa.FuncId}
@@ -347,6 +352,7 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
     (KeysOf.keys_of (exportOf := fun _ _ _ => none) A rfl atomNames (fun _ _ _ _ h => by cases h))
     bifLink
     (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noMakeFun)
+    (CutPrim.primOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noPrim)
     (fun _ _ _ _ h => rtCalls h) s0 σ0 b Runtime.arrivalWitness_fetchCommute
 
 end Owes

@@ -52,6 +52,7 @@ open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
 open BeamcProofs.RouteB.Checker.HopMachOf (SegStat)
 open BeamcProofs.RouteB.Checker.ResolverKey (Keys)
 open BeamcProofs.RouteB.Checker.RtOutMakeFun (MakeFunOk makeFunOk_of_none)
+open BeamcProofs.RouteB.Checker.RtOutPrim (PrimOk)
 open BeamcProofs.RouteB.Checker.RtOutRun (BifLink)
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic)
 open BeamcProofs.RouteB.Checker.StubStays (RegsAre)
@@ -205,6 +206,8 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
     s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim
   /-- What the image says of the `MakeFun` calls. The samples have none. -/
   makeFun : MakeFunOk P abiReal
+  /-- What the image says of the `Prim` calls. The samples have none. -/
+  prims : PrimOk P
   callers : CallersStat P
   keys : Keys P unpackMfa exportOf
   bifKeys : BifKeys P
@@ -287,11 +290,31 @@ theorem no_makeFun {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ 
   have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
   simp [noMakeFun] at ok
 
+/-- Whether an op calls no primitive. -/
+def noPrim : beamc_core.mach.MachOp → Bool
+  | .CallRt s _ => match s with
+    | .Prim => false
+    | _ => true
+  | _ => true
+
+/-- No `Prim` call in a program whose ops call no primitive. -/
+theorem no_prim {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ ops, noPrim op = true) (g pc : Nat)
+    (sp : U32) : prog.opAt g pc ≠ some (.CallRt .Prim sp) := by
+  intro hop
+  have hop' : (prog.funcs[g]?).bind (·[pc]?) = some (.CallRt .Prim sp) := hop
+  obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
+  have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
+  simp [noPrim] at ok
+
 theorem rt_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, rtAdmitted op = true := by
   rw [instanceOf_f0.funcs]
   decide +kernel
 
 theorem noMakeFun_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, noMakeFun op = true := by
+  rw [instanceOf_f0.funcs]
+  decide +kernel
+
+theorem noPrim_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, noPrim op = true := by
   rw [instanceOf_f0.funcs]
   decide +kernel
 
@@ -318,6 +341,8 @@ theorem stats_of_data {k : Usize}
       prog := prog
       makeFun := makeFunOk_of_none (prog (runData iF0.prog).cm (runData iF0.prog).ma (runData iF0.prog).pw)
         (no_makeFun noMakeFun_f0)
+      prims := CutPrim.primOk_of_none (prog (runData iF0.prog).cm (runData iF0.prog).ma (runData iF0.prog).pw)
+        (no_prim noPrim_f0)
       code := ⟨dep, fl, code⟩
       rt := rt_of_all rt_f0
       callers := CutCallers.callersStat_of (rd := runData iF0.prog) h L A U
@@ -354,7 +379,7 @@ theorem owes_of_data {k : Usize}
     FollowStub.RunsOwe (progF0 runtime D W) abiReal calleeRow σ0 s0 := by
   have S := stats_of_data h names same still A
   exact CutFollowedProg.owes_of (rd := runData iF0.prog) h (linked_f0 runtime) A (CutCallers.ulensOf_ok iF0.prog)
-    S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun S.rt s0 σ0 b
+    S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun S.prims S.rt s0 σ0 b
     (fetchCommute_of_still still σ0.process.pid stF0.mach.atom_table.val)
 
 end
