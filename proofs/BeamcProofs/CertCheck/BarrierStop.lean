@@ -76,8 +76,8 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   obtain ⟨-, -, -, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
-  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, pend, eps, reach, safe⟩ |
+  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
+    hnames, ⟨link, vin⟩, pend, eps, reach, safe⟩ |
     ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · -- the source has left: it has no barrier pair to come
@@ -93,6 +93,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
       hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+  obtain ⟨tr1, st1, er1, pk⟩ := sil.1.andThen st1 er1 pk
   suffices h : AtBarrier X.f X.base σ1 ∧ (AtTail X σ1 ↔ LeftAt X c pi ci ar0 w0 (psT.bars.val.length + 1)) from
     ⟨σ1, tr1, st1, er1, h.1, pk, h.2⟩
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, -, -, -, -, -, hterm, -⟩ | hrais

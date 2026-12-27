@@ -1384,8 +1384,8 @@ theorem no_unreachable (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
     | Raise c r => obtain ⟨_, _, h, -⟩ := hp; exact (raise_ok_unreachable h).elim
   obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
-  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, -⟩, -, eps, reach, safe⟩ |
+  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
+    hnames, ⟨link, -⟩, -, eps, reach, safe⟩ |
     ⟨hpx', bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, hsb, ⟨sy, -, -⟩, hterm, hrs, -⟩
   · -- the source is in the function: it comes to the `Unreachable`
     have S := stat Es envT hlit hnames

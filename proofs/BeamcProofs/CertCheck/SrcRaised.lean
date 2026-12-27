@@ -346,8 +346,8 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   intro arS0 psS0 wS0 hs
   obtain ⟨-, -, -, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   obtain ⟨he2, -, -, bar0, hbS, hbT, hbe⟩ := barrier_lits R ht hy hs hpc hsg hi hte
-  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, pend, eps, reach, safe⟩ |
+  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
+    hnames, ⟨link, vin⟩, pend, eps, reach, safe⟩ |
     ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · -- the source has left: it has no barrier pair to come
@@ -359,10 +359,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) (Vw := Vw) hep al pre
     hlit hnames
-  obtain ⟨hpx, x', b', sb, bu, fr, z, σ2, tr2, h1, h2, h5, hn, st1, -, at1, -, g, -⟩ :=
+  obtain ⟨hpx, x', b', sb, bu, fr, z, σ2, tr2, h1, h2, h5, hn, st1, er1, at1, -, g, pk1⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
       hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+  obtain ⟨tr2, st1, -, -⟩ := sil.1.andThen st1 er1 pk1
   have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
   have syZ : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z.2.2.2.1.val z.1 z.2.1 :=
     srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
@@ -536,7 +537,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ sync
-  refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, sync, by rw [hbars, hq, hn]; simp, md', by rw [pc', Nat.add_zero], by
+  refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, σ', .refl _, sync, by rw [hbars, hq, hn]; simp, md', by rw [pc', Nat.add_zero], by
       rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl,
     S.envT, S.literals, hnames, ValLinkV.grow n01 vin' link', pendZ.of_push n01 hps.1 hps.2, ?_, reach',
     BeamcProofs.SsaSym.Ext.safeFrom_next at1.safe hres⟩

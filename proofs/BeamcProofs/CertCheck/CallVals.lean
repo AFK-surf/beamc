@@ -478,8 +478,8 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
-  rcases src arS0 psS0 wS0 hs with ⟨b0, k0, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, pend, eps, reach, safe⟩ |
+  rcases src arS0 psS0 wS0 hs with ⟨b0, k0, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
+    hnames, ⟨link, vin⟩, pend, eps, reach, safe⟩ |
     ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · exfalso
@@ -494,6 +494,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv
       BeamcProofs.CertCheck.BootShape.termLane hs sy hnp hmod hpcσ env S link eps reach safe
       (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+  obtain ⟨tr1, st1, er1, pk⟩ := sil.1.andThen st1 er1 pk
   -- the record at the row
   obtain ⟨-, p3, logZ, curZ⟩ := src_sync_facts hA hs
     (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0 (by omega)
@@ -589,7 +590,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     ((p1.trans p2).trans p3).trans (ext_prefix (p02.trans pc2))
   have preS : arS.nodes.val <+: a.nodes.val :=
     ext_prefix ((frz.trans ((Fa.trans Fb).trans Fc)).2 nova bd)
-  obtain ⟨hd0, hd1, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey rfl
+  obtain ⟨hd0, hd1, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey
   have env2 := envDenote_prefix at1.env p02
   have dom : ∀ u ∈ us.val, DefDominates X.f u (b', k.val) :=
     BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses

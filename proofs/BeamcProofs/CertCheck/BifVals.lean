@@ -560,8 +560,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
   obtain ⟨_, _, arS0, psS0, wS0, fo, arE, psE, wE, hs, hwalk, hbad, -⟩ := src_walk_of_accepted hA
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
-  rcases src arS0 psS0 wS0 hs with ⟨b0, k0, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, pend, eps, reach, safe⟩ |
+  rcases src arS0 psS0 wS0 hs with ⟨b0, k0, arS, psS, Es, σp, sil, sy, hnp, hmod, hpcσ, env, envT, hlit,
+    hnames, ⟨link, vin⟩, pend, eps, reach, safe⟩ |
     ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · exfalso
@@ -576,6 +576,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv
       BeamcProofs.CertCheck.BootShape.termLane hs sy hnp hmod hpcσ env S link eps reach safe
       (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
+  obtain ⟨tr1, st1, er1, pk⟩ := sil.1.andThen st1 er1 pk
   -- the record at the row
   obtain ⟨-, p3, logZ, curZ⟩ := src_sync_facts hA hs
     (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 h2) hnb0 (by omega)
@@ -720,7 +721,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       (BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym)
     have preA : ar.nodes.val <+: a.nodes.val :=
       ((p1.trans p2).trans p3).trans (ext_prefix ((Fz.trans Fc).2 nova bd))
-    obtain ⟨hd0, -, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey hna
+    obtain ⟨hd0, -, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey
     have hres1 : rr = res := by
       obtain ⟨bar, hb1, e, -⟩ := pair_barrier_shape hpb
       rw [hbz] at hb1

@@ -164,7 +164,8 @@ theorem srcPart_event {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : 
       EpsOk X.linked X.f Es arS psS ep → EpsOk X.linked X.f Es arS psS ep') :
     SrcPart X c σs pi ci ar0 w0 ps' vn pw ep' rv' := by
   intro arS0 psS0 wS0 hs
-  rcases h arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩ |
+  rcases h arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, σp, h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10,
+    h11, h12, h13⟩ |
     ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11,
       g12, g13, g15, g16, g17, g18, g19, g20⟩
   swap
@@ -174,7 +175,7 @@ theorem srcPart_event {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : 
         h.2 (g h.1), g15, g16, g17,
       g18.of_push (List.prefix_refl _) hr (fun b hb' => by rw [hb]; exact hb'),
       epsL arS0 psS0 wS0 hs arS psS Es g8 g9 g10 g11 g15 g16 g20.2.1 g17.1 g19, g20⟩
-  exact .inl ⟨b, k, arS, psS, Es, h1, by rw [hb]; exact h2, h3, h4, h5, h6, h7, h8, h9,
+  exact .inl ⟨b, k, arS, psS, Es, σp, h0, h1, by rw [hb]; exact h2, h3, h4, h5, h6, h7, h8, h9,
     h10.of_push (List.prefix_refl _) hr (fun b hb' => by rw [hb]; exact hb'),
     eps arS0 psS0 wS0 hs b k arS psS Es h1 h2 h6 h7 h8 h9.1 h11, h12, h13⟩
 

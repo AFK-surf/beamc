@@ -46,7 +46,7 @@ theorem vals_linked (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   obtain ⟨_, _, _, _, _, _, _, _, run, -, preE, -, h0⟩ := tgt_rest R ht hy hs
   have pre0 : y.1.nodes.val <+: arS0.nodes.val := (rtg_grow R gcG run (.inr fun k hk => by cases hk)).trans preE
-  rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, sy, -, -, -, -, envT, -, -, ⟨link, -⟩, -⟩ |
+  rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, _, -, sy, -, -, -, -, envT, -, -, ⟨link, -⟩, -⟩ |
     ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, -, -, -, -, -, -, -, -, preS, -, typed, -, -, envT, -, ⟨link, -⟩, -⟩
   · exact ⟨arS, Es, pre0.trans (src_sync_arena hA hs sy h0).2.1,
       typed_of_accepted hA _ _ _ hs _ _ _ _ sy, envT, link⟩

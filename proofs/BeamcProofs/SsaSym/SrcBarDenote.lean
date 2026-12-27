@@ -30,30 +30,29 @@ theorem recipe_effect_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : L
          · first | (simp; done) | (simp_all; done) | (simp_all; omega)
          · simp only [baseRecipe]; (repeat' split) <;> simp)
 
-theorem recipe_raising_nokey {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {d t u}
-    (h : recipe f ins args = .raising d t u) (na : addSub ins = false) :
-    BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok none := by
-  obtain ⟨lhs, rhs, rfl | rfl | rfl, -⟩ := recipe_raising_arith h
-  · cases na
-  · cases na
-  · rfl
+theorem recipe_raising_dests {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {d t u}
+    (h : recipe f ins args = .raising d t u) :
+    verifierDestinations ins = [d] ∧ ∀ d' n, baseRecipe f ins [] ≠ .pure d' (.leaf n) := by
+  obtain ⟨lhs, rhs, rfl | rfl | rfl, -⟩ := recipe_raising_arith h <;>
+    refine ⟨by simp [verifierDestinations], fun d' n => ?_⟩ <;>
+    simp only [baseRecipe] <;> (repeat' split) <;> simp
 
-/-- **A row that pairs a barrier and is no `Add` / `Sub` defines at most one value**, the one the walk binds; it grows
-no node and is no constant. -/
+/-- **A row that pairs a barrier defines at most one value**, the one the walk binds, and is no constant. An `Add` /
+`Sub` grows its nodes, every other such row none. -/
 theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
     {args : Slice U32} {s3 : ssa_sym.ssa.InstrSym} {key}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2))
     (nov : ar2.overflow = false) (bound : (absArena ar2).length < NONE)
     (hk : s3.kind = .Raising ∨ s3.kind = .Effect)
-    (hkey : BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key)) (na : addSub ins = false) :
+    (hkey : BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key)) :
     s3.defs.val.map (·.1) = verifierDestinations ins ∧ (verifierDestinations ins).length ≤ 1 ∧
-      absArena ar2 = absArena ar1 ∧ ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
+      absArena ar1 <+: absArena ar2 ∧ ∀ d n, baseRecipe f ins [] ≠ .pure d (.leaf n) := by
   have rel := instr_sym_realizes h nov bound
   have RR := rel.2.resolve_left (by rcases hk with hk | hk <;> simp [absInstrSym, absKind, hk])
   cases hrc : recipe f ins (args.val.map (·.val)) <;> rw [hrc] at RR <;> simp only [RecipeR] at RR
   case effect ds =>
     obtain ⟨h1, h2, h3⟩ := recipe_effect_dests hrc
-    refine ⟨?_, by rw [h1]; exact h2, RR.1, h3⟩
+    refine ⟨?_, by rw [h1]; exact h2, rel.1, h3⟩
     have e2 := congrArg InstrSym.defs RR.2
     simp only [absInstrSym] at e2
     have e3 := congrArg (List.map Prod.fst) e2
@@ -61,13 +60,19 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
     rw [h1]
     simpa [Function.comp_def] using e3
   case raising d t u =>
-    rw [recipe_raising_nokey hrc na] at hkey
-    have := Result.ok_injective hkey
-    cases this
+    obtain ⟨h1, h3⟩ := recipe_raising_dests hrc
+    obtain ⟨_, i, _, -, -, e⟩ := RR
+    refine ⟨?_, by rw [h1]; simp, rel.1, h3⟩
+    have e2 := congrArg InstrSym.defs e
+    simp only [absInstrSym] at e2
+    have e3 := congrArg (List.map Prod.fst) e2
+    simp only [List.map_map] at e3
+    rw [h1]
+    simpa [Function.comp_def] using e3
   case effectExit d x =>
     -- a `CallBif` with an exception edge (U1)
     obtain ⟨m, fn, xs, rfl⟩ := recipe_effectExit hrc
-    refine ⟨?_, by simp [verifierDestinations], RR.1, fun d' n h => by simp [baseRecipe] at h⟩
+    refine ⟨?_, by simp [verifierDestinations], rel.1, fun d' n h => by simp [baseRecipe] at h⟩
     have e2 := congrArg InstrSym.defs RR.2
     simp only [absInstrSym] at e2
     have e3 := congrArg (List.map Prod.fst) e2
