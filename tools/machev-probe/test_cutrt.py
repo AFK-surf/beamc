@@ -108,6 +108,14 @@ for name, program, text, made, returned, said, want in DYNS:
         got = cutrt.applies_not_decided(program, text, collections.Counter({"rt.ApplyMfa": made}), collections.Counter({"rt.ApplyMfa": returned}), log.name)
     if len(got) != want:
         print("FAIL C26, %s: %r, not %d" % (name, got, want)); bad += 1
+# C9's line of the sends: calls judged, undecided
+SENT = "- C9 arguments of rt.Send: destination and message judged at %d calls (undecided %d)\n"
+for name, text, calls, returned, want in (("decided", SENT % (4, 0), 4, 4, 0), ("none", "", 0, 0, 0), ("no line", "", 4, 4, 1),
+                                          ("a word not read", SENT % (3, 1), 4, 4, 1), ("a call not judged", SENT % (3, 0), 4, 4, 1),
+                                          ("a call that did not return", SENT % (4, 0), 4, 3, 1)):
+    got = cutrt.sends_not_decided(text, collections.Counter({"rt.Send": calls}), collections.Counter({"rt.Send": returned}))
+    if len(got) != want:
+        print("FAIL Send, %s: %r, not %d" % (name, got, want)); bad += 1
 # C18's and C21's lines of GcAlloc, check.py's words: (slots, registers, moved, undecided, truncated), (calls, undecided, truncated, incomplete)
 GC = ("- C21 rt.GcAlloc at its calls that collected: stack slots %d, registers %d; at all its calls: moved %d, undecided %d, truncated %d\n"
       "- C18 rt.GcAlloc         calls %d  stack words compared 90  root-slot writes 4 (in 1 calls)  undecided %d  truncated %d  chain-incomplete %d  red 0\n"

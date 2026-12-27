@@ -5,7 +5,7 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsa
 **The reference translation on F0 rows** (C3, `REFERENCE-F0`). A program whose functions are
 nonempty and whose rows are the ones the lifter emits for the F0 fragment after compaction
 (constants typed `Term`, a module literal's constant of a literal the link resolves, `line`,
-reduction checks, a builtin call or `+`, `-`, `*` with no failure edge; `Return`, an arity-correct `Jump`, a builtin
+reduction checks, a `send`, a builtin call or `+`, `-`, `*` with no failure edge; `Return`, an arity-correct `Jump`, a builtin
 or `apply` tail call, a direct tail call to a linked boxed callee, `Unreachable`), and the closure
 rows of the funs/apply package (`MakeFun`, a non-raising `CallFun` / `CallApply`, `TailCallFun`), is
 in the domain of `CoreToFullSsa.program`, for any `external`. Three rows read the program link:
@@ -43,6 +43,7 @@ def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .ConstLiteral dst id => f.val_types.val[dst.val]? = some .Term ∧ (link.literal id.val).isSome
   | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ | .ConsHead _ _ => True
   | .ConsTail _ _ | .MakeTuple _ _ _ | .TupleGet _ _ _ => True
+  | .Send _ _ _ _ => True
   | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
   | .CallBif _ _ _ _ none | .Add _ _ _ none | .Sub _ _ _ none | .Mul _ _ _ none => True
   | .MakeFun _ id free => ∃ callee pc fnEntry, link.callee id = some (callee, pc) ∧

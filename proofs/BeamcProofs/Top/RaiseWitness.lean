@@ -200,7 +200,7 @@ theorem calls {g k : Nat} {f n : U32} (h : prog.opAt g k = some (.CallFunc f n))
 
 theorem rtCalls {g k : Nat} {s : beamc_core.mach.RtSym} {sp : U32} (h : prog.opAt g k = some (.CallRt s sp)) :
     s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-      s = .Prim ∨ s = .BifAdd ∨ s = .BifSub := by
+      s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .Send := by
   have m := op_mem h
   simp [gOps, fOps] at m
   rcases m with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp
@@ -354,7 +354,7 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
     (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noMakeFun)
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using rtCalls h)
     (CutPrim.primOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noPrim)
-    (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h | h | h <;> simp [h])
+    (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes A g hg).raw) s0 σ0 b
     Runtime.arrivalWitness_fetchApart
 
@@ -544,7 +544,7 @@ theorem raise_followed :
       (∀ j < 10, FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true j) = .next [] (RaiseSrc.S true (j + 1))) ∧
       FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true 10) = .done [.evExit exc] (.exited exc) := by
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked ssaProg none pos
-    fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h <;> simp [h]
+    fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h | h | h | h <;> simp [h]
   have X : CutWholeBoot.BootX (P D W) abiReal (certCut low ssaProg) :=
     CutWholeBootOf.bootX_cutCtxOf (P D W) _ ssaProg none (fun _ _ => rfl) A.acc linked.arch rfl rfl rfl rfl
       (fun g hg => (owes A g hg).ver) (fun g hg => (owes A g hg).fits)

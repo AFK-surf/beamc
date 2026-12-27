@@ -555,7 +555,7 @@ theorem stack_past (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {
     (shand : σ1.frame.handlers = [] → σ'.frame.handlers = []) (free : σ1.frame.caught = none)
     (gains : Gains P.code none σ1 σ')
     (effect : ∀ w₁, MachEv.RowSem.holds P.arch abiReal P.prog P.runtime (P.tbl.row cal).sem t tr w₁ s1 →
-      EffectAhead P.runtime P.prog.f0Adm σs σ' t.proc.world w₁) :
+      EffectAhead P.runtime P.prog.f0Adm t.proc.pid σs σ' t.proc.world w₁) :
     StackR P abiReal R row ks σ' s' := by
   obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh, hd⟩ := stack
   have cb := CallContract.rowSat_callBack sat next here.extra
@@ -881,7 +881,7 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   have hr0 : (asBack (R.T.st k'.1) w (cl.pos.val + 1)).m.regs P.arch.retReg = w := by
     rw [e0, asBack_ret]
   refine ⟨barTgt_core R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H sc named ha BS (Nat.le_of_lt hlt) hin'
-    trav' S.ret.row.collects pc cbV seenV vV rfl (.inl ?_) resTy, fun bar hbar => ?_⟩
+    trav' pc cbV (cbV.rootsMove S.ret.row.collects) seenV vV rfl (.inl ?_) resTy, fun bar hbar => ?_⟩
   · obtain ⟨v, hv⟩ := hv
     exact ⟨v, by rw [hr0]; exact hv⟩
   · rw [seenV]
@@ -994,7 +994,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   have effect : ∀ {tr : Trace} {s1 : MachEv.State World} (σ' : State World), Called P.runtime σ1 σ' m.val fn.val vs →
       ∀ w₁, MachEv.RowSem.holds P.arch abiReal P.prog P.runtime (P.tbl.row (.thunk .applyMfaPacked)).sem
         (movePc (R.T.st k.1) cl.pos.val) tr w₁ s1 →
-      EffectAhead P.runtime P.prog.f0Adm σs σ'
+      EffectAhead P.runtime P.prog.f0Adm (movePc (R.T.st k.1) cl.pos.val).proc.pid σs σ'
         (movePc (R.T.st k.1) cl.pos.val).proc.world w₁ := by
     intro tr s1 σ' called w₁ hh
     rw [K.sem] at hh
@@ -1130,7 +1130,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       rw [e0, hr]
       exact hv
   have named : n ≠ opt_verify.seg.NONE := by
-    rcases (cs.run.rowRoots g cl.pos.val _ hcal coll).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
+    rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨f', n', h, hn⟩ | ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩
     · cases Option.some.inj (h.symm.trans hopP)
       exact fun e => hn (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
     · cases h.symm.trans hopP

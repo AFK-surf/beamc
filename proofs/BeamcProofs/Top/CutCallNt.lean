@@ -85,11 +85,10 @@ theorem thunk_bifDirect {f : U32} (h : mach_verify.segprod.THUNK_CALL_BIF_DIRECT
 /-- **An accepted check after a call is one the producer folds.** -/
 theorem checkAt_of (st : ProgStruct low mach') (A : ProgData low mach' certs sigs E p t D W)
     (C : CallProp low .LinuxX86_64 mach' nt cret) {g : Nat} {lf : BeamcCore.Mach.lower_rt.LowFunction}
-    {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : alloc.vec.Vec Usize} {q : Usize} {f n : U32} {v : U64}
+    {mf : BeamcCore.Mach.mach.PhysMachFunction} {labels : alloc.vec.Vec Usize} {q : Usize} {v : U64}
     (hlf : low.functions.val[g]? = some lf) (hmf : mach'.functions.val[g]? = some mf)
     (hl : mach_verify.segprod.label_table (alloc.vec.Vec.deref mf.ops) (UScalar.cast .Usize mf.num_labels) = ok labels)
-    (hop : mf.ops.val[q.val]? = some (.CallFunc f n))
-    (hv : mach_verify.segprod.exc_value (.CallFunc f n) = ok (some v))
+    (exc : ∀ p' : mach_verify.segprod.Prod, mach_verify.segprod.call_exc_value p' mf q v = ok true)
     (h : mach_verify.segprod.check_follows (alloc.vec.Vec.deref mf.ops) (alloc.vec.Vec.deref labels)
       (alloc.vec.Vec.len lf.ssa.blocks) cret mf.frame_size v q = ok true) :
     (W g).mf = mf ∧ ∃ l, CheckAt (W g).p0 (W g).mf q l := by
@@ -106,7 +105,7 @@ theorem checkAt_of (st : ProgStruct low mach') (A : ProgData low mach' certs sig
     rw [regsOf_cret h2, e, h3]
   obtain ⟨x, a⟩ := st.acc_some hmf
   rw [← hc] at h
-  exact ⟨rfl, checkAt_of_scan a hl X.scan X.frame hop hv h fun l c h1 h2 => X.high l c h1 h2⟩
+  exact ⟨rfl, checkAt_of_scan a hl X.scan X.frame exc h fun l c h1 h2 => X.high l c h1 h2⟩
 
 /-- **A packed resolver's call has the producer's check.** -/
 theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .LinuxX86_64 mach' certs =
@@ -129,7 +128,7 @@ theorem resolver_checked (h : certcheck_mach.path_check.check_program_cut low .L
     cases ho'
     have := (thunk_bifDirect hb).1
     omega
-  · obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab hop hv h1
+  · obtain ⟨em, l, hck⟩ := checkAt_of (progStruct_of_cut h) A C hlf hmf hlab (fun _ => excValue_call hop hv) h1
     refine ⟨?_, em, q, l, rfl, hck⟩
     unfold mach_verify.segprod.exc_value at hv
     dsimp only at hv
@@ -167,7 +166,7 @@ theorem callNt_of (h : certcheck_mach.path_check.check_program_cut low .LinuxX86
   · refine site_of (Ck := CkOf W) C (codeOf L) (fun f hf => ?_) fun g lf mf labels q f n v hlf hmf hl ho hv hc => ?_
     · rw [thunk, (thunk_bifDirect hf).2]
       exact Option.some_ne_none _
-    · obtain ⟨-, l, hck⟩ := checkAt_of st A C hlf hmf hl ho hv hc
+    · obtain ⟨-, l, hck⟩ := checkAt_of st A C hlf hmf hl (fun _ => excValue_call ho hv) hc
       exact ⟨q, l, rfl, hck⟩
   · obtain ⟨mf, hmf, ho⟩ := codeOf L g pc _ hop
     obtain ⟨hr, j, rfl, R, f, n, o0, hf⟩ := st.callInd (progIn_of L) g mf.ops.val pc r sf (ops_of L hmf) ho
