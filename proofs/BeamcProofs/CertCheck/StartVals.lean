@@ -58,12 +58,13 @@ theorem startRead_notPend {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨g, fr⟩ := PairedVal.paired_results_fresh hpr
   rintro i ⟨hlt, hrd⟩ ⟨e, he, -, v, hv, rfl⟩
   rw [hbr] at he
-  rcases fr e he v hv with ho | ⟨k, hk, hn⟩
+  rcases fr e he v hv with ho | ⟨k, hk, hn⟩ | ⟨-, -, hge⟩
   · rw [nov] at ho; cases ho
   · have h3 : ar3.nodes.val[v.val]? = some ar3.nodes.val[v.val] := List.getElem?_eq_getElem hlt
     have h4 := BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 h3
     rw [hk] at h4
     exact hn (hrd _ .refl k (by rw [h3, ← h4]))
+  · omega
 
 /-- A pending result at the start is the leaf of a value the start contract does not name. -/
 theorem pend_leaf {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -72,13 +73,15 @@ theorem pend_leaf {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps : certcheck_mach.path_check.P} (hbr : ps.bar_res = br)
     (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some br, ar4))
     (nov : ar4.overflow = false) {y : Nat} (h : Pend ps y) :
-    ∃ k : Std.U32, ar4.nodes.val[y]? = some (.Val k) ∧ rd.val[k.val]? ≠ some true := by
+    (∃ k : Std.U32, ar4.nodes.val[y]? = some (.Val k) ∧ rd.val[k.val]? ≠ some true) ∨
+      ∃ j, ar4.nodes.val[y]? = some (.Fresh j) := by
   obtain ⟨-, fr⟩ := PairedVal.paired_results_fresh hpr
   obtain ⟨e, he, -, v, hv, rfl⟩ := h
   rw [hbr] at he
-  rcases fr e he v hv with ho | ⟨k, hk, hn⟩
+  rcases fr e he v hv with ho | ⟨k, hk, hn⟩ | ⟨j, hj, -⟩
   · rw [nov] at ho; cases ho
-  · exact ⟨k, hk, hn⟩
+  · exact .inl ⟨k, hk, hn⟩
+  · exact .inr ⟨j, hj⟩
 
 /-! ## A node's value reads its `Val` leaves only -/
 
@@ -200,10 +203,12 @@ theorem retEnv_named (hbr : ps.bar_res = br)
   simp only
   rw [ite_eq_right]
   rintro ⟨y, hy, v, hv, rfl⟩
-  obtain ⟨k', h1, h2⟩ := pend_leaf hbr hpr nov hy
-  rw [hv] at h1
-  cases h1
-  exact h2 hk
+  rcases pend_leaf hbr hpr nov hy with ⟨k', h1, h2⟩ | ⟨j, hj⟩
+  · rw [hv] at h1
+    cases h1
+    exact h2 hk
+  · rw [hv] at hj
+    cases hj
 
 theorem retEnv_typed (typed : RetsTyped f pw) (h : EnvTyped f Es) : EnvTyped f (retEnv pw ps ar4 Es) := by
   refine ⟨fun v t x ht hx => ?_, h.2⟩
@@ -234,8 +239,9 @@ theorem retVn_in (hbr : ps.bar_res = br)
     i < ar4.nodes.val.length := by
   unfold retVn at h
   by_cases hp : Pend ps i
-  · obtain ⟨k, h1, -⟩ := pend_leaf hbr hpr nov hp
-    exact (List.getElem?_eq_some_iff.mp h1).1
+  · rcases pend_leaf hbr hpr nov hp with ⟨k, h1, -⟩ | ⟨j, h1⟩
+    · exact (List.getElem?_eq_some_iff.mp h1).1
+    · exact (List.getElem?_eq_some_iff.mp h1).1
   · rw [ite_eq_right hp] at h
     by_cases hr : StartRead rd ar3 i
     · exact Nat.lt_of_lt_of_le hr.1 (PairedVal.paired_results_fresh hpr).1.1.length_le
@@ -246,13 +252,14 @@ theorem pendVal_ret (hbr : ps.bar_res = br)
     (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some br, ar4))
     (nov : ar4.overflow = false) {vn} : PendVal pw ar4 ps (retVn pw ps ar3 ar4 rd vn) (retEnv pw ps ar4 Es) := by
   intro y hy
-  obtain ⟨k, h1, -⟩ := pend_leaf hbr hpr nov hy
-  refine ⟨k.val, ⟨k, h1, rfl⟩, ?_, ?_⟩
-  · unfold retEnv
-    simp only
-    rw [ite_eq_left ⟨y, hy, k, h1, rfl⟩]
-  · unfold retVn
-    rw [ite_eq_left hy, h1]
+  rcases pend_leaf hbr hpr nov hy with ⟨k, h1, -⟩ | ⟨j, hj⟩
+  · refine .inr ⟨k.val, ⟨k, h1, rfl⟩, ?_, ?_⟩
+    · unfold retEnv
+      simp only
+      rw [ite_eq_left ⟨y, hy, k, h1, rfl⟩]
+    · unfold retVn
+      rw [ite_eq_left hy, h1]
+  · exact .inl ⟨j, hj⟩
 
 /-- **The two sides meet** (`ValLinkV`) with the returned values in, over any arena past the start's. -/
 theorem valLink_ret (hbr : ps.bar_res = br)
@@ -264,19 +271,22 @@ theorem valLink_ret (hbr : ps.bar_res = br)
     ValLinkV arS arS (retVn pw ps ar3 ar4 rd vn) (retEnv pw ps ar4 Es) := by
   intro i t v _ hv
   by_cases hp : Pend ps i
-  · obtain ⟨k, h1, -⟩ := pend_leaf hbr hpr nov hp
-    unfold retVn at hv
-    rw [ite_eq_left hp, h1] at hv
-    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hv
-    obtain ⟨x, hx, -, rfl⟩ := hv
-    have hS : (absArena arS)[i]? = some (.val k.val) := by
-      simp only [absArena, List.getElem?_map,
-        BeamcProofs.CertCheck.AddSound.prefix_getElem? pre4 h1, Option.map_some, absNode]
-    rw [denote.eq_def, hS]
-    show (retEnv pw ps ar4 Es).val k.val = some x
-    unfold retEnv
-    simp only
-    rw [ite_eq_left ⟨i, hp, k, h1, rfl⟩, hx]
+  · rcases pend_leaf hbr hpr nov hp with ⟨k, h1, -⟩ | ⟨j, hj⟩
+    · unfold retVn at hv
+      rw [ite_eq_left hp, h1] at hv
+      simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hv
+      obtain ⟨x, hx, -, rfl⟩ := hv
+      have hS : (absArena arS)[i]? = some (.val k.val) := by
+        simp only [absArena, List.getElem?_map,
+          BeamcProofs.CertCheck.AddSound.prefix_getElem? pre4 h1, Option.map_some, absNode]
+      rw [denote.eq_def, hS]
+      show (retEnv pw ps ar4 Es).val k.val = some x
+      unfold retEnv
+      simp only
+      rw [ite_eq_left ⟨i, hp, k, h1, rfl⟩, hx]
+    · unfold retVn at hv
+      rw [ite_eq_left hp, hj] at hv
+      cases hv
   · unfold retVn at hv
     rw [ite_eq_right hp] at hv
     split at hv

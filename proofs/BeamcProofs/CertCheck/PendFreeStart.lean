@@ -33,9 +33,10 @@ theorem resVal_start {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
     (nov : ar4.overflow = false) : BeamcProofs.CertCheck.ResVal.ResVal ps ar4 := by
   intro e he v hv
   rw [hbr] at he
-  rcases (PairedVal.paired_results_fresh hpr).2 e he v hv with ho | ⟨k, hk, -⟩
+  rcases (PairedVal.paired_results_fresh hpr).2 e he v hv with ho | ⟨k, hk, -⟩ | ⟨j, hj, -⟩
   · rw [nov] at ho; cases ho
-  · exact ⟨k, hk⟩
+  · exact .inl ⟨k, hk⟩
+  · exact .inr ⟨j, hj⟩
 
 /-- **`pendFree_start`** (`inv0`'s `pf0`): no node of the walk's start state nor literal reaches a
 pending paired result. -/
