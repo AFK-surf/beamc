@@ -114,24 +114,20 @@ theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
     peel_bind h as row
-    peel_bind h as send
+    peel_bind h as o1
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · ok_inj h; subst h; exact grows_refl ar
-    · peel_bind h as o1
-      rw [ite_eq_iff] at h
+    · rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · ok_inj h; subst h; exact grows_refl ar
-      · rw [ite_eq_iff] at h
-        rcases h with ⟨-, h⟩ | ⟨-, h⟩
-        · -- the row raised: no value is paired
-          ok_inj h; subst h; exact grows_refl ar
-        peel_bind h as defs
-        peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
-        have g := pair_results_loop_grow hl rfl
-        change (ite _ _ _) = _ at h
-        rw [ite_eq_iff] at h
-        rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact g)
+      · -- the row raised: no value is paired
+        ok_inj h; subst h; exact grows_refl ar
+      peel_bind h as defs
+      peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
+      have g := pair_results_loop_grow hl rfl
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact g)
 
 /-- **`paired_results` only grows the arena.** -/
 theorem paired_results_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}

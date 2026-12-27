@@ -264,6 +264,24 @@ theorem sameRoots_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots 
   rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at w
   exact w
 
+/-- **A row that does not collect leaves the roots of the caller's own frame as they are** (`RootsMove`). -/
+theorem rootsMove_nc (hc : row.collects = false) (noW : ∀ m, row.writtenSlots m = [])
+    (lay : SaveLayout arch) (c : FrameCert arch prog) {t t' : MachEv.State World} (chain : ChainUp arch prog t)
+    (cb : CallBack arch abi prog row t t') : RootsMove arch abi prog row t t' := by
+  have hh := cb.heap
+  simp only [hc, Bool.false_eq_true, ↓reduceIte] at hh
+  obtain ⟨csrs, -, repr, -⟩ := hh
+  have same : ∀ l ∈ ownRoots arch prog t, t'.read l = t.read l := by
+    intro l hl
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hl
+    cases x with
+    | reg r => exact csrs r (regRoot_csr (s := t) (i := 0) c hx)
+    | slot off =>
+      exact sameRoots_nc hc noW lay c chain rfl (Nat.le_refl _) cb 0 (.slot off)
+        (t.m.regs arch.spReg + BitVec.ofNat 64 off) (Nat.zero_le _) hx (by simp [lvlLoc, FLoc.at])
+  exact ⟨fun r hr _ => csrs r hr, fun l hl v hv => by rw [same l hl]; exact repr _ v hv, id, fun _ _ => rfl,
+    fun l hl _ => same l hl⟩
+
 /-- **`call` for a row that does not collect** (a runtime call, the frame up or, at the growth, down): the
 stack and every representation are kept, so the caller's roots in the stack read the same (`sameRoots_nc`). Its
 `CallBack` does not speak of the process parts (`procs`: from `RowSat`). -/

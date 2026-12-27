@@ -240,9 +240,11 @@ theorem ownRoots_barrier {P : Prog} {g : Nat} {pos : Usize}
 registers keep their GC-stable words, and the entry words after the call are the words at the homes.
 A runtime call gives the `CallBack` by `rowSat_callBack`; a call of a compiled function
 (`CallFunc`, `CallInd`) by its return edge (`Callee.exit_callBack`). `inFrame`: a function that saves a CSR calls
-from inside its frame (`GcHome.gc_boundary_entered_saved`). -/
+from inside its frame (`GcHome.gc_boundary_entered_saved`). `kept`: a CSR that is no root keeps its word. -/
 theorem barSite_regs {W : Type} {arch : Arch} {abi : Abi} {P : Prog} {row : AbiRow} {s s' : State W}
-    (cb : CallBack arch abi P row s s') (hc : row.collects = true)
+    (cb : CallBack arch abi P row s s')
+    (kept : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi P s (s.m.pc + 1) (row.liveX s.m) row.ctxWrites →
+      s'.m.regs r = s.m.regs r)
     (inFrame : P.saved arch s.func ≠ [] → s.entered = true)
     {roots saved : Slice opt_verify.seg.Loc} {Zn : Zones}
     {arB : BeamcCore.Opt.ssa_sym.sym.Arena} {stB st' : Coh.MState} {PE : WEnv → Prop}
@@ -253,9 +255,7 @@ theorem barSite_regs {W : Type} {arch : Arch} {abi : Abi} {P : Prog} {row : AbiR
     SavedKeep (Reads.ofState s.m) (Reads.ofState s'.m) roots saved arB stB ∧
       CsrSite Zn (Reads.ofState s.m) (Reads.ofState s'.m) (homeCsr arch P s') true saved arB stB st'
         PE := by
-  have hh := cb.heap
-  simp only [hc, ↓reduceIte] at hh
-  refine ⟨savedKeep_of_kept cb.sp cb.ctx hh.2 savedOk ownRoots hm held,
+  refine ⟨savedKeep_of_kept cb.sp cb.ctx kept savedOk ownRoots hm held,
     csrSite_homeCsr hm cb.func cb.sp cb.entered (fun _ => ?_) savedOk⟩
   by_cases h : P.saved arch s.func = []
   · exact .inr h

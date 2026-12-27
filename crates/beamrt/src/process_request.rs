@@ -64,7 +64,7 @@ impl Request {
     /// wait. The items are those that tell of the process's state; left out are its memory, its reductions, where it
     /// is and its last calls, which depend on how far it has got when it is asked. `priority_messages` can depend on
     /// it too, when the call is what makes the first priority alias; `all_signals` has made one before, so here it is
-    /// `true` in either order. No certified program sends this request (`R-RT-FETCH-COMMUTE`).
+    /// `true` in either order. No certified program sends this request (`R-RT-FETCH-APART`).
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn process_info(asker: Eterm) -> Self {
         let items: Vec<Eterm> = [

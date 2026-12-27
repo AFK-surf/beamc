@@ -5,10 +5,10 @@ import BeamcProofs.CertCheck.WorldAhead
 
 `Ahead.row`: one lemma for every row of the ABI table that does not move the mailbox itself. Such a row
 does its own effect, then fetches (`RowSat`'s arrivals): the fetched messages join `pending`. What its own
-effect did to the two worlds is `EffectAhead`: nothing on either side, or one builtin call on each side
+effect did to the two worlds is `EffectAhead`: nothing on either side, or one builtin call or send on each side
 (`Runtime.Apart.builtin`). `RowSem.holds_world` reads off the machine side of it.
 
-Not covered: `Send` (its effect is neither of the two) and the receive rows. No admitted row is one.
+Not covered: the receive rows. No admitted row is one.
 -/
 
 namespace BeamcProofs.CertCheck.WorldAhead
@@ -103,24 +103,27 @@ theorem MboxRepr.arrive {h h' : HeapView} {mbw mbw' : MailboxW} {mb : Mailbox}
 /-! ## The row's own effect on the two worlds -/
 
 /-- **What a call did to the two worlds before it fetched**, the machine's from `w` to `w₁`: nothing on either
-side, or one and the same builtin call on each. The source fetches nothing. -/
+side, or one and the same builtin call or send on each. The source fetches nothing. -/
 structure EffectAhead (runtime : Runtime World) (commutes : Nat → Nat → Nat → Prop)
-    (σs σs' : State World) (w w₁ : World) : Prop where
-  pid : σs'.process.pid = σs.process.pid
+    (pid : EntityId) (σs σs' : State World) (w w₁ : World) : Prop where
+  samePid : σs'.process.pid = σs.process.pid
   mailbox : σs'.process.mailbox = σs.process.mailbox
   world : (w₁ = w ∧ σs'.process.world = σs.process.world) ∨
-    ∃ callerMod modAtom funAtom args, commutes modAtom funAtom args.length ∧
+    (∃ callerMod modAtom funAtom args, commutes modAtom funAtom args.length ∧
       σs'.process.world = (runtime.bifStep σs.process.world callerMod modAtom funAtom args).2.1 ∧
-      w₁ = (runtime.bifStep w callerMod modAtom funAtom args).2.1
+      w₁ = (runtime.bifStep w callerMod modAtom funAtom args).2.1) ∨
+    ∃ destination message, σs'.process.world = (runtime.send σs.process.world pid destination message).2 ∧
+      w₁ = (runtime.send w pid destination message).2
 
 theorem EffectAhead.apart {runtime : Runtime World} {commutes : Nat → Nat → Nat → Prop}
     {pid : EntityId} {σs σs' : State World} {w w₁ : World}
-    (e : EffectAhead runtime commutes σs σs' w w₁) {pending : List (Bool × FullVal)}
+    (e : EffectAhead runtime commutes pid σs σs' w w₁) {pending : List (Bool × FullVal)}
     (f : runtime.Apart pid commutes σs.process.world pending w) :
     runtime.Apart pid commutes σs'.process.world pending w₁ := by
-  rcases e.world with ⟨rfl, hs⟩ | ⟨callerMod, modAtom, funAtom, args, adm, hs, rfl⟩
+  rcases e.world with ⟨rfl, hs⟩ | ⟨callerMod, modAtom, funAtom, args, adm, hs, rfl⟩ | ⟨_, _, hs, rfl⟩
   · rw [hs]; exact f
   · rw [hs]; exact .builtin callerMod _ _ _ adm f
+  · rw [hs]; exact .send _ _ f
 
 /-- **A runtime call keeps the machine some messages ahead**, for every row that does not move the mailbox
 itself. `own` is the row's own effect; `guard` is
@@ -133,7 +136,7 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
     (plain : row.sem.ownsMailbox = false) (guard : row.TouchesBuf abi σt.m → XExtraSep abi prog σt)
     (alive : σt.proc.pendingExit = none)
     (own : ∀ w₁, RowSem.holds arch abi prog runtime row.sem σt tr w₁ σt' →
-      EffectAhead runtime prog.f0Adm σs σs' σt.proc.world w₁) :
+      EffectAhead runtime prog.f0Adm σt.proc.pid σs σs' σt.proc.world w₁) :
     Ahead runtime arch prog σs' σt' := by
   obtain ⟨pid, pending, f, mbox⟩ := ahead
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, heap, w₁, holds, arr, ⟨pidT, -, exits⟩, -⟩ := sat
@@ -169,7 +172,7 @@ theorem Ahead.row {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Pr
       · rw [hm, List.drop_length]; exact .nil
       · rw [hm, List.drop_length, hc]; rfl
   obtain ⟨msgs, fm, new, ctl⟩ := arrived
-  refine ⟨by rw [eff.pid, pidT, pid], pending ++ msgs, ?_, ?_⟩
+  refine ⟨by rw [eff.samePid, pidT, pid], pending ++ msgs, ?_, ?_⟩
   · rw [pidT]; exact fm.apart (eff.apart f)
   · rw [eff.mailbox, enqueueAll_append]
     exact mbox.arrive keep new ctl

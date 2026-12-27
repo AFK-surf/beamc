@@ -16,7 +16,8 @@ Run 51777054817 (2026-12-25), on main `d4d0fd288`; the lines of `cutcmp`: run 51
 `is_lt` and `is_ge` (#2429); the lines of `cutalloc`, `cutyield` and `cutint`: run 52016344428 (2026-12-26), on the change that
 admits `call_ext` (`8deb9a23a`). The `cuthd`
 lines: run 52019604831, 12-26; the `ApplyMfa` lines and those of the `cutdyn` programs: run 52042813331, 12-27; the line of `cutlate`:
-run 52020937229 (2026-12-26), on the change that adds it. Calls are the ones compiled code makes.
+run 52020937229 (2026-12-26), on the change that adds it; the lines of `cutsend`: run 52071463563 (2026-12-27), on the change that
+admits `send`. Calls are the ones compiled code makes.
 
 | entry | strict | `--cut-switch` | program |
 |---|---|---|---|
@@ -53,6 +54,8 @@ run 52020937229 (2026-12-26), on the change that adds it. Calls are the ones com
 | `ApplyMfa` | refused | 1, 0 | `cutdynname` (a name outside the linked atom table, `whereis`: the instance ends) |
 | `BifCmp` | refused | 3, 3 | `cutcmp` (`=:=`) |
 | `BifCmp` | refused | 6, 6 | `cutord` (`<` 3 times, `>=` 3 times) |
+| `Send` | refused | 4, 4 | `cutsend` (3 times to itself, once to a name nobody has, raising `badarg` to a frame) |
+| `CallBifDirect`, `ApplyMfaPacked` | refused | 1, 1 and 2, 2 | `cutsend` (`self/0`; `erlang:get_module_info/2`, once with two messages waiting) |
 
 0 failed clauses. What is judged at a return: C1, C2, C4, C5 (SP, ctx, saved registers), C20, C22, C24, C27, C31, C33, and A1
 (no exit pending); at `GcAlloc`, `Yield` and the two builtin thunks also C18 (the stack outside the root slots) and C36; at
@@ -125,6 +128,13 @@ in; the number of calls before it is chosen for that, so a change of what a buil
   dictionary entry, link or monitor) in any call.
 - `halt/2`, which ends `cutrows` and others, does not return, so nothing is judged on that call.
 
+**What `Send` is measured on.** `cutsend` sends itself an atom and two lists on the heap, the second made after a builtin allocated while both messages
+waited, and then sends to a name nobody has. C9 judged the destination and the message
+at all 4 calls, none undecided; a word it did not read, or a call that did not return, makes the program not measured (exit 2;
+`cutrt.py`, `sends_not_decided`). The messages stay in the process's own queue: nothing here takes them, so C36 has no mailbox to
+compare. What a send does to the queues, and that it answers the same whether the signals that wait are taken before it or after
+it, is beamrt's `rt_calls` (`send_sends_and_does_nothing_else`, `an_admitted_builtin_and_the_signals_that_wait_commute`), not this probe's.
+
 **What `BifCmp` is measured on.** `cutcmp` makes 3 calls, all `=:=` on terms on the heap: two lists of one value (tuples, a float, a
 binary, bignums, an improper list), two lists whose first pairs differ, two binaries of one value. C29 compared each answer with the
 model's: 2 equal, 1 not, none undecided. The two calls on lists took the slow path (on the scheduler's stack); the one on binaries is
@@ -164,7 +174,8 @@ R-RT-BIF-GATE; `cutdynname` is the case of a name that is not in the table).
 | `BifAdd`, `BifSub` | a relocation to the entry's thunk that the machine model does not have (`unmodeled_relocs`). With `--cut-switch` the selection check accepts the function itself |
 | `ApplyMfa` | strict only: `linear_check` refuses each `cutdyn` program (`CallDirect`, `CallBif`) |
 | `ApplyFun`, `BifMul`, `RecvPeek`, `RecvNext`, `RecvWait`, `RecvRemove`, `Prim`, `BsStartMatch`, `BsMatch` | the relocation, and with `--cut-switch` no certificate for the call (`no-cert:op:CallRt`) |
-| `Send`, `FlatMapPut1`, `FlatMapGet1` | the relocation, and with `--cut-switch` no certificate (`check_mach:END`, `native-thunk`) |
+| `FlatMapPut1`, `FlatMapGet1` | the relocation, and with `--cut-switch` no certificate (`native-thunk`, `direct-bif-not-admitted`) |
+| `Send` | strict only: `linear_check` refuses `cutsend.erl` (`CallBif`) and a function that sends by itself. With `--cut-switch` it is admitted; `cutsend.erl` calls it |
 | `BifDiv`, `BifRem` | nothing: no instruction of the compiler calls them (`div` and `rem` go through `CallBifDirect`) |
 | `BifCmp` | strict only: `linear_check` refuses `cutcmp.erl` and `cutord.erl` (`CallDirect`), and a function that compares by itself (`Prim`) |
 | `GrowStack`, `Yield` | strict only: `linear_check` refuses `cutrows.erl` (`Prim`) and, for `GrowStack`, `cutheap.erl` (`CallDirect`) |
