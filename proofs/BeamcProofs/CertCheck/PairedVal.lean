@@ -238,37 +238,33 @@ theorem pair_results_fresh {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
     peel_bind h as row
-    peel_bind h as send
+    peel_bind h as o1
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · ok_inj h; subst h; exact ⟨grows_refl ar, hs, by intro vs hv; simp at hv⟩
-    · peel_bind h as o1
+    · rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · -- the row raised: no value is paired
+        ok_inj h; subst h
+        refine ⟨grows_refl ar, hs, ?_⟩
+        intro vs' hv t ht
+        simp at hv
+        subst hv
+        simp [alloc.vec.Vec.new] at ht
+      peel_bind h as defs
+      peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
+      obtain ⟨g, hs1, hv1⟩ := pair_results_loop_fresh hl hs
+        (by intro t ht; simp [alloc.vec.Vec.new] at ht)
+      change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · ok_inj h; subst h; exact ⟨grows_refl ar, hs, by intro vs hv; simp at hv⟩
-      · rw [ite_eq_iff] at h
-        rcases h with ⟨-, h⟩ | ⟨-, h⟩
-        · -- the row raised: no value is paired
-          ok_inj h; subst h
-          refine ⟨grows_refl ar, hs, ?_⟩
-          intro vs' hv t ht
-          simp at hv
-          subst hv
-          simp [alloc.vec.Vec.new] at ht
-        peel_bind h as defs
-        peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
-        obtain ⟨g, hs1, hv1⟩ := pair_results_loop_fresh hl hs
-          (by intro t ht; simp [alloc.vec.Vec.new] at ht)
-        change (ite _ _ _) = _ at h
-        rw [ite_eq_iff] at h
-        rcases h with ⟨-, h⟩ | ⟨-, h⟩
-        · ok_inj h; subst h; exact ⟨g, hs1, by intro vs' hv; simp at hv⟩
-        · ok_inj h; subst h
-          refine ⟨g, hs1, ?_⟩
-          intro vs' hv
-          simp at hv
-          subst hv
-          exact hv1
+      · ok_inj h; subst h; exact ⟨g, hs1, by intro vs' hv; simp at hv⟩
+      · ok_inj h; subst h
+        refine ⟨g, hs1, ?_⟩
+        intro vs' hv
+        simp at hv
+        subst hv
+        exact hv1
 
 set_option maxHeartbeats 3000000 in
 /-- **`paired_results`** (CUT-PAIR-STALE): on an accepted answer the arena only grows and every
@@ -461,35 +457,31 @@ theorem pair_results_nodup {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
   · change (Std.bind _ _) = _ at h
     peel_bind h as sb
     peel_bind h as row
-    peel_bind h as send
+    peel_bind h as o1
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · ok_inj h; subst h; intro vs hv; simp at hv
-    · peel_bind h as o1
+    · rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · -- the row raised: no value is paired
+        ok_inj h; subst h
+        intro vs' hv _
+        simp at hv
+        subst hv
+        simp [alloc.vec.Vec.new]
+      peel_bind h as defs
+      peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
+      have N := pair_results_loop_nodup hl (fun _ => ⟨by simp [alloc.vec.Vec.new],
+        by intro t ht; simp [alloc.vec.Vec.new] at ht⟩)
+      change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
-      · ok_inj h; subst h; intro vs hv; simp at hv
-      · rw [ite_eq_iff] at h
-        rcases h with ⟨-, h⟩ | ⟨-, h⟩
-        · -- the row raised: no value is paired
-          ok_inj h; subst h
-          intro vs' hv _
-          simp at hv
-          subst hv
-          simp [alloc.vec.Vec.new]
-        peel_bind h as defs
-        peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
-        have N := pair_results_loop_nodup hl (fun _ => ⟨by simp [alloc.vec.Vec.new],
-          by intro t ht; simp [alloc.vec.Vec.new] at ht⟩)
-        change (ite _ _ _) = _ at h
-        rw [ite_eq_iff] at h
-        rcases h with ⟨-, h⟩ | ⟨-, h⟩
-        · ok_inj h; subst h; intro vs' hv; simp at hv
-        · ok_inj h; subst h
-          intro vs' hv ho
-          simp at hv
-          subst hv
-          exact (N ho).1
+      · ok_inj h; subst h; intro vs' hv; simp at hv
+      · ok_inj h; subst h
+        intro vs' hv ho
+        simp at hv
+        subst hv
+        exact (N ho).1
 
 set_option maxHeartbeats 3000000 in
 /-- **`paired_results`' entries are distinct lists** (no overflow at the end). -/

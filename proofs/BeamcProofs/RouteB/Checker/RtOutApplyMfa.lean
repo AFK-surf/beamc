@@ -316,9 +316,7 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         rw [hopE]
         unfold BeamcProofs.CertCheck.BarrierRow.IsArith certcheck_mach.path_check.B_TAIL_APPLY mach_verify.segprod.B_ADD
           mach_verify.segprod.B_SUB
-        decide)
-      (fun e => absurd (e.symm.trans hopE) (by
-        unfold certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_TAIL_APPLY; decide)) H.body seenA H.facts
+        decide) H.body seenA H.facts
       H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := applyWord P.arch mabi σt)
       (fun coh e1 e2 => apply_words S.call.xr S.call.hoff hx (F.args ci _ cl H.call) hres nn H.facts.1 (gr.1.trans pre)
@@ -660,7 +658,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       rw [if_neg ne]
       exact fullRepr_nil
   have named : n ≠ opt_verify.seg.NONE := by
-    rcases (cs.run.rowRoots g cl.pos.val _ hcal coll).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
+    rcases (cs.run.rowRoots g cl.pos.val _ hcal (.inl coll)).1 with ⟨_, _, h, -⟩ | ⟨_, _, h, -⟩ | ⟨s', n', h, hn⟩
     · cases h.symm.trans hopP
     · cases h.symm.trans hopP
     · cases Option.some.inj (h.symm.trans hopP)
@@ -688,7 +686,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       MachEv.RowSem.holds P.arch abiReal P.prog P.runtime (.applyMfa .terms exportOf)
         (movePc (R.T.st k.1) cl.pos.val) (R.T.ev j1) w₂ (R.T.st (j1 + 1)) →
       BeamcProofs.CertCheck.WorldAhead.EffectAhead P.runtime
-        P.prog.f0Adm σs { σ1 with process := pr }
+        P.prog.f0Adm (R.T.st k.1).proc.pid σs { σ1 with process := pr }
         (movePc (R.T.st k.1) cl.pos.val).proc.world w₂) →
       StackR P abiReal R row ks { σ1 with process := pr } (R.T.st k'.1) := fun pr eff =>
     stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.terms]; nofun) (by rw [K.terms]; rfl) sat PP own1 stack

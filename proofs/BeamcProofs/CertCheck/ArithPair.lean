@@ -220,10 +220,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     have := fF.2.1; omega
   have nova : a.overflow = false := fF.1.2.2.1
   obtain ⟨_, _, _, _, -, hk'⟩ := key_arithRow hkey ia'
-  obtain rfl : a = a3 := by
-    cases hbind with
-    | results _ _ e => exact e
-    | send h => rcases hk' with ⟨h', -⟩ | ⟨h', -⟩ <;> rw [h'] at h <;> cases h
+  obtain rfl : a = a3 := hbind.arena
   have Fe : Fr a3p a := BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc
   have Fc : Fr a2 a := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans Fe
   have bd2 : (absArena a2).length < BeamcProofs.SsaSym.NONE :=
@@ -264,15 +261,13 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   obtain ⟨σ', next, land, pk', at'⟩ := arith_lands (l := l) (r := r) (op := arithOp op) at1.safe (good v hv)
   refine ⟨σ', next, pk', fun RR H pwE ret hret held σ0 sil0 => after σ' σ0 sil0 fun ins' key' hins' _ _ => ?_⟩
   obtain rfl := Option.some.inj (hins.symm.trans hins')
-  refine .inl ⟨land, fun d' r' _ hd hbar' hp hnp hv' => ?_, fun ⟨_, _, _, _, h⟩ => ?_⟩
-  · rw [arithIns_dests] at hd
-    obtain rfl : d = d' := by simpa using hd
-    obtain ⟨bar, hbar', hr⟩ := hbar'
-    have mem : r' ∈ bar.results.val := by rw [hr]; exact List.mem_singleton_self _
-    rw [pwE]
-    exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv' (held bar hbar' r' mem).1 fun q hq =>
-      ⟨.Term, v, t1, at', by rw [(held bar hbar' r' mem).2 q hq]; exact hret⟩
-  · exfalso
-    rcases hk' with ⟨h', -⟩ | ⟨h', -⟩ <;> rw [h'] at h <;> cases h
+  refine .inl ⟨land, fun d' r' hd hbar' hp hnp hv' => ?_⟩
+  rw [arithIns_dests] at hd
+  obtain rfl : d = d' := by simpa using hd
+  obtain ⟨bar, hbar', hr⟩ := hbar'
+  have mem : r' ∈ bar.results.val := by rw [hr]; exact List.mem_singleton_self _
+  rw [pwE]
+  exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv' (held bar hbar' r' mem).1 fun q hq =>
+    ⟨.Term, v, t1, at', by rw [(held bar hbar' r' mem).2 q hq]; exact hret⟩
 
 end BeamcProofs.CertCheck.ArithPair
