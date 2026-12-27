@@ -31,11 +31,13 @@ variable {World : Type}
 /-- A tail resolver's barrier is a paired one. -/
 theorem tailBar_ne {op : beamc_core.mach.MachOp} (ho : BeamcProofs.RouteB.E2.ResOp op) :
     BeamcProofs.RouteB.E2.tailBar op ≠ mach_verify.segprod.B_BIFCMP := by
-  rcases ho with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩
+  rcases ho with ⟨_, _, -, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩
   · show mach_verify.segprod.B_CALL_BIF ≠ _
     unfold mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_BIFCMP; decide
   · show mach_verify.segprod.B_TAIL_APPLY ≠ _
     unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_BIFCMP; decide
+  · show mach_verify.segprod.B_TAIL_FUN ≠ _
+    unfold mach_verify.segprod.B_TAIL_FUN mach_verify.segprod.B_BIFCMP; decide
 
 /-- A `Barrier` event has the operation of the step the walk is at. -/
 theorem barrierEv_is {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {y : WState}
@@ -167,7 +169,7 @@ theorem tailApply_left (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Ac
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : U32 → FullVal → Prop}
     (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) : LeftAt X c pi ci ar0 w0 psT.bars.val.length := by
   obtain ⟨bar, hb, ho⟩ := tailApply_bar R gcG hA ct hpc hsg I ne sf tl hop ht hy hn hc hl
-  exact tailBar_left R hA ht hy hb ho src
+  exact tailBar_left R hA ht hy hb (.inl ho) src
 
 /-- **There the source is at a `TailCallApply`.** -/
 theorem tailApply_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
@@ -181,6 +183,6 @@ theorem tailApply_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) (hA : Acce
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {ep : Nat} {rv : U32 → FullVal → Prop}
     (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) : AtApply X σs := by
   obtain ⟨bar, hb, ho⟩ := tailApply_bar R gcG hA ct hpc hsg I ne sf tl hop ht hy hn hc hl
-  exact tailBar_apply R hA ht hy hb ho src
+  exact tailBar_apply R hA ht hy hb (.inl ho) src
 
 end BeamcProofs.RouteB.Checker.TailApplyLeft

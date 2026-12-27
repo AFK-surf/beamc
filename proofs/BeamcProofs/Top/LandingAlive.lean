@@ -164,7 +164,7 @@ theorem holds_unkilled (arr : runtime.ArrivalsOk prog.f0Adm)
       · obtain ⟨-, rfl, -⟩ := h
         exact hw
     · split at h
-      · exact resolveMfa_unkilled arr argExit h hw
+      · exact resolveUnwrapped_unkilled arr argExit h.2 hw
       · obtain ⟨-, rfl, -⟩ := h
         exact hw
     · exact h.elim
