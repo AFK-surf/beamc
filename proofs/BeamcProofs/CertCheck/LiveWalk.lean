@@ -642,6 +642,9 @@ theorem branchFacts_tags {ar ar' : Arena} {st st' : MState} {c : U32} {taken : B
               obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
               rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
               · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+                rcases ite_eq_iff.mp h with ⟨-, h⟩ | ⟨-, h⟩
+                · exact triv h
+                obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
                 obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h

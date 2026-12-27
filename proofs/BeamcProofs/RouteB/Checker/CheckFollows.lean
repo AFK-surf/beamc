@@ -15,7 +15,7 @@ namespace BeamcProofs.RouteB.Checker.CheckFollows
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.SegprodSound (cond_eq_true)
 open BeamcProofs.RouteB.Checker.PropAtBlock (propBlock_of_propAt)
-open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
 open BeamcProofs.Top.CutCallProp
 
 section Check
@@ -118,6 +118,48 @@ theorem check_of_follows {labels : Slice Usize} {nb : Usize} {frame : U32} {q : 
   rw [eqTarget_inv h4 hl] at h2
   exact ⟨l, propBlock_of_propAt h5 cut (fun x hx _ => pos l x hx) fr, h2, imm, h1, hi,
     fun _ => excValue_call hop hv⟩
+
+/-- **What the producer takes a primitive's call by** (`exc_folds`): the check right after it, against `k`, to the
+propagation block. -/
+theorem excFolds_inv {pos : Usize} {k : U64} (h : mach_verify.segprod.exc_folds p mf pos k = ok true) :
+    ∃ (l : U32) (imm : I32), mf.ops.val[pos.val + 1]? = some (.CmpRI p.ri.cret imm) ∧
+      (∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok k) ∧
+      mf.ops.val[pos.val + 2]? = some (.Jcc .Eq l) ∧ mach_verify.segprod.prop_block p mf l = ok true := by
+  unfold mach_verify.segprod.exc_folds at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have vi : i.val = pos.val + 2 := by
+    have := UScalar.add_equiv pos 2#usize
+    rw [hi] at this
+    simp at this
+    omega
+  dsimp only at h
+  split at h
+  swap
+  · cases Result.ok_injective h
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  have vi2 : i2.val = pos.val + 1 := by
+    have := UScalar.add_equiv pos 1#usize
+    rw [hi2] at this
+    simp at this
+    omega
+  obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hl, e⟩ := vidx_ok _ _ _ hmo
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  swap
+  · cases Result.ok_injective h
+  rename_i hbt
+  rw [hbt] at hb
+  obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hl1, e1⟩ := vidx_ok _ _ _ hmo1
+  obtain ⟨t, ht, h'⟩ := (bind_eq_ok _ _ _).mp h
+  split at h'
+  swap
+  · cases Result.ok_injective h'
+  rename_i hne
+  obtain ⟨imm, rfl, him⟩ := isCmp_inv hb
+  obtain rfl := eqTarget_inv ht (by simpa using hne)
+  exact ⟨t, imm, by rw [← vi2, List.getElem?_eq_getElem hl, e], him, by rw [← vi, List.getElem?_eq_getElem hl1, e1], h'⟩
 
 end Check
 

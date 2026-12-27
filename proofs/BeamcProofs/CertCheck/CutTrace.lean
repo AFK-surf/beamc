@@ -319,16 +319,16 @@ theorem WalkRun.zero {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
 
 /-- `finish_barrier`'s write loop only grows the arena (fresh result nodes). -/
 theorem finishBarrier_loop2_grow {ws : alloc.vec.Vec opt_verify.seg.Write}
-    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {ok1 ok2 : Bool}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState} {ok1 : Bool}
     {j : Std.Usize}
-    (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st', ok2)) :
+    (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st')) :
     ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true) := by
   unfold certcheck_mach.finish_barrier_loop2 at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun x => ar.nodes.val <+: x.1.nodes.val ∧ (ar.overflow = true → x.1.overflow = true))
     (fun y => ar.nodes.val <+: y.1.nodes.val ∧ (ar.overflow = true → y.1.overflow = true))
     ?_ ?_ _ _ ⟨List.prefix_refl _, id⟩ h
-  · rintro ⟨a, s, o, k⟩ x' ⟨hp, ho⟩ step
+  · rintro ⟨a, s, k⟩ x' ⟨hp, ho⟩ step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
     rw [ite_eq_iff] at step
@@ -338,7 +338,7 @@ theorem finishBarrier_loop2_grow {ws : alloc.vec.Vec opt_verify.seg.Write}
       · peel_bind step as w
         peel_bind step as ⟨a1, v⟩ with hfresh
         change (Std.bind _ _) = _ at step
-        peel_bind step as ⟨s1, o2⟩
+        peel_bind step as s1
         peel_bind step as j1
         ok_inj step; subst step
         have g : a.nodes.val <+: a1.nodes.val ∧ (a.overflow = true → a1.overflow = true) := by
@@ -356,7 +356,7 @@ theorem finishBarrier_loop2_grow {ws : alloc.vec.Vec opt_verify.seg.Write}
         exact ⟨hp.trans g.1, fun h => g.2 (ho h)⟩
       · simp at step
     · simp at step
-  · rintro ⟨a, s, o, k⟩ y ⟨hp, ho⟩ step
+  · rintro ⟨a, s, k⟩ y ⟨hp, ho⟩ step
     unfold certcheck_mach.finish_barrier_loop2.body at step
     dsimp only at step
     rw [ite_eq_iff] at step
@@ -366,7 +366,7 @@ theorem finishBarrier_loop2_grow {ws : alloc.vec.Vec opt_verify.seg.Write}
       · peel_bind step as w
         peel_bind step as ⟨a1, v⟩
         change (Std.bind _ _) = _ at step
-        peel_bind step as ⟨s1, o2⟩
+        peel_bind step as s1
         peel_bind step as j1
         simp at step
       · ok_inj step; subst step; exact ⟨hp, ho⟩
@@ -437,8 +437,9 @@ theorem finishBarrier_grow (bgc : BarrierGcGrowsP) {ar ar' : BeamcCore.Opt.ssa_s
           exact g1
         · change (Std.bind _ _) = _ at h
           peel_bind h as st2
+          peel_bind h as cm
           peel_bind h as v
-          peel_bind h as ⟨ar2, st3, ok2⟩ with hl
+          peel_bind h as ⟨ar2, st3⟩ with hl
           peel_bind h as v1
           ok_inj h
           obtain ⟨-, rfl, -, -⟩ := h

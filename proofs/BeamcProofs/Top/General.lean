@@ -78,7 +78,7 @@ noncomputable def checkedDriver (prod : Production) : Production :=
       prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness }
 
 theorem DriverAgrees.refl (img : Image) : DriverAgrees img img :=
-  ⟨⟨[], by simp⟩, rfl, rfl, rfl, [], by simp, by simp, rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl⟩⟩
+  ⟨⟨[], by simp⟩, rfl, rfl, rfl, [], by simp, by simp, rfl, rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl⟩⟩
 
 theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
     FixedModel (checkedDriver prod) target :=

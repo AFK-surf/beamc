@@ -121,15 +121,15 @@ theorem gcBoundary_sorted (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, st1, ok1, carry⟩, h0, h⟩ :=
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
-  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, h⟩ :=
-    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
+  obtain ⟨⟨ar2', v, i, v1, i1, v2, i2, i3, v3, v4, rv, v5, v6, i4, i5, i6, v7, i7, mvd, pst, carry1⟩, h1, h⟩ :=
+    (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32) × U32 × alloc.vec.Vec (U32 × U8 × U32) × U32 × alloc.vec.Vec (U32 × U32) × I64 × I64 × alloc.vec.Vec U32 × alloc.vec.Vec Bool × alloc.vec.Vec Bool × alloc.vec.Vec (U32 × U64) × alloc.vec.Vec (U32 × I64) × U32 × U32 × I64 × alloc.vec.Vec (U32 × U32) × Usize × alloc.vec.Vec (U32 × U32 × U32) × alloc.vec.Vec certcheck_mach.Past × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
   obtain ⟨cl, hcl, h⟩ := (bind_eq_ok (α := certcheck_mach.Past) _ _ _).mp h
   obtain ⟨old, hold, h⟩ := (bind_eq_ok (α := alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨⟨ar3, v8⟩, h2, h⟩ := (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨stM, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   have hs1 := loop0_sorted h0 hs
-  obtain ⟨-, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
+  obtain ⟨-, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
     BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
   obtain ⟨-, hlen, hreg⟩ := BeamcProofs.CertCheck.ApplyGc.loop2_spec h2
   have hv8 : Sorted v8.val := by
@@ -277,10 +277,11 @@ theorem results_held' (R : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena} 
     {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
     (hs : Sorted st.regs.val)
-    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE) :
+    (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE)
+    (noMem : ∀ stp, s.steps.val[step.val]? = some stp → FinishBarrierRun.NoMemVal stp.writes.val) :
     ∀ t ∈ results.val, ∃ e ∈ st'.regs.val, e.2 = t :=
   BeamcProofs.CertCheck.BarResHeld.results_held h
-    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) nonNone
+    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) nonNone noMem
 
 /-! ### BAR-RES-NONNONE (P1, 12-21): every result is a node, not `NONE`
 
@@ -317,22 +318,55 @@ theorem results_held'' {P : BeamcProofs.SsaSym.W.WEnv → Prop} (R : Reads) {s :
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
     (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st))
     (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
-      ∃ k, ar.nodes.val[y.val]? = some (.Val k)) :
+      ∃ k, ar.nodes.val[y.val]? = some (.Val k))
+    (noMem : ∀ stp, s.steps.val[step.val]? = some stp → FinishBarrierRun.NoMemVal stp.writes.val) :
     ∀ t ∈ results.val, ∃ e ∈ st'.regs.val, e.2 = t :=
-  results_held' R h c.1.1 (nonNone_of_nodes (cohAtP_small c) resNodes)
+  results_held' R h c.1.1 (nonNone_of_nodes (cohAtP_small c) resNodes) noMem
 
-/-- **`GcMachBarrier.gcMach_of_barrier`'s `termsHeld`**, discharged: the term facts are results
-(`tsub`, `TgtBarrier.termSubset_sub`) and every result is held (`results_held''`). -/
-theorem termsHeld_of {P : BeamcProofs.SsaSym.W.WEnv → Prop} (R : Reads) {s : opt_verify.seg.Segment}
+/-- Every result is held at some place after the barrier. -/
+theorem results_has' (R : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (hs : Sorted st.regs.val) (nonNone : ∀ t ∈ results.val, t ≠ ssa_sym.sym.NONE) :
+    ∀ t ∈ results.val, ∃ p, BarPlace.Has (wArena ar) st' p t.val :=
+  BeamcProofs.CertCheck.BarResHeld.results_has h (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) nonNone
+
+/-- `BarResHeld.results_at` from the state before the barrier. -/
+theorem results_at' (R : Reads) {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (hs : Sorted st.regs.val) {stp : opt_verify.seg.SymStep} (hstp : s.steps.val[step.val]? = some stp) :
+    results.val.length = BarResHeld.valued stp.writes.val ∧
+    ∀ j (hj : j < stp.writes.val.length) a wd, stp.writes.val[j].loc = .Mem a wd →
+      FinishBarrierRun.CtxXNode ar a.val ∧ stp.writes.val[j].val ≠ ssa_sym.sym.NONE ∧
+        ∃ hm : BarResHeld.valued (stp.writes.val.take j) < results.val.length,
+          (a, wd, results.val[BarResHeld.valued (stp.writes.val.take j)]) ∈ st'.mem.val :=
+  BeamcProofs.CertCheck.BarResHeld.results_at h (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg hs) hstp
+
+/-- `results_has'` from the walk's `CohAtP` before the barrier (as `results_held''`). -/
+theorem results_has'' {P : BeamcProofs.SsaSym.W.WEnv → Prop} (R : Reads) {s : opt_verify.seg.Segment}
     {ar ar' : Arena} {st st' : MState}
     {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
     (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st))
     (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
+      ∃ k, ar.nodes.val[y.val]? = some (.Val k)) :
+    ∀ t ∈ results.val, ∃ p, BarPlace.Has (wArena ar) st' p t.val :=
+  results_has' R h c.1.1 (nonNone_of_nodes (cohAtP_small c) resNodes)
+
+/-- **`GcMachBarrier.gcMach_of_barrier`'s `termsHeld`**, discharged: the term facts are results
+(`tsub`, `TgtBarrier.termSubset_sub`) and every result is held (`results_has''`). -/
+theorem termsHeld_of {P : BeamcProofs.SsaSym.W.WEnv → Prop} (R : Reads) {s : opt_verify.seg.Segment}
+    {ar ar' arB : Arena} {st st' : MState}
+    {step : U32} {results terms : Slice U32} {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur'))
+    (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits (ar, st))
+    (resNodes : ∀ y ∈ results.val, (∃ k, ar.nodes.val[y.val]? = some (.Fresh k)) ∨
       ∃ k, ar.nodes.val[y.val]? = some (.Val k))
-    (tsub : ∀ t ∈ terms.val, t ∈ results.val) :
+    (tsub : ∀ t ∈ terms.val, t ∈ results.val) (pre : ar.nodes.val <+: arB.nodes.val) :
     ∀ t ∈ terms.val, ∀ k, ar.nodes.val[t.val]? = some (.Val k) →
-      t ∈ results.val ∧ ∃ e ∈ st'.regs.val, e.2 = t :=
-  fun t ht _ _ => ⟨tsub t ht, results_held'' R h c resNodes t (tsub t ht)⟩
+      t ∈ results.val ∧ ∃ p, BarPlace.Has (wArena arB) st' p t.val :=
+  fun t ht _ _ => ⟨tsub t ht, (results_has'' R h c resNodes t (tsub t ht)).imp fun _ hp =>
+    hp.mono (BeamcProofs.CertCheck.Coh.wArena_prefix pre)⟩
 
 end BeamcProofs.CertCheck.BarrierSorted

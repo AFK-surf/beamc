@@ -109,6 +109,7 @@ def stOf (room : I64) : Coh.MState where
   stack_hi := 0#i64
   terms := vec []
   unboxed := vec []
+  raw := vec []
   tags := vec []
   sizes := vec []
   heap_reg := 13#u32

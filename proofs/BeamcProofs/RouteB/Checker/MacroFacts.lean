@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.CaughtPos
 import BeamcProofs.RouteB.Checker.CutWholeRuns
 import BeamcProofs.RouteB.Checker.Raising
 
@@ -43,6 +44,9 @@ structure FollowedAt {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) 
   cuts : ∃ arr : Nat → Nat, F.Cut = fun x => MacroBounds.Cut P τ.st x.1 ∧ x.2 = arr x.1
   /-- UNW-BOUNDARY. -/
   prop : F.U = MacroBounds.Raising P τ.st
+  /-- EXC-PRIMS: what the source's frame holds of a caught exception is what the machine has pending. -/
+  held : ∀ ks σs σt, F.Stack ks σs σt →
+    BeamcProofs.CertCheck.CaughtPos.Held P.arch mabi P.prog P.code σs σt
 
 /-- **MACRO-FACTS of one followed run.** -/
 structure MacroFacts {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) : Prop where

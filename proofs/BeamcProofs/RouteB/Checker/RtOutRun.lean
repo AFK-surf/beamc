@@ -39,6 +39,7 @@ open BeamcProofs.CertCheck.BifReturn (BifBack BifThrew callBif_both_any callBif_
 open BeamcProofs.CertCheck.BifVals (BifRow bif_pair)
 open BeamcProofs.CertCheck.CallMove
 open BeamcProofs.CertCheck.CallVals (funcOp_at)
+open BeamcProofs.CertCheck.CaughtPos (CaughtPos Gains Held)
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.GcTgtWalk (step_tree_roots)
@@ -395,7 +396,7 @@ theorem runs_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     {σb : MachEv.State World} {ret : BitVec 64} (hQ : Q σ1 σ')
     (ends : ∀ (R' : Reads) (st2 : certcheck_mach.MState) (res : List U32),
       (∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret) →
-        CallEnd (P.X g) (heapView (P.X g).arch (P.X g).prog σb) R' st2 res σ1 σ')
+        ∀ {A : BeamcProofs.SsaSym.W.WArena}, CallEnd (P.X g) A (heapView (P.X g).arch (P.X g).prog σb) R' st2 res σ1 σ')
     (tgt : ∀ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
       (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
         cl),
@@ -454,7 +455,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (sameX : ArgsRepr (heapView (P.X g).arch (P.X g).prog s) ((List.range nr).map argWord) vs) (hev : ev = tr)
     (hfb : σb.func = g)
     (after : ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
-      Called P.runtime σ1 σ' m.val fn.val vs → Stack ks σ' σb)
+      Called P.runtime σ1 σ' m.val fn.val vs → Gains P.code none σ1 σ' → Stack ks σ' σb)
     (tgt : ∀ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
       (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
         cl),
@@ -471,12 +472,12 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   obtain ⟨-, -, -, e4, -, -⟩ := S.shared g hg
   cases bifRow with
   | row flag edge code hb hins pcs reads ty =>
-    obtain ⟨tr', σ', hs1, land1, called, lane, er1, st1, hd1⟩ :=
+    obtain ⟨tr', σ', hs1, land1, called, lane, er1, st1, hd1, ct1⟩ :=
       callBif_both_any code hb md pcs safe edge hins reads naX buX backX flX adm ahX modX sameX
     rw [e4] at called
     have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
       Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
-        after σ' st1 hd1 called⟩
+        after σ' st1 hd1 called (.of_eq ct1)⟩
     exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
       (fun R' st2 res held => .inl (callBack_callBif hb pcs hins ty held land1 lane)) tgt
   | tail flag code hb hbif pcs reads =>
@@ -490,7 +491,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     obtain ⟨_, hgone, -⟩ := id gone
     have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ1 :=
       Or.inr ⟨⟨_, _, hb, pcs, .inl ⟨_, _, _, hbif⟩⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
-        after _ rfl id called, LeftArm.tailW_gone S.shared hg hgone hfb na⟩
+        after _ rfl id called (.of_eq rfl), LeftArm.tailW_gone S.shared hg hgone hfb na⟩
     exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
       (fun R' st2 res held => .inl (callBack_tailBif hb pcs held gone)) tgt
 
@@ -514,7 +515,7 @@ theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     (ahX : Ahead (P.X g).runtime (P.X g).arch (P.X g).prog σ1 s) (modX : (P.X g).prog.modAtom s.func = (P.X g).m)
     (sameX : ArgsRepr (heapView (P.X g).arch (P.X g).prog s) ((List.range nr).map argWord) vs) (hev : ev = tr)
     (after : ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
-      Called P.runtime σ1 σ' m.val fn.val vs → Stack ks σ' σb)
+      Called P.runtime σ1 σ' m.val fn.val vs → Gains P.code (some e) σ1 σ' → Stack ks σ' σb)
     (tgt : ∀ pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
       (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args
         cl),
@@ -528,7 +529,7 @@ theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
           (Reads.ofState (seen (P.X g) (P.W g) ci σb (restart ar2 st2 cur2)).m).reg q = ret) :
     CallRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) (push π i (p.choice i)) i σs σt σb
       (Answered P mabi (P.X g) Stack ks σb ev) := by
-  obtain ⟨-, -, -, e4, -, -⟩ := S.shared g hg
+  obtain ⟨-, -, -, e4, e5, -⟩ := S.shared g hg
   cases bifRow with
   | tail flag code hb hbif pcs reads => exact absurd flag (by simp)
   | row flag edge code hb hins pcs reads ty =>
@@ -537,12 +538,13 @@ theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     | none => exact absurd flag (by simp)
     | some t =>
       obtain ⟨tb, ht, nop⟩ := edge t rfl
-      obtain ⟨tr', σ', hs1, er1, rs, called, st1, hd1⟩ :=
-        callBif_both_threw code hb md pcs safe hins ht nop reads naX buX threwX flX adm ahX modX sameX
+      obtain ⟨tr', σ', hs1, er1, rs, called, st1, hd1, ga⟩ :=
+        callBif_both_threw (S.fn g hg).edge.rows code hb md pcs safe hins ht nop reads naX buX threwX flX adm ahX modX sameX
       rw [e4] at called
+      rw [e5] at ga
       have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
         Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
-          after σ' st1 hd1 called⟩
+          after σ' st1 hd1 called ga⟩
       exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
         (fun R' st2 res held => .inr (callRaised_callBif rs nv held)) tgt
 
@@ -550,10 +552,55 @@ end Here
 
 /-! ## The stack relation after the call -/
 
+/-- **At a builtin's row the frame holds no exception**: the row is a call, neither a check nor a landing. -/
+theorem free_bif {X : CutCtx World} {σ : State World} {m fn : U32} {vs : List FullVal} {own : Bool}
+    (row : BifRow X σ m fn vs own) (md : σ.currentModule = X.m) (pos : CaughtPos X.code σ) :
+    σ.frame.caught = none := by
+  cases row with
+  | row flag edge code hb hk pc reads ty =>
+    rename_i dst us fail
+    obtain ⟨row, r, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at code hb hk
+    have at_ : (X.code.blocks σ.currentModule)[σ.frame.point.pc]? = some row := by rw [md, pc]; exact h1
+    have shape : (∃ a c, row = .control (.callImport m.val fn.val a c)) ∨
+        (∃ a w e, row = .prim ⟨.callBif m.val fn.val, a, w, e⟩) ∨ ∃ c e, row = .ext (.caughtCall c e) := by
+      cases fail with
+      | none =>
+        refine .inl ⟨us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry),
+          .keep (BeamcProofs.Opt.Extracted.CoreToFullSsa.slot X.entry dst), ?_⟩
+        simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using h2.symm
+      | some t =>
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at h2
+        cases hT : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base t with
+        | none =>
+          simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge, hT] at h2
+          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.bifFailure at h2
+          simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h2
+          obtain ⟨failure, -, h2⟩ := h2
+          exact .inr (.inl ⟨_, _, _, h2.symm⟩)
+        | some edge =>
+          simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge, hT,
+            BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] at h2
+          exact .inr (.inr ⟨_, _, h2.symm⟩)
+    refine pos.none_at_row at_ ?_ ?_ ?_ <;> rcases shape with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> intro h <;>
+      first | (cases h; done) | (intro _ h; cases h; done) | (intro h; cases h; done)
+  | tail flag code hb hbif pc reads =>
+    rename_i us
+    obtain ⟨row, q, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.term_at code hb
+    have at_ : (X.code.blocks σ.currentModule)[σ.frame.point.pc]? = some row := by rw [md, pc]; exact h1
+    obtain ⟨t, rfl⟩ : ∃ t, row = .control (.callImport m.val fn.val t .tail) := by
+      rw [hbif] at h2
+      refine ⟨us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry), ?_⟩
+      simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.term] using h2.symm
+    refine pos.none_at_row at_ ?_ ?_ ?_ <;> intro h <;>
+      first | (cases h; done) | (intro _ h; cases h; done) | (intro h; cases h; done)
+
 /-- **The stack relation after a direct builtin call the source went on from**, by a value or by an exception edge, the
 source from `σs` silently at its row `σ1` and,
-the call made, at `σ'`. `t`: the machine at the call's op; `adm`: the site's
-builtin is admitted by name (`direct_pair`; the row alone runs an argument row's call too, `F0BifCall`). -/
+the call made, at `σ'`. `t`: the machine at the call's op; `adm`: the site's builtin is admitted by name (`direct_pair`;
+the row alone runs an argument row's call too, `F0BifCall`); `free`, `gains`: what the frame holds of an exception,
+before and after; `exc`: the machine has the same one pending. -/
 theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
     (S : ProgStat P abiReal row sigs) (x86 : P.arch = Arch.x86) {dep : Nat → Nat → Bool}
     {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl) {names : List String}
@@ -564,19 +611,21 @@ theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row cal) t tr t') {ks : List (Kont World)}
     {σs σ1 σ' : State World} (stack : StackR P abiReal R row ks σs t0) (pk : ProcKeep σs σ1)
     (sstack : σ'.stack = σ1.stack) (shand : σ1.frame.handlers = [] → σ'.frame.handlers = []) {m fn nr : Nat}
-    {vs : List FullVal} (called : Called P.runtime σ1 σ' m fn vs)
+    {vs : List FullVal} (called : Called P.runtime σ1 σ' m fn vs) (free : σ1.frame.caught = none)
+    {o : Option Exception} (gains : Gains P.code o σ1 σ')
+    (exc : ∀ e, o = some e → MachEv.ExcOf P.arch abiReal P.prog t' e ∧ e.stacktrace = .nil)
     (adm : F0Builtin (P.prog.atomName m) (P.prog.atomName fn) nr)
     (hmod : P.prog.modAtom t.func = σ1.currentModule)
     (key : P.prog.bifOfKey (P.arch.arg t.m 1).toNat = some (m, fn, nr))
     (same : ArgsRepr (heapView P.arch P.prog t) ((List.range nr).map fun j => P.arch.arg t.m (2 + j)) vs) :
     StackR P abiReal R row ks σ' t' := by
-  obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh⟩ := stack
+  obtain ⟨⟨run, npend⟩, sk, ahead, rc, nh, hd⟩ := stack
   have cb := CallContract.rowSat_callBack sat next here.extra
   have ahead1 : Ahead P.runtime P.arch P.prog σs t := AheadStay.ahead_move ht ahead
   have np1 : t.proc.pendingExit = none := (congrArg (fun s => s.proc.pendingExit) ht).trans npend
   have fr : t'.frames = t0.frames := cb.frames.trans (congrArg (fun s => s.frames) ht)
   have fn' : t'.func = t0.func := cb.func.trans (congrArg (fun s => s.func) ht)
-  refine ⟨⟨cb.running, ?_⟩, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨cb.running, ?_⟩, ?_, ?_, ?_, ?_, Held.gains free (hd.clear.of_eq (sstack.trans pk.stack)) gains exc⟩
   · exact S.keep _ _ _ _ sat (by rw [sem]; nofun) np1
   · refine CalleeRun.stackK_keep sk (sstack.trans pk.stack) fr fun a site ka => ?_
     have ka' : CalleeRun.Kept P.arch abiReal P.prog a t := by
@@ -774,9 +823,15 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       EntryCsr P abiReal (homeCsr P.arch P.prog (R.T.st k'.1)) ks (R.T.st k'.1) := fun ent =>
     entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
       (fun h => by rw [coll] at h; cases h) stack.2.1 ent
-  have after : ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
-      Called P.runtime σ1 σ' m.val fn.val vs → StackR P abiReal R row ks σ' (R.T.st k'.1) := fun σ' h1 h2 h3 =>
-    stack_after S x86 cs BL (own k.1 hin) rfl hereS hereE hcal' next sem sat stack pk h1 h2 h3 adm hmod key same
+  have free : σ1.frame.caught = none := free_bif bifRow md (by
+    rw [e5]
+    exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
+  have after : ∀ o : Option Exception,
+      (∀ e, o = some e → MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e ∧ e.stacktrace = .nil) →
+      ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
+      Called P.runtime σ1 σ' m.val fn.val vs → Gains P.code o σ1 σ' → StackR P abiReal R row ks σ' (R.T.st k'.1) :=
+    fun o hx σ' h1 h2 h3 h4 => stack_after S x86 cs BL (own k.1 hin) rfl hereS hereE hcal' next sem sat stack pk h1 h2 h3
+      free h4 hx adm hmod key same
   cases outcome with
   | raised e =>
     have nv : (R.T.st k'.1).m.regs P.arch.retReg = MachEv.theNonValue := ans.1
@@ -798,7 +853,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         rw [eA, eP, e4]
         exact ⟨by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, hstep⟩
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-        (runs_raised R0 S hg hI H run stop bifRow md safe naX buX threwX nv flX adm ahX modX sameX hev after tgt) ent
+        (runs_raised R0 S hg hI H run stop bifRow md safe naX buX threwX nv flX adm ahX modX sameX hev
+          (after (some e) fun x h => by cases h; exact ⟨ans.2, ans.2.2.2⟩) tgt) ent
     | false =>
       -- the exception leaves the frame
       have nl : ¬ LocalCheck P g cl.pos.val := not_localCheck_of_own rest hown
@@ -830,7 +886,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
             ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us = (.raised e, w₁, tr) := by
           rw [e4, eP]
           exact hstep
-        obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.keep pk.handlers pk.stack) flX
+        obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.1.keep pk.handlers pk.stack) flX
           (by rw [vlen]; exact adm) ahX modX sameX reprX stepX
         rw [e4, e5] at t2
         exact ⟨e, trs, ho.symm, t1.trans (congrArg eraseInternalEvents hev.symm), t2⟩
@@ -859,7 +915,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       rw [eA, eP, e4]
       exact back
     exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-      (runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX adm ahX modX sameX hev fE after tgt) ent
+      (runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX adm ahX modX sameX hev fE
+        (after none nofun) tgt) ent
 
 end Run
 

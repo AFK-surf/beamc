@@ -75,7 +75,7 @@ open BeamcProofs.Sim.MachEv (Arch ArgsRepr ctxWord heapView xWord xWord_lt)
 open BeamcProofs.Ssa (deref_val)
 open BeamcProofs.SsaSym (Sigs)
 open BeamcProofs.SsaSym.Ext (ResVia Quiet AtBarrier ProcKeep)
-open BeamcProofs.SsaSym.W (Reads)
+open BeamcProofs.SsaSym.W (Reads WArena)
 open BeamcProofs.Top (InLen)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -184,13 +184,14 @@ theorem apply_raised_same {X : CutCtx World} {σ : State World} {σt : MachEv.St
 /-! ## The source still at its row -/
 
 /-- **`CallBack` at a `LeftTerm`**, where the source waits: how it leaves the function is known (`leaves`). -/
-theorem callBack_left {X : CutCtx World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {hv' : HeapView} {R' : Reads}
-    {st2 : certcheck_mach.MState} {res : List Std.U32} {σ1 : State World} (hb : X.f.blocks.val[b]? = some sb)
+theorem callBack_left {X : CutCtx World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {A : WArena} {hv' : HeapView}
+    {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32} {σ1 : State World}
+    (hb : X.f.blocks.val[b]? = some sb)
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1)
     (leaves : SrcLeaves X σ1 fun v =>
       ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v) :
-    CallBack X hv' R' st2 res σ1 σ1 := by
+    CallBack X A hv' R' st2 res σ1 σ1 := by
   refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' k' sb' ins hb' hins pc' => ?_,
     fun b' sb' _ _ pc' => ⟨safe, pc', leaves⟩⟩
   all_goals
@@ -198,6 +199,22 @@ theorem callBack_left {X : CutCtx World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBl
     have hlt := (List.getElem?_eq_some_iff.mp hins).1
     obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')
     omega
+
+/-- **At a dynamic apply's row the frame holds no exception** (`RtOutRun.free_bif`). -/
+theorem free_apply {X : CutCtx World} {σ : State World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {m fn : BeamcCore.Opt.ssa.ValId} {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {vm vf : FullVal} {vs : List FullVal}
+    (row : ApplyRow X σ b sb m fn us vm vf vs) (md : σ.currentModule = X.m)
+    (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σ) : σ.frame.caught = none := by
+  obtain ⟨r, q, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.term_at row.code row.hb
+  have at_ : (X.code.blocks σ.currentModule)[σ.frame.point.pc]? = some r := by rw [md, row.pc]; exact h1
+  obtain rfl : r = .control (.callApply (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry m)
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry fn)
+      (us.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry)) .tail) := by
+    rw [row.term] at h2
+    simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.termBlockExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.termExt,
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.term] using h2.symm
+  refine pos.none_at_row at_ ?_ ?_ ?_ <;> intro h <;>
+    first | (cases h; done) | (intro _ h; cases h; done) | (intro h; cases h; done)
 
 /-! ## The walk at the call -/
 
@@ -403,7 +420,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     have sat := (BeamcProofs.Sim.F0.step_call' (by rw [hsi]; exact hcalS) (R.T.step i (hin'.le hik))).2
     rw [hsi] at sat
     obtain ⟨w₁, hh⟩ := holds_of sat
-    have hn : NoHandlers σ1 := stack.2.2.2.2.keep pk.handlers pk.stack
+    have hn : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
     refine .resolver ⟨atR, ?_, RetSiteOf.not_stepAt_resolver (by rw [ft]; exact F.table) S.uniq atR, fun cal h => ?_⟩
     · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ := AL.code g hg _ _ cl A.call n hcop
       refine ⟨ops, pcs, ⟨h1, ?_, ?_, h4, stack.1.2, ?_⟩, h5, h6⟩
@@ -522,6 +539,9 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         rw [eA, e0]
       rw [seen_tail F.table hs sT hT, e1]
       rfl
+  have free : σ1.frame.caught = none := free_apply aRow md (by
+    rw [e5]
+    exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
   -- the source waits at its row
   have atT : AtTail (P.X g) σ1 := ⟨_, _, aRow.hb, aRow.pc, .inr ⟨_, _, _, aRow.term⟩⟩
   have after : ∀ pr : Process World, (∀ w₂,
@@ -532,7 +552,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         (movePc (R.T.st k.1) cl.pos.val).proc.world w₂) →
       StackR P abiReal R row ks { σ1 with process := pr } (R.T.st k'.1) := fun pr eff =>
     stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.terms]; nofun) (by rw [K.terms]; rfl) sat PP own1 stack
-      pk rfl id fun w₂ h => eff w₂ (by rw [K.terms] at h; exact h)
+      pk rfl id free (.of_eq rfl) fun w₂ h => eff w₂ (by rw [K.terms] at h; exact h)
   rcases ans with ⟨adm, isXret, us, v, back0⟩ | ⟨adm, htr, -, hex, args1⟩
   · -- a builtin returned
     obtain ⟨-, buX, flX, ahX, modX, hmod, sameX⟩ :=
@@ -586,7 +606,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         cases ef
         rcases h with ⟨na, -⟩ | ⟨-, -, hw₂, -⟩
         · exact absurd na adm
-        · exact effect_of_quiet (pk.trans ⟨c1, c2, c3, rfl, id⟩) hw₂,
+        · exact effect_of_quiet (pk.trans ⟨c1, c2, c3, rfl, id, fun _ => id⟩) hw₂,
         tailW_entered S.shared hg hstep enter⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
       S hg hI H run stop hQ (fun R' st2 res _ =>

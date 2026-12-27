@@ -177,7 +177,9 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     (hctx : pin.ctx = (R.T.st k.1).proc.ctxAddr) (hcx : (R.T.st k.1).m.regs P.arch.ctxReg = pin.ctx)
     {Q : State World → Prop} {tr1 tr2 : Trace}
     (run : ResVia Q (P.X g).runtime (P.X g).code σs tr1 σ1) (er : eraseInternalEvents tr1 = [])
-    (er2 : eraseInternalEvents tr2 = []) (pk : ProcKeep σs σ1) {ds : List BeamcCore.Opt.ssa.ValId}
+    (er2 : eraseInternalEvents tr2 = []) (pk : ProcKeep σs σ1)
+    (still : BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σs → BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σ1)
+    {ds : List BeamcCore.Opt.ssa.ValId}
     (step : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next tr2 (entered (P.X g).runtime
       { σ1 with stack := callCont σ1 (ds.map (slot (P.X g).entry)) :: σ1.stack } (P.X f.val).m (P.X f.val).base vs))
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1)
@@ -240,7 +242,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   cases sigr
   have hlow := BeamcProofs.Top.resumeStep_next step
   have safe' := BeamcProofs.SsaSym.Ext.safeFrom_next safe hlow
-  obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc, nh⟩ := hs
+  obtain ⟨⟨hrunning, noexit⟩, sk, ahead, rc, nh, hd⟩ := hs
   have hcsr : EntryCsr P mabi (fun r => s'.m.regs r) (_ :: ks) s' :=
     entryCsr_call (fun r hr => ck r (.inl hr)) (by rw [hs']; exact post) (K := ⟨g, cc, ch, eC, pin, k0, k,
       movePc σt c.pos.val, callCont σ1 (ds.map (slot (P.X g).entry))⟩) rfl rfl fc
@@ -269,11 +271,15 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
   · exact ahead.keep pk.world pk.mailbox pk.pid (by rw [hproc]) (by rw [hproc]) (by rw [hproc])
       (by rw [hview]; exact viewLe_refl _)
   · rw [hfn]
-    refine ⟨⟨⟨ds, one, rfl, tyd⟩, rc⟩, rfl, fun q hq => ?_⟩
-    have n1 := nh.keep pk.handlers pk.stack
-    have hq : q ∈ callCont σ1 (ds.map (slot (P.X g).entry)) :: σ1.stack := hq
-    rcases List.mem_cons.mp hq with rfl | hq
-    · exact ⟨rfl, n1.1⟩
-    · exact n1.2 q hq
+    have free : σ1.frame.caught = none := (still hd.pos).none_of_push step rfl
+    refine ⟨⟨⟨ds, one, rfl, tyd⟩, rc⟩, ⟨rfl, fun q hq => ?_⟩, .of_none rfl fun q hq => ?_⟩ <;>
+      have hq : q ∈ callCont σ1 (ds.map (slot (P.X g).entry)) :: σ1.stack := hq
+    · have n1 := nh.keep pk.handlers pk.stack
+      rcases List.mem_cons.mp hq with rfl | hq
+      · exact ⟨rfl, n1.1⟩
+      · exact n1.2 q hq
+    · rcases List.mem_cons.mp hq with rfl | hq
+      · exact free
+      · exact hd.clear.of_eq pk.stack q hq
 
 end BeamcProofs.RouteB.Checker.CallArm
