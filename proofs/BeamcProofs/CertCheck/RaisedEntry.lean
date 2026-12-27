@@ -292,7 +292,6 @@ theorem pair_results_bif {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   obtain rfl : ins = .CallBif d m fn xs e := by
     rw [List.getElem?_eq_getElem l3, ← e3] at hins
     exact Option.some.inj hins
-  dsimp only at h
   peel_bind h as o1 with ho1
   rw [hkey] at ho1
   obtain rfl : some key = o1 := Result.ok_injective ho1
