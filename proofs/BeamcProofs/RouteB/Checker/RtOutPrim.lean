@@ -205,9 +205,19 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   have hctx : pin.ctx = σt.proc.ctxAddr := by
     obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id hb
     exact h
+  -- one key, so one code (and not MapGetElements = 11)
+  obtain ⟨r1, -, hdesc⟩ := B.desc
+  obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+  have notMap : op = certcheck_mach.path_check.B_PRIM → imm.val[0]? ≠ some 11#u64 := by
+    intro _ h11
+    have h1 := prim_key_head hpk'
+    rw [← hii, h11] at h1
+    have ec11 : code = 11#u32 := cast64_inj (Option.some.inj h1).symm
+    rcases B.row with ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] at ec11 <;> cases ec11
   obtain ⟨σ1, tr1, run, -, pk, md, stop, safe, arms⟩ :=
     bar_pair R0 CutStepGlue.gcGrows hA ht hpc hs hi hte
       (fun e => key_ne_prim.2.2.2.1 (e.symm.trans hopE))
+      notMap
       hb seenA fa nnv
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := fun j => xWord mabi σt j)
@@ -217,19 +227,29 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
-  obtain ⟨ds, pop, us, code', rfl, hkus, hpk, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
-  -- one key, so one code
-  obtain ⟨r1, -, hdesc⟩ := B.desc
-  obtain ⟨_, _, _, -, -, -, hpk', -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
+  obtain ⟨ds, pop, us, fl, code', rfl, hkus, hpk, _, hcase⟩ := key_prim r.hkey (hbop.symm.trans hopE)
   have ec : code' = code := by
     have h1 := prim_key_head hpk
     have h2 := prim_key_head hpk'
     rw [← hbimm, hii, h2] at h1
     exact cast64_inj (Option.some.inj h1).symm
   subst ec
+  have cc := BeamcProofs.SsaSym.Ext.prim_key_exc hpk
+  have hexc : (pop = .GetException ∧ ds.val.length = 3) ∨ (pop = .ReRaise ∧ ds.val.length = 0) := by
+    have h18_22 : pop = .GetException ∨ pop = .ReRaise := by
+      rcases B.row with ⟨h, -⟩ | ⟨h, -⟩
+      · exact .inl (cc.1 h)
+      · exact .inr (cc.2 h)
+    rcases hcase with ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩ | h | h
+    · rcases h18_22 with h' | h' <;> cases h'.symm.trans e
+    · rcases h18_22 with h' | h' <;> cases h'.symm.trans e
+    · rcases h18_22 with h' | h' <;> cases h'.symm.trans e
+    · rcases h18_22 with h' | h' <;> cases h'.symm.trans e
+    · exact .inl h
+    · exact .inr h
   have dty : ∀ d ∈ ds.val, (P.X g).f.val_types.val[d.val]? = some .Term := by
     intro d hd
-    rcases hcase with ⟨e, -⟩ | ⟨-, l⟩
+    rcases hexc with ⟨e, -⟩ | ⟨-, l⟩
     · have ty : BeamcProofs.SsaSym.PrimTyped (P.X g).f pop ds.val us.val :=
         (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)
       rw [e] at ty
@@ -245,14 +265,13 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     rw [hkus] at h
     exact h
   · -- the code is the primitive's
-    have cc := BeamcProofs.SsaSym.Ext.prim_key_exc hpk
     rcases B.row with ⟨h, -⟩ | ⟨h, -⟩
     · refine .inl ⟨h, cc.1 h, ?_⟩
-      rcases hcase with ⟨-, l⟩ | ⟨e, -⟩
+      rcases hexc with ⟨-, l⟩ | ⟨e, -⟩
       · exact l
       · cases (cc.1 h).symm.trans e
     · refine .inr ⟨h, cc.2 h, ?_⟩
-      rcases hcase with ⟨e, -⟩ | ⟨-, l⟩
+      rcases hexc with ⟨e, -⟩ | ⟨-, l⟩
       · cases (cc.2 h).symm.trans e
       · exact l
 
@@ -349,8 +368,13 @@ theorem reRaise_raises (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {σ1 : S
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hh, -⟩ := sat
   rw [sem] at hh
   unfold MachEv.RowSem.holds at hh
-  obtain ⟨htr, -, ⟨h, -⟩ | ⟨-, -, cls', reason', ⟨rest', -, r0⟩, r1, hret, exc⟩⟩ := hh
+  obtain ⟨htr, -, ⟨h, -⟩ | ⟨-, -, cls', reason', ⟨rest', -, r0⟩, r1, hret, exc⟩ |
+      ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := hh
   · exact absurd (named.symm.trans h) (by simp [MachEv.primGetException])
+  case inr.inr.inl => exact absurd (named.symm.trans h) (by simp [MachEv.primHasMapFields])
+  case inr.inr.inr.inl => exact absurd (named.symm.trans h) (by simp [MachEv.primMapGetElements])
+  case inr.inr.inr.inr.inl => exact absurd (named.symm.trans h) (by simp [MachEv.primMapPutAssoc])
+  case inr.inr.inr.inr.inr => exact absurd (named.symm.trans h) (by simp [MachEv.primMapPutExact])
   have e0 := FullRepr.functional r0 f0
   simp only [FullVal.tuple.injEq, List.cons.injEq, FullVal.atom.injEq] at e0
   obtain rfl := classAtom_inj e0.2.1
