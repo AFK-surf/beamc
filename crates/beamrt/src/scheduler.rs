@@ -6976,10 +6976,13 @@ mod tests {
         assert!(!oversub3.is_active(base + 10_000_000));
 
         // 6. `should_reset_spin_misses`: resets on fast wake OR when work arrived within
-        //    one spin window of parking (preventing permanent spin=0 lockout on VMs/macOS).
+        //    `max(spin_ns, MIN_SPIN_RESET_WINDOW_NS)` of parking (preventing permanent
+        //    spin=0 lockout on VMs/macOS even when `spin_ns` is lowered to 10 us).
         assert!(should_reset_spin_misses(10_000, 1_000_000, 500_000, 50_000));
         assert!(should_reset_spin_misses(60_000, 520_000, 500_000, 50_000));
         assert!(!should_reset_spin_misses(60_000, 700_000, 500_000, 50_000));
+        assert!(should_reset_spin_misses(60_000, 520_000, 500_000, 10_000));
+        assert!(!should_reset_spin_misses(60_000, 700_000, 500_000, 10_000));
 
         // 7. Netpoller `on_wake` timestamp prevents post-epoll TCP delivery work (e.g. 500 us)
         //    from falsely triggering `OversubscriptionBackoff` on an uncontended host, and

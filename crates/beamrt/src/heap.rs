@@ -5335,6 +5335,7 @@ mod tests {
         // 2,584-word blocks (24 KiB page-rounded) pack ~42 per 1 MiB carrier rather than
         // creating one mmap VMA per block (which would hit vm.max_map_count).
         // Isolate from concurrent tests sharing `memory::binary_carriers()`.
+        assert!(is_carrier_class(2584));
         let carriers = crate::carrier::Carriers::new(memory::MmapSource::system(), 2);
         let (carriers_before, _, _) = carriers.census();
         assert_eq!(carriers_before, 0);
@@ -5381,8 +5382,8 @@ mod tests {
             unsafe { free_to_carrier_in::<false>(&carriers, ptr, 2584) };
         }
         let (carriers_after, _, _) = carriers.census();
-        assert!(
-            carriers_after <= 4,
+        assert_eq!(
+            carriers_after, 0,
             "medium carrier blocks leaked: before={carriers_before}, after={carriers_after}"
         );
         // Smoke-check the production BlockAllocation::new(2584) routing as well.
