@@ -8,17 +8,16 @@ import BeamcProofs.Top.NativeFinish
 /-!
 # The certified runtime callees (G4-try)
 
-`certifiedRtName_nine`: a certified runtime callee (`CertifiedRtName`, E1, CERT-RT-RELOCS) is the symbol of `Yield`,
-`GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`, `BifCmp`, `MakeFun` or `Send`, the admitted rows of
-`RT_ENTRIES`. So a `CallRt` of a program the certified validator accepts is one of the admitted rows'
-(`CutRtOps.rt_op_of_layout`).
+`certifiedRtName_eleven`: a certified runtime callee (`CertifiedRtName`, E1, CERT-RT-RELOCS) is the symbol of `Yield`,
+`GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`, `BifCmp`, `MakeFun`, `BifAdd`, `BifSub` or `Send`, the admitted rows of `RT_ENTRIES`. So a `CallRt`
+of a program the certified validator accepts is one of the admitted rows' (`CutRtOps.rt_op_of_layout`).
 
 `certified_noPeek`: in an instance of a certified x86-64 run, no call site's callee is `CallRt RecvPeek`, the only row that
 may return to compiled code with a fetched exit pending (`SCOPE-LANDING-PENDING`). A program fact, not a fact of the machine
 model: the encoder lowers `CallRt RecvPeek` to a call relocated against `beamrt_recv_peek_thunk` (E4
 `layout_rtCall_certified`); the certified validator refuses a relocation that names neither a defined symbol nor a certified
 runtime callee (`verify_certified_relocs`) and a defined symbol named like a runtime thunk (`verify_certified_noThunkNames`),
-and `beamrt_recv_peek_thunk` is not the symbol of an admitted row (`certifiedRtName_nine`). `certified_noWait`: the same of
+and `beamrt_recv_peek_thunk` is not the symbol of an admitted row (`certifiedRtName_eleven`). `certified_noWait`: the same of
 `CallRt RecvWait`, whose poll is a look (`Runtime.look`) as `RecvPeek`'s is.
 -/
 
@@ -35,15 +34,16 @@ open BeamcProofs.Ssa (bind_eq_ok)
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
 /-- **The certified runtime callees are exactly Yield, GcAlloc, Raise, CallBifDirect,
-ApplyMfaPacked, GrowStack, BifCmp, MakeFun and Send** (Fable P2 on #1652; GrowStack since STACK-EXIT closed, GcAlloc
-since GCALLOC-NOT-INSTANTIATED closed): the admitted rows of the extracted `RT_ENTRIES`, fixed here in a
+ApplyMfaPacked, GrowStack, BifCmp, MakeFun, BifAdd, BifSub and Send** (Fable P2 on #1652; GrowStack since STACK-EXIT closed, GcAlloc since
+GCALLOC-NOT-INSTANTIATED closed): the admitted rows of the extracted `RT_ENTRIES`, fixed here in a
 hand-written statement, so a PR that admits another thunk changes this theorem (and so a Lean
 statement), not only a Rust bit. -/
-theorem certifiedRtName_nine {nm : Str} (h : CertifiedRtName nm) :
+theorem certifiedRtName_eleven {nm : Str} (h : CertifiedRtName nm) :
     ∃ nt ∈ [abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.GcAlloc,
         abi_names.native_thunk.NativeThunk.Raise, abi_names.native_thunk.NativeThunk.CallBifDirect,
         abi_names.native_thunk.NativeThunk.ApplyMfaPacked, abi_names.native_thunk.NativeThunk.GrowStack,
         abi_names.native_thunk.NativeThunk.BifCmp, abi_names.native_thunk.NativeThunk.MakeFun,
+        abi_names.native_thunk.NativeThunk.BifAdd, abi_names.native_thunk.NativeThunk.BifSub,
         abi_names.native_thunk.NativeThunk.Send],
       ∃ (id : Std.U32) (symbol : Str), abi_names.native_thunk.NativeThunk.func_id nt = ok id ∧
         abi_names.native_thunk.NativeThunk.func_symbol id = ok (some symbol) ∧
@@ -184,10 +184,10 @@ set_option maxHeartbeats 3000000 in
 /-- `beamrt_recv_peek_thunk` is no certified runtime callee's symbol. -/
 theorem recvPeek_not_certified {nm : Str} (h : nm.val = recvPeekBytes) : ¬ CertifiedRtName nm := by
   intro cert
-  obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_nine cert
+  obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_eleven cert
   rw [h] at hval
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid
@@ -253,10 +253,10 @@ set_option maxHeartbeats 3000000 in
 /-- `beamrt_recv_wait_thunk` is no certified runtime callee's symbol. -/
 theorem recvWait_not_certified {nm : Str} (h : nm.val = recvWaitBytes) : ¬ CertifiedRtName nm := by
   intro cert
-  obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_nine cert
+  obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_eleven cert
   rw [h] at hval
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid

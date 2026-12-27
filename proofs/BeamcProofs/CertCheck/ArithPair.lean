@@ -218,10 +218,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     have := fF.2.1; omega
   have nova : a.overflow = false := fF.1.2.2.1
   obtain ⟨_, _, _, _, -, hk'⟩ := key_arithRow hkey ia'
-  obtain rfl : a = a3 := by
-    cases hbind with
-    | results _ _ e => exact e
-    | send h => rcases hk' with ⟨h', -⟩ | ⟨h', -⟩ <;> rw [h'] at h <;> cases h
+  obtain rfl : a = a3 := hbind.arena
   have Fe : Fr a3p a := BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc
   have Fc : Fr a2 a := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans Fe
   have bd2 : (absArena a2).length < BeamcProofs.SsaSym.NONE :=

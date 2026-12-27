@@ -177,15 +177,16 @@ end Producer
 
 /-! ## The `.rtcall` step -/
 
-/-- **The runtime entry called at a `.rtcall` step, if neither `Yield` nor `GcAlloc`, is `MakeFun`, `Send` or
-`ApplyMfa`**, in a
-program whose `CallRt`s are `Yield`, `GcAlloc`, `Raise`, `GrowStack`, `BifCmp`, `MakeFun`, `Send` and `ApplyMfa`. -/
+/-- **The runtime entry called at a `.rtcall` step, if neither `Yield`, `GcAlloc`, `BifAdd`, nor `BifSub`, is `MakeFun`,
+`Send` or `ApplyMfa`**, in a program whose `CallRt`s are `Yield`, `GcAlloc`, `Raise`, `GrowStack`, `BifCmp`, `MakeFun`,
+`BifAdd`, `BifSub`, `Send` and `ApplyMfa`. -/
 theorem rt_barrier {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     {σt : BeamcProofs.Sim.MachEv.State World} {ci : Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState}
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (A : RtAt P g pin σt ci y cl)
+    (na : BeamcProofs.RouteB.Checker.CallResume.NotArith cl)
     (ops : ∀ f pc s sp, (P.X g).prog.opAt f pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .Send ∨ s = .ApplyMfa)
+        s = .BifAdd ∨ s = .BifSub ∨ s = .Send ∨ s = .ApplyMfa)
     {sym : beamc_core.mach.RtSym} {n : U32} (hop : cl.op = .CallRt sym n) (hY : sym ≠ .Yield)
     (hG : sym ≠ .GcAlloc) : sym = .MakeFun ∨ sym = .Send ∨ sym = .ApplyMfa := by
   obtain ⟨hs, a, b, imm, args, roots, ha, hk, -, nb⟩ := A.bar
@@ -195,7 +196,7 @@ theorem rt_barrier {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin
     exact hop ▸ cl.atOp
   have eq := cl.eq
   rw [hop] at eq
-  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact absurd rfl hY
   · exact absurd rfl hG
   · exfalso
@@ -234,6 +235,8 @@ theorem rt_barrier {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin
     injection hk' with e
     exact nb e
   · exact .inl rfl
+  · exact absurd rfl (na .BifAdd n hop).1
+  · exact absurd rfl (na .BifSub n hop).2
   · exact .inr (.inl rfl)
   · exact .inr (.inr rfl)
 
@@ -303,7 +306,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     (U : ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (n : Nat), P.prog.funcs[g]? = some ops → 0 < n → n ≤ ops.length + 3 → n ∈ P.ulens)
     (ops : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .Send ∨ s = .ApplyMfa) :
+        s = .BifAdd ∨ s = .BifSub ∨ s = .Send ∨ s = .ApplyMfa) :
     StepsOwe (selfRun τ) row := by
   have S0 : ProgStat P abiReal row sigs := S P.cm P.ma P.pw
   have S1 : ProgStat (selfProg τ) abiReal row sigs := S _ _ _
@@ -425,14 +428,14 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
             (CF g hg).2 (regs g hg) U
             (epochOpens_self R0 τ) (retsOpen_self τ) init0 here1 callers hop trav ep hI hp hx hl hk arm
             stack A hna he ra
-        out := fun hk ci y cl σ1 tr1 A _ he ra run _ stop pk => by
+        out := fun hk ci y cl σ1 tr1 A hna he ra run _ stop pk => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1
             by_contra h
             exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
           rcases A.op with ⟨f, n, e⟩ | ⟨sym, n, e, h1, h2⟩
           swap
-          · rcases RtOps.rt_barrier (S1.fn g hg).table A (fun f pc s sp h => by
+          · rcases RtOps.rt_barrier (S1.fn g hg).table A hna (fun f pc s sp h => by
               rw [(S1.shared g hg).2.1] at h
               exact ops f pc s sp h) e h1 h2 with rfl | rfl | rfl
             rotate_left
@@ -533,17 +536,18 @@ theorem current_grow {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {ci : Us
       cases h
 
 /-- **GUARD-PRE at the runtime entries** (`GuardPreRun.RtPre`) of a program whose `CallRt`s are `Yield`, `GcAlloc`,
-`Raise`, `GrowStack`, `BifCmp`, `MakeFun`, `Send` and `ApplyMfa`: `BifCmp`'s operands are terms (`CmpOperandsRun.rtPre_bifCmp`),
-`MakeFun`'s arguments name a closure of the image over captures that are values (`MakeFunPreRun.rtPre_makeFun`),
-`Send`'s are terms (`SendPreRun.rtPre_send`), `ApplyMfa`'s are terms (`ApplyMfaPreRun.rtPre_applyMfa`), a followed run is
-at no `CallRt GrowStack`, and the other three rows have no condition. -/
+`Raise`, `GrowStack`, `BifCmp`, `MakeFun`, `BifAdd`, `BifSub`, `Send` and `ApplyMfa`: `BifCmp`'s operands are terms
+(`CmpOperandsRun.rtPre_bifCmp`), `BifAdd` / `BifSub`'s are terms (`RtOutArith.rtPre_arith`), `MakeFun`'s arguments name
+a closure of the image over captures that are values (`MakeFunPreRun.rtPre_makeFun`), `Send`'s are terms
+(`SendPreRun.rtPre_send`), `ApplyMfa`'s are terms (`ApplyMfaPreRun.rtPre_applyMfa`), a followed run is at no
+`CallRt GrowStack`, and the other three rows have no condition. -/
 theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ0 : State World} {cert : MachRel.Cert}
     {row : BeamcProofs.Sim.MachEv.AbiRow} {sigs : Sigs} (b : Boot P abiReal cert s0 σ0)
     (S : ProgStat P abiReal row sigs) (x86 : P.arch = BeamcProofs.Sim.MachEv.Arch.x86)
     (MF : RtOutMakeFun.MakeFunOk P abiReal) (ML : MakeFunPreRun.MakeFunLinked P)
     (ops : ∀ f pc s sp, P.prog.opAt f pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .Send ∨ s = .ApplyMfa) :
+        s = .BifAdd ∨ s = .BifSub ∨ s = .Send ∨ s = .ApplyMfa) :
     RtPre P σ0 s0 := by
   intro τ n hin run so H sym nY nG nR _ _ hc
   obtain ⟨k, hop⟩ : ∃ k, P.prog.opAt (τ.st n).func (τ.st n).m.pc = some (.CallRt sym k) := by
@@ -559,7 +563,7 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
       | none => rw [ht] at h; cases h
       | some t => rw [ht] at h; cases h
     · cases h
-  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact absurd rfl nY
   · exact absurd rfl nG
   · exact absurd rfl nR
@@ -567,6 +571,10 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
   · exact CmpOperandsRun.rtPre_bifCmp b S x86 hin run so H hc
   swap
   · exact MakeFunPreRun.rtPre_makeFun b S x86 MF ML hin run so H hc
+  swap
+  · exact RtOutArith.rtPre_arith b S x86 (.inl rfl) hin run so H hc
+  swap
+  · exact RtOutArith.rtPre_arith b S x86 (.inr rfl) hin run so H hc
   swap
   · exact SendPreRun.rtPre_send b S x86 hin run so H hc
   swap
