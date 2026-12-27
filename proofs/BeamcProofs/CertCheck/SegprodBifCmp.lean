@@ -491,7 +491,7 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     · have hrc := one_op_callRt_row' hr h
       obtain ⟨_nt, r, -, hrow, -, -, -, -, hres⟩ :=
         BeamcProofs.RouteB.E2.rt_row_call_ok hrc
-      rcases hres with ⟨_, _, -, -, ⟨hf, -, -, _, _, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
+      rcases hres with ⟨_, _, -, -, -, ⟨hf, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
         ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨hf, -, ha⟩
       · exact absurd (bar_op_eq ho).symm (rt_row_step_ne hrow (.inl hf))
       · rcases hq with ⟨-, -, hq⟩ | ⟨-, -, hq⟩ | ⟨-, _, hq | hq⟩
