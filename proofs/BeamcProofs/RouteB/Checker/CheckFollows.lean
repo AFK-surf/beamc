@@ -152,14 +152,14 @@ theorem excFolds_inv {pos : Usize} {k : U64} (h : mach_verify.segprod.exc_folds 
   rw [hbt] at hb
   obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl1, e1⟩ := vidx_ok _ _ _ hmo1
-  obtain ⟨t, ht, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
+  obtain ⟨t, ht, h'⟩ := (bind_eq_ok _ _ _).mp h
+  split at h'
   swap
-  · cases Result.ok_injective h
+  · cases Result.ok_injective h'
   rename_i hne
   obtain ⟨imm, rfl, him⟩ := isCmp_inv hb
   obtain rfl := eqTarget_inv ht (by simpa using hne)
-  exact ⟨t, imm, by rw [← vi2, List.getElem?_eq_getElem hl, e], him, by rw [← vi, List.getElem?_eq_getElem hl1, e1], h⟩
+  exact ⟨t, imm, by rw [← vi2, List.getElem?_eq_getElem hl, e], him, by rw [← vi, List.getElem?_eq_getElem hl1, e1], h'⟩
 
 end Check
 
