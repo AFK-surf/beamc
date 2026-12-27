@@ -624,7 +624,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         simp at hvx
     -- one destination, one result
     obtain ⟨r0, hr0⟩ : ∃ r0, rr.val = [r0] :=
-      List.length_eq_one_iff.mp (by have := List.length_pos_of_mem hrm; omega)
+      List.length_eq_one_iff.mp (by have := List.length_pos_of_mem hrm; have := d2 retI.one; omega)
     obtain rfl : r = r0 := by rw [hr0] at hrm; exact List.mem_singleton.mp hrm
     cases hbind with
     | send hins' _ _ _ _ _ => exact sendW ⟨_, _, _, _, hins'⟩ _ r hbar' hr0 hp
