@@ -405,7 +405,15 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
           · show CutUnwind.PropCode P.arch P.prog (τ.st k.1).func ops pcs
             rw [hf]
             exact h3
-        out := fun hk ci y cl σ1 tr1 A he ra run _ stop pk => by
+        arith := fun _ _ _ cl _ hna _ _ => by
+          exfalso
+          apply hna
+          intro s n hopc
+          have hopP : P.prog.opAt g cl.pos.val = some (.CallRt s n) := by
+            simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
+            exact hopc ▸ cl.atOp
+          rcases ops g cl.pos.val s n hopP with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩
+        out := fun hk ci y cl σ1 tr1 A _ he ra run _ stop pk => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1
             by_contra h
