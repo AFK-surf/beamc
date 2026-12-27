@@ -150,7 +150,9 @@ theorem start_at (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
   have pfB := pendFree_stop R0 hi coh.1 pf
   rw [same] at coh
   exact arith_start R0 gcG hA ht hpc hsg (S.fwd _ hsg) ct hi hte ia coh zin mvi al src fa fa2
-    (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 pfB nnv S.lk S.lf S.stat hreg al8 hres nn words rep hs
+    (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 pfB nnv S.lk S.lf S.stat
+    (fun h => hreg (by simpa [BeamcCore.Opt.ssa_sym.sym.NONE, BeamcCore.CertCheck.ssa_sym.sym.NONE] using h))
+    al8 hres nn words rep hs
 
 end At
 
