@@ -5448,18 +5448,16 @@ mod path_check {
                 | crate::ssa::PrimOp::MapPutAssoc
                 | crate::ssa::PrimOp::MapPutExact
         );
-        if !is_map {
-            return true;
-        }
-        let mut i = 0;
-        while i < args.len() {
-            let idx = args[i].0 as usize;
-            if idx >= f.val_types.len() || f.val_types[idx] != crate::ssa::ValType::Term {
-                return false;
+        let mut ok = true;
+        if is_map {
+            let mut i = 0;
+            while ok && i < args.len() {
+                let idx = args[i].0 as usize;
+                ok = idx < f.val_types.len() && f.val_types[idx] == crate::ssa::ValType::Term;
+                i += 1;
             }
-            i += 1;
         }
-        true
+        ok
     }
 
     /// Is `op` an admitted primitive that defines as many values as `dsts` names (and checks map arity)?
