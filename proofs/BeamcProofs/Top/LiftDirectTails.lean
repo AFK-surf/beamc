@@ -35,6 +35,7 @@ import BeamcProofs.Top.LiftHopSharedFacts
 import BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 import BeamcProofs.Top.LiftLocalCallee
 import BeamcProofs.Top.LiftHopF0CallArity
+import BeamcProofs.Sim.BeamToSsa.LiftNarrowRows
 import Batteries.Tactic.OpenPrivate
 
 namespace BeamcProofs.Top.LiftHopGeneric
@@ -269,7 +270,7 @@ theorem rows_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.
     ⟨⟨BitVec.ofNat _ i⟩, by
       simp only [UScalar.val]; rw [BitVec.toNat_ofNat]
       exact Nat.mod_eq_of_lt (by have := core.functions.property; have := (List.getElem?_eq_some_iff.mp atI).1; scalar_tac)⟩
-  obtain ⟨_, _, run, _⟩ :=
+  obtain ⟨lits, _, run, _⟩ :=
     (LiftProgram.lift_program_functions_rows lifted).2 index f (by rw [indexVal]; exact atI)
   obtain ⟨infoF, _, mcF, infoFAt, _, mcFAt, _, fMod, _⟩ := LiftFunction.lift_function_metadata run
   obtain ⟨modules, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
@@ -333,5 +334,86 @@ theorem directCallsLinked_of_real {core : BeamcCore.Opt.ssa.SsaProgram} (real : 
     (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
     DirectCallsLinked core :=
   directCallsLinked_of_lift real.lifts real.prepares real.decoded narrow
+
+/-- Handler-tolerant `rows_of_lift`: uses `LiftNarrowRows.lift_function_direct`, with no
+`admitted_not_push` / `admitted_not_handler` / `f0Function_of_ranges` premise. -/
+private theorem rows_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
+      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ()))
+    {f : BeamcCore.Opt.ssa.SsaFunction} (member : f ∈ core.functions.val) :
+    ∀ blk ∈ f.blocks.val,
+      (∀ ins ∈ blk.instrs.val,
+        LiftNarrowCall.DirectRow
+          (fun c n => ImportedDirect beam plan c n ∨ LocalDirect core f.mod_atom.val c n)
+          (fun _ _ => True) ins) ∧
+      LiftNarrowCall.DirectTerm
+        (fun c n => ImportedDirect beam plan c n ∨ LocalDirect core f.mod_atom.val c n) blk.term := by
+  obtain ⟨i, atI⟩ := List.getElem?_of_mem member
+  obtain ⟨plan', prepared, _, lifted, _⟩ := LiftProgram.lift_program_tables lifts
+  obtain rfl : plan = plan' := by
+    have h := prepares.symm.trans prepared
+    exact Std.core.result.Result.Ok.inj (Result.ok_injective h)
+  obtain ⟨index, indexVal⟩ : ∃ index : Usize, index.val = i :=
+    ⟨⟨BitVec.ofNat _ i⟩, by
+      simp only [UScalar.val]; rw [BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by have := core.functions.property; have := (List.getElem?_eq_some_iff.mp atI).1; scalar_tac)⟩
+  obtain ⟨lits, _, run, _⟩ :=
+    (LiftProgram.lift_program_functions_rows lifted).2 index f (by rw [indexVal]; exact atI)
+  obtain ⟨infoF, _, mcF, infoFAt, _, mcFAt, _, fMod, _⟩ := LiftFunction.lift_function_metadata run
+  obtain ⟨modules, _, _, _⟩ := Narrow.check_narrow_ok narrow
+  exact LiftNarrowRows.lift_function_direct
+    (direct := fun c n => ImportedDirect beam plan c n ∨ LocalDirect core f.mod_atom.val c n)
+    (made := fun _ _ => True)
+    (fun info m mc atInfo atModule atMc => by
+      rw [infoFAt] at atInfo
+      obtain rfl := Option.some.inj atInfo
+      rw [mcFAt] at atMc
+      obtain rfl := Option.some.inj atMc
+      rw [fMod]
+      have cd := callsDirect_of_narrow lifts prepares decoded narrow atModule mcFAt infoF.module.hBounds
+        (input := ⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mcF, alloc.vec.Vec.deref lits⟩) rfl rfl
+      refine ⟨cd.1, cd.2.1, fun ins insMem op => ⟨fun x at2 => ?_, by intros; trivial⟩⟩
+      have mMem := List.mem_of_getElem? atModule
+      obtain ⟨_, _, l, hshape, _⟩ :=
+        (Narrow.narrow_instr_true ((modules m mMem).1 ins insMem)).makeFun op
+      rw [hshape] at at2
+      simp at at2
+      exact ⟨l, at2.symm⟩)
+    run
+
+/-- Handler-tolerant **`DirectTailsLinked`** (no `admitted_not_push` / `admitted_not_handler`). -/
+theorem directTailsLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
+      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
+    DirectTailsLinked core := by
+  intro f member b bMember c args term
+  have out := (rows_of_lift_narrow lifts prepares decoded narrow member b bMember).2
+  rw [term] at out
+  simp only [LiftNarrowCall.DirectTerm] at out
+  exact directTailOk_of_direct lifts prepares decoded narrow out
+
+/-- Handler-tolerant **`DirectCallsLinked`** (no `admitted_not_push` / `admitted_not_handler`). -/
+theorem directCallsLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
+      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
+    DirectCallsLinked core := by
+  intro f member b bMember dsts c args inside
+  have emit := (rows_of_lift_narrow lifts prepares decoded narrow member b bMember).1 _ inside
+  simp only [LiftNarrowCall.DirectRow] at emit
+  refine ⟨directTailOk_of_direct lifts prepares decoded narrow emit.2, fun g pc callee => ?_⟩
+  rw [(LiftReachableFrames.BoxedFunctions.of_program lifts c g (linked_row callee)).2]
+  rfl
 
 end BeamcProofs.Top.LiftHopGeneric
