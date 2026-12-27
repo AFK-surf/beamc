@@ -246,7 +246,8 @@ theorem cohAtP_collect_keepPend {P : WEnv → Prop} (hP : FrameStable P) {R R' :
       refine ⟨lt_of_lt_of_le hl pre.length_le, ?_⟩
       show ρx (wArena ar') 0 E0 ρ φ fv φ x = w
       rw [ρx_new wf (Nat.zero_le _), BeamcProofs.CertCheck.SegStep.wArena_plain hj' (by simp [decodeLeaf])]
-      exact hw
+      show fv x = w
+      rw [pendKeep x hpx, hw]
   · rw [if_neg hpx] at hx; cases hx
 
 /-- `cohAtP_collect` at `True`. -/
