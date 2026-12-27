@@ -53,6 +53,7 @@ fn clear_mailbox(p: &mut Process) {
     while p.mbox.peek().is_some() {
         p.mbox.remove();
     }
+    p.mbox.reset();
 }
 
 /// An ETS table, a persistent term, a dictionary and two more processes: something to lose.
@@ -676,7 +677,7 @@ fn receiving_does_nothing_else() {
             for timer in [false, true] {
                 clear_mailbox(p);
                 if timer {
-                    scheduler::recv_wait_body(p, 600_000, true);
+                    scheduler::recv_wait_body(p, 600_000);
                     assert!(p.recv_timer.is_some());
                     clear_mailbox(p);
                 }
@@ -742,7 +743,7 @@ fn receiving_does_nothing_else() {
         // Going on to the next message leaves the timer to end the wait it was set for.
         clear_mailbox(p);
         let wait = beamrt_recv_wait_thunk as *const ();
-        scheduler::recv_wait_body(p, 60, true);
+        scheduler::recv_wait_body(p, 60);
         clear_mailbox(p);
         p.mbox.push(OwnedTerm::immediate(Eterm::small(1)), false);
         p.mbox.peek();
@@ -753,11 +754,11 @@ fn receiving_does_nothing_else() {
         // The next wait runs its own time, not what was left of the old one.
         clear_mailbox(p);
         p.mbox.push(OwnedTerm::immediate(Eterm::small(1)), false);
-        scheduler::recv_wait_body(p, 20, true);
+        scheduler::recv_wait_body(p, 20);
         p.mbox.peek();
         call(p, beamrt_recv_remove_thunk as *const (), [0; 3]);
         let start = std::time::Instant::now();
-        assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(150).0, 1, 0]), 1);
+        assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(150).0, 0, 0]), 1);
         assert!(start.elapsed().as_millis() >= 150, "{:?}", start.elapsed());
     });
 }
@@ -1272,7 +1273,7 @@ fn builtins_answer_through_the_thunks() {
         let far = crate::term::make_ext_pid(p, crate::atom!("far@host"), 1, 0, 1);
         let two = heap::make_list(p, &[Eterm::small(1), object]);
         let (bytes, byte_list) = (heap::make_binary(p, &[1, 2]), heap::make_list(p, &[1, 2].map(Eterm::small)));
-        let cases: [Case; 70] = [
+        let cases: [Case; 73] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1345,6 +1346,9 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "binary_to_list", vec![Eterm::OK], Err((error, "badarg"))),
             ("erlang", "list_to_binary", vec![byte_list], Ok("<<1,2>>")),
             ("erlang", "list_to_binary", vec![two], Err((error, "badarg"))),
+            ("erlang", "hd", vec![heap::make_list(p, &[Eterm::small(6)])], Ok("6")),
+            ("erlang", "hd", vec![Eterm::NIL], Err((error, "badarg"))),
+            ("erlang", "self", vec![], Ok("the caller")),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1389,7 +1393,12 @@ fn builtins_answer_through_the_thunks() {
                 Ok(expected) => {
                     assert_eq!(status, exports::xret_addr() as u64, "{name}");
                     for (answer, exception) in direct.into_iter().chain([applied]) {
-                        assert!(if expected == "_" { answer.is_small() } else { show(answer) == expected }, "{name}: {}", show(answer));
+                        let as_expected = match expected {
+                            "_" => answer.is_small(),
+                            "the caller" => answer == p.pid(),
+                            _ => show(answer) == expected,
+                        };
+                        assert!(as_expected, "{name}: {}", show(answer));
                         assert_eq!(exception.0, abi::EXC_NONE);
                     }
                 }
@@ -1960,7 +1969,7 @@ fn a_timer_is_never_early() {
             spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 >= 800_000);
             let start = std::time::Instant::now();
             if kind == 0 {
-                scheduler::recv_wait_body(p, ms.into(), true);
+                scheduler::recv_wait_body(p, ms.into());
             } else {
                 scheduler::send_after(ms.into(), p.pid(), OwnedTerm::immediate(Eterm::OK));
             }
@@ -1978,9 +1987,11 @@ fn a_timer_is_never_early() {
             }
             // Over in the end, and gone before the next.
             if kind == 0 {
-                assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(ms.into()).0, 1, 0]), 1);
+                assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(ms.into()).0, 0, 0]), 1);
             } else {
-                assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(600_000).0, 0, 0]), 0);
+                if p.mbox.peek().is_none() {
+                    assert_eq!(call(p, beamrt_recv_wait_thunk as *const (), [Eterm::small(600_000).0, 0, 0]), 0);
+                }
                 assert_eq!(p.mbox.peek(), Some(Eterm::OK));
                 call(p, beamrt_recv_remove_thunk as *const (), [0; 3]);
             }
@@ -1997,7 +2008,7 @@ fn a_timer_is_never_early() {
             // Suspended early in a millisecond: what has been waited and what is left are all of the time.
             spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 >= 800_000);
             let start = std::time::Instant::now();
-            scheduler::recv_wait_body(p, 50, true);
+            scheduler::recv_wait_body(p, 50);
             spin(&|| scheduler::runtime().start.elapsed().subsec_nanos() % 1_000_000 < 300_000);
             scheduler::pause_recv_timer(p);
             let left = std::time::Duration::from_millis(p.paused_recv_ms.take().unwrap());
@@ -2010,42 +2021,64 @@ fn a_timer_is_never_early() {
     });
 }
 
-/// A wait whose time is over looks for messages first: one the `receive` has not looked at is looked at,
-/// and only when there is none is the wait over, with the scan back at the start. A `receive` without
-/// clauses has no use for messages. (OTP 29.1.2 takes the timeout: `docs/OTP29_CONFORMANCE.md`, A message
-/// after a timeout.)
+/// A timer that is over ends the wait, also when a message has come since it began (OTP 29.1.2): the message
+/// is there for the next receive. Only the poll a wait begins with suspends all the same, once, so messages
+/// that keep coming do not keep a wait from ending.
 #[test]
-fn a_message_goes_before_a_timer_that_is_over() {
-    in_a_process_alone("rt_calls::tests::a_message_goes_before_a_timer_that_is_over", |p| {
+fn a_timer_that_is_over_goes_before_a_message() {
+    in_a_process_alone("rt_calls::tests::a_timer_that_is_over_goes_before_a_message", |p| {
         furnish(p);
         let wait = beamrt_recv_wait_thunk as *const ();
-        let over = |p: &mut Process, ignore_msgs| {
+        let send = |p: &Process, i| scheduler::send(None, p.pid(), Eterm::small(i), false).ok().unwrap();
+        for scanned in [false, true] {
             clear_mailbox(p);
-            scheduler::recv_wait_body(p, 1, ignore_msgs);
+            if scanned {
+                assert_eq!(p.mbox.peek(), None);
+            }
+            scheduler::recv_wait_body(p, 1);
             let timer = p.recv_timer.unwrap();
             while p.shared().timed_out.load(Ordering::SeqCst) != timer {
                 call(p, beamrt_yield_thunk as *const (), [0; 3]);
             }
-        };
-        let arrive = |p: &mut Process| scheduler::send(None, p.pid(), Eterm::small(7), false).ok().unwrap();
-        let look = |p: &mut Process, ignore_msgs, changed: &[&str]| {
-            let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(1).0, ignore_msgs, 0]));
-            assert_eq!((seen.events.as_slice(), seen.changed.as_slice()), (&[][..], changed));
-            answer
-        };
-        let ended = &["mailbox_scan", "recv_timer", "wait_generation"];
-        over(p, false);
-        arrive(p);
-        assert_eq!(look(p, 0, &["mailbox", "signals"]), 0);
-        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
-        p.mbox.advance();
-        assert_eq!(look(p, 0, ended), 1);
-        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
-        over(p, true);
-        arrive(p);
-        let taken = &["mailbox", "recv_timer", "signals", "wait_generation"];
-        assert_eq!(look(p, 1, taken), 1);
-        assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+            send(p, 7);
+            let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(1).0, 0, 0]));
+            assert_eq!((answer, seen.events), (1, vec![]));
+            assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "recv_timer", "signals", "wait_generation"]);
+            assert_eq!(p.mbox.peek(), Some(Eterm::small(7)));
+        }
+        // A wait that a message ended before its time: the next has the same timer. It is over when that wait
+        // begins, which suspends once, and a message comes meanwhile.
+        clear_mailbox(p);
+        scheduler::recv_wait_body(p, 1);
+        send(p, 8);
+        assert_eq!(scheduler::recv_wait_body(p, 1), 1);
+        let timer = p.recv_timer.unwrap();
+        while p.shared().timed_out.load(Ordering::SeqCst) != timer {
+            call(p, beamrt_yield_thunk as *const (), [0; 3]);
+        }
+        assert_eq!(scheduler::recv_wait_body(p, 1), BLOCK);
+        send(p, 9);
+        assert_eq!(scheduler::recv_wait_body(p, 1), 0);
+        assert_eq!(p.mbox.terms().collect::<Vec<_>>(), [8, 9].map(Eterm::small));
+    });
+}
+
+/// The same where a request to suspend stopped the timer with no time left: the new wait suspends once, and
+/// then its time is up. A wait that does not begin with the poll is over at once.
+#[test]
+fn a_new_wait_with_no_time_left_suspends_once() {
+    in_a_process_alone("rt_calls::tests::a_new_wait_with_no_time_left_suspends_once", |p| {
+        furnish(p);
+        let wait = beamrt_recv_wait_thunk as *const ();
+        clear_mailbox(p);
+        p.paused_recv_ms = Some(0);
+        let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(600_000).0, 0, 0]));
+        assert_eq!((answer, seen.events.as_slice()), (1, &[Event::SwitchedOut(crate::process::Y_WAIT)][..]));
+        assert_eq!(p.paused_recv_ms, None);
+        assert_eq!(p.mbox.peek(), None);
+        p.paused_recv_ms = Some(0);
+        let (answer, seen) = observe_naming(p, |p| call(p, wait, [Eterm::small(600_000).0, 0, 0]));
+        assert_eq!((answer, seen.events.as_slice()), (1, &[][..]));
     });
 }
 
@@ -2058,32 +2091,41 @@ fn looking_and_waiting_do_nothing_else() {
         furnish(p);
         let (peek, wait) = (beamrt_recv_peek_thunk as *const (), beamrt_recv_wait_thunk as *const ());
         let none = abi::TERM_THE_NON_VALUE;
-        assert_eq!(quiet(p, "RecvPeek", peek, [0; 3], &[], &[]), none);
-        for (timeout, ignore) in [(0, 0), (0, 1)] {
-            assert_eq!(quiet(p, "RecvWait", wait, [Eterm::small(timeout).0, ignore, 0], &[], &[]), 1);
-        }
+        let (long, short, zero) = ([Eterm::small(600_000).0, 0, 0], [Eterm::small(30).0, 0, 0], [Eterm::small(0).0, 0, 0]);
         let waited = [Event::SwitchedOut(crate::process::Y_WAIT)];
-        for ignore in [0, 1] {
-            let args = [Eterm::small(30).0, ignore, 0];
-            assert_eq!(quiet(p, "RecvWait", wait, args, &waited, &["wait_generation"]), 1);
-        }
+        // A look that finds nothing is remembered, until the wait that follows it ends.
+        assert_eq!(quiet(p, "RecvPeek", peek, [0; 3], &[], &["mailbox_scan"]), none);
+        assert_eq!(quiet(p, "RecvPeek", peek, [0; 3], &[], &[]), none);
+        assert_eq!(quiet(p, "RecvWait", wait, zero, &[], &["mailbox_scan"]), 1);
+        assert_eq!(quiet(p, "RecvWait", wait, zero, &[], &[]), 1);
+        assert_eq!(quiet(p, "RecvWait", wait, short, &waited, &["wait_generation"]), 1);
+        assert_eq!(quiet(p, "RecvPeek", peek, [0; 3], &[], &["mailbox_scan"]), none);
+        assert_eq!(quiet(p, "RecvWait", wait, short, &waited, &["mailbox_scan", "wait_generation"]), 1);
         for priority in [false, true] {
             clear_mailbox(p);
             for i in [1, 2] {
                 p.mbox.push(OwnedTerm::immediate(Eterm::small(i)), priority);
             }
-            // A message not looked at ends a wait before it starts, one that has been does not.
-            let (long, short) = ([Eterm::small(600_000).0, 0, 0], [Eterm::small(30).0, 0, 0]);
-            assert_eq!(quiet(p, "RecvWait", wait, long, &[], &[]), 0);
+            // Messages that are there when a wait begins do not end it, looked at or not.
+            assert_eq!(quiet(p, "RecvWait", wait, short, &waited, &["wait_generation"]), 1);
             for i in [1, 2] {
                 assert_eq!(quiet(p, "RecvPeek", peek, [0; 3], &[], &["mailbox_scan"]), Eterm::small(i).0);
                 assert_eq!(quiet(p, "RecvPeek", peek, [0; 3], &[], &[]), Eterm::small(i).0);
                 p.mbox.advance();
             }
-            assert_eq!(quiet(p, "RecvPeek", peek, [0; 3], &[], &[]), none);
+            assert_eq!(quiet(p, "RecvPeek", peek, [0; 3], &[], &["mailbox_scan"]), none);
             // The scan starts over when the time is up.
             assert_eq!(quiet(p, "RecvWait", wait, short, &waited, &["mailbox_scan", "wait_generation"]), 1);
             assert_eq!(p.mbox.peek(), Some(Eterm::small(1)));
+            // One in the queue that came after a look found nothing ends the wait before it starts, once.
+            p.mbox.advance();
+            p.mbox.advance();
+            while p.mbox.peek().is_some() {
+                p.mbox.advance();
+            }
+            p.mbox.push(OwnedTerm::immediate(Eterm::small(3)), priority);
+            assert_eq!(quiet(p, "RecvWait", wait, long, &[], &["mailbox_scan"]), 0);
+            assert_eq!(quiet(p, "RecvWait", wait, short, &waited, &["mailbox_scan", "wait_generation"]), 1);
         }
     });
 }
@@ -2107,23 +2149,24 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
         let (found, seen) = look(p, peek, [0; 3]);
         assert_eq!((found, seen.events, seen.changed), (Eterm::small(1).0, vec![], vec![]));
         p.mbox.advance();
-        for ignore in [0, 1] {
-            // Either ends a wait that listens before it starts, and neither one that does not.
-            let (answer, seen) = look(p, wait, [Eterm::small(30).0, ignore, 0]);
-            let taken: &[&str] = if ignore == 0 { &["mailbox", "signals"] } else { &["mailbox", "mailbox_scan", "signals", "wait_generation"] };
-            let waited = [Event::SwitchedOut(crate::process::Y_WAIT)];
-            assert_eq!(answer, ignore);
-            assert_eq!(seen.events, waited[..ignore as usize]);
-            assert_eq!(seen.changed, taken);
-            arrive(p, 3);
-        }
+        // It ends a wait that follows a look that found nothing, before it starts.
+        assert_eq!(p.mbox.peek(), None);
+        let (answer, seen) = look(p, wait, [Eterm::small(30).0, 0, 0]);
+        assert_eq!((answer, seen.events), (0, vec![]));
+        assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "signals"]);
+        // It does not end one that follows no such look, although nobody has fetched it.
+        arrive(p, 3);
+        let (answer, seen) = look(p, wait, [Eterm::small(30).0, 0, 0]);
+        assert_eq!((answer, seen.events), (1, vec![Event::SwitchedOut(crate::process::Y_WAIT)]));
+        assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "signals", "wait_generation"]);
+        arrive(p, 3);
         assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["1", "2", "3"]);
-        // One that does not listen and is over at once takes what is there, all the same.
+        // One that is over at once takes what is there, all the same.
         while p.mbox.peek().is_some() {
             p.mbox.advance();
         }
         assert_eq!(p.shared().inbound.pending(), 1);
-        let (answer, seen) = look(p, wait, [Eterm::small(0).0, 1, 0]);
+        let (answer, seen) = look(p, wait, [Eterm::small(0).0, 0, 0]);
         assert_eq!((answer, seen.events), (1, vec![]));
         assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "signals"]);
         assert_eq!(p.mbox.terms().map(show).collect::<Vec<_>>(), ["1", "2", "3", "3"]);
@@ -2191,18 +2234,18 @@ fn an_arrival_is_all_that_looking_and_waiting_bring() {
 }
 
 /// `RowSem.recvWait` that waits and polls again (`Resume.poll`): what its timeout says, and what a message that
-/// comes meanwhile does to a wait that listens and to one that does not.
+/// comes meanwhile does to it.
 #[test]
 fn a_wait_polls_again_as_it_was_asked() {
     in_a_process_alone("rt_calls::tests::a_wait_polls_again_as_it_was_asked", |p| {
         furnish(p);
-        let wait = |p: &mut Process, timeout: u64, ignore| {
+        let wait = |p: &mut Process, timeout: u64| {
             let me = p.pid();
             // (The sender before is to have ended.)
             yield_slice(p);
             // It runs once this process has switched out, that is while it waits.
             scheduler::spawn_rust(move |_| scheduler::send(None, me, Eterm::small(4), false).ok().unwrap(), SpawnOpts::default(), None);
-            observe_naming(p, |p| call(p, beamrt_recv_wait_thunk as *const (), [timeout, ignore, 0]))
+            observe_naming(p, |p| call(p, beamrt_recv_wait_thunk as *const (), [timeout, 0, 0]))
         };
         let out = || Event::SwitchedOut(crate::process::Y_WAIT);
         // Two messages, both looked at.
@@ -2217,34 +2260,34 @@ fn a_wait_polls_again_as_it_was_asked() {
         };
         // Once unseen: the runtime makes an atom at the end of the first sender.
         looked_at(p);
-        wait(p, crate::atom!("infinity").0, 0);
+        wait(p, crate::atom!("infinity").0);
         // Without a time, by either word for it, no timer is set: the message ends the wait, and the scan goes
         // on from where it was.
         for timeout in [abi::TERM_THE_NON_VALUE, crate::atom!("infinity").0] {
             looked_at(p);
-            let (answer, seen) = wait(p, timeout, 0);
+            let (answer, seen) = wait(p, timeout);
             assert_eq!((answer, seen.events), (0, vec![out()]));
             assert_eq!(seen.changed, ["mailbox", "processes"]);
             assert!(p.mbox.scan_position().starts_with("(0, 2) 0 "));
             assert_eq!(p.mbox.peek(), Some(Eterm::small(4)));
         }
-        // One that does not listen is not ended by it, and its time is not counted anew: one timer is set and is
-        // over, as in a wait that nothing comes to. The message is there, and the scan back at the start.
+        // The next wait of a `receive` without clauses is a wait of its own, which that message does not end, and
+        // its time is not counted anew: one timer is set for the two and is over, as in a wait that nothing comes to.
         let generations = |seen: &Seen| {
             let set = |world: &World| world.0["wait_generation"].split(' ').next().unwrap().parse::<u64>().unwrap();
             set(&seen.after) - set(&seen.before)
         };
         looked_at(p);
         let time = Eterm::small(300).0;
-        let (_, undisturbed) = observe_naming(p, |p| call(p, beamrt_recv_wait_thunk as *const (), [time, 1, 0]));
+        let (_, undisturbed) = observe_naming(p, |p| call(p, beamrt_recv_wait_thunk as *const (), [time, 0, 0]));
         looked_at(p);
         let start = std::time::Instant::now();
-        let (answer, seen) = wait(p, time, 1);
+        let (answer, woken) = wait(p, time);
+        assert_eq!((answer, &woken.events), (0, &vec![out()]));
+        let (answer, over) = observe_naming(p, |p| call(p, beamrt_recv_wait_thunk as *const (), [time, 0, 0]));
         assert!(start.elapsed().as_millis() >= 300);
-        assert_eq!((answer, &seen.events), (1, &vec![out(), out()]));
-        assert_eq!(generations(&seen), generations(&undisturbed));
-        // (The sender ends meanwhile: `spawned` has the number of living processes, too.)
-        assert_eq!(seen.changed, ["mailbox", "mailbox_scan", "processes", "spawned", "wait_generation"]);
+        assert_eq!((answer, &over.events), (1, &vec![out()]));
+        assert_eq!(generations(&woken) + generations(&over), generations(&undisturbed));
         assert!(p.mbox.scan_position().starts_with("(0, 0) 0 "));
         assert_eq!(p.mbox.terms().collect::<Vec<_>>(), [1, 2, 4].map(Eterm::small));
     });
@@ -2526,6 +2569,13 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "bor", |_| vec![Eterm::OK, Eterm::small(1)]),
     ("erlang", "bxor", |p| vec![heap::make_int_i128(p, 1 << 100), Eterm::small(-1)]),
     ("erlang", "bxor", |p| vec![heap::make_float(p, 1.0), Eterm::small(1)]),
+    // A term on the heap; what is no list with a head.
+    ("erlang", "hd", |p| {
+        let head = heap::make_tuple(p, &[Eterm::OK, Eterm::small(3)]);
+        vec![heap::make_list(p, &[head, Eterm::small(4)])]
+    }),
+    ("erlang", "hd", |_| vec![Eterm::NIL]),
+    ("erlang", "self", |_| vec![]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -2541,7 +2591,7 @@ const ORDER: &str = "BEAMRT_COMMUTE";
 /// The builtins, admitted or next to be, that raise for no argument: each other admitted one has a case that does.
 const NEVER_RAISE: &[(&str, &str, &str)] =
     &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2"),
-      ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"),
+      ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"), ("erlang", "self", "0"),
       ("erlang", "=:=", "2"), ("erlang", "=/=", "2")];
 
 /// `[{ok, 1}, {ok, 2}, {ok, 3} | tail]`.
@@ -2823,7 +2873,7 @@ fn commute_body(p: &mut Process) {
     // The process is in a wait whose time runs, or has run out, and has a marker.
     clear_mailbox(p);
     let time = if over { 1 } else { 600_000 };
-    assert_eq!(scheduler::recv_wait_body(p, time, true), BLOCK);
+    assert_eq!(scheduler::recv_wait_body(p, time), BLOCK);
     let timer = p.recv_timer.unwrap();
     while over && p.shared().timed_out.load(Ordering::SeqCst) != timer {
         yield_slice(p);
@@ -2900,7 +2950,13 @@ fn commute_body(p: &mut Process) {
         }
     }
     if !module.starts_with("control") {
-        assert_eq!(scheduler::recv_wait_body(p, time, true), if over { 0 } else { BLOCK }, "{module}:{name}: the wait");
+        // A time that is over ends this wait, else the messages do. The next has the same timer.
+        assert_eq!(scheduler::recv_wait_body(p, time), u64::from(!over), "{module}:{name}: the wait");
+        if !over {
+            assert_eq!(scheduler::recv_wait_body(p, time), BLOCK, "{module}:{name}: the next wait");
+            assert_ne!(p.shared().timed_out.load(Ordering::SeqCst), p.recv_timer.unwrap(), "{module}:{name}: its time");
+            assert!(p.recv_timer_deadline > scheduler::runtime().now_ms_up(), "{module}:{name}: its time");
+        }
     }
 }
 

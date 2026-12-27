@@ -302,7 +302,8 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
-          ptr := fun _ _ h => by cases h }
+          ptr := fun _ _ h => by cases h
+          value := fun _ h => by cases h }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit (A.acc g hg).mf n)
       stat := fun Es typed lits src' => CutStatics.statics_of code_eq rfl ids (row_of A hp hg) ver
         (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src' }
@@ -426,7 +427,7 @@ theorem boot (D : Nat → CutFnData) (W : Nat → SegCalls) : Boot (P D W) abiRe
     · show σ0 = State.initial ⟨fSsa.mod_atom.val, baseOf ssaProg fSsa⟩ process [arg]
       rw [base9]
       rfl
-  ahead := .start rfl rfl ⟨.nil, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ahead := .start rfl rfl ⟨.nil, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   al8 := by
     show YOUNG.toNat % 8 = 0
     decide

@@ -108,12 +108,13 @@ const DIRECT_FAST_MASK: u64 = (1u64 << DIRECT_ID_LENGTH)
     | (1u64 << DIRECT_ID_GET1)
     | (1u64 << DIRECT_ID_PUT2)
     | (1u64 << DIRECT_ID_ERASE1);
+const DIRECT_ID_HD: u32 = 161;
 const DIRECT_LEAF_BASE: u32 = 157;
 const DIRECT_LEAF_SPAN: u32 = 24; // 157..=180
 const DIRECT_LEAF_MASK: u32 = (1u32 << (157 - DIRECT_LEAF_BASE))
     | (1u32 << (159 - DIRECT_LEAF_BASE))
     | (1u32 << (160 - DIRECT_LEAF_BASE))
-    | (1u32 << (161 - DIRECT_LEAF_BASE))
+    | (1u32 << (DIRECT_ID_HD - DIRECT_LEAF_BASE))
     | (1u32 << (162 - DIRECT_LEAF_BASE))
     | (1u32 << (165 - DIRECT_LEAF_BASE))
     | (1u32 << (166 - DIRECT_LEAF_BASE))
@@ -127,6 +128,7 @@ const DIRECT_LEAF_MASK: u32 = (1u32 << (157 - DIRECT_LEAF_BASE))
     | (1u32 << (180 - DIRECT_LEAF_BASE));
 const DIRECT_TERM_TRUE: u64 = crate::term::Eterm::TRUE.0;
 const DIRECT_TERM_FALSE: u64 = crate::term::Eterm::FALSE.0;
+const CONS_HEAD_OFF: i32 = -(abi::TAG_PRIMARY_LIST as i32);
 const CONS_TAIL_OFF: i32 = 8 - abi::TAG_PRIMARY_LIST as i32;
 
 const _: () = {
@@ -161,7 +163,7 @@ const _: () = {
     check_direct(157, "erlang", "byte_size", 1);
     check_direct(159, "erlang", "tuple_size", 1);
     check_direct(160, "erlang", "map_size", 1);
-    check_direct(161, "erlang", "hd", 1);
+    check_direct(DIRECT_ID_HD as usize, "erlang", "hd", 1);
     check_direct(162, "erlang", "tl", 1);
     check_direct(165, "erlang", "is_atom", 1);
     check_direct(166, "erlang", "is_binary", 1);
@@ -1562,7 +1564,7 @@ macro_rules! compiled_thunks {
                 "jne 2f",
                 "cmp qword ptr [r15 + {inbound_state}], 0",
                 "jne 2f",
-                "mov dword ptr [r15 + {peeked}], {none}",
+                "mov dword ptr [r15 + {peeked}], {end}",
                 "mov rax, {non_value}",
                 "ret",
                 "2:",
@@ -1584,7 +1586,7 @@ macro_rules! compiled_thunks {
                 node_next = const scan::NODE_NEXT,
                 next = const MAILBOX_OFFSET + scan::NEXT,
                 peeked = const MAILBOX_OFFSET + scan::PEEKED,
-                none = const scan::NONE,
+                end = const scan::END,
                 slow = sym recv_peek_on_os,
             );
             #[cfg(target_arch = "aarch64")]
@@ -1631,7 +1633,8 @@ macro_rules! compiled_thunks {
                 "add x11, x28, #{inbound_state}",
                 "ldar x11, [x11]",
                 "cbnz x11, 2f",
-                "str wzr, [x9, #{peeked}]",
+                "mov w11, #{end}",
+                "str w11, [x9, #{peeked}]",
                 "mov x0, #{non_value}",
                 "ret",
                 "2:",
@@ -1654,6 +1657,7 @@ macro_rules! compiled_thunks {
                 node_next = const scan::NODE_NEXT,
                 next = const scan::NEXT,
                 peeked = const scan::PEEKED,
+                end = const scan::END,
                 slow = sym recv_peek_on_os,
             );
         }
@@ -1680,8 +1684,8 @@ macro_rules! compiled_thunks {
                 "xor eax, eax",
                 "ret",
                 "2:",
-                "cmp ecx, {none}",
-                "je 3f",
+                "cmp ecx, {priority}",
+                "jne 3f",
                 "mov [r15 + {prio}], r10d",
                 "mov dword ptr [r15 + {peeked}], {none}",
                 "3:",
@@ -1692,6 +1696,7 @@ macro_rules! compiled_thunks {
                 ord = const MAILBOX_OFFSET + scan::ORD,
                 prio = const MAILBOX_OFFSET + scan::PRIO,
                 none = const scan::NONE,
+                priority = const scan::PRIORITY,
                 ordinary = const scan::ORDINARY,
             );
             #[cfg(target_arch = "aarch64")]
@@ -1707,8 +1712,8 @@ macro_rules! compiled_thunks {
                 "mov x0, xzr",
                 "ret",
                 "2:",
-                "cmp w10, #{none}",
-                "b.eq 3f",
+                "cmp w10, #{priority}",
+                "b.ne 3f",
                 "str w11, [x9, #{prio}]",
                 "str wzr, [x9, #{peeked}]",
                 "3:",
@@ -1719,7 +1724,7 @@ macro_rules! compiled_thunks {
                 next = const scan::NEXT,
                 ord = const scan::ORD,
                 prio = const scan::PRIO,
-                none = const scan::NONE,
+                priority = const scan::PRIORITY,
                 ordinary = const scan::ORDINARY,
             );
         }
@@ -3045,8 +3050,8 @@ macro_rules! compiled_thunks {
         compiled_thunks!(@os_body [] call_direct_on_os, crate::bif_fast::call_direct);
 
         /// Direct BIF call thunk with process-stack fast paths for `erlang:self/0`,
-        /// short `erlang:length/1` (0..=15 elements), `erlang:=:=/2`, `erlang:=/=/2`,
-        /// and 16 zero-allocation arity-1 leaf BIFs (`not/1`, `hd/1`, `tl/1`,
+        /// `erlang:hd/1`, short `erlang:length/1` (0..=15 elements), `erlang:=:=/2`,
+        /// `erlang:=/=/2`, and 15 zero-allocation arity-1 leaf BIFs (`not/1`, `tl/1`,
         /// `tuple_size/1`, `map_size/1`, `byte_size/1`, and `is_*/1` predicates).
         ///
         /// Every fast path verifies `!gc_wanted` (`heap_top != heap_limit`) and
@@ -3149,6 +3154,18 @@ macro_rules! compiled_thunks {
                 "cmovne eax, r9d",
                 "ret",
                 "7:",
+                // `hd/1` writes nothing, not even below SP: certified code calls it, and a caller
+                // without a stack probe leaves room for a return address only.
+                "cmp eax, {id_hd}",
+                "jne 71f",
+                "mov r9d, edx",
+                "and r9d, {primary_mask}",
+                "cmp r9d, {primary_list}",
+                "jne 9f",
+                "sub r14, 1",
+                "mov rax, [rdx + {cons_head}]",
+                "ret",
+                "71:",
                 // Certified images enforce a zero-push stack floor (R-RT-STACK-LIMIT):
                 // bail to the OS stack before writing anything below SP.
                 "cmp byte ptr [rip + {certified}], 0",
@@ -3180,11 +3197,13 @@ macro_rules! compiled_thunks {
                 nif_ptr = const beamc_core::abi_names::nif::NIF_MODULES_PTR,
                 id_self = const DIRECT_ID_SELF,
                 id_length = const DIRECT_ID_LENGTH,
+                id_hd = const DIRECT_ID_HD,
                 id_eqx = const DIRECT_ID_EQX,
                 id_nex = const DIRECT_ID_NEX,
                 pid_off = const abi::CTX_OFF_PID,
                 primary_mask = const abi::TAG_PRIMARY_MASK as i32,
                 primary_list = const abi::TAG_PRIMARY_LIST as i32,
+                cons_head = const CONS_HEAD_OFF,
                 cons_tail = const CONS_TAIL_OFF,
                 term_nil = const abi::TERM_NIL as i32,
                 small_shift = const abi::SMALL_SHIFT,
@@ -3286,6 +3305,17 @@ macro_rules! compiled_thunks {
                 "csel x0, x10, x11, eq",
                 "ret",
                 "7:",
+                // `hd/1` writes nothing, not even below SP: certified code calls it, and a caller
+                // without a stack probe leaves room for a return address only.
+                "cmp w9, #{id_hd}",
+                "b.ne 71f",
+                "and x12, x2, #{primary_mask}",
+                "cmp x12, #{primary_list}",
+                "b.ne 9f",
+                "sub x27, x27, #1",
+                "ldur x0, [x2, #{cons_head}]",
+                "ret",
+                "71:",
                 // Certified images enforce a zero-push stack floor (R-RT-STACK-LIMIT):
                 // bail to the OS stack before writing anything below SP.
                 certified_enabled_byte!(),
@@ -3319,11 +3349,13 @@ macro_rules! compiled_thunks {
                 nif_ptr = const beamc_core::abi_names::nif::NIF_MODULES_PTR,
                 id_self = const DIRECT_ID_SELF,
                 id_length = const DIRECT_ID_LENGTH,
+                id_hd = const DIRECT_ID_HD,
                 id_eqx = const DIRECT_ID_EQX,
                 id_nex = const DIRECT_ID_NEX,
                 pid_off = const abi::CTX_OFF_PID,
                 primary_mask = const abi::TAG_PRIMARY_MASK,
                 primary_list = const abi::TAG_PRIMARY_LIST,
+                cons_head = const CONS_HEAD_OFF,
                 cons_tail = const CONS_TAIL_OFF,
                 term_nil = const abi::TERM_NIL,
                 small_shift = const abi::SMALL_SHIFT,
@@ -5352,7 +5384,7 @@ mod tests {
         assert_eq!(run(&mut p, make_key(DIRECT_ID_NEX), s1, s1), (DIRECT_TERM_FALSE, 99));
         assert_eq!(run(&mut p, make_key(DIRECT_ID_NEX), s1, s2), (DIRECT_TERM_TRUE, 99));
 
-        // 4. All 16 zero-alloc arity-1 leaf BIFs stay on the process stack.
+        // 4. `hd/1` and the 15 zero-alloc arity-1 leaf BIFs stay on the process stack.
         let tup = crate::heap::make_tuple(&mut p, &[crate::term::Eterm::small(1), crate::term::Eterm::small(2)]);
         let bin = crate::heap::make_binary(&mut p, b"hello");
         let sub_aligned = crate::heap::make_sub_binary(&mut p, bin, 8, 24);

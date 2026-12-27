@@ -32,7 +32,7 @@ theorem exec_recvPeek (runtime : Runtime World) (p : Program) (s : State World) 
       let regs : RegFile := fun slot =>
         if message = slot then peeked.map (·.value) else s.frame.regs slot
       .next [] { s.advance.withRegs (regs.write flag (.bool peeked.isSome)) with
-        process := { process with mailbox := { process.mailbox with peeked } } } := rfl
+        process := { process with mailbox := process.mailbox.setPeeked peeked } } := rfl
 
 /-! ## Wait -/
 
@@ -74,7 +74,7 @@ theorem exec_recvWait (runtime : Runtime World) (p : Program) (s : State World)
     (duration : Operand) (timedOut : Nat) (resume : Edge) (value : FullVal)
     (read : duration.read s.frame.regs = some value) :
     exec runtime p s (.ext (.recvWait duration timedOut resume)) =
-      execWait runtime s value (some timedOut) resume := by
+      execWait runtime s (waitValue runtime value) (some timedOut) resume := by
   simp [exec, execExt, read]
 
 theorem exec_recvWaitForever (runtime : Runtime World) (p : Program) (s : State World)

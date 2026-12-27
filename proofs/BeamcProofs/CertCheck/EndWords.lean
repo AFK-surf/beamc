@@ -283,7 +283,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (arS0, st4)) (fa0 : Facts arS0)
     (pre : arS0.nodes.val <+: arF.nodes.val) (fF : EndFacts X.f X.linked arF)
     (termL : ∀ w v, BeamcProofs.Sim.LaneRepr hv .Term w v → valLane v = .Term)
-    (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSide X.linked Es E ∧
+    (side : ∀ E, P E → E.epoch = st.epoch.val ∧ EnvSpan X.linked Es psT.gc_epochs.val E ∧
       ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv → ∀ u ∈ alv.val,
         ((wArena arS0)[u.val]?.any isValueNode) = true → E.live u.val)
     (aliveLt : ∀ alv, certcheck_mach.path_check.alive_at psT st.epoch = ok alv →
@@ -318,7 +318,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     coh_extend_val (q := psT) (ep := st.epoch) (lits := psT.lits) pre kids kids' wf' fF.2.2.1 envT hc.pv hE
       (fun j t v hj hv => link j t v hj (by rw [evn] at hv; exact hv))
       (fun w v hr => termL w v (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr)) lt
-      (fun p hp => ll p hp arS0 ⟨List.prefix_refl _, id⟩ fa0.2.2.1 fa0.2.2.2.1 fa0.1) lb es
+      (fun p hp => ll p hp arS0 ⟨List.prefix_refl _, id⟩ fa0.2.2.1 fa0.2.2.2.1 fa0.1) lb es.toEnvSide
       (fun alv ha u hu => ⟨aliveLt alv ha u hu, hlv alv ha u hu⟩) hc.fv
   have regs : ∀ r x, RegHolds st4 r x → RT.reg r = ρ' x := fun r x h => by
     rw [old x (srt.2.1 r x h)]; exact hc.hm.regs r x h
@@ -357,7 +357,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       ⟨hH4, hA4, fun hn => by rw [hr4] at hn ⊢; exact al8 hn, fun hn => by rw [hr4] at hn ⊢; exact stab hn⟩
     have rcd : BeamcProofs.CertCheck.MovedWords.RecOf psT st4 psE := by
       refine ⟨by rw [e4]; exact litsE, fun alv ha => by rw [ale] at ha; exact ha, fun _ => ⟨mp, ?_⟩,
-        fun ne => absurd (e4.trans ep.symm) ne⟩
+        fun ne => absurd (e4.trans ep.symm) ne, fun g hg => by rw [hl.2.2.2.2.2]; exact hg⟩
       by_cases h0 : psE.heap0 = ssa_sym.sym.NONE
       · exact .inl h0
       obtain ⟨hn, e0, er4, -, hold⟩ := er.heap (by rw [← hheap0]; exact h0)
@@ -366,7 +366,8 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       rw [hheap]
       exact regHolds_unique srt.1 hh hold
     obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv'
-      (by rw [e4]; exact hep') vs es' (by rw [e4]; exact al') (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old vle'
+      (by rw [e4]; exact hep') vs ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩
+      (by rw [e4]; exact al') (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old vle'
       memAt' hM src top rcd
     have r := BeamcProofs.CertCheck.MovedWords.movedIsSound_of
       (by rw [e4]; exact mvi M (by rw [← e4, ← ema]; exact hM)) fF.1.2.2.1 bdF fF.1.2.2.2.1 hEw
