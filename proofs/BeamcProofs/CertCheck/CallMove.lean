@@ -148,7 +148,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     simp only [certcheck_mach.Ev.Barrier.injEq] at e
     obtain ⟨rfl, rfl, rfl, rfl⟩ := e
     refine ⟨P.sia, P.nnv, P.nnv2, P.tgt, ?_⟩
-    intro Zn vn npin fz coh al _ _ pp src
+    intro Zn vn npin fz coh _ _ al pp src
     have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
     have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
     have coh' := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi fa P.nnv coh
