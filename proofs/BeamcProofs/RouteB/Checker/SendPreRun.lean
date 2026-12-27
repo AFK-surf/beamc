@@ -90,10 +90,11 @@ theorem send_vals (F : FnFacts P g) (S : FnStat P mabi sigs g)
       (fun coh e1 e2 => send_words h1 h2 r1 r2 hxs hri hres nn fa.1 (gr.1.trans grown)
         (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr S.room) fa.2.2.2.1 coh
         ⟨rc.trans e1.symm, by rw [rs, e2]⟩)
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, -, -, -, -, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, -, -, -, -, -, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans (hopE.trans four)) key_ne_send.2.1
   · exact absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
+  · exact absurd (e.symm.trans (hopE.trans four)) (by unfold certcheck_mach.path_check.B_TAIL_FUN; decide)
   obtain ⟨dst, pid, msg, reds, rfl, -, hkus⟩ := key_send r.hkey (hbop.symm.trans hopE)
   have ty : BeamcProofs.SsaSym.TyIs (P.X g).f dst .Term ∧ BeamcProofs.SsaSym.TyIs (P.X g).f pid .Term ∧
       BeamcProofs.SsaSym.TyIs (P.X g).f msg .Term := (S.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)

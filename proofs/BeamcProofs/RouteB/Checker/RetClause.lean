@@ -237,12 +237,23 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
   rcases op_ret (T.inv ci H.hs) en H.step H.isEnd H.call H.kind with hret | hf | ht
   rotate_left
   · obtain ⟨tl, last⟩ := XretMach.tailRes_end (T.inv ci H.hs) (T.noErr ci H.hs) H.step H.isEnd H.call hf
-    rcases hf with ⟨f, n, hf⟩ | ⟨n, hf⟩
-    swap
-    · obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
-      replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
-      exact (H.none hno (TailApplyLeft.tailApply_left R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
-        (T.noErr ci H.hs) (sf ci H.hs) tl hf H.tgt H.run H.here H.call (by omega) src)).elim
+    obtain ⟨f, n, hf⟩ : ∃ f n, cl.op = .CallFunc f n := by
+      rcases hf with hf | ⟨n, hf⟩ | ⟨n, hf⟩
+      · exact hf
+      · obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
+        replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
+        exact (H.none hno (TailApplyLeft.tailApply_left R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
+          (T.noErr ci H.hs) (sf ci H.hs) tl hf H.tgt H.run H.here H.call (by omega) src)).elim
+      · obtain ⟨_, _, _, -, -, -, -, -, src, -⟩ := H.body
+        replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 H.tgt H.hpc H.hs H.iter (.inl ⟨_, _, rfl⟩) src
+        obtain ⟨bar, hb, ho⟩ := TailApplyLeft.tail_lastBar R0 gcG H.path.2.1 H.path.2.2.1 H.hpc H.hs (T.inv ci H.hs)
+          (T.noErr ci H.hs) (sf ci H.hs) tl _ _ _ _ _ H.tgt H.run H.here H.call (by omega)
+        have ho' : bar.op = certcheck_mach.path_check.B_TAIL_FUN := by
+          rw [ho, hf]
+          show mach_verify.segprod.B_TAIL_FUN = _
+          unfold mach_verify.segprod.B_TAIL_FUN certcheck_mach.path_check.B_TAIL_FUN
+          rfl
+        exact (H.none hno (BeamcProofs.CertCheck.CutWalk.tailBar_left R0 H.path.2.1 H.tgt H.run hb (Or.inr ho') src)).elim
     have nop : ∀ {o : beamc_core.mach.MachOp}, cl.op = o → o ≠ .CallFunc f n → False :=
       fun h hn => hn (h.symm.trans hf)
     have he : k.2 = R.E k.1 := StepArm.macro_at fn hRB hC hE abs hg CL stubB sf trav hop hI ep H.path H.here H.call
@@ -279,7 +290,7 @@ theorem ret_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (fun _ h => nop h nofun) (fun _ _ h => nop h nofun) fun h => by
       rcases h with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, h, -⟩ <;> exact nop h nofun
   obtain ⟨d, ab⟩ := absorb_here H.pos H.call
-    (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
+    (fun h => by rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> exact nop h nofun) fun _ _ h => nop h nofun
   obtain ⟨e1, e2, -, -, -, e6⟩ := Sh g hg
   have hfn : (R.T.st k.1).func = g := H.pos.1.trans e6
   have rc := hs.1.2.2.2.1

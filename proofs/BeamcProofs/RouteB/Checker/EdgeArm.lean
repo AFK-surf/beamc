@@ -87,7 +87,7 @@ theorem seen_edge {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ : MachEv.St
   rintro ⟨c1, h1, ⟨-, h2, -⟩, -⟩
   rw [hc] at h1
   cases h1
-  rcases h2 with ⟨_, _, -, h2⟩ | ⟨_, h2⟩ <;>
+  rcases h2 with ⟨_, _, -, h2⟩ | ⟨_, h2⟩ | ⟨_, h2⟩ <;>
     rcases het with ⟨h, -⟩ | ⟨h, -⟩ | ⟨_, _, h, -⟩ <;> cases h.symm.trans h2
 
 /-- **`StepW`'s `.plain` clause at a path's last step**, at `StackR`: the edge to the path's end cut. -/

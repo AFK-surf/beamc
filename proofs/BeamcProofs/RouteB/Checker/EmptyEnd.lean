@@ -460,7 +460,7 @@ theorem cut_end (fn : ∀ g, g < P.nfun → FnFacts P g) (hRB : R.B = B P R.T.st
     rcases pos with ⟨h, -⟩ | ⟨h, -⟩ | h
     · exact h
     · obtain ⟨-, h6, -⟩ := h
-      rcases h6 with ⟨_, _, -, h6⟩ | ⟨_, h6⟩ <;>
+      rcases h6 with ⟨_, _, -, h6⟩ | ⟨_, h6⟩ | ⟨_, h6⟩ <;>
         rcases ops with ⟨l, h⟩ | ⟨l, h⟩ | ⟨cond, l, h⟩ <;> cases h.symm.trans h6
     · obtain ⟨⟨-, ⟨cond, l, h⟩, -⟩, -⟩ := h
       exact (nJ cond l h).elim
