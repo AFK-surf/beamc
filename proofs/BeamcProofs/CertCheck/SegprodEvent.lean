@@ -845,19 +845,20 @@ macro "nd_auto" : tactic => `(tactic| (
     | (dsimp only at h))))
 
 set_option maxHeartbeats 2000000 in
-/-- A `CallRt` other than `Raise` and `ApplyMfa` does not end the walk. -/
+/-- A `CallRt` other than `Raise`, `ApplyMfa`, and `ApplyFun` does not end the walk. -/
 theorem one_op_nd_CallRt {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
     {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
     {r : core.result.Result mach_verify.segprod.Op U16} {sym : beamc_core.mach.RtSym} {k} (hs : sym ≠ .Raise)
-    (ha : sym ≠ .ApplyMfa)
+    (ha : sym ≠ .ApplyMfa) (hf : sym ≠ .ApplyFun)
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt sym k) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) : NotDone r := by
   unfold mach_verify.segprod.one_op at h
   cases sym with
   | Raise => exact absurd rfl hs
   | ApplyMfa => exact absurd rfl ha
+  | ApplyFun => exact absurd rfl hf
   | _ =>
     try simp only at h
     nd_auto
@@ -914,22 +915,22 @@ theorem call_bif_direct_bar {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFuncti
     | (dsimp only at h))
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) hands no step back. -/
+/-- **`apply_tail`** (`CallRt ApplyMfa`/`ApplyFun` before a tail jump) hands no step back. -/
 theorem apply_mfa_tail_bar {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar : XA} {pos : Usize} {s : I64} {first prev : U32}
+    {ar : XA} {pos : Usize} {s : I64} {first prev : U32} {op : U32} {lead : Usize}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA × U32 × U32}
-    (hx : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok x) : StepBar x.1 := by
+    (hx : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok x) : StepBar x.1 := by
   obtain ⟨r, p', ar', first', prev'⟩ := x
   have h := hx
   clear hx
-  unfold mach_verify.segprod.apply_mfa_tail at h
+  unfold mach_verify.segprod.apply_tail at h
   bar_auto
 
-/-- **`apply_mfa_call`** (`CallRt ApplyMfa` before a `CallInd`) hands back a `Barrier`. -/
+/-- **`apply_call`** (`CallRt ApplyMfa`/`ApplyFun` before a `CallInd`) hands back a `Barrier`. -/
 theorem apply_mfa_call_bar {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar : XA} {pos : Usize} {s : I64}
+    {ar : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
-    (hx : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok x) : StepBar x.1 := by
+    (hx : mach_verify.segprod.apply_call p mf ar pos s op lead = ok x) : StepBar x.1 := by
   obtain ⟨r, p', ar'⟩ := x
   rcases apply_mfa_call_cases hx with ⟨⟨e, rfl⟩, -⟩ | ⟨_, _, _, rfl, -⟩
   · exact nofun

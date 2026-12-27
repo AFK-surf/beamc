@@ -163,7 +163,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   · -- a tail call's barrier is no arithmetic one
     exfalso
     have hsb : X.f.blocks.val[bu.val]? = some sb := by rw [h2.hbu]; exact h2.hsb
-    rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩
+    rcases id hleft with ⟨m, fn, bargs, hterm⟩ | ⟨m, fn, bargs, hterm⟩ | ⟨fn, bargs, hterm⟩
     · obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
       have e := hopOf hpb
       rw [e] at ia
@@ -173,6 +173,14 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       have e := hopOf hpb
       rw [e] at ia
       exact key_notArith.2.2.2.2.2.2.2 ia
+    · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
+        BeamcProofs.SsaSym.Ext.src_term_fun hst (fun _ h => by cases h) hsb hterm
+      have e := hopOf hpb
+      rw [e] at ia
+      exact absurd ia (by
+        unfold IsArith BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_FUN
+          BeamcCore.CertCheck.mach_verify.segprod.B_ADD BeamcCore.CertCheck.mach_verify.segprod.B_SUB
+        decide)
   · -- nor a raised builtin's
     exfalso
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais

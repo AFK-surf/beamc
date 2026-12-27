@@ -191,7 +191,10 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
         { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
           repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
           ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
-          value := fun n h => absurd ((congrArg Option.isSome (noAddr_f0 n.val)).symm.trans h) nofun }
+          value := fun n h => by
+            change (litAddr stF0 (fun _ => none) n.val).isSome = true at h
+            rw [noAddr_f0] at h
+            cases h }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_f0 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of loweredLive_eq rfl idsF0 row (ver_f0 row)
         (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src }
@@ -371,7 +374,8 @@ theorem owes_of_data {k : Usize}
   have S := stats_of_data h names apart A
   exact CutFollowedProg.owes_of (rd := runData iF0.prog) h (linked_f0 runtime) A (CutCallers.ulensOf_ok iF0.prog)
     S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
-    (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h) S.prims
+    (RtOutApplyMfa.applyOk_of_none fun _ _ _ =>
+      ⟨fun h => by simpa using S.rt _ _ _ _ h, fun h => by simpa using S.rt _ _ _ _ h⟩) S.prims
     (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes_f0 A g hg).raw) s0 σ0 b
     (apart σ0.process.pid)

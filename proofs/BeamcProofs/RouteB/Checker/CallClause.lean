@@ -194,7 +194,7 @@ theorem absorb_direct {X : CutCtx World} {W : SegCalls} {y : WState} {pin : Entr
   cases hc0
   rcases ha with ⟨h, -⟩ | ⟨⟨-, ho, -⟩, -⟩ | ⟨⟨-, ⟨_, _, hop'⟩, -⟩, -⟩
   · exact ⟨d, h⟩
-  · rcases ho with ⟨f', k, hf, hop'⟩ | ⟨k, hop'⟩ <;> cases hop.symm.trans hop'
+  · rcases ho with ⟨f', k, hf, hop'⟩ | ⟨k, hop'⟩ | ⟨k, hop'⟩ <;> cases hop.symm.trans hop'
     exact (packed_ne direct hf).elim
   · cases hop.symm.trans hop'
 
