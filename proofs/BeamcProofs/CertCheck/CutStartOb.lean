@@ -142,12 +142,12 @@ theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
             try dsimp only at hfr
             split at hfr
             · ok_inj hfr
-              subst hfr
+              obtain ⟨-, rfl⟩ := hfr
               exact ⟨List.prefix_refl _, fun _ => rfl⟩
             · peel_bind hfr as id
               peel_bind hfr as ns with hpush
               ok_inj hfr
-              subst hfr
+              obtain ⟨-, rfl⟩ := hfr
               exact ⟨⟨[.Fresh i1], (BeamcProofs.SsaSym.Ext.vec_push_ok hpush).symm⟩, fun ho => ho⟩
           · ok_inj hf
             obtain ⟨rfl, -⟩ := hf
