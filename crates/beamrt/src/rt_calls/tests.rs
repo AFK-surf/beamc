@@ -2576,6 +2576,31 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     }),
     ("erlang", "hd", |_| vec![Eterm::NIL]),
     ("erlang", "self", |_| vec![]),
+    // `Send`, by destination and message: to others, while signals of every kind arrive.
+    ("a send", "to a process", |p| vec![idle_process(), a_message(p)]),
+    ("a send", "to a name", |p| {
+        let name = crate::atom!("commute_name");
+        assert!(scheduler::register_name(name, idle_process()));
+        vec![name, a_message(p)]
+    }),
+    ("a send", "to a process that is gone", |p| vec![Eterm::from_pid(u64::MAX >> 10), a_message(p)]),
+    ("a send", "to a name nobody has", |p| vec![Eterm::OK, a_message(p)]),
+    // And to itself, or to a port that does not take the message and says so to its owner.
+    ("a send to itself", "by pid", |p| vec![p.pid(), a_message(p)]),
+    ("a send to itself", "by name", |p| {
+        let name = crate::atom!("commute_name");
+        assert!(scheduler::register_name(name, p.pid()));
+        vec![name, a_message(p)]
+    }),
+    ("a send to itself", "by an alias gone with its first message", |p| {
+        let id = p.aliases[0].0;
+        vec![heap::make_ref(p, id, p.id), a_message(p)]
+    }),
+    ("a send to itself", "by a priority alias", |p| {
+        let id = p.aliases[1].0;
+        vec![heap::make_ref(p, id, p.id), a_message(p)]
+    }),
+    ("a send to itself", "through a port", |p| vec![Eterm::from_port(p.ports[0]), a_message(p)]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -2593,6 +2618,13 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
     &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2"),
       ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"), ("erlang", "self", "0"),
       ("erlang", "=:=", "2"), ("erlang", "=/=", "2")];
+
+/// `{sent, [Binary, 1]}`, the binary off the heap.
+fn a_message(p: &mut Process) -> Eterm {
+    let binary = heap::make_binary(p, &[9; 200]);
+    let list = heap::make_list(p, &[binary, Eterm::small(1)]);
+    heap::make_tuple(p, &[crate::atom!("sent"), list])
+}
 
 /// `[{ok, 1}, {ok, 2}, {ok, 3} | tail]`.
 fn few(p: &mut Process, tail: Eterm) -> Eterm {
@@ -2901,18 +2933,33 @@ fn commute_body(p: &mut Process) {
     // So none has to here ([`YIELDING`] is about that).
     p.ctx.reds_left = i64::MAX / 2;
     // Nothing but the call itself: what is sent while its answer is made into text does not count.
-    let (status, queued, meanwhile) = while_another_sends(p, case + usize::from(trap) * KINDS / 2, other, |p| {
-        if module == "a library" {
-            return u64::from(crate::nif::load_nif(name, "", Eterm::NIL.0).is_ok());
-        }
-        call(p, beamrt_apply_mfa_thunk as *const (), [m.0, f.0, args.len() as u64])
-    });
+    let send = |p: &mut Process| call(p, beamrt_send_thunk as *const (), [args[0].0, args[1].0, 0]);
+    let first = case + usize::from(trap) * KINDS / 2;
+    let (status, queued, meanwhile) = if module == "a send to itself" {
+        // Whether what another thread sends comes before this message or after it is chance.
+        let waiting = p.shared().inbound.pending();
+        let status = send(p);
+        (status, p.shared().inbound.pending() - waiting, vec![])
+    } else {
+        while_another_sends(p, first, other, |p| {
+            if module == "a send" {
+                return send(p);
+            }
+            if module == "a library" {
+                return u64::from(crate::nif::load_nif(name, "", Eterm::NIL.0).is_ok());
+            }
+            call(p, beamrt_apply_mfa_thunk as *const (), [m.0, f.0, args.len() as u64])
+        })
+    };
     if !module.starts_with("control") {
         assert_eq!(receive(p), before, "{module}:{name}: the call moves the receive");
     }
     let answer = if module == "a library" {
         assert_eq!(status, 1, "{name}");
         "loaded".to_owned()
+    } else if module.starts_with("a send") {
+        let value = if status == abi::TERM_THE_NON_VALUE { "raised".to_owned() } else { show(Eterm(status)) };
+        format!("{value} {:?}", raised(p))
     } else {
         let returned = status == exports::xret_addr() as u64;
         assert!(returned || status == 0, "{status:#x}");
@@ -2967,6 +3014,10 @@ fn commute_body(p: &mut Process) {
 /// sends the process signals of every kind while the builtin runs: they stay in the queue and come after those that waited. A table that admits a builtin for certain arguments only has to
 /// be walked here as well: `process_flag(trap_exit, true)`, a control, is one that must not be in it.
 ///
+/// So with a `Send`, to others and to itself: what it puts into the sender's own queue is then the same and comes after what
+/// waits there. No signal here asks for an answer to be sent where the send goes: that would come before the message in one order
+/// and after it in the other, and no admitted builtin makes such a request (`R-RT-FETCH-APART`).
+///
 /// Every case runs in a wait whose time runs and in one whose time is over: the call, whether it returns or raises,
 /// moves neither the timer nor the mailbox and its scan, and the wait then answers as it would have without the call.
 /// (Where the signals are taken first, one of them, a request to suspend, has stopped the timer before the call.)
@@ -3013,7 +3064,11 @@ fn an_admitted_builtin_and_the_signals_that_wait_commute() {
             "control: own queue" => assert_eq!(item("put into its own queue"), "1"),
             _ => {
                 assert!(differ.is_empty(), "{module}:{name}: {differ:#?}");
-                assert_eq!(item("put into its own queue"), "0", "{module}:{name}");
+                let own = if *module == "a send to itself" { "1" } else { "0" };
+                assert_eq!(item("put into its own queue"), own, "{module}:{name}");
+                if module.starts_with("a send") {
+                    assert_eq!(item("answer").starts_with("raised"), *name == "to a name nobody has", "{module}:{name}");
+                }
                 // What the caller gets of a stored term is the term itself, not a copy.
                 assert!((*module, *name) != ("persistent_term", "get") || !item("answer").starts_with("{ok,") || item("borrows from persistent_term").starts_with("true"));
                 seen.insert((*module, *name, item("arity").to_owned()));

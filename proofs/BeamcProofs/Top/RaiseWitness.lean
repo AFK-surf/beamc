@@ -345,7 +345,7 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
     bifLink
     (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noMakeFun)
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using rtCalls h)
-    (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h <;> simp [h]) s0 σ0 b
+    (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h <;> simp [h]) s0 σ0 b
     Runtime.arrivalWitness_fetchApart
 
 end Owes

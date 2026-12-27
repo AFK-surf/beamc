@@ -2092,7 +2092,7 @@ def entryOf : Callee → Option RtEntry
   -- R-RT-BifAdd/Sub: `+` and `-` on any two terms; not admitted.
   | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, false⟩
   | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, false⟩
-  -- The send and receive rows (Front C #1704; R-RT-SEND, R-RT-MAILBOX): not admitted (CUT-UNADMITTED-ROWS).
+  -- The send row (Front C #1704; R-RT-SEND) and the receive rows (R-RT-MAILBOX), which are not admitted (CUT-UNADMITTED-ROWS).
   | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld, false, excFields, false, false, true⟩
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩
   | .thunk .recvNext => some ⟨.thunk .recvNext, .rtRecv, fpMailbox, false, [], false, false, false⟩

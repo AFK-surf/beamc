@@ -423,7 +423,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
               exact ops f pc s sp h) e h1 h2 with rfl | rfl | rfl
             rotate_left
             · exact RtOutSend.out_send R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
-                (epochOpens_self R0 τ) (retsOpen_self τ) BL1 SC1 pids init0 here1 callers hop trav ep hI hp hx hl hk arm
+                (epochOpens_self R0 τ) (retsOpen_self τ) BL1 SC1 pids here1 callers hop trav ep hI hp hx hl hk arm
                 stack A he ra run stop pk e
             · have hopP : P.prog.opAt g cl.pos.val = some (.CallRt .ApplyMfa n) := by
                 simp only [MachEv.Prog.opAt, (S0.fn g hg).table.code, Option.bind_eq_bind, Option.bind_some]
