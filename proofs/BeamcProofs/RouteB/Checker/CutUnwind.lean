@@ -264,7 +264,7 @@ theorem PropCode.carries_zero (h : PropCode arch prog g ops pcs) {p : Nat} (h0 :
       rw [e0] at hs
       generalize hq : pcs[0 + 1] = q at hs
       cases hs with
-      | cmp h _ _ => rw [h2] at h; cases h; rw [← hq]; assumption
+      | cmp h _ _ => rw [h2] at h; cases h; assumption
       | jcc h _ _ | label h | jmp h _ _ | movNV h _ _ | frameExit h _ _ => rw [h2] at h; cases h
     · obtain ⟨last, hl, hr⟩ := h.2.2.1
       rw [List.getLast?_eq_getElem?, show pcs.length - 1 = 0 by omega, h0] at hl

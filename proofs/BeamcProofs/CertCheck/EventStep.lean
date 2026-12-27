@@ -408,7 +408,7 @@ theorem gcTgt_bifcmp (gcG : GcGrows) {Vo : (Nat → Option (BeamcCore.Opt.ssa.Va
       (fun u hu => hE.2.live u ((old u hu).back al pre)) ⟨hE.2.known.1.keep pre terms (fun _ => rfl)
         (BeamcProofs.CertCheck.TagsWalk.iter_factsKept (y' := (ar2, st2, cur, certcheck_mach.Ev.Gc k, false)) (Reads.ofState σt.m) hi (fun _ _ h => by cases h)
         (fun _ _ _ _ h => by cases h)), hE.2.known.2.next (BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs hte).1 hep
-        ⟨memOpen.2.trans (hE.2.known.2 _ ⟨le_rfl, fun g _ => Nat.le_or_gt g.val _⟩).1, _, memOpen.1, fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem off a x (vw.1 a x hx)⟩⟩⟩).lits_sub sub
+        ⟨memOpen.2.trans (hE.2.known.2 _ ⟨le_rfl, fun g _ => by omega⟩).1, _, memOpen.1, fun a x hx => BeamcProofs.RouteB.Cut.Word.heapView_in_mem off a x (vw.1 a x hx)⟩⟩⟩).lits_sub sub
 
 /-- **An accepted event that restarts the walk** is a barrier, a `Gc` event or a branch. -/
 theorem event_cases {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
