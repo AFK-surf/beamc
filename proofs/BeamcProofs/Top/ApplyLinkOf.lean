@@ -250,7 +250,7 @@ theorem apply_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
     intro q op sp sp' ho hs h
     have hlt := (List.getElem?_eq_some_iff.mp ho).1
     unfold mach_verify.segprod.call_safepoint at h
-    dsimp only at h
+    try dsimp only at h
     split at h
     · rename_i hge
       have hge' : (alloc.vec.Vec.len (W g).mf.ops).val ≤ q.val := hge
