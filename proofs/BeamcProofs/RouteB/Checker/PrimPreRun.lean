@@ -97,18 +97,25 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
         rw [Option.bind_eq_some_iff] at hb
         obtain ⟨failure, _, hf⟩ := hb
         simp only [Option.some.injEq] at hf lowered
-        subst hf lowered
+        rw [← hf] at lowered
         first
-        | exact ⟨.reference .getMapElements, _, failure, rfl, .inr (.inl ⟨rfl, rfl⟩)⟩
-        | exact ⟨.reference .putMapAssoc, _, failure, rfl, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
-        | exact ⟨.reference .putMapExact, _, failure, rfl, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
-      · rename_i other hb
+        | exact ⟨.reference .getMapElements, _, failure, lowered.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
+        | exact ⟨.reference .putMapAssoc, _, failure, lowered.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
+        | exact ⟨.reference .putMapExact, _, failure, lowered.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
+      · rename_i other ne hb
         rw [Option.bind_eq_some_iff] at hb
         obtain ⟨_, _, hf⟩ := hb
-        cases hf
-      · rename_i hb
-        simp only [Option.bind_eq_none_iff] at hb
-        cases lowered
+        simp only [Option.some.injEq] at hf
+        exact absurd hf.symm (ne _)
+      · simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveWithOperands,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.prim, Option.bind_eq_bind, Option.bind_some,
+          Option.bind_none, pure] at lowered
+        simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
+        obtain ⟨failure, _, h⟩ := lowered
+        first
+        | exact ⟨.reference .getMapElements, _, failure, h.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
+        | exact ⟨.reference .putMapAssoc, _, failure, h.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
+        | exact ⟨.reference .putMapExact, _, failure, h.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
   obtain ⟨ep, writes, failure, hrw_eq, hep⟩ := hshape
   have stuck_of_reads_none :
       ∀ (hnone : (us.val.map (operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = none), False := by
