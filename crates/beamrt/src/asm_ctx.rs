@@ -3377,7 +3377,10 @@ macro_rules! compiled_thunks {
 
         // Compiled code's dynamic `M:F(Args)`: a certified image runs only builtins admitted by name.
         compiled_thunks!(@apply_mfa_body [#[no_mangle] pub] $name, apply_mfa_by_name_on_os);
-        // The packed MFA and an export fun, whose thunks jump here: also the calls an argument row admits.
+        // An export fun, whose thunk jumps here (separate symbol so probes keep one entry per call):
+        // also runs only builtins admitted by name.
+        compiled_thunks!(@apply_mfa_body [] apply_mfa_by_name, apply_mfa_by_name_on_os);
+        // The packed MFA, whose thunk jumps here: also the calls an argument row admits.
         compiled_thunks!(@apply_mfa_body [] apply_mfa_or_arg_row, apply_mfa_on_os);
     };
     (@apply_mfa_body [$($declaration:tt)*] $name:ident, $slow:ident) => {
@@ -3622,7 +3625,7 @@ macro_rules! compiled_thunks {
             // arity includes the descriptor word. Only copy into inline x slots.
             // HDR_EXPORT is [header(arity=3), module_atom, function_atom, arity_small];
             // after verifying its arity matches `call_arity`, tail-jump into
-            // `apply_mfa_or_arg_row` to reuse the per-process fast MFA cache.
+            // `apply_mfa_by_name`: the call is the dynamic `M:F(Args)` of its name.
             #[cfg(target_arch = "x86_64")]
             core::arch::naked_asm!(
                 "mov eax, esi",
@@ -3701,7 +3704,7 @@ macro_rules! compiled_thunks {
                 xregs = const abi::CTX_OFF_X_REGS,
                 limit = const abi::CTX_X_REG_COUNT,
                 slow = sym apply_fun_on_os,
-                apply_mfa = sym apply_mfa_or_arg_row,
+                apply_mfa = sym apply_mfa_by_name,
             );
             #[cfg(target_arch = "aarch64")]
             core::arch::naked_asm!(
@@ -3776,7 +3779,7 @@ macro_rules! compiled_thunks {
                 xregs = const abi::CTX_OFF_X_REGS,
                 limit = const abi::CTX_X_REG_COUNT,
                 slow = sym apply_fun_on_os,
-                apply_mfa = sym apply_mfa_or_arg_row,
+                apply_mfa = sym apply_mfa_by_name,
             );
         }
     };

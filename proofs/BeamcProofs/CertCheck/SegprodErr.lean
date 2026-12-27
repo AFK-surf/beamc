@@ -206,9 +206,9 @@ theorem rt_row_call_nz {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   unfold mach_verify.segprod.rt_row_call at h
   nz_auto
 
-theorem apply_words_nz {p : Prod'} {ar : XA} {n : U32} {s : I64}
+theorem apply_words_nz {p : Prod'} {ar : XA} {lead : Usize} {n : U32} {s : I64}
     {x : core.result.Result (alloc.vec.Vec U32) U16 × XA}
-    (hx : mach_verify.segprod.apply_words p ar n s = ok x) : ErrNZ x.1 := by
+    (hx : mach_verify.segprod.apply_words p ar lead n s = ok x) : ErrNZ x.1 := by
   obtain ⟨r, ar'⟩ := x
   have h := hx
   clear hx
@@ -216,27 +216,27 @@ theorem apply_words_nz {p : Prod'} {ar : XA} {n : U32} {s : I64}
   nz_auto
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_call`** (`CallRt ApplyMfa` before a `CallInd`) is refused with an `ERR_*` constant only. -/
+/-- **`apply_call`** (`CallRt ApplyMfa`/`ApplyFun` before a `CallInd`) is refused with an `ERR_*` constant only. -/
 theorem apply_mfa_call_nz {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar : XA} {pos : Usize} {s : I64}
+    {ar : XA} {pos : Usize} {s : I64} {op : U32} {lead : Usize}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
-    (hx : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok x) : ErrNZ x.1 := by
+    (hx : mach_verify.segprod.apply_call p mf ar pos s op lead = ok x) : ErrNZ x.1 := by
   obtain ⟨r, p', ar'⟩ := x
   have h := hx
   clear hx
-  unfold mach_verify.segprod.apply_mfa_call at h
+  unfold mach_verify.segprod.apply_call at h
   nz_auto
 
 set_option maxHeartbeats 3000000 in
-/-- **`apply_mfa_tail`** (`CallRt ApplyMfa` before a tail jump) is refused with an `ERR_*` constant only. -/
+/-- **`apply_tail`** (`CallRt ApplyMfa`/`ApplyFun` before a tail jump) is refused with an `ERR_*` constant only. -/
 theorem apply_mfa_tail_nz {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar : XA} {pos : Usize} {s : I64} {first prev : U32}
+    {ar : XA} {pos : Usize} {s : I64} {first prev : U32} {op : U32} {lead : Usize}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA × U32 × U32}
-    (hx : mach_verify.segprod.apply_mfa_tail p mf ar pos s first prev = ok x) : ErrNZ x.1 := by
+    (hx : mach_verify.segprod.apply_tail p mf ar pos s first prev op lead = ok x) : ErrNZ x.1 := by
   obtain ⟨r, p', ar', first', prev'⟩ := x
   have h := hx
   clear hx
-  unfold mach_verify.segprod.apply_mfa_tail at h
+  unfold mach_verify.segprod.apply_tail at h
   nz_auto
 
 section Ops

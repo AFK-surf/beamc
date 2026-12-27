@@ -29,6 +29,7 @@ def callArgs : Term → Option (List Operand × CallMode)
 call's arguments. Not a `callArgs` row: a terminator's tail call through `callApply` is not a direct call. -/
 def applyArgs : Term → Option (List Operand × List Nat)
   | .callApply m fn args (.keep dst) => some (m :: fn :: args, [dst])
+  | .callClosure fn args (.keep dst) => some (fn :: args, [dst])
   | _ => none
 
 /-- Arguments and written registers of an effect row (a rule 6 barrier on the source side): a

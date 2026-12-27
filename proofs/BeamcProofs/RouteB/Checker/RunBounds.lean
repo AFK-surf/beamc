@@ -81,7 +81,8 @@ theorem trav_noStub (hP : ProducerOf P) {R : WRun P mabi} (hRB : R.B = B P R.T.s
 
 /-- A resolver is at a call. -/
 theorem res_call {s : MachEv.State World} (h : AtResolver P s) {op : beamc_core.mach.MachOp}
-    (ho : opOf P s = some op) : (∃ f n, op = .CallFunc f n) ∨ ∃ n, op = .CallRt .ApplyMfa n := by
+    (ho : opOf P s = some op) : (∃ f n, op = .CallFunc f n) ∨ (∃ n, op = .CallRt .ApplyMfa n) ∨
+      ∃ n, op = .CallRt .ApplyFun n := by
   obtain ⟨c, hcal, hr⟩ := h.1
   have ho : P.prog.opAt s.func s.m.pc = some op := ho
   unfold MachEv.AbiTable.calleeAt at hcal
@@ -89,10 +90,12 @@ theorem res_call {s : MachEv.State World} (h : AtResolver P s) {op : beamc_core.
   split at hcal
   · rename_i sym n e
     cases hcal
-    rcases hr with h | h <;> cases h
-    exact .inr ⟨n, Option.some.inj e⟩
+    rcases hr with h | h | h
+    · cases h
+    · cases h; exact .inr (.inl ⟨n, Option.some.inj e⟩)
+    · cases h; exact .inr (.inr ⟨n, Option.some.inj e⟩)
   · cases hcal
-    rcases hr with h | h <;> cases h
+    rcases hr with h | h | h <;> cases h
   · rename_i f n e
     exact .inl ⟨f, n, Option.some.inj e⟩
   · cases hcal
@@ -102,7 +105,7 @@ theorem no_nested (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {i j : Nat} 
     (hr : Resolved P τ.st i) (h1 : i < j) (h2 : j < i + 4) : ¬ AtResolver P (τ.st j) := by
   intro h
   obtain ⟨-, -, -, op, ho, h4⟩ := resolver_at hP hin hr h1 h2
-  rcases res_call h ho with ⟨f, n, rfl⟩ | ⟨n, rfl⟩ <;> simp at h4
+  rcases res_call h ho with ⟨f, n, rfl⟩ | ⟨n, rfl⟩ | ⟨n, rfl⟩ <;> simp at h4
 
 /-- **Three ops after a tail call's resolver that returned** is its `FrameExit`. -/
 theorem tail_exit (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {j : Nat} (hin : InLen τ.len (j + 3))
@@ -228,7 +231,7 @@ theorem not_inRes (hP : ProducerOf P) {τ : Traj (edgeW P mabi) s0} {k : Nat} (h
       · obtain ⟨-, -, -, op1, ho1, h5⟩ := resolver_at hP (hin.le (Nat.le_succ i)) rs h (by omega)
         cases Option.some.inj (ho1.symm.trans ho')
         rcases h5 with ⟨-, _, _, rfl⟩ | ⟨-, _, rfl⟩ | ⟨-, ⟨_, _, rfl⟩ | ⟨_, rfl⟩⟩ <;> exact he
-      · rcases res_call hr ho' with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ <;> exact he
+      · rcases res_call hr ho' with ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact he
 
 /-! ## The word a tail resolver's call jumps by -/
 

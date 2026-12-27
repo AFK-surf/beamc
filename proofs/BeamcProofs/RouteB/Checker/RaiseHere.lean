@@ -81,7 +81,7 @@ theorem unwStacked_raise (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 
     simp only [MachEv.Prog.opAt, F.table.code, Option.bind_eq_bind, Option.bind_some]
     exact cl.atOp.trans (congrArg some hcop)
   obtain ⟨j, tr, -, -, hinj, hsj, hcal, sat, -⟩ := row_run S r hg hop he br A.pos A.call
-    ((callee_at S hg cl).1 _ _ hcop) (by rintro (h | h) <;> cases h)
+    ((callee_at S hg cl).1 _ _ hcop) (by rintro (h | h | h) <;> cases h)
   have hereS : RunHere P dep (movePc (R.T.st k.1) cl.pos.val) := by
     have h := here j (hinj.le (Nat.le_succ j)) (by rw [hsj]; exact stack.1.1)
     rwa [hsj] at h
