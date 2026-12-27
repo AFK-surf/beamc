@@ -421,7 +421,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
     rw [hseen]
     have hheld := call_held R0 gcG hr.2.2.1 ht hpc hs (S.fwd _ hs) hi hte fa2 ba (pendFree_stop R0 hi coh.1 pf)
       (cret := cret) (fun stp h => onlyR stp (by rwa [hst] at h))
-      (R' := Reads.ofState (R.T.st kr).m) (ret := (R.T.st kr).m.regs P.arch.retReg) (by rw [hcr]) hbar (by
+      (R' := Reads.ofState (R.T.st kr).m) (ret := (R.T.st kr).m.regs P.arch.retReg) (by rw [hcr]; rfl) hbar (by
         refine BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 gcG hr.2.2.1 hr.2.1 ht hpc hs (S.fwd _ hs)
           hi hte fa2 ?_
         intro ⟨hopB, _⟩
@@ -437,7 +437,9 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
           decide
         exact this hopB)
     exact .inl ⟨.inl (callBack_callDirect (ret := (R.T.st kr).m.regs P.arch.retReg) hb pc hins one' tys hw hframe
-      (by rw [e4, e5]; exact safe) (by rw [e1, e2]; exact repr) hheld), fun r hr => ⟨cret, hheld r hr⟩⟩
+      (by rw [e4, e5]; exact safe) (by rw [e1, e2]; exact repr) hheld), fun r hr =>
+      BeamcProofs.CertCheck.RetWord.result_held hs hpc ht hi hte fa2 ba
+        (fun stp h => (onlyR stp (by rwa [hst] at h)).noMem) hbar (by rw [hr]; simp)⟩
   obtain ⟨σ2, tr2, σ', -, -, -, rfl, -, -, inv⟩ :=
     inv_call R0 gcG gcG.2 S F.link F.lits F.paths F.acc hp hx hl hsrc hI runs (opens (kr, 0) trav.1)
   exact inv_congr inv same
