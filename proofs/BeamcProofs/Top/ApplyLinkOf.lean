@@ -6,6 +6,8 @@ import BeamcProofs.Top.CutInst
 import BeamcProofs.Top.CutPropCode
 import BeamcProofs.Top.EntryLink
 import BeamcProofs.Top.ExportsAgree
+import BeamcProofs.Top.ImageLambdas
+import BeamcProofs.Top.NativeExportsX86Cert
 
 /-!
 # `ApplyLink` of a certified run's CUT program (TAIL-APPLY-RUN)
@@ -21,7 +23,12 @@ import BeamcProofs.Top.ExportsAgree
   names (`ExportsAgree.entry_row`), which the lowered program exports under that name (`CutInst.exports_lowOf`), of as
   many parameters as the row's arity (`CutExportArity`), all terms (`CutEntryTerms`);
 * `missing` (`missing_inst`): a name with no row is not exported by the lowered program either, so the link answers it:
-  a builtin there is a BIF-first name (R-RT-BIFTABLE, `LoadsImage.bifTable`). Of the names that are not BIF first.
+  a builtin there is a BIF-first name (R-RT-BIFTABLE, `LoadsImage.bifTable`). Of the names that are not BIF first;
+* `applies` (`ApplyUnwrapRow.isApply_eq_of_table`): the program and the runtime name their atoms by one table, so they
+  unwrap `erlang:apply/2,3` alike;
+* `code0` (`funcAt_zero`): no x-entry is `0`, the code word of a fun of another module's name;
+* `lambda` (`lambda_inst`): the x-entry of a lambda of the image is that of the lowered program's local fun
+  (`ImageLambdas.lambda_lowered`), which has at most 256 parameters (CUT-NPARAMS).
 
 `applyLink_inst`: `ApplyLink` at a finished encoding of a certified run.
 -/
@@ -35,6 +42,7 @@ open BeamcProofs.CertCheck.CutWalk (SegCalls TailRes tailRes_mfa)
 open BeamcProofs.CertCheck.StructProg (ProgStruct)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programLink)
 open BeamcProofs.RouteB.Checker.ApplyMfaPreRun (applyMfa_cases)
+open BeamcProofs.RouteB.Checker.ApplyUnwrapRow (isApply_eq_of_table)
 open BeamcProofs.RouteB.Checker.CutUnwind (PropCode Loads)
 open BeamcProofs.RouteB.Checker.CutUnwindEntry (foldPcs foldPcs_length propCode_fold)
 open BeamcProofs.RouteB.Checker.CutWhole
@@ -54,6 +62,7 @@ open BeamcProofs.Top.CutInst
 open BeamcProofs.Top.CutProg
 open BeamcProofs.Top.CutPropCode (codeFacts_of)
 open BeamcProofs.Top.ExportsAgree (entry_row exportId_eq_find)
+open BeamcProofs.Top.ExportsX86Cert (xentry_ne_zero_of_certified)
 open BeamcProofs.Top.General
 
 variable {World : Type}
@@ -235,7 +244,7 @@ theorem apply_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
   have e := c.eq
   rw [hr, hop] at e
   obtain ⟨-, hcall, -⟩ := BeamcProofs.CertCheck.SegprodLink.one_op_applyMfa_step e
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, ⟨sp1, q, sp2, s1, hq, s2, same⟩, -⟩ :=
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, ⟨sp1, q, sp2, s1, hq, s2, same⟩, -⟩ :=
     BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
   obtain ⟨b1, b2, eqr⟩ := same_safepoint_roots same
   -- both safepoints are named
@@ -415,24 +424,64 @@ theorem missing_inst (cs : CompileSpec mode raw .LinuxX86_64 wit extra st)
   rw [programExt_exports_of_none built hsel]
   exact linkExternal_undefined (not_builtin_of_not_bifFirstN exact_ notFirst)
 
+/-- **No function's x-entry is `0`.** -/
+theorem funcAt_zero (enc : EncodedRunX86 World obj st bootRet literals addrOf final out w sites steps rets) :
+    (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog.funcAt 0 =
+      none := by
+  show x86FuncAt out st.mach.functions.val.length 0 = none
+  unfold x86FuncAt
+  rw [dif_neg]
+  rintro ⟨g, lt, e⟩
+  exact xentry_ne_zero_of_certified enc.layout g lt (by simpa using e)
+
+/-- **A lambda of the image** has at most 256 parameters, and the function at its x-entry is the lowered program's local
+fun of that index. -/
+theorem lambda_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 wit extra st)
+    (enc : EncodedRunX86 World obj st bootRet literals addrOf final out w sites steps rets)
+    (hfin : BeamcCore.Orch.finish_checked ends eR st.mach .LinuxX86_64 true = ok (.Ok out0, e1))
+    (linked : LinkedRowsChecked st.beam st.mach out0) (driver : DriverAgrees obj (Image.ofProgram out0))
+    (lambdas : literals.lambda = obj.lambdaCode)
+    (built : programExt (lowOf st) (linkExternal link) (some st.funIndex) = some lowered)
+    {certs : Slice certfmt.Cert} {k : Usize} {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : ssa.SsaProgram}
+    {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
+    (h : certcheck_mach.path_check.check_program_cut st.low .LinuxX86_64 st.mach certs =
+      ok (k, BeamcCore.CertCheck.opt_verify.VALID))
+    (A : ProgData st.low st.mach certs sigs E p t D W) {m index arity n : Nat} {code : UInt64}
+    (found : (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
+      addrOf).prog.literals.lambda m index arity n = some code) :
+    arity + n ≤ 256 ∧ ∀ g,
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog.modAtom g = m →
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog.funIndexAt g =
+        some index →
+      g < st.mach.functions.val.length ∧ m = (D g).lf.ssa.mod_atom.val ∧
+        lowered.funs m index = some ⟨baseOf (lowOf st) (D g).lf.ssa, ⟨arity, n⟩⟩ ∧
+        (D g).lf.ssa.param_types.val.length = arity + n ∧ ∀ ty ∈ (D g).lf.ssa.param_types.val, ty = .Term := by
+  obtain ⟨few, only⟩ := ImageLambdas.lambda_lowered cs hfin linked driver enc.progOf lambdas built h found
+  refine ⟨few, fun g hm hi => ?_⟩
+  obtain ⟨lt, lf, hlf, facts⟩ := only g hm hi
+  rw [(A.acc g lt).lf] at hlf
+  obtain rfl := Option.some.inj hlf
+  exact ⟨lt, facts⟩
+
 /-- **`ApplyLink` at a finished encoding of a certified run** (TAIL-APPLY-RUN), under the loader's names. -/
 theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 wit extra st)
     (enc : EncodedRunX86 World obj st bootRet literals addrOf final out w sites steps rets)
     (hfin : BeamcCore.Orch.finish_checked ends eR st.mach .LinuxX86_64 true = ok (.Ok out0, e1))
-    (driver : DriverAgrees obj (Image.ofProgram out0)) {runtime : Runtime World}
-    (built : programExt (lowOf st) (linkExternal link) ft = some lowered) (loads : link.names = obj.atoms)
-    (bifTable : BifFirstExactN link link.names) (interned : RuntimeAtomsAgree link.names runtime)
+    (linked : LinkedRowsChecked st.beam st.mach out0) (driver : DriverAgrees obj (Image.ofProgram out0))
+    (lambdas : literals.lambda = obj.lambdaCode) {runtime : Runtime World}
+    (built : programExt (lowOf st) (linkExternal link) (some st.funIndex) = some lowered)
+    (loads : link.names = obj.atoms) (bifTable : BifFirstExactN link link.names) (interned : RuntimeAtomsAgree link.names runtime)
     {certs : Slice certfmt.Cert} {k : Usize} {sigs : Slice (U32 × U32)}
     {D : Nat → CutFnData} {W : Nat → SegCalls} {rd : RunData}
     (h : certcheck_mach.path_check.check_program_cut st.low .LinuxX86_64 st.mach certs =
       ok (k, BeamcCore.CertCheck.opt_verify.VALID))
     (A : ProgData st.low st.mach certs sigs
       (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf)
-        runtime lowered st addrOf) (lowOf st) ft D W)
+        runtime lowered st addrOf) (lowOf st) (some st.funIndex) D W)
     (U : UlensOk (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).prog
       rd.ulens) :
     ApplyLink (wprog (instEnv (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
-        addrOf) runtime lowered st addrOf) (lowOf st) ft st.mach.functions.val.length D W rd)
+        addrOf) runtime lowered st addrOf) (lowOf st) (some st.funIndex) st.mach.functions.val.length D W rd)
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).exportOf := by
   -- the loader's names are the selected program's, so the lowered program's
   have names := atomsOf_layout enc.layout enc.agrees enc.atoms loads
@@ -444,7 +493,14 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
     exact (eqs.1.trans eqs.2.1).symm
   have found := fun {m f a : Nat} {v : BitVec 64} => function_inst (m := m) (f := f) (a := a) (v := v) cs enc hfin
     driver built ((RuntimeAtomsAgree.names interned).trans lowNames.symm) h A
+  have atoms : ∀ n, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
+      addrOf).prog.atomName n = st.mach.atom_table.val.getD n "" :=
+    (instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w) (addrs := steps)
+      (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := addrOf)
+      (by funext k; unfold directBifKey; rw [atomsOf_layout enc.layout enc.agrees enc.atoms rfl])).atomName
   refine ⟨fun m f a v hv => (found hv).1, fun m f a v _ hv => ?_, fun m f a _ hn notFirst => ?_,
+    isApply_eq_of_table atoms ((RuntimeAtomsAgree.names interned).trans names), funcAt_zero enc,
+    fun m index arity n code hl => ?_,
     fun g hg ci j cl hC n hop => ?_, fun g hg ci j cl hC n hop nT =>
       apply_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT⟩
   · obtain ⟨-, g, lt, at_, hm, hx, len, terms⟩ := found hv
@@ -452,6 +508,8 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
   · refine missing_inst cs enc hfin driver built bifTable ?_ hn
     rw [names]
     exact notFirst
+  · obtain ⟨few, only⟩ := lambda_inst cs enc hfin linked driver lambdas built h A hl
+    exact ⟨few, fun _ g _ hm hi => only g hm hi⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ :=
       apply_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop
     exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩

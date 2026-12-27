@@ -374,7 +374,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     literals (directBifKey obj) addrOf).prog) cs hfin linked driver L.arch enc.progOf lambdas syms src A
   -- a dynamic apply's names and code
   have AL := ApplyLinkOf.applyLink_inst (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals
-    (directBifKey obj) addrOf).prog) cs enc hfin driver built loads bifTable interned h A U
+    (directBifKey obj) addrOf).prog) cs enc hfin linked driver lambdas built loads bifTable interned h A U
   have rt7 : ∀ g pc s sp, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
       addrOf).prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .ApplyMfa :=
