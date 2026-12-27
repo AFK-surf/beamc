@@ -612,7 +612,7 @@ theorem cnt_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
   have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
   simp only [z0, Nat.add_zero] at r1 r2 r3
   obtain ⟨-, -, hpR⟩ := rows_pairedKey c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
-    hbu rfl chR (by simp) (by simp) nbR hp
+    hbu rfl chR (by simp) (by simp) (hl0 := rfl) nbR hp
   have cN : Cnt f pc (bi.val + 1) (ps.step.val + width sb fr) :=
     .next c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
   have e2 : ps2.step.val = ps.step.val + width sb fr ∧ PairedKey f pc px ps2 := by
@@ -688,11 +688,11 @@ theorem edge_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
   have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
   simp only [z0, Nat.add_zero] at r1 r2
   obtain ⟨-, -, hpR⟩ := rows_pairedKey c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
-    hbu rfl chR (by simp) (by simp) nbR hp
+    hbu rfl chR (by simp) (by simp) (hl0 := rfl) nbR hp
   refine e1 ?_
   rcases tl with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, ht⟩, hst, rfl⟩
   · exact hpR
-  · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht hsb nb with kp | ⟨hp_inc, hb_inc, -, -, hleft_t⟩
+  · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht hsb nb with kp | ⟨hp_inc, hb_inc, -, ⟨ts, rfl⟩, hleft_t⟩
     · exact hpR.keep (congrArg (·.2.2.1.1.1) kp) (congrArg (·.1) kp) (congrArg (·.2.1) kp)
     · have hk : k1.val = sb.instrs.val.length := by
         have a1 : k1.val ≤ sb.instrs.val.length := rows_k_le chR (Nat.zero_le _)
@@ -768,15 +768,22 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
     · rw [ho4] at no4; cases no4
     · obtain ⟨kv, hkv⟩ := hvals t ht_in
       have pre4 : ar4.nodes.val <+: ar.nodes.val :=
-        (walkRun_grow R0 gcG (barGrows gcG) (WalkRun.iter hw hi) (.inl rfl)).1
+        (walkRun_grow R0 gcG (barGrows gcG) (WalkRun.iter hw hi) (.inr fun _ h => by cases h)).1
       have hval : ar.nodes.val[t.val]? = some (.Val kv) :=
         BeamcProofs.CertCheck.AddSound.prefix_getElem? pre4 hkv
       rw [hval] at hfresh
       cases hfresh
   · -- PairedKey holds at psE
-    obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nbE (by intro h; cases h)
+    obtain ⟨s0, np0, nb0⟩ := srcStart_zero hs
+    have hidx_lt : idx < psE.next_pair.val := by
+      rw [hpairE]
+      exact (List.getElem?_eq_some_iff.mp hq).1
+    by_cases hne : X.cert.cut.paths.val[pi.val].f_blocks.val = []
+    · have := src_walk_empty_ps hwalk hne
+      rw [this] at hidx_lt
+      omega
+    obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nbE hne
     have pkE : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psE := by
-      obtain ⟨s0, np0, nb0⟩ := srcStart_zero hs
       have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
         rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
       have pk0 : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psS0 :=
@@ -792,9 +799,6 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
         · have gu : xPrev.2.2.2.2.2 = true := (walk_cont stepLast).1
           obtain ⟨cPrev, pkPrev⟩ := walk_pairedKey chPrev nbE c0 pk0 (.single stepLast) gu
           exact edge_pairedKey stepLast nbE cPrev pkPrev
-    have hidx_lt : idx < psE.next_pair.val := by
-      rw [hpairE]
-      exact (List.getElem?_eq_some_iff.mp hq).1
     obtain ⟨q', bar', hq', hb', hqb, hmap⟩ := pkE.2 idx hidx_lt
     have eqq : q' = (ts, ss) := Option.some.inj (hq'.symm.trans hq)
     subst eqq
@@ -810,9 +814,12 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
     have hb_cur : ps'.bars.val[psT.bars.val.length]? = some bar := by
       rw [hbars_app]
       simp [bar]
-    obtain ⟨_, _, hbarS, hbarP, -⟩ := tgt_bar_pend R0 gcG ht_copy hs hpc hsg sf ct hi hte fa2.2.2.1 (gEv.1)
+    obtain ⟨_, _, ⟨-, pre2⟩, -, -, -⟩ :=
+      barrier_epochs R0 gcG ht_copy hy hs hpc hsg hi hte
+    obtain ⟨_, _, hbarS, hbarP, -⟩ := tgt_bar_pend R0 gcG ht_copy hs hpc hsg sf ct hi hte fa2.2.2.1 pre2
     rw [hbarP] at hb_cur
-    obtain rfl := Option.some.inj hb_cur
+    have ebar_def := Option.some.inj hb_cur
+    rw [← ebar_def] at hbarS
     -- bars are strictly increasing in step
     obtain ⟨_, _, arET, stET, curET, stpET, eET, psET, runT, hlogT, -, -, -⟩ := tgt_rest R0 ht_copy hy hs
     obtain ⟨nET, wET⟩ := BeamcProofs.CertCheck.CutWalk.walkRun_append_mstep runT hw
