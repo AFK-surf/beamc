@@ -281,7 +281,13 @@ theorem src_row_tail_left {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     bad_if ar2.overflow as hov in h
     kindv h as s0, s3 with es
     split at h
-    · exact absurd (iteB_f (c := false) rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
+    · replace h := iteB_f (c := false) rfl h
+      bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
+      bindv h as ⟨vi, i1⟩ with hx
+      bad_ifp i1 = BeamcCore.CertCheck.ssa_sym.sym.NONE as hne in h
+      bindv h as i2 with hi2
+      bindv h as ⟨z, back⟩ with hm
+      exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
     · bad_if (alloc.vec.Vec.len s3.defs != 1#usize) as hlen in h
       bad_ifp s3.fails = BeamcCore.CertCheck.ssa_sym.sym.NONE as hfn in h
       bindv h as ⟨o, ps1⟩ with hnd

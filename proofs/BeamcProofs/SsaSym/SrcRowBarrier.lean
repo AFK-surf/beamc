@@ -767,10 +767,10 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           simp only [bne_eq_false_iff_eq] at hlr
           simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
         have hdefs : s3.defs = s0.defs := es.1
-        refine ⟨es.effect (.inl hk), key, ps1, ar3, r, w1, ps1x, ar4, ho, hp, hov3, by rw [← hdefs]; exact hlen,
+        refine ⟨es.effect (.inl hk), key, ps2, ar3, r, work2, ps1x, ar4, ho, hp, hov3, by rw [← hdefs]; exact hlen,
           .inr ⟨handler, by rw [← es.2.2.1]; exact hh, hex⟩, ?_⟩
         rw [← hdefs]
-        exact .results (by omega) (row_loop61_binds hl) rfl
+        exact .results (by rw [List.length_map]; exact hlen) (row_loop61_binds hl) rfl
           (fun j _ _ hd hr => results_are_dsts_at hb3 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
             (by rw [BeamcProofs.Ssa.deref_val]; exact hr))
       · right
@@ -804,14 +804,14 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           exact congrArg some hget.symm
         have hlen : r.val.length = s0.defs.val.length + 1 := by
           simp only [bne_eq_false_iff_eq] at hlr
-          have := congrArg (·.val) hlr
+          have hrv : r.val.length = i2.val := by simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
           have hi2v : i2.val = s3.defs.val.length + 1 := by
             have := UScalar.add_equiv (alloc.vec.Vec.len s3.defs) 1#usize
             rw [hi2] at this; simp at this; simpa [alloc.vec.Vec.len] using this.2.1
           rw [← es.1]; omega
         obtain ⟨nd, hnd⟩ := prim_branch_decide_shape hpd
         have hlp := src_row_loop60_pair hl
-        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inl hk), key, ps1, ar3, r, w1, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_⟩
+        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inl hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_⟩
         · rw [hlp, hnd]
         · rw [src_row_loop60_bar hl, hnd]
     · rename_i hk
@@ -852,10 +852,10 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           simp only [bne_eq_false_iff_eq] at hlr
           simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
         have hdefs : s3.defs = s0.defs := es.1
-        refine ⟨es.effect (.inr hk), key, ps1, ar3, r, w1, ps1x, ar4, ho, hp, hov3, by rw [← hdefs]; exact hlen,
+        refine ⟨es.effect (.inr hk), key, ps2, ar3, r, work2, ps1x, ar4, ho, hp, hov3, by rw [← hdefs]; exact hlen,
           .inr ⟨handler, by rw [← es.2.2.1]; exact hh, hex⟩, ?_⟩
         rw [← hdefs]
-        exact .results (by omega) (row_loop63_binds hl) rfl
+        exact .results (by rw [List.length_map]; exact hlen) (row_loop63_binds hl) rfl
           (fun j _ _ hd hr => results_are_dsts_at hb3 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd)
             (by rw [BeamcProofs.Ssa.deref_val]; exact hr))
       · right
@@ -889,14 +889,14 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           exact congrArg some hget.symm
         have hlen : r.val.length = s0.defs.val.length + 1 := by
           simp only [bne_eq_false_iff_eq] at hlr
-          have := congrArg (·.val) hlr
+          have hrv : r.val.length = i2.val := by simpa [alloc.vec.Vec.len] using congrArg (·.val) hlr
           have hi2v : i2.val = s3.defs.val.length + 1 := by
             have := UScalar.add_equiv (alloc.vec.Vec.len s3.defs) 1#usize
             rw [hi2] at this; simp at this; simpa [alloc.vec.Vec.len] using this.2.1
           rw [← es.1]; omega
         obtain ⟨nd, hnd⟩ := prim_branch_decide_shape hpd
         have hlp := src_row_loop62_pair hl
-        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inr hk), key, ps1, ar3, r, w1, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_⟩
+        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inr hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_⟩
         · rw [hlp, hnd]
         · rw [src_row_loop62_bar hl, hnd]
     · exfalso
