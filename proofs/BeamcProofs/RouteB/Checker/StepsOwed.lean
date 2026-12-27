@@ -421,7 +421,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                 exact e ▸ cl.atOp
               have AL0 := AL g cl.pos.val n hopP
               have AL1 : RtOutApplyMfa.ApplyLink (selfProg τ) exportOf :=
-                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.code⟩
+                ⟨AL0.nonzero, AL0.function, AL0.missing, AL0.code, AL0.rows⟩
               exact RtOutApplyMfa.out_applyMfa R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
                 (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids K1 AL1 init0 here1 callers hop trav ep hI hp hx hl hk
                 arm stack A he ra run stop pk e

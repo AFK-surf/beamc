@@ -87,8 +87,10 @@ variable {World : Type}
 /-- **What the image says of a name that is no admitted builtin** and of the code after a dynamic apply. An address in
 the resolver's export table is not null (`nonzero`) and is the x-entry of a compiled function, of term parameters, that
 the source's export table has under that name (`function`); a name the table does not have, and that is not BIF first,
-the source's does not have either (`missing`: the resolver returns for no other one, `MachEv.resolveMfa`); and the check
-after the call is against `0`, folded, and loads the non-value (`code`, as `BifLink.res`). -/
+the source's does not have either (`missing`: the resolver returns for no other one, `MachEv.resolveMfa`); the check
+after the call is against `0`, folded, and loads the non-value (`code`, as `BifLink.res`); and where the call is no tail
+call the StackMap rows after the resolver and after its `CallInd` have the same roots (`rows`: the producer compares the
+two safepoints, `segprod.rs` `same_safepoint`). -/
 structure ApplyLink (P : WProg World) (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
   nonzero : ∀ m f a w, exportOf m f a = some w → w ≠ 0
   function : ∀ m f a w, ¬ F0Builtin (P.prog.atomName m) (P.prog.atomName f) a → exportOf m f a = some w →
@@ -101,6 +103,9 @@ structure ApplyLink (P : WProg World) (exportOf : Nat → Nat → Nat → Option
     ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧ P.prog.funcs[g]? = some ops ∧
       PropCode P.arch P.prog g ops pcs ∧ pcs[0]? = some (cl.pos.val + 1) ∧ Loads ops pcs 0 ∧
       ∃ r imm, ops[cl.pos.val + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
+  rows : ∀ g, g < P.nfun → ∀ ci j (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci j = some cl →
+    ∀ n, cl.op = .CallRt .ApplyMfa n → ¬ TailRes (P.W g) cl →
+      P.prog.stackRoots g (cl.pos.val + 1) = P.prog.stackRoots g (cl.pos.val + 4)
 
 /-- `ApplyLink`, where the program has a dynamic apply (`StepsOwed.steps_owed`'s premise). -/
 def ApplyOk (P : WProg World) (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop :=

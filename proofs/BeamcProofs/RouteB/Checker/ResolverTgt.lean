@@ -783,24 +783,18 @@ theorem next_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retRe
   · rw [e1]
     exact keep _ A.havoc_keep.2.1 A.sp_ctx.symm hra hrc.symm
 
-/-- **`TgtPc` at the restart after a resolver's call that is no tail call**, where the resolver answered `beamc_xret`
-(`CallTgt.pc` at its `B_CALL_BIF`, or at its `B_CALL_APPLY` when it ran a builtin). -/
-theorem tgtPc_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retReg ≠ P.arch.ctxReg)
-    (hrh : P.arch.retReg ∉ P.arch.havoc) {len : Nat} (RO : ResolverOk P τ.st len) (CL : CutLabels P g) {k k' : Nat}
-    (hlt : k < k') (hlen : k' ≤ len) (hin : InLen τ.len k') (hB : B P τ.st k')
-    (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (R : BranchRun P τ.st k)
-    {pin : EntryPin} {ci : Usize} {y y' : WState} (hs : ci.val < (P.X g).segs.val.length)
-    (ht : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y) {a : SymStep} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
-    (S : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c) (sf : SegFwd (P.X g).segs.val[ci.val])
-    (spR : c.pB.ri.sp.val = (P.X g).arch.spReg) (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg)
-    (ho : BeamcProofs.RouteB.E2.ResOp c.op) {op : U32}
+omit h0 hz hP Sh hg in
+/-- **`TgtPc` at the restart after a resolver's call that is no tail call**, once the machine is back at the op after its
+`CallInd` (`back`), from the resolver itself or from the export it found. -/
+theorem tgtPc_resolver_of {σt σt' : MachEv.State World} {pin : EntryPin} {ci : Usize} {y y' : WState}
+    (hs : ci.val < (P.X g).segs.val.length) (ht : TgtPc (P.X g) (P.W g) pin ci σt y) {a : SymStep}
+    {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (S : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c)
+    (sf : SegFwd (P.X g).segs.val[ci.val]) (spR : c.pB.ri.sp.val = (P.X g).arch.spReg)
+    (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg) (ho : BeamcProofs.RouteB.E2.ResOp c.op) {op : U32}
     {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
     {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step (.Barrier op imm args roots) ws))
-    (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
-      (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0)
-    (xr : ∀ i, k' = i + 4 → Resolved P τ.st i → (τ.st i).func = g → (τ.st i).m.pc = c.pos.val →
-      (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret) : TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
-  have hf : (τ.st k).func = g := ht.1.trans (Sh g hg).2.2.2.2.2
+    (back : ∀ d, Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 (σt.m.pc, d) c.entry →
+      BackAtPc (P.X g) σt σt' c.sp (c.pos.val + 4)) : TgtPc (P.X g) (P.W g) pin ci σt' y' := by
   have I := T.inv ci hs
   have ok' := I.ok _ _ S.call
   have e := c.eq
@@ -823,8 +817,35 @@ theorem tgtPc_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retR
     cases hx
     obtain rfl : c.sp = d := absorb_offset ab
     rw [hsp] at a'
-    exact ⟨c.pos.val + 4, next_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hf ab ho hres ret
-      xr, absorb_resolver ho c.atOp hres I hc' a'⟩
+    exact ⟨c.pos.val + 4, back _ ab, absorb_resolver ho c.atOp hres I hc' a'⟩
+
+/-- **`TgtPc` at the restart after a resolver's call that is no tail call**, where the resolver answered `beamc_xret`
+(`CallTgt.pc` at its `B_CALL_BIF`, or at its `B_CALL_APPLY` when it ran a builtin). -/
+theorem tgtPc_resolver (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hrc : P.arch.retReg ≠ P.arch.ctxReg)
+    (hrh : P.arch.retReg ∉ P.arch.havoc) {len : Nat} (RO : ResolverOk P τ.st len) (CL : CutLabels P g) {k k' : Nat}
+    (hlt : k < k') (hlen : k' ≤ len) (hin : InLen τ.len k') (hB : B P τ.st k')
+    (nB : ∀ j, k < j → j < k' → ¬ B P τ.st j) (R : BranchRun P τ.st k)
+    {pin : EntryPin} {ci : Usize} {y y' : WState} (hs : ci.val < (P.X g).segs.val.length)
+    (ht : TgtPc (P.X g) (P.W g) pin ci (τ.st k) y) {a : SymStep} {c : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (S : StepTo (P.W g) ci (P.X g).segs.val[ci.val] y y' a c) (sf : SegFwd (P.X g).segs.val[ci.val])
+    (spR : c.pB.ri.sp.val = (P.X g).arch.spReg) (ctxR : c.pB.ri.ctx.val = (P.X g).arch.ctxReg)
+    (ho : BeamcProofs.RouteB.E2.ResOp c.op) {op : U32}
+    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} (hr : c.r = .Ok (.Step (.Barrier op imm args roots) ws))
+    (ret : ∀ i, k ≤ i → i < k' → τ.st i = movePc (τ.st k) c.pos.val → AtResolver P (τ.st i) →
+      (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0)
+    (xr : ∀ i, k' = i + 4 → Resolved P τ.st i → (τ.st i).func = g → (τ.st i).m.pc = c.pos.val →
+      (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret) : TgtPc (P.X g) (P.W g) pin ci (τ.st k') y' := by
+  have hf : (τ.st k).func = g := ht.1.trans (Sh g hg).2.2.2.2.2
+  have I := T.inv ci hs
+  have ok' := I.ok _ _ S.call
+  have e := c.eq
+  rw [hr] at e
+  obtain ⟨-, -, hrA⟩ := AbsorbedOf.barrier_of_resOp ho e
+  have hres : mach_verify.segprod.resolver_call_at (P.W g).p0 (P.W g).mf c.pos = ok true :=
+    resolver_call_at_congr (ok'.pb.2.trans (one_op_ext c.eq).rest) hrA
+  exact tgtPc_resolver_of T hs ht S sf spR ctxR ho hr fun d ab => next_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt
+    hlen hin hB nB R hf ab ho hres ret xr
 
 /-- **The macro step at a tail call's resolver** is the three ops up to its `FrameExit`. -/
 theorem span_tail (thunk : ∀ f, mach_verify.segprod.THUNK_APPLY_MFA_PACKED = ok f →

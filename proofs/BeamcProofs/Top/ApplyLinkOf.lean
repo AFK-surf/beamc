@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.RtOutApplyMfa
+import BeamcProofs.Top.CallStackRoots
 import BeamcProofs.Top.CutCallers
 import BeamcProofs.Top.CutExportArity
 import BeamcProofs.Top.CutInst
@@ -13,6 +14,9 @@ import BeamcProofs.Top.ExportsAgree
 
 * `code` (`apply_code`): the producer takes a `CallRt ApplyMfa` only as a resolver's call, tail or not, whose check
   against `0` goes to a propagation block;
+* `rows` (`apply_rows`): where the call is no tail call, the producer took it only with equal roots at the resolver's
+  safepoint and at its `CallInd`'s (`same_safepoint_roots`), and the StackMap rows are the safepoints'
+  (`CallStackRoots`);
 * `nonzero`, `function` (`function_inst`): an address the resolver finds is the x-entry of the function the export's row
   names (`ExportsAgree.entry_row`), which the lowered program exports under that name (`CutInst.exports_lowOf`), of as
   many parameters as the row's arity (`CutExportArity`), all terms (`CutEntryTerms`);
@@ -94,6 +98,176 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
   exact ⟨_, foldPcs (c.pos.val + 1) a i2, by omega, code,
     propCode_fold o1 F.cret (.inr rfl) o2 hl (fun k' h' => F.uniq l _ _ h' hl) hle blk hret, rfl,
     ⟨m - a + 2, hi, Nat.zero_le _, d, w, by rw [e]; exact hm⟩, _, _, o1, rfl⟩
+
+/-! ## The two safepoints of a dynamic apply -/
+
+/-- `same_root` accepts equal roots only. -/
+theorem same_root_eq {a b : beamc_core.abi.StackMapRoot} (h : mach_verify.segprod.same_root a b = ok true) :
+    a = b := by
+  obtain ⟨la, ka, sa⟩ := a
+  obtain ⟨lb, kb, sb⟩ := b
+  unfold mach_verify.segprod.same_root at h
+  simp only [BeamcCore.CertCheck.abi.GcLocKind.Insts.CoreCmpPartialEqGcLocKind.eq,
+    BeamcCore.CertCheck.abi.GcRootKind.Insts.CoreCmpPartialEqGcRootKind.eq, bind_tc_ok] at h
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i h1
+  split at h
+  swap
+  · exact absurd (Result.ok_injective h) (by decide)
+  rename_i h2
+  have h3 : sa = sb := of_decide_eq_true (Result.ok_injective h)
+  subst h3
+  cases la <;> cases lb <;> cases ka <;> cases kb <;>
+    first
+    | rfl
+    | exact absurd h1 (by decide)
+    | exact absurd h2 (by decide)
+
+/-- **`same_safepoint` accepts two safepoints of the function's with equal roots only.** -/
+theorem same_safepoint_roots {mf : BeamcCore.Mach.mach.PhysMachFunction} {a b : U32}
+    (h : mach_verify.segprod.same_safepoint mf a b = ok true) :
+    ∃ (ha : a.val < mf.safepoints.val.length) (hb : b.val < mf.safepoints.val.length),
+      (mf.safepoints.val[a.val]).roots.val = (mf.safepoints.val[b.val]).roots.val := by
+  have ca : (UScalar.cast .Usize a).val = a.val := UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have cb : (UScalar.cast .Usize b).val = b.val := UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  unfold mach_verify.segprod.same_safepoint at h
+  simp only [lift, bind_tc_ok] at h
+  split at h
+  · exact absurd (Result.ok_injective h) (by decide)
+  split at h
+  · exact absurd (Result.ok_injective h) (by decide)
+  obtain ⟨ms, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ms1, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨l1, e1⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h1
+  obtain ⟨l2, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+  simp only [ca] at l1 e1
+  simp only [cb] at l2 e2
+  refine ⟨l1, l2, ?_⟩
+  rw [← e1, ← e2]
+  have hla : (alloc.vec.Vec.len ms.roots).val = ms.roots.val.length := by simp [alloc.vec.Vec.len]
+  have hlb : (alloc.vec.Vec.len ms1.roots).val = ms1.roots.val.length := by simp [alloc.vec.Vec.len]
+  unfold mach_verify.segprod.same_safepoint_loop at h
+  refine BeamcProofs.Top.Orch.loop_ind _ (fun (z : Bool × Usize) => ms.roots.val.length - z.2.val)
+    (fun z => z.1 = true → ms.roots.val.length = ms1.roots.val.length ∧
+      ∀ j : Nat, j < z.2.val → ms.roots.val[j]? = ms1.roots.val[j]?)
+    (fun r => r = true → ms.roots.val = ms1.roots.val) ?_ _ true ?_ h rfl
+  · rintro ⟨eq, i⟩ hinv
+    dsimp only at hinv
+    simp only [mach_verify.segprod.same_safepoint_loop.body]
+    constructor
+    · intro y hy
+      split at hy
+      · split at hy
+        · obtain ⟨_, -, hy⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hy
+          cases Result.ok_injective hy
+        · rename_i hne
+          have hy' := Result.ok_injective hy
+          simp only [ControlFlow.done.injEq] at hy'
+          subst hy'
+          exact fun hc => absurd hc hne
+      · rename_i hge
+        have hy' := Result.ok_injective hy
+        simp only [ControlFlow.done.injEq] at hy'
+        subst hy'
+        intro hc
+        obtain ⟨hlen, hall⟩ := hinv hc
+        have hge' : ¬ i.val < (alloc.vec.Vec.len ms.roots).val := hge
+        refine List.ext_getElem? fun j => ?_
+        rcases Nat.lt_or_ge j i.val with hj | hj
+        · exact hall j hj
+        · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
+    · intro x' hx
+      split at hx
+      · rename_i hlt
+        have hlt' : i.val < (alloc.vec.Vec.len ms.roots).val := hlt
+        split at hx
+        · rename_i heq
+          obtain ⟨ra, hra, hx⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hx
+          obtain ⟨rb, hrb, hx⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hx
+          obtain ⟨eq1, hs, hx⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hx
+          obtain ⟨i2, hi2, hx⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hx
+          have hi2v := BeamcProofs.Top.Orch.add1_ok _ _ hi2
+          have hx' := Result.ok_injective hx
+          simp only [ControlFlow.cont.injEq] at hx'
+          subst hx'
+          obtain ⟨hlen, hall⟩ := hinv heq
+          refine ⟨fun he => ⟨hlen, fun j hj => ?_⟩, by dsimp only; omega⟩
+          dsimp only at he hj
+          subst he
+          rcases Nat.lt_or_ge j i.val with h' | h'
+          · exact hall j h'
+          · obtain rfl : j = i.val := by omega
+            rw [BeamcProofs.RouteB.E2.vidx_some hra, BeamcProofs.RouteB.E2.vidx_some hrb, same_root_eq hs]
+        · cases Result.ok_injective hx
+      · cases Result.ok_injective hx
+  · intro hc
+    dsimp only at hc
+    have e : alloc.vec.Vec.len ms.roots = alloc.vec.Vec.len ms1.roots := of_decide_eq_true hc
+    refine ⟨by rw [← hla, ← hlb, e], fun j hj => ?_⟩
+    simp at hj
+
+/-- **The StackMap rows after a dynamic apply's resolver and after its `CallInd` have the same roots**, where the call
+is no tail call. -/
+theorem apply_rows {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Mach.mach.PhysMachProgram}
+    {certs : Slice certfmt.Cert} {sigs : Slice (U32 × U32)} {E : CutEnv World} {p : ssa.SsaProgram}
+    {t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {D : Nat → CutFnData} {W : Nat → SegCalls}
+    (st : ProgStruct low mach') (L : LinkedX86 E mach') (A : ProgData low mach' certs sigs E p t D W)
+    {g : Nat} (hg : g < mach'.functions.val.length) {ci : Usize} {j : Nat}
+    {c : BeamcProofs.CertCheck.SegprodTrace.Call (W g).mf (W g).sigs (W g).atoms} (hC : (W g).C ci j = some c)
+    {n : U32} (hop : c.op = .CallRt .ApplyMfa n) (nT : ¬ TailRes (W g) c) :
+    E.prog.stackRoots g (c.pos.val + 1) = E.prog.stackRoots g (c.pos.val + 4) := by
+  have hmf : mach'.functions.val[g]? = some (W g).mf := by
+    rw [A.mf g hg]
+    exact (A.acc g hg).mf
+  have code := ops_of L hmf
+  have at_ : ∀ q, E.prog.opAt g q = (W g).mf.ops.val[q]? := by
+    intro q
+    simp [MachEv.Prog.opAt, code]
+  have hci := A.dom g hg ci j c hC
+  have X := A.calls g hg
+  obtain ⟨⟨imm, args, roots, ws, hr⟩, h⟩ := (applyMfa_cases hC (X.noErr ci hci) hop).resolve_left nT
+  obtain ⟨l, n1, -, -, o3⟩ := resolver_ops h
+  have e := c.eq
+  rw [hr, hop] at e
+  obtain ⟨-, hcall, -⟩ := BeamcProofs.CertCheck.SegprodLink.one_op_applyMfa_step e
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, ⟨sp1, q, sp2, s1, hq, s2, same⟩, -⟩ :=
+    BeamcProofs.RouteB.E2.apply_mfa_call_ok hcall
+  obtain ⟨b1, b2, eqr⟩ := same_safepoint_roots same
+  -- both safepoints are named
+  have named : ∀ {k : Nat} {op : beamc_core.mach.MachOp} {sp : U32}, (W g).mf.ops.val[k]? = some op →
+      mach_verify.cert.collecting_safepoint op = ok (some sp) → sp ≠ opt_verify.seg.NONE := by
+    intro k op sp ho hs e
+    obtain ⟨_, h1, -⟩ := st.rowNamed (progIn_of L) g k op sp ((at_ k).trans ho) hs
+    exact h1 (by rw [e]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
+  have read : ∀ {q : Usize} {op : beamc_core.mach.MachOp} {sp sp' : U32}, (W g).mf.ops.val[q.val]? = some op →
+      (∃ s, op = .CallRt s sp' ∨ ∃ r, op = .CallInd r sp') →
+      mach_verify.segprod.call_safepoint (W g).mf q = ok sp → sp = sp' := by
+    intro q op sp sp' ho hs h
+    have hlt := (List.getElem?_eq_some_iff.mp ho).1
+    unfold mach_verify.segprod.call_safepoint at h
+    dsimp only at h
+    split at h
+    · rename_i hge
+      have hge' : (alloc.vec.Vec.len (W g).mf.ops).val ≤ q.val := hge
+      simp [alloc.vec.Vec.len] at hge'
+      omega
+    · obtain ⟨op', hop', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases (BeamcProofs.RouteB.E2.vidx_some hop').symm.trans ho
+      rcases hs with ⟨s, rfl | ⟨r, rfl⟩⟩ <;> exact (Result.ok_injective h).symm
+  have o0 : (W g).mf.ops.val[c.pos.val]? = some (.CallRt .ApplyMfa n) := c.atOp.trans (congrArg some hop)
+  have o3' : (W g).mf.ops.val[q.val]? = some (.CallInd c.pB.ri.cret n1) := by rw [hq]; exact o3
+  obtain rfl := read o0 ⟨_, .inl rfl⟩ s1
+  obtain rfl := read o3' ⟨.Yield, .inr ⟨_, rfl⟩⟩ s2
+  have r1 := CallStackRoots.stackRoots_call L.roots hmf s1 (named o0 rfl) b1
+  have r2 := CallStackRoots.stackRoots_call L.roots hmf s2 (named o3' rfl) b2
+  rw [hq] at r2
+  exact r1.trans ((congrArg (fun rs => some (rs.filterMap
+    (BeamcProofs.Sim.F0.CertBridge.rootAbs MachEv.Arch.x86.csrs))) eqr).trans r2.symm)
 
 /-! ## The export table -/
 
@@ -271,7 +445,8 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
   have found := fun {m f a : Nat} {v : BitVec 64} => function_inst (m := m) (f := f) (a := a) (v := v) cs enc hfin
     driver built ((RuntimeAtomsAgree.names interned).trans lowNames.symm) h A
   refine ⟨fun m f a v hv => (found hv).1, fun m f a v _ hv => ?_, fun m f a _ hn notFirst => ?_,
-    fun g hg ci j cl hC n hop => ?_⟩
+    fun g hg ci j cl hC n hop => ?_, fun g hg ci j cl hC n hop nT =>
+      apply_rows (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop nT⟩
   · obtain ⟨-, g, lt, at_, hm, hx, len, terms⟩ := found hv
     exact ⟨g, lt, at_, hm, hx, len, terms⟩
   · refine missing_inst cs enc hfin driver built bifTable ?_ hn
