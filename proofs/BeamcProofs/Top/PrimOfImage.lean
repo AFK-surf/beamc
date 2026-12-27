@@ -28,6 +28,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 namespace BeamcProofs.Top.PrimOfImage
 
 open beamc_core BeamcCore.Mach BeamcCore.Verify
+open BeamcProofs.Sim (ConstArea)
 open BeamcProofs.Sim.MachEv
 open BeamcProofs.Ssa (bind_eq_ok spec_iff_ok vidx_ok)
 

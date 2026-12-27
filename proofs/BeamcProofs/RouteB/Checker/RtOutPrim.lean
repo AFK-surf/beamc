@@ -113,7 +113,8 @@ theorem reRaise_ends {cls : ExcClass} {reason : FullVal}
       ⟨.reRaise, args.val.map (operand X.entry), ds.val.map (slot X.entry), none⟩)
     (reads : (args.val.map (operand X.entry)).mapM (FullSsa.Operand.read σ.frame.regs) =
       some [.rawStacktrace cls .nil, reason]) (hn : NoHandlers σ) :
-    stepEnds (low X.runtime X.code) σ ([] ++ [.evExit ⟨cls, reason, .nil⟩]) (.exited ⟨cls, reason, .nil⟩) := by
+    BeamcProofs.Top.stepEnds (low X.runtime X.code) σ ([] ++ [.evExit ⟨cls, reason, .nil⟩])
+      (.exited ⟨cls, reason, .nil⟩) := by
   have h : FullSsa.step X.runtime X.code σ = .done [.evExit ⟨cls, reason, .nil⟩] (.exited ⟨cls, reason, .nil⟩) := by
     have ev : Prim.reRaise.eval X.runtime σ.currentModule σ.process [.rawStacktrace cls .nil, reason] =
         .failed ⟨cls, reason, .nil⟩ σ.process [] := rfl
@@ -373,7 +374,9 @@ theorem getException_held {σ1 : State World} {b k : Nat} {sb : BeamcCore.Opt.ss
     | cons u l =>
       exfalso
       simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
-        BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim, h] at lowered
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveWithOperands,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.primExt, h] at lowered
   refine ⟨empty, ?_⟩
   rw [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt_landing .tryHandler ds us empty] at lowered
   obtain rfl := Option.some.inj lowered
@@ -392,7 +395,7 @@ section Run
 open BeamcProofs.CertCheck.CallMove
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.RouteB.Checker.BranchHopOf
-open BeamcProofs.RouteB.Checker.CutUnwind (PropSite RetSite)
+open BeamcProofs.RouteB.Checker.CutUnwind (PropSite RetSite StepAt)
 open BeamcProofs.RouteB.Checker.EmptySteps
 open BeamcProofs.RouteB.Checker.GcRun (row_run)
 open BeamcProofs.RouteB.Checker.MacroBounds

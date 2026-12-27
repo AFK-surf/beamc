@@ -29,7 +29,7 @@ open BeamcProofs.CertCheck.FinishBarrierRun (CtxXNode)
 open BeamcProofs.CertCheck.GcTgtWalk (step_tree_roots)
 open BeamcProofs.CertCheck.RetWord (pwOf wordAt)
 open BeamcProofs.CertCheck.SegprodTrace
-open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot blockPc landingValues exec_landing)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot blockPc exec_landing)
 open BeamcProofs.Opt.Extracted.SinkLayout (Defines UniqueDefs)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.RouteB.Checker.BarTgtRun (BarAnswer RetsOpen back_at barHere_of_run barTgt_at barrier_at)
@@ -251,7 +251,7 @@ theorem prim_places (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
   have gc := CutStepGlue.gcGrows
   obtain ⟨est, -⟩ := barrier_at H.iter
   have hstp : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
-    rw [est]
+    rw [← est] at ha
     exact ha
   -- the walk's words before the barrier
   obtain ⟨_, _, _, coh, -⟩ := id H.body
