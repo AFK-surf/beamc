@@ -747,15 +747,6 @@ def primReRaise : Nat := 22
 branch-only `MapGetElements` (returns 0 without raising on a missing map or key). -/
 def primBranchOnlyFlag : Nat := 2 ^ 32
 
-/-- `x_regs[0..n]` in `s` represent `args`. -/
-def xArgsRepr (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (n : Nat) (args : List FullVal) : Prop :=
-  ArgsRepr (heapView arch prog s) ((List.range n).map (fun i => ctxWord abi s (.xReg i))) args
-
-/-- Evaluate a map primitive (`hasMapFields`, `getMapElements`, `putMapAssoc`, `putMapExact`) with
-the process identity and world; map primitives never read or change `reds`, `heap`, or `mailbox`. -/
-def evalMapPrim (runtime : Runtime W) (s : State W) (op : Prim) (args : List FullVal) : PrimOutcome W :=
-  Prim.eval runtime 0 ⟨s.proc.pid, 0, { objects := fun _ => none, nextId := 0 }, [], s.proc.world⟩ op args
-
 /-- The exit a pending exit signal causes. -/
 def exitOf (reason : FullVal) : Exception := ⟨.exit, reason, .nil⟩
 
@@ -1065,6 +1056,15 @@ def AbiTable.calleeAt (tbl : AbiTable W) (prog : Prog) (f pc : Nat) : Option Cal
 /-- The arguments of a BIF call decoded from words. -/
 def ArgsRepr (h : HeapView) (ws : List (BitVec 64)) (vs : List FullVal) : Prop :=
   List.Forall₂ (FullRepr h) ws vs
+
+/-- `x_regs[0..n]` in `s` represent `args`. -/
+def xArgsRepr (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (n : Nat) (args : List FullVal) : Prop :=
+  ArgsRepr (heapView arch prog s) ((List.range n).map (fun i => ctxWord abi s (.xReg i))) args
+
+/-- Evaluate a map primitive (`hasMapFields`, `getMapElements`, `putMapAssoc`, `putMapExact`) with
+the process identity and world; map primitives never read or change `reds`, `heap`, or `mailbox`. -/
+def evalMapPrim (runtime : Runtime W) (s : State W) (op : Prim) (args : List FullVal) : PrimOutcome W :=
+  Prim.eval runtime 0 ⟨s.proc.pid, 0, #[], [], s.proc.world⟩ op args
 
 /-- **A builtin call the certified runtime runs** (R-RT-BIF-GATE): the builtin is admitted by name
 (`F0Builtin`, `certified.rs` `ADMITTED`), or an argument row of `ARG_ADMITTED` admits these
