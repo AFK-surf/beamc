@@ -294,7 +294,7 @@ theorem owes_of_data {k : Usize}
   exact CutFollowedProg.owes_of (rd := runData linkR) h linked_r10 A (CutCallers.ulensOf_ok linkR) S.prog
     atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h)
-    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h <;> simp [h]) s0 σ0 b
+    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h <;> simp [h]) s0 σ0 b
     (runtimeR_apart σ0.process.pid)
 
 end
