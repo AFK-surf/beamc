@@ -76,7 +76,7 @@ theorem progOfImage_r (W : Type) :
   let h := progOfImage_f0 W
   ⟨h.table, h.stackRoots, h.frameSize, h.csrMask, h.walked, h.safepoint, h.atomName, h.atomCount, h.bifFirst, h.literals,
     h.entryRet,
-    h.funcCount, h.funcAt, h.modAtom, h.funIndexAt, h.bifOfKey, h.xret⟩
+    h.funcCount, h.funcAt, h.modAtom, h.funIndexAt, h.primOf, h.bifOfKey, h.xret⟩
 
 /-- The two copies of the call's safepoint agree (`WitnessStF0`'s has no `CallInd` case: the
 narrow build makes no indirect call). -/

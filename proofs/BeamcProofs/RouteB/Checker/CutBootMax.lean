@@ -103,6 +103,7 @@ theorem entryAbi_max (runtime : Runtime World) (prog : BeamcProofs.Sim.MachEv.Pr
     show BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs maxFn
     unfold BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs
     decide
+  rawEntry := fun _ _ => BeamcProofs.SsaSym.Ext.rawId_none BeamcProofs.CertCheck.BootMax.max_noExc _
   litTerms := by intro n x h; cases h
 
 /-- **Rule 12 on `max`** (AArch64): from the run's boot facts alone (`Init`, `BootOk` of the

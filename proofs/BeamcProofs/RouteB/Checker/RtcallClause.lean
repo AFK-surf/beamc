@@ -21,7 +21,7 @@ propagation code, in the same frame.
 
 Named premise `out` (`RtOut`): which of the three it was, from the call's row at the machine's call (`RtAt`) on an
 accepted run of the step, with that case's own: `Landed` and `CallRuns` (BAR-TGT, `BifReturn.callBif_both` /
-`tailBif_both`); `BifSite` (the row, the propagation block after it, the callers' return points, the source's raise of the same request); `ResolverSite`.
+`tailBif_both`); `BifSite` (the row, the propagation block after it, the callers' return points, the source's raise of the same request); `ResolverSite`; `PrimSite`, a `ReRaise`.
 -/
 
 namespace BeamcProofs.RouteB.Checker.RtcallClause
@@ -385,6 +385,18 @@ structure ResolverSite (P : WProg World) (mabi : MachEv.Abi) (s : MachEv.State W
   fold : ¬ StepAt P s.func (s.m.pc + 2)
   raised : ∀ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal → CutUnwindEntry.RowRaises P mabi (P.tbl.row cal) σ1 s
 
+/-- **A primitive at `s` that raised** (`ReRaise`): its check, against `0`, is folded, and the block loads the
+non-value. `stub`: the call is in no cold stub. -/
+structure PrimSite (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (s : MachEv.State World) (σ1 : State World) :
+    Prop where
+  op : ∃ sf, P.prog.opAt s.func s.m.pc = some (.CallRt .Prim sf)
+  next : (P.tbl.row (.rt .Prim)).resumes = .next
+  stub : ∀ i, InLen R.T.len i → R.T.st i = s → ¬ InStub P R.T.st i
+  prop : ∃ ops pcs, PropAfter P s ops pcs ∧ Loads ops pcs 0 ∧
+    ∃ r imm, ops[s.m.pc + 1]? = some (.CmpRI r imm) ∧ imm.bv.signExtend 64 = 0
+  site : RetSite P s.func (s.m.pc + 1)
+  raised : CutUnwindEntry.RowRaises P mabi (P.tbl.row (.rt .Prim)) σ1 s
+
 /-- **What a runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. -/
 inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g c k0 : Nat) (π' : Nat → Nat) (i : Nat)
@@ -396,6 +408,7 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   | bif (site : BifSite P s ev σ1)
   | resolver (site : ResolverSite P mabi s σ1)
+  | prim (site : PrimSite P mabi R s σ1)
 
 /-! ## The clause -/
 
@@ -453,7 +466,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   obtain ⟨σ1, tr1, run, er, stop, pk, -⟩ := call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI
   have O := out ci y cl σ1 tr1 A he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
   rw [e4, e5] at run
-  rcases O with ⟨land, eC', runs, ent'⟩ | site | site
+  rcases O with ⟨land, eC', runs, ent'⟩ | site | site | site
   · -- the call returned
     have nx := (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
@@ -489,5 +502,15 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.resolver_arm (Stack := Stack) hP hA hRB hE hW CL h0 hz thunk
       T hg hop he (br he) hfg a rfl site.at_ pa.len pa.code pa.block pa.first pa.quiet pa.callers keep lp below hcmp
       himm hload site.fold hz0 site.raised)))
+  · -- a primitive raised
+    obtain ⟨sf, hopP⟩ := site.op
+    obtain ⟨ops, pcs, pa, hload, r, imm, hcmp, himm⟩ := site.prop
+    have hcal : P.tbl.calleeAt P.prog g cl.pos.val = some (.rt .Prim) := by
+      have h : P.prog.opAt (R.T.st k.1).func cl.pos.val = some (.CallRt .Prim sf) := hopP
+      rw [hfg] at h
+      simp [MachEv.AbiTable.calleeAt, h]
+    exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.prim_arm (Stack := Stack) hP hA hRB hE hW CL h0 hz thunk Sh
+      T hg hop he (br he) A.pos A.call hcal (by rintro (h | h) <;> cases h) rfl pa.len pa.code pa.block pa.first pa.quiet
+      pa.callers keep site.next lp below hopP site.stub site.site hcmp himm hload hz0 site.raised)))
 
 end BeamcProofs.RouteB.Checker.RtcallClause

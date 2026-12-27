@@ -104,7 +104,7 @@ variable {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
 
 /-- **`CallBack` at a `CallDirect` row whose callee returned** the values `vs`: `back` is the continuation resumed
 (`CutWhole.SrcBack` at `callCont`), `repr` the values in the returned word. -/
-theorem callBack_callDirect {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
+theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32}
     {σ1 σ' : State World} (hb : X.f.blocks.val[b]? = some sb) (pc : σ1.frame.point.pc = blockPc X.f X.base b + k)
     {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {func : Std.U32} {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (hk : sb.instrs.val[k]? = some (.CallDirect ds func us none)) (one : ds.val.length ≤ 1)
@@ -114,7 +114,7 @@ theorem callBack_callDirect {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ') {ret : BitVec 64}
     (repr : List.Forall₂ (fun t v => LaneRepr hv' t ret v) ts vs)
     (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret) :
-    CallBack X hv' R' st2 res σ1 σ' := by
+    CallBack X A hv' R' st2 res σ1 σ' := by
   have hlt := (List.getElem?_eq_some_iff.mp hk).1
   have hregs : σ'.frame.regs = regs := by rw [back]
   have hpc' : σ'.frame.point.pc = σ1.frame.point.pc + 1 := by rw [back]; rfl
@@ -139,7 +139,7 @@ theorem callBack_callDirect {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.
     · cases tys
       cases repr
       obtain rfl : σ1.frame.regs = regs := by simpa [RegFile.writeMany] using hw
-      exact ⟨⟨hmd, hpc', fun _ => hregs, (fun d h => by rw [vd] at h; cases h), safe⟩, fun d r _ h => by cases h⟩
+      exact .inl ⟨⟨hmd, hpc', fun _ => hregs, (fun d h => by rw [vd] at h; cases h), safe, by intros; simp⟩, fun d r _ h => by cases h⟩
     · cases tys with
       | @cons _ t _ _ ht hn =>
         cases hn
@@ -147,7 +147,7 @@ theorem callBack_callDirect {hv' : HeapView} {R' : Reads} {st2 : certcheck_mach.
         | @cons _ v _ _ hv hn =>
           cases hn
           obtain rfl : σ1.frame.regs.write (slot X.entry d) v = regs := by simpa [RegFile.writeMany] using hw
-          refine ⟨⟨hmd, hpc', (fun h => by rw [vd] at h; cases h), fun d' h => ?_, safe⟩, fun d' r _ h hr q hq => ?_⟩
+          refine .inl ⟨⟨hmd, hpc', (fun h => by rw [vd] at h; cases h), fun d' h => ?_, safe, by intros; simp⟩, fun d' r _ h hr q hq => ?_⟩
           · rw [vd] at h
             cases h
             exact ⟨v, hregs, fun _ _ _ _ h => by cases h⟩

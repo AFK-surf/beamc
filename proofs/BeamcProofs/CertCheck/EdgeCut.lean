@@ -139,8 +139,9 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
     (typd : ∀ v, Named locs v → ∃ t, X.f.val_types.val[v]? = some t) :
     LocHolds locs RT E.spEntry E.ctx (valWord locs RT E.spEntry E.ctx) entryCsr ∧
       ∀ u : BeamcCore.Opt.ssa.ValId, Named locs u.val →
-        ∃ t x, X.f.val_types.val[u.val]? = some t ∧ σ1.frame.regs (slot X.entry u) = some x ∧ LaneValue t x ∧
-          BeamcProofs.Sim.LaneRepr hv t (valWord locs RT E.spEntry E.ctx u.val) x := by
+        ∃ t x, X.f.val_types.val[u.val]? = some t ∧ EdgeEnd.seenVal Es arE psF u.val = some x ∧ LaneValue t x ∧
+          BeamcProofs.Sim.LaneRepr hv t (valWord locs RT E.spEntry E.ctx u.val) x ∧
+          BeamcProofs.SsaSym.Ext.RegIs Es (BeamcProofs.SsaSym.Ext.RawId X.f u) (some x) (σ1.frame.regs (slot X.entry u)) := by
   have words := EdgeEnd.endLocs_words ev fF h (Fr.refl arF)
   have one : OneWord locs RT E.spEntry E.ctx := fun l1 l2 lane1 lane2 u h1 h2 => by
     obtain ⟨_, _, _, -, -, -, -, e1, o1⟩ := words _ h1
@@ -165,7 +166,7 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
     obtain ⟨a, a1, want, g, hw, ne, g1, e, -⟩ := words _ he
     dsimp only at hw e
     -- the register's value, in its lane
-    obtain ⟨x, hx, lv⟩ : ∃ x, σ1.frame.regs (slot X.entry u') = some x ∧ LaneValue t x := by
+    obtain ⟨x, hx, lv⟩ : ∃ x, EdgeEnd.seenVal Es arE psF u'.val = some x ∧ LaneValue t x := by
       by_cases hb : ∃ i, (envOf psF)[u'.val]? = some i ∧ i ≠ BeamcProofs.SsaSym.NONE
       · obtain ⟨i, hi, hne⟩ := hb
         obtain ⟨lt, d⟩ := S.vals.bound u' i hu hi hne
@@ -201,9 +202,12 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
           exact hb ⟨i, hi, hne⟩
         obtain ⟨x, dx⟩ := EdgeEnd.want_word_defined ev fF hep hi hr hw ne g1
         exact ⟨x, (S.vals.readable u' hu hi hr).symm.trans dx, S.envT.1 _ t x ht dx⟩
-    refine ⟨t, x, ht, hx, lv, ?_⟩
-    rw [valWord_eq one he, e, ← lv.1]
-    exact EdgeEnd.want_word_val ev fF hep rfl S.vals hu (named _ hu) g hw ne g1 x hx
+    refine ⟨t, x, ht, hx, lv, ?_, ?_⟩
+    · rw [valWord_eq one he, e, ← lv.1]
+      exact EdgeEnd.want_word_val ev fF hep rfl S.vals hu (named _ hu) g hw ne g1 x hx
+    · obtain ⟨i, hi⟩ := want_word_env hw ne
+      rw [← hx]
+      exact S.seen u' i hu hi (named _ hu)
 
 /-! ## The contract -/
 
@@ -334,7 +338,8 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   obtain ⟨-, -, -, -, E0, ρ0, φ0, hc0, -, -, -, -, -, -, -, -, -, -, hP0⟩ := coh
   refine ⟨he, S.md, by rw [hcb]; exact S.pc, hfunc, hpcc, by rw [hcb]; exact S.reach, S.safe, viewLe_refl _,
     by rw [hproc]; exact hctx, ?_⟩
-  refine StartCoh.cut_run hdc (hk _ hdc) (hfacts _) hloc hP (fun ar1 work work1 ar2 st2 env rd lits2 hsr _ => ?_) ?_ ?_
+  refine StartCoh.cut_run (vals := EdgeEnd.seenVal Es arE { psE with env := v16 }) (Es0 := Es) hdc (hk _ hdc)
+    (hfacts _) hloc hP S.names.2.2 (fun ar1 work work1 ar2 st2 env rd lits2 hsr _ => ?_) ?_ ?_
   · obtain ⟨sw, l0, h0⟩ := StartWords.startRun_words hdc (hk _ hdc) (hfacts _) hsr
     exact region_at hc0.region zin' sep osep hP0.1.1.2.1.symm hP0.1.1.2.2.symm (l0.trans wlo.symm) (h0.trans whi.symm)
       sw.room sw.tags

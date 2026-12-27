@@ -2574,6 +2574,44 @@ fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
             let roots = call_roots(p, mf, ar, pos, s);
             Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
         }
+        PrimResult::XRegs(nr) => {
+            // The failure is folded: without the check, `x_regs` would be read after a raise.
+            if row.barrier == 0 || nr as usize > CTX_X_REG_COUNT || !exc_folds(p, mf, pos, 0) {
+                return Err(ERR_CALLRT);
+            }
+            let args = xreg_words(ar, n)?;
+            let ws = call_clobbers(p, ar, &[]);
+            let ws = xreg_results(ar, ws, nr);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
+        }
+    }
+}
+
+/// `ws` and a result write to each of `ctx.x_regs[0..n]` (the value is a placeholder, as a result
+/// register's: `finish_barrier` binds the shared result nodes).
+fn xreg_results(ar: &mut Arena, ws: Vec<Write>, n: u32) -> Vec<Write> {
+    let mut out = ws;
+    let c = ar.intern(Node::Ctx);
+    let placeholder = ar.imm(0);
+    let mut i = 0;
+    while i < n as usize {
+        let k = ar.imm((CTX_OFF_X_REGS + 8 * i as i32) as u32 as u64);
+        let addr = ar.add(c, k, false);
+        out.push(Write { loc: Loc::Mem { addr, width: 8 }, val: placeholder });
+        i += 1;
+    }
+    out
+}
+
+/// The ops right after the call at `pos` are `CmpRI cret, k; Jcc Eq` to the propagation block: the
+/// producer folds the check, so the function goes on only when the call answered otherwise.
+fn exc_folds(p: &Prod, mf: &PhysMachFunction, pos: usize, k: u64) -> bool {
+    if pos + 2 < mf.ops.len() && is_cmp_value(&mf.ops[pos + 1], p.ri.cret, k) {
+        let t = eq_target(&mf.ops[pos + 2]);
+        t != NONE && prop_block(p, mf, t)
+    } else {
+        false
     }
 }
 
@@ -2974,12 +3012,12 @@ fn nothrow_closed(mach: &PhysMachProgram, nt: &[bool]) -> bool {
     ok
 }
 
-/// The value of `cret` by which the call `op` says it raised: 0 for the resolvers,
-/// `THE_NON_VALUE` for every other call. `None`: no call, a runtime call that leaves no exception
-/// (`rt_quiet`), `Raise`, whose exit the producer checks (`ERR_RAISE_TAIL`), or a tail jump, whose
-/// callee answers this function's caller. A receive's calls and a `Query` primitive have no
-/// such value and never raise; they are asked for the check all the same, so a program with one is
-/// refused. No function `check_mach` accepts has one today; whoever admits one gives it an arm.
+/// The value of `cret` by which the call `op` says it raised: 0 for the resolvers and the admitted primitives,
+/// `THE_NON_VALUE` for every other call. `None`: no call, a runtime call that leaves no exception (`rt_quiet`), `Raise`,
+/// whose exit the producer checks (`ERR_RAISE_TAIL`), or a tail jump, whose callee answers this function's caller.
+/// A receive's calls have no such value and never raise, and a `Query` primitive answers 0 for false: `check_mach`
+/// admits neither, and refuses a program with one. Whoever admits one gives it an arm, a primitive's read off its
+/// descriptor (`table::prim_fail_sentinel`), not off `RtSym::Prim` alone.
 fn exc_value(op: &MachOp) -> Option<u64> {
     match op {
         MachOp::CallFunc { func, .. } => {
@@ -2994,6 +3032,7 @@ fn exc_value(op: &MachOp) -> Option<u64> {
             RtSym::Raise => None,
             RtSym::ApplyFun => Some(0),
             RtSym::ApplyMfa => Some(0),
+            RtSym::Prim => Some(0),
             _ => {
                 if rt_quiet(*sym) {
                     None
@@ -4919,14 +4958,14 @@ mod tests {
 
     #[test]
     fn prim_dispatch_refuses_an_unadmitted_primitive() {
-        use crate::mach_verify::linear::table::{rt_row, RtResult, BAR_PRIM, ADMITTED_PRIMS};
+        use crate::mach_verify::linear::table::{prim_row, rt_row, RtResult, BAR_PRIM};
         use crate::abi_names::native_thunk::NativeThunk;
         let row = rt_row(NativeThunk::Prim).expect("the primitive thunk has a row");
         assert_eq!(row.result, RtResult::PrimDispatch);
         assert_eq!(row.barrier, BAR_PRIM);
         // `certcheck_mach::path_check::B_PRIM`.
         assert_eq!(BAR_PRIM, 7);
-        assert!(ADMITTED_PRIMS.is_empty());
+        assert!(prim_row(2).is_none());
         // `IsFunctionArity` (opcode 2) is not admitted: no barrier.
         let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
         assert!(matches!(run(&m), Err(ERR_CALLRT)));
@@ -4934,6 +4973,59 @@ mod tests {
         let ri = reg_info(Target::LinuxX86_64);
         let bare = mf(alloc::vec![MachOp::MovRI { dst: ri.args[2], imm: 1 }, MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 }, MachOp::Ret], 0, 0, Vec::new());
         assert!(matches!(run(&bare), Err(ERR_CALLRT)));
+    }
+
+    /// An `XRegs(n)` primitive is a `B_PRIM` barrier that writes `ctx.x_regs[0..n]` and gives no
+    /// register a value. Its exception check must be there, folded into the propagation block.
+    #[test]
+    fn an_xregs_primitive_writes_the_ctx_x_registers() {
+        use crate::ssa::PrimOp;
+        let ri = reg_info(Target::LinuxX86_64);
+        let call = |op: &PrimOp, n: u64, check: Vec<MachOp>| {
+            let mut body = alloc::vec![
+                MachOp::PrimDesc { dst: ri.args[1], local: 0 },
+                MachOp::MovRI { dst: ri.args[2], imm: n },
+                MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 },
+            ];
+            body.extend(check);
+            let mut m = dyn_fn(body);
+            m.prims = alloc::vec![op.clone()];
+            m
+        };
+        let cmp = |a, imm| MachOp::CmpRI { a, imm };
+        let jcc = |cond| MachOp::Jcc { cond, label: 1 };
+        for (op, n, res) in [(PrimOp::GetException, 0u64, 3usize), (PrimOp::ReRaise, 2, 0)] {
+            let mut ar = Arena::new();
+            let m = call(&op, n, alloc::vec![cmp(ri.cret, 0), jcc(Cond::Eq)]);
+            let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).unwrap();
+            let stp = out.segs[0].steps.iter().find(|x| matches!(x.kind, StepKind::Barrier { .. })).unwrap();
+            match &stp.kind {
+                StepKind::Barrier { op: b, imm, args, .. } => {
+                    assert_eq!((*b, args.len()), (crate::mach_verify::linear::table::BAR_PRIM, n as usize), "{op:?}");
+                    assert_eq!(imm, &crate::encode::prim_key(&op).1);
+                }
+                _ => unreachable!(),
+            }
+            let c = ar.intern(Node::Ctx);
+            let want: Vec<Loc> = (0..res)
+                .map(|i| {
+                    let k = ar.imm((CTX_OFF_X_REGS + 8 * i as i32) as u64);
+                    Loc::Mem { addr: ar.add(c, k, false), width: 8 }
+                })
+                .collect();
+            let got: Vec<Loc> = stp.writes.iter().filter(|w| w.val != NONE).map(|w| w.loc.clone()).collect();
+            assert_eq!(got, want, "{op:?}");
+            // No check, a check of another word or register, or the other branch: refused.
+            let bad = [
+                Vec::new(),
+                alloc::vec![cmp(ri.cret, 1), jcc(Cond::Eq)],
+                alloc::vec![cmp(ri.args[1], 0), jcc(Cond::Eq)],
+                alloc::vec![cmp(ri.cret, 0), jcc(Cond::Ne)],
+            ];
+            for check in bad {
+                assert!(matches!(run(&call(&op, n, check.clone())), Err(ERR_CALLRT)), "{op:?} {check:?}");
+            }
+        }
     }
 
     #[test]
@@ -5177,6 +5269,11 @@ mod tests {
             assert_eq!(refused(alloc::vec![caller(c.clone(), ok_after(Vec::new()))]), Some(0));
             assert_eq!(refused(alloc::vec![caller(c, Vec::new())]), Some(0));
         }
+        // A primitive says it raised by 0, not by the non-value.
+        let prim = MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 };
+        assert_eq!(refused(alloc::vec![caller(prim.clone(), ok_after(check(0)))]), None);
+        assert_eq!(refused(alloc::vec![caller(prim.clone(), ok_after(check(NV)))]), Some(0));
+        assert_eq!(refused(alloc::vec![caller(prim, ok_after(Vec::new()))]), Some(0));
         for sym in [RtSym::Yield, RtSym::GcAlloc, RtSym::BifCmp, RtSym::MakeFun] {
             assert_eq!(refused(alloc::vec![caller(MachOp::CallRt { sym, safepoint: 0 }, ok_after(Vec::new()))]), None);
         }
