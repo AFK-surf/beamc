@@ -74,7 +74,7 @@ def envF0 (arch : MachEv.Arch) : WEnv where
   valNode := fun _ => none
   view := MachEv.heapView arch F0.Witness.prog0 F0.Witness.s0
   epoch := 0
-  memAt := fun _ => some F0.Witness.s0.m.mem
+  memAt := ⟨fun _ => some F0.Witness.s0.m.mem, fun _ => MachEv.heapView arch F0.Witness.prog0 F0.Witness.s0⟩
   spEntry := 0
   ctx := 0
   csr := fun _ => none

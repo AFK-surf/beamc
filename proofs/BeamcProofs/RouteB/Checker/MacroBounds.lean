@@ -125,11 +125,16 @@ def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
     (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
     BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
 
-/-- **The builtin called at `i` raised, and the exception leaves the frame**: its call, not a resolver's,
-handed back the non-value, and the code does not check for it itself (`LocalCheck`). -/
+/-- The state is at the runtime's addition or subtraction. -/
+def AtArith (P : WProg World) (s : MachEv.State World) : Prop :=
+  ∃ (y : beamc_core.mach.RtSym) (n : U32), opOf P s = some (.CallRt y n) ∧ (y = .BifAdd ∨ y = .BifSub)
+
+/-- **The builtin called at `i` raised, and the exception leaves the frame**: its call, not a resolver's (a direct
+builtin's, or the runtime's addition or subtraction, ARITH-CALL-RUN), handed back the non-value, and the code does not
+check for it itself (`LocalCheck`). -/
 def BifRaised (P : WProg World) (st : Nat → MachEv.State World) (i : Nat) : Prop :=
   ∃ c, P.tbl.calleeAt P.prog (st i).func (st i).m.pc = some c ∧ ¬ ResolverCallee c ∧
-    (P.tbl.row c).sem = .bifDirect ∧ (st (i + 1)).m.regs P.arch.retReg = MachEv.theNonValue ∧
+    ((P.tbl.row c).sem = .bifDirect ∨ AtArith P (st i)) ∧ (st (i + 1)).m.regs P.arch.retReg = MachEv.theNonValue ∧
     ¬ LocalCheck P (st i).func (st i).m.pc
 
 /-- A builtin that returned a value did not raise. -/
@@ -146,7 +151,7 @@ call, and its `Jcc` is the unwinding jump; RAISE-RESOLVER). -/
 def InProp (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
   (∃ i, i < j ∧ (UnwindJump P (st i) ∨ BifRaised P st i) ∧ ∀ m, i < m → m < j →
     (∃ ops, P.prog.funcs[(st m).func]? = some ops ∧ (st (m + 1)).func = (st m).func ∧
-      PropOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
+      RunOp P.arch P.prog (st m).func ops (st m).m.pc (st (m + 1)).m.pc) ∨
     (opOf P (st m) = some .Ret ∧ m + 1 = j)) ∨
   ∃ i, i < j ∧ j ≤ i + 2 ∧ AtResolver P (st i) ∧ (st (i + 1)).m.regs P.arch.retReg = 0
 

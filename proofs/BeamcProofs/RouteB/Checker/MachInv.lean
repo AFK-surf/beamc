@@ -235,6 +235,9 @@ structure HoldsM (ρ : Nat → BitVec 64) (φ : Nat → FlagState) (E : WEnv)
   facts : st.mem_facts.val ≤ st.mem.val.length ∧
     ∀ M, E.memAt st.epoch.val = some M → ∀ j (hj : j < st.mem.val.length),
     j < st.mem_facts.val → M.read64 (ρ st.mem.val[j].1.val) = ρ st.mem.val[j].2.2.val
+  /-- The current epoch opened with the environment's view: a comparison node `subst` makes at a step
+  is read in its epoch's view (`TermCmpVal`), the segment node in the environment's. -/
+  view : E.view = E.memAt.view st.epoch.val
 
 /-- **The pinned registers** at a path index (P1 12-14 01:27): SP is the entry SP plus the
 producer's offset `d` at this point (segment data), the context register is the entry `ctx`.

@@ -860,7 +860,7 @@ the literals in the pinned view (`StartSide.sees`, `off`). -/
 def CutStart (P : WProg World) (g : Nat) (eC : Nat → BitVec 64) (pin : EntryPin) (c : Nat) (σs : State World)
     (σt : MachEv.State World) : Prop :=
   CutContract (P.X g) eC pin c σs σt ∧ BeamcProofs.CertCheck.CutFrame.CutFrame (P.X g) (P.W g) pin c σt ∧
-    BeamcProofs.CertCheck.CutFrame.CutHeap (P.X g).prog pin.view σt
+    BeamcProofs.CertCheck.CutFrame.CutHeap (P.X g).arch (P.X g).prog pin.view σt
 
 /-- The whole-program `Contract` (`wholeChecked`'s), at the machine state `R.T.st k.1`. -/
 def WContract {mabi : MachEv.Abi} (P : WProg World) (R : WRun P mabi)

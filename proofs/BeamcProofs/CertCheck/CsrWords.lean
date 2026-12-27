@@ -183,7 +183,7 @@ theorem exit_csrs (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Usize}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {st4 : certcheck_mach.MState} {psS0 : certcheck_mach.path_check.P}
     (er : EndRead X.abi.heap_reg ar st arS0 st4 psS0) (fa0 : Facts arS0)
     {arF : BeamcCore.Opt.ssa_sym.sym.Arena} (pre : arS0.nodes.val <+: arF.nodes.val) {Es : BeamcProofs.SsaSym.Env}
-    {hv : BeamcProofs.Sim.HeapView} {RT : Reads} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {hv : BeamcProofs.Sim.HeapView} {RT : Reads} {ma : BeamcProofs.SsaSym.W.Openings}
     {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64} {psE : certcheck_mach.path_check.P} {E : WEnv}
     {ρ : Nat → BitVec 64} (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psE E ρ) {r : Nat}
     (hr : r ∈ ([3, 5, 12] : List Nat)) : RT.reg r = entryCsr r := by

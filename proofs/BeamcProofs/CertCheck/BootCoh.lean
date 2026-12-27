@@ -88,6 +88,7 @@ theorem boot_cohAtE_entry {Zn : BeamcProofs.CertCheck.Region.Zones}
     (hcsr : ∀ k : Nat, k < 256 → E.csr k = some (R.reg k))
     (hd : R.reg hr.val = d)
     (hmemE : E.memAt 0 = some R.mem)
+    (hviewE : E.view = E.memAt.view 0)
     (hrg : BeamcProofs.CertCheck.Region.RegionFacts Zn
       (Eb (wArena ar) E ρ φ w d flv (bootLive (wArena ar) (IsParam ps)))
       (ρb (wArena ar) E ρ φ w d flv) st)
@@ -122,7 +123,7 @@ theorem boot_cohAtE_entry {Zn : BeamcProofs.CertCheck.Region.Zones}
     es.memFacts (fun M hM j hj _ => by
       have hM' : E.memAt 0 = some M := by rw [es.epoch] at hM; exact hM
       rw [hmemE] at hM'; cases hM'
-      exact memFact _ (List.getElem_mem hj))
+      exact memFact _ (List.getElem_mem hj)) (by rw [es.epoch]; exact hviewE)
   · -- registers
     intro r x hx
     rcases regs r x hx with (⟨u, j, r', hj, hal, hr', h⟩ | ⟨k, hk, h⟩) | ⟨hrr, k, h⟩

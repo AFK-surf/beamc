@@ -156,6 +156,26 @@ def condOfCode : Nat → Option beamc_core.mach.Cond
 def shiftOfCode : Nat → Option beamc_core.mach.ShiftOp
   | 0 => some .Shl | 1 => some .Sar | 2 => some .Shr | _ => none
 
+/-- **What the heap epochs open with**: epoch `e` in memory `mem e` and, since the last call that changed the heap, in
+the view `view e`. Fixed for the whole path (MEMAT-PROPHECY). -/
+structure Openings where
+  mem : Nat → Option Memory
+  view : Nat → HeapView
+
+instance : CoeFun Openings fun _ => Nat → Option Memory := ⟨Openings.mem⟩
+
+/-- Epoch `e` opens with memory `m` in the view `v`. -/
+abbrev Openings.Opens (o : Openings) (e : Nat) (m : Memory) (v : HeapView) : Prop :=
+  o.mem e = some m ∧ o.view e = v
+
+/-- Epoch `e'` opens with memory `m` and keeps the view of epoch `e` (a call that moves nothing and
+makes no term). -/
+abbrev Openings.Carries (o : Openings) (e e' : Nat) (m : Memory) : Prop :=
+  o.mem e' = some m ∧ o.view e' = o.view e
+
+/-- No epoch opens: the prophecy of a run whose own is not read. -/
+def Openings.none : Openings := ⟨fun _ => .none, fun _ => ⟨fun _ => .none, fun _ => .none, .empty⟩⟩
+
 /-- What the symbols of one check range over (one function, one segment). -/
 structure WEnv where
   /-- The value-layer meaning of a value node, with the lane it is represented in
@@ -170,8 +190,9 @@ structure WEnv where
   view : HeapView
   /-- The current heap epoch (the `e` of `Load a e` nodes the engine creates now). -/
   epoch : Nat
-  /-- The machine memory at the entry of epoch `e` (`Load a e`). -/
-  memAt : Nat → Option Memory
+  /-- The machine memory at the entry of epoch `e` (`Load a e`), and the epoch's heap view, in which its term
+  comparisons are read (`Extend.opqVal`). -/
+  memAt : Openings
   spEntry : BitVec 64
   ctx : BitVec 64
   /-- Callee-saved register with canonical index `i` at segment entry. -/

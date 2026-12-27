@@ -22,7 +22,7 @@ namespace BeamcProofs.RouteB.Checker.CallersRun
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.SegprodTrace
 open BeamcProofs.RouteB.Checker.CallChecks
-open BeamcProofs.RouteB.Checker.CutUnwind (PropOp PropSite RetSite StepAt)
+open BeamcProofs.RouteB.Checker.CutUnwind (RunOp PropSite RetSite StepAt)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CutWholeRuns (edgeW)
 open BeamcProofs.RouteB.Checker.MacroBounds
@@ -58,8 +58,13 @@ theorem no_call_prop {s : MachEv.State World} (h : OnProp P s) {f n : U32} :
   have ho : ops[pcs[j]]? = some (.CallFunc f n) := by
     rw [← hop]
     simp only [MachEv.Prog.opAt, hf, hp, Option.bind_eq_bind, Option.bind_some]
-  have key : ∀ {a b : Nat}, PropOp P.arch P.prog s.func ops a b → ops[a]? ≠ some (.CallFunc f n) := by
+  have key : ∀ {a b : Nat}, RunOp P.arch P.prog s.func ops a b → ops[a]? ≠ some (.CallFunc f n) := by
     intro a b h e
+    rcases h with h | ⟨op, h, hw, -⟩
+    swap
+    · rw [h] at e
+      cases e
+      cases hw
     cases h with
     | cmp h _ _ => rw [h] at e; cases e
     | jcc h _ _ => rw [h] at e; cases e

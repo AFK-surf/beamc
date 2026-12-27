@@ -75,7 +75,7 @@ theorem branch_first {c : Call mf sigs atoms} {cond : beamc_core.mach.Cond} {l :
     rw [List.getElem?_map, hb, Option.map_some, hk]
   have lo' : (BeamcProofs.CertCheck.JccSteps.kinds c.pB).length ≤ j := by
     rw [BeamcProofs.CertCheck.JccSteps.kinds_length]; exact lo
-  obtain ⟨o, ho⟩ := jcc_stub c hop
+  obtain ⟨o, ho⟩ := jcc_stub c hop (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
   cases o with
   | some sb => exact absurd (.inr (.inr (.inr ⟨cond, l, sb, hop, ho⟩))) nl
   | none =>

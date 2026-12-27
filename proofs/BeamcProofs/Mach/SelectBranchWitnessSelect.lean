@@ -109,6 +109,8 @@ theorem selected_function :
   rw [actual_forwarding, bind_ok]
   change Std.bind (mach.peephole.run raw.deref tables 6#u32 mach.X86_REGS .LinuxX86_64) _ = _
   rw [actual_peephole, bind_ok]
+  change Std.bind (mach.direct_checks clean false 6#u32 0#u8) _ = _
+  simp only [mach.direct_checks, Bool.false_eq_true, ↓reduceIte, bind_ok]
   change Std.bind (mach.target_barriers .LinuxX86_64 clean) _ = _
   simp only [barriers, bind_ok, paramCount, retCount]
   rfl

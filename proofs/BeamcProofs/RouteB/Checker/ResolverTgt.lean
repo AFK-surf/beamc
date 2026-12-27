@@ -75,63 +75,6 @@ theorem sub_of {pos q k : Usize} (h : pos.val = q.val + k.val) : pos - k = ok q 
   · omega
   · exact e.elim
 
-/-- **The propagation block is no cold stub**: the stub scan meets its `FrameExit` or `Ret` before any runtime call. -/
-theorem noStub_of_prop {l : U32} (h : mach_verify.segprod.prop_block p mf l = ok true)
-    {o : Option mach_verify.segprod.Stub} (ho : mach_verify.segprod.stub_at p mf l = ok o) : o = none := by
-  cases o with
-  | none => rfl
-  | some stub =>
-    exfalso
-    obtain ⟨pos0, h0, -, frame, -, -, i0, sc, hi0, run, -, hb, hne, -⟩ :=
-      BeamcProofs.CertCheck.SegprodGcStub.stub_at_spec ho
-    obtain ⟨lp, h1, -, a, z, ha, haz, opa, na, opz, tail⟩ := BeamcProofs.CertCheck.SegprodSound.prop_block_spec h
-    rw [h0] at h1
-    cases h1
-    -- the ops of the block
-    have shape : ∀ j, pos0.val < j → j ≤ z →
-        (j < z ∧ ((∃ x, mf.ops.val[j]? = some (.Label x)) ∨ ∃ d v, mf.ops.val[j]? = some (.MovRI d v))) ∨
-          (∃ f, mf.ops.val[j]? = some (.FrameExit f)) ∨ mf.ops.val[j]? = some .Ret := by
-      intro j h1 h2
-      rcases Nat.lt_trichotomy j a with h | rfl | h
-      · obtain ⟨x, hx, -⟩ := na j h1 h
-        exact .inl ⟨by omega, .inl ⟨x, hx⟩⟩
-      · exact .inl ⟨haz, .inr ⟨_, _, opa⟩⟩
-      rcases Nat.lt_or_eq_of_le h2 with h3 | rfl
-      swap
-      · exact .inr (.inr opz)
-      rcases tail with ⟨-, n⟩ | ⟨f, b, -, -, -, opb, n1, n2⟩
-      · obtain ⟨x, hx, -⟩ := n j h h3
-        exact .inl ⟨h3, .inl ⟨x, hx⟩⟩
-      · rcases Nat.lt_trichotomy j b with h4 | rfl | h4
-        · obtain ⟨x, hx, -⟩ := n1 j h h4
-          exact .inl ⟨h3, .inl ⟨x, hx⟩⟩
-        · exact .inr (.inl ⟨f, opb⟩)
-        · obtain ⟨x, hx, -⟩ := n2 j h4 h3
-          exact .inl ⟨h3, .inl ⟨x, hx⟩⟩
-    -- the scan stays in it, before its call
-    have inv : sc.back = opt_verify.seg.NONE ∧ pos0.val < sc.i.val ∧ sc.i.val ≤ z := by
-      clear hb
-      induction run with
-      | refl =>
-        have := BeamcProofs.Ssa.add1_ok _ _ hi0
-        refine ⟨rfl, ?_, ?_⟩
-        · show pos0.val < i0.val
-          omega
-        · show i0.val ≤ z
-          omega
-      | @tail s1 s2 _ st ih =>
-        obtain ⟨hb1, lo, hi⟩ := ih
-        obtain ⟨-, op, hop, hs⟩ := st
-        rcases shape _ lo hi with ⟨hlt, ⟨x, hx⟩ | ⟨d, v, hx⟩⟩ | ⟨f, hx⟩ | hx <;>
-          (rw [hop] at hx; cases hx)
-        · obtain ⟨-, kp, hi', -⟩ := hs
-          exact ⟨kp.back.trans hb1, by omega, by omega⟩
-        · obtain ⟨-, -, -, -, -, -, -, -, hb2, -, -, hi', -⟩ := hs
-          exact ⟨hb2.trans hb1, by omega, by omega⟩
-        · exact hs.elim
-        · exact hs.elim
-    exact hne (hb.symm.trans inv.1)
-
 set_option maxHeartbeats 2000000 in
 /-- A resolver's failure check goes to the propagation block. -/
 theorem resolver_prop {pos : Usize} (h : mach_verify.segprod.resolver_call_at p mf pos = ok true) {l : U32}
@@ -296,11 +239,18 @@ theorem noStep_jcc (c : Call mf sigs atoms) (k : CallOk p0 c) (hp : c.pos.val = 
   have hb : mach_verify.segprod.prop_block c.pB mf l = ok true := by
     rw [propBlock_congr k.pb.2]
     exact resolver_prop hres o2
-  obtain ⟨o, ho⟩ := jcc_stub c hop
-  obtain rfl := noStub_of_prop hb ho
   have e := c.eq
   rw [hop] at e
-  have hj := one_op_jcc_eq c.noArith e
+  rcases one_op_jcc_split e with ⟨hpA, -, -, -, -, -, -, -, hr⟩ | ⟨hj, -, -⟩
+  · refine ⟨past_check_noStep hr, by rw [hpA], fun g h => ?_⟩
+    rcases past_check_cases hr with ⟨-, g', h', hg⟩ | ⟨-, h'⟩ <;> rw [h] at h' <;> cases h'
+    omega
+  obtain ⟨o, ho⟩ : ∃ o, mach_verify.segprod.stub_at c.pB mf l = ok o := by
+    have h := hj
+    unfold mach_verify.segprod.jcc at h
+    obtain ⟨o, h1, -⟩ := (bind_eq_ok _ _ _).mp h
+    exact ⟨o, h1⟩
+  obtain rfl := noStub_of_prop hb ho
   obtain ⟨tp, htp⟩ : ∃ tp, mach_verify.segprod.label_at c.pB l = ok tp := by
     have h := hj
     unfold mach_verify.segprod.jcc at h

@@ -137,6 +137,66 @@ theorem home_keep (rk : RetKeeps P.arch) (rs : P.arch.spReg ≠ P.arch.retReg) {
   refine ⟨up', fun r hr => ?_⟩
   rw [homeCsr_eq up', homeCsr_eq up, O.func, regs _ rs, O.mem, regs r (rk r (.inl hr)).2.2]
 
+/-- **A frame that is up keeps its place and its homes** over a window op (which leaves `mem`, `sp` and every unsaved
+CSR alone). -/
+theorem home_keep_free {s s' : MachEv.State World}
+    (O : OpKeep P s s') (hsp : s'.m.regs P.arch.spReg = s.m.regs P.arch.spReg)
+    (hcsr : ∀ r ∈ P.arch.csrs, r ∉ P.prog.saved P.arch s.func → s'.m.regs r = s.m.regs r)
+    (up : FrameUp P.arch P.prog s) :
+    FrameUp P.arch P.prog s' ∧ ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog s' r = homeCsr P.arch P.prog s r := by
+  have up' : FrameUp P.arch P.prog s' := by
+    unfold FrameUp
+    rw [O.entered, O.func]
+    exact up
+  refine ⟨up', fun r hr => ?_⟩
+  rw [homeCsr_eq up', homeCsr_eq up, O.func, hsp, O.mem]
+  unfold MachEv.saveSlot
+  cases hi : (P.prog.saved P.arch s.func).idxOf? r with
+  | none => exact hcsr r hr (by rwa [List.idxOf?_eq_none_iff] at hi)
+  | some j => rfl
+
+/-- **What a window op (`MovRR`, `Load`, `CmpRI`) keeps**: memory, heap, frame, and every register other than the
+destination (none for `CmpRI`). -/
+theorem win_keep (A : UnwArch P.arch P.prog) {s s' : MachEv.State World} {tr : Trace}
+    {ops : List beamc_core.mach.MachOp} {op : beamc_core.mach.MachOp}
+    (hops : P.prog.funcs[s.func]? = some ops) (h : ops[s.m.pc]? = some op) (hw : WinOp op)
+    (free : ∀ d : Std.U8, ((∃ s0, op = .MovRR d s0) ∨ ∃ b o, op = .Load d b o) →
+      d.val ≠ P.arch.heapReg ∧ d.val ≠ P.arch.spReg ∧ (d.val ∈ P.arch.csrs → d.val ∈ P.prog.saved P.arch s.func))
+    (hs : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') :
+    OpKeep P s s' ∧ s'.m.regs P.arch.spReg = s.m.regs P.arch.spReg ∧
+      ∀ r ∈ P.arch.csrs, r ∉ P.prog.saved P.arch s.func → s'.m.regs r = s.m.regs r := by
+  have hopAt : P.prog.opAt s.func s.m.pc = some op := by simp [MachEv.Prog.opAt, hops, h]
+  have hl : LocalOp op := by cases hw <;> trivial
+  obtain ⟨-, ops2, m', hf2, ms, rfl⟩ := localOp_step hs hopAt hl
+  rw [hops] at hf2
+  cases hf2
+  have hreg : m'.mem = s.m.mem ∧ m'.regs P.arch.heapReg = s.m.regs P.arch.heapReg ∧
+      m'.regs P.arch.spReg = s.m.regs P.arch.spReg ∧
+      ∀ r ∈ P.arch.csrs, r ∉ P.prog.saved P.arch s.func → m'.regs r = s.m.regs r := by
+    cases hw with
+    | @move d s0 =>
+      have ⟨hh, hsp, hc⟩ := free d (.inl ⟨s0, rfl⟩)
+      have em := ms_movRR ms h
+      rw [em]
+      refine ⟨rfl, ?_, ?_, fun r hr hn => ?_⟩
+      · show Function.update _ _ _ _ = _; exact Function.update_of_ne hh.symm _ _
+      · show Function.update _ _ _ _ = _; exact Function.update_of_ne hsp.symm _ _
+      · show Function.update _ _ _ _ = _; exact Function.update_of_ne (fun e => hn (by subst e; exact hc hr)) _ _
+    | @load d b o =>
+      have ⟨hh, hsp, hc⟩ := free d (.inr ⟨b, o, rfl⟩)
+      have em := ms_load ms h
+      rw [em]
+      refine ⟨rfl, ?_, ?_, fun r hr hn => ?_⟩
+      · show Function.update _ _ _ _ = _; exact Function.update_of_ne hh.symm _ _
+      · show Function.update _ _ _ _ = _; exact Function.update_of_ne hsp.symm _ _
+      · show Function.update _ _ _ _ = _; exact Function.update_of_ne (fun e => hn (by subst e; exact hc hr)) _ _
+    | @check a imm _ =>
+      rw [ms_cmpRI ms h]
+      exact ⟨rfl, rfl, rfl, fun _ _ _ => rfl⟩
+  have hnc := PProp.calleeAt_none (tbl := P.tbl) hopAt (fun _ _ e => by subst e; exact hl) (fun _ e => by subst e; exact hl)
+    (fun _ _ e => by subst e; exact hl)
+  refine ⟨⟨hnc, rfl, rfl, rfl, rfl, rfl, hreg.1, hreg.2.1, .inl fun _ _ => rfl⟩, hreg.2.2.1, hreg.2.2.2⟩
+
 /-- **At a `Ret` with the frame still up** the function has none (`frameSize = 0`), so the homes are the registers. -/
 theorem regs_ret (fc : FrameCert P.arch P.prog) {s s' c : MachEv.State World} {tr : Trace}
     (hs : MachEvStep P.arch mabi P.prog P.tbl P.runtime s tr s') (hop : P.prog.opAt s.func s.m.pc = some .Ret)
@@ -185,7 +245,58 @@ theorem unw_op {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 �
   have hin : InLen R.T.len (n + 1) := (WTrace.hop_in hop).2
   have hstep := R.T.step n hin
   obtain ⟨ops, hops, hfn, o⟩ := code_step hj hu hstep
-  have O := code_keep A hops o hstep
+  have hkeep : OpKeep P (R.T.st n) (R.T.st (n + 1)) ∧
+      (FrameUp P.arch P.prog (R.T.st n) →
+        (FrameUp P.arch P.prog (R.T.st (n + 1)) ∧
+          (R.T.st (n + 1)).m.regs P.arch.spReg = (R.T.st n).m.regs P.arch.spReg ∧
+          ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st (n + 1)) r = homeCsr P.arch P.prog (R.T.st n) r) ∨
+        ∃ f, P.prog.opAt (R.T.st n).func (R.T.st n).m.pc = some (.FrameExit f) ∧ f = P.prog.frameSize (R.T.st n).func ∧
+          MachEv.FrameExitPost P.arch (P.prog.saved P.arch (R.T.st n).func) f (R.T.st n).m (R.T.st (n + 1)).m) ∧
+      (∀ (ops' : List beamc_core.mach.MachOp), ops' = ops →
+        Popped P.arch P.prog (R.T.st n).func ops' (R.T.st n).m.pc →
+        Popped P.arch P.prog (R.T.st n).func ops' (R.T.st (n + 1)).m.pc ∧
+          ∀ r ∈ P.arch.csrs, (R.T.st (n + 1)).m.regs r = (R.T.st n).m.regs r) := by
+    rcases o with oP | ⟨op, hop, hw, _⟩
+    · have O := code_keep A hops oP hstep
+      refine ⟨O, fun up => ?_, fun ops' heq pop => ?_⟩
+      · rcases O.kind with loc | ex
+        · exact .inl ⟨(home_keep ab.rk ab.rs O loc up).1, loc _ ab.rs, (home_keep ab.rk ab.rs O loc up).2⟩
+        · exact .inr ex
+      · subst heq
+        obtain ⟨nx, pop'⟩ := pop.step oP
+        refine ⟨pop', fun r hr => ?_⟩
+        rcases O.kind with loc | ⟨f, hopf, -, -⟩
+        · exact loc r (ab.rk r (.inl hr)).2.2
+        · exact absurd (by simpa [MachEv.Prog.opAt, hops] using hopf) (nx f)
+    · obtain ⟨_, ops2, pcs, hjl, -, hlen, hops2, hpc, hpcj, -⟩ := hu
+      rw [hops] at hops2
+      cases hops2
+      have hpcj' : ops[pcs[j]'(by omega)]? = some op := by rwa [← hpcj]
+      have hfree : ∀ d : Std.U8, ((∃ s0, op = .MovRR d s0) ∨ ∃ b o, op = .Load d b o) →
+          d.val ≠ P.arch.heapReg ∧ d.val ≠ P.arch.spReg ∧
+          (d.val ∈ P.arch.csrs → d.val ∈ P.prog.saved P.arch (R.T.st n).func) := by
+        intro d hd
+        have hd' : (∃ s0, ops[pcs[j]'(by omega)]? = some (.MovRR d s0)) ∨
+            ∃ b o, ops[pcs[j]'(by omega)]? = some (.Load d b o) := by
+          rcases hd with ⟨s0, rfl⟩ | ⟨b, o, rfl⟩
+          · exact .inl ⟨s0, hpcj'⟩
+          · exact .inr ⟨b, o, hpcj'⟩
+        exact ⟨hpc.heap j (by omega) d hd', hpc.free j (by omega) d hd'⟩
+      obtain ⟨O, hsp, hcsr⟩ := win_keep A hops hop hw hfree hstep
+      refine ⟨O, fun up => .inl ⟨(home_keep_free O hsp hcsr up).1, hsp, (home_keep_free O hsp hcsr up).2⟩,
+        fun ops' heq pop => ?_⟩
+      subst heq
+      exfalso
+      obtain ⟨pcs', m', j', hm', hj', hc', hlt', ⟨f, hf⟩, heq'⟩ := pop
+      have hop' : ops'[pcs'[j']'hj']? = some op := by rw [heq']; exact hop
+      cases hw with
+      | move => exact hc'.not_move (by omega) hop' trivial
+      | load => exact hc'.not_move (by omega) hop' trivial
+      | check _ =>
+        obtain ⟨j0, hj0⟩ : ∃ j0, j' = j0 + 1 := ⟨j' - 1, by omega⟩
+        subst hj0
+        exact hc'.2.2.2.2.1 j0 hj' _ _ hop'
+  have O := hkeep.1
   obtain ⟨pre, e, g, ks, eC, rf, tn, ⟨st, ent, pend⟩, fr⟩ := h
   have st : StackR P mabi R row ks g (R.T.st n) := st
   have ent : EntryCsr P mabi eC ks (R.T.st n) := ent
@@ -209,10 +320,9 @@ theorem unw_op {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 �
   intro K1 hK
   have top := (Callee.stack_step hstep).1
   rcases fr K1 hK with ⟨at_, home⟩ | ⟨⟨ops', hops', pop⟩, regs⟩
-  · rcases O.kind with loc | ⟨f, hopf, hf, post⟩
-    · obtain ⟨up', home'⟩ := home_keep ab.rk ab.rs O loc at_.up
-      refine .inl ⟨⟨up', ?_, top.trans at_.top⟩, fun r hr => (home' r hr).trans (home r hr)⟩
-      rw [loc _ ab.rs, O.func]
+  · rcases hkeep.2.1 at_.up with ⟨up', hsp', home'⟩ | ⟨f, hopf, hf, post⟩
+    · refine .inl ⟨⟨up', ?_, top.trans at_.top⟩, fun r hr => (home' r hr).trans (home r hr)⟩
+      rw [O.func, hsp']
       exact at_.sp
     · refine .inr ⟨⟨ops, by rw [O.func]; exact hops, ?_⟩, fun r hr =>
         (home_exit A ab.rk hf at_.up post r hr).trans (home r hr)⟩
@@ -223,21 +333,26 @@ theorem unw_op {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 �
         rw [← hpcj]
         simpa [MachEv.Prog.opAt, hops] using hopf
       have hj1 : j + 1 < pcs.length := by omega
-      have h2 := Popped.of_exit hpc hj1 h1
-      have h3 : (R.T.st (n + 1)).m.pc = pcs[j + 1] := by
-        have h4 := hpc.2.1 j hj1
-        rw [← hpcj] at h4
-        exact h4.det o
+      have hpcDrop : PropCode P.arch P.prog (R.T.st n).func ops (pcs.drop j) :=
+        hpc.prop_after (by omega) fun op ho hw => by rw [h1] at ho; cases ho; exact hw
+      have hlenD : 1 < (pcs.drop j).length := by simp [List.length_drop]; omega
+      have h0 : ops[(pcs.drop j)[0]'(by omega)]? = some (.FrameExit f) := by
+        simpa [List.getElem_drop] using h1
+      have h2 := Popped.of_exit hpcDrop hlenD h0
+      have h3 : (R.T.st (n + 1)).m.pc = (pcs.drop j)[1]'hlenD := by
+        have h4 := hpcDrop.2.1 0 hlenD
+        have e0 : (pcs.drop j)[0]'(by omega) = (R.T.st n).m.pc := by simp [List.getElem_drop, hpcj]
+        rw [e0] at h4
+        rcases o with oP | ⟨op, hop, hw, -⟩
+        · exact h4.det oP
+        · exfalso; rw [show ops[(R.T.st n).m.pc]? = some (.FrameExit f) by simpa [MachEv.Prog.opAt, hops] using hopf] at hop
+          cases hop; cases hw
       rw [O.func, h3]
       exact h2
   · rw [hops] at hops'
     cases hops'
-    obtain ⟨nx, pop'⟩ := pop.step o
-    refine .inr ⟨⟨ops, by rw [O.func]; exact hops, by rw [O.func]; exact pop'⟩, fun r hr => ?_⟩
-    rcases O.kind with loc | ⟨f, hopf, -, -⟩
-    · rw [loc r (ab.rk r (.inl hr)).2.2]
-      exact regs r hr
-    · exact absurd (by simpa [MachEv.Prog.opAt, hops] using hopf) (nx f)
+    obtain ⟨pop', hregs⟩ := hkeep.2.2 ops rfl pop
+    exact .inr ⟨⟨ops, by rw [O.func]; exact hops, by rw [O.func]; exact pop'⟩, fun r hr => (hregs r hr).trans (regs r hr)⟩
 
 /-- **The code's `Ret` into the next frame.** `run'`: the run goes on. -/
 theorem unw_ret {n x x' : Nat} {σs : State World} {ev : List (semM P mabi).Ev}

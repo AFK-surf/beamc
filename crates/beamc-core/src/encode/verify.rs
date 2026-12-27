@@ -1818,13 +1818,14 @@ pub fn relocs_disjoint(out: &CompiledProgram) -> bool {
 
 /// `name` is the symbol of a certified runtime callee: a thunk whose row in the runtime-entry
 /// table (`mach_verify::linear::table::RT_ENTRIES`, mirrored by `MachEv.entryOf`) is admitted.
-/// Today that is `Yield`, `GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`, `MakeFun`, `Prim`, `ApplyMfa` and
-/// `BifCmp`: the
+/// Today that is `Yield`, `GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`, `MakeFun`, `Prim`, `ApplyMfa`,
+/// `BifCmp`, `BifAdd` and `BifSub`: the
 /// rows the certified row templates call (`mach_verify::cert`: the reduction check, `raise_row`,
 /// `tail_bif_direct_row`, `tail_mfa_row`, the prologue's stack check and its `cold_grow`),
-/// and five only the cut route accepts, `GcAlloc`, the slow path of the inline heap check,
+/// and seven only the cut route accepts, `GcAlloc`, the slow path of the inline heap check,
 /// `MakeFun`, a closure's cell, `Prim`, the primitive thunk (which primitive is `segprod`'s check, not
-/// this one's), `ApplyMfa`, a dynamic tail call, and `BifCmp`, the term comparison (`certcheck_mach::check_program_cut`;
+/// this one's), `ApplyMfa`, a dynamic tail call, `BifCmp`, the term comparison, and `BifAdd` / `BifSub`, term `+` / `-`
+/// (`certcheck_mach::check_program_cut`;
 /// the strict checker's certificate has no row for any of them, so a strict build never gets here with one). `GrowStack` is admitted
 /// since `STACK-EXIT` closed: on stack exhaustion beamrt ends the process with `system_limit` while
 /// the instance runs on, which THUNK-RETURN's grow clause states (`envEndAt .stackExhausted` only where

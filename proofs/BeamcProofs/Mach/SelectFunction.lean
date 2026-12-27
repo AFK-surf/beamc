@@ -574,6 +574,7 @@ theorem select_function_stages
             obtain ⟨pruned, pruneRun, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨forwarded, forwardRun, run⟩ := (bind_eq_ok _ _ _).mp run
             obtain ⟨⟨cleaned, tables, labels⟩, peepholeRun, run⟩ := (bind_eq_ok _ _ _).mp run
+            simp only [mach.direct_checks, Bool.false_eq_true, ↓reduceIte, bind_ok] at run
             obtain ⟨bracketed, barriersRun, run⟩ := (bind_eq_ok _ _ _).mp run
             have physical := core.result.Result.Ok.inj (Result.ok_injective run)
             refine ⟨_, prologue, selected, growStart, mapped.len, live, offsets.deref, merged, mapped,

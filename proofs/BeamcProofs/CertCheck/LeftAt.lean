@@ -312,7 +312,7 @@ theorem srcPart_left {c : Nat} {σs : State World} {psT : certcheck_mach.path_ch
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
     SrcLeft X c σs pi ci arS0 psS0 wS0 psT vn pw ep rv := by
-  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, -⟩ | h
+  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, _, -, sy, hnp, -⟩ | h
   · have := left_ahead hA hs sy L
     omega
   · exact h
@@ -334,7 +334,7 @@ theorem tailBar_left (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State Wor
     (hop : bar.op = certcheck_mach.path_check.B_TAIL_APPLY) (src : SrcPart X c σs pi ci ar0 w0 psT vn pw ep rv) :
     LeftAt X c pi ci ar0 w0 psT.bars.val.length := by
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
-  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, -⟩ | h
+  rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, _, -, sy, hnp, -⟩ | h
   swap
   · exact h.leftAt hs
   exfalso
