@@ -750,7 +750,7 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
     (notMapFail : op = certcheck_mach.path_check.B_PRIM → imm.val[0]? = some 11#u64 →
       ∀ b k sb ds pa tf,
         X.f.blocks.val[b]? = some sb →
-        sb.instrs.val[k]? = some (.Prim ds .MapGetElements pa (some tf)) →
+        sb.instrs.val[k]? = some (BeamcCore.Opt.ssa.SsaInstr.Prim ds .MapGetElements pa (some tf)) →
         False) :
     ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j) := by
   intro e he hes t ht_in j hfresh
@@ -862,6 +862,7 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
     subst ebar
     exact notMapFail hkop hkimm b k sb ds pa tf hsb hrow
 
+open BeamcProofs.CertCheck.CutWalk BeamcProofs.CertCheck.BarStepOnce in
 /-- **No `Fresh` flag node in a non-`MapGetElements` barrier's paired results** on an accepted path. -/
 theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows)
     {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}

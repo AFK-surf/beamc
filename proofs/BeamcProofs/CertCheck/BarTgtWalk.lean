@@ -706,8 +706,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
               exact BeamcProofs.Sim.FullRepr.not_theNonValue hr1
             · obtain rfl : t = .Bool := Option.some.inj (ht1.symm.trans htyB)
               rw [hRR, hnv] at hr1
-              rcases hr1 with ⟨h0, -⟩ | ⟨h1, -⟩ <;>
-                (unfold BeamcProofs.Sim.MachEv.theNonValue at h0 h1 <;> first | exact absurd h0 (by decide) | exact absurd h1 (by decide))
+              rcases hr1 with ⟨h0, -⟩ | ⟨h1, -⟩
+              · unfold BeamcProofs.Sim.MachEv.theNonValue at h0; exact absurd h0 (by decide)
+              · unfold BeamcProofs.Sim.MachEv.theNonValue at h1; exact absurd h1 (by decide)
           rw [hno] at hvn
           rcases vo.2.1 y.val hp with ⟨j, hj⟩ | ⟨n', w, hv', hw, hnp⟩
           · exfalso
@@ -779,7 +780,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           (wordAt X R' (.reg (Classical.choose hr))) x := by
         rcases retW (.reg (Classical.choose hr))
             (retF (.reg (Classical.choose hr)) e.2 ht hf (Classical.choose_spec hr)) with h | hn | ⟨_, _, hn, -⟩
-        · exact h
+        · exact h.1
         · exact absurd hf (noFresh hn.2 e.2 ht)
         · exact absurd hf (noFresh hn e.2 ht)
       exact ⟨_, x, by unfold barPin; rw [if_neg np, dif_pos hr]; rfl, hx,
