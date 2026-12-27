@@ -174,7 +174,9 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
       ((code = 8#u32 ∧ pop = .HasMapFields ∧ ds.val.length = 1) ∨
         (code = 11#u32 ∧ pop = .MapGetElements ∧ 2 ≤ us.val.length ∧ ds.val.length = us.val.length - 1) ∨
         (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
-        (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1))) := by
+        (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
+      (BeamcProofs.SsaSym.AllTy (P.X g).f us.val .Term ∧
+        ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1)))) := by
   obtain ⟨hg, eC, pin, c0, cm, ma, pw, pi, ci, ar0, w0, y, psT, lits, tr, i, hb, hA, ct, -, ht, hr, -⟩ := h
   have F := S.facts g hg
   have SF := S.fn g hg
@@ -197,10 +199,10 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
   · have hB0ne : (7#u32 : U32) ≠ mach_verify.segprod.B_BIFCMP := by unfold mach_verify.segprod.B_BIFCMP; decide
     obtain ⟨hpc, ar, ar2, st, st2, cur, cur2, step, op, imm, args, ps', hi, hte, fa, nnv, -⟩ :=
       barrier_next (Reads.ofState s.m) hA ct ht hr hs (by omega) ha B.kind hB0ne
-    obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, -, pk, -, safe, Q, len, hmap, -, -⟩ :=
+    obtain ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, -, pk, -, safe, Q, len, hmap, -, hmo, -⟩ :=
       map_prim_core (Reads.ofState s.m) S hg hA ht hpc hs hi hte hb hseen fa nnv hc hcop al8 ha B
     exact .inr ⟨ci, _, c, a, code, n, key, xs, ro, σ1, b, k, sb, ds, pop, us, fl, tp.1.trans F.func, hc, hcop, hp,
-      B, pk, safe, Q, len, hmap⟩
+      B, pk, safe, Q, len, hmap, hmo⟩
 
 /-- **GUARD-PRE at `CallRt Prim`** (`GuardPreRun.RtPre` for that symbol): at every primitive call of a followed run the
 row's domain holds: a pending exception at `GetException`, a raw stack trace and a reason at `ReRaise`, and
@@ -208,7 +210,7 @@ row's domain holds: a pending exception at `GetException`, a raw stack trace and
 Used by `RtOps.rtPre_of`. -/
 theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State World} {row : MachEv.AbiRow} {sigs : Sigs}
     {cert : MachRel.Cert} (b : Boot P abiReal cert s0 σ0) (S : ProgStat P abiReal row sigs)
-    (x86 : P.arch = MachEv.Arch.x86) (PO : PrimOk P) (MO : MapPrimOk P)
+    (x86 : P.arch = MachEv.Arch.x86) (PO : PrimOk P)
     {τ : Traj (edgeW P abiReal) s0} {n : Nat} (hin : InLen τ.len n)
     (run : (τ.st n).outcome = .running) (so : SoFar σ0 τ) (H : FollowedTo σ0 τ n)
     (hc : P.tbl.calleeAt P.prog (τ.st n).func (τ.st n).m.pc = some (.rt .Prim)) :
@@ -256,7 +258,7 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
     ⟨ci, m, cl, a, code, nr, n1, key, xs, ro, σ1, bb, kb, sb, ds, pop, us, hf, hC, hcop, hp, B, pk, safe, Q, len,
       hcase⟩ |
     ⟨ci, m, cl, a, code, n1, key, xs, ro, σ1, bb, kb, sb, ds, pop, us, fl, hf, hC, hcop, hp, B, pk, safe, Q, len,
-      hmap⟩
+      hmap, hmo⟩
   · -- exception primitives (18 / 22)
     obtain ⟨r1, hr1, hdesc⟩ := B.desc
     obtain ⟨r2, cnt, hr2, hcnt, small, en⟩ := B.count
@@ -342,7 +344,7 @@ theorem rtPre_prim {P : WProg World} {s0 : MachEv.State World} {σ0 : State Worl
       · exact .inr (.inl rfl)
       · exact .inr (.inr (.inl rfl))
       · exact .inr (.inr (.inr rfl))
-    obtain ⟨allTy, hodd⟩ := MO g hg bb kb sb ds pop us fl Q.hb Q.hk hpop
+    obtain ⟨allTy, hodd⟩ := hmo
     obtain ⟨vs, reads, hne⟩ := mapPrim_safe_args Q safe hpop
     have hlen_vs : vs.length = n1.val := by
       rw [(BeamcProofs.CertCheck.SameArgs.reads_at reads).1, len]

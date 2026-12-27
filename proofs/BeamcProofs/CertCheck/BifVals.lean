@@ -504,6 +504,102 @@ variable {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize} {ar0 : Beam
   {lits : certcheck_word.Lits} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
   {cur cur2 : certcheck_mach.Cursor} {step op : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
 
+/-- **Map-primitive operand typing and arity** from `path_check.instr_sym` returning `.Effect`. -/
+private theorem mapOk_of_instr_sym {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {args : Slice U32}
+    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+    {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {pop : BeamcCore.Opt.ssa.PrimOp}
+    {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {fl : Option BeamcCore.Opt.ssa.BlockId}
+    (hsym : certcheck_mach.path_check.instr_sym ar f (.Prim ds pop us fl) args = ok (s3, ar'))
+    (hkind : s3.kind = .Effect)
+    (hmap : pop = .HasMapFields ∨ pop = .MapGetElements ∨ pop = .MapPutAssoc ∨ pop = .MapPutExact) :
+    BeamcProofs.SsaSym.AllTy f us.val .Term ∧
+    ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1) := by
+  have notExt : certcheck_mach.path_check.instr_sym ar f (.Prim ds pop us fl) args = ok (s3, ar') →
+      ssa_sym.ssa.instr_sym_ext ar f (.Prim ds pop us fl) args ≠ ok (s3, ar') := by
+    intro _ hext
+    unfold ssa_sym.ssa.instr_sym_ext at hext
+    dsimp only at hext
+    unfold ssa_sym.ssa.instr_sym at hext
+    cases fl with
+    | some _ =>
+      simp only [core.option.Option.is_some, ite_true, bind_ok] at hext
+      unfold ssa_sym.ssa.other at hext
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext)
+      cases hkind
+    | none =>
+      simp only [core.option.Option.is_some, Bool.false_eq_true, ite_false] at hext
+      split at hext
+      · unfold ssa_sym.ssa.other at hext
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext); cases hkind
+      · obtain ⟨vi, -, hext⟩ := (bind_eq_ok _ _ _).mp hext
+        obtain ⟨dt, -, hext⟩ := (bind_eq_ok _ _ _).mp hext
+        obtain ⟨b1, -, hext⟩ := (bind_eq_ok _ _ _).mp hext
+        cases b1 with
+        | true =>
+          simp only [ite_true] at hext
+          obtain ⟨b2, -, hext⟩ := (bind_eq_ok _ _ _).mp hext
+          cases b2 with
+          | true =>
+            unfold ssa_sym.ssa.other at hext
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext); cases hkind
+          | false =>
+            simp only [Bool.false_eq_true, ite_false] at hext
+            obtain ⟨b3, -, hext⟩ := (bind_eq_ok _ _ _).mp hext
+            cases b3 with
+            | false =>
+              unfold ssa_sym.ssa.other at hext
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext); cases hkind
+            | true =>
+              simp only [ite_true] at hext
+              rcases hmap with rfl | rfl | rfl | rfl <;>
+                (dsimp only at hext; unfold ssa_sym.ssa.other at hext;
+                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext); cases hkind)
+        | false =>
+          simp only [Bool.false_eq_true, ite_false] at hext
+          obtain ⟨b3, -, hext⟩ := (bind_eq_ok _ _ _).mp hext
+          cases b3 with
+          | false =>
+            unfold ssa_sym.ssa.other at hext
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext); cases hkind
+          | true =>
+            simp only [ite_true] at hext
+            rcases hmap with rfl | rfl | rfl | rfl <;>
+              (dsimp only at hext; unfold ssa_sym.ssa.other at hext;
+               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hext); cases hkind)
+  cases fl with
+  | none =>
+    rcases BeamcProofs.SsaSym.Ext.wrap_ext_prim hsym with ⟨hd, ha, -, -, -, -⟩ | hext
+    · have hty := BeamcProofs.SsaSym.Ext.map_prim_args_ok_sound ha hmap
+      have hodd := (BeamcProofs.SsaSym.Ext.prim_defs_ok_map_arity hd).2
+      simp only [BeamcProofs.Ssa.deref_val] at hty hodd
+      refine ⟨fun u hu => ?_, hodd⟩
+      obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hu
+      exact hty j hj
+    · exact absurd hext (notExt hsym)
+  | some e =>
+    cases pop with
+    | MapGetElements =>
+      rcases BeamcProofs.SsaSym.Ext.wrap_ext_map_get_some hsym with ⟨hd, ha, -, -, -, -⟩ | hext
+      · have hty := BeamcProofs.SsaSym.Ext.map_prim_args_ok_sound ha (.inr (.inl rfl))
+        simp only [BeamcProofs.Ssa.deref_val] at hty
+        refine ⟨fun u hu => ?_, by rintro (h | h) <;> cases h⟩
+        obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hu
+        exact hty j hj
+      · exact absurd hext (notExt hsym)
+    | _ =>
+      rcases hmap with rfl | rfl | rfl | rfl
+      · exact absurd (by
+          unfold certcheck_mach.path_check.instr_sym at hsym
+          exact notExt hsym (by simpa using hsym)) id
+      · exact absurd rfl (by assumption)
+      · exact absurd (by
+          unfold certcheck_mach.path_check.instr_sym at hsym
+          exact notExt hsym (by simpa using hsym)) id
+      · exact absurd (by
+          unfold certcheck_mach.path_check.instr_sym at hsym
+          exact notExt hsym (by simpa using hsym)) id
+
 /-- **The source at a row paired with a barrier** (key `key`). `edge`: the block of a `CallBif`'s exception edge has an
 id and takes no parameter. -/
 structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
@@ -520,6 +616,11 @@ structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Na
   raw : BeamcProofs.SsaSym.Ext.RawFlow X.f
   /-- Each value of the function is defined once. -/
   uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
+  /-- Map-primitive operand typing and arity, proved from `path_check.instr_sym`. -/
+  mapOk : ∀ ds pop us fl, ins = .Prim ds pop us fl →
+    (pop = .HasMapFields ∨ pop = .MapGetElements ∨ pop = .MapPutAssoc ∨ pop = .MapPutExact) →
+    BeamcProofs.SsaSym.AllTy X.f us.val .Term ∧
+    ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1)
 
 /-- **The word `w` is operand `u`'s value `v`**: it represents `v`, or for a raw stack trace the tuple that `v` is in
 memory (EXC-RAW). -/
@@ -786,7 +887,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         simpa using h
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
         .inl ⟨b', k.val, sb, .Prim ds .MapGetElements pa (some e), key,
-          ⟨rows, hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq⟩,
+          ⟨rows, hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
+            fun ds' pop' us' fl' heq hmap => by
+              cases heq; exact mapOk_of_instr_sym hsym hkind hmap⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
           (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
@@ -913,7 +1016,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       simpa using h
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
-          fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw, S.uniq⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
+          fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw, S.uniq,
+          fun ds' pop' us' fl' heq hmap => by
+            subst heq; exact mapOk_of_instr_sym hsym hkind hmap⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
         fun _ ty sf tr ct no2 bar hbT r hr => ?_,
         fun _ sf tr ct no2 => .inl fun bar hbT r hr => ?_,
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
@@ -1080,7 +1185,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         simpa using h
       refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, h2.hsb, .inl ⟨_, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
         .inl ⟨b', z.2.2.2.1.val, sb, .Prim ds0 .MapGetElements pa0 (some t'), key,
-          ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq⟩,
+          ⟨rows, h2.hsb, hins, at1.pc, hkey, (fun _ _ _ _ _ e' => by cases e'), S.raw, S.uniq,
+            fun ds' pop' us' fl' heq hmap => by
+              cases heq; exact mapOk_of_instr_sym hsym hkind hmap⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
           (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
           (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),

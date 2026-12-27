@@ -325,6 +325,8 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
         (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
       (fl = none ∨ (pop = .MapGetElements ∧ ∃ h, fl = some h)) ∧
+      (BeamcProofs.SsaSym.AllTy (P.X g).f us.val .Term ∧
+        ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1)) ∧
       (code = 12#u32 ∨ code = 13#u32 →
         ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
@@ -394,7 +396,8 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       all_goals cases ep.symm.trans e
   refine ⟨σ1, tr1, b, k, sb, ds, pop, us, fl, run, pk, stop, safe,
     ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, r.uniq⟩,
-    by rw [← hkus, ← klen]; exact hlen, hmap, hfl, ?_⟩
+    by rw [← hkus, ← klen]; exact hlen, hmap, hfl,
+    r.mapOk ds pop us fl rfl (by rcases hmap with ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ <;> simp [hp]), ?_⟩
   · have h := fin.2 vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
     rw [hkus] at h
     exact h
@@ -639,7 +642,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     ⟨code, nr, n, immB, xs, ro, B⟩ | ⟨code, n, immB, xs, ro, B⟩
   swap
   · -- map primitive (8/11/12/13)
-    obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, fl, run', -, stop', -, Q, hlen, hmap, hfl, -⟩ :=
+    obtain ⟨σ1', tr1', b, kb, sb, ds, pop, us, fl, run', -, stop', -, Q, hlen, hmap, hfl, -, -⟩ :=
       map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call
         hcop (r.mem k.1 hin).al8 ha B
     obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
