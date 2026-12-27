@@ -342,9 +342,9 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
               have hfg : (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
                   addrOf).prog.funcs[g]? = some (W g).mf.ops.val := by
                 show (st.mach.functions.val.map (·.ops.val))[g]? = _
-                rw [List.getElem?_map, List.getElem?_eq_getElem hg, Option.map_some, A.mf g hg, ← (A.acc g hg).mf]
+                rw [List.getElem?_map, (A.acc g hg).mf, Option.map_some, A.mf g hg]
               simp [MachEv.Prog.opAt, hfg, hk]
-            rcases rt g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩)
+            rcases rt g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩)
         lits := litFacts_inst rfl litSees litPtr
           fun _ hn => litTotal_of_cut cert cs h (LitTables.lower_literals cs.lowered) (some st.funIndex) hn
         takes := takes_inst (litKinds_of_cut h (LitTables.lower_literals cs.lowered)) litSees (A.acc g hg)

@@ -231,9 +231,8 @@ theorem owes (A : ProgData low machProg certs sigs env src none D W) (g : Nat)
           lit := fun _ _ h => by cases h
           noArith := noArith_of_calls (A.calls g hg) (fun k s n hk => by
             have hmf : (W g).mf ∈ machProg.functions.val := by
-              have h1 : (W g).mf = (D g).mf := A.mf g hg
-              rw [h1, ← (A.acc g hg).mf]
-              exact List.mem_of_getElem? (show machProg.functions.val[g]? = some _ from (List.getElem?_eq_getElem hg))
+              rw [A.mf g hg]
+              exact List.mem_of_getElem? (A.acc g hg).mf
             have h : ∀ f ∈ machProg.functions.val, ∀ op ∈ f.ops.val,
                 (match op with | .CallRt .BifAdd _ | .CallRt .BifSub _ => false | _ => true) = true := by decide +kernel
             have hok := h _ hmf _ (List.mem_of_getElem? hk)

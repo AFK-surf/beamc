@@ -183,9 +183,9 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
           have hop : iF0.prog.opAt g k = some (.CallRt s n) := by
             have hfg : iF0.prog.funcs[g]? = some (W g).mf.ops.val := by
               show (stF0.mach.functions.val.map (·.ops.val))[g]? = _
-              rw [List.getElem?_map, List.getElem?_eq_getElem hg, Option.map_some, A.mf g hg, ← (A.acc g hg).mf]
+              rw [List.getElem?_map, (A.acc g hg).mf, Option.map_some, A.mf g hg]
             simp [MachEv.Prog.opAt, hfg, hk]
-          rcases rt_of_all rt_f0 g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩)
+          rcases rt_of_all rt_f0 g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩)
       lits :=
         { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
           repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun

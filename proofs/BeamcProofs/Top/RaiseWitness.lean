@@ -302,7 +302,7 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
             have hop : prog.opAt g k = some (.CallRt s n) := by
               have hfg : prog.funcs[g]? = some (W g).mf.ops.val := by
                 show (machProg.functions.val.map (·.ops.val))[g]? = _
-                rw [List.getElem?_map, List.getElem?_eq_getElem hg, Option.map_some, A.mf g hg, ← (A.acc g hg).mf]
+                rw [List.getElem?_map, (A.acc g hg).mf, Option.map_some, A.mf g hg]
               simp [MachEv.Prog.opAt, hfg, hk]
             rcases rtCalls hop with rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩) }
       lits :=

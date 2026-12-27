@@ -243,9 +243,9 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
             have hop : linkR.opAt g k = some (.CallRt s n) := by
               have hfg : linkR.funcs[g]? = some (W g).mf.ops.val := by
                 show (machR.functions.val.map (·.ops.val))[g]? = _
-                rw [List.getElem?_map, List.getElem?_eq_getElem hg, Option.map_some, A.mf g hg, ← (A.acc g hg).mf]
+                rw [List.getElem?_map, (A.acc g hg).mf, Option.map_some, A.mf g hg]
               simp [MachEv.Prog.opAt, hfg, hk]
-            rcases rt_of_all rt_r10 g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩) }
+            rcases rt_of_all rt_r10 g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩) }
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
