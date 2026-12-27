@@ -487,7 +487,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     · exact retI.noMap ds pa (some e) eins
     · obtain ⟨_, _, _, _, hge, hnm⟩ := L.exc
       rw [eins] at hge; cases hge
-      exact absurd rfl (hnm rfl)
+      cases hnm rfl
   obtain ⟨⟨nd, rfl⟩, novc⟩ := hexc.shape novp
   rw [h2.hbu, h2.hsb] at hb
   cases hb
