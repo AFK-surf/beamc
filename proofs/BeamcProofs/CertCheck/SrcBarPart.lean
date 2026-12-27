@@ -706,9 +706,11 @@ private theorem pair_results_send_none {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f
     Option.some.inj ((List.getElem?_eq_getElem hlt_b).symm.trans hsb)
   peel_bind h as row with hrow'
   obtain ⟨hlt_r, hrow_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hrow'
-  have hrow_at : (f.blocks.val[bu.val]'hlt_b).instrs.val[k.val]'hlt_r = .Send a b c d := by
-    have h2 : sb.instrs.val[k.val]? = some ((f.blocks.val[bu.val]'hlt_b).instrs.val[k.val]'hlt_r) := by
-      rw [← hsb_at]; exact List.getElem?_eq_getElem hlt_r
+  have hlt_r' : k.val < (f.blocks.val[bu.val]'hlt_b).instrs.val.length := by
+    rw [← hsb_eq]; exact hlt_r
+  have hrow_at : (f.blocks.val[bu.val]'hlt_b).instrs.val[k.val]'hlt_r' = .Send a b c d := by
+    have h2 : sb.instrs.val[k.val]? = some ((f.blocks.val[bu.val]'hlt_b).instrs.val[k.val]'hlt_r') := by
+      rw [← hsb_at]; exact List.getElem?_eq_getElem hlt_r'
     exact Option.some.inj (h2.symm.trans hins)
   peel_bind h as send with hsend
   have hsend' : send = true := by
@@ -1055,7 +1057,8 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
                         by_cases hlt_idx : idx < psR'.next_pair.val
                         · obtain ⟨q, b, hq, hb, hqb, -⟩ := hpR'.2 idx hlt_idx
                           exact ⟨q, b, hq, by rw [hps3_eq]; exact hb, hqb⟩
-                        · have hidx_eq : idx = psR'.next_pair.val := by omega
+                        · have hidx_eq : idx = psR'.next_pair.val := by
+                            simp only at hidx; omega
                           subst hidx_eq
                           refine ⟨(bart.step, psR'.step), bart, hpt, ?_, rfl⟩
                           rw [hps3_eq]; simpa [hpR'.1] using hbt
@@ -1129,16 +1132,15 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
           simp only at hq
           obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, _, _, _, _, hbnS⟩ :=
             BeamcProofs.SsaSym.Ext.src_row_barrier hrowS (fun e => by rw [e] at hq; omega)
-          obtain ⟨_, _, _, _, _, _, _, hpb0, hpEq0⟩ :
-              ∃ key0 psp0 arp0 rr0 w1p0 psq0 arc0,
-                certcheck_mach.path_check.pair_barrier arp0 X.f X.cert.paths.val[pi.val] psp0 key0 w1p0 =
-                  ok (some rr0, arc0, psq0, w1p0) ∧ psp0.next_pair = psZ.next_pair := by
+          obtain ⟨barz, -, hpz, -⟩ :
+              ∃ barz, psZ.bars.val[psZ.next_bar.val]? = some barz ∧
+                X.cert.paths.val[pi.val].pairs.val[psZ.next_pair.val]? = some (barz.step, psZ.step) ∧ True := by
             rcases hbnS with ⟨_, key0, psp0, arp0, rr0, w1p0, psq0, arc0, _, hpb0, -⟩ |
-              ⟨_, -, key0, psp0, arp0, rr0, w1p0, psq0, arc0, _, hpb0, -⟩
-            · exact ⟨key0, psp0, arp0, rr0, w1p0, psq0, arc0, hpb0, rfl⟩
-            · exact ⟨key0, psp0, arp0, rr0, w1p0, psq0, arc0, hpb0, rfl⟩
-          obtain ⟨barz, -, hpz, -⟩ := pair_barrier_pairs hpb0
-          rw [hpEq0] at hpz
+              ⟨_, -, key0, psp0, arp0, rr0, w1p0, psq0, arc0, _, _, hpb0, -⟩
+            · obtain ⟨bz, hb0, hp0, -⟩ := pair_barrier_pairs hpb0
+              exact ⟨bz, hb0, hp0, trivial⟩
+            · obtain ⟨bz, hb0, hp0, -⟩ := pair_barrier_pairs hpb0
+              exact ⟨bz, hb0, hp0, trivial⟩
           rw [hj_z, hpz] at hp'
           obtain rfl := Option.some.inj hp'
           obtain ⟨armZ, harmZ, hfrZ⟩ := h2.harm
@@ -1146,17 +1148,18 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
           obtain ⟨r1Z, r2Z, -, -⟩ := rows_count h2.rows rfl (by intro e'; rw [h2.left]; simp)
           simp only at r1Z r2Z
           have hss_eq : psZ.step.val = x'.2.1.step.val + kZ.val := by
-            have := r1Z; omega
+            have z0 : (0#usize : Std.Usize).val = 0 := by rfl
+            omega
           have hrunsZ : fr ≠ ssa_sym.sym.NONE → kZ.val ≤ fr.val := by
             intro hne_fr
             by_contra hlt_fr
             have hfr_lt : fr.val < kZ.val := by omega
-            have htaken := r2Z (by simp) fr.val hfr_lt
+            have htaken := r2Z (by simp) fr.val (Nat.zero_le _) hfr_lt
             simp [hne_fr] at htaken
           have hknZ : kZ.val < sb.instrs.val.length := (List.getElem?_eq_some_iff.mp hins).1
           obtain ⟨b'', k'', l'', hpos_eq, hb''_eq, hk''_eq⟩ := src_row_at_pos cZ hbiZ
             (by rw [hbuZ]; exact h2.hsb) harmZ hfrZ hss_eq hknZ hrunsZ hx'
-          obtain ⟨rfl, rfl, rfl⟩ := by
+          obtain ⟨rfl, rfl, rfl⟩ : b'' = bu' ∧ k'' = kk' ∧ l'' = lf' := by
             have := Option.some.inj hpos_eq
             exact ⟨congrArg (·.1) this, congrArg (·.2.1) this, congrArg (·.2.2) this⟩
           obtain ⟨a0, b0, c0s, d0, hins0⟩ := hsend
