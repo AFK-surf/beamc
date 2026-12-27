@@ -253,6 +253,8 @@ theorem GcMachAt.toK {K : Nat → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Z
   let fv2 : Nat → BitVec 64 := fun y => if K y then ρ y else fv y
   let live2 : Nat → Prop := fun y =>
     live' y ∧ (K y → ∃ w, (wArena ar1)[y]? = some w ∧ unbVal (ubS st1) w = true)
+  have fvK : ∀ {x}, K x → fv2 x = ρ x := fun h => if_pos h
+  have fvn : ∀ {x}, ¬ K x → fv2 x = fv x := fun h => if_neg h
   have fv2_eq_fv : ∀ x, StateNode st' x → fv2 x = fv x := by
     intro x hx
     by_cases hk : K x
@@ -268,8 +270,6 @@ theorem GcMachAt.toK {K : Nat → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Z
       have hjw : (wArena ar2)[x]? = some (.Fresh j) :=
         BeamcProofs.CertCheck.SegStep.wArena_plain hj' (by simp [decodeLeaf])
       rw [hjw] at hw; cases hw; simp [isValueNode] at hv
-  have fvK : ∀ {x}, K x → fv2 x = ρ x := fun h => if_pos h
-  have fvn : ∀ {x}, ¬ K x → fv2 x = fv x := fun h => if_neg h
   have hfv2 : ∀ i w, (wArena ar1)[i]? = some w → isValueNode w = false → fv2 i = ρ i := by
     intro i w hw hnv
     by_cases h : K i
