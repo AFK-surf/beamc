@@ -246,15 +246,13 @@ theorem litWordRepr_of_view {prog : BeamcCore.Mach.mach.PhysMachProgram}
   obtain ⟨node, hnode⟩ : ∃ node, p.literals.val[n.val]? = some node :=
     ⟨_, List.getElem?_eq_getElem hlen⟩
   have kk := kinds n.val node (.refl _) hnode
-  obtain ⟨x0, hx0⟩ := ObjOK.word0 (objs' n.val q node hq hnode) (by
-    revert kk hnode; cases node <;> intro _ kk <;> first | trivial | exact kk.elim)
+  obtain ⟨x0, hx0⟩ := ObjOK.word0 (objs' n.val q node hq hnode) (by cases node <;> exact kk)
   obtain ⟨-, -, al, hb0, -⟩ := L.word hx0
   suffices e : link.dataBase (Image.secIdx s.section) + BitVec.ofNat 64 s.offset.val =
       BitVec.ofNat 64 (addrOf A q) by
     refine ⟨_, (linked nm _ dnm).trans (congrArg some e), fun val hv => ?_, ?_⟩
     · exact repr_of_objOK L objs' mk n.val val q hv kinds hq
-    · exact (objs' n.val q node hq hnode).ptr (by
-        revert kk hnode; cases node <;> intro _ kk <;> first | trivial | exact kk.elim) al
+    · exact (objs' n.val q node hq hnode).ptr (by cases node <;> exact kk) al
   rcases hbnd with ⟨tro, tge, qro, qoff⟩ | ⟨tbss, qro, qoff⟩
   · -- read-only area: `s` is `beamc_pure_literals`' offset plus `q`'s
     obtain ⟨-, aro, -, aoff⟩ | ⟨tb, -, -⟩ := hpt'

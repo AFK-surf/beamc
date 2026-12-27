@@ -28,9 +28,11 @@ open BeamcCore.MachVerify BeamcCore.Opt
 open BeamcProofs.Top.LitValue (litChildren LitReach LitKindsCovered)
 open BeamcProofs.Ssa (bind_eq_ok sidx_ok push_ok add1_ok cast_usize)
 
-/-- The covered kinds (`lit_kind_refused` is `0`; a map of any size is covered). -/
+/-- The covered kinds (`lit_kind_refused` is `0`; a map of any size and an exported fun of arity
+below 256 are covered). -/
 def KindOk : ssa.LitNode → Prop
-  | .ExternalFun .. | .NativeRecord .. => False
+  | .ExternalFun _ _ a => a.val < 256
+  | .NativeRecord .. => False
   | _ => True
 
 /-- The work-list invariant over `L` nodes. -/
@@ -231,7 +233,13 @@ theorem push_children_spec {L : Nat} {node : ssa.LitNode} {seen : Slice Bool}
 theorem kind_refused_spec {node : ssa.LitNode} {w : Std.U16}
     (h : mach_verify.cert.lit_kind_refused node = ok w) (hw : w = 0#u16) : KindOk node := by
   subst hw
-  cases node <;> simp [mach_verify.cert.lit_kind_refused, KindOk] at h ⊢
+  cases node with
+  | ExternalFun _ _ a =>
+    simp only [mach_verify.cert.lit_kind_refused, mach_verify.cert.lit_external_fun_refused] at h
+    split at h
+    · rename_i hlt; rw [UScalar.lt_equiv] at hlt; exact hlt
+    · cases Result.ok_injective h
+  | _ => simp [mach_verify.cert.lit_kind_refused, KindOk] at h ⊢
 
 /-- `all_below`'s loop. -/
 theorem all_below_loop_spec {ids : Slice Std.U32} {len : Std.Usize} :

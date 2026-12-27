@@ -2207,9 +2207,10 @@ fn lit_pointer(lits: &[LitNode], n: u32) -> bool {
     (n as usize) < lits.len() && !matches!(&lits[n as usize], LitNode::Small(_) | LitNode::Atom(_) | LitNode::Nil)
 }
 
-/// The literal kinds the certified build refuses. Exported funs and native records: B3's value
-/// proof does not cover them (`LitKindsCovered p n`, LIT-VALUE-KINDS-EXPORT-FUN /
-/// LIT-VALUE-KINDS-NATIVE-RECORD: `FullRepr` has no constructor for either). A map of more than
+/// The literal kinds the certified build refuses. Exported funs of arity below 256 are covered
+/// (`FullRepr.exportFun`, LIT-VALUE-KINDS-EXPORT-FUN); one of arity 256 or more is refused (82).
+/// Native records: B3's value proof does not cover them (`LitKindsCovered p n`,
+/// LIT-VALUE-KINDS-NATIVE-RECORD: `FullRepr` has no constructor for them). A map of more than
 /// `FLAT_MAX` (32) keys: the encoder emits every literal map flat, in its serialized key order,
 /// while beamrt keeps a map of more than 32 keys as a HAMT, so such a literal iterates
 /// (`maps:to_list/1`, `maps:keys/1`, ...) in another order than the equal map built at run time
@@ -2221,9 +2222,19 @@ fn lit_pointer(lits: &[LitNode], n: u32) -> bool {
 fn lit_kind_refused(node: &LitNode) -> u16 {
     match node {
         LitNode::Map { keys, .. } => lit_map_refused(keys.len()),
-        LitNode::ExternalFun { .. } => 82,
+        LitNode::ExternalFun { arity, .. } => lit_external_fun_refused(*arity),
         LitNode::NativeRecord { .. } => 83,
         _ => 0,
+    }
+}
+
+/// `82` for an exported fun literal of arity 256 or more (`FullRepr.exportFun` bounds arity by
+/// 256, OTP's maximum function arity is 255), else `0`.
+fn lit_external_fun_refused(arity: u32) -> u16 {
+    if arity < 256 {
+        0
+    } else {
+        82
     }
 }
 
@@ -4070,10 +4081,10 @@ mod lit_tests {
     use crate::ssa::LitNode;
     use alloc::vec;
 
-    /// `LitKindsCovered` per literal: a map of more than 32 keys, an exported fun or a native
-    /// record anywhere in the literal's reachable closure is refused with its own reason; a node
-    /// not reachable from the literal is not looked at; immediates and out-of-range indices are
-    /// refused (`78`).
+    /// `LitKindsCovered` per literal: a map of more than 32 keys, an exported fun of arity >= 256
+    /// or a native record anywhere in the literal's reachable closure is refused with its own
+    /// reason; exported funs of arity < 256 are admitted; a node not reachable from the literal is
+    /// not looked at; immediates and out-of-range indices are refused (`78`).
     #[test]
     fn literal_kinds_by_reachable_closure() {
         let atoms = vec![alloc::string::String::from("a")];
@@ -4098,6 +4109,10 @@ mod lit_tests {
         lits.push(LitNode::Map { keys: (12..45).collect(), values: vec![1; 33] });
         lits.push(LitNode::Cons { head: 45, tail: 2 });
         lits.push(LitNode::Map { keys: (12..44).collect(), values: vec![1; 32] });
+        // 48: arity 255 (covered), 49: arity 256 (refused 82), 50: tuple reaching 49.
+        lits.push(LitNode::ExternalFun { mod_atom: 0, fun_atom: 0, arity: 255 });
+        lits.push(LitNode::ExternalFun { mod_atom: 0, fun_atom: 0, arity: 256 });
+        lits.push(LitNode::Tuple(vec![49]));
         assert_eq!(lit_admitted(&lits, &atoms, 2), 0);
         assert_eq!(lit_admitted(&lits, &atoms, 0), 78);
         assert_eq!(lit_admitted(&lits, &atoms, 1), 78);
@@ -4107,12 +4122,15 @@ mod lit_tests {
         assert_eq!(lit_admitted(&lits, &atoms, 47), 0);
         assert_eq!(lit_admitted(&lits, &atoms, 45), 81);
         assert_eq!(lit_admitted(&lits, &atoms, 46), 81);
-        assert_eq!(lit_admitted(&lits, &atoms, 4), 82);
-        assert_eq!(lit_admitted(&lits, &atoms, 7), 82);
+        assert_eq!(lit_admitted(&lits, &atoms, 4), 0);
+        assert_eq!(lit_admitted(&lits, &atoms, 7), 0);
+        assert_eq!(lit_admitted(&lits, &atoms, 48), 0);
+        assert_eq!(lit_admitted(&lits, &atoms, 49), 82);
+        assert_eq!(lit_admitted(&lits, &atoms, 50), 82);
         assert_eq!(lit_admitted(&lits, &atoms, 6), 83);
         assert_eq!(lit_admitted(&lits, &atoms, 10), 83);
         assert_eq!(lit_admitted(&lits, &atoms, 5), 78);
-        assert_eq!(lit_admitted(&lits, &atoms, 9), 82);
+        assert_eq!(lit_admitted(&lits, &atoms, 9), 0);
     }
 
     /// Reason 89: a literal map's keys must strictly ascend in beamrt's flat-map key order
@@ -4336,14 +4354,17 @@ mod struct_tests {
         let bump = mf(alloc::vec![MachOp::AluRI { op: crate::mach::AluOp::Add, dst: 13, imm: 16 }, MachOp::Trap], 0);
         assert_eq!(check_func_struct(&p, 0, t, &bump), Ok(()));
         assert_eq!(check_func_struct(&p, 1, t, &m).map_err(|e| e.why), Err(51));
-        // A literal's address (69): admitted on x86-64 for a literal of covered kinds; refused for
-        // an exported fun, an immediate and an index out of range, and off x86-64 always.
+        // A literal's address (69): admitted on x86-64 for a literal of covered kinds (including
+        // an exported fun of arity < 256); refused for an exported fun of arity >= 256, an
+        // immediate and an index out of range, and off x86-64 always.
         let mut q = low();
         q.atom_table.push(alloc::string::String::from("a"));
         q.literals.push(LitNode::Small(1));
         q.literals.push(LitNode::Tuple(alloc::vec![0]));
         q.literals.push(LitNode::ExternalFun { mod_atom: 0, fun_atom: 0, arity: 0 });
-        for (n, want) in [(0, Err(69)), (1, Ok(())), (2, Err(69)), (3, Err(69))] {
+        q.literals.push(LitNode::ExternalFun { mod_atom: 0, fun_atom: 0, arity: 255 });
+        q.literals.push(LitNode::ExternalFun { mod_atom: 0, fun_atom: 0, arity: 256 });
+        for (n, want) in [(0, Err(69)), (1, Ok(())), (2, Ok(())), (3, Ok(())), (4, Err(69)), (5, Err(69))] {
             let m = mf(alloc::vec![MachOp::LeaSym { dst: 0, sym: SymRef::Literal(n) }, MachOp::Trap], 0);
             assert_eq!(check_func_struct(&q, 0, t, &m).map_err(|e| e.why), want);
             assert_eq!(check_func_struct(&q, 0, Target::LinuxAArch64, &m).map_err(|e| e.why), Err(69));

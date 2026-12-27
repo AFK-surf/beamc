@@ -357,7 +357,7 @@ theorem ObjOK.mono {lits : List ssa.LitNode} {ro : List Std.U64} {st : List LWor
   | Binary bs sz => exact h
   | Map ks vs => exact ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, fun k c hk => SlotOK.mono m (h.2.2.2.2.1 k c hk),
       fun k c hk => SlotOK.mono m (h.2.2.2.2.2 k c hk)⟩
-  | ExternalFun _ _ _ => trivial
+  | ExternalFun _ _ _ => exact h
   | NativeRecord _ _ _ _ _ => trivial
   | Small _ => exact h
   | Atom _ => exact h
@@ -1330,31 +1330,63 @@ theorem object_spec {lits : Slice ssa.LitNode} {c c' : LCheck} {n : Std.U32} {b 
       exact (SlotOK_base e3).mp this
   | ExternalFun m f a =>
     simp only at h
-    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-    have : c' = c := by
-      split at h
-      swap; · cases Result.ok_injective h; rfl
-      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-      split at h
-      swap; · cases Result.ok_injective h; rfl
-      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-      split at h
-      swap; · cases Result.ok_injective h; rfl
-      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-      split at h
-      swap; · cases Result.ok_injective h; rfl
-      split at h
-      · cases Result.ok_injective h; rfl
-      · replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
-        cases Result.ok_injective h; rfl
-    rw [this]
-    refine ⟨⟨Mono.refl c, id⟩, fun _ q hq' node hn => ?_⟩
-    rw [hnode node hn]; trivial
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i4, hi4, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ea, hea, h⟩ := h
+    split at h
+    swap; · cases Result.ok_injective h; exact nob
+    rename_i ht
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i5, hi5, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i6, hi6, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b0, hb0, h⟩ := h
+    split at h
+    swap; · cases Result.ok_injective h; exact nob
+    rename_i hb0t
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i7, hi7, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b1, hb1, h⟩ := h
+    split at h
+    swap; · cases Result.ok_injective h; exact nob
+    rename_i hb1t
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨i8, hi8, h⟩ := h
+    replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨b2, hb2, h⟩ := h
+    split at h
+    swap; · cases Result.ok_injective h; exact nob
+    rename_i hb2t
+    cases ea with
+    | none =>
+      cases Result.ok_injective h; exact nob
+    | some v =>
+      replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨ok1, hok1, h⟩ := h
+      cases Result.ok_injective h
+      refine ⟨⟨Mono.refl c, id⟩, fun hbt q hq' node hn => ?_⟩
+      rw [hq q hq', hnode node hn]
+      have t2 := tag_eq ht; rw [tag_boxed, etag] at t2
+      have hexp : beamc_core.abi.HDR_EXPORT = ok ⟨BitVec.ofNat 64 (7 * 4)⟩ :=
+        BeamcProofs.Spec.export_header_matches_abi
+      rw [hexp] at hi5; cases Result.ok_injective hi5
+      obtain ⟨hv, ehv, vhv⟩ := make_header_val 7 (by omega) 3#u64
+      rw [ehv] at hi6; cases Result.ok_injective hi6
+      obtain ⟨tm, etm, vtm⟩ := encodeAtom_eq_abi m
+      rw [etm] at hi7; cases Result.ok_injective hi7
+      obtain ⟨tf, etf, vtf⟩ := encodeAtom_eq_abi f
+      rw [etf] at hi8; cases Result.ok_injective hi8
+      have ei4 : i4.val = (a.val : Int) := by
+        cases Result.ok_injective hi4
+        rw [UScalar.hcast_val_eq]
+        have : IScalarTy.I64.numBits = 64 := rfl
+        have ha : a.val < 2 ^ 32 := a.hmax
+        rw [this]; simp only [Int.bmod]
+        split <;> omega
+      have fx : fixMin ≤ i4.val ∧ i4.val ≤ fixMax := by
+        unfold fixMin fixMax; have ha : a.val < 2 ^ 32 := a.hmax; omega
+      obtain ⟨ts, ets, vts⟩ := encodeSmall_eq_abi i4 fx
+      rw [ets] at hea
+      have ev : v = ts := (Option.some.inj (Result.ok_injective hea)).symm
+      subst ev
+      refine ⟨t2, ?_, ?_, ?_, ?_⟩
+      · have := imm' hb0 hb0t; rw [vhv] at this; simpa [hdrExport] using this
+      · have := imm' hb1 hb1t; rw [← vtm] at this; exact this
+      · have := imm' hb2 hb2t; rw [← vtf] at this; exact this
+      · have := imm' hok1 hbt; rw [← vts, ei4] at this; exact this
   | NativeRecord m nm ex fa vs =>
     simp only at h
     replace h := (bind_eq_ok _ _ _).mp h; obtain ⟨_, -, h⟩ := h
