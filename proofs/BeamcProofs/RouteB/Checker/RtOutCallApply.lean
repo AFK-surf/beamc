@@ -10,7 +10,7 @@ CallInd cret`) the source is at the paired `CallApply` (`RtOutApplyMfa.apply_at`
 * answered `0`: `ResolverSite`, as at a tail call (`RtOutApplyMfa.apply_raised_site`);
 * ran a builtin and answered `beamc_xret`: the `CallInd` comes straight back with the result (`RtOutResolver.went`), and
   the source is past its row, the result in the destination (`ApplyMfaReturn.callApplyRow_both`);
-* found an export: the `CallInd` enters it (`enter`).
+* found an export: the `CallInd` enters it (`enter`; `RtOutApplyEnter.enter_export`).
 
 `out_callApply` is `RtcallClause.RtOut` there.
 -/
@@ -112,6 +112,8 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     (hcop : cl.op = .CallRt .ApplyMfa n)
     (nT : ¬ TailRes (P.W g) cl) (enter : ∀ j, k'.1 = j + 4 → Resolved P R.T.st j →
       R.T.st j = movePc (R.T.st k.1) cl.pos.val → (R.T.st (j + 1)).m.regs P.arch.retReg ≠ P.prog.xret →
+      (∀ i, k.1 ≤ i → i < k'.1 → R.T.st i = movePc (R.T.st k.1) cl.pos.val → AtResolver P (R.T.st i) →
+        (R.T.st (i + 1)).m.regs P.arch.retReg ≠ 0) →
       RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
         (movePc (R.T.st k.1) cl.pos.val)) :
     RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
@@ -163,7 +165,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   by_cases entered : ∃ j, k'.1 = j + 4 ∧ Resolved P R.T.st j ∧ R.T.st j = movePc (R.T.st k.1) cl.pos.val ∧
       (R.T.st (j + 1)).m.regs P.arch.retReg ≠ P.prog.xret
   · obtain ⟨j, h1, h2, h3, h4⟩ := entered
-    exact enter j h1 h2 h3 h4
+    exact enter j h1 h2 h3 h4 ret
   -- the resolver ran a builtin
   obtain ⟨j1, V⟩ := went S r x86 hg here hlt hin' hB nB br stack.1.1 A ho ret fun j h1 h2 h3 =>
     Classical.byContradiction fun h4 => entered ⟨j, h1, h2, h3, h4⟩

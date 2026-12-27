@@ -13,7 +13,7 @@ fetches behind, at the paired `TailCallApply`, whose operands the call's words r
   `back_resolver`), where the source still waits at its row. Its step is owed, and the answer in the return register is
   the one that step needs (`ApplyMfaReturn.tailW_xret`, `tailW_entered`).
 
-`out_applyMfa` is `RtcallClause.RtOut` there; the consumer is `StepsOwed.steps_owed`.
+`out_tailApply` is `RtcallClause.RtOut` there; the consumer is `RtOutApplyEnter.out_applyMfa`.
 
 Named premises: `RtOutRun.BifLink`, `ResolverKey.Keys` and `callers`, as at the packed resolver, and `ApplyLink`, what
 the image and the source's export table say of a name the runtime runs no builtin for.
