@@ -558,10 +558,11 @@ private theorem src_row_at_left {f : BeamcCore.Opt.ssa.SsaFunction}
         have hfr0_lt : fr0.val < 4294967296 := by scalar_tac
         have hk1_eq : k1.val = fr0.val := by omega
         have a7 : i7.val = k1.val := by
-          have := Result.ok_injective hi7
-          rw [← this]
-          simp only [UScalar.val_cast]
-          exact Nat.mod_eq_of_lt (by omega)
+          have hcast : i7.val = k1.val % 2 ^ 32 := by
+            have := Result.ok_injective hi7
+            rw [← this]
+            rfl
+          omega
         have heq7 : i7 = fr0 := UScalar.eq_of_val_eq (by omega)
         have ho_eq := (Result.ok_injective ho).symm
         rw [heq7] at ho_eq
@@ -1091,7 +1092,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
                         hpR'.keep (congrArg (·.2.2.1.1.1) kp') (congrArg (·.1) kp') (congrArg (·.2.1) kp')
                       obtain ⟨q, b, hq, hb, hqb, -⟩ := hp3.2 idx hidx
                       exact ⟨q, b, hq, hb, hqb⟩
-                    · obtain ⟨_, _, _, _, _, _, hpb', -⟩ := BeamcProofs.SsaSym.Ext.src_term_left ht' hsb' nbE hbif'
+                    · obtain ⟨_, _, _, _, _, _, hpb', -⟩ := BeamcProofs.SsaSym.Ext.src_term_left ht' hsb' hbif'
                       obtain ⟨bar', hb', hq', _⟩ := pair_barrier_pairs hpb'
                       have c1' := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb'
                       obtain ⟨-, hh'⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb'
