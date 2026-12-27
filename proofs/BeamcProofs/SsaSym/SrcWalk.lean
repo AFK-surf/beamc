@@ -3290,7 +3290,6 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨rfl, rfl⟩ := hps2
         have h7c := h7b
         dsimp +zetaDelta only at h7c
-        simp only [Bool.false_eq_true, ↓reduceIte] at h7c
         clear h7b; rename' h7c => h7b
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7b
         bindv h7b as b5 with hb5
@@ -3333,7 +3332,6 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨rfl, rfl⟩ := hps2
         have h7c := h7b
         dsimp +zetaDelta only at h7c
-        simp only [↓reduceIte] at h7c
         clear h7b; rename' h7c => h7b
         bindv h7b as i2 with hi2
         bad_if (alloc.vec.Vec.len r != i2) as hlr in h7b
@@ -3399,7 +3397,6 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨rfl, rfl⟩ := hps2
         have h7c := h7b
         dsimp +zetaDelta only at h7c
-        simp only [Bool.false_eq_true, ↓reduceIte] at h7c
         clear h7b; rename' h7c => h7b
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7b
         bindv h7b as b5 with hb5
@@ -3442,7 +3439,6 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨rfl, rfl⟩ := hps2
         have h7c := h7b
         dsimp +zetaDelta only at h7c
-        simp only [↓reduceIte] at h7c
         clear h7b; rename' h7c => h7b
         bindv h7b as i2 with hi2
         bad_if (alloc.vec.Vec.len r != i2) as hlr in h7b
@@ -4884,16 +4880,14 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
             exact nxs dsts.val e (by simp [recipe, hge, hl])
           all_goals cases h1
       · left
-        unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
-        simp only [Std.bind_ok] at h
-        obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        have hbf : b = false := by
+        have htot : ∃ b1, BeamcCore.CertCheck.certcheck_mach.path_check.prim_defs_ok dsts.deref op pa.deref = ok b1 := by
+          unfold BeamcCore.CertCheck.certcheck_mach.path_check.prim_defs_ok
           cases op <;> first
             | exact absurd rfl hop
-            | exact Result.ok_injective hb.symm
-        subst hbf
-        simp only [Bool.false_eq_true, ↓reduceIte] at h
-        obtain ⟨b1, hb1, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            | (simp only [BeamcCore.CertCheck.encode.prim_key,
+                BeamcCore.CertCheck.mach_verify.linear.table.prim_row, Std.bind_ok]
+               exact ⟨_, rfl⟩)
+        obtain ⟨b1, hb1⟩ := htot
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
         rw [hb1]
         simp only [Std.bind_ok]
@@ -6324,11 +6318,11 @@ theorem recipe_effectExits {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List 
   cases ins
   case Prim dvec op avec o =>
     cases op <;> cases o <;> simp only [recipe, extRecipe, baseRecipe] at h
+    case MapGetElements.some =>
+      split at h <;> first | exact ⟨dvec, avec, rfl⟩ | (cases h; done)
     all_goals first
       | (cases h; done)
-      | (exact ⟨dvec, avec, rfl⟩)
-      | (split at h <;> first | (exact ⟨dvec, avec, rfl⟩) | (cases h; done))
-      | ((repeat' split at h) <;> first | (exact ⟨dvec, avec, rfl⟩) | (cases h; done))
+      | ((repeat' split at h) <;> first | (cases h; done) | exact ⟨dvec, avec, rfl⟩)
   all_goals first
     | (simp [recipe] at h; done)
     | (simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all)
