@@ -1328,7 +1328,7 @@ fn builtins_answer_through_the_thunks() {
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 110] = [
+        let cases: [Case; 130] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1441,6 +1441,26 @@ fn builtins_answer_through_the_thunks() {
             ("maps", "from_list", vec![two], Err((error, "badarg"))),
             ("lists", "keysearch", vec![Eterm::small(1), Eterm::small(2), two], Ok("{value,{ok,1}}")),
             ("lists", "keysearch", vec![Eterm::small(1), Eterm::small(0), two], Err((error, "badarg"))),
+            ("erlang", "element", vec![Eterm::small(1), object], Ok("ok")),
+            ("erlang", "element", vec![Eterm::small(0), object], Err((error, "badarg"))),
+            ("erlang", "map_get", vec![Eterm::OK, map], Ok("1")),
+            ("erlang", "map_get", vec![Eterm::OK, Eterm::NIL], Err((error, "{badmap,[]}"))),
+            ("erlang", ">=", vec![Eterm::small(2), Eterm::small(2)], Ok("true")),
+            ("erlang", ">=", vec![Eterm::small(1), Eterm::small(2)], Ok("false")),
+            ("maps", "find", vec![Eterm::OK, map], Ok("{ok,1}")),
+            ("maps", "find", vec![Eterm::OK, Eterm::NIL], Err((error, "{badmap,[]}"))),
+            ("erlang", "is_map_key", vec![Eterm::OK, map], Ok("true")),
+            ("erlang", "is_map_key", vec![Eterm::OK, Eterm::NIL], Err((error, "{badmap,[]}"))),
+            ("erlang", "map_size", vec![map], Ok("1")),
+            ("erlang", "map_size", vec![Eterm::OK], Err((error, "{badmap,ok}"))),
+            ("maps", "put", vec![Eterm::OK, Eterm::small(2), map], Ok("#{ok=>2}")),
+            ("maps", "put", vec![Eterm::OK, Eterm::small(2), Eterm::NIL], Err((error, "{badmap,[]}"))),
+            ("erlang", "tuple_size", vec![object], Ok("2")),
+            ("erlang", "tuple_size", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "max", vec![Eterm::small(2), Eterm::small(3)], Ok("3")),
+            ("erlang", "min", vec![Eterm::small(2), Eterm::small(3)], Ok("2")),
+            ("maps", "take", vec![Eterm::OK, map], Ok("{1,#{}}")),
+            ("maps", "take", vec![Eterm::OK, Eterm::NIL], Err((error, "{badmap,[]}"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1459,7 +1479,9 @@ fn builtins_answer_through_the_thunks() {
             let arity = args.len();
             // Compiled code reaches the others by name alone.
             let key = direct_key(module, name, arity);
-            assert_eq!(key.is_none(), ["get_module_info", "halt", "load_nif", "nif_error", "display", "put", "nodes"].contains(&name), "{name}");
+            let by_name_only = ["get_module_info", "halt", "load_nif", "nif_error", "display", "nodes"].contains(&name)
+                || (module, name) == ("persistent_term", "put");
+            assert_eq!(key.is_none(), by_name_only, "{module}:{name}/{arity}");
             let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
             let event = [Event::Builtin(format!("{module}:{name}/{arity}"))];
             let changed: &[&str] = match (name, answers) {
@@ -2738,6 +2760,25 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     }),
     ("erlang", "hd", |_| vec![Eterm::NIL]),
     ("erlang", "self", |_| vec![]),
+    ("erlang", "element", |p| vec![Eterm::small(1), heap::make_tuple(p, &[Eterm::OK, Eterm::small(3)])]),
+    ("erlang", "element", |p| vec![Eterm::small(0), heap::make_tuple(p, &[Eterm::OK])]),
+    ("erlang", "map_get", |p| vec![Eterm::OK, crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
+    ("erlang", "map_get", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", ">=", |_| vec![Eterm::small(2), Eterm::small(2)]),
+    ("maps", "find", |p| vec![Eterm::OK, crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
+    ("maps", "find", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", "is_map_key", |p| vec![Eterm::OK, crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
+    ("erlang", "is_map_key", |_| vec![Eterm::OK, Eterm::NIL]),
+    ("erlang", "map_size", |p| vec![crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
+    ("erlang", "map_size", |_| vec![Eterm::OK]),
+    ("maps", "put", |p| vec![Eterm::OK, Eterm::small(2), crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
+    ("maps", "put", |_| vec![Eterm::OK, Eterm::small(2), Eterm::NIL]),
+    ("erlang", "tuple_size", |p| vec![heap::make_tuple(p, &[Eterm::OK])]),
+    ("erlang", "tuple_size", |_| vec![Eterm::OK]),
+    ("erlang", "max", |_| vec![Eterm::small(2), Eterm::small(3)]),
+    ("erlang", "min", |_| vec![Eterm::small(2), Eterm::small(3)]),
+    ("maps", "take", |p| vec![Eterm::OK, crate::map::from_pairs(p, &[(Eterm::OK, Eterm::small(1))])]),
+    ("maps", "take", |_| vec![Eterm::OK, Eterm::NIL]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -2755,7 +2796,7 @@ const NEVER_RAISE: &[(&str, &str, &str)] =
     &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2"),
       ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"), ("erlang", "self", "0"),
       ("erlang", "=:=", "2"), ("erlang", "=/=", "2"), ("erlang", "is_atom", "1"), ("erts_internal", "binary_to_integer", "2"),
-      ("erlang", "make_ref", "0")];
+      ("erlang", "make_ref", "0"), ("erlang", ">=", "2"), ("erlang", "max", "2"), ("erlang", "min", "2")];
 
 /// `[{ok, 1}, {ok, 2}, {ok, 3} | tail]`.
 fn few(p: &mut Process, tail: Eterm) -> Eterm {

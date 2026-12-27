@@ -48,7 +48,11 @@ def applyFreeBasis : List (String × String × Nat) :=
     ("ets", "first", 1), ("ets", "next", 2), ("ets", "delete", 2), ("ets", "delete_object", 2), ("ets", "new", 2),
     ("erlang", "make_ref", 0),
     ("erlang", "rem", 2), ("erlang", "iolist_to_binary", 1), ("erlang", "integer_to_list", 2),
-    ("maps", "keys", 1), ("maps", "from_list", 1), ("lists", "keysearch", 3)]
+    ("maps", "keys", 1), ("maps", "from_list", 1), ("lists", "keysearch", 3),
+    ("erlang", "element", 2), ("erlang", "map_get", 2), ("erlang", ">=", 2),
+    ("maps", "find", 2), ("erlang", "is_map_key", 2), ("erlang", "map_size", 1),
+    ("maps", "put", 3), ("erlang", "tuple_size", 1), ("erlang", "max", 2),
+    ("erlang", "min", 2), ("maps", "take", 2)]
 
 /-- Every admitted builtin has an R-RT-BIF-APPLYFREE basis. -/
 theorem f0Builtins_sub_applyFreeBasis : ∀ b ∈ f0Builtins, b ∈ applyFreeBasis := by decide
@@ -123,6 +127,9 @@ boolean, `erlang:length/1` an integer, `erlang:integer_to_list/1` a list of inte
 `erlang:'--'/2` returns a list of elements of its first argument, `maps:merge/2` a map of the keys and values of its
 arguments, `erlang:'bsl'/2`, `'bsr'/2` and `'div'/2` an integer, `lists:keymember/3` a boolean, `erlang:binary_to_list/1` a list of integers,
 `erlang:list_to_binary/1` a binary; or they raise an atom or `{badmap, Argument}`.
+`erlang:element/2` returns a tuple element, `tuple_size/1` and `map_size/1` an integer, `map_get/2` a map value, `is_map_key/2` and `>=/2` a boolean,
+`maps:find/2` `{ok, Value}` or `error`, `maps:put/3` a map of its arguments, `maps:take/2` `{Value, Map}` or `error`, `max/2` and `min/2` one of their
+arguments; or they raise an atom, `{badmap, Argument}`, or `{badkey, Argument}`.
 `erlang:hd/1` returns the head of its argument, a part of it and so
 `ApplyFree` because the argument is, or raises `badarg`; `erlang:self/0` returns a local pid.
 `erlang:list_to_atom/1` returns an atom, `is_atom/1` a boolean, `byte_size/1` an integer, `erlang:'-'/1` and `'-'/2` a number,

@@ -1824,7 +1824,7 @@ fn e2e_user_io_ignores_exit_signals_other_than_kill() {
 /// before and after the call, mailbox 3 after the drain).
 #[test]
 fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
-    const COVERED: [&str; 70] = [
+    const COVERED: [&str; 81] = [
         "erlang:get_module_info/1",
         "erlang:get_module_info/2",
         "erlang:display/1",
@@ -1895,6 +1895,17 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
         "maps:keys/1",
         "maps:from_list/1",
         "lists:keysearch/3",
+        "erlang:element/2",
+        "erlang:map_get/2",
+        "erlang:>=/2",
+        "maps:find/2",
+        "erlang:is_map_key/2",
+        "erlang:map_size/1",
+        "maps:put/3",
+        "erlang:tuple_size/1",
+        "erlang:max/2",
+        "erlang:min/2",
+        "maps:take/2",
     ];
     use beamc_core::mach_verify::linear::table::ADMITTED;
     use std::collections::BTreeSet;
@@ -2073,6 +2084,25 @@ fn e2e_admitted_builtins_answer_the_same_after_an_early_drain() {
             "{keysearch_3,true}",
             "{keysearch_3_bad,true}",
             "{keysearch_3_long,true}",
+            "{element_2,true}",
+            "{element_2_bad,true}",
+            "{map_get_2,true}",
+            "{map_get_2_bad,true}",
+            "{ge_2,true}",
+            "{maps_find_2,true}",
+            "{maps_find_2_bad,true}",
+            "{is_map_key_2,true}",
+            "{is_map_key_2_bad,true}",
+            "{map_size_1,true}",
+            "{map_size_1_bad,true}",
+            "{maps_put_3,true}",
+            "{maps_put_3_bad,true}",
+            "{tuple_size_1,true}",
+            "{tuple_size_1_bad,true}",
+            "{max_2,true}",
+            "{min_2,true}",
+            "{maps_take_2,true}",
+            "{maps_take_2_bad,true}",
             "{pt_put_2_map_key,true}",
             "{process_flag_2_trap_exit,true}",
             "{process_flag_2_message_queue_data,true}",

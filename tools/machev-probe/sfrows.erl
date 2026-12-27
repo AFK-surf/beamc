@@ -210,7 +210,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -399,6 +399,23 @@ bif_direct_rows12() ->
     Bothered = [few_reductions(F) || F <- Fs],
     receive {'DOWN', Mon, process, S, normal} -> ok end,
     {bif_direct_rows12, Alone, Bothered =:= Alone, bothered(0)}.
+
+bif_direct_rows13() ->
+    M0 = id(#{a => 1, b => 2}),
+    T0 = id({x, y, z}),
+    E = erlang:element(id(2), T0),
+    MG = erlang:map_get(id(a), M0),
+    GE = {id(2) >= id(2), id(1) >= id(2), id(1.0) >= id(1)},
+    MF = {maps:find(id(a), M0), maps:find(id(z), M0)},
+    IMK = {erlang:is_map_key(id(a), M0), erlang:is_map_key(id(z), M0)},
+    MS = erlang:map_size(M0),
+    MP = maps:put(id(c), id(3), M0),
+    TS = erlang:tuple_size(T0),
+    MX = erlang:max(id(2), id(3)),
+    MN = erlang:min(id(2), id(3)),
+    MT = {maps:take(id(a), M0), maps:take(id(z), M0)},
+    {bif_direct_rows13, E, MG, GE, MF, IMK, MS, MP, TS, MX, MN, MT}.
+
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).
 integer_to_list_tail(I, B) -> integer_to_list(I, B).
