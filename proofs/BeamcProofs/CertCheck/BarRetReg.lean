@@ -298,12 +298,12 @@ theorem written_ret (run : FinishRun s ar1 st step results terms ar' st' stp ws 
 
 /-- `written_ret` at any place. -/
 theorem written_place (run : FinishRun s ar1 st step results terms ar' st' stp ws c arA stA st2 v st3)
-    {A : WArena} {Ret : Place → Prop} (only : OnlyPlaces A Ret stp.writes.val) {j : Nat} {p : Place}
+    {A : WArena} {Ret : Place → Prop} (onlyP : OnlyPlaces A Ret stp.writes.val) {j : Nat} {p : Place}
     (hj : j < ws.val.length) (hw : WritesP A ws.val j p) (hv : ws.val[j].val ≠ ssa_sym.sym.NONE) : Ret p := by
   obtain ⟨-, -, -, -, -, -, hlen, hall, -, -, -⟩ := run
   have hj' : j < stp.writes.val.length := hlen ▸ hj
   obtain ⟨hloc, hnone, -⟩ := hall j hj hj'
-  obtain ⟨q, hq, hql⟩ := only _ (List.getElem_mem hj') (fun e => hv (hnone
+  obtain ⟨q, hq, hql⟩ := onlyP _ (List.getElem_mem hj') (fun e => hv (hnone
     (e.trans BeamcProofs.CertCheck.SegCheckSound.seg_none_eq)))
   rw [← hloc] at hql
   have hw' : WritesP A ws.val j q := by
@@ -316,13 +316,13 @@ theorem written_place (run : FinishRun s ar1 st step results terms ar' st' stp w
 /-- **A place that holds a paired result after the barrier is one the step gives a value**: nothing the state before
 named reached it (`cov`). -/
 theorem result_place (R : Reads) (run : FinishRun s ar1 st step results terms ar' st' stp ws c arA stA st2 v st3)
-    {A : WArena} {Ret : Place → Prop} (only : OnlyPlaces A Ret stp.writes.val)
+    {A : WArena} {Ret : Place → Prop} (onlyP : OnlyPlaces A Ret stp.writes.val)
     (fa : BeamcProofs.CertCheck.Walk.Facts ar') (ba : Below (ar1, st)) (sm : ar1.nodes.val.length ≤ 4294967295)
     {y k : U32} (hold : ∀ r, ¬ RegHolds st r y.val) {L : Nat → Prop}
     (cov : BeamcProofs.CertCheck.LiveWalk.Cov L ar1 st) (hL : ¬ L y.val)
     (hn : ar1.nodes.val[y.val]? = some (.Val k)) {p : Place} (hr : Has A st' p y.val) : Ret p := by
   obtain ⟨j, hj, hw, hv⟩ := BeamcProofs.CertCheck.RetWord.placed_old R run fa ba hold cov hL hn hr
-  refine written_place run only hj hw fun he => ?_
+  refine written_place run onlyP hj hw fun he => ?_
   rw [hv] at he
   have h1 : y.val = 4294967295 := by rw [he]; exact BeamcProofs.CertCheck.Coh.none_val
   have h2 := (List.getElem?_eq_some_iff.mp hn).1
@@ -367,7 +367,8 @@ theorem newResult_ret (R : Reads) {vals res : List U32}
 `BarPlace.carry_ne`). -/
 theorem newResult_place (R : Reads) {vals res : List U32}
     (run : FinishRun s ar1 st step results terms ar' st' stp ws c arA stA st2 v st3)
-    {A : WArena} {Ret : Place → Prop} (only : OnlyPlaces A Ret stp.writes.val) (l1 : TgtBarrier.L1Inv ar vals ar1 res)
+    {A : WArena} {Ret : Place → Prop} (onlyP : OnlyPlaces A Ret stp.writes.val)
+    (l1 : TgtBarrier.L1Inv ar vals ar1 res)
     (valsVal : ∀ t ∈ vals, ∃ k, ar.nodes.val[t.val]? = some (.Val k)) (ba : Below (ar, st))
     (no' : ar'.overflow = false) (no1 : ar1.overflow = false) (sm : ar1.nodes.val.length ≤ 4294967295)
     {t : U32} (ht : t ∈ res) (hf : ∃ k, ar1.nodes.val[t.val]? = some (.Fresh k))
@@ -385,7 +386,7 @@ theorem newResult_place (R : Reads) {vals res : List U32}
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf l1.1.length_le⟩
   obtain ⟨j, hj, hw, hv⟩ := BeamcProofs.CertCheck.BarResPin.placed_new R run no' ba1 (n0 := ar.nodes.val.length)
     (fun r x h => ba.2.1 r x h) nc new.1 new.2 hr
-  refine written_place run only hj hw fun he => ?_
+  refine written_place run onlyP hj hw fun he => ?_
   rw [hv] at he
   have h1 : t.val = 4294967295 := by rw [he]; exact BeamcProofs.CertCheck.Coh.none_val
   have h2 := new.2
