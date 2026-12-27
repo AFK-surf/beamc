@@ -648,9 +648,11 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
     · exact absurd (of_decide_eq_true c) isBif
     iterate 20
       rcases ite_true h with ⟨c, h⟩ | ⟨c, h⟩
-      · have e := Result.ok_injective h
-        simp only [decide_eq_true_eq] at e
-        scalar_tac
+      · first
+        | (rw [c]; simp; done)
+        | (have e := Result.ok_injective h
+           simp only [decide_eq_true_eq] at e
+           scalar_tac)
     have e := Result.ok_injective h
     simp only [decide_eq_true_eq] at e
     scalar_tac
