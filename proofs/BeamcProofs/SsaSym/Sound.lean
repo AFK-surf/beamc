@@ -36,7 +36,7 @@ def effectArgs : Block → Option (List Operand × List Nat)
     | _ => none
   | .prim ⟨.send, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.makeFun _, args, writes, none⟩ => some (args, writes)
-  | .prim ⟨.hasMapFields, args, writes, none⟩ => some (args, writes)
+  | .ext (.primitive (.test .hasMapFields _) args writes none) => some (args, writes)
   | .prim ⟨.getMapElements, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.putMapAssoc, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.putMapExact, args, writes, none⟩ => some (args, writes)
