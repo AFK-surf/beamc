@@ -115,7 +115,7 @@ def AfterExit (P : WProg World) (s : MachEv.State World) : Prop :=
 theorem afterExit_op {P : WProg World} {s : MachEv.State World} (h : AfterExit P s) :
     ∃ op, P.prog.opAt s.func s.m.pc = some op ∧
       (EndOp op ∨ (∃ l, op = .Label l) ∨ (∃ l, op = .Jmp l) ∨ (∃ d v, op = .MovRI d v) ∨ ∃ f, op = .FrameExit f) := by
-  rcases h with ⟨op, ho, he⟩ | ⟨ops, pcs, i, hi, hf, ⟨-, hsteps, ⟨last, hl, hret⟩, hjcc, hcmp⟩, hn, hp⟩
+  rcases h with ⟨op, ho, he⟩ | ⟨ops, pcs, i, hi, hf, ⟨-, hsteps, ⟨last, hl, hret⟩, hjcc, hcmp, -⟩, hn, hp⟩
   · exact ⟨op, ho, .inl he⟩
   have at_ : ∀ o, ops[pcs[i + 1]]? = some o → P.prog.opAt s.func s.m.pc = some o := by
     intro o h
@@ -146,7 +146,7 @@ theorem afterExit_local {P : WProg World} {s : MachEv.State World} (h : AfterExi
   · rw [opAt_of hops] at ho
     exact absurd he (machStep_not_end step ho)
   obtain rfl : ops = ops' := Option.some.inj (hops.symm.trans hf)
-  obtain ⟨-, hsteps, ⟨last, hl, hret⟩, hjcc, hcmp⟩ := id code
+  obtain ⟨-, hsteps, ⟨last, hl, hret⟩, hjcc, hcmp, -⟩ := id code
   have n1 := hcmp i hi
   rcases Nat.lt_or_ge (i + 1 + 1) pcs.length with h | h
   · refine .inr ⟨ops, pcs, i + 1, h, hf, code, n1, ?_⟩

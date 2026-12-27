@@ -10,10 +10,10 @@ and its mailbox is the source's with `pending` enqueued. It reads the two curren
 holds at every index of a run, the callee's included, and a pop of the stack needs nothing for it.
 
 It is a conjunct of the whole-program `Stack` (`StackRun.StackR`), not of `CutContract`. The `unwind` indices carry
-no `Stack`: after an exception that leaves the frame no compiled code of the run is returned to (`CC_COVER`
-refuses a target barrier with a handler). A BIF call whose own code checks for the exception (U1) goes on in its
-frame and keeps the `Stack` (`RtOutRun.runs_raised`).
-When `try` is admitted, both must carry it.
+it too (`CutWhole.UnwStacked`, at the callers still on the stack): a raise's row keeps it (`RaiseHere.unwStacked_raise`
+at a lowered `Raise`, `RtOutRun.unwStacked_here` at a builtin's), and the propagation code changes neither process.
+So a caller that catches has it where the exception lands. A BIF call whose own code checks for the exception (U1)
+goes on in its frame and keeps the `Stack` (`RtOutRun.runs_raised`).
 
 * `MboxRepr`: `MailboxW.Repr` without `wf`, which speaks of the source's own mailbox (its arrival ids increase) and
   which the boot does not give; only the receive rows read it.

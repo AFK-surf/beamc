@@ -397,7 +397,9 @@ structure PrimSite (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (s : 
   site : RetSite P s.func (s.m.pc + 1)
   raised : CutUnwindEntry.RowRaises P mabi (P.tbl.row (.rt .Prim)) σ1 s
 
-/-- **What a runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. -/
+/-- **What a runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. `land`: where it raised,
+the callers are as the unwinding needs them (`CutWhole.UnwStacked`); after a resolver's row, which the step ends with
+only because it raised (`UnwindArm.resolver_arm`), it is asked at that row's end. -/
 inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
     (Stack : List (Kont World) → State World → MachEv.State World → Prop) (g c k0 : Nat) (π' : Nat → Nat) (i : Nat)
     (eC : Nat → BitVec 64) (pin : EntryPin) (ks : List (Kont World)) (σs σ1 : State World) (k : Nat × Nat)
@@ -406,9 +408,10 @@ inductive RtOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (runs : CallRuns (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) π' i σs (R.T.st k.1)
         (R.T.st k'.1) (Answered P mabi (P.X g) Stack ks (R.T.st k'.1) ev))
       (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
-  | bif (site : BifSite P s ev σ1)
+  | bif (site : BifSite P s ev σ1) (land : UnwStacked P mabi R Stack σ1 k'.1)
   | resolver (site : ResolverSite P mabi s σ1)
-  | prim (site : PrimSite P mabi R s σ1)
+      (land : ∀ i, R.T.st i = s → k'.1 = i + 1 → UnwStacked P mabi R Stack σ1 (i + 1))
+  | prim (site : PrimSite P mabi R s σ1) (land : UnwStacked P mabi R Stack σ1 k'.1)
 
 /-! ## The clause -/
 
@@ -466,7 +469,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
   obtain ⟨σ1, tr1, run, er, stop, pk, -⟩ := call_stops R0 gcG CS F.paths F.acc hp hx hl hsrc hI
   have O := out ci y cl σ1 tr1 A he ⟨pi, ar0, w0, t, ch, ra, hn⟩ run er stop pk
   rw [e4, e5] at run
-  rcases O with ⟨land, eC', runs, ent'⟩ | site | site | site
+  rcases O with ⟨land, eC', runs, ent'⟩ | ⟨site, above⟩ | ⟨site, above⟩ | ⟨site, above⟩
   · -- the call returned
     have nx := (EmptyWire.plain_next fn hRB hC hU hE h0 hz thunk abs hg T (CL g hg) no
       (fun ci h => CS.fwd ci.val h) stubB trav ep hI pre hop hp hx
@@ -495,13 +498,13 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       rwa [hfg] at h
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.bif_arm (Stack := Stack) hP hA hRB hE CL h0 hz thunk Sh T
       hg hop he (br he) A.pos A.call hcal' nres rfl pa.len pa.code pa.block pa.first pa.quiet pa.callers keep next hj0
-      hc0 site.remote hsem hz0 site.raised)))
+      hc0 site.remote hsem hz0 site.raised above)))
   · -- a resolver raised
     obtain ⟨ops, pcs, pa, hload, r, imm, hcmp, himm⟩ := site.prop
     obtain ⟨d, a⟩ := A.absorb T
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.resolver_arm (Stack := Stack) hP hA hRB hE hW CL h0 hz thunk
       T hg hop he (br he) hfg a rfl site.at_ pa.len pa.code pa.block pa.first pa.quiet pa.callers keep lp below hcmp
-      himm hload site.fold hz0 site.raised)))
+      himm hload site.fold hz0 site.raised above)))
   · -- a primitive raised
     obtain ⟨sf, hopP⟩ := site.op
     obtain ⟨ops, pcs, pa, hload, r, imm, hcmp, himm⟩ := site.prop
@@ -511,6 +514,6 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       simp [MachEv.AbiTable.calleeAt, h]
     exact .inr (.inl (RaiseArm.raiseTo_of run er (UnwindArm.prim_arm (Stack := Stack) hP hA hRB hE hW CL h0 hz thunk Sh
       T hg hop he (br he) A.pos A.call hcal (by rintro (h | h) <;> cases h) rfl pa.len pa.code pa.block pa.first pa.quiet
-      pa.callers keep site.next lp below hopP site.stub site.site hcmp himm hload hz0 site.raised)))
+      pa.callers keep site.next lp below hopP site.stub site.site hcmp himm hload hz0 site.raised above)))
 
 end BeamcProofs.RouteB.Checker.RtcallClause

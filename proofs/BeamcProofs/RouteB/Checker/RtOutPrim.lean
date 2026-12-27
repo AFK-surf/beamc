@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.PrimStep
+import BeamcProofs.RouteB.Checker.RaiseFrom
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
 
 /-!
@@ -8,7 +9,8 @@ At a `.rtcall` step whose call is `CallRt Prim` the producer took one of the two
 (`PrimStep.prim_step`), and the source, some signal fetches behind, is at the same one's row (`prim_pair`).
 
 `prim_site`: at a `ReRaise` the machine's row and the source's raise the same exception, of the class of the raw stack
-trace both read, with the reason both read and no trace. That is `RtcallClause.PrimSite`.
+trace both read, with the reason both read and no trace. That is `RtcallClause.PrimSite`. What is left of the
+source's step is the unwinding of that exception from its own state (`reRaise_source`).
 
 Named premise: `PrimOk`, what the image says of each accepted call: the word it passes names the primitive the producer
 read off the descriptor, and what follows a failure is a propagation code.
@@ -123,6 +125,39 @@ theorem reRaise_ends {cls : ExcClass} {reason : FullVal}
     first | done | rfl
   show BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ = _
   exact BeamcProofs.Top.resumeStep_done h
+
+/-- **`ReRaise`** unwinds from its own state, with no trace (STEP-RAISED). -/
+theorem reRaise_from {cls : ExcClass} {reason : FullVal}
+    (hs : FullSsa.step X.runtime X.code σ = FullSsa.execPrim X.runtime σ
+      ⟨.reRaise, args.val.map (operand X.entry), ds.val.map (slot X.entry), none⟩)
+    (reads : (args.val.map (operand X.entry)).mapM (FullSsa.Operand.read σ.frame.regs) =
+      some [.rawStacktrace cls .nil, reason]) (clear : σ.frame.handlers = []) :
+    RaiseFrom.RaisesFrom X.runtime X.code σ [] ⟨cls, reason, .nil⟩ σ := by
+  have ev : Prim.reRaise.eval X.runtime σ.currentModule σ.process [.rawStacktrace cls .nil, reason] =
+      .failed ⟨cls, reason, .nil⟩ σ.process [] := rfl
+  refine RaiseFrom.low_of_unwind (pr := σ.process) ?_ clear
+  rw [hs]
+  simp only [FullSsa.execPrim, reads, ev, State.raise]
+  first | done | rfl
+
+/-- **At a `ReRaise` row the frame holds no exception**: the row is neither a check nor a landing. -/
+theorem free_reRaise (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = blockPc X.f X.base b + k)
+    (hk : sb.instrs.val[k]? = some (.Prim ds .ReRaise args none))
+    (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σ) : σ.frame.caught = none := by
+  obtain ⟨row, r, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.row_at rows hb hk
+  have at_ : (X.code.blocks σ.currentModule)[σ.frame.point.pc]? = some row := by rw [md, pc]; exact h1
+  have h : BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt X.names X.f X.base X.entry (.Prim ds .ReRaise args none)
+      X.link r = some (.prim ⟨.reRaise, args.val.map (operand X.entry), ds.val.map (slot X.entry), none⟩) := rfl
+  obtain rfl := Option.some.inj (h2.symm.trans h)
+  refine pos.none_at_row at_ ?_ ?_ ?_
+  · intro h
+    cases h
+  · intro _ _ h
+    cases h
+  · intro _ h
+    cases h
 
 end Source
 
@@ -359,6 +394,21 @@ theorem reRaise_raises (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {σ1 : S
   have h := reRaise_ends (step_reRaise Q.rows Q.hb Q.md Q.pc Q.hk) reads hn
   rwa [e4, e5] at h
 
+/-- **What is left of the source's step at a `ReRaise`**: the unwinding of the exception it raises from its own state,
+whose frame holds none. -/
+theorem reRaise_source (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {σ1 : State World} {b k : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {ds us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (Q : SrcPrim P mabi g σ1 σt b k sb ds .ReRaise us)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1) (clear : σ1.frame.handlers = [])
+    (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σ1) :
+    σ1.frame.caught = none ∧
+      ∃ e, RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 ∧ e.stacktrace = .nil := by
+  obtain ⟨-, -, -, e4, e5, -⟩ := S.shared g hg
+  obtain ⟨cls, reason, -, reads, -⟩ := reRaise_args S hg Q safe
+  have h := reRaise_from (step_reRaise Q.rows Q.hb Q.md Q.pc Q.hk) reads clear
+  rw [e4, e5] at h
+  exact ⟨free_reRaise Q.rows Q.hb Q.md Q.pc Q.hk (by rw [e5]; exact pos), _, h, rfl⟩
+
 /-- **At a `GetException` the source's frame holds an exception**, and the row reads no value. -/
 theorem getException_held {σ1 : State World} {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
     {ds us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (Q : SrcPrim P mabi g σ1 σt b k sb ds .GetException us)
@@ -413,8 +463,8 @@ open BeamcProofs.Top (InLen)
 variable {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
 
 set_option maxHeartbeats 1000000 in
-/-- **What a primitive's call is**: a `ReRaise`, which raised (`PrimSite`), or a `GetException`, the source at its
-row. -/
+/-- **What a primitive's call is**: a `ReRaise`, which raised (`PrimSite`), the source with the unwinding from
+its own state left (`reRaise_source`), or a `GetException`, the source at its row. -/
 theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) {g : Nat} (hg : g < P.nfun)
     (nx : ∀ (ci : Usize) (h : ci.val < (P.X g).segs.val.length), NextOk (P.X g).segs.val[ci.val])
     {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core.mach.Cond → Bool} (cs : CodeStatic P.prog P.tbl dep fl)
@@ -434,7 +484,8 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
       t[i]? = some (y.2.2.1.step.val, ch))
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) (pk : ProcKeep σs σ1) {n0 : U32} (hcop : cl.op = .CallRt .Prim n0) :
-    PrimSite P abiReal R (movePc (R.T.st k.1) cl.pos.val) σ1 ∨
+    (PrimSite P abiReal R (movePc (R.T.st k.1) cl.pos.val) σ1 ∧ σ1.frame.caught = none ∧
+        ∃ e, RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 ∧ e.stacktrace = .nil) ∨
       ∃ b kb sb ds us, SrcPrim P abiReal g σ1 (movePc (R.T.st k.1) cl.pos.val) b kb sb ds .GetException us ∧
         ds.val.length = 3 := by
   have F := S.fn g hg
@@ -465,7 +516,8 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
   rcases hcase with ⟨-, rfl, h3⟩ | ⟨rfl, rfl, -⟩
   · exact .inr ⟨b, kb, sb, ds, us, Q, h3⟩
   -- a `ReRaise`
-  refine .inl ?_
+  have nh1 : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+  refine .inl ⟨?_, reRaise_source S hg Q safe nh1.1 (pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)⟩
   obtain ⟨r1, hr1, hdesc⟩ := B.desc
   obtain ⟨l, imm, K, o1, i1, e1, e2⟩ := B.check
   have hz : imm.bv.signExtend 64 = 0 := (BeamcProofs.CertCheck.SegprodSound.imm_cast_bv e1 e2).symm.trans rfl
@@ -513,7 +565,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
   · show RetSite P (R.T.st k.1).func (cl.pos.val + 1)
     rw [fk]
     exact retSite_of F.table hg nx K cl.atOp ops st
-  · exact reRaise_raises S hg Q safe (stack.2.2.2.2.1.keep pk.handlers pk.stack) named
+  · exact reRaise_raises S hg Q safe nh1 named
 
 end Run
 

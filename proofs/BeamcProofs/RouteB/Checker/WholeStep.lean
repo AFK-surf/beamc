@@ -8,6 +8,7 @@ import BeamcProofs.RouteB.Checker.RaiseClause
 import BeamcProofs.RouteB.Checker.RaisingRun
 import BeamcProofs.RouteB.Checker.RtcallClause
 import BeamcProofs.RouteB.Checker.RunBounds
+import BeamcProofs.RouteB.Checker.UnwindStack
 import BeamcProofs.RouteB.E2.CsrSlots
 
 /-!
@@ -20,7 +21,7 @@ The three step premises of `CutWhole.cutPremises_of_trace` at `StackR`, from the
 * `.ret`: `RetClause.ret_clause`, `LeftClause.left_clause`;
 * `.raise`: `RaiseClause.raise_step`; `.rtcall`: `RtcallClause.rtcall_clause`;
 
-and the propagation code's steps, `CutUnwind.unwStep_of`.
+and the propagation code's steps, `CutUnwind.unwStep_of` with `UnwindStack.unw_stay`.
 
 What the clauses ask is in three parts, each field with the clause it goes to:
 
@@ -61,7 +62,7 @@ open BeamcProofs.RouteB.Checker.EnterArm (Enterable XEntryAbi)
 open BeamcProofs.RouteB.Checker.MacroBounds
 open BeamcProofs.RouteB.Checker.MacroWindow (ProducerOf)
 open BeamcProofs.RouteB.Checker.MidState (movePc)
-open BeamcProofs.RouteB.Checker.RaiseClause (RaiseSite)
+open BeamcProofs.RouteB.Checker.RaiseClause (RaiseAt RaiseSite)
 open BeamcProofs.RouteB.Checker.RetClause (RetAbi)
 open BeamcProofs.RouteB.Checker.RtcallClause (RtAt RtOut)
 open BeamcProofs.RouteB.Checker.StackRun
@@ -263,6 +264,12 @@ structure StepFacts (R : WRun P mabi) (row : MachEv.AbiRow) (g c k0 : Nat) (π :
   raise : P.kind g p i = .raise → ∀ ci m (cl : BeamcProofs.CertCheck.SegprodTrace.Call (P.W g).mf (P.W g).sigs
       (P.W g).atoms), (P.W g).C ci m = some cl → ∀ n, cl.op = .CallRt .Raise n →
     RaiseSite P mabi g (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1)
+  /-- After the raise's row the callers and the entry words are where the source's raise has them. -/
+  raiseLand : P.kind g p i = .raise → ∀ ci y cl σ1 tr1 cls o x, RaiseAt P g eC pin (R.T.st k.1) ci y cl →
+    k.2 = R.E k.1 → BranchRun P R.T.st k.1 →
+    ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 → ProcKeep σs σ1 →
+    ((P.X g).code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some (.control (.throwException cls o (.constant .nil))) →
+    o.read σ1.frame.regs = some x → UnwStacked P mabi R (StackR P mabi R row) σ1 k'.1
   /-- What a runtime call did. -/
   out : P.kind g p i = .rtcall → ∀ ci y cl σ1 tr1, RtAt P g pin (R.T.st k.1) ci y cl → k.2 = R.E k.1 →
     (∃ pi ar0 w0 t ch, BeamcProofs.CertCheck.CutChecked.RunAt (P.X g) c (push π i (p.choice i)) i pi ci ar0 w0 t ∧
@@ -332,6 +339,7 @@ theorem stepW_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       r.abs S.shared S.trace S.keep S.exc hg G.table G.segs G.fwd
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) F.link F.lits G.edge G.room G.args hop stubB trav
       ep hI hno (G.grow i) br hp hx hk M.al8 (A.raise hk) hs.1.2.2.2.2.1
+      (A.raiseLand hk)
   · exact RtcallClause.rtcall_clause R0 CutStepGlue.gcGrows S.facts S.unw S.arch S.prod r.B r.Cut r.U r.E r.frames r.pc
       S.thunk r.abs S.shared S.trace S.keep S.exc0 (fun g ops h => S.lp g (S.all g ops h))
       (fun g ops h => S.below g (S.all g ops h)) hg G.table G.segs
@@ -386,12 +394,14 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       (RaisingRun.retSafe_of S.prod S.thunk r.frames) (RaisingRun.pinCtx_here F hI hpx) M.sep A.regions
       ⟨M'.sep, M'.osep, M'.omem⟩
 
-/-- **`UnwStep`**, at any stack relation. -/
-theorem unwStep_at {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
-    (Stack : List (Kont World) → State World → MachEv.State World → Prop) : UnwStep P mabi R Stack :=
-  unwStep_of_M P mabi R Stack (unwStep_of P mabi S.unw S.arch)
+/-- **`UnwStep` at `StackR`.** -/
+theorem unwStep_at {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R) :
+    UnwStep P mabi R (StackR P mabi R row) := by
+  obtain ⟨_, _, _, htbl⟩ := S.tbl
+  exact unwStep_of_M P mabi R (StackR P mabi R row) (unwStep_of P mabi S.unw S.arch)
     (UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
       (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) (fun g ops h => S.lp g (S.all g ops h))
       (fun g ops h => S.below g (S.all g ops h)) r.stub)
+    (UnwindStack.unw_stay S.unw S.arch S.ret r.B htbl r.keep)
 
 end BeamcProofs.RouteB.Checker.WholeStep
