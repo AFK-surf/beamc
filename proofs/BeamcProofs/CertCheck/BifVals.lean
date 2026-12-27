@@ -764,7 +764,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       ⟨⟨_, _, _, eins⟩, -, key, _, _, _, _, _, _, _, hkey, hpb, -⟩
     swap
     · exfalso
-      obtain ⟨bar, hb1, hbop, -⟩ := pair_barrier_op hpb
+      obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
       have ⟨hkop, hkimm⟩ : key.1 = 7#u32 ∧ key.2.1.val[0]? = some 11#u64 := by
         subst eins; unfold certcheck_mach.path_check.barrier_key at hkey
@@ -802,29 +802,41 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
                 obtain ⟨_, e2⟩ := Prod.mk.inj (Result.ok_injective hk1)
                 subst e2
                 have hi1' : i1 = 11#u64 := by
-                  have := Result.ok_injective (by simpa [UScalar.cast] using hi1)
-                  simpa using this.symm
+                  have : (11#u64 : Std.U64) = i1 := by simpa [UScalar.cast] using hi1
+                  exact this.symm
                 subst hi1'
                 have hk0' : k0.val = [11#u64] := by
                   simpa using BeamcProofs.CertCheck.SubstMemo.vec_push_ok hk0
                 have hpre : k0.val <+: k2.val := by
                   unfold encode.prim_key_loop at hlp
-                  exact loop_prefix _ (fun ⟨a, idx⟩ r hb => by
-                    unfold encode.prim_key_loop.body at hb
-                    split at hb
-                    · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                      obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                      obtain ⟨a', ha', hb⟩ := (bind_eq_ok _ _ _).mp hb
-                      obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                      cases Result.ok_injective hb
-                      exact BeamcProofs.CertCheck.AddSound.vec_push_prefix ha'
-                    · cases Result.ok_injective hb
-                      exact List.prefix_refl _) _ _ hlp
+                  exact BeamcProofs.CertCheck.CutWalk.loop_success _ (fun s => k0.val <+: s.1.val)
+                    (fun r => k0.val <+: r.val) (fun ⟨a, idx⟩ r hp hb => by
+                      unfold encode.prim_key_loop.body at hb
+                      split at hb
+                      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        obtain ⟨a', ha', hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        cases Result.ok_injective hb
+                        exact hp.trans (BeamcProofs.CertCheck.AddSound.vec_push_prefix ha')
+                      · cases Result.ok_injective hb
+                        exact hp)
+                    (fun ⟨a, idx⟩ r hp hb => by
+                      unfold encode.prim_key_loop.body at hb
+                      split at hb
+                      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        cases Result.ok_injective hb
+                      · cases Result.ok_injective hb
+                        exact hp)
+                    (k0, 0#usize) k2 (List.prefix_refl _) hlp
                 have h0 : k0.val[0]? = some 11#u64 := by simp [hk0']
                 exact BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre h0
           · exact absurd (Result.ok_injective h) (by simp)
         · exact absurd (Result.ok_injective h) (by simp)
-      exact notMap (hbop.trans hkop) (by rw [hbimm]; exact hkimm)
+      exact notMap (hbop.trans (by unfold certcheck_mach.path_check.B_PRIM; exact hkop)) (by rw [hbimm]; exact hkimm)
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
