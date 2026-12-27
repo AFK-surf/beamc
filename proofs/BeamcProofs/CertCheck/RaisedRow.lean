@@ -276,7 +276,7 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
     rcases hkind with h | h <;> simp [BeamcProofs.SsaSym.Ext.absInstrSym, BeamcProofs.SsaSym.Ext.absKind, h]
   obtain ⟨dd, hrc, -, -⟩ := (BeamcProofs.SsaSym.Ext.recipeR_exit
     (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp))
-    (by simp [BeamcProofs.SsaSym.Ext.absInstrSym, hx] : _ = some t) hkA).resolve_right fun ⟨ds, hrc, -, -⟩ => by
+    (by simp [BeamcProofs.SsaSym.Ext.absInstrSym, hx] : _ = some t) hkA).resolve_right fun ⟨ds, hrc, _, _⟩ => by
     cases ins with
     | Prim dsts op pa fl =>
       cases op <;> cases fl <;> simp only [BeamcProofs.SsaSym.Ext.recipe] at hrc
