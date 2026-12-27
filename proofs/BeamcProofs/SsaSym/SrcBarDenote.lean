@@ -96,8 +96,7 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
     simp only [absInstrSym] at e2
     have e3 := congrArg (List.map Prod.fst) e2
     simp only [List.map_map] at e3
-    rw [h1]
-    simpa [Function.comp_def, verifierDestinations] using e3
+    simpa [Function.comp_def, verifierDestinations, h1] using e3
   all_goals (exfalso; rcases hk with hk | hk <;> simp_all [absInstrSym, absKind, InstrSym.other])
 
 open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in

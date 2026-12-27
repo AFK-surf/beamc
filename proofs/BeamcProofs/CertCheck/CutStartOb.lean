@@ -127,8 +127,33 @@ theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
         · -- the row raised: no value is paired
           ok_inj h; subst h; exact grows_refl ar
         peel_bind h as defs
-        peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
-        have g := pair_results_loop_grow hl rfl
+        peel_bind h as b2
+        peel_bind h as ⟨ar1, vs⟩ with hf
+        have g0 : Grows ar ar1 := by
+          rw [ite_eq_iff] at hf
+          rcases hf with ⟨-, hf⟩ | ⟨-, hf⟩
+          · peel_bind hf as ⟨i, ar2⟩ with hfr
+            peel_bind hf as vs1
+            ok_inj hf
+            obtain ⟨rfl, -⟩ := hf
+            unfold ssa_sym.sym.Arena.impl.fresh at hfr
+            peel_bind hfr as i1
+            peel_bind hfr as i2
+            try dsimp only at hfr
+            split at hfr
+            · ok_inj hfr
+              subst hfr
+              exact ⟨List.prefix_refl _, fun _ => rfl⟩
+            · peel_bind hfr as id
+              peel_bind hfr as ns with hpush
+              ok_inj hfr
+              subst hfr
+              exact ⟨⟨[.Fresh i1], (BeamcProofs.SsaSym.Ext.vec_push_ok hpush).symm⟩, fun ho => ho⟩
+          · ok_inj hf
+            obtain ⟨rfl, -⟩ := hf
+            exact grows_refl ar
+        peel_bind h as ⟨ar2, seen1, vs1, dup⟩ with hl
+        have g := grows_trans' g0 (pair_results_loop_grow hl rfl)
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact g)
