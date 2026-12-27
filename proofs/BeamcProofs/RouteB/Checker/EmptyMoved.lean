@@ -86,7 +86,7 @@ theorem LeadCall.float {c : Call mf sigs atoms} (h : LeadCall c) {o : mach_verif
     obtain ⟨⟨roots, ho⟩, hp⟩ := BeamcProofs.RouteB.E2.one_op_gcAlloc_pair e
     exact rt ⟨_, _, _, _, _, ho⟩ hp
   · rw [hr, hop] at e
-    obtain ⟨h1, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst nofun e
+    obtain ⟨h1, -, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (by simp) e
     obtain ⟨q, hq, ⟨st, hs, hk, hn⟩, sg, hsg, _, _, _, _, hkg⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc hst h1
     rw [hq] at hs
     refine ⟨st, hs, hk, .inl ?_, fun _ => ⟨sg, by rw [hn]; exact hsg, by rw [hkg]; simp⟩⟩

@@ -100,8 +100,8 @@ theorem segSound_gc_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     obtain ⟨roots, hk, hw, ha, hs, h0, h1⟩ := e2_gcGrow eq
     obtain ⟨_args, _roots, _ha, hc, -⟩ := one_op_growStack eq
     obtain ⟨hv, -, st, hst, hfl⟩ := BeamcProofs.RouteB.E2.push_rt_clobbers_ok hc
-    subst ha
-    refine ⟨⟨?_, hw, hs, (SegprodTrace.push_rt_clobbers_ext hc).rest.ri, hv, st, hst, hfl⟩, grows_refl' _⟩
+    refine ⟨⟨?_, hw, hs, (SegprodTrace.push_rt_clobbers_ext hc).rest.ri, hv, st, hst, hfl⟩,
+      by rw [ha]; exact grows_refl' _⟩
     dsimp only [GcOut]; rw [hop]; exact ⟨roots, hk, h0, h1⟩
   | CallRt sym safepoint =>
     rw [hop] at eq g'

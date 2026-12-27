@@ -144,7 +144,7 @@ theorem absorbed_noStub {q : Usize} (hr : c.r = .Ok (.Goto q))
   intro h
   have e := c.eq
   rw [hr, ho] at e
-  obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_stub h nofun e).1
+  obtain ⟨j, hj, ⟨st, hst, -, -⟩, -⟩ := BeamcProofs.RouteB.E2.jcc_stub_float_gc h (one_op_jcc_stub h (by simp) e).1
   have := (List.getElem?_eq_some_iff.mp hst).1
   omega
 
