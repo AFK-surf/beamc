@@ -144,8 +144,10 @@ theorem prim_lands {r : U8} {imm : I32} {sf : U32}
   have hR := hrow.1
   rw [hres] at hR
   obtain ⟨hpc', hfn, -⟩ := hR
+  have hcmp' : P.prog.opAt (R.T.st i).func ((R.T.st i).m.pc + 1) = some (.CmpRI r imm) := by
+    simp [MachEv.Prog.opAt, hops, hcmp]
   exact ⟨by rw [preOf_of hs]; exact he.symm, contract_unwind hP hL hu
-    (unwPos_prim hP hA hRB hE hW cl lp below hin hop hpc' hfn (by simp [MachEv.Prog.opAt, hops, hcmp]) site ns hL hu)
+    (unwPos_prim hP hA hRB hE hW cl lp below hin hop hpc' hfn hcmp' site ns hL hu)
     land⟩
 
 end Land
