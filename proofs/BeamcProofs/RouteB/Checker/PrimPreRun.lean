@@ -89,7 +89,7 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
       unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
-        Option.bind_eq_bind, Option.bind_none, Option.bind_some, pure,
+        Option.bind_eq_bind, Option.bind_some, pure,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.resultRep,
         BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] at lowered
       split at lowered
@@ -97,7 +97,8 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
         rw [Option.bind_eq_some_iff] at hb
         obtain ⟨failure, _, hf⟩ := hb
         simp only [Option.some.injEq] at hf lowered
-        rw [← hf] at lowered
+        have hbody := FullSsa.Block.prim.inj hf
+        rw [← hbody] at lowered
         first
         | exact ⟨.reference .getMapElements, _, failure, lowered.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
         | exact ⟨.reference .putMapAssoc, _, failure, lowered.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
@@ -107,15 +108,14 @@ private theorem mapPrim_safe_args {P : WProg World} {mabi : MachEv.Abi} {g : Nat
         obtain ⟨_, _, hf⟩ := hb
         simp only [Option.some.injEq] at hf
         exact absurd hf.symm (ne _)
-      · simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveWithOperands,
+      · rename_i hb
+        simp only [Option.bind_eq_none_iff] at hb
+        simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveWithOperands,
           BeamcProofs.Opt.Extracted.CoreToFullSsa.prim, Option.bind_eq_bind, Option.bind_some,
           Option.bind_none, pure] at lowered
         simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
-        obtain ⟨failure, _, h⟩ := lowered
-        first
-        | exact ⟨.reference .getMapElements, _, failure, h.symm, .inr (.inl ⟨rfl, rfl⟩)⟩
-        | exact ⟨.reference .putMapAssoc, _, failure, h.symm, .inr (.inr (.inl ⟨rfl, rfl⟩))⟩
-        | exact ⟨.reference .putMapExact, _, failure, h.symm, .inr (.inr (.inr ⟨rfl, rfl⟩))⟩
+        obtain ⟨_, _, failure, hcont, -⟩ := lowered
+        exact absurd (hb failure hcont) (by simp)
   obtain ⟨ep, writes, failure, hrw_eq, hep⟩ := hshape
   have stuck_of_reads_none :
       ∀ (hnone : (us.val.map (operand (P.X g).entry)).mapM (FullSsa.Operand.read σ1.frame.regs) = none), False := by
