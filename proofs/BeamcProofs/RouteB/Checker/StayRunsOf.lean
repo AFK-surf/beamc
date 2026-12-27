@@ -311,6 +311,7 @@ theorem gc_run {sp rm : U32} {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.
   rcases AheadStay.quiet_op sT I (F.table.noErr ci hs) (.inl ⟨_, _, _, _, hk⟩) with st' | ⟨cond, l, ho⟩
   · -- an inline collection point
     obtain ⟨gc, mv⟩ := gcTgt_inline S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha he run st' H.mf
+      (fun i hi => ⟨hi, rfl⟩)
     refine ⟨gc, mv, (pc_inline S r x86 hg hop hs hb sT hk he run st').1, fun stack ent => ?_⟩
     obtain ⟨cal, i', tr', -, h2, -, h4, -, -, h7, next, -, -, sat, op⟩ :=
       inline_row S r x86 hg hop hs hb sT hk he run st'
