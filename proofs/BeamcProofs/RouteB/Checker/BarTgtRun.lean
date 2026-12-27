@@ -474,7 +474,7 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
       exact h1)
     exact ⟨h1, h2 (by
       show ps'.gc_epochs.val ≠ _
-      rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs H.event).2.2.1 _ _ _ _ rfl col]
+      rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs H.event).2.2.1 _ _ _ _ rfl]
       simp)⟩
   -- the machine's half
   have x86X : (P.X g).arch = Arch.x86 := eA.trans x86
