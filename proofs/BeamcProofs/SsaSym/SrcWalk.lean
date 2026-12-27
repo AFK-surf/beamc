@@ -3129,6 +3129,7 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     · rename_i hk
       obtain ⟨rfl, rfl, rfl⟩ := ok_next h7
       exact Or.inl ⟨hk, rfl, rfl, rfl⟩
+    · exact absurd h7 bad_ne
 
 /-- **`src_row` with a taken failure**, decomposed. -/
 theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -3272,7 +3273,9 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       bad_if ar3.overflow as hov3 in h7
       rcases paired with _ | r
       · exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
-      obtain ⟨⟨ps2, work2, b4⟩, hb4, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
+      change Std.bind _ _ = _ at h7
+      rw [BeamcProofs.Ssa.bind_eq_ok] at h7
+      obtain ⟨⟨ps2, work2, b4⟩, hb4, h7⟩ := h7
       cases b4
       · have hnotMg : ∀ ds a e, ssa.SsaInstr.Prim x0 x1 x2 x3 ≠ .Prim ds .MapGetElements a (some e) := by
           rintro ds a e he
@@ -3284,7 +3287,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
             | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
             | (split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩))
         obtain ⟨rfl, rfl⟩ := hps2
-        simp only [Bool.false_eq_true, ↓reduceIte] at h7
+        replace h7 := iteB_f (c := false) rfl h7
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7
         bindv h7 as b5 with hb5
         cases b5
@@ -3324,7 +3327,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4
           exact ⟨hb4.1.symm, hb4.2.1.symm⟩
         obtain ⟨rfl, rfl⟩ := hps2
-        simp only [eq_self, ↓reduceIte] at h7
+        replace h7 := iteB_t (c := true) rfl h7
         bindv h7 as i2 with hi2
         bad_if (alloc.vec.Vec.len r != i2) as hlr in h7
         bindv h7 as s5 with hs5
@@ -3372,7 +3375,9 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       bad_if ar3.overflow as hov3 in h7
       rcases paired with _ | r
       · exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
-      obtain ⟨⟨ps2, work2, b4⟩, hb4, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
+      change Std.bind _ _ = _ at h7
+      rw [BeamcProofs.Ssa.bind_eq_ok] at h7
+      obtain ⟨⟨ps2, work2, b4⟩, hb4, h7⟩ := h7
       cases b4
       · have hnotMg : ∀ ds a e, ssa.SsaInstr.Prim x0 x1 x2 x3 ≠ .Prim ds .MapGetElements a (some e) := by
           rintro ds a e he
@@ -3384,7 +3389,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
             | (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩)
             | (split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact ⟨hb4.1.symm, hb4.2.1.symm⟩))
         obtain ⟨rfl, rfl⟩ := hps2
-        simp only [Bool.false_eq_true, ↓reduceIte] at h7
+        replace h7 := iteB_f (c := false) rfl h7
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7
         bindv h7 as b5 with hb5
         cases b5
@@ -3424,7 +3429,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4
           exact ⟨hb4.1.symm, hb4.2.1.symm⟩
         obtain ⟨rfl, rfl⟩ := hps2
-        simp only [eq_self, ↓reduceIte] at h7
+        replace h7 := iteB_t (c := true) rfl h7
         bindv h7 as i2 with hi2
         bad_if (alloc.vec.Vec.len r != i2) as hlr in h7
         bindv h7 as s5 with hs5
@@ -3461,6 +3466,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hval in h7
           bindv h7 as ps4 with hloop
           exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
+    · exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
     · exact absurd h7 (fun e => by have e' := Result.ok_injective e; simp at e')
 
 open BeamcProofs.Ssa (push_ok) in
@@ -4864,8 +4870,14 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
             exact nxs dsts.val e (by simp [recipe, hge, hl])
           all_goals cases h1
       · left
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
+        simp only [Std.bind_ok] at h
+        obtain ⟨b, hb, -⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
-        cases op <;> simp_all [Std.bind_ok] <;> rfl
+        simp only [hb, Std.bind_ok]
+        cases b
+        · rfl
+        · cases op <;> simp_all [Std.bind_ok]
     | none =>
       left
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
@@ -6280,6 +6292,20 @@ theorem recipe_effectExit {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List N
     | (simp [recipe] at h; done)
     | (simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all)
 
+/-- `recipe` names a multi-dest exception-edge effect only for `MapGetElements` with that edge. -/
+theorem recipe_effectExits {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
+    {ds : List ssa.ValId} {e : ssa.BlockId} (h : recipe f ins A = .effectExits ds e) :
+    ∃ dvec avec, ins = .Prim dvec .MapGetElements avec (some e) := by
+  cases ins
+  case Prim dvec op avec o =>
+    cases op <;> cases o <;> simp only [recipe] at h
+    all_goals try (cases h; done)
+    all_goals try (exact ⟨dvec, avec, rfl⟩)
+    all_goals (split at h <;> cases h)
+  all_goals first
+    | (simp [recipe] at h; done)
+    | (simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;> simp_all)
+
 /-- An effect or raising row with an exit edge realizes only `effectExit` (for `CallBif`) or `effectExits` (for
 `MapGetElements`). -/
 theorem recipeR_exit {ar ar' : Arena} {rc : Recipe} {r : InstrSym} {e : ssa.BlockId}
@@ -6586,11 +6612,8 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
       (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp)) hxA hkA with h | ⟨ds, hrc, -, -⟩
     · exact h
     · exfalso
-      cases ins <;> simp only [recipe] at hrc
-      case Prim dsts op pa fl =>
-        cases op <;> cases fl <;> simp_all [recipe]
-        · exact hnotMap dsts pa _ rfl
-      all_goals (simp only [extRecipe, baseRecipe] at hrc; split at hrc <;> simp_all)
+      obtain ⟨dvec, avec, hprim⟩ := recipe_effectExits hrc
+      exact hnotMap dvec avec t hprim
   rw [BeamcProofs.Ssa.deref_val] at hrc
   obtain ⟨ma, fa, xs, rfl⟩ := recipe_effectExit hrc
   obtain ⟨tblk, ht, hpl, br, -, -, -, bothers, -⟩ := bind_params_spec bind
