@@ -954,7 +954,7 @@ theorem restored_check_window {ops : Slice beamc_core.mach.MachOp} {cret : U8} {
   · exact absurd (Result.ok_injective h).symm hne
   rename_i hbt
   subst hbt
-  obtain ⟨imm, rfl, conv⟩ := isCmp_inv hb
+  obtain ⟨imm, hmo_eq, conv⟩ := isCmp_inv hb
   obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
@@ -975,7 +975,7 @@ theorem restored_check_window {ops : Slice beamc_core.mach.MachOp} {cret : U8} {
     | _ => exact absurd (Result.ok_injective hi6).symm hn
   obtain ⟨l, rfl⟩ := hj
   refine ⟨l, i2.val, r, imm, start, by omega, fun n h1 h2 => loads n h1 (by omega), ?_, conv, ?_⟩
-  · rw [show i4.val - 1 = i3.val by omega, List.getElem?_eq_getElem hlt, ← eop]
+  · rw [show i4.val - 1 = i3.val by omega, List.getElem?_eq_getElem hlt, ← eop, hmo_eq]
   · rw [List.getElem?_eq_getElem hlt1, ← eop1]
 
 /-- **`arith_check` finds the call whose check it is**, and the window between them. -/

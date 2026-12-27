@@ -2,6 +2,7 @@ import BeamcProofs.CertCheck.FinishBarrier
 import BeamcProofs.CertCheck.MemLeaf
 import BeamcProofs.CertCheck.BarrierRow
 import BeamcProofs.CertCheck.SubstBound
+import BeamcProofs.CertCheck.WalkEpoch
 
 /-!
 # BIFCMP-WALK: the walk across the `B_BIFCMP` boundary (P1, 12-19)
@@ -600,7 +601,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
   have c3 : CohAtP P Zn { R' with mem := R.mem } hv cm ma vn pin lits (ar2, st2) :=
     cohAtP_regs c2 (fun r x hx => callReads_held (regs1 _ _ _ _ _ hr hw r x hx)) rfl rfl
   have hepoch : st2.epoch = st.epoch := by
-    rw [g2.2.2.2.2.1, ch.1.1.2.2.2.2.1]
+    rw [WalkEpoch.applyWrites_epoch R hw, ch.1.1.2.2.2.2.1]
   have memOpen' : ma.Carries st2.epoch.val st3.epoch.val R'.mem := by
     rw [hepoch]; exact memOpen
   exact cohAtP_newEpochCarry hP { R' with mem := R.mem } R' c3 rfl (kept _ _ _ _ _ _ hr hw hcar)
