@@ -675,6 +675,8 @@ fn apply_mfa_unwraps_and_does_nothing_else() {
     in_a_process_alone(
         "rt_calls::tests::apply_mfa_unwraps_and_does_nothing_else",
         |p| {
+            // Room for every argument list, so that no call collects.
+            call(p, beamrt_gc_alloc_thunk as *const (), [1 << 15, 0, 0]);
             let other = furnish(p);
             signals_waiting(p, other);
             let (erlang, apply) = (crate::atom!("erlang"), crate::atom!("apply"));
