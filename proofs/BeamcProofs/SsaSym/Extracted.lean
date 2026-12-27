@@ -2380,7 +2380,7 @@ theorem prim_defs_ok_map_arity {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args 
           have := Result.ok_injective h
           cases b1 <;> simp_all
         subst hne
-        refine ⟨(fun he => ?_), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
+        refine ⟨(fun _ he => ?_), (fun h' => by rcases h' with h' | h' <;> cases h')⟩
         unfold core.slice.Slice.is_empty at hb1
         simp only [Result.ok.injEq, decide_eq_false_iff_not] at hb1
         exact absurd (show args.length = 0 by simpa [Slice.length] using congrArg List.length he) hb1
