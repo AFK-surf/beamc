@@ -23,15 +23,24 @@ private theorem usize_succ {a b : Usize} (h : a + 1#usize = ok b) : b.val = a.va
   have := UScalar.add_equiv a 1#usize
   rw [h] at this; simp at this; omega
 
-/-- `t` is a `Val k` leaf of `ar` with `k` not in `seen0` (or `ar` overflowed). -/
-def FreshVal (seen0 : List Std.U32) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (t : Std.U32) : Prop :=
-  ar.overflow = true ∨ ∃ k, ar.nodes.val[t.val]? = some (.Val k) ∧ k ∉ seen0
+/-- `t` is a `Val k` leaf of `ar` with `k` not in `seen0`, or a new `Fresh` node (`t ≥ n0`), or `ar` overflowed. -/
+def FreshVal (seen0 : List Std.U32) (n0 : Nat) (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (t : Std.U32) : Prop :=
+  ar.overflow = true ∨ (∃ k, ar.nodes.val[t.val]? = some (.Val k) ∧ k ∉ seen0) ∨
+    ∃ j, ar.nodes.val[t.val]? = some (.Fresh j) ∧ n0 ≤ t.val
 
-theorem FreshVal.mono {seen0 : List Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {t : Std.U32} (g : Grows ar ar') (h : FreshVal seen0 ar t) : FreshVal seen0 ar' t := by
-  rcases h with h | ⟨k, hk, hn⟩
+theorem FreshVal.mono {seen0 : List Std.U32} {n0 : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {t : Std.U32} (g : Grows ar ar') (h : FreshVal seen0 n0 ar t) : FreshVal seen0 n0 ar' t := by
+  rcases h with h | ⟨k, hk, hn⟩ | ⟨j, hj, hge⟩
   · exact .inl (g.2 h)
-  · exact .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hk, hn⟩
+  · exact .inr (.inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hk, hn⟩)
+  · exact .inr (.inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hj, hge⟩)
+
+theorem FreshVal.le_mono {seen0 : List Std.U32} {n0 n1 : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {t : Std.U32} (hle : n0 ≤ n1) (h : FreshVal seen0 n1 ar t) : FreshVal seen0 n0 ar t := by
+  rcases h with h | h | ⟨j, hj, hge⟩
+  · exact .inl h
+  · exact .inr (.inl h)
+  · exact .inr (.inr ⟨j, hj, Nat.le_trans hle hge⟩)
 
 /-- `contains_u32` answering `false`: `x` is not in `xs`. -/
 theorem contains_u32_false {xs : Slice Std.U32} {x : Std.U32}
@@ -156,16 +165,16 @@ theorem start_named_mem {rd : Slice Bool} {out : alloc.vec.Vec Std.U32}
 set_option maxHeartbeats 2000000 in
 /-- **`pair_results`' loop**: each result it pushes is a fresh `Val` leaf (its `dst` was not in
 `seen`, which contains `seen0`). -/
-theorem pair_results_loop_fresh {seen0 : List Std.U32} {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+theorem pair_results_loop_fresh {seen0 : List Std.U32} {n0 : Nat} {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seen vs : alloc.vec.Vec Std.U32} {dup : Bool}
     {d : Std.Usize} {r}
     (h : certcheck_mach.path_check.pair_results_loop ar seen defs vs dup d = ok r)
-    (hs : ∀ u ∈ seen0, u ∈ seen.val) (hv : ∀ t ∈ vs.val, FreshVal seen0 ar t) :
-    Grows ar r.1 ∧ (∀ u ∈ seen0, u ∈ r.2.1.val) ∧ ∀ t ∈ r.2.2.1.val, FreshVal seen0 r.1 t := by
+    (hs : ∀ u ∈ seen0, u ∈ seen.val) (hv : ∀ t ∈ vs.val, FreshVal seen0 n0 ar t) :
+    Grows ar r.1 ∧ (∀ u ∈ seen0, u ∈ r.2.1.val) ∧ ∀ t ∈ r.2.2.1.val, FreshVal seen0 n0 r.1 t := by
   unfold certcheck_mach.path_check.pair_results_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _
-    (fun x => Grows ar x.1 ∧ (∀ u ∈ seen0, u ∈ x.2.1.val) ∧ ∀ t ∈ x.2.2.1.val, FreshVal seen0 x.1 t)
-    (fun y => Grows ar y.1 ∧ (∀ u ∈ seen0, u ∈ y.2.1.val) ∧ ∀ t ∈ y.2.2.1.val, FreshVal seen0 y.1 t)
+    (fun x => Grows ar x.1 ∧ (∀ u ∈ seen0, u ∈ x.2.1.val) ∧ ∀ t ∈ x.2.2.1.val, FreshVal seen0 n0 x.1 t)
+    (fun y => Grows ar y.1 ∧ (∀ u ∈ seen0, u ∈ y.2.1.val) ∧ ∀ t ∈ y.2.2.1.val, FreshVal seen0 n0 y.1 t)
     ?_ ?_ _ _ ⟨grows_refl ar, hs, hv⟩ h
   · rintro ⟨a, sn, v, dp, k⟩ x' ⟨hg, hsn, hvs⟩ step
     unfold certcheck_mach.path_check.pair_results_loop.body at step
@@ -204,7 +213,7 @@ theorem pair_results_loop_fresh {seen0 : List Std.U32} {defs : alloc.vec.Vec Bea
               subst ht
               rcases hnode with ho | hn
               · exact .inl ho
-              · exact .inr ⟨vi, hn, fun hm0 => hni (hsn vi hm0)⟩
+              · exact .inr (.inl ⟨vi, hn, fun hm0 => hni (hsn vi hm0)⟩)
     · simp at step
   · rintro ⟨a, sn, v, dp, k⟩ y hI step
     unfold certcheck_mach.path_check.pair_results_loop.body at step
@@ -230,7 +239,7 @@ theorem pair_results_fresh {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
     (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r)
     (hs : ∀ u ∈ seen0, u ∈ seen.val) :
     Grows ar r.2.1 ∧ (∀ u ∈ seen0, u ∈ r.2.2.val) ∧
-      ∀ vs, r.1 = core.result.Result.Ok (some vs) → ∀ t ∈ vs.val, FreshVal seen0 r.2.1 t := by
+      ∀ vs, r.1 = core.result.Result.Ok (some vs) → ∀ t ∈ vs.val, FreshVal seen0 ar.nodes.val.length r.2.1 t := by
   unfold certcheck_mach.path_check.pair_results at h
   peel_bind h as o
   rcases o with _ | ⟨b, k, left⟩
@@ -256,9 +265,51 @@ theorem pair_results_fresh {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
           subst hv
           simp [alloc.vec.Vec.new] at ht
         peel_bind h as defs
+        peel_bind h as b2
+        peel_bind h as ⟨ar0, vs0⟩ with hf
+        have g0 : Grows ar ar0 ∧ ∀ t ∈ vs0.val, FreshVal seen0 ar.nodes.val.length ar0 t := by
+          rw [ite_eq_iff] at hf
+          rcases hf with ⟨-, hf⟩ | ⟨-, hf⟩
+          · peel_bind hf as ⟨i, ar2⟩ with hfr
+            peel_bind hf as vs1 with hpush1
+            ok_inj hf
+            obtain ⟨rfl, rfl⟩ := hf
+            unfold ssa_sym.sym.Arena.impl.fresh at hfr
+            peel_bind hfr as i1
+            peel_bind hfr as i2
+            try dsimp only at hfr
+            split at hfr
+            · ok_inj hfr
+              obtain ⟨-, rfl⟩ := hfr
+              exact ⟨⟨List.prefix_refl _, fun _ => rfl⟩, fun _ _ => .inl rfl⟩
+            · peel_bind hfr as id with hid
+              peel_bind hfr as ns with hpush
+              ok_inj hfr
+              obtain ⟨rfl, rfl⟩ := hfr
+              have hnp : ns.val = ar.nodes.val ++ [.Fresh i1] := by
+                unfold alloc.vec.Vec.push at hpush; dsimp only at hpush
+                split at hpush
+                · rw [← Result.ok_injective hpush]; simp
+                · simp at hpush
+              have hvp : vs1.val = [id] := by
+                unfold alloc.vec.Vec.push at hpush1; dsimp only at hpush1
+                split at hpush1
+                · rw [← Result.ok_injective hpush1]; simp [alloc.vec.Vec.new]
+                · simp at hpush1
+              have eid : id.val = ar.nodes.val.length := by
+                have e := Result.ok_injective hid
+                rw [← e]
+                exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+              refine ⟨⟨⟨[.Fresh i1], hnp.symm⟩, fun ho => ho⟩, fun t ht => ?_⟩
+              rw [hvp, List.mem_singleton] at ht
+              subst ht
+              exact .inr (.inr ⟨i1, by rw [hnp, eid]; simp, by rw [eid]⟩)
+          · ok_inj hf
+            obtain ⟨rfl, rfl⟩ := hf
+            exact ⟨grows_refl ar, by intro t ht; simp [alloc.vec.Vec.new] at ht⟩
         peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
-        obtain ⟨g, hs1, hv1⟩ := pair_results_loop_fresh hl hs
-          (by intro t ht; simp [alloc.vec.Vec.new] at ht)
+        obtain ⟨g, hs1, hv1⟩ := pair_results_loop_fresh hl hs g0.2
+        have g := grows_tr g0.1 g
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -279,17 +330,18 @@ theorem paired_results_fresh {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {rd : Slice Bool} {out : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     (h : certcheck_mach.path_check.paired_results ar f pc px rd = ok (some out, ar')) :
     Grows ar ar' ∧ ∀ e ∈ out.val, ∀ t ∈ e.2.val, ar'.overflow = true ∨
-      ∃ k, ar'.nodes.val[t.val]? = some (.Val k) ∧ rd.val[k.val]? ≠ some true := by
+      (∃ k, ar'.nodes.val[t.val]? = some (.Val k) ∧ rd.val[k.val]? ≠ some true) ∨
+      ∃ j, ar'.nodes.val[t.val]? = some (.Fresh j) ∧ ar.nodes.val.length ≤ t.val := by
   unfold certcheck_mach.path_check.paired_results at h
   peel_bind h as seen0 with hsn
   peel_bind h as ⟨ar1, out1, ok1⟩ with hl
   have named := start_named_mem hsn
-  have inv : Grows ar ar1 ∧ ∀ e ∈ out1.val, ∀ t ∈ e.2.val, FreshVal seen0.val ar1 t := by
+  have inv : Grows ar ar1 ∧ ∀ e ∈ out1.val, ∀ t ∈ e.2.val, FreshVal seen0.val ar.nodes.val.length ar1 t := by
     unfold certcheck_mach.path_check.paired_results_loop at hl
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun x => Grows ar x.1 ∧ (∀ u ∈ seen0.val, u ∈ x.2.2.1.val) ∧
-        ∀ e ∈ x.2.1.val, ∀ t ∈ e.2.val, FreshVal seen0.val x.1 t)
-      (fun y => Grows ar y.1 ∧ ∀ e ∈ y.2.1.val, ∀ t ∈ e.2.val, FreshVal seen0.val y.1 t)
+        ∀ e ∈ x.2.1.val, ∀ t ∈ e.2.val, FreshVal seen0.val ar.nodes.val.length x.1 t)
+      (fun y => Grows ar y.1 ∧ ∀ e ∈ y.2.1.val, ∀ t ∈ e.2.val, FreshVal seen0.val ar.nodes.val.length y.1 t)
       ?_ ?_ _ _ ⟨grows_refl ar, fun u hu => hu, by intro e he; simp [alloc.vec.Vec.new] at he⟩ hl
     · rintro ⟨a, ou, sn, k1, i⟩ x' ⟨hg, hsn', hou⟩ step
       unfold certcheck_mach.path_check.paired_results_loop.body at step
@@ -321,7 +373,7 @@ theorem paired_results_fresh {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
               · exact (hou e he t ht).mono g1
               · simp only [List.mem_singleton] at he
                 subst he
-                exact hv1 vs rfl t ht
+                exact (hv1 vs rfl t ht).le_mono hg.1.length_le
           · ok_inj hm
             obtain ⟨rfl, rfl, rfl, rfl⟩ := hm
             exact ⟨grows_tr hg g1, hs1, fun e he t ht => (hou e he t ht).mono g1⟩
@@ -349,9 +401,10 @@ theorem paired_results_fresh {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     simp only [Option.some.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     refine ⟨inv.1, fun e he t ht => ?_⟩
-    rcases inv.2 e he t ht with ho | ⟨k, hk, hn⟩
+    rcases inv.2 e he t ht with ho | ⟨k, hk, hn⟩ | ⟨j, hj, hge⟩
     · exact .inl ho
-    · exact .inr ⟨k, hk, fun hr => hn (named k hr)⟩
+    · exact .inr (.inl ⟨k, hk, fun hr => hn (named k hr)⟩)
+    · exact .inr (.inr ⟨j, hj, hge⟩)
   · ok_inj h; simp at h
 
 /-! ## Paired results are distinct (RES-NODUP, BAR-RES-NEW `resOne`)
@@ -363,7 +416,8 @@ are distinct (without overflow). -/
 /-- The distinctness invariant of `pair_results`' loop. -/
 def NInv (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (seen vs : List Std.U32) : Prop :=
   ar.overflow = false → vs.Nodup ∧
-    ∀ t ∈ vs, ∃ k, ar.nodes.val[t.val]? = some (.Val k) ∧ k ∈ seen
+    ∀ t ∈ vs, (∃ j, ar.nodes.val[t.val]? = some (.Fresh j)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Val k) ∧ k ∈ seen
 
 set_option maxHeartbeats 2000000 in
 theorem pair_results_loop_nodup {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
@@ -412,12 +466,14 @@ theorem pair_results_loop_nodup {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
           rcases hnode with hh | hn
           · rw [hh] at ho2; cases ho2
           have hnotin : i1 ∉ v.val := fun hin => by
-            obtain ⟨k0, hk0, hks⟩ := hm i1 hin
-            have := BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hk0
-            rw [hn] at this
-            simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at this
-            subst this
-            exact hni hks
+            rcases hm i1 hin with ⟨j0, hj0⟩ | ⟨k0, hk0, hks⟩
+            · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hj0
+              rw [hn] at this; cases this
+            · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hk0
+              rw [hn] at this
+              simp only [Option.some.injEq, BeamcCore.Opt.ssa_sym.sym.Node.Val.injEq] at this
+              subst this
+              exact hni hks
           rw [BeamcProofs.Ssa.push_ok _ _ _ hvs2, BeamcProofs.Ssa.push_ok _ _ _ hsn2]
           refine ⟨List.nodup_append.mpr ⟨nd, List.nodup_singleton _, ?_⟩, fun t ht => ?_⟩
           · intro x hx y hy
@@ -426,12 +482,13 @@ theorem pair_results_loop_nodup {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
             intro e
             exact hnotin (e ▸ hx)
           · rcases List.mem_append.mp ht with ht | ht
-            · obtain ⟨k0, hk0, hks⟩ := hm t ht
-              exact ⟨k0, BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hk0,
-                List.mem_append_left _ hks⟩
+            · rcases hm t ht with ⟨j0, hj0⟩ | ⟨k0, hk0, hks⟩
+              · exact .inl ⟨j0, BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hj0⟩
+              · exact .inr ⟨k0, BeamcProofs.CertCheck.AddSound.prefix_getElem? gi.1 hk0,
+                  List.mem_append_left _ hks⟩
             · simp only [List.mem_singleton] at ht
               subst ht
-              exact ⟨vi, hn, List.mem_append_right _ (List.mem_singleton_self _)⟩
+              exact .inr ⟨vi, hn, List.mem_append_right _ (List.mem_singleton_self _)⟩
     · simp at step
   · rintro ⟨a, sn, v, dp, k⟩ y hI step
     unfold certcheck_mach.path_check.pair_results_loop.body at step
@@ -478,9 +535,46 @@ theorem pair_results_nodup {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore
           subst hv
           simp [alloc.vec.Vec.new]
         peel_bind h as defs
+        peel_bind h as b2
+        peel_bind h as ⟨ar0, vs0⟩ with hf
+        have h0 : NInv ar0 seen.val vs0.val := by
+          rw [ite_eq_iff] at hf
+          rcases hf with ⟨-, hf⟩ | ⟨-, hf⟩
+          · peel_bind hf as ⟨i, ar2⟩ with hfr
+            peel_bind hf as vs1 with hpush1
+            ok_inj hf
+            obtain ⟨rfl, rfl⟩ := hf
+            intro ho0
+            unfold ssa_sym.sym.Arena.impl.fresh at hfr
+            peel_bind hfr as i1
+            peel_bind hfr as i2
+            try dsimp only at hfr
+            split at hfr
+            · ok_inj hfr; obtain ⟨-, rfl⟩ := hfr; cases ho0
+            · peel_bind hfr as id with hid
+              peel_bind hfr as ns with hpush
+              ok_inj hfr; obtain ⟨rfl, rfl⟩ := hfr
+              have hnp : ns.val = ar.nodes.val ++ [.Fresh i1] := by
+                unfold alloc.vec.Vec.push at hpush; dsimp only at hpush
+                split at hpush
+                · rw [← Result.ok_injective hpush]; simp
+                · simp at hpush
+              have hvp : vs1.val = [id] := by
+                unfold alloc.vec.Vec.push at hpush1; dsimp only at hpush1
+                split at hpush1
+                · rw [← Result.ok_injective hpush1]; simp [alloc.vec.Vec.new]
+                · simp at hpush1
+              have eid : id.val = ar.nodes.val.length := by
+                have e := Result.ok_injective hid
+                rw [← e]
+                exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+              refine ⟨by rw [hvp]; exact List.nodup_singleton _, fun t ht => ?_⟩
+              rw [hvp, List.mem_singleton] at ht; subst ht
+              exact .inl ⟨i1, by rw [hnp, eid]; simp⟩
+          · ok_inj hf; obtain ⟨rfl, rfl⟩ := hf
+            exact fun _ => ⟨by simp [alloc.vec.Vec.new], by intro t ht; simp [alloc.vec.Vec.new] at ht⟩
         peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
-        have N := pair_results_loop_nodup hl (fun _ => ⟨by simp [alloc.vec.Vec.new],
-          by intro t ht; simp [alloc.vec.Vec.new] at ht⟩)
+        have N := pair_results_loop_nodup hl h0
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
