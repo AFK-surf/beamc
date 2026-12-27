@@ -896,8 +896,8 @@ mod certified_build_tests {
     }
 
     /// The narrow build accepts `call_ext`, `call_ext_last` and `swap` of y registers. Where the import
-    /// is neither a function of the program nor a BIF the lift is a fallback `apply`: accepted of a
-    /// `call_ext_last` (a tail call), refused of a `call_ext` (`refused_instr`).
+    /// is neither a function of the program nor a BIF the lift is a fallback `apply`: accepted of
+    /// both `call_ext` (`CallApply`) and `call_ext_last` (`TailCallApply`).
     #[test]
     fn certified_build_admits_remote_calls_and_swap() {
         use beam::opcodes::{OP_CALL_EXT, OP_CALL_EXT_LAST, OP_SWAP};
@@ -931,13 +931,7 @@ mod certified_build_tests {
             m.code[call].args[1] = beam::BeamArg::Unsigned((m.imports.len() - 1) as u64);
             let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
             assert_eq!((applies(&core_ssa), tail_applies(&core_ssa)), counts);
-            let checked = ssa::program::check_narrow(&prog, &core_ssa, true);
-            if op == OP_CALL_EXT_LAST {
-                checked.expect("narrow");
-            } else {
-                let refused = checked.unwrap_err();
-                assert!(refused.message.starts_with("fallback apply"), "{refused:?}");
-            }
+            ssa::program::check_narrow(&prog, &core_ssa, true).expect("narrow");
         }
     }
 

@@ -220,6 +220,58 @@ theorem emit_ifEnd {operands : beam.BeamInstr → Prop} : EmitOk ⟨73, operands
   have step := lift_ifEnd_f0 s input _ idx good noHandler _ raiseRun
   forward_state <;> exact step
 
+/-! ## `apply` (112, `lift_apply_or_make_fun`) -/
+
+/-- `apply` reads its arguments, the module and the function, emits `CallApply` with no exception
+edge when no handler is open, clobbers X and stores the result in `x0`. -/
+theorem lift_apply_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) (noHandler : s.hstack.val = []) :
+    Post (FnLift.lift_apply_or_make_fun s input a 112#u16 idx)
+      (fun out => Lifted direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_apply_or_make_fun at run
+  reduce_at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨r, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  try_ok r vals else (Steps.refl good).lifted
+  obtain ⟨r1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  try_ok r1 modV else (Steps.refl good).lifted
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨r2, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  try_ok r2 funV else (Steps.refl good).lifted
+  rw [exc_edge_empty s input idx noHandler, bind_ok] at run
+  obtain ⟨cf3, cf3Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf3Run
+  obtain rfl := Result.ok_injective cf3Run
+  reduce_at run
+  obtain ⟨⟨d, s2⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have first := new_val_steps s _ good _ valRun
+  obtain ⟨s3, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have steps := first.trans (emit_f0 s2 _ (by trivial) first.1 _ emitRun)
+  obtain ⟨s4, clobRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨clobShape, _⟩ := LiftFrame.clobber_x_fields clobRun
+  obtain ⟨⟨_, back⟩, slot, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ slot
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  refine ⟨?_, ?_, .inr (.inl ?_)⟩
+  · rw [clobShape]
+    exact steps.1
+  · rw [clobShape]
+    exact steps.2.1
+  · rw [clobShape]
+    exact steps.2.2
+
+theorem emit_apply {operands : beam.BeamInstr → Prop} : EmitOk ⟨112, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 112#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, applyRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_apply_f0 s input _ idx good noHandler _ applyRun
+  forward_state <;> exact step
+
 /-! ## `apply_last` (113, `lift_apply_or_make_fun`) -/
 
 /-- `apply_last` reads its arguments, the module and the function and closes the open row with
@@ -271,7 +323,7 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl
   iterate 15 exact emit_typeTest (by simp [typeTestOps])
   · rw [show (58#u16 : U16).val = 58 by simp]; exact emit_testArity
   · rw [show (159#u16 : U16).val = 159 by simp]; exact emit_isTaggedTuple
@@ -304,6 +356,7 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
     refine emit_selectArity.mono fun ins shape => selectShape.any (subject := Frontend.IsReg) ?_
     simpa [wideShape, bifOpcodes, selectWideShape] using shape
   · exact emit_typeTest (by simp [typeTestOps])
+  · rw [show (112#u16 : U16).val = 112 by simp]; exact emit_apply
   · rw [show (113#u16 : U16).val = 113 by simp]; exact emit_applyLast
 
 /-- One accepted instruction keeps the rows good and the frame. A raise may be in any

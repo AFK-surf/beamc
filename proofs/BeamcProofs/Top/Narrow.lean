@@ -5,12 +5,11 @@ fail-closed, a program with
 * an instruction outside the allowlist
   (`CERTIFIED_OPCODES` ⊆ the admission table, `BeamcProofs.Sim.BeamToSsa.LiftAdmit.certified_sub_admitted`,
   or an opcode of `data_opcode` (`move`, data, closures, tests, switches, BIFs, remote calls, `swap`), with `data_narrow`'s operand shape);
-* an `apply` that returns to its caller in the lifted program (`CallApply`; a tail `apply` is kept);
 * a caught `send` (`CallBif erlang:'!'/2` with an exception edge, `RECV-SEND-CAUGHT`).
 
 This file proves what an accepted run gives: every instruction of every compiled module is
 admitted or an instruction of `data_opcode` of its shape (`LiftAdmit.Certified`, `CompileSpec.f0Instr`), and the lifted program has
-no `CallApply` and no caught `send` (`CompileSpec.kept`).
+no caught `send` (`CompileSpec.kept`).
 -/
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Sim.BeamToSsa.LiftFuncRows
@@ -579,7 +578,7 @@ private theorem ite_true {p : Prop} [Decidable p] {a b : Result Bool} (h : (if p
 private theorem data_opcode_total (op : U16) : ∃ b, ssa.program.data_opcode op = ok b := by
   unfold ssa.program.data_opcode
   rw [bif_opcode_eq, bind_ok]
-  iterate 24 refine ite_total ⟨_, rfl⟩ ?_
+  iterate 25 refine ite_total ⟨_, rfl⟩ ?_
   exact ⟨_, rfl⟩
 
 /-- `data_opcode` holds of the opcodes of `LiftAdmit.wideOps`. -/
@@ -590,7 +589,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
     simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false]
     omega
   have values : op.val = 7 ∨ op.val = 8 ∨ op.val = 169 ∨ (39 ≤ op.val ∧ op.val ≤ 53) ∨ (55 ≤ op.val ∧ op.val ≤ 60) ∨ op.val = 64 ∨ op.val = 65 ∨ op.val = 66 ∨
-      op.val = 69 ∨ op.val = 72 ∨ op.val = 73 ∨ op.val = 74 ∨ op.val = 77 ∨ op.val = 113 ∨ op.val = 114 ∨ op.val = 129 ∨
+      op.val = 69 ∨ op.val = 72 ∨ op.val = 73 ∨ op.val = 74 ∨ op.val = 77 ∨ op.val = 112 ∨ op.val = 113 ∨ op.val = 114 ∨ op.val = 129 ∨
       op.val = 136 ∨ op.val = 156 ∨ op.val = 159 ∨ op.val = 162 ∨ op.val = 163 ∨ op.val = 164 ∨ op.val = 171 ∨ op.val = 180 := by
     unfold ssa.program.data_opcode at h
     rw [bif_opcode_eq, bind_ok] at h
@@ -607,7 +606,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
         clear h
         simp only [decide_eq_true_eq] at e
         scalar_tac
-    iterate 19
+    iterate 20
       rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
       · subst c
         decide
