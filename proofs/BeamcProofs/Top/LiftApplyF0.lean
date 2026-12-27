@@ -15,8 +15,8 @@ call goes). This file fills the cursor at an F0 placement:
 * the call reads its arguments inside the X bank (given by the call family, `CALL-ARITY-BELOW`).
 
 The site takes `APPLY-CALLEE-AGREE` at the program's reachable states (`LiftF0Sites.ApplyCallees`).
-The narrow build gives it vacuously (no `callApply` row, `F0NoApply`); the switch that admits `apply`
-gives it from `ApplyCalleeF0` (owner V5, proved by `LiftApplyCalleeF0.applyCalleeF0`). The
+A program with no `callApply` row (`F0NoApply`) has it vacuously; any other has it
+from `ApplyCalleeF0` (owner V5, proved by `LiftApplyCalleeF0.applyCalleeF0`). The
 observation does not see the target's `evApply` (`eraseInternalEvents`), so a fallback needs none
 of the former `FallbackFree` premise, now replaced by `eraseInternalEvents`. -/
 
@@ -30,15 +30,11 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open private new_value_id from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
-/-- **`APPLY-CALLEE-AGREE` on F0 (owner V5; `LiftMixed.ApplyCallee`)**, for the switch that admits
-`apply`: every reachable state of an F0 program satisfies `LiftF0Sites.ApplyCallees`. Proved by
+/-- **`APPLY-CALLEE-AGREE` on F0 (owner V5; `LiftMixed.ApplyCallee`)**: every reachable state of an F0 program satisfies `LiftF0Sites.ApplyCallees`. Proved by
 `LiftApplyCalleeF0.applyCalleeF0` from the placed inputs (`ClosureTablesF0`: the closure tables and
-the export classes; `ExportEntryF0`), as the closure calls' `closure_callee`. The narrow build does
-not need it (`LiftF0Sites.applyCallees_of_noApply`). Its premise `F0TailBif` includes `noTailApply`
-and `check_narrow`'s refusal of `Apply`, so today no program meets both it and a `callApply` row: the
-switch PR that admits `apply` restates `F0TailBif` without them and gives `ClosureTablesF0`,
-`ExportEntryF0` and `localEntry_of_tables` under the restated premise (`LIFTHOP_OPEN`'s
-APPLY-CALLEE-AGREE note). -/
+the export classes; `ExportEntryF0`), as the closure calls' `closure_callee`. Its premise `F0TailBif`
+includes `noTailApply`, so no program meets both it and a tail `callApply` row. The certified build's
+hop, which takes a tail `apply`, is `LiftHopGeneral.liftHop_of_shape`; it does not use this one. -/
 def ApplyCalleeF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (entry : State World),
