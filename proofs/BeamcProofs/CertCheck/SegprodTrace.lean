@@ -913,7 +913,6 @@ theorem restored_check_window {ops : Slice beamc_core.mach.MachOp} {cret : U8} {
   have hiv := BeamcProofs.Ssa.add1_ok _ _ hi
   dsimp only at h
   obtain ⟨⟨i2, r⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
-  dsimp only at h
   have start : (i2.val = k.val + 1 ∧ r = cret) ∨ (i2.val = k.val + 2 ∧ ops.val[k.val + 1]? = some (.MovRR r cret)) := by
     split at h2
     swap
