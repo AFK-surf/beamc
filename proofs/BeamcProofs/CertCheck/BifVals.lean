@@ -816,24 +816,28 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
                     (fun r => k0.val <+: r.val)
                     (fun ⟨a, idx⟩ ⟨a', idx'⟩ hp hb => by
                       unfold encode.prim_key_loop.body at hb
-                      split at hb
-                      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                      by_cases hlt : idx < p1.len
+                      · simp only [hlt, ite_true] at hb
+                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         obtain ⟨a1, ha1, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         cases Result.ok_injective hb
                         have := BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha1
                         exact hp.trans (by rw [this]; exact List.prefix_append _ _)
-                      · simp at hb)
+                      · simp only [hlt, ite_false] at hb
+                        cases Result.ok_injective hb)
                     (fun ⟨a, idx⟩ r hp hb => by
                       unfold encode.prim_key_loop.body at hb
-                      split at hb
-                      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                      by_cases hlt : idx < p1.len
+                      · simp only [hlt, ite_true] at hb
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
                         obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        simp at hb
-                      · cases Result.ok_injective hb
+                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+                        cases Result.ok_injective hb
+                      · simp only [hlt, ite_false] at hb
+                        cases Result.ok_injective hb
                         exact hp)
                     (k0, 0#usize) k2 (List.prefix_refl _) hlp
                 have h0 : k0.val[0]? = some 11#u64 := by simp [hk0']
