@@ -2290,9 +2290,10 @@ theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args : Sli
         have e : Slice.len dsts = i3 := of_decide_eq_true (Result.ok_injective h)
         have hge' : 2 ≤ (Slice.len args).val := hge
         have hsub : i3.val = (Slice.len args).val - 1 := by
-          obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
-            (UScalar.sub_spec (x := Slice.len args) (y := 1#usize) (by scalar_tac))
-          rw [Result.ok_injective (hi3.symm.trans hz)]
+          have sp := UScalar.sub_spec (x := Slice.len args) (y := 1#usize) (by scalar_tac)
+          obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp sp
+          have eq : z = i3 := Result.ok_injective (hz.symm.trans hi3)
+          subst eq
           exact hzv
         have ha : (Slice.len args).val = args.val.length := by simp [Slice.length]
         have hd : (Slice.len dsts).val = dsts.val.length := by simp [Slice.length]
@@ -2420,12 +2421,10 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
       | _ =>
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
         simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
-        dsimp only
         rfl
   all_goals
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
     simp only [Std.bind_ok]
-    dsimp only
     rfl
 
 /-- `path_check::instr_sym` at a `Prim` with no failure edge: an admitted primitive is an effect that names none of its
@@ -2442,8 +2441,11 @@ theorem wrap_ext_prim {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args :
   simp only [Std.bind_ok] at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases b with
-  | false => exact .inr h
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    exact .inr h
   | true =>
+    simp only [↓reduceIte] at h
     obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact .inl ⟨hb, rfl, v, hv, rfl⟩
@@ -2462,8 +2464,11 @@ theorem wrap_ext_map_get_some {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   simp only [Std.bind_ok] at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases b with
-  | false => exact .inr h
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    exact .inr h
   | true =>
+    simp only [↓reduceIte] at h
     obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact .inl ⟨hb, rfl, v, hv, rfl⟩
@@ -4569,6 +4574,56 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
       · exact sound_unsupported runtime p s rr.2
     case GetException => exact absurd rfl (np.2 dsts pargs fl)
     case ReRaise => exact absurd rfl (np.1 dsts pargs fl)
+    case HasMapFields =>
+      simp only [recipe] at rr
+      cases fl with
+      | some _ => simp at rr; exact sound_unsupported runtime p s rr.2
+      | none =>
+        by_cases hlen : dsts.val.length = 1
+        · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
+          obtain ⟨rfl, rfl⟩ := rr
+          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands] at lowered
+          subst lowered
+          exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+        · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
+    case MapGetElements =>
+      simp only [recipe] at rr
+      by_cases hlen : 2 ≤ pargs.val.length ∧ dsts.val.length = pargs.val.length - 1
+      · simp only [hlen, decide_true, ↓reduceIte] at rr
+        cases fl with
+        | some e =>
+          obtain ⟨rfl, rfl⟩ := rr
+          unfold InstrSound; trivial
+        | none =>
+          obtain ⟨rfl, rfl⟩ := rr
+          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands] at lowered
+          subst lowered
+          exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+      · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
+    case MapPutAssoc =>
+      simp only [recipe] at rr
+      cases fl with
+      | some _ => simp at rr; exact sound_unsupported runtime p s rr.2
+      | none =>
+        by_cases hlen : dsts.val.length = 1
+        · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
+          obtain ⟨rfl, rfl⟩ := rr
+          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands] at lowered
+          subst lowered
+          exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+        · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
+    case MapPutExact =>
+      simp only [recipe] at rr
+      cases fl with
+      | some _ => simp at rr; exact sound_unsupported runtime p s rr.2
+      | none =>
+        by_cases hlen : dsts.val.length = 1
+        · simp only [Option.isNone_none, hlen, decide_true, Bool.and_self, ↓reduceIte] at rr
+          obtain ⟨rfl, rfl⟩ := rr
+          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands] at lowered
+          subst lowered
+          exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+        · simp [hlen] at rr; exact sound_unsupported runtime p s rr.2
     all_goals first
       | (
           simp only [recipe, extRecipe, baseRecipe] at rr
