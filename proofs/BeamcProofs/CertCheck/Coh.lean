@@ -112,7 +112,8 @@ theorem Coh.back {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {a b : Ar
       refine ⟨by rw [← em, ← ef]; exact hlen, fun M hM j hj hjf => ?_⟩
       have hb := hf M (by rw [ee]; exact hM)
       simp only [em, ef] at hb
-      exact hb j hj hjf⟩
+      exact hb j hj hjf,
+    by rw [← hs.2.2.2.2.1]; exact h.hm.view⟩
   noOvf := by
     cases ho : a.1.overflow
     · rfl

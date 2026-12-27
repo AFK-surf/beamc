@@ -46,7 +46,7 @@ def OnTail (P : WProg World) (s : MachEv.State World) : Prop :=
 /-- **At an op of a propagation code** (`CutUnwind.unwW`), its `Ret` too. -/
 def OnProp (P : WProg World) (s : MachEv.State World) : Prop :=
   ∃ ops pcs j, ∃ (hj : j < pcs.length), P.prog.funcs[s.func]? = some ops ∧
-    BeamcProofs.RouteB.Checker.CutUnwind.PropCode P.arch P.prog s.func ops pcs ∧ s.m.pc = pcs[j]
+    BeamcProofs.RouteB.Checker.CutUnwind.RunCode P.arch P.prog s.func ops pcs ∧ s.m.pc = pcs[j]
 
 /-- **Where the run is at position `j`.** -/
 def Pos (P : WProg World) (st : Nat → MachEv.State World) (j : Nat) : Prop :=
@@ -174,6 +174,9 @@ theorem noCall_of_prop {s : MachEv.State World} (h : OnProp P s) :
   rcases Nat.lt_or_ge (j + 1) pcs.length with h | h
   · have hs := steps j h
     generalize pcs[j + 1] = q at hs
+    rcases hs with hs | ⟨op, ho, hw, -⟩
+    swap
+    · exact key op ho (by rintro _ _ rfl; cases hw) (by rintro _ rfl; cases hw) (by rintro _ _ rfl; cases hw)
     cases hs <;> (rename_i ho _; first | exact key _ ho (by simp) (by simp) (by simp) | skip) <;>
       exact key _ (by assumption) (by simp) (by simp) (by simp)
   · have e : pcs[j] = last := by

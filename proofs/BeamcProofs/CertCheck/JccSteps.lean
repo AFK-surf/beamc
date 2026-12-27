@@ -612,7 +612,15 @@ theorem call_shape {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U3
     (ho : c.op = .Jcc cond l) : JccShape c.pB c.pA mf c.sp l c.r := by
   have h := c.eq
   rw [ho] at h
-  exact jcc_shape (one_op_jcc_na c.noArith h).1
+  rcases one_op_jcc_split h with ⟨hp, -, -, -, -, -, -, -, hr⟩ | ⟨h, -, -⟩
+  · -- a folded arithmetic check pushes nothing
+    rw [hp]
+    refine .inl ⟨(Adds.refl _).noEnd (by simp), past_check_noStep hr, fun ⟨sb, hs⟩ => ?_,
+      fun _ => ⟨_, (Adds.refl _).eqk, .inl rfl⟩⟩
+    rcases past_check_cases hr with ⟨hb, -⟩ | ⟨-, he⟩
+    · cases noStub_of_prop hb hs
+    · exact ⟨_, (Adds.refl _).eqk, .inr ⟨⟨_, he⟩, .inl rfl⟩⟩
+  · exact jcc_shape h
 
 /-- **An `End` a `Jcc` call pushed is its cut edge**: the call returned `Done`, the edge is its last
 step and its one end, it leads to the cut at the branch's label (or a cold stub's `back`), and the step

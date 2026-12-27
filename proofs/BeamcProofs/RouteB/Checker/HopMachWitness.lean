@@ -463,7 +463,7 @@ def P (runtime : Runtime World) : WProg World where
   ulens := []
   unw := fun _ _ _ _ => False
   cm := fun _ _ _ _ _ _ _ => none
-  ma := fun _ _ _ _ _ _ => none
+  ma := fun _ _ _ _ _ => .none
   pw := fun _ _ _ _ _ _ => none
   W := fun _ => W
 

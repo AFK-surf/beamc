@@ -111,7 +111,7 @@ theorem term_cmp_path_sound {A : WArena} {E : WEnv} {ρ : Nat → BitVec 64}
     (he : e < termCmpEpochs) (hw : n < termCmpWrites) (hM : E.cmpMem e n = some M)
     {names : List String} {op : FullSsa.ExtCmp} {va vb : FullVal} {bo : Bool}
     (row : BifCmpResult names (decide (x ≠ 0)) va vb
-      (E.termCmpWord E.view (BitVec.ofNat 64 x) M (ρ (u a)) (ρ (u b))))
+      (E.termCmpWord (E.memAt.view e) (BitVec.ofNat 64 x) M (ρ (u a)) (ρ (u b))))
     (hex : cmpExact op = decide (x ≠ 0)) (hr : FullSsa.ExtCmp.result names va vb op = some bo) :
     bo = termCmpDecision op (ρ i) := by
   rw [tv.slot hn hk hx he hw hM]

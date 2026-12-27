@@ -43,7 +43,7 @@ theorem cloneOp' (op : beamc_core.mach.MachOp) : mach.MachOp.Insts.CoreCloneClon
 
 variable (mf : BeamcCore.Mach.mach.PhysMachFunction) (sigs : Slice (U32 × U32)) (atoms : Slice String)
 
-/-- **One successful `one_op` call** on op `pos` of `mf`, which has no arithmetic call (`NoArith`): the producer
+/-- **One successful `one_op` call** on op `pos` of `mf`: the producer
 state, arena, offset and walk bookkeeping before (`B`) and after (`A`). -/
 structure Call where
   pB : mach_verify.segprod.Prod
@@ -64,7 +64,6 @@ structure Call where
   first' : U32
   prev' : U32
   sub' : alloc.vec.Vec mach_verify.segprod.Task
-  noArith : NoArith mf
   atOp : mf.ops.val[pos.val]? = some op
   eq : mach_verify.segprod.one_op pB mf sigs atoms arB op pos sp start onPath first prev sub =
     ok (r, pA, arA, sp', onPath', first', prev', sub')
@@ -125,7 +124,7 @@ theorem Orig.ext {p p' : mach_verify.segprod.Prod} {ar ar' : XA}
 /-! ### The walk -/
 
 /-- **One walk iteration keeps the origins**, extends the producer and grows the arena. -/
-theorem walk_body_orig (na : NoArith mf) {start : Usize} {p : mach_verify.segprod.Prod} {ar : XA}
+theorem walk_body_orig {start : Usize} {p : mach_verify.segprod.Prod} {ar : XA}
     {sub : alloc.vec.Vec mach_verify.segprod.Task} {pos : Usize} {sp : I64}
     {onPath : alloc.vec.Vec U32} {first prev : U32} {going : Bool} {err : U16}
     {x' : mach_verify.segprod.Prod × XA × alloc.vec.Vec mach_verify.segprod.Task × Usize × I64 ×
@@ -158,7 +157,7 @@ theorem walk_body_orig (na : NoArith mf) {start : Usize} {p : mach_verify.segpro
       have atOp : mf.ops.val[pos.val]? = some mo := by
         rw [hmov]; exact List.getElem?_eq_getElem hlt
       let c : Call mf sigs atoms := ⟨p, ar, mo, pos, sp, start, onPath, first, prev, sub,
-        r, p1, ar1, sp1, on1, f1, pv1, sub1, na, atOp, hc⟩
+        r, p1, ar1, sp1, on1, f1, pv1, sub1, atOp, hc⟩
       have oc : Orig mf sigs atoms p1.steps.val ar1 := orig_call mf sigs atoms c o
       have e1 : Ext p p1 := one_op_ext hc
       have g1 : Grows ar ar1 := one_op_grows hc
@@ -259,7 +258,7 @@ theorem walk_body_done {start : Usize} {p : mach_verify.segprod.Prod} {ar : XA}
     exact e.symm
 
 /-- **The walk keeps the origins.** -/
-theorem walk_loop_orig (na : NoArith mf) {p : mach_verify.segprod.Prod} {ar : XA}
+theorem walk_loop_orig {p : mach_verify.segprod.Prod} {ar : XA}
     {sub : alloc.vec.Vec mach_verify.segprod.Task} {pos : Usize} {sp : I64} {start : Usize}
     {onPath : alloc.vec.Vec U32} {first prev : U32} {going : Bool} {err : U16}
     {y : mach_verify.segprod.Prod × XA × alloc.vec.Vec mach_verify.segprod.Task × U32 × U16}
@@ -277,7 +276,7 @@ theorem walk_loop_orig (na : NoArith mf) {p : mach_verify.segprod.Prod} {ar : XA
     ?_ ?_ _ y ⟨o, Ext.refl _, Grows.refl _⟩ h
   · intro x x' hx hb
     obtain ⟨ox, ex, gx⟩ := hx
-    obtain ⟨o', e', g'⟩ := walk_body_orig mf sigs atoms na hb ox
+    obtain ⟨o', e', g'⟩ := walk_body_orig mf sigs atoms hb ox
     exact ⟨o', ex.trans e', gx.trans g'⟩
   · intro x y hx hb
     have e := walk_body_done mf sigs atoms hb
@@ -285,7 +284,7 @@ theorem walk_loop_orig (na : NoArith mf) {p : mach_verify.segprod.Prod} {ar : XA
     exact hx
 
 /-- **`walk`** keeps the origins. -/
-theorem walk_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {t : mach_verify.segprod.Task}
+theorem walk_orig {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {t : mach_verify.segprod.Task}
     {sub sub' : alloc.vec.Vec mach_verify.segprod.Task} {r : core.result.Result U32 U16}
     (h : mach_verify.segprod.walk p mf sigs atoms ar t sub = ok (r, p', ar', sub'))
     (o : Orig mf sigs atoms p.steps.val ar) :
@@ -293,7 +292,7 @@ theorem walk_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar' : 
   unfold mach_verify.segprod.walk at h
   rw [bind_eq_ok] at h
   obtain ⟨y, hy, h1⟩ := h
-  obtain ⟨oy, ey, gy⟩ := walk_loop_orig mf sigs atoms na hy o
+  obtain ⟨oy, ey, gy⟩ := walk_loop_orig mf sigs atoms hy o
   simp only [uncurry_eq] at h1
   split at h1
   · have e := Result.ok_injective h1
@@ -314,7 +313,7 @@ theorem set_arm_orig {p p' : mach_verify.segprod.Prod} {ar : XA} {b : U32} {then
     have := (List.getElem?_eq_some_iff.mp ha).1; omega), ⟨m, r, .same e⟩⟩
 
 /-- The task stack reload keeps no producer state: it only moves tasks. -/
-theorem run_tasks_loop0_body_orig (na : NoArith mf)
+theorem run_tasks_loop0_body_orig
     {p : mach_verify.segprod.Prod} {ar : XA} {stack : alloc.vec.Vec mach_verify.segprod.Task}
     {top : Usize} {root : U32} {err : U16}
     {x' : mach_verify.segprod.Prod × XA × alloc.vec.Vec mach_verify.segprod.Task × Usize × U32 × U16}
@@ -334,7 +333,7 @@ theorem run_tasks_loop0_body_orig (na : NoArith mf)
       rw [bind_eq_ok] at h3
       obtain ⟨⟨r, p1, ar1, sub⟩, hw, h4⟩ := h3
       simp only [uncurry_eq] at h4
-      obtain ⟨o1, e1, g1⟩ := walk_orig mf sigs atoms na hw o
+      obtain ⟨o1, e1, g1⟩ := walk_orig mf sigs atoms hw o
       cases r with
       | Ok first =>
         simp only at h4
@@ -387,7 +386,7 @@ theorem run_tasks_loop0_body_done
     exact e.symm
 
 /-- **`run_tasks`** keeps the origins. -/
-theorem run_tasks_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {start : Usize} {sp : I64}
+theorem run_tasks_orig {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {start : Usize} {sp : I64}
     {r : core.result.Result U32 U16}
     (h : mach_verify.segprod.run_tasks p mf sigs atoms ar start sp = ok (r, p', ar'))
     (o : Orig mf sigs atoms p.steps.val ar) :
@@ -407,7 +406,7 @@ theorem run_tasks_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar a
       ?_ ?_ _ y ⟨o, Ext.refl _, Grows.refl _⟩ hy
     · intro x x' hx hb
       obtain ⟨ox, ex, gx⟩ := hx
-      obtain ⟨o', e', g'⟩ := run_tasks_loop0_body_orig mf sigs atoms na hb ox
+      obtain ⟨o', e', g'⟩ := run_tasks_loop0_body_orig mf sigs atoms hb ox
       exact ⟨o', ex.trans e', gx.trans g'⟩
     · intro x y hx hb
       have e := run_tasks_loop0_body_done mf sigs atoms hb
@@ -466,7 +465,7 @@ theorem step_clone (s : SymStep) : opt_verify.seg.SymStep.Insts.CoreCloneClone.c
 /-! ### Segments and the whole producer -/
 
 /-- **`seg_at`** returns a segment whose steps all have origins (against the arena it leaves). -/
-theorem seg_at_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {start : Usize} {sp : I64}
+theorem seg_at_orig {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {start : Usize} {sp : I64}
     {seg : opt_verify.seg.Segment} {exc : alloc.vec.Vec U32}
     (h : mach_verify.segprod.seg_at p mf sigs atoms ar start sp = ok (.Ok (seg, exc), p', ar')) :
     Orig mf sigs atoms seg.steps.val ar' ∧ Grows ar ar' := by
@@ -474,7 +473,7 @@ theorem seg_at_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar' 
   rw [bind_eq_ok] at h
   obtain ⟨⟨r, p1, ar1⟩, hr, h1⟩ := h
   simp only [uncurry_eq] at h1
-  obtain ⟨o1, -, g1⟩ := run_tasks_orig mf sigs atoms na hr (orig_nil mf sigs atoms ar)
+  obtain ⟨o1, -, g1⟩ := run_tasks_orig mf sigs atoms hr (orig_nil mf sigs atoms ar)
   rw [bind_eq_ok] at h1
   obtain ⟨cf, hcf, h2⟩ := h1
   cases r with
@@ -514,14 +513,14 @@ theorem seg_at_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar' 
       exact ⟨o1, g1⟩
 
 /-- `seg_at` grows the arena whatever it returns. -/
-theorem seg_at_grows (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {start : Usize} {sp : I64}
+theorem seg_at_grows {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {start : Usize} {sp : I64}
     {r : core.result.Result (opt_verify.seg.Segment × alloc.vec.Vec U32) U16}
     (h : mach_verify.segprod.seg_at p mf sigs atoms ar start sp = ok (r, p', ar')) :
     Grows ar ar' := by
   unfold mach_verify.segprod.seg_at at h
   rw [bind_eq_ok] at h
   obtain ⟨⟨r0, p1, ar1⟩, hr, h1⟩ := h
-  obtain ⟨-, -, g1⟩ := run_tasks_orig mf sigs atoms na hr (orig_nil mf sigs atoms ar)
+  obtain ⟨-, -, g1⟩ := run_tasks_orig mf sigs atoms hr (orig_nil mf sigs atoms ar)
   simp only [uncurry_eq] at h1
   rw [bind_eq_ok] at h1
   obtain ⟨cf, -, h2⟩ := h1
@@ -559,7 +558,7 @@ arena. -/
 def SegsOrig (segs : List opt_verify.seg.Segment) (ar : XA) : Prop :=
   ∀ s ∈ segs, Orig mf sigs atoms s.steps.val ar
 
-theorem all_segs_body_orig (na : NoArith mf) {starts : Slice Usize} {sps : Slice I64} {p : mach_verify.segprod.Prod}
+theorem all_segs_body_orig {starts : Slice Usize} {sps : Slice I64} {p : mach_verify.segprod.Prod}
     {ar : XA} {segs : alloc.vec.Vec opt_verify.seg.Segment}
     {excs : alloc.vec.Vec (alloc.vec.Vec U32)} {err : U16} {c : Usize}
     {x' : mach_verify.segprod.Prod × XA × alloc.vec.Vec opt_verify.seg.Segment ×
@@ -591,7 +590,7 @@ theorem all_segs_body_orig (na : NoArith mf) {starts : Slice Usize} {sps : Slice
       cases r with
       | Ok v =>
         obtain ⟨seg, exc⟩ := v
-        obtain ⟨os, g⟩ := seg_at_orig mf sigs atoms na hs
+        obtain ⟨os, g⟩ := seg_at_orig mf sigs atoms hs
         simp only [uncurry_eq] at hq
         rw [bind_eq_ok] at hq
         obtain ⟨segs2, hsegs2, hq⟩ := hq
@@ -611,7 +610,7 @@ theorem all_segs_body_orig (na : NoArith mf) {starts : Slice Usize} {sps : Slice
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, -, -⟩ := e
         intro s hs'
-        exact (o s hs').grow mf sigs atoms (seg_at_grows mf sigs atoms na hs)
+        exact (o s hs').grow mf sigs atoms (seg_at_grows mf sigs atoms hs)
     · simp only [he, ↓reduceIte] at hb
       cases Result.ok_injective hb
   · simp only [hc, ↓reduceIte] at hb
@@ -640,7 +639,7 @@ theorem all_segs_body_done {starts : Slice Usize} {sps : Slice I64} {p : mach_ve
     exact e.symm
 
 /-- **`all_segs`**: every returned segment's steps have origins against the arena it returns. -/
-theorem all_segs_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {starts : Slice Usize}
+theorem all_segs_orig {p p' : mach_verify.segprod.Prod} {ar ar' : XA} {starts : Slice Usize}
     {sps : Slice I64} {segs : alloc.vec.Vec opt_verify.seg.Segment}
     {excs : alloc.vec.Vec (alloc.vec.Vec U32)}
     (h : mach_verify.segprod.all_segs p mf sigs atoms ar starts sps = ok (.Ok (segs, excs), p', ar')) :
@@ -657,7 +656,7 @@ theorem all_segs_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar
       (fun y => SegsOrig mf sigs atoms y.2.2.1.val y.2.1)
       ?_ ?_ _ y (fun s hs => by simp at hs) hy
     · intro x x' hx hb
-      exact all_segs_body_orig mf sigs atoms na hb hx
+      exact all_segs_body_orig mf sigs atoms hb hx
     · intro x y hx hb
       have e := all_segs_body_done mf sigs atoms hb
       subst e
@@ -674,7 +673,7 @@ theorem all_segs_orig (na : NoArith mf) {p p' : mach_verify.segprod.Prod} {ar ar
     exact Q
 
 /-- From `all_segs`' raw result. -/
-theorem all_segs_out (na : NoArith mf) {p : mach_verify.segprod.Prod} {ar : XA} {starts : Slice Usize}
+theorem all_segs_out {p : mach_verify.segprod.Prod} {ar : XA} {starts : Slice Usize}
     {sps : Slice I64}
     {x : core.result.Result (alloc.vec.Vec opt_verify.seg.Segment ×
       alloc.vec.Vec (alloc.vec.Vec U32)) U16 × mach_verify.segprod.Prod × XA}
@@ -684,7 +683,7 @@ theorem all_segs_out (na : NoArith mf) {p : mach_verify.segprod.Prod} {ar : XA} 
   obtain ⟨r, p', ar'⟩ := x
   simp only at hc
   subst hc
-  exact all_segs_orig mf sigs atoms na h
+  exact all_segs_orig mf sigs atoms h
 
 set_option hygiene false in
 macro "prod_auto" : tactic => `(tactic| (
@@ -692,7 +691,7 @@ macro "prod_auto" : tactic => `(tactic| (
     | (have e := Result.ok_injective h
        simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
        obtain ⟨rfl, rfl⟩ := e
-       exact all_segs_out mf sigs atoms na ‹_› (branch_continue ‹_›))
+       exact all_segs_out mf sigs atoms ‹_› (branch_continue ‹_›))
     | (have e := Result.ok_injective h
        simp at e)
     | (rw [bind_eq_ok] at h
@@ -706,7 +705,7 @@ set_option maxHeartbeats 3000000 in
 /-- **Layer 2 (`segSound_origin`)**: every step of every segment the producer returns has an
 origin — a successful `one_op` call on `mf`, whose arena is a prefix of the producer's final
 arena. -/
-theorem produce_orig (na : NoArith mf) {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
+theorem produce_orig {ar arF : XA} {target : BeamcCore.Opt.Target} {nb : Usize} {cuts : Slice (U32 × U32)}
     {out : mach_verify.segprod.SegOut}
     (h : mach_verify.segprod.produce ar mf target nb cuts sigs atoms = ok (.Ok out, arF)) :
     SegsOrig mf sigs atoms out.segs.val arF := by
@@ -732,7 +731,7 @@ theorem produce_orig (na : NoArith mf) {ar arF : XA} {target : BeamcCore.Opt.Tar
         | (have e := Result.ok_injective h
            simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
            obtain ⟨rfl, rfl⟩ := e
-           exact all_segs_out mf sigs atoms na ‹_› (branch_continue ‹_›))
+           exact all_segs_out mf sigs atoms ‹_› (branch_continue ‹_›))
         | (have e := Result.ok_injective h
            simp only [Prod.mk.injEq] at e
            obtain ⟨e1, -⟩ := e
