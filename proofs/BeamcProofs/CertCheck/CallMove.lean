@@ -94,9 +94,6 @@ structure CallPrem (X : CutCtx World) (entryCsr entryCsr' : Nat → BitVec 64) (
   nnv2 : BeamcProofs.CertCheck.Extend.NoNewVal (wArena ar) (wArena ar2)
   tgt : BarTgt (ValOf X c σs (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) pi ci ar0 w0 (pw pi ar0 w0) y psT)
     X entryCsr entryCsr' pin W ci (cm pi ar0 w0) (ma pi ar0 w0) σt σt' s y (restart ar2 st2 cur2) ar st cur step psT ps'
-  /-- A register holds the result of a call with one (`RetWord.result_held`). -/
-  one : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] →
-    ∃ q, RegHolds st2 q r.val
 
 /-- **One path's `EventPrem` when the paired call has returned** (`back`): `srcPart_barrier_back` gives the source's
 half, whatever the valuation. `pwE`: the run's prophecy is the one read off the target's run. -/
@@ -158,7 +155,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 (pendFree_stop R0 hi coh.1 pf) P.op.pf src coh fa S.lk S.lf
       al P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat
       (fz := fz) (pp.keep pre fun _ _ _ => rfl)
-      run stop back P.one S.raised S.small
+      run stop back S.raised S.small
     rw [hH, hR] at key
     rw [pwE]
     exact key

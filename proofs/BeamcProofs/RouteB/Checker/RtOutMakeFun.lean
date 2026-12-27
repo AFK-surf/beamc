@@ -375,9 +375,11 @@ theorem runs_makeFun (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
         cl),
       (CallTgt (P.X g) eC eC' pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs σt σb pi ci ar0 w0
         ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
-      ∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
+      (∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
         HH (i + 1) = MachEv.heapView (P.X g).arch (P.X g).prog σb ∧
         RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci σb (restart ar2 st2 cur2)).m) ∧
+      (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] →
+        ∃ q, RegHolds st2 q r.val)) ∧
       ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] → ∀ q,
         RegHolds st2 q r.val →
           (Reads.ofState (seen (P.X g) (P.W g) ci σb (restart ar2 st2 cur2)).m).reg q = ret) :
@@ -386,7 +388,7 @@ theorem runs_makeFun (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
   have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
     Or.inl ⟨not_atTail hb hins pcs, ⟨[], hs1, congrArg eraseInternalEvents hev.symm⟩, after⟩
   exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
-    (fun R' st2 res held => .inl (callBack_row hb pcs hins rfl ty held land ⟨v, val, hv⟩)) tgt
+    (fun R' st2 res held one => .inl ⟨.inl (callBack_row hb pcs hins rfl ty held land ⟨v, val, hv⟩), one⟩) tgt
 
 end Here
 
@@ -574,9 +576,11 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
       (CallTgt (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
         (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2
         cur2 ∧
-      ∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
+      (∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
         HH (i + 1) = MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1) ∧
         RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m) ∧
+      (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] →
+        ∃ q, RegHolds st2 q r.val)) ∧
       ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] → ∀ q,
         RegHolds st2 q r.val →
           (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m).reg q =

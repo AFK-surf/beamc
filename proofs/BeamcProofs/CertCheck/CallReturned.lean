@@ -90,10 +90,28 @@ structure CallRaised (X : CutCtx World) (R' : Reads) (st2 : certcheck_mach.MStat
   row : RaisedStep X σ1 σ'
   word : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = BeamcProofs.Sim.MachEv.theNonValue
 
-/-- **How a paired call ended** at the row that has it: it came back, or it raised to a block of the function. -/
+/-- **A paired `MapPut*` (or `GetException`) returned via `ExcRow`**, without needing a register holding its result. -/
+structure CallExc (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
+    (res : List Std.U32) (σ1 σ' : State World) : Prop where
+  b : Nat
+  k : Nat
+  sb : BeamcCore.Opt.ssa.SsaBlock
+  ins : BeamcCore.Opt.ssa.SsaInstr
+  key : Std.U32
+  hb : X.f.blocks.val[b]? = some sb
+  hk : sb.instrs.val[k]? = some ins
+  hkey : certcheck_mach.path_check.barrier_key ins = ok (some key)
+  pc : σ1.frame.point.pc = blockPc X.f X.base b + k
+  exc : ExcRow X A hv' R' st2 res ins σ1 σ'
+  not_mapGet : ∀ ds pa t, ins ≠ .Prim ds .MapGetElements pa (some t)
+
+/-- **How a paired call ended** at the row that has it: it came back or raised to a block of the function (with a
+register holding a single result), or it returned via `ExcRow` (without needing a register holding its result). -/
 def CallEnd (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
     (res : List Std.U32) (σ1 σ' : State World) : Prop :=
-  CallBack X A hv' R' st2 res σ1 σ' ∨ CallRaised X R' st2 res σ1 σ'
+  ((CallBack X A hv' R' st2 res σ1 σ' ∨ CallRaised X R' st2 res σ1 σ') ∧
+    ∀ r, res = [r] → ∃ q, RegHolds st2 q r.val) ∨
+  CallExc X A hv' R' st2 res σ1 σ'
 
 /-- **A held result's pin after the barrier is a register's word.** -/
 theorem barPin_held {ps' : certcheck_mach.path_check.P}
@@ -155,8 +173,6 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (stop : AtBarrier X.f X.base σ1)
     (back : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
       CallEnd X (wArena ar2) (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ')
-    (one : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] →
-      ∃ q, RegHolds st2 q r.val)
     -- a path on which the row raised, at a call that returned
     (off : RaisedOff X) (small : X.f.blocks.val.length < 2 ^ 32) :
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0) st2.epoch.val
@@ -208,6 +224,47 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         · exact (List.getElem?_eq_some_iff.mp hk).1
         · exact (List.getElem?_eq_some_iff.mp hj).1
       omega
+  rcases B with ⟨B, one⟩ | B
+  swap
+  · -- returned via `ExcRow` (`GetException` / `MapPutAssoc` / `MapPutExact`): `one` is never needed
+    refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat
+      ?_ ?_ ?_
+    · -- cannot be a `TailCallBif`
+      intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _
+        run2 _ at2
+      obtain ⟨rfl, -⟩ := sil_det run run2 stop
+        ⟨b', sb, h2.hsb, .inr ⟨by rw [at2.pc, hk], hbif⟩⟩
+      exfalso
+      have hlt := (List.getElem?_eq_some_iff.mp B.hk).1
+      obtain ⟨rfl, h⟩ := pos_uniq B.hb h2.hsb (Nat.le_of_lt hlt) (Nat.le_refl _) (B.pc.symm.trans (by rw [at2.pc, hk]))
+      omega
+    · -- the row
+      intro Es b' sb z σ2 tr2 run2 _ at2 hsb _ ins key hins hkey hna
+      obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
+      have hlt := (List.getElem?_eq_some_iff.mp B.hk).1
+      obtain ⟨rfl, rfl⟩ := pos_uniq B.hb hsb (Nat.le_of_lt hlt)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (B.pc.symm.trans at2.pc)
+      obtain rfl := Option.some.inj (B.hk.symm.trans hins)
+      obtain ⟨vs, L, vals⟩ := B.exc
+      refine .inr ⟨vs, L, fun bar hbar j d r v hd hr hv hp hnp hva => ?_⟩
+      obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
+      obtain ⟨t, q, w, ht', hh, rep, sv⟩ := vals j d r v hd hr hv
+      exact ⟨w, pwVal_place hpc hsg ht hi hte fa2 uq ba pfB (regs := fun _ => some w) hp hnp hva hh
+        ⟨t, w, ht', rfl, rep⟩, sv⟩
+    · -- cannot be a raised row (except `MapGetElements` with failure edge, excluded by `B.not_mapGet`)
+      intro arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ2 tr2 Es h1 h2 hrais hn run2 at2
+      obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
+      obtain ⟨rfl, rfl⟩ := pos_uniq B.hb h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp B.hk).1)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (B.pc.symm.trans at2.pc)
+      obtain rfl := Option.some.inj (B.hk.symm.trans hins)
+      rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, pa, t, hpr⟩
+      · have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
+          obtain rfl := Option.some.inj (hins.symm.trans hcb); rfl
+        exfalso
+        obtain ⟨vs, L, -⟩ := B.exc
+        -- `ExcLand` is only `GetException` or returning `Prim` (`MapPut*`, `HasMapFields`, non-failing `MapGetElements`)
+        cases L <;> (rw [hcb] at *; contradiction)
+      · exact absurd (Option.some.inj (hins.symm.trans hpr)) (B.not_mapGet ds pa t)
   rcases B with B | B
   swap
   · -- the call raised
@@ -215,7 +272,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       B.row fun bar r hbar hr => ?_
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1))
-      (notPend_res r (by rw [hr]; simp)) (one _ hbar r hr)
+      (notPend_res r (by rw [hr]; simp)) (one r hr)
     rw [hpin, B.word r hr q hq]
   refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat
     ?_ ?_ ?_
@@ -228,7 +285,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     refine ⟨h4, hp, h3.imp fun v h5 bar r hbar hr => ?_⟩
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     exact leftWord_of_row (notPend_res r (by rw [hr]; simp))
-      (one _ hbar r hr) (h5 r hr)
+      (one r hr) (h5 r hr)
   · -- a row
     intro Es b' sb z σ2 tr2 run2 _ at2 hsb _ ins key hins hkey hna
     obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
@@ -243,7 +300,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     refine .inl ⟨h3, fun d r ns hd hbar hp hnp hv => ?_⟩
     obtain ⟨bar, hbar, hr⟩ := hbar
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
-    exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv (one _ hbar r hr)
+    exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv (one r hr)
       (h4 d r ns hd hr)
   · -- a raised row
     intro arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ2 tr2 Es h1 h2 hrais hn run2 at2
@@ -261,7 +318,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       (fun ds pa t hpr => by rw [hcb] at hpr; cases hpr)
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1))
-      (notPend_res r (by rw [hr]; simp)) (one _ hbar r hr)
+      (notPend_res r (by rw [hr]; simp)) (one r hr)
     exact ⟨_, hpin, B.term b' _ sb _ h2.hsb hcb at2.pc (.inr ⟨d, m, fn, xs, _, rfl⟩) r hr q hq⟩
 
 /-! ## A builtin's call -/

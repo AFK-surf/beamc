@@ -782,9 +782,11 @@ theorem back_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
       (CallTgt (P.X g) eC (homeCsr P.arch P.prog (asBack (R.T.st k'.1) w (cl.pos.val + 1))) pin c (P.cm g k0)
         (P.ma g k0) (P.pw g k0) (P.W g) σs (R.T.st k.1) (R.T.st k'.1) pi ci ar0 w0
         ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
-      ∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
+      (∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
         HH (i + 1) = MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1) ∧
         RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m) ∧
+      (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] →
+        ∃ q, RegHolds st2 q r.val)) ∧
       ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] → ∀ q,
         RegHolds st2 q r.val →
           (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k'.1) (restart ar2 st2 cur2)).m).reg q = w := by
