@@ -818,7 +818,9 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       intro ⟨hopB, _⟩
       obtain ⟨-, -, -, -, -, -, -, -, -, hk', -⟩ :=
         GuardPreRun.direct_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hf hcop ha
-      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha hk'
+      obtain ⟨est, -⟩ := barrier_at H.iter
+      have ha' : (P.X g).segs.val[ci.val].steps.val[step.val]? = some a := by rw [est]; exact ha
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hk'
       rw [← eop] at hopB
       have : certcheck_mach.path_check.B_CALL_BIF ≠ certcheck_mach.path_check.B_PRIM := by
         unfold certcheck_mach.path_check.B_CALL_BIF certcheck_mach.path_check.B_PRIM

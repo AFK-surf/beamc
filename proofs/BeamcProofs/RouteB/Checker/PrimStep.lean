@@ -379,7 +379,11 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
             obtain rfl : k = imm := Option.some.inj (Result.ok_injective ho1)
             have d := BeamcProofs.SsaSym.Ext.prim_defs_ok_spec hb
             simp only [BeamcProofs.Ssa.deref_val] at d
-            exact ⟨ds, .MapGetElements, _, some e, code, rfl, rfl, hk, hfl, d⟩
+            exact ⟨ds, .MapGetElements, _, some e, code, rfl, rfl, hk, hfl, by
+              rcases d with h' | ⟨_, h'⟩ | h'
+              · exact .inl h'
+              · exact .inr (.inl ⟨rfl, h'⟩)
+              · exact .inr (.inr h')⟩
       | _ =>
         simp only [core.option.Option.is_some, bind_ok] at h
         exact absurd (Result.ok_injective h) (by simp)
