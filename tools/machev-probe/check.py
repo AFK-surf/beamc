@@ -335,8 +335,8 @@ def outside_row(mfa, entered):
     to call; `entered`: the symbol of the word it returned."""
     if mfa in ("erlang:apply/2", "erlang:apply/3"):
         # unwrapped by the resolver (C22's predicate): it writes the target's arguments into x0... The packed row has no
-        # successor there (`resolveMfa`); `rt.ApplyMfa`'s says what it answers and counts them all written
-        # (`resolveUnwrapped`), which no check reads yet (APPLY-ERLANG-STUB)
+        # successor there (`resolveMfa`); `rt.ApplyMfa`'s says what it answers (`resolveUnwrapped`: C26
+        # `unwrap_check`) and counts them all written
         return "apply-unwrap"
     if (entered or "").split(" in section")[0] == "beamx.error_5fhandler.undefined_5ffunction" and mfa != "error_handler:undefined_function/3":
         # The packed call entered `error_handler:undefined_function/3` (C25's `c25-undefined-function`: the target's
@@ -1372,14 +1372,48 @@ def send_args_check(e, allows, stats, fail):
     stats[(e["callee"], "c9-send")] += 1
     args_repr(args, "send", allows, fail)
 
-def applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, exports=None):
+def unwrap_check(c, fi, fo, stats, fail, raised_with, resolve_fun, resolve_export):
+    """C26, `resolveUnwrapped` (APPLY-ERLANG-STUB): what a dynamic call of `erlang:apply/2,3` answers, against the levels
+    the probe read at the call (funcells.py `unwrapped`), in `resolve_call`'s order: an `M` or `F` that is no atom is
+    `badarg`; a list of 1,024 cells is `system_limit`, whatever follows; one that does not end in `[]` is `badarg`; 256
+    elements or more are `undef` for `apply/3` (for `apply/2`: `badfun`, or `badarity`, which every fun then has). A
+    target that is `erlang:apply/2,3` is unwrapped again. The last one is answered as if it had been called with the
+    list's elements in the x registers: C17's cases for a fun, the export arm for an `M:F`. Each count is `c26-uw-…`."""
+    tag, label = "c26-uw", "C26 applyMfa unwrap"
+    stats[(c, tag)] += 1
+    for level, st in enumerate(fi.get("uw") or [{"unread": True}]):
+        if st.get("unread"):
+            break
+        n, mfa = st["cells"], st["n"] == 3
+        no_mf = mfa and not all(w & 0x3F == 0x0B for w in (st["m"], st["f"]))
+        why, reason = (("badarg-mf", "badarg") if no_mf else ("system-limit-list", "system_limit") if n >= 1024 else
+                       ("badarg-improper", "badarg") if not st["nil"] else ("undef-xmax", "undef") if mfa and n >= 256 else (None, None))
+        if why is None:
+            fun = {"kind": "export", "header_arity": 3, "m": st["m"], "f": st["f"], "arity_word": n << 4 | 0xF} if mfa else st["fun"]
+            if (n in (2, 3) and fun.get("kind") == "export" and fun.get("arity_word") == n << 4 | 0xF
+                    and (fun["m"], fun["f"]) == (fi["a1"], fi["a2"])):
+                continue
+        stats[(c, tag + ("-nested" if level else "-once"))] += 1
+        if why is not None:
+            stats[(c, tag + "-" + why)] += 1
+            if not raised_with(reason):
+                fail(label + " " + reason, "level %d, %d cells: returned %#x, class %r, reason %r"
+                     % (level, n, fo["rax"], fo["excClass"], fo["excReason"]))
+        elif mfa:
+            resolve_export(dict(fi, x=st["x"]), fun, n, tag, label)
+        else:
+            resolve_fun(dict(fi, x=st["x"], fun_value=st["fun_value"]), fun, n, tag, label)
+        return
+    stats[(c, tag + "-undecided")] += 1
+
+def applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, exports=None, resolve_fun=None):
     """C26 (U-RT-APPLYMFA-TERMS (2)): `RowSem.applyMfa .terms` on a call of
     `beamrt_apply_mfa_thunk(ctx, M, F, Arity)` (CallRt ApplyMfa, the dynamic M:F(Args)), in the
     runtime's order (`resolve_call`, exports.rs): a non-atom `M` or `F` is `error:badarg` (`bad_apply`,
     before the arity), then an arity at or past CTX_X_MAX_ARGS = 256 is `error:undef`, then
     `resolveMfa` of the atom pair, C17's export arm read on `{M, F, Arity}` (an admitted builtin
     through `beamc_xret`, an export's x-entry with x0..x(Arity-1) unchanged, else `0` with
-    `error:undef`). A raise returns `0` (retReg) with `excClass = EXC_ERROR`."""
+    `error:undef`; `erlang:apply/2,3` is `unwrap_check`'s). A raise returns `0` (retReg) with `excClass = EXC_ERROR`."""
     m, f, arity = fi["a1"], fi["a2"], fi["a3"]
     stats[(c, "c26-checked")] += 1
     def is_atom(w):
@@ -1399,9 +1433,12 @@ def applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, expo
             fail("C26 applyMfa terms undef past xMax", "arity %d: returned %#x, class %r, reason %r"
                  % (arity, fo["rax"], fo["excClass"], fo["excReason"]))
         return
-    fun = {"header_arity": 3, "m": m, "f": f, "arity_word": (arity << 4) | 0xF}
-    export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error,
-                 tag="c26", label="C26 applyMfa terms", exports=exports)
+    def resolve_export(fi, fun, arity, tag, label):
+        export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, tag=tag, label=label, exports=exports)
+    if arity in (2, 3) and atoms is not None and all(w >> 6 < len(atoms) for w in (m, f)) and (atoms[m >> 6], atoms[f >> 6]) == ("erlang", "apply"):
+        unwrap_check(c, fi, fo, stats, fail, raised_with, resolve_fun, resolve_export)
+        return
+    resolve_export(fi, {"header_arity": 3, "m": m, "f": f, "arity_word": (arity << 4) | 0xF}, arity, "c26", "C26 applyMfa terms")
 
 def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, exports=None):
     """C26 (U-RT-APPLYMFA-TERMS (1)): the undef arms of `RowSem.applyMfa .packed`, word by word at the
@@ -1833,8 +1870,78 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
             stats[(c, cl.lower() + "-lit-apart")] += 1
             if not apart(fe["addr"], 40, fo["lit"]):
                 fail(cl + " OffSeparated constant area", "FunEntry %#x meets %r" % (fe["addr"], fo["lit"]))
+    def resolve_fun(fi, fun, arity, tag, label):
+        """What the resolver answers for `fun` called with the arguments `fi["x"]` (`RowSem.applyFun`'s cases)."""
+        k = fun.get("kind")
+        if k == "export":
+            export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, tag, label, exports)
+            return
+        if k == "fun" and not (fun.get("entry") and fun["entry"]["code"] != 0):
+            # an HDR_FUN without a FullRepr (descriptor unreadable, or `code = 0`: a remote descriptor
+            # the ETF decoder interned): the row has no behaviour for it. Counted, and red: hv_probe
+            # judges RowSem.applyFun.1 probe:C17 since ROW-REPR-BIFDIRECT-APPLY closed (Fable P2, #2087)
+            stats[(c, tag + "-fun-no-repr-row-not-covered")] += 1
+            fail(label + " fun FullRepr", "%s: an HDR_FUN without a FullRepr (descriptor unreadable or code 0)" % e.get("site", ""))
+            return
+        def raised_error():
+            return exc_error is not None and fo["excClass"] == exc_error
+        if k == "fun":
+            fe, caps = fun["entry"], fun["caps"]
+            if fe["arity"] == arity:
+                if arity + len(caps) > 256:
+                    # `resolve_local_fun` (exports.rs:1810-1813): more than CTX_X_MAX_ARGS arguments
+                    # and captures raise `system_limit`, `0` returned
+                    stats[(c, tag + "-system-limit")] += 1
+                    r = fo["excReason"]
+                    if not (fo["rax"] == 0 and raised_error() and atom_is(r, "system_limit")):
+                        fail(label + " system_limit", "%d arguments + %d captures: returned %#x, reason %r"
+                             % (arity, len(caps), fo["rax"], r))
+                    return
+                if caps and arity + len(caps) > 16:
+                    # captures written past x15 into `x_extra`: the row writes the buffer (`bufWrites`,
+                    # `AbiRow.TouchesBuf`, under `XExtraSep`); compared like the rest
+                    stats[(c, tag + "-xextra-write")] += 1
+                elif arity + len(caps) > 16:
+                    stats[(c, tag + "-xextra")] += 1
+                stats[(c, tag + "-local")] += 1
+                index_check(c, fe, stats, fail, funtab, label.split()[0] + " funIndexAt image")
+                if fo["rax"] != fe["code"]:
+                    fail(label + " entry", "returned %#x, closure code %#x" % (fo["rax"], fe["code"]))
+                if any(v is None for v in fi["x"][:arity] + fo["x"][:arity + len(caps)] + caps):
+                    stats[(c, "fun-undecided")] += 1
+                elif fo["x"][:arity + len(caps)] != fi["x"][:arity] + caps:
+                    fail(label + " x registers", "after %r, expected args %r ++ captures %r" % (fo["x"][:arity + len(caps)], fi["x"][:arity], caps))
+                if fo["heap_top"] != fi["heap_top"] or fo["gc"] != fi["gc"]:
+                    fail(label + " allocates", "heap top %#x -> %#x, collections %d -> %d" % (fi["heap_top"], fo["heap_top"], fi["gc"], fo["gc"]))
+                descriptor_apart(fe, label.split()[0])
+                return
+            stats[(c, tag + "-badarity")] += 1
+            r = fo["excReason"]
+            ok = (fo["rax"] == 0 and r is not None and r[0] == "tuple" and len(r[1]) == 2 and atom_is(r[1][0], "badarity")
+                  and r[1][1][0] == "tuple" and len(r[1][1][1]) == 2)
+            if ok:
+                lst, args = r[1][1][1][1], []
+                while lst and lst[0] == "cons":
+                    args.append(lst[1]); lst = lst[2]
+                ok = lst == ["nil"] and (None in fi["x"][:arity] or args == fi["x"][:arity])
+                rf = fo.get("reason_fun") or {}
+                # the Fun in the reason is the applied closure: same descriptor, same captures
+                ok = ok and rf.get("kind") == "fun" and rf.get("entry") is not None and \
+                    rf["entry"]["addr"] == fe["addr"] and rf["caps"] == caps
+            if not ok:
+                fail(label + " badarity", "rax %#x, reason %r" % (fo["rax"], r))
+            if not raised_error():
+                fail(label + " badarity class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+            return
+        stats[(c, tag + "-badfun")] += 1
+        r = fo["excReason"]
+        if not (fo["rax"] == 0 and r is not None and r[0] == "tuple" and len(r[1]) == 2 and atom_is(r[1][0], "badfun")
+                and (fi["fun_value"] is None or r[1][1] == fi["fun_value"])):
+            fail(label + " badfun", "rax %#x, reason %r, fun %r" % (fo["rax"], r, fi["fun_value"]))
+        if not raised_error():
+            fail(label + " badfun class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
     if c == "rt.ApplyMfa":
-        applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, exports)
+        applymfa_terms_check(c, fi, fo, stats, fail, atoms, atom_is, exc_error, exports, resolve_fun)
         return
     if c == "rt.MakeFun":
         xentry, arity, nfree = fi["a1"], fi["a2"], fi["a3"]
@@ -1893,74 +2000,7 @@ def fun_check(e, stats, fail, atoms, fun_ids, exc_error=None, funtab=None, expor
         # past CTX_X_MAX_ARGS the row has no behaviour, and no compiled call has that many arguments
         fail("C17 applyFun arity past xMax", "%d arguments" % arity)
         return
-    k = fun.get("kind")
-    if k == "export":
-        export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, exports=exports)
-        return
-    if k == "fun" and not (fun.get("entry") and fun["entry"]["code"] != 0):
-        # an HDR_FUN without a FullRepr (descriptor unreadable, or `code = 0`: a remote descriptor
-        # the ETF decoder interned): the row has no behaviour for it. Counted, and red: hv_probe
-        # judges RowSem.applyFun.1 probe:C17 since ROW-REPR-BIFDIRECT-APPLY closed (Fable P2, #2087)
-        stats[(c, "c17-fun-no-repr-row-not-covered")] += 1
-        fail("C17 applyFun fun FullRepr", "%s: an HDR_FUN without a FullRepr (descriptor unreadable or code 0)" % e.get("site", ""))
-        return
-    def raised_error():
-        return exc_error is not None and fo["excClass"] == exc_error
-    if k == "fun":
-        fe, caps = fun["entry"], fun["caps"]
-        if fe["arity"] == arity:
-            if arity + len(caps) > 256:
-                # `resolve_local_fun` (exports.rs:1810-1813): more than CTX_X_MAX_ARGS arguments
-                # and captures raise `system_limit`, `0` returned
-                stats[(c, "c17-system-limit")] += 1
-                r = fo["excReason"]
-                if not (fo["rax"] == 0 and raised_error() and atom_is(r, "system_limit")):
-                    fail("C17 applyFun system_limit", "%d arguments + %d captures: returned %#x, reason %r"
-                         % (arity, len(caps), fo["rax"], r))
-                return
-            if caps and arity + len(caps) > 16:
-                # captures written past x15 into `x_extra`: the row writes the buffer (`bufWrites`,
-                # `AbiRow.TouchesBuf`, under `XExtraSep`); compared like the rest
-                stats[(c, "c17-xextra-write")] += 1
-            elif arity + len(caps) > 16:
-                stats[(c, "c17-xextra")] += 1
-            stats[(c, "c17-local")] += 1
-            index_check(c, fe, stats, fail, funtab, "C17 funIndexAt image")
-            if fo["rax"] != fe["code"]:
-                fail("C17 applyFun entry", "returned %#x, closure code %#x" % (fo["rax"], fe["code"]))
-            if any(v is None for v in fi["x"][:arity] + fo["x"][:arity + len(caps)] + caps):
-                stats[(c, "fun-undecided")] += 1
-            elif fo["x"][:arity + len(caps)] != fi["x"][:arity] + caps:
-                fail("C17 applyFun x registers", "after %r, expected args %r ++ captures %r" % (fo["x"][:arity + len(caps)], fi["x"][:arity], caps))
-            if fo["heap_top"] != fi["heap_top"] or fo["gc"] != fi["gc"]:
-                fail("C17 applyFun allocates", "heap top %#x -> %#x, collections %d -> %d" % (fi["heap_top"], fo["heap_top"], fi["gc"], fo["gc"]))
-            descriptor_apart(fe, "C17")
-            return
-        stats[(c, "c17-badarity")] += 1
-        r = fo["excReason"]
-        ok = (fo["rax"] == 0 and r is not None and r[0] == "tuple" and len(r[1]) == 2 and atom_is(r[1][0], "badarity")
-              and r[1][1][0] == "tuple" and len(r[1][1][1]) == 2)
-        if ok:
-            lst, args = r[1][1][1][1], []
-            while lst and lst[0] == "cons":
-                args.append(lst[1]); lst = lst[2]
-            ok = lst == ["nil"] and (None in fi["x"][:arity] or args == fi["x"][:arity])
-            rf = fo.get("reason_fun") or {}
-            # the Fun in the reason is the applied closure: same descriptor, same captures
-            ok = ok and rf.get("kind") == "fun" and rf.get("entry") is not None and \
-                rf["entry"]["addr"] == fe["addr"] and rf["caps"] == caps
-        if not ok:
-            fail("C17 applyFun badarity", "rax %#x, reason %r" % (fo["rax"], r))
-        if not raised_error():
-            fail("C17 applyFun badarity class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
-        return
-    stats[(c, "c17-badfun")] += 1
-    r = fo["excReason"]
-    if not (fo["rax"] == 0 and r is not None and r[0] == "tuple" and len(r[1]) == 2 and atom_is(r[1][0], "badfun")
-            and (fi["fun_value"] is None or r[1][1] == fi["fun_value"])):
-        fail("C17 applyFun badfun", "rax %#x, reason %r, fun %r" % (fo["rax"], r, fi["fun_value"]))
-    if not raised_error():
-        fail("C17 applyFun badfun class", "exc_class %r, error is %r" % (fo["excClass"], exc_error))
+    resolve_fun(fi, fun, arity, "c17", "C17 applyFun")
 
 def c28_check(e, stats, add_fail):
     """C28 (R-RT-NC-VIEW, `RowSat`'s non-collecting branch, `HeapView.Le`; closes `TCB_UNTESTED`
@@ -2124,6 +2164,10 @@ GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 
 # measure it (sfrows, `--entity-rows`) the first must not be 0 and the second must be. The others a verdict
 # may cite say "not observed" themselves (SELF); C2 / C4 / C5 are counted by FRAME, C25's calls by xxrun.sh.
 SELF = frozenset("A1 B1 C2 C4 C5 C25 C29 C30 C31 C33 C34 F1".split())
+# the cases of `erlang:apply/2,3` at CallRt ApplyMfa (`unwrap_check`) that sfrows' unwrap_rows/1 calls, each at least once
+UNWRAP_CASES = tuple("c26-uw-" + k for k in (
+    "once", "nested", "badarg-mf", "badarg-improper", "system-limit-list", "undef-xmax", "export-entry", "export-addr", "export-xextra",
+    "export-builtin", "export-builtin-raised", "none-undef", "export-badarity", "local", "xextra", "xextra-write", "badarity", "badfun"))
 OBSERVED = {
     "C6": (("c6",), ()),
     "C9": (("c9-args", "c9-checked", "c9-send", "c9-place-pterm"), ("c9-args-undecided", "c9-undecided", "c9-send-undecided", "c9-place-undecided")),
@@ -2133,7 +2177,8 @@ OBSERVED = {
     "C22": (("c22",), ("c22-undecided",)),
     "C23": (("c23",), ("c23-undecided",)),
     "C24": (("c24",), ()),
-    "C26": (("c26-packed", "c26-checked", "c26-export-addr"), ("c26-export-addr-undecided", "c26-packed-export-addr-undecided", "c26-undecided", "c26-packed-none-undecided", "c26-none-undecided",
+    "C26": (("c26-packed", "c26-checked", "c26-export-addr", *UNWRAP_CASES), ("c26-uw-undecided", "c26-uw-none-undecided", "c26-uw-export-addr-undecided", "c26-uw-export-listed-undef",
+                                              "c26-uw-export-nonadmitted-builtin-row-not-covered", "c26-export-addr-undecided", "c26-packed-export-addr-undecided", "c26-undecided", "c26-packed-none-undecided", "c26-none-undecided",
                                               "c26-packed-export-args-undecided", "c26-export-listed-undef", "c26-packed-listed-undef")),
     "C27": (("c27",), ("c27-undecided",)),
     "C28": (("c28", "c28-pterm", "c28-pterm-retired", "c28-mso-pterm"), ("c28-undecided",)),
@@ -2797,15 +2842,17 @@ def main():
     print("- C26 applyMfa undef / terms (U-RT-APPLYMFA-TERMS)%s: packed exportOf = none answered undef %d (no export table: undef class only %d; "
           "a listed export answered undef %d; builtin outside ADMITTED %d), past xMax %d, undecided %d; "
           "rt.ApplyMfa calls %d: badarg %d, undef past xMax %d, admitted builtin %d (raised %d), export entry %d, exportOf = none undef %d "
-          "(undecided %d, listed export undef %d), erlang:apply unwrapped (not covered) %d, builtin outside ADMITTED (not covered) %d, "
+          "(undecided %d, listed export undef %d), erlang:apply unwrapped %d, builtin outside ADMITTED (not covered) %d, "
           "undecided %d" %
           ("" if exports is not None else " [no export table: exportOf = none undecided]",
            cs("c26-packed-none-undef"), cs("c26-packed-none-undecided"), cs("c26-packed-listed-undef"),
            cs("c26-packed-nonadmitted-builtin-row-not-covered"), cs("c26-packed-undef-xmax"), cs("c26-undecided"),
            cs("c26-checked"), cs("c26-badarg"), cs("c26-undef-xmax"), cs("c26-export-builtin"), cs("c26-export-builtin-raised"),
            cs("c26-export-entry"), cs("c26-none-undef"), cs("c26-none-undecided"), cs("c26-export-listed-undef"),
-           cs("c26-export-apply-row-not-covered"), cs("c26-export-nonadmitted-builtin-row-not-covered"),
+           cs("c26-uw"), cs("c26-export-nonadmitted-builtin-row-not-covered"),
            stats[("rt.ApplyMfa", "fun-undecided")]))
+    print("- C26 erlang:apply/2,3 at rt.ApplyMfa: %s; undecided %d" % (
+        ", ".join("%s %d" % (k[7:], cs(k)) for k in UNWRAP_CASES), cs("c26-uw-undecided")))
     print("- C17 / C26 entry returned against the image's own export row: ApplyFun %d, ApplyMfa %d, packed %d; undecided %d" % (
         cs("c17-export-addr"), cs("c26-export-addr"), cs("c26-packed-export-addr"),
         cs("c17-export-addr-undecided") + cs("c26-export-addr-undecided") + cs("c26-packed-export-addr-undecided")))

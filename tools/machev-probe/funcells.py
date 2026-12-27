@@ -186,10 +186,67 @@ def xx_state(ctx_addr, arity, ctx_hex, word=None, fp_cache=None):
 
 FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun", "rt.ApplyMfa"}
 
+# The atom words of `erlang` and `apply` in the probed image (globals.json's "apply_atoms"), None when it has not both:
+# only a call of `erlang:apply/2,3` is unwrapped, so only there `unwrapped` reads.
+APPLY = None
+# exports.rs `APPLY_MAX_REGS`: beamrt stops walking an argument list at this cell
+APPLY_MAX_REGS = 1024
+# levels of nested `erlang:apply` read at one call; sfrows has at most three
+UNWRAP_DEPTH = 8
+
+
+def apply_atoms(path):
+    """APPLY from a globals.json (globals.py), None without one."""
+    import json
+    ids = (json.load(open(path)) if path else {}).get("apply_atoms")
+    return ids and tuple(i << 6 | 0x0B for i in ids)
+
+
+def x_words(ctx_hex, n):
+    """The first n x registers as words (n <= 16)."""
+    ctx = bytes.fromhex(ctx_hex)
+    return [struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0] for i in range(n)]
+
+
+def unwrapped(m, f, arity, xs):
+    """C26: what a call of `erlang:apply/2,3` with the argument words `xs` is given, level by level, before the resolver
+    writes over the x registers: [{"n": its argument count, "m", "f" (n = 3) or "fun", "fun_value" (n = 2), "cells": the
+    cells of its argument list (at most APPLY_MAX_REGS), "nil": the list ends in `[]`, "x": its elements' values (None
+    when it does not end in `[]`)}]. A level follows when the target is `erlang:apply/2,3` again. None: not such a call,
+    or the image's atoms are not known. {"unread": True} for a word that could not be read or a level past UNWRAP_DEPTH."""
+    if APPLY is None or (m, f) != APPLY or arity not in (2, 3):
+        return None
+    word, out = term_reader(), []
+    while (m, f) == APPLY and arity in (2, 3):
+        if len(out) == UNWRAP_DEPTH:
+            return out + [{"unread": True}]
+        if arity == 3:
+            m, f, tail = xs
+            step = {"n": 3, "m": m, "f": f}
+        else:
+            fun, tail = xs
+            cell = fun_cell(fun)
+            step = {"n": 2, "fun": cell, "fun_value": value(fun)}
+            m, f = (cell["m"], cell["f"]) if cell["kind"] == "export" else (None, None)
+        xs = []
+        while tail & 3 == 1 and len(xs) < APPLY_MAX_REGS:
+            head, tail = word(tail - 1), word(tail - 1 + 8)
+            if head is None or tail is None:
+                return out + [{"unread": True}]
+            xs.append(head)
+        nil = tail == 0x1B
+        step.update(cells=len(xs), nil=nil, x=[value(w) for w in xs] if nil else None)
+        out.append(step)
+        if not nil or (step["n"] == 2 and cell.get("arity_word") != len(xs) << 4 | 0xF):
+            break
+        arity = len(xs)
+    return out
+
 
 def fun_in(callee, args, ctx, ctx_hex, heap_top, gc):
     """A call of FUN_ROWS. `args`: C arguments 1 to 3: MakeFun(ctx, xentry, arity, nfree), nfree captures; ApplyFun(ctx,
-    Fun, Arity); ApplyMfa(ctx, M, F, Arity), x0..x(Arity-1). `heap_top`: the heap register (`arch.heapReg`) at the call
+    Fun, Arity); ApplyMfa(ctx, M, F, Arity), x0..x(Arity-1), and
+    of `erlang:apply/2,3` what it unwraps (`unwrapped`). `heap_top`: the heap register (`arch.heapReg`) at the call
     and at the return, as the row reads it: ctx.heapTop is only what the last runtime call stored back, so what compiled
     code allocated since then would read as the row's own. `gc`: how many collections the process has had."""
     a1, a2, a3 = args
@@ -200,6 +257,8 @@ def fun_in(callee, args, ctx, ctx_hex, heap_top, gc):
         out.update(fun=fun_cell(a1), fun_value=value(a1))
     if callee == "rt.ApplyMfa":
         out.update(m_value=value(a1), f_value=value(a2))
+        if APPLY is not None and (a1, a2) == APPLY and a3 in (2, 3):
+            out["uw"] = unwrapped(a1, a2, a3, x_words(ctx_hex, a3))
     return out
 
 
@@ -210,6 +269,12 @@ def fun_out(callee, before, ret, ctx, ctx_hex, heap_top, gc, lit=None):
     nx = before.get("n", 0)
     if callee == "rt.ApplyFun" and before.get("fun", {}).get("kind") == "fun":
         nx += max(before["fun"]["header_arity"] - 1, 0)
+    if before.get("uw"):
+        # the arguments of the call it unwraps to and, for a local fun, its captures
+        last = before["uw"][-1]
+        nx = last.get("cells", 0)
+        if last.get("fun", {}).get("kind") == "fun":
+            nx += max(last["fun"]["header_arity"] - 1, 0)
     out = {"rax": ret, "rax_sym": where(ret) if ret else None, "x": x_values(ctx_hex, min(nx, CTX_X_MAX_ARGS), ctx),
            "excClass": exc("excClass"), "excReason": value(exc("excReason")), "heap_top": heap_top, "gc": gc,
            "regions": fun_regions(ctx), "lit": lit}

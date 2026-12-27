@@ -667,6 +667,146 @@ fn apply_mfa_does_nothing_else() {
     });
 }
 
+/// `resolveUnwrapped`: what a dynamic call of `erlang:apply/2,3` unwraps to, at one level and at two. An export found
+/// and none, a closure, every way an unwrapping fails, a builtin that returns and one that raises: the events and the
+/// world are those of the call it unwraps to.
+#[test]
+fn apply_mfa_unwraps_and_does_nothing_else() {
+    in_a_process_alone(
+        "rt_calls::tests::apply_mfa_unwraps_and_does_nothing_else",
+        |p| {
+            let other = furnish(p);
+            signals_waiting(p, other);
+            let (erlang, apply) = (crate::atom!("erlang"), crate::atom!("apply"));
+            let (m, f) = (crate::atom!("lists"), crate::atom!("map"));
+            exports::register_export(m, f, 2, 0x1000);
+            let fun = closure(p, 0x2000, 2, 3);
+            let export = heap::make_export(p, m, f, 2);
+            let one = Eterm::small(1);
+            let numbers = |n: i64| (0..n).map(Eterm::small).collect::<Vec<_>>();
+            let improper = heap::make_cons(p, one, one);
+            let undef = || Some((abi::EXC_ERROR, "undef"));
+            let badarg = || Some((abi::EXC_ERROR, "badarg"));
+            let limit = || Some((abi::EXC_ERROR, "system_limit"));
+            // The callee (`Ok`: a module and a function, `Err`: a fun), its arguments, the entry and what is raised.
+            type Case = (
+                Result<(Eterm, Eterm), Eterm>,
+                Result<Vec<Eterm>, Eterm>,
+                u64,
+                Option<(u64, &'static str)>,
+            );
+            let cases: Vec<Case> = vec![
+                (Ok((m, f)), Ok(numbers(2)), 0x1000, None),
+                (Err(export), Ok(numbers(2)), 0x1000, None),
+                (Err(fun), Ok(numbers(2)), 0x2000, None),
+                (Ok((m, f)), Ok(numbers(3)), 0, undef()),
+                (Ok((m, f)), Ok(numbers(256)), 0, undef()),
+                (Ok((m, f)), Ok(numbers(1024)), 0, limit()),
+                (Ok((one, f)), Ok(numbers(2)), 0, badarg()),
+                (Ok((m, one)), Ok(numbers(1024)), 0, badarg()),
+                (Ok((m, f)), Err(improper), 0, badarg()),
+                (Err(fun), Err(one), 0, badarg()),
+                (
+                    Err(fun),
+                    Ok(numbers(1)),
+                    0,
+                    Some((abi::EXC_ERROR, "{badarity,")),
+                ),
+                (
+                    Err(export),
+                    Ok(numbers(256)),
+                    0,
+                    Some((abi::EXC_ERROR, "{badarity,")),
+                ),
+                (
+                    Err(one),
+                    Ok(numbers(1)),
+                    0,
+                    Some((abi::EXC_ERROR, "{badfun,1}")),
+                ),
+                (
+                    Err(one),
+                    Ok(numbers(256)),
+                    0,
+                    Some((abi::EXC_ERROR, "{badfun,1}")),
+                ),
+                (
+                    Ok((erlang, crate::atom!("abs"))),
+                    Ok(vec![Eterm::small(-4)]),
+                    exports::xret_addr() as u64,
+                    None,
+                ),
+                (
+                    Ok((erlang, crate::atom!("exit"))),
+                    Ok(vec![one]),
+                    0,
+                    Some((abi::EXC_EXIT, "1")),
+                ),
+            ];
+            for (callee, args, entry, exception) in cases {
+                for levels in [1, 2] {
+                    let list = args
+                        .as_ref()
+                        .map_or_else(|tail| *tail, |args| heap::make_list(p, args));
+                    let mut given =
+                        callee.map_or_else(|fun| vec![fun, list], |(m, f)| vec![m, f, list]);
+                    if levels == 2 {
+                        let list = heap::make_list(p, &given);
+                        given = vec![erlang, apply, list];
+                    }
+                    assert!(!p.gc_wanted());
+                    for (i, arg) in given.iter().enumerate() {
+                        p.set_x(i, *arg);
+                    }
+                    let builtin = callee.ok().filter(|(m, _)| *m == erlang);
+                    let events: Vec<_> = builtin
+                        .map(|(_, f)| {
+                            Event::Builtin(format!(
+                                "erlang:{}/1",
+                                crate::atom::name(f.atom_id()).unwrap()
+                            ))
+                        })
+                        .into_iter()
+                        .collect();
+                    let call = [erlang.0, apply.0, given.len() as u64];
+                    assert_eq!(
+                        quiet(
+                            p,
+                            "ApplyMfa",
+                            beamrt_apply_mfa_thunk as *const (),
+                            call,
+                            &events,
+                            &[]
+                        ),
+                        entry
+                    );
+                    match exception {
+                        Some((class, reason)) => {
+                            let raised = raised(p);
+                            assert!(
+                                raised.0 == class && raised.1.starts_with(reason),
+                                "{raised:?}, not {reason}"
+                            );
+                        }
+                        None if builtin.is_some() => assert_eq!(p.x(0), Eterm::small(4)),
+                        None => {
+                            let captures = if entry == 0x2000 { 3 } else { 0 };
+                            let expected = (0..2)
+                                .chain(0..captures)
+                                .map(Eterm::small)
+                                .collect::<Vec<_>>();
+                            assert_eq!(
+                                (0..expected.len()).map(|i| p.x(i)).collect::<Vec<_>>(),
+                                expected
+                            );
+                        }
+                    }
+                }
+            }
+        },
+    );
+}
+
 /// `RowSem.recvNext` and `RowSem.recvRemove`, on either lane, with the timer of the `receive` running or
 /// not: going on to the next message leaves the timer alone; taking one is the event and disarms it.
 #[test]

@@ -1,6 +1,6 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, bifcmp_rows/0, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         xextra_rows/0, mfa_rows/0, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, kind_rows/0, kind_gc/7, proc_rows/1, proc_gc/2, both/2, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
+         xextra_rows/0, mfa_rows/0, unwrap_rows/0, uw17/17, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, kind_rows/0, kind_gc/7, proc_rows/1, proc_gc/2, both/2, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
 -compile(nowarn_deprecated_catch).
 -record #kinds{held, at}.
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
@@ -38,12 +38,13 @@ main() ->
     LX = live_x_rows(id(5)),
     EN = entity_rows(),
     MR = mfa_rows(),
+    UW = unwrap_rows(),
     BC = bifcmp_rows(),
     BD = bif_direct_rows(),
     AR = arg_rows(),
     SX = stack_exit_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, KR, PR, LX, EN, MR, BC, BD, AR, SX, WF}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, KR, PR, LX, EN, MR, UW, BC, BD, AR, SX, WF}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -803,6 +804,63 @@ mfa_rows() ->
     %% thunk here too (`pack_apply_mfa` packs only immediate M / F / Arity operands), error:undef
     N = try erlang:sfrows_no_such_function(id(1)) catch error:R5 -> R5 end,
     {X, B, U, A, F, P, N}.
+%% C26, `erlang:apply/2,3` at CallRt ApplyMfa (APPLY-ERLANG-STUB, U-RT-CALLS): the resolver unwraps it, level by level.
+%% `uw/1` makes the call with a module, a function and an argument count erlc cannot see. Every case of check.py
+%% UNWRAP_CASES, each answer written out here (as OTP 29 gives them): an export, a local fun with and without captures, past
+%% x15 too, an export fun, builtins (some switched out part-way, alone and while another process sends messages and asks for
+%% collections: the terms of the unwrapped call are its roots), nested calls, and every way to fail.
+unwrap_rows() ->
+    A = id(100), B = id([200]), C = id({300}),
+    Id = fun ?MODULE:id/1, L1 = fun(X) -> {X, A, B, C} end, L22 = fun uw22/22,
+    L17 = fun(V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17) -> {V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10 + V11 + V12 + V13 + V14 + V15 + V16 + V17, A, B, C} end,
+    5 = uw([?MODULE, id, [5]]),
+    [6] = [uw([?MODULE, id, [6]])],
+    153 = uw([?MODULE, uw17, us(17)]),
+    {7, 100, [200], {300}} = uw([L1, [id(7)]]),
+    253 = uw([L22, us(22)]),
+    {153, 100, [200], {300}} = uw([L17, us(17)]),
+    [8] = uw([Id, [[8]]]),
+    true = length(uw([erlang, get_module_info, [?MODULE]])) > 0,
+    9 = uw([erlang, apply, [?MODULE, id, [9]]]),
+    {10, 100, [200], {300}} = uw([erlang, apply, [erlang, apply, [L1, [10]]]]),
+    153 = uw([fun erlang:apply/3, [?MODULE, uw17, us(17)]]),
+    253 = uw([fun erlang:apply/2, [L22, us(22)]]),
+    {error, undef} = uw_try([?MODULE, nothing_here, [1]]),
+    {error, undef} = uw_try([sfrows_missing, nothing, []]),
+    {error, {badarity, {L1, [1, 2]}}} = uw_try([L1, [1, 2]]),
+    {error, {badarity, {Id, []}}} = uw_try([Id, []]),
+    {error, {badarity, {L1, []}}} = uw_try([erlang, apply, [L1, []]]),
+    {error, {badfun, not_a_fun}} = uw_try([not_a_fun, [1]]),
+    {error, badarg} = uw_try([42, id, [1]]),
+    {error, badarg} = uw_try([?MODULE, 42, [1 | 2]]),
+    {error, badarg} = uw_try([?MODULE, id, [1 | 2]]),
+    {error, badarg} = uw_try([L1, foo]),
+    {error, badarg} = uw_try([lists, member, [1, [2 | 3]]]),
+    U256 = us(256), U1023 = us(1023), U1024 = us(1024),
+    {error, undef} = uw_try([?MODULE, id, U256]),
+    {error, undef} = uw_try([?MODULE, id, U1023]),
+    {error, {badarity, {L1, U256}}} = uw_try([L1, U256]),
+    {error, {badfun, not_a_fun}} = uw_try([not_a_fun, U256]),
+    {error, badarg} = uw_try([42, id, U1024]),
+    {error, system_limit} = uw_try([?MODULE, id, U1024]),
+    {error, system_limit} = uw_try([L1, us(1024, improper)]),
+    L = mk(3000, []), M = mk(3000, id(improper)), S = id([x]),
+    Fs = [fun() -> hd(uw([lists, reverse, [L, S]])) end, fun() -> uw([lists, member, [none, L]]) end,
+          fun() -> uw([erlang, apply, [lists, member, [none, M]]]) end, fun() -> uw([fun erlang:length/1, [L]]) end],
+    Alone = [few_reductions(F) || F <- Fs],
+    Me = self(),
+    {P, Mon} = spawn_monitor(fun() -> bother(Me, 20) end),
+    Alone = [few_reductions(F) || F <- Fs],
+    receive {'DOWN', Mon, process, P, normal} -> ok end,
+    {unwrap_rows, Alone, bothered(0)}.
+uw([M, F, As]) -> (id(erlang)):(id(apply))(M, F, As);
+uw([Fun, As]) -> (id(erlang)):(id(apply))(Fun, As).
+uw_try(Call) -> try uw(Call) catch Class:R -> {Class, R} end.
+us(N) -> us(N, []).
+us(0, T) -> T;
+us(N, T) -> us(N - 1, [N | T]).
+uw17(V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17) -> V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10 + V11 + V12 + V13 + V14 + V15 + V16 + V17.
+uw22(V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22) -> V1 + V2 + V3 + V4 + V5 + V6 + V7 + V8 + V9 + V10 + V11 + V12 + V13 + V14 + V15 + V16 + V17 + V18 + V19 + V20 + V21 + V22.
 lf_add(A, B) -> A + B.
 lf_mul(A, B) -> A * B.
 xextra_rows() ->
