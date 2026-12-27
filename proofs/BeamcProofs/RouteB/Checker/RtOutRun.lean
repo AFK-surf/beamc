@@ -824,8 +824,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         exact ha
       have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op H.iter ha' hkind
       rw [← eop] at hopB
-      have : certcheck_mach.path_check.B_CALL_BIF ≠ certcheck_mach.path_check.B_PRIM := by
-        unfold certcheck_mach.path_check.B_CALL_BIF certcheck_mach.path_check.B_PRIM
+      have : mach_verify.segprod.B_CALL_BIF ≠ certcheck_mach.path_check.B_PRIM := by
+        unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM
         decide
       exact this hopB
     have T := barTgt_run R0 CutStepGlue.gcGrows S r x86 hg G B hmf frame epo pwo H hcop np named ha BS
