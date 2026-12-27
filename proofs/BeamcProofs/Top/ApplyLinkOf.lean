@@ -454,9 +454,9 @@ theorem lambda_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 wit 
       g < st.mach.functions.val.length ∧ m = (D g).lf.ssa.mod_atom.val ∧
         lowered.funs m index = some ⟨baseOf (lowOf st) (D g).lf.ssa, ⟨arity, n⟩⟩ ∧
         (D g).lf.ssa.param_types.val.length = arity + n ∧ ∀ ty ∈ (D g).lf.ssa.param_types.val, ty = .Term := by
-  obtain ⟨few, only⟩ := ImageLambdas.lambda_lowered cs hfin linked driver enc.progOf lambdas built h found
+  obtain ⟨few, honly⟩ := ImageLambdas.lambda_lowered cs hfin linked driver enc.progOf lambdas built h found
   refine ⟨few, fun g hm hi => ?_⟩
-  obtain ⟨lt, lf, hlf, facts⟩ := only g hm hi
+  obtain ⟨lt, lf, hlf, facts⟩ := honly g hm hi
   rw [(A.acc g lt).lf] at hlf
   obtain rfl := Option.some.inj hlf
   exact ⟨lt, facts⟩
@@ -506,8 +506,8 @@ theorem applyLink_inst [CertMode mode] (cs : CompileSpec mode raw .LinuxX86_64 w
   · refine missing_inst cs enc hfin driver built bifTable ?_ hn
     rw [names]
     exact notFirst
-  · obtain ⟨few, only⟩ := lambda_inst cs enc hfin linked driver lambdas built h A hl
-    exact ⟨few, fun _ g _ hm hi => only g hm hi⟩
+  · obtain ⟨few, honly⟩ := lambda_inst cs enc hfin linked driver lambdas built h A hl
+    exact ⟨few, fun _ g _ hm hi => honly g hm hi⟩
   · obtain ⟨ops, pcs, h1, h2, h3, h4, h5, h6⟩ :=
       apply_code (rd := rd) (progStruct_of_cut h) (linkedX86_inst enc runtime lowered) A hg hC hop
     exact ⟨ops, pcs, U g ops _ h2 h3.1 h1, h2, h3, h4, h5, h6⟩
