@@ -72104,33 +72104,67 @@ def mach_verify.segprod.arith_call
   Result ((core.result.Result mach_verify.segprod.Op Std.U16) ×
     BeamcCore.Opt.ssa_sym.sym.Arena)
   := do
-  let s1 := alloc.vec.Vec.deref mf.ops
-  let j ← mach_verify.segprod.restored_check s1 p.ri.cret pos
-  if j = mach_verify.segprod.NOPOS
-  then ok (core.result.Result.Err mach_verify.segprod.ERR_ARITH_CHECK, ar)
+  if s = 0#i64
+  then
+    if mf.frame_size != 0#u32
+    then ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, ar)
+    else
+      let s1 := alloc.vec.Vec.deref mf.ops
+      let j ← mach_verify.segprod.restored_check s1 p.ri.cret pos
+      if j = mach_verify.segprod.NOPOS
+      then ok (core.result.Result.Err mach_verify.segprod.ERR_ARITH_CHECK, ar)
+      else
+        let b ← mach_verify.segprod.fails_out p mf pos j
+        if b
+        then
+          let i ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+              p.ri.args 1#usize
+          let (a, ar1) ← mach_verify.segprod.reg p ar i s
+          let i1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+              p.ri.args 2#usize
+          let (b1, ar2) ← mach_verify.segprod.reg p ar1 i1 s
+          let cret ← lift (UScalar.cast .U32 p.ri.cret)
+          let s2 ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
+          let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s2
+          let args ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
+          let args1 ← alloc.vec.Vec.push args b1
+          let (i2, ar4) ← mach_verify.segprod.sp_node ar3 s
+          let args2 ← alloc.vec.Vec.push args1 i2
+          ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+            (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new Std.U64)
+            args2 (alloc.vec.Vec.new opt_verify.seg.Loc)) ws), ar4)
+        else
+          ok (core.result.Result.Err mach_verify.segprod.ERR_ARITH_CHECK, ar)
   else
-    let b ← mach_verify.segprod.fails_out p mf pos j
-    if b
-    then
-      let i ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-          p.ri.args 1#usize
-      let (a, ar1) ← mach_verify.segprod.reg p ar i s
-      let i1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-          p.ri.args 2#usize
-      let (b1, ar2) ← mach_verify.segprod.reg p ar1 i1 s
-      let cret ← lift (UScalar.cast .U32 p.ri.cret)
-      let s2 ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
-      let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s2
-      let args ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
-      let args1 ← alloc.vec.Vec.push args b1
-      let (i2, ar4) ← mach_verify.segprod.sp_node ar3 s
-      let args2 ← alloc.vec.Vec.push args1 i2
-      ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
-        (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new Std.U64) args2
-        (alloc.vec.Vec.new opt_verify.seg.Loc)) ws), ar4)
-    else ok (core.result.Result.Err mach_verify.segprod.ERR_ARITH_CHECK, ar)
+    let s1 := alloc.vec.Vec.deref mf.ops
+    let j ← mach_verify.segprod.restored_check s1 p.ri.cret pos
+    if j = mach_verify.segprod.NOPOS
+    then ok (core.result.Result.Err mach_verify.segprod.ERR_ARITH_CHECK, ar)
+    else
+      let b ← mach_verify.segprod.fails_out p mf pos j
+      if b
+      then
+        let i ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            p.ri.args 1#usize
+        let (a, ar1) ← mach_verify.segprod.reg p ar i s
+        let i1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+            p.ri.args 2#usize
+        let (b1, ar2) ← mach_verify.segprod.reg p ar1 i1 s
+        let cret ← lift (UScalar.cast .U32 p.ri.cret)
+        let s2 ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
+        let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s2
+        let args ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
+        let args1 ← alloc.vec.Vec.push args b1
+        let (i2, ar4) ← mach_verify.segprod.sp_node ar3 s
+        let args2 ← alloc.vec.Vec.push args1 i2
+        ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+          (opt_verify.seg.StepKind.Barrier op (alloc.vec.Vec.new Std.U64) args2
+          (alloc.vec.Vec.new opt_verify.seg.Loc)) ws), ar4)
+      else ok (core.result.Result.Err mach_verify.segprod.ERR_ARITH_CHECK, ar)
 
 /-- [beamc_core::mach_verify::segprod::copy_src]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/
@@ -72352,16 +72386,6 @@ def mach_verify.segprod.rt_row_call
               let (r1, ar1) ←
                 mach_verify.segprod.arith_call p mf ar pos s r.barrier
               ok (r1, p, ar1)
-
-/-- Trait implementation: [beamc_core::mach::{impl core::cmp::PartialEq<beamc_core::mach::Cond> for beamc_core::mach::Cond}]
-    Source: 'crates/beamc-core/src/mach.rs' -/
-@[reducible]
-impl_def mach.Cond.Insts.CoreCmpPartialEqCond : core.cmp.PartialEq beamc_core.mach.Cond
-  beamc_core.mach.Cond := {
-  eq := mach.Cond.Insts.CoreCmpPartialEqCond.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    mach.Cond.Insts.CoreCmpPartialEqCond
-}
 
 /-- [beamc_core::mach_verify::segprod::past_check]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs' -/

@@ -81,7 +81,7 @@ structure NcMach (X : CutCtx World) (σt σt' : BeamcProofs.Sim.MachEv.State Wor
   old : ∀ a w, Zn.heap a w → Zn'.heap a w
   heap : ∀ a x, (heapView X.arch X.prog σt').stable a = some x → Zn'.heap a 8
   view : (heapView X.arch X.prog σt).Le (heapView X.arch X.prog σt')
-  regs : ∀ r : U32, (∀ w ∈ stp.writes.val, w.loc ≠ .Reg r) → R'.reg r.val = R.reg r.val
+  regs : ∀ r : U32, (∀ w ∈ stp.writes.val, w.loc ≠ .Reg r) → (∃ x, RegHolds st r.val x) → R'.reg r.val = R.reg r.val
   frame : ∃ spW, FrameWords P Zn R R' spW ∧ ∀ (A : Arena) E ρ φ, ar.nodes.val <+: A.nodes.val → Facts A →
     Coh Zn R A st E ρ φ → P E → ∀ i1 sb sk, args.val[2]? = some i1 → certcheck_mach.base_off A i1 = ok (sb, sk) →
       A.nodes.val[sb.val]? = some .SpEntry → spW = E.spEntry + sk.bv
@@ -291,7 +291,7 @@ theorem coh_barrier_nc (gcG : GcGrows) {X : CutCtx World} {eC : Nat → BitVec 6
     · obtain ⟨e, he, hr1, hx1⟩ := h0
       refine .inl ⟨⟨e, he, hr1, hx1⟩, ?_⟩
       rw [← hr1]
-      refine M.regs e.1 fun w hwm hl => ?_
+      refine M.regs e.1 (fun w hwm hl => ?_) ⟨x, e, he, rfl, hx1⟩
       obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hwm
       have hj' : j < ws.val.length := by omega
       exact hnw j hj' ⟨hj', e.1, ((wall j hj' hj).1).trans hl, hr1⟩

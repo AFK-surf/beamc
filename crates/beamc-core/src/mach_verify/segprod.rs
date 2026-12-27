@@ -2329,6 +2329,9 @@ fn call_ind(p: &mut Prod, mf: &PhysMachFunction, pos: usize, reg: u8) -> Result<
 /// operands and the stack pointer. Its exception check is folded (`past_check`): a failure leaves the
 /// function, as the source's does.
 fn arith_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, op: u32) -> Result<Op, u16> {
+    if s == 0 && mf.frame_size != 0 {
+        return Err(ERR_CALLRT);
+    }
     let j = restored_check(&mf.ops, p.ri.cret, pos);
     if j == NOPOS || !fails_out(p, mf, pos, j) {
         return Err(ERR_ARITH_CHECK);
