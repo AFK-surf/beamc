@@ -13,7 +13,6 @@ reads off it, stated against `real.beam` / `core`:
 * `PrimRows core` — every kept primitive row is the `-nifs` query, a comparison or a test (`primRows_of_narrow`);
 * `CmpTyped core` — every comparison row writes one `Bool` value (`cmpTyped_of_narrow`);
 * `noApplyBif` — no builtin tail call of `erlang:apply/2,3` (`noApplyBif_of_narrow`);
-* no fallback-`apply` tail call (`noTailApply_of_narrow`);
 * no closed-world override export (`noOverrideExport_of_narrow`).
 
 The bodies are stated literally, so they are the definitions the closing theorem names. -/
@@ -267,7 +266,7 @@ theorem constTyped_of_narrow {prog : beam.BeamProgram}
       BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term := by
   intro f fMem b bMem d n mem
-  have r := kept_const_term (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
+  have r := kept_const_term (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem)
   rwa [Narrow.deref_val'] at r
 
 /-- **`PrimRows core`** (NIFSTART-EMIT and comparison rows) from the narrow check: every primitive row
@@ -281,7 +280,7 @@ theorem primRows_of_narrow {prog : beam.BeamProgram}
           ((∃ k, op = .Cmp k) ∧ exc = none) ∨
           BeamcProofs.Opt.Extracted.CoreToFullSsa.TestRow f (.Prim d op args exc) := by
   intro f fMem b bMem d op args exc mem
-  rcases kept_prim (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem) with
+  rcases kept_prim (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem) with
     cmp | ⟨test, rfl, dst, dstsEq, typed⟩ | ⟨rfl, rfl, three, dst, dstsEq, typed⟩
   · exact .inr (.inl cmp)
   · rw [Narrow.deref_val'] at typed
@@ -301,7 +300,7 @@ theorem cmpTyped_of_narrow {prog : beam.BeamProgram}
       BeamcCore.Opt.ssa.SsaInstr.Prim dsts (.Cmp k) args none ∈ b.instrs.val →
       ∃ d, dsts.val = [d] ∧ f.val_types.val[d.val]? = some .Bool := by
   intro f fMem b bMem dsts k args mem
-  obtain ⟨d, hd, r⟩ := kept_cmp_bool (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
+  obtain ⟨d, hd, r⟩ := kept_cmp_bool (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem)
   rw [Narrow.deref_val'] at r
   exact ⟨d, hd, r⟩
 
@@ -310,7 +309,7 @@ theorem switchTwo_of_narrow {prog : beam.BeamProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ v k cases d args,
       b.term = .Switch v k cases d args → 2 ≤ cases.val.length :=
-  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.2.2
+  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.2
 
 /-- **`noApplyBif`** from the narrow check. -/
 theorem noApplyBif_of_narrow {prog : beam.BeamProgram}
@@ -319,7 +318,7 @@ theorem noApplyBif_of_narrow {prog : beam.BeamProgram}
       ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
          (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
          (args.val.length = 2 ∨ args.val.length = 3)) :=
-  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.2.1
+  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.1
 
 /-- **No builtin call of `erlang:apply/2,3`** (`CALL-NO-APPLY-BIF`) from the narrow check. -/
 theorem noApplyCall_of_narrow {prog : beam.BeamProgram}
@@ -329,15 +328,7 @@ theorem noApplyCall_of_narrow {prog : beam.BeamProgram}
       ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
          (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
          (args.val.length = 2 ∨ args.val.length = 3)) :=
-  fun f fMem b bMem _ _ _ _ _ mem => kept_callBif_not_apply (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
-
-/-- **No fallback-`apply` tail call** from the narrow check (`noTailApply`; it replaces
-`tailBif_of_narrow`, whose no-`TailCallDirect` half the narrow build no longer gives: in-program
-direct tail calls, across modules too, are kept). -/
-theorem noTailApply_of_narrow {prog : beam.BeamProgram}
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
-    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args :=
-  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).1
+  fun f fMem b bMem _ _ _ _ _ mem => kept_callBif_not_apply (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem)
 
 /-- **`noOverrideExport`** from the narrow check of any program (no `RealLift` needed): no export of
 a module of `prog` is a closed-world override name other than the three the lifter shadows

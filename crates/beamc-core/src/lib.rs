@@ -895,9 +895,9 @@ mod certified_build_tests {
         assert!(hit[0] & ssa::NARROW_FN_BIF != 0, "{:?}", r.functions);
     }
 
-    /// The narrow build accepts `call_ext`, `call_ext_last` and `swap` of y registers, and refuses a
-    /// `call_ext` or `call_ext_last` whose import is neither a function of the program nor a BIF: its
-    /// lift is a fallback `apply` (`refused_instr`, `refused_block`).
+    /// The narrow build accepts `call_ext`, `call_ext_last` and `swap` of y registers. Where the import
+    /// is neither a function of the program nor a BIF the lift is a fallback `apply`: accepted of a
+    /// `call_ext_last` (a tail call), refused of a `call_ext` (`refused_instr`).
     #[test]
     fn certified_build_admits_remote_calls_and_swap() {
         use beam::opcodes::{OP_CALL_EXT, OP_CALL_EXT_LAST, OP_SWAP};
@@ -931,8 +931,52 @@ mod certified_build_tests {
             m.code[call].args[1] = beam::BeamArg::Unsigned((m.imports.len() - 1) as u64);
             let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
             assert_eq!((applies(&core_ssa), tail_applies(&core_ssa)), counts);
-            let refused = ssa::program::check_narrow(&prog, &core_ssa, true).unwrap_err();
-            assert!(refused.message.starts_with("fallback apply"), "{refused:?}");
+            let checked = ssa::program::check_narrow(&prog, &core_ssa, true);
+            if op == OP_CALL_EXT_LAST {
+                checked.expect("narrow");
+            } else {
+                let refused = checked.unwrap_err();
+                assert!(refused.message.starts_with("fallback apply"), "{refused:?}");
+            }
+        }
+    }
+
+    /// A `call_ext_only` whose import nothing defines is a tail `apply` too, and accepted.
+    #[test]
+    fn certified_build_admits_a_call_ext_only_that_falls_back() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let name = m.atoms.iter().position(|a| *a == m.name).expect("the module's name") as u32;
+        let call = m.code.iter().position(|i| i.opcode == beam::opcodes::OP_CALL_EXT_ONLY).expect("the call");
+        let beam::BeamArg::Unsigned(import) = m.code[call].args[1] else { panic!("an import") };
+        let old = &m.imports[import as usize];
+        let unknown = beam::ImportEntry { mod_atom: old.mod_atom, fun_atom: name, arity: old.arity };
+        m.imports.push(unknown);
+        m.code[call].args[1] = beam::BeamArg::Unsigned((m.imports.len() - 1) as u64);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        assert_eq!(core_ssa.functions.iter().flat_map(|f| f.blocks.iter())
+            .filter(|b| matches!(b.term, ssa::SsaTerm::TailCallApply { .. })).count(), 1);
+        ssa::program::check_narrow(&prog, &core_ssa, true).expect("narrow");
+    }
+
+    /// The narrow build accepts `apply_last` with any number of arguments (the machine side bounds
+    /// it, `segprod::apply_mfa_tail`).
+    #[test]
+    fn certified_build_admits_a_tail_apply() {
+        for raw in [
+            &include_bytes!("../../beamc-bench/tests/fixtures/tail_apply.beam")[..],
+            include_bytes!("../../beamc-bench/tests/fixtures/tail_apply_two.beam"),
+        ] {
+            let mut m = beam::decode_module(raw).expect("decodes");
+            let _ = beam::take_reflection_chunks(&mut m);
+            assert!(m.code.iter().any(|i| i.opcode == beam::opcodes::OP_APPLY_LAST));
+            let prog = beam::BeamProgram { modules: alloc::vec![m] };
+            let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+            assert!(core_ssa.functions.iter().flat_map(|f| f.blocks.iter())
+                .any(|b| matches!(b.term, ssa::SsaTerm::TailCallApply { .. })));
+            ssa::program::check_narrow(&prog, &core_ssa, true).expect("narrow");
         }
     }
 

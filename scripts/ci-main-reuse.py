@@ -167,13 +167,16 @@ CHECK_EXTRA_INPUT_FILES: tuple[str, ...] = (
     "proofs/BeamcProofs/Spec/F0Builtins.lean",
     "proofs/BeamcProofs/Top/F0/CompiledData.lean",
     "proofs/BeamcProofs/Top/F0/CompiledDataLit.lean",
+    "proofs/BeamcProofs/Top/MakeFunData.lean",
     "proofs/BeamcProofs/Top/R10/CompiledData.lean",
+    "proofs/BeamcProofs/Top/R10/SaveSlotData.lean",
     "tests/fixtures/arith.beam",
     "tests/fixtures/certified_shadowed/code.beam",
     "tests/fixtures/data_ops.beam",
     "tests/fixtures/f0/f0.beam",
     "tests/fixtures/proc_ring.beam",
     "tests/fixtures/stage/cv_swap.beam",
+    "tests/fixtures/stage/cv_yreg.beam",
 )
 WASM_TEST_FILE = "crates/beamc-oracle/tests/overflow_checks.rs"
 WASM_IGNORED_PREFIXES: tuple[str, ...] = (

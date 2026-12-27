@@ -965,12 +965,6 @@ theorem read_list_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput) (l :
     · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       exact held
 
-/-- Reading a list of F0 sources (`make_fun3`'s free variables). -/
-theorem read_list_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (l : Slice beam.BeamArg) (at' : Usize)
-    (_ : ∀ a ∈ l.val, F0Src a) (good : Good direct made avoid rows s) :
-    Post (FnLift.read_list s input l at') (fun out => Steps direct made avoid rows s out.2) :=
-  read_list_steps s input l at' good
-
 /-- `read_list` reads one value per element. -/
 theorem read_list_length (s : FnLift) (input : LiftInput) (l : Slice beam.BeamArg) (at' : Usize) :
     Post (FnLift.read_list s input l at') (fun out => ∀ vs, out.1 = .Ok vs → vs.val.length = l.val.length) := by
@@ -1167,11 +1161,10 @@ theorem lift_fun_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a 
       reduce_at run
       closure_call_tail
 
-/-- **`make_fun3` (171)**: the free variables are read as F0 sources, then `MakeFun` on the open
+/-- **`make_fun3` (171)**: the free variables are read, then `MakeFun` on the open
 row and the destination written. -/
 theorem lift_make_fun_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
     (idx : Usize) (good : Good direct made avoid rows s)
-    (srcs : ∀ l, a.val[2]? = some (.List l) → ∀ x ∈ l.val, F0Src x)
     (isList : ∀ x, a.val[2]? = some x → ∃ l, x = .List l)
     (mades : ∀ (a0 : beam.BeamArg) (i : U64) (fe : beam.FunEntry) (c : ssa.FuncId) (st : FnLift)
       (l : alloc.vec.Vec beam.BeamArg),
@@ -1210,10 +1203,7 @@ theorem lift_make_fun_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a 
     obtain rfl := Result.ok_injective elemsRun
     obtain ⟨⟨rr, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
     have readLen := read_list_length s input _ idx _ readRun
-    have first := read_list_f0 s input _ idx (by
-      intro x member
-      simp only [BeamcProofs.Ssa.deref_val] at member
-      exact srcs l envAt' x member) good _ readRun
+    have first := read_list_steps s input _ idx good _ readRun
     obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rr with
     | Err _ =>
@@ -1477,17 +1467,19 @@ theorem emit_return : EmitOk specReturn := by
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact (Steps.refl good).lifted
 
-theorem emit_move : EmitOk specMove := by
+/-- A stricter shape emits too. -/
+theorem EmitOk.mono {n : Nat} {weak strict : beam.BeamInstr → Prop} (h : EmitOk ⟨n, weak⟩)
+    (sub : ∀ ins, strict ins → weak ins) : EmitOk ⟨n, strict⟩ :=
+  fun s input idx b ins atIdx op shape => h s input idx b ins atIdx op (sub ins shape)
+
+theorem emit_move {operands : beam.BeamInstr → Prop} : EmitOk ⟨64, operands⟩ := by
   emit_start
-  have h : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa [specMove] using op)
+  have h : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using op)
   rw [h] at run
   reduce_at run
-  have srcOk := shape.1
-  obtain ⟨ba, baAt, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨baInside, baEq⟩ := vidx_ok _ _ _ baAt
-  have src : F0Src ba := srcOk ba (by rw [baEq]; exact List.getElem?_eq_getElem baInside)
+  obtain ⟨ba, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  have first := read_f0 s input ba idx src good _ readRun
+  have first := read_steps s input ba idx good _ readRun
   obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
   cases r with
   | Ok val =>
@@ -1605,18 +1597,16 @@ theorem emit_callFun : EmitOk specCallFun := by
   reduce_at run
   exact lift_fun_call_f0 s input _ (.inl rfl) idx b good noHandler (fun e => absurd e (by decide)) _ run
 
-theorem emit_makeFun : EmitOk specMakeFun := by
+/-- `make_fun3` whose third operand is a list. -/
+theorem emit_makeFun {operands : beam.BeamInstr → Prop}
+    (list : ∀ ins, operands ins → ∃ a b l, ins.args.val = [a, b, .List l]) : EmitOk ⟨171, operands⟩ := by
   emit_start
-  have h : ins.opcode = 171#u16 := UScalar.eq_of_val_eq (by simpa [specMakeFun] using op)
-  obtain ⟨i, r, l, argsEq, freeSrc⟩ := shape
+  have h : ins.opcode = 171#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  obtain ⟨_, _, l, argsEq⟩ := list ins shape
   rw [h] at run
   reduce_at run
   obtain ⟨⟨r, s1⟩, funRun, run⟩ := (bind_eq_ok _ _ _).mp run
   have step := lift_make_fun_f0 s input _ idx good
-    (fun l' at2 x member => by
-      simp only [BeamcProofs.Ssa.deref_val, argsEq] at at2
-      obtain rfl := beam.BeamArg.List.inj (Option.some.inj at2).symm
-      exact (freeSrc x member).src)
     (fun x at2 => by
       simp only [BeamcProofs.Ssa.deref_val, argsEq] at at2
       exact ⟨l, (Option.some.inj at2).symm⟩)
@@ -2183,14 +2173,14 @@ theorem emit_eqExact : EmitOk specEqExact := by
     · exact cb.src) _ guardRun
   forward_state <;> exact step
 
-/-- `select_val` / `select_tuple_arity` (59 / 60, `lift_select`) on table keys: the subject read (an x register), then the row
+/-- `select_val` / `select_tuple_arity` (59 / 60, `lift_select`) on table keys: the subject read, then the row
 closes with one `Switch` (an F0 terminator); the compare-chain fallback is never taken, every key
 having a table shape (`LiftB0Select.switch_cases_keys`). -/
 theorem lift_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx : Usize)
-    (ins : beam.BeamInstr) (atIdx : input.m.code.val[idx.val]? = some ins) (shape : selectValShape ins)
+    (ins : beam.BeamInstr) (atIdx : input.m.code.val[idx.val]? = some ins) (shape : selectShape (fun _ => True) ins)
     (good : Good direct made avoid rows s) :
     Post (FnLift.lift_select s input idx) (fun out => Lifted direct made avoid rows s out.2) := by
-  obtain ⟨a, r, f, items, args, subj, _, _, _, pairs⟩ := shape
+  obtain ⟨a, f, items, args, _, _, _, _, pairs⟩ := shape
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_select at run
   obtain ⟨bi, biAt, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -2209,8 +2199,7 @@ theorem lift_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx 
     simpa using this.symm
   subst baIs
   obtain ⟨⟨r0, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
-  rw [subj.read_eq] at readRun
-  have first := read_f0 s input (.XReg r) idx trivial good _ readRun
+  have first := read_steps s input ba idx good _ readRun
   obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
   cases r0 with
   | Err _ =>
@@ -2287,7 +2276,7 @@ theorem lift_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx 
 /-- `lift_guard`'s 59 / 60 arm is `lift_select`. -/
 theorem lift_guard_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg) (op : U16)
     (idx : Usize) (opIs : op = 59#u16 ∨ op = 60#u16) (ins : beam.BeamInstr)
-    (atIdx : input.m.code.val[idx.val]? = some ins) (shape : selectValShape ins) (good : Good direct made avoid rows s) :
+    (atIdx : input.m.code.val[idx.val]? = some ins) (shape : selectShape (fun _ => True) ins) (good : Good direct made avoid rows s) :
     Post (FnLift.lift_guard s input a op idx) (fun out => Lifted direct made avoid rows s out.2) := by
   rintro ⟨res, after⟩ guardRun
   unfold FnLift.lift_guard at guardRun
@@ -2312,18 +2301,18 @@ theorem lift_guard_select_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput)
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective guardRun)
       exact inner
 
-theorem emit_selectVal : EmitOk specSelectVal := by
+theorem emit_selectVal : EmitOk ⟨59, selectShape fun _ => True⟩ := by
   emit_start
-  have h : ins.opcode = 59#u16 := UScalar.eq_of_val_eq (by simpa [specSelectVal] using op)
+  have h : ins.opcode = 59#u16 := UScalar.eq_of_val_eq (by simpa using op)
   rw [h] at run
   reduce_at run
   obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
   have step := lift_guard_select_f0 s input _ _ idx (.inl rfl) ins atIdx shape good _ guardRun
   forward_state <;> exact step
 
-theorem emit_selectArity : EmitOk specSelectArity := by
+theorem emit_selectArity : EmitOk ⟨60, selectShape fun _ => True⟩ := by
   emit_start
-  have h : ins.opcode = 60#u16 := UScalar.eq_of_val_eq (by simpa [specSelectArity] using op)
+  have h : ins.opcode = 60#u16 := UScalar.eq_of_val_eq (by simpa using op)
   rw [h] at run
   reduce_at run
   obtain ⟨⟨r, s1⟩, guardRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -2334,7 +2323,8 @@ theorem emit_selectArity : EmitOk specSelectArity := by
 theorem emits_all : ∀ spec ∈ admittedSpecs, EmitOk spec :=
   forall_spec emit_label emit_funcInfo emit_intCodeEnd emit_call emit_callLast emit_callOnly emit_return
     emit_move emit_callExtOnly emit_line emit_testHeap
-    emit_callFun emit_makeFun emit_callFun2 emit_jump emit_allocate emit_allocateHeap emit_deallocate
-    emit_initYregs emit_swap emit_getHd emit_eqExact emit_selectVal emit_selectArity
+    emit_callFun (emit_makeFun fun _ ⟨_, _, _, args, _⟩ => ⟨_, _, _, args⟩) emit_callFun2 emit_jump emit_allocate emit_allocateHeap emit_deallocate
+    emit_initYregs emit_swap emit_getHd emit_eqExact
+    (emit_selectVal.mono fun _ => selectValShape.any) (emit_selectArity.mono fun _ => selectValShape.any)
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows
