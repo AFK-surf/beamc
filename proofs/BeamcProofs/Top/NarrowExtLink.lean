@@ -1,0 +1,386 @@
+import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
+import BeamcProofs.Sim.BeamToSsa.LiftProjectExt
+import Batteries.Tactic.OpenPrivate
+
+/-!
+# Handler-tolerant lift link (`NarrowExtLink`)
+
+`LiftF0ExtLink.f0_ext_link_nif` assumes `noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none`
+throughout a function, which keeps `General.ext_of_run` tied to handler-free F0 rows.
+
+This module generalizes the row-by-row pairing between `CoreToFullSsa.programExt` and
+`LiftSsaExt.program` to `NarrowInstr` / `NarrowTerm` / `NarrowFunction`, which additionally admit:
+* `GetException` landing rows (`.landing .tryHandler`),
+* `ReRaise` rows with no edge or with an exception edge into a handler block,
+* calls with an exception edge into a handler block (`.caughtCall`),
+* `Raise tag reason` terminators for any `tag` in `CoreToFullSsa.exceptionClass` (`throw`, `error`,
+  `exit`).
+
+It drops the unused `LiftVertical.Representable` conjunct and has zero dependency on
+`LiftF0Rows` / `LiftF0Block` (`admitted_not_push`, `admitted_not_handler`).
+-/
+
+namespace BeamcProofs.Top.NarrowExtLink
+
+open Aeneas Aeneas.Std BeamcCore.Opt Spec FullMachine
+open BeamcProofs.Opt.Extracted
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (RefInstr RefTerm RefTermExt RefFunctionExt RefInstrNif
+  RefFunctionNif NifStartQuery CmpRow ConsRow TestRow MapRow RefTermNif SwitchTerm)
+open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink (R query_pair cmp_pair cons_pair
+  test_pair map_pair forall₂_append forall₂_flatten foldl_append_toList instr_edge_of_ref)
+open private block moduleCode extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open CoreToFullSsa.Internal (placeFunctions moduleLayout)
+
+variable {funIndex : Option CoreToFullSsa.FunIndexTable}
+
+/-- A production instruction accepted by both `CoreToFullSsa.instrExt` and `LiftSsaExt.instr`,
+without requiring the function to be handler-free. -/
+def NarrowInstr (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (i : ssa.SsaInstr) : Prop :=
+  (RefInstr link f i ∧ ∀ e, ssa.verify.instr_edge i = Result.ok (some e) →
+    CoreToFullSsa.handlerAt f e = none) ∨
+  NifStartQuery f i ∨
+  CmpRow f i ∨
+  ConsRow i ∨
+  TestRow f i ∨
+  (∃ dsts, i = .Prim dsts .GetException (alloc.vec.Vec.new ssa.ValId) none) ∨
+  (∃ dsts args fail, i = .Prim dsts .ReRaise args fail ∧
+    (fail = none ∨ ∃ e row, fail = some e ∧ f.blocks.val[e.val]? = some row ∧
+      row.params.val = [] ∧ (CoreToFullSsa.handlerAt f e).isSome)) ∨
+  (∃ ordinary e, CoreToFullSsa.callEdge i = some (ordinary, e) ∧
+    (CoreToFullSsa.handlerAt f e).isSome ∧
+    ∀ base entry, ∃ call, CoreToFullSsa.instr f base entry ordinary link = some (.control call)) ∨
+  (MapRow f i ∧ ∀ e, CoreToFullSsa.handlerAt f e = none)
+
+/-- A terminator accepted by both `CoreToFullSsa.termBlockExt` and `LiftSsaExt.termBlock`. -/
+def NarrowTerm (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Prop :=
+  RefTermNif link f t ∨
+  (∃ tag reason cls, t = .Raise tag reason ∧ CoreToFullSsa.exceptionClass tag = some cls)
+
+/-- A function whose blocks consist solely of `NarrowInstr` rows and `NarrowTerm` terminators. -/
+def NarrowFunction (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) : Prop :=
+  f.blocks.val ≠ [] ∧
+    ∀ b ∈ f.blocks.val, (∀ i ∈ b.instrs.val, NarrowInstr link f i) ∧ NarrowTerm link f b.term
+
+/-- Every `RefInstrNif` row in a handler-free function is a `NarrowInstr`. -/
+theorem narrowInstr_of_refInstrNif {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
+    {i : ssa.SsaInstr} (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none)
+    (ok : RefInstrNif link f i) : NarrowInstr link f i := by
+  rcases ok with ref | q | c | co | t | mp
+  · exact .inl ⟨ref, fun e _ => noHandler e⟩
+  · exact .inr (.inl q)
+  · exact .inr (.inr (.inl c))
+  · exact .inr (.inr (.inr (.inl co)))
+  · exact .inr (.inr (.inr (.inr (.inl t))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨mp, noHandler⟩)))))))
+
+/-- Every `RefFunctionNif` function (necessarily handler-free) is a `NarrowFunction`. -/
+theorem narrowFunction_of_refFunctionNif {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
+    (ok : RefFunctionNif link f) : NarrowFunction link f := by
+  obtain ⟨nonempty, rows⟩ := ok
+  have noHandler := CoreToFullSsa.noHandler_of_nif_rows (fun b member => (rows b member).1)
+  exact ⟨nonempty, fun b member =>
+    ⟨fun i hi => narrowInstr_of_refInstrNif noHandler ((rows b member).1 i hi),
+     .inl (rows b member).2⟩⟩
+
+open private continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa in
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
+/-- A `RefInstr` whose failure edge (if any) is not a handler block pairs identically across
+`instrExt` and `LiftSsaExt.instr`. -/
+theorem ref_pair_of_edge {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
+    {i : ssa.SsaInstr} (ref : RefInstr link f i) :
+    ∃ r, CoreToFullSsa.instrExt names f base entry i link resume = some r ∧
+      LiftSsaExt.instr names f base entry i link = some (R r) := by
+  obtain ⟨r, run⟩ := Option.isSome_iff_exists.mp
+    (CoreToFullSsa.instr_isSome (base := base) (entry := entry) ref)
+  have noEdge : ssa.verify.instr_edge i = Result.ok none := instr_edge_of_ref ref
+  have callNone : CoreToFullSsa.callEdge i = none := by
+    cases i <;> simp_all [ssa.verify.instr_edge, CoreToFullSsa.callEdge]
+  have rawNone : CoreToFullSsa.rawFailure i = none :=
+    Result.ok_injective ((CoreToFullSsa.rawFailure_eq i).symm.trans noEdge)
+  refine ⟨r, ?_, LiftSsaExt.instr_reference run noEdge⟩
+  cases r with
+  | prim body =>
+    simp [CoreToFullSsa.instrExt, callNone, run, rawNone, CoreToFullSsa.primitiveBlock,
+      CoreToFullSsa.lowerPrimitive]
+  | control old => simp [CoreToFullSsa.instrExt, callNone, run]
+  | ext body => exact absurd run CoreToFullSsa.instr_not_ext
+
+open private continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa in
+/-- Both `instrExt` and `LiftSsaExt.instr` succeed on a `NarrowInstr`. -/
+theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (resume : Option FullSsa.Edge)
+    {i : ssa.SsaInstr} (ok : NarrowInstr link f i) :
+    (CoreToFullSsa.instrExt names f base entry i link resume).isSome ∧
+      (LiftSsaExt.instr names f base entry i link).isSome := by
+  rcases ok with ⟨ref, _⟩ | query | cmp | cons | test | ⟨dsts, rfl⟩ |
+      ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | ⟨mp, noHandler⟩
+  · obtain ⟨r, hr, gr⟩ := ref_pair_of_edge (names := names) (base := base) (entry := entry)
+      (resume := resume) ref
+    exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
+  · obtain ⟨r, hr, gr⟩ := query_pair (names := names) (base := base) (entry := entry)
+      (resume := resume) query
+    exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
+  · cases i with
+    | Prim dsts op args fail =>
+      cases op <;> cases fail <;> simp only [CmpRow] at cmp
+      obtain ⟨r, l, hr, gr, _⟩ := cmp_pair cmp
+      exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
+    | _ => simp only [CmpRow] at cmp
+  · obtain ⟨r, l, hr, gr, _⟩ := cons_pair cons
+    exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
+  · obtain ⟨r, l, hr, gr, _⟩ := test_pair test
+    exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
+  · constructor
+    · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim]
+    · simp [LiftSsaExt.landing_instruction .tryHandler dsts]
+  · rcases failOk with rfl | ⟨e, row, rfl, found, empty, isHandler⟩
+    · constructor
+      · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr,
+          CoreToFullSsa.prim, CoreToFullSsa.rawFailure, CoreToFullSsa.primitiveBlock,
+          CoreToFullSsa.lowerPrimitive, continuation]
+      · have h := LiftSsaExt.instr_reference (names := names) (f := f) (base := base)
+          (entry := entry) (link := link) (i := .Prim dsts .ReRaise args none)
+          (old := .prim ⟨.reRaise, args.val.map (CoreToFullSsa.operand entry),
+            dsts.val.map (CoreToFullSsa.slot entry), none⟩)
+          (by simp [CoreToFullSsa.instr, CoreToFullSsa.prim, continuation]) (by rfl)
+        rw [h]; rfl
+    · obtain ⟨hk, hka⟩ := Option.isSome_iff_exists.mp isHandler
+      have ht : CoreToFullSsa.exceptionTarget f base e =
+          some ⟨CoreToFullSsa.blockPc f base e.val, hk⟩ := by
+        simp [CoreToFullSsa.exceptionTarget, hka]
+      have next : continuation f base (some e) = some (some (CoreToFullSsa.blockPc f base e.val)) := by
+        simp [continuation, found, empty]
+      constructor
+      · simp [CoreToFullSsa.instrExt, CoreToFullSsa.callEdge, CoreToFullSsa.instr,
+          CoreToFullSsa.prim, CoreToFullSsa.rawFailure, CoreToFullSsa.primitiveBlock, next, ht]
+      · have h := LiftSsaExt.runtime_raise_instruction (names := names) (link := link)
+          (entry := entry) (dsts := dsts) (args := args) false found empty ht
+        simp [show (if false then ssa.PrimOp.RawRaise else ssa.PrimOp.ReRaise) = .ReRaise from rfl] at h
+        rw [h]; rfl
+  · obtain ⟨hk, hka⟩ := Option.isSome_iff_exists.mp isHandler
+    have ht : CoreToFullSsa.exceptionTarget f base e =
+        some ⟨CoreToFullSsa.blockPc f base e.val, hk⟩ := by
+      simp [CoreToFullSsa.exceptionTarget, hka]
+    obtain ⟨call, hcall⟩ := hasCall base entry
+    constructor
+    · simp [CoreToFullSsa.instrExt, isCall, ht, hcall]
+    · simp [LiftSsaExt.instr, isCall, ht, hcall]
+  · obtain ⟨r, l, hr, gr, _⟩ := map_pair noHandler mp
+    exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
+
+/-- Both `bodyExt` and `mapM LiftSsaExt.instr` succeed on a list of `NarrowInstr` rows. -/
+theorem narrow_body_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (resume : Option FullSsa.Edge) :
+    ∀ (is : List ssa.SsaInstr), (∀ i ∈ is, NarrowInstr link f i) →
+      (CoreToFullSsa.bodyExt names f base entry link resume is).isSome ∧
+        (is.mapM (fun i => LiftSsaExt.instr names f base entry i link)).isSome
+  | [], _ => ⟨by simp [CoreToFullSsa.bodyExt], rfl⟩
+  | i :: rest, ok => by
+    obtain ⟨hrows, grows⟩ := narrow_body_some (names := names) (base := base)
+      (entry := entry) resume rest (fun j hj => ok j (List.mem_cons_of_mem _ hj))
+    obtain ⟨hr, gr⟩ := narrow_instr_some (names := names) (base := base) (entry := entry)
+      (if rest.isEmpty then resume else none) (ok i List.mem_cons_self)
+    obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp hr
+    obtain ⟨l, gr⟩ := Option.isSome_iff_exists.mp gr
+    obtain ⟨rows, hrows⟩ := Option.isSome_iff_exists.mp hrows
+    obtain ⟨ls, grows⟩ := Option.isSome_iff_exists.mp grows
+    constructor
+    · unfold CoreToFullSsa.bodyExt; rw [hr, hrows]; rfl
+    · rw [List.mapM_cons, gr, grows]; rfl
+
+/-- Both `termBlockExt` and `LiftSsaExt.termBlock` succeed on a `NarrowTerm`. -/
+theorem narrow_termBlock_some {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {t : ssa.SsaTerm} (pc : Nat) (ok : NarrowTerm link f t) :
+    (CoreToFullSsa.termBlockExt f base entry t link pc).isSome ∧
+      (LiftSsaExt.termBlock f base entry t link).isSome := by
+  rcases ok with nif | ⟨tag, reason, cls, rfl, hcls⟩
+  · rcases nif with (ref | ⟨reason, rfl⟩) | sw
+    · obtain ⟨t', run⟩ := Option.isSome_iff_exists.mp
+        (CoreToFullSsa.term_isSome (base := base) (entry := entry) (localEntry := fun _ => none)
+          (link := link) ref)
+      exact ⟨by simp [CoreToFullSsa.termBlockExt_of_term run],
+        by simp [LiftSsaExt.termBlock_reference (LiftSsaExt.term_reference run)]⟩
+    · constructor
+      · simp [CoreToFullSsa.termBlockExt_raise CoreToFullSsa.exceptionClass_error]
+      · simp [LiftSsaExt.termBlock, CoreToFullSsa.liftTerm_eq, CoreToFullSsa.termExt,
+          CoreToFullSsa.exceptionClass_error]
+    · cases t <;> simp only [SwitchTerm] at sw
+      rename_i value kind cs target args
+      obtain ⟨_, caseOk, b, atB, arB⟩ := sw
+      obtain ⟨lowered, hl⟩ := CoreToFullSsa.mapM_isSome
+        (g := fun c : ssa.SwitchCase => (CoreToFullSsa.edge f base entry c.target c.args.val).map
+          (CoreToFullSsa.switchKey c.key, ·))
+        (xs := cs.val) (fun c m => by
+          obtain ⟨b', h1, h2⟩ := caseOk c m
+          simp [CoreToFullSsa.edge, h1, h2])
+      obtain ⟨fb, hfb⟩ : ∃ e, CoreToFullSsa.edge f base entry target args.val = some e :=
+        Option.isSome_iff_exists.mp (by simp [CoreToFullSsa.edge, atB, arB])
+      exact ⟨by simp [CoreToFullSsa.termBlockExt, hl, hfb],
+        by simp [LiftSsaExt.termBlock, hl, hfb]⟩
+  · constructor
+    · simp [CoreToFullSsa.termBlockExt_raise hcls]
+    · simp [LiftSsaExt.termBlock, CoreToFullSsa.liftTerm_eq, CoreToFullSsa.termExt, hcls]
+
+/-- Both `blockExt` and `LiftSsaExt.block` succeed on a block of `NarrowInstr` rows ending in a
+`NarrowTerm`. -/
+theorem narrow_block_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {b : ssa.SsaBlock} (index : Nat)
+    (instrs : ∀ ins ∈ b.instrs.val, NarrowInstr link f ins) (last : NarrowTerm link f b.term) :
+    (CoreToFullSsa.blockExt names f base entry link b index).isSome ∧
+      (block names f base entry link b).isSome := by
+  obtain ⟨hb, glb⟩ := narrow_body_some (names := names) (base := base) (entry := entry)
+    (link := link) (CoreToFullSsa.resumeEdge f base entry b.term) b.instrs.val instrs
+  obtain ⟨ht, glt⟩ := narrow_termBlock_some (base := base) (entry := entry)
+    (CoreToFullSsa.blockPc f base index + b.instrs.val.length) last
+  obtain ⟨body, bodyExtRun⟩ := Option.isSome_iff_exists.mp hb
+  obtain ⟨lbody, liftRun⟩ := Option.isSome_iff_exists.mp glb
+  obtain ⟨tail, tailExt⟩ := Option.isSome_iff_exists.mp ht
+  obtain ⟨ltail, tailLift⟩ := Option.isSome_iff_exists.mp glt
+  exact ⟨by simp [CoreToFullSsa.blockExt, bodyExtRun, tailExt],
+    by simp [block, liftRun, tailLift]⟩
+
+theorem narrow_zipIdx_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} :
+    ∀ (xs : List ssa.SsaBlock) (n : Nat),
+      (∀ b ∈ xs, (∀ ins ∈ b.instrs.val, NarrowInstr link f ins) ∧ NarrowTerm link f b.term) →
+      ((xs.zipIdx n).mapM
+          (fun bi => CoreToFullSsa.blockExt names f base entry link bi.1 bi.2)).isSome ∧
+        (xs.mapM (block names f base entry link)).isSome
+  | [], _, _ => ⟨rfl, rfl⟩
+  | x :: xs, n, rows => by
+    obtain ⟨hr, gr⟩ := narrow_block_some (names := names) (base := base)
+      (entry := entry) n (rows x List.mem_cons_self).1 (rows x List.mem_cons_self).2
+    obtain ⟨hrs, grs⟩ := narrow_zipIdx_some (names := names) (base := base)
+      (entry := entry) xs (n + 1) (fun b hb => rows b (List.mem_cons_of_mem _ hb))
+    obtain ⟨r, hr⟩ := Option.isSome_iff_exists.mp hr
+    obtain ⟨l, gr⟩ := Option.isSome_iff_exists.mp gr
+    obtain ⟨rs, hrs⟩ := Option.isSome_iff_exists.mp hrs
+    obtain ⟨ls, grs⟩ := Option.isSome_iff_exists.mp grs
+    exact ⟨by simp [List.zipIdx_cons, List.mapM_cons, hr, hrs],
+      by simp [List.mapM_cons, gr, grs]⟩
+
+/-- Both `functionExt` and `LiftSsaExt.function` succeed on a `NarrowFunction`. -/
+theorem narrow_function_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {link : CoreToFullSsa.Link} (ok : NarrowFunction link f) :
+    (CoreToFullSsa.functionExt names f base link).isSome ∧
+      (LiftSsaExt.function names f base link).isSome := by
+  obtain ⟨nonempty, rows⟩ := ok
+  cases hentry : f.blocks.val with
+  | nil => exact absurd hentry nonempty
+  | cons entry rest =>
+    obtain ⟨hrs, grs⟩ := narrow_zipIdx_some (names := names) (base := base)
+      (entry := entry.params.val) (link := link) f.blocks.val 0 rows
+    rw [hentry] at hrs grs
+    obtain ⟨rs, hrs⟩ := Option.isSome_iff_exists.mp hrs
+    obtain ⟨ls, grs⟩ := Option.isSome_iff_exists.mp grs
+    constructor
+    · unfold CoreToFullSsa.functionExt; rw [hentry]; simp only [List.head?_cons, Option.bind_eq_bind, Option.bind_some]; rw [hrs]; rfl
+    · unfold LiftSsaExt.function; rw [hentry]; simp only [List.head?_cons, Option.bind_eq_bind, Option.bind_some]; rw [grs]; rfl
+
+/-- Both `moduleCodeExt` and `LiftSsaExt.moduleCode` succeed when every function is a
+`NarrowFunction`. -/
+theorem narrow_module_some {core : ssa.SsaProgram} {m : Nat}
+    (ok : ∀ f ∈ core.functions.val, NarrowFunction (CoreToFullSsa.programLink core funIndex) f) :
+    (CoreToFullSsa.moduleCodeExt core (CoreToFullSsa.programLink core funIndex) m).isSome ∧
+      (moduleCode core m funIndex).isSome := by
+  have each : ∀ fb ∈ moduleLayout core m,
+      (CoreToFullSsa.functionExt (.ofProgram core) fb.1 fb.2
+        (CoreToFullSsa.programLink core funIndex)).isSome ∧
+      (LiftSsaExt.function (.ofProgram core) fb.1 fb.2
+        (CoreToFullSsa.programLink core funIndex)).isSome := by
+    intro fb member
+    obtain ⟨g, b⟩ := fb
+    have inFiltered := CoreToFullSsa.placeFunctions_mem (fs := core.functions.val.filter
+      (fun f => f.mod_atom.val == m)) (pc := 0) member
+    exact narrow_function_some (ok g (List.mem_filter.mp inFiltered).1)
+  have allM : ∀ (fbs : List (ssa.SsaFunction × Nat)),
+      (∀ fb ∈ fbs,
+        (CoreToFullSsa.functionExt (.ofProgram core) fb.1 fb.2
+          (CoreToFullSsa.programLink core funIndex)).isSome ∧
+        (LiftSsaExt.function (.ofProgram core) fb.1 fb.2
+          (CoreToFullSsa.programLink core funIndex)).isSome) →
+      (fbs.mapM (fun fb => CoreToFullSsa.functionExt (.ofProgram core) fb.1 fb.2
+        (CoreToFullSsa.programLink core funIndex))).isSome ∧
+      (fbs.mapM (fun fb => LiftSsaExt.function (.ofProgram core) fb.1 fb.2
+        (CoreToFullSsa.programLink core funIndex))).isSome := by
+    intro fbs
+    induction fbs with
+    | nil => intro _; exact ⟨rfl, rfl⟩
+    | cons fb fbs ih =>
+      intro all
+      obtain ⟨hc, gc⟩ := all fb List.mem_cons_self
+      obtain ⟨hcs, gcs⟩ := ih (fun z hz => all z (List.mem_cons_of_mem _ hz))
+      obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp hc
+      obtain ⟨lc, gc⟩ := Option.isSome_iff_exists.mp gc
+      obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.mp hcs
+      obtain ⟨lcs, gcs⟩ := Option.isSome_iff_exists.mp gcs
+      exact ⟨by simp [List.mapM_cons, hc, hcs], by simp [List.mapM_cons, gc, gcs]⟩
+  obtain ⟨hcs, gcs⟩ := allM _ each
+  obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.mp hcs
+  obtain ⟨lcs, gcs⟩ := Option.isSome_iff_exists.mp gcs
+  constructor
+  · simp [CoreToFullSsa.moduleCodeExt, hcs]
+  · unfold moduleCode
+    simp only [Option.bind_eq_bind]
+    rw [show (fun (x : ssa.SsaFunction × Nat) => LiftSsaExt.function (.ofProgram core) x.1 x.2
+        (CoreToFullSsa.programLink core funIndex)) =
+      (fun fb => LiftSsaExt.function (.ofProgram core) fb.1 fb.2
+        (CoreToFullSsa.programLink core funIndex)) from rfl]
+    simp [gcs]
+
+/-- **Handler-tolerant lift link**: for any program of `NarrowFunction`s, both
+`CoreToFullSsa.programExt` and `LiftSsaExt.program` succeed and the projection of the lifted
+program equals `programExt`'s program (`LIFT-LINK`, `OPT-IN-LINK`, `LIFT-PROJECT` without
+`noHandler`, `Representable`, or `LiftF0Rows`). -/
+theorem narrow_ext_link {core : ssa.SsaProgram} {external : Exports}
+    (ok : ∀ f ∈ core.functions.val, NarrowFunction (CoreToFullSsa.programLink core funIndex) f) :
+    ∃ input lifted, CoreToFullSsa.programExt core external funIndex = some input ∧
+      LiftSsaExt.program core external funIndex = some lifted ∧
+      LiftVertical.project lifted = input := by
+  let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
+  have allM : ∀ (ms : List Nat),
+      (ms.mapM (CoreToFullSsa.moduleCodeExt core (CoreToFullSsa.programLink core funIndex))).isSome ∧
+      (ms.mapM (fun m => moduleCode core m funIndex)).isSome := by
+    intro ms
+    induction ms with
+    | nil => exact ⟨rfl, rfl⟩
+    | cons m ms ih =>
+      obtain ⟨hc, gc⟩ := narrow_module_some (m := m) ok
+      obtain ⟨hcs, gcs⟩ := ih
+      obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp hc
+      obtain ⟨lc, gc⟩ := Option.isSome_iff_exists.mp gc
+      obtain ⟨cs, hcs⟩ := Option.isSome_iff_exists.mp hcs
+      obtain ⟨lcs, gcs⟩ := Option.isSome_iff_exists.mp gcs
+      exact ⟨by simp [List.mapM_cons, hc, hcs], by simp [List.mapM_cons, gc, gcs]⟩
+  obtain ⟨hrows, grows⟩ := allM modules
+  obtain ⟨rows, hrows⟩ := Option.isSome_iff_exists.mp hrows
+  obtain ⟨lrows, grows⟩ := Option.isSome_iff_exists.mp grows
+  let link := CoreToFullSsa.programLink core funIndex
+  let input : FullSsa.Program := {
+    blocks := fun m => (rows.lookup m).getD #[]
+    atomTable := core.atom_table.val
+    funs := link.funs
+    exports := fun m n a =>
+      match link.exportId m n a with
+      | some id => ((CoreToFullSsa.Internal.findEntry (moduleLayout core m) id).map
+          Export.function).getD .undefined
+      | none => external m n a }
+  have full : CoreToFullSsa.programExt core external funIndex = some input := by
+    simp only [CoreToFullSsa.programExt, Option.bind_eq_bind]
+    rw [hrows]; rfl
+  obtain ⟨lifted, linked⟩ : ∃ lifted, LiftSsaExt.program core external funIndex = some lifted := by
+    cases accepted : CoreToFullSsa.program core external funIndex with
+    | some std => exact ⟨.reference std, by simp [LiftSsaExt.program, accepted]⟩
+    | none =>
+      refine ⟨.extended { input with blocks := fun _ => #[] }
+        (fun m => (lrows.lookup m).getD #[]), ?_⟩
+      unfold LiftSsaExt.program
+      rw [accepted]
+      unfold extendedProgram
+      simp only [Option.bind_eq_bind]
+      rw [grows]; rfl
+  exact ⟨input, lifted, full, linked, LiftProjectExt.liftProject_ext linked full⟩
+
+end BeamcProofs.Top.NarrowExtLink
