@@ -803,11 +803,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         rw [eA, eP, e4]
         exact ⟨by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, hstep⟩
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-<<<<<<< d0f370cc1
-        (runs_raised R0 S hg hI H run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev after tgt) ent
-=======
-        (runs_raised R0 S hg hI H (notArith_func hcop) run stop bifRow md safe naX buX threwX nv flX adm ahX modX sameX hev after tgt) ent
->>>>>>> 294b06407827cdbd56f651481dfb4c759f8e2b51
+        (runs_raised R0 S hg hI H (notArith_func hcop) run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev after tgt) ent
     | false =>
       -- the exception leaves the frame
       have nl : ¬ LocalCheck P g cl.pos.val := not_localCheck_of_own rest hown
@@ -868,11 +864,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       rw [eA, eP, e4]
       exact back
     exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-<<<<<<< d0f370cc1
-      (runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX.1 flX.2 ahX modX sameX hev fE after tgt) ent
-=======
-      (runs_back R0 S hg hI H (notArith_func hcop) run stop bifRow md safe naX buX backX flX adm ahX modX sameX hev fE after tgt) ent
->>>>>>> 294b06407827cdbd56f651481dfb4c759f8e2b51
+      (runs_back R0 S hg hI H (notArith_func hcop) run stop bifRow md safe naX buX backX flX.1 flX.2 ahX modX sameX hev fE after tgt) ent
 
 end Run
 
