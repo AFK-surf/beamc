@@ -566,7 +566,10 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       · rw [if_pos hp]
         cases (npin x).or (fz x) with
         | some v => exact ⟨v, rfl⟩
-        | none => simp only [Option.or, dif_pos ⟨r, h⟩]; exact ⟨_, rfl⟩
+        | none =>
+          have hr : ∃ r, RegHolds st2 r x := ⟨r, h⟩
+          simp only [Option.or, dif_pos hr]
+          exact ⟨_, rfl⟩
       · rw [if_neg hp, dif_pos ⟨r, h⟩]; exact ⟨_, rfl⟩).of_le fun _ _ h => excVn_some h) pf al hzi'
     (hpx.trans hctx.symm) (vnLane_excVn vnl) sm (nfE.keep
       (BeamcProofs.CertCheck.FactDefs.FactsKept.trans (BeamcProofs.CertCheck.TagsWalk.iter_factsKept (Reads.ofState σt.m) hi (fun _ _ h => by cases h)

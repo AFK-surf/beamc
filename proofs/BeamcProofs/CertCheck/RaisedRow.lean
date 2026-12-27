@@ -280,11 +280,10 @@ theorem raised_callBif (hA : Accepted X pi ci ar0 w0) {arS0 : BeamcCore.Opt.ssa_
     cases ins with
     | Prim dsts op pa fl =>
       cases op <;> cases fl <;> simp only [BeamcProofs.SsaSym.Ext.recipe] at hrc
-      all_goals try cases hrc
-      exact hnotMap dsts pa _ rfl
+      all_goals first | cases hrc | exact hnotMap dsts pa _ rfl | ((repeat' split at hrc) <;> simp_all)
     | _ =>
       simp only [BeamcProofs.SsaSym.Ext.recipe] at hrc
-      all_goals first | cases hrc | ((repeat' split at hrc) <;> cases hrc)
+      all_goals first | cases hrc | ((repeat' split at hrc) <;> simp_all) | (dsimp only [cond] at hrc; split at hrc <;> cases hrc)
   obtain ⟨m, fn, xs, rfl⟩ := BeamcProofs.SsaSym.Ext.recipe_effectExit hrc
   exact ⟨dd, m, fn, xs, t, hins⟩
 
