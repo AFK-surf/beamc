@@ -3158,11 +3158,24 @@ private theorem instr_sym_map_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunc
     rw [← hr'] at hx
     simp at hx
   · simp only [↓reduceIte] at hq
-    obtain ⟨v, -, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
-    have e1 := Result.ok_injective hq
-    simp only [Prod.mk.injEq] at e1
-    rw [← e1.1] at hx
-    exact Option.some.inj hx
+    obtain ⟨b2, -, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
+    cases b2
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hq
+      unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at hq
+      simp only [core.option.Option.is_some, ite_self, ↓reduceIte] at hq
+      obtain ⟨r', hr', hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
+      have e1 := Result.ok_injective hq
+      simp only [Prod.mk.injEq] at e1
+      rw [← e1.1] at hx
+      simp only [BeamcCore.CertCheck.ssa_sym.ssa.other, Result.ok.injEq] at hr'
+      rw [← hr'] at hx
+      simp at hx
+    · simp only [↓reduceIte] at hq
+      obtain ⟨v, -, hq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hq
+      have e1 := Result.ok_injective hq
+      simp only [Prod.mk.injEq] at e1
+      rw [← e1.1] at hx
+      exact Option.some.inj hx
 
 /-- **`src_row` with a taken failure**, decomposed. -/
 theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
