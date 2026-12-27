@@ -47,7 +47,8 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
     {r1 : U8} (h1 : p.ri.args.val[1]? = some r1) {code : U32} {key : alloc.vec.Vec U64}
     (desc : mach_verify.segprod.prim_desc_before mf q r1 = ok (some (code, key)))
     {prow : mach_verify.linear.table.AdmittedPrim} (hp : mach_verify.linear.table.prim_row code = ok (some prow))
-    {nr : U32} (hr : prow.result = .XRegs nr) : mach_verify.segprod.call_exc_value p mf q 0#u64 = ok true := by
+    (hr : (∃ nr, prow.result = .XRegs nr) ∨ prow.result = .XRegsTail) :
+    mach_verify.segprod.call_exc_value p mf q 0#u64 = ok true := by
   unfold mach_verify.segprod.call_exc_value
   rw [index_of hat]
   simp only [bind_ok]
@@ -64,7 +65,7 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
   rw [i1]
   have hs : mach_verify.linear.table.prim_fail_sentinel prow = ok (some 0#u64) := by
     unfold mach_verify.linear.table.prim_fail_sentinel
-    rw [hr]
+    rcases hr with ⟨nr, hr⟩ | hr <;> rw [hr]
   simp [desc, hp, hs, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
     BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
 
@@ -175,12 +176,12 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
     obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
     obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
-    rw [R.ri] at hr1 hr2
+    rw [R.ri] at hr1 hr2 hcc
     rw [h2] at hr2
     exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
       ⟨r2, k, by simpa using hr2, hcount, by rw [hc8]; simp [hk]⟩, .inl hc8, ⟨ws, hr⟩, hkd,
       ⟨ar1, hx, ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g⟩,
-      ⟨ar1, ws', ar2, ar2, xreg_words_grows hx, by rw [hc8]; simp only [↓reduceIte]; exact ⟨hcc, hw.symm, rfl⟩, hcr, g⟩⟩
+      ⟨ar1, a.writes, ar2, ar2, xreg_words_grows hx, by rw [hc8]; simp only [↓reduceIte]; exact ⟨by rw [← hw]; exact hcc, rfl, rfl⟩, hcr, g⟩⟩
   · -- `XRegs nr`: `MapPutAssoc` (12), `MapPutExact` (13), `GetException` (18), `ReRaise` (22)
     rcases cases_ with ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨hc12, h1⟩ | ⟨hc13, h1⟩ | ⟨hc18, h3⟩ | ⟨hc22, h0⟩
     · rw [hnr] at e'; cases e'
@@ -208,7 +209,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
             ↓reduceIte]
           refine ⟨hcc, by rw [← hw, ← hnr1]; exact hxr, l, _,
             ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
-              excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow hnr⟩⟩, o1, him⟩,
+              excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨nr, hnr⟩)⟩⟩, o1, him⟩,
           hcr, g⟩⟩
     · -- `MapPutExact` (13)
       obtain ⟨-, fold, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
@@ -233,7 +234,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
             ↓reduceIte]
           refine ⟨hcc, by rw [← hw, ← hnr1]; exact hxr, l, _,
             ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
-              excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow hnr⟩⟩, o1, him⟩,
+              excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨nr, hnr⟩)⟩⟩, o1, him⟩,
           hcr, g⟩⟩
     · -- `GetException` (18)
       have hnr3 : nr = 3#u32 := by rw [hnr] at h3; exact Option.some.inj (congrArg some (by cases h3; rfl))
@@ -289,7 +290,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
     obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
     obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
-    rw [R.ri] at hr1 hr2
+    rw [R.ri] at hr1 hr2 hcc
     rw [h2] at hr2
     exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
       ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp only [↓reduceIte]; exact ⟨hmod, hnge, hnle⟩⟩, .inr (.inl hc11),
@@ -324,7 +325,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
         rw [hc11]; simp only [show (11#u32 = 8#u32) = False by decide, ↓reduceIte]
         refine ⟨.inr ⟨hcc, l, _,
           ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
-            excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow htp⟩⟩, o1, him⟩,
+            excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inr htp)⟩⟩, o1, him⟩,
           nr, hnrsub, by rw [← hw]; exact hxr⟩, hcr, g⟩⟩
 
 end Producer
