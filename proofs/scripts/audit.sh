@@ -42,6 +42,9 @@
 #   - `Top/R10/Accepted.lean`, `Top/R10/SrcChecked.lean`: the same two of the second sample (`r10.erl`), which has a
 #     call that may raise, a raise, a stack growth and a direct builtin call (ruled 2026-12-25 05:22Z, on the
 #     terms above and `maxHeartbeats` at most 3M).
+#   - `Top/R10/DynTailAccepted.lean`, `Top/R10/DynTailSrcChecked.lean`: the same two of the dynamic tail call sample
+#     (`dyn_tail.erl`), which has the `CallRt ApplyMfa` calls the other samples lack, on the same terms (ruled
+#     2026-12-27 02:43Z).
 #   - `CertCheck/RaiseData.lean`, `RaiseEvalG.lean`, `RaisePathF0.lean`, `RaisePathF1.lean`, `RaiseEvalF.lean` and
 #     `RaiseAccepted.lean`, with the rules of `CertCheck/VecFold.lean` (vectors; bound proofs as lemmas), and
 #     `Top/RaiseWitness.lean` (CUT-WITNESS: STEP-RAISED, WHOLE-STEP, lead 2026-12-25): the same of
