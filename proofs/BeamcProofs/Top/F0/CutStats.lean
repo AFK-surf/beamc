@@ -180,16 +180,20 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
       link := linkOk_inst instanceOf_f0.modAtom
         (fun _ n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun) (A.acc g hg)
         (A.calls g hg) (fun k s n hk => by
-          have hop : iF0.prog.opAt g k = some (.CallRt s n) := by
-            have hfg : iF0.prog.funcs[g]? = some (W g).mf.ops.val := by
-              show (stF0.mach.functions.val.map (·.ops.val))[g]? = _
-              rw [List.getElem?_map, (A.acc g hg).mf, Option.map_some, A.mf g hg]
-            simp [MachEv.Prog.opAt, hfg, hk]
-          rcases rt_of_all rt_f0 g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩)
+          have hmf : (W g).mf ∈ stF0.mach.functions.val := by
+            rw [A.mf g hg]
+            exact List.mem_of_getElem? (A.acc g hg).mf
+          have h : ∀ f ∈ stF0.mach.functions.val, ∀ op ∈ f.ops.val,
+              (match op with | .CallRt .BifAdd _ | .CallRt .BifSub _ => false | _ => true) = true := by decide +kernel
+          have hok := h _ hmf _ (List.mem_of_getElem? hk)
+          constructor <;> rintro rfl <;> simp at hok)
       lits :=
         { index := fun _ h => litAddr_lt (st := stF0) (dataAddr := fun _ => none) h
           repr := fun n _ _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
-          ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun }
+          ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun
+          value := fun n h => by
+            obtain ⟨_, ha⟩ := Option.isSome_iff_exists.mp h
+            exact absurd ((noAddr_f0 n.val).symm.trans ha) nofun }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_f0 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of loweredLive_eq rfl idsF0 row (ver_f0 row)
         (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }

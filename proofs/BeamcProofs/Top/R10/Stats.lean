@@ -249,7 +249,8 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
       lits :=
         { index := fun _ h => by cases h
           repr := fun _ _ _ h => by cases h
-          ptr := fun _ _ h => by cases h }
+          ptr := fun _ _ h => by cases h
+          value := fun _ h => by cases h }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_r10 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of codeR_eq rfl ids_r10 row (ver_r10 row)
         (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
