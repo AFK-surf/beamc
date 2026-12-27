@@ -520,6 +520,7 @@ private theorem prim_loop61_held {v : alloc.vec.Vec (ssa.ValId × U32)} {res : a
       bindv hs as i2 with hi2
       bindv hs as ⟨z, back⟩ with hm
       dsimp only at hs
+      bindv hs as d2 with hd2
       cases Result.ok_injective hs
       rfl
     · replace hs := iteP_f hlt hs
@@ -563,6 +564,7 @@ private theorem prim_loop63_held {v : alloc.vec.Vec (ssa.ValId × U32)} {res : a
       bindv hs as i2 with hi2
       bindv hs as ⟨z, back⟩ with hm
       dsimp only at hs
+      bindv hs as d2 with hd2
       cases Result.ok_injective hs
       rfl
     · replace hs := iteP_f hlt hs
@@ -586,8 +588,8 @@ private theorem prim_branch_decide_taken_ne_valid {ar ar' : ssa_sym.sym.Arena}
     exact hne
   have y1 : BeamcCore.CertCheck.certcheck.CC_DECIDE ≠ BeamcCore.CertCheck.opt_verify.VALID := by
     unfold BeamcCore.CertCheck.certcheck.CC_DECIDE BeamcCore.CertCheck.opt_verify.VALID; decide
-  have y2 : BeamcCore.CertCheck.certcheck.REJECT_SIZE ≠ BeamcCore.CertCheck.opt_verify.VALID := by
-    unfold BeamcCore.CertCheck.certcheck.REJECT_SIZE BeamcCore.CertCheck.opt_verify.VALID; decide
+  have y2 : BeamcCore.CertCheck.opt_verify.REJECT_SIZE ≠ BeamcCore.CertCheck.opt_verify.VALID := by
+    unfold BeamcCore.CertCheck.opt_verify.REJECT_SIZE BeamcCore.CertCheck.opt_verify.VALID; decide
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.prim_branch_decide at h
   bindv h as ⟨zero, ar1⟩ with hz
   bindv h as i with hi
@@ -644,12 +646,11 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bad_if b1 as hb1f in h
   clear hi hu hs hb1
   cases ins
-  case CallBif x0 x1 x2 x3 x4 =>
-    refine Or.inl ⟨.CallBif x0 x1 x2 x3 x4, args, ar1, ?_⟩
+  case CallBif =>
     bindv h as hk with hhk
     cases hkb : hk
     · exact absurd (iteB_f hkb h) bad_ne
-    · exact Or.inl (iteB_t hkb h)
+    · exact Or.inl ⟨_, args, ar1, Or.inl (iteB_t hkb h)⟩
   case Send => exact Or.inl ⟨_, args, ar1, Or.inr ⟨_, _, _, _, rfl, h⟩⟩
   case Prim x0 x1 x2 x3 =>
     cases takes
@@ -702,8 +703,9 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨⟨ps2, work2, b4⟩, hb4, hb⟩ := h
         clear h
         have hps2 : ps2 = ps1 := by
-          cases x1 <;> try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
-          cases x3 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
+          split at hb4 <;> try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
+          dsimp only at hb4
+          split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
         subst hps2
         dsimp +zetaDelta only at hb
         cases b4
@@ -765,8 +767,9 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         obtain ⟨⟨ps2, work2, b4⟩, hb4, hb⟩ := h
         clear h
         have hps2 : ps2 = ps1 := by
-          cases x1 <;> try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
-          cases x3 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
+          split at hb4 <;> try (simp only [Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
+          dsimp only at hb4
+          split at hb4 <;> (simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hb4; exact hb4.1.symm)
         subst hps2
         dsimp +zetaDelta only at hb
         cases b4
@@ -815,7 +818,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           exact ⟨h2c.trans h3b, Or.inr ⟨by rw [h2a]; exact h3c, by rw [h2b]; exact h3a⟩⟩
       · simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨-, rfl, rfl, -⟩ := h
-        exact ⟨rfl, Or.inl rfl⟩
+        exact ⟨rfl, Or.inl ⟨rfl, rfl⟩⟩
       · exact absurd h bad_ne
     · exfalso
       bindv h as b2 with hb2
@@ -871,9 +874,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           replace hb := iteP_f hraised hb
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in hb
           bindv hb as ps2' with hl
-          have hv : ex = BeamcCore.CertCheck.opt_verify.VALID := by
-            have := beq_iff_eq.mp (by simpa [bne] using hvalid); exact this
-          have hn := (exc_decide_facts hex).2.1 hv rfl
+          have hn := (exc_decide_facts hex).2.1 hvalid rfl
           simp only [BeamcCore.CertCheck.certcheck_mach.path_check.takes_without_edge, hn] at hbt
           simp at hbt; simp [hbt] at hbtf
         · bindv hb as i2 with hi2
@@ -892,9 +893,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           replace hb := iteP_f hraised hb
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in hb
           bindv hb as ps2' with hl
-          have hv : ex = BeamcCore.CertCheck.opt_verify.VALID := by
-            have := beq_iff_eq.mp (by simpa [bne] using hvalid); exact this
-          exact absurd hv (prim_branch_decide_taken_ne_valid hpd)
+          exact absurd hvalid (prim_branch_decide_taken_ne_valid hpd)
       · bindv h as handler with hh
         bindv h as bt with hbt
         bad_if bt as hbtf in h
@@ -924,9 +923,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           replace hb := iteP_f hraised hb
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in hb
           bindv hb as ps2' with hl
-          have hv : ex = BeamcCore.CertCheck.opt_verify.VALID := by
-            have := beq_iff_eq.mp (by simpa [bne] using hvalid); exact this
-          have hn := (exc_decide_facts hex).2.1 hv rfl
+          have hn := (exc_decide_facts hex).2.1 hvalid rfl
           simp only [BeamcCore.CertCheck.certcheck_mach.path_check.takes_without_edge, hn] at hbt
           simp at hbt; simp [hbt] at hbtf
         · bindv hb as i2 with hi2
@@ -945,9 +942,7 @@ theorem src_row_tail {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           replace hb := iteP_f hraised hb
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hvalid in hb
           bindv hb as ps2' with hl
-          have hv : ex = BeamcCore.CertCheck.opt_verify.VALID := by
-            have := beq_iff_eq.mp (by simpa [bne] using hvalid); exact this
-          exact absurd hv (prim_branch_decide_taken_ne_valid hpd)
+          exact absurd hvalid (prim_branch_decide_taken_ne_valid hpd)
       · exact absurd h bad_ne
       · exact absurd h bad_ne
   all_goals exact Or.inl ⟨_, args, ar1, Or.inl h⟩
