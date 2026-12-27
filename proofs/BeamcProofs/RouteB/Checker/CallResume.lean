@@ -163,10 +163,13 @@ theorem call_op_ne_prim {W : SegCalls} {ci : Usize} {steps : List opt_verify.seg
   obtain ⟨hp, op0, imm0, xs, roots, ws, hr⟩ := hands_barrier hc ne (.inr ⟨f, n, hop, packed_ne direct⟩)
   have e := cl.eq
   rw [hop, hr] at e
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, ho⟩ :=
+  obtain ⟨-, -, np, nr, hsig, args0, ar1, -, rets, hrets, ws0, ar2, roots0, imm1, hcc, -, -, ho⟩ :=
     BeamcProofs.RouteB.E2.one_op_callFunc direct e
   simp only [mach_verify.segprod.Op.Step.injEq] at ho
-  obtain ⟨rfl, -⟩ := ho
+  obtain ⟨hkind, -⟩ := ho
+  have hop_eq : op0 = mach_verify.segprod.B_CALL_DIRECT := by
+    injection hkind
+  subst hop_eq
   obtain ⟨c1, hc1, o, -⟩ := I.get _ stp ha
   rw [hc] at hc1
   cases hc1
@@ -422,9 +425,12 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
     · refine BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 gcG hr.2.2.1 hr.2.1 ht hpc hs (S.fwd _ hs)
         hi hte fa2 ?_
       intro ⟨hopB, _⟩
-      obtain ⟨_, stp, ha⟩ := BeamcProofs.CertCheck.BarStepOnce.barrier_at hi
+      have hlt_stp := I.lt hc
+      have ha : (P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]? =
+          some ((P.X g).segs.val[ci.val].steps.val[y.2.2.1.step.val]'hlt_stp) :=
+        List.getElem?_eq_getElem hlt_stp
       obtain ⟨imm', args', ro', hk'⟩ := call_op_ne_prim I (T.noErr ci hs) hc hop direct ha
-      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi ha hk'
+      have eop := BeamcProofs.CertCheck.CutEndLabel.barrierEv_op hi (by rwa [hst]) hk'
       rw [eop] at hopB
       have : mach_verify.segprod.B_CALL_DIRECT ≠ certcheck_mach.path_check.B_PRIM := by
         unfold mach_verify.segprod.B_CALL_DIRECT certcheck_mach.path_check.B_PRIM
