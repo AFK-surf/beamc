@@ -609,7 +609,8 @@ theorem cnt_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
     · rw [he] at hl; exact nb e (Option.some.inj hl).symm
     · rw [he] at hl; cases hl
   obtain ⟨r1, r2, r3, -⟩ := rows_count chR rfl nbR
-  simp only at r1 r2 r3
+  have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
+  simp only [z0, Nat.add_zero] at r1 r2 r3
   obtain ⟨-, -, hpR⟩ := rows_pairedKey c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
     hbu rfl chR (by simp) (by simp) nbR hp
   have cN : Cnt f pc (bi.val + 1) (ps.step.val + width sb fr) :=
@@ -629,7 +630,7 @@ theorem cnt_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
       have hN := no_failure_row hfr (fun j hj => r2 hl j (by omega) (by omega))
       have wv : width sb fr = sb.instrs.val.length + 1 := if_pos hN
       have sv := succ32 hst
-      rcases src_term_pair ht hsb nb with kp | ⟨-, -, -, ⟨ts, rfl⟩, -⟩
+      rcases BeamcProofs.SsaSym.Ext.src_term_pair ht hsb nb with kp | ⟨-, -, -, ⟨ts, rfl⟩, -⟩
       · have ks : ps3.step.val = psR.step.val := congrArg (·.2.2.2.val) kp
         refine ⟨by simp only; omega, ?_⟩
         exact hpR.keep (congrArg (·.2.2.1.1.1) kp) (congrArg (·.1) kp) (congrArg (·.2.1) kp)
@@ -637,7 +638,7 @@ theorem cnt_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.ce
         rcases after with ⟨t, a, h, -⟩ | ⟨-, h, -⟩
         · cases h
         · cases h
-  rw [add1 hbi1, e1.1, e2.1]
+  rw [BeamcProofs.CertCheck.RegRoles.add1 hbi1, e1.1, e2.1]
   exact ⟨cN, e1.2 e2.2⟩
 
 open BeamcProofs.CertCheck.CutWalk in
@@ -673,24 +674,51 @@ theorem edge_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.c
   obtain ⟨bu, ps2, ⟨hbi, arm, sb, fr, nfail, arR, psR, wR, left, k1, hbu, harm, hsb, hfr, -, chR, stop, tl⟩,
     after⟩ := src_block_spec hblk nb
   have e1 : PairedKey f pc px ps2 → PairedKey f pc px ps1 := by
-    rcases after with ⟨_, _, -, ⟨-, -, -, hbp⟩ | ⟨-, -, e⟩⟩ | ⟨-, -, h⟩
+    rcases after with ⟨_, _, -, ⟨-, -, -, hbp⟩ | ⟨-, -, e⟩⟩ | ⟨-, -, rfl⟩
     · have hh := BeamcProofs.SsaSym.Ext.bind_params_held hbp
       exact fun h => h.keep (congrArg (·.1.1.1) hh) (bind_params_pair hbp) (bind_params_bar hbp)
     · rw [e]; exact id
-    · exact fun h => h
+    · exact id
   have nbR : ∀ e, left ≠ some (.Bad e) := by
     intro e he
     rcases tl with ⟨hl, -⟩ | ⟨hl, -⟩
     · rw [he] at hl; exact nb e (Option.some.inj hl).symm
     · rw [he] at hl; cases hl
+  obtain ⟨r1, r2, -, -⟩ := rows_count chR rfl nbR
+  have z0 : (0#usize : Std.Usize).val = 0 := by first | rfl | simp
+  simp only [z0, Nat.add_zero] at r1 r2
   obtain ⟨-, -, hpR⟩ := rows_pairedKey c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
     hbu rfl chR (by simp) (by simp) nbR hp
   refine e1 ?_
   rcases tl with ⟨hl, -, rfl, -⟩ | ⟨hl, -, ps3, st3, ⟨i2, -, ht⟩, hst, rfl⟩
   · exact hpR
-  · rcases src_term_pair ht hsb nb with kp | ⟨-, -, -, ⟨ts, rfl⟩, -⟩
+  · rcases BeamcProofs.SsaSym.Ext.src_term_pair ht hsb nb with kp | ⟨hp_inc, hb_inc, -, -, hleft_t⟩
     · exact hpR.keep (congrArg (·.2.2.1.1.1) kp) (congrArg (·.1) kp) (congrArg (·.2.1) kp)
-    · exact hpR
+    · have hk : k1.val = sb.instrs.val.length := by
+        have a1 : k1.val ≤ sb.instrs.val.length := rows_k_le chR (Nat.zero_le _)
+        have a2 : sb.instrs.val.length ≤ k1.val := by
+          rcases stop with h | h
+          · exact h
+          · exact absurd hl h
+        omega
+      have hN := no_failure_row hfr (fun j hj => r2 hl j (by omega) (by omega))
+      have sv := succ32 hst
+      obtain ⟨ar1t, opt, immt, argst, rest, rt, hpb_t, -, -, -⟩ :=
+        BeamcProofs.SsaSym.Ext.src_term_left ht hsb hleft_t
+      obtain ⟨bart, hbt, hpt, -⟩ := pair_barrier_pairs hpb_t
+      obtain ⟨_, _, hps3_eq⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_shape hpb_t
+      refine ⟨by simp only; have := hpR.1; omega, fun idx hidx => ?_⟩
+      simp only at hidx ⊢
+      by_cases hlt_idx : idx < psR.next_pair.val
+      · obtain ⟨q, b, hq, hb, hqb, hm⟩ := hpR.2 idx hlt_idx
+        exact ⟨q, b, hq, by rw [hps3_eq]; exact hb, hqb, hm⟩
+      · have hidx_eq : idx = psR.next_pair.val := by omega
+        subst hidx_eq
+        refine ⟨(bart.step, psR.step), bart, hpt, ?_, rfl, fun b' k' sb' ds pa tf hsr _ _ => ?_⟩
+        · rw [hps3_eq]; simpa [hpR.1] using hbt
+        · have := src_row_at_term c (List.getElem?_eq_getElem hbi) (by rw [← hbu]; exact hsb) harm hfr
+            (by rw [hN]; simp [width]; omega) (by omega) hsr
+          cases this
 
 open BeamcProofs.CertCheck.CutWalk BeamcProofs.CertCheck.BarStepOnce in
 /-- **No `Fresh` flag node in a non-`MapGetElements` barrier's paired results** on an accepted path. -/
@@ -717,7 +745,6 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
   have gEv := tgt_event_grow (barGrows gcG) hte
   have fa : BeamcProofs.CertCheck.Walk.Facts ar :=
     BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
-  have gY := iter_grow hi (good_of_event hte)
   obtain ⟨hpc', hpx, arS0, psS0, wS0, fo, arE, psE, wE, hs, hwalk, hbad, hall⟩ :=
     src_walk_of_accepted hA
   have nbE : ∀ e', fo ≠ .Bad e' := by
