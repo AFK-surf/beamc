@@ -1955,10 +1955,10 @@ theorem src_row_loop60_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.
       bindv hs as i3 with hi3
       bindv hs as ⟨_, back⟩ with hback
       cases Result.ok_injective hs
-      exact ⟨fun _ e => by cases e, fun _ e => by cases e; rfl⟩
+      rfl
     · replace hs := iteP_f hlt hs
       cases Result.ok_injective hs
-      exact ⟨fun _ e => by cases e; rfl, fun _ e => by cases e⟩) (ps, d) ps' h
+      rfl) (ps, d) ps' h
   exact h2
 
 theorem src_row_loop61_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.vec.Vec U32}
@@ -1977,10 +1977,10 @@ theorem src_row_loop61_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.
       bindv hs as ⟨_, back⟩ with hback
       bindv hs as i1 with hi1
       cases Result.ok_injective hs
-      exact ⟨fun _ e => by cases e, fun _ e => by cases e; rfl⟩
+      rfl
     · replace hs := iteP_f hlt hs
       cases Result.ok_injective hs
-      exact ⟨fun _ e => by cases e; rfl, fun _ e => by cases e⟩) (ps, d) ps' h
+      rfl) (ps, d) ps' h
   exact h2
 
 theorem src_row_loop62_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.vec.Vec U32}
@@ -1999,10 +1999,10 @@ theorem src_row_loop62_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.
       bindv hs as i3 with hi3
       bindv hs as ⟨_, back⟩ with hback
       cases Result.ok_injective hs
-      exact ⟨fun _ e => by cases e, fun _ e => by cases e; rfl⟩
+      rfl
     · replace hs := iteP_f hlt hs
       cases Result.ok_injective hs
-      exact ⟨fun _ e => by cases e; rfl, fun _ e => by cases e⟩) (ps, d) ps' h
+      rfl) (ps, d) ps' h
   exact h2
 
 theorem src_row_loop63_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.vec.Vec U32}
@@ -2021,10 +2021,10 @@ theorem src_row_loop63_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.
       bindv hs as ⟨_, back⟩ with hback
       bindv hs as i1 with hi1
       cases Result.ok_injective hs
-      exact ⟨fun _ e => by cases e, fun _ e => by cases e; rfl⟩
+      rfl
     · replace hs := iteP_f hlt hs
       cases Result.ok_injective hs
-      exact ⟨fun _ e => by cases e; rfl, fun _ e => by cases e⟩) (ps, d) ps' h
+      rfl) (ps, d) ps' h
   exact h2
 
 /-- A `MapGetElements` row with a failure edge `t` whose branch check decided it missed (`EXC_RAISED`). -/
@@ -2999,7 +2999,7 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       · exact absurd h7 bad_ne
       bindv h7 as ⟨ps2, work2, b4⟩ with hb4
       cases b4
-      · replace h7 := iteB_f rfl h7
+      · replace h7 := iteB_f (c := false) rfl h7
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7
         bindv h7 as b5 with hb5
         cases b5
@@ -3023,7 +3023,7 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h4v := congrArg (·.val) h4
           have hnp := congrArg (·.val) noPair
           omega
-      · replace h7 := iteB_t rfl h7
+      · replace h7 := iteB_t (c := true) rfl h7
         bindv h7 as i2 with hi2
         bad_if (alloc.vec.Vec.len r != i2) as hlr in h7
         bindv h7 as s5 with hs5
@@ -3063,7 +3063,7 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       · exact absurd h7 bad_ne
       bindv h7 as ⟨ps2, work2, b4⟩ with hb4
       cases b4
-      · replace h7 := iteB_f rfl h7
+      · replace h7 := iteB_f (c := false) rfl h7
         bad_if (alloc.vec.Vec.len s3.defs != alloc.vec.Vec.len r) as hlr in h7
         bindv h7 as b5 with hb5
         cases b5
@@ -3087,7 +3087,7 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           have h4v := congrArg (·.val) h4
           have hnp := congrArg (·.val) noPair
           omega
-      · replace h7 := iteB_t rfl h7
+      · replace h7 := iteB_t (c := true) rfl h7
         bindv h7 as i2 with hi2
         bad_if (alloc.vec.Vec.len r != i2) as hlr in h7
         bindv h7 as s5 with hs5
@@ -3246,8 +3246,9 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left.injEq] at e'
         obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e'
         have hk' := es.fallible hk
-        have hx' : s0.exit = some t := by rw [← es.2.2.1]; exact hx
-        exact ⟨Or.inl ⟨hk', _, _, d, ps1, by rw [← es.1]; exact hv, hnd, hj, hov3, hx', _, hdv, rfl⟩, rfl⟩
+        exact ⟨Or.inl ⟨hk', _, _, d, ps1, by rw [← es.1]; exact hv, hnd,
+          by rw [← es.2.1]; exact hj, hov3, by rw [← es.2.2.1]; exact hx, _,
+          by rw [← es.2.1]; exact hdv, rfl⟩, rfl⟩
     · rename_i hk
       bindv h7 as handler with hh
       bindv h7 as b3 with hb3
@@ -3264,7 +3265,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       · have hnotMg : ∀ ds a e, ssa.SsaInstr.Prim x0 x1 x2 x3 ≠ .Prim ds .MapGetElements a (some e) := by
           rintro ds a e he
           cases he
-          simp at hb4
+          split at hb4 <;> cases Result.ok_injective hb4
         have hps2 : ps2 = ps1 ∧ work2 = w1 := by
           cases x1 <;> simp_all
           split at hb4 <;> simp_all
@@ -3358,7 +3359,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       · have hnotMg : ∀ ds a e, ssa.SsaInstr.Prim x0 x1 x2 x3 ≠ .Prim ds .MapGetElements a (some e) := by
           rintro ds a e he
           cases he
-          simp at hb4
+          split at hb4 <;> cases Result.ok_injective hb4
         have hps2 : ps2 = ps1 ∧ work2 = w1 := by
           cases x1 <;> simp_all
           split at hb4 <;> simp_all
@@ -4838,10 +4839,7 @@ theorem sym_nokey {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
           · simp only [BeamcProofs.Ssa.deref_val] at hge hl
             exact nxs dsts.val e (by simp [recipe, hge, hl])
           all_goals cases h1
-      | _ =>
-        left
-        unfold BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key
-        simp
+      | _ => exact .inl rfl
     | none =>
       left
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
@@ -6556,8 +6554,8 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
   have hkA : (absInstrSym s3).kind = .effect ∨ (absInstrSym s3).kind = .raising := by
     rcases hkind with h | h <;> simp [absInstrSym, absKind, h]
   have hxA : (absInstrSym s3).exit = some t := by simp [absInstrSym, hx]
-  obtain ⟨dd, hrc, harr, -⟩ : ∃ dd, recipe f ins (args.val.map (·.val)) = .effectExit dd t ∧
-      absArena ar2 = absArena ar2 ∧ absInstrSym s3 = ⟨.effect, [(dd, NONE)], NONE, some t⟩ := by
+  obtain ⟨dd, hrc, -, -⟩ : ∃ dd, recipe f ins (args.deref.val.map (·.val)) = .effectExit dd t ∧
+      absArena ar2 = absArena ar1 ∧ absInstrSym s3 = ⟨.effect, [(dd, NONE)], NONE, some t⟩ := by
     rcases recipeR_exit
       (rel.2.resolve_left (by rcases hkA with h | h <;> rw [h] <;> simp)) hxA hkA with h | ⟨ds, hrc, -, -⟩
     · exact h
@@ -6567,6 +6565,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
       rename_i dsts op pa fl
       cases op <;> cases fl <;> simp_all
       exact hnotMap dsts pa _ rfl
+  rw [BeamcProofs.Ssa.deref_val] at hrc
   obtain ⟨ma, fa, xs, rfl⟩ := recipe_effectExit hrc
   obtain ⟨tblk, ht, hpl, br, -, -, -, bothers, -⟩ := bind_params_spec bind
   have nop : tblk.params.val = [] := by
