@@ -39616,7 +39616,7 @@ def certcheck_mach.path_check.prim_defs_ok
 @[rust_loop_body]
 def certcheck_mach.path_check.map_prim_args_ok_loop.body
   (f : BeamcCore.Opt.ssa.SsaFunction) (args : Slice BeamcCore.Opt.ssa.ValId) (ok1 : Bool) (i : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
+  Result (ControlFlow (Bool × Std.Usize) (BeamcCore.Opt.ssa.SsaFunction × Bool))
   := do
   if ok1
   then
@@ -39637,15 +39637,15 @@ def certcheck_mach.path_check.map_prim_args_ok_loop.body
         else ok false
       let i3 ← i + 1#usize
       ok (cont (ok2, i3))
-    else ok (done ok1)
-  else ok (done ok1)
+    else ok (done (f, ok1))
+  else ok (done (f, ok1))
 
 /-- [beamc_core::certcheck_mach::path_check::map_prim_args_ok]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop]
 def certcheck_mach.path_check.map_prim_args_ok_loop
   (f : BeamcCore.Opt.ssa.SsaFunction) (args : Slice BeamcCore.Opt.ssa.ValId) (ok1 : Bool) (i : Std.Usize) :
-  Result Bool
+  Result (BeamcCore.Opt.ssa.SsaFunction × Bool)
   := do
   loop
     (fun (ok2, i1) => certcheck_mach.path_check.map_prim_args_ok_loop.body f
@@ -39655,7 +39655,8 @@ def certcheck_mach.path_check.map_prim_args_ok_loop
 /-- [beamc_core::certcheck_mach::path_check::map_prim_args_ok]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.map_prim_args_ok
-  (f : BeamcCore.Opt.ssa.SsaFunction) (op : BeamcCore.Opt.ssa.PrimOp) (args : Slice BeamcCore.Opt.ssa.ValId) :
+  (f : BeamcCore.Opt.ssa.SsaFunction) (dsts : Slice BeamcCore.Opt.ssa.ValId) (op : BeamcCore.Opt.ssa.PrimOp)
+  (args : Slice BeamcCore.Opt.ssa.ValId) :
   Result Bool
   := do
   let is_map ←
@@ -39714,7 +39715,84 @@ def certcheck_mach.path_check.map_prim_args_ok
     | BeamcCore.Opt.ssa.PrimOp.BsCreateBin _ _ => ok false
     | BeamcCore.Opt.ssa.PrimOp.NifStart => ok false
   if is_map
-  then certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize
+  then
+    let (f1, ok1) ←
+      certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize
+    if ok1
+    then
+      let b ←
+        match op with
+        | BeamcCore.Opt.ssa.PrimOp.TypeTest _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.IsFunctionArity => ok false
+        | BeamcCore.Opt.ssa.PrimOp.TestArity _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.IsTaggedTuple _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.IsNativeRecord _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.IsRecordAccessible _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.Cmp _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.HasMapFields => ok true
+        | BeamcCore.Opt.ssa.PrimOp.TupleSetElement _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.UpdateRecord _ _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.MapGetElements => ok false
+        | BeamcCore.Opt.ssa.PrimOp.MapPutAssoc => ok false
+        | BeamcCore.Opt.ssa.PrimOp.MapPutExact => ok false
+        | BeamcCore.Opt.ssa.PrimOp.PutRecord _ _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.GetRecordElements _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.GetRecordField _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.GetException => ok false
+        | BeamcCore.Opt.ssa.PrimOp.CatchValue => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BuildStacktrace => ok false
+        | BeamcCore.Opt.ssa.PrimOp.RawRaise => ok false
+        | BeamcCore.Opt.ssa.PrimOp.ReRaise => ok false
+        | BeamcCore.Opt.ssa.PrimOp.Raise _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.FloatFromTerm => ok false
+        | BeamcCore.Opt.ssa.PrimOp.FloatUnbox => ok false
+        | BeamcCore.Opt.ssa.PrimOp.FloatBox => ok false
+        | BeamcCore.Opt.ssa.PrimOp.FloatArith _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.FloatArithUnchecked _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.FloatCmp _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.FloatTrunc _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.IntBitOp _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.Bif _ _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.CheckTimeout => ok false
+        | BeamcCore.Opt.ssa.PrimOp.RecvNext => ok false
+        | BeamcCore.Opt.ssa.PrimOp.RecvTimeout => ok false
+        | BeamcCore.Opt.ssa.PrimOp.RecvMarkerReserve => ok false
+        | BeamcCore.Opt.ssa.PrimOp.RecvMarkerBind => ok false
+        | BeamcCore.Opt.ssa.PrimOp.RecvMarkerUse => ok false
+        | BeamcCore.Opt.ssa.PrimOp.RecvMarkerClear => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsStartMatch => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsGetPosition => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsSetPosition => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsGetTail => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsTestTail _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsTestUnit _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsEnsureAtLeast _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsEnsureExactly _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsMatchString _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsEqual _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsGet _ _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsSkip _ _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsInitWritable => ok false
+        | BeamcCore.Opt.ssa.PrimOp.BsCreateBin _ _ => ok false
+        | BeamcCore.Opt.ssa.PrimOp.NifStart => ok false
+      if b
+      then
+        let i := Slice.len dsts
+        if i = 1#usize
+        then
+          let vi ← Slice.index_usize dsts 0#usize
+          let didx ← lift (UScalar.cast .Usize vi)
+          let i1 := alloc.vec.Vec.len f1.val_types
+          if didx < i1
+          then
+            let vt ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                BeamcCore.Opt.ssa.ValType) f1.val_types didx
+            ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt BeamcCore.Opt.ssa.ValType.Bool
+          else ok false
+        else ok false
+      else ok ok1
+    else ok ok1
   else ok true
 
 /-- [beamc_core::certcheck_mach::path_check::unnamed_defs]: loop body 0:
@@ -39864,12 +39942,13 @@ def certcheck_mach.path_check.instr_sym
         let b ← certcheck_mach.path_check.prim_defs_ok s op s1
         if b
         then
-          let s2 := alloc.vec.Vec.deref args1
-          let b1 ← certcheck_mach.path_check.map_prim_args_ok f op s2
+          let s2 := alloc.vec.Vec.deref dsts
+          let s3 := alloc.vec.Vec.deref args1
+          let b1 ← certcheck_mach.path_check.map_prim_args_ok f s2 op s3
           if b1
           then
-            let s3 := alloc.vec.Vec.deref dsts
-            let v ← certcheck_mach.path_check.unnamed_defs s3
+            let s4 := alloc.vec.Vec.deref dsts
+            let v ← certcheck_mach.path_check.unnamed_defs s4
             ok
               ({
                  kind := BeamcCore.Opt.ssa_sym.ssa.Kind.Effect,
@@ -39942,12 +40021,13 @@ def certcheck_mach.path_check.instr_sym
           let b1 ← certcheck_mach.path_check.prim_defs_ok s op s1
           if b1
           then
-            let s2 := alloc.vec.Vec.deref args1
-            let b2 ← certcheck_mach.path_check.map_prim_args_ok f op s2
+            let s2 := alloc.vec.Vec.deref dsts
+            let s3 := alloc.vec.Vec.deref args1
+            let b2 ← certcheck_mach.path_check.map_prim_args_ok f s2 op s3
             if b2
             then
-              let s3 := alloc.vec.Vec.deref dsts
-              let v ← certcheck_mach.path_check.unnamed_defs s3
+              let s4 := alloc.vec.Vec.deref dsts
+              let v ← certcheck_mach.path_check.unnamed_defs s4
               ok
                 ({
                    kind := BeamcCore.Opt.ssa_sym.ssa.Kind.Effect,

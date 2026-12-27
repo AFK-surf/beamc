@@ -514,7 +514,8 @@ private theorem mapOk_of_instr_sym {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hkind : s3.kind ≠ .Unsupported)
     (hmap : pop = .HasMapFields ∨ pop = .MapGetElements ∨ pop = .MapPutAssoc ∨ pop = .MapPutExact) :
     BeamcProofs.SsaSym.AllTy f us.val .Term ∧
-    ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1) := by
+    ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1) ∧
+    (pop = .HasMapFields → ∀ d ∈ ds.val, f.val_types.val[d.val]? = some .Bool) := by
   have notExt : ssa_sym.ssa.instr_sym_ext ar f (.Prim ds pop us fl) args ≠ ok (s3, ar') := by
     have hother : ∀ {a : BeamcCore.Opt.ssa_sym.sym.Arena},
         (do let r ← ssa_sym.ssa.other BeamcCore.Opt.ssa_sym.ssa.Kind.Unsupported; ok (r, a)) ≠ ok (s3, ar') := by
@@ -556,10 +557,10 @@ private theorem mapOk_of_instr_sym {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   cases fl with
   | none =>
     rcases BeamcProofs.SsaSym.Ext.wrap_ext_prim hsym with ⟨hd, ha, -, -, -, -⟩ | hext
-    · have hty := BeamcProofs.SsaSym.Ext.map_prim_args_ok_sound ha hmap
+    · obtain ⟨hty, hbool⟩ := BeamcProofs.SsaSym.Ext.map_prim_args_ok_sound ha hmap
       have hodd := (BeamcProofs.SsaSym.Ext.prim_defs_ok_map_arity hd).2
-      simp only [BeamcProofs.Ssa.deref_val] at hty hodd
-      refine ⟨fun u hu => ?_, hodd⟩
+      simp only [BeamcProofs.Ssa.deref_val] at hty hbool hodd
+      refine ⟨fun u hu => ?_, hodd, hbool⟩
       obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hu
       exact hty j hj
     · exact absurd hext notExt
@@ -567,9 +568,9 @@ private theorem mapOk_of_instr_sym {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     by_cases hmge : pop = .MapGetElements
     · subst hmge
       rcases BeamcProofs.SsaSym.Ext.wrap_ext_map_get_some hsym with ⟨hd, ha, -, -, -, -⟩ | hext
-      · have hty := BeamcProofs.SsaSym.Ext.map_prim_args_ok_sound ha (.inr (.inl rfl))
+      · have hty := (BeamcProofs.SsaSym.Ext.map_prim_args_ok_sound ha (.inr (.inl rfl))).1
         simp only [BeamcProofs.Ssa.deref_val] at hty
-        refine ⟨fun u hu => ?_, by rintro (h | h) <;> cases h⟩
+        refine ⟨fun u hu => ?_, by rintro (h | h) <;> cases h, by intro h; cases h⟩
         obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hu
         exact hty j hj
       · exact absurd hext notExt
@@ -598,11 +599,12 @@ structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Na
   raw : BeamcProofs.SsaSym.Ext.RawFlow X.f
   /-- Each value of the function is defined once. -/
   uniq : BeamcProofs.Opt.Extracted.SinkLayout.UniqueDefs X.f
-  /-- Map-primitive operand typing and arity, proved from `path_check.instr_sym`. -/
+  /-- Map-primitive operand typing, arity, and `HasMapFields` `.Bool` destination type, proved from `path_check.instr_sym`. -/
   mapOk : ∀ ds pop us fl, ins = .Prim ds pop us fl →
     (pop = .HasMapFields ∨ pop = .MapGetElements ∨ pop = .MapPutAssoc ∨ pop = .MapPutExact) →
     BeamcProofs.SsaSym.AllTy X.f us.val .Term ∧
-    ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1)
+    ((pop = .MapPutAssoc ∨ pop = .MapPutExact) → us.val.length % 2 = 1) ∧
+    (pop = .HasMapFields → ∀ d ∈ ds.val, X.f.val_types.val[d.val]? = some .Bool)
 
 /-- **The word `w` is operand `u`'s value `v`**: it represents `v`, or for a raw stack trace the tuple that `v` is in
 memory (EXC-RAW). -/
@@ -651,12 +653,13 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       ((∃ b k sb ins key, PairRow X σ1 b k sb ins key ∧ op = key.1 ∧ imm.val = key.2.1.val ∧
         args.val.length = key.2.2.val.length ∧
         (∀ d m fn us eg, ins = .CallBif d m fn us eg → ResNamed ar psT ps' step) ∧
-        -- a paired result of the barrier is a destination of the row (SRC-ROW-AT-DST), so a term
+        -- a paired result of the barrier is a destination of the row (SRC-ROW-AT-DST), so has the destination type
         ((op = certcheck_mach.path_check.B_PRIM → imm.val[0]? ≠ some 11#u64) →
+          ∀ {T : BeamcCore.Opt.ssa.ValType},
           (∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
-          X.f.val_types.val[d.val]? = some .Term) → SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr →
+          X.f.val_types.val[d.val]? = some T) → SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr →
           ar2.overflow = false → ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
-            ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∧
+            ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some T) ∧
         -- the barrier's results are the paired values
         ((op = certcheck_mach.path_check.B_PRIM → imm.val[0]? ≠ some 11#u64) →
           SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false → ResNamed ar psT ps' step) ∧
@@ -915,10 +918,11 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       rw [hbz] at hb1
       cases hb1
       exact e
-    have resTy : (∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
-        X.f.val_types.val[d.val]? = some .Term) → ∀ r ∈ rr.val, ∀ u, ar.nodes.val[r.val]? = some (.Val u) →
-        X.f.val_types.val[u.val]? = some .Term := by
-      intro ty r hr u hu
+    have resTy : ∀ {T : BeamcCore.Opt.ssa.ValType},
+        (∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
+        X.f.val_types.val[d.val]? = some T) → ∀ r ∈ rr.val, ∀ u, ar.nodes.val[r.val]? = some (.Val u) →
+        X.f.val_types.val[u.val]? = some T := by
+      intro T ty r hr u hu
       cases hbind with
       | send h => exact absurd h (plain _ _ _ _)
       | results _ _ _ dst1 =>
@@ -1001,7 +1005,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)), S.raw, S.uniq,
           fun ds' pop' us' fl' heq hmap => by
             subst heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
-        fun _ ty sf tr ct no2 bar hbT r hr => ?_,
+        fun _ _ ty sf tr ct no2 bar hbT r hr => ?_,
         fun _ sf tr ct no2 => .inl fun bar hbT r hr => ?_,
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
           (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) ins (List.mem_of_getElem? hins)
