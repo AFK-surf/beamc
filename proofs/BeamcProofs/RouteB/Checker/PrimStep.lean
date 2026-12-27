@@ -121,6 +121,26 @@ structure MapPrimStep (W : SegCalls) (c : Call W.mf W.sigs W.atoms) (a : SymStep
   ans : ∃ ws, c.r = .Ok (.Step (.Barrier 7#u32 key xs roots) ws)
   kind : a.kind = .Barrier 7#u32 key xs roots
   words : ∃ ar1, mach_verify.segprod.xreg_words c.arB n = ok (.Ok xs, ar1) ∧ Grows ar1 W.arF
+  writes : ∃ ar1 ws0 ar2 ar3, Grows c.arB ar1 ∧
+    (if code = 8#u32 then
+       mach_verify.segprod.call_clobbers c.pB ar1
+         (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 W.p0.ri.cret])) = ok (ws0, ar2) ∧
+       ws0 = a.writes ∧ ar3 = ar2
+     else if code = 11#u32 then
+       (mach_verify.segprod.call_clobbers c.pB ar1
+         (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 W.p0.ri.cret])) = ok (ws0, ar2) ∨
+        (mach_verify.segprod.call_clobbers c.pB ar1
+          (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2) ∧
+         ∃ l imm, CheckAt W.p0 W.mf c.pos l ∧ W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI W.p0.ri.cret imm) ∧
+           ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok 0#u64)) ∧
+       ∃ nr, n - 1#u32 = ok nr ∧ mach_verify.segprod.xreg_results ar2 ws0 nr = ok (a.writes, ar3)
+     else
+       mach_verify.segprod.call_clobbers c.pB ar1
+         (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2) ∧
+       mach_verify.segprod.xreg_results ar2 ws0 1#u32 = ok (a.writes, ar3) ∧
+       ∃ l imm, CheckAt W.p0 W.mf c.pos l ∧ W.mf.ops.val[c.pos.val + 1]? = some (.CmpRI W.p0.ri.cret imm) ∧
+         ∃ i1, lift (IScalar.cast .I64 imm) = ok i1 ∧ lift (IScalar.hcast .U64 i1) = ok 0#u64) ∧
+    mach_verify.segprod.call_roots c.pB W.mf ar3 c.pos c.sp = ok (roots, c.arA) ∧ Grows c.arA W.arF
 
 theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : NoErr (W.C ci))
     (hc : W.C ci j = some c) {n0 : U32} (hop : c.op = .CallRt .Prim n0) (ha : steps[j]? = some a) :
@@ -154,42 +174,67 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     rw [bar] at ho
     simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
     obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
-    obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
     rw [R.ri] at hr1 hr2
     rw [h2] at hr2
     exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
       ⟨r2, k, by simpa using hr2, hcount, by rw [hc8]; simp [hk]⟩, .inl hc8, ⟨ws, hr⟩, hkd,
-      ⟨ar1, hx, ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g⟩⟩
+      ⟨ar1, hx, ((call_clobbers_grows hcc).trans (call_roots_grows hcr)).trans g⟩,
+      ⟨ar1, ws', ar2, ar2, xreg_words_grows hx, by rw [hc8]; simp only [↓reduceIte]; exact ⟨hcc, hw.symm, rfl⟩, hcr, g⟩⟩
   · -- `XRegs nr`: `MapPutAssoc` (12), `MapPutExact` (13), `GetException` (18), `ReRaise` (22)
     rcases cases_ with ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨hc12, h1⟩ | ⟨hc13, h1⟩ | ⟨hc18, h3⟩ | ⟨hc22, h0⟩
     · rw [hnr] at e'; cases e'
     · rw [hnr] at e'; cases e'
     · -- `MapPutAssoc` (12)
-      obtain ⟨-, -, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+      obtain ⟨-, fold, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
         BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
       rw [bar] at ho
       simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
       obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
-      obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
+      obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+      have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
       rw [R.ri] at hr1 hr2
       rw [h2] at hr2
+      obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv fold
+      rw [R.ri] at o1
+      rw [prop_block_congr R] at hpb
+      have hnr1 : nr = 1#u32 := by rw [hnr] at h1; cases h1; rfl
       exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
         ⟨r2, k, by simpa using hr2, hcount, by rw [hc12]; simp [hk]⟩,
         .inr (.inr (.inl hc12)), ⟨ws, hr⟩, hkd,
-        ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
+        ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+        ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, by
+          rw [hc12]; simp only [show (12#u32 = 8#u32) = False by decide, show (12#u32 = 11#u32) = False by decide,
+            ↓reduceIte]
+          refine ⟨hcc, by rw [← hw, ← hnr1]; exact hxr, l, _,
+            ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+              excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow hnr⟩⟩, o1, him⟩,
+          hcr, g⟩⟩
     · -- `MapPutExact` (13)
-      obtain ⟨-, -, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+      obtain ⟨-, fold, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
         BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
       rw [bar] at ho
       simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
       obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
-      obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
+      obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+      have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
       rw [R.ri] at hr1 hr2
       rw [h2] at hr2
+      obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv fold
+      rw [R.ri] at o1
+      rw [prop_block_congr R] at hpb
+      have hnr1 : nr = 1#u32 := by rw [hnr] at h1; cases h1; rfl
       exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
         ⟨r2, k, by simpa using hr2, hcount, by rw [hc13]; simp [hk]⟩,
         .inr (.inr (.inr hc13)), ⟨ws, hr⟩, hkd,
-        ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
+        ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+        ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, by
+          rw [hc13]; simp only [show (13#u32 = 8#u32) = False by decide, show (13#u32 = 11#u32) = False by decide,
+            ↓reduceIte]
+          refine ⟨hcc, by rw [← hw, ← hnr1]; exact hxr, l, _,
+            ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+              excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow hnr⟩⟩, o1, him⟩,
+          hcr, g⟩⟩
     · -- `GetException` (18)
       have hnr3 : nr = 3#u32 := by rw [hnr] at h3; exact Option.some.inj (congrArg some (by cases h3; rfl))
       obtain ⟨-, fold, xs', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
@@ -238,36 +283,49 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
       · rw [htp] at e'; cases e'
       · exact hc
       all_goals rw [htp] at e'; cases e'
-    obtain ⟨-, -, _, -, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+    obtain ⟨-, -, nr, hnrsub, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
       BeamcProofs.RouteB.E2.prim_xregs_tail_branch_call_ok hbr
     rw [bar] at ho
     simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
     obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
-    obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
     rw [R.ri] at hr1 hr2
     rw [h2] at hr2
     exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
       ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp only [↓reduceIte]; exact ⟨hmod, hnge, hnle⟩⟩, .inr (.inl hc11),
       ⟨ws, hr⟩, hkd,
-      ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
+      ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+      ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, by
+        rw [hc11]; simp only [show (11#u32 = 8#u32) = False by decide, ↓reduceIte]
+        exact ⟨.inl hcc, nr, hnrsub, by rw [← hw]; exact hxr⟩, hcr, g⟩⟩
   · -- `XRegsTail` exc-folds: `MapGetElements` (11)
     have hc11 : code = 11#u32 := by
       rcases cases_ with ⟨-, e'⟩ | ⟨hc, -⟩ | ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨-, e'⟩
       · rw [htp] at e'; cases e'
       · exact hc
       all_goals rw [htp] at e'; cases e'
-    obtain ⟨-, -, -, _, -, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
+    obtain ⟨-, -, fold, nr, hnrsub, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
       BeamcProofs.RouteB.E2.prim_query_call_tail_ok htp hq
     rw [bar] at ho
     simp only [mach_verify.segprod.Op.Step.injEq, opt_verify.seg.StepKind.Barrier.injEq] at ho
     obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl⟩ := ho
-    obtain ⟨hkd, g, -⟩ := kind_of_step I hc ha hr (by rw [hp])
+    obtain ⟨hkd, g, hw⟩ := kind_of_step I hc ha hr (by rw [hp])
+    have hat : W.mf.ops.val[c.pos.val]? = some (.CallRt .Prim n0) := c.atOp.trans (congrArg some hop)
     rw [R.ri] at hr1 hr2
     rw [h2] at hr2
+    obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv fold
+    rw [R.ri] at o1
+    rw [prop_block_congr R] at hpb
     exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
       ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp only [↓reduceIte]; exact ⟨hmod, hnge, hnle⟩⟩, .inr (.inl hc11),
       ⟨ws, hr⟩, hkd,
-      ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩⟩
+      ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
+      ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, by
+        rw [hc11]; simp only [show (11#u32 = 8#u32) = False by decide, ↓reduceIte]
+        refine ⟨.inr ⟨hcc, l, _,
+          ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
+            excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow htp⟩⟩, o1, him⟩,
+          nr, hnrsub, by rw [← hw]; exact hxr⟩, hcr, g⟩⟩
 
 end Producer
 
