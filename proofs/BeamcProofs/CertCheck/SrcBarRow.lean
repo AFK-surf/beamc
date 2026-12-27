@@ -271,7 +271,7 @@ def SameVal (X : CutCtx World) (d : BeamcCore.Opt.ssa.ValId) (y v : FullVal) : P
 /-- **How the source lands after a `GetException`**: at the next row, with `vs` in the row's destinations. -/
 structure ExcLand (X : CutCtx World) (ins : BeamcCore.Opt.ssa.SsaInstr) (σ σ' : State World) (vs : List FullVal) :
     Prop where
-  exc : ∃ d a x, ins = .Prim d .GetException a x
+  exc : ∃ d op a x, ins = .Prim d op a x ∧ (op = .MapGetElements → x = none)
   md : σ'.currentModule = σ.currentModule
   pc : σ'.frame.point.pc = σ.frame.point.pc + 1
   safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ'
@@ -485,8 +485,9 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     rw [hb0] at hbz; cases hbz
     rcases ret ins key hins hkey (pair_notArith hpb hkey hb0 na) with ⟨retI, -⟩ | ⟨_, L, -⟩
     · exact retI.noMap ds pa (some e) eins
-    · obtain ⟨_, _, _, hge⟩ := L.exc
+    · obtain ⟨_, _, _, _, hge, hnm⟩ := L.exc
       rw [eins] at hge; cases hge
+      exact absurd rfl (hnm rfl)
   obtain ⟨⟨nd, rfl⟩, novc⟩ := hexc.shape novp
   rw [h2.hbu, h2.hsb] at hb
   cases hb
@@ -537,8 +538,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   have envN : EnvDenote (absArena ar1) Es X.f X.entry ps1 σ'.frame.regs (b', k.val + 1) := by
     rcases back with ⟨retI, pwVal, -⟩ | ⟨vs, L, vals⟩
     swap
-    · -- `GetException`: each destination
-      obtain ⟨_, _, _, eins⟩ := L.exc
+    · -- `GetException` / map primitive: each destination
+      obtain ⟨_, _, _, _, eins, -⟩ := L.exc
       cases hbind with
       | send h => rw [eins] at h; cases h
       | results ns hbd e dst1 =>
@@ -620,8 +621,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     simp only at hrm
     rcases back with ⟨retI, pwVal, sendW⟩ | ⟨vs, L, vals⟩
     swap
-    · -- `GetException`: each result has a value
-      obtain ⟨_, _, _, eins⟩ := L.exc
+    · -- `GetException` / map primitive: each result has a value
+      obtain ⟨_, _, _, _, eins, -⟩ := L.exc
       cases hbind with
       | send h => rw [eins] at h; cases h
       | results ns hbd e dst1 =>

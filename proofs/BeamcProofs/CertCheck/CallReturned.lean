@@ -317,8 +317,9 @@ theorem callBack_exc {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
       obtain rfl := Option.some.inj (hk.symm.trans hins)
       obtain ⟨_, L, -⟩ := back
-      obtain ⟨_, _, _, e⟩ := L.exc
-      cases e),
+      obtain ⟨_, _, _, _, e, hnm⟩ := L.exc
+      cases e
+      exact absurd rfl (hnm rfl)),
     fun b' sb' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
@@ -328,7 +329,7 @@ theorem callBack_exc {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
     obtain rfl := Option.some.inj (hk.symm.trans hins)
     obtain ⟨_, L, -⟩ := back
-    obtain ⟨_, _, _, e⟩ := L.exc
+    obtain ⟨_, _, _, _, e, -⟩ := L.exc
     rw [e] at ho
     rcases ho with ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h
   · exfalso
