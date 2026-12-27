@@ -5,7 +5,7 @@ import BeamcProofs.Top.LandingAlive
 # A CUT x86-64 program reaches the return landing alive (`SCOPE-LANDING-PENDING`)
 
 `landing_alive_x86_cut` is `landing_alive_x86` (`Top/LandingAlive.lean`) for the CUT build. Its
-premises are `Stmt.endToEndCut`'s (`FixedModelCut`, and `FetchCommuteAtBoot`, which the CUT hops
+premises are `Stmt.endToEndCut`'s (`FixedModelCut`, and `FetchApartAtBoot`, which the CUT hops
 use) and the same two more as there: the trusted `F0ArgKeepsExit` (`TCB-ORACLE`: a call an argument
 row admits moves no fetched exit), which `Stmt.endToEndCut` does not have, and the hypothesis on the
 start: no exit is fetched in the world the process starts in.
@@ -51,7 +51,7 @@ theorem landing_alive_x86_cut {World : Type} {obj : Image}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     {bootRet : BitVec 64} {literals : ConstArea}
     (fixed : FixedModelCut prod .LinuxX86_64) (env : LoadsImageX86 model obj.funs bootRet literals)
-    (law : FetchCommuteAtBoot model)
+    (law : FetchApartAtBoot model)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj)
     {source : LiftGuard.SourceProgram}
     (sourceOf : SourceOfModules model.link (prod.canonicalOrder raw) source)

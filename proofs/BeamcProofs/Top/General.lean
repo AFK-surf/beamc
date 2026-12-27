@@ -22,7 +22,7 @@ scoreboard already counts (`top-obligations.sh`), so this file adds no OPEN row.
 GC and encoding correctness of the certified build is carried by the hops `compose` composes
 (`nativeMachEv_all`, `machSim_run`), lead's ruling 12-14 00:32.
 -/
-import BeamcProofs.Spec.FetchCommute
+import BeamcProofs.Spec.FetchApart
 import BeamcProofs.Top.LowHop
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.NarrowLiteralsTotal
@@ -1208,8 +1208,8 @@ The per-program premises of `compile_program_sound_x86_64` / `_aarch64` are deri
 `imageAtoms_general`; `InFragmentAll` from `inFragment_general`; `EndToEndObligations` from
 `openObligations_general`. `endToEndStrict_of_obligations` proves the strict half from `GeneralObligations`.
 
-The CUT half takes `FixedModelCut` for `FixedModel` and one more premise, `FetchCommuteAtBoot`
-(R-RT-FETCH-COMMUTE), also program-independent; it is proved in `Top/CutSelHop.lean` (`endToEndCut_all`),
+The CUT half takes `FixedModelCut` for `FixedModel` and one more premise, `FetchApartAtBoot`
+(R-RT-FETCH-APART), also program-independent; it is proved in `Top/CutSelHop.lean` (`endToEndCut_all`),
 and `endToEnd_all` is in `Top/Headline.lean`.
 -/
 
@@ -1253,12 +1253,12 @@ structure FixedModelCut (prod : Production) (target : Target) : Prop where
     ∃ img, prod.compileProgram cutMode (prod.canonicalOrder raw) target witness = some img ∧
       DriverAgrees obj img
 
-/-- **R-RT-FETCH-COMMUTE where the CUT statement takes it**: `Runtime.F0FetchCommute` at the pid of every
+/-- **R-RT-FETCH-APART where the CUT statement takes it**: `Runtime.F0FetchApart` at the pid of every
 process the model boots, under the linked atom names. Not at every pid: the clause speaks of the caller's own
-queue and may be false of another's (`Spec/FetchCommute.lean`). The strict statement does not take it. -/
-def FetchCommuteAtBoot {World : Type} {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World) : Prop :=
+queue and may be false of another's (`Spec/FetchApart.lean`). The strict statement does not take it. -/
+def FetchApartAtBoot {World : Type} {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World) : Prop :=
   ∀ call process native, model.boot obj call process native →
-    model.runtime.F0FetchCommute process.pid model.link.names
+    model.runtime.F0FetchApart process.pid model.link.names
 
 /-- **The headline of the strict certified build** (`certifiedMode`): x86-64 and AArch64, premises
 program-independent only. -/
@@ -1293,7 +1293,7 @@ def Stmt.endToEndStrict : Prop :=
       EndToEndRefines (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model obj source)
 
 /-- **The headline for the CUT build**: `Stmt.endToEndStrict`'s x86-64 conjunct with
-`FixedModelCut` for `FixedModel` and R-RT-FETCH-COMMUTE at the booted processes (`FetchCommuteAtBoot`). AArch64 is refused by the certified orchestration in both modes
+`FixedModelCut` for `FixedModel` and R-RT-FETCH-APART at the booted processes (`FetchApartAtBoot`). AArch64 is refused by the certified orchestration in both modes
 (`CERT-X86-ONLY`). -/
 def Stmt.endToEndCut : Prop :=
   ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
@@ -1303,7 +1303,7 @@ def Stmt.endToEndCut : Prop :=
     model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
       x86View (RelocAtX86 obj.relocs) .x86 literals (ThunkReturnAllX86 model bootRet literals) →
-    FetchCommuteAtBoot model →
+    FetchApartAtBoot model →
     prod.driver raw .LinuxX86_64 witness = some obj →
     (∀ call process entry, BootArgs obj.funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →

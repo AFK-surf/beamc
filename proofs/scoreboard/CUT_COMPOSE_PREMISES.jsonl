@@ -3,7 +3,7 @@
 # Stmt.endToEndCut follows from CutObligations = front + compose (endToEndCut_of_obligations). front is openCut_all (Top/CutFront.lean).
 # compose is composeCut_all (Top/CutSelHop.lean): composeCut_of (Top/ComposeCut.lean) at guardRunsX86_cut and heapAheadX86_cut
 # (Top/CutHeapRow.lean) and selHopX86_cut (Top/CutSelHop.lean), none with a premise beyond Stmt.composeCut's own (the loader clause and
-# R-RT-FETCH-COMMUTE). x86-64 only.
+# R-RT-FETCH-APART). x86-64 only.
 # Closed: CUT-STRUCT-UNCHECKED (#2382); with #2359: CUT-HEAP-BUMP, CUT-SELHOP, CUT-P-START,
 # CUT-P-STEP-HOP, CSR-PHYSREG-ROOT, CUT-P-STEP-SRC, CUT-P-ENDS, CUT-P-BOOT, CUT-P-DEAD, CUT-P-GUARD.
 # What holds only because the certified build does not admit an operation is counted by CUT-UNADMITTED-ROWS (SCOPE_VERIFY.jsonl).

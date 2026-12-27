@@ -147,11 +147,12 @@ theorem enqueueAll_reset : ∀ (msgs : List (Bool × FullVal)) (mb : Mailbox),
   | [], _ => rfl
   | (p, v) :: msgs, mb => enqueueAll_reset msgs (mb.enqueue p v)
 
-/-- **One native poll is one poll of the source**, however many fetches the machine is ahead: a message that any of
-them brought, before the wait or in it, is there for both when they answer, so a time that is over ends the wait on both
+/-- **One native poll is one poll of the source**, however far ahead the machine is: a message that it
+fetched, before the wait or in it, is there for both when they answer, so a time that is over ends the wait on both
 sides whichever fetch brought one. Where nothing wakes the process again (`look` is `none`) both stay suspended. `pid`, `world` and `view` are `RowSat`'s. -/
 theorem Ahead.recvWait {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog : Prog} {σs : State World}
     {σt σt' : MachEv.State World} {tr : Trace} {w₁ : World} {duration : Option Nat}
+    (fa : runtime.FetchApart σt.proc.pid prog.f0Adm)
     (ahead : Ahead runtime arch prog σs σt) (h : RowSem.holds arch abi prog runtime .recvWait σt tr w₁ σt')
     (accepted : WaitsFor arch prog runtime σt duration) (positive : duration ≠ some 0)
     (pid : σt'.proc.pid = σt.proc.pid) (world : σt'.proc.world = w₁)
@@ -174,11 +175,11 @@ theorem Ahead.recvWait {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog
     dsimp only at rest
     obtain ⟨pc, still, trace, mbox, -⟩ := rest
     have sourceLook : runtime.look σs.process.world σs.process.pid = none := by
-      rw [samePid, (behind.trans fetched).look, answer]
+      rw [samePid, fa.look (fetched.apart behind), answer]
       rfl
     refine ⟨σs.process, ⟨samePid.trans pid.symm, pending ++ msgs, ?_, ?_⟩, .inl ⟨?_, trace, pc⟩⟩
     · rw [pid, world, still]
-      exact behind.trans fetched
+      exact fetched.apart behind
     · rw [mbox]
       show MboxRepr _ _ (WorldAhead.enqueueAll σs.process.mailbox _)
       rw [enqueueAll_append]
@@ -193,7 +194,7 @@ theorem Ahead.recvWait {runtime : Runtime World} {arch : Arch} {abi : Abi} {prog
   have looked : runtime.look wE σt.proc.pid = some ([], w₁) := by rw [answer, nothing, moved]
   -- The source's look finds what the machine was ahead by and what this poll fetched.
   have sourceLook : runtime.look σs.process.world σs.process.pid = some (pending ++ msgs, w₁) := by
-    rw [samePid, (behind.trans fetched).look, looked]
+    rw [samePid, fa.look (fetched.apart behind), looked]
     simp
   let mailbox := WorldAhead.enqueueAll σs.process.mailbox (pending ++ msgs)
   have both : MboxRepr (heapView arch prog σt') (σt.proc.mbox.arrive ws (msgs.map (·.1))) mailbox := by
@@ -259,7 +260,7 @@ theorem Ahead.recvWait_zero {runtime : Runtime World} {arch : Arch} {abi : Abi} 
   rw [if_pos rfl] at rest
   obtain ⟨pc, rfl, trace, mbox, ret⟩ := rest
   refine ⟨⟨samePid.trans pid.symm, pending ++ msgs, ?_, ?_⟩, trace, pc, ret⟩
-  · rw [pid, world]; exact behind.trans fetched
+  · rw [pid, world]; exact fetched.apart behind
   · rw [mbox]
     show MboxRepr _ _ (WorldAhead.enqueueAll σs.process.mailbox.reset _)
     rw [← enqueueAll_reset, enqueueAll_append]

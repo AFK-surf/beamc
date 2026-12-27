@@ -216,7 +216,7 @@ ends where each local step keeps the heap register between `youngLo` and the hea
 certified build gets it from `PINNED-SAFE` (the register is never written,
 `heapAheadX86_of_compileSpec`); a CUT build from the heap check's room (`heap_bump_ok`, Route B).
 `Pr`: the processes it is asked of. The native hop needs only those the model boots; a law of the runtime stated at
-the calling process's pid (R-RT-FETCH-COMMUTE) is a premise at these, not at every pid. The certified build has it for
+the calling process's pid (R-RT-FETCH-APART) is a premise at these, not at every pid. The certified build has it for
 all. -/
 def HeapAheadX86 {World : Type} (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (st : Stages) (bootRet : BitVec 64) (literals : ConstArea) (Pr : Process World → Prop) : Prop :=

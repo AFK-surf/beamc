@@ -451,8 +451,7 @@ theorem stack_makeFun {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R :
       here.heap.sep here.extra hcal next (by rcases sem with h | h <;> rw [h] <;> rfl) sat site
         ka'
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
-    refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h)
-      (commutes := fun _ _ _ => False) (fun _ _ _ _ _ _ _ h _ => h.elim) ahead1 sat
+    refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h) ahead1 sat
       (by rcases sem with h | h <;> rw [h] <;> rfl)
       (fun _ => here.extra) np1 fun w₁ hh => ?_
     rcases sem with h | h <;> rw [h] at hh <;> exact effect_of_quiet pk hh.2.1

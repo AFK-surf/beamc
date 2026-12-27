@@ -4,7 +4,7 @@ import BeamcProofs.RouteB.Checker.CutWholeRuns
 # The process of a run is the boot's (WHOLE-STEP; V1b)
 
 No machine step changes the running process's pid: a runtime call keeps it by its row (`RowSat`), and no other step
-writes it. So a clause of the runtime at one pid (`RtOutRun.BifLink.commute`, R-RT-FETCH-COMMUTE) is enough for a run.
+writes it. So a clause of the runtime at one pid (`RtOutRun.BifLink.apart`, R-RT-FETCH-APART) is enough for a run.
 -/
 
 namespace BeamcProofs.RouteB.Checker.PidRun
