@@ -298,23 +298,23 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
         exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
       have hi3' : i3 = 4294967296#u64 := by
         unfold abi_names.PRIM_BRANCH_ONLY at hi3
-        revert hi3; decide
+        exact (Result.ok_injective hi3).symm.trans (by decide)
       have hi4' : i4 = ~~~i3 := by
         first | exact (Result.ok_injective hi4).symm | (simp only [lift] at hi4; exact (Result.ok_injective hi4).symm)
       have hc1' : c1 = k &&& i4 := by
         first | exact (Result.ok_injective hc1).symm | (simp only [lift] at hc1; exact (Result.ok_injective hc1).symm)
       have hmod : k.val % 2 ^ 32 = n.val := by
         rw [en, hc1', hi4', hi3']
-        show (k.bv &&& ~~~4294967296#64).toNat = _
-        have h1 : k.val % 2 ^ 32 = (k.bv &&& ~~~4294967296#64).toNat % 2 ^ 32 := by
-          have : (k.bv &&& ~~~4294967296#64).toNat % 2 ^ 32 = k.bv.toNat % 2 ^ 32 := by
-            rw [Nat.mod_eq_mod_iff_mod_eq_sub, BitVec.toNat_and]
-            · simp [Nat.and_two_pow_sub_one_eq_mod]
-          exact this.symm
-        have hlt : (k.bv &&& ~~~4294967296#64).toNat < 2 ^ 32 := by
-          have : (k.bv &&& ~~~4294967296#64).toNat = c1.val := by rw [← hc1', ← hi4', ← hi3']
+        have hlt : (k &&& ~~~4294967296#u64).val < 2 ^ 32 := by
+          have : (k &&& ~~~4294967296#u64).val = c1.val := by rw [← hc1', ← hi4', ← hi3']
           omega
-        rw [h1, Nat.mod_eq_of_lt hlt]
+        have hbv : (k &&& ~~~4294967296#u64).val = k.val &&& (~~~4294967296#64).toNat := rfl
+        rw [hbv] at hlt ⊢
+        have hmod_eq : (k.val &&& (~~~4294967296#64).toNat) % 2 ^ 32 = k.val % 2 ^ 32 := by
+          rw [← Nat.and_two_pow_sub_one_eq_mod, ← Nat.and_two_pow_sub_one_eq_mod, Nat.and_assoc]
+          have : (~~~4294967296#64).toNat &&& (2 ^ 32 - 1) = 2 ^ 32 - 1 := by decide
+          rw [this]
+        rw [← hmod_eq, Nat.mod_eq_of_lt hlt]
       split at h
       · obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
