@@ -136,8 +136,15 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
       ar'.overflow = false → (absArena ar').length < NONE →
       absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
+    (jframeF : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (false, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false)
     (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
       certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f E ar q → Ok S f E ar' q)
+    (justOkF : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (false, ar', w') →
       ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f E ar q → Ok S f E ar' q)
     (just : JustifiesFails E (Ok S f E)) (fin : FinUnder S ar') (okA : Ok S f E ar ps)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (rf : RawFlow f) :
@@ -148,7 +155,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok S f E ar' ps'' ∧ ProcKeep s s' := by
   obtain ⟨uses, ops, ar1, hu, hs, nov1, hsw1⟩ := src_term_switch hterm hb hsw
   have hnone : certcheck_mach.path_check.has_none a.deref = ok false := by
-    obtain ⟨_, -, -, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hn, -⟩ :=
+    obtain ⟨_, -, -, _, _, _, _, _, _, _, _, _, _, _, _, hn, -⟩ :=
       src_switch_edge hsw1
     exact hn
   have dom := switch_dom pterm reach hb hsw hu
@@ -169,7 +176,7 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       have ilt := (env.1 v i hv hn).1
       exact ⟨Nat.lt_of_lt_of_le ilt p01.length_le, by rw [laneOf_prefix p01 ilt]; exact env.2.2.2.1 v i hv hn⟩
   obtain ⟨okE, wfE, pre1E, ⟨n, dvd, en⟩, a0, vsym, arv, av, alen, hsv, novv, vne, preVE, facts, targs, arL,
-    hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe justOk just fin ok1
+    hsel, wfL, pVL, novL, hea⟩ := ok_src_switch hsw1 nov bound lanes1 envT dsafe jframe jframeF justOk justOkF just fin ok1
   subst en
   simp only [BeamcProofs.Ssa.deref_val] at facts hsel alen
   have bound1 : (absArena ar1).length < NONE := by have := pre1E.length_le; omega

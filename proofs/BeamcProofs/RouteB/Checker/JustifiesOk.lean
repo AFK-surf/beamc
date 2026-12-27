@@ -128,4 +128,28 @@ theorem jframe_forall' :
   · rfl
   · rw [fr.1.2 e] at nov; cases nov
 
+/-- As `jframe_forall'`, for a `justifies` call that returned `false` (tried before another polarity). -/
+theorem jframe_forall_false' :
+    ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (false, ar', w') →
+      ar'.overflow = false → (absArena ar').length < BeamcProofs.SsaSym.NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false := by
+  intro ar ps px d node holds w ar' w' h nov _
+  have fr : FrW ar ar' := wordGrow_justifies gtw_derive_decision h
+  have g : WordGrow ar ar' := ⟨fr.1.1, fr.2⟩
+  refine ⟨g.absPre, absWF_wordGrow g, ?_⟩
+  cases e : ar.overflow
+  · rfl
+  · rw [fr.1.2 e] at nov; cases nov
+
+/-- As `justOk_forall'`, for a `justifies` call that returned `false`. -/
+theorem justOk_forall_false'
+    {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env} :
+    ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (false, ar', w') →
+      ar'.overflow = false → KidsIn ar' ∧ ArenaWF ar' ∧ LitsIn S ar' → ∀ q, Ok S f V ar q → Ok S f V ar' q :=
+  fun _ _ _ _ _ _ _ _ _ h _ fin q o =>
+    have fr := wordGrow_justifies gtw_derive_decision h
+    Ok.growWords ⟨fr.1.1, fr.2⟩ fin.1 fin.2.1 fin.2.2 o
+
 end BeamcProofs.RouteB.Cut.Word
