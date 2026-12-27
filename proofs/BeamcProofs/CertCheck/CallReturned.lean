@@ -91,19 +91,16 @@ structure CallRaised (X : CutCtx World) (R' : Reads) (st2 : certcheck_mach.MStat
   word : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = BeamcProofs.Sim.MachEv.theNonValue
 
 /-- **A paired `MapPut*` (or `GetException`) returned via `ExcRow`**, without needing a register holding its result. -/
-structure CallExc (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
-    (res : List Std.U32) (σ1 σ' : State World) : Prop where
-  b : Nat
-  k : Nat
-  sb : BeamcCore.Opt.ssa.SsaBlock
-  ins : BeamcCore.Opt.ssa.SsaInstr
-  key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId
-  hb : X.f.blocks.val[b]? = some sb
-  hk : sb.instrs.val[k]? = some ins
-  hkey : certcheck_mach.path_check.barrier_key ins = ok (some key)
-  pc : σ1.frame.point.pc = blockPc X.f X.base b + k
-  exc : ExcRow X A hv' R' st2 res ins σ1 σ'
-  not_mapGet : ∀ ds pa t, ins ≠ .Prim ds .MapGetElements pa (some t)
+def CallExc (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st2 : certcheck_mach.MState)
+    (res : List Std.U32) (σ1 σ' : State World) : Prop :=
+  ∃ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) (ins : BeamcCore.Opt.ssa.SsaInstr)
+    (key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId),
+    X.f.blocks.val[b]? = some sb ∧
+    sb.instrs.val[k]? = some ins ∧
+    certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
+    σ1.frame.point.pc = blockPc X.f X.base b + k ∧
+    ExcRow X A hv' R' st2 res ins σ1 σ' ∧
+    (∀ ds pa t, ins ≠ .Prim ds .MapGetElements pa (some t))
 
 /-- **How a paired call ended** at the row that has it: it came back or raised to a block of the function (with a
 register holding a single result), or it returned via `ExcRow` (without needing a register holding its result). -/
@@ -227,6 +224,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   rcases B with ⟨B, one⟩ | B
   swap
   · -- returned via `ExcRow` (`GetException` / `MapPutAssoc` / `MapPutExact`): `one` is never needed
+    obtain ⟨bE, kE, sbE, insE, keyE, hEb, hEk, hEkey, hEpc, hEexc, hEnmg⟩ := B
     refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat
       ?_ ?_ ?_
     · -- cannot be a `TailCallBif`
@@ -235,36 +233,37 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       obtain ⟨rfl, -⟩ := sil_det run run2 stop
         ⟨b', sb, h2.hsb, .inr ⟨by rw [at2.pc, hk], hbif⟩⟩
       exfalso
-      have hlt := (List.getElem?_eq_some_iff.mp B.hk).1
-      obtain ⟨rfl, h⟩ := pos_uniq B.hb h2.hsb (Nat.le_of_lt hlt) (Nat.le_refl _) (B.pc.symm.trans (by rw [at2.pc, hk]))
+      have hlt := (List.getElem?_eq_some_iff.mp hEk).1
+      obtain ⟨eb, h⟩ := pos_uniq hEb h2.hsb (Nat.le_of_lt hlt) (Nat.le_refl _) (hEpc.symm.trans (by rw [at2.pc, hk]))
+      subst eb
       omega
     · -- the row
       intro Es b' sb z σ2 tr2 run2 _ at2 hsb _ ins key hins hkey hna
       obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow hsb hins hkey hna)
-      have hlt := (List.getElem?_eq_some_iff.mp B.hk).1
-      obtain ⟨rfl, rfl⟩ := pos_uniq B.hb hsb (Nat.le_of_lt hlt)
-        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (B.pc.symm.trans at2.pc)
-      obtain rfl := Option.some.inj (B.hk.symm.trans hins)
-      obtain ⟨vs, L, vals⟩ := B.exc
+      have hlt := (List.getElem?_eq_some_iff.mp hEk).1
+      obtain ⟨rfl, rfl⟩ := pos_uniq hEb hsb (Nat.le_of_lt hlt)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hEpc.symm.trans at2.pc)
+      obtain rfl := Option.some.inj (hEk.symm.trans hins)
+      obtain ⟨vs, L, vals⟩ := hEexc
       refine .inr ⟨vs, L, fun bar hbar j d r v hd hr hv hp hnp hva => ?_⟩
       obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
       obtain ⟨t, q, w, ht', hh, rep, sv⟩ := vals j d r v hd hr hv
       exact ⟨w, pwVal_place hpc hsg ht hi hte fa2 uq ba pfB (regs := fun _ => some w) hp hnp hva hh
         ⟨t, w, ht', rfl, rep⟩, sv⟩
-    · -- cannot be a raised row (except `MapGetElements` with failure edge, excluded by `B.not_mapGet`)
+    · -- cannot be a raised row (except `MapGetElements` with failure edge, excluded by `hEnmg`)
       intro arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ2 tr2 Es h1 h2 hrais hn run2 at2
       obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
-      obtain ⟨rfl, rfl⟩ := pos_uniq B.hb h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp B.hk).1)
-        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (B.pc.symm.trans at2.pc)
-      obtain rfl := Option.some.inj (B.hk.symm.trans hins)
+      obtain ⟨rfl, rfl⟩ := pos_uniq hEb h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hEk).1)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hEpc.symm.trans at2.pc)
+      obtain rfl := Option.some.inj (hEk.symm.trans hins)
       rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with ⟨d, m, fn, xs, t, hcb⟩ | ⟨ds, pa, t, hpr⟩
       · have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
           obtain rfl := Option.some.inj (hins.symm.trans hcb); rfl
         exfalso
-        obtain ⟨vs, L, -⟩ := B.exc
+        obtain ⟨vs, L, -⟩ := hEexc
         -- `ExcLand` is only `GetException` or returning `Prim` (`MapPut*`, `HasMapFields`, non-failing `MapGetElements`)
         cases L <;> (rw [hcb] at *; contradiction)
-      · exact absurd (Option.some.inj (hins.symm.trans hpr)) (B.not_mapGet ds pa t)
+      · exact absurd (Option.some.inj (hins.symm.trans hpr)) (hEnmg ds pa t)
   rcases B with B | B
   swap
   · -- the call raised
