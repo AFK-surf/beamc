@@ -300,8 +300,10 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
           lit := fun _ _ h => by cases h
           noArith := noArith_of_calls (A.calls g hg) (fun k s n hk => by
             have hop : prog.opAt g k = some (.CallRt s n) := by
-              rw [MachEv.Prog.opAt, A.code g hg, ← (A.acc g hg).mf, ← A.mf g hg]
-              simpa using hk
+              have hfg : prog.funcs[g]? = some (W g).mf.ops.val := by
+                show (machProg.functions.val.map (·.ops.val))[g]? = _
+                rw [List.getElem?_map, List.getElem?_eq_getElem hg, Option.map_some, A.mf g hg, ← (A.acc g hg).mf]
+              simp [MachEv.Prog.opAt, hfg, hk]
             rcases rtCalls hop with rfl | rfl | rfl <;> exact ⟨nofun, nofun⟩) }
       lits :=
         { index := fun _ h => by cases h
