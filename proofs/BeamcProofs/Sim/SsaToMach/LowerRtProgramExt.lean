@@ -92,7 +92,7 @@ theorem tail_stage {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.Fu
   have second := LowerRtResumable.rebuilt_stage_ext runtime atMid rebuilt outR hM hN
     (stripWaitNextKept .heap atMid heap hM hN)
   rw [last] at second hN
-  exact ⟨⟨N, hN⟩, first.trans second⟩
+  exact ⟨⟨N, hN⟩, BeamcProofs.Top.StageEntered.trans first second⟩
 
 open BeamcProofs.Sim.SsaToMach.LowerRtSplitWide in
 /-- **One function of the certified build**: `f` at slot `i` replaced by its lowered SSA `out`
@@ -153,7 +153,7 @@ theorem certified_step {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSs
     rw [(Outer.split_checked_spec hsplit).2.1]; exact outF
   obtain ⟨⟨N, hN⟩, tail⟩ := tail_stage runtime at' inserted rebuilt (s.waitsG waitsF) outG hT
   rw [LowerRtReductionLink.replace_twice] at hN tail
-  exact ⟨⟨N, hN⟩, wide.trans tail⟩
+  exact ⟨⟨N, hN⟩, BeamcProofs.Top.StageEntered.trans wide tail⟩
 
 /-- The domain half of `certified_step`, which needs no `ExternalOutside`. -/
 theorem certified_domain {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable} {World : Type} (runtime : Runtime World) {q : ssa.SsaProgram} {i : Usize}
