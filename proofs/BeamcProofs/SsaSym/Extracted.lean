@@ -2288,8 +2288,11 @@ theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {args : Sli
       · rename_i hge
         obtain ⟨i3, hi3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e : Slice.len dsts = i3 := of_decide_eq_true (Result.ok_injective h)
-        have hsub : i3.val = (Slice.len args).val - 1 := by scalar_tac
         have hge' : 2 ≤ (Slice.len args).val := hge
+        have hsub : i3.val = (Slice.len args).val - 1 := by
+          obtain ⟨z, hz, hzv⟩ := UScalar.sub_spec (x := Slice.len args) (y := 1#usize) (by scalar_tac)
+          rw [Result.ok_injective (hi3.symm.trans hz)]
+          exact hzv
         have ha : (Slice.len args).val = args.val.length := by simp [Slice.len_val, Slice.length]
         have hd : (Slice.len dsts).val = dsts.val.length := by simp [Slice.len_val, Slice.length]
         exact .inr (.inl ⟨ak.2.1 c, by omega, by rw [← hd, e, hsub, ha]⟩)
@@ -2396,6 +2399,7 @@ theorem effect_exit_ok {ar ar' : ssa_sym.sym.Arena} {dst : ssa.ValId} {e : ssa.B
   refine ⟨List.prefix_refl _, Or.inr ⟨rfl, ?_⟩⟩
   simp [absInstrSym, absKind, hv, none_val]
 
+set_option maxHeartbeats 1000000 in
 theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U32} (ins : ssa.SsaInstr)
     (h1 : ∀ d m fn xs o, ins ≠ .CallBif d m fn xs o) (h2 : ∀ d a b c, ins ≠ .Send d a b c)
     (h3 : ∀ d i fr, ins ≠ .MakeFun d i fr) (h4 : ∀ d o a, ins ≠ .Prim d o a none)
@@ -2415,7 +2419,7 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
       | _ =>
         unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
         simp only [Std.bind_ok, Bool.false_eq_true, ↓reduceIte]
-        try rfl
+        rfl
   all_goals
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
     simp only [Std.bind_ok]
@@ -2457,7 +2461,7 @@ theorem wrap_ext_map_get_some {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   | false => exact .inr h
   | true =>
     obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases Result.ok_injective h
     exact .inl ⟨hb, rfl, v, hv, rfl⟩
 
 /-- `instr_sym_ext`'s recipe at any admitted primitive is unsupported. -/
@@ -2535,10 +2539,19 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
             (absInstrSym (ssa_sym.ssa.InstrSym.mk .Effect v BeamcCore.CertCheck.ssa_sym.sym.NONE none)) := by
           refine ⟨rfl, ?_⟩
           simp [absInstrSym, absKind, ev, none_val]
-        rcases prim_defs_ok_spec hd with ⟨rfl, hl⟩ | ⟨rfl, hge, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ <;>
-          simp only [BeamcProofs.Ssa.deref_val] at hl <;>
-          try simp only [BeamcProofs.Ssa.deref_val] at hge <;>
+        rcases prim_defs_ok_spec hd with ⟨rfl, hl⟩ | ⟨rfl, hge, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩ | ⟨rfl, hl⟩
+        · rw [BeamcProofs.Ssa.deref_val] at hl
+          simpa [recipe, hl] using done_
+        · rw [BeamcProofs.Ssa.deref_val] at hl hge
           simpa [recipe, hl, hge] using done_
+        · rw [BeamcProofs.Ssa.deref_val] at hl
+          simpa [recipe, hl] using done_
+        · rw [BeamcProofs.Ssa.deref_val] at hl
+          simpa [recipe, hl] using done_
+        · rw [BeamcProofs.Ssa.deref_val] at hl
+          simpa [recipe, hl] using done_
+        · rw [BeamcProofs.Ssa.deref_val] at hl
+          simpa [recipe, hl] using done_
       · exact prim_ext_realizes h nov bound
     | some e =>
       cases op with
