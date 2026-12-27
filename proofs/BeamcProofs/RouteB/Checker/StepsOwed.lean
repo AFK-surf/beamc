@@ -335,7 +335,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
         CutUnwind.RetSite P fr.func fr.retOp := fun m pc cal hin hc nq =>
     CallersRun.callers_run S0 CS init.2.2.1 init.2.1 (fun k hk => by
       obtain ⟨_, _, _, h⟩ := so.before k hk
-      exact h k (Nat.le_refl k)) so.stub so.xret hin hc nq
+      exact h k (Nat.le_refl k)) so.stub hin hc nq
   have here1 : ∀ n, InLen τ.len n → (τ.st n).outcome = .running → RunHere (selfProg τ) dep (τ.st n) :=
     fun n hin run =>
       have R := here n hin run

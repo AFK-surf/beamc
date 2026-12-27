@@ -176,11 +176,10 @@ theorem ShapeAcc.indAt {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAc
     · cases Result.ok_injective hd
       exact ⟨rfl, by simpa [alloc.vec.Vec.len] using hge⟩
 
-/-- 105: a `CallInd` ends a packed resolver's call. -/
+/-- 105: a `CallInd` ends a resolver's call. -/
 theorem ShapeAcc.callInd {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc target nfuncs x)
     {q : Nat} {r : U8} {n : U32} (hk : x.mf.ops.val[q]? = some (.CallInd r n)) :
-    r = x.a.ret ∧ ∃ j, q = j + 3 ∧ ResolverAt x.mf.ops.val x.a.ret j ∧
-      ∃ f n, x.mf.ops.val[j]? = some (.CallFunc f n) ∧ f.val = 2 ^ 32 - 4 := by
+    r = x.a.ret ∧ ∃ j, q = j + 3 ∧ ResolverAt x.mf.ops.val x.a.ret j := by
   obtain ⟨k, rfl, h⟩ := a.indAt q (List.getElem?_eq_some_iff.mp hk).1
   unfold BeamcCore.CertCheck.mach_verify.cert.ind_jump_ok at h
   obtain ⟨mo, hmo, h⟩ := bind_ok_iff.mp h
@@ -197,16 +196,9 @@ theorem ShapeAcc.callInd {target : Target} {nfuncs : Usize} {x : RFx} (a : Shape
   · simp at h
   obtain ⟨i, hi, h⟩ := bind_ok_iff.mp h
   have hiv : i.val + 3 = k.val := by simpa using usub_eq hi
-  obtain ⟨mo1, hmo1, h⟩ := bind_ok_iff.mp h
-  obtain ⟨b, hb, h⟩ := bind_ok_iff.mp h
-  cases b
-  · simp at h
-  rw [if_pos rfl] at h
   have rv := resolver_head_ok h
-  obtain ⟨f, m, rfl, hf⟩ := packed_ok hb
-  have pk := at_of_sidx (BeamcProofs.Ssa.sidx_ok _ _ _ hmo1) rfl
-  rw [BeamcProofs.Ssa.deref_val] at rv pk
-  exact ⟨hr, i.val, hiv.symm, rv, f, m, pk, hf⟩
+  rw [BeamcProofs.Ssa.deref_val] at rv
+  exact ⟨hr, i.val, hiv.symm, rv⟩
 
 /-- 105: a `TailJmpInd` ends a resolver's call, right after the frame's exit. -/
 theorem ShapeAcc.tailInd {target : Target} {nfuncs : Usize} {x : RFx} (a : ShapeAcc target nfuncs x)

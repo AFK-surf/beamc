@@ -540,6 +540,7 @@ macro "ext_step" : tactic => `(tactic| (
     | refine (Ext.resolvedPos _ _ _).trans ((push_step_ext hx).trans ?_)
     | refine (rt_row_call_ext hx).trans ?_
     | refine (apply_mfa_tail_ext hx).trans ?_
+    | refine (apply_mfa_call_ext hx).trans ?_
     | refine (call_ind_ext hx).trans ?_
     | skip))
 
@@ -640,7 +641,17 @@ theorem apply_mfa_tail_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
   unfold mach_verify.segprod.apply_mfa_tail at h
   ext_auto
 
-/-- **`one_op` on `CallRt ApplyMfa` is `apply_mfa_tail`**; the frame offset, the labels gone over and the tasks stay. -/
+set_option maxHeartbeats 3000000 in
+/-- **`apply_mfa_call`** (`CallRt ApplyMfa` before a `CallInd`) extends the producer. -/
+theorem apply_mfa_call_ext {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {pos : Usize} {s : I64}
+    {r : core.result.Result mach_verify.segprod.Op U16}
+    (h : mach_verify.segprod.apply_mfa_call p mf ar pos s = ok (r, p', ar')) : Ext p p' := by
+  unfold mach_verify.segprod.apply_mfa_call at h
+  ext_auto
+
+/-- **`one_op` on `CallRt ApplyMfa`** is `apply_mfa_call` where the ops after it are a resolver's call
+(`resolver_call_at`), `apply_mfa_tail` elsewhere; the frame offset, the labels gone over and the tasks stay. -/
 theorem one_op_applyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
     {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
@@ -648,15 +659,29 @@ theorem one_op_applyMfa {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     {r : core.result.Result mach_verify.segprod.Op U16} {k : U32}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallRt .ApplyMfa k) pos sp start onPath first prev sub =
       ok (r, p', ar', sp', onPath', first', prev', sub')) :
-    mach_verify.segprod.apply_mfa_tail p mf ar pos sp first prev = ok (r, p', ar', first', prev') ∧
+    ((mach_verify.segprod.resolver_call_at p mf pos = ok false ∧
+        mach_verify.segprod.apply_mfa_tail p mf ar pos sp first prev = ok (r, p', ar', first', prev')) ∨
+      (mach_verify.segprod.resolver_call_at p mf pos = ok true ∧
+        mach_verify.segprod.apply_mfa_call p mf ar pos sp = ok (r, p', ar') ∧ first' = first ∧ prev' = prev)) ∧
       sp' = sp ∧ onPath' = onPath ∧ sub' = sub := by
   unfold mach_verify.segprod.one_op at h
   simp only at h
-  obtain ⟨⟨r1, p1, ar1, f1, v1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
-  exact ⟨h1, rfl, rfl, rfl⟩
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨⟨r1, p1, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+    exact ⟨.inr ⟨hb, h1, rfl, rfl⟩, rfl, rfl, rfl⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨⟨r1, p1, ar1, f1, v1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := e
+    exact ⟨.inl ⟨hb, h1⟩, rfl, rfl, rfl⟩
 
 /-! ### `one_op`, op by op -/
 

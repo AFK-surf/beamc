@@ -157,6 +157,38 @@ theorem step_callBif {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.
   rw [step_at (by rw [md, pc]; exact hcode k rw' hrw), e]
   rfl
 
+/-- The source's code at a `CallApply` row without a handler edge: it has no failure edge at all, its lowering takes
+none (`CallVals.step_callDirect`). -/
+theorem step_callApply {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
+    (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)
+    (pc : σ.frame.point.pc = blockPc X.f X.base b + k) {dst m fn : BeamcCore.Opt.ssa.ValId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {fail : Option BeamcCore.Opt.ssa.BlockId}
+    (hk : sb.instrs.val[k]? = some (.CallApply dst m fn args fail))
+    (nc : BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base (.CallApply dst m fn args fail)) :
+    fail = none ∧ FullSsa.step X.runtime X.code σ = execTerm X.runtime X.code σ
+      (.callApply (operand X.entry m) (operand X.entry fn) (args.val.map (operand X.entry))
+        (.keep (slot X.entry dst))) := by
+  obtain ⟨blk, rws, hb', hbe, hcode⟩ := rows
+  obtain rfl : sb = blk := Option.some.inj (hb.symm.trans hb')
+  obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+  obtain ⟨rw', hrw, lowered⟩ := fwd k _ hk
+  have hf : fail = none := by
+    cases fail with
+    | none => rfl
+    | some e =>
+      exfalso
+      have nc' : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget X.f X.base e = none := nc
+      simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge, nc',
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.bifFailure] at lowered
+  subst hf
+  have e : rw' = .control (.callApply (operand X.entry m) (operand X.entry fn) (args.val.map (operand X.entry))
+      (.keep (slot X.entry dst))) := by
+    simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.instr] using lowered.symm
+  refine ⟨rfl, ?_⟩
+  rw [step_at (by rw [md, pc]; exact hcode k rw' hrw), e]
+  rfl
+
 /-- The source's code at a `TailCallBif`. -/
 theorem step_tailBif {σ : State World} (rows : RowsAt X.names X.code X.m X.f X.base X.entry X.link b)
     (hb : X.f.blocks.val[b]? = some sb) (md : σ.currentModule = X.m)

@@ -226,7 +226,7 @@ theorem opFrom_CallRt {x0} {x1} : OpFrom (.CallRt x0 x1) := by
   cases x0 with
   | ApplyMfa =>
     intro p p' mf sigs atoms ar ar' pos start sp sp' onPath onPath' first prev first' prev' sub sub' r h
-    exact apply_mfa_tail_newEnds (one_op_applyMfa h).1
+    exact (one_op_applyMfa h).1.elim (fun h => apply_mfa_tail_newEnds h.2) fun h => .of_new (apply_mfa_call_new h.2.1)
   | _ => op_from
 
 set_option maxHeartbeats 1000000 in

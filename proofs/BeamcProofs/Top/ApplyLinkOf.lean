@@ -11,8 +11,8 @@ import BeamcProofs.Top.ExportsAgree
 
 `RtOutApplyMfa.ApplyLink` is what a dynamic apply asks of the linked program. By field:
 
-* `code` (`apply_code`): the producer takes a `CallRt ApplyMfa` only as a tail resolver's call, whose check against `0`
-  goes to a propagation block;
+* `code` (`apply_code`): the producer takes a `CallRt ApplyMfa` only as a resolver's call, tail or not, whose check
+  against `0` goes to a propagation block;
 * `nonzero`, `function` (`function_inst`): an address the resolver finds is the x-entry of the function the export's row
   names (`ExportsAgree.entry_row`), which the lowered program exports under that name (`CutInst.exports_lowOf`), of as
   many parameters as the row's arity (`CutExportArity`), all terms (`CutEntryTerms`);
@@ -30,14 +30,14 @@ open BeamcCore.Opt BeamcCore.CertCheck
 open BeamcProofs.CertCheck.CutWalk (SegCalls TailRes tailRes_mfa)
 open BeamcProofs.CertCheck.StructProg (ProgStruct)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programLink)
-open BeamcProofs.RouteB.Checker.ApplyMfaPreRun (applyMfa_tail)
+open BeamcProofs.RouteB.Checker.ApplyMfaPreRun (applyMfa_cases)
 open BeamcProofs.RouteB.Checker.CutUnwind (PropCode Loads)
 open BeamcProofs.RouteB.Checker.CutUnwindEntry (foldPcs foldPcs_length propCode_fold)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.MacroPred (prop_block_congr)
-open BeamcProofs.RouteB.Checker.MacroWindow (tail_ops)
+open BeamcProofs.RouteB.Checker.MacroWindow (resolver_ops tail_ops)
 open BeamcProofs.RouteB.Checker.PropCodeOf
-open BeamcProofs.RouteB.Checker.ResolverTgt (tail_prop)
+open BeamcProofs.RouteB.Checker.ResolverTgt (resolver_prop tail_prop)
 open BeamcProofs.RouteB.Checker.RtOutApplyMfa (ApplyLink)
 open BeamcProofs.Sim
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstExactN BifFirstN not_builtin_of_not_bifFirstN
@@ -73,9 +73,14 @@ theorem apply_code {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore
   obtain ⟨code, F⟩ := codeFacts_of st L A hg
   have hci := A.dom g hg ci j c hC
   have X := A.calls g hg
-  have h := tailRes_mfa (applyMfa_tail hC (X.noErr ci hci) hop)
-  obtain ⟨l, _, o1, o2, -, -⟩ := tail_ops h
-  have hb := tail_prop h o2
+  obtain ⟨l, o1, o2, hb⟩ : ∃ l, (W g).mf.ops.val[c.pos.val + 1]? = some (.CmpRI c.pB.ri.cret 0#i32) ∧
+      (W g).mf.ops.val[c.pos.val + 2]? = some (.Jcc .Eq l) ∧
+      mach_verify.segprod.prop_block c.pB (W g).mf l = ok true := by
+    rcases applyMfa_cases hC (X.noErr ci hci) hop with hT | ⟨-, h⟩
+    · obtain ⟨l, _, o1, o2, -, -⟩ := tail_ops (tailRes_mfa hT)
+      exact ⟨l, o1, o2, tail_prop (tailRes_mfa hT) o2⟩
+    · obtain ⟨l, _, o1, o2, -⟩ := resolver_ops h
+      exact ⟨l, o1, o2, resolver_prop h o2⟩
   have R := ((X.inv ci hci).lp j c hC).2
   rw [prop_block_congr R] at hb
   rw [R.ri] at o1

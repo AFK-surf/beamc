@@ -144,12 +144,11 @@ theorem callInd_window {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g)
     intro j
     simp [MachEv.Prog.opAt, T.code]
   obtain ⟨-, hne, hpos, hres⟩ := Call_callInd_resolver ca hr hop
-  obtain ⟨func, k1, hth, hcall⟩ := ok'.res hne
+  obtain ⟨op0, ho, hcall⟩ := ok'.res hne
   obtain ⟨l, n1, o1, o2, o3⟩ := resolver_ops hres
   have hres0 := resolver_call_at_congr ok'.pb.2 hres
   rw [← at_] at hcall o1 o2 o3
-  have hcal : P.tbl.calleeAt P.prog g ca.pB.resolver_pos.val = some (.thunk .applyMfaPacked) := by
-    simp [MachEv.AbiTable.calleeAt, hcall, thunk func hth]
+  obtain ⟨cal, hcal, hcrs⟩ := ResolverOp.callee_of_resOp thunk ho hcall
   obtain ⟨j, rfl, f0, p0, ne⟩ := resolver_back h0 hz (hin.le (Nat.le_succ i))
     (edge_running (τ.step i hin)) hf (hp.trans hpos) (by simp [MachEv.AbiTable.calleeAt, o3])
     (fun _ h => by rw [o3] at h; cases h) o1 o2 hcal
@@ -158,7 +157,7 @@ theorem callInd_window {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g)
     rw [hcr] at ne
     simpa using ne
   refine ⟨j, by omega, by omega,
-    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩, fun ht
+    ⟨⟨⟨_, by rw [f0, p0]; exact hcal, hcrs⟩, ca.pB.resolver_pos, p0, .inl (by rw [f0]; exact hres0)⟩, ne'⟩, fun ht
       => ?_⟩
   -- a tail call's fourth op is a `FrameExit`
   exfalso
@@ -177,15 +176,14 @@ theorem cmpRI_after {i : Nat} (hin : InLen τ.len (i + 1)) {ca : Call (P.W g).mf
   have at_ : ∀ j, P.prog.opAt g j = (P.W g).mf.ops.val[j]? := by
     intro j
     simp [MachEv.Prog.opAt, T.code]
-  obtain ⟨q0, f, n, hpos, hth, hcall, hres⟩ := BranchHopOf.cmpRI_resolver ca hr hop
+  obtain ⟨q0, op0, hpos, ho, hcall, hres⟩ := BranchHopOf.cmpRI_resolver ca hr hop
   have o : P.prog.opAt g (q0.val + 1) = some (.CmpRI reg imm) := by rw [at_, ← hpos, ca.atOp, hop]
   rw [← at_] at hcall
-  have hcal : P.tbl.calleeAt P.prog g q0.val = some (.thunk .applyMfaPacked) := by
-    simp [MachEv.AbiTable.calleeAt, hcall, thunk f hth]
+  obtain ⟨cal, hcal, hcrs⟩ := ResolverOp.callee_of_resOp thunk ho hcall
   obtain ⟨j, hj, f0, p0⟩ := pred_at (p := q0.val) h0 hz (hin.le (Nat.le_succ i)) (edge_running (τ.step i hin)) hf
     (hp.trans hpos) (by simp [MachEv.AbiTable.calleeAt, o]) (fun _ h => by rw [o] at h; cases h)
     (fun h => by rw [h.1] at hcal; cases hcal)
-  refine ⟨j, hj, ⟨_, by rw [f0, p0]; exact hcal, .inl rfl⟩, q0, p0, .inl ?_⟩
+  refine ⟨j, hj, ⟨_, by rw [f0, p0]; exact hcal, hcrs⟩, q0, p0, .inl ?_⟩
   rw [f0]
   exact resolver_call_at_congr ok'.pb.2 hres
 

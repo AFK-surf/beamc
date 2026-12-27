@@ -94,6 +94,9 @@ theorem bifcmp_ne_direct : mach_verify.segprod.B_BIFCMP ≠ mach_verify.segprod.
 theorem apply_ne_direct : mach_verify.segprod.B_TAIL_APPLY ≠ mach_verify.segprod.B_CALL_DIRECT := by
   unfold mach_verify.segprod.B_TAIL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide
 
+theorem callApply_ne_direct : mach_verify.segprod.B_CALL_APPLY ≠ mach_verify.segprod.B_CALL_DIRECT := by
+  unfold mach_verify.segprod.B_CALL_APPLY mach_verify.segprod.B_CALL_DIRECT; decide
+
 set_option hygiene false in
 macro "ba_step" : tactic => `(tactic| (
   first
@@ -109,6 +112,7 @@ macro "ba_step" : tactic => `(tactic| (
         ((push_step_new hx (by first | trivial | exact .inl rfl | exact .inr rfl)).trans ?_)
     | refine (rt_row_call_new hx).trans ?_
     | refine (apply_mfa_tail_bifOnly hx).trans ?_
+    | refine (apply_mfa_call_new hx).trans ?_
     | refine (call_ind_new hx).trans ?_
     | skip))
 
@@ -510,7 +514,8 @@ theorem step_direct_rt {sym : beamc_core.mach.RtSym} {k : U32}
     obtain ⟨ho, -⟩ := BeamcProofs.RouteB.E2.one_op_raise h
     cases ho
   case ApplyMfa =>
-    exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa h).1 _ _)
+    obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step h
+    exact absurd (bar_op_eq ho).symm callApply_ne_direct
   case BifCmp =>
     obtain ⟨-, -, _a3, _ex, _x, _y, _z, _a1, _a2, _ar1, _ar2, _ar3, _ws0, _ar4, _n, _i4, _ar5, _q, _ws1,
       _args, _v, -, -, -, -, -, -, -, -, _e, -, -, -, -, _h0, -, -, -, ho⟩ :=

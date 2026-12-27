@@ -174,6 +174,117 @@ theorem key_callBif {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne.2.2.2.2.2.2.1
       | exact absurd hop key_ne.2.2.2.2.2.2.2
 
+/-- The other barriers' codes are not a dynamic apply's. -/
+theorem key_ne_apply : certcheck_mach.path_check.B_CALL_DIRECT ≠ 3#u32 ∧
+    certcheck_mach.path_check.B_CALL_BIF ≠ 3#u32 ∧
+    certcheck_mach.path_check.B_SEND ≠ 3#u32 ∧
+    certcheck_mach.path_check.B_CALL_FUN ≠ 3#u32 ∧
+    certcheck_mach.path_check.B_MAKE_FUN ≠ 3#u32 ∧
+    certcheck_mach.path_check.B_PRIM ≠ 3#u32 ∧
+    certcheck_mach.path_check.B_ADD ≠ 3#u32 ∧
+    certcheck_mach.path_check.B_SUB ≠ 3#u32 := by
+  unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
+    certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_CALL_FUN certcheck_mach.path_check.B_MAKE_FUN
+    certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_ADD certcheck_mach.path_check.B_SUB
+  decide
+
+/-- The key's loop appends the arguments. -/
+theorem key_loop_val {args a out : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.barrier_key_loop0 args a 0#usize = ok out) : out.val = a.val ++ args.val := by
+  unfold certcheck_mach.path_check.barrier_key_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : alloc.vec.Vec BeamcCore.Opt.ssa.ValId × Usize) =>
+      certcheck_mach.path_check.barrier_key_loop0.body args x.1 x.2)
+    (fun x => x.2.val ≤ args.val.length ∧ x.1.val = a.val ++ args.val.take x.2.val)
+    (fun y => y.val = a.val ++ args.val) ?_ ?_ (a, 0#usize) out ⟨Nat.zero_le _, by simp⟩ h
+  · rintro ⟨u, k⟩ y' ⟨-, ih⟩ hb
+    unfold certcheck_mach.path_check.barrier_key_loop0.body at hb
+    dsimp only at hb ih
+    split at hb
+    · obtain ⟨x, hx, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨a1, ha1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨k1, hk1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.cont.injEq] at e
+      subst e
+      obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+      have s := UScalar.add_equiv k 1#usize
+      rw [hk1] at s
+      simp at s
+      have hv : k1.val = k.val + 1 := by omega
+      refine ⟨by dsimp only; omega, ?_⟩
+      dsimp only
+      rw [BeamcProofs.Ssa.push_ok _ _ _ ha1, ih, hv, List.take_succ_eq_append_getElem hlt, List.append_assoc]
+    · cases Result.ok_injective hb
+  · rintro ⟨u, k⟩ y' ⟨le, ih⟩ hb
+    unfold certcheck_mach.path_check.barrier_key_loop0.body at hb
+    dsimp only at hb ih le
+    split at hb
+    · obtain ⟨x, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨a1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨k1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      cases Result.ok_injective hb
+    · next hk =>
+      have e := Result.ok_injective hb
+      simp only [ControlFlow.done.injEq] at e
+      subst e
+      have ge : args.val.length ≤ k.val := by
+        have : ¬ k.val < (alloc.vec.Vec.len args).val := hk
+        simp [alloc.vec.Vec.len] at this
+        omega
+      rw [ih, List.take_of_length_le ge]
+
+set_option maxHeartbeats 1000000 in
+/-- **The row whose key is `B_CALL_APPLY` is a `CallApply`**, the key's operands its module, its function and its
+arguments. -/
+theorem key_callApply {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key))
+    (hop : key.1 = certcheck_mach.path_check.B_CALL_APPLY) :
+    ∃ dst m f us fail, ins = .CallApply dst m f us fail ∧ key.2.1.val = [] ∧ key.2.2.val = m :: f :: us.val := by
+  unfold certcheck_mach.path_check.B_CALL_APPLY at hop
+  unfold certcheck_mach.path_check.barrier_key at h
+  cases ins
+  case CallApply dst m f us fail =>
+    obtain ⟨a, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨a1, ha1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨a2, ha2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    refine ⟨dst, m, f, us, fail, rfl, by simp [alloc.vec.Vec.new], ?_⟩
+    show a2.val = _
+    rw [key_loop_val ha2, BeamcProofs.Ssa.push_ok _ _ _ ha1, BeamcProofs.Ssa.push_ok _ _ _ ha]
+    simp [alloc.vec.Vec.new]
+  all_goals exfalso
+  all_goals try exact absurd (Result.ok_injective h) (by simp)
+  case Prim ds op args o =>
+    cases o with
+    | some _ => exact absurd (Result.ok_injective h) (by simp)
+    | none =>
+      dsimp only at h
+      split at h
+      · exact absurd (Result.ok_injective h) (by simp)
+      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => exact absurd (Result.ok_injective h) (by simp)
+      | some imm =>
+        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Option.some.inj (Result.ok_injective h)
+        subst e
+        exact absurd hop key_ne_apply.2.2.2.2.2.1
+  all_goals
+    iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    first
+      | exact absurd hop key_ne_apply.1
+      | exact absurd hop key_ne_apply.2.1
+      | exact absurd hop key_ne_apply.2.2.1
+      | exact absurd hop key_ne_apply.2.2.2.1
+      | exact absurd hop key_ne_apply.2.2.2.2.1
+      | exact absurd hop key_ne_apply.2.2.2.2.2.2.1
+      | exact absurd hop key_ne_apply.2.2.2.2.2.2.2
+
 /-- The other barriers' codes are not `MakeFun`'s. -/
 theorem key_ne_makeFun : certcheck_mach.path_check.B_CALL_DIRECT ≠ 6#u32 ∧
     certcheck_mach.path_check.B_CALL_BIF ≠ 6#u32 ∧
@@ -422,6 +533,24 @@ theorem tailApply_reads {σ : State World} (rows : RowsAt X.names X.code X.m X.f
       | none => simp only [hm, hf, hr] at ns; exact absurd rfl ns
       | some vs => exact ⟨vm, vf, vs, rfl, rfl, rfl⟩
 
+/-- **A `CallApply` that is not stuck reads its module, its function and its arguments** (`tailApply_reads`). -/
+theorem callApply_reads {σ : State World} {vals : List Operand} {o1 o2 : Operand} {mode : CallMode}
+    (hs : FullSsa.step X.runtime X.code σ = execTerm X.runtime X.code σ (.callApply o1 o2 vals mode))
+    (ns : FullSsa.step X.runtime X.code σ ≠ .stuck) :
+    ∃ vm vf vs, o1.read σ.frame.regs = some vm ∧ o2.read σ.frame.regs = some vf ∧
+      vals.mapM (Operand.read σ.frame.regs) = some vs := by
+  rw [hs] at ns
+  simp only [execTerm] at ns
+  cases hm : o1.read σ.frame.regs with
+  | none => simp only [hm] at ns; exact absurd rfl ns
+  | some vm =>
+    cases hf : o2.read σ.frame.regs with
+    | none => simp only [hm, hf] at ns; exact absurd rfl ns
+    | some vf =>
+      cases hr : vals.mapM (Operand.read σ.frame.regs) with
+      | none => simp only [hm, hf, hr] at ns; exact absurd rfl ns
+      | some vs => exact ⟨vm, vf, vs, rfl, rfl, rfl⟩
+
 end Source
 
 /-! ## At the call -/
@@ -438,6 +567,22 @@ structure ApplyRow {World : Type} (X : CutCtx World) (σ : State World) (b : Nat
   mod : (operand X.entry m).read σ.frame.regs = some vm
   func : (operand X.entry fn).read σ.frame.regs = some vf
   args : (us.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs
+
+/-- **The source at a `CallApply` row** without an exception edge: its registers hold the module `vm`, the function
+`vf` and the arguments `vs`; its destination is a term. `nc`: the row has no handler edge, which its lowering is read
+under. -/
+structure CallApplyRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Nat)
+    (sb : BeamcCore.Opt.ssa.SsaBlock) (dst m fn : BeamcCore.Opt.ssa.ValId)
+    (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) (vm vf : FullVal) (vs : List FullVal) : Prop where
+  code : RowsAt X.names X.code X.m X.f X.base X.entry X.link b
+  hb : X.f.blocks.val[b]? = some sb
+  hk : sb.instrs.val[k]? = some (.CallApply dst m fn us none)
+  nc : BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base (.CallApply dst m fn us none)
+  pc : σ.frame.point.pc = blockPc X.f X.base b + k
+  mod : (operand X.entry m).read σ.frame.regs = some vm
+  func : (operand X.entry fn).read σ.frame.regs = some vf
+  args : (us.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some vs
+  ty : X.f.val_types.val[dst.val]? = some .Term
 
 /-- **The source at its row of the call** of the builtin `(m, fn)`, whose arguments `vs` its registers hold: a
 `CallBif`, its destination a term, or a `TailCallBif`. `own`: the row has an exception edge, whose block takes no
@@ -467,7 +612,7 @@ variable {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize} {ar0 : Beam
   {cur cur2 : certcheck_mach.Cursor} {step op : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
 
 /-- **The source at a row paired with a barrier** (key `key`). `edge`: the block of a `CallBif`'s exception edge has an
-id and takes no parameter. -/
+id and takes no parameter; `noCaught`: no other row has a handler edge. -/
 structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock)
     (ins : BeamcCore.Opt.ssa.SsaInstr)
     (key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId) : Prop where
@@ -478,6 +623,30 @@ structure PairRow {World : Type} (X : CutCtx World) (σ : State World) (b k : Na
   hkey : certcheck_mach.path_check.barrier_key ins = ok (some key)
   edge : ∀ d m fn us (t : BeamcCore.Opt.ssa.BlockId), ins = .CallBif d m fn us (some t) →
     (t : U32) ≠ ssa_sym.sym.NONE ∧ ∃ tb, X.f.blocks.val[t.val]? = some tb ∧ tb.params.val = []
+  noCaught : (∀ d m fn us eg, ins ≠ .CallBif d m fn us eg) → BeamcProofs.SsaSym.Ext.NoCaughtEdge X.f X.base ins
+
+/-- **The row paired with a dynamic apply's barrier is a `CallApply`** the source reads its operands at: the key's
+operands are its module, its function and its arguments, all terms. -/
+theorem PairRow.callApply {World : Type} {X : CutCtx World} {σ : State World} {b k : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId} (r : PairRow X σ b k sb ins key)
+    (hop : key.1 = certcheck_mach.path_check.B_CALL_APPLY) {sigs : Sigs} (wf : WfTyped sigs X.f)
+    (md : σ.currentModule = X.m) (ns : FullSsa.step X.runtime X.code σ ≠ .stuck) :
+    ∃ dst m fn us vm vf vs, CallApplyRow X σ b k sb dst m fn us vm vf vs ∧ ins = .CallApply dst m fn us none ∧
+      key.2.1.val = [] ∧ (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) ∧
+      AllTy X.f key.2.2.val .Term ∧
+      (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ.frame.regs) = some (vm :: vf :: vs) := by
+  obtain ⟨dst, m, fn, us, fail, rfl, himm, hus⟩ := key_callApply r.hkey hop
+  have nc := r.noCaught (by nofun)
+  obtain ⟨rfl, hs⟩ := BeamcProofs.CertCheck.BifReturn.step_callApply r.code r.hb md r.pc r.hk nc
+  obtain ⟨vm, vf, vs, rm, rf, reads⟩ := callApply_reads hs ns
+  have ty := SameArgs.callApply_types wf r.hb r.hk
+  refine ⟨dst, m, fn, us, vm, vf, vs, ⟨r.code, r.hb, r.hk, nc, r.pc, rm, rf, reads, ty.1⟩, rfl, himm,
+    fun u hu => ?_, by rw [hus]; exact ty.2, ?_⟩
+  · rw [hus] at hu
+    exact hu
+  · rw [hus]
+    simp [List.mapM_cons, rm, rf, reads]
 
 set_option maxHeartbeats 1000000 in
 /-- **The pair at a call's barrier**: the source runs silently to the row paired with the barrier; the argument words
@@ -687,7 +856,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
     | false =>
     simp only at hq fF hbz logZ p3 at1 frz hn runs
-    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hkind, key, psp, a3p,
+    obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, hedge, s3, a2, hsym, nov2, hkind, key, psp, a3p,
       rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rw [hbu, hsb] at hbk
@@ -756,7 +925,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       simpa using h
     refine ⟨σ1, tr1, st1, er1, pk, at1.md, ⟨b', sb, hsb, .inl ⟨k.val, _, key, hins, at1.pc, hkey, hna⟩⟩, at1.safe,
       .inl ⟨b', k.val, sb, ins, key, ⟨rows, hsb, hins, at1.pc, hkey,
-          fun _ _ _ _ _ e => hand (hins.trans (congrArg some e))⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
+          fun _ _ _ _ _ e => hand (hins.trans (congrArg some e)),
+          fun nb => (BeamcProofs.SsaSym.Ext.noCaught_of_unrelated hedge).resolve_right
+            (by rintro ⟨_, _, _, _, _, e⟩; exact nb _ _ _ _ _ e)⟩, hbop, hbimm, klen, fun _ _ _ _ _ e => ?_,
         fun d one ty sf tr ct no2 bar hbT r hr => ?_,
         fun vs sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads⟩⟩
     · subst e

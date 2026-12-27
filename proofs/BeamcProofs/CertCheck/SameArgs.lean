@@ -91,6 +91,23 @@ theorem callBif_types {sigs : Sigs} {f : BeamcCore.Opt.ssa.SsaFunction} (wf : Wf
     f.val_types.val[dst.val]? = some .Term ∧ AllTy f args.val .Term :=
   (wf.2 b sb hb).1 _ (List.mem_of_getElem? hk)
 
+open BeamcProofs.SsaSym (AllTy TyIs WfTyped Sigs) in
+/-- **A `CallApply` row's destination, module, function and arguments are `Term`s.** -/
+theorem callApply_types {sigs : Sigs} {f : BeamcCore.Opt.ssa.SsaFunction} (wf : WfTyped sigs f) {b k : Nat}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hb : f.blocks.val[b]? = some sb) {dst m fn : BeamcCore.Opt.ssa.ValId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {exc}
+    (hk : sb.instrs.val[k]? = some (.CallApply dst m fn args exc)) :
+    f.val_types.val[dst.val]? = some .Term ∧ AllTy f (m :: fn :: args.val) .Term := by
+  have h : TyIs f dst .Term ∧ TyIs f m .Term ∧ TyIs f fn .Term ∧ AllTy f args.val .Term :=
+    (wf.2 b sb hb).1 _ (List.mem_of_getElem? hk)
+  obtain ⟨hd, hm, hf, ha⟩ := h
+  refine ⟨hd, fun u hu => ?_⟩
+  rcases List.mem_cons.mp hu with rfl | hu
+  · exact hm
+  rcases List.mem_cons.mp hu with rfl | hu
+  · exact hf
+  · exact ha u hu
+
 open BeamcProofs.SsaSym (AllTy WfTyped Sigs) in
 /-- **A `TailCallBif`'s operands are `Term`s.** -/
 theorem tailBif_types {sigs : Sigs} {f : BeamcCore.Opt.ssa.SsaFunction} (wf : WfTyped sigs f) {b : Nat}

@@ -130,7 +130,10 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
         cases ho
         exact absurd hl (nb _ _ _ _)
       | GrowStack => exact row (one_op_callRt_growStack e)
-      | ApplyMfa => exact absurd rfl (apply_mfa_tail_nst (one_op_applyMfa e).1 _ _)
+      | ApplyMfa =>
+        obtain ⟨-, -, -, -, _, _, ho⟩ := one_op_applyMfa_step e
+        cases ho
+        exact absurd hl (nb _ _ _ _)
       | _ => exact row (BeamcProofs.RouteB.E2.one_op_callRt_row (by exact trivial) e).1
     · exact .inr (.inr (.inl h))
     · exfalso
