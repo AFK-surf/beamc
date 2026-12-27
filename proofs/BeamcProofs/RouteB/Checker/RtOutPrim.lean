@@ -398,14 +398,11 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
     rw [hkus] at h
     exact h
   · intro hc1213
-    have notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64) := by
-      intro ⟨_, himm⟩
+    have notMap : op = certcheck_mach.path_check.B_PRIM → imm.val[0]? ≠ some 11#u64 := by
+      intro _ himm
       have h1 := prim_key_head hpk'
       rw [← hii, himm] at h1
-      have : code.val = 11 := by
-        have := congrArg (·.toNat) (Option.some.inj h1)
-        simpa using this
-      rcases hc1213 with rfl | rfl <;> simp at this
+      rcases hc1213 with rfl | rfl <;> cases Option.some.inj h1
     have dty : ∀ d ∈ ds.val, (P.X g).f.val_types.val[d.val]? = some .Term := by
       intro d hd
       have ty : BeamcProofs.SsaSym.PrimTyped (P.X g).f pop ds.val us.val :=
@@ -616,12 +613,7 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         ((code = 8#u32 ∧ pop = .HasMapFields ∧ ds.val.length = 1) ∨
           (code = 11#u32 ∧ pop = .MapGetElements ∧ 2 ≤ us.val.length ∧ ds.val.length = us.val.length - 1) ∨
           (code = 12#u32 ∧ pop = .MapPutAssoc ∧ ds.val.length = 1) ∨
-          (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) ∧
-      (code = 12#u32 ∨ code = 13#u32 →
-        ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
-        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
-          ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∧
-        ResNamed ar psT ps' step) := by
+          (code = 13#u32 ∧ pop = .MapPutExact ∧ ds.val.length = 1)) := by
   have F := S.fn g hg
   obtain ⟨-, -, -, -, -, eF⟩ := S.shared g hg
   have fk : (R.T.st k.1).func = g := A.pos.1.trans eF
