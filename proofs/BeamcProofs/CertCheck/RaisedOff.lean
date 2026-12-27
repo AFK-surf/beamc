@@ -163,7 +163,7 @@ theorem raisedOff (X : CutCtx World) : RaisedOff X := by
   obtain ⟨-, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs
     (srcSync_row (b0 := 0) (hpc := hpc) (hpx := hpx) h1 h2) hnb0 (fun _ he => absurd he hne)
   obtain ⟨t, a, ar', psr, w', ins, uses, argsv, ar1, arb, s3, ⟨z', hstep, rfl⟩, -, -, -, -, -, -, -, -, -,
-    ⟨-, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, -⟩, -⟩ := raisedAt_exc h2 h
+    ⟨-, -, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, -⟩, -⟩ := raisedAt_exc h2 h
   obtain ⟨nb1, held⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hp
   obtain ⟨bar, hbar, hrr, -, -⟩ := pair_barrier_shape hp
   have logP : Log ps1 = Log z.2.1 := congrArg (·.1.1) held

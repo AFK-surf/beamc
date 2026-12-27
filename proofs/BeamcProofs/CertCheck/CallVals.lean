@@ -580,7 +580,7 @@ theorem call_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
     exfalso
     obtain ⟨_, _, _, _, _, hbif⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -,
-      ⟨-, -, key, _, _, _, _, _, hkey, hp, -⟩, -⟩ := raisedAt_exc h2 hrais
+      ⟨-, -, -, key, _, _, _, _, _, hkey, hp, -⟩, -⟩ := raisedAt_exc h2 hrais
     obtain ⟨bar, hb1, h, -⟩ := pair_barrier_op hp
     rw [hbz] at hb1
     cases hb1

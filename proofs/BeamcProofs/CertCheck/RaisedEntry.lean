@@ -528,7 +528,7 @@ theorem raised_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
     ∃ e ∈ psT.bar_res.val, e.1 = step := by
   obtain ⟨d, m, fn, xs, t, hins⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 h
   obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins', -, -, -, -, -, -, -,
-    ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩, -⟩ := raisedAt_exc h2 h
+    ⟨-, -, -, key, _, _, _, _, _, hkey, hpb, -⟩, -⟩ := raisedAt_exc h2 h
   obtain rfl := Option.some.inj (hins.symm.trans hins')
   obtain ⟨z', t', a', hstep, hl, -⟩ := id h
   obtain ⟨-, -, -, -, -, frv⟩ := raisedAt_step hstep hl

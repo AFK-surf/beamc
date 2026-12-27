@@ -974,7 +974,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er
     obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
-    obtain ⟨-, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ := id tk
+    obtain ⟨-, -, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ := id tk
     obtain rfl : t0 = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hexit)
     obtain ⟨tne, tb, htb, hpar⟩ := hand hins
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb

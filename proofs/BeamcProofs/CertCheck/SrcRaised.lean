@@ -470,7 +470,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have er := Result.ok_injective hrow2
   simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er
   obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
-  obtain ⟨-, hx, key, rr, ar3, ps1, w1, ps2, hkey, hp, nov3, -, hnm, hex, hcl⟩ := id tk
+  obtain ⟨-, -, hx, key, rr, ar3, ps1, w1, ps2, hkey, hp, nov3, -, hnm, hex, hcl⟩ := id tk
   obtain ⟨_, _, _, _, _, hcbR⟩ := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
   have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
     obtain rfl := Option.some.inj (hins.symm.trans hcbR)
