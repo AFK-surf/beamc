@@ -710,6 +710,449 @@ theorem loop1_spec (R : Reads) {st : MState} {en : Bool} {ar ar2 : Arena}
   · okc step
     exact ⟨g, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hc⟩
 
+/-! ## `carry_ctx_x_slots`: `ctx` x-register slots at a non-collecting stack-growth boundary (B4) -/
+
+open BeamcProofs.CertCheck.Live (Reaches)
+
+/-- A node formed from `Ctx` by at most one `Add`/`Sub` of an `Imm` offset (`base_off`) is
+GC-stable and reaches no value node. -/
+private theorem base_off_ctx_props {ar : Arena} {ep : Nat} {ub : Nat → Bool}
+    {a b : U32} {k : I64} (h : certcheck_mach.base_off ar a = ok (b, k))
+    (hb : (wArena ar)[b.val]? = some .Ctx) :
+    Stable (wArena ar) ep ub a.val ∧
+    (∀ y w, Reaches (wArena ar) a.val y → (wArena ar)[y]? = some w → isValueNode w = false) := by
+  have leaf_eq : ∀ {x : Nat} {w0 : WNode}, (wArena ar)[x]? = some w0 →
+      (∀ z, BeamcProofs.CertCheck.Live.Kid (wArena ar) x z → False) →
+      ∀ y, Reaches (wArena ar) x y → y = x := by
+    intro x w0 _ hno y hy
+    rcases Relation.ReflTransGen.cases_head hy with rfl | ⟨z, hz, _⟩
+    · rfl
+    · exact (hno z hz).elim
+  have hctx : Stable (wArena ar) ep ub b.val ∧
+      (∀ y w, Reaches (wArena ar) b.val y → (wArena ar)[y]? = some w → isValueNode w = false) := by
+    have heq : ∀ y, Reaches (wArena ar) b.val y → y = b.val :=
+      leaf_eq hb fun z hz => by
+        simp [BeamcProofs.CertCheck.Live.Kid, hb, BeamcProofs.CertCheck.EvalStable.kidsW] at hz
+    refine ⟨fun z hz => by rw [heq z hz]; exact ⟨.Ctx, hb, .inl rfl, rfl, rfl, rfl⟩,
+      fun z wz hz hwz => by rw [heq z hz] at hwz; cases Option.some.inj (hb.symm.trans hwz); rfl⟩
+  have bin_props : ∀ {x y : U32} {c : U64} {w0 : WNode},
+      (wArena ar)[x.val]? = some w0 →
+      (w0 = .Add b y ∨ w0 = .Sub b y) →
+      (wArena ar)[y.val]? = some (.Imm c) →
+      Stable (wArena ar) ep ub x.val ∧
+      (∀ z wz, Reaches (wArena ar) x.val z → (wArena ar)[z]? = some wz → isValueNode wz = false) := by
+    intro x y c w0 hw0 hshape hwy
+    have heqy : ∀ z, Reaches (wArena ar) y.val z → z = y.val :=
+      leaf_eq hwy fun z hz => by
+        simp [BeamcProofs.CertCheck.Live.Kid, hwy, BeamcProofs.CertCheck.EvalStable.kidsW] at hz
+    have reach_cases : ∀ z, Reaches (wArena ar) x.val z → z = x.val ∨ z = b.val ∨ z = y.val := by
+      intro z hz
+      rcases Relation.ReflTransGen.cases_head hz with rfl | ⟨u, hu, hrest⟩
+      · exact .inl rfl
+      · have hub : u = b.val ∨ u = y.val := by
+          rcases hshape with rfl | rfl
+          · simp [BeamcProofs.CertCheck.Live.Kid, hw0, BeamcProofs.CertCheck.EvalStable.kidsW,
+              BeamcProofs.SsaSym.W.u] at hu
+            exact hu.2.imp Eq.symm Eq.symm
+          · simp [BeamcProofs.CertCheck.Live.Kid, hw0, BeamcProofs.CertCheck.EvalStable.kidsW,
+              BeamcProofs.SsaSym.W.u] at hu
+            exact hu.2.imp Eq.symm Eq.symm
+        rcases hub with rfl | rfl
+        · exact .inr (.inl (leaf_eq hb (fun w hw => by
+            simp [BeamcProofs.CertCheck.Live.Kid, hb, BeamcProofs.CertCheck.EvalStable.kidsW] at hw) z hrest))
+        · exact .inr (.inr (heqy z hrest))
+    refine ⟨fun z hz => ?_, fun z wz hz hwz => ?_⟩
+    · rcases reach_cases z hz with rfl | rfl | rfl
+      · rcases hshape with rfl | rfl <;> exact ⟨_, hw0, .inl rfl, rfl, rfl, rfl⟩
+      · exact ⟨.Ctx, hb, .inl rfl, rfl, rfl, rfl⟩
+      · exact ⟨.Imm c, hwy, .inl rfl, rfl, rfl, rfl⟩
+    · rcases reach_cases z hz with rfl | rfl | rfl
+      · cases Option.some.inj (hw0.symm.trans hwz); rcases hshape with rfl | rfl <;> simp [isValueNode]
+      · cases Option.some.inj (hb.symm.trans hwz); rfl
+      · cases Option.some.inj (hwy.symm.trans hwz); rfl
+  unfold certcheck_mach.base_off at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hn' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn
+  cases n
+  all_goals first
+    | (have e := Result.ok_injective h; cases e; exact hctx)
+    | skip
+  · rename_i b' k'
+    have hw := BeamcProofs.CertCheck.Rebuild.w_plain hn' rfl
+    obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hn1' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn1
+    cases n1
+    all_goals first
+      | (have e := Result.ok_injective h; cases e; exact hctx)
+      | skip
+    rename_i c
+    obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+    exact bin_props hw (.inl rfl) (BeamcProofs.CertCheck.Rebuild.w_plain hn1' rfl)
+  · rename_i b' k'
+    have hw := BeamcProofs.CertCheck.Rebuild.w_plain hn' rfl
+    obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hn1' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn1
+    cases n1
+    all_goals first
+      | (have e := Result.ok_injective h; cases e; exact hctx)
+      | skip
+    rename_i c
+    obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, -⟩ := e
+    exact bin_props hw (.inr rfl) (BeamcProofs.CertCheck.Rebuild.w_plain hn1' rfl)
+
+/-- What `is_ctx_x_slot ar a = ok true` gives: `base_off` reaches `Ctx` at an x-register offset,
+so `a` is GC-stable and reaches no value node. -/
+theorem is_ctx_x_slot_sound {ar : Arena} {a : U32} (h : certcheck_mach.is_ctx_x_slot ar a = ok true) :
+    ∃ b k, certcheck_mach.base_off ar a = ok (b, k) ∧ (wArena ar)[b.val]? = some .Ctx ∧
+      certcheck_mach.ctx_x_reg_offset k = ok true := by
+  unfold certcheck_mach.is_ctx_x_slot at h
+  obtain ⟨⟨b, k⟩, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hn := BeamcProofs.CertCheck.ArenaFacts.get_ok hg
+  cases n with
+  | Ctx =>
+    exact ⟨b, k, hb, BeamcProofs.CertCheck.Rebuild.w_plain hn rfl, h⟩
+  | _ => simp at h
+
+theorem is_ctx_x_slot_stable {ar : Arena} {ep : Nat} {ub : Nat → Bool} {a : U32}
+    (h : certcheck_mach.is_ctx_x_slot ar a = ok true) :
+    Stable (wArena ar) ep ub a.val := by
+  obtain ⟨b, k, hb, hctx, -⟩ := is_ctx_x_slot_sound h
+  exact (base_off_ctx_props hb hctx).1
+
+theorem is_ctx_x_slot_noVal {ar : Arena} {a : U32}
+    (h : certcheck_mach.is_ctx_x_slot ar a = ok true) :
+    ∀ y w, Reaches (wArena ar) a.val y → (wArena ar)[y]? = some w → isValueNode w = false := by
+  obtain ⟨b, k, hb, hctx, -⟩ := is_ctx_x_slot_sound h
+  exact (base_off_ctx_props (ep := 0) (ub := fun _ => false) hb hctx).2
+
+/-- `mem_is_latest` guarantees every later entry of `st.mem` past `st.mem_facts` is disjoint from
+`(addr, width)` (and no later entry has the same `(base_off, width)`). -/
+theorem mem_is_latest_spec {ar : Arena} {st : MState} {idx : Usize} {addr : U32} {width : U8}
+    (h : certcheck_mach.mem_is_latest ar st idx addr width = ok true) :
+    ∀ j (hj : j < st.mem.val.length), idx.val < j →
+      (st.mem_facts.val ≤ j →
+        certcheck_mach.disjoint_in ar st st.mem.val[j].1 st.mem.val[j].2.1 addr width = ok true) := by
+  unfold certcheck_mach.mem_is_latest certcheck_mach.mem_is_latest_loop at h
+  have gen : ∀ (i : Usize),
+      loop (fun i9 => certcheck_mach.mem_is_latest_loop.body ar st.regs st.flags st.mem st.epoch
+        st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg
+        st.heap0 st.room st.csr_homes st.mem_facts st.moved st.past idx addr width i9) i = ok true →
+      i.val = st.mem.val.length →
+      ∀ j (hj : j < st.mem.val.length), idx.val < j → st.mem_facts.val ≤ j →
+        certcheck_mach.disjoint_in ar st (st.mem.val[j]'hj).1 (st.mem.val[j]'hj).2.1 addr width = ok true := by
+    intro i hl hi
+    refine BeamcProofs.Opt.Escape.loop_success
+      (fun i9 => certcheck_mach.mem_is_latest_loop.body ar st.regs st.flags st.mem st.epoch
+        st.epoch_regs st.stack_lo st.stack_hi st.terms st.unboxed st.tags st.sizes st.heap_reg
+        st.heap0 st.room st.csr_homes st.mem_facts st.moved st.past idx addr width i9)
+      (fun i9 => i9.val ≤ st.mem.val.length ∧
+        ∀ j (hj : j < st.mem.val.length), i9.val ≤ j → st.mem_facts.val ≤ j →
+          certcheck_mach.disjoint_in ar st st.mem.val[j].1 st.mem.val[j].2.1 addr width = ok true)
+      (fun r => r = true → ∀ j (hj : j < st.mem.val.length), idx.val < j → st.mem_facts.val ≤ j →
+        certcheck_mach.disjoint_in ar st st.mem.val[j].1 st.mem.val[j].2.1 addr width = ok true)
+      ?_ ?_ i true ⟨by omega, fun j hj hge _ => by omega⟩ hl rfl
+    · rintro i9 i10 ⟨hle9, hall9⟩ step
+      unfold certcheck_mach.mem_is_latest_loop.body at step
+      try dsimp only at step
+      obtain ⟨i9p, hi9p, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      swap
+      · okc step
+      rename_i hgt
+      obtain ⟨i10', hi10', step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨a, w, v⟩, hix, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨hlt, he⟩ := vidx_ok _ _ _ hix
+      have h10v : i10'.val = i9.val - 1 := by
+        have := UScalar.sub_equiv i9 1#usize
+        rw [hi10'] at this; simp at this; omega
+      have hstep : (i10 = i10') ∧ (st.mem_facts.val ≤ i10'.val →
+          certcheck_mach.disjoint_in ar st a w addr width = ok true) := by
+        have tail_ok : ∀ (x : Usize),
+            (if x ≥ st.mem_facts then do
+              let b ← certcheck_mach.disjoint_in ar st a w addr width
+              if b then ok (cont x) else ok (done false)
+            else ok (cont x)) = ok (cont i10) →
+            i10 = x ∧ (st.mem_facts.val ≤ x.val →
+              certcheck_mach.disjoint_in ar st a w addr width = ok true) := by
+          intro x hok
+          split at hok
+          · obtain ⟨b, hb, hok⟩ := (bind_eq_ok _ _ _).mp hok
+            split at hok
+            · rename_i hbt; subst hbt
+              exact ⟨by cases Result.ok_injective hok; rfl, fun _ => hb⟩
+            · okc hok
+          · cases Result.ok_injective hok
+            exact ⟨rfl, fun h => absurd h (by scalar_tac)⟩
+        have w_tail : ∀ (x : Usize),
+            (if w = width then ok (done false)
+             else if x ≥ st.mem_facts then do
+               let b ← certcheck_mach.disjoint_in ar st a w addr width
+               if b then ok (cont x) else ok (done false)
+             else ok (cont x)) = ok (cont i10) →
+            i10 = x ∧ (st.mem_facts.val ≤ x.val →
+              certcheck_mach.disjoint_in ar st a w addr width = ok true) := by
+          intro x hok
+          by_cases hw : w = width
+          · rw [ite_eq_left hw] at hok; okc hok
+          · rw [ite_eq_right hw] at hok; exact tail_ok x hok
+        have h_let : (if a = addr then
+              (if w = width then ok (done false)
+               else if i10' ≥ st.mem_facts then
+                 (certcheck_mach.disjoint_in ar st a w addr width >>= fun b =>
+                   if b then ok (cont i10') else ok (done false))
+               else ok (cont i10'))
+            else
+              (certcheck_mach.base_off ar a >>= fun p =>
+                certcheck_mach.base_off ar addr >>= fun p1 =>
+                  Pair.Insts.CoreCmpPartialEqPair.eq core.cmp.PartialEqU32 core.cmp.PartialEqI64 p p1 >>= fun b =>
+                    if b then
+                      (if w = width then ok (done false)
+                       else if i10' ≥ st.mem_facts then
+                         (certcheck_mach.disjoint_in ar st a w addr width >>= fun b1 =>
+                           if b1 then ok (cont i10') else ok (done false))
+                       else ok (cont i10'))
+                    else if i10' ≥ st.mem_facts then
+                      (certcheck_mach.disjoint_in ar st a w addr width >>= fun b1 =>
+                        if b1 then ok (cont i10') else ok (done false))
+                    else ok (cont i10'))) = ok (cont i10) := step
+        by_cases ha : a = addr
+        · rw [ite_eq_left ha] at h_let; exact w_tail i10' h_let
+        · rw [ite_eq_right ha] at h_let
+          obtain ⟨p, -, h_let⟩ := (bind_eq_ok _ _ _).mp h_let
+          obtain ⟨p1, -, h_let⟩ := (bind_eq_ok _ _ _).mp h_let
+          obtain ⟨b, -, h_let⟩ := (bind_eq_ok _ _ _).mp h_let
+          cases b
+          · rw [ite_eq_right Bool.false_ne_true] at h_let; exact tail_ok i10' h_let
+          · rw [ite_eq_left rfl] at h_let; exact w_tail i10' h_let
+      obtain ⟨rfl, hdi⟩ := hstep
+      refine ⟨by omega, fun j hj hge hfg => ?_⟩
+      by_cases heq : j = i10.val
+      · subst heq
+        have := hdi hfg
+        rw [← he]; exact this
+      · exact hall9 j hj (by omega) hfg
+    · rintro i9 r ⟨hle9, hall9⟩ step hrt
+      unfold certcheck_mach.mem_is_latest_loop.body at step
+      try dsimp only at step
+      obtain ⟨i9p, hi9p, step⟩ := (bind_eq_ok _ _ _).mp step
+      split at step
+      · rename_i hgt
+        obtain ⟨i10', -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨a, w, v⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        have done_tail : ∀ (x : Usize),
+            (if x ≥ st.mem_facts then
+              (certcheck_mach.disjoint_in ar st a w addr width >>= fun b =>
+                if b then ok (cont x) else ok (done false))
+             else ok (cont x)) = ok (done r) → False := by
+          intro x hok
+          split at hok
+          · obtain ⟨b, -, hok⟩ := (bind_eq_ok _ _ _).mp hok
+            split at hok <;> cases Result.ok_injective hok
+            cases hrt
+          · cases Result.ok_injective hok
+        have done_w : ∀ (x : Usize),
+            (if w = width then ok (done false)
+             else if x ≥ st.mem_facts then
+               (certcheck_mach.disjoint_in ar st a w addr width >>= fun b =>
+                 if b then ok (cont x) else ok (done false))
+             else ok (cont x)) = ok (done r) → False := by
+          intro x hok
+          by_cases hw : w = width
+          · rw [ite_eq_left hw] at hok; cases Result.ok_injective hok; cases hrt
+          · rw [ite_eq_right hw] at hok; exact done_tail x hok
+        have h_let : (if a = addr then
+              (if w = width then ok (done false)
+               else if i10' ≥ st.mem_facts then
+                 (certcheck_mach.disjoint_in ar st a w addr width >>= fun b =>
+                   if b then ok (cont i10') else ok (done false))
+               else ok (cont i10'))
+            else
+              (certcheck_mach.base_off ar a >>= fun p =>
+                certcheck_mach.base_off ar addr >>= fun p1 =>
+                  Pair.Insts.CoreCmpPartialEqPair.eq core.cmp.PartialEqU32 core.cmp.PartialEqI64 p p1 >>= fun b =>
+                    if b then
+                      (if w = width then ok (done false)
+                       else if i10' ≥ st.mem_facts then
+                         (certcheck_mach.disjoint_in ar st a w addr width >>= fun b1 =>
+                           if b1 then ok (cont i10') else ok (done false))
+                       else ok (cont i10'))
+                    else if i10' ≥ st.mem_facts then
+                      (certcheck_mach.disjoint_in ar st a w addr width >>= fun b1 =>
+                        if b1 then ok (cont i10') else ok (done false))
+                    else ok (cont i10'))) = ok (done r) := step
+        by_cases ha : a = addr
+        · rw [ite_eq_left ha] at h_let; exact (done_w i10' h_let).elim
+        · rw [ite_eq_right ha] at h_let
+          obtain ⟨p, -, h_let⟩ := (bind_eq_ok _ _ _).mp h_let
+          obtain ⟨p1, -, h_let⟩ := (bind_eq_ok _ _ _).mp h_let
+          obtain ⟨b, -, h_let⟩ := (bind_eq_ok _ _ _).mp h_let
+          cases b
+          · rw [ite_eq_right Bool.false_ne_true] at h_let; exact (done_tail i10' h_let).elim
+          · rw [ite_eq_left rfl] at h_let; exact (done_w i10' h_let).elim
+      · rename_i hle
+        have h9 : i9.val ≤ idx.val + 1 := by
+          have : i9p.val = idx.val + 1 := BeamcProofs.Ssa.add1_ok _ _ hi9p
+          scalar_tac
+        intro j hj hgt hfg
+        exact hall9 j hj (by omega) hfg
+  exact gen (alloc.vec.Vec.len st.mem) (by simpa using h) rfl
+
+/-- If `st.mem[idx]` (`(a, 8, v)`) passes `mem_is_latest`, then in every coherent valuation
+`R.mem.read64 (ρ a.val) = ρ v.val`. -/
+theorem mem_is_latest_read64 {R : Reads} {Zn : BeamcProofs.CertCheck.Region.Zones}
+    {ar : Arena} {st : MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (hc : Coh Zn R ar st E ρ φ) {idx : Usize} {e : U32 × U8 × U32}
+    (hidx : idx.val < st.mem.val.length) (he : st.mem.val[idx.val] = e) (_h8 : e.2.1 = 8#u8)
+    (hlat : certcheck_mach.mem_is_latest ar st idx e.1 8#u8 = ok true) :
+    R.mem.read64 (ρ e.1.val) = ρ e.2.2.val := by
+  obtain ⟨M, hM, hmem⟩ := hc.hm.mem
+  rw [hmem]
+  have hf := hc.hm.facts.2 M hM
+  have hdisj := mem_is_latest_spec hlat
+  have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal List.prefix_rfl hc.pv
+  have apart := BeamcProofs.CertCheck.Region.regionApart_of List.prefix_rfl hc.pv val hc.region.apart
+  have s_apart : ∀ s, max (idx.val + 1) st.mem_facts.val ≤ s →
+      ∀ x ∈ st.mem.val.drop s, BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ x.1.val) 8 (ρ e.1.val) 8 := by
+    intro s hs x hx
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hx
+    rw [List.getElem_drop]
+    have hjl : s + j < st.mem.val.length := by
+      have := hj; rw [List.length_drop] at this; omega
+    have hd := hdisj (s + j) hjl (by omega) (by omega)
+    have hxw := hc.mem8 _ (List.getElem_mem hjl)
+    have ba := BeamcProofs.CertCheck.MemReadSem.disjoint_in_sound val apart
+      (by rw [hxw]; decide) (by decide) hd
+    rw [hxw] at ba
+    simpa using ba
+  have aw_eq : ∀ ws, BeamcProofs.CertCheck.MemReadSem.applyWrites (fun u : U32 => ρ u.val) M ws =
+      BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M ws := fun _ => rfl
+  by_cases hltf : idx.val < st.mem_facts.val
+  · have hrd := BeamcProofs.CertCheck.MemReadSem.read_split (ρ := fun u : U32 => ρ u.val) M st.mem.val
+      st.mem_facts.val (ρ e.1.val) (.inr (.inr (.inr rfl))) (s_apart st.mem_facts.val (by omega))
+    rw [aw_eq, aw_eq] at hrd
+    show (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M st.mem.val).readSized (ρ e.1.val) 8 = _
+    rw [hrd, ← aw_eq, BeamcProofs.CertCheck.MemReadSem.facts_take (ρ := fun u : U32 => ρ u.val) hf]
+    have := hf idx.val hidx hltf
+    rw [he] at this; exact this
+  · have hrd := BeamcProofs.CertCheck.MemReadSem.read_split (ρ := fun u : U32 => ρ u.val) M st.mem.val
+      (idx.val + 1) (ρ e.1.val) (.inr (.inr (.inr rfl))) (s_apart (idx.val + 1) (by omega))
+    rw [aw_eq, aw_eq] at hrd
+    show (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M st.mem.val).readSized (ρ e.1.val) 8 = _
+    rw [hrd, List.take_succ_eq_append_getElem hidx, he]
+    unfold BeamcProofs.RouteB.Checker.MachInv.applyWrites
+    rw [List.foldl_append, List.foldl_cons, List.foldl_nil]
+    exact BeamcProofs.Sim.Memory.read64_write64_same _ _ _
+
+/-- A carried `ctx` x-register slot at a non-collecting stack-growth boundary (`en = false`). -/
+def CtxXCarry (R : Reads) (ar : Arena) (st : MState) (en : Bool) (e : U32 × U8 × U32) : Prop :=
+  en = false ∧
+  e.2.1 = 8#u8 ∧
+  (∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → R.mem.read64 (ρ e.1.val) = ρ e.2.2.val) ∧
+  (ar.overflow = false → ∃ e' ∈ st.mem.val, e'.2.2 = e.2.2) ∧
+  Stable (wArena ar) st.epoch.val (ubS st) e.1.val ∧
+  (∀ y w, Reaches (wArena ar) e.1.val y → (wArena ar)[y]? = some w → isValueNode w = false) ∧
+  certcheck_mach.is_ctx_x_slot ar e.1 = ok true ∧
+  (ar.overflow = false →
+    (((wArena ar)[e.2.2.val]?.any isValueNode) = true ∧ TermVal ar st.terms.val e.2.2) ∨
+    (Stable (wArena ar) st.epoch.val (ubS st) e.2.2.val ∧
+      ((wArena ar)[e.2.2.val]?.any isValueNode) = false))
+
+/-- `carry_ctx_x_slots` only appends `CtxXCarry` entries from `st.mem`. -/
+theorem carry_ctx_x_slots_spec (R : Reads) {ar : Arena} {st : MState} {en : Bool}
+    {carry carry' : alloc.vec.Vec (U32 × U8 × U32)}
+    (h : certcheck_mach.carry_ctx_x_slots ar st st.epoch carry = ok carry')
+    (hen : en = false) :
+    ∀ e ∈ carry'.val, e ∈ carry.val ∨ CtxXCarry R ar st en e := by
+  unfold certcheck_mach.carry_ctx_x_slots certcheck_mach.carry_ctx_x_slots_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (y : alloc.vec.Vec (U32 × U8 × U32) × Usize) =>
+      certcheck_mach.carry_ctx_x_slots_loop.body ar st st.epoch y.1 y.2)
+    (fun y => ∀ e ∈ y.1.val, e ∈ carry.val ∨ CtxXCarry R ar st en e)
+    (fun r => ∀ e ∈ r.val, e ∈ carry.val ∨ CtxXCarry R ar st en e) ?_ ?_ (carry, 0#usize) carry'
+    (fun e he => .inl he) h
+  · rintro ⟨c0, j⟩ y' inv step
+    unfold certcheck_mach.carry_ctx_x_slots_loop.body at step
+    dsimp only at step inv
+    split at step
+    swap
+    · okc step
+    obtain ⟨⟨a, w, v⟩, hix, step⟩ := (bind_eq_ok _ _ _).mp step
+    obtain ⟨hjlt, hjval⟩ := vidx_ok _ _ _ hix
+    obtain ⟨c1, hc1, step⟩ := (bind_eq_ok _ _ _).mp step
+    obtain ⟨j1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+    okc step
+    intro e he
+    split at hc1
+    · rename_i hw8
+      obtain ⟨b, hb, hc1⟩ := (bind_eq_ok _ _ _).mp hc1
+      split at hc1
+      · rename_i hbt
+        subst hbt
+        obtain ⟨b1, hb1, hc1⟩ := (bind_eq_ok _ _ _).mp hc1
+        split at hc1
+        · rename_i hb1t
+          subst hb1t
+          obtain ⟨b2, hb2, hc1⟩ := (bind_eq_ok _ _ _).mp hc1
+          split at hc1
+          · rename_i hb2t
+            subst hb2t
+            rw [push_ok _ _ _ hc1] at he
+            rcases List.mem_append.mp he with he | he
+            · exact inv e he
+            · rw [List.mem_singleton] at he
+              subst he
+              right
+              have hval_or_st : (((wArena ar)[v.val]?.any isValueNode) = true ∧ TermVal ar st.terms.val v) ∨
+                  (Stable (wArena ar) st.epoch.val (ubS st) v.val ∧
+                    ((wArena ar)[v.val]?.any isValueNode) = false) := by
+                unfold certcheck_mach.ctx_x_carry_ok at hb1
+                obtain ⟨bv, hbv, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+                cases bv
+                · simp only [Bool.false_eq_true, ↓reduceIte] at hb1
+                  have hst := gc_stable_sound hb1
+                  obtain ⟨wn, hwn, -⟩ := hst _ .refl
+                  have hnf : isValueNode wn = false := by
+                    obtain ⟨wn', hwn', hvu, -⟩ := hst _ .refl
+                    unfold certcheck_mach.is_value_node at hbv
+                    obtain ⟨nd, hnd, hbv⟩ := (bind_eq_ok _ _ _).mp hbv
+                    have hnd' := BeamcProofs.CertCheck.ArenaFacts.get_ok hnd
+                    rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hnd'] at hwn hwn'
+                    cases Option.some.inj hwn
+                    cases Option.some.inj hwn'
+                    cases nd with
+                    | FloatC _ =>
+                      simp [ofExtractedLeaf, decodeLeaf, ofExtracted, isValueNode, BeamcProofs.CertCheck.Collect.unbVal] at hvu
+                    | Fails _ _ _ =>
+                      simp [ofExtractedLeaf, decodeLeaf, ofExtracted, isValueNode, BeamcProofs.CertCheck.Collect.unbVal] at hvu
+                    | Opaque _ _ _ =>
+                      dsimp only [ofExtractedLeaf, decodeLeaf]
+                      split <;> [rfl; (split <;> [rfl; (split <;> rfl)])]
+                    | _ =>
+                      first | (simp at hbv; done) | rfl
+                  exact .inr ⟨hst, by rw [hwn]; simpa using hnf⟩
+                · obtain ⟨wn, hwn, hvn⟩ := BeamcProofs.CertCheck.ApplyGc.isValue_of hbv
+                  left; exact ⟨by rw [hwn]; simpa using hvn, termVal_of hb1⟩
+              refine ⟨hen, hw8, fun {_} E ρ φ hco => ?_, fun _ => ⟨(a, w, v), by rw [hjval]; exact List.getElem_mem hjlt, rfl⟩,
+                is_ctx_x_slot_stable hb, is_ctx_x_slot_noVal hb, hb, fun _ => hval_or_st⟩
+              exact mem_is_latest_read64 hco hjlt hjval.symm hw8 hb2
+          · okc hc1; exact inv e he
+        · okc hc1; exact inv e he
+      · okc hc1; exact inv e he
+    · okc hc1; exact inv e he
+  · rintro ⟨c0, j⟩ y' inv step
+    unfold certcheck_mach.carry_ctx_x_slots_loop.body at step
+    dsimp only at step inv
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · okc step; exact inv
+
 /-- The record at a collection's end writes only `moved` and `past`. -/
 theorem record_moved_eq {st st' : MState} {c : certcheck_mach.Past} {roots : Slice Loc} {old : Slice (U32 × U32)}
     (h : certcheck_mach.record_moved st c roots old = ok st') :

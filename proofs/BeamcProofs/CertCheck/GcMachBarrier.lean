@@ -472,16 +472,18 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   -- the carried words
   have carryOld : ∀ e ∈ c.val, StateNode stB e.2.2.val ∨ ∃ k, (wArena arB)[e.2.2.val]? = some (.Csr k) := by
     intro e he
-    rcases hcar e he with ⟨-, -, hwr, -⟩ | ⟨-, -, r, -, -, hn⟩
+    rcases hcar e he with ⟨-, -, hwr, -⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨hen, -⟩
     · obtain ⟨e', he', heq⟩ := hwr noB
       exact .inl (.inr (.inl ⟨e', he', .inr (by rw [heq])⟩))
     · exact .inr ⟨_, hn noB⟩
+    · cases hen
   have addrStable : ∀ e ∈ c.val, Stable (wArena arB) stB.epoch.val (ApplyGc.ubS stB) e.1.val := by
     intro e he
-    rcases hcar e he with ⟨ha, -⟩ | ⟨-, -, r, hr, hne, -⟩
+    rcases hcar e he with ⟨ha, -⟩ | ⟨-, -, r, hr, hne, -⟩ | ⟨hen, -⟩
     · exact ha.1
     · obtain ⟨r', hm⟩ := ApplyGc.csr_home_slot_mem hr hne
       exact homes r' e.1 hm
+    · cases hen
   have memStable : ∀ e ∈ st'.mem.val, Stable (wArena arB) stB.epoch.val (ApplyGc.ubS stB) e.1.val := by
     intro e he
     rcases memCase e he with h | ⟨h, -⟩
@@ -498,7 +500,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       ∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ roots.val ∧ ρ e.1.val = evalC (wArena arB) E ρ R ad.val ∧
         R.mem.read64 (ρ e.1.val) = ρ e.2.2.val := by
     intro e he hv
-    rcases hcar e he with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩
+    rcases hcar e he with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨hen, -⟩
     · have hb : e.2.2.val < arB.nodes.val.length := lt1 hw
       have hl := liveOf _ (carryLive e he hv) hv
       obtain ⟨t, val, hvn, -⟩ := hc.pv.value _ hl hv
@@ -509,6 +511,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       rw [(slotTree ad _ hm).2] at hg
       exact ⟨hb, ⟨hv, val, hvn⟩, ad, hm, hg, hm8 (carry8 s8 (hcar e he)) E ρ φ hc⟩
     · rw [hn noB] at hv; simp [isValueNode] at hv
+    · cases hen
   -- a register of the boundary's state
   have regNodeV : ∀ e ∈ vv.val, (e.2.val < arB.nodes.val.length ∧ TermNode (wArena arB) E e.2.val ∧
         StateNode stB e.2.val ∧ certcheck_mach.loc_in roots (.Reg e.1) = ok true ∧
@@ -619,7 +622,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
   have carryWordLive : ∀ e ∈ c.val, ((wArena ar')[e.2.2.val]?.any isValueNode) = true →
       live' e.2.2.val := by
     intro e he hv
-    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩
+    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, -, -, hn⟩ | ⟨hen, -⟩
     · have hb := lt1 hw
       rw [old hb] at hv
       obtain ⟨-, -, ad, hm, hev, hrd⟩ := carryRoot e he hv
@@ -627,6 +630,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       rw [← hev, hrd]
     · have hb := lt1 (hn noB)
       rw [old hb, hn noB] at hv; simp [isValueNode] at hv
+    · cases hen
   have memPlace : ∀ e ∈ st'.mem.val, CtxXNode ar e.1.val → ∃ off, CtxOff (wArena arB) e.1.val off ∧
       Has (wArena arB) st' (.ctx off) e.2.2.val := by
     intro e he h
@@ -863,7 +867,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
         · rw [wValB hk']; rfl
       rw [hcv, resWord _ _ hr hp, ho.word hc.pv]
       first | done | rfl
-    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv, -⟩ | ⟨-, -, r, hrh, hne, hn⟩
+    rcases hcar e he with ⟨-, -, -, -, -, -, w, hw, hv, -⟩ | ⟨-, -, r, hrh, hne, hn⟩ | ⟨hen, -⟩
     · have hv1 : ((wArena arB)[e.2.2.val]?.any isValueNode) = true := by rw [hw]; simpa using hv
       obtain ⟨hb, ht, ad, hm, hev, hrd⟩ := carryRoot e he hv1
       obtain ⟨val, hval⟩ := termRepr _ ht (liveOf _ (carryLive e he hv1) ht.1)
@@ -874,6 +878,7 @@ theorem gcMach_of_barrier {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word
       show _ = ρx (wArena ar') 0 E0 ρ φ fv φ e.2.2.val
       rw [ρx_new wf' (Nat.zero_le _), old hb, hcn]
       exact site.csr.home E ρ φ hc hP e he' r hrh hne hcn
+    · cases hen
   · -- the regions: the stack and `ctx` as before, no young region, the terms in the new heap zone
     refine ⟨fun k w hw hsw => ?_, fun k hk => ?_, fun b k w hw hH => ?_, fun b k w hw ht => ?_⟩
     · have hsw' : BeamcProofs.CertCheck.Region.StackWord k w stB := by

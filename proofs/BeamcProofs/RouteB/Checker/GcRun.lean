@@ -298,7 +298,8 @@ theorem inline_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : St
       ((∃ sym q, cl.op = .CallRt sym q ∧ BeamcProofs.CertCheck.SegprodGcInline.GcSym sym ∧
           (P.tbl.row cal).collects = true) ∨
         ∃ n, cl.op = .GrowStack n ∧ (P.tbl.row cal).collects = false ∧
-          (P.tbl.row cal).regsKept = Arch.x86.growKeeps) := by
+          (P.tbl.row cal).regsKept = Arch.x86.growKeeps ∧
+          ∀ i, i < 16 → (P.tbl.row cal).ctxWrites (.xReg i) = false) := by
   obtain ⟨_, _, _, -, -, -, -, -, -, tpc⟩ := id hb
   obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
   have F := S.fn g hg
@@ -308,11 +309,13 @@ theorem inline_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : St
       ((∃ sym q, cl.op = .CallRt sym q ∧ BeamcProofs.CertCheck.SegprodGcInline.GcSym sym ∧
           (P.tbl.row cal).collects = true) ∨
         ∃ n, cl.op = .GrowStack n ∧ (P.tbl.row cal).collects = false ∧
-          (P.tbl.row cal).regsKept = Arch.x86.growKeeps) := by
+          (P.tbl.row cal).regsKept = Arch.x86.growKeeps ∧
+          ∀ i, i < 16 → (P.tbl.row cal).ctxWrites (.xReg i) = false) := by
     rcases st' with ⟨q, h⟩ | ⟨q, h⟩ | ⟨n, h⟩ | ⟨q, h⟩
     · exact ⟨_, c1 _ _ h, .inl rfl, .inl ⟨_, _, h, trivial, by rw [htbl]; rfl⟩⟩
     · exact ⟨_, c1 _ _ h, .inr (.inl rfl), .inl ⟨_, _, h, trivial, by rw [htbl]; rfl⟩⟩
-    · exact ⟨_, c2 _ h, .inr (.inr rfl), .inr ⟨_, h, by rw [htbl]; rfl, by rw [htbl, x86]; rfl⟩⟩
+    · exact ⟨_, c2 _ h, .inr (.inr rfl), .inr ⟨_, h, by rw [htbl]; rfl, by rw [htbl, x86]; rfl,
+        fun _ _ => by rw [htbl]; rfl⟩⟩
     · -- a term comparison's step is a barrier
       exfalso
       obtain ⟨⟨ws, hr1⟩, -⟩ := handed sT (F.table.inv ci hs) (F.table.noErr ci hs) hk (.inl ⟨_, _, h, nofun⟩)
@@ -360,7 +363,8 @@ include S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk in
 homes. `mf`: the certificate's function is the program's. -/
 theorem gcTgt_inline (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') (he : k.2 = R.E k.1)
     (run : BranchRun P R.T.st k.1) (st' : StayOp cl.op)
-    (mf : BeamcProofs.Sim.F0.CertBridge.MfIn P.arch.csrs P.prog g (P.W g).mf) :
+    (mf : BeamcProofs.Sim.F0.CertBridge.MfIn P.arch.csrs P.prog g (P.W g).mf)
+    (hx : ∀ i, i < 16 → i < mabi.xRegs ∧ mabi.ctxOff (.xReg i) = 0x68 + 8 * i) :
     GcTgt (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT)
       (P.X g) eC (homeCsr P.arch P.prog (R.T.st k'.1)) pin (P.W g) ci (P.cm g k0 pi ar0 w0) (P.ma g k0 pi ar0 w0)
@@ -371,6 +375,7 @@ theorem gcTgt_inline (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) 
   have F := S.fn g hg
   obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
   obtain ⟨cal, i', tr', -, -, -, -, -, -, -, next, ws, nb, sat, op⟩ := inline_row S r x86 hg hop hs hb sT hk he run st'
+  obtain ⟨_, _, _, -, -, ⟨hctxAddr, -⟩, -⟩ := id hb
   have sat' : MachEv.RowSat (P.X g).arch (P.X g).mabi (P.X g).prog P.runtime P.tbl.signals (P.tbl.row cal)
       (movePc (R.T.st k.1) cl.pos.val) tr' (R.T.st k'.1) := by
     rw [eA, F.mabi, eP]
@@ -381,10 +386,11 @@ theorem gcTgt_inline (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) 
   have site : SiteAt (P.X g) (P.W g) ci eC pin (P.ma g k0 pi ar0 w0) (R.T.st k.1) (R.T.st k'.1) y psT ps' ar ar2 st st2
       cur2 sp rm ro ke (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
         (P.pw g k0 pi ar0 w0) y psT) := by
-    rcases op with ⟨sym, q, ho, hs', hc⟩ | ⟨n, ho, hc, keeps⟩
+    rcases op with ⟨sym, q, ho, hs', hc⟩ | ⟨n, ho, hc, keeps, hctx⟩
     · exact site_callRt H ho hs' (by rw [eP, eF, ← x86]; exact mf) sat' hc next (ws _) nb' eC
         fun _ _ vo => vo.2.2.2.2
     · exact site_grow H ho ((F.args ci _ cl sT.call).trans (by rw [x86])) keeps sat' hc next (ws _) nb' eC
+        hctx (fun i hi => by rw [F.mabi]; exact hx i hi) hctxAddr
         fun _ _ vo => vo.2.2.2.2
   have s8 : BeamcProofs.CertCheck.WalkGcStep.Slots8 (alloc.vec.Vec.deref ro) := by
     rcases op with ⟨sym, q, ho, hs', -⟩ | ⟨n, ho, -⟩

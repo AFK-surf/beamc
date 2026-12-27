@@ -33,7 +33,7 @@ open BeamcProofs.CertCheck.EvalStable (MachTree)
 open BeamcProofs.CertCheck.AliveCollect
 open BeamcProofs.CertCheck.BarOpen (cutEnvV_opens)
 open BeamcProofs.CertCheck.WalkGcStep (Slots8)
-open BeamcProofs.CertCheck.GcMachProd (GcLive)
+open BeamcProofs.CertCheck.GcMachProd (GcLive GcLiveAt)
 open BeamcProofs.CertCheck.GcMachBarrier (BarLive)
 open BeamcProofs.CertCheck.FinishBarrierRun (FinishRun)
 open BeamcProofs.CertCheck.EventBarrier (BarParts)
@@ -104,7 +104,7 @@ theorem cutEnvV_gc {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {pin :
     (known : ViewFacts X.f Zn' npin' arE stE view') :
     CutEnvV X csrW pin ma Zn' npin' (arE, stE, cur2, ev, b) ps1
       { E with view := view', epoch := st2.epoch.val, csr := fun k => some (csrW k),
-               live := GcLive R roots ar1 E ρ } := by
+               live := GcLiveAt en R roots ar1 E ρ } := by
   have e : stE.epoch = st2.epoch := by
     rw [(BeamcProofs.CertCheck.CutWalk.gc_event_same R h).2.1]; exact (gcOut_after out).1
   rw [← e]

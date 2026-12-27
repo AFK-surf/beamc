@@ -227,8 +227,11 @@ theorem segSound_gc_stubGrow {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs :
         (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → E.valNode = vn →
           PE' { E with view := heapView Arch.x86 P s', epoch := st'.epoch.val,
                        csr := fun k => some (homeCsr Arch.x86 P { s' with m := mF } k),
-                       live := GcLive (Reads.ofState m0) (alloc.vec.Vec.deref roots) ar1 E ρ }) →
+                       live := GcLiveAt en (Reads.ofState m0) (alloc.vec.Vec.deref roots) ar1 E ρ }) →
         Zn'.stack = Zn.stack → Zn'.ctx = Zn.ctx →
+        (en = false → ∀ i, i < 16 → row.ctxWrites (.xReg i) = false) →
+        (∀ i, i < 16 → i < abi.xRegs ∧ abi.ctxOff (.xReg i) = 0x68 + 8 * i) →
+        (∀ E ρ φ, Coh Zn (Reads.ofState m0) ar1 st1 E ρ φ → PE E → E.ctx = s.proc.ctxAddr) →
         GcSite Zn Zn' (Reads.ofState m0) (Reads.ofState mF) (heapView Arch.x86 P s)
           (heapView Arch.x86 P s') vn (alloc.vec.Vec.deref roots) (alloc.vec.Vec.deref sv) ar1 st1 st'
           (homeCsr Arch.x86 P { s' with m := mF }) en PE PE' ∧
@@ -326,12 +329,13 @@ theorem segSound_gc_stubGrow {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs :
       (alloc.vec.Vec.deref sv) ar1 st1 st' PE :=
     csrSite_homeCsr (s := { s with m := m0 }) (s' := { s' with m := mF }) hm hfn hspM
       (fun h => hent.trans h) (fun h => .inl (hent.symm.trans h)) savedOk
-  rw [e0] at heapZone frame' hcsr
+  intro hctx habi hctxAddr
+  rw [e0] at heapZone frame' hcsr hctxAddr
   rw [eF] at hcsr
   refine ⟨?_, fun r => ⟨homeCsr_reads e0 r, homeCsr_reads eF r⟩⟩
   rw [e0, eF]
   exact gcSite_keep sat hcol hres hws xg (p := c.pB) (by simpa [alloc.vec.Vec.deref] using hroots)
     (fun r hr => hkeeps ▸ (ri_x86 hri).1 r hr) heapZone (savedKeep_of_keep sat hcol hres hws xg savedOk)
-    hcsr frame' zStack zCtx
+    hcsr frame' zStack zCtx hctx habi hctxAddr
 
 end BeamcProofs.CertCheck.SegprodGcStubGrow

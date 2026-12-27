@@ -30,7 +30,7 @@ open BeamcProofs.CertCheck.Coh (Coh)
 open BeamcProofs.CertCheck.CsrSiteMach (HomesAt SavedOk csrSite_homeCsr)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.FactDefs (NodeFacts)
-open BeamcProofs.CertCheck.GcMachProd (CsrSite GcLive GcSite)
+open BeamcProofs.CertCheck.GcMachProd (CsrSite GcLive GcLiveAt GcSite)
 open BeamcProofs.CertCheck.GcTgtWalk (gcOut_mid)
 open BeamcProofs.CertCheck.HeapZoneOf (TermLane)
 open BeamcProofs.CertCheck.LiveWalk (Cov)
@@ -380,16 +380,18 @@ theorem gcSite_same {Zn Zn' : Zones} {R : Reads} {hv : HeapView}
       BeamcProofs.CertCheck.SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ id)
     (csr : CsrSite Zn R R csrW en saved ar1 st1 st' PE)
     (frame : ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → E.valNode = vn →
-      PE' { E with view := hv, epoch := st'.epoch.val, csr := fun k => some (csrW k), live := GcLive R roots ar1 E ρ })
+      PE' { E with view := hv, epoch := st'.epoch.val, csr := fun k => some (csrW k), live := GcLiveAt en R roots ar1 E ρ })
     (zStack : Zn'.stack = Zn.stack) (zCtx : Zn'.ctx = Zn.ctx) :
     GcSite Zn Zn' R R hv hv vn roots saved ar1 st1 st' csrW en PE PE' where
   move E ρ φ coh hP evn cv le :=
-    ⟨id, hv, .refl hv, frame E ρ φ coh hP evn, fun _ _ => rfl,
+    ⟨id, hv, .refl hv, frame E ρ φ coh hP evn, fun _ => ⟨fun _ => rfl, fun _ _ h => FullRepr.mono le h⟩,
+      fun _ _ => rfl,
       fun _ _ => ⟨fun _ => rfl, fun _ h => h⟩,
       fun _ _ _ => ⟨fun _ => rfl, fun _ h => h⟩, fun _ _ _ h => FullRepr.mono le h,
       heapZone E ρ φ coh hP evn cv le⟩
   keptReg _ _ _ _ _ := rfl
   csr := csr
+  ctxXKeep _ _ _ _ _ _ _ _ := rfl
   stack := zStack
   ctx := zCtx
 
@@ -455,7 +457,8 @@ theorem site_id (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st s
   · intro E ρ φ coh hP evn cv le
     subst evn
     exact BeamcProofs.CertCheck.HeapZoneOf.heapZone_of_out out B.slots8 tree fa3.2.2.1 fa3.2.2.2.1 fa3.1 coh cv tl
-      (fun _ _ => rfl) (fun _ _ _ h => ⟨rfl, FullRepr.mono le h⟩) (fun _ _ _ _ h => ⟨rfl, FullRepr.mono le h⟩) zone
+      (fun _ _ => rfl) (fun _ => ⟨fun _ => rfl, fun _ _ h => FullRepr.mono le h⟩)
+      (fun _ _ _ h => ⟨rfl, FullRepr.mono le h⟩) (fun _ _ _ _ h => ⟨rfl, FullRepr.mono le h⟩) zone
       tagV sizeV
   · exact csrSite_same hm
 
@@ -473,6 +476,9 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     (sat : MachEv.RowSat X.arch X.mabi X.prog runtime signals row (movePc σt q) tr u) (moved : σt' = movePc u q')
     (hc : row.collects = false) (hres : row.resumes = .next) (hws : row.writtenSlots (movePc σt q).m = [])
     (nb : ¬ row.TouchesBuf X.mabi (movePc σt q).m) (eC : Nat → BitVec 64)
+    (hctx : ∀ i, i < 16 → row.ctxWrites (.xReg i) = false)
+    (habi : ∀ i, i < 16 → i < X.mabi.xRegs ∧ X.mabi.ctxOff (.xReg i) = 0x68 + 8 * i)
+    (hctxAddr : pin.ctx = σt.proc.ctxAddr)
     (nf : ∀ vn npin, Vo vn npin → NodeFacts y.1 y.2.1 vn)
     (prem : ∀ sep osep, Prem X σt' rm ar st ro ke ps' y (Reads.ofState σt.m) (sp != ssa_sym.sym.NONE)
       (zonesAfter X σt' sep osep)) :
@@ -534,6 +540,7 @@ theorem site_grow (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2 st
     (csrSite_homeCsr (s' := movePc u q') hm hfn2 hspS (fun h => hent.trans h) (fun h => .inl (hent.symm.trans h))
       savedOk)
     (H.opens out (nf vn npin vo) ub B.slots8 fun q x h => (zone q x h).2) zst zct
+    (fun _ => hctx) habi (fun E _ _ _ hP => hP.1.1.2.2.trans hctxAddr)
 
 /-! ## The branch taken, into a collecting stub -/
 
@@ -756,7 +763,8 @@ theorem site_collect (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2
       rw [spK, e]
       exact hsp)
     (fun ra => BeamcProofs.CertCheck.HeapZoneOf.heapZone_collect sat hc hres hws xg out B.slots8 tree fa3.2.2.1
-      fa3.2.2.2.1 fa3.1 tl ra.1 ra.2 (fun a x h => zone a x (by rw [← w1]; exact h)) tagV sizeV)
+      fa3.2.2.2.1 fa3.1 tl ra.1 ra.2 (fun a x h => zone a x (by rw [← w1]; exact h)) tagV sizeV
+      (by rw [none_eq, B.sp_eq]; exact bne_iff_ne.mpr (B.row collect).1))
     hm
     (BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_applyGc (applyGc_at H.iter H.step.at_ H.kind).1 out srt)
     (PE' := CutEnvV X (homeCsr Arch.x86 X.prog σt') pin ma _ (gcPin ps' npin)
@@ -765,7 +773,7 @@ theorem site_collect (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2
       intro E ρ φ coh hP evn
       rw [w1, h1]
       exact H.opens out (nf vn npin vo) ub B.slots8 (fun q x h => (zone q x h).2) E ρ φ coh hP evn)
-    zst zct).1
+    zst zct (by rw [none_eq, B.sp_eq]; exact bne_iff_ne.mpr (B.row collect).1)).1
   rw [r0, r1, w0, w1, h1] at key
   exact key
 

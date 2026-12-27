@@ -36,7 +36,7 @@ open BeamcProofs.CertCheck.ApplyGc (Keep RegOK FreshGrow ubS)
 open BeamcProofs.CertCheck.ApplyGcSpec
 open BeamcProofs.CertCheck.ApplyGcMem (RootCarry CsrCarry)
 open BeamcProofs.CertCheck.WalkGcStep (Slots8 regOK_of_mem)
-open BeamcProofs.CertCheck.GcMachProd (TermNode HeldW GcLive)
+open BeamcProofs.CertCheck.GcMachProd (TermNode HeldW GcLive GcLiveAt gcLiveAt_of_gcLive)
 open BeamcProofs.CertCheck.GcMachBarrier (BarLive)
 open BeamcProofs.CertCheck.FinishBarrierRun (FinishRun)
 open BeamcProofs.CertCheck.EventBarrier (BarParts)
@@ -275,15 +275,15 @@ theorem reg_gcLive (hc : Coh Zn R ar1 st1 E ρ φ) (nt : UnbLane ar1 st1 E) {arA
   · have := (hf noA).1
     omega
 
-/-- **A carried word's value node**: a root slot's. -/
-theorem carry_gcLive (hc : Coh Zn R ar1 st1 E ρ φ) (no1 : ar1.overflow = false) (s8 : Slots8 roots)
+/-- **A carried word's value node**: a root slot's (or, at `en = false`, a `ctx` x-register slot's). -/
+theorem carry_gcLiveAt (hc : Coh Zn R ar1 st1 E ρ φ) (no1 : ar1.overflow = false) (s8 : Slots8 roots)
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false)
     {e : U32 × U8 × U32} (hcar : CarryOK R ar1 st1 en roots e) {k : U32}
     (hn : ar1.nodes.val[e.2.2.val]? = some (.Val k)) (hl : E.live e.2.2.val) :
-    GcLive R roots ar1 E ρ e.2.2.val := by
-  refine ⟨(List.getElem?_eq_some_iff.mp hn).1, hl, fun _ => ?_⟩
-  rcases hcar with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, r, -, -, hcsr⟩
+    GcLiveAt en R roots ar1 E ρ e.2.2.val := by
+  refine ⟨(List.getElem?_eq_some_iff.mp hn).1, hl, fun het _ => ?_⟩
+  rcases hcar with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, r, -, -, hcsr⟩ | ⟨hen, -⟩
   · have hg := hgood (slotTree ad _ hm).1 E ρ φ hc
     unfold GoodV at hg
     rw [(slotTree ad _ hm).2] at hg
@@ -291,6 +291,16 @@ theorem carry_gcLive (hc : Coh Zn R ar1 st1 E ρ φ) (no1 : ar1.overflow = false
     exact .inr (.inl ⟨ad, e.2.1, hm, by rw [← hg']; exact hm8 (s8 ad _ hm) E ρ φ hc⟩)
   · have := hcsr no1
     rw [wVal hn] at this; cases this
+  · cases hen.symm.trans het
+
+/-- **A carried word's value node** at a collecting boundary (`en = true`). -/
+theorem carry_gcLive (hc : Coh Zn R ar1 st1 E ρ φ) (no1 : ar1.overflow = false) (s8 : Slots8 roots)
+    (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
+      MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false)
+    {e : U32 × U8 × U32} (hcar : CarryOK R ar1 st1 true roots e) {k : U32}
+    (hn : ar1.nodes.val[e.2.2.val]? = some (.Val k)) (hl : E.live e.2.2.val) :
+    GcLive R roots ar1 E ρ e.2.2.val := by
+  simpa using carry_gcLiveAt hc no1 s8 slotTree hcar hn hl
 
 /-! ## The heap register's read after a collection -/
 
@@ -492,7 +502,7 @@ theorem aliveVal_gc {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {a
     (hc : Coh Zn R ar1 st1 E ρ φ) (nt : UnbLane ar1 st1 E) {ep : U32}
     (hep : ep.val + 1 = stF.epoch.val) (pre : arO.nodes.val <+: arF.nodes.val) (ai : AliveIn arO ps ep)
     (old : ∀ u, AliveVal arO ps ep u → E.live u) :
-    ∀ u, AliveVal arE ps1 stE.epoch u → GcLive R roots ar1 E ρ u := by
+    ∀ u, AliveVal arE ps1 stE.epoch u → GcLiveAt en R roots ar1 E ρ u := by
   obtain ⟨nw, prev, rfl, rfl, hp, hnw, hal, -⟩ := gc_table h hep
   unfold certcheck_mach.path_check.gc_step_alive at hnw
   peel_bind hnw as b with hb'
@@ -529,14 +539,14 @@ theorem aliveVal_gc {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {a
     have hl : E.live x.val := old _ (aliveVal_of_prev ai pre hp hxp' hkk)
     have hk1 : ar1.nodes.val[x.val]? = some (.Val kk) := old_node g12 no2 (old_node g2F no hkk)
     rcases hh with hu | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩
-    · refine unb_gcLive nt hk1 ?_ hl
+    · refine gcLiveAt_of_gcLive (unb_gcLive nt hk1 ?_ hl)
       unfold ubS at hu ⊢; rw [← eub]; exact hu
     · rcases eregs e he with he | ⟨f, hf⟩
       · obtain ⟨e0, he0, hok⟩ := regOK_of_mem hlen hreg he
-        exact reg_gcLive hc nt g12.1 no2 he0 hok hk1 hl
+        exact gcLiveAt_of_gcLive (reg_gcLive hc nt g12.1 no2 he0 hok hk1 hl)
       · rw [hkk] at hf; cases hf
     · rw [emem] at he
-      exact carry_gcLive hc no1 s8 slotTree (hcar e he) hk1 hl
+      exact carry_gcLiveAt hc no1 s8 slotTree (hcar e he) hk1 hl
   · rw [hs0] at hx; cases hx
 
 /-! ## Collecting barriers -/

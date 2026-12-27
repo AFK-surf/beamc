@@ -365,11 +365,20 @@ theorem cls_carry {R : Reads} {st1 : MState} {en : Bool} {roots : Slice Loc} {e 
     (h : CarryOK R ar1 st1 en roots e) :
     Cls ar1 ar2 st1.epoch.val (ubS st1) e.1.val ∧ Cls ar1 ar2 st1.epoch.val (ubS st1) e.2.2.val := by
   have preW := wArena_prefix pre
-  rcases h with ⟨ha, -, -, -, -, -, w, hw, hv, -⟩ | ⟨-, -, r, hr, hne, hn⟩
+  rcases h with ⟨ha, -, -, -, -, -, w, hw, hv, -⟩ | ⟨-, -, r, hr, hne, hn⟩ | ⟨-, -, -, -, ha, -, -, hvs⟩
   · exact ⟨.inl ha.1, .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, .inl hv⟩⟩
   · obtain ⟨r', hm⟩ := csr_home_slot_mem hr hne
     exact ⟨.inl (homes r' e.1 hm), .inr ⟨_, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW (hn no1),
       .inr (.inr ⟨_, rfl⟩)⟩⟩
+  · refine ⟨.inl ha, ?_⟩
+    rcases hvs no1 with ⟨hv, -⟩ | ⟨hs, -⟩
+    · obtain ⟨w, hw⟩ : ∃ w, (wArena ar1)[e.2.2.val]? = some w := by
+        cases hq : (wArena ar1)[e.2.2.val]? with
+        | none => rw [hq] at hv; cases hv
+        | some w => exact ⟨w, rfl⟩
+      have hvw : isValueNode w = true := by rw [hw] at hv; simpa using hv
+      exact .inr ⟨w, BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, .inl hvw⟩
+    · exact .inl hs
 
 end classify
 
@@ -387,8 +396,9 @@ theorem regOK_of_mem {ar1 ar2 : Arena} {ep : Nat} {st : MState} {en : Bool}
 theorem carry8 {R : Reads} {ar : Arena} {st : MState} {en : Bool} {roots : Slice Loc}
     (w8 : Slots8 roots) {e : U32 × U8 × U32}
     (h : CarryOK R ar st en roots e) : e.2.1 = 8#u8 := by
-  rcases h with ⟨-, -, -, ad, hm, -⟩ | ⟨h8, -⟩
+  rcases h with ⟨-, -, -, ad, hm, -⟩ | ⟨h8, -⟩ | ⟨-, h8, -⟩
   · exact w8 ad _ hm
+  · exact h8
   · exact h8
 
 theorem no_back {a b : Arena} (ov : a.overflow = true → b.overflow = true) (no : b.overflow = false) :
@@ -713,7 +723,7 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
       have := (List.getElem?_eq_some_iff.mp hw).1
       simp only [wArena, List.length_map] at this
       omega
-    rcases hcar e he with ⟨ha, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, hr, hne, hn⟩
+    rcases hcar e he with ⟨ha, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, hr, hne, hn⟩ | ⟨-, -, -, -, hst, -, -, hvs⟩
     · have a1 := inA ha.1
       simp only [wArena, List.length_map] at a1
       exact ⟨by show e.1.val < ar2.nodes.val.length; omega, inW hw⟩
@@ -721,6 +731,15 @@ theorem inArena_gcState {ar1 ar2 : Arena} {st1 : MState} {en : Bool}
       have a1 := inA (homes r' e.1 hm)
       simp only [wArena, List.length_map] at a1
       exact ⟨by show e.1.val < ar2.nodes.val.length; omega, inW (hn no1)⟩
+    · have a1 := inA hst
+      simp only [wArena, List.length_map] at a1
+      have a2 : e.2.2.val < ar2.nodes.val.length := by
+        rcases hvs no1 with ⟨hv, -⟩ | ⟨hsv, -⟩
+        · cases hw : (wArena ar1)[e.2.2.val]? with
+          | none => simp [hw] at hv
+          | some w => exact inW hw
+        · have := inA hsv; simp only [wArena, List.length_map] at this; omega
+      exact ⟨by show e.1.val < ar2.nodes.val.length; omega, a2⟩
   · intro t ht
     exact lt_of_lt_of_le (rb.2 t (hT t ht).1) hl
 
