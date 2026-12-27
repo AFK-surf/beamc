@@ -5403,10 +5403,16 @@ mod path_check {
             defs.push((d, NONE));
             return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
         }
-        if let SsaInstr::Prim { dsts, op, fail: None, .. } = ins {
+        if let SsaInstr::Prim { dsts, op, args, fail: None } = ins {
             // An admitted primitive with no failure edge (`B_PRIM`): it defines its row's results.
-            if prim_defs_ok(dsts, op) {
+            if prim_defs_ok(dsts, op, args) {
                 return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: None };
+            }
+        }
+        if let SsaInstr::Prim { dsts, op, args, fail: Some(h) } = ins {
+            // Branch-only map read (`MapGetElements`): defines `dsts` on success, branches to `h` on miss.
+            if matches!(op, crate::ssa::PrimOp::MapGetElements) && prim_defs_ok(dsts, op, args) {
+                return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: Some(*h) };
             }
         }
         if let SsaInstr::CallBif { dst, exc: Some(h), .. } = ins {
@@ -5431,18 +5437,17 @@ mod path_check {
     }
 
     /// Is `op` an admitted primitive that defines as many values as `dsts` names?
-    fn prim_defs_ok(dsts: &[ValId], op: &crate::ssa::PrimOp) -> bool {
+    fn prim_defs_ok(dsts: &[ValId], op: &crate::ssa::PrimOp, args: &[ValId]) -> bool {
         let (code, _) = crate::encode::prim_key(op);
         match crate::mach_verify::linear::table::prim_row(code) {
-            Some(r) => dsts.len() == prim_result_count(r.result),
+            Some(r) => match r.result {
+                crate::mach_verify::linear::table::PrimResult::Query => dsts.len() == 1,
+                crate::mach_verify::linear::table::PrimResult::XRegs(n) => dsts.len() == n as usize,
+                crate::mach_verify::linear::table::PrimResult::XRegsTail => {
+                    args.len() >= 2 && dsts.len() == args.len() - 1
+                }
+            },
             None => false,
-        }
-    }
-
-    fn prim_result_count(r: crate::mach_verify::linear::table::PrimResult) -> usize {
-        match r {
-            crate::mach_verify::linear::table::PrimResult::Query => 1,
-            crate::mach_verify::linear::table::PrimResult::XRegs(n) => n as usize,
         }
     }
 
@@ -5652,8 +5657,11 @@ mod path_check {
                 imm.push(callee.0 as u64);
                 Some((B_MAKE_FUN, imm, free.clone()))
             }
-            SsaInstr::Prim { dsts, op, args, fail: None } => {
-                if !prim_defs_ok(dsts, op) {
+            SsaInstr::Prim { dsts, op, args, fail } => {
+                if !prim_defs_ok(dsts, op, args) {
+                    return None;
+                }
+                if fail.is_some() && !matches!(op, crate::ssa::PrimOp::MapGetElements) {
                     return None;
                 }
                 match prim_query_key(op) {
@@ -7074,6 +7082,10 @@ mod path_check {
         let mut defs: Vec<ValId> = Vec::new();
         crate::ssa::verify::instr_defs(row, &mut defs);
         let mut vs: Vec<u32> = Vec::new();
+        if matches!(row, SsaInstr::Prim { op: crate::ssa::PrimOp::MapGetElements, fail: Some(_), .. }) {
+            // `res[0]` is `cret` (the branch-only flag word); `res[1..]` are the x-register values.
+            vs.push(ar.fresh());
+        }
         let mut dup = false;
         let mut d = 0;
         while d < defs.len() && !dup {
@@ -8665,6 +8677,34 @@ mod path_check {
         VALID
     }
 
+    /// Checks a branch-only `MapGetElements` call's miss branch: the target's first branch after
+    /// the call compares `cret` (`flag`) against `0` (`SetCC(Eq, flag, 0)`).
+    fn prim_branch_decide(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, flag: u32, takes: bool, work: &mut u64) -> u8 {
+        let zero = ar.imm(0);
+        let missed = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Eq), flag, zero));
+        if ar.overflow {
+            return REJECT_SIZE;
+        }
+        let dc = match next_dec(ps, px) {
+            Some(x) => x,
+            None => return CC_DECIDE,
+        };
+        if !checks_last_call(ps, dc) {
+            return CC_DECIDE;
+        }
+        let justified = justifies(ar, ps, px, dc, missed, takes, work);
+        if ar.overflow {
+            return REJECT_SIZE;
+        }
+        if !justified {
+            return CC_DECIDE;
+        }
+        if takes {
+            return EXC_RAISED;
+        }
+        VALID
+    }
+
     /// Is `d` a `FromTgtWord` decision (the only kind `exc_decide` accepts) whose literal is of the
     /// epoch opened by the last consumed barrier, the call's own, and is the first one taken there?
     fn checks_last_call(ps: &P, d: Decision) -> bool {
@@ -8849,6 +8889,28 @@ mod path_check {
                     Some(r) => r,
                     None => return RowOut::Bad(CC_SYNC),
                 };
+                if matches!(ins, SsaInstr::Prim { op: crate::ssa::PrimOp::MapGetElements, fail: Some(_), .. }) {
+                    if res.len() != s.defs.len() + 1 {
+                        return RowOut::Bad(CC_SYNC);
+                    }
+                    if !results_named(ar, &s.defs, &res[1..], takes) {
+                        return RowOut::Bad(CC_SYNC);
+                    }
+                    let ex = prim_branch_decide(ar, ps, px, res[0], takes, work);
+                    if ex == EXC_RAISED {
+                        clear_defs(ps, &s.defs);
+                        return RowOut::Left(handler, Vec::new());
+                    }
+                    if ex != VALID {
+                        return RowOut::Bad(ex);
+                    }
+                    let mut d = 0;
+                    while d < s.defs.len() {
+                        ps.env[s.defs[d].0 .0 as usize] = res[d + 1];
+                        d += 1;
+                    }
+                    return RowOut::Next;
+                }
                 // Results: the src row's defs take the barrier's shared result nodes.
                 if s.defs.len() != res.len() {
                     return RowOut::Bad(CC_SYNC);

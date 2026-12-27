@@ -2544,11 +2544,25 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
                 Some(r) => r,
                 None => return Err(ERR_CALLRT),
             };
-            let n = match count_before(mf, pos, p.ri.args[na]) {
-                Some(k) if k <= 0xFFFF => k as u32,
-                _ => return Err(ERR_CALLRT),
+            let raw = match count_before(mf, pos, p.ri.args[na]) {
+                Some(k) => k,
+                None => return Err(ERR_CALLRT),
             };
-            prim_query_call(p, mf, ar, pos, s, prow, key, n)
+            let (n, branch_only) = match prow.result {
+                crate::mach_verify::linear::table::PrimResult::XRegsTail => {
+                    let c = raw & !crate::abi_names::PRIM_BRANCH_ONLY;
+                    let b = (raw & crate::abi_names::PRIM_BRANCH_ONLY) != 0;
+                    if c >= 2 && c <= 0xFFFF { (c as u32, b) } else { return Err(ERR_CALLRT) }
+                }
+                _ => {
+                    if raw <= 0xFFFF { (raw as u32, false) } else { return Err(ERR_CALLRT) }
+                }
+            };
+            if branch_only {
+                prim_xregs_tail_branch_call(p, mf, ar, pos, s, prow, key, n)
+            } else {
+                prim_query_call(p, mf, ar, pos, s, prow, key, n)
+            }
         }
         RtResult::Own => Err(ERR_CALLRT),
         RtResult::Arith => arith_call(p, mf, ar, pos, s, row.barrier),
@@ -2585,7 +2599,42 @@ fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
             let roots = call_roots(p, mf, ar, pos, s);
             Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
         }
+        PrimResult::XRegsTail => {
+            if n < 2 {
+                return Err(ERR_CALLRT);
+            }
+            let nr = n - 1;
+            if row.barrier == 0 || nr as usize > CTX_X_REG_COUNT || !exc_folds(p, mf, pos, 0) {
+                return Err(ERR_CALLRT);
+            }
+            let args = xreg_words(ar, n)?;
+            let ws = call_clobbers(p, ar, &[]);
+            let ws = xreg_results(ar, ws, nr);
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
+        }
     }
+}
+
+/// A branch-only `CallRt Prim` running `MapGetElements` (`PRIM_BRANCH_ONLY` set in `nargs`):
+/// it does not raise or fold to the propagation block; `cret == 0` branches to the local fail
+/// target, otherwise `x_regs[0..n-1]` hold the loaded values.
+#[allow(clippy::too_many_arguments)]
+fn prim_xregs_tail_branch_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64,
+        row: crate::mach_verify::linear::table::AdmittedPrim, key: Vec<u64>, n: u32) -> Result<Op, u16> {
+    if n < 2 {
+        return Err(ERR_CALLRT);
+    }
+    let nr = n - 1;
+    if row.barrier == 0 || nr as usize > CTX_X_REG_COUNT {
+        return Err(ERR_CALLRT);
+    }
+    let args = xreg_words(ar, n)?;
+    let cret = p.ri.cret as u32;
+    let ws = call_clobbers(p, ar, &[cret]);
+    let ws = xreg_results(ar, ws, nr);
+    let roots = call_roots(p, mf, ar, pos, s);
+    Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
 }
 
 /// `ws` and a result write to each of `ctx.x_regs[0..n]` (the value is a placeholder, as a result
@@ -3305,9 +3354,50 @@ fn compared_next(ops: &[MachOp], cret: u8, k: u64, at: usize) -> bool {
     is_cmp_value(&ops[at + 1], cret, k)
 }
 
+/// A `CallRt Prim` at `at` is checked according to its admitted primitive row:
+/// `Query` rows never raise; `XRegs` rows require `check_follows`; `XRegsTail` rows allow a
+/// branch-only `CmpRI cret, 0; Jcc Eq, label` check when `PRIM_BRANCH_ONLY` is set in `nargs`.
+#[allow(clippy::too_many_arguments)]
+fn prim_call_checked(mf: &PhysMachFunction, labels: &[usize], nblocks: usize, arg1: u8, arg2: u8, cret: u8, frame: u32, at: usize) -> bool {
+    let (code, _) = match prim_desc_before(mf, at, arg1) {
+        Some(c) => c,
+        None => return false,
+    };
+    let prow = match crate::mach_verify::linear::table::prim_row(code) {
+        Some(r) => r,
+        None => return false,
+    };
+    match crate::mach_verify::linear::table::prim_fail_sentinel(prow) {
+        None => true,
+        Some(k) => {
+            if check_follows(&mf.ops, labels, nblocks, cret, frame, k, at) {
+                return true;
+            }
+            if matches!(prow.result, crate::mach_verify::linear::table::PrimResult::XRegsTail) {
+                let branch_only = match count_before(mf, at, arg2) {
+                    Some(raw) => (raw & crate::abi_names::PRIM_BRANCH_ONLY) != 0,
+                    None => false,
+                };
+                if branch_only && at + 2 < mf.ops.len() {
+                    let l = eq_target(&mf.ops[at + 2]);
+                    return is_cmp_value(&mf.ops[at + 1], cret, k)
+                        && (l as usize) < labels.len()
+                        && labels[l as usize] < mf.ops.len();
+                }
+            }
+            false
+        }
+    }
+}
+
 /// The call at `at` (if `ops[at]` is one) cannot raise, or its exception leaves the function, or the
 /// function checks for it itself.
-fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, frame: u32, at: usize) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMachFunction, labels: &[usize], nblocks: usize, arg1: u8, arg2: u8, cret: u8, frame: u32, at: usize) -> bool {
+    let ops = &mf.ops;
+    if matches!(&ops[at], MachOp::CallRt { sym: RtSym::Prim, .. }) {
+        return prim_call_checked(mf, labels, nblocks, arg1, arg2, cret, frame, at);
+    }
     match exc_value(&ops[at]) {
         None => true,
         Some(k) => {
@@ -3327,12 +3417,12 @@ fn call_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], ops: &[MachOp], 
 }
 
 /// `call_checked` at every op of `mf`, whose source function has `nblocks` blocks.
-fn fn_calls_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMachFunction, nblocks: usize, cret: u8) -> bool {
+fn fn_calls_checked(low: &crate::lower_rt::LowProgram, nt: &[bool], mf: &PhysMachFunction, nblocks: usize, arg1: u8, arg2: u8, cret: u8) -> bool {
     let labels = label_table(&mf.ops, mf.num_labels as usize);
     let mut k = 0;
     let mut ok = true;
     while k < mf.ops.len() && ok {
-        ok = call_checked(low, nt, &mf.ops, &labels, nblocks, cret, mf.frame_size, k);
+        ok = call_checked(low, nt, mf, &labels, nblocks, arg1, arg2, cret, mf.frame_size, k);
         k += 1;
     }
     ok
@@ -3356,12 +3446,15 @@ pub fn calls_checked(low: &crate::lower_rt::LowProgram, prog: &PhysMachProgram, 
     if low.functions.len() != prog.functions.len() || !nothrow_closed(prog, &nt) {
         return 0;
     }
-    let cret = reg_info(target).cret;
+    let ri = reg_info(target);
+    let cret = ri.cret;
+    let arg1 = ri.args[1];
+    let arg2 = ri.args[2];
     let mut fi = 0;
     let mut ok = true;
     while fi < prog.functions.len() && ok {
         let nblocks = low.functions[fi].ssa.blocks.len();
-        ok = fn_calls_checked(low, &nt, &prog.functions[fi], nblocks, cret);
+        ok = fn_calls_checked(low, &nt, &prog.functions[fi], nblocks, arg1, arg2, cret);
         if ok {
             fi += 1;
         }
@@ -5269,11 +5362,27 @@ mod tests {
             assert_eq!(refused(alloc::vec![caller(c.clone(), ok_after(Vec::new()))]), Some(0));
             assert_eq!(refused(alloc::vec![caller(c, Vec::new())]), Some(0));
         }
-        // A primitive says it raised by 0, not by the non-value.
+        // A primitive's check follows its descriptor (`ADMITTED_PRIMS`, `prim_fail_sentinel`).
         let prim = MachOp::CallRt { sym: RtSym::Prim, safepoint: 0 };
-        assert_eq!(refused(alloc::vec![caller(prim.clone(), ok_after(check(0)))]), None);
-        assert_eq!(refused(alloc::vec![caller(prim.clone(), ok_after(check(NV)))]), Some(0));
-        assert_eq!(refused(alloc::vec![caller(prim, ok_after(Vec::new()))]), Some(0));
+        assert_eq!(refused(alloc::vec![caller(prim.clone(), ok_after(check(0)))]), Some(0));
+        let prim_call = |op: crate::ssa::PrimOp, nargs: u64, between: Vec<MachOp>| {
+            let mut ops = caller(prim.clone(), between);
+            let ri = reg_info(Target::LinuxX86_64);
+            ops.insert(1, MachOp::PrimDesc { dst: ri.args[1], local: 0 });
+            ops.insert(2, MachOp::MovRI { dst: ri.args[2], imm: nargs });
+            let (low, mut mach) = call_prog(alloc::vec![ops], crate::ssa::ValType::Term);
+            mach.functions[0].prims.push(op);
+            let n = mach.functions.len();
+            let at = calls_checked(&low, &mach, Target::LinuxX86_64);
+            if at == n { None } else { Some(at) }
+        };
+        assert_eq!(prim_call(crate::ssa::PrimOp::MapPutAssoc, 3, ok_after(check(0))), None);
+        assert_eq!(prim_call(crate::ssa::PrimOp::MapPutAssoc, 3, ok_after(check(NV))), Some(0));
+        assert_eq!(prim_call(crate::ssa::PrimOp::MapPutAssoc, 3, ok_after(Vec::new())), Some(0));
+        assert_eq!(prim_call(crate::ssa::PrimOp::HasMapFields, 2, ok_after(Vec::new())), None);
+        let branch_get = alloc::vec![MachOp::CmpRI { a: 0, imm: 0 }, MachOp::Jcc { cond: Cond::Eq, label: 3 }, MachOp::Label(3)];
+        assert_eq!(prim_call(crate::ssa::PrimOp::MapGetElements, 2 | crate::abi_names::PRIM_BRANCH_ONLY, ok_after(branch_get.clone())), None);
+        assert_eq!(prim_call(crate::ssa::PrimOp::MapGetElements, 2, ok_after(branch_get)), Some(0));
         for sym in [RtSym::Yield, RtSym::GcAlloc, RtSym::BifCmp, RtSym::MakeFun] {
             assert_eq!(refused(alloc::vec![caller(MachOp::CallRt { sym, safepoint: 0 }, ok_after(Vec::new()))]), None);
         }

@@ -736,8 +736,25 @@ def RawTrace (h : HeapView) (w : BitVec 64) (cls : ExcClass) : Prop :=
 
 /-- `beamc_core::encode::PRIM_GET_EXCEPTION` and `PRIM_RE_RAISE`'s value: the primitive codes `RowSem.prim`
 knows (`prim_codes_match_the_lean_row` compares them with the Rust encoder's). -/
+def primHasMapFields : Nat := 8
+def primMapGetElements : Nat := 11
+def primMapPutAssoc : Nat := 12
+def primMapPutExact : Nat := 13
 def primGetException : Nat := 18
 def primReRaise : Nat := 22
+
+/-- `beamc_core::abi_names::PRIM_BRANCH_ONLY`: bit 32 of `CallRt Prim`'s count argument marks a
+branch-only `MapGetElements` (returns 0 without raising on a missing map or key). -/
+def primBranchOnlyFlag : Nat := 2 ^ 32
+
+/-- `x_regs[0..n]` in `s` represent `args`. -/
+def xArgsRepr (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (n : Nat) (args : List FullVal) : Prop :=
+  ArgsRepr (heapView arch prog s) ((List.range n).map (fun i => ctxWord abi s (.xReg i))) args
+
+/-- Evaluate a map primitive (`hasMapFields`, `getMapElements`, `putMapAssoc`, `putMapExact`) with
+the process identity and world; map primitives never read or change `reds`, `heap`, or `mailbox`. -/
+def evalMapPrim (runtime : Runtime W) (s : State W) (op : Prim) (args : List FullVal) : PrimOutcome W :=
+  Prim.eval runtime 0 ⟨s.proc.pid, 0, { objects := fun _ => none, nextId := 0 }, [], s.proc.world⟩ op args
 
 /-- The exit a pending exit signal causes. -/
 def exitOf (reason : FullVal) : Exception := ⟨.exit, reason, .nil⟩
@@ -1480,7 +1497,44 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (prog.primOf (arch.arg s.m 1).toNat = some primReRaise ∧ arch.arg s.m 2 = 2 ∧
         ∃ cls reason, RawTrace (heapView arch prog s) (ctxWord abi s (.xReg 0)) cls ∧
           FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) reason ∧
-          s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨cls, reason, .nil⟩))
+          s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' ⟨cls, reason, .nil⟩) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primHasMapFields ∧
+        let n := (arch.arg s.m 2).toNat
+        2 ≤ n ∧ n ≤ abi.xMax ∧
+        ∃ args, xArgsRepr arch abi prog s n args ∧
+          ((∃ vs proc' tr', evalMapPrim runtime s .hasMapFields args = .values vs proc' tr' ∧
+              s'.m.regs arch.retReg = 1) ∨
+           (∃ e proc' tr', evalMapPrim runtime s .hasMapFields args = .failed e proc' tr' ∧
+              s'.m.regs arch.retReg = 0))) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primMapGetElements ∧
+        let raw := (arch.arg s.m 2).toNat
+        let n := raw % primBranchOnlyFlag
+        let branchOnly := (raw / primBranchOnlyFlag) % 2 = 1
+        2 ≤ n ∧ n ≤ abi.xMax ∧
+        ∃ args, xArgsRepr arch abi prog s n args ∧
+          ((∃ vs proc' tr', evalMapPrim runtime s .getMapElements args = .values vs proc' tr' ∧
+              vs.length = n - 1 ∧ s'.m.regs arch.retReg = 1 ∧
+              xArgsRepr arch abi prog s' (n - 1) vs) ∨
+           (∃ e proc' tr', evalMapPrim runtime s .getMapElements args = .failed e proc' tr' ∧
+              s'.m.regs arch.retReg = 0 ∧ (¬branchOnly → ExcOf arch abi prog s' e)))) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primMapPutAssoc ∧
+        let n := (arch.arg s.m 2).toNat
+        3 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧
+        ∃ args, xArgsRepr arch abi prog s n args ∧
+          ((∃ v proc' tr', evalMapPrim runtime s .putMapAssoc args = .values [v] proc' tr' ∧
+              s'.m.regs arch.retReg = 1 ∧
+              FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v) ∨
+           (∃ e proc' tr', evalMapPrim runtime s .putMapAssoc args = .failed e proc' tr' ∧
+              s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e))) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primMapPutExact ∧
+        let n := (arch.arg s.m 2).toNat
+        3 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧
+        ∃ args, xArgsRepr arch abi prog s n args ∧
+          ((∃ v proc' tr', evalMapPrim runtime s .putMapExact args = .values [v] proc' tr' ∧
+              s'.m.regs arch.retReg = 1 ∧
+              FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v) ∨
+           (∃ e proc' tr', evalMapPrim runtime s .putMapExact args = .failed e proc' tr' ∧
+              s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e))))
   | .unmodeled, _, _, _, _ => False
 
 /-- **The domain of a row** (`THUNK-RETURN-ROWPRE`): the conditions on the calling state under
@@ -1579,7 +1633,19 @@ def RowSem.pre (arch : Arch) (abi : Abi) (prog : Prog) : RowSem → State W → 
         ∃ e, ExcOf arch abi prog s e ∧ e.stacktrace = .nil) ∨
       (prog.primOf (arch.arg s.m 1).toNat = some primReRaise ∧ arch.arg s.m 2 = 2 ∧
         ∃ cls reason, RawTrace (heapView arch prog s) (ctxWord abi s (.xReg 0)) cls ∧
-          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) reason)
+          FullRepr (heapView arch prog s) (ctxWord abi s (.xReg 1)) reason) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primHasMapFields ∧
+        let n := (arch.arg s.m 2).toNat
+        2 ≤ n ∧ n ≤ abi.xMax ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primMapGetElements ∧
+        let n := (arch.arg s.m 2).toNat % primBranchOnlyFlag
+        2 ≤ n ∧ n ≤ abi.xMax ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primMapPutAssoc ∧
+        let n := (arch.arg s.m 2).toNat
+        3 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧ ∃ args, xArgsRepr arch abi prog s n args) ∨
+      (prog.primOf (arch.arg s.m 1).toNat = some primMapPutExact ∧
+        let n := (arch.arg s.m 2).toNat
+        3 ≤ n ∧ n ≤ abi.xMax ∧ n % 2 = 1 ∧ ∃ args, xArgsRepr arch abi prog s n args)
   | .unmodeled, _ => False
 
 /-- **Where beamrt does not return, inside `pre`** (the (a′) states): a row has no successor there
@@ -1696,9 +1762,19 @@ theorem RowSem.pre_of_holds {arch : Arch} {abi : Abi} {prog : Prog} {runtime : R
     obtain ⟨dest, msg, -, h1, h2, -⟩ := h
     exact ⟨dest, msg, h1, h2⟩
   | prim =>
-    obtain ⟨-, -, ⟨hp, hn, e, he, ht, -⟩ | ⟨hp, hn, cls, reason, h1, h2, -⟩⟩ := h
-    · exact .inl ⟨hp, hn, e, he, ht⟩
-    · exact .inr ⟨hp, hn, cls, reason, h1, h2⟩
+    obtain ⟨-, -, h1 | h2 | h3 | h4 | h5 | h6⟩ := h
+    · obtain ⟨hp, hn, e, he, ht, -⟩ := h1
+      exact .inl ⟨hp, hn, e, he, ht⟩
+    · obtain ⟨hp, hn, cls, reason, hr, hf, -⟩ := h2
+      exact .inr (.inl ⟨hp, hn, cls, reason, hr, hf⟩)
+    · obtain ⟨hp, hge, hle, args, hargs, -⟩ := h3
+      exact .inr (.inr (.inl ⟨hp, hge, hle, args, hargs⟩))
+    · obtain ⟨hp, hge, hle, args, hargs, -⟩ := h4
+      exact .inr (.inr (.inr (.inl ⟨hp, hge, hle, args, hargs⟩)))
+    · obtain ⟨hp, hge, hle, hodd, args, hargs, -⟩ := h5
+      exact .inr (.inr (.inr (.inr (.inl ⟨hp, hge, hle, hodd, args, hargs⟩))))
+    · obtain ⟨hp, hge, hle, hodd, args, hargs, -⟩ := h6
+      exact .inr (.inr (.inr (.inr (.inr ⟨hp, hge, hle, hodd, args, hargs⟩))))
   | unmodeled => exact h.elim
 
 /-- **`pre ∧ gate` is necessary for a successor**: the calling-state part of `holds`. Its converse,

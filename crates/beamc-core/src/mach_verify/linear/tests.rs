@@ -815,11 +815,19 @@ fn admitted_prims_match_the_lean_spec() {
         assert_eq!(prim_admitted(code), codes.contains(&code), "code {code}");
     }
     use crate::ssa::PrimOp;
-    let ops = [(PrimOp::GetException, 3), (PrimOp::ReRaise, 0)];
+    use super::table::PrimResult;
+    let ops = [
+        (PrimOp::HasMapFields, PrimResult::Query),
+        (PrimOp::MapGetElements, PrimResult::XRegsTail),
+        (PrimOp::MapPutAssoc, PrimResult::XRegs(1)),
+        (PrimOp::MapPutExact, PrimResult::XRegs(1)),
+        (PrimOp::GetException, PrimResult::XRegs(3)),
+        (PrimOp::ReRaise, PrimResult::XRegs(0)),
+    ];
     assert_eq!(ADMITTED_PRIMS.len(), ops.len());
-    for (r, (op, n)) in ADMITTED_PRIMS.iter().zip(ops) {
+    for (r, (op, res)) in ADMITTED_PRIMS.iter().zip(ops) {
         assert_eq!(r.code, crate::encode::prim_key(&op).0, "{op:?}");
-        assert_eq!(r.result, super::table::PrimResult::XRegs(n), "{op:?}");
+        assert_eq!(r.result, res, "{op:?}");
         assert_eq!(r.barrier, super::table::BAR_PRIM, "code {}", r.code);
     }
 }
@@ -829,7 +837,14 @@ fn admitted_prims_match_the_lean_spec() {
 fn prim_codes_match_the_lean_row() {
     use crate::ssa::PrimOp;
     let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/BeamcProofs/Sim/MachEv.lean"));
-    for (name, op) in [("primGetException", PrimOp::GetException), ("primReRaise", PrimOp::ReRaise)] {
+    for (name, op) in [
+        ("primHasMapFields", PrimOp::HasMapFields),
+        ("primMapGetElements", PrimOp::MapGetElements),
+        ("primMapPutAssoc", PrimOp::MapPutAssoc),
+        ("primMapPutExact", PrimOp::MapPutExact),
+        ("primGetException", PrimOp::GetException),
+        ("primReRaise", PrimOp::ReRaise),
+    ] {
         let line = alloc::format!("def {name} : Nat := {}\n", crate::encode::prim_key(&op).0);
         assert!(text.contains(&line), "MachEv.lean has no {line:?}");
     }

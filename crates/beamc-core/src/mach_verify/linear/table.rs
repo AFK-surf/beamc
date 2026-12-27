@@ -444,6 +444,9 @@ pub enum PrimResult {
     /// `n` terms in `ctx.x_regs[0..n]` with `cret` = 1, or `cret` = 0 with an exception pending. The
     /// barrier's results are those `n` words; `cret` is only checked (`prim_fail_sentinel`).
     XRegs(u32),
+    /// `nargs - 1` terms in `ctx.x_regs[0..nargs - 1]` with `cret` = 1, or `cret` = 0 on failure
+    /// (`MapGetElements`: the failure is a branch when `PRIM_BRANCH_ONLY` is set in `nargs`).
+    XRegsTail,
 }
 
 /// The source barriers a producer row stands for (`certcheck_mach::path_check::B_*`).
@@ -684,7 +687,11 @@ pub struct AdmittedPrim {
 /// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
 ///   runtime row family;
 /// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
-pub const ADMITTED_PRIMS: [AdmittedPrim; 2] = [
+pub const ADMITTED_PRIMS: [AdmittedPrim; 6] = [
+    AdmittedPrim { code: 8, result: PrimResult::Query, collects: false, barrier: BAR_PRIM }, // PrimOp::HasMapFields (P3)
+    AdmittedPrim { code: 11, result: PrimResult::XRegsTail, collects: false, barrier: BAR_PRIM }, // PrimOp::MapGetElements (P3)
+    AdmittedPrim { code: 12, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM }, // PrimOp::MapPutAssoc (P3)
+    AdmittedPrim { code: 13, result: PrimResult::XRegs(1), collects: true, barrier: BAR_PRIM }, // PrimOp::MapPutExact (P3)
     AdmittedPrim { code: 18, result: PrimResult::XRegs(3), collects: true, barrier: BAR_PRIM }, // PrimOp::GetException (P2)
     // 19, `CatchValue`, stays out while the model erases stack traces (STACKTRACE-NIL): it puts the
     // real trace in the term it returns, `{'EXIT', {Reason, Trace}}`.
@@ -729,7 +736,7 @@ pub fn prim_admitted(code: u32) -> bool {
 pub fn prim_fail_sentinel(r: AdmittedPrim) -> Option<u64> {
     match r.result {
         PrimResult::Query => None,
-        PrimResult::XRegs(_) => Some(0),
+        PrimResult::XRegs(_) | PrimResult::XRegsTail => Some(0),
     }
 }
 
