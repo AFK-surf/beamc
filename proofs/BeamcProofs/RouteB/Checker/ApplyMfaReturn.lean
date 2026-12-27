@@ -128,14 +128,14 @@ theorem applyRow_both {a f : Nat} {σt σt' : MachEv.State World}
     (notApply : X.runtime.isApply a f vs.length = false) (builtin : X.code.exports a f vs.length = .builtin)
     {tr : Trace} {w₁ : World} {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {args : List FullVal}
     {v : FullVal} (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret a f arity args v)
-    {admitted : Nat → Nat → Nat → Prop} (fl : X.runtime.FetchLocal admitted) (adm : admitted a f arity)
+    (fa : X.runtime.FetchApart σt.proc.pid X.prog.f0Adm) (adm : X.prog.f0Adm a f arity)
     (ahead : Ahead X.runtime X.arch X.prog σ σt) (hmod : X.prog.modAtom σt.func = X.m)
     (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
     ∃ pr, (∃ v, SrcGone X σ v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ ∧
         LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
       Called X.runtime σ { σ with process := pr } a f vs ∧ TailStep X σ pr tr := by
-  obtain ⟨-, _, fetches, -⟩ := ahead
-  obtain ⟨heq, ans⟩ := back.answer fl adm fetches (hmod.trans md.symm) same
+  obtain ⟨-, _, apart, -⟩ := ahead
+  obtain ⟨heq, ans⟩ := back.answer fa adm apart (hmod.trans md.symm) same
   obtain ⟨gone, pr, called, out⟩ := applyRow_leaves row md safe notApply builtin
     (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
   have st := back.step

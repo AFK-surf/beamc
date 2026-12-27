@@ -245,13 +245,12 @@ theorem progStat (A : ProgData low machProg certs sigs env src none D W) (cm ma 
   progStat_of (rd := ⟨CutCallers.ulensOf prog, cm, ma, pw⟩) accepted linked A hp ids wf (owes A)
     (fun _ _ _ id _ _ h _ => absurd (show (none : Option ssa.FuncId) = some id from h) (by simp)) calleeRow_ok
 
-theorem bifLink (pid : EntityId) (commute : env.runtime.F0FetchCommute pid low.atom_table.val) :
+theorem bifLink (pid : EntityId) (apart : env.runtime.F0FetchApart pid low.atom_table.val) :
     BifLink (P D W) low.atom_table.val pid where
   atoms := fun _ => rfl
   exports := fun _ _ _ h => absurd h not_f0Builtin
   notApply := fun _ _ _ h => absurd h not_f0Builtin
-  fetch := Runtime.arrivalWitness_arrivalsOk.fetchLocal
-  commute := commute
+  apart := apart
   code := fun _ _ _ _ h _ _ => by rcases ops_cases h with e | e <;> cases e
   res := fun _ _ _ _ h _ => by rcases ops_cases h with e | e <;> cases e
   xret0 := by
@@ -275,7 +274,7 @@ theorem runsOwe (A : ProgData low machProg certs sigs env src none D W) (s0 : Ma
       fun _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
     (fun _ _ _ _ h => by rcases ops_cases h with e | e <;> cases e)
-    s0 σ0 b Runtime.arrivalWitness_fetchCommute
+    s0 σ0 b Runtime.arrivalWitness_fetchApart
 
 end Owes
 

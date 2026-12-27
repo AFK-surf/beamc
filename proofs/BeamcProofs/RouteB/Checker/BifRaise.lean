@@ -6,7 +6,7 @@ import BeamcProofs.RouteB.Checker.CutUnwindEntry
 # A builtin call that raises, on the source's side (SAME-REQUEST, STEP-RAISED; LV)
 
 The machine's builtin call at a paired barrier raised `e`. The source, some signal fetches behind (`Ahead`), makes the
-same request at its row (`BifVals.BifRow`), so it gets the same answer (`Runtime.FetchLocal`), and with no handler in
+same request at its row (`BifVals.BifRow`), so it gets the same answer (`Runtime.FetchApart`), and with no handler in
 any frame (`CutUnwindEntry.NoHandlers`) its step ends the run with the uncaught exit (`bifRow_raises`):
 
 * `callImport_raised`: the twin of `BifReturn.callImport_ret`;
@@ -93,14 +93,14 @@ theorem bifRow_raises {X : CutCtx World} {σ : State World} {m fn : U32} {vs : L
     obtain ⟨trs, h1, h2⟩ := callImport_raised (p := X.code) .tail reads notApply builtin plain raised hn
     exact ⟨trs, h1, (step_tailBif code hb md pc hbif).trans h2⟩
 
-/-- **The machine's call raised, so the source's does**: the same request, from a world some fetches behind. `step`,
+/-- **The machine's call raised, so the source's does**: the same request, from a world some messages behind. `step`,
 `repr`: the machine's request, the words `ws` its arguments; `same`: they represent the source's. -/
 theorem raised_same {X : CutCtx World} {σ : State World} {σt : MachEv.State World} {m fn : U32} {vs us : List FullVal}
     (row : BifRow X σ m fn vs false) (md : σ.currentModule = X.m)
     (notApply : X.runtime.isApply m.val fn.val vs.length = false)
     (builtin : X.code.exports m.val fn.val vs.length = .builtin) (hn : NoHandlers σ)
-    {admitted : Nat → Nat → Nat → Prop} (fl : X.runtime.FetchLocal admitted)
-    (adm : admitted m.val fn.val vs.length) (ahead : Ahead X.runtime X.arch X.prog σ σt)
+    (fa : X.runtime.FetchApart σt.proc.pid X.prog.f0Adm)
+    (adm : X.prog.f0Adm m.val fn.val vs.length) (ahead : Ahead X.runtime X.arch X.prog σ σt)
     (hmod : X.prog.modAtom σt.func = X.m) {ws : List (BitVec 64)}
     (same : ArgsRepr (heapView X.arch X.prog σt) ws vs) (repr : ArgsRepr (heapView X.arch X.prog σt) ws us)
     {e : Exception} {w₁ : World} {ev : Trace}
@@ -110,7 +110,7 @@ theorem raised_same {X : CutCtx World} {σ : State World} {σt : MachEv.State Wo
   obtain rfl := argsRepr_functional repr same
   obtain ⟨-, msgs, f, -⟩ := ahead
   rw [hmod, ← md] at step
-  have o := fl _ _ _ msgs σ.currentModule m.val fn.val _ adm f
+  have o := fa.builtin σ.currentModule m.val fn.val _ adm f
   have t := X.runtime.bifStep_trace_of_outcome o
   rw [step] at o t
   obtain ⟨trs, h1, h2⟩ := bifRow_raises row md notApply builtin

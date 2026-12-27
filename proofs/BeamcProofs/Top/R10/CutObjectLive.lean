@@ -131,8 +131,8 @@ theorem loadsImage_r10Live :
     litLoaded := litLoaded_r10
     lambdas := lambdaCode_r10.symm }
 
-theorem fetchCommute_r10Live : General.FetchCommuteAtBoot (obj := objR10) modelR10Live :=
-  fun _ _ _ _ => Runtime.OneProcess.fetchCommute oneProcess_r10Live
+theorem fetchApart_r10Live : General.FetchApartAtBoot (obj := objR10) modelR10Live :=
+  fun _ _ _ _ => Runtime.OneProcess.fetchApart oneProcess_r10Live
 
 /-- The model boots `r10:f(a)`, as `modelR10` does. -/
 theorem r10_boots_live : ∃ native, modelR10Live.boot objR10 callF process0 native := r10_boots
@@ -269,7 +269,7 @@ covers, and does return, to the op after the call: from an `apply_mfa_packed` ca
 from a yield. -/
 theorem premises_r10_live :
     General.LoadsImageX86 (obj := objR10) modelR10Live objR10.funs bootRetBV noLiterals ∧
-      General.FetchCommuteAtBoot (obj := objR10) modelR10Live ∧
+      General.FetchApartAtBoot (obj := objR10) modelR10Live ∧
       BootArgs objR10.funs callF.args process0 ∧
       (∃ native, modelR10Live.boot objR10 callF process0 native) ∧
       (∃ out, EventEdge (x86LTSR objR10.text objR10.relocs dataAddr) abiR10Live runtimeR10Live
@@ -290,7 +290,7 @@ theorem premises_r10_live :
   obtain ⟨o1, e1, f1⟩ := returns_r10 (dataAddr := dataAddr)
   obtain ⟨o2, e2, f2⟩ := raises_r10 (dataAddr := dataAddr)
   obtain ⟨e3, p3, m3, f3⟩ := yields_r10 (dataAddr := dataAddr)
-  exact ⟨loadsImage_r10Live, fetchCommute_r10Live, callF_covered, r10_boots_live, ⟨o1, e1⟩,
+  exact ⟨loadsImage_r10Live, fetchApart_r10Live, callF_covered, r10_boots_live, ⟨o1, e1⟩,
     (gmiState_next _ _).1, ⟨o2, e2⟩, (gmiState_next _ _).1, e3, p3,
     ⟨(gmiState_next 0 (.raised badargExc)).2, m3⟩, f1, f2, f3⟩
 

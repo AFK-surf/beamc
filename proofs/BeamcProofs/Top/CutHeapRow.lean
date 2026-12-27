@@ -9,7 +9,7 @@ import BeamcProofs.Top.EntryLink
 # `composeCut_of`'s heap and guard premises at a CUT run (CUT-HEAP-BUMP, CUT-P-GUARD; P3)
 
 `heapAheadX86_cut` and `guardRunsX86_cut` have the shape of `composeCut_of`'s `hheap` and `hguard`
-(`Top/ComposeCut.lean`): from a CUT run, the loader clause and `FetchCommuteAtBoot`, at the processes the model
+(`Top/ComposeCut.lean`): from a CUT run, the loader clause and `FetchApartAtBoot`, at the processes the model
 boots, and nothing else.
 
 * `bootFacts_of_run`: the stage premises of `CutMachBoot.machBoot_wiring_cut`, from the run;
@@ -71,7 +71,7 @@ theorem bootFacts_of_run {prod : Production} {raw : List (Slice Std.U8)} {wit : 
   obtain ⟨hl, rfl⟩ := List.getElem?_eq_some_iff.mp hlf
   exact (hdr g hg hl).1
 
-/-- **The followed program of a CUT run** at every finished encoding, at the processes R-RT-FETCH-COMMUTE holds at. -/
+/-- **The followed program of a CUT run** at every finished encoding, at the processes R-RT-FETCH-APART holds at. -/
 theorem followed_of_run {prod : Production} {raw : List (Slice Std.U8)} {wit : witness.ProgramWitness}
     {st : Stages} {img obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
@@ -84,9 +84,9 @@ theorem followed_of_run {prod : Production} {raw : List (Slice Std.U8)} {wit : w
         0 < st.mach.functions.val.length →
         ∃ P row sigs, FollowedProg (instX86 st (Image.ofProgram final) out w steps bootRet literals
           (directBifKey obj) model.link.dataAddr) model.runtime lowered (certCut st.low (lowOf st))
-          (fun process => model.runtime.F0FetchCommute process.pid model.link.names) P row sigs ∧
+          (fun process => model.runtime.F0FetchApart process.pid model.link.names) P row sigs ∧
           ∀ s0 σ0, Boot P abiReal (certCut st.low (lowOf st)) s0 σ0 →
-            model.runtime.F0FetchCommute σ0.process.pid model.link.names →
+            model.runtime.F0FetchApart σ0.process.pid model.link.names →
             WalkAt (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
               model.link.dataAddr) model.runtime s0 := by
   have litSees := litSeesOfRun_of_cut run agrees env.linkData env.litLoaded
@@ -102,7 +102,7 @@ theorem heapAheadX86_cut {prod : Production} {raw : List (Slice Std.U8)} {wit : 
     {st : Stages} {img obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
-    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) (law : FetchCommuteAtBoot model) :
+    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) (law : FetchApartAtBoot model) :
     HeapAheadX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native := by
   have B := bootFacts_of_run run
   refine HeapAheadX86.mono (heapAheadX86_of_followed (fun final out w sites steps rets enc lowered built pos => ?_)
@@ -116,7 +116,7 @@ theorem guardRunsX86_cut {prod : Production} {raw : List (Slice Std.U8)} {wit : 
     {st : Stages} {img obj : Image} {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : ConstArea}
     (run : CertifiedRunCut prod raw .LinuxX86_64 wit st img)
-    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) (law : FetchCommuteAtBoot model) :
+    (env : LoadsImageX86 model funs bootRet literals) (agrees : DriverAgrees obj img) (law : FetchApartAtBoot model) :
     GuardRunsX86 obj model st bootRet literals fun process => ∃ call native, model.boot obj call process native := by
   have B := bootFacts_of_run run
   exact GuardRunsX86.mono (guardRunsX86_of_walk run (CutWalkX86.walkX86_of_followed (followed_of_run run env agrees)

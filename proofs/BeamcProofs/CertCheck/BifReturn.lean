@@ -8,7 +8,7 @@ import BeamcProofs.Sim.F0.Shared
 
 The machine made a builtin call at a paired barrier and it returned (`BifBack`, read off the row by
 `bifDirect_back` / `resolve_back`: the word in the result register is not the non-value, or not `0`). The source,
-some signal fetches behind (`Ahead`), makes the same request, so it gets the same answer (`Runtime.FetchLocal`):
+some messages behind (`Ahead`), makes the same request, so it gets the same answer (`Runtime.FetchApart`):
 
 * at a `CallBif` row it lands at the next row with the answer in the destination, which the machine's word
   represents (`callBif_both`: `SrcRet`, and `RetWord.pwVal_at`'s `row` for this value);
@@ -85,20 +85,20 @@ theorem resolve_back {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
   | returned v =>
     exact ⟨args, v, out.1, by simpa using (List.Forall₂.length_eq repr).symm, call, repr, step, out.2⟩
 
-/-- **The source gets the machine's answer**: the same request, from a world some fetches behind. -/
+/-- **The source gets the machine's answer**: the same request, from a world some messages behind. -/
 theorem BifBack.answer {arch : Arch} {prog : Prog} {runtime : Runtime World} {s s' : MachEv.State World}
     {tr : Trace} {w₁ : World} {argWord : Nat → BitVec 64} {ret : BitVec 64} {modAtom funAtom arity : Nat}
     {args vs : List FullVal} {v : FullVal}
     (b : BifBack arch prog runtime s s' tr w₁ argWord ret modAtom funAtom arity args v)
-    {admitted : Nat → Nat → Nat → Prop} (fl : runtime.FetchLocal admitted) (adm : admitted modAtom funAtom arity)
-    {σ : State World} {msgs : List (Bool × FullVal)} {pid : EntityId}
-    (behind : runtime.Fetches pid σ.process.world msgs none s.proc.world)
+    {admitted : Nat → Nat → Nat → Prop} {pid : EntityId} (fa : runtime.FetchApart pid admitted)
+    (adm : admitted modAtom funAtom arity) {σ : State World} {msgs : List (Bool × FullVal)}
+    (behind : runtime.Apart pid admitted σ.process.world msgs s.proc.world)
     (hmod : prog.modAtom s.func = σ.currentModule)
     (same : ArgsRepr (heapView arch prog s) ((List.range arity).map argWord) vs) :
     vs = args ∧ (runtime.bifStep σ.process.world σ.currentModule modAtom funAtom vs).1 = .returned v := by
   obtain rfl := argsRepr_functional b.repr same
   refine ⟨rfl, ?_⟩
-  have e := fl pid _ _ msgs (prog.modAtom s.func) modAtom funAtom args (by rw [b.len]; exact adm) behind
+  have e := fa.builtin (prog.modAtom s.func) modAtom funAtom args (by rw [b.len]; exact adm) behind
   rw [b.step] at e
   rw [← hmod]
   exact e.symm
@@ -326,7 +326,7 @@ theorem callBif_both {σ : State World} {σt σt' : MachEv.State World}
     (builtin : X.code.exports m.val fn.val vs.length = .builtin) {tr : Trace} {w₁ : World}
     {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {us : List FullVal} {v : FullVal}
     (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret m.val fn.val arity us v)
-    {admitted : Nat → Nat → Nat → Prop} (fl : X.runtime.FetchLocal admitted) (adm : admitted m.val fn.val arity)
+    (fa : X.runtime.FetchApart σt.proc.pid X.prog.f0Adm) (adm : X.prog.f0Adm m.val fn.val arity)
     (ahead : Ahead X.runtime X.arch X.prog σ σt) (hmod : X.prog.modAtom σt.func = X.m)
     (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
     ∃ tr' σ', FullSsa.step X.runtime X.code σ = .next tr' σ' ∧
@@ -336,7 +336,7 @@ theorem callBif_both {σ : State World} {σt σt' : MachEv.State World}
       eraseInternalEvents tr' = eraseInternalEvents tr ∧ σ'.stack = σ.stack ∧
       σ'.frame.handlers = σ.frame.handlers := by
   obtain ⟨-, pending, f, -⟩ := ahead
-  obtain ⟨heq, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
+  obtain ⟨heq, ans⟩ := back.answer fa adm f (hmod.trans md.symm) same
   obtain ⟨tr', σ', h1, h2, h3, h4, h5, h6⟩ := callBif_lands rows hb md pc safe hk reads notApply builtin
     (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
   have st := back.step
@@ -360,7 +360,7 @@ theorem tailBif_both {σ : State World} {σt σt' : MachEv.State World}
     (builtin : X.code.exports m.val fn.val vs.length = .builtin) {tr : Trace} {w₁ : World}
     {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {us : List FullVal} {v : FullVal}
     (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret m.val fn.val arity us v)
-    {admitted : Nat → Nat → Nat → Prop} (fl : X.runtime.FetchLocal admitted) (adm : admitted m.val fn.val arity)
+    (fa : X.runtime.FetchApart σt.proc.pid X.prog.f0Adm) (adm : X.prog.f0Adm m.val fn.val arity)
     (ahead : Ahead X.runtime X.arch X.prog σ σt) (hmod : X.prog.modAtom σt.func = X.m)
     (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
     ∃ pr, (∃ v, SrcGone X σ v ∧ BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ ∧
@@ -371,7 +371,7 @@ theorem tailBif_both {σ : State World} {σt σt' : MachEv.State World}
         (σ.stack = [] ∧ ∃ evs v, FullSsa.step X.runtime X.code σ = .done (evs ++ [.evReturn v]) (.returned v) ∧
           eraseInternalEvents evs = eraseInternalEvents tr)) := by
   obtain ⟨-, pending, f, -⟩ := ahead
-  obtain ⟨heq, ans⟩ := back.answer fl adm f (hmod.trans md.symm) same
+  obtain ⟨heq, ans⟩ := back.answer fa adm f (hmod.trans md.symm) same
   obtain ⟨h1, pr, h2, h3⟩ := tailBif_leaves rows hb md pc safe hbif reads notApply builtin
     (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
   have st := back.step

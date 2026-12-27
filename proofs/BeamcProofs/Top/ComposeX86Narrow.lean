@@ -94,7 +94,7 @@ def HopFrom (i : MachEvInst) (guard : MachEv.State World → Prop) (runtime : Ru
 
 /-- The selection hop read at the boot split points of the processes `Pr`. The composition needs only the
 processes the model boots (`backendSim_of_hops`): a law of the runtime stated at the calling process's pid
-(R-RT-FETCH-COMMUTE) is a premise at these, not at every pid. The CUT build takes it there; the certified
+(R-RT-FETCH-APART) is a premise at these, not at every pid. The CUT build takes it there; the certified
 build proves it for all (`MachSimAtBoot`). -/
 def MachSimAtBootOf (i : MachEvInst) (guard : MachEv.State World → Prop) (st : Stages)
     (runtime : Runtime World) (lowered : FullSsa.Program) (Pr : Process World → Prop) : Prop :=
