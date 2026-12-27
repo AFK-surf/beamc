@@ -1099,8 +1099,11 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
                       by_cases hlast : idx = psR'.next_pair.val
                       · subst hlast
                         exact ⟨_, bar', hq', by rw [eb', ← e0']; exact hb', rfl⟩
-                      · have hidx3 : idx < ps3'.next_pair.val := hidx
-                        obtain ⟨q, b, hq, hb, hqb, -⟩ := hpR'.2 idx (by omega)
+                      · have hltR : idx < psR'.next_pair.val := by
+                          have hlt1 : idx < ps3'.next_pair.val := hidx
+                          have hc1 : ps3'.next_pair.val = psR'.next_pair.val + 1 := c1'
+                          omega
+                        obtain ⟨q, b, hq, hb, hqb, -⟩ := hpR'.2 idx hltR
                         exact ⟨q, b, hq, by rw [eb']; exact hb, hqb⟩
               | Raise cR rR =>
                 obtain ⟨arP, psP, wP, outP, biP, gP⟩ := xPrev
