@@ -1018,10 +1018,7 @@ private theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci :
       have := fF.2.1; omega
     have nova : a.overflow = false := fF.1.2.2.1
     obtain ⟨_, _, _, _, -, hk'⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow hkey ia'
-    obtain rfl : a = a3 := by
-      cases hbind with
-      | results _ _ e => exact e
-      | send h => rcases hk' with ⟨h', -⟩ | ⟨h', -⟩ <;> rw [h'] at h <;> cases h
+    obtain rfl : a = a3 := hbind.arena
     have Fe : BeamcProofs.RouteB.Checker.ArenaFrame.Fr a3p a :=
       BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc
     have Fc : BeamcProofs.RouteB.Checker.ArenaFrame.Fr a2 a :=
@@ -1041,23 +1038,21 @@ private theorem arith_resTy {World : Type} {X : CutCtx World} {c : Nat} {pi ci :
       rw [hbz] at hb1; cases hb1; exact e
     have one : BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [d] := by
       rw [hie]; cases BeamcProofs.CertCheck.ArithStep.arithOp key.1 <;> rfl
-    cases hbind with
-    | send h => rcases hk' with ⟨h', -⟩ | ⟨h', -⟩ <;> rw [h'] at h <;> cases h
-    | results _ _ _ dst1 =>
-      have hd0' : s3.defs.val.map (·.1) = [d] := hd0.trans one
-      have l1 : 1 = rr.val.length := by
-        have h := congrArg List.length hd0'
-        rw [List.length_map] at h
-        exact h.symm.trans hlen
-      obtain ⟨x, ex⟩ := List.length_eq_one_iff.mp l1.symm
-      rw [hres1] at ex
-      rw [ex] at hrRes
-      obtain rfl := List.mem_singleton.mp hrRes
-      have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd
-        (dst1 0 d r (by rw [hd0']; rfl) (by rw [hres1, ex]; rfl))
-      rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at h
-      cases h
-      exact t1
+    have dst1 := hbind.leaf
+    have hd0' : s3.defs.val.map (·.1) = [d] := hd0.trans one
+    have l1 : 1 = rr.val.length := by
+      have h := congrArg List.length hd0'
+      rw [List.length_map] at h
+      exact h.symm.trans hlen
+    obtain ⟨x, ex⟩ := List.length_eq_one_iff.mp l1.symm
+    rw [hres1] at ex
+    rw [ex] at hrRes
+    obtain rfl := List.mem_singleton.mp hrRes
+    have h := BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc nova bd
+      (dst1 0 d r (by rw [hd0']; rfl) (by rw [hres1, ex]; rfl))
+    rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? preA hu] at h
+    cases h
+    exact t1
 
 /-! ## The main theorem -/
 
@@ -1627,8 +1622,8 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
             simp [certcheck_mach.sp_args, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
         have hstp : (P.X g).segs.val[ci'.val].steps.val[step.val]? = some a := by rw [estp]; exact ha'
         have hT1 : TgtAt (P.X g) pi ci' ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-          obtain ⟨a1, b1, c1, w1, ar3', st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, w⟩ := ht'
-          exact ⟨a1, b1, c1, w1, ar3', st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5,
+          obtain ⟨a1, b1, c1, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := ht'
+          exact ⟨a1, b1, c1, w1, ar3', st0, stM, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6,
             .event (.iter w hi') hte'⟩
         have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
           rw [← hk0]
@@ -1762,9 +1757,16 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
                 (tgt_event_grow (barGrows CutStepGlue.gcGrows) hte').1
                 (BeamcProofs.RouteB.Checker.EmptyWire.leaves_at hA ct hlT hT1 rfl)
               have sin : BeamcProofs.CertCheck.RegsIn.SIn (BeamcProofs.CertCheck.BarNcKeepRun.InRoles (P.X g).abi) st := by
-                obtain ⟨_, _, _, w1, ar3', st0, env, rd, ar4, br', bf, trs, al, hsr, _, _, _, _, w⟩ := id ht'
+                obtain ⟨_, _, _, w1, ar3', st0, stM, env, rd, ar4, br', bf, trs, al, hsr, _, _, _, hsm, _, w⟩ := id ht'
                 exact BeamcProofs.CertCheck.RegsIn.regsIn_run _ R0 (w.iter hi') (.inr fun _ h => by cases h)
-                  (B.writes ci' hsg) hL (B.start hsr)
+                  (B.writes ci' hsg) hL (by
+                    have hfr := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+                    have hs0 := B.start hsr
+                    refine ⟨?_, ?_⟩
+                    · intro r' y' hr'
+                      exact hs0.1 r' y' (by rw [show st0.regs = stM.regs from (congrArg (·.regs) hfr).symm]; exact hr')
+                    · rw [show stM.heap_reg = st0.heap_reg from congrArg (·.heap_reg) hfr]
+                      exact hs0.2)
               refine BeamcProofs.CertCheck.BarNcKeep.keepW_callClobbers (p := cl.pB) hri
                 (by rw [(I'.lp _ _ hc').2.ri]; exact B.regs) hroles (BeamcProofs.Ssa.deref_val _)
                 (fun r' y' h => sin.1 r' y' h) hcc (fun w hw => ⟨w, hw, rfl⟩) ?_ r.val x hrx
@@ -2012,8 +2014,9 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
         rcases pcs with _ | ⟨_, _⟩
         · simp at hpcs0
         · exact Nat.succ_pos _
-      refine .raised e hval (fun σ1 hlast => ?_) (fun σ1 hlast pk nh1 => ?_)
-      · refine ⟨⟨sym, n0, by show opOf P (movePc (R.T.st k.1) cl.pos.val) = _; simp [opOf, MachEv.Prog.opAt, F.table.code, movePc, fk]; exact cl.atOp.trans (congrArg some hcop), hsym⟩,
+      refine .raised e hval (fun σ1 hlast => ?_) (fun σ1 hlast pk nh1 nc => ?_)
+      · refine ⟨⟨sym, n0, by show opOf P (movePc (R.T.st k.1) cl.pos.val) = _; simp [opOf, MachEv.Prog.opAt, F.table.code, movePc, fk]; exact cl.atOp.trans (congrArg some hcop),
+            hsym.imp_right .inl⟩,
           ⟨.rt sym, by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hcal,
             by rcases hsym with rfl | rfl <;> simp [CutWhole.ResolverCallee], next, ?_⟩,
           ⟨(P.W g).mf.ops.val, pcs, U g _ _ hcode hpos hlen, by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact hcode,
@@ -2034,17 +2037,16 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           | true => exact .inl ((cs.run.depth.next _ _ _ hopP (by unfold BeamcProofs.Top.DepthKeeping; simp)).trans hd)
           | false => exact .inr (hfs_zero_and_ent.1 hd)
         have htn : e.stacktrace = .nil := by
-          unfold arithRes BeamcProofs.Spec.PureBif.arithClass at hval
+          unfold BeamcProofs.Spec.PureBif.arithClass at hval
           split at hval
           · split at hval <;> cases hval; rfl
           · cases hval
           · cases hval; rfl
-        have hrf : BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 := by
-          refine ⟨?_, nh1.1.1⟩
-          rw [BeamcProofs.RouteB.Checker.BifRaise.ends_noHandlers hlast nh1]
-          simp [BeamcProofs.Top.tprepend_nil]
+        have hrf : BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 :=
+          ⟨by show BeamcProofs.Top.resumeStep (FullSsa.step P.runtime P.code) σ1 = _
+              simp [BeamcProofs.Top.resumeStep, hlast], nh1.1⟩
         exact RtOutRun.unwStacked_here S x86 cs hereE hup hrf htn
-          (stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk (nh1.1.2))
+          (stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk nc)
           hfs_zero_and_ent.2
           (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend)
 
@@ -2295,10 +2297,7 @@ theorem rtPre_arith {P : WProg World} {s0 : MachEv.State World} {σ0 : State Wor
       have := fF.2.1; omega
     have nova : a.overflow = false := fF.1.2.2.1
     obtain ⟨_, _, _, _, -, hk'⟩ := BeamcProofs.CertCheck.ArithStep.key_arithRow hkey ia'
-    obtain rfl : a = a3 := by
-      cases hbind with
-      | results _ _ e => exact e
-      | send h => rcases hk' with ⟨h', -⟩ | ⟨h', -⟩ <;> rw [h'] at h <;> cases h
+    obtain rfl : a = a3 := hbind.arena
     have Fe : BeamcProofs.RouteB.Checker.ArenaFrame.Fr a3p a :=
       BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc
     have Fc : BeamcProofs.RouteB.Checker.ArenaFrame.Fr a2 a :=
