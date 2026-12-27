@@ -74,6 +74,9 @@ structure CallBack (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads)
     sb.instrs.val[k]? = some ins → σ1.frame.point.pc = blockPc X.f X.base b + k →
     (∃ a b c e, ins = .Send a b c e) ∨ (∃ d m fn xs t, ins = .CallBif d m fn xs t) →
     ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q ≠ BeamcProofs.Sim.MachEv.theNonValue
+  not_mapGet : ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ds pa t,
+    X.f.blocks.val[b]? = some sb → sb.instrs.val[k]? = some (.Prim ds .MapGetElements pa (some t)) →
+    σ1.frame.point.pc = blockPc X.f X.base b + k → False
   tail : ∀ (b : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock), X.f.blocks.val[b]? = some sb →
     BeamcProofs.SsaSym.Ext.LeftTerm sb.term → σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length →
     BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
@@ -245,12 +248,16 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   · -- a raised row
     intro arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ2 tr2 Es h1 h2 hrais hn run2 at2
     obtain ⟨ins, key, hins, hkey⟩ := raisedAt_row h2 hrais
-    obtain ⟨d, m, fn, xs, t, hcb⟩ := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
+    obtain ⟨d, m, fn, xs, t, hcb⟩ := (raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais).resolve_right
+      fun ⟨ds, pa, t, hpr⟩ => by
+        obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hpr hkey rfl)
+        exact B.not_mapGet b' _ sb ds pa t h2.hsb hpr at2.pc
     have hna : BeamcProofs.SsaSym.Ext.addSub ins = false := by
       obtain rfl := Option.some.inj (hins.symm.trans hcb)
       rfl
     obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey hna)
     refine off hA ht hpc hsg hi hte _ (fun bar r hbar hr => ?_) arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 hrais hn
+      (fun ds pa t hpr => by rw [hcb] at hpr; cases hpr)
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1))
       (notPend_res r (by rw [hr]; simp)) (one _ hbar r hr)
@@ -270,7 +277,8 @@ theorem callBack_row {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck
     (term : X.f.val_types.val[dst.val]? = some .Term) {ret : BitVec 64}
     (held : ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret)
     (land : SrcRet X.runtime X.code X.entry ins σ1 σ')
-    (repr : ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr hv' .Term ret v) :
+    (repr : ∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr hv' .Term ret v)
+    (notMapGet : ∀ ds pa t, ins ≠ .Prim ds .MapGetElements pa (some t) := by intro _ _ _ e; cases e) :
     CallBack X A hv' R' st2 res σ1 σ' := by
   have hlt := (List.getElem?_eq_some_iff.mp hk).1
   refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_,
@@ -279,6 +287,10 @@ theorem callBack_row {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck
       rw [held r hr q hq] at hnv
       rw [hnv] at h2
       exact BeamcProofs.Sim.FullRepr.not_theNonValue h2,
+    fun b' k' sb' ds pa t hb' hins pc' => by
+      obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
+      exact notMapGet ds pa t (Option.some.inj (hk.symm.trans hins)),
     fun b' sb' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
@@ -299,6 +311,13 @@ theorem callBack_exc {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck
     CallBack X A hv' R' st2 res σ1 σ' := by
   have hlt := (List.getElem?_eq_some_iff.mp hk).1
   refine ⟨fun b' k' sb' ins' key hb' hins _ pc' => ?_, fun b' k' sb' ins' hb' hins pc' ho => ?_,
+    fun b' k' sb' ds pa t hb' hins pc' => by
+      obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
+      obtain rfl := Option.some.inj (hk.symm.trans hins)
+      obtain ⟨_, L, -⟩ := back
+      obtain ⟨_, _, _, e⟩ := L.exc
+      cases e,
     fun b' sb' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
@@ -339,6 +358,10 @@ theorem callBack_tailBif {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certc
     CallBack X A hv' R' st2 res σ1 σ1 := by
   refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_,
     fun b' k' sb' ins hb' hins pc' => by
+      have hlt := (List.getElem?_eq_some_iff.mp hins).1
+      obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')
+      omega,
+    fun b' k' sb' ds pa t hb' hins pc' => by
       have hlt := (List.getElem?_eq_some_iff.mp hins).1
       obtain ⟨rfl, h⟩ := pos_uniq hb hb' (Nat.le_refl _) (Nat.le_of_lt hlt) (pc.symm.trans pc')
       omega,

@@ -132,6 +132,11 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
       obtain rfl := Option.some.inj (hk.symm.trans hins)
       rcases ho with ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h),
+    (fun b' k' sb' ds pa t hb' hins pc' => by
+      obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
+        (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
+      have := Option.some.inj (hk.symm.trans hins)
+      cases this),
     fun b' sb' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')

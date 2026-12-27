@@ -143,8 +143,12 @@ theorem srcOff_of_exc (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
         rw [← hx] at this
         simp only at this
         omega
-  refine ⟨A', B, stp, lit, r, nv, ep, ic, tk, wr, arF, by rw [hl, hl'], fun x hx hh => ?_, epv, pre, hc, hic, hnv,
-    hw, hne⟩
+  refine ⟨A', B, stp, lit, r, nv, ep, ic, tk, abi.TERM_THE_NON_VALUE, wr, arF, by rw [hl, hl'],
+    fun x hx hh => ?_, epv, pre, hc, hic, hnv, hw, by
+      have heq : BitVec.ofNat 64 abi.TERM_THE_NON_VALUE.val = BeamcProofs.Sim.MachEv.theNonValue := by
+        unfold abi.TERM_THE_NON_VALUE BeamcProofs.Sim.MachEv.theNonValue
+        decide
+      rw [heq]; exact hne⟩
   exact hAn x (by rw [hA']; exact List.mem_append_right _ hx) (UScalar.eq_of_val_eq (hh.trans epv.symm))
 
 private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
@@ -152,7 +156,7 @@ private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
 /-- **`RaisedOff` holds**: the raised row's check claims a raise. -/
 theorem raisedOff (X : CutCtx World) : RaisedOff X := by
   intro pi ci ar0 w0 hA i y psT lits ht hpc hsg ar ar2 st st2 cur cur2 ps' step op imm args hi hte npin pin
-    arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 h hn
+    arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 h hn notPrim
   have hy := iter_running hi
   have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
     intro he
@@ -162,8 +166,11 @@ theorem raisedOff (X : CutCtx World) : RaisedOff X := by
     barrier_epochs reads0 BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows ht hy hs hpc hsg hi hte
   obtain ⟨-, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs
     (srcSync_row (b0 := 0) (hpc := hpc) (hpx := hpx) h1 h2) hnb0 (fun _ he => absurd he hne)
-  obtain ⟨t, a, ar', psr, w', ins, uses, argsv, ar1, arb, s3, ⟨z', hstep, rfl⟩, -, -, -, -, -, -, -, -, -,
-    ⟨-, -, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, -⟩, -⟩ := raisedAt_exc h2 h
+  obtain ⟨t, a, ar', psr, w', ins, uses, argsv, ar1, arb, s3, ⟨z', hstep, rfl⟩, -, hins, -, -, -, -, -, -, -, tk,
+    -⟩ := raisedAt_exc h2 h
+  rcases tk with ⟨-, -, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, -, hex, -⟩ | ⟨⟨ds, pa, rfl⟩, -⟩
+  swap
+  · exact absurd hins (notPrim ds pa t)
   obtain ⟨nb1, held⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hp
   obtain ⟨bar, hbar, hrr, -, -⟩ := pair_barrier_shape hp
   have logP : Log ps1 = Log z.2.1 := congrArg (·.1.1) held

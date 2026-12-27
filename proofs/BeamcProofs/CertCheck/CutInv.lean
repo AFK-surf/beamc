@@ -495,12 +495,12 @@ def SrcOff (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.s
     (psT : certcheck_mach.path_check.P) (ep : Nat) (npin : Nat → Option (BitVec 64)) : Prop :=
   ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
     ∃ (A B : List (Std.U32 × Std.U32 × Bool × Std.U32)) (stp c r nv e : Std.U32) (i : Std.U8) (tk : Bool)
-      (w : BitVec 64) (arF : BeamcCore.Opt.ssa_sym.sym.Arena),
+      (sent : Std.U64) (w : BitVec 64) (arF : BeamcCore.Opt.ssa_sym.sym.Arena),
       psS0.lit_at.val = psT.lit_at.val ++ (A ++ (stp, c, tk, e) :: B) ∧ (∀ x ∈ A, x.2.2.2.val ≠ ep) ∧
       e.val = ep ∧ arS0.nodes.val <+: arF.nodes.val ∧ arF.nodes.val[c.val]? = some (.SetCC i r nv) ∧
       ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq = ok i ∧
-      arF.nodes.val[nv.val]? = some (.Imm abi.TERM_THE_NON_VALUE) ∧ npin r.val = some w ∧
-      tk ≠ decide (w = BeamcProofs.Sim.MachEv.theNonValue)
+      arF.nodes.val[nv.val]? = some (.Imm sent) ∧ npin r.val = some w ∧
+      tk ≠ decide (w = BitVec.ofNat 64 sent.val)
 
 /-- `SrcOff` for pins that keep the old ones. -/
 theorem SrcOff.mono_pin {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
@@ -508,8 +508,8 @@ theorem SrcOff.mono_pin {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.
     (h : SrcOff X pi ci ar0 w0 psT ep npin) (le : ∀ x w, npin x = some w → npin' x = some w) :
     SrcOff X pi ci ar0 w0 psT ep npin' := by
   intro arS0 psS0 wS0 hs
-  obtain ⟨A, B, stp, c, r, nv, e, i, tk, w, arF, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h arS0 psS0 wS0 hs
-  exact ⟨A, B, stp, c, r, nv, e, i, tk, w, arF, h1, h2, h3, h4, h5, h6, h7, le _ _ h8, h9⟩
+  obtain ⟨A, B, stp, c, r, nv, e, i, tk, sent, w, arF, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h arS0 psS0 wS0 hs
+  exact ⟨A, B, stp, c, r, nv, e, i, tk, sent, w, arF, h1, h2, h3, h4, h5, h6, h7, le _ _ h8, h9⟩
 
 /-- `SrcPart` for a weaker reading of the left result's word. -/
 theorem SrcPart.mono_rv {X : CutCtx World} {c : Nat} {σs : State World} {pi ci : Std.Usize}

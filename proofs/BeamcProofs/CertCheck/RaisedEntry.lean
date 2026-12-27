@@ -527,10 +527,14 @@ theorem raised_entry (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCt
     (h : RaisedAt X.f X.cert.paths.val[pi.val] sb bu fr z)
     (hn : z.2.1.next_pair.val = psT.bars.val.length) :
     ∃ e ∈ psT.bar_res.val, e.1 = step := by
-  obtain ⟨d, m, fn, xs, t, hins⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 h
-  obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins', -, -, -, -, -, -, -,
-    ⟨-, -, -, key, _, _, _, _, _, hkey, hpb, -⟩, -⟩ := raisedAt_exc h2 h
-  obtain rfl := Option.some.inj (hins.symm.trans hins')
+  obtain ⟨_, _, _, _, _, ins, _, _, _, _, _, -, -, hins, -, -, -, -, -, -, -, tk, -⟩ := raisedAt_exc h2 h
+  have ⟨key, hkey, hpb⟩ : ∃ key,
+      certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
+      ∃ r ar3 ps1 w1, certcheck_mach.path_check.pair_barrier _ X.f X.cert.paths.val[pi.val] z.2.1 key _ =
+        ok (some r, ar3, ps1, w1) := by
+    rcases tk with ⟨-, -, -, key, r, ar3, ps1, w1, -, hkey, hpb, -⟩ |
+      ⟨-, -, -, key, r, ar3, ps1, w1, -, hkey, hpb, -⟩ <;>
+      exact ⟨key, hkey, r, ar3, ps1, w1, hpb⟩
   obtain ⟨z', t', a', hstep, hl, -⟩ := id h
   obtain ⟨-, -, -, -, -, frv⟩ := raisedAt_step hstep hl
   exact bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb (fun _ => Nat.le_of_eq frv.symm) hn

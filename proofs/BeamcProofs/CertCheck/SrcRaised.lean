@@ -470,17 +470,24 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have er := Result.ok_injective hrow2
   simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er
   obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
-  obtain ⟨-, -, hx, key, rr, ar3, ps1, w1, ps2, hkey, hp, nov3, -, hnm, hex, hcl⟩ := id tk
-  obtain ⟨_, _, _, _, _, hcbR⟩ := raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais
   have hnas : BeamcProofs.SsaSym.Ext.addSub ins = false := by
-    obtain rfl := Option.some.inj (hins.symm.trans hcbR)
-    rfl
-  obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey hnas)
+    rcases raised_callBif (hpc := hpc) (hpx := hpx) hA hs h1 h2 hrais with
+      ⟨_, _, _, _, _, hcbR⟩ | ⟨_, _, _, hcbR⟩ <;>
+    · obtain rfl := Option.some.inj (hins.symm.trans hcbR)
+      rfl
+  have hkey0 : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
+    rcases tk with ⟨-, -, -, key, -, -, -, -, -, hkey, -⟩ | ⟨-, -, -, key, -, -, -, -, -, hkey, -⟩ <;>
+      exact ⟨key, hkey⟩
+  obtain ⟨key0, hkey0⟩ := hkey0
+  obtain ⟨rfl, -⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey0 hnas)
   obtain ⟨hse, hke⟩ := pos_uniq hb1 h2.hsb (Nat.le_of_lt lt1)
     (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hpc1.symm.trans at1.pc)
   have hins' := hins
   rw [hse, hke, hi1] at hins'
   obtain rfl := Option.some.inj hins'
+  rcases tk with ⟨-, -, hx, key, rr, ar3, ps1, w1, ps2, hkey, hp, nov3, -, hnm, hex, hcl⟩ | ⟨⟨_, _, hpr⟩, -⟩
+  swap
+  · cases hpr
   have htt : t = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hx)
   rw [htt] at htb
   -- where the walk is: at the edge's block, or past the last one

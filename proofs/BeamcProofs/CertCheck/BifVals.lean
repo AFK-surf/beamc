@@ -766,84 +766,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     · exfalso
       obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
       rw [hbz] at hb1; cases hb1
-      have ⟨hkop, hkimm⟩ : key.1 = 7#u32 ∧ key.2.1.val[0]? = some 11#u64 := by
-        subst eins; unfold certcheck_mach.path_check.barrier_key at hkey
-        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp hkey
-        dsimp only at h
-        split at h
-        · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-          split at h
-          · obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
-            cases o1 with
-            | none => exact absurd (Result.ok_injective h) (by simp)
-            | some imm1 =>
-              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-              have e := Option.some.inj (Result.ok_injective h)
-              rw [← e]
-              refine ⟨by simp [certcheck_mach.path_check.B_PRIM], ?_⟩
-              unfold certcheck_mach.path_check.prim_query_key at ho1
-              obtain ⟨⟨code, k1⟩, hk1, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
-              obtain ⟨o2, -, ho1⟩ := (bind_eq_ok _ _ _).mp ho1
-              cases o2 with
-              | none => simp at ho1
-              | some _ =>
-                have e3 := Option.some.inj (Result.ok_injective ho1)
-                subst e3
-                unfold encode.prim_key at hk1
-                obtain ⟨⟨c1, p1⟩, hser, hk1⟩ := (bind_eq_ok _ _ _).mp hk1
-                have hc1 : c1 = 11#u32 := by
-                  unfold encode.serialize_prim at hser
-                  simp only [Result.ok.injEq, Prod.mk.injEq] at hser
-                  exact hser.1.symm
-                subst hc1
-                obtain ⟨i1, hi1, hk1⟩ := (bind_eq_ok _ _ _).mp hk1
-                obtain ⟨k0, hk0, hk1⟩ := (bind_eq_ok _ _ _).mp hk1
-                obtain ⟨k2, hlp, hk1⟩ := (bind_eq_ok _ _ _).mp hk1
-                obtain ⟨_, e2⟩ := Prod.mk.inj (Result.ok_injective hk1)
-                subst e2
-                have hi1' : i1 = 11#u64 := by
-                  have h' : UScalar.cast .U64 11#u32 = i1 := Result.ok_injective hi1
-                  rw [← h']
-                  apply UScalar.eq_of_val_eq
-                  rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
-                  rfl
-                subst hi1'
-                have hk0' : k0.val = [11#u64] := by
-                  simpa using BeamcProofs.CertCheck.SubstMemo.vec_push_ok hk0
-                have hpre : k0.val <+: k2.val := by
-                  unfold encode.prim_key_loop at hlp
-                  exact BeamcProofs.Opt.Escape.loop_success _ (fun s => k0.val <+: s.1.val)
-                    (fun r => k0.val <+: r.val)
-                    (fun ⟨a, idx⟩ ⟨a', idx'⟩ hp hb => by
-                      unfold encode.prim_key_loop.body at hb
-                      by_cases hlt : idx < p1.len
-                      · simp only [hlt, ite_true] at hb
-                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        obtain ⟨a1, ha1, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        cases Result.ok_injective hb
-                        have := BeamcProofs.CertCheck.SubstMemo.vec_push_ok ha1
-                        exact hp.trans (by rw [this]; exact List.prefix_append _ _)
-                      · simp only [hlt, ite_false] at hb
-                        cases Result.ok_injective hb)
-                    (fun ⟨a, idx⟩ r hp hb => by
-                      unfold encode.prim_key_loop.body at hb
-                      by_cases hlt : idx < p1.len
-                      · simp only [hlt, ite_true] at hb
-                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
-                        cases Result.ok_injective hb
-                      · simp only [hlt, ite_false] at hb
-                        cases Result.ok_injective hb
-                        exact hp)
-                    (k0, 0#usize) k2 (List.prefix_refl _) hlp
-                have h0 : k0.val[0]? = some 11#u64 := by simp [hk0']
-                exact BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre h0
-          · exact absurd (Result.ok_injective h) (by simp)
-        · exact absurd (Result.ok_injective h) (by simp)
+      have ⟨hkop, hkimm⟩ := mapGet_barrier_key (eins ▸ hkey)
       exact notMap (hbop.trans (by unfold certcheck_mach.path_check.B_PRIM; exact hkop)) (by rw [hbimm]; exact hkimm)
     rw [hbu, hsb] at hbk
     cases hbk
@@ -1074,17 +997,23 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           (SameArgs.tailBif_types wf h2.hsb hterm) reads⟩)⟩
   · -- a `CallBif` that the path says raised
     have entry := raised_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hrais hn
-    obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais
-    obtain ⟨z', t', a', hstep, hl, -⟩ := id hrais
-    obtain ⟨psr, st1', -, hrow, frn, frv⟩ := raisedAt_step hstep hl
     obtain ⟨t2, a2', ar2', ps2', w2', ins, uses, argsv, a1, a2, s3, -, hrow2, hins, huses, hsy, -, -, -, hsym, -, tk,
       hnil⟩ := raisedAt_exc h2 hrais
     rw [hrow] at hrow2
     have er := Result.ok_injective hrow2
     simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er
     obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
+    rcases tk with ⟨-, -, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ |
+        ⟨⟨ds0, pa0, rfl⟩, -, -, key, rr, a3, ps3, w3, ps4, hkey, hpb, -⟩
+    swap
+    · exfalso
+      obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
+      rw [hbz] at hb1; cases hb1
+      obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key hkey
+      exact notMap (hbop.trans hkop) (by rw [hbimm]; exact hkimm)
+    obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
+      fun ⟨ds1, pa1, t1, hpr⟩ => by rw [hins] at hpr; cases hpr
     obtain rfl := Option.some.inj (hins0.symm.trans hins)
-    obtain ⟨-, -, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ := id tk
     obtain rfl : t0 = t' := Option.some.inj ((callBif_sym_exit hsym).symm.trans hexit)
     obtain ⟨tne, tb, htb, hpar⟩ := hand hins
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
