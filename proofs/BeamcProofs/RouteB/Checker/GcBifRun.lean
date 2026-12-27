@@ -285,7 +285,7 @@ theorem bif_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : StayO
   obtain ⟨kc, hopk, hr1, last⟩ := bif_handed sT ((S.fn g hg).table.inv ci hs) hk (rtOp_of_stay st')
   have hcal := (callee_at S hg cl).1 _ _ hopk
   obtain ⟨i, tr, -, -, hin, hsi, -, sat, -⟩ := row_run S r hg hop he run tpc sT.call hcal
-    (by rintro (h | h) <;> cases h)
+    (by rintro (h | h | h) <;> cases h)
   exact ⟨kc, i, tr, hopk, hr1, last, hcal, hin, hsi, sat⟩
 
 include S r hg hop hs hb sT x86 hk in
@@ -313,7 +313,7 @@ theorem pc_bif (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : StayOp
     exact tgtPc_row (τ := EmptyWire.trajOf R) r.frames r.pc S.thunk F.table S.shared
       (cutLabels_of (S.facts g hg) F.entry) hg hlt hin hB nB run hs tpc sT (F.fwd ci hs)
       (by rw [ri, eA]; exact F.ri.1) (by rw [ri, eA]; exact F.ri.2) hr1 hcal
-      (by rintro (h | h) <;> cases h) next
+      (by rintro (h | h | h) <;> cases h) next
   · unfold MachEv.RowSat at sat
     exact sat.2.2.2.2.2.2.2.2.1
   · unfold MachEv.RowSat at sat
