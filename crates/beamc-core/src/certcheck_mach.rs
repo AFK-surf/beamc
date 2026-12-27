@@ -5405,7 +5405,7 @@ mod path_check {
         }
         if let SsaInstr::Prim { dsts, op, args, fail: None } = ins {
             // An admitted primitive with no failure edge (`B_PRIM`): it defines its row's results.
-            if prim_defs_ok(dsts, op, args) && map_prim_args_ok(f, op, args) {
+            if prim_defs_ok(dsts, op, args) && map_prim_args_ok(f, dsts, op, args) {
                 return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: None };
             }
         }
@@ -5413,7 +5413,7 @@ mod path_check {
             // Branch-only map read (`MapGetElements`): defines `dsts` on success, branches to `h` on miss.
             if matches!(op, crate::ssa::PrimOp::MapGetElements)
                 && prim_defs_ok(dsts, op, args)
-                && map_prim_args_ok(f, op, args)
+                && map_prim_args_ok(f, dsts, op, args)
             {
                 return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: Some(*h) };
             }
@@ -5439,8 +5439,13 @@ mod path_check {
         out
     }
 
-    /// Are all operands of a map primitive typed `ValType::Term`?
-    fn map_prim_args_ok(f: &SsaFunction, op: &crate::ssa::PrimOp, args: &[ValId]) -> bool {
+    /// Are all operands of a map primitive typed `ValType::Term` (and `HasMapFields`'s destination `Bool`)?
+    fn map_prim_args_ok(
+        f: &SsaFunction,
+        dsts: &[ValId],
+        op: &crate::ssa::PrimOp,
+        args: &[ValId],
+    ) -> bool {
         let is_map = matches!(
             op,
             crate::ssa::PrimOp::HasMapFields
@@ -5455,6 +5460,15 @@ mod path_check {
                 let idx = args[i].0 as usize;
                 ok = idx < f.val_types.len() && f.val_types[idx] == crate::ssa::ValType::Term;
                 i += 1;
+            }
+            if ok && matches!(op, crate::ssa::PrimOp::HasMapFields) {
+                if dsts.len() == 1 {
+                    let didx = dsts[0].0 as usize;
+                    ok = didx < f.val_types.len()
+                        && f.val_types[didx] == crate::ssa::ValType::Bool;
+                } else {
+                    ok = false;
+                }
             }
         }
         ok
