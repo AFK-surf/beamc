@@ -47,6 +47,7 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {σs : State World}
     {rv : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val rv)
     -- the target's valuation before the step
@@ -164,6 +165,6 @@ theorem barrier_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {p
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rw [hbu, hsb] at hb
     cases hb
-    exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz (lk.op hsg hi))
+    exact at1.atRow hsb hins hkey (pair_notArith hpb hkey hbz na)
 
 end BeamcProofs.CertCheck.CutWalk

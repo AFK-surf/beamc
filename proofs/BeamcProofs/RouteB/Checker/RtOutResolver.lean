@@ -1122,7 +1122,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         obtain ⟨us, outcome, repr, call, step, -⟩ := hh
         exact effect_of_call pk h3 ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, call, repr, step⟩
           adm hmod same BL.atoms
-  exact .returned land _ (runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX adm ahX modX sameX hev fE
+  exact .returned land _ (runs_back R0 S hg hI H
+    (BeamcProofs.RouteB.Checker.CallResume.notArith_func hcop) run stop bifRow md safe naX buX backX flX adm ahX modX sameX hev fE
     after tgt) ent
 
 end Call

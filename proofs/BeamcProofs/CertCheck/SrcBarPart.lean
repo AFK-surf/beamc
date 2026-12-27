@@ -50,6 +50,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
     (no2 : ar2.overflow = false)
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets} {σs σ' : State World}
     {rv rv' : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val rv)
