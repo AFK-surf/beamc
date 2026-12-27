@@ -448,7 +448,11 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
       (∃ v, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term
         (BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p) v) ∨
       (BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p = MachEv.theNonValue ∧
-        ResNamed ar psT ps' step))
+        ResNamed ar psT ps' step) ∨
+      (∃ b : Bool, BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p = (if b then 1 else 0) ∧
+        ResNamed ar psT ps' step ∧
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+          ar.nodes.val[r.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? ≠ some .Term))
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
       ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term)

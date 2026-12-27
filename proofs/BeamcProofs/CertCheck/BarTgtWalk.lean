@@ -440,7 +440,10 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     (onlyR : OnlyPlaces (wArena ar) Ret stp.writes.val)
     (cxE : ∀ p, Ret p → p.word pin.ctx R' = wordAt X R' p)
     (retW : ∀ p, Ret p → (∃ v, LaneRepr (heapView X.arch X.prog σt') .Term (wordAt X R' p) v) ∨
-      (wordAt X R' p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step))
+      (wordAt X R' p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step) ∨
+      (∃ b : Bool, wordAt X R' p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? ≠ some .Term))
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term)
@@ -677,7 +680,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           rw [← hm2]
           exact resTy _ hbar y hm m hm1
         have bat := BeamcProofs.CertCheck.RetWord.barAt_of hpc hsg ht hi hte fa2 uq2 ba pf pf2 hp hvx hrx
-        rcases retW p hq with ⟨x, hx⟩ | ⟨hnv, -⟩
+        rcases retW p hq with ⟨x, hx⟩ | ⟨hnv, -⟩ | ⟨_, _, -, hne⟩
         · have rep : LaneRepr (H (i + 1)) .Term (wordAt X (RR ar0 w0 (i + 1)) p) x := by
             rw [hH, hRR]
             exact hx
@@ -711,6 +714,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             rfl
           · rw [hnv]
             rfl
+        · obtain ⟨m, hm1, hm2⟩ := hvx
+          rw [← hm2] at hty
+          exact absurd hty (hne _ hbar y hm m hm1)
       · obtain ⟨lo, hi1⟩ := hnew fa1.2.2.1
         obtain ⟨n, hn⟩ := l1.2.2.1 fa1.2.2.1 _ _ lo (List.getElem?_eq_getElem hi1)
         have h1 : ar1.nodes.val[y.val]? = some (.Fresh n) := by rw [List.getElem?_eq_getElem hi1, hn]
@@ -752,8 +758,13 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           · exact (List.getElem?_eq_some_iff.mp hj).1
         have hge := tnew e.2 ht hf
         omega
-      obtain ⟨x, hx⟩ := (retW (.reg (Classical.choose hr)) (retF (.reg (Classical.choose hr)) e.2 ht hf (Classical.choose_spec hr))).resolve_right fun hn =>
-        noFresh hn.2 e.2 ht hf
+      obtain ⟨x, hx⟩ : ∃ x, BeamcProofs.Sim.LaneRepr (heapView X.arch X.prog σt') .Term
+          (wordAt X R' (.reg (Classical.choose hr))) x := by
+        rcases retW (.reg (Classical.choose hr))
+            (retF (.reg (Classical.choose hr)) e.2 ht hf (Classical.choose_spec hr)) with h | hn | ⟨_, _, hn, -⟩
+        · exact h
+        · exact absurd hf (noFresh hn.2 e.2 ht)
+        · exact absurd hf (noFresh hn e.2 ht)
       exact ⟨_, x, by unfold barPin; rw [if_neg np, dif_pos hr]; rfl, hx,
         (nf.fresh (tnew _ ht hf) x).keep (BeamcProofs.CertCheck.TagsWalk.tgt_event_facts R hte)⟩
     have known : ∀ E, CutEnvV X eC pin ma Zn npin y psT E →
