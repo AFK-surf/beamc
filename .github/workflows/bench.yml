@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [base, both, eqonly]
+        mode: [adm, direct, adm+eqonly+direct]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
