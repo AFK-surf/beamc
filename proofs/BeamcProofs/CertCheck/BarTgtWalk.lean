@@ -192,7 +192,7 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
 
 /-- `CPrem` at the event's own parts is `CPrem`. -/
 theorem cPrem_of_parts {K : Nat → Prop} {R R' : Reads} {Zn Zn' : Zones} {hv hv' : BeamcProofs.Sim.HeapView}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    {ma : BeamcProofs.SsaSym.W.Openings} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {pin fz : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {ar : Arena} {seg : opt_verify.seg.Segment}
     {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor} {step : U32}
     {ar2 : Arena} {st2 : certcheck_mach.MState} {cur2 : certcheck_mach.Cursor} {P P' : WEnv → Prop}
@@ -312,7 +312,7 @@ set_option maxHeartbeats 3000000 in
 /-- **`BarSite` at a collecting barrier**, from the machine's half (`M`) and what the walk knows at the boundary's base
 `(arB, stB)`. -/
 theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryPin}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {Zn Zn' : Zones} {npin npin' pinF : Nat → Option (BitVec 64)}
+    {ma : BeamcProofs.SsaSym.W.Openings} {Zn Zn' : Zones} {npin npin' pinF : Nat → Option (BitVec 64)}
     {y : WState} {psT ps' : certcheck_mach.path_check.P} {σt σt' : BeamcProofs.Sim.MachEv.State World} {R R' : Reads}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {lits : certcheck_word.Lits}
     {s : opt_verify.seg.Segment} {ar ar1 ar2 : Arena} {st st2 : certcheck_mach.MState}
@@ -335,7 +335,7 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
     (valsVal : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     (resHeld : ∀ t ∈ res.val, ∃ e ∈ st2.regs.val, e.2 = t) (hep : y.2.1.epoch = st.epoch)
     (preY : y.1.nodes.val <+: ar.nodes.val) (al : AliveIn y.1 psT y.2.1.epoch)
-    (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma st2.epoch.val = some σt'.m.mem)
+    (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma.Opens st2.epoch.val σt'.m.mem (heapView X.arch X.prog σt'))
     (sees : (heapView X.arch X.prog σt').Sees X.prog.literals)
     (known : ∀ E, CutEnvV X eC pin ma Zn npin y psT E →
       ViewFacts X.f Zn' npin' ar2 st2 (heapView X.arch X.prog σt'))
@@ -397,7 +397,7 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
     (fun ad w hm v hv => ⟨(slot ad w hm).1 (.inr ⟨v, hv⟩), (slot ad w hm).2 v hv⟩) M.heap
     (fun e he ha x hx => (nfB.val e.1 x ha (by rw [hvn] at hx; exact hx)).1 e he rfl)
     (fun e he ha x hx => (nfB.val e.1 x ha (by rw [hvn] at hx; exact hx)).2 e he rfl)
-  refine ⟨g, heapView X.arch X.prog σt', BeamcProofs.Sim.HeapView.Le.refl _,
+  refine ⟨g, heapView X.arch X.prog σt', rfl,
     AliveOpen.cutEnvV_barrier hE hte hcol bp run out no2 s8 slotTree hc nt valsVal resHeld hep preY
       g2 al (BeamcProofs.Sim.HeapView.Le.refl _) off memOpen sees (known E hE),
     gi, fun r hr => ⟨(reg r hr).1, (gr r hr).2⟩,
@@ -413,7 +413,7 @@ set_option maxHeartbeats 3000000 in
 /-- **`CPrem` at a call of an accepted path**, from the machine's half: `R`, `R'` the reads before and after, the
 prophecy the run's (`pwOf`), which has the state after at the next walk index (`hRR`, `hH`). -/
 theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {σs : State World}
+    {ma : BeamcProofs.SsaSym.W.Openings} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {σs : State World}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Usize} {ar0 : Arena} {w0 : U64} {tr : List (Nat × Nat)}
     (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr) {i : Nat} (hlt : i + 1 < tr.length) {y : WState}
     {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits)
@@ -432,7 +432,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
     (sees : (heapView X.arch X.prog σt').Sees X.prog.literals)
-    (memOpen : ma st2.epoch.val = some σt'.m.mem) {R R' : Reads} (memR : R'.mem = σt'.m.mem)
+    (memOpen : ma.Opens st2.epoch.val σt'.m.mem (heapView X.arch X.prog σt')) {R R' : Reads} (memR : R'.mem = σt'.m.mem)
     {RR : Arena → U64 → Nat → Reads} {H : Nat → BeamcProofs.Sim.HeapView} (hRR : RR ar0 w0 (i + 1) = R')
     (hH : H (i + 1) = heapView X.arch X.prog σt') {rets : List U32} (onlyR : OnlyRets rets stp.writes.val)
     (retW : ∀ q ∈ rets, (∃ v, LaneRepr (heapView X.arch X.prog σt') .Term (R'.reg q.val) v) ∨
@@ -727,7 +727,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         exact unbE j w hw hu x hx)
       (by rw [emem]
           exact addrNoVal_barrier out (BeamcProofs.CertCheck.HomesSp.homesSp_of_inv homB faB.2.2.1))
-      (memOpen.trans (congrArg some memR.symm)) resNodes termsRes (fun E ρ φ _ t htm htn => resV t (dm htm) htn.1)
+      ⟨memOpen.1.trans (congrArg some memR.symm), memOpen.2⟩ resNodes termsRes (fun E ρ φ _ t htm htn => resV t (dm htm) htn.1)
       (BeamcProofs.CertCheck.BarResNew.resOne_of run out fa2.2.2.1 faB (fun t htm h => (resV t (dm htm) h).1) nd)
       (BeamcProofs.CertCheck.BarResPin.resFresh_of R R' run hl valsVal ba fa2.2.2.1 fa1.2.2.2.1 fa1.2.2.1 gB pn)
       (fun e he hm k hkB _ => BarResPin.resPin_of (fz := fzOf ar ar1 st2 R') bp.1 l1 once fa1.2.2.1
@@ -784,7 +784,7 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
     (chk : opt_verify.seg.check_segment arC X.segs.val[ci.val] = ok true) (s8 : Slots8 (alloc.vec.Vec.deref ro))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt')
     (sees : (heapView X.arch X.prog σt').Sees X.prog.literals)
-    (memOpen : ma pi ar0 w0 st2.epoch.val = some σt'.m.mem) {RR : Arena → U64 → Nat → Reads}
+    (memOpen : (ma pi ar0 w0).Opens st2.epoch.val σt'.m.mem (heapView X.arch X.prog σt')) {RR : Arena → U64 → Nat → Reads}
     {H : Nat → BeamcProofs.Sim.HeapView} (pwE : pw pi ar0 w0 = pwOf X RR H ci pi ar0 w0)
     (hRR : RR ar0 w0 (i + 1) =
       Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)

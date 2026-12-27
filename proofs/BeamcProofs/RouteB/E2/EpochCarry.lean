@@ -55,7 +55,7 @@ crosses a collection, as the Rust floor counts collecting barriers (reviewer B 1
 so it applies at `WalkEnv`, where the premises can be met (EFF-ENV-FIXED). -/
 theorem epochCarry_walk {Zn : Nat → BeamcProofs.CertCheck.Region.Zones}
     {R : Nat → BeamcProofs.SsaSym.W.Reads} {H : Nat → HeapView}
-    {ma : Nat → Option Memory} {P : Nat → Nat → Option (BitVec 64)}
+    {ma : BeamcProofs.SsaSym.W.Openings} {P : Nat → Nat → Option (BitVec 64)}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {lits : BeamcCore.CertCheck.certcheck_word.Lits} {s : BeamcCore.CertCheck.opt_verify.seg.Segment}
     {xs : Nat → BeamcProofs.RouteB.Checker.Walk.WState}

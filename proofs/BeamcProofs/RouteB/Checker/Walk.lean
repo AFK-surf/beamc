@@ -39,7 +39,7 @@ open BeamcProofs.CertCheck.EvalStable (MachTree)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 
@@ -66,7 +66,7 @@ and after the target step). `P` is what the walk's environment satisfies (`WalkE
 word `Coh` leaves free (EFF-ENV-FIXED, `BifCmpEffEnv.eff_literal_false`): a discharge must use
 `WalkEnv`. -/
 structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
-    (hv hv' : BeamcProofs.Sim.HeapView) (ma : Nat → Option BeamcProofs.Sim.Memory) (pin pin' : Nat → Option (BitVec 64))
+    (hv hv' : BeamcProofs.Sim.HeapView) (ma : BeamcProofs.SsaSym.W.Openings) (pin pin' : Nat → Option (BitVec 64))
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment)
     (x x' : WState)

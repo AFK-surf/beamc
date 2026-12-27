@@ -50,7 +50,7 @@ open BeamcProofs.CertCheck.Walk
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
@@ -284,7 +284,7 @@ theorem tgtEvent_barrier_ps {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {st 
 
 /-- **The premises of a collecting barrier** on the event's parts (`cohAt_finishBarrier_c`'s). -/
 def CPrem (K : Nat → Prop) (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.Zones) (hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (ma : BeamcProofs.SsaSym.W.Openings)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (pin : Nat → Option (BitVec 64)) (fz : Nat → Option (BitVec 64)) (lits : certcheck_word.Lits)
     (ar : Arena) (seg : opt_verify.seg.Segment) (st : MState) (ps : certcheck_mach.path_check.P)

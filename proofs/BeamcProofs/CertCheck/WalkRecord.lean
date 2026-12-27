@@ -369,17 +369,19 @@ theorem loop0_gcs {ps : certcheck_mach.path_check.P} {step : Std.U32}
   · rw [← ControlFlow.done.inj (Result.ok_injective step)]
 
 set_option maxHeartbeats 3000000 in
-/-- **An accepted event on the record's collections**: none is dropped, and the epoch a collection opens (a `Gc`
-event that is no comparison's, a barrier that collects) is one. -/
+/-- **An accepted event on the record's collections**: none is dropped, the epoch a collection opens (a `Gc` event
+that is no comparison's, a barrier that collects) is the new one, and a comparison's adds none. -/
 theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
     {cur cur2 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
     (h : certcheck_mach.path_check.tgt_event ar s st ps cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
     (∀ g ∈ ps.gc_epochs.val, g ∈ ps1.gc_epochs.val) ∧
-      (∀ k, ev = .Gc k → certcheck_mach.path_check.bifcmp_step s k = ok false → st2.epoch ∈ ps1.gc_epochs.val) ∧
-      ∀ step op imm args, ev = .Barrier step op imm args → certcheck_mach.barrier_collects op = ok true →
-        st2.epoch ∈ ps1.gc_epochs.val := by
+      (∀ k, ev = .Gc k → certcheck_mach.path_check.bifcmp_step s k = ok false →
+        ps1.gc_epochs.val = ps.gc_epochs.val ++ [st2.epoch]) ∧
+      (∀ step op imm args, ev = .Barrier step op imm args → certcheck_mach.barrier_collects op = ok true →
+        ps1.gc_epochs.val = ps.gc_epochs.val ++ [st2.epoch]) ∧
+      ∀ k, ev = .Gc k → certcheck_mach.path_check.bifcmp_step s k = ok true → ps1.gc_epochs = ps.gc_epochs := by
   unfold certcheck_mach.path_check.tgt_event at h
   cases ev with
   | Barrier step op imm args =>
@@ -417,11 +419,10 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
         have hv := push_val hg
-        refine ⟨fun g hm => ?_, fun _ he => by (cases he), fun _ _ _ _ _ _ => ?_⟩
-        · show g ∈ v11.val
-          rw [hv]; exact List.mem_append_left _ hm
-        · show st1.epoch ∈ v11.val
-          rw [hv]; exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
+        refine ⟨fun g hm => ?_, fun _ he => by (cases he), fun _ _ _ _ _ _ => hv,
+          fun _ he => by (cases he)⟩
+        show g ∈ v11.val
+        rw [hv]; exact List.mem_append_left _ hm
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v11
@@ -429,7 +430,8 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        refine ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he hc => ?_⟩
+        refine ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he hc => ?_,
+          fun _ he => by (cases he)⟩
         cases he
         rw [hc] at hb1
         exact absurd (Result.ok_injective hb1).symm hn
@@ -443,7 +445,8 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq, true_and] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
-    exact ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he => by (cases he)⟩
+    exact ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he => by (cases he),
+      fun _ he => by (cases he)⟩
   | Fails step fails failed =>
     simp only at h
     peel_bind h as l
@@ -456,7 +459,8 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨-, rfl, rfl, -⟩ := e
-      exact ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he => by (cases he)⟩
+      exact ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he => by (cases he),
+      fun _ he => by (cases he)⟩
   | Gc k =>
     try simp only at h
     peel_bind h as ep
@@ -471,21 +475,25 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq, true_and] at e
     obtain ⟨-, rfl, rfl, -⟩ := e
-    have hg : (b = true ∧ v = ps.gc_epochs) ∨ v.val = ps.gc_epochs.val ++ [st.epoch] := by
+    have hg : (b = true ∧ v = ps.gc_epochs) ∨ (b = false ∧ v.val = ps.gc_epochs.val ++ [st.epoch]) := by
       cases b with
       | true => exact .inl ⟨rfl, (Result.ok_injective (by simpa using hv)).symm⟩
-      | false => exact .inr (push_val (by simpa using hv))
-    refine ⟨fun g hm => ?_, fun _ he hf => ?_, fun _ _ _ _ he => by (cases he)⟩
+      | false => exact .inr ⟨rfl, push_val (by simpa using hv)⟩
+    refine ⟨fun g hm => ?_, fun _ he hf => ?_, fun _ _ _ _ he => by (cases he), fun _ he ht => ?_⟩
     · show g ∈ v.val
-      rcases hg with ⟨-, hg⟩ | hg
+      rcases hg with ⟨-, hg⟩ | ⟨-, hg⟩
       · rw [hg]; exact hm
       · rw [hg]; exact List.mem_append_left _ hm
-    · show st.epoch ∈ v.val
-      cases he
-      rcases hg with ⟨rfl, -⟩ | hg
+    · cases he
+      rcases hg with ⟨rfl, -⟩ | ⟨-, hg⟩
       · rw [hf] at hb
         exact absurd (Result.ok_injective hb) (by simp)
-      · rw [hg]; exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
+      · exact hg
+    · cases he
+      rcases hg with ⟨-, hg⟩ | ⟨rfl, -⟩
+      · exact hg
+      · rw [ht] at hb
+        exact absurd (Result.ok_injective hb) (by simp)
   | End _ e =>
     simp only at h
     have e := Result.ok_injective h
@@ -495,7 +503,8 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, -, rfl, rfl, -⟩ := e
-    exact ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he => by (cases he)⟩
+    exact ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he => by (cases he),
+      fun _ he => by (cases he)⟩
 
 /-- The record's collections along the walk: none is dropped. -/
 theorem run_gcs {a b : RState} (h : Relation.ReflTransGen (MStep s choices) a b) :
@@ -962,7 +971,7 @@ end BeamcProofs.CertCheck.WalkRecord
 theorem BeamcProofs.CertCheck.Walk.CohAtP.lits_sub {P : BeamcProofs.SsaSym.W.WEnv → Prop}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {R : BeamcProofs.SsaSym.W.Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits lits' : BeamcCore.CertCheck.certcheck_word.Lits}
     {a : BeamcCore.Opt.ssa_sym.sym.Arena × BeamcCore.CertCheck.certcheck_mach.MState}

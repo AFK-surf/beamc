@@ -106,7 +106,7 @@ theorem term_repr (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs 
 
 /-- **BRANCH-FACTS**, at a branch event of an accepted path. -/
 theorem branchFactsAt_of (gcG : GcGrows) {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
-    {W : SegCalls} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {W : SegCalls} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {pw : BeamcProofs.CertCheck.PendPin.Rets} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {w0 : Std.U64} {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World} {i : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}

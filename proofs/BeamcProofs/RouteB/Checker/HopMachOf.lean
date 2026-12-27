@@ -147,7 +147,7 @@ theorem view_of {X : CutCtx World} {W : SegCalls} {ci : Usize} {σ σ' : MachEv.
     {s : opt_verify.seg.Segment} {choices : Slice U32} {y y' : WState} (hi : Iter s choices y y')
     (hy' : y'.2.2.2.2 = true) {stp : SymStep} (hstp : s.steps.val[y.2.2.1.step.val]? = some stp)
     {Q : BeamcProofs.SsaSym.W.WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : HeapView}
-    {cm : Nat → Nat → Option Memory} {ma : Nat → Option Memory}
+    {cm : Nat → Nat → Option Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {npin : Nat → Option (BitVec 64)}
     {lits : certcheck_word.Lits} {spR ctxR : Nat} (arch : X.arch = MachEv.Arch.x86)
     (real : X.mabi = BeamcProofs.Sim.F0.AbiWitness.abiReal) (hsp : spR = X.arch.spReg) (hctx : ctxR = X.arch.ctxReg)

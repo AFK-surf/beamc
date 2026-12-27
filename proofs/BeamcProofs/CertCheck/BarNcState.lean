@@ -32,7 +32,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
@@ -81,6 +81,7 @@ theorem contains_of_mem {xs : Slice U32} {x : U32} (h : x ∈ xs.val) : certchec
         have hx : Slice.index_usize xs i = ok xs.val[i.val] := by
           unfold Slice.index_usize
           rw [show xs[i]? = xs.val[i.val]? from rfl, List.getElem?_eq_getElem hi]
+          rfl
         have hb : certcheck_mach.contains_loop.body xs x i false = ok (.cont (i', decide (xs.val[i.val] = x))) := by
           unfold certcheck_mach.contains_loop.body
           simp [hlt, hx, hi']
@@ -90,7 +91,7 @@ theorem contains_of_mem {xs : Slice U32} {x : U32} (h : x ∈ xs.val) : certchec
         · cases hf
         by_cases hji : j = i.val
         · subst hji
-          exact .inl (by simpa using he)
+          exact .inl (by simp only [decide_eq_true_eq]; exact he)
         · exact .inr ⟨j, hj, by omega, he⟩
   obtain ⟨j, hj, he⟩ := List.getElem_of_mem h
   exact key _ 0#usize false rfl (.inr ⟨j, hj, by simp, he⟩)
@@ -211,7 +212,7 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
     (vle : hv.Le hv') (fl : st2.flags = ssa_sym.sym.NONE) (mf : st2.mem_facts.val = st2.mem.val.length)
     (mem : ∀ e ∈ st2.mem.val, e ∈ st.mem.val) (tags : st2.tags = st.tags) (sizes : st2.sizes = st.sizes)
     (lo : st2.stack_lo = st.stack_lo) (hi : st2.stack_hi = st.stack_hi) (room : st2.room = 0#i64)
-    (er : st2.epoch_regs.val = st2.regs.val) (memOpen : ma st2.epoch.val = some R'.mem) (L : Nat → Prop)
+    (er : st2.epoch_regs.val = st2.regs.val) (memOpen : ma.Opens st2.epoch.val R'.mem hv') (L : Nat → Prop)
     (live : ∀ y, L y → y < A.nodes.val.length ∧ (∃ k, A.nodes.val[y]? = some (.Val k)) ∧
       ∃ t v w, vn y = some (t, v) ∧ pin y = some w ∧ BeamcProofs.Sim.LaneRepr hv' t w v)
     (regs : ∀ r y, RegHolds st2 r y → (RegHolds st r y ∧ R'.reg r = R.reg r) ∨
@@ -224,17 +225,21 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
     CohAtP P' Zn' R' hv' cm ma vn pin lits (A, st2) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   have heldM := hold E ρ φ hc hp
-  have c2 := FinishBarrierWalk.coh_relive hc L (h := hv') (heapViewLe_trans vw vle) fun y hy => by
-    obtain ⟨-, -, t, v, w, h1, h2, h3⟩ := live y hy
-    exact ⟨t, v, by rw [evn]; exact h1, by rw [(pn y w h2).2]; exact h3⟩
-  have pv := c2.pv
-  have memAt : E.memAt st2.epoch.val = some R'.mem := by rw [ema]; exact memOpen
+  have pv := hc.pv
+  have memAt : E.memAt st2.epoch.val = some R'.mem := by rw [ema]; exact memOpen.1
   have hc' : Coh Zn' R' A st2 { E with view := hv', epoch := st2.epoch.val, live := fun i => E.live i ∨ L i } ρ φ := by
-    refine ⟨⟨pv.value, pv.imm, pv.fresh, pv.spEntry, pv.ctx,
+    refine ⟨⟨fun i hl hn => ?_, pv.imm, pv.fresh, pv.spEntry, pv.ctx,
       pv.csr, pv.callRet, pv.callExc, pv.literal, pv.xentry, pv.xret, pv.primDesc, pv.add, pv.sub,
       pv.band, pv.bor, pv.bxor, pv.mul, pv.shift, pv.load, pv.setCC, pv.opaqueOp, pv.loadNarrow⟩, hc.fv,
       ⟨fun r x hx => ?_, fun hne => absurd (by rw [fl]; exact none_val) hne, ⟨R'.mem, memAt, ?_⟩,
-        ⟨le_of_eq mf, fun M hM j hj _ => ?_⟩⟩, hc.noOvf, hc.small, fun x hx => hc.mem8 x (mem x hx), ?_⟩
+        ⟨le_of_eq mf, fun M hM j hj _ => ?_⟩, by
+          show hv' = E.memAt.view st2.epoch.val
+          rw [ema]; exact memOpen.2.symm⟩, hc.noOvf, hc.small, fun x hx => hc.mem8 x (mem x hx), ?_⟩
+    · rcases hl with hl | hl
+      · obtain ⟨t, v, h1, h2⟩ := pv.value i hl hn
+        exact ⟨t, v, h1, FinishBarrierWalk.laneRepr_mono (heapViewLe_trans vw vle) h2⟩
+      · obtain ⟨-, -, t, v, w, h1, h2, h3⟩ := live i hl
+        exact ⟨t, v, by show E.valNode i = _; rw [evn]; exact h1, by rw [(pn i w h2).2]; exact h3⟩
     · rcases regs r x hx with ⟨h0, hk⟩ | ⟨hp', -⟩
       · rw [hk]; exact hc.hm.regs r x h0
       · exact (pn x _ hp').2.symm
@@ -285,6 +290,6 @@ theorem cohAtP_ncState {P P' : WEnv → Prop} {Zn Zn' : Zones} {hv' : BeamcProof
         · exact new _ h
     · exact absurd fl hne
   exact ⟨sia.1, sia.2.1, sia.2.2, lb, _, ρ, φ, hc', opq, cov, lt, fun p hp => (ll p hp).monoL hl,
-    ⟨fun _ _ h => h, fun _ bs h => ⟨bs, h, List.prefix_refl _⟩⟩, ci, ecm, ema, evn, pn, env E hp⟩
+    BeamcProofs.Sim.HeapView.Le.refl _, ci.congr rfl rfl rfl rfl, ecm, ema, evn, pn, env E hp⟩
 
 end BeamcProofs.CertCheck.BarNcState

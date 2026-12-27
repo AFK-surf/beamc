@@ -103,7 +103,7 @@ theorem gc_epochs (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
 theorem epochOk_close {X : CutCtx World} {ar arS : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_mach.MState} {psT psS : certcheck_mach.path_check.P}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {npin : Nat → Option (BitVec 64)} {P : WEnv → Prop}
     (coh : BeamcProofs.CertCheck.Walk.CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st)) (fa : Facts ar)
@@ -297,7 +297,7 @@ theorem srcPart_gc (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pw : Rets}
     {rv rv' : Std.U32 → FullVal → Prop} (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val rv)
     {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64} {pin : EntryPin}
     {Vw : BeamcProofs.Sim.HeapView → Prop} (lk : X.LinkOk) (lf : X.LitFacts)
     (coh : BeamcProofs.CertCheck.Walk.CohAtP (CutEnv X entryCsr pin ma Vw y psT) Zn RT hv cm ma vn npin

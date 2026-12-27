@@ -174,7 +174,7 @@ theorem storeZone_of_walk {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sl
     {ops : List beamc_core.mach.MachOp} {m : MState}
     (hm : ops[m.pc]? = some (.Store src base off)) (reg : IsReg src) (gpr : IsGpr base)
     {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : HeapView}
-    {cm : Nat → Nat → Option Memory} {ma : Nat → Option Memory}
+    {cm : Nat → Nat → Option Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {np : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {ecsr : Nat → BitVec 64}
     {sp ctx : BitVec 64}

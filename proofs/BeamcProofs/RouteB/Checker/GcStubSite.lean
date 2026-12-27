@@ -287,7 +287,7 @@ end Producer
 /-! ## The walk at the step -/
 
 section At
-variable {X : CutCtx World} {W : SegCalls} {ci : Usize} {pin : EntryPin} {ma : Nat → Option Memory}
+variable {X : CutCtx World} {W : SegCalls} {ci : Usize} {pin : EntryPin} {ma : BeamcProofs.SsaSym.W.Openings}
   {σt σt' : MachEv.State World} {s : opt_verify.seg.Segment} {choices : Slice U32} {y : WState}
   {psT ps' : certcheck_mach.path_check.P} {ar ar2 : Arena} {st st2 : certcheck_mach.MState}
   {cur cur2 : certcheck_mach.Cursor} {k : U32} {a : SymStep} {cl : Call W.mf W.sigs W.atoms} {sp rm : U32}
@@ -394,7 +394,7 @@ theorem gcSite_same {Zn Zn' : Zones} {R : Reads} {hv : HeapView}
   ctx := zCtx
 
 section Site
-variable {X : CutCtx World} {W : SegCalls} {ci : Usize} {pin : EntryPin} {ma : Nat → Option Memory}
+variable {X : CutCtx World} {W : SegCalls} {ci : Usize} {pin : EntryPin} {ma : BeamcProofs.SsaSym.W.Openings}
   {σt σt' : MachEv.State World} {s : opt_verify.seg.Segment} {choices : Slice U32} {y : WState}
   {psT ps' : certcheck_mach.path_check.P} {ar ar2 : Arena} {st st2 : certcheck_mach.MState}
   {cur cur2 : certcheck_mach.Cursor} {k : U32} {a : SymStep} {cl : Call W.mf W.sigs W.atoms} {sp rm : U32}

@@ -61,7 +61,7 @@ register's word (`HoldsM.regs`). The composer pins a `CallRt BifCmp`'s argument 
 the call (`TERMCMP-OPERAND-WORDS`). -/
 theorem forced_reg {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option Memory}
-    {ma : Nat → Option Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {ar : Arena} {st : MState}
     (c : CohAt Zn R hv cm ma vn pin lits (ar, st)) {r x : Nat} (h : RegHolds st r x) :
@@ -75,7 +75,7 @@ path-code node `TermCmp(x, a, b, e, n)` whose slot's prophecy is `M` has the wor
 memories are `cm`: the inputs of `term_cmp_path_sound`. -/
 theorem cohAt_termCmp_dec {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option Memory}
-    {ma : Nat → Option Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits} {a : Arena × MState}
     (c : CohAt Zn R hv cm ma vn pin lits a) {i : Nat} {k ka kb : U32} {e n x : Nat} {M : Memory}
@@ -84,7 +84,7 @@ theorem cohAt_termCmp_dec {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     (hM : cm e n = some M) (pa : pin (u ka) = some wa) (pb : pin (u kb) = some wb) :
     ∃ E ρ φ, Coh Zn R a.1 a.2 E ρ φ ∧ E.cmpMem = cm ∧ ρ (u ka) = wa ∧ ρ (u kb) = wb ∧
       E.cmpMem e n = some M ∧ TermCmpVal (wArena a.1) E ρ ∧
-      ρ i = E.termCmpWord E.view (BitVec.ofNat 64 x) M wa wb := by
+      ρ i = E.termCmpWord (E.memAt.view e) (BitVec.ofNat 64 x) M wa wb := by
   obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, -, -, -, ci, ecm, -, -, pn⟩ := c
   have ha := (pn _ _ pa).2
   have hb := (pn _ _ pb).2

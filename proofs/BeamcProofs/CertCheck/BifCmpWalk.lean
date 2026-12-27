@@ -42,7 +42,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
@@ -386,7 +386,7 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
     (hcar : certcheck_mach.noncollect_frame_carry ar { st with flags := ssa_sym.sym.NONE } op args =
       ok carry)
     (hne : certcheck_mach.new_epoch { st with flags := ssa_sym.sym.NONE } = ok st3)
-    (memOpen : ma st3.epoch.val = some R'.mem)
+    (memOpen : ma.Carries st.epoch.val st3.epoch.val R'.mem)
     (sia : InArena (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry })) :
     CohAtP P Zn R' hv cm ma vn pin lits (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry }) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
@@ -398,7 +398,7 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
     intro e he
     obtain ⟨k, hk, hke, apart⟩ := car e he
     have hcF : Coh Zn R ar { st with flags := ssa_sym.sym.NONE } E ρ φ :=
-      ⟨hc.pv, hc.fv, ⟨hc.hm.regs, fun hne => absurd none_val hne, hc.hm.mem, hc.hm.facts⟩,
+      ⟨hc.pv, hc.fv, ⟨hc.hm.regs, fun hne => absurd none_val hne, hc.hm.mem, hc.hm.facts, hc.hm.view⟩,
         hc.noOvf, hc.small, hc.mem8,
         hc.region.extend rfl rfl rb (fun _ _ => rfl) ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
     rw [kept E ρ φ hc hp e he]
@@ -407,12 +407,15 @@ theorem cohAtP_newEpochCarry {P : WEnv → Prop} (hP : FrameStable P) (R R' : Re
     intro e he
     obtain ⟨k, hk, rfl, -⟩ := car e he
     exact hc.mem8 _ (List.getElem_mem hk)
-  have memAt : E.memAt ie.val = some R'.mem := by rw [ema]; exact memOpen
+  have memAt : E.memAt ie.val = some R'.mem := by rw [ema]; exact memOpen.1
+  have viewAt : E.view = E.memAt.view ie.val := by
+    refine hc.hm.view.trans ?_
+    rw [ema]; exact memOpen.2.symm
   have hc' : Coh Zn R' ar { { st with flags := ssa_sym.sym.NONE } with
       mem := carry, epoch := ie, epoch_regs := ve, heap0 := ssa_sym.sym.NONE, room := 0#i64,
       mem_facts := alloc.vec.Vec.len carry } E ρ φ := by
     refine ⟨hc.pv, hc.fv, ⟨fun r x hx => by rw [regEq]; exact hc.hm.regs r x hx,
-      fun hne => absurd none_val hne, ⟨R'.mem, memAt, ?_⟩, ⟨by simp [alloc.vec.Vec.len], fun M hM j hj _ => ?_⟩⟩,
+      fun hne => absurd none_val hne, ⟨R'.mem, memAt, ?_⟩, ⟨by simp [alloc.vec.Vec.len], fun M hM j hj _ => ?_⟩, viewAt⟩,
       hc.noOvf, hc.small, mem8, ?_⟩
     · exact (BeamcProofs.CertCheck.MemReadSem.applyWrites_facts (ρ := fun y : U32 => ρ y.val)
         R'.mem carry.val hold).symm
@@ -450,7 +453,7 @@ theorem cohAt_newEpochCarry (R R' : Reads) {ar : Arena} {st st3 : MState} {op : 
     (hcar : certcheck_mach.noncollect_frame_carry ar { st with flags := ssa_sym.sym.NONE } op args =
       ok carry)
     (hne : certcheck_mach.new_epoch { st with flags := ssa_sym.sym.NONE } = ok st3)
-    (memOpen : ma st3.epoch.val = some R'.mem)
+    (memOpen : ma.Carries st.epoch.val st3.epoch.val R'.mem)
     (sia : InArena (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry })) :
     CohAt Zn R' hv cm ma vn pin lits (ar, { st3 with mem := carry, mem_facts := alloc.vec.Vec.len carry }) :=
   (cohAtP_newEpochCarry frameStable_true R R' c.toP regEq
@@ -500,7 +503,7 @@ theorem cohAtP_regs {P : WEnv → Prop} {R1 R2 : Reads} {ar : Arena} {st : MStat
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, rest⟩ := c
   exact ⟨ba, bm, rb, lb, E, ρ, φ,
     ⟨hc.pv, hc.fv, ⟨fun r x hx => by rw [regs r x hx]; exact hc.hm.regs r x hx,
-      fun hne => by rw [flags]; exact hc.hm.flags hne, by rw [mem]; exact hc.hm.mem, hc.hm.facts⟩,
+      fun hne => by rw [flags]; exact hc.hm.flags hne, by rw [mem]; exact hc.hm.mem, hc.hm.facts, hc.hm.view⟩,
       hc.noOvf, hc.small, hc.mem8, hc.region⟩, rest⟩
 
 set_option maxHeartbeats 3000000 in
@@ -541,7 +544,7 @@ theorem cohAtP_bifcmp {P : WEnv → Prop} (hP : FrameStable P) (R R' : Reads) (s
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
       ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → P E → ∀ e ∈ carry.val,
         R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
-    (memOpen : ma st'.epoch.val = some R'.mem) :
+    (memOpen : ma.Carries st.epoch.val st'.epoch.val R'.mem) :
     CohAtP P Zn R' hv cm ma vn pin lits (ar', st') := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
@@ -628,7 +631,7 @@ theorem cohAt_bifcmp (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slic
         mach_verify.segprod.B_BIFCMP (alloc.vec.Vec.deref args) = ok carry →
       ∀ E ρ φ, Coh Zn { R' with mem := R.mem } A S E ρ φ → ∀ e ∈ carry.val,
         R'.mem.read64 (ρ e.1.val) = R.mem.read64 (ρ e.1.val))
-    (memOpen : ma st'.epoch.val = some R'.mem) :
+    (memOpen : ma.Carries st.epoch.val st'.epoch.val R'.mem) :
     CohAt Zn R' hv cm ma vn pin lits (ar', st') :=
   (cohAtP_bifcmp frameStable_true R R' s choices stp h hstp hk c.toP fa sia nnv nobad
     (fun A S h E ρ φ hc _ => eff A S h E ρ φ hc) regs1 swf cmp

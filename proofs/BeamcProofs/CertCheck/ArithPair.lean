@@ -105,7 +105,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (ia : IsArith op)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
+    {ma : BeamcProofs.SsaSym.W.Openings} {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     {pw : BeamcProofs.CertCheck.PendPin.Rets}
     -- the walk's valuation, the machine read as it is
     {Zn : BeamcProofs.CertCheck.Region.Zones} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}

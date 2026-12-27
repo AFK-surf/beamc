@@ -180,7 +180,7 @@ theorem hop_of_hopMach {X : CutCtx World} {W : SegCalls} {ci : Std.Usize}
     {σt σt' : BeamcProofs.Sim.MachEv.State World}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {lits : certcheck_word.Lits}
     {psT : certcheck_mach.path_check.P}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {y y' : BeamcProofs.RouteB.Checker.Walk.WState}
     (h : Iter s choices y y') (fa : Facts y'.1)

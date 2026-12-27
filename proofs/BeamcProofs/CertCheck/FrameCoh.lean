@@ -79,7 +79,7 @@ theorem _root_.BeamcProofs.CertCheck.SegprodSound.StepEffectPin.pinned {A : WAre
 
 variable {P : WEnv → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' R1 : Reads}
   {hv hv' : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-  {ma : Nat → Option BeamcProofs.Sim.Memory}
+  {ma : BeamcProofs.SsaSym.W.Openings}
   {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
   {pin pin' : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
 

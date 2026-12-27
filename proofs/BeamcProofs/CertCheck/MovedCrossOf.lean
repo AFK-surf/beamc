@@ -54,7 +54,7 @@ walk's record says of the epoch is the state's; `new`: a named word was in a reg
 the word pinned to the name does. -/
 theorem movedInv_close {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {entryCsr : Nat → BitVec 64}
     {pin : EntryPin}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory} {RT : Reads}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings} {RT : Reads}
     {hv hv' : HeapView} {Zn : BeamcProofs.CertCheck.Region.Zones}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {npin npin' : Nat → Option (BitVec 64)}
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {y y' : WState}
@@ -198,7 +198,7 @@ theorem heapTop_seen {X : CutCtx World} {W : SegCalls} {ci : Std.Usize} {σt : B
 /-- **A new name is right at its pin**: the register that held the named word holds the name after the event, so the pin
 is that register's word; and the epoch opens in the machine's memory, which its view reads. -/
 theorem names_new {X : CutCtx World} {P : WEnv → Prop} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {RT RT' : Reads} {hv : HeapView}
+    {ma : BeamcProofs.SsaSym.W.Openings} {RT RT' : Reads} {hv : HeapView}
     {σt' : BeamcProofs.Sim.MachEv.State World} {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {npin' : Nat → Option (BitVec 64)}
     {lits : certcheck_word.Lits} {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {stB st2 : certcheck_mach.MState}

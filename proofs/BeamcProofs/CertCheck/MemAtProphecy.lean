@@ -71,11 +71,11 @@ theorem memAtOf_open {R : Nat → BeamcProofs.SsaSym.W.Reads} {st : Nat → cert
   rw [eq]
 
 /-- The start's environment with a memory prophecy `mA` for every epoch. -/
-def startEnvP (E : WEnv) (cm : Nat → Nat → Option Memory) (mA : Nat → Option Memory) : WEnv :=
+def startEnvP (E : WEnv) (cm : Nat → Nat → Option Memory) (mA : BeamcProofs.SsaSym.W.Openings) : WEnv :=
   { E with cmpMem := cm, memAt := mA }
 
 theorem envAgree_startEnvP (A : WArena) (ep : Nat) (E : WEnv) (cm : Nat → Nat → Option Memory)
-    (mA : Nat → Option Memory) (hearly : ∀ e, e < ep → mA e = E.memAt e) :
+    (mA : BeamcProofs.SsaSym.W.Openings) (hearly : ∀ e, e < ep → mA e = E.memAt e) :
     EnvAgree A ep E (startEnvP E cm mA) :=
   ⟨rfl, rfl, rfl, fun _ _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ _ _ _ hlt => hearly _ hlt⟩
@@ -88,8 +88,8 @@ theorem cohAt_start_memAt {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (wf : Arena.WF (wArena ar)) (fu : FreshUnique (wArena ar))
     (noOvf : ar.overflow = false) (small : ar.nodes.val.length ≤ 4294967295)
     (opq : OpqFree E) (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E)
-    (cm : Nat → Nat → Option Memory) (mA : Nat → Option Memory)
-    (hmA : mA st.epoch.val = some R.mem) (hearly : ∀ e, e < st.epoch.val → mA e = E.memAt e)
+    (cm : Nat → Nat → Option Memory) (mA : BeamcProofs.SsaSym.W.Openings)
+    (hmA : mA.Opens st.epoch.val R.mem E.view) (hearly : ∀ e, e < st.epoch.val → mA e = E.memAt e)
     (live' : Nat → Prop)
     (hval : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = true → live' i →
       ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E.view t (ρ i) v)
@@ -112,7 +112,7 @@ theorem cohAt_start_memAt {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) st.epoch.val ρ ρ p.1.val)
     (litsLive : LitsRL live' ar lits) {hv : BeamcProofs.Sim.HeapView} (vw : E.view.Le hv) :
     CohAt Zn' R hv cm mA E.valNode (fun _ => none) lits (ar, st) := by
-  have memEnv : (startEnvP E cm mA).memAt st.epoch.val = some R.mem := hmA
+  have memEnv : (startEnvP E cm mA).memAt.Opens st.epoch.val R.mem (startEnvP E cm mA).view := hmA
   have ag := envAgree_startEnvP (wArena ar) st.epoch.val E cm mA hearly
   have ev : ∀ x, StableFv (wArena ar) st.epoch.val ρ ρ x →
       collectVal (wArena ar) (startEnvP E cm mA) ρ φ ρ x = ρ x :=
@@ -143,8 +143,8 @@ theorem cohAtP_start_pend {P : WEnv → Prop} (hP : FrameStable P) {Zn' : BeamcP
     (wf : Arena.WF (wArena ar)) (fu : FreshUnique (wArena ar))
     (noOvf : ar.overflow = false) (small : ar.nodes.val.length ≤ 4294967295)
     (opq : OpqFree E) (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E)
-    (cm : Nat → Nat → Option Memory) (mA : Nat → Option Memory)
-    (hmA : mA st.epoch.val = some R.mem) (hearly : ∀ e, e < st.epoch.val → mA e = E.memAt e)
+    (cm : Nat → Nat → Option Memory) (mA : BeamcProofs.SsaSym.W.Openings)
+    (hmA : mA.Opens st.epoch.val R.mem E.view) (hearly : ∀ e, e < st.epoch.val → mA e = E.memAt e)
     (live' : Nat → Prop)
     (hval : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = true → live' i →
       ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E.view t (ρ i) v)
@@ -170,7 +170,7 @@ theorem cohAtP_start_pend {P : WEnv → Prop} (hP : FrameStable P) {Zn' : BeamcP
     (pendVal : ∀ y, Pend y → ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k))
     (pinStart : ∀ y w, Pend y → pw y = some w → ρ y = w) :
     CohAtP P Zn' R hv cm mA E.valNode (fun x => if Pend x then pw x else none) lits (ar, st) := by
-  have memEnv : (startEnvP E cm mA).memAt st.epoch.val = some R.mem := hmA
+  have memEnv : (startEnvP E cm mA).memAt.Opens st.epoch.val R.mem (startEnvP E cm mA).view := hmA
   have ag := envAgree_startEnvP (wArena ar) st.epoch.val E cm mA hearly
   have ev : ∀ x, StableFv (wArena ar) st.epoch.val ρ ρ x →
       collectVal (wArena ar) (startEnvP E cm mA) ρ φ ρ x = ρ x :=

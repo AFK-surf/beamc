@@ -55,7 +55,7 @@ noncomputable def bootE (A : WArena)
   valNode := bootValNode A vn
   view := view
   epoch := 0
-  memAt := fun _ => some R.mem
+  memAt := ⟨fun _ => some R.mem, fun _ => view⟩
   spEntry := spE
   ctx := ctxW
   csr := fun k => some (entryCsr k)

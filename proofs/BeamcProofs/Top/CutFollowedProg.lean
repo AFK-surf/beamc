@@ -91,7 +91,7 @@ variable {World : Type}
 noncomputable def runData (prog : MachEv.Prog) : RunData where
   ulens := CutCallers.ulensOf prog
   cm := fun _ _ _ _ _ _ _ => none
-  ma := fun _ _ _ _ _ _ => none
+  ma := fun _ _ _ _ _ => .none
   pw := fun _ _ _ _ _ _ => none
 
 /-- The summary row of a compiled callee. -/

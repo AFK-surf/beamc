@@ -615,7 +615,7 @@ by the epoch's memory that reads the constant area, what is known of that view (
 since the last collection holding it too (`SpanMem`), and the alive value nodes live. The current epoch's
 `EpochOk` comes from it when the epoch closes. -/
 abbrev CutEnv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (Vw : BeamcProofs.Sim.HeapView → Prop)
+    (ma : BeamcProofs.SsaSym.W.Openings) (Vw : BeamcProofs.Sim.HeapView → Prop)
     (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P) : WEnv → Prop :=
   BeamcProofs.CertCheck.Walk.WalkEnvS entryCsr pin.sp pin.ctx X.syms X.prog.literals
     (BeamcProofs.CertCheck.Walk.AliveVal y.1 psT y.2.1.epoch) y.2.1.epoch.val ma
@@ -623,7 +623,7 @@ abbrev CutEnv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
 
 /-- `CutEnv` over the walk's zones `Zn` and node pins `npin`: what it knows of the epoch's view is `ViewFacts`. -/
 abbrev CutEnvV (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (Zn : BeamcProofs.CertCheck.Region.Zones)
+    (ma : BeamcProofs.SsaSym.W.Openings) (Zn : BeamcProofs.CertCheck.Region.Zones)
     (npin : Nat → Option (BitVec 64)) (y : BeamcProofs.RouteB.Checker.Walk.WState)
     (psT : certcheck_mach.path_check.P) : WEnv → Prop :=
   CutEnv X entryCsr pin ma (ViewFacts X.f Zn npin y.1 y.2.1) y psT
@@ -641,7 +641,7 @@ where it reads the epoch's memory (`trim`). -/
 def MovedInv (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : Std.U64)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (mv : List (Std.U32 × Std.U32 × Std.U32)) (cur : Std.U32) (npin : Nat → Option (BitVec 64))
-    (hv : BeamcProofs.Sim.HeapView) (ma : Nat → Option BeamcProofs.Sim.Memory) : Prop :=
+    (hv : BeamcProofs.Sim.HeapView) (ma : BeamcProofs.SsaSym.W.Openings) : Prop :=
   ∀ m, ma cur.val = some m → ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
     ∀ (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) (Es : Env), EndFacts X.f X.linked a →
       arS0.nodes.val <+: a.nodes.val → BeamcProofs.SsaSym.Ext.Held q = BeamcProofs.SsaSym.Ext.Held psS0 →
@@ -654,7 +654,7 @@ theorem MovedInv.keep {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {mv mv' : List (Std.U32 × Std.U32 × Std.U32)} {cur cur' : Std.U32}
     {npin npin' : Nat → Option (BitVec 64)} {hv hv' : BeamcProofs.Sim.HeapView}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} (h : MovedInv X pi ci ar0 w0 vn ar mv cur npin hv ma)
+    {ma : BeamcProofs.SsaSym.W.Openings} (h : MovedInv X pi ci ar0 w0 vn ar mv cur npin hv ma)
     (pre : ar.nodes.val <+: ar'.nodes.val) (em : mv' = mv) (ec : cur' = cur) (hp : ∀ x, npin' x = npin x)
     (le : hv.Le hv') : MovedInv X pi ci ar0 w0 vn ar' mv' cur' npin' hv' ma := by
   subst em ec
@@ -668,7 +668,7 @@ theorem MovedInv.pins {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {mv : List (Std.U32 × Std.U32 × Std.U32)} {cur : Std.U32}
     {npin npin' : Nat → Option (BitVec 64)} {hv : BeamcProofs.Sim.HeapView}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} (h : MovedInv X pi ci ar0 w0 vn ar mv cur npin hv ma)
+    {ma : BeamcProofs.SsaSym.W.Openings} (h : MovedInv X pi ci ar0 w0 vn ar mv cur npin hv ma)
     (more : ∀ x w, npin x = some w → npin' x = some w) : MovedInv X pi ci ar0 w0 vn ar mv cur npin' hv ma :=
   fun m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names link =>
     (h m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names link).pins more
@@ -678,7 +678,7 @@ theorem MovedInv.of_le {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.O
     {vn vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {mv : List (Std.U32 × Std.U32 × Std.U32)} {cur : Std.U32}
     {npin : Nat → Option (BitVec 64)} {hv : BeamcProofs.Sim.HeapView}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} (h : MovedInv X pi ci ar0 w0 vn ar mv cur npin hv ma)
+    {ma : BeamcProofs.SsaSym.W.Openings} (h : MovedInv X pi ci ar0 w0 vn ar mv cur npin hv ma)
     (le : ∀ x p, vn x = some p → vn' x = some p) : MovedInv X pi ci ar0 w0 vn' ar mv cur npin hv ma :=
   fun m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names link =>
     h m hm arS0 psS0 wS0 hs a q Es fF preS hq envT lit names fun i t v hi hv => link i t v hi (le _ _ hv)

@@ -4,7 +4,7 @@ import BeamcProofs.RouteB.Checker.WholeRun
 # The run's prophecies (CMPMEM-PROPHECY, MEMAT-PROPHECY, PW-WORDS, RETS-TYPED; LV)
 
 The walk's valuation reads three things of the run that is still to come: the memory at every slot (`cm`), the memory at
-the opening of every epoch (`ma`) and the word and value each paired call returns (`pw`). They are fixed before the
+the opening of every epoch with the view it opens in (`ma`) and the word and value each paired call returns (`pw`). They are fixed before the
 walk, per function, per traversal's start `k0`, per path and per accepted run's start `(ar0, w0)`; this file defines
 them from the run and proves of them what the start and the steps ask.
 
@@ -13,6 +13,8 @@ them from the run and proves of them what the start and the steps ask.
 * `cmRun`, `maRun`: the machine's memory at the first index of the walk at the slot, in the epoch. Slots never go back
   (SLOT-MONO), so where a step opens a slot or an epoch the prophecy is the memory after the step (`slotOpens_run`,
   `epochOpens_run`), and at the start it is the start's (`startFacts_run`);
+* `viewAt`: the heap view after the last step so far whose epoch joined the record's collections, the start's before
+  one. An epoch's view is the one at its first index, so a comparison's epoch keeps the view before it;
 * `pwRun`: `RetWord.pwOf` at the walk's own reads (`pw_run`).
 
 `withRun R` is the run with its own prophecies. They read the trajectory, the boundaries, the cut points and the empty
@@ -229,6 +231,95 @@ theorem firstMem_eq {T : Nat → WState → Prop} {mem : Nat → BeamcProofs.Sim
   unfold firstMem
   rw [dif_pos h, e]
 
+open Classical in
+/-- The first index `i` with a walk state `y` of which `p` holds. -/
+noncomputable def firstIdx (T : Nat → WState → Prop) (p : WState → Prop) : Nat :=
+  if h : ∃ i y, T i y ∧ p y then Nat.find h else 0
+
+theorem firstIdx_eq {T : Nat → WState → Prop} {p : WState → Prop} {i : Nat} {y : WState}
+    (hT : T i y) (hp : p y) (no : ∀ j < i, ∀ z, T j z → ¬ p z) : firstIdx T p = i := by
+  classical
+  have h : ∃ i y, T i y ∧ p y := ⟨i, y, hT, hp⟩
+  unfold firstIdx
+  rw [dif_pos h]
+  refine Nat.le_antisymm (Nat.find_min' h ⟨y, hT, hp⟩) (Nat.le_of_not_lt fun lt => ?_)
+  obtain ⟨z, a, b⟩ := Nat.find_spec h
+  exact no _ lt z a b
+
+theorem firstIdx_spec {T : Nat → WState → Prop} {p : WState → Prop} {i : Nat} {y : WState} (hT : T i y) (hp : p y) :
+    firstIdx T p ≤ i ∧ ∃ z, T (firstIdx T p) z ∧ p z := by
+  classical
+  have h : ∃ i y, T i y ∧ p y := ⟨i, y, hT, hp⟩
+  unfold firstIdx
+  rw [dif_pos h]
+  exact ⟨Nat.find_min' h ⟨y, hT, hp⟩, Nat.find_spec h⟩
+
+/-! ## The view an epoch opens in -/
+
+/-- The walk's step from index `i` opens an epoch that joins the record's collections. -/
+def OpensAt (X : CutCtx World) (pi : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) (i : Nat) : Prop :=
+  ∃ ci y ps l y' ps' l', CutOfPath X pi ci ∧ TgtAt X pi ci ar0 w0 i y ps l ∧ TgtAt X pi ci ar0 w0 (i + 1) y' ps' l' ∧
+    y.2.2.2.2 = true ∧ y'.2.2.2.2 = true ∧ y.2.1.epoch.val < y'.2.1.epoch.val ∧
+    ps'.gc_epochs.val ≠ ps.gc_epochs.val
+
+open Classical in
+/-- The heap view after the last such step up to index `i`, the start's before one. -/
+noncomputable def viewAt (R : WRun P mabi) (g k0 : Nat) (pi : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64) :
+    Nat → HeapView
+  | 0 => MachEv.heapView (P.X g).arch (P.X g).prog (stateAt R k0 0)
+  | i + 1 => if OpensAt (P.X g) pi ar0 w0 i then MachEv.heapView (P.X g).arch (P.X g).prog (stateAt R k0 (i + 1))
+    else viewAt R g k0 pi ar0 w0 i
+
+/-- **One record for each index of a path's target walk** (`tgtAt_det`). -/
+theorem tgtAt_rec {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {i : Nat}
+    {y y' : WState} {ps ps' : certcheck_mach.path_check.P} {l l' : certcheck_word.Lits}
+    (h : TgtAt X pi ci ar0 w0 i y ps l) (hy : y.2.2.2.2 = true) (h' : TgtAt X pi ci ar0 w0 i y' ps' l')
+    (hy' : y'.2.2.2.2 = true) : ps = ps' := by
+  have hpc : pi.val < X.cert.cut.paths.val.length := by
+    obtain ⟨a, -⟩ := id h
+    exact a
+  have hs : ci.val < X.segs.val.length := by
+    obtain ⟨-, -, a, -⟩ := id h
+    exact a
+  obtain ⟨x0, ps0, h0, w, w'⟩ := BeamcProofs.CertCheck.RetWord.tgtAt_same hpc hs h h'
+  exact (run_unique h0 w hy w' hy').2
+
+theorem opensAt_iff {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {i : Nat}
+    {y y' : WState} {ps ps' : certcheck_mach.path_check.P} {l l' : certcheck_word.Lits} (hc : CutOfPath X pi ci)
+    (h : TgtAt X pi ci ar0 w0 i y ps l) (h' : TgtAt X pi ci ar0 w0 (i + 1) y' ps' l') (r : y.2.2.2.2 = true)
+    (r' : y'.2.2.2.2 = true) :
+    OpensAt X pi ar0 w0 i ↔ y.2.1.epoch.val < y'.2.1.epoch.val ∧ ps'.gc_epochs.val ≠ ps.gc_epochs.val := by
+  constructor
+  · rintro ⟨c, z, pz, lz, z', pz', lz', cz, t, t', rz, rz', a, b⟩
+    obtain rfl := cz.unique hc
+    rw [tgtAt_det h r t rz, tgtAt_det h' r' t' rz', tgtAt_rec h r t rz, tgtAt_rec h' r' t' rz']
+    exact ⟨a, b⟩
+  · rintro ⟨a, b⟩
+    exact ⟨ci, y, ps, l, y', ps', l', hc, h, h', r, r', a, b⟩
+
+/-- Within an epoch the view is one. -/
+theorem viewAt_same (R0 : Reads) {R : WRun P mabi} {g k0 : Nat} {pi ci : Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} (hc : CutOfPath (P.X g) pi ci) {j : Nat} {z : WState}
+    {pz : certcheck_mach.path_check.P} {lz : certcheck_word.Lits} (hz : TgtAt (P.X g) pi ci ar0 w0 j z pz lz)
+    (rz : z.2.2.2.2 = true) :
+    ∀ {i : Nat}, j ≤ i → ∀ {y : WState} {ps : certcheck_mach.path_check.P} {l : certcheck_word.Lits},
+      TgtAt (P.X g) pi ci ar0 w0 i y ps l → y.2.2.2.2 = true → z.2.1.epoch.val = y.2.1.epoch.val →
+      viewAt R g k0 pi ar0 w0 i = viewAt R g k0 pi ar0 w0 j := by
+  intro i hi
+  induction hi with
+  | refl => intro y ps l _ _ _; rfl
+  | step hle ih =>
+    intro y ps l hy ry e
+    obtain ⟨x, px, hx, rx, _, _, n⟩ := tgtAt_back hy ry
+    have a := tgtAt_slotLe R0 hz rz hle hx rx
+    have b := slotLe_of_slotStep (n.slot R0)
+    unfold SlotLe slotOf at a b
+    dsimp only at a b
+    have ex : z.2.1.epoch.val = x.2.1.epoch.val := by omega
+    refine Eq.trans (if_neg fun h => ?_) (ih hx rx ex)
+    have := ((opensAt_iff hc hx hy rx ry).mp h).1
+    omega
+
 /-! ## The prophecies -/
 
 /-- The run's memory at the first index of the walk at a slot. -/
@@ -236,9 +327,11 @@ noncomputable def cmRun (R : WRun P mabi) (g k0 : Nat) (pi : Usize) : BeamcProof
   fun ar0 w0 e n => firstMem (WalkAt (P.X g) pi ar0 w0) (fun i => (stateAt R k0 i).m.mem)
     fun y => slotOf y.2.1 = (e, n)
 
-/-- The run's memory at the first index of the walk in an epoch. -/
+/-- The run's memory at the first index of the walk in an epoch, and the view there. -/
 noncomputable def maRun (R : WRun P mabi) (g k0 : Nat) (pi : Usize) : BeamcProofs.CertCheck.PendPin.PathMa :=
-  fun ar0 w0 e => firstMem (WalkAt (P.X g) pi ar0 w0) (fun i => (stateAt R k0 i).m.mem) fun y => y.2.1.epoch.val = e
+  fun ar0 w0 =>
+    ⟨fun e => firstMem (WalkAt (P.X g) pi ar0 w0) (fun i => (stateAt R k0 i).m.mem) fun y => y.2.1.epoch.val = e,
+      fun e => viewAt R g k0 pi ar0 w0 (firstIdx (WalkAt (P.X g) pi ar0 w0) fun y => y.2.1.epoch.val = e)⟩
 
 open Classical in
 /-- The machine after `i` steps as path `pi`'s walk from `(ar0, w0)` reads it. -/
@@ -309,25 +402,44 @@ theorem slotOpens_run (R0 : Reads) (one : OneCut R) (h' : R.ATrav k0 (i + 1) k')
   rw [e'] at a
   exact ne (slotLe_antisymm a b)
 
-/-- **Where a step opens an epoch the prophecy `ma` is the memory after it** (MEMAT-PROPHECY): `memOpen` at a
-barrier and at a collection. -/
+/-- **Where a step opens an epoch the prophecy `ma` is the memory after it** (MEMAT-PROPHECY), in the view after it
+if the epoch joins the record's collections, else in the view of the epoch before: `memOpen` at a barrier, at a
+collection and at a comparison. -/
 theorem epochOpens_run (R0 : Reads) (one : OneCut R) (h' : R.ATrav k0 (i + 1) k') {pi ci : Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} (hA : Accepted (P.X g) pi ci ar0 w0) {y y' : WState}
     {ps ps' : certcheck_mach.path_check.P} {l l' : certcheck_word.Lits} (h : TgtAt (P.X g) pi ci ar0 w0 i y ps l)
     (h1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) y' ps' l') (r : y.2.2.2.2 = true) (r' : y'.2.2.2.2 = true)
     (lt : y.2.1.epoch.val < y'.2.1.epoch.val) :
-    maRun R g k0 pi ar0 w0 y'.2.1.epoch.val = some (R.T.st k'.1).m.mem := by
+    maRun R g k0 pi ar0 w0 y'.2.1.epoch.val = some (R.T.st k'.1).m.mem ∧
+      (ps'.gc_epochs.val ≠ ps.gc_epochs.val → (maRun R g k0 pi ar0 w0).view y'.2.1.epoch.val =
+        MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) ∧
+      (ps'.gc_epochs.val = ps.gc_epochs.val → (maRun R g k0 pi ar0 w0).view y'.2.1.epoch.val =
+        (maRun R g k0 pi ar0 w0).view y.2.1.epoch.val) := by
   have hc : CutOfPath (P.X g) pi ci := by
     obtain ⟨_, _, _, _, _, hc, -⟩ := hA
     exact hc
-  unfold maRun
-  refine Eq.trans (firstMem_eq (i := i + 1) (y := y') ⟨r', ci, ps', l', hc, h1⟩ rfl fun j hj z hz e => ?_)
-    (by rw [stateAt_eq one h'])
-  obtain ⟨a, -⟩ := slot_new R0 hc h h1 r r' hj hz
-  have e' : z.2.1.epoch.val = y'.2.1.epoch.val := e
-  unfold SlotLe slotOf at a
-  dsimp only at a
-  omega
+  have w1 : WalkAt (P.X g) pi ar0 w0 (i + 1) y' := ⟨r', ci, ps', l', hc, h1⟩
+  have no : ∀ j < i + 1, ∀ z, WalkAt (P.X g) pi ar0 w0 j z → ¬ z.2.1.epoch.val = y'.2.1.epoch.val := by
+    intro j hj z hz e
+    obtain ⟨a, -⟩ := slot_new R0 hc h h1 r r' hj hz
+    unfold SlotLe slotOf at a
+    dsimp only at a
+    omega
+  have new : (maRun R g k0 pi ar0 w0).view y'.2.1.epoch.val = viewAt R g k0 pi ar0 w0 (i + 1) :=
+    congrArg (viewAt R g k0 pi ar0 w0) (firstIdx_eq (p := fun z => z.2.1.epoch.val = y'.2.1.epoch.val) w1 rfl no)
+  refine ⟨?_, fun ne => ?_, fun eq => ?_⟩
+  · unfold maRun
+    exact Eq.trans (firstMem_eq (i := i + 1) (y := y') w1 rfl no) (by rw [stateAt_eq one h'])
+  · rw [new]
+    refine Eq.trans (if_pos ((opensAt_iff hc h h1 r r').mpr ⟨lt, ne⟩)) ?_
+    rw [stateAt_eq one h']
+  · rw [new]
+    refine Eq.trans (if_neg fun o => ((opensAt_iff hc h h1 r r').mp o).2 eq) ?_
+    obtain ⟨le, z, ⟨rz, c, pz, lz, cz, tz⟩, ez⟩ :=
+      firstIdx_spec (T := WalkAt (P.X g) pi ar0 w0) (p := fun z => z.2.1.epoch.val = y.2.1.epoch.val)
+        ⟨r, ci, ps, l, hc, h⟩ rfl
+    obtain rfl := cz.unique hc
+    exact viewAt_same R0 hc tz rz le h r ez
 
 /-- **The call prophecy at a call's return** (`CallRuns.tgt`, `TgtRuns`): it is `pwOf` at the walk's reads, which after
 step `i` are the machine's at the return. -/
@@ -362,12 +474,13 @@ theorem running_zero {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa
   obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
   rfl
 
-/-- **`StartFacts` of a run with its own prophecies.** What the entry view reads (`sees`) and the off-heap words
-(`off`) are the cut's (`CutFrame.CutHeap`), the contract's locations (`sorted`) the acceptance's. Left: the preamble's
+/-- **`StartFacts` of a run with its own prophecies.** What the entry view reads (`sees`), the off-heap words
+(`off`) and that the view is the machine's (`hview`) are the cut's (`CutFrame.CutHeap`), the contract's locations (`sorted`) the acceptance's. Left: the preamble's
 reads (`reads`, START-NODES). -/
 theorem startFacts_run (R : WRun P mabi) {g c k : Nat} {pin : EntryPin}
     (sees : pin.view.Sees (P.X g).prog.literals)
     (off : MachEv.OffInMem (P.X g).prog (R.T.st k))
+    (hview : pin.view = MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k))
     (sorted : ∀ ct, (P.X g).cert.contracts.val[c]? = some ct → certcheck_mach.path_check.locs_sorted ct = ok true)
     (reads : BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c) : StartFacts (withRun R) g c pin k where
   side := {
@@ -376,10 +489,16 @@ theorem startFacts_run (R : WRun P mabi) {g c k : Nat} {pin : EntryPin}
     sorted := sorted
     mem := fun pi ci ar0 w0 y ps l _ hA h => by
       obtain ⟨_, _, _, _, _, hc, -⟩ := hA
-      show maRun R g k pi ar0 w0 y.2.1.epoch.val = some (R.T.st k).m.mem
-      unfold maRun
-      exact Eq.trans (firstMem_eq (i := 0) (y := y) ⟨running_zero h, ci, ps, l, hc, h⟩ rfl
-        fun j hj => absurd hj (Nat.not_lt_zero j)) (by rw [stateAt_zero])
+      have w0' : WalkAt (P.X g) pi ar0 w0 0 y := ⟨running_zero h, ci, ps, l, hc, h⟩
+      refine ⟨?_, ?_⟩
+      · show maRun R g k pi ar0 w0 y.2.1.epoch.val = some (R.T.st k).m.mem
+        unfold maRun
+        exact Eq.trans (firstMem_eq (i := 0) (y := y) w0' rfl fun j hj => absurd hj (Nat.not_lt_zero j))
+          (by rw [stateAt_zero])
+      · show viewAt R g k pi ar0 w0 (firstIdx _ _) = _
+        rw [firstIdx_eq (i := 0) (y := y) w0' rfl fun j hj => absurd hj (Nat.not_lt_zero j), hview]
+        show MachEv.heapView _ _ (stateAt R k 0) = _
+        rw [stateAt_zero]
     slot := fun pi ci ar0 w0 y ps l _ hA h => by
       obtain ⟨_, _, _, _, _, hc, -⟩ := hA
       show cmRun R g k pi ar0 w0 y.2.1.epoch.val y.2.1.mem.val.length = some (R.T.st k).m.mem

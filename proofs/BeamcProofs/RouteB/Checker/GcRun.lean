@@ -63,13 +63,18 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi}
 
 /-! ## The epoch a step opens -/
 
-/-- **The prophecy `ma` is right at an epoch a step of a traversal opens**: the memory after the step. -/
+/-- **The prophecy `ma` is right at an epoch a step of a traversal opens**: the memory after the step, and the view
+after it where the step's epoch joins the record's collections, else the view of the epoch before. -/
 def EpochOpens (R : WRun P mabi) : Prop :=
   ∀ {g k0 i : Nat} {k' : Nat × Nat}, R.ATrav k0 (i + 1) k' → ∀ {pi ci : Usize}
     {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}, Accepted (P.X g) pi ci ar0 w0 → ∀ {y y' : WState}
     {ps ps' : certcheck_mach.path_check.P} {l l' : certcheck_word.Lits}, TgtAt (P.X g) pi ci ar0 w0 i y ps l →
     TgtAt (P.X g) pi ci ar0 w0 (i + 1) y' ps' l' → y.2.2.2.2 = true → y'.2.2.2.2 = true →
-    y.2.1.epoch.val < y'.2.1.epoch.val → P.ma g k0 pi ar0 w0 y'.2.1.epoch.val = some (R.T.st k'.1).m.mem
+    y.2.1.epoch.val < y'.2.1.epoch.val → P.ma g k0 pi ar0 w0 y'.2.1.epoch.val = some (R.T.st k'.1).m.mem ∧
+    (ps'.gc_epochs.val ≠ ps.gc_epochs.val → (P.ma g k0 pi ar0 w0).view y'.2.1.epoch.val =
+      MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) ∧
+    (ps'.gc_epochs.val = ps.gc_epochs.val → (P.ma g k0 pi ar0 w0).view y'.2.1.epoch.val =
+      (P.ma g k0 pi ar0 w0).view y.2.1.epoch.val)
 
 /-- **A run with its own prophecies has it** (`RunProph.epochOpens_run`). -/
 theorem epochOpens_self (R0 : Reads) {s0 : MachEv.State World} (τ : Traj (edgeW P mabi) s0) :
@@ -81,7 +86,7 @@ theorem epochOpens_self (R0 : Reads) {s0 : MachEv.State World} (τ : Traj (edgeW
 /-! ## The callee-saved registers' homes -/
 
 /-- **Where a collection was accepted the homes hold the entry words**, `hm` the machine's homes there. -/
-theorem homes_at {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : Nat → Option Memory}
+theorem homes_at {X : CutCtx World} {eC : Nat → BitVec 64} {pin : EntryPin} {ma : BeamcProofs.SsaSym.W.Openings}
     {Zn : BeamcProofs.CertCheck.Region.Zones} {npin np : Nat → Option (BitVec 64)} {hv : HeapView}
     {cm : Nat → Nat → Option Memory} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {lits : certcheck_word.Lits} {y : WState} {psT : certcheck_mach.path_check.P} {t : MachEv.State World}
@@ -225,15 +230,37 @@ variable (S : ProgStat P mabi row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86
   {ro ke : alloc.vec.Vec opt_verify.seg.Loc} (hk : a.kind = .Gc sp ro ke rm)
 
 include hr hT hi hte in
-/-- **The memory where the collection's epoch opens is the machine's after the step.** -/
-theorem memOpen_run (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') :
-    P.ma g k0 pi ar0 w0 st2.epoch.val = some (R.T.st k'.1).m.mem := by
+/-- `EpochOpens` at a `Gc` event. -/
+theorem epoch_run (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') :
+    P.ma g k0 pi ar0 w0 st2.epoch.val = some (R.T.st k'.1).m.mem ∧
+    (ps'.gc_epochs.val ≠ psT.gc_epochs.val → (P.ma g k0 pi ar0 w0).view st2.epoch.val =
+      MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) ∧
+    (ps'.gc_epochs.val = psT.gc_epochs.val → (P.ma g k0 pi ar0 w0).view st2.epoch.val =
+      (P.ma g k0 pi ar0 w0).view y.2.1.epoch.val) := by
   have hT1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
     obtain ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, w⟩ := hT
     exact ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, .event (.iter w hi) hte⟩
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have e := tgt_gc_epoch R0 hy hi hte
   exact epo ha hr.2.1 hT hT1 hy rfl (by show y.2.1.epoch.val < st2.epoch.val; omega)
+
+include hr hT hi hte sT hk in
+/-- **The collection's epoch opens with the machine's memory and heap view after the step.** -/
+theorem memOpen_run (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') :
+    (P.ma g k0 pi ar0 w0).Opens st2.epoch.val (R.T.st k'.1).m.mem
+      (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by
+  obtain ⟨h1, h2, -⟩ := epoch_run hr hpc hs hT hi hte R0 epo ha
+  have e := (BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs hte).2.1 _ rfl
+    (notBif (by rw [(applyGc_at hi sT.at_ hk).2]; exact sT.at_) hk)
+  exact ⟨h1, h2 (by rw [e]; simp)⟩
+
+include hr hT hi hte in
+/-- **The comparison's epoch opens with the machine's memory after the step and the view before it.** -/
+theorem memKept_run (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
+    (hbif : certcheck_mach.path_check.bifcmp_step (P.X g).segs.val[ci.val] j = ok true) :
+    (P.ma g k0 pi ar0 w0).Carries y.2.1.epoch.val st2.epoch.val (R.T.st k'.1).m.mem := by
+  obtain ⟨h1, -, h2⟩ := epoch_run hr hpc hs hT hi hte R0 epo ha
+  exact ⟨h1, h2 (by rw [(BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs hte).2.2.2 _ rfl hbif])⟩
 
 include S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk in
 /-- **`GcTgtRun.GcAt` at a collection step of the run.** -/
@@ -282,7 +309,7 @@ theorem gcAt_run (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') 
       sep := by rw [eA, F.mabi]; exact M.sep
       osep := by rw [eP, F.mabi]; exact M.osep
       omem := by rw [eP]; exact M.omem
-      memOpen := memOpen_run hr hpc hs hT hi hte R0 epo ha }
+      memOpen := memOpen_run hr hpc hs hT hi hte sT hk R0 epo ha }
 
 include S r x86 hg hop hb sT hk hs in
 /-- **The row the machine takes at an inline collection point**, and the point: a `CallRt Yield | GcAlloc`, its row
@@ -331,7 +358,8 @@ theorem inline_row (he : k.2 = R.E k.1) (run : BranchRun P R.T.st k.1) (st' : St
 include S r hg G hop hr hpc hs hT hb hi hte fa2 sT hk in
 /-- **`StayTgt.gc` and `.mv` from the collection's site**, the entry words after the step those at the homes. -/
 theorem gcTgt_of (R0 : Reads)
-    (memOpen : P.ma g k0 pi ar0 w0 st2.epoch.val = some (R.T.st k'.1).m.mem)
+    (memOpen : (P.ma g k0 pi ar0 w0).Opens st2.epoch.val (R.T.st k'.1).m.mem
+      (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)))
     (s8 : BeamcProofs.CertCheck.WalkGcStep.Slots8 (alloc.vec.Vec.deref ro))
     (site : SiteAt (P.X g) (P.W g) ci eC pin (P.ma g k0 pi ar0 w0) (R.T.st k.1) (R.T.st k'.1) y psT ps' ar ar2 st st2
       cur2 sp rm ro ke (ValOf (P.X g) c σs (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)) pi ci ar0 w0
@@ -353,7 +381,7 @@ theorem gcTgt_of (R0 : Reads)
   obtain ⟨_, _, _, -, -, -, -, ⟨-, alive⟩, -⟩ := id hb
   exact ⟨h, movedCross_gc CutStepGlue.gcGrows hr.2.1 hr.2.2.1 hr.2.2.2.1 hT hpc hs alive hi hte fa2 sT.at_ hk F.call.lk
     F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (WTrace.hop_in hop).1).al8)
-    (by rw [eP]; exact (r.mem k'.1 (WTrace.hop_in hop).2).omem) memOpen site⟩
+    (by rw [eP]; exact (r.mem k'.1 (WTrace.hop_in hop).2).omem) memOpen.1 site⟩
 
 include S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk in
 /-- **`StayTgt.gc` and `.mv` at an inline collection point**: the entry words after the step are those at the

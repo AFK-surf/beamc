@@ -491,7 +491,7 @@ theorem pair_at (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht :
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {pw : BeamcProofs.CertCheck.PendPin.Rets} {σs : State World}
+    {ma : BeamcProofs.SsaSym.W.Openings} {pw : BeamcProofs.CertCheck.PendPin.Rets} {σs : State World}
     {σt : BeamcProofs.Sim.MachEv.State World}
     -- the walk's valuation, the machine read as it is
     {Zn : BeamcProofs.CertCheck.Region.Zones} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}

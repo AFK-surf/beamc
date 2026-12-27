@@ -139,28 +139,30 @@ theorem noGc_of_floor {q : certcheck_mach.path_check.P} {ep floor y : Std.U32}
     (fun hl => (gc_floor_le h g (by rw [BeamcProofs.Ssa.deref_val]; exact hg) hl).trans h1) id⟩
 
 /-- **The memories since the last collection hold the view**: a comparison's call opens an epoch and moves no
-term, so the entry memory of every epoch back to the last collection has the view's stable words. -/
-def SpanMem (mem : Nat → Option BeamcProofs.Sim.Memory) (gcs : List Std.U32) (e : Nat)
+term, so every epoch back to the last collection opened with the view, and its entry memory has the view's
+stable words. A non-collecting barrier's result may be a new term, which the view grows by: it ends the
+span like a collection (`gc_epochs` records every barrier). -/
+def SpanMem (mem : BeamcProofs.SsaSym.W.Openings) (gcs : List Std.U32) (e : Nat)
     (v : BeamcProofs.Sim.HeapView) : Prop :=
-  ∀ y, NoGc gcs y e → ∃ m, mem y = some m ∧
+  ∀ y, NoGc gcs y e → mem.view y = v ∧ ∃ m, mem y = some m ∧
     ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x
 
 /-- The span of an epoch no earlier one reaches: its own memory. -/
-theorem SpanMem.here {mem : Nat → Option BeamcProofs.Sim.Memory} {gcs : List Std.U32} {e : Nat}
+theorem SpanMem.here {mem : BeamcProofs.SsaSym.W.Openings} {gcs : List Std.U32} {e : Nat}
     {v : BeamcProofs.Sim.HeapView} (one : ∀ y, NoGc gcs y e → y = e)
-    (h : ∃ m, mem e = some m ∧ ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x) :
+    (h : mem.view e = v ∧ ∃ m, mem e = some m ∧ ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x) :
     SpanMem mem gcs e v := fun y hy => by rw [one y hy]; exact h
 
 /-- **Where a collection opens the epoch**, the span is that epoch. -/
-theorem SpanMem.gc {mem : Nat → Option BeamcProofs.Sim.Memory} {gcs : List Std.U32} {g : Std.U32}
+theorem SpanMem.gc {mem : BeamcProofs.SsaSym.W.Openings} {gcs : List Std.U32} {g : Std.U32}
     {v : BeamcProofs.Sim.HeapView} (hg : g ∈ gcs)
-    (h : ∃ m, mem g.val = some m ∧ ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x) :
+    (h : mem.view g.val = v ∧ ∃ m, mem g.val = some m ∧ ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x) :
     SpanMem mem gcs g.val v := .here (fun y hy => by have := hy.1; have := hy.2 g hg; omega) h
 
 /-- **Where a call that moves nothing opens the epoch**, the span goes on. -/
-theorem SpanMem.next {mem : Nat → Option BeamcProofs.Sim.Memory} {gcs gcs' : List Std.U32} {e e' : Nat}
+theorem SpanMem.next {mem : BeamcProofs.SsaSym.W.Openings} {gcs gcs' : List Std.U32} {e e' : Nat}
     {v : BeamcProofs.Sim.HeapView} (h : SpanMem mem gcs e v) (hs : ∀ g ∈ gcs, g ∈ gcs') (he : e + 1 = e')
-    (hn : ∃ m, mem e' = some m ∧ ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x) :
+    (hn : mem.view e' = v ∧ ∃ m, mem e' = some m ∧ ∀ a x, v.stable a = some x → BeamcProofs.Sim.Memory.words m a = some x) :
     SpanMem mem gcs' e' v := fun y hy => by
   rcases Nat.lt_or_eq_of_le hy.1 with hl | rfl
   · refine h y ⟨by omega, fun g hg => ?_⟩
@@ -189,10 +191,21 @@ theorem EnvSpan.sub {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {gcs gcs' : 
 /-- The side facts at an earlier epoch of the span. -/
 theorem EnvSpan.at_ {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {gcs : List Std.U32} {E : WEnv}
     (h : EnvSpan S V gcs E) {y : Nat} (hy : NoGc gcs y E.epoch) : EnvSide S V { E with epoch := y } where
-  view := h.span y hy
+  view := (h.span y hy).2
   lit := h.lit
   ptr := h.ptr
   cmp := h.cmp
+
+/-- **The epochs from the floor on opened with the view.** -/
+theorem EnvSpan.view_of_floor {S : Nat → Prop} {V : BeamcProofs.SsaSym.Env} {E : WEnv}
+    {q : certcheck_mach.path_check.P} {ep floor : Std.U32} (h : EnvSpan S V q.gc_epochs.val E)
+    (hep : E.epoch = ep.val)
+    (hf : certcheck_mach.path_check.gc_floor (alloc.vec.Vec.deref q.gc_epochs) ep = ok floor) :
+    ∀ e, floor.val ≤ e → e ≤ ep.val → E.memAt.view e = E.view := fun e h1 h2 =>
+  (h.span e (by
+    rw [hep]
+    exact ⟨h2, fun g hg => (Nat.lt_or_ge ep.val g.val).symm.imp
+      (fun hl => (gc_floor_le hf g (by rw [BeamcProofs.Ssa.deref_val]; exact hg) hl).trans h1) id⟩)).1
 
 /-- **`lit_ep_of` reads the log.** -/
 theorem _root_.BeamcProofs.CertCheck.WalkRecord.lit_ep_mem {q : certcheck_mach.path_check.P} {step : Std.U32} {lit : Std.U32} {pol : Bool}

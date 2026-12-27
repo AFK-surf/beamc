@@ -87,7 +87,7 @@ theorem endLocs_fr {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certcheck_mach.path
 /-! ## The word a location holds -/
 
 variable {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView} {RT : Reads}
-  {ma : Nat → Option BeamcProofs.Sim.Memory} {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64}
+  {ma : BeamcProofs.SsaSym.W.Openings} {npin : Nat → Option (BitVec 64)} {entryCsr : Nat → BitVec 64}
   {st4 : certcheck_mach.MState} {arF : Arena} {psF : certcheck_mach.path_check.P} {E : WEnv} {ρ : Nat → BitVec 64}
 
 theorem bound_of (fF : EndFacts X.f X.linked arF) : (absArena arF).length < BeamcProofs.SsaSym.NONE := by
