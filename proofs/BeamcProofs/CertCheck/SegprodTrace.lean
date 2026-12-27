@@ -931,7 +931,7 @@ theorem restored_check_window {ops : Slice beamc_core.mach.MachOp} {cret : U8} {
     refine .inr ⟨by omega, ?_⟩
     obtain ⟨hlt, eop⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hmo
     rw [← hiv, List.getElem?_eq_getElem hlt, ← eop]
-    have hdn : d ≠ core.num.U8.MAX := by simpa using hdn
+    have hdn : r ≠ core.num.U8.MAX := by simpa using hdn
     unfold mach_verify.segprod.move_of at hd
     cases mo with
     | MovRR dst src =>
