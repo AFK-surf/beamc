@@ -424,8 +424,8 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
                 (epochOpens_self R0 τ) (retsOpen_self τ) MF1 init0 here1 hop trav ep hI hp hx hl hk arm stack A he ra
                 run stop pk e
             · exact RtOutExc.out_prim R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) (CS.next g hg) cs
-                (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 callers here1 hop trav ep hI hp hx hl hk arm stack A
-                he ra run stop pk e
+                (epochOpens_self R0 τ) (retsOpen_self τ) PO1 init0 callers here1 hop trav ep hI hp hx hl hk arm stack
+                hs.2.1 hs.2.2 A he ra run stop pk e
           rcases RtOutRun.thunk_of_call S1 hg (G1 g hg) A e with h | h
           · exact RtOutRun.out_direct R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
               (epochOpens_self R0 τ) (retsOpen_self τ) BL1 pids BK1 init0 here1 callers hop trav ep hI hp hx hl hk arm
