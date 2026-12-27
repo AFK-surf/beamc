@@ -1049,7 +1049,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             have := Result.ok_injective hbd
             simpa using this
           rw [← hL] at hs1
-          exact endFacts_sync hA hs (.inl ⟨hpc, hpx, .inr ⟨_, _, _, _, bi1, h1.tail hs1, hbk, .inl ⟨rfl, rfl, rfl⟩⟩⟩)
+          exact endFacts_sync hA hs (b0 := cutBlock X c) (.inl ⟨hpc, hpx, .inr ⟨_, _, _, _, bi1, h1.tail hs1, hbk, .inl ⟨rfl, rfl, rfl⟩⟩⟩)
         · obtain ⟨_, _, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk', hbad', -⟩ := src_walk_of_accepted hA
           obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
           have nb' : ∀ e, fo ≠ .Bad e := by
@@ -1063,7 +1063,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           have heq : (z'.1, z'.2.1, z'.2.2.1, .Edge t' a', bi1, false) = (arE, psE, wE, fo, biE, gE) := by
             rcases Relation.ReflTransGen.cases_head hreach with e | ⟨_, hcont, _⟩
             · exact e
-            · rw [hdone] at hcont; cases Result.ok_injective hcont
+            · unfold ContStep at hcont; rw [hdone] at hcont; cases Result.ok_injective hcont
           have harE : z'.1 = arE := congrArg (·.1) heq
           rw [harE]
           exact end_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalk'
