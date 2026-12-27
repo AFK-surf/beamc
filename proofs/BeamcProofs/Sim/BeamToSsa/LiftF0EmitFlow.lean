@@ -323,7 +323,7 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   iterate 15 exact emit_typeTest (by simp [typeTestOps])
   · rw [show (58#u16 : U16).val = 58 by simp]; exact emit_testArity
   · rw [show (159#u16 : U16).val = 159 by simp]; exact emit_isTaggedTuple
@@ -358,6 +358,7 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   · exact emit_typeTest (by simp [typeTestOps])
   · rw [show (112#u16 : U16).val = 112 by simp]; exact emit_apply
   · rw [show (113#u16 : U16).val = 113 by simp]; exact emit_applyLast
+  · rw [show (20#u16 : U16).val = 20 by simp]; exact emit_send
 
 /-- One accepted instruction keeps the rows good and the frame. A raise may be in any
 block (`F0TermOk`), so `raiseAt` is not needed by any opcode. -/

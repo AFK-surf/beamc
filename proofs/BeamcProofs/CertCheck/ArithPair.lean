@@ -23,7 +23,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.ArithStep
 open BeamcProofs.CertCheck.BarrierRow (IsArith)
 open BeamcProofs.CertCheck.BarStepOnce (SegFwd)
-open BeamcProofs.CertCheck.BifVals (pair_at)
+open BeamcProofs.CertCheck.BifVals (argsRepr_of_words pair_at)
 open BeamcProofs.CertCheck.CallVals (pair_barrier_op)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.PendPin (Pend PendFree)
@@ -65,9 +65,10 @@ def LandAt {World : Type} (X : CutCtx World) (c : Nat) (pi : Usize) (arS0 : Beam
     BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
     BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp
 
-/-- **What one start of a path gives at an arithmetic call** `o` on the values `va`, `vb`: the source's silent run to the
-row `σ1` the path pairs with it, and the row's step. `pw`: the run's prophecy; when it is the one read off the target's
-run (`RR`, `H`), a machine that came back with a word for the value has the path's source half past the row. -/
+/-- **What one start of a path gives at an arithmetic call** `o` on the values `va`, `vb`: the source's silent run to
+the row `σ1` the path pairs with it, and the row's step; `σs` holds no exception, `σ1` being at no landing. `pw`: the
+run's prophecy; when it is the one read off the target's run (`RR`, `H`), a machine that came back with a word for
+the value has the path's source half past the row. -/
 def Starts {World : Type} (X : CutCtx World) (c : Nat) (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64)
     (i : Nat) (psT ps' : certcheck_mach.path_check.P) (st2 : certcheck_mach.MState) (σs : State World) (o : I64Op)
     (va vb : FullVal) (npin : Nat → Option (BitVec 64)) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
@@ -76,15 +77,16 @@ def Starts {World : Type} (X : CutCtx World) (c : Nat) (pi ci : Usize) (ar0 : Be
   ∃ (σ1 : State World) (tr1 : BeamcProofs.Spec.Trace),
     ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧ ProcKeep σs σ1 ∧
     Quiet X.f X.base X.m σ1 ∧ ¬ LeftAt X c pi ci ar0 w0 (psT.bars.val.length + 1) ∧
+    (BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σs → σs.frame.caught = none) ∧
     (∀ e, arithRes o va vb = .error e → NoHandlers σ1 →
       FullSsa.step X.runtime X.code σ1 = .done [.evExit e] (.exited e)) ∧
     (∀ v, arithRes o va vb = .ok v → ∃ σ',
       BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next [] σ' ∧ ProcKeep σ1 σ' ∧
       ∀ (RR : BeamcCore.Opt.ssa_sym.sym.Arena → U64 → Nat → Reads) (H : Nat → HeapView),
         pw = pwOf X RR H ci pi ar0 w0 → ∀ ret, LaneRepr (H (i + 1)) .Term ret v →
-        -- a register that holds a result of the barrier holds the returned word
-        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ q, RegHolds st2 q r.val →
-          (RR ar0 w0 (i + 1)).reg q = ret) →
+        -- a register holds each result of the barrier, and any that does holds the returned word
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, (∃ q, RegHolds st2 q r.val) ∧
+          ∀ q, RegHolds st2 q r.val → (RR ar0 w0 (i + 1)).reg q = ret) →
         ∀ σ0, SilTo X σ0 σ' →
           LandAt X c pi arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val σ0)
 
@@ -218,10 +220,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     have := fF.2.1; omega
   have nova : a.overflow = false := fF.1.2.2.1
   obtain ⟨_, _, _, _, -, hk'⟩ := key_arithRow hkey ia'
-  obtain rfl : a = a3 := by
-    cases hbind with
-    | results _ _ e => exact e
-    | send h => rcases hk' with ⟨h', -⟩ | ⟨h', -⟩ <;> rw [h'] at h <;> cases h
+  obtain rfl : a = a3 := hbind.arena
   have Fe : Fr a3p a := BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc
   have Fc : Fr a2 a := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans Fe
   have bd2 : (absArena a2).length < BeamcProofs.SsaSym.NONE :=
@@ -244,26 +243,31 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     rcases hu with rfl | rfl
     · exact t2
     · exact t3
-  have args2 := fin hpb Fe fF Fz (fun u hu => dom u (by rw [syo, ← hkv]; exact hu)) ty (by rw [hkv]; exact reads)
+  have reads2 : (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs := by
+    rw [hkv]; exact reads
+  have args2 := argsRepr_of_words (by have := (SameArgs.reads_at reads2).1; omega)
+    (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) _ (List.mem_of_getElem? hins)
+      (fun _ _ _ h => by cases ho : arithOp op <;> rw [ho] at h <;> cases h) u (by rw [syo, ← hkv]; exact hu))
+    (fin hpb Fe fF Fz (fun u hu => dom u (by rw [syo, ← hkv]; exact hu)) ty reads2)
   rw [hkv] at args2
   obtain rfl : vs = [va, vb] := BeamcProofs.CertCheck.WorldAhead.argsRepr_functional args2 rep
   obtain ⟨good, bad⟩ := step_arith code reads
   have quiet : Quiet X.f X.base X.m σ1 :=
     ⟨at1.md, b', sb, hsb, .inl ⟨k.val, _, hins, at1.pc, .inr (by
-      rcases hk' with ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] <;> rfl)⟩⟩
-  refine ⟨σ1, tr1, st1, er1, pk, quiet, nl, bad, fun v hv => ?_⟩
+      rcases hk' with ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] <;> rfl),
+      fun ⟨_, _, _, _, h, _⟩ => by cases ho : arithOp op <;> rw [ho] at h <;> cases h⟩⟩
+  refine ⟨σ1, tr1, st1, er1, pk, quiet, nl,
+    arithRow_free S.rows (arithRow_at rows hsb at1.md at1.pc hins t1) st1 pk, bad, fun v hv => ?_⟩
   obtain ⟨σ', next, land, pk', at'⟩ := arith_lands (l := l) (r := r) (op := arithOp op) at1.safe (good v hv)
   refine ⟨σ', next, pk', fun RR H pwE ret hret held σ0 sil0 => after σ' σ0 sil0 fun ins' key' hins' _ _ => ?_⟩
   obtain rfl := Option.some.inj (hins.symm.trans hins')
-  refine ⟨land, fun d' r' _ hd hbar' hp hnp hv' => ?_, fun ⟨_, _, _, _, h⟩ => ?_⟩
-  · rw [arithIns_dests] at hd
-    obtain rfl : d = d' := by simpa using hd
-    obtain ⟨bar, hbar', hr⟩ := hbar'
-    have mem : r' ∈ bar.results.val := by rw [hr]; exact List.mem_singleton_self _
-    rw [pwE]
-    exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv' hbar' mem fun q hq =>
-      ⟨.Term, v, t1, at', by rw [held bar hbar' r' mem q hq]; exact hret⟩
-  · exfalso
-    rcases hk' with ⟨h', -⟩ | ⟨h', -⟩ <;> rw [h'] at h <;> cases h
+  refine .inl ⟨land, fun d' r' hd hbar' hp hnp hv' => ?_⟩
+  rw [arithIns_dests] at hd
+  obtain rfl : d = d' := by simpa using hd
+  obtain ⟨bar, hbar', hr⟩ := hbar'
+  have mem : r' ∈ bar.results.val := by rw [hr]; exact List.mem_singleton_self _
+  rw [pwE]
+  exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv' (held bar hbar' r' mem).1 fun q hq =>
+    ⟨.Term, v, t1, at', by rw [(held bar hbar' r' mem).2 q hq]; exact hret⟩
 
 end BeamcProofs.CertCheck.ArithPair

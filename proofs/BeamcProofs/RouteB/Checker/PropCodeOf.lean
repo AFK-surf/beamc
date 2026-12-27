@@ -211,6 +211,23 @@ theorem code_of_check (F : CodeFacts arch prog g p mf) {q : Usize} {l : U32} (K 
     propCode_fold o1 F.cret hv K.jcc hl (fun k' h' => F.uniq l _ _ h' hl) hle blk hret, rfl,
     ⟨m - a + 2, hi, Nat.zero_le _, d, w, by rw [e]; exact hm⟩⟩
 
+/-- **What a `send`'s check compares with**: the non-value. -/
+theorem check_val_send {q : Usize} {l n : U32} (K : CheckAt p mf q l)
+    (hop : mf.ops.val[q.val]? = some (.CallRt .Send n)) :
+    ∃ imm : I32, mf.ops.val[q.val + 1]? = some (.CmpRI p.ri.cret imm) ∧
+      imm.bv.signExtend 64 = MachEv.theNonValue := by
+  obtain ⟨imm, k, o1, ⟨i1, h1, h2⟩, hk⟩ := K.cmp
+  have h := hk p rfl fun r m e => by
+    rw [hop] at e
+    cases e
+  unfold mach_verify.segprod.call_exc_value at h
+  rw [ResolverTgt.index_of hop] at h
+  simp only [bind_ok] at h
+  have hk0 : k = abi.TERM_THE_NON_VALUE := of_decide_eq_true (Result.ok_injective h)
+  refine ⟨imm, o1, ?_⟩
+  rw [← imm_cast_bv h1 h2, hk0]
+  exact nv_bv
+
 /-- **The code after a direct call with its check**, which loads the non-value. -/
 theorem check_code (F : CodeFacts arch prog g p mf) {q : Usize} {l f n : U32} (K : CheckAt p mf q l)
     (hop : mf.ops.val[q.val]? = some (.CallFunc f n)) :

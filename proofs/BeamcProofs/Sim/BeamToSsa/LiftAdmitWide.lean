@@ -3,7 +3,7 @@ import BeamcProofs.Frontend.DecodeShapeChecks
 
 /-! **The data and test opcodes the certified build accepts beside the admission table.** The opcodes
 that move a term, build or read a tuple or a list cell, build a closure, the tests, comparisons and
-switches, `trim`, `swap`, the remote calls
+switches, `trim`, `swap`, `send`, the remote calls
 `call_ext` and `call_ext_last`, the dynamic calls `apply` and `apply_last`, the opcodes that raise `error`, and the BIF instructions
 (`ssa::program::data_opcode`), take any operand `beam::validate` accepts, typed
 registers, literals and big integers too (a switch's subject is any register), which no entry of
@@ -56,24 +56,24 @@ def bifOpcodes : List Nat := [9, 10, 11, 185, 124, 125, 152]
 `put_tuple2` 164, the comparisons 39–44, `trim` 136, `badmatch` 72, `if_end` 73, `case_end` 74,
 `badrecord` 180, the BIF instructions (`bifOpcodes`), the remote calls `call_ext` 7 and
 `call_ext_last` 8, `swap` 169, `move` 64, `make_fun3` 171, `select_val` 59, `select_tuple_arity` 60,
-`is_map` 156, `apply` 112 and `apply_last` 113. -/
+`is_map` 156, `apply` 112, `apply_last` 113 and `send` 20. -/
 def wideOps : List U16 :=
   [45#u16, 46#u16, 47#u16, 48#u16, 49#u16, 50#u16, 51#u16, 52#u16, 53#u16, 55#u16, 56#u16, 57#u16,
     77#u16, 114#u16, 129#u16, 58#u16, 159#u16, 65#u16, 66#u16, 69#u16, 162#u16, 163#u16, 164#u16,
     39#u16, 40#u16, 41#u16, 42#u16, 43#u16, 44#u16, 136#u16, 72#u16, 73#u16, 74#u16, 180#u16,
     9#u16, 10#u16, 11#u16, 185#u16, 124#u16, 125#u16, 152#u16, 7#u16, 8#u16, 169#u16,
-    64#u16, 171#u16, 59#u16, 60#u16, 156#u16, 112#u16, 113#u16]
+    64#u16, 171#u16, 59#u16, 60#u16, 156#u16, 112#u16, 113#u16, 20#u16]
 
 /-- `wideOps` as numbers. -/
 def wideOpcodes : List Nat :=
   [45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129, 58, 159, 65, 66, 69, 162, 163, 164,
     39, 40, 41, 42, 43, 44, 136, 72, 73, 74, 180, 9, 10, 11, 185, 124, 125, 152, 7, 8, 169,
-    64, 171, 59, 60, 156, 112, 113]
+    64, 171, 59, 60, 156, 112, 113, 20]
 
 /-- What `ssa::program::data_narrow` checks of an opcode's operands. The comparisons are the opcodes
-up to 44 that are neither a remote call nor a BIF instruction. -/
+up to 44 that are neither a remote call, a `send` nor a BIF instruction. -/
 def wideShape (op : Nat) : beam.BeamInstr → Prop :=
-  if op = 9 ∨ op = 7 ∨ op = 8 then anyShape
+  if op = 9 ∨ op = 7 ∨ op = 8 ∨ op = 20 then anyShape
   else if op ∈ bifOpcodes then noFailShape
   else if op ≤ 44 ∨ op = 48 ∨ op = 52 ∨ op = 56 ∨ op = 57 ∨ op = 156 then failShape
   else if op = 58 then testArityShape
@@ -86,7 +86,7 @@ theorem wide_val {op : U16} (mem : op ∈ wideOps) : op.val ∈ wideOpcodes := b
   simp only [wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [wideOpcodes]
 
 theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps := by
   have lit : ∀ {x : U16}, x ∈ wideOps → op.val = x.val → op ∈ wideOps := fun inside same => by
@@ -96,7 +96,7 @@ theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps :
     h | h | h | h | h | h | h | h | h | h | h | h |
     h | h | h | h | h | h | h | h | h | h |
     h | h | h | h | h | h | h | h | h | h |
-    h | h | h | h | h | h | h
+    h | h | h | h | h | h | h | h
   · exact lit (x := 45#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 46#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 47#u16) (by simp [wideOps]) (by simp [h])
@@ -148,6 +148,7 @@ theorem wide_of_val {op : U16} (mem : op.val ∈ wideOpcodes) : op ∈ wideOps :
   · exact lit (x := 156#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 112#u16) (by simp [wideOps]) (by simp [h])
   · exact lit (x := 113#u16) (by simp [wideOps]) (by simp [h])
+  · exact lit (x := 20#u16) (by simp [wideOps]) (by simp [h])
 
 /-- **An instruction the certified build accepts**: an admitted one, or one of `wideOps`
 with its shape. -/

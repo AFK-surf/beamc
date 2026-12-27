@@ -141,7 +141,8 @@ theorem prim_arm (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf 
 
 end Arm
 
-/-- **`StepW`'s `.rtcall` clause at the runtime's addition or subtraction that raised** (ARITH-CALL-RUN). -/
+/-- **`StepW`'s `.rtcall` clause at the runtime's addition, subtraction or send that raised** (ARITH-CALL-RUN,
+SEND-CALL-RUN). -/
 theorem arith_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB : R.B = B P R.T.st)
     (hE : R.E = E P R.T.st R.T.len) (cl : ∀ g, g < P.nfun → CutLabels P g)
     (fr0 : (R.T.st 0).frames = []) (hz : (R.T.st 0).m.pc = 0)
@@ -158,7 +159,7 @@ theorem arith_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB :
     (h0 : pcs[0]? = some (s.m.pc + 1)) (hpend : s.proc.pendingExit = none)
     (hfr : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row cal).resumes = .next)
-    (at_ : AtArith P s) (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
+    (at_ : AtRtRaise P s) (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
     (remote : ¬ LocalCheck P s.func s.m.pc) (hz0 : mabi.excClassOf 0 = none)
     (hraised : RowThrows P mabi (P.tbl.row cal) σs s) :

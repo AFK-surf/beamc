@@ -207,7 +207,10 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     exact h
   obtain ⟨σ1, tr1, run, -, pk, md, stop, safe, arms⟩ :=
     bar_pair R0 CutStepGlue.gcGrows hA ht hpc hs hi hte
-      (fun e => key_ne_prim.2.2.2.1 (e.symm.trans hopE))
+      (by
+        rw [hopE]
+        unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+        decide)
       hb seenA fa nnv
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := fun j => xWord mabi σt j)

@@ -434,20 +434,21 @@ theorem event_cases {s : opt_verify.seg.Segment} {ar ar2 : BeamcCore.Opt.ssa_sym
 open Classical in
 /-- The pins after a barrier: the pending results keep theirs (`fz` pins the call's fresh results among
 them), and a node a register of the new state holds takes that register's word: so a tail BIF's result, a
-`Fresh` node in the return register, is pinned to the returned word (`LeftWord`). Any other node has its word of `fz`:
-none at a collecting call, its old pin at one that moves nothing. -/
+`Fresh` node in the return register, is pinned to the returned word (`LeftWord`). Any other node that had a pin has its
+word of `fz`: none at a collecting call, whose `fz` is only on new nodes, its old pin at one that moves nothing. -/
 noncomputable def barPin (ps' : certcheck_mach.path_check.P) (npin fz : Nat → Option (BitVec 64))
     (st2 : certcheck_mach.MState) (R' : Reads) (x : Nat) : Option (BitVec 64) :=
   if Pend ps' x then (npin x).or (fz x)
-  else if h : ∃ r, RegHolds st2 r x then some (R'.reg (Classical.choose h)) else fz x
+  else if h : ∃ r, RegHolds st2 r x then some (R'.reg (Classical.choose h))
+  else if (npin x).isSome then fz x else none
 
-/-- A pin after a barrier is a pending result's, forced by a register, or `fz`'s. -/
+/-- A pin after a barrier is a pending result's, forced by a register, or `fz`'s at a node that had one. -/
 theorem barPin_cases {ps' : certcheck_mach.path_check.P} {npin fz : Nat → Option (BitVec 64)}
     {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState} {R' : Reads}
     {Zn' : BeamcProofs.CertCheck.Region.Zones} (sia : BeamcProofs.CertCheck.Walk.InArena (ar2, st2)) {x : Nat}
     {w : BitVec 64} (h : barPin ps' npin fz st2 R' x = some w) :
     (Pend ps' x ∧ (npin x).or (fz x) = some w) ∨ BeamcProofs.CertCheck.Walk.Forced Zn' R' (ar2, st2) x w ∨
-      ((¬ ∃ r, RegHolds st2 r x) ∧ fz x = some w) := by
+      ((npin x).isSome ∧ fz x = some w) := by
   unfold barPin at h
   split at h
   · rename_i hp
@@ -457,22 +458,25 @@ theorem barPin_cases {ps' : certcheck_mach.path_check.P} {npin fz : Nat → Opti
     have hs := Classical.choose_spec hr
     cases h
     exact .inr (.inl ⟨sia.1.2.1 _ _ hs, fun E ρ φ hc => (hc.hm.regs _ _ hs).symm⟩)
-  · rename_i hr
-    exact .inr (.inr ⟨hr, h⟩)
+  split at h
+  · rename_i hn
+    exact .inr (.inr ⟨hn, h⟩)
+  · cases h
 
-/-- At a collecting call (`fz` only on nodes a register holds) a node that is not pending is pinned to its register's
+/-- At a collecting call (`fz` only on nodes without a pin) a node that is not pending is pinned to its register's
 word. -/
 theorem barPin_forced {ps' : certcheck_mach.path_check.P} {npin fz : Nat → Option (BitVec 64)}
     {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState} {R' : Reads}
     {Zn' : BeamcProofs.CertCheck.Region.Zones} (sia : BeamcProofs.CertCheck.Walk.InArena (ar2, st2))
-    (held : ∀ x w, fz x = some w → ∃ r, RegHolds st2 r x) :
+    (new : ∀ x w, fz x = some w → npin x = none) :
     ∀ x w, ¬ Pend ps' x → barPin ps' npin fz st2 R' x = some w →
       BeamcProofs.CertCheck.Walk.Forced Zn' R' (ar2, st2) x w := by
   intro x w hp h
   rcases barPin_cases sia h with ⟨h, -⟩ | h | ⟨hn, h⟩
   · exact absurd h hp
   · exact h
-  · exact absurd (held x w h) hn
+  · rw [new x w h] at hn
+    cases hn
 
 /-- At a call that moves nothing `fz` has the old pins, so every pin after is `fz`'s or forced. -/
 theorem barPin_kept {ps' : certcheck_mach.path_check.P} {npin fz : Nat → Option (BitVec 64)}
@@ -507,13 +511,12 @@ def BarTgt (Vo : (Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) → (Na
   ∀ Zn vn npin, Vo vn npin → CohAtP (CutEnvV X entryCsr pin ma Zn npin y psT) Zn (Reads.ofState (seen X W ci σt y).m)
       (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) cm ma vn npin psT.lits (ar, st) →
     BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn →
-    ∃ Zn' fz, ((BeamcProofs.CertCheck.EventBarrier.CPrem (Zn := Zn)
+    ∃ Zn' fz, (BeamcProofs.CertCheck.EventBarrier.CPrem (Zn := Zn)
         (hv := BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (Pend ps') (Reads.ofState (seen X W ci σt y).m)
         (Reads.ofState (seen X W ci σt' y').m) Zn' (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') ma
         (excVn psT ps' npin vn) npin fz ps'.lits ar
         seg st psT cur step y'.1 y'.2.1 y'.2.2.1 (CutEnvV X entryCsr pin ma Zn npin y psT)
-        (CutEnvV X entryCsr' pin ma Zn' (barPin ps' npin fz y'.2.1 (Reads.ofState (seen X W ci σt' y').m)) y' ps') ∧
-        ∀ x w, fz x = some w → ∃ r, RegHolds y'.2.1 r x) ∨
+        (CutEnvV X entryCsr' pin ma Zn' (barPin ps' npin fz y'.2.1 (Reads.ofState (seen X W ci σt' y').m)) y' ps') ∨
       (CohAtP (CutEnvV X entryCsr' pin ma Zn' (barPin ps' npin fz y'.2.1 (Reads.ofState (seen X W ci σt' y').m)) y' ps')
           Zn' (Reads.ofState (seen X W ci σt' y').m) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') cm ma
           (excVn psT ps' npin vn) fz ps'.lits (y'.1, y'.2.1) ∧
@@ -581,11 +584,31 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   have coh' := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi faR nnv hco
   obtain ⟨Zn', fz, prem, hzi'⟩ := tgt Zn vn npin (valOf_of hsrc hpp vnl nf) coh' hzi
+  -- a collecting call's `fz` is on new nodes, which had no pin
+  have new : BeamcProofs.CertCheck.EventBarrier.CPrem (Zn := Zn)
+      (hv := BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (Pend ps') (Reads.ofState (seen X W ci σt y).m)
+      (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) Zn'
+      (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') (ma pi ar0 w0) (excVn psT ps' npin vn) npin fz ps'.lits ar
+      X.segs.val[ci.val] st psT cur step ar2 st2 cur2 (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT)
+      (CutEnvV X entryCsr' pin (ma pi ar0 w0) Zn' (barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt'
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m))
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps') →
+      ∀ x w, fz x = some w → npin x = none := by
+    intro h x w hf
+    obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+    have h1 := ((h vals ar1 res terms bp).2.1 x w hf).1
+    obtain ⟨-, -, -, -, _, _, _, -, -, -, -, -, -, -, -, -, -, pn, -⟩ := id coh'
+    cases hp : npin x with
+    | none => rfl
+    | some w0 =>
+      have h2 := (pn x w0 hp).1
+      simp only at h2
+      omega
   have nfE : BeamcProofs.CertCheck.FactDefs.NodeFacts y.1 y.2.1 (excVn psT ps' npin vn) :=
     ⟨nf.tagsIn, nf.sizesIn, fun t v h1 h2 => nf.val t v h1 (excVn_term h2)⟩
   exact invBody_event_barrier_c bgc hte (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _)
     (cohAtP_excVn coh' (BeamcProofs.CertCheck.CallMove.pendFree_stop (Reads.ofState (seen X W ci σt y).m) hi hco.1 hpf))
-    fa sia nnv2 fz (prem.imp (fun h => ⟨h.1, barPin_forced sia h.2⟩) fun h => h.1.repin (barPin_kept sia h.2))
+    fa sia nnv2 fz (prem.imp (fun h => ⟨h, barPin_forced sia (new h)⟩) fun h => h.1.repin (barPin_kept sia h.2))
     (hpp.keep pre fun _ _ => rfl)
     (npin' := barPin ps' npin fz st2 (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)) (fun x hx => by unfold barPin; rw [if_pos hx])
     (src Zn vn npin fz hco hzi mvi hal hpp hsrc)

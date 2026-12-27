@@ -5,8 +5,7 @@ import BeamcProofs.SsaSym.SrcRowBarrier
 
 `envDenote_bar`: when the row that pairs a barrier has returned, with its value `v` written to the row's
 destination, the walk's environment at the next row denotes the registers. The row defines at most one
-value (`bar_row_dests`; `GetException` defines three: `envDenote_writes`); the walk binds it to the barrier's result, a node that denotes `v`, or, for a
-`Send`, to the message's own node (`envDenote_send`).
+value (`bar_row_dests`; `GetException` defines three: `envDenote_writes`); the walk binds it to the barrier's result, a node that denotes `v`.
 -/
 
 namespace BeamcProofs.SsaSym.Ext
@@ -79,7 +78,7 @@ theorem bar_row_dests {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins :
   case effectExit d x =>
     -- a `CallBif` with an exception edge (U1)
     obtain ⟨m, fn, xs, rfl⟩ := recipe_effectExit hrc
-    refine ⟨?_, fun _ => by simp [verifierDestinations], RR.1, fun d' n h => by simp [baseRecipe] at h⟩
+    refine ⟨?_, fun _ => by simp [verifierDestinations], rel.1, fun d' n h => by simp [baseRecipe] at h⟩
     have e2 := congrArg InstrSym.defs RR.2
     simp only [absInstrSym] at e2
     have e3 := congrArg (List.map Prod.fst) e2
@@ -231,37 +230,5 @@ theorem envDenote_writes {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry
       rw [h2]
       exact e5 w i hw ni
     · exact ⟨v, h1⟩
-
-open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs) in
-/-- **`EnvDenote` after a paired `Send`**: the walk binds the row's destination to the message's own
-node, and the register holds the message (`Send` returns it). `sendT`: the two have one type. -/
-theorem envDenote_send {ar ar3 ar' : ssa_sym.sym.Arena} {E : Env} {f : ssa.SsaFunction}
-    {entry : List ssa.ValId} {ps ps1 ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    {regs : RegFile} {b k : Nat} {blk : ssa.SsaBlock} {dst dest msg : ssa.ValId} {reds : Bool} {v : U32}
-    {x : FullVal} (env : EnvDenote (absArena ar) E f entry ps regs (b, k))
-    (pre : absArena ar <+: absArena ar3)
-    (hb : f.blocks.val[b]? = some blk) (hk : blk.instrs.val[k]? = some (.Send dst dest msg reds))
-    (uniq : UniqueDefs f) (dsafe : DstSafe f) (dom : DefDominates f msg (b, k))
-    (same : envOf ps1 = envOf ps ∧ ps1.readable = ps.readable)
-    (hv : BeamcCore.CertCheck.certcheck_mach.path_check.src_val ar3 f ps1 msg = ok (v, ar'))
-    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
-    (ne : v ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE)
-    (upd : envOf ps' = (envOf ps1).set dst.val v.val) (hps : ps' = { ps1 with env := ps'.env })
-    (sendT : (valType f msg).map valTypeCode = (valType f dst).map valTypeCode)
-    (hx : regs (slot entry msg) = some x) (rf : RawFlow f) :
-    EnvDenote (absArena ar') E f entry ps' (regs.write (slot entry dst) x) (b, k + 1) := by
-  have ne' : v.val ≠ NONE := fun h => ne (UScalar.eq_of_val_eq (h.trans none_val.symm))
-  have env3 : EnvDenote (absArena ar3) E f entry ps1 regs (b, k) :=
-    envDenote_keep (envDenote_prefix env pre) same.1 same.2
-  obtain ⟨p1, h1, h2⟩ := src_val_sound hv nov bound env3 dom ne' rf
-    (rf.row blk (List.mem_of_getElem? hb) _ (List.mem_of_getElem? hk) (by intros; simp) msg
-      (by simp [symOperands, instrOperands]))
-  obtain ⟨-, h3⟩ := src_val_lane hv nov bound (fun w j hw nj => (env3.1 w j hw nj).1) env3.2.2.2.1
-    (fun ins' d n h => dsafe ins' [] d _ (.inl (const_recipe h []))) ne'
-  refine envDenote_define env (pre.trans p1) hb hk rfl uniq h1 (by rw [h2, hx]) ne' ?_
-    (by rw [hps]; exact same.2) (fun n hn => by simp [baseRecipe] at hn) (h3.trans sendT)
-    (rf.dst blk (List.mem_of_getElem? hb) _ (List.mem_of_getElem? hk) (by intros; simp) dst
-      (by simp [verifierDestinations]))
-  rw [upd, same.1]
 
 end BeamcProofs.SsaSym.Ext

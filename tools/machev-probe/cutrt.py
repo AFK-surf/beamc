@@ -3,7 +3,7 @@
 
 usage: cutrt.py image <build> <program> <rows> <dir> <native_thunk.rs>      a line per entry; exit 1 when a call of one of
                                                                             `rows` was not probed, or one was not judged,
-                                                                            or a fun, a comparison, a dynamic call or a collection was not decided,
+                                                                            or a fun, a comparison, a dynamic call, a send or a collection was not decided,
                                                                             or a builtin that yields part-way was not seen to
        cutrt.py summary <cutrt.tsv> <census strict> <census cut> <native_thunk.rs>   a line per entry; exit 1 when one is
                                                                             neither called nor refused by either build,
@@ -111,6 +111,17 @@ def applies_not_decided(program, check, calls, returns, log):
     return out + ["%s: %s %d, not %d" % (c, k, n.get(k, 0), want.get(k, 0)) for k in sorted({*n, *want}) if n.get(k, 0) != want.get(k, 0)]
 
 
+def sends_not_decided(check, calls, returns):
+    """What check.txt leaves open of the image's Send calls: one that did not return, or one whose destination or message was not read (C9)."""
+    c = "rt.Send"
+    if not calls[c]:
+        return []
+    line = re.search(r"^- C9 arguments of rt\.Send: destination and message judged at (\d+) calls \(undecided (\d+)\)$", check, re.M)
+    out = ["%s: %d calls, %d returns" % (c, calls[c], returns[c])] if calls[c] != returns[c] else []
+    return out + (["%s: no C9 line" % c] if not line else [] if line.groups() == (str(calls[c]), "0") else
+                  ["%s: %d calls, C9 judged %s, undecided %s" % (c, calls[c], *line.groups())])
+
+
 def saved_undecided(check, c):
     """C10: the roots of `c`'s callers in a younger frame's save slot that were not decided."""
     n = re.search(r"^- %s .* c10-roots \d+ \(.*undecided (\d+)\)$" % re.escape(c), check, re.M)
@@ -206,7 +217,7 @@ def image(build, program, rows, d, src):
     missing = [r for r in rows.split(",") if not calls[r]]
     if missing:
         print("cutrt: %s is there for %s, which it did not call" % (program, ", ".join(missing)), file=sys.stderr)
-    undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(program, check, calls) + \
+    undecided = funs_not_decided(check, calls, returns) + cmps_not_decided(program, check, calls) + sends_not_decided(check, calls, returns) + \
         gc_not_decided(check, calls, returns, collected, "rt.GcAlloc" in rows.split(",")) + yields_not_decided(program, check, calls, returns) + \
         applies_not_decided(program, check, calls, returns, os.path.join(d, "gdb.log")) + \
         (["no builtin raised after the process was switched out in it"] if program == RAISES_LATE and not late else [])

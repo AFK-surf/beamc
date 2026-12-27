@@ -126,7 +126,7 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
       obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
         (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
       obtain rfl := Option.some.inj (hk.symm.trans hins)
-      rcases ho with ⟨_, _, _, _, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h),
+      obtain ⟨_, _, _, _, _, h⟩ := ho; cases h),
     fun b' sb' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
@@ -139,7 +139,7 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
     · cases tys
       cases repr
       obtain rfl : σ1.frame.regs = regs := by simpa [RegFile.writeMany] using hw
-      exact .inl ⟨⟨hmd, hpc', fun _ => hregs, (fun d h => by rw [vd] at h; cases h), safe, by intros; simp⟩, fun d r _ h => by cases h⟩
+      exact .inl ⟨⟨hmd, hpc', fun _ => hregs, (fun d h => by rw [vd] at h; cases h), safe, by intros; simp⟩, fun d r h => by cases h⟩
     · cases tys with
       | @cons _ t _ _ ht hn =>
         cases hn
@@ -147,10 +147,10 @@ theorem callBack_callDirect {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : ce
         | @cons _ v _ _ hv hn =>
           cases hn
           obtain rfl : σ1.frame.regs.write (slot X.entry d) v = regs := by simpa [RegFile.writeMany] using hw
-          refine .inl ⟨⟨hmd, hpc', (fun h => by rw [vd] at h; cases h), fun d' h => ?_, safe, by intros; simp⟩, fun d' r _ h hr q hq => ?_⟩
+          refine .inl ⟨⟨hmd, hpc', (fun h => by rw [vd] at h; cases h), fun d' h => ?_, safe, by intros; simp⟩, fun d' r h hr q hq => ?_⟩
           · rw [vd] at h
             cases h
-            exact ⟨v, hregs, fun _ _ _ _ h => by cases h⟩
+            exact ⟨v, hregs⟩
           · cases h
             exact ⟨t, v, ht, by rw [hregs]; simp [RegFile.write], by rw [held r hr q hq]; exact hv⟩
     · simp at one

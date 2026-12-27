@@ -4,7 +4,7 @@ mode runs `ssa::program::check_narrow` after lifting (`CompileSpec.narrow`). It 
 fail-closed, a program with
 * an instruction outside the allowlist
   (`CERTIFIED_OPCODES` ⊆ the admission table, `BeamcProofs.Sim.BeamToSsa.LiftAdmit.certified_sub_admitted`,
-  or an opcode of `data_opcode` (`move`, data, closures, tests, switches, BIFs, remote calls, `swap`), with `data_narrow`'s operand shape);
+  or an opcode of `data_opcode` (`move`, data, closures, tests, switches, BIFs, remote calls, `send`, `swap`), with `data_narrow`'s operand shape);
 * a caught `send` (`CallBif erlang:'!'/2` with an exception edge, `RECV-SEND-CAUGHT`).
 
 This file proves what an accepted run gives: every instruction of every compiled module is
@@ -578,7 +578,7 @@ private theorem ite_true {p : Prop} [Decidable p] {a b : Result Bool} (h : (if p
 private theorem data_opcode_total (op : U16) : ∃ b, ssa.program.data_opcode op = ok b := by
   unfold ssa.program.data_opcode
   rw [bif_opcode_eq, bind_ok]
-  iterate 25 refine ite_total ⟨_, rfl⟩ ?_
+  iterate 26 refine ite_total ⟨_, rfl⟩ ?_
   exact ⟨_, rfl⟩
 
 /-- `data_opcode` holds of the opcodes of `LiftAdmit.wideOps`. -/
@@ -588,7 +588,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
     simp only [bifOpcodes, List.mem_cons, List.not_mem_nil, or_false] at isBif
     simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false]
     omega
-  have values : op.val = 7 ∨ op.val = 8 ∨ op.val = 169 ∨ (39 ≤ op.val ∧ op.val ≤ 53) ∨ (55 ≤ op.val ∧ op.val ≤ 60) ∨ op.val = 64 ∨ op.val = 65 ∨ op.val = 66 ∨
+  have values : op.val = 7 ∨ op.val = 8 ∨ op.val = 20 ∨ op.val = 169 ∨ (39 ≤ op.val ∧ op.val ≤ 53) ∨ (55 ≤ op.val ∧ op.val ≤ 60) ∨ op.val = 64 ∨ op.val = 65 ∨ op.val = 66 ∨
       op.val = 69 ∨ op.val = 72 ∨ op.val = 73 ∨ op.val = 74 ∨ op.val = 77 ∨ op.val = 112 ∨ op.val = 113 ∨ op.val = 114 ∨ op.val = 129 ∨
       op.val = 136 ∨ op.val = 156 ∨ op.val = 159 ∨ op.val = 162 ∨ op.val = 163 ∨ op.val = 164 ∨ op.val = 171 ∨ op.val = 180 := by
     unfold ssa.program.data_opcode at h
@@ -596,7 +596,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
     rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
     · exact absurd (of_decide_eq_true c) isBif
     clear isBif
-    iterate 2
+    iterate 3
       rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
       · subst c
         decide
@@ -756,7 +756,12 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
     simp only [wideShape, v8, or_true, ↓reduceIte]
     trivial
   have n8 : ins.opcode.val ≠ 8 := fun same => o8 (UScalar.eq_of_val_eq (by simpa using same))
-  rw [beam.opcodes.OP_BIF0, if_neg o9, if_neg o7, if_neg o8, bif_opcode_eq, bind_ok] at h
+  by_cases o20 : ins.opcode = 20#u16
+  · have v20 : ins.opcode.val = 20 := by simp [o20]
+    simp only [wideShape, v20, or_true, ↓reduceIte]
+    trivial
+  have n20 : ins.opcode.val ≠ 20 := fun same => o20 (UScalar.eq_of_val_eq (by simpa using same))
+  rw [beam.opcodes.OP_BIF0, if_neg o9, if_neg o7, if_neg o8, if_neg o20, bif_opcode_eq, bind_ok] at h
   by_cases isBif : ins.opcode.val ∈ bifOpcodes
   · simp only [isBif, decide_true, ↓reduceIte] at h
     have shape : noFailShape ins := by
@@ -767,14 +772,14 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
         rw [args] at g0
         exact g0
       · simp at h
-    simpa only [wideShape, n9, n7, n8, or_self, isBif, ↓reduceIte] using shape
+    simpa only [wideShape, n9, n7, n8, n20, or_self, isBif, ↓reduceIte] using shape
   simp only [isBif, decide_false, Bool.false_eq_true, ↓reduceIte] at h
   by_cases o44 : ins.opcode ≤ 44#u16
   · simp only [o44, ↓reduceIte] at h
     have shape := fail_narrow_true h
     rw [args] at shape
     have le : ins.opcode.val ≤ 44 := by scalar_tac
-    simpa [wideShape, failShape, le, n9, n7, n8, isBif] using shape
+    simpa [wideShape, failShape, le, n9, n7, n8, n20, isBif] using shape
   simp only [o44, ↓reduceIte] at h
   by_cases o48 : ins.opcode = 48#u16
   · simp only [o48, ↓reduceIte] at h
@@ -882,7 +887,7 @@ private theorem data_narrow_true {ins : beam.BeamInstr}
   have n164 : ins.opcode.val ≠ 164 := by simpa using other o164
   have n171 : ins.opcode.val ≠ 171 := by simpa using other o171
   have n44 : ¬ ins.opcode.val ≤ 44 := by scalar_tac
-  simp only [wideShape, n9, n7, n8, isBif, n44, n48, n52, n56, n57, n58, n59, n60, n156, n164, n171, or_self, ↓reduceIte]
+  simp only [wideShape, n9, n7, n8, n20, isBif, n44, n48, n52, n56, n57, n58, n59, n60, n156, n164, n171, or_self, ↓reduceIte]
   trivial
 
 /-- **A data, test or BIF instruction the narrow check accepts has its opcode's shape.** -/
