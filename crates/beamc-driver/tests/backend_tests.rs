@@ -3208,41 +3208,75 @@ fn t10a_fn<'a>(p: &'a LowProgram, fun: &str) -> (usize, &'a SsaFunction) {
     (i, &p.functions[i].ssa)
 }
 
-/// V4 + V5 (lowering, liveness, baseline and IRC-witness selection) of the big `select_val`
-/// function, best of 3, and the selected program.
-fn t10a_v4_v5(beam: &[u8], target: Target) -> (std::time::Duration, mach::PhysMachProgram) {
-    let o = t10a_oracle(beam, target);
-    let mut best = std::time::Duration::MAX;
-    let mut out = None;
-    for _ in 0..3 {
-        let t = std::time::Instant::now();
-        let low = lower_rt::lower_program(&o.optimized_ssa, target).unwrap();
-        let base = mach::select_and_validate(&low, target, &[]).unwrap();
-        let with = mach::select_and_validate(&low, target, &o.witness.regalloc).unwrap();
-        best = best.min(t.elapsed());
-        assert_eq!(base.functions.len(), with.functions.len());
-        out = Some(with);
+/// Bytes and calls the current thread asked the allocator for. The compile-cost test compares these
+/// instead of times: they are the same in every run, however busy the machine is.
+struct CountingAlloc;
+
+thread_local! {
+    static ALLOCATED: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+fn count_alloc(bytes: usize) {
+    // `try_with`: the allocator also runs while a thread is torn down.
+    let _ = ALLOCATED.try_with(|c| {
+        let (b, n) = c.get();
+        c.set((b + bytes as u64, n + 1));
+    });
+}
+
+// SAFETY: forwards to the system allocator; only counts.
+unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        count_alloc(l.size());
+        unsafe { std::alloc::System.alloc(l) }
     }
-    (best, out.unwrap())
+    unsafe fn alloc_zeroed(&self, l: std::alloc::Layout) -> *mut u8 {
+        count_alloc(l.size());
+        unsafe { std::alloc::System.alloc_zeroed(l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        count_alloc(new_size);
+        unsafe { std::alloc::System.realloc(p, l, new_size) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+}
+
+#[global_allocator]
+static COUNTING_ALLOC: CountingAlloc = CountingAlloc;
+
+/// What V4 + V5 (lowering, liveness, baseline and IRC-witness selection) of the big `select_val`
+/// function allocate, as (bytes, calls), and the selected program.
+fn t10a_v4_v5(beam: &[u8], target: Target) -> ((u64, u64), mach::PhysMachProgram) {
+    let o = t10a_oracle(beam, target);
+    let (b0, n0) = ALLOCATED.get();
+    let low = lower_rt::lower_program(&o.optimized_ssa, target).unwrap();
+    let base = mach::select_and_validate(&low, target, &[]).unwrap();
+    let with = mach::select_and_validate(&low, target, &o.witness.regalloc).unwrap();
+    let (b1, n1) = ALLOCATED.get();
+    assert_eq!(base.functions.len(), with.functions.len());
+    ((b1 - b0, n1 - n0), with)
 }
 
 /// P2-3: one function with hundreds of binary `select_val` clauses (`cow_mimetypes:all_ext/1`
-/// shape) compiles in time linear in its size. Before Track 10A every binary-match
+/// shape) compiles in work linear in its size. Before Track 10A every binary-match
 /// instruction recomputed the whole-function liveness (`bs_webs` inside `instr_forces_spill` /
 /// `is_call_like`): 2,000 clauses took ~21 s in V5 alone and doubling the size cost ~8x.
+/// Each such recomputation builds tables as large as the function, so the memory V4 + V5 allocate
+/// grows with the square of the size when it comes back. V4 + V5 run on this thread alone.
 #[test]
 fn t10a_select_val_compile_time_is_linear() {
     let (small, large) = (t10a_fixture("select300.beam"), t10a_fixture("select600.beam"));
     for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
-        let (t300, _) = t10a_v4_v5(&small, target);
-        let (t600, m) = t10a_v4_v5(&large, target);
-        eprintln!("{target:?}: V4+V5 300 clauses {t300:?}, 600 clauses {t600:?}");
+        let ((b300, n300), _) = t10a_v4_v5(&small, target);
+        let ((b600, n600), m) = t10a_v4_v5(&large, target);
+        eprintln!("{target:?}: V4+V5 300 clauses {b300} bytes in {n300} allocations, 600 clauses {b600} in {n600}");
         // Every function took the oracle's IRC witness.
         assert!(m.functions.iter().all(|f| f.regalloc_source == RegAllocSource::Witness));
-        // Linear: doubling the clauses roughly doubles the time (cubic was ~8x).
-        assert!(t600 < t300 * 4 + std::time::Duration::from_millis(30), "{t300:?} -> {t600:?}");
-        // Absolute bound (debug build; release is ~10x faster).
-        assert!(t600 < std::time::Duration::from_millis(if cfg!(debug_assertions) { 2000 } else { 200 }), "{t600:?}");
+        // Linear: doubling the clauses doubles both; quadratic work would be 4x.
+        assert!(b600 * 2 < b300 * 5, "{target:?}: {b300} -> {b600} bytes");
+        assert!(n600 * 2 < n300 * 5, "{target:?}: {n300} -> {n600} allocations");
     }
 }
 
