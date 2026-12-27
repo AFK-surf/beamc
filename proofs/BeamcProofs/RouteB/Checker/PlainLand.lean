@@ -237,7 +237,11 @@ theorem np_dull {st : Nat → MachEv.State World} {i : Nat} (np : ¬ InProp P st
         omega⟩)
     · rcases hj with h | ⟨c, hc, -, hs, -⟩
       · exact nu h
-      · exact (dull_table htbl (dull_callee hop d hc)).2 hs
+      · rcases hs with hs | ⟨y, n, hy, hya⟩
+        · exact (dull_table htbl (dull_callee hop d hc)).2 hs
+        · rw [hop] at hy
+          cases hy
+          rcases d.2.2.2 y n rfl with h | h | h <;> rcases hya with rfl | rfl <;> cases h
   · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
     · exact np (.inr ⟨m, h, by omega, hr, z⟩)
     · exact dull_notRes hop d hr.1

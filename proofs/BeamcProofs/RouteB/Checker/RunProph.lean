@@ -429,7 +429,8 @@ theorem epochOpens_run (R0 : Reads) (one : OneCut R) (h' : R.ATrav k0 (i + 1) k'
     congrArg (viewAt R g k0 pi ar0 w0) (firstIdx_eq (p := fun z => z.2.1.epoch.val = y'.2.1.epoch.val) w1 rfl no)
   refine ⟨?_, fun ne => ?_, fun eq => ?_⟩
   · unfold maRun
-    exact Eq.trans (firstMem_eq (i := i + 1) (y := y') w1 rfl no) (by rw [stateAt_eq one h'])
+    exact Eq.trans (firstMem_eq (p := fun z => z.2.1.epoch.val = y'.2.1.epoch.val) (i := i + 1) (y := y') w1 rfl no)
+      (by rw [stateAt_eq one h'])
   · rw [new]
     refine Eq.trans (if_pos ((opensAt_iff hc h h1 r r').mpr ⟨lt, ne⟩)) ?_
     rw [stateAt_eq one h']
@@ -493,10 +494,11 @@ theorem startFacts_run (R : WRun P mabi) {g c k : Nat} {pin : EntryPin}
       refine ⟨?_, ?_⟩
       · show maRun R g k pi ar0 w0 y.2.1.epoch.val = some (R.T.st k).m.mem
         unfold maRun
-        exact Eq.trans (firstMem_eq (i := 0) (y := y) w0' rfl fun j hj => absurd hj (Nat.not_lt_zero j))
-          (by rw [stateAt_zero])
+        exact Eq.trans (firstMem_eq (p := fun z => z.2.1.epoch.val = y.2.1.epoch.val) (i := 0) (y := y) w0' rfl
+          fun j hj => absurd hj (Nat.not_lt_zero j)) (by rw [stateAt_zero])
       · show viewAt R g k pi ar0 w0 (firstIdx _ _) = _
-        rw [firstIdx_eq (i := 0) (y := y) w0' rfl fun j hj => absurd hj (Nat.not_lt_zero j), hview]
+        rw [firstIdx_eq (p := fun z => z.2.1.epoch.val = y.2.1.epoch.val) (i := 0) (y := y) w0' rfl
+          fun j hj => absurd hj (Nat.not_lt_zero j), hview]
         show MachEv.heapView _ _ (stateAt R k 0) = _
         rw [stateAt_zero]
     slot := fun pi ci ar0 w0 y ps l _ hA h => by
