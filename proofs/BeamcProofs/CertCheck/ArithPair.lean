@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.ArithStep
+import BeamcProofs.CertCheck.BarrierStop
 import BeamcProofs.CertCheck.CallReturned
 
 /-!
@@ -63,6 +64,29 @@ def LandAt {World : Type} (X : CutCtx World) (c : Nat) (pi : Usize) (arS0 : Beam
     BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
     BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σp
 
+/-- **What one start of a path gives at an arithmetic call** `o` on the values `va`, `vb`: the source's silent run to the
+row `σ1` the path pairs with it, and the row's step. `pw`: the run's prophecy; when it is the one read off the target's
+run (`RR`, `H`), a machine that came back with a word for the value has the path's source half past the row. -/
+def Starts {World : Type} (X : CutCtx World) (c : Nat) (pi ci : Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (w0 : U64)
+    (i : Nat) (psT ps' : certcheck_mach.path_check.P) (st2 : certcheck_mach.MState) (σs : State World) (o : I64Op)
+    (va vb : FullVal) (npin : Nat → Option (BitVec 64)) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
+    (pw : BeamcProofs.CertCheck.PendPin.Rets) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (psS0 : certcheck_mach.path_check.P) (wS0 : U64) : Prop :=
+  ∃ (σ1 : State World) (tr1 : BeamcProofs.Spec.Trace),
+    ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧ ProcKeep σs σ1 ∧
+    Quiet X.f X.base X.m σ1 ∧ ¬ LeftAt X c pi ci ar0 w0 (psT.bars.val.length + 1) ∧
+    (∀ e, arithRes o va vb = .error e → NoHandlers σ1 →
+      FullSsa.step X.runtime X.code σ1 = .done [.evExit e] (.exited e)) ∧
+    (∀ v, arithRes o va vb = .ok v → ∃ σ',
+      BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next [] σ' ∧ ProcKeep σ1 σ' ∧
+      ∀ (RR : BeamcCore.Opt.ssa_sym.sym.Arena → U64 → Nat → Reads) (H : Nat → HeapView),
+        pw = pwOf X RR H ci pi ar0 w0 → ∀ ret, LaneRepr (H (i + 1)) .Term ret v →
+        -- a register that holds a result of the barrier holds the returned word
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ q, RegHolds st2 q r.val →
+          (RR ar0 w0 (i + 1)).reg q = ret) →
+        ∀ σ0, SilTo X σ0 σ' →
+          LandAt X c pi arS0 psS0 wS0 ps' (excVn psT ps' npin vn) pw st2.epoch.val σ0)
+
 variable {World : Type} {X : CutCtx World} {c : Nat} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
   {i : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT ps' : certcheck_mach.path_check.P}
   {lits : certcheck_word.Lits} {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
@@ -82,8 +106,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     (ia : IsArith op)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : Nat → Option BeamcProofs.Sim.Memory} {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
-    -- the prophecy, read off the target's run
-    {RR : BeamcCore.Opt.ssa_sym.sym.Arena → U64 → Nat → Reads} {H : Nat → HeapView}
+    {pw : BeamcProofs.CertCheck.PendPin.Rets}
     -- the walk's valuation, the machine read as it is
     {Zn : BeamcProofs.CertCheck.Region.Zones} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {npin : Nat → Option (BitVec 64)} {rv : Std.U32 → FullVal → Prop}
@@ -92,7 +115,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     (zin : BeamcProofs.CertCheck.ZonesIn.ZonesIn X.mabi σt Zn)
     (mvi : MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin (heapView X.arch X.prog σt) ma)
     (al : BeamcProofs.CertCheck.Walk.AliveIn y.1 psT y.2.1.epoch)
-    (src : SrcPart X c σs pi ci ar0 w0 psT vn (pwOf X RR H ci pi ar0 w0) y.2.1.epoch.val rv)
+    (src : SrcPart X c σs pi ci ar0 w0 psT vn pw y.2.1.epoch.val rv)
     (fa : Facts ar) (fa2 : Facts ar2) (uq : ValUniq ar2) (ba : Below (ar, st)) (pfB : PendFree psT psT.lits (ar, st))
     (nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena y.1) (wArena ar)) (lk : X.LinkOk) (lf : X.LitFacts)
     (stat : ∀ Es : Env, EnvTyped X.f Es → Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
@@ -107,19 +130,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     {va vb : FullVal} (rep : ArgsRepr (heapView X.arch X.prog σt) ((List.range 2).map argWord) [va, vb])
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
-    ∃ (σ1 : State World) (tr1 : BeamcProofs.Spec.Trace),
-      ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧ ProcKeep σs σ1 ∧
-      Quiet X.f X.base X.m σ1 ∧
-      (∀ e, arithRes (arithOp op) va vb = .error e → NoHandlers σ1 →
-        FullSsa.step X.runtime X.code σ1 = .done [.evExit e] (.exited e)) ∧
-      (∀ v, arithRes (arithOp op) va vb = .ok v → ∃ σ',
-        BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next [] σ' ∧ ProcKeep σ1 σ' ∧
-        ∀ ret, LaneRepr (H (i + 1)) .Term ret v →
-          -- a register that holds a result of the barrier holds the returned word
-          (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ q, RegHolds st2 q r.val →
-            (RR ar0 w0 (i + 1)).reg q = ret) →
-          ∀ σ0, SilTo X σ0 σ' → LandAt X c pi arS0 psS0 wS0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0)
-            st2.epoch.val σ0) := by
+    Starts X c pi ci ar0 w0 i psT ps' st2 σs (arithOp op) va vb npin vn pw arS0 psS0 wS0 := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨-, -, ⟨p1, p2⟩, hnb0, ⟨res, hbar⟩, hrec⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   have hlt := (List.getElem?_eq_some_iff.mp hbar).1
@@ -172,8 +183,12 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
   have fF := endFacts_sync hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := cutBlock X c) h1 r')
+  have nl : ¬ LeftAt X c pi ci ar0 w0 (psT.bars.val.length + 1) := by
+    intro L
+    have := left_ahead hA hs (srcSync_row (hpc := hpc) (hpx := hpx) (b0 := 0) h1 r') L
+    omega
   have after := fun (σ' σ0 : State World) sil0 => srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte fa2.2.2.1
-    (pw := pwOf X RR H ci pi ar0 w0) (npin := npin) hs S hnames (hpx := hpx) (σ' := σ') (σ0 := σ0) sil0 h1 h2 hstep hl
+    (pw := pw) (npin := npin) hs S hnames (hpx := hpx) (σ' := σ') (σ0 := σ0) sil0 h1 h2 hstep hl
     hq hn at1 link vin pend
   have hleft := h2.left
   have hsb := h2.hsb
@@ -235,15 +250,16 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   have quiet : Quiet X.f X.base X.m σ1 :=
     ⟨at1.md, b', sb, hsb, .inl ⟨k.val, _, hins, at1.pc, .inr (by
       rcases hk' with ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] <;> rfl)⟩⟩
-  refine ⟨σ1, tr1, st1, er1, pk, quiet, bad, fun v hv => ?_⟩
+  refine ⟨σ1, tr1, st1, er1, pk, quiet, nl, bad, fun v hv => ?_⟩
   obtain ⟨σ', next, land, pk', at'⟩ := arith_lands (l := l) (r := r) (op := arithOp op) at1.safe (good v hv)
-  refine ⟨σ', next, pk', fun ret hret held σ0 sil0 => after σ' σ0 sil0 fun ins' key' hins' _ _ => ?_⟩
+  refine ⟨σ', next, pk', fun RR H pwE ret hret held σ0 sil0 => after σ' σ0 sil0 fun ins' key' hins' _ _ => ?_⟩
   obtain rfl := Option.some.inj (hins.symm.trans hins')
   refine ⟨land, fun d' r' _ hd hbar' hp hnp hv' => ?_, fun ⟨_, _, _, _, h⟩ => ?_⟩
   · rw [arithIns_dests] at hd
     obtain rfl : d = d' := by simpa using hd
     obtain ⟨bar, hbar', hr⟩ := hbar'
     have mem : r' ∈ bar.results.val := by rw [hr]; exact List.mem_singleton_self _
+    rw [pwE]
     exact pwVal_at hpc hsg ht hi hte fa2 uq ba pfB hp hnp hv' hbar' mem fun q hq =>
       ⟨.Term, v, t1, at', by rw [held bar hbar' r' mem q hq]; exact hret⟩
   · exfalso
