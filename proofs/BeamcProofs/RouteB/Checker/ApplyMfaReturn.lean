@@ -110,8 +110,7 @@ theorem terms_answer {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog
   | localFun fv m index n caps xs evs c =>
     rw [hu] at u sh
     obtain ⟨rfl, shown, -⟩ := sh
-    have u : MachEv.resolveLocal arch abi prog s tr w₁ s' (.fn (.local m index n) caps) m index n caps xs := u
-    unfold MachEv.resolveLocal at u
+    simp only [MachEv.resolveUnwrapped, MachEv.resolveLocal] at u
     split at u
     · rename_i len
       subst len
