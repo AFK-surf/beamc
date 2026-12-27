@@ -326,7 +326,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
   have BK1 : GuardPreRun.BifKeys (selfProg τ) := ⟨BK.uniq, BK.direct, BK.native, fun g hg => BK.key g hg,
     fun g hg => BK.atoms g hg⟩
   have K1 : ResolverKey.Keys (selfProg τ) unpack exportOf := ⟨K.sem, K.unpack, fun g hg => K.atoms g hg, K.uniq,
-    K.terms, K.entries⟩
+    K.terms, K.entries, K.codes⟩
   have MF1 : RtOutMakeFun.MakeFunOk (selfProg τ) abiReal := fun g hg ci m cl hC n0 o hop hr => by
     obtain ⟨f, n, target, M⟩ := MF g hg ci m cl hC n0 o hop hr
     exact ⟨f, n, target, M.bar, M.src, M.mach⟩

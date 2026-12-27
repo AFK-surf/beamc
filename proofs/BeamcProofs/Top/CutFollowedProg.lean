@@ -356,6 +356,7 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
     (directBifKey obj) addrOf).prog)
     (exportOf := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) addrOf).exportOf)
     A rfl names (CutGuardX86.xentries_inst cs cert cut enc)
+    (CutGuardX86.xentry_of_funcAt cs cert cut)
   -- the `MakeFun` calls: an x-entry's symbol is its address in the run's own output
   have syms : ∀ g, g < st.mach.functions.val.length → ∀ (cg : Std.U32) (cf : BeamcCore.Verify.encode.CompiledFunc),
       out0.funcs.val[cg.val]? = some cf →

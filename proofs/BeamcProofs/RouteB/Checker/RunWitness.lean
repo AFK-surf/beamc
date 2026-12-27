@@ -703,7 +703,7 @@ theorem landing {t : MachEv.State W} (h : On t) : LandingVal Arch.x86 abiReal pr
 theorem guardRuns_witness (w : W) :
     GuardRuns Arch.x86 abiReal prog tbl rows runtime (s0 w) :=
   guardRuns_of_walk (unpack := fun _ => none) (exportOf := fun _ _ _ => none) rowsOf codeStatic
-    tblFacts_abiTable limFacts_abiTable (resolverRows_abiTable nofun) (by decide) (init w)
+    tblFacts_abiTable limFacts_abiTable (resolverRows_abiTable nofun nofun) (by decide) (init w)
     (fun t _ _ => walkFacts t) (fun _ reach => landing (on_reach reach))
 
 end BeamcProofs.RouteB.Checker.RunWitness

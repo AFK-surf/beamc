@@ -139,14 +139,15 @@ end Source
 /-! ## The row's side -/
 
 /-- **The resolver of terms that raises** (`CutUnwindEntry.rowRaises_packed` for `applyMfa .terms`). `vm`, `vf`: the
-values of C arguments 1 and 2. `bad`, `atoms`: the source ends its run with `badarg` where one is no atom, with the
+values of C arguments 1 and 2; the count is not that of `erlang:apply/2,3`.
+`bad`, `atoms`: the source ends its run with `badarg` where one is no atom, with the
 builtin's exception where they name an admitted builtin, and with `undef` where they name no export of the image. -/
 theorem rowRaises_terms {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {σs : State World}
     {σt : MachEv.State World} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (hsem : row.sem = .applyMfa .terms exportOf) {vm vf : FullVal}
     (rm : FullRepr (heapView P.arch P.prog σt) (P.arch.arg σt.m 1) vm)
     (rf : FullRepr (heapView P.arch P.prog σt) (P.arch.arg σt.m 2) vf) {n : Nat}
-    (arity : (P.arch.arg σt.m 3).toNat = n) (small : n < mabi.xMax)
+    (arity : (P.arch.arg σt.m 3).toNat = n) (small : n < mabi.xMax) (n2 : n ≠ 2) (n3 : n ≠ 3)
     (bad : (∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) → ∃ trs, eraseInternalEvents trs = [] ∧
       stepEnds (low P.runtime P.code) σs (trs ++ [.evExit badarg]) (.exited badarg))
     (builtin : ∀ a f, vm = .atom a → vf = .atom f → F0Builtin (P.prog.atomName a) (P.prog.atomName f) n →
@@ -168,7 +169,7 @@ theorem rowRaises_terms {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiR
   obtain rfl : vf = vf' := FullRepr.functional rf rf'
   by_cases atoms : ∃ a f, vm = .atom a ∧ vf = .atom f
   · obtain ⟨a, f, rfl, rfl⟩ := atoms
-    simp only [small, ↓reduceIte, MachEv.resolveMfa] at hS
+    simp only [small, ↓reduceIte, P.prog.isApply_arity a f n2 n3, Bool.false_eq_true, MachEv.resolveMfa] at hS
     obtain ⟨byName, -, -, hS⟩ := hS
     by_cases hb : F0Builtin (P.prog.atomName a) (P.prog.atomName f) n
     · rw [if_pos (Or.inl hb)] at hS

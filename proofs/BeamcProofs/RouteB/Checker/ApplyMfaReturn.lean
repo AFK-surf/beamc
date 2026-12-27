@@ -46,13 +46,13 @@ variable {World : Type}
 
 /-- **The resolver of terms that did not answer `0`**: both terms are atoms, and it ran the builtin they name or found
 the export they name (a builtin with argument rows runs only if its name is admitted, `MachEv.argRowsByName`). `vm`,
-`vf`: the values of C arguments 1 and 2. -/
+`vf`: the values of C arguments 1 and 2; the count is not that of `erlang:apply/2,3`. -/
 theorem terms_answer {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} {runtime : Runtime World}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s s' : MachEv.State World} {tr : Trace} {w₁ : World}
     (h : MachEv.RowSem.holds arch abi prog runtime (.applyMfa .terms exportOf) s tr w₁ s') {vm vf : FullVal}
     (rm : FullRepr (heapView arch prog s) (arch.arg s.m 1) vm)
     (rf : FullRepr (heapView arch prog s) (arch.arg s.m 2) vf) {n : Nat} (arity : (arch.arg s.m 3).toNat = n)
-    (small : n < abi.xMax) (value : s'.m.regs arch.retReg ≠ 0) :
+    (small : n < abi.xMax) (n2 : n ≠ 2) (n3 : n ≠ 3) (value : s'.m.regs arch.retReg ≠ 0) :
     ∃ a f, vm = .atom a ∧ vf = .atom f ∧
       ((F0Builtin (prog.atomName a) (prog.atomName f) n ∧ s'.m.regs arch.retReg = prog.xret ∧ ∃ us v,
           BifBack arch prog runtime s s' tr w₁ (fun i => xWord abi s i) (ctxWord abi s' (.xReg 0)) a f n us v) ∨
@@ -66,7 +66,7 @@ theorem terms_answer {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog
   obtain rfl : vf = vf' := FullRepr.functional rf rf'
   split at h
   · rename_i a f
-    rw [if_pos small] at h
+    rw [if_pos small, if_neg (by rw [prog.isApply_arity a f n2 n3]; exact Bool.false_ne_true)] at h
     obtain ⟨byName, h⟩ := h
     refine ⟨a, f, rfl, rfl, ?_⟩
     by_cases adm : F0Builtin (prog.atomName a) (prog.atomName f) n

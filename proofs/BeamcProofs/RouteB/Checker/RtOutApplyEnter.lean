@@ -353,7 +353,7 @@ theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
     rw [hm, PP.proc]
   -- the export
   obtain ⟨w₁, hh⟩ := terms_holds Ks sat
-  obtain ⟨a, f, rfl, rfl, ans⟩ := terms_answer hh X.mod X.func X.arity X.small res.2
+  obtain ⟨a, f, rfl, rfl, ans⟩ := terms_answer hh X.mod X.func X.arity X.small X.ne2 X.ne3 res.2
   rcases ans with ⟨-, h, -⟩ | ⟨adm, htr, -, hex, args1⟩
   · exact absurd h ne
   obtain ⟨h, hh1, at_, hmX, hexp, plen, terms⟩ := AL.function a f nr _ adm hex
@@ -461,7 +461,7 @@ theorem enter_export (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       rw [x86] at h' ⊢
       exact kept_asBack h'
     · rw [Ks.terms] at h'
-      obtain ⟨a', f', ea, ef, h'⟩ := terms_answer h' X.mod X.func X.arity X.small res.2
+      obtain ⟨a', f', ea, ef, h'⟩ := terms_answer h' X.mod X.func X.arity X.small X.ne2 X.ne3 res.2
       cases ea
       cases ef
       rcases h' with ⟨na, -⟩ | ⟨-, -, hw₂, -⟩

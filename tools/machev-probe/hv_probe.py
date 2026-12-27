@@ -102,8 +102,8 @@ VERDICTS = {
     "RowSem.applyFun.2": ("(arch.arg s.m 2).toNat = vals.length", "probe:C17", ""),
     "RowSem.applyFun.3": ("vals.length ≤ abi.xMax", "probe:C17", "arguments past x15 read through ctx.x_extra (c17-xextra); past CTX_X_MAX_ARGS red (C17 applyFun arity past xMax); captures written past x15 go to ctx.x_extra (bufWrites, c17-xextra-write); export-fun arguments past x15 rooted by the MFA loop (c17-export-xextra)"),
     "RowSem.applyFun.4": ("ArgsRepr (heapView arch prog s)", "probe:C17", "C17 judges each of x0..x(arity-1) FullRepr on hello88: 421 arguments, all FullRepr (main 6a9c7958), an argument without one red (C17 args FullRepr)"),
-    "RowSem.applyFun.5": ("match fv with | .fn (.local m index arity) caps", "see:RowSem.applyFun.5.event,resolveMfa.1,resolveMfa.2,resolveMfa.3", "a local closure, badarity, badfun and system_limit, their result, registers and exception words: C17; an exported fun of the right arity is the MFA loop"),
-    "RowSem.applyFun.5.event": ("tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs apply_fun_does_nothing_else: the real thunk, called in a process of a real scheduler, has exactly the events the row says (none) and changes nothing: a closure, a wrong arity, more than 256 arguments and captures, no fun, an export of another arity"),
+    "RowSem.applyFun.5": ("match fv with | .fn (.local m index arity) caps", "see:RowSem.applyFun.5.event,resolveLocal.1,resolveMfa.1,resolveMfa.2,resolveMfa.3", "a local closure, badarity, badfun and system_limit, their result, registers and exception words: C17; an exported fun of the right arity is the MFA loop"),
+    "RowSem.applyFun.5.event": ("tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs apply_fun_does_nothing_else: the real thunk, called in a process of a real scheduler, has exactly the events the row says (none) and changes nothing: a closure, a wrong arity, more than 256 arguments and captures, no fun, an export of another arity"),
     "RowSem.bifDirect.1": ("prog.bifOfKey", "probe:C35", "On any image (CI: sfrows, x86-64 and AArch64) a direct call's key (the whole register) whose id is no row of direct_bif.rs, or whose module atom is not that row's, is red, none may be undecided. That the row's function name is an atom of the image is red on a certified image only: the runtime goes by the id, and sfrows calls =:=/2 without its atom. That image is twin.sh twinbif's (one direct call), V5's station health check, daily when its inputs changed (first green run main 275ed084c, 12-23)"),
     "RowSem.bifDirect.2": ("2 + arity ≤ arch.cArgs.length", "probe:C9", "C9 direct arity: ctx, the key and the arguments fit the C argument registers at every direct call (sfrows 308); hello88: at most 3 arguments (BIFDIRECT-ARGS-4 measured)"),
     "RowSem.bifDirect.3": ("F0BifCall", "probe:C35", "the by-name half only (F0Builtin; the argument-row half, F0ArgCall = ARG_ADMITTED, is covered by beamrt certified.rs unit tests arg_admitted_rows / row_admits, #1772, not probed): on a certified image (twin.sh twinbif, one direct call, erlang:monotonic_time/1) a direct call of a builtin outside ADMITTED is red: V5's station health check, daily when its inputs changed (first green run main 275ed084c, 12-23). That no certified program makes such a call is the checker's gate; the image CI probes is not certified and makes some"),
@@ -139,7 +139,7 @@ VERDICTS = {
     "RowSem.applyMfa.packed.2.else.event": ("tr = []; w₁ = s.proc.world in: ", "model", "dead on a certified image, as the arm"),
     "RowSem.applyMfa.terms.1": ("FullRepr (heapView arch prog s) (arch.arg s.m 1) vm", "probe:C26", "C26 (2): the probe decodes M at every CallRt ApplyMfa call (a non-atom M is badarg)"),
     "RowSem.applyMfa.terms.2": ("FullRepr (heapView arch prog s) (arch.arg s.m 2) vf", "probe:C26", "the badarg arm compares a non-atom F; an atom F is the MFA loop's"),
-    "RowSem.applyMfa.terms.3": ("match vm, vf with", "see:RowSem.applyMfa.terms.3.event,resolveMfa.1,resolveMfa.2,resolveMfa.3", "the badarg and undef arms' result and exception words: C26, in resolve_call's order (sfrows 9 calls, sfxx 181); the last arm is the MFA loop"),
+    "RowSem.applyMfa.terms.3": ("match vm, vf with", "see:RowSem.applyMfa.terms.3.event,resolveMfa.1,resolveMfa.2,resolveMfa.3,resolveUnwrapped.1", "the badarg and undef arms' result and exception words: C26, in resolve_call's order (sfrows 9 calls, sfxx 181); the last arm is the MFA loop, or what erlang:apply/2,3 unwraps to (its NIF clause: resolveVals.1)"),
     "RowSem.applyMfa.terms.3.event": ("tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs apply_mfa_does_nothing_else: the real thunk, called in a process of a real scheduler, has exactly the events the row says (none) and changes nothing: badarg for a module or function that is no atom, undef"),
     "resolveMfa.1": ("runtime.nifLoaded", "hv:APPLY-NIF-FIRST", "the resolver's order: a NIF first (ROW-APPLY-NIF)"),
     "resolveMfa.2": ("¬ (prog.atomName modAtom = \"erlang\"", "probe:C35", "on a certified image (twin.sh twinlit, one packed call, erlang:halt/2) erlang:apply/2,3 at the resolver is red: V5's station health check, daily when its inputs changed (first green run with it main a2a07ed8c, 12-23). The image CI probes is not certified and makes such calls; the other two callers of resolveMfa, the dynamic source (ApplyMfa) and an export fun called through ApplyFun, are not admitted on a certified one: admitting either reopens this clause"),
@@ -148,6 +148,16 @@ VERDICTS = {
     "resolveMfa.3.then.event": ("(outcome, w₁, tr) in: ", "probe:oracle_world_tests,rt_calls", "the builtin's answer and world as bifDirect.5; the event: rt_calls builtins_answer_through_the_thunks, through ApplyMfa, on every ADMITTED builtin"),
     "resolveMfa.3.else": ("match exportOf", "probe:C17,C25,C26", "both arms: some = the export's x-entry, by its symbol and by the address in its own row of the image's export table (exporttab.py checks every row against the executable's symbols), with x0..x(A-1) unchanged (C17 / C26 export entry, sfxx 124 dynamic calls; the packed source on sfxx 79, entry and all 1,463 arguments; no packed call of 16 arguments or fewer enters an export there), none = 0 with error:undef word by word (C26 against the image's export table and beamrt's builtin indexes: the dynamic source 4 times on sfrows / sfxx, the packed source 0 times, pack_apply_mfa packs only immediate operands; 10 builtin modules counted whole, an over-approximation)"),
     "resolveMfa.3.else.event": ("tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs apply_mfa_does_nothing_else, packed_apply_does_nothing_else and apply_fun_does_nothing_else (an export fun of its own arity): the real thunk, called in a process of a real scheduler, has exactly the events the row says (none) and changes nothing: an export found, none, from all three callers"),
+    "resolveLocal.1": ("if arity = vals.length then", "probe:C17", "called through ApplyFun: a closure's x-entry, captures and arguments, badarity and system_limit. Through erlang:apply/2: resolveUnwrapped.1"),
+    "resolveLocal.1.event": ("tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world in: ", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs apply_fun_does_nothing_else: a closure, a wrong arity, more than 256 arguments and captures"),
+    "resolveVals.1": ("runtime.nifLoaded", "hv:APPLY-NIF-FIRST", "as resolveMfa.1"),
+    "resolveVals.2": ("if F0Builtin", "see:resolveVals.2.then,resolveVals.2.else", ""),
+    "resolveVals.2.then": ("∃ outcome", "untested:U-RT-CALLS", "the probe matrix comes with the checker's admission of the two argument counts (APPLY-ERLANG-STUB); until then no certified function makes the call"),
+    "resolveVals.2.then.event": ("(outcome, w₁, tr) in: ", "untested:U-RT-CALLS", "as resolveVals.2.then"),
+    "resolveVals.2.else": ("match exportOf", "untested:U-RT-CALLS", "as resolveVals.2.then"),
+    "resolveVals.2.else.event": ("tr = []; w₁ = s.proc.world; tr = []; w₁ = s.proc.world in: ", "untested:U-RT-CALLS", "as resolveVals.2.then"),
+    "resolveUnwrapped.1": ("match u with | .call m f xs", "untested:U-RT-CALLS", "as resolveVals.2.then"),
+    "resolveUnwrapped.1.event": ("tr = []; w₁ = s.proc.world in: ", "untested:U-RT-CALLS", "as resolveVals.2.then"),
     "RowSem.gcAlloc.1": ("tr = []", "probe:rt_calls", "crates/beamrt/src/rt_calls/tests.rs heap_allocation_does_nothing_else: the real thunk, called in a process of a real scheduler, has exactly the events the row says (none)"),
     "RowSem.gcAlloc.2": ("w₁ = s.proc.world", "probe:rt_calls", "the same test: nothing another process, a port or a later question can tell has changed, resources and time aside (rt_calls.rs says which); w₁ = w alone holds of any run for a World chosen after it, so this stronger statement is what is judged"),
     "RowSem.gcAlloc.3": ("(s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat", "probe:C23", "heap_top + 8·words <= heap_limit at every beamrt_gc_alloc_thunk return (sfrows, hello88)"),
@@ -293,7 +303,8 @@ def event_row(rid, src, text):
 
 
 # where a row hands its trace and world to another definition, whose clauses are listed there
-PASSED = re.compile(r"\b(resolveMfa|RowSem\.holds)\b[^∧]*?\btr w₁ s'")
+SHARED = ("resolveMfa", "resolveLocal", "resolveVals", "resolveUnwrapped")
+PASSED = re.compile(r"\b(%s|RowSem\.holds)\b[^∧]*?\btr w₁ s'" % "|".join(SHARED))
 
 
 # a conjunct that is one fetch and nothing else: the world after it is what its verdict is about
@@ -345,19 +356,23 @@ def assertions():
             buf.append(mv[i])
     flush()
     rows = [r for r in rows if not r[0].startswith("RowSem.unmodeled")]
-    # resolveMfa: the MFA loop the apply rows share (`RowSem.applyMfa` both sources,
-    # `RowSem.applyFun`'s export arm), its top-level conjuncts as for a branch
-    rs = next(i for i, l in enumerate(mv) if l.startswith("def resolveMfa"))
-    rb = next(i for i in range(rs, len(mv)) if mv[i].rstrip().endswith(":= by") or mv[i].rstrip().endswith(":="))
-    re_ = next(i for i in range(rb + 1, len(mv)) if mv[i].startswith(("/--", "def ", "theorem ")))
-    body = one_line("\n".join(mv[rb + 1:re_]))
-    for k, c in enumerate(split_top(body), 1):
-        rid = "resolveMfa.%d" % k
-        rows.append((rid, "%s:%d" % (MACHEV, rs + 1), c))
-        ip = if_parts(c)
-        for part, t in ((".then", ip[0]), (".else", ip[1])) if ip else (("", c),):
-            src = "%s:%d" % (MACHEV, rs + 1)
-            rows.extend([(rid + part, src, t)] * bool(part) + event_row(rid + part, src, t))
+    # what the apply rows share: the MFA loop (`RowSem.applyMfa` both sources, `RowSem.applyFun`'s export arm), a
+    # local fun's entry (`applyFun`, `erlang:apply/2`), and what `erlang:apply/2,3` unwraps to. The top-level
+    # conjuncts of each as for a branch; a body by cases (`| p => ..`) is one `match`, a nested `if` one assertion
+    for fn in SHARED:
+        rs = next(i for i, l in enumerate(mv) if re.match(r"def %s\b" % fn, l))
+        rb = next(i for i in range(rs, len(mv)) if re.search(r"(:=( by)?|→ Prop)\s*$", mv[i]))
+        re_ = next(i for i in range(rb + 1, len(mv)) if mv[i].startswith(("/--", "def ", "theorem ")))
+        body = one_line("\n".join(mv[rb + 1:re_]))
+        src = "%s:%d" % (MACHEV, rs + 1)
+        for k, c in enumerate(split_top("match u with " + body if body.startswith("|") else body), 1):
+            rid = "%s.%d" % (fn, k)
+            rows.append((rid, src, c))
+            ip = if_parts(c)
+            if ip and ip[0].startswith("if "):
+                ip = None
+            for part, t in ((".then", ip[0]), (".else", ip[1])) if ip else (("", c),):
+                rows.extend([(rid + part, src, t)] * bool(part) + event_row(rid + part, src, t))
     # RowSat conjuncts
     ss = next(i for i, l in enumerate(mv) if l.startswith("def RowSat"))
     se = next(i for i in range(ss + 1, len(mv)) if mv[i].startswith(("/--", "def ", "theorem ")))
@@ -408,7 +423,7 @@ def main():
             if kind == "hv" and ref not in hv_ids or kind == "untested" and ref and ref not in unt_ids:
                 note = "cites %s, not in %s" % (ref, "HELLO_VACUOUS" if kind == "hv" else "TCB_UNTESTED")
                 bad.append(rid)
-            if kind == "probe" and rid.startswith(("RowS", "resolveMfa")) and unread_event(text):
+            if kind == "probe" and rid.startswith(("RowS",) + SHARED) and unread_event(text):
                 note = "probed, but it has a trace or world clause that `.event` does not list"
                 bad.append(rid)
             soft = [c for c in ref.split(",") if c not in GATED and not all(os.path.exists(os.path.join(ROOT, p)) for p in CHECKS.get(c, (["-"], ""))[0])] if kind == "probe" else []

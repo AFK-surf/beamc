@@ -345,6 +345,15 @@ def outside_row(mfa, entered):
     return None
 
 
+def row_at(callee, row, outside):
+    """The row a call is judged by. `CallRt ApplyMfa` writes every x register, but only because it unwraps
+    `erlang:apply/2,3` over them (`abiTable_collect_xWrites`' exception, MachEv.lean): at any other call beamrt writes x0
+    alone and its collection relocates the live ones, which is checked although the row does not promise it."""
+    if callee != "rt.ApplyMfa" or outside:
+        return row
+    return dict(row, ctxWrites=[f for f in row["ctxWrites"] if f == "x0" or not f[1:].isdigit()])
+
+
 def ctx_roots(e, row, rows, packed, outside, clause, stats):
     """(the ctx words that are machRoots of a collecting row, its liveX), as the exported model says (RowExport.lean):
     excReason, excTrace and x0..x(liveX-1), without those the row writes (`machRootsMinusWrites`). `liveXAtArity3` is
@@ -2422,12 +2431,14 @@ def main():
                 other = others[e["callee"]]
                 flx = lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg))
                 live = live_x(e["callee"], [ga[r] for r in args[1:]], other)
+                mfa22 = "%s:%s/%d" % (atoms[fi22["a1"] >> 6], atoms[fi22["a2"] >> 6], fi22["a3"]) if named22 else None
+                outside22 = outside_row(mfa22, (e["post"].get("fun_out") or {}).get("rax_sym")) if named22 else None
+                other = row_at(e["callee"], other, outside22)
                 frame_check(e, other, rows, REGNO, stats, x_moved(e["callee"], live, stats, flx))
                 csr_check(e, other, arch, REGNO, (lambda: csr_roots(e)) if sm is not None else None, stats, flx)
                 if other["collects"]:
-                    mfa22 = "%s:%s/%d" % (atoms[fi22["a1"] >> 6], atoms[fi22["a2"] >> 6], fi22["a3"]) if named22 else None
                     c36_check(e, mfa22, stats, flx)
-                    ctx_roots_check(e, other, rows, live, outside_row(mfa22, (e["post"].get("fun_out") or {}).get("rax_sym")) if named22 else None, stats, flx)
+                    ctx_roots_check(e, other, rows, live, outside22, stats, flx)
                 else:
                     c21_check(e, stats, flx)
             else:

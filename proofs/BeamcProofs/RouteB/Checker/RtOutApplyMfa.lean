@@ -137,7 +137,7 @@ theorem terms_zero {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} 
     (h : MachEv.RowSem.holds arch abi prog runtime (.applyMfa .terms exportOf) s tr w₁ s') {a f : Nat}
     (rm : FullRepr (heapView arch prog s) (arch.arg s.m 1) (.atom a))
     (rf : FullRepr (heapView arch prog s) (arch.arg s.m 2) (.atom f)) {n : Nat} (arity : (arch.arg s.m 3).toNat = n)
-    (small : n < abi.xMax) (xret0 : prog.xret ≠ 0) (nonzero : ∀ w, exportOf a f n = some w → w ≠ 0)
+    (small : n < abi.xMax) (n2 : n ≠ 2) (n3 : n ≠ 3) (xret0 : prog.xret ≠ 0) (nonzero : ∀ w, exportOf a f n = some w → w ≠ 0)
     (zero : s'.m.regs arch.retReg = 0) :
     (F0Builtin (prog.atomName a) (prog.atomName f) n → ∃ us e,
         ArgsRepr (heapView arch prog s) ((List.range n).map fun i => xWord abi s i) us ∧
@@ -147,7 +147,7 @@ theorem terms_zero {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} 
   obtain ⟨vm', vf', rm', rf', h⟩ := h
   obtain rfl : FullVal.atom a = vm' := FullRepr.functional rm rm'
   obtain rfl : FullVal.atom f = vf' := FullRepr.functional rf rf'
-  simp only [small, ↓reduceIte, MachEv.resolveMfa] at h
+  simp only [small, ↓reduceIte, prog.isApply_arity a f n2 n3, Bool.false_eq_true, MachEv.resolveMfa] at h
   obtain ⟨byName, -, -, h⟩ := h
   refine ⟨fun hb => ?_, fun hb => ?_⟩
   · rw [if_pos (Or.inl hb)] at h
@@ -391,8 +391,8 @@ theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < 
       by rw [ps]; exact h6⟩
   obtain rfl : cal = .rt .ApplyMfa := Option.some.inj (h.symm.trans hcal)
   have zero := fun (a f : Nat) (ea : vm = .atom a) (ef : vf = .atom f) =>
-    terms_zero hh (ea ▸ X.mod) (ef ▸ X.func) X.arity X.small BL.xret0 (AL.nonzero a f nr) hz
-  refine rowRaises_terms K.terms X.mod X.func X.arity X.small (fun bad => ?_) ?_ ?_
+    terms_zero hh (ea ▸ X.mod) (ef ▸ X.func) X.arity X.small X.ne2 X.ne3 BL.xret0 (AL.nonzero a f nr) hz
+  refine rowRaises_terms K.terms X.mod X.func X.arity X.small X.ne2 X.ne3 (fun bad => ?_) ?_ ?_
   · obtain ⟨trs, t1, t2⟩ := apply_badarg src hn bad
     exact ⟨trs, t1, low_done S.shared hg t2⟩
   · rintro a f rfl rfl adm vals outcome w₂ evs hrepr hst
@@ -560,7 +560,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
   have PP := V.past
   have cb0 := CallContract.rowSat_callBack sat next hereS.extra
   obtain ⟨w₁, hh⟩ := terms_holds K sat
-  obtain ⟨a, f, rfl, rfl, ans⟩ := terms_answer hh X.mod X.func X.arity small V.res.2
+  obtain ⟨a, f, rfl, rfl, ans⟩ := terms_answer hh X.mod X.func X.arity small X.ne2 X.ne3 V.res.2
   have view : heapView P.arch P.prog (R.T.st k'.1) = heapView P.arch P.prog (R.T.st (j1 + 1)) := by
     rw [x86]
     exact PP.view
@@ -660,7 +660,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     obtain ⟨_, hgone, -⟩ := id gone
     have hQ : Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σ1 :=
       Or.inr ⟨atT, rfl, pr, _, ts, congrArg eraseInternalEvents hev, after pr fun w₂ h => by
-        obtain ⟨a', f', ea, ef, h⟩ := terms_answer h X.mod X.func X.arity small V.res.2
+        obtain ⟨a', f', ea, ef, h⟩ := terms_answer h X.mod X.func X.arity small X.ne2 X.ne3 V.res.2
         cases ea
         cases ef
         rcases h with ⟨-, -, us', v', b'⟩ | ⟨na, -⟩
@@ -687,7 +687,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     have ts : TailStep (P.X g) σ1 (σ1.charge (P.X g).runtime 1).2.process [] := .inl ⟨evs, _, hstep, rfl, her⟩
     have hQ : Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σ1 :=
       Or.inr ⟨atT, rfl, _, _, ts, congrArg eraseInternalEvents (hev.trans htr), after _ fun w₂ h => by
-        obtain ⟨a', f', ea, ef, h⟩ := terms_answer h X.mod X.func X.arity small V.res.2
+        obtain ⟨a', f', ea, ef, h⟩ := terms_answer h X.mod X.func X.arity small X.ne2 X.ne3 V.res.2
         cases ea
         cases ef
         rcases h with ⟨na, -⟩ | ⟨-, -, hw₂, -⟩

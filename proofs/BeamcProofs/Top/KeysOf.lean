@@ -41,7 +41,8 @@ theorem keys_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Ma
     (A : ProgData low mach' certs sigs E p t D W)
     (tbl : E.tbl = MachEv.abiTable MachEv.Arch.x86 reservedThunk unpackMfa exportOf)
     (names : ∀ (i : Nat) (s : String), low.atom_table.val[i]? = some s → E.prog.atomName i = s)
-    (entries : ∀ m f a w, exportOf m f a = some w → RunFrames.XEntry E.prog w) :
+    (entries : ∀ m f a w, exportOf m f a = some w → RunFrames.XEntry E.prog w)
+    (codes : ∀ w g, E.prog.funcAt w = some g → RunFrames.XEntry E.prog w) :
     Keys (wprog E p t mach'.functions.val.length D W rd) unpackMfa exportOf where
   sem := by
     show (E.tbl.row _).sem = _
@@ -61,6 +62,7 @@ theorem keys_of {low : BeamcCore.Mach.lower_rt.LowProgram} {mach' : BeamcCore.Ma
     rw [tbl]
     rfl
   entries := entries
+  codes := codes
 
 /-- **`Keys` at an instance of a certified run.** -/
 theorem keys_of_compileSpec {mode : U64} {raw : List (Slice U8)} {wit : BeamcCore.Opt.witness.ProgramWitness}
@@ -68,9 +70,10 @@ theorem keys_of_compileSpec {mode : U64} {raw : List (Slice U8)} {wit : BeamcCor
     (cs : CompileSpec mode raw .LinuxX86_64 wit extra st) (cert : certified mode = true) {img : Image} {i : MachEvInst}
     (inst : InstanceOf .LinuxX86_64 st img i) (prog : E.prog = i.prog) (tbl : E.tbl = i.tbl World)
     (A : ProgData st.low st.mach certs sigs E p t D W)
-    (entries : ∀ m f a w, i.exportOf m f a = some w → RunFrames.XEntry i.prog w) :
+    (entries : ∀ m f a w, i.exportOf m f a = some w → RunFrames.XEntry i.prog w)
+    (codes : ∀ w g, i.prog.funcAt w = some g → RunFrames.XEntry i.prog w) :
     Keys (wprog E p t st.mach.functions.val.length D W rd) unpackMfa i.exportOf := by
-  refine keys_of A ?_ (fun n s h => ?_) (by rw [prog]; exact entries)
+  refine keys_of A ?_ (fun n s h => ?_) (by rw [prog]; exact entries) (by rw [prog]; exact codes)
   · have ha : i.arch = MachEv.Arch.x86 := inst.arch
     rw [tbl]
     show MachEv.abiTable i.arch i.thunkOf i.unpack i.exportOf = _

@@ -422,7 +422,7 @@ theorem rtPre_applyMfa {P : WProg World} {s0 : MachEv.State World} {σ0 : State 
   have ar : (MachEv.Arch.x86.arg (τ.st n).m 3).toNat = k.val := by rw [ar]; rfl
   rw [sem]
   refine ⟨vm, vf, rm, rf, fun modAtom funAtom _ _ _ => ?_⟩
-  rw [ar]
+  rw [ar, if_neg (by rw [P.prog.isApply_arity _ _ n2 n3]; exact Bool.false_ne_true)]
   exact ⟨fun h => h.2.2.elim n2 n3, fun _ => ⟨vs, rv⟩⟩
 
 end BeamcProofs.RouteB.Checker.ApplyMfaPreRun

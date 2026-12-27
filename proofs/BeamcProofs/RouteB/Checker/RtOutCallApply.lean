@@ -190,7 +190,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
             (fun j => xWord abiReal (movePc (R.T.st k.1) cl.pos.val) j) (ctxWord abiReal (R.T.st (j1 + 1)) (.xReg 0))
             a f nr us v := by
     intro w₂ h
-    obtain ⟨a, f, ea, ef, ans⟩ := terms_answer h X.mod X.func X.arity X.small V.res.2
+    obtain ⟨a, f, ea, ef, ans⟩ := terms_answer h X.mod X.func X.arity X.small X.ne2 X.ne3 V.res.2
     rcases ans with ⟨adm, -, us, v, back⟩ | ⟨adm, -, -, hex, -⟩
     · exact ⟨a, f, ea, ef, adm, us, v, back⟩
     · -- no export's x-entry is `beamc_xret`
