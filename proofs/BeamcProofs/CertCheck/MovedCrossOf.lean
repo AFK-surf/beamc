@@ -13,7 +13,8 @@ register's word to one that represents the same value, and the register holds th
 * `movedCross_gc`: a collection step, from the collection's site (`GcTgtWalk.gcTgt_walk`'s `mach`);
 * `movedCross_bifcmp`: a term comparison opens an epoch and names nothing;
 * `movedCross_bar`: a barrier that collects, from the machine's half of the call (`BarMach`). The named registers keep
-  their new names: `check_segment` refuses a barrier that writes one of its roots (ROOTS-UNWRITTEN, `loop2_kept`).
+  their new names: `check_segment` refuses a barrier that writes one of its roots (ROOTS-UNWRITTEN, `loop2_kept`);
+* `movedCross_ncbar`: a barrier that does not collect (`B_ADD`, `B_SUB`) opens an epoch and names nothing.
 
 Of the machine they ask that the heap register is word aligned (`al8`) and that the memory where the epoch opens is the
 machine's (`memOpen`, `off`).
@@ -54,7 +55,7 @@ walk's record says of the epoch is the state's; `new`: a named word was in a reg
 the word pinned to the name does. -/
 theorem movedInv_close {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {entryCsr : Nat → BitVec 64}
     {pin : EntryPin}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory} {RT : Reads}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings} {RT : Reads}
     {hv hv' : HeapView} {Zn : BeamcProofs.CertCheck.Region.Zones}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {npin npin' : Nat → Option (BitVec 64)}
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {y y' : WState}
@@ -198,7 +199,7 @@ theorem heapTop_seen {X : CutCtx World} {W : SegCalls} {ci : Std.Usize} {σt : B
 /-- **A new name is right at its pin**: the register that held the named word holds the name after the event, so the pin
 is that register's word; and the epoch opens in the machine's memory, which its view reads. -/
 theorem names_new {X : CutCtx World} {P : WEnv → Prop} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {RT RT' : Reads} {hv : HeapView}
+    {ma : BeamcProofs.SsaSym.W.Openings} {RT RT' : Reads} {hv : HeapView}
     {σt' : BeamcProofs.Sim.MachEv.State World} {Zn' : BeamcProofs.CertCheck.Region.Zones}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {npin' : Nat → Option (BitVec 64)}
     {lits : certcheck_word.Lits} {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {stB st2 : certcheck_mach.MState}
@@ -345,7 +346,7 @@ theorem movedCross_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : N
             (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m).reg r.val) x := by
     obtain ⟨-, -, -, -, E, ρ, φ, hc, -, cov, -, -, vw, -, -, -, evn, -, hP⟩ := c1
     obtain ⟨_, view', vle, -, -, mr, -⟩ := site.move E ρ φ hc hP evn cov vw
-    exact fun r hr x hx => FullRepr.mono vle ((mr r hr).2 x hx)
+    exact fun r hr x hx => vle ▸ ((mr r hr).2 x hx)
   refine movedInv_close (y' := (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) lk lf al c1 fa1
     ch.1.1.1 hep1 (by show ar1.nodes.val <+: ar2.nodes.val; rw [e1]; exact g1F.1) mvi
     (heapTop_step (a := (y.1, y.2.1)) (b := (ar1, st1)) (heapTop_seen
@@ -646,5 +647,86 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
     have h0 := unw w hw
     rw [hq, ← UScalar.eq_of_val_eq e, er, root] at h0
     cases Result.ok_injective h0
+
+/-- **A barrier that does not collect names nothing**: the record of moved values is the state's before it. -/
+theorem barrier_stay {s : opt_verify.seg.Segment} {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {step : U32} {results terms : Slice U32} {stp : opt_verify.seg.SymStep}
+    {op : U32} {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (out : BeamcProofs.CertCheck.FinishBarrier.FinishOut s ar1 st step results terms ar2 st2)
+    (hstp : s.steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op imm args ro)
+    (hnc : certcheck_mach.barrier_collects op = ok false) :
+    st2.moved = st.moved ∧ st2.past = st.past := by
+  obtain ⟨stp', ws, c, arA, stA, stN, v, st3, hs, hg, hst2, -, wi, ⟨v1, -, rfl⟩, -⟩ := out
+  obtain rfl : stp = stp' := Option.some.inj (hstp.symm.trans hs)
+  obtain ⟨-, -, rfl⟩ := BeamcProofs.CertCheck.BarResPin.barrierGc_nc hg
+    fun op1 imm1 args1 roots1 k1 => by rw [hk] at k1; cases k1; exact hnc
+  obtain ⟨ie, ve, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
+  obtain ⟨-, est3, -⟩ := wi
+  have hm := congrArg certcheck_mach.MState.moved est3
+  have hp := congrArg certcheck_mach.MState.past est3
+  exact ⟨hm, hp⟩
+
+set_option maxHeartbeats 1000000 in
+/-- **`MovedCross` at a barrier that does not collect** (`B_ADD`, `B_SUB`): the epoch closes, and nothing is named.
+Of the machine it asks only `al8`; what the call built is no value of the closed epoch. -/
+theorem movedCross_ncbar (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryPin}
+    {c : Nat} {cm : Usize → BeamcProofs.CertCheck.PendPin.PathCm} {ma : Usize → BeamcProofs.CertCheck.PendPin.PathMa}
+    {pw : Usize → BeamcProofs.CertCheck.PendPin.PathRets} {W : SegCalls} {σs : State World}
+    {σt σt' : BeamcProofs.Sim.MachEv.State World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
+    {tr : List (Nat × Nat)} (hA : Accepted X pi ci ar0 w0) (ct : PathTrace X pi ci tr) {i : Nat}
+    (hlt : i + 1 < tr.length) {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hpc : pi.val < X.cert.cut.paths.val.length)
+    (hsg : ci.val < X.segs.val.length) (al : AliveIn y.1 psT y.2.1.epoch)
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor}
+    {ps' : certcheck_mach.path_check.P} {step op imm args}
+    (hi : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps', cur2)) (fa2 : Facts ar2) {stp : opt_verify.seg.SymStep} {op' : U32}
+    {imm' : alloc.vec.Vec U64} {args' : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (hstp : X.segs.val[ci.val].steps.val[step.val]? = some stp) (hk : stp.kind = .Barrier op' imm' args' ro)
+    (hnc : certcheck_mach.barrier_collects op' = ok false)
+    (lk : X.LinkOk) (lf : X.LitFacts)
+    (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
+    (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) :
+    MovedCross X eC eC' pin c cm ma pw W σs σt σt' pi ci ar0 w0 y
+      (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) psT ps' := by
+  intro Zn vn npin vn2 Zn2 npin2 vo coh hzi mvi coh' held
+  have hr := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+  have g2 := tgt_event_grow (barGrows gcG) hte
+  have gy := iter_grow hi (good_of_event hte)
+  have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) g2 fa2
+  have fy : Facts y.1 := BeamcProofs.CertCheck.Walk.facts_back' (a := (y.1, y.2.1)) (b := (ar, st)) gy fa
+  obtain ⟨nny, -⟩ := BeamcProofs.CertCheck.NoNewValue.event_noNew (Reads.ofState (seen X W ci σt y).m) hA ct hlt ht
+    hpc hsg hi hte
+  have ss := BeamcProofs.CertCheck.CallMove.stop_sstep (Reads.ofState (seen X W ci σt y).m) hi
+  have cs := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi fa nny coh
+  obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  have same := barrier_stay (BeamcProofs.CertCheck.FinishBarrier.finish_barrier_spec bp.2.2.2.1
+    (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted
+      (Reads.ofState (seen X W ci σt y).m) hg cs.1.1)) hstp hk hnc
+  have rec1 := (BeamcProofs.CertCheck.TagsWalk.step_facts ss.1).2
+  have hep : st.epoch = y.2.1.epoch := ss.1.2.2.2.2.1
+  have nxt : st2.epoch.val = y.2.1.epoch.val + 1 := by
+    rw [BeamcProofs.CertCheck.WalkEpoch.finishBarrier_epoch (Reads.ofState σt.m) bp.2.2.2.1, hep]
+  have hz : Relation.ReflTransGen (MStep X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)) (y, psT)
+      ((ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps') :=
+    (Relation.ReflTransGen.single (.iter hi)).tail (.event hte)
+  refine movedInv_close (y' := (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)) lk lf al coh fy
+    (List.prefix_refl _) rfl (gy.1.trans g2.1) mvi
+    (heapTop_seen (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt (Reads.ofState σt.m) gcG ht (.inl hr) fy) hzi hreg
+      hret al8)
+    nxt
+    (rec_next (Reads.ofState σt.m) gcG ht hr hpc hsg hz (.inl rfl) coh.1.1 rfl nxt (fun p hp => .inl ?_)
+      fun arS0 psS0 wS0 hs q hq => ?_)
+    (nw := []) (by show st2.moved.val = _; rw [same.1, rec1.1, List.append_nil]) fun _ _ _ hm => by cases hm
+  · have hp : p ∈ st2.past.val := hp
+    rw [same.2, rec1.2] at hp
+    exact hp
+  · obtain ⟨-, -, -, -, -, h⟩ := barrier_epochs (Reads.ofState σt.m) gcG ht hr hs hpc hsg hi hte
+    obtain ⟨h1, -, h3⟩ := h q hq
+    rw [hep] at h1 h3
+    exact ⟨h1, h3⟩
 
 end BeamcProofs.CertCheck.CutWalk

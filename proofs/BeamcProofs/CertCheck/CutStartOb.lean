@@ -244,7 +244,8 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       ⟨fun r x hx => hco.2.2.2.2.1.hm.regs r x (by unfold RegHolds at *; rwa [hregs] at hx),
         fun hf => by rw [hflags]; exact hco.2.2.2.2.1.hm.flags (by rwa [← hflags]),
         by rw [hepoch, hmem]; exact hco.2.2.2.2.1.hm.mem,
-        by rw [hmemf, hmem, hepoch]; exact hco.2.2.2.2.1.hm.facts⟩
+        by rw [hmemf, hmem, hepoch]; exact hco.2.2.2.2.1.hm.facts,
+        by rw [hepoch]; exact hco.2.2.2.2.1.hm.view⟩
     have hmem8' : ∀ x ∈ stM.mem.val, x.2.1 = 8#u8 := by
       rw [hmem]; exact hco.2.2.2.2.1.mem8
     exact ⟨hba', hbm', hrb', hco.2.2.2.1,

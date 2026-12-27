@@ -10,7 +10,8 @@ relation (`CutUnwindEntry`) and the positions (`UnwindPos`). Here the two togeth
 * `raise_lands`: a `CallRt Raise`;
 * `bif_lands`: a runtime call of a builtin that raised;
 * `resolver_lands`: a packed resolver whose builtin raised, in a call or a tail call;
-* `prim_lands`: a primitive that raised (`ReRaise`).
+* `prim_lands`: a primitive that raised (`ReRaise`);
+* `arith_lands`: the runtime's addition or subtraction that raised (ARITH-CALL-RUN).
 
 What is left to the arms: that the macro step ends with step `i` (the call the walk comes to, `OpenTgtOf.to_call`), and
 the premises of `CutUnwindEntry` (N1 .. N5).
@@ -107,7 +108,7 @@ theorem bif_lands (nres : ¬ CutWhole.ResolverCallee c) (hj0 : ∀ l, ops[(R.T.s
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
   obtain ⟨e, trs, he, hs, hnv, hu⟩ := unwW_entry_bif hops hpc h0 hj0 hc0 hpend hfr hsem hres hk hz hrow hraised
   exact ⟨by rw [preOf_of hs]; exact he.symm,
-    contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, hsem, hnv, remote⟩ hL hu) land⟩
+    contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, .inl hsem, hnv, remote⟩ hL hu) land⟩
 
 variable (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
     (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
@@ -151,5 +152,28 @@ theorem prim_lands {r : U8} {imm : I32} {sf : U32}
     land⟩
 
 end Land
+
+/-- **The runtime's addition or subtraction that raised** (ARITH-CALL-RUN), at its call: the code after it is its window,
+the folded check and the propagation block. -/
+theorem arith_lands (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB : R.B = B P R.T.st)
+    (hE : R.E = E P R.T.st R.T.len) {i : Nat} (hin : InLen R.T.len (i + 1)) {c : MachEv.Callee}
+    (hc : P.tbl.calleeAt P.prog (R.T.st i).func (R.T.st i).m.pc = some c) {σs : State World}
+    {ops : List mach.MachOp} {pcs : List Nat} (hL : pcs.length ∈ P.ulens)
+    (hops : P.prog.funcs[(R.T.st i).func]? = some ops) (hpc : RunCode P.arch P.prog (R.T.st i).func ops pcs)
+    (h0 : pcs[0]? = some ((R.T.st i).m.pc + 1)) (hpend : (R.T.st i).proc.pendingExit = none)
+    (hfr : ∀ fr ∈ (R.T.st i).frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
+    (hk : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl) (hres : (P.tbl.row c).resumes = .next)
+    (nres : ¬ CutWhole.ResolverCallee c) (at_ : AtArith P (R.T.st i))
+    (hj0 : ∀ l, ops[(R.T.st i).m.pc + 1]? ≠ some (.Jcc .Eq l))
+    (hc0 : ∀ r v, Carries ops pcs 0 r v → r = P.arch.retReg ∧ v = MachEv.theNonValue)
+    (remote : ¬ LocalCheck P (R.T.st i).func (R.T.st i).m.pc) (hz : mabi.excClassOf 0 = none)
+    (hraised : RowThrows P mabi (P.tbl.row c) σs (R.T.st i))
+    (land : UnwStacked P mabi R Stack σs (i + 1)) (e' : Nat) :
+    eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
+      (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
+  obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
+  obtain ⟨hnv, e, trs, he, hs, hu⟩ := unwW_entry_throws hops hpc h0 hj0 hc0 hpend hfr hres hk hz hrow hraised
+  exact ⟨by rw [preOf_of hs]; exact he.symm,
+    contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, .inr at_, hnv, remote⟩ hL hu) land⟩
 
 end BeamcProofs.RouteB.Checker.UnwindLand

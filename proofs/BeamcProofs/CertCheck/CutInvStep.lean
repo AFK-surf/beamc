@@ -94,7 +94,7 @@ prophecies of the path (`cm k0 pi` / `ma k0 pi`, from `Inv`; reviewer B on #1994
 structure Hop (X : CutCtx World) (W : SegCalls) (ci : Std.Usize) (σt σt' : BeamcProofs.Sim.MachEv.State World)
     (Zn : BeamcProofs.CertCheck.Region.Zones) (lits : certcheck_word.Lits)
     (psT : certcheck_mach.path_check.P)
-    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : BeamcProofs.SsaSym.W.Openings)
     (s : opt_verify.seg.Segment) (choices : Slice Std.U32)
     (y y' : BeamcProofs.RouteB.Checker.Walk.WState) : Prop where
   /-- **A silent step's static facts** (`check_segment`'s, at the walk's cursor): the step `stp`, its
@@ -150,7 +150,7 @@ def PendFreeIter (X : CutCtx World) : Prop :=
     Accepted X pi ci ar0 w0 → TgtAt X pi ci ar0 w0 i y psT lits →
     Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
     ∀ (σt σt' : BeamcProofs.Sim.MachEv.State World) (W : SegCalls) (Zn : BeamcProofs.CertCheck.Region.Zones)
-      (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory),
+      (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : BeamcProofs.SsaSym.W.Openings),
     Hop X W ci σt σt' Zn psT.lits psT cm ma X.segs.val[ci.val]
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' →
     y'.2.2.2.2 = true → BeamcProofs.CertCheck.SubstState.Below (y.1, y.2.1) →
@@ -287,7 +287,7 @@ open Classical in
 theorem hop_mem {X : CutCtx World} {W : SegCalls} {ci : Std.Usize}
     {σt σt' : BeamcProofs.Sim.MachEv.State World} {Zn : BeamcProofs.CertCheck.Region.Zones}
     {lits : certcheck_word.Lits} {psT : certcheck_mach.path_check.P}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {y y' : WState}
     (hop : Hop X W ci σt σt' Zn lits psT cm ma s choices y y') (hr : y'.2.2.2.2 = true)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {P : WEnv → Prop}

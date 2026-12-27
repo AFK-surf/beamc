@@ -56,7 +56,7 @@ open BeamcProofs.RouteB.Checker.BarTgtRun (BarStep RetsOpen barHere_of_run barTg
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CallClause (BarHere)
 open BeamcProofs.RouteB.Checker.CallHomes (homes_bar)
-open BeamcProofs.RouteB.Checker.CallResume (facts_next same_step seen_func)
+open BeamcProofs.RouteB.Checker.CallResume (NotArith facts_next noArithAt_of notArith_func same_step seen_func)
 open BeamcProofs.RouteB.Checker.Callee (AtCall homeCsr)
 open BeamcProofs.RouteB.Checker.CalleeRun (SiteOk)
 open BeamcProofs.RouteB.Checker.CutCompose (low)
@@ -396,6 +396,7 @@ holds its result holds `ret`; `tgt`: the target's half at every accepted run of 
 theorem runs_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
+    (nar : NotArith cl)
     {σ1 σ' : State World} {tr1 : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {eC' : Nat → BitVec 64} {Q : State World → State World → Prop}
@@ -431,7 +432,9 @@ theorem runs_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu
       (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
     exact barHere_of_run R0 CutStepGlue.gcGrows F.table H hr hpc hs ht ib hi hte fa2
-  refine ⟨?_, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
+  · obtain ⟨ch, hn⟩ := H.here
+    exact noArithAt_of F.table H.run hn H.call nar
   · intro pi ci ar0 w0 t hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht _ hi hte _
     exact (tgt _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (bars hr hpc hs ht hi hte)).1
   · intro σ2 tr2 run2 stop2 _
@@ -446,6 +449,7 @@ at the call to `σb`. `ret`: the word it hands back; `tgt`: the target's half at
 theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
+    (nar : NotArith cl)
     {σ1 : State World} {tr1 : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {m fn : U32} {vs : List FullVal} {own : Bool}
@@ -484,7 +488,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
       Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
         after σ' st1 hd1 called (.of_eq ct1)⟩
-    exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
+    exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar run stop hQ
       (fun R' st2 res held => .inl (callBack_callBif hb pcs hins ty held land1 lane)) tgt
   | tail flag code hb hbif pcs reads =>
     obtain ⟨pr, gone, called, ts⟩ :=
@@ -498,7 +502,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ1 :=
       Or.inr ⟨⟨_, _, hb, pcs, .inl ⟨_, _, _, hbif⟩⟩, rfl, pr, tr, ts, congrArg eraseInternalEvents hev,
         after _ rfl id called (.of_eq rfl), LeftArm.tailW_gone S.shared hg hgone hfb na⟩
-    exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
+    exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar run stop hQ
       (fun R' st2 res held => .inl (callBack_tailBif hb pcs held gone)) tgt
 
 /-- **Both sides after a builtin that raised where the code checks the call itself** (U1; `RtOut.returned`): the source
@@ -506,6 +510,7 @@ leaves its row by the exception edge, the machine goes on after the call with th
 theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
+    (nar : NotArith cl)
     {σ1 : State World} {tr1 : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {m fn : U32} {vs : List FullVal}
@@ -551,7 +556,7 @@ theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
       have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
         Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
           after σ' st1 hd1 called ga⟩
-      exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H run stop hQ
+      exact runs_core (Q := Answered P mabi (P.X g) Stack ks σb ev) R0 S hg hI H nar run stop hQ
         (fun R' st2 res held => .inr (callRaised_callBif rs nv held)) tgt
 
 end Here
@@ -885,7 +890,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         rw [eA, eP, e4]
         exact ⟨by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, hstep⟩
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-        (runs_raised R0 S hg hI H run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev
+        (runs_raised R0 S hg hI H (notArith_func hcop) run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev
           (after (some e) fun x h => by cases h; exact ⟨ans.2, ans.2.2.2⟩) tgt) ent
     | false =>
       -- the exception leaves the frame
@@ -957,7 +962,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       rw [eA, eP, e4]
       exact back
     exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-      (runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX.1 flX.2 ahX modX sameX hev fE
+      (runs_back R0 S hg hI H (notArith_func hcop) run stop bifRow md safe naX buX backX flX.1 flX.2 ahX modX sameX hev fE
         (after none nofun) tgt) ent
 
 end Run

@@ -40,7 +40,7 @@ variable {World : Type}
 
 /-- An epoch's facts with what is known of its view replaced. -/
 theorem epochEnv_known {con : BeamcProofs.Spec.Mem} {Av : Nat → Prop} {e : Nat}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {Vw Vw' : BeamcProofs.Sim.HeapView → Prop}
+    {ma : BeamcProofs.SsaSym.W.Openings} {Vw Vw' : BeamcProofs.Sim.HeapView → Prop}
     {E : BeamcProofs.SsaSym.W.WEnv} (m : BeamcProofs.CertCheck.Walk.EpochEnv con Av e ma Vw E) (k : Vw' E.view) :
     BeamcProofs.CertCheck.Walk.EpochEnv con Av e ma Vw' E :=
   ⟨m.epoch, m.mem, m.view, m.sees, m.live, k⟩
@@ -48,7 +48,7 @@ theorem epochEnv_known {con : BeamcProofs.Spec.Mem} {Av : Nat → Prop} {e : Nat
 /-- `CohAtP.imp` where the implication may read the coherent valuation: its literals, its live nodes and its pins. -/
 theorem cohAtP_imp_coh {P Q : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads}
     {hv : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
+    {ma : BeamcProofs.SsaSym.W.Openings} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState}
     (c : BeamcProofs.CertCheck.Walk.CohAtP P Zn R hv cm ma vn pin lits a)
@@ -291,7 +291,7 @@ theorem litTrue_of_arm (R : Reads) {Zn : BeamcProofs.CertCheck.Region.Zones}
 branch records (`SrcOff.srcPart_of_branch` reads it before they are asked). -/
 theorem cohAtP_branch_true {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (R : Reads)
     {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pin : Nat → Option (BitVec 64)}
     {lits : certcheck_word.Lits} {ar ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st1 st2 : certcheck_mach.MState} {cond c : U32} {taken : Bool}
@@ -314,7 +314,7 @@ theorem cohAtP_branch_true {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.
 BRANCH-FACTS, asked where the literal is true. -/
 theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.FrameStable P) (R : Reads)
     {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : BeamcProofs.Sim.HeapView}
-    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} {pin : Nat → Option (BitVec 64)}
     {lits lits' : certcheck_word.Lits} {ar ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st1 st2 : certcheck_mach.MState} {cond c : U32} {taken : Bool}
@@ -349,7 +349,7 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
     · exact h1 p hp
     · rw [List.mem_singleton] at hp; subst hp; exact h2
   exact ⟨ba, bm, ⟨rb.1, grown.below rb.2⟩, each lb hlt, E, ρ, φ,
-    ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
+    ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts, hc.hm.view⟩, hc.noOvf, hc.small, hc.mem8,
       facts E ρ φ hc true1 rl hp pn evn ecm ema opq cv lt ll vw⟩, opq, cv2, each lt true1, each ll rl, vw, ci, ecm, ema, evn, pn, hp⟩
 
 /-- **What `InvBody` knows of its own value map and pins** at `y`: the source side reads `vn` (`ValLinkV`, so a
@@ -381,7 +381,7 @@ theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcPro
     ValOf X c σs hv pi ci ar0 w0 pw y psT vn npin := by
   refine ⟨src, pp, ?_, vnl, nf⟩
   rintro ⟨arS0, psS0, wS0, hs⟩ x hx
-  rcases src arS0 psS0 wS0 hs with ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, pv, -⟩ |
+  rcases src arS0 psS0 wS0 hs with ⟨_, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, pv, -⟩ |
     ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, pv, -⟩
   · obtain ⟨k, -, -, h⟩ := pv x hx
     exact ⟨k, h⟩
@@ -396,7 +396,7 @@ literal's. `st2` is what `branch_facts` makes of the condition's substitution. A
 a term's object, represents a term (`NewTerms`). The shape of P1's `StepPrem.branch`.
 Proved: `BranchFactsOf.branchFactsAt_of`. -/
 def BranchFactsAt (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin) (c : Nat)
-    (W : SegCalls) (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : Nat → Option BeamcProofs.Sim.Memory)
+    (W : SegCalls) (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ma : BeamcProofs.SsaSym.W.Openings)
     (pw : BeamcProofs.CertCheck.PendPin.Rets) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (w0 : Std.U64) (σs : State World) (σt : BeamcProofs.Sim.MachEv.State World)
     (y : BeamcProofs.RouteB.Checker.Walk.WState) (psT : certcheck_mach.path_check.P) (cc : Std.U32) (taken : Bool)

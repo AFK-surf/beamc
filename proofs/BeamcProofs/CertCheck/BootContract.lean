@@ -55,7 +55,7 @@ noncomputable def bootE (A : WArena)
   valNode := bootValNode A vn
   view := view
   epoch := 0
-  memAt := fun _ => some R.mem
+  memAt := ⟨fun _ => some R.mem, fun _ => view⟩
   spEntry := spE
   ctx := ctxW
   csr := fun k => some (entryCsr k)
@@ -162,7 +162,7 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
   obtain ⟨Zn, hz, hzi⟩ := hrg ar0 work work1 ar st env rd lits hsr fa
   have coh := boot_cohAtE_entry (Zn := Zn) (R := R) (E := E) (ρ := ρ0) (φ := φ0) (w := w) (d := d)
     (flv := φ0) (vn := vn) es fa bootE_opqFree rfl (vnOf_hP hP) hw hwc
-    (fun k hk => by show some (entryCsr k) = some (R.reg k); rw [hcsr k hk]) rfl rfl hz
+    (fun k hk => by show some (entryCsr k) = some (R.reg k); rw [hcsr k hk]) rfl rfl rfl hz
     hterms
   have htyp : EnvTyped X.f Es := by
     refine ⟨?_, hlitT⟩

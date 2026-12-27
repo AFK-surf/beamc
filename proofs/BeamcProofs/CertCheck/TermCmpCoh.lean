@@ -5,7 +5,7 @@
 A resolved term comparison `TermCmp(x, a, b, e, n)` (`Opaque(termCmpCode e n x, a, b)`, made only
 by `subst` from a segment's `Opaque(OPQ_TERM_CMP_SEG + x, a, b)`, `certcheck_mach.rs:644-653`) has
 the word `termCmpWord x M (ρ a) (ρ b)` of its slot's memory `M` (`E.cmpMem e n`; any for a slot
-without one, `WEnv.slotMem`).
+without one, `WEnv.slotMem`), in the view its epoch opened with (`E.memAt.view e`).
 
 * `Extend.opqVal` evaluates a path-code node from `E.cmpMem` (`TERMCMP-OPQ-FREE`: `E.opaqueOp` is
   `none` on the termCmp codes, so `nodeVal` reaches `opqVal`); the extension `Ex` copies
@@ -55,7 +55,7 @@ theorem ρx_termCmp (wf : Arena.WF A) (opf : TermCmpOpqFree E) {i : Nat} (hi : n
     {k a b : U32} {e n x : Nat} (hn : A[i]? = some (.Opaque k a b))
     (hk : u k = termCmpCode e n x) (hx : x < 2) (he : e < termCmpEpochs)
     (hw : n < termCmpWrites) :
-    ρx A n0 E ρ φ fv flv i = E.termCmpWord E.view (BitVec.ofNat 64 x) (E.slotMem e n)
+    ρx A n0 E ρ φ fv flv i = E.termCmpWord (E.memAt.view e) (BitVec.ofNat 64 x) (E.slotMem e n)
       (ρx A n0 E ρ φ fv flv (u a)) (ρx A n0 E ρ φ fv flv (u b)) := by
   obtain ⟨d1, d2, d3, d4, d5⟩ := termCmpCode_decode hx he hw
   have hku : k.val = termCmpCode e n x := hk
@@ -75,7 +75,7 @@ theorem termCmpVal_extend (wf : Arena.WF A) {old : WArena} (pre : old <+: A)
     (hn0 : old.length = n0) (opf : TermCmpOpqFree E) (tv : TermCmpVal old E ρ) :
     TermCmpVal A (Ex A n0 E ρ φ fv flv) (ρx A n0 E ρ φ fv flv) := by
   intro i k a b e n x hn hk hx he hw
-  show ρx A n0 E ρ φ fv flv i = E.termCmpWord E.view _ (E.slotMem e n) _ _
+  show ρx A n0 E ρ φ fv flv i = E.termCmpWord (E.memAt.view e) _ (E.slotMem e n) _ _
   by_cases hi : i < n0
   · have hc := wf i _ hn
     have ho : old[i]? = some (.Opaque k a b) := by rw [← old_at pre (i := i) (by omega)]; exact hn
@@ -104,10 +104,10 @@ theorem cmpInv_whole (wf : Arena.WF A) (opf : TermCmpOpqFree E) :
   cmpInv_extend (old := []) wf (List.nil_prefix) rfl
     ⟨fun _ _ _ _ _ _ _ hn => by simp at hn, opf⟩
 
-/-- `CmpInv` reads only the view and the comparison fields of the environment. -/
+/-- `CmpInv` reads only the epochs' opening views and the comparison fields of the environment. -/
 theorem CmpInv.congr {E E' : WEnv} (ci : CmpInv A E ρ) (h1 : E'.cmpMem = E.cmpMem)
     (h2 : E'.termCmpWord = E.termCmpWord) (h3 : E'.opaqueOp = E.opaqueOp)
-    (h4 : E'.view = E.view) : CmpInv A E' ρ := by
+    (h4 : E'.memAt = E.memAt) : CmpInv A E' ρ := by
   obtain ⟨tv, opf⟩ := ci
   refine ⟨fun i k a b e n x hn hk hx he hw => ?_, fun k wa wb hk => by rw [h3]; exact opf k wa wb hk⟩
   have hs : E'.slotMem e n = E.slotMem e n := by unfold WEnv.slotMem; rw [h1]

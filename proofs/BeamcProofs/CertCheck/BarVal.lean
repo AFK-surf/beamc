@@ -195,7 +195,7 @@ theorem past_stop (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter s ch y (ar, st, cur, ev, false))
     (nb : ∀ k, ev = .Bad k → k = opt_verify.VALID) (hep : st.epoch = y.2.1.epoch)
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {npin : Nat → Option (BitVec 64)}
-    {hv : BeamcProofs.Sim.HeapView} {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {hv : BeamcProofs.Sim.HeapView} {ma : BeamcProofs.SsaSym.W.Openings}
     (mvi : MovedInv X pi ci ar0 w0 vn y.1 y.2.1.moved.val y.2.1.epoch npin hv ma)
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) {a : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -221,7 +221,7 @@ values (`MovedIsSound`, MOVED-OK) of a record that says of the epoch what the st
 theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim.HeapView}
     {ar a : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState} {psT : certcheck_mach.path_check.P}
     {P : WEnv → Prop} {Zn : BeamcProofs.CertCheck.Region.Zones} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-    {ma : Nat → Option BeamcProofs.Sim.Memory}
+    {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)} {npin : Nat → Option (BitVec 64)}
     (coh : CohAtP P Zn RT hv cm ma vn npin psT.lits (ar, st)) (fa : Facts ar) (pre : ar.nodes.val <+: a.nodes.val)
     (fF : EndFacts X.f X.linked a)

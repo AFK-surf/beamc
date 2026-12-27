@@ -335,12 +335,12 @@ theorem tgtEvent_termRes {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
       dsimp only at ht
       peel_bind h
       peel_bind h
+      peel_bind h
       peel_bind h as b1
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩
       · peel_bind h
-        peel_bind h
         peel_bind h
         peel_bind h
         peel_bind h

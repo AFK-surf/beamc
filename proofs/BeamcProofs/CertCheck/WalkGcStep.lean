@@ -42,7 +42,7 @@ open BeamcProofs.CertCheck.ApplyGcSpec
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 
@@ -92,7 +92,7 @@ old nodes read, the moved words `fv` (ρ off value nodes and on unboxed ones), t
   the entry words, and may speak of the new view and of what is live);
 * every value node the new state names is live and represented under `fv`; every unboxed value
   node a GC-stable node of the new state reaches is live;
-* the new epoch's memory is `R'.mem` and holds each carried word at its address;
+* the new epoch opens with the memory `R'.mem` in `E0`'s view, and the memory holds each carried word at its address;
 * the regions; the path literals across the collection. -/
 @[reducible] def GcMachAt (Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv' : BeamcProofs.Sim.HeapView)
     (lits : certcheck_word.Lits) (roots saved : Slice Loc) (ar1 : Arena)
@@ -116,7 +116,7 @@ old nodes read, the moved words `fv` (ρ off value nodes and on unboxed ones), t
       (∀ x, StateNode st' x → ∀ w, (wArena ar2)[x]? = some w → isValueNode w = true → live' x) ∧
       (∀ x, StateNode st' x → Stable (wArena ar1) st1.epoch.val (ubS st1) x →
         BeamcProofs.CertCheck.WalkGc.UnbLive (wArena ar1) (ubS st1) live' x) ∧
-      E0.memAt st'.epoch.val = some R'.mem ∧
+      E0.memAt.Opens st'.epoch.val R'.mem E0.view ∧
       (∀ e ∈ st'.mem.val, R'.mem.read64 (collectVal (wArena ar2) E0 ρ φ fv e.1.val) =
           collectVal (wArena ar2) E0 ρ φ fv e.2.2.val) ∧
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
@@ -150,7 +150,7 @@ them survives the collection (`WalkGc.cohAtP_collect_keepPend`). -/
       (∀ x, StateNode st' x → ∀ w, (wArena ar2)[x]? = some w → isValueNode w = true → live' x) ∧
       (∀ x, StateNode st' x → Stable (wArena ar1) st1.epoch.val (ubS st1) x →
         BeamcProofs.CertCheck.WalkGc.UnbLive (wArena ar1) (ubS st1) live' x) ∧
-      E0.memAt st'.epoch.val = some R'.mem ∧
+      E0.memAt.Opens st'.epoch.val R'.mem E0.view ∧
       (∀ e ∈ st'.mem.val, R'.mem.read64 (collectVal (wArena ar2) E0 ρ φ fv e.1.val) =
           collectVal (wArena ar2) E0 ρ φ fv e.2.2.val) ∧
       BeamcProofs.CertCheck.Region.RegionFacts Zn'
@@ -170,7 +170,7 @@ collection left (they move with a caller's register root, CSR-PHYSREG-ROOT). At 
 of the base fixes; a paired result is not live in the base, so only the value layer's own map
 names its value (BAR-GC-MACH, Fable on `a66a022a`). -/
 def GcMachPin (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (pin : Nat → Option (BitVec 64))
+    (ma : BeamcProofs.SsaSym.W.Openings) (pin : Nat → Option (BitVec 64))
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (lits : certcheck_word.Lits)
     (roots saved : Slice Loc) (ar1 : Arena) (st1 : MState) (ar2 : Arena) (st' : MState)
     (P P' : WEnv → Prop) : Prop :=
@@ -211,7 +211,7 @@ def HeapPrem (Zn' : BeamcProofs.CertCheck.Region.Zones) (R' : Reads) (arF : Aren
 caller's register root).
 `P` and `P'` are explicit: left out, a default `True` would ask for every coherent environment again. -/
 def GcPremPin (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads) (hv hv' : BeamcProofs.Sim.HeapView)
-    (ma : Nat → Option BeamcProofs.Sim.Memory) (pin : Nat → Option (BitVec 64))
+    (ma : BeamcProofs.SsaSym.W.Openings) (pin : Nat → Option (BitVec 64))
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal))
     (lits : certcheck_word.Lits) (ar : Arena) (st : MState)
     (roots kept : Slice Loc) (room : U32) (en : Bool) (arF : Arena) (stF : MState)
@@ -660,7 +660,7 @@ theorem cohAtP_heapSet {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) {ar 
     CohAtP P Zn R hv cm ma vn pin lits (ar, { st with heap0 := h0, room := rm }) := by
   obtain ⟨-, -, -, lb, E, ρ, φ, hc, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩ := c
   exact ⟨sia.1, sia.2.1, sia.2.2, lb, E, ρ, φ,
-    ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
+    ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts, hc.hm.view⟩, hc.noOvf, hc.small, hc.mem8,
       reg E ρ φ hc⟩, opq, cv, lt, ll, vw, ci, ecm, ema, evn, pn, hp⟩
 
 /-- `cohAtP_heapSet` at `True`. -/
