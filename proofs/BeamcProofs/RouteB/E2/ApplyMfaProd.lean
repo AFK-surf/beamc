@@ -920,7 +920,7 @@ theorem one_op_tailRes {op : beamc_core.mach.MachOp} (ho : ResOp op)
       exact ht
     all_goals rfl
   · obtain ⟨h, e, -, -⟩ := SegprodTrace.one_op_applyMfa_done h
-    obtain ⟨_, _, _, _, -, -, -, -, -, -, -, ht, hfe, hsp, _, _, _, args, roots, ws, wx, vs, r8, nd, v, b, x, e', _, _,
+    obtain ⟨_, _, _, _, -, -, -, -, -, ht, hfe, hsp, _, _, _, args, roots, ws, wx, vs, r8, nd, v, b, x, e', _, _,
       ar1,
       ar2, ar3, ar4, -, -, -, -, hr8, hcc, hcr, hfw, hnd, hi, hvs, c1, c2, c3, c4, c5, c6, c7, c8, -⟩ :=
       apply_mfa_tail_ok h
