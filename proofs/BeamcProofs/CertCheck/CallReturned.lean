@@ -319,7 +319,7 @@ theorem callBack_exc {A : WArena} {hv' : HeapView} {R' : Reads} {st2 : certcheck
       obtain ⟨_, L, -⟩ := back
       obtain ⟨_, _, _, _, e, hnm⟩ := L.exc
       cases e
-      exact absurd rfl (hnm rfl)),
+      cases hnm rfl),
     fun b' sb' hb' _ pc' => ?_⟩
   · obtain ⟨rfl, rfl⟩ := pos_uniq hb hb' (Nat.le_of_lt hlt)
       (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (pc.symm.trans pc')
