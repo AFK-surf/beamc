@@ -29,7 +29,7 @@ open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers RowKeepsNoExit)
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {row : MachEv.AbiRow}
 
 /-- **The stack relation**, at a running state with no pending exit, the two sides' worlds related. The `unwind`
-indices do not carry it: when a handler is admitted, `WProg.unw` must. -/
+indices carry it through `CutWhole.UnwStacked`, at the source's raise and the callers still on the stack. -/
 def StackR (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow) (ks : List (Kont World))
     (σs : State World) (σt : MachEv.State World) : Prop :=
   (σt.outcome = .running ∧ σt.proc.pendingExit = none) ∧

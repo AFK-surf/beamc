@@ -170,6 +170,7 @@ theorem unwArch_x86 (prog : MachEv.Prog) : CutUnwind.UnwArch MachEv.Arch.x86 pro
   heapLr := fun _ _ h => by simp [MachEv.Arch.x86] at h
   retHavoc := by simp [MachEv.Arch.x86]
   heapHavoc := by simp [MachEv.Arch.x86]
+  csrLr := fun _ _ h => by simp [MachEv.Arch.x86] at h
 
 /-- The exception classes of the source are the runtime's words. -/
 theorem exc_abiReal {cl : U64} {cls : ExcClass}
