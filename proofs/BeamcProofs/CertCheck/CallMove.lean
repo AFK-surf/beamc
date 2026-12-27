@@ -157,7 +157,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     have key := srcPart_barrier_back R0 gcG hA ht hpc hsg (S.fwd _ hsg) ct hi hte fa2
       (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 (pendFree_stop R0 hi coh.1 pf) P.op.pf src coh fa S.lk S.lf
       al P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat
-      (fz := fz) (pp.keep pre fun _ _ => rfl)
+      (fz := fz) (pp.keep pre fun _ _ _ => rfl)
       run stop back P.one S.raised S.small
     rw [hH, hR] at key
     rw [pwE]
