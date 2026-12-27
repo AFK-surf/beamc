@@ -2448,14 +2448,14 @@ theorem map_prim_args_ok_loop_sound (f f1 : ssa.SsaFunction) (args : Slice ssa.V
     ?_ (ok1, i) (f1, true) hprev h rfl
   rintro ⟨ok0, i0⟩ hI
   constructor
-  · intro y hbody hy
+  · rintro ⟨f', b'⟩ hbody hy
+    dsimp only at hy
     subst hy
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop.body at hbody
     cases ok0 with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at hbody
       cases hbody
-      exact absurd rfl (by decide)
     | true =>
       simp only [↓reduceIte] at hbody
       split at hbody
@@ -2468,7 +2468,7 @@ theorem map_prim_args_ok_loop_sound (f f1 : ssa.SsaFunction) (args : Slice ssa.V
       · rename_i hge
         have hy := Result.ok_injective hbody
         injection hy with hp
-        rw [← hp]
+        obtain ⟨rfl, -⟩ := Prod.mk.inj hp
         refine ⟨rfl, fun j hjl => ?_⟩
         have hge' : args.val.length ≤ i0.val := by
           have : ¬ (i0.val < (Slice.len args).val) := hge
@@ -2542,9 +2542,23 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
     obtain ⟨⟨f1, ok1⟩, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases ok1 with
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at h
-      cases h
+      change ok false = ok true at h
+      cases Result.ok_injective h
     | true =>
+      change (do
+        let b ← ok true
+        if b then
+          let i := Slice.len dsts
+          if i = 1#usize then
+            let vi ← Slice.index_usize dsts 0#usize
+            let didx ← lift (UScalar.cast .Usize vi)
+            let i1 := alloc.vec.Vec.len f1.val_types
+            if didx < i1 then
+              let vt ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValType) f1.val_types didx
+              BeamcCore.CertCheck.ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt BeamcCore.Opt.ssa.ValType.Bool
+            else ok false
+          else ok false
+        else ok true) = ok true at h
       simp only [Std.bind_ok, ↓reduceIte] at h
       obtain ⟨hf1, hargs⟩ := map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)
       subst hf1
@@ -2587,10 +2601,9 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
     obtain ⟨⟨f1, ok1⟩, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases ok1 with
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at h
-      cases h
+      change ok false = ok true at h
+      cases Result.ok_injective h
     | true =>
-      simp only [Std.bind_ok, ↓reduceIte, Bool.false_eq_true] at h
       exact ⟨(map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)).2,
         fun hc => by cases hc⟩
 
