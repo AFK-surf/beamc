@@ -3,10 +3,10 @@ import BeamcProofs.CertCheck.WorldAheadRow
 /-!
 # A witness of `Ahead` with a message ahead (CUT-WORLD-AHEAD; Front C)
 
-Under `Runtime.commuteWitness` (a message waits, and every builtin call changes the world) a run takes a
+Under `Runtime.queueWitness` (a message waits, and every builtin call changes the world) a run takes a
 `Yield` that fetches the message, which the source has not seen, and then calls an admitted builtin that
 returns, with that message still ahead (`ahead_witness`). Both calls go through `Ahead.row`, so its premises
-hold together with `pending` not empty, and `FetchCommute` is used on two different worlds.
+hold together with `pending` not empty, and `FetchApart.builtin` speaks of two different worlds.
 -/
 
 namespace BeamcProofs.CertCheck.WorldAhead
@@ -94,7 +94,7 @@ def progW : Prog where
 def pidW : EntityId := ⟨0, 0, 0, 0⟩
 
 /-- The machine at the first call: a message waits, every register holds `nil`. -/
-def machW (mem : Memory) : MachEv.State (Bool × Nat) where
+def machW (mem : Memory) : MachEv.State (List (Bool × FullVal) × Nat) where
   m := { pc := 0, regs := fun _ => nilWord, flags := none, mem := mem, env := {} }
   func := 0
   frames := []
@@ -104,10 +104,11 @@ def machW (mem : Memory) : MachEv.State (Bool × Nat) where
   entered := true
   proc := {
     ctxAddr := 0, youngLo := 0, off := fun _ => none, bins := fun _ => none, excTrace := [], mbox := {}
-    pid := pidW, dict := [], peers := [], pendingExit := none, liveX := 0, world := (true, 0) }
+    pid := pidW, dict := [], peers := [], pendingExit := none, liveX := 0, world := ([(false, .nil)], 0) }
 
 /-- The source: a message waits, `n` builtins called. -/
-def srcW (n : Nat) : FullMachine.State (Bool × Nat) := FullMachine.State.initial ⟨0, 0⟩ ⟨pidW, 0, #[], {}, (true, n)⟩
+def srcW (n : Nat) : FullMachine.State (List (Bool × FullVal) × Nat) := 
+  FullMachine.State.initial ⟨0, 0⟩ ⟨pidW, 0, #[], {}, ([(false, .nil)], n)⟩
 
 /-- The rows of the two calls (`rowOf` of `CallRt Yield` and `CallBifDirect`). -/
 def yieldRowW : AbiRow := osBodyRow true true [] (fun _ => 0) .yield
@@ -120,43 +121,39 @@ theorem rowsW {arch : Arch} {thunkOf : Nat → Option ThunkKind}
 
 /-- **A `Yield` that fetches a message, then a builtin that returns, with the message still ahead.** -/
 theorem ahead_witness (abi : Abi) (mem : Memory) :
-    ∃ (σ₁ σ₂ : MachEv.State (Bool × Nat)) (tr : Trace),
-      Ahead Runtime.commuteWitness Arch.x86 progW (srcW 0) (machW mem) ∧
-      RowSat Arch.x86 abi progW Runtime.commuteWitness
+    ∃ (σ₁ σ₂ : MachEv.State (List (Bool × FullVal) × Nat)) (tr : Trace),
+      Ahead Runtime.queueWitness Arch.x86 progW (srcW 0) (machW mem) ∧
+      RowSat Arch.x86 abi progW Runtime.queueWitness
         (fun runtime w pid msgs exit w' => runtime.Fetches pid w msgs exit w') yieldRowW (machW mem) [.evYield] σ₁ ∧
-      Ahead Runtime.commuteWitness Arch.x86 progW (srcW 0) σ₁ ∧
-      RowSat Arch.x86 abi progW Runtime.commuteWitness
+      Ahead Runtime.queueWitness Arch.x86 progW (srcW 0) σ₁ ∧
+      RowSat Arch.x86 abi progW Runtime.queueWitness
         (fun runtime w pid msgs exit w' => runtime.Fetches pid w msgs exit w') bifRowW σ₁ tr σ₂ ∧
-      Ahead Runtime.commuteWitness Arch.x86 progW (srcW 1) σ₂ ∧
+      Ahead Runtime.queueWitness Arch.x86 progW (srcW 1) σ₂ ∧
       -- The message is in the machine's mailbox and not in the source's.
       σ₂.proc.mailbox = [nilWord] ∧ (srcW 1).process.mailbox.messages = [] := by
-  let commutes : Nat → Nat → Nat → Prop :=
-    fun m f a => F0Builtin (progW.atomName m) (progW.atomName f) a
-  have fc : ∀ pid, Runtime.commuteWitness.FetchCommute pid commutes :=
-    fun _ => Runtime.commuteWitness_fetchCommute
-  have start : Ahead Runtime.commuteWitness Arch.x86 progW (srcW 0) (machW mem) :=
+  have start : Ahead Runtime.queueWitness Arch.x86 progW (srcW 0) (machW mem) :=
     Ahead.start rfl rfl ⟨.nil, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   -- The yield.
-  let σ₁ := afterCall progW (machW mem) [nilWord] ([(false, FullVal.nil)].map (·.1)) (false, 0)
-  have yield : RowSat Arch.x86 abi progW Runtime.commuteWitness
+  let σ₁ := afterCall progW (machW mem) [nilWord] ([(false, FullVal.nil)].map (·.1)) ([], 0)
+  have yield : RowSat Arch.x86 abi progW Runtime.queueWitness
       (fun runtime w pid msgs exit w' => runtime.Fetches pid w msgs exit w') yieldRowW (machW mem) [.evYield] σ₁ :=
-    afterCall_rowSat (w₁ := (true, 0)) rfl rfl (.cons fullRepr_nil .nil) ⟨rfl, rfl⟩
+    afterCall_rowSat (w₁ := ([(false, .nil)], 0)) rfl rfl (.cons fullRepr_nil .nil) ⟨rfl, rfl⟩
       (.fetch (msgs := []) (f := { messages := [(false, .nil)] }) ⟨rfl, rfl⟩ (.done _))
-  have ahead₁ : Ahead Runtime.commuteWitness Arch.x86 progW (srcW 0) σ₁ :=
-    Ahead.row (fun h => h) (fc _) start yield rfl
+  have ahead₁ : Ahead Runtime.queueWitness Arch.x86 progW (srcW 0) σ₁ :=
+    Ahead.row (fun h => h) start yield rfl
       (fun h => absurd h (AbiRow.not_touchesBuf (fun _ => rfl) (Nat.zero_le _))) rfl
       fun w₁ h => ⟨rfl, rfl, .inl ⟨h.2, rfl⟩⟩
   -- The builtin.
-  let request := BifRequest.at Runtime.commuteWitness.atoms (progW.modAtom 0) 0 1 [.nil]
-  let σ₂ := afterCall progW σ₁ [] (([] : List (Bool × FullVal)).map (·.1)) (false, 1)
-  have call : RowSat Arch.x86 abi progW Runtime.commuteWitness
+  let request := BifRequest.at Runtime.queueWitness.atoms (progW.modAtom 0) 0 1 [.nil]
+  let σ₂ := afterCall progW σ₁ [] (([] : List (Bool × FullVal)).map (·.1)) ([], 1)
+  have call : RowSat Arch.x86 abi progW Runtime.queueWitness
       (fun runtime w pid msgs exit w' => runtime.Fetches pid w msgs exit w') bifRowW σ₁
       [request.event (.returned .nil)] σ₂ :=
-    afterCall_rowSat (w₁ := (false, 1)) rfl rfl .nil
+    afterCall_rowSat (w₁ := ([], 1)) rfl rfl .nil
       ⟨0, 1, 1, [.nil], .returned .nil, rfl, by decide, .inl (by decide), .cons fullRepr_nil .nil, rfl, fullRepr_nil⟩
       (.done _)
-  have ahead₂ : Ahead Runtime.commuteWitness Arch.x86 progW (srcW 1) σ₂ :=
-    Ahead.row (fun h => h) (fc _) ahead₁ call rfl
+  have ahead₂ : Ahead Runtime.queueWitness Arch.x86 progW (srcW 1) σ₂ :=
+    Ahead.row (fun h => h) ahead₁ call rfl
       (fun h => absurd h (AbiRow.not_touchesBuf (fun _ => rfl) (Nat.zero_le _))) rfl
       fun w₁ h => by
         obtain ⟨m, f, a, vals, outcome, key, -, -, repr, step, -⟩ := h

@@ -121,8 +121,8 @@ theorem loadsImage_r10Ret :
     litLoaded := litLoaded_r10
     lambdas := lambdaCode_r10.symm }
 
-theorem fetchCommute_r10Ret : General.FetchCommuteAtBoot (obj := objR10) modelR10Ret :=
-  fun _ _ _ _ => Runtime.OneProcess.fetchCommute oneProcess_r10Ret
+theorem fetchApart_r10Ret : General.FetchApartAtBoot (obj := objR10) modelR10Ret :=
+  fun _ _ _ _ => Runtime.OneProcess.fetchApart oneProcess_r10Ret
 
 /-- The model boots `r10:f(a)`, as `modelR10` does. -/
 theorem r10_boots_ret : ∃ native, modelR10Ret.boot objR10 callF process0 native := r10_boots
@@ -287,7 +287,7 @@ from the direct `monotonic_time/1` with a value and with an exception (205), fro
 yield (78). A stack growth without room ends the process there. None of these entries stops the instance. -/
 theorem premises_r10_returns :
     (General.LoadsImageX86 (obj := objR10) modelR10Ret objR10.funs bootRetBV noLiterals ∧
-      General.FetchCommuteAtBoot (obj := objR10) modelR10Ret ∧
+      General.FetchApartAtBoot (obj := objR10) modelR10Ret ∧
       BootArgs objR10.funs callF.args process0 ∧
       ∃ native, modelR10Ret.boot objR10 callF process0 native) ∧
     (EventEdge (x86LTSR objR10.text objR10.relocs dataAddr) abiR10Ret runtimeR10Ret (x86RedsBackend objR10.text)
@@ -325,7 +325,7 @@ theorem premises_r10_returns :
   obtain ⟨e6, f6⟩ := gmi_r10 (dataAddr := dataAddr)
   obtain ⟨e7, f7⟩ := yield_r10 (dataAddr := dataAddr)
   have p7 := (yields_r10 (dataAddr := dataAddr)).2.1
-  refine ⟨⟨loadsImage_r10Ret, fetchCommute_r10Ret, callF_covered, r10_boots_ret⟩, ⟨e1, p1⟩, ⟨e3, p3⟩, ⟨e4, p4⟩,
+  refine ⟨⟨loadsImage_r10Ret, fetchApart_r10Ret, callF_covered, r10_boots_ret⟩, ⟨e1, p1⟩, ⟨e3, p3⟩, ⟨e4, p4⟩,
     ⟨e5, p5⟩, ⟨e6, (gmiState_next _ _).1⟩, ⟨e7, p7⟩, x2, fun s hs => ?_⟩
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
   rcases hs with rfl | rfl | rfl | rfl | rfl | rfl | rfl

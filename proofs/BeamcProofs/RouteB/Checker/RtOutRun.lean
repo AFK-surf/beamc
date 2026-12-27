@@ -95,9 +95,9 @@ variable {World : Type}
 
 /-- **The admitted builtins of the linked program** (named premises, of the link and the runtime): the program's atom
 names are the link's (`atoms`); an admitted builtin is no module of the image (`exports`, `Top/LiftBifTable`) and none
-the interpreter applies (`notApply`); its answer and its world do not depend on the signals not fetched yet
-(`fetch`, FETCH-LOCAL; `commute`, FETCH-COMMUTE, of the process `pid` that makes the calls only: the registered clause
-R-RT-FETCH-COMMUTE of TCB-ORACLE, neither more nor less); and after its call, unless the
+the interpreter applies (`notApply`); its answer does not depend on the messages the machine has fetched and the source has not
+(`apart`, FETCH-APART, of the process `pid` that makes the calls only: the registered clause
+R-RT-FETCH-APART of TCB-ORACLE, neither more nor less); and after its call, unless the
 code checks the exception itself (`LocalCheck`), the code has a propagation block whose
 check is against the non-value (`code`, RAISE-PROP-CODE, `CutPropCode.bif_code`); after a packed resolver's one whose
 check is against `0`, folded, and which loads the non-value (`res`, `CutPropCode.resolver_code`); and `beamc_xret` is no
@@ -106,8 +106,7 @@ structure BifLink (P : WProg World) (names : List String) (pid : EntityId) : Pro
   atoms : ∀ n, P.prog.atomName n = names.getD n ""
   exports : ∀ m f a, F0Builtin (P.prog.atomName m) (P.prog.atomName f) a → P.code.exports m f a = .builtin
   notApply : ∀ m f a, F0Builtin (P.prog.atomName m) (P.prog.atomName f) a → P.runtime.isApply m f a = false
-  fetch : P.runtime.FetchLocal P.prog.f0Adm
-  commute : P.runtime.F0FetchCommute pid names
+  apart : P.runtime.F0FetchApart pid names
   code : ∀ g pc (f n : U32), P.prog.opAt g pc = some (.CallFunc f n) → P.tbl.thunkOf f.val = some .bifDirect →
     ¬ LocalCheck P g pc → ∃ (ops : List beamc_core.mach.MachOp) (pcs : List Nat), pcs.length ∈ P.ulens ∧
       P.prog.funcs[g]? = some ops ∧
@@ -348,12 +347,13 @@ theorem held_here (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
 /-- **The same call read in the function's own context.** -/
 theorem own_ctx (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {names : List String} {pid : EntityId}
     (BL : BifLink P names pid)
-    {σ1 : State World} {s : MachEv.State World} (md : σ1.currentModule = (P.X g).m) (ft : s.func = (P.X g).func)
+    {σ1 : State World} {s : MachEv.State World} (hpid : s.proc.pid = pid) (md : σ1.currentModule = (P.X g).m) (ft : s.func = (P.X g).func)
     (ah : Ahead P.runtime P.arch P.prog σ1 s) {m fn nr : Nat}
     (adm : F0Builtin (P.prog.atomName m) (P.prog.atomName fn) nr) {vs : List FullVal} (vlen : vs.length = nr)
     {ws : List (BitVec 64)} (same : ArgsRepr (heapView P.arch P.prog s) ws vs) :
     (P.X g).runtime.isApply m fn vs.length = false ∧ (P.X g).code.exports m fn vs.length = .builtin ∧
-      (P.X g).runtime.FetchLocal P.prog.f0Adm ∧ Ahead (P.X g).runtime (P.X g).arch (P.X g).prog σ1 s ∧
+      ((P.X g).runtime.FetchApart s.proc.pid (P.X g).prog.f0Adm ∧ (P.X g).prog.f0Adm m fn nr) ∧
+      Ahead (P.X g).runtime (P.X g).arch (P.X g).prog σ1 s ∧
       (P.X g).prog.modAtom s.func = (P.X g).m ∧ P.prog.modAtom s.func = σ1.currentModule ∧
       ArgsRepr (heapView (P.X g).arch (P.X g).prog s) ws vs := by
   obtain ⟨eA, eP, -, e4, e5, -⟩ := S.shared g hg
@@ -365,8 +365,10 @@ theorem own_ctx (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {names : List S
     exact BL.notApply _ _ _ (by rw [vlen]; exact adm)
   · rw [e5]
     exact BL.exports _ _ _ (by rw [vlen]; exact adm)
-  · rw [e4]
-    exact BL.fetch
+  · rw [e4, eP, hpid]
+    refine ⟨?_, adm⟩
+    rw [MachEv.Prog.f0Adm_eq_link BL.atoms]
+    exact BL.apart
   · rw [e4, eA, eP]
     exact ah
   · rw [← eP]
@@ -450,7 +452,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     {us : List FullVal} {v : FullVal} (naX : (P.X g).runtime.isApply m.val fn.val vs.length = false)
     (buX : (P.X g).code.exports m.val fn.val vs.length = .builtin)
     (backX : BifBack (P.X g).arch (P.X g).prog (P.X g).runtime s σb tr w₁ argWord ret m.val fn.val nr us v)
-    (flX : (P.X g).runtime.FetchLocal P.prog.f0Adm) (adm : P.prog.f0Adm m.val fn.val nr)
+    (faX : (P.X g).runtime.FetchApart s.proc.pid (P.X g).prog.f0Adm) (adm : (P.X g).prog.f0Adm m.val fn.val nr)
     (ahX : Ahead (P.X g).runtime (P.X g).arch (P.X g).prog σ1 s) (modX : (P.X g).prog.modAtom s.func = (P.X g).m)
     (sameX : ArgsRepr (heapView (P.X g).arch (P.X g).prog s) ((List.range nr).map argWord) vs) (hev : ev = tr)
     (hfb : σb.func = g)
@@ -473,7 +475,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
   cases bifRow with
   | row flag edge code hb hins pcs reads ty =>
     obtain ⟨tr', σ', hs1, land1, called, lane, er1, st1, hd1, ct1⟩ :=
-      callBif_both_any code hb md pcs safe edge hins reads naX buX backX flX adm ahX modX sameX
+      callBif_both_any code hb md pcs safe edge hins reads naX buX backX faX adm ahX modX sameX
     rw [e4] at called
     have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
       Or.inl ⟨not_atTail hb hins pcs, ⟨tr', hs1, er1.trans (congrArg eraseInternalEvents hev.symm)⟩,
@@ -482,7 +484,7 @@ theorem runs_back (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (fun R' st2 res held => .inl (callBack_callBif hb pcs hins ty held land1 lane)) tgt
   | tail flag code hb hbif pcs reads =>
     obtain ⟨pr, gone, called, ts⟩ :=
-      tailBif_both code hb md pcs safe hbif reads naX buX backX flX adm ahX modX sameX
+      tailBif_both code hb md pcs safe hbif reads naX buX backX faX adm ahX modX sameX
     rw [e4] at called
     have na : ¬ AtApply (P.X g) σ1 := by
       rintro ⟨b', sb', hb', pc', _, _, _, ht⟩
@@ -511,7 +513,7 @@ theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     (buX : (P.X g).code.exports m.val fn.val vs.length = .builtin)
     (threwX : BifThrew (P.X g).arch (P.X g).prog (P.X g).runtime s tr w₁ argWord m.val fn.val nr us e)
     (nv : ret = MachEv.theNonValue)
-    (flX : (P.X g).runtime.FetchLocal P.prog.f0Adm) (adm : P.prog.f0Adm m.val fn.val nr)
+    (faX : (P.X g).runtime.FetchApart s.proc.pid (P.X g).prog.f0Adm) (adm : (P.X g).prog.f0Adm m.val fn.val nr)
     (ahX : Ahead (P.X g).runtime (P.X g).arch (P.X g).prog σ1 s) (modX : (P.X g).prog.modAtom s.func = (P.X g).m)
     (sameX : ArgsRepr (heapView (P.X g).arch (P.X g).prog s) ((List.range nr).map argWord) vs) (hev : ev = tr)
     (after : ∀ σ', σ'.stack = σ1.stack → (σ1.frame.handlers = [] → σ'.frame.handlers = []) →
@@ -539,7 +541,7 @@ theorem runs_raised (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun
     | some t =>
       obtain ⟨tb, ht, nop⟩ := edge t rfl
       obtain ⟨tr', σ', hs1, er1, rs, called, st1, hd1, ga⟩ :=
-        callBif_both_threw (S.fn g hg).edge.rows code hb md pcs safe hins ht nop reads naX buX threwX flX adm ahX modX sameX
+        callBif_both_threw (S.fn g hg).edge.rows code hb md pcs safe hins ht nop reads naX buX threwX faX adm ahX modX sameX
       rw [e4] at called
       rw [e5] at ga
       have hQ : Answered P mabi (P.X g) Stack ks σb ev σ1 σ' :=
@@ -636,15 +638,13 @@ theorem stack_after {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : W
     exact KeptStep.kept_row cs.run cs.probe (tblFacts_of S) (limFacts_of S) fc here.frames here.probe here'.probe
       here.heap.sep here.extra hcal next (by rw [sem]; rfl) sat site ka'
   · obtain ⟨thunkOf, unpack, exportOf, htbl⟩ := S.tbl
-    refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h)
-      (commutes := fun m f a => F0Builtin (names.getD m "") (names.getD f "") a)
-      (by rw [ahead.pid, own]; exact BL.commute) ahead1 sat (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
+    refine Ahead.row (signals := P.tbl.signals) (fun h => by rw [htbl] at h; exact h) ahead1 sat (by rw [sem]; rfl) (fun _ => here.extra) np1 fun w₁ hh => ?_
     rw [sem] at hh
     obtain ⟨m', f', a', us, outcome, key', -, call, repr, step, -⟩ := hh
     rw [key] at key'
     cases key'
     exact effect_of_call pk called
-      ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, call, repr, step⟩ adm hmod same BL.atoms
+      ⟨us, outcome, by simpa using (List.Forall₂.length_eq repr).symm, call, repr, step⟩ adm hmod same
   · rw [fn']
     exact rc
   · exact (nh.keep pk.handlers pk.stack).keep shand sstack
@@ -757,7 +757,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
   have ah1 : Ahead P.runtime P.arch P.prog σ1 (movePc (R.T.st k.1) cl.pos.val) :=
     stack.2.2.1.keep pk.world pk.mailbox pk.pid rfl rfl rfl (viewLe_refl _)
   obtain ⟨naX, buX, flX, ahX, modX, hmod, sameX⟩ :=
-    own_ctx S hg BL (s := movePc (R.T.st k.1) cl.pos.val) md A.pos.1 ah1 adm vlen same
+    own_ctx S hg BL (own k.1 hin) (s := movePc (R.T.st k.1) cl.pos.val) md A.pos.1 ah1 adm vlen same
   have fE : (R.T.st k'.1).func = g := cb.func.trans fk
   have pE : (R.T.st k'.1).m.pc = cl.pos.val + 1 := cb.pc
   -- the producer's flag decides whether the code checks the call itself
@@ -853,7 +853,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         rw [eA, eP, e4]
         exact ⟨by simpa using (List.Forall₂.length_eq repr).symm, adm, repr, hstep⟩
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-        (runs_raised R0 S hg hI H run stop bifRow md safe naX buX threwX nv flX adm ahX modX sameX hev
+        (runs_raised R0 S hg hI H run stop bifRow md safe naX buX threwX nv flX.1 flX.2 ahX modX sameX hev
           (after (some e) fun x h => by cases h; exact ⟨ans.2, ans.2.2.2⟩) tgt) ent
     | false =>
       -- the exception leaves the frame
@@ -886,8 +886,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
             ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us = (.raised e, w₁, tr) := by
           rw [e4, eP]
           exact hstep
-        obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.1.keep pk.handlers pk.stack) flX
-          (by rw [vlen]; exact adm) ahX modX sameX reprX stepX
+        obtain ⟨trs, t1, t2⟩ := BifRaise.raised_same bifRow md naX buX (stack.2.2.2.2.1.keep pk.handlers pk.stack) flX.1
+          (by rw [vlen]; exact flX.2) ahX modX sameX reprX stepX
         rw [e4, e5] at t2
         exact ⟨e, trs, ho.symm, t1.trans (congrArg eraseInternalEvents hev.symm), t2⟩
   | returned v =>
@@ -915,7 +915,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
       rw [eA, eP, e4]
       exact back
     exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
-      (runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX adm ahX modX sameX hev fE
+      (runs_back R0 S hg hI H run stop bifRow md safe naX buX backX flX.1 flX.2 ahX modX sameX hev fE
         (after none nofun) tgt) ent
 
 end Run

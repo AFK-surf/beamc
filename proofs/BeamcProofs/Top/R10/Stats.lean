@@ -42,7 +42,7 @@ open BeamcProofs.Top BeamcProofs.Top.General
 open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst
 open BeamcProofs.Top.CutFollowedProg (runData calleeRow calleeRow_ok bifKeys_of)
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (programExt_exports_of_none)
-open BeamcProofs.Top.F0.CutStats (Stats fetchLocal_of_same fetchCommute_of_still rtAdmitted rt_of_all noMakeFun
+open BeamcProofs.Top.F0.CutStats (Stats rtAdmitted rt_of_all noMakeFun
   no_makeFun noPrim no_prim)
 open BeamcProofs.Top.LoadsImageWitness (noLiterals)
 open BeamcProofs.Top.R10.Accepted (accepted_r10 raiseEnds raisesG raise_made)
@@ -99,11 +99,9 @@ theorem runtimeR_same (w w' : Bool) (callerMod modAtom funAtom : Nat) (args : Li
   unfold Runtime.bifStep
   cases pureOutcome runtimeR.atomNames modAtom funAtom args <;> rfl
 
-/-- Its builtins leave the world as it was. -/
-theorem runtimeR_still (w : Bool) (callerMod modAtom funAtom : Nat) (args : List FullVal) :
-    (runtimeR.bifStep w callerMod modAtom funAtom args).2.1 = w := by
-  unfold Runtime.bifStep
-  cases pureOutcome runtimeR.atomNames modAtom funAtom args <;> rfl
+/-- R-RT-FETCH-APART of it: it answers every call the same in both worlds, and it never looks. -/
+theorem runtimeR_apart (pid : EntityId) : runtimeR.F0FetchApart pid atoms.val :=
+  Runtime.fetchApart_of_same runtimeR_same (fun _ _ _ _ _ => rfl) fun _ _ => rfl
 
 /-- The sample's environment. -/
 noncomputable def envR : CutEnv Bool where
@@ -284,8 +282,8 @@ theorem stats_of_data {k : Usize}
       keys := KeysOf.keys_of (rd := runData linkR) A rfl atomName_r10 entries_r10
       bifKeys := bifKeys_of (rd := runData linkR) L A rfl atomName_r10
       bifLink := fun pid => BifLinkOf.bifLink_of (rd := runData linkR) h L A U (fun _ => rfl) builtins_r10
-        (f0ApplyFree_of_table (table := atoms.val) (fun _ => rfl) rfl) (fetchLocal_of_same runtimeR_same _)
-        (fetchCommute_of_still runtimeR_still pid _) xret_ne
+        (f0ApplyFree_of_table (table := atoms.val) (fun _ => rfl) rfl) (runtimeR_apart pid)
+        xret_ne
       raise := fun g hg ci j c hC n hop => CutCallers.raiseCode_of (rd := runData linkR) h L A U hg hC hop
       frame := fun g hg => (StubStatOf.mfIn_of L A hg).frame
       regs := fun g hg => StubStays.regsAre_x86 (StubStatOf.regs_of A hg)
@@ -308,7 +306,7 @@ theorem owes_of_data {k : Usize}
     atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h) S.prims
     (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h <;> simp [h]) s0 σ0 b
-    (fetchCommute_of_still runtimeR_still σ0.process.pid atoms.val)
+    (runtimeR_apart σ0.process.pid)
 
 end
 

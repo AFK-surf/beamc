@@ -43,7 +43,7 @@ What holds only because an operation is not admitted is counted by `CUT-UNADMITT
 
 The premises of `Stmt.endToEndCut` are those of `Stmt.endToEndStrict`'s x86-64 conjunct, with
 `FixedModelCut` (the `--cut-switch` driver returns what `compile_program_with` returns at `cutMode`)
-for `FixedModel`, and one more, `FetchCommuteAtBoot` (R-RT-FETCH-COMMUTE): on this build a BIF call may
+for `FixedModel`, and one more, `FetchApartAtBoot` (R-RT-FETCH-APART): on this build a BIF call may
 return into compiled code, on the strict one every BIF call is a tail call.
 -/
 
@@ -104,7 +104,7 @@ theorem CertifiedRunCut.cutChecked {prod : Production} {raw : List (Slice Std.U8
 /-- **The CUT backend composition** (`CUT-NATIVE` + `CUT-COMPOSE`, owner LV): `Stmt.compose` at a CUT
 run, without its `LitSeesOfRun` premise: the prover derives that fact from the run itself
 (`litSees_of_spec`, `Top/LitSees.lean`, holds at any certified mode), and with one premise more,
-`FetchCommuteAtBoot` (R-RT-FETCH-COMMUTE), which `Stmt.compose` does not take. The certified
+`FetchApartAtBoot` (R-RT-FETCH-APART), which `Stmt.compose` does not take. The certified
 build's `compose_all` composes `nativeMachEv_all` with the F0 narrow hop `machSim_run`; neither applies to a CUT run as is: the native hop is re-proved over `CertifiedRunCut`
 (`CUT-NATIVE`), and the selection hop is Route B's function-level soundness from
 `CertifiedRunCut.cutChecked` (`CUT-COMPOSE`, #1663). -/
@@ -117,7 +117,7 @@ def Stmt.composeCut : Prop :=
     (parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link)),
     LoadsImageX86 model funs bootRet literals →
-    DriverAgrees obj img → model.Coherent → FetchCommuteAtBoot model →
+    DriverAgrees obj img → model.Coherent → FetchApartAtBoot model →
       BackendSim (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj parts.lowered
 
 /-- **Every other stage obligation of a CUT run** (`CUT-FRONT`, owner V5): given the backend
@@ -184,7 +184,7 @@ theorem endToEndCut_x86 {obj : Image} (model : NativeModel (X86StOf obj.text obj
     (prod : Production) {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     (C : CutObligations) (fixed : FixedModelCut prod .LinuxX86_64)
     {bootRet : BitVec 64} {literals : ConstArea} (env : LoadsImageX86 model obj.funs bootRet literals)
-    (law : FetchCommuteAtBoot model)
+    (law : FetchApartAtBoot model)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source := by

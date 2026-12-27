@@ -51,7 +51,7 @@ json.dump({
         "headline_proved": proved["headline_proved"], "reason": proved["reason"],
         "definition": "endToEnd_all at this commit (proved.json). For this build it says Stmt.endToEndCut: x86-64 "
                       "only, under the premises of the strict half's x86-64 part with FixedModelCut in place of "
-                      "FixedModel, and one more, FetchCommuteAtBoot",
+                      "FixedModel, and one more, FetchApartAtBoot",
     },
     "b1": {**b1, "census_verdict": census_b1},
     "b2": {

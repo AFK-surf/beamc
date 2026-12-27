@@ -164,8 +164,8 @@ theorem apply_raised_same {X : CutCtx World} {σ : State World} {σt : MachEv.St
     {sb : BeamcCore.Opt.ssa.SsaBlock} {m fn : BeamcCore.Opt.ssa.ValId} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {a f : Nat} {vs us : List FullVal} (row : ApplyRow X σ b sb m fn xs (.atom a) (.atom f) vs)
     (md : σ.currentModule = X.m) (notApply : X.runtime.isApply a f vs.length = false)
-    (builtin : X.code.exports a f vs.length = .builtin) (hn : NoHandlers σ) {admitted : Nat → Nat → Nat → Prop}
-    (fl : X.runtime.FetchLocal admitted) (adm : admitted a f vs.length) (ahead : Ahead X.runtime X.arch X.prog σ σt)
+    (builtin : X.code.exports a f vs.length = .builtin) (hn : NoHandlers σ)
+    (fa : X.runtime.FetchApart σt.proc.pid X.prog.f0Adm) (adm : X.prog.f0Adm a f vs.length) (ahead : Ahead X.runtime X.arch X.prog σ σt)
     (hmod : X.prog.modAtom σt.func = X.m) {ws : List (BitVec 64)}
     (same : ArgsRepr (heapView X.arch X.prog σt) ws vs) (repr : ArgsRepr (heapView X.arch X.prog σt) ws us)
     {e : Exception} {w₁ : World} {ev : Trace}
@@ -173,9 +173,9 @@ theorem apply_raised_same {X : CutCtx World} {σ : State World} {σt : MachEv.St
     ∃ trs, eraseInternalEvents trs = eraseInternalEvents ev ∧
       FullSsa.step X.runtime X.code σ = .done (trs ++ [.evExit e]) (.exited e) := by
   obtain rfl := argsRepr_functional repr same
-  obtain ⟨-, msgs, fetches, -⟩ := ahead
+  obtain ⟨-, msgs, apart, -⟩ := ahead
   rw [hmod, ← md] at step
-  have o := fl _ _ _ msgs σ.currentModule a f _ adm fetches
+  have o := fa.builtin σ.currentModule a f _ adm apart
   have t := X.runtime.bifStep_trace_of_outcome o
   rw [step] at o t
   obtain ⟨trs, h1, h2⟩ := applyRow_raised row md hn notApply builtin (BeamcProofs.Sim.F0.argsRepr_no_ctx same) o.symm
@@ -443,8 +443,8 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         have ho : BifOutcome.raised e = outcome := congrArg (fun q => q.1) same3
         have hev : R.T.ev i = evs := congrArg (fun q => q.2.2) same3
         obtain ⟨-, buX, flX, ahX, modX, -, sameX⟩ :=
-          own_ctx S hg BL (s := movePc (R.T.st k.1) cl.pos.val) md A.pos.1 ah1 adm vlen same
-        obtain ⟨trs, t1, t2⟩ := apply_raised_same aRow md (notApply a f) buX hn flX (by rw [vlen]; exact adm) ahX modX
+          own_ctx S hg BL (hpid k.1 hin) (s := movePc (R.T.st k.1) cl.pos.val) md A.pos.1 ah1 adm vlen same
+        obtain ⟨trs, t1, t2⟩ := apply_raised_same aRow md (notApply a f) buX hn flX.1 (by rw [vlen]; exact flX.2) ahX modX
           sameX (us := us) (by rw [eA, eP]; exact repr) (e := e) (w₁ := w₁) (ev := R.T.ev i)
           (by rw [e4, eP]; exact hstep)
         exact ⟨e, trs, ho.symm, by rw [t1, hev], low_done S.shared hg t2⟩
@@ -548,7 +548,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
       MachEv.RowSem.holds P.arch abiReal P.prog P.runtime (.applyMfa .terms exportOf)
         (movePc (R.T.st k.1) cl.pos.val) (R.T.ev j1) w₂ (R.T.st (j1 + 1)) →
       BeamcProofs.CertCheck.WorldAhead.EffectAhead P.runtime
-        (fun m f a => F0Builtin (names.getD m "") (names.getD f "") a) σs { σ1 with process := pr }
+        P.prog.f0Adm σs { σ1 with process := pr }
         (movePc (R.T.st k.1) cl.pos.val).proc.world w₂) →
       StackR P abiReal R row ks { σ1 with process := pr } (R.T.st k'.1) := fun pr eff =>
     stack_past S x86 BL (hpid k.1 hin) rfl hereS next (by rw [K.terms]; nofun) (by rw [K.terms]; rfl) sat PP own1 stack
@@ -556,7 +556,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
   rcases ans with ⟨adm, isXret, us, v, back0⟩ | ⟨adm, htr, -, hex, args1⟩
   · -- a builtin returned
     obtain ⟨-, buX, flX, ahX, modX, hmod, sameX⟩ :=
-      own_ctx S hg BL (s := movePc (R.T.st k.1) cl.pos.val) md A.pos.1 ah1 adm vlen same
+      own_ctx S hg BL (hpid k.1 hin) (s := movePc (R.T.st k.1) cl.pos.val) md A.pos.1 ah1 adm vlen same
     have hw : FullRepr (heapView P.arch P.prog (R.T.st k'.1)) (tailResult (P.X g) (R.T.st k'.1)) v := by
       rw [xretW isXret, view]
       exact back0.word
@@ -569,7 +569,7 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         (tailResult (P.X g) (R.T.st k'.1)) a f nr.val us v := by
       rw [eA, eP, e4]
       exact back
-    obtain ⟨pr, gone, called, ts⟩ := applyRow_both aRow md safe (notApply a f) buX backX flX adm ahX modX sameX
+    obtain ⟨pr, gone, called, ts⟩ := applyRow_both aRow md safe (notApply a f) buX backX flX.1 flX.2 ahX modX sameX
     rw [e4] at called
     obtain ⟨_, hgone, -⟩ := id gone
     have hQ : Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev σ1 σ1 :=
@@ -579,7 +579,6 @@ theorem out_applyMfa (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
         cases ef
         rcases h with ⟨-, -, us', v', b'⟩ | ⟨na, -⟩
         · exact effect_of_call pk called ⟨us', .returned v', b'.len, b'.adm, b'.repr, b'.step⟩ adm hmod same
-            BL.atoms
         · exact absurd adm na, tailW_xret S.shared hg hgone exit (hr.trans isXret)⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
       S hg hI H run stop hQ (fun R' st2 res held => .inl (callBack_tailBif aRow.hb aRow.pc held gone)) tgt) ent

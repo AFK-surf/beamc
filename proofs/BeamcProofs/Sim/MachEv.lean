@@ -1059,7 +1059,7 @@ The rows reached through either exit (`RowSem.bifDirect`, the MFA loop
 `resolveMfa`) read this one predicate (ARG-ROW-NOT-IN-ROWSEM).
 
 Not for a call site of the CUT route: a BIF call that is no tail call needs `fetch_commutes` there
-(CUT-WORLD-AHEAD, `Runtime.F0FetchCommute`, stated of `F0Builtin` only), which
+(CUT-WORLD-AHEAD, `Runtime.F0FetchApart`, stated of `F0Builtin` only), which
 `process_flag(trap_exit, true)`, an argument row, breaks. The checkers accept `F0Builtin` names only
 at a call site (CUT: `segprod.rs` `admitted_builtin`, at a direct call and at the packed resolver);
 admitting an argument row at one has to settle this first. -/
@@ -1072,7 +1072,7 @@ def F0BifCall (prog : Prog) (self : EntityId) (modAtom funAtom : Nat) (vals : Li
 builtin with argument rows runs there only if it is admitted by its name too. `beamrt_apply_mfa_thunk` does not read
 the argument rows: at any other such builtin it ends the instance whatever the arguments (`exports.rs`
 `resolve_mfa_by_name`, `bif.rs` `gate_by_name`, exit 78; `RowSem.gate`). The packed MFA and an export fun do read them
-(`resolveMfa`). So a dynamic tail call of the CUT route runs only builtins `Runtime.F0FetchCommute` speaks of. -/
+(`resolveMfa`). So a dynamic tail call of the CUT route runs only builtins `Runtime.F0FetchApart` speaks of. -/
 def argRowsByName (prog : Prog) (modAtom funAtom arity : Nat) : Prop :=
   F0ArgBuiltin (prog.atomName modAtom) (prog.atomName funAtom) arity →
     F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity
