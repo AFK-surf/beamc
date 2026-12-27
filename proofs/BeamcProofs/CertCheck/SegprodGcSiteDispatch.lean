@@ -507,7 +507,7 @@ theorem segSound_gc_stub {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
   rw [hr] at h
   generalize c.op = op at h hop
   subst hop
-  obtain ⟨hj, hsp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst nofun h
+  obtain ⟨hj, hsp, -⟩ := BeamcProofs.CertCheck.SegprodTrace.one_op_jcc_stub hst (by simp) h
   obtain ⟨roots, kept, hgc, hroots, hok, hcs, -⟩ := jcc_stub_gc hst hj
   obtain ⟨hn, hl⟩ := hcs hcolS
   obtain ⟨q, -, -, sg, hsg, room, -, hk, huniq⟩ := hgc

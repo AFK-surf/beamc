@@ -95,8 +95,10 @@ theorem segSound_gc_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     prev', sub', na, atOp, eq⟩ := c
   simp only at hr g
   subst hr
+  revert eq
   cases op with
   | GrowStack frame =>
+    intro eq
     obtain ⟨roots, hk, hw, ha, hs, h0, h1⟩ := e2_gcGrow eq
     obtain ⟨_args, _roots, _ha, hc, -⟩ := one_op_growStack eq
     obtain ⟨hv, -, st, hst, hfl⟩ := BeamcProofs.RouteB.E2.push_rt_clobbers_ok hc
@@ -104,6 +106,7 @@ theorem segSound_gc_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
     exact ⟨⟨⟨roots, hk, h0, h1⟩, hw, hs, (SegprodTrace.push_rt_clobbers_ext hc).rest.ri, hv,
       st, hst, hfl⟩, grows_refl' _⟩
   | CallRt sym safepoint =>
+    intro eq
     obtain ⟨roots, hk, hw, hs, hg, ha, hrow, hn⟩ := e2_gcCallRt g eq
     obtain ⟨_keep, _roots, _hk, hc, -⟩ := one_op_callRtGc g eq
     obtain ⟨hv, -, st, hst, hfl⟩ := BeamcProofs.RouteB.E2.push_rt_clobbers_ok hc

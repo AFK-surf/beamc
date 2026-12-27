@@ -262,8 +262,9 @@ theorem PropCode.carries_zero (h : PropCode arch prog g ops pcs) {p : Nat} (h0 :
     rcases Nat.lt_or_ge (0 + 1) pcs.length with h3 | h3
     · have hs := h.2.1 0 h3
       rw [e0] at hs
+      generalize hq : pcs[0 + 1] = q at hs
       cases hs with
-      | cmp h _ _ => rw [h2] at h; cases h; assumption
+      | cmp h _ _ => rw [h2] at h; cases h; rw [← hq]; assumption
       | jcc h _ _ | label h | jmp h _ _ | movNV h _ _ | frameExit h _ _ => rw [h2] at h; cases h
     · obtain ⟨last, hl, hr⟩ := h.2.2.1
       rw [List.getLast?_eq_getElem?, show pcs.length - 1 = 0 by omega, h0] at hl
@@ -274,12 +275,12 @@ theorem PropCode.carries_zero (h : PropCode arch prog g ops pcs) {p : Nat} (h0 :
     subst hz
     rw [h0] at h1
     cases Option.some.inj h1
-    exact (h.not_move hpos (by rw [e0]; exact h2) trivial).elim
+    exact (h.not_move hpos (op := .MovRR _ _) (by rw [e0]; exact h2) trivial).elim
   | load h1 h2 _ =>
     subst hz
     rw [h0] at h1
     cases Option.some.inj h1
-    exact (h.not_move hpos (by rw [e0]; exact h2) trivial).elim
+    exact (h.not_move hpos (op := .Load _ _ _) (by rw [e0]; exact h2) trivial).elim
 
 end Strict
 
@@ -628,7 +629,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
         refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
         exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl
           (by simp [MState.adv, MState.set, Function.update_of_ne hd.symm])
-          (.inr (hloads j hj1' _ (by rw [hp0]; exact hop) trivial)) (by simp [MState.adv, MState.set, hpcj, hp1, e1])
+          (.inr (hloads j hj1' (.MovRR d s) (by rw [hp0]; exact hop) trivial)) (by simp [MState.adv, MState.set, hpcj, hp1, e1])
           (noj _ hop (by simp)) (fun r v hc => by
             have hv := hchk s.val v (.move (List.getElem?_eq_getElem hjl) (by rw [hp0]; exact hop)
               (by
@@ -652,7 +653,7 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
         refine ⟨(semM P mabi).erase_nil, ?_, Nat.le_refl _⟩
         exact unwW_next hj1' hsrc hlen hops hpc hrun hpend hcls hexc hfr rfl rfl rfl rfl rfl
           (by simp [MState.adv, MState.load64, MState.set, Function.update_of_ne hd.symm])
-          (.inr (hloads j hj1' _ (by rw [hp0]; exact hop) trivial))
+          (.inr (hloads j hj1' (.Load d b o) (by rw [hp0]; exact hop) trivial))
           (by simp [MState.adv, MState.load64, MState.set, hpcj, hp1, e1])
           (noj _ hop (by simp)) (fun r v hc => by
             have hv := hchk _ _ (.load (List.getElem?_eq_getElem hjl) (by rw [hp0]; exact hop) hc)
