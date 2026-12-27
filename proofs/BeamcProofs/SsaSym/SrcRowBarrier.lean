@@ -811,7 +811,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           rw [← es.1]; omega
         obtain ⟨nd, hnd⟩ := prim_branch_decide_shape hpd
         have hlp := src_row_loop60_pair hl
-        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inl hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_⟩
+        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inl hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_, ?_⟩
         · rw [hlp, hnd]
         · rw [src_row_loop60_bar hl, hnd]
         · rfl
@@ -897,7 +897,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           rw [← es.1]; omega
         obtain ⟨nd, hnd⟩ := prim_branch_decide_shape hpd
         have hlp := src_row_loop62_pair hl
-        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inr hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_⟩
+        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inr hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_, ?_⟩
         · rw [hlp, hnd]
         · rw [src_row_loop62_bar hl, hnd]
         · rfl
