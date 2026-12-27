@@ -210,15 +210,16 @@ theorem pendFree_barrier (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
     rcases l1.2.2.2 x hx with hin | hnew
     · rcases hv with h0 | ⟨e, hee, hes, rfl⟩
       · rw [h0] at hin; cases hin
-      · obtain ⟨k, hk⟩ := rv e hee x hin
-        refine rl_val (BeamcProofs.CertCheck.AddSound.prefix_getElem? g01.1 hk) ?_
-        rintro ⟨e', he', hn, w, hw, hwx⟩
-        rw [hr] at he'
-        obtain rfl : w = x := UScalar.eq_of_val_eq hwx
-        have heq := dj e hee e' he' w hin hw
-        subst heq
-        obtain ⟨b, hb1, hb2⟩ := here
-        exact hn b hb1 (hb2.trans hes.symm)
+      · rcases rv e hee x hin with ⟨k, hk⟩ | ⟨j, hj⟩
+        · refine rl_val (BeamcProofs.CertCheck.AddSound.prefix_getElem? g01.1 hk) ?_
+          rintro ⟨e', he', hn, w, hw, hwx⟩
+          rw [hr] at he'
+          obtain rfl : w = x := UScalar.eq_of_val_eq hwx
+          have heq := dj e hee e' he' w hin hw
+          subst heq
+          obtain ⟨b, hb1, hb2⟩ := here
+          exact hn b hb1 (hb2.trans hes.symm)
+        · exact rl_fresh (BeamcProofs.CertCheck.AddSound.prefix_getElem? g01.1 hj)
     · intro T g no sm wf
       have no1 := ovf_of_grows g no
       obtain ⟨lo, hi⟩ := hnew no1
