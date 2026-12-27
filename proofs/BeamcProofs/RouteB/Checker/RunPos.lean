@@ -89,7 +89,8 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
   obtain ⟨hf, -, c, d, hfn', -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := ht
   rotate_right
   · exact absurd ed (notEdge c d hc)
-  · rcases reach_upto (k0 := k) hfn (fun i _ hi => step i (by omega)) ha k (Nat.le_refl k) hk (hf.trans hg) rfl with
+  · rcases reach_upto (k0 := k) hfn (fun i h0 hi => step i (by omega) (no (i + 1) (by omega) hi)) ha k (Nat.le_refl k)
+        hk (hf.trans hg) rfl with
       h | ⟨i, hki, hij, ⟨hfi, hp⟩ | ⟨hlt', hu⟩⟩
     · exact .inl h
     · rcases Nat.lt_or_ge i j with hij' | hij'
@@ -132,11 +133,12 @@ theorem pos_between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk 
 
 /-- **From a walk boundary of an infinite run to a later boundary** (`WalkReach.later_of_tgtPc`). -/
 theorem later_of_atWalk {st : Nat → MachEv.State World} {k : Nat} (h : AtWalk P st (k + 1) k)
-    (step : ∀ g, g < P.nfun → AbsorbedStep P st g)
+    (step : ∀ g, g < P.nfun → ∀ i, ¬ B P st (i + 1) → AbsorbedAt P st g i)
     (back : ∀ i sb, AtStub P (st i) sb → ∃ j, i < j ∧ AtBack P (st j) sb) : ∃ k', k < k' ∧ B P st k' := by
   obtain ⟨⟨g, pin, ci, y, hlt, hg, -, -, ht, -, -, cutLabel, moved, notEdge, tail⟩⟩ := h
-  exact later_of_tgtPc hlt hg (step g hlt) back ht cutLabel moved notEdge
-    fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k)
+  by_contra no
+  exact no (later_of_tgtPc hlt hg (fun i hi => step g hlt i fun hb => no ⟨i + 1, by omega, hb⟩) back ht cutLabel moved
+    notEdge fun c d hc tl => tail c d hc tl (Nat.lt_succ_self k))
 
 /-- **Where a run is at every position up to `n`**, given at every boundary a walk position, or an op of a propagation
 code whose step ends at a boundary (UNW-BOUNDARY). -/

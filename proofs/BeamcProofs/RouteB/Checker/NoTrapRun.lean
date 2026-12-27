@@ -68,20 +68,20 @@ theorem window_stays {st : Nat → MachEv.State World} {k i j : Nat} (h : InWind
 
 /-- **Over the absorbed ops up to position `j`**: `j` is still on them, at no `Trap`, or the run came to where
 they lead, or to an unwinding jump. -/
-theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
-    (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (step : ∀ i, i < j → AbsorbedAt P st g i)
+theorem reach_upto {st : Nat → MachEv.State World} {g k0 j : Nat}
+    (hfn : P.prog.funcs[g]? = some (P.W g).mf.ops.val) (step : ∀ i, k0 ≤ i → i < j → AbsorbedAt P st g i)
     {x y : Nat × I64} (a : Absorb (P.W g).mf (P.W g).sigs (P.W g).atoms (P.W g).p0 x y) :
-    ∀ k, k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
+    ∀ k, k0 ≤ k → k ≤ j → (st k).func = g → (st k).m.pc = x.1 →
       NoTrap P (st j) ∨ ∃ i, k ≤ i ∧ i ≤ j ∧
         (((st i).func = g ∧ (st i).m.pc = y.1) ∨ (i < j ∧ UnwindJump P (st i))) := by
   induction a with
-  | refl x => exact fun k hk hf hp => .inr ⟨k, Nat.le_refl k, hk, .inl ⟨hf, hp⟩⟩
+  | refl x => exact fun k _ hk hf hp => .inr ⟨k, Nat.le_refl k, hk, .inl ⟨hf, hp⟩⟩
   | goto ca hx hr np lp nc rest ih =>
-    intro k hk hf hp
+    intro k h0 hk hf hp
     subst hx
     rcases Nat.lt_or_ge k j with hlt | hge
-    · rcases step k hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
-      · rcases ih (k + 1) hlt hf' hp' with h | ⟨i, h1, h2, h⟩
+    · rcases step k h0 hlt ca _ hf hp hr np lp with ⟨hf', hp'⟩ | hu
+      · rcases ih (k + 1) (by omega) hlt hf' hp' with h | ⟨i, h1, h2, h⟩
         · exact .inl h
         · exact .inr ⟨i, by omega, h2, h⟩
       · exact .inr ⟨k, Nat.le_refl k, hk, .inr ⟨hlt, hu⟩⟩
@@ -93,12 +93,13 @@ theorem reach_upto {st : Nat → MachEv.State World} {g j : Nat}
       rcases goto_op ca hr with ⟨l, h⟩ | ⟨l, h⟩ | ⟨_, l, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> (rw [e] at h; cases h)
 
 /-- **The boundary `k` is a position of a function's walk**, whose current call is no `Trap`'s
-(`no_trap_call`). The other fields are `later_of_tgtPc`'s premises, asked of the steps before `n` only. -/
+(`no_trap_call`). The other fields are `later_of_tgtPc`'s premises, asked of the steps before `n` only, `step` of those
+that end at no boundary (the `CallInd` after a resolver that answered a function's entry goes there). -/
 structure AtWalk (P : WProg World) (st : Nat → MachEv.State World) (n k : Nat) : Prop where
   walk : ∃ (g : Nat) (pin : EntryPin) (ci : Usize) (y : BeamcProofs.RouteB.Checker.Walk.WState),
     g < P.nfun ∧ (P.X g).func = g ∧ (P.X g).prog = P.prog ∧ P.prog.funcs[g]? = some (P.W g).mf.ops.val ∧
     TgtPc (P.X g) (P.W g) pin ci (st k) y ∧
-    (∀ i, i < n → AbsorbedAt P st g i) ∧
+    (∀ i, i < n → ¬ B P st (i + 1) → AbsorbedAt P st g i) ∧
     (∀ c, (P.W g).C ci y.2.2.1.step.val = some c → c.op ≠ .Trap) ∧
     -- `cutLabel` (CUT-POS)
     (∀ c l, (P.W g).C ci y.2.2.1.step.val = some c → c.op = .Label l →
@@ -153,7 +154,8 @@ theorem between {st : Nat → MachEv.State World} {n k j : Nat} (h : AtWalk P st
   obtain ⟨hf, -, c, d, hfn', -, hc, ⟨ha, -⟩ | tl | ed, -⟩ := ht
   rotate_right
   · exact absurd ed (notEdge c d hc)
-  · rcases reach_upto hfn (fun i hi => step i (by omega)) ha k hk (hf.trans hg) rfl with
+  · rcases reach_upto (k0 := k) hfn (fun i h0 hi => step i (by omega) (no (i + 1) (by omega) hi)) ha k
+      (Nat.le_refl k) hk (hf.trans hg) rfl with
       h | ⟨i, hki, hij, ⟨hfi, hp⟩ | ⟨hlt', hu⟩⟩
     · exact .inl h
     · have hop : opOf P (st i) = some c.op := call_opAt c (by rw [hfi]; exact hfn) hp

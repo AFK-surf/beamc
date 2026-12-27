@@ -8,7 +8,7 @@ import BeamcProofs.RouteB.Checker.ResolverTgt
 step's call (`SegprodEvent.event_op`):
 
 * a `Jcc` to a cold stub (`jcc_event`), back at the stub's label: `tgtPc_stubGoto`, or `tgtPc_stubEdge` at a cut;
-* the packed resolver, `tgtPc_tailResolver` when its call ended the walk (`tailRes_of`), `tgtPc_resolver` when not;
+* a resolver, `tgtPc_tailResolver` when its call ended the walk (`tailRes_of`), `tgtPc_resolver` when not;
 * any other runtime call: `tgtPc_row`.
 
 A compiled function's call is no macro step but a `Returns`: `BarTgtRun.callTgt_run`.
@@ -16,7 +16,7 @@ A compiled function's call is no macro step but a `Returns`: `BarTgtRun.callTgt_
 The event's call was not refused: the function was accepted (`TableOf.noErr`, `SegprodErr`).
 
 Named premises: `uniq`, only the packed resolver's id has its row; what `ResolverTgt` and `StubEdge` ask (`ret`,
-`stub`).
+`stub`); `xa`, a dynamic apply that found an export is no event: its `CallInd` enters the export.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -321,6 +321,8 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
     (next : ∀ cal, P.tbl.calleeAt P.prog g c.pos.val = some cal → (P.tbl.row cal).resumes = .next)
     (ret : ∀ i, k ≤ i → i < k' → (τ.st i).m.pc = c.pos.val → AtResolver P (τ.st i) →
       (τ.st (i + 1)).m.regs P.arch.retReg ≠ 0)
+    (xa : (∃ n, c.op = .CallRt .ApplyMfa n) → ∀ i, k' = i + 4 → Resolved P τ.st i → (τ.st i).func = g →
+      (τ.st i).m.pc = c.pos.val → (τ.st (i + 1)).m.regs P.arch.retReg = P.prog.xret)
     (stub : ∀ cond l sb, c.op = .Jcc cond l →
       mach_verify.segprod.stub_at (P.W g).p0 (P.W g).mf l = ok (some sb) →
         AtBack P (τ.st k') sb ∧ ∃ p, BackAtPc (P.X g) (τ.st k) (τ.st k') c.sp p) :
@@ -338,22 +340,28 @@ theorem tgtPc_event (F : FnFacts P g) (A : BeamcProofs.Sim.F0.ArchOk P.arch) (hr
         have e := c.eq
         rw [hop] at e
         obtain ⟨op, imm, args, roots, rfl⟩ := callFunc_bar e kind ws hr
-        exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR (uniq f hf) hop
-          hr ret'
+        exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
+          (.inl ⟨f, n, uniq f hf, hop⟩) hr ret' fun i e rs f0 p0 =>
+            RO.xret i (by omega) rs (by unfold AtPacked; rw [f0, p0, hcal, nres])
+      by_cases ham : ∃ n, c.op = .CallRt .ApplyMfa n
+      · obtain ⟨n, hop⟩ := ham
+        have e := c.eq
+        rw [hop, hr] at e
+        obtain ⟨-, -, -, -, args, roots, ho⟩ := one_op_applyMfa_step e
+        cases ho
+        exact tgtPc_resolver h0 hz hP T Sh hg A hrc hrh RO CL hlt hlen hin hB nB R hs ht S sf spR ctxR
+          (.inr ⟨n, hop⟩) hr ret' (xa ⟨n, hop⟩)
       · refine tgtPc_row h0 hz RO.thunk T Sh CL hg hlt hin hB nB R hs ht S sf spR ctxR hr hcal (fun h => ?_)
           (next cal hcal)
         rcases h with h | rfl
         · exact nres h
-        -- `CallRt ApplyMfa` hands no step back
         obtain ⟨op, hop, ho⟩ := ResolverOp.resOp_of_callee uniq hcal (.inr rfl)
         have hopc : P.prog.opAt g c.pos.val = some c.op := by simp [MachEv.Prog.opAt, T.code, c.atOp]
         cases hopc.symm.trans hop
         rcases ho with ⟨f, n, hf, h⟩ | ⟨n, h⟩
         · rw [h] at hop
           simp [MachEv.AbiTable.calleeAt, hop, RO.thunk f hf] at hcal
-        · have e := c.eq
-          rw [h, hr] at e
-          exact apply_mfa_tail_nst (one_op_applyMfa e).1 _ _ rfl
+        · exact ham ⟨n, h⟩
     · exact tgtPc_tailResolver h0 hz hP T Sh hg RO.thunk CL hlt hin hB nB R hs ht S spR ctxR (tailRes_of hr ho)
         ret'
   rcases event_op I S.at_ (not_notEv S.plain) S.call with h | h | h | ⟨cond, l, ho⟩

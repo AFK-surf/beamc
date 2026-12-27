@@ -202,7 +202,7 @@ theorem cutAt_xentered (hP : ProducerOf P) {s0 : MachEv.State World} {τ : Traj 
   refine (if_neg ?_).symm
   rintro ⟨-, -, h | h | ⟨i', h, -, -, -, hf, -⟩ | ⟨i', h, -, hl⟩⟩
   · exact hnb h
-  · exact hw h
+  · exact hw h.1
   · obtain rfl : i' = i := by omega
     exact hf r hop
   · obtain rfl : i' = i := by omega

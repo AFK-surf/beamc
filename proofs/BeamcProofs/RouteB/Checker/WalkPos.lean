@@ -299,7 +299,7 @@ theorem rel_full {R : WRun P mabi} {C : Checked (semW P mabi R)}
 
 /-- **An `OnWalk` boundary is an `AtWalk`** of `NoTrapRun`. -/
 theorem atWalk_of {R : WRun P mabi} (fn : ∀ g, g < P.nfun → FnFacts P g) {n k : Nat}
-    (absorbed : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P R.T.st g i)
+    (absorbed : ∀ g, g < P.nfun → ∀ i, i < n → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
     {g : Nat} {pin : EntryPin} {ci : Std.Usize} {y : BeamcProofs.RouteB.Checker.Walk.WState} {e : Nat}
     (h : OnWalk R g pin ci y (k, e))
     (moved : ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (R.T.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
@@ -330,7 +330,7 @@ theorem atB_run {R : WRun P mabi} {Stack : List (Kont World) → State World →
     (run : ∀ k, k ≤ n → (R.T.st k).outcome = .running)
     (unw : ∀ L j σs σt, P.unw L j σs σt → CutUnwind.unwW P mabi L j σs σt)
     (hRB : ∀ k, R.B k → B P R.T.st k) (hin : InLen R.T.len n)
-    (absorbed : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P R.T.st g i)
+    (absorbed : ∀ g, g < P.nfun → ∀ i, i < n → ¬ B P R.T.st (i + 1) → AbsorbedAt P R.T.st g i)
     (moved : ∀ k, k ≤ n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
       ∀ c, (P.W g).C ci y.2.2.1.step.val = some c → (R.T.st k).m.pc = c.pos.val → ∀ l, c.op ≠ .Label l)
     (notEdge : ∀ k, k ≤ n → B P R.T.st k → ∀ g pin ci y, OnWalk R g pin ci y (k, R.E k) →
@@ -367,7 +367,7 @@ variable {s0 : MachEv.State World} {σ0 : State World}
 /-- **What a followed run owes at its boundaries up to `n`** (named premises of `atB_followed`). -/
 structure BoundaryOwes {τ : Traj (edgeW P mabi) s0} (F : Followed P mabi σ0 τ) (n : Nat) : Prop where
   /-- MACRO-FACTS (`WalkReach.absorbedAt_of`). -/
-  absorbed : ∀ g, g < P.nfun → ∀ i, i < n → AbsorbedAt P τ.st g i
+  absorbed : ∀ g, g < P.nfun → ∀ i, i < n → ¬ B P τ.st (i + 1) → AbsorbedAt P τ.st g i
   /-- EMPTY-STEPS. -/
   moved : ∀ k, k ≤ n → B P τ.st k → ∀ g pin ci y,
     OnWalk (runOn P mabi τ F.cm F.ma F.pw F.B F.Cut F.E F.U) g pin ci y (k, F.E k) →

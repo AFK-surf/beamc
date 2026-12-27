@@ -518,7 +518,11 @@ theorem notCut_macro
   · -- past a resolver's call
     have hne : j + 1 ≠ k' := fun h => win (h ▸ hw)
     obtain ⟨i0, h3, h4, rs, h5⟩ := NoTrapRun.window_stays hw (Nat.le_succ j) (show j + 1 ≤ k' - 1 by omega) no
-    refine na (.inr (.inl ⟨i0, rs, ?_⟩))
+    refine na (.inr (.inl ⟨⟨i0, rs, ?_⟩, j, hjk, ?_, by rw [hsj]; exact fr⟩))
+    swap
+    · obtain ⟨i1, h6, h7, rs1, -⟩ := hw
+      by_contra h
+      exact nB (i1 + 4) (by omega) (by omega) (.inr (.inr (.inl ⟨i1, rs1, .inl rfl⟩)))
     by_contra hx
     refine win ⟨i0, by omega, ?_, rs, fun ht => ?_⟩
     · by_contra h

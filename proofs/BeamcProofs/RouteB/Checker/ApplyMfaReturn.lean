@@ -11,6 +11,8 @@ import BeamcProofs.RouteB.Checker.LeftArm
 * `applyRow_both`: the source at its `TailCallApply` (`BifVals.ApplyRow`) returns the builtin's result, the twin of
   `BifReturn.tailBif_both`;
 * `applyRow_entered`: it enters the exported function with the arguments;
+* `callApplyRow_both`, `callApplyRow_entered`: the same at its `CallApply` (`BifVals.CallApplyRow`): the builtin's
+  result is in the destination at the next row, the exported function is entered with the caller's frame kept;
 * `tailW_xret`, `tailW_entered`: what the answer must be for the step the source owes (`CutWhole.TailW`), in each case.
 
 The consumer is `RtcallArm.Answered`'s second case at an `ApplyMfa` call.
@@ -21,13 +23,14 @@ open Aeneas Aeneas.Std Result
 namespace BeamcProofs.RouteB.Checker.ApplyMfaReturn
 
 open BeamcProofs.CertCheck.BifReturn (BifBack resolve_back leaves_of_return)
-open BeamcProofs.CertCheck.BifVals (ApplyRow)
-open BeamcProofs.CertCheck.CutWalk (AtApply CutCtx SrcGone)
+open BeamcProofs.CertCheck.BifVals (ApplyRow CallApplyRow)
+open BeamcProofs.CertCheck.CutWalk (AtApply CutCtx SrcGone SrcRet)
 open BeamcProofs.CertCheck.SrcBif (Called charge_keeps)
 open BeamcProofs.CertCheck.TailVals (charge_erase entered)
 open BeamcProofs.CertCheck.WorldAhead (Ahead)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
-open BeamcProofs.RouteB.Checker.ApplyMfaRaise (apply_atoms applyRow_step)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (slot)
+open BeamcProofs.RouteB.Checker.ApplyMfaRaise (apply_atoms applyRow_step callApplyRow_step)
 open BeamcProofs.RouteB.Checker.CutCompose (low)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.LeftArm (TailStep gone_low)
@@ -108,7 +111,8 @@ theorem applyRow_leaves {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) 
   have hs : FullSsa.step X.runtime X.code σ =
       ((returnValue ({ σ with process := { (σ.charge X.runtime 1).2.process with world := w } } : State World)
         v).prepend tb).prepend ((σ.charge X.runtime 1).1 ++ [.evApply a f vs]) := by
-    rw [applyRow_step row md, apply_atoms, invokeExport_of_not_apply _ _ _ _ _ notApply]
+    rw [show FullSsa.step X.runtime X.code σ = _ from applyRow_step row md, apply_atoms,
+      invokeExport_of_not_apply _ _ _ _ _ notApply]
     simp only [invokeResolved, builtin, show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb]
     show TracedStep.prepend _ (TracedStep.prepend _ (TracedStep.prepend tb (returnValue
       ({ σ with process := { (σ.charge X.runtime 1).2.process with world := w } } : State World) v))) = _
@@ -155,7 +159,92 @@ theorem applyRow_entered {a f pc : Nat} (row : ApplyRow X σ b sb m fn us (.atom
   refine ⟨(σ.charge X.runtime 1).1 ++ ([.evApply a f vs] ++ []), ?_, ?_⟩
   · rw [eraseInternalEvents_append, charge_erase σ 1]
     rfl
-  · rw [applyRow_step row md, apply_atoms, invokeExport_of_not_apply _ _ _ _ _ notApply]
+  · rw [show FullSsa.step X.runtime X.code σ = _ from applyRow_step row md, apply_atoms,
+      invokeExport_of_not_apply _ _ _ _ _ notApply]
+    simp only [invokeResolved, function]
+    rfl
+
+variable {k : Nat} {dst : BeamcCore.Opt.ssa.ValId}
+
+/-- **A builtin that returns `v` to a `CallApply`** (`BifReturn.callBif_lands`): the source lands at the next row with
+the answer in the destination. -/
+theorem callApplyRow_lands {a f : Nat} (row : CallApplyRow X σ b k sb dst m fn us (.atom a) (.atom f) vs)
+    (md : σ.currentModule = X.m) (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ)
+    (notApply : X.runtime.isApply a f vs.length = false) (builtin : X.code.exports a f vs.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ vs) {v : FullVal}
+    (ret : (X.runtime.bifStep σ.process.world σ.currentModule a f vs).1 = .returned v) :
+    ∃ tr σ', FullSsa.step X.runtime X.code σ = .next tr σ' ∧
+      SrcRet X.runtime X.code X.entry (.CallApply dst m fn us none) σ σ' ∧ Called X.runtime σ σ' a f vs ∧
+      σ'.frame.regs (slot X.entry dst) = some v ∧
+      eraseInternalEvents tr = eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f vs).2.2 ∧
+      σ'.stack = σ.stack ∧ σ'.frame.handlers = σ.frame.handlers := by
+  obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ X.runtime 1
+  rcases hb : X.runtime.bifStep σ.process.world σ.currentModule a f vs with ⟨o, w, tb⟩
+  rw [hb] at ret
+  simp only at ret
+  subst ret
+  have hcb : X.runtime.callBif (σ.charge X.runtime 1).2.process σ.currentModule a f vs =
+      (.returned v, { (σ.charge X.runtime 1).2.process with world := w }, tb) := by
+    unfold Runtime.callBif
+    rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
+  have hs : FullSsa.step X.runtime X.code σ = .next ((σ.charge X.runtime 1).1 ++ ([.evApply a f vs] ++ (tb ++ [])))
+      (({ σ with process := { (σ.charge X.runtime 1).2.process with world := w } } : State World).advance.withRegs
+        (σ.frame.regs.write (slot X.entry dst) v)) := by
+    rw [show FullSsa.step X.runtime X.code σ = _ from callApplyRow_step row md, apply_atoms,
+      invokeExport_of_not_apply _ _ _ _ _ notApply]
+    simp only [invokeResolved, builtin, show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb]
+    rfl
+  refine ⟨_, _, hs, ⟨rfl, rfl, fun h => ?_, fun d hd => ?_, ?_, by intro _ _ _; nofun⟩, ⟨by rw [hb]; rfl, c2, c3⟩, ?_, ?_, rfl, rfl⟩
+  · simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at h
+  · obtain rfl : dst = d := by simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using hd
+    exact ⟨v, rfl, fun _ _ _ _ h => by cases h⟩
+  · exact BeamcProofs.SsaSym.Ext.safeFrom_next safe (BeamcProofs.Top.resumeStep_next hs)
+  · simp [State.withRegs, RegFile.write]
+  · rw [List.append_nil, eraseInternalEvents_append, eraseInternalEvents_append, charge_erase σ 1]
+    rfl
+
+/-- **A builtin's call that came back, on both sides** (`BifReturn.callBif_both` at a `CallApply`). -/
+theorem callApplyRow_both {a f : Nat} {σt σt' : MachEv.State World}
+    (row : CallApplyRow X σ b k sb dst m fn us (.atom a) (.atom f) vs) (md : σ.currentModule = X.m)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ)
+    (notApply : X.runtime.isApply a f vs.length = false) (builtin : X.code.exports a f vs.length = .builtin)
+    {tr : Trace} {w₁ : World} {argWord : Nat → BitVec 64} {ret : BitVec 64} {arity : Nat} {args : List FullVal}
+    {v : FullVal} (back : BifBack X.arch X.prog X.runtime σt σt' tr w₁ argWord ret a f arity args v)
+    (fa : X.runtime.FetchApart σt.proc.pid X.prog.f0Adm) (adm : X.prog.f0Adm a f arity)
+    (ahead : Ahead X.runtime X.arch X.prog σ σt) (hmod : X.prog.modAtom σt.func = X.m)
+    (same : ArgsRepr (heapView X.arch X.prog σt) ((List.range arity).map argWord) vs) :
+    ∃ tr' σ', FullSsa.step X.runtime X.code σ = .next tr' σ' ∧
+      SrcRet X.runtime X.code X.entry (.CallApply dst m fn us none) σ σ' ∧ Called X.runtime σ σ' a f vs ∧
+      (∃ v, σ'.frame.regs (slot X.entry dst) = some v ∧ LaneRepr (heapView X.arch X.prog σt') .Term ret v) ∧
+      eraseInternalEvents tr' = eraseInternalEvents tr ∧ σ'.stack = σ.stack ∧
+      σ'.frame.handlers = σ.frame.handlers := by
+  obtain ⟨-, _, apart, -⟩ := ahead
+  obtain ⟨heq, ans⟩ := back.answer fa adm apart (hmod.trans md.symm) same
+  obtain ⟨tr', σ', h1, h2, h3, h4, h5, h6⟩ := callApplyRow_lands row md safe notApply builtin
+    (BeamcProofs.Sim.F0.argsRepr_no_ctx same) ans
+  have st := back.step
+  rw [hmod.trans md.symm, ← heq] at st
+  have e : (X.runtime.bifStep σ.process.world σ.currentModule a f vs).2.2 = tr := by
+    rw [← X.runtime.bifStep_trace_of_outcome (w := σ.process.world) (w' := σt.proc.world) (by rw [st, ans]), st]
+  exact ⟨tr', σ', h1, h2, h3, ⟨v, h4, back.word⟩, by rw [h5, e], h6⟩
+
+/-- **What the source pushes at a dynamic apply that calls**: its frame at the next row, which takes the answer in the
+destination's slot. -/
+def applyCont (s : State World) (dst : Nat) : Continuation := ⟨s.advance.frame, dst, none, none⟩
+
+/-- **An exported function called from a `CallApply`**: the source's step enters it with the arguments, the caller's
+frame kept, and shows no event. -/
+theorem callApplyRow_entered {a f pc : Nat} (row : CallApplyRow X σ b k sb dst m fn us (.atom a) (.atom f) vs)
+    (md : σ.currentModule = X.m) (notApply : X.runtime.isApply a f vs.length = false)
+    (function : X.code.exports a f vs.length = .function pc) :
+    ∃ evs, eraseInternalEvents evs = [] ∧
+      FullSsa.step X.runtime X.code σ =
+        .next evs (entered X.runtime { σ with stack := applyCont σ (slot X.entry dst) :: σ.stack } a pc vs) := by
+  refine ⟨(σ.charge X.runtime 1).1 ++ ([.evApply a f vs] ++ []), ?_, ?_⟩
+  · rw [eraseInternalEvents_append, charge_erase σ 1]
+    rfl
+  · rw [show FullSsa.step X.runtime X.code σ = _ from callApplyRow_step row md, apply_atoms,
+      invokeExport_of_not_apply _ _ _ _ _ notApply]
     simp only [invokeResolved, function]
     rfl
 

@@ -25,15 +25,21 @@ def callArgs : Term → Option (List Operand × CallMode)
     some (args, mode)
   | _ => none
 
+/-- Operands and written register of a returning dynamic call row (`callApply`): the module, the function, then the
+call's arguments. Not a `callArgs` row: a terminator's tail call through `callApply` is not a direct call. -/
+def applyArgs : Term → Option (List Operand × List Nat)
+  | .callApply m fn args (.keep dst) => some (m :: fn :: args, [dst])
+  | _ => none
+
 /-- Arguments and written registers of an effect row (a rule 6 barrier on the source side): a
-returning call row (`callArgs`, the registers its mode writes) or a `send` primitive with no
+returning call row (`callArgs`, the registers its mode writes; `applyArgs`) or a `send` primitive with no
 failure exit. A tail call is not an effect row. -/
 def effectArgs : Block → Option (List Operand × List Nat)
   | .control t =>
     match callArgs t with
     | some (args, .keep dst) => some (args, [dst])
     | some (args, .keepMany dsts) => some (args, dsts)
-    | _ => none
+    | _ => applyArgs t
   | .prim ⟨.send, args, writes, none⟩ => some (args, writes)
   | .prim ⟨.makeFun _, args, writes, none⟩ => some (args, writes)
   | _ => none
