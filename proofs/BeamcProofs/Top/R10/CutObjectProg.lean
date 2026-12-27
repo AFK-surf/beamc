@@ -12,8 +12,7 @@ range, and `ProgOfImage`'s clauses on a return point (the stack-map row's roots,
 the row is there) hold at the return point of a call of compiled code (`call_row_r10`), which no F0 object has. On the
 roots and the saved registers they say little here: the row at that return point (35) has no root, and no function of the
 sample saves a register (`row_of`). `SaveSlotObject.lean` has an object whose called function has a frame, saves its caller's
-root and calls in turn; a collection that moves that root is still owed (`CSR-SAVESLOT-NONDEGENERATE`,
-`scoreboard/F0_HOP_PREMISES.jsonl`).
+root and calls in turn, and `SaveSlotCollect.lean` a collection that moves that root.
 
 `Sample.machR` is the Rust compiler's output printed at an earlier commit (its header says so); that it is what the
 object's code was encoded from is not proved. The return addresses are read off the object's stack map (`rowsR10`), and
@@ -129,6 +128,7 @@ theorem progOfImage_r10 (W : Type) :
     obtain ⟨e, l, he, -⟩ := row_of hsp
     rw [he] at hnone
     cases hnone
+  safepoint _ _ h := machStackRoots_safepoint rfl h
   atomName _ := rfl
   atomCount := Nat.le_refl _
   bifFirst := rfl
@@ -145,6 +145,7 @@ theorem progOfImage_r10 (W : Type) :
     show none = objR10.funIndexOf g
     unfold Image.funIndexOf
     cases objR10.funcs[g]? <;> rfl
+  primOf _ := rfl
   bifOfKey := rfl
   xret := rfl
 

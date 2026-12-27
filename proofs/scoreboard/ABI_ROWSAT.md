@@ -121,7 +121,10 @@ Scope clauses used below (not gaps of a row, recorded once):
 | | export cell without a `FullRepr.exportFun` (arity word ≥ 256, a non-atom name) | **no** | **no** | `make_export` / `LitNode::ExternalFun` never build one (`make_fun/3` badargs past 255) | — |
 | | `arity + nfree > CTX_X_MAX_ARGS` (256) | yes | yes | `resolve_local_fun` (`exports.rs:1810-1813`): `system_limit`, `retReg := 0`, `ExcOf`, no event, the world unchanged | erlc refuses a lambda of more than 255 arguments and captures, so no compiled closure reaches it; `test_fun_check.py` covers the arm (`c17-system-limit`) |
 | | exit while resolving | S2 | S2 | `mayExit` | — |
-| `unmodeledRow` (every other callee: `Send`, `Recv*`, `Bif*`, `Prim`, `Bs*`, `recvNext`, `flatMap*`, …) | any | **no** (`sem = unmodeled` ⇒ `False`) | **no** | `abiTable` `| _ => unmodeledRow`; `RowSem.holds .unmodeled = False` | sound only where no certified object calls them: the narrow build's objects call only `apply_mfa_packed` and `yield` (G4-try: objF0 has 8 relocations each). Each widening row is written and added here before its callees are admitted |
+| `rt Prim` — osBody(collects, mayExit, liveX 0), `.prim` (R-RT-GetException / R-RT-ReRaise, P2) | `GetException`, an exception pending | yes | yes | `prim.rs` `OP_GET_EXCEPTION`: 1 in the return register; class atom, reason and raw trace in `x_regs[0..3]`; a collection asked for runs first | cut route only; machev-probe C37, on the production build's image (`U-RT-EXC-PRIMS`) |
+| | `ReRaise`, a raw trace in `x0`, a term in `x1` | yes | yes | `prim.rs` `re_raise_raw`: 0, and the exception pending; no collection, no exit (the row allows both) | as above |
+| | `GetException` with none pending; `ReRaise` of a word that is no raw trace; any other primitive | **no** | **no** | `class_atom` of 0; `unpack_raw`; `dispatch` | out of the row's `pre`: excluded by `SafeFrom` (`CaughtPos.Held`), by EXC-RAW, by the producer's `prim_row` |
+| `unmodeledRow` (every other callee: `Send`, `Recv*`, `Bif*`, `Bs*`, `recvNext`, `flatMap*`, …) | any | **no** (`sem = unmodeled` ⇒ `False`) | **no** | `abiTable` `| _ => unmodeledRow`; `RowSem.holds .unmodeled = False` | sound only where no certified object calls them: the narrow build's objects call only `apply_mfa_packed` and `yield` (G4-try: objF0 has 8 relocations each). Each widening row is written and added here before its callees are admitted |
 
 **Findings.** Before the fix two cells had no successor on reachable F0 paths: P0#2
 (`apply_mfa_packed` builtin return: on objF0 `module_info/0,1` → `erlang:get_module_info/1,2`, relocations 38 / 113, returns a list ≠ its argument; G4-try) and P0#3 (any collecting BIF row
@@ -147,7 +150,8 @@ younger only once `entered`). `RootsInStack` bounds those save slots too. Rows, 
 `Relocated`'s root set (a saved caller CSR root moves from the register to the save slot), the
 stack bytes the runtime may write (looser: those save slots), and the non-root CSRs it must keep
 (tighter: such a register is no longer a root). `ProgOfImage.csrMask` binds the saved CSRs to the
-object's row (`SavedCsrMask`, what the collector reads). On F0 / objF0 `s.frames = []` at every
+object's row (`SavedCsrMask`, what the collector reads), and `ProgOfImage.safepoint` makes that bind at every
+return point with roots. On F0 / objF0 `s.frames = []` at every
 call (`machRoots_frames_nil`), so the table above is unchanged. SF's machev-probe verdicts on this
 head equal main's (#1586 changes no Rust; `RowExport` prints main's `rows.json`); its C3 / C8 CSR
 root set moves to the save-slot reading after merge; the runtime side is decided on hello88's run by machev-probe C10 (save slots and restores) and C21 (every stack-slot and register-held root across a collection), which closed TCB_UNTESTED `U-RT-GC` (SF).

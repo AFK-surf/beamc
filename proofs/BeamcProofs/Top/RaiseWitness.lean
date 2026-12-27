@@ -199,12 +199,17 @@ theorem calls {g k : Nat} {f n : U32} (h : prog.opAt g k = some (.CallFunc f n))
   exact m.1
 
 theorem rtCalls {g k : Nat} {s : beamc_core.mach.RtSym} {sp : U32} (h : prog.opAt g k = some (.CallRt s sp)) :
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun := by
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim := by
   have m := op_mem h
   simp [gOps, fOps] at m
   rcases m with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp
 
 theorem noMakeFun (g k : Nat) (sp : U32) : prog.opAt g k ≠ some (.CallRt .MakeFun sp) := by
+  intro h
+  have m := op_mem h
+  simp [gOps, fOps] at m
+
+theorem noPrim (g k : Nat) (sp : U32) : prog.opAt g k ≠ some (.CallRt .Prim sp) := by
   intro h
   have m := op_mem h
   simp [gOps, fOps] at m
@@ -286,8 +291,11 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
     rcases fn_of A hg with e | e <;> rw [e]
     · exact .of_verify verified_g
     · exact .of_verify verified_f
+  have raw : BeamcProofs.SsaSym.Ext.RawFlow (D g).lf.ssa := by
+    rcases fn_of A hg with e | e <;> rw [e] <;> exact BeamcProofs.SsaSym.Ext.rawFlow_noGet (by decide +kernel)
   exact
     { ver := ver
+      raw := raw
       fits := fits_of_accepts (A.acc g hg)
       ret := by
         show (D g).lf.ssa.ret_types.val = [.Term]
@@ -306,7 +314,7 @@ theorem owes (A : ProgData low machProg certs sigs env ssaProg none D W) (g : Na
           value := fun _ h => by cases h }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit (A.acc g hg).mf n)
       stat := fun Es typed lits src' => CutStatics.statics_of code_eq rfl ids (row_of A hp hg) ver
-        (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src' }
+        (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src' }
 
 /-- **`ProgStat`** at every prophecy. -/
 theorem progStat (A : ProgData low machProg certs sigs env ssaProg none D W) (cm ma pw) :
@@ -346,7 +354,8 @@ theorem runsOwe (A : ProgData low machProg certs sigs env ssaProg none D W) (s0 
     bifLink
     (RtOutMakeFun.makeFunOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noMakeFun)
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using rtCalls h)
-    (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h <;> simp [h]) s0 σ0 b
+    (CutPrim.primOk_of_none (progStat A (runData prog).cm (runData prog).ma (runData prog).pw) noPrim)
+    (fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h <;> simp [h]) s0 σ0 b
     Runtime.arrivalWitness_fetchCommute
 
 end Owes
@@ -534,10 +543,12 @@ theorem raise_followed :
         (gSsa.blocks.val[1]?).bind (·.instrs.val[0]?) = some (.Line 3#u32)) ∧
       (∀ j < 10, FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true j) = .next [] (RaiseSrc.S true (j + 1))) ∧
       FullSsa.step Runtime.arrivalWitness code (RaiseSrc.S true 10) = .done [.evExit exc] (.exited exc) := by
-  obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked ssaProg none pos fun _ _ _ _ h => rtCalls h
+  obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted linked ssaProg none pos
+    fun _ _ _ _ h => by rcases rtCalls h with h | h | h | h | h | h | h <;> simp [h]
   have X : CutWholeBoot.BootX (P D W) abiReal (certCut low ssaProg) :=
     CutWholeBootOf.bootX_cutCtxOf (P D W) _ ssaProg none (fun _ _ => rfl) A.acc linked.arch rfl rfl rfl rfl
       (fun g hg => (owes A g hg).ver) (fun g hg => (owes A g hg).fits)
+      (fun g hg => (owes A g hg).raw)
   have N : ∀ g fc, (certCut low ssaProg).funcs g = some fc → g < (P D W).nfun := fun g fc h => by
     have lt := CutWholeBootOf.certCut_lt h
     rw [lowFns] at lt

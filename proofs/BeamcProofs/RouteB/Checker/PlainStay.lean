@@ -373,7 +373,7 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
       BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC' pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c
         (push π i (p.choice i)) (i + 1) σs (R.T.st k'.1) ∧
       StackR P mabi R row ks σa (R.T.st k'.1) ∧ (R.T.st k'.1).func = (R.T.st k.1).func := by
-  obtain ⟨⟨run, np⟩, sk, ahead, rc⟩ := stack
+  obtain ⟨⟨run, np⟩, sk, ahead, rc, nh, hd⟩ := stack
   have K := kept_next hRB h0 hz thunk htbl hP Sh hg (fn g hg) T E0 sf hop hI hp hx hl hsrc runs stub
     (SilentOp.silent_op hRB hC hE h0 hz thunk (fn g hg) T E0 hop ep hI (fun j hj => push_same j hj)
       fun he => (mac he).1)
@@ -406,7 +406,8 @@ theorem stay_next {P : WProg World} {mabi : MachEv.Abi} (fn : ∀ g, g < P.nfun 
   refine ⟨K.quiet, Nat.le_of_eq ?_, n1, n2,
     inv_stay reads0 CutStepGlue.gcGrows CutStepGlue.gcGrows.2 lk lf (fn g hg).paths hp hx hsrc hI runs
       (opens k' (.hop trav.1 hop n1.1 n1.2.1)),
-    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames K.callers, K.ahead, by rw [hfn]; exact rc⟩,
+    ⟨⟨K.outcome.trans run, K.alive⟩, CalleeRun.stackK_keep sk rfl K.frames K.callers.own, K.ahead,
+      by rw [hfn]; exact rc, nh, hd.mach K.callers.exc⟩,
       hfn⟩
   unfold wdepthT wdepth
   rw [K.frames, K.outcome]

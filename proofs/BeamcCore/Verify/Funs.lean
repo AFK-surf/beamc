@@ -12758,51 +12758,75 @@ def encode.verify.lits.check_prims
       if b1
       then
         let i1 := Slice.len t
-        let s := alloc.vec.Vec.deref ops
-        let s1 := alloc.vec.Vec.deref payloads
-        let order ← encode.verify.lits.sort_desc s s1 false
-        let s2 := alloc.vec.Vec.deref ops
-        let s3 := alloc.vec.Vec.deref payloads
-        let s4 := alloc.vec.Vec.deref order
-        let first ← encode.verify.lits.group_firsts s2 s3 s4
-        let s5 := alloc.vec.Vec.deref first
-        let want ← encode.verify.lits.indices_of s5
-        let s6 := alloc.vec.Vec.deref ops
-        let s7 := alloc.vec.Vec.deref payloads
-        let porder ← encode.verify.lits.sort_desc s6 s7 true
-        let s8 := alloc.vec.Vec.deref payloads
-        let s9 := alloc.vec.Vec.deref porder
-        let (offs, total) ← encode.verify.lits.payload_offsets s8 s9
         if blob <= i1
         then
-          let i2 := alloc.vec.Vec.len want
-          if i2 = rows
+          let i2 ← lift (UScalar.cast .U32 a)
+          let ok1 ← encode.verify.lits.export_header_before out i2
+          let s := alloc.vec.Vec.deref ops
+          let s1 := alloc.vec.Vec.deref payloads
+          let order ← encode.verify.lits.sort_desc s s1 false
+          let s2 := alloc.vec.Vec.deref ops
+          let s3 := alloc.vec.Vec.deref payloads
+          let s4 := alloc.vec.Vec.deref order
+          let first ← encode.verify.lits.group_firsts s2 s3 s4
+          let s5 := alloc.vec.Vec.deref first
+          let want ← encode.verify.lits.indices_of s5
+          let s6 := alloc.vec.Vec.deref ops
+          let s7 := alloc.vec.Vec.deref payloads
+          let porder ← encode.verify.lits.sort_desc s6 s7 true
+          let s8 := alloc.vec.Vec.deref payloads
+          let s9 := alloc.vec.Vec.deref porder
+          let (offs, total) ← encode.verify.lits.payload_offsets s8 s9
+          if ok1
           then
-            let i3 ← blob + total
-            let i4 := Slice.len t
-            if i3 = i4
+            let i3 := alloc.vec.Vec.len want
+            if i3 = rows
             then
-              let s10 := alloc.vec.Vec.deref want
-              let s11 := alloc.vec.Vec.deref ops
-              let s12 := alloc.vec.Vec.deref payloads
-              let s13 := alloc.vec.Vec.deref offs
-              let ok1 ←
-                encode.verify.lits.prim_rows_ok t blob s10 s11 s12 s13
-              if ok1
-              then ok (core.result.Result.Ok ())
+              let i4 ← blob + total
+              let i5 := Slice.len t
+              if i4 = i5
+              then
+                let s10 := alloc.vec.Vec.deref want
+                let s11 := alloc.vec.Vec.deref ops
+                let s12 := alloc.vec.Vec.deref payloads
+                let s13 := alloc.vec.Vec.deref offs
+                let ok2 ←
+                  encode.verify.lits.prim_rows_ok t blob s10 s11 s12 s13
+                if ok2
+                then ok (core.result.Result.Ok ())
+                else
+                  let ce ←
+                    encode.verify.verr (toStr "primitive table differs")
+                  ok (core.result.Result.Err ce)
               else
-                let ce ← encode.verify.verr (toStr "primitive table differs")
-                ok (core.result.Result.Err ce)
+                if i4 = i5
+                then ok (core.result.Result.Ok ())
+                else
+                  let ce ←
+                    encode.verify.verr (toStr "primitive table differs")
+                  ok (core.result.Result.Err ce)
             else
-              if i3 = i4
-              then ok (core.result.Result.Ok ())
-              else
-                let ce ← encode.verify.verr (toStr "primitive table differs")
-                ok (core.result.Result.Err ce)
+              let ce ← encode.verify.verr (toStr "primitive table differs")
+              ok (core.result.Result.Err ce)
           else
             let ce ← encode.verify.verr (toStr "primitive table differs")
             ok (core.result.Result.Err ce)
         else
+          let s := alloc.vec.Vec.deref ops
+          let s1 := alloc.vec.Vec.deref payloads
+          let order ← encode.verify.lits.sort_desc s s1 false
+          let s2 := alloc.vec.Vec.deref ops
+          let s3 := alloc.vec.Vec.deref payloads
+          let s4 := alloc.vec.Vec.deref order
+          let first ← encode.verify.lits.group_firsts s2 s3 s4
+          let s5 := alloc.vec.Vec.deref first
+          let _ ← encode.verify.lits.indices_of s5
+          let s6 := alloc.vec.Vec.deref ops
+          let s7 := alloc.vec.Vec.deref payloads
+          let porder ← encode.verify.lits.sort_desc s6 s7 true
+          let s8 := alloc.vec.Vec.deref payloads
+          let s9 := alloc.vec.Vec.deref porder
+          let _ ← encode.verify.lits.payload_offsets s8 s9
           let ce ← encode.verify.verr (toStr "primitive table differs")
           ok (core.result.Result.Err ce)
       else
@@ -34465,11 +34489,11 @@ def mach_verify.linear.table.RT_ENTRIES
         key := abi_names.native_thunk.NativeThunk.Prim,
         kind := mach_verify.linear.table.RtKind.PrimDispatch,
         footprint := mach_verify.linear.table.FP_WORLD,
-        collects := false,
+        collects := true,
         ctx_writes := i,
         suspends := false,
         may_exit := true,
-        admitted := false,
+        admitted := true,
         fetch_local := true,
         args := 2#u8,
         results := 1#u8,
@@ -34571,7 +34595,7 @@ def mach_verify.linear.table.RT_ENTRIES
         ctx_writes := i,
         suspends := false,
         may_exit := true,
-        admitted := false,
+        admitted := true,
         fetch_local := true,
         args := 3#u8,
         results := 1#u8,

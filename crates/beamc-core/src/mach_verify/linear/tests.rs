@@ -814,10 +814,24 @@ fn admitted_prims_match_the_lean_spec() {
     for code in 0..1024u32 {
         assert_eq!(prim_admitted(code), codes.contains(&code), "code {code}");
     }
-    // Every row is a query with a primitive barrier (the one result kind the producer knows).
-    for r in ADMITTED_PRIMS.iter() {
-        assert_eq!(r.result, super::table::PrimResult::Query, "code {}", r.code);
+    use crate::ssa::PrimOp;
+    let ops = [(PrimOp::GetException, 3), (PrimOp::ReRaise, 0)];
+    assert_eq!(ADMITTED_PRIMS.len(), ops.len());
+    for (r, (op, n)) in ADMITTED_PRIMS.iter().zip(ops) {
+        assert_eq!(r.code, crate::encode::prim_key(&op).0, "{op:?}");
+        assert_eq!(r.result, super::table::PrimResult::XRegs(n), "{op:?}");
         assert_eq!(r.barrier, super::table::BAR_PRIM, "code {}", r.code);
+    }
+}
+
+/// The primitive codes the Lean row `RowSem.prim` tells apart are the encoder's.
+#[test]
+fn prim_codes_match_the_lean_row() {
+    use crate::ssa::PrimOp;
+    let text = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../proofs/BeamcProofs/Sim/MachEv.lean"));
+    for (name, op) in [("primGetException", PrimOp::GetException), ("primReRaise", PrimOp::ReRaise)] {
+        let line = alloc::format!("def {name} : Nat := {}\n", crate::encode::prim_key(&op).0);
+        assert!(text.contains(&line), "MachEv.lean has no {line:?}");
     }
 }
 
@@ -1929,7 +1943,7 @@ fn push_u64_matches_display() {
 /// `table::RT_ENTRIES` is exactly `MachEv.entryOf` in the Lean model, row by row: key, kind,
 /// footprint, collects, ctx writes, suspends, may-exit, admitted (the certified build's column:
 /// the rows of the ABI table do not read it; `EncodeVerify.Relocs.CertifiedRtName` reads it from the
-/// extracted table, and `certifiedRtName_eight` lists the admitted rows).
+/// extracted table, and `certifiedRtName_ten` lists the admitted rows).
 #[test]
 fn rt_entries_match_the_lean_table() {
     use super::table::*;
@@ -1959,6 +1973,7 @@ fn rt_entries_match_the_lean_table() {
         ".rt .BifCmp" => T::BifCmp,
         ".rt .BifAdd" => T::BifAdd,
         ".rt .BifSub" => T::BifSub,
+        ".rt .Prim" => T::Prim,
         other => panic!("unknown Lean key {other:?}"),
     };
     let kind = |k: &str| match k {
@@ -1974,6 +1989,7 @@ fn rt_entries_match_the_lean_table() {
         ".rtGrow" => RtKind::RtGrow,
         ".rtSend" => RtKind::RtSend,
         ".rtRecv" => RtKind::RtRecv,
+        ".primDispatch" => RtKind::PrimDispatch,
         other => panic!("unknown Lean kind {other:?}"),
     };
     let footprint = |f: &str| match f {
@@ -2053,7 +2069,7 @@ fn rt_entries_match_the_lean_table() {
 /// The table's own invariants (v2.1): keys are distinct; every footprint is within the certified
 /// one; a `Spec` kind does not suspend; an admitted row is one the certified templates call
 /// (today exactly `Yield`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`) or one only
-/// the cut route accepts (`GcAlloc`, `MakeFun`, `BifCmp`).
+/// the cut route accepts (`GcAlloc`, `MakeFun`, `Prim`, `ApplyMfa`, `BifCmp`).
 #[test]
 fn rt_entries_invariants() {
     use super::table::*;
@@ -2110,7 +2126,7 @@ fn rt_entries_invariants() {
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::BifCmp]);
+    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::Prim, T::ApplyMfa, T::BifCmp]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,

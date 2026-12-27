@@ -39,7 +39,8 @@ theorem bootX_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
     (hPc : P.code = E.code)
     (ver : ∀ g, g < P.nfun → BeamcProofs.Opt.Preserve.VerifiedFacts (d g).lf.ssa)
     (fits : ∀ g, g < P.nfun →
-      BeamcProofs.Opt.FullPassSound.Gvn.instructionCount (d g).lf.ssa.blocks.val < 2 ^ 32) :
+      BeamcProofs.Opt.FullPassSound.Gvn.instructionCount (d g).lf.ssa.blocks.val < 2 ^ 32)
+    (raw : ∀ g, g < P.nfun → BeamcProofs.SsaSym.Ext.RawFlow (d g).lf.ssa) :
     BootX P BeamcProofs.Sim.F0.AbiWitness.abiReal (certCut low p) := by
   intro g s0 fc process args hg init hfc boot safe
   unfold CutStart
@@ -48,7 +49,7 @@ theorem bootX_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram}
   rw [hPa, hPp, hPr] at boot
   rw [hPr, hPc] at safe
   obtain ⟨e, eC, pin, h, fr, hp⟩ :=
-    bootContract_cutCtxOf (hd g hg) E p t harch (ver g hg) (fits g hg) init hfc boot safe
+    bootContract_cutCtxOf (hd g hg) E p t harch (ver g hg) (fits g hg) (raw g hg) init hfc boot safe
   exact ⟨e, eC, pin, h, fr _, hp⟩
 
 /-- `CutWholeBootRun.bootRun`'s `hcert`: `certCut` has a record only for the lowered program's

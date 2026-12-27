@@ -42,7 +42,8 @@ open BeamcProofs.Top BeamcProofs.Top.General
 open BeamcProofs.Top.CutCtxOf BeamcProofs.Top.CutProg BeamcProofs.Top.CutInst
 open BeamcProofs.Top.CutFollowedProg (runData calleeRow calleeRow_ok bifKeys_of)
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (programExt_exports_of_none)
-open BeamcProofs.Top.F0.CutStats (Stats fetchLocal_of_same fetchCommute_of_still rtAdmitted rt_of_all noMakeFun no_makeFun)
+open BeamcProofs.Top.F0.CutStats (Stats fetchLocal_of_same fetchCommute_of_still rtAdmitted rt_of_all noMakeFun
+  no_makeFun noPrim no_prim)
 open BeamcProofs.Top.LoadsImageWitness (noLiterals)
 open BeamcProofs.Top.R10.Accepted (accepted_r10 raiseEnds raisesG raise_made)
 open BeamcProofs.Top.R10.Sample
@@ -211,6 +212,10 @@ theorem noMakeFun_r10 : ∀ ops ∈ linkR.funcs, ∀ op ∈ ops, noMakeFun op = 
   show ∀ ops ∈ machR.functions.val.map (·.ops.val), ∀ op ∈ ops, noMakeFun op = true
   decide +kernel
 
+theorem noPrim_r10 : ∀ ops ∈ linkR.funcs, ∀ op ∈ ops, noPrim op = true := by
+  show ∀ ops ∈ machR.functions.val.map (·.ops.val), ∀ op ∈ ops, noPrim op = true
+  decide +kernel
+
 /-! ## The witness -/
 
 section
@@ -226,8 +231,12 @@ theorem noLit_r10 : ∀ f ∈ machR.functions.val, ∀ op ∈ f.ops.val, LitLeav
 theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : Nat)
     (hg : g < machR.functions.val.length) : FnOwes envR progR none g (D g) := by
   have row := row_of A low_ssa hg
+  have raw : BeamcProofs.SsaSym.Ext.RawFlow (D g).lf.ssa := by
+    rcases fn_cases row with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> rw [e] <;>
+      exact BeamcProofs.SsaSym.Ext.rawFlow_noGet (by decide +kernel)
   exact
     { ver := ver_r10 row
+      raw := raw
       fits := fits_of_accepts (A.acc g hg)
       ret := by
         show (D g).lf.ssa.ret_types.val = _
@@ -247,7 +256,7 @@ theorem owes_r10 (A : ProgData lowR machR certs sigs envR progR none D W) (g : N
           value := fun _ h => by cases h }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_r10 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of codeR_eq rfl ids_r10 row (ver_r10 row)
-        (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
+        (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src }
 
 /-- **They hold together** on the accepted sample, whatever data the checker's acceptance gives. -/
 theorem stats_of_data {k : Usize}
@@ -267,6 +276,8 @@ theorem stats_of_data {k : Usize}
       prog := prog
       makeFun := RtOutMakeFun.makeFunOk_of_none (prog (runData linkR).cm (runData linkR).ma (runData linkR).pw)
         (no_makeFun noMakeFun_r10)
+      prims := CutPrim.primOk_of_none (prog (runData linkR).cm (runData linkR).ma (runData linkR).pw)
+        (no_prim noPrim_r10)
       code := ⟨dep, fl, code⟩
       rt := rt_of_all rt_r10
       callers := CutCallers.callersStat_of (rd := runData linkR) h L A U
@@ -295,8 +306,8 @@ theorem owes_of_data {k : Usize}
   have S := stats_of_data h A
   exact CutFollowedProg.owes_of (rd := runData linkR) h linked_r10 A (CutCallers.ulensOf_ok linkR) S.prog
     atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
-    (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h)
-    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h <;> simp [h]) s0 σ0 b
+    (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h) S.prims
+    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h <;> simp [h]) s0 σ0 b
     (fetchCommute_of_still runtimeR_still σ0.process.pid atoms.val)
 
 end
@@ -412,7 +423,7 @@ theorem together_r10 :
         ∀ fr : MachFrame, fr.func = 0 → fr.retOp = 12 →
           ∃ L ∈ P.ulens, CutUnwind.PropSite P.arch P.prog L fr := by
   obtain ⟨sigs, D, W, -, A⟩ := exists_data accepted_r10 linked_r10 progR none (by rw [funcs_len]; decide)
-    (rt_of_all rt_r10)
+    (fun g pc s sp hop => by rcases rt_of_all rt_r10 g pc s sp hop with h | h | h | h | h | h | h <;> simp [h])
   have stats := stats_of_data accepted_r10 A
   exact ⟨wholeR D W, exportR, rfl, funcs_len, rfl, stats, owes_of_data accepted_r10 A, raise_call A,
     call_checked rfl rfl stats.callers⟩

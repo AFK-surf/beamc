@@ -997,6 +997,10 @@ theorem chunk_loop_cursor (prog : mach.PhysMachProgram) (out : encode.CompiledPr
           · simp only [show fi.val ≠ k.val by omega, if_false]; exact h8
           · simp only [show fi.val ≠ k.val by omega, if_false]; exact h9
 
+/-- What no walk function writes: `beamc_xret`'s offset and the primitive table's row count and place
+(`walk_bases`' answer). -/
+abbrev wfix (w : encode.verify.Walk) : Std.U32 × Std.U32 × Std.Usize := (w.xret, w.prim_rows, w.prim_base)
+
 set_option maxHeartbeats 1000000 in
 /-- **An accepted narrow `walk_chunk`** (x86-64, all functions): one run per function, and
 every placement lies in its function's run. -/
@@ -1016,13 +1020,13 @@ theorem walk_chunk_cursor {prog : mach.PhysMachProgram} {out : encode.CompiledPr
         lbs.val[fi.val]? = some (Cs fi.val 0).label_base) ∧
       (0 < n.val → (Ws 0 0).pend.branches.val = []) ∧
       (0 < n.val → (Ws 0 0).cov.val.length = out.text.val.length ∧
-        ∀ v, encode.verify.walk_bases out = ok (.Ok v) → (Ws 0 0).xret = v.1) ∧
+        ∀ v, encode.verify.walk_bases out = ok (.Ok v) → wfix (Ws 0 0) = (v.1, v.2.2, v.2.1)) ∧
       (∀ i, i + 1 < n.val → Ws (i + 1) 0 = Ws i (stepsLen wit.steps.val i)) ∧
       (∃ (wEnd w1 : encode.verify.Walk) (r : encode.verify.Entries),
         (0 < n.val → wEnd = Ws (n.val - 1) (stepsLen wit.steps.val (n.val - 1))) ∧
         (n.val = 0 → wEnd.pend.branches.val = []) ∧
         encode.verify.check_x86_entries prog out wit.prims wEnd 0#usize n = ok (.Ok r, w1) ∧
-        val.w.pend = w1.pend ∧ val.w.cov = w1.cov ∧ val.w.xret = w1.xret) ∧
+        val.w.pend = w1.pend ∧ val.w.cov = w1.cov ∧ wfix val.w = wfix w1) ∧
       (∀ e ∈ val.o.step_at.val,
         GoodCurX86 prog out wit.prims pre (alloc.vec.Vec.deref wit.steps) Cs 0 e) ∧
       ∀ (idx : Nat) (x : Std.U32), val.o.labels.val[idx]? = some x → x ≠ core.num.U32.MAX →
@@ -1440,7 +1444,7 @@ theorem verify_encoded_layout_chunk {prog : mach.PhysMachProgram}
           (Ws fi.val) (Cs fi.val)) ∧
       (0 < prog.functions.val.length → (Ws 0 0).pend.branches.val = []) ∧
       (0 < prog.functions.val.length → (Ws 0 0).cov.val.length = out.text.val.length ∧
-        ∀ v, encode.verify.walk_bases out = ok (.Ok v) → (Ws 0 0).xret = v.1) ∧
+        ∀ v, encode.verify.walk_bases out = ok (.Ok v) → wfix (Ws 0 0) = (v.1, v.2.2, v.2.1)) ∧
       (∀ i, i + 1 < prog.functions.val.length → Ws (i + 1) 0 = Ws i (stepsLen wit.steps.val i)) ∧
       (∃ (wEnd w1 : encode.verify.Walk) (r : encode.verify.Entries),
         (0 < prog.functions.val.length →
@@ -1449,7 +1453,7 @@ theorem verify_encoded_layout_chunk {prog : mach.PhysMachProgram}
         (prog.functions.val.length = 0 → wEnd.pend.branches.val = []) ∧
         encode.verify.check_x86_entries prog out wit.prims wEnd 0#usize
           (alloc.vec.Vec.len prog.functions) = ok (.Ok r, w1) ∧
-        val.w.pend = w1.pend ∧ val.w.cov = w1.cov ∧ val.w.xret = w1.xret) ∧
+        val.w.pend = w1.pend ∧ val.w.cov = w1.cov ∧ wfix val.w = wfix w1) ∧
       ∀ (fi : Std.Usize) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
         (st : encode.verify.Step), wit.steps.val[fi.val]? = some v → v.val[j]? = some st →
         EncodeVerify.stepAddr addrs fi.val j = (Cs fi.val j).cur.val := by

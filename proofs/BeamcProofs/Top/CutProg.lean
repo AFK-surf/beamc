@@ -294,7 +294,8 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
       ok (k, opt_verify.VALID)) {E : CutEnv World} (L : LinkedX86 E mach') (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (pos : 0 < mach'.functions.val.length)
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
-      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun) :
+      s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
+        s = .ApplyMfa ∨ s = .Prim) :
     ∃ (sigs : Slice (U32 × U32)) (D : Nat → CutFnData) (W : Nat → SegCalls),
       BeamcProofs.RouteB.E2.SigsOf low.functions.val sigs.val ∧ ProgData low mach' certs sigs E p t D W := by
   obtain ⟨sigs, ⟨hsigs, hnrets⟩, hall⟩ := accepts_of_checkProgramCut h
@@ -311,7 +312,7 @@ theorem exists_data (h : certcheck_mach.path_check.check_program_cut low .LinuxX
         show (E.prog.funcs[g]?).bind (·[k]?) = some (.CallRt s n)
         rw [ops_of L hd.mf]
         exact hk
-      rcases rt g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl <;>
+      rcases rt g k s n hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
         exact ⟨(by intro e; cases e), (by intro e; cases e)⟩
     obtain ⟨w, h1, h2, ha, h3, h4, h5⟩ :=
       callsOf_accepts hd E p t (ops_of L hd.mf) below uniq na
@@ -368,6 +369,8 @@ theorem lp_of {sigs : Slice (U32 × U32)} {g : Nat} {d : CutFnData}
 structure FnOwes (E : CutEnv World) (p : BeamcCore.Opt.ssa.SsaProgram)
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable) (g : Nat) (d : CutFnData) : Prop where
   ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa
+  /-- EXC-RAW (`raw_flow_ok`). -/
+  raw : BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa
   fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32
   /-- One returned term (WHOLE-STACK; `CutRetTypes.wprog_ret`, #2306). -/
   ret : (cutCtxOf E p t g d).f.ret_types.val = [.Term]
@@ -433,7 +436,7 @@ theorem callees_of (len : low.functions.val.length = mach'.functions.val.length)
     have O := owes f.val hlt
     refine ⟨hlt, ?_, rfl, congrArg Prod.snd (Option.some.inj hb), entryCutOf_spec (entryCut_of (A.acc _ hlt) E p t),
       entryAbiCtx_cutCtxOf (A.acc _ hlt) E p t O.ver O.fits
-        ((congrArg (·.cArgs) L.arch).trans (cArgs_archOf .LinuxX86_64)),
+        ((congrArg (·.cArgs) L.arch).trans (cArgs_archOf .LinuxX86_64)) O.raw,
       wf _ _ row', ?_, ?_⟩
     · show E.tbl.thunkOf f.val = none
       rw [htbl]
@@ -457,7 +460,7 @@ theorem enterable_of (h : certcheck_mach.path_check.check_program_cut low .Linux
     EnterArm.Enterable (wprog E p t mach'.functions.val.length D W rd) abiReal (sigsOf p) g := by
   have hd := A.acc g hg
   have ab := entryAbiCtx_cutCtxOf hd E p t O.ver O.fits
-    ((congrArg (·.cArgs) L.arch).trans (cArgs_archOf .LinuxX86_64))
+    ((congrArg (·.cArgs) L.arch).trans (cArgs_archOf .LinuxX86_64)) O.raw
   have ty : BeamcProofs.SsaSym.WfTyped (sigsOf p) (cutCtxOf E p t g (D g)).f := wf _ _ (row_of A hp hg)
   -- the entry block's parameters are the function's
   have len : (entryOf (D g).lf.ssa).length = (cutCtxOf E p t g (D g)).f.param_types.val.length := by

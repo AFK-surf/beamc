@@ -131,7 +131,7 @@ theorem x86_step_straight_walk {prog : mach.PhysMachProgram} {out : encode.Compi
 /-- `x86_straight_len` is `check_bytes` on its walk with the statistics bumped. -/
 theorem straight_len_bytes {prog out prims w fi s pc e len w2}
     (h : encode.verify.x86_straight_len prog out prims w fi s pc false e = ok (.Ok len, w2)) :
-    ∃ w0 : encode.verify.Walk, w0.cov = w.cov ∧
+    ∃ w0 : encode.verify.Walk, (w0.cov = w.cov ∧ wfix w0 = wfix w) ∧
       encode.verify.check_bytes prog out prims w0 fi pc e = ok (.Ok len, w2) := by
   unfold encode.verify.x86_straight_len at h
   simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -141,20 +141,20 @@ theorem straight_len_bytes {prog out prims w fi s pc e len w2}
   obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨_, imb⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
   first
-    | (refine ⟨_, ?_, h⟩; rfl)
+    | (refine ⟨_, ⟨?_, ?_⟩, h⟩ <;> rfl)
     | (obtain ⟨a, _, h⟩ := (bind_eq_ok _ _ _).mp h
-       refine ⟨_, ?_, h⟩; rfl)
+       refine ⟨_, ⟨?_, ?_⟩, h⟩ <;> rfl)
 
-/-! ## `beamc_xret` along the walk -/
+/-! ## `beamc_xret` and the primitive table along the walk -/
 
-/-- Along a run, the walk keeps its `beamc_xret` offset. -/
+/-- Along a run, the walk keeps its `beamc_xret` offset and the primitive table's place. -/
 theorem RunX86.xr {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {prims : encode.prim_table.PrimTable} {pre : Slice encode.verify.PreparedFunc}
     {steps : Slice (alloc.vec.Vec encode.verify.Step)} {fi : Std.Usize}
     {W : Nat → encode.verify.Walk} {C : Nat → encode.verify.Cursor}
     (hr : RunX86 prog out prims pre steps fi W C)
     {v : alloc.vec.Vec encode.verify.Step} (hv : steps.val[fi.val]? = some v)
-    {j j' : Nat} (hjj : j ≤ j') (hj' : j' ≤ v.val.length) : (W j').xret = (W j).xret := by
+    {j j' : Nat} (hjj : j ≤ j') (hj' : j' ≤ v.val.length) : wfix (W j') = wfix (W j) := by
   obtain ⟨f, v', pf, cf, O, lb, hf, hv', hpf, -, hs, -, -, -⟩ := hr
   rw [hv, Option.some.injEq] at hv'
   subst hv'
@@ -169,7 +169,7 @@ theorem RunX86.xr {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     exact kx_x86_step (hs.hseq m _ _ (Nat.zero_le _) (List.getElem?_eq_getElem hm)
       (List.getElem?_eq_getElem hmp))
 
-/-- From the first walk to the last function's final walk, `beamc_xret` stays. -/
+/-- From the first walk to the last function's final walk, `beamc_xret` and the primitive table's place stay. -/
 theorem chain_xr {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {wit : encode.EncodeWitness} {pre : Slice encode.verify.PreparedFunc}
     {Ws : Nat → Nat → encode.verify.Walk} {Cs : Nat → Nat → encode.verify.Cursor}
@@ -178,9 +178,9 @@ theorem chain_xr {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     (hchain : ∀ i, i + 1 < prog.functions.val.length →
       Ws (i + 1) 0 = Ws i (stepsLen wit.steps.val i)) :
     ∀ d (i : Nat), i + d + 1 = prog.functions.val.length →
-      (Ws (i + d) (stepsLen wit.steps.val (i + d))).xret = (Ws i 0).xret := by
+      wfix (Ws (i + d) (stepsLen wit.steps.val (i + d))) = wfix (Ws i 0) := by
   have hrun : ∀ i, i < prog.functions.val.length →
-      (Ws i (stepsLen wit.steps.val i)).xret = (Ws i 0).xret := by
+      wfix (Ws i (stepsLen wit.steps.val i)) = wfix (Ws i 0) := by
     intro i hi
     obtain ⟨fi, rfl⟩ := fn_usize hi
     obtain ⟨_, v, _, _, _, _, _, hv, _⟩ := hruns fi hi
@@ -262,11 +262,10 @@ theorem layout_code_ctx {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   refine ⟨all, Ws, Cs, wEnd, w1, val.w, mx, r, xr, hprep, hruns, hsa, hn0, hEnd hn0, hent, hcov,
     hxr, fun v hv => ?_, fun p hp => noReloc_of_code hrc hp,
     fun p hp => noReloc_of_code hrc (hxk.2 _ (by rw [hcov]; exact hp)), fun i j hi hj => ?_⟩
-  · rw [hxw, kx_check_x86_entries hent, hEnd hn0]
-    have := chain_xr hruns hchain (prog.functions.val.length - 1) 0 (by omega)
-    rw [show 0 + (prog.functions.val.length - 1) = prog.functions.val.length - 1 by omega] at this
-    rw [this]
-    exact (hW0l hn0).2 v hv
+  · have hc := chain_xr hruns hchain (prog.functions.val.length - 1) 0 (by omega)
+    rw [show 0 + (prog.functions.val.length - 1) = prog.functions.val.length - 1 by omega,
+      ← hEnd hn0] at hc
+    exact congrArg (·.1) (hxw.trans ((kx_check_x86_entries hent).trans (hc.trans ((hW0l hn0).2 v hv))))
   have hc1 := chain_ck hruns hchain (prog.functions.val.length - 1 - i) i (by omega) j hj
   have hc0 := chain_ck hruns hchain (prog.functions.val.length - 1) 0 (by omega) 0 (Nat.zero_le _)
   rw [show i + (prog.functions.val.length - 1 - i) = prog.functions.val.length - 1 by omega,
@@ -345,7 +344,7 @@ theorem layout_code_noreloc {prog : mach.PhysMachProgram} {out : encode.Compiled
     exact (hs.stub_at hst0' (Nat.zero_le _) (by simp [alloc.vec.Vec.deref]; omega)).1
   obtain ⟨len, w2, hsl, hw', -⟩ :=
     x86_step_straight_walk hf (hw.out_none _ _ _ _ hv' hst0) hstub hstep
-  obtain ⟨w0, hw0, hcb⟩ := straight_len_bytes hsl
+  obtain ⟨w0, ⟨hw0, -⟩, hcb⟩ := straight_len_bytes hsl
   have hsl' : stepsLen wit.steps.val fi.val = v.val.length := by simp [stepsLen, hv']
   have hl0 := (hck fi.val k hfl (by rw [hsl']; omega)).2
   have hmark := check_bytes_marks (by rw [hw0]; exact hl0) hbl hcb q hq hqf
@@ -422,7 +421,7 @@ theorem layout_code_noreloc_fields {prog : mach.PhysMachProgram} {out : encode.C
     exact (hs.stub_at hst0' (Nat.zero_le _) (by simp [alloc.vec.Vec.deref]; omega)).1
   obtain ⟨len, w2, hsl, hw', -⟩ :=
     x86_step_straight_walk hf (hw.out_none _ _ _ _ hv' hst0) hstub hstep
-  obtain ⟨w0, hw0, hcb⟩ := straight_len_bytes hsl
+  obtain ⟨w0, ⟨hw0, -⟩, hcb⟩ := straight_len_bytes hsl
   have hsl' : stepsLen wit.steps.val fi.val = v.val.length := by simp [stepsLen, hv']
   have hl0 := (hck fi.val k hfl (by rw [hsl']; omega)).2
   have hmark := VerifyCodeKeep.check_bytes_marks_code (by rw [hw0]; exact hl0) hbl hcb q hq hqf

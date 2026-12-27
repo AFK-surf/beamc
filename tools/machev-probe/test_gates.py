@@ -30,8 +30,8 @@ def main():
     bad = ["%s: gate %s" % (c, check.is_gate(c)) for c, want in CASES if check.is_gate(c) != want]
     cited = {c for v in hv_probe.VERDICTS.values() if v[1].startswith("probe:") for c in v[1][6:].split(",") if re.fullmatch(r"[A-Z]\d+", c)}
     bad += ["%s is cited and no gate" % c for c in sorted(cited - check.GATED)]
-    src = open(os.path.join(here, "check.py")).read()
-    # every gated clause fails under its own name somewhere in check.py
+    src = "".join(open(os.path.join(here, f)).read() for f in ("check.py", "excprim.py"))
+    # every gated clause fails under its own name somewhere in check.py or excprim.py
     bad += ["%s: check.py has no such clause" % c for c in sorted(cited) if not re.search(r'"%s [^"]' % c, src)]
     bad += ["%s is cited, and nothing notices a run that never compares it" % c for c in sorted(cited - check.OBSERVED.keys() - check.SELF)]
     # a clause that compared nothing, or left a call undecided, is named

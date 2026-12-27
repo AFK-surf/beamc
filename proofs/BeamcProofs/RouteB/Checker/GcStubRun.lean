@@ -764,14 +764,15 @@ theorem callers_inside (r : RunStat R) {g k i k' pos pl : Nat} {cond : beamc_cor
     {sb : mach_verify.segprod.Stub} (A : AtBranch P R.T.st g k i k' pos cond l sb) (hin : InLen R.T.len k')
     (stays : AheadStay.StubStays R k) (at' : R.T.st (i + 1) = movePc (R.T.st k) pl) :
     ∀ n, i + 1 + n ≤ k' → AheadStay.KeepsCallers P abiReal (R.T.st k) (R.T.st (i + 1 + n))
-  | 0, _ => fun c _ h => by
-    show CalleeRun.Kept P.arch abiReal P.prog c (R.T.st (i + 1))
+  | 0, _ => by
+    show AheadStay.KeepsCallers P abiReal (R.T.st k) (R.T.st (i + 1))
     rw [at']
-    exact AheadStay.kept_move h
-  | n + 1, h => fun c sc hk =>
-    r.keep (i + 1 + n) (hin.le (by omega))
-      (stays i sb A.ge ⟨_, A.moved⟩ (i + 1 + n) ⟨by omega, A.stub, fun m a b => A.first m a (by omega)⟩
-        (hin.le (by omega))) c sc (callers_inside r A hin stays at' n (by omega) c sc hk)
+    exact ⟨fun _ _ h => AheadStay.kept_move h, fun _ h => h⟩
+  | n + 1, h =>
+    (callers_inside r A hin stays at' n (by omega)).trans
+      (r.keep (i + 1 + n) (hin.le (by omega))
+        (stays i sb A.ge ⟨_, A.moved⟩ (i + 1 + n) ⟨by omega, A.stub, fun m a b => A.first m a (by omega)⟩
+          (hin.le (by omega))))
 
 variable (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun)
   (G : MoveStat P g) (H : StubStat P g) (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val)
@@ -866,7 +867,7 @@ theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core
         refine r.slots (i + 1 + j) (hin.le (by omega))
           (stays i sb A.ge ⟨_, A.moved⟩ (i + 1 + j) ⟨by omega, A.stub, fun m a b => A.first m a (by omega)⟩
             (hin.le (by omega))) (fun cal hcal => ?_) kt.call site
-          (callers_inside r A hin stays at' j (by omega) _ site top)
+          ((callers_inside r A hin stays at' j (by omega)).own _ site top)
         exfalso
         obtain ⟨fj, fr, op, hop, hpo⟩ := Ps.quiet j (by omega)
         have fj : (R.T.st (i + 1 + j)).func = g :=
@@ -884,7 +885,7 @@ theorem entry_stub {dep : Nat → Nat → Bool} {fl : Nat → Nat → beamc_core
       exact viewLe_refl _
     have e1 := entry_row_at S x86 cs (here (i + 1 + K) (by omega) (by omega)) hcal next sat
       (fun r hr => ((hom r hr).1.trans (homes r hr))) (fun h => by rw [col] at h; cases h)
-      (fun kt hkt => ⟨(top_of_stack stack kt hkt).1, callers_inside r A hin stays at' K (by omega) _
+      (fun kt hkt => ⟨(top_of_stack stack kt hkt).1, (callers_inside r A hin stays at' K (by omega)).own _
         (top_of_stack stack kt hkt).1 (top_of_stack stack kt hkt).2⟩) e0
     refine entryCsr_congr (fun r hr => (hom r hr).2) S.ret.fc ?_
       (fun _ _ => .of_mem ((congrArg (fun s => s.m.mem) T.last).symm.trans Ps.postMem)) e1

@@ -1159,6 +1159,7 @@ FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun", "rt.ApplyMfa"}
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nc_rows import NC_EXTRA  # noqa: E402
 from termfp import KINDS  # noqa: E402
+import excprim  # noqa: E402  (C37)
 
 def sym_module(sym):
     """The module of an x-entry's symbol (`beamx__<mod>__<fun>__<arity>[__f<id>]`, each name
@@ -1223,7 +1224,10 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, 
         return
     a = aw >> 4
     if atoms is None or m >= len(atoms) or f >= len(atoms):
-        stats[(c, "fun-undecided")] += 1
+        # a name outside the linked table is no export's: `undef`. On another answer it is not decided (only a certified
+        # image ends at a builtin so named)
+        undef = tag == "c26" and atoms is not None and fo["rax"] == 0 and exc_error is not None and fo["excClass"] == exc_error and atom_is(fo["excReason"], "undef")
+        stats[(c, tag + "-unlinked-undef" if undef else "fun-undecided")] += 1
         return
     mn, fn = atoms[m], atoms[f]
     raised = exc_error is not None and fo["excClass"] == exc_error
@@ -1296,7 +1300,7 @@ def export_check(c, fi, fo, fun, arity, stats, fail, atoms, atom_is, exc_error, 
     # the export's x-entry (`encode/mod.rs` `xentry_symbol`, `beamx__<mod>__<fun>__<arity>`, names
     # `mangle_into`-escaped) or, for a function gdb names by its dotted alias, `beamx.<mod>.<fun>`
     # (gdb shows the dotted alias with each name `mangle_into`-escaped, `beamx.init.get_5fargument`)
-    if not is_xentry(rs, mn, fn, a):
+    if not (is_xentry(rs, mn, fn, a) or unnamed_entry(rs, (m, f, a), exports)):
         fail(label + " export entry", "%s:%s/%d returned %s" % (mn, fn, a, rs or hex(fo["rax"])))
     entry_addr_check(c, tag, label, (m, f, a), fo["rax"], exports, stats, fail)
     if any(v is None for v in fi["x"][:a] + fo["x"][:a]):
@@ -1320,6 +1324,12 @@ def entry_addr_check(c, tag, label, key, rax, exports, stats, fail):
     stats[(c, tag + "-export-addr")] += 1
     if rax != want:
         fail(label + " export entry address", "returned %#x, the image's export row has %#x" % (rax, want))
+
+def unnamed_entry(rs, key, exports):
+    """Is the word returned at no symbol (gdb's answer), as all compiled code of a certified image is, with
+    an address in the image's row for `key` to compare it with? Then `entry_addr_check` alone decides it.
+    Any other image keeps its symbols: there such a word is no x-entry."""
+    return "--certified-image" in sys.argv and rs.startswith("No symbol matches ") and exports is not None and exports.get(key) is not None
 
 def mangle(name):
     """`encode/mod.rs` `mangle_into`: alphanumerics kept, every other byte `_%02x`."""
@@ -1448,7 +1458,7 @@ def c26_packed_check(e, key, rax, cls, reason, stats, fail, atoms, exc_error, ex
             # `exportOf = some entry`: the export's own x-entry. Its arguments are C25's, past x15 only
             stats[(c, "c26-packed-export-entry")] += 1
             stats[(c, "c26-packed-export-args-undecided")] += n <= 16
-            if not is_xentry(rs, atoms[m], atoms[f], n):
+            if not (is_xentry(rs, atoms[m], atoms[f], n) or unnamed_entry(rs, (m, f, n), exports)):
                 fail("C26 applyMfaPacked export entry", "%s returned %s" % (mfa, rs or hex(rax)))
             entry_addr_check(c, "c26-packed", "C26 applyMfaPacked", (m, f, n), rax, exports, stats, fail)
         return
@@ -2108,7 +2118,7 @@ def c24_check(callee, pre, post, stats, fail):
 # The clauses a `probe:` verdict of hv_probe.py cites, and B1 and C34: a failure of one is red in
 # report mode too (`hv_probe.py --check` refuses a verdict that cites another clause). A class marked v2 is a change its row
 # allows and the probe does not follow (C5: an x register of a collecting row), never red.
-GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 C35 C36 F1".split())
+GATED = frozenset("A1 B1 C2 C4 C5 C6 C9 C11 C16 C17 C20 C22 C23 C24 C25 C26 C27 C28 C29 C30 C31 C33 C34 C35 C36 C37 F1".split())
 
 # What a clause of GATED counts when it compared a call, and when it could not: on a run that is there to
 # measure it (sfrows, `--entity-rows`) the first must not be 0 and the second must be. The others a verdict
@@ -2128,6 +2138,7 @@ OBSERVED = {
     "C27": (("c27",), ("c27-undecided",)),
     "C28": (("c28", "c28-pterm", "c28-pterm-retired", "c28-mso-pterm"), ("c28-undecided",)),
     "C35": (("c35",), ("c35-undecided",)),
+    "C37": (("c37-get", "c37-reraise", "c37-collected", "c37-trace-heapbin", "c37-trace-refcbin", "c37-trace-cons", "c37-trace-frame"), ("c37-undecided",)),
     "C36": (("c36", *("c36-moved:" + k for k in procroots.LISTS)), ("c36-undecided",)),
 }
 
@@ -2384,6 +2395,7 @@ def main():
                     for k in d["kinds"]:
                         if not fr_allows(k[0], k[1], d["kinds"]):
                             t["args"]["x%d:%s" % (j, k[0])] += 1
+    prim_marks = set()
     for e in evs:
         if e["callee"] not in R:
             # a probed runtime call outside rows.json's `rows`: the clauses below; the frame rule for `others`
@@ -2436,6 +2448,9 @@ def main():
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
                 repr_note(e, fr_allows if fr is not None else None, stats, fails, reprk)
+            if e["callee"] == "rt.Prim":
+                excprim.check(e, atoms, fr_allows if fr is not None else None, prim_marks, stats,
+                              lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] == "rt.Send" and fr is not None:
                 send_args_check(e, fr_allows, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"):
@@ -2749,6 +2764,10 @@ def main():
         ks = sorted(k for (cc, k) in stats if cc == c and (k.startswith(pre) or k.startswith("fun-") or k.startswith("funidx-")))
         if ks:
             print("- %s %s: %s" % (pre.upper(), c, ", ".join("%s %d" % (k, stats[(c, k)]) for k in ks)))
+    ks = sorted(k for (cc, k) in stats if cc == "rt.Prim" and k.startswith("c37"))
+    if ks:
+        print("- C37 rt.Prim (GetException, ReRaise): %s; failures %d" % (", ".join("%s %d" % (k, stats[("rt.Prim", k)]) for k in ks),
+              sum(len(v) for k, v in fails.items() if k[1].startswith("C37"))))
     b1 = lambda k: stats[("rt.RecvWait", k)]
     print("- B1 RecvWait (RT-BLOCKING-THUNK): calls returned %d (checked %d, undecided %d), polls %d, polls whose fetches were counted %d (undecided %d), blocked calls %d, blocked polls %d, CSR roots relocated during the wait %d, ended in the call %d, failures %d" %
           (b1("events") - noret["rt.RecvWait"], b1("b1-checked"), b1("b1-undecided"), b1("b1-polls"), b1("b1-fetch-polls"), b1("b1-fetch-undecided"), b1("b1-blocked-calls"), b1("b1-blocked-polls"), b1("b1-csr-relocated"),
@@ -2786,14 +2805,14 @@ def main():
           "a listed export answered undef %d; builtin outside ADMITTED %d), past xMax %d, undecided %d; "
           "rt.ApplyMfa calls %d: badarg %d, undef past xMax %d, admitted builtin %d (raised %d), export entry %d, exportOf = none undef %d "
           "(undecided %d, listed export undef %d), erlang:apply unwrapped (not covered) %d, builtin outside ADMITTED (not covered) %d, "
-          "undecided %d" %
+          "undecided %d, undef by an atom outside the linked table %d" %
           ("" if exports is not None else " [no export table: exportOf = none undecided]",
            cs("c26-packed-none-undef"), cs("c26-packed-none-undecided"), cs("c26-packed-listed-undef"),
            cs("c26-packed-nonadmitted-builtin-row-not-covered"), cs("c26-packed-undef-xmax"), cs("c26-undecided"),
            cs("c26-checked"), cs("c26-badarg"), cs("c26-undef-xmax"), cs("c26-export-builtin"), cs("c26-export-builtin-raised"),
            cs("c26-export-entry"), cs("c26-none-undef"), cs("c26-none-undecided"), cs("c26-export-listed-undef"),
            cs("c26-export-apply-row-not-covered"), cs("c26-export-nonadmitted-builtin-row-not-covered"),
-           stats[("rt.ApplyMfa", "fun-undecided")]))
+           stats[("rt.ApplyMfa", "fun-undecided")], cs("c26-unlinked-undef")))
     print("- C17 / C26 entry returned against the image's own export row: ApplyFun %d, ApplyMfa %d, packed %d; undecided %d" % (
         cs("c17-export-addr"), cs("c26-export-addr"), cs("c26-packed-export-addr"),
         cs("c17-export-addr-undecided") + cs("c26-export-addr-undecided") + cs("c26-packed-export-addr-undecided")))

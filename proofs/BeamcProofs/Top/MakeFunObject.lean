@@ -255,6 +255,7 @@ theorem progOfImage_mk (W : Type) : ProgOfImage Arch.x86 objMk litsMk bootRetBV 
     obtain ⟨e, l, he, -⟩ := row_of hsp
     rw [he] at hnone
     cases hnone
+  safepoint _ _ h := machStackRoots_safepoint rfl h
   atomName _ := rfl
   atomCount := Nat.le_refl _
   bifFirst := rfl
@@ -268,6 +269,7 @@ theorem progOfImage_mk (W : Type) : ProgOfImage Arch.x86 objMk litsMk bootRetBV 
     exact this
   modAtom _ := rfl
   funIndexAt _ := rfl
+  primOf _ := rfl
   bifOfKey := rfl
   xret := rfl
 

@@ -149,9 +149,9 @@ theorem stub_staysAt (htbl : P.tbl = MachEv.abiTable P.arch thunkOf unpack expor
   · exact .inl k
   · refine .inr ⟨c, hc, ?_⟩
     rcases q with rfl | rfl | rfl
-    · exact .inl rfl
-    · exact .inr (.inl rfl)
-    · exact .inr (.inr (.inr (.inl rfl)))
+    · exact ⟨.inl rfl, nofun⟩
+    · exact ⟨.inr (.inl rfl), nofun⟩
+    · exact ⟨.inr (.inr (.inr (.inl rfl))), nofun⟩
 
 /-- **`AheadStay.StubStays` at a macro step's start**, from `StubRoom` there: no step to the stub's `Jcc` moves a
 register or the memory. -/
