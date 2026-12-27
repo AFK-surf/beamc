@@ -78,7 +78,7 @@ open BeamcProofs.Sim.MachEv (Arch ArgsRepr ExcOf ctxWord heapView xWord xWord_lt
 open BeamcProofs.Ssa (deref_val)
 open BeamcProofs.SsaSym (Sigs)
 open BeamcProofs.SsaSym.Ext (ResVia Quiet AtBarrier ProcKeep)
-open BeamcProofs.SsaSym.W (Reads)
+open BeamcProofs.SsaSym.W (Reads WArena)
 open BeamcProofs.Top (InLen)
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -228,13 +228,14 @@ theorem apply_raised_from {X : CutCtx World} {σ : State World} {σt : MachEv.St
 /-! ## The source still at its row -/
 
 /-- **`CallBack` at a `LeftTerm`**, where the source waits: how it leaves the function is known (`leaves`). -/
-theorem callBack_left {X : CutCtx World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {hv' : HeapView} {R' : Reads}
-    {st2 : certcheck_mach.MState} {res : List Std.U32} {σ1 : State World} (hb : X.f.blocks.val[b]? = some sb)
+theorem callBack_left {X : CutCtx World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock} {A : WArena} {hv' : HeapView}
+    {R' : Reads} {st2 : certcheck_mach.MState} {res : List Std.U32} {σ1 : State World}
+    (hb : X.f.blocks.val[b]? = some sb)
     (pc : σ1.frame.point.pc = blockPc X.f X.base b + sb.instrs.val.length)
     (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ1)
     (leaves : SrcLeaves X σ1 fun v =>
       ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v) :
-    CallBack X hv' R' st2 res σ1 σ1 := by
+    CallBack X A hv' R' st2 res σ1 σ1 := by
   refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' k' sb' ins hb' hins pc' => ?_,
     fun b' sb' _ _ pc' => ⟨safe, pc', leaves⟩⟩
   all_goals
@@ -248,7 +249,7 @@ theorem free_apply {X : CutCtx World} {σ : State World} {b : Nat} {sb : BeamcCo
     {m fn : BeamcCore.Opt.ssa.ValId} {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {vm vf : FullVal} {vs : List FullVal}
     (row : ApplyRow X σ b sb m fn us vm vf vs) (md : σ.currentModule = X.m)
     (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σ) : σ.frame.caught = none := by
-  obtain ⟨r, q, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.term_at row.rows row.hb
+  obtain ⟨r, q, h1, h2⟩ := BeamcProofs.CertCheck.CaughtPos.term_at row.code row.hb
   have at_ : (X.code.blocks σ.currentModule)[σ.frame.point.pc]? = some r := by rw [md, row.pc]; exact h1
   obtain rfl : r = .control (.callApply (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry m)
       (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand X.entry fn)

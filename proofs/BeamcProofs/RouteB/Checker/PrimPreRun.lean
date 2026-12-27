@@ -71,8 +71,8 @@ theorem prim_here {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {s
   have F := S.facts g hg
   have SF := S.fn g hg
   obtain ⟨_, _, _, -, -, -, -, -, -, tp⟩ := id hb
-  obtain ⟨hs, c, I, hc, hcop, hp, hseen, -, -⟩ :=
-    current_rt (sym := .Prim) (k := k0) tp (by nofun) (by rw [F.prog]; exact hop)
+  obtain ⟨hs, c, I, hc, hcop, hp, -, hseen, -, -⟩ :=
+    current_rt (sym := .Prim) (k := k0) tp (by rw [F.prog]; exact hop)
   have hlt := I.lt hc
   have cap := I.cap
   have ha := List.getElem?_eq_getElem hlt
