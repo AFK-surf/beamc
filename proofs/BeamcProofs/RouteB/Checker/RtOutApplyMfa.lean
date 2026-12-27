@@ -193,6 +193,7 @@ theorem callBack_left {X : CutCtx World} {b : Nat} {sb : BeamcCore.Opt.ssa.SsaBl
       ∀ r, res = [r] → ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v) :
     CallBack X A hv' R' st2 res σ1 σ1 := by
   refine ⟨fun b' k' sb' ins key hb' hins _ pc' => ?_, fun b' k' sb' ins hb' hins pc' => ?_,
+    fun b' k' sb' _ _ _ hb' hins pc' => ?_,
     fun b' sb' _ _ pc' => ⟨safe, pc', leaves⟩⟩
   all_goals
     exfalso
