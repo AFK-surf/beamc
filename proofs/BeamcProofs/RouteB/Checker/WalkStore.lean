@@ -224,7 +224,7 @@ theorem store_of_zone {prog : Prog} {dep : Nat → Nat → Bool} {s : MachEv.Sta
     obtain ⟨-, l, u⟩ := ha a w hz
     exact ⟨le_trans h1 l, u⟩
   refine ⟨BeamcProofs.CertCheck.StoreKeep.wordKeeps_of_storeZone (fun a w hz => (zi.stack_in hz).2)
-    alloc ctx sep os bs h, ?_, fun i hi j hj he => ?_⟩
+    alloc ctx sep os bs h, ?_, fun i hi j hj he => ?_, fun f hf i hi j hj he => ?_⟩
   · rw [← link]
     exact BeamcProofs.CertCheck.StoreKeep.low_of_storeZone alloc ctx sep (by rw [link]; exact low)
       big h
@@ -253,6 +253,24 @@ theorem store_of_zone {prog : Prog} {dep : Nat → Nat → Bool} {s : MachEv.Sta
           (ctxWord abiReal s .heapLimit).toNat ≤ (s.proc.ctxAddr + 16#64).toNat :=
         (sep.2.2.1 .stackLimit trivial).2.1
       rw [byte (by omega)] at eb
+      omega
+  · obtain ⟨eb, o⟩ := BeamcProofs.RouteB.Checker.ExcField.exc_bytes sep.ctxApart hf j hj
+    have ht := s.stackTop.isLt
+    have hl := (ctxWord abiReal s .heapLimit).isLt
+    have y := (sep.2.2.1 f hf.off.1).2.1
+    have byte : a.toNat + 8 ≤ 2 ^ 64 → (a + BitVec.ofNat 64 i).toNat = a.toNat + i := by
+      intro w
+      rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) (by omega),
+        Nat.mod_eq_of_lt (by omega)]
+    rcases h with ⟨h, -⟩ | ⟨k, hk, e⟩ | h
+    · obtain ⟨-, l, u⟩ := zi.stack_in h
+      rw [← he, byte (by omega)] at o
+      omega
+    · have e' : a = s.proc.ctxAddr + BitVec.ofNat 64 (0x68 + 8 * k) := by rw [e, ctx]; rfl
+      rw [e'] at he
+      exact BeamcProofs.RouteB.Checker.ExcField.exc_ne_xReg sep.ctxApart hf hk hi hj he
+    · obtain ⟨l, u⟩ := alloc _ _ h
+      rw [← he, byte (by omega)] at eb
       omega
 
 end BeamcProofs.RouteB.Checker.WalkStore

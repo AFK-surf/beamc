@@ -65,18 +65,23 @@ maps against beamrt's own two functions.
 module atom `m` and FunT index `index` with `arity` arguments and `n` captures: its x-entry in this
 image, `none` when the image has no such lambda. This one is not left open: `LoadsImage.lambdas` fixes it
 to the object's own local fun table (`Image.lambdaCode`). That only names the table; that a descriptor in
-memory agrees with it is part of `FullRepr.closure`, trusted where a runtime row gives one (`META-RT`). -/
+memory agrees with it is part of `FullRepr.closure`, trusted where a runtime row gives one (`META-RT`).
+
+`rawMark` is the atom that starts beamrt's raw stack trace tuple (`$beamrt_raw_stacktrace`, `prim.rs`
+`raw_stacktrace`), the one `GetException` writes and `ReRaise` recognises (`MachEv.RawTrace`). beamrt interns it
+at run time, so the program's atom table need not have it: left open here, like `keyLt`. -/
 structure ConstArea where
   words : Mem
   keyLt : FullVal → FullVal → Prop
   keyHash : FullVal → UInt64
   lambda : Nat → Nat → Nat → Nat → Option UInt64
+  rawMark : Nat
 
 instance : CoeFun ConstArea fun _ => Nat → Option UInt64 := ⟨ConstArea.words⟩
 
 /-- No constant data: no word, no two keys in order and no lambda (for witnesses that hold no map
 and no local closure). -/
-def ConstArea.empty : ConstArea := ⟨fun _ => none, fun _ _ => False, fun _ => 0, fun _ _ _ _ => none⟩
+def ConstArea.empty : ConstArea := ⟨fun _ => none, fun _ _ => False, fun _ => 0, fun _ _ _ _ => none, 0⟩
 
 /-- What a representation may read: the stable words, the off-heap binary payloads (by
 binary address, the bytes up to the published length), and the program's constant data. -/

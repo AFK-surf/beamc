@@ -167,6 +167,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
   obtain ⟨_, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hseg
   pb h as st0 with hst0
   pb h as vub with hvub
+  pb h as vraw with hvraw
   pb h as ⟨homes, ar1⟩ with hhomes
   pb h as ⟨alive0, ar1a⟩ with hal0
   pb h as ⟨ar2, work1, v5, v6, v7, v8, v9, mc, v10, st1, code⟩ with h1
@@ -216,7 +217,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
   have hstart : StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 work1 ar40
       { st2 with epoch_regs := v11 } v13 v15 l1 :=
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3', vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
-      ⟨alive0, ar1a, hal0, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
+      ⟨alive0, ar1a, hal0, vraw, hvraw, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
   have halive : AliveRun X.f X.cert X.abi ci.val ar0 al' := ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩
   obtain ⟨n, stp, e, rfl, hw⟩ := path_loop1_walk hloop'
   have hte : TgtEndAt X pi ci ar0 w0 e ar5' st3' :=
@@ -294,7 +295,7 @@ theorem src_walk_end {X : CutCtx World} {pi ci : Std.Usize}
                   BeamcCore.Opt.certfmt.ContractExt) X.cert.contracts i16
                 certcheck_mach.path_check.path_loop5 ar8 X.f.id X.f.mod_atom X.f.fun_atom X.f.arity X.f.conv
                   X.f.param_types X.f.ret_types X.f.blocks X.f.val_types work3 stH3.regs stH3.flags stH3.mem
-                  stH3.epoch stH3.epoch_regs stH3.stack_lo stH3.stack_hi stH3.terms stH3.unboxed stH3.tags stH3.sizes
+                  stH3.epoch stH3.epoch_regs stH3.stack_lo stH3.stack_hi stH3.terms stH3.unboxed stH3.raw stH3.tags stH3.sizes
                   stH3.heap_reg stH3.heap0 stH3.room stH3.csr_homes stH3.mem_facts stH3.moved stH3.past
                   v16 ps1.readable ps1.lits
                   ps1.lit_at ps1.lits_ep ps1.bars ps1.next_bar ps1.next_pair ps1.next_dec ps1.step ps1.epoch

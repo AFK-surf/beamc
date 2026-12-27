@@ -275,32 +275,6 @@ def CallOp (op : beamc_core.mach.MachOp) : Prop :=
   (∃ sym k, op = .CallRt sym k ∧ (sym = .Send ∨ BeamcProofs.RouteB.E2.RowSym sym)) ∨
     ∃ f n, op = .CallFunc f n ∧ mach_verify.segprod.THUNK_APPLY_MFA_PACKED ≠ ok f
 
-theorem prim_query_barrier {ar ar' : XA} {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim}
-    {key : alloc.vec.Vec U64} {n : U32} {o : mach_verify.segprod.Op}
-    (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok (.Ok o, ar')) :
-    ∃ op imm args roots ws, o = .Step (.Barrier op imm args roots) ws := by
-  unfold mach_verify.segprod.prim_query_call at h
-  split at h
-  · have e := Result.ok_injective h
-    simp at e
-  obtain ⟨⟨r, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
-  rcases BeamcProofs.RouteB.E2.branch_cases hcf with ⟨v, -, rfl⟩ | ⟨e, -, rfl⟩
-  · dsimp only at h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ws, ar2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨⟨roots, ar3⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := congrArg Prod.fst (Result.ok_injective h)
-    exact ⟨_, _, _, _, _, (core.result.Result.Ok.inj e).symm⟩
-  · dsimp only at h
-    obtain ⟨r1, hr, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨c', rfl⟩ := BeamcProofs.RouteB.E2.residual_err hr
-    have e := Result.ok_injective h
-    simp at e
-
 /-- **Such a call hands its barrier back**, and pushed nothing itself. -/
 theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sigs W.atoms} (hc : W.C ci j = some c)
     (ne : NoErr (W.C ci)) (ops : CallOp c.op) :
@@ -338,9 +312,10 @@ theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sig
     · obtain ⟨_, _, _, _, _, _, _, _, h⟩ :=
         BeamcProofs.RouteB.E2.rt_row_call_ok (BeamcProofs.RouteB.E2.one_op_callRt_row hs e).1
       rcases h with ⟨_, _, _, _, _, ⟨_, hp, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ho⟩ |
-        ⟨_, hp, _, _, _, _, _, _, _, hq⟩⟩ | ⟨_, hp, ha⟩
+        ⟨_, hp, _, _, _, _, _, _, hr, hq⟩⟩ | ⟨_, hp, ha⟩
       · exact ⟨hp, _, _, _, _, _, ho⟩
-      · exact ⟨hp, prim_query_barrier hq⟩
+      · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hr hq
+        exact ⟨hp, _, _, _, _, _, ho⟩
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
           BeamcProofs.RouteB.E2.arith_call_ok ha
         exact ⟨hp, _, _, _, _, _, ho⟩

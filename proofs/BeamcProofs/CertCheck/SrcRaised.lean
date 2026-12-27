@@ -514,7 +514,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       wf1.1 at1.safe (by
         intro dst ma fa ys _ _ _ _ _ _ he _ _
         cases he
-        exact ⟨vs, exc, pr, trc, hrd, hcb, hna, hbi⟩)
+        exact ⟨vs, exc, pr, trc, hrd, hcb, hna, hbi⟩) S.raw
   obtain rfl : σ' = s' := by
     rw [hres] at hres'
     injection hres'

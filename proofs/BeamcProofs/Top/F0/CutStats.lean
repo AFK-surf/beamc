@@ -52,6 +52,7 @@ open BeamcProofs.RouteB.Checker.HeapMovesRun (MoveStat)
 open BeamcProofs.RouteB.Checker.HopMachOf (SegStat)
 open BeamcProofs.RouteB.Checker.ResolverKey (Keys)
 open BeamcProofs.RouteB.Checker.RtOutMakeFun (MakeFunOk makeFunOk_of_none)
+open BeamcProofs.RouteB.Checker.RtOutPrim (PrimOk)
 open BeamcProofs.RouteB.Checker.RtOutRun (BifLink)
 open BeamcProofs.RouteB.Checker.RunGuard (CodeStatic)
 open BeamcProofs.RouteB.Checker.StubStays (RegsAre)
@@ -171,8 +172,12 @@ theorem noAddr_f0 (n : Nat) : litAddr stF0 (fun _ => none) n = none := by
 theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (lowOf stF0) none D W) (g : Nat)
     (hg : g < stF0.mach.functions.val.length) : FnOwes (envF0 runtime) (lowOf stF0) none g (D g) := by
   have row := row_of A hp_lowOf hg
+  have raw : BeamcProofs.SsaSym.Ext.RawFlow (D g).lf.ssa := by
+    rcases fn_cases row with ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ <;> rw [e] <;>
+      exact BeamcProofs.SsaSym.Ext.rawFlow_noGet (by decide +kernel)
   exact
     { ver := ver_f0 row
+      raw := raw
       fits := fits_of_accepts (A.acc g hg)
       ret := by
         show (D g).lf.ssa.ret_types.val = _
@@ -186,7 +191,7 @@ theorem owes_f0 (A : ProgData stF0.low stF0.mach certs sigs (envF0 runtime) (low
           ptr := fun n _ h => absurd ((noAddr_f0 n.val).symm.trans h) nofun }
       takes := fun n ht => absurd ht (LitLeaves.not_takesLit_of noLit_f0 (A.acc g hg).mf n)
       stat := fun Es typed lits src => CutStatics.statics_of loweredLive_eq rfl idsF0 row (ver_f0 row)
-        (CutStatics.rows_of_accepts (A.acc g hg)) typed lits src }
+        (CutStatics.rows_of_accepts (A.acc g hg)) raw typed lits src }
 
 /-- **The static facts of a CUT build's whole program**: what `StepsOwed.steps_owed`, `StubRun.runsOwe_of` and
 `CutFollowedProg.owes_of` take of the program and its runtime, with `names` the linked atom names. -/
@@ -198,9 +203,11 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
   code : ∃ dep fl, CodeStatic P.prog P.tbl dep fl
   /-- What the certified encoding admits: `owes_of`'s and `walk_of`'s premise `rt`, and no `ApplyMfa`. -/
   rt : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim
   /-- What the image says of the `MakeFun` calls. The samples have none. -/
   makeFun : MakeFunOk P abiReal
+  /-- What the image says of the `Prim` calls. The samples have none. -/
+  prims : PrimOk P
   callers : CallersStat P
   keys : Keys P unpackMfa exportOf
   bifKeys : BifKeys P
@@ -245,13 +252,14 @@ def rtAdmitted : beamc_core.mach.MachOp → Bool
     | .GrowStack => true
     | .BifCmp => true
     | .MakeFun => true
+    | .Prim => true
     | _ => false
   | _ => true
 
 /-- `Stats.rt` of a program whose ops are all admitted. -/
 theorem rt_of_all {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ ops, rtAdmitted op = true) (g pc : Nat)
     (s : beamc_core.mach.RtSym) (sp : U32) (hop : prog.opAt g pc = some (.CallRt s sp)) :
-    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun := by
+    s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨ s = .Prim := by
   have hop' : (prog.funcs[g]?).bind (·[pc]?) = some (.CallRt s sp) := hop
   obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
   have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
@@ -262,7 +270,8 @@ theorem rt_of_all {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ o
     | exact .inr (.inr (.inl rfl))
     | exact .inr (.inr (.inr (.inl rfl)))
     | exact .inr (.inr (.inr (.inr (.inl rfl))))
-    | exact .inr (.inr (.inr (.inr (.inr rfl))))
+    | exact .inr (.inr (.inr (.inr (.inr (.inl rfl)))))
+    | exact .inr (.inr (.inr (.inr (.inr (.inr rfl)))))
     | simp [rtAdmitted] at ok
 
 /-- Whether an op makes no closure. -/
@@ -281,11 +290,31 @@ theorem no_makeFun {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ 
   have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
   simp [noMakeFun] at ok
 
+/-- Whether an op calls no primitive. -/
+def noPrim : beamc_core.mach.MachOp → Bool
+  | .CallRt s _ => match s with
+    | .Prim => false
+    | _ => true
+  | _ => true
+
+/-- No `Prim` call in a program whose ops call no primitive. -/
+theorem no_prim {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ ops, noPrim op = true) (g pc : Nat)
+    (sp : U32) : prog.opAt g pc ≠ some (.CallRt .Prim sp) := by
+  intro hop
+  have hop' : (prog.funcs[g]?).bind (·[pc]?) = some (.CallRt .Prim sp) := hop
+  obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
+  have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
+  simp [noPrim] at ok
+
 theorem rt_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, rtAdmitted op = true := by
   rw [instanceOf_f0.funcs]
   decide +kernel
 
 theorem noMakeFun_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, noMakeFun op = true := by
+  rw [instanceOf_f0.funcs]
+  decide +kernel
+
+theorem noPrim_f0 : ∀ ops ∈ iF0.prog.funcs, ∀ op ∈ ops, noPrim op = true := by
   rw [instanceOf_f0.funcs]
   decide +kernel
 
@@ -312,6 +341,8 @@ theorem stats_of_data {k : Usize}
       prog := prog
       makeFun := makeFunOk_of_none (prog (runData iF0.prog).cm (runData iF0.prog).ma (runData iF0.prog).pw)
         (no_makeFun noMakeFun_f0)
+      prims := CutPrim.primOk_of_none (prog (runData iF0.prog).cm (runData iF0.prog).ma (runData iF0.prog).pw)
+        (no_prim noPrim_f0)
       code := ⟨dep, fl, code⟩
       rt := rt_of_all rt_f0
       callers := CutCallers.callersStat_of (rd := runData iF0.prog) h L A U
@@ -349,8 +380,8 @@ theorem owes_of_data {k : Usize}
   have S := stats_of_data h names same still A
   exact CutFollowedProg.owes_of (rd := runData iF0.prog) h (linked_f0 runtime) A (CutCallers.ulensOf_ok iF0.prog)
     S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
-    (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h)
-    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h <;> simp [h]) s0 σ0 b
+    (RtOutApplyMfa.applyOk_of_none fun _ _ _ h => by simpa using S.rt _ _ _ _ h) S.prims
+    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h <;> simp [h]) s0 σ0 b
     (fetchCommute_of_still still σ0.process.pid stF0.mach.atom_table.val)
 
 end

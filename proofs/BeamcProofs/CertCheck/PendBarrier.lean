@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.AliveStep
+import BeamcProofs.CertCheck.BarResPin
 import BeamcProofs.CertCheck.BarrierSorted
 import BeamcProofs.CertCheck.BifCmpWalk
 import BeamcProofs.CertCheck.CallMove
@@ -38,6 +39,7 @@ open BeamcProofs.CertCheck.HomesSp (SpTerm HomesInv)
 open BeamcProofs.CertCheck.ApplyGcSpec (BoundaryOut)
 open BeamcProofs.CertCheck.FinishBarrierRun (FinishRun)
 open BeamcProofs.CertCheck.PendPin (Pend PendFree)
+open BeamcProofs.CertCheck.BarResPin (barrierGc_cases)
 open BeamcProofs.CertCheck.ResVal (ResVal)
 open BeamcProofs.CertCheck.AliveStep (ResDisj)
 open BeamcProofs.CertCheck.PendCollect (rl_spTerm rl_csr)
@@ -90,62 +92,6 @@ theorem named_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved :
   · exact (c1 _ (.inl (.inr (.inr (.inl ⟨e, (hG e he).1, rfl⟩))))).mono g2
   · exact (c1 _ (.inl (.inr (.inr (.inr (.inr ⟨t, (hT t ht).1, rfl⟩)))))).mono g2
 
-/-- **A non-collecting barrier's `barrier_gc_step`** moves nothing, and carries only writes of the epoch
-(`noncollect_frame_carry`). -/
-theorem barrierGc_nc {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
-    {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
-    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1))
-    (nc : ∀ op imm args roots, kind = .Barrier op imm args roots →
-      certcheck_mach.barrier_collects op = ok false) :
-    (∀ e ∈ c.val, e ∈ st.mem.val) ∧ ar1 = ar ∧ st1 = st := by
-  unfold certcheck_mach.barrier_gc_step at h
-  cases kind with
-  | Barrier op imm args roots =>
-    obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    rw [nc op imm args roots rfl] at hb
-    cases Result.ok_injective hb
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    split at h
-    · obtain ⟨c1, hc1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      have e := Result.ok_injective h
-      simp only [Option.some.injEq, Prod.mk.injEq] at e
-      obtain ⟨rfl, rfl, rfl⟩ := e
-      refine ⟨fun e he => ?_, rfl, rfl⟩
-      obtain ⟨k, hk, rfl, -⟩ := BeamcProofs.CertCheck.BifCmpWalk.frameCarry_spec hc1 e he
-      exact List.getElem_mem hk
-    · have e := Result.ok_injective h
-      simp at e
-  | _ =>
-    have e := Result.ok_injective h
-    simp at e
-
-/-- **`barrier_gc_step`, accepted**: a collecting boundary, or nothing changes and only writes of the epoch are
-carried. -/
-theorem barrierGc_cases (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
-    {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
-    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1)) :
-    (∃ roots saved arB stB, BoundaryOut R (certcheck_word.Lits.mk (alloc.vec.Vec.new _)) ar st roots saved true c true
-      arB stB ar1 st1) ∨ ((∀ e ∈ c.val, e ∈ st.mem.val) ∧ ar1 = ar ∧ st1 = st) := by
-  have col : (∀ op imm args roots, kind = .Barrier op imm args roots →
-        certcheck_mach.barrier_collects op = ok true) ∨
-      ∀ op imm args roots, kind = .Barrier op imm args roots →
-        certcheck_mach.barrier_collects op = ok false := by
-    have h' := h
-    unfold certcheck_mach.barrier_gc_step at h'
-    cases kind with
-    | Barrier op imm args roots =>
-      obtain ⟨b, hb, -⟩ := (bind_eq_ok _ _ _).mp h'
-      cases b
-      · exact .inr fun _ _ _ _ e => by cases e; exact hb
-      · exact .inl fun _ _ _ _ e => by cases e; exact hb
-    | _ => exact .inl fun _ _ _ _ e => by cases e
-  rcases col with hc | hc
-  · obtain ⟨op, imm, args, roots, sv, -, -, hgb⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c h hc
-    obtain ⟨arB, stB, out⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.gcBoundary_some R hgb
-    exact .inl ⟨_, _, arB, stB, out⟩
-  · exact .inr (barrierGc_nc h hc)
-
 /-- `barrier_gc_step` grows the arena. -/
 theorem barrierGc_grows (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
     {ws : Slice SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
@@ -168,6 +114,14 @@ theorem named_barrier (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt
       fun e he => cv _ (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩)))),
       fun t ht => cv _ (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))⟩
 
+/-- The address of a `ctx` x register reaches no value node. -/
+theorem rl_ctxX {L : Nat → Prop} {ar : Arena} {x : Nat} (h : FinishBarrierRun.CtxXNode ar x) : RL L ar x := by
+  intro T g _ _ _ y hy hv
+  obtain ⟨w, hw, rfl | ⟨c, rfl⟩ | ⟨b, k, rfl⟩ | ⟨b, k, rfl⟩⟩ := (h.mono g.1).reach hy
+  all_goals
+    rw [hw] at hv
+    simp [isValueNode] at hv
+
 /-- **The state after the barrier's writes**: a written register is a result or a new `Fresh` node. -/
 theorem cov_finish {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MState} {step : U32}
     {results terms : Slice U32} {stp : opt_verify.seg.SymStep} {ws : alloc.vec.Vec SegWrite}
@@ -175,12 +129,13 @@ theorem cov_finish {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MStat
     (run : FinishRun s ar st step results terms ar' st' stp ws c arA stA st2 v st3) {L : Nat → Prop}
     (n : Named L arA stA.regs.val c.val stA.tags.val stA.terms.val)
     (res : ∀ r ∈ results.val, RL L arA r.val) (trm : ∀ t ∈ terms.val, t ∈ results.val)
+    (gA : Grows ar arA)
     (lt : ∀ r x, RegHolds st' r x → x < ar'.nodes.val.length) : Grows arA ar' ∧ Cov L ar' st' := by
-  obtain ⟨-, -, hst2, hvt, wi, ⟨v1, hv1, rfl⟩, wlen, wall, -, -⟩ := run
+  obtain ⟨-, -, hst2, hvt, wi, ⟨v1, hv1, rfl⟩, wlen, wall, -, -, -, mr⟩ := run
   obtain ⟨ie, ve, -, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
-  obtain ⟨fg, est3, -, -, -, hregs⟩ := wi
+  obtain ⟨fg, est3, -, -, hregs⟩ := wi
   have gr : Grows arA ar' := ⟨fg.1, fg.2.1⟩
-  have em : st3.mem = c := by rw [est3]
+  have em : st3.mem.val = c.val ++ FinishBarrier.memWrites ws.val := mr.mem
   have ef : st3.flags = ssa_sym.sym.NONE := by rw [est3]
   have et : st3.terms = v := by rw [est3]
   have eg : st3.tags = stA.tags := by rw [est3]
@@ -203,10 +158,15 @@ theorem cov_finish {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : MStat
   refine ⟨gr, fun x hx => ?_⟩
   rcases hx with (⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, -⟩
   · exact reg e he
-  · have he' : e ∈ c.val := by rw [← em]; exact he
-    rcases hx with rfl | rfl
-    · exact (n.mem e he').1.mono gr
-    · exact (n.mem e he').2.mono gr
+  · have he' : e ∈ c.val ++ FinishBarrier.memWrites ws.val := by rw [← em]; exact he
+    rcases List.mem_append.mp he' with he' | he'
+    · rcases hx with rfl | rfl
+      · exact (n.mem e he').1.mono gr
+      · exact (n.mem e he').2.mono gr
+    · obtain ⟨-, ha, hv⟩ := mr.vals e he'
+      rcases hx with rfl | rfl
+      · exact (rl_ctxX (FinishBarrierRun.ctxXNode_of ha)).mono (grows_trans gA gr)
+      · exact (res _ hv).mono gr
   · have he' : e ∈ stA.tags.val := by rw [← eg]; exact he
     exact (n.tag e he').mono gr
   · have he' : e ∈ st3.regs.val := by rw [← hv1]; exact he
@@ -271,7 +231,7 @@ theorem pendFree_barrier (R : Reads) {s : opt_verify.seg.Segment} {ar ar2 : Aren
   have nm := named_barrier R run.2.1 ba1 hom1 cv
   obtain ⟨gA2, cv2⟩ := cov_finish run nm
     (fun r hr => (hres r (by rwa [BeamcProofs.Ssa.deref_val] at hr)).mono g1A)
-    (fun t ht => trm t (by rwa [BeamcProofs.Ssa.deref_val] at ht)) sia.1.2.1
+    (fun t ht => trm t (by rwa [BeamcProofs.Ssa.deref_val] at ht)) g1A sia.1.2.1
   exact ⟨cv2, fun p hp =>
     ((pf.2 p (hsub p hp)).mono (grows_trans g01 (grows_trans g1A gA2))).monoL down⟩
 

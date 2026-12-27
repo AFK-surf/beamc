@@ -65,6 +65,7 @@ def st (room : I64) (x : U32) : certcheck_mach.MState where
   stack_hi := 0#i64
   terms := vec []
   unboxed := vec []
+  raw := vec []
   tags := vec []
   sizes := vec []
   heap_reg := 13#u32

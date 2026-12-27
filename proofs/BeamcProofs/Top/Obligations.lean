@@ -153,13 +153,15 @@ entries, and so is the local fun signature table (`funs`, `IMAGE-DATA`: the rows
 `LocalFunEntry`, which `Image.funIndexOf` and so `ProgOfImage.funIndexAt` read) are compared too:
 one more fact the driver is trusted with (`META-DRIVER`, #1823): it leaves those rows as
 `finish_checked` linked them, and the certified object-table check does not decode them. The
+primitive codes of `beamc_prim_table`'s rows (`prims`, PRIM-OF-IMAGE) are compared as well; the driver's entry
+glue may pack that table (`DRIVER-ENTRY-GLUE`), which keeps its rows. The
 literal data agrees as `LitAgrees` says. -/
 def DriverAgrees (obj img : Image) : Prop :=
   (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
     obj.atoms = img.atoms ∧
     ∃ extra, obj.relocs = img.relocs ++ extra ∧ (∀ r ∈ extra, img.text.length ≤ r.offset.val) ∧
       obj.funcs = img.funcs ∧ obj.xret = img.xret ∧ obj.redsSites = img.redsSites ∧ obj.funs = img.funs ∧
-      obj.localFuns = img.localFuns ∧ LitAgrees obj img
+      obj.localFuns = img.localFuns ∧ obj.prims = img.prims ∧ LitAgrees obj img
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a

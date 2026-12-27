@@ -758,10 +758,11 @@ theorem entryAbiCtx_cutCtxOf {low : BeamcCore.Mach.lower_rt.LowProgram} {target 
     (t : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable)
     (ver : BeamcProofs.Opt.Preserve.VerifiedFacts d.lf.ssa)
     (fits : BeamcProofs.Opt.FullPassSound.Gvn.instructionCount d.lf.ssa.blocks.val < 2 ^ 32)
-    (harch : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs target) :
+    (harch : E.arch.cArgs = BeamcProofs.CertCheck.CutArgLoc.regArgs target)
+    (raw : BeamcProofs.SsaSym.Ext.RawFlow d.lf.ssa) :
     CutBoot.EntryAbiCtx (cutCtxOf E p t g d) BeamcProofs.Sim.F0.AbiWitness.abiReal := by
   refine CutBootEntry.entryAbiCtx_of (X := cutCtxOf E p t g d) (p := p) (t := t)
-    ver fits ?_ hd.abi ?_ (cut_args_fit_le hd.fit) harch rfl
+    ver fits ?_ hd.abi ?_ (cut_args_fit_le hd.fit) harch rfl raw
   · intro b0 hb0
     show b0.params.val = entryOf d.lf.ssa
     cases hbl : d.lf.ssa.blocks.val with

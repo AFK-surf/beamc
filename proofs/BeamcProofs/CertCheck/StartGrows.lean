@@ -384,7 +384,7 @@ theorem startGrows {World : Type} (X : CutCtx World) (c : Nat) :
     BeamcProofs.CertCheck.HomesStart.StartGrows X c := by
   intro ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
   obtain ⟨hkc, hic, st0, st1, st2, a1, a2, a3, vub, homes', v11, v14, l0, bf0,
-    -, -, hch', ⟨alive0, arA, hal, hloop⟩, hheapRd, -, -, -, -, -, -, -, hfacts⟩ := hsr
+    -, -, hch', ⟨alive0, arA, hal, _, -, hloop⟩, hheapRd, -, -, -, -, -, -, -, hfacts⟩ := hsr
   have e := Result.ok_injective (hch'.symm.trans hch)
   simp only [Prod.mk.injEq] at e
   obtain ⟨-, rfl⟩ := e
