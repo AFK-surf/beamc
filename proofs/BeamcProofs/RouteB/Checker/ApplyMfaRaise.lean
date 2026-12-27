@@ -5,10 +5,11 @@ import BeamcProofs.RouteB.Checker.BifRaise
 # A dynamic apply that raises (TAIL-APPLY-RUN; the `0` answer of `applyMfa .terms`)
 
 `CallRt ApplyMfa` answers `0` for a module or a function that is no atom (`badarg`), for a name that is neither a
-builtin nor an export (`undef`), and for a builtin that raises. The source at its `TailCallApply` (`BifVals.ApplyRow`),
-with no handler in any frame, ends its run with the same exception:
+builtin nor an export (`undef`), and for a builtin that raises. The source at its `TailCallApply` (`BifVals.ApplyRow`)
+raises the same exception:
 
-* `applyRow_badarg`, `applyRow_undef`, `applyRow_raised`: the source's step, one for each;
+* `applyRow_badarg`, `applyRow_undef`, `applyRow_raised`: the source's step unwinds it from the process after the call
+  (`RaiseFrom.RaisesFrom`), one for each; with no handler in any frame that ends the run (`BifRaise.ends_noHandlers`);
 * `rowRaises_terms`: the row's side (`CutUnwindEntry.RowRaises`), the twin of `CutUnwindEntry.rowRaises_packed`.
 
 The consumer is `RtcallClause.ResolverSite.raised` at an `ApplyMfa` call.
@@ -21,15 +22,18 @@ namespace BeamcProofs.RouteB.Checker.ApplyMfaRaise
 open BeamcProofs.CertCheck.BifReturn (step_tailApply)
 open BeamcProofs.CertCheck.BifVals (ApplyRow)
 open BeamcProofs.CertCheck.CutWalk (CutCtx)
-open BeamcProofs.CertCheck.SrcBif (charge_keeps)
+open BeamcProofs.CertCheck.SrcBif (Called charge_keeps)
 open BeamcProofs.CertCheck.TailVals (charge_erase)
 open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.RouteB.Checker.CutCompose (low)
-open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers RowRaises unwind_noHandler)
+open BeamcProofs.RouteB.Checker.CutUnwindEntry (RowRaises)
 open BeamcProofs.RouteB.Checker.CutWhole
+open BeamcProofs.RouteB.Checker.RaiseFrom (RaisesFrom low_of_unwind)
 open BeamcProofs.Sim
 open BeamcProofs.Sim.MachEv (heapView ArgsRepr xWord)
 open BeamcProofs.Spec FullMachine FullSsa
+open BeamcProofs.Spec.FullSsa.Frame (tprepend_prepend)
+open BeamcProofs.SsaSym.Ext (ProcKeep)
 open BeamcProofs.Top
 
 variable {World : Type}
@@ -53,52 +57,48 @@ theorem apply_atoms (runtime : Runtime World) (exports : Exports) (funs : FunEnt
       TracedStep.prepend (s.charge runtime 1).1 (TracedStep.prepend [.evApply a f args]
         (invokeExport runtime exports funs (s.charge runtime 1).2 a f args mode)) := rfl
 
-/-- With no handler in any frame a raise after the charge ends the run. -/
-theorem raise_charged {runtime : Runtime World} (hn : NoHandlers σ) (e : Exception) :
-    (σ.charge runtime 1).2.raise e = .done [.evExit e] (.exited e) := by
-  unfold State.raise
-  exact unwind_noHandler _ _ hn.1 hn.2
-
 /-- **A module or a function that is no atom**: `badarg`. -/
-theorem applyRow_badarg (row : ApplyRow X σ b sb m fn us vm vf vs) (md : σ.currentModule = X.m) (hn : NoHandlers σ)
-    (bad : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) :
-    ∃ trs, eraseInternalEvents trs = [] ∧
-      FullSsa.step X.runtime X.code σ = .done (trs ++ [.evExit badarg]) (.exited badarg) := by
-  refine ⟨(σ.charge X.runtime 1).1, charge_erase σ 1, ?_⟩
-  have raise := raise_charged (runtime := X.runtime) hn badarg
+theorem applyRow_badarg (row : ApplyRow X σ b sb m fn us vm vf vs) (md : σ.currentModule = X.m)
+    (clear : σ.frame.handlers = []) (bad : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) :
+    ∃ trs pr, eraseInternalEvents trs = [] ∧ ProcKeep σ { σ with process := pr } ∧
+      RaisesFrom X.runtime X.code σ trs badarg { σ with process := pr } := by
+  obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ X.runtime 1
+  refine ⟨(σ.charge X.runtime 1).1, (σ.charge X.runtime 1).2.process, charge_erase σ 1,
+    ⟨c1, c2, c3, rfl, id, fun _ => id⟩, low_of_unwind ?_ clear⟩
   rw [applyRow_step row md]
   unfold apply
   rw [show σ.charge X.runtime 1 = ((σ.charge X.runtime 1).1, (σ.charge X.runtime 1).2) from rfl]
   simp only
   split
   · exact absurd ⟨rfl, rfl⟩ (bad _ _)
-  · rw [raise]
-    rfl
+  · rfl
 
 /-- **A name the source's export table does not have**: `undef`. -/
 theorem applyRow_undef {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) (.atom f) vs)
-    (md : σ.currentModule = X.m) (hn : NoHandlers σ) (notApply : X.runtime.isApply a f vs.length = false)
-    (undefined : X.code.exports a f vs.length = .undefined) :
-    ∃ trs, eraseInternalEvents trs = [] ∧
-      FullSsa.step X.runtime X.code σ =
-        .done (trs ++ [.evExit ⟨.error, .atom atomUndef, .nil⟩]) (.exited ⟨.error, .atom atomUndef, .nil⟩) := by
-  refine ⟨(σ.charge X.runtime 1).1 ++ [.evApply a f vs], ?_, ?_⟩
+    (md : σ.currentModule = X.m) (clear : σ.frame.handlers = [])
+    (notApply : X.runtime.isApply a f vs.length = false) (undefined : X.code.exports a f vs.length = .undefined) :
+    ∃ trs pr, eraseInternalEvents trs = [] ∧ ProcKeep σ { σ with process := pr } ∧
+      RaisesFrom X.runtime X.code σ trs ⟨.error, .atom atomUndef, .nil⟩ { σ with process := pr } := by
+  obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ X.runtime 1
+  refine ⟨(σ.charge X.runtime 1).1 ++ [.evApply a f vs], (σ.charge X.runtime 1).2.process, ?_,
+    ⟨c1, c2, c3, rfl, id, fun _ => id⟩, low_of_unwind ?_ clear⟩
   · rw [eraseInternalEvents_append, charge_erase σ 1]
     rfl
   · rw [applyRow_step row md, apply_atoms, invokeExport_of_not_apply _ _ _ _ _ notApply]
     simp only [invokeResolved, undefined]
-    rw [raise_charged hn]
-    simp only [TracedStep.prepend, List.append_assoc]
+    exact tprepend_prepend _ _ _
 
-/-- **A builtin that raises `e`**: the run's end, owing the builtin's events. -/
+/-- **A builtin that raises `e`**: owing the builtin's events. -/
 theorem applyRow_raised {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) (.atom f) vs)
-    (md : σ.currentModule = X.m) (hn : NoHandlers σ) (notApply : X.runtime.isApply a f vs.length = false)
-    (builtin : X.code.exports a f vs.length = .builtin) (plain : ∀ address, FullVal.matchCtx address ∉ vs)
-    {e : Exception} (raised : (X.runtime.bifStep σ.process.world σ.currentModule a f vs).1 = .raised e) :
-    ∃ trs, eraseInternalEvents trs =
+    (md : σ.currentModule = X.m) (clear : σ.frame.handlers = [])
+    (notApply : X.runtime.isApply a f vs.length = false) (builtin : X.code.exports a f vs.length = .builtin)
+    (plain : ∀ address, FullVal.matchCtx address ∉ vs) {e : Exception}
+    (raised : (X.runtime.bifStep σ.process.world σ.currentModule a f vs).1 = .raised e) :
+    ∃ trs pr, eraseInternalEvents trs =
         eraseInternalEvents (X.runtime.bifStep σ.process.world σ.currentModule a f vs).2.2 ∧
-      FullSsa.step X.runtime X.code σ = .done (trs ++ [.evExit e]) (.exited e) := by
-  obtain ⟨c1, -, -, -⟩ := charge_keeps σ X.runtime 1
+      Called X.runtime σ { σ with process := pr } a f vs ∧
+      RaisesFrom X.runtime X.code σ trs e { σ with process := pr } := by
+  obtain ⟨c1, c2, c3, -⟩ := charge_keeps σ X.runtime 1
   rcases hb : X.runtime.bifStep σ.process.world σ.currentModule a f vs with ⟨o, w, tb⟩
   rw [hb] at raised
   simp only at raised
@@ -107,15 +107,15 @@ theorem applyRow_raised {a f : Nat} (row : ApplyRow X σ b sb m fn us (.atom a) 
       (.raised e, { (σ.charge X.runtime 1).2.process with world := w }, tb) := by
     unfold Runtime.callBif
     rw [Runtime.bifCall_of_no_ctx plain, c1, hb]
-  refine ⟨(σ.charge X.runtime 1).1 ++ ([.evApply a f vs] ++ tb), ?_, ?_⟩
+  refine ⟨(σ.charge X.runtime 1).1 ++ ([.evApply a f vs] ++ tb), { (σ.charge X.runtime 1).2.process with world := w },
+    ?_, ⟨by rw [hb], c2, c3⟩, low_of_unwind ?_ clear⟩
   · rw [eraseInternalEvents_append, eraseInternalEvents_append, charge_erase σ 1]
     rfl
   · rw [applyRow_step row md, apply_atoms, invokeExport_of_not_apply _ _ _ _ _ notApply]
     simp only [invokeResolved, builtin, show (σ.charge X.runtime 1).2.currentModule = σ.currentModule from rfl, hcb]
     show TracedStep.prepend (σ.charge X.runtime 1).1 (TracedStep.prepend [.evApply a f vs] (TracedStep.prepend tb
       (unwind { (σ.charge X.runtime 1).2.process with world := w } e σ.frame σ.stack))) = _
-    rw [unwind_noHandler _ _ hn.1 hn.2]
-    simp only [TracedStep.prepend, List.append_assoc]
+    rw [tprepend_prepend, tprepend_prepend, List.append_assoc]
 
 end Source
 

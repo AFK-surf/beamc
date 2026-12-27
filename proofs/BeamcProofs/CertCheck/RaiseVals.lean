@@ -1,3 +1,4 @@
+import BeamcProofs.CertCheck.RaiseHomes
 import BeamcProofs.CertCheck.RetVals
 import BeamcProofs.CertCheck.SrcOff
 
@@ -11,9 +12,11 @@ silently to its `Raise` and throws the class and the reason that the machine's s
 * `raise_end_at`: the walk's end there is the `Raise` of the two registers' words the producer read in that call;
 * `sub_reg`: such a word is, in the end checks' valuation, the word its register holds;
 * `walk_raise`: the source walk ends in a raise too, and `raise_ok` accepted the pair: the class word is the class's
-  code, the reason word represents the reason (`ExitWords.raise_ok_sound`).
+  code, the reason word represents the reason (`ExitWords.raise_ok_sound`), and `csr_raise_ok` accepted the callee-saved
+  registers' homes, which hold the entry words so (`RaiseHomes.homes_end`).
 
-The consumer is `StepW`'s `.raise` clause (`UnwindArm.raise_arm`: `hcls0`, `hcls`, `hrea`, `hsrc`).
+The consumer is `StepW`'s `.raise` clause (`UnwindArm.raise_arm`: `hcls0`, `hcls`, `hrea`, `hsrc`; the homes:
+`RaiseClause.RaiseAt`).
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -203,8 +206,10 @@ theorem walk_raise {vc vr : U32} (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (.Raise cl r, arE, psE, wE) ∧
       certcheck_mach.path_check.raise_ok arE psE cl r (.Raise vc vr) wE = ok (opt_verify.VALID, arF, wF) ∧
-      EndFacts X.f X.linked arF := by
-  obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e', hs, hwalk, hte, hp, -⟩ := src_walk_end hA
+      EndFacts X.f X.linked arF ∧
+      ∃ ar6 st6, EndSt X ar st ar6 st6 ∧
+        certcheck_mach.path_check.csr_raise_ok arF st6 = ok opt_verify.VALID := by
+  obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e', hs, hwalk, hte, hp, -, -, hcr⟩ := src_walk_end hA
   obtain rfl := hte.of_iter ht hpc hsg hi
   cases fo with
   | Bad x =>
@@ -221,10 +226,16 @@ theorem walk_raise {vc vr : U32} (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi
   | Exit ts => obtain ⟨_, _, h, -⟩ := hp; cases exit_ok_run h
   | Raise cl r =>
     obtain ⟨arF, wF, h, hF⟩ := hp
-    exact ⟨hpx, arS0, psS0, wS0, cl, r, arE, psE, wE, arF, wF, hs, hwalk, h, hF⟩
+    obtain ⟨arT, stT, ar6, st6, ar', w', hte', hes, hra, hcs⟩ := hcr cl r rfl
+    obtain ⟨-, rfl, rfl⟩ := hte'.of_iter ht hpc hsg hi
+    have e := Result.ok_injective (h.symm.trans hra)
+    simp only [Prod.mk.injEq, true_and] at e
+    obtain ⟨rfl, rfl⟩ := e
+    exact ⟨hpx, arS0, psS0, wS0, cl, r, arE, psE, wE, _, _, hs, hwalk, h, hF, ar6, st6, hes, hcs⟩
 
 /-- **At the machine's `CallRt Raise` the source throws what the argument registers hold**: the class whose code is in
-the second, and the reason the third represents. `pre`: the walk's arena extends the producer's (ON-ARM). -/
+the second, and the reason the third represents; and in its frame the callee-saved registers' homes hold the entry
+words. `pre`: the walk's arena extends the producer's (ON-ARM). -/
 theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA : Accepted X pi ci ar0 w0)
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hpc : pi.val < X.cert.cut.paths.val.length)
     (hsg : ci.val < X.segs.val.length)
@@ -254,10 +265,13 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
         some (.control (.throwException cls o (.constant .nil))) ∧
       o.read σ1.frame.regs = some x ∧ call.pB.ri.args.val[1]? = some a1 ∧ call.pB.ri.args.val[2]? = some a2 ∧
       exceptionClass cl = some cls ∧ σt.m.regs a1.val = BitVec.ofNat 64 cl.val ∧
-      FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (σt.m.regs a2.val) x := by
+      FullRepr (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (σt.m.regs a2.val) x ∧
+      (RaiseHomes.SavedUp X.abi.csr_slots.val X.prog σt pin.sp → ∀ r ∈ BeamcProofs.Sim.MachEv.Arch.x86.csrs,
+        BeamcProofs.RouteB.Checker.Callee.homeCsr BeamcProofs.Sim.MachEv.Arch.x86 X.prog σt r = entryCsr r) := by
   obtain ⟨a1, a2, cls0, rsn, vc, vr, ar1, arC, stC, h1, h2, rfl, r1, r2, gr, s1, s2, n1, n2⟩ :=
     raise_end_at hsg I en hc hop hy hi
-  obtain ⟨hpx, arS0, psS0, wS0, cl, r, arE, psE, wE, arF, wF, hs, hwalk, hra, fF⟩ := walk_raise hA ht hpc hsg hi
+  obtain ⟨hpx, arS0, psS0, wS0, cl, r, arE, psE, wE, arF, wF, hs, hwalk, hra, fF, ar6, st6, hes, hcs⟩ :=
+    walk_raise hA ht hpc hsg hi
   obtain ⟨Zn, vn, npin, coh, zin, ⟨-, -, -, -, mvi⟩, -, ⟨-, al⟩, src, -⟩ := hb
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   obtain ⟨Es, arT, σ1, tr, bu, sb, t, A⟩ := src_end R gcG hA ht hpc hsg hi coh al src nl fa lk lf
@@ -273,7 +287,7 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
   -- the two words are the registers'
   obtain ⟨hseen, -, -⟩ := plainOp_at hT hc (fun h => by
     rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases hop.symm.trans h)
-  rw [hseen] at ec
+  rw [hseen] at ec ev
   have g0 : Fr arS0 arF := (PathGrows.gt_src_walk _ hwalk).trans g
   have fa0 : Facts arS0 := (PathGrows.endFacts_down g0 fF).1
   have ia : InArena (y.1, y.2.1) := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG ht (.inl hy) fa).1
@@ -288,6 +302,11 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
   have g1 : Grows ar1 W.arF := grows_trans (intern_grows hi2) gr
   have wc := sub_reg R r1 s1 n1 ia t3 fa0 (g1.1.trans preS) (ovf_of_grows g1 no) ec
   have wr := sub_reg R r2 s2 n2 (inArena_sstep t1 faC.2.2.1 ia) hS fa0 (gr.1.trans preS) (ovf_of_grows gr no) ec
+  -- the homes, at the state `csr_raise_ok` read
+  have tab := BeamcProofs.CertCheck.CsrHomesAt.homesTab_step
+    (BeamcProofs.CertCheck.SubstState.sstep_trans _ _ _ t1 t3).1
+    (BeamcProofs.CertCheck.CsrHomesWalk.homesTab_tgtAt R gcG ht (.inl hy))
+  rw [(EdgeEnd.endRead_of_endSt hes er).2] at hcs
   -- what `raise_ok` compared
   obtain ⟨c', r', ar2, s, s', w, w', e1, himm, -, -, hwe⟩ := raise_ok_run hra
   cases e1
@@ -306,7 +325,8 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
     (A.fr.2 A.fin.1 (by have := A.fin.2.1; omega)).trans (g.2 fF.1.2.2.1 bdF)
   have hr := rep x ((BeamcProofs.SsaSym.denote_prefix Es leT _ (BeamcProofs.SsaSym.Ext.denote_lt hden)).trans hden)
   rw [hln, wr] at hr
-  refine ⟨σ1, tr, a1, a2, cl, cls, o, x, A.run, A.er, A.pk, hrow, hread, h1, h2, hcls, ?_, hr⟩
+  refine ⟨σ1, tr, a1, a2, cl, cls, o, x, A.run, A.er, A.pk, hrow, hread, h1, h2, hcls, ?_, hr,
+    fun up => RaiseHomes.homes_end ev ec tab (BeamcProofs.CertCheck.CsrHomesOk.raise_homes hcs) fa0 up⟩
   rw [← wc, vcl]
   exact (BeamcProofs.CertCheck.PathValBridge.ofNat_val cl).symm
 

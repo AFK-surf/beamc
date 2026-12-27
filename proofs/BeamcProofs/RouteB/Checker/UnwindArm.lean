@@ -72,7 +72,8 @@ theorem raise_arm {e : Exception} {l sf : U32} (hop : P.prog.opAt s.func s.m.pc 
     (hcls0 : P.arch.arg s.m 1 ≠ 0) (hcls : mabi.excClassOf (P.arch.arg s.m 1) = some e.cls)
     (hrea : FullRepr (MachEv.heapView P.arch P.prog s) (P.arch.arg s.m 2) e.reason)
     (htr : ∃ st, mabi.traceRepr (MachEv.heapView P.arch P.prog (R.T.st k'.1))
-      (MachEv.ctxWord mabi (R.T.st k'.1) .excTrace) (R.T.st k'.1).proc.excTrace st) :
+      (MachEv.ctxWord mabi (R.T.st k'.1) .excTrace) (R.T.st k'.1).proc.excTrace st)
+    (land : UnwStacked P mabi R Stack σs k'.1) :
     eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
       ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by
   obtain ⟨i, -, rfl, rfl, hin, hsi, -, -, hr⟩ :=
@@ -84,7 +85,7 @@ theorem raise_arm {e : Exception} {l sf : U32} (hop : P.prog.opAt s.func s.m.pc 
     exact hcal
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := raise_lands (Stack := Stack) hP hA hRB hE hW cl hin hci hL hops hpc h0 hpend hfr hk hres hop hjmp
-    ⟨_, hsrc⟩ hsem hcol hbuf hcls0 hcls hrea htr 0
+    ⟨_, hsrc⟩ hsem hcol hbuf hcls0 hcls hrea htr land 0
   exact ⟨(congrArg eraseInternalEvents h1).trans (congrArg eraseInternalEvents (preOf_of hsrc)).symm,
     depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
@@ -101,7 +102,8 @@ theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
         ((List.range arity).map (fun j => P.arch.arg s.m (2 + j))) vals →
       P.runtime.bifStep s.proc.world (P.prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, ev) →
       ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents (ev : Trace) ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) :
+        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e))
+    (land : UnwStacked P mabi R Stack σs k'.1) :
     eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
       ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by
   obtain ⟨i, -, rfl, rfl, hin, hsi, -, -, hr⟩ :=
@@ -113,7 +115,7 @@ theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
     exact hcal
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := bif_lands (Stack := Stack) hP hA hRB hE hin hci hL hops hpc h0 hpend hfr hk hres nres hj0 hc0
-    remote hsem hz0 hraised 0
+    remote hsem hz0 hraised land 0
   exact ⟨h1, depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
 /-- **`StepW`'s `.rtcall` clause, a primitive that raised**: its check, against `0`, is folded (`site`), and the
@@ -123,7 +125,8 @@ theorem prim_arm (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf 
     (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Prim sf))
     (ns : ∀ i, InLen R.T.len i → R.T.st i = s → ¬ InStub P R.T.st i) (site : RetSite P s.func (s.m.pc + 1))
     (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0) (hload : Loads ops pcs 0)
-    (hz0 : mabi.excClassOf 0 = none) (hraised : RowRaises P mabi (P.tbl.row cal) σs s) :
+    (hz0 : mabi.excClassOf 0 = none) (hraised : RowRaises P mabi (P.tbl.row cal) σs s)
+    (land : UnwStacked P mabi R Stack σs k'.1) :
     eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
       ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by
   obtain ⟨i, -, rfl, rfl, hin, hsi, -, -, hr⟩ :=
@@ -135,7 +138,7 @@ theorem prim_arm (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf 
     exact hcal
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := prim_lands (Stack := Stack) hP hA hRB hE hW cl hin hci hL hops hpc h0 hpend hfr hk hres lp below
-    hop (ns i (hin.le (Nat.le_succ i)) rfl) site hcmp himm hload hz0 hraised 0
+    hop (ns i (hin.le (Nat.le_succ i)) rfl) site hcmp himm hload hz0 hraised land 0
   exact ⟨h1, depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
 end Arm
@@ -161,7 +164,8 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
     (below : ∀ g ops, P.prog.funcs[g]? = some ops → LabelsBelow (P.W g).mf)
     {r : U8} {imm : I32} (hcmp : ops[s.m.pc + 1]? = some (.CmpRI r imm)) (himm : imm.bv.signExtend 64 = 0)
     (hload : Loads ops pcs 0) (fold : ¬ StepAt P s.func (s.m.pc + 2)) (hz0 : mabi.excClassOf 0 = none)
-    (hraised : ∀ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal → RowRaises P mabi (P.tbl.row cal) σs s) :
+    (hraised : ∀ cal, P.tbl.calleeAt P.prog s.func s.m.pc = some cal → RowRaises P mabi (P.tbl.row cal) σs s)
+    (land : ∀ i, R.T.st i = s → k'.1 = i + 1 → UnwStacked P mabi R Stack σs (i + 1)) :
     eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
       ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by
   obtain ⟨cal, hcs, hcr⟩ := hr.1
@@ -185,7 +189,7 @@ theorem resolver_arm (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hR
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := resolver_lands (Stack := Stack) hP hA hRB hE hW cl hin hcs hL hops hpc h0 hpend hfr hk
     (hW.next cal hcr)
-    lp below hr hcmp himm hload fold hz0 (hraised cal hcs) 0
+    lp below hr hcmp himm hload fold hz0 (hraised cal hcs) (land i rfl rfl) 0
   exact ⟨h1, depth_row rfl hsi hrun (BeamcProofs.Sim.F0.step_call' hcs (R.T.step i hin)).2 (hW.next cal hcr), _, h2⟩
 
 end BeamcProofs.RouteB.Checker.UnwindArm
