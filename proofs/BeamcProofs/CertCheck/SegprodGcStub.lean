@@ -3052,3 +3052,84 @@ theorem stub_at_back_ne {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach
   (stub_at_full h).2
 
 end BeamcProofs.CertCheck.SegprodGcStub
+
+namespace BeamcProofs.CertCheck.SegprodTrace
+
+open BeamcCore.CertCheck
+
+/-- **The propagation block is no cold stub**: the stub scan meets its `FrameExit` or `Ret` before any runtime call. -/
+theorem noStub_of_prop {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {l : U32} (h : mach_verify.segprod.prop_block p mf l = ok true)
+    {o : Option mach_verify.segprod.Stub} (ho : mach_verify.segprod.stub_at p mf l = ok o) : o = none := by
+  cases o with
+  | none => rfl
+  | some stub =>
+    exfalso
+    obtain ⟨pos0, h0, -, frame, -, -, i0, sc, hi0, run, -, hb, hne, -⟩ :=
+      SegprodGcStub.stub_at_spec ho
+    obtain ⟨lp, h1, -, a, z, ha, haz, opa, na, opz, tail⟩ := SegprodSound.prop_block_spec h
+    rw [h0] at h1
+    cases h1
+    -- the ops of the block
+    have shape : ∀ j, pos0.val < j → j ≤ z →
+        (j < z ∧ ((∃ x, mf.ops.val[j]? = some (.Label x)) ∨ ∃ d v, mf.ops.val[j]? = some (.MovRI d v))) ∨
+          (∃ f, mf.ops.val[j]? = some (.FrameExit f)) ∨ mf.ops.val[j]? = some .Ret := by
+      intro j h1 h2
+      rcases Nat.lt_trichotomy j a with h | rfl | h
+      · obtain ⟨x, hx, -⟩ := na j h1 h
+        exact .inl ⟨by omega, .inl ⟨x, hx⟩⟩
+      · exact .inl ⟨haz, .inr ⟨_, _, opa⟩⟩
+      rcases Nat.lt_or_eq_of_le h2 with h3 | rfl
+      swap
+      · exact .inr (.inr opz)
+      rcases tail with ⟨-, n⟩ | ⟨f, b, -, -, -, opb, n1, n2⟩
+      · obtain ⟨x, hx, -⟩ := n j h h3
+        exact .inl ⟨h3, .inl ⟨x, hx⟩⟩
+      · rcases Nat.lt_trichotomy j b with h4 | rfl | h4
+        · obtain ⟨x, hx, -⟩ := n1 j h h4
+          exact .inl ⟨h3, .inl ⟨x, hx⟩⟩
+        · exact .inr (.inl ⟨f, opb⟩)
+        · obtain ⟨x, hx, -⟩ := n2 j h4 h3
+          exact .inl ⟨h3, .inl ⟨x, hx⟩⟩
+    -- the scan stays in it, before its call
+    have inv : sc.back = opt_verify.seg.NONE ∧ pos0.val < sc.i.val ∧ sc.i.val ≤ z := by
+      clear hb
+      induction run with
+      | refl =>
+        have := BeamcProofs.Ssa.add1_ok _ _ hi0
+        refine ⟨rfl, ?_, ?_⟩
+        · show pos0.val < i0.val
+          omega
+        · show i0.val ≤ z
+          omega
+      | @tail s1 s2 _ st ih =>
+        obtain ⟨hb1, lo, hi⟩ := ih
+        obtain ⟨-, op, hop, hs⟩ := st
+        rcases shape _ lo hi with ⟨hlt, ⟨x, hx⟩ | ⟨d, v, hx⟩⟩ | ⟨f, hx⟩ | hx <;>
+          (rw [hop] at hx; cases hx)
+        · obtain ⟨-, kp, hi', -⟩ := hs
+          exact ⟨kp.back.trans hb1, by omega, by omega⟩
+        · obtain ⟨-, -, -, -, -, -, -, -, hb2, -, -, hi', -⟩ := hs
+          exact ⟨hb2.trans hb1, by omega, by omega⟩
+        · exact hs.elim
+        · exact hs.elim
+    exact hne (hb.symm.trans inv.1)
+
+/-- **`one_op` on a cold stub's `Jcc` is `jcc`**: a folded arithmetic check's label is the propagation block. -/
+theorem one_op_jcc_stub {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {r : core.result.Result mach_verify.segprod.Op U16} {cond : beamc_core.mach.Cond} {l : U32}
+    {sb : mach_verify.segprod.Stub} (hst : mach_verify.segprod.stub_at p mf l = ok (some sb))
+    (ne : r ≠ .Err mach_verify.segprod.ERR_ARITH_CHECK)
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Jcc cond l) pos sp start onPath first prev sub =
+      ok (r, p', ar', sp', onPath', first', prev', sub')) :
+    mach_verify.segprod.jcc p mf ar pos sp cond l onPath first prev sub = ok (r, p', ar', first', prev', sub') ∧
+      sp' = sp ∧ onPath' = onPath := by
+  rcases one_op_jcc_split h with ⟨-, -, -, -, -, -, -, -, hr⟩ | h
+  · rcases past_check_cases hr with ⟨hb, -⟩ | ⟨-, h⟩
+    · cases noStub_of_prop hb hst
+    · exact absurd h ne
+  · exact h
+
+end BeamcProofs.CertCheck.SegprodTrace

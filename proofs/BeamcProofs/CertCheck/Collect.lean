@@ -357,7 +357,7 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
         (isValueNode w = true ∨ ∃ k, w = .Fresh k)) ∨
       (∃ k, (wArena ar')[x]? = some (.Csr k) ∧ R'.reg r = (E0.csr k.val).getD 0))
     (flags : st'.flags = ssa_sym.sym.NONE)
-    (memEnv : E0.memAt st'.epoch.val = some R'.mem)
+    (memEnv : E0.memAt.Opens st'.epoch.val R'.mem E0.view)
     (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
       R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
         collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
@@ -368,7 +368,7 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
     Coh Zn' R' ar' st' (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv)
       (collectFlags (wArena ar') E0 ρ φ fv) := by
   refine ⟨collect_pathVal wf fu opq hval, collect_flagsVal wf opq,
-    ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, fun e he => (mem e he).1, region⟩
+    ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, memEnv.2.symm⟩, noOvf, small, fun e he => (mem e he).1, region⟩
   · rcases regs r x hx with ⟨stb, e1, hold⟩ | ⟨e1, w, hw, hk⟩ | ⟨k, hw, e1⟩
     · rw [e1, hc.hm.regs r x hold]
       exact (stable_eval (wArena_prefix pre) wf hc.pv hc.fv ag hfv (fun _ => rfl) hub x stb).symm
@@ -383,12 +383,12 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
       rw [ρx_new wf (Nat.zero_le x), hw]
       rfl
   · exact (hne (by rw [flags]; exact none_val)).elim
-  · exact ⟨R'.mem, memEnv,
+  · exact ⟨R'.mem, memEnv.1,
       (applyWrites_fixed _ _ _ (fun e he => (mem e he).2)).symm⟩
   · -- HOLDSM-FACTS: every carried entry holds in the new epoch's entry memory (`mem`)
     refine ⟨factsLen, fun M hM j hj _ => ?_⟩
     have hM' : E0.memAt st'.epoch.val = some M := hM
-    rw [memEnv] at hM'
+    rw [memEnv.1] at hM'
     cases hM'
     exact (mem _ (List.getElem_mem hj)).2
 

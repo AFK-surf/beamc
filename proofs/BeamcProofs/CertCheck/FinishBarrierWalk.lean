@@ -45,7 +45,7 @@ theorem nnvOfFresh {ar ar' : Arena} (_pre : ar.nodes.val <+: ar'.nodes.val)
 variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 variable {hv : BeamcProofs.Sim.HeapView}
 variable {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-variable {ma : Nat → Option BeamcProofs.Sim.Memory}
+variable {ma : BeamcProofs.SsaSym.W.Openings}
 variable {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
 variable {pin : Nat → Option (BitVec 64)}
 variable {lits : certcheck_word.Lits}
@@ -73,7 +73,7 @@ theorem cohGrow_fv (R : Reads) {ar ar' : Arena} {st : MState}
   have fv' := extend_flagsVal (flv := flv) (fv := fv) wf opq preW hn0 hc.fv
   have ρold : ∀ x, x < n0 → ρx (wArena ar') n0 E ρ φ fv flv x = ρ x := fun x hx => ρx_old hx
   have φold : ∀ x, x < n0 → φx (wArena ar') n0 E ρ φ fv flv x = φ x := fun x hx => φx_old hx
-  refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, hc.mem8,
+  refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, hc.hm.view⟩, noOvf, small, hc.mem8,
     hc.region.extend rfl rfl rb ρold (BeamcProofs.CertCheck.Region.RegionSame.refl st)⟩
   · rw [ρold x (ba.2.1 r x hx)]; exact hc.hm.regs r x hx
   · have hlt : st.flags.val < n0 := by
@@ -155,26 +155,6 @@ theorem laneRepr_mono {h h' : BeamcProofs.Sim.HeapView} (le : h.Le h') {t : Beam
   cases t
   · exact BeamcProofs.Sim.FullRepr.mono le r
   all_goals exact r
-
-/-- **Nodes made live, the view grown** (the paired results of a barrier, P1 12-18 on LV 04:30):
-`Coh` stays true when the live set gains nodes `L` whose words represent their values in the new
-view `h` (`live` is read only by `PathVal.value`), and the view grows. -/
-theorem coh_relive {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar : Arena}
-    {st : MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
-    (c : Coh Zn R ar st E ρ φ) (L : Nat → Prop) {h : BeamcProofs.Sim.HeapView} (le : E.view.Le h)
-    (hL : ∀ i, L i → ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr h t (ρ i) v) :
-    Coh Zn R ar st { E with live := fun i => E.live i ∨ L i, view := h } ρ φ := by
-  obtain ⟨pv, fv, hm, no, sm, m8, rg⟩ := c
-  have hv := pv.value
-  refine ⟨?_, fv, ⟨hm.regs, hm.flags, hm.mem, hm.facts⟩, no, sm, m8, ?_⟩
-  · cases pv
-    constructor
-    · rintro i (hl | hl) hn
-      · obtain ⟨t, v, h1, h2⟩ := hv i hl hn
-        exact ⟨t, v, h1, laneRepr_mono le h2⟩
-      · exact hL i hl
-    all_goals assumption
-  · cases rg; constructor <;> assumption
 
 /-- The paired results a barrier's new state names: old `Val` nodes held by a register or
 appended as a term fact. -/

@@ -41,7 +41,7 @@ open BeamcProofs.CertCheck.LiveStep
 /-- The start's environment: the prophecy `cm`, and the current epoch's entry memory `M`. -/
 def startEnv (E : WEnv) (cm : Nat → Nat → Option BeamcProofs.Sim.Memory) (ep : Nat)
     (M : BeamcProofs.Sim.Memory) : WEnv :=
-  { E with cmpMem := cm, memAt := fun e => if e = ep then some M else E.memAt e }
+  { E with cmpMem := cm, memAt := ⟨fun e => if e = ep then some M else E.memAt e, fun e => if e = ep then E.view else E.memAt.view e⟩ }
 
 /-- Setting the comparison memories and the current epoch's memory keeps every field `EnvAgree`
 reads (earlier epochs keep their memory). -/
@@ -82,9 +82,8 @@ theorem cohAt_start_prophecy {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) st.epoch.val ρ ρ p.1.val)
     (litsLive : LitsRL live' ar lits) {hv : BeamcProofs.Sim.HeapView} (vw : E.view.Le hv) :
     CohAt Zn' R hv cm (startEnv E cm st.epoch.val R.mem).memAt E.valNode (fun _ => none) lits (ar, st) := by
-  have memEnv : (startEnv E cm st.epoch.val R.mem).memAt st.epoch.val = some R.mem := by
-    show (if st.epoch.val = st.epoch.val then _ else _) = _
-    rw [if_pos rfl]
+  have memEnv : (startEnv E cm st.epoch.val R.mem).memAt.Opens st.epoch.val R.mem
+      (startEnv E cm st.epoch.val R.mem).view := ⟨if_pos rfl, if_pos rfl⟩
   have ag := envAgree_startEnv (wArena ar) st.epoch.val E cm R.mem
   have ev : ∀ x, StableFv (wArena ar) st.epoch.val ρ ρ x →
       collectVal (wArena ar) (startEnv E cm st.epoch.val R.mem) ρ φ ρ x = ρ x :=

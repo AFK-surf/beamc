@@ -215,9 +215,12 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
   have rs2 : BeamcProofs.CertCheck.Region.RegionSame st st' := rs1.trans hep.2
   have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold rs1
   have reg2 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold rs2
+  have hview : E'.view = E'.memAt.view st1.epoch.val := by
+    show E.view = E.memAt.view st1.epoch.val
+    rw [step_]; exact hc.hm.view
   -- coherence after loop 0, for the reads before the step
   have coh1 : Coh Zn R ar' st1 E' ρ' φ' := by
-    refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, ?_, reg1⟩
+    refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_, hview⟩, noOvf, small, ?_, reg1⟩
     · rcases af.1 r x hx with h0 | nf
       · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
       · obtain ⟨hx0, k, hk⟩ := nf
@@ -272,7 +275,7 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
     unfold evalC
     rw [evalW_stable preW mt _ (by omega)]
     exact evalW_congr (fun x hx => ρold x (by omega)) mt _
-  refine ⟨E', ρ', φ', ⟨⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h, keeps_Ex _ _ _ _ _ _ _, fv, flv, rfl, rfl⟩,
+  refine ⟨E', ρ', φ', ⟨⟨pv', fv', ⟨?regs, ?flags, ?mem, ?facts, by rw [hep.1]; exact hview⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, rfl, ρold, fun i h => Or.inl h, keeps_Ex _ _ _ _ _ _ _, fv, flv, rfl, rfl⟩,
     st1, vals, addrs, h0, coh1⟩
   case opq =>
     intro k a b hk
@@ -364,7 +367,7 @@ theorem segStep_full (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
             ew a a' ga ma fa kl.1
           have eb : evalW (wArena ar) E ρ R ws.val[k].val.val (u b) = ρ' (u b') :=
             ew b b' gb mb fb kl.2
-          rw [← hrv, eff.regW rr _ lw ρ hc.pv, hxv, segCmp_evalW hn hcc hy, ea, eb, hv]
+          rw [← hrv, eff.regW rr _ lw ρ hc.pv, hxv, segCmp_evalW hn hcc hy, ea, eb, hv, ← hview]
           rfl
     · obtain ⟨e, he, he1, he2⟩ := hx1
       have nw : NoWrite ws.val (.Reg e.1) := by

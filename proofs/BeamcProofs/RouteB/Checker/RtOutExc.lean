@@ -36,7 +36,7 @@ open BeamcProofs.RouteB.Checker.BarTgtRun (BarAnswer RetsOpen back_at barHere_of
 open BeamcProofs.RouteB.Checker.BranchHopOf
 open BeamcProofs.RouteB.Checker.CallClause (BarHere)
 open BeamcProofs.RouteB.Checker.CallHomes (homes_bar)
-open BeamcProofs.RouteB.Checker.CallResume (facts_next)
+open BeamcProofs.RouteB.Checker.CallResume (NotArith facts_next noArithAt_of)
 open BeamcProofs.RouteB.Checker.Callee (homeCsr)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptySteps
@@ -340,6 +340,7 @@ the results come back in, where `RtOutRun.runs_core` reads one register). -/
 theorem runs_prim (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (hI : BeamcProofs.CertCheck.CutWalk.Inv (P.X g) eC pin (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) c π i σs σt)
     (H : BarHere P g c k0 π i p eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args cl)
+    (nar : NotArith cl)
     {σ1 σ' : State World} {tr1 : Trace}
     (run : ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1)
     (stop : AtBarrier (P.X g).f (P.X g).base σ1) {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
@@ -379,7 +380,9 @@ theorem runs_prim (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu
       (BeamcProofs.RouteB.Checker.Walk.iter_running hi)
     exact barHere_of_run R0 CutStepGlue.gcGrows F.table H hr hpc hs ht ib hi hte fa2
-  refine ⟨?_, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
+  · obtain ⟨ch, hn⟩ := H.here
+    exact noArithAt_of F.table H.run hn H.call nar
   · intro pi ci ar0 w0 t hr hpc hs y psT lits ar st cur step op imm args ps' ar2 st2 cur2 ht _ hi hte _
     exact (tgt _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (bars hr hpc hs ht hi hte)).1
   · intro σ2 tr2 run2 stop2 _
@@ -676,7 +679,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ fun ent =>
     entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
       (fun h => by rw [coll] at h; cases h) stack.2.1 ent
-  exact runs_prim R0 S hg hI H run stop Q.hb Q.hk Q.pc hs1 (hev.trans htr)
+  exact runs_prim R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩)
+    run stop Q.hb Q.hk Q.pc hs1 (hev.trans htr)
     (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt
 
 end Run

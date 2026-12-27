@@ -118,7 +118,7 @@ the old zones, with the allocation zone dropped, and the machine's zones after t
 theorem bifcmp_zones {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : Prog}
     {runtime : BeamcProofs.Spec.Runtime W} {signals} {row : AbiRow} {σ σ' : State W}
     {tr : BeamcProofs.Spec.Trace} {P : WEnv → Prop} {Zn : Zones} {R : Reads} {hv : HeapView}
-    {cm : Nat → Nat → Option Memory} {ma : Nat → Option Memory}
+    {cm : Nat → Nat → Option Memory} {ma : BeamcProofs.SsaSym.W.Openings}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
     {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
     {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState}

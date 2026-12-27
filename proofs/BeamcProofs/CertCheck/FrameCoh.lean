@@ -79,7 +79,7 @@ theorem _root_.BeamcProofs.CertCheck.SegprodSound.StepEffectPin.pinned {A : WAre
 
 variable {P : WEnv → Prop} {Zn Zn' : BeamcProofs.CertCheck.Region.Zones} {R R' R1 : Reads}
   {hv hv' : BeamcProofs.Sim.HeapView} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
-  {ma : Nat → Option BeamcProofs.Sim.Memory}
+  {ma : BeamcProofs.SsaSym.W.Openings}
   {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
   {pin pin' : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
 
@@ -93,7 +93,7 @@ theorem _root_.BeamcProofs.CertCheck.Walk.CohAtP.congrReads {a : Arena × MState
   have h0 := hc.hm
   exact ⟨hc.pv, hc.fv,
     ⟨fun r x h => (hr r x h).trans (h0.regs r x h), fun h => by rw [hf]; exact h0.flags h,
-      by rw [hm]; exact h0.mem, h0.facts⟩,
+      by rw [hm]; exact h0.mem, h0.facts, h0.view⟩,
     hc.noOvf, hc.small, hc.mem8, hc.region⟩
 
 /-- **From the reads with SP / `ctx` put back to the machine's own**: a state that holds no node in

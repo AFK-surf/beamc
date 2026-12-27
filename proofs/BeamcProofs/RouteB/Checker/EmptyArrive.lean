@@ -79,7 +79,7 @@ theorem jcc_notBarrier {cond : beamc_core.mach.Cond} {l : U32} (hop : c.op = .Jc
       (∀ k ∈ L, ∀ x r1 r2 v, k ≠ .Barrier x r1 r2 v) → False := fun k1 h => by
     obtain ⟨m, -, hm⟩ := kind_at lo hb k1
     exact h _ (List.mem_of_getElem? hm) _ _ _ _ hbk
-  obtain ⟨o, hst⟩ := jcc_stub c hop
+  obtain ⟨o, hst⟩ := jcc_stub c hop (Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1)
   rcases call_shape c hop with ⟨-, -, h3, h4⟩ |
     ⟨-, l', ks, ⟨_, _, ⟨k1, -⟩, -⟩, ⟨-, -, _, _, _, rfl⟩ | ⟨_, -, -, _, _, _, _, rfl⟩⟩
   · cases o with
@@ -334,7 +334,10 @@ theorem edge_atCut {pin : EntryPin} {ci : Usize} (hs : ci.val < (P.X g).segs.val
     ⟨_, List.getElem?_eq_getElem (I.lt hc')⟩
   have hk' := edge_end I ha' es hc'
   have hcy : (P.W g).C ci y'.2.2.1.step.val = some c := hc'
-  obtain ⟨o, hst⟩ := jcc_stub c hop
+  have hltC : c.pB.steps.val.length < c.pA.steps.val.length := by
+    obtain ⟨lo, b, hb, -⟩ := pushed_step I (jcc_noStep hop) ha' hc'
+    exact Nat.lt_of_le_of_lt lo (List.getElem?_eq_some_iff.mp hb).1
+  obtain ⟨o, hst⟩ := jcc_stub c hop hltC
   have hst0 := (stub_at_congr (I.ok _ _ hc).pb.2 l).symm.trans hst
   cases o with
   | some sb =>

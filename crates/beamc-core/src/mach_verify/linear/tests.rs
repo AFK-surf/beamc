@@ -2069,7 +2069,7 @@ fn rt_entries_match_the_lean_table() {
 /// The table's own invariants (v2.1): keys are distinct; every footprint is within the certified
 /// one; a `Spec` kind does not suspend; an admitted row is one the certified templates call
 /// (today exactly `Yield`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`) or one only
-/// the cut route accepts (`GcAlloc`, `MakeFun`, `Prim`, `ApplyMfa`, `BifCmp`).
+/// the cut route accepts (`GcAlloc`, `MakeFun`, `Prim`, `ApplyMfa`, `BifCmp`, `BifAdd`, `BifSub`).
 #[test]
 fn rt_entries_invariants() {
     use super::table::*;
@@ -2126,7 +2126,7 @@ fn rt_entries_invariants() {
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::Prim, T::ApplyMfa, T::BifCmp]);
+    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::Prim, T::ApplyMfa, T::BifCmp, T::BifAdd, T::BifSub]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,

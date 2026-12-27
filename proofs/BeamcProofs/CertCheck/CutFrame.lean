@@ -73,10 +73,10 @@ def CutFrame (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (c : Nat) (σt :
   ∃ d : I64, CutOff X W c d ∧ σt.m.regs X.arch.ctxReg = pin.ctx ∧ σt.m.regs X.arch.spReg = pin.sp + d.bv ∧
     EnterInv W.mf.frame_size.val σt d.val ∧ Unent (X.prog.saved X.arch X.func) σt d.val
 
-/-- **The heap at a cut**: the pinned heap view reads the program's literals, as its constant area, and the words
-outside the young generation are in the machine's memory. -/
-def CutHeap (prog : MachEv.Prog) (view : HeapView) (σt : MachEv.State World) : Prop :=
-  view.Sees prog.literals ∧ MachEv.OffInMem prog σt
+/-- **The heap at a cut**: the pinned heap view is the machine's own, it reads the program's literals, as its constant
+area, and the words outside the young generation are in the machine's memory. -/
+def CutHeap (arch : MachEv.Arch) (prog : MachEv.Prog) (view : HeapView) (σt : MachEv.State World) : Prop :=
+  view.Sees prog.literals ∧ MachEv.OffInMem prog σt ∧ view = MachEv.heapView arch prog σt
 
 /-- A machine whose regions are apart reads every literal in its own heap view. -/
 theorem heapView_literal {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} {s : MachEv.State World}
@@ -101,8 +101,8 @@ theorem heapView_literal {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.
 /-- **The heap at a cut whose pinned view is the machine's own**: every cut the run enters. -/
 theorem cutHeap_of {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog} {s : MachEv.State World}
     (sep : MachEv.Separated arch abi s) (off : MachEv.OffSeparated abi prog s) (mem : MachEv.OffInMem prog s) :
-    CutHeap prog (MachEv.heapView arch prog s) s :=
-  ⟨fun _ _ h => heapView_literal sep off h, mem⟩
+    CutHeap arch prog (MachEv.heapView arch prog s) s :=
+  ⟨fun _ _ h => heapView_literal sep off h, mem, rfl⟩
 
 /-- **At a function's entry**: a machine that has not entered its frame, whose SP and `ctx` are the pinned ones. -/
 theorem cutFrame_entry {X : CutCtx World} {W : SegCalls} {pin : EntryPin} {c : Nat} {l : U32 × U32}

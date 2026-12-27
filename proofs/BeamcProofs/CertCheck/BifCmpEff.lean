@@ -618,7 +618,7 @@ theorem row_of_rowSat {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
   exact ⟨w₁, hs ▸ hr⟩
 
 variable {Zn : BeamcProofs.CertCheck.Region.Zones} {hv : BeamcProofs.Sim.HeapView}
-  {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : Nat → Option BeamcProofs.Sim.Memory}
+  {cm : Nat → Nat → Option BeamcProofs.Sim.Memory} {ma : BeamcProofs.SsaSym.W.Openings}
   {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)}
   {pin : Nat → Option (BitVec 64)} {lits : certcheck_word.Lits}
 
@@ -628,7 +628,7 @@ set_option maxHeartbeats 2000000 in
 makes of `CallRt BifCmp` keeps `CohAtP Q0`, `Q0` within the walk's `WalkEnv …`, from the reads before the runtime's
 comparison to those after it. `cohAtP_bifcmp` with `eff` (`eff_bifCmp`) and `regs1` (`regs1_of_roles`) discharged.
 What is left, by row: `swf` (`segWF_of_check_segment`), `cmp` (CMPMEM-PROPHECY),
-`kept` (FRAME-KEPT, BIFCMP-SP-ARG), `memOpen` (`cohAtP_bifcmp_run`),
+`kept` (FRAME-KEPT, BIFCMP-SP-ARG), `memOpen` (MEMAT-PROPHECY),
 `h3` (`const_before`'s constant is in its register at the call: a fact of the straight-line run into
 it), the register roles (`hin`: `RegsIn` along the walk, `BarNcKeepRun.regsIn_checkMach` / `sIn_start`;
 `hW`: `RegRoles.checkMach_segWrites`; `hL`: `RegRoles.checkMach_leaves`), and the machine's facts at
@@ -693,7 +693,7 @@ theorem cohAtP_bifcmp_producer {W : Type} {arch : BeamcProofs.Sim.MachEv.Arch}
           { Reads.ofState m'.m with mem := (Reads.ofState m.m).mem } A S E ρ φ →
         Q0 E → ∀ e ∈ carry.val,
         (Reads.ofState m'.m).mem.read64 (ρ e.1.val) = (Reads.ofState m.m).mem.read64 (ρ e.1.val))
-    (memOpen : ma st'.epoch.val = some (Reads.ofState m'.m).mem) :
+    (memOpen : ma.Carries st.epoch.val st'.epoch.val (Reads.ofState m'.m).mem) :
     CohAtP Q0 Zn (Reads.ofState m'.m) hv cm ma vn pin lits (ar', st') := by
   obtain ⟨a, A0, S0, S1, hr, hw⟩ := bifcmp_inv h hstp hk nobad
   have g2 := applyWrites_grows (Reads.ofState m.m) hw
