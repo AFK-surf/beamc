@@ -18,6 +18,7 @@ namespace BeamcProofs.CertCheck.BarPlace
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.CertCheck.RegFile (Arena MState)
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.ApplyGcSpec (BoundaryOut)
 open BeamcProofs.CertCheck.FinishBarrier (WritesReg)
