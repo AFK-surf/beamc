@@ -448,7 +448,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       obtain ⟨o1, z1⟩ := regE'.ctx ka hctx_off
       obtain ⟨o2, z2⟩ := regE'.alloc st4.heap0 rel 8#u8 (by decide)
         ⟨rfl, by rwa [← er4, ← hroom], hrel, by rwa [← er4, ← hroom]⟩
-      rw [ha_eq, eh0]
+      rw [ha_eq, hheap0, e0]
       exact BeamcProofs.CertCheck.Region.byteApart_of_disjoint o1 o2 (Zn.ctx_alloc _ _ _ _ z1 z2) }
   exact BeamcProofs.RouteB.Checker.AllocWord.AllocWordSoundThm C a a1 v w work work1 run ne fr x hx
 
