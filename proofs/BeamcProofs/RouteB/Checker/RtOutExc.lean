@@ -718,7 +718,7 @@ private theorem pushNone_false_valued {p : mach_verify.segprod.Prod}
 /-- `call_clobbers` writing `[cret]` followed by `xreg_results nr` writes `retReg` (result `0`) and the first `nr` x
 registers (results `1..nr`). -/
 theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
-    {p : mach_verify.segprod.Prod} {ar1 ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {p : mach_verify.segprod.Prod} {cret : U8} {ar1 ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ws0 ws : alloc.vec.Vec opt_verify.seg.Write} {nr : U32} (hnr : nr.val ≤ 16)
     {P : WProg World} {g c k0 i : Nat} {π : Nat → Nat} {p' : CPath} {eC : Nat → BitVec 64}
     {pin : EntryPin} {σs : State World} {σt : MachEv.State World} {pi ci : Usize}
@@ -733,18 +733,17 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     (ha : ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a)
     (hcc : mach_verify.segprod.call_clobbers p ar1
-      (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws0, ar2))
+      (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 cret])) = ok (ws0, ar2))
     (hxr : mach_verify.segprod.xreg_results ar2 ws0 nr = ok (ws, ar3))
     (hwa : ws = a.writes)
     (hcr : mach_verify.segprod.call_roots cl.pB (P.W g).mf ar3 cl.pos cl.sp = ok (ro, cl.arA))
     (gA : Grows cl.arA (P.W g).arF) :
     OnlyPlaces (wArena ar)
-      (fun pl => pl = .reg p.ri.cret.val ∨
+      (fun pl => pl = .reg cret.val ∨
         ∃ j, j < nr.val ∧ pl = .ctx (BitVec.ofNat 64 (ctxOffXRegs + 8 * j)))
       a.writes.val ∧
       ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
         bar.results.val.length = nr.val + 1 ∧
-        (∀ r, bar.results.val[0]? = some r → ∃ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q r.val) ∧
         (∀ (j : Nat) r, bar.results.val[j + 1]? = some r →
           Has (wArena ar2') st2 (.ctx (BitVec.ofNat 64 (ctxOffXRegs + 8 * j))) r.val) := by
   subst hwa
@@ -784,8 +783,11 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     rw [List.countP_append, List.countP_singleton]
     simp only [BeamcProofs.CertCheck.SegCheckSound.seg_none_eq, ne_eq, not_true_eq_false, decide_false,
       Bool.false_eq_true, ite_false, Nat.add_zero]
-    have hv2 := pushNone_false_valued hws2
-    rw [hv2, BeamcProofs.CertCheck.BifCmpEff.rets_loop hws1]
+    have hv2 : ws2.val.countP (fun w => decide (w.val ≠ ssa_sym.sym.NONE)) =
+        ws1.val.countP (fun w => decide (w.val ≠ ssa_sym.sym.NONE)) := pushNone_false_valued hws2
+    rw [hv2]
+    change valued ws1.val = 1
+    rw [BeamcProofs.CertCheck.BifCmpEff.rets_loop hws1]
     have hph_ne : ph ≠ ssa_sym.sym.NONE := by
       have g_xr : Grows ar1c ar3 := BeamcProofs.CertCheck.SegprodGrows.xreg_results_grows_x hxr
       have no1c : ar1c.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g_xr no3
@@ -831,9 +833,8 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     rcases List.mem_append.mp hw with h | h
     · obtain ⟨r', hr', hl'⟩ := callClobbers_onlyRets hcc w h (by
         rw [BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]; exact hv)
-      have er : r' = UScalar.cast .U32 p.ri.cret := by simpa using hr'
-      rw [er] at hl'
-      exact ⟨.reg p.ri.cret.val, .inl rfl, r', hl', by simp [er]⟩
+      have er : r' = UScalar.cast .U32 cret := by simpa using hr'
+      exact ⟨.reg cret.val, .inl rfl, r', hl', by simp [er]⟩
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem h
       obtain ⟨-, ad, hl, ho, -⟩ := one j hj
       exact ⟨_, .inr ⟨j, by omega, rfl⟩, ad, 8#u8, hl, ho⟩
@@ -844,20 +845,7 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       have h := count nr.val le_rfl
       rw [List.take_of_length_le (by rw [ew, List.length_append]; omega), ← len, deref_val] at h
       omega
-    refine ⟨lenN, fun r hr => ?_, fun j r hr => ?_⟩
-    · exact BeamcProofs.CertCheck.RetWord.result_held H.hs H.hpc H.tgt H.iter H.event H.facts2 below
-        (fun stp h => by
-          cases Option.some.inj (hstp.symm.trans h)
-          intro w hw hv
-          rw [ew] at hw
-          rcases List.mem_append.mp hw with h' | h'
-          · obtain ⟨r', hr', hl'⟩ := callClobbers_onlyRets hcc w h' hv
-            have er : r' = UScalar.cast .U32 p.ri.cret := by simpa using hr'
-            rw [er] at hl'; exact fun wd hwd => by rw [hl'] at hwd; cases hwd
-          · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem h'
-            obtain ⟨-, ad, hl', ho, -⟩ := one j hj
-            exact fun wd hwd => by rw [hl'] at hwd; cases hwd)
-        (by rw [hbars]; exact List.getElem?_concat_length) (t := r) (List.mem_of_getElem? hr)
+    refine ⟨lenN, fun j r hr => ?_⟩
     · have hj : j < nr.val := by
         have h := (List.getElem?_eq_some_iff.mp hr).1
         have h : j + 1 < res.val.length := h
@@ -1782,7 +1770,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             simp only [ok.injEq, Option.some.injEq, Prod.mk.injEq] at e
             exact e.1.symm
           subst ec2
-          obtain ⟨resTy, nmd⟩ := hput2 (.inr (.inl hc1213)) _ H.path.2.2.1 H.facts2.2.2.1
+          obtain ⟨resTy, nmd⟩ := hput2 (by rcases hc1213 with rfl | rfl; exact .inr (.inl rfl); exact .inr (.inr (.inl rfl))) _ H.path.2.2.1 H.facts2.2.2.1
           have resTyT : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
               ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term := by
             simpa [hne8] using resTy
@@ -2431,12 +2419,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               ((¬(((P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 2).toNat / MachEv.primBranchOnlyFlag) % 2 = 1)) →
                 MachEv.ExcOf P.arch abiReal P.prog (R.T.st k'.1) e))) := by
         rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, -⟩ | ⟨h, -⟩
-        · rw [isCode] at h; simp [MachEv.primGetException] at h
-        · rw [isCode] at h; simp [MachEv.primReRaise] at h
-        · rw [isCode] at h; simp [MachEv.primHasMapFields] at h
+        · rw [isCode] at h; cases h
+        · rw [isCode] at h; cases h
+        · rw [isCode] at h; cases h
         · dsimp only at hrest; rw [harg2_n] at hrest; exact hrest.2.2
-        · rw [isCode] at h; simp [MachEv.primMapPutAssoc] at h
-        · rw [isCode] at h; simp [MachEv.primMapPutExact] at h
+        · rw [isCode] at h; cases h
+        · rw [isCode] at h; cases h
       obtain ⟨args, hargs, hout⟩ := hbranch
       have hvs_eq : vsM = args := by
         have hnotRaw : ∀ (j : Nat) (u : BeamcCore.Opt.ssa.ValId), usM.val[j]? = some u →
@@ -2520,7 +2508,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               have eQ := Option.some.inj (QM.hk.symm.trans Q0.hk)
               injection eQ with eds epop _ efl
               have hbar0_ex : ∃ bar0, ps0.bars.val[psT0.bars.val.length]? = some bar0 := by
-                obtain ⟨_, _, _, -, -, -, -, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H0.event
+                obtain ⟨_, _, _, -, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H0.event
                 refine ⟨_, ?_⟩
                 rw [hbars, List.getElem?_append_right le_rfl]
                 simp
@@ -2532,7 +2520,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               have hlen_tgt := (hret_len bar0 hbar0).1
               omega
             · omega
-          · obtain ⟨nr, hnr, hxr⟩ := hxr_rest
+          · obtain ⟨nr, hnr, hxr, -, -⟩ := hxr_rest
             exact ⟨h0, ar1, ws0, ar2, ar3, g1, hcc, hchk, nr, hnr, hxr⟩
         obtain ⟨hbo_z, _, _, _, _, _, _, hchk, nrM, hnrM, _⟩ := hbo0
         have harg2_bo : ¬(((P.arch.arg (movePc (R.T.st k.1) cl.pos.val).m 2).toNat / MachEv.primBranchOnlyFlag) % 2 = 1) := by
@@ -2547,7 +2535,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rw [← hm] at d
           rw [d]
           have : kb.bv.toNat / 2 ^ 32 % 2 = 0 := by simpa [UScalar.val] using hbo_z
-          rw [MachEv.primBranchOnlyFlag, this]; decide
+          rw [MachEv.primBranchOnlyFlag, this]; exact by omega
         rcases hout with ⟨vs, proc', tr', heval, hvslen, hret1, hreps⟩ | ⟨e, proc', tr', heval, hret0, hexc⟩
         · -- `.values vs`: normal return with `nM - 1` `.Term`s in `x_regs[0..nM-2]`
           have eR : (P.X g).runtime = P.runtime := (S.shared g hg).2.2.2.1
@@ -2573,7 +2561,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
               FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
               FullSsa.ExtPrim.eval, heval_s]
-            have hbr : FullSsa.bindResults (dsM.val.map (slot (P.X g).entry)) vs σ1.frame.regs =
+            have hbr : FullSsa.bindResults σ1.frame.regs (dsM.val.map (slot (P.X g).entry)) vs =
                 some (BeamcProofs.SsaSym.Ext.writesOf (P.X g).entry dsM.val vs σ1.frame.regs) := by
               clear hstepM hs1_block hreadsM heval_s
               generalize σ1.frame.regs = regs
@@ -2583,8 +2571,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 cases vs with
                 | nil => simp at hds_vs
                 | cons v vs =>
-                  simp only [List.length_cons, Nat.add_right_cancel_iff] at hds_vs
-                  simp [FullSsa.bindResults, BeamcProofs.SsaSym.Ext.writesOf, ih vs _ hds_vs]
+                  simp only [List.length_cons] at hds_vs
+                  simp [FullSsa.bindResults, BeamcProofs.SsaSym.Ext.writesOf, ih vs _ (Nat.add_right_cancel hds_vs)]
             rw [hbr]
             exact ⟨_, rfl, rfl, rfl, rfl,
               { world := rfl, mailbox := rfl, pid := rfl, stack := rfl, handlers := id, caught := fun _ => id }⟩
@@ -2750,9 +2738,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (by rintro _ ⟨j0, hj0, rfl⟩
                   refine .inl ⟨?_, resTyT⟩
                   have hj0' : j0 < nM.val - 1 := by omega
-                  obtain ⟨v, hv_eq, hrep⟩ := hreps j0 hj0'
-                  refine ⟨v, ?_⟩
-                  rw [wordAt_x S hg hctx (by omega)]; exact hrep)
+                  have hfa := (List.forall₂_iff_getElem.mp hreps)
+                  have hj_lt : j0 < vs.length := by simpa [hvslen] using hj0'
+                  refine ⟨vs[j0]'hj_lt, ?_⟩
+                  have hr := hfa.2 j0 (by simp; exact hj0') hj_lt
+                  simp only [List.getElem_map, List.getElem_range] at hr
+                  rw [wordAt_x S hg hctx (by omega)]; exact hr)
               (fun _ _ => nmd)
               (fun bar hb q hq u hu => .inl (resTyT bar hb q hq u hu))
               (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMapFail R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
@@ -2763,8 +2754,6 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             have hkey_get : ∃ key, certcheck_mach.path_check.barrier_key (.Prim dsM popM usM flM) = ok (some key) := by
               rw [hflM_eq, hpop_eq]
               obtain ⟨kp, hkp⟩ := prim_key_ok_11
-              have hlen_d : Slice.len dsM.deref = UScalar.cast .Usize (Slice.len usM.deref) - 1#usize := by
-                have := hdlen; omega
               have hdefs : certcheck_mach.path_check.prim_defs_ok dsM.deref .MapGetElements usM.deref = ok true := by
                 unfold certcheck_mach.path_check.prim_defs_ok
                 simp only [hkp, bind_ok]
@@ -2773,19 +2762,22 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have h2 : (2#usize ≤ Slice.len usM.deref) = true := by
                   simp [Slice.len, deref_val]; omega
                 simp only [h2, ↓reduceIte, bind_ok]
-                have hsub := UScalar.sub_equiv (Slice.len usM.deref) 1#usize
-                simp only [Slice.len, deref_val] at hsub ⊢
-                obtain ⟨i3, hi3, -⟩ : ∃ i3, Slice.len usM.deref - 1#usize = ok i3 ∧ i3.val = usM.val.length - 1 := by
-                  have hge : 1 ≤ usM.val.length := by omega
-                  have hok : ∃ i3, UScalar.sub (Slice.len usM.deref) 1#usize = ok i3 := by
-                    simp only [UScalar.sub]; split
-                    · exact ⟨_, rfl⟩
-                    · exfalso; simp [Slice.len, deref_val] at *; omega
-                  obtain ⟨i3, hi3⟩ := hok
-                  refine ⟨i3, hi3, ?_⟩
-                  rw [hi3] at hsub; simp [Slice.len, deref_val] at hsub; exact hsub.2.1
+                obtain ⟨i3, hi3, hi3v⟩ : ∃ i3, Slice.len usM.deref - 1#usize = ok i3 ∧ i3.val = usM.val.length - 1 := by
+                  have hge : 1 ≤ (Slice.len usM.deref).val := by simp [Slice.len, deref_val]; omega
+                  have hle : (1#usize).val ≤ (Slice.len usM.deref).val := by simpa using hge
+                  have hsub := UScalar.sub_equiv (Slice.len usM.deref) 1#usize
+                  cases hres : Slice.len usM.deref - 1#usize with
+                  | ok z =>
+                    rw [hres] at hsub
+                    exact ⟨z, rfl, by simp [Slice.len, deref_val] at hsub; omega⟩
+                  | fail e =>
+                    rw [hres] at hsub
+                    exact absurd hsub (by simp; omega)
+                  | div =>
+                    rw [hres] at hsub
+                    exact absurd hsub (by simp)
                 simp only [hi3, bind_ok, ok.injEq, decide_eq_true_eq]
-                exact UScalar.eq_of_val_eq (by rw [hdlen]; simp [Slice.len, deref_val] at *; omega)
+                exact UScalar.eq_of_val_eq (by rw [hi3v, hdlen]; simp [Slice.len, deref_val])
               have hqk : certcheck_mach.path_check.prim_query_key .MapGetElements = ok (some kp) := by
                 unfold certcheck_mach.path_check.prim_query_key
                 simp only [hkp, bind_ok]
@@ -2796,7 +2788,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               simp [hdefs, hqk, certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
               rw [clone_valId_vec, bind_ok]
             obtain ⟨keyGet, hkeyGet⟩ := hkey_get
-            refine ⟨_, _, _, _, _, QM.hb, QM.hk, hkeyGet, QM.pc, ⟨vs, land1, fun j0 d q v0 hd hq hv => ?_⟩,
+            refine ⟨_, _, _, _, _, QM.hb, QM.hk, hkeyGet, QM.pc, .inl ⟨vs, land1, fun j0 d q v0 hd hq hv => ?_⟩,
               fun _ _ _ h => by injection h with _ _ _ hfl; rw [hflM_eq] at hfl; cases hfl⟩
             have hd' : d ∈ dsM.val := by
               simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using List.mem_of_getElem? hd
@@ -2804,7 +2796,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               have h := (List.getElem?_eq_some_iff.mp hv).1; omega
             have ty : (P.X g).f.val_types.val[d.val]? = some .Term := wf_get.2.2 d hd'
             refine ⟨.Term, _, v0, ty, at1 j0 q hq, ?_, fun _ => rfl, fun h => ?_⟩
-            · have hrep := hreps j0 hj0; rw [hv] at hrep
+            · have hfa := (List.forall₂_iff_getElem.mp hreps)
+              have hj_lt : j0 < vs.length := (List.getElem?_eq_some_iff.mp hv).1
+              have hrep := hfa.2 j0 (by simp; exact hj0) hj_lt
+              simp only [List.getElem_map, List.getElem_range] at hrep
+              rw [List.getElem?_eq_getElem hj_lt] at hv
+              obtain rfl := Option.some.inj hv
               rw [wordAt_x S hg hctx (by omega), eA, eP]; exact hrep
             · exfalso
               have here : Defines (P.X g).f d bM (some kbM) := ⟨sbM, _, QM.hb, QM.hk, hd'⟩
@@ -2860,10 +2857,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have freeE : σ'.frame.caught = none := by
             cases hc : σ'.frame.caught with
             | none => rfl
-            | some x => exact absurd (free1.symm.trans (pk1.caught x hc)) (by simp)
+            | some x => exact absurd (free1.symm.trans (hpk'.caught x hc)) (by simp)
           exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
             (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 (hev.trans htr)
-              (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt)
+              (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans hpk') freeE) tgt)
             fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
               (fun h => by rw [coll] at h; cases h) stack.2.1 ent
         · -- `.failed e`: `PrimSite` via `raised_site`
@@ -2907,10 +2904,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (X := P.X g) (σt := movePc (R.T.st k.1) cl.pos.val) (mabi := abiReal)
               (QM.words vsM hallTyM hreadsM) hnotRaw hreadsM ?_ hxrM (eA.trans x86)
             rw [hlenM, eA, eP]; exact hargs2
+          have eR : (P.X g).runtime = P.runtime := (S.shared g hg).2.2.2.1
           rcases hout2 with ⟨vs2, p2, t2, he2, -, hr1, -⟩ | ⟨e2, p2, t2, he2, hr0, hexc2⟩
           · have h1 := evalMapPrim_values (by simp) (by rw [eR]; exact hvs_eq2 ▸ he2)
             rw [evalMapPrim_failed (by simp) (by rw [eR]; exact hvs_eq ▸ heval)] at h1; cases h1
-          · exact ⟨e2, hr0, hexc2 harg2_bo, by
+          · exact ⟨hr0, e2, hexc2 harg2_bo, by
               have htr_nil : tr' = [] := evalMapPrim_trace_nil (by simp) heval
               have heval_s : Prim.getMapElements.eval (P.X g).runtime σ1.currentModule σ1.process vsM =
                   .failed e σ1.process [] :=
@@ -3142,7 +3140,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get,
         certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
       rw [clone_valId_vec, bind_ok]), Q.pc,
-      ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
+      .inl ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
     have hd : ds.val[j]? = some d := hd
     have hj : j < 3 := by
       have h := (List.getElem?_eq_some_iff.mp hd).1
