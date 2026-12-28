@@ -776,10 +776,10 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                 | zero =>
                   have h0 : bar0.results.val[0]? = some (bar0.results.val[0]'hidx) := List.getElem?_eq_getElem hidx
                   obtain ⟨kf, hkf⟩ := hMflagF
-                  have hfl0 : bar0.results.val[0]? = some flag := by rw [hbar0_eq'] at hMflag0; exact hMflag0
-                  obtain rfl := Option.some.inj (hfl0.symm.trans h0)
+                  have hfl0 : bar0.results.val[0]? = some flag := by rw [hbar0_eq']; exact hMflag0
+                  have hfl_eq : bar0.results.val[0]'hidx = flag := Option.some.inj (h0.symm.trans hfl0)
                   rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?] at hkf
-                  have h0' : ar1.nodes.val[flag.val]? = some (.Val u) := hu
+                  have h0' : ar1.nodes.val[flag.val]? = some (.Val u) := by rw [← hfl_eq]; exact hu
                   have hkf' : ∃ nd, ar2.nodes.val[flag.val]? = some nd ∧
                       BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf nd = .Fresh kf := by
                     simpa [Option.map_eq_some_iff] using hkf
@@ -811,7 +811,9 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                   have hnode_j := hdst1 j (dsM.val[j]'hj_ds) (bar0.results.val[j + 1]'hidx)
                     (List.getElem?_eq_getElem hj_ds) hdrop_eq
                   have hr_res : resB2.val[j + 1]? = some (bar0.results.val[j + 1]'hidx) := by
-                    rw [← hbar0_eq']; exact List.getElem?_eq_getElem hidx
+                    have h := List.getElem?_eq_getElem hidx
+                    have hres : bar0.results.val = resB2.val := congrArg (·.results.val) hbar0_eq'
+                    rwa [hres] at h
                   obtain ⟨l3, l3n, l3v⟩ := pendR (bar0.results.val[j + 1]'hidx) (List.mem_of_getElem? hr_res) preZ'
                     (dsM.val[j]'hj_ds) hnode_j
                   obtain ⟨k', ⟨v2, hv2, rfl⟩, hEs, -⟩ := (pendZ (bar0.results.val[j + 1]'hidx).val l3).resolve_left
