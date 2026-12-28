@@ -908,7 +908,7 @@ theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (fun (s : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32 × alloc.vec.Vec Std.U32 × Bool × Std.Usize) =>
       certcheck_mach.path_check.pair_results_loop.body defs s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
     (fun s => Grows ar s.1 ∧ vs.val <+: s.2.2.1.val ∧
-      (s.1.overflow = false → s.2.2.2.1 = false →
+      (s.1.overflow = false → s.2.2.2 = false →
         vs.val.length = d.val + 1 →
         (∀ j d0 x, defs.val[j]? = some d0 → j < d.val → vs.val[j + 1]? = some x →
           ar.nodes.val[x.val]? = some (.Val d0)) →
@@ -916,7 +916,7 @@ theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
         ∀ j d0 x, defs.val[j]? = some d0 → j < s.2.2.2.2.val → s.2.2.1.val[j + 1]? = some x →
           s.1.nodes.val[x.val]? = some (.Val d0)))
     (fun s => Grows ar s.1 ∧ vs.val <+: s.2.2.1.val ∧
-      (s.1.overflow = false → s.2.2.2.1 = false →
+      (s.1.overflow = false → s.2.2.2 = false →
         vs.val.length = d.val + 1 →
         (∀ j d0 x, defs.val[j]? = some d0 → j < d.val → vs.val[j + 1]? = some x →
           ar.nodes.val[x.val]? = some (.Val d0)) →
@@ -1042,7 +1042,7 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
       · cases hl
       · peel_bind h as defs with hdefs
         have hdefs_eq : defs.val = ds.val := by
-          unfold BeamcCore.Opt.ssa.verify.instr_defs at hdefs
+          unfold ssa.verify.instr_defs at hdefs
           simp [alloc.vec.Vec.new] at hdefs
           exact (Result.ok_injective hdefs).symm
         peel_bind h as b2 with hb2
@@ -1073,7 +1073,7 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
           subst hi2'
           try dsimp only at hfr
           split at hfr
-          · ok_inj hfr
+          · simp only [Result.ok.injEq, Prod.mk.injEq] at hfr
             obtain ⟨-, rfl⟩ := hfr
             have := glp.2 rfl
             simp [this] at nov
@@ -1199,17 +1199,21 @@ theorem paired_results_mapGet_flag0 {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       rcases step with ⟨-, step⟩ | ⟨-, step⟩
       · rw [ite_eq_iff] at step
         rcases step with ⟨-, step⟩ | ⟨-, step⟩
-        · simp at step
+        · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          simp at step
         · ok_inj step; subst step; exact ⟨ga, hou⟩
       · ok_inj step; subst step; exact ⟨ga, hou⟩
   change (ite _ _ _) = _ at h
   rw [ite_eq_iff] at h
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
-  · simp at h
   · ok_inj h
     obtain ⟨h1, h2⟩ := h
     subst h1; subst h2
     exact (inv.2.resolve_left (by simp [nov])) e he rfl
+  · simp at h
 
 open BeamcProofs.CertCheck.CutWalk BeamcProofs.CertCheck.BarStepOnce in
 /-- On an accepted path, a barrier whose paired source row is `MapGetElements` with a failure edge
@@ -1272,9 +1276,9 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
       X.cert.paths.val[pi.val].pairs.val[i2]? = some (e.1, x2) → x1 = x2 := by
     intro i1 i2 x1 x2 hq1 hq2
     by_cases hne : X.cert.cut.paths.val[pi.val].f_blocks.val = []
-    · have := src_walk_empty_ps hwalk hne
+    · have heps := src_walk_empty_ps hwalk hne
       have hi1 := (List.getElem?_eq_some_iff.mp hq1).1
-      rw [← hpairE, this] at hi1; omega
+      rw [← hpairE, heps, np0] at hi1; omega
     obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nbE hne
     have pkE : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psE := by
       have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
@@ -1306,9 +1310,9 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
       obtain ⟨l1, e1⟩ := List.getElem?_eq_some_iff.mp hb1
       obtain ⟨l2, e2⟩ := List.getElem?_eq_some_iff.mp hb2
       rcases Nat.lt_trichotomy i1 i2 with lt | eq | gt
-      · have := hpw i1 i2 l1 l2 lt; rw [e1, e2, hqb1, hqb2] at this; omega
+      · have := hpw i1 i2 l1 l2 lt; simp only [e1, e2, hqb1, hqb2] at this; omega
       · exact eq
-      · have := hpw i2 i1 l2 l1 gt; rw [e1, e2, hqb1, hqb2] at this; omega
+      · have := hpw i2 i1 l2 l1 gt; simp only [e1, e2, hqb1, hqb2] at this; omega
     subst hij
     exact congrArg Prod.snd (Option.some.inj (hq1.symm.trans hq2))
   have hpair_mem : (e.1, ss) ∈ X.cert.paths.val[pi.val].pairs.val := by
