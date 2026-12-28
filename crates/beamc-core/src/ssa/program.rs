@@ -1393,7 +1393,7 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 /// the type tests 45..=53, 55..=57, 77, 114, 129 and `is_map` 156, `test_arity` 58, `is_tagged_tuple` 159, `get_list` 65, `get_tuple_element` 66,
 /// `put_list` 69, `get_hd` 162, `get_tl` 163, `put_tuple2` 164, `put_map_assoc` 154, `put_map_exact` 155,
 /// `has_map_fields` 157, `get_map_elements` 158, `trim` 136, `badmatch` 72, `if_end` 73,
-/// `case_end` 74, `badrecord` 180, `swap` 169, the remote calls `call_ext` 7 and `call_ext_last` 8 and the
+/// `case_end` 74, `badrecord` 180, `update_record` 181, `swap` 169, the remote calls `call_ext` 7 and `call_ext_last` 8 and the
 /// BIF instructions (`bif_opcode`). They take any operand `validate_module` accepts (typed registers,
 /// literals and big integers too), but for the shapes `data_narrow` checks. `validate_module` bounds the
 /// arity of a remote call by 255 and checks it against its import.
@@ -1434,6 +1434,7 @@ fn data_opcode(op: u16) -> bool {
             || op == 169
             || op == 171
             || op == 180
+            || op == 181
     }
 }
 
@@ -1461,7 +1462,7 @@ fn zero_label(a: &BeamArg) -> bool {
 /// (39..=44), `is_atom` 48, `is_nil` 52, `is_nonempty_list` 56, `is_tuple` 57, `is_map` 156 and
 /// `test_arity` 58 (`LiftAdmit.failShape`), the pairs of a switch (`select_val_narrow`), the free variables
 /// of `make_fun3` (`make_fun_narrow`), the pairs or keys of the map opcodes (`put_map_narrow`,
-/// `map_keys_narrow`, `get_map_narrow`), an arity of `test_arity` that fits a `u32`
+/// `map_keys_narrow`, `get_map_narrow`), the size and pairs of `update_record` (`update_record_narrow`), an arity of `test_arity` that fits a `u32`
 /// (`LiftAdmit.testArityShape`), elements of `put_tuple2` that are sources
 /// (`LiftAdmit.putTupleShape`), and the fail label 0 of a BIF instruction with operands
 /// (`LiftAdmit.noFailShape`): the failure edge of a guard BIF is an exception edge, which no certified
@@ -1499,6 +1500,8 @@ fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
         map_keys_narrow(args)
     } else if op == 158 {
         get_map_narrow(args)
+    } else if op == 181 {
+        update_record_narrow(args)
     } else {
         true
     }
@@ -1577,6 +1580,51 @@ fn map_pairs_narrow(items: &[BeamArg]) -> bool {
         k += 1;
     }
     all
+}
+
+/// The operands of `update_record Hint Size Src Dst [Pos, Val, ...]`
+/// (`LiftAdmit.updateRecordShape`): an atom hint, a size fitting a `u32`, a source operand and at
+/// least one pair of a 1-based position within `size` and a source value.
+fn update_record_narrow(args: &[BeamArg]) -> bool {
+    args.len() == 5
+        && matches!(args[0], BeamArg::Atom(_))
+        && match &args[1] {
+            BeamArg::Unsigned(size) => {
+                *size <= u32::MAX as u64
+                    && source_operand(&args[2])
+                    && match &args[4] {
+                        BeamArg::List(l) => update_record_pairs_narrow(l, *size),
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+}
+
+/// The items are a 1-based position within `size` (`Unsigned`) and a source operand in turn, at
+/// least one pair.
+fn update_record_pairs_narrow(items: &[BeamArg], size: u64) -> bool {
+    let mut all = items.len() % 2 == 0 && items.len() >= 2;
+    let mut k = 0;
+    while k < items.len() {
+        if k % 2 == 0 {
+            if !update_record_pos(&items[k], size) {
+                all = false;
+            }
+        } else if !source_operand(&items[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
+/// A 1-based tuple position within `size` (`Unsigned`).
+fn update_record_pos(a: &BeamArg, size: u64) -> bool {
+    match a {
+        BeamArg::Unsigned(pos) => *pos >= 1 && *pos <= size,
+        _ => false,
+    }
 }
 
 /// A source operand (`Frontend.IsSource`).
@@ -1766,9 +1814,9 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         }
         // A float constant that is an infinity or a NaN: no Erlang float is one (`FLOAT-FINITE`).
         SsaInstr::ConstFloatBits { bits, .. } => !float_bits_finite(*bits),
-        // A map update raises, so it has no failure edge; a map read has one (`LiftF0Compact.F0Emit`).
+        // A map or tuple update raises, so it has no failure edge; a map read has one (`LiftF0Compact.F0Emit`).
         SsaInstr::Prim {
-            op: PrimOp::MapPutAssoc | PrimOp::MapPutExact,
+            op: PrimOp::MapPutAssoc | PrimOp::MapPutExact | PrimOp::UpdateRecord { .. },
             fail,
             ..
         } => fail.is_some(),
@@ -4057,7 +4105,7 @@ mod frames_tests {
         }
         assert!(!narrow_instr(&make_fun(XReg(0), List(alloc::vec![Label(3)]))));
         assert!(!narrow_instr(&make_fun(XReg(0), XReg(1))));
-        for op in [38, 54, 61, 71, 75, 135, 137, 179, 181] {
+        for op in [38, 54, 61, 71, 75, 135, 137, 179] {
             assert!(!data_opcode(op), "{op}");
         }
         let arity = |label: u32, n: u64| ins(58, alloc::vec![Label(label), XReg(0), Unsigned(n)]);
@@ -4103,6 +4151,28 @@ mod frames_tests {
         assert!(!narrow_instr(&read(158, 3, alloc::vec![Atom(1), XReg(0), Atom(2)])));
         assert!(!narrow_instr(&read(158, 3, alloc::vec![XReg(0), Atom(1)])));
         assert!(!narrow_instr(&ins(158, alloc::vec![Label(3), typed()])));
+    }
+
+    /// `update_record` (181): atom hint, size fitting `u32`, source operand, at least one
+    /// `(1..=size, source)` pair.
+    #[test]
+    fn update_record_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        use BeamArg::{Atom, Label, List, LiteralRef, TypedReg, Unsigned, XReg, YReg};
+        let typed = || TypedReg { reg: 0, is_y: true, type_idx: 0 };
+        let upd = |hint: BeamArg, size: u64, src: BeamArg, pairs: Vec<BeamArg>| {
+            ins(181, alloc::vec![hint, Unsigned(size), src, YReg(0), List(pairs)])
+        };
+        assert!(narrow_instr(&upd(Atom(1), 3, typed(), alloc::vec![Unsigned(1), LiteralRef(0), Unsigned(3), XReg(1)])));
+        assert!(!narrow_instr(&upd(Unsigned(0), 3, XReg(0), alloc::vec![Unsigned(1), XReg(1)])));
+        assert!(!narrow_instr(&upd(Atom(1), u32::MAX as u64 + 1, XReg(0), alloc::vec![Unsigned(1), XReg(1)])));
+        assert!(!narrow_instr(&upd(Atom(1), 3, Label(3), alloc::vec![Unsigned(1), XReg(1)])));
+        assert!(!narrow_instr(&upd(Atom(1), 3, XReg(0), alloc::vec![])));
+        assert!(!narrow_instr(&upd(Atom(1), 3, XReg(0), alloc::vec![Unsigned(1)])));
+        assert!(!narrow_instr(&upd(Atom(1), 3, XReg(0), alloc::vec![Unsigned(0), XReg(1)])));
+        assert!(!narrow_instr(&upd(Atom(1), 3, XReg(0), alloc::vec![Unsigned(4), XReg(1)])));
+        assert!(!narrow_instr(&upd(Atom(1), 3, XReg(0), alloc::vec![Unsigned(1), Label(3)])));
+        assert!(!narrow_instr(&ins(181, alloc::vec![Atom(1), Unsigned(3), XReg(0), YReg(0)])));
     }
 
     /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts (a heap

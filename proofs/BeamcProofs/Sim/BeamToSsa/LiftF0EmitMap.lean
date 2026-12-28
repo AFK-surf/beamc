@@ -340,4 +340,186 @@ theorem emit_putMap_wide {code : U16} (opIs : code = 154#u16 ∨ code = 155#u16)
   rw [shape]
   exact @emit_putMap code opIs
 
+/-! ## `update_record` -/
+
+/-- The row of an `update_record` without a failure edge is an F0 row. -/
+theorem record_update_instr_f0 {d : ssa.ValId} {args : alloc.vec.Vec ssa.ValId} {size : U32}
+    {indices : alloc.vec.Vec U32} {inplace : Bool} {ins : ssa.SsaInstr}
+    (built : ssa.lift.record_update_instr d args size indices inplace = ok ins) :
+    F0Emit direct made ins := by
+  obtain ⟨_, rfl, _⟩ := BeamcProofs.Opt.Extracted.LiftConstructors.record_update_emission built
+  simp [F0Emit, LiftF0Compact.F0Prim]
+
+/-- Reading the field pairs of `update_record` only appends reads and leaves the handler stack alone. -/
+theorem read_record_fields_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput)
+    (entries : Slice beam.BeamArg) (size : Option U32) (args : alloc.vec.Vec ssa.ValId) (idx : Usize)
+    (good : Good direct made avoid rows s) :
+    Post (FnLift.read_record_fields s input entries size args idx)
+      (fun out => Steps direct made avoid rows s out.2.1 ∧ out.2.1.hstack = s.hstack) := by
+  rintro ⟨res, after, vals⟩ run
+  unfold FnLift.read_record_fields FnLift.read_record_fields_loop at run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun state : FnLift × alloc.vec.Vec ssa.ValId × alloc.vec.Vec U32 × Usize =>
+      Steps direct made avoid rows s state.1 ∧ state.1.hstack = s.hstack)
+    (fun out : (core.result.Result (alloc.vec.Vec U32) CompileError) × FnLift × alloc.vec.Vec ssa.ValId =>
+      Steps direct made avoid rows s out.2.1 ∧ out.2.1.hstack = s.hstack)
+    ?_ ?_ _ _ ⟨Steps.refl good, rfl⟩ run
+  · rintro ⟨cur, curArgs, keys, k⟩ next ⟨held, hs⟩ step
+    simp only [FnLift.read_record_fields_loop.body] at step
+    obtain ⟨i, _, step⟩ := (bind_eq_ok _ _ _).mp step
+    split at step
+    · obtain ⟨ba, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨r, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨cf, cfRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Ok val =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        reduce_at step
+        obtain ⟨keys1, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨ba1, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨r1, s1⟩, readRun, step⟩ := (bind_eq_ok _ _ _).mp step
+        have second := held.trans (read_steps cur _ ba1 idx held.1 _ readRun)
+        have stack1 : s1.hstack = cur.hstack := LiftStackFields.Worker.read cur _ ba1 idx _ readRun
+        obtain ⟨cf1, cf1Run, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases r1 with
+        | Ok val1 =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+          obtain rfl := Result.ok_injective cf1Run
+          reduce_at step
+          obtain ⟨args1, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨k1, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain rfl := ControlFlow.cont.inj (Result.ok_injective step)
+          exact ⟨second, stack1.trans hs⟩
+        | Err e =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+          obtain rfl := Result.ok_injective cf1Run
+          reduce_at step
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          exact absurd step (by simp)
+      | Err e =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        reduce_at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        exact absurd step (by simp)
+    · exact absurd step (by simp)
+  · rintro ⟨cur, curArgs, keys, k⟩ out ⟨held, hs⟩ step
+    simp only [FnLift.read_record_fields_loop.body] at step
+    obtain ⟨i, _, step⟩ := (bind_eq_ok _ _ _).mp step
+    split at step
+    · obtain ⟨ba, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨r, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨cf, cfRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Ok val =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        reduce_at step
+        obtain ⟨keys1, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨ba1, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨r1, s1⟩, readRun, step⟩ := (bind_eq_ok _ _ _).mp step
+        have second := held.trans (read_steps cur _ ba1 idx held.1 _ readRun)
+        have stack1 : s1.hstack = cur.hstack := LiftStackFields.Worker.read cur _ ba1 idx _ readRun
+        obtain ⟨cf1, cf1Run, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases r1 with
+        | Ok val1 =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+          obtain rfl := Result.ok_injective cf1Run
+          reduce_at step
+          obtain ⟨args1, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain ⟨k1, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          exact absurd step (by simp)
+        | Err e =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+          obtain rfl := Result.ok_injective cf1Run
+          reduce_at step
+          obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+          obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+          exact ⟨second, stack1.trans hs⟩
+      | Err e =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+        obtain rfl := Result.ok_injective cfRun
+        reduce_at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+        exact ⟨held, hs⟩
+    · obtain rfl := ControlFlow.done.inj (Result.ok_injective step)
+      exact ⟨held, hs⟩
+
+/-- The tuple source and the field pairs read, one fresh value, the row and the write. -/
+theorem lift_update_record_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput)
+    (a : Slice beam.BeamArg) (idx : Usize) (good : Good direct made avoid rows s)
+    (noHandler : s.hstack.val = []) :
+    Post (FnLift.lift_update_record s input a idx) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_update_record at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  split at run
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact Steps.refl good
+  · obtain ⟨size, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨l, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s1⟩, readRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have first := read_steps s input _ idx good _ readRun
+    have stack1 : s1.hstack = s.hstack := LiftStackFields.Worker.read s input _ idx _ readRun
+    try_ok r val else first
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r1, s2, ret1⟩, fieldsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨second0, stack2⟩ := read_record_fields_steps s1 input l (some size) _ idx first.1 _ fieldsRun
+    have second := first.trans second0
+    try_ok r1 val1 else second
+    obtain ⟨⟨r2, s3⟩, excRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have edge : FnLift.exc_edge s2 input idx = ok (.Ok none, s2) :=
+      exc_edge_empty s2 input idx (by rw [stack2, stack1]; exact noHandler)
+    rw [edge] at excRun
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective excRun)
+    obtain ⟨cf2, cf2Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf2Run
+    obtain rfl := Result.ok_injective cf2Run
+    reduce_at run
+    obtain ⟨⟨d, s4⟩, newRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have third := second.trans (new_val_steps s2 _ second.1 _ newRun)
+    obtain ⟨si, siRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, rfl, _⟩ := BeamcProofs.Opt.Extracted.LiftConstructors.record_update_emission siRun
+    reduce_at run
+    obtain ⟨s5, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have fourth := third.trans (emit_f0 s4 _ (record_update_instr_f0 siRun) third.1 s5 emitRun)
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r3, s6⟩, writeRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have fifth := fourth.trans (write_steps s5 input _ d idx fourth.1 _ writeRun)
+    try_ok r3 _u else fifth
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact fifth
+
+theorem emit_updateRecord {operands : beam.BeamInstr → Prop} : EmitOk ⟨181, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 181#u16 := UScalar.eq_of_val_eq (by simpa using op)
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, mapRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step : Steps direct made avoid rows s s1 := by
+    unfold FnLift.lift_map_or_record at mapRun
+    reduce_at mapRun
+    obtain ⟨⟨r1, s2⟩, updRun, mapRun⟩ := (bind_eq_ok _ _ _).mp mapRun
+    have upd := lift_update_record_steps s input _ idx good noHandler _ updRun
+    obtain ⟨cf, cfRun, mapRun⟩ := (bind_eq_ok _ _ _).mp mapRun
+    cases r1 <;> simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun <;>
+      obtain rfl := Result.ok_injective cfRun <;> reduce_at mapRun
+    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective mapRun)
+      exact upd
+    · obtain ⟨_, _, mapRun⟩ := (bind_eq_ok _ _ _).mp mapRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective mapRun)
+      exact upd
+  forward_state <;> exact step.lifted
+
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows
