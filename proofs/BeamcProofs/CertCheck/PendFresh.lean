@@ -1329,7 +1329,7 @@ theorem children_ne_of_noKid {x : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
            rcases hc with rfl | rfl | rfl <;>
              first
                | (exact .inl rfl)
-               | (right; simp only [ofExtractedLeaf, decodeLeaf]; split_ifs <;> simp [ofExtracted, kidsW]))
+               | (right; simp only [ofExtractedLeaf, decodeLeaf]; try split_ifs <;> simp [ofExtracted, kidsW]))
   intro c hc
   rcases hmem c hc with rfl | hm
   · exact .inl rfl
@@ -1493,8 +1493,9 @@ theorem subst_noKid (R : Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa
                   have hreb_res : Grows a0 a' ∧ (a'.overflow = false → NoKid x a' ∧ ¬ StateNodeF s' x ∧ r'.val ≠ x) := by
                     by_cases ho0 : a0.overflow = false
                     · exact rebuild_mach_noKid (prefix_getElem? hg.1 hfr) hnn ho0 (htop_ne ho0)
-                        (hok ho0).1 (hok ho0).2 (fun p hp hp1 _ => hm p hp hp1 ho0)
-                        (by cases m0; simpa [alloc.vec.Vec.deref, alloc.vec.Vec.slice] using hreb)
+                        (hok ho0).1 (hok ho0).2
+                        (fun p hp hp1 _ => hm p (by simpa [alloc.vec.Vec.deref, Slice.from_val] using hp) hp1 ho0)
+                        hreb
                     · have ho0t : a0.overflow = true := by cases h1 : a0.overflow <;> simp_all
                       have gr := (BeamcProofs.CertCheck.Rebuild.rebuild_sound R
                         (BeamcProofs.CertCheck.MemLeaf.memLeafOK R) a0 s0 _ top r' a' s' hreb).1.1
@@ -1578,8 +1579,8 @@ theorem subst_noKid (R : Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa
       refine ⟨hg, fun ho => ⟨(hok ho).1, (hok ho).2, ?_⟩⟩
       by_cases hne : i = ssa_sym.sym.NONE
       · exact fun heq => hnn (by rw [← heq, hne])
-      · exact hm (n, i) (BeamcProofs.CertCheck.SubstMemo.memo_get_mem
-          (by cases memo; simpa [alloc.vec.Vec.deref, alloc.vec.Vec.slice] using hi) hne) hn_ne ho
+      · exact hm (n, i) (by simpa [alloc.vec.Vec.deref, Slice.from_val] using
+          BeamcProofs.CertCheck.SubstMemo.memo_get_mem hi hne) hn_ne ho
 
 /-- `subst_flags` preserves `NoKid x` and `¬ StateNodeF st x`, and returns `v.val ≠ x` (when `ar'.overflow = false`). -/
 theorem subst_flags_noKid (R : Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
