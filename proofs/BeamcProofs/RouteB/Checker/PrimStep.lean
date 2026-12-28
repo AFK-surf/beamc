@@ -240,7 +240,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
             ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
               excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨nr, hnr⟩)⟩⟩, o1, him⟩,
           hcr, g⟩,
-        fun h => by simp_all only [reduceCtorEq]⟩
+        fun h => absurd (h.symm.trans hc12) (by decide)⟩
     · -- `MapPutExact` (13)
       obtain ⟨-, fold, args', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
         BeamcProofs.RouteB.E2.prim_query_call_ok hnr hq
@@ -266,7 +266,7 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
             ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
               excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨nr, hnr⟩)⟩⟩, o1, him⟩,
           hcr, g⟩,
-        fun h => by simp_all only [reduceCtorEq]⟩
+        fun h => absurd (h.symm.trans hc13) (by decide)⟩
     · -- `GetException` (18)
       have hnr3 : nr = 3#u32 := by rw [hnr] at h3; exact Option.some.inj (congrArg some (by cases h3; rfl))
       obtain ⟨-, fold, xs', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
@@ -287,7 +287,8 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
           excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨nr, hnr⟩)⟩⟩, o1, him⟩,
         ⟨ws, hr⟩, hkd,
         ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
-        ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩⟩
+        ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩,
+        fun h => absurd (h.symm.trans hc18) (by decide)⟩
     · -- `ReRaise` (22)
       have hnr0 : nr = 0#u32 := by rw [hnr] at h0; cases h0; rfl
       obtain ⟨-, fold, xs', ar1, hx, ws0, ar2, ws', ar3, roots', hcc, hxr, hcr, ho⟩ :=
@@ -308,7 +309,8 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
           excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inl ⟨nr, hnr⟩)⟩⟩, o1, him⟩,
         ⟨ws, hr⟩, hkd,
         ⟨ar1, hx, ((call_clobbers_grows hcc).trans ((xreg_results_grows_x hxr).trans (call_roots_grows hcr))).trans g⟩,
-        ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩⟩
+        ⟨ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc, by rw [← hw]; exact hxr, hcr, g⟩,
+        fun h => absurd (h.symm.trans hc22) (by decide)⟩
   · -- `XRegsTail` branch-only: `MapGetElements` (11)
     have hc11 : code = 11#u32 := by
       rcases cases_ with ⟨-, e'⟩ | ⟨hc, -⟩ | ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨-, e'⟩ | ⟨-, e'⟩

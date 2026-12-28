@@ -626,7 +626,7 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
   obtain rfl := List.mem_singleton.mp hq
   show ((∃ v, LaneRepr _ .Term (σv.m.regs q.val) v) ∧ _) ∨ (σv.m.regs q.val = _ ∧ _) ∨ _
   rw [hcret]
-  exact hv.imp (fun h => ⟨h, resTy⟩) (fun h => .inl ⟨h.1, h.2, notMap⟩)
+  exact hv.imp (fun h => ⟨h, resTy⟩) (fun h => .inl ⟨h.1, h.2.1, notMap⟩)
 
 /-- **Back from a call that is no packed resolver's** the walk is at the op after the call, and reads the machine as it is. -/
 theorem back_at (S : ProgStat P mabi row sigs) {g : Nat} (hg : g < P.nfun)
