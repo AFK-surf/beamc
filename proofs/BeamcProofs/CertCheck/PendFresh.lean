@@ -2391,12 +2391,13 @@ theorem barrierGc_noKid (R : Reads) {x : Nat} {kf : U32}
   rcases col with hc | hc
   · obtain ⟨op, imm, args, roots, sv, hk, -, hgb⟩ :=
       BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c h hc
-    obtain ⟨hg, hok⟩ := gcBoundary_noKid R hfr hnn nk nst hcsr (hroots op imm args roots hk) hgb
+    obtain ⟨hg, hok⟩ := gcBoundary_noKid (roots := alloc.vec.Vec.deref roots) R hfr hnn nk nst hcsr
+      (fun a wd hm => hroots op imm args roots hk a wd (by simpa [BeamcProofs.Ssa.deref_val] using hm)) hgb
     exact ⟨hg, fun ho => by
       obtain ⟨nk1, nst1, hcar⟩ := hok ho
       exact ⟨nk1, nst1, fun e he => (hcar c rfl e he).2⟩⟩
   · obtain ⟨hsub, rfl, rfl⟩ := BeamcProofs.CertCheck.BarResPin.barrierGc_nc h hc
     exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ =>
-      ⟨nk, nst, fun e he => fun heq => nst (.inl (.inr (.inl ⟨e, hsub e he, .inr heq.symm⟩)))⟩⟩
+      ⟨nk, nst, fun e he => fun heq => nst (.inl (.inr (.inl ⟨e, hsub e he, .inr heq⟩)))⟩⟩
 
 end BeamcProofs.CertCheck.PendFresh
