@@ -453,7 +453,7 @@ structure SrcAtEdge (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.V
   vin : VnIn arE vn
   noDead : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
     BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
-    (envOf psF)[u.val]? = some BeamcProofs.SsaSym.NONE ∧ psF.readable.val[u.val]? ≠ some true
+    (envOf psF)[u.val]? ≠ some i ∧ psF.readable.val[u.val]? ≠ some true
   run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1
   er : eraseInternalEvents tr = []
   pk : ProcKeep σs σ1

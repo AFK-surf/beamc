@@ -374,7 +374,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   obtain ⟨hlen', res, hbar, hbar', -⟩ := tgt_bar_pend R gcG ht hs hpc hsg sf ct hi hte no2 pre2
   -- the pair
   obtain ⟨ara, op', imm', us', rs', r, hpb, hr, hts, -⟩ := src_term_left hst hsb hbif
-  obtain ⟨bar0, hb0, rfl, -, -, hdec⟩ := pair_barrier_shape hpb
+  obtain ⟨bar0, hb0, rfl, henv1, hread1, hdec⟩ := pair_barrier_shape hpb
   have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? =
       some { step, op, imm, args, results := res, epoch := st.epoch } := by
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
@@ -439,7 +439,9 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
       · obtain ⟨bar, hb, hop, himm, hr'⟩ := h0.1
         exact ⟨bar, hps.2 bar hb, hop, himm, hr'⟩
       · intro u hu
-        exact by sorry),
+        have h1 := h0.2 u hu
+        rw [henv1, hread1]
+        exact h1),
     pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
     by rw [h2.hbu]; exact hpcσ, fun _ _ _ _ _ hw => ?_⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩

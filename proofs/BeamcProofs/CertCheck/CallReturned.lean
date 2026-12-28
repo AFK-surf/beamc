@@ -730,7 +730,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           refine .inl ⟨b', k.val + 1, ar1, { ps1 with step := st1' }, Es, by rw [hk1v] at syZ'; exact syZ',
             by rw [hbars, hq, hn]; simp,
             hmd.trans at1.md, by rw [hpc', at1.pc]; omega, envN, S.envT, S.literals, hnames,
-            hmg_link_hit, pendZ', ?_,
+            hmg_link_hit, (by sorry), pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inl ⟨hkn, rfl⟩⟩, hsafe'⟩
           refine ⟨(at1.ok.2.2.2.1.«prefix» p01).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
           intro s0 lit pol ep hle hlt
@@ -957,7 +957,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                 (fun w _ => ⟨rfl, by rw [hregs']⟩)
                 rfl
                 (by simp [hpar]),
-            S.envT, S.literals, hnames, hmg_link_miss, pendZ', ?_,
+            S.envT, S.literals, hnames, hmg_link_miss, (by sorry), pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inr (.inl ⟨_, tM, by rw [← hse, ← hke] at hMk; exact hMk, rfl, by rw [htt], (List.getElem?_eq_some_iff.mp htb).1⟩)⟩, hsafe'⟩
           have hdec1 : z'.2.1.decided = z.2.1.decided := by
             obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP

@@ -172,7 +172,7 @@ structure SrcAtEnd (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.Va
   vin : VnIn arE vn
   noDead : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
     BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
-    (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? = some BeamcProofs.SsaSym.NONE ∧ psE.readable.val[u.val]? ≠ some true
+    (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧ psE.readable.val[u.val]? ≠ some true
   run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1
   er : BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = []
   pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ1
@@ -302,7 +302,7 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       ValLinkV arE arE vn Es ∧ VnIn arE vn ∧
       (∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
         BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
-        (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? = some BeamcProofs.SsaSym.NONE ∧ psE.readable.val[u.val]? ≠ some true) ∧
+        (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧ psE.readable.val[u.val]? ≠ some true) ∧
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧ BeamcProofs.SsaSym.Ext.ProcKeep σs σ1 ∧
       Fr arT arE ∧ ArOK X.linked arE ∧

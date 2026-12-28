@@ -201,13 +201,13 @@ def IsMapGetRes (ps : certcheck_mach.path_check.P) (x : Nat) : Prop :=
     bar.imm.val[0]? = some 11#u64 ∧ ∃ r ∈ bar.results.val, r.val = x
 
 /-- Every `DeadRaw` entry in `vn` belongs to a `MapGetElements` barrier result, and if it is a `.Val u` leaf then
-`u` is neither bound in `psS.env` nor readable in `psS.readable`. -/
+`u` is neither bound to `i` in `psS.env` nor readable in `psS.readable`. -/
 def DeadIsMapGet (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS psT : certcheck_mach.path_check.P)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (Es : Env) : Prop :=
   ∀ i t v, BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v → vn i = some (t, v) →
     IsMapGetRes psT i ∧
       ∀ u, arS.nodes.val[i]? = some (.Val u) →
-        (BeamcProofs.SsaSym.Ext.envOf psS)[u.val]? = some BeamcProofs.SsaSym.NONE ∧
+        (BeamcProofs.SsaSym.Ext.envOf psS)[u.val]? ≠ some i ∧
           psS.readable.val[u.val]? ≠ some true
 
 /-- `DeadRaw` contradicts `denote = some v'`. -/

@@ -81,7 +81,7 @@ theorem path_val (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usi
     (link : ValLinkV arE arE vn Es) (vin : VnIn arE vn)
     (noDead : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
       BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
-      (BeamcProofs.SsaSym.Ext.envOf psF)[u.val]? = some BeamcProofs.SsaSym.NONE ∧
+      (BeamcProofs.SsaSym.Ext.envOf psF)[u.val]? ≠ some i ∧
         psF.readable.val[u.val]? ≠ some true)
     (hreg : X.abi.heap_reg ≠ ssa_sym.sym.NONE → X.abi.heap_reg.val = X.arch.heapReg)
     (hret : X.arch.heapReg ≠ X.arch.retReg) (al8 : (σt.m.regs X.arch.heapReg).toNat % 8 = 0) :

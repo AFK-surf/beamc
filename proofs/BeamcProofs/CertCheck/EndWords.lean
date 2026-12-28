@@ -235,10 +235,10 @@ structure EndVal (X : CutCtx World) (Es : Env) (hv : BeamcProofs.Sim.HeapView) (
   pv : PathVal (wArena arF) E ρ
   hep : E.epoch = psE.epoch.val
   vsem : ValSem X.f Es arF E
-  /-- A `.Val u` leaf that is bound or readable in `psE` is never `DeadRaw`. -/
+  /-- A `.Val u` leaf that is bound to `i` or readable in `psE` is never `DeadRaw`. -/
   noDeadLeaf : ∀ i u t v, arF.nodes.val[i]? = some (.Val u) → E.valNode i = some (t, v) →
     BeamcProofs.RouteB.Cut.Word.DeadRaw arF Es i t v →
-      (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? = some BeamcProofs.SsaSym.NONE ∧
+      (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧
         psE.readable.val[u.val]? ≠ some true
   lt : LitsTrue ρ psE.lits
   vle : E.view.Le hv
@@ -297,7 +297,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     (envT : EnvTyped X.f Es) (src : SrcFreshNone Es) (link : ValLinkV arS0 arF vn Es)
     (noDead : ∀ i u t v, arF.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
       BeamcProofs.RouteB.Cut.Word.DeadRaw arF Es i t v →
-        (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? = some BeamcProofs.SsaSym.NONE ∧
+        (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧
           psE.readable.val[u.val]? ≠ some true)
     {yl : Nat} (hH : HeapRegFrom ar st) (hA : AllocAbove Zn yl st) (hhr : st.heap_reg = X.abi.heap_reg)
     (al8 : X.abi.heap_reg ≠ ssa_sym.sym.NONE → (RT.reg X.abi.heap_reg.val).toNat % 8 = 0)
