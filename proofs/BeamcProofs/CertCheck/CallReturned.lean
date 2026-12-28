@@ -760,15 +760,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             · obtain ⟨bar, hb, r, hr, rfl⟩ := hbr_i
               obtain ⟨bar', hb', hop, himm⟩ := hbar_op
               obtain rfl := Option.some.inj (hb.symm.trans hb')
-              refine ⟨⟨bar, List.mem_of_getElem? hb, hop, himm, r, hr, rfl⟩, fun u hu => ⟨fun he => ?_, fun hr' => ?_⟩⟩
-              · have hne : r.val ≠ BeamcProofs.SsaSym.NONE := by
-                  have hnone : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
-                  have hlen : (BeamcProofs.SsaSym.Ext.absArena ar1).length = ar1.nodes.val.length := List.length_map _
-                  omega
-                have hreg := (envN.1 u r.val he hne).2
-                obtain ⟨x, hx⟩ := envN.2.2.2.2 u r.val he hne
-                obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hx
-                exact deadRaw_not_denote hd hy
+              refine ⟨⟨bar, List.mem_of_getElem? hb, hop, himm, r, hr, rfl⟩, fun u hu => ?_⟩
               · have hbar_eq : bar = bar0 := Option.some.inj (hb.symm.trans hbar0)
                 rw [hbar_eq] at hr
                 obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hr

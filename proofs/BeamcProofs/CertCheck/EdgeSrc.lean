@@ -579,9 +579,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         simp at hx
     exact ⟨Es, σs, [],
       { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE,
-        noDead := fun i u t v hu hv hd => by
-          have h := (hnd i t v (har ▸ hd) hv).2 u (har ▸ hu)
-          exact ⟨fun he => h.1 (by rw [hps]; exact old u i he), by simpa [hps] using h.2⟩,
+        noDead := fun i u t v hu hv hd =>
+          False.elim ((hnd i t v (har ▸ hd) hv).2 u (har ▸ hu)),
         run := .refl _, er := rfl,
         pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
         vals := srcVals_seen fun v i _ hv hn => (env.1 v i (old v i hv) hn).1,
@@ -604,26 +603,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     have envF := env_edge0 env hbp bind S.uniq finE.1 bdE S.raw
     exact ⟨Es, σs, [],
       { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE,
-        noDead := fun i u t v hu hv hd => by
-          have hndE := DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd
-          have h := (hndE i t v hd hv).2 u hu
-          obtain ⟨_, -, -, rd, -⟩ := bind_params_spec bind
-          refine ⟨fun he => ?_, by rw [rd]; exact h.2⟩
-          rcases bound_cases S.uniq hsb bind he with ⟨-, hold⟩ | ⟨q, x, hq, hx, rfl⟩
-          · exact h.1 hold
-          · have hlt : x.val < (absArena arE).length := by
-              simp only [absArena, List.length_map]; exact (List.getElem?_eq_some_iff.mp hu).1
-            have hne : x.val ≠ NONE := by
-              have : NONE = 4294967295 := rfl; have := finE.2.1; omega
-            obtain ⟨sb', hsb', -, spec⟩ := block_params_spec hbp
-            obtain rfl : sb' = sb := Option.some.inj (hsb'.symm.trans hsb)
-            obtain ⟨a1, a2, f1, hsv, f2⟩ := spec q u x hq hx
-            obtain ⟨nov2, p2⟩ := fr_down f2 finE.1 bdE
-            rcases EdgeEnd.src_val_cases hsv (fun e => hne (by rw [e]; exact none_val)) with
-              ⟨h1, -, -⟩ | ⟨-, ⟨hr, -⟩ | ⟨-, hc⟩⟩
-            · exact h.1 h1
-            · exact h.2 hr
-            · exact param_not_const S.uniq hsb (List.mem_of_getElem? hq) hc nov2 (lt_of_le_of_lt p2.length_le bdE) hne,
+        noDead := fun i u t v hu hv hd =>
+          False.elim ((DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd i t v hd hv).2 u hu),
         run := .refl _, er := rfl,
         pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
         vals := srcVals_seen fun v i _ hv hn => (envF.1 v i hv hn).1,
@@ -646,22 +627,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     have run := run1.after run0
     exact ⟨Es, σ1, tr0 ++ tr1,
       { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE,
-        noDead := fun i u t v hu hv hd => by
-          have hne : i ≠ NONE := by
-            have hle := finE.2.1; have hlt : i < (absArena arE).length := by
-              simp only [absArena, List.length_map]; exact (List.getElem?_eq_some_iff.mp hu).1
-            omega
-          refine ⟨fun he => ?_, fun hr => ?_⟩
-          · have hreg := (at1.env.1 u i he hne).2
-            obtain ⟨x, hx⟩ := at1.env.2.2.2.2 u i he hne
-            obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hx
-            exact deadRaw_not_denote hd hy
-          · have hsub := (sil_readableSub (hed.sil (.refl _ _ _))).trans (sil_readableSub hsil)
-            have hndE := DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd
-            have h0 := (hndE i t v hd hv).2 u hu
-            obtain ⟨_, -, -, rd, -⟩ := bind_params_spec bind
-            rw [rd] at hr
-            exact h0.2 (hsub u.val hr),
+        noDead := fun i u t v hu hv hd =>
+          False.elim ((DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd i t v hd hv).2 u hu),
         run := run.via,
         er := by rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er0, er1]; rfl
         pk := pk0.trans pk1,
@@ -725,38 +692,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     have run' := ResPlus.after ⟨_, _, _, quiet_term hbu ⟨at1.md, at1.pc⟩ nbif, hstep, .refl _, rfl⟩ run
     exact ⟨Es, _, _,
       { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE,
-        noDead := fun i u t v hu hv hd => by
-          have hne : i ≠ NONE := by
-            have hle := finE.2.1; have hlt : i < (absArena arE).length := by
-              simp only [absArena, List.length_map]; exact (List.getElem?_eq_some_iff.mp hu).1
-            omega
-          refine ⟨fun he => ?_, fun hr => ?_⟩
-          · rcases bound_cases S.uniq hsb bind he with ⟨-, hold⟩ | ⟨q, x, hq, hx, rfl⟩
-            · have hold' : (envOf z'.2.1)[u.val]? = some i := by
-                simpa [BeamcProofs.SsaSym.Ext.envOf, hps] using hold
-              have hreg := (at1.env.1 u i hold' hne).2
-              obtain ⟨y0, hy0⟩ := at1.env.2.2.2.2 u i hold' hne
-              obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hy0
-              have p_st := (BeamcProofs.CertCheck.CutWalk.termFr _ _ _ _ _ _ _ _ _ _ _ hst).2 finE.1 bdE
-              have hyE : denote (absArena arE) Es i = some y := by
-                rw [BeamcProofs.SsaSym.denote_prefix Es p_st i (at1.env.1 u i hold' hne).1]
-                exact hy
-              exact deadRaw_not_denote hd hyE
-            · obtain ⟨hqa, ex⟩ := List.getElem?_eq_some_iff.mp hx
-              obtain ⟨vl, vget⟩ := BeamcProofs.SsaSym.Ext.mapM_get
-                (show (a.val.map (·.val)).mapM (denote (absArena arE) Es) = some values from hden)
-              have hq' : q < (a.val.map (·.val)).length := by simpa using hqa
-              have hdx := vget q hq' (by rw [vl]; exact hq')
-              simp only [List.getElem_map, ex] at hdx
-              exact deadRaw_not_denote hd hdx
-          · have hsub := sil_readableSub hsil
-            obtain ⟨_, _, -, -, -, -, hps_eq, -⟩ :=
-              BeamcProofs.RouteB.Checker.SelfTail.src_term_selfTail_inv hst hbu hterm
-            have hndE := DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd
-            have h0 := (hndE i t v hd hv).2 u hu
-            obtain ⟨_, _, -, rd, -⟩ := bind_params_spec bind
-            rw [rd, hps] at hr
-            exact h0.2 (hsub u.val hr),
+        noDead := fun i u t v hu hv hd =>
+          False.elim ((DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd i t v hd hv).2 u hu),
         run := run'.via,
         er := by
           rw [BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append, er, List.append_nil, er1]; rfl

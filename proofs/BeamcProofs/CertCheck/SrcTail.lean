@@ -438,10 +438,7 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
       refine ⟨?_, ?_⟩
       · obtain ⟨bar, hb, hop, himm, hr'⟩ := h0.1
         exact ⟨bar, hps.2 bar hb, hop, himm, hr'⟩
-      · intro u hu
-        have h1 := h0.2 u hu
-        rw [henv1, hread1]
-        exact h1),
+      · exact h0.2),
     pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
     by rw [h2.hbu]; exact hpcσ, fun _ _ _ _ _ hw => ?_⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩

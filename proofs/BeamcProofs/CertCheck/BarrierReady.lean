@@ -226,20 +226,8 @@ theorem deadIsMapGet_of_env {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List Be
     (hnd : DeadIsMapGet ar0 ps0 psT vn Es) (hread : ReadableSub psS ps0)
     (hb : arS.nodes.val.length < 4294967295)
     (env : BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena arS) Es f entry psS regs pos) :
-    DeadIsMapGet arS psS psT vn Es := by
-  have hnd' := DeadIsMapGet.grow pre vin hnd
-  intro i t v hd hv
-  have hi : i < ar0.nodes.val.length := vin i _ hv
-  obtain ⟨hm, hl⟩ := hnd' i t v hd hv
-  refine ⟨hm, fun u hu => ⟨fun he => ?_, fun hr => (hl u hu).2 (hread u.val hr)⟩⟩
-  have hne : i ≠ BeamcProofs.SsaSym.NONE := by
-    have : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
-    have hle := pre.length_le
-    omega
-  have hr := (env.1 u i he hne).2
-  obtain ⟨x, hx⟩ := env.2.2.2.2 u i he hne
-  obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hr hx
-  exact deadRaw_not_denote hd hy
+    DeadIsMapGet arS psS psT vn Es :=
+  DeadIsMapGet.grow pre vin hnd
 
 private theorem switch_is_tuple_readable {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ps ps' : certcheck_mach.path_check.P} {px : BeamcCore.Opt.certfmt.PathExt}

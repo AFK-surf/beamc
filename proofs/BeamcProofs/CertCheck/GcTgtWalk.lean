@@ -144,7 +144,8 @@ theorem termLane_of_out {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF
     {st st1 st2 stF : certcheck_mach.MState} {roots kept saved : Slice opt_verify.seg.Loc} {room : U32} {en : Bool}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2 st2 arF stF) (no2 : ar2.overflow = false)
-    (term : ∀ x, TermVal ar2 st1.terms.val x → ∀ t v, vn x.val = some (t, v) → t = .Term) :
+    (term : ∀ x, TermVal ar2 st1.terms.val x → ((wArena ar2)[x.val]?.any isValueNode) = true →
+      ∀ t v, vn x.val = some (t, v) → t = .Term) :
     TermLane ar2 roots st2.regs.val st2.mem.val vn := by
   obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, -⟩ := out
   have no1 := BeamcProofs.CertCheck.WalkGcStep.no_back g12.2.1 no2
@@ -158,13 +159,13 @@ theorem termLane_of_out {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar2 arF
   · obtain ⟨e0, -, -, ⟨-, hk⟩ | hf⟩ := BeamcProofs.CertCheck.WalkGcStep.regOK_of_mem hlen hreg he
     · rcases hk with ⟨k, hk, -⟩ | ⟨-, _, -, -, ht⟩ | ⟨-, c, hc, -⟩ | ⟨-, hn, -⟩
       · exact nov hk rfl hv
-      · exact term _ ht t x hx
+      · exact term _ ht hv t x hx
       · exact nov hc rfl hv
       · exact absurd (Result.ok_injective (hn.symm.trans hr)) (by decide)
     · obtain ⟨-, k, hk⟩ := hf no2
       exact nov (BeamcProofs.CertCheck.Rebuild.w_plain hk rfl) rfl hv
   · rcases hcar e he with ⟨-, -, -, ad, -, -, w, -, -, ht⟩ | ⟨-, -, r, -, -, hn⟩
-    · exact term _ (ht.mono g12.1) t x hx
+    · exact term _ (ht.mono g12.1) hv t x hx
     · exact nov (prefix_getElem? (wArena_prefix g12.1) (hn no1)) rfl hv
 
 /-- **The arenas and the kept tables along a collection.** -/
@@ -469,9 +470,23 @@ theorem gcOut_lanes (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
     · exact .inr h
   obtain ⟨p01, p12, p23, ov, hterms, hunb⟩ := gcOut_mid out
   have tl : TermLane ar3 roots st3.regs.val st3.mem.val vn :=
-    termLane_of_out out (BeamcProofs.CertCheck.WalkGcStep.no_back ov fa.2.2.1) fun x hx t v hv =>
-      termVal_lane envT typed link lane preS leaf (termVal_back nnv (p01.trans p12) p23 (hterms ▸ hx)) hv
-        (fun hdr => (by sorry : ¬ BeamcProofs.CertCheck.CutWalk.IsMapGetRes psT x.val) (hnd x.val t v hdr hv))
+    termLane_of_out out (BeamcProofs.CertCheck.WalkGcStep.no_back ov fa.2.2.1) fun x hx hv t v hv' =>
+      termVal_lane envT typed link lane preS leaf (termVal_back nnv (p01.trans p12) p23 (hterms ▸ hx)) hv'
+        (fun hdr => by
+          rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?] at hv
+          obtain ⟨nd, hnd', hval⟩ := (by simpa [Option.any_eq_true, Option.map_eq_some_iff] using hv :
+            ∃ nd, ar3.nodes.val[x.val]? = some nd ∧ isValueNode (ofExtractedLeaf nd) = true)
+          have hlt : x.val < y.1.nodes.val.length := by
+            by_contra hge
+            have h0 := nnv x.val (ofExtractedLeaf nd) (by simpa [wArena] using Nat.le_of_not_lt hge) (by
+              rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hnd']; rfl)
+            rw [hval] at h0; cases h0
+          have hy_nd : y.1.nodes.val[x.val]? = some nd := by
+            have := prefix_getElem? ((p01.trans p12).trans p23) (List.getElem?_eq_getElem hlt)
+            rw [this] at hnd'; exact Option.some.inj hnd' ▸ List.getElem?_eq_getElem hlt
+          cases nd with
+          | Val u => exact hnd x.val t v hdr hv' u (prefix_getElem? preS hy_nd)
+          | _ => simp [ofExtractedLeaf, isValueNode] at hval)
   have ub : ∀ i w, (wArena ar1)[i]? = some w → BeamcProofs.CertCheck.Collect.unbVal (ubS st1) w = true →
       ∀ v, vn i ≠ some (.Term, v) := by
     intro j w hw hu v

@@ -284,35 +284,10 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
       · have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
         rw [hpx'] at hk'
         exact ⟨ht', hw', .inr ⟨k', Option.some.inj hk' ▸ List.getElem?_eq_getElem hi, hfn⟩⟩
-    have h0 := (hnd i t v hd0 hv).2 u (by
+    exact absurd (by
       have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
       rw [hpx'] at hu
-      exact Option.some.inj hu ▸ List.getElem?_eq_getElem hi)
-    simp only [BeamcProofs.SsaSym.Ext.envOf, hps_eq.1, hps_eq.2]
-    refine ⟨fun he => ?_, fun hr => h0.2 (hreadSub u.val hr)⟩
-    have hne : i ≠ BeamcProofs.SsaSym.NONE := by
-      have : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
-      have hlen : (absArena arE).length = arE.nodes.val.length := List.length_map _
-      have hle := pre.length_le
-      have hfin := finE.2.1
-      omega
-    have hiz : i < z.1.nodes.val.length := by
-      have h := (env1.1 u i he hne).1
-      simpa [absArena] using h
-    have preTE := BeamcProofs.SsaSym.Ext.ext_prefix (frT.2 finE.1 (by have := finE.2.1; omega))
-    have preZT := BeamcProofs.SsaSym.Ext.ext_prefix ((termFr _ _ _ _ _ _ _ _ _ _ _ hterm).2 finT.1 (by have := finT.2.1; omega))
-    have preZE := preZT.trans preTE
-    have hreg := (env1.1 u i he hne).2
-    obtain ⟨x, hx⟩ := env1.2.2.2.2 u i he hne
-    obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hx
-    exact deadRaw_not_denote (by
-      obtain ⟨ht', hw', ⟨u', hu', hnl⟩ | ⟨k', hk', hfn⟩⟩ := hd
-      · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? preZE (List.getElem?_eq_getElem hiz)
-        rw [this] at hu'
-        exact ⟨ht', hw', .inl ⟨u', Option.some.inj hu' ▸ List.getElem?_eq_getElem hiz, hnl⟩⟩
-      · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? preZE (List.getElem?_eq_getElem hiz)
-        rw [this] at hk'
-        exact ⟨ht', hw', .inr ⟨k', Option.some.inj hk' ▸ List.getElem?_eq_getElem hiz, hfn⟩⟩) hy
+      exact Option.some.inj hu ▸ List.getElem?_eq_getElem hi) ((hnd i t v hd0 hv).2 u)
   exact ⟨Es, arT, σ1, tr, bu, sb, t,
     { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, noDead := hndE, run := st1, er := er1, pk := pk1,
       fr := frT, fin := finE, block := hsb, nbif := nbif, md := at1.md, low := low,
