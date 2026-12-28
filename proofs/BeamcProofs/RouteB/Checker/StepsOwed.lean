@@ -575,13 +575,13 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
   swap
   · exact MakeFunPreRun.rtPre_makeFun b S x86 MF ML hin run so H hc
   swap
-  · exact RtOutArith.rtPre_arith b S x86 (.inl rfl) hin run so H hc
-  swap
-  · exact RtOutArith.rtPre_arith b S x86 (.inr rfl) hin run so H hc
-  swap
   · exact ApplyMfaPreRun.rtPre_applyMfa b S x86 hin run so H hc
   swap
   · exact PrimPreRun.rtPre_prim b S x86 PO hin run so H hc
+  swap
+  · exact RtOutArith.rtPre_arith b S x86 (.inl rfl) hin run so H hc
+  swap
+  · exact RtOutArith.rtPre_arith b S x86 (.inr rfl) hin run so H hc
   exfalso
   obtain ⟨f0, _, _, _, init, -⟩ := b.boot
   have runs : ∀ j, j ≤ n → (τ.st j).outcome = .running := by
