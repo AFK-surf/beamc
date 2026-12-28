@@ -326,7 +326,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
           rw [Nat.testBit, Nat.shiftRight_eq_div_pow, Nat.and_comm, show (1 : Nat) = 2 ^ 1 - 1 by rfl,
             Nat.and_two_pow_sub_one_eq_mod]
           have h01 : (x / 2 ^ 32) % 2 = 0 ∨ (x / 2 ^ 32) % 2 = 1 := by omega
-          rcases h01 with h | h <;> simp [h]
+          rcases h01 with h | h <;> (rw [h]; decide)
         have ha : (x &&& 2 ^ 32 ≠ 0) ↔ Nat.testBit x 32 = true := by
           constructor
           · intro hne
