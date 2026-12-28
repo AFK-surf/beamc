@@ -76,13 +76,13 @@ theorem W_LIT_SAME_eq : certcheck_word.W_LIT_SAME = 29#u16 := by
   unfold certcheck_word.W_LIT_SAME; rfl
 
 /-- A dummy raw-word entry installed by `ExcVn.excVn` on an unvalued result of a branch-only
-`MapGetElements` miss (either a `.Val u` with `V.val u.val = none`, or a `.Fresh` node):
+`MapGetElements` miss (either a `.Val u` with `V.val u.val = none`, or a `.Fresh k` with `V.fresh k.val = none`):
 it lets `PathVal.value` hold for an arbitrary garbage word without claiming a `denote` equality. -/
 def DeadRaw (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (V : BeamcProofs.SsaSym.Env) (i : Nat)
     (t : BeamcCore.Opt.ssa.ValType) (v : BeamcProofs.Spec.FullVal) : Prop :=
   t = .I64 ∧ (∃ w, v = .i64 w) ∧
     ((∃ u, ar.nodes.val[i]? = some (.Val u) ∧ V.val u.val = none) ∨
-      ∃ k, ar.nodes.val[i]? = some (.Fresh k))
+      ∃ k, ar.nodes.val[i]? = some (.Fresh k) ∧ V.fresh k.val = none)
 
 /-- The value-layer meaning of `WEnv.valNode` (P1 12-14 19:00 / 19:37): a value node's `valNode` is
 what the value layer (`denote` / `denoteFails` on `absArena`, environment `V`) gives it, in the lane
@@ -574,7 +574,7 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
   obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
   have hden := (hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)).resolve_right
-    fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e⟩ <;> (rw [hget'] at e; cases e)
+    fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget'] at e; cases e)
   obtain ⟨va, hva, hcase⟩ := denote_op_some (absArena_op hget' h14) hden
   have WX := hwx f V E ρ ar' now al ep hov hp hep vs hlits hawf hsP
   rcases hcase with ⟨hbn, he⟩ | ⟨hbn, vb, hvb, he⟩
@@ -914,7 +914,7 @@ theorem rule_sound_W_LIT_SAME {Side : SideT} : RuleSound Side certcheck_word.W_L
     cases e
     simp [BeamcProofs.SsaSym.Ext.absNode] at hw
   have hd := ((vs.sem _ _ _ hv).2.2 notFails).resolve_right fun ⟨_, _, h⟩ => by
-    rcases h with ⟨_, e, _⟩ | ⟨_, e⟩ <;> (rw [hget] at e; cases e; simp [BeamcProofs.SsaSym.Ext.absNode] at hw)
+    rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget] at e; cases e; simp [BeamcProofs.SsaSym.Ext.absNode] at hw)
   unfold BeamcProofs.SsaSym.denote at hd
   simp [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hget, hw] at hd
 

@@ -58,7 +58,7 @@ theorem denote_fails_absurd {A : BeamcProofs.SsaSym.Arena} {n : Nat} {c : Bool} 
 
 theorem ValIs.true {n : Nat} {b : Bool} (h : ValIs V T n b) : ValTrue V T n b := by
   have noDead : ∀ t v, ¬ Word.DeadRaw T V n t v := by
-    rintro t v ⟨-, -, ⟨u, hu, hnone⟩ | ⟨k, hk⟩⟩
+    rintro t v ⟨-, -, ⟨u, hu, hnone⟩ | ⟨k, hk, hnone⟩⟩
     · have hA : (absArena T)[n]? = some (.val u.val) := by
         simp only [absArena, List.getElem?_map, hu, Option.map_some]; rfl
       rcases h with hf | hd
@@ -68,7 +68,7 @@ theorem ValIs.true {n : Nat} {b : Bool} (h : ValIs V T n b) : ValTrue V T n b :=
         simp only [absArena, List.getElem?_map, hk, Option.map_some]; rfl
       rcases h with hf | hd
       · unfold denoteFails at hf; rw [hA] at hf; simp at hf
-      · rw [denote.eq_def, hA] at hd; simp at hd
+      · rw [denote.eq_def, hA] at hd; dsimp only at hd; rw [hnone] at hd; cases hd
   rcases h with hf | hd
   · exact ⟨fun v hv => (denote_fails_absurd hf hv).elim, fun c hc => Option.some.inj (hc.symm.trans hf), noDead⟩
   · exact ⟨fun v hv => Option.some.inj (hv.symm.trans hd), fun c hc => (denote_fails_absurd hc hd).elim, noDead⟩
@@ -76,7 +76,7 @@ theorem ValIs.true {n : Nat} {b : Bool} (h : ValIs V T n b) : ValTrue V T n b :=
 theorem ValTrue.of_op {n o a b : Nat} {h : Bool} (hA : (absArena T)[n]? = some (.op o a b))
     (hd : ∀ v, denote (absArena T) V n = some v → v = .bool h) : ValTrue V T n h :=
   ⟨hd, fun c hc => by unfold denoteFails at hc; rw [hA] at hc; simp at hc, by
-    rintro t v ⟨-, -, ⟨u, hu, -⟩ | ⟨k, hk⟩⟩
+    rintro t v ⟨-, -, ⟨u, hu, -⟩ | ⟨k, hk, -⟩⟩
     · simp only [absArena, List.getElem?_map, hu, Option.map_some] at hA; cases hA
     · simp only [absArena, List.getElem?_map, hk, Option.map_some] at hA; cases hA⟩
 

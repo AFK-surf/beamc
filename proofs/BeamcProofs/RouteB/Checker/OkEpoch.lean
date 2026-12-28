@@ -123,10 +123,10 @@ theorem EpochOk.extend {q : certcheck_mach.path_check.P} {ep : Std.U32}
         obtain ⟨b, hb, hd⟩ := hf e
         exact ⟨b, hb, by rw [BeamcProofs.SsaSym.denoteFails_prefix V absP il']; exact hd⟩
       · rw [same] at e
-        rcases hnf e with hd | ⟨ht, hw, ⟨u, hu, hnl⟩ | ⟨k, hk⟩⟩
+        rcases hnf e with hd | ⟨ht, hw, ⟨u, hu, hnl⟩ | ⟨k, hk, hnf'⟩⟩
         · left; rw [BeamcProofs.SsaSym.denote_prefix V absP i il']; exact hd
         · right; exact ⟨ht, hw, .inl ⟨u, by rwa [same], hnl⟩⟩
-        · right; exact ⟨ht, hw, .inr ⟨k, by rwa [same]⟩⟩
+        · right; exact ⟨ht, hw, .inr ⟨k, by rwa [same], hnf'⟩⟩
     · cases hv
   · obtain ⟨lt, ll, lslt, lf⟩ := lts now hn
     exact ⟨BeamcProofs.RouteB.Checker.MachInv.LitsTrue.extend lt lslt hold,

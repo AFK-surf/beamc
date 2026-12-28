@@ -100,7 +100,7 @@ theorem row_val {f : BeamcCore.Opt.ssa.SsaFunction} (hp : PathVal (wArena T) E �
   obtain ⟨t, v', hvn, hr⟩ := hp.value top.val (vl hT (hl _ .refl k hT)) (by rw [hw]; rfl)
   obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hvn
   have hden := (hden (by rintro ⟨o, a, b, e⟩; rw [hT] at e; cases e)).resolve_right fun ⟨_, _, h⟩ => by
-    rcases h with ⟨u, eu, hnone⟩ | ⟨_, ef⟩
+    rcases h with ⟨u, eu, hnone⟩ | ⟨_, ef, _⟩
     · rw [hT] at eu; cases eu
       rw [BeamcProofs.SsaSym.denote.eq_def] at hv
       have : (BeamcProofs.SsaSym.Ext.absArena T)[top.val]? = some (.val k.val) := by

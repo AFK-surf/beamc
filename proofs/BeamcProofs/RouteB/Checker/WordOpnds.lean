@@ -105,7 +105,7 @@ theorem cond_op2 {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env
   obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
   obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
   have hd := (hden (by rintro ⟨o, a', b', e⟩; rw [hget] at e; cases e)).resolve_right
-    fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e⟩ <;> (rw [hget] at e; cases e)
+    fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget] at e; cases e)
   obtain ⟨va, hva, hcase⟩ := denote_op_some hT hd
   rcases hcase with ⟨e, -⟩ | ⟨-, vb, hvb, he⟩
   · exact absurd e hbv

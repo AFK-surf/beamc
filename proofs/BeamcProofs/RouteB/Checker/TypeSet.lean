@@ -1455,7 +1455,7 @@ theorem rule_sound_W_TYPE_SET {Side : SideT} (hwx : BeamcProofs.RouteB.Cut.Word.
       obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
       obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
       have hd := (hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)).resolve_right
-        fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e⟩ <;> (rw [hget'] at e; cases e)
+        fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e, _⟩ <;> (rw [hget'] at e; cases e)
       obtain ⟨va, hva, hcase⟩ := denote_op_some hT hd
       have hev : BeamcProofs.SsaSym.evalOpX V.names op.val va none = some v := by
         rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩
