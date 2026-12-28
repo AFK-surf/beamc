@@ -657,14 +657,14 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         args.val.length = key.2.2.val.length ∧
         (∀ d m fn us eg, ins = .CallBif d m fn us eg → ResNamed ar psT ps' step) ∧
         -- a paired result of the barrier is a destination of the row (SRC-ROW-AT-DST), so has the destination type
-        ((op = certcheck_mach.path_check.B_PRIM → imm.val[0]? ≠ some 11#u64) →
+        ((∀ ds pa tf, ins ≠ .Prim ds .MapGetElements pa (some tf)) →
           ∀ {T : BeamcCore.Opt.ssa.ValType},
           (∀ d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins,
           X.f.val_types.val[d.val]? = some T) → SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr →
           ar2.overflow = false → ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
             ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some T) ∧
         -- the barrier's results are the paired values
-        ((op = certcheck_mach.path_check.B_PRIM → imm.val[0]? ≠ some 11#u64) →
+        ((∀ ds pa tf, ins ≠ .Prim ds .MapGetElements pa (some tf)) →
           SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false → ResNamed ar psT ps' step) ∧
         (∀ vs, (∀ d a x, ins ≠ .Prim d .ReRaise a x) →
           (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) → AllTy X.f key.2.2.val .Term →
@@ -879,8 +879,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             fun ds' pop' us' fl' heq hmap => by
               cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
-          (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
-          (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
+          (fun nm => absurd rfl (nm ds pa e)),
+          (fun nm => absurd rfl (nm ds pa e)),
           (fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
             (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) _ (List.mem_of_getElem? hins)
               np u (sub u hu)) ty reads),
@@ -1178,8 +1178,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             fun ds' pop' us' fl' heq hmap => by
               cases heq; exact mapOk_of_instr_sym hsym (by rcases hkind with h | h <;> (rw [h]; rintro ⟨⟩)) hmap⟩,
           hbop, hbimm, klen, (fun _ _ _ _ _ e' => by cases e'),
-          (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
-          (fun nm => absurd (by rw [hbimm]; exact hkimm) (nm (hbop.trans hkop))),
+          (fun nm => absurd rfl (nm ds0 pa0 t')),
+          (fun nm => absurd rfl (nm ds0 pa0 t')),
           (fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
             (fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins)
               np u (sub u hu)) ty reads),

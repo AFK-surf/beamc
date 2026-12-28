@@ -344,8 +344,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
     ⟨hk, BeamcProofs.CertCheck.BarrierRow.collects_makeFun, ⟨cl.pB, _, ar1, arc, cl.arA, rfl, hcc, hcr, gA⟩, noNone,
       UScalar.cast .U32 cl.pB.ri.cret, ?_,
       BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc⟩, run, stop, md, safe, r.hb, r.hk, r.pc, ty.1, hstep, reads,
-    resTy (fun e => absurd (e.symm.trans (hopE.trans six)) (by
-      unfold certcheck_mach.path_check.B_PRIM; decide)) (T := .Term) (fun d hd => by
+    resTy (by intro _ _ _ h; cases h) (T := .Term) (fun d hd => by
       obtain rfl : d = dst := List.mem_singleton.mp hd
       exact ty.1) (F.fwd ci hs) _ H.path.2.2.1 H.facts2.2.2.1, repr⟩
   refine (UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)).trans ?_
