@@ -1192,41 +1192,42 @@ private theorem pushNone_false_valued {p : mach_verify.segprod.Prod}
     rintro a b ⟨t, rfl, ht⟩
     unfold valued
     rw [List.countP_append]
-    suffices List.countP (fun w => decide (w.val ≠ ssa_sym.sym.NONE)) t = 0 by omega
-    rw [List.countP_eq_zero]
-    intro w hw
-    obtain ⟨_, -, hval⟩ := ht w hw
-    simp [BeamcProofs.CertCheck.SegCheckSound.seg_none_eq, hval]
+    have hz : List.countP (fun w => decide (w.val ≠ ssa_sym.sym.NONE)) t = 0 := by
+      rw [List.countP_eq_zero]
+      intro w hw
+      obtain ⟨hval, -⟩ := ht w hw
+      simp [hval, BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]
+    rw [hz, Nat.add_zero]
   have valued_push_none : ∀ {v v' : alloc.vec.Vec opt_verify.seg.Write} {loc : opt_verify.seg.Loc},
       alloc.vec.Vec.push v { loc, val := opt_verify.seg.NONE } = ok v' → valued v'.val = valued v.val := by
     intro v v' loc hp
-    have e := BeamcProofs.CertCheck.BifCmpEff.vec_push_ok hp
+    have e := BeamcProofs.CertCheck.SubstMemo.vec_push_ok hp
     unfold valued
     rw [e, List.countP_append, List.countP_singleton]
     simp [BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]
   unfold mach_verify.segprod.push_caller_saved_none at h
-  obtain ⟨y, hy, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨y, hy, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have a0 := BeamcProofs.CertCheck.BifCmpEff.pool_adds hy
   obtain ⟨v, i, i1, i2, i3, i4, i5, ws1⟩ := y
   simp only [BeamcProofs.CertCheck.SegprodTrace.uncurry_eq] at h
   try dsimp only at h a0
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ws2, h2, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ws3, h3, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ws4, h4, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ws5, h5, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ws6, h6, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws3, h3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws4, h4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws5, h5, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws6, h6, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   simp only [Bool.false_eq_true, ite_false] at h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ws7, h7, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws7, h7, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have a6 := ((((a0.trans (BeamcProofs.CertCheck.BifCmpEff.unless_adds h2)).trans
     (BeamcProofs.CertCheck.BifCmpEff.unless_adds h3)).trans
     (BeamcProofs.CertCheck.BifCmpEff.f_adds h4)).trans
@@ -1239,16 +1240,16 @@ private theorem callClobbers_valued_le {p : mach_verify.segprod.Prod} {ar ar' : 
     (h : mach_verify.segprod.call_clobbers p ar rets = ok (ws, ar')) :
     valued ws.val ≤ rets.val.length := by
   unfold mach_verify.segprod.call_clobbers at h
-  obtain ⟨⟨ph, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ph, ar1⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨ws1, hws1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ws2, hws2, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨w, hw, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨ws3, hws3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws1, hws1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws2, hws2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨w, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws3, hws3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨e1, -⟩ := Prod.mk.inj (Result.ok_injective h)
   subst e1
   have ew : w = { loc := opt_verify.seg.Loc.Flags, val := opt_verify.seg.NONE } := (Result.ok_injective hw).symm
-  rw [BeamcProofs.CertCheck.BifCmpEff.vec_push_ok hws3, ew]
+  rw [BeamcProofs.CertCheck.SubstMemo.vec_push_ok hws3, ew]
   unfold valued
   rw [List.countP_append, List.countP_singleton]
   simp only [BeamcProofs.CertCheck.SegCheckSound.seg_none_eq, ne_eq, not_true_eq_false, decide_false,
@@ -2098,6 +2099,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             simp only [hkp, bind_ok]
             change (do let o ← mach_verify.linear.table.prim_row 8#u32; _) = ok true
             simp only [prim_row_8, hlen1, lift, bind_ok, ite_true]
+            unfold core.slice.Slice.is_empty
+            have hne : usM.val.length ≠ 0 := by omega
+            simp [Slice.len, hne]
           have hqk : certcheck_mach.path_check.prim_query_key .HasMapFields = ok (some kp) := by
             unfold certcheck_mach.path_check.prim_query_key
             simp only [hkp, bind_ok]
@@ -2128,7 +2132,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           obtain ⟨hlen, -⟩ := BeamcProofs.CertCheck.BarrierSorted.results_at' R0 hfin ba.1 hstp
           have hle : bar.results.val.length ≤ 1 := by
             rw [heq]
-            change (alloc.vec.Vec.deref res).val.length ≤ 1
+            dsimp only
+            rw [show (alloc.vec.Vec.deref res).val.length = res.val.length from rfl] at hlen
             rw [hlen, ← hws2]
             exact (callClobbers_valued_le hcc2).trans (by simp)
           have hge : 1 ≤ bar.results.val.length := by
@@ -2140,7 +2145,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rw [hr0, hq]
         have hheld := BeamcProofs.CertCheck.RetWord.result_held H.hs H.hpc H.tgt H.iter H.event H.facts2 ba
           (fun stp h => by
-            rw [← (barrier_at H.iter).1] at h
+            rw [(barrier_at H.iter).1] at h
             cases Option.some.inj (ha2.symm.trans h)
             exact onlyR.noMem) hbar hbar_one
         obtain ⟨qreg, hqreg⟩ := hheld
@@ -2149,7 +2154,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (pendFree_stop R0 H.iter coh.1 pf)
           (cret := UScalar.cast .U32 (P.W g).p0.ri.cret)
           (fun stp h => by
-            rw [← (barrier_at H.iter).1] at h
+            rw [(barrier_at H.iter).1] at h
             cases Option.some.inj (ha2.symm.trans h)
             exact onlyR)
           (R' := Reads.ofState (R.T.st k'.1).m) (ret := (R.T.st k'.1).m.regs P.arch.retReg)
