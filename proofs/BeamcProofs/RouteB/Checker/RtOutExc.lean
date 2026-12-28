@@ -1127,7 +1127,7 @@ private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
     | cons a tl ih =>
       unfold List.clone at ih ⊢
       simp only [List.mapM_with_length, bind_tc_eq]
-      rw [ih, bind_ok]
+      rw [ih, bind_ok, (rfl : BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone a = ok a), bind_ok]
       rfl
   unfold alloc.vec.CloneVec.clone Slice.clone
   simp only [bind_tc_eq]
