@@ -2682,7 +2682,7 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
     (haddr : ∀ stp, s.steps.val[step.val]? = some stp →
       ∀ j (hj : j < stp.writes.val.length) a wd, stp.writes.val[j].loc = .Mem a wd → a.val ≠ x)
     (hroots : ∀ op imm args roots,
-      (∀ stp, s.steps.val[step.val]? = some stp → stp.kind = .Barrier op imm args roots) →
+      (∃ stp, s.steps.val[step.val]? = some stp ∧ stp.kind = .Barrier op imm args roots) →
       ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x)
     (sorted : ∀ stp c ar1 st1 ws, s.steps.val[step.val]? = some stp →
       certcheck_mach.barrier_gc_step ar st stp.kind ws = ok (some c, ar1, st1) →
@@ -2711,8 +2711,7 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
     · obtain ⟨op, imm, args, roots, sv, hk, -, hgc⟩ :=
         BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c hgb hc
       obtain ⟨hg, hok⟩ := gcBoundary_noKid (roots := alloc.vec.Vec.deref roots) R hfr hnn nk nst hcsr
-        (fun a wd hm => hroots op imm args roots (fun stp' h' => by
-          have : stp' = stp := Option.some.inj (h'.symm.trans hstp); subst this; exact hk) a wd
+        (fun a wd hm => hroots op imm args roots ⟨stp, hstp, hk⟩ a wd
           (by simpa [BeamcProofs.Ssa.deref_val] using hm)) hgc
       exact ⟨hg, fun ho => by
         obtain ⟨nk1, nst1, hcar⟩ := hok ho
@@ -2815,7 +2814,7 @@ theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.
     (haddr : ∀ stp, seg.steps.val[step.val]? = some stp →
       ∀ j (hj : j < stp.writes.val.length) a wd, stp.writes.val[j].loc = .Mem a wd → a.val ≠ x)
     (hroots : ∀ op' imm' args' roots,
-      (∀ stp, seg.steps.val[step.val]? = some stp → stp.kind = .Barrier op' imm' args' roots) →
+      (∃ stp, seg.steps.val[step.val]? = some stp ∧ stp.kind = .Barrier op' imm' args' roots) →
       ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x)
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
@@ -2877,7 +2876,7 @@ theorem tgtEvent_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows)
     (haddr : ∀ (step : U32) (stp : opt_verify.seg.SymStep), seg.steps.val[step.val]? = some stp →
       ∀ j (hj : j < stp.writes.val.length) (a : U32) wd, stp.writes.val[j].loc = .Mem a wd → a.val ≠ x)
     (hroots : ∀ (step : U32) op' imm' args' (roots : alloc.vec.Vec opt_verify.seg.Loc),
-      (∀ (stp : opt_verify.seg.SymStep), seg.steps.val[step.val]? = some stp → stp.kind = .Barrier op' imm' args' roots) →
+      (∃ (stp : opt_verify.seg.SymStep), seg.steps.val[step.val]? = some stp ∧ stp.kind = .Barrier op' imm' args' roots) →
       ∀ (a : U32) wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x)
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
@@ -2935,5 +2934,373 @@ theorem tgtEvent_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows)
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl, -, -⟩ := e
     exact ⟨nk, nst⟩
+
+/-- **Any walk iteration** (running or stopping with no non-`VALID` `Bad` code) preserves
+`NoKid x` and `¬ StateNodeF st x` when the step avoids `x` and `st.csr_homes` avoids `x`. -/
+theorem iter_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x : Nat} {kf : U32}
+    (s : opt_verify.seg.Segment) (choices : Slice U32)
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
+    {cur cur' : certcheck_mach.Cursor} {ev ev' : certcheck_mach.Ev} {run' : Bool}
+    (stp : opt_verify.seg.SymStep)
+    (h : certcheck_mach.next_event_loop.body s choices ar st cur ev true =
+      ok (ControlFlow.cont (ar', st', cur', ev', run')))
+    (hstp : s.steps.val[cur.step.val]? = some stp)
+    (hfr : ar.nodes.val[x]? = some (.Fresh kf))
+    (hnn : x ≠ ssa_sym.sym.NONE.val)
+    (ho' : ar'.overflow = false)
+    (ba : BeamcProofs.CertCheck.SubstState.Below (ar, st))
+    (nk : NoKid x ar)
+    (nst : ¬ StateNodeF st x)
+    (hcsr : ∀ q ∈ st.csr_homes.val, q.2.val ≠ x)
+    (nobad : run' = false → ∀ k, ev' = .Bad k → k = opt_verify.VALID)
+    (hfails : stp.fails.val ≠ x)
+    (hws : ∀ k (hk : k < stp.writes.val.length),
+      stp.writes.val[k].val.val ≠ x ∧ ∀ an wd, stp.writes.val[k].loc = .Mem an wd → an.val ≠ x)
+    (hkind : match stp.kind with
+      | .Branch cond _ _ => cond.val ≠ x
+      | .Barrier _ _ args _ => ∀ u ∈ args.val, u.val ≠ x
+      | .Gc _ roots _ _ => ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x
+      | _ => True)
+    (hend : match stp.exit with
+      | none => True
+      | some e => match e with
+        | .Edge _ args => ∀ u ∈ args.val, u.val ≠ x
+        | .Return vals => ∀ u ∈ vals.val, u.val ≠ x
+        | .TailCall callee _ args =>
+            (match callee with | .Ind q => q.val ≠ x | _ => True) ∧ ∀ u ∈ args.val, u.val ≠ x
+        | .Raise cl rs => cl.val ≠ x ∧ rs.val ≠ x
+        | .Unreachable => True) :
+    NoKid x ar' ∧ ¬ StateNodeF st' x := by
+  have noBad_cm : ∀ {c : U8}, c ≠ opt_verify.VALID →
+      ok (ControlFlow.cont (ar', st', cur', certcheck_mach.Ev.Bad c, false)) =
+        ok (ControlFlow.cont (ar', st', cur', ev', run')) → False := by
+    intro c hc he
+    have e := Result.ok_injective he
+    simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    exact hc (nobad e.2.2.2.2.symm c e.2.2.2.1.symm)
+  unfold certcheck_mach.next_event_loop.body at h
+  simp only [↓reduceIte, lift, bind_ok] at h
+  split at h
+  · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+  split at h
+  · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+  obtain ⟨stp', hidx, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+  have hcv : (UScalar.cast .Usize cur.step).val = cur.step.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have e2 : s.steps.val[(UScalar.cast .Usize cur.step).val]? = some stp := by rw [hcv]; exact hstp
+  have est : s.steps.val[(UScalar.cast .Usize cur.step).val] = stp := by
+    rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
+  rw [est] at h
+  have hws' : ∀ k (hk : k < (alloc.vec.Vec.deref stp.writes).val.length),
+      (alloc.vec.Vec.deref stp.writes).val[k].val.val ≠ x ∧
+      ∀ an wd, (alloc.vec.Vec.deref stp.writes).val[k].loc = .Mem an wd → an.val ≠ x := by
+    intro k hk; simpa [BeamcProofs.Ssa.deref_val] using hws k (by simpa [BeamcProofs.Ssa.deref_val] using hk)
+  split at h
+  case h_1 hk =>
+    split at h
+    · split at h
+      · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+      obtain ⟨i8, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨p, ar1, st1⟩, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+      change (if p = ssa_sym.sym.NONE then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+      split at h
+      · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+      have ss := (BeamcProofs.CertCheck.SubstState.substS R hs).1
+      have hss_g : Grows ar ar1 := ss.1.1
+      have hsub := subst_noKid R hfr hnn nk nst hfails hs
+      by_cases h81 : i8 = 1#u32
+      · simp only [h81, ↓reduceIte] at h
+        have e := Result.ok_injective h
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -, -, -⟩ := e
+        exact ⟨(hsub.2 ho').1, (hsub.2 ho').2.1⟩
+      · simp only [h81, ↓reduceIte] at h
+        obtain ⟨⟨b, ar2, st2⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+        change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+        split at h
+        · have e := Result.ok_injective h
+          simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl, -, -, -⟩ := e
+          obtain rfl : b = true := by assumption
+          have ho1 : ar1.overflow = false :=
+            BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (BeamcProofs.CertCheck.Walk.applyWrites_grows R hw) ho'
+          obtain ⟨nk1, nst1, -⟩ := hsub.2 ho1
+          have ba1 : BeamcProofs.CertCheck.SubstState.Below (ar1, st1) := (ss.2 ba ho1).1
+          exact (applyWrites_noKid R (prefix_getElem? hss_g.1 hfr) hnn ba1 nk1 nst1 hws' hw).2 ho'
+        · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+          exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+    · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+      change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+      split at h
+      · have e := Result.ok_injective h
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -, -, -⟩ := e
+        obtain rfl : b = true := by assumption
+        exact (applyWrites_noKid R hfr hnn ba nk nst hws' hw).2 ho'
+      · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+  case h_2 hk =>
+    obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -, -, -⟩ := e
+      obtain rfl : b = true := by assumption
+      exact (applyWrites_noKid R hfr hnn ba nk nst hws' hw).2 ho'
+    · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+  case h_3 op imm args roots hk =>
+    rw [hk] at hkind
+    rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
+    simp only [decide_eq_true_eq] at h
+    split at h
+    · obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      swap
+      · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+      obtain ⟨⟨b1, ar2, st2⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+      change (if b1 = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+      split at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -, -, -⟩ := e
+        obtain rfl : b1 = true := by assumption
+        have hres := resolveAll_noKid (xs := alloc.vec.Vec.deref args) R hfr hnn nk nst
+          (fun u hu => hkind u (by simpa [BeamcProofs.Ssa.deref_val] using hu)) hr
+        have ho1 : ar1.overflow = false :=
+          BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (BeamcProofs.CertCheck.Walk.applyWrites_grows R hw) ho'
+        obtain ⟨nk1, nst1, -⟩ := hres.2 ho1
+        have ss1 := BeamcProofs.CertCheck.CovIter.sstep_resolveAll R hr
+        have ba1 : BeamcProofs.CertCheck.SubstState.Below (ar1, st1) := (ss1.2 ba ho1).1
+        exact (applyWrites_noKid R (prefix_getElem? hres.1.1 hfr) hnn ba1 nk1 nst1 hws' hw).2 ho'
+      · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+    · obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -, -, -⟩ := e
+      have hres := resolveAll_noKid (xs := alloc.vec.Vec.deref args) R hfr hnn nk nst
+        (fun u hu => hkind u (by simpa [BeamcProofs.Ssa.deref_val] using hu)) hr
+      exact ⟨(hres.2 ho').1, (hres.2 ho').2.1⟩
+  case h_4 k ro ke rm hk =>
+    rw [hk] at hkind
+    obtain ⟨⟨b, ar1, st1⟩, hgb, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -, -, -⟩ := e
+      obtain rfl : b = true := by assumption
+      have hgc := gcBoundary_noKid (roots := alloc.vec.Vec.deref ro) R hfr hnn nk nst hcsr
+        (fun a wd hm => hkind a wd (by simpa [BeamcProofs.Ssa.deref_val] using hm)) hgb
+      exact ⟨(hgc.2 ho').1, (hgc.2 ho').2.1⟩
+    · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+  case h_5 cond th el hk =>
+    rw [hk] at hkind
+    split at h
+    · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+    obtain ⟨i8, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨cc, ar1, st1⟩, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (if cc = ssa_sym.sym.NONE then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+    split at h
+    · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+    obtain ⟨⟨ar2, st2⟩, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    have fin : ar' = ar2 ∧ st' = st2 := by
+      by_cases h80 : i8 = 0#u32 <;> simp only [h80, ↓reduceIte] at h <;>
+      · have e := Result.ok_injective h
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        exact ⟨e.1.symm, e.2.1.symm⟩
+    obtain ⟨rfl, rfl⟩ := fin
+    have hsub := subst_noKid R hfr hnn nk nst hkind hs
+    obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.LiveWalk.branchFacts_tags hb
+    obtain ⟨nk1, nst1, hc1⟩ := hsub.2 ho'
+    have ⟨-, nk2, nst2⟩ := branchFacts_noKid nk1 nst1 hc1 hb
+    exact ⟨nk2, nst2⟩
+  case h_6 hk =>
+    obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -, -, -⟩ := e
+      obtain rfl : b = true := by assumption
+      exact (applyWrites_noKid R hfr hnn ba nk nst hws' hw).2 ho'
+    · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+  case h_7 hk =>
+    obtain ⟨o, ho_ex, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+    obtain ⟨⟨o1, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (match o1 with | none => _ | some r => _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
+    split at h
+    · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by decide)
+    have e := Result.ok_injective h
+    simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, -, -, -⟩ := e
+    have hre := resolveEnd_noKid R hfr hnn nk nst (by
+      cases he : stp.exit with
+      | none => simp [he] at ho_ex
+      | some e0 => rw [he] at hend; exact hend) hr
+    exact hre.2 ho'
+
+/-- `NoKid x` and `¬ StateNodeF st x` are preserved along an entire `WalkRun` whose final arena
+does not overflow, given segment avoidance, state `Below`/`Sorted`/`csr_homes` along the walk, and
+that no barrier event processed along the run reads `x` from `bar_res`. -/
+theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x : Nat} {kf : U32}
+    {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P}
+    {n : Nat} {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
+    (w : BeamcProofs.CertCheck.CutWalk.WalkRun s choices x0 ps0 n y ps)
+    (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
+    (ho : y.1.overflow = false)
+    (hfr0 : x0.1.nodes.val[x]? = some (.Fresh kf))
+    (hnn : x ≠ ssa_sym.sym.NONE.val)
+    (nk0 : NoKid x x0.1)
+    (nst0 : ¬ StateNodeF x0.2.1 x)
+    (hba : ∀ m z psz, BeamcProofs.CertCheck.CutWalk.WalkRun s choices x0 ps0 m z psz →
+      z.2.2.2.2 = true → z.1.overflow = false →
+      BeamcProofs.CertCheck.SubstState.Below (z.1, z.2.1))
+    (hsrt : ∀ m z psz, BeamcProofs.CertCheck.CutWalk.WalkRun s choices x0 ps0 m z psz →
+      z.1.overflow = false → BeamcProofs.CertCheck.RegFile.Sorted z.2.1.regs.val)
+    (hcsr : ∀ m z psz, BeamcProofs.CertCheck.CutWalk.WalkRun s choices x0 ps0 m z psz →
+      (z.2.2.2.2 = true ∨ ∀ k, z.2.2.2.1 = .Bad k → k = opt_verify.VALID) →
+      ∀ q ∈ z.2.1.csr_homes.val, q.2.val ≠ x)
+    (hseg : ∀ j (stp : opt_verify.seg.SymStep), s.steps.val[j]? = some stp →
+      stp.fails.val ≠ x ∧
+      (∀ k (hk : k < stp.writes.val.length),
+        stp.writes.val[k].val.val ≠ x ∧ ∀ an wd, stp.writes.val[k].loc = .Mem an wd → an.val ≠ x) ∧
+      (match stp.kind with
+        | .Branch cond _ _ => cond.val ≠ x
+        | .Barrier _ _ args _ => ∀ u ∈ args.val, u.val ≠ x
+        | .Gc _ roots _ _ => ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x
+        | _ => True) ∧
+      (∀ op imm args (roots : alloc.vec.Vec opt_verify.seg.Loc),
+        stp.kind = .Barrier op imm args roots →
+        ∀ (a : U32) wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x) ∧
+      (match stp.exit with
+        | none => True
+        | some e => match e with
+          | .Edge _ args => ∀ u ∈ args.val, u.val ≠ x
+          | .Return vals => ∀ u ∈ vals.val, u.val ≠ x
+          | .TailCall callee _ args =>
+              (match callee with | .Ind q => q.val ≠ x | _ => True) ∧ ∀ u ∈ args.val, u.val ≠ x
+          | .Raise cl rs => cl.val ≠ x ∧ rs.val ≠ x
+          | .Unreachable => True))
+    (hbr : ∀ m ar st cur step op imm args psz ar2 st2 ps1 cur2,
+      BeamcProofs.CertCheck.CutWalk.WalkRun s choices x0 ps0 m
+        (ar, st, cur, .Barrier step op imm args, false) psz →
+      certcheck_mach.path_check.tgt_event ar s st psz cur (.Barrier step op imm args) =
+        ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2) →
+      ∀ e ∈ psz.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, t.val ≠ x) :
+    NoKid x y.1 ∧ ¬ StateNodeF y.2.1 x := by
+  induction w with
+  | refl => exact ⟨nk0, nst0⟩
+  | @iter m y0 z psz hw hi ih =>
+    have hrun0 : y0.2.2.2.2 = true := BeamcProofs.RouteB.Checker.Walk.iter_running hi
+    have hgz : BeamcProofs.CertCheck.CutWalk.Grow (y0.1, y0.2.1) (z.1, z.2.1) := by
+      rcases y0 with ⟨ar, st, cur, ev, run⟩
+      rcases z with ⟨ar', st', cur', ev', run'⟩
+      simp only at hrun0
+      subst hrun0
+      unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
+      rcases hs : s.steps.val[cur.step.val]? with _ | stp
+      · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs
+        exact ⟨List.prefix_refl _, id⟩
+      · exact BeamcProofs.CertCheck.CutWalk.iter_grows_v R s choices stp hi hs
+          (fun hf k hk => by
+            rcases hy with hy | hy
+            · simp only at hy; rw [hy] at hf; cases hf
+            · exact hy k hk)
+          (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)
+    have ho0 : y0.1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hgz ho
+    obtain ⟨nky, nsty⟩ := ih (.inl hrun0) ho0
+    have g0 : BeamcProofs.CertCheck.CutWalk.Grow (x0.1, x0.2.1) (y0.1, y0.2.1) :=
+      BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hw (.inl hrun0)
+    have hfr_y : y0.1.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? g0.1 hfr0
+    rcases y0 with ⟨ar, st, cur, ev, run⟩
+    rcases z with ⟨ar', st', cur', ev', run'⟩
+    simp only at hrun0
+    subst hrun0
+    rcases hy with hrun' | hbad'
+    · simp only at hrun'
+      subst hrun'
+      unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
+      rcases hs : s.steps.val[cur.step.val]? with _ | stp
+      · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs
+        exact ⟨nky, nsty⟩
+      · obtain ⟨hfails, hws, -⟩ := hseg cur.step.val stp hs
+        exact iter_run_noKid R s choices stp hi hs hfr_y hnn ho (hba m _ psz hw rfl ho0) nky nsty hfails hws
+    · unfold BeamcProofs.RouteB.Checker.Walk.Iter at hi
+      rcases hs : s.steps.val[cur.step.val]? with _ | stp
+      · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs
+        exact ⟨nky, nsty⟩
+      · obtain ⟨hfails, hws, hkind, -, hend⟩ := hseg cur.step.val stp hs
+        exact iter_noKid R gcG s choices stp hi hs hfr_y hnn ho (hba m _ psz hw rfl ho0) nky nsty
+          (hcsr m _ psz hw (.inl rfl)) (fun _ k hk => hbad' k hk) hfails hws hkind hend
+  | @event m ar st cur ev psz ar2 st2 ps1 cur2 hw ht ih =>
+    have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
+      intro k hk; subst hk
+      unfold certcheck_mach.path_check.tgt_event at ht
+      simp only at ht
+      have e := Result.ok_injective ht
+      simp only [Prod.mk.injEq] at e
+      exact congrArg Prod.fst e.1 |>.symm
+    have hge : BeamcProofs.CertCheck.CutWalk.Grow (ar, st) (ar2, st2) :=
+      BeamcProofs.CertCheck.CutWalk.tgt_event_grow (BeamcProofs.CertCheck.CutWalk.barGrows gcG) ht
+    have ho0 : ar.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hge ho
+    obtain ⟨nky, nsty⟩ := ih (.inr hb) ho0
+    have g0 : BeamcProofs.CertCheck.CutWalk.Grow (x0.1, x0.2.1) (ar, st) :=
+      BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hw (.inr hb)
+    have hfr_y : ar.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? g0.1 hfr0
+    exact tgtEvent_noKid R gcG hfr_y hnn ho (hsrt m _ psz hw ho0) nky nsty
+      (hcsr m _ psz hw (.inr hb))
+      (fun step op imm args hev => hbr m ar st cur step op imm args psz ar2 st2 ps1 cur2 hw (hev ▸ ht))
+      (fun step stp hstp => fun j hj a wd hl => ((hseg step.val stp hstp).2.1 j hj).2 a wd hl)
+      (fun step op' imm' args' roots ⟨stp, hstp, hk⟩ a wd hm =>
+        (hseg step.val stp hstp).2.2.2.1 op' imm' args' roots hk a wd hm)
+      ht
 
 end BeamcProofs.CertCheck.PendFresh
