@@ -2523,7 +2523,7 @@ theorem iter_run_noKid (R : Reads) {x : Nat} {kf : U32}
     (hws : ∀ k (hk : k < stp.writes.val.length),
       stp.writes.val[k].val.val ≠ x ∧ ∀ an wd, stp.writes.val[k].loc = .Mem an wd → an.val ≠ x) :
     NoKid x ar' ∧ ¬ StateNodeF st' x := by
-    unfold certcheck_mach.next_event_loop.body at h
+  unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
   · have e := Result.ok_injective h; simp at e
@@ -2966,7 +2966,7 @@ theorem applyGc_noKid (R : Reads) {x : Nat} {kf : U32}
           have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
           obtain ⟨-, rfl, rfl⟩ := e
-          have hr_g := (BeamcProofs.CertCheck.SubstState.reg_get_sstep hrg).1.1
+          have hr_g : Grows ar1 ar2 := (BeamcProofs.CertCheck.Rebuild.reg_get_holds hrg).1.1
           refine ⟨⟨ggb.1.trans hr_g.1, fun eo => hr_g.2 (ggb.2 eo)⟩, fun ho2 => ?_⟩
           have ho1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hr_g ho2
           obtain ⟨nk1, nst1, hcar⟩ := hok ho1
@@ -2990,14 +2990,14 @@ theorem applyGc_noKid (R : Reads) {x : Nat} {kf : U32}
             obtain ⟨nk1, nst1, hcar⟩ := hok ho1
             refine ⟨nk1, fun hs => ?_⟩
             rcases hs with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
-            · exact nst1 (.inl (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))
-            · rcases hx with h1 | h2
+            · dsimp only at he; exact nst1 (.inl (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))
+            · dsimp only at he; rcases hx with h1 | h2
               · exact (hcar c rfl e he).1 h1
               · exact (hcar c rfl e he).2 h2
-            · exact nst1 (.inl (.inr (.inr (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))))
-            · rw [est2] at he; exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
-            · exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, by rw [est2] at ht; exact ht, rfl⟩)))))
-            · rw [est2] at hne; exact hne rfl⟩
+            · dsimp only at he; exact nst1 (.inl (.inr (.inr (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))))
+            · dsimp only at he; rw [est2] at he; exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
+            · dsimp only at ht; exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, by rw [est2] at ht; exact ht, rfl⟩)))))
+            · dsimp only at hne; rw [est2] at hne; exact hne rfl⟩
       · have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, rfl, rfl⟩ := e
@@ -3005,14 +3005,14 @@ theorem applyGc_noKid (R : Reads) {x : Nat} {kf : U32}
           obtain ⟨nk1, nst1, hcar⟩ := hok ho1
           refine ⟨nk1, fun hs => ?_⟩
           rcases hs with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
-          · exact nst1 (.inl (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))
-          · rcases hx with h1 | h2
+          · dsimp only at he; exact nst1 (.inl (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))
+          · dsimp only at he; rcases hx with h1 | h2
             · exact (hcar c rfl e he).1 h1
             · exact (hcar c rfl e he).2 h2
-          · exact nst1 (.inl (.inr (.inr (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))))
-          · rw [est2] at he; exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
-          · exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, by rw [est2] at ht; exact ht, rfl⟩)))))
-          · rw [est2] at hne; exact hne rfl⟩
+          · dsimp only at he; exact nst1 (.inl (.inr (.inr (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))))
+          · dsimp only at he; rw [est2] at he; exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
+          · dsimp only at ht; exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, by rw [est2] at ht; exact ht, rfl⟩)))))
+          · dsimp only at hne; rw [est2] at hne; exact hne rfl⟩
   · simp at h
 
 /-- **Any walk iteration** (running or stopping with no non-`VALID` `Bad` code) preserves
@@ -3050,7 +3050,7 @@ theorem iter_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x 
       | .Raise cl rs => cl.val ≠ x ∧ rs.val ≠ x
       | .Unreachable => True) :
     NoKid x ar' ∧ ¬ StateNodeF st' x := by
-    unfold certcheck_mach.next_event_loop.body at h
+  unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
   · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
@@ -3365,7 +3365,7 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
     have hfr_y : ar.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? g0.1 hfr0
     exact tgtEvent_noKid R gcG hfr_y hnn ho (hsrt m _ psz hw ho0) nky nsty
       (hcsr m _ psz hw (.inr hb))
-      (fun step op imm args hev => hbr m ar st cur step op imm args psz ar2 st2 ps1 cur2 hw (hev ▸ ht))
+      (fun step op imm args hev => hbr m ar st cur step op imm args psz ar2 st2 ps1 cur2 (hev ▸ hw) (hev ▸ ht))
       (fun step stp hstp => fun j hj a wd hl => ((hseg step.val stp hstp).2.1 j hj).2 a wd hl)
       (fun step op' imm' args' roots ⟨stp, hstp, hk⟩ a wd hm =>
         (hseg step.val stp hstp).2.2.2.1 op' imm' args' roots hk a wd hm)
