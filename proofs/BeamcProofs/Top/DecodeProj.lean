@@ -2915,6 +2915,52 @@ theorem closureNames_nodup {m : BeamModule} {mc : BeamcCore.Opt.ssa.program.ModC
               simp only at hj
               exact ids.1 ⟨r, rm, hj⟩
 
+/-- A module of a certified run is a decoded module, and its atoms are names of the linkage. -/
+theorem compiled_decoded {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
+    {link : Linkage} (linked : link.names = st.core.atom_table.val)
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
+    {m : BeamModule} (mem : m ∈ st.beam.modules.val) :
+    ∃ bytes d, beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d ∧
+      ∀ a ∈ m.atoms.val, a ∈ link.names := by
+  have mem' : m ∈ st.modules := by rw [← compiled.program]; exact mem
+  obtain ⟨bytes, d, hd, hmd⟩ : ∃ bytes d, beamc_core.beam.decode_module bytes = ok (.Ok d) ∧
+      m = stripReflection d := by
+    have related : ∀ {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule},
+        List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
+          m = stripReflection decoded) rs ms →
+        ∀ m ∈ ms, ∃ bytes d, beamc_core.beam.decode_module bytes = ok (.Ok d) ∧
+          m = stripReflection d := by
+      intro rs ms h
+      induction h with
+      | nil => simp
+      | cons head _ ih =>
+        intro m inside
+        rcases List.mem_cons.mp inside with rfl | later
+        · obtain ⟨d, ok, rfl⟩ := head
+          exact ⟨_, d, ok, rfl⟩
+        · exact ih m later
+    exact related compiled.decoded m mem'
+  -- atoms are linked names
+  have atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names := by
+    intro a am
+    obtain ⟨plan', prepared', _, _, atomsEq, _⟩ := LiftProgram.lift_program_tables compiled.lifted
+    have samePlan : plan' = plan := by
+      rw [prepared] at prepared'
+      have e := Result.ok_injective prepared'
+      injection e with e
+      exact e.symm
+    subst samePlan
+    obtain ⟨ea, col1, y, col2, hseed, hcoll, hfin, fits⟩ :=
+      BeamcProofs.Lift.AtomTable.lift_prepare_atoms prepared
+    have inCol := BeamcProofs.Lift.AtomTable.collect_input_atoms hcoll _ mem a am
+    have inNames := BeamcProofs.Lift.AtomTable.finish_names fits hfin a inCol
+    rw [linked, atomsEq]
+    exact inNames
+  exact ⟨bytes, d, hd, hmd, atomsIn⟩
+
 /-- **`DECODE-PROJ` on the narrow build**, from the narrow check's table facts and the projection of
 each instruction (`f0`). -/
 theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
@@ -2945,41 +2991,7 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     obtain ⟨mc, hmc⟩ := prepared_contexts prepared k hk
     have first := NarrowFacts.prepared_mod_atoms prepared mc (List.mem_of_getElem? hmc)
     have named := atomMap_linked' compiled.lifted prepared linked hm hmc first
-    -- decoded
-    have mem' : m ∈ st.modules := by rw [← compiled.program]; exact mem
-    obtain ⟨bytes, d, hd, hmd⟩ : ∃ bytes d, beamc_core.beam.decode_module bytes = ok (.Ok d) ∧
-        m = stripReflection d := by
-      have related : ∀ {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule},
-          List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
-            m = stripReflection decoded) rs ms →
-          ∀ m ∈ ms, ∃ bytes d, beamc_core.beam.decode_module bytes = ok (.Ok d) ∧
-            m = stripReflection d := by
-        intro rs ms h
-        induction h with
-        | nil => simp
-        | cons head _ ih =>
-          intro m inside
-          rcases List.mem_cons.mp inside with rfl | later
-          · obtain ⟨d, ok, rfl⟩ := head
-            exact ⟨_, d, ok, rfl⟩
-          · exact ih m later
-      exact related compiled.decoded m mem'
-    -- atoms are linked names
-    have atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names := by
-      intro a am
-      obtain ⟨plan', prepared', _, _, atomsEq, _⟩ := LiftProgram.lift_program_tables compiled.lifted
-      have samePlan : plan' = plan := by
-        rw [prepared] at prepared'
-        have e := Result.ok_injective prepared'
-        injection e with e
-        exact e.symm
-      subst samePlan
-      obtain ⟨ea, col1, y, col2, hseed, hcoll, hfin, fits⟩ :=
-        BeamcProofs.Lift.AtomTable.lift_prepare_atoms prepared
-      have inCol := BeamcProofs.Lift.AtomTable.collect_input_atoms hcoll _ mem a am
-      have inNames := BeamcProofs.Lift.AtomTable.finish_names fits hfin a inCol
-      rw [linked, atomsEq]
-      exact inNames
+    obtain ⟨bytes, d, hd, hmd, atomsIn⟩ := compiled_decoded compiled linked prepared mem
     have uniq := (inFragment k m hm).exportsUnique
     obtain ⟨p, hp⟩ := projectSource_some hd hmd atomsIn (tables m mem)
       (inFragment k m hm).atomsUnique uniq (f0 m mem) (moduleLiterals link st.beam.modules.val k)

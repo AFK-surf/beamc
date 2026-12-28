@@ -1391,7 +1391,8 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 /// another module, swap two registers or raise an error (`LiftAdmit.wideOps`): `move` 64, `make_fun3` 171,
 /// `select_val` 59, `select_tuple_arity` 60, the comparisons 39..=44,
 /// the type tests 45..=53, 55..=57, 77, 114, 129 and `is_map` 156, `test_arity` 58, `is_tagged_tuple` 159, `get_list` 65, `get_tuple_element` 66,
-/// `put_list` 69, `get_hd` 162, `get_tl` 163, `put_tuple2` 164, `trim` 136, `badmatch` 72, `if_end` 73,
+/// `put_list` 69, `get_hd` 162, `get_tl` 163, `put_tuple2` 164, `put_map_assoc` 154, `put_map_exact` 155,
+/// `has_map_fields` 157, `get_map_elements` 158, `trim` 136, `badmatch` 72, `if_end` 73,
 /// `case_end` 74, `badrecord` 180, `swap` 169, the remote calls `call_ext` 7 and `call_ext_last` 8 and the
 /// BIF instructions (`bif_opcode`). They take any operand `validate_module` accepts (typed registers,
 /// literals and big integers too), but for the shapes `data_narrow` checks. `validate_module` bounds the
@@ -1421,7 +1422,11 @@ fn data_opcode(op: u16) -> bool {
             || op == 114
             || op == 129
             || op == 136
+            || op == 154
+            || op == 155
             || op == 156
+            || op == 157
+            || op == 158
             || op == 159
             || op == 162
             || op == 163
@@ -1455,7 +1460,8 @@ fn zero_label(a: &BeamArg) -> bool {
 /// The operand shapes the proofs read of a `data_opcode`: a non-zero fail label for the comparisons
 /// (39..=44), `is_atom` 48, `is_nil` 52, `is_nonempty_list` 56, `is_tuple` 57, `is_map` 156 and
 /// `test_arity` 58 (`LiftAdmit.failShape`), the pairs of a switch (`select_val_narrow`), the free variables
-/// of `make_fun3` (`make_fun_narrow`), an arity of `test_arity` that fits a `u32`
+/// of `make_fun3` (`make_fun_narrow`), the pairs or keys of the map opcodes (`put_map_narrow`,
+/// `map_keys_narrow`, `get_map_narrow`), an arity of `test_arity` that fits a `u32`
 /// (`LiftAdmit.testArityShape`), elements of `put_tuple2` that are sources
 /// (`LiftAdmit.putTupleShape`), and the fail label 0 of a BIF instruction with operands
 /// (`LiftAdmit.noFailShape`): the failure edge of a guard BIF is an exception edge, which no certified
@@ -1487,6 +1493,12 @@ fn data_narrow(op: u16, args: &[BeamArg]) -> bool {
             }
     } else if op == 171 {
         make_fun_narrow(args)
+    } else if op == 154 || op == 155 {
+        put_map_narrow(args)
+    } else if op == 157 {
+        map_keys_narrow(args)
+    } else if op == 158 {
+        get_map_narrow(args)
     } else {
         true
     }
@@ -1497,19 +1509,7 @@ fn all_sources(items: &[BeamArg]) -> bool {
     let mut all = true;
     let mut k = 0;
     while k < items.len() {
-        if !matches!(
-            items[k],
-            BeamArg::XReg(_)
-                | BeamArg::YReg(_)
-                | BeamArg::TypedReg { .. }
-                | BeamArg::Atom(_)
-                | BeamArg::Nil
-                | BeamArg::LiteralInt(_)
-                | BeamArg::BigInt(_)
-                | BeamArg::LiteralRef(_)
-                | BeamArg::FloatBits(_)
-                | BeamArg::Char(_)
-        ) {
+        if !source_operand(&items[k]) {
             all = false;
         }
         k += 1;
@@ -1526,6 +1526,74 @@ fn make_fun_narrow(args: &[BeamArg]) -> bool {
             BeamArg::List(l) => all_sources(l),
             _ => false,
         }
+}
+
+/// The operands of `put_map_assoc` / `put_map_exact` `Fail Map Dst Live [Key, Value, ...]`
+/// (`LiftAdmit.putMapShape`): fail label 0, so an error is raised (a guard's failure edge is not
+/// admitted), and at least one pair of sources.
+fn put_map_narrow(args: &[BeamArg]) -> bool {
+    args.len() == 5
+        && zero_label(&args[0])
+        && match &args[4] {
+            BeamArg::List(l) => l.len() >= 2 && l.len() % 2 == 0 && all_sources(l),
+            _ => false,
+        }
+}
+
+/// The operands of `has_map_fields Fail Map [Key, ...]` (`LiftAdmit.mapKeysShape`): a real label and
+/// 1 to 15 sources, the keys one runtime call takes.
+fn map_keys_narrow(args: &[BeamArg]) -> bool {
+    args.len() == 3
+        && nonzero_label(&args[0])
+        && match &args[2] {
+            BeamArg::List(l) => !l.is_empty() && l.len() <= 15 && all_sources(l),
+            _ => false,
+        }
+}
+
+/// The operands of `get_map_elements Fail Map [Key, Dst, ...]` (`LiftAdmit.getMapShape`): a real label
+/// and at least one pair of a source and a register.
+fn get_map_narrow(args: &[BeamArg]) -> bool {
+    args.len() == 3
+        && nonzero_label(&args[0])
+        && match &args[2] {
+            BeamArg::List(l) => map_pairs_narrow(l),
+            _ => false,
+        }
+}
+
+/// The items are a source and a register in turn, at least one pair.
+fn map_pairs_narrow(items: &[BeamArg]) -> bool {
+    let mut all = items.len() % 2 == 0 && items.len() >= 2;
+    let mut k = 0;
+    while k < items.len() {
+        if k % 2 == 0 {
+            if !source_operand(&items[k]) {
+                all = false;
+            }
+        } else if !reg_subject(&items[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
+/// A source operand (`Frontend.IsSource`).
+fn source_operand(a: &BeamArg) -> bool {
+    matches!(
+        a,
+        BeamArg::XReg(_)
+            | BeamArg::YReg(_)
+            | BeamArg::TypedReg { .. }
+            | BeamArg::Atom(_)
+            | BeamArg::Nil
+            | BeamArg::LiteralInt(_)
+            | BeamArg::BigInt(_)
+            | BeamArg::LiteralRef(_)
+            | BeamArg::FloatBits(_)
+            | BeamArg::Char(_)
+    )
 }
 
 /// `select_val` / `select_tuple_arity Src Fail [Key, Label, ...]` (`LiftAdmit.selectWideShape`): a register
@@ -1661,11 +1729,16 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         }
         SsaInstr::Prim {
             dsts,
-            op: PrimOp::Cmp(_) | PrimOp::TypeTest(_) | PrimOp::TestArity(_) | PrimOp::IsTaggedTuple { .. },
+            op:
+                PrimOp::Cmp(_)
+                | PrimOp::TypeTest(_)
+                | PrimOp::TestArity(_)
+                | PrimOp::IsTaggedTuple { .. }
+                | PrimOp::HasMapFields,
             fail,
             ..
         } => {
-            // A comparison or a type, arity or tagged-tuple test: one `Bool`
+            // A comparison, a type, arity or tagged-tuple test or a map key test: one `Bool`
             // destination and no exception edge (`LiftHopF0Reference.CmpTyped`, the unboxed rows
             // `CoreToFullSsaF0Ext.CmpRow` and `TestRow`; the lifter makes it with
             // `new_val(Bool)`, `lift_guard`).
@@ -1693,9 +1766,20 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         }
         // A float constant that is an infinity or a NaN: no Erlang float is one (`FLOAT-FINITE`).
         SsaInstr::ConstFloatBits { bits, .. } => !float_bits_finite(*bits),
+        // A map update raises, so it has no failure edge; a map read has one (`LiftF0Compact.F0Emit`).
+        SsaInstr::Prim {
+            op: PrimOp::MapPutAssoc | PrimOp::MapPutExact,
+            fail,
+            ..
+        } => fail.is_some(),
+        SsaInstr::Prim {
+            op: PrimOp::MapGetElements,
+            fail,
+            ..
+        } => fail.is_none(),
         // Any other primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`),
         // which no admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT).
-        // With the arm above, every kept `Prim` row is a query row, a comparison row or a test row
+        // With the arms above, every kept `Prim` row is a query, comparison, test or map row
         // (`LiftHopF0Reference.refFunctionNif_of_rows` reads this).
         SsaInstr::Prim {
             dsts,
@@ -2824,8 +2908,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - no builtin call of `erlang:apply/2` or `/3` (`apply_bif`), as a tail call or not: the runtime
 ///   unwraps it before it reads the export table (`beamrt` `resolve_call`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
-/// - every comparison and every type, arity or tagged-tuple test (`Prim`) writes one `Bool` value and has no
-///   exception edge (`cmp_row_ok`);
+/// - every comparison and every type, arity, tagged-tuple or map key test (`Prim`) writes one `Bool` value and has no
+///   exception edge (`cmp_row_ok`), a map update has no failure edge and a map read has one;
 /// - every switch has at least two cases (`SELECT-ONE-PAIR`);
 /// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
 ///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
@@ -3988,6 +4072,37 @@ mod frames_tests {
         assert!(narrow_instr(&ins(163, alloc::vec![typed(), YReg(0)])));
         assert!(narrow_instr(&ins(164, alloc::vec![XReg(0), List(alloc::vec![Atom(1), typed(), LiteralRef(0)])])));
         assert!(!narrow_instr(&ins(164, alloc::vec![XReg(0), List(alloc::vec![Label(3)])])));
+    }
+
+    /// The map opcodes: a `put_map_assoc` / `put_map_exact` that raises (label 0) with pairs of sources, a
+    /// `has_map_fields` with a real label and 1 to 15 keys, a `get_map_elements` with a real label and pairs
+    /// of a source and a register.
+    #[test]
+    fn maps_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        use BeamArg::{Atom, Label, List, LiteralRef, TypedReg, Unsigned, XReg, YReg};
+        let typed = || TypedReg { reg: 0, is_y: true, type_idx: 0 };
+        let put = |op: u16, label: u32, pairs: Vec<BeamArg>| ins(op, alloc::vec![Label(label), typed(), YReg(0), Unsigned(1), List(pairs)]);
+        for op in [154, 155] {
+            assert!(narrow_instr(&put(op, 0, alloc::vec![Atom(1), typed(), LiteralRef(0), XReg(1)])), "{op}");
+            assert!(!narrow_instr(&put(op, 3, alloc::vec![Atom(1), XReg(1)])), "{op}: a label");
+            assert!(!narrow_instr(&put(op, 0, alloc::vec![])), "{op}: no pair");
+            assert!(!narrow_instr(&put(op, 0, alloc::vec![Atom(1), XReg(1), Atom(2)])), "{op}: half a pair");
+            assert!(!narrow_instr(&put(op, 0, alloc::vec![Atom(1), Label(3)])), "{op}: no source");
+        }
+        let read = |op: u16, label: u32, items: Vec<BeamArg>| ins(op, alloc::vec![Label(label), typed(), List(items)]);
+        assert!(narrow_instr(&read(157, 3, alloc::vec![typed()])));
+        assert!(narrow_instr(&read(157, 3, alloc::vec![Atom(1); 15])));
+        assert!(!narrow_instr(&read(157, 3, alloc::vec![Atom(1); 16])));
+        assert!(!narrow_instr(&read(157, 3, alloc::vec![])));
+        assert!(!narrow_instr(&read(157, 0, alloc::vec![Atom(1)])));
+        assert!(!narrow_instr(&read(157, 3, alloc::vec![Label(3)])));
+        assert!(narrow_instr(&read(158, 3, alloc::vec![Atom(1), XReg(0), typed(), YReg(1)])));
+        assert!(!narrow_instr(&read(158, 0, alloc::vec![Atom(1), XReg(0)])));
+        assert!(!narrow_instr(&read(158, 3, alloc::vec![])));
+        assert!(!narrow_instr(&read(158, 3, alloc::vec![Atom(1), XReg(0), Atom(2)])));
+        assert!(!narrow_instr(&read(158, 3, alloc::vec![XReg(0), Atom(1)])));
+        assert!(!narrow_instr(&ins(158, alloc::vec![Label(3), typed()])));
     }
 
     /// The frames switch: `allocate` / `allocate_heap` / `deallocate` with unsigned counts (a heap

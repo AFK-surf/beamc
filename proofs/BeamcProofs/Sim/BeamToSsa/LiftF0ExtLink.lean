@@ -19,7 +19,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 open Aeneas Aeneas.Std BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (RefInstr RefTerm RefTermExt RefFunctionExt RefInstrNif
-  RefFunctionNif NifStartQuery CmpRow ConsRow TestOp TestRow RefTermNif SwitchTerm)
+  RefFunctionNif NifStartQuery CmpRow ConsRow TestOp TestRow MapRow RefTermNif SwitchTerm)
 open private block moduleCode extendedProgram from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open CoreToFullSsa.Internal (placeFunctions moduleLayout)
 
@@ -137,6 +137,45 @@ theorem test_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : N
         LiftVertical.lowerBlock, CoreToFullSsa.lowerPrimitive, CoreToFullSsa.toExt]
   | _ => simp only [TestRow] at row
 
+open private continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa in
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
+/-- **A map row** (`MapRow`): both sides install the reference primitive. The failure continuation
+of `get_map_elements` is the target block's pc, since no F0 block is an exception landing. -/
+theorem map_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {resume : Option FullSsa.Edge}
+    (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) {i : ssa.SsaInstr} (row : MapRow f i) :
+    ∃ r l, CoreToFullSsa.instrExt names f base entry i link resume = some r ∧
+      LiftSsaExt.instr names f base entry i link = some l ∧ Lo l r := by
+  have put : ∀ {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {r : FullSsa.Block},
+      CoreToFullSsa.instr f base entry (.Prim dsts op args none) link = some r →
+      ∃ r l, CoreToFullSsa.instrExt names f base entry (.Prim dsts op args none) link resume = some r ∧
+        LiftSsaExt.instr names f base entry (.Prim dsts op args none) link = some l ∧ Lo l r :=
+    fun {_ _ _ r} run => ⟨r, R r, CoreToFullSsa.instrExt_of_instr noHandler run,
+      LiftSsaExt.instr_reference run rfl, lo_reference r⟩
+  cases i with
+  | Prim dsts op args exc =>
+    cases op <;> cases exc <;> try exact row.elim
+    case MapPutAssoc.none =>
+      exact put (r := .prim ⟨.putMapAssoc, args.val.map (CoreToFullSsa.operand entry),
+        dsts.val.map (CoreToFullSsa.slot entry), none⟩)
+        (by simp [CoreToFullSsa.instr, CoreToFullSsa.prim, continuation])
+    case MapPutExact.none =>
+      exact put (r := .prim ⟨.putMapExact, args.val.map (CoreToFullSsa.operand entry),
+        dsts.val.map (CoreToFullSsa.slot entry), none⟩)
+        (by simp [CoreToFullSsa.instr, CoreToFullSsa.prim, continuation])
+    case MapGetElements.some e =>
+      obtain ⟨b, found, empty⟩ := row
+      have next := LiftSsaExt.continuation_some (base := base) found empty
+      have plain := CoreToFullSsa.exceptionTarget_none (base := base) noHandler e
+      have run : CoreToFullSsa.instr f base entry (.Prim dsts .MapGetElements args (some e)) link =
+          some (.prim ⟨.getMapElements, args.val.map (CoreToFullSsa.operand entry),
+            dsts.val.map (CoreToFullSsa.slot entry), some (CoreToFullSsa.blockPc f base e.val)⟩) := by
+        simp [CoreToFullSsa.instr, CoreToFullSsa.prim, next]
+      refine ⟨_, R _, CoreToFullSsa.instrExt_of_instr noHandler run, ?_, lo_reference _⟩
+      simp [LiftSsaExt.instr, CoreToFullSsa.instr, CoreToFullSsa.prim, primitiveBlock,
+        LiftSsaExt.rawFailure, LiftSsaExt.callEdge, next, plain]
+  | _ => exact row.elim
+
 theorem forall₂_append {α β : Type} {P : α → β → Prop} :
     ∀ {a : List α} {b : List β} {c : List α} {d : List β},
       List.Forall₂ P a b → List.Forall₂ P c d → List.Forall₂ P (a ++ c) (b ++ d)
@@ -161,7 +200,7 @@ theorem instr_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : 
     (noHandler : ∀ e, CoreToFullSsa.handlerAt f e = none) {i : ssa.SsaInstr} (ok : RefInstrNif link f i) :
     ∃ r l, CoreToFullSsa.instrExt names f base entry i link resume = some r ∧
       LiftSsaExt.instr names f base entry i link = some l ∧ Lo l r := by
-  rcases ok with ref | query | cmp | cons | test
+  rcases ok with ref | query | cmp | cons | test | map
   · obtain ⟨r, run⟩ := Option.isSome_iff_exists.mp
       (CoreToFullSsa.instr_isSome (base := base) (entry := entry) ref)
     exact ⟨r, R r, CoreToFullSsa.instrExt_of_instr noHandler run,
@@ -175,6 +214,7 @@ theorem instr_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : 
     | _ => simp only [CmpRow] at cmp
   · exact cons_pair cons
   · exact test_pair test
+  · exact map_pair noHandler map
 
 /-- A block body of rows `RefInstrNif` accepts: `bodyExt`'s rows, and lift rows lowering to them. -/
 theorem body_pair {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}

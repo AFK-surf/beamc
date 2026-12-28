@@ -67,3 +67,22 @@ fn operands_in_y_registers_and_is_map_pass_the_cut_build() {
     assert!(code.iter().any(|i| i.opcode == 156 && y(&i.args[1])), "no is_map");
     cut_build(raw).unwrap_or_else(|e| panic!("CUT build ({}): {}", e.stage, e.message));
 }
+
+/// The map instructions pass the certified build's front end (`check_narrow`) and its selection. Their
+/// runtime calls have no certified row yet, so both routes refuse the object after it.
+#[test]
+fn map_instructions_pass_the_front_end_and_stop_at_the_back_end() {
+    let raw: &[u8] = include_bytes!("fixtures/flow_map.beam");
+    let code = decode_module(raw).unwrap().code;
+    // put_map_assoc, put_map_exact, has_map_fields, get_map_elements
+    for op in [154, 155, 157, 158] {
+        assert!(code.iter().any(|i| i.opcode == op), "the fixture has no opcode {op}");
+    }
+    let mut witness = ProgramWitness::default();
+    let (low, mach) = beamc_core::certified_selection(&[raw], TARGET, &witness)
+        .unwrap_or_else(|e| panic!("selection ({}): {}", e.stage, e.message));
+    witness.cut_certs = beamc_oracle::cut_cert::cut_certs_any(&low, &mach).0;
+    let cut = beamc_core::compile_program_certified_cut(&[raw], TARGET, &witness).map(|_| ());
+    assert_eq!(cut.expect_err("the CUT route accepts a map call").stage, "cut_check");
+    assert_strict_refuses(raw);
+}

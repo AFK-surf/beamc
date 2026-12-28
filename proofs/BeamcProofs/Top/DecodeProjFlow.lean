@@ -2,7 +2,8 @@
 The decode projection (`DecodeProj.ProjOk`) of the comparisons `is_lt` 39, `is_ge` 40, `is_eq` 41,
 `is_ne` 42, `is_eq_exact` 43 and `is_ne_exact` 44 on any operand the decoder accepts, of `trim` 136,
 of the error opcodes `badmatch` 72, `if_end` 73, `case_end` 74 and `badrecord` 180, of `move` 64,
-`make_fun3` 171, the switches `select_val` 59 and `select_tuple_arity` 60 on any register, `is_map` 156, and of the BIF
+`make_fun3` 171, the switches `select_val` 59 and `select_tuple_arity` 60 on any register, `is_map` 156, the map instructions
+`put_map_assoc` 154, `put_map_exact` 155, `has_map_fields` 157 and `get_map_elements` 158, and of the BIF
 instructions `bif0`–`bif3` 9, 10, 11, 185 and `gc_bif1`–`gc_bif3` 124, 125, 152. With
 `DecodeProjData` and `DecodeProjCall` these are the opcodes the certified build accepts (`LiftAdmit.wideOps`) beside the
 admission table (`LiftAdmit.admittedSpecs`, `projects_all`): `projects_wide`. Together they give
@@ -15,6 +16,7 @@ import (`validated_bif_arity`); the import of a `bif0` is one of the two the ref
 (`TablesNarrow.bif0`).
 -/
 import BeamcProofs.Top.DecodeProjCall
+import BeamcProofs.Top.FragmentLists
 
 namespace BeamcProofs.Top.DecodeProj
 
@@ -22,10 +24,11 @@ open Aeneas Aeneas.Std Result beamc_core beam
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Frontend
 open BeamcProofs.Sim.BeamToSsa
-open BeamcProofs.Sim.BeamToSsa.LiftAdmit (anyShape failShape noFailShape makeFunWideShape selectWideShape Certified wideOps wideOpcodes wideShape
+open BeamcProofs.Sim.BeamToSsa.LiftAdmit (anyShape failShape noFailShape makeFunWideShape selectWideShape putMapShape
+  mapKeysShape getMapShape Certified wideOps wideOpcodes wideShape
   wide_val)
 open private lookupOp from BeamcProofs.Frontend.DecodeShapeOps
-open private lowerSingle lowerBits lowerStructured lowerComparison comparison from BeamcProofs.Frontend.DecodeInstructions
+open private lowerSingle lowerBits lowerStructured lowerComparison comparison pairs from BeamcProofs.Frontend.DecodeInstructions
 open private kind_import selectCases_isSome from BeamcProofs.Top.DecodeProj
 open private mapM_some failTarget_of from BeamcProofs.Top.DecodeProjData
 open private decodeTypeGuardKind selectCases from BeamcProofs.Sim.BeamToSsa.LiftGuard
@@ -618,6 +621,126 @@ theorem proj_isMap : ProjOk ⟨156, failShape⟩ := by
   exact Loader.lowerSource_of_lowerInstruction
     (by simp [lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, lowerStructured, ht, hx])
 
+/-! ### Maps -/
+
+set_option maxRecDepth 4096 in
+theorem opInfo_154 : beam.opcodes.op_info 154#u32 = ok (some
+    { «name» := toStr "put_map_assoc", arity := 5#u8, spec := toStr "LSDUl", obsolete := false }) := by
+  apply lookupOp _ 154#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_155 : beam.opcodes.op_info 155#u32 = ok (some
+    { «name» := toStr "put_map_exact", arity := 5#u8, spec := toStr "LSDUl", obsolete := false }) := by
+  apply lookupOp _ 155#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_157 : beam.opcodes.op_info 157#u32 = ok (some
+    { «name» := toStr "has_map_fields", arity := 3#u8, spec := toStr "LSl", obsolete := false }) := by
+  apply lookupOp _ 157#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_158 : beam.opcodes.op_info 158#u32 = ok (some
+    { «name» := toStr "get_map_elements", arity := 3#u8, spec := toStr "LSl", obsolete := false }) := by
+  apply lookupOp _ 158#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+theorem spec_LSDUl : (toStr "LSDUl").val = [76#u8, 83#u8, 68#u8, 85#u8, 108#u8] := by
+  decide +kernel
+
+/-- An even operand list splits into pairs, the entries at even places first. -/
+private theorem pairs_some {α : Type} {P Q : α → Prop} : ∀ {l : List α}, l.length % 2 = 0 →
+    (∀ (k : Nat) (hk : k < l.length), (k % 2 = 0 → P l[k]) ∧ (k % 2 = 1 → Q l[k])) →
+    ∃ ps, pairs l = some ps ∧ ∀ p ∈ ps, P p.1 ∧ Q p.2
+  | [], _, _ => ⟨[], rfl, by simp⟩
+  | [_], even, _ => by simp at even
+  | a :: b :: rest, even, all => by
+    obtain ⟨ps, run, each⟩ := pairs_some (P := P) (Q := Q) (l := rest)
+      (by simp only [List.length_cons] at even; omega)
+      (fun k hk => by
+        have h := all (k + 2) (by simp only [List.length_cons]; omega)
+        exact ⟨fun e => by simpa using h.1 (by omega), fun e => by simpa using h.2 (by omega)⟩)
+    have first := (all 0 (by simp)).1 rfl
+    have second := (all 1 (by simp)).2 rfl
+    refine ⟨(a, b) :: ps, by simp [pairs, run], fun p mem => ?_⟩
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact ⟨first, second⟩
+    · exact each p later
+
+/-- `put_map_assoc` 154 and `put_map_exact` 155 `Fail Src Dst Live [Key, Value...]` with fail label 0. -/
+theorem proj_putMap {n : Nat} (which : n = 154 ∨ n = 155) : ProjOk ⟨n, putMapShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = n := op
+  obtain ⟨src, dst, live, l, args, even, _, free⟩ : putMapShape ins := shape
+  have kinds : Loader.Kinds d ins (toStr "LSDUl") := by
+    rcases which with rfl | rfl
+    · exact (o.entry (X := 154#u32) (by rw [op]; rfl) opInfo_154).2
+    · exact (o.entry (X := 155#u32) (by rw [op]; rfl) opInfo_155).2
+  have ks := kind_source (Loader.kindAt spec_LSDUl kinds 1 (by simp) _ rfl src (by simp [args]))
+  have kd := Loader.kind_dest (Loader.kindAt spec_LSDUl kinds 2 (by simp) _ rfl dst (by simp [args]))
+  obtain ⟨u, rfl⟩ := kind_unsigned (Loader.kindAt spec_LSDUl kinds 3 (by simp) _ rfl live (by simp [args]))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source src (by simp [args]) ks)
+  obtain ⟨z, hz⟩ := Option.isSome_iff_exists.mp (o.dest dst (by simp [args]) kd)
+  obtain ⟨vs, hvs⟩ := mapM_some (f := ctx.src) (l := l.val) fun a am =>
+    o.item l (by simp [args]) a am (free a am)
+  obtain ⟨ps, hps, _⟩ := pairs_some (P := fun _ => True) (Q := fun _ => True) even
+    (fun _ _ => ⟨fun _ => trivial, fun _ => trivial⟩)
+  have hf : ctx.failTarget (.Label 0#u32) = some none := by simp [Context.failTarget]
+  apply Loader.lowerSource_of_lowerInstruction
+  rcases which with rfl | rfl <;>
+    simp [lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, lowerStructured,
+      hps, hx, hvs, hz, hf]
+
+/-- `has_map_fields` 157 `Fail Src [Key...]` with a real fail label. -/
+theorem proj_mapFields : ProjOk ⟨157, mapKeysShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 157 := op
+  obtain ⟨f, src, l, args, nz, _, _, free⟩ : mapKeysShape ins := shape
+  obtain ⟨_, kinds⟩ := o.entry (X := 157#u32) (by rw [op]; rfl) opInfo_157
+  have ks := kind_source (Loader.kindAt Loader.spec_LSl kinds 1 (by simp) _ rfl src (by simp [args]))
+  obtain ⟨t, ht⟩ := failTarget_of nz (o.label f (by simp [args]) nz)
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source src (by simp [args]) ks)
+  obtain ⟨vs, hvs⟩ := mapM_some (f := ctx.src) (l := l.val) fun a am =>
+    o.item l (by simp [args]) a am (free a am)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, lowerStructured, ht, hx, hvs])
+
+/-- `get_map_elements` 158 `Fail Src [Key, Dst...]` with a real fail label. -/
+theorem proj_getMap : ProjOk ⟨158, getMapShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op shape pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 158 := op
+  obtain ⟨f, src, l, args, nz, even, _, each⟩ : getMapShape ins := shape
+  obtain ⟨_, kinds⟩ := o.entry (X := 158#u32) (by rw [op]; rfl) opInfo_158
+  have ks := kind_source (Loader.kindAt Loader.spec_LSl kinds 1 (by simp) _ rfl src (by simp [args]))
+  obtain ⟨t, ht⟩ := failTarget_of nz (o.label f (by simp [args]) nz)
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source src (by simp [args]) ks)
+  have inside : BeamArg.List l ∈ ins.args.val := by simp [args]
+  obtain ⟨ps, hps, ok⟩ := pairs_some (P := fun a => (ctx.src a).isSome) (Q := fun a => (register a).isSome) even
+    (fun k hk => ⟨fun e => o.item l inside _ (List.getElem_mem hk) ((each k hk).1 e),
+      fun e => o.itemDest l inside _ (List.getElem_mem hk) ((each k hk).2 e)⟩)
+  obtain ⟨vs, hvs⟩ := mapM_some (f := ctx.src ∘ Prod.fst) (l := ps) fun p pm => (ok p pm).1
+  obtain ⟨ds, hds⟩ := mapM_some (f := register ∘ Prod.snd) (l := ps) fun p pm => (ok p pm).2
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, lowerComparison, lowerBits, lowerStructured,
+      hps, ht, hx, hvs, hds])
+
 /-! ### The certified build -/
 
 /-- **The projection of every opcode of `wideOps`.** -/
@@ -627,7 +750,7 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, ProjOk ⟨n, wideShape n⟩ := by
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
@@ -674,12 +797,40 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, ProjOk ⟨n, wideShape n⟩ := by
   · exact proj_isMap
   · exact proj_apply
   · exact proj_applyLast
+  · exact proj_putMap (.inl rfl)
+  · exact proj_putMap (.inr rfl)
+  · exact proj_mapFields
+  · exact proj_getMap
 
 /-- Every instruction the certified build accepts has a proved projection. -/
 theorem projects_certified {ins : BeamInstr} (h : Certified ins) : Projects ins := by
   rcases h with ⟨spec, mem, op, shape, _⟩ | ⟨mem, shape⟩
   · exact ⟨spec, projects_all spec mem, op, shape⟩
   · exact ⟨⟨ins.opcode.val, wideShape ins.opcode.val⟩, projects_wide _ (wide_val mem), rfl, shape⟩
+
+/-- **Every instruction of a certified module lowers** under the source front end, so every
+opcode group of `Fragment.InFragment` does. -/
+theorem CompileSpec.groupLowers {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} {bm : Std.U64} [CertMode bm] (compiled : CompileSpec bm raw target witness extra st)
+    {link : Linkage} (linked : link.names = st.core.atom_table.val)
+    (litsTotal : ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
+      ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v))
+    {i : Nat} {m : BeamModule} (hm : st.beam.modules.val[i]? = some m) (ops : List Nat) :
+    Fragment.GroupLowers link m (moduleLiterals link st.beam.modules.val i) ops := by
+  intro ctx hctx index ins insAt _ pc hpc
+  have h := compiled.narrow
+  rw [(CertMode.certified (mode := bm))] at h
+  obtain ⟨_, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
+  have mem := List.mem_of_getElem? hm
+  obtain ⟨plan, prepared, -⟩ := LiftProgram.lift_program_tables compiled.lifted
+  obtain ⟨bytes, d, hd, hmd, atomsIn⟩ := compiled_decoded compiled linked prepared mem
+  have tables : TablesNarrow m := by
+    obtain ⟨hi, eq⟩ := List.getElem?_eq_some_iff.mp hm
+    rw [← eq]
+    exact (first_untabled_module_ok ht tge i hi).1
+  exact lower_f0 hd hmd atomsIn tables (litsTotal i m hm) hctx insAt
+    (projects_certified (Narrow.CompileSpec.f0Instr compiled m mem ins (List.mem_of_getElem? insAt))) hpc
 
 /-- **`DECODE-PROJ` in the certified build**: `check_narrow` (`first_wide_module`,
 `first_untabled_module`) gives the narrow check's table facts, so the reference front end projects
