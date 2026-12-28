@@ -3153,8 +3153,8 @@ theorem iter_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x 
       obtain ⟨⟨b1, ar2, st2⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
       change (if b1 = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
       split at h
-      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      · obtain ⟨carry, hcarry, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨st3, hst3, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -, -⟩ := e
@@ -3167,16 +3167,20 @@ theorem iter_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x 
         have ss1 := BeamcProofs.CertCheck.CovIter.sstep_resolveAll R hr
         have ba1 : BeamcProofs.CertCheck.SubstState.Below (ar1, st1) := (ss1.2 ba ho1).1
         obtain ⟨nk2, nst2⟩ := (applyWrites_noKid R (prefix_getElem? hres.1.1 hfr) hnn ba1 nk1 nst1 hws' hw).2 ho'
+        obtain ⟨_, v, -, hv, hst3_eq⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst3
         refine ⟨nk2, fun hs => ?_⟩
+        rw [hst3_eq] at hs
         rcases hs with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
         · dsimp only at he; exact nst2 (.inl (.inl ⟨e, he, rfl⟩))
-        · dsimp only at he; exact nst2 (.inl (.inr (.inl ⟨e, he, hx⟩)))
+        · dsimp only at he
+          obtain ⟨k, hk, hke, -⟩ := BeamcProofs.CertCheck.BifCmpWalk.frameCarry_spec hcarry e he
+          exact nst2 (.inl (.inr (.inl ⟨e, hke ▸ List.getElem_mem hk, hx⟩)))
         · dsimp only at he; exact nst2 (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
-        · dsimp only at he; exact nst2 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
+        · dsimp only at he; rw [hv] at he; exact nst2 (.inl (.inl ⟨e, he, rfl⟩))
         · dsimp only at ht; exact nst2 (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
         · dsimp only at hne; exact hne rfl
       · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by simp [certcheck_mach.CM_ALIAS, certcheck_mach.CM_CHOICE, certcheck_mach.CM_SEGMENT, opt_verify.VALID])
+        exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by simp [certcheck_mach.CM_ALIAS, opt_verify.VALID])
     · obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
