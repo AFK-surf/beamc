@@ -267,11 +267,11 @@ theorem src_term_edge_readableSub {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     case true =>
       exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb1 h) (fun e => by cases Result.ok_injective e)
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
-    have termCase : ∀ {ts : BeamcCore.Opt.ssa_sym.ssa.TermSym},
+    have termCase : ∀ {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym},
         (match ts with
           | .Goto cond edges =>
             BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto arS f px ps bu cond edges arm w
-          | _ => _) = ok (.Edge t a, ar1, ps1, w1) →
+          | _ => _) = ok (certcheck_mach.path_check.SrcOut.Edge t a, ar1, ps1, w1) →
         ∃ cond edges arS,
           BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto arS f px ps bu cond edges arm w =
             ok (.Edge t a, ar1, ps1, w1) := by
@@ -323,7 +323,7 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
       BeamcProofs.SsaSym.Ext.src_row_next h np
     refine ih.trans (ReadableSub.of_eq ?_)
     rcases htn with ⟨-, -, hps, -⟩ | ⟨-, -, -, _, _, -, -, -, hps, -⟩ | ⟨-, _, _, _, _, -, -, -, -, -, hps, -⟩
-    · exact congrArg certcheck_mach.path_check.P.readable hps
+    · dsimp only; rw [hps]
     · exact hps
     · exact hps
   | taken bu kk n _ h np bind _ _ ih =>
@@ -332,8 +332,9 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
       BeamcProofs.SsaSym.Ext.src_row_taken h
     refine ih.trans ((ReadableSub.of_eq hbp).trans (ReadableSub.of_eq ?_))
     rcases htk with ht | he | hp
-    · obtain ⟨-, _, _, _, _, hnd, -, -, -, _, _, hps⟩ := ht
+    · obtain ⟨-, _, _, _, _, -, hnd, -, -, -, _, -, hps⟩ := ht
       obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+      dsimp only
       rw [hps]
       dsimp only
       rw [hnd_eq]
