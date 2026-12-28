@@ -1099,22 +1099,31 @@ private theorem prim_key_loop_nil (k : alloc.vec.Vec Std.U64) :
   simp [encode.prim_key_loop.body, alloc.vec.Vec.len, alloc.vec.Vec.new]
 
 private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by decide)
+  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   unfold encode.prim_key encode.serialize_prim
-  simp only [lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new, dif_pos h1, prim_key_loop_nil]
+  simp only [lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new]
+  dsimp only
+  rw [dite_eq_left (by simp only [List.length_nil, Nat.zero_add]; exact by simpa using h1)]
+  simp only [bind_ok, prim_key_loop_nil]
   exact ⟨_, rfl⟩
 
 private theorem prim_key_ok_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by decide)
+  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   unfold encode.prim_key encode.serialize_prim
-  simp only [lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new, dif_pos h1, prim_key_loop_nil]
+  simp only [lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new]
+  dsimp only
+  rw [dite_eq_left (by simp only [List.length_nil, Nat.zero_add]; exact by simpa using h1)]
+  simp only [bind_ok, prim_key_loop_nil]
   exact ⟨_, rfl⟩
 
 private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) := by
-  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by decide)
+  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
   unfold encode.prim_key encode.serialize_prim
-  simp only [hk18, lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new, dif_pos h1, prim_key_loop_nil]
+  simp only [hk18, lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new]
+  dsimp only
+  rw [dite_eq_left (by simp only [List.length_nil, Nat.zero_add]; exact by simpa using h1)]
+  simp only [bind_ok, prim_key_loop_nil]
   exact ⟨_, rfl⟩
 
 private theorem prim_row_12 :
