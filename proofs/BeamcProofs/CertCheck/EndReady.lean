@@ -517,7 +517,7 @@ def ExitsAt (f : BeamcCore.Opt.ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.Path
     (psE : certcheck_mach.path_check.P) (fo : certcheck_mach.path_check.SrcOut) : Prop :=
   z.2.2.2.1.val = sb.instrs.val.length ∧ ¬ BeamcProofs.SsaSym.Ext.LeftTerm sb.term ∧
     ∃ arm ar' ps' w', certcheck_mach.path_check.src_term z.1 f px z.2.1 bu arm z.2.2.1 =
-      ok (fo, ar', ps', w') ∧ Fr ar' arE ∧ ps' = psE
+      ok (fo, ar', ps', w') ∧ Fr ar' arE ∧ ps'.env = psE.env ∧ ps'.readable = psE.readable
 
 /-- A walk state whose block runs, as the walk's last state, is absurd: it would go on. -/
 theorem last_not_going {xe : WSt} {ye} (last : walkBody f px pc xe = ok (done ye)) {b : Nat}
@@ -1007,7 +1007,8 @@ theorem walk_to_last (gR : RowFr f px) (gT : TermFr f px) {x xe : WSt}
           · exact h
         exact .inl ⟨fun t a h => hed ⟨t, a, h⟩, _, _, sb, bu, fr, (arR, psR, wR, k1, none), .refl,
           ⟨hzR.going, hzR.blk, hzR.hbu, hzR.hsb, hzR.harm, chR, rfl⟩, hsil, hp,
-          hk, nbif, i2, _, _, _, hterm, frE, by rw [← e]; exact hps2.symm.trans hps.symm⟩
+          hk, nbif, i2, _, _, _, hterm, frE, by rw [← e]; dsimp only; rw [hps, hps2],
+          by rw [← e]; dsimp only; rw [hps, hps2]⟩
     · -- the taken failure row
       rcases hp with hp | hp
       swap

@@ -231,7 +231,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
     (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit hnames
-  obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, arT, ps', w', hterm, frT, hpsE'⟩, finE, st1, er1, at1, pk1, hreadSub⟩ :=
+  obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, arT, ps', w', hterm, frT, hpsE_env, hpsE_read⟩, finE, st1, er1, at1, pk1, hreadSub⟩ :=
     end_ready R gcG hA ht nb nedge hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
       reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
   subst hbu
@@ -258,17 +258,18 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   have frS := src_sync_fr sy hwalk nb
   obtain ⟨linkE, vinE⟩ := ValLinkV.grow
     (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))) vin link
-  have hps_eq : psE = z.2.1 := by
-    rw [← hpsE']
-    cases fo with
-    | Bad e => exact absurd rfl (nb e)
-    | Edge t a => exact absurd rfl (nedge t a)
-    | Raise c r =>
-      obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
-      exact h
-    | Exit ts =>
-      obtain ⟨_, _, -, -, -, -, -, h, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb nbif
-      exact h
+  have hps_eq : psE.env = z.2.1.env ∧ psE.readable = z.2.1.readable := by
+    have hpt : ps' = z.2.1 := by
+      cases fo with
+      | Bad e => exact absurd rfl (nb e)
+      | Edge t a => exact absurd rfl (nedge t a)
+      | Raise c r =>
+        obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
+        exact h
+      | Exit ts =>
+        obtain ⟨_, _, -, -, -, -, -, h, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb nbif
+        exact h
+    exact ⟨hpsE_env.symm.trans (congrArg (·.env) hpt), hpsE_read.symm.trans (congrArg (·.readable) hpt)⟩
   have hndE : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
       BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
       (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧ psE.readable.val[u.val]? ≠ some true := by
@@ -287,7 +288,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
       have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
       rw [hpx'] at hu
       exact Option.some.inj hu ▸ List.getElem?_eq_getElem hi)
-    rw [hps_eq]
+    simp only [BeamcProofs.SsaSym.Ext.envOf, hps_eq.1, hps_eq.2]
     refine ⟨fun he => ?_, fun hr => h0.2 (hreadSub u.val hr)⟩
     have hne : i ≠ BeamcProofs.SsaSym.NONE := by
       have : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
