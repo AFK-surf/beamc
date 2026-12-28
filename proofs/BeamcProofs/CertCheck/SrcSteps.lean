@@ -606,7 +606,7 @@ theorem taken_count {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps' : certche
     · subst hin
       exact ⟨_, bar, hq, by rw [← e0]; exact hb, rfl, by rw [hop]; exact barrier_key_ne_tail hkey⟩
     · exact hp.2 i (by omega)
-  · obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+  · obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
     have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := pair_barrier_next hpb
     obtain ⟨c2, hh⟩ := pair_barrier_next_bar hpb
     obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
