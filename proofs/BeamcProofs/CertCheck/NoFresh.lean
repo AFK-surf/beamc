@@ -1050,17 +1050,30 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
             simpa using congrArg (·.val) (Result.ok_injective hdefs).symm
           have hcl : ∀ (l : List BeamcCore.Opt.ssa.ValId)
               (r : { l' : List BeamcCore.Opt.ssa.ValId // l'.length = l.length }),
-              List.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone l = ok r → r.val = l := by
+              List.mapM_with_length BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone l = ok r →
+              r.val = l := by
             intro l; induction l with
-            | nil => intro r h; simp [List.clone] at h; exact congrArg Subtype.val h.symm
+            | nil =>
+              intro r h
+              simp only [List.mapM_with_length] at h
+              exact congrArg Subtype.val (Result.ok_injective h).symm
             | cons a t ih =>
               intro r h
-              simp [List.clone, BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone,
-                core.clone.impls.CloneU32.clone] at h
-              obtain ⟨r', hr', rfl⟩ := h
-              exact congrArg (a :: ·) (ih r' hr')
-          have hs_eq : s'.val = ds.val := hcl ds.val s' (by simpa [Slice.from] using hs')
-          simpa [hs_eq] using hdefs'
+              rw [List.mapM_with_length] at h
+              obtain ⟨r', hr', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              obtain ⟨a', ha', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+              have ha_eq : a' = a := by
+                change core.clone.impls.CloneU32.clone a = ok a' at ha'
+                simp [core.clone.impls.CloneU32.clone] at ha'
+                exact ha'.symm
+              have hr_eq : r.val = a' :: r'.val := by
+                simpa using congrArg Subtype.val (Result.ok_injective h).symm
+              rw [hr_eq, ha_eq, ih r' hr']
+          have hs_eq : s'.val = ds.val := by
+            have := hcl (Slice.from ds.val ds.property).val ⟨s'.val, by simpa using s'.property⟩
+              (by simpa [List.clone] using hs')
+            simpa [Slice.from] using this
+          rw [hdefs', hs_eq]
         peel_bind h as b2 with hb2
         have hb2T : b2 = true := by
           simpa using (Result.ok_injective hb2).symm

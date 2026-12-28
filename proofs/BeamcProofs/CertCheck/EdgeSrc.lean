@@ -611,13 +611,17 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
           refine ⟨fun he => ?_, by rw [rd]; exact h.2⟩
           rcases bound_cases S.uniq hsb bind he with ⟨-, hold⟩ | ⟨q, x, hq, hx, rfl⟩
           · exact h.1 hold
-          · have hne : x.val ≠ NONE := by
+          · have hlt : x.val < (absArena arE).length := by
+              simp only [absArena, List.length_map]; exact (List.getElem?_eq_some_iff.mp hu).1
+            have hne : x.val ≠ NONE := by
               have : NONE = 4294967295 := rfl; have := finE.2.1; omega
-            obtain ⟨a1, a2, f1, hsv, f2⟩ := (block_params_spec hbp).2.2.2 q u x hq hx
+            obtain ⟨sb', hsb', -, spec⟩ := block_params_spec hbp
+            obtain rfl : sb' = sb := Option.some.inj (hsb'.symm.trans hsb)
+            obtain ⟨a1, a2, f1, hsv, f2⟩ := spec q u x hq hx
             obtain ⟨nov2, p2⟩ := fr_down f2 finE.1 bdE
             rcases EdgeEnd.src_val_cases hsv (fun e => hne (by rw [e]; exact none_val)) with
-              ⟨h1, -, rfl⟩ | ⟨⟨-, hr⟩, _⟩ | ⟨_, hc⟩
-            · exact h.1 h1
+              ⟨h1, -, heq⟩ | ⟨⟨-, hr⟩, _⟩ | ⟨_, hc⟩
+            · exact h.1 (heq ▸ h1)
             · exact h.2 hr
             · exact param_not_const S.uniq hsb (List.mem_of_getElem? hq) hc nov2 (lt_of_le_of_lt p2.length_le bdE) hne,
         run := .refl _, er := rfl,
@@ -652,7 +656,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
             obtain ⟨x, hx⟩ := at1.env.2.2.2.2 u i he hne
             obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hx
             exact deadRaw_not_denote hd hy
-          · have hsub := sil_readableSub hsil
+          · have hsub := (sil_readableSub (hed.sil .refl)).trans (sil_readableSub hsil)
             have hndE := DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd
             have h0 := (hndE i t v hd hv).2 u hu
             obtain ⟨_, -, -, rd, -⟩ := bind_params_spec bind
@@ -728,13 +732,13 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
             omega
           refine ⟨fun he => ?_, fun hr => ?_⟩
           · rcases bound_cases S.uniq hsb bind he with ⟨-, hold⟩ | ⟨q, x, hq, hx, rfl⟩
-            · obtain ⟨_, _, -, -, -, hps_eq, -⟩ :=
+            · obtain ⟨_, _, -, -, -, -, hps_eq, -⟩ :=
                 BeamcProofs.RouteB.Checker.SelfTail.src_term_selfTail_inv hst hbu hterm
               have hold' : (envOf z'.2.1)[u.val]? = some i := by rwa [← hps_eq] at hold
               have hreg := (at1.env.1 u i hold' hne).2
               obtain ⟨y0, hy0⟩ := at1.env.2.2.2.2 u i hold' hne
               obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hy0
-              have p_st := (BeamcProofs.SsaSym.Ext.termFr _ _ _ _ _ _ _ _ _ _ _ hst).2 finE.1 bdE
+              have p_st := (BeamcProofs.CertCheck.CutWalk.termFr _ _ _ _ _ _ _ _ _ _ _ hst).2 finE.1 bdE
               have hyE : denote (absArena arE) Es i = some y := by
                 rw [← BeamcProofs.SsaSym.denote_prefix Es p_st i (at1.env.1 u i hold' hne).1]
                 exact hy
@@ -747,10 +751,12 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
               simp only [List.getElem_map, ex] at hdx
               exact deadRaw_not_denote hd hdx
           · have hsub := sil_readableSub hsil
+            obtain ⟨_, _, -, -, -, -, hps_eq, -⟩ :=
+              BeamcProofs.RouteB.Checker.SelfTail.src_term_selfTail_inv hst hbu hterm
             have hndE := DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd
             have h0 := (hndE i t v hd hv).2 u hu
             obtain ⟨_, -, -, rd, -⟩ := bind_params_spec bind
-            rw [rd] at hr
+            rw [rd, hps_eq] at hr
             exact h0.2 (hsub u.val hr),
         run := run'.via,
         er := by
