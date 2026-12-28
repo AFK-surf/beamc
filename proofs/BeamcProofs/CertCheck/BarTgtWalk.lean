@@ -366,13 +366,17 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
   have hteq : (alloc.vec.Vec.deref terms').val = (alloc.vec.Vec.deref terms).val :=
     finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
-    rcases terms with ⟨⟨n1, ⟨l1, h1⟩, b1⟩⟩
-    rcases terms' with ⟨⟨n2, ⟨l2, h2⟩, b2⟩⟩
-    have hl : l2 = l1 := by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using hteq
-    subst hl
-    have hn : n2 = n1 := h2.symm.trans h1
-    subst hn
-    rfl
+    have hval : terms'.slice.list.val = terms.slice.list.val := by
+      simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using hteq
+    have hlen : terms'.slice.leng = terms.slice.leng := by
+      rw [← terms'.slice.list.property, ← terms.slice.list.property, hval]
+    cases terms; cases terms'
+    rename_i s1 s2
+    cases s1; cases s2
+    dsimp only at hlen hval
+    subst hlen
+    simp only [alloc.vec.Vec.mk.injEq]
+    exact congrArg (fun x => ({ leng := _, list := x, bound := _ } : Slice U32)) (Subtype.ext hval)
   exact ⟨ev, rfl, rfl, ht_eq⟩
 
 /-- `CPrem` at the event's own parts is `CPrem`. -/
