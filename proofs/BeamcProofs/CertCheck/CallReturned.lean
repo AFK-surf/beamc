@@ -126,7 +126,7 @@ def CallMapGet (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st
       (∃ q, RegHolds st2 q flag.val) ∧
       (∀ j d r v, ds.val[j]? = some d → res[j + 1]? = some r → vs[j]? = some v →
         ∃ p, X.f.val_types.val[d.val]? = some .Term ∧ BeamcProofs.CertCheck.BarPlace.Has A st2 p r.val ∧
-          LaneRepr hv' .Term (wordAt X R' p) v))) ∨
+          LaneRepr hv' .Term (wordAt X R' p) v)) ∨
     (σ'.currentModule = σ1.currentModule ∧
       σ'.frame.point.pc = blockPc X.f X.base t.val ∧
       σ'.frame.regs = σ1.frame.regs ∧
@@ -194,6 +194,7 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   rw [hu, Std.bind_ok] at h
   dsimp only at h
   rw [hsy, Std.bind_ok] at h
+  dsimp only at h
   by_cases hov1 : ara.overflow
   · simp [hov1] at h
   simp only [hov1, Bool.false_eq_true, ↓reduceIte] at h
@@ -205,6 +206,7 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   by_cases hb2t : b2
   · simp [hb2t] at h
   simp only [hb2t, Bool.false_eq_true, ↓reduceIte, hsym, Std.bind_ok] at h
+  dsimp only at h
   by_cases hov2 : arb.overflow
   · simp [hov2] at h
   simp only [hov2, Bool.false_eq_true, ↓reduceIte] at h
@@ -543,8 +545,9 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           cases ins <;> first
             | rfl
             | (exfalso
-               rcases hbn with ⟨-, key, -, -, -, -, -, -, hkey, hpb1, -⟩ | ⟨⟨ds, pa, e, eins⟩, -⟩
-               · obtain ⟨bar1, hb1, -⟩ := pair_barrier_shape hpb1
+               rcases hbn with hbn1 | ⟨⟨ds, pa, e, eins⟩, -⟩
+               · obtain ⟨-, key, -, -, -, -, -, -, hkey, hpb1, -⟩ := hbn1
+                 obtain ⟨bar1, hb1, -⟩ := pair_barrier_shape hpb1
                  have hbz : ps.bars.val[ps.next_bar.val]? = some { step, op, imm, args, results := resB2, epoch := st.epoch } := by
                    rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbarS
                  rw [hb1] at hbz; cases hbz
@@ -637,7 +640,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             · rw [den]
               exact ⟨fun n => by rw [sv n], fun r' => by rw [hnames.2.2]; exact fun _ _ => by simp⟩
             · unfold laneOf; rw [hA1]; rfl
-          have pendZ' : BeamcProofs.CertCheck.PendPin.PendVal (pwOf X RR H ci pi ar0 w0) ar1 ps1
+          have pendZ' : BeamcProofs.CertCheck.PendPin.PendVal (pwOf X RR H ci pi ar0 w0) ar1 ps'
               (excVn psT ps' npin vn) Es := by
             intro y hy
             have hnb : ¬ BarRes psT ps' y := by
@@ -645,15 +648,15 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               obtain rfl := Option.some.inj (hbar0.symm.trans hb)
               exact notPend_res r hr hy
             have heq : excVn psT ps' npin vn y = vn y := by
-              unfold excVn; rw [if_neg fun c => hnb c.2.1]
+              unfold excVn; rw [ite_eq_right (fun c => hnb c.2.1)]
             rw [heq]
             exact (pendZ.of_push n01 hps_b.1 hps_b.2) y hy
-          have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ (by rw [← hk1v]; exact syZ')
+          have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ (by rw [hk1v] at syZ'; exact syZ')
           have hdec1 : ps1.decided = ps.decided := by
             have h1 := BeamcProofs.SsaSym.Ext.binds_decided hbinds
             obtain ⟨nd', hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
             rw [h1, hsh]; exact hdec
-          refine .inl ⟨b', k.val + 1, ar1, ps1, Es, by rw [← hk1v]; exact syZ', by rw [hbars, hq, hn]; simp,
+          refine .inl ⟨b', k.val + 1, ar1, ps1, Es, by rw [hk1v] at syZ'; exact syZ', by rw [hbars, hq, hn]; simp,
             hmd.trans at1.md, by rw [hpc', at1.pc]; omega, envN, S.envT, S.literals, hnames,
             ValLinkV.grow n01 vin' link', pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inl ⟨hkn, rfl⟩⟩, hsafe'⟩
