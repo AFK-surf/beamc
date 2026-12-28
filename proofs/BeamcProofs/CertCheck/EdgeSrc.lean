@@ -581,7 +581,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE,
         noDead := fun i u t v hu hv hd => by
           have h := (hnd i t v (har ▸ hd) hv).2 u (har ▸ hu)
-          exact ⟨fun he => h.1 (by rw [← hps]; exact old u i he), by simpa [hps] using h.2⟩,
+          exact ⟨fun he => h.1 (by rw [hps]; exact old u i he), by simpa [hps] using h.2⟩,
         run := .refl _, er := rfl,
         pk := .refl _, fin := finE, md := hmod, pc := hpcσ, safe := safe, reach := reach,
         vals := srcVals_seen fun v i _ hv hn => (env.1 v i (old v i hv) hn).1,
@@ -607,7 +607,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
         noDead := fun i u t v hu hv hd => by
           have hndE := DeadIsMapGet.grow (frS.2 finE.1 bdE) vin hnd
           have h := (hndE i t v hd hv).2 u hu
-          have ⟨_, -, -, rd, -⟩ := bind_params_spec bind
+          obtain ⟨_, -, -, rd, -⟩ := bind_params_spec bind
           refine ⟨fun he => ?_, by rw [rd]; exact h.2⟩
           rcases bound_cases S.uniq hsb bind he with ⟨-, hold⟩ | ⟨q, x, hq, hx, rfl⟩
           · exact h.1 hold

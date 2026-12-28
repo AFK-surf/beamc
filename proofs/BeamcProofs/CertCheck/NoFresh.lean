@@ -1045,8 +1045,21 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
         have hdefs_eq : defs.val = ds.val := by
           unfold ssa.verify.instr_defs BeamcCore.Opt.ssa.verify.instr_defs at hdefs
           simp [alloc.vec.Vec.new, alloc.vec.Vec.extend_from_slice, alloc.vec.Vec.deref] at hdefs
-          have h0 := congrArg (·.val) (Result.ok_injective hdefs)
-          simpa [List.clone] using h0.symm
+          obtain ⟨s', hs', hdefs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hdefs
+          have hdefs' : defs.val = s' := by
+            simpa using congrArg (·.val) (Result.ok_injective hdefs).symm
+          have hcl : ∀ (l : List BeamcCore.Opt.ssa.ValId) (r : List BeamcCore.Opt.ssa.ValId),
+              List.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone l = ok r → r = l := by
+            intro l; induction l with
+            | nil => intro r h; simp [List.clone] at h; exact h.symm
+            | cons a t ih =>
+              intro r h
+              simp [List.clone, BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone,
+                core.clone.impls.CloneU32.clone] at h
+              obtain ⟨r', hr', rfl⟩ := h
+              exact congrArg (a :: ·) (ih r' hr')
+          have hs_eq : s' = ds.val := hcl ds.val s' (by simpa [Slice.from] using hs')
+          simpa [hs_eq] using hdefs'
         peel_bind h as b2 with hb2
         have hb2T : b2 = true := by
           simpa using (Result.ok_injective hb2).symm
