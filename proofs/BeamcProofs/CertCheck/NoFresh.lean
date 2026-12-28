@@ -1071,8 +1071,7 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
               rw [hr_eq, ha_eq, ih r' hr']
           have hs_eq : s'.val = ds.val := by
             have := hcl (Slice.from ds.val ds.property).val s' (by simpa [List.clone] using hs')
-            rw [Slice.from_val] at this
-            exact this
+            exact this.trans (Slice.from_val ds.val ds.property)
           rw [hdefs', hs_eq]
         peel_bind h as b2 with hb2
         have hb2T : b2 = true := by
