@@ -9780,11 +9780,33 @@ mod path_check {
         found
     }
 
-    /// The first epoch of the run of collections that ends at `ep`: each epoch after it, up to
-    /// `ep`, was opened by one that named a root. Goes down by one epoch at a time.
+    /// Did a collecting boundary (a GC or collecting barrier) open epoch `ep`?
+    fn is_gc_ep(ps: &P, ep: u32) -> bool {
+        let mut found = false;
+        let mut i = 0;
+        while i < ps.gc_epochs.len() && !found {
+            found = ps.gc_epochs[i] == ep;
+            i += 1;
+        }
+        found
+    }
+
+    /// Can `moved_words` step back across epoch `ep`: either a collection that named a root
+    /// opened `ep`, or `ep` was not opened by a collecting boundary (no term moved).
+    fn step_carries_moved(ps: &P, ep: u32) -> bool {
+        if has_moved(ps, ep) {
+            true
+        } else {
+            !is_gc_ep(ps, ep)
+        }
+    }
+
+    /// The first epoch of the run of collections (or non-collecting epochs) that ends at `ep`:
+    /// each epoch after it, up to `ep`, was either opened by a collection that named a root or
+    /// was not opened by a collecting boundary. Goes down by one epoch at a time.
     fn moved_start(ps: &P, ep: u32) -> u32 {
         let mut e = ep;
-        while e > 0 && has_moved(ps, e) {
+        while e > 0 && step_carries_moved(ps, e) {
             e -= 1;
         }
         e
@@ -9792,7 +9814,8 @@ mod path_check {
 
     /// The names in epoch `ep` of value node `v` and the value nodes it reads (`collect_nodes`),
     /// one epoch after the other from `moved_start`: a node's name in epoch `e + 1` is what the
-    /// collection between them made of its word in epoch `e`.
+    /// collection between them made of its word in epoch `e`; a non-collecting epoch keeps the
+    /// names unchanged.
     fn moved_words(ar: &mut Arena, ps: &P, v: u32, ep: u32, work: &mut u64) -> Moves {
         let mut m = Moves { first: Vec::new(), last: Vec::new() };
         let mut e = moved_start(ps, ep);
@@ -9805,7 +9828,9 @@ mod path_check {
         }
         let nodes = sorted(&nodes);
         while e < ep {
-            m = moved_step(ar, ps, &m, &nodes, e, work);
+            if has_moved(ps, e + 1) {
+                m = moved_step(ar, ps, &m, &nodes, e, work);
+            }
             e += 1;
         }
         m
@@ -11790,6 +11815,7 @@ mod path_check {
             ps.epoch = 3;
             ps.alive.push((0, alloc::vec![t]));
             // Epoch 1 and 2: opened by collections; epoch 3: by a term comparison.
+            ps.gc_epochs = alloc::vec![1, 2];
             ps.moved = alloc::vec![(1, x, k1), (2, k1, k2), (2, x, k3)];
             assert!(moved_is(&mut ar, &ps, get, 0, x, &mut w));
             assert!(moved_is(&mut ar, &ps, get, 1, k1, &mut w));
@@ -11797,6 +11823,10 @@ mod path_check {
             assert!(!moved_is(&mut ar, &ps, get, 1, k2, &mut w));
             assert!(!moved_is(&mut ar, &ps, get, 2, k1, &mut w));
             assert!(!moved_is(&mut ar, &ps, get, 2, k3, &mut w));
+            // A non-collecting epoch (term comparison) carries the moved name; a collection with no
+            // name does not.
+            assert!(moved_is(&mut ar, &ps, get, 3, k2, &mut w));
+            ps.gc_epochs.push(3);
             assert!(!moved_is(&mut ar, &ps, get, 3, k2, &mut w));
             // A value that reads it: the head of the cons `k2` points to.
             let m1 = ar.imm(1u64.wrapping_neg());

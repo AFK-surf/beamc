@@ -485,9 +485,21 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
   rw [hy] at h
   refine ⟨?_, movedCross_bifcmp CutStepGlue.gcGrows hT hpc hs alive hi hte fa2 sT.at_ hk F.call.lk F.call.lf F.edge.heap
     F.edge.ret (by rw [eA]; exact (r.mem k.1 (WTrace.hop_in hop).1).al8)⟩
+  have view' : (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k.1)).Le
+      (MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st k'.1)) := by rw [eA, eP]; exact view
+  have omem' : MachEv.OffInMem (P.X g).prog (R.T.st k'.1) := by rw [eP]; exact M.omem
+  have hmem' : (P.ma g k0 pi ar0 w0).Carries y.2.1.epoch.val st.epoch.val (R.T.st k'.1).m.mem := by rw [← e2]; exact hmem
   refine gcTgt_bifcmp CutStepGlue.gcGrows hi hte (by rw [ej]; exact bifcmp_step_true sT.at_ hk)
-    (by rw [← e2, hep]) terms alive ?_ (by rw [eA, eP]; exact view) (by rw [eP]; exact M.omem)
-    (by rw [← e2]; exact hmem) room ?_
+    (by rw [← e2, hep]) terms alive ?_ view' omem' hmem' room
+    (fun m m' _ hm' => by
+      have hm'eq : m' = (R.T.st k'.1).m.mem := Option.some.inj (hm'.symm.trans hmem'.1)
+      subst hm'eq
+      exact BeamcProofs.CertCheck.MovedWords.le_trim
+        ⟨fun a x h => view'.1 a x (BeamcProofs.CertCheck.MovedWords.trim_le.1 a x h),
+         fun _ bs h => view'.2.1 _ bs (by exact h),
+         view'.2.2⟩
+        fun a x h => BeamcProofs.RouteB.Cut.Word.heapView_in_mem omem' a x
+          (view'.1 a x (BeamcProofs.CertCheck.MovedWords.trim_le.1 a x h))) ?_
   · intro Zn vn npin _ hco hzi
     rw [seenA] at hco
     rw [seenB']
