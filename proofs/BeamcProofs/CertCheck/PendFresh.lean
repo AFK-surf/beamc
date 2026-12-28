@@ -2799,7 +2799,7 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
 
 /-- An accepted `tgt_event` on a `.Barrier` preserves `NoKid x` and `¬ StateNodeF st x`
 when `ps.bar_res` at `step` avoids `x` and the step's memory addresses/roots and `st.csr_homes` avoid `x`. -/
-theorem tgtEvent_barrier_noKid (R : Reads) {x : Nat} {kf : U32}
+theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.WalkPrefix.GcGrows) {x : Nat} {kf : U32}
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
     {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
     {cur cur2 : certcheck_mach.Cursor} {step op : U32}
@@ -2822,10 +2822,7 @@ theorem tgtEvent_barrier_noKid (R : Reads) {x : Nat} {kf : U32}
     NoKid x ar2 ∧ ¬ StateNodeF st2 x := by
   obtain ⟨vals, ar1, res, terms, hvals, hl1, htms_sub, hfb, -⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of h
-  have g1 : Grows ar ar1 := ⟨hl1.1, hl1.2.1⟩
-  have hfb_g : Grows ar1 ar2 := BeamcProofs.CertCheck.WalkPrefix.barGrows
-    (fun {a b s0 t0 p0 r0 tm0 c0 c1} hf =>
-      (BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_grows R hf).1) _ _ _ _ _ _ _ _ _ _ hfb
+  have hfb_g : Grows ar1 ar2 := BeamcProofs.CertCheck.barGrows gcG _ _ _ _ _ _ _ _ _ _ hfb
   have ho1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hfb_g ho2
   have hfr1 : ar1.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? hl1.1 hfr
   have hx_lt : x < ar.nodes.val.length := (List.getElem?_eq_some_iff.mp hfr).1
