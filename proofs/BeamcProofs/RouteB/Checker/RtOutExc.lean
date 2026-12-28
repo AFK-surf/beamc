@@ -1077,8 +1077,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hbad : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .stuck := by
           rw [hstepM, hwrites_eq]
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
-          cases epM <;> (split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
-            FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr])
+          rcases hepM with ⟨_, _, h, -⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> (
+            rw [h]
+            cases flM <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
+              FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr])
+          all_goals (split <;> simp [FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr])
         exact absurd hbad (hsafe1 0 [] σ1 (.nil σ1))
     -- for code 12/13 (MapPutAssoc/MapPutExact), both sides share a clean proof
     have put_case : (codeM = 12#u32 ∧ popM = .MapPutAssoc ∧ dsM.val.length = 1) ∨
@@ -1211,7 +1214,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
                   FullSsa.ExtPrim.eval, heval_s, FullSsa.bindResults, BeamcProofs.SsaSym.Ext.writesOf,
                   State.advance, State.withRegs]
-                exact ⟨rfl, rfl, rfl, rfl, id, fun _ h => by cases h⟩
+                exact ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by rcases hpop_eq with h | h <;> simp [h]⟩,
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
@@ -1413,7 +1416,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           unfold BeamcProofs.RouteB.Checker.CutCompose.low BeamcProofs.Top.resumeStep
           rw [← (S.shared g hg).2.2.2.1, ← (S.shared g hg).2.2.2.2.1, hstepM, hwrites_eq, hfl_n]
           rcases hep_put with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-            simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
+            simp [primOp, BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
               BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
               FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
               FullSsa.ExtPrim.eval, heval_s]
