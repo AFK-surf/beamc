@@ -268,9 +268,9 @@ theorem alloc_apart_ctx_prefix {ar arC : Arena} {a : Std.U32} {w : Std.U8}
   obtain ⟨hw8, ba, ka, hbo, hn, hc⟩ := alloc_apart_ctx_sound h
   unfold certcheck_mach.path_check.alloc_apart_ctx
   rw [base_off_prefix hbo p, bind_ok]
-  dsimp only
+  try dsimp only
   rw [if_pos hw8, get_prefix hn p, bind_ok]
-  dsimp only
+  try dsimp only
   rw [bind_ok, if_pos rfl]
   exact hc
 
