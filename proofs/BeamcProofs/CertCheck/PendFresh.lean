@@ -2323,7 +2323,7 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
   obtain ⟨nk2, hcar1⟩ := r1 ho2
   have hfr2 : ar2'.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? g01.1 hfr
   have hx_lt2 : x < ar2'.nodes.val.length := (List.getElem?_eq_some_iff.mp hfr2).1
-  have nk3 : NoKid x ar3 := by
+  have nk3 : NoKid x ar2 := by
     intro idx nd hnd ch hch
     by_cases hlt : idx < ar2'.nodes.val.length
     · have hnd2 : (wArena ar2')[idx]? = some nd := by
@@ -2333,10 +2333,10 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
         rw [hp] at hnd; injection hnd with heq; subst heq; exact List.getElem?_eq_getElem hltw
       exact nk2 idx nd hnd2 ch hch
     · have hge : ar2'.nodes.val.length ≤ idx := Nat.le_of_not_lt hlt
-      have hlen_w : (wArena ar3).length = ar3.nodes.val.length := by simp [wArena]
-      have hlt3 : idx < ar3.nodes.val.length := hlen_w ▸ (List.getElem?_eq_some_iff.mp hnd).1
-      obtain ⟨k', hk'⟩ := fg.2.2 ho3 idx hge ar3.nodes.val[idx] (List.getElem?_eq_getElem hlt3)
-      have hw' : (wArena ar3)[idx]? = some (.Fresh k') := by
+      have hlen_w : (wArena ar2).length = ar2.nodes.val.length := by simp [wArena]
+      have hlt3 : idx < ar2.nodes.val.length := hlen_w ▸ (List.getElem?_eq_some_iff.mp hnd).1
+      obtain ⟨k', hk'⟩ := fg.2.2 ho3 idx hge ar2.nodes.val[idx] (List.getElem?_eq_getElem hlt3)
+      have hw' : (wArena ar2)[idx]? = some (.Fresh k') := by
         rw [BeamcProofs.CertCheck.SegStep.wArena_plain (by rw [List.getElem?_eq_getElem hlt3, hk']) (by simp [decodeLeaf])]
         rfl
       rw [hw'] at hnd; injection hnd with heq; subst heq; simp [kidsW] at hch
@@ -2345,13 +2345,13 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem he
       have hj1 : j < st1.regs.val.length := hlen ▸ hj
       rcases (hreg j hj1 hj).2 with ⟨heq, -⟩ | hnew
-      · rw [heq]; exact nst1 (.inl (.inl ⟨st1.regs.val[j], List.getElem_mem hj1, rfl⟩))
-      · obtain ⟨hle, -, -⟩ := hnew ho3; omega
+      · exact nst1 (.inl (.inl ⟨st1.regs.val[j], List.getElem_mem hj1, congrArg UScalar.val heq.symm⟩))
+      · obtain ⟨hle, -, -⟩ := hnew ho3; exact Nat.not_lt_of_ge hle hx_lt2
     · exact nst1 (.inl (.inr (.inl ⟨e, he, hx⟩)))
-    · have he' : e ∈ st1.tags.val := (by simpa [BeamcProofs.Ssa.deref_val] using fG e he).1
+    · have he' : e ∈ st1.tags.val := (fG e (by simpa [BeamcProofs.Ssa.deref_val] using he)).1
       exact nst1 (.inl (.inr (.inr (.inl ⟨e, he', rfl⟩))))
     · exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
-    · have ht' : t ∈ st1.terms.val := (by simpa [BeamcProofs.Ssa.deref_val] using fT t ht).1
+    · have ht' : t ∈ st1.terms.val := (fT t (by simpa [BeamcProofs.Ssa.deref_val] using ht)).1
       exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, ht', rfl⟩)))))
     · exact nst1 (.inr ⟨hne, rfl⟩)
   · rw [ho1] at hc
