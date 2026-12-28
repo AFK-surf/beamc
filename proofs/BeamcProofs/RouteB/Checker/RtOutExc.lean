@@ -1877,7 +1877,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hk_eq : nM = UScalar.cast .U32 kcnt := hkc.2
         rw [d, hk_eq]
         exact (UScalar.cast_val_mod_pow_of_inBounds_eq .U32 kcnt (Nat.lt_of_le_of_lt hkc.1 (by decide))).symm
-      have hbranch : ∃ args, MachEv.xArgsRepr P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) nM.val args ∧
+      have hbranch : 1 ≤ nM.val ∧ ∃ args, MachEv.xArgsRepr P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) nM.val args ∧
           ((∃ vs proc' tr', MachEv.evalMapPrim P.runtime (movePc (R.T.st k.1) cl.pos.val) .hasMapFields args =
               .values vs proc' tr' ∧ (R.T.st k'.1).m.regs P.arch.retReg = 1) ∨
            (∃ e proc' tr', MachEv.evalMapPrim P.runtime (movePc (R.T.st k.1) cl.pos.val) .hasMapFields args =
@@ -1885,11 +1885,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
         · rw [isCode] at h; simp [MachEv.primGetException] at h
         · rw [isCode] at h; simp [MachEv.primReRaise] at h
-        · dsimp only at hrest; rw [harg2] at hrest; exact hrest.2.2
+        · dsimp only at hrest; rw [harg2] at hrest; exact ⟨hrest.1, hrest.2.2⟩
         · rw [isCode] at h; simp [MachEv.primMapGetElements] at h
         · rw [isCode] at h; simp [MachEv.primMapPutAssoc] at h
         · rw [isCode] at h; simp [MachEv.primMapPutExact] at h
-      obtain ⟨args, hargs, hout⟩ := hbranch
+      obtain ⟨hn1M, args, hargs, hout⟩ := hbranch
       have hvs_eq : vsM = args := by
         have hnotRaw : ∀ (j : Nat) (u : BeamcCore.Opt.ssa.ValId), usM.val[j]? = some u →
             ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f u :=
@@ -2100,8 +2100,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             change (do let o ← mach_verify.linear.table.prim_row 8#u32; _) = ok true
             simp only [prim_row_8, hlen1, lift, bind_ok, ite_true]
             unfold core.slice.Slice.is_empty
-            have hne : usM.val.length ≠ 0 := by
-              rw [hlenM]; intro h0; rw [h0] at hoddM; cases hoddM
+            have hne : usM.val.length ≠ 0 := by omega
             simp [Slice.len, hne]
           have hqk : certcheck_mach.path_check.prim_query_key .HasMapFields = ok (some kp) := by
             unfold certcheck_mach.path_check.prim_query_key
@@ -2122,15 +2121,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain rfl := Option.some.inj hv
         have hd' : d ∈ dsM.val := by
           simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using List.mem_of_getElem? hd
+        have hstp_a2 : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a2 := by
+          obtain ⟨est, -⟩ := barrier_at H.iter
+          rw [← est] at ha2; exact ha2
         have hbar_len : bar.results.val.length = 1 := by
           obtain ⟨_, _, res, _, _, -, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
           have heq : bar = { step, op, imm, args, results := res, epoch := st.epoch } := by
             rw [hbars] at hbar
             exact Option.some.inj (hbar.symm.trans List.getElem?_concat_length)
-          obtain ⟨est, -⟩ := barrier_at H.iter
-          have hstp : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a2 := by
-            rw [← est] at ha2; exact ha2
-          obtain ⟨hlen, -⟩ := BeamcProofs.CertCheck.BarrierSorted.results_at' R0 hfin ba.1 hstp
+          obtain ⟨hlen, -⟩ := BeamcProofs.CertCheck.BarrierSorted.results_at' R0 hfin ba.1 hstp_a2
           have hle : bar.results.val.length ≤ 1 := by
             rw [heq]
             dsimp only
@@ -2146,9 +2145,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rw [hr0, hq]
         have hheld := BeamcProofs.CertCheck.RetWord.result_held H.hs H.hpc H.tgt H.iter H.event H.facts2 ba
           (fun stp h => by
-            have est := (barrier_at H.iter).1
-            rw [est] at h
-            cases Option.some.inj (ha2.symm.trans h)
+            cases Option.some.inj (hstp_a2.symm.trans h)
             exact onlyR.noMem) hbar hbar_one
         obtain ⟨qreg, hqreg⟩ := hheld
         have hword := BeamcProofs.CertCheck.CallRet.call_held R0 CutStepGlue.gcGrows H.path.2.2.1 H.tgt H.hpc H.hs
@@ -2156,9 +2153,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (pendFree_stop R0 H.iter coh.1 pf)
           (cret := UScalar.cast .U32 (P.W g).p0.ri.cret)
           (fun stp h => by
-            have est := (barrier_at H.iter).1
-            rw [est] at h
-            cases Option.some.inj (ha2.symm.trans h)
+            cases Option.some.inj (hstp_a2.symm.trans h)
             exact onlyR)
           (R' := Reads.ofState (R.T.st k'.1).m) (ret := (R.T.st k'.1).m.regs P.arch.retReg)
           (by rw [show (UScalar.cast .U32 (P.W g).p0.ri.cret).val = P.arch.retReg from by
