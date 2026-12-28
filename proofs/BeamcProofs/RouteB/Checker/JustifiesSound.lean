@@ -118,7 +118,7 @@ theorem fillVal_valSem {f : BeamcCore.Opt.ssa.SsaFunction} (h : ValSem f V a E) 
       | none =>
         simp only [hf, Option.map_eq_some_iff, Prod.mk.injEq] at hv
         obtain ⟨w, hw, rfl, rfl⟩ := hv
-        exact ⟨rfl, fun hn => absurd hn (not_fails_of_denote hw), fun _ => hw⟩
+        exact ⟨rfl, fun hn => absurd hn (not_fails_of_denote hw), fun _ => .inl hw⟩
   typed := h.typed
   denoteTyped := h.denoteTyped
 
@@ -134,7 +134,7 @@ theorem CondIs.denote_eq {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.Ss
   · obtain ⟨b, hb, e⟩ := hF hn
     cases hb
     exact .inl e
-  · exact .inr (hD hn)
+  · exact .inr ((hD hn).resolve_right fun ⟨he, -⟩ => by cases he)
 
 /-! ## A rule's premises are recorded literals -/
 
