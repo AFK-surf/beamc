@@ -65787,7 +65787,8 @@ def certcheck_mach.path_check.term_subset
 def certcheck_mach.path_check.barrier_terms
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
   (bar_res : Slice (Std.U32 × (alloc.vec.Vec Std.U32))) (step : Std.U32)
-  (res : Slice Std.U32) (term_res : Slice Std.U32) :
+  (op : Std.U32) (imm : Slice Std.U64) (res : Slice Std.U32)
+  (term_res : Slice Std.U32) :
   Result (alloc.vec.Vec Std.U32)
   := do
   let i := Slice.len res
@@ -65795,11 +65796,33 @@ def certcheck_mach.path_check.barrier_terms
   if b
   then ok (alloc.vec.Vec.new Std.U32)
   else
-    let i1 := Slice.len res
-    let b1 ← certcheck_mach.path_check.paired_with_value bar_res step i1
-    if b1
-    then certcheck_mach.path_check.term_subset_paired res term_res
-    else certcheck_mach.path_check.term_subset ar res term_res
+    if op = certcheck_mach.path_check.B_PRIM
+    then
+      let b1 ← core.slice.Slice.is_empty imm
+      if b1
+      then
+        let i1 := Slice.len res
+        let b2 ← certcheck_mach.path_check.paired_with_value bar_res step i1
+        if b2
+        then certcheck_mach.path_check.term_subset_paired res term_res
+        else certcheck_mach.path_check.term_subset ar res term_res
+      else
+        let i1 ← Slice.index_usize imm 0#usize
+        if i1 = 11#u64
+        then ok (alloc.vec.Vec.new Std.U32)
+        else
+          let i2 := Slice.len res
+          let b2 ←
+            certcheck_mach.path_check.paired_with_value bar_res step i2
+          if b2
+          then certcheck_mach.path_check.term_subset_paired res term_res
+          else certcheck_mach.path_check.term_subset ar res term_res
+    else
+      let i1 := Slice.len res
+      let b1 ← certcheck_mach.path_check.paired_with_value bar_res step i1
+      if b1
+      then certcheck_mach.path_check.term_subset_paired res term_res
+      else certcheck_mach.path_check.term_subset ar res term_res
 
 /-- [beamc_core::certcheck_mach::path_check::tgt_event]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -65990,13 +66013,15 @@ def certcheck_mach.path_check.tgt_event
           seed := v14
         } st.epoch
     let s1 := alloc.vec.Vec.deref v7
-    let s2 := alloc.vec.Vec.deref res
-    let s3 := alloc.vec.Vec.deref v9
-    let terms ← certcheck_mach.path_check.barrier_terms ar1 s1 step s2 s3
-    let s4 := alloc.vec.Vec.deref res
-    let s5 := alloc.vec.Vec.deref terms
+    let s2 := alloc.vec.Vec.deref imm
+    let s3 := alloc.vec.Vec.deref res
+    let s4 := alloc.vec.Vec.deref v9
+    let terms ←
+      certcheck_mach.path_check.barrier_terms ar1 s1 step op s2 s3 s4
+    let s5 := alloc.vec.Vec.deref res
+    let s6 := alloc.vec.Vec.deref terms
     let (b, ar2, st1, cur1) ←
-      certcheck_mach.finish_barrier ar1 seg st step s4 s5 cur
+      certcheck_mach.finish_barrier ar1 seg st step s5 s6 cur
     if b
     then
       let v15 ← alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Bool)) l.v
@@ -66004,12 +66029,12 @@ def certcheck_mach.path_check.tgt_event
       let b1 ← certcheck_mach.barrier_collects op
       if b1
       then
-        let s6 := alloc.vec.Vec.deref st1.unboxed
-        let l1 ← certcheck_mach.path_check.filter_lits ar2 l st1.epoch s6
+        let s7 := alloc.vec.Vec.deref st1.unboxed
+        let l1 ← certcheck_mach.path_check.filter_lits ar2 l st1.epoch s7
         let v17 ← alloc.vec.Vec.push v10 st1.epoch
-        let s7 := alloc.vec.Vec.deref prev
-        let s8 := alloc.vec.Vec.deref res
-        let now ← certcheck_mach.path_check.boundary_alive ar2 st1 s7 s8
+        let s8 := alloc.vec.Vec.deref prev
+        let s9 := alloc.vec.Vec.deref res
+        let now ← certcheck_mach.path_check.boundary_alive ar2 st1 s8 s9
         let v18 ← alloc.vec.Vec.push v11 (st1.epoch, now)
         let v19 ←
           alloc.vec.Vec.push v4

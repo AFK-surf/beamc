@@ -339,26 +339,40 @@ theorem termSubsetPaired_sub {res term_res : Slice Std.U32} {out : alloc.vec.Vec
     · okc step; exact inv
   · intro t ht; simp at ht
 
-/-- A barrier's term facts (`barrier_terms`): none (the path's row raised there, so the result is not paired),
-`term_subset_paired`'s (all results paired), or `term_subset`'s (unpaired). -/
+/-- A barrier's term facts (`barrier_terms`): none (the path's row raised there, or the barrier is a
+`MapGetElements` call), `term_subset_paired`'s (all results paired), or `term_subset`'s (unpaired). -/
 theorem barrierTerms_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {bar_res : Slice (Std.U32 × alloc.vec.Vec Std.U32)}
-    {step : Std.U32} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
-    (h : certcheck_mach.path_check.barrier_terms ar bar_res step res term_res = ok out) :
+    {step op : Std.U32} {imm : Slice Std.U64} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.barrier_terms ar bar_res step op imm res term_res = ok out) :
     out.val = [] ∨ certcheck_mach.path_check.term_subset_paired res term_res = ok out ∨
       certcheck_mach.path_check.term_subset ar res term_res = ok out := by
   unfold certcheck_mach.path_check.barrier_terms at h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · have e := Result.ok_injective h; subst e; exact .inl rfl
-  · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
-    · exact .inr (.inl h)
-    · exact .inr (.inr h)
+  · split at h
+    · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · exact .inr (.inl h)
+        · exact .inr (.inr h)
+      · obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · have e := Result.ok_injective h; subst e; exact .inl rfl
+        · obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · exact .inr (.inl h)
+          · exact .inr (.inr h)
+    · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · exact .inr (.inl h)
+      · exact .inr (.inr h)
 
 /-- **A barrier's term facts are among its results.** -/
 theorem barrierTerms_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {bar_res : Slice (Std.U32 × alloc.vec.Vec Std.U32)}
-    {step : Std.U32} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
-    (h : certcheck_mach.path_check.barrier_terms ar bar_res step res term_res = ok out) :
+    {step op : Std.U32} {imm : Slice Std.U64} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.barrier_terms ar bar_res step op imm res term_res = ok out) :
     ∀ t ∈ out.val, t ∈ res.val := by
   rcases barrierTerms_cases h with h | h | h
   · intro t ht; rw [h] at ht; cases ht

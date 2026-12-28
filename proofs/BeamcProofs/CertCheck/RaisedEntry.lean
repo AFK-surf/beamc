@@ -771,7 +771,7 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
     ⟨by simpa using BeamcProofs.CertCheck.TgtBarrier.loop0_vals h0 (.inl rfl),
       BeamcProofs.CertCheck.TgtBarrier.loop1_spec h1 rfl, fun t ht' => tsub t (by
         first | exact ht' | simpa [alloc.vec.Vec.deref] using ht'), hf,
-      i, ss, nres, _, hi, hss, hn, h0, rfl, h1, ht⟩
+      i, ss, nres, _, hi, hss, hn, h0, rfl, h1, _, _, ht⟩
   change (ite _ _ _) = _ at h
   rw [ite_eq_iff] at h
   rcases h with ⟨hb, h⟩ | ⟨-, h⟩
@@ -832,8 +832,9 @@ theorem terms_named {ar ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_ve
   obtain ⟨v, hv⟩ := lastAt_some h
   obtain ⟨hb, hlast⟩ := loop0_last h0
   have ev : vals = v := hv0.symm.trans (hlast v hv)
+  have ⟨op, imm, hts⟩ := hts
   unfold certcheck_mach.path_check.barrier_terms at hts
-  peel_bind hts as b with hpv
+  obtain ⟨b, hpv, hts⟩ := (bind_eq_ok _ _ _).mp hts
   cases b with
   | true =>
     intro t ht
@@ -844,10 +845,8 @@ theorem terms_named {ar ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_ve
     rw [hb] at hpv
     have hlen := withValue_len hpv v (by rw [BeamcProofs.Ssa.deref_val]; exact hv)
     have hlen' : v.val.length = res.val.length := by
-      rw [hlen, ← BeamcProofs.Ssa.deref_val res]
-      rfl
+      rw [hlen, ← BeamcProofs.Ssa.deref_val res]; rfl
     obtain ⟨n1, n2⟩ := loop1_len hl1
-    have er : res.val = vals.val := n2 (by rw [ev]; omega)
-    exact key fun t ht => valsVal t (er ▸ ht)
+    exact key fun t ht => valsVal t ((n2 (by rw [ev]; omega)) ▸ ht)
 
 end BeamcProofs.CertCheck.CutWalk
