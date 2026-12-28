@@ -403,7 +403,7 @@ theorem rt_entry_step_ne {i : Usize} {e : BeamcCore.Verify.mach_verify.linear.ta
   unfold mach_verify.segprod.B_BIFCMP
   simp [Array.make] at hm
   rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl <;> simp_all [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
+    rfl | rfl | rfl | rfl | rfl | rfl <;> simp_all [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
       mach_verify.linear.table.BAR_PRIM, mach_verify.linear.table.BAR_CALL_APPLY, mach_verify.linear.table.BAR_ADD,
       mach_verify.linear.table.BAR_SUB]
 

@@ -581,6 +581,7 @@ inductive mach_verify.linear.table.RtKind where
 | RtRecv : mach_verify.linear.table.RtKind
 | RtSend : mach_verify.linear.table.RtKind
 | PrimDispatch : mach_verify.linear.table.RtKind
+| RtBs : mach_verify.linear.table.RtKind
 
 /-- [beamc_core::mach_verify::linear::table::RtEntry]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/

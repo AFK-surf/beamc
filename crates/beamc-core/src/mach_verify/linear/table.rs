@@ -485,6 +485,9 @@ pub enum RtKind {
     /// The shared primitive thunk (`beamrt_prim_thunk`): what one call does is the row of the
     /// primitive it runs (`ADMITTED_PRIMS`, by the `PrimOp` its descriptor names).
     PrimDispatch,
+    /// Inline binary-match thunks (`beamrt_bs_start_match_thunk` / `beamrt_bs_match_thunk`,
+    /// `exports.rs:2285,2299`): operate on a frame `BsMatchState` slot.
+    RtBs,
 }
 
 impl RtKind {
@@ -637,7 +640,7 @@ pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
 /// R-RT-ApplyMfa, R-RT-BifCmp).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 20] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
@@ -755,6 +758,16 @@ pub(crate) const RT_ENTRIES: [RtEntry; 18] = [
         ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true,
         fetch_local: true, args: 2, results: 1, result: RtResult::Arith, writes_heap: true,
         fail_sentinel: Some(crate::abi::TERM_THE_NON_VALUE), barrier: BAR_SUB },
+    // Inline binary matching (`beamrt_bs_start_match_thunk` / `beamrt_bs_match_thunk`,
+    // `exports.rs:2285,2299`, Front C `bs_match` PR 1; SF PR #2522): appended at indices 18–19 so
+    // existing row indices 0..17 (`ApplyMfa`..`BifSub`) do not shift. Kept `admitted: false` until
+    // PR 2 wires `RowSem` / `CutRtOps` and `certcheck_mach` (keeps `certifiedRtName_ten` intact).
+    RtEntry { key: NativeThunk::BsStartMatch, kind: RtKind::RtBs, footprint: 0, collects: false,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
+    RtEntry { key: NativeThunk::BsMatch, kind: RtKind::RtBs, footprint: 0, collects: true,
+        ctx_writes: 0, suspends: false, may_exit: false, admitted: false, fetch_local: true,
+        args: 0, results: 0, result: RtResult::Own, writes_heap: true, fail_sentinel: None, barrier: 0 },
 ];
 
 /// One admitted primitive (R-RT-ROW-DATA, `ADMITTED_PRIMS`): the row of `CallRt Prim` for that

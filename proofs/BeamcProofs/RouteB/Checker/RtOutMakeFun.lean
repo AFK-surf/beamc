@@ -126,7 +126,7 @@ theorem makeFun_row {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     lift] at ha
   subst ha
   simp [Std.Array.make] at hmem
-  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
+  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
     simp_all
 
 /-- So the producer takes no check after it. -/

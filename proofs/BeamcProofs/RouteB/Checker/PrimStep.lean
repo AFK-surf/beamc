@@ -37,7 +37,7 @@ theorem prim_row_facts {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     lift] at ha
   subst ha
   simp [Std.Array.make] at hmem
-  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
+  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
     simp_all
 
 /-- **What a primitive with x-register results signals an exception by** is `0`. -/
