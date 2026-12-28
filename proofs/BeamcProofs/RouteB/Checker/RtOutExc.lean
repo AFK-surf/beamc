@@ -1127,7 +1127,8 @@ private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
     | cons a tl ih =>
       unfold List.clone at ih ⊢
       simp only [List.mapM_with_length, bind_tc_eq]
-      rw [ih, bind_ok, (rfl : BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone a = ok a), bind_ok]
+      rw [ih, bind_ok]
+      change (do let a' ← BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone a; pure ⟨a' :: tl, _⟩) = ok ⟨a :: tl, _⟩
       rfl
   unfold alloc.vec.CloneVec.clone Slice.clone
   simp only [bind_tc_eq]
@@ -1593,7 +1594,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 simp only [prim_row_12, bind_ok]
               refine ⟨(mach_verify.linear.table.BAR_PRIM, kp, usM), ?_⟩
               unfold certcheck_mach.path_check.barrier_key
-              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, clone_valId_vec]
+              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, clone_valId_vec,
+                certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
             · obtain ⟨kp, hkp⟩ := prim_key_ok_13
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               have hdefs : certcheck_mach.path_check.prim_defs_ok dsM.deref .MapPutExact usM.deref = ok true := by
@@ -1610,7 +1612,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 simp only [prim_row_13, bind_ok]
               refine ⟨(mach_verify.linear.table.BAR_PRIM, kp, usM), ?_⟩
               unfold certcheck_mach.path_check.barrier_key
-              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, clone_valId_vec]
+              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, clone_valId_vec,
+                certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
           obtain ⟨keyPut, hkeyPut⟩ := hkey_put
           have hfl_n' : flM = none := by
             rcases hflM with h | ⟨hp, -⟩
@@ -2265,7 +2268,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         change (do let o ← mach_verify.linear.table.prim_row 18#u32; _) = ok (some kp18)
         simp only [prim_row_18, bind_ok]
       unfold certcheck_mach.path_check.barrier_key
-      simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get, clone_valId_vec], Q.pc,
+      simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get, clone_valId_vec,
+        certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM], Q.pc,
       ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
     have hd : ds.val[j]? = some d := hd
     have hj : j < 3 := by
