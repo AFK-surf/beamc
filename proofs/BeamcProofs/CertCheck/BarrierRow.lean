@@ -69,9 +69,9 @@ structure ArithRow (key : BeamcCore.Mach.abi_names.native_thunk.NativeThunk)
   collects : e.collects = false
   suspends : e.suspends = false
 
-/-- The extracted `RT_ENTRIES`: eighteen rows, the first fifteen of none of `BifCmp`, `BifAdd`, `BifSub`, then theirs. -/
+/-- The extracted `RT_ENTRIES`: twenty rows, the first fifteen of none of `BifCmp`, `BifAdd`, `BifSub`, then theirs (rows 18–19 are `BsStartMatch`/`BsMatch`). -/
 theorem rt_entries_bifCmp :
-    ∃ a, mach_verify.linear.table.RT_ENTRIES = ok a ∧ a.val.length = 18 ∧
+    ∃ a, mach_verify.linear.table.RT_ENTRIES = ok a ∧ a.val.length = 20 ∧
       (∀ j, j < 15 → ∃ e, a.val[j]? = some e ∧
         e.key ≠ BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifCmp ∧
         e.key ≠ BeamcCore.Mach.abi_names.native_thunk.NativeThunk.BifAdd ∧
@@ -113,13 +113,13 @@ theorem nt_eq_self (y : BeamcCore.Mach.abi_names.native_thunk.NativeThunk) :
   simp [abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq]
 
 /-- **`rt_row`'s scan** passes the rows of other keys and stops at the first row of the key. -/
-theorem rt_row_scan {a} (hA : mach_verify.linear.table.RT_ENTRIES = ok a) (hlen : a.val.length = 18)
+theorem rt_row_scan {a} (hA : mach_verify.linear.table.RT_ENTRIES = ok a) (hlen : a.val.length = 20)
     {y : BeamcCore.Mach.abi_names.native_thunk.NativeThunk} (hy : y = .BifCmp ∨ y = .BifAdd ∨ y = .BifSub)
-    {n : Nat} (hn : n < 18) {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry} (hr : a.val[n]? = some r)
+    {n : Nat} (hn : n < 20) {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry} (hr : a.val[n]? = some r)
     (hk : r.key = y) (hne : ∀ j, j < n → ∃ e, a.val[j]? = some e ∧ e.key ≠ y) :
     mach_verify.linear.table.rt_row y = ok (some r) := by
-  -- one iteration at row `i < 18` holding `e`
-  have body : ∀ (i : Usize) e, i.val < 18 → a.val[i.val]? = some e →
+  -- one iteration at row `i < 20` holding `e`
+  have body : ∀ (i : Usize) e, i.val < 20 → a.val[i.val]? = some e →
       mach_verify.linear.table.rt_row_loop.body y i =
       (do
         let b ← abi_names.native_thunk.NativeThunk.Insts.CoreCmpPartialEqNativeThunk.eq e.key y
@@ -141,7 +141,7 @@ theorem rt_row_scan {a} (hA : mach_verify.linear.table.RT_ENTRIES = ok a) (hlen 
   unfold mach_verify.linear.table.rt_row mach_verify.linear.table.rt_row_loop
   obtain ⟨out, run, hout⟩ := loop_total_with
     (fun i1 => mach_verify.linear.table.rt_row_loop.body y i1)
-    (fun i => 18 - i.val) (fun i => i.val ≤ n) (fun o => o = some r) (by
+    (fun i => 20 - i.val) (fun i => i.val ≤ n) (fun o => o = some r) (by
       intro i hi
       by_cases h : i.val = n
       · left

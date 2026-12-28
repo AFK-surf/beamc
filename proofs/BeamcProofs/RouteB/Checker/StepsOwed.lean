@@ -179,7 +179,7 @@ theorem grow_refused {k : U32} {o : mach_verify.segprod.Op}
     subst ha
     simp [Std.Array.make] at hmem
     rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 |
-      h0 <;> simp_all
+      h0 | h0 | h0 <;> simp_all
   rcases ho with ⟨_, _, -, -, -, ⟨h1, -⟩ | ⟨h1, -⟩⟩ | ⟨h1, -⟩ <;> · rw [own] at h1; cases h1
 
 end Producer

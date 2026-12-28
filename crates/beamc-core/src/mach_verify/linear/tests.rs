@@ -841,11 +841,15 @@ fn admitted_prims_match_the_lean_spec() {
         assert_eq!(prim_admitted(code), codes.contains(&code), "code {code}");
     }
     use crate::ssa::PrimOp;
-    let ops = [(PrimOp::GetException, 3), (PrimOp::ReRaise, 0)];
+    use super::table::PrimResult;
+    let ops = [
+        (PrimOp::GetException, PrimResult::XRegs(3)),
+        (PrimOp::ReRaise, PrimResult::XRegs(0)),
+    ];
     assert_eq!(ADMITTED_PRIMS.len(), ops.len());
-    for (r, (op, n)) in ADMITTED_PRIMS.iter().zip(ops) {
+    for (r, (op, res)) in ADMITTED_PRIMS.iter().zip(ops) {
         assert_eq!(r.code, crate::encode::prim_key(&op).0, "{op:?}");
-        assert_eq!(r.result, super::table::PrimResult::XRegs(n), "{op:?}");
+        assert_eq!(r.result, res, "{op:?}");
         assert_eq!(r.barrier, super::table::BAR_PRIM, "code {}", r.code);
     }
 }
@@ -2000,6 +2004,8 @@ fn rt_entries_match_the_lean_table() {
         ".rt .BifAdd" => T::BifAdd,
         ".rt .BifSub" => T::BifSub,
         ".rt .Prim" => T::Prim,
+        ".rt .BsStartMatch" => T::BsStartMatch,
+        ".rt .BsMatch" => T::BsMatch,
         other => panic!("unknown Lean key {other:?}"),
     };
     let kind = |k: &str| match k {
@@ -2016,6 +2022,7 @@ fn rt_entries_match_the_lean_table() {
         ".rtSend" => RtKind::RtSend,
         ".rtRecv" => RtKind::RtRecv,
         ".primDispatch" => RtKind::PrimDispatch,
+        ".rtBs" => RtKind::RtBs,
         other => panic!("unknown Lean kind {other:?}"),
     };
     let footprint = |f: &str| match f {
