@@ -106,6 +106,21 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
       hps.1 hps.2 (fun y hy nF => by
       rcases pp y (BeamcProofs.CertCheck.PendPin.Pend.of_push hps.1 hps.2 hy) with ⟨j, hj⟩ | ⟨_, w, -, -, hw⟩
       · exact absurd hj (nF j)
-      · rw [(keepP y hy).1 w (by rw [hw]; rfl), hw]), ⟨pf, al⟩, src, tpc⟩
+      · rw [(keepP y hy).1 w (by
+          have hfy : fz y = none := by
+            cases h0 : fz y with
+            | none => rfl
+            | some w' =>
+              obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
+              rcases (prem vals ar1 res terms bp).2.1 y w' h0 with hge | ⟨k, hk, -⟩
+              · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn0, -⟩ := coh
+                exact absurd (pn0 y w hw).1 (Nat.not_lt.mpr hge.1)
+              · cases ha : ar.nodes.val[y]? with
+                | none => rw [wArena, List.getElem?_map, ha] at hk; cases hk
+                | some a =>
+                  rw [wArena, List.getElem?_map, ha] at hk
+                  cases a <;> simp [BeamcProofs.CertCheck.Coh.ofExtracted] at hk
+                  subst hk; exact absurd ha (nF _)
+          rw [hfy, hw]; rfl), hw]), ⟨pf, al⟩, src, tpc⟩
 
 end BeamcProofs.CertCheck.CutWalk
