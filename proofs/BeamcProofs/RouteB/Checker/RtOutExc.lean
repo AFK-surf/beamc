@@ -919,6 +919,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
       ∀ flag, bar.results.val[0]? = some flag → flag ≠ ssa_sym.sym.NONE →
         Has (wArena ar2') st2 (.reg cret.val) flag.val ∧
+        BeamcProofs.CertCheck.RegFile.Sorted st2.regs.val ∧
         (bar.results.val.Nodup →
          (∃ kf, ar.nodes.val[flag.val]? = some (.Fresh kf)) →
          BeamcProofs.CertCheck.PendFresh.NoKid flag.val ar →
@@ -1056,9 +1057,11 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
     rw [hwsb_val] at held
     obtain ⟨⟨ra, rb⟩, hm, hra, hrb⟩ := held
+    have hsrt2 : BeamcProofs.CertCheck.RegFile.Sorted st2.regs.val :=
+      (BeamcProofs.CertCheck.FinishBarrier.loop2_spec rfl hs0 h2).2.2.1
     refine ⟨⟨⟨ra, rb⟩, hm, hra.trans (by
       rw [UScalar.cast_val_eq]
-      exact Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))), hrb⟩, ?_⟩
+      exact Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))), hrb⟩, hsrt2, ?_⟩
     intro hnd ⟨kf, hfr⟩ hnk hnst hcsr hroots pl hpl
     have hnn : flag.val ≠ ssa_sym.sym.NONE.val := fun heq => hflag_ne (UScalar.eq_of_val_eq heq)
     have hnk1 : BeamcProofs.CertCheck.PendFresh.NoKid flag.val ar1' := by
@@ -3780,6 +3783,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have hflag0_fresh : ∃ kf, (BeamcProofs.RouteB.Checker.MachInv.wArena ar)[flag0.val]? = some (.Fresh kf) := by
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
             exact ⟨kf, BeamcProofs.CertCheck.Rebuild.w_plain hkf (by rfl)⟩
+          obtain ⟨hflag_at, hsrt2, hflag_uniq⟩ := hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none
           have T := BeamcProofs.RouteB.Checker.BarTgtRun.barTgt_at_mapGet R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
             (Nat.le_of_lt hlt) hin' trav' coll pc cb (by rw [seenB]) rfl rfl onlyR
             (by rintro _ (rfl | ⟨j0, -, rfl⟩)
@@ -3791,24 +3795,18 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 · rcases hres_br with ⟨vs, -, -, -, -, -, hret1, -, -, -, -⟩ | ⟨-, -, -, -, -, -, -, hret0, -, -, -⟩
                   · exact .inr (.inr (.inl ⟨true, by
                       simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState, Place.word, S.prod.cret g, ↓reduceIte]
-                      exact hret1, nmd, fun bar hb r hr u hu _ => by
-                      obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hb)
+                      exact hret1, nmd, fun bar hb r hr u hu hhas => by
                       obtain ⟨kf, hkf⟩ := hflag0_shape.1
-                      have h0 : bar0.results.val[0]? = some r := by
-                        obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hr
-                        sorry
-                      obtain rfl : r = flag0 := Option.some.inj (h0.symm.trans hflag0)
-                      rw [hkf] at hu; cases hu⟩))
+                      have hrf : r.val = flag0.val :=
+                        BeamcProofs.CertCheck.HeapRegFrom.regHolds_unique hsrt2 hhas hflag_at
+                      rw [hrf, hkf] at hu; cases hu⟩))
                   · exact .inr (.inr (.inl ⟨false, by
                       simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState, Place.word, S.prod.cret g, Bool.false_eq_true, ↓reduceIte]
-                      exact hret0, nmd, fun bar hb r hr u hu _ => by
-                      obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hb)
+                      exact hret0, nmd, fun bar hb r hr u hu hhas => by
                       obtain ⟨kf, hkf⟩ := hflag0_shape.1
-                      have h0 : bar0.results.val[0]? = some r := by
-                        obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hr
-                        sorry
-                      obtain rfl : r = flag0 := Option.some.inj (h0.symm.trans hflag0)
-                      rw [hkf] at hu; cases hu⟩))
+                      have hrf : r.val = flag0.val :=
+                        BeamcProofs.CertCheck.HeapRegFrom.regHolds_unique hsrt2 hhas hflag_at
+                      rw [hrf, hkf] at hu; cases hu⟩))
                 · rcases hres_br with ⟨vs, -, -, -, hds_vs, -, -, hreps, -, -, -⟩ | ⟨-, -, -, -, -, -, -, hret0, -, -, -⟩
                   · refine .inl ⟨?_, resTyT⟩
                     have hj0' : j0 < nM.val - 1 := by omega
@@ -3843,7 +3841,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                         rw [hii]
                         exact BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk2,
                       fun q hq => by
-                        exact (hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none).2 (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) q hq,
+                        exact hflag_uniq hnodup_bar0 hflag0_shape.1 (by sorry) (by sorry) (by sorry) (by sorry) q hq,
                       by
                         simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState, Place.word, hcret_val]
                         exact hret0,
@@ -3866,7 +3864,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                       have := (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts2.2.2.1 bar0 hbar0).1
                       rw [hfl_some] at this; simp only [↓reduceIte] at this; omega
                     exact ⟨dsm.val[j]'hj_lt, hflag0_shape.2 j _ _ (List.getElem?_eq_getElem hj_lt) (List.getElem?_eq_getElem hidx)⟩,
-                fun pl hpl => (hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none).2 (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) pl hpl,
+                fun pl hpl => hflag_uniq hnodup_bar0 hflag0_shape.1 (by sorry) (by sorry) (by sorry) (by sorry) pl hpl,
                 fun bar hb => by
                   obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hb)
                   obtain ⟨hopE, hii, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
@@ -3883,11 +3881,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           refine ⟨T, fun bar hbar => .inr (.inr ?_)⟩
           rw [seenB]
           obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
-          obtain ⟨hflag_at, -⟩ := hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none
           have hreg_flag : ∀ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q flag0.val →
               q = (P.W g).p0.ri.cret.val := by
             intro q hq
-            have := (hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none).2 (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (.reg q) hq
+            have := hflag_uniq hnodup_bar0 hflag0_shape.1 (by sorry) (by sorry) (by sorry) (by sorry) (.reg q) hq
             exact by cases this; rfl
           have hflag0_fresh2 : ∃ kf, (BeamcProofs.RouteB.Checker.MachInv.wArena ar2)[flag0.val]? = some (.Fresh kf) := by
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
