@@ -279,7 +279,6 @@ private theorem finish_barrier_terms_det {s : opt_verify.seg.Segment} {ar ar' : 
   cases ok1' with
   | false => simp at h1
   | true =>
-  dsimp only at h1 h2
   rw [if_pos rfl] at h1 h2
   by_cases hk : k' = results.len
   · simp only [hk, ↓reduceIte] at h1 h2
@@ -339,7 +338,7 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
     finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
     have hv' : terms'.val = terms.val := by simpa [alloc.vec.Vec.deref] using hteq
-    cases terms; cases terms'; exact congrArg (fun v => alloc.vec.Vec.mk v _) hv'
+    cases terms; cases terms'; exact congrArg alloc.vec.Vec.mk (Subtype.ext hv')
   exact ⟨ev, rfl, rfl, ht_eq⟩
 
 /-- `CPrem` at the event's own parts is `CPrem`. -/
