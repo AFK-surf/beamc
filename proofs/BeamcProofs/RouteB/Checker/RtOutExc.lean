@@ -863,7 +863,7 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
        (pop = .MapPutAssoc ∧ ep = .reference .putMapAssoc) ∨
        (pop = .MapPutExact ∧ ep = .reference .putMapExact)) ∧
       writes = ds.val.map (slot (P.X g).entry) ∧
-      (fl = none → failure = none) := by
+      (pop ≠ .HasMapFields → fl = none → failure = none) := by
   obtain ⟨blk, rws, hb', hbe, hcode⟩ := Q.rows
   obtain rfl : sb = blk := Option.some.inj (Q.hb.symm.trans hb')
   obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
@@ -880,9 +880,7 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
     simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
     obtain ⟨boxed, hbr, failure, hfl, h⟩ := lowered
     exact ⟨.test .hasMapFields boxed, _, failure, hst.trans (congrArg _ h.symm),
-      .inl ⟨rfl, boxed, rfl, hbr⟩, rfl, fun hn => by
-        subst hn
-        exact Option.some.inj (by simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] using hfl.symm)⟩
+      .inl ⟨rfl, boxed, rfl, hbr⟩, rfl, fun hne _ => absurd rfl hne⟩
   all_goals
     unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
     simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
@@ -893,26 +891,23 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
     split at lowered
     · rename_i body hb
       rw [Option.bind_eq_some_iff] at hb
-      obtain ⟨failure, _, hf⟩ := hb
+      obtain ⟨failure, hfail, hf⟩ := hb
       simp only [Option.some.injEq] at hf lowered
       have hbody := FullSsa.Block.prim.inj hf
       rw [← hbody] at lowered
       first
-      | exact ⟨.reference .getMapElements, _, failure, hst.trans (congrArg _ lowered),
-          .inr (.inl ⟨rfl, rfl⟩), rfl, fun hn => by
+      | exact ⟨.reference .getMapElements, _, failure, hst.trans (congrArg _ lowered.symm),
+          .inr (.inl ⟨rfl, rfl⟩), rfl, fun _ hn => by
             subst hn
-            simp only [Option.bind_none, Option.some.injEq] at hf
-            exact hf.symm⟩
-      | exact ⟨.reference .putMapAssoc, _, failure, hst.trans (congrArg _ lowered),
-          .inr (.inr (.inl ⟨rfl, rfl⟩)), rfl, fun hn => by
+            simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] using hfail⟩
+      | exact ⟨.reference .putMapAssoc, _, failure, hst.trans (congrArg _ lowered.symm),
+          .inr (.inr (.inl ⟨rfl, rfl⟩)), rfl, fun _ hn => by
             subst hn
-            simp only [Option.bind_none, Option.some.injEq] at hf
-            exact hf.symm⟩
-      | exact ⟨.reference .putMapExact, _, failure, hst.trans (congrArg _ lowered),
-          .inr (.inr (.inr ⟨rfl, rfl⟩)), rfl, fun hn => by
+            simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] using hfail⟩
+      | exact ⟨.reference .putMapExact, _, failure, hst.trans (congrArg _ lowered.symm),
+          .inr (.inr (.inr ⟨rfl, rfl⟩)), rfl, fun _ hn => by
             subst hn
-            simp only [Option.bind_none, Option.some.injEq] at hf
-            exact hf.symm⟩
+            simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] using hfail⟩
     · rename_i other ne hb
       rw [Option.bind_eq_some_iff] at hb
       obtain ⟨_, _, hf⟩ := hb
@@ -1038,10 +1033,18 @@ private theorem hasMapFields_noExc {p : mach_verify.segprod.Prod} {mf : BeamcCor
       BeamcProofs.RouteB.Checker.ResolverTgt.index_of (by simpa using h1)
     rw [i1] at h
     simp only [bind_ok, desc] at h
-    have hp8 : mach_verify.linear.table.prim_row 8#u32 = ok (some ⟨8#u32, .Query, false, 7#u32⟩) := by decide
-    simp only [hp8, bind_ok] at h
-    simp [mach_verify.linear.table.prim_fail_sentinel, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant] at h
+    obtain ⟨o', ho', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases o' with
+    | none => simp at h
+    | some pr =>
+      obtain ⟨-, -, hcases⟩ := BeamcProofs.SsaSym.Ext.prim_row_ok ho' pr rfl
+      have hq : pr.result = .Query := by
+        rcases hcases with ⟨_, hr⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩ | ⟨he, _⟩
+        · exact hr
+        all_goals cases he
+      simp [mach_verify.linear.table.prim_fail_sentinel, hq,
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+        BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant] at h
 
 /-- **Back from a `HasMapFields` call the machine is at no check that fails.** -/
 private theorem noFail_hasMapFields {P : WProg World} {g : Nat} {q0 : Usize} {s : MachEv.State World}
@@ -1449,7 +1452,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id H.body
             rw [eA, hctx]; exact h.trans cb.ctxAddr.symm
           obtain ⟨_, hii2, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
-          have notMap := map_notMap_of_ne B2 hii2 hne11
+          have notMap := map_notMap_of_ne (op := op) B2 hii2 hne11
           have T := barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
             (Nat.le_of_lt hlt) hin' trav' coll cb (by rw [seenB]) rfl rfl onlyR
             (by rintro _ ⟨j0, -, rfl⟩; show (R.T.st k'.1).m.mem.read64 (pin.ctx + _) =
@@ -1566,10 +1569,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           -- step exits with `e`
           show BeamcProofs.RouteB.Checker.CutCompose.low P.runtime P.code σ1 = .done (tr' ++ [.evExit e]) (.exited e)
           unfold BeamcProofs.RouteB.Checker.CutCompose.low BeamcProofs.Top.resumeStep
-          rw [← (S.shared g hg).2.2.2.1, ← (S.shared g hg).2.2.2.2.1, hstepM, hwrites_eq, hfl_n, hfail_none hfl_n]
+          have hne_has : popM ≠ .HasMapFields := by
+            rcases hput with ⟨_, rfl, _⟩ | ⟨_, rfl, _⟩ <;> decide
+          rw [← (S.shared g hg).2.2.2.1, ← (S.shared g hg).2.2.2.2.1, hstepM, hwrites_eq, hfl_n, hfail_none hne_has hfl_n]
           have hnh1 : CutUnwindEntry.NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
           rcases hep_put with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (
-            simp only [primOp, ↓reduceIte] at heval_s
+            simp only [primOp, show (13#u32 = 12#u32) = False by decide, ↓reduceIte] at heval_s
             simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
               BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
               FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
@@ -2058,17 +2063,26 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     rw [seenB]
     obtain ⟨-, places⟩ := (prim_places R0 S hg H ha2 B2).2 bar hbar
     refine ⟨_, _, _, _, _, Q.hb, Q.hk, by
+      have hp18 : mach_verify.linear.table.prim_row 18#u32 = ok (some ⟨18#u32, .XRegs 3#u8, true, 7#u32⟩) := by
+        unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
+        have step : ∀ i : Usize,
+            loop (fun j => mach_verify.linear.table.prim_row_loop.body 18#u32 j) i =
+              (do
+                let r ← mach_verify.linear.table.prim_row_loop.body 18#u32 i
+                match r with
+                | .cont j => loop (fun k => mach_verify.linear.table.prim_row_loop.body 18#u32 k) j
+                | .done v => ok v) := fun i => loop.eq_def _ i
+        simp [step, mach_verify.linear.table.prim_row_loop.body,
+          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
       have hdefs_get : certcheck_mach.path_check.prim_defs_ok ds.deref .GetException us.deref = ok true := by
         unfold certcheck_mach.path_check.prim_defs_ok encode.prim_key encode.serialize_prim
         have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := rfl
-        have hp18 : mach_verify.linear.table.prim_row 18#u32 = ok (some ⟨18#u32, .XRegs 3#u8, true, 7#u32⟩) := by decide
         have hlen3 : Slice.len ds.deref = 3#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using d3
-        simp [hk18, hp18, hlen3, encode.prim_key_loop, loop, encode.prim_key_loop.body]
+        simp [hk18, hp18, hlen3, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body]
       have hqk_get : certcheck_mach.path_check.prim_query_key .GetException = ok none := by
         unfold certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
         have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := rfl
-        have hp18 : mach_verify.linear.table.prim_row 18#u32 = ok (some ⟨18#u32, .XRegs 3#u8, true, 7#u32⟩) := by decide
-        simp [hk18, hp18, encode.prim_key_loop, loop, encode.prim_key_loop.body]
+        simp [hk18, hp18, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body]
       unfold certcheck_mach.path_check.barrier_key
       simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get], Q.pc,
       ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
