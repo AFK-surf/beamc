@@ -105,7 +105,7 @@ theorem row_val {f : BeamcCore.Opt.ssa.SsaFunction} (hp : PathVal (wArena T) E Ï
       rw [BeamcProofs.SsaSym.denote.eq_def] at hv
       have : (BeamcProofs.SsaSym.Ext.absArena T)[top.val]? = some (.val k.val) := by
         simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hT, Option.map_some]; rfl
-      rw [this, hnone] at hv; cases hv
+      rw [this] at hv; dsimp only at hv; rw [hnone] at hv; cases hv
     Â· rw [hT] at ef; cases ef
   rw [hv] at hden
   cases hden
