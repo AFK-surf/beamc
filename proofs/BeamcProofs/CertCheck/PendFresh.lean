@@ -2218,7 +2218,7 @@ theorem gcBoundary_loop1_noKid (R : Reads) {x : Nat} {kf : U32} {st : certcheck_
         obtain ⟨nkC, hcarC⟩ := hok hoC
         obtain ⟨_, hnr2, -⟩ := mem_read_noKid (prefix_getElem? hg.1 hfr) hnn nkC nst ha_ne hr
         have hnk3 := intern_noKid hin (hnr2 ho2) (by intro ch hch; simp [ofExtractedLeaf, ofExtracted, decodeLeaf, kidsW] at hch)
-        have hcc_ne : cc.val ≠ x := intern_ne_fresh (prefix_getElem? (hg.1.trans g2.1) hfr) (by intro k hk; cases hk) hin ho3
+        have hcc_ne : cc.val ≠ x := intern_ne_fresh hin ho3 (prefix_getElem? (hg.1.trans g2.1) hfr) (by intro k hk; cases hk)
         refine ⟨hnk3, ?_⟩
         split at hv1'
         · intro e he
@@ -2298,8 +2298,8 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
   obtain ⟨G, hG, hf⟩ := (bind_eq_ok _ _ _).mp hf
   obtain ⟨T, hT, hf⟩ := (bind_eq_ok _ _ _).mp hf
   obtain ⟨Z, hZ, hf⟩ := (bind_eq_ok _ _ _).mp hf
-  have fG := BeamcProofs.CertCheck.ApplyGcSpec.filter_tags hG (by simp)
-  have fT := BeamcProofs.CertCheck.ApplyGcSpec.filter_terms hT (by simp)
+  have fG := BeamcProofs.CertCheck.ApplyGc.filter_tags hG (by simp)
+  have fT := BeamcProofs.CertCheck.ApplyGc.filter_terms hT (by simp)
   have e_hf := Result.ok_injective hf
   subst e_hf
   obtain ⟨Mv, Pa, rfl, -⟩ := BeamcProofs.CertCheck.ApplyGcSpec.record_moved_spec (st1 := st1) hrm
