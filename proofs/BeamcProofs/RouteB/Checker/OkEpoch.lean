@@ -281,7 +281,7 @@ theorem epochOk_of_coh {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEn
       fun p hp => (one p (now nw hn p hp)).2.2.1, fun p hp => (one p (now nw hn p hp)).2.2.2⟩,
     fun st l p e2 => one (l, p) (at_ st l p e2),
     fun floor _ => (TermCmpRun.of_true (BeamcProofs.RouteB.E2.TermCmp.cmpTrue_of_val tv es.cmp)).extend pre
-      kids wf'.2 view' (fun x hx => hx.elim (old x) (oldN x))
+      kids wf'.2 view' (fun x hx => hx.elim (old x) (oldN.1 x))
       fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact below (l, p) (at_ st l p hm)⟩
 
 open Classical in
@@ -346,7 +346,7 @@ theorem epochOk_of_coh_val {q : certcheck_mach.path_check.P} {ep : Std.U32} {E :
       fun p hp => (one p (now nw hn p hp)).2.2.1, fun p hp => (one p (now nw hn p hp)).2.2.2⟩,
     fun st l p e2 => one (l, p) (at_ st l p e2),
     fun floor _ => (TermCmpRun.of_true (BeamcProofs.RouteB.E2.TermCmp.cmpTrue_of_val tv es.cmp)).extend pre
-      kids wf'.2 view' (fun x hx => hx.elim (old x) (oldN x))
+      kids wf'.2 view' (fun x hx => hx.elim (old x) (oldN.1 x))
       fun l hl => by obtain ⟨st, p, hm⟩ := hl; exact below (l, p) (at_ st l p hm)⟩
 
 end BeamcProofs.RouteB.Cut.Word
