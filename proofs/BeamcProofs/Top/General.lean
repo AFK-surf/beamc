@@ -43,6 +43,8 @@ import BeamcProofs.Top.LiftMakeFunRows
 import BeamcProofs.Sim.BeamToSsa.LiftF0ExtLink
 import BeamcProofs.Top.LitRepr
 import BeamcProofs.Top.EnvBlock
+import BeamcProofs.Top.NarrowHandlerClose
+import BeamcProofs.Top.NarrowReadyHstack
 
 namespace BeamcProofs.Top.General
 
@@ -765,7 +767,11 @@ the lowered chain, the composition layer and the lift-hop engine take the run's 
 (`ext_of_run`). -/
 theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) :
+    {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm)
+    (noTry : ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.NoTry ins)
+    (noExc : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
+      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
+        op ≠ .GetException ∧ op ≠ .ReRaise) :
     ∀ f ∈ st.core.functions.val,
       CoreToFullSsa.RefFunctionNif (CoreToFullSsa.programLink st.core (some st.funIndex)) f := by
   obtain ⟨_, _, _, spec, _, _⟩ := run
@@ -779,7 +785,7 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
     obtain ⟨modules, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
     exact LiftFuncRows.f0Function_of_ranges prepared
       (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).1 ins insMem))
-      (fun m mem => (ranges m mem).1) few
+      noTry (fun m mem => (ranges m mem).1) few
   have directTails := LiftHopGeneric.directTailsLinked_of_lift spec.lifted prepared
     (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   have directCalls := LiftHopGeneric.directCallsLinked_of_lift spec.lifted prepared
@@ -811,18 +817,116 @@ theorem refFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {tar
       (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   exact LiftHopGeneric.refFunctionNif_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
     (directTails f member) (directCalls f member) (makeFuns f member) (typed f member)
-    (NarrowLiterals.literalsLinked_of_narrow narrow f member) (NarrowFacts.primRows_of_narrow narrow f member)
+    (NarrowLiterals.literalsLinked_of_narrow narrow f member)
+    (NarrowFacts.primRows_of_narrow narrow noExc f member)
     (cmps f member) (switches f member)
 
-/-- **The lift link at a certified run** (`REFERENCE-F0-RAISE`): `LIFT-LINK`, G1 and `LIFT-PROJECT`
-at once, under the run's FunT index table and any external table (`LiftF0ExtLink.f0_ext_link`). -/
+/-- Every function of a certified run is a `NarrowExtLink.NarrowFunction` (handler-tolerant:
+admits `try` / `GetException` / `ReRaise` / caught calls / all three `Raise` classes). -/
+theorem narrowFunctions_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) :
+    ∀ f ∈ st.core.functions.val,
+      NarrowExtLink.NarrowFunction (CoreToFullSsa.programLink st.core (some st.funIndex)) f := by
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = ok (.Ok ()) := by
+    have h := spec.narrow
+    rw [(CertMode.certified (mode := bm))] at h
+    exact h
+  obtain ⟨plan, prepared, -⟩ := LiftProgram.lift_program_tables spec.lifted
+  have decoded' := fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)
+  have directTails := LiftHopGeneric.directTailsLinked_of_lift_narrow spec.lifted prepared decoded' narrow
+  have directCalls := LiftHopGeneric.directCallsLinked_of_lift_narrow spec.lifted prepared decoded' narrow
+  have makeFuns : LiftHopGeneric.MakeFunsLinked st.core (some st.funIndex) := by
+    rw [Stages.funIndex_of_prepared prepared]
+    exact LiftHopGeneric.makeFunsLinked_of_lift_narrow spec.lifted prepared decoded' narrow
+  have typed := NarrowFacts.constTyped_of_narrow narrow
+  have cmps := NarrowFacts.cmpTyped_of_narrow narrow
+  have switches := NarrowFacts.switchTwo_of_narrow narrow
+  obtain ⟨modules, -, few, ranges⟩ := Narrow.check_narrow_ok narrow
+  intro f member
+  obtain ⟨i, atI⟩ := List.getElem?_of_mem member
+  obtain ⟨plan', prepared', -, lifted, -⟩ := LiftProgram.lift_program_tables spec.lifted
+  obtain rfl : plan' = plan := by
+    have h := prepared'.symm.trans prepared
+    exact Std.core.result.Result.Ok.inj (Result.ok_injective h)
+  have iLt : i < st.core.functions.val.length := (List.getElem?_eq_some_iff.mp atI).1
+  obtain ⟨index, indexVal⟩ : ∃ index : Usize, index.val = i :=
+    ⟨⟨BitVec.ofNat _ i⟩, by
+      simp only [UScalar.val]; rw [BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by have := st.core.functions.property; scalar_tac)⟩
+  obtain ⟨lits, locals, run', verified⟩ :=
+    (LiftProgram.lift_program_functions_rows lifted).2 index f (by rw [indexVal]; exact atI)
+  have codeCert : ∀ info m, plan'.ctx.funcs.val[(UScalar.cast .U32 index : U32).val]? = some info →
+      st.beam.modules.val[info.module.val]? = some m → ∀ ins ∈ m.code.val, LiftAdmit.Certified ins := by
+    intro info m _ atModule ins insMem
+    exact Narrow.narrow_instr_true ((modules m (List.mem_of_getElem? atModule)).1 ins insMem)
+  obtain ⟨rows, noArith⟩ := NarrowRowsAll.lift_function_narrow_rows narrow member codeCert run'
+  have handlerOk : NarrowHandlerEdge.HandlerEdgesOk f := by
+    let src : LiftMixed.ProgSource :=
+      ⟨st.beam, { names := st.core.atom_table.val, builtin := fun _ _ _ => false }, fun _ => []⟩
+    letI : LiftMixed.ProgOf st.core := ⟨some src⟩
+    obtain ⟨_, pooledRows⟩ := LiftProgram.lift_program_functions_pooled lifted
+    obtain ⟨litsP, localsP, runP, begun, pooled⟩ := pooledRows index f (by rw [indexVal]; exact atI)
+    obtain ⟨ll, -, -, -, -, -, -, -, -, -, -, -, -, -, info, infoAt, llFi, modAt⟩ :=
+      LiftMixed.linked_lift_entry (src := src) rfl prepared' rfl
+        runP member (by simpa [BeamcProofs.Ssa.deref_val] using pooled)
+        (by simpa [BeamcProofs.Ssa.deref_val] using begun)
+    have mMem : ll.input.m ∈ st.beam.modules.val := List.mem_of_getElem? modAt
+    have codeM : ∀ ins ∈ ll.input.m.code.val, LiftAdmit.Certified ins :=
+      fun ins insMem => Narrow.narrow_instr_true ((modules ll.input.m mMem).1 ins insMem)
+    have ⟨hOrder, hFits⟩ : info.start.val ≤ info.«end».val ∧ info.«end».val < 2 ^ 32 := by
+      obtain ⟨mi, m', rowsR, rf, hrf, atM', moduleIs, scanned, startIs, infoIs, endIs, -⟩ :=
+        LiftFuncRows.prepared_rows prepared' info (List.mem_of_getElem? infoAt)
+      have miSmall : mi < st.beam.modules.val.length := (List.getElem?_eq_some_iff.mp atM').1
+      have sameIndex : info.module.val = mi := by rw [moduleIs]; exact Nat.mod_eq_of_lt (by omega)
+      rw [sameIndex, atM'] at modAt
+      obtain rfl := Option.some.inj modAt
+      obtain ⟨rows', scanned', ok'⟩ := (ranges ll.input.m mMem).1
+      rw [scanned] at scanned'
+      have same : rowsR = rows' := by cases Result.ok_injective scanned'; rfl
+      subst same
+      obtain ⟨lt1, lt2, small, -, -⟩ := ok' rf hrf
+      simp only [← startIs, ← infoIs, ← endIs] at lt1 lt2 small
+      omega
+    obtain ⟨endIns, endAt, endOp⟩ := LiftFuncRows.prepared_function_end prepared' (by omega)
+      (List.mem_of_getElem? infoAt) modAt
+    have decodedShape : ∀ m ∈ st.beam.modules.val, ∃ bytes d,
+        beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m.code = d.code ∧ m.label_count = d.label_count :=
+      fun m hm => let ⟨r, d, hd, heq⟩ := decoded' m hm; ⟨r, d, hd, by rw [heq]; rfl, by rw [heq]; rfl⟩
+    exact NarrowHandlerClose.handlerEdgesOk_of_linked narrow decodedShape rfl rfl ll codeM
+      (NarrowReadyHstack.prepared_hstack_empty ll.prepared.choose_spec)
+      (congrArg (fun t => t.2.2.1) ll.startTables)
+      (congrArg (fun t => t.2.2.2.1) ll.startTables)
+      (congrArg (fun t => t.2.2.2.2.1) ll.startTables)
+      (by rw [llFi]; exact hOrder)
+      (by rw [llFi]; exact hFits)
+      (fun lab hp => NarrowReadyHstack.try_label_nonzero_of_narrow narrow mMem (decodedShape _ mMem) hp)
+      (by
+        intro tc htc
+        rw [llFi, endAt] at htc
+        obtain rfl := Option.some.inj htc
+        rcases endOp with h | h <;> rw [h] <;> with_unfolding_all decide)
+  have callsExc : ∀ b ∈ f.blocks.val, ∀ dsts c args e,
+      BeamcCore.Opt.ssa.SsaInstr.CallDirect dsts c args (some e) ∈ b.instrs.val →
+      CoreToFullSsa.DirectCallOk (CoreToFullSsa.programLink st.core (some st.funIndex)) f c args.val :=
+    fun b bMember dsts c args e inside =>
+      LiftHopGeneric.directCallsExcLinked_of_lift_narrow spec.lifted prepared decoded' narrow member bMember inside
+  exact NarrowHandlerEdge.narrowFunction_of_rows (LiftHopGeneric.verify_code_of_function verified)
+    rows handlerOk noArith
+    (directTails f member) (directCalls f member) callsExc (makeFuns f member) (typed f member)
+    (NarrowLiterals.literalsLinked_of_narrow narrow f member)
+    (NarrowFacts.primRowsNarrow_of_narrow narrow f member)
+    (cmps f member) (switches f member)
+
+/-- **The lift link at a certified run** (handler-tolerant: `NarrowExtLink.narrow_ext_link`). -/
 theorem ext_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) (external : Exports) :
     ∃ input lifted, CoreToFullSsa.programExt st.core external (some st.funIndex) = some input ∧
       LiftSsaExt.program st.core external (some st.funIndex) = some lifted ∧
-      LiftVertical.Representable lifted ∧ LiftVertical.project lifted = input :=
-  LiftF0ExtLink.f0_ext_link_nif (refFunctions_of_run run)
+      LiftVertical.project lifted = input :=
+  NarrowExtLink.narrow_ext_link (narrowFunctions_of_run run)
 
 /-- Where no `func_info` raise survives compaction, no primitive row is kept (no `-nifs` query, comparison
 or test row), no list cell is built and no switch is lifted (the reference translation has none of them), the conclusion is
@@ -831,6 +935,7 @@ or test row), no list cell is built and no switch is lifted (the reference trans
 theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     {bm : Std.U64} [CertMode bm] (run : CertifiedRun prod raw target witness st img bm) (external : Exports)
+    (noTry : ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.NoTry ins)
     (noRaise : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ cls reason, b.term ≠ .Raise cls reason)
     (noQuery : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∉ b.instrs.val)
@@ -840,8 +945,12 @@ theorem reference_of_run_noRaise {prod : Production} {raw : List (Slice Std.U8)}
       b.term ≠ .Switch v k cases d args) :
     ∃ std, CoreToFullSsa.program st.core external (some st.funIndex) = some std ∧
       CoreToFullSsa.programExt st.core external (some st.funIndex) = some std :=
+  have noExc : ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
+      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
+        op ≠ .GetException ∧ op ≠ .ReRaise :=
+    fun f hf b hb d op args exc hmem => (noQuery f hf b hb d op args exc hmem).elim
   CoreToFullSsa.programExt_eq_program_of_noRaise external
-    (fun f member => (refFunctions_of_run run f member).ext (noQuery f member) (noCons f member)
+    (fun f member => (refFunctions_of_run run noTry noExc f member).ext (noQuery f member) (noCons f member)
       (noSwitch f member)) noRaise
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter's linked program exists
@@ -876,7 +985,7 @@ theorem liftHop_all : Stmt.liftHop := by
     have h := spec.narrow
     rw [(CertMode.certified (mode := bm))] at h
     exact h
-  obtain ⟨input, lifted', full, linked', -, proj⟩ := ext_of_run run (linkExternal link)
+  obtain ⟨input, lifted', full, linked', proj⟩ := ext_of_run run (linkExternal link)
   obtain rfl : lifted' = lifted := Option.some.inj (linked'.symm.trans linked)
   rw [proj] at entry ⊢
   have table := realLiftOfRun_funTable run link linkNames inFragment plan rawMods nms prep projected

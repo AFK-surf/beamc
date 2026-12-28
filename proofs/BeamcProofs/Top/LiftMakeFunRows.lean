@@ -231,44 +231,6 @@ theorem callsMade_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : Bea
     (label_func_injective lifts prepares atMc) entry labelAt real row same (congrArg UScalar.val module)
     boxed (by rw [params, wv]) (tab.funFree fe' entry) (by rw [len]; exact captured)
 
-/-- **REFERENCE-MAKEFUN**: every lifted `MakeFun` row of a lift of decoded modules the narrow check
-accepts is accepted under the plan's FunT index table. -/
-theorem makeFunsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
-    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
-    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
-    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
-      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
-    MakeFunsLinked core (some (funIndexOf plan)) := by
-  intro f member b bMember d id free inside
-  obtain ⟨i, atI⟩ := List.getElem?_of_mem member
-  obtain ⟨plan', prepared, _, lifted, _⟩ := LiftProgram.lift_program_tables lifts
-  obtain rfl : plan = plan' := by
-    have h := prepares.symm.trans prepared
-    exact Std.core.result.Result.Ok.inj (Result.ok_injective h)
-  obtain ⟨index, indexVal⟩ : ∃ index : Usize, index.val = i :=
-    ⟨⟨BitVec.ofNat _ i⟩, by
-      simp only [UScalar.val]; rw [BitVec.toNat_ofNat]
-      exact Nat.mod_eq_of_lt (by have := core.functions.property; have := (List.getElem?_eq_some_iff.mp atI).1; scalar_tac)⟩
-  obtain ⟨lits, _, run, _⟩ :=
-    (LiftProgram.lift_program_functions_rows lifted).2 index f (by rw [indexVal]; exact atI)
-  obtain ⟨infoF, _, mcF, infoFAt, _, mcFAt, _, _, _⟩ := LiftFunction.lift_function_metadata run
-  obtain ⟨modules, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
-  have rows := LiftF0Rows.lift_function_f0 (direct := fun _ _ => True) (made := MadeRef core plan)
-    (LiftFuncRows.f0Function_of_ranges prepares
-      (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).1 ins insMem))
-      (fun m mem => (ranges m mem).1) few _)
-    (fun info m mc atInfo atModule atMc => by
-      rw [infoFAt] at atInfo
-      obtain rfl := Option.some.inj atInfo
-      rw [mcFAt] at atMc
-      obtain rfl := Option.some.inj atMc
-      exact callsMade_of_narrow lifts prepares decoded narrow atModule mcFAt rfl rfl) run
-  have emit := (rows b bMember).1 _ inside
-  simp only [LiftF0Compact.F0Emit] at emit
-  exact emit f d free rfl
-
 /-- Handler-tolerant **REFERENCE-MAKEFUN**: uses `LiftNarrowRows.lift_function_direct`, with no
 `admitted_not_push` / `admitted_not_handler` / `f0Function_of_ranges` premise. -/
 theorem makeFunsLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
@@ -312,5 +274,17 @@ theorem makeFunsLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
   have emit := (rows b bMember).1 _ inside
   simp only [LiftNarrowCall.DirectRow] at emit
   exact emit f d free rfl
+
+/-- **REFERENCE-MAKEFUN**: every lifted `MakeFun` row of a lift of decoded modules the narrow check
+accepts is accepted under the plan's FunT index table. -/
+theorem makeFunsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
+      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
+    MakeFunsLinked core (some (funIndexOf plan)) :=
+  makeFunsLinked_of_lift_narrow lifts prepares decoded narrow
 
 end BeamcProofs.Top.LiftHopGeneric

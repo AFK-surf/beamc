@@ -50,7 +50,7 @@ def NarrowInstr (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (i : ssa.SsaIn
   (∃ ordinary e, CoreToFullSsa.callEdge i = some (ordinary, e) ∧
     (CoreToFullSsa.handlerAt f e).isSome ∧
     ∀ base entry, ∃ call, CoreToFullSsa.instr f base entry ordinary link = some (.control call)) ∨
-  (MapRow f i ∧ ∀ e, CoreToFullSsa.handlerAt f e = none)
+  MapRow f i
 
 /-- A terminator accepted by both `CoreToFullSsa.termBlockExt` and `LiftSsaExt.termBlock`. -/
 def NarrowTerm (link : CoreToFullSsa.Link) (f : ssa.SsaFunction) (t : ssa.SsaTerm) : Prop :=
@@ -72,7 +72,7 @@ theorem narrowInstr_of_refInstrNif {link : CoreToFullSsa.Link} {f : ssa.SsaFunct
   · exact .inr (.inr (.inl c))
   · exact .inr (.inr (.inr (.inl co)))
   · exact .inr (.inr (.inr (.inr (.inl t))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨mp, noHandler⟩)))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr mp)))))))
 
 /-- Every `RefFunctionNif` function (necessarily handler-free) is a `NarrowFunction`. -/
 theorem narrowFunction_of_refFunctionNif {link : CoreToFullSsa.Link} {f : ssa.SsaFunction}
@@ -108,6 +108,7 @@ theorem ref_pair_of_edge {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {b
   | ext body => exact absurd run CoreToFullSsa.instr_not_ext
 
 open private continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa in
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
 /-- Both `instrExt` and `LiftSsaExt.instr` succeed on a `NarrowInstr`. -/
 theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} (resume : Option FullSsa.Edge)
@@ -115,7 +116,7 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
     (CoreToFullSsa.instrExt names f base entry i link resume).isSome ∧
       (LiftSsaExt.instr names f base entry i link).isSome := by
   rcases ok with ⟨ref, _⟩ | query | cmp | cons | test | ⟨dsts, rfl⟩ |
-      ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | ⟨mp, noHandler⟩
+      ⟨dsts, args, fail, rfl, failOk⟩ | ⟨ordinary, e, isCall, isHandler, hasCall⟩ | mp
   · obtain ⟨r, hr, gr⟩ := ref_pair_of_edge (names := names) (base := base) (entry := entry)
       (resume := resume) ref
     exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
@@ -167,8 +168,33 @@ theorem narrow_instr_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {
     constructor
     · simp [CoreToFullSsa.instrExt, isCall, ht, hcall]
     · simp [LiftSsaExt.instr, isCall, ht, hcall]
-  · obtain ⟨r, l, hr, gr, _⟩ := map_pair noHandler mp
-    exact ⟨by rw [hr]; rfl, by rw [gr]; rfl⟩
+  · cases i with
+    | Prim dsts op args exc =>
+      cases op <;> cases exc <;> try exact mp.elim
+      case MapPutAssoc.none =>
+        simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+          CoreToFullSsa.instr, CoreToFullSsa.prim, continuation, CoreToFullSsa.rawFailure,
+          LiftSsaExt.rawFailure, CoreToFullSsa.primitiveBlock, primitiveBlock]
+      case MapPutExact.none =>
+        simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+          CoreToFullSsa.instr, CoreToFullSsa.prim, continuation, CoreToFullSsa.rawFailure,
+          LiftSsaExt.rawFailure, CoreToFullSsa.primitiveBlock, primitiveBlock]
+      case UpdateRecord.none size idxs inplace =>
+        simp [CoreToFullSsa.instrExt, LiftSsaExt.instr, CoreToFullSsa.callEdge, LiftSsaExt.callEdge,
+          CoreToFullSsa.instr, CoreToFullSsa.prim, continuation, CoreToFullSsa.rawFailure,
+          LiftSsaExt.rawFailure, CoreToFullSsa.primitiveBlock, primitiveBlock]
+      case MapGetElements.some e =>
+        obtain ⟨b, found, empty⟩ := mp
+        have next := LiftSsaExt.continuation_some (base := base) found empty
+        have hraw : CoreToFullSsa.rawFailure (.Prim dsts .MapGetElements args (some e)) = some e := rfl
+        have hraw' : LiftSsaExt.rawFailure (.Prim dsts .MapGetElements args (some e)) = some e := rfl
+        have hce : CoreToFullSsa.callEdge (.Prim dsts .MapGetElements args (some e)) = none := rfl
+        have hce' : LiftSsaExt.callEdge (.Prim dsts .MapGetElements args (some e)) = none := rfl
+        simp only [CoreToFullSsa.instrExt, LiftSsaExt.instr, hce, hce', CoreToFullSsa.instr,
+          CoreToFullSsa.prim, next, hraw, hraw', CoreToFullSsa.primitiveBlock,
+          primitiveBlock]
+        cases hH : CoreToFullSsa.exceptionTarget f base e <;> simp [hH]
+    | _ => exact mp.elim
 
 /-- Both `bodyExt` and `mapM LiftSsaExt.instr` succeed on a list of `NarrowInstr` rows. -/
 theorem narrow_body_some {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
