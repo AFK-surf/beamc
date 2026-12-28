@@ -217,10 +217,10 @@ theorem deadRaw_not_denote {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {Es : Env} {i 
     (heq : denote (absArena ar) Es i = some v') : False := by
   obtain ⟨-, -, ⟨u, hu, hn⟩ | ⟨k, hk, hn⟩⟩ := hd
   · rw [denote.eq_def] at heq
-    simp only [absArena, List.getElem?_map, hu, Option.map_some, absNode] at heq
+    simp only [absArena, List.getElem?_map, hu, Option.map_some, BeamcProofs.SsaSym.Ext.absNode] at heq
     simp [hn] at heq
   · rw [denote.eq_def] at heq
-    simp only [absArena, List.getElem?_map, hk, Option.map_some, absNode] at heq
+    simp only [absArena, List.getElem?_map, hk, Option.map_some, BeamcProofs.SsaSym.Ext.absNode] at heq
     simp [hn] at heq
 
 /-- `DeadIsMapGet` survives arena extension and unchanged `psS` / `psT` bar list. -/
