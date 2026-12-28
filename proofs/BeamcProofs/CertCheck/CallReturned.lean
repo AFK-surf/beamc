@@ -808,7 +808,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbarS
         rw [hb1] at hbz; cases hbz
         have hmg_evn : excVn psT ps' npin vn = vn := by
-          obtain ⟨hkop, hkimm⟩ := BeamcProofs.CertCheck.CutWalk.mapGet_barrier_key hMkey
+          obtain ⟨hkop, hkimm⟩ := BeamcProofs.CertCheck.CutWalk.mapGet_barrier_key hkeyP
           obtain ⟨barP, hbP, hbop, hbimm⟩ := pair_barrier_op_cr hpP
           rw [hb1] at hbP; cases hbP
           funext x; unfold excVn
