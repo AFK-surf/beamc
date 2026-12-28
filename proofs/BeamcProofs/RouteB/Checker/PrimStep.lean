@@ -81,12 +81,14 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
       unfold UScalar.shiftLeft_IScalar UScalar.shiftLeft
       have h0 : 0 ≤ (32#i32 : I32).val := by decide
       have h1 : (32#i32 : I32).toNat < UScalarTy.U64.numBits := by decide
-      simp only [h0, h1, ite_true, and_self]
+      simp only [h0, h1, ite_true]
+      rfl
     have hs : mach_verify.linear.table.prim_fail_sentinel { prow with result := .XRegsTail } = ok (some 0#u64) := by
       unfold mach_verify.linear.table.prim_fail_sentinel; rfl
     simp [hp, hr, i2, hcb, hpbo, hand, hs, lift,
       core.option.Option.Insts.CoreCmpPartialEqOption.eq,
       BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
+    exact congrArg UScalar.val hand
 
 section Producer
 variable {W : SegCalls} {ci : Usize} {steps : List SymStep} {j : Nat} {c : Call W.mf W.sigs W.atoms} {a : SymStep}
