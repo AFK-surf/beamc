@@ -1043,9 +1043,8 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     have held := BeamcProofs.CertCheck.BarResHeld.loop2_held
       (st0 := { st2b with flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm })
       hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
-    have hreg : BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 (UScalar.cast .U32 cret).val wsb.val[0].val.val := held
-    rw [hwsb_val] at hreg
-    simpa [Has, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] using hreg
+    rw [hwsb_val] at held
+    simpa [Has, UScalar.cast_val_eq, Nat.mod_eq_of_lt (lt_trans cret.hBounds (by decide : 2 ^ 8 < 2 ^ 32))] using held
 
 /-- `call_clobbers` writing `[]` followed by `xreg_results nr` writes only the first `nr` x registers. -/
 theorem xreg_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}

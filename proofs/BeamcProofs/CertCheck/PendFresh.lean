@@ -131,4 +131,242 @@ theorem intern_ne_fresh {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym
     simp only [Option.some.injEq] at hnd
     exact hn kf hnd.symm
 
+/-- `Arena.impl.fresh` either leaves `nodes` unchanged (overflow) or appends `[.Fresh k]` at `ar.nodes.val.length`. -/
+theorem fresh_nodes_eq_or_push {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {id : U32}
+    (h : ssa_sym.sym.Arena.impl.fresh ar = ok (id, ar')) :
+    ar'.nodes.val = ar.nodes.val ∨
+      ∃ k, ar'.nodes.val = ar.nodes.val ++ [.Fresh k] ∧ id.val = ar.nodes.val.length := by
+  unfold ssa_sym.sym.Arena.impl.fresh at h
+  obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [BeamcProofs.CertCheck.ArenaFacts.max_nodes_eq] at hi2
+  have hi2' := (Result.ok_injective hi2).symm
+  subst hi2'
+  try dsimp only at h
+  split at h
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl⟩ := e
+    exact .inl rfl
+  · obtain ⟨idv, hid, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨ns, hpush, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    have hnp := BeamcProofs.CertCheck.ArenaOk.vec_push_val hpush
+    have eid : idv.val = ar.nodes.val.length := by
+      have e1 : UScalar.cast .U32 (alloc.vec.Vec.len ar.nodes) = idv := by
+        first | exact Result.ok_injective hid | (simp only [lift] at hid; exact Result.ok_injective hid)
+      rw [← e1, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
+      simp [alloc.vec.Vec.len]
+    exact .inr ⟨i1, hnp, eid⟩
+
+/-- `Arena.impl.fresh` preserves `NoKid` (a `.Fresh` leaf has no children). -/
+theorem fresh_noKid {x : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {id : U32}
+    (h : ssa_sym.sym.Arena.impl.fresh ar = ok (id, ar'))
+    (nk : NoKid x ar) : NoKid x ar' := by
+  intro i nd hnd ch hch
+  rcases fresh_nodes_eq_or_push h with heq | ⟨k, hpush, -⟩
+  · have hnd' : (wArena ar)[i]? = some nd := by
+      unfold wArena at hnd ⊢
+      rwa [heq] at hnd
+    exact nk i nd hnd' ch hch
+  · unfold wArena at hnd
+    rw [hpush, List.map_append, List.map_singleton] at hnd
+    by_cases hlt : i < (ar.nodes.val.map ofExtractedLeaf).length
+    · rw [List.getElem?_append_left hlt] at hnd
+      exact nk i nd hnd ch hch
+    · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hnd
+      simp only [List.getElem?_cons] at hnd
+      split at hnd
+      · simp only [Option.some.injEq] at hnd
+        subst hnd
+        simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW] at hch
+      · cases hnd
+
+/-- Every node appended between `ar` and `ar'` is a childless leaf (`.Val` or `.Fresh`). -/
+def OnlyLeavesAdded (ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
+  ar.nodes.val <+: ar'.nodes.val ∧
+    ∀ i nd, ar.nodes.val.length ≤ i → ar'.nodes.val[i]? = some nd →
+      kidsW (ofExtractedLeaf nd) = []
+
+theorem OnlyLeavesAdded.refl (ar : BeamcCore.Opt.ssa_sym.sym.Arena) : OnlyLeavesAdded ar ar :=
+  ⟨List.prefix_refl _, fun i nd hge hnd => by
+    have hlt := (List.getElem?_eq_some_iff.mp hnd).1; omega⟩
+
+theorem OnlyLeavesAdded.trans {a b c : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (h1 : OnlyLeavesAdded a b) (h2 : OnlyLeavesAdded b c) : OnlyLeavesAdded a c :=
+  ⟨h1.1.trans h2.1, fun i nd hge hnd => by
+    by_cases hlt : i < b.nodes.val.length
+    · rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? h2.1 (List.getElem?_eq_getElem hlt)] at hnd
+      simp only [Option.some.injEq] at hnd
+      exact h1.2 i nd hge (by rw [← hnd]; exact List.getElem?_eq_getElem hlt)
+    · exact h2.2 i nd (Nat.le_of_not_lt hlt) hnd⟩
+
+theorem fresh_onlyLeaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {id : U32}
+    (h : ssa_sym.sym.Arena.impl.fresh ar = ok (id, ar')) : OnlyLeavesAdded ar ar' := by
+  rcases fresh_nodes_eq_or_push h with heq | ⟨k, hpush, -⟩
+  · refine ⟨by rw [heq], fun i nd hge hnd => ?_⟩
+    rw [heq] at hnd; have := (List.getElem?_eq_some_iff.mp hnd).1; omega
+  · refine ⟨⟨[.Fresh k], by rw [hpush]⟩, fun i nd hge hnd => ?_⟩
+    rw [hpush, List.getElem?_append_right hge] at hnd
+    simp only [List.getElem?_cons] at hnd
+    split at hnd
+    · simp only [Option.some.injEq] at hnd; subst hnd
+      simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW]
+    · cases hnd
+
+theorem val_onlyLeaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {v id : U32}
+    (h : ssa_sym.sym.Arena.val ar v = ok (id, ar')) : OnlyLeavesAdded ar ar' := by
+  unfold ssa_sym.sym.Arena.val at h
+  rcases intern_nodes_eq_or_push h with heq | hpush
+  · refine ⟨by rw [heq], fun i nd hge hnd => ?_⟩
+    rw [heq] at hnd; have := (List.getElem?_eq_some_iff.mp hnd).1; omega
+  · refine ⟨⟨[.Val v], by rw [hpush]⟩, fun i nd hge hnd => ?_⟩
+    rw [hpush, List.getElem?_append_right hge] at hnd
+    simp only [List.getElem?_cons] at hnd
+    split at hnd
+    · simp only [Option.some.injEq] at hnd; subst hnd
+      simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW]
+    · cases hnd
+
+/-- `pair_results_loop` only adds `.Val` leaves. -/
+theorem pair_results_loop_onlyLeaves {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seen vs : alloc.vec.Vec U32} {dup : Bool} {d : Usize} {r}
+    (h : certcheck_mach.path_check.pair_results_loop ar seen defs vs dup d = ok r) :
+    OnlyLeavesAdded ar r.1 := by
+  unfold certcheck_mach.path_check.pair_results_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (s : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool × Usize) =>
+      certcheck_mach.path_check.pair_results_loop.body defs s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
+    (fun s => OnlyLeavesAdded ar s.1)
+    (fun s => OnlyLeavesAdded ar s.1) ?_ ?_ _ _ (OnlyLeavesAdded.refl ar) h
+  · rintro ⟨a, sn, v, dp, i⟩ ⟨a', sn', v', dp', i'⟩ inv step
+    unfold certcheck_mach.path_check.pair_results_loop.body at step
+    dsimp only at step ⊢
+    split at step
+    · split at step
+      · simp at step
+      · obtain ⟨vi, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨a1, sn1, v1, dp1⟩, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        simp only [Result.ok.injEq, ControlFlow.cont.injEq, Prod.mk.injEq] at step
+        obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := step
+        split at hbr
+        · simp only [Result.ok.injEq, Prod.mk.injEq] at hbr
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
+          exact inv
+        · obtain ⟨sn2, -, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+          obtain ⟨⟨nd, a2⟩, hval, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+          obtain ⟨v2, -, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+          simp only [Result.ok.injEq, Prod.mk.injEq] at hbr
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := hbr
+          exact inv.trans (val_onlyLeaves hval)
+    · simp at step
+  · rintro ⟨a, sn, v, dp, i⟩ ⟨a', sn', v', dp'⟩ inv step
+    unfold certcheck_mach.path_check.pair_results_loop.body at step
+    dsimp only at step ⊢
+    split at step
+    · split at step
+      · simp only [Result.ok.injEq, ControlFlow.done.injEq, Prod.mk.injEq] at step
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := step
+        exact inv
+      · obtain ⟨vi, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨a1, sn1, v1, dp1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        simp at step
+    · simp only [Result.ok.injEq, ControlFlow.done.injEq, Prod.mk.injEq] at step
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := step
+      exact inv
+
+/-- `paired_results` only adds childless leaves (`.Val` or `.Fresh`). -/
+theorem pair_results_onlyLeaves {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : U32} {seen : alloc.vec.Vec U32} {r}
+    (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r) :
+    OnlyLeavesAdded ar r.2.1 := by
+  unfold certcheck_mach.path_check.pair_results at h
+  peel_bind h as o with ho
+  rcases o with _ | ⟨b, k, left⟩
+  · ok_inj h; subst h; exact OnlyLeavesAdded.refl ar
+  · change (Std.bind _ _) = _ at h
+    peel_bind h as sb
+    peel_bind h as row
+    peel_bind h as send
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · ok_inj h; subst h; exact OnlyLeavesAdded.refl ar
+    · peel_bind h as o1
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · ok_inj h; subst h; exact OnlyLeavesAdded.refl ar
+      · rw [ite_eq_iff] at h
+        rcases h with ⟨-, h⟩ | ⟨-, h⟩
+        · ok_inj h; subst h; exact OnlyLeavesAdded.refl ar
+        · peel_bind h as defs
+          peel_bind h as b2
+          peel_bind h as ⟨ar0, vs0⟩ with hf
+          have o0 : OnlyLeavesAdded ar ar0 := by
+            rw [ite_eq_iff] at hf
+            rcases hf with ⟨-, hf⟩ | ⟨-, hf⟩
+            · peel_bind hf as ⟨i, ar2⟩ with hfr
+              peel_bind hf as vs1
+              ok_inj hf; obtain ⟨rfl, rfl⟩ := hf
+              exact fresh_onlyLeaves hfr
+            · ok_inj hf; obtain ⟨rfl, rfl⟩ := hf
+              exact OnlyLeavesAdded.refl ar
+          peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
+          have o1 := o0.trans (pair_results_loop_onlyLeaves hl)
+          rw [ite_eq_iff] at h
+          rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact o1)
+
+theorem paired_results_onlyLeaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
+    {px : BeamcCore.Opt.certfmt.PathExt} {rd : Slice Bool}
+    {out : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
+    (h : certcheck_mach.path_check.paired_results ar f pc px rd = ok (some out, ar')) :
+    OnlyLeavesAdded ar ar' := by
+  unfold certcheck_mach.path_check.paired_results at h
+  peel_bind h as seen0
+  peel_bind h as ⟨ar1, out1, ok1⟩ with hl
+  have inv : OnlyLeavesAdded ar ar1 := by
+    unfold certcheck_mach.path_check.paired_results_loop at hl
+    refine BeamcProofs.Opt.Escape.loop_success _
+      (fun x => OnlyLeavesAdded ar x.1)
+      (fun y => OnlyLeavesAdded ar y.1) ?_ ?_ _ _ (OnlyLeavesAdded.refl ar) hl
+    · rintro ⟨a, ou, sn, k1, i⟩ x' inv step
+      unfold certcheck_mach.path_check.paired_results_loop.body at step
+      dsimp only at step
+      rw [ite_eq_iff] at step
+      rcases step with ⟨-, step⟩ | ⟨-, step⟩
+      · rw [ite_eq_iff] at step
+        rcases step with ⟨-, step⟩ | ⟨-, step⟩
+        · simp at step
+        · peel_bind step as bp
+          peel_bind step as ⟨r1, a1, sn1⟩ with hpr
+          peel_bind step as ⟨o1, ok2, k2⟩
+          peel_bind step as i2
+          ok_inj step; subst step
+          exact inv.trans (pair_results_onlyLeaves hpr)
+      · simp at step
+    · rintro ⟨a, ou, sn, k1, i⟩ y inv step
+      unfold certcheck_mach.path_check.paired_results_loop.body at step
+      dsimp only at step
+      rw [ite_eq_iff] at step
+      rcases step with ⟨-, step⟩ | ⟨-, step⟩
+      · rw [ite_eq_iff] at step
+        rcases step with ⟨-, step⟩ | ⟨-, step⟩
+        · ok_inj step; subst step; exact inv
+        · peel_bind step as bp
+          peel_bind step as ⟨r1, a1, sn1⟩
+          peel_bind step as ⟨o1, ok2, k2⟩
+          peel_bind step as i2
+          simp at step
+      · ok_inj step; subst step; exact inv
+  rw [ite_eq_iff] at h
+  rcases h with ⟨-, h⟩ | ⟨-, h⟩
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact inv
+  · ok_inj h; simp at h
+
 end BeamcProofs.CertCheck.PendFresh
