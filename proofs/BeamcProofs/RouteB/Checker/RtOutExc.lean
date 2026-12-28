@@ -3591,9 +3591,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               cases hxt : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget (P.X g).f (P.X g).base tf with
               | none =>
                 rw [Option.bind_some, hxt]
-                simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
+                simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
                   FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
                   FullSsa.ExtPrim.eval, heval_s, hfail_tf, FullMachine.jump, TracedStep.prepend, State.atPc, σ']
+                by_cases hle : blockPc (P.X g).f (P.X g).base tf.val ≤ σ1.frame.point.pc
+                · sorry
+                · simp [hle]
               | some _ => sorry
             exact ⟨σ', [], .inr ⟨sbT, hsbT, hsbT_p, rfl, rfl, rfl,
               safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs1), hret0, hs1,
@@ -3888,7 +3891,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             exact by cases this; rfl
           have hflag0_fresh2 : ∃ kf, (BeamcProofs.RouteB.Checker.MachInv.wArena ar2)[flag0.val]? = some (.Fresh kf) := by
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
-            have hpre := (BeamcProofs.CertCheck.CutWalk.finishBarrier_grow CutStepGlue.gcGrows.2 hfin0).1.1.1
+            have hpre : ar.nodes.val <+: ar2.nodes.val :=
+              l10.1.trans (BeamcProofs.CertCheck.CutWalk.finishBarrier_grow CutStepGlue.gcGrows.2 hfin0).1
             exact ⟨kf, BeamcProofs.CertCheck.Rebuild.w_plain (BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hkf) (by rfl)⟩
           refine ⟨_, _, _, _, _, _, keyGet, flag0, QM.hb, by rw [← hpop_eq, ← hflM_eq]; exact QM.hk, hflM_eq ▸ hpop_eq ▸ hkeyGet, QM.pc, hflag0, hflag0_fresh2, wf_get.2.2, ?_⟩
           rcases hres_br with ⟨vs, hmd', hpc', hsafe', hds_vs, hreg', hret1, hreps, -, -, -⟩ |
