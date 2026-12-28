@@ -7230,10 +7230,12 @@ mod path_check {
 
     /// The results `res` of the barrier at tgt step `step` that enter `st.terms`: none when its src
     /// row gave it no value (`paired_results`' entry has another length: the call raised, and the
-    /// word is `THE_NON_VALUE`), only `term_res` when its src row paired all `res` (`Fresh` flag
-    /// words such as `MapGetElements`'s branch-only `cret` are not `Term`s), else `term_subset`.
-    fn barrier_terms(ar: &Arena, bar_res: &[(u32, Vec<u32>)], step: u32, res: &[u32], term_res: &[u32]) -> Vec<u32> {
-        if paired_without_value(bar_res, step, res.len()) {
+    /// word is `THE_NON_VALUE`) or when the barrier is a `MapGetElements` call (whose miss branch
+    /// leaves `results[1..]` unconstrained), only `term_res` when its src row paired all `res`
+    /// (`Fresh` flag words such as `MapGetElements`'s branch-only `cret` are not `Term`s), else
+    /// `term_subset`.
+    fn barrier_terms(ar: &Arena, bar_res: &[(u32, Vec<u32>)], step: u32, op: u32, imm: &[u64], res: &[u32], term_res: &[u32]) -> Vec<u32> {
+        if paired_without_value(bar_res, step, res.len()) || (op == B_PRIM && !imm.is_empty() && imm[0] == 11) {
             Vec::new()
         } else if paired_with_value(bar_res, step, res.len()) {
             term_subset_paired(res, term_res)
@@ -7358,7 +7360,7 @@ mod path_check {
                 }
                 let epoch = st.epoch;
                 let prev = alive_at(ps, epoch);
-                let terms = barrier_terms(ar, &ps.bar_res, step, &res, &ps.term_res);
+                let terms = barrier_terms(ar, &ps.bar_res, step, op, &imm, &res, &ps.term_res);
                 if finish_barrier(ar, seg, st, step, &res, &terms, cur) {
                     ps.lits_ep.push((epoch, ps.lits.v.clone()));
                     if barrier_collects(op) {
@@ -12103,9 +12105,10 @@ mod path_check {
             let v1 = ar0.val(1);
             assert_eq!(named(&mut ar0, 1), Some(alloc::vec![(0, alloc::vec![v1])]));
             let r = ar0.fresh();
-            assert_eq!(barrier_terms(&ar0, &[(0, Vec::new())], 0, &[r], &[]), Vec::<u32>::new());
-            assert_eq!(barrier_terms(&ar0, &[], 0, &[r], &[]), alloc::vec![r]);
-            assert_eq!(barrier_terms(&ar0, &[(0, alloc::vec![v1])], 0, &[v1], &[v1]), alloc::vec![v1]);
+            assert_eq!(barrier_terms(&ar0, &[(0, Vec::new())], 0, 0, &[], &[r], &[]), Vec::<u32>::new());
+            assert_eq!(barrier_terms(&ar0, &[], 0, 0, &[], &[r], &[]), alloc::vec![r]);
+            assert_eq!(barrier_terms(&ar0, &[(0, alloc::vec![v1])], 0, 0, &[], &[v1], &[v1]), alloc::vec![v1]);
+            assert_eq!(barrier_terms(&ar0, &[(0, alloc::vec![r, v1])], 0, B_PRIM, &[11], &[r, v1], &[v1]), Vec::<u32>::new());
             // U1-EXC-KEY: a target whose check was folded (the key `[m, f]`) pairs with no row that has
             // a handler, and one with its own check with no row that has none.
             let mut ar1 = Arena::new();
