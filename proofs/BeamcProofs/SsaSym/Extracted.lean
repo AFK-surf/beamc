@@ -2545,10 +2545,10 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
       change ok false = ok true at h
       cases Result.ok_injective h
     | true =>
-      dsimp only at h
+      rw [if_pos rfl] at h
       obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain rfl : b = true := Result.ok_injective hb.symm
-      simp only [↓reduceIte] at h
+      rw [if_pos rfl] at h
       obtain ⟨hf1, hargs⟩ := map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)
       subst hf1
       refine ⟨hargs, fun _ d hd => ?_⟩
