@@ -3784,7 +3784,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                       fun bar hb => by obtain rfl : bar = bar0 := Option.some.inj (hb.symm.trans hbar0); exact hflag0,
                       fun q hq => by
                         have hneq := (List.nodup_iff_getElem?_ne_getElem?.mp hnodup_bar0)
-                        sorry,
+                          (i := 0) (j := j0 + 1) (by omega)
+                          (by rw [hlen_bar0]; omega)
+                        intro heq
+                        exact hneq (by rw [hflag0, hq, heq]),
                       hret0,
                       by intro h; cases h⟩)))
             (fun _ _ => nmd)
