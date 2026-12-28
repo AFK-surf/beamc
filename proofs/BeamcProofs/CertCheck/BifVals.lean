@@ -1130,7 +1130,7 @@ private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {
         simp only [List.length_append, List.length_singleton, alloc.vec.Vec.new, hdefs_eq] at hlen
         have h0 : (0#usize).val = 0 := rfl
         have hl0 : (alloc.vec.Vec.from ([] : List Std.U32) (by decide)).val.length = 0 := rfl
-        rw [h0, hl0] at hlen; omega
+        rw [h0, hl0] at hlen; simp only [Bool.false_eq_true, ↓reduceIte]; omega
 
 private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
