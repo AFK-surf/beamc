@@ -1601,13 +1601,18 @@ private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : Bea
         BeamcProofs.RouteB.Checker.ResolverTgt.index_of (by simpa using h2)
       have hpbo : abi_names.PRIM_BRANCH_ONLY = ok 4294967296#u64 := by
         unfold abi_names.PRIM_BRANCH_ONLY
-        simp [lift, UScalar.shiftLeft, UScalar.bv]
-        decide
+        have hsh := UScalar.shiftLeft_IScalar_spec (x := 1#u64) (y := 32#i32) (by decide) (by decide)
+        cases he : (1#u64 <<< 32#i32 : Result U64) with
+        | ret v =>
+          rw [he, WP.spec_ok] at hsh
+          exact congrArg ok (UScalar.eq_of_val_eq (by simpa using hsh))
+        | vis e _ => rw [he] at hsh; simp at hsh
+        | div => rw [he] at hsh; exact hsh.elim
       have hne0 : (raw &&& 4294967296#u64 != 0#u64) = true := by
         have hv : (raw &&& 4294967296#u64).val = 2 ^ 32 := by
-          change (raw.bv &&& (4294967296#u64 : U64).bv).toNat = 2 ^ 32
+          change (raw.bv &&& BitVec.ofNat 64 4294967296).toNat = 2 ^ 32
           rw [BitVec.toNat_and]
-          have hmask : (4294967296#u64 : U64).bv.toNat = 2 ^ 32 := by decide
+          have hmask : (BitVec.ofNat 64 4294967296).toNat = 2 ^ 32 := by decide
           rw [hmask, Nat.and_two_pow]
           have ht : Nat.testBit raw.bv.toNat 32 = true := by
             rw [Nat.testBit_eq_decide_div_mod_eq, show raw.bv.toNat = raw.val from rfl, hbo]; decide
