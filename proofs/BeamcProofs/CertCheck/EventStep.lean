@@ -440,7 +440,7 @@ them), and a node a register of the new state holds takes that register's word: 
 `Fresh` node in the return register, is pinned to the returned word (`LeftWord`). -/
 noncomputable def barPin (ps' : certcheck_mach.path_check.P) (npin fz : Nat → Option (BitVec 64))
     (st2 : certcheck_mach.MState) (R' : Reads) (x : Nat) : Option (BitVec 64) :=
-  if Pend ps' x then ((npin x).or (fz x)).or
+  if Pend ps' x then ((fz x).or (npin x)).or
     (if h : ∃ r, RegHolds st2 r x then some (R'.reg (Classical.choose h)) else none)
   else if h : ∃ r, RegHolds st2 r x then some (R'.reg (Classical.choose h)) else none
 
@@ -549,7 +549,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       fun w hw => by
         unfold barPin at hw
         rw [if_pos hx] at hw
-        cases h1 : (npin x).or (fz x) with
+        cases h1 : (fz x).or (npin x) with
         | some v => rw [h1] at hw; cases hw; exact .inl rfl
         | none =>
           rw [h1] at hw

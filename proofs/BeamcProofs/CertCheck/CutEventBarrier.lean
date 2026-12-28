@@ -70,8 +70,8 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
         (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps'))
     (pp : BeamcProofs.CertCheck.PendPin.PendPinned (pw pi ar0 w0).word ar psT npin)
     (keepP : ∀ x, BeamcProofs.CertCheck.PendPin.Pend ps' x →
-      (∀ w, (npin x).or (fz x) = some w → npin' x = some w) ∧
-      (∀ w, npin' x = some w → (npin x).or (fz x) = some w ∨
+      (∀ w, (fz x).or (npin x) = some w → npin' x = some w) ∧
+      (∀ w, npin' x = some w → (fz x).or (npin x) = some w ∨
         Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w))
     (forced : ∀ x w, ¬ BeamcProofs.CertCheck.PendPin.Pend ps' x → npin' x = some w →
       Forced Zn' (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) (ar2, st2) x w)
