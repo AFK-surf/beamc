@@ -1848,11 +1848,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 [if boxedM then FullVal.atom BeamcProofs.Spec.atomTrue else FullVal.bool true] σ1.frame.regs ∧
               ProcKeep σ1 σ' := by
             rw [hs1]
+            obtain ⟨d0, hd0⟩ := List.length_eq_one_iff.mp hd1
             unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
-            split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
-              FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-              FullSsa.ExtPrim.eval, heval_s, htr_nil, hd1, hlen1, FullSsa.bindResults,
-              BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, State.atPc, ProcKeep]
+            split <;> (
+              simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
+                FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
+                FullSsa.ExtPrim.eval, heval_s, htr_nil, hd0, hlen1, FullSsa.bindResults,
+                BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, State.atPc, State.currentModule]
+              exact ⟨rfl, rfl, rfl, fun _ h => h⟩)
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by simp [hpop_eq]⟩,
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
@@ -1871,11 +1874,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 [if boxedM then FullVal.atom BeamcProofs.Spec.atomFalse else FullVal.bool false] σ1.frame.regs ∧
               ProcKeep σ1 σ' := by
             rw [hs1]
+            obtain ⟨d0, hd0⟩ := List.length_eq_one_iff.mp hd1
             unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
-            split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
-              FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-              FullSsa.ExtPrim.eval, heval_s, htr_nil, hd1, hlen1, FullSsa.bindResults,
-              BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, State.atPc, ProcKeep]
+            split <;> (
+              simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
+                FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
+                FullSsa.ExtPrim.eval, heval_s, htr_nil, hd0, hlen1, FullSsa.bindResults,
+                BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, State.atPc, State.currentModule]
+              exact ⟨rfl, rfl, rfl, fun _ h => h⟩)
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by simp [hpop_eq]⟩,
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
