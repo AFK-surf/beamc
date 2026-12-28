@@ -697,7 +697,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
             change (BeamcProofs.SsaSym.Ext.envOf ps1)[u.val]? = some i at hget
             rw [upd] at hget
             by_cases heq : u.val = dst.val
-            · subst heq
+            · rw [heq] at hget
               have hlt : dst.val < (BeamcProofs.SsaSym.Ext.envOf { psp with next_dec := nd }).length := by
                 by_contra hge
                 rw [List.getElem?_eq_none (by simp [List.length_set]; omega)] at hget
@@ -755,8 +755,17 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                 rw [show BeamcProofs.SsaSym.Ext.envOf { psp with next_dec := nd } =
                   BeamcProofs.SsaSym.Ext.envOf psp from rfl, henv]
               exact h1.1 (this ▸ h_old)
-            · obtain ⟨j, hj⟩ := List.getElem?_of_mem hmem
-              obtain ⟨hdj, hrj⟩ := List.getElem?_zip_eq_some_iff.mp hj
+            · obtain ⟨j, hj, heqj⟩ := List.getElem_of_mem hmem
+              have hj_l : j < (s3.defs.val.map (·.1)).length ∧ j < rr.val.length := by
+                rw [List.length_zip] at hj; omega
+              simp only [List.getElem_zip, Prod.mk.injEq] at heqj
+              obtain ⟨rfl, rfl⟩ := heqj
+              have hdj : (s3.defs.val.map (·.1))[j]? = some (s3.defs.val.map (·.1))[j] :=
+                List.getElem?_eq_getElem hj_l.1
+              have hrj : rr.val[j]? = some rr.val[j] :=
+                List.getElem?_eq_getElem hj_l.2
+              set d := (s3.defs.val.map (·.1))[j]
+              set r := rr.val[j]
               have hrm : r ∈ rr.val := List.mem_of_getElem? hrj
               have hd_ver : (verifierDestinations ins)[j]? = some d := by rw [← d1]; exact hdj
               have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
