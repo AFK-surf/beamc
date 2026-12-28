@@ -340,7 +340,7 @@ theorem self_tail_entry_edge {f : ssa.SsaFunction} {ts : BeamcCore.CertCheck.ssa
 
 /-- `is_tuple`'s decision before a `TupleArity` switch (U2) consumes no pair. -/
 theorem switch_is_tuple_keep {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
-    {px : BeamcCore.Opt.certfmt.PathExt} {ta b : Bool} {v : U32} {w w' : U64}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ta : Bool} {b : U8} {v : U32} {w w' : U64}
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.switch_is_tuple ar ps px ta v w = ok (b, ar', ps', w')) :
     Kept ps ps' := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.switch_is_tuple at h
@@ -361,9 +361,15 @@ theorem switch_is_tuple_keep {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.Ce
   | some d =>
     bindv h as ⟨jj, ar2, w1⟩ with hj
     cases jj
-    · have e := Result.ok_injective h
-      simp only [Prod.mk.injEq] at e
-      rw [← e.2.2.1]
+    · bindv h as ⟨b1, ar3, w2⟩ with hj2
+      cases b1
+      · have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        rw [← e.2.2.1]
+      · bindv h as dv with hdv
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        rw [← e.2.2.1]
     · bindv h as dv with hdv
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
@@ -390,6 +396,20 @@ theorem src_switch_pair {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as c4 in h
   bindv h as ⟨t0, art, pst, wt⟩ with ht
   bad_if art.overflow as c4b in h
+  by_cases hnt : t0 = 2#u8
+  · replace h := iteP_t hnt h
+    by_cases hne : i != Slice.len cases
+    · have e := Result.ok_injective (iteP_t hne h); simp at e
+    replace h := iteP_f hne h
+    bindv h as ⟨ea, ar2⟩ with hea
+    bad_if ar2.overflow as c7 in h
+    bindv h as b3 with hb3
+    bad_if b3 as c8 in h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    rw [← e.2.2.1]
+    exact switch_is_tuple_keep ht
+  replace h := iteP_f hnt h
   bindv h as last with hl
   bindv h as ⟨v1, v2, i3, b1, ps1, w1, ok1⟩ with hlp
   bad_if b1 as c5 in h

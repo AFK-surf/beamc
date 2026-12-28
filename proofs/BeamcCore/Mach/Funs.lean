@@ -74530,41 +74530,100 @@ def mach.sel_switch
     let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
     match cf1 with
     | core.ops.control_flow.ControlFlow.Continue val1 =>
-      let (key_reg, s2) ← mach.switch_key_register s1 kind val1 s.ri.s1
-      let (r2, s3) ←
-        mach.switch_opt.select s2 key_reg kind cases default default_args
-      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-      match cf2 with
-      | core.ops.control_flow.ControlFlow.Continue val2 =>
-        if val2
-        then ok (core.result.Result.Ok (), s3)
-        else
-          let (r3, s4) ←
-            mach.switch_opt.emit_linear_cases s3 kind key_reg s.ri.s0 cases
+      let b1 ←
+        ssa.SwitchKind.Insts.CoreCmpPartialEqSwitchKind.eq kind
+          ssa.SwitchKind.TupleArity
+      if b1
+      then
+        let (l_not_tuple, s2) ← mach.new_label s1
+        let (l_ok, s3) ← mach.new_label s2
+        let i ← beamc_core.abi.HDR_TUPLE
+        let s4 ← mach.boxed_subtag_check s3 val1 s.ri.s0 i l_not_tuple
+        let s5 ← mach.emit s4 (mach.MachOp.Jmp l_ok)
+        let s6 ← mach.emit s5 (mach.MachOp.Label l_not_tuple)
+        let (r2, s7) ← mach.edge_moves s6 default default_args
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          let s8 ← mach.emit s7 (mach.MachOp.Jmp default)
+          let s9 ← mach.emit s8 (mach.MachOp.Label l_ok)
+          let (key_reg, s10) ← mach.switch_key_register s9 kind val1 s.ri.s1
+          let (r3, s11) ←
+            mach.switch_opt.select s10 key_reg kind cases default default_args
           let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
           match cf3 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let (r4, s5) ← mach.edge_moves s4 default default_args
-            let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-            match cf4 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              let s6 ← mach.emit s5 (mach.MachOp.Jmp default)
-              ok (core.result.Result.Ok (), s6)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r5 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r5, s5)
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            if val2
+            then ok (core.result.Result.Ok (), s11)
+            else
+              let (r4, s12) ←
+                mach.switch_opt.emit_linear_cases s11 kind key_reg s.ri.s0
+                  cases
+              let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+              match cf4 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let (r5, s13) ← mach.edge_moves s12 default default_args
+                let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                match cf5 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let s14 ← mach.emit s13 (mach.MachOp.Jmp default)
+                  ok (core.result.Result.Ok (), s14)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r6 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (r6, s13)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r5 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ok (r5, s12)
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r4 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                 Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-            ok (r4, s4)
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        let r3 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-        ok (r3, s3)
+            ok (r4, s11)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r3 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          ok (r3, s7)
+      else
+        let (key_reg, s2) ← mach.switch_key_register s1 kind val1 s.ri.s1
+        let (r2, s3) ←
+          mach.switch_opt.select s2 key_reg kind cases default default_args
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val2 =>
+          if val2
+          then ok (core.result.Result.Ok (), s3)
+          else
+            let (r3, s4) ←
+              mach.switch_opt.emit_linear_cases s3 kind key_reg s.ri.s0 cases
+            let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+            match cf3 with
+            | core.ops.control_flow.ControlFlow.Continue _ =>
+              let (r4, s5) ← mach.edge_moves s4 default default_args
+              let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+              match cf4 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let s6 ← mach.emit s5 (mach.MachOp.Jmp default)
+                ok (core.result.Result.Ok (), s6)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r5 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                ok (r5, s5)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r4 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              ok (r4, s4)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r3 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          ok (r3, s3)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r2 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
