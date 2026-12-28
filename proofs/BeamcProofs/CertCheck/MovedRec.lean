@@ -95,7 +95,7 @@ theorem barrierGcStep_rec (R : Reads) {ar ar1 : Arena} {st st1 : MState}
         exact .inl ⟨rfl, rfl⟩
       obtain ⟨sv, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
       rcases gc_boundary_spec (lits := ⟨alloc.vec.Vec.new _⟩) R hbg with
-        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, ⟨-, recd⟩, ch, -, -, -, fg, -, -, -, -, -, cov⟩
+        ⟨-, -, rfl⟩ | ⟨cy, okb, arA, stA, -, v, T, G, Z, Mv, Pa, rfl, ⟨-, recd⟩, ch, -, -, -, fg, -, -, -, -, -, cov, -⟩
       · exact .inl ⟨rfl, rfl⟩
       · exact .inr ⟨arA, stA, v.val, _, ch.1, ⟨fg.1, fg.2.1⟩, fun ba => (cov _ ba cov_true).1, recd⟩
     · obtain ⟨b1, -, hbg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbg
@@ -147,11 +147,17 @@ theorem finishBarrier_rec (R : Reads) {ar ar' : Arena} {s : opt_verify.seg.Segme
           peel_bind h as v
           peel_bind h as ⟨ar2, st3⟩ with hl
           peel_bind h as v1
-          ok_inj h
-          obtain ⟨-, rfl, rfl, -⟩ := h
+          have e := Result.ok_injective h
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨-, rfl, rfl, -⟩ := e
+          have e12 : RecEq st1 st2 := by
+            split at hst2
+            · obtain ⟨T', -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.name_known_shape hst2
+              rw [est2]; exact ⟨rfl, rfl⟩
+            · ok_inj hst2; subst hst2; exact ⟨rfl, rfl⟩
           have e2 := BeamcProofs.CertCheck.TagsWalk.newEpoch_facts hne
           have e3 := BeamcProofs.CertCheck.TagsWalk.finishBarrierLoop2_facts hl
-          have k : RecEq st1 st3 := ⟨e3.2.1.trans e2.2.1, e3.2.2.trans e2.2.2⟩
+          have k : RecEq st1 st4 := ⟨e3.2.1.trans (e2.2.1.trans e12.1), e3.2.2.trans (e2.2.2.trans e12.2)⟩
           rcases g1 with e1 | c1
           · exact .inl ⟨k.1.trans e1.1, k.2.trans e1.2⟩
           · exact .inr (c1.next (finishBarrier_loop2_grow hl) k)
@@ -186,7 +192,8 @@ theorem event_rec' (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {
     · peel_bind h as L
       peel_bind h as v13
       peel_bind h as b1
-      obtain ⟨ear, est⟩ : ar3 = ar2 ∧ st1 = st2 := by
+      obtain ⟨hg2, hrec⟩ : (ar3.nodes.val <+: ar2.nodes.val ∧ (ar3.overflow = true → ar2.overflow = true)) ∧
+          RecEq st1 st2 := by
         change (ite _ _ _) = _ at h
         rw [ite_eq_iff] at h
         rcases h with ⟨-, h⟩ | ⟨-, h⟩
@@ -195,17 +202,29 @@ theorem event_rec' (R : Reads) {ar ar2 : Arena} {seg : opt_verify.seg.Segment} {
           peel_bind h as now
           peel_bind h as v12
           peel_bind h as v16
+          peel_bind h as ps1'
+          peel_bind h as ⟨ar4, st3, ps2'⟩ with hap
           have e := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2)
-          exact ⟨e.1, (Prod.mk.inj e.2).1⟩
+          obtain ⟨rfl, e2⟩ := e
+          have es := (Prod.mk.inj e2).1
+          subst es
+          obtain ⟨p4, o4, ⟨_, _, _, hst3⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hap
+          exact ⟨⟨p4, o4⟩, ⟨by rw [hst3], by rw [hst3]⟩⟩
         · peel_bind h as now
           peel_bind h as now1
           peel_bind h as v11
           peel_bind h as v16
+          peel_bind h as ps1'
+          peel_bind h as ⟨ar4, st3, ps2'⟩ with hap
           have e := (Prod.mk.inj (Prod.mk.inj (Result.ok_injective h)).2)
-          exact ⟨e.1, (Prod.mk.inj e.2).1⟩
-      rw [← ear, ← est]
-      exact (finishBarrier_rec R hf).imp id fun c =>
-        ⟨c.back (tgt_event_loop1_grow (st := st) hl), _, _, _, _, rfl⟩
+          obtain ⟨rfl, e2⟩ := e
+          have es := (Prod.mk.inj e2).1
+          subst es
+          obtain ⟨p4, o4, ⟨_, _, _, hst3⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hap
+          exact ⟨⟨p4, o4⟩, ⟨by rw [hst3], by rw [hst3]⟩⟩
+      rcases finishBarrier_rec R hf with r1 | c1
+      · exact .inl ⟨hrec.1.trans r1.1, hrec.2.trans r1.2⟩
+      · exact .inr ⟨(c1.next hg2 hrec).back (tgt_event_loop1_grow (st := st) hl), _, _, _, _, rfl⟩
     · ok_inj h
       exact absurd h.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
   | Branch step cond taken =>
@@ -319,7 +338,7 @@ theorem iter_rec (R : Reads) {y z : WState} (h : Iter s choices y z) (g : Good z
         omega
     rcases BeamcProofs.CertCheck.TagsWalk.iter_facts R s choices stp h hs nobad with
       ⟨-, k | ⟨_, _, _, _, -, hg⟩⟩ | ⟨k, -⟩
-    · exact .inl ⟨k, le⟩
+    · exact .inl ⟨k.1, le⟩
     · exact .inr ⟨applyGc_collected R hg, applyGc_epoch R hg⟩
     · exact .inl ⟨k, le⟩
 
@@ -393,6 +412,19 @@ theorem run_grow (R : Reads) (gcG : GcGrows) {a b : RState} (h : Relation.ReflTr
 
 variable {World : Type}
 
+/-- Every target walk state's `moved`/`past` record speaks of no later epoch. -/
+theorem tgtAt_upTo (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std.U64}
+    {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true) : UpTo y.2.1 := by
+  unfold TgtAt at ht
+  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
+    hsr, -, -, -, -, -, hasp, hw⟩ := ht
+  have up0 : UpTo st2s := by
+    obtain ⟨-, h1, h2⟩ := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr
+    obtain ⟨-, -, ⟨_, _, _, hst2s⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+    exact ⟨by rw [hst2s, h1]; simp, by rw [hst2s, h2]; simp⟩
+  exact (run_later R (rtg_of_walkRun hw) (.inl hy)).2 up0
+
 /-- **The src walk's record** of the epochs up to that of a state `z` the target walk reaches is `z`'s: it is the record
 of the walk's last state `stE`. The arena at `z` is part of the src walk's first. -/
 theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std.U64}
@@ -405,9 +437,9 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
     UpTo y.2.1 ∧ UpTo z.1.2.1 ∧ (∃ stE : MState, Later z.1.2.1 stE ∧ psS0.moved = stE.moved ∧ psS0.past = stE.past ∧
       psS0.epoch = stE.epoch) ∧ z.1.1.nodes.val <+: arS0.nodes.val ∧ (z.1.1.overflow = true → arS0.overflow = true) := by
   unfold TgtAt at ht
-  obtain ⟨hpc1, hpx, hsg1, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
-  obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hloop, hmem, hh1,
+  obtain ⟨hpc1, hpx, hsg1, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', ar5, st3, ps, cur,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -417,14 +449,19 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
+  rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
+  rw [hasp] at hasp'
+  have easp := Result.ok_injective hasp'
+  simp only [Prod.mk.injEq] at easp
+  obtain ⟨rfl, rfl, rfl⟩ := easp
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
   have r1 := rtg_of_walkRun hw
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
-  have up0 : UpTo stM := by
+  have up0 : UpTo st2s := by
     obtain ⟨-, h1, h2⟩ := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr
+    obtain ⟨-, -, ⟨_, _, _, hst2s⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
     unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
-    rw [hmf]
-    exact ⟨by rw [h1]; simp, by rw [h2]; simp⟩
+    exact ⟨by rw [hst2s, hmf, h1]; simp, by rw [hst2s, hmf, h2]; simp⟩
   have upy := (run_later R r1 (.inl hy)).2 up0
   have rest := rtg_rest (r1.trans hz) (rtg_of_walkRun hw2) end_stuck
   have gE : Good (ar5, st3, cur, certcheck_mach.Ev.End stp e, false) := .inr fun k hk => by cases hk

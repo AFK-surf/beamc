@@ -36,12 +36,14 @@ theorem srcStart_of {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.
     ∃ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 := by
   obtain ⟨a, w, h, -⟩ := hA
   obtain ⟨hpc, hpx, hseg, hk, ar4, w1, st, stM, env, rd, lits, bf, ar3, br, ar5, w2, st3, ps, cur,
-    tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al, hsr, hal, hsm, hl2, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
+    sp, ar4s, st2s, ps0, tend, mem, heap, heap0, room, ar7, fo, ar8, ps1, w3, trs, al,
+    hsr, hal, hsm, hsp, hasp, hl2, -, -, -, hbf, hpr, htr, hmem, -⟩ :=
     path_valid_start h
   obtain ⟨st0, h0⟩ := mstate_new
-  exact ⟨ar5, _, w2, hpc, hpx, hseg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur,
-    tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, st3, 0#i64, al, hsr, hal, hpr, htr, hsm, hbf,
-    hl2, hmem, by rw [if_pos hheap], h0, by rw [if_pos hheap], by rw [if_pos rfl], rfl, rfl⟩
+  exact ⟨ar5, _, w2, hpc, hpx, hseg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, sp, ar4s, st2s, ps0,
+    ar5, st3, ps, cur, tend, mem, ar5, st3, ssa_sym.sym.NONE, st3, ssa_sym.sym.NONE, st0, st3, 0#i64, al,
+    hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hl2, hmem, by rw [if_pos hheap], h0, by rw [if_pos hheap],
+    by rw [if_pos rfl], rfl, rfl⟩
 
 theorem xmaxW_heap (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World) :
     (XmaxW runtime arch prog tbl).abi.heap_reg = ssa_sym.sym.NONE := by
@@ -100,10 +102,13 @@ theorem inv0_max (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.Arch) 
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads (XmaxW runtime arch prog tbl) 0)
-    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi ar0 w0)) :
+    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi ar0 w0))
+    (asp0 : SrcProjsStartOb (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k)
+      ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 cm ma
+      (s0 process (argOf σt 0) (argOf σt 1)) σt) :
     Inv (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k) ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ cm ma pw W 0 π 0 (s0 process (argOf σt 0) (argOf σt 1)) σt :=
   inv0 (boot_maxW runtime arch prog tbl process σt init hyh hra) R gcG
-    (Inv0Witness.srcStartBlock (xmaxW_isMax runtime arch prog tbl)) sd lift tpc sr pwT
+    (Inv0Witness.srcStartBlock (xmaxW_isMax runtime arch prog tbl)) sd lift tpc sr pwT asp0
     (smSound_max runtime arch prog tbl process σt)
 
 /-- **Its conclusion is reached**: on path 0 of cut 0, an accepted run with an arm trace and a
@@ -121,7 +126,10 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
     (tpc : ∀ pi ci ar0 w0 y psT lits, ci.val = 0 → Accepted (XmaxW runtime arch prog tbl) pi ci ar0 w0 →
       TgtAt (XmaxW runtime arch prog tbl) pi ci ar0 w0 0 y psT lits → TgtPc (XmaxW runtime arch prog tbl) W ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ ci σt y)
     (sr : BeamcProofs.CertCheck.PendFreeStart.StartReads (XmaxW runtime arch prog tbl) 0)
-    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi ar0 w0)) :
+    (pwT : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (XmaxW runtime arch prog tbl).f (pw pi ar0 w0))
+    (asp0 : SrcProjsStartOb (XmaxW runtime arch prog tbl) (fun k => σt.m.regs k)
+      ⟨σt.m.regs arch.spReg, σt.proc.ctxAddr, BeamcProofs.Sim.MachEv.heapView arch prog σt⟩ 0 cm ma
+      (s0 process (argOf σt 0) (argOf σt 1)) σt) :
     ∃ ar0 tr y psT lits, Accepted (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 ∧
       PathTrace (XmaxW runtime arch prog tbl) 0#usize 0#usize tr ∧ 0 < tr.length ∧
       TgtAt (XmaxW runtime arch prog tbl) 0#usize 0#usize ar0 0#u64 0 y psT lits ∧
@@ -154,7 +162,7 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
   refine ⟨ar0, tr, y, psT, lits, hA, hT, hlen, ht, fun fa vu => ?_⟩
   obtain ⟨Zn, vn, npin, hc, -, -, -, -, hsrc, -⟩ :=
     inv0_body (boot_maxW runtime arch prog tbl process σt init hyh hra) R gcG (Inv0Witness.srcStartBlock hX) sd lift tpc
-      sr pwT (smSound_max runtime arch prog tbl process σt) 0#usize 0#usize ar0 0#u64 (by simp) hA y psT lits ht fa vu
+      sr pwT asp0 (smSound_max runtime arch prog tbl process σt) 0#usize 0#usize ar0 0#u64 (by simp) hA y psT lits ht fa vu
   obtain ⟨arS0, psS0, wS0, hs⟩ := srcStart_of hA (xmaxW_heap runtime arch prog tbl)
   rcases hsrc arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, hsync, -, -, -, henv, hty, -, -, hlink, -⟩ |
     ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hpos, -⟩
@@ -162,8 +170,10 @@ theorem inv0_max_fires (runtime : Runtime World) (arch : BeamcProofs.Sim.MachEv.
   · -- at the start no barrier has passed
     exfalso
     unfold TgtAt at ht
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, hasp, hw⟩ := ht
     obtain ⟨-, rfl⟩ := WalkRun.zero hw rfl
+    obtain ⟨_, _, -, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp
+    rw [hps0] at hpos
     simp [startP, alloc.vec.Vec.new] at hpos
   exact ⟨Zn, vn, npin, hc, arS0, psS0, wS0, hs, b, k, arS, psS, Es, hsync, henv, hlink.1, hty⟩
 

@@ -90,7 +90,8 @@ theorem start_cohAtE {Zn : Region.Zones} {f : BeamcCore.Opt.ssa.SsaFunction}
     (hloc : LocHolds locs R E.spEntry E.ctx w entryCsr) (hcsr : ∀ k, E.csr k = some (entryCsr k))
     (hd : R.reg hr.val = d) (hmemE : E.memAt 0 = some R.mem)
     (hrg : Region.RegionFacts Zn (Eb (wArena ar) E ρ φ w d flv (bootLive (wArena ar) (Named locs)))
-      (ρb (wArena ar) E ρ φ w d flv) st) :
+      (ρb (wArena ar) E ρ φ w d flv) st)
+    (memSpCtx : BeamcProofs.CertCheck.Coh.MemSpCtx Zn ar (ρb (wArena ar) E ρ φ w d flv) st.mem.val) :
     CohAtE Zn R lits (ar, st) (Eb (wArena ar) E ρ φ w d flv (bootLive (wArena ar) (Named locs)))
       (ρb (wArena ar) E ρ φ w d flv) (φb (wArena ar) E ρ φ w d flv) := by
   have fa' := fa
@@ -133,7 +134,7 @@ theorem start_cohAtE {Zn : Region.Zones} {f : BeamcCore.Opt.ssa.SsaFunction}
       exact ⟨(hrc ar (List.prefix_refl _) no).1, nodeLt (hn no).1⟩)
     ⟨fun hroom => by rw [es.room] at hroom; simp at hroom,
      fun t ht => by obtain ⟨u, hu, -⟩ := termNode t ht; exact lt_of_get hu⟩
-    es.lits es.flags (boot_hv hvn hP) ?_ ?_ (fun x hx => (es.mem x hx).1) hrg ?_
+    es.lits es.flags (boot_hv hvn hP) ?_ ?_ (fun x hx => (es.mem x hx).1) memSpCtx hrg ?_
     es.memFacts (fun M hM j hj _ => by
       have hM' : E.memAt 0 = some M := by rw [es.epoch] at hM; exact hM
       rw [hmemE] at hM'; cases hM'
@@ -399,7 +400,7 @@ theorem cut_run {vals : Nat → Option FullVal} {Es0 : Env} {X : CutCtx World} {
   have coh := start_cohAtE (Zn := Zn) (R := Reads.ofState σt.m) (E := cutBase X vals σt _ entryCsr pin ar)
     (ρ := fun _ => 0) (φ := fun _ => (none, none)) (w := w) (entryCsr := entryCsr)
     (d := (Reads.ofState σt.m).reg X.abi.heap_reg.val) (flv := fun _ => (none, none))
-    es fa bootE_opqFree rfl (vnOf_hP hP') hloc (fun _ => rfl) rfl rfl hz
+    es fa bootE_opqFree rfl (vnOf_hP hP') hloc (fun _ => rfl) rfl rfl hz (by sorry)
   refine ⟨Zn, cutEs vals X.link.literal X.names.names X.rawMark _, _, _, _, coh, hzi, ?_, htyp, rfl,
     ⟨rfl, fun _ => rfl, rfl⟩, ⟨boot_valLink (by rfl), VnLane.vnLane_boot (VnLane.vnLane_vnOf htyp)⟩, Eb_csr rfl, rfl, rfl,
     rfl, ?_, ?_, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩

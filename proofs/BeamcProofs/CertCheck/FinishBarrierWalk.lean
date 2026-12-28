@@ -74,7 +74,8 @@ theorem cohGrow_fv (R : Reads) {ar ar' : Arena} {st : MState}
   have ρold : ∀ x, x < n0 → ρx (wArena ar') n0 E ρ φ fv flv x = ρ x := fun x hx => ρx_old hx
   have φold : ∀ x, x < n0 → φx (wArena ar') n0 E ρ φ fv flv x = φ x := fun x hx => φx_old hx
   refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_, ?_⟩, noOvf, small, hc.mem8,
-    hc.region.extend rfl rfl rb ρold (BeamcProofs.CertCheck.Region.RegionSame.refl st)⟩
+    hc.region.extend rfl rfl rb ρold (BeamcProofs.CertCheck.Region.RegionSame.refl st),
+    hc.memSpCtx.extend pre wf (fun x hx => (bm x hx).1) ρold⟩
   · rw [ρold x (ba.2.1 r x hx)]; exact hc.hm.regs r x hx
   · have hlt : st.flags.val < n0 := by
       rcases ba.2.2 with h0 | h0
@@ -164,9 +165,9 @@ theorem coh_relive {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {ar : A
     (c : Coh Zn R ar st E ρ φ) (L : Nat → Prop) {h : BeamcProofs.Sim.HeapView} (le : E.view.Le h)
     (hL : ∀ i, L i → ∃ t v, E.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr h t (ρ i) v) :
     Coh Zn R ar st { E with live := fun i => E.live i ∨ L i, view := h } ρ φ := by
-  obtain ⟨pv, fv, hm, no, sm, m8, rg⟩ := c
+  obtain ⟨pv, fv, hm, no, sm, m8, rg, msc⟩ := c
   have hv := pv.value
-  refine ⟨?_, fv, ⟨hm.regs, hm.flags, hm.mem, hm.facts⟩, no, sm, m8, ?_⟩
+  refine ⟨?_, fv, ⟨hm.regs, hm.flags, hm.mem, hm.facts⟩, no, sm, m8, ?_, msc⟩
   · cases pv
     constructor
     · rintro i (hl | hl) hn

@@ -110,6 +110,7 @@ theorem cohAtP_collect_pin {P : WEnv → Prop} (hP : FrameStable P) {R R' : Read
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
       (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
+    (memSpCtx : MemSpCtx Zn' ar' (collectVal (wArena ar') E0 ρ φ fv) st'.mem.val)
     (factsLen : st'.mem_facts.val ≤ st'.mem.val.length)
     (sia : InArena (ar', st'))
     (live : ∀ x, StateNodeF st' x → (Stable (wArena ar) ep ub x ∧ UnbLive (wArena ar) ub live' x) ∨
@@ -123,7 +124,7 @@ theorem cohAtP_collect_pin {P : WEnv → Prop} (hP : FrameStable P) {R R' : Read
     (hpin : Pinned pin' ar'.nodes.val.length (collectVal (wArena ar') E0 ρ φ fv)) :
     CohAtP P Zn' R' hv' cm ma vn pin' lits (ar', st') :=
   ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
-    cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags memEnv mem region factsLen,
+    cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags memEnv mem region memSpCtx factsLen,
     fun k a b hk => opq k a b hk, cov_collect pre live,
     litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive, vw,
     -- CMPMEM-COH: the collection evaluates the whole arena afresh (`collectVal` is `ρx` from `0`),
@@ -164,6 +165,7 @@ theorem cohAtP_collect {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
       (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
+    (memSpCtx : MemSpCtx Zn' ar' (collectVal (wArena ar') E0 ρ φ fv) st'.mem.val)
     (factsLen : st'.mem_facts.val ≤ st'.mem.val.length)
     (sia : InArena (ar', st'))
     (live : ∀ x, StateNodeF st' x → (Stable (wArena ar) ep ub x ∧ UnbLive (wArena ar) ub live' x) ∨
@@ -176,7 +178,7 @@ theorem cohAtP_collect {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {
     (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P { E0 with live := live' }) :
     CohAtP P Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
   cohAtP_collect_pin hP hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags memEnv mem
-    region factsLen sia live lb hlt kept litsLive vw opf ecm ema evn hp (fun _ _ h => by cases h)
+    region memSpCtx factsLen sia live lb hlt kept litsLive vw opf ecm ema evn hp (fun _ _ h => by cases h)
 
 /-- **A collection keeps the pins of pending `Val` leaves** (BAR-RES-REPR, LV 12-19 17:05): a
 paired `Val` result of a later barrier (`Pend`, a leaf of the arena before) keeps its word when the
@@ -210,6 +212,7 @@ theorem cohAtP_collect_keepPend {P : WEnv → Prop} (hP : FrameStable P) {R R' :
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
       (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
+    (memSpCtx : MemSpCtx Zn' ar' (collectVal (wArena ar') E0 ρ φ fv) st'.mem.val)
     (factsLen : st'.mem_facts.val ≤ st'.mem.val.length)
     (sia : InArena (ar', st'))
     (live : ∀ x, StateNodeF st' x → (Stable (wArena ar) ep ub x ∧ UnbLive (wArena ar) ub live' x) ∨
@@ -226,7 +229,7 @@ theorem cohAtP_collect_keepPend {P : WEnv → Prop} (hP : FrameStable P) {R R' :
     (pendKeep : ∀ y, Pend y → fv y = ρ y) :
     CohAtP P Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits (ar', st') := by
   refine cohAtP_collect_pin hP hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags
-    memEnv mem region factsLen sia live lb hlt kept litsLive vw opf ecm ema evn hp ?_
+    memEnv mem region memSpCtx factsLen sia live lb hlt kept litsLive vw opf ecm ema evn hp ?_
   intro x w hx
   simp only at hx
   by_cases hpx : Pend x
@@ -241,6 +244,74 @@ theorem cohAtP_collect_keepPend {P : WEnv → Prop} (hP : FrameStable P) {R R' :
     show fv x = w
     rw [pendKeep x hpx, hw]
   · rw [if_neg hpx] at hx; cases hx
+
+/-- Like `cohAtP_collect_keepPend`, additionally preserving pins `mv` on newly-created `Fresh`
+nodes (e.g. moved terms whose registers were overwritten at a collecting barrier) whose values in
+`collectVal` are given directly by `fv`. -/
+theorem cohAtP_collect_keepPendMv {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {ar ar' : Arena}
+    {st st' : MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
+    (pre : ar.nodes.val <+: ar'.nodes.val)
+    (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar'))
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    {ep : Nat} (E0 : WEnv) (ag : EnvAgree (wArena ar) ep E E0) (opq : OpqFree E0)
+    (fv : Nat → BitVec 64) (live' : Nat → Prop)
+    (hfv : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = false → fv i = ρ i)
+    (hub : UnbKeep (wArena ar) ub fv ρ)
+    (hval : ∀ i w, (wArena ar')[i]? = some w → isValueNode w = true → live' i →
+      ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v)
+    (regs : ∀ r x, RegHolds st' r x →
+      (Stable (wArena ar) ep ub x ∧ R'.reg r = R.reg r ∧ RegHolds st r x) ∨
+      (R'.reg r = fv x ∧ ∃ w, (wArena ar')[x]? = some w ∧
+        (isValueNode w = true ∨ ∃ k, w = .Fresh k)) ∨
+      (∃ k, (wArena ar')[x]? = some (.Csr k) ∧ R'.reg r = (E0.csr k.val).getD 0))
+    (flags : st'.flags = ssa_sym.sym.NONE)
+    (memEnv : E0.memAt st'.epoch.val = some R'.mem)
+    (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
+      R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
+        collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
+    {Zn' : BeamcProofs.CertCheck.Region.Zones}
+    (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
+      (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
+    (memSpCtx : MemSpCtx Zn' ar' (collectVal (wArena ar') E0 ρ φ fv) st'.mem.val)
+    (factsLen : st'.mem_facts.val ≤ st'.mem.val.length)
+    (sia : InArena (ar', st'))
+    (live : ∀ x, StateNodeF st' x → (Stable (wArena ar) ep ub x ∧ UnbLive (wArena ar) ub live' x) ∨
+      ∃ w, (wArena ar')[x]? = some w ∧ ((isValueNode w = true ∧ live' x) ∨ (∃ k, w = .Fresh k) ∨
+        ∃ k, w = .Csr k))
+    {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
+    (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) ep fv ρ p.1.val ∧ CsrAgree (wArena ar) E E0 p.1.val)
+    (litsLive : LitsRL live' ar' lits) {hv' : BeamcProofs.Sim.HeapView} (vw : E0.view.Le hv')
+    (opf : BeamcProofs.CertCheck.TermCmpCoh.TermCmpOpqFree E) (ecm : E0.cmpMem = cm)
+    (ema : E0.memAt = ma) (evn : E0.valNode = vn) (hp : P { E0 with live := live' })
+    {pin : Nat → Option (BitVec 64)} (Pend : Nat → Prop) [DecidablePred Pend]
+    (pn : ∀ y w, Pend y → pin y = some w → y < ar.nodes.val.length ∧ ρ y = w)
+    (pendVal : ∀ y, Pend y → ∃ k, ar.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k))
+    (pendKeep : ∀ y, Pend y → fv y = ρ y)
+    (mv : Nat → Option (BitVec 64))
+    (mvFresh : ∀ y w, mv y = some w → ∃ k, ar'.nodes.val[y]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Fresh k))
+    (mvVal : ∀ y w, ¬ Pend y → mv y = some w → fv y = w) :
+    CohAtP P Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else mv x) lits (ar', st') := by
+  refine cohAtP_collect_pin hP hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags
+    memEnv mem region memSpCtx factsLen sia live lb hlt kept litsLive vw opf ecm ema evn hp ?_
+  intro x w hx
+  simp only at hx
+  by_cases hpx : Pend x
+  · rw [if_pos hpx] at hx
+    obtain ⟨hl, hw⟩ := pn x w hpx hx
+    obtain ⟨k, hk⟩ := pendVal x hpx
+    have hk' : ar'.nodes.val[x]? = some (BeamcCore.Opt.ssa_sym.sym.Node.Val k) :=
+      BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk
+    refine ⟨lt_of_lt_of_le hl pre.length_le, ?_⟩
+    show ρx (wArena ar') 0 E0 ρ φ fv φ x = w
+    rw [ρx_new wf (Nat.zero_le _), BeamcProofs.CertCheck.SegStep.wArena_plain hk' (by simp [decodeLeaf])]
+    show fv x = w
+    rw [pendKeep x hpx, hw]
+  · rw [if_neg hpx] at hx
+    obtain ⟨k, hk⟩ := mvFresh x w hx
+    refine ⟨(List.getElem?_eq_some_iff.mp hk).1, ?_⟩
+    show ρx (wArena ar') 0 E0 ρ φ fv φ x = w
+    rw [ρx_new wf (Nat.zero_le _), BeamcProofs.CertCheck.SegStep.wArena_plain hk (by simp [decodeLeaf])]
+    exact mvVal x w hpx hx
 
 /-- `cohAtP_collect` at `True`. -/
 theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
@@ -267,6 +338,7 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
       (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
+    (memSpCtx : MemSpCtx Zn' ar' (collectVal (wArena ar') E0 ρ φ fv) st'.mem.val)
     (factsLen : st'.mem_facts.val ≤ st'.mem.val.length)
     (sia : InArena (ar', st'))
     (live : ∀ x, StateNodeF st' x → (Stable (wArena ar) ep ub x ∧ UnbLive (wArena ar) ub live' x) ∨
@@ -279,7 +351,7 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
     (ema : E0.memAt = ma) (evn : E0.valNode = vn) :
     CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
   (cohAtP_collect frameStable_true hc pre wf fu noOvf small E0 ag opq fv live' hfv hub hval regs flags
-    memEnv mem region factsLen sia live lb hlt kept litsLive vw opf ecm ema evn trivial).toCohAt
+    memEnv mem region memSpCtx factsLen sia live lb hlt kept litsLive vw opf ecm ema evn trivial).toCohAt
 
 /-- **`CohAt` at the walk's start**: before any collection every node is live, so the cover and
 the literals' cover hold for free; the literals are true and in the arena; the valuation's view is

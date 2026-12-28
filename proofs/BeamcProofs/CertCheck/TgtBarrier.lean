@@ -321,15 +321,15 @@ theorem loop0_vals {ps : certcheck_mach.path_check.P} {step : Std.U32} {j : Std.
     {v0 : alloc.vec.Vec Std.U32} {out : _}
     (h : certcheck_mach.path_check.tgt_event_loop0 ps step v0 j = ok out)
     (h0 : v0.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = v0) :
-    out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
-      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 := by
+    out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
+      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 := by
   unfold certcheck_mach.path_check.tgt_event_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success
     (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
       certcheck_mach.path_check.tgt_event_loop0.body ps step y.1 y.2)
     (fun y => y.1.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = y.1)
-    (fun out => out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
-      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2) ?_ ?_ _ _ h0 h
+    (fun out => out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val = [] ∨
+      ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2) ?_ ?_ _ _ h0 h
   · rintro ⟨vs, jj⟩ y inv step0
     unfold certcheck_mach.path_check.tgt_event_loop0.body at step0
     try dsimp only at step0 inv
@@ -367,17 +367,20 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
     ∃ (vals : alloc.vec.Vec Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
-      (res terms : alloc.vec.Vec Std.U32),
+      (res terms : alloc.vec.Vec Std.U32)
+      (arB : BeamcCore.Opt.ssa_sym.sym.Arena) (stB : certcheck_mach.MState)
+      (psB : certcheck_mach.path_check.P),
       (vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) ∧
       L1Inv ar vals.val ar1 res.val ∧ (∀ t ∈ terms.val, t ∈ (alloc.vec.Vec.deref res).val) ∧
       certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
-        (alloc.vec.Vec.deref terms) cur = ok (true, ar2, st2, cur2) := by
+        (alloc.vec.Vec.deref terms) cur = ok (true, arB, stB, cur2) ∧
+      certcheck_mach.path_check.apply_src_projs arB stB psB step = ok (ar2, st2, ps1) := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   peel_bind h
   peel_bind h
   peel_bind h
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vmv, vps, vsd, vals⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vmv, vps, vsd, vsp, vspw, vals⟩ with h0
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨ar1, res⟩ with h1
   change (Std.bind _ _) = _ at h
@@ -396,16 +399,20 @@ theorem tgtEvent_barrier {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_v
     change (ite _ _ _) = _ at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
-    · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
-      ok_inj h
-      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
-      exact ⟨vals, ar1, res, terms, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        barrierTerms_sub ht, hf⟩
-    · peel_bind h; peel_bind h; peel_bind h; peel_bind h
-      ok_inj h
-      obtain ⟨-, rfl, rfl, -, rfl⟩ := h
-      exact ⟨vals, ar1, res, terms, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
-        barrierTerms_sub ht, hf⟩
+    · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h as psB
+      peel_bind h as ⟨ar4, st3, ps2⟩ with hap
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨-, rfl, rfl, rfl, rfl⟩ := e
+      exact ⟨vals, ar1, res, terms, ar3, st1, psB, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
+        barrierTerms_sub ht, hf, hap⟩
+    · peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h as psB
+      peel_bind h as ⟨ar4, st3, ps2⟩ with hap
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨-, rfl, rfl, rfl, rfl⟩ := e
+      exact ⟨vals, ar1, res, terms, ar3, st1, psB, by simpa using loop0_vals h0 (.inl rfl), loop1_spec h1 rfl,
+        barrierTerms_sub ht, hf, hap⟩
   · ok_inj h
     exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
 

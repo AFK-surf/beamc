@@ -56,7 +56,8 @@ theorem pendFree_stop (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice 
     PendFree ps lits (ar, st) := by
   have ss := stop_sstep R hi
   exact ⟨BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss pf.1,
-    fun p hp => (pf.2 p hp).mono ⟨ss.1.1.1, ss.1.1.2⟩⟩
+    fun p hp => (pf.2.1 p hp).mono ⟨ss.1.1.1, ss.1.1.2⟩,
+    fun q hq => (pf.2.2 q hq).mono ⟨ss.1.1.1, ss.1.1.2⟩⟩
 
 end BeamcProofs.CertCheck.CallMove
 
@@ -145,6 +146,6 @@ theorem cohAtP_excVn {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : En
   c.revalue (D := Pend psT)
     (fun _ ⟨hw, he⟩ => ⟨⟨hw.1, hw.2.1, hw.2.2⟩,
       ⟨he.epoch, he.mem, he.view, he.sees, fun u hu => ⟨he.live u hu, hu.2.2⟩, he.known⟩⟩)
-    pf.1 pf.2 fun _ hi => excVn_keep hi
+    pf.1 pf.2.1 fun _ hi => excVn_keep hi
 
 end BeamcProofs.CertCheck.CutWalk

@@ -436,6 +436,7 @@ theorem stop_args {s : opt_verify.seg.Segment} {choices : Slice Std.U32} {ar ar'
     split at h
     · obtain ⟨carry, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨st2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨st3, -, h⟩ := (bind_eq_ok _ _ _).mp h
       (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; cases e.2.2.2.1)
   obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h

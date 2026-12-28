@@ -628,6 +628,42 @@ theorem applyGc_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) {ar arF : Arena} {s
     show st4.heap_reg = _
     rw [e4, eh1]
 
+private theorem name_known_hr {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
+    (h : certcheck_mach.name_known ar st = ok st') :
+    st'.heap_reg = st.heap_reg := by
+  unfold certcheck_mach.name_known at h
+  obtain ⟨known, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  unfold certcheck_mach.name_known_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun s : certcheck_mach.MState × Std.Usize => s.1.heap_reg = st.heap_reg)
+    (fun r : certcheck_mach.MState => r.heap_reg = st.heap_reg)
+    ?_ ?_ _ _ rfl h
+  · rintro ⟨s, i⟩ y' hs step
+    unfold certcheck_mach.name_known_loop.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨w, _, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨b, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨v, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      cases e
+      exact hs
+    · have e := Result.ok_injective step
+      cases e
+  · rintro ⟨s, i⟩ y' hs step
+    unfold certcheck_mach.name_known_loop.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨w, _, _⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨b, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨v, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · have e := Result.ok_injective step
+      cases e
+      exact hs
+
 /-- **An accepted barrier finish**: no allocation base, an empty room, the heap register's name
 kept. -/
 theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
@@ -655,6 +691,12 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
       | none => first | simp_all | (ok_inj h <;> simp_all) | simp at h
       | some c =>
         try simp only at h
+        peel_bind h as nc
+        peel_bind h as st2a with hnk
+        have hnk_hr : st2a.heap_reg = st1.heap_reg := by
+          split at hnk
+          · exact name_known_hr hnk
+          · rw [← Result.ok_injective hnk]
         peel_bind h as st2 with hne
         peel_bind h
         peel_bind h
@@ -707,7 +749,7 @@ theorem finishBarrier_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads)
         show st3.heap_reg = _
         rw [sa.2.2]
         show st2.heap_reg = _
-        rw [nh, hb1]
+        rw [nh, hnk_hr, hb1]
     · ok_inj h <;> simp_all
   · ok_inj h <;> simp_all
 
@@ -909,6 +951,10 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
       split at h
       · obtain ⟨carry, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨st2a, hnk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have hnk_hr : st2a.heap_reg = st1.heap_reg := by
+          have := name_known_hr hnk
+          exact this
         obtain ⟨st2, hne, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
@@ -918,7 +964,7 @@ theorem iter_heapRegFrom (R : BeamcProofs.SsaSym.W.Reads) (s : opt_verify.seg.Se
         have s0 := (BeamcProofs.CertCheck.Walk.chain_resolveAll (lits := ⟨alloc.vec.Vec.new _⟩) R hr).1
         refine ⟨heapRegFrom_empty n0 nr, ?_⟩
         show st2.heap_reg = _
-        rw [nh]
+        rw [nh, hnk_hr]
         show st1.heap_reg = _
         rw [applyWrites_heapReg R hw]
         exact s0.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1

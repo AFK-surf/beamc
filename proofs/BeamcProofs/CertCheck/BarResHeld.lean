@@ -412,6 +412,13 @@ theorem results_placed {s : opt_verify.seg.Segment} {ar ar' : Arena} {st st' : M
         simp at e
       | some c =>
         try dsimp only at h
+        obtain ⟨nc, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨st2a, hnk, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨Tnk, rfl⟩ : ∃ Tnk, st2a = { st1 with terms := Tnk } := by
+          split at hnk
+          · obtain ⟨T', -, heq⟩ := FinishBarrier.name_known_shape hnk
+            exact ⟨T', heq⟩
+          · exact ⟨st1.terms, (Result.ok_injective hnk).symm⟩
         obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨cm, hcm, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h

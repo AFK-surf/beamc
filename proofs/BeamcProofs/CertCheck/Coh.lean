@@ -27,6 +27,141 @@ open BeamcProofs.CertCheck.EvalStable
 abbrev Arena := BeamcCore.Opt.ssa_sym.sym.Arena
 abbrev MState := certcheck_mach.MState
 
+/-- Every write in `st.mem` whose `base_off` base is `SpEntry` or `Ctx` lies in `Zn.stack` or `Zn.ctx`
+(and does not wrap past `2^64`). Used to discharge `AllocWord.Ctx.spCtxApart`. -/
+def MemSpCtx (Zn : BeamcProofs.CertCheck.Region.Zones) (ar : Arena) (ρ : Nat → BitVec 64)
+    (mem : List (Std.U32 × Std.U8 × Std.U32)) : Prop :=
+  ∀ (x : Std.U32 × Std.U8 × Std.U32) (b : Std.U32) (off0 : Std.I64),
+    x ∈ mem → certcheck_mach.base_off ar x.1 = ok (b, off0) →
+    (ar.nodes.val[b.val]? = some .SpEntry ∨ ar.nodes.val[b.val]? = some .Ctx) →
+    (ρ x.1.val).toNat + x.2.1.val ≤ 2 ^ 64 ∧
+      (Zn.stack (ρ x.1.val).toNat x.2.1.val ∨ Zn.ctx (ρ x.1.val).toNat x.2.1.val)
+
+private theorem vidx_of_getElem {α} {v : alloc.vec.Vec α} {i : Std.Usize} {x : α}
+    (hlt : i.val < v.val.length) (he : v.val[i.val]'hlt = x) :
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x := by
+  have hw : v.val[i.val]? = some x := by rw [List.getElem?_eq_getElem hlt, he]
+  rw [alloc.vec.Vec.index_slice_index]
+  unfold alloc.vec.Vec.index_usize
+  split
+  · rename_i hy; simp_all
+  · rename_i y hy; simp_all
+
+private theorem get_prefix' {ar ar' : Arena} (pre : ar.nodes.val <+: ar'.nodes.val) {i : Std.U32}
+    {n : BeamcCore.Opt.ssa_sym.sym.Node} (h : ssa_sym.sym.Arena.get ar i = ok n) :
+    ssa_sym.sym.Arena.get ar' i = ok n := by
+  unfold ssa_sym.sym.Arena.get at h ⊢
+  obtain ⟨k, hk, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  rw [hk, bind_ok]
+  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h
+  have hlt' : k.val < ar'.nodes.val.length := lt_of_lt_of_le hlt pre.length_le
+  have he : ar'.nodes.val[k.val]'hlt' = ar.nodes.val[k.val]'hlt := (pre.getElem hlt).symm
+  exact vidx_of_getElem hlt' he
+
+theorem base_off_prefix' {ar ar' : Arena} (pre : ar.nodes.val <+: ar'.nodes.val) {x : Std.U32}
+    {r : Std.U32 × Std.I64} (h : certcheck_mach.base_off ar x = ok r) :
+    certcheck_mach.base_off ar' x = ok r := by
+  unfold certcheck_mach.base_off at h ⊢
+  obtain ⟨n, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  rw [get_prefix' pre hn, bind_ok]
+  cases n with
+  | Add b k =>
+    dsimp only at h ⊢
+    obtain ⟨n1, hn1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [get_prefix' pre hn1, bind_ok]
+    exact h
+  | Sub b k =>
+    dsimp only at h ⊢
+    obtain ⟨n1, hn1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [get_prefix' pre hn1, bind_ok]
+    exact h
+  | _ => exact h
+
+/-- `MemSpCtx` is preserved when the arena only grows and `ρ` agrees on existing nodes. -/
+theorem MemSpCtx.extend {Zn : BeamcProofs.CertCheck.Region.Zones} {ar ar' : Arena}
+    {ρ ρ' : Nat → BitVec 64} {mem : List (Std.U32 × Std.U8 × Std.U32)}
+    (h : MemSpCtx Zn ar ρ mem) (pre : ar.nodes.val <+: ar'.nodes.val)
+    (wf' : BeamcProofs.SsaSym.W.Arena.WF (wArena ar'))
+    (bm : ∀ x ∈ mem, x.1.val < ar.nodes.val.length)
+    (old : ∀ i, i < ar.nodes.val.length → ρ' i = ρ i) :
+    MemSpCtx Zn ar' ρ' mem := by
+  intro x b off0 hx hbo hbc
+  have hxlt : x.1.val < ar.nodes.val.length := bm x hx
+  have get_down : ∀ {i : Std.U32} {n : BeamcCore.Opt.ssa_sym.sym.Node},
+      i.val < ar.nodes.val.length → ssa_sym.sym.Arena.get ar' i = ok n →
+      ssa_sym.sym.Arena.get ar i = ok n ∧ ar.nodes.val[i.val]? = some n := by
+    intro i n hi hg
+    unfold ssa_sym.sym.Arena.get at hg ⊢
+    obtain ⟨k, hk, hg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hg
+    rw [hk, bind_ok]
+    obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hg
+    have hkval : k.val = i.val := by simpa [lift] using congrArg UScalar.val (Result.ok_injective hk).symm
+    have hlt0 : k.val < ar.nodes.val.length := hkval ▸ hi
+    have he : ar.nodes.val[k.val]'hlt0 = ar'.nodes.val[k.val]'hlt := pre.getElem hlt0
+    refine ⟨vidx_of_getElem hlt0 he, ?_⟩
+    rw [← hkval, List.getElem?_eq_getElem hlt0, he]
+  have hbo0_and_blt : certcheck_mach.base_off ar x.1 = ok (b, off0) ∧ b.val < ar.nodes.val.length := by
+    unfold certcheck_mach.base_off at hbo ⊢
+    obtain ⟨n, hn, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+    obtain ⟨hn0, hget0⟩ := get_down hxlt hn
+    rw [hn0, bind_ok]
+    cases n with
+    | Add b1 k1 =>
+      dsimp only at hbo ⊢
+      obtain ⟨n1, hn1, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+      have hblt : b1.val < x.1.val ∧ k1.val < x.1.val := by
+        have hw : (wArena ar')[x.1.val]? = some (.Add b1 k1) := by
+          unfold wArena
+          rw [List.getElem?_map, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hget0]
+          rfl
+        exact wf' _ _ hw
+      have hb1lt : b1.val < ar.nodes.val.length := lt_trans hblt.1 hxlt
+      have hk1lt : k1.val < ar.nodes.val.length := lt_trans hblt.2 hxlt
+      obtain ⟨hn10, _⟩ := get_down hk1lt hn1
+      rw [hn10, bind_ok]
+      refine ⟨hbo, ?_⟩
+      cases n1 with
+      | Imm _ =>
+        dsimp only at hbo
+        obtain ⟨i, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        have e := Result.ok_injective hbo; simp only [Prod.mk.injEq] at e; rw [← e.1]; exact hb1lt
+      | _ =>
+        have e := Result.ok_injective hbo; simp only [Prod.mk.injEq] at e; rw [← e.1]; exact hxlt
+    | Sub b1 k1 =>
+      dsimp only at hbo ⊢
+      obtain ⟨n1, hn1, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+      have hblt : b1.val < x.1.val ∧ k1.val < x.1.val := by
+        have hw : (wArena ar')[x.1.val]? = some (.Sub b1 k1) := by
+          unfold wArena
+          rw [List.getElem?_map, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hget0]
+          rfl
+        exact wf' _ _ hw
+      have hb1lt : b1.val < ar.nodes.val.length := lt_trans hblt.1 hxlt
+      have hk1lt : k1.val < ar.nodes.val.length := lt_trans hblt.2 hxlt
+      obtain ⟨hn10, _⟩ := get_down hk1lt hn1
+      rw [hn10, bind_ok]
+      refine ⟨hbo, ?_⟩
+      cases n1 with
+      | Imm _ =>
+        dsimp only at hbo
+        obtain ⟨i, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        obtain ⟨i1, -, hbo⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbo
+        have e := Result.ok_injective hbo; simp only [Prod.mk.injEq] at e; rw [← e.1]; exact hb1lt
+      | _ =>
+        have e := Result.ok_injective hbo; simp only [Prod.mk.injEq] at e; rw [← e.1]; exact hxlt
+    | _ =>
+      have e := Result.ok_injective hbo; simp only [Prod.mk.injEq] at e
+      refine ⟨hbo, ?_⟩
+      have := e.1; subst this; exact hxlt
+  obtain ⟨hbo0, hblt⟩ := hbo0_and_blt
+  have hb_eq : ar.nodes.val[b.val]? = ar'.nodes.val[b.val]? := by
+    rw [List.getElem?_eq_getElem hblt, List.getElem?_eq_getElem (lt_of_lt_of_le hblt pre.length_le)]
+    exact congrArg some (pre.getElem hblt)
+  have hbc0 : ar.nodes.val[b.val]? = some .SpEntry ∨ ar.nodes.val[b.val]? = some .Ctx := by
+    rwa [hb_eq]
+  rw [old x.1.val hxlt]
+  exact h x b off0 hx hbo0 hbc0
+
 /-- **Coherence** of a valuation with the checker's state at a step with reads `R`. -/
 structure Coh (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (ar : Arena) (st : MState) (E : WEnv) (ρ : Nat → BitVec 64)
     (φ : Nat → FlagState) : Prop where
@@ -40,6 +175,8 @@ structure Coh (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (ar : Arena)
   /-- **`REGION-APART`**, semantic: every known region's range lies in its zone of `Zn`, the
   epoch's zones (the machine's: stack, `ctx`, heap; from `MachEv.Separated` / `OffSeparated`). -/
   region : BeamcProofs.CertCheck.Region.RegionFacts Zn E ρ st
+  /-- Every write in `st.mem` at `SpEntry + off` or `Ctx + off` lies in `Zn.stack` or `Zn.ctx`. -/
+  memSpCtx : MemSpCtx Zn ar ρ st.mem.val
 
 /-- How `rebuild` moves the state: the arena grows, registers are only added, a flags node once
 set stays, memory and epoch unchanged. -/
@@ -120,6 +257,11 @@ theorem Coh.back {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {a b : Ar
   small := le_trans (hs.1.1.length_le) h.small
   mem8 := by rw [← hs.2.2.2.1]; exact h.mem8
   region := h.region.mono rfl rfl (fun _ _ => rfl) hs.2.2.2.2.2.symm
+  memSpCtx := fun x b off0 hx hbo hbc =>
+    h.memSpCtx x b off0 (by rw [hs.2.2.2.1]; exact hx)
+      (base_off_prefix' hs.1.1 hbo)
+      (hbc.imp (BeamcProofs.CertCheck.AddSound.prefix_getElem? hs.1.1)
+               (BeamcProofs.CertCheck.AddSound.prefix_getElem? hs.1.1))
 
 /-- What a result means for a segment node: the flags leaf resolves to the flags node whose `φ`
 is the machine's flag state; any other node to a node whose word is the segment node's word at

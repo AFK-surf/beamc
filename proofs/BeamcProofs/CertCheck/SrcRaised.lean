@@ -534,7 +534,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
     simp at hk'
   rw [evn]
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
-  obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+  obtain ⟨_, _, _, _, _, _, _, -, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ sync
   refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, sync, by rw [hbars, hq, hn]; simp, md', by rw [pc', Nat.add_zero], by
       rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl,

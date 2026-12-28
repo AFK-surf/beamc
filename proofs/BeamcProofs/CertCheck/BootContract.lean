@@ -111,6 +111,9 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
     (hwc : ∀ (u : U32) (j : Nat) (off : U32), ps[j]? = some u →
       X.abi.arg_locs.val[j]? = some (.CtxWord off) →
       (Reads.ofState σt.m).mem.read64 (pin.ctx + BitVec.ofNat 64 off.val) = w u.val)
+    (hctxR : ∀ (u : U32) (j : Nat) (off : U32), ps[j]? = some u →
+      X.abi.arg_locs.val[j]? = some (.CtxWord off) →
+      ∃ k : Std.I64, k.bv = BitVec.ofNat 64 off.val ∧ certcheck_mach.ctx_real_offset k = ok true)
     (hcsr : ∀ k : Nat, k < 256 → entryCsr k = (Reads.ofState σt.m).reg k)
     (hrg : ∀ ar0 work work1 ar st env rd lits,
       StartRun X.f X.cert X.abi X.bifs c ar0 work work1 ar st env rd lits → Walk.Facts ar →
@@ -163,7 +166,24 @@ theorem boot_run {X : CutWalk.CutCtx World} {entryCsr : Nat → BitVec 64} {c : 
   have coh := boot_cohAtE_entry (Zn := Zn) (R := R) (E := E) (ρ := ρ0) (φ := φ0) (w := w) (d := d)
     (flv := φ0) (vn := vn) es fa bootE_opqFree rfl (vnOf_hP hP) hw hwc
     (fun k hk => by show some (entryCsr k) = some (R.reg k); rw [hcsr k hk]) rfl rfl hz
-    hterms
+    hterms (by
+      intro x b off0 hx _ _
+      obtain ⟨h8, j, u, off, c, hj, hal, hn, ha, -⟩ := es.mem x hx
+      obtain ⟨-, hc⟩ := hn fa.2.2.1
+      have hhv := BeamcProofs.CertCheck.BootStart.boot_hv (A := wArena ar) (E := E) (vn := vn)
+        (w := w) (d := d) (P := IsParam ps) rfl (vnOf_hP hP)
+      have pv := boot_pathVal fa.1 fa.2.1 (E := E) (bootE_opqFree (X := X)) ρ0 φ0 w d φ0
+        (bootLive (wArena ar) (IsParam ps)) hhv
+      have sv := BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal pv fa.2.2.2.1
+      have hxb := ha (ρb (wArena ar) E ρ0 φ0 w d φ0) ar sv (List.prefix_refl _) fa.2.2.1
+      have hcw : ρb (wArena ar) E ρ0 φ0 w d φ0 c.val = pin.ctx :=
+        pv.ctx c.val (by
+          simp only [wArena, List.getElem?_map, hc, Option.map_some]
+          rfl)
+      obtain ⟨k, hk_bv, hk_real⟩ := hctxR u j off hj hal
+      have hct := hz.ctx k hk_real
+      rw [hxb, hcw, ← hk_bv, h8]
+      exact ⟨hct.1, .inr hct.2⟩)
   have htyp : EnvTyped X.f Es := by
     refine ⟨?_, hlitT⟩
     intro n t x ht hx

@@ -213,7 +213,7 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
   peel_bind h as i
   peel_bind h as ss
   peel_bind h as nres
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vsp, vpw, vals⟩ with h0
   have hv : vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals := by
     simpa using BeamcProofs.CertCheck.TgtBarrier.loop0_vals h0 (.inl rfl)
   have k := loop0_log h0
@@ -230,6 +230,104 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨b, ar3, st1, cur1⟩ with hf
   have l1 := BeamcProofs.CertCheck.TgtBarrier.loop1_spec h1 rfl
+  have remap_eq : ∀ {st' : certcheck_mach.MState} {p0 p1 : certcheck_mach.path_check.P},
+      certcheck_mach.path_check.remap_src_projs st' p0 = ok p1 →
+      ∃ out, p1 = { p0 with src_proj_words := out } := by
+    intro st' p0 p1 hrm
+    unfold certcheck_mach.path_check.remap_src_projs at hrm
+    obtain ⟨⟨_, gc⟩, -, hrm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrm
+    cases gc
+    · simp [Bool.false_eq_true] at hrm; exact ⟨p0.src_proj_words, hrm.symm⟩
+    · simp at hrm
+      obtain ⟨out, -, hrm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hrm
+      exact ⟨out, (Result.ok_injective hrm).symm⟩
+  have asp_spec : ∀ {a0 a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {s0 s1 : certcheck_mach.MState}
+      {p0 p1 : certcheck_mach.path_check.P} {at_ : Std.U32},
+      certcheck_mach.path_check.apply_src_projs a0 s0 p0 at_ = ok (a1, s1, p1) →
+      Grow (a0, s0) (a1, s1) ∧ s1.epoch = s0.epoch ∧
+      p1.alive = p0.alive ∧ p1.bars = p0.bars := by
+    intro a0 a1 s0 s1 p0 p1 at_ hap
+    unfold certcheck_mach.path_check.apply_src_projs at hap
+    obtain ⟨⟨a', s', w'⟩, hl', hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+    have e := Result.ok_injective hap
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    refine ⟨?_, ?_, rfl, rfl⟩
+    · unfold certcheck_mach.path_check.apply_src_projs_loop at hl'
+      refine BeamcProofs.Opt.Escape.loop_success _
+        (fun y => Grow (a0, s0) (y.1, s0))
+        (fun y => Grow (a0, s0) (y.1, s0)) ?_ ?_ _ _ ⟨List.prefix_refl _, id⟩ hl'
+      · rintro ⟨a, s, ws, j⟩ x' hg step
+        unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+        dsimp only at step
+        split at step
+        · peel_bind step as q; peel_bind step as ⟨a2', s2', ws2'⟩ with hbr; peel_bind step as j1
+          ok_inj step; subst step
+          split at hbr
+          · peel_bind hbr as w; peel_bind hbr as ⟨s3', w1⟩
+            change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a2', s2', ws2') at hbr
+            split at hbr
+            · peel_bind hbr as b'; peel_bind hbr as v3'; peel_bind hbr as b1'
+              peel_bind hbr as v4'; peel_bind hbr as v5'; peel_bind hbr as i1'
+              obtain ⟨⟨kk, a2''⟩, himm, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+              obtain ⟨⟨ad, a3''⟩, hadd, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+              obtain ⟨⟨ll, a4''⟩, hint, hbr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbr
+              peel_bind hbr as v6'
+              have e3 := Result.ok_injective hbr
+              simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3
+              have g1 := BeamcProofs.CertCheck.AddSound.imm_grows himm
+              have g2 := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) hadd
+              have g3 := BeamcProofs.CertCheck.AddSound.intern_grows hint
+              exact ⟨hg.1.trans (g1.1.trans (g2.1.trans g3.1)),
+                fun ho => g3.2 (g2.2.1 (g1.2 (hg.2 ho)))⟩
+            · have e3 := Result.ok_injective hbr
+              simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3; exact hg
+          · have e3 := Result.ok_injective hbr
+            simp only [Prod.mk.injEq] at e3; obtain ⟨rfl, -, -⟩ := e3; exact hg
+        · simp at step
+      · rintro ⟨a, s, ws, j⟩ y hg step
+        unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+        dsimp only at step
+        split at step
+        · peel_bind step as q; peel_bind step as ⟨a2', s2', ws2'⟩; peel_bind step as j1; simp at step
+        · ok_inj step; subst step; exact hg
+    · unfold certcheck_mach.path_check.apply_src_projs_loop at hl'
+      refine BeamcProofs.Opt.Escape.loop_success _
+        (fun y => y.2.1.epoch = s0.epoch)
+        (fun y => y.2.1.epoch = s0.epoch) ?_ ?_ _ _ rfl hl'
+      · rintro ⟨a, s, ws, j⟩ x' hep step
+        unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+        dsimp only at step
+        split at step
+        · peel_bind step as q; peel_bind step as ⟨a2', s2', ws2'⟩ with hbr; peel_bind step as j1
+          ok_inj step; subst step
+          split at hbr
+          · peel_bind hbr as w; peel_bind hbr as ⟨s3', w1⟩ with hw1
+            have es3 : s3' = s := by
+              split at hw1
+              · peel_bind hw1 as w'; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+              · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+            change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a2', s2', ws2') at hbr
+            split at hbr
+            · peel_bind hbr as b'; peel_bind hbr as v3'; peel_bind hbr as b1'
+              peel_bind hbr as v4'; peel_bind hbr as v5'; peel_bind hbr as i1'
+              peel_bind hbr as ⟨kk, a2''⟩; peel_bind hbr as ⟨ad, a3''⟩
+              peel_bind hbr as ⟨ll, a4''⟩; peel_bind hbr as v6'
+              have e3 := Result.ok_injective hbr
+              simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -⟩ := e3
+              show s3'.epoch = s0.epoch; rw [es3]; exact hep
+            · have e3 := Result.ok_injective hbr
+              simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -⟩ := e3
+              show s3'.epoch = s0.epoch; rw [es3]; exact hep
+          · have e3 := Result.ok_injective hbr
+            simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -⟩ := e3; exact hep
+        · simp at step
+      · rintro ⟨a, s, ws, j⟩ y hep step
+        unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+        dsimp only at step
+        split at step
+        · peel_bind step as q; peel_bind step as ⟨a2', s2', ws2'⟩; peel_bind step as j1; simp at step
+        · ok_inj step; subst step; exact hep
   change (ite _ _ _) = _ at h
   rw [ite_eq_iff] at h
   rcases h with ⟨hb, h⟩ | ⟨-, h⟩
@@ -246,21 +344,35 @@ theorem barrier_alive (bgc : BarrierGcGrowsP) {s : opt_verify.seg.Segment}
       peel_bind h as now with hnow
       peel_bind h as v12 with h12
       peel_bind h as v16 with h16
+      peel_bind h as ps1' with hrm
+      peel_bind h as ⟨ar4, st3, ps2'⟩ with hap
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, -⟩ := e
-      refine ⟨vals, ar1, res, now, prev, hv, l1, g, hpv, push_val h12, fun u hu => ?_, push_val h16⟩
-      simpa [BeamcProofs.Ssa.deref_val] using boundary_alive_sub hnow u hu
+      obtain ⟨g2, hep2, hal2, hbr2⟩ := asp_spec hap
+      obtain ⟨out, rfl⟩ := remap_eq hrm
+      refine ⟨vals, ar1, res, now, prev, hv, l1,
+        ⟨g.1.trans g2.1, fun ho => g2.2 (g.2 ho)⟩, hpv, ?_, fun u hu => ?_, ?_⟩
+      · rw [hal2]; dsimp only; rw [hep2]; exact push_val h12
+      · simpa [BeamcProofs.Ssa.deref_val] using boundary_alive_sub hnow u hu
+      · rw [hbr2]; exact push_val h16
     · peel_bind h as now with hc
       peel_bind h as now1 with hnow
       peel_bind h as v11 with h12
       peel_bind h as v16 with h16
+      peel_bind h as ps1' with hrm
+      peel_bind h as ⟨ar4, st3, ps2'⟩ with hap
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, -⟩ := e
+      obtain ⟨g2, hep2, hal2, hbr2⟩ := asp_spec hap
+      obtain ⟨out, rfl⟩ := remap_eq hrm
       rw [BeamcProofs.SsaSym.Ext.clone_u32] at hc
       obtain rfl := Result.ok_injective hc
-      exact ⟨vals, ar1, res, now1, prev, hv, l1, g, hpv, push_val h12, tgt_event_loop2_sub hnow, push_val h16⟩
+      refine ⟨vals, ar1, res, now1, prev, hv, l1,
+        ⟨g.1.trans g2.1, fun ho => g2.2 (g.2 ho)⟩, hpv, ?_, tgt_event_loop2_sub hnow, ?_⟩
+      · rw [hal2]; dsimp only; rw [hep2]; exact push_val h12
+      · rw [hbr2]; exact push_val h16
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])

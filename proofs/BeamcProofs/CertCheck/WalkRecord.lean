@@ -229,6 +229,67 @@ theorem loop0_log {ps : certcheck_mach.path_check.P} {step : Std.U32}
 
 set_option maxHeartbeats 3000000 in
 /-- **An accepted event's record step.** -/
+private theorem remap_src_projs_eq {st : certcheck_mach.MState} {ps ps' : certcheck_mach.path_check.P}
+    (h : certcheck_mach.path_check.remap_src_projs st ps = ok ps') :
+    ∃ out, ps' = { ps with src_proj_words := out } := by
+  unfold certcheck_mach.path_check.remap_src_projs at h
+  obtain ⟨⟨_, gc⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases gc
+  · simp [Bool.false_eq_true] at h
+    exact ⟨ps.src_proj_words, h.symm⟩
+  · simp at h
+    obtain ⟨out, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    exact ⟨out, (Result.ok_injective h).symm⟩
+
+private theorem apply_src_projs_epoch {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st' : certcheck_mach.MState} {ps ps' : certcheck_mach.path_check.P} {at_ : Std.U32}
+    (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar', st', ps')) :
+    st'.epoch = st.epoch := by
+  unfold certcheck_mach.path_check.apply_src_projs at h
+  obtain ⟨⟨_, _, _⟩, hl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e; obtain ⟨-, rfl, -⟩ := e
+  unfold certcheck_mach.path_check.apply_src_projs_loop at hl
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun y => y.2.1.epoch = st.epoch) (fun y => y.2.1.epoch = st.epoch) ?_ ?_ _ _ rfl hl
+  · rintro ⟨a, s, ws, i⟩ x' hep step
+    unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as p
+      peel_bind step as ⟨a1, s1, ws1⟩ with hbr
+      peel_bind step as i1
+      ok_inj step; subst step
+      split at hbr
+      · peel_bind hbr as w
+        peel_bind hbr as ⟨s2, w1⟩ with hw1
+        have es2 : s2 = s := by
+          split at hw1
+          · peel_bind hw1 as w'; exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+          · exact (Prod.mk.inj (Result.ok_injective hw1)).1.symm
+        change (if (w1 != ssa_sym.sym.NONE) = true then _ else _) = ok (a1, s1, ws1) at hbr
+        split at hbr
+        · peel_bind hbr as b; peel_bind hbr as v3; peel_bind hbr as b1
+          peel_bind hbr as v4; peel_bind hbr as v5; peel_bind hbr as i1'
+          peel_bind hbr as ⟨k, a2⟩; peel_bind hbr as ⟨ad, a3⟩
+          peel_bind hbr as ⟨l, a4⟩; peel_bind hbr as v6
+          have e3 := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -⟩ := e3
+          show s2.epoch = st.epoch; rw [es2]; exact hep
+        · have e3 := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -⟩ := e3
+          show s2.epoch = st.epoch; rw [es2]; exact hep
+      · have e3 := Result.ok_injective hbr
+        simp only [Prod.mk.injEq] at e3; obtain ⟨-, rfl, -⟩ := e3
+        exact hep
+    · simp at step
+  · rintro ⟨a, s, ws, i⟩ y hep step
+    unfold certcheck_mach.path_check.apply_src_projs_loop.body at step
+    dsimp only at step
+    split at step
+    · peel_bind step as p; peel_bind step as ⟨a1, s1, ws1⟩; peel_bind step as i1; simp at step
+    · ok_inj step; subst step; exact hep
+
 theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
     {cur cur2 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
@@ -271,20 +332,59 @@ theorem tgt_event_rec (R : BeamcProofs.SsaSym.W.Reads) {ar ar2 : BeamcCore.Opt.s
         peel_bind h as now
         peel_bind h as v12 with h12
         peel_bind h as v16 with h16
+        peel_bind h as ps1' with hrm
+        peel_bind h as ⟨ar4, st3', ps2'⟩ with hap
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        exact .barrier res L prev _ he (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) (push_val h13) rfl
-          (push_val h16) (filter_lits_sub hfl) hpv (push_val h12)
+        have hkeep : ∃ sw, ps2' = { ps1' with src_proj_words := sw } := by
+          unfold certcheck_mach.path_check.apply_src_projs at hap
+          obtain ⟨⟨_, _, sw⟩, -, hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+          have e' := Result.ok_injective hap
+          simp only [Prod.mk.injEq] at e'; obtain ⟨-, -, rfl⟩ := e'; exact ⟨sw, rfl⟩
+        have hrem : ∃ sw, ps1' = { ps1' with src_proj_words := sw } ∧
+            ps1'.env = v ∧ ps1'.readable = v1 ∧ ps1'.lits = l1 ∧ ps1'.lit_at = ps.lit_at ∧
+            ps1'.lits_ep = v13 ∧ ps1'.bars = v16 ∧ ps1'.bar_res = v7' ∧ ps1'.decided = v8' ∧
+            ps1'.term_res = v9t ∧ ps1'.gc_epochs = v11 ∧ ps1'.alive = v12 := by
+          obtain ⟨out, hout⟩ := remap_src_projs_eq hrm
+          rw [hout]; exact ⟨out, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        have hep_asp := apply_src_projs_epoch hap
+        obtain ⟨sw1, rfl⟩ := hkeep
+        obtain ⟨sw0, -, h1e, h2e, h3e, h4e, h5e, h6e, h7e, h8e, h9e, h10e, h11e⟩ := hrem
+        refine .barrier res L prev now (hep_asp.symm ▸ he) (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
+        · show ps1'.lits_ep.val = _; rw [h5e, push_val h13]
+        · show ps1'.lit_at = _; rw [h4e]
+        · show ps1'.bars.val = _; rw [h6e, push_val h16]
+        · intro x hx; change x ∈ ps1'.lits.v.val at hx; rw [h3e] at hx; exact filter_lits_sub hfl x hx
+        · show ps1'.alive.val = _; rw [h11e, push_val h12, hep_asp]
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v11 with h12
         peel_bind h as v16 with h16
+        peel_bind h as ps1' with hrm
+        peel_bind h as ⟨ar4, st3', ps2'⟩ with hap
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        exact .barrier res L prev _ he (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) (push_val h13) rfl
-          (push_val h16) (fun _ h => h) hpv (push_val h12)
+        have hkeep : ∃ sw, ps2' = { ps1' with src_proj_words := sw } := by
+          unfold certcheck_mach.path_check.apply_src_projs at hap
+          obtain ⟨⟨_, _, sw⟩, -, hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+          have e' := Result.ok_injective hap
+          simp only [Prod.mk.injEq] at e'; obtain ⟨-, -, rfl⟩ := e'; exact ⟨sw, rfl⟩
+        have hrem : ∃ sw, ps1' = { ps1' with src_proj_words := sw } ∧
+            ps1'.lits = ps.lits ∧ ps1'.lit_at = ps.lit_at ∧ ps1'.lits_ep = v13 ∧
+            ps1'.bars = v16 ∧ ps1'.alive = v11 := by
+          obtain ⟨out, hout⟩ := remap_src_projs_eq hrm
+          rw [hout]; exact ⟨out, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        have hep_asp := apply_src_projs_epoch hap
+        obtain ⟨sw1, rfl⟩ := hkeep
+        obtain ⟨sw0, -, h3e, h4e, h5e, h6e, h11e⟩ := hrem
+        refine .barrier res L prev now1 (hep_asp.symm ▸ he) (BeamcProofs.CertCheck.ApplyGcSpec.clone_val hL) ?_ ?_ ?_ ?_ hpv ?_
+        · show ps1'.lits_ep.val = _; rw [h5e, push_val h13]
+        · show ps1'.lit_at = _; rw [h4e]
+        · show ps1'.bars.val = _; rw [h6e, push_val h16]
+        · intro x hx; change x ∈ ps1'.lits.v.val at hx; rw [h3e] at hx; exact hx
+        · show ps1'.alive.val = _; rw [h11e, push_val h12, hep_asp]
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
       exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -413,23 +513,49 @@ theorem tgt_event_gcs {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
         peel_bind h as now
         peel_bind h as v12
         peel_bind h as v16
+        peel_bind h as ps1' with hrm
+        peel_bind h as ⟨ar4, st3', ps2'⟩ with hap
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
+        have hgc_eq : ps2'.gc_epochs = v11 := by
+          have h1 : ps2'.gc_epochs = ps1'.gc_epochs := by
+            unfold certcheck_mach.path_check.apply_src_projs at hap
+            obtain ⟨⟨_, _, _⟩, -, hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+            have e' := Result.ok_injective hap
+            simp only [Prod.mk.injEq] at e'; obtain ⟨-, -, rfl⟩ := e'; rfl
+          have h2 : ps1'.gc_epochs = v11 := by
+            obtain ⟨out, hout⟩ := remap_src_projs_eq hrm
+            rw [hout]
+          exact h1.trans h2
+        have hep_asp := apply_src_projs_epoch hap
         have hv := push_val hg
         refine ⟨fun g hm => ?_, fun _ he => by (cases he), fun _ _ _ _ _ _ => ?_⟩
-        · show g ∈ v11.val
-          rw [hv]; exact List.mem_append_left _ hm
-        · show st1.epoch ∈ v11.val
-          rw [hv]; exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
+        · show g ∈ ps2'.gc_epochs.val
+          rw [hgc_eq, hv]; exact List.mem_append_left _ hm
+        · show st3'.epoch ∈ ps2'.gc_epochs.val
+          rw [hep_asp, hgc_eq, hv]; exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
       · peel_bind h as now
         peel_bind h as now1
         peel_bind h as v11
         peel_bind h as v16
+        peel_bind h as ps1' with hrm
+        peel_bind h as ⟨ar4, st3', ps2'⟩ with hap
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq, true_and] at e
         obtain ⟨-, rfl, rfl, -⟩ := e
-        refine ⟨fun g hm => hm, fun _ he => by (cases he), fun _ _ _ _ he hc => ?_⟩
+        have hgc_eq : ps2'.gc_epochs = ps.gc_epochs := by
+          have h1 : ps2'.gc_epochs = ps1'.gc_epochs := by
+            unfold certcheck_mach.path_check.apply_src_projs at hap
+            obtain ⟨⟨_, _, _⟩, -, hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+            have e' := Result.ok_injective hap
+            simp only [Prod.mk.injEq] at e'; obtain ⟨-, -, rfl⟩ := e'; rfl
+          have h2 : ps1'.gc_epochs = ps.gc_epochs := by
+            obtain ⟨out, hout⟩ := remap_src_projs_eq hrm
+            rw [hout]
+          exact h1.trans h2
+        refine ⟨fun g hm => by show g ∈ ps2'.gc_epochs.val; rw [hgc_eq]; exact hm,
+          fun _ he => by (cases he), fun _ _ _ _ he hc => ?_⟩
         cases he
         rw [hc] at hb1
         exact absurd (Result.ok_injective hb1).symm hn

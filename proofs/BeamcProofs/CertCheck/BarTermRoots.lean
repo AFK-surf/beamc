@@ -56,7 +56,7 @@ theorem termLane_of_boundary {R : Reads} {lits : certcheck_word.Lits} {ar ar1 ar
       · exact absurd (Result.ok_injective (hn.symm.trans hr)) (by decide)
     · obtain ⟨-, k, hk⟩ := hf no2
       exact nov (BeamcProofs.CertCheck.Rebuild.w_plain hk rfl) rfl hv
-  · rcases hcar rfl e he with ⟨-, -, -, ad, -, -, w, -, -, ht⟩ | ⟨-, -, r, -, -, hn⟩
+  · rcases hcar rfl e he with ⟨-, -, -, ad, -, -, w, -, -, ht⟩ | ⟨-, -, ⟨r, -, -, hn⟩, -⟩
     · exact term _ (ht.mono g12.1) t x hx
     · exact nov (prefix_getElem? (wArena_prefix g12.1) (hn no1)) rfl hv
 

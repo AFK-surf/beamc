@@ -166,8 +166,8 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
       WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) x0 ps0 j y ps ∧
       WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) x0 ps0 j' y' ps' := by
   unfold TgtAt at h h'
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := h
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hsr', hal', hpr', htr', hsm', hbf', hw'⟩ := h'
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hw'⟩ := h'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -176,7 +176,12 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
-  rw [hl] at hw'
+  rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
+  rw [hl] at hasp'
+  rw [hasp] at hasp'
+  have easp := Result.ok_injective hasp'
+  simp only [Prod.mk.injEq] at easp
+  obtain ⟨rfl, rfl, rfl⟩ := easp
   exact ⟨_, _, rfl, hw, hw'⟩
 
 /-! ## The barrier that passes a value -/
@@ -269,7 +274,8 @@ theorem written_old (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {
     exact ⟨e, by rw [est'] at he; exact he, h1, h2⟩
   rcases hregs r y.val hr3 with ⟨ho, -⟩ | ⟨j, -, hjl, hw, ⟨-, hyv⟩ | ⟨-, hyv⟩⟩
   · exfalso
-    obtain ⟨ie, ve, -, -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
+    obtain ⟨Tnk, -, -, hst2'⟩ := hst2
+    obtain ⟨ie, ve, -, -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2'
     have holdA : RegHolds stA r y.val := by
       obtain ⟨e, he, h1, h2⟩ := ho
       exact ⟨e, by rw [est2] at he; exact he, h1, h2⟩
@@ -344,34 +350,45 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   have g1 : Grow (ar, st) (ar2, st2) :=
     tgt_event_grow (barGrows BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows) hte
   have no2 : ar2.overflow = false := fa.2.2.1
-  obtain ⟨vals, ar1, res, terms, hvals, l1, -, hfin, _, _, nres, _, -, -, -, -, -, hl, -⟩ :=
+  obtain ⟨vals, ar1, res, terms, arB, stB, psB, ⟨hvals, l1, -, hfin, _, _, nres, _, _, -, -, -, -, hl, -⟩, hasp⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨pB2, oB2, ⟨tsB2, tgB2, szB2, hstB2⟩, -⟩ :=
+    BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+  have hregsB : st2.regs = stB.regs := by rw [hstB2]
   obtain ⟨stp, ws, c, arA, stA, stN, vt, st3, run⟩ := finish_barrier_spec1 hfin
     (fun _ _ _ _ _ _ hg => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted reads0 hg ba.1)
-  have gF : Grow (ar1, st) (ar2, st2) :=
+  have gF : Grow (ar1, st) (arB, stB) :=
     finishBarrier_grow BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows.2 hfin
+  have noB : arB.overflow = false := by
+    cases ho : arB.overflow with
+    | false => rfl
+    | true => rw [oB2 ho] at no2; cases no2
   have no1 : ar1.overflow = false := by
     cases ho : ar1.overflow with
     | false => rfl
-    | true => rw [gF.2 ho] at no2; cases no2
+    | true => rw [gF.2 ho] at noB; cases noB
   have ba1 : Below (ar1, st) :=
     ⟨ba.1, fun r x hr => lt_of_lt_of_le (ba.2.1 r x hr) l1.1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf l1.1.length_le⟩
   have hx : x < ar.nodes.val.length := (List.getElem?_eq_some_iff.mp hv).1
   have hx1 : x < ar1.nodes.val.length := lt_of_lt_of_le hx l1.1.length_le
   have hsm : ar2.nodes.val.length ≤ 4294967295 := fa.2.2.2.1
-  have hsm1 : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans hsm
+  have hsm1 : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans (pB2.length_le.trans hsm)
   -- the event's paired values are distinct
   have nd : vals.val.Nodup := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     obtain ⟨z, q, wz, rz, gz, -⟩ := run_between rfl j y psT hw hy 0 (Nat.zero_le _)
     obtain ⟨rfl, rfl⟩ := WalkRun.zero wz rfl
     have no4 : ar4.overflow = false := by
       cases ho : ar4.overflow with
       | false => rfl
-      | true => rw [g1.2 (g0.2 (gz.2 ho))] at no2; cases no2
-    exact BeamcProofs.CertCheck.BarResNew.vals_nodup hw hpr no4 hvals
+      | true => rw [g1.2 (g0.2 (gz.2 (o4s ho)))] at no2; cases no2
+    rcases hvals with h0 | ⟨e, he, -, rfl⟩
+    · rw [h0]; exact List.nodup_nil
+    · rw [BeamcProofs.CertCheck.ResVal.walkRun_barRes hw, hps0] at he
+      exact BeamcProofs.CertCheck.PairedVal.paired_results_nodup hpr no4 e he
   have ndR : ∀ m1 m2 (h1 : m1 < (alloc.vec.Vec.deref res).val.length)
       (h2 : m2 < (alloc.vec.Vec.deref res).val.length),
       (alloc.vec.Vec.deref res).val[m1] = (alloc.vec.Vec.deref res).val[m2] →
@@ -587,18 +604,20 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor} {step op imm args}
     (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
-    ∃ (vals : alloc.vec.Vec Std.U32) (ar1 : Arena) (res terms : alloc.vec.Vec Std.U32),
+    ∃ (vals : alloc.vec.Vec Std.U32) (ar1 : Arena) (res terms : alloc.vec.Vec Std.U32)
+      (arB : Arena) (stB : certcheck_mach.MState) (psB : certcheck_mach.path_check.P),
       (vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals) ∧
       BeamcProofs.CertCheck.TgtBarrier.L1Inv ar vals.val ar1 res.val ∧
       certcheck_mach.finish_barrier ar1 s st step (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) cur =
-        ok (true, ar2, st2, cur2) ∧
+        ok (true, arB, stB, cur2) ∧
+      certcheck_mach.path_check.apply_src_projs arB stB psB step = ok (ar2, st2, ps1) ∧
       ps1.bars.val = ps.bars.val ++ [{ step, op, imm, args, results := res, epoch := st.epoch }] := by
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   peel_bind h as i
   peel_bind h as ss
   peel_bind h as nres
-  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vals⟩ with h0
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, v7', v8', v9t, v10g, v11a, vmv, vps, vsd, vsp, vspw, vals⟩ with h0
   have hv : vals.val = [] ∨ ∃ e ∈ ps.bar_res.val, e.1 = step ∧ e.2 = vals := by
     simpa using BeamcProofs.CertCheck.TgtBarrier.loop0_vals h0 (.inl rfl)
   have k := BeamcProofs.CertCheck.WalkRecord.loop0_log h0
@@ -628,18 +647,28 @@ theorem barrier_finish {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : c
       peel_bind h as now
       peel_bind h as v12
       peel_bind h as v16 with h16
+      peel_bind h as ps1' with hrm
+      peel_bind h as ⟨ar3', st2', ps2'⟩ with hasp
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨vals, ar1, res, terms, hv, l1, hf, BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+      obtain ⟨-, -, -, ⟨_, hps1⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+      obtain ⟨_, hrm'⟩ := BeamcProofs.CertCheck.EventBarrier.remap_src_projs_eq hrm
+      exact ⟨vals, ar1, res, terms, ar3, st1, ps1', hv, l1, hf, hasp,
+        by rw [hps1, hrm']; exact BeamcProofs.Ssa.push_ok _ _ _ h16⟩
     · peel_bind h as now
       peel_bind h as now1
       peel_bind h as v11
       peel_bind h as v16 with h16
+      peel_bind h as ps1' with hrm
+      peel_bind h as ⟨ar3', st2', ps2'⟩ with hasp
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, rfl⟩ := e
-      exact ⟨vals, ar1, res, terms, hv, l1, hf, BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+      obtain ⟨-, -, -, ⟨_, hps1⟩⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+      obtain ⟨_, hrm'⟩ := BeamcProofs.CertCheck.EventBarrier.remap_src_projs_eq hrm
+      exact ⟨vals, ar1, res, terms, ar3, st1, ps1', hv, l1, hf, hasp,
+        by rw [hps1, hrm']; exact BeamcProofs.Ssa.push_ok _ _ _ h16⟩
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
@@ -660,21 +689,29 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
       BeamcProofs.CertCheck.FinishBarrierRun.NoMemVal stp.writes.val) {bar : certcheck_mach.path_check.Bar}
     (hbar : ps'.bars.val[psT.bars.val.length]? = some bar) {t : Std.U32} (hm : t ∈ bar.results.val) :
     ∃ r, RegHolds st2 r t.val := by
-  obtain ⟨vals, ar1, res, terms, hvals, l1, hfin, hb⟩ := barrier_finish hte
+  obtain ⟨vals, ar1, res, terms, arB, stB, psB, hvals, l1, hfin, hasp, hb⟩ := barrier_finish hte
   rw [hb] at hbar
   simp only [List.getElem?_append_right le_rfl, Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar
   subst hbar
   have gc := BeamcProofs.RouteB.Checker.CutStepGlue.gcGrows
-  have gF : Grow (ar1, st) (ar2, st2) := finishBarrier_grow gc.2 hfin
-  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF fa.2.2.1
+  have gF : Grow (ar1, st) (arB, stB) := finishBarrier_grow gc.2 hfin
+  obtain ⟨pB2, oB2, ⟨_, _, _, hstB2⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+  have noB : arB.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨pB2, oB2⟩ fa.2.2.1
+  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF noB
   have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow reads0 gc (barGrows gc) ((hw.iter hi).event hte) (.inl rfl)) fa.2.2.1
-    exact BeamcProofs.CertCheck.ResVal.resVal_run reads0 gc (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
-      (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
-  have small : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans fa.2.2.2.1
+      (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩
+        (walkRun_grow reads0 gc (barGrows gc) ((hw.iter hi).event hte) (.inl rfl))) fa.2.2.1
+    have h0 : BeamcProofs.CertCheck.ResVal.ResVal ps0 ar4s := by
+      intro e he v hv
+      rw [hps0] at he
+      obtain ⟨k, hk⟩ := BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4 e he v hv
+      exact ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
+    exact BeamcProofs.CertCheck.ResVal.resVal_run reads0 gc (WalkRun.iter hw hi) (.inr fun _ h => by cases h) h0
+  have small : ar1.nodes.val.length ≤ 4294967295 := gF.1.length_le.trans (pB2.length_le.trans fa.2.2.2.1)
   have nn : ∀ u ∈ (alloc.vec.Vec.deref res).val, u ≠ ssa_sym.sym.NONE := by
     intro u hu he
     rw [BeamcProofs.Ssa.deref_val] at hu
@@ -687,7 +724,7 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
     omega
   obtain ⟨e, he, het⟩ := BeamcProofs.CertCheck.BarrierSorted.results_held' reads0 hfin ba.1 nn noMem t
     (by rw [BeamcProofs.Ssa.deref_val]; exact hm)
-  exact ⟨e.1.val, e, he, rfl, by rw [het]⟩
+  exact ⟨e.1.val, e, by rw [hstB2]; exact he, rfl, by rw [het]⟩
 
 /-- **PW-VAL** (`srcPart_barrier`'s `land`): the prophecy names, for a value the barrier at index `j` passes,
 the source's value of it after the call. `row`, a fact of the call's row at this very source state: the returned

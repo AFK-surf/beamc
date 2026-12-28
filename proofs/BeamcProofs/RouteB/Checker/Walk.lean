@@ -129,6 +129,9 @@ structure StepPrem (Zn Zn' : BeamcProofs.CertCheck.Region.Zones) (R R' : Reads)
   after each target step, P1 12-15 18:07): the value layer's meanings are the global `V`, never
   chosen by the walk (`Extend.Ex`). -/
   nnv : BeamcProofs.CertCheck.Extend.NoNewVal (wArena x.1) (wArena x'.1)
+  /-- **`MovedRec.UpTo` at a collection**: no entry in `moved` names a future epoch (for B2
+  `carry_known_moved`, so every entry matched at `epoch + 1` is a fresh `record_moved` entry). -/
+  hMv : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → ∀ m ∈ x.2.1.moved.val, m.1.val ≤ x.2.1.epoch.val
 
 /-- An iteration that continues was running. -/
 theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : WState}
@@ -159,7 +162,7 @@ theorem cohAtP_iter {P : WEnv → Prop} (hP : FrameStable P) {R R' : Reads} {s :
     p.branch (fun k ro ke rm hk => CohAtP.repin (BeamcProofs.CertCheck.WalkGcStep.cohAtP_applyGc_pin hP hP R R'
       (BeamcProofs.CertCheck.WalkGcStep.iter_applyGc s choices stp h p.hstp p.nobad hk) c fa p.nnv
       p.sia
-      (p.gc k ro ke rm hk)) (fun y w hy => by
+      (p.gc k ro ke rm hk) (p.hMv k ro ke rm hk)) (fun y w hy => by
         rcases p.pins y w hy with ⟨ngc, -⟩ | hf
         · exact absurd hk (ngc k ro ke rm)
         · exact .inr hf))

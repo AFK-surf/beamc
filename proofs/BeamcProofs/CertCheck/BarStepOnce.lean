@@ -145,15 +145,43 @@ theorem tgtEvent_bars {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_veri
         peel_bind h
         peel_bind h
         peel_bind h as v11 with hpush
-        ok_inj h
-        obtain ⟨-, -, -, rfl, -⟩ := h
+        peel_bind h as ps1' with hrm
+        peel_bind h as ⟨ar4, st3, ps2'⟩ with hap
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, -, rfl, -⟩ := e
+        have hbars_eq : ps2'.bars = v11 := by
+          have h1 : ps2'.bars = ps1'.bars := by
+            unfold certcheck_mach.path_check.apply_src_projs at hap
+            obtain ⟨⟨_, _, _⟩, -, hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+            have e' := Result.ok_injective hap
+            simp only [Prod.mk.injEq] at e'; obtain ⟨-, -, rfl⟩ := e'; rfl
+          have h2 : ps1'.bars = v11 := by
+            obtain ⟨out, hout⟩ := BeamcProofs.CertCheck.EventBarrier.remap_src_projs_eq hrm
+            rw [hout]
+          exact h1.trans h2
+        rw [hbars_eq]
         exact fin hpush
       · peel_bind h
         peel_bind h
         peel_bind h
         peel_bind h as v11 with hpush
-        ok_inj h
-        obtain ⟨-, -, -, rfl, -⟩ := h
+        peel_bind h as ps1' with hrm
+        peel_bind h as ⟨ar4, st3, ps2'⟩ with hap
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, -, rfl, -⟩ := e
+        have hbars_eq : ps2'.bars = v11 := by
+          have h1 : ps2'.bars = ps1'.bars := by
+            unfold certcheck_mach.path_check.apply_src_projs at hap
+            obtain ⟨⟨_, _, _⟩, -, hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+            have e' := Result.ok_injective hap
+            simp only [Prod.mk.injEq] at e'; obtain ⟨-, -, rfl⟩ := e'; rfl
+          have h2 : ps1'.bars = v11 := by
+            obtain ⟨out, hout⟩ := BeamcProofs.CertCheck.EventBarrier.remap_src_projs_eq hrm
+            rw [hout]
+          exact h1.trans h2
+        rw [hbars_eq]
         exact fin hpush
     · ok_inj h
       exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)

@@ -57,14 +57,16 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
     {R' : Reads} {ret : BitVec 64} (hret : R'.reg cret.val = ret) {bar : certcheck_mach.path_check.Bar}
     (hbar : ps'.bars.val[psT.bars.val.length]? = some bar) :
     ∀ r, bar.results.val = [r] → ∀ q, RegHolds st2 q r.val → R'.reg q = ret := by
-  obtain ⟨vals, ar1, res, terms, hvals, l1, hfin, hb⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+  obtain ⟨vals, ar1, res, terms, arB, stB, psB, hvals, l1, hfin, hasp, hb⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   rw [hb] at hbar
   simp only [List.getElem?_append_right le_rfl, Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar
   subst hbar
-  have gF : Grow (ar1, st) (ar2, st2) := finishBarrier_grow gcG.2 hfin
+  have gF : Grow (ar1, st) (arB, stB) := finishBarrier_grow gcG.2 hfin
+  obtain ⟨pB2, oB2, ⟨_, _, _, hstB2⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
+  have gB2 : Grow (arB, stB) (ar2, st2) := ⟨pB2, oB2⟩
   have g1 : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
   have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) g1 fa2
-  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF fa2.2.2.1
+  have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (BeamcProofs.CertCheck.Walk.grow_trans gF gB2) fa2.2.2.1
   have ba1 : Below (ar1, st) :=
     ⟨ba.1, fun r x h => lt_of_lt_of_le (ba.2.1 r x h) l1.1.length_le,
       ba.2.2.imp id fun hf => lt_of_lt_of_le hf l1.1.length_le⟩
@@ -74,17 +76,23 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
     rcases hvals with h0 | ⟨e, he, hes, rfl⟩
     · rw [h0] at hin; cases hin
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     obtain ⟨_, _, crun⟩ := ct
     have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { step := 0#u32, choice := 0#u32 } tr := by
       unfold CurRun
       simpa [BeamcProofs.Ssa.deref_val] using crun
     have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) fa2.2.2.1
-    have resV := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h)
-      (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br trs al) rfl hpr no4)
-    exact ⟨⟨e, he, fun b hb hbs => barStep_once sf (WalkRun.iter hw hi) rfl c0 rfl b hb (hbs.trans hes), t, hin, rfl⟩,
+      (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩
+        (walkRun_grow R0 gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl))) fa2.2.2.1
+    have h0 : BeamcProofs.CertCheck.ResVal.ResVal ps0 ar4s := by
+      intro e he v hv
+      rw [hps0] at he
+      obtain ⟨k, hk⟩ := BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br trs al) rfl hpr no4 e he v hv
+      exact ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
+    have resV := BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h) h0
+    exact ⟨⟨e, he, fun b hb hbs => barStep_once sf (WalkRun.iter hw hi) rfl c0 (by rw [hps0]; rfl) b hb (hbs.trans hes), t, hin, rfl⟩,
       resV e he t hin⟩
   have new : ∀ r ∈ res.val, r.val < ar1.nodes.val.length ∧ ∀ q, ¬ RegHolds st q r.val := by
     intro r hr
@@ -97,7 +105,9 @@ theorem call_held (R0 : Reads) (gcG : GcGrows) {pi ci : Std.Usize} {ar0 : BeamcC
   obtain ⟨stp, ws, c, arA, stA, stN, v, st3, run⟩ :=
     BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1 hfin
       fun _ _ _ _ _ _ h => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R0 h ba.1
-  exact held_of_onlyRet R0 run (onlyR stp run.1) fa2.2.2.1 ba1 (gF.1.length_le.trans fa2.2.2.2.1) new hret
+  have faB := BeamcProofs.CertCheck.Walk.facts_back' (a := (arB, stB)) (b := (ar2, st2)) gB2 fa2
+  intro r hr q hq
+  exact held_of_onlyRet R0 run (onlyR stp run.1) faB.2.2.1 ba1 (gF.1.length_le.trans faB.2.2.2.1) new hret r hr q (by rwa [hstB2] at hq)
 
 section
 variable {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}

@@ -264,15 +264,16 @@ theorem tail_fresh (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : Std.Us
     · rw [h0] at hin; cases hin
     have before := bars_before R ht hy hs
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0', stM', env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨-, -, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     obtain ⟨_, _, crun⟩ := ct
     have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
         { step := 0#u32, choice := 0#u32 } tr := by
       unfold CurRun
       simpa [BeamcProofs.Ssa.deref_val] using crun
-    have once := BeamcProofs.CertCheck.BarStepOnce.barStep_once sf (WalkRun.iter hw hi) rfl cr0 rfl
+    have once := BeamcProofs.CertCheck.BarStepOnce.barStep_once sf (WalkRun.iter hw hi) rfl cr0 (by rw [hps0]; rfl)
     have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
-    obtain ⟨j, p, x, hp, hep, hx⟩ := paired_results_from hpr e (by rw [hbr] at he; exact he)
+    obtain ⟨j, p, x, hp, hep, hx⟩ := paired_results_from hpr e (by rw [hbr, hps0] at he; exact he)
     have hj : j < z.2.1.next_pair.val + 1 := by
       rw [← lenP]; exact (List.getElem?_eq_some_iff.mp hp).1
     by_cases hjz : j = z.2.1.next_pair.val

@@ -159,10 +159,13 @@ theorem cohAtP_start {P : WEnv → Prop} (hP : FrameStable P)
     BeamcProofs.CertCheck.WalkGc.cohAtP_collect_pin (ub := fun _ => false) hP hco (List.prefix_refl _)
       wf fu no sm (ep := 0) (startEnvP E cm ma) ag opq (startFv ps (pwAt ar pw) ρ)
       (fun i => E.live i ∧ ¬ Pend ps i) hfv ?hub ?hval ?regs sh.flags ?memEnv ?mem ?region
+      (fun x b off0 hx hbo hbc => by
+        rw [evN _ (memNode x hx).1]
+        exact hco.memSpCtx x b off0 hx hbo hbc)
       (le_of_eq sh.facts) ⟨ba, bm, rb⟩ ?live lb lt
-      (fun p hp' => ⟨sfv _ (sh.lits p hp') (pf.2 p hp'), fun _ _ _ _ => rfl⟩)
+      (fun p hp' => ⟨sfv _ (sh.lits p hp') (pf.2.1 p hp'), fun _ _ _ _ => rfl⟩)
       (fun p hp' T g no' sm' wf' y hy hv1 =>
-        ⟨ll p hp' T g no' sm' wf' y hy hv1, pf.2 p hp' T g no' sm' wf' y hy hv1⟩)
+        ⟨ll p hp' T g no' sm' wf' y hy hv1, pf.2.1 p hp' T g no' sm' wf' y hy hv1⟩)
       vw opf rfl rfl rfl hp ?pin, fun y hy => ?_⟩
   case hub =>
     intro i w hw hu

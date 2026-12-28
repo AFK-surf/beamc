@@ -219,12 +219,13 @@ theorem window_at (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Beam
     (hk : ∀ x ∈ (X.cert.contracts.val[ci.val]).mach_locs.val, SimpleMean x.2)
     (hfacts : ∀ (hi : ci.val < X.cert.cut.inv.val.length), (X.cert.cut.inv.val[ci.val]).facts.val = []) :
     y.2.1.stack_lo = X.abi.stack_lo ∧ y.2.1.stack_hi = X.abi.stack_hi := by
-  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, al, hsr, -, -, -, hsm, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, -, -, -, hsm, -, -, hasp, hw⟩ := ht
+  obtain ⟨-, -, ⟨_, _, _, hst2s⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨-, l0, h0⟩ := StartWords.startRun_words hc hk hfacts hsr
   have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
   obtain ⟨l1, h1⟩ := HomesWalk.walkRun_window R hw (.inl hy)
-  exact ⟨l1.trans (by rw [hmf]; exact l0), h1.trans (by rw [hmf]; exact h0)⟩
+  exact ⟨l1.trans (by rw [hst2s, hmf]; exact l0), h1.trans (by rw [hst2s, hmf]; exact h0)⟩
 
 set_option maxHeartbeats 1000000 in
 /-- **At an accepted path's edge the next cut's contract holds.** `σt` is the machine at the walk's last step, `σt'`

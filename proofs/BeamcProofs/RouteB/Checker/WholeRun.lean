@@ -111,14 +111,14 @@ theorem start_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   have F := S.facts g hg
   have G := S.fn g hg
   have Sh := S.shared g hg
-  refine inv0_start h.1 R0 CutStepGlue.gcGrows st.side st.words st.typed (fun pi ci ar0 w0 y psT lits hci _ hy => ?_)
+  refine inv0_start h.1 R0 CutStepGlue.gcGrows st.side st.words st.typed F.stat (fun pi ci ar0 w0 y psT lits hci _ hy => ?_)
     st.reads st.smSound
   have hs : ci.val < (P.X g).segs.val.length := by
     obtain ⟨-, -, hs, -⟩ := id hy
     exact hs
   obtain ⟨b, c0, hb, h0, ha, -⟩ := F.start ci hs
   have hy0 : y.2.2.1.step.val = 0 := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hw⟩ := hy
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, hw⟩ := hy
     obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
     rfl
   exact BeamcProofs.CertCheck.CutFrame.tgtPc_start h.2.1 h.1.2.2.2.1 h.1.2.2.2.2.1 (by rw [Sh.1]; exact G.ri)

@@ -126,9 +126,9 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   unfold TgtAt at ht
-  obtain ⟨_, hpx, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
-  obtain ⟨_, hpx', _, w1', ar3', st0', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur',
-    tend, mem, ar6, st4, heap, st5, heap0, st0n, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hloop, hmem, hh1,
+  obtain ⟨_, hpx, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨_, hpx', _, w1', ar3', st0', stM', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', ar5, st3, ps, cur',
+    tend, mem, ar6, st4, heap, st5, heap0, st0n, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hloop, hmem, hh1,
     -, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -138,6 +138,11 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
+  rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
+  rw [hasp] at hasp'
+  have easp := Result.ok_injective hasp'
+  simp only [Prod.mk.injEq] at easp
+  obtain ⟨rfl, rfl, rfl⟩ := easp
   obtain ⟨n, stp', e', -, hw2⟩ := path_loop1_walk hloop
   have rest := rtg_rest ((rtg_of_walkRun hw).tail (.iter hi)) (rtg_of_walkRun hw2) end_stuck
   rcases Relation.ReflTransGen.cases_head rest with h | ⟨d, h, -⟩
@@ -370,7 +375,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       rw [hr4] at hh
       rw [hheap]
       exact regHolds_unique srt.1 hh hold
-    obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv'
+    obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pre pv'
       (by rw [e4]; exact hep') vs ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩
       (by rw [e4]; exact al') (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old ctxE vle'
       memAt' hM src top rcd
@@ -457,6 +462,59 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       rw [eh0] at h1
       rw [ehp, ← hreg] at h2
       rw [stab hn a (le_trans low h1) h2, hMr']
+    spCtxApart := fun arX x b hx preX ⟨off0, hbo⟩ hbc x' hx1 hx2 => by
+      have hm : x ∈ st4.mem.val := by rw [← mp]; exact hx
+      have hboF : certcheck_mach.base_off arF x.1 = ok (b, off0) :=
+        BeamcProofs.CertCheck.Coh.base_off_prefix' preX hbo
+      have hbcF : arF.nodes.val[b.val]? = some .SpEntry ∨ arF.nodes.val[b.val]? = some .Ctx :=
+        hbc.imp (BeamcProofs.CertCheck.AddSound.prefix_getElem? preX)
+                (BeamcProofs.CertCheck.AddSound.prefix_getElem? preX)
+      have hscF : BeamcProofs.CertCheck.Coh.MemSpCtx Zn arF ρ' st4.mem.val :=
+        hc.memSpCtx.extend pre fF.1.1 (fun y hy => (bm y hy).1) old
+      obtain ⟨hadd, hsc⟩ := hscF x b off0 hm hboF hbcF
+      rw [eh0] at hx1
+      rw [ehp, ← hreg] at hx2
+      have hroom_b := room_le_of_heapRegFrom hH4
+      have hle_room : (ρ psS0.heap.val).toNat ≤ (ρ st4.heap0.val).toNat + st4.room.val.toNat := by
+        rcases (hH4.2.2 h0 rpos hn').2 psS0.heap hold' with heq | ⟨k0, hk0, k0_0, k0_1, -⟩
+        · rw [heq]; omega
+        · have val := BeamcProofs.CertCheck.MemLeaf.addrVal_of_pathVal (List.prefix_refl _) hc.pv
+          have hxw : ρ psS0.heap.val = ρ st4.heap0.val + k0.bv :=
+            BeamcProofs.CertCheck.MemReadSem.base_off_sound (ρ := fun u => ρ u.val) val hk0
+          rw [hxw, BitVec.toNat_add, BeamcProofs.CertCheck.HeapBump.i64_bv_toNat k0_0]
+          have := Nat.mod_le ((ρ st4.heap0.val).toNat + k0.val.toNat) (2 ^ 64)
+          omega
+      have hx'lt : x' < 2 ^ 64 := by have := (ρ psS0.heap.val).isLt; rw [hreg] at hx2; omega
+      have hdiff_nat : x' - (ρ st4.heap0.val).toNat + 8 ≤ st4.room.val.toNat := by
+        rw [hreg] at hx2; omega
+      have hdiff_i64 : x' - (ρ st4.heap0.val).toNat < 2 ^ 63 := by omega
+      let kk : I64 := ⟨BitVec.ofNat 64 (x' - (ρ st4.heap0.val).toNat)⟩
+      have hkk_val : kk.val = ↑(x' - (ρ st4.heap0.val).toNat) := by
+        show (BitVec.ofNat 64 (x' - (ρ st4.heap0.val).toNat)).toInt = _
+        rw [BitVec.toInt_eq_toNat_cond, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega),
+          if_pos (by omega)]
+      have hkk_nonneg : 0 ≤ kk.val := by rw [hkk_val]; omega
+      have hsat : core.num.I64.saturating_add kk (UScalar.hcast .I64 8#u8) <= st4.room := by
+        show (core.num.I64.saturating_add kk (UScalar.hcast .I64 8#u8)).val ≤ st4.room.val
+        rw [BeamcProofs.CertCheck.GcOpening.sat_val,
+          BeamcProofs.CertCheck.GcOpening.hcast_val _ (by simp), hkk_val]
+        simp; omega
+      have hhw : BeamcProofs.CertCheck.Region.HeapWord st4.heap0 kk 8#u8 st4 :=
+        ⟨rfl, rpos, by show (0#i64 : Std.I64).val ≤ kk.val; rw [hkk_val]; simp, hsat⟩
+      have hal := hc.region.alloc st4.heap0 kk 8#u8 (by decide) hhw
+      have haddr : (ρ st4.heap0.val + kk.bv).toNat = x' := by
+        rw [BitVec.toNat_add, BeamcProofs.CertCheck.HeapBump.i64_bv_toNat hkk_nonneg, hkk_val]
+        simp only [Int.toNat_natCast]
+        rw [Nat.add_sub_of_le hx1, Nat.mod_eq_of_lt hx'lt]
+      rw [haddr] at hal
+      have hsep : BeamcProofs.CertCheck.Region.Sep (ρ' x.1.val).toNat x.2.1.val x' 8 := by
+        rcases hsc with hs | hct
+        · exact Zn.stack_alloc _ _ _ _ hs hal.2
+        · exact Zn.ctx_alloc _ _ _ _ hct hal.2
+      have hbx : (BitVec.ofNat 64 x').toNat = x' := Nat.mod_eq_of_lt hx'lt
+      unfold BeamcProofs.CertCheck.MemReadSem.ByteApart
+      rcases hsep with ⟨h1, h2⟩ | ⟨h1, h2⟩ <;>
+      · constructor <;> (rw [BitVec.toNat_sub, hbx]; omega)
     ctx_apart := fun x w hca rel hr hrel hle' => by
       obtain ⟨hw8, ba, ka, hbo, hn_ctx, hctx_off⟩ :=
         BeamcProofs.RouteB.Checker.AllocAt.alloc_apart_ctx_sound hca

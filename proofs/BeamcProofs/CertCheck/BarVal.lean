@@ -159,8 +159,8 @@ theorem kept_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     BeamcProofs.CertCheck.InArenaWalk.Kept X.abi.heap_reg ar st := by
   have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, ev, false) psT lits := by
     unfold TgtAt at ht ⊢
-    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, hw⟩ := ht
-    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, .iter hw hi⟩
+    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, a, b, c, d, e, f, g, h, hw⟩ := ht
+    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, a, b, c, d, e, f, g, h, .iter hw hi⟩
   exact BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG hz (.inr nb) fa
 
 /-- **What the machine owes at the heap register** (`HeapTop`), of a state of the walk it is at. -/
@@ -260,7 +260,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       simp only [BeamcProofs.SsaSym.Ext.absArena, List.length_map, BeamcProofs.SsaSym.NONE]
       have := fF.2.1; omega
     obtain ⟨M, hM, -⟩ := hc.hm.mem
-    obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv' hep' vs
+    obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pre pv' hep' vs
       ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩ al'
       (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old ctxE (by rw [view']; exact vw) memAt' hM src top rc.of
     exact BeamcProofs.CertCheck.MovedWords.movedIsSound_of (mvi M (by rw [← ema]; exact hM)) fF.1.2.2.1 bd

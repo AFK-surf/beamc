@@ -365,7 +365,7 @@ theorem caller_root_moves : ∃ Zn,
     rfl rfl rfl rfl (by decide)
   refine ⟨Zn, before hz, ?_, by decide⟩
   refine cohAtP_applyGc_pin (wordStable_frame _ _ _).frame (wordStable_frame _ _ _).frame (rd m0) (rd m1) gc_run
-    (before hz) facts ?_ (inArena 1#u32 _) (prem Zn)
+    (before hz) facts ?_ (inArena 1#u32 _) (prem Zn) (by simp [st, alloc.vec.Vec.new])
   intro i w _ h
   exact noVal h
 

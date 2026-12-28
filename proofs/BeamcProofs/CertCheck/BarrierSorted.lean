@@ -118,6 +118,7 @@ theorem gcBoundary_sorted (R : Reads) {ar ar2 : Arena} {st st2 : MState}
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, -, rfl⟩ := e
     exact hs
+  obtain ⟨known, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, st1, ok1, carry⟩, h0, h⟩ :=
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
@@ -128,6 +129,7 @@ theorem gcBoundary_sorted (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨⟨ar3, v8⟩, h2, h⟩ := (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨stM, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
+  obtain ⟨stK, hckm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   have hs1 := loop0_sorted h0 hs
   obtain ⟨-, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
     BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
@@ -146,6 +148,7 @@ theorem gcBoundary_sorted (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨Z, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
   okc hf
   obtain ⟨Mv, Pa, rfl⟩ := BeamcProofs.CertCheck.ApplyGcMem.record_moved_eq hrm
+  obtain ⟨T', G', Z', rfl, -, -, -⟩ := BeamcProofs.CertCheck.ApplyGcSpec.carry_known_moved_spec hckm
   split at h
   · have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
@@ -219,10 +222,11 @@ theorem cohAtP_finishBarrier_c' {P P' : BeamcProofs.SsaSym.W.WEnv → Prop}
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s
-      step ar st results terms ar' st' P P') :
+      step ar st results terms ar' st' P P')
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
     BeamcProofs.CertCheck.Walk.CohAtP P' Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
   BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c hP hP' R R' h c fa nnv sia col
-    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes prem
+    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes prem hMv
 
 /-- **`cohAtP_finishBarrier_c'` keeping the pins of the pending results `Pend`** (BAR-RES-REPR):
 the collecting barrier's walk step with FINISH-BARRIER-SORTED discharged, for `CohAtP P`
@@ -242,14 +246,16 @@ theorem cohAtP_finishBarrier_c'_keepPend {P P' : BeamcProofs.SsaSym.W.WEnv → P
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (Pend : Nat → Prop) [DecidablePred Pend]
+    {mv : Nat → Option (BitVec 64)}
     (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s
-      step ar st results terms ar' st' P P')
+      step ar st results terms ar' st' P P' mv)
     (pok : BeamcProofs.CertCheck.FinishBarrierCollect.BarPendOK Pend R lits s step ar st results terms ar'
-      st') (ps : BeamcProofs.CertCheck.WalkGcStep.PendStable P' Pend) :
-    BeamcProofs.CertCheck.Walk.CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else none) lits
+      st') (ps : BeamcProofs.CertCheck.WalkGcStep.PendStable P' Pend)
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
+    BeamcProofs.CertCheck.Walk.CohAtP P' Zn' R' hv' cm ma vn (fun x => if Pend x then pin x else mv x) lits
       (ar', st') :=
   BeamcProofs.CertCheck.FinishBarrierCollect.cohAtP_finishBarrier_c_keepPend hP hP' R R' h c fa nnv sia col
-    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes Pend prem pok ps
+    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes Pend prem pok ps hMv
 
 /-- **The collecting barrier's walk step with FINISH-BARRIER-SORTED discharged**: the register
 table before the barrier is sorted (`CohAt`'s `Below`), so it is after `barrier_gc_step`. -/
@@ -266,10 +272,11 @@ theorem cohAt_finishBarrier_c' (R R' : Reads) {s : opt_verify.seg.Segment} {ar a
       ∃ k, ar.nodes.val[t.val]? = some (.Val k))
     {Zn' : BeamcProofs.CertCheck.Region.Zones} {hv' : BeamcProofs.Sim.HeapView}
     (prem : BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma pin vn lits s
-      step ar st results terms ar' st' (fun _ => True) (fun _ => True)) :
+      step ar st results terms ar' st' (fun _ => True) (fun _ => True))
+    (hMv : ∀ m ∈ st.moved.val, m.1.val ≤ st.epoch.val) :
     CohAt Zn' R' hv' cm ma vn (fun _ => none) lits (ar', st') :=
   BeamcProofs.CertCheck.FinishBarrierCollect.cohAt_finishBarrier_c R R' h c fa nnv sia col
-    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes prem
+    (fun _ _ _ _ _ _ hg => barrierGc_sorted R hg c.1.1) resNodes termsRes prem hMv
 
 /-- **BAR-RES-HELD with FINISH-BARRIER-SORTED discharged** (the register table before the barrier
 sorted). -/

@@ -66,13 +66,13 @@ theorem tgtRun_of_tgtAt {X : CutCtx World} {pi ci : Std.Usize}
       x0 ps0 i ys pss := by
   have h0 := ht 0 (Nat.zero_le _)
   unfold TgtAt at h0
-  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, -⟩ := h0
-  refine ⟨(ar4, stM, { step := 0#u32, choice := 0#u32 },
-    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), startP env rd (lits 0) bf br tr al,
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, -⟩ := h0
+  refine ⟨(ar4s, st2s, { step := 0#u32, choice := 0#u32 },
+    certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), ps0,
     ⟨rfl, fun j hj => ?_, hy⟩⟩
   have hj' := ht j hj
   unfold TgtAt at hj'
-  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hsr', hal', hpr', htr', hsm', hbf', hw⟩ := hj'
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', sp', ar4s', st2s', ps0', al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp', hw⟩ := hj'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
@@ -81,7 +81,12 @@ theorem tgtRun_of_tgtAt {X : CutCtx World} {pi ci : Std.Usize}
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
   rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
-  rw [hl] at hw
+  rw [hsp] at hsp'; obtain rfl := Result.ok_injective hsp'
+  rw [hl] at hasp'
+  rw [hasp] at hasp'
+  have easp := Result.ok_injective hasp'
+  simp only [Prod.mk.injEq] at easp
+  obtain ⟨rfl, rfl, rfl⟩ := easp
   exact hw
 
 /-- **`SLOT-MONO`** at the walk states `TgtAt` gives. -/

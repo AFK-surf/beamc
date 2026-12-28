@@ -100,7 +100,7 @@ theorem viewFacts_branch {f : BeamcCore.Opt.ssa.SsaFunction} {Zn : BeamcProofs.C
     {n : Nat} (pn : BeamcProofs.CertCheck.Walk.Pinned npin n ρ) (k : ViewFacts f Zn npin ar st E.view)
     (nt : NewTerms ar st st' E ρ) : ViewFacts f Zn (termPins npin st st' ρ) ar' st' E.view := by
   have h0 := h
-  obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape h0
+  obtain ⟨rfl, t, z, tm, est, -⟩ := BeamcProofs.CertCheck.Walk.branchFacts_shape h0
   refine ⟨k.1, fun b hb => ?_⟩
   by_cases old : b ∈ st.terms.val
   swap
@@ -192,6 +192,7 @@ theorem iter_branch_event {s : opt_verify.seg.Segment} {choices : Slice U32}
       change (if b1 = true then _ else _) = _ at h
       split at h
       · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         other_ev h
       · other_ev h
@@ -350,7 +351,7 @@ theorem cohAtP_branch_lit {P : WEnv → Prop} (hP : BeamcProofs.CertCheck.Walk.F
     · rw [List.mem_singleton] at hp; subst hp; exact h2
   exact ⟨ba, bm, ⟨rb.1, grown.below rb.2⟩, each lb hlt, E, ρ, φ,
     ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem, hc.hm.facts⟩, hc.noOvf, hc.small, hc.mem8,
-      facts E ρ φ hc true1 rl hp pn evn ecm ema opq cv lt ll vw⟩, opq, cv2, each lt true1, each ll rl, vw, ci, ecm, ema, evn, pn, hp⟩
+      facts E ρ φ hc true1 rl hp pn evn ecm ema opq cv lt ll vw, hc.memSpCtx⟩, opq, cv2, each lt true1, each ll rl, vw, ci, ecm, ema, evn, pn, hp⟩
 
 /-- **What `InvBody` knows of its own value map and pins** at `y`: the source side reads `vn` (`ValLinkV`, so a
 value node means its source value) and the pending results are pinned to the words their calls return. An
@@ -529,10 +530,11 @@ theorem invBody_branch {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : 
     obtain ⟨cv1, rc⟩ := BeamcProofs.CertCheck.LiveWalk.cov_subst (Reads.ofState σt.m)
       (L := fun i => ¬ Pend psT i) (fun _ => hco.1) hs hfr.1
     have rl := BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt ss.1.1.1
-    refine ⟨BeamcProofs.CertCheck.LiveWalk.cov_branchFacts hbf cv1 rl, fun p hp => ?_⟩
+    refine ⟨BeamcProofs.CertCheck.LiveWalk.cov_branchFacts hbf cv1 rl, fun p hp => ?_,
+      fun q hq => (hfr.2.2 q hq).mono (by rw [ea]; exact ss.1.1)⟩
     rw [hlv] at hp
     rcases List.mem_append.mp hp with hp | hp
-    · exact (hfr.2 p hp).mono (by rw [ea]; exact ss.1.1)
+    · exact (hfr.2.1 p hp).mono (by rw [ea]; exact ss.1.1)
     · rw [List.mem_singleton] at hp; subst hp; rw [ea]; exact rl
   have al' : BeamcProofs.CertCheck.Walk.AliveIn ar { psT with lits := l, lit_at := v } st.epoch := by
     rw [hep]

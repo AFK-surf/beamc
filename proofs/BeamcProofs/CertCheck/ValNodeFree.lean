@@ -65,6 +65,7 @@ theorem coh_of_value (L : Nat → Prop)
   small := h.small
   mem8 := h.mem8
   region := ⟨h.region.stack, h.region.ctx, h.region.alloc, h.region.term⟩
+  memSpCtx := h.memSpCtx
 
 /-- **Every coherent environment is coherent with every value node in the `I64` lane.** -/
 theorem coh_i64 (h : Coh Zn R ar st E ρ φ) : Coh Zn R ar st (relane E ρ) ρ φ :=

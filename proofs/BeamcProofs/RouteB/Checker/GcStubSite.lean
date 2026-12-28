@@ -759,7 +759,9 @@ theorem site_collect (H : GcAt X W ci pin ma σt σt' s choices y psT ps' ar ar2
       fa3.2.2.2.1 fa3.1 tl ra.1 ra.2 (fun a x h => zone a x (by rw [← w1]; exact h)) tagV sizeV)
     hm
     (BeamcProofs.CertCheck.CsrHomesOk.csrHomesHeld_applyGc (applyGc_at H.iter H.step.at_ H.kind).1 out srt)
-    (PE' := CutEnvV X (homeCsr Arch.x86 X.prog σt') pin ma _ (gcPin ps' npin)
+    (PE' := CutEnvV X (homeCsr Arch.x86 X.prog σt') pin ma _
+      (gcPinH ps' npin st2
+        (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m))
       (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')
     (by
       intro E ρ φ coh hP evn

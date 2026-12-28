@@ -361,7 +361,9 @@ def SiteAt (X : CutCtx World) (W : SegCalls) (ci : Usize) (eC : Nat → BitVec 6
         (MachEv.heapView X.arch X.prog σt) (MachEv.heapView X.arch X.prog σt') vn
         (alloc.vec.Vec.deref ro) saved ar1 st1 st3 csrW (sp != ssa_sym.sym.NONE)
         (CutEnvV X eC pin ma Zn npin y psT)
-        (CutEnvV X (homeCsr X.arch X.prog σt') pin ma Zn' (gcPin ps' npin)
+        (CutEnvV X (homeCsr X.arch X.prog σt') pin ma Zn'
+          (gcPinH ps' npin st2
+            (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m))
           (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')) ∧
       ((st1.heap_reg != ssa_sym.sym.NONE) = true → rm > 0#u32 →
         ∀ i6 st4, certcheck_mach.reg_get ar3 st3 st1.heap_reg = ok (i6, ar, st4) → HeapPrem Zn'

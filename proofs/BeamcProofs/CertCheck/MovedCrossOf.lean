@@ -90,7 +90,7 @@ theorem movedInv_close {X : CutCtx World} (lk : X.LinkOk) (lf : X.LitFacts) {ent
       (fun p hp => ll p hp arB ⟨List.prefix_refl _, id⟩ faB.2.2.1 faB.2.2.2.1 faB.1) lb es.toEnvSide
       (fun alv ha u hu => ⟨aliveLt alv ha u hu, hlv alv ha u hu⟩) hc.fv
   obtain ⟨M, hM, -⟩ := hc.hm.mem
-  obtain ⟨Ew, hEw, vw', -⟩ := epochAt_of hc srt bm rb fF pv' hep' vs
+  obtain ⟨Ew, hEw, vw', -⟩ := epochAt_of hc srt bm rb fF pre pv' hep' vs
     ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩ al'
     (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old ctxE (by rw [view']; exact vw) memAt' hM hnames.2.1 top rc
   have hM0 : ma y.2.1.epoch.val = some M := by rw [← ema, ← hep]; exact hM
@@ -291,7 +291,9 @@ theorem movedCross_gc (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : N
           (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt) (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt') vn
           (alloc.vec.Vec.deref ro) saved ar1 st1 st3 csrW (sp != ssa_sym.sym.NONE)
           (CutEnvV X entryCsr pin (ma pi ar0 w0) Zn npin y psT)
-          (CutEnvV X csr1 pin (ma pi ar0 w0) Zn' (gcPin ps' npin)
+          (CutEnvV X csr1 pin (ma pi ar0 w0) Zn'
+            (gcPinH ps' npin st2
+              (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m))
             (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true) ps')) ∧
         ((st1.heap_reg != ssa_sym.sym.NONE) = true → rm > 0#u32 →
           ∀ i6 st4, certcheck_mach.reg_get ar3 st3 st1.heap_reg = ok (i6, ar, st4) →
@@ -405,7 +407,7 @@ theorem movedCross_bifcmp (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr'
     subst hr
     rcases BeamcProofs.CertCheck.TagsWalk.iter_facts (Reads.ofState σt.m) _ _ stp hi hstp (fun _ _ e => by cases e) with
       ⟨-, k | ⟨_, _, _, _, ⟨_, _, _, _, hg⟩, -⟩⟩ | ⟨k, -⟩
-    · exact k
+    · exact k.1
     · rw [hk] at hg
       cases hg
     · exact k
@@ -512,7 +514,8 @@ theorem barrier_end {R : Reads} {lits : certcheck_word.Lits} {s : opt_verify.seg
               RegHolds st2 v[j].1.val v[j].2.val)) ∧
         ApplyGcSpec.Recorded stB v roots st2.moved st2.past := by
   obtain ⟨-, -, hst2, -, wi, ⟨v1, -, rfl⟩, hlen, hws, hl2, srtA, -⟩ := run
-  obtain ⟨ie, ve, hie, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
+  obtain ⟨Tnk, -, -, hne2⟩ := hst2
+  obtain ⟨ie, ve, hie, -, rfl⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne2
   obtain ⟨-, est3, -⟩ := wi
   obtain ⟨vv, T, G, Z, Mv, Pa, rfl, ⟨-, recd⟩, -, -, -, -, -, -, hreg, -⟩ := out
   have he := congrArg certcheck_mach.MState.epoch est3
@@ -577,7 +580,8 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
   have ss := BeamcProofs.CertCheck.CallMove.stop_sstep (Reads.ofState (seen X W ci σt y).m) hi
   have cs := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi fa nny coh
   -- the event's parts, and the collection's base
-  obtain ⟨vals, ar1, res, terms, bp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨vals, ar1, res, terms, arB0, stB0, psB0, bp, hasp⟩ := BeamcProofs.CertCheck.EventBarrier.barParts_of hte
+  obtain ⟨pB2, oB2, ⟨tsB2, tgB2, szB2, hstB2⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
   obtain ⟨_, _, nres, _, -, -, -, -, -, hl, -⟩ := bp.2.2.2.2
   have g01 := tgt_event_loop1_grow (st := st) hl
   obtain ⟨stp', ws, cc, arA, stA, stN, v0, st3, run⟩ := BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_spec1
@@ -592,10 +596,17 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
     exact hk1.2.2.2
   obtain ⟨arB, stB, out⟩ := BeamcProofs.CertCheck.FinishBarrierCollect.gcBoundary_some (lits := psT.lits)
     (Reads.ofState (seen X W ci σt y).m) hgb
-  obtain ⟨stepB, gBA, gA2, -⟩ := BeamcProofs.CertCheck.BarTgtWalk.barrier_base run out
+  obtain ⟨stepB, gBA, gA2, -⟩ := BeamcProofs.CertCheck.BarTgtWalk.barrier_base run out ⟨_, _, _, _, hk, hcol'⟩
   obtain ⟨hepE, v, regs, ⟨cl, hcl, epa⟩, nw, emv, names⟩ := barrier_end run out
-  have gB2 : arB.nodes.val <+: ar2.nodes.val := gBA.1.trans gA2.1
-  have oB2 : arB.overflow = true → ar2.overflow = true := fun h => gA2.2 (gBA.2 h)
+  have hst_ep : st2.epoch = stB0.epoch := by rw [hstB2]
+  have hst_mv : st2.moved = stB0.moved := by rw [hstB2]
+  have hst_pa : st2.past = stB0.past := by rw [hstB2]
+  have hst_rg : st2.regs = stB0.regs := by rw [hstB2]
+  rw [← hst_ep] at hepE
+  rw [← hst_pa] at epa
+  rw [← hst_mv] at emv
+  have gB2 : arB.nodes.val <+: ar2.nodes.val := gBA.1.trans (gA2.1.trans pB2)
+  have oB2 : arB.overflow = true → ar2.overflow = true := fun h => oB2 (gA2.2 (gBA.2 h))
   have faB : Facts arB := BeamcProofs.CertCheck.Walk.facts_back' (a := (arB, stB)) (b := (ar2, st2)) ⟨gB2, oB2⟩ fa2
   have fa1 : Facts ar1 := BeamcProofs.CertCheck.Walk.facts_back (a := (ar1, st)) (b := (arB, stB)) stepB faB
   have p12 : ar1.nodes.val <+: ar2.nodes.val := stepB.1.1.trans gB2
@@ -642,6 +653,8 @@ theorem movedCross_bar (gcG : GcGrows) {X : CutCtx World} {eC eC' csr1 : Nat →
     refine ⟨by rw [n1, hepE], stB.regs.val[j].1.val, ⟨stB.regs.val[j], List.getElem_mem hj, rfl, by rw [w1]⟩, ?_,
       (mr _ root).2⟩
     rw [← er, ← k1]
+    show ∃ e ∈ st2.regs.val, e.1.val = _ ∧ e.2.val = _
+    rw [hst_rg]
     refine hold fun w hw q hq e => ?_
     have h0 := unw w hw
     rw [hq, ← UScalar.eq_of_val_eq e, er, root] at h0

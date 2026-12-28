@@ -84,7 +84,7 @@ theorem run_stops (R0 : Reads) (gcG : GcGrows) (S : CallStat X) {π' : Nat → N
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R0 ht hpc hsg hi (.inr (.inr ⟨_, _, _, _, rfl⟩)) src
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
   have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
-  obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+  obtain ⟨_, _, _, _, _, _, _, -, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   rw [hbars, List.length_append, List.length_singleton]
   exact barrier_stop R0 gcG hr.2.1 ht hpc hsg hi hte src coh faR S.lk S.lf al
     (BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hsg hi hte).1

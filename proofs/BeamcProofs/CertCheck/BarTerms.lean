@@ -344,17 +344,37 @@ theorem tgtEvent_termRes {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
         peel_bind h
         peel_bind h
         peel_bind h
+        peel_bind h as ps1' with hrm
+        peel_bind h as ⟨ar4, st3, ps2'⟩ with hap
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, -, -, rfl, -⟩ := e
+        have heq : ps2'.term_res = ps1'.term_res := by
+          unfold certcheck_mach.path_check.apply_src_projs at hap
+          obtain ⟨⟨_, _, _⟩, -, hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+          have e' := Result.ok_injective hap
+          simp only [Prod.mk.injEq] at e'; obtain ⟨-, -, rfl⟩ := e'; rfl
+        rw [heq]
+        obtain ⟨out, hout⟩ := BeamcProofs.CertCheck.EventBarrier.remap_src_projs_eq hrm
+        rw [hout]
         exact ht
       · peel_bind h
         peel_bind h
         peel_bind h
         peel_bind h
+        peel_bind h as ps1' with hrm
+        peel_bind h as ⟨ar4, st3, ps2'⟩ with hap
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, -, -, rfl, -⟩ := e
+        have heq : ps2'.term_res = ps1'.term_res := by
+          unfold certcheck_mach.path_check.apply_src_projs at hap
+          obtain ⟨⟨_, _, _⟩, -, hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+          have e' := Result.ok_injective hap
+          simp only [Prod.mk.injEq] at e'; obtain ⟨-, -, rfl⟩ := e'; rfl
+        rw [heq]
+        obtain ⟨out, hout⟩ := BeamcProofs.CertCheck.EventBarrier.remap_src_projs_eq hrm
+        rw [hout]
         exact ht
     · ok_inj h
       exact absurd h.1.1 (by unfold certcheck.CC_SYNC opt_verify.VALID; decide)
@@ -408,10 +428,12 @@ theorem termRes_at {World : Type} (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrow
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     ∀ t ∈ psT.term_res.val, TermLeaf X.f y.1 t := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hw⟩ := ht
+  obtain ⟨-, -, -, ⟨ws, hps0⟩⟩ := apply_src_projs_fields hasp
   intro t ht
-  rw [walkRun_termRes hw] at ht
-  exact (termResults_typed htr t ht).mono (walkRun_grow R gcG (barGrows gcG) hw hy).1
+  rw [walkRun_termRes hw, hps0] at ht
+  obtain ⟨p4s, -, -, -⟩ := apply_src_projs_fields hasp
+  exact (termResults_typed htr t ht).mono (p4s.trans (walkRun_grow R gcG (barGrows gcG) hw hy).1)
 
 /-- **A barrier's term facts** (`finish_barrier`'s appended terms): each is a result, and a new `Fresh` node
 or the leaf of a `Term`-typed value. -/

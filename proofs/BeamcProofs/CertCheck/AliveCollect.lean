@@ -283,7 +283,7 @@ theorem carry_gcLive (hc : Coh Zn R ar1 st1 E ρ φ) (no1 : ar1.overflow = false
     (hn : ar1.nodes.val[e.2.2.val]? = some (.Val k)) (hl : E.live e.2.2.val) :
     GcLive R roots ar1 E ρ e.2.2.val := by
   refine ⟨(List.getElem?_eq_some_iff.mp hn).1, hl, fun _ => ?_⟩
-  rcases hcar with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, r, -, -, hcsr⟩
+  rcases hcar with ⟨-, hm8, -, ad, hm, ⟨-, hgood⟩, -⟩ | ⟨-, -, ⟨r, -, -, hcsr⟩, -⟩
   · have hg := hgood (slotTree ad _ hm).1 E ρ φ hc
     unfold GoodV at hg
     rw [(slotTree ad _ hm).2] at hg
@@ -543,17 +543,17 @@ theorem aliveVal_gc {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {a
 
 set_option maxHeartbeats 1000000 in
 /-- **The table an accepted collecting barrier pushes**, over the event's parts. -/
-theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MState}
+theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 arOut : Arena} {st st2 stOut : MState}
     {ps ps1 : certcheck_mach.path_check.P} {cur cur2 cur3 : certcheck_mach.Cursor} {step op imm args}
     (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Barrier step op imm args) =
-      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+      ok ((opt_verify.VALID, none), arOut, stOut, ps1, cur2))
     (hcol : certcheck_mach.barrier_collects op = ok true) {vals : alloc.vec.Vec U32} {ar1 : Arena}
     {res terms : alloc.vec.Vec U32} (bp : BarParts ar s st ps cur step vals ar1 res terms ar2 st2 cur3) :
     ∃ nw prev : alloc.vec.Vec U32, certcheck_mach.path_check.alive_at ps st.epoch = ok prev ∧
       certcheck_mach.path_check.boundary_alive ar2 st2 (alloc.vec.Vec.deref prev)
         (alloc.vec.Vec.deref res) = ok nw ∧
       ps1.alive.val = ps.alive.val ++ [(st2.epoch, nw)] := by
-  obtain ⟨-, -, -, -, i0, ss0, nres0, t0, hi0, hss0, hn0, h00, hv0, h10, -⟩ := bp
+  obtain ⟨-, -, -, hfb, i0, ss0, nres0, t0, hi0, hss0, hn0, h00, hv0, h10, hbt0⟩ := bp
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   peel_bind h as i with hi
@@ -579,14 +579,17 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MS
   have hpv : certcheck_mach.path_check.alive_at ps st.epoch = ok prev := by
     rw [← hprev]; exact (BeamcProofs.RouteB.Cut.Word.alive_at_congr rfl _).symm
   change (Std.bind _ _) = _ at h
-  peel_bind h as terms'
+  peel_bind h as terms' with hbt
+  obtain rfl := Result.ok_injective (hbt.symm.trans hbt0)
   change (Std.bind _ _) = _ at h
   peel_bind h as ⟨b, ar3, st1, cur1⟩ with hf
+  have ef := Result.ok_injective (hf.symm.trans hfb)
+  simp only [Prod.mk.injEq] at ef
+  obtain ⟨hb, rfl, rfl, rfl⟩ := ef
   change (ite _ _ _) = _ at h
   rw [ite_eq_iff] at h
-  rcases h with ⟨hb, h⟩ | ⟨-, h⟩
-  · subst hb
-    peel_bind h as L
+  rcases h with ⟨-, h⟩ | ⟨hne, -⟩
+  · peel_bind h as L
     peel_bind h as v13
     peel_bind h as b1 with hb1
     obtain rfl := Result.ok_injective (hb1.symm.trans hcol)
@@ -598,23 +601,33 @@ theorem barrier_table {s : opt_verify.seg.Segment} {ar ar2 : Arena} {st st2 : MS
       peel_bind h as now with hnow
       peel_bind h as v12 with h12
       peel_bind h as v16 with h16
+      peel_bind h as psB with hpsB
+      peel_bind h as ⟨ar4, st3, ps2⟩ with hap
       have e := Result.ok_injective h
       simp only [Prod.mk.injEq, true_and] at e
       obtain ⟨rfl, rfl, rfl, -⟩ := e
-      exact ⟨now, prev, hpv, hnow, push_val h12⟩
+      have hpsB_al : psB.alive = v12 := by
+        obtain ⟨ws, hws⟩ := EventBarrier.remap_src_projs_eq hpsB
+        rw [hws]
+      have hal_eq : ps2.alive = v12 := by
+        unfold certcheck_mach.path_check.apply_src_projs at hap
+        obtain ⟨⟨_, _, _⟩, -, hap⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hap
+        have e' := Result.ok_injective hap
+        simp only [Prod.mk.injEq] at e'
+        rw [← e'.2.2]; exact hpsB_al
+      exact ⟨now, prev, hpv, hnow, by
+        rw [hal_eq]; exact push_val h12⟩
     · exact absurd rfl hne
-  · have e := Result.ok_injective h
-    simp only [Prod.mk.injEq] at e
-    exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
+  · rename_i hne; exact absurd hb hne
 
 /-- **ALIVE-LIVE at a collecting barrier**: the new epoch's alive value nodes are in `BarLive`, the live
 set after it, at the boundary's base `(arB, stB)`. `resHeld` is BAR-RES-HELD
 (`BarrierSorted.results_has''`), `valsVal` BAR-TERMS-FRESH (`PendFreeStart.valsVal_at`); `old` and `ai` as in `aliveVal_gc`. -/
-theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar ar2 : Arena}
-    {st st2 : MState} {ps ps1 : certcheck_mach.path_check.P} {cur cur2 cur3 : certcheck_mach.Cursor}
+theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar ar2 arOut : Arena}
+    {st st2 stOut : MState} {ps ps1 : certcheck_mach.path_check.P} {cur cur2 cur3 : certcheck_mach.Cursor}
     {step op imm args}
     (h : certcheck_mach.path_check.tgt_event ar s st ps cur (.Barrier step op imm args) =
-      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+      ok ((opt_verify.VALID, none), arOut, stOut, ps1, cur2))
     (hcol : certcheck_mach.barrier_collects op = ok true) {vals : alloc.vec.Vec U32} {arR : Arena}
     {res terms : alloc.vec.Vec U32} (bp : BarParts ar s st ps cur step vals arR res terms ar2 st2 cur3)
     {stp : opt_verify.seg.SymStep} {ws : alloc.vec.Vec SegWrite} {c : alloc.vec.Vec (U32 × U8 × U32)}
@@ -635,8 +648,9 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
   obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, wlen, wall, -, -, -, mr⟩ := run
   obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, -, -, hcar0, g12, hlen, hreg, -⟩ := out
   have hcar := hcar0 rfl
-  obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hst2
-  obtain ⟨fg2, est3, -, -, hregs⟩ := wi
+  obtain ⟨Tnk, -, -, hne2⟩ := hst2
+  obtain ⟨ie, ve, -, -, est2⟩ := FinishBarrier.new_epoch_eq hne2
+  obtain ⟨fg2, est3, -, -, -, hregs⟩ := wi
   have noA : arA.overflow = false := by
     cases ho : arA.overflow
     · rfl

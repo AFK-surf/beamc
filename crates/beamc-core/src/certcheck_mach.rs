@@ -2084,6 +2084,7 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
     let epoch = st.epoch;
     let mut ok = true;
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
+    let known = known_terms(ar, st);
     let root_slots = mem_locs(roots);
     let mut i = 0;
     while i < root_slots.len() && ok {
@@ -2138,10 +2139,91 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
     }
     gc_filter_facts(ar, st, roots, &carry);
     record_moved(st, closed, roots, &old);
+    carry_known_moved(st, &known);
     if ok {
         Some(carry)
     } else {
         None
+    }
+}
+
+/// B2: a known-term word held in a register or slot before a collection, with its tag and size.
+fn known_terms(ar: &Arena, st: &MState) -> Vec<(u32, u64, i64)> {
+    let mut out: Vec<(u32, u64, i64)> = Vec::new();
+    let mut i = 0;
+    while i < st.regs.len() {
+        let w = st.regs[i].1;
+        record_known_word(ar, st, w, &mut out);
+        i += 1;
+    }
+    let mut j = 0;
+    while j < st.mem.len() {
+        let w = st.mem[j].2;
+        record_known_word(ar, st, w, &mut out);
+        j += 1;
+    }
+    out
+}
+
+fn known_contains(xs: &[(u32, u64, i64)], w: u32) -> bool {
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i].0 == w {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn record_known_word(ar: &Arena, st: &MState, w: u32, out: &mut Vec<(u32, u64, i64)>) {
+    if w != NONE
+        && matches!(ar.get(w), Node::Load(..) | Node::Fresh(_))
+        && is_known_term(ar, st, w)
+        && (contains(&st.terms, w) || (!has_tag(&st.tags, w) && !has_size(&st.sizes, w)))
+        && !known_contains(out, w)
+    {
+        out.push((w, fact_of(&st.tags, w), size_of_obj(&st.sizes, w)));
+    }
+}
+
+/// B2: carry known-term membership, tag, and size onto the post-GC fresh names of `st.epoch + 1`.
+fn carry_known_moved(st: &mut MState, known: &[(u32, u64, i64)]) {
+    let target_ep = st.epoch + 1;
+    let mut j = 0;
+    while j < st.moved.len() {
+        let (e, w, k) = st.moved[j];
+        if e == target_ep && !contains(&st.terms, k) {
+            let mut m = 0;
+            let mut matched = false;
+            while m < known.len() && !matched {
+                if known[m].0 == w {
+                    st.terms.push(k);
+                    if known[m].1 != u64::MAX {
+                        st.tags.push((k, known[m].1));
+                    }
+                    if known[m].2 > 1 {
+                        st.sizes.push((k, known[m].2));
+                    }
+                    matched = true;
+                }
+                m += 1;
+            }
+        }
+        j += 1;
+    }
+}
+
+/// B2: before a boundary that does not collect, record live known terms in `st.terms`.
+fn name_known(ar: &Arena, st: &mut MState) {
+    let known = known_terms(ar, st);
+    let mut i = 0;
+    while i < known.len() {
+        let w = known[i].0;
+        if !contains(&st.terms, w) {
+            st.terms.push(w);
+        }
+        i += 1;
     }
 }
 
@@ -2586,6 +2668,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                             // NONCOLLECT-FRAME-CARRY: the stack writes of the current frame
                             // survive a barrier whose row neither collects nor writes a slot.
                             let carry = noncollect_frame_carry(ar, st, *op, args);
+                            name_known(ar, st);
                             new_epoch(st);
                             st.mem_facts = carry.len();
                             st.mem = carry;
@@ -3241,6 +3324,13 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         // carried roots.
         // The callee may change the flags (both ABIs clobber them): unknown after the call, as
         // after a `Gc` step, whether or not the step lists a flags write.
+        let nc = match &stp.kind {
+            StepKind::Barrier { op, .. } => !barrier_collects(*op),
+            _ => false,
+        };
+        if nc {
+            name_known(ar, st);
+        }
         new_epoch(st);
         st.mem = barrier_mem(carry, &ws);
         st.flags = NONE;
@@ -5773,6 +5863,21 @@ mod path_check {
         /// `(node, word)`, sorted: the value nodes whose word in `epoch` the record gives. Empty
         /// on the path's own `P`; filled in the view of one epoch (`epoch_view`).
         seed: Vec<(u32, u32)>,
+        /// B1: source field reads (`TupleGet`/`ConsHead`/`ConsTail`) reached along a straight-line
+        /// segment with no intervening branch, failure edge, or throwing arithmetic.
+        src_projs: Vec<SrcProj>,
+        /// B1: `(src_val, word)` of projected fields carried across paired barriers.
+        src_proj_words: Vec<(u32, u32)>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct SrcProj {
+        at: u32,
+        obj: u32,
+        tag: u64,
+        size: i64,
+        dst: u32,
+        off: i64,
     }
 
     /// The leaves alive in epoch `ep` of this path (empty when the epoch is unknown: no leaf
@@ -6034,6 +6139,30 @@ mod path_check {
         let mut i = 0;
         while i < k.mach_locs.len() && ok {
             ok = mean_named(n, &k.mach_locs[i].1);
+            i += 1;
+        }
+        ok
+    }
+
+    fn loc_in_stack(abi: &Abi, loc: &MachLoc) -> bool {
+        match loc {
+            MachLoc::Slot(off) => {
+                let o = *off as i64;
+                if abi.stack_lo <= o {
+                    o.saturating_add(8) <= abi.stack_hi
+                } else {
+                    false
+                }
+            }
+            _ => true,
+        }
+    }
+
+    fn locs_in_stack(abi: &Abi, k: &ContractExt) -> bool {
+        let mut ok = true;
+        let mut i = 0;
+        while i < k.mach_locs.len() && ok {
+            ok = loc_in_stack(abi, &k.mach_locs[i].0);
             i += 1;
         }
         ok
@@ -6503,6 +6632,7 @@ mod path_check {
                 code = CC_STRUCTURE;
             } else if !locs_sorted(&cert.contracts[i])
                 || !locs_named(f, &cert.contracts[i])
+                || !locs_in_stack(abi, &cert.contracts[i])
                 || (c.cuts[i].1 == 0 && c.cuts[i].0 != 0 && !label0_ok(f, &cert.contracts[i]))
             {
                 code = CC_FORMAT;
@@ -6928,6 +7058,8 @@ mod path_check {
             moved: Vec::new(),
             past: Vec::new(),
             seed: Vec::new(),
+            src_projs: Vec::new(),
+            src_proj_words: Vec::new(),
         };
         ps.alive.push((0, alive0));
         ps.env.resize(f.val_types.len(), NONE);
@@ -6945,6 +7077,8 @@ mod path_check {
         if ci < c.cuts.len() {
             src_must_facts(ar, f, &mut st, c.cuts[ci].1 as usize);
         }
+        ps.src_projs = src_projs(f, pc, px);
+        apply_src_projs(ar, &mut st, &mut ps, NONE);
         // 1. The whole tgt walk: barriers get shared results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
         let mut end: Option<SegEnd> = None;
@@ -7366,6 +7500,278 @@ mod path_check {
         }
     }
 
+    fn alias_lookup(al: &[(u32, u32)], v: u32) -> u32 {
+        let mut i = 0;
+        while i < al.len() {
+            if al[i].0 == v {
+                return al[i].1;
+            }
+            i += 1;
+        }
+        v
+    }
+
+    fn tag_list_has(tags: &[(u32, u64)], w: u32) -> bool {
+        let mut i = 0;
+        while i < tags.len() {
+            if tags[i].0 == w {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    fn proj_word_lookup(ws: &[(u32, u32)], v: u32) -> u32 {
+        let mut i = 0;
+        while i < ws.len() {
+            if ws[i].0 == v {
+                return ws[i].1;
+            }
+            i += 1;
+        }
+        NONE
+    }
+
+    fn term_val_lookup(ar: &Arena, terms: &[u32], v: u32) -> u32 {
+        let mut i = 0;
+        while i < terms.len() {
+            let x = terms[i];
+            if matches!(ar.get(x), Node::Val(u) if u == v) {
+                return x;
+            }
+            i += 1;
+        }
+        NONE
+    }
+
+    fn row_closes_proj(ins: &SsaInstr) -> bool {
+        if crate::ssa::verify::instr_edge(ins).is_some() {
+            return true;
+        }
+        matches!(
+            ins,
+            SsaInstr::Add { .. }
+                | SsaInstr::Sub { .. }
+                | SsaInstr::Mul { .. }
+                | SsaInstr::IntDiv { .. }
+                | SsaInstr::IntRem { .. }
+                | SsaInstr::UnboxI64 { .. }
+        )
+    }
+
+    /// B1 (strict): source field reads (`TupleGet`/`ConsHead`/`ConsTail`) keyed by the target
+    /// barrier step where they are known to hold. Rows after a branch, failure edge, or throwing
+    /// arithmetic are deferred until the next paired barrier (`NONE - 1`, patched when seen).
+    fn edge_args(term: &SsaTerm, t: u32) -> Vec<ValId> {
+        match term {
+            SsaTerm::Jump { target, args } => {
+                if target.0 == t {
+                    args.clone()
+                } else {
+                    Vec::new()
+                }
+            }
+            SsaTerm::Branch { then_bb, then_args, else_bb, else_args, .. } => {
+                if then_bb.0 == else_bb.0 {
+                    Vec::new()
+                } else if then_bb.0 == t {
+                    then_args.clone()
+                } else if else_bb.0 == t {
+                    else_args.clone()
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn src_projs(
+        f: &SsaFunction,
+        pc: &crate::certfmt::PathCert,
+        px: &crate::certfmt::PathExt,
+    ) -> Vec<SrcProj> {
+        let mut out: Vec<SrcProj> = Vec::new();
+        let mut n: u32 = 0;
+        let mut bi = 0;
+        while bi < pc.f_blocks.len() {
+            let b = pc.f_blocks[bi] as usize;
+            if b < f.blocks.len() {
+                n = n.saturating_add(f.blocks[b].instrs.len() as u32 + 1);
+            }
+            bi += 1;
+        }
+        // Follow block-parameter aliases along consecutive blocks of the path.
+        let mut al: Vec<(u32, u32)> = Vec::new();
+        let mut wi = 0;
+        while wi + 1 < pc.f_blocks.len() {
+            let b = pc.f_blocks[wi] as usize;
+            let t = pc.f_blocks[wi + 1];
+            let mut seen = false;
+            let mut si = 0;
+            while si <= wi && !seen {
+                if pc.f_blocks[si] == t {
+                    seen = true;
+                }
+                si += 1;
+            }
+            if !seen && b < f.blocks.len() && (t as usize) < f.blocks.len() {
+                let args = edge_args(&f.blocks[b].term, t);
+                let ps = &f.blocks[t as usize].params;
+                let mut pi = 0;
+                while pi < ps.len() && pi < args.len() {
+                    let src = alias_lookup(&al, args[pi].0);
+                    al.push((ps[pi].0, src));
+                    pi += 1;
+                }
+            }
+            wi += 1;
+        }
+        let mut at = NONE;
+        let mut open = true;
+        let mut first: usize = 0;
+        let deferred = NONE - 1;
+        let mut ss: u32 = 0;
+        while ss < n {
+            let mut pi = 0;
+            while pi < px.pairs.len() {
+                if px.pairs[pi].1 == ss {
+                    at = px.pairs[pi].0;
+                    let mut xi = first;
+                    while xi < out.len() {
+                        if out[xi].at == deferred {
+                            out[xi].at = at;
+                        }
+                        xi += 1;
+                    }
+                    first = out.len();
+                    open = true;
+                }
+                pi += 1;
+            }
+            match src_row_at(f, pc, ss) {
+                None => {
+                    // Block terminator: only an unconditional Jump keeps open facts.
+                    let mut q = ss;
+                    let mut b = NONE;
+                    while q > 0 && b == NONE {
+                        q -= 1;
+                        match src_row_at(f, pc, q) {
+                            Some((x, _, _)) => b = x as u32,
+                            None => {
+                                q = 0;
+                            }
+                        }
+                    }
+                    if b == NONE || !matches!(f.blocks[b as usize].term, SsaTerm::Jump { .. }) {
+                        open = false;
+                    }
+                }
+                Some((b, k, left)) => {
+                    if left {
+                        open = false;
+                    } else {
+                        let slot_at = if open { at } else { deferred };
+                        let ins = &f.blocks[b].instrs[k];
+                        match ins {
+                            SsaInstr::TupleGet { dst, tuple, idx } => {
+                                out.push(SrcProj {
+                                    at: slot_at,
+                                    obj: alias_lookup(&al, tuple.0),
+                                    tag: crate::abi::TAG_PRIMARY_BOXED,
+                                    size: 2 + *idx as i64,
+                                    dst: dst.0,
+                                    off: 8 * *idx as i64 + 6,
+                                });
+                            }
+                            SsaInstr::ConsHead { dst, list } => {
+                                out.push(SrcProj {
+                                    at: slot_at,
+                                    obj: alias_lookup(&al, list.0),
+                                    tag: crate::abi::TAG_PRIMARY_LIST,
+                                    size: 0,
+                                    dst: dst.0,
+                                    off: -1,
+                                });
+                            }
+                            SsaInstr::ConsTail { dst, list } => {
+                                out.push(SrcProj {
+                                    at: slot_at,
+                                    obj: alias_lookup(&al, list.0),
+                                    tag: crate::abi::TAG_PRIMARY_LIST,
+                                    size: 0,
+                                    dst: dst.0,
+                                    off: 7,
+                                });
+                            }
+                            _ => {}
+                        }
+                        if row_closes_proj(ins) {
+                            open = false;
+                        }
+                    }
+                }
+            }
+            ss += 1;
+        }
+        out
+    }
+
+    fn apply_src_projs(ar: &mut Arena, st: &mut MState, ps: &mut P, at: u32) {
+        let count = ps.src_projs.len();
+        let mut i = 0;
+        while i < count {
+            let p = ps.src_projs[i];
+            if p.at == at {
+                let mut w = proj_word_lookup(&ps.src_proj_words, p.obj);
+                if w == NONE {
+                    w = term_val_lookup(ar, &st.terms, p.obj);
+                }
+                if w != NONE {
+                    if !contains(&st.terms, w) {
+                        st.terms.push(w);
+                    }
+                    if !tag_list_has(&st.tags, w) {
+                        st.tags.push((w, p.tag));
+                    }
+                    if p.size > 0 {
+                        st.sizes.push((w, p.size));
+                    }
+                    let k = ar.imm(p.off as u64);
+                    let a = ar.add(w, k, false);
+                    let l = ar.intern(Node::Load(a, st.epoch));
+                    ps.src_proj_words.push((p.dst, l));
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn remap_src_projs(st: &MState, ps: &mut P) {
+        let n = ps.gc_epochs.len();
+        let gc = if n > 0 { ps.gc_epochs[n - 1] == st.epoch } else { false };
+        if !gc {
+            return;
+        }
+        let mut out: Vec<(u32, u32)> = Vec::new();
+        let mut i = 0;
+        while i < ps.src_proj_words.len() {
+            let (v, w) = ps.src_proj_words[i];
+            let mut m = 0;
+            let mut found = false;
+            while m < st.moved.len() && !found {
+                if st.moved[m].0 == st.epoch && st.moved[m].1 == w {
+                    out.push((v, st.moved[m].2));
+                    found = true;
+                }
+                m += 1;
+            }
+            i += 1;
+        }
+        ps.src_proj_words = out;
+    }
+
     /// One tgt event: literals recorded, barriers given shared fresh results. Returns the code
     /// and the segment end when the walk ended.
     fn tgt_event(ar: &mut Arena, seg: &Segment, st: &mut MState, ps: &mut P, cur: &mut Cursor, ev: Ev) -> (u8, Option<SegEnd>) {
@@ -7427,6 +7833,8 @@ mod path_check {
                         ps.alive.push((st.epoch, now));
                     }
                     ps.bars.push(Bar { step, op, imm, args, results: res, epoch });
+                    remap_src_projs(st, ps);
+                    apply_src_projs(ar, st, ps, step);
                     (VALID, None)
                 } else {
                     (CC_SYNC, None)
@@ -9799,6 +10207,8 @@ mod path_check {
             moved: Vec::new(),
             past: Vec::new(),
             seed: seed.to_vec(),
+            src_projs: Vec::new(),
+            src_proj_words: Vec::new(),
         };
         q.alive.push((ep, alive_at(ps, ep)));
         if ep == ps.epoch {
@@ -10064,7 +10474,10 @@ mod path_check {
                 while k < n && ok {
                     let kk = ar.imm((o as u64).wrapping_add(8 * k as u64));
                     let wa = ar.add(h, kk, false);
-                    ok = disjoint(ar, a, w, wa, 8) || alloc_apart_ctx(ar, a, w);
+                    // B6: fresh heap allocations are disjoint from process stack and ProcessCtx.
+                    ok = disjoint(ar, a, w, wa, 8)
+                        || matches!(ar.get(b), Node::SpEntry)
+                        || alloc_apart_ctx(ar, a, w);
                     k += 1;
                 }
             }
@@ -10751,6 +11164,8 @@ mod path_check {
                 moved: Vec::new(),
                 past: Vec::new(),
                 seed: Vec::new(),
+                src_projs: Vec::new(),
+                src_proj_words: Vec::new(),
             };
             let mut x = px(Vec::new());
             x.word_premises = alloc::vec![
@@ -10823,6 +11238,8 @@ mod path_check {
                 moved: Vec::new(),
                 past: Vec::new(),
                 seed: Vec::new(),
+                src_projs: Vec::new(),
+                src_proj_words: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
@@ -11613,7 +12030,8 @@ mod path_check {
             assert!(resolve_end(&mut ar, &mut st, &SegEnd::Return { vals: alloc::vec![r1] }).is_some());
         }
 
-        /// MOVED-OK: two roots holding one word get two names, no fact names either, and a
+        /// MOVED-OK + B2: two roots holding one word get two names, the old word's facts are
+        /// dropped, each new name inherits the old word's known term/tag/size facts, and a
         /// register that is no root, or keeps its word, gets no entry.
         #[test]
         fn names_are_per_root_and_say_nothing() {
@@ -11635,7 +12053,15 @@ mod path_check {
             let k2 = reg_get(&mut ar, &mut st, 2);
             assert_eq!(st.moved, alloc::vec![(1, x, k1), (1, x, k2)]);
             assert!(k1 != k2 && k1 != x && k2 != x);
-            assert!(st.tags.is_empty() && st.terms.is_empty() && st.sizes.is_empty());
+            assert_eq!(st.terms, alloc::vec![k1, k2]);
+            assert_eq!(
+                st.tags,
+                alloc::vec![
+                    (k1, crate::abi::TAG_PRIMARY_BOXED),
+                    (k2, crate::abi::TAG_PRIMARY_BOXED),
+                ]
+            );
+            assert!(st.sizes.is_empty());
         }
 
         /// MOVED-OK: a term's name is its word in the epoch its collection opened, through
@@ -11819,7 +12245,82 @@ mod path_check {
                 moved: Vec::new(),
                 past: Vec::new(),
                 seed: Vec::new(),
+                src_projs: Vec::new(),
+                src_proj_words: Vec::new(),
             }
+        }
+
+        #[test]
+        fn b1_b2_b5_strict_proj_and_known_carry() {
+            // B1: throwing arithmetic closes open projections; field reads do not.
+            assert!(row_closes_proj(&SsaInstr::Add {
+                dst: ValId(1),
+                lhs: ValId(0),
+                rhs: ValId(0),
+                overflow: None,
+            }));
+            assert!(row_closes_proj(&SsaInstr::UnboxI64 {
+                dst: ValId(1),
+                src: ValId(0),
+                fail: BlockId(0),
+            }));
+            assert!(!row_closes_proj(&SsaInstr::TupleGet {
+                dst: ValId(1),
+                tuple: ValId(0),
+                idx: 0,
+            }));
+            assert!(!row_closes_proj(&SsaInstr::ConsHead { dst: ValId(1), list: ValId(0) }));
+
+            // B1: TupleGet before a throwing op stays at `NONE`; after it is deferred to `NONE - 1`.
+            let f = func(
+                alloc::vec![SsaBlock {
+                    id: BlockId(0),
+                    params: alloc::vec![ValId(0)],
+                    instrs: alloc::vec![
+                        SsaInstr::TupleGet { dst: ValId(1), tuple: ValId(0), idx: 0 },
+                        SsaInstr::Add { dst: ValId(2), lhs: ValId(0), rhs: ValId(0), overflow: None },
+                        SsaInstr::TupleGet { dst: ValId(3), tuple: ValId(0), idx: 1 },
+                    ],
+                    term: SsaTerm::Return(alloc::vec![ValId(0)]),
+                }],
+                alloc::vec![ValType::Term; 4],
+            );
+            let pc = crate::certfmt::PathCert {
+                g_blocks: alloc::vec![0],
+                g_arms: Vec::new(),
+                f_blocks: alloc::vec![0],
+                f_arms: alloc::vec![0],
+                end: crate::certfmt::PathEnd::Exit,
+            };
+            let ps = src_projs(&f, &pc, &px(Vec::new()));
+            assert_eq!(ps.len(), 2);
+            assert_eq!(ps[0].at, NONE);
+            assert_eq!(ps[0].dst, 1);
+            assert_eq!(ps[0].size, 2);
+            assert_eq!(ps[1].at, NONE - 1);
+            assert_eq!(ps[1].dst, 3);
+            assert_eq!(ps[1].size, 3);
+
+            // B2: carry_known_moved transfers term, tag, and size to fresh post-GC names.
+            let mut ar = Arena::new();
+            let old_w = ar.fresh();
+            let new_w = ar.fresh();
+            let mut st = MState::new();
+            st.epoch = 1;
+            st.moved.push((2, old_w, new_w));
+            let known = alloc::vec![(old_w, crate::abi::TAG_PRIMARY_BOXED, 3)];
+            carry_known_moved(&mut st, &known);
+            assert!(contains(&st.terms, new_w));
+            assert_eq!(fact_of(&st.tags, new_w), crate::abi::TAG_PRIMARY_BOXED);
+            assert_eq!(size_of_obj(&st.sizes, new_w), 3);
+
+            // B5: alloc_word refuses depth 65 (past the raised cap 64).
+            let mut p = start_p(Vec::new(), Vec::new());
+            p.heap = ar.fresh();
+            p.heap0 = ar.fresh();
+            p.room = 16;
+            let mut work = 0u64;
+            assert_eq!(alloc_word(&mut ar, &p, old_w, 65, &mut work), NONE);
         }
 
         /// `end_loc` asks both rules: a value already held as another node is `CC_END`

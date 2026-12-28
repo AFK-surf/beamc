@@ -278,7 +278,7 @@ in any `SumVal` extension of the final arena that has not overflowed (using `ctx
 `alloc_apart_ctx` accepted an 8-byte `RG_CTX` write). -/
 theorem loop1_loop0_apart {ρ : Nat → BitVec 64} {arC arC' : Arena} {h a : Std.U32} {o : Std.I64}
     {n : Std.Usize} {w : Std.U8} {k0 : Std.Usize} {okr : Bool}
-    (run : certcheck_mach.path_check.alloc_at_loop1_loop0 arC h o n true a w k0 = ok (arC', okr)) :
+    (run : certcheck_mach.path_check.alloc_at_loop1_loop0 arC h o n true a w b k0 = ok (arC', okr)) :
     arC.nodes.val <+: arC'.nodes.val ∧ (arC.overflow = true → arC'.overflow = true) ∧
       (okr = true → ∀ T, SumVal ρ T → arC'.nodes.val <+: T.nodes.val → arC'.overflow = false →
         (certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →

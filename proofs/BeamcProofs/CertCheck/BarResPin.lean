@@ -124,6 +124,7 @@ theorem gcBoundary_regsFrom (R : Reads) {ar ar2 : Arena} {st st2 : MState}
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl, rfl⟩ := e
     exact fun _ _ hr => .inl hr
+  obtain ⟨en, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨rs, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ar1, st1, ok1, carry⟩, h0, h⟩ :=
     (bind_eq_ok (α := Arena × MState × Bool × alloc.vec.Vec (U32 × U8 × U32)) _ _ _).mp h
@@ -134,6 +135,8 @@ theorem gcBoundary_regsFrom (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨⟨ar3, v8⟩, h2, h⟩ := (bind_eq_ok (α := Arena × alloc.vec.Vec (U32 × U32)) _ _ _).mp h
   obtain ⟨stM, hf, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
   obtain ⟨stF, hrm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
+  obtain ⟨stK, hckm, h⟩ := (bind_eq_ok (α := MState) _ _ _).mp h
+  obtain ⟨Tk, Gk, Zk, rfl, -, -, -⟩ := BeamcProofs.CertCheck.ApplyGcSpec.carry_known_moved_spec hckm
   have s0 := gcLoop0_sstep R h0
   obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ :=
     BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
@@ -144,7 +147,7 @@ theorem gcBoundary_regsFrom (R : Reads) {ar ar2 : Arena} {st st2 : MState}
   obtain ⟨Z, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
   okc hf
   obtain ⟨Mv, Pa, rfl⟩ := BeamcProofs.CertCheck.ApplyGcMem.record_moved_eq hrm
-  have e2 : ar2 = ar3 ∧ st2 = { st1 with regs := v8, terms := T, tags := G, sizes := Z, moved := Mv, past := Pa } := by
+  have e2 : ar2 = ar3 ∧ st2 = { st1 with regs := v8, terms := Tk, tags := Gk, sizes := Zk, moved := Mv, past := Pa } := by
     split at h <;>
     · have e := Result.ok_injective h
       simp only [Prod.mk.injEq] at e
@@ -290,7 +293,8 @@ theorem written_new (R : Reads) {s : opt_verify.seg.Segment} {ar1 ar' : Arena} {
     exact ⟨e, by rw [est'] at he; exact he, h1, h2⟩
   rcases hregs r y.val hr3 with ⟨hold, -⟩ | ⟨j, -, hjl, hw, ⟨-, hyv⟩ | ⟨-, hyv⟩⟩
   · exfalso
-    obtain ⟨ie, ve, -, -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
+    obtain ⟨Tnk, -, -, hne2⟩ := hst2
+    obtain ⟨ie, ve, -, -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hne2
     have holdA : RegHolds stA r y.val := by
       obtain ⟨e, he, h1, h2⟩ := hold
       exact ⟨e, by rw [est2] at he; exact he, h1, h2⟩

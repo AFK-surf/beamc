@@ -224,6 +224,7 @@ theorem bootAt_cut {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     (w := BeamcProofs.CertCheck.BootGlue.paramW X.entry X.arch.cArgs s0.m.regs)
     hk hfe hP (fun u j r hj hr => hw u j r hj hr)
     (fun _ _ _ _ hl => absurd (ea.inRegs _ (List.mem_of_getElem? hl)) (by rintro ⟨_, h⟩; cases h))
+    (fun _ _ _ _ hl => absurd (ea.inRegs _ (List.mem_of_getElem? hl)) (by rintro ⟨_, h⟩; cases h))
     (fun _ _ => rfl) ?_ hcb
     (constRegs_entry ea.unique _ _ _) hty ea.litTerms
     (BeamcProofs.CertCheck.StartCoh.start_raw hk ea.rawEntry)
@@ -257,7 +258,8 @@ def ArgLocsCut (X : CutCtx World) (mabi : BeamcProofs.Sim.MachEv.Abi) : Prop :=
   ∀ j, j < X.entry.length → ∃ l, X.abi.arg_locs.val[j]? = some l ∧
     (j < X.arch.cArgs.length → ∃ r : U32, l = .Reg r ∧ X.arch.cArgs[j]? = some r.val) ∧
     (X.arch.cArgs.length ≤ j → ∃ u : U32, l = .CtxWord u ∧
-      u.val = mabi.ctxOff (.xReg (j - X.arch.cArgs.length)))
+      u.val = mabi.ctxOff (.xReg (j - X.arch.cArgs.length)) ∧
+      ∃ k : Std.I64, k.bv = BitVec.ofNat 64 u.val ∧ certcheck_mach.ctx_real_offset k = ok true)
 
 /-- Today's register-only premises are the special case. -/
 theorem argLocsCut_of_entryAbi {X : CutCtx World} (mabi : BeamcProofs.Sim.MachEv.Abi)
@@ -313,7 +315,112 @@ theorem argLocsCut_of_cut_abi {X : CutCtx World} {target : BeamcCore.Opt.Target}
     cases X.abi.arg_locs.val[j] with
     | CtxWord u =>
       intro his
-      exact ⟨u, rfl, by rw [harch]; exact his⟩
+      refine ⟨u, rfl, by rw [harch]; exact his, ?_⟩
+      have hi : j - (CertCheck.CutArgLoc.regArgs target).length < 16 := by omega
+      have hu : u.val = 104 + 8 * (j - (CertCheck.CutArgLoc.regArgs target).length) := his
+      have hm : j - (CertCheck.CutArgLoc.regArgs target).length < 16 := hi
+      have hreal : ∀ k : Std.I64, 104 ≤ k.val → k.val < 232 → (k.val - 104) % 8 = 0 →
+          certcheck_mach.ctx_real_offset k = Aeneas.Std.Result.ok true := by
+        intro k hlo hhi hmod
+        have hlen_eq : ∀ (named : Array Std.I32 9#usize),
+            Slice.len (Array.to_slice named) = 9#usize := fun named => by
+          apply UScalar.eq_of_val_eq
+          have : named.val.length = 9 := by simpa using named.property
+          simp [Slice.len, Array.to_slice, this]
+        have hloop : ∀ (n : Nat) (named : Array Std.I32 9#usize) (found : Bool) (i : Usize),
+            9 - i.val = n → i.val ≤ 9 →
+            ∃ b : Bool, certcheck_mach.ctx_real_offset_loop k named found i = Aeneas.Std.Result.ok b := by
+          intro n
+          induction n with
+          | zero =>
+            intro named found i hn9 hi9
+            refine ⟨found, ?_⟩
+            unfold certcheck_mach.ctx_real_offset_loop
+            rw [loop.eq_1]
+            unfold certcheck_mach.ctx_real_offset_loop.body
+            have hnl : ¬ (i < Slice.len (Array.to_slice named)) := by
+              rw [hlen_eq named]
+              intro h; exact absurd h (by change ¬ (i.val < 9); omega)
+            simp only [lift, bind_ok, hnl, ↓reduceIte]
+          | succ n ih =>
+            intro named found i hn9 hi9
+            unfold certcheck_mach.ctx_real_offset_loop
+            rw [loop.eq_1]
+            unfold certcheck_mach.ctx_real_offset_loop.body
+            have hlt : i < Slice.len (Array.to_slice named) := by
+              rw [hlen_eq named]
+              change i.val < 9; omega
+            simp only [lift, bind_ok, hlt, ↓reduceIte]
+            cases found
+            · have hi_lt : i.val < named.val.length := by
+                have : named.val.length = 9 := by simpa using named.property
+                omega
+              have hget : Array.index_usize named i = Aeneas.Std.Result.ok (named.val[i.val]'hi_lt) := by
+                unfold Array.index_usize
+                rw [show named[i]? = named.val[i.val]? from rfl, List.getElem?_eq_getElem hi_lt]
+              rw [hget, bind_ok]
+              obtain ⟨i4, hi4, hi4v⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+                (UScalar.add_spec (x := i) (y := 1#usize) (by scalar_tac))
+              rw [hi4, bind_ok]
+              have h1 : (1#usize : Usize).val = 1 := by decide
+              rw [h1] at hi4v
+              simp only [Bool.false_eq_true, ↓reduceIte, bind_ok]
+              have hih := ih named (decide (IScalar.cast .I64 (named.val[i.val]'hi_lt) = k)) i4 (by omega) (by omega)
+              simp only [certcheck_mach.ctx_real_offset_loop, certcheck_mach.ctx_real_offset_loop.body, lift, bind_ok] at hih
+              exact hih
+            · exact ⟨true, by simp only [↓reduceIte, bind_ok]⟩
+        unfold certcheck_mach.ctx_real_offset
+        obtain ⟨b, hb⟩ := hloop 9 _ false 0#usize (by decide) (by decide)
+        rw [hb, bind_ok]
+        have hx0 : (IScalar.cast .I64 abi.CTX_OFF_X_REGS : Std.I64).val = 104 := by
+          simp [abi.CTX_OFF_X_REGS]
+        simp only [lift, bind_ok]
+        cases b
+        · simp only [Bool.false_eq_true, ↓reduceIte]
+          have hge : k >= (IScalar.cast .I64 abi.CTX_OFF_X_REGS : Std.I64) := by
+            change k.val ≥ _; omega
+          simp only [hge, ↓reduceIte]
+          obtain ⟨diff, hdiff, hdv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+            (IScalar.sub_spec (x := k) (y := IScalar.cast .I64 abi.CTX_OFF_X_REGS) (by scalar_tac) (by scalar_tac))
+          rw [hdiff, bind_ok]
+          have hdv' : diff.val = k.val - 104 := by rw [hdv, hx0]
+          have h8 : (8#i64 : Std.I64).val = 8 := by decide
+          obtain ⟨r, hr, hrv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+            (IScalar.rem_spec diff (y := 8#i64) (by decide))
+          rw [hr, bind_ok]
+          have hrv' : r.val = 0 := by
+            rw [hrv, h8, Int.tmod_eq_emod_of_nonneg (by omega)]; omega
+          have hr0 : r = 0#i64 := IScalar.eq_of_val_eq hrv'
+          rw [if_pos hr0]
+          obtain ⟨q, hq, hqv⟩ := IScalar.div_spec (x := diff) (y := 8#i64) (by decide)
+            (fun hc => by rw [h8] at hc; exact absurd hc.2 (by decide))
+          rw [hq, bind_ok]
+          have hqv' : q.val = (k.val - 104) / 8 := by
+            rw [hqv, h8, Int.tdiv_eq_ediv_of_nonneg (by omega), hdv']
+          have hcnt : (UScalar.hcast .I64 abi.CTX_X_REG_COUNT : Std.I64).val = 16 := by
+            rw [UScalar.hcast_val_eq]; decide +kernel
+          have hqlt : q < (UScalar.hcast .I64 abi.CTX_X_REG_COUNT : Std.I64) := by
+            change q.val < _; omega
+          simp [hqlt]
+        · rfl
+      set m := j - (CertCheck.CutArgLoc.regArgs target).length
+      interval_cases m <;> first
+        | exact ⟨104#i64, by rw [hu]; rfl, hreal 104#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨112#i64, by rw [hu]; rfl, hreal 112#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨120#i64, by rw [hu]; rfl, hreal 120#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨128#i64, by rw [hu]; rfl, hreal 128#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨136#i64, by rw [hu]; rfl, hreal 136#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨144#i64, by rw [hu]; rfl, hreal 144#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨152#i64, by rw [hu]; rfl, hreal 152#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨160#i64, by rw [hu]; rfl, hreal 160#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨168#i64, by rw [hu]; rfl, hreal 168#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨176#i64, by rw [hu]; rfl, hreal 176#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨184#i64, by rw [hu]; rfl, hreal 184#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨192#i64, by rw [hu]; rfl, hreal 192#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨200#i64, by rw [hu]; rfl, hreal 200#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨208#i64, by rw [hu]; rfl, hreal 208#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨216#i64, by rw [hu]; rfl, hreal 216#i64 (by decide) (by decide) (by decide)⟩
+        | exact ⟨224#i64, by rw [hu]; rfl, hreal 224#i64 (by decide) (by decide) (by decide)⟩
     | _ => intro his; exact his.elim
 
 /-! ## Step 2: `bootAt_cut` with `ctx`-word arguments (BOOT-ARGS-CTXWORDS) -/
@@ -452,17 +559,28 @@ theorem entry_contract {X : CutCtx World} {mabi : BeamcProofs.Sim.MachEv.Abi}
     rw [show w u.val = _ from paramWc_at ea.nodup hj]
     by_cases hlt : j < X.arch.cArgs.length
     · obtain ⟨r', hr', -⟩ := hreg hlt; cases hr'
-    · obtain ⟨u', hu', hoff⟩ := hctx (Nat.le_of_not_lt hlt)
+    · obtain ⟨u', hu', hoff, -⟩ := hctx (Nat.le_of_not_lt hlt)
       cases hu'
       rw [if_neg hlt]
       show s0.m.mem.read64 (s0.proc.ctxAddr + BitVec.ofNat 64 off.val) =
         BeamcProofs.Sim.MachEv.ctxWord mabi s0 (.xReg (j - X.arch.cArgs.length))
       unfold BeamcProofs.Sim.MachEv.ctxWord
       rw [hoff]
+  have hctxR : ∀ (u : U32) (j : Nat) (off : U32), X.entry[j]? = some u →
+      X.abi.arg_locs.val[j]? = some (.CtxWord off) →
+      ∃ k : Std.I64, k.bv = BitVec.ofNat 64 off.val ∧ certcheck_mach.ctx_real_offset k = ok true := by
+    intro u j off hj ho
+    have hjl : j < X.entry.length := (List.getElem?_eq_some_iff.mp hj).1
+    obtain ⟨l, hl, hreg, hctx⟩ := ea.locs j hjl
+    rw [ho] at hl; cases hl
+    by_cases hlt : j < X.arch.cArgs.length
+    · obtain ⟨r', hr', -⟩ := hreg hlt; cases hr'
+    · obtain ⟨u', hu', -, hk⟩ := hctx (Nat.le_of_not_lt hlt)
+      cases hu'; exact hk
   refine BeamcProofs.CertCheck.BootContract.boot_contract he hcb
     ⟨hm, by rw [hpc]; simp [blockPc], hf, by rw [ht, hcp]⟩ safe (viewLe_refl _) rfl ?_
   refine BeamcProofs.CertCheck.BootContract.boot_run (ps := X.entry) (pin := pin) (w := w)
-    hk hfe (by rw [hregs]; exact hP) hw hwc (fun _ _ => rfl) ?_ hcb (constRegs_entry ea.unique _ _ _)
+    hk hfe (by rw [hregs]; exact hP) hw hwc hctxR (fun _ _ => rfl) ?_ hcb (constRegs_entry ea.unique _ _ _)
     (by rw [hregs]; exact hty) ea.litTerms
     (BeamcProofs.CertCheck.StartCoh.start_raw hk ea.rawEntry)
   intro ar0 work work1 ar1 st env rd lits hsr _

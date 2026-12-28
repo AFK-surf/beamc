@@ -141,7 +141,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
     simp only [certcheck_mach.Ev.Barrier.injEq] at e
     obtain ⟨rfl, rfl, rfl, rfl⟩ := e
     refine ⟨P.sia, P.nnv, P.nnv2, P.tgt, ?_⟩
-    intro Zn vn npin fz coh al pp src
+    intro Zn vn npin fz mv coh al pp src
     have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
     have fa : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
     have coh' := stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) hi fa P.nnv coh
@@ -158,7 +158,7 @@ theorem eventPrem_call (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : Call
       (valUniq_next hA ct hlt ht hpc hsg hi hte) coh'.1 (pendFree_stop R0 hi coh.1 pf) P.op.pf src coh fa S.lk S.lf
       al P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat
       (fz := fz) (pp.keep pre fun _ _ => rfl)
-      run stop back P.one S.raised S.small
+      run stop back (mv := mv) P.one S.raised S.small
     rw [hH, hR] at key
     rw [pwE]
     exact key
@@ -271,7 +271,7 @@ theorem call_move (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} (S : CallStat 
       hte fa2).1
     have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) hte
     have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
-    obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+    obtain ⟨_, _, _, _, _, _, _, -, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
     rw [hbars, List.length_append, List.length_singleton]
     exact barrier_stop R0 gcG hr.2.1 ht hpc hsg hi hte src coh faR S.lk S.lf al
       P.nnv (BeamcProofs.CertCheck.BootShape.termLane) S.stat

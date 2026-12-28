@@ -95,9 +95,10 @@ def CallEnd (X : CutCtx World) (A : WArena) (hv' : HeapView) (R' : Reads) (st2 :
 /-- **A held result's pin after the barrier is a register's word.** -/
 theorem barPin_held {ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState} {npin fz : Nat → Option (BitVec 64)}
+    {mv : Nat → Option (BitVec 64)}
     {R' : Reads} {r : Std.U32} (pf' : PendFree ps' lits (ar2, st2)) (fa : Facts ar2) (resV : ResVal ps' ar2)
     (held : ∃ q, RegHolds st2 q r.val) :
-    ∃ q, RegHolds st2 q r.val ∧ barPin ps' npin fz st2 R' r.val = some (R'.reg q) := by
+    ∃ q, RegHolds st2 q r.val ∧ barPin ps' npin fz st2 R' mv r.val = some (R'.reg q) := by
   have np : ¬ Pend ps' r.val := by
     intro hp
     obtain ⟨e, he, -, u, hu, hur⟩ := id hp
@@ -109,11 +110,12 @@ theorem barPin_held {ps' : certcheck_mach.path_check.P} {lits : certcheck_word.L
 /-- It represents what the call's register does (`LeftWord`). -/
 theorem leftWord_of_row {ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {st2 : certcheck_mach.MState} {npin fz : Nat → Option (BitVec 64)}
+    {mv : Nat → Option (BitVec 64)}
     {R' : Reads} {hv' : HeapView} {r : Std.U32} {v : FullVal} (pf' : PendFree ps' lits (ar2, st2)) (fa : Facts ar2)
     (resV : ResVal ps' ar2) (held : ∃ q, RegHolds st2 q r.val)
     (row : ∀ q, RegHolds st2 q r.val → LaneRepr hv' .Term (R'.reg q) v) :
-    LeftWord hv' (barPin ps' npin fz st2 R') r v := by
-  obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := R') pf' fa resV held
+    LeftWord hv' (barPin ps' npin fz st2 R' mv) r v := by
+  obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (mv := mv) (R' := R') pf' fa resV held
   exact ⟨_, hpin, row q hq⟩
 
 set_option maxHeartbeats 1000000 in
@@ -158,33 +160,40 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (stop : AtBarrier X.f X.base σ1)
     (back : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
       CallEnd X (wArena ar2) (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ')
+    {mv : Nat → Option (BitVec 64)}
     (one : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r, bar.results.val = [r] →
       ∃ q, RegHolds st2 q r.val)
     -- a path on which the row raised, at a call that returned
     (off : RaisedOff X) (small : X.f.blocks.val.length < 2 ^ 32) :
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0) st2.epoch.val
-        (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))) ∨
-      SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1))) := by
+        (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv)) ∨
+      SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)) mv) := by
   have no2 : ar2.overflow = false := fa2.2.2.1
-  obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+  obtain ⟨_, _, _, _, _, _, _, -, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   obtain ⟨bar0, hbar0⟩ : ∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar := by
     rw [hbars]; exact ⟨_, List.getElem?_concat_length⟩
   have B := back bar0 hbar0
   have resV : ResVal ps' ar2 := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al, -, -, hpr, -, hsm, -, -, hasp, hw⟩ := ht
+    obtain ⟨p4s, o4s, -, ⟨ws0, hps0⟩⟩ := apply_src_projs_fields hasp
     have w2 := (hw.iter hi).event hte
     have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-      (walkRun_grow R0 gcG (barGrows gcG) w2 (.inl rfl)) no2
-    exact BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG w2 (.inl rfl)
-      (BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4)
+      (BeamcProofs.CertCheck.LiveWalk.grows_trans ⟨p4s, o4s⟩
+        (walkRun_grow R0 gcG (barGrows gcG) w2 (.inl rfl))) no2
+    have h0 : ResVal ps0 ar4s := by
+      intro e he v hv
+      rw [hps0] at he
+      obtain ⟨k, hk⟩ := BeamcProofs.CertCheck.PendFreeStart.resVal_start (ps := startP env rd lits bf br tr al) rfl hpr no4 e he v hv
+      exact ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? p4s hk⟩
+    exact BeamcProofs.CertCheck.ResVal.resVal_run R0 gcG w2 (.inl rfl) h0
   rcases B with B | B
   swap
   · -- the call raised
     refine srcPart_barrier_raised R0 gcG hA ht hpc hsg hi hte src coh fa lk lf al nnv termL stat small run stop
       B.row fun bar r hbar hr => ?_
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
-    obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
+    obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (mv := mv) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
       (one _ hbar r hr)
     rw [hpin, B.word r hr q hq]
   refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte no2 src coh fa lk lf al nnv termL stat
@@ -197,7 +206,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     obtain ⟨h4, hp, h3⟩ := B.tail b' sb h2.hsb hbif (by rw [at2.pc, hk])
     refine ⟨h4, hp, h3.imp fun v h5 bar r hbar hr => ?_⟩
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
-    exact leftWord_of_row pf' fa2 resV
+    exact leftWord_of_row (mv := mv) pf' fa2 resV
       (one _ hbar r hr) (h5 r hr)
   · -- a row
     intro Es b' sb z σ2 tr2 run2 _ at2 hsb _ ins key hins hkey hna
@@ -233,7 +242,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     obtain ⟨rfl, -⟩ := sil_det run run2 stop (at2.atRow h2.hsb hins hkey hna)
     refine off hA ht hpc hsg hi hte _ (fun bar r hbar hr => ?_) arS0 psS0 wS0 hs hpx x' b' sb bu fr z h1 h2 hrais hn
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
-    obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
+    obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (mv := mv) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
       (one _ hbar r hr)
     exact ⟨_, hpin, B.term b' _ sb _ h2.hsb hcb at2.pc (.inr ⟨d, m, fn, xs, _, rfl⟩) r hr q hq⟩
 

@@ -55,11 +55,11 @@ theorem SrcStart.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt
     {psS0 psS0' : certcheck_mach.path_check.P} {wS0 wS0' : Std.U64}
     (h : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (h' : SrcStart X pi ci ar0 w0 arS0' psS0' wS0') :
     arS0' = arS0 ∧ psS0' = psS0 ∧ wS0' = wS0 := by
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htr, hsm, hbf, hloop, hmem, hh1,
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, sp, ar4s, st2s, ps0, ar5, st3, ps, cur,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htr, hsm, hbf, hsp, hasp, hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := h
-  obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5', st3', ps', cur',
-    tend', mem', ar6', st4', heap', st5', heap0', st0', st6', room', al', hsr', hal', hpr', htr', hsm', hbf',
+  obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', sp', ar4s', st2s', ps0', ar5', st3', ps', cur',
+    tend', mem', ar6', st4', heap', st5', heap0', st0', st6', room', al', hsr', hal', hpr', htr', hsm', hbf', hsp', hasp',
     hloop', hmem', hh1', hst0', hh2', hrm', rfl, rfl⟩ := h'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
@@ -69,6 +69,10 @@ theorem SrcStart.det {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt
   obtain rfl := Result.ok_injective (htr.symm.trans htr')
   obtain rfl := Result.ok_injective (hsm.symm.trans hsm')
   obtain rfl := Result.ok_injective (hbf.symm.trans hbf')
+  obtain rfl := Result.ok_injective (hsp.symm.trans hsp')
+  have e1b := Result.ok_injective (hasp.symm.trans hasp')
+  simp only [Prod.mk.injEq] at e1b
+  obtain ⟨rfl, rfl, rfl⟩ := e1b
   have e2 := Result.ok_injective (hloop.symm.trans hloop')
   simp only [Prod.mk.injEq, true_and] at e2
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := e2
@@ -151,10 +155,13 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync'.symm
   pb h as tr' with htr'
   pb h as stM' with hsm'
-  pb h as ⟨ar5', work2, pc1, st3', code1, ps', cur', tend'⟩ with hloop'
+  pb h as sp' with hsp'
+  pb h as ⟨ar4s, st2s, ps0⟩ with hasp
+  obtain ⟨⟨ar5', work2, pc1, st3', code1, ps', cur', tend'⟩, hloop', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   have hpc1 := BeamcProofs.CertCheck.PathRank.path_loop1_pc hloop'
   simp only at hpc1
   subst hpc1
+  change (ite _ _ _) = _ at h
   isplit h
   · ok_inj h; rename_i hne; simp [h.1] at hne
   rename_i hcode1
@@ -176,9 +183,9 @@ theorem src_walk_of_path {X : CutCtx World} {pi ci : Std.Usize}
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3', vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
       ⟨alive0, ar1a, hal0, vraw, hvraw, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
   refine ⟨hpcl, hpxl, ar7, _, work2, fo, ar8, ps1, work3,
-    ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', ar5', st3', ps', cur', tend',
+    ⟨hpcl, hpxl, hsegl, work1, ar40, _, stM', v13, v15, l1, ar4', br', v12, tr', sp', ar4s, st2s, ps0, ar5', st3', ps', cur', tend',
       v16, ar7, stH, hpv, stH2, hp0, st0, stH3, rm, al', hstart,
-      ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩, hpr', htr', hsm', hv12, hloop', hv16, hh1, hst0, hh2, hh3,
+      ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal'⟩, hpr', htr', hsm', hv12, hsp', hasp, hloop', hv16, hh1, hst0, hh2, hh3,
       rfl, rfl⟩, hsrc, ?_, ?_, ?_⟩
   · intro e he
     subst he

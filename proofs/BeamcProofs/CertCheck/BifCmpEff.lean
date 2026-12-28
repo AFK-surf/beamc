@@ -554,6 +554,7 @@ theorem bifcmp_inv_ops {s : opt_verify.seg.Segment} {choices : Slice U32} {ar ar
   subst hb1
   obtain ⟨carry, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st3, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨st4, -, h⟩ := (bind_eq_ok _ _ _).mp h
   have e := Result.ok_injective h
   simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
   obtain ⟨rfl, -, -, -, hrun⟩ := e

@@ -174,10 +174,78 @@ theorem iter_silent_moved (R : Reads) {s : opt_verify.seg.Segment} {choices : Sl
     rw [e]
   · rcases BeamcProofs.CertCheck.TagsWalk.iter_facts R s choices stp hi hs (fun hf => by cases hf) with
       ⟨-, k | ⟨_, _, _, _, -, hg⟩⟩ | ⟨k, -⟩
-    · exact k.1
+    · exact k.1.1
     · have h1 : st'.epoch.val = st.epoch.val + 1 := BeamcProofs.CertCheck.WalkEpoch.applyGc_epoch R hg
       exact absurd (h1.symm.trans he) (Nat.succ_ne_self st.epoch.val)
     · exact k.1
+
+/-- **A silent iteration keeps the tag and size facts** (`FactsKept` on `Join` via `applyWrites_facts`,
+on `Gc` contradicted by `hep`, on `Branch`/`Barrier` via `iter_run_kind`). -/
+private theorem iter_silent_factsKept (R : Reads) {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
+    {y y' : BeamcProofs.RouteB.Checker.Walk.WState} (hi : Iter s choices y y') (hr' : y'.2.2.2.2 = true)
+    (hep : y'.2.1.epoch.val = y.2.1.epoch.val) :
+    BeamcProofs.CertCheck.FactDefs.FactsKept y.2.1 y'.2.1 := by
+  have hr := iter_running hi
+  obtain ⟨ar, st, cur, ev, run⟩ := y
+  obtain ⟨ar', st', cur', ev', run'⟩ := y'
+  simp only at hr hr' hep
+  subst hr hr'
+  unfold Iter at hi
+  rcases hs : s.steps.val[cur.step.val]? with _ | stp
+  · have e : st' = st := (iter_nostep hi hs).2
+    rw [e]; exact .of_eq ⟨rfl, rfl⟩
+  have rk := BeamcProofs.CertCheck.CovIter.iter_run_kind s choices stp hi hs
+  unfold certcheck_mach.next_event_loop.body at hi
+  simp only [↓reduceIte, lift, bind_ok] at hi
+  split at hi
+  · (have e := Result.ok_injective hi; simp at e)
+  split at hi
+  · (have e := Result.ok_injective hi; simp at e)
+  obtain ⟨stp', hidx, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
+  obtain ⟨hlt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+  have hcv : (UScalar.cast .Usize cur.step).val = cur.step.val :=
+    UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have e2 : s.steps.val[(UScalar.cast .Usize cur.step).val]? = some stp := by rw [hcv]; exact hs
+  have est : s.steps.val[(UScalar.cast .Usize cur.step).val] = stp := by
+    rw [List.getElem?_eq_getElem hlt] at e2; exact Option.some.inj e2
+  rw [est] at hi
+  rcases rk with hk | hk | hk <;> rw [hk] at hi <;> dsimp only at hi
+  · split at hi
+    · split at hi
+      · (have e := Result.ok_injective hi; simp at e)
+      obtain ⟨_, -, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
+      split at hi
+      · (have e := Result.ok_injective hi; simp at e)
+      obtain ⟨i8, -, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
+      obtain ⟨_, -, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
+      obtain ⟨⟨p, ar1, st1⟩, -, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
+      change (if p = ssa_sym.sym.NONE then _ else _) = _ at hi
+      split at hi
+      · (have e := Result.ok_injective hi; simp at e)
+      by_cases h81 : i8 = 1#u32
+      · simp only [h81, ↓reduceIte] at hi
+        (have e := Result.ok_injective hi; simp at e)
+      · simp only [h81, ↓reduceIte] at hi
+        obtain ⟨⟨b, ar2, st2⟩, -, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
+        change (if b = true then _ else _) = _ at hi
+        split at hi <;> (have e := Result.ok_injective hi; simp at e)
+    · obtain ⟨⟨b, ar1, st1⟩, hw, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
+      change (if b = true then _ else _) = _ at hi
+      split at hi
+      · have e := Result.ok_injective hi
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+        obtain ⟨-, rfl, -, -, -⟩ := e
+        exact .of_eq (BeamcProofs.CertCheck.TagsWalk.applyWrites_facts R hw).1
+      · (have e := Result.ok_injective hi; simp at e)
+  all_goals
+    obtain ⟨⟨b, ar1, st1⟩, hw, hi⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hi
+    change (if b = true then _ else _) = _ at hi
+    split at hi
+    · have e := Result.ok_injective hi
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨-, rfl, -, -, -⟩ := e
+      exact .of_eq (BeamcProofs.CertCheck.TagsWalk.applyWrites_facts R hw).1
+    · (have e := Result.ok_injective hi; simp at e)
 
 /-- **A silent iteration keeps the state's terms**: it is one accepted `apply_writes`, which keeps every region
 field (`applyWrites_regionSame`). -/
@@ -445,11 +513,11 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
   have hlt0 : i < tr.length := by omega
   have hpre0 : ∀ j < i, choiceAt tr j = π j := fun j hj => hpre j (by omega)
   have hT' := id ht'
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htrs, hsm, hbf, hw⟩ := ht'
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hw⟩ := ht'
   rcases WalkRun.succ_inv rfl hw with ⟨y, hwy, hi⟩ | ⟨y, ar, st1, cur, ev, ps, hwy, hi, ar2, st2, cur2, hte, rfl⟩
   · -- silent
     have ht : TgtAt X pi ci ar0 w0 i y psT' lits :=
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htrs, hsm, hbf, hwy⟩
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hwy⟩
     have hi' : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y y' := hi
     have hy : y.2.2.2.2 = true := iter_running hi
     -- the step grows the arena (V2's `applyGc_grow` for a collection)
@@ -485,14 +553,14 @@ theorem inv_step {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64} {pi
       · exact opens pi ci ar0 w0 tr path y psT' lits y' psT' lits ht hT' hy hrun' e
     exact invBody_silent (List.getElem?_eq_getElem hsg) hrun' g.1
       (iter_silent_terms (Reads.ofState σt.m) hi hrun' (fun _ => ba) fa'.2.2.1)
-      (BeamcProofs.CertCheck.TagsWalk.iter_factsKept (Reads.ofState σt.m) hi
-        (fun hf => by rw [hrun'] at hf; cases hf) (fun hf => by rw [hrun'] at hf; cases hf)) hep
-      (congrArg (·.val) (iter_silent_moved (Reads.ofState σt.m) hi hrun' hep)) hb
+      (iter_silent_factsKept (Reads.ofState σt.m) hi hrun' hep) hep
+      (congrArg (·.val) (iter_silent_moved (Reads.ofState σt.m) hi hrun' hep))
+      hb
       h0
       (fun Zn h hr2 hbw => pfI pi ci ar0 w0 i hpc hsg y psT' lits y' hacc ht hi' σt σt' W Zn _ _ h hr2 hbw) sm
   · -- an event restart
     have ht : TgtAt X pi ci ar0 w0 i y ps lits :=
-      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, htrs, hsm, hbf, hwy⟩
+      ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, sp, ar4s, st2s, ps0, al, hsr, hal, hpr, htrs, hsm, hbf, hsp, hasp, hwy⟩
     have hi' : Iter X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
         (ar, st1, cur, ev, false) := hi
     have hy : y.2.2.2.2 = true := iter_running hi
