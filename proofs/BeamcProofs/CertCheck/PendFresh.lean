@@ -2961,23 +2961,15 @@ theorem iter_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x 
       | .Barrier _ _ args _ => ∀ u ∈ args.val, u.val ≠ x
       | .Gc _ roots _ _ => ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x
       | _ => True)
-    (hend : match stp.exit with
-      | none => True
-      | some e => match e with
-        | .Edge _ args => ∀ u ∈ args.val, u.val ≠ x
-        | .Return vals => ∀ u ∈ vals.val, u.val ≠ x
-        | .TailCall callee _ args =>
-            (match callee with | .Ind q => q.val ≠ x | _ => True) ∧ ∀ u ∈ args.val, u.val ≠ x
-        | .Raise cl rs => cl.val ≠ x ∧ rs.val ≠ x
-        | .Unreachable => True) :
+    (hend : ∀ (e : opt_verify.seg.SegEnd), certcheck_mach.end_of s cur.step = ok (some e) →
+      match e with
+      | .Edge _ args => ∀ u ∈ args.val, u.val ≠ x
+      | .Return vals => ∀ u ∈ vals.val, u.val ≠ x
+      | .TailCall callee _ args =>
+          (match callee with | .Ind q => q.val ≠ x | _ => True) ∧ ∀ u ∈ args.val, u.val ≠ x
+      | .Raise cl rs => cl.val ≠ x ∧ rs.val ≠ x
+      | .Unreachable => True) :
     NoKid x ar' ∧ ¬ StateNodeF st' x := by
-  have noBad_cm : ∀ {c : U8}, c ≠ opt_verify.VALID →
-      ok (ControlFlow.cont (ar', st', cur', certcheck_mach.Ev.Bad c, false)) =
-        ok (ControlFlow.cont (ar', st', cur', ev', run')) → False := by
-    intro c hc he
-    have e := Result.ok_injective he
-    simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
-    exact hc (nobad e.2.2.2.2.symm c e.2.2.2.1.symm)
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -3150,7 +3142,7 @@ theorem iter_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x 
     have hsub := subst_noKid R hfr hnn nk nst hkind hs
     obtain ⟨rfl, -⟩ := BeamcProofs.CertCheck.LiveWalk.branchFacts_tags hb
     obtain ⟨nk1, nst1, hc1⟩ := hsub.2 ho'
-    have ⟨-, nk2, nst2⟩ := branchFacts_noKid nk1 nst1 hc1 hb
+    obtain ⟨-, nk2, nst2⟩ := branchFacts_noKid nk1 nst1 hc1 hb
     exact ⟨nk2, nst2⟩
   case h_6 hk =>
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -3180,10 +3172,7 @@ theorem iter_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x 
     have e := Result.ok_injective h
     simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, -, -, -⟩ := e
-    have hre := resolveEnd_noKid R hfr hnn nk nst (by
-      cases he : stp.exit with
-      | none => simp [he] at ho_ex
-      | some e0 => rw [he] at hend; exact hend) hr
+    have hre := resolveEnd_noKid R hfr hnn nk nst (hend _ ho_ex) hr
     exact hre.2 ho'
 
 /-- `NoKid x` and `¬ StateNodeF st x` are preserved along an entire `WalkRun` whose final arena
@@ -3220,15 +3209,14 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
       (∀ op imm args (roots : alloc.vec.Vec opt_verify.seg.Loc),
         stp.kind = .Barrier op imm args roots →
         ∀ (a : U32) wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x) ∧
-      (match stp.exit with
-        | none => True
-        | some e => match e with
-          | .Edge _ args => ∀ u ∈ args.val, u.val ≠ x
-          | .Return vals => ∀ u ∈ vals.val, u.val ≠ x
-          | .TailCall callee _ args =>
-              (match callee with | .Ind q => q.val ≠ x | _ => True) ∧ ∀ u ∈ args.val, u.val ≠ x
-          | .Raise cl rs => cl.val ≠ x ∧ rs.val ≠ x
-          | .Unreachable => True))
+      (∀ (j' : U32) (e : opt_verify.seg.SegEnd), certcheck_mach.end_of s j' = ok (some e) →
+        match e with
+        | .Edge _ args => ∀ u ∈ args.val, u.val ≠ x
+        | .Return vals => ∀ u ∈ vals.val, u.val ≠ x
+        | .TailCall callee _ args =>
+            (match callee with | .Ind q => q.val ≠ x | _ => True) ∧ ∀ u ∈ args.val, u.val ≠ x
+        | .Raise cl rs => cl.val ≠ x ∧ rs.val ≠ x
+        | .Unreachable => True))
     (hbr : ∀ m ar st cur step op imm args psz ar2 st2 ps1 cur2,
       BeamcProofs.CertCheck.CutWalk.WalkRun s choices x0 ps0 m
         (ar, st, cur, .Barrier step op imm args, false) psz →
@@ -3240,7 +3228,7 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
   | refl => exact ⟨nk0, nst0⟩
   | @iter m y0 z psz hw hi ih =>
     have hrun0 : y0.2.2.2.2 = true := BeamcProofs.RouteB.Checker.Walk.iter_running hi
-    have hgz : BeamcProofs.CertCheck.CutWalk.Grow (y0.1, y0.2.1) (z.1, z.2.1) := by
+    have hgz : BeamcProofs.CertCheck.Walk.Grow (y0.1, y0.2.1) (z.1, z.2.1) := by
       rcases y0 with ⟨ar, st, cur, ev, run⟩
       rcases z with ⟨ar', st', cur', ev', run'⟩
       simp only at hrun0
@@ -3249,7 +3237,7 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
       rcases hs : s.steps.val[cur.step.val]? with _ | stp
       · obtain ⟨rfl, rfl⟩ := BeamcProofs.CertCheck.CutWalk.iter_nostep hi hs
         exact ⟨List.prefix_refl _, id⟩
-      · exact BeamcProofs.CertCheck.CutWalk.iter_grows_v R s choices stp hi hs
+      · exact BeamcProofs.CertCheck.Walk.iter_grows_v R s choices stp hi hs
           (fun hf k hk => by
             rcases hy with hy | hy
             · simp only at hy; rw [hy] at hf; cases hf
@@ -3257,7 +3245,7 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
           (fun roots kept room en arF stF hg => gcG.1 _ _ _ _ roots kept room en hg)
     have ho0 : y0.1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hgz ho
     obtain ⟨nky, nsty⟩ := ih (.inl hrun0) ho0
-    have g0 : BeamcProofs.CertCheck.CutWalk.Grow (x0.1, x0.2.1) (y0.1, y0.2.1) :=
+    have g0 : BeamcProofs.CertCheck.Walk.Grow (x0.1, x0.2.1) (y0.1, y0.2.1) :=
       BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hw (.inl hrun0)
     have hfr_y : y0.1.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? g0.1 hfr0
     rcases y0 with ⟨ar, st, cur, ev, run⟩
@@ -3279,7 +3267,7 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
         exact ⟨nky, nsty⟩
       · obtain ⟨hfails, hws, hkind, -, hend⟩ := hseg cur.step.val stp hs
         exact iter_noKid R gcG s choices stp hi hs hfr_y hnn ho (hba m _ psz hw rfl ho0) nky nsty
-          (hcsr m _ psz hw (.inl rfl)) (fun _ k hk => hbad' k hk) hfails hws hkind hend
+          (hcsr m _ psz hw (.inl rfl)) (fun _ k hk => hbad' k hk) hfails hws hkind (hend cur.step)
   | @event m ar st cur ev psz ar2 st2 ps1 cur2 hw ht ih =>
     have hb : ∀ k, ev = .Bad k → k = opt_verify.VALID := by
       intro k hk; subst hk
@@ -3287,12 +3275,12 @@ theorem walkRun_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) 
       simp only at ht
       have e := Result.ok_injective ht
       simp only [Prod.mk.injEq] at e
-      exact congrArg Prod.fst e.1 |>.symm
-    have hge : BeamcProofs.CertCheck.CutWalk.Grow (ar, st) (ar2, st2) :=
+      exact e.1.1
+    have hge : BeamcProofs.CertCheck.Walk.Grow (ar, st) (ar2, st2) :=
       BeamcProofs.CertCheck.CutWalk.tgt_event_grow (BeamcProofs.CertCheck.CutWalk.barGrows gcG) ht
     have ho0 : ar.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hge ho
     obtain ⟨nky, nsty⟩ := ih (.inr hb) ho0
-    have g0 : BeamcProofs.CertCheck.CutWalk.Grow (x0.1, x0.2.1) (ar, st) :=
+    have g0 : BeamcProofs.CertCheck.Walk.Grow (x0.1, x0.2.1) (ar, st) :=
       BeamcProofs.CertCheck.CutWalk.walkRun_grow R gcG (BeamcProofs.CertCheck.CutWalk.barGrows gcG) hw (.inr hb)
     have hfr_y : ar.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? g0.1 hfr0
     exact tgtEvent_noKid R gcG hfr_y hnn ho (hsrt m _ psz hw ho0) nky nsty
