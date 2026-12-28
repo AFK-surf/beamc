@@ -417,7 +417,7 @@ theorem src_term_edge_readableSub {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     · obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
       obtain ⟨-, c2, arJ, hjc, hc2, -⟩ := BeamcProofs.SsaSym.Ext.branch_join_step_join hbj
       obtain ⟨t0, ar1', psL, saved, -, -, hl0, -, -, -, hl1⟩ := BeamcProofs.SsaSym.Ext.join_cond_some hjc hc2
-      have sh := BeamcProofs.SsaSym.Ext.join_loop0_shape hl0
+      have sh := BeamcProofs.SsaSym.Ext.join_loop0_shape hl0 (BeamcProofs.SsaSym.Ext.L0Shape.start ps2)
       have js := (BeamcProofs.SsaSym.Ext.join_loop1_shape sh hl1).1
       exact fun v hv => by
         have h1 := js.1 v hv
