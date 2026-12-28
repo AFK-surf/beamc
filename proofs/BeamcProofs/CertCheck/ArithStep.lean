@@ -99,8 +99,14 @@ theorem next_common {P : State World → Prop} {runtime : Runtime World} {code :
 
 /-! ## The row -/
 
+/-- All paired barriers of term arithmetic: `B_ADD`, `B_SUB`, `B_MUL`. -/
+def IsAnyArith (op : Std.U32) : Prop := IsArith op ∨ op = mach_verify.segprod.B_MUL
+
+instance (op : Std.U32) : Decidable (IsAnyArith op) := by unfold IsAnyArith; infer_instance
+
 /-- The operation of an arithmetic barrier. -/
-def arithOp (op : Std.U32) : I64Op := if op = mach_verify.segprod.B_ADD then .add else .sub
+def arithOp (op : Std.U32) : I64Op :=
+  if op = mach_verify.segprod.B_ADD then .add else if op = mach_verify.segprod.B_SUB then .sub else .mul
 
 /-- The row of a term operation with no overflow exit. -/
 def arithIns (op : I64Op) (d l r : BeamcCore.Opt.ssa.ValId) : BeamcCore.Opt.ssa.SsaInstr :=
@@ -129,6 +135,18 @@ theorem key_notArith : ¬ IsArith certcheck_mach.path_check.B_CALL_DIRECT ∧
     IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
   decide
 
+/-- The barriers of the calls and of the other primitives are not any arithmetic barrier (incl. `B_MUL`). -/
+theorem key_notAnyArith : ¬ IsAnyArith certcheck_mach.path_check.B_CALL_DIRECT ∧
+    ¬ IsAnyArith certcheck_mach.path_check.B_CALL_BIF ∧ ¬ IsAnyArith certcheck_mach.path_check.B_CALL_APPLY ∧
+    ¬ IsAnyArith certcheck_mach.path_check.B_SEND ∧ ¬ IsAnyArith certcheck_mach.path_check.B_CALL_FUN ∧
+    ¬ IsAnyArith certcheck_mach.path_check.B_PRIM ∧ ¬ IsAnyArith certcheck_mach.path_check.B_MAKE_FUN ∧
+    ¬ IsAnyArith certcheck_mach.path_check.B_TAIL_APPLY := by
+  unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
+    certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_CALL_FUN
+    certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_MAKE_FUN certcheck_mach.path_check.B_TAIL_APPLY
+    IsAnyArith IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB mach_verify.segprod.B_MUL
+  decide
+
 theorem two_vals_val {a b : BeamcCore.Opt.ssa.ValId} {v : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (h : certcheck_mach.path_check.two_vals a b = ok v) : v.val = [a, b] := by
   unfold certcheck_mach.path_check.two_vals at h
@@ -138,12 +156,14 @@ theorem two_vals_val {a b : BeamcCore.Opt.ssa.ValId} {v : alloc.vec.Vec BeamcCor
   simp [e2, e1]
 
 set_option maxHeartbeats 1000000 in
-/-- **A row with an arithmetic barrier's key is an `Add` or a `Sub`** of the key's operands. -/
-theorem key_arithRow {ins : BeamcCore.Opt.ssa.SsaInstr}
+/-- **A row with an arithmetic barrier's key is an `Add`, `Sub`, or `Mul`** of the key's operands. -/
+theorem key_arithRow_any {ins : BeamcCore.Opt.ssa.SsaInstr}
     {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
-    (h : certcheck_mach.path_check.barrier_key ins = ok (some key)) (ia : IsArith key.1) :
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key)) (ia : IsAnyArith key.1) :
     ∃ d l r o, key.2.2.val = [l, r] ∧
-      ((ins = .Add d l r o ∧ arithOp key.1 = .add) ∨ (ins = .Sub d l r o ∧ arithOp key.1 = .sub)) := by
+      ((ins = .Add d l r o ∧ arithOp key.1 = .add) ∨
+        (ins = .Sub d l r o ∧ arithOp key.1 = .sub) ∨
+        (ins = .Mul d l r o ∧ arithOp key.1 = .mul)) := by
   unfold certcheck_mach.path_check.barrier_key at h
   cases ins
   case Add d l r o =>
@@ -156,8 +176,14 @@ theorem key_arithRow {ins : BeamcCore.Opt.ssa.SsaInstr}
     obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Option.some.inj (Result.ok_injective h)
     subst e
-    exact ⟨d, l, r, o, two_vals_val hv, .inr ⟨rfl, by
-      unfold arithOp certcheck_mach.path_check.B_SUB mach_verify.segprod.B_ADD; rfl⟩⟩
+    exact ⟨d, l, r, o, two_vals_val hv, .inr (.inl ⟨rfl, by
+      unfold arithOp certcheck_mach.path_check.B_SUB mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; rfl⟩)⟩
+  case Mul d l r o =>
+    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    exact ⟨d, l, r, o, two_vals_val hv, .inr (.inr ⟨rfl, by
+      unfold arithOp certcheck_mach.path_check.B_MUL mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB; rfl⟩)⟩
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
@@ -173,18 +199,68 @@ theorem key_arithRow {ins : BeamcCore.Opt.ssa.SsaInstr}
       obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
       have e := Option.some.inj (Result.ok_injective h)
       subst e
-      exact absurd ia key_notArith.2.2.2.2.2.1
+      exact absurd ia key_notAnyArith.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
     subst e
     first
-      | exact absurd ia key_notArith.1
-      | exact absurd ia key_notArith.2.1
-      | exact absurd ia key_notArith.2.2.1
-      | exact absurd ia key_notArith.2.2.2.1
-      | exact absurd ia key_notArith.2.2.2.2.1
-      | exact absurd ia key_notArith.2.2.2.2.2.2.1
+      | exact absurd ia key_notAnyArith.1
+      | exact absurd ia key_notAnyArith.2.1
+      | exact absurd ia key_notAnyArith.2.2.1
+      | exact absurd ia key_notAnyArith.2.2.2.1
+      | exact absurd ia key_notAnyArith.2.2.2.2.1
+      | exact absurd ia key_notAnyArith.2.2.2.2.2.2.1
+
+/-- **A row with a non-collecting arithmetic barrier's key is an `Add` or a `Sub`** of the key's operands. -/
+theorem key_arithRow {ins : BeamcCore.Opt.ssa.SsaInstr}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.barrier_key ins = ok (some key)) (ia : IsArith key.1) :
+    ∃ d l r o, key.2.2.val = [l, r] ∧
+      ((ins = .Add d l r o ∧ arithOp key.1 = .add) ∨ (ins = .Sub d l r o ∧ arithOp key.1 = .sub)) := by
+  obtain ⟨d, l, r, o, hv, hk⟩ := key_arithRow_any h (.inl ia)
+  rcases hk with h1 | h1 | ⟨-, hmul⟩
+  · exact ⟨d, l, r, o, hv, .inl h1⟩
+  · exact ⟨d, l, r, o, hv, .inr h1⟩
+  · exfalso
+    rcases ia with h' | h' <;> rw [h'] at hmul <;>
+      simp [arithOp, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB] at hmul
+
+/-- **The row paired with any arithmetic barrier (`B_ADD`, `B_SUB`, `B_MUL`)** is the barrier's operation on terms,
+with no overflow exit. -/
+theorem arith_ins_any {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {ins : BeamcCore.Opt.ssa.SsaInstr} {args : Slice U32} {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    (h : certcheck_mach.path_check.instr_sym ar1 f ins args = ok (s3, ar2))
+    (nov : ar2.overflow = false) (bound : (absArena ar2).length < NONE)
+    (hk : s3.kind = .Raising ∨ s3.kind = .Effect)
+    (hkey : certcheck_mach.path_check.barrier_key ins = ok (some key)) (ia : IsAnyArith key.1) :
+    ∃ d l r, ins = arithIns (arithOp key.1) d l r ∧ key.2.2.val = [l, r] ∧
+      f.val_types.val[d.val]? = some .Term ∧ f.val_types.val[l.val]? = some .Term ∧
+      f.val_types.val[r.val]? = some .Term := by
+  obtain ⟨d, l, r, o, hv, hi⟩ := key_arithRow_any hkey ia
+  have rel := instr_sym_realizes h nov bound
+  have RR := rel.2.resolve_left (by rcases hk with hk | hk <;> simp [absInstrSym, absKind, hk])
+  cases hrc : recipe f ins (args.val.map (·.val)) <;> rw [hrc] at RR <;> simp only [RecipeR] at RR
+  case raising d' t u =>
+    obtain ⟨l', r', hi', t1, t2, t3, -⟩ := recipe_raising_arith hrc
+    rw [hasType_iff] at t1 t2 t3
+    rcases hi with ⟨rfl, e⟩ | ⟨rfl, e⟩ | ⟨rfl, e⟩
+    · obtain ⟨rfl, rfl, rfl, rfl⟩ : d = d' ∧ l = l' ∧ r = r' ∧ o = none := by simpa using hi'
+      exact ⟨d, l, r, by rw [e]; rfl, hv, t1, t2, t3⟩
+    · obtain ⟨rfl, rfl, rfl, rfl⟩ : d = d' ∧ l = l' ∧ r = r' ∧ o = none := by simpa using hi'
+      exact ⟨d, l, r, by rw [e]; rfl, hv, t1, t2, t3⟩
+    · obtain ⟨rfl, rfl, rfl, rfl⟩ : d = d' ∧ l = l' ∧ r = r' ∧ o = none := by simpa using hi'
+      exact ⟨d, l, r, by rw [e]; rfl, hv, t1, t2, t3⟩
+  case effectExit d' x =>
+    obtain ⟨m, fn, xs, hcb⟩ := recipe_effectExit hrc
+    rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases hcb
+  case effect ds =>
+    exfalso
+    rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases o <;>
+      simp only [recipe, extRecipe, baseRecipe] at hrc <;>
+      (repeat' split at hrc) <;> simp_all
+  all_goals (exfalso; rcases hk with hk | hk <;> simp_all [absInstrSym, absKind, InstrSym.other])
 
 /-- **The row paired with an arithmetic barrier** is the barrier's operation on terms, with no overflow exit: a row
 that has one is no barrier row (`Fallible`), and one of raw integers is pure. -/
@@ -197,28 +273,8 @@ theorem arith_ins {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt
     (hkey : certcheck_mach.path_check.barrier_key ins = ok (some key)) (ia : IsArith key.1) :
     ∃ d l r, ins = arithIns (arithOp key.1) d l r ∧ key.2.2.val = [l, r] ∧
       f.val_types.val[d.val]? = some .Term ∧ f.val_types.val[l.val]? = some .Term ∧
-      f.val_types.val[r.val]? = some .Term := by
-  obtain ⟨d, l, r, o, hv, hi⟩ := key_arithRow hkey ia
-  have rel := instr_sym_realizes h nov bound
-  have RR := rel.2.resolve_left (by rcases hk with hk | hk <;> simp [absInstrSym, absKind, hk])
-  cases hrc : recipe f ins (args.val.map (·.val)) <;> rw [hrc] at RR <;> simp only [RecipeR] at RR
-  case raising d' t u =>
-    obtain ⟨l', r', hi', t1, t2, t3, -⟩ := recipe_raising_arith hrc
-    rw [hasType_iff] at t1 t2 t3
-    rcases hi with ⟨rfl, e⟩ | ⟨rfl, e⟩
-    · obtain ⟨rfl, rfl, rfl, rfl⟩ : d = d' ∧ l = l' ∧ r = r' ∧ o = none := by simpa using hi'
-      exact ⟨d, l, r, by rw [e]; rfl, hv, t1, t2, t3⟩
-    · obtain ⟨rfl, rfl, rfl, rfl⟩ : d = d' ∧ l = l' ∧ r = r' ∧ o = none := by simpa using hi'
-      exact ⟨d, l, r, by rw [e]; rfl, hv, t1, t2, t3⟩
-  case effectExit d' x =>
-    obtain ⟨m, fn, xs, hcb⟩ := recipe_effectExit hrc
-    rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases hcb
-  case effect ds =>
-    exfalso
-    rcases hi with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases o <;>
-      simp only [recipe, extRecipe, baseRecipe] at hrc <;>
-      (repeat' split at hrc) <;> simp_all
-  all_goals (exfalso; rcases hk with hk | hk <;> simp_all [absInstrSym, absKind, InstrSym.other])
+      f.val_types.val[r.val]? = some .Term :=
+  arith_ins_any h nov bound hk hkey (.inl ia)
 
 open private arith isI64 valueType operation continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa
 

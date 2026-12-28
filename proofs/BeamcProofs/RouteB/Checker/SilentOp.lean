@@ -78,7 +78,7 @@ theorem rt_row_call_bar {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
   · cases h
     exact ⟨_, _, _, _, rfl⟩
   · exact prim_query_call_bar h k ws rfl
-  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, h⟩ :=
+  · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, h⟩ :=
       BeamcProofs.RouteB.E2.arith_call_ok h
     cases h
     exact ⟨_, _, _, _, rfl⟩

@@ -480,7 +480,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     cases hu.symm.trans hu'
     exact effect_of_call pk called ⟨_, .returned v', b'.len, b'.adm, b'.repr, b'.step⟩ adm hmod b'.repr
   exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-    S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop hQ
+    S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ
     (fun R' st2 res held => .inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land1
       lane)) tgt) ent
 

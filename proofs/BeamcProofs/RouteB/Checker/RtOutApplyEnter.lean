@@ -146,7 +146,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
     obtain ⟨σ2, tr2, run2, -, stop2, -, -, h⟩ :=
       call_stops R0 CutStepGlue.gcGrows F.call FF.paths FF.acc hp hx hl hsrc hI
         (BeamcProofs.RouteB.Checker.CallResume.noArithAt_of F.table hr0 hn0 A.call
-          (fun s n' h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩))
+          (fun s n' h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩))
     obtain ⟨rfl, -⟩ := sil_det run2 run stop2 stop
     exact h nt
   unfold ResumeOk
@@ -199,7 +199,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
   have runs : CallRuns (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0)
       (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
-    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop rfl (fun R' st2 res held =>
+    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop rfl (fun R' st2 res held =>
       .inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land
         ⟨v, by rw [hframe]; simp [RegFile.write], by rw [eA, eP]; exact hv⟩)) ?_
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H

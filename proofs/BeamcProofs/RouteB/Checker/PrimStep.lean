@@ -37,7 +37,7 @@ theorem prim_row_facts {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     lift] at ha
   subst ha
   simp [Std.Array.make] at hmem
-  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
+  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
     simp_all
 
 /-- **What a primitive with x-register results signals an exception by** is `0`. -/
@@ -295,6 +295,7 @@ theorem key_prim {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne_prim.2.2.2.2.2.1
       | exact absurd hop key_ne_prim.2.2.2.2.2.2.1
       | exact absurd hop key_ne_prim.2.2.2.2.2.2.2
+      | exact absurd hop (by simp [certcheck_mach.path_check.B_MUL])
 
 end Key
 

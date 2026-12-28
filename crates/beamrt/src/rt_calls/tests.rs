@@ -1820,12 +1820,13 @@ fn a_pending_exit_stays() {
         let mut ms = Box::new([0u64; 4]);
         let bin = heap::make_binary(p, &[1, 2, 3, 4]);
         type Call<'a> = (&'a str, *const (), [u64; 3], &'a [Event], &'a [&'a str]);
-        let calls: [Call; 10] = [
+        let calls: [Call; 11] = [
             ("Raise", beamrt_raise_thunk as *const (), [abi::EXC_ERROR, one, 0], &[], &[]),
             ("grow", beamrt_grow_stack_thunk as *const (), [64, 0, 0], &[], &[]),
             ("BifCmp", beamrt_bif_cmp_thunk as *const (), [one, one, 0], &[], &[]),
             ("BifAdd", beamrt_bif_add_thunk as *const (), [one, one, 0], &[], &[]),
             ("BifSub", beamrt_bif_sub_thunk as *const (), [one, one, 0], &[], &[]),
+            ("BifMul", beamrt_bif_mul_thunk as *const (), [one, one, 0], &[], &[]),
             ("recvNext", beamrt_recv_next_thunk as *const (), [0; 3], &[], &["mailbox_scan"]),
             ("RecvRemove", beamrt_recv_remove_thunk as *const (), [0; 3], &[Event::Received("1".into())], &["mailbox", "mailbox_scan"]),
             ("Send", beamrt_send_thunk as *const (), [other.0, one, 0], &[Event::Sent(show(other), "1".into())], &["processes"]),

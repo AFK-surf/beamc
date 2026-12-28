@@ -25,7 +25,7 @@ open BeamcCore.CertCheck
 open BeamcProofs.RouteB.Checker
 open BeamcProofs.CertCheck.ArithPair (Starts arith_start)
 open BeamcProofs.CertCheck.ArithStep (arithOp arithRes next_common)
-open BeamcProofs.CertCheck.BarrierRow (IsArith)
+open BeamcProofs.CertCheck.ArithStep (IsAnyArith arithOp)
 open BeamcProofs.CertCheck.CutWalk
 open BeamcProofs.CertCheck.CutChecked
 open BeamcProofs.CertCheck.RetWord (pwOf)
@@ -52,7 +52,7 @@ structure ArithArgs (X : CutCtx World) (W : SegCalls) (pin : EntryPin) (ci : Std
     (σt : BeamcProofs.Sim.MachEv.State World) (y : WState) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) (op : Std.U32) (args : alloc.vec.Vec Std.U32) (o : I64Op) (va vb : FullVal) :
     Prop where
-  arith : IsArith op
+  arith : IsAnyArith op
   is : arithOp op = o
   same : seen X W ci σt y = σt
   words : ∃ (xs : Slice Std.U32) (argWord : Nat → BitVec 64),

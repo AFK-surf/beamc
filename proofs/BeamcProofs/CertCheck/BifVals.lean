@@ -172,6 +172,7 @@ theorem key_callBif {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne.2.2.2.2.1
       | exact absurd hop key_ne.2.2.2.2.2.2.1
       | exact absurd hop key_ne.2.2.2.2.2.2.2
+      | exact absurd hop (by simp [certcheck_mach.path_check.B_MUL])
 
 /-- The other barriers' codes are not a dynamic apply's. -/
 theorem key_ne_apply : certcheck_mach.path_check.B_CALL_DIRECT ≠ 3#u32 ∧
@@ -337,6 +338,7 @@ theorem key_callApply {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne_apply.2.2.2.2.1
       | exact absurd hop key_ne_apply.2.2.2.2.2.2.1
       | exact absurd hop key_ne_apply.2.2.2.2.2.2.2
+      | exact absurd hop (by simp [certcheck_mach.path_check.B_MUL])
 
 /-- The other barriers' codes are not `CallFun`'s. -/
 theorem key_ne_callFun : certcheck_mach.path_check.B_CALL_DIRECT ≠ 5#u32 ∧
@@ -396,6 +398,7 @@ theorem key_callFun {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne_callFun.2.2.2.2.1
       | exact absurd hop key_ne_callFun.2.2.2.2.2.2.1
       | exact absurd hop key_ne_callFun.2.2.2.2.2.2.2
+      | exact absurd hop (by simp [certcheck_mach.path_check.B_MUL])
 
 /-- The other barriers' codes are not `MakeFun`'s. -/
 theorem key_ne_makeFun : certcheck_mach.path_check.B_CALL_DIRECT ≠ 6#u32 ∧
@@ -459,6 +462,7 @@ theorem key_makeFun {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne_makeFun.2.2.2.2.1
       | exact absurd hop key_ne_makeFun.2.2.2.2.2.2.1
       | exact absurd hop key_ne_makeFun.2.2.2.2.2.2.2
+      | exact absurd hop (by simp [certcheck_mach.path_check.B_MUL])
 
 /-- The other barriers' codes are not `send`'s. -/
 theorem key_ne_send : certcheck_mach.path_check.B_CALL_DIRECT ≠ 4#u32 ∧
@@ -518,6 +522,7 @@ theorem key_send {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne_send.2.2.2.2.1
       | exact absurd hop key_ne_send.2.2.2.2.2.2.1
       | exact absurd hop key_ne_send.2.2.2.2.2.2.2
+      | exact absurd hop (by simp [certcheck_mach.path_check.B_MUL])
 
 /-- **A `TailCallBif`'s pair is of its operands**, in an arena its operands' symbols grew (`src_term_bif`, which does
 not say where that arena comes from). -/
@@ -1117,6 +1122,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
+    (nm : op ≠ mach_verify.segprod.B_MUL)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin}
     {cm : Std.Usize → BeamcProofs.CertCheck.PendPin.PathCm}
     {ma : Std.Usize → BeamcProofs.CertCheck.PendPin.PathMa}
@@ -1283,7 +1289,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     rw [hbz] at hb1
     cases hb1
     have hop5 : op = key.1 := hbop
-    have hna := key_arith hkey (hop5 ▸ na)
+    have hna := key_arith hkey (hop5 ▸ na) (hop5 ▸ nm)
     obtain rfl : a = a3 := hbA
     have bd : (absArena a).length < BeamcProofs.SsaSym.NONE := by
       simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
@@ -1657,7 +1663,9 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       rw [hopE]
       unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_ADD
         mach_verify.segprod.B_SUB
-      decide) hb hseen fa nnv lk lf stat
+      decide)
+    (by rw [hopE]; unfold mach_verify.segprod.B_CALL_BIF mach_verify.segprod.B_MUL; decide)
+    hb hseen fa nnv lk lf stat
     small wf hreg al8 hres nn words
   rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, -, fin⟩ |
     ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩ | ⟨e, -⟩ | ⟨e, -⟩

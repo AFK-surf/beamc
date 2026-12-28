@@ -125,9 +125,10 @@ def LocalCheck (P : WProg World) (g pc : Nat) : Prop :=
     (P.W g).mf.ops.val[pc + 2]? = some (.Jcc .Eq l) ∧
     BeamcCore.CertCheck.mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l ≠ ok true
 
-/-- The state is at a runtime call that can raise by itself: the addition, the subtraction or the send. -/
+/-- The state is at a runtime call that can raise by itself: the addition, the subtraction, the multiplication or the send. -/
 def AtRtRaise (P : WProg World) (s : MachEv.State World) : Prop :=
-  ∃ (y : beamc_core.mach.RtSym) (n : U32), opOf P s = some (.CallRt y n) ∧ (y = .BifAdd ∨ y = .BifSub ∨ y = .Send)
+  ∃ (y : beamc_core.mach.RtSym) (n : U32), opOf P s = some (.CallRt y n) ∧
+    (y = .BifAdd ∨ y = .BifSub ∨ y = .BifMul ∨ y = .Send)
 
 /-- **The builtin called at `i` raised, and the exception leaves the frame**: its call, not a resolver's (a direct
 builtin's, or the runtime's addition, subtraction or send, ARITH-CALL-RUN, SEND-CALL-RUN), handed back the

@@ -311,7 +311,7 @@ theorem owes_of_data {k : Usize}
     atomNames_r10 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ =>
       ⟨fun h => by simpa using S.rt _ _ _ _ h, fun h => by simpa using S.rt _ _ _ _ h⟩) S.prims
-    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h | h <;> simp [h])
+    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes_r10 A g hg).raw) s0 σ0 b
     (runtimeR_apart σ0.process.pid)
 

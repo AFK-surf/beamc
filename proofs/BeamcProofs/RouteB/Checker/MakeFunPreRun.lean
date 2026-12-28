@@ -123,6 +123,10 @@ theorem makeFun_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi s
       (by
         rw [hopE.trans six]
         unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+        decide)
+      (by
+        rw [hopE.trans six]
+        unfold mach_verify.segprod.B_MUL
         decide) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
       (argWord := fun j => xWord mabi s j)

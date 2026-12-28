@@ -766,18 +766,20 @@ theorem prim_query_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mac
            | exact g1)
 
 set_option maxHeartbeats 1000000 in
-/-- **`arith_call`** (the slow path of a term `+` / `-`) only grows the arena: through `reg`,
-`call_clobbers` and `sp_node`. -/
+/-- **`arith_call`** (the slow path of a term `+` / `-` / `*`) only grows the arena: through `reg`,
+`call_clobbers`, `call_roots` and `sp_node`. -/
 theorem arith_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar : XA} {pos : Usize} {s : I64} {op : U32}
+    {ar : XA} {pos : Usize} {s : I64} {row : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     {x : core.result.Result mach_verify.segprod.Op U16 × XA}
-    (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : Grows ar x.2 := by
+    (hx : mach_verify.segprod.arith_call p mf ar pos s row = ok x) : Grows ar x.2 := by
   obtain ⟨r, ar'⟩ := x
   cases r with
   | Ok o =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, h1, -, h2, h3, h4, -⟩ :=
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, h1, -, h2, h3, hbr, -⟩ :=
       BeamcProofs.RouteB.E2.arith_call_ok hx
-    exact (reg_grows h1).trans ((reg_grows h2).trans ((call_clobbers_grows h3).trans (sp_node_grows h4)))
+    rcases hbr with ⟨-, -, hr⟩ | ⟨-, -, ⟨_, h4, -⟩, -⟩
+    · exact (reg_grows h1).trans ((reg_grows h2).trans ((call_clobbers_grows h3).trans (call_roots_grows hr)))
+    · exact (reg_grows h1).trans ((reg_grows h2).trans ((call_clobbers_grows h3).trans (sp_node_grows h4)))
   | Err e =>
     unfold mach_verify.segprod.arith_call at hx
     repeat' (first
@@ -797,25 +799,78 @@ theorem rt_row_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
     (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : Grows ar x.2.2 := by
   unfold mach_verify.segprod.rt_row_call at hx
-  repeat' (first
-    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
-    | (split at hx)
-    | (simp only [uncurry_eq] at hx))
-  all_goals first
-    | (simp at hx; done)
-    | (cases Result.ok_injective hx
-       try have g1 := xreg_words_grows_x (by assumption)
-       try have g2 := call_clobbers_grows_x (by assumption)
-       try have g3 := call_roots_grows_x (by assumption)
-       try have g4 := prim_query_call_grows (by assumption)
-       try have g5 := arith_call_grows (by assumption)
-       first
-         | exact Grows.refl _
-         | exact g4
-         | exact g5
-         | exact g1
-         | exact g1.trans g2
-         | exact g1.trans (g2.trans g3))
+  obtain ⟨nt, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨o, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  cases o with
+  | none => cases Result.ok_injective hx; exact Grows.refl _
+  | some r =>
+  dsimp only at hx
+  obtain ⟨na, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  by_cases hbar : r.barrier = 0#u32
+  · rw [if_pos hbar] at hx; cases Result.ok_injective hx; exact Grows.refl _
+  rw [if_neg hbar] at hx
+  by_cases hsus : r.suspends = true
+  · rw [if_pos hsus] at hx
+    obtain ⟨b, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+    by_cases hb : b = true
+    · rw [if_pos hb] at hx; cases Result.ok_injective hx; exact Grows.refl _
+    rw [if_neg hb] at hx
+    by_cases hna0 : na = 0#usize
+    · rw [if_pos hna0] at hx; cases Result.ok_injective hx; exact Grows.refl _
+    rw [if_neg hna0] at hx
+    try dsimp only at hx
+    by_cases hlen : na ≥ alloc.vec.Vec.len p.ri.args
+    · rw [if_pos hlen] at hx; cases Result.ok_injective hx; exact Grows.refl _
+    rw [if_neg hlen] at hx
+    cases hr : r.result with
+    | Own | Resolver =>
+      rw [hr] at hx; cases Result.ok_injective hx; exact Grows.refl _
+    | Fresh | PrimDispatch =>
+      rw [hr] at hx
+      repeat' (first
+        | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+        | (split at hx)
+        | (simp only [uncurry_eq] at hx))
+      all_goals first
+        | (simp at hx; done)
+        | (cases Result.ok_injective hx
+           try have g1 := xreg_words_grows_x (by assumption)
+           try have g2 := call_clobbers_grows_x (by assumption)
+           try have g3 := call_roots_grows_x (by assumption)
+           try have g4 := prim_query_call_grows (by assumption)
+           try have g5 := arith_call_grows (by assumption)
+           first
+             | exact Grows.refl _
+             | exact g4
+             | exact g5
+             | exact g1
+             | exact g1.trans g2
+             | exact g1.trans (g2.trans g3))
+    | Arith =>
+      rw [hr] at hx
+      obtain ⟨⟨r2, ar1⟩, har, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      cases Result.ok_injective hx
+      exact arith_call_grows har
+  · rw [if_neg hsus] at hx
+    repeat' (first
+      | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+      | (split at hx)
+      | (simp only [uncurry_eq] at hx))
+    all_goals first
+      | (simp at hx; done)
+      | (cases Result.ok_injective hx
+         try have g1 := xreg_words_grows_x (by assumption)
+         try have g2 := call_clobbers_grows_x (by assumption)
+         try have g3 := call_roots_grows_x (by assumption)
+         try have g4 := prim_query_call_grows (by assumption)
+         try have g5 := arith_call_grows (by assumption)
+         first
+           | exact Grows.refl _
+           | exact g4
+           | exact g5
+           | exact g1
+           | exact g1.trans g2
+           | exact g1.trans (g2.trans g3))
 
 theorem rt_row_call_grows' {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {ar ar' : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}

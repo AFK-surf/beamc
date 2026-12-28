@@ -39,10 +39,10 @@ open BeamcProofs.Ssa (bind_eq_ok)
 
 /-! ## T14 `rt_row_call` -/
 
-/-- **T14 `rt_row_call`**: an accepted runtime call has a row with a nonzero barrier, not
-`suspends`, `0 < row.args < ri.args.len`; a `Resolver` row is refused; a `Fresh` row is one
-`Barrier row.barrier [f]` step on the first `n` X-register words; a `PrimDispatch` row is the
-admitted primitive's row (`prim_query_call`) for the descriptor's opcode, keyed by the whole
+/-- **T14 `rt_row_call`**: an accepted runtime call has a row with a nonzero barrier, either not
+`suspends` or `result = .Arith` (`BifMul`), `0 < row.args < ri.args.len`; a `Resolver` row is refused;
+a `Fresh` row is one `Barrier row.barrier [f]` step on the first `n` X-register words; a `PrimDispatch`
+row is the admitted primitive's row (`prim_query_call`) for the descriptor's opcode, keyed by the whole
 descriptor; an `Arith` row is `arith_call`. -/
 theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (Std.U32 × Std.U32)} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
@@ -51,7 +51,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     (h : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok (.Ok o, p', ar')) :
     ∃ nt r, abi_names.native_thunk.NativeThunk.from_rt sym = ok nt ∧
       mach_verify.linear.table.rt_row nt = ok (some r) ∧
-      r.barrier ≠ 0#u32 ∧ r.suspends = false ∧ 0 < r.args.val ∧ r.args.val < p.ri.args.val.length ∧
+      r.barrier ≠ 0#u32 ∧ (r.suspends = false ∨ r.result = .Arith) ∧ 0 < r.args.val ∧ r.args.val < p.ri.args.val.length ∧
       ((∃ ra k, p.ri.args.val[r.args.val]? = some ra ∧
         mach_verify.segprod.count_before mf pos ra = ok (some k) ∧
       ((r.result = .Fresh ∧ p' = p ∧ k.val ≤ 65535 ∧
@@ -77,7 +77,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
             mach_verify.segprod.prim_query_call p mf ar pos s prow key (UScalar.cast .U32 n_masked) (i4 != 0#u64) =
               ok (.Ok o, ar')))) ∨
        (r.result = .Arith ∧ p' = p ∧
-          mach_verify.segprod.arith_call p mf ar pos s r.barrier = ok (.Ok o, ar'))) := by
+          mach_verify.segprod.arith_call p mf ar pos s r = ok (.Ok o, ar'))) := by
   unfold mach_verify.segprod.rt_row_call at h
   obtain ⟨nt, hnt, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ro, hro, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -90,188 +90,317 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     first | exact Result.ok_injective hna | (simp only [lift] at hna; exact Result.ok_injective hna)
   have vna : na.val = r.args.val := by
     rw [← ena]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
-  split at h
-  · have e := Result.ok_injective h; simp at e
-  rename_i hbar
-  split at h
-  · have e := Result.ok_injective h; simp at e
-  rename_i hsus'
-  have hsus : r.suspends = false := by simpa using hsus'
-  split at h
-  · have e := Result.ok_injective h; simp at e
-  rename_i hna0
-  try dsimp only at h
-  split at h
-  · have e := Result.ok_injective h; simp at e
-  rename_i hlen
-  have lenv : (alloc.vec.Vec.len p.ri.args).val = p.ri.args.val.length := by
-    simp [alloc.vec.Vec.len]
-  have na0 : 0 < na.val := by
-    have : na ≠ 0#usize := hna0
-    have : na.val ≠ 0 := fun e => this (by scalar_tac)
-    omega
-  have nal : na.val < p.ri.args.val.length := by
-    have : ¬ na ≥ alloc.vec.Vec.len p.ri.args := hlen
-    have : ¬ na.val ≥ (alloc.vec.Vec.len p.ri.args).val := by
-      first | exact this | (intro c; exact this (by scalar_tac))
-    omega
-  refine ⟨nt, r, hnt, hro, hbar, hsus, by omega, by omega, ?_⟩
-  split at h
-  · have e := Result.ok_injective h; simp at e
-  · -- Resolver: refused
-    have e := Result.ok_injective h; simp at e
-  · -- Fresh
-    rename_i hres
-    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o1 with
-    | none => have e := Result.ok_injective h; simp at e
-    | some f =>
-    try dsimp only at h
-    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨o2, ho2, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o2 with
-    | none => have e := Result.ok_injective h; simp at e
-    | some k =>
+  by_cases hbar : r.barrier = 0#u32
+  · rw [if_pos hbar] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+  rw [if_neg hbar] at h
+  by_cases hsus : r.suspends = true
+  · rw [if_pos hsus] at h
+    obtain ⟨bne, hbne, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+    rename_i hnb
+    have hres : r.result = .Arith := by
+      unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at hbne
+      obtain ⟨x, hx, hbne⟩ := (bind_eq_ok _ _ _).mp hbne
+      have hne_false : bne = false := by
+        cases hb : bne with
+        | false => rfl
+        | true => exact absurd hb hnb
+      have hx' : x = true := by
+        have e := Result.ok_injective hbne
+        rw [hne_false] at e
+        cases x with
+        | false => simp at e
+        | true => rfl
+      subst hx'
+      change mach_verify.linear.table.RtResult.Insts.CoreCmpPartialEqRtResult.eq r.result .Arith = ok true at hx
+      unfold mach_verify.linear.table.RtResult.Insts.CoreCmpPartialEqRtResult.eq at hx
+      have heq := Result.ok_injective hx
+      cases hr : r.result with
+      | Arith => rfl
+      | Own => simp [hr, read_discriminant, BeamcCore.Verify.mach_verify.linear.table.RtResult.read_discriminant] at heq
+      | Resolver => simp [hr, read_discriminant, BeamcCore.Verify.mach_verify.linear.table.RtResult.read_discriminant] at heq
+      | Fresh => simp [hr, read_discriminant, BeamcCore.Verify.mach_verify.linear.table.RtResult.read_discriminant] at heq
+      | PrimDispatch => simp [hr, read_discriminant, BeamcCore.Verify.mach_verify.linear.table.RtResult.read_discriminant] at heq
+    split at h
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+    rename_i hna0
     try dsimp only at h
     split at h
-    swap
-    · have e := Result.ok_injective h; simp at e
-    rename_i hk
-    obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨o3, ho3, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o3 with
-    | none => have e := Result.ok_injective h; simp at e
-    | some k1 =>
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+    rename_i hlen
+    have lenv : (alloc.vec.Vec.len p.ri.args).val = p.ri.args.val.length := by
+      simp [alloc.vec.Vec.len]
+    have na0 : 0 < na.val := by
+      have : na ≠ 0#usize := hna0
+      have : na.val ≠ 0 := fun e => this (by scalar_tac)
+      omega
+    have nal : na.val < p.ri.args.val.length := by
+      have : ¬ na ≥ alloc.vec.Vec.len p.ri.args := hlen
+      have : ¬ na.val ≥ (alloc.vec.Vec.len p.ri.args).val := by
+        first | exact this | (intro c; exact this (by scalar_tac))
+      omega
+    rw [hres] at h
+    dsimp only at h
+    obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl, rfl⟩ := e
+    exact ⟨nt, r, hnt, hro, hbar, .inr hres, by omega, by omega, .inr ⟨hres, rfl, hq⟩⟩
+  · rw [if_neg hsus] at h
+    have hsusf : r.suspends = false := by
+      cases hs' : r.suspends with
+      | false => rfl
+      | true => exact absurd hs' hsus
+    by_cases hna0 : na = 0#usize
+    · rw [if_pos hna0] at h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+    rw [if_neg hna0] at h
     try dsimp only at h
-    obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hlen : na ≥ alloc.vec.Vec.len p.ri.args
+    · rw [if_pos hlen] at h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
+    rw [if_neg hlen] at h
+    have lenv : (alloc.vec.Vec.len p.ri.args).val = p.ri.args.val.length := by
+      simp [alloc.vec.Vec.len]
+    have na0 : 0 < na.val := by
+      have : na ≠ 0#usize := hna0
+      have : na.val ≠ 0 := fun e => this (by scalar_tac)
+      omega
+    have nal : na.val < p.ri.args.val.length := by
+      have : ¬ na ≥ alloc.vec.Vec.len p.ri.args := hlen
+      have : ¬ na.val ≥ (alloc.vec.Vec.len p.ri.args).val := by
+        first | exact this | (intro c; exact this (by scalar_tac))
+      omega
+    refine ⟨nt, r, hnt, hro, hbar, .inl hsusf, by omega, by omega, ?_⟩
     split at h
     · have e := Result.ok_injective h; simp at e
-    obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨np, x⟩, hnp, h⟩ := (bind_eq_ok _ _ _).mp h
-    change (if np < n then _ else _) = _ at h
-    split at h
-    · have e := Result.ok_injective h; simp at e
-    obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨i8, hi8, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
-    · have e := Result.ok_injective h; simp at e
-    rename_i hk1
-    have e6 : UScalar.cast .Usize f = i6 := by
-      first | exact Result.ok_injective hi6 | (simp only [lift] at hi6; exact Result.ok_injective hi6)
-    have e8 : UScalar.cast .U64 i7 = i8 := by
-      first | exact Result.ok_injective hi8 | (simp only [lift] at hi8; exact Result.ok_injective hi8)
-    have hk1' : k1 = i8 := UScalar.eq_of_val_eq (by simpa using hk1)
-    -- `subst` re-introduces the shadowed `h`s; keep the current one under its own name
-    have hmain := h
-    clear h
-    subst e6 e8
-    obtain ⟨⟨rx, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp hmain
-    try dsimp only at h
-    obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
-    rcases branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
-    swap
-    · try dsimp only at h
-      obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨c', rfl⟩ := residual_err hr1
+    · -- Resolver: refused
+      have e := Result.ok_injective h; simp at e
+    · -- Fresh
+      rename_i hres
+      obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => have e := Result.ok_injective h; simp at e
+      | some f =>
+      try dsimp only at h
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨o2, ho2, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o2 with
+      | none => have e := Result.ok_injective h; simp at e
+      | some k =>
+      try dsimp only at h
+      split at h
+      swap
+      · have e := Result.ok_injective h; simp at e
+      rename_i hk
+      obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨o3, ho3, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o3 with
+      | none => have e := Result.ok_injective h; simp at e
+      | some k1 =>
+      try dsimp only at h
+      obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · have e := Result.ok_injective h; simp at e
+      obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨np, x⟩, hnp, h⟩ := (bind_eq_ok _ _ _).mp h
+      change (if np < n then _ else _) = _ at h
+      split at h
+      · have e := Result.ok_injective h; simp at e
+      obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i8, hi8, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · have e := Result.ok_injective h; simp at e
+      rename_i hk1
+      have e6 : UScalar.cast .Usize f = i6 := by
+        first | exact Result.ok_injective hi6 | (simp only [lift] at hi6; exact Result.ok_injective hi6)
+      have e8 : UScalar.cast .U64 i7 = i8 := by
+        first | exact Result.ok_injective hi8 | (simp only [lift] at hi8; exact Result.ok_injective hi8)
+      have hk1' : k1 = i8 := UScalar.eq_of_val_eq (by simpa using hk1)
+      have hmain := h
+      clear h
+      subst e6 e8
+      obtain ⟨⟨rx, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp hmain
+      try dsimp only at h
+      obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+      rcases branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+      swap
+      · try dsimp only at h
+        obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨c', rfl⟩ := residual_err hr1
+        have e := Result.ok_injective h
+        simp at e
+      try dsimp only at h
+      obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      obtain ⟨i9, hi9, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
       have e := Result.ok_injective h
-      simp at e
-    try dsimp only at h
-    obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨⟨roots, ar3⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨i9, hi9, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h
-    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
-    obtain ⟨rfl, rfl, rfl⟩ := e
-    have en : UScalar.cast .U32 k = n := by
-      first | exact Result.ok_injective hn | (simp only [lift] at hn; exact Result.ok_injective hn)
-    have ec : UScalar.cast .U32 p.ri.cret = c := by
-      first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
-    have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
-      first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
-    have e9 : UScalar.cast .U64 f = i9 := by
-      first | exact Result.ok_injective hi9 | (simp only [lift] at hi9; exact Result.ok_injective hi9)
-    subst en ec es e9
-    have kle : k.val ≤ 65535 := by
-      first | exact hk | exact UScalar.le_equiv.mp hk | (simp at hk; scalar_tac)
-    refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho2, Or.inl ⟨hres, rfl, kle, i1, f,
-      vidx_some hi1, ho1, ⟨i3, k1, np, x, i7, vidx_some hi3, ho3, hnp, ?_, hk1'⟩,
-      args, ar1, hx, ws, ar2, roots, v, hws, hroots, one_val hv, rfl⟩⟩
-    first | exact hi7 | (rw [← en]; exact hi7)
-  · -- PrimDispatch
-    rename_i hres
-    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o1 with
-    | none => have e := Result.ok_injective h; simp at e
-    | some ck =>
-    obtain ⟨code, key⟩ := ck
-    try dsimp only at h
-    obtain ⟨o2, ho2, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o2 with
-    | none => have e := Result.ok_injective h; simp at e
-    | some prow =>
-    try dsimp only at h
-    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨o3, ho3, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases o3 with
-    | none => have e := Result.ok_injective h; simp at e
-    | some k =>
-    try dsimp only at h
-    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨nm, hnm, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
-    · have e := Result.ok_injective h; simp at e
-    rename_i hk
-    obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl, rfl⟩ := e
-    have en : UScalar.cast .U32 nm = n := by
-      first | exact Result.ok_injective hn | (simp only [lift] at hn; exact Result.ok_injective hn)
-    have e4 : k &&& i3 = i4 := by
-      first | exact Result.ok_injective hi4 | (simp only [lift] at hi4; exact Result.ok_injective hi4)
-    have e5 : ~~~i3 = i5 := by
-      first | exact Result.ok_injective hi5 | (simp only [lift] at hi5; exact Result.ok_injective hi5)
-    have enm : k &&& i5 = nm := by
-      first | exact Result.ok_injective hnm | (simp only [lift] at hnm; exact Result.ok_injective hnm)
-    subst en e4 e5 enm
-    have kle : (k &&& ~~~i3).val ≤ 65535 := by
-      have : ¬ (k &&& ~~~i3) > 65535#u64 := hk
-      scalar_tac
-    refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, Or.inr ⟨hres, rfl, i1, code,
-      key, prow, i3, _, _, _, vidx_some hi1, ho1, ho2, hi3, rfl, rfl, rfl, kle, hq⟩⟩
-  · -- Arith
-    rename_i hres
-    obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl, rfl⟩ := e
-    exact .inr ⟨hres, rfl, hq⟩
+      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      have en : UScalar.cast .U32 k = n := by
+        first | exact Result.ok_injective hn | (simp only [lift] at hn; exact Result.ok_injective hn)
+      have ec : UScalar.cast .U32 p.ri.cret = c := by
+        first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
+      have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
+        first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
+      have e9 : UScalar.cast .U64 f = i9 := by
+        first | exact Result.ok_injective hi9 | (simp only [lift] at hi9; exact Result.ok_injective hi9)
+      subst en ec es e9
+      have kle : k.val ≤ 65535 := by
+        first | exact hk | exact UScalar.le_equiv.mp hk | (simp at hk; scalar_tac)
+      refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho2, Or.inl ⟨hres, rfl, kle, i1, f,
+        vidx_some hi1, ho1, ⟨i3, k1, np, x, i7, vidx_some hi3, ho3, hnp, ?_, hk1'⟩,
+        args, ar1, hx, ws, ar2, roots, v, hws, hroots, one_val hv, rfl⟩⟩
+      first | exact hi7 | (rw [← en]; exact hi7)
+    · -- PrimDispatch
+      rename_i hres
+      obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o1 with
+      | none => have e := Result.ok_injective h; simp at e
+      | some ck =>
+      obtain ⟨code, key⟩ := ck
+      try dsimp only at h
+      obtain ⟨o2, ho2, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o2 with
+      | none => have e := Result.ok_injective h; simp at e
+      | some prow =>
+      try dsimp only at h
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨o3, ho3, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases o3 with
+      | none => have e := Result.ok_injective h; simp at e
+      | some k =>
+      try dsimp only at h
+      obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨nm, hnm, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · have e := Result.ok_injective h; simp at e
+      rename_i hk
+      obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      have en : UScalar.cast .U32 nm = n := by
+        first | exact Result.ok_injective hn | (simp only [lift] at hn; exact Result.ok_injective hn)
+      have e4 : k &&& i3 = i4 := by
+        first | exact Result.ok_injective hi4 | (simp only [lift] at hi4; exact Result.ok_injective hi4)
+      have e5 : ~~~i3 = i5 := by
+        first | exact Result.ok_injective hi5 | (simp only [lift] at hi5; exact Result.ok_injective hi5)
+      have enm : k &&& i5 = nm := by
+        first | exact Result.ok_injective hnm | (simp only [lift] at hnm; exact Result.ok_injective hnm)
+      subst en e4 e5 enm
+      have kle : (k &&& ~~~i3).val ≤ 65535 := by
+        have : ¬ (k &&& ~~~i3) > 65535#u64 := hk
+        scalar_tac
+      refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, Or.inr ⟨hres, rfl, i1, code,
+        key, prow, i3, _, _, _, vidx_some hi1, ho1, ho2, hi3, rfl, rfl, rfl, kle, hq⟩⟩
+    · -- Arith
+      rename_i hres
+      obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      exact .inr ⟨hres, rfl, hq⟩
 
-/-- **`arith_call`**: an accepted slow path of a term `+` / `-` is one `Barrier op [] [a, b, sp] []`
-step, `a`, `b` the words of `ri.args[1]`, `ri.args[2]`, `sp` the stack pointer at the call, its writes
-`call_clobbers [cret]` (the barrier's result in `cret`). -/
+/-- **`arith_call`**: an accepted slow path of a term `+` / `-` / `*` is one `Barrier row.barrier [] args roots`
+step, `a`, `b` the words of `ri.args[1]`, `ri.args[2]`, its writes `call_clobbers [cret]` (the barrier's result in `cret`).
+If `row.collects || row.suspends` (`BifMul`), `args = [a, b]` and `roots = call_roots`; else (`BifAdd` / `BifSub`),
+`args = [a, b, sp]` and `roots = []`. -/
 theorem arith_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {op : Std.U32}
+    {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
+    {row : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     {o : mach_verify.segprod.Op} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
-    (h : mach_verify.segprod.arith_call p mf ar pos s op = ok (.Ok o, ar')) :
-    ∃ r1 r2 a ar1 b ar2 ws ar3 n imm args roots, p.ri.args.val[1]? = some r1 ∧
+    (h : mach_verify.segprod.arith_call p mf ar pos s row = ok (.Ok o, ar')) :
+    ∃ r1 r2 a ar1 b ar2 ws ar3 imm args roots, p.ri.args.val[1]? = some r1 ∧
       mach_verify.segprod.reg p ar r1 s = ok (a, ar1) ∧ p.ri.args.val[2]? = some r2 ∧
       mach_verify.segprod.reg p ar1 r2 s = ok (b, ar2) ∧
       mach_verify.segprod.call_clobbers p ar2
         (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar3) ∧
-      mach_verify.segprod.sp_node ar3 s = ok (n, ar') ∧ args.val = [a, b, n] ∧ imm.val = [] ∧
-      roots.val = [] ∧ o = .Step (.Barrier op imm args roots) ws := by
+      ((row.collects = true ∨ row.suspends = true) ∧ args.val = [a, b] ∧
+          mach_verify.segprod.call_roots p mf ar3 pos s = ok (roots, ar') ∨
+        row.collects = false ∧ row.suspends = false ∧
+          (∃ n, mach_verify.segprod.sp_node ar3 s = ok (n, ar') ∧ args.val = [a, b, n]) ∧
+          roots.val = []) ∧
+      imm.val = [] ∧ o = .Step (.Barrier row.barrier imm args roots) ws := by
+  have tail : ∀ {ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {a b : Std.U32},
+      (do
+        let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2
+          (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret]))
+        let args ← alloc.vec.Vec.push (alloc.vec.Vec.new Std.U32) a
+        let args1 ← alloc.vec.Vec.push args b
+        let (ar4, args2, roots) ←
+          if row.collects
+          then do
+            let (roots1, ar5) ← mach_verify.segprod.call_roots p mf ar3 pos s
+            ok (ar5, args1, roots1)
+          else
+            if row.suspends
+            then do
+              let (roots1, ar5) ← mach_verify.segprod.call_roots p mf ar3 pos s
+              ok (ar5, args1, roots1)
+            else do
+              let (i2, ar5) ← mach_verify.segprod.sp_node ar3 s
+              let args3 ← alloc.vec.Vec.push args1 i2
+              ok (ar5, args3, alloc.vec.Vec.new opt_verify.seg.Loc)
+        ok (@core.result.Result.Ok mach_verify.segprod.Op Std.U16 (mach_verify.segprod.Op.Step
+          (opt_verify.seg.StepKind.Barrier row.barrier (alloc.vec.Vec.new Std.U64) args2 roots) ws), ar4)) =
+        ok (@core.result.Result.Ok mach_verify.segprod.Op Std.U16 o, ar') →
+      ∃ ws ar3 imm args roots,
+        mach_verify.segprod.call_clobbers p ar2
+          (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws, ar3) ∧
+        ((row.collects = true ∨ row.suspends = true) ∧ args.val = [a, b] ∧
+            mach_verify.segprod.call_roots p mf ar3 pos s = ok (roots, ar') ∨
+          row.collects = false ∧ row.suspends = false ∧
+            (∃ n, mach_verify.segprod.sp_node ar3 s = ok (n, ar') ∧ args.val = [a, b, n]) ∧
+            roots.val = []) ∧
+        imm.val = [] ∧ o = .Step (.Barrier row.barrier imm args roots) ws := by
+    intro ar2 a b ht
+    obtain ⟨⟨ws, ar3⟩, hws, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    try dsimp only at ht
+    obtain ⟨v1, hv1, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    obtain ⟨v2, hv2, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    have hv1' : v1.val = [a] := by rw [vec_push_val hv1]; rfl
+    have hv2' : v2.val = [a, b] := by rw [vec_push_val hv2, hv1']; rfl
+    by_cases hc : row.collects = true
+    · rw [if_pos hc] at ht
+      obtain ⟨⟨ar4, args2, roots⟩, h1, ht⟩ := (bind_eq_ok _ _ _).mp ht
+      obtain ⟨⟨roots1, ar5⟩, hr, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      have e1 := Result.ok_injective h1; simp only [Prod.mk.injEq] at e1; obtain ⟨rfl, rfl, rfl⟩ := e1
+      have e := Result.ok_injective ht; simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      exact ⟨ws, ar3, _, v2, roots1, hws, .inl ⟨.inl hc, hv2', hr⟩, rfl, rfl⟩
+    · rw [if_neg hc] at ht
+      have hcf : row.collects = false := by cases h' : row.collects with | false => rfl | true => exact absurd h' hc
+      by_cases hs : row.suspends = true
+      · rw [if_pos hs] at ht
+        obtain ⟨⟨ar4, args2, roots⟩, h1, ht⟩ := (bind_eq_ok _ _ _).mp ht
+        obtain ⟨⟨roots1, ar5⟩, hr, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e1 := Result.ok_injective h1; simp only [Prod.mk.injEq] at e1; obtain ⟨rfl, rfl, rfl⟩ := e1
+        have e := Result.ok_injective ht; simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        exact ⟨ws, ar3, _, v2, roots1, hws, .inl ⟨.inr hs, hv2', hr⟩, rfl, rfl⟩
+      · rw [if_neg hs] at ht
+        have hsf : row.suspends = false := by cases h' : row.suspends with | false => rfl | true => exact absurd h' hs
+        obtain ⟨⟨ar4, args2, roots⟩, h1, ht⟩ := (bind_eq_ok _ _ _).mp ht
+        obtain ⟨⟨n, ar5⟩, hn, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        obtain ⟨args3, hp, h1⟩ := (bind_eq_ok _ _ _).mp h1
+        have e1 := Result.ok_injective h1; simp only [Prod.mk.injEq] at e1; obtain ⟨rfl, rfl, rfl⟩ := e1
+        have e := Result.ok_injective ht; simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        exact ⟨ws, ar3, _, args3, _, hws, .inr ⟨hcf, hsf, ⟨n, hn, by rw [vec_push_val hp, hv2']; rfl⟩, rfl⟩, rfl, rfl⟩
   unfold mach_verify.segprod.arith_call at h
   try dsimp only at h
   by_cases hs0 : s = 0#i64
@@ -294,33 +423,21 @@ theorem arith_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
       try dsimp only at h
       obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨ws, ar3⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
-      try dsimp only at h
-      obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨v2, hv2, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨n, ar4⟩, hn, h⟩ := (bind_eq_ok _ _ _).mp h
-      try dsimp only at h
-      obtain ⟨v3, hv3, h⟩ := (bind_eq_ok _ _ _).mp h
-      have e := Result.ok_injective h
-      simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
-      obtain ⟨rfl, rfl⟩ := e
       have ec : UScalar.cast .U32 p.ri.cret = c := by
         first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
       have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
         first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
       subst ec es
-      refine ⟨r1, r2, a, ar1, b, ar2, ws, ar3, n, _, v3, _, vidx_some hr1, ha, vidx_some hr2, hb, hws, hn, ?_,
-        rfl, rfl, rfl⟩
-      rw [vec_push_val hv3, vec_push_val hv2, vec_push_val hv1]
-      rfl
+      obtain ⟨ws, ar3, imm, args, roots, hws, hbr, himm, ho⟩ := tail h
+      exact ⟨r1, r2, a, ar1, b, ar2, ws, ar3, imm, args, roots, vidx_some hr1, ha, vidx_some hr2, hb, hws, hbr, himm, ho⟩
   · rw [if_neg hs0] at h
     obtain ⟨j, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
-    · have e := Result.ok_injective h; simp at e
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
     obtain ⟨b0, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
     swap
-    · have e := Result.ok_injective h; simp at e
+    · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; cases e.1
     obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨a, ar1⟩, ha, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
@@ -329,25 +446,13 @@ theorem arith_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
     try dsimp only at h
     obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨ws, ar3⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨v2, hv2, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨⟨n, ar4⟩, hn, h⟩ := (bind_eq_ok _ _ _).mp h
-    try dsimp only at h
-    obtain ⟨v3, hv3, h⟩ := (bind_eq_ok _ _ _).mp h
-    have e := Result.ok_injective h
-    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
-    obtain ⟨rfl, rfl⟩ := e
     have ec : UScalar.cast .U32 p.ri.cret = c := by
       first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
     have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
       first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
     subst ec es
-    refine ⟨r1, r2, a, ar1, b, ar2, ws, ar3, n, _, v3, _, vidx_some hr1, ha, vidx_some hr2, hb, hws, hn, ?_,
-      rfl, rfl, rfl⟩
-    rw [vec_push_val hv3, vec_push_val hv2, vec_push_val hv1]
-    rfl
+    obtain ⟨ws, ar3, imm, args, roots, hws, hbr, himm, ho⟩ := tail h
+    exact ⟨r1, r2, a, ar1, b, ar2, ws, ar3, imm, args, roots, vidx_some hr1, ha, vidx_some hr2, hb, hws, hbr, himm, ho⟩
 
 /-- **`prim_query_call`**: an accepted call of an admitted primitive row with `nr` x-register results is one
 `Barrier row.barrier key args roots` step (`key` the descriptor's, opcode and payload) on the first `n` X-register words.

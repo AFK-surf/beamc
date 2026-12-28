@@ -69,6 +69,9 @@ pub const B_BIFCMP: u32 = 16;
 /// which the frame is kept (`certcheck_mach::barrier_keeps_frame`).
 pub const B_ADD: u32 = 9;
 pub const B_SUB: u32 = 10;
+/// `CallRt BifMul`: the slow path of a term `*` (`trapping_arith_helper!` / `blocking_thunk!`).
+/// Modeled with `collects: true, suspends: true` so it carries safepoint roots and does not pass `sp`.
+pub const B_MUL: u32 = 12;
 
 /// Native thunk ids (`abi_names::native_thunk`).
 const THUNK_CALL_BIF_DIRECT: u32 = u32::MAX - 4;
@@ -2418,10 +2421,11 @@ fn call_ind(p: &mut Prod, mf: &PhysMachFunction, pos: usize, reg: u8) -> Result<
     Ok(Op::Goto(pos + 1))
 }
 
-/// The slow path of a term `+` / `-` at `pos`: the barrier `op` (`B_ADD` / `B_SUB`) on the two
-/// operands and the stack pointer. Its exception check is folded (`past_check`): a failure leaves the
-/// function, as the source's does.
-fn arith_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, op: u32) -> Result<Op, u16> {
+/// The slow path of a term `+` / `-` / `*` at `pos`: the barrier `op` (`B_ADD` / `B_SUB` / `B_MUL`).
+/// Non-collecting `B_ADD` / `B_SUB` pass the stack pointer as a 3rd arg with no roots;
+/// collecting/suspending `B_MUL` carries safepoint roots with no `sp` arg.
+/// Its exception check is folded (`past_check`): a failure leaves the function, as the source's does.
+fn arith_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, row: crate::mach_verify::linear::table::RtEntry) -> Result<Op, u16> {
     if s == 0 && mf.frame_size != 0 {
         return Err(ERR_CALLRT);
     }
@@ -2436,8 +2440,13 @@ fn arith_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i6
     let mut args = Vec::new();
     args.push(a);
     args.push(b);
-    args.push(sp_node(ar, s));
-    Ok(Op::Step(StepKind::Barrier { op, imm: Vec::new(), args, roots: Vec::new() }, ws))
+    let roots = if row.collects || row.suspends {
+        call_roots(p, mf, ar, pos, s)
+    } else {
+        args.push(sp_node(ar, s));
+        Vec::new()
+    };
+    Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: Vec::new(), args, roots }, ws))
 }
 
 /// The `Jcc Eq` at `j`, on whether the word before it is `THE_NON_VALUE`, goes to the propagation block. No
@@ -2584,8 +2593,9 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
     };
     let na = row.args as usize;
     // A row that may switch the process out (`suspends`, K2's `call_suspends` thunk half) is
-    // not a barrier: the producer refuses it.
-    if row.barrier == 0 || row.suspends || na == 0 || na >= p.ri.args.len() {
+    // not a barrier, except `BifMul` (`RtResult::Arith`), whose `blocking_thunk!` traps with
+    // `Y_YIELD` and resumes internally to return its result with safepoint roots kept.
+    if row.barrier == 0 || (row.suspends && row.result != RtResult::Arith) || na == 0 || na >= p.ri.args.len() {
         return Err(ERR_CALLRT);
     }
     match row.result {
@@ -2645,7 +2655,7 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
             prim_query_call(p, mf, ar, pos, s, prow, key, n, branch_only)
         }
         RtResult::Own => Err(ERR_CALLRT),
-        RtResult::Arith => arith_call(p, mf, ar, pos, s, row.barrier),
+        RtResult::Arith => arith_call(p, mf, ar, pos, s, row),
     }
 }
 
@@ -3352,7 +3362,7 @@ fn arith_checked(ops: &[MachOp], labels: &[usize], nblocks: usize, cret: u8, fra
 }
 
 fn is_arith_call(op: &MachOp) -> bool {
-    matches!(op, MachOp::CallRt { sym: RtSym::BifAdd | RtSym::BifSub, .. })
+    matches!(op, MachOp::CallRt { sym: RtSym::BifAdd | RtSym::BifSub | RtSym::BifMul, .. })
 }
 
 /// The call at `at` is `call_bif_direct` with an exception check after it that the producer does not
@@ -3725,8 +3735,8 @@ mod tests {
             MachOp::MovRI { dst: 0, imm: TERM_THE_NON_VALUE }, MachOp::FrameExit { frame: 16 }, MachOp::Ret, MachOp::Label(6),
         ];
         assert_eq!(bad(turned), Some(ERR_ARITH_CHECK));
-        // `BifMul` may yield: no row.
-        assert_eq!(run(&arith_fn(RtSym::BifMul, good)).err(), Some(ERR_CALLRT));
+        // `BifDiv` may yield: no row.
+        assert_eq!(run(&arith_fn(RtSym::BifDiv, good)).err(), Some(ERR_CALLRT));
     }
 
     /// A `Label` at op 0 without a cut is refused; block 0's own label there has one.
@@ -5470,7 +5480,7 @@ mod tests {
         let go = |sym, after: Vec<MachOp>| refused(alloc::vec![caller(MachOp::CallRt { sym, safepoint: 0 }, ok_after(after))]);
         assert_eq!(go(RtSym::BifAdd, after.clone()), None);
         assert_eq!(go(RtSym::BifSub, after.clone()), None);
-        assert_eq!(go(RtSym::BifMul, after.clone()), Some(0));
+        assert_eq!(go(RtSym::BifDiv, after.clone()), Some(0));
         // The branch the other way, over the propagation block, is not that check.
         let mut turned = after.clone();
         turned[3] = MachOp::Jcc { cond: Cond::Ne, label: 3 };

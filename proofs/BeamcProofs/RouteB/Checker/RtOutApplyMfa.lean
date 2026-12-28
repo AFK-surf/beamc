@@ -405,6 +405,12 @@ theorem apply_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         rcases which with ⟨e, -⟩ | ⟨e, -⟩ <;> rw [e] <;>
           simp only [BeamcProofs.CertCheck.BarrierRow.IsArith, mach_verify.segprod.B_TAIL_APPLY,
             mach_verify.segprod.B_CALL_APPLY, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB] <;>
+          decide)
+      (by
+        rw [hopE]
+        rcases which with ⟨e, -⟩ | ⟨e, -⟩ <;> rw [e] <;>
+          simp only [mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
+            mach_verify.segprod.B_MUL] <;>
           decide) H.body seenA H.facts
       H.noNew F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := applyWord P.arch mabi σt)
@@ -1045,7 +1051,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
           rw [isXret, S.xret] at at_
           cases at_), tailW_xret S.shared hg hgone exit (hr.trans isXret)⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop hQ (fun R' st2 res held => .inl (callBack_tailBif aRow.hb aRow.pc held gone)) tgt) ent
+      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res held => .inl (callBack_tailBif aRow.hb aRow.pc held gone)) tgt) ent
   · -- a function is about to be entered
     obtain ⟨evs, her, hstep⟩ := applyRow_entered aRow md (a := (P.X h).m) (pc := (P.X h).base) (ys := ys)
       fun s mode => by
@@ -1072,7 +1078,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
         · exact effect_of_quiet (pk.trans ⟨c1, c2, c3, rfl, id, fun _ => id⟩) hw₂),
         tailW_entered S.shared hg hstep enter⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop hQ (fun R' st2 res _ =>
+      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res _ =>
         .inl (callBack_left aRow.hb aRow.pc X.safe (.inr ⟨_, _, _, _, hstep⟩))) tgt) ent
 
 end Call

@@ -802,8 +802,9 @@ theorem prim_query_call_nd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunctio
 
 set_option maxHeartbeats 1000000 in
 theorem arith_call_nd {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
-    {pos : Usize} {s : I64} {op : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
-    (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : NotDone x.1 := by
+    {pos : Usize} {s : I64} {row : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
+    {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.arith_call p mf ar pos s row = ok x) : NotDone x.1 := by
   obtain ⟨r, ar'⟩ := x
   have h := hx
   clear hx

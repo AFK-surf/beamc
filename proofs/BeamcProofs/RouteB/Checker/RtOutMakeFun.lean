@@ -126,7 +126,7 @@ theorem makeFun_row {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
     lift] at ha
   subst ha
   simp [Std.Array.make] at hmem
-  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
+  rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
     simp_all
 
 /-- So the producer takes no check after it. -/
@@ -312,6 +312,10 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       (by
         rw [hopE.trans six]
         unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+        decide)
+      (by
+        rw [hopE.trans six]
+        unfold mach_verify.segprod.B_MUL
         decide) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := fun j => xWord mabi σt j)
@@ -611,7 +615,7 @@ theorem out_makeFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
   refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ fun ent =>
     entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
       (fun h => by rw [coll] at h; cases h) stack.2.1 ent
-  exact runs_makeFun R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv) (hev.trans htr)
+  exact runs_makeFun R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv) (hev.trans htr)
     (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inl sem) sat stack (pk.trans pk1) freeE) tgt
 
 end Run

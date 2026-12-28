@@ -325,10 +325,11 @@ theorem pair_bar_op {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.cert
   obtain ⟨blt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
   exact ⟨_, List.getElem?_eq_getElem blt, by simpa using c5⟩
 
-/-- An `Add` / `Sub`'s key is an arithmetic barrier's. -/
+/-- An `Add` / `Sub` / `Mul`'s key is an arithmetic barrier's. -/
 theorem key_arith {ins : BeamcCore.Opt.ssa.SsaInstr} {key}
     (h : certcheck_mach.path_check.barrier_key ins = ok (some key))
-    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith key.1) : BeamcProofs.SsaSym.Ext.addSub ins = false := by
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith key.1)
+    (nm : key.1 ≠ mach_verify.segprod.B_MUL) : BeamcProofs.SsaSym.Ext.addSub ins = false := by
   cases ins
   case Add d l r o =>
     exfalso
@@ -348,19 +349,29 @@ theorem key_arith {ins : BeamcCore.Opt.ssa.SsaInstr} {key}
     show certcheck_mach.path_check.B_SUB = _
     unfold certcheck_mach.path_check.B_SUB mach_verify.segprod.B_SUB
     rfl
+  case Mul d l r o =>
+    exfalso
+    unfold certcheck_mach.path_check.barrier_key at h
+    obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain rfl := Option.some.inj (Result.ok_injective h)
+    refine nm ?_
+    show certcheck_mach.path_check.B_MUL = _
+    unfold certcheck_mach.path_check.B_MUL mach_verify.segprod.B_MUL
+    rfl
   all_goals rfl
 
-/-- **The row that pairs a barrier is no `Add` / `Sub`** (`LinkOk.noArith`). -/
+/-- **The row that pairs a barrier is no `Add` / `Sub` / `Mul`** (`LinkOk.noArith`). -/
 theorem pair_notArith {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps1 : certcheck_mach.path_check.P} {key} {w w1 : Std.U64}
     {r : alloc.vec.Vec Std.U32} (h : certcheck_mach.path_check.pair_barrier ar f px ps key w = ok (some r, ar1, ps1, w1))
     {ins : BeamcCore.Opt.ssa.SsaInstr} (hkey : certcheck_mach.path_check.barrier_key ins = ok (some key))
     {bar} (hb : ps.bars.val[ps.next_bar.val]? = some bar)
-    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith bar.op) : BeamcProofs.SsaSym.Ext.addSub ins = false := by
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith bar.op)
+    (nm : bar.op ≠ mach_verify.segprod.B_MUL) : BeamcProofs.SsaSym.Ext.addSub ins = false := by
   obtain ⟨bar', hb', e⟩ := pair_bar_op h
   rw [hb] at hb'
   cases hb'
-  exact key_arith hkey (e ▸ na)
+  exact key_arith hkey (e ▸ na) (e ▸ nm)
 
 set_option maxHeartbeats 3000000 in
 /-- **The src side after a paired barrier's call returned.** `σ0`: the state the machine is paired with, `σ'` itself or,
@@ -399,7 +410,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn) (pend : PendVal pw z.1 psT vn Es)
     (ret : ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
       certcheck_mach.path_check.barrier_key ins = ok (some key) →
-      (BeamcProofs.CertCheck.BarrierRow.IsArith op ∨ BeamcProofs.SsaSym.Ext.addSub ins = false) →
+      (BeamcProofs.CertCheck.BarrierRow.IsArith op ∨ op = mach_verify.segprod.B_MUL ∨
+        BeamcProofs.SsaSym.Ext.addSub ins = false) →
       (SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
         -- PW-VAL (`RetWord.pwVal_at`)
         (∀ d r, verifierDestinations ins = [d] →
@@ -466,10 +478,13 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbar
   rw [hb0] at hbz
   cases hbz
-  have hna : BeamcProofs.CertCheck.BarrierRow.IsArith op ∨ BeamcProofs.SsaSym.Ext.addSub ins = false := by
+  have hna : BeamcProofs.CertCheck.BarrierRow.IsArith op ∨ op = mach_verify.segprod.B_MUL ∨
+      BeamcProofs.SsaSym.Ext.addSub ins = false := by
     by_cases na : BeamcProofs.CertCheck.BarrierRow.IsArith op
     · exact .inl na
-    · exact .inr (pair_notArith hpb hkey hb0 na)
+    · by_cases nm : op = mach_verify.segprod.B_MUL
+      · exact .inr (.inl nm)
+      · exact .inr (.inr (pair_notArith hpb hkey hb0 na nm))
   have back := ret ins key hins hkey hna
   have md1 : σ'.currentModule = σ1.currentModule := by
     rcases back with ⟨h, -⟩ | ⟨_, h, -⟩ <;> exact h.md

@@ -1997,6 +1997,7 @@ fn rt_entries_match_the_lean_table() {
         ".rt .BifCmp" => T::BifCmp,
         ".rt .BifAdd" => T::BifAdd,
         ".rt .BifSub" => T::BifSub,
+        ".rt .BifMul" => T::BifMul,
         ".rt .Prim" => T::Prim,
         ".rt .BsStartMatch" => T::BsStartMatch,
         ".rt .BsMatch" => T::BsMatch,
@@ -2105,13 +2106,16 @@ fn rt_entries_invariants() {
         if e.admitted {
             assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
         }
-        assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
+        if e.key != T::BifMul {
+            assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
+        }
         // Calling-convention columns: an `Own` row carries none; a producer row names its
-        // barrier, does not suspend, and has at least the x-register count argument.
+        // barrier, does not suspend (except `BifMul`, which traps with `Y_YIELD` and resumes
+        // in place under `blocking_thunk!`), and has at least the x-register count argument.
         if e.result == RtResult::Own {
             assert_eq!((e.args, e.results, e.barrier, e.fail_sentinel), (0, 0, 0, None), "{:?}", e.key);
         } else {
-            assert!(e.barrier != 0 && !e.suspends && e.args >= 1 && e.results == 1, "{:?}", e.key);
+            assert!(e.barrier != 0 && (!e.suspends || e.key == T::BifMul) && e.args >= 1 && e.results == 1, "{:?}", e.key);
         }
         for f in &RT_ENTRIES[i + 1..] {
             assert_ne!(e.key, f.key);
@@ -2160,7 +2164,7 @@ fn rt_entries_invariants() {
     ];
     assert_eq!(suspending, yields);
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
-    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::ApplyFun, T::Prim, T::Send, T::ApplyMfa, T::BifCmp, T::BifAdd, T::BifSub]);
+    assert_eq!(admitted, [T::Yield, T::GcAlloc, T::Raise, T::CallBifDirect, T::ApplyMfaPacked, T::GrowStack, T::MakeFun, T::ApplyFun, T::Prim, T::Send, T::ApplyMfa, T::BifCmp, T::BifAdd, T::BifSub, T::BifMul]);
 }
 
 /// Pointer literals (`ConstLiteral`, `LeaSym d (Literal n)`): literal arena 0 `ok`, 1 `1`,

@@ -403,9 +403,9 @@ theorem rt_entry_step_ne {i : Usize} {e : BeamcCore.Verify.mach_verify.linear.ta
   unfold mach_verify.segprod.B_BIFCMP
   simp [Array.make] at hm
   rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl <;> simp_all [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp_all [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
       mach_verify.linear.table.BAR_PRIM, mach_verify.linear.table.BAR_CALL_APPLY, mach_verify.linear.table.BAR_ADD,
-      mach_verify.linear.table.BAR_SUB]
+      mach_verify.linear.table.BAR_SUB, mach_verify.linear.table.BAR_MUL]
 
 theorem rt_row_step_ne {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
     {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
@@ -519,7 +519,7 @@ theorem step_bifcmp_op {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.ma
       · obtain ⟨-, -, _, _, _, _, _, _, _, _, -, -, hp, -, -, -, -, -, hq⟩ := hprim
         obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
         exact absurd (bar_op_eq ho) (by unfold mach_verify.segprod.B_BIFCMP; decide)
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
+      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
           BeamcProofs.RouteB.E2.arith_call_ok ha
         exact absurd (bar_op_eq ho).symm (rt_row_step_ne hrow (.inr hf))
     cases sym <;> simp [RowSym', BeamcProofs.RouteB.E2.RowSym] at hr

@@ -1499,7 +1499,7 @@ theorem prim_bo_impossible {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hq)
           unfold BeamcCore.CertCheck.certcheck_mach.path_check.exit_block at hh
           exact hne (Result.ok_injective hh).symm
-    case CallDirect | CallBif | CallApply | Send | CallFun | MakeFun | Add | Sub =>
+    case CallDirect | CallBif | CallApply | Send | CallFun | MakeFun | Add | Sub | Mul =>
       iterate 6 (try (rw [BeamcProofs.Ssa.bind_eq_ok] at ho; obtain ⟨_, _, ho⟩ := ho))
       have e := Option.some.inj (Result.ok_injective ho)
       subst e
@@ -1511,7 +1511,8 @@ theorem prim_bo_impossible {ar1 ar2 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
         BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_FUN,
         BeamcCore.CertCheck.certcheck_mach.path_check.B_MAKE_FUN,
         BeamcCore.CertCheck.certcheck_mach.path_check.B_ADD,
-        BeamcCore.CertCheck.certcheck_mach.path_check.B_SUB] at hk
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_SUB,
+        BeamcCore.CertCheck.certcheck_mach.path_check.B_MUL] at hk
     all_goals exact absurd (Result.ok_injective ho) (by simp)
   · rw [if_neg hk] at hb; cases Result.ok_injective hb
 

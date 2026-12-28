@@ -450,20 +450,60 @@ theorem push_rt_clobbers_ext {p p' : mach_verify.segprod.Prod} {first prev first
 theorem uncurry_eq {α β γ : Type} (f : α → β → γ) (x : α × β) : uncurry f x = f x.1 x.2 := by
   cases x; rfl
 
-set_option maxHeartbeats 2000000 in
+set_option maxHeartbeats 2500000 in
 /-- **`rt_row_call`** (#1771: `CallRt`'s runtime-row barrier) returns the producer unchanged. -/
 theorem rt_row_call_p {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
     {x : core.result.Result mach_verify.segprod.Op U16 × mach_verify.segprod.Prod × XA}
     (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : x.2.1 = p := by
   unfold mach_verify.segprod.rt_row_call at hx
-  repeat' (first
-    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
-    | (split at hx)
-    | (simp only [uncurry_eq] at hx))
-  all_goals first
-    | (cases Result.ok_injective hx; rfl)
-    | (simp at hx)
+  obtain ⟨nt, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨o, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  cases o with
+  | none => cases Result.ok_injective hx; rfl
+  | some r =>
+  dsimp only at hx
+  obtain ⟨na, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  by_cases hbar : r.barrier = 0#u32
+  · rw [if_pos hbar] at hx; cases Result.ok_injective hx; rfl
+  rw [if_neg hbar] at hx
+  by_cases hsus : r.suspends = true
+  · rw [if_pos hsus] at hx
+    obtain ⟨b, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+    by_cases hb : b = true
+    · rw [if_pos hb] at hx; cases Result.ok_injective hx; rfl
+    rw [if_neg hb] at hx
+    by_cases hna0 : na = 0#usize
+    · rw [if_pos hna0] at hx; cases Result.ok_injective hx; rfl
+    rw [if_neg hna0] at hx
+    try dsimp only at hx
+    by_cases hlen : na ≥ alloc.vec.Vec.len p.ri.args
+    · rw [if_pos hlen] at hx; cases Result.ok_injective hx; rfl
+    rw [if_neg hlen] at hx
+    cases hr : r.result with
+    | Own | Resolver =>
+      rw [hr] at hx; cases Result.ok_injective hx; rfl
+    | Fresh | PrimDispatch =>
+      rw [hr] at hx
+      repeat' (first
+        | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+        | (split at hx)
+        | (simp only [uncurry_eq] at hx))
+      all_goals first
+        | (cases Result.ok_injective hx; rfl)
+        | (simp at hx)
+    | Arith =>
+      rw [hr] at hx
+      obtain ⟨⟨r2, ar1⟩, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      cases Result.ok_injective hx; rfl
+  · rw [if_neg hsus] at hx
+    repeat' (first
+      | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+      | (split at hx)
+      | (simp only [uncurry_eq] at hx))
+    all_goals first
+      | (cases Result.ok_injective hx; rfl)
+      | (simp at hx)
 
 theorem rt_row_call_ext {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
@@ -1045,7 +1085,7 @@ theorem arith_check_window {mf : BeamcCore.Mach.mach.PhysMachFunction} {cret : U
     (h : mach_verify.segprod.arith_check (alloc.vec.Vec.deref mf.ops) cret pos = ok true)
     (hlt : pos.val < mf.ops.val.length) :
     ∃ (k : Nat) (s : beamc_core.mach.RtSym) (n l : U32), mf.ops.val[k]? = some (.CallRt s n) ∧
-      (s = .BifAdd ∨ s = .BifSub) ∧ ArithWindow mf.ops.val cret k pos.val l := by
+      (s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul) ∧ ArithWindow mf.ops.val cret k pos.val l := by
   unfold mach_verify.segprod.arith_check at h
   obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
@@ -1074,7 +1114,11 @@ theorem arith_check_window {mf : BeamcCore.Mach.mach.PhysMachFunction} {cret : U
     unfold mach_verify.segprod.is_arith_call at hb
     cases op with
     | CallRt s n =>
-      cases s <;> first | exact ⟨_, _, _, l, hat, .inl rfl, w⟩ | exact ⟨_, _, _, l, hat, .inr rfl, w⟩ | simp at hb
+      cases s <;> first
+        | exact ⟨_, _, _, l, hat, .inl rfl, w⟩
+        | exact ⟨_, _, _, l, hat, .inr (.inl rfl), w⟩
+        | exact ⟨_, _, _, l, hat, .inr (.inr rfl), w⟩
+        | simp at hb
     | _ => simp at hb
 
 /-- **A folded check is a `Jcc Eq`.** -/

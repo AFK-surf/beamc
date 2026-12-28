@@ -134,6 +134,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
     (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
+    (nm : op ≠ mach_verify.segprod.B_MUL)
     (fa2 : Facts ar2) (uq : ValUniq ar2) (ba : Below (ar, st)) (pfB : PendFree psT psT.lits (ar, st))
     (pf' : PendFree ps' ps'.lits (ar2, st2))
     -- the prophecy, read off the target's run
@@ -180,13 +181,13 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   rcases B with B | B
   swap
   · -- the call raised
-    refine srcPart_barrier_raised R0 gcG hA ht hpc hsg hi hte na src coh fa lk lf al nnv termL stat small run stop
+    refine srcPart_barrier_raised R0 gcG hA ht hpc hsg hi hte na nm src coh fa lk lf al nnv termL stat small run stop
       B.row fun bar r hbar hr => ?_
     obtain rfl : bar0 = bar := Option.some.inj (hbar0.symm.trans hbar)
     obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) pf' fa2 resV
       (one _ hbar r hr)
     rw [hpin, B.word r hr q hq]
-  refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na no2 src coh fa lk lf al nnv termL stat
+  refine srcPart_barrier R0 gcG hA ht hpc hsg sf ct hi hte na nm no2 src coh fa lk lf al nnv termL stat
     ?_ ?_ ?_
   · -- a `TailCallBif`
     intro arS0 psS0 wS0 _ _ x' b' sb bu fr z arm ts ar' ps1 w' _ h2 hk hbif _ _ _ Es σ2 tr2 _ _ _ _ _ _

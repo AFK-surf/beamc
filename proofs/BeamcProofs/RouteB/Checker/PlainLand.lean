@@ -72,7 +72,7 @@ theorem quiet_row {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
   subst ha
   simp [Std.Array.make] at hmem
   rcases hn with rfl | rfl | rfl <;>
-    rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;> simp_all
+    rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;> simp_all
 
 theorem quiet_exc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {q : Usize}
     {s : beamc_core.mach.RtSym} {k : U64} (hs : QuietSym s) :
@@ -243,7 +243,7 @@ theorem np_dull {st : Nat → MachEv.State World} {i : Nat} (np : ¬ InProp P st
         · exact (dull_table htbl (dull_callee hop d hc)).2 hs
         · rw [hop] at hy
           cases hy
-          rcases d.2.2.2 y n rfl with h | h | h <;> rcases hya with rfl | rfl | rfl <;> cases h
+          rcases d.2.2.2 y n rfl with rfl | rfl | rfl <;> rcases hya with h | h | h | h <;> cases h
   · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hm) with h | rfl
     · exact np (.inr ⟨m, h, by omega, hr, z⟩)
     · exact dull_notRes hop d hr.1

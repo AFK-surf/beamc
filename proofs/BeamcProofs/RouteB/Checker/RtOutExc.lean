@@ -634,7 +634,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       · have ho : P.prog.opAt (R.T.st k.1).func cl.pos.val = _ := ho
         rw [fk, hopP] at ho
         cases ho
-        rcases hy with e | e | e <;> cases e)
+        rcases hy with e | e | e | e <;> cases e)
     (fun sp h => by rw [hcop] at h; cases h) nf
   have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
     rw [← hk0]
@@ -702,7 +702,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       · show _ = some (FullVal.tuple (.atom (P.X g).prog.literals.rawMark :: _))
         rw [eP]
   refine .returned land (homeCsr P.arch P.prog (R.T.st k'.1)) ?_ ent
-  exact runs_prim R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩)
+  exact runs_prim R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩)
     run stop Q.hb Q.hk Q.pc hs1 (hev.trans htr)
     (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt
 

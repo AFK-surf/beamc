@@ -617,6 +617,7 @@ pub const BAR_MAKE_FUN: u32 = 6;
 pub const BAR_PRIM: u32 = 7;
 pub const BAR_ADD: u32 = 9;
 pub const BAR_SUB: u32 = 10;
+pub const BAR_MUL: u32 = 12;
 
 /// One runtime entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -697,7 +698,7 @@ pub(crate) fn rt_row(k: NativeThunk) -> Option<RtEntry> {
 /// R-RT-ApplyMfa, R-RT-BifCmp).
 /// Every other thunk has no row (`unmodeledRow`). A row with no `MachEv` row yet (the receive
 /// rows until Front C's #1704 moves onto this table) is not admitted.
-pub(crate) const RT_ENTRIES: [RtEntry; 20] = [
+pub(crate) const RT_ENTRIES: [RtEntry; 21] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: false,
         args: 0, results: 0, result: RtResult::Own, writes_heap: false, fail_sentinel: None, barrier: 0 },
@@ -806,7 +807,6 @@ pub(crate) const RT_ENTRIES: [RtEntry; 20] = [
     // no small integer is built from new words (`TermAlloc::alloc_words`: at the heap top, or in an
     // overflow fragment with the heap limit lowered), so the call writes the heap and never
     // collects; it fetches no signal, reads no pending exit and does not suspend (an `os_thunk`).
-    // `BifMul` has no row: `mul_impl` may yield.
     RtEntry { key: NativeThunk::BifAdd, kind: RtKind::SpecValue, footprint: 0, collects: false,
         ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true,
         fetch_local: true, args: 2, results: 1, result: RtResult::Arith, writes_heap: true,
@@ -825,6 +825,15 @@ pub(crate) const RT_ENTRIES: [RtEntry; 20] = [
     RtEntry { key: NativeThunk::BsMatch, kind: RtKind::RtBs, footprint: 0, collects: true,
         ctx_writes: 0, suspends: false, may_exit: false, admitted: false, fetch_local: true,
         args: 0, results: 0, result: RtResult::Own, writes_heap: true, fail_sentinel: None, barrier: 0 },
+    // `BifMul` (`beamrt_bif_mul`: `exports.rs` `trapping_arith_helper!`, `blocking_thunk!`):
+    // `bignum::arithmetic` may yield (`Y_YIELD`, returning `BLOCK`) across calls on large
+    // bignums (R-RT-SpecTrap, measured by `c15.py`); `collect_at_suspend` defers GC while
+    // `p.trap.is_some()` (`gc.rs:1399`), and `collects: true` conservatively keeps safepoint roots
+    // at the call site (`barrier_collects(B_MUL) == true`, `barrier_keeps_frame(B_MUL) == false`).
+    RtEntry { key: NativeThunk::BifMul, kind: RtKind::SpecValue, footprint: 0, collects: true,
+        ctx_writes: CTX_EXC, suspends: true, may_exit: false, admitted: true,
+        fetch_local: true, args: 2, results: 1, result: RtResult::Arith, writes_heap: true,
+        fail_sentinel: Some(crate::abi::TERM_THE_NON_VALUE), barrier: BAR_MUL },
 ];
 
 /// One admitted primitive (R-RT-ROW-DATA, `ADMITTED_PRIMS`): the row of `CallRt Prim` for that

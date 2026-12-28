@@ -478,11 +478,12 @@ theorem key_ne_tail : certcheck_mach.path_check.B_CALL_DIRECT ≠ certcheck_mach
     certcheck_mach.path_check.B_MAKE_FUN ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
     certcheck_mach.path_check.B_PRIM ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
     certcheck_mach.path_check.B_ADD ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
-    certcheck_mach.path_check.B_SUB ≠ certcheck_mach.path_check.B_TAIL_APPLY := by
+    certcheck_mach.path_check.B_SUB ≠ certcheck_mach.path_check.B_TAIL_APPLY ∧
+    certcheck_mach.path_check.B_MUL ≠ certcheck_mach.path_check.B_TAIL_APPLY := by
   unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
     certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_CALL_FUN
     certcheck_mach.path_check.B_MAKE_FUN certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_ADD
-    certcheck_mach.path_check.B_SUB certcheck_mach.path_check.B_TAIL_APPLY
+    certcheck_mach.path_check.B_SUB certcheck_mach.path_check.B_MUL certcheck_mach.path_check.B_TAIL_APPLY
   decide
 
 /-- No row's code is a tail fun call's. -/
@@ -494,11 +495,12 @@ theorem key_ne_tailFun : certcheck_mach.path_check.B_CALL_DIRECT ≠ certcheck_m
     certcheck_mach.path_check.B_MAKE_FUN ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
     certcheck_mach.path_check.B_PRIM ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
     certcheck_mach.path_check.B_ADD ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
-    certcheck_mach.path_check.B_SUB ≠ certcheck_mach.path_check.B_TAIL_FUN := by
+    certcheck_mach.path_check.B_SUB ≠ certcheck_mach.path_check.B_TAIL_FUN ∧
+    certcheck_mach.path_check.B_MUL ≠ certcheck_mach.path_check.B_TAIL_FUN := by
   unfold certcheck_mach.path_check.B_CALL_DIRECT certcheck_mach.path_check.B_CALL_BIF
     certcheck_mach.path_check.B_CALL_APPLY certcheck_mach.path_check.B_SEND certcheck_mach.path_check.B_CALL_FUN
     certcheck_mach.path_check.B_MAKE_FUN certcheck_mach.path_check.B_PRIM certcheck_mach.path_check.B_ADD
-    certcheck_mach.path_check.B_SUB certcheck_mach.path_check.B_TAIL_FUN
+    certcheck_mach.path_check.B_SUB certcheck_mach.path_check.B_MUL certcheck_mach.path_check.B_TAIL_FUN
   decide
 
 set_option maxHeartbeats 1000000 in
@@ -536,7 +538,8 @@ theorem barrier_key_ne_tailFun {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact key_ne_tailFun.2.2.2.2.1
       | exact key_ne_tailFun.2.2.2.2.2.1
       | exact key_ne_tailFun.2.2.2.2.2.2.2.1
-      | exact key_ne_tailFun.2.2.2.2.2.2.2.2
+      | exact key_ne_tailFun.2.2.2.2.2.2.2.2.1
+      | exact key_ne_tailFun.2.2.2.2.2.2.2.2.2
 
 set_option maxHeartbeats 1000000 in
 /-- **No row has a tail apply's key**: only the terminator `TailCallApply` pairs its barrier. -/
@@ -573,7 +576,8 @@ theorem barrier_key_ne_tail {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact key_ne_tail.2.2.2.2.1
       | exact key_ne_tail.2.2.2.2.2.1
       | exact key_ne_tail.2.2.2.2.2.2.2.1
-      | exact key_ne_tail.2.2.2.2.2.2.2.2
+      | exact key_ne_tail.2.2.2.2.2.2.2.2.1
+      | exact key_ne_tail.2.2.2.2.2.2.2.2.2
 
 /-- **The pairs consumed so far name the barriers consumed so far**, in order; none is a tail apply's (after which the
 walk ends). -/

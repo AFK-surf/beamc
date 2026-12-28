@@ -210,7 +210,7 @@ structure Stats (P : WProg World) (row : MachEv.AbiRow) (ssigs : BeamcProofs.Ssa
   /-- `owes_of`'s and `walk_of`'s premise `rt`. The samples have no `ApplyMfa`, which the certified encoding admits too. -/
   rt : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
     s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-      s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .Send
+      s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨ s = .Send
   /-- What the image says of the `MakeFun` calls. The samples have none. -/
   makeFun : MakeFunOk P abiReal
   /-- What the image says of the `Prim` calls. The samples have none. -/
@@ -254,7 +254,7 @@ def rtAdmitted : beamc_core.mach.MachOp → Bool
 theorem rt_of_all {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ ops, rtAdmitted op = true) (g pc : Nat)
     (s : beamc_core.mach.RtSym) (sp : U32) (hop : prog.opAt g pc = some (.CallRt s sp)) :
     s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-      s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .Send := by
+      s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨ s = .Send := by
   have hop' : (prog.funcs[g]?).bind (·[pc]?) = some (.CallRt s sp) := hop
   obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
   have ok := h ops (List.mem_of_getElem? hops) _ (List.mem_of_getElem? hk)
@@ -269,7 +269,8 @@ theorem rt_of_all {prog : MachEv.Prog} (h : ∀ ops ∈ prog.funcs, ∀ op ∈ o
     | exact .inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))
     | exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl)))))))
     | exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl))))))))
-    | exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl))))))))
+    | exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl rfl)))))))))
+    | exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr rfl)))))))))
     | simp [rtAdmitted] at ok
 
 /-- Whether an op makes no closure. -/
@@ -376,7 +377,7 @@ theorem owes_of_data {k : Usize}
     S.prog atomNames_f0 S.bifKeys S.keys (fun pid _ => S.bifLink pid) S.makeFun
     (RtOutApplyMfa.applyOk_of_none fun _ _ _ =>
       ⟨fun h => by simpa using S.rt _ _ _ _ h, fun h => by simpa using S.rt _ _ _ _ h⟩) S.prims
-    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h | h <;> simp [h])
+    (fun _ _ _ _ h => by rcases S.rt _ _ _ _ h with h | h | h | h | h | h | h | h | h | h | h <;> simp [h])
     (fun g hg => (owes_f0 A g hg).raw) s0 σ0 b
     (apart σ0.process.pid)
 

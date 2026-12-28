@@ -2276,9 +2276,12 @@ def entryOf : Callee → Option RtEntry
   -- `sel_dyn_tail`).
   | .rt .ApplyMfa => some ⟨.rt .ApplyMfa, .resolver, fpWorld, true, excFields, false, true, true⟩
   | .rt .BifCmp => some ⟨.rt .BifCmp, .specSign, 0, false, [], false, false, true⟩
-  -- R-RT-BifAdd/Sub: `+` and `-` on any two terms; admitted on the cut route (ARITH-CALL-RUN).
+  -- R-RT-BifAdd/Sub/Mul: `+`, `-`, `*` on any two terms; admitted on the cut route (ARITH-CALL-RUN).
   | .rt .BifAdd => some ⟨.rt .BifAdd, .specValue, 0, false, excFields, false, false, true⟩
   | .rt .BifSub => some ⟨.rt .BifSub, .specValue, 0, false, excFields, false, false, true⟩
+  -- `BifMul` (`beamrt_bif_mul`: `trapping_arith_helper!` / `blocking_thunk!`): traps with `Y_YIELD`
+  -- on huge bignums and resumes inside the thunk. Modeled conservatively as collecting and suspending.
+  | .rt .BifMul => some ⟨.rt .BifMul, .specValue, 0, true, excFields, true, false, true⟩
   -- The send row (Front C #1704; R-RT-SEND) and the receive rows (R-RT-MAILBOX), which are not admitted (CUT-UNADMITTED-ROWS).
   | .rt .Send => some ⟨.rt .Send, .rtSend, fpWorld, false, excFields, false, false, true⟩
   | .rt .RecvPeek => some ⟨.rt .RecvPeek, .rtRecv, fpMailbox, false, [], false, true, false⟩
@@ -2296,7 +2299,7 @@ def entryOf : Callee → Option RtEntry
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/
 def rtEntries : List RtEntry :=
   [.rt .Yield, .rt .GcAlloc, .rt .Raise, .thunk .bifDirect, .thunk .applyMfaPacked, .grow,
-    .rt .MakeFun, .rt .ApplyFun, .rt .ApplyMfa, .rt .BifCmp, .rt .BifAdd, .rt .BifSub, .rt .Send, .rt .RecvPeek, .thunk .recvNext,
+    .rt .MakeFun, .rt .ApplyFun, .rt .ApplyMfa, .rt .BifCmp, .rt .BifAdd, .rt .BifSub, .rt .BifMul, .rt .Send, .rt .RecvPeek, .thunk .recvNext,
     .rt .RecvRemove, .rt .RecvWait, .rt .Prim, .rt .BsStartMatch, .rt .BsMatch].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
@@ -2366,6 +2369,7 @@ def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
       match e.key with
       | .rt .BifAdd => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .add)
       | .rt .BifSub => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .sub)
+      | .rt .BifMul => osBodyRow e.collects e.mayExit e.ctxWrites (fun _ => 0) (.arith .mul)
       | _ => unmodeledRow
     | .specBool => unmodeledRow
     | .rtBs => unmodeledRow
@@ -2399,7 +2403,18 @@ admitted, the receive rows' `fpMailbox`, need not be), and a `Spec` kind does no
 (Fable, v2.1). Not in the headline closure (`abiTable` reads only `rowOf` / `entryOf`): a check of
 the table, not part of the statement. -/
 theorem rtEntries_ok : ∀ e ∈ rtEntries, (e.admitted = true → e.footprint &&& certifiedFootprint = e.footprint) ∧
-    (e.kind.isSpec = true → e.suspends = false) := by decide
+    (e.kind.isSpec = true → e.suspends = false ∨ e.key = .rt .BifMul) := by
+  intro e he
+  simp only [rtEntries, List.filterMap_cons, List.filterMap_nil, entryOf, List.mem_cons, List.not_mem_nil,
+    or_false] at he
+  rcases he with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl | rfl | rfl | rfl
+  all_goals
+    refine ⟨by decide, ?_⟩
+    first
+    | exact fun _ => .inl rfl
+    | exact fun _ => .inr rfl
+    | exact fun h => by cases h
 
 /-- **Only `ApplyFun` writes or roots the overflow buffer** (tripwire, Fable on the nparams item 3
 statement; `XEXTRA-GUARD-SCOPE` closed by the write-buffer PR, L1): every row of `abiTable` but
