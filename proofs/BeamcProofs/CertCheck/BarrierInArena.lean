@@ -73,7 +73,7 @@ theorem bnd_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved : S
       exact lt_of_lt_of_le (b1.2.1 _ _ ⟨e0, he0, rfl, rfl⟩) hl
     · obtain ⟨-, k, hk⟩ := hf no
       exact (List.getElem?_eq_some_iff.mp hk).1
-  · rcases hcar e he with ⟨ha, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, hr, hne, hn⟩ | ⟨-, -, -, -, hst, -, -, hvs⟩
+  · rcases hcar e he with ⟨ha, -, -, -, -, -, w, hw, -⟩ | ⟨-, -, r, hr, hne, hn⟩ | ⟨-, -, -, -, hst, -, -, hvs⟩ | ⟨-, ha, -, -, hfr⟩
     · have a1 := inA ha.1
       simp only [wArena, List.length_map] at a1
       exact ⟨by omega, inW hw⟩
@@ -90,6 +90,9 @@ theorem bnd_boundary {ar ar1 ar2 : Arena} {st st1 st2 : MState} {roots saved : S
           | some w => exact inW hw
         · have := inA hsv; simp only [wArena, List.length_map] at this; omega
       exact ⟨by omega, a2⟩
+    · have a1 := inA ha.1
+      simp only [wArena, List.length_map] at a1
+      exact ⟨by omega, (hfr no).2.1⟩
 
 /-- **The tables after `barrier_gc_step`** name nodes of its arena. -/
 theorem bnd_barrier (R : Reads) {ar ar1 : Arena} {st st1 : MState} {kind : opt_verify.seg.StepKind}
