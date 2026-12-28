@@ -1102,32 +1102,20 @@ private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u3
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   refine ⟨alloc.vec.Vec.from [12#u64] (by scalar_tac), ?_⟩
   unfold encode.prim_key encode.serialize_prim
-  simp only [lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new]
-  dsimp only
-  rw [dite_eq_left (by simp [h1])]
-  simp only [bind_ok, prim_key_loop_nil]
-  rfl
+  simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem prim_key_ok_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   refine ⟨alloc.vec.Vec.from [13#u64] (by scalar_tac), ?_⟩
   unfold encode.prim_key encode.serialize_prim
-  simp only [lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new]
-  dsimp only
-  rw [dite_eq_left (by simp [h1])]
-  simp only [bind_ok, prim_key_loop_nil]
-  rfl
+  simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
   refine ⟨alloc.vec.Vec.from [18#u64] (by scalar_tac), ?_⟩
   unfold encode.prim_key encode.serialize_prim
-  simp only [hk18, lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new]
-  dsimp only
-  rw [dite_eq_left (by simp [h1])]
-  simp only [bind_ok, prim_key_loop_nil]
-  rfl
+  simp [hk18, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem prim_row_12 :
     mach_verify.linear.table.prim_row 12#u32 =
@@ -1558,18 +1546,34 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rcases hput with ⟨_, rfl, hd1⟩ | ⟨_, rfl, hd1⟩
             · obtain ⟨kp, hkp⟩ := prim_key_ok_12
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
+              have hdefs : certcheck_mach.path_check.prim_defs_ok dsM.deref .MapPutAssoc usM.deref = ok true := by
+                unfold certcheck_mach.path_check.prim_defs_ok
+                simp only [hkp, bind_ok]
+                change (do let o ← mach_verify.linear.table.prim_row 12#u32; _) = ok true
+                simp only [prim_row_12, hlen1, bind_ok, ite_true]
+              have hqk : certcheck_mach.path_check.prim_query_key .MapPutAssoc = ok none := by
+                unfold certcheck_mach.path_check.prim_query_key
+                simp only [hkp, bind_ok]
+                change (do let o ← mach_verify.linear.table.prim_row 12#u32; _) = ok none
+                simp only [prim_row_12, bind_ok]
               refine ⟨_, ?_⟩
-              unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
-                certcheck_mach.path_check.prim_query_key
-              simp only [hkp, bind_ok]; dsimp only
-              simp only [prim_row_12, hlen1, certcheck_mach.path_check.barrier_key_loop0, bind_ok, ite_true]
+              unfold certcheck_mach.path_check.barrier_key
+              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk]
             · obtain ⟨kp, hkp⟩ := prim_key_ok_13
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
+              have hdefs : certcheck_mach.path_check.prim_defs_ok dsM.deref .MapPutExact usM.deref = ok true := by
+                unfold certcheck_mach.path_check.prim_defs_ok
+                simp only [hkp, bind_ok]
+                change (do let o ← mach_verify.linear.table.prim_row 13#u32; _) = ok true
+                simp only [prim_row_13, hlen1, bind_ok, ite_true]
+              have hqk : certcheck_mach.path_check.prim_query_key .MapPutExact = ok none := by
+                unfold certcheck_mach.path_check.prim_query_key
+                simp only [hkp, bind_ok]
+                change (do let o ← mach_verify.linear.table.prim_row 13#u32; _) = ok none
+                simp only [prim_row_13, bind_ok]
               refine ⟨_, ?_⟩
-              unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
-                certcheck_mach.path_check.prim_query_key
-              simp only [hkp, bind_ok]; dsimp only
-              simp only [prim_row_13, hlen1, certcheck_mach.path_check.barrier_key_loop0, bind_ok, ite_true]
+              unfold certcheck_mach.path_check.barrier_key
+              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk]
           obtain ⟨keyPut, hkeyPut⟩ := hkey_put
           have hfl_n' : flM = none := by
             rcases hflM with h | ⟨hp, -⟩
