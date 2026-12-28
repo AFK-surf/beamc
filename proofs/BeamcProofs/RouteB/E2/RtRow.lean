@@ -80,10 +80,12 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
                   ok (.Ok o, ar')) ∨
              (prow.result = .XRegsTail ∧
                 ∃ n, 2 ≤ n.val ∧ n.val ≤ 65535 ∧ k.val % 2 ^ 32 = n.val ∧
-                  (mach_verify.segprod.prim_xregs_tail_branch_call p mf ar pos s prow key n =
-                    ok (.Ok o, ar') ∨
-                  mach_verify.segprod.prim_query_call p mf ar pos s prow key n =
-                    ok (.Ok o, ar'))))))) ∨
+                  (((k.val / 2 ^ 32) % 2 = 1 ∧
+                    mach_verify.segprod.prim_xregs_tail_branch_call p mf ar pos s prow key n =
+                      ok (.Ok o, ar')) ∨
+                  ((k.val / 2 ^ 32) % 2 = 0 ∧
+                    mach_verify.segprod.prim_query_call p mf ar pos s prow key n =
+                      ok (.Ok o, ar')))))))) ∨
        (r.result = .Arith ∧ p' = p ∧
           mach_verify.segprod.arith_call p mf ar pos s r.barrier = ok (.Ok o, ar'))) := by
   unfold mach_verify.segprod.rt_row_call at h
@@ -277,7 +279,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
       obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨c1, hc1, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨i5, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
       swap
       · have e := Result.ok_injective h; simp at e
@@ -315,19 +317,73 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
           have : (~~~4294967296#64).toNat &&& (2 ^ 32 - 1) = 2 ^ 32 - 1 := by decide
           rw [this]
         rw [← hmod_eq, Nat.mod_eq_of_lt hlt]
+      have hi5' : i5 = k &&& i3 := by
+        first | exact (Result.ok_injective hi5).symm | (simp only [lift] at hi5; exact (Result.ok_injective hi5).symm)
+      have hbit : ∀ (x : Nat), (x &&& 2 ^ 32 ≠ 0 → (x / 2 ^ 32) % 2 = 1) ∧
+          (x &&& 2 ^ 32 = 0 → (x / 2 ^ 32) % 2 = 0) := by
+        intro x
+        have ht : Nat.testBit x 32 = decide ((x / 2 ^ 32) % 2 = 1) := by
+          simp [Nat.testBit_to_div_mod, Nat.shiftRight_eq_div_pow]
+        have ha : (x &&& 2 ^ 32 ≠ 0) ↔ Nat.testBit x 32 = true := by
+          rw [Nat.testBit, Nat.and_comm]
+          constructor
+          · intro hne
+            have hdiv : (x / 2 ^ 32) % 2 = 1 := by
+              by_contra h0
+              have : (x / 2 ^ 32) % 2 = 0 := by omega
+              have : x &&& 2 ^ 32 = 0 := by
+                rw [Nat.eq_zero_iff_testBit_eq_false]
+                intro j
+                rw [Nat.testBit_and]
+                by_cases hj : j = 32
+                · subst hj; simp [Nat.testBit_to_div_mod, Nat.shiftRight_eq_div_pow, this]
+                · have : (2 ^ 32 : Nat).testBit j = false := by
+                    rw [Nat.testBit_two_pow]; simp [hj]
+                  simp [this]
+              exact hne this
+            simp [Nat.shiftRight_eq_div_pow, hdiv]
+          · intro htb h0
+            have h1 := congrArg (fun n => Nat.testBit n 32) h0
+            rw [Nat.testBit_and, Nat.testBit_two_pow_self, Bool.and_true] at h1
+            exact absurd (htb.symm.trans h1) (by decide)
+        constructor
+        · intro hne; exact of_decide_eq_true (ht.symm.trans (ha.mp hne))
+        · intro hz
+          have hf : Nat.testBit x 32 = false := by
+            cases hb : Nat.testBit x 32
+            · rfl
+            · exact absurd hz (ha.mpr hb)
+          have := of_decide_eq_false (ht.symm.trans hf)
+          omega
       split at h
-      · obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+      · rename_i hne0
+        have hnz : k.val &&& 2 ^ 32 ≠ 0 := by
+          intro hz
+          have : i5 = 0#u64 := by
+            apply UScalar.eq_of_val_eq
+            rw [hi5', hi3']
+            exact hz
+          exact absurd this hne0
+        obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, rfl⟩ := e
         exact .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, Or.inr ⟨hres, rfl, i1, code,
-          key, prow, vidx_some hi1, ho1, ho2, .inr (.inr ⟨hpr, n, by omega, by omega, hmod, .inl hq⟩)⟩⟩
-      · obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+          key, prow, vidx_some hi1, ho1, ho2, .inr (.inr ⟨hpr, n, by omega, by omega, hmod, .inl ⟨(hbit k.val).1 hnz, hq⟩⟩)⟩⟩
+      · rename_i hnot
+        have hz : k.val &&& 2 ^ 32 = 0 := by
+          have heq0 : i5 = 0#u64 := by
+            by_contra hne
+            exact hnot (by simpa using hne)
+          have := congrArg UScalar.val heq0
+          rw [hi5', hi3'] at this
+          exact this
+        obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, rfl⟩ := e
         exact .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, Or.inr ⟨hres, rfl, i1, code,
-          key, prow, vidx_some hi1, ho1, ho2, .inr (.inr ⟨hpr, n, by omega, by omega, hmod, .inr hq⟩)⟩⟩
+          key, prow, vidx_some hi1, ho1, ho2, .inr (.inr ⟨hpr, n, by omega, by omega, hmod, .inr ⟨(hbit k.val).2 hz, hq⟩⟩)⟩⟩
   · -- Arith
     rename_i hres
     obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
