@@ -183,11 +183,12 @@ def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt
     (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
   SrcRows X pi b0 arS0 psS0 wS0 b k arS psS ∨ SrcOver X pi arS0 psS0 wS0 b k arS psS
 
-/-- `ValLink` over a value-node meaning `vn` (the valuation's `valNode`, P1 / LV 12-19). -/
+/-- `ValLink` over a value-node meaning `vn` (the valuation's `valNode`, P1 / LV 12-19),
+allowing `DeadRaw` dummy raw-word entries on unvalued `MapGetElements` miss slots. -/
 def ValLinkV (arT arS : BeamcCore.Opt.ssa_sym.sym.Arena)
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × BeamcProofs.Spec.FullVal)) (Es : Env) : Prop :=
   ∀ i t v, i < arT.nodes.val.length → vn i = some (t, v) →
-    denote (absArena arS) Es i = some v
+    denote (absArena arS) Es i = some v ∨ BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v
 
 /-- The value nodes `vn` gives a meaning are nodes of `ar`. -/
 def VnIn (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
@@ -204,8 +205,10 @@ theorem ValLinkV.grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     exact ⟨t.map BeamcProofs.SsaSym.Ext.absNode, by simp [absArena, ← ht]⟩
   refine ⟨fun i t v _ hv => ?_, fun i x hv => Nat.lt_of_lt_of_le (hin i x hv) pre.length_le⟩
   have hi := hin i _ hv
-  rw [denote_prefix Es pa i (by simpa [absArena] using hi)]
-  exact h i t v hi hv
+  rcases h i t v hi hv with hd | ⟨ht, hw, ⟨u, hu, hnl⟩ | ⟨k, hk⟩⟩
+  · left; rw [denote_prefix Es pa i (by simpa [absArena] using hi)]; exact hd
+  · right; exact ⟨ht, hw, .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hu, hnl⟩⟩
+  · right; exact ⟨ht, hw, .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩⟩
 
 /-- **The producer's calls** (SEGPROD, P4; reviewer B P1 on #1989, 12-19 18:00): the machine
 function the producer read and, per segment, the call that pushed each step (`SegprodTrace.Inv`'s

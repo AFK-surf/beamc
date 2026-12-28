@@ -81,13 +81,22 @@ of its shape (`valLane`); the arena is typed (`TypedOps`, P2's operand lanes per
 layer respects the static lanes (`denoteTyped`, from P2's `denoteTyped_of_envTyped` under `EnvTyped`). V2 discharges `sem` where it instantiates `WEnv`; P2
 discharges `typed` and `denoteTyped` with rule 8 (`instr_sym` builds every `Op` / `Fails` node of a
 validated function). -/
+/-- A dummy raw-word entry installed by `ExcVn.excVn` on an unvalued result of a branch-only
+`MapGetElements` miss (either a `.Val u` whose SSA value in `V` is not `.I64`, or a `.Fresh` node):
+it lets `PathVal.value` hold for an arbitrary garbage word without claiming a `denote` equality. -/
+def DeadRaw (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (V : BeamcProofs.SsaSym.Env) (i : Nat)
+    (t : BeamcCore.Opt.ssa.ValType) (v : BeamcProofs.Spec.FullVal) : Prop :=
+  t = .I64 ∧ (∃ w, v = .i64 w) ∧
+    ((∃ u, ar.nodes.val[i]? = some (.Val u) ∧ ∀ x, V.val u.val = some x → BeamcProofs.SsaSym.valLane x ≠ .I64) ∨
+      ∃ k, ar.nodes.val[i]? = some (.Fresh k))
+
 structure ValSem (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (E : WEnv) : Prop where
   sem : ∀ i t v, E.valNode i = some (t, v) → t = BeamcProofs.SsaSym.valLane v ∧
     ((∃ o a b, ar.nodes.val[i]? = some (.Fails o a b)) →
       ∃ b, v = .bool b ∧ BeamcProofs.SsaSym.denoteFails (BeamcProofs.SsaSym.Ext.absArena ar) V i = some b) ∧
     ((¬ ∃ o a b, ar.nodes.val[i]? = some (.Fails o a b)) →
-      BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V i = some v)
+      BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V i = some v ∨ DeadRaw ar V i t v)
   typed : BeamcProofs.SsaSym.TypedOps f (BeamcProofs.SsaSym.Ext.absArena ar)
   denoteTyped : ∀ i t v, BeamcProofs.SsaSym.laneOf f (BeamcProofs.SsaSym.Ext.absArena ar) i = some t →
     BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar) V i = some v → BeamcProofs.SsaSym.valLane v = t

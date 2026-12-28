@@ -279,6 +279,7 @@ theorem valLink_ret (hbr : ps.bar_res = br)
       have hS : (absArena arS)[i]? = some (.val k.val) := by
         simp only [absArena, List.getElem?_map,
           BeamcProofs.CertCheck.AddSound.prefix_getElem? pre4 h1, Option.map_some, absNode]
+      left
       rw [denote.eq_def, hS]
       show (retEnv pw ps ar4 Es).val k.val = some x
       unfold retEnv
@@ -293,6 +294,7 @@ theorem valLink_ret (hbr : ps.bar_res = br)
     · rename_i hsr
       have hi : i < (absArena ar3).length := by simpa [absArena] using hsr.1
       have preA : absArena ar3 <+: absArena arS := by unfold absArena; exact pre3.map _
+      left
       rw [BeamcProofs.SsaSym.denote_prefix _ preA i hi, retEnv_denote hbr hpr nov hsr]
       exact link i t v hsr.1 hv
     · cases hv
