@@ -133,6 +133,8 @@ structure RunsOwe (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (�
     (s0 : MachEv.State World) : Prop where
   /-- The preamble's reads (START-NODES); of the program, not of a run. -/
   start : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
+  /-- Soundness of `src_must_facts` for every cut-entry source state. -/
+  smSound : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.CutWalk.SmSound (P.X g) c
   steps : ∀ τ : Traj (edgeW P mabi) s0, SoFar σ0 τ → StepsOwe (selfRun τ) row
   /-- A step from the running state a run is at, whose regions are apart, writes only what may be written. -/
   writes : ∀ (τ : Traj (edgeW P mabi) s0) n (hn : InLen τ.len n), (τ.st n).outcome = .running →
@@ -225,6 +227,7 @@ theorem limit_run {τ : Traj (edgeW P mabi) s0} (m : Nat) (hin : InLen τ.len (m
 include S b O in
 theorem runOwes_of (τ : Traj (edgeW P mabi) s0) (H : SoFar σ0 τ) : RunOwes row τ where
   start := O.start
+  smSound := O.smSound
   steps := O.steps τ H
   abs := abs_run S b τ
   stub := H.stub

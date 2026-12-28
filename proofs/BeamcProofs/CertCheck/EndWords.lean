@@ -125,9 +125,9 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
       (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   unfold TgtAt at ht
-  obtain ⟨_, hpx, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
-  obtain ⟨_, hpx', _, w1', ar3', st0', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur',
-    tend, mem, ar6, st4, heap, st5, heap0, st0n, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,
+  obtain ⟨_, hpx, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨_, hpx', _, w1', ar3', st0', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur',
+    tend, mem, ar6, st4, heap, st5, heap0, st0n, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hloop, hmem, hh1,
     -, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -135,6 +135,7 @@ theorem src_end_st (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.U
   simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
   obtain ⟨rfl, rfl⟩ := hpr'
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
+  rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   obtain ⟨n, stp', e', -, hw2⟩ := path_loop1_walk hloop
   have rest := rtg_rest ((rtg_of_walkRun hw).tail (.iter hi)) (rtg_of_walkRun hw2) end_stuck

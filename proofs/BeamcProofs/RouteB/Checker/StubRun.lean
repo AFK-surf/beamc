@@ -150,8 +150,13 @@ theorem runsOwe_of {cert : MachRel.Cert} {dep : Nat → Nat → Bool} {fl : Nat 
         v ≠ ssa_sym.sym.NONE.val)
     (steps : ∀ τ : Traj (edgeW P mabi) s0, SoFar σ0 τ → StepsOwe (selfRun τ) row)
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (K : Keys P unpack exportOf) : RunsOwe P mabi row σ0 s0 where
+    (K : Keys P unpack exportOf)
+    (rf : ∀ g, g < P.nfun → BeamcProofs.SsaSym.Ext.RawFlow (P.X g).f) :
+    RunsOwe P mabi row σ0 s0 where
   start := startReads_prog S named
+  smSound := fun g hg c =>
+    have E := (S.fn g hg).edge
+    BeamcProofs.CertCheck.CutWalk.smSound_of_rows E.rows (rf g hg) E.mean E.facts E.typed (named g hg)
   steps := steps
   writes := fun τ n hn run so H os bs xs =>
     writes_owed real b S G cs x86 frame (by subst real; exact stubStore_of S x86) K τ n hn run so H os bs xs

@@ -45,7 +45,7 @@ theorem pendFree_start {X : CutCtx World} {c : Nat} (hs : StartReads X c) :
       BeamcProofs.CertCheck.PendPin.PendFree psT lits (y.1, y.2.1) := by
   intro pi ci ar0 w0 y psT lits hci _ ht
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
   subst hci
   have g := paired_results_grow hpr
@@ -54,7 +54,23 @@ theorem pendFree_start {X : CutCtx World} {c : Nat} (hs : StartReads X c) :
   cases hov : ar4.overflow
   · obtain ⟨cov, lrl⟩ := hs ar0 w0 w1 ar3 st env rd lits hsr
     have hL := startRead_notPend (ps := startP env rd lits bf br tr al) rfl hpr hov
-    exact ⟨(cov.mono g).monoL hL, fun p hp => ((lrl p hp).mono g).monoL hL⟩
+    have hcovM : BeamcProofs.CertCheck.LiveWalk.Cov
+        (StartRead (alloc.vec.Vec.deref rd) ar3) ar4 stM := by
+      have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+      have hbt := (BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm).2.1
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
+      intro x hx
+      refine cov.mono g x ?_
+      rcases hx with (⟨e, he, ex⟩ | ⟨e, he, ex⟩ | ⟨e, he, ex⟩ | ⟨e, he, ex⟩ | ⟨t, ht, tx⟩) | ⟨hf, hx⟩
+      · exact .inl (.inl ⟨e, by rwa [hmf] at he, ex⟩)
+      · exact .inl (.inr (.inl ⟨e, by rwa [hmf] at he, ex⟩))
+      · rcases hbt e he with h0 | ⟨hm, _⟩
+        · exact .inl (.inr (.inr (.inl ⟨e, h0, ex⟩)))
+        · exact .inl (.inr (.inr (.inr (.inr ⟨e.1, hm, ex⟩))))
+      · exact .inl (.inr (.inr (.inr (.inl ⟨e, by rwa [hmf] at he, ex⟩))))
+      · exact .inl (.inr (.inr (.inr (.inr ⟨t, by rwa [hmf] at ht, tx⟩))))
+      · exact .inr ⟨by rwa [hmf] at hf, by rwa [hmf] at hx⟩
+    exact ⟨hcovM.monoL hL, fun p hp => ((lrl p hp).mono g).monoL hL⟩
   · refine ⟨fun x _ T gT no _ _ => ?_, fun p _ T gT no _ _ => ?_⟩ <;>
       (have := gT.2 hov; simp_all)
 
@@ -70,7 +86,7 @@ theorem valsVal_at (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : CutCtx 
     (hv : vals.val = [] ∨ ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2 = vals) :
     ∀ t ∈ vals.val, ∃ k, y.1.nodes.val[t.val]? = some (.Val k) := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
   have g := walkRun_grow R gcG (barGrows gcG) hw (.inr hy)
   have nov : ar4.overflow = false := by
     cases h4 : ar4.overflow

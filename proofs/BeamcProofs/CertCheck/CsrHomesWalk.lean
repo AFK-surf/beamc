@@ -43,13 +43,16 @@ theorem homesTab_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cut
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     HomesTab X.abi.csr_slots.val (y.1, y.2.1) := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
   obtain ⟨homes, ar1, hch, hh⟩ := startRun_homes hsr
   have g13 := BeamcProofs.CertCheck.StartGrows.startGrows X ci.val ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
   have g34 := paired_results_grow hpr
   have h1 := homesTab_start hch hh
   rw [BeamcProofs.Ssa.deref_val] at h1
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+  have hch_eq : stM.csr_homes = st.csr_homes := by
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
   exact homesTab_run R gcG hw hy
-    (h1.keep (b := (ar4, st)) rfl (BeamcProofs.CertCheck.AddReach.grows_trans' g13 g34))
+    (h1.keep (b := (ar4, stM)) hch_eq (BeamcProofs.CertCheck.AddReach.grows_trans' g13 g34))
 
 end BeamcProofs.CertCheck.CsrHomesWalk
