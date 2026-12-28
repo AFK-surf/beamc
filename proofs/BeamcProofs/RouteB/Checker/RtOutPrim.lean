@@ -263,8 +263,9 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
     ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, dty, r.uniq⟩,
     by rw [← hkus, ← klen]; exact hlen, ?_,
     fun tr ct no =>
-      have notMapMG : ∀ ds' pa' tf', ins ≠ .Prim ds' .MapGetElements pa' (some tf') := by
-        rintro _ _ _ rfl
+      have notMapMG : ∀ ds' pa' tf', _ ≠ .Prim ds' .MapGetElements pa' (some tf') := by
+        rintro _ _ _ h
+        cases h
         rcases hexc with ⟨e, -⟩ | ⟨e, -⟩ <;> cases e
       ⟨resTy notMapMG (T := .Term) dty (F.fwd ci hs) tr ct no, nmd notMapMG (F.fwd ci hs) tr ct no⟩⟩
   · have h := fin.2 vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
@@ -408,8 +409,9 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
     rw [hkus] at h
     exact h
   · intro hc81213
-    have notMapMG : ∀ ds' pa' tf', ins ≠ .Prim ds' .MapGetElements pa' (some tf') := by
-      rintro ds' pa' tf' rfl
+    have notMapMG : ∀ ds' pa' tf', _ ≠ .Prim ds' .MapGetElements pa' (some tf') := by
+      rintro ds' pa' tf' h
+      cases h
       rcases hc81213 with rfl | rfl | rfl | ⟨rfl, hflN⟩
       · have ep := cc.1 rfl; cases ep
       · have ep := cc.2.2.1 rfl; cases ep
