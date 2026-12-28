@@ -1256,7 +1256,7 @@ private theorem callClobbers_valued_le {p : mach_verify.segprod.Prod} {ar ar' : 
     Bool.false_eq_true, ite_false, Nat.add_zero]
   change valued ws2.val ≤ rets.val.length
   rw [pushNone_false_valued hws2, BeamcProofs.CertCheck.BifCmpEff.rets_loop hws1]
-  exact (List.countP_le_length _).trans (by simp)
+  exact List.countP_le_length.trans (by simp)
 
 section Run
 variable {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
@@ -2100,7 +2100,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             change (do let o ← mach_verify.linear.table.prim_row 8#u32; _) = ok true
             simp only [prim_row_8, hlen1, lift, bind_ok, ite_true]
             unfold core.slice.Slice.is_empty
-            have hne : usM.val.length ≠ 0 := by omega
+            have hne : usM.val.length ≠ 0 := by
+              rw [hlenM]; intro h0; rw [h0] at hoddM; cases hoddM
             simp [Slice.len, hne]
           have hqk : certcheck_mach.path_check.prim_query_key .HasMapFields = ok (some kp) := by
             unfold certcheck_mach.path_check.prim_query_key
@@ -2133,7 +2134,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have hle : bar.results.val.length ≤ 1 := by
             rw [heq]
             dsimp only
-            rw [show (alloc.vec.Vec.deref res).val.length = res.val.length from rfl] at hlen
+            rw [BeamcProofs.Ssa.deref_val] at hlen
             rw [hlen, ← hws2]
             exact (callClobbers_valued_le hcc2).trans (by simp)
           have hge : 1 ≤ bar.results.val.length := by
@@ -2145,7 +2146,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rw [hr0, hq]
         have hheld := BeamcProofs.CertCheck.RetWord.result_held H.hs H.hpc H.tgt H.iter H.event H.facts2 ba
           (fun stp h => by
-            rw [(barrier_at H.iter).1] at h
+            have est := (barrier_at H.iter).1
+            rw [est] at h
             cases Option.some.inj (ha2.symm.trans h)
             exact onlyR.noMem) hbar hbar_one
         obtain ⟨qreg, hqreg⟩ := hheld
@@ -2154,7 +2156,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (pendFree_stop R0 H.iter coh.1 pf)
           (cret := UScalar.cast .U32 (P.W g).p0.ri.cret)
           (fun stp h => by
-            rw [(barrier_at H.iter).1] at h
+            have est := (barrier_at H.iter).1
+            rw [est] at h
             cases Option.some.inj (ha2.symm.trans h)
             exact onlyR)
           (R' := Reads.ofState (R.T.st k'.1).m) (ret := (R.T.st k'.1).m.regs P.arch.retReg)
