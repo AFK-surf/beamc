@@ -212,6 +212,8 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   cases hov2 : arb.overflow
   case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov2 h) (fun h => by have := Result.ok_injective h; cases this)
   replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
+  unfold certcheck_mach.path_check.arith_kind at h
+  dsimp only at h
   rcases hk1b with hk1e | hk1e <;> (rw [hk1e] at h; dsimp only at h)
   · -- Raising
     obtain ⟨handler, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -296,6 +298,10 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     (stop : AtBarrier X.f X.base σ1)
     (back : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
       CallEnd X (wArena ar2) (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ')
+    -- branch-only `MapGetElements` does not raise, so `excVn` keeps `vn`
+    (noNV_mg : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+      CallMapGet X (wArena ar2) (H (i + 1)) (RR ar0 w0 (i + 1)) st2 bar.results.val σ1 σ' →
+      excVn psT ps' npin vn = vn)
     -- a path on which the row raised, at a call that returned
     (off : RaisedOff X) (small : X.f.blocks.val.length < 2 ^ 32) :
     SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn) (pwOf X RR H ci pi ar0 w0) st2.epoch.val
@@ -450,6 +456,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         cases he.symm.trans (Option.some.inj (hEk.symm.trans hcb))
       · exact absurd (Option.some.inj (hins.symm.trans hpr)) (hEnmg ds pa t)
   · -- branch-only `MapGetElements` (`fl = some t`)
+    have hmg_evn : excVn psT ps' npin vn = vn := noNV_mg bar0 hbar0 B
     obtain ⟨bM, kM, sbM, dsM, paM, tM, keyM, flagM, hMb, hMk, hMkey, hMpc, hMflag0, hMcase⟩ := B
     have hnotPend_flag : ¬ Pend ps' flagM.val :=
       notPend_res flagM (List.mem_of_getElem? hMflag0)
@@ -661,7 +668,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           refine .inl ⟨b', k.val + 1, ar1, { ps1 with step := st1' }, Es, by rw [hk1v] at syZ'; exact syZ',
             by rw [hbars, hq, hn]; simp,
             hmd.trans at1.md, by rw [hpc', at1.pc]; omega, envN, S.envT, S.literals, hnames,
-            ValLinkV.grow n01 vin' link', pendZ', ?_,
+            by rw [hmg_evn]; exact ValLinkV.grow n01 vin' link', pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inl ⟨hkn, rfl⟩⟩, hsafe'⟩
           refine ⟨(at1.ok.2.2.2.1.«prefix» p01).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
           intro s0 lit pol ep hle hlt
@@ -855,10 +862,10 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                   (List.getElem?_eq_some_iff.mp htb).1⟩)⟩
                 (by rw [← htt]; exact htb) S.uniq
                 (by simp [hpar])
-                (fun w _ => ⟨by simp [hzp], by rw [hregs']⟩)
-                (by simp [hzp])
+                (fun w _ => ⟨rfl, by rw [hregs']⟩)
+                rfl
                 (by simp [hpar]),
-            S.envT, S.literals, hnames, ValLinkV.grow n01 vin' link', pendZ', ?_,
+            S.envT, S.literals, hnames, by rw [hmg_evn]; exact ValLinkV.grow n01 vin' link', pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inr (.inl ⟨_, tM, by rw [← hse, ← hke] at hMk; exact hMk, rfl, by rw [htt], (List.getElem?_eq_some_iff.mp htb).1⟩)⟩, hsafe'⟩
           have hdec1 : z'.2.1.decided = z.2.1.decided := by
             obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP
