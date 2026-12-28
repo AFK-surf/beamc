@@ -2025,7 +2025,7 @@ theorem gcBoundary_loop0_noKid (R : Reads) {x : Nat} {kf : U32}
     (nst : ¬ StateNodeF st x)
     (hcarry : ∀ e ∈ carry.val, e.1.val ≠ x ∧ e.2.2.val ≠ x)
     (hrs : ∀ p ∈ rs.val, p.1.val ≠ x)
-    (h : certcheck_mach.gc_boundary_loop0 ep rs ar st ok0 carry i0 = ok (ar', st', ok', carry')) :
+    (h : certcheck_mach.gc_boundary_loop0 ar st ep ok0 carry rs i0 = ok (ar', st', ok', carry')) :
     Grows ar ar' ∧ (ar'.overflow = false →
       NoKid x ar' ∧ ¬ StateNodeF st' x ∧ ∀ e ∈ carry'.val, e.1.val ≠ x ∧ e.2.2.val ≠ x) := by
   unfold certcheck_mach.gc_boundary_loop0 at h
