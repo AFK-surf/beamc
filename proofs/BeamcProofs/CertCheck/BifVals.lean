@@ -1130,7 +1130,7 @@ private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {
         simp only [List.length_append, List.length_singleton, alloc.vec.Vec.new, hdefs_eq] at hlen
         have h0 : (0#usize).val = 0 := rfl
         have hl0 : (alloc.vec.Vec.from ([] : List Std.U32) (by decide)).val.length = 0 := rfl
-        rw [h0, hl0] at hlen; dsimp only; omega
+        rw [h0, hl0] at hlen; omega
 
 private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
@@ -1203,11 +1203,11 @@ private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.
       simp only [Prod.mk.injEq, Option.some.injEq] at e
       exact ⟨ho1, e.1⟩
     · cases Result.ok_injective h
-  have inv : ∀ e ∈ out1.val, e.1 = step → e.2.val.length = ds.val.length + 1 := by
+  have inv : ∀ e ∈ out1.val, e.1 = step → e.2.val.length = (if l then 0 else ds.val.length + 1) := by
     unfold certcheck_mach.path_check.paired_results_loop at hl
     refine BeamcProofs.Opt.Escape.loop_success _
-      (fun s => ∀ e ∈ s.2.1.val, e.1 = step → e.2.val.length = ds.val.length + 1)
-      (fun s => ∀ e ∈ s.2.1.val, e.1 = step → e.2.val.length = ds.val.length + 1)
+      (fun s => ∀ e ∈ s.2.1.val, e.1 = step → e.2.val.length = (if l then 0 else ds.val.length + 1))
+      (fun s => ∀ e ∈ s.2.1.val, e.1 = step → e.2.val.length = (if l then 0 else ds.val.length + 1))
       ?_ ?_ _ _ (fun _ he => by simp [alloc.vec.Vec.new] at he) hl
     · rintro ⟨a, ou, sn, k1, j⟩ x' inv0 step0
       unfold certcheck_mach.path_check.paired_results_loop.body at step0
