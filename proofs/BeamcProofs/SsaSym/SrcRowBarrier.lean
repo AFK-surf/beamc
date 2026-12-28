@@ -662,7 +662,8 @@ private theorem row_loop60_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.pa
     obtain ⟨hd, hvi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbb
     refine ⟨by simpa using hd, by rw [List.length_drop]; dsimp only at *; omega, hs1.2.1, ?_, rfl⟩
     simp only [List.getElem_map, List.getElem_drop]
-    rw [← hvi, show 1 + d1.val = i1.val by omega]
+    rw [← hvi, show r.val[1 + d1.val]'(by rw [show 1 + d1.val = i1.val by omega]; exact hr) = r.val[i1.val]'hr by
+      congr 1; omega]
     exact envOf_index_mut _ hi2 hm
   · replace hs := iteP_f hlt hs
     cases Result.ok_injective hs
@@ -692,7 +693,8 @@ private theorem row_loop62_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.pa
     obtain ⟨hd, hvi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbb
     refine ⟨by simpa using hd, by rw [List.length_drop]; dsimp only at *; omega, hs1.2.1, ?_, rfl⟩
     simp only [List.getElem_map, List.getElem_drop]
-    rw [← hvi, show 1 + d1.val = i1.val by omega]
+    rw [← hvi, show r.val[1 + d1.val]'(by rw [show 1 + d1.val = i1.val by omega]; exact hr) = r.val[i1.val]'hr by
+      congr 1; omega]
     exact envOf_index_mut _ hi2 hm
   · replace hs := iteP_f hlt hs
     cases Result.ok_injective hs
