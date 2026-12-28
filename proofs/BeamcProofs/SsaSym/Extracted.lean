@@ -2539,65 +2539,71 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok at h
   rcases hmap with rfl | rfl | rfl | rfl
   · simp only [Std.bind_ok, ↓reduceIte] at h
-    obtain ⟨p, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    rcases p with ⟨f1, ok1⟩
-    try dsimp only at h
-    cases ok1 with
-    | false =>
-      try simp only [Bool.false_eq_true, ↓reduceIte] at h
-      exact absurd (Result.ok_injective h) (by decide)
-    | true =>
-      try simp only [↓reduceIte] at h
-      obtain ⟨hf1, hargs⟩ := map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)
-      subst hf1
-      refine ⟨hargs, fun _ d hd => ?_⟩
-      by_cases hlen : Slice.len dsts = 1#usize
-      · simp only [hlen, ↓reduceIte] at h
-        have hlen1 : dsts.val.length = 1 := by
-          have := Slice.len_val dsts
-          simpa [hlen] using this
-        obtain ⟨vi, hvi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨didx, hdidx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        have hvi_eq : dsts.val[0]'(by omega) = vi := by
-          have sp := Slice.index_usize_spec dsts 0#usize (by simp [Slice.length]; omega)
-          obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp sp
-          have eq : z = vi := Result.ok_injective (hz.symm.trans hvi)
-          subst eq; exact hzv.symm
-        have hdidxv : didx.val = vi.val := by
-          have := Result.ok_injective hdidx; subst this; scalar_tac
-        have hd_eq : d = vi := by
-          obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hd
-          have hj0 : j = 0 := by omega
-          subst hj0; exact hvi_eq
-        subst hd_eq
-        by_cases hltf : didx < alloc.vec.Vec.len f.val_types
-        · simp only [hltf, ↓reduceIte] at h
-          obtain ⟨vt, hvt, heq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-          rw [vteq] at heq
-          have hvtb : vt = .Bool := by
-            have hcode : valTypeCode vt = valTypeCode .Bool := of_decide_eq_true (Result.ok_injective heq)
-            cases vt <;> simp [valTypeCode] at hcode ⊢
-          subst hvtb
-          have hsp := alloc.vec.Vec.index_usize_spec f.val_types didx hltf
-          obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp hsp
-          have eq : z = .Bool := Result.ok_injective (hz.symm.trans hvt)
-          rw [← hdidxv, List.getElem?_eq_getElem (by simpa using hltf), hzv.symm, eq]
-        · simp only [hltf, ↓reduceIte] at h
-          exact absurd (Result.ok_injective h) (by decide)
-      · simp only [hlen, ↓reduceIte] at h
-        exact absurd (Result.ok_injective h) (by decide)
+    rcases hloop : BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize with
+      ⟨f1, ok1⟩ | e | _
+    · rw [hloop] at h
+      simp only [Std.bind_ok] at h
+      cases ok1 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at h
+        cases h
+      | true =>
+        simp only [↓reduceIte] at h
+        obtain ⟨hf1, hargs⟩ := map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)
+        subst hf1
+        refine ⟨hargs, fun _ d hd => ?_⟩
+        by_cases hlen : Slice.len dsts = 1#usize
+        · simp only [hlen, ↓reduceIte] at h
+          have hlen1 : dsts.val.length = 1 := by
+            have := Slice.len_val dsts
+            simpa [hlen] using this
+          obtain ⟨vi, hvi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          obtain ⟨didx, hdidx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          have hvi_eq : dsts.val[0]'(by omega) = vi := by
+            have sp := Slice.index_usize_spec dsts 0#usize (by simp [Slice.length]; omega)
+            obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp sp
+            have eq : z = vi := Result.ok_injective (hz.symm.trans hvi)
+            subst eq; exact hzv.symm
+          have hdidxv : didx.val = vi.val := by
+            have := Result.ok_injective hdidx; subst this; scalar_tac
+          have hd_eq : d = vi := by
+            obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hd
+            have hj0 : j = 0 := by omega
+            subst hj0; exact hvi_eq
+          subst hd_eq
+          by_cases hltf : didx < alloc.vec.Vec.len f.val_types
+          · simp only [hltf, ↓reduceIte] at h
+            obtain ⟨vt, hvt, heq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            rw [vteq] at heq
+            have hvtb : vt = .Bool := by
+              have hcode : valTypeCode vt = valTypeCode .Bool := of_decide_eq_true (Result.ok_injective heq)
+              cases vt <;> simp [valTypeCode] at hcode ⊢
+            subst hvtb
+            have hsp := alloc.vec.Vec.index_usize_spec f.val_types didx hltf
+            obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp hsp
+            have eq : z = .Bool := Result.ok_injective (hz.symm.trans hvt)
+            rw [← hdidxv, List.getElem?_eq_getElem (by simpa using hltf), hzv.symm, eq]
+          · simp only [hltf, ↓reduceIte, Result.ok.injEq] at h
+            cases h
+        · simp only [hlen, ↓reduceIte, Result.ok.injEq] at h
+          cases h
+    · rw [hloop] at h; cases h
+    · rw [hloop] at h; cases h
   all_goals
     simp only [Std.bind_ok, ↓reduceIte] at h
-    obtain ⟨p, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    rcases p with ⟨f1, ok1⟩
-    try dsimp only at h
-    cases ok1 with
-    | false =>
-      try simp only [Bool.false_eq_true, ↓reduceIte] at h
-      exact absurd (Result.ok_injective h) (by decide)
-    | true =>
-      exact ⟨(map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)).2,
-        fun hc => by cases hc⟩
+    rcases hloop : BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize with
+      ⟨f1, ok1⟩ | e | _
+    · rw [hloop] at h
+      simp only [Std.bind_ok] at h
+      cases ok1 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at h
+        cases h
+      | true =>
+        exact ⟨(map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)).2,
+          fun hc => by cases hc⟩
+    · rw [hloop] at h; cases h
+    · rw [hloop] at h; cases h
 
 /-- The results of an effect row, none with a symbol. -/
 theorem unnamed_defs_ok {dsts : Slice ssa.ValId} {out : alloc.vec.Vec (ssa.ValId × U32)}
