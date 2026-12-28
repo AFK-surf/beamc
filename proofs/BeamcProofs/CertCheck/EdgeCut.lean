@@ -174,7 +174,8 @@ theorem edge_words {X : CutCtx World} {Es : Env} {hv : BeamcProofs.Sim.HeapView}
           rcases S.defined u' i hu hi hne with ⟨x, hx⟩ | leaf
           · exact ⟨x, d.trans hx⟩
           · -- bound to its own leaf: the leaf's word exists, so it is alive
-            obtain ⟨x, hx⟩ := EdgeEnd.want_word_leaf ev fF hep hw ne g1 (fun vn a' arA g' hs vne nov bd => by
+            obtain ⟨x, hx⟩ := EdgeEnd.want_word_leaf ev fF hep hw ne g1
+              (fun hc => hne (Option.some.inj (hi.symm.trans hc.1))) (fun vn a' arA g' hs vne nov bd => by
               rcases EdgeEnd.src_val_cases hs vne with ⟨h1, -, rfl⟩ | ⟨h1, -⟩
               · rw [← Option.some.inj (hi.symm.trans h1)]
                 exact BeamcProofs.RouteB.Cut.Wexpand.prefix_get (BeamcProofs.SsaSym.Ext.ext_prefix ((g.trans g').2 nov bd)) leaf
@@ -313,7 +314,7 @@ theorem edge_cut (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
   -- the end checks' valuation
   have g : Fr arE arF := EdgeEnd.endLocs_fr hl
   obtain ⟨st4, E, ρ, er, ev, -, esp, ectx⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk
-    (fun _ h => by cases h) (psF := { psE with env := v16 }) rfl g fF S.envT S.lit S.names S.link S.vin
+    (fun _ h => by cases h) (psF := { psE with env := v16 }) rfl g fF S.envT S.lit S.names S.link S.vin S.noDead
     hreg hret al8
   obtain ⟨-, rfl⟩ := EdgeEnd.endRead_of_endSt hes er
   have hep : st6.epoch = psE.epoch := by

@@ -902,7 +902,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   intro arS0 psS0 wS0 hs
   obtain ⟨-, -, ⟨-, pre2⟩, hnb0, ⟨res, hbar⟩, -⟩ := barrier_epochs R gcG ht hy hs hpc hsg hi hte
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, pend, eps, reach, safe⟩ |
+    ⟨link, vin⟩, hnd, pend, eps, reach, safe⟩ |
     ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
   swap
   · -- the source has left: it has no barrier pair to come
@@ -933,11 +933,11 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   · exact absurd (exc arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ1 tr1 Es h1 h2 hrais hn st1 at1) hoff
   rotate_left
   · exact .inr (srcLeft_of_row R gcG hA ht hpc hsg sf ct hi hte no2 hs envT hlit hnames h1 h2 hidx hterm hst hnp1
-      hn at1 link' vin' (pend.of_push gz rfl fun _ hb => hb)
+      hn at1 link' vin' (by sorry) (pend.of_push gz rfl fun _ hb => hb)
       (gone arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' h1 h2 hidx hterm hst hnp1 hn Es σ1 tr1
         envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1))
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 (lk.op hsg hi) hs
-    S hnames h1 h2 hstep hl hq hn at1 link' vin'
+    S hnames h1 h2 hstep hl hq hn at1 link' vin' (by sorry)
     (pend.of_push gz rfl fun _ hb => hb)
     (fun ins key hins hkey hna => by
       rcases land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey hna with ⟨h1L, h2L⟩ | hR

@@ -269,7 +269,7 @@ theorem raise_vals (R : Reads) (gcG : GcGrows) {e : opt_verify.seg.SegEnd} (hA :
     have := fF.2.1; omega
   obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk (fun _ h => by cases h)
     rfl g fF
-    A.envT A.lit A.names A.link A.vin hreg hret al8
+    A.envT A.lit A.names A.link A.vin A.noDead hreg hret al8
   -- the two words are the registers'
   obtain ⟨hseen, -, -⟩ := plainOp_at hT hc (fun h => by
     rcases h with ⟨_, _, -, h⟩ | ⟨_, h⟩ <;> cases hop.symm.trans h)

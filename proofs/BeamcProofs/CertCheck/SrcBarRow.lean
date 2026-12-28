@@ -414,7 +414,9 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
     (hl : z'.2.2.2.2 = none) (hq : z'.2.1.next_pair.val = z.2.1.next_pair.val + 1)
     (hn : z.2.1.next_pair.val = psT.bars.val.length)
     (at1 : SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1)
-    (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn) (pend : PendVal pw z.1 psT vn Es)
+    (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn)
+    (noDead : DeadIsMapGet z.1 z.2.1 psT vn Es)
+    (pend : PendVal pw z.1 psT vn Es)
     (ret : ∀ ins key, sb.instrs.val[z.2.2.2.1.val]? = some ins →
       certcheck_mach.path_check.barrier_key ins = ok (some key) → BeamcProofs.SsaSym.Ext.addSub ins = false →
       (SrcRet X.runtime X.code X.entry ins σ1 σ' ∧
@@ -433,6 +435,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       EnvDenote (absArena arS) Es X.f X.entry psS σ'.frame.regs (b, k) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       (ValLinkV arS arS (excVn psT ps' npin vn) Es ∧ VnIn arS (excVn psT ps' npin vn)) ∧
+      DeadIsMapGet arS psS ps' (excVn psT ps' npin vn) Es ∧
       PendVal pw arS ps' (excVn psT ps' npin vn) Es ∧
       EpsOk X.linked X.f Es arS psS st2.epoch.val ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (b, k) ∧
@@ -678,7 +681,23 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   refine ⟨b', k1.val, ar1, { ps1 with step := st1 }, Es, syZ', by rw [hlen']; simp only; omega,
     md1.trans at1.md, by rw [pc1, at1.pc, hk1v]; omega, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.envDenote_keep envN rfl rfl,
-    S.envT, S.literals, hnames, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, by
+    S.envT, S.literals, hnames, ValLinkV.grow n01 vin link,
+    (by
+      intro i t v hd hv
+      have h0 := DeadIsMapGet.grow n01 vin noDead i t v hd hv
+      refine ⟨?_, ?_⟩
+      · obtain ⟨bar, hb, hop, himm, hr⟩ := h0.1
+        exact ⟨bar, hps.2 bar hb, hop, himm, hr⟩
+      · intro u hu
+        have h1 := h0.2 u hu
+        exact by
+          -- `ps1` only binds destinations of `ins` (never an already-unbound dead `u`)
+          cases hbind with
+          | send _ _ _ _ _ hps' =>
+            rw [hps']; exact h1
+          | results _ _ _ _ =>
+            exact h1),
+    pend.of_push n01 hps.1 hps.2, ?_, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1⟩
   -- no decision is recorded at a paired row
   have hdec1 : ps1.decided = ps.decided := by

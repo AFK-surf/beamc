@@ -515,7 +515,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
       have hbar0_eq' : bar0 = { step, op, imm, args, results := resB2, epoch := st.epoch } :=
         Option.some.inj (hbar0.symm.trans hbar')
       rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-        ⟨link, vin⟩, pend, eps, reach, safe⟩ |
+        ⟨link, vin⟩, hnd, pend, eps, reach, safe⟩ |
         ⟨-, -, -, -, -, -, psS, -, -, -, -, -, -, -, -, -, -, g5, g6, -, -, -, g10, -⟩
       swap
       · exfalso

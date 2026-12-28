@@ -451,6 +451,9 @@ structure SrcAtEdge (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.V
   names : X.SrcNames Es
   link : ValLinkV arE arE vn Es
   vin : VnIn arE vn
+  noDead : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+    BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
+    (envOf psF)[u.val]? = some BeamcProofs.SsaSym.NONE ∧ psF.readable.val[u.val]? ≠ some true
   run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1
   er : eraseInternalEvents tr = []
   pk : ProcKeep σs σ1
@@ -547,7 +550,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     ∃ Es σ1 tr, SrcAtEdge X vn arE { psE with env := v16 } t N Es σs σ1 tr ∧ EdgeRun X pi σs σ1 tr := by
   have nb : ∀ e, certcheck_mach.path_check.SrcOut.Edge t a ≠ .Bad e := fun _ h => by cases h
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
+    ⟨link, vin⟩, hnd, -, eps, reach, safe⟩ | hleft
   swap
   · exact absurd hleft (srcPart_noLeft nl hs)
   have S := stat Es envT hlit hnames

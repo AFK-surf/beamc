@@ -278,8 +278,8 @@ theorem pendVal_of_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} 
       · exact ⟨j', hj'⟩
     · right
       exact ⟨k, valAt_back pre rvl hp hv, h1, h2⟩
-  rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, sy, -, -, -, -, -, -, -, -, pv, -⟩ |
-    ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, -, -, -, -, -, -, -, -, preS, -, -, -, -, -, -, -, pv, -⟩
+  rcases src arS0 psS0 wS0 hs with ⟨_, _, arS, _, Es, sy, -, -, -, -, -, -, -, -, -, pv, -⟩ |
+    ⟨_, _, _, _, arS, _, _, _, _, _, _, _, Es, -, -, -, -, -, -, -, -, preS, -, -, -, -, -, -, -, -, pv, -⟩
   · exact ⟨Es, back (pre0.trans (src_sync_arena hA hs sy h0).2.1) pv⟩
   · exact ⟨Es, back (pre0.trans preS) pv⟩
 

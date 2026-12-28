@@ -351,7 +351,9 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
       ok (.Exit ts, ar', ps1, w'))
     (hq : ps1.next_pair.val = z.2.1.next_pair.val + 1) (hn : z.2.1.next_pair.val = psT.bars.val.length)
     (at1 : SrcAtPos X.linked X.runtime X.code X.f X.base X.m X.entry Es b' z.2.2.2.1.val z.1 z.2.1 σ1)
-    (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn) (pend : PendVal pw z.1 psT vn Es)
+    (link : ValLinkV z.1 z.1 vn Es) (vin : VnIn z.1 vn)
+    (noDead : DeadIsMapGet z.1 z.2.1 psT vn Es)
+    (pend : PendVal pw z.1 psT vn Es)
     {rv : Std.U32 → FullVal → Prop}
     -- the call's return
     (gone : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ' ∧
@@ -429,7 +431,21 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   refine ⟨hpx, bu, sb, z.1, arE, z.2.1, ps1, arm, z.2.2.1, w', rs, r, Es, hsb, ?_, hst, hrs, by omega, ?_,
     by omega, finE, preZ.trans n01, lg.trans logZ, typed1,
     (tail_fresh R gcG hA ht hpc hsg sf ct hi hte no2 hs h1 h2 hk hbif hst hn _ r hbar' hr).imp fun _ h => h.1, hgone.imp fun _ h _ =>
-      h _ r hbar' hr, envT, hlit, ValLinkV.grow n01 vin link, pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
+      h _ r hbar' hr, envT, hlit, ValLinkV.grow n01 vin link,
+    (by
+      intro i t v hd hv
+      have h0 := DeadIsMapGet.grow n01 vin noDead i t v hd hv
+      refine ⟨?_, ?_⟩
+      · obtain ⟨bar, hb, hop, himm, hr'⟩ := h0.1
+        exact ⟨bar, hps.2 bar hb, hop, himm, hr'⟩
+      · intro u hu
+        have h1 := h0.2 u hu
+        have hlg : Log ps1 = Log z.2.1 := lg
+        have heq : ps1.env = z.2.1.env ∧ ps1.readable = z.2.1.readable := by
+          simp only [Log, Prod.mk.injEq] at hlg
+          exact ⟨hlg.2.2.2.2.1, hlg.2.2.2.2.2.1⟩
+        simpa [BeamcProofs.SsaSym.Ext.envOf, heq.1, heq.2] using h1),
+    pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
     by rw [h2.hbu]; exact hpcσ, fun _ _ _ _ _ hw => ?_⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩
   · have e4 : ps1.next_bar.val = ps1.bars.val.length := by

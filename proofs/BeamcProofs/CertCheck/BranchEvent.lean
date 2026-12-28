@@ -382,8 +382,8 @@ theorem valOf_of {X : CutCtx World} {c : Nat} {σs : State World} {hv : BeamcPro
     ValOf X c σs hv pi ci ar0 w0 pw y psT vn npin := by
   refine ⟨src, pp, ?_, vnl, nf⟩
   rintro ⟨arS0, psS0, wS0, hs⟩ x hx
-  rcases src arS0 psS0 wS0 hs with ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, pv, -⟩ |
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, pv, -⟩
+  rcases src arS0 psS0 wS0 hs with ⟨_, _, _, _, _, -, -, -, -, -, -, -, -, -, -, pv, -⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, pv, -⟩
   · rcases pv x hx with ⟨j, hj⟩ | ⟨k, -, -, h⟩
     · exact .inl ⟨_, j, hj⟩
     · exact .inr ⟨k, h⟩

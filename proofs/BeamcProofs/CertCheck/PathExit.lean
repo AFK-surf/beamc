@@ -170,6 +170,9 @@ structure SrcAtEnd (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.Va
   names : X.SrcNames Es
   link : ValLinkV arE arE vn Es
   vin : VnIn arE vn
+  noDead : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+    BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
+    (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? = some BeamcProofs.SsaSym.NONE ∧ psE.readable.val[u.val]? ≠ some true
   run : ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1
   er : BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = []
   pk : BeamcProofs.SsaSym.Ext.ProcKeep σs σ1
@@ -221,7 +224,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE)) :
     ∃ Es arT σ1 tr bu sb t, SrcAtEnd X vn X.cert.paths.val[pi.val] arE fo Es arT σs σ1 tr bu sb t := by
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
-    ⟨link, vin⟩, -, eps, reach, safe⟩ | hleft
+    ⟨link, vin⟩, hnd, -, eps, reach, safe⟩ | hleft
   swap
   · exact absurd hleft (srcPart_noLeft nl hs)
   have S := stat Es envT hlit hnames
@@ -297,6 +300,9 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
       (t : FullSsa.Term),
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       ValLinkV arE arE vn Es ∧ VnIn arE vn ∧
+      (∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+        BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
+        (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? = some BeamcProofs.SsaSym.NONE ∧ psE.readable.val[u.val]? ≠ some true) ∧
       ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr σ1 ∧
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr = [] ∧ BeamcProofs.SsaSym.Ext.ProcKeep σs σ1 ∧
       Fr arT arE ∧ ArOK X.linked arE ∧
@@ -309,7 +315,7 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
     (fun _ h => by cases h) (fun _ _ h => by cases h) hs hpx hwalk
   obtain ⟨arZ, ps, arm, w, ps', w', hterm, env1, wfZ⟩ := A.term
   have bd : (absArena arT).length < NONE := by have := (arOK_down A.fr A.fin).2.1; omega
-  exact ⟨Es, arT, σ1, tr, t, A.envT, A.lit, A.names, A.link, A.vin, A.run, A.er, A.pk, A.fr, A.fin,
+  exact ⟨Es, arT, σ1, tr, t, A.envT, A.lit, A.names, A.link, A.vin, A.noDead, A.run, A.er, A.pk, A.fr, A.fin,
     BeamcProofs.SsaSym.Ext.step_at A.row, A.safe,
     BeamcProofs.SsaSym.Ext.src_exit_rows X.runtime X.code X.names
       (A.stat.rows _ (List.getElem?_eq_some_iff.mp A.block).1) A.block A.low hterm env1 wfZ bd A.stat.pterm A.reach

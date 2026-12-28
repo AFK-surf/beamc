@@ -326,6 +326,40 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
           (g45.1.trans (heapRead_prefix hh1)).length_le⟩
     rw [hval] at hv
     exact hlink i t v hi hv
+  · intro i t v hd hv
+    exfalso
+    have hpre3 : ar3.nodes.val <+: arS0.nodes.val := pre
+    have hpre4 : ar4.nodes.val <+: arS0.nodes.val := g45.1.trans (heapRead_prefix hh1)
+    by_cases hp : Pend (startP env rd lits bf br tr al') i
+    · rcases BeamcProofs.CertCheck.PendFreeStart.pend_leaf rfl hpr hov4 hp with ⟨k, h1, -⟩ | ⟨j, hj⟩
+      · unfold BeamcProofs.CertCheck.PendFreeStart.retVn at hv
+        rw [ite_eq_left hp, h1] at hv
+        simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hv
+        obtain ⟨x, hx, -, rfl⟩ := hv
+        have hS : (absArena arS0)[i]? = some (.val k.val) := by
+          simp only [absArena, List.getElem?_map,
+            BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre4 h1, Option.map_some, absNode]
+        refine deadRaw_not_denote hd (v' := x) ?_
+        rw [denote.eq_def, hS]
+        show (BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi ar0 w0) (startP env rd lits bf br tr al') ar4 Es).val k.val = some x
+        unfold BeamcProofs.CertCheck.PendFreeStart.retEnv
+        simp only
+        rw [ite_eq_left ⟨i, hp, k, h1, rfl⟩, hx]
+      · unfold BeamcProofs.CertCheck.PendFreeStart.retVn at hv
+        rw [ite_eq_left hp, hj] at hv
+        cases hv
+    · unfold BeamcProofs.CertCheck.PendFreeStart.retVn at hv
+      rw [ite_eq_right hp] at hv
+      split at hv
+      · rename_i hsr0
+        have hi : i < (absArena ar3).length := by simpa [absArena] using hsr0.1
+        have preA : absArena ar3 <+: absArena arS0 := by unfold absArena; exact hpre3.map _
+        refine deadRaw_not_denote hd (v' := v) ?_
+        rw [BeamcProofs.SsaSym.denote_prefix _ preA i hi,
+          BeamcProofs.CertCheck.PendFreeStart.retEnv_denote rfl hpr hov4 hsr0]
+        rw [hval] at hv
+        exact hlink i t v hsr0.1 hv
+      · cases hv
   · exact (BeamcProofs.CertCheck.PendFreeStart.pendVal_ret rfl hpr hov4).of_push
       (g45.1.trans (heapRead_prefix hh1)) rfl (fun _ h => h)
   · -- nothing is decided, and no epoch is completed at the start: the path's literals are of its epoch or later
