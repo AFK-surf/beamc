@@ -1377,7 +1377,7 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
     have htf : ∀ tf, fl = some tf → ∃ sbT, (P.X g).f.blocks.val[tf.val]? = some sbT ∧ sbT.params.val = [] ∧
         failure = some (blockPc (P.X g).f (P.X g).base tf.val) := by
       intro tf hfeq; subst hfeq
-      simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.continuation, Option.bind_eq_some_iff] at hfl
+      simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.continuation, Option.bind_eq_some_iff] at hfl
       obtain ⟨sbT, hsbT, hp⟩ := hfl
       split at hp
       · rename_i he; simp only [Option.some.injEq] at hp
@@ -1411,7 +1411,7 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
           failure = some (blockPc (P.X g).f (P.X g).base tf.val) := by
         intro tf hfeq; subst hfeq
         simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
-          BeamcProofs.Opt.Extracted.CoreToFullSsa.continuation, Option.bind_eq_some_iff] at hfail
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.continuation, Option.bind_eq_some_iff] at hfail
         obtain ⟨sbT, hsbT, hp⟩ := hfail
         split at hp
         · rename_i he; simp only [Option.some.injEq] at hp
@@ -1641,7 +1641,11 @@ private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : Bea
         simp [this]
       dsimp only at h
       rw [hxt] at h
-      simp only [bind_ok, ↓reduceIte, i2, hcnt, hpbo, hne0] at h
+      simp only [bind_ok, ↓reduceIte, i2, hcnt, hpbo] at h
+      obtain ⟨i3, hi3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have hi3_eq : i3 = raw &&& 4294967296#u64 := (Result.ok_injective hi3).symm
+      subst hi3_eq
+      rw [if_pos (by simpa using hne0)] at h
       cases h
 
 /-- **Back from a branch-only `MapGetElements` call the machine is at no check that fails.** -/
@@ -3673,7 +3677,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             ⟨_, by rw [hbars0, List.getElem?_append_right le_rfl]; simp only [Nat.sub_self, List.getElem?_cons_zero]; rfl⟩
           obtain ⟨bar0, hbar0⟩ := hbar0_ex
           have hbar_res0 : ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar0.results.val :=
-            (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2 H.facts.2.2.2.1 bar0 hbar0).2 hfl_some
+            (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts.2.2.1 bar0 hbar0).2 hfl_some
           have nmd : BeamcProofs.CertCheck.CutWalk.ResNamed ar psT ps' step := by
             obtain ⟨e, he, hst, -⟩ := hbar_res0
             exact .inr ⟨e, he, hst⟩
@@ -3686,20 +3690,17 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (∀ j d x, dsm.val[j]? = some d → bar0.results.val[j + 1]? = some x →
                 ar.nodes.val[x.val]? = some (.Val d)) := by
             obtain ⟨e, he, hst, he2⟩ := hbar_res0
-            have ht_copy := H.tgt
-            unfold BeamcProofs.CertCheck.CutWalk.TgtAt at ht_copy
-            obtain ⟨_, _, _, _, _, _, _, _, ar40, br0, _, _, _, -, -, hpr0, -, -, hw0⟩ := ht_copy
-            have hbr0 : psT.bar_res = br0 := by
-              simpa [BeamcProofs.CertCheck.CutWalk.startP] using BeamcProofs.CertCheck.ResVal.walkRun_barRes hw0
-            have no40 : ar40.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
-              (BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) ((hw0.iter H.iter).event H.event) (.inl rfl))
-              H.facts.2.2.2.1
-            have pre40 : ar40.nodes.val <+: ar.nodes.val :=
-              (BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) (BeamcProofs.CertCheck.CutWalk.WalkRun.iter hw0 H.iter) (.inr fun _ h => by cases h)).1
-            have hfl_eq : e.2.val[0]? = some flag0 := by rw [he2]; exact hflag0
-            obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hfr_ex⟩, -⟩ :=
-              ⟨⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, sorry⟩, trivial⟩
-            sorry
+            obtain ⟨ss, hpair_ss, hsrc_row⟩ := pairRow
+            have hshape := BeamcProofs.CertCheck.NoFresh.mapGet_shape_of_accepted
+              R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt H.hpc H.hs
+              (S.segFwd g hg _ H.hs) H.iter H.event H.facts he hst hpair_ss
+              hsrc_row Qm.hb (by rw [← epop, ← efl]; exact Qm.hk)
+            refine ⟨?_, fun j d x hdj hxj => ?_⟩
+            · obtain ⟨fl, kf, hfl, hkf⟩ := hshape.1
+              have h0 : e.2.val[0]? = some flag0 := by rw [he2]; exact hflag0
+              obtain rfl := Option.some.inj (hfl.symm.trans h0)
+              exact ⟨kf, hkf⟩
+            · exact hshape.2 j d x hdj (by rw [he2]; exact hxj)
           have hbar0_res : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
               ∀ q ∈ bar.results.val, ∀ u, ar.nodes.val[q.val]? = some (.Val u) →
                 (P.X g).f.val_types.val[u.val]? = some .Term := by
@@ -3714,7 +3715,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rw [hkf] at hu; cases hu
             | succ j =>
               have hj_lt : j < dsm.val.length := by
-                have := (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2 H.facts.2.2.2.1 bar0 hbar0).1
+                have := (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts.2.2.1 bar0 hbar0).1
                 rw [hfl_some] at this; simp only [↓reduceIte] at this; omega
               have hdv := hflag0_shape.2 j (dsm.val[j]'hj_lt) (bar0.results.val[j + 1]'hidx)
                 (List.getElem?_eq_getElem hj_lt) (List.getElem?_eq_getElem hidx)
@@ -3732,16 +3733,18 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨_, _, _, _, _, _, _, _, ar40, br0, _, _, _, -, -, hpr0, -, -, hw0⟩ := ht_copy
             have no40 : ar40.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
               (BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) ((hw0.iter H.iter).event H.event) (.inl rfl))
-              H.facts.2.2.2.1
+              H.facts.2.2.1
             have hnd := BeamcProofs.CertCheck.BarResNew.vals_nodup hw0 hpr0 no40 (.inr ⟨e, he, hst, by
-              cases e with | mk e1 e2 => dsimp only at he2 ⊢; congr 1; exact he2⟩)
+              rcases e with ⟨e1, e2⟩; dsimp only at he2 ⊢; exact he2⟩)
             exact hnd
           have hflag0_ne_none : flag0 ≠ ssa_sym.sym.NONE := by
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
-            have hlt := (List.getElem?_eq_some_iff.mp hflag0_shape.1.choose_spec).1
-            have hbd : ar.nodes.val.length < ssa_sym.sym.NONE.val := H.facts.2.2.1
-            intro heq; subst heq; omega
-          have hflag0_fresh : ∃ kf, ar.nodes.val[flag0.val]? = some (.Fresh kf) := hflag0_shape.1
+            have hlt := (List.getElem?_eq_some_iff.mp hkf).1
+            have hbd : ar.nodes.val.length ≤ 4294967295 := H.facts.2.2.2.1
+            intro heq; subst heq; exact absurd hlt (by simp [ssa_sym.sym.NONE]; omega)
+          have hflag0_fresh : ∃ kf, (BeamcProofs.RouteB.Checker.MachInv.wArena ar)[flag0.val]? = some (.Fresh kf) := by
+            obtain ⟨kf, hkf⟩ := hflag0_shape.1
+            exact ⟨kf, BeamcProofs.CertCheck.Rebuild.w_plain hkf (by simp [BeamcProofs.CertCheck.Rebuild.decodeLeaf])⟩
           have T := BeamcProofs.RouteB.Checker.BarTgtRun.barTgt_at_mapGet R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
             (Nat.le_of_lt hlt) hin' trav' coll pc cb (by rw [seenB]) rfl rfl onlyR
             (by rintro _ (rfl | ⟨j0, -, rfl⟩)
@@ -3798,7 +3801,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 (hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none).1,
                 fun bar hb => by
                   obtain rfl : bar = bar0 := Option.some.inj (hb.symm.trans hbar0)
-                  obtain ⟨hopE, hii, -, -⟩ := BeamcProofs.RouteB.Checker.RtOutPrim.iter_args H.iter ha2 B2.kind
+                  obtain ⟨hopE, hii, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
                   have hb_eq : bar0 = { step, op, imm, args, results := res0, epoch := st.epoch } := by
                     rw [hbars0, List.getElem?_append_right le_rfl] at hbar0
                     simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar0
