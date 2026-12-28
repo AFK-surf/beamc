@@ -279,6 +279,7 @@ private theorem finish_barrier_terms_det {s : opt_verify.seg.Segment} {ar ar' : 
   cases ok1' with
   | false => simp at h1
   | true =>
+  change (if true = true then _ else _) = _ at h1 h2
   simp only [↓reduceIte] at h1 h2
   by_cases hk : k' = results.len
   · simp only [hk, ↓reduceIte] at h1 h2
@@ -310,7 +311,8 @@ private theorem finish_barrier_terms_det {s : opt_verify.seg.Segment} {ar ar' : 
       have e2 : st'.terms.val = s2.terms.val ++ t2.val := by
         rw [← he2, finish_barrier_loop2_terms hlp2, BeamcProofs.CertCheck.FinishBarrier.loop1_zero hl2]
       exact List.append_cancel_left (e2.symm.trans e1)
-  · simp [hk] at h1
+  · simp only [if_neg hk] at h1
+    exact absurd (congrArg (·.1) (Result.ok_injective h1)) (by decide)
 
 /-- **The parts of a barrier event are determined.** -/
 theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certcheck_mach.MState}
@@ -333,8 +335,10 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
   have el := Result.ok_injective (hl'.symm.trans hl)
   simp only [Prod.mk.injEq] at el
   obtain ⟨rfl, rfl⟩ := el
-  have hteq : terms'.val = terms.val := finish_barrier_terms_det hf hf'
+  have hteq : (alloc.vec.Vec.deref terms').val = (alloc.vec.Vec.deref terms).val :=
+    finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
+    have : terms'.val = terms.val := by simpa [alloc.vec.Vec.deref] using hteq
     cases terms; cases terms'; congr
   exact ⟨ev, rfl, rfl, ht_eq⟩
 
