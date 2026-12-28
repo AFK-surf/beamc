@@ -43506,6 +43506,53 @@ def ssa_sym.ssa.list_items
   := do
   ssa_sym.ssa.list_items_loop ar l out
 
+/-- [beamc_core::certcheck_mach::path_check::alloc_apart_ctx]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.alloc_apart_ctx
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (a : Std.U32) (w : Std.U8) : Result Bool := do
+  let (ba, ka) ← certcheck_mach.base_off ar a
+  if w = 8#u8
+  then
+    let n ← ssa_sym.sym.Arena.get ar ba
+    let b ←
+      match n with
+      | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok true
+      | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+      | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+    if b
+    then certcheck_mach.ctx_real_offset ka
+    else ok false
+  else ok false
+
 /-- [beamc_core::certcheck_mach::path_check::unseen_word]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 def certcheck_mach.path_check.unseen_word
@@ -43583,7 +43630,11 @@ def certcheck_mach.path_check.alloc_at_loop1_loop0.body
       let i3 ← lift (core.num.U64.wrapping_add i i2)
       let (kk, ar1) ← ssa_sym.sym.Arena.imm ar i3
       let (wa, ar2) ← ssa_sym.sym.Arena.add ar1 h kk false
-      let ok2 ← certcheck_mach.disjoint ar2 a w wa 8#u8
+      let b ← certcheck_mach.disjoint ar2 a w wa 8#u8
+      let ok2 ←
+        if b
+        then ok true
+        else certcheck_mach.path_check.alloc_apart_ctx ar2 a w
       let k1 ← k + 1#usize
       ok (cont (ar2, ok2, k1))
     else ok (done (ar, ok1))
@@ -44031,7 +44082,7 @@ def certcheck_mach.path_check.alloc_word
   (depth : Std.U32) (work : Std.U64) :
   Result (Std.U32 × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
-  if depth > 8#u32
+  if depth > 64#u32
   then ok (ssa_sym.sym.NONE, ar, work)
   else
     if ps.heap = ssa_sym.sym.NONE

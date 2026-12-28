@@ -432,7 +432,22 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     hreg := fun a h1 h2 => by
       rw [eh0] at h1
       rw [ehp, ← hreg] at h2
-      rw [stab hn a (le_trans low h1) h2, hMr'] }
+      rw [stab hn a (le_trans low h1) h2, hMr']
+    ctx_apart := fun a w rel hca hr hrel hle' => by
+      obtain ⟨hw8, ba, ka, hbo, hn_ctx, hctx_off⟩ :=
+        BeamcProofs.RouteB.Checker.AllocAt.alloc_apart_ctx_sound hca
+      subst hw8
+      have regE' := hc.region.extend (E' := E') (ρ' := ρ') spE ctxE rb old
+        (BeamcProofs.CertCheck.Region.RegionSame.refl _)
+      have hpa := BeamcProofs.CertCheck.MemReadSem.base_off_sound
+        (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal pv'.sumVal (List.prefix_refl _)) hbo
+      have hba : ρ' ba.val = E'.ctx := pv'.ctx ba (BeamcProofs.CertCheck.MemReadSem.get_ok hn_ctx)
+      have ha_eq : ρ' a.val = E'.ctx + ka.bv := by rw [hpa, hba]
+      obtain ⟨o1, z1⟩ := regE'.ctx ka hctx_off
+      obtain ⟨o2, z2⟩ := regE'.alloc st4.heap0 rel 8#u8 (by decide)
+        ⟨rfl, by rwa [← er4, ← hroom], hrel, by rwa [← er4, ← hroom]⟩
+      rw [ha_eq, eh0]
+      exact BeamcProofs.CertCheck.Region.byteApart_of_disjoint o1 o2 (Zn.ctx_alloc _ _ _ _ z1 z2) }
   exact BeamcProofs.RouteB.Checker.AllocWord.AllocWordSoundThm C a a1 v w work work1 run ne fr x hx
 
 end BeamcProofs.CertCheck.CutWalk

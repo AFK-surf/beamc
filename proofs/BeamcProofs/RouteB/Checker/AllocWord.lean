@@ -475,7 +475,11 @@ theorem obj_reads {ρ : Nat → BitVec 64} {ps : certcheck_mach.path_check.P}
     (M : BeamcProofs.Sim.Memory) (hview : BeamcProofs.Sim.HeapView)
     (hreg : ∀ a, (ρ ps.heap0.val).toNat ≤ a → a + 8 ≤ (ρ ps.heap.val).toNat →
       hview.stable a = BeamcProofs.Sim.Memory.words
-        (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M ps.mem.val) a) :
+        (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M ps.mem.val) a)
+    (hctx_ap : ∀ a w, certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
+      ∀ (rel : Std.I64), ps.room > 0#i64 → rel >= 0#i64 →
+        core.num.I64.saturating_add rel 8#i64 <= ps.room →
+        BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (ρ ps.heap0.val + rel.bv) 8) :
     (ρ found.val).toNat % 8 = 0 ∧
       (ρ found.val).toNat + 8 * want.val.length ≤ (ρ ps.heap.val).toNat ∧
       ∀ k (hk : k < want.val.length), hview.stable ((ρ found.val).toNat + 8 * k) =
@@ -506,12 +510,38 @@ theorem obj_reads {ρ : Nat → BitVec 64} {ps : certcheck_mach.path_check.P}
     rw [eh, e0, hDv, core.num.I64.wrapping_sub_bv_eq]; bv_omega
   obtain ⟨hp, hhp⟩ := obj_arith _ _ _ _ _ rel.val.toNat (8 * want.val.length) D.val.toNat hfb hhb
     (by omega) (by omega) (by omega) (by omega) hle
+  have hctx_obj : ∀ a w, certcheck_mach.path_check.alloc_apart_ctx T a w = ok true →
+      ∀ k, k < (alloc.vec.Vec.deref want).val.length →
+        BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val
+          (BeamcProofs.RouteB.Checker.AllocAt.wordAddr ρ h off k) 8 := by
+    intro a w hca k hk
+    have hk' : k < want.val.length := by simpa [alloc.vec.Vec.deref] using hk
+    have hk_le : rel.val + 8 * k + 8 ≤ ps.room.val := by omega
+    have hrelk_i64 : ∃ rk : Std.I64, rk.val = rel.val + 8 * k :=
+      ⟨⟨BitVec.ofInt 64 (rel.val + 8 * k)⟩, by
+        show (BitVec.ofInt 64 (rel.val + 8 * k)).toInt = rel.val + 8 * k
+        rw [BitVec.toInt_ofInt]; apply Int.bmod_eq_of_le <;> omega⟩
+    obtain ⟨rk, hrk⟩ := hrelk_i64
+    have hsatk : (core.num.I64.saturating_add rk 8#i64).val ≤ ps.room.val := by
+      rw [BeamcProofs.RouteB.Checker.AllocAt.sat_add_val, hrk]
+      have l8 : (8#i64).val = 8 := by rfl
+      rw [l8]; omega
+    have hap := hctx_ap a w hca rk (by omega) (by omega) hsatk
+    have hrkbv : rk.bv = rel.bv + BitVec.ofNat 64 (8 * k) := by
+      apply BitVec.eq_of_toNat_eq
+      rcases BeamcProofs.RouteB.Checker.AllocMem.i64_toNat rk with ⟨_, _, hrkn⟩ | ⟨hn, _, _⟩
+      · show rk.bv.toNat = (rel.bv + BitVec.ofNat 64 (8 * k)).toNat; bv_omega
+      · omega
+    have hwa_eq : BeamcProofs.RouteB.Checker.AllocAt.wordAddr ρ h off k = ρ ps.heap0.val + rk.bv := by
+      unfold BeamcProofs.RouteB.Checker.AllocAt.wordAddr
+      rw [hrkbv, ← ef, hfb]; bv_omega
+    rw [hwa_eq]; exact hap
   refine ⟨by omega, by omega, fun k hk => ?_⟩
   rw [hreg _ (by omega) (by omega)]
   unfold BeamcProofs.Sim.Memory.words
   rw [if_pos ⟨by omega, by omega⟩]
   have hk' : k < (alloc.vec.Vec.deref want).val.length := by simpa [alloc.vec.Vec.deref] using hk
-  have hr := reads T hv hT ho M k hk'
+  have hr := reads T hv hT ho hctx_obj M k hk'
   have haddr : BitVec.ofNat 64 ((ρ found.val).toNat + 8 * k) =
       BeamcProofs.RouteB.Checker.AllocAt.wordAddr ρ h off k := by
     unfold BeamcProofs.RouteB.Checker.AllocAt.wordAddr
@@ -625,6 +655,10 @@ structure Ctx (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
   hreg : ∀ a, (ρ ps.heap0.val).toNat ≤ a → a + 8 ≤ (ρ ps.heap.val).toNat →
     hv.stable a = BeamcProofs.Sim.Memory.words
       (BeamcProofs.RouteB.Checker.MachInv.applyWrites ρ M ps.mem.val) a
+  ctx_apart : ∀ a w, certcheck_mach.path_check.alloc_apart_ctx ar' a w = ok true →
+    ∀ (rel : Std.I64), ps.room > 0#i64 → rel >= 0#i64 →
+      core.num.I64.saturating_add rel 8#i64 <= ps.room →
+      BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ a.val) w.val (ρ ps.heap0.val + rel.bv) 8
 
 variable {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.SsaSym.Env}
   {Ew : WEnv} {ρ : Nat → BitVec 64} {ar' : Arena} {ps : certcheck_mach.path_check.P}
@@ -895,7 +929,7 @@ theorem aw_cons_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 
   obtain ⟨p3, o3⟩ := C.prefix f3'
   have hF' := hF hfound
   obtain ⟨hal, hlt, hw⟩ := obj_reads hF' (by rw [hsz, hwant]; rfl) (by rw [hwant]; simp) C.mem8
-    C.sumVal p3 o3 C.hroom C.hle C.halign M hv C.hreg
+    C.sumVal p3 o3 C.hroom C.hle C.halign M hv C.hreg C.ctx_apart
   have hw0 := hw 0 (by rw [hwant]; simp)
   have hw1 := hw 1 (by rw [hwant]; simp)
   simp only [hwant, List.getElem_cons_zero, List.getElem_cons_succ, Nat.mul_zero, Nat.add_zero,
@@ -1044,7 +1078,7 @@ theorem aw_tuple_core (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d +
   have hsz : size.val = 8 * ws.val.length := by
     rw [imul_val hmul, ← hi9, usize_i64_val _ (by simp; omega)]; simp
   obtain ⟨hal, hlt, hw⟩ := obj_reads (hF hfound) hsz (by omega) C.mem8 C.sumVal p3 o3 C.hroom C.hle
-    C.halign M hv C.hreg
+    C.halign M hv C.hreg C.ctx_apart
   -- the header
   have hi7 := (BeamcProofs.CertCheck.AddSound.imm_node (ρ := ρ) himm7 p1 o1 C.sumVal).1
   rw [hdr_tuple_abi] at h5; cases Result.ok_injective h5
