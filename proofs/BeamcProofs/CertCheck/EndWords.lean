@@ -323,7 +323,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   obtain ⟨hE, es, hlv⟩ := side E hP
   obtain ⟨kids, -⟩ := finPre_of_facts fa0 _ (List.prefix_refl _)
   obtain ⟨kids', wf'⟩ := finPre_of_facts fF.1 _ (List.prefix_refl _)
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr', spE, ctxE, evn'⟩ :=
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr', spE, ctxE, evn', valN'⟩ :=
     coh_extend_val (q := psT) (ep := st.epoch) (lits := psT.lits) pre kids kids' wf' fF.2.2.1 envT hc.pv hE
       (fun j t v hj hv => link j t v hj (by rw [evn] at hv; exact hv))
       (fun w v hr => termL w v (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr)) lt
@@ -385,7 +385,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     rw [ep, ← e4]
     exact r
   have hMr' : RT.mem = applyWrites ρ' M psE.mem.val := hMr.trans (memw M).symm
-  refine ⟨E', ρ', ⟨pv', hepE', vs, fun i u t v hu hv hd => noDead i u t v hu (by rwa [evn', evn] at hv) hd,
+  refine ⟨E', ρ', ⟨pv', hepE', vs, fun i u t v hu hv hd => noDead i u t v hu (by rw [← evn]; exact valN' i _ hv) hd,
     ltE, vle', ws, regs, fun k => csr' _ _ (csrE E hP k),
     fun x w h => ?_, ⟨M, hMe, hMr'⟩, ?_, moved, srt.1, ?_⟩, ⟨Zn, E, ρ, φ, hP, hc, old⟩,
     fun sp ctx h => ?_⟩
