@@ -605,17 +605,16 @@ theorem mapGet_sym_kind {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     dsimp only at hs
     unfold ssa_sym.ssa.instr_sym at hs
     dsimp only at hs
-    simp only [core.option.Option.is_some, ite_true, Std.bind_ok, ssa_sym.ssa.other, Result.ok.injEq,
-      Prod.mk.injEq] at hs
+    simp only [core.option.Option.is_some, ite_true, Std.bind_ok, ssa_sym.ssa.other] at hs
     split at hs
     · split at hs
-      · rw [← hs.1]; exact .inr rfl
+      · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
       · split at hs
-        · rw [← hs.1]; exact .inr rfl
-        · rw [← hs.1]; exact .inr rfl
+        · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
+        · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
     · split at hs
-      · rw [← hs.1]; exact .inr rfl
-      · rw [← hs.1]; exact .inr rfl
+      · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
+      · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
   unfold certcheck_mach.path_check.instr_sym at h
   dsimp only at h
   simp only [Std.bind_ok, ite_true] at h
