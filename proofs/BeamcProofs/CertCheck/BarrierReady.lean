@@ -453,7 +453,7 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
     · exact hps
     · exact hps
   | taken bu kk n _ h np bind _ _ ih =>
-    have hbp := (BeamcProofs.SsaSym.Ext.bind_params_spec bind).2.2.2.1
+    obtain ⟨_, -, -, hbp, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec bind
     obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, htk, -⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_taken h
     refine ih.trans ((ReadableSub.of_eq hbp).trans (ReadableSub.of_eq ?_))
@@ -467,7 +467,7 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
     · exact absurd np (BeamcProofs.SsaSym.Ext.takenExc_pairs he)
     · exact absurd np (BeamcProofs.SsaSym.Ext.takenPrim_pairs hp)
   | term bu n arm hb ht h bind _ _ ih =>
-    have hbp := (BeamcProofs.SsaSym.Ext.bind_params_spec bind).2.2.2.1
+    obtain ⟨_, -, -, hbp, -⟩ := BeamcProofs.SsaSym.Ext.bind_params_spec bind
     have htr := src_term_edge_readableSub hb ht h
     exact ih.trans ((ReadableSub.of_eq hbp).trans htr)
 
