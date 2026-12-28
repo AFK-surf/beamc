@@ -338,9 +338,10 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
         obtain ⟨x, hx, -, rfl⟩ := hv
         have hS : (absArena arS0)[i]? = some (.val k.val) := by
           simp only [absArena, List.getElem?_map,
-            BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre4 h1, Option.map_some, absNode]
+            BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre4 h1, Option.map_some,
+            BeamcProofs.SsaSym.Ext.absNode]
         refine deadRaw_not_denote hd (v' := x) ?_
-        rw [denote.eq_def, hS]
+        rw [BeamcProofs.SsaSym.denote.eq_def, hS]
         show (BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi ar0 w0) (startP env rd lits bf br tr al') ar4 Es).val k.val = some x
         unfold BeamcProofs.CertCheck.PendFreeStart.retEnv
         simp only
