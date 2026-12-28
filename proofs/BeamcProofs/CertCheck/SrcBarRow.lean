@@ -800,7 +800,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                 exact BeamcProofs.CertCheck.CutWalk.deadRaw_not_denote hd (by
                   rw [denote.eq_def, hA1]; show Es.val d.val = some y; rw [hEs, hy])
           · rw [hbd.2]; exact (show ps1.readable.val[u.val]? = psp.readable.val[u.val]? from rfl) ▸
-              (hread ▸ h1.2)
+              (hread ▸ h1.2)),
     pend.of_push n01 hps.1 hps.2, ?_, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1⟩
   -- no decision is recorded at a paired row
