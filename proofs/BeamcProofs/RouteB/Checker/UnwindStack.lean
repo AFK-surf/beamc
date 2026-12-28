@@ -364,11 +364,15 @@ theorem unw_op {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64 �
     obtain ⟨pop', hregs⟩ := hkeep.2.2 ops rfl pop
     exact .inr ⟨⟨ops, by rw [O_func]; exact hops, by rw [O_func]; exact pop'⟩, fun r hr => (hregs r hr).trans (regs r hr)⟩
 
-/-- **The code's `Ret` into the next frame.** `run'`: the run goes on. -/
+/-- **The code's `Ret` into the next frame.** `run'`: the run goes on; `noH`: the caller being
+returned into has no handler (`callHandler = none`). -/
 theorem unw_ret {n x x' : Nat} {σs : State World} {ev : List (semM P mabi).Ev}
     (hr : opOf P (R.T.st n) = some .Ret) (hop : R.T.hop R.B R.E (n, x) ev (n + 1, x'))
     (run' : (R.T.st (n + 1)).outcome = .running)
-    (h : UnwStacked P mabi R (StackR P mabi R row) σs n) : UnwStacked P mabi R (StackR P mabi R row) σs (n + 1) := by
+    (h : UnwStacked P mabi R (StackR P mabi R row) σs n)
+    (noH : ∀ K ks', (∃ pre e g eC, RaisesFrom P.runtime P.code σs pre e g ∧
+      Stacked P mabi R (StackR P mabi R row) eC (K :: ks') g (n, 0)) → K.cont.callHandler = none) :
+    UnwStacked P mabi R (StackR P mabi R row) σs (n + 1) := by
   have hin : InLen R.T.len (n + 1) := (WTrace.hop_in hop).2
   have hstep := R.T.step n hin
   have hopR : P.prog.opAt (R.T.st n).func (R.T.st n).m.pc = some .Ret := hr
@@ -412,21 +416,22 @@ theorem unw_ret {n x x' : Nat} {σs : State World} {ev : List (semM P mabi).Ev}
     have hsub : ∀ q ∈ cts, q ∈ g.stack := fun q hq => by rw [h0]; exact List.mem_cons_of_mem _ hq
     obtain ⟨tb, -, sk', hent⟩ := CalleeRun.stackK_pop (σs' := ⟨K.cont.frame, cts, g.process⟩) sk h0 m.lims m.exit m.call
     have lims : (R.T.st (n + 1)).stackTop = K.call.stackTop := by
-      cases sk.2 with
+      cases sk.2.1 with
       | cons top _ _ _ => exact m.lims.1.trans top.lims.1
+    have hch : K.cont.callHandler = none := noH K ks ⟨pre, e, g, eC, rf, ⟨st, ent, pend⟩⟩
     refine ⟨pre, e, ⟨K.cont.frame, cts, g.process⟩, ks, homeCsr P.arch P.prog (R.T.st (n + 1)),
-      rf.pop h0 (nh.2 _ hmem).1 (nh.2 _ hmem).2, tn, ⟨⟨⟨run', by rw [m.proc]; exact np⟩, sk', ?_, ?_, ?_, ?_⟩,
+      rf.pop h0 hch (nh.below _ hmem).1, tn, ⟨⟨⟨run', by rw [m.proc]; exact np⟩, sk', ?_, ?_, ?_, ?_⟩,
       hent ent.2, pend'⟩, fun K2 hK2 => .inl ⟨?_, fun _ _ => rfl⟩⟩
     · exact ahead.keep rfl rfl rfl (by rw [m.proc]) (by rw [m.proc]) (by rw [m.proc])
         (by rw [m.view]; exact BeamcProofs.CertCheck.CutWalk.viewLe_refl _)
     · show RetChain P ks (R.T.st (n + 1)).func
       rw [tb.1.1]
       exact rc.2
-    · exact ⟨(nh.2 _ hmem).2, fun q hq => nh.2 q (hsub q hq)⟩
+    · exact nh.pop h0
     · exact .of_none (hd.clear _ hmem) fun q hq => hd.clear q (hsub q hq)
     · -- the caller's frame, at the op after its call
       have at2 : AtCall P.arch P.prog K2.call K.call := by
-        cases sk.2 with
+        cases sk.2.1 with
         | cons _ _ at_ _ =>
           refine at_ _ ?_
           cases ks with
@@ -454,13 +459,15 @@ theorem unw_stay {thunkOf : Nat → Option MachEv.ThunkKind} {unpack : BitVec 64
     ∀ L j σs (k k' : Nat × Nat) (ev : List (semM P mabi).Ev), L ∈ P.ulens → j < L →
       P.unw L j σs (R.T.st k.1) → R.UnwPos L j k.1 → R.T.hop R.B R.E k ev k' → k'.1 = k.1 + 1 →
       UnwStacked P mabi R (StackR P mabi R row) σs k.1 → (∃ L' j', P.unw L' j' σs (R.T.st k'.1)) →
+      (∀ K ks', (∃ pre e g eC, RaisesFrom P.runtime P.code σs pre e g ∧
+        Stacked P mabi R (StackR P mabi R row) eC (K :: ks') g (k.1, 0)) → K.cont.callHandler = none) →
       UnwStacked P mabi R (StackR P mabi R row) σs k'.1 := by
-  rintro L j σs ⟨n, x⟩ ⟨n', x'⟩ ev - hj hu - hop hn h ⟨L', j', hu'⟩
+  rintro L j σs ⟨n, x⟩ ⟨n', x'⟩ ev - hj hu - hop hn h ⟨L', j', hu'⟩ noH
   obtain rfl : n' = n + 1 := hn
   rw [hP] at hu hu'
   rcases Nat.lt_or_eq_of_le (show j + 1 ≤ L from hj) with hj1 | hj1
   · exact unw_op A ab hRB htbl keep hj1 hu hop h
-  · exact unw_ret A ab hRB (code_last hj1 hu) hop (code_running hu') h
+  · exact unw_ret A ab hRB (code_last hj1 hu) hop (code_running hu') h noH
 
 end Run
 

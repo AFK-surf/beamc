@@ -245,11 +245,11 @@ theorem tail_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     hcsr pend'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)
-  · refine ⟨stackW_keep sk.1 pk.stack hfr, ?_⟩
+  · refine ⟨stackW_keep sk.1 pk.stack hfr, ?_, sk.2.2⟩
     cases ks with
     | nil => exact .nil _
     | cons K ks =>
-      cases sk.2 with
+      cases sk.2.1 with
       | cons top site at_ rest =>
         exact .cons (tail_kept top hfr hproc hmem (hregs _ (ck _ (.inr (.inl rfl))).1)
           (hregs _ (ck _ (.inr (.inr rfl))).1) (by rw [hs']; exact ⟨rfl, rfl⟩)) site at_ rest

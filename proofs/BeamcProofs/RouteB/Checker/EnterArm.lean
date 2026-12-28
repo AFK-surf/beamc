@@ -230,11 +230,11 @@ theorem enter_left (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt 
       (by rw [x1]; exact (hreg _ (.inr (.inl rfl))).trans (hcx.trans (by rw [hproc]))) rfl hent
   · rw [x1, x2]
     exact cutHeap_of heap.1 heap.2.1 heap.2.2
-  · refine ⟨⟨hout.trans run, by rw [hproc]; exact noexit⟩, ⟨stackW_keep sk.1 rfl j3, ?_⟩, ?_, ?_, ⟨rfl, nh.2⟩, .of_none rfl fun q hq => hd.clear q hq⟩
+  · refine ⟨⟨hout.trans run, by rw [hproc]; exact noexit⟩, ⟨stackW_keep sk.1 rfl j3, ?_, sk.2.2⟩, ?_, ?_, ⟨rfl, nh.2⟩, .of_none rfl fun q hq => hd.clear q hq⟩
     · cases ks with
       | nil => exact .nil _
       | cons K ks =>
-        cases sk.2 with
+        cases sk.2.1 with
         | cons top site at_ rest => exact .cons ((keep k.1 hin' stays).own _ site top) site at_ rest
     · exact ahead.keep (by rw [hpr']) (by rw [hpr']) (by rw [hpr']) (by rw [hproc]) (by rw [hproc]) (by rw [hproc]) view
     · rw [j1]
@@ -245,7 +245,7 @@ theorem enter_left (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt 
     | nil => cases hK
     | cons K0 ks =>
       cases hK
-      cases sk.2 with
+      cases sk.2.1 with
       | cons top site at_ rest => exact slots k.1 hin' stays nomove _ site top
   · exact pend_hop nr hRB hop (Nat.le_of_eq (congrArg List.length j3).symm) pend
 

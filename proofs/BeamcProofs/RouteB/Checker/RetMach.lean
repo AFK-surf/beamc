@@ -91,7 +91,7 @@ structure RetInto (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (K
 theorem top_frame {row : MachEv.AbiRow} {σt : MachEv.State World} {K : Kont World} {ks : List (Kont World)}
     {σs : State World} (h : StackR P mabi R row (K :: ks) σs σt) :
     σt.frames = CalleeRun.frameOf P.arch K.call :: K.call.frames := by
-  have k := h.2.1.2
+  have k := h.2.1.2.1
   cases k with
   | cons top _ _ _ => exact top.frames
 

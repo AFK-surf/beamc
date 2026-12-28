@@ -61,7 +61,7 @@ open BeamcProofs.RouteB.Checker.Callee (AtCall homeCsr)
 open BeamcProofs.RouteB.Checker.CalleeRun (SiteOk)
 open BeamcProofs.RouteB.Checker.CutCompose (low)
 open BeamcProofs.RouteB.Checker.CutUnwind
-open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers)
+open BeamcProofs.RouteB.Checker.RaiseLand (StackLand)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptyMoved (step_of_trace)
 open BeamcProofs.RouteB.Checker.EmptySteps
@@ -676,7 +676,7 @@ theorem unwStacked_here {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R
   | cons K1 ks =>
     obtain rfl : K1 = K := by simpa using hK
     have kc : CalleeRun.KeptChain P.arch abiReal P.prog (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog)
-      (K1.call :: ks.map Kont.call) (R.T.st n) := stack.2.1.2
+      (K1.call :: ks.map Kont.call) (R.T.st n) := stack.2.1.2.1
     cases kc with
     | cons top _ _ _ =>
       have fc := S.ret.fc
@@ -903,8 +903,8 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
           ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us = (.raised e, w₁, tr) := by
         rw [e4, eP]
         exact hstep
-      have nh1 : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
-      obtain ⟨trs, pr, t1, called, rf⟩ := BifRaise.raised_from bifRow md naX buX nh1.1 flX.1
+      have nh1 : StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+      obtain ⟨trs, pr, t1, called, rf⟩ := BifRaise.raised_from bifRow md naX buX nh1.frame flX.1
         (by rw [vlen]; exact flX.2) ahX modX sameX reprX stepX
       rw [e4] at called
       rw [e4, e5] at rf
@@ -936,7 +936,7 @@ theorem out_direct (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R
         subst e1 e2 e3
         rw [argsRepr_functional hrepr repr] at hst
         have ho := congrArg Prod.fst (hstep.symm.trans hst)
-        exact ⟨e, trs, ho.symm, t1.trans (congrArg eraseInternalEvents hev.symm), BifRaise.ends_noHandlers rf nh1⟩
+        exact ⟨e, trs, _, ho.symm, t1.trans (congrArg eraseInternalEvents hev.symm), rf⟩
   | returned v =>
     have hv : FullRepr (heapView P.arch P.prog (R.T.st k'.1)) ((R.T.st k'.1).m.regs P.arch.retReg) v := ans
     have nf : ¬ AtFail P (R.T.st k'.1) := by

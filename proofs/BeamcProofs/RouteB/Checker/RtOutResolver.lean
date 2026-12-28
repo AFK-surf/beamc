@@ -45,7 +45,7 @@ open BeamcProofs.RouteB.Checker.CallHomes (bar_at homes_bar)
 open BeamcProofs.RouteB.Checker.Callee (AtCall homeCsr saveLayout_x86)
 open BeamcProofs.RouteB.Checker.CalleeRun (EntryBack Kept SiteOk)
 open BeamcProofs.RouteB.Checker.CutUnwind
-open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers)
+open BeamcProofs.RouteB.Checker.RaiseLand (StackLand)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptyWire (trajOf)
 open BeamcProofs.RouteB.Checker.GcBifRun (BifStat)
@@ -1055,8 +1055,8 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           ((P.X g).prog.modAtom (movePc (R.T.st k.1) cl.pos.val).func) m.val fn.val us = (.raised e, w₁, R.T.ev i) := by
         rw [e4, eP]
         exact hstep
-      have nh1 : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
-      obtain ⟨trs, pr, t1, called, rf⟩ := BifRaise.raised_from bifRow md naX buX nh1.1 flX.1
+      have nh1 : StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+      obtain ⟨trs, pr, t1, called, rf⟩ := BifRaise.raised_from bifRow md naX buX nh1.frame flX.1
         (by rw [vlen]; exact flX.2) ahX modX sameX reprX stepX
       rw [e4] at called
       rw [e4, e5] at rf
@@ -1088,7 +1088,7 @@ theorem out_resolver (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat
           have ho := hstep.symm.trans hst
           simp only [Prod.mk.injEq] at ho
           obtain ⟨ho, -, hev⟩ := ho
-          exact ⟨e, trs, ho.symm, t1, BifRaise.ends_noHandlers rf nh1⟩
+          exact ⟨e, trs, _, ho.symm, t1, rf⟩
       · -- the callers at the row's end
         have hin1 : InLen R.T.len (q + 1) := hkq ▸ hin'
         have satq := (BeamcProofs.Sim.F0.step_call' (by rw [hq]; exact hcalS) (R.T.step q hin1)).2

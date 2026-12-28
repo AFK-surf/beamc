@@ -16,9 +16,6 @@ the exception arm of `CutWhole.ResumeOk`:
   (`k.cont.callHandler = some xh`) and whose callee returned with `THE_NON_VALUE` and a pending
   exception `e` (`e.stacktrace = .nil`, `MachEv.ExcOf`).
 * `ResumeExcOk.of_noHandler`: trivially holds for any call with `callHandler = none`.
-* `exc_ret_tgtBack`: when a callee's propagation code returns via `Ret` into `K` with
-  `UnwindHandler.ret_into_L`, the machine is at `K.call.m.pc + 1` with `retReg = THE_NON_VALUE`
-  and `MachEv.ExcOf`.
 * `unw_ret_step_inv`: composes `UnwindHandler.unw_ret_step` with `ResumeExcOk` to deliver both
   `Stacked` at `StackRL` and the caller's `CutWalk.Inv` at `landed K.cont xh e` and
   `R.T.st (n + 1)`.
@@ -94,33 +91,33 @@ theorem unw_ret_step_inv (ab : RetAbi P row) (hRB : R.B = MacroBounds.B P R.T.st
     (st : StackRL P mabi R row (K :: ks) g (R.T.st n))
     (ent : EntryCsr P mabi eC (K :: ks) (R.T.st n)) (pend : Pend P R (K :: ks) n)
     (fr : UnwFrame P eC K.call (R.T.st n))
-    (exc : MachEv.ExcOf P.arch mabi P.prog (R.T.st n) e)
     (nv : (R.T.st n).m.regs P.arch.retReg = MachEv.theNonValue)
     (rexc : ResumeExcOk P mabi R row K)
     (hret : K.cont.callHandler.isSome → R.Returns K.kc (n + 1))
     (htrav : K.cont.callHandler.isSome → R.Trav K.g K.c K.k0 K.ch.length (n + 1, 0))
     (hsafe : ∀ xh rest, K.cont.callHandler = some xh → g.stack = K.cont :: rest →
       SafeFrom (FullSsa.step P.runtime P.code) ⟨landed K.cont xh e, rest, g.process⟩) :
-    (K.cont.callHandler = none → UnwStacked P mabi R (StackRL P mabi R row) σs (n + 1)) ∨
-    ∃ xh rest, K.cont.callHandler = some xh ∧ g.stack = K.cont :: rest ∧
-      CutCompose.low P.runtime P.code σs = .next pre ⟨landed K.cont xh e, rest, g.process⟩ ∧
-      ev = [] ∧ (R.T.st (n + 1)).m.pc = K.call.m.pc + 1 ∧
-      (R.T.st (n + 1)).m.regs P.arch.retReg = MachEv.theNonValue ∧
-      MachEv.ExcOf P.arch mabi P.prog (R.T.st (n + 1)) e ∧
-      Stacked P mabi R (StackRL P mabi R row) (Callee.homeCsr P.arch P.prog (R.T.st (n + 1))) ks
-        ⟨landed K.cont xh e, rest, g.process⟩ (n + 1, 0) ∧
-      (∀ K2 ∈ ks.head?, AtCall P.arch P.prog K2.call (R.T.st (n + 1))) ∧
-      Inv (P.X K.g) (Callee.homeCsr P.arch P.prog (R.T.st (n + 1))) K.pin (P.cm K.g K.k0)
-        (P.ma K.g K.k0) (P.pw K.g K.k0) (P.W K.g) K.c (shiftCh K.ch (fun _ => 0)) K.ch.length
-        ⟨landed K.cont xh e, rest, g.process⟩ (R.T.st (n + 1)) := by
-  rcases unw_ret_step ab hRB hr hop run' rf nil st ent pend fr exc with hnone | hsome
-  · exact .inl hnone
-  · obtain ⟨xh, rest, hch, hgs, hlow, hev, hpc, hreg, hexc, hstk, hat⟩ := hsome
-    have hnv' : (R.T.st (n + 1)).m.regs P.arch.retReg = MachEv.theNonValue := hreg.trans nv
-    have hsomeB : K.cont.callHandler.isSome = true := by rw [hch]; rfl
-    have hinv := rexc xh hch (n + 1) (hret hsomeB) (htrav hsomeB) rest e g.process
-      (hsafe xh rest hch hgs) hpc hnv' hexc nil
-    exact .inr ⟨xh, rest, hch, hgs, hlow, hev, hpc, hnv', hexc, hstk, hat, hinv⟩
+    (K.cont.callHandler = none → UnwStacked P mabi R (StackRL P mabi R row) σs (n + 1)) ∧
+    (∀ xh, K.cont.callHandler = some xh → MachEv.ExcOf P.arch mabi P.prog (R.T.st n) e →
+      ∃ rest, g.stack = K.cont :: rest ∧
+        CutCompose.low P.runtime P.code σs = .next pre ⟨landed K.cont xh e, rest, g.process⟩ ∧
+        ev = [] ∧ (R.T.st (n + 1)).m.pc = K.call.m.pc + 1 ∧
+        (R.T.st (n + 1)).m.regs P.arch.retReg = MachEv.theNonValue ∧
+        MachEv.ExcOf P.arch mabi P.prog (R.T.st (n + 1)) e ∧
+        Stacked P mabi R (StackRL P mabi R row) (Callee.homeCsr P.arch P.prog (R.T.st (n + 1))) ks
+          ⟨landed K.cont xh e, rest, g.process⟩ (n + 1, 0) ∧
+        (∀ K2 ∈ ks.head?, AtCall P.arch P.prog K2.call (R.T.st (n + 1))) ∧
+        Inv (P.X K.g) (Callee.homeCsr P.arch P.prog (R.T.st (n + 1))) K.pin (P.cm K.g K.k0)
+          (P.ma K.g K.k0) (P.pw K.g K.k0) (P.W K.g) K.c (shiftCh K.ch (fun _ => 0)) K.ch.length
+          ⟨landed K.cont xh e, rest, g.process⟩ (R.T.st (n + 1))) := by
+  have ⟨hnone, hsome⟩ := unw_ret_step ab hRB hr hop run' rf nil st ent pend fr
+  refine ⟨hnone, fun xh hch exc => ?_⟩
+  obtain ⟨rest, hgs, hlow, hev, hpc, hreg, hexc, hstk, hat⟩ := hsome xh hch exc
+  have hnv' : (R.T.st (n + 1)).m.regs P.arch.retReg = MachEv.theNonValue := hreg.trans nv
+  have hsomeB : K.cont.callHandler.isSome = true := by rw [hch]; rfl
+  have hinv := rexc xh hch (n + 1) (hret hsomeB) (htrav hsomeB) rest e g.process
+    (hsafe xh rest hch hgs) hpc hnv' hexc nil
+  exact ⟨rest, hgs, hlow, hev, hpc, hnv', hexc, hstk, hat, hinv⟩
 
 /-! ## Discharging `ResumeExcOk` via `CallMove.inv_call` -/
 

@@ -89,7 +89,8 @@ def StackK (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv
     (Site : MachEv.State World → Prop) (At : MachEv.State World → MachEv.State World → Prop)
     (ks : List (Kont World))
     (σs : State World) (σt : MachEv.State World) : Prop :=
-  StackW P mabi R row ks σs σt ∧ KeptChain P.arch mabi P.prog Site At (ks.map Kont.call) σt
+  StackW P mabi R row ks σs σt ∧ KeptChain P.arch mabi P.prog Site At (ks.map Kont.call) σt ∧
+    ∀ K ∈ ks, K.cont.callHandler = none
 
 variable {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {row : MachEv.AbiRow} {ks : List (Kont World)}
   {σs σs' : State World} {σt σt' : MachEv.State World}
@@ -97,35 +98,39 @@ variable {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {row : MachEv.A
 
 /-- The top-level run has no pending call. -/
 theorem stackK_nil (hs : σs.stack = []) (ht : σt.frames = []) : StackK P mabi R row Site At [] σs σt :=
-  ⟨stackW_nil hs ht, .nil _⟩
+  ⟨stackW_nil hs ht, .nil _, fun _ h => absurd h List.not_mem_nil⟩
 
 /-- **A step in the running frame** (`own`; the caller is at a call site, `Site`). -/
 theorem stackK_keep (h : StackK P mabi R row Site At ks σs σt) (hs : σs'.stack = σs.stack)
     (ht : σt'.frames = σt.frames)
     (own : ∀ s, Site s → Kept P.arch mabi P.prog s σt → Kept P.arch mabi P.prog s σt') :
     StackK P mabi R row Site At ks σs' σt' := by
-  refine ⟨stackW_keep h.1 hs ht, ?_⟩
+  refine ⟨stackW_keep h.1 hs ht, ?_, h.2.2⟩
   cases ks with
   | nil => exact .nil _
   | cons k ks =>
-    cases h.2 with
+    cases h.2.1 with
     | cons top site at_ rest => exact .cons (own _ site top) site at_ rest
 
 /-- **A call** pushes its state (`entry`), with the facts of the call site. -/
 theorem stackK_push {k : Kont World} (h : StackK P mabi R row Site At ks σs σt) (hk : k.call = σt)
     (hs : σs'.stack = k.cont :: σs.stack) (resume : ResumeOk P mabi R row k)
     (entry : Kept P.arch mabi P.prog σt σt') (site : Site σt)
-    (at_ : ∀ s, Site s → Kept P.arch mabi P.prog s σt → At s σt) :
+    (at_ : ∀ s, Site s → Kept P.arch mabi P.prog s σt → At s σt)
+    (hno : k.cont.callHandler = none := by rfl) :
     StackK P mabi R row Site At (k :: ks) σs' σt' := by
   subst hk
-  refine ⟨?_, .cons entry site (fun s hs => ?_) h.2⟩
+  refine ⟨?_, .cons entry site (fun s hs => ?_) h.2.1, fun K hK => by
+    rcases List.mem_cons.mp hK with rfl | hK
+    · exact hno
+    · exact h.2.2 K hK⟩
   swap
   · cases ks with
     | nil => simp at hs
     | cons k' ks =>
       simp only [List.map_cons, List.head?_cons, Option.mem_def, Option.some.injEq] at hs
       subst hs
-      cases h.2 with
+      cases h.2.1 with
       | cons top site _ _ => exact at_ _ site top
   have h1 := h.1
   unfold StackW at h1 ⊢
@@ -144,7 +149,7 @@ theorem stackK_pop {k : Kont World} (h : StackK P mabi R row Site At (k :: ks) �
         Kept P.arch mabi P.prog s σt' ∧ EntryBack P.arch mabi P.prog s k.call σt') :
     TgtBack P mabi row k σt' ∧ ResumeOk P mabi R row k ∧ StackK P mabi R row Site At ks σs' σt' ∧
       (EntryCsr P mabi k.entryCsr ks k.call → EntryCsr P mabi (homeCsr P.arch P.prog σt') ks σt') := by
-  obtain ⟨h1, h2⟩ := h
+  obtain ⟨h1, h2, hno⟩ := h
   cases h2 with
   | cons top site at_ rest =>
     obtain ⟨cb, sl⟩ := exit top site
@@ -152,7 +157,7 @@ theorem stackK_pop {k : Kont World} (h : StackK P mabi R row Site At (k :: ks) �
     rw [top.frames, hs] at h1
     cases h1 with
     | cons _ _ hf _ resume below =>
-      refine ⟨⟨⟨cb.func, cb.frames, cb.pc⟩, cb, sl⟩, resume, ⟨?_, ?_⟩, ?_⟩
+      refine ⟨⟨⟨cb.func, cb.frames, cb.pc⟩, cb, sl⟩, resume, ⟨?_, ?_, fun K hK => hno K (List.mem_cons_of_mem _ hK)⟩, ?_⟩
       · unfold StackW
         rw [cb.frames]
         exact below

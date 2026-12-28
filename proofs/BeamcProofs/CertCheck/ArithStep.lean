@@ -309,8 +309,8 @@ theorem step_arith (hs : FullSsa.step X.runtime X.code σ = FullSsa.execPrim X.r
     (reads : ([l, r].map (operand X.entry)).mapM (FullSsa.Operand.read σ.frame.regs) = some [va, vb]) :
     (∀ v, arithRes op va vb = .ok v → FullSsa.step X.runtime X.code σ =
       .next [] (σ.advance.withRegs (σ.frame.regs.write (slot X.entry d) v))) ∧
-    (∀ e, arithRes op va vb = .error e → NoHandlers σ →
-      FullSsa.step X.runtime X.code σ = .done [.evExit e] (.exited e)) := by
+    (∀ e, arithRes op va vb = .error e → σ.frame.handlers = [] →
+      BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom X.runtime X.code σ [] e σ) := by
   have ev : Prim.eval X.runtime σ.currentModule σ.process op.boxedPrim [va, vb] =
       match arithRes op va vb with
       | .ok value => .values [value] σ.process
@@ -318,18 +318,15 @@ theorem step_arith (hs : FullSsa.step X.runtime X.code σ = FullSsa.execPrim X.r
     rw [Prim.eval_boxedPrim, arithOutcome_eq_class]
     unfold arithRes
     cases arithClass (mixedArithmetic op.floatOp op.eval va vb) <;> rfl
-  refine ⟨fun v hv => ?_, fun e he nh => ?_⟩
+  refine ⟨fun v hv => ?_, fun e he hf => ?_⟩
   · rw [hv] at ev
     rw [hs]
     simp only [FullSsa.execPrim, reads, ev]
     rfl
-  · rw [he] at ev
+  · refine BeamcProofs.RouteB.Checker.RaiseFrom.low_of_unwind ?_ hf
+    rw [he] at ev
     rw [hs]
-    simp only [FullSsa.execPrim, reads, ev]
-    have r : State.raise { σ with process := σ.process } e = .done [.evExit e] (.exited e) :=
-      unwind_noHandler _ _ nh.1 nh.2
-    rw [r]
-    rfl
+    simp only [FullSsa.execPrim, reads, ev, BeamcProofs.Spec.FullSsa.Frame.tprepend_nil, State.raise]
 
 /-- **A row that comes back lands** at the next row with the value in its destination. -/
 theorem arith_lands (safe : BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σ) {v : FullVal}

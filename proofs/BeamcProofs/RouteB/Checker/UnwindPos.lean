@@ -215,7 +215,8 @@ include hP hA
 /-- The relation after a step of the run in the code. -/
 theorem code_next {L j k : Nat} {σs : State World} (hL : L ∈ P.ulens) (hin : InLen R.T.len (k + 1)) (hj : j + 1 < L)
     (hu : unwW P mabi L j σs (R.T.st k)) : unwW P mabi L (j + 1) σs (R.T.st (k + 1)) := by
-  have h := ((unwStep_of P mabi hP hA L j σs _ _ _ hL (by omega) (by rw [hP]; exact hu) (R.T.step k hin)).1 hj).2.1
+  have h := ((unwStep_of_gen P mabi hP hA hL (by omega) (by rw [hP]; exact hu) (R.T.step k hin)
+    (fun h => absurd h (by omega))).1 hj).2.1
   rwa [hP] at h
 
 /-- Step `m` of the run is a `RunOp`. -/

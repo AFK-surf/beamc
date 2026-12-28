@@ -6,6 +6,7 @@ import BeamcProofs.RouteB.Checker.LeftClause
 import BeamcProofs.RouteB.Checker.PlainStay
 import BeamcProofs.RouteB.Checker.RaiseClause
 import BeamcProofs.RouteB.Checker.RaisingRun
+import BeamcProofs.RouteB.Checker.ResumeExc
 import BeamcProofs.RouteB.Checker.RtcallClause
 import BeamcProofs.RouteB.Checker.RunBounds
 import BeamcProofs.RouteB.Checker.UnwindStack
@@ -406,14 +407,227 @@ theorem stepL_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
       (RaisingRun.retSafe_of S.prod S.thunk r.frames) (RaisingRun.pinCtx_here F hI hpx) M.sep A.regions
       ⟨M'.sep, M'.osep, M'.omem⟩
 
-/-- **`UnwStep` at `StackR`.** -/
-theorem unwStep_at {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R) :
+/-- On any `.next [] s` result of `unwind`, the landed frame carries `exc` in `caught`. -/
+private theorem unwind_next_caught {pr : Process World} {exc : Exception} {s : State World} :
+    ∀ (stack : List Continuation) (frame : Frame),
+      unwind pr exc frame stack = .next [] s → ∃ h, s.frame.caught = some (h, exc)
+  | [], frame, h => by
+    cases hf : frame.handlers with
+    | nil => unfold unwind at h; simp [hf] at h
+    | cons hd tl =>
+      unfold unwind at h; simp [hf] at h
+      subst h; exact ⟨hd, rfl⟩
+  | c :: rest, frame, h => by
+    cases hf : frame.handlers with
+    | cons hd tl =>
+      unfold unwind at h; simp [hf] at h
+      subst h; exact ⟨hd, rfl⟩
+    | nil =>
+      cases hc : c.callHandler with
+      | some xh =>
+        unfold unwind at h; simp [hf, hc] at h
+        subst h; exact ⟨xh, rfl⟩
+      | none =>
+        unfold unwind at h; simp [hf, hc] at h
+        exact unwind_next_caught rest c.frame h
+
+/-- The exception raised by `RaisesFrom` is uniquely determined by `σs`. -/
+private theorem raisesFrom_exc_eq {σs g1 g2 : State World} {pre1 pre2 : Trace} {e1 e2 : Exception}
+    (h1 : RaiseFrom.RaisesFrom P.runtime P.code σs pre1 e1 g1)
+    (h2 : RaiseFrom.RaisesFrom P.runtime P.code σs pre2 e2 g2) : e1 = e2 := by
+  have h := h1.step.symm.trans h2.step
+  rcases CutUnwind.unwind_shape g1.stack g1.frame (pr := g1.process) (exc := e1) with hd1 | ⟨s1, hn1⟩ <;>
+  rcases CutUnwind.unwind_shape g2.stack g2.frame (pr := g2.process) (exc := e2) with hd2 | ⟨s2, hn2⟩
+  · rw [hd1, hd2] at h; simp [TracedStep.prepend] at h; exact h.2
+  · rw [hd1, hn2] at h; simp [TracedStep.prepend] at h
+  · rw [hn1, hd2] at h; simp [TracedStep.prepend] at h
+  · rw [hn1, hn2] at h; simp [TracedStep.prepend] at h
+    obtain ⟨_, hc1⟩ := unwind_next_caught g1.stack g1.frame hn1
+    obtain ⟨_, hc2⟩ := unwind_next_caught g2.stack g2.frame hn2
+    rw [h.2] at hc1
+    exact congrArg Prod.snd (Option.some.inj (hc1.symm.trans hc2))
+
+/-- **`UnwStep` at `StackR`**, handling all three `j + 1 = L` outcomes:
+- `ks = []`: ends the run (`Exit`, `CutUnwind.unwStep_exit` + `RaisesFrom.ends`);
+- `ks = K :: ks'`, `K.cont.callHandler = none`: returns into the caller's propagation code
+  (`UnwindStack.unw_ret`);
+- `ks = K :: ks'`, `K.cont.callHandler = some xh`: lands at the caller's handler resume point
+  (`ResumeExc.unw_ret_step_inv`, using `ResumeOk`'s 5th conjunct `ResumeExcArm`), parameterized on
+  `hsafe` (source safety at `landed`) and `hnp` (a handler check is not `Raising`). -/
+theorem unwStep_at_exc {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) (r : RunStat R)
+    (hsafe : ∀ σs n (K : Kont World) (ks : List (Kont World)) xh rest e (g : State World) eC,
+      UnwStacked P mabi R (StackR P mabi R row) σs n →
+      Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
+      K.cont.callHandler = some xh → g.stack = K.cont :: rest →
+      BeamcProofs.Top.SafeFrom (FullSsa.step P.runtime P.code) ⟨RaiseFrom.landed K.cont xh e, rest, g.process⟩)
+    (hnp : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
+      UnwStacked P mabi R (StackR P mabi R row) σs n →
+      Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
+      K.cont.callHandler.isSome = true → ¬ Raising P R.T.st (n + 1))
+    (htr_nil : ∀ σs n (K : Kont World) (ks : List (Kont World)) eC g,
+      UnwStacked P mabi R (StackR P mabi R row) σs n →
+      Stacked P mabi R (StackR P mabi R row) eC (K :: ks) g (n, 0) →
+      K.cont.callHandler.isSome = true →
+      mabi.traceRepr (MachEv.heapView P.arch P.prog (R.T.st n))
+        (MachEv.ctxWord mabi (R.T.st n) .excTrace) (R.T.st n).proc.excTrace .nil) :
     UnwStep P mabi R (StackR P mabi R row) := by
   obtain ⟨_, _, _, htbl⟩ := S.tbl
-  exact unwStep_of_M P mabi R (StackR P mabi R row) (unwStep_of P mabi S.unw S.arch)
-    (UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
-      (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry) (fun g ops h => S.lp g (S.all g ops h))
-      (fun g ops h => S.below g (S.all g ops h)) r.stub)
-    (UnwindStack.unw_stay S.unw S.arch S.ret r.B htbl r.keep)
+  have enter := UnwindPos.enter_of S.unw S.arch r.B r.E S.prod
+    (fun g hg => cutLabels_of (S.facts g hg) (S.fn g hg).entry)
+    (fun g ops h => S.lp g (S.all g ops h))
+    (fun g ops h => S.below g (S.all g ops h)) r.stub
+  intro L j σs k ev k' hL hj hu hp hst hs
+  have hs' : R.T.hop R.B R.E k ev k' := hs
+  have hE := hp.1 hj
+  have hB1 : (∀ n, R.T.len = some n → k.1 < n) → R.B (k.1 + 1) := fun hl => (hp.2 0 (by omega) hl).1
+  unfold WTrace.hop at hs'
+  rcases hs' with ⟨hlt, -⟩ | ⟨-, hk'2, hlt, -, hnoB, hlen, hev⟩
+  · omega
+  have hk1 : k'.1 = k.1 + 1 := by
+    by_contra hne
+    exact hnoB (k.1 + 1) (by omega) (by omega) (hB1 (hlen k.1 hlt))
+  have hin : InLen R.T.len (k.1 + 1) := hlen k.1 hlt
+  have hstep := R.T.step k.1 hin
+  have hev' : ev = R.T.ev k.1 := by
+    rw [hev, hk1, show k.1 + 1 - k.1 = 1 by omega]
+    simp only [WTrace.evs, List.append_nil]
+    exact rfl
+  refine ⟨fun hj1 => ?_, fun hj1 => ?_⟩
+  · have hmid := (unwStep_of_gen P mabi S.unw S.arch hL hj hu hstep
+      (fun h => absurd h (by omega))).1 hj1
+    rw [← hk1, ← hev'] at hmid
+    refine ⟨hmid.1, ⟨hmid.2.1, by rw [hk1]; exact hp.next hin, ?_⟩, hmid.2.2⟩
+    obtain ⟨n, x⟩ := k
+    obtain ⟨n', x'⟩ := k'
+    obtain rfl : n' = n + 1 := hk1
+    rw [S.unw] at hu
+    exact UnwindStack.unw_op S.arch S.ret r.B htbl r.keep hj1 hu hs hst
+  · obtain ⟨pre, e, g, ks, eC, rf, nil, ⟨st, ent, pend⟩, fr⟩ := hst
+    have hst0 : UnwStacked P mabi R (StackR P mabi R row) σs k.1 :=
+      ⟨pre, e, g, ks, eC, rf, nil, ⟨st, ent, pend⟩, fr⟩
+    cases ks with
+    | nil =>
+      have hg_nil : g.stack = [] := by
+        have h := st.2.1.1
+        unfold StackW at h
+        generalize (R.T.st k.1).frames = fs at h
+        generalize g.stack = cs at h ⊢
+        cases h
+        rfl
+      have hlast := unwStep_exit P mabi S.unw hj hj1 hu hstep (RetMach.no_frames st) (rf.ends hg_nil)
+      rw [← hk1, ← hev'] at hlast
+      obtain ⟨σs', evs, hmv, hend⟩ := hlast
+      refine ⟨σs', evs, hmv.imp (srcPlus_W R) id, ?_⟩
+      rcases hend with ⟨hx, heq⟩ | ⟨L', hσ, ⟨hL', hu'⟩, heq⟩
+      · exact .inl ⟨hx, heq⟩
+      · exfalso
+        have hu_k := hu
+        rw [S.unw] at hu_k
+        have hr := UnwindPos.code_last (by omega : j + 1 = L) hu_k
+        have hfrs : (R.T.st k.1).frames = [] := RetMach.no_frames st
+        obtain ⟨-, hret_s⟩ := ret_step hstep hr
+        rcases hret_s with ⟨_, _, _, hfs, -⟩ | ⟨-, hout⟩
+        · rw [hfrs] at hfs; cases hfs
+        · rw [← hk1] at hout
+          rw [S.unw] at hu'
+          have hrun := (StackRun.unwW_running hu').1
+          have hout' := congrArg MachEv.State.outcome hout
+          simp only at hout'
+          rw [hrun] at hout'
+          cases hout'
+    | cons K ks =>
+      cases hch : K.cont.callHandler with
+      | none =>
+        have hlast := (unwStep_of_gen P mabi S.unw S.arch hL hj hu hstep (fun _ _ _ _ hfrs _ => by
+          have hf := RetMach.top_frame st
+          rw [hf] at hfrs
+          cases hfrs)).2 hj1
+        rw [← hk1, ← hev'] at hlast
+        obtain ⟨σs', evs, hmv, hend⟩ := hlast
+        refine ⟨σs', evs, hmv.imp (srcPlus_W R) id, ?_⟩
+        rcases hend with ⟨hx, heq⟩ | ⟨L', hσ, ⟨hL', hu'⟩, heq⟩
+        · exact .inl ⟨hx, heq⟩
+        · refine .inr (.inl ⟨L', ?_, heq⟩)
+          show WContract P R (StackR P mabi R row) (wc (.unwind L')) σs' k'
+          simp only [WContract, dec_wc]
+          obtain rfl : j = L - 1 := by omega
+          refine ⟨hL', hu', by rw [hk1]; exact enter L σs σs' L' k.1 hin hu hp hL' (by rw [← hk1]; exact hu'), ?_⟩
+          rw [hσ] at hu' ⊢
+          obtain ⟨n, x⟩ := k
+          obtain ⟨n', x'⟩ := k'
+          obtain rfl : n' = n + 1 := hk1
+          rw [S.unw] at hu hu'
+          have hr_n := UnwindPos.code_last hj1 hu
+          exact (UnwindHandler.unw_ret_step S.ret r.B hr_n hs
+              (StackRun.unwW_running hu').1 rf nil st ent pend (fr K rfl)).1 hch
+      | some xh =>
+        have hu_k := hu
+        rw [S.unw] at hu_k
+        have hr := UnwindPos.code_last (by omega : j + 1 = L) hu_k
+        obtain ⟨e_u, ops_u, pcs_u, hju, ⟨pre_u, g_u, hsrc_u⟩, hlen_u, hops_u, hpc_u, hpcj_u, -, ⟨hret_u, -⟩, -, -, -, hexc_u, -⟩ := hu_k
+        have he_eq : e_u = e := raisesFrom_exc_eq hsrc_u rf
+        subst he_eq
+        have hnv : (R.T.st k.1).m.regs P.arch.retReg = MachEv.theNonValue := by
+          refine hret_u.resolve_right fun ⟨m, hm, hle, d, imm, h⟩ => ?_
+          have hgl := hpc_u.ret
+          obtain ⟨last, hlast, hlastOp⟩ := hgl
+          have hjl' : j = pcs_u.length - 1 := by omega
+          rw [List.getLast?_eq_getElem?, ← hjl', List.getElem?_eq_getElem hju] at hlast
+          have := Option.some.inj hlast
+          subst this
+          obtain rfl : m = j := by omega
+          rw [hlastOp] at h
+          cases h
+        obtain ⟨e', hexc', hc1, hc2⟩ := hexc_u
+        have hrun' : (R.T.st (k.1 + 1)).outcome = .running := by
+          obtain ⟨-, hret_s⟩ := ret_step hstep hr
+          rcases hret_s with ⟨_, _, _, _, -, hpost⟩ | ⟨hfrs, -⟩
+          · rw [hpost]; exact st.1.1
+          · rw [RetMach.top_frame st] at hfrs; cases hfrs
+        have he_x : k.2 = R.E k.1 := by
+          rcases id hs with ⟨-, h, -⟩ | ⟨h, -⟩
+          · have := congrArg Prod.fst h; simp at this; omega
+          · exact h
+        have hhop_k : R.T.hop R.B R.E (k.1, k.2) ev (k.1 + 1, k'.2) := by
+          have : (k.1 + 1, k'.2) = k' := by ext <;> [exact hk1.symm; rfl]
+          rwa [this]
+        have hfr_eq : (R.T.st k.1).frames = CalleeRun.frameOf P.arch K.call :: K.call.frames :=
+          RetMach.top_frame st
+        have hsp_eq : (R.T.st (k.1 + 1)).frames.length = K.call.frames.length := by
+          obtain ⟨-, hret_s⟩ := ret_step hstep hr
+          rcases hret_s with ⟨_, _, _, hfs, -, hpost⟩ | ⟨hfs, -⟩
+          · rw [hfr_eq] at hfs; cases hfs; rw [hpost]
+          · rw [hfr_eq] at hfs; cases hfs
+        obtain ⟨hKg, htravK, hretK, -⟩ := Pending.pend_ret S.ret.nr r.B hhop_k he_x hsp_eq pend
+        have hresK : ResumeOk P mabi R row K := by
+          have hsw := st.2.1.1
+          unfold StackW at hsw
+          generalize (R.T.st k.1).frames = fs at hsw
+          generalize g.stack = cs at hsw
+          cases hsw with
+          | cons _ _ _ _ r _ => exact r
+        have hnp' : ¬ Raising P R.T.st (k.1 + 1) := hnp σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ (by rw [hch]; rfl)
+        obtain ⟨htrav', hemp'⟩ := EmptyCall.resume_pos S.ret.nr S.trace r.Cut r.U hresK.1 (S.fn K.g hKg).segs
+          (S.fn K.g hKg).table (S.fn K.g hKg).fwd htravK hretK hnp'
+        have hexc_e : MachEv.ExcOf P.arch mabi P.prog (R.T.st k.1) e_u :=
+          ⟨by rw [← hc1]; exact hexc'.1, by rw [← hc2]; exact hexc'.2.1,
+            by rw [nil]; exact htr_nil σs k.1 K ks eC g hst0 ⟨st, ent, pend⟩ (by rw [hch]; rfl)⟩
+        obtain ⟨rest', hgs', hlow, hev_nil, hpc', hnv', hexc', hstk', -, hinv'⟩ :=
+          (ResumeExc.unw_ret_step_inv S.ret r.B hr hhop_k hrun' rf nil st ent pend
+            (fr K rfl) hnv hresK.2.2.2.2 (fun _ => hretK) (fun _ => htrav')
+            (fun xh' rest' hxh' hgs' => hsafe σs k.1 K ks xh' rest' e_u g eC hst0 ⟨st, ent, pend⟩ hxh' hgs')).2 xh hch hexc_e
+        refine ⟨⟨RaiseFrom.landed K.cont xh e_u, rest', g.process⟩, pre,
+          .inl ⟨_, pre, [], hlow, .refl _, (List.append_nil _).symm⟩,
+          .inr (.inr ⟨WCut.resume K.g K.c K.ch, hresK.1, ?_, ?_⟩)⟩
+        · show WContract P R (StackR P mabi R row) (wc (.resume K.g K.c K.ch)) _ k'
+          simp only [WContract, dec_wc]
+          have hk'_eq : k' = (k.1 + 1, 0) := Prod.ext hk1 hk'2
+          rw [hk'_eq]
+          exact ⟨hresK.1, K.k0, Callee.homeCsr P.arch P.prog (R.T.st (k.1 + 1)), K.pin, ks,
+            htrav', hemp', hinv', hstk', hresK.2.1⟩
+        · rw [preOf_of_raisesFrom rf]
+          have hnil : (ev : Trace) = [] := hev_nil
+          rw [hnil]
+          exact congrArg eraseInternalEvents (List.append_nil pre)
 
 end BeamcProofs.RouteB.Checker.WholeStep

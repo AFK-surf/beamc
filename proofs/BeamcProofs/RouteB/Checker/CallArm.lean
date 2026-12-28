@@ -265,7 +265,7 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
     ⟨⟨by rw [hs']; exact hrunning, by rw [hproc]; exact noexit⟩, ?_, ?_, ?_⟩ hcsr pend'⟩
   · show eraseInternalEvents (List.append tr1 tr2) = eraseInternalEvents ([] : Trace)
     exact (eraseInternalEvents_append tr1 tr2).trans (by rw [er, er2]; rfl)
-  · refine stackK_call lay fc ck push sk rfl ?_ resume hopi nt e rs sep
+  · refine stackK_call lay fc ck push sk rfl ?_ resume hopi nt e rs sep (by simp [callCont])
     show _ :: σ1.stack = _ :: σs.stack
     rw [pk.stack]
   · exact ahead.keep pk.world pk.mailbox pk.pid (by rw [hproc]) (by rw [hproc]) (by rw [hproc])
@@ -276,8 +276,8 @@ theorem call_arm (Sh : P.Shared) (hRB : R.B = B P R.T.st) (hC : R.Cut = CutAt P 
       have hq : q ∈ callCont σ1 (ds.map (slot (P.X g).entry)) :: σ1.stack := hq
     · have n1 := nh.keep pk.handlers pk.stack
       rcases List.mem_cons.mp hq with rfl | hq
-      · exact ⟨rfl, n1.1⟩
-      · exact n1.2 q hq
+      · exact ⟨n1.frame, fun _ hx => by simp [callCont] at hx⟩
+      · exact n1.below q hq
     · rcases List.mem_cons.mp hq with rfl | hq
       · exact free
       · exact hd.clear.of_eq pk.stack q hq

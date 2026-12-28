@@ -152,7 +152,7 @@ theorem resume_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunS
   unfold ResumeOk
   simp only [chOf_length]
   refine ⟨by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inr hk); rwa [hx.1] at this,
-    leftNone_congr ln same, fun _ _ => trivial, ?_⟩
+    leftNone_congr ln same, fun _ _ => trivial, ?_, fun xh hxh => by simp [applyCont] at hxh⟩
   intro kr hret trav rest ts vals σs' back safe tb rt repr
   -- one term came back
   have tT : ts = [.Term] := by
@@ -598,9 +598,9 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
       (by rw [x1, x86]; exact here4.frames.ctx) rfl E.entered
   · rw [x1, x2]
     exact cutHeap_of M.sep M.osep M.omem
-  · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 fun q _ kp => by
+  · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 (fun q _ kp => by
       rw [x86] at kp ⊢
-      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1
+      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1) (by simp [applyCont])
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]
@@ -610,7 +610,7 @@ theorem enter_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSt
   · refine ⟨⟨rfl, fun q hq => ?_⟩, BeamcProofs.CertCheck.CaughtPos.Held.of_none rfl (fun q hq => ?_)⟩
     · have hq : q ∈ applyCont σ1 (slot (P.X g).entry dst) :: σ1.stack := hq
       rcases List.mem_cons.mp hq with rfl | hq
-      · exact ⟨rfl, nh3.1⟩
+      · exact ⟨nh3.1, by simp [applyCont]⟩
       · exact nh3.2 q hq
     · have hq : q ∈ applyCont σ1 (slot (P.X g).entry dst) :: σ1.stack := hq
       rcases List.mem_cons.mp hq with rfl | hq

@@ -374,7 +374,7 @@ theorem reRaise_args (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {σ1 : Sta
 theorem reRaise_raises (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {σ1 : State World} {b k : Nat}
     {sb : BeamcCore.Opt.ssa.SsaBlock} {ds us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (Q : SrcPrim P mabi g σ1 σt b k sb ds .ReRaise us)
-    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1) (hn : NoHandlers σ1)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step (P.X g).runtime (P.X g).code) σ1) (hn : RaiseLand.StackLand P.code σ1)
     (named : P.prog.primOf (P.arch.arg σt.m 1).toNat = some 22) :
     RowRaises P mabi (P.tbl.row (.rt .Prim)) σ1 σt := by
   obtain ⟨-, -, -, e4, e5, -⟩ := S.shared g hg
@@ -394,8 +394,8 @@ theorem reRaise_raises (S : ProgStat P mabi row sigs) (hg : g < P.nfun) {σ1 : S
   simp only [FullVal.tuple.injEq, List.cons.injEq, FullVal.atom.injEq] at e0
   obtain rfl := classAtom_inj e0.2.1
   obtain rfl := FullRepr.functional r1 f1
-  refine ⟨hret, _, [], by rw [htr], ?_, exc⟩
-  have h := reRaise_ends (step_reRaise Q.rows Q.hb Q.md Q.pc Q.hk) reads hn
+  refine ⟨hret, _, [], σ1, by rw [htr], ?_, exc⟩
+  have h := reRaise_from (step_reRaise Q.rows Q.hb Q.md Q.pc Q.hk) reads hn.frame
   rwa [e4, e5] at h
 
 /-- **What is left of the source's step at a `ReRaise`**: the unwinding of the exception it raises from its own state,
@@ -520,8 +520,8 @@ theorem prim_site (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
   rcases hcase with ⟨-, rfl, h3⟩ | ⟨rfl, rfl, -⟩
   · exact .inr ⟨b, kb, sb, ds, us, Q, h3⟩
   -- a `ReRaise`
-  have nh1 : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
-  refine .inl ⟨?_, reRaise_source S hg Q safe nh1.1 (pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)⟩
+  have nh1 : RaiseLand.StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+  refine .inl ⟨?_, reRaise_source S hg Q safe nh1.frame (pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)⟩
   obtain ⟨r1, hr1, hdesc⟩ := B.desc
   obtain ⟨l, imm, K, o1, i1, e1, e2⟩ := B.check
   have hz : imm.bv.signExtend 64 = 0 := (BeamcProofs.CertCheck.SegprodSound.imm_cast_bv e1 e2).symm.trans rfl

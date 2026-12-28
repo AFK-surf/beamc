@@ -2037,9 +2037,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           callers k.1 cl.pos.val (.rt sym) (hin'.le (Nat.le_of_lt hlt))
             (by rw [fk]; exact hcal) (by rcases hsym with rfl | rfl <;> simp [CallChecks.Quiet]),
           by rw [show (movePc (R.T.st k.1) cl.pos.val).func = g from fk]; exact not_localCheck_of_arithWindow hw hprop'⟩
-        exact rowThrows_arith sem hva hvb hval (by
-          show BeamcProofs.Top.resumeStep (FullSsa.step P.runtime P.code) σ1 = .done ([] ++ [.evExit e]) (.exited e)
-          simp [BeamcProofs.Top.resumeStep, hlast])
+        exact rowThrows_arith sem hva hvb hval ⟨σ1, hlast⟩
       · have hup : dep (R.T.st k'.1).func (R.T.st k'.1).m.pc = true ∨
             P.prog.frameSize (R.T.st k'.1).func = 0 := by
           have fE : (R.T.st k'.1).func = g := cb.func.trans fk
@@ -2054,11 +2052,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
           · split at hval <;> cases hval; rfl
           · cases hval
           · cases hval; rfl
-        have hrf : BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 :=
-          ⟨by show BeamcProofs.Top.resumeStep (FullSsa.step P.runtime P.code) σ1 = _
-              simp [BeamcProofs.Top.resumeStep, hlast, BeamcProofs.Spec.FullSsa.Frame.tprepend_nil,
-                BeamcProofs.RouteB.Checker.CutUnwindEntry.unwind_noHandler σ1.stack σ1.frame nh1.1 nh1.2], nh1.1⟩
-        exact RtOutRun.unwStacked_here S x86 cs hereE hup hrf htn
+        exact RtOutRun.unwStacked_here S x86 cs hereE hup hlast htn
           (stack_arith S x86 cs rfl hereS hereE hcal' next sem sat stack pk nc)
           hfs_zero_and_ent.2.2
           (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend)

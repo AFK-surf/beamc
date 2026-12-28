@@ -548,7 +548,7 @@ theorem top_of_stack {ks : List (Kont World)} {σs : State World} {t0 : MachEv.S
   | cons k1 ks =>
     obtain rfl : k1 = kt := by simpa using hkt
     have kc : CalleeRun.KeptChain P.arch abiReal P.prog (SiteOk P.arch abiReal P.prog) (AtCall P.arch P.prog)
-      (k1.call :: ks.map Kont.call) t0 := stack.2
+      (k1.call :: ks.map Kont.call) t0 := stack.2.1
     cases kc with
     | cons top site _ _ => exact ⟨site, top⟩
 
