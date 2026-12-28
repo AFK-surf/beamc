@@ -2539,9 +2539,10 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok at h
   rcases hmap with rfl | rfl | rfl | rfl
   · simp only [Std.bind_ok, ↓reduceIte] at h
-    rcases hloop : BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize with
-      ⟨f1, ok1⟩ | e | _
-    · rw [hloop] at h
+    cases hloop : BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize with
+    | ok p =>
+      rcases p with ⟨f1, ok1⟩
+      rw [hloop] at h
       simp only [Std.bind_ok] at h
       cases ok1 with
       | false =>
@@ -2587,13 +2588,14 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
             cases h
         · simp only [hlen, ↓reduceIte, Result.ok.injEq] at h
           cases h
-    · rw [hloop] at h; cases h
-    · rw [hloop] at h; cases h
+    | fail e => rw [hloop] at h; cases h
+    | div => rw [hloop] at h; cases h
   all_goals
     simp only [Std.bind_ok, ↓reduceIte] at h
-    rcases hloop : BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize with
-      ⟨f1, ok1⟩ | e | _
-    · rw [hloop] at h
+    cases hloop : BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize with
+    | ok p =>
+      rcases p with ⟨f1, ok1⟩
+      rw [hloop] at h
       simp only [Std.bind_ok] at h
       cases ok1 with
       | false =>
@@ -2602,8 +2604,8 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
       | true =>
         exact ⟨(map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)).2,
           fun hc => by cases hc⟩
-    · rw [hloop] at h; cases h
-    · rw [hloop] at h; cases h
+    | fail e => rw [hloop] at h; cases h
+    | div => rw [hloop] at h; cases h
 
 /-- The results of an effect row, none with a symbol. -/
 theorem unnamed_defs_ok {dsts : Slice ssa.ValId} {out : alloc.vec.Vec (ssa.ValId × U32)}
