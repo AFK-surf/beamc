@@ -366,16 +366,11 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
   have hteq : (alloc.vec.Vec.deref terms').val = (alloc.vec.Vec.deref terms).val :=
     finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
-    rcases terms with ⟨⟨n1, l1, b1⟩⟩
-    rcases terms' with ⟨⟨n2, l2, b2⟩⟩
+    rcases terms with ⟨⟨n1, ⟨l1, h1⟩, b1⟩⟩
+    rcases terms' with ⟨⟨n2, ⟨l2, h2⟩, b2⟩⟩
     have hl : l2 = l1 := by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using hteq
     subst hl
-    have hn : n2 = n1 := by
-      first
-      | exact b2.symm.trans b1
-      | exact b2.trans b1.symm
-      | exact (by have h1 := b1.1; have h2 := b2.1; omega)
-      | exact (by omega)
+    have hn : n2 = n1 := h2.symm.trans h1
     subst hn
     rfl
   exact ⟨ev, rfl, rfl, ht_eq⟩
