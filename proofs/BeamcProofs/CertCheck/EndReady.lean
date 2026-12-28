@@ -598,12 +598,14 @@ theorem mapGet_sym_kind {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     (h : certcheck_mach.path_check.instr_sym ar f (.Prim ds .MapGetElements pa (some t)) args = ok (s3, ar2)) :
     s3.kind = .Effect ∨ s3.kind = .Unsupported := by
-  have hother : ∀ {ins}, ssa_sym.ssa.instr_sym_ext ar f ins args = ok (s3, ar2) →
+  have hother : ssa_sym.ssa.instr_sym_ext ar f (.Prim ds .MapGetElements pa (some t)) args = ok (s3, ar2) →
       s3.kind = .Effect ∨ s3.kind = .Unsupported := by
-    intro ins hs
+    intro hs
     unfold ssa_sym.ssa.instr_sym_ext at hs
-    simp only [ssa_sym.ssa.other, Result.ok.injEq, Prod.mk.injEq] at hs
-    cases hs.1; exact .inr rfl
+    dsimp only at hs
+    unfold ssa_sym.ssa.instr_sym ssa_sym.ssa.other at hs
+    simp only [Result.ok.injEq, Prod.mk.injEq] at hs
+    rw [← hs.1]; exact .inr rfl
   unfold certcheck_mach.path_check.instr_sym at h
   dsimp only at h
   simp only [Std.bind_ok, ite_true] at h
@@ -617,9 +619,14 @@ theorem mapGet_sym_kind {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     · simp only [Bool.false_eq_true, ↓reduceIte] at h
       exact hother h
     · simp only [↓reduceIte] at h
-      obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact .inl rfl
+      obtain ⟨b3, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b3
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        exact hother h
+      · simp only [↓reduceIte] at h
+        obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact .inl rfl
 
 /-- **The row that raised**: a step out of a block whose failure row is a `CallBif` or branch-only `MapGetElements`
 consumes a pair. -/
