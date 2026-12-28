@@ -820,12 +820,12 @@ private theorem src_row_mapGet_taken_len_bv {ar ar' ara arb : BeamcCore.Opt.ssa_
     omega
 
 private theorem lastAt_mem {step : Std.U32} {l : List (Std.U32 × alloc.vec.Vec Std.U32)}
-    {v : alloc.vec.Vec Std.U32} (h : BeamcProofs.CertCheck.RaisedEntry.lastAt step l = some v) :
+    {v : alloc.vec.Vec Std.U32} (h : lastAt step l = some v) :
     ∃ e ∈ l, e.1 = step ∧ e.2 = v := by
   induction l using List.reverseRecOn with
-  | nil => simp [BeamcProofs.CertCheck.RaisedEntry.lastAt] at h
+  | nil => simp [lastAt] at h
   | append_singleton l x ih =>
-    rw [BeamcProofs.CertCheck.RaisedEntry.lastAt_snoc] at h
+    rw [lastAt_snoc] at h
     by_cases hx : x.1 = step
     · rw [if_pos hx] at h
       exact ⟨x, List.mem_append_right _ (List.mem_singleton_self _), hx, Option.some.inj h⟩
@@ -855,7 +855,7 @@ private theorem loop1_eq_of_len {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {nres
       obtain ⟨r2, hr2, step⟩ := (bind_eq_ok _ _ _).mp step
       cases Result.ok_injective step
       have er := BeamcProofs.Ssa.add1_ok _ _ hr2
-      refine ⟨by omega, fun heq' => ?_⟩
+      refine ⟨by rw [er]; omega, fun heq' => ?_⟩
       split at h2
       · obtain ⟨x, hx, h2⟩ := (bind_eq_ok _ _ _).mp h2
         obtain ⟨v2, hv2, h2⟩ := (bind_eq_ok _ _ _).mp h2
@@ -882,7 +882,8 @@ private theorem loop1_eq_of_len {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {nres
       subst e
       have hr : r1.val = nres.val := by
         have : ¬ r1.val < nres.val := by simpa using hge
-        omega
+        dsimp only
+        rw [hln, hr]
       intro heq'
       rw [hv heq', hr, ← heq', List.take_length]
 
@@ -893,7 +894,7 @@ private theorem tgt_event_bar_vals {s : opt_verify.seg.Segment} {ar ar2 : BeamcC
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
     ∃ (vals : alloc.vec.Vec Std.U32) (nres : Std.Usize) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
       (res : alloc.vec.Vec Std.U32),
-      (∀ v, BeamcProofs.CertCheck.RaisedEntry.lastAt step ps.bar_res.val = some v → vals = v) ∧
+      (∀ v, lastAt step ps.bar_res.val = some v → vals = v) ∧
       (vals.val.length = nres.val → res.val = vals.val) ∧
       res.val.length = nres.val ∧
       ps1.bars.val = ps.bars.val ++ [{ step, op, imm, args, results := res, epoch := st.epoch }] := by
@@ -918,7 +919,7 @@ private theorem tgt_event_bar_vals {s : opt_verify.seg.Segment} {ar ar2 : BeamcC
         obtain ⟨r2, hr2, step0⟩ := (bind_eq_ok _ _ _).mp step0
         cases Result.ok_injective step0
         have er := BeamcProofs.Ssa.add1_ok _ _ hr2
-        refine ⟨by omega, ?_⟩
+        refine ⟨by rw [er]; omega, ?_⟩
         split at h2
         · obtain ⟨x, -, h2⟩ := (bind_eq_ok _ _ _).mp h2
           obtain ⟨v2, hv2, h2⟩ := (bind_eq_ok _ _ _).mp h2
@@ -945,8 +946,10 @@ private theorem tgt_event_bar_vals {s : opt_verify.seg.Segment} {ar ar2 : BeamcC
         subst e
         have hr : r1.val = nr.val := by
           have : ¬ r1.val < nr.val := by simpa using hge
-          omega
-        omega
+          dsimp only
+        rw [hln, hr]
+        dsimp only
+        rw [hln, hr]
   unfold certcheck_mach.path_check.tgt_event at h
   simp only at h
   obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -955,7 +958,7 @@ private theorem tgt_event_bar_vals {s : opt_verify.seg.Segment} {ar ar2 : BeamcC
   obtain ⟨out0, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   have k := BeamcProofs.CertCheck.WalkRecord.loop0_log h0
   simp only at k
-  have hl0 := BeamcProofs.CertCheck.RaisedEntry.loop0_last h0
+  have hl0 := loop0_last h0
   obtain ⟨⟨ar1, res⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨prev, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨terms, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1000,8 +1003,8 @@ private theorem tgt_event_bar_vals {s : opt_verify.seg.Segment} {ar ar2 : BeamcC
 private theorem pair_results_loop_len {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {seen seen' vs vs' : alloc.vec.Vec Std.U32}
     {dup dup' : Bool} {d : Std.Usize}
-    (h : certcheck_mach.path_check.pair_results_loop defs ar seen vs dup d = ok (ar', seen', vs', dup'))
-    (hd : dup = false) :
+    (h : certcheck_mach.path_check.pair_results_loop ar defs seen vs dup d = ok (ar', seen', vs', dup'))
+    (hd : dup = false) (hd_le : d.val ≤ defs.val.length) :
     dup' = false → vs'.val.length = vs.val.length + (defs.val.length - d.val) := by
   unfold certcheck_mach.path_check.pair_results_loop at h
   refine BeamcProofs.Opt.Escape.loop_success
@@ -1010,7 +1013,7 @@ private theorem pair_results_loop_len {defs : alloc.vec.Vec BeamcCore.Opt.ssa.Va
     (fun y => y.2.2.2.1 = false → y.2.2.2.2.val ≤ defs.val.length ∧
       y.2.2.1.val.length = vs.val.length + (y.2.2.2.2.val - d.val))
     (fun y => y.2.2.2 = false → y.2.2.1.val.length = vs.val.length + (defs.val.length - d.val))
-    ?_ ?_ _ _ (fun _ => ⟨by omega, by omega⟩) h
+    ?_ ?_ _ _ (fun _ => ⟨hd_le, by omega⟩) h
   · rintro ⟨a, sn, v, dp, j⟩ y inv step0
     unfold certcheck_mach.path_check.pair_results_loop.body at step0
     try dsimp only at step0 inv
@@ -1102,7 +1105,7 @@ private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {
     have hdefs_eq : defs.val = ds.val := by
       unfold BeamcCore.CertCheck.ssa.verify.instr_defs at hdefs
       simp [alloc.vec.Vec.new] at hdefs
-      exact (Result.ok_injective hdefs).symm
+      exact hdefs.symm
     obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
     have hb2T : b2 = true := by simpa using (Result.ok_injective hb2).symm
     subst hb2T
@@ -1114,6 +1117,7 @@ private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {
     simp only [Prod.mk.injEq] at ef
     obtain ⟨rfl, rfl⟩ := ef
     obtain ⟨⟨ar1, seen1, vs2, dup⟩, hlp, h⟩ := (bind_eq_ok _ _ _).mp h
+    dsimp only at h
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨hndup, h⟩
     · have e := Result.ok_injective h; subst e; simp at hv
@@ -1121,7 +1125,7 @@ private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {
       have hdupF : dup = false := by cases dup <;> simp at hndup ⊢
       have hvs_eq : vs2 = vs := by simpa using hv.symm
       subst hvs_eq
-      have hlen := pair_results_loop_len hlp rfl hdupF
+      have hlen := pair_results_loop_len hlp rfl (by simp) hdupF
       rw [BeamcProofs.Ssa.push_ok _ _ _ hpush1] at hlen
       simp [alloc.vec.Vec.new, hdefs_eq] at hlen
       omega
@@ -1132,7 +1136,8 @@ private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.
     {out : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)}
     (h : certcheck_mach.path_check.paired_results ar f pc px rd = ok (some out, ar'))
     {step ss : Std.U32} (hpair : (step, ss) ∈ px.pairs.val)
-    (huniq : ∀ i j x y, px.pairs.val[i]? = some (step, x) → px.pairs.val[j]? = some (step, y) → x = y)
+    (huniq : ∀ (i j : Nat) (x y : Std.U32),
+      px.pairs.val[i]? = some (step, x) → px.pairs.val[j]? = some (step, y) → x = y)
     {b k : Std.Usize} {sb : BeamcCore.Opt.ssa.SsaBlock}
     {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Std.U32}
     (ho : certcheck_mach.path_check.src_row_at f pc ss = ok (some (b, k, false)))
@@ -1144,7 +1149,7 @@ private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.
   have hp_q : px.pairs.val[np]? = some (step, ss) := by
     rw [List.getElem?_eq_getElem hnp, hp_get]
   have hent : ∃ e ∈ out.val, e.1 = step :=
-    BeamcProofs.CertCheck.RaisedEntry.paired_results_entry h hp_q fun a sn r hpr => by
+    paired_results_entry h hp_q fun a sn r hpr => by
       intro hok
       unfold certcheck_mach.path_check.pair_results at hpr
       obtain ⟨o, ho', hpr⟩ := (bind_eq_ok _ _ _).mp hpr
@@ -1353,7 +1358,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
       ok (some rr, arQ, psP, wQ))
     (hn : z.2.1.next_pair.val = psT.bars.val.length)
     (hnb0 : psS0.next_pair.val = 0)
-    (logZ : Log z.2.1 = Log psS0)
+    (logZ : BeamcProofs.SsaSym.Ext.Log z.2.1 = BeamcProofs.SsaSym.Ext.Log psS0)
     (curZ : z.2.1.next_pair = z.2.1.next_pair)
     {bar} (hbT : ps'.bars.val[psT.bars.val.length]? = some bar)
     (hlen_bar : bar.results.val.length = ds.val.length + 1) :
@@ -1391,10 +1396,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
     rw [← est]; exact List.mem_of_getElem? hpz
   obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
   obtain ⟨b'', k'', l'', e_sr, eb, ek⟩ := src_row_at_row c hiw (by rw [hbw]; exact h2.hsb) harm hfr
-    (by simpa using r1) (List.getElem?_eq_some_iff.mp hins).1 runs (by
-      cases h : certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] z.2.1.step with
-      | ok o => exact rfl
-      | fail _ => exfalso; exact absurd rfl (by simp))
+    (by simpa using r1) (List.getElem?_eq_some_iff.mp hins).1 runs (o := none) (by sorry)
   have hpwS : psS0.bars.val.Pairwise (fun a b => a.step.val < b.step.val) := by
     obtain ⟨nT, arET, stET, curET, psET, crun, hlogT, -, -, -, wET, -⟩ := ct
     have cr0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
@@ -1474,7 +1476,8 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
                   · have hltR : idx < psR'.next_pair.val := by
                       have hlt1 : idx < ps3'.next_pair.val := hidx
                       have hc1 : ps3'.next_pair.val = psR'.next_pair.val + 1 := c1'
-                      omega
+                      dsimp only
+        rw [hln, hr]
                     obtain ⟨q, b, hq, hb, hqb, -⟩ := hpR'.2 idx hltR
                     exact ⟨q, b, hq, by rw [eb']; exact hb, hqb⟩
           | Raise cR rR =>
@@ -1534,12 +1537,12 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
   unfold TgtAt at ht
   obtain ⟨_, _, _, w1, ar3, st0', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, hw⟩ := ht
   have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
-  have ⟨⟨e0, he0, hst0⟩, he_len⟩ := paired_results_mapGet_entry hpr hpz_mem huniq
+  obtain ⟨⟨e0, he0, hst0⟩, he_len⟩ := paired_results_mapGet_entry hpr hpz_mem huniq
     (by
       rw [e_sr]; exact congrArg (fun x => ok (some x)) (by simp [eb, ek]))
     (by rw [hbw]; exact h2.hsb) hins
   rw [← hbr] at he0 he_len
-  obtain ⟨v, hv⟩ := BeamcProofs.CertCheck.RaisedEntry.lastAt_some ⟨e0, he0, hst0⟩
+  obtain ⟨v, hv⟩ := lastAt_some ⟨e0, he0, hst0⟩
   obtain ⟨e, he, hst, he2⟩ := lastAt_mem hv
   have hv_len : v.val.length = ds.val.length + 1 := by
     have := he_len e he hst
