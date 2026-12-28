@@ -914,7 +914,7 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) (Vw := Vw) hep al pre
     hlit hnames
-  obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, h1, h2, h5, hn, st1, er1, at1, -, g, -⟩ :=
+  obtain ⟨hpx, x', b', sb, bu, fr, z, σ1, tr1, h1, h2, h5, hn, st1, er1, at1, -, g, -, hreadZ⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
       hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
@@ -928,16 +928,18 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   obtain ⟨⟨nov, bd, -⟩, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
   have gz : arS.nodes.val <+: z.1.nodes.val := BeamcProofs.SsaSym.Ext.ext_prefix (g.2 nov (by omega))
   obtain ⟨link', vin'⟩ := ValLinkV.grow gz vin link
+  have hndZ : DeadIsMapGet z.1 z.2.1 psT vn Es :=
+    deadIsMapGet_of_env gz vin hnd hreadZ (by omega) at1.env
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', hterm, hst, hnp1⟩ | hrais
   rotate_left 2
   · exact absurd (exc arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ1 tr1 Es h1 h2 hrais hn st1 at1) hoff
   rotate_left
   · exact .inr (srcLeft_of_row R gcG hA ht hpc hsg sf ct hi hte no2 hs envT hlit hnames h1 h2 hidx hterm hst hnp1
-      hn at1 link' vin' (by sorry) (pend.of_push gz rfl fun _ hb => hb)
+      hn at1 link' vin' hndZ (pend.of_push gz rfl fun _ hb => hb)
       (gone arS0 psS0 wS0 hs hpx x' b' sb bu fr z arm ts ar' ps1 w' h1 h2 hidx hterm hst hnp1 hn Es σ1 tr1
         envT hlit hnames link' vin' (pend.of_push gz rfl fun _ hb => hb) st1 er1 at1))
   exact .inl (srcPart_barrier_row R gcG hA ht hpc hsg sf ct hi hte no2 (lk.op hsg hi) hs
-    S hnames h1 h2 hstep hl hq hn at1 link' vin' (by sorry)
+    S hnames h1 h2 hstep hl hq hn at1 link' vin' hndZ
     (pend.of_push gz rfl fun _ hb => hb)
     (fun ins key hins hkey hna => by
       rcases land Es b' sb z σ1 tr1 st1 er1 at1 h2.hsb hn ins key hins hkey hna with ⟨h1L, h2L⟩ | hR

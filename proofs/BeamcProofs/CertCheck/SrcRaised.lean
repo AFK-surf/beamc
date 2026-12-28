@@ -377,7 +377,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma) (Vw := Vw) hep al pre
     hlit hnames
-  obtain ⟨hpx, x', b', sb, bu, fr, z, σ2, tr2, h1, h2, h5, hn, st1, -, at1, -, g, -⟩ :=
+  obtain ⟨hpx, x', b', sb, bu, fr, z, σ2, tr2, h1, h2, h5, hn, st1, -, at1, -, g, -, hreadZ⟩ :=
     barrier_ready R gcG hA ht hy hpc hsg hi hte
       (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) coh fa side aliveLt nnv termL hs sy hnp
       hmod hpcσ env S link eps reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
@@ -796,9 +796,22 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   have hps := BeamcProofs.CertCheck.EventBarrier.tgtEvent_barrier_ps hte
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ sync
+  have hreadZ' : ReadableSub z'.2.1 z.2.1 := fun w hw => by
+    obtain ⟨_, _, _, -, hpr, -⟩ := BeamcProofs.CertCheck.SrcBarRow.pair_barrier_shape hpb
+    obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
+    rw [hzp] at hw
+    have hw2 := (hcl.2.2 w hw).1
+    rw [hsh, hpr] at hw2
+    exact hw2
   refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, sync, by rw [hbars, hq, hn]; simp, md', by rw [pc', Nat.add_zero], by
       rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl,
-    S.envT, S.literals, hnames, ValLinkV.grow n01 vin' link', (by sorry), pendZ.of_push n01 hps.1 hps.2, ?_, reach',
+    S.envT, S.literals, hnames, ValLinkV.grow n01 vin' link',
+    (fun i t v hd hv =>
+      have h0 := deadIsMapGet_of_env n01 vin' (deadIsMapGet_of_env gz vin hnd hreadZ (by omega) at1.env) hreadZ'
+        (by omega) (by rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl) i t v hd hv
+      ⟨by obtain ⟨bar, hb, hop, hi, r, hr, rfl⟩ := h0.1
+          exact ⟨bar, by rw [hbars]; exact List.mem_append_left _ hb, hop, hi, r, hr, rfl⟩, h0.2⟩),
+    pendZ.of_push n01 hps.1 hps.2, ?_, reach',
     BeamcProofs.SsaSym.Ext.safeFrom_next at1.safe hres⟩
   -- the raise records no source decision
   have hdec1 : z'.2.1.decided = z.2.1.decided := by
