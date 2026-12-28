@@ -947,7 +947,19 @@ bs_match_rows() ->
     Esc = [bs_esc_entry(id(B)) || B <- [<<1:8, 0:16, 2:8, 7, 8>>, <<1:8, 0:16, 99:8>>, <<5:8>>, <<>>, <<1:8, 0:16, 3:8>>]],
     VarSkip = bs_skip_var(id(<<1, 2, 3, 4>>), id(2)),
     NonInline = [bs_prim_web(id(B)) || B <- [<<1:8, "a"/utf8, 0:16, 2:8, 7:8>>, <<1:8, "a"/utf8, 0:16, 99:8>>, <<1:8, "a"/utf8, 0:16, 3:8>>, <<0:24>>]],
-    {Ok1, FailNonBin, FailShort, Bt1, Bt2, Eq1, Eq2, Skip1, BigTail, FixFail, VarFail, Esc, VarSkip, NonInline}.
+    ExactBt = [bs_prim_exact_bt(id(B)) || B <- [<<1:8, "a"/utf8>>, <<1:8, "a"/utf8, 5:8, 6:8>>, <<1:8, "a"/utf8, 5:8, 99:8>>]],
+    {Ok1, FailNonBin, FailShort, Bt1, Bt2, Eq1, Eq2, Skip1, BigTail, FixFail, VarFail, Esc, VarSkip, NonInline, ExactBt}.
+
+%% Disqualified web (utf8 skip) that hits OP_BS_ENSURE_EXACTLY (42) and OP_BS_SET_POSITION (37)
+%% via beamrt_prim_thunk.
+bs_prim_exact_bt(<<1:8, _/utf8>>) ->
+    exact_utf;
+bs_prim_exact_bt(<<1:8, _/utf8, 5:8, 99:8>>) ->
+    exact_pair;
+bs_prim_exact_bt(<<1:8, _/utf8, 5:8, X:8, Y:8>>) ->
+    {backtrack_exact, X, Y};
+bs_prim_exact_bt(_) ->
+    other.
 
 %% Uses a non-power-of-two unit (unit:3) and utf8 skip on the same match context so `bs_op_inline_ok`
 %% disqualifies the whole web (`BS_WEB_NONE`) and routes 35/37/38/41/42/44/45/46 through beamrt_prim_thunk.
