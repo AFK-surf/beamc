@@ -440,7 +440,7 @@ theorem prim_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat R) (x8
     obtain ⟨r1, -, hdesc⟩ := B.desc
     obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
     have h1 := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
-    rw [hii, himm] at h1
+    rw [← hii, himm] at h1
     rcases B.row with ⟨hc, -⟩ | ⟨hc, -⟩ <;> subst hc <;> cases Option.some.inj h1
   refine ⟨barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BA hk hin trav
     coll pc cb (by rw [seenB]) rfl rfl onlyR ?_ ?_ (fun _ _ => nmd)
@@ -464,27 +464,39 @@ variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sig
 
 /-- `evalMapPrim` matches `Prim.eval` at any caller module and process state on `.values`. -/
 theorem evalMapPrim_values {runtime : Runtime World} {s : MachEv.State World} {m : Nat}
-    {proc : BeamcProofs.Spec.ProcessState World}
-    {op : Prim} {args vs : List FullVal} {p' : BeamcProofs.Spec.ProcessState World} {tr' : Trace}
+    {proc : BeamcProofs.Spec.Process World}
+    {op : Prim} {args vs : List FullVal} {p' : BeamcProofs.Spec.Process World} {tr' : Trace}
     (hop : op = .hasMapFields ∨ op = .getMapElements ∨ op = .putMapAssoc ∨ op = .putMapExact)
     (h : MachEv.evalMapPrim runtime s op args = .values vs p' tr') :
     op.eval runtime m proc args = .values vs proc tr' := by
-  have heq := Prim.eval_map_withProcess op hop runtime 0 m ⟨s.proc.pid, 0, #[], {}, s.proc.world⟩ proc args
   unfold MachEv.evalMapPrim at h
-  rw [h] at heq
-  simpa [PrimOutcome.withProcess] using heq.symm
+  rcases hop with rfl | rfl | rfl | rfl
+  · simp only [Prim.eval] at h ⊢; exact h
+  · simp only [Prim.eval] at h ⊢; exact h
+  · cases args with
+    | nil => cases h
+    | cons hd tl => cases hd <;> simp only [Prim.eval] at h ⊢ <;> first | exact h | cases h
+  · cases args with
+    | nil => cases h
+    | cons hd tl => cases hd <;> simp only [Prim.eval] at h ⊢ <;> first | exact h | cases h
 
 /-- `evalMapPrim` matches `Prim.eval` at any caller module and process state on `.failed`. -/
 theorem evalMapPrim_failed {runtime : Runtime World} {s : MachEv.State World} {m : Nat}
-    {proc : BeamcProofs.Spec.ProcessState World}
-    {op : Prim} {args : List FullVal} {e : Exception} {p' : BeamcProofs.Spec.ProcessState World} {tr' : Trace}
+    {proc : BeamcProofs.Spec.Process World}
+    {op : Prim} {args : List FullVal} {e : Exception} {p' : BeamcProofs.Spec.Process World} {tr' : Trace}
     (hop : op = .hasMapFields ∨ op = .getMapElements ∨ op = .putMapAssoc ∨ op = .putMapExact)
     (h : MachEv.evalMapPrim runtime s op args = .failed e p' tr') :
     op.eval runtime m proc args = .failed e proc tr' := by
-  have heq := Prim.eval_map_withProcess op hop runtime 0 m ⟨s.proc.pid, 0, #[], {}, s.proc.world⟩ proc args
   unfold MachEv.evalMapPrim at h
-  rw [h] at heq
-  simpa [PrimOutcome.withProcess] using heq.symm
+  rcases hop with rfl | rfl | rfl | rfl
+  · simp only [Prim.eval] at h ⊢; exact h
+  · simp only [Prim.eval] at h ⊢; exact h
+  · cases args with
+    | nil => cases h
+    | cons hd tl => cases hd <;> simp only [Prim.eval] at h ⊢ <;> first | exact h | cases h
+  · cases args with
+    | nil => cases h
+    | cons hd tl => cases hd <;> simp only [Prim.eval] at h ⊢ <;> first | exact h | cases h
 
 /-- If the source reads `vs` from `us` (via `SrcMapPrim.words`) and the machine decodes `args` from
 `x_regs[0..us.length]` (`xArgsRepr`), then `vs = args`. -/
@@ -493,7 +505,7 @@ theorem map_args_eq {h : HeapView} {entry : List BeamcCore.Opt.ssa.ValId}
     {σt : MachEv.State World} {mabi : MachEv.Abi}
     {us : List BeamcCore.Opt.ssa.ValId} {vs args : List FullVal}
     (hwords : ∀ j u v, us[j]? = some u → vs[j]? = some v →
-      BeamcProofs.CertCheck.BifVals.WordIs X u h (BeamcProofs.CertCheck.SameArgs.xWord mabi σt j) v)
+      BeamcProofs.CertCheck.BifVals.WordIs X u h (MachEv.ctxWord mabi σt (.xReg j)) v)
     (hreads : (us.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read regs) = some vs)
     (hargs : List.Forall₂ (FullRepr h) ((List.range us.length).map (fun j => MachEv.ctxWord mabi σt (.xReg j))) args)
     (harch : X.arch = Arch.x86) :
@@ -505,9 +517,16 @@ theorem map_args_eq {h : HeapView} {entry : List BeamcCore.Opt.ssa.ValId}
     | nil => intro ys h; simp at h; subst h; rfl
     | cons x xs ih =>
       intro ys h
-      simp only [List.mapM_cons, Option.bind_eq_some_iff, Option.some.injEq] at h
-      obtain ⟨y, -, ys', hys', rfl⟩ := h
-      simp [ih ys' hys']
+      simp only [List.mapM_cons] at h
+      cases hfx : f x with
+      | none => simp [hfx] at h
+      | some y =>
+        simp only [hfx, Option.bind_some, bind] at h
+        cases hxs : xs.mapM f with
+        | none => simp [hxs] at h
+        | some ys' =>
+          simp only [hxs, pure, Option.some.injEq] at h
+          subst h; simp [ih ys' hxs]
   have hlen_us : vs.length = us.length := by
     simpa using hlen_mapM _ _ _ hreads
   have hlen_args : args.length = us.length := by
@@ -517,10 +536,10 @@ theorem map_args_eq {h : HeapView} {entry : List BeamcCore.Opt.ssa.ValId}
   intro j h1 h2
   have hj : j < us.length := by omega
   have hu : us[j]? = some us[j] := List.getElem?_eq_getElem hj
-  have hv : vs[j]? = some vs[j] := List.getElem?_eq_getElem h1
+  have hv : vs[j]? = some vs[j] := by rw [List.getElem?_eq_getElem h1]
   have hw := hwords j us[j] vs[j] hu hv
   have hfr_src : FullRepr h (MachEv.ctxWord mabi σt (.xReg j)) vs[j] := by
-    simpa [BeamcProofs.CertCheck.SameArgs.xWord, BeamcProofs.CertCheck.BifVals.WordIs, harch] using hw.2
+    simpa [BeamcProofs.CertCheck.BifVals.WordIs, harch] using hw.2
   have hfr_mach : FullRepr h (MachEv.ctxWord mabi σt (.xReg j)) args[j] := by
     have := (List.forall₂_iff_get.mp hargs).2 j (by simpa using hj)
     simpa [List.getElem_map, List.getElem_range] using this
@@ -699,11 +718,13 @@ theorem map_prim_answer_get {P : WProg World} {g : Nat} {ci : Usize}
   have hle : nr.val ≤ 16 := by
     obtain ⟨ar1, hxw, -⟩ := B.words
     have hnle : n.val ≤ 16 := by
-      have := xreg_words_ok_le hxw
-      simpa using this
+      have h1 := xreg_words_ok_le hxw
+      have c16 : abi.CTX_X_REG_COUNT.val = 16 := by unfold abi.CTX_X_REG_COUNT; rfl
+      omega
     have hnr_val : nr.val = n.val - 1 := by
-      have := (UScalar.sub_eq_ok_iff.mp hnr).1
-      simpa using this
+      have := hnr
+      simp only [HSub.hSub, Sub.sub, UScalar.sub, Result.ok.injEq] at this
+      omega
     omega
   obtain ⟨new, ew, -, -⟩ := BeamcProofs.CertCheck.SegprodSound.xreg_results_writes hle hxr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
@@ -773,7 +794,7 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
       Option.bind_some, pure] at lowered
     simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
     obtain ⟨boxed, hbr, failure, _, h⟩ := lowered
-    exact ⟨.test .hasMapFields boxed, _, failure, hst.trans (congrArg _ h),
+    exact ⟨.test .hasMapFields boxed, _, failure, hst.trans (congrArg _ h.symm),
       .inl ⟨rfl, boxed, rfl, hbr⟩, rfl⟩
   all_goals
     unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
@@ -790,11 +811,11 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
       have hbody := FullSsa.Block.prim.inj hf
       rw [← hbody] at lowered
       first
-      | exact ⟨.reference .getMapElements, _, failure, hst.trans (congrArg _ lowered),
+      | exact ⟨.reference .getMapElements, _, failure, hst.trans (congrArg _ lowered.symm),
           .inr (.inl ⟨rfl, rfl⟩), rfl⟩
-      | exact ⟨.reference .putMapAssoc, _, failure, hst.trans (congrArg _ lowered),
+      | exact ⟨.reference .putMapAssoc, _, failure, hst.trans (congrArg _ lowered.symm),
           .inr (.inr (.inl ⟨rfl, rfl⟩)), rfl⟩
-      | exact ⟨.reference .putMapExact, _, failure, hst.trans (congrArg _ lowered),
+      | exact ⟨.reference .putMapExact, _, failure, hst.trans (congrArg _ lowered.symm),
           .inr (.inr (.inr ⟨rfl, rfl⟩)), rfl⟩
     · rename_i other ne hb
       rw [Option.bind_eq_some_iff] at hb
@@ -824,7 +845,7 @@ theorem xArgsRepr_eq {arch : MachEv.Arch} {mabi : MachEv.Abi} {prog : MachEv.Pro
   have hr2 := (List.forall₂_iff_get.mp h2).2 j (by simpa [List.length_map, List.length_range] using hj)
   dsimp only [List.get_eq_getElem] at hr1 hr2
   simp only [List.getElem_map, List.getElem_range] at hr1 hr2
-  exact FullRepr.functional hr1 hr2
+  exact FullRepr.functional (hr1 hj1) (hr2 hj2)
 
 end MapPrim
 
@@ -932,6 +953,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         · show CutUnwind.PropCode P.arch P.prog (R.T.st k.1).func ops pcs; rw [fk]; exact h3
         · exact callers k.1 cl.pos.val (.rt .Prim) hin (by rw [fk]; exact hcal) (fun h => h)
       · show CutUnwind.RetSite P (R.T.st k.1).func (cl.pos.val + 1)
+        obtain ⟨ops, -, -, -, -, -, -, -⟩ := C.prop ⟨l, imm, K, o1, hz⟩
         rw [fk]
         exact BeamcProofs.RouteB.Checker.RetSiteOf.retSite_of F.table hg nx K cl.atOp ops st
     -- extract RowSem.holds .prim
@@ -951,15 +973,30 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
       rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
         ⟨_, _, _, _, _, _, B0⟩ | ⟨_, _, _, _, _, MB0⟩
-      · obtain ⟨σ1', _, _, _, _, _, _, _, run', -, stop', safe', -, -, -, -⟩ := prim_pair R0 S hg H0 hcop al8 ha0 B0
+      · obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', safe', -, -, -, -, -⟩ := prim_pair R0 S hg H0 hcop al8 ha0 B0
         obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
         rwa [eσ] at safe'
       · obtain ⟨σ1', _, _, _, _, _, _, _, _, run', -, stop', safe', -, -, -, -⟩ :=
-          map_prim_core R0 S hg H0.path.2.1 H0.tgt H0.hpc H0.hs H0.iter H0.event H0.body (bar_at H0).2.1 H0.facts
+          map_prim_core R0 S hg H0.path.2.1 H0.tgt H0.hpc H0.hs H0.iter H0.event H0.body
+            (BeamcProofs.RouteB.Checker.CallHomes.bar_at H0).2.1 H0.facts
             H0.noNew H0.call hcop al8 ha0 MB0
         obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
         rwa [eσ] at safe'
-    obtain ⟨vsM, hreadsM, -⟩ := PrimPreRun.map_row_reads QM hsafe1 hmap_op
+    obtain ⟨vsM, hreadsM⟩ : ∃ vsM,
+        (usM.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM
+          (FullSsa.Operand.read σ1.frame.regs) = some vsM := by
+      cases hr : (usM.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry)).mapM
+          (FullSsa.Operand.read σ1.frame.regs) with
+      | some vs => exact ⟨vs, rfl⟩
+      | none =>
+        exfalso
+        have hbad : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .stuck := by
+          rw [hstepM, hwrites_eq]
+          unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
+          split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
+            FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr]
+        exact (hsafe1 _ .refl).elim (fun h => by rw [hbad] at h; cases h) (fun h => by
+          obtain ⟨_, _, h'⟩ := h; rw [hbad] at h'; cases h')
     -- for code 12/13 (MapPutAssoc/MapPutExact), both sides share a clean proof
     have put_case : (codeM = 12#u32 ∧ popM = .MapPutAssoc ∧ dsM.val.length = 1) ∨
         (codeM = 13#u32 ∧ popM = .MapPutExact ∧ dsM.val.length = 1) →
@@ -1476,8 +1513,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have := (List.getElem?_eq_some_iff.mp hq).1
                 cases hr : bar.results.val with
                 | nil => simp [hr] at hq
-                | cons a as =>
-                  cases as with
+                | cons a rest =>
+                  cases rest with
                   | nil => simp [hr] at hq; exact congrArg List.singleton hq
                   | cons b bs => exact absurd hq (by simp [hr])
               exact this)
