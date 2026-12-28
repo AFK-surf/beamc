@@ -222,16 +222,17 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   · -- Raising
     obtain ⟨handler, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨bt, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    by_cases hbt : bt
-    · simp [hbt] at h
-    simp only [hbt, Bool.false_eq_true, ↓reduceIte, hkey, Std.bind_ok, hpb, Std.bind_ok] at h
-    by_cases hov3 : ar3.overflow
-    · simp [hov3] at h
-    simp only [hov3, Bool.false_eq_true, ↓reduceIte] at h
+    cases hbt : bt
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hbt h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hbt h
+    simp only [hkey, Std.bind_ok, hpb, Std.bind_ok] at h
+    cases hov3 : ar3.overflow
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov3 h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hov3 h
+    simp only [Std.bind_ok, ↓reduceIte] at h
     obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    by_cases hlr : (alloc.vec.Vec.len r != i2) = true
-    · simp [hlr] at h
-    simp only [hlr, Bool.false_eq_true, ↓reduceIte, bne_eq_false_iff_eq] at h
+    cases hlr : (alloc.vec.Vec.len r != i2)
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr h) (fun h => by have := Result.ok_injective h; cases this)
     have hrv : r.val.length = i2.val := by
       have : alloc.vec.Vec.len r = i2 := by simpa [bne] using hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) this
@@ -242,16 +243,17 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   · -- Effect
     obtain ⟨handler, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨bt, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    by_cases hbt : bt
-    · simp [hbt] at h
-    simp only [hbt, Bool.false_eq_true, ↓reduceIte, hkey, Std.bind_ok, hpb, Std.bind_ok] at h
-    by_cases hov3 : ar3.overflow
-    · simp [hov3] at h
-    simp only [hov3, Bool.false_eq_true, ↓reduceIte] at h
+    cases hbt : bt
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hbt h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hbt h
+    simp only [hkey, Std.bind_ok, hpb, Std.bind_ok] at h
+    cases hov3 : ar3.overflow
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov3 h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hov3 h
+    simp only [Std.bind_ok, ↓reduceIte] at h
     obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    by_cases hlr : (alloc.vec.Vec.len r != i2) = true
-    · simp [hlr] at h
-    simp only [hlr, Bool.false_eq_true, ↓reduceIte, bne_eq_false_iff_eq] at h
+    cases hlr : (alloc.vec.Vec.len r != i2)
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr h) (fun h => by have := Result.ok_injective h; cases this)
     have hrv : r.val.length = i2.val := by
       have : alloc.vec.Vec.len r = i2 := by simpa [bne] using hlr
       simpa [alloc.vec.Vec.len] using congrArg (·.val) this
