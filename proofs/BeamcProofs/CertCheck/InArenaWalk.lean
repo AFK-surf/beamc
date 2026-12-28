@@ -444,17 +444,24 @@ theorem heapReg_tgtAt (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Us
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) (fa : Facts y.1) :
     Kept X.abi.heap_reg y.1 y.2.1 := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hsm, hbf, hw⟩ := ht
   obtain ⟨homes, ar1, hch, hh⟩ := BeamcProofs.CertCheck.HomesStart.startRun_homes hsr
   have g13 := BeamcProofs.CertCheck.StartGrows.startGrows X ci.val ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
   have g34 := paired_results_grow hpr
-  have h4 : HomesInv ar1 (ar4, st) :=
-    ⟨(BeamcProofs.CertCheck.HomesSp.homesInv_start hch hh).1,
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+  have h4 : HomesInv ar1 (ar4, stM) := by
+    have hch_eq : stM.csr_homes = st.csr_homes := by
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
+    exact ⟨by rw [hch_eq]; exact (BeamcProofs.CertCheck.HomesSp.homesInv_start hch hh).1,
       BeamcProofs.CertCheck.AddReach.grows_trans' g13 g34⟩
   have g := walkRun_grow R gcG (barGrows gcG) hw hy
   have nov : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g fa.2.2.1
+  have hkM : Kept X.abi.heap_reg ar4 stM := by
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
+    rw [hmf]
+    exact startRun_kept hsr g34 nov
   exact kept_run R gcG hw hy fa h4 (BeamcProofs.CertCheck.PendFreeStart.resVal_start
-    (ps := startP env rd lits bf br tr al) rfl hpr nov) (startRun_kept hsr g34 nov)
+    (ps := startP env rd lits bf br tr al) rfl hpr nov) hkM
 
 /-- **… and at the path's end** (the iteration that reads the segment's end; the consumer is `CutWalk.end_val`). -/
 theorem heapReg_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Usize} {ar0 : Arena} {w0 : U64}
@@ -467,8 +474,8 @@ theorem heapReg_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Usiz
     (fa : Facts ar) : Kept X.abi.heap_reg ar st := by
   have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, .End stp e, false) psT lits := by
     unfold TgtAt at ht ⊢
-    obtain ⟨h1, h2, h3, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, a, b, c, d, f, hw⟩ := ht
-    exact ⟨h1, h2, h3, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, a, b, c, d, f, .iter hw hi⟩
+    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, hw⟩ := ht
+    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, .iter hw hi⟩
   exact heapReg_tgtAt R gcG hz (.inr fun _ h => by cases h) fa
 
 end BeamcProofs.CertCheck.InArenaWalk

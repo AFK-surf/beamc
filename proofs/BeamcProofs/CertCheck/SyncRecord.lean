@@ -380,8 +380,8 @@ theorem WalkRun.seed {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
 theorem srcStart_seed {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) : psS0.seed.val = [] := by
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
-    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
+    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   show ps.seed.val = []
   rw [WalkRun.seed hw]
@@ -405,9 +405,9 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       Log psS0 = Log psE ∧ arE.nodes.val <+: arS0.nodes.val ∧ RecOk y.2.1.epoch.val psT ∧
       psS0.next_bar.val = psS0.next_pair.val := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
-  obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -415,12 +415,18 @@ theorem tgt_rest (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
   simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
   obtain ⟨rfl, rfl⟩ := hpr'
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
+  rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
   obtain ⟨-, -, knp, -⟩ := WalkRun.keep hw2
   have knb := WalkRun.nextBar hw2
   have r1 := rtg_of_walkRun hw
-  obtain ⟨e1, -, he1, rk, -⟩ := run_rec R r1 (.inl hy) (e0 := st.epoch.val) (.inr ⟨.inl rfl, rfl⟩)
+  have hstM_ep : stM.epoch = st.epoch := by
+    have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
+    rw [hmf]
+  obtain ⟨e1, -, he1, rk, -⟩ := run_rec R r1 (.inl hy) (e0 := st.epoch.val)
+    (.inr ⟨.inl rfl, by simp only [hstM_ep]⟩)
     ⟨fun x hx => by simp [startP] at hx, fun x hx => by simp [startP] at hx, AliveRun.epoch_le hal⟩
   have ee := he1.of_run hy
   simp only at ee

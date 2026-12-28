@@ -166,14 +166,15 @@ theorem tgtAt_same {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : St
       WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) x0 ps0 j y ps ∧
       WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) x0 ps0 j' y' ps' := by
   unfold TgtAt at h h'
-  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := h
-  obtain ⟨_, _, _, w1', ar3', st', env', rd', ar4', br', bf', tr', al', hsr', hal', hpr', htr', hbf', hw'⟩ := h'
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := h
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hsr', hal', hpr', htr', hsm', hbf', hw'⟩ := h'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
   simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
   obtain ⟨rfl, rfl⟩ := hpr'
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
+  rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   rw [hl] at hw'
   exact ⟨_, _, rfl, hw, hw'⟩
@@ -363,7 +364,7 @@ theorem BarAt.one {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : Std
   -- the event's paired values are distinct
   have nd : vals.val.Nodup := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
     obtain ⟨z, q, wz, rz, gz, -⟩ := run_between rfl j y psT hw hy 0 (Nat.zero_le _)
     obtain ⟨rfl, rfl⟩ := WalkRun.zero wz rfl
     have no4 : ar4.overflow = false := by
@@ -668,7 +669,7 @@ theorem result_held {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Arena} {w0 : S
   have no1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gF fa.2.2.1
   have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
     have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
       (walkRun_grow reads0 gc (barGrows gc) ((hw.iter hi).event hte) (.inl rfl)) fa.2.2.1
     exact BeamcProofs.CertCheck.ResVal.resVal_run reads0 gc (WalkRun.iter hw hi) (.inr fun _ h => by cases h)

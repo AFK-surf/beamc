@@ -183,9 +183,9 @@ theorem tgtAt_back {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_s
     {z : WState} {ps' : certcheck_mach.path_check.P} {l : certcheck_word.Lits}
     (h : TgtAt X pi ci ar0 w0 (i + 1) z ps' l) (hz : z.2.2.2.2 = true) :
     ∃ y ps, TgtAt X pi ci ar0 w0 i y ps l ∧ y.2.2.2.2 = true ∧ ∃ s choices, Next s choices y ps z ps' := by
-  obtain ⟨hpc, hpx, hs, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := h
+  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := h
   obtain ⟨y, ps, hw', hy, n⟩ := run_succ hw hz
-  exact ⟨y, ps, ⟨hpc, hpx, hs, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw'⟩, hy, _, _, n⟩
+  exact ⟨y, ps, ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw'⟩, hy, _, _, n⟩
 
 /-- **SLOT-MONO between two indices of one walk.** -/
 theorem tgtAt_slotLe (R0 : Reads) {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64}
@@ -358,7 +358,7 @@ end Steps
 theorem running_zero {X : CutCtx World} {pi ci : Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {y : WState}
     {ps : certcheck_mach.path_check.P} {l : certcheck_word.Lits} (h : TgtAt X pi ci ar0 w0 0 y ps l) :
     y.2.2.2.2 = true := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hw⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hw⟩ := h
   obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
   rfl
 
@@ -369,7 +369,9 @@ theorem startFacts_run (R : WRun P mabi) {g c k : Nat} {pin : EntryPin}
     (sees : pin.view.Sees (P.X g).prog.literals)
     (off : MachEv.OffInMem (P.X g).prog (R.T.st k))
     (sorted : ∀ ct, (P.X g).cert.contracts.val[c]? = some ct → certcheck_mach.path_check.locs_sorted ct = ok true)
-    (reads : BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c) : StartFacts (withRun R) g c pin k where
+    (reads : BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c)
+    (smSound : BeamcProofs.CertCheck.CutWalk.SmSound (P.X g) c) : StartFacts (withRun R) g c pin k where
+  smSound := smSound
   side := {
     sees := sees
     off := off

@@ -815,7 +815,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           · have resV : BeamcProofs.CertCheck.ResVal.ResVal psT ar := by
               have ht' := ht
               unfold TgtAt at ht'
-              obtain ⟨_, _, _, w1, ar3', st0', env', rd', ar4, br, bf, trs, al', -, -, hpr, -, -, hw⟩ := ht'
+              obtain ⟨_, _, _, w1, ar3', st0', stM', env', rd', ar4, br, bf, trs, al', -, -, hpr, -, hsm', -, hw⟩ := ht'
               have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
                 (walkRun_grow R gcG (barGrows gcG) ((hw.iter hi).event hte) (.inl rfl)) no2
               exact BeamcProofs.CertCheck.ResVal.resVal_run R gcG (WalkRun.iter hw hi) (.inr fun _ h => by cases h)

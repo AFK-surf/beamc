@@ -60,12 +60,18 @@ theorem free_tgtAt {World : Type} {X : BeamcProofs.CertCheck.CutWalk.CutCtx Worl
     {arE : BeamcCore.Opt.ssa_sym.sym.Arena} (leaves : LeavesIn (InRoles X.abi) arE)
     (pre : y.1.nodes.val <+: arE.nodes.val) :
     RegsIn (fun r => r ≠ spR ∧ r ≠ ctxR) y.2.1 := by
-  obtain ⟨hpc, hpx, hs, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hstart, -, -, -, -, hrun⟩ := hT
+  obtain ⟨hpc, hpx, hs, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hstart, -, -, -, hsm, -, hrun⟩ := hT
   have hsg := List.getElem?_eq_getElem hs
   have hW : SegWritesIn (InRoles X.abi) X.segs.val[ci.val] := fun j stp hj k hk rr hl =>
     ⟨rr, BeamcProofs.CertCheck.RegRoles.checkMach_segWrites hcm hsg j stp hj k hk rr hl, rfl⟩
+  have hSM : SIn (InRoles X.abi) stM := by
+    have h0 := sIn_start hcm habi hstart
+    have hfM := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfM
+    rw [hfM]
+    exact h0
   have h : RegsIn (InRoles X.abi) y.2.1 := (regsIn_run (InRoles X.abi) ⟨fun _ => 0, fun _ => 0, none, none, none⟩
-    hrun (.inl hy) hW (leaves.of_prefix pre) (sIn_start hcm habi hstart)).1
+    hrun (.inl hy) hW (leaves.of_prefix pre) hSM).1
   exact fun r n hr => hf.inRoles (h r n hr)
 
 /-- x86-64's listed registers (`mach.rs` `X86_REGS`) are neither `rsp` nor `r15`. -/

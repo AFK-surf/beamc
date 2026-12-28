@@ -101,6 +101,7 @@ structure StartFacts (R : WRun P mabi) (g c : Nat) (pin : EntryPin) (k : Nat) : 
   words : PairedWords (P.X g) c (P.pw g k)
   typed : ∀ pi ar0 w0, BeamcProofs.CertCheck.PendFreeStart.RetsTyped (P.X g).f (P.pw g k pi ar0 w0)
   reads : BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
+  smSound : BeamcProofs.CertCheck.CutWalk.SmSound (P.X g) c
 
 /-- **`Inv` at index 0** of every path from a cut point. -/
 theorem start_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat P mabi row sigs) {g : Nat}
@@ -111,13 +112,13 @@ theorem start_of (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs} (S : ProgStat 
   have G := S.fn g hg
   have Sh := S.shared g hg
   refine inv0_start h.1 R0 CutStepGlue.gcGrows st.side st.words st.typed (fun pi ci ar0 w0 y psT lits hci _ hy => ?_)
-    st.reads
+    st.reads st.smSound
   have hs : ci.val < (P.X g).segs.val.length := by
     obtain ⟨-, -, hs, -⟩ := id hy
     exact hs
   obtain ⟨b, c0, hb, h0, ha, -⟩ := F.start ci hs
   have hy0 : y.2.2.1.step.val = 0 := by
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, hw⟩ := hy
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, hw⟩ := hy
     obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
     rfl
   exact BeamcProofs.CertCheck.CutFrame.tgtPc_start h.2.1 h.1.2.2.2.1 h.1.2.2.2.2.1 (by rw [Sh.1]; exact G.ri)

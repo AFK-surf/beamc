@@ -417,7 +417,7 @@ theorem leftNone_congr {X : CutCtx World} {c : Nat} {π π' : Nat → Nat} {i : 
 theorem leftNone_start (X : CutCtx World) (c : Nat) (π : Nat → Nat) : LeftNone X c π 0 := by
   intro pi ci ar0 w0 tr _ _ _ _ _ y psT lits ht hr L
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, trs, al, -, -, -, -, -, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, -, -, -, -, -, -, hw⟩ := ht
   obtain ⟨-, rfl⟩ := WalkRun.zero hw rfl
   obtain ⟨_, _, _, -, _, _, _, _, -, -, -, hn, -⟩ := L
   simp [startP] at hn

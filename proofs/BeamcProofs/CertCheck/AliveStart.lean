@@ -866,8 +866,11 @@ theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64
     (cov : Cov L y.1 y.2.1) : ∀ alv, certcheck_mach.path_check.alive_at psT y.2.1.epoch = ok alv →
       ∀ x ∈ alv.val, x.val < y.1.nodes.val.length ∧ L x.val := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
   obtain ⟨rfl, rfl⟩ := WalkRun.zero hw rfl
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+  unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
+  rw [hmf] at fa vu cov ⊢
   dsimp only at fa vu cov ⊢
   intro alv ha x hx
   obtain ⟨wf, -, no, sm, -⟩ := fa
@@ -918,7 +921,7 @@ theorem aliveNode_start {X : CutCtx World} {pi ci : Usize} {ar0 : XAr} {w0 : U64
   obtain ⟨j, v, hlv, hn⟩ := (named x hxa).resolve_left (nov g1)
   obtain ⟨w, hnw, hjl, hh⟩ := (held j v hlv.1 hlv).resolve_left (nov g2)
   have hxw : x.val = w.val := vu _ _ v (prefix_getElem? g1.1 hn) (prefix_getElem? g2.1 hnw)
-  have hsn : BeamcProofs.CertCheck.Live.StateNode st w.val := by
+  have hsn : BeamcProofs.CertCheck.Live.StateNode { st with tags := stM.tags, sizes := stM.sizes } w.val := by
     refine HeldBy.stateNode (l := (X.cert.contracts.val[ci.val].mach_locs.val[j]).1) ?_
     subst est
     rcases hh with ⟨r, hr, hh⟩ | ⟨e, he, hh⟩
