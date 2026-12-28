@@ -388,10 +388,15 @@ theorem noKid_of_wf {ar : BeamcCore.Opt.ssa_sym.sym.Arena} (wf : BeamcProofs.Ssa
     have h := (List.getElem?_eq_some_iff.mp hnd).1
     simpa [wArena, List.length_map] using h
   have hwf := wf i nd hnd
-  cases nd <;> simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hch
-  all_goals try (rcases hch with rfl | rfl <;> (try simp only [BeamcProofs.SsaSym.W.u] at hwf; omega))
-  all_goals try (subst hch; simp only [BeamcProofs.SsaSym.W.u] at hwf; omega)
-  all_goals
+  cases nd with
+  | Add a b | Sub a b | And a b | Or a b | Xor a b | Mul a b | SetCC _ a b | Opaque _ a b =>
+    simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hch
+    rcases hch with rfl | rfl <;> (have := hwf; simp only [BeamcProofs.SsaSym.W.u] at this; omega)
+  | Shift _ a _ | Load a _ | InMem a _ =>
+    simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hch
+    subst hch; simp only [BeamcProofs.SsaSym.W.u] at hwf; omega
+  | Op o a b | Fails o a b =>
+    simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hch
     rcases hch with rfl | rfl
     · by_cases hne : ch = ssa_sym.sym.NONE
       · exact hnn (heq.symm.trans (congrArg UScalar.val hne))
@@ -399,6 +404,7 @@ theorem noKid_of_wf {ar : BeamcCore.Opt.ssa_sym.sym.Arena} (wf : BeamcProofs.Ssa
     · by_cases hne : ch = ssa_sym.sym.NONE
       · exact hnn (heq.symm.trans (congrArg UScalar.val hne))
       · have := hwf.2.1 hne; omega
+  | _ => simp [kidsW] at hch
 
 /-- If `OnlyLeavesAdded ar ar'`, then `NoKid x ar` lifts to `NoKid x ar'`. -/
 theorem NoKid.of_onlyLeaves {x : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
