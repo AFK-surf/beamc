@@ -119,8 +119,8 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
                 | none => rw [wArena, List.getElem?_map, ha] at hk; cases hk
                 | some a =>
                   rw [wArena, List.getElem?_map, ha] at hk
-                  cases a <;> simp [BeamcProofs.CertCheck.Coh.ofExtracted] at hk
-                  subst hk; exact absurd ha (nF _)
+                  cases a <;> simp [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf] at hk
+                  exact absurd ha (nF _)
           rw [hfy, hw]; rfl), hw]), ⟨pf, al⟩, src, tpc⟩
 
 end BeamcProofs.CertCheck.CutWalk
