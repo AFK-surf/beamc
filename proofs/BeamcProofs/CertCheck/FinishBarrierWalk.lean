@@ -217,7 +217,7 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
     rintro i nd hi hne rfl; rw [hfr] at hi; cases hi; exact hne k rfl
   have hρ_ne : ∀ {j : Nat}, j ≠ x → ρ' j = ρ j := fun h => Function.update_of_ne h _ _
   have hch : ∀ {i : Nat} {nd : WNode}, (wArena ar)[i]? = some nd →
-      ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ρ' ch.val = ρ ch.val := fun {i} {_} hi ch hmem =>
+      ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ρ' (u ch) = ρ (u ch) := fun {i} {_} hi ch hmem =>
     hρ_ne (hnoc i _ hi ch hmem)
   have hρ_reg : ∀ r y, RegHolds st r y → ρ' y = ρ y := fun r y hr =>
     hρ_ne (fun he => hns (.inl ⟨_, hr.choose_spec.1, hr.choose_spec.2.2.trans he⟩))
