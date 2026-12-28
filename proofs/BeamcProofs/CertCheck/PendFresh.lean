@@ -2514,14 +2514,14 @@ theorem iter_run_noKid (R : Reads) {x : Nat} {kf : U32}
     (hstp : s.steps.val[cur.step.val]? = some stp)
     (hfr : ar.nodes.val[x]? = some (.Fresh kf))
     (hnn : x ≠ ssa_sym.sym.NONE.val)
-    (ho : ar.overflow = false)
+    (ho' : ar'.overflow = false)
     (ba : BeamcProofs.CertCheck.SubstState.Below (ar, st))
     (nk : NoKid x ar)
     (nst : ¬ StateNodeF st x)
     (hfails : stp.fails.val ≠ x)
     (hws : ∀ k (hk : k < stp.writes.val.length),
       stp.writes.val[k].val.val ≠ x ∧ ∀ an wd, stp.writes.val[k].loc = .Mem an wd → an.val ≠ x) :
-    Grows ar ar' ∧ (ar'.overflow = false → NoKid x ar' ∧ ¬ StateNodeF st' x) := by
+    NoKid x ar' ∧ ¬ StateNodeF st' x := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
   split at h
@@ -2555,14 +2555,14 @@ theorem iter_run_noKid (R : Reads) {x : Nat} {kf : U32}
       split at h
       · have e := Result.ok_injective h; simp at e
       have ss := (BeamcProofs.CertCheck.SubstState.substS R hs).1
-      have hss_g : Grows ar ar1 := ⟨ss.1.1, ss.1.2.1⟩
+      have hss_g : Grows ar ar1 := ss.1.1
       have hsub := subst_noKid R hfr hnn nk nst hfails hs
       by_cases h81 : i8 = 1#u32
       · simp only [h81, ↓reduceIte] at h
         have e := Result.ok_injective h
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -, -⟩ := e
-        exact ⟨hss_g, fun ho1 => ⟨(hsub.2 ho1).1, (hsub.2 ho1).2.1⟩⟩
+        exact ⟨(hsub.2 ho').1, (hsub.2 ho').2.1⟩
       · simp only [h81, ↓reduceIte] at h
         obtain ⟨⟨b, ar2, st2⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
         change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', true)) at h
@@ -2571,20 +2571,11 @@ theorem iter_run_noKid (R : Reads) {x : Nat} {kf : U32}
           simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -, -, -⟩ := e
           obtain rfl : b = true := by assumption
-          have g12 : Grows ar1 ar2 := by
-            unfold certcheck_mach.apply_writes at hw
-            obtain ⟨⟨a0, s0, vs0, ad0, ok0⟩, h0, -⟩ := (bind_eq_ok _ _ _).mp hw
-            have gs := (BeamcProofs.CertCheck.ApplyWrites.loop0_spec R
-              (by
-                cases h1 : ar1.overflow
-                · exact (ss.2 ba h1).1
-                · exact ba ho) h0).1
-            exact ⟨gs.1.1, gs.1.2.1⟩
-          refine ⟨⟨hss_g.1.trans g12.1, fun eo => g12.2 (hss_g.2 eo)⟩, fun ho2 => ?_⟩
-          have ho1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g12 ho2
+          have ho1 : ar1.overflow = false :=
+            BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (BeamcProofs.CertCheck.Walk.applyWrites_grows R hw) ho'
           obtain ⟨nk1, nst1, -⟩ := hsub.2 ho1
           have ba1 : BeamcProofs.CertCheck.SubstState.Below (ar1, st1) := (ss.2 ba ho1).1
-          exact (applyWrites_noKid R (prefix_getElem? hss_g.1 hfr) hnn ba1 nk1 nst1 hws' hw).2 ho2
+          exact (applyWrites_noKid R (prefix_getElem? hss_g.1 hfr) hnn ba1 nk1 nst1 hws' hw).2 ho'
         · have e := Result.ok_injective h; simp at e
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', true)) at h
@@ -2593,7 +2584,7 @@ theorem iter_run_noKid (R : Reads) {x : Nat} {kf : U32}
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, -, -⟩ := e
         obtain rfl : b = true := by assumption
-        exact applyWrites_noKid R hfr hnn ba nk nst hws' hw
+        exact (applyWrites_noKid R hfr hnn ba nk nst hws' hw).2 ho'
       · have e := Result.ok_injective h; simp at e
   case h_2 hk =>
     obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -2603,7 +2594,7 @@ theorem iter_run_noKid (R : Reads) {x : Nat} {kf : U32}
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, -, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact applyWrites_noKid R hfr hnn ba nk nst hws' hw
+      exact (applyWrites_noKid R hfr hnn ba nk nst hws' hw).2 ho'
     · have e := Result.ok_injective h; simp at e
   case h_3 =>
     rw [BeamcProofs.CertCheck.BarrierRow.barrier_is_boundary_eq, bind_ok] at h
@@ -2615,6 +2606,7 @@ theorem iter_run_noKid (R : Reads) {x : Nat} {kf : U32}
       · have e := Result.ok_injective h; simp at e
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       split at h
+      swap
       · have e := Result.ok_injective h; simp at e
       obtain ⟨⟨b1, ar2, st2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       change (if b1 = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', true)) at h
@@ -2659,7 +2651,7 @@ theorem iter_run_noKid (R : Reads) {x : Nat} {kf : U32}
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, -, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact applyWrites_noKid R hfr hnn ba nk nst hws' hw
+      exact (applyWrites_noKid R hfr hnn ba nk nst hws' hw).2 ho'
     · have e := Result.ok_injective h; simp at e
   case h_7 =>
     obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -2697,7 +2689,7 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
         BeamcProofs.CertCheck.RegFile.Sorted st1.regs.val)
     (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur')) :
     Grows ar ar' ∧ (ar'.overflow = false → NoKid x ar' ∧ ¬ StateNodeF st' x) := by
-  obtain ⟨stp, ws, c, ar1, st1, st2, v, st3, hstp, hgb, hst2, hv, wi, ⟨v1, -, rfl⟩, hlen_ws, hall, hmem⟩ :=
+  obtain ⟨stp, ws, c, ar1, st1, st2, v, st3, hstp, hgb, hst2, hv, wi, ⟨v1, hv1, rfl⟩, hlen_ws, hall, hmem⟩ :=
     BeamcProofs.CertCheck.FinishBarrier.finish_barrier_spec h sorted
   have hgb_both : Grows ar ar1 ∧ (ar1.overflow = false →
       NoKid x ar1 ∧ ¬ StateNodeF st1 x ∧ ∀ e ∈ c.val, e.1.val ≠ x ∧ e.2.2.val ≠ x) := by
@@ -2707,13 +2699,14 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
           certcheck_mach.barrier_collects op = ok false := by
       have h' := hgb
       unfold certcheck_mach.barrier_gc_step at h'
-      cases stp.kind with
+      cases hk : stp.kind with
       | Barrier op imm args roots =>
+        rw [hk] at h'
         obtain ⟨b, hb, -⟩ := (bind_eq_ok _ _ _).mp h'
         cases b
         · exact .inr fun _ _ _ _ e => by cases e; exact hb
         · exact .inl fun _ _ _ _ e => by cases e; exact hb
-      | _ => exact .inl fun _ _ _ _ e => by cases e
+      | _ => exact .inl fun _ _ _ _ e => by rw [hk] at e; cases e
     rcases col with hc | hc
     · obtain ⟨op, imm, args, roots, sv, hk, -, hgc⟩ :=
         BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c hgb hc
@@ -2745,7 +2738,7 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
     · have hge : ar1.nodes.val.length ≤ idx := Nat.le_of_not_lt hlt
       have hlen_w : (wArena ar').length = ar'.nodes.val.length := by simp [wArena]
       have hlt' : idx < ar'.nodes.val.length := hlen_w ▸ (List.getElem?_eq_some_iff.mp hnd').1
-      obtain ⟨k', hk'⟩ := wi.1.2.2 ho' idx hge (List.getElem?_eq_getElem hlt')
+      obtain ⟨k', hk'⟩ := wi.1.2.2 ho' idx hge ar'.nodes.val[idx] (List.getElem?_eq_getElem hlt')
       have hw' : (wArena ar')[idx]? = some (.Fresh k') := by
         rw [BeamcProofs.CertCheck.SegStep.wArena_plain (by rw [List.getElem?_eq_getElem hlt', hk'])
           (by simp [BeamcProofs.RouteB.Checker.MachInv.decodeLeaf])]
@@ -2784,8 +2777,16 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
     have et : st3.tags = st1.tags := by rw [congrArg certcheck_mach.MState.tags wi.2.1, est2]
     rw [et] at he; exact nst1 (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
   · dsimp only at he
-    have es : st3.sizes = st1.sizes := by rw [congrArg certcheck_mach.MState.sizes wi.2.1, est2]
-    rw [es] at he; exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
+    rw [hv1] at he
+    rcases wi.2.2.2.2 e.1.val e.2.val ⟨e, he, rfl, rfl⟩ with ⟨hr0, -⟩ | ⟨j', -, hj', -, hv'⟩
+    · obtain ⟨e0, he0, -, hx0⟩ := hr0
+      exact nst1 (.inl (.inl ⟨e0, by rw [est2] at he0; exact he0, hx0⟩))
+    · rcases hv' with ⟨hne', hy'⟩ | ⟨-, hy'⟩
+      · have hlt_stp : j' < stp.writes.val.length := hlen_ws ▸ hj'
+        exact hres ws.val[j'].val ((hall j' hj' hlt_stp).2.2 hne') hy'.symm
+      · rcases hy' with hle | hov
+        · exact Nat.not_lt_of_ge hle hlt1
+        · rw [ho'] at hov; cases hov
   · dsimp only at ht
     have etm : st3.terms = v := congrArg certcheck_mach.MState.terms wi.2.1
     rw [etm, hv] at ht
