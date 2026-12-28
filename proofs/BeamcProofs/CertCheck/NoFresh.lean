@@ -916,7 +916,7 @@ theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
         ∀ j d0 x, defs.val[j]? = some d0 → j < s.2.2.2.2.val → s.2.2.1.val[j + 1]? = some x →
           s.1.nodes.val[x.val]? = some (.Val d0)))
     (fun s => Grows ar s.1 ∧ vs.val <+: s.2.2.1.val ∧
-      (s.1.overflow = false → s.2.2.2.1 = false →
+      (s.1.overflow = false → s.2.2.2 = false →
         vs.val.length = d.val + 1 →
         (∀ j d0 x, defs.val[j]? = some d0 → j < d.val → vs.val[j + 1]? = some x →
           ar.nodes.val[x.val]? = some (.Val d0)) →
@@ -1045,7 +1045,8 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
         have hdefs_eq : defs.val = ds.val := by
           unfold ssa.verify.instr_defs BeamcCore.Opt.ssa.verify.instr_defs at hdefs
           simp [alloc.vec.Vec.new, alloc.vec.Vec.extend_from_slice, alloc.vec.Vec.deref] at hdefs
-          rw [← hdefs]; simp [List.clone]
+          have h0 := congrArg (·.val) (Result.ok_injective hdefs)
+          simpa [List.clone] using h0.symm
         peel_bind h as b2 with hb2
         have hb2T : b2 = true := by
           simpa using (Result.ok_injective hb2).symm
@@ -1281,7 +1282,7 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
     · have heps := src_walk_empty_ps hwalk hne
       have hi1 := (List.getElem?_eq_some_iff.mp hq1).1
       have hpE : (X.cert.paths.val[pi.val]).pairs.val.length = psE.next_pair.val := by
-        simpa [alloc.vec.Vec.len] using hpairE.symm
+        simpa [alloc.vec.Vec.len] using congrArg UScalar.val hpairE.symm
       rw [hpE, heps, np0] at hi1; omega
     obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nbE hne
     have pkE : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psE := by
@@ -1315,9 +1316,9 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
       obtain ⟨l2, e2⟩ := List.getElem?_eq_some_iff.mp hb2
       dsimp only at hqb1 hqb2
       rcases Nat.lt_trichotomy i1 i2 with lt | eq | gt
-      · have := hpw i1 i2 l1 l2 lt; simp only [e1, e2] at this; rw [hqb1, hqb2] at this; exact absurd this (Nat.lt_irrefl _)
+      · have := hpw i1 i2 l1 l2 lt; simp only [e1, e2] at this; rw [← hqb1, ← hqb2] at this; exact absurd this (Nat.lt_irrefl _)
       · exact eq
-      · have := hpw i2 i1 l2 l1 gt; simp only [e1, e2] at this; rw [hqb1, hqb2] at this; exact absurd this (Nat.lt_irrefl _)
+      · have := hpw i2 i1 l2 l1 gt; simp only [e1, e2] at this; rw [← hqb1, ← hqb2] at this; exact absurd this (Nat.lt_irrefl _)
     subst hij
     exact congrArg Prod.snd (Option.some.inj (hq1.symm.trans hq2))
   have hpair_mem : (e.1, ss) ∈ X.cert.paths.val[pi.val].pairs.val := by
