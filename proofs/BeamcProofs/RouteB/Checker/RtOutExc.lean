@@ -1076,7 +1076,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
         obtain ⟨k', hk'⟩ := l1.2.2.1 hno1 idx ar1'.nodes.val[idx] hge (List.getElem?_eq_getElem hlt1)
         have hw' : (wArena ar1')[idx]? = some (.Fresh k') := by
           rw [BeamcProofs.CertCheck.SegStep.wArena_plain (by rw [List.getElem?_eq_getElem hlt1, hk'])
-            (by simp [BeamcProofs.CertCheck.Coh.decodeLeaf])]
+            (by simp [BeamcProofs.RouteB.Checker.MachInv.decodeLeaf])]
           rfl
         rw [hw'] at hnd'; injection hnd' with heq; subst heq
         simp [BeamcProofs.CertCheck.EvalStable.kidsW] at hch
@@ -1108,7 +1108,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
         unfold BeamcProofs.CertCheck.BarResHeld.valued
         obtain ⟨rest, htk⟩ : ∃ rest, a.writes.val.take j' = a.writes.val[0] :: rest := by
           match hw_eq : a.writes.val, j' with
-          | [], _ => simp [hw_eq] at hlen_pos
+          | [], _ => exact absurd hlen_pos (by simp)
           | _, 0 => omega
           | hd :: tl, m + 1 => exact ⟨tl.take m, by simp⟩
         rw [htk, List.countP_cons, if_pos (by rw [ha0_el]; simpa using hph_ne)]
