@@ -189,6 +189,117 @@ theorem bar_mem_noVal {R : Reads} {lits : certcheck_word.Lits} {s : opt_verify.s
     cases hw'
     rcases hc with rfl | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
 
+private theorem finish_barrier_loop2_terms {ar ar' : Arena} {st st' : certcheck_mach.MState}
+    {ws : alloc.vec.Vec opt_verify.seg.Write} {ok1 : Bool} {j : Std.Usize}
+    (h : certcheck_mach.finish_barrier_loop2 ar st ws ok1 j = ok (ar', st')) :
+    st'.terms = st.terms := by
+  unfold certcheck_mach.finish_barrier_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Arena × certcheck_mach.MState × Std.Usize) =>
+      certcheck_mach.finish_barrier_loop2.body ws ok1 x.1 x.2.1 x.2.2)
+    (fun x => x.2.1.terms = st.terms) (fun y => y.2.terms = st.terms) ?_ ?_ _ _ rfl h
+  · rintro ⟨a1, s1, j1⟩ ⟨a2, s2, j2⟩ ht hs
+    unfold certcheck_mach.finish_barrier_loop2.body at hs
+    dsimp only at hs ht ⊢
+    split at hs
+    · split at hs
+      · peel_bind hs as w
+        peel_bind hs as ⟨a3, v⟩
+        peel_bind hs as s3 with h3
+        peel_bind hs as j3
+        ok_inj hs
+        obtain ⟨_, rfl, _⟩ := hs
+        have : s3.terms = s1.terms := by
+          cases w.loc with
+          | Reg r =>
+            have hr := BeamcProofs.CertCheck.Walk.regSet_eq h3
+            simp [hr]
+          | Mem _ _ => ok_inj h3; rw [← h3]
+          | Flags => ok_inj h3; rw [← h3]
+        exact this.trans ht
+      · cases hs
+    · cases hs
+  · rintro ⟨a1, s1, j1⟩ ⟨a2, s2⟩ ht hs
+    unfold certcheck_mach.finish_barrier_loop2.body at hs
+    dsimp only at hs ht ⊢
+    split at hs
+    · split at hs
+      · peel_bind hs as w
+        peel_bind hs as ⟨a3, v⟩
+        peel_bind hs as s3
+        peel_bind hs as j3
+        cases hs
+      · ok_inj hs; obtain ⟨_, rfl⟩ := hs; exact ht
+    · ok_inj hs; obtain ⟨_, rfl⟩ := hs; exact ht
+
+private theorem finish_barrier_terms_append {s : opt_verify.seg.Segment} {ar ar' : Arena}
+    {st st' : certcheck_mach.MState} {step : U32} {results terms : Slice U32}
+    {cur cur' : certcheck_mach.Cursor}
+    (h : certcheck_mach.finish_barrier ar s st step results terms cur = ok (true, ar', st', cur')) :
+    ∃ v0 : alloc.vec.Vec U32, st'.terms.val = v0.val ++ terms.val ∧
+      (∀ t2, certcheck_mach.finish_barrier ar s st step results t2 cur = ok (true, ar', st', cur') →
+        st'.terms.val = v0.val ++ t2.val) := by
+  unfold certcheck_mach.finish_barrier at h
+  peel_bind h as i with hi
+  peel_bind h as stp with hstp
+  peel_bind h as bw with hbw
+  change (ite _ _ _) = _ at h
+  rw [ite_eq_iff] at h
+  rcases h with ⟨hbt, h⟩ | ⟨-, h⟩
+  · subst hbt
+    peel_bind h as ⟨ws, k, ok1⟩ with h0
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨hok1, h⟩ | ⟨-, h⟩
+    · subst hok1
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨hk, h⟩ | ⟨-, h⟩
+      · peel_bind h as ⟨o, ar1, st1⟩ with hgc
+        cases o with
+        | none => cases h
+        | some c =>
+          peel_bind h as st2 with hne
+          peel_bind h as v with hm
+          peel_bind h as v1 with h1
+          peel_bind h as ⟨ar2, st3⟩ with h2
+          peel_bind h as v2 with hcl
+          ok_inj h
+          have he := congrArg (fun x => x.2.2.1.terms.val) h
+          dsimp only at he
+          refine ⟨st2.terms, ?_, fun t2 h' => ?_⟩
+          · rw [← he, finish_barrier_loop2_terms h2, BeamcProofs.CertCheck.FinishBarrier.loop1_zero h1]
+          · unfold certcheck_mach.finish_barrier at h'
+            peel_bind h' as i' with hi'
+            rw [Result.ok_injective (hi'.symm.trans hi)] at h'
+            peel_bind h' as stp' with hstp'
+            rw [Result.ok_injective (hstp'.symm.trans hstp)] at h'
+            peel_bind h' as bw' with hbw'
+            rw [Result.ok_injective (hbw'.symm.trans hbw)] at h'
+            simp only [↓reduceIte] at h'
+            peel_bind h' as ⟨ws', k', ok1'⟩ with h0'
+            have e0 := Result.ok_injective (h0'.symm.trans h0)
+            simp only [Prod.mk.injEq] at e0
+            obtain ⟨rfl, rfl, rfl⟩ := e0
+            simp only [↓reduceIte, hk] at h'
+            peel_bind h' as ⟨o', ar1', st1'⟩ with hgc'
+            have egc := Result.ok_injective (hgc'.symm.trans hgc)
+            simp only [Prod.mk.injEq] at egc
+            obtain ⟨rfl, rfl, rfl⟩ := egc
+            peel_bind h' as st2' with hne'
+            rw [Result.ok_injective (hne'.symm.trans hne)] at h'
+            peel_bind h' as v' with hm'
+            rw [Result.ok_injective (hm'.symm.trans hm)] at h'
+            peel_bind h' as v1' with h1'
+            peel_bind h' as ⟨ar2', st3'⟩ with h2'
+            peel_bind h' as v2' with hcl'
+            have he' := congrArg (fun x => x.2.2.1.terms.val) h'
+            dsimp only at he'
+            rw [← he', finish_barrier_loop2_terms h2', BeamcProofs.CertCheck.FinishBarrier.loop1_zero h1']
+      · cases h
+    · cases h
+  · cases h
+
 /-- **The parts of a barrier event are determined.** -/
 theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certcheck_mach.MState}
     {ps : certcheck_mach.path_check.P} {cur cur2 cur3 : certcheck_mach.Cursor} {step : U32}
@@ -196,21 +307,81 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
     (h1 : BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2)
     (h2 : BarParts ar seg st ps cur step vals' ar1' res' terms' ar2 st2 cur3) :
     vals' = vals ∧ ar1' = ar1 ∧ res' = res ∧ terms' = terms := by
-  obtain ⟨-, -, -, -, i, ss, nres, t0, hi, hss, hn, h0, hv, hl, ht⟩ := h1
-  obtain ⟨-, -, -, -, i', ss', nres', t0', hi', hss', hn', h0', hv', hl', ht'⟩ := h2
+  obtain ⟨-, -, -, hf, i, ss, nres, t0, hi, hss, hn, h0, hv, hl, -⟩ := h1
+  obtain ⟨-, -, -, hf', i', ss', nres', t0', hi', hss', hn', h0', hv', hl', -⟩ := h2
   have ei : i' = i := Result.ok_injective (hi'.symm.trans hi)
   rw [ei] at hss'
   have es : ss' = ss := Result.ok_injective (hss'.symm.trans hss)
   rw [es] at hn'
   have en : nres' = nres := Result.ok_injective (hn'.symm.trans hn)
   have e0 : t0' = t0 := Result.ok_injective (h0'.symm.trans h0)
-  rw [e0] at hv' ht'
+  rw [e0] at hv'
   have ev : vals' = vals := hv'.symm.trans hv
   rw [ev, en] at hl'
   have el := Result.ok_injective (hl'.symm.trans hl)
   simp only [Prod.mk.injEq] at el
-  rw [el.1, el.2] at ht'
-  exact ⟨ev, el.1, el.2, Result.ok_injective (ht'.symm.trans ht)⟩
+  obtain ⟨rfl, rfl⟩ := el
+  obtain ⟨v0, ht1, ht2⟩ := finish_barrier_terms_append hf
+  have hcur : cur3 = cur2 := by
+    unfold certcheck_mach.finish_barrier at hf hf'
+    peel_bind hf as i1 with hi1
+    peel_bind hf as stp1 with hstp1
+    peel_bind hf as bw1 with hbw1
+    change (ite _ _ _) = _ at hf
+    rw [ite_eq_iff] at hf
+    rcases hf with ⟨hbt, hf⟩ | ⟨-, hf⟩
+    · subst hbt
+      peel_bind hf as ⟨ws1, k1, ok1⟩ with hw0
+      change (ite _ _ _) = _ at hf
+      rw [ite_eq_iff] at hf
+      rcases hf with ⟨hok1, hf⟩ | ⟨-, hf⟩
+      · subst hok1
+        change (ite _ _ _) = _ at hf
+        rw [ite_eq_iff] at hf
+        rcases hf with ⟨hk1, hf⟩ | ⟨-, hf⟩
+        · peel_bind hf as ⟨o1, a1, s1⟩ with hgc1
+          cases o1 with
+          | none => cases hf
+          | some c1 =>
+            peel_bind hf as s2 with hne1
+            peel_bind hf as v1 with hm1
+            peel_bind hf as vt1 with hl1
+            peel_bind hf as ⟨a2, s3⟩ with hl2
+            peel_bind hf as vc1 with hcl1
+            unfold certcheck_mach.finish_barrier at hf'
+            peel_bind hf' as i1' with hi1'
+            rw [Result.ok_injective (hi1'.symm.trans hi1)] at hf'
+            peel_bind hf' as stp1' with hstp1'
+            rw [Result.ok_injective (hstp1'.symm.trans hstp1)] at hf'
+            peel_bind hf' as bw1' with hbw1'
+            rw [Result.ok_injective (hbw1'.symm.trans hbw1)] at hf'
+            simp only [↓reduceIte] at hf'
+            peel_bind hf' as ⟨ws1', k1', ok1'⟩ with hw0'
+            have e0 := Result.ok_injective (hw0'.symm.trans hw0)
+            simp only [Prod.mk.injEq] at e0
+            obtain ⟨rfl, rfl, rfl⟩ := e0
+            simp only [↓reduceIte, hk1] at hf'
+            peel_bind hf' as ⟨o1', a1', s1'⟩ with hgc1'
+            have egc := Result.ok_injective (hgc1'.symm.trans hgc1)
+            simp only [Prod.mk.injEq] at egc
+            obtain ⟨rfl, rfl, rfl⟩ := egc
+            peel_bind hf' as s2' with hne1'
+            peel_bind hf' as v1' with hm1'
+            peel_bind hf' as vt1' with hl1'
+            peel_bind hf' as ⟨a2', s3'⟩ with hl2'
+            peel_bind hf' as vc1' with hcl1'
+            have hc1 := congrArg (fun x => x.2.2.2) hf
+            have hc2 := congrArg (fun x => x.2.2.2) hf'
+            exact hc2.symm.trans hc1
+        · cases hf
+      · cases hf
+    · cases hf
+  rw [hcur] at hf'
+  have hteq : terms'.val = terms.val := List.append_cancel_left (ht2 _ hf' |>.symm.trans ht1)
+  have ht_eq : terms' = terms := by
+    cases terms; cases terms'; simp only [alloc.vec.Vec.mk.injEq]
+    exact hteq
+  exact ⟨ev, rfl, rfl, ht_eq⟩
 
 /-- `CPrem` at the event's own parts is `CPrem`. -/
 theorem cPrem_of_parts {K : Nat → Prop} {R R' : Reads} {Zn Zn' : Zones} {hv hv' : BeamcProofs.Sim.HeapView}
@@ -946,13 +1117,10 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             unfold BeamcProofs.CertCheck.RetWord.retVal at hrv
             split at hrv
             · rename_i hex
-              obtain ⟨v', t', ht', hr'⟩ := Classical.choose_spec hex
+              obtain ⟨t', ht', hr'⟩ := Classical.choose_spec hex
               simp only [Option.some.injEq] at hrv
-              have hl := (BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hr').1
               rw [hH, hRR] at hr'
-              refine ⟨t', x, excVn_some hvn, ?_⟩
-              rw [← hrv]
-              exact hr'
+              exact ⟨t', x, excVn_some hvn, hrv ▸ hr'⟩
             · cases hrv
       · obtain ⟨lo, hi1⟩ := hnew fa1.2.2.1
         obtain ⟨n, hn⟩ := l1.2.2.1 fa1.2.2.1 _ _ lo (List.getElem?_eq_getElem hi1)
@@ -963,6 +1131,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     -- a place that holds a new term result is one the call returns in, and no `ctx` word
     have retF : ∀ p, ∀ t ∈ (alloc.vec.Vec.deref terms).val, (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) →
         Has (wArena arB) st2 p t.val → Ret p := by
+      rintro p t htm ⟨k, hf⟩ hr
       rcases noF with noF0 | ⟨_, _, _, _, _, noFreshT⟩
       · have valsVal' : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k) := by
           intro t ht
@@ -971,7 +1140,6 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           · rcases bp.1 with h0 | ⟨e, he, hes, rfl⟩
             · rw [h0] at ht; cases ht
             · exact absurd hj (noF0 e he hes t ht j)
-        rintro p t htm ⟨k, hf⟩ hr
         have hfB : (wArena arB)[t.val]? = some (.Fresh k) :=
           BeamcProofs.CertCheck.SegStep.wArena_plain (prefix_getElem? gB.1 hf) (by simp [decodeLeaf])
         exact BeamcProofs.CertCheck.BarRetReg.newResult_place R run onlyB l1 valsVal' ba fa2.2.2.1 fa1.2.2.1 fa1.2.2.2.1
@@ -980,7 +1148,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             fun k' hk' => by rw [hfB] at hk'; cases hk') hr
       · obtain ⟨hop, hi⟩ := noFreshT _ hbar
         obtain ⟨vals', ar1', res', terms', bp', hemp', -⟩ :=
-          BeamcProofs.CertCheck.CutWalk.barrier_bar_mapGet hte hop hi
+          BeamcProofs.CertCheck.CutWalk.barrier_bar_mapGet hte hop hi.1
         have hts := (barParts_det bp bp').2.2.2
         rw [← hts] at htm
         simp [alloc.vec.Vec.deref, hemp'] at htm
@@ -1018,7 +1186,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         · exact absurd hf (noFresh hn e.2 ht)
         · have ⟨hop, hi⟩ := hflB _ hbar
           obtain ⟨vals', ar1', res', terms', bp', hemp', -⟩ :=
-            BeamcProofs.CertCheck.CutWalk.barrier_bar_mapGet hte hop hi
+            BeamcProofs.CertCheck.CutWalk.barrier_bar_mapGet hte hop hi.1
           have hts := (barParts_det bp bp').2.2.2
           rw [← hts] at ht
           simp [alloc.vec.Vec.deref, hemp'] at ht
