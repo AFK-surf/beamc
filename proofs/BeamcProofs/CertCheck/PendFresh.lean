@@ -2706,7 +2706,7 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
         cases b
         · exact .inr fun _ _ _ _ e => by cases e; exact hb
         · exact .inl fun _ _ _ _ e => by cases e; exact hb
-      | _ => exact .inl fun _ _ _ _ e => by rw [hk] at e; cases e
+      | _ => exact .inl fun _ _ _ _ e => by cases e
     rcases col with hc | hc
     · obtain ⟨op, imm, args, roots, sv, hk, -, hgc⟩ :=
         BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c hgb hc
@@ -2796,5 +2796,70 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
   · dsimp only at hne
     have ef : st3.flags = ssa_sym.sym.NONE := congrArg certcheck_mach.MState.flags wi.2.1
     exact hne ef
+
+/-- An accepted `tgt_event` on a `.Barrier` preserves `NoKid x` and `¬ StateNodeF st x`
+when `ps.bar_res` at `step` avoids `x` and the step's memory addresses/roots and `st.csr_homes` avoid `x`. -/
+theorem tgtEvent_barrier_noKid (R : Reads) {x : Nat} {kf : U32}
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
+    {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {step op : U32}
+    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32}
+    (hfr : ar.nodes.val[x]? = some (.Fresh kf))
+    (hnn : x ≠ ssa_sym.sym.NONE.val)
+    (ho2 : ar2.overflow = false)
+    (hsrt : BeamcProofs.CertCheck.RegFile.Sorted st.regs.val)
+    (nk : NoKid x ar)
+    (nst : ¬ StateNodeF st x)
+    (hcsr : ∀ q ∈ st.csr_homes.val, q.2.val ≠ x)
+    (hbr : ∀ e ∈ ps.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, t.val ≠ x)
+    (haddr : ∀ stp, seg.steps.val[step.val]? = some stp →
+      ∀ j (hj : j < stp.writes.val.length) a wd, stp.writes.val[j].loc = .Mem a wd → a.val ≠ x)
+    (hroots : ∀ op' imm' args' roots,
+      (∀ stp, seg.steps.val[step.val]? = some stp → stp.kind = .Barrier op' imm' args' roots) →
+      ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x)
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
+    NoKid x ar2 ∧ ¬ StateNodeF st2 x := by
+  obtain ⟨vals, ar1, res, terms, hvals, hl1, htms_sub, hfb, -⟩ :=
+    BeamcProofs.CertCheck.EventBarrier.barParts_of h
+  have g1 : Grows ar ar1 := ⟨hl1.1, hl1.2.1⟩
+  have hfb_g : Grows ar1 ar2 := BeamcProofs.CertCheck.WalkPrefix.barGrows
+    (fun {a b s0 t0 p0 r0 tm0 c0 c1} hf =>
+      (BeamcProofs.CertCheck.FinishBarrierRun.finish_barrier_grows R hf).1) _ _ _ _ _ _ _ _ _ _ hfb
+  have ho1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hfb_g ho2
+  have hfr1 : ar1.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? hl1.1 hfr
+  have hx_lt : x < ar.nodes.val.length := (List.getElem?_eq_some_iff.mp hfr).1
+  have nk1 : NoKid x ar1 := by
+    intro idx nd hnd' ch hch
+    by_cases hlt : idx < ar.nodes.val.length
+    · have hlen_w : (wArena ar).length = ar.nodes.val.length := by simp [wArena]
+      have hltw : idx < (wArena ar).length := hlen_w.symm ▸ hlt
+      have hp := prefix_getElem? (wArena_prefix hl1.1) (List.getElem?_eq_getElem hltw)
+      rw [hp] at hnd'; injection hnd' with heq; subst heq
+      exact nk idx _ (List.getElem?_eq_getElem hltw) ch hch
+    · have hge : ar.nodes.val.length ≤ idx := Nat.le_of_not_lt hlt
+      have hlen_w : (wArena ar1).length = ar1.nodes.val.length := by simp [wArena]
+      have hlt1 : idx < ar1.nodes.val.length := hlen_w ▸ (List.getElem?_eq_some_iff.mp hnd').1
+      obtain ⟨k', hk'⟩ := hl1.2.2.1 ho1 idx ar1.nodes.val[idx] hge (List.getElem?_eq_getElem hlt1)
+      have hw' : (wArena ar1)[idx]? = some (.Fresh k') := by
+        rw [BeamcProofs.CertCheck.SegStep.wArena_plain (by rw [List.getElem?_eq_getElem hlt1, hk'])
+          (by simp [BeamcProofs.RouteB.Checker.MachInv.decodeLeaf])]
+        rfl
+      rw [hw'] at hnd'; injection hnd' with heq; subst heq
+      simp [BeamcProofs.CertCheck.EvalStable.kidsW] at hch
+  have hres : ∀ r ∈ (alloc.vec.Vec.deref res).val, r.val ≠ x := by
+    intro r hr
+    rw [BeamcProofs.Ssa.deref_val] at hr
+    rcases hl1.2.2.2 r hr with hrv | hnew
+    · rcases hvals with hemp | ⟨e, he, hstep, rfl⟩
+      · rw [hemp] at hrv; cases hrv
+      · exact hbr e he hstep r hrv
+    · obtain ⟨hle, -⟩ := hnew ho1
+      exact Nat.ne_of_gt (lt_of_lt_of_le hx_lt hle)
+  have htms : ∀ t ∈ (alloc.vec.Vec.deref terms).val, t.val ≠ x :=
+    fun t ht => hres t (htms_sub t ht)
+  exact (finishBarrier_noKid R hfr1 hnn nk1 nst hcsr hres htms haddr hroots
+    (fun stp c ar1' st1' ws _ hgb => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R hgb hsrt)
+    hfb).2 ho2
 
 end BeamcProofs.CertCheck.PendFresh
