@@ -1378,11 +1378,14 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
         failure = some (blockPc (P.X g).f (P.X g).base tf.val) := by
       intro tf hfeq; subst hfeq
       simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.continuation, Option.bind_eq_some_iff] at hfl
-      obtain ⟨sbT, hsbT, hp⟩ := hfl
-      split at hp
-      · rename_i he; simp only [Option.some.injEq] at hp
-        exact ⟨sbT, hsbT, List.isEmpty_iff.mp he, hp.symm⟩
-      · cases hp
+      cases hsbT_eq : (P.X g).f.blocks.val[tf.val]? with
+      | none => simp [hsbT_eq] at hfl
+      | some sbT =>
+        simp only [hsbT_eq, Option.bind_some] at hfl
+        by_cases hem : sbT.params.val.isEmpty = true
+        · simp only [hem, ↓reduceIte, Option.some.injEq] at hfl
+          exact ⟨sbT, rfl, List.isEmpty_iff.mp hem, hfl.symm⟩
+        · simp [hem] at hfl
     exact ⟨.test .hasMapFields boxed, _, failure, hst.trans (congrArg _ h.symm),
       .inl ⟨rfl, boxed, rfl, hbr⟩, rfl, fun hne _ => absurd rfl hne, htf⟩
   all_goals
@@ -1412,11 +1415,14 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
         intro tf hfeq; subst hfeq
         simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure,
           BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.continuation, Option.bind_eq_some_iff] at hfail
-        obtain ⟨sbT, hsbT, hp⟩ := hfail
-        split at hp
-        · rename_i he; simp only [Option.some.injEq] at hp
-          exact ⟨sbT, hsbT, List.isEmpty_iff.mp he, hp.symm⟩
-        · cases hp
+        cases hsbT_eq : (P.X g).f.blocks.val[tf.val]? with
+        | none => simp [hsbT_eq] at hfail
+        | some sbT =>
+          simp only [hsbT_eq, Option.bind_some] at hfail
+          by_cases hem : sbT.params.val.isEmpty = true
+          · simp only [hem, ↓reduceIte, Option.some.injEq] at hfail
+            exact ⟨sbT, rfl, List.isEmpty_iff.mp hem, hfail.symm⟩
+          · simp [hem] at hfail
       first
       | exact ⟨.reference .getMapElements, _, failure, hst.trans (congrArg _ lowered.symm),
           .inr (.inl ⟨rfl, rfl⟩), rfl, fun _ hn => hfn hn, htf⟩
@@ -1645,7 +1651,7 @@ private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : Bea
       obtain ⟨i3, hi3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       have hi3_eq : i3 = raw &&& 4294967296#u64 := (Result.ok_injective hi3).symm
       subst hi3_eq
-      rw [if_pos (by simpa using hne0)] at h
+      rw [if_pos (by simpa [bne_iff_ne] using hne0)] at h
       cases h
 
 /-- **Back from a branch-only `MapGetElements` call the machine is at no check that fails.** -/
@@ -3677,7 +3683,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             ⟨_, by rw [hbars0, List.getElem?_append_right le_rfl]; simp only [Nat.sub_self, List.getElem?_cons_zero]; rfl⟩
           obtain ⟨bar0, hbar0⟩ := hbar0_ex
           have hbar_res0 : ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar0.results.val :=
-            (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts.2.2.1 bar0 hbar0).2 hfl_some
+            (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts2.2.2.1 bar0 hbar0).2 hfl_some
           have nmd : BeamcProofs.CertCheck.CutWalk.ResNamed ar psT ps' step := by
             obtain ⟨e, he, hst, -⟩ := hbar_res0
             exact .inr ⟨e, he, hst⟩
@@ -3715,7 +3721,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rw [hkf] at hu; cases hu
             | succ j =>
               have hj_lt : j < dsm.val.length := by
-                have := (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts.2.2.1 bar0 hbar0).1
+                have := (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts2.2.2.1 bar0 hbar0).1
                 rw [hfl_some] at this; simp only [↓reduceIte] at this; omega
               have hdv := hflag0_shape.2 j (dsm.val[j]'hj_lt) (bar0.results.val[j + 1]'hidx)
                 (List.getElem?_eq_getElem hj_lt) (List.getElem?_eq_getElem hidx)
@@ -3733,7 +3739,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨_, _, _, _, _, _, _, _, ar40, br0, _, _, _, -, -, hpr0, -, -, hw0⟩ := ht_copy
             have no40 : ar40.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
               (BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) ((hw0.iter H.iter).event H.event) (.inl rfl))
-              H.facts.2.2.1
+              H.facts2.2.2.1
             have hnd := BeamcProofs.CertCheck.BarResNew.vals_nodup hw0 hpr0 no40 (.inr ⟨e, he, hst, by
               rcases e with ⟨e1, e2⟩; dsimp only at he2 ⊢; exact he2⟩)
             exact hnd
@@ -3741,10 +3747,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
             have hlt := (List.getElem?_eq_some_iff.mp hkf).1
             have hbd : ar.nodes.val.length ≤ 4294967295 := H.facts.2.2.2.1
-            intro heq; subst heq; exact absurd hlt (by simp [ssa_sym.sym.NONE]; omega)
+            have hnone : ssa_sym.sym.NONE.val = 4294967295 := rfl
+            intro heq; subst heq; omega
           have hflag0_fresh : ∃ kf, (BeamcProofs.RouteB.Checker.MachInv.wArena ar)[flag0.val]? = some (.Fresh kf) := by
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
-            exact ⟨kf, BeamcProofs.CertCheck.Rebuild.w_plain hkf (by simp [BeamcProofs.CertCheck.Rebuild.decodeLeaf])⟩
+            exact ⟨kf, BeamcProofs.CertCheck.Rebuild.w_plain hkf (by decide)⟩
           have T := BeamcProofs.RouteB.Checker.BarTgtRun.barTgt_at_mapGet R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
             (Nat.le_of_lt hlt) hin' trav' coll pc cb (by rw [seenB]) rfl rfl onlyR
             (by rintro _ (rfl | ⟨j0, -, rfl⟩)
