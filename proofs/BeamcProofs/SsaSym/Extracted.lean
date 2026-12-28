@@ -2545,21 +2545,10 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
       change ok false = ok true at h
       cases Result.ok_injective h
     | true =>
-      change (do
-        let b ← ok true
-        if b then
-          let i := Slice.len dsts
-          if i = 1#usize then
-            let vi ← Slice.index_usize dsts 0#usize
-            let didx ← lift (UScalar.cast .Usize vi)
-            let i1 := alloc.vec.Vec.len f1.val_types
-            if didx < i1 then
-              let vt ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValType) f1.val_types didx
-              BeamcCore.CertCheck.ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt BeamcCore.Opt.ssa.ValType.Bool
-            else ok false
-          else ok false
-        else ok true) = ok true at h
-      simp only [Std.bind_ok, ↓reduceIte] at h
+      dsimp only at h
+      obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain rfl : b = true := Result.ok_injective hb.symm
+      simp only [↓reduceIte] at h
       obtain ⟨hf1, hargs⟩ := map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)
       subst hf1
       refine ⟨hargs, fun _ d hd => ?_⟩
