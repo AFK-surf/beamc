@@ -292,6 +292,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
     refine ⟨fun he => ?_, fun hr => h0.2 (hreadSub u.val hr)⟩
     have hne : i ≠ BeamcProofs.SsaSym.NONE := by
       have : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
+      have hlen : (absArena arE).length = arE.nodes.val.length := List.length_map _
       have hle := pre.length_le
       have hfin := finE.2.1
       omega
