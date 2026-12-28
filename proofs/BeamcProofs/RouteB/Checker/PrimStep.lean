@@ -69,7 +69,6 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
     index_of (by simpa using h1)
   rw [i1]
   simp only [bind_ok, desc]
-  dsimp only
   rw [hp]
   simp only [bind_ok]
   rcases hr with ⟨nr, hr⟩ | ⟨hr, r2, raw, h2, hcb, hand⟩
