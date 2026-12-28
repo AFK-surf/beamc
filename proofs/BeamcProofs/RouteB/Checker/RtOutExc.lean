@@ -692,7 +692,7 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       a.writes.val ∧
       ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
         bar.results.val.length = nr.val + 1 ∧
-        (∀ r, bar.results.val[0]? = some r → ∃ q, RegHolds st2 q r.val) ∧
+        (∀ r, bar.results.val[0]? = some r → ∃ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q r.val) ∧
         (∀ (j : Nat) r, bar.results.val[j + 1]? = some r →
           Has (wArena ar2') st2 (.ctx (BitVec.ofNat 64 (ctxOffXRegs + 8 * j))) r.val) := by
   subst hwa
@@ -1769,7 +1769,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               injection e with _ epop _
               rcases hcase' with ⟨-, rfl, -⟩ | ⟨-, rfl, -⟩ <;> rcases hpop_eq with hp | hp <;> (rw [hp] at epop; cases epop)
             · exact h
-          obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, _, -, _, -, -, -, hput2, -⟩ :=
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hput2, -⟩ :=
             map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew
               H.call hcop al8 ha2 B2
           have ec2 : code2 = codeM := by
@@ -2214,7 +2214,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           simp only [ok.injEq, Option.some.injEq, Prod.mk.injEq] at e
           exact e.1.symm
         subst ec2
-        obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, _, -, _, -, -, -, hput2, -⟩ :=
+        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hput2, -⟩ :=
           map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew
             H.call hcop al8 ha2 B2
         obtain ⟨resTy, nmd⟩ := hput2 (.inl rfl) _ H.path.2.2.1 H.facts2.2.2.1
@@ -2417,7 +2417,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have d := main ms lr
         rw [← hm] at d
         have hk_mod : kcnt.bv.toNat % 2 ^ 32 = nM.val := by simpa [UScalar.val] using hkc.1
-        rw [d]; simpa [MachEv.primBranchOnlyFlag] using ⟨hk_mod, hkc.2.1, hkc.2.2⟩
+        rw [d]; exact ⟨by simpa [MachEv.primBranchOnlyFlag] using hk_mod, hkc.2.1, hkc.2.2⟩
       obtain ⟨harg2_n, hn2, hnmax⟩ := harg2_mod
       have hbranch :
           ∃ args, MachEv.xArgsRepr P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) nM.val args ∧
@@ -2497,13 +2497,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               obtain rfl := Option.some.inj (ha.symm.trans hb')
               obtain rfl := Option.some.inj (Result.ok_injective (hca.symm.trans hcb'))
               exact UScalar.eq_of_val_eq (hkcb'.1.symm.trans hkca.1)
-            subst hn0_eq
             obtain ⟨r20, k0b, hr20, hcnt0, hbo0'⟩ := B0.branchOnly rfl
             obtain rfl := Option.some.inj (hr2b.symm.trans hr20)
             obtain rfl := Option.some.inj (Result.ok_injective (hcntb.symm.trans hcnt0))
             rcases hbo0' with ⟨-, ar10, ws00, ar20, ar30, g10, hcc0, nr0, hnr0, hxr0, hcr0, gA0⟩ | ⟨h0', -⟩
             · have hnr0_val : nr0.val = nM.val - 1 := by
-                have f := UScalar.sub_equiv nM 1#u32; rw [hnr0] at f; simp at f; omega
+                have f := UScalar.sub_equiv n0' 1#u32; rw [hnr0] at f; simp at f; rw [hn0_eq] at f; omega
               have hnr0_le : nr0.val ≤ 16 := by
                 obtain ⟨ar1', hxw', -⟩ := BM.words
                 have h1w := xreg_words_ok_le hxw'
@@ -2520,12 +2519,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               injection eQ with eds epop _ efl
               have hbar0_ex : ∃ bar0, ps0.bars.val[psT0.bars.val.length]? = some bar0 := by
                 obtain ⟨_, _, _, -, -, -, -, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H0.event
-                exact ⟨_, by rw [hbars]; simp⟩
+                exact ⟨_, by rw [hbars, List.getElem?_append_right le_rfl]; simp⟩
               obtain ⟨bar0, hbar0⟩ := hbar0_ex
               have hlen_src := resLen0 (epop ▸ hpop_eq) _ H0.path.2.2.1 H0.facts2.2.2.1 bar0 hbar0
               rw [← efl, hflM_eq, ← eds] at hlen_src
               simp only [Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hlen_src
-              have ⟨-, hret_len⟩ := xreg_ret_onlyPlaces hnr0_le H0 R0 S hg ha0 hcc0 hxr0 rfl hcr0 gA0
+              have hret_len := (xreg_ret_onlyPlaces hnr0_le H0 R0 S hg ha0 hcc0 hxr0 rfl hcr0 gA0).2
               have hlen_tgt := (hret_len bar0 hbar0).1
               omega
             · omega
