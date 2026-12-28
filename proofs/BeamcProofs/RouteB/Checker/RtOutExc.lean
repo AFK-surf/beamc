@@ -1131,7 +1131,7 @@ private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
       rw [ih, bind_ok, hc a, bind_ok]; rfl
   unfold alloc.vec.CloneVec.clone Slice.clone
   simp only [bind_tc_eq]
-  rw [hcl _ (fun _ => rfl), bind_ok, bind_ok]
+  rw [hcl BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone (fun _ => rfl), bind_ok, bind_ok]
   congr 1
   cases us
   simp [Slice.val_from]
