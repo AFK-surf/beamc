@@ -2457,7 +2457,7 @@ theorem map_prim_args_ok_loop_sound (f f1 : ssa.SsaFunction) (args : Slice ssa.V
       simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at hbody
       cases hbody
     | true =>
-      simp only [↓reduceIte] at hbody
+      try simp only [↓reduceIte] at hbody
       split at hbody
       · rename_i hlt
         obtain ⟨_, -, hbody⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hbody
@@ -2482,7 +2482,7 @@ theorem map_prim_args_ok_loop_sound (f f1 : ssa.SsaFunction) (args : Slice ssa.V
       simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at hbody
       cases hbody
     | true =>
-      simp only [↓reduceIte] at hbody
+      try simp only [↓reduceIte] at hbody
       split at hbody
       · rename_i hlt
         have hlt' : i0.val < args.val.length := by simpa [Slice.length] using hlt
@@ -2541,12 +2541,13 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
   · simp only [Std.bind_ok, ↓reduceIte] at h
     obtain ⟨p, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     rcases p with ⟨f1, ok1⟩
+    try dsimp only at h
     cases ok1 with
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      try simp only [Bool.false_eq_true, ↓reduceIte] at h
       exact absurd (Result.ok_injective h) (by decide)
     | true =>
-      simp only [↓reduceIte] at h
+      try simp only [↓reduceIte] at h
       obtain ⟨hf1, hargs⟩ := map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)
       subst hf1
       refine ⟨hargs, fun _ d hd => ?_⟩
@@ -2589,9 +2590,10 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
     simp only [Std.bind_ok, ↓reduceIte] at h
     obtain ⟨p, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     rcases p with ⟨f1, ok1⟩
+    try dsimp only at h
     cases ok1 with
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      try simp only [Bool.false_eq_true, ↓reduceIte] at h
       exact absurd (Result.ok_injective h) (by decide)
     | true =>
       exact ⟨(map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)).2,
@@ -2712,7 +2714,7 @@ theorem wrap_ext_prim {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args :
       simp only [Bool.false_eq_true, ↓reduceIte] at h
       exact .inr h
     | true =>
-      simp only [↓reduceIte] at h
+      try simp only [↓reduceIte] at h
       obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact .inl ⟨hb, hb1, rfl, v, hv, rfl⟩
@@ -2744,7 +2746,7 @@ theorem wrap_ext_map_get_some {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       simp only [Bool.false_eq_true, ↓reduceIte] at h
       exact .inr h
     | true =>
-      simp only [↓reduceIte] at h
+      try simp only [↓reduceIte] at h
       obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact .inl ⟨hb1, hb2, rfl, v, hv, rfl⟩
