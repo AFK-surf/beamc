@@ -751,6 +751,9 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
       ∀ (b k : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ds pa tf,
         X.f.blocks.val[b]? = some sb →
         sb.instrs.val[k]? = some (BeamcCore.Opt.ssa.SsaInstr.Prim ds .MapGetElements pa (some tf)) →
+        (∃ ss, X.cert.paths.val[pi.val].pairs.val[psT.bars.val.length]? = some (step, ss) ∧
+          ∃ b' k', b'.val = b ∧ k'.val = k ∧
+            certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss = ok (some (b', k', false))) →
         False) :
     ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j) := by
   intro e he hes t ht_in j hfresh
@@ -860,7 +863,15 @@ theorem noFresh_of_accepted_notMapFail {World : Type} (R0 : BeamcProofs.SsaSym.W
     subst hidx_eq
     have ebar : bar' = bar := Option.some.inj (hb'.symm.trans hbarS)
     subst ebar
-    exact notMapFail hkop hkimm b k sb ds pa tf hsb hrow
+    refine notMapFail hkop hkimm b k sb ds pa tf hsb hrow ?_
+    obtain ⟨ss, hsseq⟩ := (⟨ts, hq⟩ : ∃ _, _).elim fun _ h => ⟨ss, by
+      have h1 : (ts, ss).1 = step := by rw [hqb, hbar_step]
+      rw [← h1]; exact h⟩
+    refine ⟨ss, hsseq, ?_⟩
+    obtain ⟨b', k', rfl, rfl, hsr'⟩ : ∃ (b' k' : Std.Usize), b'.val = b ∧ k'.val = k ∧
+        certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss = ok (some (b', k', false)) := by
+      exact ⟨b, k, rfl, rfl, hsr⟩
+    exact ⟨b', k', rfl, rfl, hsr'⟩
 
 open BeamcProofs.CertCheck.CutWalk BeamcProofs.CertCheck.BarStepOnce in
 /-- **No `Fresh` flag node in a non-`MapGetElements` barrier's paired results** on an accepted path. -/
@@ -882,7 +893,7 @@ theorem noFresh_of_accepted_notMap {World : Type} (R0 : BeamcProofs.SsaSym.W.Rea
     (fa2 : BeamcProofs.CertCheck.Walk.Facts ar2)
     (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) :
     ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j) :=
-  noFresh_of_accepted_notMapFail R0 gcG ct hA ht hpc hsg sf hi hte fa2 fun h1 h2 _ _ _ _ _ _ _ _ =>
+  noFresh_of_accepted_notMapFail R0 gcG ct hA ht hpc hsg sf hi hte fa2 fun h1 h2 _ _ _ _ _ _ _ _ _ =>
     notMap ⟨h1, h2⟩
 
 end BeamcProofs.CertCheck.NoFresh
