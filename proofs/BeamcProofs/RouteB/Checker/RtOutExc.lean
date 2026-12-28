@@ -854,6 +854,159 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨-, ad, -, ho, mem⟩ := one j (by omega)
       exact ⟨(ad, 8#u8, r), mem r (by rw [count j (by omega), deref_val]; exact Nat.add_comm 1 j ▸ hr), ho.mono pre12, rfl⟩
 
+/-- `call_clobbers` writing `[cret]` followed by `xreg_results nr` puts result `0` (the branch-only `flag`) in
+register `cret` and nowhere else (when `flag` is not already in `st` and `res` is `Nodup`). -/
+theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {p : mach_verify.segprod.Prod} {cret : U8} {ar1 ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ws0 ws : alloc.vec.Vec opt_verify.seg.Write} {nr : U32} (hnr : nr.val ≤ 16)
+    {P : WProg World} {g c k0 i : Nat} {π : Nat → Nat} {p' : CPath} {eC : Nat → BitVec 64}
+    {pin : EntryPin} {σs : State World} {σt : MachEv.State World} {pi ci : Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : U64} {t : List (Nat × Nat)} {y : WState}
+    {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    {ar2' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st2 : certcheck_mach.MState}
+    {cur cur2 : certcheck_mach.Cursor} {step op : U32} {imm : alloc.vec.Vec U64}
+    {args : alloc.vec.Vec U32} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    {ro : alloc.vec.Vec opt_verify.seg.Loc} {a : SymStep}
+    (H : BarHere P g c k0 π i p' eC pin σs σt pi ci ar0 w0 t y psT ps' lits ar ar2' st st2 cur cur2 step op imm args cl)
+    {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sigs}
+    (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
+    (ha : ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a)
+    (hcc : mach_verify.segprod.call_clobbers p ar1
+      (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 cret])) = ok (ws0, ar2))
+    (hxr : mach_verify.segprod.xreg_results ar2 ws0 nr = ok (ws, ar3))
+    (hwa : ws = a.writes)
+    (hcr : mach_verify.segprod.call_roots cl.pB (P.W g).mf ar3 cl.pos cl.sp = ok (ro, cl.arA))
+    (gA : Grows cl.arA (P.W g).arF) :
+    ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+      ∀ flag, bar.results.val[0]? = some flag → flag ≠ ssa_sym.sym.NONE →
+        Has (wArena ar2') st2 (.reg cret.val) flag.val := by
+  subst hwa
+  have F := S.fn g hg
+  have gc := CutStepGlue.gcGrows
+  obtain ⟨est, -⟩ := barrier_at H.iter
+  have hstp : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a := by
+    rw [← est] at ha; exact ha
+  obtain ⟨_, _, _, coh, -⟩ := id H.body
+  obtain ⟨below, -, -, -, E, ρ, φ, co, -⟩ := BeamcProofs.CertCheck.CutWalk.stop_coh
+    (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) H.iter H.facts H.noNew coh
+  have cs : BeamcProofs.CertCheck.SegprodSound.CS E ρ ar := ⟨H.facts.1, H.facts.2.2.2.1, co.pv⟩
+  obtain ⟨vals, ar1', res, terms, -, l1, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
+  obtain ⟨new, ew, ln, -⟩ := BeamcProofs.CertCheck.SegprodSound.xreg_results_writes hnr hxr
+  have g3 : Grows ar3 (P.W g).arF := (call_roots_grows hcr).trans gA
+  have pre3 : ar3.nodes.val <+: ar.nodes.val := g3.1.trans
+    ((F.grow i pi ci ar0 w0 y psT lits H.path.2.1 H.tgt).trans (iter_grow H.iter (good_of_event H.event)).1)
+  have no3 : ar3.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g3 F.room
+  have hw0 : ∃ ph, ph ≠ ssa_sym.sym.NONE ∧
+      ws0.val[0]? = some { loc := .Reg (UScalar.cast .U32 cret), val := ph } := by
+    unfold mach_verify.segprod.call_clobbers at hcc
+    obtain ⟨⟨ph, ar1c⟩, himm, hcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcc
+    try dsimp only at hcc
+    obtain ⟨ws1, hws1, hcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcc
+    obtain ⟨ws2, hws2, hcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcc
+    obtain ⟨w, hw, hcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcc
+    obtain ⟨ws3, hws3, hcc⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hcc
+    obtain ⟨e1, e2⟩ := Prod.mk.inj (Result.ok_injective hcc)
+    subst e1; subst e2
+    have hph_ne : ph ≠ ssa_sym.sym.NONE := by
+      have g_xr : Grows ar1c ar3 := BeamcProofs.CertCheck.SegprodTrace.xreg_results_grows_x hxr
+      have no1c : ar1c.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g_xr no3
+      have pre1c : ar1c.nodes.val <+: ar.nodes.val := g_xr.1.trans pre3
+      have hn := (BeamcProofs.CertCheck.AddSound.intern_node himm pre1c no1c).1
+      intro e; exact BeamcProofs.CertCheck.SegprodSound.ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 cs.2.1
+        (by rw [e, ← BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
+    have h1 : ws1.val = [{ loc := .Reg (UScalar.cast .U32 cret), val := ph }] := by
+      simpa [Array.to_slice, Array.make] using BeamcProofs.CertCheck.BifCmpEff.rets_loop hws1
+    have h2 : ws1.val <+: ws2.val := BeamcProofs.CertCheck.BifCmpEff.unless_prefix hws2
+    have h3 : ws2.val <+: ws3.val := ⟨[w], (BeamcProofs.CertCheck.SubstMemo.vec_push_ok hws3).symm⟩
+    have hpre : ws1.val <+: ws3.val := h2.trans h3
+    refine ⟨ph, hph_ne, BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre (by rw [h1]; rfl)⟩
+  obtain ⟨ph, hph_ne, hws0_0⟩ := hw0
+  have ha0 : a.writes.val[0]? = some { loc := .Reg (UScalar.cast .U32 cret), val := ph } := by
+    rw [ew]; exact BeamcProofs.CertCheck.AddSound.prefix_getElem? ⟨new, rfl⟩ hws0_0
+  intro bar hbar flag hflag hflag_ne
+  rw [hbars] at hbar
+  simp only [List.getElem?_append_right le_rfl, Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar
+  subst hbar
+  -- unpack finish_barrier to apply loop0_order and loop2_held
+  unfold certcheck_mach.finish_barrier at hfin
+  obtain ⟨idx, hidx_ok, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+  obtain ⟨stp', hstp', hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+  obtain ⟨hil, estp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hstp'
+  have hidx_eq : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some stp' := by
+    have hiv : idx.val = step.val := by
+      first
+        | (cases hidx_ok; rfl)
+        | (simp only [lift, ok.injEq] at hidx_ok; rw [hidx_ok]; simp)
+        | (simp at hidx_ok; rw [hidx_ok]; simp)
+    rw [estp, ← hiv]; exact List.getElem?_eq_getElem hil
+  obtain rfl : a = stp' := Option.some.inj (hstp.symm.trans hidx_eq)
+  try dsimp only at hfin
+  obtain ⟨bw, hbw, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+  cases bw with
+  | false => simp at hfin
+  | true =>
+  try simp only [↓reduceIte] at hfin
+  obtain ⟨⟨wsb, k, ok1⟩, h0, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+  change (if ok1 = true then _ else _) = ok (true, ar2', st2, cur2) at hfin
+  split at hfin
+  swap
+  · have e := Result.ok_injective hfin; simp at e
+  rename_i hok1; subst hok1
+  change (if k = (alloc.vec.Vec.deref res).len then _ else _) = ok (true, ar2', st2, cur2) at hfin
+  split at hfin
+  swap
+  · have e := Result.ok_injective hfin; simp at e
+  rename_i hk
+  try dsimp only at hfin
+  obtain ⟨⟨o, ar1b, st1b⟩, hgb, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+  obtain ⟨lenb, -, -, allb⟩ := BeamcProofs.CertCheck.FinishBarrier.loop0_spec h0
+  obtain ⟨-, orderb⟩ := BeamcProofs.CertCheck.BarResHeld.loop0_order h0
+  cases o with
+  | none => have e := Result.ok_injective hfin; simp at e
+  | some cb =>
+    try dsimp only at hfin
+    obtain ⟨st2b, hst2b, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+    obtain ⟨cm, hcm, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+    obtain ⟨v, hv, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+    obtain ⟨⟨ar2b, st3b⟩, h2, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+    obtain ⟨v1, hv1, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
+    have e := Result.ok_injective hfin
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl, -⟩ := e
+    have srt1 := BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R0 hgb below.1
+    obtain ⟨-, -, -, -, est2b⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2b
+    have hs0 : BeamcProofs.CertCheck.BarResHeld.Sorted st2b.regs.val := by rw [est2b]; exact srt1
+    have hlen_pos : 0 < a.writes.val.length := (List.getElem?_eq_some_iff.mp ha0).1
+    have ha0_el : a.writes.val[0] = { loc := .Reg (UScalar.cast .U32 cret), val := ph } := by
+      have := List.getElem?_eq_getElem hlen_pos
+      rw [ha0] at this; exact Option.some.inj this.symm
+    obtain ⟨hw0b, hm0b, hval0b⟩ := orderb 0 hlen_pos (by rw [ha0_el]; exact hph_ne)
+    have hwsb_loc : wsb.val[0].loc = .Reg (UScalar.cast .U32 cret) := by
+      rw [(allb 0 hw0b hlen_pos).1, ha0_el]
+    have hwsb_val : wsb.val[0].val = flag := by
+      rw [hval0b]
+      simp only [List.take_zero, BeamcProofs.CertCheck.BarResHeld.valued, List.countP_nil]
+      rw [List.getElem?_eq_getElem (by simpa [BeamcProofs.Ssa.deref_val] using hm0b)] at hflag
+      simpa [BeamcProofs.Ssa.deref_val] using Option.some.inj hflag
+    have hne_flag : wsb.val[0].val ≠ ssa_sym.sym.NONE := by
+      rw [hwsb_val]; exact hflag_ne
+    have wok := BeamcProofs.CertCheck.FinishBarrierRun.barrier_writes_ok_spec hbw
+    simp only [BeamcProofs.Ssa.deref_val] at wok
+    have uniq_b : ∀ i (hi : i < wsb.val.length) c, wsb.val[i].loc = .Reg c →
+        ∀ j (hj : j < wsb.val.length), j < i → wsb.val[j].loc ≠ .Reg c := by
+      intro i hi c hc j hj hji
+      have hi' : i < a.writes.val.length := lenb ▸ hi
+      have hj' : j < a.writes.val.length := lenb ▸ hj
+      rw [(allb i hi hi').1] at hc
+      rw [(allb j hj hj').1]
+      exact (wok i hi').2.1 c hc j hj' hji
+    have held := BeamcProofs.CertCheck.BarResHeld.loop2_held
+      (st0 := { st2b with flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm })
+      hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
+    have hreg : BeamcProofs.CertCheck.Live.RegHolds st2 (UScalar.cast .U32 cret).val wsb.val[0].val.val := held
+    rw [hwsb_val] at hreg
+    simpa [Has, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] using hreg
+
 /-- `call_clobbers` writing `[]` followed by `xreg_results nr` writes only the first `nr` x registers. -/
 theorem xreg_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {p : mach_verify.segprod.Prod} {ar1 ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena}
