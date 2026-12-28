@@ -834,7 +834,7 @@ theorem terms_named {ar ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_ve
   have ev : vals = v := hv0.symm.trans (hlast v hv)
   have ⟨op, imm, hts⟩ := hts
   unfold certcheck_mach.path_check.barrier_terms at hts
-  obtain ⟨b, hpv, hts⟩ := (bind_eq_ok _ _ _).mp hts
+  obtain ⟨b, hpv, hts⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hts
   cases b with
   | true =>
     intro t ht

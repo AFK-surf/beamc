@@ -593,77 +593,6 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         have hbz : ps.bars.val[ps.next_bar.val]? = some { step, op, imm, args, results := resB2, epoch := st.epoch } := by
           rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbarS
         rw [hb1] at hbz; cases hbz
-        have hmg_link_hit : BeamcProofs.CertCheck.CutWalk.ValLinkV ar1 ar1 (excVn psT ps' npin vn) Es ∧
-            BeamcProofs.CertCheck.CutWalk.VnIn ar1 (excVn psT ps' npin vn) := by
-          obtain ⟨gl, gv⟩ := ValLinkV.grow n01 vin' link'
-          have hfl_in : ∀ {kf}, ar2.nodes.val[flagM.val]? = some (.Fresh kf) →
-              flagM.val < ar1.nodes.val.length →
-              ar1.nodes.val[flagM.val]? = some (.Fresh kf) := fun hkf hlt => by
-            sorry
-          refine ⟨fun i t v hi hv => ?_, fun i x hv => ?_⟩
-          · unfold excVn at hv
-            split at hv
-            · rename_i hc
-              simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hv
-              obtain ⟨w, hw, rfl, rfl⟩ := hv
-              obtain ⟨bar, hb, r, hr, rfl⟩ := hc.2.1
-              obtain rfl := Option.some.inj (hbar0.symm.trans hb)
-              right
-              refine ⟨rfl, ⟨_, rfl⟩, ?_⟩
-              rw [hbar0_eq'] at hr
-              obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
-              cases j with
-              | zero =>
-                right
-                have hrf : resB2.val[0]? = some (resB2.val[0]'hj) := List.getElem?_eq_getElem hj
-                have hf_eq : resB2.val[0]'hj = flagM := Option.some.inj (hrf.symm.trans (by rw [← hbar0_eq']; exact hMflag0))
-                rw [hf_eq]
-                obtain ⟨kf, hkf⟩ := hMflagF
-                have hkf' : ar2.nodes.val[flagM.val]? = some (.Fresh kf) := by
-                  simp only [BeamcProofs.RouteB.Checker.MachInv.wArena, List.getElem?_map, Option.map_eq_some_iff] at hkf
-                  obtain ⟨nd, hnd, he⟩ := hkf
-                  cases nd <;> simp [BeamcProofs.RouteB.Checker.MachInv.ofExtracted, BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf] at he
-                  subst he; exact hnd
-                exact ⟨kf, hfl_in hkf' hi⟩
-              | succ j0 =>
-                left
-                have hrj : (rr.val.drop 1)[j0]? = some (resB2.val[j0 + 1]'hj) := by
-                  rw [hrr, List.getElem?_drop, show 1 + j0 = j0 + 1 by omega]
-                  exact List.getElem?_eq_getElem hj
-                have hlt : j0 < dsM.val.length := by
-                  have : j0 < (rr.val.drop 1).length := (List.getElem?_eq_some_iff.mp hrj).1
-                  have := dlen
-                  simp only [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at this
-                  omega
-                refine ⟨dsM.val[j0]'hlt, hdst1 j0 _ _ (List.getElem?_eq_getElem hlt) hrj, fun x hx => ?_⟩
-                have hty := hMdsTy _ (List.getElem_mem hlt)
-                have hl := (S.envT.1 _ .Term x hty hx).1
-                rw [hl]; decide
-            · exact gl i t v hi hv
-          · unfold excVn at hv
-            split at hv
-            · rename_i hc
-              obtain ⟨bar, hb, r, hr, rfl⟩ := hc.2.1
-              obtain rfl := Option.some.inj (hbar0.symm.trans hb)
-              rw [hbar0_eq'] at hr
-              obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
-              cases j with
-              | zero =>
-                have hrf : resB2.val[0]? = some (resB2.val[0]'hj) := List.getElem?_eq_getElem hj
-                have hf_eq : resB2.val[0]'hj = flagM := Option.some.inj (hrf.symm.trans (by rw [← hbar0_eq']; exact hMflag0))
-                rw [hf_eq]
-                exact (List.getElem?_eq_some_iff.mp (by obtain ⟨kf, hkf⟩ := hMflagF; exact hkf)).1
-              | succ j0 =>
-                have hrj : (rr.val.drop 1)[j0]? = some (resB2.val[j0 + 1]'hj) := by
-                  rw [hrr, List.getElem?_drop, show 1 + j0 = j0 + 1 by omega]
-                  exact List.getElem?_eq_getElem hj
-                have hlt : j0 < dsM.val.length := by
-                  have : j0 < (rr.val.drop 1).length := (List.getElem?_eq_some_iff.mp hrj).1
-                  have := dlen
-                  simp only [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] at this
-                  omega
-                exact (List.getElem?_eq_some_iff.mp (hdst1 j0 _ _ (List.getElem?_eq_getElem hlt) hrj)).1
-            · exact gv i x hv
         simp only at hrr
         have hMflag0' : rr.val[0]? = some flagM := by
           rw [hrr]; rw [hbar0_eq'] at hMflag0; exact hMflag0
@@ -769,10 +698,39 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           have hdec1 : ps1.decided = ps.decided := by
             obtain ⟨nd', hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
             rw [hbinds.2]; dsimp only; rw [hsh]; exact hdec
+          have hmg_link_hit : BeamcProofs.CertCheck.CutWalk.ValLinkV ar1 ar1 (excVn psT ps' npin vn) Es ∧
+              BeamcProofs.CertCheck.CutWalk.VnIn ar1 (excVn psT ps' npin vn) := by
+            obtain ⟨gl, gv⟩ := ValLinkV.grow n01 vin' link'
+            refine ⟨fun i t v hi hv => ?_, fun i x hv => ?_⟩
+            · unfold excVn at hv
+              split at hv
+              · rename_i hc
+                simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hv
+                obtain ⟨w, -, rfl, rfl⟩ := hv
+                obtain ⟨bar, hb, r, hr, rfl⟩ := hc.2.1
+                obtain rfl := Option.some.inj (hbar0.symm.trans hb)
+                refine .inr ⟨rfl, ⟨_, rfl⟩, ?_⟩
+                rcases pendZ r.val hc.1 with ⟨j, hj⟩ | ⟨k', ⟨u, hu, rfl⟩, hEs, hvn_eq⟩
+                · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj, hnames.2.1 j.val⟩
+                · have hvnr := hc.2.2.1
+                  rw [hvnr] at hvn_eq
+                  have hpw0 : (pwOf X RR H ci pi ar0 w0).val u.val = none := by
+                    cases h : (pwOf X RR H ci pi ar0 w0).val u.val <;> simp [h] at hvn_eq ⊢
+                  exact .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hu, hEs.trans hpw0⟩
+              · exact gl i t v hi hv
+            · unfold excVn at hv
+              split at hv
+              · rename_i hc
+                obtain ⟨bar, hb, r, hr, rfl⟩ := hc.2.1
+                obtain rfl := Option.some.inj (hbar0.symm.trans hb)
+                rcases pendZ r.val hc.1 with ⟨j, hj⟩ | ⟨k', ⟨u, hu, rfl⟩, -, -⟩
+                · exact (List.getElem?_eq_some_iff.mp (BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj)).1
+                · exact (List.getElem?_eq_some_iff.mp (BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hu)).1
+              · exact gv i x hv
           refine .inl ⟨b', k.val + 1, ar1, { ps1 with step := st1' }, Es, by rw [hk1v] at syZ'; exact syZ',
             by rw [hbars, hq, hn]; simp,
             hmd.trans at1.md, by rw [hpc', at1.pc]; omega, envN, S.envT, S.literals, hnames,
-            by exact hmg_link_hit.1, pendZ', ?_,
+            hmg_link_hit, pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inl ⟨hkn, rfl⟩⟩, hsafe'⟩
           refine ⟨(at1.ok.2.2.2.1.«prefix» p01).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
           intro s0 lit pol ep hle hlt
@@ -852,7 +810,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               · exact his hs
             unfold certcheck_mach.path_check.instr_sym at hsym
             dsimp only at hsym
-            simp only [Std.bind_ok, ite_true] at hsym
+            simp only [Std.bind_ok] at hsym
             obtain ⟨b1, -, hsym⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hsym
             cases b1
             · simp only [Bool.false_eq_true, ↓reduceIte] at hsym; exact (hother hsym).elim
@@ -953,6 +911,35 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             rw [heq]
             exact (pendZ.of_push n01 hps_b.1 hps_b.2) y hy
           have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ sync
+          have hmg_link_miss : BeamcProofs.CertCheck.CutWalk.ValLinkV z'.1 z'.1 (excVn psT ps' npin vn) Es ∧
+              BeamcProofs.CertCheck.CutWalk.VnIn z'.1 (excVn psT ps' npin vn) := by
+            obtain ⟨gl, gv⟩ := ValLinkV.grow n01 vin' link'
+            refine ⟨fun i t v hi hv => ?_, fun i x hv => ?_⟩
+            · unfold excVn at hv
+              split at hv
+              · rename_i hc
+                simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hv
+                obtain ⟨w, -, rfl, rfl⟩ := hv
+                obtain ⟨bar, hb, r, hr, rfl⟩ := hc.2.1
+                obtain rfl := Option.some.inj (hbar0.symm.trans hb)
+                refine .inr ⟨rfl, ⟨_, rfl⟩, ?_⟩
+                rcases pendZ r.val hc.1 with ⟨j, hj⟩ | ⟨k', ⟨u, hu, rfl⟩, hEs, hvn_eq⟩
+                · exact .inr ⟨j, BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj, hnames.2.1 j.val⟩
+                · have hvnr := hc.2.2.1
+                  rw [hvnr] at hvn_eq
+                  have hpw0 : (pwOf X RR H ci pi ar0 w0).val u.val = none := by
+                    cases h : (pwOf X RR H ci pi ar0 w0).val u.val <;> simp [h] at hvn_eq ⊢
+                  exact .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hu, hEs.trans hpw0⟩
+              · exact gl i t v hi hv
+            · unfold excVn at hv
+              split at hv
+              · rename_i hc
+                obtain ⟨bar, hb, r, hr, rfl⟩ := hc.2.1
+                obtain rfl := Option.some.inj (hbar0.symm.trans hb)
+                rcases pendZ r.val hc.1 with ⟨j, hj⟩ | ⟨k', ⟨u, hu, rfl⟩, -, -⟩
+                · exact (List.getElem?_eq_some_iff.mp (BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj)).1
+                · exact (List.getElem?_eq_some_iff.mp (BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hu)).1
+              · exact gv i x hv
           refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, sync, by rw [hbars, hq, hn]; simp,
             hmd.trans at1.md, by rw [← htt, hpc', Nat.add_zero], by
               rw [hzp]
@@ -970,7 +957,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                 (fun w _ => ⟨rfl, by rw [hregs']⟩)
                 rfl
                 (by simp [hpar]),
-            S.envT, S.literals, hnames, by sorry, pendZ', ?_,
+            S.envT, S.literals, hnames, hmg_link_miss, pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inr (.inl ⟨_, tM, by rw [← hse, ← hke] at hMk; exact hMk, rfl, by rw [htt], (List.getElem?_eq_some_iff.mp htb).1⟩)⟩, hsafe'⟩
           have hdec1 : z'.2.1.decided = z.2.1.decided := by
             obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP
