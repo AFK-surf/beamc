@@ -715,6 +715,44 @@ private theorem pushNone_false_valued {p : mach_verify.segprod.Prod}
     (BeamcProofs.CertCheck.BifCmpEff.unless_adds h6)
   rw [valued_push_none h, valued_push_none h7, valued_adds a6]
 
+private theorem pushNone_false_prefix {p : mach_verify.segprod.Prod}
+    {ws ws' : alloc.vec.Vec opt_verify.seg.Write} {keep : Slice Std.U32}
+    (h : mach_verify.segprod.push_caller_saved_none p ws keep false = ok ws') :
+    ws.val <+: ws'.val := by
+  have push_pre : ∀ {a b : alloc.vec.Vec opt_verify.seg.Write} {w : opt_verify.seg.Write},
+      alloc.vec.Vec.push a w = ok b → a.val <+: b.val := fun hp =>
+    ⟨_, (BeamcProofs.CertCheck.SubstMemo.vec_push_ok hp).symm⟩
+  unfold mach_verify.segprod.push_caller_saved_none at h
+  obtain ⟨y, hy, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have a0 := BeamcProofs.CertCheck.BifCmpEff.pool_adds hy
+  obtain ⟨v, i, i1, i2, i3, i4, i5, ws1⟩ := y
+  simp only [BeamcProofs.CertCheck.SegprodTrace.uncurry_eq] at h
+  try dsimp only at h a0
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws2, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws3, h3, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws4, h4, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws5, h5, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws6, h6, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  simp only [Bool.false_eq_true, ite_false] at h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨ws7, h7, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have a6 := ((((a0.trans (BeamcProofs.CertCheck.BifCmpEff.unless_adds h2)).trans
+    (BeamcProofs.CertCheck.BifCmpEff.unless_adds h3)).trans
+    (BeamcProofs.CertCheck.BifCmpEff.f_adds h4)).trans
+    (BeamcProofs.CertCheck.BifCmpEff.unless_adds h5)).trans
+    (BeamcProofs.CertCheck.BifCmpEff.unless_adds h6)
+  obtain ⟨t, ht, -⟩ := a6
+  exact (show ws.val <+: ws6.val from ⟨t, ht.symm⟩).trans ((push_pre h7).trans (push_pre h))
+
 /-- `call_clobbers` writing `[cret]` followed by `xreg_results nr` writes `retReg` (result `0`) and the first `nr` x
 registers (results `1..nr`). -/
 theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -916,9 +954,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
         (by rw [e, ← BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
     have h1 : ws1.val = [{ loc := .Reg (UScalar.cast .U32 cret), val := ph }] := by
       simpa [Array.to_slice, Array.make] using BeamcProofs.CertCheck.BifCmpEff.rets_loop hws1
-    have h2 : ws1.val <+: ws2.val := by
-      obtain ⟨t, ht, -⟩ := BeamcProofs.CertCheck.BifCmpEff.unless_adds hws2
-      exact ⟨t, ht.symm⟩
+    have h2 : ws1.val <+: ws2.val := pushNone_false_prefix hws2
     have h3 : ws2.val <+: ws3.val := ⟨[w], (BeamcProofs.CertCheck.SubstMemo.vec_push_ok hws3).symm⟩
     have hpre : ws1.val <+: ws3.val := h2.trans h3
     refine ⟨ph, hph_ne, BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre (by rw [h1]; rfl)⟩
@@ -938,8 +974,8 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     have hiv : idx.val = step.val := by
       first
         | (cases hidx_ok; rfl)
-        | (simp only [lift, ok.injEq] at hidx_ok; rw [hidx_ok]; simp)
-        | (simp at hidx_ok; rw [hidx_ok]; simp)
+        | (simp only [lift, ok.injEq] at hidx_ok; rw [← hidx_ok]; simp)
+        | (have := Result.ok_injective hidx_ok; rw [← this]; simp)
     rw [estp, ← hiv]; exact List.getElem?_eq_getElem hil
   obtain rfl : a = stp' := Option.some.inj (hstp.symm.trans hidx_eq)
   try dsimp only at hfin
@@ -1007,7 +1043,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     have held := BeamcProofs.CertCheck.BarResHeld.loop2_held
       (st0 := { st2b with flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm })
       hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
-    have hreg : RegHolds st2 (UScalar.cast .U32 cret).val wsb.val[0].val.val := held
+    have hreg : BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 (UScalar.cast .U32 cret).val wsb.val[0].val.val := held
     rw [hwsb_val] at hreg
     simpa [Has, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)] using hreg
 
