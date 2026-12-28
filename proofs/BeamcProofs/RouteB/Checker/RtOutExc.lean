@@ -528,7 +528,7 @@ theorem map_args_eq {h : HeapView} {entry : List BeamcCore.Opt.ssa.ValId}
   have hv : vs[j]? = some vs[j] := by rw [List.getElem?_eq_getElem h1]
   have hw := hwords j us[j] vs[j] hu hv
   have hfr_src : FullRepr h (MachEv.ctxWord mabi σt (.xReg j)) vs[j] := by
-    obtain ⟨w, -, hraw, -, hrep⟩ := hw
+    obtain ⟨w, hraw, -, hrep⟩ := hw
     rw [← hraw (hnotRaw j us[j] hu)]
     exact hrep
   have hfr_mach : FullRepr h (MachEv.ctxWord mabi σt (.xReg j)) args[j] := by
@@ -1045,7 +1045,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have d := main ms lr
           rw [← hm] at d
           have hk_eq : nM = UScalar.cast .U32 kcnt := hkc.2
-          rw [show (movePc (R.T.st k.1) cl.pos.val).m = (R.T.st j).m from congrArg (·.m) hsj.symm, d, hk_eq]
+          rw [d, hk_eq]
           simp [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by have := hkc.1; scalar_tac)]
         rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, hrest⟩
         · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primGetException] at h
@@ -1246,11 +1246,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H0 ha0 BA0.kind BA0.col fr0
         exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
           (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 (hev.trans htr)
-            (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack pk1 (by trivial)) tgt)
+            (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) (by trivial)) tgt)
           fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 ent
       · -- `.failed e`: `PrimSite` via `raised_site`
-        refine .prim (raised_site hchk ⟨by rw [sem]; intro h; cases h, fun tr2 σt2 sat2 => ?_⟩)
+        refine .prim (raised_site hchk ⟨(by rw [sem]; intro h; cases h), fun tr2 σt2 sat2 => ?_⟩)
         have hholds2 := sat2
         unfold MachEv.RowSat at hholds2
         obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w2, hholds2, -⟩ := hholds2
@@ -1322,7 +1322,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have d := main ms lr
           rw [← hm] at d
           have hk_eq : nM = UScalar.cast .U32 kcnt := hkc.2
-          rw [show (movePc (R.T.st k.1) cl.pos.val).m = (R.T.st j).m from congrArg (·.m) hsj.symm, d, hk_eq]
+          rw [d, hk_eq]
           simp [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by have := hkc.1; scalar_tac)]
         rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
         · rw [isCode] at h; simp [MachEv.primGetException] at h
@@ -1554,7 +1554,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H0 ha0 BA0.kind BA0.col fr0
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
         (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 (hev.trans htr)
-          (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack pk1 (by trivial)) tgt)
+          (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) (by trivial)) tgt)
         fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
           (fun h => by rw [coll] at h; cases h) stack.2.1 ent
     rcases hmapM with ⟨rfl, rfl, hd1⟩ | ⟨rfl, rfl, hus2, hdlen⟩ | ⟨rfl, rfl, hd1⟩ | ⟨rfl, rfl, hd1⟩
