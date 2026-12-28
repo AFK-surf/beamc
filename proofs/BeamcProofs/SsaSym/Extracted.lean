@@ -2570,6 +2570,9 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
             have hj0 : j = 0 := by omega
             subst hj0; exact hvi_eq
           subst hd_eq
+          obtain ⟨didx', hdidx', h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          have hdidx'v : didx'.val = d.val := by
+            have := Result.ok_injective hdidx'; subst this; scalar_tac
           split at h
           · rename_i hltf
             obtain ⟨vt, hvt, heq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -2578,10 +2581,10 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
               have hcode : valTypeCode vt = valTypeCode .Bool := of_decide_eq_true (Result.ok_injective heq)
               cases vt <;> simp [valTypeCode] at hcode ⊢
             subst hvtb
-            have hsp := alloc.vec.Vec.index_usize_spec f1.val_types didx hltf
+            have hsp := alloc.vec.Vec.index_usize_spec f1.val_types didx' hltf
             obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp hsp
             have eq : z = .Bool := Result.ok_injective (hz.symm.trans hvt)
-            rw [← hdidxv, List.getElem?_eq_getElem (by simpa using hltf), hzv.symm, eq]
+            rw [← hdidx'v, List.getElem?_eq_getElem (by simpa using hltf), hzv.symm, eq]
           · exact absurd (Result.ok_injective h) (by decide)
         · simp only [hlen, ↓reduceIte] at h
           exact absurd (Result.ok_injective h) (by decide)
