@@ -254,6 +254,7 @@ theorem rows_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.
     (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
       beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
     (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ()))
+    (noTry : ∀ m ∈ beam.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.NoTry ins)
     {f : BeamcCore.Opt.ssa.SsaFunction} (member : f ∈ core.functions.val) :
     ∀ blk ∈ f.blocks.val,
       (∀ ins ∈ blk.instrs.val,
@@ -279,6 +280,7 @@ theorem rows_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.
     (made := fun _ _ => True)
     (LiftFuncRows.f0Function_of_ranges prepares
       (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).1 ins insMem))
+      noTry
       (fun m mem => (ranges m mem).1) few _)
     (fun info _ mc atInfo atModule atMc => by
       rw [infoFAt] at atInfo
@@ -287,53 +289,6 @@ theorem rows_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.
       obtain rfl := Option.some.inj atMc
       rw [fMod]
       exact callsDirect_of_narrow lifts prepares decoded narrow atModule mcFAt infoF.module.hBounds rfl rfl) run
-
-/-- **`DirectTailsLinked`** for every lift of decoded modules the narrow check accepts. -/
-theorem directTailsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
-    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
-    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
-    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
-      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
-    DirectTailsLinked core := by
-  intro f member b bMember c args term
-  have out := (rows_of_lift lifts prepares decoded narrow member b bMember).2
-  rw [term] at out
-  simp only [LiftF0Compact.F0TermOut] at out
-  exact directTailOk_of_direct lifts prepares decoded narrow out
-
-/-- **`DirectCallsLinked`** for every lift of decoded modules the narrow check accepts: a non-tail
-direct call names a callee `DirectTailOk` accepts, and every installed function returns one term
-(`BoxedFunctions.of_program`). -/
-theorem directCallsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
-    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
-    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
-    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
-      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
-    DirectCallsLinked core := by
-  intro f member b bMember dsts c args inside
-  have emit := (rows_of_lift lifts prepares decoded narrow member b bMember).1 _ inside
-  simp only [LiftF0Compact.F0Emit] at emit
-  refine ⟨directTailOk_of_direct lifts prepares decoded narrow emit.2, fun g pc callee => ?_⟩
-  rw [(LiftReachableFrames.BoxedFunctions.of_program lifts c g (linked_row callee)).2]
-  rfl
-
-/-- **`DirectTailsLinked`** for every real lifter output the narrow certified build accepts
-(`REFERENCE-F0`'s direct tail calls): each goes to the boxed export its import names, under the
-export's own id. -/
-theorem directTailsLinked_of_real {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
-    DirectTailsLinked core :=
-  directTailsLinked_of_lift real.lifts real.prepares real.decoded narrow
-
-/-- **`DirectCallsLinked`** for every real lifter output the narrow certified build accepts. -/
-theorem directCallsLinked_of_real {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
-    DirectCallsLinked core :=
-  directCallsLinked_of_lift real.lifts real.prepares real.decoded narrow
 
 /-- Handler-tolerant `rows_of_lift`: uses `LiftNarrowRows.lift_function_direct`, with no
 `admitted_not_push` / `admitted_not_handler` / `f0Function_of_ranges` premise. -/
@@ -385,7 +340,55 @@ private theorem rows_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
       exact ⟨l, at2.symm⟩)
     run
 
-/-- Handler-tolerant **`DirectTailsLinked`** (no `admitted_not_push` / `admitted_not_handler`). -/
+/-- **`DirectTailsLinked`** for every lift of decoded modules the narrow check accepts. -/
+theorem directTailsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
+      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
+    DirectTailsLinked core := by
+  intro f member b bMember c args term
+  have out := (rows_of_lift_narrow lifts prepares decoded narrow member b bMember).2
+  rw [term] at out
+  simp only [LiftNarrowCall.DirectTerm] at out
+  exact directTailOk_of_direct lifts prepares decoded narrow out
+
+/-- **`DirectCallsLinked`** for every lift of decoded modules the narrow check accepts: a non-tail
+direct call names a callee `DirectTailOk` accepts, and every installed function returns one term
+(`BoxedFunctions.of_program`). -/
+theorem directCallsLinked_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
+      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
+    DirectCallsLinked core := by
+  intro f member b bMember dsts c args inside
+  have emit := (rows_of_lift_narrow lifts prepares decoded narrow member b bMember).1 _ inside
+  simp only [LiftNarrowCall.DirectRow] at emit
+  refine ⟨directTailOk_of_direct lifts prepares decoded narrow emit.2, fun g pc callee => ?_⟩
+  rw [(LiftReachableFrames.BoxedFunctions.of_program lifts c g (linked_row callee)).2]
+  rfl
+
+/-- **`DirectTailsLinked`** for every real lifter output the narrow certified build accepts
+(`REFERENCE-F0`'s direct tail calls): each goes to the boxed export its import names, under the
+export's own id. -/
+theorem directTailsLinked_of_real {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
+    DirectTailsLinked core :=
+  directTailsLinked_of_lift real.lifts real.prepares real.decoded narrow
+
+/-- **`DirectCallsLinked`** for every real lifter output the narrow certified build accepts. -/
+theorem directCallsLinked_of_real {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
+    DirectCallsLinked core :=
+  directCallsLinked_of_lift real.lifts real.prepares real.decoded narrow
+
+/-- Handler-tolerant `directTailsLinked_of_lift_narrow` (kept as alias for callers of
+`directTailsLinked_of_lift` after `#2508`). -/
 theorem directTailsLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
@@ -400,7 +403,7 @@ theorem directTailsLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram
   simp only [LiftNarrowCall.DirectTerm] at out
   exact directTailOk_of_direct lifts prepares decoded narrow out
 
-/-- Handler-tolerant **`DirectCallsLinked`** (no `admitted_not_push` / `admitted_not_handler`). -/
+/-- Handler-tolerant `directCallsLinked_of_lift_narrow`. -/
 theorem directCallsLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
@@ -410,6 +413,28 @@ theorem directCallsLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram
     (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ())) :
     DirectCallsLinked core := by
   intro f member b bMember dsts c args inside
+  have emit := (rows_of_lift_narrow lifts prepares decoded narrow member b bMember).1 _ inside
+  simp only [LiftNarrowCall.DirectRow] at emit
+  refine ⟨directTailOk_of_direct lifts prepares decoded narrow emit.2, fun g pc callee => ?_⟩
+  rw [(LiftReachableFrames.BoxedFunctions.of_program lifts c g (linked_row callee)).2]
+  rfl
+
+/-- Handler-tolerant `DirectCallOk` for caught direct calls (`CallDirect _ _ _ (some _)`). -/
+theorem directCallsExcLinked_of_lift_narrow {beam : BeamcCore.Lift.beam.BeamProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {mode : Std.U64} (lifts : BeamcCore.Lift.ssa.program.lift_program_mode beam mode = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
+      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow beam core true = ok (.Ok ()))
+    {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable}
+    {f : BeamcCore.Opt.ssa.SsaFunction} (member : f ∈ core.functions.val)
+    {b : BeamcCore.Opt.ssa.SsaBlock} (bMember : b ∈ f.blocks.val)
+    {dsts : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {c : BeamcCore.Opt.ssa.FuncId}
+    {args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {e : BeamcCore.Opt.ssa.BlockId}
+    (inside : BeamcCore.Opt.ssa.SsaInstr.CallDirect dsts c args (some e) ∈ b.instrs.val) :
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.DirectCallOk
+      (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core funIndex) f c args.val := by
   have emit := (rows_of_lift_narrow lifts prepares decoded narrow member b bMember).1 _ inside
   simp only [LiftNarrowCall.DirectRow] at emit
   refine ⟨directTailOk_of_direct lifts prepares decoded narrow emit.2, fun g pc callee => ?_⟩

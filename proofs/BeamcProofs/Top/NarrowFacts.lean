@@ -249,14 +249,16 @@ theorem prepared_mod_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPla
 
 variable {core : BeamcCore.Opt.ssa.SsaProgram}
 
-/-- **`F0Functions real`** from the narrow check. -/
+/-- **`F0Functions real`** from the narrow check on `NoTry` modules. -/
 theorem f0Functions_of_narrow (real : RealLift core)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
+    (noTry : ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.NoTry ins) :
     ∀ (fid : Nat) info m, real.plan.ctx.funcs.val[fid]? = some info →
       real.beam.modules.val[info.module.val]? = some m → BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Function m info := by
   obtain ⟨modules, _, few, ranges⟩ := check_narrow_ok narrow
   exact BeamcProofs.Sim.BeamToSsa.LiftFuncRows.f0Function_of_ranges real.prepares
     (fun m mem ins insMem => narrow_instr_true ((modules m mem).1 ins insMem))
+    noTry
     (fun m mem => (ranges m mem).1) few
 
 /-- **`ConstTyped core`** from the narrow check. -/
@@ -269,21 +271,25 @@ theorem constTyped_of_narrow {prog : beam.BeamProgram}
   have r := kept_const_term (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem)
   rwa [Narrow.deref_val'] at r
 
-/-- **`PrimRows core`** (NIFSTART-EMIT and comparison rows) from the narrow check: every primitive row
-a lifted function keeps is the `-nifs` stub's query (`nif_query_row`), a comparison or a type,
-arity, tagged-tuple or map-key test with no exception edge (`cmp_row_ok`), or a map row (`MapOp`). -/
-theorem primRows_of_narrow {prog : beam.BeamProgram}
+/-- **`PrimRowsNarrow core`** from the narrow check: every primitive row a lifted function keeps is
+the `-nifs` stub's query (`nif_query_row`), a comparison or test with no exception edge (`cmp_row_ok`),
+a map row (`MapOp`), `GetException` (3 `Term` destinations, 0 args, no exception edge), or `ReRaise`
+(0 destinations, 2 args). -/
+theorem primRowsNarrow_of_narrow {prog : beam.BeamProgram}
     (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
       BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
         BeamcProofs.Opt.Extracted.CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨
           ((∃ k, op = .Cmp k) ∧ exc = none) ∨
           BeamcProofs.Opt.Extracted.CoreToFullSsa.TestRow f (.Prim d op args exc) ∨
-          BeamcProofs.Opt.Extracted.CoreToFullSsa.MapOp op exc := by
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.MapOp op exc ∨
+          (exc = none ∧ op = .GetException ∧ args.val = [] ∧ d.val.length = 3) ∨
+          (op = .ReRaise ∧ d.val = [] ∧ args.val.length = 2) := by
   intro f fMem b bMem d op args exc mem
   rcases kept_prim (((check_narrow_ok narrow).2.1 f fMem b bMem).1 _ mem) with
     cmp | ⟨test, rfl, dst, dstsEq, typed⟩ | ⟨rfl, rfl, three, dst, dstsEq, typed⟩ |
-    ⟨rfl | rfl | ⟨_, _, _, rfl⟩, rfl⟩ | ⟨rfl, _, rfl⟩
+    ⟨rfl | rfl | ⟨_, _, _, rfl⟩, rfl⟩ | ⟨rfl, _, rfl⟩ |
+    ⟨rfl, rfl, hargs, hd, _⟩ | hr
   · exact .inr (.inl cmp)
   · rw [Narrow.deref_val'] at typed
     exact .inr (.inr (.inl ⟨by rcases test with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩ | rfl <;> trivial,
@@ -294,7 +300,35 @@ theorem primRows_of_narrow {prog : beam.BeamProgram}
     · match h : args.val, three with
       | [x, y, z], _ => exact ⟨x, y, z, rfl⟩
     · simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.boolRep, dstsEq, typed]
-  all_goals exact .inr (.inr (.inr trivial))
+  · exact .inr (.inr (.inr (.inl trivial)))
+  · exact .inr (.inr (.inr (.inl trivial)))
+  · exact .inr (.inr (.inr (.inl trivial)))
+  · exact .inr (.inr (.inr (.inl trivial)))
+  · exact .inr (.inr (.inr (.inr (.inl ⟨rfl, rfl, List.eq_nil_of_length_eq_zero hargs, hd⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr hr))))
+
+/-- **`PrimRows core`** (NIFSTART-EMIT and comparison rows) from the narrow check when no
+`GetException` / `ReRaise` row is present. -/
+theorem primRows_of_narrow {prog : beam.BeamProgram}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ()))
+    (noExc : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
+      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
+        op ≠ .GetException ∧ op ≠ .ReRaise) :
+    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d op args exc,
+      BeamcCore.Opt.ssa.SsaInstr.Prim d op args exc ∈ b.instrs.val →
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.NifStartQuery f (.Prim d op args exc) ∨
+          ((∃ k, op = .Cmp k) ∧ exc = none) ∨
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.TestRow f (.Prim d op args exc) ∨
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.MapOp op exc := by
+  intro f fMem b bMem d op args exc mem
+  rcases primRowsNarrow_of_narrow narrow f fMem b bMem d op args exc mem with
+    q | cmp | test | mp | ⟨_, hge, _, _⟩ | ⟨hrr, _, _⟩
+  · exact .inl q
+  · exact .inr (.inl cmp)
+  · exact .inr (.inr (.inl test))
+  · exact .inr (.inr (.inr mp))
+  · exact absurd hge (noExc f fMem b bMem d op args exc mem).1
+  · exact absurd hrr (noExc f fMem b bMem d op args exc mem).2
 
 /-- **`CmpTyped core`** from the narrow check (`cmp_row_ok`): every comparison row with no
 exception edge writes one `Bool` value. -/

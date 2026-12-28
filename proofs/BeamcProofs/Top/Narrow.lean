@@ -703,7 +703,7 @@ private theorem ite_true {p : Prop} [Decidable p] {a b : Result Bool} (h : (if p
 private theorem data_opcode_total (op : U16) : ∃ b, ssa.program.data_opcode op = ok b := by
   unfold ssa.program.data_opcode
   rw [bif_opcode_eq, bind_ok]
-  iterate 31 refine ite_total ⟨_, rfl⟩ ?_
+  iterate 36 refine ite_total ⟨_, rfl⟩ ?_
   exact ⟨_, rfl⟩
 
 /-- `data_opcode` holds of the opcodes of `LiftAdmit.wideOps`. -/
@@ -714,7 +714,8 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
     simp only [wideOpcodes, List.mem_cons, List.not_mem_nil, or_false]
     omega
   have values : op.val = 7 ∨ op.val = 8 ∨ op.val = 20 ∨ op.val = 169 ∨ (39 ≤ op.val ∧ op.val ≤ 53) ∨ (55 ≤ op.val ∧ op.val ≤ 60) ∨ op.val = 64 ∨ op.val = 65 ∨ op.val = 66 ∨
-      op.val = 69 ∨ op.val = 72 ∨ op.val = 73 ∨ op.val = 74 ∨ op.val = 77 ∨ op.val = 112 ∨ op.val = 113 ∨ op.val = 114 ∨ op.val = 129 ∨
+      op.val = 69 ∨ op.val = 72 ∨ op.val = 73 ∨ op.val = 74 ∨ op.val = 77 ∨ op.val = 104 ∨ op.val = 105 ∨ op.val = 106 ∨ op.val = 107 ∨ op.val = 108 ∨
+      op.val = 112 ∨ op.val = 113 ∨ op.val = 114 ∨ op.val = 129 ∨
       op.val = 136 ∨ op.val = 154 ∨ op.val = 155 ∨ op.val = 156 ∨ op.val = 157 ∨ op.val = 158 ∨ op.val = 159 ∨ op.val = 162 ∨ op.val = 163 ∨ op.val = 164 ∨ op.val = 171 ∨ op.val = 180 ∨ op.val = 181 := by
     unfold ssa.program.data_opcode at h
     rw [bif_opcode_eq, bind_ok] at h
@@ -731,7 +732,7 @@ theorem data_opcode_true {op : U16} (h : ssa.program.data_opcode op = ok true) :
         clear h
         simp only [decide_eq_true_eq] at e
         scalar_tac
-    iterate 25
+    iterate 30
       rcases ite_true h with ⟨c, _⟩ | ⟨_, h⟩
       · subst c
         decide
@@ -2043,9 +2044,73 @@ theorem kept_bool_row {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : allo
     obtain rfl : b1 = true := by cases b1 <;> simp_all
     exact cmp_row_true run
 
+/-- `three_term_vals`: all three destinations are in bounds and typed `Term`. -/
+theorem three_term_vals_true {vt : Slice ssa.ValType} {d : Slice ssa.ValId}
+    (len : d.val.length = 3) (h : ssa.program.three_term_vals vt d = ok true) :
+    ∀ v ∈ d.val, vt.val[v.val]? = some .Term := by
+  obtain ⟨v0, v1, v2, hval⟩ : ∃ a b c, d.val = [a, b, c] := by
+    match hd : d.val with
+    | [a, b, c] => exact ⟨a, b, c, rfl⟩
+    | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp [hd] at len
+  unfold ssa.program.three_term_vals at h
+  have g0 : Slice.index_usize d 0#usize = ok v0 := by rw [sidx_eq (by simp [hval])]; simp [hval]
+  have g1 : Slice.index_usize d 1#usize = ok v1 := by rw [sidx_eq (by simp [hval])]; simp [hval]
+  have g2 : Slice.index_usize d 2#usize = ok v2 := by rw [sidx_eq (by simp [hval])]; simp [hval]
+  rw [g0, bind_ok] at h
+  rw [show (lift (UScalar.cast .Usize v0) : Result Usize) = ok (UScalar.cast .Usize v0) from rfl, bind_ok] at h
+  rw [g1, bind_ok] at h
+  rw [show (lift (UScalar.cast .Usize v1) : Result Usize) = ok (UScalar.cast .Usize v1) from rfl, bind_ok] at h
+  rw [g2, bind_ok] at h
+  rw [show (lift (UScalar.cast .Usize v2) : Result Usize) = ok (UScalar.cast .Usize v2) from rfl, bind_ok] at h
+  dsimp only at h
+  split at h
+  · split at h
+    · split at h
+      · obtain ⟨vt0, hvt0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨b0, hb0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have t0 : vt0 = .Term ∧ b0 = true := by
+          cases vt0 <;> simp at hb0
+          · subst hb0; exact ⟨rfl, rfl⟩
+          all_goals (subst hb0; simp at h)
+        rcases t0 with ⟨rfl, rfl⟩
+        simp only [↓reduceIte] at h
+        obtain ⟨vt1, hvt1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have t1 : vt1 = .Term ∧ b1 = true := by
+          cases vt1 <;> simp at hb1
+          · subst hb1; exact ⟨rfl, rfl⟩
+          all_goals (subst hb1; simp at h)
+        rcases t1 with ⟨rfl, rfl⟩
+        simp only [↓reduceIte] at h
+        obtain ⟨vt2, hvt2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        have t2 : vt2 = .Term := by cases vt2 <;> simp at h; rfl
+        subst t2
+        have h0 := slice_get hvt0
+        have h1 := slice_get hvt1
+        have h2 := slice_get hvt2
+        have eq0 : (UScalar.cast .Usize v0).val = v0.val := by
+          have hb := (List.getElem?_eq_some_iff.mp h0).1
+          rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by have := vt.property; scalar_tac)
+        have eq1 : (UScalar.cast .Usize v1).val = v1.val := by
+          have hb := (List.getElem?_eq_some_iff.mp h1).1
+          rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by have := vt.property; scalar_tac)
+        have eq2 : (UScalar.cast .Usize v2).val = v2.val := by
+          have hb := (List.getElem?_eq_some_iff.mp h2).1
+          rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by have := vt.property; scalar_tac)
+        rw [eq0] at h0; rw [eq1] at h1; rw [eq2] at h2
+        intro v mem
+        rw [hval] at mem
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+        rcases mem with rfl | rfl | rfl <;> assumption
+      · cases Result.ok_injective h
+    · cases Result.ok_injective h
+  · cases Result.ok_injective h
+
 /-- A kept primitive row is a comparison with no exception edge, a test into one `Bool` with no
 exception edge (`refused_instr`'s `Cmp` and test arm, `cmp_row_ok`), the `-nifs` stub's query
-(`nif_query_row`), or a map row: `put_map_*` with no exception edge, `get_map_elements` with one. -/
+(`nif_query_row`), a map or record row (`put_map_*` / `update_record` with no exception edge,
+`get_map_elements` with one), `GetException` (3 `Term` destinations, 0 args, no exception edge),
+or `ReRaise` (0 destinations, 2 args). -/
 theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.vec.Vec ssa.ValId}
     {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId} {exc : Option ssa.BlockId}
     (h : Kept core vt (.Prim d op args exc)) :
@@ -2053,12 +2118,14 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
       (IsTest op ∧ exc = none ∧ ∃ dst, d.val = [dst] ∧ vt.val[dst.val]? = some .Bool) ∨
       (exc = none ∧ op = .NifStart ∧ args.val.length = 3 ∧ ∃ dst, d.val = [dst] ∧ vt.val[dst.val]? = some .Bool) ∨
       ((op = .MapPutAssoc ∨ op = .MapPutExact ∨ ∃ s idx ip, op = .UpdateRecord s idx ip) ∧ exc = none) ∨
-        (op = .MapGetElements ∧ ∃ e, exc = some e) := by
+      (op = .MapGetElements ∧ ∃ e, exc = some e) ∨
+      (exc = none ∧ op = .GetException ∧ args.val.length = 0 ∧ d.val.length = 3 ∧
+        ∀ v ∈ d.val, vt.val[v.val]? = some .Term) ∨
+      (op = .ReRaise ∧ d.val = [] ∧ args.val.length = 2) := by
   by_cases cmp : ∃ k, op = .Cmp k
   · exact .inl ⟨cmp, (kept_bool_row (.inl cmp) h).1⟩
   by_cases test : IsTest op
   · exact .inr (.inl ⟨test, kept_bool_row (.inr test) h⟩)
-  refine .inr (.inr ?_)
   cases op
   case Cmp k => exact absurd ⟨k, rfl⟩ cmp
   case TypeTest t => exact absurd (.inl ⟨t, rfl⟩) test
@@ -2066,42 +2133,95 @@ theorem kept_prim {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : alloc.ve
   case IsTaggedTuple n a => exact absurd (.inr (.inr (.inl ⟨n, a, rfl⟩))) test
   case HasMapFields => exact absurd (.inr (.inr (.inr rfl))) test
   case MapPutAssoc =>
-    refine .inr (.inl ⟨.inl rfl, ?_⟩)
+    refine .inr (.inr (.inr (.inl ⟨.inl rfl, ?_⟩)))
     cases exc with
     | none => rfl
     | some e =>
       unfold Kept ssa.program.refused_instr at h
       simp [Std.core.option.Option.is_some] at h
   case MapPutExact =>
-    refine .inr (.inl ⟨.inr (.inl rfl), ?_⟩)
+    refine .inr (.inr (.inr (.inl ⟨.inr (.inl rfl), ?_⟩)))
     cases exc with
     | none => rfl
     | some e =>
       unfold Kept ssa.program.refused_instr at h
       simp [Std.core.option.Option.is_some] at h
   case UpdateRecord s idx ip =>
-    refine .inr (.inl ⟨.inr (.inr ⟨s, idx, ip, rfl⟩), ?_⟩)
+    refine .inr (.inr (.inr (.inl ⟨.inr (.inr ⟨s, idx, ip, rfl⟩), ?_⟩)))
     cases exc with
     | none => rfl
     | some e =>
       unfold Kept ssa.program.refused_instr at h
       simp [Std.core.option.Option.is_some] at h
   case MapGetElements =>
-    refine .inr (.inr ⟨rfl, ?_⟩)
+    refine .inr (.inr (.inr (.inr (.inl ⟨rfl, ?_⟩))))
     cases exc with
     | some e => exact ⟨e, rfl⟩
     | none =>
       unfold Kept ssa.program.refused_instr at h
       simp [Std.core.option.Option.is_none] at h
+  case GetException =>
+    simp only [Kept, ssa.program.refused_instr] at h
+    cases exc with
+    | some _ =>
+      rw [if_neg (by simp [Std.core.option.Option.is_none])] at h
+      cases Result.ok_injective h
+    | none =>
+      rw [if_pos (show Std.core.option.Option.is_none (none : Option ssa.BlockId) = true from rfl)] at h
+      obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b1 with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        cases Result.ok_injective h
+      | true =>
+        simp only [↓reduceIte] at h
+        split at h
+        · rename_i d3
+          have aLen : args.val.length = 0 := by
+            simp only [alloc.vec.Vec.is_empty, Result.ok.injEq, decide_eq_true_eq] at hb1
+            exact hb1
+          have dLen : d.val.length = 3 := by
+            have := vec_len_eq d3
+            simpa using this
+          obtain ⟨q, qRun, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          have qTrue : q = true := by
+            have hnb : (¬ q) = false := by simpa using Result.ok_injective h
+            cases q <;> simp at hnb ⊢
+          subst qTrue
+          exact .inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, rfl, aLen, dLen, fun v hv =>
+            three_term_vals_true (d := alloc.vec.Vec.deref d) (by simpa [alloc.vec.Vec.deref] using dLen) qRun v
+              (by simpa [alloc.vec.Vec.deref] using hv)⟩)))))
+        · cases Result.ok_injective h
+  case ReRaise =>
+    simp only [Kept, ssa.program.refused_instr] at h
+    obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hb1True : b1 = true := by
+      have hnb : (¬ b1) = false := by simpa using Result.ok_injective h
+      cases b1 <;> simp at hnb ⊢
+    subst hb1True
+    cases b with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hb1
+      cases Result.ok_injective hb1
+    | true =>
+      simp only [↓reduceIte] at hb1
+      have dNil : d.val = [] := by
+        simp only [alloc.vec.Vec.is_empty, Result.ok.injEq, decide_eq_true_eq] at hb
+        exact List.eq_nil_of_length_eq_zero hb
+      have aLen : args.val.length = 2 := by
+        have hEq : alloc.vec.Vec.len args = 2#usize := by simpa using Result.ok_injective hb1
+        have := vec_len_eq hEq
+        simpa using this
+      exact .inr (.inr (.inr (.inr (.inr (.inr ⟨rfl, dNil, aLen⟩)))))
   all_goals
-    left
     unfold Kept ssa.program.refused_instr at h
     obtain ⟨q, qRun, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     have qTrue : q = true := by
       have := Result.ok_injective h
       simpa using this
     subst qTrue
-    exact query_row_true qRun
+    exact .inr (.inr (.inl (query_row_true qRun)))
 
 /-- A kept comparison with no exception edge writes one `Bool` value (`cmp_row_ok`). -/
 theorem kept_cmp_bool {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {dsts : alloc.vec.Vec ssa.ValId}

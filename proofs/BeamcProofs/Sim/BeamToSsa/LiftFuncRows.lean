@@ -294,6 +294,7 @@ module by the `u32` cast of its index). -/
 theorem f0Function_of_ranges {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
     (prepared : ssa.program.lift_prepare prog = ok (.Ok plan))
     (allowed : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, LiftAdmit.Certified ins)
+    (noTry : ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.NoTry ins)
     (ranges : ∀ m ∈ prog.modules.val, FunctionRanges m)
     (few : prog.modules.val.length ≤ 2 ^ 32 - 1) :
     ∀ (fid : Nat) info m, plan.ctx.funcs.val[fid]? = some info →
@@ -320,6 +321,7 @@ theorem f0Function_of_ranges {prog : beam.BeamProgram} {plan : ssa.program.LiftP
   try simp only [← startIs, ← infoIs, ← endIs] at inside
   exact {
     code := allowed m' mem
+    noTry := noTry m' mem
     noLabel := by
       intro p after upto
       unfold LiftF0Split.opAt

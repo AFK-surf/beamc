@@ -1417,6 +1417,11 @@ fn data_opcode(op: u16) -> bool {
             || op == 73
             || op == 74
             || op == 77
+            || op == 104
+            || op == 105
+            || op == 106
+            || op == 107
+            || op == 108
             || op == 112
             || op == 113
             || op == 114
@@ -1825,10 +1830,28 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
             fail,
             ..
         } => fail.is_none(),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::GetException,
+            args,
+            fail,
+        } => {
+            if fail.is_none() && args.is_empty() && dsts.len() == 3 {
+                !three_term_vals(val_types, dsts)
+            } else {
+                true
+            }
+        }
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::ReRaise,
+            args,
+            ..
+        } => !(dsts.is_empty() && args.len() == 2),
         // Any other primitive row (`Prim`): only the `-nifs` stub's query row (`nif_query_row`),
         // which no admitted opcode produces until `nif_start` (179) is admitted (NIFSTART-ADMIT).
-        // With the arms above, every kept `Prim` row is a query, comparison, test or map row
-        // (`LiftHopF0Reference.refFunctionNif_of_rows` reads this).
+        // With the arms above, every kept `Prim` row is a query, comparison, test, map,
+        // `GetException`, or `ReRaise` row (`LiftHopF0Reference.refFunctionNif_of_rows` reads this).
         SsaInstr::Prim {
             dsts,
             op,
@@ -1844,6 +1867,20 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
 /// code chunk (`beam::reader`) is not checked there.
 fn float_bits_finite(bits: u64) -> bool {
     (bits >> 52) & 0x7FF != 0x7FF
+}
+
+/// All three destinations of `GetException` are in bounds and typed `Term`.
+fn three_term_vals(val_types: &[ValType], dsts: &[ValId]) -> bool {
+    let d0 = dsts[0].0 as usize;
+    let d1 = dsts[1].0 as usize;
+    let d2 = dsts[2].0 as usize;
+    if d0 < val_types.len() && d1 < val_types.len() && d2 < val_types.len() {
+        matches!(val_types[d0], ValType::Term)
+            && matches!(val_types[d1], ValType::Term)
+            && matches!(val_types[d2], ValType::Term)
+    } else {
+        false
+    }
 }
 
 /// The `-nifs` stub's query row (`lift.rs` `lift_nif_start`): `loaded = NifStart [M, F, A]` with no
@@ -2526,41 +2563,22 @@ fn module_literals_keys_narrow(m: &BeamModule) -> bool {
     ok
 }
 
-/// `line` / `executable_line` / `debug_line`: the instructions the lifter treats as no-ops between a
-/// `label` and what it labels (as the `func_info` scan above does).
-fn source_marker(op: u16) -> bool {
-    op == OP_LINE || op == OP_EXECUTABLE_LINE || op == OP_DEBUG_LINE
-}
-
-/// The first instruction of `code` after index `i`, skipping source markers, is `try_case`: a
-/// `label` at `i` opens a try landing (the only source of `GetException`).
+/// The instruction of `code` immediately after index `i` is `try_case`: a `label` at `i` opens a
+/// try landing (the only source of `GetException`). No `OP_LINE` / source marker is allowed in
+/// between, because `OP_LINE` emits `SsaInstr::Line`, which `CoreToFullSsa.isRuntimeCheck`,
+/// `lower_rt::is_runtime_check`, and `certcheck_mach::after_reduction_header` do not skip.
 fn opens_try_landing(code: &[crate::beam::BeamInstr], i: usize) -> bool {
-    let mut j = i + 1;
-    while j < code.len() && source_marker(code[j].opcode) {
-        j += 1;
-    }
-    j < code.len() && code[j].opcode == OP_TRY_CASE
+    i + 1 < code.len() && code[i + 1].opcode == OP_TRY_CASE
 }
 
-/// A `try_case` at `j` opens a landing: the first instruction before it, skipping source markers,
-/// is a `label` (`TRY-CASE-AT-LANDING`), so `GetException` is reached only through that label.
+/// A `try_case` at `j` opens a landing: the instruction immediately before it is a `label`
+/// (`TRY-CASE-AT-LANDING`), so `GetException` is reached directly after that label with no
+/// intervening `SsaInstr::Line` or other instruction.
 fn try_case_at_landing(code: &[crate::beam::BeamInstr], j: usize) -> bool {
     if code[j].opcode != OP_TRY_CASE {
         return true;
     }
-    let mut k = j;
-    let mut found = false;
-    let mut scanning = true;
-    while scanning && k > 0 {
-        k -= 1;
-        if code[k].opcode == OP_LABEL {
-            found = true;
-            scanning = false;
-        } else if !source_marker(code[k].opcode) {
-            scanning = false;
-        }
-    }
-    found
+    j > 0 && code[j - 1].opcode == OP_LABEL
 }
 
 /// `landing[l]` for every label number `l` of `m` that opens a try landing; the table covers every
@@ -3736,11 +3754,17 @@ mod register_window_tests {
         let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
         let landing_code = alloc::vec![
             ins(OP_LABEL, alloc::vec![BeamArg::Unsigned(2)]),
-            ins(OP_DEBUG_LINE, alloc::vec![]),
             ins(OP_TRY_CASE, alloc::vec![BeamArg::YReg(0)]),
         ];
         assert!(opens_try_landing(&landing_code, 0));
-        assert!(try_case_at_landing(&landing_code, 2));
+        assert!(try_case_at_landing(&landing_code, 1));
+        let marked = alloc::vec![
+            ins(OP_LABEL, alloc::vec![BeamArg::Unsigned(2)]),
+            ins(OP_LINE, alloc::vec![]),
+            ins(OP_TRY_CASE, alloc::vec![BeamArg::YReg(0)]),
+        ];
+        assert!(!opens_try_landing(&marked, 0));
+        assert!(!try_case_at_landing(&marked, 2));
         let buried = alloc::vec![
             ins(OP_LABEL, alloc::vec![BeamArg::Unsigned(2)]),
             ins(OP_MOVE, alloc::vec![BeamArg::XReg(0), BeamArg::XReg(1)]),

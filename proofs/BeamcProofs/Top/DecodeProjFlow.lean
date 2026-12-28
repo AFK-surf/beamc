@@ -669,6 +669,53 @@ theorem opInfo_181 : beam.opcodes.op_info 181#u32 = ok (some
   · apply UScalar.eq_of_val_eq; simp
   · unfold beam.opcodes.OPCODES; rfl
 
+/-! ### `try` (104), `try_end` (105), `try_case` (106), `try_case_end` (107), `raise` (108) -/
+
+set_option maxRecDepth 4096 in
+theorem opInfo_104 : beam.opcodes.op_info 104#u32 = ok (some
+    { «name» := toStr "try", arity := 2#u8, spec := toStr "YL", obsolete := false }) := by
+  apply lookupOp _ 104#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_105 : beam.opcodes.op_info 105#u32 = ok (some
+    { «name» := toStr "try_end", arity := 1#u8, spec := toStr "Y", obsolete := false }) := by
+  apply lookupOp _ 105#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_106 : beam.opcodes.op_info 106#u32 = ok (some
+    { «name» := toStr "try_case", arity := 1#u8, spec := toStr "Y", obsolete := false }) := by
+  apply lookupOp _ 106#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_107 : beam.opcodes.op_info 107#u32 = ok (some
+    { «name» := toStr "try_case_end", arity := 1#u8, spec := toStr "S", obsolete := false }) := by
+  apply lookupOp _ 107#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_108 : beam.opcodes.op_info 108#u32 = ok (some
+    { «name» := toStr "raise", arity := 2#u8, spec := toStr "SS", obsolete := false }) := by
+  apply lookupOp _ 108#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
 private theorem spec_AUSDl : (toStr "AUSDl").val = [65#u8, 85#u8, 83#u8, 68#u8, 108#u8] := by
   first | rfl | decide +kernel
 
@@ -794,6 +841,122 @@ theorem proj_updateRecord : ProjOk ⟨181, updateRecordShape⟩ := by
         (funext fun p => by cases p.1 <;> first | rfl | (dsimp only; split_ifs <;> rfl))) hm'
     rw [hidxs] at hnone
     cases hnone
+theorem spec_YL : (toStr "YL").val = [89#u8, 76#u8] := by
+  decide +kernel
+
+theorem spec_Y : (toStr "Y").val = [89#u8] := by
+  decide +kernel
+
+theorem spec_SS : (toStr "SS").val = [83#u8, 83#u8] := by
+  decide +kernel
+
+private theorem label_required_try : beam.validate.label_required 104#u16 = ok true := by
+  unfold beam.validate.label_required
+  simp only [beam.opcodes.OP_CALL, beam.opcodes.OP_CALL_LAST, beam.opcodes.OP_CALL_ONLY,
+    beam.opcodes.OP_JUMP, beam.opcodes.OP_LOOP_REC_END, beam.opcodes.OP_WAIT,
+    beam.opcodes.OP_WAIT_TIMEOUT, beam.opcodes.OP_CATCH, beam.opcodes.OP_TRY]
+  iterate 8 rw [if_neg (by decide)]
+  exact if_pos (by decide)
+
+private theorem kind_label_try {m : BeamModule} {a : BeamArg}
+    (h : beam.validate.operand_kind_ok m 104#u16 76#u8 a = ok true) : ∃ l : U32, a = .Label l ∧ l.val ≠ 0 := by
+  obtain ⟨l, rfl⟩ := kind_label h
+  refine ⟨l, rfl, fun zero => ?_⟩
+  have hl : l = 0#u32 := UScalar.eq_of_val_eq (by simp [zero])
+  subst hl
+  change (if (0#u32 != 0#u32) = true then ok true else do
+      let b ← beam.validate.label_required 104#u16
+      ok (¬ b)) = ok true at h
+  rw [show (0#u32 != 0#u32) = false from by decide, label_required_try] at h
+  simp at h
+
+private theorem kind_y {m : BeamModule} {op : U16} {a : BeamArg}
+    (h : beam.validate.operand_kind_ok m op 89#u8 a = ok true) :
+    (∃ r, a = .YReg r) ∨ ∃ r t, a = .TypedReg r true t := by
+  unfold beam.validate.operand_kind_ok at h
+  cases a
+  case YReg r => exact .inl ⟨r, rfl⟩
+  case TypedReg r isY t =>
+    cases isY
+    · have hf : false = true := Result.ok_injective h; cases hf
+    · exact .inr ⟨r, t, rfl⟩
+  all_goals exfalso; have hf : false = true := Result.ok_injective h; cases hf
+
+private theorem reg_of_kind_y {link : Linkage} {m d : BeamModule} {bytes : Slice U8}
+    {lits : List (Option FullVal)} {ctx : Context} {ins : BeamInstr} {a : BeamArg}
+    (o : Operands ctx d ins) (mem : a ∈ ins.args.val)
+    (hy : (∃ r, a = .YReg r) ∨ ∃ r t, a = .TypedReg r true t) :
+    ∃ slot, register a = some slot := by
+  have src : IsSource a := by rcases hy with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> trivial
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (o.source a mem src)
+  rcases hy with ⟨r, rfl⟩ | ⟨r, t, rfl⟩ <;>
+    simp [Context.src, source, register, immediate] at hv <;> exact ⟨1024 + r.val, by simp [register, hv.1]⟩
+
+/-- `try` 104 `Y L`. -/
+theorem proj_try : ProjOk ⟨104, anyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 104 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 104#u32) (by rw [op]; rfl) opInfo_104
+  obtain ⟨y, lArg, args⟩ := Loader.len2 (by simpa using len)
+  have hy := kind_y (Loader.kindAt spec_YL kinds 0 (by simp) _ rfl y (by simp [args]))
+  have hl := Loader.kindAt spec_YL kinds 1 (by simp) _ rfl lArg (by simp [args])
+  rw [show ins.opcode = 104#u16 from UScalar.eq_of_val_eq op] at hl
+  obtain ⟨l, rfl, nz⟩ := kind_label_try hl
+  obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (o.label l (by simp [args]) nz)
+  obtain ⟨slot, hslot⟩ := reg_of_kind_y (link := link) (m := m) (bytes := bytes) (lits := lits) o (by simp [args]) hy
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, hslot, ht])
+
+/-- `try_end` 105 `Y`. -/
+theorem proj_tryEnd : ProjOk ⟨105, anyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 105 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 105#u32) (by rw [op]; rfl) opInfo_105
+  obtain ⟨y, args⟩ := Loader.len1 (by simpa using len)
+  have hy := kind_y (Loader.kindAt spec_Y kinds 0 (by simp) _ rfl y (by simp [args]))
+  obtain ⟨slot, hslot⟩ := reg_of_kind_y (link := link) (m := m) (bytes := bytes) (lits := lits) o (by simp [args]) hy
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, hslot])
+
+/-- `try_case` 106 `Y`. -/
+theorem proj_tryCase : ProjOk ⟨106, anyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 106 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 106#u32) (by rw [op]; rfl) opInfo_106
+  obtain ⟨y, args⟩ := Loader.len1 (by simpa using len)
+  have hy := kind_y (Loader.kindAt spec_Y kinds 0 (by simp) _ rfl y (by simp [args]))
+  obtain ⟨slot, hslot⟩ := reg_of_kind_y (link := link) (m := m) (bytes := bytes) (lits := lits) o (by simp [args]) hy
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, hslot])
+
+/-- `try_case_end` 107 `S`. -/
+theorem proj_tryCaseEnd : ProjOk ⟨107, anyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 107 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 107#u32) (by rw [op]; rfl) opInfo_107
+  obtain ⟨a, args⟩ := Loader.len1 (by simpa using len)
+  have sa := kind_source (Loader.kindAt spec_S kinds 0 (by simp) _ rfl a (by simp [args]))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source a (by simp [args]) sa)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, hx])
+
+/-- `raise` 108 `S S`. -/
+theorem proj_raise : ProjOk ⟨108, anyShape⟩ := by
+  intro link m d bytes hd hm atomsIn _ lits litsTotal ctx hctx i ins insAt op _ pc _
+  have o := operands_of_decoded hd hm atomsIn litsTotal hctx (List.mem_of_getElem? insAt)
+  replace op : ins.opcode.val = 108 := op
+  obtain ⟨len, kinds⟩ := o.entry (X := 108#u32) (by rw [op]; rfl) opInfo_108
+  obtain ⟨a, b, args⟩ := Loader.len2 (by simpa using len)
+  have sa := kind_source (Loader.kindAt spec_SS kinds 0 (by simp) _ rfl a (by simp [args]))
+  have sb := kind_source (Loader.kindAt spec_SS kinds 1 (by simp) _ rfl b (by simp [args]))
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (o.source a (by simp [args]) sa)
+  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (o.source b (by simp [args]) sb)
+  exact Loader.lowerSource_of_lowerInstruction
+    (by simp [lowerInstruction, op, args, lowerSingle, hx, hy])
 
 /-! ### The certified build -/
 
@@ -804,7 +967,7 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, ProjOk ⟨n, wideShape n⟩ := by
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
   · exact proj_typeTest (by simp [typeTestOpcodes])
@@ -857,6 +1020,11 @@ theorem projects_wide : ∀ n ∈ wideOpcodes, ProjOk ⟨n, wideShape n⟩ := by
   · exact proj_getMap
   · exact proj_updateRecord
   · exact proj_send
+  · exact proj_try
+  · exact proj_tryEnd
+  · exact proj_tryCase
+  · exact proj_tryCaseEnd
+  · exact proj_raise
 
 /-- Every instruction the certified build accepts has a proved projection. -/
 theorem projects_certified {ins : BeamInstr} (h : Certified ins) : Projects ins := by
