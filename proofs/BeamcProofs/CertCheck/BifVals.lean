@@ -1120,12 +1120,12 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             obtain ⟨c, paired⟩ := walk_count h1 nb c0
               ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
             obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
-            have hnp_eq : psz.next_pair.val = psT.bars.val.length := paired.1.symm.trans (curZ.trans hn)
+            obtain ⟨r1, -, -, r4⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+            have hnp_eq : psz.next_pair.val = psT.bars.val.length := (r4 paired).1.symm.trans (curZ.trans hn)
             rw [hnp_eq] at hpz
             have ess : ss = psz.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
             subst ess
             obtain ⟨arm, harm, hfr⟩ := h2.harm
-            obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
             have hr1 : psz.step.val = x'.2.1.step.val + k.val := by
               have : (0#usize : Std.Usize).val = 0 := rfl
               simpa [this] using r1
@@ -1289,12 +1289,12 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           obtain ⟨c, paired⟩ := walk_count h1 nb c0
             ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
           obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
-          have hnp_eq : psz.next_pair.val = psT.bars.val.length := paired.1.symm.trans (curZ.trans hn)
+          obtain ⟨r1, -, -, r4⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+          have hnp_eq : psz.next_pair.val = psT.bars.val.length := (r4 paired).1.symm.trans (curZ.trans hn)
           rw [hnp_eq] at hpz
           have ess : ss = psz.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
           subst ess
           obtain ⟨arm, harm, hfr⟩ := h2.harm
-          obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
           have hr1 : psz.step.val = x'.2.1.step.val + k.val := by
             have : (0#usize : Std.Usize).val = 0 := rfl
             simpa [this] using r1
@@ -1504,20 +1504,20 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             obtain ⟨c, paired⟩ := walk_count h1 nb c0
               ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
             obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
-            have hnp_eq : z.2.1.next_pair.val = psT.bars.val.length := paired.1.symm.trans (curZ.trans hn)
+            obtain ⟨r1, r2, -, r4⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+            have hnp_eq : z.2.1.next_pair.val = psT.bars.val.length := (r4 paired).1.symm.trans (curZ.trans hn)
             rw [hnp_eq] at hpz
             have ess : ss = z.2.1.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
             subst ess
             obtain ⟨arm, harm, hfr⟩ := h2.harm
-            obtain ⟨r1, r2, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
             have hr1 : z.2.1.step.val = x'.2.1.step.val + z.2.2.2.1.val := by
               have : (0#usize : Std.Usize).val = 0 := rfl
               simpa [this] using r1
             have runs : fr ≠ BeamcCore.Opt.ssa_sym.sym.NONE → z.2.2.2.1.val ≤ fr.val := fun hne =>
-              Nat.le_of_not_lt fun hlt => r2 h2.left fr.val (Nat.zero_le _) hlt ⟨hne, rfl⟩
+              Nat.le_of_not_lt fun hlt => r2 h2.left fr.val (Nat.zero_le _) hlt ⟨by simpa [BeamcCore.Opt.ssa_sym.sym.NONE] using hne, rfl⟩
             obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
             obtain ⟨b'', k'', l'', e, eb, ek⟩ := src_row_at_row c hiw (by rw [hbw]; exact h2.hsb) harm hfr
-              hr1 (List.getElem?_eq_some_iff.mp hins).1 runs hsr
+              hr1 (List.getElem?_eq_some_iff.mp hins).1 (fun hne => runs (by simpa [BeamcCore.Opt.ssa_sym.sym.NONE] using hne)) hsr
             simp only [Option.some.injEq, Prod.mk.injEq] at e
             obtain ⟨rfl, rfl, -⟩ := e
             exact ⟨eb.trans hbw, ek⟩)⟩⟩
