@@ -381,12 +381,13 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
   rw [hb0] at hbz
   cases hbz
   simp only at hr
-  obtain ⟨hq1, hq2, lg, -, -⟩ : ps1.next_pair.val = z.2.1.next_pair.val + 1 ∧
-      ps1.next_bar.val = z.2.1.next_bar.val + 1 ∧ Log ps1 = Log z.2.1 ∧ True ∧ True := by
+  obtain ⟨hq1, hq2, lg, hheld, -⟩ : ps1.next_pair.val = z.2.1.next_pair.val + 1 ∧
+      ps1.next_bar.val = z.2.1.next_bar.val + 1 ∧ Log ps1 = Log z.2.1 ∧
+      BeamcProofs.SsaSym.Ext.Held ps1 = BeamcProofs.SsaSym.Ext.Held z.2.1 ∧ True := by
     rcases src_term_pair hst hsb (fun e h => by cases h) with h | ⟨a, b, c, -⟩
     · have := congrArg UScalar.val (kept_pair h)
       omega
-    · exact ⟨a, b, congrArg (·.1.1) c, trivial, trivial⟩
+    · exact ⟨a, b, congrArg (·.1.1) c, c, trivial⟩
   -- the walk ends here
   obtain ⟨_, _, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalk, hbad, hall⟩ := src_walk_of_accepted hA
   obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
@@ -440,11 +441,9 @@ theorem srcLeft_of_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci : St
         exact ⟨bar, hps.2 bar hb, hop, himm, hr'⟩
       · intro u hu
         have h1 := h0.2 u hu
-        have hlg : Log ps1 = Log z.2.1 := lg
-        have heq : ps1.env = z.2.1.env ∧ ps1.readable = z.2.1.readable := by
-          simp only [Log, Prod.mk.injEq] at hlg
-          exact ⟨hlg.2.2.2.2.1, hlg.2.2.2.2.2.1⟩
-        simpa [BeamcProofs.SsaSym.Ext.envOf, heq.1, heq.2] using h1),
+        have heq_e : ps1.env = z.2.1.env := congrArg (·.2.1) hheld
+        have heq_r : ps1.readable = z.2.1.readable := congrArg (·.2.2.1) hheld
+        simpa [BeamcProofs.SsaSym.Ext.envOf, heq_e, heq_r] using h1),
     pend.of_push n01 hps.1 hps.2, ?_, safe, hnames,
     by rw [h2.hbu]; exact hpcσ, fun _ _ _ _ _ hw => ?_⟩
   · exact ⟨by rw [h2.hbu, ← hk]; exact syZ, hbif, fun _ => hne⟩
