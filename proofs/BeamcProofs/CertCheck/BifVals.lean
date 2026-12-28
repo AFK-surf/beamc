@@ -1120,17 +1120,18 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             obtain ⟨c, paired⟩ := walk_count h1 nb c0
               ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
             obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
-            have hnp_eq : psz.next_pair.val = psT.bars.val.length := by
-              obtain ⟨r1, -, -, r4⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
-              rw [← r1, ← curZ, ← hn]; exact paired.1.symm
+            have hnp_eq : psz.next_pair.val = psT.bars.val.length := curZ.trans hn
             rw [hnp_eq] at hpz
             have ess : ss = psz.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
             subst ess
             obtain ⟨arm, harm, hfr⟩ := h2.harm
             obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+            have hr1 : psz.step.val = x'.2.1.step.val + k.val := by
+              have : (0#usize : Std.Usize).val = 0 := rfl
+              simpa [this] using r1
             obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
             obtain ⟨b'', k'', l'', e, eb, ek⟩ := src_row_at_row c hiw (by rw [hbw]; exact h2.hsb) harm hfr
-              (by omega) (List.getElem?_eq_some_iff.mp hins).1 runs hsr
+              hr1 (List.getElem?_eq_some_iff.mp hins).1 runs hsr
             simp only [Option.some.injEq, Prod.mk.injEq] at e
             obtain ⟨rfl, rfl, -⟩ := e
             exact ⟨eb.trans hbw, ek⟩)⟩⟩
@@ -1288,17 +1289,18 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           obtain ⟨c, paired⟩ := walk_count h1 nb c0
             ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
           obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
-          have hnp_eq : psz.next_pair.val = psT.bars.val.length := by
-            obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
-            rw [← r1, ← curZ, ← hn]; exact paired.1.symm
+          have hnp_eq : psz.next_pair.val = psT.bars.val.length := curZ.trans hn
           rw [hnp_eq] at hpz
           have ess : ss = psz.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
           subst ess
           obtain ⟨arm, harm, hfr⟩ := h2.harm
           obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+          have hr1 : psz.step.val = x'.2.1.step.val + k.val := by
+            have : (0#usize : Std.Usize).val = 0 := rfl
+            simpa [this] using r1
           obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
           obtain ⟨b'', k'', l'', e, eb, ek⟩ := src_row_at_row c hiw (by rw [hbw]; exact h2.hsb) harm hfr
-            (by omega) (List.getElem?_eq_some_iff.mp hins).1 runs hsr
+            hr1 (List.getElem?_eq_some_iff.mp hins).1 runs hsr
           simp only [Option.some.injEq, Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -⟩ := e
           exact ⟨eb.trans hbw, ek⟩)⟩⟩
@@ -1488,7 +1490,37 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
               have := congrArg List.length hd0
               simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
             have hlen1 := src_row_mapGet_taken_len_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb
-            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]; simp)⟩⟩
+            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]; simp),
+          (fun px ss b0 k0 hpx' hpair hsr => by
+            have epx : px = X.cert.paths.val[pi.val] := Option.some.inj (hpx'.symm.trans (List.getElem?_eq_getElem hpx))
+            subst epx
+            have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
+              intro he; have := h2.blk; rw [he] at this; simp at this
+            obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
+            have rest := rtg_to_last h1 chE last
+            obtain ⟨s0, p0, q0⟩ := srcStart_zero hs
+            have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
+              rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
+            obtain ⟨c, paired⟩ := walk_count h1 nb c0
+              ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
+            obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
+            have hnp_eq : z.2.1.next_pair.val = psT.bars.val.length := curZ.trans hn
+            rw [hnp_eq] at hpz
+            have ess : ss = z.2.1.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
+            subst ess
+            obtain ⟨arm, harm, hfr⟩ := h2.harm
+            obtain ⟨r1, r2, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+            have hr1 : z.2.1.step.val = x'.2.1.step.val + z.2.2.2.1.val := by
+              have : (0#usize : Std.Usize).val = 0 := rfl
+              simpa [this] using r1
+            have runs : fr0 ≠ BeamcCore.Opt.ssa_sym.sym.NONE → z.2.2.2.1.val ≤ fr0.val := fun hne =>
+              Nat.le_of_not_lt fun hlt => r2 h2.left fr0.val (Nat.zero_le _) hlt ⟨hne, rfl⟩
+            obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
+            obtain ⟨b'', k'', l'', e, eb, ek⟩ := src_row_at_row c hiw (by rw [hbw]; exact h2.hsb) harm hfr
+              hr1 (List.getElem?_eq_some_iff.mp hins).1 runs hsr
+            simp only [Option.some.injEq, Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl, -⟩ := e
+            exact ⟨eb.trans hbw, ek⟩)⟩⟩
     have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
