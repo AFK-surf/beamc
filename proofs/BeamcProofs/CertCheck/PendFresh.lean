@@ -944,7 +944,7 @@ theorem fresh_grows {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {id : U32}
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨-, rfl⟩ := e
-    exact ⟨⟨[BeamcCore.Opt.ssa_sym.sym.Node.Fresh i1], by rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hpush]⟩, id⟩
+    exact ⟨⟨[BeamcCore.Opt.ssa_sym.sym.Node.Fresh i1], by rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hpush]⟩, _root_.id⟩
 
 theorem reg_get_noKid {x : Nat} {kf : U32} {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st1 : certcheck_mach.MState} {r id : U32}
@@ -1250,8 +1250,12 @@ theorem rebuild_mach_noKid {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.
         · exact intern_ne_fresh hint ho' hfr (by intro k' hk'; cases hk')
     | Opaque o1 a b =>
       obtain ⟨o2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      have ha : a.val ≠ x := kid_ne a (by simp [decodeLeaf]) (by simp [ofExtracted, kidsW])
-      have hb : b.val ≠ x := kid_ne b (by simp [decodeLeaf]) (by simp [ofExtracted, kidsW])
+      obtain ⟨-, ks_ab⟩ := BeamcProofs.CertCheck.LiveRebuild.opaque_leaf o1 a b
+      have hw_ab := BeamcProofs.CertCheck.PathValBridge.w_of hn'
+      have ha : a.val ≠ x := nk top.val _ hw_ab a (by
+        simp only [ofExtractedLeaf, decodeLeaf] at *; split_ifs <;> simp [ofExtracted, kidsW])
+      have hb : b.val ≠ x := nk top.val _ hw_ab b (by
+        simp only [ofExtractedLeaf, decodeLeaf] at *; split_ifs <;> simp [ofExtracted, kidsW])
       try dsimp only at h
       split at h
       · split at h
@@ -1294,7 +1298,17 @@ theorem rebuild_mach_noKid {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.
             obtain ⟨-, ks⟩ := BeamcProofs.CertCheck.LiveRebuild.opaque_leaf o1 i i1
             rcases ks ch hch with rfl | rfl <;> assumption)
         · exact intern_ne_fresh hint ho' hfr (by intro k' hk'; cases hk')
-    | Load _ _ => exact triv h
+    | Load a e =>
+      obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e' := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e'
+      obtain ⟨rfl, rfl, rfl⟩ := e'
+      have ha : a.val ≠ x := kid_ne a (by simp [decodeLeaf]) (by simp [ofExtracted, kidsW])
+      have hi_ne : i.val ≠ x := memo_m_ne hgood hi hnn hoa ha
+      refine ⟨BeamcProofs.CertCheck.AddSound.intern_grows hint, fun ho' => ⟨?_, nst, ?_⟩⟩
+      · exact intern_noKid hint nk (by intro c hc; simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW] at hc; subst hc; exact hi_ne)
+      · exact intern_ne_fresh hint ho' hfr (by intro k' hk'; cases hk')
 
 theorem children_ne_of_noKid {x : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {top : U32} {n : BeamcCore.Opt.ssa_sym.sym.Node} {kids : Array U32 3#usize}
@@ -1304,12 +1318,12 @@ theorem children_ne_of_noKid {x : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     ∀ c ∈ kids.val, c = ssa_sym.sym.NONE ∨ c.val ≠ x := by
   have hw := BeamcProofs.CertCheck.PathValBridge.w_of hn
   have hmem : ∀ c ∈ kids.val, c = ssa_sym.sym.NONE ∨ c ∈ kidsW (ofExtractedLeaf n) := by
-    cases n <;> simp only [certcheck_mach.children, ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW] at hk ⊢
+    cases n <;> simp only [certcheck_mach.children] at hk
     all_goals
-      try split_ifs at hk
       try (have e := Result.ok_injective hk; subst e)
-      try (simp only [Array.make, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at * ; intro c hc; rcases hc with rfl | rfl | rfl <;> simp_all)
-      try (split_ifs <;> simp_all [ofExtracted, kidsW])
+      try (intro c hc; simp only [Array.make, List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at hc;
+           rcases hc with rfl | rfl | rfl <;> (try exact .inl rfl) <;>
+           (right; simp only [ofExtractedLeaf, decodeLeaf]; try split_ifs <;> simp [ofExtracted, kidsW]))
   intro c hc
   rcases hmem c hc with rfl | hm
   · exact .inl rfl
@@ -1357,10 +1371,18 @@ theorem kids_loop_ne {x : Nat} {memo : alloc.vec.Vec (U32 × U32)} {kids : Array
           obtain ⟨rfl, -, -⟩ := e'
           have hc_ne : c.val ≠ x := (hkne c hc_mem).resolve_left (by simp_all)
           intro u hu
-          rw [BeamcProofs.Ssa.push_ok _ _ _ hs3] at hu
-          rcases List.mem_append.mp hu with hu | hu
-          · exact inv u hu
-          · simp at hu; subst hu; exact hc_ne
+          split at hs3
+          · obtain ⟨⟨_, bk⟩, hbk, hs3⟩ := (bind_eq_ok _ _ _).mp hs3
+            have e'' := Result.ok_injective hs3
+            subst e''
+            rw [(BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hbk).2 c] at hu
+            rcases BeamcProofs.CertCheck.SubstMemo.mem_set_or hu with hu' | rfl
+            · exact inv u hu'
+            · exact hc_ne
+          · rw [BeamcProofs.Ssa.push_ok _ _ _ hs3] at hu
+            rcases List.mem_append.mp hu with hu' | hu'
+            · exact inv u hu'
+            · simp at hu'; subst hu'; exact hc_ne
         · have e' := Result.ok_injective hbr
           simp only [Prod.mk.injEq] at e'
           obtain ⟨rfl, -, -⟩ := e'
@@ -1385,7 +1407,7 @@ theorem kids_loop_ne {x : Nat} {memo : alloc.vec.Vec (U32 × U32)} {kids : Array
       exact inv
 
 /-- `subst` preserves `NoKid x` and `¬ StateNodeF st x`, and returns `r.val ≠ x` (when `ar'.overflow = false`). -/
-theorem subst_noKid (R : BeamcProofs.CertCheck.SubstState.Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+theorem subst_noKid (R : Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st' : certcheck_mach.MState} {n r : U32}
     (hfr : ar.nodes.val[x]? = some (.Fresh kf))
     (hnn : x ≠ ssa_sym.sym.NONE.val)
@@ -1400,7 +1422,7 @@ theorem subst_noKid (R : BeamcProofs.CertCheck.SubstState.Reads) {x : Nat} {kf :
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
-    exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ => ⟨nk, nst, fun heq => hnn (by rw [← heq, hne])⟩⟩
+    exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ => ⟨nk, nst, fun heq => hnn heq.symm⟩⟩
   · obtain ⟨stack0, hs0, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar1, st1, memo, bad⟩, hloop, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
@@ -1465,7 +1487,7 @@ theorem subst_noKid (R : BeamcProofs.CertCheck.SubstState.Reads) {x : Nat} {kf :
                   have hreb_res : Grows a0 a' ∧ (a'.overflow = false → NoKid x a' ∧ ¬ StateNodeF s' x ∧ r'.val ≠ x) := by
                     by_cases ho0 : a0.overflow = false
                     · exact rebuild_mach_noKid (prefix_getElem? hg.1 hfr) hnn ho0 (htop_ne ho0)
-                        (hok ho0).1 (hok ho0).2 hm hreb
+                        (hok ho0).1 (hok ho0).2 (fun p hp hp1 _ => hm p hp hp1 ho0) (by simpa using hreb)
                     · have ho0t : a0.overflow = true := by cases h1 : a0.overflow <;> simp_all
                       have gr := (BeamcProofs.CertCheck.Rebuild.rebuild_sound R
                         (BeamcProofs.CertCheck.MemLeaf.memLeafOK R) a0 s0 _ top r' a' s' hreb).1.1
@@ -1549,10 +1571,10 @@ theorem subst_noKid (R : BeamcProofs.CertCheck.SubstState.Reads) {x : Nat} {kf :
       refine ⟨hg, fun ho => ⟨(hok ho).1, (hok ho).2, ?_⟩⟩
       by_cases hne : i = ssa_sym.sym.NONE
       · exact fun heq => hnn (by rw [← heq, hne])
-      · exact hm (n, i) (BeamcProofs.CertCheck.SubstMemo.memo_get_mem hi hne) hn_ne ho
+      · exact hm (n, i) (BeamcProofs.CertCheck.SubstMemo.memo_get_mem (by simpa using hi) hne) hn_ne ho
 
 /-- `subst_flags` preserves `NoKid x` and `¬ StateNodeF st x`, and returns `v.val ≠ x` (when `ar'.overflow = false`). -/
-theorem subst_flags_noKid (R : BeamcProofs.CertCheck.SubstState.Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+theorem subst_flags_noKid (R : Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st' : certcheck_mach.MState} {n v : U32}
     (hfr : ar.nodes.val[x]? = some (.Fresh kf))
     (hnn : x ≠ ssa_sym.sym.NONE.val)
@@ -1606,10 +1628,12 @@ theorem subst_flags_noKid (R : BeamcProofs.CertCheck.SubstState.Reads) {x : Nat}
       have g2 : Grows ar1 ar2 := (BeamcProofs.CertCheck.SubstState.substS R h2).1.1.1
       have ho2t : ar2.overflow = true := g2.2 ho1t
       have g12 : Grows ar ar2 := ⟨g1.1.trans g2.1, fun e => g2.2 (g1.2 e)⟩
+      replace hb : (if u = ssa_sym.sym.NONE then _ else if w = ssa_sym.sym.NONE then _ else _) = _ := hb
       split at hb
       · have e := Result.ok_injective hb; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl, rfl⟩ := e
         exact ⟨g12, fun hf => by rw [ho2t] at hf; cases hf⟩
-      · split at hb
+      · replace hb : (if w = ssa_sym.sym.NONE then _ else _) = _ := hb
+        split at hb
         · have e := Result.ok_injective hb; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl, rfl⟩ := e
           exact ⟨g12, fun hf => by rw [ho2t] at hf; cases hf⟩
         · obtain ⟨⟨i, ar3⟩, hint, hb⟩ := (bind_eq_ok _ _ _).mp hb
