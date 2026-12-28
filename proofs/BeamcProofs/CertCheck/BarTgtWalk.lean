@@ -346,6 +346,8 @@ private theorem listN_eq_of_toList {α : Type} :
     ∀ {n1 n2 : Nat} {a : Data.ListN.ListN α n1} {b : Data.ListN.ListN α n2},
       a.toList = b.toList → ∃ h : n1 = n2, h ▸ a = b
   | 0, 0, .nil, .nil, _ => ⟨rfl, rfl⟩
+  | 0, _ + 1, .nil, .cons _ _, h => by simp [Data.ListN.ListN.toList] at h
+  | _ + 1, 0, .cons _ _, .nil, h => by simp [Data.ListN.ListN.toList] at h
   | _ + 1, _ + 1, .cons x xs, .cons y ys, h => by
     simp only [Data.ListN.ListN.toList, List.cons.injEq] at h
     obtain ⟨rfl, ht⟩ := h
@@ -377,7 +379,7 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
     finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
     have hval : terms'.slice.list.toList = terms.slice.list.toList := by
-      simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using hteq
+      simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.val] using hteq
     cases terms; cases terms'
     rename_i s1 s2
     cases s1; cases s2
