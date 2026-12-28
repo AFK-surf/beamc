@@ -712,12 +712,14 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
               have dom := BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses msg
                 (by simp [BeamcProofs.SsaSym.Ext.symOperands,
                   BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
-              have hne_none : v.val ≠ BeamcProofs.SsaSym.NONE := fun h => ne (UScalar.eq_of_val_eq h)
+              have hne_none : v.val ≠ BeamcProofs.SsaSym.NONE := fun h => ne (UScalar.eq_of_val_eq (by
+                change v.val = BeamcProofs.SsaSym.NONE; exact h))
               obtain ⟨-, -, hden⟩ := BeamcProofs.SsaSym.Ext.src_val_regis hv nov1 (by omega)
-                (at1.env.mono pc3 ⟨henv, hread⟩) dom hne_none S.raw
+                (BeamcProofs.SsaSym.Ext.envDenote_keep (BeamcProofs.SsaSym.Ext.envDenote_prefix at1.env pc3)
+                  henv.symm hread.symm) dom hne_none S.raw
               rw [hvi] at hden
-              exact BeamcProofs.CertCheck.CutWalk.deadRaw_not_denote hd (by
-                rw [hden.1 (by have := hx dst dest msg reds rfl; exact this)]; exact hregs)
+              obtain ⟨y, hy⟩ := hden.some (hx dst dest msg reds rfl)
+              exact BeamcProofs.CertCheck.CutWalk.deadRaw_not_denote hd hy
             · rw [List.getElem?_set_ne (Ne.symm heq)] at hget
               have : (BeamcProofs.SsaSym.Ext.envOf { psp with next_dec := nd })[u.val]? =
                   (BeamcProofs.SsaSym.Ext.envOf ps)[u.val]? := by
@@ -728,7 +730,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
             change ps1.readable.val[u.val]? = some true at hr
             rw [hps] at hr
             exact h1.2 (hread ▸ hr)
-        | @results _ hbd e dst1 =>
+        | @results ns hbd e dst1 =>
           have hfold : ∀ (l : List (BeamcCore.Opt.ssa.ValId × Std.U32)) (en : List Nat) (w y : Nat),
               (l.foldl (fun en p => en.set p.1.val p.2.val) en)[w]? = some y →
               en[w]? = some y ∨ ∃ p ∈ l, p.1.val = w ∧ p.2.val = y := by
@@ -785,7 +787,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                 obtain rfl : d = d0 := by
                   rw [hd0] at hd_ver
                   cases j with
-                  | zero => exact Option.some.inj hd_ver
+                  | zero => exact (Option.some.inj hd_ver).symm
                   | succ j => simp at hd_ver
                 obtain ⟨v', hregs, -⟩ := retI.val d hd0
                 obtain ⟨k', ⟨v2, hv2, rfl⟩, hEs, -⟩ := (pend r.val l3).resolve_left fun ⟨j', hj'⟩ => by
