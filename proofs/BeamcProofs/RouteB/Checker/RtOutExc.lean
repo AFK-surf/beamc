@@ -501,8 +501,8 @@ theorem evalMapPrim_trace_nil {runtime : Runtime World} {s : MachEv.State World}
     unfold mapGetMany at hh
     split at hh
     · split at hh <;> first | (simp only [PrimOutcome.failed.injEq] at hh; exact hh.2.2.symm) | cases hh
-    · cases hh
-    · cases hh
+    · first | (simp only [PrimOutcome.failed.injEq] at hh; exact hh.2.2.symm) | cases hh
+    · first | (simp only [PrimOutcome.failed.injEq] at hh; exact hh.2.2.symm) | cases hh
   unfold MachEv.evalMapPrim at h
   rcases hop with rfl | rfl | rfl | rfl
   · exact hget false _ args h
@@ -1077,10 +1077,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hbad : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .stuck := by
           rw [hstepM, hwrites_eq]
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
-          cases epM <;> first
-            | simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
-                FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr]
-            | (split <;> simp [FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr])
+          cases epM <;> (split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
+            FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr])
         exact absurd hbad (hsafe1 0 [] σ1 (.nil σ1))
     -- for code 12/13 (MapPutAssoc/MapPutExact), both sides share a clean proof
     have put_case : (codeM = 12#u32 ∧ popM = .MapPutAssoc ∧ dsM.val.length = 1) ∨
@@ -1213,7 +1211,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
                   FullSsa.ExtPrim.eval, heval_s, FullSsa.bindResults, BeamcProofs.SsaSym.Ext.writesOf,
                   State.advance, State.withRegs]
-                exact ⟨rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, id, fun _ h => by cases h⟩⟩
+                exact ⟨rfl, rfl, rfl, rfl, id, fun _ h => by cases h⟩
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by rcases hpop_eq with h | h <;> simp [h]⟩,
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
