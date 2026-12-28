@@ -603,13 +603,19 @@ theorem mapGet_sym_kind {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     intro hs
     unfold ssa_sym.ssa.instr_sym_ext at hs
     dsimp only at hs
-    unfold ssa_sym.ssa.instr_sym ssa_sym.ssa.other at hs
-    repeat' split at hs
-    all_goals
-      try simp only [Std.bind_ok, Result.ok.injEq, Prod.mk.injEq] at hs
-      try (rw [← hs.1]; exact .inr rfl)
-      try (obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl)
-      try exact .inl (by rw [← hs.1])
+    unfold ssa_sym.ssa.instr_sym at hs
+    dsimp only at hs
+    simp only [core.option.Option.is_some, ite_true, Std.bind_ok, ssa_sym.ssa.other, Result.ok.injEq,
+      Prod.mk.injEq] at hs
+    split at hs
+    · split at hs
+      · rw [← hs.1]; exact .inr rfl
+      · split at hs
+        · rw [← hs.1]; exact .inr rfl
+        · rw [← hs.1]; exact .inr rfl
+    · split at hs
+      · rw [← hs.1]; exact .inr rfl
+      · rw [← hs.1]; exact .inr rfl
   unfold certcheck_mach.path_check.instr_sym at h
   dsimp only at h
   simp only [Std.bind_ok, ite_true] at h
