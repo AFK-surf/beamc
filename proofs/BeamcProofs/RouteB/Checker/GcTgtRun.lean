@@ -285,7 +285,7 @@ theorem GcAt.base {R : Reads} {lits : certcheck_word.Lits} {saved : Slice opt_ve
       (∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
         ∀ v, vn e.1.val = some (.Term, v) → BeamcProofs.CertCheck.HeapZoneOf.ptag v = e.2.val) ∧
       (∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-        ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) ∧
+        ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) ∧
       ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ (alloc.vec.Vec.deref ro).val →
         MachTree (wArena ar1) ad.val ∧ isFlagsLeaf ((wArena ar1)[ad.val]?) = false := by
   obtain ⟨p01, -, p23, ov, -, -⟩ := gcOut_mid out

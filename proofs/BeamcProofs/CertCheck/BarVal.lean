@@ -159,8 +159,8 @@ theorem kept_stop (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std.Us
     BeamcProofs.CertCheck.InArenaWalk.Kept X.abi.heap_reg ar st := by
   have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, ev, false) psT lits := by
     unfold TgtAt at ht ⊢
-    obtain ⟨h1, h2, h3, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, a, b, c, d, f, hw⟩ := ht
-    exact ⟨h1, h2, h3, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, a, b, c, d, f, .iter hw hi⟩
+    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, hw⟩ := ht
+    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, .iter hw hi⟩
   exact BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG hz (.inr nb) fa
 
 /-- **What the machine owes at the heap register** (`HeapTop`), of a state of the walk it is at. -/

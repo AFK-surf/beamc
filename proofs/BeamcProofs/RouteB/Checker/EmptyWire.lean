@@ -75,7 +75,7 @@ theorem branch_choice (ht : PathTrace X pi ci tr) (hT : TgtAt X pi ci ar0 w0 i y
     n = y.2.2.1.step.val ∧ ∀ a cd t e, X.segs.val[ci.val].steps.val[y.2.2.1.step.val]? = some a →
       a.kind = .Branch cd t e → ∃ v : U32,
         (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms).val[y.2.2.1.choice.val]? = some v ∧ v.val = ch := by
-  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, trm, al, -, -, -, -, -, w⟩ := hT
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trm, al, -, -, -, -, -, -, w⟩ := hT
   obtain ⟨_, _, r⟩ := ht
   have c0 : CurRun X.segs.val[ci.val] (alloc.vec.Vec.deref (X.cert.cut.paths.val[pi.val]).g_arms)
       { step := 0#u32, choice := 0#u32 } tr := by

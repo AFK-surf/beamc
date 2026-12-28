@@ -223,6 +223,7 @@ theorem path_valid {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa
   rcases o with _ | br
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync.symm
   pb h as tr with htr
+  pb h as stM with hsm
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   have hpc1 := path_loop1_pc hloop
   simp only at hpc1

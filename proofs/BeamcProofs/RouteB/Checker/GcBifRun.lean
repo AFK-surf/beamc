@@ -387,11 +387,11 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
   have ht := hr.2.2.1
   have hlt := hr.2.2.2.1
   have hT1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-    obtain ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, w⟩ := hT
-    exact ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, .event (.iter w hi) hte⟩
+    obtain ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := hT
+    exact ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, .event (.iter w hi) hte⟩
   have hTi : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (ar, st, cur, .Gc j, false) psT lits := by
-    obtain ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, w⟩ := hT
-    exact ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, .iter w hi⟩
+    obtain ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := hT
+    exact ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, .iter w hi⟩
   have hL2 := EmptyWire.leaves_at hA ht hlt hT1 rfl
   have hL := EmptyWire.leaves_at hA ht (by omega) hT hy
   have fa : Facts ar := by rw [← e1]; exact fa2
@@ -407,8 +407,13 @@ theorem gcTgt_bif (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k')
     (fun a n h => fay.1 a n (BeamcProofs.CertCheck.AddSound.prefix_getElem? (wArena_prefix pre) h)) (G.chk ci hs)
     (wArena_prefix pre) sT.at_
   have sin : SIn (InRoles (P.X g).abi) y.2.1 := by
-    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, _, w⟩ := hT
-    exact BeamcProofs.CertCheck.RegsIn.regsIn_run _ R0 w (.inl hy) (B.writes ci hs) hL (B.start hsr)
+    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, hsm, _, w⟩ := hT
+    have hst : SIn (InRoles (P.X g).abi) stM0 := by
+      have hfM := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfM
+      rw [hfM]
+      exact B.start hsr
+    exact BeamcProofs.CertCheck.RegsIn.regsIn_run _ R0 w (.inl hy) (B.writes ci hs) hL hst
   have ri := (I.lp _ _ sT.call).2.ri
   have M := r.mem k'.1 (WTrace.hop_in hop).2
   have fc := S.call.fc

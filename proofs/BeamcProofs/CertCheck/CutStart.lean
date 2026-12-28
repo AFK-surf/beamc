@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.CutContract
 import BeamcProofs.CertCheck.PathRank
 import BeamcProofs.CertCheck.BootRun
+import BeamcProofs.CertCheck.SrcMustFacts
 
 /-! # `path_valid` with the walk preamble exposed (LV, CUT-SWITCH)
 
@@ -183,7 +184,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
       ok (opt_verify.VALID, ar', work')) :
     ∃ (hpc : pi.val < cert.cut.paths.val.length) (hpx : pi.val < cert.paths.val.length)
       (hseg : ci.val < segs.val.length) (hk : ci.val < cert.contracts.val.length),
-      ∃ (ar4 : BeamcCore.Opt.ssa_sym.sym.Arena) (w1 : Std.U64) (st : certcheck_mach.MState)
+      ∃ (ar4 : BeamcCore.Opt.ssa_sym.sym.Arena) (w1 : Std.U64) (st stM : certcheck_mach.MState)
         (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool)
         (lits : certcheck_word.Lits)
         (bf : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
@@ -198,7 +199,8 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
         (al : alloc.vec.Vec (Std.U32 × alloc.vec.Vec Std.U32)),
       StartRun f cert abi bifs ci.val ar work w1 ar3 st env rd lits ∧
       AliveRun f cert abi ci.val ar al ∧
-      certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
+      BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 f cert ci st = ok stM ∧
+      certcheck_mach.path_check.path_loop1 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] stM
           opt_verify.VALID (startP env rd lits bf br tr al)
           { step := 0#u32, choice := 0#u32 } none true =
         ok (ar5, w2, cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
@@ -263,6 +265,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   rcases o with _ | br
   · change ok _ = _ at h; ok_inj h; exact absurd h.1 valid_ne_sync.symm
   pb h as tr with htr
+  pb h as stM with hsm
   pb h as ⟨ar5, work2, pc1, st3, code1, ps, cur, tend⟩ with hloop
   have hpc1 := path_loop1_pc hloop
   simp only at hpc1
@@ -291,8 +294,8 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
       v13 v15 l1 :=
     ⟨hkl, hil, st0, st1, st2, ar1, ar2, ar3, vub, homes, v11, v14, l, v12, hst0, hvub, hhomes,
       ⟨alive0, ar1a, hal0, vraw, hvraw, h1⟩, hheap, hv11, rfl, hl, hv12, hv13, hv14, hv15, hsf⟩
-  refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, hpv,
-    hp0, rm, ar7, fo, ar8, ps1, work3, tr, al, hstart, ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal⟩, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr,
+  refine ⟨_, _, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, hpv,
+    hp0, rm, ar7, fo, ar8, ps1, work3, tr, al, hstart, ⟨hkl, homes, ar1, alive0, ar1a, hhomes, hal0, hal⟩, hsm, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, htr,
     hv16, hsrc, ?_⟩
   rcases fo with ⟨t, a⟩ | ⟨t⟩ | ⟨c, r⟩ | ⟨x⟩
   · -- `Edge t a`

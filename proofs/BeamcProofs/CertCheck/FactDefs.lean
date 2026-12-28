@@ -41,7 +41,7 @@ open BeamcProofs.CertCheck.HeapZoneOf (ptag)
 /-- The tag and size facts `st` has on node `t` are true of the value `x`. -/
 def ObjFacts (st : certcheck_mach.MState) (t : Std.U32) (x : FullVal) : Prop :=
   (∀ e ∈ st.tags.val, e.1 = t → ptag x = e.2.val) ∧
-    ∀ e ∈ st.sizes.val, e.1 = t → ∃ es, x = .tuple es ∧ e.2.val = es.length + 1
+    ∀ e ∈ st.sizes.val, e.1 = t → ∃ es, x = .tuple es ∧ e.2.val ≤ es.length + 1
 
 /-- `st'` has no tag or size fact `st` has not. -/
 def FactsKept (st st' : certcheck_mach.MState) : Prop :=
@@ -113,7 +113,7 @@ theorem NodeFacts.tagV {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_ma
 theorem NodeFacts.sizeV {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : certcheck_mach.MState}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)} (h : NodeFacts ar st vn) :
     ∀ e ∈ st.sizes.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true →
-      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1 :=
+      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1 :=
   fun e he hv v hvn => (h.val e.1 v hv hvn).2 e he rfl
 
 end BeamcProofs.CertCheck.FactDefs

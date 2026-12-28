@@ -199,14 +199,21 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
     {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (hci : ci.val = c) (ht : TgtAt X pi ci ar0 w0 0 y psT lits)
-    (fa : Facts y.1) :
+    (fa : Facts y.1)
+    (hsrcMust : ∀ Zn Ew ρ st stM ar3 ar4,
+      BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM →
+      BeamcProofs.CertCheck.Region.RegionFacts Zn Ew ρ st →
+      BeamcProofs.CertCheck.LiveWalk.Cov Ew.live ar3 st →
+      BeamcProofs.CertCheck.Region.RegionFacts Zn Ew ρ stM ∧
+      BeamcProofs.CertCheck.LiveWalk.Cov Ew.live ar3 stM) :
     ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Ew : WEnv) (ρ : Nat → BitVec 64)
       (φ : Nat → FlagState),
       CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
       Ew.csr = (fun r => some (entryCsr r)) := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, _, _, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, trs, al, hsr, hal, hpr, _, hsm, _, hw⟩ := ht
   obtain ⟨rfl, -⟩ := WalkRun.zero hw rfl
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
   have g := paired_results_grow hpr
   have fa3 : Facts ar3 :=
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
@@ -214,7 +221,36 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
   subst hci
   obtain ⟨Zn, Es, Ew, ρ, φ, hco, -, -, -, -, -, -, hcsr, -, -, -, hlb, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
-  obtain ⟨E', ρ', φ', hco', -, -, hcsr', -⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
+  have hcoM : CohAtE Zn (Reads.ofState σt.m) lits (ar3, stM) Ew ρ φ := by
+    obtain ⟨hregM, hcovM⟩ := hsrcMust Zn Ew ρ st stM ar3 ar4 hsm hco.2.2.2.2.1.region hco.2.2.2.2.2.2.1
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
+    have hregs : stM.regs = st.regs := by rw [hmf]
+    have hflags : stM.flags = st.flags := by rw [hmf]
+    have hmem : stM.mem = st.mem := by rw [hmf]
+    have hepoch : stM.epoch = st.epoch := by rw [hmf]
+    have hmemf : stM.mem_facts = st.mem_facts := by rw [hmf]
+    have hroom : stM.room = st.room := by rw [hmf]
+    have hheap0 : stM.heap0 = st.heap0 := by rw [hmf]
+    have hterms : stM.terms = st.terms := by rw [hmf]
+    have hba' : BeamcProofs.CertCheck.SubstState.Below (ar3, stM) := by
+      refine ⟨by rw [hregs]; exact hco.1.1,
+        fun r x hx => hco.1.2.1 r x (by unfold RegHolds at *; rwa [hregs] at hx),
+        by rw [hflags]; exact hco.1.2.2⟩
+    have hbm' := fun e he => hco.2.1 e (by rwa [← hmem])
+    have hrb' : BeamcProofs.CertCheck.Region.RegionBelow stM ar3.nodes.val.length := by
+      have h := hco.2.2.1; unfold BeamcProofs.CertCheck.Region.RegionBelow at *
+      rwa [hroom, hheap0, hterms]
+    have hhm' : HoldsM ρ φ Ew stM (Reads.ofState σt.m) :=
+      ⟨fun r x hx => hco.2.2.2.2.1.hm.regs r x (by unfold RegHolds at *; rwa [hregs] at hx),
+        fun hf => by rw [hflags]; exact hco.2.2.2.2.1.hm.flags (by rwa [← hflags]),
+        by rw [hepoch, hmem]; exact hco.2.2.2.2.1.hm.mem,
+        by rw [hmemf, hmem, hepoch]; exact hco.2.2.2.2.1.hm.facts⟩
+    have hmem8' : ∀ x ∈ stM.mem.val, x.2.1 = 8#u8 := by
+      rw [hmem]; exact hco.2.2.2.2.1.mem8
+    exact ⟨hba', hbm', hrb', hco.2.2.2.1,
+      ⟨hco.2.2.2.2.1.pv, hco.2.2.2.2.1.fv, hhm', hco.2.2.2.2.1.noOvf, hco.2.2.2.2.1.small, hmem8', hregM⟩,
+      hco.2.2.2.2.2.1, hcovM, hco.2.2.2.2.2.2.2.1, hco.2.2.2.2.2.2.2.2⟩
+  obtain ⟨E', ρ', φ', hco', -, -, hcsr', -⟩ := cohAtE_grow _ hcoM ⟨g.1, g.2⟩ fa hlb
   refine ⟨Zn, E', ρ', φ', hco', ?_⟩
   funext r
   exact hcsr' r (entryCsr r) (by rw [hcsr])
@@ -274,8 +310,8 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryP
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ X.SrcNames Es ∧
       BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
       BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs := by
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem,
-    ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htrs, hbf, hloop, hmem, hh1, hst0, hh2, hrm,
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, trs, ar5, st3, ps, cur, tend, mem,
+    ar6, st4, heap, st5, heap0, st0, st6, room, al, hsr, hal, hpr, htrs, hsm, hbf, hloop, hmem, hh1, hst0, hh2, hrm,
     rfl, rfl⟩ := hs
   subst hci
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, -, -, hstart⟩ := hC

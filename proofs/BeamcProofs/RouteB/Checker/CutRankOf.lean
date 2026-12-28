@@ -82,7 +82,7 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
     unfold CurRun
     simpa using r
   obtain ⟨_, hpx, arS0, psS0, wS0, fo, arE, psE, wE, e, hs0, hwalk,
-    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, we⟩,
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, we⟩,
     pairs, -, -⟩ := src_walk_end hA
   obtain ⟨gb, ws, rfl⟩ := he.edge (walk_end we rfl c0)
   -- the source walk ends along an edge too
@@ -116,8 +116,8 @@ theorem raise_end_barrier {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCor
   have h1 := (raise_pair_lt chE lastE hr rfl _ _ rfl hb0 (.inl rfl)).2
   apply h1
   have h2 : psE.bars = psS0.bars := congrArg (·.1) (walk_cursors chE nbE).log
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs0
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+    -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs0
   obtain ⟨n, stp, e1, -, w⟩ := path_loop1_walk hloop
   show psE.bars.val = []
   rw [h2]
