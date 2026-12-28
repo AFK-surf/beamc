@@ -1073,7 +1073,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       · have hge : ar.nodes.val.length ≤ idx := Nat.le_of_not_lt hlt
         have hlen_w : (wArena ar1').length = ar1'.nodes.val.length := by simp [wArena]
         have hlt1 : idx < ar1'.nodes.val.length := hlen_w ▸ (List.getElem?_eq_some_iff.mp hnd').1
-        obtain ⟨k', hk'⟩ := l1.2.2 hno1 idx hge ar1'.nodes.val[idx] (List.getElem?_eq_getElem hlt1)
+        obtain ⟨k', hk'⟩ := l1.2.2.1 hno1 idx hge ar1'.nodes.val[idx] (List.getElem?_eq_getElem hlt1)
         have hw' : (wArena ar1')[idx]? = some (.Fresh k') := by
           rw [BeamcProofs.CertCheck.SegStep.wArena_plain (by rw [List.getElem?_eq_getElem hlt1, hk']) (by simp [decodeLeaf])]
           rfl
@@ -1105,18 +1105,23 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       obtain ⟨hwj', hmj', hvalj'⟩ := orderb j' hj'_a hne_a
       have hval_pos : 0 < BeamcProofs.CertCheck.BarResHeld.valued (a.writes.val.take j') := by
         unfold BeamcProofs.CertCheck.BarResHeld.valued
-        have htk : a.writes.val.take j' = a.writes.val[0] :: (a.writes.val.drop 1).take (j' - 1) := by
+        obtain ⟨rest, htk⟩ : ∃ rest, a.writes.val.take j' = a.writes.val[0] :: rest := by
           cases j' with
           | zero => omega
-          | succ m => simp [List.take_succ_eq_append_getElem, List.drop_eq_getElem_cons hlen_pos]
+          | succ m =>
+            cases hew : a.writes.val with
+            | nil => simp [hew] at hlen_pos
+            | cons hd tl => exact ⟨tl.take m, by simp⟩
         rw [htk, List.countP_cons, if_pos (by rw [ha0_el]; simpa using hph_ne)]
         omega
+      have hm0b' : 0 < res.val.length := by
+        simpa [List.take_zero, BeamcProofs.CertCheck.BarResHeld.valued, List.countP_nil, BeamcProofs.Ssa.deref_val] using hm0b
       have heq_res : res.val[BeamcProofs.CertCheck.BarResHeld.valued (a.writes.val.take j')]'(by simpa [BeamcProofs.Ssa.deref_val] using hmj') =
-          res.val[0]'(by simpa [BeamcProofs.Ssa.deref_val] using hm0b) := by
+          res.val[0]'hm0b' := by
         have h1 : res.val[BeamcProofs.CertCheck.BarResHeld.valued (a.writes.val.take j')]'(by simpa [BeamcProofs.Ssa.deref_val] using hmj') = flag := by
           rw [← hvj']; simpa [BeamcProofs.Ssa.deref_val] using hvalj'.symm
-        have h2' : res.val[0]'(by simpa [BeamcProofs.Ssa.deref_val] using hm0b) = flag := by
-          rw [List.getElem?_eq_getElem (by simpa [BeamcProofs.Ssa.deref_val] using hm0b)] at hflag
+        have h2' : res.val[0]'hm0b' = flag := by
+          rw [List.getElem?_eq_getElem hm0b'] at hflag
           exact Option.some.inj hflag
         exact h1.trans h2'.symm
       have heq_idx := (List.Nodup.getElem_inj_iff hnd).mp heq_res
@@ -1125,8 +1130,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     | reg r =>
       rcases wi.2.2.2.2 r flag.val hpl with ⟨hr0, -⟩ | ⟨j', -, hj', ⟨_, r', hl', hr'⟩, hv'⟩
       · exfalso
-        rw [BeamcProofs.CertCheck.FinishBarrier.regHolds_iff] at hr0
-        obtain ⟨e, he, h1, h2'⟩ := hr0
+        obtain ⟨e, he, -, h2'⟩ := hr0
         have he' : e ∈ st1b.regs.val := by rwa [est2b] at he
         exact nst1b (.inl (.inl ⟨e, he', h2'⟩))
       · rcases hv' with ⟨-, hy'⟩ | ⟨-, hy'⟩
@@ -1137,7 +1141,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
         · exfalso
           rcases hy' with hle | hov
           · exact Nat.not_lt_of_ge hle hlt1b
-          · rw [ho1b] at hov; cases hov
+          · rw [H.facts2.2.2.1] at hov; cases hov
     | ctx off =>
       exfalso
       obtain ⟨e, he, -, hx⟩ := hpl
@@ -1148,6 +1152,7 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       rcases List.mem_append.mp he' with hec | hem
       · exact hcb e hec hx
       · obtain ⟨j', hj', hl', hv'⟩ := BeamcProofs.CertCheck.FinishBarrier.mem_memWrites.mp hem
+        simp only [BeamcProofs.Ssa.deref_val] at hj' hl' hv'
         have hj0 : j' = 0 := hidx0 j' hj' (hv'.trans (UScalar.eq_of_val_eq hx))
         subst hj0
         rw [hwsb_loc] at hl'; cases hl'
