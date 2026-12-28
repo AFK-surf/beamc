@@ -731,6 +731,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             deadIsMapGet_of_env gz vin hnd hreadZ (by
               have hlen : (BeamcProofs.SsaSym.Ext.absArena arz).length = arz.nodes.val.length := List.length_map _
               have hnone : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
+              simp only at bdZ
               omega) at1.env
           have hnd_hit : DeadIsMapGet ar1 { ps1 with step := st1' } ps' (excVn psT ps' npin vn) Es := by
             intro i t v hd hv
@@ -739,14 +740,13 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               have hw' : ps1.readable.val[w]? = some true := hw
               have ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
               obtain ⟨_, _, _, -, hpr, -⟩ := pair_barrier_shape hpb
-              have hcl_r : ps1.readable = psp.readable := by
-                rw [hsh, hnd_dec]
+              have hcl_r : ps1.readable = psp.readable := by rw [hsh]
               rw [hcl_r, hpr] at hw'
               exact hw'
             have hbar_op : ∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧
                 bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64 := by
               obtain ⟨bar, hb, hop, himm⟩ := pair_barrier_op_cr hpb
-              obtain ⟨bkey_op, bkey_imm⟩ := BeamcProofs.CertCheck.RaisedRow.mapGet_barrier_key hkey
+              obtain ⟨bkey_op, bkey_imm⟩ := mapGet_barrier_key hkey
               have hbq : bar = bar0 := by
                 have hb' := hb
                 rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbS] at hb'
