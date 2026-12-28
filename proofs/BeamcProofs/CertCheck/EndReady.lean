@@ -603,18 +603,40 @@ theorem mapGet_sym_kind {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     intro hs
     unfold ssa_sym.ssa.instr_sym_ext at hs
     dsimp only at hs
+    have hfin : ∀ {g : Result (ssa_sym.ssa.InstrSym × ssa_sym.sym.Arena)},
+        g = ok (s3, ar2) →
+        (g = (do
+          let vi ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValId) ds 0#usize
+          let dt ← ssa_sym.ssa.vt f vi
+          ok ({ kind := ssa_sym.ssa.Kind.Unsupported, defs := alloc.vec.Vec.new _, fails := ssa_sym.sym.NONE, exit := none }, ar)) ∨
+         g = ok ({ kind := ssa_sym.ssa.Kind.Unsupported, defs := alloc.vec.Vec.new _, fails := ssa_sym.sym.NONE, exit := none }, ar)) →
+        s3.kind = .Effect ∨ s3.kind = .Unsupported := by
+      intro g hg hor
+      rcases hor with h' | h'
+      · rw [h'] at hg
+        obtain ⟨_, -, hg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hg
+        obtain ⟨_, -, hg⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hg
+        obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hg); exact .inr rfl
+      · rw [h'] at hg
+        obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hg); exact .inr rfl
     unfold ssa_sym.ssa.instr_sym at hs
     dsimp only at hs
     simp only [core.option.Option.is_some, ite_true, Std.bind_ok, ssa_sym.ssa.other] at hs
     split at hs
     · split at hs
-      · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
+      · exact hfin hs (.inr rfl)
       · split at hs
-        · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
-        · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
+        · exact hfin hs (.inr rfl)
+        · split at hs
+          · exact hfin hs (.inr rfl)
+          · obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+            obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+            exact hfin hs (.inr rfl)
     · split at hs
-      · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
-      · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
+      · exact hfin hs (.inr rfl)
+      · obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+        obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
+        exact hfin hs (.inr rfl)
   unfold certcheck_mach.path_check.instr_sym at h
   dsimp only at h
   simp only [Std.bind_ok, ite_true] at h
