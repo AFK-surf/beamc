@@ -92,7 +92,7 @@ theorem intern_noKid {x : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {n : BeamcCore.Opt.ssa_sym.sym.Node} {id : U32}
     (h : ssa_sym.sym.Arena.intern ar n = ok (id, ar'))
     (nk : NoKid x ar)
-    (hk : ∀ ch ∈ kidsW (BeamcProofs.SsaSym.W.ofExtractedLeaf n), ch.val ≠ x) :
+    (hk : ∀ ch ∈ kidsW (ofExtractedLeaf n), ch.val ≠ x) :
     NoKid x ar' := by
   intro i nd hnd ch hch
   rcases intern_nodes_eq_or_push h with heq | hpush
@@ -102,7 +102,7 @@ theorem intern_noKid {x : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     exact nk i nd hnd' ch hch
   · unfold wArena at hnd
     rw [hpush, List.map_append, List.map_singleton] at hnd
-    by_cases hlt : i < (ar.nodes.val.map BeamcProofs.SsaSym.W.ofExtractedLeaf).length
+    by_cases hlt : i < (ar.nodes.val.map ofExtractedLeaf).length
     · rw [List.getElem?_append_left hlt] at hnd
       exact nk i nd hnd ch hch
     · rw [List.getElem?_append_right (Nat.le_of_not_lt hlt)] at hnd
