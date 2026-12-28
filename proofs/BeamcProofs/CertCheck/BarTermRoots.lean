@@ -78,7 +78,7 @@ theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : Sta
     {vn' : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
     (same : ∀ x : U32, TermVal ar2 st1.terms.val x → vn' x.val = vn x.val) :
     TermLane ar2 roots stA.regs.val carry.val vn' := by
-  obtain ⟨arS, Es, preS, typed, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hy vo.1
+  obtain ⟨arS, Es, preS, typed, envT, link, hnd⟩ := BranchFactsOf.vals_linked_dead R gcG hA ht hy vo.1
   have leaf : ∀ b ∈ y.2.1.terms.val, (∃ u, y.1.nodes.val[b.val]? = some (.Val u) ∧
       X.f.val_types.val[u.val]? = some .Term) ∨ WordNode y.1 b.val := by
     intro b hm
@@ -91,6 +91,7 @@ theorem termLane_barrier (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σs : Sta
   exact termLane_of_boundary out no2 fun x hx t v hvn =>
     termVal_lane envT typed link vo.2.2.2.1 preS leaf
       (termVal_back nnv grow.1 List.prefix_rfl (grow.2 ▸ hx)) ((same x hx).symm.trans hvn)
+      (fun hdr => (by sorry : ¬ BeamcProofs.CertCheck.CutWalk.IsMapGetRes psT x.val) (hnd x.val t v hdr ((same x hx).symm.trans hvn)))
 
 /-- **`gcMach_of_barrier`'s `termRoots`** from `TermLane` at the pinned value map. -/
 theorem termRoots_of_lane {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {arB arA : Arena}
