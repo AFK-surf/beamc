@@ -2543,11 +2543,10 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
     | ret p =>
       rcases p with ⟨f1, ok1⟩
       rw [hloop] at h
-      simp only [Std.bind_ok] at h
+      simp only [Std.bind_ok, Function.uncurry] at h
       cases ok1 with
       | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at h
-        cases h
+        simp at h
       | true =>
         simp only [↓reduceIte] at h
         obtain ⟨hf1, hargs⟩ := map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)
@@ -2584,28 +2583,27 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
             obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp hsp
             have eq : z = .Bool := Result.ok_injective (hz.symm.trans hvt)
             rw [← hdidxv, List.getElem?_eq_getElem (by simpa using hltf), hzv.symm, eq]
-          · simp only [hltf, ↓reduceIte, Result.ok.injEq] at h
-            cases h
-        · simp only [hlen, ↓reduceIte, Result.ok.injEq] at h
-          cases h
-    | vis e k => rw [hloop] at h; cases h
-    | div => rw [hloop] at h; cases h
+          · simp only [hltf, ↓reduceIte] at h
+            exact absurd (Result.ok_injective h) (by decide)
+        · simp only [hlen, ↓reduceIte] at h
+          exact absurd (Result.ok_injective h) (by decide)
+    | vis e k => rw [hloop] at h; simp at h
+    | div => rw [hloop] at h; simp at h
   all_goals
     simp only [Std.bind_ok, ↓reduceIte] at h
     cases hloop : BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize with
     | ret p =>
       rcases p with ⟨f1, ok1⟩
       rw [hloop] at h
-      simp only [Std.bind_ok] at h
+      simp only [Std.bind_ok, Function.uncurry] at h
       cases ok1 with
       | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at h
-        cases h
+        simp at h
       | true =>
         exact ⟨(map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)).2,
           fun hc => by cases hc⟩
-    | vis e k => rw [hloop] at h; cases h
-    | div => rw [hloop] at h; cases h
+    | vis e k => rw [hloop] at h; simp at h
+    | div => rw [hloop] at h; simp at h
 
 /-- The results of an effect row, none with a symbol. -/
 theorem unnamed_defs_ok {dsts : Slice ssa.ValId} {out : alloc.vec.Vec (ssa.ValId × U32)}
