@@ -2778,7 +2778,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                     generalize Slice.len usM.deref - 1#usize = r
                     cases r with
                     | ret z => intro _ _; exact ⟨z, rfl⟩
-                    | vis e => intro _ h; exfalso; simp [Slice.len, deref_val] at h; omega
+                    | vis e => intro sp h; exact absurd sp (by simp [WP.spec])
+                    | div => intro sp h; exact absurd sp (by simp [WP.spec])
                   rw [hi3, WP.spec_ok] at sp
                   exact ⟨i3, hi3, by simp [Slice.len, deref_val] at sp; omega⟩
                 simp only [hi3, bind_ok, ok.injEq, decide_eq_true_eq]
