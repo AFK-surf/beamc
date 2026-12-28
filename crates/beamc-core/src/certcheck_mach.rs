@@ -9757,10 +9757,11 @@ mod path_check {
     /// heap, not some other live object). That `[top0, top_final)` is below the heap limit is
     /// the target's own heap check (the `Gc` barrier before the allocation; the Lean side's
     /// guard on the write), not checked here. Field words are `vword`s (nested allocations, up
-    /// to depth 8). `NONE` when no such allocation is there (fail-closed).
+    /// to depth 64; bounds recursion depth for stack safety and Aeneas termination).
+    /// `NONE` when no such allocation is there (fail-closed).
     fn alloc_word(ar: &mut Arena, ps: &P, v: u32, depth: u32, work: &mut u64) -> u32 {
         use crate::abi::{make_header, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST};
-        if depth > 8 || ps.heap == NONE || ps.heap0 == NONE || ps.room <= 0 {
+        if depth > 64 || ps.heap == NONE || ps.heap0 == NONE || ps.room <= 0 {
             return NONE;
         }
         // The object's words at offsets 0, 8, ..., and its pointer tag.
@@ -9871,10 +9872,17 @@ mod path_check {
         }
     }
 
+    /// Is the 8-byte write at `a` in `RG_CTX` (`Ctx + k` with `ctx_real_offset(k)`)?
+    /// Under SEP, `RG_CTX` is separated from `RG_ALLOC` (the object's fresh heap region).
+    fn alloc_apart_ctx(ar: &Arena, a: u32, w: u8) -> bool {
+        let (ba, ka) = base_off(ar, a);
+        w == 8 && matches!(ar.get(ba), Node::Ctx) && ctx_real_offset(ka)
+    }
+
     /// Base `h` holds exactly `want` (word `k` at `h + 8k`): every epoch write on base `h`
     /// overlapping `[h, h + 8 len)` is an aligned 8-byte write of one word, each word is written
     /// exactly once with its value, and every write on another base after the first of them is
-    /// provably outside the object (`disjoint`).
+    /// provably outside the object (`disjoint`, or in `RG_CTX` under SEP).
     fn alloc_at(ar: &mut Arena, ps: &P, h: u32, o: i64, want: &[u32]) -> bool {
         let n = want.len();
         let size = 8 * n as i64;
@@ -9916,7 +9924,7 @@ mod path_check {
                 while k < n && ok {
                     let kk = ar.imm((o as u64).wrapping_add(8 * k as u64));
                     let wa = ar.add(h, kk, false);
-                    ok = disjoint(ar, a, w, wa, 8);
+                    ok = disjoint(ar, a, w, wa, 8) || alloc_apart_ctx(ar, a, w);
                     k += 1;
                 }
             }
@@ -12257,6 +12265,84 @@ mod path_check {
             steps.push(st(StepKind::End, Vec::new(), NONE));
             let r0 = ar.intern(in_reg(0));
             Segment { steps, ends: alloc::vec![(end, SegEnd::Return { vals: alloc::vec![r0] })] }
+        }
+
+        #[test]
+        fn alloc_word_handles_deep_nested_cons() {
+            // 10 nested cons cells exceed the old depth > 8 cap and succeed under depth > 64.
+            use crate::abi::TAG_PRIMARY_LIST;
+            let mut ar = Arena::new();
+            let h = ar.intern(Node::Fresh(1));
+            let nil = ar.imm(crate::abi::TERM_NIL);
+            let nil_val = ar.intern(Node::Val(0));
+            let k0 = ar.imm(0);
+            let k_tag = ar.imm(TAG_PRIMARY_LIST);
+            let k160 = ar.imm(160);
+            let k144 = ar.imm(144);
+            let mut cur_val = nil_val;
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.seed.push((nil_val, nil));
+            ps.heap0 = ar.add(h, k0, false);
+            ps.room = 160;
+            for i in 0..10u64 {
+                let off = i * 16;
+                let elem = ar.imm(((i + 1) << 4) | 0xf);
+                let elem_val = ar.intern(Node::Val(i as u32 + 1));
+                ps.seed.push((elem_val, elem));
+                let tail_word = if i == 0 {
+                    nil
+                } else {
+                    let k_prev = ar.imm((i - 1) * 16);
+                    let prev_addr = ar.add(h, k_prev, false);
+                    ar.add(prev_addr, k_tag, false)
+                };
+                let k_off = ar.imm(off);
+                let k_off8 = ar.imm(off + 8);
+                let a0 = ar.add(h, k_off, false);
+                let a8 = ar.add(h, k_off8, false);
+                ps.mem.push((a0, 8, elem));
+                ps.mem.push((a8, 8, tail_word));
+                cur_val = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_MAKE_CONS, elem_val, cur_val));
+            }
+            ps.heap = ar.add(h, k160, false);
+            let mut work = 0u64;
+            let got = alloc_word(&mut ar, &ps, cur_val, 0, &mut work);
+            let expect_addr = ar.add(h, k144, false);
+            let expect = ar.add(expect_addr, k_tag, false);
+            assert_eq!(got, expect);
+        }
+
+        #[test]
+        fn alloc_at_allows_ctx_write_after_object() {
+            let mut ar = Arena::new();
+            let h = ar.intern(Node::Fresh(1));
+            let ctx = ar.intern(Node::Ctx);
+            let k0 = ar.imm(0);
+            let k104 = ar.imm(104);
+            let k8 = ar.imm(8);
+            let k16 = ar.imm(16);
+            let v0 = ar.imm(0x111);
+            let v1 = ar.imm(0x222);
+            let a0 = ar.add(h, k0, false);
+            let a8 = ar.add(h, k8, false);
+            let ctx104 = ar.add(ctx, k104, false);
+            let other = ar.intern(Node::Fresh(2));
+            let other0 = ar.add(other, k0, false);
+            let mut ps = start_p(Vec::new(), Vec::new());
+            ps.mem.push((a0, 8, v0));
+            ps.mem.push((a8, 8, v1));
+            ps.mem.push((ctx104, 8, v0));
+            assert!(ctx_real_offset(104));
+            assert!(alloc_at(&mut ar, &ps, h, 0, &[v0, v1]));
+            // A write to an unknown base after the object is still refused.
+            ps.mem.push((other0, 8, v0));
+            assert!(!alloc_at(&mut ar, &ps, h, 0, &[v0, v1]));
+            // Non-8-byte write to ctx is still refused.
+            let mut ps2 = start_p(Vec::new(), Vec::new());
+            ps2.mem.push((a0, 8, v0));
+            ps2.mem.push((a8, 8, v1));
+            ps2.mem.push((ar.add(ctx, k16, false), 4, v0));
+            assert!(!alloc_at(&mut ar, &ps2, h, 0, &[v0, v1]));
         }
 
         #[test]

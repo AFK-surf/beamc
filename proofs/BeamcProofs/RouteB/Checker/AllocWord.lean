@@ -1110,7 +1110,7 @@ theorem aw_step (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32
   have none_of : ∀ {b : Arena} {c : Std.U64}, ok (ssa_sym.sym.NONE, b, c) = ok (w, a1, work1) → False :=
     fun h => ne (by have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.1.symm)
   unfold certcheck_mach.path_check.alloc_word at run
-  by_cases h1 : d > 8#u32
+  by_cases h1 : d > 64#u32
   · rw [if_pos h1] at run; exact (none_of run).elim
   rw [if_neg h1] at run
   by_cases h2 : ps.heap = ssa_sym.sym.NONE
@@ -1238,8 +1238,8 @@ theorem aw_step (C : Ctx f V Ew ρ ar' ps hv M) {d d1 : Std.U32} (hd : d + 1#u32
   obtain ⟨rfl, rfl, rfl⟩ := e
   exact aw_cons_core C hd ih hget fa fb hna hnb hwant hsz hl1 hf himm hadd fin x dx
 
-/-- Past depth 8 `alloc_word` gives no word. -/
-theorem aws2_big (C : Ctx f V Ew ρ ar' ps hv M) {d : Std.U32} (hd : d > 8#u32) : AWS2 C d := by
+/-- Past depth 64 `alloc_word` gives no word. -/
+theorem aws2_big (C : Ctx f V Ew ρ ar' ps hv M) {d : Std.U32} (hd : d > 64#u32) : AWS2 C d := by
   intro ar a1 v w work work1 run ne
   unfold certcheck_mach.path_check.alloc_word at run
   rw [if_pos hd] at run
@@ -1250,16 +1250,16 @@ theorem aws2_big (C : Ctx f V Ew ρ ar' ps hv M) {d : Std.U32} (hd : d > 8#u32) 
 theorem aws_of (C : Ctx f V Ew ρ ar' ps hv M) {d : Std.U32} (h : AWS2 C d) : AWS C d :=
   fun ar a1 v w work work1 run ne fin x dx => (h ar a1 v w work work1 run ne fin x dx).1
 
-/-- Every depth, by induction on `9 - depth`. -/
+/-- Every depth, by induction on `65 - depth`. -/
 theorem aws2_all (C : Ctx f V Ew ρ ar' ps hv M) (k : Nat) :
-    ∀ (d : Std.U32), 9 - d.val ≤ k → AWS2 C d := by
+    ∀ (d : Std.U32), 65 - d.val ≤ k → AWS2 C d := by
   induction k with
   | zero =>
     intro d hd
     exact aws2_big C (by scalar_tac)
   | succ k ih =>
     intro d hd
-    by_cases hb : d > 8#u32
+    by_cases hb : d > 64#u32
     · exact aws2_big C hb
     have e := UScalar.add_equiv d 1#u32
     split at e

@@ -5,7 +5,7 @@ import BeamcProofs.RouteB.Checker.FrameCrawl
 
 `gt_alloc_word`: `path_check.alloc_word`, which looks for a tuple or a cons the path has just built, whatever it
 answers, extends the arena (`ArenaFrame.Fr`). It calls itself through `field_word` one level deeper and gives up
-below depth 8, so the proof is by induction on the levels left.
+below depth 64, so the proof is by induction on the levels left.
 -/
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -152,22 +152,22 @@ theorem allocAt_step {d : Nat} (hd : d ≤ 8) (ih : AllocAt (d + 1)) : AllocAt d
   unfold certcheck_mach.path_check.alloc_word
   kcrawl
 
-/-- Below depth 8 the check gives up. -/
-theorem allocAt_deep {d : Nat} (hd : 8 < d) : AllocAt d := by
+/-- Below depth 64 the check gives up. -/
+theorem allocAt_deep {d : Nat} (hd : 64 < d) : AllocAt d := by
   intro ar ps v depth work e
   unfold certcheck_mach.path_check.alloc_word
   rw [if_pos (by simp only [gt_iff_lt, UScalar.lt_equiv]; simpa [e] using hd)]
   exact gt_ok (Fr.refl _)
 
 theorem allocAt (d : Nat) : AllocAt d := by
-  have up : ∀ k d, d + k = 9 → AllocAt d := by
+  have up : ∀ k d, d + k = 65 → AllocAt d := by
     intro k
     induction k with
     | zero => exact fun d h => allocAt_deep (by omega)
     | succ k ih => exact fun d h => allocAt_step (by omega) (ih (d + 1) (by omega))
-  rcases Nat.lt_or_ge 8 d with h | h
+  rcases Nat.lt_or_ge 64 d with h | h
   · exact allocAt_deep h
-  · exact up (9 - d) d (by omega)
+  · exact up (65 - d) d (by omega)
 
 /-- **The fresh-allocation word check only grows the arena.** -/
 theorem gt_alloc_word {ar : Arena} {ps : certcheck_mach.path_check.P} {v depth : Std.U32} {work : Std.U64} :
