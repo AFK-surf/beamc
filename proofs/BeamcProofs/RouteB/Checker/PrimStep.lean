@@ -40,14 +40,19 @@ theorem prim_row_facts {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
   rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
     simp_all
 
-/-- **What a primitive with x-register results signals an exception by** is `0`. -/
+/-- **What a primitive with x-register results signals an exception by** is `0` (for `XRegsTail`, when `branch_only` is
+not set). -/
 theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction} {q : Usize}
     {n0 : U32} (hat : mf.ops.val[q.val]? = some (.CallRt .Prim n0))
     {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry} (row : mach_verify.linear.table.rt_row .Prim = ok (some r))
     {r1 : U8} (h1 : p.ri.args.val[1]? = some r1) {code : U32} {key : alloc.vec.Vec U64}
     (desc : mach_verify.segprod.prim_desc_before mf q r1 = ok (some (code, key)))
     {prow : mach_verify.linear.table.AdmittedPrim} (hp : mach_verify.linear.table.prim_row code = ok (some prow))
-    (hr : (∃ nr, prow.result = .XRegs nr) ∨ prow.result = .XRegsTail) :
+    (hr : (∃ nr, prow.result = .XRegs nr) ∨
+      (prow.result = .XRegsTail ∧
+        ∃ r2 raw, p.ri.args.val[2]? = some r2 ∧
+          mach_verify.segprod.count_before mf q r2 = ok (some raw) ∧
+          raw &&& (1#u64 <<< 32) = 0#u64)) :
     mach_verify.segprod.call_exc_value p mf q 0#u64 = ok true := by
   unfold mach_verify.segprod.call_exc_value
   rw [index_of hat]
@@ -63,11 +68,23 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
   have i1 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 1#usize = ok r1 :=
     index_of (by simpa using h1)
   rw [i1]
-  have hs : mach_verify.linear.table.prim_fail_sentinel prow = ok (some 0#u64) := by
-    unfold mach_verify.linear.table.prim_fail_sentinel
-    rcases hr with ⟨nr, hr⟩ | hr <;> rw [hr]
-  simp [desc, hp, hs, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-    BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
+  simp only [bind_ok, desc, hp]
+  rcases hr with ⟨nr, hr⟩ | ⟨hr, r2, raw, h2, hcb, hand⟩
+  · have hs : mach_verify.linear.table.prim_fail_sentinel prow = ok (some 0#u64) := by
+      unfold mach_verify.linear.table.prim_fail_sentinel; rw [hr]
+    simp [hr, hs, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
+  · have i2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize = ok r2 :=
+      index_of (by simpa using h2)
+    have hpbo : abi_names.PRIM_BRANCH_ONLY = ok (1#u64 <<< 32) := by
+      unfold abi_names.PRIM_BRANCH_ONLY
+      exact by simp [lift, UScalar.shiftLeft, UScalar.bv]
+    have hs : mach_verify.linear.table.prim_fail_sentinel { prow with result := .XRegsTail } = ok (some 0#u64) := by
+      unfold mach_verify.linear.table.prim_fail_sentinel; rfl
+    rw [hr]
+    simp only [bind_ok, ↓reduceIte, i2, hcb, hpbo, hand, bne_self_eq_false, hs,
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
 
 section Producer
 variable {W : SegCalls} {ci : Usize} {steps : List SymStep} {j : Nat} {c : Call W.mf W.sigs W.atoms} {a : SymStep}
@@ -352,6 +369,16 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv fold
     rw [R.ri] at o1
     rw [prop_block_congr R] at hpb
+    have hand0 : k &&& (1#u64 <<< 32) = 0#u64 := by
+      have : (k.bv.toNat / 2 ^ 32) % 2 = 0 := by simpa using hbit0
+      apply UScalar.eq_of_val_eq
+      change (k.bv &&& (1#u64 : U64).bv <<< 32).toNat = 0
+      rw [BitVec.toNat_and]
+      have hmask : ((1#u64 : U64).bv <<< 32).toNat = 2 ^ 32 := by decide
+      rw [hmask, Nat.and_two_pow]
+      have ht : Nat.testBit k.bv.toNat 32 = false := by
+        rw [Nat.testBit_eq_decide_div_mod_eq, this]; decide
+      rw [ht]; simp
     exact .inr ⟨code, _, _, xs, roots, ⟨r1, hr1, hdesc⟩,
       ⟨r2, k, by simpa using hr2, hcount, by rw [hc11]; simp only [↓reduceIte]; exact ⟨hmod, hnge, hnle⟩⟩, .inr (.inl hc11),
       ⟨ws, hr⟩, hkd,
@@ -360,12 +387,14 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
         rw [hc11]; simp only [show (11#u32 = 8#u32) = False by decide, ↓reduceIte]
         refine ⟨.inr ⟨hcc, l, _,
           ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
-            excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inr htp)⟩⟩, o1, him⟩,
+            excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow
+              (.inr ⟨htp, r2, k, by rw [hri]; simpa using hr2, hcount, hand0⟩)⟩⟩, o1, him⟩,
           nr, hnrsub, by rw [← hw]; exact hxr⟩, hcr, g⟩,
       fun _ => ⟨r2, k, by simpa using hr2, hcount,
         .inr ⟨hbit0, ar1, ws0, ar2, ar3, xreg_words_grows hx, hcc,
           ⟨l, _, ⟨hpb, o2, ⟨_, 0#u64, o1, him, fun p hri _ =>
-            excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow (.inr htp)⟩⟩, o1, him⟩,
+            excValue_prim hat hrow (by rw [hri]; exact hr1) hdesc hprow
+              (.inr ⟨htp, r2, k, by rw [hri]; simpa using hr2, hcount, hand0⟩)⟩⟩, o1, him⟩,
           nr, hnrsub, by rw [← hw]; exact hxr, hcr, g⟩⟩⟩
 
 end Producer
