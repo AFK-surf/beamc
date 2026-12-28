@@ -434,7 +434,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         rw [if_neg (by decide : (13#u32) ≠ 8#u32)]; exact ty.2.2 d hd
       · have ep := cc.2.1 rfl
         rw [ep] at ty
-        rw [if_neg (by decide : (11#u32) ≠ 8#u32)]; exact ty.2.2.2 d hd
+        rw [if_neg (by decide : (11#u32) ≠ 8#u32)]; exact ty.2.2 d hd
     exact fun tr ct no => ⟨resTy notMapMG (T := if code' = 8#u32 then .Bool else .Term) dty (F.fwd ci hs) tr ct no,
       nmd notMapMG (F.fwd ci hs) tr ct no⟩
 
