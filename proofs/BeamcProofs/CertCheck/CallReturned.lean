@@ -375,7 +375,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
     by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))
     · exact .inr hoff
-    · refine .inl fun arS0 psS0 wS0 hs => by
+    · refine .inl ?_
+      intro arS0 psS0 wS0 hs
       obtain ⟨-, -, ⟨-, pre2⟩, hnb0, ⟨resB, hbarB⟩, -⟩ := barrier_epochs R0 gcG ht hy hs hpc hsg hi hte
       obtain ⟨hlen', resB2, hbarS, hbar', pendR⟩ := tgt_bar_pend R0 gcG ht hs hpc hsg sf ct hi hte no2 pre2
       obtain rfl : resB2 = resB := by
@@ -640,7 +641,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                 ((BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym).trans
                   (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpP))
               have F2 : Fr ar3P z'.1 := BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_branch_decide _ hpdP
-              have ⟨novL, bdL, -⟩ := (src_sync_facts_of hA hs (by
+              obtain ⟨novL, bdL, -⟩ := (src_sync_facts_of hA hs (by
                 obtain ⟨bi1, ⟨psL, hs1, hbk, hbd⟩ | ⟨hs1, hbl⟩⟩ := raised_walk (rtg_to_last h1 chE last) last nb h2 hstep hl
                 · rw [htt] at htb
                   rw [bind_params_nil htb hpar ha] at hbd
