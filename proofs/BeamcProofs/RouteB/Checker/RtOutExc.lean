@@ -462,6 +462,7 @@ end Tgt
 section MapPrim
 variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sigs} {g : Nat}
 
+open private mapPutMany mapGetMany evalIndependent from BeamcProofs.Spec.FullPrim in
 /-- `evalMapPrim` always produces an empty trace. -/
 theorem evalMapPrim_trace_nil {runtime : Runtime World} {s : MachEv.State World}
     {op : Prim} {args : List FullVal} {e : Exception} {p' : BeamcProofs.Spec.Process World} {tr' : Trace}
@@ -469,22 +470,22 @@ theorem evalMapPrim_trace_nil {runtime : Runtime World} {s : MachEv.State World}
     (h : MachEv.evalMapPrim runtime s op args = .failed e p' tr') :
     tr' = [] := by
   have hput : ∀ exact (proc : BeamcProofs.Spec.Process World) entries args,
-      BeamcProofs.Spec.mapPutMany exact proc entries args = .failed e p' tr' → tr' = [] := by
+      mapPutMany exact proc entries args = .failed e p' tr' → tr' = [] := by
     intro exact proc entries args
     induction args generalizing entries with
-    | nil => intro hh; simp [BeamcProofs.Spec.mapPutMany] at hh
+    | nil => intro hh; simp [mapPutMany] at hh
     | cons k rest ih =>
       cases rest with
-      | nil => intro hh; simp [BeamcProofs.Spec.mapPutMany] at hh
+      | nil => intro hh; simp [mapPutMany] at hh
       | cons v rs =>
-        intro hh; unfold BeamcProofs.Spec.mapPutMany at hh
+        intro hh; unfold mapPutMany at hh
         split at hh
         · simp at hh; exact hh.2.2.symm
         · exact ih _ hh
   have hget : ∀ withRes (proc : BeamcProofs.Spec.Process World) args,
-      BeamcProofs.Spec.mapGetMany withRes proc args = .failed e p' tr' → tr' = [] := by
+      mapGetMany withRes proc args = .failed e p' tr' → tr' = [] := by
     intro withRes proc args
-    unfold BeamcProofs.Spec.mapGetMany at *
+    unfold mapGetMany at *
     split
     · split <;> (intro hh; simp at hh; try exact hh.2.2.symm)
     · intro hh; simp at hh; exact hh.2.2.symm
@@ -494,17 +495,17 @@ theorem evalMapPrim_trace_nil {runtime : Runtime World} {s : MachEv.State World}
   · exact hget false _ args h
   · exact hget true _ args h
   · cases args with
-    | nil => simp [Prim.eval] at h; exact h.2.2.symm
+    | nil => simp [Prim.eval, evalIndependent] at h; exact h.2.2.symm
     | cons m rs =>
       cases m with
       | map entries => exact hput false _ entries rs h
-      | _ => simp [Prim.eval] at h; exact h.2.2.symm
+      | _ => simp [Prim.eval, evalIndependent] at h; exact h.2.2.symm
   · cases args with
-    | nil => simp [Prim.eval] at h; exact h.2.2.symm
+    | nil => simp [Prim.eval, evalIndependent] at h; exact h.2.2.symm
     | cons m rs =>
       cases m with
       | map entries => exact hput true _ entries rs h
-      | _ => simp [Prim.eval] at h; exact h.2.2.symm
+      | _ => simp [Prim.eval, evalIndependent] at h; exact h.2.2.symm
 
 /-- `evalMapPrim` matches `Prim.eval` at any caller module and process state on `.values`. -/
 theorem evalMapPrim_values {runtime : Runtime World} {s : MachEv.State World} {m : Nat}
@@ -1118,8 +1119,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hxrM : usM.val.length ≤ abiReal.xRegs := by
           obtain ⟨_, hxw, -⟩ := BM.words
           have hle := xreg_words_ok_le hxw
-          have hctx : beamc_core.abi.CTX_X_REG_COUNT.val = abiReal.xRegs := by
-            unfold beamc_core.abi.CTX_X_REG_COUNT abiReal; rfl
+          have hctx : abi.CTX_X_REG_COUNT.val = abiReal.xRegs := by
+            unfold abi.CTX_X_REG_COUNT abiReal; rfl
           rw [hlenM]; exact hctx ▸ hle
         refine map_args_eq (h := heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
           (X := P.X g) (σt := movePc (R.T.st k.1) cl.pos.val) (mabi := abiReal)
@@ -1411,8 +1412,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hxrM : usM.val.length ≤ abiReal.xRegs := by
           obtain ⟨_, hxw, -⟩ := BM.words
           have hle := xreg_words_ok_le hxw
-          have hctx : beamc_core.abi.CTX_X_REG_COUNT.val = abiReal.xRegs := by
-            unfold beamc_core.abi.CTX_X_REG_COUNT abiReal; rfl
+          have hctx : abi.CTX_X_REG_COUNT.val = abiReal.xRegs := by
+            unfold abi.CTX_X_REG_COUNT abiReal; rfl
           rw [hlenM]; exact hctx ▸ hle
         refine map_args_eq (h := heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
           (X := P.X g) (σt := movePc (R.T.st k.1) cl.pos.val) (mabi := abiReal)
