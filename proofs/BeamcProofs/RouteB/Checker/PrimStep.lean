@@ -70,21 +70,19 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
   rw [i1]
   simp only [bind_ok, desc]
   rcases hr with ⟨nr, hr⟩ | ⟨hr, r2, raw, h2, hcb, hand⟩
-  · have hs : mach_verify.linear.table.prim_fail_sentinel prow = ok (some 0#u64) := by
-      unfold mach_verify.linear.table.prim_fail_sentinel; rw [hr]
-    simp [hp, hr, hs, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+  · simp [hp, hr, mach_verify.linear.table.prim_fail_sentinel,
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq,
       BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
   · have i2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize = ok r2 :=
       index_of (by simpa using h2)
     have hpbo : abi_names.PRIM_BRANCH_ONLY = ok 4294967296#u64 := by
       unfold abi_names.PRIM_BRANCH_ONLY
-      have hsh := UScalar.shiftLeft_IScalar_spec (x := 1#u64) (y := 32#i32) (by decide) (by decide)
-      cases he : (1#u64 <<< 32#i32 : Result U64) with
-      | ret v =>
-        rw [he, WP.spec_ok] at hsh
-        exact congrArg ok (UScalar.eq_of_val_eq (by simpa using hsh))
-      | vis e _ => rw [he] at hsh; simp at hsh
-      | div => rw [he] at hsh; exact hsh.elim
+      show UScalar.shiftLeft_IScalar 1#u64 32#i32 = ok 4294967296#u64
+      unfold UScalar.shiftLeft_IScalar UScalar.shiftLeft
+      have h0 : 0 ≤ (32#i32 : I32).val := by decide
+      have h1 : (32#i32 : I32).toNat < UScalarTy.U64.numBits := by decide
+      simp only [h0, h1, ite_true, and_self]
+      congr 1; apply UScalar.eq_of_val_eq; decide
     have hs : mach_verify.linear.table.prim_fail_sentinel { prow with result := .XRegsTail } = ok (some 0#u64) := by
       unfold mach_verify.linear.table.prim_fail_sentinel; rfl
     simp [hp, hr, i2, hcb, hpbo, hand, hs,
