@@ -784,7 +784,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                       BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf nd = .Fresh kf := by
                     simpa [Option.map_eq_some_iff] using hkf
                   obtain ⟨nd, hnd', hof⟩ := hkf'
-                  have h0'' := BeamcProofs.CertCheck.AddSound.prefix_getElem? preZ' hnd'
+                  have h0'' := BeamcProofs.CertCheck.AddSound.prefix_getElem? (pre2.trans preZ') hnd'
                   rw [h0'] at h0''; obtain rfl := Option.some.inj h0''
                   cases hof
                 | succ j =>
