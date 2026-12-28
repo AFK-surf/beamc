@@ -390,15 +390,19 @@ theorem barrierTerms_mapGet_empty {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · have e := Result.ok_injective h; subst e; rfl
-  · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  · rw [if_pos rfl] at h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
     have hne : b1 = false := by
       unfold core.slice.Slice.is_empty at hb1
+      have hb1' := Result.ok_injective hb1
       have hlen : 0 < imm.val.length := (List.getElem?_eq_some_iff.mp hi).1
-      cases hb1
-      simp only [List.isEmpty_iff, Bool.false_eq_true]
-      intro he; simp [he] at hlen
+      rw [← hb1']
+      rw [Bool.eq_false_iff]
+      intro ht
+      simp only [decide_eq_true_eq] at ht
+      omega
     subst hne
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [if_neg (by decide)] at h
     obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
     have h11 : i1 = 11#u64 := by
       obtain ⟨hle, heq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi1
