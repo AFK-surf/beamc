@@ -263,6 +263,11 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   have kmul := not_getD (l := objF0.atoms) (s := "*") (by decide) (by decide)
   have knot := not_getD (l := objF0.atoms) (s := "not") (by decide) (by decide)
   have ksb := not_getD (l := objF0.atoms) (s := "split_binary") (by decide) (by decide)
+  have kabs := not_getD (l := objF0.atoms) (s := "abs") (by decide) (by decide)
+  have kmt0 := not_getD (l := objF0.atoms) (s := "monotonic_time") (by decide) (by decide)
+  have ktl := not_getD (l := objF0.atoms) (s := "tl") (by decide) (by decide)
+  have kbits := not_getD (l := objF0.atoms) (s := "bit_size") (by decide) (by decide)
+  have ksetel := not_getD (l := objF0.atoms) (s := "setelement") (by decide) (by decide)
   simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
     Prod.mk.injEq] at hb
   rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
@@ -280,7 +285,8 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
     ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ |
     ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ |
-    ⟨hm, -, -⟩
+    ⟨hm, -, -⟩ |
+    ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨hm, -, -⟩ | ⟨hm, -, -⟩
   · rw [km m hm, kf f hf]; exact gmiBuiltin
   · rw [km m hm, kf f hf]; exact gmiBuiltin2
   · exact absurd hf (kd f)
@@ -367,6 +373,14 @@ theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f
   · exact absurd hf (knot f)
   · exact absurd hf (ksb f)
   · exact absurd hm (kets m)
+  · exact absurd hf (kabs f)
+  · exact absurd hf (kmt0 f)
+  · exact absurd hm (kets m)
+  · exact absurd hf (ktl f)
+  · exact absurd hf (kbits f)
+  · exact absurd hf (ksetel f)
+  · exact absurd hm (kmaps m)
+  · exact absurd hm (kmaps m)
 
 /-- **`LitSees` on the F0 run**: its programs have no literals (`stF0_literals`), so no literal
 lookup succeeds. -/
