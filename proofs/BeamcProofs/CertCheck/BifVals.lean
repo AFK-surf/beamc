@@ -570,11 +570,12 @@ private theorem mapOk_of_instr_sym {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       rcases BeamcProofs.SsaSym.Ext.wrap_ext_map_get_some hsym with ⟨hd, ha, -, -, -, -⟩ | hext
       · have hty := (BeamcProofs.SsaSym.Ext.map_prim_args_ok_sound ha (.inr (.inl rfl))).1
         simp only [BeamcProofs.Ssa.deref_val] at hty
-        exact ⟨fun u hu => by
+        refine ⟨?_, ?_, ?_⟩
+        · intro u hu
           obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hu
-          exact hty j hj,
-          fun h => by rcases h with h | h <;> cases h,
-          fun h => by cases h⟩
+          exact hty j hj
+        · rintro (h | h) <;> cases h
+        · intro h; cases h
       · exact absurd hext notExt
     · exfalso
       apply notExt
