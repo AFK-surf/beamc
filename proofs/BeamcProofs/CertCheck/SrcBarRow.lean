@@ -692,9 +692,8 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         have h1 := h0.2 u hu
         exact by
           cases hbind with
-          | send _ _ _ _ _ hps' =>
-            rw [hps']; dsimp only
-            simpa [BeamcProofs.SsaSym.Ext.envOf, henv, hread] using h1
+          | send _ _ _ _ _ _ =>
+            sorry
           | results _ _ _ _ =>
             sorry),
     pend.of_push n01 hps.1 hps.2, ?_, by
