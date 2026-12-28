@@ -721,13 +721,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           have ew : w = BeamcProofs.Sim.MachEv.theNonValue := by rw [← hw', hRR, hnv]
           rw [ew] at hnp
           refine ⟨.I64, .i64 (Int64.ofInt BeamcProofs.Sim.MachEv.theNonValue.toInt), ?_, ?_⟩
-          · obtain ⟨_, _, _, _, _, _, _, hfin, hb1⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
-            have hb_op_imm : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-                bar.op = op ∧ bar.imm = imm := by
-              intro bar hb; rw [hb1] at hb; simp at hb; obtain rfl := hb; exact ⟨rfl, rfl⟩
-            unfold excVn
+          · unfold excVn
             rw [if_pos ⟨hp, ⟨_, hbar, y, hm, rfl⟩, hvn, hnp, fun bar hb => by
-              obtain ⟨ho, hi'⟩ := hb_op_imm bar hb; rw [ho, hi']; exact hnoMap⟩, hnp]
+              rw [hbar] at hb; cases hb; exact hnoMap⟩, hnp]
             rfl
           · rw [hnv]
             rfl
@@ -787,7 +783,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         rcases retW (.reg (Classical.choose hr))
             (retF (.reg (Classical.choose hr)) e.2 ht hf (Classical.choose_spec hr)) with h | hn | ⟨_, _, hn, -⟩
         · exact h.1
-        · exact absurd hf (noFresh hn.2 e.2 ht)
+        · exact absurd hf (noFresh hn.2.1 e.2 ht)
         · exact absurd hf (noFresh hn e.2 ht)
       exact ⟨_, x, by unfold barPin; rw [if_neg np, dif_pos hr]; rfl, hx,
         (nf.fresh (tnew _ ht hf) x).keep (BeamcProofs.CertCheck.TagsWalk.tgt_event_facts R hte)⟩

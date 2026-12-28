@@ -122,10 +122,10 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
           · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
             cases ho
             exact absurd hl (nb _ _ _ _)
-          · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_xregs_tail_branch_call_bar hp hq
+          · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_xregs_tail_branch_call_bar hp hq.2
             cases ho
             exact absurd hl (nb _ _ _ _)
-          · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
+          · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq.2
             cases ho
             exact absurd hl (nb _ _ _ _)
         · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
