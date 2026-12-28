@@ -259,42 +259,44 @@ theorem src_term_edge_readableSub {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     obtain ⟨uses, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ops, arS⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases hov : arS.overflow
-    case true =>
-      exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov h) (fun e => by cases Result.ok_injective e)
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov h) (fun e => by cases Result.ok_injective e)
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hov h
     obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases hb1 : b1
-    case true =>
-      exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb1 h) (fun e => by cases Result.ok_injective e)
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb1 h) (fun e => by cases Result.ok_injective e)
     replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
-    have termCase : ∀ {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym},
-        (match ts with
-          | .Goto cond edges =>
-            BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto arS f px ps bu cond edges arm w
-          | _ => _) = ok (certcheck_mach.path_check.SrcOut.Edge t a, ar1, ps1, w1) →
-        ∃ cond edges arS,
-          BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto arS f px ps bu cond edges arm w =
-            ok (.Edge t a, ar1, ps1, w1) := by
-      intro ts hts
-      cases ts with
-      | Goto cond edges => exact ⟨cond, edges, arS, hts⟩
-      | Exit _ => cases Result.ok_injective hts
-      | Raise _ => cases Result.ok_injective hts
-      | Call _ _ _ => cases Result.ok_injective hts
-      | TailCall _ _ => cases Result.ok_injective hts
-      | TailCallBif _ _ _ => cases Result.ok_injective hts
-      | Unreach => cases Result.ok_injective hts
     rw [heq] at h
     rcases ht with ⟨d, args, htm⟩ | ⟨c, t1, a1, t2, a2, htm⟩ | ⟨val, kind, cs, df, da, htm⟩
     · rw [htm] at h
       obtain ⟨ts, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      exact termCase h
+      cases ts with
+      | Goto cond edges => exact ⟨cond, edges, arS, h⟩
+      | Exit _ => cases Result.ok_injective h
+      | Raise _ => cases Result.ok_injective h
+      | Call _ _ _ => cases Result.ok_injective h
+      | TailCall _ _ => cases Result.ok_injective h
+      | TailCallBif _ _ _ => cases Result.ok_injective h
+      | Unreach => cases Result.ok_injective h
     · rw [htm] at h
       obtain ⟨ts, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      exact termCase h
+      cases ts with
+      | Goto cond edges => exact ⟨cond, edges, arS, h⟩
+      | Exit _ => cases Result.ok_injective h
+      | Raise _ => cases Result.ok_injective h
+      | Call _ _ _ => cases Result.ok_injective h
+      | TailCall _ _ => cases Result.ok_injective h
+      | TailCallBif _ _ _ => cases Result.ok_injective h
+      | Unreach => cases Result.ok_injective h
     · rw [htm] at h
       obtain ⟨ts, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      exact termCase h
+      cases ts with
+      | Goto cond edges => exact ⟨cond, edges, arS, h⟩
+      | Exit _ => cases Result.ok_injective h
+      | Raise _ => cases Result.ok_injective h
+      | Call _ _ _ => cases Result.ok_injective h
+      | TailCall _ _ => cases Result.ok_injective h
+      | TailCallBif _ _ _ => cases Result.ok_injective h
+      | Unreach => cases Result.ok_injective h
   obtain ⟨cond, edges, arS, hgo⟩ := hg
   obtain ⟨e, -, -, -, hcase⟩ := BeamcProofs.SsaSym.Ext.srcGoto_edge hgo
   rcases hcase with ⟨-, -, rfl, -⟩ | ⟨-, -, d, ps2, hnd, -, -, dv, -, hps⟩ |
