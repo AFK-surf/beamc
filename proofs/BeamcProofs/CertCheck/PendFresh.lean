@@ -2430,7 +2430,8 @@ theorem resolveEnd_noKid (R : Reads) {x : Nat} {kf : U32}
   case Edge blk args =>
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨g1, r1⟩ := resolveAll_noKid (xs := alloc.vec.Vec.deref args) R hfr hnn nk nst he hr
+    obtain ⟨g1, r1⟩ := resolveAll_noKid (xs := alloc.vec.Vec.deref args) R hfr hnn nk nst
+      (fun u hu => he u (by simpa [BeamcProofs.Ssa.deref_val] using hu)) hr
     split at h
     · obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g1, fun ho => ⟨(r1 ho).1, (r1 ho).2.1⟩⟩
     · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -2438,11 +2439,13 @@ theorem resolveEnd_noKid (R : Reads) {x : Nat} {kf : U32}
   case Return vals =>
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨g1, r1⟩ := resolveAll_noKid (xs := alloc.vec.Vec.deref vals) R hfr hnn nk nst he hr
+    obtain ⟨g1, r1⟩ := resolveAll_noKid (xs := alloc.vec.Vec.deref vals) R hfr hnn nk nst
+      (fun u hu => he u (by simpa [BeamcProofs.Ssa.deref_val] using hu)) hr
     split at h <;> (obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g1, fun ho => ⟨(r1 ho).1, (r1 ho).2.1⟩⟩)
   case TailCall callee imm args =>
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨g1, r1⟩ := resolveAll_noKid (xs := alloc.vec.Vec.deref args) R hfr hnn nk nst he.2 hr
+    obtain ⟨g1, r1⟩ := resolveAll_noKid (xs := alloc.vec.Vec.deref args) R hfr hnn nk nst
+      (fun u hu => he.2 u (by simpa [BeamcProofs.Ssa.deref_val] using hu)) hr
     obtain ⟨⟨ar2, st2, cl⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
     have hm_nk : Grows ar1 ar2 ∧ (ar2.overflow = false → NoKid x ar2 ∧ ¬ StateNodeF st2 x) := by
       split at hm
@@ -2488,8 +2491,8 @@ theorem resolveEnd_noKid (R : Reads) {x : Nat} {kf : U32}
       obtain ⟨nk2, nst2, -⟩ := r2 ho2
       exact ⟨nk2, nst2⟩
     split at h
-    · dsimp only at h
-      obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact res
+    · simp only [ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨-, rfl, rfl⟩ := h; exact res
     · by_cases hr : r = ssa_sym.sym.NONE <;>
       · simp [hr] at h
         obtain ⟨-, rfl, rfl⟩ := h
