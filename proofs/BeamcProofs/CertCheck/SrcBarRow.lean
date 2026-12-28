@@ -713,10 +713,11 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                 (by simp [BeamcProofs.SsaSym.Ext.symOperands,
                   BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
               have hne_none : v.val ≠ BeamcProofs.SsaSym.NONE := fun h => ne (UScalar.eq_of_val_eq (by
-                change v.val = BeamcProofs.SsaSym.NONE; exact h))
+                have h' : v.val = BeamcProofs.SsaSym.NONE := h
+                simpa [BeamcProofs.SsaSym.NONE, BeamcCore.Opt.ssa_sym.sym.NONE] using h'))
               obtain ⟨-, -, hden⟩ := BeamcProofs.SsaSym.Ext.src_val_regis hv nov1 (by omega)
                 (BeamcProofs.SsaSym.Ext.envDenote_keep (BeamcProofs.SsaSym.Ext.envDenote_prefix at1.env pc3)
-                  henv.symm hread.symm) dom hne_none S.raw
+                  henv hread) dom hne_none S.raw
               rw [hvi] at hden
               obtain ⟨y, hy⟩ := hden.some (hx dst dest msg reds rfl)
               exact BeamcProofs.CertCheck.CutWalk.deadRaw_not_denote hd hy
