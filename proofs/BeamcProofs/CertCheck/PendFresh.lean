@@ -318,9 +318,9 @@ theorem pair_results_onlyLeaves {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Beam
               exact OnlyLeavesAdded.refl ar
           peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
           have o1 := o0.trans (pair_results_loop_onlyLeaves hl)
-          dsimp only at h
-          rw [ite_eq_iff] at h
-          rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact o1)
+          change (if dup = true then ok (core.result.Result.Err (), ar1, seen1)
+            else ok (core.result.Result.Ok (some vs), ar1, seen1)) = ok r at h
+          split at h <;> (ok_inj h; subst h; exact o1)
 
 theorem paired_results_onlyLeaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
@@ -374,9 +374,8 @@ theorem paired_results_onlyLeaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
           simp at step
         · ok_inj step; subst step; exact inv
       · ok_inj step; subst step; exact inv
-  dsimp only at h
-  rw [ite_eq_iff] at h
-  rcases h with ⟨-, h⟩ | ⟨-, h⟩
+  change (if ok1 = true then ok (some out1, ar1) else ok (none, ar1)) = ok (some out, ar') at h
+  split at h
   · ok_inj h; obtain ⟨-, rfl⟩ := h; exact inv
   · ok_inj h; simp at h
 
