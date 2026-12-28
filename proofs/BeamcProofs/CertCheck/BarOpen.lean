@@ -41,7 +41,7 @@ theorem cutEnvV_opens {X : CutCtx World} {entryCsr entryCsr' : Nat → BitVec 64
     (vle : view'.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma y'.2.1.epoch.val = some σt'.m.mem)
     (sees : view'.Sees X.prog.literals)
-    (live : ∀ u, BeamcProofs.CertCheck.Walk.AliveVal y'.1 ps' y'.2.1.epoch u → live' u)
+    (live : ∀ u, BeamcProofs.CertCheck.Walk.AliveVal y'.1 ps' y'.2.1.epoch u ∧ ¬ DeadMapGet ps' npin' u → live' u)
     (known : ViewFacts X.f Zn' npin' y'.1 y'.2.1 view') (gcs : y'.2.1.epoch ∈ ps'.gc_epochs.val) :
     CutEnvV X entryCsr' pin ma Zn' npin' y' ps'
       { E with view := view', epoch := y'.2.1.epoch.val, csr := fun k => some (entryCsr' k), live := live' } := by
