@@ -69,12 +69,10 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
     index_of (by simpa using h1)
   rw [i1]
   simp only [bind_ok, desc]
-  rw [hp]
-  simp only [bind_ok]
   rcases hr with ⟨nr, hr⟩ | ⟨hr, r2, raw, h2, hcb, hand⟩
   · have hs : mach_verify.linear.table.prim_fail_sentinel prow = ok (some 0#u64) := by
       unfold mach_verify.linear.table.prim_fail_sentinel; rw [hr]
-    simp [hr, hs, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+    simp [hp, hr, hs, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
       BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
   · have i2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize = ok r2 :=
       index_of (by simpa using h2)
@@ -89,8 +87,7 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
       | div => rw [he] at hsh; exact hsh.elim
     have hs : mach_verify.linear.table.prim_fail_sentinel { prow with result := .XRegsTail } = ok (some 0#u64) := by
       unfold mach_verify.linear.table.prim_fail_sentinel; rfl
-    rw [hr]
-    simp only [bind_ok, ↓reduceIte, i2, hcb, hpbo, hand, bne_self_eq_false, hs,
+    simp [hp, hr, i2, hcb, hpbo, hand, hs,
       core.option.Option.Insts.CoreCmpPartialEqOption.eq,
       BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
 
