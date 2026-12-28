@@ -1595,7 +1595,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               unfold certcheck_mach.path_check.barrier_key
               simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk,
                 certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
-              rw [clone_valId_vec]; rfl
+              rw [clone_valId_vec, bind_ok]
             · obtain ⟨kp, hkp⟩ := prim_key_ok_13
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               have hdefs : certcheck_mach.path_check.prim_defs_ok dsM.deref .MapPutExact usM.deref = ok true := by
@@ -1614,7 +1614,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               unfold certcheck_mach.path_check.barrier_key
               simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk,
                 certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
-              rw [clone_valId_vec]; rfl
+              rw [clone_valId_vec, bind_ok]
           obtain ⟨keyPut, hkeyPut⟩ := hkey_put
           have hfl_n' : flM = none := by
             rcases hflM with h | ⟨hp, -⟩
@@ -1832,7 +1832,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 (dsM.val.map (slot (P.X g).entry)) none failM) := by
           rw [hstepM, hwrites_eq, hfl_n, hep_has]
         rcases hout with ⟨vs, proc', tr', heval, hret1⟩ | ⟨e, proc', tr', heval, hret0⟩
-        · have heval_s := evalMapPrim_values (proc := σ1.process) (m := σ1.currentModule) (.inl rfl) heval
+        · have heval_s : Prim.eval (P.X g).runtime σ1.currentModule σ1.process .hasMapFields vsM =
+              .values vs proc' tr' := by
+            rw [(S.shared g hg).2.2.2.1]
+            exact evalMapPrim_values (proc := σ1.process) (m := σ1.currentModule) (.inl rfl) heval
           refine ⟨true, by simpa using hret1, ?_⟩
           have hlen1 : (dsM.val.map (·.val)).length =
               [if boxedM then FullVal.atom BeamcProofs.Spec.atomTrue else FullVal.bool true].length := by simp [hd1]
@@ -1845,11 +1848,16 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
             split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
               FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-              FullSsa.ExtPrim.eval, heval_s, hd1, hlen1]
+              FullSsa.ExtPrim.eval, heval_s, hd1, hlen1, FullSsa.bindResults,
+              BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, ProcKeep]
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by simp [hpop_eq]⟩,
-            hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'), by simp [hd1], hreg'⟩, hpk'⟩
-        · have heval_s := evalMapPrim_failed (proc := σ1.process) (m := σ1.currentModule) (.inl rfl) heval
+            hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
+            by simp [verifierDestinations, hd1], hreg'⟩, hpk'⟩
+        · have heval_s : Prim.eval (P.X g).runtime σ1.currentModule σ1.process .hasMapFields vsM =
+              .failed e proc' tr' := by
+            rw [(S.shared g hg).2.2.2.1]
+            exact evalMapPrim_failed (proc := σ1.process) (m := σ1.currentModule) (.inl rfl) heval
           refine ⟨false, by simpa using hret0, ?_⟩
           have hlen1 : (dsM.val.map (·.val)).length =
               [if boxedM then FullVal.atom BeamcProofs.Spec.atomFalse else FullVal.bool false].length := by simp [hd1]
@@ -1862,10 +1870,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
             split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
               FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-              FullSsa.ExtPrim.eval, heval_s, hd1, hlen1]
+              FullSsa.ExtPrim.eval, heval_s, hd1, hlen1, FullSsa.bindResults,
+              BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, ProcKeep]
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by simp [hpop_eq]⟩,
-            hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'), by simp [hd1], hreg'⟩, hpk'⟩
+            hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
+            by simp [verifierDestinations, hd1], hreg'⟩, hpk'⟩
       obtain ⟨σ', hs1, land1, pk1⟩ := hstep_bv
       have fE : (R.T.st k'.1).func = g := cb.func.trans fk
       have land : Landed R g k k' := landed_next r.B r.frames r.pc S.thunk F.table S.shared
@@ -2273,7 +2283,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       unfold certcheck_mach.path_check.barrier_key
       simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get,
         certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
-      rw [clone_valId_vec]
+      rw [clone_valId_vec, bind_ok]
       rfl), Q.pc,
       ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
     have hd : ds.val[j]? = some d := hd
