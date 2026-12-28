@@ -915,6 +915,141 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
       obtain ⟨_, _, failure, hcont, -⟩ := lowered
       exact absurd (hb failure hcont) (by simp)
 
+/-- **At a map primitive row the frame holds no exception.** -/
+private theorem free_mapPrim {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : State World}
+    {s : MachEv.State World} {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {pop : BeamcCore.Opt.ssa.PrimOp}
+    {us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {fl : Option BeamcCore.Opt.ssa.BlockId}
+    (Q : SrcMapPrim P mabi g σ1 s b k sb ds pop us fl)
+    (hmap : pop = .HasMapFields ∨ pop = .MapGetElements ∨ pop = .MapPutAssoc ∨ pop = .MapPutExact)
+    (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos (P.X g).code σ1) :
+    σ1.frame.caught = none := by
+  obtain ⟨ep, writes, failure, hst, hep, -⟩ := srcMapPrim_step Q hmap
+  obtain ⟨blk, rws, hb', hbe, hcode⟩ := Q.rows
+  obtain rfl : sb = blk := Option.some.inj (Q.hb.symm.trans hb')
+  obtain ⟨-, fwd, -⟩ := BeamcProofs.Opt.Extracted.CoreToFullSsa.blockExt_rows hbe
+  obtain ⟨rw', hrw, lowered⟩ := fwd k _ Q.hk
+  have at_ : ((P.X g).code.blocks σ1.currentModule)[σ1.frame.point.pc]? = some rw' := by
+    rw [Q.md, Q.pc]; exact hcode k rw' hrw
+  have hprim : ∃ p' a' w' r' l',
+      rw' = BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock (P.X g).f (P.X g).base p' a' w' r' l' := by
+    rcases hmap with rfl | rfl | rfl | rfl
+    · unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
+      simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.testPrim, Option.bind_eq_bind, Option.bind_none,
+        Option.bind_some, pure] at lowered
+      simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
+      obtain ⟨boxed, _, failure, _, h⟩ := lowered
+      exact ⟨_, _, _, _, _, h.symm⟩
+    all_goals
+      unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.instrExt at lowered
+      simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.callEdge,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.instr, BeamcProofs.Opt.Extracted.CoreToFullSsa.prim,
+        Option.bind_eq_bind, Option.bind_some, pure,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.resultRep,
+        BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] at lowered
+      split at lowered
+      · rename_i body hb
+        rw [Option.bind_eq_some_iff] at hb
+        obtain ⟨failure, _, hf⟩ := hb
+        simp only [Option.some.injEq] at hf lowered
+        exact ⟨_, _, _, _, _, lowered.symm⟩
+      · rename_i other ne hb
+        rw [Option.bind_eq_some_iff] at hb
+        obtain ⟨_, _, hf⟩ := hb
+        simp only [Option.some.injEq] at hf
+        exact absurd hf.symm (ne _)
+      · rename_i hb
+        simp only [Option.bind_eq_none_iff] at hb
+        simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveWithOperands,
+          BeamcProofs.Opt.Extracted.CoreToFullSsa.prim, Option.bind_eq_bind, Option.bind_some,
+          Option.bind_none, pure] at lowered
+        simp only [Option.bind_eq_some_iff, Option.some.injEq] at lowered
+        obtain ⟨_, _, failure, hcont, -⟩ := lowered
+        exact absurd (hb failure hcont) (by simp)
+  obtain ⟨p', a', w', r', l', hrw'⟩ := hprim
+  subst hrw'
+  have hnc : ∀ p' a' w' r' l',
+      ¬ BeamcProofs.CertCheck.CaughtPos.IsCheck
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock (P.X g).f (P.X g).base p' a' w' r' l') := by
+    intro p' a' w' r' l' hc
+    unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock at hc
+    split at hc
+    · cases hc
+    · unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive at hc
+      split at hc <;> cases hc
+  have hnl : ∀ k w,
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock (P.X g).f (P.X g).base p' a' w' r' l' ≠
+        .ext (.landing k w) := by
+    intro k w h
+    unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock at h
+    split at h
+    · cases h
+    · unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive at h
+      split at h <;> cases h
+  have hnj : ∀ e,
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock (P.X g).f (P.X g).base p' a' w' r' l' ≠
+        .control (.condBr (.constant (.bool true)) e e) := by
+    intro e h
+    unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock at h
+    split at h
+    · cases h
+    · unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive at h
+      split at h <;> cases h
+  exact pos.none_at_row at_ (hnc _ _ _ _ _) hnl hnj
+
+/-- **`HasMapFields` (code 8, `.Query`) has no fail sentinel, so `call_exc_value` rejects it.** -/
+private theorem hasMapFields_noExc {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {q : Usize} {n0 r1 : U32} {key : alloc.vec.Vec U64}
+    (hat : mf.ops.val[q.val]? = some (.CallRt .Prim n0))
+    (h1 : p.ri.args.val[1]? = some r1.toNat.toU8)
+    (desc : mach_verify.segprod.prim_desc_before mf q r1.toNat.toU8 = ok (some (8#u32, key))) {k : U64} :
+    mach_verify.segprod.call_exc_value p mf q k ≠ ok true := by
+  intro h
+  unfold mach_verify.segprod.call_exc_value at h
+  rw [index_of hat] at h
+  simp only [bind_ok] at h
+  have h : mach_verify.segprod.rt_exc_value p mf q .Prim k = ok true := h
+  unfold mach_verify.segprod.rt_exc_value at h
+  have e0 : abi_names.native_thunk.NativeThunk.from_rt .Prim = ok .Prim := rfl
+  rw [e0] at h
+  simp only [bind_ok] at h
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => simp at h
+  | some row =>
+    simp only [(BeamcProofs.RouteB.Checker.PrimStep.prim_row_facts row).1] at h
+    unfold mach_verify.segprod.prim_exc_value at h
+    have i1 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 1#usize = ok r1.toNat.toU8 :=
+      index_of (by simpa using h1)
+    rw [i1] at h
+    simp only [bind_ok, desc] at h
+    have hp8 : mach_verify.linear.table.prim_row 8#u32 = ok (some ⟨8#u32, 0#u32, .Query, false⟩) := by decide
+    simp only [hp8, bind_ok] at h
+    simp [mach_verify.linear.table.prim_fail_sentinel, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant] at h
+
+/-- **Back from a `HasMapFields` call the machine is at no check that fails.** -/
+private theorem noFail_hasMapFields {P : WProg World} {g q0 : Nat} {s : MachEv.State World}
+    (hf : s.func = g) (hp : s.m.pc = q0 + 1) {n0 : U32} {r1 : U8} {key : alloc.vec.Vec U64}
+    (o3 : (P.W g).mf.ops.val[q0]? = some (.CallRt .Prim n0))
+    (h1 : (P.W g).p0.ri.args.val[1]? = some r1)
+    (desc : mach_verify.segprod.prim_desc_before (P.W g).mf (UScalar.cast .Usize q0) r1 = ok (some (8#u32, key))) :
+    ¬ AtFail P s := by
+  subst hf
+  rintro ⟨-, q, l, im, K, hpc, -, -⟩
+  obtain ⟨im', k, -, -, exc⟩ := K.cmp
+  have hq : q = UScalar.cast .Usize q0 := by
+    apply UScalar.eq_of_val_eq
+    have hlt := (List.getElem?_eq_some_iff.mp o3).1
+    have := UScalar.cast_val_mod_pow_of_inBounds_eq .Usize q0 (by omega)
+    omega
+  rw [hq] at exc
+  have := exc (P.W s.func).p0 rfl fun r n h => by rw [show q.val = q0 by omega] at h; rw [o3] at h; cases h
+  exact hasMapFields_noExc (r1 := r1.toNat.toU32) (by rw [show q.val = q0 by omega]; exact o3)
+    (by simpa using h1) (by simpa using desc) (by simpa using this)
+
 /-- `xArgsRepr` is functional in its decoded argument list. -/
 theorem xArgsRepr_eq {arch : MachEv.Arch} {mabi : MachEv.Abi} {prog : MachEv.Prog}
     {s : MachEv.State World} {n : Nat} {a1 a2 : List FullVal}
@@ -1079,9 +1214,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
           rcases hepM with ⟨_, _, h, -⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> (
             rw [h]
-            cases flM <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
+            cases flM <;> (try split) <;> try simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive,
               FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr])
-          all_goals (split <;> simp [FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr])
         exact absurd hbad (hsafe1 0 [] σ1 (.nil σ1))
     -- for code 12/13 (MapPutAssoc/MapPutExact), both sides share a clean proof
     have put_case : (codeM = 12#u32 ∧ popM = .MapPutAssoc ∧ dsM.val.length = 1) ∨
@@ -1214,6 +1348,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
                   FullSsa.ExtPrim.eval, heval_s, FullSsa.bindResults, BeamcProofs.SsaSym.Ext.writesOf,
                   State.advance, State.withRegs]
+                refine ⟨rfl, rfl, rfl, ?_⟩
                 exact ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by rcases hpop_eq with h | h <;> simp [h]⟩,
@@ -1364,9 +1499,16 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
           rw [x86] at fr0
           exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H0 ha0 BA0.kind BA0.col fr0
+        have free1 : σ1.frame.caught = none := free_mapPrim QM hmap_op (by
+          rw [(S.shared g hg).2.2.2.2.1]
+          exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
+        have freeE : σ'.frame.caught = none := by
+          cases hc : σ'.frame.caught with
+          | none => rfl
+          | some x => exact absurd (free1.symm.trans (pk1.caught x hc)) (by simp)
         exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
           (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 (hev.trans htr)
-            (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) (by trivial)) tgt)
+            (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt)
           fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 ent
       · -- `.failed e`: `PrimSite` via `raised_site`
@@ -1415,11 +1557,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           show BeamcProofs.RouteB.Checker.CutCompose.low P.runtime P.code σ1 = .done (tr' ++ [.evExit e]) (.exited e)
           unfold BeamcProofs.RouteB.Checker.CutCompose.low BeamcProofs.Top.resumeStep
           rw [← (S.shared g hg).2.2.2.1, ← (S.shared g hg).2.2.2.2.1, hstepM, hwrites_eq, hfl_n]
-          rcases hep_put with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
-            simp [primOp, BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
+          rcases hep_put with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (
+            dsimp only [primOp] at heval_s
+            simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
               BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
               FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-              FullSsa.ExtPrim.eval, heval_s]
+              FullSsa.ExtPrim.eval, heval_s])
     have has_case : codeM = 8#u32 ∧ popM = .HasMapFields ∧ dsM.val.length = 1 →
         RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
           (movePc (R.T.st k.1) cl.pos.val) := by
@@ -1535,8 +1678,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           cases Option.some.inj (hcal'.symm.trans h1); rw [sem] at h2; cases h2)
         (fun sp h => by rw [hcop] at h; cases h)
         (fun h => by
-          have ho : (R.T.st k'.1).outcome = .running := h.2.2.2.2.2.2.2.1
-          rw [fE] at ho; exact absurd ho (by decide))
+          obtain ⟨r1d, hr1d, hdescd⟩ := BM.desc
+          exact noFail_hasMapFields fE cb.pc (cl.atOp.trans (congrArg some hcop)) hr1d
+            (by simpa [cl.pos] using hdescd) h)
       have trav' : R.ATrav k0 (i + 1) (k'.1, 0) := by
         rw [← hk0]
         exact atrav_next S r hg hop trav ep hI hp hx hl arm he ⟨land.stub, land.func, land.prop, land.window⟩ fk cb.frames
@@ -1695,9 +1839,16 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           fun h => S.ret.fc.noSave0 g (by rw [frame, h]; rfl)
         rw [x86] at fr0
         exact homes_bar x86 S.shared hg F S.ret.fc frame R0 CutStepGlue.gcGrows H0 ha0 BA0.kind BA0.col fr0
+      have free1 : σ1.frame.caught = none := free_mapPrim QM hmap_op (by
+        rw [(S.shared g hg).2.2.2.2.1]
+        exact pos_quiet S.shared hg F.edge.rows stack.2.2.2.2.2.pos run pk)
+      have freeE : σ'.frame.caught = none := by
+        cases hc : σ'.frame.caught with
+        | none => rfl
+        | some x => exact absurd (free1.symm.trans (pk1.caught x hc)) (by simp)
       exact .returned land (homeCsr P.arch P.prog (R.T.st k'.1))
         (runs_prim R0 S hg hI H0 run stop QM.hb QM.hk QM.pc hs1 (hev.trans htr)
-          (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) (by trivial)) tgt)
+          (stack_makeFun S x86 cs rfl hereS hereE hcal' next (.inr sem) sat stack (pk.trans pk1) freeE) tgt)
         fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
           (fun h => by rw [coll] at h; cases h) stack.2.1 ent
     rcases hmapM with ⟨rfl, rfl, hd1⟩ | ⟨rfl, rfl, hus2, hdlen⟩ | ⟨rfl, rfl, hd1⟩ | ⟨rfl, rfl, hd1⟩
@@ -1896,7 +2047,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     obtain ⟨-, places⟩ := (prim_places R0 S hg H ha2 B2).2 bar hbar
     refine ⟨_, _, _, _, _, Q.hb, Q.hk, by
       unfold certcheck_mach.path_check.barrier_key
-      simp [certcheck_mach.path_check.barrier_key_loop0], Q.pc,
+      simp [certcheck_mach.path_check.barrier_key_loop0,
+        certcheck_mach.path_check.prim_defs_ok, certcheck_mach.path_check.prim_query_key,
+        encode.prim_key, mach_verify.linear.table.prim_row,
+        show Slice.len ds.deref = 3#usize by apply UScalar.eq_of_val_eq; simpa [Slice.length] using d3], Q.pc,
       ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
     have hd : ds.val[j]? = some d := hd
     have hj : j < 3 := by
