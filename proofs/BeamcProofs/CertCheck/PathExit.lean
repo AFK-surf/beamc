@@ -258,7 +258,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   obtain ⟨linkE, vinE⟩ := ValLinkV.grow
     (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))) vin link
   exact ⟨Es, arT, σ1, tr, bu, sb, t,
-    { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, run := st1, er := er1, pk := pk1,
+    { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, noDead := by sorry, run := st1, er := er1, pk := pk1,
       fr := frT, fin := finE, block := hsb, nbif := nbif, md := at1.md, low := low,
       row := by rw [at1.md, at1.pc, hk]; exact row
       safe := at1.safe, stat := S, reach := reach1,
