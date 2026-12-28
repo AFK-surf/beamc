@@ -1159,6 +1159,7 @@ FUN_ROWS = {"rt.MakeFun", "rt.ApplyFun", "rt.ApplyMfa"}
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from nc_rows import NC_EXTRA  # noqa: E402
 from termfp import KINDS  # noqa: E402
+import bsmatch  # noqa: E402  (C38)
 import excprim  # noqa: E402  (C37)
 
 def sym_module(sym):
@@ -2448,9 +2449,15 @@ def main():
                 fun_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)),
                           atoms, fun_ids, exc_err, funtab, exports)
                 repr_note(e, fr_allows if fr is not None else None, stats, fails, reprk)
+            if e["callee"] in ("rt.BsStartMatch", "rt.BsMatch"):
+                bsmatch.check_thunk(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+                continue
             if e["callee"] == "rt.Prim":
-                excprim.check(e, atoms, fr_allows if fr is not None else None, prim_marks, stats,
-                              lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+                if "bs_prim" in e["pre"]:
+                    bsmatch.check_prim(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+                else:
+                    excprim.check(e, atoms, fr_allows if fr is not None else None, prim_marks, stats,
+                                  lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] == "rt.Send" and fr is not None:
                 send_args_check(e, fr_allows, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
             if e["callee"] in ("rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"):
@@ -2768,6 +2775,11 @@ def main():
     if ks:
         print("- C37 rt.Prim (GetException, ReRaise): %s; failures %d" % (", ".join("%s %d" % (k, stats[("rt.Prim", k)]) for k in ks),
               sum(len(v) for k, v in fails.items() if k[1].startswith("C37"))))
+    c38ks = sorted((cc, k) for (cc, k) in stats if k.startswith("c38"))
+    if c38ks:
+        print("- C38 bs_match (thunks + OP_BS_*): %s; failures %d" % (
+              ", ".join("%s:%s %d" % (cc, k, stats[(cc, k)]) for (cc, k) in c38ks),
+              sum(len(v) for k, v in fails.items() if k[1].startswith("C38"))))
     b1 = lambda k: stats[("rt.RecvWait", k)]
     print("- B1 RecvWait (RT-BLOCKING-THUNK): calls returned %d (checked %d, undecided %d), polls %d, polls whose fetches were counted %d (undecided %d), blocked calls %d, blocked polls %d, CSR roots relocated during the wait %d, ended in the call %d, failures %d" %
           (b1("events") - noret["rt.RecvWait"], b1("b1-checked"), b1("b1-undecided"), b1("b1-polls"), b1("b1-fetch-polls"), b1("b1-fetch-undecided"), b1("b1-blocked-calls"), b1("b1-blocked-polls"), b1("b1-csr-relocated"),
