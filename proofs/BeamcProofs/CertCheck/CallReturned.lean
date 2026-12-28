@@ -769,10 +769,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                 obtain ⟨x, hx⟩ := envN.2.2.2.2 u r.val he hne
                 obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hx
                 exact deadRaw_not_denote hd hy
-              · have hbar_eq : bar = bar0 := by
-                  have hb' : ps'.bars.val[psT.bars.val.length]? = some bar := by rw [hbars]; exact hb
-                  exact Option.some.inj (hb'.symm.trans hbar0)
-                subst hbar_eq
+              · have hbar_eq : bar = bar0 := Option.some.inj (hb.symm.trans hbar0)
+                rw [hbar_eq] at hr
                 obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hr
                 cases idx with
                 | zero =>
