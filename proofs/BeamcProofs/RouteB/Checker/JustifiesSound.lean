@@ -134,7 +134,7 @@ theorem CondIs.denote_eq {f : BeamcCore.Opt.ssa.SsaFunction} {V : BeamcProofs.Ss
   · obtain ⟨b, hb, e⟩ := hF hn
     cases hb
     exact .inl e
-  · exact .inr ((hD hn).resolve_right fun ⟨he, -⟩ => by cases he)
+  · exact .inr ((hD hn).resolve_right fun ⟨he, _⟩ => by cases he)
 
 /-! ## A rule's premises are recorded literals -/
 
