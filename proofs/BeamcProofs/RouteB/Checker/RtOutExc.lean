@@ -462,6 +462,50 @@ end Tgt
 section MapPrim
 variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sigs} {g : Nat}
 
+/-- `evalMapPrim` always produces an empty trace. -/
+theorem evalMapPrim_trace_nil {runtime : Runtime World} {s : MachEv.State World}
+    {op : Prim} {args : List FullVal} {e : Exception} {p' : BeamcProofs.Spec.Process World} {tr' : Trace}
+    (hop : op = .hasMapFields ∨ op = .getMapElements ∨ op = .putMapAssoc ∨ op = .putMapExact)
+    (h : MachEv.evalMapPrim runtime s op args = .failed e p' tr') :
+    tr' = [] := by
+  have hput : ∀ exact (proc : BeamcProofs.Spec.Process World) entries args,
+      BeamcProofs.Spec.mapPutMany exact proc entries args = .failed e p' tr' → tr' = [] := by
+    intro exact proc entries args
+    induction args generalizing entries with
+    | nil => intro hh; simp [BeamcProofs.Spec.mapPutMany] at hh
+    | cons k rest ih =>
+      cases rest with
+      | nil => intro hh; simp [BeamcProofs.Spec.mapPutMany] at hh
+      | cons v rs =>
+        intro hh; unfold BeamcProofs.Spec.mapPutMany at hh
+        split at hh
+        · simp at hh; exact hh.2.2.symm
+        · exact ih _ hh
+  have hget : ∀ withRes (proc : BeamcProofs.Spec.Process World) args,
+      BeamcProofs.Spec.mapGetMany withRes proc args = .failed e p' tr' → tr' = [] := by
+    intro withRes proc args
+    unfold BeamcProofs.Spec.mapGetMany at *
+    split
+    · split <;> (intro hh; simp at hh; try exact hh.2.2.symm)
+    · intro hh; simp at hh; exact hh.2.2.symm
+    · intro hh; simp at hh; exact hh.2.2.symm
+  unfold MachEv.evalMapPrim at h
+  rcases hop with rfl | rfl | rfl | rfl
+  · exact hget false _ args h
+  · exact hget true _ args h
+  · cases args with
+    | nil => simp [Prim.eval] at h; exact h.2.2.symm
+    | cons m rs =>
+      cases m with
+      | map entries => exact hput false _ entries rs h
+      | _ => simp [Prim.eval] at h; exact h.2.2.symm
+  · cases args with
+    | nil => simp [Prim.eval] at h; exact h.2.2.symm
+    | cons m rs =>
+      cases m with
+      | map entries => exact hput true _ entries rs h
+      | _ => simp [Prim.eval] at h; exact h.2.2.symm
+
 /-- `evalMapPrim` matches `Prim.eval` at any caller module and process state on `.values`. -/
 theorem evalMapPrim_values {runtime : Runtime World} {s : MachEv.State World} {m : Nat}
     {proc : BeamcProofs.Spec.Process World}
@@ -1076,7 +1120,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have hle := xreg_words_ok_le hxw
           have hctx : beamc_core.abi.CTX_X_REG_COUNT.val = abiReal.xRegs := by
             unfold beamc_core.abi.CTX_X_REG_COUNT abiReal; rfl
-          omega
+          rw [hlenM]; exact hctx ▸ hle
         refine map_args_eq (h := heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
           (X := P.X g) (σt := movePc (R.T.st k.1) cl.pos.val) (mabi := abiReal)
           (QM.words vsM hallTyM hreadsM) hnotRaw hreadsM ?_ hxrM (eA.trans x86)
@@ -1300,7 +1344,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         · rw [heval] at he2; cases he2
         · rw [heval] at he2
           cases he2
-          refine ⟨hret0', e, tr', by simp [htr2], ?_, hexc2⟩
+          have htr_nil : tr' = [] := evalMapPrim_trace_nil hprim_map heval
+          refine ⟨hret0', e, tr', by simp [htr2, htr_nil], ?_, hexc2⟩
           have eR : (P.X g).runtime = P.runtime := (S.shared g hg).2.2.2.1
           have heval_s : primOp.eval (P.X g).runtime σ1.currentModule σ1.process vsM = .failed e σ1.process tr' :=
             evalMapPrim_failed hprim_map (eR.symm ▸ hvs_eq ▸ heval)
@@ -1368,7 +1413,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have hle := xreg_words_ok_le hxw
           have hctx : beamc_core.abi.CTX_X_REG_COUNT.val = abiReal.xRegs := by
             unfold beamc_core.abi.CTX_X_REG_COUNT abiReal; rfl
-          omega
+          rw [hlenM]; exact hctx ▸ hle
         refine map_args_eq (h := heapView (P.X g).arch (P.X g).prog (movePc (R.T.st k.1) cl.pos.val))
           (X := P.X g) (σt := movePc (R.T.st k.1) cl.pos.val) (mabi := abiReal)
           (QM.words vsM hallTyM hreadsM) hnotRaw hreadsM ?_ hxrM (eA.trans x86)
@@ -1690,9 +1735,13 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, h, -⟩ := h
     rw [sem] at h
     unfold MachEv.RowSem.holds at h
-    obtain ⟨htr, -, ⟨-, -, e, h1, -, h2⟩ | ⟨h, -⟩⟩ := h
+    obtain ⟨htr, -, ⟨-, -, e, h1, -, h2⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := h
     · exact ⟨htr, e, h1, h2⟩
     · exact absurd (isGet.symm.trans h) (by simp [MachEv.primReRaise])
+    · exact absurd (isGet.symm.trans h) (by simp [MachEv.primHasMapFields])
+    · exact absurd (isGet.symm.trans h) (by simp [MachEv.primMapGetElements])
+    · exact absurd (isGet.symm.trans h) (by simp [MachEv.primMapPutAssoc])
+    · exact absurd (isGet.symm.trans h) (by simp [MachEv.primMapPutExact])
   have x2 : FullRepr (heapView P.arch P.prog (R.T.st k'.1)) (MachEv.ctxWord abiReal (R.T.st k'.1) (.xReg 2))
       (.tuple (.atom P.prog.literals.rawMark :: .atom (Beam.classAtom em.cls) :: rest)) := x2
   -- the source's half: its frame holds the machine's exception
