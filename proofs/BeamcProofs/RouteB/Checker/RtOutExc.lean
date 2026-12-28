@@ -441,7 +441,7 @@ theorem prim_tgt (R0 : Reads) (S : ProgStat P mabi row sigs) (r : RunStat R) (x8
     obtain ⟨_, _, _, -, -, -, hpk, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc
     have h1 := BeamcProofs.RouteB.Checker.PrimStep.prim_key_head hpk
     rw [← hii, himm] at h1
-    rcases B.row with ⟨hc, -⟩ | ⟨hc, -⟩ <;> subst hc <;> cases Option.some.inj h1
+    rcases B.row with ⟨hc, -⟩ | ⟨hc, -⟩ <;> rw [hc] at h1 <;> cases h1
   refine ⟨barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha BA hk hin trav
     coll pc cb (by rw [seenB]) rfl rfl onlyR ?_ ?_ (fun _ _ => nmd)
     (fun bar hb q hq u hu => .inl (resTy bar hb q hq u hu))
@@ -469,16 +469,10 @@ theorem evalMapPrim_values {runtime : Runtime World} {s : MachEv.State World} {m
     (hop : op = .hasMapFields ∨ op = .getMapElements ∨ op = .putMapAssoc ∨ op = .putMapExact)
     (h : MachEv.evalMapPrim runtime s op args = .values vs p' tr') :
     op.eval runtime m proc args = .values vs proc tr' := by
+  have heq := Prim.eval_map_withProcess op hop runtime 0 m ⟨s.proc.pid, 0, #[], {}, s.proc.world⟩ proc args
   unfold MachEv.evalMapPrim at h
-  rcases hop with rfl | rfl | rfl | rfl
-  · simp only [Prim.eval] at h ⊢; exact h
-  · simp only [Prim.eval] at h ⊢; exact h
-  · cases args with
-    | nil => cases h
-    | cons hd tl => cases hd <;> simp only [Prim.eval] at h ⊢ <;> first | exact h | cases h
-  · cases args with
-    | nil => cases h
-    | cons hd tl => cases hd <;> simp only [Prim.eval] at h ⊢ <;> first | exact h | cases h
+  rw [h] at heq
+  exact heq.symm
 
 /-- `evalMapPrim` matches `Prim.eval` at any caller module and process state on `.failed`. -/
 theorem evalMapPrim_failed {runtime : Runtime World} {s : MachEv.State World} {m : Nat}
@@ -487,16 +481,10 @@ theorem evalMapPrim_failed {runtime : Runtime World} {s : MachEv.State World} {m
     (hop : op = .hasMapFields ∨ op = .getMapElements ∨ op = .putMapAssoc ∨ op = .putMapExact)
     (h : MachEv.evalMapPrim runtime s op args = .failed e p' tr') :
     op.eval runtime m proc args = .failed e proc tr' := by
+  have heq := Prim.eval_map_withProcess op hop runtime 0 m ⟨s.proc.pid, 0, #[], {}, s.proc.world⟩ proc args
   unfold MachEv.evalMapPrim at h
-  rcases hop with rfl | rfl | rfl | rfl
-  · simp only [Prim.eval] at h ⊢; exact h
-  · simp only [Prim.eval] at h ⊢; exact h
-  · cases args with
-    | nil => cases h
-    | cons hd tl => cases hd <;> simp only [Prim.eval] at h ⊢ <;> first | exact h | cases h
-  · cases args with
-    | nil => cases h
-    | cons hd tl => cases hd <;> simp only [Prim.eval] at h ⊢ <;> first | exact h | cases h
+  rw [h] at heq
+  exact heq.symm
 
 /-- If the source reads `vs` from `us` (via `SrcMapPrim.words`) and the machine decodes `args` from
 `x_regs[0..us.length]` (`xArgsRepr`), then `vs = args`. -/
@@ -521,11 +509,11 @@ theorem map_args_eq {h : HeapView} {entry : List BeamcCore.Opt.ssa.ValId}
       cases hfx : f x with
       | none => simp [hfx] at h
       | some y =>
-        simp only [hfx, Option.bind_some, bind] at h
+        simp only [hfx] at h
         cases hxs : xs.mapM f with
         | none => simp [hxs] at h
         | some ys' =>
-          simp only [hxs, pure, Option.some.injEq] at h
+          simp [hxs] at h
           subst h; simp [ih ys' hxs]
   have hlen_us : vs.length = us.length := by
     simpa using hlen_mapM _ _ _ hreads
@@ -722,8 +710,7 @@ theorem map_prim_answer_get {P : WProg World} {g : Nat} {ci : Usize}
       have c16 : abi.CTX_X_REG_COUNT.val = 16 := by unfold abi.CTX_X_REG_COUNT; rfl
       omega
     have hnr_val : nr.val = n.val - 1 := by
-      have := hnr
-      simp only [HSub.hSub, Sub.sub, UScalar.sub, Result.ok.injEq] at this
+      have h1 := BeamcProofs.Ssa.sub_ok hnr
       omega
     omega
   obtain ⟨new, ew, -, -⟩ := BeamcProofs.CertCheck.SegprodSound.xreg_results_writes hle hxr
@@ -1169,7 +1156,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rcases hpop_eq with hp | hp <;> cases epop.trans hp
             · exact h
           obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, _, -, _, hput2⟩ :=
-            map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew
+            map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew
               H.call hcop al8 ha2 B2
           have ec2 : code2 = codeM := by
             obtain ⟨r1a, h1a, d1a⟩ := BM.desc
@@ -1258,7 +1245,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           fun ent => entry_inline S x86 cs (t0 := R.T.st k.1) rfl hereS hcal' next sat homes
             (fun h => by rw [coll] at h; cases h) stack.2.1 ent
       · -- `.failed e`: `PrimSite` via `raised_site`
-        refine .prim (raised_site hchk ⟨by rw [sem]; decide, fun tr2 σt2 sat2 => ?_⟩)
+        refine .prim (raised_site hchk ⟨by rw [sem]; intro h; cases h, fun tr2 σt2 sat2 => ?_⟩)
         have hholds2 := sat2
         unfold MachEv.RowSat at hholds2
         obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w2, hholds2, -⟩ := hholds2
@@ -1276,18 +1263,18 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primReRaise] at h
           · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primHasMapFields] at h
           · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primMapGetElements] at h
-          · rcases hc1213 with rfl | rfl
-            · obtain ⟨a2, ha2, hres⟩ := hr.2.2.2; exact ⟨a2, ha2, hres.imp (fun ⟨v, p', t', he, h1, _⟩ => ⟨v, p', t', he, h1⟩) id⟩
-            · rw [isCode] at h; simp [MachEv.primMapPutAssoc] at h
-          · rcases hc1213 with rfl | rfl
-            · rw [isCode] at h; simp [MachEv.primMapPutExact] at h
-            · obtain ⟨a2, ha2, hres⟩ := hr.2.2.2; exact ⟨a2, ha2, hres.imp (fun ⟨v, p', t', he, h1, _⟩ => ⟨v, p', t', he, h1⟩) id⟩
+        · rcases hc1213 with rfl | rfl
+          · obtain ⟨a2, ha2, hres⟩ := hr.2.2.2; exact ⟨a2, ha2, hres.imp (fun ⟨v, p', t', he, h1, _⟩ => ⟨v, p', t', he, h1⟩) id⟩
+          · rw [isCode] at h; simp [MachEv.primMapPutAssoc] at h
+        · rcases hc1213 with rfl | rfl
+          · rw [isCode] at h; simp [MachEv.primMapPutExact] at h
+          · obtain ⟨a2, ha2, hres⟩ := hr.2.2.2; exact ⟨a2, ha2, hres.imp (fun ⟨v, p', t', he, h1, _⟩ => ⟨v, p', t', he, h1⟩) id⟩
         obtain ⟨args2, hargs2, hout2⟩ := hbranch2
         obtain rfl : args2 = vsM := xArgsRepr_eq hargs2 hargs
         rcases hout2 with ⟨_, _, _, he2, -⟩ | ⟨e2, _, tr2', he2, hret0', hexc2⟩
         · rw [heval] at he2; cases he2
-        · have eeq := Option.some.inj (congrArg some (heval.symm.trans he2))
-          obtain ⟨rfl, -, rfl⟩ := by cases eeq; exact ⟨rfl, rfl, rfl⟩
+        · rw [heval] at he2
+          cases he2
           refine ⟨hret0', e, tr', by simp [htr2], ?_, hexc2⟩
           have heval_s : primOp.eval (P.X g).runtime σ1.currentModule σ1.process vsM = .failed e σ1.process tr' :=
             evalMapPrim_failed hprim_map heval
@@ -1444,7 +1431,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
             ⟨_, _, _, _, _, _, BP2⟩ | h
           · exfalso
-            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, Q', -, -, -⟩ := prim_pair R0 S hg H hcop al8 ha2 BP2
+            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, Q', -, -, -, -⟩ := prim_pair R0 S hg H hcop al8 ha2 BP2
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
               (Nat.le_of_lt (List.getElem?_eq_some_iff.mp Q'.hk).1) (QM.pc.symm.trans Q'.pc)
             have e := Option.some.inj (QM.hk.symm.trans Q'.hk)
@@ -1460,7 +1447,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           exact e.1.symm
         subst ec2
         obtain ⟨_, _, _, _, _, _, _, _, -, -, -, -, _, -, _, hput2⟩ :=
-          map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew
+          map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew
             H.call hcop al8 ha2 B2
         obtain ⟨resTy, nmd⟩ := hput2 (.inl rfl) _ H.path.2.2.1 H.facts2.2.2.1
         have resB : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
@@ -1534,7 +1521,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
           ⟨_, _, _, _, _, _, BP0⟩ | h
         · exfalso
-          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, Q', -, -, -⟩ := prim_pair R0 S hg H0 hcop al8 ha0 BP0
+          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, Q', -, -, -, -⟩ := prim_pair R0 S hg H0 hcop al8 ha0 BP0
           obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
             (Nat.le_of_lt (List.getElem?_eq_some_iff.mp Q'.hk).1) (QM.pc.symm.trans Q'.pc)
           have e := Option.some.inj (QM.hk.symm.trans Q'.hk)
@@ -1605,7 +1592,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     · exact h
     · exfalso
       obtain ⟨σ1', tr1', b', kb', sb', ds', pop', us', fl', run', -, stop', -, Q', -, hmap', -⟩ :=
-        map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call
+        map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call
           hcop al8 ha MB
       obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
       rw [eσ] at Q'
@@ -1734,7 +1721,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       · exact h
       · exfalso
         obtain ⟨σ1', tr1', b', kb', sb', ds', pop', us', fl', run', -, stop', -, Q', -, hmap', -⟩ :=
-          map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (bar_at H).2.1 H.facts H.noNew H.call
+          map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call
             hcop al8 ha2 MB
         obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
         rw [eσ] at Q'
