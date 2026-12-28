@@ -3593,7 +3593,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 rw [Option.bind_some, hxt]
                 simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
                   FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-                  FullSsa.ExtPrim.eval, heval_s, hfail_tf, FullSsa.jump, TracedStep.prepend, State.atPc, σ']
+                  FullSsa.ExtPrim.eval, heval_s, hfail_tf, FullMachine.jump, TracedStep.prepend, State.atPc, σ']
               | some _ => sorry
             exact ⟨σ', [], .inr ⟨sbT, hsbT, hsbT_p, rfl, rfl, rfl,
               safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs1), hret0, hs1,
@@ -3888,21 +3888,21 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             exact by cases this; rfl
           have hflag0_fresh2 : ∃ kf, (BeamcProofs.RouteB.Checker.MachInv.wArena ar2)[flag0.val]? = some (.Fresh kf) := by
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
-            have hpre := (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows H.event).1
+            have hpre := (BeamcProofs.CertCheck.CutWalk.finishBarrier_grow CutStepGlue.gcGrows.2 hfin0).1.1.1
             exact ⟨kf, BeamcProofs.CertCheck.Rebuild.w_plain (BeamcProofs.CertCheck.AddSound.prefix_getElem? hpre hkf) (by rfl)⟩
           refine ⟨_, _, _, _, _, _, keyGet, flag0, QM.hb, by rw [← hpop_eq, ← hflM_eq]; exact QM.hk, hflM_eq ▸ hpop_eq ▸ hkeyGet, QM.pc, hflag0, hflag0_fresh2, wf_get.2.2, ?_⟩
           rcases hres_br with ⟨vs, hmd', hpc', hsafe', hds_vs, hreg', hret1, hreps, -, -, -⟩ |
             ⟨sbT, hsbT, hsbT_p, hmd', hpc', hreg', hsafe', hret0, -, -, -⟩
           · left
             refine ⟨vs, hmd', hpc', hsafe', hds_vs, hreg',
-              fun q hq => by rw [hreg_flag q hq]; exact hret1,
+              fun q hq => by rw [hreg_flag q hq]; simp only [Reads.ofState, S.prod.cret g]; exact hret1,
               ⟨(P.W g).p0.ri.cret.val, hflag_at⟩,
               fun j0 d r v hd hr hv => ?_⟩
             have hd' : d ∈ dsM.val := by
               simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using List.mem_of_getElem? hd
             have ty : (P.X g).f.val_types.val[d.val]? = some .Term := wf_get.2.2 d hd'
             have hj_lt : j0 < vs.length := (List.getElem?_eq_some_iff.mp hv).1
-            have hj0' : j0 < nM.val - 1 := by omega
+            have hj0' : j0 < nM.val - 1 := by rw [← hlenM, ← hdlen, hds_vs]; exact hj_lt
             have hfa_get : ∀ {α β} {r : α → β → Prop} {l1 : List α} {l2 : List β},
                 List.Forall₂ r l1 l2 → ∀ k (h1 : k < l1.length) (h2 : k < l2.length), r l1[k] l2[k] := by
               intro α β r l1 l2 hf
@@ -3921,7 +3921,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rw [wordAt_x S hg hctx (by omega), eA, eP]; exact hrep
           · right
             refine ⟨hmd', hpc', hreg', hsafe', ⟨sbT, hsbT, hsbT_p⟩,
-              fun q hq => by rw [hreg_flag q hq]; exact hret0,
+              fun q hq => by rw [hreg_flag q hq]; simp only [Reads.ofState, S.prod.cret g]; exact hret0,
               ⟨(P.W g).p0.ri.cret.val, hflag_at⟩⟩
         obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0,
           args0, H0⟩ := bar_here S hg hp hx hl hk hI A ra
