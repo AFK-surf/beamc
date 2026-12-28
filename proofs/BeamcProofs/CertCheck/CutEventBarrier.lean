@@ -124,7 +124,7 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
                   | _ =>
                     simp [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
                       BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
-                      BeamcProofs.RouteB.Checker.MachInv.ofExtracted] at hk
+                      BeamcProofs.SsaSym.W.ofExtracted] at hk
                     all_goals (try split at hk <;> simp at hk)
           rw [hfy, hw]; rfl), hw]), ⟨pf, al⟩, src, tpc⟩
 
