@@ -257,9 +257,9 @@ theorem alloc_apart_ctx_sound {ar : Arena} {a : Std.U32} {w : Std.U8}
   split at h
   · rename_i hw8
     obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases n <;> simp only [bind_ok, if_true, if_false, Result.ok.injEq, Bool.false_eq_true] at h
+    cases n <;> simp only [bind_ok, ite_true, ite_false, Result.ok.injEq, Bool.false_eq_true] at h
     exact ⟨hw8, ba, ka, hbo, hn, h⟩
-  · cases h
+  · exact absurd (Result.ok_injective h) (by decide)
 
 theorem alloc_apart_ctx_prefix {ar arC : Arena} {a : Std.U32} {w : Std.U8}
     (h : certcheck_mach.path_check.alloc_apart_ctx ar a w = ok true)
@@ -267,8 +267,10 @@ theorem alloc_apart_ctx_prefix {ar arC : Arena} {a : Std.U32} {w : Std.U8}
     certcheck_mach.path_check.alloc_apart_ctx arC a w = ok true := by
   obtain ⟨hw8, ba, ka, hbo, hn, hc⟩ := alloc_apart_ctx_sound h
   unfold certcheck_mach.path_check.alloc_apart_ctx
-  simp only [base_off_prefix hbo p, bind_tc_ok, bind_ok, hw8, if_true, get_prefix hn p]
-  exact hc
+  rw [base_off_prefix hbo p, bind_tc_ok]
+  dsimp only
+  rw [if_pos hw8, get_prefix hn p, bind_tc_ok]
+  simpa only [bind_tc_ok, ite_true] using hc
 
 /-- **Another base**: an accepted check puts the write `(a, w)` apart from every word of the object,
 in any `SumVal` extension of the final arena that has not overflowed (using `ctx_ap` where
