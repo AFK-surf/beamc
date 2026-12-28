@@ -1117,6 +1117,19 @@ private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u
   unfold encode.prim_key encode.serialize_prim
   simp [hk18, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
+private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
+    alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone us = ok us := by
+  unfold alloc.vec.CloneVec.clone Slice.clone
+  have hcl : ∀ (l : List BeamcCore.Opt.ssa.ValId),
+      List.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone l = ok l := by
+    intro l
+    induction l with
+    | nil => rfl
+    | cons a l ih =>
+      unfold List.clone
+      simp [BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone, ih]
+  simp [hcl]
+
 private theorem prim_row_12 :
     mach_verify.linear.table.prim_row 12#u32 =
       ok (some ⟨12#u32, .XRegs 1#u32, true, mach_verify.linear.table.BAR_PRIM⟩) := by
@@ -1572,14 +1585,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 simp only [hkp, bind_ok]
                 change (do let o ← mach_verify.linear.table.prim_row 12#u32; _) = ok (some kp)
                 simp only [prim_row_12, bind_ok]
-              have hclone : ∃ v, alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone usM = ok v := by
-                refine ⟨usM, ?_⟩
-                unfold alloc.vec.CloneVec.clone Slice.clone
-                simp [core.clone.Clone.clone]
-              obtain ⟨vu, hvu⟩ := hclone
-              refine ⟨(mach_verify.linear.table.BAR_PRIM, kp, vu), ?_⟩
+              refine ⟨(mach_verify.linear.table.BAR_PRIM, kp, usM), ?_⟩
               unfold certcheck_mach.path_check.barrier_key
-              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, hvu]
+              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, clone_valId_vec]
             · obtain ⟨kp, hkp⟩ := prim_key_ok_13
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               have hdefs : certcheck_mach.path_check.prim_defs_ok dsM.deref .MapPutExact usM.deref = ok true := by
@@ -1594,14 +1602,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 simp only [hkp, bind_ok]
                 change (do let o ← mach_verify.linear.table.prim_row 13#u32; _) = ok (some kp)
                 simp only [prim_row_13, bind_ok]
-              have hclone : ∃ v, alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone usM = ok v := by
-                refine ⟨usM, ?_⟩
-                unfold alloc.vec.CloneVec.clone Slice.clone
-                simp [core.clone.Clone.clone]
-              obtain ⟨vu, hvu⟩ := hclone
-              refine ⟨(mach_verify.linear.table.BAR_PRIM, kp, vu), ?_⟩
+              refine ⟨(mach_verify.linear.table.BAR_PRIM, kp, usM), ?_⟩
               unfold certcheck_mach.path_check.barrier_key
-              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, hvu]
+              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, clone_valId_vec]
           obtain ⟨keyPut, hkeyPut⟩ := hkey_put
           have hfl_n' : flM = none := by
             rcases hflM with h | ⟨hp, -⟩
@@ -2256,8 +2259,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         change (do let o ← mach_verify.linear.table.prim_row 18#u32; _) = ok (some kp18)
         simp only [prim_row_18, bind_ok]
       unfold certcheck_mach.path_check.barrier_key
-      simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get,
-        alloc.vec.CloneVec.clone, Slice.clone, core.clone.Clone.clone], Q.pc,
+      simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get, clone_valId_vec], Q.pc,
       ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
     have hd : ds.val[j]? = some d := hd
     have hj : j < 3 := by
