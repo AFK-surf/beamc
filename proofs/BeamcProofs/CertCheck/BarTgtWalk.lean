@@ -647,8 +647,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             | some w0 =>
               have hge := (fzNew_of ar ar1 ar2 st2 pin.ctx R' _ _ h0).1
               exact absurd hltf (Nat.not_lt.mpr hge)
-          simp [Function.update_self, hf0]
-        · simp [Function.update_of_ne hx, hx]
+          have hnp : npin flag.val = none := by simpa [flag] using mgf.2.2.2.2.2.1
+          simp [Function.update_self, hf0, hnp]
+        · simp [hx]
       rwa [heq] at cg
     · have efz : fz = fz0 := by
         dsimp only [fz]
