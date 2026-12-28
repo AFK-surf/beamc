@@ -264,7 +264,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   obtain ⟨σ', next, land, pk', at'⟩ := arith_lands (l := l) (r := r) (op := arithOp op) at1.safe (good v hv)
   refine ⟨σ', next, pk', fun RR H pwE ret hret held σ0 sil0 => after σ' σ0 sil0 fun ins' key' hins' _ _ => ?_⟩
   obtain rfl := Option.some.inj (hins.symm.trans hins')
-  refine ⟨land, fun d' r' _ hd hbar' hp hnp hv' => ?_, fun ⟨_, _, _, _, h⟩ => ?_⟩
+  refine .inl ⟨land, fun d' r' _ hd hbar' hp hnp hv' => ?_, fun ⟨_, _, _, _, h⟩ => ?_⟩
   · rw [arithIns_dests] at hd
     obtain rfl : d = d' := by simpa using hd
     obtain ⟨bar, hbar', hr⟩ := hbar'
