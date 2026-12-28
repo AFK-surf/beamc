@@ -292,7 +292,7 @@ theorem alloc_word_val {ar a1 : Arena} {ps : certcheck_mach.path_check.P} {v d w
   have none_of : ∀ {b : Arena} {c : U64}, ok (ssa_sym.sym.NONE, b, c) = ok (w, a1, k1) → w = ssa_sym.sym.NONE :=
     fun h => by have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.1.symm
   unfold certcheck_mach.path_check.alloc_word at h
-  by_cases c1 : d > 8#u32
+  by_cases c1 : d > 64#u32
   · rw [if_pos c1] at h; exact none_of h
   rw [if_neg c1] at h
   by_cases c2 : ps.heap = ssa_sym.sym.NONE
