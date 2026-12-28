@@ -908,7 +908,7 @@ theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (fun (s : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32 × alloc.vec.Vec Std.U32 × Bool × Std.Usize) =>
       certcheck_mach.path_check.pair_results_loop.body defs s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
     (fun s => Grows ar s.1 ∧ vs.val <+: s.2.2.1.val ∧
-      (s.1.overflow = false → s.2.2.2 = false →
+      (s.1.overflow = false → s.2.2.2.1 = false →
         vs.val.length = d.val + 1 →
         (∀ j d0 x, defs.val[j]? = some d0 → j < d.val → vs.val[j + 1]? = some x →
           ar.nodes.val[x.val]? = some (.Val d0)) →
@@ -916,7 +916,7 @@ theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
         ∀ j d0 x, defs.val[j]? = some d0 → j < s.2.2.2.2.val → s.2.2.1.val[j + 1]? = some x →
           s.1.nodes.val[x.val]? = some (.Val d0)))
     (fun s => Grows ar s.1 ∧ vs.val <+: s.2.2.1.val ∧
-      (s.1.overflow = false → s.2.2.2 = false →
+      (s.1.overflow = false → s.2.2.2.1 = false →
         vs.val.length = d.val + 1 →
         (∀ j d0 x, defs.val[j]? = some d0 → j < d.val → vs.val[j + 1]? = some x →
           ar.nodes.val[x.val]? = some (.Val d0)) →
@@ -961,11 +961,12 @@ theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
           refine ⟨by rw [hvp, List.length_append, List.length_singleton, hvlen, hi2v], fun j d0 x hdj hj hxj => ?_⟩
           rw [hi2v] at hj
           rw [hvp] at hxj
+          dsimp only at hvlen hprev
           rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hj | rfl
           · have hlt : j + 1 < v.val.length := by rw [hvlen]; omega
             rw [List.getElem?_append_left hlt] at hxj
             exact BeamcProofs.CertCheck.AddSound.prefix_getElem? g2.1 (hprev j d0 x hdj hj hxj)
-          · rw [List.getElem?_append_right (by rw [hvlen]; omega), show i.val + 1 - v.val.length = 0 by rw [hvlen]; omega,
+          · rw [List.getElem?_append_right (by rw [hvlen]), show i.val + 1 - v.val.length = 0 by rw [hvlen]; omega,
               List.getElem?_cons_zero, Option.some.injEq] at hxj
             subst hxj
             rw [List.getElem?_eq_getElem hilt] at hdj
@@ -977,25 +978,25 @@ theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     unfold certcheck_mach.path_check.pair_results_loop.body at step
     dsimp only at step ⊢
     split at step
-    · split at step
-      · simp only [Result.ok.injEq, ControlFlow.done.injEq, Prod.mk.injEq] at step
+    · rename_i hlt_d
+      split at step
+      · rename_i hdp_t
+        simp only [Result.ok.injEq, ControlFlow.done.injEq, Prod.mk.injEq] at step
         obtain ⟨rfl, rfl, rfl, rfl⟩ := step
-        refine ⟨ga, hp, fun ho hdp hl0 hd0 j d0 x hdj hxj => ?_⟩
-        obtain ⟨-, hprev⟩ := hinv ho hdp hl0 hd0
-        exact hprev j d0 x hdj (by
-          have := (List.getElem?_eq_some_iff.mp hdj).1
-          omega) hxj
+        refine ⟨ga, hp, fun ho hdp _ _ => absurd hdp (by simp [hdp_t])⟩
       · obtain ⟨vi, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨b, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨⟨a1, sn1, v1, dp1⟩, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain ⟨i2, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         simp at step
-    · simp only [Result.ok.injEq, ControlFlow.done.injEq, Prod.mk.injEq] at step
+    · rename_i hge_d
+      simp only [Result.ok.injEq, ControlFlow.done.injEq, Prod.mk.injEq] at step
       obtain ⟨rfl, rfl, rfl, rfl⟩ := step
       refine ⟨ga, hp, fun ho hdp hl0 hd0 j d0 x hdj hxj => ?_⟩
       obtain ⟨-, hprev⟩ := hinv ho hdp hl0 hd0
       have hlt_i : j < i.val := by
-        have := (List.getElem?_eq_some_iff.mp hdj).1
+        have hlen := (List.getElem?_eq_some_iff.mp hdj).1
+        have : ¬ (i.val < defs.val.length) := by simpa [alloc.vec.Vec.len] using hge_d
         omega
       exact hprev j d0 x hdj hlt_i hxj
 
@@ -1042,9 +1043,9 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
       · cases hl
       · peel_bind h as defs with hdefs
         have hdefs_eq : defs.val = ds.val := by
-          unfold ssa.verify.instr_defs at hdefs
-          simp [alloc.vec.Vec.new] at hdefs
-          exact (Result.ok_injective hdefs).symm
+          unfold ssa.verify.instr_defs BeamcCore.Opt.ssa.verify.instr_defs at hdefs
+          simp [alloc.vec.Vec.new, alloc.vec.Vec.extend_from_slice, alloc.vec.Vec.deref] at hdefs
+          rw [← hdefs]; simp [List.clone]
         peel_bind h as b2 with hb2
         have hb2T : b2 = true := by
           simpa using (Result.ok_injective hb2).symm
@@ -1076,7 +1077,8 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
           · simp only [Result.ok.injEq, Prod.mk.injEq] at hfr
             obtain ⟨-, rfl⟩ := hfr
             have := glp.2 rfl
-            simp [this] at nov
+            dsimp only at this nov
+            rw [this] at nov; cases nov
           · peel_bind hfr as id with hid
             peel_bind hfr as ns with hpush
             ok_inj hfr
@@ -1211,7 +1213,7 @@ theorem paired_results_mapGet_flag0 {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · ok_inj h
     obtain ⟨h1, h2⟩ := h
-    subst h1; subst h2
+    cases h1; subst h2
     exact (inv.2.resolve_left (by simp [nov])) e he rfl
   · simp at h
 
@@ -1278,7 +1280,9 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
     by_cases hne : X.cert.cut.paths.val[pi.val].f_blocks.val = []
     · have heps := src_walk_empty_ps hwalk hne
       have hi1 := (List.getElem?_eq_some_iff.mp hq1).1
-      rw [← hpairE, heps, np0] at hi1; omega
+      have hpE : (X.cert.paths.val[pi.val]).pairs.val.length = psE.next_pair.val := by
+        simpa [alloc.vec.Vec.len] using hpairE.symm
+      rw [hpE, heps, np0] at hi1; omega
     obtain ⟨biE, gE, chE, -⟩ := src_walk_trace hwalk nbE hne
     have pkE : PairedKey X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] psE := by
       have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
@@ -1309,10 +1313,11 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
       have hpw := List.pairwise_iff_getElem.mp hpwS
       obtain ⟨l1, e1⟩ := List.getElem?_eq_some_iff.mp hb1
       obtain ⟨l2, e2⟩ := List.getElem?_eq_some_iff.mp hb2
+      dsimp only at hqb1 hqb2
       rcases Nat.lt_trichotomy i1 i2 with lt | eq | gt
-      · have := hpw i1 i2 l1 l2 lt; simp only [e1, e2, hqb1, hqb2] at this; omega
+      · have := hpw i1 i2 l1 l2 lt; simp only [e1, e2] at this; rw [hqb1, hqb2] at this; exact absurd this (Nat.lt_irrefl _)
       · exact eq
-      · have := hpw i2 i1 l2 l1 gt; simp only [e1, e2, hqb1, hqb2] at this; omega
+      · have := hpw i2 i1 l2 l1 gt; simp only [e1, e2] at this; rw [hqb1, hqb2] at this; exact absurd this (Nat.lt_irrefl _)
     subst hij
     exact congrArg Prod.snd (Option.some.inj (hq1.symm.trans hq2))
   have hpair_mem : (e.1, ss) ∈ X.cert.paths.val[pi.val].pairs.val := by
