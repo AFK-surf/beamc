@@ -2174,11 +2174,28 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (by rw [show (UScalar.cast .U32 (P.W g).p0.ri.cret).val = P.arch.retReg from by
                 rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt]
                 · exact S.prod.cret g
-                · rw [S.prod.cret g, x86]; decide])
+                · rw [S.prod.cret g, x86]; decide]; rfl)
           hbar
           (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
             H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap)
-        refine ⟨.Bool, .reg qreg, .bool bv, hdt_bool d hd', hqreg, ?_, fun _ => rfl, fun h => by cases h⟩
+        have hnotRawD : ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f d := by
+          intro hrw
+          have here : Defines (P.X g).f d bM (some kbM) := ⟨sbM, _, QM.hb, QM.hk, hd'⟩
+          cases hrw with
+          | @get blk2 ds2 ar2 x2 _ hb2 hi2 hv2 =>
+            obtain ⟨b2, hb2'⟩ := List.getElem?_of_mem hb2
+            obtain ⟨k2, hk2⟩ := List.getElem?_of_mem hi2
+            have there : Defines (P.X g).f d b2 (some k2) := ⟨blk2, _, hb2', hk2, List.mem_of_getElem? hv2⟩
+            obtain ⟨eb, ek⟩ := Defines.unique QM.uniq here there
+            cases ek; subst eb
+            obtain rfl := Option.some.inj (QM.hb.symm.trans hb2')
+            have e := Option.some.inj (QM.hk.symm.trans hk2)
+            injection e with _ epop _
+            cases hpop_eq.symm.trans epop
+          | param _ _ ht _ hp _ =>
+            have there : Defines (P.X g).f d _ none := ⟨_, ht, List.mem_of_getElem? hp⟩
+            cases (Defines.unique QM.uniq here there).2
+        refine ⟨.Bool, .reg qreg, .bool bv, hdt_bool d hd', hqreg, ?_, fun _ => by simp [hres_bool], fun h => absurd h hnotRawD⟩
         show LaneRepr _ .Bool ((R.T.st k'.1).m.regs qreg) (.bool bv)
         rw [hword q hbar_one qreg hqreg, hret_bv]; cases bv <;> simp [LaneRepr]
       obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0,
