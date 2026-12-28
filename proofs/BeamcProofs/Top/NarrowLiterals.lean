@@ -923,15 +923,6 @@ def SourceMarker (op : U16) : Prop :=
 
 instance : DecidablePred SourceMarker := fun op => by unfold SourceMarker; infer_instance
 
-theorem source_marker_eq (op : U16) :
-    BeamcCore.Lift.ssa.program.source_marker op = ok (decide (SourceMarker op)) := by
-  unfold BeamcCore.Lift.ssa.program.source_marker
-  by_cases h1 : op = beamc_core.beam.opcodes.OP_LINE
-  · simp [h1, SourceMarker]
-  · by_cases h2 : op = beamc_core.beam.opcodes.OP_EXECUTABLE_LINE
-    · simp [h1, h2, SourceMarker]
-    · simp [h1, h2, SourceMarker]
-
 /-- Label `L` of module `m` opens a try landing: a `label [L]` at `k` whose first instruction after
 it, skipping source markers, is `try_case` (the only source of `GetException`). -/
 def TryLanding (m : beamc_core.beam.BeamModule) (L : Nat) : Prop :=
@@ -971,85 +962,24 @@ private theorem label_number_of {lab : beamc_core.beam.BeamInstr} {w : U64}
     (.Unsigned w) (by simp [args])
   rw [if_pos op, if_pos len1, idx, bind_ok]
 
-/-- The skip loop of `opens_try_landing` stops at the first instruction from `z` on that is not a
-`line` / `executable_line`. -/
-private theorem skip_loop {code : Slice beamc_core.beam.BeamInstr} {j : Usize}
-    (hj : j.val < code.val.length)
-    (notLine : ¬ SourceMarker (code.val[j.val]'hj).opcode) :
-    ∀ (n : Nat) (z : Usize), j.val - z.val = n → z.val ≤ j.val →
-      (∀ i (hi : i < code.val.length), z.val ≤ i → i < j.val → SourceMarker (code.val[i]'hi).opcode) →
-      BeamcCore.Lift.ssa.program.opens_try_landing_loop code z = ok j := by
-  intro n
-  induction n with
-  | zero =>
-    intro z hn hz _
-    have e : z = j := UScalar.eq_of_val_eq (by omega)
-    subst e
-    unfold BeamcCore.Lift.ssa.program.opens_try_landing_loop
-    rw [loop.eq_1]
-    simp only [BeamcCore.Lift.ssa.program.opens_try_landing_loop.body]
-    have lt : z < Slice.len code := (slice_lt _ _).mpr hj
-    have idx : Slice.index_usize code z = ok (code.val[z.val]'hj) := by
-      unfold Slice.index_usize
-      have : code[z]? = code.val[z.val]? := rfl
-      rw [this, List.getElem?_eq_getElem hj]
-    simp only [if_pos lt, idx, bind_ok, source_marker_eq, decide_eq_false notLine,
-      Bool.false_eq_true, ↓reduceIte]
-    try rfl
-  | succ n ih =>
-    intro z hn hz lines
-    have lt : z.val < j.val := by omega
-    have zl : z.val < code.val.length := by omega
-    have marker := lines z.val zl (le_refl _) lt
-    unfold BeamcCore.Lift.ssa.program.opens_try_landing_loop
-    rw [loop.eq_1]
-    simp only [BeamcCore.Lift.ssa.program.opens_try_landing_loop.body]
-    have ltc : z < Slice.len code := (slice_lt _ _).mpr zl
-    have idx : Slice.index_usize code z = ok (code.val[z.val]'zl) := by
-      unfold Slice.index_usize
-      have : code[z]? = code.val[z.val]? := rfl
-      rw [this, List.getElem?_eq_getElem zl]
-    obtain ⟨z1, hz1, -⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
-      (Usize.add_spec (x := z) (y := 1#usize) (by have := code.property; scalar_tac))
-    have hz1v := add1_ok _ _ hz1
-    have ih1 := ih z1 (by omega) (by omega) (fun i hi l1 l2 => lines i hi (by omega) l2)
-    unfold BeamcCore.Lift.ssa.program.opens_try_landing_loop at ih1
-    simp only [if_pos ltc, idx, bind_ok, source_marker_eq, decide_eq_true marker, ↓reduceIte, hz1]
-    first
-      | exact ih1
-      | (simp only [BeamcCore.Lift.ssa.program.opens_try_landing_loop.body, source_marker_eq, bind_ok] at ih1
-         exact ih1)
-
-/-- A try landing makes `opens_try_landing` answer `true` at its label. -/
-private theorem opens_of_landing {code : Slice beamc_core.beam.BeamInstr} {k j : Nat} {tc : beamc_core.beam.BeamInstr}
-    (kj : k < j) (lines : ∀ i (hi : i < code.val.length), k < i → i < j →
-      SourceMarker (code.val[i]'hi).opcode)
-    (atJ : code.val[j]? = some tc) (op : tc.opcode = beamc_core.beam.opcodes.OP_TRY_CASE)
+/-- An immediate try landing (`try_case` right after `label`) makes `opens_try_landing` answer
+`true` at its label (option B: no source markers allowed between `label` and `try_case`). -/
+private theorem opens_of_landing {code : Slice beamc_core.beam.BeamInstr} {k : Nat}
+    {tc : beamc_core.beam.BeamInstr}
+    (atJ : code.val[k + 1]? = some tc) (op : tc.opcode = beamc_core.beam.opcodes.OP_TRY_CASE)
     (kU : Usize) (hk : kU.val = k) :
     BeamcCore.Lift.ssa.program.opens_try_landing code kU = ok true := by
-  have hjl : j < code.val.length := (List.getElem?_eq_some_iff.mp atJ).1
-  have tcEq : code.val[j]'hjl = tc := Option.some.inj ((List.getElem?_eq_getElem hjl).symm.trans atJ)
-  have jU : ∃ jU : Usize, jU.val = j := ⟨⟨BitVec.ofNat _ j⟩, by
-    simp only [UScalar.val]; rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt
-    have := code.property; scalar_tac⟩
-  obtain ⟨jU, hjU⟩ := jU
-  subst hjU
-  have notLine : ¬ SourceMarker (code.val[jU.val]'hjl).opcode := by
-    rw [tcEq, op]
-    unfold SourceMarker
-    with_unfolding_all decide
+  have hjl : k + 1 < code.val.length := (List.getElem?_eq_some_iff.mp atJ).1
   unfold BeamcCore.Lift.ssa.program.opens_try_landing
   obtain ⟨k1, hk1, -⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).1
     (Usize.add_spec (x := kU) (y := 1#usize) (by have := code.property; scalar_tac))
   have hk1v := add1_ok _ _ hk1
-  have loopRun := skip_loop hjl notLine (jU.val - k1.val) k1 rfl (by omega)
-    (fun i hi l1 l2 => lines i hi (by omega) l2)
-  have ltc : jU < Slice.len code := (slice_lt _ _).mpr hjl
-  have idx : Slice.index_usize code jU = ok (code.val[jU.val]'hjl) := by
+  have lt : k1 < Slice.len code := (slice_lt _ _).mpr (by omega)
+  have idx : Slice.index_usize code k1 = ok tc := by
     unfold Slice.index_usize
-    have : code[jU]? = code.val[jU.val]? := rfl
-    rw [this, List.getElem?_eq_getElem hjl]
-  simp [hk1, bind_ok, loopRun, idx, tcEq, op, hjl]
+    have : code[k1]? = code.val[k1.val]? := rfl
+    rw [this, show k1.val = k + 1 by omega, atJ]
+  simp only [hk1, bind_ok, if_pos lt, idx, op, decide_true]
 
 /-- `try_landings` marks every in-range label that opens a try landing. -/
 private theorem try_landings_marks {m : beamc_core.beam.BeamModule} {landing : alloc.vec.Vec Bool}
@@ -1383,14 +1313,14 @@ private theorem sub1 {k k1 : Usize} (run : k - 1#usize = ok k1) : k.val = k1.val
   simp at spec
   simpa using spec.2.1
 
-/-- `try_case_at_landing` answering `true` at a `try_case`: a `label` precedes it past source
-markers. -/
-private theorem try_case_at_landing_true {code : Slice beamc_core.beam.BeamInstr} {jU : Usize}
+/-- `try_case_at_landing` answering `true` at a `try_case`: a `label` immediately precedes it
+(option B: no source markers allowed between `label` and `try_case`). -/
+private theorem try_case_at_landing_true_immediate {code : Slice beamc_core.beam.BeamInstr} {jU : Usize}
     {tc : beamc_core.beam.BeamInstr}
     (h : BeamcCore.Lift.ssa.program.try_case_at_landing code jU = ok true)
     (atJ : code.val[jU.val]? = some tc) (op : tc.opcode = beamc_core.beam.opcodes.OP_TRY_CASE) :
-    ∃ k lab, k < jU.val ∧ code.val[k]? = some lab ∧ lab.opcode = beamc_core.beam.opcodes.OP_LABEL ∧
-      ∀ i (hi : i < code.val.length), k < i → i < jU.val → SourceMarker (code.val[i]'hi).opcode := by
+    ∃ (lab : beamc_core.beam.BeamInstr), 0 < jU.val ∧ code.val[jU.val - 1]? = some lab ∧
+      lab.opcode = beamc_core.beam.opcodes.OP_LABEL := by
   have idx : Slice.index_usize code jU = ok tc := by
     unfold Slice.index_usize
     have : code[jU]? = code.val[jU.val]? := rfl
@@ -1398,84 +1328,31 @@ private theorem try_case_at_landing_true {code : Slice beamc_core.beam.BeamInstr
   unfold BeamcCore.Lift.ssa.program.try_case_at_landing at h
   have ne : (tc.opcode != beamc_core.beam.opcodes.OP_TRY_CASE) = false := by simp [op]
   simp only [idx, bind_ok, ne, Bool.false_eq_true, ↓reduceIte] at h
-  unfold BeamcCore.Lift.ssa.program.try_case_at_landing_loop at h
-  refine loop_ind _ (fun (z : Usize × Bool × Bool) => z.1.val)
-    (fun z => z.1.val ≤ jU.val ∧
-      (z.2.2 = true → z.2.1 = false ∧ ∀ i (hi : i < code.val.length), z.1.val ≤ i → i < jU.val →
-        SourceMarker (code.val[i]'hi).opcode) ∧
-      (z.2.1 = true → ∃ hk : z.1.val < code.val.length,
-        (code.val[z.1.val]'hk).opcode = beamc_core.beam.opcodes.OP_LABEL ∧ z.1.val < jU.val ∧
-        ∀ i (hi : i < code.val.length), z.1.val < i → i < jU.val → SourceMarker (code.val[i]'hi).opcode))
-    (fun y => y = true → ∃ k lab, k < jU.val ∧ code.val[k]? = some lab ∧
-      lab.opcode = beamc_core.beam.opcodes.OP_LABEL ∧
-      ∀ i (hi : i < code.val.length), k < i → i < jU.val → SourceMarker (code.val[i]'hi).opcode) ?_
-    (jU, false, true) true
-    ⟨le_refl _, fun _ => ⟨rfl, fun i _ l1 l2 => absurd l2 (by dsimp only at l1; omega)⟩, fun e => by simp at e⟩ h rfl
-  rintro ⟨k, found, scanning⟩ ⟨kle, hscan, hfound⟩
-  dsimp only at kle hscan hfound
-  simp only [BeamcCore.Lift.ssa.program.try_case_at_landing_loop.body]
-  constructor
-  · intro y hy hyt
-    have yf : y = found := by
-      split at hy
-      · split at hy
-        · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-          split at hy
-          · cases Result.ok_injective hy
-          · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-            split at hy <;> cases Result.ok_injective hy
-        · have hy' := Result.ok_injective hy
-          simp only [done.injEq] at hy'
-          exact hy'.symm
-      · have hy' := Result.ok_injective hy
-        simp only [done.injEq] at hy'
-        exact hy'.symm
-    subst yf
-    obtain ⟨hk, lab, klt, mk⟩ := hfound hyt
-    exact ⟨k.val, _, klt, List.getElem?_eq_getElem hk, lab, mk⟩
-  · intro x' hx
-    split at hx
-    · rename_i sc
-      obtain ⟨ff, marks⟩ := hscan sc
-      split at hx
-      · obtain ⟨k1, hk1, hx⟩ := (bind_eq_ok _ _ _).mp hx
-        have k1v := sub1 hk1
-        obtain ⟨bi, hbi, hx⟩ := (bind_eq_ok _ _ _).mp hx
-        obtain ⟨hk1l, hbiv⟩ := BeamcProofs.Lift.AtomTable.slice_index_ok hbi
-        split at hx
-        · rename_i isLab
-          have hx' := Result.ok_injective hx
-          simp only [cont.injEq] at hx'
-          subst hx'
-          dsimp only
-          refine ⟨⟨by omega, fun e => by simp at e, fun _ => ⟨hk1l, ?_, by omega,
-            fun i hi l1 l2 => marks i hi (by omega) l2⟩⟩, by omega⟩
-          rw [← hbiv]; exact isLab
-        · obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
-          rw [source_marker_eq] at hb
-          split at hx
-          · rename_i bt
-            have hx' := Result.ok_injective hx
-            simp only [cont.injEq] at hx'
-            subst hx'
-            dsimp only
-            have mk : SourceMarker bi.opcode := by
-              cases Result.ok_injective hb
-              simpa using bt
-            refine ⟨⟨by omega, fun _ => ⟨ff, fun i hi l1 l2 => ?_⟩, fun e => by simp [ff] at e⟩, by omega⟩
-            rcases Nat.eq_or_lt_of_le l1 with e | lt
-            · subst e
-              rw [← hbiv]
-              exact mk
-            · exact marks i hi (by omega) l2
-          · have hx' := Result.ok_injective hx
-            simp only [cont.injEq] at hx'
-            subst hx'
-            dsimp only
-            exact ⟨⟨by omega, fun e => by simp at e, fun e => by simp [ff] at e⟩, by omega⟩
-      · cases Result.ok_injective hx
-    · cases Result.ok_injective hx
+  split at h
+  · rename_i pos
+    have jPos : 0 < jU.val := by simpa using pos
+    obtain ⟨k1, hk1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hk1v : k1.val = jU.val - 1 := by have := sub1 hk1; omega
+    obtain ⟨lab, hlab, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hl, hlabv⟩ := BeamcProofs.Lift.AtomTable.slice_index_ok hlab
+    have labOp : lab.opcode = beamc_core.beam.opcodes.OP_LABEL := by
+      have e := Result.ok_injective h
+      simpa using e
+    refine ⟨lab, jPos, ?_, labOp⟩
+    rw [← hk1v, hlabv]
+    exact List.getElem?_eq_getElem hl
+  · cases Result.ok_injective h
+
+/-- `try_case_at_landing` answering `true` at a `try_case`: a `label` precedes it past source
+markers (immediate predecessor under option B). -/
+private theorem try_case_at_landing_true {code : Slice beamc_core.beam.BeamInstr} {jU : Usize}
+    {tc : beamc_core.beam.BeamInstr}
+    (h : BeamcCore.Lift.ssa.program.try_case_at_landing code jU = ok true)
+    (atJ : code.val[jU.val]? = some tc) (op : tc.opcode = beamc_core.beam.opcodes.OP_TRY_CASE) :
+    ∃ k lab, k < jU.val ∧ code.val[k]? = some lab ∧ lab.opcode = beamc_core.beam.opcodes.OP_LABEL ∧
+      ∀ i (hi : i < code.val.length), k < i → i < jU.val → SourceMarker (code.val[i]'hi).opcode := by
+  obtain ⟨lab, jPos, atPrev, labOp⟩ := try_case_at_landing_true_immediate h atJ op
+  exact ⟨jU.val - 1, lab, by omega, atPrev, labOp, fun i _ h1 h2 => absurd h2 (by omega)⟩
 
 /-- `module_labels_not_try` answering `true`. -/
 private theorem module_labels_not_try_true {m : beamc_core.beam.BeamModule}
@@ -1603,62 +1480,7 @@ private theorem label_number_some {lab : beamc_core.beam.BeamInstr} {w : U64}
     · cases Result.ok_injective h
   · cases Result.ok_injective h
 
-/-- The skip loop of `opens_try_landing` passes over source markers only. -/
-private theorem skip_sound {code : Slice beamc_core.beam.BeamInstr} (z r : Usize)
-    (h : BeamcCore.Lift.ssa.program.opens_try_landing_loop code z = ok r) :
-    z.val ≤ r.val ∧ ∀ i (hi : i < code.val.length), z.val ≤ i → i < r.val →
-      SourceMarker (code.val[i]'hi).opcode := by
-  unfold BeamcCore.Lift.ssa.program.opens_try_landing_loop at h
-  refine loop_ind _ (fun j : Usize => code.val.length - j.val)
-    (fun j => z.val ≤ j.val ∧ ∀ i (hi : i < code.val.length), z.val ≤ i → i < j.val →
-      SourceMarker (code.val[i]'hi).opcode)
-    (fun r => z.val ≤ r.val ∧ ∀ i (hi : i < code.val.length), z.val ≤ i → i < r.val →
-      SourceMarker (code.val[i]'hi).opcode) ?_ z r ⟨le_refl _, fun i _ l1 l2 => absurd l2 (by omega)⟩ h
-  rintro j ⟨zj, marks⟩
-  simp only [BeamcCore.Lift.ssa.program.opens_try_landing_loop.body]
-  constructor
-  · intro y hy
-    split at hy
-    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      split at hy
-      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-        cases Result.ok_injective hy
-      · have hy' := Result.ok_injective hy
-        simp only [done.injEq] at hy'
-        subst hy'
-        exact ⟨zj, marks⟩
-    · have hy' := Result.ok_injective hy
-      simp only [done.injEq] at hy'
-      subst hy'
-      exact ⟨zj, marks⟩
-  · intro x' hx
-    split at hx
-    · obtain ⟨bi, hbi, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨hjl, hbiv⟩ := BeamcProofs.Lift.AtomTable.slice_index_ok hbi
-      obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      rw [source_marker_eq] at hb
-      split at hx
-      · rename_i bt
-        obtain ⟨j1, hj1, hx⟩ := (bind_eq_ok _ _ _).mp hx
-        have hj1v := add1_ok _ _ hj1
-        have hx' := Result.ok_injective hx
-        simp only [cont.injEq] at hx'
-        subst hx'
-        have mk : SourceMarker bi.opcode := by
-          cases Result.ok_injective hb
-          simpa using bt
-        refine ⟨⟨by omega, fun i hi l1 l2 => ?_⟩, by omega⟩
-        rcases Nat.lt_or_ge i j.val with lt | ge
-        · exact marks i hi l1 lt
-        · have e : i = j.val := by omega
-          subst e
-          rw [← hbiv]
-          exact mk
-      · cases Result.ok_injective hx
-    · cases Result.ok_injective hx
-
-/-- `opens_try_landing` answering `true`: past source markers after the label, `try_case`. -/
+/-- `opens_try_landing` answering `true`: the instruction immediately after the label is `try_case`. -/
 private theorem opens_sound {code : Slice beamc_core.beam.BeamInstr} {kU : Usize}
     (h : BeamcCore.Lift.ssa.program.opens_try_landing code kU = ok true) :
     ∃ (j : Nat) (tc : beamc_core.beam.BeamInstr), kU.val < j ∧
@@ -1667,15 +1489,13 @@ private theorem opens_sound {code : Slice beamc_core.beam.BeamInstr} {kU : Usize
   unfold BeamcCore.Lift.ssa.program.opens_try_landing at h
   obtain ⟨k1, hk1, h⟩ := (bind_eq_ok _ _ _).mp h
   have hk1v := add1_ok _ _ hk1
-  obtain ⟨j1, hj1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨le, marks⟩ := skip_sound k1 j1 hj1
   try dsimp only at h
   split at h
   · obtain ⟨bi, hbi, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨hjl, hbiv⟩ := BeamcProofs.Lift.AtomTable.slice_index_ok hbi
     have e := Result.ok_injective h
     simp only [decide_eq_true_eq] at e
-    refine ⟨j1.val, bi, by omega, fun i hi l1 l2 => marks i hi (by omega) l2, ?_, e⟩
+    refine ⟨k1.val, bi, by omega, fun i _ l1 l2 => absurd l2 (by omega), ?_, e⟩
     rw [hbiv]
     exact List.getElem?_eq_getElem hjl
   · cases Result.ok_injective h
@@ -1953,17 +1773,38 @@ theorem labelNotTry_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : s
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     LabelNotTry prog := by
   intro m hm ins hins notTry notJump L hL landingOf
-  obtain ⟨landing, hland, allIns, -, -⟩ := module_labels_not_try_true (modules_labels_of_narrow h m hm).2
+  obtain ⟨landing, hland, allIns, -, atLanding⟩ := module_labels_not_try_true (modules_labels_of_narrow h m hm).2
   have pass := labels_not_try_true (allIns ins hins) notTry notJump L hL
   obtain ⟨hl, unmarked⟩ := label_not_landing_label pass
   obtain ⟨k, j, lab, tc, w, atK, labOp, labArgs, wL, kj, lines, atJ, tcOp⟩ := landingOf
   have hk : k < m.code.val.length := (List.getElem?_eq_some_iff.mp atK).1
+  have hj : j < m.code.val.length := (List.getElem?_eq_some_iff.mp atJ).1
   have labEq : m.code.val[k]'hk = lab := Option.some.inj ((List.getElem?_eq_getElem hk).symm.trans atK)
+  obtain ⟨jU, hjU⟩ : ∃ jU : Usize, jU.val = j := ⟨⟨BitVec.ofNat _ j⟩, by
+    simp only [UScalar.val]; rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt
+    have := m.code.property; scalar_tac⟩
+  obtain ⟨prev, _, atPrev, prevOp⟩ :=
+    try_case_at_landing_true_immediate (code := alloc.vec.Vec.deref m.code) (atLanding jU (by omega))
+      (by simpa [BeamcProofs.Ssa.deref_val, hjU] using atJ) tcOp
+  rw [hjU] at atPrev
+  have jEq : j = k + 1 := by
+    by_contra ne
+    have hlt : k < j - 1 := by omega
+    have hlt' : j - 1 < j := by omega
+    have hpm : SourceMarker (m.code.val[j - 1]'(by omega)).opcode := lines (j - 1) (by omega) hlt hlt'
+    have hprevEq : m.code.val[j - 1]'(by omega) = prev := by
+      have : m.code.val[j - 1]? = some prev := by simpa [BeamcProofs.Ssa.deref_val] using atPrev
+      exact Option.some.inj ((List.getElem?_eq_getElem (by omega)).symm.trans this)
+    rw [hprevEq, prevOp] at hpm
+    unfold SourceMarker at hpm
+    revert hpm
+    with_unfolding_all decide
+  subst jEq
   obtain ⟨kU, hkU⟩ : ∃ kU : Usize, kU.val = k := ⟨⟨BitVec.ofNat _ k⟩, by
     simp only [UScalar.val]; rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt
     have := m.code.property; scalar_tac⟩
-  have opens := opens_of_landing (code := alloc.vec.Vec.deref m.code) kj
-    (by simpa [BeamcProofs.Ssa.deref_val] using lines) (by simpa [BeamcProofs.Ssa.deref_val] using atJ) tcOp kU hkU
+  have opens := opens_of_landing (code := alloc.vec.Vec.deref m.code)
+    (by simpa [BeamcProofs.Ssa.deref_val] using atJ) tcOp kU hkU
   have hw : w.val < landing.val.length := by
     rw [wL]; simpa [BeamcProofs.Ssa.deref_val] using hl
   have marked := try_landings_marks hland k hk kU w hkU (by rw [labEq]; exact label_number_of labOp labArgs) opens hw
@@ -1971,6 +1812,24 @@ theorem labelNotTry_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : s
     simp only [BeamcProofs.Ssa.deref_val, wL]
   rw [same, marked] at unmarked
   cases unmarked
+
+/-- Every `try_case` in a program accepted by `check_narrow` immediately follows a `label`
+(option B: no source markers between `label` and `try_case`). -/
+theorem tryCaseImmediate_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
+    (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ m ∈ prog.modules.val, ∀ (j : Nat) (tc : beamc_core.beam.BeamInstr), m.code.val[j]? = some tc →
+      tc.opcode = beamc_core.beam.opcodes.OP_TRY_CASE →
+      ∃ lab, 0 < j ∧ m.code.val[j - 1]? = some lab ∧ lab.opcode = beamc_core.beam.opcodes.OP_LABEL := by
+  intro m hm j tc atJ op
+  obtain ⟨landing, -, -, -, atLanding⟩ := module_labels_not_try_true (modules_labels_of_narrow h m hm).2
+  have hj : j < m.code.val.length := (List.getElem?_eq_some_iff.mp atJ).1
+  obtain ⟨jU, hjU⟩ : ∃ jU : Usize, jU.val = j := ⟨⟨BitVec.ofNat _ j⟩, by
+    simp only [UScalar.val]; rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt
+    have := m.code.property; scalar_tac⟩
+  subst hjU
+  have r := try_case_at_landing_true_immediate (code := alloc.vec.Vec.deref m.code) (atLanding jU hj)
+    (by simpa [BeamcProofs.Ssa.deref_val] using atJ) op
+  simpa [BeamcProofs.Ssa.deref_val] using r
 
 /-- **`TRY-CASE-AT-LANDING` from the certified build** (`check_narrow`, `module_labels_not_try`). -/
 theorem tryCaseAtLanding_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}

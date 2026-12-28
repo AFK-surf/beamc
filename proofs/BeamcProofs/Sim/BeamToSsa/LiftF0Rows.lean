@@ -35,6 +35,7 @@ variable {direct made : ssa.FuncId → Nat → Prop}
 `validate_module` give it. -/
 structure F0Function (m : beam.BeamModule) (info : ssa.program.FuncInfo) : Prop where
   code : ∀ ins ∈ m.code.val, LiftAdmit.Certified ins
+  noTry : ∀ ins ∈ m.code.val, NoTry ins
   noLabel : ∀ p, info.start.val < p → p ≤ info.info_idx.val → opAt m.code p ≠ some beam.opcodes.OP_LABEL
   entryLabel : opAt m.code (info.info_idx.val + 1) = some beam.opcodes.OP_LABEL
   order : info.start.val < info.info_idx.val ∧ info.info_idx.val + 1 < info.end.val
@@ -119,7 +120,8 @@ theorem label_cast {v : U64} (small : (UScalar.cast .Usize v).val < 2 ^ 32) :
 pushed by a `try` (104) or `catch` (62) of the module (`LiftHandlerOrigin.handler_analysis_ok`),
 and F0 code has neither. -/
 theorem prepared_no_handlers {input : LiftInput} {info : ssa.program.FuncInfo} {ready : FnLift}
-    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins) :
+    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
+    (noTry : ∀ ins ∈ input.m.code.val, NoTry ins) :
     ∀ (k : Nat) st, ready.entry_state.val[k]? = some (some st) → st.val = [] := by
   obtain ⟨labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, effectsRun, pruneRun,
     handlerRun, liveRun⟩ := prepared
@@ -162,7 +164,7 @@ theorem prepared_no_handlers {input : LiftInput} {info : ssa.program.FuncInfo} {
   apply List.eq_nil_iff_forall_not_mem.mpr
   intro r member
   obtain ⟨j, ins, _, atJ, op, _⟩ := rows r member
-  have other := admitted_not_push (code ins (List.mem_of_getElem? atJ))
+  have other := admitted_not_push (code ins (List.mem_of_getElem? atJ)) (noTry ins (List.mem_of_getElem? atJ))
   exact op.elim other.2 other.1
 
 /-! ## `lift_all` -/
@@ -171,7 +173,8 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     (blocksEmpty : ready.blocks.val = []) (numbersEmpty : ready.ssa_of.val = [])
     (bounds : Boundaries input.m.code ready.fi ready.bstart ready.bend ready.label_block)
     (labelsSmall : ready.label_block.val.length < 2 ^ 32) (fits : ready.fi.end.val + 2 < 2 ^ 32)
-    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins) (calls : CallsDirect direct made input)
+    (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins) (noTry : ∀ ins ∈ input.m.code.val, NoTry ins)
+    (calls : CallsDirect direct made input)
     (infoOnly : ∀ (i : Nat) ins, ready.fi.info_idx.val < i → i < ready.fi.end.val →
       input.m.code.val[i]? = some ins → ins.opcode ≠ 2#u16)
     (headLines : ∀ (i : Nat) ins, ready.fi.start.val < i → i < ready.fi.info_idx.val →
@@ -395,7 +398,7 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
         (LiftEmissionEffects.function_emission_frame pre).entries.trans sameEntries
       have table := LiftEmissionEffects.function_emission_effect_table pre
       have facts : BlockFacts direct made avoid input state b := by
-        refine ⟨code, calls, fun y found => ?_, fun k y pos found present => ?_,
+        refine ⟨code, noTry, calls, fun y found => ?_, fun k y pos found present => ?_,
           fun pos i p q ins atP atQ low high atIns => ?_, fun k st held => noHandlers k st (entries ▸ held),
           pushOk_congr noPush (table.1.trans sameBase) (table.2.trans sameEffs),
           ⟨ready.fi.info_idx.val, fun _ i p q ins atP atQ low high atIns => ?_⟩⟩
@@ -478,7 +481,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
   have width : emitted.blocks.val.length < ssa.verify.NONE.val :=
     (LiftFunction.lengths_fit_of_lift_function lifted atInfo atModule atMc prepared emission).2.1
   obtain ⟨avoid, _, rows⟩ := lift_all_f0 blocksEmpty numbersEmpty bounds labelsSmall
-    (by rw [sameFi]; exact f0.fits) f0.code (calls info m mc atInfo atModule atMc)
+    (by rw [sameFi]; exact f0.fits) f0.code f0.noTry (calls info m mc atInfo atModule atMc)
     (fun i ins after before atIns isInfo => by
       rw [sameFi] at after before
       have := f0.infoOnly i ins (by have := f0.order; omega) before atIns isInfo
@@ -487,7 +490,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
       rw [sameFi] at low high; exact f0.headLines i ins low high atIns)
     (fun i ins low high atIns isInfo => by
       rw [sameFi] at low high ⊢; exact f0.infoOnly i ins low high atIns isInfo)
-    (prepared_no_handlers prepared f0.code) (prepared_no_push prepared f0.code)
+    (prepared_no_handlers prepared f0.code f0.noTry) (prepared_no_push prepared f0.code f0.noTry)
     emission
   exact LiftF0Compact.compacted_f0 width compacted rows
 

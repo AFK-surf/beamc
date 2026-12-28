@@ -70,9 +70,22 @@ theorem line_op_true {op : U16} (h : ssa.program.line_op op = ok true) : LineOp 
     · rename_i e; exact .inr (.inl e)
     · exact .inr (.inr (by simpa using Result.ok_injective h))
 
+/-- An instruction outside the `try` family (`104..108`) admitted in `#2503`. Handler-free F0
+proofs (`LiftF0Block`, `LiftF0Rows`) hold only for `NoTry` code. -/
+def NoTry (ins : beam.BeamInstr) : Prop :=
+  ins.opcode ≠ 104#u16 ∧ ins.opcode ≠ 105#u16 ∧ ins.opcode ≠ 106#u16 ∧
+    ins.opcode ≠ 107#u16 ∧ ins.opcode ≠ 108#u16
+
+/-- Every `Admitted` (F0) instruction is outside the `try` family (`104..108`). -/
+theorem noTry_of_admitted {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) : NoTry ins := by
+  have member := h.opcode_mem
+  rw [LiftAdmit.opcodes_eq] at member
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> intro e <;> rw [e] at member <;> exact absurd member (by decide)
+
 /-- The block-0 facts the lifter's block loop needs. -/
 structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (input : LiftInput) (state : FnLift) (b : Usize) : Prop where
   code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins
+  noTry : ∀ ins ∈ input.m.code.val, NoTry ins
   calls : CallsDirect direct made input
   zero : ∀ x, state.ssa_of.val[0]? = some x → x.val = avoid
   others : ∀ (k : Nat) x, 1 ≤ k → state.ssa_of.val[k]? = some x → x ≠ ssa.program.NONE → x.val ≠ avoid
@@ -89,23 +102,32 @@ structure BlockFacts (direct made : ssa.FuncId → Nat → Prop) (avoid : Nat) (
     state.bend.val[0]? = some q → p.val < i → i < q.val → input.m.code.val[i]? = some ins →
     (i < n → LineOp ins.opcode) ∧ (ins.opcode = 2#u16 → i ≤ n)
 
-/-- No accepted opcode opens a handler (`catch` 62, `try` 104): an opcode-only fact, `decide` on each
-accepted opcode. -/
-theorem admitted_not_push {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) :
+/-- No accepted non-`try` opcode opens a handler (`catch` 62, `try` 104). -/
+theorem admitted_not_push {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) (nt : NoTry ins) :
     ins.opcode ≠ 62#u16 ∧ ins.opcode ≠ 104#u16 := by
-  have member := h.opcode_mem
-  rw [LiftAdmit.opcodes_eq] at member
-  constructor <;> intro e <;> rw [e] at member <;> exact absurd member (by decide)
+  refine ⟨?_, nt.1⟩
+  intro e
+  have h0 : LiftAdmit.Admitted ins := h.admitted (by rw [e]; decide)
+  have member := h0.opcode_mem
+  rw [LiftAdmit.opcodes_eq, e] at member
+  exact absurd member (by decide)
 
-/-- An accepted opcode touches no handler, or is `trim` (136), which renumbers the open ones. -/
-theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) :
+/-- An accepted non-`try` opcode touches no handler, or is `trim` (136), which renumbers the open ones. -/
+theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Certified ins) (nt : NoTry ins) :
     LiftEffectFields.handlerOpcode ins.opcode = false ∨ ins.opcode = 136#u16 := by
   rcases h with h | ⟨mem, _⟩
   swap
   · simp only [LiftAdmit.wideOps, List.mem_cons, List.not_mem_nil, or_false] at mem
     rcases mem with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e |
-      e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;>
-      rw [e] <;> decide
+      e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e |
+      e | e | e | e | e | e | e | e | e | e
+    all_goals
+      try (rw [e]; decide)
+      try exact absurd e nt.1
+      try exact absurd e nt.2.1
+      try exact absurd e nt.2.2.1
+      try exact absurd e nt.2.2.2.1
+      try exact absurd e nt.2.2.2.2
   rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
 
 /-- The only accepted line annotation is `line` (153). -/
@@ -142,6 +164,7 @@ theorem pushOk_congr {Q : U32 × Bool → Prop} {s t : FnLift} (held : LiftHandl
 /-- An F0 instruction that succeeds with no handler open leaves none open. -/
 theorem f0_keeps_empty {state after : FnLift} {input : LiftInput} {index block skip : Usize}
     (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
+    (noTry : ∀ ins ∈ input.m.code.val, NoTry ins)
     (noPush : LiftHandlerOrigin.PushOk (fun _ => False) state) (empty : state.hstack.val = [])
     (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) : after.hstack.val = [] := by
   have run' := run
@@ -150,14 +173,16 @@ theorem f0_keeps_empty {state after : FnLift} {input : LiftInput} {index block s
   obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
   have atIndex : input.m.code.val[index.val]? = some ins := by
     rw [insEq]; exact List.getElem?_eq_getElem inside
-  rcases admitted_not_handler (code ins (insEq ▸ List.getElem_mem inside)) with other | trim
+  rcases admitted_not_handler (code ins (insEq ▸ List.getElem_mem inside))
+      (noTry ins (insEq ▸ List.getElem_mem inside)) with other | trim
   · rw [LiftHandlerStack.dispatch_keeps_stack atIndex other run]; exact empty
   · exact trim_keeps_empty atIndex trim noPush empty run
 
 /-- **The analysed effects of an F0 function push no handler**: a push comes from a `try` or a
 `catch` of the module (`LiftHandlerOrigin.pushOk_of_computed`), and F0 code has neither. -/
 theorem prepared_no_push {input : LiftInput} {info : ssa.program.FuncInfo} {ready : FnLift}
-    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins) :
+    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Certified ins)
+    (noTry : ∀ ins ∈ input.m.code.val, NoTry ins) :
     LiftHandlerOrigin.PushOk (fun _ => False) ready := by
   obtain ⟨labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, computed, prune,
     handlerRun, liveness⟩ := prepared
@@ -173,7 +198,7 @@ theorem prepared_no_push {input : LiftInput} {info : ssa.program.FuncInfo} {read
       ((LiftLiteral.handler_analysis_effects handlerRun).trans (LiftLiteral.guard_pruning_handler_effects prune)))
   intro i e read p pushed
   obtain ⟨j, ins, _, atJ, op, _⟩ := rows i e read p pushed
-  have other := admitted_not_push (code ins (List.mem_of_getElem? atJ))
+  have other := admitted_not_push (code ins (List.mem_of_getElem? atJ)) (noTry ins (List.mem_of_getElem? atJ))
   exact op.elim other.2 other.1
 
 set_option hygiene false in
@@ -309,7 +334,7 @@ theorem lift_block_f0 {avoid rows : Nat} (self : FnLift) (input : LiftInput) (b 
                   iLt)) kept _ instrRun
             rw [still.2.2]
             exact opened first (by show i.val ≤ n; omega)
-          · exact f0_keeps_empty facts.code noPush noHandler instrRun
+          · exact f0_keeps_empty facts.code facts.noTry noPush noHandler instrRun
         · simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
           obtain rfl := Result.ok_injective cfRun
           reduce_at step

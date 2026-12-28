@@ -27,9 +27,10 @@ open BeamcProofs.Sim.BeamToSsa.LiftF0Compact (F0Prim)
 
 variable {direct made : ssa.FuncId → Nat → Prop}
 
-/-- Primitives allowed in the narrow certified build: `F0Prim` plus exception landing/re-raise. -/
+/-- Primitives allowed in the narrow certified build: `F0Prim` plus exception landing/re-raise and
+`MapGetElements` (`F0EdgePrim`). -/
 def NarrowPrim : ssa.PrimOp → Prop
-  | .GetException | .ReRaise => True
+  | .GetException | .ReRaise | .MapGetElements => True
   | op => F0Prim op
 
 /-- Instruction rows kept by the narrow certified build, allowing exception edges. -/
@@ -41,6 +42,7 @@ def NarrowEmit (direct made : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Pr
   | .CallDirect dsts c args _ => dsts.val.length = 1 ∧ direct c args.val.length
   | .MakeFun _ id free => made id free.val.length
   | .CallFun _ _ _ _ | .CallApply _ _ _ _ _ => True
+  | .Send _ _ _ _ => True
   | .CallBif _ _ _ _ _ | .Add _ _ _ _ | .Sub _ _ _ _ | .Mul _ _ _ _ => True
   | _ => False
 

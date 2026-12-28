@@ -140,16 +140,37 @@ theorem raise_tagged_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (tag
   exact fourth.then_lifted (raise_error_f0 s4 input d idx fourth.1
     (by rw [stack4, stack3, stack2, stack1]; exact noHandler) _ run)
 
-/-- `badmatch` (72), `case_end` (74) and `badrecord` (180). -/
+/-- `badmatch` (72), `case_end` (74), `try_case_end` (107) and `badrecord` (180). -/
 theorem lift_tagged_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
-    {op : U16} (idx : Usize) (opIs : op = 72#u16 ∨ op = 74#u16 ∨ op = 180#u16)
+    {op : U16} (idx : Usize) (opIs : op = 72#u16 ∨ op = 74#u16 ∨ op = 107#u16 ∨ op = 180#u16)
     (good : Good direct made avoid rows s) (noHandler : s.hstack.val = []) :
     Post (FnLift.lift_exception s input a op idx) (fun out => Lifted direct made avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_exception at run
-  rcases opIs with rfl | rfl | rfl
-  all_goals
-    reduce_at run
+  rcases opIs with rfl | rfl | rfl | rfl
+  · reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s1⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step := raise_tagged_f0 s input _ _ idx good noHandler _ raiseRun
+    try_ok r _u else step
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact step
+  · reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s1⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step := raise_tagged_f0 s input _ _ idx good noHandler _ raiseRun
+    try_ok r _u else step
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact step
+  · reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨r, s1⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step := raise_tagged_f0 s input _ _ idx good noHandler _ raiseRun
+    try_ok r _u else step
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact step
+  · reduce_at run
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨r, s1⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
     have step := raise_tagged_f0 s input _ _ idx good noHandler _ raiseRun
@@ -199,12 +220,12 @@ theorem emit_trim {operands : beam.BeamInstr → Prop} : EmitOk ⟨136, operands
   forward_state <;> exact step.lifted
 
 theorem emit_tagged {code : U16} {operands : beam.BeamInstr → Prop}
-    (opIs : code = 72#u16 ∨ code = 74#u16 ∨ code = 180#u16) : EmitOk ⟨code.val, operands⟩ := by
+    (opIs : code = 72#u16 ∨ code = 74#u16 ∨ code = 107#u16 ∨ code = 180#u16) : EmitOk ⟨code.val, operands⟩ := by
   emit_start
   have h : ins.opcode = code := UScalar.eq_of_val_eq op
   rw [h] at run
   have raised := lift_tagged_f0 s input (alloc.vec.Vec.deref ins.args) idx opIs good noHandler
-  rcases opIs with rfl | rfl | rfl
+  rcases opIs with rfl | rfl | rfl | rfl
   all_goals
     reduce_at run
     obtain ⟨⟨r, s1⟩, raiseRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -314,6 +335,172 @@ theorem emit_applyLast {operands : beam.BeamInstr → Prop} : EmitOk ⟨113, ope
   have step := lift_apply_last_f0 s input _ idx good _ applyRun
   forward_state <;> exact step
 
+/-! ## `try` (104), `try_end` (105), `try_case` (106), `raise` (108) -/
+
+private theorem clear_reg_steps {avoid rows : Nat} {s s1 : FnLift} {o : Option U32}
+    (good : Good direct made avoid rows s)
+    (h : (match o with
+      | none => ok s
+      | some r => do
+        let i ← lift (UScalar.cast .Usize r)
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option ssa.ValId)) s.regs i
+        ok { s with regs := index_mut_back none }) = ok s1) :
+    Steps direct made avoid rows s s1 := by
+  cases o with
+  | none =>
+    obtain rfl := Result.ok_injective h
+    exact Steps.refl good
+  | some r =>
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨_, back⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain rfl := Result.ok_injective h
+    exact ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+
+private theorem clobber_x_steps {avoid rows : Nat} (s : FnLift) (good : Good direct made avoid rows s) :
+    Post (FnLift.clobber_x s) (fun s' => Steps direct made avoid rows s s') := by
+  intro s' run
+  obtain ⟨h, _⟩ := LiftFrame.clobber_x_fields run
+  rw [h]
+  exact ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+
+theorem lift_try_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    {op : U16} (idx : Usize) (opIs : op = 104#u16 ∨ op = 105#u16)
+    (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_exception s input a op idx) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_exception at run
+  rcases opIs with rfl | rfl
+  all_goals
+    reduce_at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨o, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨s1, clearRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step1 := clear_reg_steps good clearRun
+    obtain ⟨⟨r, s2⟩, hsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step2 := step1.trans (apply_hstack_steps s1 input idx step1.1 _ hsRun)
+    try_ok r _u else step2
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact step2
+
+theorem emit_try {code : U16} {operands : beam.BeamInstr → Prop}
+    (opIs : code = 104#u16 ∨ code = 105#u16) : EmitOk ⟨code.val, operands⟩ := by
+  emit_start
+  have h : ins.opcode = code := UScalar.eq_of_val_eq op
+  rw [h] at run
+  have st := lift_try_steps s input (alloc.vec.Vec.deref ins.args) idx opIs good
+  rcases opIs with rfl | rfl
+  all_goals
+    reduce_at run
+    obtain ⟨⟨r, s1⟩, excRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step := st _ excRun
+    forward_state <;> exact step.lifted
+
+theorem lift_tryCase_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    (idx : Usize) (good : Good direct made avoid rows s) :
+    Post (FnLift.lift_exception s input a 106#u16 idx) (fun out => Steps direct made avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_exception at run
+  reduce_at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨o, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨s1, clearRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step1 := clear_reg_steps good clearRun
+  obtain ⟨⟨r, s2⟩, hsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step2 := step1.trans (apply_hstack_steps s1 input idx step1.1 _ hsRun)
+  try_ok r _u else step2
+  obtain ⟨⟨c, s3⟩, cRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨rsn, s4⟩, rsnRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨st, s5⟩, stRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have sc := step2.trans (new_val_steps s2 .Term step2.1 _ cRun)
+  have sr := sc.trans (new_val_steps s3 .Term sc.1 _ rsnRun)
+  have ss := sr.trans (new_val_steps s4 .Term sr.1 _ stRun)
+  obtain ⟨si, siRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have siShape : F0Emit direct made si := by
+    unfold ssa.lift.get_exception_instr at siRun
+    obtain ⟨_, _, siRun⟩ := (bind_eq_ok _ _ _).mp siRun
+    obtain ⟨_, _, siRun⟩ := (bind_eq_ok _ _ _).mp siRun
+    obtain ⟨_, _, siRun⟩ := (bind_eq_ok _ _ _).mp siRun
+    obtain rfl := Result.ok_injective siRun
+    simp [F0Emit, LiftF0Compact.F0Prim]
+  obtain ⟨s6, emitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have se := ss.trans (emit_f0 s5 si siShape ss.1 _ emitRun)
+  obtain ⟨s7, clobRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have scl := se.trans (clobber_x_steps s6 se.1 _ clobRun)
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact scl.trans ⟨scl.1, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+
+theorem emit_tryCase {operands : beam.BeamInstr → Prop} : EmitOk ⟨106, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 106#u16 := UScalar.eq_of_val_eq op
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, excRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step := lift_tryCase_steps s input _ idx good _ excRun
+  forward_state <;> exact step.lifted
+
+theorem emit_raise {operands : beam.BeamInstr → Prop} : EmitOk ⟨108, operands⟩ := by
+  emit_start
+  have h : ins.opcode = 108#u16 := UScalar.eq_of_val_eq op
+  rw [h] at run
+  reduce_at run
+  obtain ⟨⟨r, s1⟩, rtRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  have step : Lifted direct made avoid rows s s1 := by
+    unfold FnLift.lift_runtime at rtRun
+    reduce_at rtRun
+    obtain ⟨_, _, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+    obtain ⟨⟨r1, s2⟩, rd1, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+    have st1 := read_steps s input _ idx good _ rd1
+    have stack1 : s2.hstack = s.hstack := LiftStackFields.Worker.read s input _ idx _ rd1
+    obtain ⟨cf1, hcf1, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+    cases r1 with
+    | Err e =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+      obtain rfl := Result.ok_injective hcf1
+      obtain ⟨_, _, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective rtRun)
+      exact st1.lifted
+    | Ok tr =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf1
+      obtain rfl := Result.ok_injective hcf1
+      obtain ⟨_, _, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+      obtain ⟨⟨r2, s3⟩, rd2, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+      have st2 := st1.trans (read_steps s2 input _ idx st1.1 _ rd2)
+      have stack2 : s3.hstack = s2.hstack := LiftStackFields.Worker.read s2 input _ idx _ rd2
+      obtain ⟨cf2, hcf2, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+      cases r2 with
+      | Err e =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+        obtain rfl := Result.ok_injective hcf2
+        obtain ⟨_, _, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective rtRun)
+        exact st2.lifted
+      | Ok v =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf2
+        obtain rfl := Result.ok_injective hcf2
+        have hExc := exc_edge_empty s3 input idx (by rw [stack2, stack1]; exact noHandler)
+        rw [hExc] at rtRun
+        simp only [bind_ok] at rtRun
+        obtain ⟨cf3, hcf3, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at hcf3
+        obtain rfl := Result.ok_injective hcf3
+        obtain ⟨_, _, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+        obtain ⟨s4, pRun, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+        have sp : Steps direct made avoid rows s3 s4 := by
+          unfold FnLift.prim0 at pRun
+          obtain ⟨si, siRun, pRun⟩ := (bind_eq_ok _ _ _).mp pRun
+          simp only [ssa.lift.effect_primitive] at siRun
+          obtain rfl := Result.ok_injective siRun
+          exact emit_f0 s3 _ (by simp [F0Emit, LiftF0Compact.F0Prim]) st2.1 _ pRun
+        obtain ⟨s5, tRun, rtRun⟩ := (bind_eq_ok _ _ _).mp rtRun
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective rtRun)
+        obtain ⟨goodOut, frame, closed, _⟩ := terminate_good_emit s4 _ (st2.trans sp).1 (fun _ _ => by trivial) _ tRun
+        exact ⟨goodOut, (st2.2.1.trans sp.2.1).trans frame, .inl closed⟩
+  forward_state <;> exact step
+
 /-! ## Every accepted instruction -/
 
 /-- **The `emits` field of every opcode of `wideOps`.** -/
@@ -323,7 +510,7 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   iterate 15 exact emit_typeTest (by simp [typeTestOps])
   · rw [show (58#u16 : U16).val = 58 by simp]; exact emit_testArity
   · rw [show (159#u16 : U16).val = 159 by simp]; exact emit_isTaggedTuple
@@ -338,7 +525,7 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   · exact emit_tagged (.inl rfl)
   · rw [show (73#u16 : U16).val = 73 by simp]; exact emit_ifEnd
   · exact emit_tagged (.inr (.inl rfl))
-  · exact emit_tagged (.inr (.inr rfl))
+  · exact emit_tagged (.inr (.inr (.inr rfl)))
   · rw [show (9#u16 : U16).val = 9 by simp]; exact emit_bif0
   iterate 6 exact emit_bif_wide (by simp [namedBifOps])
   · rw [show (7#u16 : U16).val = 7 by simp]; exact emit_callExt
@@ -364,6 +551,11 @@ theorem emits_wide : ∀ op ∈ wideOps, EmitOk ⟨op.val, wideShape op.val⟩ :
   · rw [show (158#u16 : U16).val = 158 by simp]; exact emit_getMap
   · rw [show (181#u16 : U16).val = 181 by simp]; exact emit_updateRecord
   · rw [show (20#u16 : U16).val = 20 by simp]; exact emit_send
+  · exact emit_try (.inl rfl)
+  · exact emit_try (.inr rfl)
+  · rw [show (106#u16 : U16).val = 106 by simp]; exact emit_tryCase
+  · exact emit_tagged (.inr (.inr (.inl rfl)))
+  · rw [show (108#u16 : U16).val = 108 by simp]; exact emit_raise
 
 /-- One accepted instruction keeps the rows good and the frame. A raise may be in any
 block (`F0TermOk`), so `raiseAt` is not needed by any opcode. -/
