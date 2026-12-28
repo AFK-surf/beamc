@@ -1098,11 +1098,8 @@ private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {
   · rw [if_neg (by decide : ¬ (false = true))] at h
     obtain ⟨defs, hdefs, h⟩ := (bind_eq_ok _ _ _).mp h
     have hdefs_eq : defs.val = ds.val := by
-      have e : defs = ds := by
-        unfold BeamcCore.CertCheck.ssa.verify.instr_defs at hdefs
-        simp [alloc.vec.Vec.new] at hdefs
-        exact (Result.ok_injective hdefs).symm
-      rw [e]
+      have := (BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations_eq hdefs).symm
+      simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
     obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
     have hb2T : b2 = true := by simpa using (Result.ok_injective hb2).symm
     subst hb2T
@@ -1124,11 +1121,10 @@ private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {
       subst hvs_eq
       have hlen := pair_results_loop_len hlp rfl (by simp) hdupF
       rw [BeamcProofs.Ssa.push_ok _ _ _ hpush1] at hlen
-      simp only [List.length_append, List.length_singleton, alloc.vec.Vec.new, hdefs_eq,
-        Nat.zero_add, Nat.sub_zero] at hlen
+      simp only [List.length_append, List.length_singleton, alloc.vec.Vec.new, hdefs_eq] at hlen
       have h0 : (0#usize).val = 0 := rfl
-      have hl0 : (alloc.vec.Vec.from [] (by decide)).val.length = 0 := rfl
-      rw [h0] at hlen; dsimp only at hlen; omega
+      have hl0 : (alloc.vec.Vec.from ([] : List Std.U32) (by decide)).val.length = 0 := rfl
+      rw [h0, hl0] at hlen; omega
 
 private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
@@ -1223,7 +1219,8 @@ private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.
             cases ov with
             | none =>
               have eou : ou1 = ou := by
-                simp only [Std.bind, Result.bind_eq] at hm
+                obtain ⟨v, hv, hm⟩ := (bind_eq_ok _ _ _).mp hm
+                obtain rfl := Result.ok_injective hv
                 have := Result.ok_injective hm; simp only [Prod.mk.injEq] at this; exact this.2.1.symm
               rw [eou] at he; exact inv0 e he hes
             | some vs =>
@@ -1337,7 +1334,7 @@ private theorem paired_results_src_row_ok {ar ar' : BeamcCore.Opt.ssa_sym.sym.Ar
   have hok1 : ok1 = true := by
     by_cases hk : ok1 = true
     · exact hk
-    · dsimp only at h; simp [hk] at h
+    · simp [hk] at h
   have inv : ok1 = true → ∃ o, certcheck_mach.path_check.src_row_at f pc ss = ok o := by
     unfold certcheck_mach.path_check.paired_results_loop at hl
     refine BeamcProofs.Opt.Escape.loop_success _
@@ -1391,7 +1388,7 @@ private theorem paired_results_src_row_ok {ar ar' : BeamcCore.Opt.ssa_sym.sym.Ar
           obtain ⟨_, -, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
           cases Result.ok_injective hstep
         · have e := ControlFlow.done.inj (Result.ok_injective hstep)
-          subst e; intro hf; simp at hf
+          subst e; intro hf; cases hf
       · have e := ControlFlow.done.inj (Result.ok_injective hstep)
         subst e
         have hlen : px.pairs.val.length ≤ i.val := by
@@ -1497,7 +1494,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
     obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs' hs
     have nbE : ∀ e', fo ≠ .Bad e' := by
       intro e' he'; have := hbad' e' he'; subst this; exact src_walk_nv hwalk' he'
-    obtain ⟨hpairE, -⟩ := hall' nbE
+    obtain ⟨-, hpairE⟩ := hall' nbE
     have hj1 : j1 < psE.next_pair.val := by rw [hpairE]; exact (List.getElem?_eq_some_iff.mp h1').1
     have hj2 : j2 < psE.next_pair.val := by rw [hpairE]; exact (List.getElem?_eq_some_iff.mp h2').1
     have hpairE_inv : ∀ idx < psE.next_pair.val, ∃ q b,
@@ -1622,9 +1619,11 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
   obtain ⟨_, _, _, w1, ar3, st0', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, hw⟩ := ht
   have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
   obtain ⟨⟨e0, he0, hst0⟩, he_len⟩ := paired_results_mapGet_entry hpr hpz_mem huniq
+    (b := b'') (k := k'')
     (by
       rw [e_sr]; exact congrArg (fun x => ok (some x)) (by simp [eb, ek]))
-    (by rw [hbw]; exact h2.hsb) hins ⟨key, hkey⟩
+    (by rw [eb, hbw]; exact h2.hsb) hins ⟨_, hkey⟩
+  dsimp only [BeamcProofs.CertCheck.CutWalk.startP] at hbr
   rw [← hbr] at he0 he_len
   obtain ⟨v, hv⟩ := lastAt_some ⟨e0, he0, hst0⟩
   obtain ⟨e, he, hst, he2⟩ := lastAt_mem hv
