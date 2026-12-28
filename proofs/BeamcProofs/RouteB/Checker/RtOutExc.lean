@@ -2782,10 +2782,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                       intro _ h
                       cases e with
                       | fail _ =>
-                        dsimp only at h
                         have hlt : (Slice.len usM.deref).val < (1#usize).val := h
                         exact absurd hlt (Nat.not_lt.mpr hge)
-                      | _ => exact h.elim
                     | div => intro _ h; exact h.elim
                   rw [hi3, WP.spec_ok] at sp
                   exact ⟨i3, hi3, by simp [Slice.len, deref_val] at sp; omega⟩
