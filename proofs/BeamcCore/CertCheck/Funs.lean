@@ -84433,6 +84433,14 @@ def mach_verify.cert.lit_map_refused (n : Std.Usize) : Result Std.U16 := do
   then ok 81#u16
   else ok 0#u16
 
+/-- [beamc_core::mach_verify::cert::lit_external_fun_refused]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.lit_external_fun_refused
+  (arity : Std.U32) : Result Std.U16 := do
+  if arity < 256#u32
+  then ok 0#u16
+  else ok 82#u16
+
 /-- [beamc_core::mach_verify::cert::lit_kind_refused]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
 def mach_verify.cert.lit_kind_refused
@@ -84449,7 +84457,8 @@ def mach_verify.cert.lit_kind_refused
   | BeamcCore.Opt.ssa.LitNode.Map keys _ =>
     let i := alloc.vec.Vec.len keys
     mach_verify.cert.lit_map_refused i
-  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ _ => ok 82#u16
+  | BeamcCore.Opt.ssa.LitNode.ExternalFun _ _ arity =>
+    mach_verify.cert.lit_external_fun_refused arity
   | BeamcCore.Opt.ssa.LitNode.NativeRecord _ _ _ _ _ => ok 83#u16
 
 /-- [beamc_core::mach_verify::cert::lit_kinds]: loop body 0:

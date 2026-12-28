@@ -79,14 +79,15 @@ inductive LitReach (p : BeamcCore.Opt.ssa.SsaProgram) : Nat → Nat → Prop whe
       p.literals.val[n]? = some node → c ∈ litChildren node → LitReach p c k → LitReach p n k
 
 /-- The literal kinds (1) covers, **for literal `n`** (lead's P0 12-18 14:08: per literal, not the
-whole arena): no node reachable from `n` is an exported fun (`FullRepr.exportFun` represents it, but
-(1) does not cover it yet; OPEN `LIT-VALUE-KINDS-EXPORT-FUN`) or a native record (V5 P0-1:
+whole arena): an exported fun is covered when its arity is below 256 (`FullRepr.exportFun`,
+LIT-VALUE-KINDS-EXPORT-FUN); no node reachable from `n` is a native record (V5 P0-1:
 `FullRepr` has no constructor for it; OPEN `LIT-VALUE-KINDS-NATIVE-RECORD`). A map is covered (LIT-VALUE-KINDS, lead 12-20 09:49): its object is
 `FullRepr.flatMap`'s layout, its value `canonPairs` of its pairs on both sides, and its keys are
 distinct (`MapKeysDistinct`, from `check_narrow`'s `map_keys_distinct`). -/
 def LitKindsCovered (p : BeamcCore.Opt.ssa.SsaProgram) (n : Nat) : Prop :=
   ∀ k node, LitReach p n k → p.literals.val[k]? = some node → match node with
-    | .ExternalFun .. | .NativeRecord .. => False
+    | .ExternalFun _ _ a => a.val < 256
+    | .NativeRecord .. => False
     | _ => True
 
 /-- Every map literal's keys, in the literal's own order, have pairwise distinct values
@@ -245,7 +246,12 @@ def ObjOK (lits : List ssa.LitNode) (ro : List Std.U64) (st : List encode.verify
       (∀ k (c : Std.U32), ks.val[k]? = some c → SlotOK lits ro st pl ap (1 + (1 + k)) c.val) ∧
       (∀ k (c : Std.U32), vs.val[k]? = some c →
         SlotOK lits ro st pl ap (1 + (1 + ks.val.length + k)) c.val)
-  | .ExternalFun .. | .NativeRecord .. => True
+  | .ExternalFun m f a => ap.offset.val % 8 = 2 ∧
+      ImmAt ro st ap 0 (makeHeader hdrExport 3).toNat ∧
+      ImmAt ro st ap 1 (encodeAtom m.val).toNat ∧
+      ImmAt ro st ap 2 (encodeAtom f.val).toNat ∧
+      ImmAt ro st ap 3 (encodeSmall a.val).toNat
+  | .NativeRecord .. => True
   | _ => False
 
 /-! ## The loaded areas -/
@@ -884,7 +890,27 @@ theorem repr_of_objOK {p : ssa.SsaProgram} {h : HeapView} {ro st A}
       rw [Nat.add_zero, show A ap.readonly + 8 * (ap.offset.val / 8) =
         A ap.readonly + (ap.offset.val - ap.offset.val % 8) by omega, none] at this
       cases this
-  | ExternalFun m f a => exact False.elim (kinds j _ (.refl j) hn)
+  | ExternalFun m f a =>
+    have ha : a.val < 256 := kinds j _ (.refl j) hn
+    simp only [litNodeVal, Option.pure_def, Option.some.injEq] at hl
+    subst hl
+    obtain ⟨tag, h0, h1, h2, h3⟩ := hO
+    obtain ⟨m0, a8, bd, -⟩ := L.imm h0
+    obtain ⟨m1, -⟩ := L.imm h1
+    obtain ⟨m2, -⟩ := L.imm h2
+    obtain ⟨m3, -⟩ := L.imm h3
+    rw [addr2 tag]
+    have hm : m.val < 2 ^ 57 := Nat.lt_trans (by exact m.hmax) (by decide)
+    have hf : f.val < 2 ^ 57 := Nat.lt_trans (by exact f.hmax) (by decide)
+    refine FullRepr.exportFun (by omega) (by rw [Nat.add_zero] at bd; omega) ?_ hm ?_ hf ?_ ha ?_
+    · rw [show A ap.readonly + (ap.offset.val - ap.offset.val % 8) =
+        A ap.readonly + 8 * (ap.offset.val / 8 + 0) by omega, m0, UInt64.ofNat_toNat]
+    · rw [show A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 8 =
+        A ap.readonly + 8 * (ap.offset.val / 8 + 1) by rw [base_eq], m1, UInt64.ofNat_toNat]
+    · rw [show A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 16 =
+        A ap.readonly + 8 * (ap.offset.val / 8 + 2) by rw [base_eq], m2, UInt64.ofNat_toNat]
+    · rw [show A ap.readonly + (ap.offset.val - ap.offset.val % 8) + 24 =
+        A ap.readonly + 8 * (ap.offset.val / 8 + 3) by rw [base_eq], m3, UInt64.ofNat_toNat]
   | NativeRecord m n e fs vs => exact False.elim (kinds j _ (.refl j) hn)
 
 
@@ -894,7 +920,8 @@ theorem ObjOK.word0 {lits : List ssa.LitNode} {ro : List Std.U64} {st : List enc
     {pl : Nat → Option encode.verify.lits.Place} {q : encode.verify.lits.Place} {node : ssa.LitNode}
     (h : ObjOK lits ro st pl q node)
     (k : match node with
-      | .ExternalFun .. | .NativeRecord .. => False
+      | .ExternalFun _ _ a => a.val < 256
+      | .NativeRecord .. => False
       | _ => True) : ∃ x, wordAt ro st q 0 = some x := by
   cases node with
   | Cons hd tl =>
@@ -910,7 +937,7 @@ theorem ObjOK.word0 {lits : List ssa.LitNode} {ro : List Std.U64} {st : List enc
   | Atom _ => exact h.elim
   | Nil => exact h.elim
   | Map ks vs => obtain ⟨-, -, ⟨w, hw, -⟩, -⟩ := h; exact ⟨_, hw⟩
-  | ExternalFun _ _ _ => exact k.elim
+  | ExternalFun _ _ _ => obtain ⟨-, ⟨w, hw, -⟩, -⟩ := h; exact ⟨_, hw⟩
   | NativeRecord _ _ _ _ _ => exact k.elim
 
 /-- **LIT-NONIMM of a covered object**: in an aligned area its address is a list or boxed pointer, never an
@@ -919,7 +946,8 @@ theorem ObjOK.ptr {lits : List ssa.LitNode} {ro : List Std.U64} {st : List encod
     {pl : Nat → Option encode.verify.lits.Place} {q : encode.verify.lits.Place} {node : ssa.LitNode}
     (h : ObjOK lits ro st pl q node)
     (k : match node with
-      | .ExternalFun .. | .NativeRecord .. => False
+      | .ExternalFun _ _ a => a.val < 256
+      | .NativeRecord .. => False
       | _ => True) {A : Bool → Nat} (al : A q.readonly % 8 = 0) :
     BitVec.ofNat 64 (addrOf A q) &&& 3#64 ≠ 3#64 := by
   have tag : q.offset.val % 8 = 1 ∨ q.offset.val % 8 = 2 := by
@@ -933,7 +961,7 @@ theorem ObjOK.ptr {lits : List ssa.LitNode} {ro : List Std.U64} {st : List encod
     | Small _ => exact h.elim
     | Atom _ => exact h.elim
     | Nil => exact h.elim
-    | ExternalFun _ _ _ => exact k.elim
+    | ExternalFun _ _ _ => exact .inr h.1
     | NativeRecord _ _ _ _ _ => exact k.elim
   intro e
   have e := congrArg BitVec.toNat e
