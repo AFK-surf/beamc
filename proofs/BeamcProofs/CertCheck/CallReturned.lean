@@ -769,7 +769,100 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                 obtain ⟨x, hx⟩ := envN.2.2.2.2 u r.val he hne
                 obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hx
                 exact deadRaw_not_denote hd hy
-              · exact absurd hr' (by sorry)
+              · obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hr
+                cases idx with
+                | zero =>
+                  have h0 : bar0.results.val[0]? = some (bar.results.val[0]'hidx) := by
+                    rw [hbar0_eq']; exact List.getElem?_eq_getElem hidx
+                  obtain ⟨kf, hkf⟩ := hflag_fresh
+                  have h0' := BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hkf
+                  have hfl0 : bar0.results.val[0]? = some flagM := by rw [hbar0_eq'] at hMflag0; exact hMflag0
+                  obtain rfl := Option.some.inj (hfl0.symm.trans h0)
+                  rw [h0'] at hu; cases hu
+                | succ j =>
+                  have hj_ds : j < dsM.val.length := by
+                    have hlen_b : bar.results.val.length = (rr.val.drop 1).length + 1 := by
+                      rw [← hrr]; simp only [List.length_drop]
+                      have : 0 < resB2.val.length := by omega
+                      omega
+                    have hdl : dsM.val.length = (rr.val.drop 1).length := by
+                      simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using dlen
+                    omega
+                  have hj_rr : j < (rr.val.drop 1).length := by
+                    have hdl : dsM.val.length = (rr.val.drop 1).length := by
+                      simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using dlen
+                    omega
+                  have hdrop_eq : (rr.val.drop 1)[j]? = some (bar.results.val[j + 1]'hidx) := by
+                    rw [List.getElem?_drop, show 1 + j = j + 1 by omega, ← hrr]
+                    exact List.getElem?_eq_getElem hidx
+                  have hnode_j := hdst1 j (dsM.val[j]'hj_ds) (bar.results.val[j + 1]'hidx)
+                    (List.getElem?_eq_getElem hj_ds) hdrop_eq
+                  rw [hnode_j] at hu
+                  obtain rfl : u = dsM.val[j]'hj_ds := by cases hu; rfl
+                  have hfold_get : ∀ (e : List Nat)
+                      (l : List (BeamcCore.Opt.ssa.ValId × U32)) (w : BeamcCore.Opt.ssa.ValId),
+                      w ∈ l.map (·.1) →
+                      ∃ p ∈ l, p.1 = w ∧ (l.foldl (fun e q => e.set q.1.val q.2.val) e)[w.val]? = some p.2.val := by
+                    intro e l w hw
+                    induction l generalizing e with
+                    | nil => simp at hw
+                    | cons a tl ih =>
+                      simp only [List.map_cons, List.mem_cons] at hw
+                      simp only [List.foldl_cons]
+                      by_cases htl : w ∈ tl.map (·.1)
+                      · obtain ⟨p, hp, hp1, hpeq⟩ := ih (e.set a.1.val a.2.val) htl
+                        exact ⟨p, List.mem_cons_of_mem _ hp, hp1, hpeq⟩
+                      · have heq : w = a.1 := hw.resolve_right htl
+                        have hkeep : ∀ (m : List Nat)
+                            (l' : List (BeamcCore.Opt.ssa.ValId × U32)), w ∉ l'.map (·.1) →
+                            (l'.foldl (fun m q => m.set q.1.val q.2.val) m)[w.val]? = m[w.val]? := by
+                          intro m l' hnm
+                          induction l' generalizing m with
+                          | nil => rfl
+                          | cons b tl' ih' =>
+                            simp only [List.map_cons, List.mem_cons, not_or] at hnm
+                            simp only [List.foldl_cons]
+                            rw [ih' _ hnm.2]
+                            exact List.getElem?_set_ne (fun h => hnm.1 (UScalar.eq_of_val_eq h.symm))
+                        refine ⟨a, List.mem_cons_self, heq.symm, ?_⟩
+                        rw [hkeep _ _ htl, heq]
+                        exact List.getElem?_set_self (by
+                          have : (dsM.val[j]'hj_ds).val < e.length := by
+                            -- wait: `hr'` is `ps1.readable.val[u.val]? = some true`, let's check `e.length`
+                            have hle_e := List.getElem?_eq_some_iff.mp hr'
+                            have : ps1.readable.val.length = e.length := by sorry
+                            omega
+                          exact this)
+                  have hmem_zip : dsM.val[j]'hj_ds ∈ (dsM.val.zip (rr.val.drop 1)).map (·.1) := by
+                    have hdl : dsM.val.length = (rr.val.drop 1).length := by
+                      simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using dlen
+                    rw [List.map_fst_zip (Nat.le_of_eq hdl)]
+                    exact List.getElem_mem hj_ds
+                  obtain ⟨⟨d', r'⟩, hmem_p, hd'_eq, he_p⟩ := hfold_get (BeamcProofs.SsaSym.Ext.envOf { psp with next_dec := nd })
+                    (dsM.val.zip (rr.val.drop 1)) (dsM.val[j]'hj_ds) hmem_zip
+                  have henv_u : (BeamcProofs.SsaSym.Ext.envOf ps1)[(dsM.val[j]'hj_ds).val]? = some r'.val := by
+                    rw [hbinds'.1]; exact he_p
+                  obtain ⟨m', hm'_lt, hm'_eq⟩ := List.getElem_of_mem hmem_p
+                  simp only [List.getElem_zip, Prod.mk.injEq] at hm'_eq
+                  have hnode' := hdst1 m' d' r'
+                    (by rw [← hm'_eq.1]; exact List.getElem?_eq_getElem (by
+                      have := (List.length_zip ▸ hm'_lt); omega))
+                    (by rw [← hm'_eq.2]; exact List.getElem?_eq_getElem (by
+                      have := (List.length_zip ▸ hm'_lt); omega))
+                  have hlt' := (List.getElem?_eq_some_iff.mp hnode').1
+                  have hne' : r'.val ≠ BeamcProofs.SsaSym.NONE := by
+                    have hnone : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
+                    have hlen : (BeamcProofs.SsaSym.Ext.absArena ar1).length = ar1.nodes.val.length := List.length_map _
+                    omega
+                  have hreg' := (envN.1 (dsM.val[j]'hj_ds) r'.val henv_u hne').2
+                  obtain ⟨x', hx'⟩ := envN.2.2.2.2 (dsM.val[j]'hj_ds) r'.val henv_u hne'
+                  obtain ⟨y', hy'⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg' hx'
+                  subst hd'_eq
+                  have hden_r : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar1) Es (bar.results.val[j + 1]'hidx).val = some y' := by
+                    rw [BeamcProofs.SsaSym.denote.eq_def] at hy' ⊢
+                    simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hnode', hnode_j, Option.map_some, BeamcProofs.SsaSym.Ext.absNode] at hy' ⊢
+                    exact hy'
+                  exact deadRaw_not_denote hd hden_r
             · have hv_old : vn i = some (t, v) := by
                 unfold excVn at hv; rw [ite_eq_right (fun c => hbr_i c.2.1)] at hv; exact hv
               have h0 := deadIsMapGet_of_env n01 vin' hndZ hread_hit (by

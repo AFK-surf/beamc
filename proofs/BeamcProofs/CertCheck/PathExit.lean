@@ -257,8 +257,27 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   have frS := src_sync_fr sy hwalk nb
   obtain ⟨linkE, vinE⟩ := ValLinkV.grow
     (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))) vin link
+  have hndE : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
+      BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
+      (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧ psE.readable.val[u.val]? ≠ some true := by
+    intro i u t v hu hv hd
+    have hi : i < arS.nodes.val.length := vin i _ hv
+    have hd0 : BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v := by
+      have pre := BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))
+      obtain ⟨ht', hw', ⟨u', hu', hnl⟩ | ⟨k', hk', hfn⟩⟩ := hd
+      · have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
+        rw [hpx'] at hu'
+        exact ⟨ht', hw', .inl ⟨u', Option.some.inj hu' ▸ List.getElem?_eq_getElem hi, hnl⟩⟩
+      · have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
+        rw [hpx'] at hk'
+        exact ⟨ht', hw', .inr ⟨k', Option.some.inj hk' ▸ List.getElem?_eq_getElem hi, hfn⟩⟩
+    exact (hnd i t v hd0 hv).2 u (by
+      have pre := BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))
+      have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
+      rw [hpx'] at hu
+      exact Option.some.inj hu ▸ List.getElem?_eq_getElem hi)
   exact ⟨Es, arT, σ1, tr, bu, sb, t,
-    { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, noDead := by sorry, run := st1, er := er1, pk := pk1,
+    { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, noDead := hndE, run := st1, er := er1, pk := pk1,
       fr := frT, fin := finE, block := hsb, nbif := nbif, md := at1.md, low := low,
       row := by rw [at1.md, at1.pc, hk]; exact row
       safe := at1.safe, stat := S, reach := reach1,
