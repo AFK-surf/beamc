@@ -480,32 +480,32 @@ theorem evalMapPrim_trace_nil {runtime : Runtime World} {s : MachEv.State World}
       | cons v rs =>
         intro hh; unfold mapPutMany at hh
         split at hh
-        · simp at hh; exact hh.2.2.symm
+        · simp at hh; exact hh.2.2
         · exact ih _ hh
   have hget : ∀ withRes (proc : BeamcProofs.Spec.Process World) args,
       mapGetMany withRes proc args = .failed e p' tr' → tr' = [] := by
-    intro withRes proc args
-    unfold mapGetMany at *
-    split
-    · split <;> (intro hh; simp at hh; try exact hh.2.2.symm)
-    · intro hh; simp at hh; exact hh.2.2.symm
-    · intro hh; simp at hh; exact hh.2.2.symm
+    intro withRes proc args hh
+    unfold mapGetMany at hh
+    split at hh
+    · split at hh <;> (simp at hh; try exact hh.2.2)
+    · simp at hh; exact hh.2.2
+    · simp at hh; exact hh.2.2
   unfold MachEv.evalMapPrim at h
   rcases hop with rfl | rfl | rfl | rfl
   · exact hget false _ args h
   · exact hget true _ args h
   · cases args with
-    | nil => simp [Prim.eval, evalIndependent] at h; exact h.2.2.symm
+    | nil => simp [Prim.eval, evalIndependent] at h; exact h.2.2
     | cons m rs =>
       cases m with
       | map entries => exact hput false _ entries rs h
-      | _ => simp [Prim.eval, evalIndependent] at h; exact h.2.2.symm
+      | _ => simp [Prim.eval, evalIndependent] at h; exact h.2.2
   · cases args with
-    | nil => simp [Prim.eval, evalIndependent] at h; exact h.2.2.symm
+    | nil => simp [Prim.eval, evalIndependent] at h; exact h.2.2
     | cons m rs =>
       cases m with
       | map entries => exact hput true _ entries rs h
-      | _ => simp [Prim.eval, evalIndependent] at h; exact h.2.2.symm
+      | _ => simp [Prim.eval, evalIndependent] at h; exact h.2.2
 
 /-- `evalMapPrim` matches `Prim.eval` at any caller module and process state on `.values`. -/
 theorem evalMapPrim_values {runtime : Runtime World} {s : MachEv.State World} {m : Nat}
