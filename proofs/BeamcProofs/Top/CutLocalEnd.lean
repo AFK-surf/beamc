@@ -41,17 +41,15 @@ variable {World : Type}
 
 /-- The entry states of the x86-64 headlines (`LoadsImageX86`'s `booting`). -/
 abbrev BootX86 (World : Type) (obj : Image) (bootRet : BitVec 64) (literals : ConstArea) :=
-  ExportBoot (X86StOf obj.text obj.relocs) World (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
-    (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
+  BeamcProofs.Top.General.BootX86 World obj bootRet literals
 
 /-- **beamrt starts `process` at a lambda of `obj`**: the lambda of module `mod` with FunT index `index`, `arity`
 arguments and `n` captured values, both in `args`, in this order. `spawn(Fun)` starts a fun of no argument only;
 `spawn(erlang, apply, [Fun, Args])` starts one of any arity. -/
-def LocalBoot {obj : Image} {bootRet : BitVec 64} {literals : ConstArea} (b : BootX86 World obj bootRet literals)
+abbrev LocalBoot {obj : Image} {bootRet : BitVec 64} {literals : ConstArea} (b : BootX86 World obj bootRet literals)
     (mod index arity n : Nat) (args : List FullVal) (process : Process World)
     (native : EventState (X86StOf obj.text obj.relocs) World) : Prop :=
-  ∃ code, obj.lambdaCode mod index arity n = some code ∧ args.length = arity + n ∧
-    b.entered code.toNat args process native.cpu ∧ native.world = process.world
+  BeamcProofs.Top.General.LocalBoot b mod index arity n args process native
 
 /-- beamrt can start a process at every lambda, for the arguments the boot promise covers. -/
 theorem LocalBoot.nonempty {obj : Image} {bootRet : BitVec 64} {literals : ConstArea}
@@ -64,17 +62,9 @@ theorem LocalBoot.nonempty {obj : Image} {bootRet : BitVec 64} {literals : Const
 /-- **Every process started at a lambda refines the source** from the fun's label: the source program has the fun, with
 the lambda's signature, and where the source is safe from there the native execution refines it. `b` is any description
 of beamrt's entry states, the one `model.boot` is made of among them. -/
-def LocalStartsRefine {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World) (bootRet : BitVec 64)
+abbrev LocalStartsRefine {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World) (bootRet : BitVec 64)
     (literals : ConstArea) (source : BeamToSsa.LiftGuard.SourceProgram) : Prop :=
-  ∀ b : BootX86 World obj bootRet literals,
-    ∀ mod index arity n args process native, LocalBoot b mod index arity n args process native →
-      model.runtime.F0FetchApart process.pid model.link.names →
-      ∃ entry, source.tables.funs mod index = some entry ∧ entry.signature = ⟨arity, n⟩ ∧
-        (SafeFrom (BeamToSsa.LiftGuard.sourceStep model.runtime source) (State.initial ⟨mod, entry.pc⟩ process args) →
-          NativeRefinesObs
-            (NativeEdge (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj)
-            model.abi native (BeamToSsa.LiftGuard.sourceStep model.runtime source)
-              (State.initial ⟨mod, entry.pc⟩ process args))
+  BeamcProofs.Top.General.LocalStartsRefine model bootRet literals source
 
 section
 

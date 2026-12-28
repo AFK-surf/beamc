@@ -1311,11 +1311,57 @@ def Stmt.endToEndCut : Prop :=
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source
 
-/-- **The headline statement**: the strict certified build (`--certified`) and the CUT build
-(`--certified --cut-switch`). Each conjunct has its own `prod`: a `Production` is the driver under one
-setting of the switch. -/
+/-- The entry states of the x86-64 headlines (`LoadsImageX86`'s `booting`). -/
+abbrev BootX86 (World : Type) (obj : Image) (bootRet : BitVec 64) (literals : ConstArea) :=
+  ExportBoot (X86StOf obj.text obj.relocs) World (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
+    (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
+
+/-- **beamrt starts `process` at a lambda of `obj`**: the lambda of module `mod` with FunT index `index`, `arity`
+arguments and `n` captured values, both in `args`, in this order. `spawn(Fun)` starts a fun of no argument only;
+`spawn(erlang, apply, [Fun, Args])` starts one of any arity. -/
+def LocalBoot {World : Type} {obj : Image} {bootRet : BitVec 64} {literals : ConstArea}
+    (b : BootX86 World obj bootRet literals)
+    (mod index arity n : Nat) (args : List FullVal) (process : Process World)
+    (native : EventState (X86StOf obj.text obj.relocs) World) : Prop :=
+  ∃ code, obj.lambdaCode mod index arity n = some code ∧ args.length = arity + n ∧
+    b.entered code.toNat args process native.cpu ∧ native.world = process.world
+
+/-- **Every process started at a lambda refines the source** from the fun's label: the source program has the fun, with
+the lambda's signature, and where the source is safe from there the native execution refines it. `b` is any description
+of beamrt's entry states, the one `model.boot` is made of among them. -/
+def LocalStartsRefine {World : Type} {obj : Image} (model : NativeModel (X86StOf obj.text obj.relocs) World)
+    (bootRet : BitVec 64) (literals : ConstArea) (source : BeamToSsa.LiftGuard.SourceProgram) : Prop :=
+  ∀ b : BootX86 World obj bootRet literals,
+    ∀ mod index arity n args process native, LocalBoot b mod index arity n args process native →
+      model.runtime.F0FetchApart process.pid model.link.names →
+      ∃ entry, source.tables.funs mod index = some entry ∧ entry.signature = ⟨arity, n⟩ ∧
+        (SafeFrom (BeamToSsa.LiftGuard.sourceStep model.runtime source) (State.initial ⟨mod, entry.pc⟩ process args) →
+          NativeRefinesObs
+            (NativeEdge (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj)
+            model.abi native (BeamToSsa.LiftGuard.sourceStep model.runtime source)
+              (State.initial ⟨mod, entry.pc⟩ process args))
+
+/-- **`BOOT-CLOSURE` for the CUT build**: under the premises of `Stmt.endToEndCut` (and
+`F0FetchApart` at each started process's pid, inside `LocalStartsRefine`), the source program
+the driver's raw modules denote is refined by every process beamrt starts at a lambda of `obj`. -/
+def Stmt.localStartsCut : Prop :=
+  ∀ (World : Type) (obj : Image) (model : NativeModel (X86StOf obj.text obj.relocs) World)
+      (prod : Production) (raw : List (Slice Std.U8)) (wit : BeamcCore.Opt.witness.ProgramWitness)
+      (bootRet : BitVec 64) (literals : ConstArea),
+    FixedModelCut prod .LinuxX86_64 →
+    model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
+      x86View (RelocAtX86 obj.relocs) .x86 literals (ThunkReturnAllX86 model bootRet literals) →
+    FetchApartAtBoot model →
+    prod.driver raw .LinuxX86_64 wit = some obj →
+    ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
+      LocalStartsRefine model bootRet literals source
+
+/-- **The headline statement**: the strict certified build (`--certified`), the CUT build
+(`--certified --cut-switch`), and local closure starts on the CUT build (`BOOT-CLOSURE`).
+Each conjunct has its own `prod`: a `Production` is the driver under one setting of the switch. -/
 def Stmt.endToEnd : Prop :=
-  Stmt.endToEndStrict ∧ Stmt.endToEndCut
+  Stmt.endToEndStrict ∧ Stmt.endToEndCut ∧ Stmt.localStartsCut
 
 /-- The strict half from the stage interfaces (`endToEndStrict_all`, `Top/Closure.lean`). -/
 theorem endToEndStrict_of_obligations (G : GeneralObligations) : Stmt.endToEndStrict :=
