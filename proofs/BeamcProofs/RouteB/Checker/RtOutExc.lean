@@ -1117,10 +1117,10 @@ private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u
   unfold encode.prim_key encode.serialize_prim
   simp [hk18, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
-private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
-    alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone us = ok us := by
-  have hcl : ∀ (c : BeamcCore.Opt.ssa.ValId → Result BeamcCore.Opt.ssa.ValId)
-      (_ : ∀ a, c a = ok a) (xs : List BeamcCore.Opt.ssa.ValId),
+private theorem clone_valId_vec (us : alloc.vec.Vec ssa.ValId) :
+    alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone us = ok us := by
+  have hcl : ∀ (c : ssa.ValId → Result ssa.ValId)
+      (_ : ∀ a, c a = ok a) (xs : List ssa.ValId),
       List.clone c xs = ok ⟨xs, rfl⟩ := by
     intro c hc xs
     induction xs with
@@ -1131,7 +1131,7 @@ private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
       rw [ih, bind_ok, hc a, bind_ok]; rfl
   unfold alloc.vec.CloneVec.clone Slice.clone
   simp only [bind_tc_eq]
-  rw [hcl BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone (fun _ => rfl), bind_ok, bind_ok]
+  rw [hcl ssa.ValId.Insts.CoreCloneClone.clone (fun _ => rfl), bind_ok, bind_ok]
   congr 1
   cases us
   simp [Slice.val_from]
