@@ -47,6 +47,9 @@ SYMS = {
     "beamrt_send_thunk": "rt.Send",
     # C37 (U-RT-EXC-PRIMS): the calls of a handler's GetException and ReRaise only (excprim.py); the descriptor tells
     "beamrt_prim_thunk": "rt.Prim",
+    # C38 (R-RT-ROW-DATA, bs_match): differential probe for the two bs_match thunks (bsmatch.py)
+    "beamrt_bs_start_match_thunk": "rt.BsStartMatch",
+    "beamrt_bs_match_thunk": "rt.BsMatch",
 }
 RECV_ROWS = {"rt.RecvPeek", "rt.RecvNext", "rt.RecvRemove", "rt.RecvWait"}
 # C28 (R-RT-NC-VIEW): the checker's non-collecting barriers (`B_BIFCMP`, `B_ADD`, `B_SUB`, certcheck_mach.rs), rows
@@ -58,6 +61,7 @@ SYMS.update({sym: callee for callee, sym in _NCB.values()})
 NC_STAR = {callee for callee, _ in _NCB.values()}
 REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
+import bsmatch  # noqa: E402  (C38: bs_match thunks and OP_BS_* prims; no gdb)
 import excprim  # noqa: E402  (C37: GetException / ReRaise; no gdb)
 import funcells  # noqa: E402  (C16 / C17 / C25 / C26: what the calls on funs read; no gdb)
 # C22 (XEXTRA-PIN-PROBE): ProcessCtx.x_extra and its buffer (funcells.py)
@@ -831,6 +835,14 @@ def atoms_note(table, n):
         MAPS_OUT.write(json.dumps({"atom": first + ATOMS_SEEN[0], "names": names}) + "\n")
         ATOMS_SEEN[0] += len(names)
 
+def pending_exit_hex(ctx):
+    """Hex bytes of Process.pending_exit when LAYOUT names it, else None."""
+    if LAYOUT is None or "pending_exit" not in LAYOUT:
+        return None
+    pb = rd(ctx + LAYOUT["pending_exit"], LAYOUT["pending_exit_bytes"])
+    return pb.hex() if pb is not None else None
+
+
 def rtstate(ctx):
     st = {"gc_hits": gc_hits.get(ctx, 0)}
     if SIGNALS_ON[0]:
@@ -977,8 +989,13 @@ class Ret(gdb.Breakpoint):
                     s["decoded"] = {k: decode(v, (eid, k)) for k, v in cand.items()}
                     s["rax_sym"] = where(s["regs"]["rax"])
                 if sym == "rt.Prim" and s["ctx"]:
-                    s["prim"] = excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)
-                    s["prim"]["gc"] = gc_hits.get(s["regs"]["r15"], 0)
+                    if "bs_prim" in pre:
+                        s["bs_prim"] = bsmatch.prim_side(s["ctx"], CTXOFF, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
+                    else:
+                        s["prim"] = excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)
+                        s["prim"]["gc"] = gc_hits.get(s["regs"]["r15"], 0)
+                if sym in ("rt.BsStartMatch", "rt.BsMatch") and s["ctx"]:
+                    s["bs"] = bsmatch.thunk_side(s["ctx"], CTXOFF, pre["regs"]["rsi"], rd, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
                 if eid in FRAMES.c18_pre:
                     s["c18"] = FRAMES.c18_leave(eid, s["regs"]["rsp"])
                 if sym in NC_ROWS and pre.get("c28") is not None:
@@ -1058,7 +1075,7 @@ class Entry(gdb.Breakpoint):
         # debug info), where [rsp] is not the return address. `*name` is the first instruction.
         # rt.ApplyMfa is entered by a tail jump too (ApplyMfaPacked, an export ApplyFun): at its first
         # instruction [rsp] is the compiled call site's return address either way.
-        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] in NC_STAR or SYMS[name] in ("rt.ApplyMfa", "rt.Send", "rt.Prim") or SYMS[name] in RECV_ROWS - {"rt.RecvWait"} else name, internal=True)
+        super().__init__(("*" + name) if SYMS[name] in SPEC_ROWS or SYMS[name] in NC_STAR or SYMS[name] in ("rt.ApplyMfa", "rt.Send", "rt.Prim", "rt.BsStartMatch", "rt.BsMatch") or SYMS[name] in RECV_ROWS - {"rt.RecvWait"} else name, internal=True)
         self.callee = SYMS[name]
     def stop(self):
         try:
@@ -1070,8 +1087,10 @@ class Entry(gdb.Breakpoint):
         if counter[0] >= LIMIT:
             return False
         fr = None
-        if self.callee == "rt.Prim" and prim_op(int(gdb.selected_frame().read_register("rsi")) & MASK) not in (excprim.GET_EXCEPTION, excprim.RE_RAISE):
-            return False
+        if self.callee == "rt.Prim":
+            _op = prim_op(int(gdb.selected_frame().read_register("rsi")) & MASK)
+            if _op not in (excprim.GET_EXCEPTION, excprim.RE_RAISE) and _op not in bsmatch.BS_OPS:
+                return False
         if self.callee not in SPEC_ROWS:
             fr = gdb.selected_frame()
             rsp = int(fr.read_register("rsp")) & MASK
@@ -1161,8 +1180,15 @@ class Entry(gdb.Breakpoint):
                            "b": cmpval.tree(s["regs"]["rdx"], fp_word, rd, DEC_LIMIT),
                            "da": decode(s["regs"]["rsi"], (eid, "a")), "db": decode(s["regs"]["rdx"], (eid, "b"))}
         if self.callee == "rt.Prim" and s["ctx"]:
-            s["prim"] = {"op": prim_op(s["regs"]["rsi"]), "nargs": s["regs"]["rdx"], "gc": gc_hits.get(s["regs"]["r15"], 0),
-                         "at": excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)}
+            _op = prim_op(s["regs"]["rsi"])
+            if _op in bsmatch.BS_OPS:
+                s["bs_prim"] = dict(bsmatch.prim_side(s["ctx"], CTXOFF, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"])),
+                                    op=_op, nargs=s["regs"]["rdx"])
+            else:
+                s["prim"] = {"op": _op, "nargs": s["regs"]["rdx"], "gc": gc_hits.get(s["regs"]["r15"], 0),
+                             "at": excprim.side(s["ctx"], CTXOFF, rd, lambda w: fingerprint(w, fp_word, fp_cache), decode)}
+        if self.callee in ("rt.BsStartMatch", "rt.BsMatch") and s["ctx"]:
+            s["bs"] = bsmatch.thunk_side(s["ctx"], CTXOFF, s["regs"]["rsi"], rd, gc_hits.get(s["regs"]["r15"], 0), pending_exit_hex(s["regs"]["r15"]))
         if self.callee == "rt.Raise":
             # beamrt_raise_thunk(ctx, class, reason): the reason, for C32
             s["reason"] = decode(s["regs"]["rdx"], (eid, "reason"))

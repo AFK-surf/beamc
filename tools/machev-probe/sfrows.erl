@@ -1,6 +1,6 @@
 -module(sfrows).
 -export([main/0, loop/2, id/1, bifcmp_rows/0, csr_caller/2, csr_callee/2, spec_arith/0, fun_rows/0, etf_tags/0,
-         xextra_rows/0, mfa_rows/0, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, kind_rows/0, kind_gc/7, proc_rows/1, proc_gc/2, both/2, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1]).
+         xextra_rows/0, mfa_rows/0, arg_rows/0, ref_port_rows/0, entity_rows/0, ref_gc/1, kind_rows/0, kind_gc/7, proc_rows/1, proc_gc/2, both/2, stack_exit_rows/0, deep/1, relocfn_outer/1, relocfn_inner/2, exit_victim/2, self_exit_victim/1, bs_match_rows/0]).
 -compile(nowarn_deprecated_catch).
 -record #kinds{held, at}.
 %% Exercises the five MachEv rows: yield (a long loop), raise (throw / error / exit caught),
@@ -43,8 +43,9 @@ main() ->
     BD = bif_direct_rows(),
     AR = arg_rows(),
     SX = stack_exit_rows(),
+    BM = bs_match_rows(),
     etf_tags(),
-    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, KR, PR, LX, EN, MR, XC, BC, BD, AR, SX, WF}),
+    erlang:display({N, T, element(1, E), X, A, L, D, element(1, M), element(1, C), element(1, F), MI, MD, MA, G, SA, FR, RF, EX, RP, KR, PR, LX, EN, MR, XC, BC, BD, AR, SX, WF, BM}),
     %% ROW-UNPROBED-NIF-ERROR-1: erlang:nif_error/1 (admitted, #1910) under the probe, through
     %% erlang:apply/3 (ApplyMfaPacked's builtin branch) with Reason an atom, a 200,000-element list
     %% and {Fun, Pid}; try without the stacktrace (its error_info map has no FullRepr)
@@ -909,6 +910,44 @@ xextra_rows() ->
 %% U-MODULE-INFO-ETF: run.sh rewrites this module's Attr chunk (etf_attr.py) to one attribute whose
 %% ETF uses every tag the certified build admits; module_info(attributes) decodes it through
 %% beamrt's module_info_etf (C9 on the call; the printed value is compared with OTP's).
+%% C38 (R-RT-ROW-DATA, bs_match): exercises beamrt_bs_start_match_thunk, beamrt_bs_match_thunk, and
+%% the 8 OP_BS_* prims (35, 37, 38, 41, 42, 44, 45, 46) across ok, fail, sub-binary, float, utf,
+%% backtracking (BsSetPosition), skip, equal, and tail extraction paths.
+bs_match_rows() ->
+    B1 = id(<<1:8, 2:8, 3:8, 4:8, 100:16/little, -5:8/signed, 1.5:32/float, "ok"/utf8, 9, 8, 7>>),
+    Ok1 = bs_parse_complex(B1),
+    FailNonBin = bs_start_fail(id(not_a_bin)),
+    FailShort = bs_parse_complex(id(<<1:8>>)),
+    Bt1 = bs_backtrack(id(<<1:8, 3:8, 9:8, 10:8>>)),
+    Bt2 = bs_backtrack(id(<<1:8, 2:8, 7:8>>)),
+    Eq1 = bs_exact_eq(id(<<42:8, 99:8>>)),
+    Eq2 = bs_exact_eq(id(<<42:8, 0:8>>)),
+    Skip1 = bs_skip_tail(id(<<0:16, 55:8, 1, 2, 3, 4>>)),
+    Big = binary:copy(id(<<7>>), id(600000)),
+    BigTail = bs_big_tail(id(Big)),
+    {Ok1, FailNonBin, FailShort, Bt1, Bt2, Eq1, Eq2, Skip1, BigTail}.
+
+bs_parse_complex(<<1:8, 2:8, A:8, _:8, B:16/little, S:8/signed, F:32/float, C/utf8, Rest/binary>>) ->
+    {A, B, S, F, C, byte_size(Rest)};
+bs_parse_complex(_) ->
+    no_match.
+
+bs_start_fail(<<_:8, _/binary>>) -> matched;
+bs_start_fail(_) -> not_bin.
+
+bs_backtrack(<<1:8, 2:8, X:8>>) -> {two, X};
+bs_backtrack(<<1:8, 3:8, R/binary>>) -> {three, byte_size(R)};
+bs_backtrack(_) -> other.
+
+bs_exact_eq(<<42:8, 99:8>>) -> exact;
+bs_exact_eq(_) -> miss.
+
+bs_skip_tail(<<_:16, V:8, Rest/binary>>) -> {V, byte_size(Rest)};
+bs_skip_tail(_) -> miss.
+
+bs_big_tail(<<H:8, _/binary>>) -> H;
+bs_big_tail(_) -> miss.
+
 etf_tags() -> erlang:display(find_attr(sf_etf_tags, erlang:get_module_info(?MODULE, attributes))).
 find_attr(K, [{K, _} = A | _]) -> A;
 find_attr(K, [_ | T]) -> find_attr(K, T);
