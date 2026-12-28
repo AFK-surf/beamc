@@ -1227,10 +1227,11 @@ fn lambdas_are_the_same_whichever_is_first() {
 #[test]
 fn nothing_admitted_turns_tracing_on() {
     use beamc_core::mach_verify::linear::table::ADMITTED;
-    let on = ["trace", "trace_pattern", "trace_info", "system_monitor", "system_profile", "system_flag", "seq_trace"];
+    let on = ["system_monitor", "system_profile", "system_flag", "seq_trace"];
     assert!(!ADMITTED.is_empty());
     for row in ADMITTED {
-        assert!(!on.contains(&row.function) && !["trace", "seq_trace", "dbg", "erts_internal"].contains(&row.module), "{}:{}", row.module, row.function);
+        let tracing = row.function.starts_with("trace") || on.contains(&row.function) || ["trace", "seq_trace", "dbg"].contains(&row.module);
+        assert!(!tracing, "{}:{}", row.module, row.function);
     }
 }
 
@@ -1320,7 +1321,14 @@ fn builtins_answer_through_the_thunks() {
         let far = crate::term::make_ext_pid(p, crate::atom!("far@host"), 1, 0, 1);
         let two = heap::make_list(p, &[Eterm::small(1), object]);
         let (bytes, byte_list) = (heap::make_binary(p, &[1, 2]), heap::make_list(p, &[1, 2].map(Eterm::small)));
-        let cases: [Case; 73] = [
+        // (An object that is taken out of the table, the table's others.)
+        crate::ets::whereis(table.0).unwrap().insert(p.pid().0, &[Eterm::small(5), Eterm::small(6)].map(|key| heap::make_tuple(p, &[key]).0)).unwrap();
+        let (ordered, sixth) = (crate::atom!("thunk_ordered"), heap::make_tuple(p, &[Eterm::small(6)]));
+        let opts = crate::ets::TableOpts { named_table: true, ty: crate::ets::TableType::OrderedSet, ..Default::default() };
+        crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
+        crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
+        let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
+        let cases: [Case; 110] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1396,6 +1404,43 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "hd", vec![heap::make_list(p, &[Eterm::small(6)])], Ok("6")),
             ("erlang", "hd", vec![Eterm::NIL], Err((error, "badarg"))),
             ("erlang", "self", vec![], Ok("the caller")),
+            ("erlang", "list_to_atom", vec![digits], Ok("ok")),
+            ("erlang", "list_to_atom", vec![two], Err((error, "badarg"))),
+            ("erlang", "is_atom", vec![Eterm::OK], Ok("true")),
+            ("erlang", "is_atom", vec![two], Ok("false")),
+            ("erlang", "byte_size", vec![bytes], Ok("2")),
+            ("erlang", "byte_size", vec![Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "-", vec![Eterm::small(7)], Ok("-7")),
+            ("erlang", "-", vec![Eterm::OK], Err((error, "badarith"))),
+            ("erlang", "-", vec![Eterm::small(7), Eterm::small(9)], Ok("-2")),
+            ("erlang", "-", vec![Eterm::small(7), Eterm::OK], Err((error, "badarith"))),
+            ("erlang", "float_to_list", vec![float], Ok("\"1.50000000000000000000e+00\"")),
+            ("erlang", "float_to_list", vec![Eterm::small(1)], Err((error, "badarg"))),
+            ("erts_internal", "binary_to_integer", vec![decimal, Eterm::small(10)], Ok("-12")),
+            ("erts_internal", "binary_to_integer", vec![bytes, Eterm::small(10)], Ok("badarg")),
+            ("ets", "first", vec![ordered], Ok("6")),
+            ("ets", "first", vec![Eterm::OK], Err((error, "badarg"))),
+            ("ets", "next", vec![ordered, Eterm::small(6)], Ok("ok")),
+            ("ets", "next", vec![table, Eterm::FALSE], Err((error, "badarg"))),
+            ("ets", "delete", vec![table, Eterm::small(5)], Ok("true")),
+            ("ets", "delete", vec![Eterm::OK, Eterm::small(5)], Err((error, "badarg"))),
+            ("ets", "delete_object", vec![table, sixth], Ok("true")),
+            ("ets", "delete_object", vec![table, Eterm::OK], Err((error, "badarg"))),
+            ("ets", "new", vec![table, Eterm::NIL], Ok("a reference")),
+            ("ets", "new", vec![table, Eterm::OK], Err((error, "badarg"))),
+            ("erlang", "make_ref", vec![], Ok("a reference")),
+            ("erlang", "rem", vec![Eterm::small(-7), Eterm::small(2)], Ok("-1")),
+            ("erlang", "rem", vec![Eterm::small(7), Eterm::small(0)], Err((error, "badarith"))),
+            ("erlang", "iolist_to_binary", vec![byte_list], Ok("<<1,2>>")),
+            ("erlang", "iolist_to_binary", vec![two], Err((error, "badarg"))),
+            ("erlang", "integer_to_list", vec![Eterm::small(255), Eterm::small(16)], Ok("\"FF\"")),
+            ("erlang", "integer_to_list", vec![Eterm::small(255), Eterm::small(1)], Err((error, "badarg"))),
+            ("maps", "keys", vec![map], Ok("[ok]")),
+            ("maps", "keys", vec![Eterm::OK], Err((error, "{badmap,ok}"))),
+            ("maps", "from_list", vec![args], Ok("#{ok=>1}")),
+            ("maps", "from_list", vec![two], Err((error, "badarg"))),
+            ("lists", "keysearch", vec![Eterm::small(1), Eterm::small(2), two], Ok("{value,{ok,1}}")),
+            ("lists", "keysearch", vec![Eterm::small(1), Eterm::small(0), two], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -1417,7 +1462,12 @@ fn builtins_answer_through_the_thunks() {
             assert_eq!(key.is_none(), ["get_module_info", "halt", "load_nif", "nif_error", "display", "put", "nodes"].contains(&name), "{name}");
             let word = |i: usize| args.get(i).map_or(0, |arg| arg.0);
             let event = [Event::Builtin(format!("{module}:{name}/{arity}"))];
-            let changed: &[&str] = if name == "display" { &["output"] } else { &[] };
+            let changed: &[&str] = match (name, answers) {
+                ("display", _) => &["output"],
+                ("new", Ok(_)) => &["ets", "scheduler.rs:NEXT_REF"],
+                ("make_ref", _) => &["scheduler.rs:NEXT_REF"],
+                _ => &[],
+            };
             let direct = key.map(|key| {
                 let args = [key, word(0), word(1), word(2)];
                 let answer = quiet(p, "bifDirect", beamrt_call_bif_direct as *const (), args, &event, changed);
@@ -1443,6 +1493,7 @@ fn builtins_answer_through_the_thunks() {
                         let as_expected = match expected {
                             "_" => answer.is_small(),
                             "the caller" => answer == p.pid(),
+                            "a reference" => answer.is_local_ref(),
                             _ => show(answer) == expected,
                         };
                         assert!(as_expected, "{name}: {}", show(answer));
@@ -2478,6 +2529,63 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
     ("erlang", "binary_to_list", |_| vec![Eterm::OK]),
     ("erlang", "list_to_binary", |p| vec![heap::make_list(p, &[Eterm::small(7); 100])]),
     ("erlang", "list_to_binary", |p| vec![few(p, Eterm::NIL)]),
+    ("erlang", "rem", |p| vec![heap::make_bignum(p, true, &[1, 2, 3]), heap::make_bignum(p, false, &[4, 5])]),
+    ("erlang", "rem", |_| vec![Eterm::small(1), Eterm::small(0)]),
+    ("erlang", "iolist_to_binary", |p| vec![heap::make_list(p, &[Eterm::small(7); 100])]),
+    ("erlang", "iolist_to_binary", |p| vec![heap::make_binary(p, &[7; 100])]),
+    ("erlang", "iolist_to_binary", |p| vec![few(p, Eterm::NIL)]),
+    ("erlang", "integer_to_list", |p| vec![heap::make_bignum(p, true, &[1, 2, 3]), Eterm::small(36)]),
+    ("erlang", "integer_to_list", |_| vec![Eterm::small(1), Eterm::small(1)]),
+    ("maps", "keys", |p| vec![numbers(p, 0..40)]),
+    ("maps", "keys", |_| vec![Eterm::OK]),
+    ("maps", "from_list", |p| vec![pairs(p, 40, Eterm::NIL)]),
+    ("maps", "from_list", |p| vec![pairs(p, 40, Eterm::OK)]),
+    ("lists", "keysearch", |p| vec![Eterm::small(3), Eterm::small(2), few(p, Eterm::NIL)]),
+    ("lists", "keysearch", |p| vec![Eterm::OK, Eterm::small(2), few(p, Eterm::OK)]),
+    // An atom there is, one there is not, what is no name.
+    ("erlang", "list_to_atom", |p| vec![heap::make_charlist(p, "commute_table")]),
+    ("erlang", "list_to_atom", |p| vec![heap::make_charlist(p, "commute_new_atom")]),
+    ("erlang", "list_to_atom", |p| vec![few(p, Eterm::NIL)]),
+    ("erlang", "is_atom", |_| vec![Eterm::OK]),
+    ("erlang", "is_atom", |_| vec![Eterm::small(1)]),
+    ("erlang", "byte_size", |p| vec![heap::make_binary(p, &[7; 100])]),
+    ("erlang", "byte_size", |_| vec![Eterm::OK]),
+    ("erlang", "-", |p| vec![heap::make_int_i128(p, 1 << 100)]),
+    ("erlang", "-", |_| vec![Eterm::OK]),
+    ("erlang", "-", |p| vec![heap::make_int_i128(p, 1 << 100), Eterm::small(-1)]),
+    ("erlang", "-", |_| vec![Eterm::small(1), Eterm::OK]),
+    ("erlang", "float_to_list", |p| vec![heap::make_float(p, 1.5)]),
+    ("erlang", "float_to_list", |_| vec![Eterm::small(1)]),
+    ("erts_internal", "binary_to_integer", |p| vec![heap::make_binary(p, b"-12"), Eterm::small(10)]),
+    ("erts_internal", "binary_to_integer", |p| vec![heap::make_binary(p, b"x"), Eterm::small(10)]),
+    ("ets", "first", |p| vec![rows(p, crate::ets::TableType::Set)]),
+    ("ets", "first", |p| vec![rows(p, crate::ets::TableType::OrderedSet)]),
+    ("ets", "first", |_| vec![crate::atom!("commute_table")]),
+    ("ets", "first", |_| vec![Eterm::OK]),
+    ("ets", "first", |p| vec![anothers(p)]),
+    ("ets", "next", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    // (The key need not be there: the one after it.)
+    ("ets", "next", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::small(1)]),
+    ("ets", "next", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
+    ("ets", "next", |p| vec![anothers(p), Eterm::OK]),
+    ("ets", "delete", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    ("ets", "delete", |p| vec![rows(p, crate::ets::TableType::Bag), Eterm::OK]),
+    ("ets", "delete", |p| vec![rows(p, crate::ets::TableType::OrderedSet), Eterm::OK]),
+    ("ets", "delete", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::TRUE]),
+    ("ets", "delete", |p| vec![anothers(p), Eterm::OK]),
+    // One of the two rows of a key.
+    ("ets", "delete_object", |p| {
+        let table = rows(p, crate::ets::TableType::Bag);
+        vec![table, heap::make_tuple(p, &[Eterm::OK, Eterm::small(2)])]
+    }),
+    ("ets", "delete_object", |p| vec![rows(p, crate::ets::TableType::OrderedSet), heap::make_tuple(p, &[Eterm::OK, Eterm::small(2)])]),
+    ("ets", "delete_object", |p| vec![rows(p, crate::ets::TableType::Set), Eterm::OK]),
+    ("ets", "delete_object", |p| vec![anothers(p), heap::make_tuple(p, &[Eterm::OK])]),
+    ("ets", "new", |_| vec![crate::atom!("commute_unnamed"), Eterm::NIL]),
+    ("ets", "new", |p| vec![crate::atom!("commute_named"), heap::make_list(p, &[crate::atom!("named_table"), crate::atom!("public")])]),
+    ("ets", "new", |p| vec![crate::atom!("commute_table"), heap::make_list(p, &[crate::atom!("named_table")])]),
+    ("ets", "new", |_| vec![crate::atom!("commute_unnamed"), Eterm::OK]),
+    ("erlang", "make_ref", |_| vec![]),
     ("erlang", "monotonic_time", |_| vec![crate::atom!("second")]),
     ("erlang", "monotonic_time", |_| vec![Eterm::OK]),
     ("erlang", "monotonic_time", |_| vec![Eterm::small(0)]),
@@ -2646,13 +2754,23 @@ const ORDER: &str = "BEAMRT_COMMUTE";
 const NEVER_RAISE: &[(&str, &str, &str)] =
     &[("erlang", "display", "1"), ("persistent_term", "put", "2"), ("persistent_term", "get", "2"),
       ("erlang", "get", "1"), ("erlang", "node", "0"), ("erlang", "nodes", "0"), ("erlang", "self", "0"),
-      ("erlang", "=:=", "2"), ("erlang", "=/=", "2")];
+      ("erlang", "=:=", "2"), ("erlang", "=/=", "2"), ("erlang", "is_atom", "1"), ("erts_internal", "binary_to_integer", "2"),
+      ("erlang", "make_ref", "0")];
 
 /// `[{ok, 1}, {ok, 2}, {ok, 3} | tail]`.
 fn few(p: &mut Process, tail: Eterm) -> Eterm {
     (1..=3).rev().fold(tail, |list, i| {
         let row = heap::make_tuple(p, &[Eterm::OK, Eterm::small(i)]);
         heap::make_cons(p, row, list)
+    })
+}
+
+/// `[{1, {ok, 1}}, .., {n, {ok, n}} | tail]`.
+fn pairs(p: &mut Process, n: i64, tail: Eterm) -> Eterm {
+    (1..=n).rev().fold(tail, |list, i| {
+        let value = heap::make_tuple(p, &[Eterm::OK, Eterm::small(i)]);
+        let pair = heap::make_tuple(p, &[Eterm::small(i), value]);
+        heap::make_cons(p, pair, list)
     })
 }
 
@@ -3115,7 +3233,7 @@ fn sevens(p: &mut Process, tail: Eterm) -> Eterm {
 }
 
 /// Every admitted builtin that may yield, by arguments that make it yield twice or more: where it returns, and, but for those that raise
-/// at once or never (`integer_to_list/1`, the arithmetic, the maps', `binary_to_list/1`), where it raises after that.
+/// at once or never (`integer_to_list/1,2`, the arithmetic, `maps:merge/2`, `maps:keys/1`, `binary_to_list/1`), where it raises after that.
 const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "++", |p| vec![long(p, Eterm::NIL), Eterm::OK]),
     ("erlang", "++", |p| vec![long(p, Eterm::NIL), Eterm::NIL]),
@@ -3154,6 +3272,19 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
     ("erlang", "binary_to_list", |p| vec![heap::make_binary(p, &[7; 600_000])]),
     ("erlang", "list_to_binary", |p| vec![sevens(p, Eterm::NIL)]),
     ("erlang", "list_to_binary", |p| vec![sevens(p, Eterm::OK)]),
+    ("erlang", "rem", |p| vec![heap::make_bignum(p, false, &[u64::MAX; 3_000]), heap::make_bignum(p, true, &[7; 1_000])]),
+    ("erlang", "iolist_to_binary", |p| vec![sevens(p, Eterm::NIL)]),
+    ("erlang", "iolist_to_binary", |p| vec![sevens(p, Eterm::OK)]),
+    ("erlang", "integer_to_list", |p| vec![heap::make_bignum(p, true, &[u64::MAX; 1000]), Eterm::small(7)]),
+    ("maps", "keys", |p| vec![numbers(p, 0..150_000)]),
+    ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::NIL)]),
+    ("maps", "from_list", |p| vec![pairs(p, 20_000, Eterm::OK)]),
+    ("lists", "keysearch", |p| {
+        let row = heap::make_tuple(p, &[Eterm::OK, Eterm::small(7)]);
+        let last = heap::make_cons(p, row, Eterm::NIL);
+        vec![Eterm::small(7), Eterm::small(2), long(p, last)]
+    }),
+    ("lists", "keysearch", |p| vec![Eterm::small(7), Eterm::small(1), long(p, Eterm::OK)]),
 ];
 
 /// The two thunks compiled code calls a builtin through.
@@ -3222,10 +3353,10 @@ fn forget_what_is_above(p: &mut Process, top: *mut u64, off_heap: usize) {
     }
 }
 
-/// Every row that may yield is in [`YIELDING`], and no other.
-fn yielding_rows_are_covered() {
-    let mut rows: Vec<_> = beamc_core::mach_verify::linear::table::ADMITTED.iter().filter(|row| row.suspends).map(|row| (row.module, row.function)).collect();
-    let mut cases: Vec<_> = YIELDING.iter().map(|case| (case.0, case.1)).collect();
+/// Every row that may yield is in [`YIELDING`], and no other: `integer_to_list/1` and `/2` are two, so the arguments are made to count them.
+fn yielding_rows_are_covered(p: &mut Process) {
+    let mut rows: Vec<_> = beamc_core::mach_verify::linear::table::ADMITTED.iter().filter(|row| row.suspends).map(|row| (row.module, row.function, row.arity)).collect();
+    let mut cases: Vec<_> = YIELDING.iter().map(|case| (case.0, case.1, arguments(p, case.2, true).len())).collect();
     rows.sort();
     cases.sort();
     cases.dedup();
@@ -3238,10 +3369,10 @@ fn yielding_rows_are_covered() {
 #[test]
 fn a_builtin_that_yields_part_way_does_nothing_else() {
     in_a_process_alone("rt_calls::tests::a_builtin_that_yields_part_way_does_nothing_else", |p| {
-        yielding_rows_are_covered();
         bif::link_all_bif_families();
         crate::atom::atom("erl_stdlib_errors"); // named in the error_info of an exception in `lists`
         furnish(p);
+        yielding_rows_are_covered(p);
         for (case, (module, name, args)) in YIELDING.iter().enumerate() {
             for (through, room) in [(Through::Direct, true), (Through::Direct, false), (Through::Packed, true), (Through::Packed, false)] {
                 let args = arguments(p, *args, room);
@@ -3286,9 +3417,9 @@ fn a_builtin_that_yields_part_way_does_nothing_else() {
 #[test]
 fn signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer() {
     in_a_process_alone("rt_calls::tests::signals_that_come_while_a_builtin_yields_change_nothing_in_its_answer", |p| {
-        yielding_rows_are_covered();
         bif::link_all_bif_families();
         let other = furnish(p);
+        yielding_rows_are_covered(p);
         p.trap_exit = true;
         scheduler::alias(p, true, false);
         let alias = p.aliases[0].0;
@@ -3386,7 +3517,6 @@ fn an_exit_that_comes_while_a_builtin_yields_ends_the_process_there() {
         let answer = call_through(p, through, (module, name), &args);
         println!("{module}:{name}, {through:?}: returned {:.80}", answer);
     }
-    yielding_rows_are_covered();
     let names: Vec<_> = (0..4 * YIELDING.len()).map(|i| format!("case {}, way {}", i / 4, i % 4)).collect();
     let cases: Vec<(&str, Body)> = names.iter().map(|name| (name.as_str(), body as Body)).collect();
     in_processes_that_are_killed("rt_calls::tests::an_exit_that_comes_while_a_builtin_yields_ends_the_process_there", &cases);

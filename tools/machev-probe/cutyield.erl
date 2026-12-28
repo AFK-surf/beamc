@@ -18,9 +18,11 @@ run(sub, L, B) -> x64(sub, L, B), run(len, L, B);
 run(len, L, B) -> x64(len, L, B), run(mem, L, B);
 run(mem, L, B) -> x64(mem, L, B), run(key, L, B);
 run(key, L, B) -> x64(key, L, B), run(keymem, L, B);
-run(keymem, L, B) -> x64(keymem, L, B), run(rev, L, B);
+run(keymem, L, B) -> x64(keymem, L, B), run(keysearch, L, B);
+run(keysearch, L, B) -> x64(keysearch, L, B), run(rev, L, B);
 run(rev, L, B) -> x64(rev, L, B), bytes();
-run(bin, L, B) -> x64(bin, L, B), run(list, L, B);
+run(bin, L, B) -> x64(bin, L, B), run(iobin, L, B);
+run(iobin, L, B) -> x64(iobin, L, B), run(list, L, B);
 run(list, L, B) -> x64(list, L, B), erlang:halt(0, []).
 bytes() -> L = byte($a), bytes(L).
 bytes(L) -> M = x4096(L), bytes2(M).
@@ -32,13 +34,16 @@ do(len, L, _) -> R = length(L), two049(R);
 do(mem, L, [X | _]) -> R = lists:member(X, L), yes(R);
 do(key, L, _) -> R = lists:keyfind(b, 1, L), back(R);
 do(keymem, L, _) -> R = lists:keymember(b, 1, L), yes(R);
+do(keysearch, L, _) -> R = lists:keysearch(b, 1, L), found(R);
 do(rev, L, B) -> R = lists:reverse(L, B), turned(R);
 do(bin, L, _) -> R = erlang:list_to_binary(L), binary(R);
+do(iobin, L, _) -> R = erlang:iolist_to_binary(L), binary(R);
 do(list, _, B) -> R = erlang:binary_to_list(B), chars(R).
 front([{a, _}, {a, _} | _]) -> ok.
 two049(2049) -> ok.
 yes(true) -> ok.
 back({b, _}) -> ok.
+found({value, {b, _}}) -> ok.
 turned([{b, _}, {a, _} | _]) -> ok.
 binary(B) when is_binary(B) -> ok.
 chars([$a, $a | _]) -> ok.
