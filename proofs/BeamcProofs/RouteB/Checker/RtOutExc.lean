@@ -896,19 +896,20 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
       have hbody := FullSsa.Block.prim.inj hf
       rw [← hbody] at lowered
       dsimp only at lowered
+      have hfn : fl = none → failure = none := fun hn => by
+        subst hn
+        first
+        | exact hfail.symm
+        | exact (Option.some.inj hfail).symm
+        | exact (Option.some.inj (by simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] using hfail)).symm
+        | (cases failure <;> first | rfl | (exfalso; simp_all [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure]))
       first
       | exact ⟨.reference .getMapElements, _, failure, hst.trans (congrArg _ lowered.symm),
-          .inr (.inl ⟨rfl, rfl⟩), rfl, fun _ hn => by
-            subst hn
-            simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] using hfail⟩
+          .inr (.inl ⟨rfl, rfl⟩), rfl, fun _ hn => hfn hn⟩
       | exact ⟨.reference .putMapAssoc, _, failure, hst.trans (congrArg _ lowered.symm),
-          .inr (.inr (.inl ⟨rfl, rfl⟩)), rfl, fun _ hn => by
-            subst hn
-            simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] using hfail⟩
+          .inr (.inr (.inl ⟨rfl, rfl⟩)), rfl, fun _ hn => hfn hn⟩
       | exact ⟨.reference .putMapExact, _, failure, hst.trans (congrArg _ lowered.symm),
-          .inr (.inr (.inr ⟨rfl, rfl⟩)), rfl, fun _ hn => by
-            subst hn
-            simpa [BeamcProofs.Opt.Extracted.CoreToFullSsa.rawFailure] using hfail⟩
+          .inr (.inr (.inr ⟨rfl, rfl⟩)), rfl, fun _ hn => hfn hn⟩
     · rename_i other ne hb
       rw [Option.bind_eq_some_iff] at hb
       obtain ⟨_, _, hf⟩ := hb
@@ -1458,7 +1459,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             (Nat.le_of_lt hlt) hin' trav' coll pc cb (by rw [seenB]) rfl rfl onlyR
             (by rintro _ ⟨j0, -, rfl⟩; show (R.T.st k'.1).m.mem.read64 (pin.ctx + _) =
                   (R.T.st k'.1).m.mem.read64 ((R.T.st k'.1).m.regs (P.X g).arch.ctxReg + _); rw [hpin])
-            (by rintro _ ⟨j0, hj0, rfl⟩; have : j0 = 0 := by omega
+            (by rintro _ ⟨j0, hj0, rfl⟩; have : j0 = 0 := Nat.lt_one_iff.mp hj0
                 subst this; refine .inl ⟨⟨v, ?_⟩, resTyT⟩; rw [wordAt_x S hg hctx (by decide)]; exact hrep0)
             (fun _ _ => nmd)
             (fun bar hb q hq u hu => .inl (resTyT bar hb q hq u hu))
@@ -1467,7 +1468,50 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           refine ⟨T, fun bar hbar => .inr ?_⟩
           rw [seenB]
           obtain ⟨_, at1⟩ := places bar hbar
-          refine ⟨_, _, _, _, _, QM.hb, QM.hk, QM.hkey, QM.pc, ⟨[v], land1, fun j0 d q v0 hd hq hv => ?_⟩, fun ds pa t h => by
+          have hkey_put : ∃ key, certcheck_mach.path_check.barrier_key (.Prim dsM popM usM flM) = ok (some key) := by
+            rw [hfl_n]
+              have hstep_row : ∀ code : U32, ∀ i : Usize,
+                  loop (fun j => mach_verify.linear.table.prim_row_loop.body code j) i =
+                    (do
+                      let r ← mach_verify.linear.table.prim_row_loop.body code i
+                      match r with
+                      | .cont j => loop (fun k => mach_verify.linear.table.prim_row_loop.body code k) j
+                      | .done v => ok v) := fun _ i => loop.eq_def _ i
+              rcases hput with ⟨_, rfl, hd1⟩ | ⟨_, rfl, hd1⟩
+              · have hp12 : mach_verify.linear.table.prim_row 12#u32 =
+                    ok (some ⟨12#u32, .XRegs 1#u8, false, mach_verify.linear.table.BAR_PRIM⟩) := by
+                  unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
+                  rw [hstep_row 12#u32 0#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+                  rw [hstep_row 12#u32 1#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+                  rw [hstep_row 12#u32 2#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+                have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
+                refine ⟨_, ?_⟩
+                unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
+                  certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
+                simp [hp12, hlen1, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body,
+                  certcheck_mach.path_check.barrier_key_loop0]
+              · have hp13 : mach_verify.linear.table.prim_row 13#u32 =
+                    ok (some ⟨13#u32, .XRegs 1#u8, false, mach_verify.linear.table.BAR_PRIM⟩) := by
+                  unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
+                  rw [hstep_row 13#u32 0#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+                  rw [hstep_row 13#u32 1#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+                  rw [hstep_row 13#u32 2#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+                  rw [hstep_row 13#u32 3#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+                have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
+                refine ⟨_, ?_⟩
+                unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
+                  certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
+                simp [hp13, hlen1, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body,
+                  certcheck_mach.path_check.barrier_key_loop0]
+          obtain ⟨keyPut, hkeyPut⟩ := hkey_put
+          refine ⟨_, _, _, _, _, QM.hb, QM.hk, hkeyPut, QM.pc, ⟨[v], land1, fun j0 d q v0 hd hq hv => ?_⟩, fun ds pa t h => by
             rw [QM.hk] at h; cases h⟩
           have hj0 : j0 = 0 := by
             have h := (List.getElem?_eq_some_iff.mp hv).1; simp at h; omega
@@ -1798,7 +1842,21 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           obtain ⟨ary, sty, cury, evy, ry⟩ := y
           simp only at H.hy
           exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier H.iter rfl).1
-        refine ⟨_, _, _, _, _, QM.hb, QM.hk, QM.hkey, QM.pc, ⟨[.bool bv], land1, fun j0 d q v0 hd hq hv => ?_⟩, fun ds pa t h => by
+        have hkey_has : ∃ key, certcheck_mach.path_check.barrier_key (.Prim dsM popM usM flM) = ok (some key) := by
+          rw [hfl_n, hpop_eq]
+          have hp8 : mach_verify.linear.table.prim_row 8#u32 =
+              ok (some ⟨8#u32, .Query, false, mach_verify.linear.table.BAR_PRIM⟩) := by
+            unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
+            rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
+              mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+          have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
+          refine ⟨_, ?_⟩
+          unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
+            certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
+          simp [hp8, hlen1, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body,
+            certcheck_mach.path_check.barrier_key_loop0]
+        obtain ⟨keyHas, hkeyHas⟩ := hkey_has
+        refine ⟨_, _, _, _, _, QM.hb, QM.hk, hkeyHas, QM.pc, ⟨[.bool bv], land1, fun j0 d q v0 hd hq hv => ?_⟩, fun ds pa t h => by
           rw [QM.hk] at h; cases h⟩
         have hj0 : j0 = 0 := by have h := (List.getElem?_eq_some_iff.mp hv).1; simp at h; omega
         subst hj0
