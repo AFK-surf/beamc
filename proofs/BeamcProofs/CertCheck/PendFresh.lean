@@ -318,6 +318,7 @@ theorem pair_results_onlyLeaves {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Beam
               exact OnlyLeavesAdded.refl ar
           peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
           have o1 := o0.trans (pair_results_loop_onlyLeaves hl)
+          dsimp only at h
           rw [ite_eq_iff] at h
           rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact o1)
 
@@ -342,13 +343,21 @@ theorem paired_results_onlyLeaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       rcases step with ⟨-, step⟩ | ⟨-, step⟩
       · rw [ite_eq_iff] at step
         rcases step with ⟨-, step⟩ | ⟨-, step⟩
-        · simp at step
-        · peel_bind step as bp
+        · peel_bind step as ⟨ts, ss⟩
           peel_bind step as ⟨r1, a1, sn1⟩ with hpr
-          peel_bind step as ⟨o1, ok2, k2⟩
+          change (Std.bind _ _) = _ at step
+          peel_bind step as ⟨a2, ou1, ok2, sn2⟩ with hm
           peel_bind step as i2
           ok_inj step; subst step
-          exact inv.trans (pair_results_onlyLeaves hpr)
+          have o1 := inv.trans (pair_results_onlyLeaves hpr)
+          rcases r1 with o | _
+          · change (Std.bind _ _) = _ at hm
+            peel_bind hm as v
+            ok_inj hm; obtain ⟨rfl, -, -, -⟩ := hm
+            exact o1
+          · ok_inj hm; obtain ⟨rfl, -, -, -⟩ := hm
+            exact o1
+        · simp at step
       · simp at step
     · rintro ⟨a, ou, sn, k1, i⟩ y inv step
       unfold certcheck_mach.path_check.paired_results_loop.body at step
@@ -357,13 +366,15 @@ theorem paired_results_onlyLeaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
       rcases step with ⟨-, step⟩ | ⟨-, step⟩
       · rw [ite_eq_iff] at step
         rcases step with ⟨-, step⟩ | ⟨-, step⟩
-        · ok_inj step; subst step; exact inv
-        · peel_bind step as bp
+        · peel_bind step as ⟨ts, ss⟩
           peel_bind step as ⟨r1, a1, sn1⟩
-          peel_bind step as ⟨o1, ok2, k2⟩
+          change (Std.bind _ _) = _ at step
+          peel_bind step as ⟨a2, ou1, ok2, sn2⟩
           peel_bind step as i2
           simp at step
+        · ok_inj step; subst step; exact inv
       · ok_inj step; subst step; exact inv
+  dsimp only at h
   rw [ite_eq_iff] at h
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · ok_inj h; obtain ⟨-, rfl⟩ := h; exact inv

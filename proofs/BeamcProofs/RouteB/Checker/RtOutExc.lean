@@ -1044,7 +1044,10 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       (st0 := { st2b with flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm })
       hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
     rw [hwsb_val] at held
-    simpa [Has, UScalar.cast_val_eq, Nat.mod_eq_of_lt (lt_trans cret.hBounds (by decide : 2 ^ 8 < 2 ^ 32))] using held
+    have hcre : (UScalar.cast .U32 cret).val = cret.val := by
+      rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt (lt_trans cret.hBounds (by decide : 2 ^ 8 < 2 ^ 32))]
+    rw [hcre] at held
+    exact held
 
 /-- `call_clobbers` writing `[]` followed by `xreg_results nr` writes only the first `nr` x registers. -/
 theorem xreg_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
