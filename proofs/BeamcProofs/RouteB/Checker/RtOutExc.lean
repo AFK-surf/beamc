@@ -2684,9 +2684,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have eQ := Option.some.inj (QM.hk.symm.trans Qm.hk)
                 injection eQ with eds epop _ efl
                 obtain ⟨_, _, _, -, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
-                have hbar_ex : ∃ bar0, ps'.bars.val[psT.bars.val.length]? = some bar0 := by
-                  refine ⟨_, ?_⟩
-                  rw [hbars, List.getElem?_append_right le_rfl]; simp
+                have hbar_ex : ∃ bar0, ps'.bars.val[psT.bars.val.length]? = some bar0 :=
+                  ⟨_, by rw [hbars, List.getElem?_append_right le_rfl]; simp only [Nat.sub_self, List.getElem?_cons_zero]; rfl⟩
                 obtain ⟨bar0, hbar0⟩ := hbar_ex
                 have hlen_src := resLenm (epop ▸ hpop_eq) _ H.path.2.2.1 H.facts2.2.2.1 bar0 hbar0
                 rw [← efl, hflM_eq, ← eds] at hlen_src
@@ -2775,10 +2774,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   have sp := UScalar.sub_spec (x := Slice.len usM.deref) (y := 1#usize) hge
                   have ⟨i3, hi3⟩ : ∃ i3, Slice.len usM.deref - 1#usize = ok i3 := by
                     have h := UScalar.sub_equiv (Slice.len usM.deref) 1#usize
-                    split at h
-                    · exact ⟨_, by simpa [Result.match] using ‹(Slice.len usM.deref - 1#usize).match = _›⟩
-                    · exfalso; simp [Slice.len, deref_val] at h; omega
-                    · exfalso; exact absurd h (by simp)
+                    revert sp h
+                    generalize Slice.len usM.deref - 1#usize = r
+                    cases r with
+                    | ret z => intro _ _; exact ⟨z, rfl⟩
+                    | vis e => intro _ h; exfalso; simp [Slice.len, deref_val] at h; omega
                   rw [hi3, WP.spec_ok] at sp
                   exact ⟨i3, hi3, by simp [Slice.len, deref_val] at sp; omega⟩
                 simp only [hi3, bind_ok, ok.injEq, decide_eq_true_eq]
