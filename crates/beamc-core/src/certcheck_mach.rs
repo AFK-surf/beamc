@@ -6144,14 +6144,25 @@ mod path_check {
         ok
     }
 
+    fn loc_in_stack(abi: &Abi, loc: &MachLoc) -> bool {
+        match loc {
+            MachLoc::Slot(off) => {
+                let o = *off as i64;
+                if abi.stack_lo <= o {
+                    o.saturating_add(8) <= abi.stack_hi
+                } else {
+                    false
+                }
+            }
+            _ => true,
+        }
+    }
+
     fn locs_in_stack(abi: &Abi, k: &ContractExt) -> bool {
         let mut ok = true;
         let mut i = 0;
         while i < k.mach_locs.len() && ok {
-            if let MachLoc::Slot(off) = &k.mach_locs[i].0 {
-                let o = *off as i64;
-                ok = abi.stack_lo <= o && o.saturating_add(8) <= abi.stack_hi;
-            }
+            ok = loc_in_stack(abi, &k.mach_locs[i].0);
             i += 1;
         }
         ok
