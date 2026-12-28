@@ -89,7 +89,8 @@ theorem regionOK_of {E' : WEnv} (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st 
       have hpa := BeamcProofs.CertCheck.MemReadSem.base_off_sound
         (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal
           (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal pv small) (List.prefix_refl _)) hbo
-      have hba : ρ' ba.val = E'.ctx := pv.ctx ba (BeamcProofs.CertCheck.MemReadSem.get_ok hn_ctx)
+      have hba : ρ' ba.val = E'.ctx :=
+        pv.ctx ba (BeamcProofs.CertCheck.PathValBridge.w_of (BeamcProofs.CertCheck.MemReadSem.get_ok hn_ctx))
       have ha_eq : ρ' x.val = E.ctx + ka.bv := by rw [hpa, hba, ctxE]
       obtain ⟨o1, z1⟩ := hc.region.ctx ka hctx_off
       obtain ⟨o2, z2⟩ := hc.region.alloc st.heap0 rel 8#u8 (by decide) ⟨rfl, hr, hrel, hle'⟩

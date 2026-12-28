@@ -433,7 +433,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       rw [eh0] at h1
       rw [ehp, ← hreg] at h2
       rw [stab hn a (le_trans low h1) h2, hMr']
-    ctx_apart := fun a w rel hca hr hrel hle' => by
+    ctx_apart := fun x w hca rel hr hrel hle' => by
       obtain ⟨hw8, ba, ka, hbo, hn_ctx, hctx_off⟩ :=
         BeamcProofs.RouteB.Checker.AllocAt.alloc_apart_ctx_sound hca
       subst hw8
@@ -442,8 +442,9 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       have hpa := BeamcProofs.CertCheck.MemReadSem.base_off_sound
         (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal
           (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal pv' fF.1.2.2.2.1) (List.prefix_refl _)) hbo
-      have hba : ρ' ba.val = E'.ctx := pv'.ctx ba (BeamcProofs.CertCheck.MemReadSem.get_ok hn_ctx)
-      have ha_eq : ρ' a.val = E'.ctx + ka.bv := by rw [hpa, hba]
+      have hba : ρ' ba.val = E'.ctx :=
+        pv'.ctx ba (BeamcProofs.CertCheck.PathValBridge.w_of (BeamcProofs.CertCheck.MemReadSem.get_ok hn_ctx))
+      have ha_eq : ρ' x.val = E'.ctx + ka.bv := by rw [hpa, hba]
       obtain ⟨o1, z1⟩ := regE'.ctx ka hctx_off
       obtain ⟨o2, z2⟩ := regE'.alloc st4.heap0 rel 8#u8 (by decide)
         ⟨rfl, by rwa [← er4, ← hroom], hrel, by rwa [← er4, ← hroom]⟩
