@@ -1328,7 +1328,7 @@ fn builtins_answer_through_the_thunks() {
         crate::ets::new_table(ordered.0, opts, p.pid().0).unwrap();
         crate::ets::whereis(ordered.0).unwrap().insert(p.pid().0, &[object.0, sixth.0]).unwrap();
         let (float, digits, decimal) = (heap::make_float(p, 1.5), heap::make_charlist(p, "ok"), heap::make_binary(p, b"-12"));
-        let cases: [Case; 130] = [
+        let cases: [Case; 140] = [
             ("erlang", "get_module_info", vec![Eterm::small(1)], Err((error, "badarg"))),
             ("erlang", "get_module_info", vec![Eterm::small(1), Eterm::OK], Err((error, "badarg"))),
             ("erlang", "halt", vec![Eterm::OK, Eterm::NIL], Err((error, "badarg"))),
@@ -1461,6 +1461,16 @@ fn builtins_answer_through_the_thunks() {
             ("erlang", "min", vec![Eterm::small(2), Eterm::small(3)], Ok("2")),
             ("maps", "take", vec![Eterm::OK, map], Ok("{1,#{}}")),
             ("maps", "take", vec![Eterm::OK, Eterm::NIL], Err((error, "{badmap,[]}"))),
+            ("erlang", "+", vec![Eterm::small(2), Eterm::small(3)], Ok("5")),
+            ("erlang", "+", vec![Eterm::OK, Eterm::small(1)], Err((error, "badarith"))),
+            ("erlang", "*", vec![Eterm::small(2), Eterm::small(3)], Ok("6")),
+            ("erlang", "*", vec![Eterm::OK, Eterm::small(2)], Err((error, "badarith"))),
+            ("erlang", "not", vec![Eterm::TRUE], Ok("false")),
+            ("erlang", "not", vec![Eterm::small(1)], Err((error, "badarg"))),
+            ("erlang", "split_binary", vec![heap::make_binary(p, b"abcd"), Eterm::small(2)], Ok("{<<\"ab\">>,<<\"cd\">>}")),
+            ("erlang", "split_binary", vec![Eterm::OK, Eterm::small(0)], Err((error, "badarg"))),
+            ("ets", "take", vec![ordered, Eterm::small(99)], Ok("[]")),
+            ("ets", "take", vec![crate::atom::atom("not_a_table"), Eterm::OK], Err((error, "badarg"))),
         ];
         for row in beamc_core::mach_verify::linear::table::ADMITTED {
             let key = (row.module, row.function, row.arity);
@@ -2808,6 +2818,15 @@ const COMMUTE: &[(&str, &str, Arguments)] = &[
         let connect = heap::make_tuple(p, &[crate::atom!("connect"), p.pid()]);
         vec![Eterm::from_port(p.ports[0]), heap::make_tuple(p, &[p.pid(), connect])]
     }),
+    ("erlang", "+", |_| vec![Eterm::small(2), Eterm::small(3)]),
+    ("erlang", "+", |_| vec![Eterm::OK, Eterm::small(1)]),
+    ("erlang", "*", |_| vec![Eterm::small(2), Eterm::small(3)]),
+    ("erlang", "*", |_| vec![Eterm::OK, Eterm::small(2)]),
+    ("erlang", "not", |_| vec![Eterm::TRUE]),
+    ("erlang", "not", |_| vec![Eterm::small(1)]),
+    ("erlang", "split_binary", |p| vec![heap::make_binary(p, b"abcd"), Eterm::small(2)]),
+    ("erlang", "split_binary", |_| vec![Eterm::OK, Eterm::small(0)]),
+    ("ets", "take", |_| vec![crate::atom!("not_a_table"), Eterm::OK]),
     // Controls: an answer that a queued request changes; a queued message, and a queued exit signal, that the
     // builtin has dealt with otherwise; a builtin that puts a message into its caller's own queue.
     ("control: answer", "group_leader", |_| vec![]),
@@ -3385,6 +3404,7 @@ const YIELDING: &[(&str, &str, Arguments)] = &[
         vec![Eterm::small(7), Eterm::small(2), long(p, last)]
     }),
     ("lists", "keysearch", |p| vec![Eterm::small(7), Eterm::small(1), long(p, Eterm::OK)]),
+    ("erlang", "*", |p| vec![heap::make_bignum(p, false, &[u64::MAX; 3_000]), heap::make_bignum(p, true, &[7; 1_000])]),
 ];
 
 /// The two thunks compiled code calls a builtin through.
