@@ -738,7 +738,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             have hread_hit : ReadableSub { ps1 with step := st1' } ps := fun w hw => by
               have hw' : ps1.readable.val[w]? = some true := hw
               have ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
-              have ⟨_, _, _, _, hpr, -⟩ := BeamcProofs.CertCheck.SrcBarRow.pair_barrier_shape hpb
+              obtain ⟨_, _, _, -, hpr, -⟩ := pair_barrier_shape hpb
               have hcl_r : ps1.readable = psp.readable := by
                 have := hbinds.1.symm; rw [hsh]; exact this
               rw [hcl_r, hpr] at hw'

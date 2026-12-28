@@ -797,7 +797,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ sync
   have hreadZ' : ReadableSub z'.2.1 z.2.1 := fun w hw => by
-    obtain ⟨_, _, _, -, hpr, -⟩ := BeamcProofs.CertCheck.SrcBarRow.pair_barrier_shape hpb
+    obtain ⟨_, _, _, -, hpr, -⟩ := pair_barrier_shape hpb
     obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
     rw [hzp] at hw
     have hw2 := (hcl.2.2 w hw).1
