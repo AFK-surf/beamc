@@ -121,11 +121,19 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
                   rw [wArena, List.getElem?_map, ha] at hk
                   cases a with
                   | Fresh j => exact absurd ha (nF j)
+                  | Opaque op a1 a2 =>
+                    simp only [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
+                      BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
+                      BeamcProofs.SsaSym.W.ofExtracted, Option.some.injEq] at hk
+                    split at hk
+                    · simp at hk
+                    · split at hk
+                      · simp at hk
+                      · split at hk <;> simp at hk
                   | _ =>
                     simp [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
                       BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
                       BeamcProofs.SsaSym.W.ofExtracted] at hk
-                    all_goals (repeat (split at hk <;> simp at hk))
           rw [hfy, hw]; rfl), hw]), ⟨pf, al⟩, src, tpc⟩
 
 end BeamcProofs.CertCheck.CutWalk
