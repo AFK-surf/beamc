@@ -2030,15 +2030,11 @@ theorem src_row_loop63_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.
 theorem slice_range_from_val {α : Type} {r : alloc.vec.Vec α} {s : Std.Usize} {s5 : Slice α}
     (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice α) r { start := s } = ok s5) :
     s5.val = r.val.drop s.val := by
-  simp only [alloc.vec.Vec.index] at h
-  by_cases hle : s.val ≤ r.val.length
-  · have sp := core.slice.index.SliceIndexRangeFromUsizeSlice.index.step_spec { start := s } r.deref
-      (show s.val ≤ r.deref.length by simpa using hle)
-    rw [show core.slice.index.SliceIndexRangeFromUsizeSlice.index { start := s } r.deref = ok s5 from h] at sp
-    simp only [Aeneas.Std.WP.spec_ok] at sp
-    exact sp.1
-  · unfold core.slice.index.SliceIndexRangeFromUsizeSlice.index at h
-    simp [hle] at h
+  simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeFromUsizeSlice.index] at h
+  split at h
+  · have e := Result.ok_injective h
+    rw [← e]; rfl
+  · cases h
 
 /-- A `MapGetElements` row with a failure edge `t` whose branch check decided it missed (`EXC_RAISED`). -/
 def TakenPrim (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
