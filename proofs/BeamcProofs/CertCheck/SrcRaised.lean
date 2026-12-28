@@ -536,7 +536,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
         (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hp))).2 nov3 (by have := p3.length_le; simp only; omega)
   have n01 : z.1.nodes.val <+: z'.1.nodes.val := ext_prefix (pz3.trans p3)
   -- the pair's barrier is the target's
-  obtain ⟨bar1, hbar1, hrr, -, -, hdec⟩ := pair_barrier_shape hp
+  obtain ⟨bar1, hbar1, hrr, -, hpr, hdec⟩ := pair_barrier_shape hp
   have hbb : bar1 = bar0 := by
     have h := hbar1
     rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbS] at h
@@ -797,7 +797,6 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ sync
   have hreadZ' : ReadableSub z'.2.1 z.2.1 := fun w hw => by
-    obtain ⟨_, _, _, -, hpr, -⟩ := pair_barrier_shape hpb
     obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
     rw [hzp] at hw
     have hw2 := (hcl.2.2 w hw).1
