@@ -2799,7 +2799,7 @@ theorem finishBarrier_noKid (R : Reads) {x : Nat} {kf : U32}
 
 /-- An accepted `tgt_event` on a `.Barrier` preserves `NoKid x` and `¬ StateNodeF st x`
 when `ps.bar_res` at `step` avoids `x` and the step's memory addresses/roots and `st.csr_homes` avoid `x`. -/
-theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.WalkPrefix.GcGrows) {x : Nat} {kf : U32}
+theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x : Nat} {kf : U32}
     {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
     {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
     {cur cur2 : certcheck_mach.Cursor} {step op : U32}
@@ -2822,7 +2822,7 @@ theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.WalkPref
     NoKid x ar2 ∧ ¬ StateNodeF st2 x := by
   obtain ⟨vals, ar1, res, terms, hvals, hl1, htms_sub, hfb, -⟩ :=
     BeamcProofs.CertCheck.EventBarrier.barParts_of h
-  have hfb_g : Grows ar1 ar2 := BeamcProofs.CertCheck.barGrows gcG _ _ _ _ _ _ _ _ _ _ hfb
+  have hfb_g : Grows ar1 ar2 := BeamcProofs.CertCheck.CutWalk.barGrows gcG _ _ _ _ _ _ _ _ _ _ hfb
   have ho1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hfb_g ho2
   have hfr1 : ar1.nodes.val[x]? = some (.Fresh kf) := prefix_getElem? hl1.1 hfr
   have hx_lt : x < ar.nodes.val.length := (List.getElem?_eq_some_iff.mp hfr).1
@@ -2858,5 +2858,82 @@ theorem tgtEvent_barrier_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.WalkPref
   exact (finishBarrier_noKid R hfr1 hnn nk1 nst hcsr hres htms haddr hroots
     (fun stp c ar1' st1' ws _ hgb => BeamcProofs.CertCheck.BarrierSorted.barrierGc_sorted R hgb hsrt)
     hfb).2 ho2
+
+/-- An accepted `tgt_event` on any `Ev` preserves `NoKid x` and `¬ StateNodeF st x`
+(only `.Barrier` modifies `ar` or `st`; all other events leave both unchanged). -/
+theorem tgtEvent_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x : Nat} {kf : U32}
+    {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
+    {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P}
+    {cur cur2 : certcheck_mach.Cursor} {ev : certcheck_mach.Ev}
+    (hfr : ar.nodes.val[x]? = some (.Fresh kf))
+    (hnn : x ≠ ssa_sym.sym.NONE.val)
+    (ho2 : ar2.overflow = false)
+    (hsrt : BeamcProofs.CertCheck.RegFile.Sorted st.regs.val)
+    (nk : NoKid x ar)
+    (nst : ¬ StateNodeF st x)
+    (hcsr : ∀ q ∈ st.csr_homes.val, q.2.val ≠ x)
+    (hbr : ∀ step op imm args, ev = .Barrier step op imm args →
+      ∀ e ∈ ps.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, t.val ≠ x)
+    (haddr : ∀ step stp, seg.steps.val[step.val]? = some stp →
+      ∀ j (hj : j < stp.writes.val.length) a wd, stp.writes.val[j].loc = .Mem a wd → a.val ≠ x)
+    (hroots : ∀ step op' imm' args' roots,
+      (∀ stp, seg.steps.val[step.val]? = some stp → stp.kind = .Barrier op' imm' args' roots) →
+      ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x)
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
+    NoKid x ar2 ∧ ¬ StateNodeF st2 x := by
+  cases ev with
+  | Barrier step op imm args =>
+    exact tgtEvent_barrier_noKid R gcG hfr hnn ho2 hsrt nk nst hcsr
+      (hbr step op imm args rfl) (haddr step) (hroots step) h
+  | Branch step cond taken =>
+    unfold certcheck_mach.path_check.tgt_event at h
+    simp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl, -, -⟩ := e
+    exact ⟨nk, nst⟩
+  | Fails step fails failed =>
+    unfold certcheck_mach.path_check.tgt_event at h
+    simp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h <;>
+    · have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨-, rfl, rfl, -, -⟩ := e
+      exact ⟨nk, nst⟩
+  | Gc _ =>
+    unfold certcheck_mach.path_check.tgt_event at h
+    try simp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl, -, -⟩ := e
+    exact ⟨nk, nst⟩
+  | End _ _ =>
+    unfold certcheck_mach.path_check.tgt_event at h
+    simp only at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl, -, -⟩ := e
+    exact ⟨nk, nst⟩
+  | Bad _ =>
+    unfold certcheck_mach.path_check.tgt_event at h
+    simp only at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, rfl, rfl, -, -⟩ := e
+    exact ⟨nk, nst⟩
 
 end BeamcProofs.CertCheck.PendFresh
