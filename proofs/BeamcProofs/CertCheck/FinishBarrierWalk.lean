@@ -293,12 +293,12 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
       · intro i c0 a b cond r hi hc0 hr
         rw [hρ_ne (hne_eq hi (by simp))]
         rw [hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
-          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])] at hr ⊢
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])] at hr
         exact hc.pv.setCC i c0 a b cond r hi hc0 hr
       · intro i k' a b w0 hi ho
         rw [hρ_ne (hne_eq hi (by simp))]
         rw [hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
-          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])] at ho ⊢
+          hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])] at ho
         exact hc.pv.opaqueOp i k' a b w0 hi ho
       · intro i k' a ei c0 m hi h1 h2 hei hm
         rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
