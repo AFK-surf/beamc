@@ -1476,7 +1476,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rw [hfl_n]
             rcases hput with ⟨_, rfl, hd1⟩ | ⟨_, rfl, hd1⟩
             · have hp12 : mach_verify.linear.table.prim_row 12#u32 =
-                  ok (some ⟨12#u32, .XRegs 1#u8, false, mach_verify.linear.table.BAR_PRIM⟩) := by
+                  ok (some ⟨12#u32, .XRegs 1#u32, false, mach_verify.linear.table.BAR_PRIM⟩) := by
                 unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
                 rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
                   mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
@@ -1491,7 +1491,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               simp [hp12, hlen1, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body,
                 certcheck_mach.path_check.barrier_key_loop0]
             · have hp13 : mach_verify.linear.table.prim_row 13#u32 =
-                  ok (some ⟨13#u32, .XRegs 1#u8, false, mach_verify.linear.table.BAR_PRIM⟩) := by
+                  ok (some ⟨13#u32, .XRegs 1#u32, false, mach_verify.linear.table.BAR_PRIM⟩) := by
                 unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
                 rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
                   mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
@@ -1515,7 +1515,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have land1' : ExcLand (P.X g) (.Prim dsM popM usM flM) σ1 σ' [v] := by
             rw [hfl_n']; exact land1
           refine ⟨_, _, _, _, _, QM.hb, QM.hk, hkeyPut, QM.pc, ⟨[v], land1', fun j0 d q v0 hd hq hv => ?_⟩, fun ds pa t h => by
-            rw [QM.hk] at h; cases h⟩
+            injection h with _ epop
+            rcases hpop_eq with h' | h' <;> cases h'.symm.trans epop⟩
           have hj0 : j0 = 0 := by
             have h := (List.getElem?_eq_some_iff.mp hv).1; simp at h; omega
           subst hj0
@@ -1531,19 +1532,22 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           · exfalso
             have hd' : d ∈ dsM.val := by
               simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using List.mem_of_getElem? hd
+            have here : Defines (P.X g).f d bM (some kbM) := ⟨sbM, _, QM.hb, QM.hk, hd'⟩
             cases h with
             | @get blk2 ds2 ar2 x2 _ hb2 hi2 hv2 =>
-              have hhere : BeamcProofs.Opt.Extracted.SinkLayout.Defines (P.X g).f d bM (some kbM) :=
-                ⟨sbM, _, QM.hb, QM.hk, hd'⟩
-              have hthere : BeamcProofs.Opt.Extracted.SinkLayout.Defines (P.X g).f d _ (some _) :=
-                ⟨blk2, _, hb2, hi2, List.mem_of_getElem? hv2⟩
-              have ⟨eb, ek⟩ := BeamcProofs.Opt.Extracted.SinkLayout.uniqueDefs_unique QM.uniq hhere hthere
+              obtain ⟨b2, hb2'⟩ := List.getElem?_of_mem hb2
+              obtain ⟨k2, hk2⟩ := List.getElem?_of_mem hi2
+              have there : Defines (P.X g).f d b2 (some k2) := ⟨blk2, _, hb2', hk2, List.mem_of_getElem? hv2⟩
+              obtain ⟨eb, ek⟩ := Defines.unique QM.uniq here there
+              cases ek
               subst eb
-              injection ek with ek
-              subst ek
-              rw [QM.hb] at hb2; cases Option.some.inj hb2
-              rw [QM.hk] at hi2; injection Option.some.inj hi2 with _ epop _
-              rcases hpop_eq with h | h <;> cases h.symm.trans epop
+              obtain rfl := Option.some.inj (QM.hb.symm.trans hb2')
+              have e := Option.some.inj (QM.hk.symm.trans hk2)
+              injection e with _ epop _
+              rcases hpop_eq with h' | h' <;> cases h'.symm.trans epop
+            | param _ _ ht _ hp _ =>
+              have there : Defines (P.X g).f d _ none := ⟨_, ht, List.mem_of_getElem? hp⟩
+              cases (Defines.unique QM.uniq here there).2
         -- homes
         obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0,
           args0, H0⟩ := bar_here S hg hp hx hl hk hI A ra
@@ -2143,7 +2147,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     obtain ⟨-, places⟩ := (prim_places R0 S hg H ha2 B2).2 bar hbar
     refine ⟨_, _, _, _, _, Q.hb, Q.hk, by
       have hp18 : mach_verify.linear.table.prim_row 18#u32 =
-          ok (some ⟨18#u32, .XRegs 3#u8, true, mach_verify.linear.table.BAR_PRIM⟩) := by
+          ok (some ⟨18#u32, .XRegs 3#u32, true, mach_verify.linear.table.BAR_PRIM⟩) := by
         unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
         rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
           mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
