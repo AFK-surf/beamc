@@ -1474,9 +1474,24 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               · exact h
               · rcases hpop_eq with h' | h' <;> cases h'.symm.trans hp
             rw [hfl_n]
-            have ha01 : (0#usize + 1#usize) = ok 1#usize := by decide
-            have ha12 : (1#usize + 1#usize) = ok 2#usize := by decide
-            have ha23 : (2#usize + 1#usize) = ok 3#usize := by decide
+            have uadd : ∀ {a b c : Std.Usize}, a.val + b.val = c.val → (a + b : Result Std.Usize) = ok c := by
+              intro a b c hab
+              have h := UScalar.add_spec (x := a) (y := b) (by scalar_tac)
+              cases hadd : (a + b : Result Std.Usize) with
+              | ret r =>
+                rw [hadd] at h
+                have hv : r.val = a.val + b.val := (Aeneas.Std.WP.spec_ok r).mp h
+                exact congrArg ok (UScalar.eq_of_val_eq (by omega))
+              | vis e f => rw [hadd] at h; exact ((Aeneas.Std.WP.spec_vis e f).mp h).elim
+              | div => rw [hadd] at h; exact (Aeneas.Std.WP.spec_div.mp h).elim
+            have ha01 : (0#usize + 1#usize : Result Std.Usize) = ok 1#usize := uadd (by decide)
+            have ha12 : (1#usize + 1#usize : Result Std.Usize) = ok 2#usize := uadd (by decide)
+            have ha23 : (2#usize + 1#usize : Result Std.Usize) = ok 3#usize := uadd (by decide)
+            have hpk_nil : ∀ k, encode.prim_key_loop (alloc.vec.Vec.new Std.U8) k 0#usize = ok k := by
+              intro k
+              unfold encode.prim_key_loop
+              rw [loop.eq_def]
+              simp [encode.prim_key_loop.body]
             rcases hput with ⟨_, rfl, hd1⟩ | ⟨_, rfl, hd1⟩
             · have hp12 : mach_verify.linear.table.prim_row 12#u32 =
                   ok (some ⟨12#u32, .XRegs 1#u32, false, mach_verify.linear.table.BAR_PRIM⟩) := by
@@ -1488,8 +1503,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               refine ⟨_, ?_⟩
               unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
                 certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
-              simp only [hp12, hlen1, certcheck_mach.path_check.barrier_key_loop0, bind_ok, ite_true]
-              unfold encode.prim_key_loop; rw [loop.eq_def]; simp [encode.prim_key_loop.body]
+              simp only [hp12, hlen1, certcheck_mach.path_check.barrier_key_loop0, hpk_nil, bind_ok, ite_true]
             · have hp13 : mach_verify.linear.table.prim_row 13#u32 =
                   ok (some ⟨13#u32, .XRegs 1#u32, false, mach_verify.linear.table.BAR_PRIM⟩) := by
                 unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
@@ -1500,8 +1514,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               refine ⟨_, ?_⟩
               unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
                 certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
-              simp only [hp13, hlen1, certcheck_mach.path_check.barrier_key_loop0, bind_ok, ite_true]
-              unfold encode.prim_key_loop; rw [loop.eq_def]; simp [encode.prim_key_loop.body]
+              simp only [hp13, hlen1, certcheck_mach.path_check.barrier_key_loop0, hpk_nil, bind_ok, ite_true]
           obtain ⟨keyPut, hkeyPut⟩ := hkey_put
           have hfl_n' : flM = none := by
             rcases hflM with h | ⟨hp, -⟩
@@ -2141,12 +2154,27 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     rw [seenB]
     obtain ⟨-, places⟩ := (prim_places R0 S hg H ha2 B2).2 bar hbar
     refine ⟨_, _, _, _, _, Q.hb, Q.hk, by
+      have uadd : ∀ {a b c : Std.Usize}, a.val + b.val = c.val → (a + b : Result Std.Usize) = ok c := by
+        intro a b c hab
+        have h := UScalar.add_spec (x := a) (y := b) (by scalar_tac)
+        cases hadd : (a + b : Result Std.Usize) with
+        | ret r =>
+          rw [hadd] at h
+          have hv : r.val = a.val + b.val := (Aeneas.Std.WP.spec_ok r).mp h
+          exact congrArg ok (UScalar.eq_of_val_eq (by omega))
+        | vis e f => rw [hadd] at h; exact ((Aeneas.Std.WP.spec_vis e f).mp h).elim
+        | div => rw [hadd] at h; exact (Aeneas.Std.WP.spec_div.mp h).elim
+      have hpk_nil : ∀ k, encode.prim_key_loop (alloc.vec.Vec.new Std.U8) k 0#usize = ok k := by
+        intro k
+        unfold encode.prim_key_loop
+        rw [loop.eq_def]
+        simp [encode.prim_key_loop.body]
       have hp18 : mach_verify.linear.table.prim_row 18#u32 =
           ok (some ⟨18#u32, .XRegs 3#u32, true, mach_verify.linear.table.BAR_PRIM⟩) := by
-        have ha01 : (0#usize + 1#usize) = ok 1#usize := by decide
-        have ha12 : (1#usize + 1#usize) = ok 2#usize := by decide
-        have ha23 : (2#usize + 1#usize) = ok 3#usize := by decide
-        have ha34 : (3#usize + 1#usize) = ok 4#usize := by decide
+        have ha01 : (0#usize + 1#usize : Result Std.Usize) = ok 1#usize := uadd (by decide)
+        have ha12 : (1#usize + 1#usize : Result Std.Usize) = ok 2#usize := uadd (by decide)
+        have ha23 : (2#usize + 1#usize : Result Std.Usize) = ok 3#usize := uadd (by decide)
+        have ha34 : (3#usize + 1#usize : Result Std.Usize) = ok 4#usize := uadd (by decide)
         unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
         repeat (rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
           mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
@@ -2155,13 +2183,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         unfold certcheck_mach.path_check.prim_defs_ok encode.prim_key encode.serialize_prim
         have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
         have hlen3 : Slice.len ds.deref = 3#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using d3
-        simp only [hk18, hp18, hlen3, bind_ok, ite_true]
-        unfold encode.prim_key_loop; rw [loop.eq_def]; simp [encode.prim_key_loop.body]
+        simp only [hk18, hp18, hlen3, hpk_nil, bind_ok, ite_true]
       have hqk_get : certcheck_mach.path_check.prim_query_key .GetException = ok none := by
         unfold certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
         have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
-        simp only [hk18, hp18, bind_ok]
-        unfold encode.prim_key_loop; rw [loop.eq_def]; simp [encode.prim_key_loop.body]
+        simp only [hk18, hp18, hpk_nil, bind_ok]
       unfold certcheck_mach.path_check.barrier_key
       simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get], Q.pc,
       ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
