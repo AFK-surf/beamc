@@ -562,7 +562,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbarS
         rw [hb1] at hbz; cases hbz
         have hmg_evn : excVn psT ps' npin vn = vn := by
-          obtain ⟨hkop, hkimm⟩ := BeamcProofs.CertCheck.NoFresh.mapGet_barrier_key hkey
+          obtain ⟨hkop, hkimm⟩ := BeamcProofs.CertCheck.CutWalk.mapGet_barrier_key hkey
           obtain ⟨barP, hbP, hbop, hbimm⟩ := BeamcProofs.CertCheck.CutWalk.pair_barrier_op hpb
           rw [hb1] at hbP; cases hbP
           funext x; unfold excVn
@@ -777,6 +777,13 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? = some { step, op, imm, args, results := resB2, epoch := st.epoch } := by
           rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbarS
         rw [hb1] at hbz; cases hbz
+        have hmg_evn : excVn psT ps' npin vn = vn := by
+          obtain ⟨hkop, hkimm⟩ := BeamcProofs.CertCheck.CutWalk.mapGet_barrier_key hMkey
+          obtain ⟨barP, hbP, hbop, hbimm⟩ := BeamcProofs.CertCheck.CutWalk.pair_barrier_op hpP
+          rw [hb1] at hbP; cases hbP
+          funext x; unfold excVn
+          refine ite_eq_right fun ⟨_, _, _, _, hnm⟩ => ?_
+          exact hnm bar0 hbar0 ⟨by rw [hbop, hkop], by rw [hbimm, hkimm]⟩
         simp only at hrrP
         have hflP1 : resB2.val[0]? = some flagP := by rw [← hrrP]; exact hflP
         have hflM1 : resB2.val[0]? = some flagM := by rw [hbar0_eq'] at hMflag0; exact hMflag0
