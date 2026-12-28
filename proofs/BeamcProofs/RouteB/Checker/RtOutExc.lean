@@ -1593,8 +1593,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 simp only [prim_row_12, bind_ok]
               refine ⟨(mach_verify.linear.table.BAR_PRIM, kp, usM), ?_⟩
               unfold certcheck_mach.path_check.barrier_key
-              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, clone_valId_vec,
+              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk,
                 certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
+              rw [clone_valId_vec]; rfl
             · obtain ⟨kp, hkp⟩ := prim_key_ok_13
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               have hdefs : certcheck_mach.path_check.prim_defs_ok dsM.deref .MapPutExact usM.deref = ok true := by
@@ -1611,8 +1612,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 simp only [prim_row_13, bind_ok]
               refine ⟨(mach_verify.linear.table.BAR_PRIM, kp, usM), ?_⟩
               unfold certcheck_mach.path_check.barrier_key
-              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk, clone_valId_vec,
+              simp [certcheck_mach.path_check.barrier_key_loop0, hdefs, hqk,
                 certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
+              rw [clone_valId_vec]; rfl
           obtain ⟨keyPut, hkeyPut⟩ := hkey_put
           have hfl_n' : flM = none := by
             rcases hflM with h | ⟨hp, -⟩
@@ -2251,7 +2253,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     refine ⟨T, fun bar hbar => .inr ?_⟩
     rw [seenB]
     obtain ⟨-, places⟩ := (prim_places R0 S hg H ha2 B2).2 bar hbar
-    refine ⟨_, _, _, _, _, Q.hb, Q.hk, by
+    refine ⟨_, _, _, _, _, Q.hb, Q.hk, (by
       obtain ⟨kp18, hkp18⟩ := prim_key_ok_18
       have hdefs_get : certcheck_mach.path_check.prim_defs_ok ds.deref .GetException us.deref = ok true := by
         unfold certcheck_mach.path_check.prim_defs_ok
@@ -2267,8 +2269,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         change (do let o ← mach_verify.linear.table.prim_row 18#u32; _) = ok (some kp18)
         simp only [prim_row_18, bind_ok]
       unfold certcheck_mach.path_check.barrier_key
-      simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get, clone_valId_vec,
-        certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM], Q.pc,
+      simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get,
+        certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
+      rw [clone_valId_vec]
+      rfl), Q.pc,
       ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
     have hd : ds.val[j]? = some d := hd
     have hj : j < 3 := by
