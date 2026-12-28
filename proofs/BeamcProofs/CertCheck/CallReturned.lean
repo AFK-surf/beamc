@@ -727,9 +727,9 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                 · exact (List.getElem?_eq_some_iff.mp (BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hj)).1
                 · exact (List.getElem?_eq_some_iff.mp (BeamcProofs.CertCheck.AddSound.prefix_getElem? n01 hu)).1
               · exact gv i x hv
-          have hndZ : DeadIsMapGet z.1 z.2.1 psT vn Es :=
+          have hndZ : DeadIsMapGet arz ps psT vn Es :=
             deadIsMapGet_of_env gz vin hnd hreadZ (by
-              have hlen : (BeamcProofs.SsaSym.Ext.absArena z.1).length = z.1.nodes.val.length := List.length_map _
+              have hlen : (BeamcProofs.SsaSym.Ext.absArena arz).length = arz.nodes.val.length := List.length_map _
               have hnone : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
               omega) at1.env
           have hnd_hit : DeadIsMapGet ar1 { ps1 with step := st1' } ps' (excVn psT ps' npin vn) Es := by
