@@ -214,7 +214,7 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
   unfold certcheck_mach.path_check.arith_kind at h
   dsimp only at h
-  rcases hk1b with hk1e | hk1e <;> (rw [hk1e] at h; dsimp only at h)
+  rcases hk1b with hk1e | hk1e <;> (rw [hk1e] at h; rw [Std.bind_ok] at h)
   · -- Raising
     obtain ⟨handler, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨bt, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
