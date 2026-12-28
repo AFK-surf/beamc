@@ -463,22 +463,38 @@ section MapPrim
 variable {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {sigs : Sigs} {g : Nat}
 
 open private mapPutMany mapGetMany evalIndependent from BeamcProofs.Spec.FullPrim in
+private theorem mapPutMany_failed_trace {exact : Bool} {proc : BeamcProofs.Spec.Process World}
+    {e : Exception} {p' : BeamcProofs.Spec.Process World} {tr' : Trace} :
+    ∀ (args : List FullVal) (entries : List (FullVal × FullVal)),
+      mapPutMany exact proc entries args = .failed e p' tr' → tr' = []
+  | [], _, hh => by simp [mapPutMany] at hh
+  | [_], _, hh => by simp only [mapPutMany, PrimOutcome.failed.injEq] at hh; exact hh.2.2.symm
+  | _ :: _ :: rs, entries, hh => by
+    simp only [mapPutMany] at hh
+    split at hh
+    · simp only [PrimOutcome.failed.injEq] at hh; exact hh.2.2.symm
+    · exact mapPutMany_failed_trace rs _ hh
+
+open private mapPutMany mapGetMany evalIndependent from BeamcProofs.Spec.FullPrim in
+private theorem mapPutMany_values_trace {exact : Bool} {proc : BeamcProofs.Spec.Process World}
+    {vs : List FullVal} {p' : BeamcProofs.Spec.Process World} {tr' : Trace} :
+    ∀ (args : List FullVal) (entries : List (FullVal × FullVal)),
+      mapPutMany exact proc entries args = .values vs p' tr' → tr' = []
+  | [], _, hh => by simp only [mapPutMany, PrimOutcome.values.injEq] at hh; exact hh.2.2.symm
+  | [_], _, hh => by simp [mapPutMany] at hh
+  | _ :: _ :: rs, entries, hh => by
+    simp only [mapPutMany] at hh
+    split at hh
+    · cases hh
+    · exact mapPutMany_values_trace rs _ hh
+
+open private mapGetMany evalIndependent from BeamcProofs.Spec.FullPrim in
 /-- `evalMapPrim` always produces an empty trace on `.failed`. -/
 theorem evalMapPrim_trace_nil {runtime : Runtime World} {s : MachEv.State World}
     {op : Prim} {args : List FullVal} {e : Exception} {p' : BeamcProofs.Spec.Process World} {tr' : Trace}
     (hop : op = .hasMapFields ∨ op = .getMapElements ∨ op = .putMapAssoc ∨ op = .putMapExact)
     (h : MachEv.evalMapPrim runtime s op args = .failed e p' tr') :
     tr' = [] := by
-  have hput : ∀ (exact : Bool) (proc : BeamcProofs.Spec.Process World) (args : List FullVal)
-      (entries : List (FullVal × FullVal)),
-      mapPutMany exact proc entries args = .failed e p' tr' → tr' = []
-    | _, _, [], _, hh => by simp [mapPutMany] at hh
-    | _, _, [_], _, hh => by simp [mapPutMany] at hh; exact hh.2.2
-    | exact, proc, _ :: _ :: rs, entries, hh => by
-      simp only [mapPutMany] at hh
-      split at hh
-      · simp only [PrimOutcome.failed.injEq] at hh; exact hh.2.2.symm
-      · exact hput exact proc rs _ hh
   have hget : ∀ withRes (proc : BeamcProofs.Spec.Process World) args,
       mapGetMany withRes proc args = .failed e p' tr' → tr' = [] := by
     intro withRes proc args hh
@@ -495,32 +511,22 @@ theorem evalMapPrim_trace_nil {runtime : Runtime World} {s : MachEv.State World}
     | nil => simp only [Prim.eval, evalIndependent, PrimOutcome.failed.injEq] at h; exact h.2.2.symm
     | cons m rs =>
       cases m with
-      | map entries => exact hput false _ rs entries h
+      | map entries => exact mapPutMany_failed_trace rs entries h
       | _ => simp only [Prim.eval, evalIndependent, PrimOutcome.failed.injEq] at h; exact h.2.2.symm
   · cases args with
     | nil => simp only [Prim.eval, evalIndependent, PrimOutcome.failed.injEq] at h; exact h.2.2.symm
     | cons m rs =>
       cases m with
-      | map entries => exact hput true _ rs entries h
+      | map entries => exact mapPutMany_failed_trace rs entries h
       | _ => simp only [Prim.eval, evalIndependent, PrimOutcome.failed.injEq] at h; exact h.2.2.symm
 
-open private mapPutMany mapGetMany evalIndependent from BeamcProofs.Spec.FullPrim in
+open private mapGetMany evalIndependent from BeamcProofs.Spec.FullPrim in
 /-- `evalMapPrim` always produces an empty trace on `.values`. -/
 theorem evalMapPrim_values_trace_nil {runtime : Runtime World} {s : MachEv.State World}
     {op : Prim} {args vs : List FullVal} {p' : BeamcProofs.Spec.Process World} {tr' : Trace}
     (hop : op = .hasMapFields ∨ op = .getMapElements ∨ op = .putMapAssoc ∨ op = .putMapExact)
     (h : MachEv.evalMapPrim runtime s op args = .values vs p' tr') :
     tr' = [] := by
-  have hput : ∀ (exact : Bool) (proc : BeamcProofs.Spec.Process World) (args : List FullVal)
-      (entries : List (FullVal × FullVal)),
-      mapPutMany exact proc entries args = .values vs p' tr' → tr' = []
-    | _, _, [], _, hh => by simp only [mapPutMany, PrimOutcome.values.injEq] at hh; exact hh.2.2.symm
-    | _, _, [_], _, hh => by simp [mapPutMany] at hh
-    | exact, proc, _ :: _ :: rs, entries, hh => by
-      simp only [mapPutMany] at hh
-      split at hh
-      · cases hh
-      · exact hput exact proc rs _ hh
   have hget : ∀ withRes (proc : BeamcProofs.Spec.Process World) args,
       mapGetMany withRes proc args = .values vs p' tr' → tr' = [] := by
     intro withRes proc args hh
@@ -537,13 +543,13 @@ theorem evalMapPrim_values_trace_nil {runtime : Runtime World} {s : MachEv.State
     | nil => simp [Prim.eval, evalIndependent] at h
     | cons m rs =>
       cases m with
-      | map entries => exact hput false _ rs entries h
+      | map entries => exact mapPutMany_values_trace rs entries h
       | _ => simp [Prim.eval, evalIndependent] at h
   · cases args with
     | nil => simp [Prim.eval, evalIndependent] at h
     | cons m rs =>
       cases m with
-      | map entries => exact hput true _ rs entries h
+      | map entries => exact mapPutMany_values_trace rs entries h
       | _ => simp [Prim.eval, evalIndependent] at h
 
 /-- `evalMapPrim` matches `Prim.eval` at any caller module and process state on `.values`. -/
@@ -1071,9 +1077,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hbad : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .stuck := by
           rw [hstepM, hwrites_eq]
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
-          cases epM <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
-            FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr]
-          all_goals (split <;> simp [FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr])
+          cases epM <;> first
+            | simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
+                FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr]
+            | (split <;> simp [FullSsa.exec, FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr])
         exact absurd hbad (hsafe1 0 [] σ1 (.nil σ1))
     -- for code 12/13 (MapPutAssoc/MapPutExact), both sides share a clean proof
     have put_case : (codeM = 12#u32 ∧ popM = .MapPutAssoc ∧ dsM.val.length = 1) ∨
@@ -1206,7 +1213,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
                   FullSsa.ExtPrim.eval, heval_s, FullSsa.bindResults, BeamcProofs.SsaSym.Ext.writesOf,
                   State.advance, State.withRegs]
-                exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+                exact ⟨rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, id, fun _ h => by cases h⟩⟩
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by rcases hpop_eq with h | h <;> simp [h]⟩,
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
