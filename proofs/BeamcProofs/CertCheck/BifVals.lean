@@ -1120,11 +1120,11 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             obtain ⟨c, paired⟩ := walk_count h1 nb c0
               ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
             obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
-            have hnp_eq : z.2.1.next_pair.val = psT.bars.val.length := by
+            have hnp_eq : psz.next_pair.val = psT.bars.val.length := by
               obtain ⟨r1, -, -, r4⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
               rw [← r1, ← curZ, ← hn]; exact paired.1.symm
             rw [hnp_eq] at hpz
-            have ess : ss = z.2.1.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
+            have ess : ss = psz.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
             subst ess
             obtain ⟨arm, harm, hfr⟩ := h2.harm
             obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
@@ -1274,7 +1274,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           | some e' =>
             subst heq
             have hlen1 := src_row_mapGet_some_len_bv hrow (by rw [hbu]; exact hsb) hins huses hsy hsym hkind hkey hpb
-            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]; simp),
+            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]; simp,
         (fun px ss b0 k0 hpx' hpair hsr => by
           have epx : px = X.cert.paths.val[pi.val] := Option.some.inj (hpx'.symm.trans (List.getElem?_eq_getElem hpx))
           subst epx
@@ -1288,11 +1288,11 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           obtain ⟨c, paired⟩ := walk_count h1 nb c0
             ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
           obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
-          have hnp_eq : z.2.1.next_pair.val = psT.bars.val.length := by
+          have hnp_eq : psz.next_pair.val = psT.bars.val.length := by
             obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
             rw [← r1, ← curZ, ← hn]; exact paired.1.symm
           rw [hnp_eq] at hpz
-          have ess : ss = z.2.1.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
+          have ess : ss = psz.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
           subst ess
           obtain ⟨arm, harm, hfr⟩ := h2.harm
           obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
