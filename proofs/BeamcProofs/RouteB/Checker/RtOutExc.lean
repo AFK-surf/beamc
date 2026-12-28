@@ -1855,7 +1855,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
                 FullSsa.ExtPrim.eval, heval_s, htr_nil, hd0, hlen1, FullSsa.bindResults,
                 BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, State.atPc, State.currentModule]
-              exact ⟨rfl, rfl, rfl, fun _ h => h⟩)
+              exact ⟨_, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩⟩)
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by simp [hpop_eq]⟩,
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
@@ -1881,7 +1881,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
                 FullSsa.ExtPrim.eval, heval_s, htr_nil, hd0, hlen1, FullSsa.bindResults,
                 BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, State.atPc, State.currentModule]
-              exact ⟨rfl, rfl, rfl, fun _ h => h⟩)
+              exact ⟨_, rfl, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, id, fun _ => id⟩⟩)
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by simp [hpop_eq]⟩,
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
