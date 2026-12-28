@@ -209,17 +209,18 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
     intro i k' hi hne heq
     have hk' : k' = k := UScalar.eq_of_val_eq heq
     subst hk'
-    exact hne (fu i x k hi hfr)
+    exact hne (fu i x k' hi hfr)
   have hne_imm : ∀ {i : Nat} {c0 : U64}, (wArena ar)[i]? = some (.Imm c0) → i ≠ x := by
     rintro i c0 hi rfl; rw [hfr] at hi; cases hi
   have hne_eq : ∀ {i : Nat} {nd : WNode}, (wArena ar)[i]? = some nd →
       (∀ kk, nd ≠ .Fresh kk) → i ≠ x := by
     rintro i nd hi hne rfl; rw [hfr] at hi; cases hi; exact hne k rfl
+  have hρ_ne : ∀ {j : Nat}, j ≠ x → ρ' j = ρ j := fun h => Function.update_of_ne h _ _
   have hch : ∀ {i : Nat} {nd : WNode}, (wArena ar)[i]? = some nd →
-      ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ρ' ch.val = ρ ch.val := fun hi ch hmem =>
-    Function.update_of_ne (hnoc i _ hi ch hmem) _ _
+      ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ρ' ch.val = ρ ch.val := fun {i} {_} hi ch hmem =>
+    hρ_ne (hnoc i _ hi ch hmem)
   have hρ_reg : ∀ r y, RegHolds st r y → ρ' y = ρ y := fun r y hr =>
-    Function.update_of_ne (fun he => hns (.inl ⟨_, hr.choose_spec.1, hr.choose_spec.2.2.trans he⟩)) _ _
+    hρ_ne (fun he => hns (.inl ⟨_, hr.choose_spec.1, hr.choose_spec.2.2.trans he⟩))
   have haw : ∀ M (l : List (U32 × U8 × U32)), (∀ e ∈ l, e.1.val ≠ x ∧ e.2.2.val ≠ x) →
       applyWrites ρ' M l = applyWrites ρ M l := by
     intro M l
@@ -238,69 +239,69 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
         obtain ⟨nd, hnd⟩ : ∃ nd, (wArena ar)[i]? = some nd := by
           cases h : (wArena ar)[i]? <;> simp_all
         have hvn : isValueNode nd = true := by simpa [hnd] using hv
-        rw [show ρ' i = ρ i from Function.update_of_ne (hne_val hnd hvn) _ _]
+        rw [hρ_ne (hne_val hnd hvn)]
         exact hc.pv.value i hl hv
       · intro i c0 hi
-        rw [Function.update_of_ne (hne_imm hi)]; exact hc.pv.imm i c0 hi
+        rw [hρ_ne (hne_imm hi)]; exact hc.pv.imm i c0 hi
       · intro i k' hi
         by_cases hix : i = x
         · subst hix; rw [hfr] at hi; cases hi
-          show Function.update E.fresh k.val (some w) k.val = some (Function.update ρ x w x)
+          show Function.update E.fresh k.val (some w) k.val = some (Function.update ρ i w i)
           simp
         · show Function.update E.fresh k.val (some w) k'.val = some (Function.update ρ x w i)
           rw [Function.update_of_ne (hne_k hi hix), Function.update_of_ne hix]
           exact hc.pv.fresh i k' hi
-      · intro i hi; rw [Function.update_of_ne (hne_eq hi (by simp))]; exact hc.pv.spEntry i hi
-      · intro i hi; rw [Function.update_of_ne (hne_eq hi (by simp))]; exact hc.pv.ctx i hi
-      · intro i k' hi; rw [Function.update_of_ne (hne_eq hi (by simp))]; exact hc.pv.csr i k' hi
-      · intro i c0 k' hi; rw [Function.update_of_ne (hne_eq hi (by simp))]; exact hc.pv.callRet i c0 k' hi
-      · intro i c0 hi; rw [Function.update_of_ne (hne_eq hi (by simp))]; exact hc.pv.callExc i c0 hi
-      · intro i n hi; rw [Function.update_of_ne (hne_eq hi (by simp))]; exact hc.pv.literal i n hi
-      · intro i n hi; rw [Function.update_of_ne (hne_eq hi (by simp))]; exact hc.pv.xentry i n hi
-      · intro i hi; rw [Function.update_of_ne (hne_eq hi (by simp))]; exact hc.pv.xret i hi
-      · intro i n hi; rw [Function.update_of_ne (hne_eq hi (by simp))]; exact hc.pv.primDesc i n hi
+      · intro i hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.spEntry i hi
+      · intro i hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.ctx i hi
+      · intro i k' hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.csr i k' hi
+      · intro i c0 k' hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.callRet i c0 k' hi
+      · intro i c0 hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.callExc i c0 hi
+      · intro i n hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.literal i n hi
+      · intro i n hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.xentry i n hi
+      · intro i hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.xret i hi
+      · intro i n hi; rw [hρ_ne (hne_eq hi (by simp))]; exact hc.pv.primDesc i n hi
       · intro i a b hi
-        rw [Function.update_of_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
           hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.pv.add i a b hi
       · intro i a b hi
-        rw [Function.update_of_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
           hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.pv.sub i a b hi
       · intro i a b hi
-        rw [Function.update_of_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
           hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.pv.band i a b hi
       · intro i a b hi
-        rw [Function.update_of_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
           hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.pv.bor i a b hi
       · intro i a b hi
-        rw [Function.update_of_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
           hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.pv.bxor i a b hi
       · intro i a b hi
-        rw [Function.update_of_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
           hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.pv.mul i a b hi
       · intro i s a k' op hi hs
-        rw [Function.update_of_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.pv.shift i s a k' op hi hs
       · intro i a e m hi hm
-        rw [Function.update_of_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.pv.load i a e m hi hm
       · intro i c0 a b cond r hi hc0 hr
-        rw [Function.update_of_ne (hne_eq hi (by simp))]
+        rw [hρ_ne (hne_eq hi (by simp))]
         rw [hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
           hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])] at hr ⊢
         exact hc.pv.setCC i c0 a b cond r hi hc0 hr
       · intro i k' a b w0 hi ho
-        rw [Function.update_of_ne (hne_eq hi (by simp))]
+        rw [hρ_ne (hne_eq hi (by simp))]
         rw [hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
           hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])] at ho ⊢
         exact hc.pv.opaqueOp i k' a b w0 hi ho
       · intro i k' a ei c0 m hi h1 h2 hei hm
-        rw [Function.update_of_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
+        rw [hρ_ne (hne_eq hi (by simp)), hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.pv.loadNarrow i k' a ei c0 m hi h1 h2 hei hm
     · refine ⟨?_, ?_, ?_⟩
       · intro fl p q hi
@@ -312,7 +313,7 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
           hch hi q (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
         exact hc.fv.add fl p q hi
       · intro i k' ci0 fl c0 cond hi hk hci hle hcond
-        rw [Function.update_of_ne (hne_eq hi (by simp))]
+        rw [hρ_ne (hne_eq hi (by simp))]
         exact hc.fv.cond i k' ci0 fl c0 cond hi hk hci hle hcond
     · refine ⟨?_, hc.hm.flags, ?_, hc.hm.facts.1, ?_⟩
       · intro r y hr; rw [hρ_reg r y hr]; exact hc.hm.regs r y hr
@@ -322,33 +323,35 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
         · exact fun heq => hns (.inr (.inl ⟨e, he, .inr heq⟩))
       · intro M hM j hj hlt
         have he := List.getElem_mem hj
-        rw [Function.update_of_ne (fun heq => hns (.inr (.inl ⟨_, he, .inl heq⟩))),
-          Function.update_of_ne (fun heq => hns (.inr (.inl ⟨_, he, .inr heq⟩)))]
+        rw [hρ_ne (fun heq => hns (.inr (.inl ⟨_, he, .inl heq⟩))),
+          hρ_ne (fun heq => hns (.inr (.inl ⟨_, he, .inr heq⟩)))]
         exact hc.hm.facts.2 M hM j hj hlt
     · refine ⟨hc.region.stack, hc.region.ctx, ?_, ?_⟩
       · intro b o sz hpos hhw
-        rw [Function.update_of_ne (hnhw b o sz hpos hhw)]; exact hc.region.alloc b o sz hpos hhw
+        rw [hρ_ne (hnhw b o sz hpos hhw)]; exact hc.region.alloc b o sz hpos hhw
       · intro b o sz hpos htw
-        rw [Function.update_of_ne (hntw b o sz hpos htw)]; exact hc.region.term b o sz hpos htw
+        rw [hρ_ne (hntw b o sz hpos htw)]; exact hc.region.term b o sz hpos htw
   refine ⟨ba, bm, rb, lb, E', ρ', φ, hc', opq, cv, ?_, ll, vw, ?_, ecm, ema, evn, ?_, ?_⟩
   · intro p hp
     unfold LitTrue
-    rw [Function.update_of_ne (hnl p hp)]; exact lt p hp
+    rw [hρ_ne (hnl p hp)]; exact lt p hp
   · refine ⟨?_, ci.2⟩
-    intro i k' a b hi hk
-    rw [Function.update_of_ne (hne_eq hi (by simp)),
+    intro i k' a b e n x0 hi hk hx0 he hn
+    rw [hρ_ne (hne_eq hi (by simp)),
       hch hi a (by simp [BeamcProofs.CertCheck.EvalStable.kidsW]),
       hch hi b (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])]
-    exact ci.1 i k' a b hi hk
+    exact ci.1 i k' a b e n x0 hi hk hx0 he hn
   · intro y wy hy
     by_cases hyx : y = x
     · subst hyx
       simp only [Function.update_self, Option.some.injEq] at hy
       subst hy
-      exact ⟨(List.getElem?_eq_some_iff.mp hfr).1, by simp [ρ']⟩
+      have hlt_x : y < (wArena ar).length := (List.getElem?_eq_some_iff.mp hfr).1
+      simp only [wArena, List.length_map] at hlt_x
+      exact ⟨hlt_x, by simp [ρ']⟩
     · simp only [Function.update_of_ne hyx] at hy
       obtain ⟨hlt, hw⟩ := pn y wy hy
-      exact ⟨hlt, by rw [Function.update_of_ne hyx]; exact hw⟩
+      exact ⟨hlt, by rw [hρ_ne hyx]; exact hw⟩
   · exact hP E E' ⟨⟨rfl, rfl, fun _ _ h => h, BeamcProofs.CertCheck.Extend.KeepsSyms.refl E⟩,
       rfl, rfl, rfl, fun _ h => h⟩ hp
 
