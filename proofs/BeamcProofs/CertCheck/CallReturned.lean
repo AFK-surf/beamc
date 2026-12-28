@@ -212,9 +212,13 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   cases hov2 : arb.overflow
   case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov2 h) (fun h => by have := Result.ok_injective h; cases this)
   replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
-  unfold certcheck_mach.path_check.arith_kind at h
-  dsimp only at h
-  rcases hk1b with hk1e | hk1e <;> (rw [hk1e] at h; rw [Std.bind_ok] at h)
+  obtain ⟨k1, hk1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hk1_eq : k1 = s3.kind := by
+    rcases BeamcProofs.SsaSym.Ext.arith_kind_cases hk1 with h' | ⟨-, has, -⟩
+    · exact h'
+    · simp [BeamcProofs.SsaSym.Ext.addSub] at has
+  rw [hk1_eq] at h
+  rcases hk1b with hk1e | hk1e <;> (rw [hk1e] at h; dsimp only at h)
   · -- Raising
     obtain ⟨handler, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨bt, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
