@@ -975,6 +975,8 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
   simp only [List.getElem?_append_right le_rfl, Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar
   subst hbar
   -- unpack finish_barrier to apply loop0_order and loop2_held
+  have hno1 : ar1'.overflow = false :=
+    BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (finishBarrier_grow gc.2 hfin) H.facts2.2.2.1
   unfold certcheck_mach.finish_barrier at hfin
   obtain ⟨idx, hidx_ok, hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
   obtain ⟨stp', hstp', hfin⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hfin
@@ -1067,10 +1069,8 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
         have hp := BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix l1.1)
           (List.getElem?_eq_getElem hltw)
         rw [hp] at hnd'; injection hnd' with heq; subst heq
-        exact hnk idx nd (List.getElem?_eq_getElem hltw) ch hch
+        exact hnk idx _ (List.getElem?_eq_getElem hltw) ch hch
       · have hge : ar.nodes.val.length ≤ idx := Nat.le_of_not_lt hlt
-        have hno1 : ar1'.overflow = false :=
-          BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (finishBarrier_grow gc.2 hfin) H.facts2.2.2.1
         have hlen_w : (wArena ar1').length = ar1'.nodes.val.length := by simp [wArena]
         have hlt1 : idx < ar1'.nodes.val.length := hlen_w ▸ (List.getElem?_eq_some_iff.mp hnd').1
         obtain ⟨k', hk'⟩ := l1.2.2 hno1 idx hge ar1'.nodes.val[idx] (List.getElem?_eq_getElem hlt1)
@@ -1082,15 +1082,14 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     have hfr1 : ar1'.nodes.val[flag.val]? = some (.Fresh kf) :=
       BeamcProofs.CertCheck.AddSound.prefix_getElem? l1.1 hfr
     obtain ⟨ggb, rgbs⟩ := BeamcProofs.CertCheck.PendFresh.barrierGc_noKid R0 hfr1 hnn hnk1 hnst hcsr hroots hgb
-    have ho1b : ar1b.overflow = false := by
-      have g2b : BeamcProofs.CertCheck.AddSound.Grows ar1b ar2' := by
-        have wi0 := BeamcProofs.CertCheck.FinishBarrier.loop2_spec rfl hs0 h2
-        exact ⟨wi0.1.1, wi0.1.2.1⟩
-      exact BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g2b H.facts2.2.2.1
+    have wi := BeamcProofs.CertCheck.FinishBarrier.loop2_spec
+      (st0 := { st2b with flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm })
+      rfl hs0 h2
+    have ho1b : ar1b.overflow = false :=
+      BeamcProofs.CertCheck.LiveWalk.ovf_of_grows ⟨wi.1.1, wi.1.2.1⟩ H.facts2.2.2.1
     obtain ⟨-, nst1b, hcb⟩ := rgbs ho1b
     have hlt1b : flag.val < ar1b.nodes.val.length :=
       (List.getElem?_eq_some_iff.mp (BeamcProofs.CertCheck.AddSound.prefix_getElem? ggb.1 hfr1)).1
-    have wi := BeamcProofs.CertCheck.FinishBarrier.loop2_spec rfl hs0 h2
     have hcm_eq := BeamcProofs.CertCheck.FinishBarrier.barrierMem_spec hcm
     have hidx0 : ∀ j' (hj' : j' < wsb.val.length), wsb.val[j'].val = flag → j' = 0 := by
       intro j' hj' hvj'
