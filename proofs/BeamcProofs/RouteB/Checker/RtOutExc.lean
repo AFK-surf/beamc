@@ -1981,7 +1981,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain ⟨_, hii2, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
         have notMap := map_notMap_of_ne (op := op) B2 hii2 (by decide : (8#u32) ≠ 11#u32)
         have T := barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
-          (Nat.le_of_lt hlt) hin' trav' coll cb (by rw [seenB]) rfl rfl (onlyR.places _)
+          (Nat.le_of_lt hlt) hin' trav' coll pc cb (by rw [seenB]) rfl rfl (onlyR.places _)
           (by rintro _ ⟨q, -, rfl⟩; rfl)
           (by rintro _ ⟨q, hq, rfl⟩
               have hq' := List.mem_singleton.mp hq; subst hq'
