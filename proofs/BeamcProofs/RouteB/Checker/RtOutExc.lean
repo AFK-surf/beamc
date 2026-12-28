@@ -1119,16 +1119,22 @@ private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u
 
 private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
     alloc.vec.CloneVec.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone us = ok us := by
-  unfold alloc.vec.CloneVec.clone Slice.clone
-  have hcl : ∀ (l : List BeamcCore.Opt.ssa.ValId),
-      List.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone l = ok l := by
-    intro l
-    induction l with
+  have hcl : ∀ (xs : List BeamcCore.Opt.ssa.ValId),
+      List.clone BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone xs = ok ⟨xs, rfl⟩ := by
+    intro xs
+    induction xs with
     | nil => rfl
-    | cons a l ih =>
-      unfold List.clone
-      simp [BeamcCore.Opt.ssa.ValId.Insts.CoreCloneClone.clone, ih]
-  simp [hcl]
+    | cons a tl ih =>
+      unfold List.clone at ih ⊢
+      simp only [List.mapM_with_length, bind_tc_eq]
+      rw [ih, bind_ok]
+      rfl
+  unfold alloc.vec.CloneVec.clone Slice.clone
+  simp only [bind_tc_eq]
+  rw [hcl, bind_ok, bind_ok]
+  congr 1
+  cases us
+  simp [Slice.val_from]
 
 private theorem prim_row_12 :
     mach_verify.linear.table.prim_row 12#u32 =
