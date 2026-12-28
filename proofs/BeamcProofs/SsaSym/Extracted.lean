@@ -2539,17 +2539,19 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok at h
   rcases hmap with rfl | rfl | rfl | rfl
   · simp only [Std.bind_ok, ↓reduceIte] at h
-    obtain ⟨⟨f1, ok1⟩, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨p, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rcases p with ⟨f1, ok1⟩
     cases ok1 with
     | false =>
-      change ok false = ok true at h
-      cases Result.ok_injective h
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      exact absurd (Result.ok_injective h) (by decide)
     | true =>
+      simp only [↓reduceIte] at h
       obtain ⟨hf1, hargs⟩ := map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)
       subst hf1
       refine ⟨hargs, fun _ d hd => ?_⟩
-      split at h
-      · rename_i hlen
+      by_cases hlen : Slice.len dsts = 1#usize
+      · simp only [hlen, ↓reduceIte] at h
         have hlen1 : dsts.val.length = 1 := by
           have := Slice.len_val dsts
           simpa [hlen] using this
@@ -2567,8 +2569,8 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
           have hj0 : j = 0 := by omega
           subst hj0; exact hvi_eq
         subst hd_eq
-        split at h
-        · rename_i hltf
+        by_cases hltf : didx < alloc.vec.Vec.len f.val_types
+        · simp only [hltf, ↓reduceIte] at h
           obtain ⟨vt, hvt, heq⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
           rw [vteq] at heq
           have hvtb : vt = .Bool := by
@@ -2579,15 +2581,18 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
           obtain ⟨z, hz, hzv⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp hsp
           have eq : z = .Bool := Result.ok_injective (hz.symm.trans hvt)
           rw [← hdidxv, List.getElem?_eq_getElem (by simpa using hltf), hzv.symm, eq]
-        · exact absurd (Result.ok_injective h) (by decide)
-      · exact absurd (Result.ok_injective h) (by decide)
+        · simp only [hltf, ↓reduceIte] at h
+          exact absurd (Result.ok_injective h) (by decide)
+      · simp only [hlen, ↓reduceIte] at h
+        exact absurd (Result.ok_injective h) (by decide)
   all_goals
     simp only [Std.bind_ok, ↓reduceIte] at h
-    obtain ⟨⟨f1, ok1⟩, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨p, hloop, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rcases p with ⟨f1, ok1⟩
     cases ok1 with
     | false =>
-      change ok false = ok true at h
-      cases Result.ok_injective h
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      exact absurd (Result.ok_injective h) (by decide)
     | true =>
       exact ⟨(map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)).2,
         fun hc => by cases hc⟩
