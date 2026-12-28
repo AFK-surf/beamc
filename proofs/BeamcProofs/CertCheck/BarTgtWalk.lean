@@ -340,7 +340,7 @@ private theorem finish_barrier_terms_det {s : opt_verify.seg.Segment} {ar ar' : 
         rw [← he2, finish_barrier_loop2_terms hlp2, BeamcProofs.CertCheck.FinishBarrier.loop1_zero hl2]
       exact List.append_cancel_left (e2.symm.trans e1)
   · simp only [if_neg hk] at h1
-    exact absurd (congrArg (·.1) (Result.ok_injective h1)) (by decide)
+    exact absurd (congrArg (·.1) (Result.ok_injective h1)) (by simp)
 
 /-- **The parts of a barrier event are determined.** -/
 theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certcheck_mach.MState}
@@ -366,8 +366,8 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
   have hteq : (alloc.vec.Vec.deref terms').val = (alloc.vec.Vec.deref terms).val :=
     finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
-    cases terms; cases terms'
-    exact congrArg alloc.vec.Vec.mk (Subtype.ext (by simpa [alloc.vec.Vec.deref] using hteq))
+    cases terms; cases terms'; simp_all [alloc.vec.Vec.deref]
+    exact Subtype.ext hteq
   exact ⟨ev, rfl, rfl, ht_eq⟩
 
 /-- `CPrem` at the event's own parts is `CPrem`. -/
