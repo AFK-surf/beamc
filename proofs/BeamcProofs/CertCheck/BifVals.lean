@@ -874,7 +874,13 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         (∀ ds pa fl, ins = .Prim ds .MapGetElements pa fl →
           SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false →
           ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-          bar.results.val.length = if fl.isSome then ds.val.length + 1 else ds.val.length)) ∨
+          bar.results.val.length = if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
+        -- the paired source row at this barrier's index is `(b, k)`
+        (∀ px ss b0 k0,
+          X.cert.paths.val[pi.val]? = some px →
+          px.pairs.val[psT.bars.val.length]? = some (step, ss) →
+          certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss = ok (some (b0, k0, false)) →
+          b0.val = b ∧ k0.val = k)) ∨
       (op = certcheck_mach.path_check.B_CALL_BIF ∧ ∃ (m fn : U32) (vs : List FullVal) (own : Bool),
         imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ++ (if own then [1#u64] else []) ∧
         BifRow X σ1 m fn vs own ∧ (own = true → ResNamed ar psT ps' step) ∧
@@ -1100,7 +1106,34 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             have hds_l : s3.defs.val.length = ds.val.length := by
               have := congrArg List.length hd0
               simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
-            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen, hds_l]; simp)⟩⟩
+            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen, hds_l]; simp),
+          (fun px ss b0 k0 hpx' hpair hsr => by
+            have epx : px = X.cert.paths.val[pi.val] := Option.some.inj (hpx'.symm.trans (List.getElem?_eq_getElem hpx))
+            subst epx
+            have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
+              intro he; have := h2.blk; rw [he] at this; simp at this
+            obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
+            have rest := rtg_to_last h1 chE last
+            obtain ⟨s0, p0, q0⟩ := srcStart_zero hs
+            have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
+              rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
+            obtain ⟨c, paired⟩ := walk_count h1 nb c0
+              ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
+            obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
+            have hnp_eq : z.2.1.next_pair.val = psT.bars.val.length := by
+              obtain ⟨r1, -, -, r4⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+              rw [← r1, ← curZ, ← hn]; exact paired.1.symm
+            rw [hnp_eq] at hpz
+            have ess : ss = z.2.1.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
+            subst ess
+            obtain ⟨arm, harm, hfr⟩ := h2.harm
+            obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+            obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
+            obtain ⟨b'', k'', l'', e, eb, ek⟩ := src_row_at_row c hiw (by rw [hbw]; exact h2.hsb) harm hfr
+              (by omega) (List.getElem?_eq_some_iff.mp hins).1 runs hsr
+            simp only [Option.some.injEq, Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl, -⟩ := e
+            exact ⟨eb.trans hbw, ek⟩)⟩⟩
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
@@ -1241,7 +1274,34 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           | some e' =>
             subst heq
             have hlen1 := src_row_mapGet_some_len_bv hrow (by rw [hbu]; exact hsb) hins huses hsy hsym hkind hkey hpb
-            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]; simp⟩⟩
+            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]; simp),
+        (fun px ss b0 k0 hpx' hpair hsr => by
+          have epx : px = X.cert.paths.val[pi.val] := Option.some.inj (hpx'.symm.trans (List.getElem?_eq_getElem hpx))
+          subst epx
+          have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
+            intro he; have := h2.blk; rw [he] at this; simp at this
+          obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
+          have rest := rtg_to_last h1 chE last
+          obtain ⟨s0, p0, q0⟩ := srcStart_zero hs
+          have c0 : Cnt X.f X.cert.cut.paths.val[pi.val] (0#usize : Std.Usize).val psS0.step.val := by
+            rw [s0]; first | exact Cnt.zero | simpa using (Cnt.zero (f := X.f) (pc := X.cert.cut.paths.val[pi.val]))
+          obtain ⟨c, paired⟩ := walk_count h1 nb c0
+            ⟨by omega, fun j hj => by have hj' : j < psS0.next_pair.val := hj; omega⟩ rest h2.going
+          obtain ⟨barz, hb1, hpz, -⟩ := pair_barrier_pairs hpb
+          have hnp_eq : z.2.1.next_pair.val = psT.bars.val.length := by
+            obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+            rw [← r1, ← curZ, ← hn]; exact paired.1.symm
+          rw [hnp_eq] at hpz
+          have ess : ss = z.2.1.step := congrArg Prod.snd (Option.some.inj (hpair.symm.trans hpz))
+          subst ess
+          obtain ⟨arm, harm, hfr⟩ := h2.harm
+          obtain ⟨r1, -, -, -⟩ := rows_count h2.rows rfl (by intro e; rw [h2.left]; simp)
+          obtain ⟨iw, hiw, hbw⟩ := Option.map_eq_some_iff.mp h2.blk
+          obtain ⟨b'', k'', l'', e, eb, ek⟩ := src_row_at_row c hiw (by rw [hbw]; exact h2.hsb) harm hfr
+            (by omega) (List.getElem?_eq_some_iff.mp hins).1 runs hsr
+          simp only [Option.some.injEq, Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl, -⟩ := e
+          exact ⟨eb.trans hbw, ek⟩)⟩⟩
     · subst e
       exact .inr (bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb runs hn)
     · rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
@@ -1565,7 +1625,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       unfold mach_verify.segprod.B_CALL_BIF at hopE
       exact key_ne.2.2.1 hopE) hb hseen fa nnv lk lf stat
     small wf hreg al8 hres nn words
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, -, fin, -, -⟩ |
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, -, fin, -, -, -⟩ |
     ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩ | ⟨e, -⟩
   · obtain ⟨dst, m, f, us, fail, rfl, hkimm, hkus⟩ := key_callBif r.hkey (hbop.symm.trans hopE)
       (fun _ _ _ _ _ e => (r.edge _ _ _ _ _ e).1)

@@ -220,7 +220,7 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, -, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
@@ -341,7 +341,13 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         ResNamed ar psT ps' step) ∧
       (pop = .MapGetElements → ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-        bar.results.val.length = if fl.isSome then ds.val.length + 1 else ds.val.length) := by
+        bar.results.val.length = if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
+      (∀ px ss b0 k0,
+        (P.X g).cert.paths.val[pi.val]? = some px →
+        px.pairs.val[psT.bars.val.length]? = some (step, ss) →
+        certcheck_mach.path_check.src_row_at (P.X g).f (P.X g).cert.cut.paths.val[pi.val] ss =
+          ok (some (b0, k0, false)) →
+        b0.val = b ∧ k0.val = k) := by
   have F := S.fn g hg
   obtain ⟨eA, -⟩ := S.shared g hg
   obtain ⟨ar1, hxw, gr⟩ := B.words
@@ -365,7 +371,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, resLen⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, resLen, pairRow⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
@@ -411,7 +417,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
   · have h := finW vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
     rw [hkus] at h
     exact h
-  · refine ⟨fun hc81213 => ?_, fun hpop tr ct no bar hbT => ?_⟩
+  · refine ⟨fun hc81213 => ?_, fun hpop tr ct no bar hbT => ?_, pairRow⟩
     · have notMapMG : ∀ ds' pa' tf',
           BeamcCore.Opt.ssa.SsaInstr.Prim ds pop us fl ≠ .Prim ds' .MapGetElements pa' (some tf') := by
         rintro ds' pa' tf' h

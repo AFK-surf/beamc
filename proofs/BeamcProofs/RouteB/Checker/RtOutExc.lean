@@ -2499,7 +2499,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 have h1w := xreg_words_ok_le hxw'
                 have c16 : abi.CTX_X_REG_COUNT.val = 16 := by unfold abi.CTX_X_REG_COUNT; rfl
                 omega
-              obtain ⟨_, _, _, _, _, _, _, _, _, run0, -, stop0, -, Q0, -, -, -, -, -, resLen0⟩ :=
+              obtain ⟨_, _, _, _, _, _, _, _, _, run0, -, stop0, -, Q0, -, -, -, -, -, resLen0, -⟩ :=
                 map_prim_core R0 S hg H0.path.2.1 H0.tgt H0.hpc H0.hs H0.iter H0.event H0.body
                   (BeamcProofs.RouteB.Checker.CallHomes.bar_at H0).2.1 H0.facts H0.noNew H0.call hcop al8 ha0 B0
               obtain ⟨eσ0, -⟩ := sil_det run0 run stop0 stop
@@ -2674,7 +2674,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rcases hcc_or2 with h1 | ⟨h2, -⟩
               · exfalso
                 have hret_len := (xreg_ret_onlyPlaces hnr2_le H R0 S hg ha2 h1 hxr2 rfl hcr2 gA2).2
-                obtain ⟨_, _, _, _, _, _, _, _, _, runm, -, stopm, -, Qm, -, -, -, -, -, resLenm⟩ :=
+                obtain ⟨_, _, _, _, _, _, _, _, _, runm, -, stopm, -, Qm, -, -, -, -, -, resLenm, -⟩ :=
                   map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body
                     (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call hcop al8 ha2 B2
                 obtain ⟨eσm, -⟩ := sil_det runm run stopm stop
@@ -2699,22 +2699,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             have hpin : pin.ctx = (R.T.st k'.1).m.regs (P.X g).arch.ctxReg := by
               obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id H.body
               rw [eA, hctx]; exact h.trans cb.ctxAddr.symm
-            have notMapFail : op = certcheck_mach.path_check.B_PRIM → imm.val[0]? = some 11#u64 →
-                ∀ (b k1 : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ds pa tf,
-                  (P.X g).f.blocks.val[b]? = some sb →
-                  sb.instrs.val[k1]? = some (.Prim ds .MapGetElements pa (some tf)) →
-                  (∃ px ss b' k', (P.X g).cert.paths.val[pi.val]? = some px ∧
-                    px.pairs.val[psT.bars.val.length]? = some (step, ss) ∧
-                    b'.val = b ∧ k'.val = k1 ∧
-                    certcheck_mach.path_check.src_row_at (P.X g).f (P.X g).cert.cut.paths.val[pi.val] ss =
-                      ok (some (b', k', false))) →
-                  False := by
-              intro _ _ b k1 sb ds pa tf hb1 hk1 ⟨_, _, _, _, _, _, _, _, _⟩
-              exact by omega
             have wf_get : BeamcProofs.SsaSym.PrimTyped (P.X g).f .MapGetElements dsM.val usM.val := by
               have wf := (F.edge.wf.2 bM sbM QM.hb).1 _ (List.mem_of_getElem? QM.hk)
               rwa [hpop_eq] at wf
-            obtain ⟨σ1m, _, bm, km, sbm, dsm, popm, usm, flm, runm, -, stopm, -, Qm, -, -, -, -, resTyNmd, -⟩ :=
+            obtain ⟨σ1m, _, bm, km, sbm, dsm, popm, usm, flm, runm, -, stopm, -, Qm, -, -, -, -, resTyNmd, -, pairRowm⟩ :=
               map_prim_core R0 S hg H.path.2.1 H.tgt H.hpc H.hs H.iter H.event H.body
                 (BeamcProofs.RouteB.Checker.CallHomes.bar_at H).2.1 H.facts H.noNew H.call hcop al8 ha2 B2
             obtain ⟨eσm, -⟩ := sil_det runm run stopm stop
@@ -2725,6 +2713,25 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               have e := Option.some.inj (QM.hk.symm.trans Qm.hk)
               injection e with _ _ _ efl
               exact efl.symm.trans hflM_eq
+            have notMapFail : op = certcheck_mach.path_check.B_PRIM → imm.val[0]? = some 11#u64 →
+                ∀ (b k1 : Nat) (sb : BeamcCore.Opt.ssa.SsaBlock) ds pa tf,
+                  (P.X g).f.blocks.val[b]? = some sb →
+                  sb.instrs.val[k1]? = some (.Prim ds .MapGetElements pa (some tf)) →
+                  (∃ px ss b' k', (P.X g).cert.paths.val[pi.val]? = some px ∧
+                    px.pairs.val[psT.bars.val.length]? = some (step, ss) ∧
+                    b'.val = b ∧ k'.val = k1 ∧
+                    certcheck_mach.path_check.src_row_at (P.X g).f ((P.X g).cert.cut.paths.val[pi.val]'H.hpc) ss =
+                      ok (some (b', k', false))) →
+                  False := by
+              intro _ _ b k1 sb ds pa tf hb1 hk1 ⟨px, ss, b', k', hpx', hpair, eb', ek', hsr⟩
+              obtain ⟨eb, ek⟩ := pairRowm px ss b' k' hpx' hpair hsr
+              have ebf : b = bm := eb'.symm.trans eb
+              have ekf : k1 = km := ek'.symm.trans ek
+              subst ebf; subst ekf
+              obtain rfl := Option.some.inj (Qm.hb.symm.trans hb1)
+              have e := Option.some.inj (Qm.hk.symm.trans hk1)
+              injection e with _ _ _ hfl
+              exact absurd (hfl.symm.trans hflm_none) (by simp)
             have ⟨resTyT', nmd⟩ := resTyNmd (.inr (.inr (.inr ⟨rfl, hflm_none⟩))) _ H.path.2.2.1 H.facts2.2.2.1
             have resTyT : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
                 ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term := by
