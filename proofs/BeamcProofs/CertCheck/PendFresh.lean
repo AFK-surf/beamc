@@ -2874,11 +2874,11 @@ theorem tgtEvent_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows)
     (hcsr : ∀ q ∈ st.csr_homes.val, q.2.val ≠ x)
     (hbr : ∀ step op imm args, ev = .Barrier step op imm args →
       ∀ e ∈ ps.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, t.val ≠ x)
-    (haddr : ∀ step stp, seg.steps.val[step.val]? = some stp →
-      ∀ j (hj : j < stp.writes.val.length) a wd, stp.writes.val[j].loc = .Mem a wd → a.val ≠ x)
-    (hroots : ∀ step op' imm' args' roots,
-      (∀ stp, seg.steps.val[step.val]? = some stp → stp.kind = .Barrier op' imm' args' roots) →
-      ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x)
+    (haddr : ∀ (step : U32) (stp : opt_verify.seg.SymStep), seg.steps.val[step.val]? = some stp →
+      ∀ j (hj : j < stp.writes.val.length) (a : U32) wd, stp.writes.val[j].loc = .Mem a wd → a.val ≠ x)
+    (hroots : ∀ (step : U32) op' imm' args' (roots : alloc.vec.Vec opt_verify.seg.Loc),
+      (∀ (stp : opt_verify.seg.SymStep), seg.steps.val[step.val]? = some stp → stp.kind = .Barrier op' imm' args' roots) →
+      ∀ (a : U32) wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x)
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev =
       ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2)) :
     NoKid x ar2 ∧ ¬ StateNodeF st2 x := by
