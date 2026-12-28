@@ -626,7 +626,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
       obtain ⟨mgf, -, -, -⟩ := hmg.choose_spec.choose_spec
       obtain ⟨kf, hkf⟩ := mgf.1
       have hltf : flag.val < ar.nodes.val.length := by
-        have h := (List.getElem?_eq_some_iff.mp hkf).1; simpa [wArena] using h
+        have h := (List.getElem?_eq_some_iff.mp hkf).1
+        rw [wArena] at h
+        simpa [flag] using h
       have c0 := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_repin_fresh
         (w := R'.reg flagReg.val) hP R coh hkf fa.2.1 mgf.2.2.1 mgf.2.2.2.1
         mgf.2.2.2.2.1 mgf.2.2.2.2.2.1 mgf.2.2.2.2.2.2.1 mgf.2.2.2.2.2.2.2
@@ -634,21 +636,24 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
       have heq : (fun x => (Function.update npin flag.val (some (R'.reg flagReg.val)) x).or (fz0 x)) =
           (fun x => (npin x).or (fz x)) := by
         funext x
-        simp only [fz, dif_pos hmg]
+        have hfzx : fz x = if x = flag.val then some (R'.reg flagReg.val) else fz0 x := by
+          change (if h : _ then _ else _) = _
+          rw [dite_eq_left hmg]
+        rw [hfzx]
         by_cases hx : x = flag.val
-        · subst hx
+        · rw [hx]
           have hf0 : fz0 flag.val = none := by
             cases h0 : fz0 flag.val with
             | none => rfl
-            | some w0 => have := (fzNew_of ar ar1 ar2 st2 pin.ctx R' _ _ h0).1; omega
-          change (Function.update npin flag.val (some (R'.reg flagReg.val)) flag.val).or (fz0 flag.val) =
-            (npin flag.val).or (if flag.val = flag.val then some (R'.reg flagReg.val) else fz0 flag.val)
-          simp [mgf.2.2.2.2.2.1, hf0]
-        · change (Function.update npin flag.val (some (R'.reg flagReg.val)) x).or (fz0 x) =
-            (npin x).or (if x = flag.val then some (R'.reg flagReg.val) else fz0 x)
-          simp [Function.update_of_ne hx, hx]
+            | some w0 =>
+              have hge := (fzNew_of ar ar1 ar2 st2 pin.ctx R' _ _ h0).1
+              exact absurd hltf (Nat.not_lt.mpr hge)
+          simp [Function.update_self, mgf.2.2.2.2.2.1, hf0]
+        · simp [Function.update_of_ne hx, hx]
       rwa [heq] at cg
-    · have efz : fz = fz0 := by simp [fz, dif_neg hmg]
+    · have efz : fz = fz0 := by
+        change (if h : _ then _ else _) = fz0
+        rw [dite_eq_right hmg]
       rw [efz]
       exact BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP R coh g1 fa1 nn1 fz0 hfz
   have pfd : PendFree psT ps'.lits (ar, st) := ⟨pf.1, fun p hp => pf.2 p (hsub p hp)⟩
@@ -1011,11 +1016,13 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             have hne : y.val ≠ flag.val := by
               intro heq; rw [heq] at hkB
               obtain ⟨kf, hkf⟩ := mgf.1
-              have hB := BeamcProofs.CertCheck.Coh.prefix_getElem? (wArena_prefix (pre1.trans gB.1)) hkf
+              have hB := prefix_getElem? (wArena_prefix (pre1.trans gB.1)) hkf
               rw [hkB] at hB; cases hB
-            simp only [fz, dif_pos hmg]
-            exact if_neg hne
-          · simp [fz, dif_neg hmg]
+            change (if h : _ then _ else _) = fz0 y.val
+            rw [dite_eq_left hmg]
+            exact ite_eq_right hne
+          · change (if h : _ then _ else _) = fz0 y.val
+            rw [dite_eq_right hmg]
         rw [hfz_eq]
         exact BarResPin.resPin_of (fz := fz0) bp.1 l1 once fa1.2.2.1 gB (preY.trans preB) vo.2.1
           (fun p x n w hrx hpx hvx hw => by
