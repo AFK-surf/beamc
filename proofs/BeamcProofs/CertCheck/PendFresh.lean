@@ -1335,7 +1335,7 @@ theorem children_ne_of_noKid {x : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
                     (try split_ifs) <;>
                       first
                         | (simp [ofExtracted, kidsW]; done)
-                        | (exfalso; exact hcn (UScalar.eq_of_val_eq (by rw [BeamcProofs.CertCheck.Live.none_val]; simp_all)))))
+                        | (exfalso; exact hcn (UScalar.eq_of_val_eq (by simp only [ssa_sym.sym.NONE]; simp_all)))))
   intro c hc
   rcases hmem c hc with rfl | hm
   · exact .inl rfl
