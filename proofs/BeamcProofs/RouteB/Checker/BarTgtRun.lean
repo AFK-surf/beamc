@@ -450,7 +450,8 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
           ar.nodes.val[r.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∨
       (BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p = MachEv.theNonValue ∧
-        ResNamed ar psT ps' step) ∨
+        ResNamed ar psT ps' step ∧
+        ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) ∨
       (∃ b : Bool, BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p = (if b then 1 else 0) ∧
         ResNamed ar psT ps' step ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
@@ -587,7 +588,8 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
     (hvw : MachEv.heapView P.arch P.prog (R.T.st kr) = MachEv.heapView P.arch P.prog σv)
     (hca : (R.T.st kr).proc.ctxAddr = σv.proc.ctxAddr)
     (hv : (∃ v, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term (σv.m.regs P.arch.retReg) v) ∨
-      (σv.m.regs P.arch.retReg = MachEv.theNonValue ∧ ResNamed ar psT ps' step))
+      (σv.m.regs P.arch.retReg = MachEv.theNonValue ∧ ResNamed ar psT ps' step ∧
+        ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)))
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
       ar.nodes.val[q.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term)
     (notMap : ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) :
@@ -624,7 +626,7 @@ theorem barTgt_core (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
   obtain rfl := List.mem_singleton.mp hq
   show ((∃ v, LaneRepr _ .Term (σv.m.regs q.val) v) ∧ _) ∨ (σv.m.regs q.val = _ ∧ _) ∨ _
   rw [hcret]
-  exact hv.imp (fun h => ⟨h, resTy⟩) .inl
+  exact hv.imp (fun h => ⟨h, resTy⟩) (fun h => .inl ⟨h.1, h.2, notMap⟩)
 
 /-- **Back from a call that is no packed resolver's** the walk is at the op after the call, and reads the machine as it is. -/
 theorem back_at (S : ProgStat P mabi row sigs) {g : Nat} (hg : g < P.nfun)
@@ -701,7 +703,7 @@ theorem barTgt_back (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) 
       ∃ x, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 x q.val) := by
   obtain ⟨pc, seenB⟩ := back_at S hg frame H hop sc ha BS.answer cb
   exact barTgt_core R0 gcG S r x86 hg G B hmf frame epo pwo H sc named ha BS hk hin trav coll pc cb (by rw [seenB]) rfl
-    rfl hv resTy notMap
+    rfl (hv.imp id fun ⟨h1, h2⟩ => ⟨h1, h2, notMap⟩) resTy notMap
 
 /-- `barTgt_back` at a `CallFunc`: a compiled callee's or the direct builtin thunk's. -/
 theorem barTgt_run (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r : RunStat R)

@@ -442,7 +442,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     (retW : ∀ p, Ret p → ((∃ v, LaneRepr (heapView X.arch X.prog σt') .Term (wordAt X R' p) v) ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
           ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∨
-      (wordAt X R' p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step) ∨
+      (wordAt X R' p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step ∧
+        ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) ∨
       (∃ b : Bool, wordAt X R' p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
           ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Bool))
@@ -683,7 +684,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           rw [← hm2]
           exact resTy _ hbar y hm m hm1
         have bat := BeamcProofs.CertCheck.RetWord.barAt_of hpc hsg ht hi hte fa2 uq2 ba pf pf2 hp hvx hrx
-        rcases retW p hq with ⟨⟨x, hx⟩, hresT⟩ | ⟨hnv, -⟩ | ⟨bv, hbv, -, hresB⟩
+        rcases retW p hq with ⟨⟨x, hx⟩, hresT⟩ | ⟨hnv, -, hnoMap⟩ | ⟨bv, hbv, -, hresB⟩
         · have htyT : X.f.val_types.val[n]? = some .Term := by
             obtain ⟨m, hm1, hm2⟩ := hvx; rw [← hm2]; exact hresT _ hbar y hm m hm1
           have rep : LaneRepr (H (i + 1)) .Term (wordAt X (RR ar0 w0 (i + 1)) p) x := by
@@ -720,8 +721,13 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           have ew : w = BeamcProofs.Sim.MachEv.theNonValue := by rw [← hw', hRR, hnv]
           rw [ew] at hnp
           refine ⟨.I64, .i64 (Int64.ofInt BeamcProofs.Sim.MachEv.theNonValue.toInt), ?_, ?_⟩
-          · unfold excVn
-            rw [if_pos ⟨hp, ⟨_, hbar, y, hm, rfl⟩, hvn, hnp⟩, hnp]
+          · obtain ⟨_, _, _, _, _, _, _, hfin, hb1⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+            have hb_op_imm : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+                bar.op = op ∧ bar.imm = imm := by
+              intro bar hb; rw [hb1] at hb; simp at hb; obtain rfl := hb; exact ⟨rfl, rfl⟩
+            unfold excVn
+            rw [if_pos ⟨hp, ⟨_, hbar, y, hm, rfl⟩, hvn, hnp, fun bar hb => by
+              obtain ⟨ho, hi'⟩ := hb_op_imm bar hb; rw [ho, hi']; exact hnoMap⟩, hnp]
             rfl
           · rw [hnv]
             rfl
@@ -889,7 +895,8 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
       ((∃ v, LaneRepr (heapView X.arch X.prog σt') .Term (wordAt X (RR ar0 w0 (i + 1)) p) v) ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
           ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term) ∨
-      (wordAt X (RR ar0 w0 (i + 1)) p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step) ∨
+      (wordAt X (RR ar0 w0 (i + 1)) p = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step ∧
+        ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) ∨
       (∃ b : Bool, wordAt X (RR ar0 w0 (i + 1)) p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
           ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Bool))
@@ -943,7 +950,8 @@ theorem barTgt_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec 
       Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
     (hH : H (i + 1) = heapView X.arch X.prog σt') {rets : List U32} (onlyR : OnlyRets rets stp.writes.val)
     (retW : ∀ q ∈ rets, (∃ v, LaneRepr (heapView X.arch X.prog σt') .Term ((RR ar0 w0 (i + 1)).reg q.val) v) ∨
-      ((RR ar0 w0 (i + 1)).reg q.val = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step))
+      ((RR ar0 w0 (i + 1)).reg q.val = BeamcProofs.Sim.MachEv.theNonValue ∧ ResNamed ar psT ps' step ∧
+        ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)))
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Term)
     (noF : ∀ e ∈ psT.bar_res.val, e.1 = step → ∀ t ∈ e.2.val, ∀ j, ar.nodes.val[t.val]? ≠ some (.Fresh j))

@@ -81,7 +81,9 @@ call raised) means the raw word; every other node keeps its meaning. -/
 noncomputable def excVn (psT ps' : certcheck_mach.path_check.P) (npin : Nat → Option (BitVec 64))
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) (x : Nat) :
     Option (BeamcCore.Opt.ssa.ValType × FullVal) :=
-  if Pend psT x ∧ BarRes psT ps' x ∧ vn x = none ∧ npin x = some BeamcProofs.Sim.MachEv.theNonValue then
+  if Pend psT x ∧ BarRes psT ps' x ∧ vn x = none ∧ npin x = some BeamcProofs.Sim.MachEv.theNonValue ∧
+      (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+        ¬ (bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64)) then
     (npin x).map fun w => (.I64, .i64 (Int64.ofInt w.toInt))
   else vn x
 
