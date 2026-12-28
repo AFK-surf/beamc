@@ -279,8 +279,8 @@ private theorem finish_barrier_terms_det {s : opt_verify.seg.Segment} {ar ar' : 
   cases ok1' with
   | false => simp at h1
   | true =>
-  change (if true = true then _ else _) = _ at h1 h2
-  simp only [↓reduceIte] at h1 h2
+  dsimp only at h1 h2
+  rw [if_pos rfl] at h1 h2
   by_cases hk : k' = results.len
   · simp only [hk, ↓reduceIte] at h1 h2
     obtain ⟨⟨o, a1, s1⟩, hgc, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
@@ -338,8 +338,8 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
   have hteq : (alloc.vec.Vec.deref terms').val = (alloc.vec.Vec.deref terms).val :=
     finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
-    have : terms'.val = terms.val := by simpa [alloc.vec.Vec.deref] using hteq
-    cases terms; cases terms'; congr
+    have hv' : terms'.val = terms.val := by simpa [alloc.vec.Vec.deref] using hteq
+    cases terms; cases terms'; exact congrArg (fun v => alloc.vec.Vec.mk v _) hv'
   exact ⟨ev, rfl, rfl, ht_eq⟩
 
 /-- `CPrem` at the event's own parts is `CPrem`. -/
