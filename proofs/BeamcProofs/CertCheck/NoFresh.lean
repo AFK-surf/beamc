@@ -908,7 +908,7 @@ theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
     (fun (s : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32 × alloc.vec.Vec Std.U32 × Bool × Std.Usize) =>
       certcheck_mach.path_check.pair_results_loop.body defs s.1 s.2.1 s.2.2.1 s.2.2.2.1 s.2.2.2.2)
     (fun s => Grows ar s.1 ∧ vs.val <+: s.2.2.1.val ∧
-      (s.1.overflow = false → s.2.2.2.1 = false →
+      (s.1.overflow = false → s.2.2.2 = false →
         vs.val.length = d.val + 1 →
         (∀ j d0 x, defs.val[j]? = some d0 → j < d.val → vs.val[j + 1]? = some x →
           ar.nodes.val[x.val]? = some (.Val d0)) →
@@ -916,7 +916,7 @@ theorem pair_results_loop_prefix {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
         ∀ j d0 x, defs.val[j]? = some d0 → j < s.2.2.2.2.val → s.2.2.1.val[j + 1]? = some x →
           s.1.nodes.val[x.val]? = some (.Val d0)))
     (fun s => Grows ar s.1 ∧ vs.val <+: s.2.2.1.val ∧
-      (s.1.overflow = false → s.2.2.2.1 = false →
+      (s.1.overflow = false → s.2.2.2 = false →
         vs.val.length = d.val + 1 →
         (∀ j d0 x, defs.val[j]? = some d0 → j < d.val → vs.val[j + 1]? = some x →
           ar.nodes.val[x.val]? = some (.Val d0)) →
@@ -1040,12 +1040,7 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
     · rw [ite_eq_iff] at h
       rcases h with ⟨hl, _⟩ | ⟨-, h⟩
       · cases hl
-      · peel_bind h as o1'
-        rw [ite_eq_iff] at h
-        rcases h with ⟨-, h⟩ | ⟨-, h⟩
-        · ok_inj h; subst h; simp at hv
-        rw [if_neg (by decide : ¬ (false = true))] at h
-        peel_bind h as defs with hdefs
+      · peel_bind h as defs with hdefs
         have hdefs_eq : defs.val = ds.val := by
           unfold BeamcCore.CertCheck.ssa.verify.instr_defs at hdefs
           simp [alloc.vec.Vec.new] at hdefs
@@ -1113,7 +1108,8 @@ theorem paired_results_mapGet_flag0 {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (nov : ar'.overflow = false)
     {e : Std.U32 × alloc.vec.Vec Std.U32} (he : e ∈ out.val)
     {ss : Std.U32} (hpair : (e.1, ss) ∈ px.pairs.val)
-    (huniq : ∀ i j x y, px.pairs.val[i]? = some (e.1, x) → px.pairs.val[j]? = some (e.1, y) → x = y)
+    (huniq : ∀ (i j : Nat) (x y : Std.U32),
+      px.pairs.val[i]? = some (e.1, x) → px.pairs.val[j]? = some (e.1, y) → x = y)
     {b k : Std.Usize} {sb : BeamcCore.Opt.ssa.SsaBlock}
     {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Std.U32}
     (ho : certcheck_mach.path_check.src_row_at f pc ss = ok (some (b, k, false)))
@@ -1237,8 +1233,8 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
     {e : Std.U32 × alloc.vec.Vec Std.U32} (he : e ∈ psT.bar_res.val) (hes : e.1 = step)
     {ss : Std.U32} {b k : Std.Usize} {sb : BeamcCore.Opt.ssa.SsaBlock}
     {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Std.U32}
-    (hpair : X.cert.paths.val[pi.val]? = some (X.cert.paths.val[pi.val]'(src_walk_of_accepted hA).2.1) →
-      X.cert.paths.val[pi.val].pairs.val[psT.bars.val.length]? = some (step, ss))
+    (hpair : ∀ px, X.cert.paths.val[pi.val]? = some px →
+      px.pairs.val[psT.bars.val.length]? = some (step, ss))
     (ho : certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss = ok (some (b, k, false)))
     (hsb : X.f.blocks.val[b.val]? = some sb)
     (hins : sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa (some t))) :
@@ -1317,7 +1313,7 @@ theorem mapGet_shape_of_accepted {World : Type} (R0 : BeamcProofs.SsaSym.W.Reads
     exact congrArg Prod.snd (Option.some.inj (hq1.symm.trans hq2))
   have hpair_mem : (e.1, ss) ∈ X.cert.paths.val[pi.val].pairs.val := by
     rw [hes]
-    exact List.mem_of_getElem? (hpair (List.getElem?_eq_getElem hpx))
+    exact List.mem_of_getElem? (hpair _ (List.getElem?_eq_getElem hpx))
   obtain ⟨⟨fl, kf, hfl, hkf⟩, hdst⟩ :=
     paired_results_mapGet_flag0 hpr no4 (by rw [← hbr]; exact he) hpair_mem hpk_uniq ho hsb hins
   exact ⟨⟨fl, kf, hfl, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre4 hkf⟩,

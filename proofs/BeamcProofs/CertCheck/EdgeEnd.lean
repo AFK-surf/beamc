@@ -316,7 +316,9 @@ theorem want_word_leaf (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ
     (hep : st4.epoch = psF.epoch) {a a1 : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {u w : U32}
     {lane : U8} (h : BeamcProofs.RouteB.Checker.EndLoc.WantRun f psF (.Val lane (.Val u)) st4.epoch w a a1)
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 arF)
-    (notDead : ¬ ((envOf psF)[u.val]? = some BeamcProofs.SsaSym.NONE ∧ psF.readable.val[u.val]? ≠ some true))
+    (notDead : ∀ (vn : U32) (a' arA : Arena), Fr a a' →
+      certcheck_mach.path_check.src_val a' f psF u = ok (vn, arA) → vn ≠ ssa_sym.sym.NONE →
+      ¬ ((envOf psF)[u.val]? ≠ some vn.val ∧ psF.readable.val[u.val]? ≠ some true))
     (leaf : ∀ (vn : U32) (a' arA : Arena), Fr a a' → certcheck_mach.path_check.src_val a' f psF u = ok (vn, arA) →
       vn ≠ ssa_sym.sym.NONE → arA.overflow = false → (absArena arA).length < BeamcProofs.SsaSym.NONE →
       arA.nodes.val[vn.val]? = some (.Val u)) :
@@ -375,7 +377,7 @@ theorem want_word_leaf (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E ρ
       rw [BeamcProofs.CertCheck.BootCoh.wA hF]; rfl)
     have hd : denote (absArena arF) Es vn.val = some x :=
       (ev.vsem.sem _ _ _ hvn).2.2 (by rintro ⟨o, a, b, h⟩; rw [hF] at h; cases h) |>.resolve_right
-        fun hdr => notDead (ev.noDeadLeaf vn.val u t x hF hvn hdr)
+        fun hdr => notDead vn a arA (Fr.refl _) hs vne (ev.noDeadLeaf vn.val u t x hF hvn hdr)
     refine ⟨x, ?_⟩
     rw [denote.eq_def] at hd
     have : (absArena arF)[vn.val]? = some (.val u) := by
@@ -389,7 +391,7 @@ theorem want_word_defined (ev : EndVal X Es hv RT ma npin entryCsr st4 arF psF E
     (he : (envOf psF)[u.val]? = some BeamcProofs.SsaSym.NONE) (hr : psF.readable.val[u.val]? = some true)
     {lane : U8} (h : BeamcProofs.RouteB.Checker.EndLoc.WantRun f psF (.Val lane (.Val u)) st4.epoch w a a1)
     (ne : w ≠ ssa_sym.sym.NONE) (fin : Fr a1 arF) : ∃ x, Es.val u.val = some x := by
-  refine want_word_leaf ev fF hep h ne fin (fun hc => hc.2 hr) (fun vn _ arA _ hs vne nov _ => ?_)
+  refine want_word_leaf ev fF hep h ne fin (fun _ _ _ _ _ _ hc => hc.2 hr) (fun vn _ arA _ hs vne nov _ => ?_)
   rcases src_val_cases hs vne with ⟨h1, h2, -⟩ | ⟨-, ⟨-, hi⟩ | ⟨h2, -⟩⟩
   · rw [he] at h1; exact absurd (Option.some.inj h1).symm h2
   · rcases (ArenaOk.intern_ok hi).2.1 with o | n
