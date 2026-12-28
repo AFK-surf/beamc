@@ -195,22 +195,22 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   dsimp only at h
   obtain ⟨⟨args1, ar1⟩, hsy1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hsy.symm.trans hsy1))
-  by_cases hov1 : ara.overflow
-  · simp [hov1] at h
-  simp only [hov1, Bool.false_eq_true, ↓reduceIte] at h
+  cases hov1 : ara.overflow
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov1 h) (fun h => by have := Result.ok_injective h; cases this)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hov1 h
   obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  by_cases hb1t : b1
-  · simp [hb1t] at h
-  simp only [hb1t, Bool.false_eq_true, ↓reduceIte] at h
+  cases hb1t : b1
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb1t h) (fun h => by have := Result.ok_injective h; cases this)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1t h
   obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  by_cases hb2t : b2
-  · simp [hb2t] at h
-  simp only [hb2t, Bool.false_eq_true, ↓reduceIte] at h
+  cases hb2t : b2
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb2t h) (fun h => by have := Result.ok_injective h; cases this)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hb2t h
   obtain ⟨⟨s3', arb'⟩, hsym1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hsym.symm.trans hsym1))
-  by_cases hov2 : arb.overflow
-  · simp [hov2] at h
-  simp only [hov2, Bool.false_eq_true, ↓reduceIte] at h
+  cases hov2 : arb.overflow
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov2 h) (fun h => by have := Result.ok_injective h; cases this)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
   obtain ⟨k1, hk1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases k1 <;> simp only at h
   · -- Pure
@@ -640,7 +640,24 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               rw [BeamcProofs.SsaSym.denote.eq_def, hA1]; show Es.val d.val = some v; rw [hEs, hy]
             refine ⟨hlt, by omega, ?_, ?_⟩
             · rw [den]
-              exact ⟨fun _ => rfl, fun r' => by rw [hnames.2.2]; exact fun _ _ => by simp⟩
+              refine ⟨fun _ => rfl, fun hraw => ?_⟩
+              exfalso
+              have here : BeamcProofs.SsaSym.Ext.Defines X.f d b' (some k.val) :=
+                ⟨sb, _, h2.hsb, hMk, List.mem_of_getElem? hd⟩
+              cases hraw with
+              | @get blk2 ds2 ar2 x2 _ hb2 hi2 hv2 =>
+                obtain ⟨b2, hb2'⟩ := List.getElem?_of_mem hb2
+                obtain ⟨k2, hk2⟩ := List.getElem?_of_mem hi2
+                have there : BeamcProofs.SsaSym.Ext.Defines X.f d b2 (some k2) :=
+                  ⟨blk2, _, hb2', hk2, List.mem_of_getElem? hv2⟩
+                obtain ⟨eb, ek⟩ := BeamcProofs.SsaSym.Ext.Defines.unique S.uniq here there
+                cases ek; subst eb
+                obtain rfl := Option.some.inj (h2.hsb.symm.trans hb2')
+                have e := Option.some.inj (hMk.symm.trans hk2)
+                cases e
+              | param _ _ ht _ hp _ =>
+                have there : BeamcProofs.SsaSym.Ext.Defines X.f d _ none := ⟨_, ht, List.mem_of_getElem? hp⟩
+                cases (BeamcProofs.SsaSym.Ext.Defines.unique S.uniq here there).2
             · unfold BeamcProofs.SsaSym.laneOf; rw [hA1]; rfl
           have pendZ' : BeamcProofs.CertCheck.PendPin.PendVal (pwOf X RR H ci pi ar0 w0) ar1 ps'
               (excVn psT ps' npin vn) Es := by
@@ -843,23 +860,19 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, sync, by rw [hbars, hq, hn]; simp,
             hmd.trans at1.md, by rw [← htt, hpc', Nat.add_zero], by
               rw [hzp]
-              exact BeamcProofs.SsaSym.Ext.envDenote_edge at1.env (pz3.trans p3)
+              exact BeamcProofs.SsaSym.Ext.envDenote_edge
+                (BeamcProofs.SsaSym.Ext.envDenote_cleared
+                  (BeamcProofs.SsaSym.Ext.envDenote_keep at1.env
+                    (by rw [← (pair_barrier_shape hpP).2.2.1]; obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP; rw [hsh])
+                    (by rw [← (pair_barrier_shape hpP).2.2.2.1]; obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP; rw [hsh]))
+                  hclP')
+                (pz3.trans p3)
                 ⟨sb, h2.hsb, .inr (.inl ⟨_, tM, by rw [← hse, ← hke] at hMk; exact hMk, rfl, by rw [htt],
                   (List.getElem?_eq_some_iff.mp htb).1⟩)⟩
                 (by rw [← htt]; exact htb) S.uniq
                 (by simp [hpar])
-                (fun w _ => ⟨by
-                  obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP
-                  obtain ⟨⟨he, -, -⟩, -⟩ := hclP'
-                  have henv_p : BeamcProofs.SsaSym.Ext.envOf ps1P = BeamcProofs.SsaSym.Ext.envOf z.2.1 :=
-                    (pair_barrier_shape hpP).2.2.2.1
-                  rw [show ({ psr with step := st1' } : certcheck_mach.path_check.P).env = psr.env from rfl, he, hsh]
-                  exact congrArg (fun e => e[w.val]?) henv_p, by rw [hregs']⟩)
-                (by
-                  obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP
-                  obtain ⟨⟨-, hr, -⟩, -⟩ := hclP'
-                  have hread_p := (pair_barrier_shape hpP).2.2.2.1
-                  rw [← hzp, hr, hsh]; exact hread_p)
+                (fun w _ => ⟨by rw [hzp], by rw [hregs']⟩)
+                (by rw [hzp])
                 (by simp [hpar]),
             S.envT, S.literals, hnames, ValLinkV.grow n01 vin' link', pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inr (.inl ⟨_, tM, by rw [← hse, ← hke] at hMk; exact hMk, rfl, by rw [htt], (List.getElem?_eq_some_iff.mp htb).1⟩)⟩, hsafe'⟩
