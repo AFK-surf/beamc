@@ -375,8 +375,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
     by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))
     · exact .inr hoff
-    refine .inl ?_
-    intro arS0 psS0 wS0 hs
+    · refine .inl fun arS0 psS0 wS0 hs => by
       obtain ⟨-, -, ⟨-, pre2⟩, hnb0, ⟨resB, hbarB⟩, -⟩ := barrier_epochs R0 gcG ht hy hs hpc hsg hi hte
       obtain ⟨hlen', resB2, hbarS, hbar', pendR⟩ := tgt_bar_pend R0 gcG ht hs hpc hsg sf ct hi hte no2 pre2
       obtain rfl : resB2 = resB := by
@@ -558,7 +557,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             hmd.trans at1.md, by rw [hpc', at1.pc, hk1v]; omega, envN, S.envT, S.literals, hnames,
             ValLinkV.grow n01 vin' link', pendZ.of_push n01 hps_b.1 hps_b.2, ?_,
             BeamcProofs.SsaSym.Ext.resVia_step at1.reach (by omega), hsafe'⟩
-          refine ⟨(at1.ok.2.2.2.1.prefix p01).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
+          refine ⟨(at1.ok.2.2.2.1.«prefix» p01).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
           intro s0 lit pol ep hle hlt
           have lg : Log ps1 = Log ps := by
             have := (BeamcProofs.SsaSym.Ext.walk_cursors (Relation.ReflTransGen.single hstep) (by intro e; simp)).log
@@ -839,7 +838,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP
             obtain ⟨⟨_, _, hc⟩, -⟩ := hclP'
             rw [hzp, hc, hsh]; exact hdecP
-          refine ⟨(at1.ok.2.2.2.1.prefix (pz3.trans p3)).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
+          refine ⟨(at1.ok.2.2.2.1.«prefix» (pz3.trans p3)).dec (BeamcProofs.SsaSym.Ext.NewDec.of_eq hdec1), ?_⟩
           intro s0 lit pol ep hle hlt
           have lg : Log z'.2.1 = Log z.2.1 := logL.trans logZ.symm
           simp only [Prod.mk.injEq] at lg
