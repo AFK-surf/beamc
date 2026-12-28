@@ -925,7 +925,64 @@ bs_match_rows() ->
     Skip1 = bs_skip_tail(id(<<0:16, 55:8, 1, 2, 3, 4>>)),
     Big = binary:copy(id(<<7>>), id(600000)),
     BigTail = bs_big_tail(id(Big)),
-    {Ok1, FailNonBin, FailShort, Bt1, Bt2, Eq1, Eq2, Skip1, BigTail}.
+    FixFail = bs_fixed_slice_fail(id(<<1:8>>)),
+    VarFail = bs_var_slice_fail(id(<<1:8, 2:8>>), id(10)),
+    Esc = [bs_esc_entry(id(B)) || B <- [<<1:8, 0:16, 2:8, 7, 8>>, <<1:8, 0:16, 99:8>>, <<5:8>>, <<>>, <<1:8, 0:16, 3:8>>]],
+    VarSkip = bs_skip_var(id(<<1, 2, 3, 4>>), id(2)),
+    NonInline = [bs_prim_web(id(B)) || B <- [<<1:8, "a"/utf8, 0:16, 2:8, 7:8>>, <<1:8, "a"/utf8, 0:16, 99:8>>, <<1:8, "a"/utf8, 0:16, 3:8>>, <<0:24>>]],
+    {Ok1, FailNonBin, FailShort, Bt1, Bt2, Eq1, Eq2, Skip1, BigTail, FixFail, VarFail, Esc, VarSkip, NonInline}.
+
+%% Uses a non-power-of-two unit (unit:3) and utf8 skip on the same match context so `bs_op_inline_ok`
+%% disqualifies the whole web (`BS_WEB_NONE`) and routes 35/37/38/41/42/44/45/46 through beamrt_prim_thunk.
+bs_prim_web(<<1:8, _/utf8, _:16, 99:8>>) ->
+    exact_skip;
+bs_prim_web(<<1:8, _/utf8, _:16, 2:8, Rest/binary>>) ->
+    {tail_skip, byte_size(Rest)};
+bs_prim_web(<<1:8, _/utf8, _:16, X:8, _/binary>>) ->
+    {get_skip, X};
+bs_prim_web(<<_:0/binary-unit:3, R/binary-unit:3>>) ->
+    {unit3, bit_size(R)};
+bs_prim_web(_) ->
+    other.
+
+bs_fixed_slice_fail(<<A:4/binary, _/binary>>) -> {ok, byte_size(A)};
+bs_fixed_slice_fail(_) -> too_short.
+
+bs_var_slice_fail(Bin, N) ->
+    case Bin of
+        <<A:N/binary, _/binary>> -> {ok, byte_size(A)};
+        _ -> too_short
+    end.
+
+bs_skip_var(Bin, N) ->
+    case Bin of
+        <<_:N/binary, Rest/binary>> -> byte_size(Rest);
+        _ -> too_short
+    end.
+
+bs_esc_entry(Bin) ->
+    bs_esc_loop(Bin, 0).
+
+bs_esc_loop(<<1:8, _:16, 99:8>>, Acc) ->
+    {exact_skip, Acc};
+bs_esc_loop(<<1:8, _:16, 2:8, Rest/binary>>, Acc) ->
+    bs_esc_loop(Rest, Acc + 1);
+bs_esc_loop(<<X:8>>, Acc) ->
+    {exact_one, X, Acc};
+bs_esc_loop(<<X:8, Rest/binary>>, Acc) ->
+    bs_esc_branch(Rest, X + Acc);
+bs_esc_loop(<<>>, Acc) ->
+    {done, Acc};
+bs_esc_loop(_, Acc) ->
+    {other, Acc}.
+
+bs_esc_branch(Rest, Acc) ->
+    case Rest of
+        <<_:16, Y:8, Tail/binary>> -> bs_esc_loop(Tail, Acc + Y);
+        <<Y:8, Tail/binary>> -> bs_esc_loop(Tail, Acc + Y);
+        <<>> -> {branch_done, Acc};
+        _ -> {branch_other, Acc}
+    end.
 
 bs_parse_complex(<<1:8, 2:8, A:8, _:8, B:16/little, S:8/signed, F:32/float, C/utf8, Rest/binary>>) ->
     {A, B, S, F, C, byte_size(Rest)};
