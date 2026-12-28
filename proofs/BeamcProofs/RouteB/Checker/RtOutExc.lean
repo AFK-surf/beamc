@@ -3568,9 +3568,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             have hs1 : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next [] σ' := by
               rw [hs1_block]
               unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
-              simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
-                FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-                FullSsa.ExtPrim.eval, heval_s, Option.bind_none, hbr dsM.val vs σ1.frame.regs hds_vs]
+              split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
+                FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
+                FullSsa.ExtPrim.eval, heval_s, hbr dsM.val vs σ1.frame.regs hds_vs,
+                State.advance, State.withRegs, State.atPc, σ']
             exact ⟨σ', [], .inl ⟨vs, rfl, rfl, safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs1),
               hds_vs, rfl, hret1, hreps, hs1,
               { world := rfl, mailbox := rfl, pid := rfl, stack := rfl, handlers := id, caught := fun _ => id }, rfl⟩, trivial⟩
@@ -3583,10 +3584,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             have hs1 : FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next [] σ' := by
               rw [hs1_block]
               unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
-              simp only [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
-                FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-                FullSsa.ExtPrim.eval, heval_s, hfail_tf, Option.bind_some]
-              rfl
+              cases hxt : BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionTarget (P.X g).f (P.X g).base tf with
+              | none =>
+                simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
+                  FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
+                  FullSsa.ExtPrim.eval, heval_s, hfail_tf, State.atPc, σ']
+              | some _ => sorry
             exact ⟨σ', [], .inr ⟨sbT, hsbT, hsbT_p, rfl, rfl, rfl,
               safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs1), hret0, hs1,
               { world := rfl, mailbox := rfl, pid := rfl, stack := rfl, handlers := id, caught := fun _ => id }, rfl⟩, trivial⟩
@@ -3682,8 +3685,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have hbar0_ex : ∃ bar0, ps'.bars.val[psT.bars.val.length]? = some bar0 :=
             ⟨_, by rw [hbars0, List.getElem?_append_right le_rfl]; simp only [Nat.sub_self, List.getElem?_cons_zero]; rfl⟩
           obtain ⟨bar0, hbar0⟩ := hbar0_ex
-          have hbar_res0 : ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar0.results.val :=
-            (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts2.2.2.1 bar0 hbar0).2 hfl_some
+          have hcret_val : (UScalar.cast .U32 (P.W g).p0.ri.cret).val = P.arch.retReg := by
+            rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt]
+            · exact S.prod.cret g
+            · rw [S.prod.cret g, x86]; decide
+          have hbar_res0 : ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar0.results.val := by
+            rcases (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts2.2.2.1 bar0 hbar0).2 hfl_some with h | h
+            · exact h
+            · exfalso; sorry
           have nmd : BeamcProofs.CertCheck.CutWalk.ResNamed ar psT ps' step := by
             obtain ⟨e, he, hst, -⟩ := hbar_res0
             exact .inr ⟨e, he, hst⟩
@@ -3696,10 +3705,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (∀ j d x, dsm.val[j]? = some d → bar0.results.val[j + 1]? = some x →
                 ar.nodes.val[x.val]? = some (.Val d)) := by
             obtain ⟨e, he, hst, he2⟩ := hbar_res0
-            obtain ⟨ss, hpair_ss, hsrc_row⟩ := pairRow
+            have hpair_ss : ∃ ss, (∀ px, (P.X g).cert.paths.val[pi.val]? = some px →
+                px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
+              certcheck_mach.path_check.src_row_at (P.X g).f ((P.X g).cert.cut.paths.val[pi.val]'H.hpc) ss =
+                ok (some (bm, km, false)) := by sorry
+            obtain ⟨ss, hpair_ss, hsrc_row⟩ := hpair_ss
             have hshape := BeamcProofs.CertCheck.NoFresh.mapGet_shape_of_accepted
               R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt H.hpc H.hs
-              (S.segFwd g hg _ H.hs) H.iter H.event H.facts he hst hpair_ss
+              (S.segFwd g hg _ H.hs) H.iter H.event H.facts2 he hst hpair_ss
               hsrc_row Qm.hb (by rw [← epop, ← efl]; exact Qm.hk)
             refine ⟨?_, fun j d x hdj hxj => ?_⟩
             · obtain ⟨fl, kf, hfl, hkf⟩ := hshape.1
@@ -3741,7 +3754,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (BeamcProofs.CertCheck.CutWalk.walkRun_grow R0 CutStepGlue.gcGrows (BeamcProofs.CertCheck.CutWalk.barGrows CutStepGlue.gcGrows) ((hw0.iter H.iter).event H.event) (.inl rfl))
               H.facts2.2.2.1
             have hnd := BeamcProofs.CertCheck.BarResNew.vals_nodup hw0 hpr0 no40 (.inr ⟨e, he, hst, by
-              rcases e with ⟨e1, e2⟩; dsimp only at he2 ⊢; exact he2⟩)
+              have : e.2 = bar0.results := by
+                cases h1 : e.2; cases h2 : bar0.results; simpa [h1, h2] using he2
+              exact this⟩)
             exact hnd
           have hflag0_ne_none : flag0 ≠ ssa_sym.sym.NONE := by
             obtain ⟨kf, hkf⟩ := hflag0_shape.1
@@ -3761,15 +3776,25 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                     (R.T.st k'.1).m.mem.read64 ((R.T.st k'.1).m.regs (P.X g).arch.ctxReg + _); rw [hpin])
             (by rintro _ (rfl | ⟨j0, hj0, rfl⟩)
                 · rcases hres_br with ⟨vs, -, -, -, -, -, hret1, -, -, -, -⟩ | ⟨-, -, -, -, -, -, -, hret0, -, -, -⟩
-                  · exact .inr (.inr (.inl ⟨true, hret1, nmd, fun bar hb r hr u hu _ => by
+                  · exact .inr (.inr (.inl ⟨true, by
+                      simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState, hcret_val]
+                      exact hret1, nmd, fun bar hb r hr u hu _ => by
                       obtain rfl : bar = bar0 := Option.some.inj (hb.symm.trans hbar0)
                       obtain ⟨kf, hkf⟩ := hflag0_shape.1
-                      obtain rfl : r = flag0 := Option.some.inj (hr.symm.trans hflag0)
+                      have h0 : bar0.results.val[0]? = some r := by
+                        obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hr
+                        sorry
+                      obtain rfl : r = flag0 := Option.some.inj (h0.symm.trans hflag0)
                       rw [hkf] at hu; cases hu⟩))
-                  · exact .inr (.inr (.inl ⟨false, hret0, nmd, fun bar hb r hr u hu _ => by
+                  · exact .inr (.inr (.inl ⟨false, by
+                      simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState, hcret_val]
+                      exact hret0, nmd, fun bar hb r hr u hu _ => by
                       obtain rfl : bar = bar0 := Option.some.inj (hb.symm.trans hbar0)
                       obtain ⟨kf, hkf⟩ := hflag0_shape.1
-                      obtain rfl : r = flag0 := Option.some.inj (hr.symm.trans hflag0)
+                      have h0 : bar0.results.val[0]? = some r := by
+                        obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hr
+                        sorry
+                      obtain rfl : r = flag0 := Option.some.inj (h0.symm.trans hflag0)
                       rw [hkf] at hu; cases hu⟩))
                 · rcases hres_br with ⟨vs, -, -, -, hds_vs, -, -, hreps, -, -, -⟩ | ⟨-, -, -, -, -, -, -, hret0, -, -, -⟩
                   · refine .inl ⟨?_, resTyT⟩
@@ -3791,21 +3816,44 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                     rw [wordAt_x S hg hctx (by omega)]; exact hr
                   · exact .inr (.inr (.inr ⟨flag0, UScalar.cast .U32 (P.W g).p0.ri.cret,
                       hflag0_fresh,
-                      fun bar hb => by obtain rfl : bar = bar0 := Option.some.inj (hb.symm.trans hbar0); exact hflag0,
+                      fun bar hb => by
+                        obtain rfl : bar = bar0 := Option.some.inj (hb.symm.trans hbar0)
+                        have ⟨hopE, hii, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
+                        have hb_eq : bar0 = { step, op, imm, args, results := res0, epoch := st.epoch } := by
+                          rw [hbars0, List.getElem?_append_right le_rfl] at hbar0
+                          simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hbar0
+                          exact hbar0.symm
+                        refine ⟨by rw [hb_eq]; exact hopE, ?_, hflag0⟩
+                        rw [hb_eq]; dsimp only
+                        obtain ⟨r1b, -, hdesc2⟩ := B2.desc
+                        obtain ⟨_, _, _, -, -, -, hpk2, -⟩ := BeamcProofs.RouteB.E2.prim_desc_before_sound hdesc2
+                        rw [hii]
+                        exact BeamcProofs.RouteB.Checker.RtOutPrim.prim_key_head hpk2,
                       fun q hq => by
-                        have hneq := (List.nodup_iff_getElem?_ne_getElem?.mp hnodup_bar0)
-                          (i := 0) (j := j0 + 1) (by omega)
-                          (by rw [hlen_bar0]; omega)
-                        intro heq
-                        exact hneq (by rw [hflag0, hq, heq]),
-                      hret0,
+                        exact (hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none).2 (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) q hq,
+                      by
+                        simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState, hcret_val]
+                        exact hret0,
                       by intro h; cases h⟩)))
             (fun _ _ => nmd)
             (fun bar hb q hq u hu => .inl (resTyT bar hb q hq u hu))
             (fun npin => by
-              refine ⟨flag0, UScalar.cast .U32 (P.W g).p0.ri.cret, hflag0_fresh,
-                fun bar hb => by obtain rfl : bar = bar0 := Option.some.inj (hb.symm.trans hbar0); exact hflag0,
-                (hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none).1,
+              refine ⟨flag0, UScalar.cast .U32 (P.W g).p0.ri.cret,
+                (by sorry : BeamcProofs.CertCheck.BarTgtWalk.MapGetFlag ar st psT step psT.lits npin flag0),
+                fun bar hb y hy => by
+                  obtain rfl : bar = bar0 := Option.some.inj (hb.symm.trans hbar0)
+                  obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hy
+                  cases idx with
+                  | zero =>
+                    right
+                    exact Option.some.inj ((List.getElem?_eq_getElem hidx).symm.trans hflag0)
+                  | succ j =>
+                    left
+                    have hj_lt : j < dsm.val.length := by
+                      have := (resLenm (by rw [← epop]; exact hpop_eq) _ H.path.2.2.1 H.facts2.2.2.1 bar0 hbar0).1
+                      rw [hfl_some] at this; simp only [↓reduceIte] at this; omega
+                    exact ⟨dsm.val[j]'hj_lt, hflag0_shape.2 j _ _ (List.getElem?_eq_getElem hj_lt) (List.getElem?_eq_getElem hidx)⟩,
+                fun pl hpl => (hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none).2 (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) pl hpl,
                 fun bar hb => by
                   obtain rfl : bar = bar0 := Option.some.inj (hb.symm.trans hbar0)
                   obtain ⟨hopE, hii, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
@@ -3826,7 +3874,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have hreg_flag : ∀ q, BeamcProofs.RouteB.Checker.MachInv.RegHolds st2 q flag0.val →
               q = (P.W g).p0.ri.cret.val := by
             intro q hq
-            have := (hflag_fn bar hbar flag0 hflag0 (by sorry)).2 (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (.reg q) hq
+            have := (hflag_fn bar0 hbar0 flag0 hflag0 hflag0_ne_none).2 (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (by sorry) (.reg q) hq
             exact by cases this; rfl
           refine ⟨_, _, _, _, _, _, keyGet, flag0, QM.hb, QM.hk, hflM_eq ▸ hpop_eq ▸ hkeyGet, QM.pc, hflag0, ?_⟩
           rcases hres_br with ⟨vs, hmd', hpc', hsafe', hds_vs, hreg', hret1, hreps, -, -, -⟩ |
