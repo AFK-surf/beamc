@@ -342,6 +342,16 @@ private theorem finish_barrier_terms_det {s : opt_verify.seg.Segment} {ar ar' : 
   · simp only [if_neg hk] at h1
     exact absurd (congrArg (·.1) (Result.ok_injective h1)) (by simp)
 
+private theorem listN_eq_of_toList {α : Type} :
+    ∀ {n1 n2 : Nat} {a : Data.ListN.ListN α n1} {b : Data.ListN.ListN α n2},
+      a.toList = b.toList → ∃ h : n1 = n2, h ▸ a = b
+  | 0, 0, .nil, .nil, _ => ⟨rfl, rfl⟩
+  | _ + 1, _ + 1, .cons x xs, .cons y ys, h => by
+    simp only [Data.ListN.ListN.toList, List.cons.injEq] at h
+    obtain ⟨rfl, ht⟩ := h
+    obtain ⟨hn, hxs⟩ := listN_eq_of_toList ht
+    subst hn; subst hxs; exact ⟨rfl, rfl⟩
+
 /-- **The parts of a barrier event are determined.** -/
 theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certcheck_mach.MState}
     {ps : certcheck_mach.path_check.P} {cur cur2 cur3 : certcheck_mach.Cursor} {step : U32}
@@ -366,17 +376,15 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
   have hteq : (alloc.vec.Vec.deref terms').val = (alloc.vec.Vec.deref terms).val :=
     finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
-    have hval : terms'.slice.list.val = terms.slice.list.val := by
+    have hval : terms'.slice.list.toList = terms.slice.list.toList := by
       simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using hteq
-    have hlen : terms'.slice.leng = terms.slice.leng := by
-      rw [← terms'.slice.list.property, ← terms.slice.list.property, hval]
     cases terms; cases terms'
     rename_i s1 s2
     cases s1; cases s2
-    dsimp only at hlen hval
-    subst hlen
-    simp only [alloc.vec.Vec.mk.injEq]
-    exact congrArg (fun x => ({ leng := _, list := x, bound := _ } : Slice U32)) (Subtype.ext hval)
+    dsimp only at hval
+    obtain ⟨hn, hl⟩ := listN_eq_of_toList hval
+    subst hn; subst hl
+    rfl
   exact ⟨ev, rfl, rfl, ht_eq⟩
 
 /-- `CPrem` at the event's own parts is `CPrem`. -/
