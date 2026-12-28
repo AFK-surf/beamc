@@ -1381,14 +1381,14 @@ private theorem paired_results_src_row_ok {ar ar' : BeamcCore.Opt.ssa_sym.sym.Ar
       rw [ite_eq_iff] at hstep
       rcases hstep with ⟨hlt, hstep⟩ | ⟨hge, hstep⟩
       · rw [ite_eq_iff] at hstep
-        rcases hstep with ⟨-, hstep⟩ | ⟨-, hstep⟩
+        rcases hstep with ⟨-, hstep⟩ | ⟨hnk, hstep⟩
         · obtain ⟨_, -, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
           obtain ⟨_, -, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
           obtain ⟨_, -, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
           obtain ⟨_, -, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
           cases Result.ok_injective hstep
         · have e := ControlFlow.done.inj (Result.ok_injective hstep)
-          subst e; intro hf; cases hf
+          subst e; exact fun _ => absurd rfl hnk
       · have e := ControlFlow.done.inj (Result.ok_injective hstep)
         subst e
         have hlen : px.pairs.val.length ≤ i.val := by
@@ -1509,7 +1509,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
       | false =>
         subst hg
         have hne_end : (arS0, psS0, wS0, .Bad certcheck.CC_END, (0#usize : Std.Usize), true) ≠
-            (_, psE, _, fo, biE, false) := by intro heq; cases heq
+            (arE, psE, wE, fo, biE, false) := by intro heq; cases heq
         rcases Relation.ReflTransGen.cases_tail chE' with hrefl | ⟨xPrev, chPrev, stepLast⟩
         · exact absurd hrefl.symm hne_end
         · have gu : xPrev.2.2.2.2.2 = true := (walk_cont stepLast).1
@@ -1621,7 +1621,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
   obtain ⟨⟨e0, he0, hst0⟩, he_len⟩ := paired_results_mapGet_entry hpr hpz_mem huniq
     (b := b'') (k := k'')
     (by
-      rw [e_sr]; exact congrArg (fun x => ok (some x)) (by simp [eb, ek]))
+      rw [ho_sr, e_sr]; exact congrArg (fun x => ok (some x)) (by simp [eb, ek]))
     (by rw [eb, hbw]; exact h2.hsb) hins ⟨_, hkey⟩
   dsimp only [BeamcProofs.CertCheck.CutWalk.startP] at hbr
   rw [← hbr] at he0 he_len
