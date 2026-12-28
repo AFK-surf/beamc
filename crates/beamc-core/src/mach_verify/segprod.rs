@@ -1272,7 +1272,16 @@ fn rt_exc_value(p: &Prod, mf: &PhysMachFunction, at: usize, sym: RtSym, k: u64) 
 fn prim_exc_value(p: &Prod, mf: &PhysMachFunction, at: usize, k: u64) -> bool {
     match prim_desc_before(mf, at, p.ri.args[1]) {
         Some((code, _)) => match crate::mach_verify::linear::table::prim_row(code) {
-            Some(r) => crate::mach_verify::linear::table::prim_fail_sentinel(r) == Some(k),
+            Some(r) => {
+                if matches!(r.result, crate::mach_verify::linear::table::PrimResult::XRegsTail) {
+                    if let Some(raw) = count_before(mf, at, p.ri.args[2]) {
+                        if (raw & crate::abi_names::PRIM_BRANCH_ONLY) != 0 {
+                            return false;
+                        }
+                    }
+                }
+                crate::mach_verify::linear::table::prim_fail_sentinel(r) == Some(k)
+            }
             None => false,
         },
         None => false,
