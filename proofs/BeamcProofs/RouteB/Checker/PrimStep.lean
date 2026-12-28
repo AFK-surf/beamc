@@ -82,10 +82,9 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
       have h0 : 0 ≤ (32#i32 : I32).val := by decide
       have h1 : (32#i32 : I32).toNat < UScalarTy.U64.numBits := by decide
       simp only [h0, h1, ite_true, and_self]
-      congr 1; apply UScalar.eq_of_val_eq; decide
     have hs : mach_verify.linear.table.prim_fail_sentinel { prow with result := .XRegsTail } = ok (some 0#u64) := by
       unfold mach_verify.linear.table.prim_fail_sentinel; rfl
-    simp [hp, hr, i2, hcb, hpbo, hand, hs,
+    simp [hp, hr, i2, hcb, hpbo, hand, hs, lift,
       core.option.Option.Insts.CoreCmpPartialEqOption.eq,
       BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
 

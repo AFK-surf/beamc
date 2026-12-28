@@ -1606,7 +1606,6 @@ private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : Bea
         have h0 : 0 ≤ (32#i32 : I32).val := by decide
         have h1 : (32#i32 : I32).toNat < UScalarTy.U64.numBits := by decide
         simp only [h0, h1, ite_true, and_self]
-        congr 1; apply UScalar.eq_of_val_eq; decide
       have hne0 : (raw &&& 4294967296#u64 != 0#u64) = true := by
         have hv : (raw &&& 4294967296#u64).val = 2 ^ 32 := by
           change (raw.bv &&& BitVec.ofNat 64 4294967296).toNat = 2 ^ 32
