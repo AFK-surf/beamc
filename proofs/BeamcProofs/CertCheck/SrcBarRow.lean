@@ -693,10 +693,11 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
         cases hbind with
         | @send dst dest msg reds v hins' hv novv ne upd hps sendT =>
           refine ⟨?_, ?_⟩
-          · rw [upd]
+          · intro hget
+            change (BeamcProofs.SsaSym.Ext.envOf ps1)[u.val]? = some i at hget
+            rw [upd] at hget
             by_cases heq : u.val = dst.val
-            · intro hget
-              subst heq
+            · subst heq
               have hlt : dst.val < (BeamcProofs.SsaSym.Ext.envOf { psp with next_dec := nd }).length := by
                 by_contra hge
                 rw [List.getElem?_eq_none (by simp [List.length_set]; omega)] at hget
@@ -720,8 +721,10 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                 rw [show BeamcProofs.SsaSym.Ext.envOf { psp with next_dec := nd } =
                   BeamcProofs.SsaSym.Ext.envOf psp from rfl, henv]
               exact h1.1 (this ▸ hget)
-          · rw [hps]; exact (show ps1.readable.val[u.val]? = psp.readable.val[u.val]? from rfl) ▸
-              (hread ▸ h1.2)
+          · intro hr
+            change ps1.readable.val[u.val]? = some true at hr
+            rw [hps] at hr
+            exact h1.2 (hread ▸ hr)
         | @results _ hbd e dst1 =>
           have hfold : ∀ (l : List (BeamcCore.Opt.ssa.ValId × Std.U32)) (en : List Nat) (w y : Nat),
               (l.foldl (fun en p => en.set p.1.val p.2.val) en)[w]? = some y →
@@ -744,6 +747,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
               · exact .inr ⟨q, List.mem_cons_of_mem _ hq, hq1, hq2⟩
           refine ⟨?_, ?_⟩
           · intro hget
+            change (BeamcProofs.SsaSym.Ext.envOf ps1)[u.val]? = some i at hget
             rw [hbd.1] at hget
             rcases hfold _ _ _ _ hget with h_old | ⟨⟨d, r⟩, hmem, hd_eq, hr_eq⟩
             · have : (BeamcProofs.SsaSym.Ext.envOf { psp with next_dec := nd })[u.val]? =
@@ -799,8 +803,10 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                   simp only [absArena, List.getElem?_map, node1]; rfl
                 exact BeamcProofs.CertCheck.CutWalk.deadRaw_not_denote hd (by
                   rw [denote.eq_def, hA1]; show Es.val d.val = some y; rw [hEs, hy])
-          · rw [hbd.2]; exact (show ps1.readable.val[u.val]? = psp.readable.val[u.val]? from rfl) ▸
-              (hread ▸ h1.2)),
+          · intro hr
+            change ps1.readable.val[u.val]? = some true at hr
+            rw [hbd.2] at hr
+            exact h1.2 (hread ▸ hr)),
     pend.of_push n01 hps.1 hps.2, ?_, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1⟩
   -- no decision is recorded at a paired row
