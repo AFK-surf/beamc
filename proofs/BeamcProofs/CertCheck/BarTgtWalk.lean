@@ -354,18 +354,15 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
     (tsub : ∀ t ∈ terms.val, t ∈ res.val)
     (newT : ∀ t ∈ terms.val, (∃ k, ar1.nodes.val[t.val]? = some (.Val k)) ∨ ar.nodes.val.length ≤ t.val)
     (nf : NodeFacts ar st vn)
-    (resPend : ∀ p, ∀ y ∈ res.val, resOk y → Has (wArena arB) st2 p y.val → ∀ k, (wArena arB)[y.val]? = some (.Val k) →
+    (resPend : ∀ p, ∀ y ∈ res.val, Has (wArena arB) st2 p y.val → ∀ k, (wArena arB)[y.val]? = some (.Val k) →
       ∃ t x, vn y.val = some (t, x) ∧ LaneRepr (heapView X.arch X.prog σt') t (p.word pin.ctx R') x)
     (tab : HomesTab X.abi.csr_slots.val (arB, stB))
     (held : CsrHomesHeld BeamcProofs.Sim.MachEv.Arch.x86 arB stB true)
     (M : BarMach X σt σt' R R' eC' (CutEnvV X eC pin ma Zn npin y psT) ro stp ar st st2 Zn Zn')
-    (ev : certcheck_mach.Ev) (b : Bool)
-    {resOk : U32 → Prop := fun _ => True}
-    (hprev : ∀ u, ¬ DeadMapGet ps' npin' u → ¬ DeadMapGet psT npin u := fun _ h => h)
-    (hresOk : ∀ u, ¬ DeadMapGet ps' npin' u → ∀ y ∈ res.val, y.val = u → resOk y := fun _ _ _ _ => trivial) :
+    (ev : certcheck_mach.Ev) (b : Bool) :
     BarSite Zn Zn' R R' (heapView X.arch X.prog σt) (heapView X.arch X.prog σt') pinF vn ro (alloc.vec.Vec.deref sv)
       (alloc.vec.Vec.deref res) arB stB st2 eC' (CutEnvV X eC pin ma Zn npin y psT)
-      (CutEnvV X eC' pin ma Zn' npin' (ar2, st2, cur2, ev, b) ps') resOk := by
+      (CutEnvV X eC' pin ma Zn' npin' (ar2, st2, cur2, ev, b) ps') := by
   have dm : ∀ {t : U32}, t ∈ (alloc.vec.Vec.deref res).val → t ∈ res.val := fun h => by
     rwa [BeamcProofs.Ssa.deref_val] at h
   have dt : ∀ {t : U32}, t ∈ (alloc.vec.Vec.deref terms).val → t ∈ terms.val := fun h => by
@@ -412,14 +409,14 @@ theorem barSite_of {X : CutCtx World} {eC eC' : Nat → BitVec 64} {pin : EntryP
     (fun e he ha x hx => (nfB.val e.1 x ha (by rw [hvn] at hx; exact hx)).2 e he rfl)
   refine ⟨g, heapView X.arch X.prog σt', BeamcProofs.Sim.HeapView.Le.refl _,
     AliveOpen.cutEnvV_barrier hE hte hcol bp run out no2 s8 slotTree hc nt valsVal resHeld hep preY
-      g2 al (BeamcProofs.Sim.HeapView.Le.refl _) off memOpen sees (known E hE) hprev hresOk,
+      g2 al (BeamcProofs.Sim.HeapView.Le.refl _) off memOpen sees (known E hE),
     gi, fun r hr => ⟨(reg r hr).1, (gr r hr).2⟩,
     fun ad w hm => ⟨(slot ad w hm).1, (gs arB stB E ρ φ preB faB hc hE ad w hm).2⟩, fun w v h hr => BeamcProofs.CertCheck.SegprodGcSite.FullRepr.imm h hr,
     BeamcProofs.CertCheck.BarZone.zone_of_heapZone run out nf.tagsIn (fun t ht => newT t (dt ht))
       (fun t ht hn => resV t (dm ht) hn.1) hz, ?_⟩
-  intro p t ht hok hp k hk
+  intro p t ht hp k hk
   rw [show E.ctx = pin.ctx from hE.1.1.2.2]
-  exact resPend p t (dm ht) hok hp k hk
+  exact resPend p t (dm ht) hp k hk
 
 /-! ## The event -/
 
@@ -479,7 +476,9 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             X.f.val_types.val[u.val]? = some .Bool) ∨
       (∃ (flag flagReg : U32),
         (∃ kf, (wArena ar)[flag.val]? = some (.Fresh kf)) ∧
-        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val[0]? = some flag) ∧
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64 ∧
+          bar.results.val[0]? = some flag) ∧
         (∀ q, Has (wArena ar2) st2 q flag.val → q = .reg flagReg.val) ∧
         wordAt X R' (.reg flagReg.val) = 0 ∧
         p ≠ .reg flagReg.val))
@@ -835,19 +834,11 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         (fun r h => BeamcProofs.CertCheck.RetWord.not_pend_of_reg pf fa h ⟨n, hn, rfl⟩ hp) (pf.1.mono g01)
         (fun h => h hp) (prefix_getElem? pre1 hn) hr
     have up2 : ∀ {p x}, Has (wArena arB) st2 p x → Has (wArena ar2) st2 p x := fun h => h.mono (wArena_prefix gB2.1)
-    -- `resOk`: on a branch-only `MapGetElements` miss (`flag = 0`), only `flag` is valid in `results`.
-    let resOk : U32 → Prop := fun y =>
-      ∀ (flag flagReg : U32),
-        MapGetFlag ar st psT step psT.lits npin flag →
-        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-          ∀ z ∈ bar.results.val, (∃ k, ar.nodes.val[z.val]? = some (.Val k)) ∨ z = flag) →
-        (∀ q, Has (wArena ar2) st2 q flag.val → q = .reg flagReg.val) →
-        R'.reg flagReg.val = 0#64 → y = flag
     -- the returned word
-    have retP : ∀ p, ∀ y ∈ res.val, resOk y → Has (wArena arB) st2 p y.val → ∀ k, (wArena arB)[y.val]? = some (.Val k) →
+    have retP : ∀ p, ∀ y ∈ res.val, Has (wArena arB) st2 p y.val → ∀ k, (wArena arB)[y.val]? = some (.Val k) →
         ∃ t x, excVn psT ps' npin vn y.val = some (t, x) ∧
           LaneRepr (heapView X.arch X.prog σt') t (p.word pin.ctx R') x := by
-      intro p y hm hokB hhas k hkB
+      intro p y hm hhas k hkB
       rcases l1.2.2.2 y hm with hin | hnew
       · have hp : Pend psT y.val := by
           rcases bp.1 with h0 | ⟨e', he', hes, rfl⟩
@@ -865,7 +856,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           rw [← hm2]
           exact resTy _ hbar y hm m hm1
         have bat := BeamcProofs.CertCheck.RetWord.barAt_of hpc hsg ht hi hte fa2 uq2 ba pf pf2 hp hvx hrx
-        rcases retW p hq with ⟨⟨x, hx⟩, hresT⟩ | ⟨hnv, -, hnoMap⟩ | ⟨bv, hbv, -, hresB⟩ | ⟨fl, flR, ⟨kf, hkf_ar⟩, hfl0, hflOnly, hflZero, hne⟩ | ⟨fl, flR, hfl0, hflOnly, hflZero, hne⟩
+        rcases retW p hq with ⟨⟨x, hx⟩, hresT⟩ | ⟨hnv, -, hnoMap⟩ | ⟨bv, hbv, -, hresB⟩ |
+            ⟨fl, flR, -, hbar11, -, -, -⟩
         · have htyT : X.f.val_types.val[n]? = some .Term := by
             obtain ⟨m, hm1, hm2⟩ := hvx; rw [← hm2]; exact hresT _ hbar y hm m hm1
           have rep : LaneRepr (H (i + 1)) .Term (wordAt X (RR ar0 w0 (i + 1)) p) x := by
@@ -903,8 +895,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           rw [ew] at hnp
           refine ⟨.I64, .i64 (Int64.ofInt BeamcProofs.Sim.MachEv.theNonValue.toInt), ?_, ?_⟩
           · unfold excVn
-            rw [if_pos ⟨hp, ⟨_, hbar, y, hm, rfl⟩, hvn, hnp, fun bar hb => by
-              rw [hbar] at hb; cases hb; exact hnoMap⟩, hnp]
+            rw [if_pos ⟨hp, ⟨_, hbar, y, hm, rfl⟩, hvn, .inl ⟨hnp, fun bar hb => by
+              rw [hbar] at hb; cases hb; exact hnoMap⟩⟩, hnp]
             rfl
           · rw [hnv]
             rfl
@@ -918,43 +910,41 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           refine ⟨_, .bool bv, excVn_some hvn, ?_⟩
           rw [hl, hbv]
           cases bv <;> simp [LaneRepr]
-        · exfalso
-          rcases noF with noF0 | ⟨flag, flagReg, mgf, resSub, onlyFlag, -⟩
-          · have h0 := hfl0 bar hbar
-            rcases bp.1 with h0' | ⟨e', he', hes', heq_r⟩
-            · rw [h0'] at hm; cases hm
-            · have hfl_mem : fl ∈ e'.2.val := by
-                have hr_eq : bar.results.val = res.val := rfl
-                rw [hr_eq] at h0
-                have hfl_res : fl ∈ res.val := List.mem_of_getElem? h0
-                rcases l1.2.2.2 fl hfl_res with hin' | hnew'
-                · rwa [heq_r] at hin'
-                · obtain ⟨lo, hi1⟩ := hnew' fa1.2.2.1
-                  have hlt_ar : fl.val < (wArena ar).length := (List.getElem?_eq_some_iff.mp hkf_ar).1
-                  simp only [wArena, List.length_map] at hlt_ar
-                  have := pre1.length_le; omega
-              rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?] at hkf_ar
-              cases hnd : ar.nodes.val[fl.val]? with
-              | none => rw [hnd] at hkf_ar; cases hkf_ar
-              | some nd =>
-                rw [hnd] at hkf_ar
-                cases nd with
-                | Fresh j => exact noF0 e' he' hes' fl hfl_mem j hnd
-                | _ => simp [decodeLeaf, ofExtracted] at hkf_ar
-          · have efl : fl = flag := by
-              have h0 := hfl0 bar hbar
-              rcases resSub bar hbar fl (List.mem_of_getElem? h0) with ⟨kv, hkv⟩ | heq
-              · have hkvW := BeamcProofs.CertCheck.SegStep.wArena_plain hkv (by simp [decodeLeaf])
-                rw [hkf_ar] at hkvW; cases hkvW
-              · exact heq
-            subst efl
-            have hz : R'.reg flagReg.val = 0#64 := by
-              have := hflZero; rw [hRR] at this; exact this
-            have ey := hokB fl flagReg mgf resSub onlyFlag hz
-            subst ey
-            obtain ⟨kf', hkf'⟩ := mgf.1
-            have hB := prefix_getElem? (wArena_prefix (pre1.trans gB.1)) hkf'
-            rw [hkB] at hB; cases hB
+        · -- branch-only `MapGetElements` miss: `excVn` maps an unvalued `dst` to its raw word (`.I64`);
+          -- if `pwOf` happened to decode a valid term/bool word, `retVal` gives `LaneRepr` directly.
+          obtain ⟨hop11, himm11, -⟩ := hbar11 _ hbar
+          rcases hvn_eq : (pwOf X RR H ci pi ar0 w0).val n with _ | ⟨t, x⟩
+          · rw [hvn_eq] at hvn
+            rcases vo.2.1 y.val hp with ⟨j, hj⟩ | ⟨n', w, hv', hw, hnp⟩
+            · exfalso
+              have hjB := BeamcProofs.CertCheck.SegStep.wArena_plain
+                (prefix_getElem? (preY.trans (pre1.trans gB.1)) hj) (by simp [decodeLeaf])
+              rw [hkB] at hjB; cases hjB
+            have hw' := BeamcProofs.CertCheck.RetWord.pwRet_place (R := RR) (H := H) hpc hsg ht hi hte fa2 uq2 ba pf pf2
+              p y.val n' w hrx hp (hv'.mono preY) hw
+            refine ⟨.I64, .i64 (Int64.ofInt w.toInt), ?_, ?_⟩
+            · unfold excVn
+              rw [if_pos ⟨hp, ⟨_, hbar, y, hm, rfl⟩, hvn, .inr ⟨_, hbar, hop11, himm11, by simp [hnp]⟩⟩, hnp]
+              rfl
+            · rw [← hw', hRR]; rfl
+          · rw [hvn_eq] at hvn
+            have hrv : BeamcProofs.CertCheck.RetWord.retVal X.f (H (i + 1)) (wordAt X (RR ar0 w0 (i + 1)) p) n =
+                some (t, x) := by
+              have := hvn_eq
+              unfold Rets.val at this
+              rw [BeamcProofs.CertCheck.RetWord.pwOf_at bat hrx] at this
+              exact this
+            unfold BeamcProofs.CertCheck.RetWord.retVal at hrv
+            split at hrv
+            · rename_i hex
+              obtain ⟨v', t', ht', hr'⟩ := Classical.choose_spec hex
+              simp only [Option.some.injEq, Prod.mk.injEq] at hrv
+              have hl := (BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hr').1
+              rw [hH, hRR] at hr'
+              refine ⟨t, x, excVn_some hvn, ?_⟩
+              rw [← hrv.1, ← hrv.2]
+              exact hr'
+            · cases hrv
       · obtain ⟨lo, hi1⟩ := hnew fa1.2.2.1
         obtain ⟨n, hn⟩ := l1.2.2.1 fa1.2.2.1 _ _ lo (List.getElem?_eq_getElem hi1)
         have h1 : ar1.nodes.val[y.val]? = some (.Fresh n) := by rw [List.getElem?_eq_getElem hi1, hn]
@@ -1035,7 +1025,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
     obtain ⟨-, -, -, -, E0, ρ0, φ0, -, -, -, -, -, -, -, -, -, -, pn, -⟩ := pn
     have M' : BarMach X σt σt' R R' eC' (CutEnvV X eC pin ma Zn npin y psT) (alloc.vec.Vec.deref ro) stp' ar st st2
         Zn Zn' := by rw [es]; exact M
-    exact BeamcProofs.CertCheck.GcMachBarrier.gcMach_of_barrier (csrW := eC') (resOk := resOk) run out s8
+    exact BeamcProofs.CertCheck.GcMachBarrier.gcMach_of_barrier (csrW := eC') run out s8
       (BeamcProofs.CertCheck.HomesSp.homesStable_of_inv homB faB.2.2.1) slotTree lk
       (BeamcProofs.CertCheck.BarTermRoots.termRoots_of_lane laneA)
       (fun E ρ φ _ _ evn j w hw hu htn => by
@@ -1137,11 +1127,10 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             exact BeamcProofs.CertCheck.RetWord.pwRet_place hpc hsg ht hi hte fa2 uq2 ba pf pf2 p x n w (up2 hrx) hpx
               (hvx.mono preY) hw) p y hm hr k hkB)
       (BeamcProofs.CertCheck.BarrierSorted.termsHeld_of R bp.2.2.2.1 c1 resNodes bp.2.2.1 gB.1)
-      (barSite_of (resOk := resOk) hte hcol bp run out hsv pre2 preB faA faB fa2.2.2.1 s8 slotTree unbE valsVal
+      (barSite_of hte hcol bp run out hsv pre2 preB faA faB fa2.2.2.1 s8 slotTree unbE valsVal
         (fun t htm => (resHeld t (md htm)).imp fun _ h => h.mono (wArena_prefix gB.1)) hep preY al0 off memOpen sees known laneA (fun t htm h => (resV t htm h).1)
         (fun t htm => dm (bp.2.2.1 t (mt htm)))
-        (fun t htm => (termsRes t (mt htm)).elim (fun h => .inr (tnew t (mt htm) h)) .inl) nfE retP tab held M' _ _
-        (by sorry) (by sorry))
+        (fun t htm => (termsRes t (mt htm)).elim (fun h => .inr (tnew t (mt htm) h)) .inl) nfE retP tab held M' _ _)
   · -- the pending results
     intro stp' ws cc arA stA stN v st3 run op1 imm1 args1 roots1 sv hk1 hsv hgb arB stB out x hx
     obtain ⟨stepB, gBA, gA2, -, -, -, -, -, base⟩ := barrier_base run out
@@ -1205,12 +1194,7 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
       (∃ b : Bool, wordAt X (RR ar0 w0 (i + 1)) p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
           ar.nodes.val[r.val]? = some (.Val u) → Has (wArena ar2) st2 p r.val →
-            X.f.val_types.val[u.val]? = some .Bool) ∨
-      (∃ (flag flagReg : U32),
-        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val[0]? = some flag) ∧
-        (∀ q, Has (wArena ar2) st2 q flag.val → q = .reg flagReg.val) ∧
-        wordAt X (RR ar0 w0 (i + 1)) (.reg flagReg.val) = 0 ∧
-        p ≠ .reg flagReg.val))
+            X.f.val_types.val[u.val]? = some .Bool))
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) →
@@ -1274,7 +1258,10 @@ theorem barTgt_places_mapGet (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat �
           ar.nodes.val[r.val]? = some (.Val u) → Has (wArena ar2) st2 p r.val →
             X.f.val_types.val[u.val]? = some .Bool) ∨
       (∃ (flag flagReg : U32),
-        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val[0]? = some flag) ∧
+        (∃ kf, (wArena ar)[flag.val]? = some (.Fresh kf)) ∧
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64 ∧
+          bar.results.val[0]? = some flag) ∧
         (∀ q, Has (wArena ar2) st2 q flag.val → q = .reg flagReg.val) ∧
         wordAt X (RR ar0 w0 (i + 1)) (.reg flagReg.val) = 0 ∧
         p ≠ .reg flagReg.val))

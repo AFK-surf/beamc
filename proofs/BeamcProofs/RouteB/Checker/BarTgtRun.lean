@@ -609,7 +609,9 @@ theorem barTgt_at_mapGet (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row s
             (P.X g).f.val_types.val[u.val]? = some .Bool) ∨
       (∃ (flag flagReg : U32),
         (∃ kf, (BeamcProofs.RouteB.Checker.MachInv.wArena ar)[flag.val]? = some (.Fresh kf)) ∧
-        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val[0]? = some flag) ∧
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64 ∧
+          bar.results.val[0]? = some flag) ∧
         (∀ q, BeamcProofs.CertCheck.BarPlace.Has (BeamcProofs.RouteB.Checker.MachInv.wArena ar2) st2 q flag.val →
           q = .reg flagReg.val) ∧
         BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) (.reg flagReg.val) = 0 ∧

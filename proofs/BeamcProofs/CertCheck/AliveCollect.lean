@@ -630,12 +630,8 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
       ∃ k, ar.nodes.val[t.val]? = some (.Fresh k))
     (resHeld : ∀ y ∈ res.val, ∃ p, BarPlace.Has (wArena arB) st2 p y.val)
     (pre : ar.nodes.val <+: ar2.nodes.val) (ai : AliveIn ar ps st.epoch)
-    (old : ∀ u, AliveVal ar ps st.epoch u ∧ prevKeep u → E.live u)
-    {resOk : U32 → Prop} {prevKeep curKeep : Nat → Prop}
-    (hprev : ∀ u, curKeep u → prevKeep u)
-    (hresOk : ∀ u, curKeep u → ∀ y ∈ res.val, y.val = u → resOk y) :
-    ∀ u, AliveVal ar2 ps1 st2.epoch u ∧ curKeep u →
-      BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ u resOk := by
+    (old : ∀ u, AliveVal ar ps st.epoch u → E.live u) :
+    ∀ u, AliveVal ar2 ps1 st2.epoch u → BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ u := by
   obtain ⟨nw, prev, hp, hnw, hal⟩ := barrier_table h hcol bp
   obtain ⟨-, -, hst2, -, wi, ⟨v1, -, est'⟩, wlen, wall, -, -, -, mr⟩ := run
   obtain ⟨vv, T, G, Z, Mv, Pa, hstA, -, ch, -, -, hcar0, g12, hlen, hreg, -⟩ := out
@@ -655,11 +651,11 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
   have regs' : st2.regs = st3.regs := by rw [est']
   have old_at : ∀ {i : Nat} {k : U32}, ar2.nodes.val[i]? = some (.Val k) →
       arB.nodes.val[i]? = some (.Val k) := fun h => old_node g12 noA (old_node fg2 no h)
-  rintro u ⟨⟨⟨alv, ha, x, hx, rfl⟩, hv, -⟩, hck⟩
+  rintro u ⟨⟨alv, ha, x, hx, rfl⟩, hv, -⟩
   rw [BeamcProofs.CertCheck.AliveStep.alive_at_push hal ha] at hx
   rcases boundaryAlive_spec hnw x hx with ⟨hxp, kk, hkk, hh⟩ | hx
   · have hxp' : x ∈ prev.val := by simpa [BeamcProofs.Ssa.deref_val] using hxp
-    have hl : E.live x.val := old _ ⟨aliveVal_of_prev ai pre hp hxp' hkk, hprev _ hck⟩
+    have hl : E.live x.val := old _ (aliveVal_of_prev ai pre hp hxp' hkk)
     have hkB := old_at hkk
     rcases hh with hu | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩
     · refine .inl (unb_gcLive nt hkB ?_ hl)
@@ -678,7 +674,7 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
       · have hj' : j < stp.writes.val.length := by rw [← wlen]; exact hj
         have hm := (wall j hj hj').2.2 hne
         rw [← (UScalar.eq_of_val_eq hy : e.2 = ws.val[j].val)] at hm
-        exact .inr ⟨_, BarPlace.Has.of_reg he, ⟨_, hm, rfl, hresOk _ hck _ (by simpa [BeamcProofs.Ssa.deref_val] using hm) rfl⟩, kk, wVal hkB⟩
+        exact .inr ⟨_, BarPlace.Has.of_reg he, ⟨_, hm, rfl⟩, kk, wVal hkB⟩
       · have h1 := (List.getElem?_eq_some_iff.mp hkB).1
         have h2 := g12.1.length_le
         omega
@@ -688,7 +684,7 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
       · exact .inl (carry_gcLive hc noB s8 slotTree (hcar e he) hkB hl)
       · have hm := (mr.vals e he).2.2
         obtain ⟨p, hp⟩ := resHeld e.2.2 (by simpa [BeamcProofs.Ssa.deref_val] using hm)
-        exact .inr ⟨p, hp, ⟨_, hm, rfl, hresOk _ hck _ (by simpa [BeamcProofs.Ssa.deref_val] using hm) rfl⟩, kk, wVal hkB⟩
+        exact .inr ⟨p, hp, ⟨_, hm, rfl⟩, kk, wVal hkB⟩
   · -- a result: a paired `Val`, held at a place
     have hx' : x ∈ res.val := by simpa [BeamcProofs.Ssa.deref_val] using hx
     obtain ⟨p, hp⟩ := resHeld x hx'
@@ -713,6 +709,6 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
         rw [hf] at hn
         rw [BeamcProofs.CertCheck.SegStep.wArena_plain hn (by simp [decodeLeaf])] at hv
         simp [ofExtracted, isValueNode] at hv
-    exact .inr ⟨p, hp, ⟨_, hx, rfl, hresOk _ hck _ hx' rfl⟩, kk, wVal (old_at hkk)⟩
+    exact .inr ⟨p, hp, ⟨_, hx, rfl⟩, kk, wVal (old_at hkk)⟩
 
 end BeamcProofs.CertCheck.AliveCollect

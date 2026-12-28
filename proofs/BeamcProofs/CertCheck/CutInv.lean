@@ -582,24 +582,12 @@ abbrev CutEnv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
     (BeamcProofs.CertCheck.Walk.AliveVal y.1 psT y.2.1.epoch) y.2.1.epoch.val ma
     fun v => Vw v ∧ BeamcProofs.RouteB.Cut.Word.SpanMem ma psT.gc_epochs.val y.2.1.epoch.val v
 
-/-- A destination node (`results[1..]`) of a branch-only `MapGetElements` barrier whose flag
-node (`results[0]`) is pinned to `0` (miss): `ctx.x_regs` is unconstrained on miss, and
-`prim_branch_decide` routes the path to the failure block where those destinations are dead. -/
-def DeadMapGet (ps : certcheck_mach.path_check.P) (npin : Nat → Option (BitVec 64)) (u : Nat) : Prop :=
-  ∃ bar ∈ ps.bars.val, bar.op = certcheck_mach.path_check.B_PRIM ∧
-    bar.imm.val[0]? = some 11#u64 ∧
-    ∃ flag, bar.results.val[0]? = some flag ∧ npin flag.val = some 0#64 ∧
-    ∃ r ∈ bar.results.val.drop 1, r.val = u
-
 /-- `CutEnv` over the walk's zones `Zn` and node pins `npin`: what it knows of the epoch's view is `ViewFacts`. -/
 abbrev CutEnvV (X : CutCtx World) (entryCsr : Nat → BitVec 64) (pin : EntryPin)
     (ma : Nat → Option BeamcProofs.Sim.Memory) (Zn : BeamcProofs.CertCheck.Region.Zones)
     (npin : Nat → Option (BitVec 64)) (y : BeamcProofs.RouteB.Checker.Walk.WState)
     (psT : certcheck_mach.path_check.P) : WEnv → Prop :=
-  BeamcProofs.CertCheck.Walk.WalkEnvS entryCsr pin.sp pin.ctx X.syms X.prog.literals
-    (fun u => BeamcProofs.CertCheck.Walk.AliveVal y.1 psT y.2.1.epoch u ∧ ¬ DeadMapGet psT npin u)
-    y.2.1.epoch.val ma
-    fun v => ViewFacts X.f Zn npin y.1 y.2.1 v ∧ BeamcProofs.RouteB.Cut.Word.SpanMem ma psT.gc_epochs.val y.2.1.epoch.val v
+  CutEnv X entryCsr pin ma (ViewFacts X.f Zn npin y.1 y.2.1) y psT
 
 /-- **The memory prophecy is right at the walk's slot** (SLOT-MEM-SAME, CMPMEM-PROPHECY): `cm`'s entry at the epoch and
 the number of writes of `st` is the machine's memory. -/

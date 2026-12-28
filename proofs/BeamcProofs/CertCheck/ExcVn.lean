@@ -77,13 +77,18 @@ def BarRes (psT ps' : certcheck_mach.path_check.P) (x : Nat) : Prop :=
 
 open Classical in
 /-- **The value map after a barrier**: a paired result that has no value and is pinned to `THE_NON_VALUE` (its
-call raised) means the raw word; every other node keeps its meaning. -/
+call raised) — or any pinned result of a `MapGetElements` barrier whose source value is absent (its miss branch
+leaves `ctx.x_regs` unconstrained) — means the raw word; every other node keeps its meaning. -/
 noncomputable def excVn (psT ps' : certcheck_mach.path_check.P) (npin : Nat → Option (BitVec 64))
     (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)) (x : Nat) :
     Option (BeamcCore.Opt.ssa.ValType × FullVal) :=
-  if Pend psT x ∧ BarRes psT ps' x ∧ vn x = none ∧ npin x = some BeamcProofs.Sim.MachEv.theNonValue ∧
-      (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-        ¬ (bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64)) then
+  if Pend psT x ∧ BarRes psT ps' x ∧ vn x = none ∧
+      ((npin x = some BeamcProofs.Sim.MachEv.theNonValue ∧
+          ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+            ¬ (bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64)) ∨
+       (∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧
+           bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64 ∧
+           (npin x).isSome)) then
     (npin x).map fun w => (.I64, .i64 (Int64.ofInt w.toInt))
   else vn x
 
@@ -115,11 +120,10 @@ theorem excVn_term {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Optio
 /-- **At a call that returned a value the map does not change.** -/
 theorem excVn_eq {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Option (BitVec 64)}
     {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
-    (h : ∀ x, Pend psT x → BarRes psT ps' x → vn x = none →
-      npin x ≠ some BeamcProofs.Sim.MachEv.theNonValue) : excVn psT ps' npin vn = vn := by
+    (h : ∀ x, Pend psT x → BarRes psT ps' x → vn x = none → False) : excVn psT ps' npin vn = vn := by
   funext x
   unfold excVn
-  rw [if_neg fun c => h x c.1 c.2.1 c.2.2.1 c.2.2.2.1]
+  rw [if_neg fun c => h x c.1 c.2.1 c.2.2.1]
 
 /-- The raw word's lane is its value's. -/
 theorem vnLane_excVn {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Option (BitVec 64)}

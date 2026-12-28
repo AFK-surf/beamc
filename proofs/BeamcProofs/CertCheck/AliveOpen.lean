@@ -143,16 +143,13 @@ theorem cutEnvV_barrier {X : CutCtx World} {entryCsr csrW : Nat → BitVec 64} {
     (vle : view'.Le (BeamcProofs.Sim.MachEv.heapView X.arch X.prog σt'))
     (off : BeamcProofs.Sim.MachEv.OffInMem X.prog σt') (memOpen : ma st2.epoch.val = some σt'.m.mem)
     (sees : view'.Sees X.prog.literals)
-    (known : ViewFacts X.f Zn' npin' ar2 st2 view')
-    {resOk : U32 → Prop}
-    (hprev : ∀ u, ¬ DeadMapGet ps1 npin' u → ¬ DeadMapGet ps npin u)
-    (hresOk : ∀ u, ¬ DeadMapGet ps1 npin' u → ∀ y ∈ res.val, y.val = u → resOk y) :
+    (known : ViewFacts X.f Zn' npin' ar2 st2 view') :
     CutEnvV X csrW pin ma Zn' npin' (ar2, st2, cur2, ev, b) ps1
       { E with view := view', epoch := st2.epoch.val, csr := fun k => some (csrW k),
-               live := fun u => BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ u resOk } :=
+               live := BarLive R roots (alloc.vec.Vec.deref res) arB st2 E ρ } :=
   cutEnvV_opens (y' := (ar2, st2, cur2, ev, b)) hE vle off memOpen sees
     (aliveVal_barrier h hcol bp run out no s8 slotTree hc nt valsVal resHeld pre (hep ▸ ai.mono preY)
-      (fun u hu => hE.2.live u ⟨by rw [← hep] at hu.1; exact hu.1.back ai preY, hu.2⟩) hprev hresOk) known
+      fun u hu => hE.2.live u (by rw [← hep] at hu; exact hu.back ai preY)) known
     ((BeamcProofs.CertCheck.WalkRecord.tgt_event_gcs h).2.2 _ _ _ _ rfl hcol)
 
 end BeamcProofs.CertCheck.AliveOpen
