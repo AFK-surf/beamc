@@ -1988,7 +1988,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               refine .inr (.inr ⟨bv, ?_, nmd, resB⟩)
               simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState]
               rw [show (UScalar.cast .U32 (P.W g).p0.ri.cret).val = P.arch.retReg from by
-                simpa [UScalar.cast_val_eq] using S.ret.cret g]
+                simpa [UScalar.cast_val_eq] using S.prod.cret g]
               exact hret_bv)
           (by rintro off ⟨q, -, h⟩; cases h)
           (fun bar hb q hq u hu => .inr (resB bar hb q hq u hu))
@@ -1996,12 +1996,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap)
         refine ⟨T, fun bar hbar => .inr ?_⟩
         rw [seenB]
-        have gEv := tgt_event_grow (barGrows CutStepGlue.gcGrows) H.event
-        have faR : BeamcProofs.CertCheck.Walk.Facts ar :=
-          BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv H.facts2
-        have ba : BeamcProofs.CertCheck.SubstState.Below (ar, st) := by
-          obtain ⟨-, hba⟩ := H.body
-          exact hba.1
+        obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨pf, al⟩, -⟩ := id H.body
+        have ba := (stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) H.iter H.facts
+          H.noNew coh).1
         have hkey_has : ∃ key, certcheck_mach.path_check.barrier_key (.Prim dsM popM usM flM) = ok (some key) := by
           rw [hfl_n, hpop_eq]
           have hp8 : mach_verify.linear.table.prim_row 8#u32 =
@@ -2010,7 +2007,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
               mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
           have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
-          refine ⟨_, ?_⟩
+          refine ⟨(mach_verify.linear.table.BAR_PRIM, alloc.vec.Vec.from [UScalar.cast .U64 8#u32] (by scalar_tac), usM), ?_⟩
           unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
             certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
           simp [hp8, hlen1, prim_key_loop_nil, certcheck_mach.path_check.barrier_key_loop0,
@@ -2026,25 +2023,30 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain rfl := Option.some.inj hv
         have hd' : d ∈ dsM.val := by
           simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using List.mem_of_getElem? hd
+        have hbar_len : bar.results.val.length = 1 := by
+          obtain ⟨vals, ar1, res, terms, hv, L1, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
+          have heq : bar = { step, op, imm, args, results := res, epoch := st.epoch } := by
+            rw [hbars] at hbar
+            exact Option.some.inj (hbar.symm.trans List.getElem?_concat_length)
+          rw [heq]
+          exact by omega
         have hbar_one : bar.results.val = [q] := by
-          cases hr : bar.results.val with
-          | nil => simp [hr] at hq
-          | cons a rest =>
-            cases rest with
-            | nil => simp [hr] at hq; exact congrArg List.singleton hq
-            | cons b bs =>
-              exfalso
-              have := congrArg List.length (show bar.results.val.length = 1 by
-                obtain ⟨_, _, _, -, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
-                exact by omega)
-              simp [hr] at this
+          obtain ⟨r0, hr0⟩ := List.length_eq_one_iff.mp hbar_len
+          simp [hr0] at hq
+          rw [hr0, hq]
         have hheld := BeamcProofs.CertCheck.RetWord.result_held H.hs H.hpc H.tgt H.iter H.event H.facts2 ba
           (fun stp h => by exact onlyR.noMem) hbar hbar_one
         obtain ⟨qreg, hqreg⟩ := hheld
-        have hword := call_held R0 CutStepGlue.gcGrows H.path.2.2.1 H.tgt H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 ba
-          (pendFree_stop R0 H.iter H.body.1.1 H.body.2.2.2.2.2.1)
+        have hword := BeamcProofs.CertCheck.CallRet.call_held R0 CutStepGlue.gcGrows H.path.2.2.1 H.tgt H.hpc H.hs
+          (F.fwd ci H.hs) H.iter H.event H.facts2 ba
+          (pendFree_stop R0 H.iter coh.1 pf)
           (cret := UScalar.cast .U32 (P.W g).p0.ri.cret) (fun stp h => by exact onlyR)
-          (R' := Reads.ofState (R.T.st k'.1).m) (ret := (R.T.st k'.1).m.regs P.arch.retReg) (by rfl) hbar notMap
+          (R' := Reads.ofState (R.T.st k'.1).m) (ret := (R.T.st k'.1).m.regs P.arch.retReg)
+          (by rw [show (UScalar.cast .U32 (P.W g).p0.ri.cret).val = P.arch.retReg from by
+                simpa [UScalar.cast_val_eq] using S.prod.cret g])
+          hbar
+          (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
+            H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap)
         refine ⟨.Bool, .reg qreg, .bool bv, hdt_bool d hd', hqreg, ?_, fun _ => rfl, fun h => by cases h⟩
         show LaneRepr _ .Bool ((R.T.st k'.1).m.regs qreg) (.bool bv)
         rw [hword q hbar_one qreg hqreg, hret_bv]; cases bv <;> simp [LaneRepr]
