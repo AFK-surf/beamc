@@ -521,7 +521,7 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       obtain ⟨bb, hbb, hbv⟩ := Option.map_eq_some_iff.mp h2.blk
       rw [hbl] at harm hbb
       refine .inr ⟨hpc, hpx, _, t', a, bi1, false, h1.tail hs1, ?_, ha,
-        ⟨bb, arm, fr, sb, d, m, fn, xs, t, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn, by rw [frv]; exact hins⟩,
+        ⟨bb, arm, fr, sb, t, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn, .inl ⟨d, m, fn, xs, by rw [frv]; exact hins⟩⟩,
         rfl, rfl⟩
       unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
       simp

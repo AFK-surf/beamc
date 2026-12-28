@@ -2037,6 +2037,8 @@ def TakenPrim (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     BeamcCore.CertCheck.certcheck_mach.path_check.barrier_key ins = ok (some key) ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar2 f px ps key w = ok (some r, ar3, ps1, w1) ∧
     ar3.overflow = false ∧
+    (∃ s5, r.val.drop 1 = s5.val ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.results_named ar3 s3.defs.deref s5 true = ok true) ∧
     (∃ flag, r.val[0]? = some flag ∧
       BeamcCore.CertCheck.certcheck_mach.path_check.prim_branch_decide ar3 ps1 px flag true w1 =
         ok (BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED, ar', ps2, w')) ∧
@@ -2046,7 +2048,7 @@ theorem takenPrim_next {f : ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt
     {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64} {ins : ssa.SsaInstr}
     {s3 : ssa_sym.ssa.InstrSym} {ar2 ar' : ssa_sym.sym.Arena} {t : U32}
     (h : TakenPrim f px ps w ins s3 ar2 ar' ps' w' t) : ps'.next_pair.val = ps.next_pair.val + 1 := by
-  obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, -, hp, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := h
+  obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := h
   have h1 := pair_barrier_next hp
   have h2 := congrArg (·.val) (prim_branch_decide_pair hpd)
   simp only at h2 ⊢
@@ -3413,7 +3415,8 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           subst he
           rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inl hk), hx', key, r, ar3, ps2, work2, ps3,
-            ho, hp, hov3, ⟨i3, h0, hpd⟩, hcl'⟩), rfl⟩
+            ho, hp, hov3, ⟨s5, by rw [BeamcProofs.Ssa.slice_range_from_val hs5]; rfl, by rw [← es.1]; exact hb5⟩,
+            ⟨i3, h0, hpd⟩, hcl'⟩), rfl⟩
         · replace h7b := iteP_f hex h7b
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hval in h7b
           bindv h7b as ps4 with hloop
@@ -3523,7 +3526,8 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           subst he
           rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inr hk), hx', key, r, ar3, ps2, work2, ps3,
-            ho, hp, hov3, ⟨i3, h0, hpd⟩, hcl'⟩), rfl⟩
+            ho, hp, hov3, ⟨s5, by rw [BeamcProofs.Ssa.slice_range_from_val hs5]; rfl, by rw [← es.1]; exact hb5⟩,
+            ⟨i3, h0, hpd⟩, hcl'⟩), rfl⟩
         · replace h7b := iteP_f hex h7b
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hval in h7b
           bindv h7b as ps4 with hloop

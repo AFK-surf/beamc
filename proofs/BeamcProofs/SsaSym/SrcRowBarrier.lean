@@ -638,6 +638,66 @@ private theorem src_row_loop62_bar {v : alloc.vec.Vec (ssa.ValId × U32)} {res :
       cases Result.ok_injective hs
       rfl) _ _ h
 
+private theorem row_loop60_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {defs : alloc.vec.Vec (ssa.ValId × U32)} {r : alloc.vec.Vec U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop60 ps defs r 0#usize = ok ps') :
+    Binds ps ps' (defs.val.map (·.1)) (r.val.drop 1) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop60 at h
+  refine binds_of_loop _ (fun st rr hs => ?_) h
+  rcases st with ⟨p1, d1⟩
+  change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop60.body defs r p1 d1 = ok rr at hs
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop60.body at hs
+  by_cases hlt : d1 < alloc.vec.Vec.len defs
+  · replace hs := iteP_t hlt hs
+    bindv hs as i1 with hi1
+    bindv hs as a with ha
+    bindv hs as ⟨vi, c⟩ with hbb
+    bindv hs as i2 with hi2
+    bindv hs as ⟨z, back⟩ with hm
+    dsimp only at hs
+    cases Result.ok_injective hs
+    have hs1 := UScalar.add_equiv d1 1#usize
+    rw [hi1] at hs1; simp at hs1
+    obtain ⟨hr, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ ha
+    obtain ⟨hd, hvi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbb
+    refine ⟨by simpa using hd, by rw [List.length_drop]; omega, hs1.2.1, ?_, rfl⟩
+    simp only [List.getElem_map, List.getElem_drop]
+    rw [← hvi, show 1 + d1.val = i1.val by omega]
+    exact envOf_index_mut _ hi2 hm
+  · replace hs := iteP_f hlt hs
+    cases Result.ok_injective hs
+    exact ⟨rfl, by simp only [List.length_map]; have h' : ¬ (d1.val < defs.val.length) := hlt; omega⟩
+
+private theorem row_loop62_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {defs : alloc.vec.Vec (ssa.ValId × U32)} {r : alloc.vec.Vec U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop62 ps defs r 0#usize = ok ps') :
+    Binds ps ps' (defs.val.map (·.1)) (r.val.drop 1) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop62 at h
+  refine binds_of_loop _ (fun st rr hs => ?_) h
+  rcases st with ⟨p1, d1⟩
+  change BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop62.body defs r p1 d1 = ok rr at hs
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_row_loop62.body at hs
+  by_cases hlt : d1 < alloc.vec.Vec.len defs
+  · replace hs := iteP_t hlt hs
+    bindv hs as i1 with hi1
+    bindv hs as a with ha
+    bindv hs as ⟨vi, c⟩ with hbb
+    bindv hs as i2 with hi2
+    bindv hs as ⟨z, back⟩ with hm
+    dsimp only at hs
+    cases Result.ok_injective hs
+    have hs1 := UScalar.add_equiv d1 1#usize
+    rw [hi1] at hs1; simp at hs1
+    obtain ⟨hr, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ ha
+    obtain ⟨hd, hvi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbb
+    refine ⟨by simpa using hd, by rw [List.length_drop]; omega, hs1.2.1, ?_, rfl⟩
+    simp only [List.getElem_map, List.getElem_drop]
+    rw [← hvi, show 1 + d1.val = i1.val by omega]
+    exact envOf_index_mut _ hi2 hm
+  · replace hs := iteP_f hlt hs
+    cases Result.ok_injective hs
+    exact ⟨rfl, by simp only [List.length_map]; have h' : ¬ (d1.val < defs.val.length) := hlt; omega⟩
+
 /-- **What a `Next` row for `MapGetElements` (with a failure edge) that consumed a pair did.** -/
 def PrimBarNext (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64) (ins : ssa.SsaInstr)
@@ -651,6 +711,10 @@ def PrimBarNext (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     r.val[0]? = some flag ∧
     BeamcCore.CertCheck.certcheck_mach.path_check.prim_branch_decide ar3 ps1 px flag false w1 =
       ok (BeamcCore.CertCheck.opt_verify.VALID, ar4, ps2, w') ∧
+    (∃ nd, ps2 = { ps1 with next_dec := nd }) ∧
+    Binds ps2 ps' (s3.defs.val.map (·.1)) (r.val.drop 1) ∧
+    (∀ (j : Nat) d x, (s3.defs.val.map (·.1))[j]? = some d → r.val[j + 1]? = some x →
+      ar3.nodes.val[x.val]? = some (.Val d)) ∧
     ps'.next_pair.val = ps1.next_pair.val ∧ ps'.next_bar.val = ps1.next_bar.val ∧ ar' = ar4
 
 /-- **`src_row` when it consumes a barrier pair**, decomposed. -/
@@ -811,7 +875,16 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           rw [← es.1]; omega
         obtain ⟨nd, hnd⟩ := prim_branch_decide_shape hpd
         have hlp := src_row_loop60_pair hl
-        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inl hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_, ?_⟩
+        have hdst : ∀ (j : Nat) d x, (s3.defs.val.map (·.1))[j]? = some d → r.val[j + 1]? = some x →
+            ar3.nodes.val[x.val]? = some (.Val d) := by
+          intro j d x hd hx
+          have hsub : s5.val[j]? = some x := by
+            have := BeamcProofs.Ssa.slice_range_from_val hs5
+            rw [this, List.getElem?_drop, show 1 + j = j + 1 by omega]
+            exact hx
+          exact results_are_dsts_at hb5 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd) hsub
+        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inl hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd,
+          ⟨nd, hnd⟩, by rw [← es.1]; exact row_loop60_binds hl, by rw [← es.1]; exact hdst, ?_, ?_, ?_⟩
         · rw [hlp, hnd]
         · rw [src_row_loop60_bar hl, hnd]
         · rfl
@@ -897,7 +970,16 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           rw [← es.1]; omega
         obtain ⟨nd, hnd⟩ := prim_branch_decide_shape hpd
         have hlp := src_row_loop62_pair hl
-        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inr hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd, ?_, ?_, ?_⟩
+        have hdst : ∀ (j : Nat) d x, (s3.defs.val.map (·.1))[j]? = some d → r.val[j + 1]? = some x →
+            ar3.nodes.val[x.val]? = some (.Val d) := by
+          intro j d x hd hx
+          have hsub : s5.val[j]? = some x := by
+            have := BeamcProofs.Ssa.slice_range_from_val hs5
+            rw [this, List.getElem?_drop, show 1 + j = j + 1 by omega]
+            exact hx
+          exact results_are_dsts_at hb5 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd) hsub
+        refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inr hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd,
+          ⟨nd, hnd⟩, by rw [← es.1]; exact row_loop62_binds hl, by rw [← es.1]; exact hdst, ?_, ?_, ?_⟩
         · rw [hlp, hnd]
         · rw [src_row_loop62_bar hl, hnd]
         · rfl

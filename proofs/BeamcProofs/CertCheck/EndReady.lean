@@ -593,12 +593,30 @@ theorem pair_barrier_bars {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps ps1 : c
     omega
   exact absurd (BeamcProofs.SsaSym.Ext.iteP_t c2 h) bad
 
-/-- **The row that raised**: a step out of a block whose failure row is a `CallBif` consumes a pair. -/
+theorem mapGet_sym_kind {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : BeamcCore.Opt.ssa.BlockId} {args : Slice Std.U32}
+    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
+    (h : certcheck_mach.path_check.instr_sym ar f (.Prim ds .MapGetElements pa (some t)) args = ok (s3, ar2)) :
+    s3.kind = .Effect ∨ s3.kind = .Unsupported := by
+  unfold certcheck_mach.path_check.instr_sym at h
+  simp only [Std.bind_ok, ite_true] at h
+  split at h
+  · split at h
+    · obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact .inl rfl
+    · simp only [ssa_sym.ssa.instr_sym_ext, Std.bind_ok, ssa_sym.ssa.other, Result.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, -⟩ := h; exact .inr rfl
+  · simp only [ssa_sym.ssa.instr_sym_ext, Std.bind_ok, ssa_sym.ssa.other, Result.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, -⟩ := h; exact .inr rfl
+
+/-- **The row that raised**: a step out of a block whose failure row is a `CallBif` or branch-only `MapGetElements`
+consumes a pair. -/
 theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
     (hs : ContStep (blkBody f px b fr n) u y) (hl : y.2.2.2.2 ≠ none) (nb : ∀ e, y.2.2.2.2 ≠ some (.Bad e))
-    {sb : BeamcCore.Opt.ssa.SsaBlock} (hsb : f.blocks.val[b.val]? = some sb) {d : BeamcCore.Opt.ssa.ValId}
-    {m fn : Std.U32} {xs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : BeamcCore.Opt.ssa.BlockId}
-    (hi : sb.instrs.val[fr.val]? = some (.CallBif d m fn xs (some t))) :
+    {sb : BeamcCore.Opt.ssa.SsaBlock} (hsb : f.blocks.val[b.val]? = some sb) {t : BeamcCore.Opt.ssa.BlockId}
+    (hi : (∃ d m fn xs, sb.instrs.val[fr.val]? = some (.CallBif d m fn xs (some t))) ∨
+      (∃ ds pa, sb.instrs.val[fr.val]? = some (.Prim ds .MapGetElements pa (some t)))) :
     y.2.1.next_pair.val = u.2.1.next_pair.val + 1 ∧ u.2.1.bars.val ≠ [] := by
   obtain ⟨ar, ps, w, k, left⟩ := u
   obtain ⟨-, -, takes, r, ar1, ps1, w1, left1, st1, k1, htk, hrow, hleft, -, -, rfl⟩ := blk_cont hs
@@ -618,10 +636,13 @@ theorem raise_row {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {u y : BState}
         BeamcProofs.SsaSym.Ext.src_row_taken hrow
       obtain rfl : sb = blk := Option.some.inj (hsb.symm.trans hb)
       rw [(htk.mp rfl).2] at hi
-      obtain rfl := Option.some.inj (hins.symm.trans hi)
       rcases tk with ⟨hk, -⟩ | tk | tk
-      · rw [callBif_sym_kind hq] at hk
-        rcases hk with hk | ⟨hk, -⟩ <;> cases hk
+      · rcases hi with ⟨d, m, fn, xs, hi⟩ | ⟨ds, pa, hi⟩
+        · obtain rfl := Option.some.inj (hins.symm.trans hi)
+          rw [callBif_sym_kind hq] at hk
+          rcases hk with hk | ⟨hk, -⟩ <;> cases hk
+        · obtain rfl := Option.some.inj (hins.symm.trans hi)
+          rcases mapGet_sym_kind hq with he | he <;> (rw [he] at hk; rcases hk with hk | ⟨hk, -⟩ <;> cases hk)
       · refine ⟨BeamcProofs.SsaSym.Ext.takenExc_next tk, ?_⟩
         obtain ⟨-, -, -, key, r, ar3, ps2, w2, ps3, -, hp, -⟩ := tk
         exact pair_barrier_bars hp
@@ -698,8 +719,8 @@ theorem raise_pair_lt {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBo
         (by simp only [hbi1v]; rw [List.getElem?_eq_getElem h1, h2]; rfl) (.inl rfl)
       simp only at h3
       exact ⟨by omega, h3.2⟩
-    · -- the last block: its failure row is the `CallBif`
-      obtain ⟨b0, arm0, fr0, sb0, d, m, fn, xs, t0, hb0, harm0, hsb0, hfr0, hfn, hi⟩ := hr
+    · -- the last block: its failure row is the `CallBif` or branch-only `MapGetElements`
+      obtain ⟨b0, arm0, fr0, sb0, t0, hb0, harm0, hsb0, hfr0, hfn, hi⟩ := hr
       have hbl : pc.f_blocks.val.length - 1 = bi.val := by omega
       rw [hbl] at hb0 harm0
       obtain rfl : arm = arm0 := Option.some.inj (harm.symm.trans harm0)
@@ -709,7 +730,8 @@ theorem raise_pair_lt {x xe : WSt} (ch : Relation.ReflTransGen (ContStep (walkBo
       rw [hbv] at hsb0
       obtain rfl : sb = sb0 := Option.some.inj (hsb.symm.trans hsb0)
       obtain rfl : fr = fr0 := Result.ok_injective (hfr.symm.trans hfr0)
-      have hfl : fr.val < sb.instrs.val.length := (List.getElem?_eq_some_iff.mp hi).1
+      have hfl : fr.val < sb.instrs.val.length := by
+        rcases hi with ⟨_, _, _, _, hi⟩ | ⟨_, _, hi⟩ <;> exact (List.getElem?_eq_some_iff.mp hi).1
       have hl : left ≠ none := by
         intro hl
         have h4 : k1.val ≤ fr.val := rows_before_raise chR hfn (Nat.zero_le _) hl

@@ -474,7 +474,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
   obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, -, s3, arb, hsym, novb, hbn⟩ :=
     BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
   rcases hbn with ⟨hkind, key, psp, arp, rr, w1p, psq, arc, hkey, hpb, novp, hlen, hexc, hbind⟩ |
-    ⟨⟨ds, pa, e, eins⟩, -, key, psp, arp, rr, w1p, psq, arc, _, hkey, hpb, -⟩
+    ⟨⟨ds, pa, e, eins⟩, -, key, psp, arp, rr, w1p, psq, arc, _, hkey, hpb, -, -, -, -, -, -, -, -, -⟩
   swap
   · exfalso
     rw [h2.hbu, h2.hsb] at hb; cases hb
