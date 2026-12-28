@@ -194,7 +194,7 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   rw [hu, Std.bind_ok] at h
   dsimp only at h
   obtain ⟨⟨args1, ar1⟩, hsy1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  rw [hsy] at hsy1; cases hsy1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hsy.symm.trans hsy1))
   by_cases hov1 : ara.overflow
   · simp [hov1] at h
   simp only [hov1, Bool.false_eq_true, ↓reduceIte] at h
@@ -207,7 +207,7 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   · simp [hb2t] at h
   simp only [hb2t, Bool.false_eq_true, ↓reduceIte] at h
   obtain ⟨⟨s3', arb'⟩, hsym1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-  rw [hsym] at hsym1; cases hsym1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hsym.symm.trans hsym1))
   by_cases hov2 : arb.overflow
   · simp [hov2] at h
   simp only [hov2, Bool.false_eq_true, ↓reduceIte] at h
@@ -636,12 +636,12 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             have hA1 : (BeamcProofs.SsaSym.Ext.absArena ar1)[r.val]? = some (.val d.val) := by
               simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, node1]; rfl
             have hlt := (List.getElem?_eq_some_iff.mp hA1).1
-            have den : BeamcProofs.SsaSym.Ext.denote (BeamcProofs.SsaSym.Ext.absArena ar1) Es r.val = some v := by
-              rw [BeamcProofs.SsaSym.Ext.denote.eq_def, hA1]; show Es.val d.val = some v; rw [hEs, hy]
+            have den : BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar1) Es r.val = some v := by
+              rw [BeamcProofs.SsaSym.denote.eq_def, hA1]; show Es.val d.val = some v; rw [hEs, hy]
             refine ⟨hlt, by omega, ?_, ?_⟩
             · rw [den]
               exact ⟨fun _ => rfl, fun r' => by rw [hnames.2.2]; exact fun _ _ => by simp⟩
-            · unfold BeamcProofs.SsaSym.Ext.laneOf; rw [hA1]; rfl
+            · unfold BeamcProofs.SsaSym.laneOf; rw [hA1]; rfl
           have pendZ' : BeamcProofs.CertCheck.PendPin.PendVal (pwOf X RR H ci pi ar0 w0) ar1 ps'
               (excVn psT ps' npin vn) Es := by
             intro y hy
@@ -843,9 +843,24 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           refine .inl ⟨t'.val, 0, z'.1, z'.2.1, Es, sync, by rw [hbars, hq, hn]; simp,
             hmd.trans at1.md, by rw [← htt, hpc', Nat.add_zero], by
               rw [hzp]
-              exact BeamcProofs.SsaSym.Ext.envDenote_keep
-                (by rw [hregs']; exact BeamcProofs.SsaSym.Ext.envDenote_prefix at1.env (pz3.trans p3))
-                (by rw [← hzp]) (by rw [← hzp]),
+              exact BeamcProofs.SsaSym.Ext.envDenote_edge at1.env (pz3.trans p3)
+                ⟨sb, h2.hsb, .inr (.inl ⟨_, tM, by rw [← hse, ← hke] at hMk; exact hMk, rfl, by rw [htt],
+                  (List.getElem?_eq_some_iff.mp htb).1⟩)⟩
+                (by rw [← htt]; exact htb) S.uniq
+                (by simp [hpar])
+                (fun w _ => ⟨by
+                  obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP
+                  obtain ⟨⟨he, -, -⟩, -⟩ := hclP'
+                  have henv_p : BeamcProofs.SsaSym.Ext.envOf ps1P = BeamcProofs.SsaSym.Ext.envOf z.2.1 :=
+                    (pair_barrier_shape hpP).2.2.2.1
+                  rw [show ({ psr with step := st1' } : certcheck_mach.path_check.P).env = psr.env from rfl, he, hsh]
+                  exact congrArg (fun e => e[w.val]?) henv_p, by rw [hregs']⟩)
+                (by
+                  obtain ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpdP
+                  obtain ⟨⟨-, hr, -⟩, -⟩ := hclP'
+                  have hread_p := (pair_barrier_shape hpP).2.2.2.1
+                  rw [← hzp, hr, hsh]; exact hread_p)
+                (by simp [hpar]),
             S.envT, S.literals, hnames, ValLinkV.grow n01 vin' link', pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inr (.inl ⟨_, tM, by rw [← hse, ← hke] at hMk; exact hMk, rfl, by rw [htt], (List.getElem?_eq_some_iff.mp htb).1⟩)⟩, hsafe'⟩
           have hdec1 : z'.2.1.decided = z.2.1.decided := by
