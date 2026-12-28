@@ -294,25 +294,75 @@ theorem termSubset_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {res term_res : Sl
     · okc step; exact inv
   · intro t ht; simp at ht
 
-/-- A barrier's term facts (`barrier_terms`): none (the path's row raised there, so the result is not paired), or
-`term_subset`'s. -/
+/-- **`term_subset_paired`'s facts are among the results.** -/
+theorem termSubsetPaired_sub {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.term_subset_paired res term_res = ok out) :
+    ∀ t ∈ out.val, t ∈ res.val := by
+  unfold certcheck_mach.path_check.term_subset_paired certcheck_mach.path_check.term_subset_paired_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
+      certcheck_mach.path_check.term_subset_paired_loop.body res term_res y.1 y.2)
+    (fun y => ∀ t ∈ y.1.val, t ∈ res.val)
+    (fun y => ∀ t ∈ y.val, t ∈ res.val) ?_ ?_ _ _ ?_ h
+  · rintro ⟨o, i⟩ y inv step
+    unfold certcheck_mach.path_check.term_subset_paired_loop.body at step
+    try dsimp only at step inv
+    split at step
+    · obtain ⟨x, hx, step⟩ := (bind_eq_ok _ _ _).mp step
+      have hxm : x ∈ res.val := by
+        obtain ⟨hl, rfl⟩ := BeamcProofs.CertCheck.Samples.sidx_ok hx
+        exact List.getElem_mem hl
+      obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o1, ho1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+      have ho : o1.val = o.val ∨ o1.val = o.val ++ [x] := by
+        split at ho1
+        · exact .inr (BeamcProofs.Ssa.push_ok _ _ _ ho1)
+        · have e := Result.ok_injective ho1; subst e; exact .inl rfl
+      intro t ht
+      rcases ho with ho | ho <;> rw [ho] at ht
+      · exact inv t ht
+      · rcases List.mem_append.mp ht with ht | ht
+        · exact inv t ht
+        · simp only [List.mem_singleton] at ht; subst ht; exact hxm
+    · okc step
+  · rintro ⟨o, i⟩ y inv step
+    unfold certcheck_mach.path_check.term_subset_paired_loop.body at step
+    try dsimp only at step inv
+    split at step
+    · obtain ⟨x, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · okc step; exact inv
+  · intro t ht; simp at ht
+
+/-- A barrier's term facts (`barrier_terms`): none (the path's row raised there, so the result is not paired),
+`term_subset_paired`'s (all results paired), or `term_subset`'s (unpaired). -/
 theorem barrierTerms_cases {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {bar_res : Slice (Std.U32 × alloc.vec.Vec Std.U32)}
     {step : Std.U32} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.barrier_terms ar bar_res step res term_res = ok out) :
-    out.val = [] ∨ certcheck_mach.path_check.term_subset ar res term_res = ok out := by
+    out.val = [] ∨ certcheck_mach.path_check.term_subset_paired res term_res = ok out ∨
+      certcheck_mach.path_check.term_subset ar res term_res = ok out := by
   unfold certcheck_mach.path_check.barrier_terms at h
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · have e := Result.ok_injective h; subst e; exact .inl rfl
-  · exact .inr h
+  · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · exact .inr (.inl h)
+    · exact .inr (.inr h)
 
 /-- **A barrier's term facts are among its results.** -/
 theorem barrierTerms_sub {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {bar_res : Slice (Std.U32 × alloc.vec.Vec Std.U32)}
     {step : Std.U32} {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
     (h : certcheck_mach.path_check.barrier_terms ar bar_res step res term_res = ok out) :
     ∀ t ∈ out.val, t ∈ res.val := by
-  rcases barrierTerms_cases h with h | h
+  rcases barrierTerms_cases h with h | h | h
   · intro t ht; rw [h] at ht; cases ht
+  · exact termSubsetPaired_sub h
   · exact termSubset_sub h
 
 /-- **`tgt_event_loop0`**: the paired values of the barrier at `step` are the last `bar_res` entry

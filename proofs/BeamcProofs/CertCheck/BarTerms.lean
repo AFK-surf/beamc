@@ -66,6 +66,52 @@ theorem contains_u32_true {xs : Slice Std.U32} {x : Std.U32}
     · simp only [Result.ok.injEq, ControlFlow.done.injEq] at step
       subst step; exact inv
 
+/-- **`term_subset_paired`**: every term fact is one of the path's `Term`-typed paired results. -/
+theorem termSubsetPaired_shape {res term_res : Slice Std.U32} {out : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.term_subset_paired res term_res = ok out) :
+    ∀ t ∈ out.val, t ∈ term_res.val := by
+  unfold certcheck_mach.path_check.term_subset_paired certcheck_mach.path_check.term_subset_paired_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (y : alloc.vec.Vec Std.U32 × Std.Usize) =>
+      certcheck_mach.path_check.term_subset_paired_loop.body res term_res y.1 y.2)
+    (fun y => ∀ t ∈ y.1.val, t ∈ term_res.val)
+    (fun y => ∀ t ∈ y.val, t ∈ term_res.val) ?_ ?_ _ _ ?_ h
+  · rintro ⟨o, i⟩ y inv step
+    unfold certcheck_mach.path_check.term_subset_paired_loop.body at step
+    try dsimp only at step inv
+    split at step
+    · obtain ⟨x, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨b, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o1, ho1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      subst step
+      have ho : o1.val = o.val ∨ (o1.val = o.val ++ [x] ∧ x ∈ term_res.val) := by
+        split at ho1
+        · rename_i hbt
+          subst hbt
+          exact .inr ⟨BeamcProofs.Ssa.push_ok _ _ _ ho1, contains_u32_true hb⟩
+        · have e := Result.ok_injective ho1; subst e; exact .inl rfl
+      intro t ht
+      rcases ho with ho | ⟨ho, hx⟩ <;> (try dsimp only at ht) <;> rw [ho] at ht
+      · exact inv t ht
+      · rcases List.mem_append.mp ht with ht | ht
+        · exact inv t ht
+        · simp only [List.mem_singleton] at ht; subst ht; exact hx
+    · simp at step
+  · rintro ⟨o, i⟩ y inv step
+    unfold certcheck_mach.path_check.term_subset_paired_loop.body at step
+    try dsimp only at step inv
+    split at step
+    · obtain ⟨x, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨b, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨o1, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step
+      subst step; exact inv
+  · intro t ht; simp at ht
+
 /-- **`term_subset`**: a term fact is no value node, or one of the path's `Term`-typed paired results. -/
 theorem termSubset_shape {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {res term_res : Slice Std.U32}
     {out : alloc.vec.Vec Std.U32}
@@ -427,8 +473,11 @@ theorem barTerms_at {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar1 ar2 : BeamcCore.
   obtain ⟨-, l1, tsub, -, i, ss, nres, t0, -, -, -, h0, -, -, hts⟩ := bp
   intro t ht
   refine ⟨tsub t ht, ?_⟩
-  rcases BeamcProofs.CertCheck.TgtBarrier.barrierTerms_cases hts with hts | hts
+  rcases BeamcProofs.CertCheck.TgtBarrier.barrierTerms_cases hts with hts | hts | hts
   · rw [BeamcProofs.Ssa.deref_val, hts] at ht; cases ht
+  · have hm := termSubsetPaired_shape hts t (by simpa [BeamcProofs.Ssa.deref_val] using ht)
+    rw [loop0_termRes h0] at hm
+    exact .inr ((tr t (by simpa [BeamcProofs.Ssa.deref_val] using hm)).mono l1.1)
   rcases termSubset_shape hts t (by simpa [BeamcProofs.Ssa.deref_val] using ht) with hn | hm
   · rcases resNodes t (tsub t ht) with h | ⟨k, hk⟩
     · exact .inl h

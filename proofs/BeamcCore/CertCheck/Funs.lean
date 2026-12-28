@@ -65573,6 +65573,50 @@ def certcheck_mach.path_check.paired_without_value
   certcheck_mach.path_check.paired_without_value_loop bar_res step n false
     0#usize
 
+/-- [beamc_core::certcheck_mach::path_check::paired_with_value]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.paired_with_value_loop.body
+  (bar_res : Slice (Std.U32 × (alloc.vec.Vec Std.U32))) (step : Std.U32)
+  (n : Std.Usize) (out : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len bar_res
+  if j < i
+  then
+    let (i1, v) ← Slice.index_usize bar_res j
+    let out1 ←
+      if i1 = step
+      then let i2 := alloc.vec.Vec.len v
+           ok (i2 = n)
+      else ok out
+    let j1 ← j + 1#usize
+    ok (cont (out1, j1))
+  else ok (done out)
+
+/-- [beamc_core::certcheck_mach::path_check::paired_with_value]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.paired_with_value_loop
+  (bar_res : Slice (Std.U32 × (alloc.vec.Vec Std.U32))) (step : Std.U32)
+  (n : Std.Usize) (out : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (out1, j1) => certcheck_mach.path_check.paired_with_value_loop.body
+      bar_res step n out1 j1)
+    (out, j)
+
+/-- [beamc_core::certcheck_mach::path_check::paired_with_value]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.paired_with_value
+  (bar_res : Slice (Std.U32 × (alloc.vec.Vec Std.U32))) (step : Std.U32)
+  (n : Std.Usize) :
+  Result Bool
+  := do
+  certcheck_mach.path_check.paired_with_value_loop bar_res step n false 0#usize
+
 /-- [beamc_core::certcheck_mach::path_check::contains_u32]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -65609,6 +65653,50 @@ def certcheck_mach.path_check.contains_u32_loop
 def certcheck_mach.path_check.contains_u32
   (xs : Slice Std.U32) (x : Std.U32) : Result Bool := do
   certcheck_mach.path_check.contains_u32_loop xs x false 0#usize
+
+/-- [beamc_core::certcheck_mach::path_check::term_subset_paired]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.term_subset_paired_loop.body
+  (res : Slice Std.U32) (term_res : Slice Std.U32)
+  (out : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := Slice.len res
+  if i < i1
+  then
+    let i2 ← Slice.index_usize res i
+    let b ← certcheck_mach.path_check.contains_u32 term_res i2
+    let out1 ← if b
+                 then alloc.vec.Vec.push out i2
+                 else ok out
+    let i3 ← i + 1#usize
+    ok (cont (out1, i3))
+  else ok (done out)
+
+/-- [beamc_core::certcheck_mach::path_check::term_subset_paired]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.term_subset_paired_loop
+  (res : Slice Std.U32) (term_res : Slice Std.U32)
+  (out : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (out1, i1) => certcheck_mach.path_check.term_subset_paired_loop.body
+      res term_res out1 i1)
+    (out, i)
+
+/-- [beamc_core::certcheck_mach::path_check::term_subset_paired]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.term_subset_paired
+  (res : Slice Std.U32) (term_res : Slice Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  certcheck_mach.path_check.term_subset_paired_loop res term_res
+    (alloc.vec.Vec.new Std.U32) 0#usize
 
 /-- [beamc_core::certcheck_mach::path_check::term_subset]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -65706,7 +65794,12 @@ def certcheck_mach.path_check.barrier_terms
   let b ← certcheck_mach.path_check.paired_without_value bar_res step i
   if b
   then ok (alloc.vec.Vec.new Std.U32)
-  else certcheck_mach.path_check.term_subset ar res term_res
+  else
+    let i1 := Slice.len res
+    let b1 ← certcheck_mach.path_check.paired_with_value bar_res step i1
+    if b1
+    then certcheck_mach.path_check.term_subset_paired res term_res
+    else certcheck_mach.path_check.term_subset ar res term_res
 
 /-- [beamc_core::certcheck_mach::path_check::tgt_event]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
