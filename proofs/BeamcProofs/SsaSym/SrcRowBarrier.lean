@@ -879,7 +879,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
             ar3.nodes.val[x.val]? = some (.Val d) := by
           intro j d x hd hx
           have hsub : s5.val[j]? = some x := by
-            have := BeamcProofs.Ssa.slice_range_from_val hs5
+            have := slice_range_from_val hs5
             rw [this, List.getElem?_drop, show 1 + j = j + 1 by omega]
             exact hx
           exact results_are_dsts_at hb5 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd) hsub
@@ -974,7 +974,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
             ar3.nodes.val[x.val]? = some (.Val d) := by
           intro j d x hd hx
           have hsub : s5.val[j]? = some x := by
-            have := BeamcProofs.Ssa.slice_range_from_val hs5
+            have := slice_range_from_val hs5
             rw [this, List.getElem?_drop, show 1 + j = j + 1 by omega]
             exact hx
           exact results_are_dsts_at hb5 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd) hsub

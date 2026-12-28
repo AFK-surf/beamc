@@ -2027,6 +2027,19 @@ theorem src_row_loop63_pair {v : alloc.vec.Vec (ssa.ValId × U32)} {res : alloc.
       rfl) (ps, d) ps' h
   exact h2
 
+theorem slice_range_from_val {α : Type} {r : alloc.vec.Vec α} {s : Std.Usize} {s5 : Slice α}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice α) r { start := s } = ok s5) :
+    s5.val = r.val.drop s.val := by
+  simp only [alloc.vec.Vec.index] at h
+  by_cases hle : s.val ≤ r.val.length
+  · have sp := core.slice.index.SliceIndexRangeFromUsizeSlice.index.step_spec { start := s } r.deref
+      (show s.val ≤ r.deref.length by simpa using hle)
+    rw [show core.slice.index.SliceIndexRangeFromUsizeSlice.index { start := s } r.deref = ok s5 from h] at sp
+    simp only [Aeneas.Std.WP.spec_ok] at sp
+    exact sp.1
+  · unfold core.slice.index.SliceIndexRangeFromUsizeSlice.index at h
+    simp [hle] at h
+
 /-- A `MapGetElements` row with a failure edge `t` whose branch check decided it missed (`EXC_RAISED`). -/
 def TakenPrim (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
     (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w : U64) (ins : ssa.SsaInstr)
@@ -3415,7 +3428,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           subst he
           rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inl hk), hx', key, r, ar3, ps2, work2, ps3,
-            ho, hp, hov3, ⟨s5, by rw [BeamcProofs.Ssa.slice_range_from_val hs5]; rfl, by rw [← es.1]; exact hb5⟩,
+            ho, hp, hov3, ⟨s5, (slice_range_from_val hs5).symm, by rw [← es.1]; exact hb5⟩,
             ⟨i3, h0, hpd⟩, hcl'⟩), rfl⟩
         · replace h7b := iteP_f hex h7b
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hval in h7b
@@ -3526,7 +3539,7 @@ theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           subst he
           rw [hex] at hpd
           refine ⟨Or.inr (Or.inr ⟨⟨x0, x2, rfl⟩, es.effect (.inr hk), hx', key, r, ar3, ps2, work2, ps3,
-            ho, hp, hov3, ⟨s5, by rw [BeamcProofs.Ssa.slice_range_from_val hs5]; rfl, by rw [← es.1]; exact hb5⟩,
+            ho, hp, hov3, ⟨s5, (slice_range_from_val hs5).symm, by rw [← es.1]; exact hb5⟩,
             ⟨i3, h0, hpd⟩, hcl'⟩), rfl⟩
         · replace h7b := iteP_f hex h7b
           bad_if (ex != BeamcCore.CertCheck.opt_verify.VALID) as hval in h7b
