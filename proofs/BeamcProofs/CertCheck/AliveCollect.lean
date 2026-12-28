@@ -626,7 +626,8 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     (slotTree : ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val →
       MachTree (wArena arB) ad.val ∧ isFlagsLeaf ((wArena arB)[ad.val]?) = false)
     (hc : Coh Zn R arB stB E ρ φ) (nt : UnbLane arB stB E)
-    (valsVal : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k))
+    (valsVal : ∀ t ∈ vals.val, (∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Fresh k))
     (resHeld : ∀ y ∈ res.val, ∃ p, BarPlace.Has (wArena arB) st2 p y.val)
     (pre : ar.nodes.val <+: ar2.nodes.val) (ai : AliveIn ar ps st.epoch)
     (old : ∀ u, AliveVal ar ps st.epoch u → E.live u) :
@@ -697,8 +698,11 @@ theorem aliveVal_barrier {lits : certcheck_word.Lits} {s : opt_verify.seg.Segmen
     obtain ⟨kk, hkk⟩ : ∃ kk, ar2.nodes.val[x.val]? = some (.Val kk) := by
       obtain ⟨p0, -, fr, mem⟩ := bp.2.1
       rcases mem x hx' with hm | hnew
-      · obtain ⟨kk, hk⟩ := valsVal _ hm
-        exact ⟨kk, prefix_getElem? (p0.trans pR) hk⟩
+      · rcases valsVal _ hm with ⟨kk, hk⟩ | ⟨f, hf⟩
+        · exact ⟨kk, prefix_getElem? (p0.trans pR) hk⟩
+        · have hn := prefix_getElem? (p0.trans pR) hf
+          rw [BeamcProofs.CertCheck.SegStep.wArena_plain hn (by simp [decodeLeaf])] at hv
+          simp [ofExtracted, isValueNode] at hv
       · obtain ⟨lo, hi⟩ := hnew noR
         obtain ⟨f, hf⟩ := fr noR _ _ lo (List.getElem?_eq_getElem hi)
         have hn := prefix_getElem? pR (List.getElem?_eq_getElem hi)

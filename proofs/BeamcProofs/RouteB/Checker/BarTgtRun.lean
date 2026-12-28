@@ -33,7 +33,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
 open BeamcProofs.CertCheck.AddSound (Grows prefix_getElem?)
 open BeamcProofs.CertCheck.BarNcKeepRun (InRoles)
-open BeamcProofs.CertCheck.BarTgtWalk (BarMach barTgt_places)
+open BeamcProofs.CertCheck.BarTgtWalk (BarMach barTgt_places barTgt_places_mapGet MapGetFlag)
 open BeamcProofs.CertCheck.CallMove (CallTgt restart stop_sstep)
 open BeamcProofs.CertCheck.CallVals (funcOp_at call_run call_vals packed_ne)
 open BeamcProofs.CertCheck.CsrSiteMach (SavedOk)
@@ -565,6 +565,157 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
       exact BeamcProofs.CertCheck.CutFrame.heapView_literal M.sep M.osep h) memOpen
     (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR (by rw [pw3, seenV]; exact cxE)
     (by rw [pw3, seenV, eA, eP]; exact retW) memNamed resTy noF mach
+
+/-- `barTgt_at` for a branch-only `MapGetElements { fail: Some(_) }` whose paired `vals[0]` is an old `.Fresh` flag
+node. -/
+theorem barTgt_at_mapGet (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r : RunStat R)
+    (x86 : P.arch = Arch.x86) {g : Nat} (hg : g < P.nfun) (G : MoveStat P g) (B : BifStat P g)
+    (hmf : MfIn P.arch.csrs P.prog g (P.W g).mf) (frame : P.prog.frameSize g = (P.W g).mf.frame_size.val)
+    (epo : EpochOpens R) (pwo : RetsOpen R) {c k0 i : Nat} {k : Nat × Nat} {π : Nat → Nat} {p : CPath}
+    {eC : Nat → BitVec 64} {pin : EntryPin} {σs : State World} {pi ci : Usize} {ar0 : Arena} {w0 : U64}
+    {t : List (Nat × Nat)} {y : WState} {psT ps' : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
+    {ar ar2 : Arena} {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor} {step op : U32}
+    {imm : alloc.vec.Vec U64} {args : alloc.vec.Vec U32} {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms}
+    (H : BarHere P g c k0 π i p eC pin σs (R.T.st k.1) pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm
+      args cl) {n : U32} (sc : SafeCall cl.op n) (named : n ≠ opt_verify.seg.NONE) {a : SymStep}
+    (ha : ((P.X g).segs.val[ci.val]'H.hs).steps.val[y.2.2.1.step.val]? = some a) {op0 : U32} {imm0 : alloc.vec.Vec U64}
+    {xs : alloc.vec.Vec U32} {ro : alloc.vec.Vec opt_verify.seg.Loc}
+    (BS : BarAnswer P g cl a op0 imm0 xs ro) {kr : Nat} (hk : k.1 ≤ kr) (hin : InLen R.T.len kr)
+    (trav : R.ATrav k0 (i + 1) (kr, 0)) {rowC : MachEv.AbiRow} (coll : rowC.collects = true)
+    (pc : TgtPc (P.X g) (P.W g) pin ci (R.T.st kr) (restart ar2 st2 cur2)) {σv : MachEv.State World}
+    (cb : CallContract.CallBack P.arch mabi P.prog rowC (movePc (R.T.st k.1) cl.pos.val) σv)
+    (seenV : Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m = Reads.ofState σv.m)
+    (hvw : MachEv.heapView P.arch P.prog (R.T.st kr) = MachEv.heapView P.arch P.prog σv)
+    (hca : (R.T.st kr).proc.ctxAddr = σv.proc.ctxAddr)
+    {Ret : BeamcProofs.CertCheck.BarPlace.Place → Prop}
+    (onlyR : BeamcProofs.CertCheck.BarRetReg.OnlyPlaces (BeamcProofs.RouteB.Checker.MachInv.wArena ar) Ret a.writes.val)
+    (cxE : ∀ p, Ret p → p.word pin.ctx (Reads.ofState σv.m) =
+      BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p)
+    (retW : ∀ p, Ret p →
+      ((∃ v, LaneRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) .Term
+        (BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p) v) ∧
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+          ar.nodes.val[r.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Term) ∨
+      (BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p = MachEv.theNonValue ∧
+        ResNamed ar psT ps' step ∧
+        ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) ∨
+      (∃ b : Bool, BeamcProofs.CertCheck.RetWord.wordAt (P.X g) (Reads.ofState σv.m) p = (if b then 1 else 0) ∧
+        ResNamed ar psT ps' step ∧
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
+          ar.nodes.val[r.val]? = some (.Val u) → (P.X g).f.val_types.val[u.val]? = some .Bool))
+    (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
+    (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
+      ar.nodes.val[q.val]? = some (.Val u) →
+        (P.X g).f.val_types.val[u.val]? = some .Term ∨ (P.X g).f.val_types.val[u.val]? = some .Bool)
+    (mapGet : ∀ npin, ∃ (flag flagReg : U32),
+        MapGetFlag ar st psT step psT.lits npin flag ∧
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          ∀ y ∈ bar.results.val, (∃ k, ar.nodes.val[y.val]? = some (.Val k)) ∨ y = flag) ∧
+        (∀ p, BeamcProofs.CertCheck.BarPlace.Has (BeamcProofs.RouteB.Checker.MachInv.wArena ar2) st2 p flag.val →
+          p = .reg flagReg.val) ∧
+        (∀ vals ar1 res terms,
+          BeamcProofs.CertCheck.EventBarrier.BarParts ar ((P.X g).segs.val[ci.val]'H.hs) st psT cur step
+            vals ar1 res terms ar2 st2 cur2 →
+          ∀ t ∈ (alloc.vec.Vec.deref terms).val, ∀ k, ar1.nodes.val[t.val]? ≠ some (.Fresh k))) :
+    CallTgt (P.X g) eC (homeCsr P.arch P.prog σv) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
+      (R.T.st k.1) (R.T.st kr) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
+    (∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧
+      HH (i + 1) = MachEv.heapView (P.X g).arch (P.X g).prog (R.T.st kr) ∧
+      RR ar0 w0 (i + 1) = Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr) (restart ar2 st2 cur2)).m) := by
+  have hs := H.hs
+  have F := S.fn g hg
+  have I := F.table.inv ci hs
+  have fc := S.ret.fc
+  obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
+  have hA := H.path.2.1
+  have ct := H.path.2.2.1
+  have hlt := H.run.2.2.2.1
+  have hy := BeamcProofs.RouteB.Checker.Walk.iter_running H.iter
+  obtain ⟨_, _, _, -, -, -, -, ⟨-, alive⟩, -, tpc⟩ := id H.body
+  have hf : (R.T.st k.1).func = g := tpc.1.trans eF
+  have pre := F.grow i pi ci ar0 w0 y psT lits hA H.tgt
+  have gy : Grow (y.1, y.2.1) (ar, st) := iter_grow H.iter (good_of_event H.event)
+  have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) H.event
+  have hT1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
+    obtain ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, w⟩ := H.tgt
+    exact ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5,
+      .event (.iter w H.iter) H.event⟩
+  have uq2 := (facts_at hA ct hlt hT1 rfl).2
+  have sia2 := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
+  have hL := BeamcProofs.CertCheck.RegsIn.LeavesIn.of_prefix gEv.1 (leaves_at hA ct hlt hT1 rfl)
+  obtain ⟨est, -⟩ := barrier_at H.iter
+  obtain ⟨hka, col, ⟨pq, rets, ws0, arc, arc2, qri, hcc, sub⟩, ⟨pr, arc3, arR, hcr, gA⟩, noNone⟩ := BS
+  have hstp : ((P.X g).segs.val[ci.val]).steps.val[step.val]? = some a := by
+    rw [est]
+    exact ha
+  obtain ⟨-, seenA, -⟩ := bar_at H
+  have ri := (I.lp _ _ H.call).2.ri
+  have fr : cl.sp.val ≠ 0 ∨ P.prog.saved P.arch g = [] :=
+    BeamcProofs.CertCheck.OpenTgt.framed_of_roots hcr noNone fun h => fc.noSave0 g (by rw [frame, h]; rfl)
+  have M := r.mem kr hin
+  obtain ⟨top, lo⟩ := stack_between (R := R) (m := k.1) hk hin
+  obtain ⟨RR, HH, pw1, pw2, pw3⟩ := pwo trav hA hT1 rfl
+  have memOpen : P.ma g k0 pi ar0 w0 st2.epoch.val = some (R.T.st kr).m.mem :=
+    epo trav hA H.tgt hT1 hy rfl (by
+      have h1 := BeamcProofs.CertCheck.SlotRun.event_barrier_epoch R0 H.event
+      have h2 : st.epoch = y.2.1.epoch := (stop_sstep R0 H.iter).1.2.2.2.2.1
+      show y.2.1.epoch.val < st2.epoch.val
+      rw [← h2]
+      exact h1)
+  have x86X : (P.X g).arch = Arch.x86 := eA.trans x86
+  obtain ⟨rs, rowR, hroot, s8, own⟩ := call_roots_row (P := P.prog) (g := g) (by rw [← x86]; exact hmf)
+    cl.atOp sc named hcr noNone
+  have up := bar_up x86 F frame H (by rw [← x86]; exact fr)
+  obtain ⟨target, hri, hroles⟩ := B.roles
+  have sin : SIn (InRoles (P.X g).abi) st := by
+    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, _, w⟩ := id H.tgt
+    exact BeamcProofs.CertCheck.RegsIn.regsIn_run _ R0 (w.iter H.iter) (.inr fun _ h => by cases h) (B.writes ci hs) hL
+      (B.start hsr)
+  have fc86 : Callee.FrameCert Arch.x86 P.prog := by
+    rw [← x86]
+    exact fc
+  have mach : ∀ Zn npin, ZonesIn (P.X g).mabi (R.T.st k.1) Zn → ∃ Zn', BarMach (P.X g) (R.T.st k.1) (R.T.st kr)
+      (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st k.1) y).m)
+      (Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr)
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m)
+      (homeCsr P.arch P.prog σv) (CutEnvV (P.X g) eC pin (P.ma g k0 pi ar0 w0) Zn npin y psT)
+      (alloc.vec.Vec.deref ro) a ar st st2 Zn Zn' := by
+    intro Zn npin zi
+    have seenV' : Reads.ofState (seen (P.X g) (P.W g) ci (R.T.st kr)
+        (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m = Reads.ofState σv.m := seenV
+    rw [seenA, seenV']
+    have h := barMach_call (X := P.X g) (eC := eC) (pin := pin) (ma := P.ma g k0 pi ar0 w0) (npin := npin) (y := y)
+      (psT := psT) (Zn := Zn) (σt := R.T.st k.1) (σt' := R.T.st kr) (σv := σv)
+      (row := rowC) (q := cl.pos.val) (d := cl.sp) (arA := arR) (ar := ar) (st := st) (st2 := st2) (stp := a)
+      (ro := ro) (rs := rs) x86X
+      (by rw [eA, eP, F.mabi]; exact cb) coll (by rw [eA, eP]; exact hvw) hca
+      (by rw [eA, F.mabi]; exact M.sep)
+      (by rw [eP, F.mabi]; exact M.osep) top lo zi (bar_sp x86 F H) (by rw [eP, hf, ← x86]; exact F.slots)
+      (by rw [eP, hf]; exact saved_fit fc86 g) (by rw [eP, hf]; exact up) (by rw [eP, hf]; exact rowR) hroot noNone
+      (by rw [eP, hf]; exact own) (gA.1.trans (pre.trans gy.1))
+      (by
+        cases e : arR.overflow with
+        | false => rfl
+        | true => exact (gA.2 e).symm.trans F.room)
+      (fun ws sv hun hw => BeamcProofs.CertCheck.BarCsrSite.savedOk_barrier hun hri (by rw [qri, ri]; exact B.regs)
+        hroles (deref_val _) (fun q x hq => sin.1 q x hq) hcc
+        (fun w h => by
+          obtain ⟨w', h1, h2⟩ := hw w (sub w h)
+          exact ⟨w', by rw [deref_val]; exact h1, h2⟩))
+    rw [eA, eP] at h
+    exact h
+  refine ⟨⟨hca.trans cb.ctxAddr, pc, ?_, ?_⟩, RR, HH, pw1, pw2, pw3⟩
+  · exact movedCross_bar gcG hA ct hlt H.tgt H.hpc hs alive H.iter H.event H.facts2 hstp hka col (G.chk ci hs) F.call.lk
+      F.call.lf F.edge.heap F.edge.ret (by rw [eA]; exact (r.mem k.1 (hin.le hk)).al8) (by rw [eP]; exact M.omem)
+      memOpen mach
+  exact barTgt_places_mapGet gcG hA ct hlt H.tgt H.hpc hs H.body H.iter H.event H.facts2 uq2 sia2 hstp hka col pre (G.chk ci hs)
+    (fun ad w h => s8 ad w (by rwa [deref_val] at h)) (by rw [eP]; exact M.omem)
+    (by
+      rw [eA, eP]
+      intro x w h
+      exact BeamcProofs.CertCheck.CutFrame.heapView_literal M.sep M.osep h) memOpen
+    (congrFun (congrFun pw1 ar0) w0) pw3 pw2 onlyR (by rw [pw3, seenV]; exact cxE)
+    (by rw [pw3, seenV, eA, eP]; exact retW) memNamed resTy mapGet mach
 
 /-- `barTgt_at` at a call that returns in the return register. `hv`: the returned word is a term's, or `THE_NON_VALUE`
 where the path names the results. -/
