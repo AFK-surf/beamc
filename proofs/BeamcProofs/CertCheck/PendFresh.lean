@@ -706,18 +706,24 @@ theorem add_noKid {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena
         ssa_sym.sym.Arena.intern ar n)) = ok (r, ar') := h
   split at h
   · obtain ⟨⟨i, self1, t'⟩, hreb, h⟩ := (bind_eq_ok _ _ _).mp h
-    ok_inj h; obtain ⟨rfl, rfl⟩ := h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
     refine rebuild_noKid hfr nk ?_ hreb
     intro t ht
     split at hfb
     · obtain ⟨⟨ok2, terms2, k2⟩, hf2, hfb⟩ := (bind_eq_ok _ _ _).mp hfb
-      ok_inj hfb; obtain ⟨rfl, rfl, rfl⟩ := hfb
+      have e2 := Result.ok_injective hfb
+      simp only [Prod.mk.injEq] at e2
+      obtain ⟨rfl, rfl, rfl⟩ := e2
       rcases BeamcProofs.CertCheck.AddReach.flatten_reach ar b neg _ _ _ hf2 t ht with m | m
       · rcases fa t m with m' | m'
         · simp [alloc.vec.Vec.new] at m'
         · exact reaches_ne_of_noKid nk ha m'
       · exact reaches_ne_of_noKid nk hb m
-    · ok_inj hfb; obtain ⟨rfl, rfl, rfl⟩ := hfb
+    · have e2 := Result.ok_injective hfb
+      simp only [Prod.mk.injEq] at e2
+      obtain ⟨rfl, rfl, rfl⟩ := e2
       rcases fa t ht with m' | m'
       · simp [alloc.vec.Vec.new] at m'
       · exact reaches_ne_of_noKid nk ha m'
@@ -859,19 +865,24 @@ theorem mem_read_noKid {x : Nat} {kf : U32} {ar ar1 : BeamcCore.Opt.ssa_sym.sym.
   · rename_i hdn
     ok_inj h; obtain ⟨rfl, rfl⟩ := h
     refine ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ => nk, fun _ heq => ?_⟩
-    by_cases hne : x1 = ssa_sym.sym.NONE
+    by_cases hne : out = ssa_sym.sym.NONE
     · exact hnn (heq.symm.trans (congrArg UScalar.val hne))
     · obtain ⟨k, hk, hv, -, -⟩ := post.1 (by simpa using hdn) hne
-      exact nst (.inl (.inr (.inl ⟨st.mem.val[k], List.getElem_mem hk, .inr (by rw [← hv]; exact heq)⟩)))
+      exact nst (.inl (.inr (.inl ⟨st.mem.val[k], List.getElem_mem hk, .inr (by rw [hv]; exact heq)⟩)))
   · obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨e, ar2, himm, h⟩ := BeamcProofs.CertCheck.Rebuild.bind2 h
+    have gi := BeamcProofs.CertCheck.AddSound.intern_grows himm
     split at h
-    · refine ⟨BeamcProofs.CertCheck.AddSound.intern_grows h, fun _ => intern_noKid h nk ?_, fun ho => intern_ne_fresh h ho hfr ?_⟩
-      · intro ch hch; simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW] at hch; subst hch; exact ha
-      · intro k hk; cases hk
+    · have gn := BeamcProofs.CertCheck.AddSound.intern_grows h
+      refine ⟨⟨gi.1.trans gn.1, fun e => gn.2 (gi.2 e)⟩, ?_, ?_⟩
+      · intro ho
+        have _ := BeamcProofs.CertCheck.ArenaOk.intern_overflow h ho
+        exact intern_noKid h (imm_noKid himm nk) (by
+          intro ch hch; simp [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW] at hch; subst hch; exact ha)
+      · intro ho
+        exact intern_ne_fresh h ho (prefix_getElem? gi.1 hfr) (by intro k hk; cases hk)
     · obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨i3, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      have gi := BeamcProofs.CertCheck.AddSound.intern_grows himm
       have gn := BeamcProofs.CertCheck.AddSound.intern_grows h
       refine ⟨⟨gi.1.trans gn.1, fun e => gn.2 (gi.2 e)⟩, ?_, ?_⟩
       · intro ho
