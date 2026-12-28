@@ -440,7 +440,8 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       have regE' := hc.region.extend (E' := E') (ρ' := ρ') spE ctxE rb old
         (BeamcProofs.CertCheck.Region.RegionSame.refl _)
       have hpa := BeamcProofs.CertCheck.MemReadSem.base_off_sound
-        (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal pv'.sumVal (List.prefix_refl _)) hbo
+        (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal
+          (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal pv' fF.1.2.2.2.1) (List.prefix_refl _)) hbo
       have hba : ρ' ba.val = E'.ctx := pv'.ctx ba (BeamcProofs.CertCheck.MemReadSem.get_ok hn_ctx)
       have ha_eq : ρ' a.val = E'.ctx + ka.bv := by rw [hpa, hba]
       obtain ⟨o1, z1⟩ := regE'.ctx ka hctx_off

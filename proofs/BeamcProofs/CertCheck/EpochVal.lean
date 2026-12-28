@@ -58,7 +58,7 @@ variable {Zn : BeamcProofs.CertCheck.Region.Zones} {RT : Reads} {hv : HeapView} 
 theorem regionOK_of {E' : WEnv} (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st E ρ φ)
     (srt : BeamcProofs.CertCheck.SubstState.Below (ar, st)) (bm : BeamcProofs.CertCheck.SegStep.BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
-    (pv : PathVal (wArena a) E' ρ') (ctxE : E'.ctx = E.ctx)
+    (pv : PathVal (wArena a) E' ρ') (small : a.nodes.val.length ≤ 4294967295) (ctxE : E'.ctx = E.ctx)
     (old : ∀ x, x < ar.nodes.val.length → ρ' x = ρ x) {M : Memory} (hM : E.memAt st.epoch.val = some M)
     (H : HeapTop RT hv Zn yl ar st) {mem : List (U32 × U8 × U32)} {heap heap0 : U32} {room : I64}
     (r : HeapRec st mem heap heap0 room) : RegionOK a ρ' hv M mem heap heap0 room := by
@@ -87,7 +87,8 @@ theorem regionOK_of {E' : WEnv} (hc : BeamcProofs.CertCheck.Coh.Coh Zn RT ar st 
         BeamcProofs.RouteB.Checker.AllocAt.alloc_apart_ctx_sound hca
       subst hw8
       have hpa := BeamcProofs.CertCheck.MemReadSem.base_off_sound
-        (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal pv.sumVal (List.prefix_refl _)) hbo
+        (BeamcProofs.RouteB.Checker.AllocAt.addrVal_of_sumVal
+          (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal pv small) (List.prefix_refl _)) hbo
       have hba : ρ' ba.val = E'.ctx := pv.ctx ba (BeamcProofs.CertCheck.MemReadSem.get_ok hn_ctx)
       have ha_eq : ρ' x.val = E.ctx + ka.bv := by rw [hpa, hba, ctxE]
       obtain ⟨o1, z1⟩ := hc.region.ctx ka hctx_off
@@ -137,8 +138,8 @@ theorem epochAt_of {f : BeamcCore.Opt.ssa.SsaFunction} {S : Nat → Prop} {V : E
       cmp := BeamcProofs.RouteB.E2.TermCmp.cmpLaw_of_viewCmp rfl }
   refine ⟨Ew, ⟨pvw, vsw, trim_le, fun lits alv hl ha seed hseed ar0 arW u w work work1 h ne pre nov x hx => ?_,
     fun lits alv hl ha y hy ar0 arW u w work work1 h ne pre nov x hx => ?_,
-    fun e => regionOK_of hc srt bm rb pv ctxE old hM H (r.now e),
-    fun ne p hp e => regionOK_of hc srt bm rb pv ctxE old hM H (r.past ne p hp e)⟩, rfl, le⟩
+    fun e => regionOK_of hc srt bm rb pv fF.1.2.2.2.1 ctxE old hM H (r.now e),
+    fun ne p hp e => regionOK_of hc srt bm rb pv fF.1.2.2.2.1 ctxE old hM H (r.past ne p hp e)⟩, rfl, le⟩
   all_goals have el := r.lits lits hl
   swap
   · obtain ⟨s, hs, h'⟩ := BeamcProofs.RouteB.Cut.Wexpand.wexpand_eq h
