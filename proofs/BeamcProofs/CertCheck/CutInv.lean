@@ -205,10 +205,10 @@ theorem ValLinkV.grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     exact ⟨t.map BeamcProofs.SsaSym.Ext.absNode, by simp [absArena, ← ht]⟩
   refine ⟨fun i t v _ hv => ?_, fun i x hv => Nat.lt_of_lt_of_le (hin i x hv) pre.length_le⟩
   have hi := hin i _ hv
-  rcases h i t v hi hv with hd | ⟨ht, hw, ⟨u, hu, hnl⟩ | ⟨k, hk⟩⟩
+  rcases h i t v hi hv with hd | ⟨ht, hw, ⟨u, hu, hnl⟩ | ⟨k, hk, hfn⟩⟩
   · left; rw [denote_prefix Es pa i (by simpa [absArena] using hi)]; exact hd
   · right; exact ⟨ht, hw, .inl ⟨u, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hu, hnl⟩⟩
-  · right; exact ⟨ht, hw, .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩⟩
+  · right; exact ⟨ht, hw, .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk, hfn⟩⟩
 
 /-- **The producer's calls** (SEGPROD, P4; reviewer B P1 on #1989, 12-19 18:00): the machine
 function the producer read and, per segment, the call that pushed each step (`SegprodTrace.Inv`'s
