@@ -738,10 +738,11 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             have hi : i < ar1.nodes.val.length := hmg_link_hit.2 i _ hv
             have hread_hit : ReadableSub { ps1 with step := st1' } ps := fun w hw => by
               have hw' : ps1.readable.val[w]? = some true := hw
-              have ⟨_, hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
-              obtain ⟨_, _, _, -, hpr, -⟩ := pair_barrier_shape hpb
-              have hcl_r : ps1.readable = psp.readable := by rw [hsh]
-              rw [hcl_r, hpr] at hw'
+              rw [hbinds.2] at hw'
+              dsimp only at hw'
+              rw [hnd_dec] at hw'
+              dsimp only at hw'
+              rw [hread] at hw'
               exact hw'
             have hbar_op : ∃ bar, ps'.bars.val[psT.bars.val.length]? = some bar ∧
                 bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64 := by
@@ -749,10 +750,12 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               obtain ⟨bkey_op, bkey_imm⟩ := mapGet_barrier_key hkey
               have hbq : bar = bar0 := by
                 have hb' := hb
-                rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbS] at hb'
-                exact Option.some.inj hb'.symm
+                rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn, hbarS] at hb'
+                have h := Option.some.inj hb'.symm
+                rw [hbar0_eq']
+                exact h
               subst hbq
-              refine ⟨bar, hbT, hop.trans bkey_op, by rw [himm]; exact bkey_imm⟩
+              refine ⟨bar, hbar0, hop.trans bkey_op, by rw [himm]; exact bkey_imm⟩
             by_cases hbr_i : BarRes psT ps' i
             · obtain ⟨bar, hb, r, hr, rfl⟩ := hbr_i
               obtain ⟨bar', hb', hop, himm⟩ := hbar_op
