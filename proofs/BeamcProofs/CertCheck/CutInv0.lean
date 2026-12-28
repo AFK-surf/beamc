@@ -300,7 +300,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
               moved := st3.moved, past := st3.past },
     BeamcProofs.CertCheck.PendFreeStart.retEnv (pw pi ar0 w0) (startP env rd lits bf br tr al') ar4 Es,
     .inl ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_,
-    BeamcProofs.CertCheck.PendFreeStart.retEnv_typed (pwT pi ar0 w0) htyped, hlit, hnames, ?_, ?_, ?_, hreach,
+    BeamcProofs.CertCheck.PendFreeStart.retEnv_typed (pwT pi ar0 w0) htyped, hlit, hnames, ?_, ?_, ?_, ?_, hreach,
     hsafe⟩
   · rcases hfb : X.cert.cut.paths.val[pi.val].f_blocks.val with _ | ⟨b, rest⟩
     · exact .inl ⟨rfl, rfl, rfl, rfl, rfl⟩
@@ -330,8 +330,8 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
     exfalso
     have hpre3 : ar3.nodes.val <+: arS0.nodes.val := pre
     have hpre4 : ar4.nodes.val <+: arS0.nodes.val := g45.1.trans (heapRead_prefix hh1)
-    by_cases hp : Pend (startP env rd lits bf br tr al') i
-    · rcases BeamcProofs.CertCheck.PendFreeStart.pend_leaf rfl hpr hov4 hp with ⟨k, h1, -⟩ | ⟨j, hj⟩
+    by_cases hp : BeamcProofs.CertCheck.PendPin.Pend (startP env rd lits bf br tr al') i
+    · rcases BeamcProofs.CertCheck.PendFreeStart.pend_leaf (ps := startP env rd lits bf br tr al') rfl hpr hov4 hp with ⟨k, h1, -⟩ | ⟨j, hj⟩
       · unfold BeamcProofs.CertCheck.PendFreeStart.retVn at hv
         rw [ite_eq_left hp, h1] at hv
         simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hv
@@ -356,7 +356,7 @@ theorem inv0_body {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entry
         have preA : absArena ar3 <+: absArena arS0 := by unfold absArena; exact hpre3.map _
         refine deadRaw_not_denote hd (v' := v) ?_
         rw [BeamcProofs.SsaSym.denote_prefix _ preA i hi,
-          BeamcProofs.CertCheck.PendFreeStart.retEnv_denote rfl hpr hov4 hsr0]
+          BeamcProofs.CertCheck.PendFreeStart.retEnv_denote (ps := startP env rd lits bf br tr al') rfl hpr hov4 hsr0]
         rw [hval] at hv
         exact hlink i t v hsr0.1 hv
       · cases hv
