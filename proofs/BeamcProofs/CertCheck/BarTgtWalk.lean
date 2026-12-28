@@ -366,8 +366,11 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
   have hteq : (alloc.vec.Vec.deref terms').val = (alloc.vec.Vec.deref terms).val :=
     finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
-    cases terms; cases terms'; simp_all [alloc.vec.Vec.deref]
-    exact Subtype.ext hteq
+    rcases terms with ⟨⟨l1, p1⟩⟩
+    rcases terms' with ⟨⟨l2, p2⟩⟩
+    have hl : l2 = l1 := by simpa [alloc.vec.Vec.deref] using hteq
+    subst hl
+    rfl
   exact ⟨ev, rfl, rfl, ht_eq⟩
 
 /-- `CPrem` at the event's own parts is `CPrem`. -/
