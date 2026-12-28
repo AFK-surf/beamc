@@ -2400,4 +2400,102 @@ theorem barrierGc_noKid (R : Reads) {x : Nat} {kf : U32}
     exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ =>
       ⟨nk, nst, fun e he => fun heq => nst (.inl (.inr (.inl ⟨e, hsub e he, .inr heq⟩)))⟩⟩
 
+theorem noKid_of_eq {x : Nat} {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState}
+    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st' : certcheck_mach.MState} {α : Type}
+    {u v : α} (h : (ok (u, a.1, a.2) : Result (α × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState)) = ok (v, ar', st')) :
+    ar' = a.1 ∧ st' = a.2 := by
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  exact ⟨e.2.1.symm, e.2.2.symm⟩
+
+set_option maxHeartbeats 2000000 in
+theorem resolveEnd_noKid (R : Reads) {x : Nat} {kf : U32}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st st' : certcheck_mach.MState}
+    {e : opt_verify.seg.SegEnd} {o : Option opt_verify.seg.SegEnd}
+    (hfr : ar.nodes.val[x]? = some (.Fresh kf))
+    (hnn : x ≠ ssa_sym.sym.NONE.val)
+    (nk : NoKid x ar)
+    (nst : ¬ StateNodeF st x)
+    (he : match e with
+      | .Edge _ args => ∀ u ∈ args.val, u.val ≠ x
+      | .Return vals => ∀ u ∈ vals.val, u.val ≠ x
+      | .TailCall callee _ args =>
+          (match callee with | .Ind q => q.val ≠ x | _ => True) ∧ ∀ u ∈ args.val, u.val ≠ x
+      | .Raise cl rs => cl.val ≠ x ∧ rs.val ≠ x
+      | .Unreachable => True)
+    (h : certcheck_mach.resolve_end ar st e = ok (o, ar', st')) :
+    Grows ar ar' ∧ (ar'.overflow = false → NoKid x ar' ∧ ¬ StateNodeF st' x) := by
+  unfold certcheck_mach.resolve_end at h
+  cases e
+  case Edge blk args =>
+    obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨g1, r1⟩ := resolveAll_noKid R hfr hnn nk nst he hr
+    split at h
+    · obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g1, fun ho => ⟨(r1 ho).1, (r1 ho).2.1⟩⟩
+    · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h <;> (obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g1, fun ho => ⟨(r1 ho).1, (r1 ho).2.1⟩⟩)
+  case Return vals =>
+    obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨g1, r1⟩ := resolveAll_noKid R hfr hnn nk nst he hr
+    split at h <;> (obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g1, fun ho => ⟨(r1 ho).1, (r1 ho).2.1⟩⟩)
+  case TailCall callee imm args =>
+    obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨g1, r1⟩ := resolveAll_noKid R hfr hnn nk nst he.2 hr
+    obtain ⟨⟨ar2, st2, cl⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hm_nk : Grows ar1 ar2 ∧ (ar2.overflow = false → NoKid x ar2 ∧ ¬ StateNodeF st2 x) := by
+      split at hm
+      · obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        have eq := Result.ok_injective hm; simp only [Prod.mk.injEq] at eq
+        obtain ⟨rfl, rfl, -⟩ := eq
+        exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun ho2 => ⟨(r1 ho2).1, (r1 ho2).2.1⟩⟩
+      · obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        have eq := Result.ok_injective hm; simp only [Prod.mk.injEq] at eq
+        obtain ⟨rfl, rfl, -⟩ := eq
+        exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun ho2 => ⟨(r1 ho2).1, (r1 ho2).2.1⟩⟩
+      · rename_i q _
+        obtain ⟨⟨xx, ar3, st3⟩, hs, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        have eq := Result.ok_injective hm; simp only [Prod.mk.injEq] at eq
+        obtain ⟨rfl, rfl, -⟩ := eq
+        have gs : Grows ar1 ar3 := (BeamcProofs.CertCheck.SubstState.substS R hs).1.1.1
+        refine ⟨gs, fun ho3 => ?_⟩
+        have ho1 : ar1.overflow = false := by cases h1 : ar1.overflow; rfl; rw [gs.2 h1] at ho3; cases ho3
+        obtain ⟨nk1, nst1, -⟩ := r1 ho1
+        obtain ⟨_, r3⟩ := subst_noKid R (prefix_getElem? g1.1 hfr) hnn nk1 nst1 he.1 hs
+        exact ⟨(r3 ho3).1, (r3 ho3).2.1⟩
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    have g12 : Grows ar ar2 := ⟨g1.1.trans hm_nk.1.1, fun e => hm_nk.1.2 (g1.2 e)⟩
+    split at h
+    · obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g12, hm_nk.2⟩
+    · split at h
+      · obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g12, hm_nk.2⟩
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g12, hm_nk.2⟩
+  case Raise cl rs =>
+    obtain ⟨⟨c, ar1, st1⟩, hs1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨r, ar2, st2⟩, hs2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have g1 : Grows ar ar1 := (BeamcProofs.CertCheck.SubstState.substS R hs1).1.1.1
+    have g2 : Grows ar1 ar2 := (BeamcProofs.CertCheck.SubstState.substS R hs2).1.1.1
+    have g12 : Grows ar ar2 := ⟨g1.1.trans g2.1, fun e => g2.2 (g1.2 e)⟩
+    have res : Grows ar ar2 ∧ (ar2.overflow = false → NoKid x ar2 ∧ ¬ StateNodeF st2 x) := by
+      refine ⟨g12, fun ho2 => ?_⟩
+      have ho1 : ar1.overflow = false := by cases h1 : ar1.overflow; rfl; rw [g2.2 h1] at ho2; cases ho2
+      obtain ⟨_, r1⟩ := subst_noKid R hfr hnn nk nst he.1 hs1
+      obtain ⟨nk1, nst1, -⟩ := r1 ho1
+      obtain ⟨_, r2⟩ := subst_noKid R (prefix_getElem? g1.1 hfr) hnn nk1 nst1 he.2 hs2
+      obtain ⟨nk2, nst2, -⟩ := r2 ho2
+      exact ⟨nk2, nst2⟩
+    split at h
+    · obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact res
+    · by_cases hr : r = ssa_sym.sym.NONE <;>
+      · simp [hr] at h
+        obtain ⟨-, rfl, rfl⟩ := h
+        exact res
+  case Unreachable =>
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := noKid_of_eq h
+    exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ => ⟨nk, nst⟩⟩
+
 end BeamcProofs.CertCheck.PendFresh
