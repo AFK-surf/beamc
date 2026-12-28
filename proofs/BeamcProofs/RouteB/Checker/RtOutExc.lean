@@ -1117,10 +1117,10 @@ private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u
   unfold encode.prim_key encode.serialize_prim
   simp [hk18, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
-private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.CertCheck.ssa.ValId) :
-    alloc.vec.CloneVec.clone BeamcCore.CertCheck.ssa.ValId.Insts.CoreCloneClone us = ok us := by
-  have hcl : ∀ (c : BeamcCore.CertCheck.ssa.ValId → Result BeamcCore.CertCheck.ssa.ValId)
-      (_ : ∀ a, c a = ok a) (xs : List BeamcCore.CertCheck.ssa.ValId),
+private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
+    alloc.vec.CloneVec.clone ssa.ValId.Insts.CoreCloneClone us = ok us := by
+  have hcl : ∀ (c : BeamcCore.Opt.ssa.ValId → Result BeamcCore.Opt.ssa.ValId)
+      (_ : ∀ a, c a = ok a) (xs : List BeamcCore.Opt.ssa.ValId),
       List.clone c xs = ok ⟨xs, rfl⟩ := by
     intro c hc xs
     induction xs with
@@ -1131,7 +1131,7 @@ private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.CertCheck.ssa.ValI
       rw [ih, bind_ok, hc a, bind_ok]; rfl
   unfold alloc.vec.CloneVec.clone Slice.clone
   simp only [bind_tc_eq]
-  rw [hcl BeamcCore.CertCheck.ssa.ValId.Insts.CoreCloneClone.clone (fun _ => rfl), bind_ok, bind_ok]
+  rw [hcl ssa.ValId.Insts.CoreCloneClone.clone (fun _ => rfl), bind_ok, bind_ok]
   congr 1
   cases us
   simp [Slice.val_from]
@@ -1834,11 +1834,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         rcases hout with ⟨vs, proc', tr', heval, hret1⟩ | ⟨e, proc', tr', heval, hret0⟩
         · have heval_s := evalMapPrim_values (proc := σ1.process) (m := σ1.currentModule) (.inl rfl) heval
           refine ⟨true, by simpa using hret1, ?_⟩
-          have hlen1 : (dsM.val.map (·.val)).length = [if boxedM then .atom BeamcProofs.Spec.atomTrue else .bool true].length := by simp [hd1]
+          have hlen1 : (dsM.val.map (·.val)).length =
+              [if boxedM then FullVal.atom BeamcProofs.Spec.atomTrue else FullVal.bool true].length := by simp [hd1]
           have hexec : ∃ σ', FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next [] σ' ∧
               σ'.currentModule = σ1.currentModule ∧ σ'.frame.point.pc = σ1.frame.point.pc + 1 ∧
               σ'.frame.regs = BeamcProofs.SsaSym.Ext.writesOf (P.X g).entry dsM.val
-                [if boxedM then .atom BeamcProofs.Spec.atomTrue else .bool true] σ1.frame.regs ∧
+                [if boxedM then FullVal.atom BeamcProofs.Spec.atomTrue else FullVal.bool true] σ1.frame.regs ∧
               ProcKeep σ1 σ' := by
             rw [hs1]
             unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
@@ -1850,11 +1851,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'), by simp [hd1], hreg'⟩, hpk'⟩
         · have heval_s := evalMapPrim_failed (proc := σ1.process) (m := σ1.currentModule) (.inl rfl) heval
           refine ⟨false, by simpa using hret0, ?_⟩
-          have hlen1 : (dsM.val.map (·.val)).length = [if boxedM then .atom BeamcProofs.Spec.atomFalse else .bool false].length := by simp [hd1]
+          have hlen1 : (dsM.val.map (·.val)).length =
+              [if boxedM then FullVal.atom BeamcProofs.Spec.atomFalse else FullVal.bool false].length := by simp [hd1]
           have hexec : ∃ σ', FullSsa.step (P.X g).runtime (P.X g).code σ1 = .next [] σ' ∧
               σ'.currentModule = σ1.currentModule ∧ σ'.frame.point.pc = σ1.frame.point.pc + 1 ∧
               σ'.frame.regs = BeamcProofs.SsaSym.Ext.writesOf (P.X g).entry dsM.val
-                [if boxedM then .atom BeamcProofs.Spec.atomFalse else .bool false] σ1.frame.regs ∧
+                [if boxedM then FullVal.atom BeamcProofs.Spec.atomFalse else FullVal.bool false] σ1.frame.regs ∧
               ProcKeep σ1 σ' := by
             rw [hs1]
             unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
