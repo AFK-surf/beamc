@@ -720,10 +720,13 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         refine .inr ⟨kf, hkf, mgf.2.2.1, mgf.2.2.2.1, fun p hp => mgf.2.2.2.2.1 p (hsub p hp),
           mgf.2.2.2.2.2.1, mgf.2.2.2.2.2.2, fun y w' hy hylt => ?_⟩
         by_contra hne
-        rw [efz, ite_eq_right hne] at hy
+        rw [efz] at hy
+        dsimp only at hy
+        rw [ite_eq_right hne] at hy
         have := (fzNew_of _ _ _ _ _ _ y w' hy).1
         omega
-      · rw [ite_eq_right hxf] at hx
+      · dsimp only at hx
+        rw [ite_eq_right hxf] at hx
         exact .inl (fzNew_of _ _ _ _ _ _ x w hx)
     · have efz : fz = fz0 := by dsimp only [fz]; rw [dite_eq_right hmg]
       rw [efz] at hx
@@ -889,7 +892,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           · rw [hnv]
             rfl
         · have htyB : X.f.val_types.val[n]? = some .Bool := by
-            obtain ⟨m, hm1, hm2⟩ := hvx; rw [← hm2]; exact hresB _ hbar y hm m hm1 hhas
+            obtain ⟨m, hm1, hm2⟩ := hvx; rw [← hm2]; exact hresB _ hbar y hm m hm1 (up2 hhas)
           have rep : LaneRepr (H (i + 1)) .Bool (wordAt X (RR ar0 w0 (i + 1)) p) (.bool bv) := by
             rw [hH, hRR, hbv]
             cases bv <;> simp [LaneRepr]
@@ -1022,8 +1025,20 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             · rcases bp.1 with h0 | ⟨e, he, hes, rfl⟩
               · rw [h0] at ht; cases ht
               · exact absurd hj (noF0 e he hes t ht j)
-          exact BeamcProofs.CertCheck.BarResPin.resFresh_of R R' pin.ctx run out hl valsVal' ba fa2.2.2.1 fa1.2.2.2.1
-            fa1.2.2.1 gB pn)
+          exact fun p y hm hr k hkB => by
+            have hcomm : (fz0 y.val).or (npin y.val) = (npin y.val).or (fz0 y.val) := by
+              cases h0 : fz0 y.val with
+              | none => simp
+              | some w0 =>
+                have hge := (fzNew_of ar ar1 ar2 st2 pin.ctx R' _ _ h0).1
+                cases hp0 : npin y.val with
+                | none => simp
+                | some wp =>
+                  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn0, -⟩ := coh
+                  exact absurd (pn0 y.val wp hp0).1 (Nat.not_lt.mpr hge)
+            rw [hcomm]
+            exact BeamcProofs.CertCheck.BarResPin.resFresh_of R R' pin.ctx run out hl valsVal' ba fa2.2.2.1 fa1.2.2.2.1
+              fa1.2.2.1 gB pn p y hm hr k hkB)
       (fun E hE p y hm hr k hkB _ => by
         rw [ctxE E hE]
         have hfz_eq : fz y.val = fz0 y.val := by
@@ -1051,6 +1066,17 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
               rw [dite_eq_right hmg]
             rw [efz]
         rw [hfz_eq]
+        have hcomm : (fz0 y.val).or (npin y.val) = (npin y.val).or (fz0 y.val) := by
+          cases h0 : fz0 y.val with
+          | none => simp
+          | some w0 =>
+            have hge := (fzNew_of ar ar1 ar2 st2 pin.ctx R' _ _ h0).1
+            cases hp0 : npin y.val with
+            | none => simp
+            | some wp =>
+              obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn0, -⟩ := coh
+              exact absurd (pn0 y.val wp hp0).1 (Nat.not_lt.mpr hge)
+        rw [hcomm]
         exact BarResPin.resPin_of (fz := fz0) bp.1 l1 once fa1.2.2.1 gB (preY.trans preB) vo.2.1
           (fun p x n w hrx hpx hvx hw => by
             rw [cxE p (retOf p x hrx hpx ⟨hvx.choose, prefix_getElem? preY hvx.choose_spec.1⟩), ← hRR]
