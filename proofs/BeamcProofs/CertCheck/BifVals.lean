@@ -1072,7 +1072,7 @@ private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {
     (hsb : f.blocks.val[b.val]? = some sb)
     (hins : sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa (some t)))
     {vs : alloc.vec.Vec Std.U32} (hv : r.1 = core.result.Result.Ok (some vs)) :
-    vs.val.length = ds.val.length + 1 := by
+    vs.val.length = (if l then 0 else ds.val.length + 1) := by
   unfold certcheck_mach.path_check.pair_results at h
   obtain ⟨o, ho', h⟩ := (bind_eq_ok _ _ _).mp h
   have e0 := Result.ok_injective (ho.symm.trans ho')
@@ -1095,36 +1095,42 @@ private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {
   rw [ite_eq_iff] at h
   rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · have e := Result.ok_injective h; subst e; simp at hv
-  · rw [if_neg (by decide : ¬ (false = true))] at h
-    obtain ⟨defs, hdefs, h⟩ := (bind_eq_ok _ _ _).mp h
-    have hdefs_eq : defs.val = ds.val := by
-      have := (BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations_eq hdefs).symm
-      simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
-    obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
-    have hb2T : b2 = true := by simpa using (Result.ok_injective hb2).symm
-    subst hb2T
-    obtain ⟨⟨ar0, vs0⟩, hf, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [↓reduceIte] at hf
-    obtain ⟨⟨flag, ar2⟩, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
-    obtain ⟨vs1, hpush1, hf⟩ := (bind_eq_ok _ _ _).mp hf
-    have ef := Result.ok_injective hf
-    simp only [Prod.mk.injEq] at ef
-    obtain ⟨rfl, rfl⟩ := ef
-    obtain ⟨⟨ar1, seen1, vs2, dup⟩, hlp, h⟩ := (bind_eq_ok _ _ _).mp h
-    change (if dup = true then _ else _) = _ at h
-    rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨hndup, h⟩
-    · have e := Result.ok_injective h; subst e; simp at hv
-    · have e := Result.ok_injective h; subst e
-      have hdupF : dup = false := by cases dup <;> simp at hndup ⊢
-      have hvs_eq : vs2 = vs := by simpa using hv
-      subst hvs_eq
-      have hlen := pair_results_loop_len hlp rfl (by simp) hdupF
-      rw [BeamcProofs.Ssa.push_ok _ _ _ hpush1] at hlen
-      simp only [List.length_append, List.length_singleton, alloc.vec.Vec.new, hdefs_eq] at hlen
-      have h0 : (0#usize).val = 0 := rfl
-      have hl0 : (alloc.vec.Vec.from ([] : List Std.U32) (by decide)).val.length = 0 := rfl
-      rw [h0, hl0] at hlen; omega
+  · cases l with
+    | true =>
+      have e := Result.ok_injective h; subst e
+      have hvs_eq : alloc.vec.Vec.new Std.U32 = vs := by simpa using hv
+      subst hvs_eq; rfl
+    | false =>
+      rw [if_neg (by decide : ¬ (false = true))] at h
+      obtain ⟨defs, hdefs, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hdefs_eq : defs.val = ds.val := by
+        have := (BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations_eq hdefs).symm
+        simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
+      obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hb2T : b2 = true := by simpa using (Result.ok_injective hb2).symm
+      subst hb2T
+      obtain ⟨⟨ar0, vs0⟩, hf, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp only [↓reduceIte] at hf
+      obtain ⟨⟨flag, ar2⟩, -, hf⟩ := (bind_eq_ok _ _ _).mp hf
+      obtain ⟨vs1, hpush1, hf⟩ := (bind_eq_ok _ _ _).mp hf
+      have ef := Result.ok_injective hf
+      simp only [Prod.mk.injEq] at ef
+      obtain ⟨rfl, rfl⟩ := ef
+      obtain ⟨⟨ar1, seen1, vs2, dup⟩, hlp, h⟩ := (bind_eq_ok _ _ _).mp h
+      change (if dup = true then _ else _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨hndup, h⟩
+      · have e := Result.ok_injective h; subst e; simp at hv
+      · have e := Result.ok_injective h; subst e
+        have hdupF : dup = false := by cases dup <;> simp at hndup ⊢
+        have hvs_eq : vs2 = vs := by simpa using hv
+        subst hvs_eq
+        have hlen := pair_results_loop_len hlp rfl (by simp) hdupF
+        rw [BeamcProofs.Ssa.push_ok _ _ _ hpush1] at hlen
+        simp only [List.length_append, List.length_singleton, alloc.vec.Vec.new, hdefs_eq] at hlen
+        have h0 : (0#usize).val = 0 := rfl
+        have hl0 : (alloc.vec.Vec.from ([] : List Std.U32) (by decide)).val.length = 0 := rfl
+        rw [h0, hl0] at hlen; dsimp only; omega
 
 private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
@@ -1141,7 +1147,7 @@ private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.
     (hins : sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa (some t)))
     (hkey_ex : ∃ key, certcheck_mach.path_check.barrier_key (.Prim ds .MapGetElements pa (some t)) = ok (some key)) :
     (∃ e ∈ out.val, e.1 = step) ∧
-      ∀ e ∈ out.val, e.1 = step → e.2.val.length = ds.val.length + 1 := by
+      ∀ e ∈ out.val, e.1 = step → e.2.val.length = (if l then 0 else ds.val.length + 1) := by
   obtain ⟨np, hnp, hp_get⟩ := List.getElem_of_mem hpair
   have hp_q : px.pairs.val[np]? = some (step, ss) := by
     rw [List.getElem?_eq_getElem hnp, hp_get]
@@ -1170,17 +1176,21 @@ private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.
       obtain rfl := Result.ok_injective ho1
       change (if core.option.Option.is_none (some key0) = true then _ else _) = _ at hpr
       rw [if_neg (by simp [core.option.Option.is_none])] at hpr
-      obtain ⟨defs, -, hpr⟩ := (bind_eq_ok _ _ _).mp hpr
-      obtain ⟨b2, hb2, hpr⟩ := (bind_eq_ok _ _ _).mp hpr
-      have hb2T : b2 = true := by simpa using (Result.ok_injective hb2).symm
-      subst hb2T
-      obtain ⟨⟨ar0, vs0⟩, -, hpr⟩ := (bind_eq_ok _ _ _).mp hpr
-      obtain ⟨⟨ar1, sn1, vs2, dup⟩, -, hpr⟩ := (bind_eq_ok _ _ _).mp hpr
-      change (if dup = true then _ else _) = _ at hpr
-      rw [ite_eq_iff] at hpr
-      rcases hpr with ⟨-, hpr⟩ | ⟨-, hpr⟩
-      · have e := Result.ok_injective hpr; subst e; simp at hok
-      · have e := Result.ok_injective hpr; subst e; simp at hok
+      cases l with
+      | true =>
+        have e := Result.ok_injective hpr; subst e; simp at hok
+      | false =>
+        obtain ⟨defs, -, hpr⟩ := (bind_eq_ok _ _ _).mp hpr
+        obtain ⟨b2, hb2, hpr⟩ := (bind_eq_ok _ _ _).mp hpr
+        have hb2T : b2 = true := by simpa using (Result.ok_injective hb2).symm
+        subst hb2T
+        obtain ⟨⟨ar0, vs0⟩, -, hpr⟩ := (bind_eq_ok _ _ _).mp hpr
+        obtain ⟨⟨ar1, sn1, vs2, dup⟩, -, hpr⟩ := (bind_eq_ok _ _ _).mp hpr
+        change (if dup = true then _ else _) = _ at hpr
+        rw [ite_eq_iff] at hpr
+        rcases hpr with ⟨-, hpr⟩ | ⟨-, hpr⟩
+        · have e := Result.ok_injective hpr; subst e; simp at hok
+        · have e := Result.ok_injective hpr; subst e; simp at hok
   refine ⟨hent, ?_⟩
   unfold certcheck_mach.path_check.paired_results at h
   obtain ⟨seen0, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1431,7 +1441,8 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
     (curZ : z.2.1.next_bar.val = z.2.1.next_pair.val)
     {bar} (hbT : ps'.bars.val[psT.bars.val.length]? = some bar)
     (hlen_bar : bar.results.val.length = ds.val.length + 1) :
-    ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val := by
+    (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∨
+      (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = []) := by
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
     intro he; have := h2.blk; rw [he] at this; simp at this
@@ -1626,12 +1637,20 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
   rw [← hbr] at he0 he_len
   obtain ⟨v, hv⟩ := lastAt_some ⟨e0, he0, hst0⟩
   obtain ⟨e, he, hst, he2⟩ := lastAt_mem hv
-  have hv_len : v.val.length = ds.val.length + 1 := by
-    have := he_len e he hst
-    rwa [he2] at this
-  have hres_eq_v : res0.val = v.val := by
-    rw [heq_len0 (by rw [hlast0 v hv, hv_len, ← hres_eq ▸ hlen_bar, hres0_len]), hlast0 v hv]
-  exact ⟨e, he, hst, by rw [he2, ← hres_eq_v, ← hres_eq]⟩
+  cases l'' with
+  | true =>
+    have hv_len : v.val.length = 0 := by
+      have := he_len e he hst
+      rwa [he2] at this
+    exact .inr ⟨e, he, hst, by rw [he2]; exact List.eq_nil_of_length_eq_zero hv_len⟩
+  | false =>
+    have hv_len : v.val.length = ds.val.length + 1 := by
+      have := he_len e he hst
+      rwa [he2] at this
+    have hbar_len : res0.val.length = ds.val.length + 1 := by rwa [← hres_eq]
+    have hres_eq_v : res0.val = v.val := by
+      rw [heq_len0 (by rw [hlast0 v hv, hv_len, ← hbar_len, hres0_len]), hlast0 v hv]
+    exact .inl ⟨e, he, hst, by rw [he2, ← hres_eq_v, ← hres_eq]⟩
 
 theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
@@ -1689,7 +1708,9 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false →
           ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
           bar.results.val.length = (if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
-          (fl.isSome = true → ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val)) ∧
+          (fl.isSome = true →
+            (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∨
+              (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = []))) ∧
         -- the paired source row at this barrier's index is `(b, k)`
         (∀ px ss b0 k0,
           X.cert.paths.val[pi.val]? = some px →
