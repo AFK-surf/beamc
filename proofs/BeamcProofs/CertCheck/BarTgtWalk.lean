@@ -627,8 +627,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
       obtain ⟨kf, hkf⟩ := mgf.1
       have hltf : flag.val < ar.nodes.val.length := by
         have h := (List.getElem?_eq_some_iff.mp hkf).1
-        rw [wArena] at h
-        simpa [flag] using h
+        simpa [wArena, List.length_map, flag] using h
       have c0 := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_repin_fresh
         (w := R'.reg flagReg.val) hP R coh hkf fa.2.1 mgf.2.2.1 mgf.2.2.2.1
         mgf.2.2.2.2.1 mgf.2.2.2.2.2.1 mgf.2.2.2.2.2.2.1 mgf.2.2.2.2.2.2.2
@@ -636,10 +635,10 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
       have heq : (fun x => (Function.update npin flag.val (some (R'.reg flagReg.val)) x).or (fz0 x)) =
           (fun x => (npin x).or (fz x)) := by
         funext x
-        have hfzx : fz x = if x = flag.val then some (R'.reg flagReg.val) else fz0 x := by
-          change (if h : _ then _ else _) = _
+        have efz : fz = fun y => if y = flag.val then some (R'.reg flagReg.val) else fz0 y := by
+          dsimp only [fz]
           rw [dite_eq_left hmg]
-        rw [hfzx]
+        rw [efz]
         by_cases hx : x = flag.val
         · rw [hx]
           have hf0 : fz0 flag.val = none := by
@@ -648,11 +647,11 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             | some w0 =>
               have hge := (fzNew_of ar ar1 ar2 st2 pin.ctx R' _ _ h0).1
               exact absurd hltf (Nat.not_lt.mpr hge)
-          simp [Function.update_self, mgf.2.2.2.2.2.1, hf0]
+          simp [Function.update_self, hf0]
         · simp [Function.update_of_ne hx, hx]
       rwa [heq] at cg
     · have efz : fz = fz0 := by
-        change (if h : _ then _ else _) = fz0
+        dsimp only [fz]
         rw [dite_eq_right hmg]
       rw [efz]
       exact BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP R coh g1 fa1 nn1 fz0 hfz
@@ -1018,11 +1017,15 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
               obtain ⟨kf, hkf⟩ := mgf.1
               have hB := prefix_getElem? (wArena_prefix (pre1.trans gB.1)) hkf
               rw [hkB] at hB; cases hB
-            change (if h : _ then _ else _) = fz0 y.val
-            rw [dite_eq_left hmg]
+            have efz : fz = fun z => if z = flag.val then some (R'.reg hmg.choose_spec.choose.val) else fz0 z := by
+              dsimp only [fz]
+              rw [dite_eq_left hmg]
+            rw [efz]
             exact ite_eq_right hne
-          · change (if h : _ then _ else _) = fz0 y.val
-            rw [dite_eq_right hmg]
+          · have efz : fz = fz0 := by
+              dsimp only [fz]
+              rw [dite_eq_right hmg]
+            rw [efz]
         rw [hfz_eq]
         exact BarResPin.resPin_of (fz := fz0) bp.1 l1 once fa1.2.2.1 gB (preY.trans preB) vo.2.1
           (fun p x n w hrx hpx hvx hw => by
