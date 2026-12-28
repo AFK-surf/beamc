@@ -1066,9 +1066,9 @@ private theorem pair_results_loop_len {defs : alloc.vec.Vec BeamcCore.Opt.ssa.Va
 private theorem pair_results_mapGet_len {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
     {pc : BeamcCore.Opt.opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
     (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r)
-    {b k : Std.Usize} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {b k : Std.Usize} {l : Bool} {sb : BeamcCore.Opt.ssa.SsaBlock}
     {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Std.U32}
-    (ho : certcheck_mach.path_check.src_row_at f pc ss = ok (some (b, k, false)))
+    (ho : certcheck_mach.path_check.src_row_at f pc ss = ok (some (b, k, l)))
     (hsb : f.blocks.val[b.val]? = some sb)
     (hins : sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa (some t)))
     {vs : alloc.vec.Vec Std.U32} (hv : r.1 = core.result.Result.Ok (some vs)) :
@@ -1134,9 +1134,9 @@ private theorem paired_results_mapGet_entry {ar ar' : BeamcCore.Opt.ssa_sym.sym.
     {step ss : Std.U32} (hpair : (step, ss) ∈ px.pairs.val)
     (huniq : ∀ (i j : Nat) (x y : Std.U32),
       px.pairs.val[i]? = some (step, x) → px.pairs.val[j]? = some (step, y) → x = y)
-    {b k : Std.Usize} {sb : BeamcCore.Opt.ssa.SsaBlock}
+    {b k : Std.Usize} {l : Bool} {sb : BeamcCore.Opt.ssa.SsaBlock}
     {ds pa : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : Std.U32}
-    (ho : certcheck_mach.path_check.src_row_at f pc ss = ok (some (b, k, false)))
+    (ho : certcheck_mach.path_check.src_row_at f pc ss = ok (some (b, k, l)))
     (hsb : f.blocks.val[b.val]? = some sb)
     (hins : sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa (some t)))
     (hkey_ex : ∃ key, certcheck_mach.path_check.barrier_key (.Prim ds .MapGetElements pa (some t)) = ok (some key)) :
@@ -1388,7 +1388,7 @@ private theorem paired_results_src_row_ok {ar ar' : BeamcCore.Opt.ssa_sym.sym.Ar
           obtain ⟨_, -, hstep⟩ := (bind_eq_ok _ _ _).mp hstep
           cases Result.ok_injective hstep
         · have e := ControlFlow.done.inj (Result.ok_injective hstep)
-          subst e; exact fun _ => absurd rfl hnk
+          subst e; exact fun hf => absurd hf hnk
       · have e := ControlFlow.done.inj (Result.ok_injective hstep)
         subst e
         have hlen : px.pairs.val.length ≤ i.val := by
@@ -1490,7 +1490,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
       X.cert.paths.val[pi.val].pairs.val[j1]? = some (step, x1) →
       X.cert.paths.val[pi.val].pairs.val[j2]? = some (step, x2) → x1 = x2 := by
     intro j1 j2 x1 x2 h1' h2'
-    obtain ⟨_, _, _, _, _, fo, _, psE, _, hs', hwalk', hbad', hall'⟩ := src_walk_of_accepted hA
+    obtain ⟨_, _, _, _, _, fo, arE, psE, wE, hs', hwalk', hbad', hall'⟩ := src_walk_of_accepted hA
     obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs' hs
     have nbE : ∀ e', fo ≠ .Bad e' := by
       intro e' he'; have := hbad' e' he'; subst this; exact src_walk_nv hwalk' he'
@@ -1619,10 +1619,9 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
   obtain ⟨_, _, _, w1, ar3, st0', env, rd, ar4, br, bf, trs, al, -, -, hpr, -, -, hw⟩ := ht
   have hbr := BeamcProofs.CertCheck.ResVal.walkRun_barRes hw
   obtain ⟨⟨e0, he0, hst0⟩, he_len⟩ := paired_results_mapGet_entry hpr hpz_mem huniq
-    (b := b'') (k := k'')
-    (by
-      rw [ho_sr, e_sr]; exact congrArg (fun x => ok (some x)) (by simp [eb, ek]))
-    (by rw [eb, hbw]; exact h2.hsb) hins ⟨_, hkey⟩
+    (b := b'') (k := k'') (l := l'')
+    (by rw [ho_sr, e_sr])
+    (by rw [eb, hbw]; exact h2.hsb) (by rw [ek]; exact hins) ⟨_, hkey⟩
   dsimp only [BeamcProofs.CertCheck.CutWalk.startP] at hbr
   rw [← hbr] at he0 he_len
   obtain ⟨v, hv⟩ := lastAt_some ⟨e0, he0, hst0⟩
