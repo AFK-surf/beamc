@@ -62,6 +62,8 @@ pub const B_BIFCMP: u32 = 16;
 /// which the frame is kept (`certcheck_mach::barrier_keeps_frame`).
 pub const B_ADD: u32 = 9;
 pub const B_SUB: u32 = 10;
+/// A non-tail call to a non-BIF module export through `ApplyMfaPacked` + `CallInd`.
+pub const B_CALL_EXPORT: u32 = 11;
 
 /// Native thunk ids (`abi_names::native_thunk`).
 const THUNK_CALL_BIF_DIRECT: u32 = u32::MAX - 4;
@@ -2085,20 +2087,16 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 Some(x) => x,
                 None => (0, 0, 0),
             };
-            // Only an admitted builtin target (the constant MFA in `ADMITTED`, `f0_builtin`: the
-            // model's builtin branch, `RowSem.applyMfa`'s `F0Builtin`, and the runtime gate's
-            // list, R-RT-BIF-GATE; every row is an OTP BIF, resolved before the exports): the call
-            // runs inside the resolver, collecting under the resolver's safepoint, and the
-            // `CallInd` goes to `beamc_xret`. An export (its callee runs at the `CallInd`) or an
-            // unknown target (`undef`): refused.
-            if !admitted_builtin(atoms, m, f, n) {
-                return Err(ERR_PACKED_MFA_NONTAIL);
-            }
+            // An admitted builtin (`f0_builtin`) runs inside the resolver and emits `B_CALL_BIF`.
+            // Any other target (`!admitted_builtin`) emits `B_CALL_EXPORT`: in `certcheck_mach`,
+            // non-BIF imports (`!ps.bifs`) pair with `B_CALL_EXPORT`, while non-admitted BIFs
+            // (`ps.bifs && !f0_builtin`) still expect `B_CALL_BIF` and fail closed (`CC_SYNC`).
+            let op = if admitted_builtin(atoms, m, f, n) { B_CALL_BIF } else { B_CALL_EXPORT };
             let args = xreg_words(ar, n)?;
             let r0 = p.ri.rets[0] as u32;
             let ws = call_clobbers(p, ar, &[r0]);
             let roots = call_roots(p, mf, ar, pos, s);
-            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
+            Ok(Op::Step(StepKind::Barrier { op, imm: two(m as u64, f as u64), args, roots }, ws))
         }
         MachOp::CallInd { reg, .. } => call_ind(p, mf, pos, *reg),
         MachOp::CallFunc { func, .. } if *func >= 0xFFFF_FF00 => Err(ERR_NATIVE_THUNK),
@@ -4726,12 +4724,13 @@ mod tests {
         assert!(matches!(ar.get(next[0].val), Node::Sub(_, k) if k == nv));
     }
 
-    /// An export (`m:f/2`) or an atom outside the table: refused (its callee runs at the
-    /// `CallInd`, which the folded barrier does not describe).
+    /// An export (`m:f/2`) or an atom outside the table emits `B_CALL_EXPORT` (distinct from
+    /// `B_CALL_BIF`, so `certcheck_mach` rejects non-admitted BIFs as `CC_SYNC` while pairing
+    /// non-BIF module imports).
     #[test]
-    fn packed_call_to_an_export_is_refused() {
-        assert!(matches!(run_atoms(&dyn_fn(packed_call(2, 3, 2))), Err(ERR_PACKED_MFA_NONTAIL)));
-        assert!(matches!(run_atoms(&dyn_fn(packed_call(9, 1, 1))), Err(ERR_PACKED_MFA_NONTAIL)));
+    fn packed_call_to_an_export_emits_call_export() {
+        assert_eq!(barrier_ops(&run_atoms(&dyn_fn(packed_call(2, 3, 2))).unwrap().segs[0]), alloc::vec![B_CALL_EXPORT]);
+        assert_eq!(barrier_ops(&run_atoms(&dyn_fn(packed_call(9, 1, 1))).unwrap().segs[0]), alloc::vec![B_CALL_EXPORT]);
     }
 
     /// `MakeFun` (T14 `Fresh`): the user-arity immediate (`args[2]`) must be the callee's

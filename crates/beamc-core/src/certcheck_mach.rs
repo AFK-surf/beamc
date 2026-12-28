@@ -5458,6 +5458,8 @@ mod path_check {
     pub const B_TAIL_APPLY: u32 = 8;
     pub const B_ADD: u32 = 9;
     pub const B_SUB: u32 = 10;
+    /// A non-tail call to a non-BIF module export through `ApplyMfaPacked` + `CallInd`.
+    pub const B_CALL_EXPORT: u32 = 11;
 
     /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
     /// when it is an admitted primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
@@ -8770,11 +8772,12 @@ mod path_check {
         if has_none(&args) {
             return RowOut::Bad(CC_UNLISTED);
         }
+        let mut is_export_call = false;
         if let SsaInstr::CallBif { mod_atom, fun_atom, args: bargs, .. } = ins {
-            // Only a BIF-first name is a BIF barrier (`bif_first`); any other import is a call
-            // into a module, not related here.
+            // A BIF-first name pairs as `B_CALL_BIF`; any other import is a non-tail module export
+            // call and pairs strictly as `B_CALL_EXPORT` (so non-admitted BIFs fail closed).
             if !has_key(&ps.bifs, (*mod_atom, *fun_atom, bargs.len())) {
-                return RowOut::Bad(CC_UNDEF);
+                is_export_call = true;
             }
         }
         // A failure edge into an exception handler raises there (the lift's `caughtPrimitive`),
@@ -8837,10 +8840,16 @@ mod path_check {
                     // Exception edges are not related on this side yet (uncovered).
                     return RowOut::Bad(CC_END);
                 }
-                let key = match barrier_key(ins) {
+                let mut key = match barrier_key(ins) {
                     Some(x) => x,
                     None => return RowOut::Bad(CC_UNDEF),
                 };
+                if is_export_call {
+                    if handler != NONE {
+                        return RowOut::Bad(CC_END);
+                    }
+                    key.0 = B_CALL_EXPORT;
+                }
                 let paired = pair_barrier(ar, f, px, ps, &key, work);
                 if ar.overflow {
                     return RowOut::Bad(REJECT_SIZE);
@@ -11846,11 +11855,20 @@ mod path_check {
                 }
             }
             assert_eq!(check_mach(&mut ar4, &g, &any_facts(&g), &[seg4], &bif_cert(), &bif_abi()), CC_DECIDE);
-            // A call into a module (`lists:reverse/1`), even against a matching barrier.
+            // A call into a module (`lists:reverse/1`) fails closed against `B_CALL_BIF` (`CC_SYNC`)
+            // and pairs against `B_CALL_EXPORT`.
             let h = bif_fn(2, 3, false);
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 2, 3, 0);
-            assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &bif_cert(), &bif_abi()), CC_UNDEF);
+            assert_eq!(check_mach(&mut ar5, &h, &any_facts(&h), &[seg5], &bif_cert(), &bif_abi()), CC_SYNC);
+            let mut ar6 = Arena::new();
+            let mut seg6 = bif_seg(&mut ar6, 2, 3, 0);
+            for stp in &mut seg6.steps {
+                if let StepKind::Barrier { op, .. } = &mut stp.kind {
+                    *op = B_CALL_EXPORT;
+                }
+            }
+            assert_eq!(check_mach(&mut ar6, &h, &any_facts(&h), &[seg6], &bif_cert(), &bif_abi()), VALID);
         }
 
         /// `f(x) -> x + x` (`x - x`) by the runtime's slow path alone: the row pairs with a `B_ADD` / `B_SUB`
