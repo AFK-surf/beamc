@@ -597,7 +597,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           rw [hb1] at hbP; cases hbP
           funext x; unfold excVn
           refine ite_eq_right fun ⟨_, _, _, _, hnm⟩ => ?_
-          exact hnm bar0 hbar0 ⟨by rw [hbop, hkop], by rw [hbimm, hkimm]⟩
+          exact hnm bar0 hbar0 (by rw [hbar0_eq']; exact ⟨hbop.trans hkop, by rw [hbimm]; exact hkimm⟩)
         simp only at hrr
         have hMflag0' : rr.val[0]? = some flagM := by
           rw [hrr]; rw [hbar0_eq'] at hMflag0; exact hMflag0
@@ -813,7 +813,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           rw [hb1] at hbP; cases hbP
           funext x; unfold excVn
           refine ite_eq_right fun ⟨_, _, _, _, hnm⟩ => ?_
-          exact hnm bar0 hbar0 ⟨by rw [hbop, hkop], by rw [hbimm, hkimm]⟩
+          exact hnm bar0 hbar0 (by rw [hbar0_eq']; exact ⟨hbop.trans hkop, by rw [hbimm]; exact hkimm⟩)
         simp only at hrrP
         have hflP1 : resB2.val[0]? = some flagP := by rw [← hrrP]; exact hflP
         have hflM1 : resB2.val[0]? = some flagM := by rw [hbar0_eq'] at hMflag0; exact hMflag0
