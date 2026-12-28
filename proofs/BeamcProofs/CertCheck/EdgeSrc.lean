@@ -732,9 +732,8 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
             omega
           refine ⟨fun he => ?_, fun hr => ?_⟩
           · rcases bound_cases S.uniq hsb bind he with ⟨-, hold⟩ | ⟨q, x, hq, hx, rfl⟩
-            · obtain ⟨_, _, -, -, -, -, hps_eq, -⟩ :=
-                BeamcProofs.RouteB.Checker.SelfTail.src_term_selfTail_inv hst hbu hterm
-              have hold' : (envOf z'.2.1)[u.val]? = some i := by rwa [hps_eq] at hold
+            · have hold' : (envOf z'.2.1)[u.val]? = some i := by
+                simpa [BeamcProofs.SsaSym.Ext.envOf, hps] using hold
               have hreg := (at1.env.1 u i hold' hne).2
               obtain ⟨y0, hy0⟩ := at1.env.2.2.2.2 u i hold' hne
               obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hy0
@@ -756,7 +755,7 @@ theorem edge_src (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
             have hndE := DeadIsMapGet.grow (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 bdE)) vin hnd
             have h0 := (hndE i t v hd hv).2 u hu
             obtain ⟨_, _, -, rd, -⟩ := bind_params_spec bind
-            rw [rd, hps_eq] at hr
+            rw [rd, hps] at hr
             exact h0.2 (hsub u.val hr),
         run := run'.via,
         er := by
