@@ -323,7 +323,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
           (x &&& 2 ^ 32 = 0 → (x / 2 ^ 32) % 2 = 0) := by
         intro x
         have ht : Nat.testBit x 32 = decide ((x / 2 ^ 32) % 2 = 1) := by
-          rw [Nat.testBit, Nat.shiftRight_eq_div_pow, show (1 : Nat) = 2 ^ 1 - 1 by rfl,
+          rw [Nat.testBit, Nat.shiftRight_eq_div_pow, Nat.and_comm, show (1 : Nat) = 2 ^ 1 - 1 by rfl,
             Nat.and_two_pow_sub_one_eq_mod]
           simp [Nat.bne_eq_false_iff_eq]
           omega
@@ -336,7 +336,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
               rw [Nat.testBit_and, Nat.zero_testBit]
               by_cases hj : j = 32
               · subst hj; simp [hb]
-              · simp [Nat.testBit_two_pow, hj]
+              · simp [Nat.testBit_two_pow, Ne.symm hj]
             · rfl
           · intro htb h0
             have h1 := congrArg (fun n => Nat.testBit n 32) h0
