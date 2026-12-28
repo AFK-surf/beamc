@@ -1986,7 +1986,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (by rintro _ ⟨q, hq, rfl⟩
               have hq' := List.mem_singleton.mp hq; subst hq'
               refine .inr (.inr ⟨bv, ?_, nmd, resB⟩)
-              show (R.T.st k'.1).m.regs P.arch.retReg = if bv then 1 else 0
+              simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState]
+              rw [show (UScalar.cast .U32 (P.W g).p0.ri.cret).val = P.arch.retReg from by
+                simpa [UScalar.cast_val_eq] using S.ret.cret g]
               exact hret_bv)
           (by rintro off ⟨q, -, h⟩; cases h)
           (fun bar hb q hq u hu => .inr (resB bar hb q hq u hu))
@@ -1995,13 +1997,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         refine ⟨T, fun bar hbar => .inr ?_⟩
         rw [seenB]
         have gEv := tgt_event_grow (barGrows CutStepGlue.gcGrows) H.event
-        have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv H.facts2
-        have ba := (stop_coh (BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _) H.iter faR
-          (BeamcProofs.CertCheck.NoNewValue.event_noNew R0 H.path.2.1 H.path.2.2.1 H.path.2.2.2.1 H.tgt H.hpc H.hs H.iter H.event).1 H.body.1).1
-        have hst : step = y.2.2.1.step := by
-          obtain ⟨ary, sty, cury, evy, ry⟩ := y
-          simp only at H.hy
-          exact (BeamcProofs.CertCheck.CutEndLabel.body_barrier H.iter rfl).1
+        have faR : BeamcProofs.CertCheck.Walk.Facts ar :=
+          BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv H.facts2
+        have ba : BeamcProofs.CertCheck.SubstState.Below (ar, st) := by
+          obtain ⟨-, hba⟩ := H.body
+          exact hba.1
         have hkey_has : ∃ key, certcheck_mach.path_check.barrier_key (.Prim dsM popM usM flM) = ok (some key) := by
           rw [hfl_n, hpop_eq]
           have hp8 : mach_verify.linear.table.prim_row 8#u32 =
@@ -2013,28 +2013,33 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           refine ⟨_, ?_⟩
           unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
             certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
-          simp [hp8, hlen1, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body,
-            certcheck_mach.path_check.barrier_key_loop0]
+          simp [hp8, hlen1, prim_key_loop_nil, certcheck_mach.path_check.barrier_key_loop0,
+            certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
+          rw [clone_valId_vec, bind_ok]
         obtain ⟨keyHas, hkeyHas⟩ := hkey_has
-        refine ⟨_, _, _, _, _, QM.hb, QM.hk, hkeyHas, QM.pc, ⟨[.bool bv], land1, fun j0 d q v0 hd hq hv => ?_⟩, fun ds pa t h => by
-          rw [QM.hk] at h; cases h⟩
+        refine ⟨_, _, _, _, keyHas, QM.hb, QM.hk, hkeyHas, QM.pc,
+          ⟨[if boxedM then FullVal.atom (if bv then BeamcProofs.Spec.atomTrue else BeamcProofs.Spec.atomFalse)
+            else FullVal.bool bv], land1, fun j0 d q v0 hd hq hv => ?_⟩,
+          fun ds pa t h => by rw [QM.hk] at h; cases h⟩
         have hj0 : j0 = 0 := by have h := (List.getElem?_eq_some_iff.mp hv).1; simp at h; omega
         subst hj0
         obtain rfl := Option.some.inj hv
-        have hd' : d ∈ dsM.val := by simpa [verifierDestinations] using List.mem_of_getElem? hd
+        have hd' : d ∈ dsM.val := by
+          simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using List.mem_of_getElem? hd
+        have hbar_one : bar.results.val = [q] := by
+          cases hr : bar.results.val with
+          | nil => simp [hr] at hq
+          | cons a rest =>
+            cases rest with
+            | nil => simp [hr] at hq; exact congrArg List.singleton hq
+            | cons b bs =>
+              exfalso
+              have := congrArg List.length (show bar.results.val.length = 1 by
+                obtain ⟨_, _, _, -, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
+                exact by omega)
+              simp [hr] at this
         have hheld := BeamcProofs.CertCheck.RetWord.result_held H.hs H.hpc H.tgt H.iter H.event H.facts2 ba
-          (fun stp h => by
-            have := onlyR.noMem
-            exact this) hbar (by
-              have : bar.results.val = [q] := by
-                have := (List.getElem?_eq_some_iff.mp hq).1
-                cases hr : bar.results.val with
-                | nil => simp [hr] at hq
-                | cons a rest =>
-                  cases rest with
-                  | nil => simp [hr] at hq; exact congrArg List.singleton hq
-                  | cons b bs => exact absurd hq (by simp [hr])
-              exact this)
+          (fun stp h => by exact onlyR.noMem) hbar hbar_one
         obtain ⟨qreg, hqreg⟩ := hheld
         have hword := call_held R0 CutStepGlue.gcGrows H.path.2.2.1 H.tgt H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 ba
           (pendFree_stop R0 H.iter H.body.1.1 H.body.2.2.2.2.2.1)
@@ -2042,7 +2047,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           (R' := Reads.ofState (R.T.st k'.1).m) (ret := (R.T.st k'.1).m.regs P.arch.retReg) (by rfl) hbar notMap
         refine ⟨.Bool, .reg qreg, .bool bv, hdt_bool d hd', hqreg, ?_, fun _ => rfl, fun h => by cases h⟩
         show LaneRepr _ .Bool ((R.T.st k'.1).m.regs qreg) (.bool bv)
-        rw [hword q hq qreg hqreg, hret_bv]; cases bv <;> simp [LaneRepr]
+        rw [hword q hbar_one qreg hqreg, hret_bv]; cases bv <;> simp [LaneRepr]
       obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0,
         args0, H0⟩ := bar_here S hg hp hx hl hk hI A ra
       obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
