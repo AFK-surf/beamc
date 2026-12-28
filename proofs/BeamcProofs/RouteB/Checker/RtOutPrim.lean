@@ -416,13 +416,13 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       have ty : BeamcProofs.SsaSym.PrimTyped (P.X g).f pop ds.val us.val :=
         (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)
       rcases hc81213 with rfl | rfl | rfl
-      · simpa using hmapOk.2.2 (cc.1 rfl) d hd
+      · rw [if_pos rfl]; exact hmapOk.2.2 (cc.1 rfl) d hd
       · have ep := cc.2.2.1 rfl
         rw [ep] at ty
-        simpa using ty.2.2 d hd
+        rw [if_neg (by decide : (12#u32) ≠ 8#u32)]; exact ty.2.2 d hd
       · have ep := cc.2.2.2.1 rfl
         rw [ep] at ty
-        simpa using ty.2.2 d hd
+        rw [if_neg (by decide : (13#u32) ≠ 8#u32)]; exact ty.2.2 d hd
     exact fun tr ct no => ⟨resTy notMap (T := if code' = 8#u32 then .Bool else .Term) dty (F.fwd ci hs) tr ct no,
       nmd notMap (F.fwd ci hs) tr ct no⟩
 
