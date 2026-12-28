@@ -314,7 +314,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn H.facts.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) H.facts.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, -, fin, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, -, fin, -, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans (hopE.trans six)) key_ne_makeFun.2.1
   · exact absurd (e.symm.trans (hopE.trans six)) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
@@ -334,7 +334,7 @@ theorem makeFun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfu
       refine absurd ?_ (safeFrom_now safe)
       rw [hstep]
       simp only [FullSsa.execPrim, h]
-  have repr := fin.1 vs (by intros; simp) (fun _ h => h) ty.2 reads
+  have repr := fin vs (by intros; simp) (fun _ h => h) ty.2 reads
   rw [hlen, eA, eP] at repr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
     have h := BeamcProofs.CertCheck.SegprodGcInline.roots_ok_noNone

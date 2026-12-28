@@ -220,7 +220,7 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
@@ -268,7 +268,7 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
         rintro _ _ _ h
         cases h
       ⟨resTy notMapMG (T := .Term) dty (F.fwd ci hs) tr ct no, nmd notMapMG (F.fwd ci hs) tr ct no⟩⟩
-  · have h := fin.2 vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
+  · have h := finW vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
     rw [hkus] at h
     exact h
   · -- the code is the primitive's
@@ -365,7 +365,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, resLen⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, finW, resLen⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
@@ -408,7 +408,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
     ⟨r.code, r.hb, r.hk, md, r.pc, r.raw, fun vs ty reads => ?_, r.uniq⟩,
     by rw [← hkus, ← klen]; exact hlen, hmap, hfl,
     r.mapOk ds pop us fl rfl (by rcases hmap with ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ <;> simp [hp]), ?_⟩
-  · have h := fin.2 vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
+  · have h := finW vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
     rw [hkus] at h
     exact h
   · intro hc81213
