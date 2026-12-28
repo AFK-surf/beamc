@@ -1065,14 +1065,13 @@ theorem pair_results_mapGet_flag0 {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : Be
               have ha_eq : a' = a := by
                 change core.clone.impls.CloneU32.clone a = ok a' at ha'
                 simp [core.clone.impls.CloneU32.clone] at ha'
-                exact ha'.symm
+                exact (Result.ok_injective ha').symm
               have hr_eq : r.val = a' :: r'.val := by
                 simpa using congrArg Subtype.val (Result.ok_injective h).symm
               rw [hr_eq, ha_eq, ih r' hr']
           have hs_eq : s'.val = ds.val := by
-            have := hcl (Slice.from ds.val ds.property).val ⟨s'.val, by simpa using s'.property⟩
-              (by simpa [List.clone] using hs')
-            simpa [Slice.from] using this
+            have := hcl (Slice.from ds.val ds.property).val s' (by simpa [List.clone] using hs')
+            simpa [Slice.from, ListN.toList] using this
           rw [hdefs', hs_eq]
         peel_bind h as b2 with hb2
         have hb2T : b2 = true := by
