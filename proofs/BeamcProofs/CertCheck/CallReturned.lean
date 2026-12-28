@@ -403,14 +403,16 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         srcSync_row (hpc := hpc) (hpx := hpx) h1 h2
       have hne : (X.cert.cut.paths.val[pi.val]).f_blocks.val ≠ [] := by
         intro he; have := h2.blk; rw [he] at this; simp at this
-      obtain ⟨⟨novZ, bdZ, -⟩, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
+      obtain ⟨⟨novZ, bdZ, -⟩, preZ, logZ, curZ, -⟩ := src_sync_facts_of hA hs syZ hnb0 (fun _ he => absurd he hne)
       have gz : arS.nodes.val <+: z.1.nodes.val := BeamcProofs.SsaSym.Ext.ext_prefix (g.2 novZ (by omega))
       obtain ⟨link', vin'⟩ := ValLinkV.grow gz vin link
       have pendZ : PendVal (pwOf X RR H ci pi ar0 w0) z.1 psT vn Es := pend.of_push gz rfl fun _ hb => hb
       rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', hterm, hst, hnp1⟩ | hrais
       · -- `Next` row (`PrimBarNext`)
+        have h2' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
+          { h2 with rows := h2.rows.tail hstep, left := hl }
         have syZ' : SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b' z'.2.2.2.1.val z'.1 z'.2.1 :=
-          srcSync_step (hpc := hpc) (hpx := hpx) h1 h2 hstep hl
+          srcSync_row (hpc := hpc) (hpx := hpx) h1 h2'
         obtain ⟨okZ', preZ', logZ', -⟩ := src_sync_facts_of hA hs syZ' hnb0 (fun _ he => absurd he hne)
         have hkn : z.2.2.2.1.val < sb.instrs.val.length := by
           obtain ⟨a, p, w, k, l⟩ := z; simpa using (blk_cont hstep).1
@@ -422,22 +424,23 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         cases takes with
         | true => exact absurd hrow BeamcProofs.SsaSym.Ext.src_row_taken_ne_next
         | false =>
-        simp only at hq hn at1 link' vin' pendZ logZ curZ logZ' okZ' preZ' hkn syZ'
+        simp only at hq hn at1 link' vin' pendZ preZ logZ curZ logZ' okZ' preZ' hkn syZ'
         have hk1v : k1.val = k.val + 1 := by
           have := UScalar.add_equiv k 1#usize
           rw [hk1] at this; simp at this; simpa using this.2.1
         obtain ⟨blk, ins, uses, argsv, ara, hb, hins, huses, hsy, nova, -, -, s3, arb, hsym, novb, hbn⟩ :=
           BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
         rw [h2.hbu, h2.hsb] at hb; cases hb
-        obtain ⟨rfl, rfl⟩ := sil_det run st1' stop (at1.atRow h2.hsb hins
-          (by rcases hbn with ⟨-, key, -, -, -, -, -, -, hkey, -⟩ | ⟨-, -, key, -, -, -, -, -, -, -, hkey, -⟩ <;> exact hkey)
+        have hkey_any : ∃ key, certcheck_mach.path_check.barrier_key ins = ok (some key) := by
+          rcases hbn with ⟨-, key, -, -, -, -, -, -, hkey, -⟩ | ⟨-, -, key, -, -, -, -, -, -, -, hkey, -⟩ <;>
+            exact ⟨key, hkey⟩
+        obtain ⟨key_any, hkey_any⟩ := hkey_any
+        obtain ⟨rfl, rfl⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey_any
           (by
-            rcases hbn with ⟨-, key, -, -, -, -, -, -, hkey, hpb, -⟩ | ⟨⟨ds, pa, e, eins⟩, -⟩
-            · obtain ⟨bar1, hb1, -⟩ := pair_barrier_shape hpb
-              have hbz : ps.bars.val[ps.next_bar.val]? = some { step, op, imm, args, results := resB2, epoch := st.epoch } := by
-                rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbarS
-              rw [hb1] at hbz; cases hbz
-              exact pair_notArith hpb hkey hb1 (lk.op hsg hi)
+            rcases hbn with ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hbind⟩ | ⟨⟨ds, pa, e, eins⟩, -⟩
+            · cases hbind with
+              | send h => cases h
+              | results _ _ _ _ _ => rfl
             · rw [eins]; rfl))
         obtain ⟨rfl, rfl⟩ := pos_uniq hMb h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
           (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hins).1) (hMpc.symm.trans at1.pc)
@@ -573,7 +576,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         · -- Miss (`flag = 0`, `Next`): contradicts `hoff` via `RaisedOff.srcOff_of_prim_branch`!
           exfalso
           apply hoff
-          refine RaisedOff.srcOff_of_prim_branch R0 hA ht hs hpc hsg hi hte hpd (.inr rfl)
+          refine RaisedOff.srcOff_of_prim_branch R0 ht hy hs hpc hsg hi hte hpd (.inr rfl)
             (logZ.symm ▸ (by rfl)) (by omega) (fun bar hb => by
               rw [hbarS] at hb; obtain rfl := Option.some.inj hb; exact hMflag0)
             (by rw [← har_eq]; exact preZ'.trans (by rfl)) (fun bar r hb hr => ?_)
@@ -582,7 +585,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := RR ar0 w0 (i + 1)) hnotPend_flag hflag_held
           exact ⟨BitVec.ofNat 64 0, by rw [hpin, hflag0' q hq], by decide⟩
       · -- `LeftTerm`: impossible
-        obtain ⟨rfl, -⟩ := sil_det run st1' stop ⟨b', sb, h2.hsb, .inr ⟨by rw [at1.pc, hidx], hst⟩⟩
+        obtain ⟨rfl, -⟩ := sil_det run st1 stop ⟨b', sb, h2.hsb, .inr ⟨by rw [at1.pc, hidx], term_left hst⟩⟩
         exfalso
         have hlt := (List.getElem?_eq_some_iff.mp hMk).1
         obtain ⟨eb, h⟩ := pos_uniq hMb h2.hsb (Nat.le_of_lt hlt) (Nat.le_refl _) (hMpc.symm.trans (by rw [at1.pc, hidx]))
@@ -612,9 +615,9 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         obtain rfl := Option.some.inj hins'
         have tkP := tk.resolve_left fun h => h.1 dsM paM tM rfl
         obtain ⟨-, -, hx, keyP, rP, ar3P, ps1P, w1P, ps2P, hkeyP, hpP, nov3P, ⟨s5P, hs5P, hnmP⟩, ⟨flagP, hflP, hpdP⟩, hclP'⟩ := tkP
-        have htt : tM = t' := Option.some.inj ((by
+        have htt : tM = t' := by
           have := BeamcProofs.SsaSym.Ext.instr_sym_exit_eq hsym
-          exact this).symm.trans hx)
+          exact Option.some.inj (this.symm.trans hx)
         obtain ⟨bar1, hb1, hrrP, -, -, hdecP⟩ := pair_barrier_shape hpP
         have hbz : z.2.1.bars.val[z.2.1.next_bar.val]? = some { step, op, imm, args, results := resB2, epoch := st.epoch } := by
           rw [show z.2.1.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbarS
@@ -628,10 +631,10 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           exfalso
           apply hoff
           obtain ⟨xe, ye, chE, last, nb⟩ := walk_last_of hA hs hpc hpx hne
-          have logP : Log ps1P = Log z.2.1 := by
+          have logP : BeamcProofs.SsaSym.Ext.Log ps1P = BeamcProofs.SsaSym.Ext.Log z.2.1 := by
             obtain ⟨_, held⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpP
             exact congrArg (·.1.1) held
-          refine RaisedOff.srcOff_of_prim_branch R0 hA ht hs hpc hsg hi hte hpdP (.inl rfl)
+          refine RaisedOff.srcOff_of_prim_branch R0 ht hy hs hpc hsg hi hte hpdP (.inl rfl)
             (logP.trans logZ) (by
               have := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpP
               omega) (fun bar hb => by
@@ -654,7 +657,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                   exact .inr ⟨hpc, hpx, _, t', a, bi1, false, h1.tail hs1,
                     by unfold walkBody certcheck_mach.path_check.src_walk_loop1.body; simp, ha,
                     ⟨bb, arm, fr, sb, t', hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
-                      .inr ⟨dsM, paM, by rw [frv]; exact hins⟩⟩, rfl, rfl⟩) hnb0 (fun _ he => absurd he hne)).1
+                      .inr ⟨dsM, paM, by rw [frv, ← htt]; exact hins⟩⟩, rfl, rfl⟩) hnb0 (fun _ he => absurd he hne)).1
               have p3 := F2.2 novL (by simp only; omega)
               have pz3 := F.2 nov3P (by have := p3.length_le; simp only; omega)
               exact (BeamcProofs.CertCheck.AddSound.prefix_getElem? (R0 := R0) |> fun _ =>
@@ -679,12 +682,12 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
               exact .inr ⟨hpc, hpx, _, t', a, bi1, false, h1.tail hs1,
                 by unfold walkBody certcheck_mach.path_check.src_walk_loop1.body; simp, ha,
                 ⟨bb, arm, fr, sb, t', hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
-                  .inr ⟨dsM, paM, by rw [frv]; exact hins⟩⟩, rfl, rfl⟩
+                  .inr ⟨dsM, paM, by rw [frv, ← htt]; exact hins⟩⟩, rfl, rfl⟩
           obtain ⟨⟨novL, bdL, fuL⟩, -, logL, -, -⟩ := src_sync_facts_of hA hs sync hnb0 (fun _ he => absurd he hne)
           obtain ⟨kids1, wf1, -⟩ := fuL _ (List.prefix_refl _)
-          have p3 : absArena ar3P <+: absArena z'.1 :=
+          have p3 : BeamcProofs.SsaSym.Ext.absArena ar3P <+: BeamcProofs.SsaSym.Ext.absArena z'.1 :=
             (BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_branch_decide _ hpdP).2 novL (by simp only; omega)
-          have pz3 : absArena z.1 <+: absArena ar3P :=
+          have pz3 : BeamcProofs.SsaSym.Ext.absArena z.1 <+: BeamcProofs.SsaSym.Ext.absArena ar3P :=
             ((BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
               ((BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym).trans
                 (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpP))).2 nov3P
