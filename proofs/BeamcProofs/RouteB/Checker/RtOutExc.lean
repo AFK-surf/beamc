@@ -494,7 +494,7 @@ theorem map_args_eq {h : HeapView} {entry : List BeamcCore.Opt.ssa.ValId}
     {us : List BeamcCore.Opt.ssa.ValId} {vs args : List FullVal}
     (hwords : ∀ j u v, us[j]? = some u → vs[j]? = some v →
       BeamcProofs.CertCheck.BifVals.WordIs X u h (MachEv.ctxWord mabi σt (.xReg j)) v)
-    (hnotRaw : ∀ j u, us[j]? = some u → ¬ BeamcProofs.SsaSym.Ext.RawId X.f u)
+    (hnotRaw : ∀ (j : Nat) (u : BeamcCore.Opt.ssa.ValId), us[j]? = some u → ¬ BeamcProofs.SsaSym.Ext.RawId X.f u)
     (hreads : (us.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read regs) = some vs)
     (hargs : List.Forall₂ (FullRepr h) ((List.range us.length).map (fun j => MachEv.ctxWord mabi σt (.xReg j))) args)
     (harch : X.arch = Arch.x86) :
@@ -713,18 +713,10 @@ theorem map_prim_answer_get {P : WProg World} {g : Nat} {ci : Usize}
       have c16 : abi.CTX_X_REG_COUNT.val = 16 := by unfold abi.CTX_X_REG_COUNT; rfl
       omega
     have hnr_val : nr.val = n.val - 1 := by
-      have hsub : n.bv ≥ (1#u32).bv ∧ nr.bv = n.bv - (1#u32).bv := by
-        unfold HSub.hSub instHSubSub Sub.sub UScalar.sub at hnr
-        split at hnr
-        · simp at hnr
-        · cases hnr; exact ⟨by assumption, rfl⟩
-      simp only [UScalar.val, hsub.2, BitVec.toNat_sub]
-      have h1 : (1#u32).val = 1 := rfl
       have hge : 1 ≤ n.val := by
-        have := hsub.1; change (1#u32).val ≤ n.val at this; exact this
-      have hlt : n.val < 2 ^ 32 := n.hBounds
-      simp only [UScalar.val] at h1 hge hlt
-      omega
+        have hlt := (UScalar.sub_ok_iff.mp hnr).1
+        simpa using hlt
+      scalar_tac
     omega
   obtain ⟨new, ew, -, -⟩ := BeamcProofs.CertCheck.SegprodSound.xreg_results_writes hle hxr
   have noNone : opt_verify.seg.Loc.Reg opt_verify.seg.NONE ∉ ro.val := by
@@ -995,7 +987,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
           split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
             FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr]
-        exact (hsafe1 _ .refl).elim (fun h => by rw [hbad] at h; cases h) (fun h => by
+        exact (hsafe1 _ (Relation.ReflTransGen.refl)).elim (fun h => by rw [hbad] at h; cases h) (fun h => by
           obtain ⟨_, _, h'⟩ := h; rw [hbad] at h'; cases h')
     -- for code 12/13 (MapPutAssoc/MapPutExact), both sides share a clean proof
     have put_case : (codeM = 12#u32 ∧ popM = .MapPutAssoc ∧ dsM.val.length = 1) ∨
@@ -1053,7 +1045,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have d := main ms lr
           rw [← hm] at d
           have hk_eq : nM = UScalar.cast .U32 kcnt := hkc.2
-          rw [show (movePc (R.T.st k.1) cl.pos.val).m = (R.T.st j).m from by rw [hsj], d, hk_eq]
+          rw [← hsj] at d
+          rw [d, hk_eq]
           simp [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by have := hkc.1; scalar_tac)]
         rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, hrest⟩
         · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primGetException] at h
@@ -1330,7 +1323,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have d := main ms lr
           rw [← hm] at d
           have hk_eq : nM = UScalar.cast .U32 kcnt := hkc.2
-          rw [show (movePc (R.T.st k.1) cl.pos.val).m = (R.T.st j).m from by rw [hsj], d, hk_eq]
+          rw [← hsj] at d
+          rw [d, hk_eq]
           simp [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by have := hkc.1; scalar_tac)]
         rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
         · rw [isCode] at h; simp [MachEv.primGetException] at h
@@ -1444,7 +1438,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
             ⟨_, _, _, _, _, _, BP2⟩ | h
           · exfalso
-            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, Q', -, -, -, -⟩ := prim_pair R0 S hg H hcop al8 ha2 BP2
+            obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, -, -, -⟩ := prim_pair R0 S hg H hcop al8 ha2 BP2
+            obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
+            rw [eσ] at Q'
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
               (Nat.le_of_lt (List.getElem?_eq_some_iff.mp Q'.hk).1) (QM.pc.symm.trans Q'.pc)
             have e := Option.some.inj (QM.hk.symm.trans Q'.hk)
@@ -1472,10 +1468,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         obtain ⟨hcc2, hws2, -⟩ := hw2
         have onlyR : BeamcProofs.CertCheck.BarRetReg.OnlyRets [UScalar.cast .U32 (P.W g).p0.ri.cret] a2.writes.val := by
           rw [← hws2]
-          exact BeamcProofs.CertCheck.BarRetReg.onlyRets_callClobbers hcc2
+          exact BeamcProofs.CertCheck.BarRetReg.callClobbers_onlyRets hcc2
         have ops : CallOp cl.op := .inl ⟨.Prim, n0, hcop, .inr trivial⟩
         obtain ⟨pc, seenB⟩ := back_at S hg frame H ops (.inr ⟨_, hcop⟩) ha2 BA cb
-        obtain ⟨_, hii2, -, -⟩ := BeamcProofs.CertCheck.SameArgs.iter_args H.iter ha2 B2.kind
+        obtain ⟨_, hii2, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
         have notMap := map_notMap_of_ne B2 hii2 (by decide : (8#u32) ≠ 11#u32)
         have T := barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
           (Nat.le_of_lt hlt) hin' trav' coll cb (by rw [seenB]) rfl rfl (onlyR.places _)
@@ -1534,7 +1530,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
           ⟨_, _, _, _, _, _, BP0⟩ | h
         · exfalso
-          obtain ⟨_, _, _, _, _, _, _, _, _, _, _, Q', -, -, -, -⟩ := prim_pair R0 S hg H0 hcop al8 ha0 BP0
+          obtain ⟨σ1', _, _, _, _, _, _, _, run', stop', -, Q', -, -, -, -⟩ := prim_pair R0 S hg H0 hcop al8 ha0 BP0
+          obtain ⟨eσ, -⟩ := sil_det run' run stop' stop
+          rw [eσ] at Q'
           obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
             (Nat.le_of_lt (List.getElem?_eq_some_iff.mp Q'.hk).1) (QM.pc.symm.trans Q'.pc)
           have e := Option.some.inj (QM.hk.symm.trans Q'.hk)
@@ -1751,7 +1749,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     refine ⟨T, fun bar hbar => .inr ?_⟩
     rw [seenB]
     obtain ⟨-, places⟩ := (prim_places R0 S hg H ha2 B2).2 bar hbar
-    refine ⟨_, _, _, _, _, Q.hb, Q.hk, by simp [certcheck_mach.path_check.barrier_key], Q.pc,
+    refine ⟨_, _, _, _, _, Q.hb, Q.hk, by unfold certcheck_mach.path_check.barrier_key; simp, Q.pc,
       ⟨_, land1, fun j d q v hd hq hv => ?_⟩, fun ds pa t h => by cases h⟩
     have hd : ds.val[j]? = some d := hd
     have hj : j < 3 := by
