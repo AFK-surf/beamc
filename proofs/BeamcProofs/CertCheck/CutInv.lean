@@ -513,7 +513,8 @@ def SrcLeft (X : CutCtx World) (c : Nat) (σs : State World) (pi ci : Std.Usize)
     σs.frame.point.pc = blockPc X.f X.base bu.val + sb.instrs.val.length ∧
     ∀ (hpc : pi.val < X.cert.cut.paths.val.length) fo arE psE wE,
       certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]
-        psS0 wS0 = ok (fo, arE, psE, wE) → fo = .Exit (.Return rs) ∧ arE = arS
+        psS0 wS0 = ok (fo, arE, psE, wE) →
+        fo = .Exit (.Return rs) ∧ arE = arS ∧ psE.env = psS.env ∧ psE.readable = psS.readable
 
 /-- **The src side of `Inv`** for path `pi`'s run from `(ar0, w0)` whose tgt walk recorded the barrier pairs of `psT`,
 the tgt valuation `Ew`: the src walk is at the row boundary after those pairs, its environment denotes `σs`'s

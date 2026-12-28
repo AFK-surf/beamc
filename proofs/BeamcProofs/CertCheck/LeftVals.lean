@@ -158,14 +158,16 @@ theorem left_vals (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht
   replace src := BeamcProofs.CertCheck.CutWalk.srcPart_of_stop R ht hpc hsg hi (.inl ⟨_, _, rfl⟩) src
   obtain ⟨_, _, _, _, arS, _, _, _, _, _, rs, r, Es, -, -, -, hrs, -, -, -, -, -, -, -, ⟨k, hk⟩, gone, envT,
     hlit, ⟨link, vin⟩, hnd, -, -, safe, hnames, -, hend⟩ := srcPart_left hA L hs src
-  obtain ⟨h1, rfl⟩ := hend hpc _ _ _ _ hwalk
+  obtain ⟨h1, rfl, henvE, hreadE⟩ := hend hpc _ _ _ _ hwalk
   cases h1
   have nb : ∀ e, certcheck_mach.path_check.SrcOut.Exit (.Return rs) ≠ .Bad e := fun _ h => by cases h
   have g : Fr arE arF := PathGrows.gt_exit_ok _ hex
   have nov := fF.1.2.2.1
   have bd := bound_of fF
   obtain ⟨st4, E, ρ, er, ev, ec, -⟩ := path_val R gcG ht hpc hsg hi coh zin al mvi lk lf hs hwalk nb
-    rfl g fF envT hlit hnames link vin (fun i u t v hu hv hd => (hnd i t v hd hv).2 u hu) hreg hret al8
+    rfl g fF envT hlit hnames link vin (fun i u t v hu hv hd => by
+      have h := (hnd i t v hd hv).2 u hu
+      simpa [BeamcProofs.SsaSym.Ext.envOf, henvE, hreadE] using h) hreg hret al8
   -- the epoch of the end's words is the walk's
   obtain ⟨_, -, hepS, -, preY, nn, -⟩ := src_end_st R gcG ht hs hpc hsg hi
   obtain ⟨hlog, -, -, -⟩ := end_epochs R ht hs hpc hsg hi
