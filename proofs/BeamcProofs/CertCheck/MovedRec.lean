@@ -405,9 +405,9 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
     UpTo y.2.1 ∧ UpTo z.1.2.1 ∧ (∃ stE : MState, Later z.1.2.1 stE ∧ psS0.moved = stE.moved ∧ psS0.past = stE.past ∧
       psS0.epoch = stE.epoch) ∧ z.1.1.nodes.val <+: arS0.nodes.val ∧ (z.1.1.overflow = true → arS0.overflow = true) := by
   unfold TgtAt at ht
-  obtain ⟨hpc1, hpx, hsg1, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
-  obtain ⟨hpc', hpx', hsg', w1', ar3', st', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
-    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hbf', hloop, hmem, hh1,
+  obtain ⟨hpc1, hpx, hsg1, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
+  obtain ⟨hpc', hpx', hsg', w1', ar3', st', stM', env', rd', lits', ar4', br', bf', tr', ar5, st3, ps, cur,
+    tend, mem, ar6, st4, heap, st5, heap0, st0, st6, room, al', hsr', hal', hpr', htr', hsm', hbf', hloop, hmem, hh1,
     hst0, hh2, hrm, rfl, rfl⟩ := hs
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := startRun_det hsr' hsr
   obtain rfl := AliveRun.det hal hal'
@@ -415,11 +415,15 @@ theorem srcStart_rec (R : Reads) (gcG : GcGrows) {X : CutCtx World} {pi ci : Std
   simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
   obtain ⟨rfl, rfl⟩ := hpr'
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
+  rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   obtain ⟨n, stp, e, -, hw2⟩ := path_loop1_walk hloop
   have r1 := rtg_of_walkRun hw
-  have up0 : UpTo st := by
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+  have up0 : UpTo stM := by
     obtain ⟨-, h1, h2⟩ := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
+    rw [hmf]
     exact ⟨by rw [h1]; simp, by rw [h2]; simp⟩
   have upy := (run_later R r1 (.inl hy)).2 up0
   have rest := rtg_rest (r1.trans hz) (rtg_of_walkRun hw2) end_stuck

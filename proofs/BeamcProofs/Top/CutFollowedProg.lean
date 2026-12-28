@@ -206,7 +206,9 @@ theorem owes_of
     (PO : PrimOk (wprog E p t mach'.functions.val.length D W rd))
     (rt : ∀ g pc s sp, E.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim) :
+        s = .ApplyMfa ∨ s = .Prim)
+    (rf : ∀ g, g < mach'.functions.val.length →
+      BeamcProofs.SsaSym.Ext.RawFlow (D g).lf.ssa) :
     ∀ s0 σ0, Boot (wprog E p t mach'.functions.val.length D W rd) abiReal cert s0 σ0 →
       E.runtime.F0FetchApart σ0.process.pid names →
       RunsOwe (wprog E p t mach'.functions.val.length D W rd) abiReal row σ0 s0 := by
@@ -222,7 +224,7 @@ theorem owes_of
     rw [L.arch]
     exact StubStays.regsAre_x86 (StubStatOf.regs_of A hg)
   refine StubRun.runsOwe_of rfl b (S rd.cm rd.ma rd.pw) (fun g hg => MoveStatOf.moveStat_of L A hg) cs L.arch frame regs
-    (fun g hg => CutFnStat.named_ne_none (A.acc g hg) E p t) (fun τ so => ?_) K
+    (fun g hg => CutFnStat.named_ne_none (A.acc g hg) E p t) (fun τ so => ?_) K rf
   exact steps_owed (Reads.ofState s0.m) S b (fun g hg => MoveStatOf.moveStat_of L A hg)
     (fun g hg => StubStatOf.stubStat_of st L A hg) (fun g hg => MoveStatOf.bifStat_of A hg cmp)
     (fun g hg => SegStatOf.segStat_of st L A hg) cs L.arch frame
@@ -409,7 +411,8 @@ theorem followedProg_of {mode : U64} [CertMode mode] {raw : List (Slice Std.U8)}
         (fun pid apart =>
           BifLinkOf.bifLink_inst cs cert enc built loads (otpBifTableN_of_exact bifTable) interned
             apart h A U)
-        MF (fun _ _ _ _ => AL) PO rt }
+        MF (fun _ _ _ _ => AL) PO rt
+        (fun g hg => CutStatics.rawFlow_of_accepts (A.acc g hg) (ver g hg)) }
   exact ⟨_, _, _, F, fun s0 σ0 b apart =>
     walk_of (rd := runData (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)
       addrOf).prog) L A stat F.ulens F.ulensNe F.bootX F.funcs BK K MF ML PO rt b (F.owes s0 σ0 b apart)⟩

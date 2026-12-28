@@ -257,14 +257,17 @@ theorem homesInv_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cut
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     ∃ arH, HomesInv arH (y.1, y.2.1) := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hsm, hbf, hw⟩ := ht
   subst hci
   obtain ⟨homes, ar1, hch, hh⟩ := startRun_homes hsr
   have g13 := sg ar0 w0 w1 ar3 st env rd lits hsr homes ar1 hch
   have g34 := paired_results_grow hpr
   have h1 : HomesInv ar1 (ar1, st) := homesInv_start hch hh
-  have h4 : HomesInv ar1 (ar4, st) :=
-    ⟨h1.1, BeamcProofs.CertCheck.AddReach.grows_trans' g13 g34⟩
+  have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+  have h4 : HomesInv ar1 (ar4, stM) := by
+    have hch_eq : stM.csr_homes = st.csr_homes := by
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]
+    exact ⟨by rw [hch_eq]; exact h1.1, BeamcProofs.CertCheck.AddReach.grows_trans' g13 g34⟩
   exact ⟨ar1, BeamcProofs.CertCheck.HomesWalk.homesInv_run R gcG hw hy h4⟩
 
 end BeamcProofs.CertCheck.HomesStart
