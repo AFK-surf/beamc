@@ -349,10 +349,11 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
         by_cases hge : ar.nodes.val.length ≤ x
         · have hne : x ≠ x0 := by omega
           simp [fzNew, hge, hne]
-          cases pin x with
-          | none => rfl
+          cases hp : pin x with
+          | none => simp
           | some wp =>
-            have hltp : x < ar.nodes.val.length := (c.2.2.2.2.2.2.2.2.2.2.2.2.1 x wp rfl).1
+            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn, -⟩ := c
+            have hltp : x < ar.nodes.val.length := (pn x wp hp).1
             exact absurd hltp (Nat.not_lt.mpr hge)
         · by_cases hxx : x = x0
           · subst hxx; simp [fzNew, hge, hx0]
@@ -365,11 +366,12 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     · have heq : (fun x => (pin x).or (fzNew x)) = (fun x => (fz x).or (pin x)) := by
         funext x
         by_cases hge : ar.nodes.val.length ≤ x
-        · simp only [fzNew, if_pos hge]
+        · simp only [fzNew, ite_eq_left hge]
           cases hp : pin x with
           | none => simp
           | some wp =>
-            have hltp : x < ar.nodes.val.length := (c.2.2.2.2.2.2.2.2.2.2.2.2.1 x wp hp).1
+            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn, -⟩ := c
+            have hltp : x < ar.nodes.val.length := (pn x wp hp).1
             exact absurd hltp (Nat.not_lt.mpr hge)
         · have hfx : fz x = none := by
             cases hfx' : fz x with

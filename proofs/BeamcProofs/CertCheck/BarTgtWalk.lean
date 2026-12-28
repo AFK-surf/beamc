@@ -656,7 +656,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             cases hp0 : npin x with
             | none => simp
             | some wp =>
-              have hltp := (coh.2.2.2.2.2.2.2.2.2.2.2.2.1 x wp hp0).1
+              obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn0, -⟩ := coh
+              have hltp := (pn0 x wp hp0).1
               exact absurd hltp (Nat.not_lt.mpr hge)
       rwa [heq] at cg
     · have efz : fz = fz0 := by
@@ -672,7 +673,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           cases hp0 : npin x with
           | none => simp
           | some wp =>
-            have hltp := (coh.2.2.2.2.2.2.2.2.2.2.2.2.1 x wp hp0).1
+            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, pn0, -⟩ := coh
+            have hltp := (pn0 x wp hp0).1
             exact absurd hltp (Nat.not_lt.mpr hge)
       have cg := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP R coh g1 fa1 nn1 fz0 hfz
       rwa [heq] at cg
