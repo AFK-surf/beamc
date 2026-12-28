@@ -895,6 +895,7 @@ theorem srcMapPrim_step {P : WProg World} {mabi : MachEv.Abi} {g : Nat} {σ1 : S
       simp only [Option.some.injEq] at hf lowered
       have hbody := FullSsa.Block.prim.inj hf
       rw [← hbody] at lowered
+      dsimp only at lowered
       first
       | exact ⟨.reference .getMapElements, _, failure, hst.trans (congrArg _ lowered.symm),
           .inr (.inl ⟨rfl, rfl⟩), rfl, fun _ hn => by
@@ -1454,7 +1455,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           obtain ⟨_, hii2, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
           have notMap := map_notMap_of_ne (op := op) B2 hii2 hne11
           have T := barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
-            (Nat.le_of_lt hlt) hin' trav' coll cb (by rw [seenB]) rfl rfl onlyR
+            (Nat.le_of_lt hlt) hin' trav' coll pc cb (by rw [seenB]) rfl rfl onlyR
             (by rintro _ ⟨j0, -, rfl⟩; show (R.T.st k'.1).m.mem.read64 (pin.ctx + _) =
                   (R.T.st k'.1).m.mem.read64 ((R.T.st k'.1).m.regs (P.X g).arch.ctxReg + _); rw [hpin])
             (by rintro _ ⟨j0, hj0, rfl⟩; have : j0 = 0 := by omega
@@ -1570,7 +1571,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           show BeamcProofs.RouteB.Checker.CutCompose.low P.runtime P.code σ1 = .done (tr' ++ [.evExit e]) (.exited e)
           unfold BeamcProofs.RouteB.Checker.CutCompose.low BeamcProofs.Top.resumeStep
           have hne_has : popM ≠ .HasMapFields := by
-            rcases hput with ⟨_, rfl, _⟩ | ⟨_, rfl, _⟩ <;> decide
+            rcases hput with ⟨_, rfl, _⟩ | ⟨_, rfl, _⟩ <;> intro h <;> cases h
           rw [← (S.shared g hg).2.2.2.1, ← (S.shared g hg).2.2.2.2.1, hstepM, hwrites_eq, hfl_n, hfail_none hne_has hfl_n]
           have hnh1 : CutUnwindEntry.NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
           rcases hep_put with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (
@@ -2063,7 +2064,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     rw [seenB]
     obtain ⟨-, places⟩ := (prim_places R0 S hg H ha2 B2).2 bar hbar
     refine ⟨_, _, _, _, _, Q.hb, Q.hk, by
-      have hp18 : mach_verify.linear.table.prim_row 18#u32 = ok (some ⟨18#u32, .XRegs 3#u8, true, 7#u32⟩) := by
+      have hp18 : mach_verify.linear.table.prim_row 18#u32 =
+          ok (some ⟨18#u32, .XRegs 3#u8, true, mach_verify.linear.table.BAR_PRIM⟩) := by
         unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
         have step : ∀ i : Usize,
             loop (fun j => mach_verify.linear.table.prim_row_loop.body 18#u32 j) i =
@@ -2072,7 +2074,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 match r with
                 | .cont j => loop (fun k => mach_verify.linear.table.prim_row_loop.body 18#u32 k) j
                 | .done v => ok v) := fun i => loop.eq_def _ i
-        simp [step, mach_verify.linear.table.prim_row_loop.body,
+        rw [step 0#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+        rw [step 1#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+        rw [step 2#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+        rw [step 3#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+        rw [step 4#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
           mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
       have hdefs_get : certcheck_mach.path_check.prim_defs_ok ds.deref .GetException us.deref = ok true := by
         unfold certcheck_mach.path_check.prim_defs_ok encode.prim_key encode.serialize_prim
