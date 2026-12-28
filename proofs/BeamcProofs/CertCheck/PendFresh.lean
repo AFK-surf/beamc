@@ -1719,6 +1719,7 @@ theorem write_addr_noKid (R : Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.Op
     obtain ⟨g, hp⟩ := subst_noKid R hfr hnn nk nst (ha addr wd hl) h
     exact ⟨g, fun ho => ⟨(hp ho).1, (hp ho).2.1, fun _ _ _ => (hp ho).2.2⟩⟩
 
+set_option maxHeartbeats 3000000 in
 theorem applyWrites_loop0_noKid (R : Reads) {x : Nat} {kf : U32} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_mach.MState} {ws : Slice opt_verify.seg.Write}
     {y : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool}
@@ -1931,8 +1932,8 @@ theorem applyWrites_noKid (R : Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.O
   · rw [e8] at he; exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
   · rw [e3] at ht; exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
   · rcases hfl with ⟨k, hk, -, hf⟩ | ⟨-, hf⟩
-    · exact hvs _ (List.getElem_mem hk) hf.symm
-    · rw [hf] at hne ⊢; exact nst1 (.inr ⟨hne, rfl⟩)
+    · exact hvs _ (List.getElem_mem hk) (congrArg UScalar.val hf.symm)
+    · rw [hf] at hne; exact nst1 (.inr ⟨hne, congrArg UScalar.val hf.symm⟩)
 
 theorem branchFacts_noKid {x : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st' : certcheck_mach.MState} {c : U32} {taken : Bool}
@@ -1953,6 +1954,6 @@ theorem branchFacts_noKid {x : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · rcases et t ht with ht' | hr
     · exact nst (.inl (.inr (.inr (.inr (.inr ⟨t, ht', rfl⟩)))))
     · exact reaches_ne_of_noKid nk hc hr rfl
-  · rw [ef] at hne ⊢; exact nst (.inr ⟨hne, rfl⟩)
+  · rw [ef] at hne; exact nst (.inr ⟨hne, congrArg UScalar.val ef.symm⟩)
 
 end BeamcProofs.CertCheck.PendFresh
