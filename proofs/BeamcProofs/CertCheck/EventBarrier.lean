@@ -341,7 +341,7 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     · obtain ⟨x0, w0, hx0, hlt0⟩ := hex
       rcases fzOk x0 w0 hx0 with h1 | ⟨k0, hfr0, hns0, hnoc0, hnl0, hnp0, hnhw0, hntw0, huniq0⟩
       · omega
-      have c0 := FinishBarrierWalk.cohAtP_repin_fresh hP R c hfr0 fa0.2.1 hns0 hnoc0 hnl0 hnp0 hnhw0 hntw0
+      have c0 := FinishBarrierWalk.cohAtP_repin_fresh (w := w0) hP R c hfr0 fa0.2.1 hns0 hnoc0 hnl0 hnp0 hnhw0 hntw0
       have cg := FinishBarrierWalk.cohAtP_grow_pin hP R c0 g01 fa1 nnv fzNew hfz
       have heq : (fun x => (Function.update pin x0 (some w0) x).or (fzNew x)) =
           (fun x => (pin x).or (fz x)) := by
