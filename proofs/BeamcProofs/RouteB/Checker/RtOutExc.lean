@@ -1474,22 +1474,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               · exact h
               · rcases hpop_eq with h' | h' <;> cases h'.symm.trans hp
             rw [hfl_n]
-            have hstep_row : ∀ code : U32, ∀ i : Usize,
-                loop (fun j => mach_verify.linear.table.prim_row_loop.body code j) i =
-                  (do
-                    let r ← mach_verify.linear.table.prim_row_loop.body code i
-                    match r with
-                    | .cont j => loop (fun k => mach_verify.linear.table.prim_row_loop.body code k) j
-                    | .done v => ok v) := fun _ i => loop.eq_def _ i
             rcases hput with ⟨_, rfl, hd1⟩ | ⟨_, rfl, hd1⟩
             · have hp12 : mach_verify.linear.table.prim_row 12#u32 =
                   ok (some ⟨12#u32, .XRegs 1#u8, false, mach_verify.linear.table.BAR_PRIM⟩) := by
                 unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
-                rw [hstep_row 12#u32 0#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
                   mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [hstep_row 12#u32 1#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
                   mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [hstep_row 12#u32 2#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
                   mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               refine ⟨_, ?_⟩
@@ -1500,13 +1493,13 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             · have hp13 : mach_verify.linear.table.prim_row 13#u32 =
                   ok (some ⟨13#u32, .XRegs 1#u8, false, mach_verify.linear.table.BAR_PRIM⟩) := by
                 unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
-                rw [hstep_row 13#u32 0#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
                   mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [hstep_row 13#u32 1#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
                   mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [hstep_row 13#u32 2#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
                   mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [hstep_row 13#u32 3#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
                   mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               refine ⟨_, ?_⟩
@@ -1515,7 +1508,13 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               simp [hp13, hlen1, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body,
                 certcheck_mach.path_check.barrier_key_loop0]
           obtain ⟨keyPut, hkeyPut⟩ := hkey_put
-          refine ⟨_, _, _, _, _, QM.hb, QM.hk, hkeyPut, QM.pc, ⟨[v], land1, fun j0 d q v0 hd hq hv => ?_⟩, fun ds pa t h => by
+          have hfl_n' : flM = none := by
+            rcases hflM with h | ⟨hp, -⟩
+            · exact h
+            · rcases hpop_eq with h' | h' <;> cases h'.symm.trans hp
+          have land1' : ExcLand (P.X g) (.Prim dsM popM usM flM) σ1 σ' [v] := by
+            rw [hfl_n']; exact land1
+          refine ⟨_, _, _, _, _, QM.hb, QM.hk, hkeyPut, QM.pc, ⟨[v], land1', fun j0 d q v0 hd hq hv => ?_⟩, fun ds pa t h => by
             rw [QM.hk] at h; cases h⟩
           have hj0 : j0 = 0 := by
             have h := (List.getElem?_eq_some_iff.mp hv).1; simp at h; omega
@@ -1524,10 +1523,27 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have ty : (P.X g).f.val_types.val[d.val]? = some .Term := by
             have wf : BeamcProofs.SsaSym.PrimTyped (P.X g).f popM dsM.val usM.val :=
               (F.edge.wf.2 bM sbM QM.hb).1 _ (List.mem_of_getElem? QM.hk)
-            have hd' : d ∈ dsM.val := by simpa [verifierDestinations] using List.mem_of_getElem? hd
+            have hd' : d ∈ dsM.val := by
+              simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using List.mem_of_getElem? hd
             rcases hpop_eq with h | h <;> (rw [h] at wf; exact wf.2.2 d hd')
-          refine ⟨.Term, _, v, ty, at1 0 q hq, ?_, fun _ => rfl, fun h => by cases h⟩
-          rw [wordAt_x S hg hctx (by decide), eA, eP]; exact hrep0
+          refine ⟨.Term, _, v, ty, at1 0 q hq, ?_, fun _ => rfl, fun h => ?_⟩
+          · rw [wordAt_x S hg hctx (by decide), eA, eP]; exact hrep0
+          · exfalso
+            have hd' : d ∈ dsM.val := by
+              simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using List.mem_of_getElem? hd
+            cases h with
+            | @get blk2 ds2 ar2 x2 _ hb2 hi2 hv2 =>
+              have hhere : BeamcProofs.Opt.Extracted.SinkLayout.Defines (P.X g).f d bM (some kbM) :=
+                ⟨sbM, _, QM.hb, QM.hk, hd'⟩
+              have hthere : BeamcProofs.Opt.Extracted.SinkLayout.Defines (P.X g).f d _ (some _) :=
+                ⟨blk2, _, hb2, hi2, List.mem_of_getElem? hv2⟩
+              have ⟨eb, ek⟩ := BeamcProofs.Opt.Extracted.SinkLayout.uniqueDefs_unique QM.uniq hhere hthere
+              subst eb
+              injection ek with ek
+              subst ek
+              rw [QM.hb] at hb2; cases Option.some.inj hb2
+              rw [QM.hk] at hi2; injection Option.some.inj hi2 with _ epop _
+              rcases hpop_eq with h | h <;> cases h.symm.trans epop
         -- homes
         obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0,
           args0, H0⟩ := bar_here S hg hp hx hl hk hI A ra
@@ -2129,22 +2145,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       have hp18 : mach_verify.linear.table.prim_row 18#u32 =
           ok (some ⟨18#u32, .XRegs 3#u8, true, mach_verify.linear.table.BAR_PRIM⟩) := by
         unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
-        have step : ∀ i : Usize,
-            loop (fun j => mach_verify.linear.table.prim_row_loop.body 18#u32 j) i =
-              (do
-                let r ← mach_verify.linear.table.prim_row_loop.body 18#u32 i
-                match r with
-                | .cont j => loop (fun k => mach_verify.linear.table.prim_row_loop.body 18#u32 k) j
-                | .done v => ok v) := fun i => loop.eq_def _ i
-        rw [step 0#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
           mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-        rw [step 1#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
           mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-        rw [step 2#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
           mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-        rw [step 3#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
           mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-        rw [step 4#usize]; simp [mach_verify.linear.table.prim_row_loop.body,
+        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
           mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
       have hdefs_get : certcheck_mach.path_check.prim_defs_ok ds.deref .GetException us.deref = ok true := by
         unfold certcheck_mach.path_check.prim_defs_ok encode.prim_key encode.serialize_prim
