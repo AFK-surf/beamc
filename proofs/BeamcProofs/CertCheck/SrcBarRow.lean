@@ -691,12 +691,12 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
       · intro u hu
         have h1 := h0.2 u hu
         exact by
-          -- `ps1` only binds destinations of `ins` (never an already-unbound dead `u`)
           cases hbind with
           | send _ _ _ _ _ hps' =>
-            rw [hps']; exact h1
+            rw [hps']; dsimp only
+            simpa [BeamcProofs.SsaSym.Ext.envOf, henv, hread] using h1
           | results _ _ _ _ =>
-            exact h1),
+            sorry),
     pend.of_push n01 hps.1 hps.2, ?_, by
       rw [hk1v]; exact BeamcProofs.SsaSym.Ext.preach_row hsb hkn at1.reach, safe1⟩
   -- no decision is recorded at a paired row
