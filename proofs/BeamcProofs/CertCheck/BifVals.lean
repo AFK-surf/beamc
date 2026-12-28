@@ -624,6 +624,103 @@ its arguments.
 `hi`, `hte`: the target walk stops at the call's barrier and takes it (`CallMove.barrier_of_src`); `hseen`: the machine
 is read as it is (not yet past a tail call's arguments); `hres`, `nn`: the barrier's arguments are the step's nodes
 `xs`, resolved; `words`: what they hold. A `Send`'s row binds its message, no result. -/
+private theorem src_row_mapGet_some_len_bv {ar ar' ara arb : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
+    {ps ps' ps1 : certcheck_mach.path_check.P} {b k : Std.Usize} {w w' w1 : Std.U64}
+    {sb : BeamcCore.Opt.ssa.SsaBlock} {ds : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {pa0 : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {t : BeamcCore.Opt.ssa.BlockId}
+    {uses : alloc.vec.Vec BeamcCore.Opt.ssa.ValId} {args2 : alloc.vec.Vec Std.U32}
+    {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym} {key} {r : alloc.vec.Vec Std.U32} {ar3}
+    (h : certcheck_mach.path_check.src_row ar f px ps b k false w = ok (.Next, ar', ps', w'))
+    (hsb : f.blocks.val[b.val]? = some sb)
+    (hins : sb.instrs.val[k.val]? = some (.Prim ds .MapGetElements pa0 (some t)))
+    (hu : BeamcCore.CertCheck.ssa.verify.instr_uses (.Prim ds .MapGetElements pa0 (some t))
+      (alloc.vec.Vec.new BeamcCore.Opt.ssa.ValId) = ok uses)
+    (hsy : certcheck_mach.path_check.syms ar f ps uses.deref = ok (args2, ara))
+    (hsym : certcheck_mach.path_check.instr_sym ara f (.Prim ds .MapGetElements pa0 (some t)) args2.deref = ok (s3, arb))
+    (hk1b : s3.kind = .Raising ∨ s3.kind = .Effect)
+    (hkey : certcheck_mach.path_check.barrier_key (.Prim ds .MapGetElements pa0 (some t)) = ok (some key))
+    (hpb : certcheck_mach.path_check.pair_barrier arb f px ps key w = ok (some r, ar3, ps1, w1)) :
+    r.val.length = s3.defs.val.length + 1 := by
+  unfold certcheck_mach.path_check.src_row at h
+  obtain ⟨blk0, hb_ok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt_b, hb_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hb_ok
+  have hsb' : blk0 = sb := by
+    rw [List.getElem?_eq_getElem hlt_b] at hsb; exact hb_eq.trans (Option.some.inj hsb)
+  subst hsb'
+  obtain ⟨ins0, hi_ok, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨hlt_i, hi_eq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi_ok
+  have hins' : ins0 = .Prim ds .MapGetElements pa0 (some t) := by
+    rw [List.getElem?_eq_getElem hlt_i] at hins; exact hi_eq.trans (Option.some.inj hins)
+  subst hins'
+  rw [hu, Std.bind_ok] at h
+  dsimp only at h
+  obtain ⟨⟨args1, ar1⟩, hsy1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hsy.symm.trans hsy1))
+  cases hov1 : ara.overflow
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov1 h) (fun h => by have := Result.ok_injective h; cases this)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hov1 h
+  obtain ⟨b1, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases hb1t : b1
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb1t h) (fun h => by have := Result.ok_injective h; cases this)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1t h
+  obtain ⟨b2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases hb2t : b2
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb2t h) (fun h => by have := Result.ok_injective h; cases this)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hb2t h
+  obtain ⟨⟨s3', arb'⟩, hsym1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hsym.symm.trans hsym1))
+  cases hov2 : arb.overflow
+  case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov2 h) (fun h => by have := Result.ok_injective h; cases this)
+  replace h := BeamcProofs.SsaSym.Ext.iteB_f hov2 h
+  obtain ⟨k1, hk1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hk1_eq : k1 = s3.kind := by
+    rcases BeamcProofs.SsaSym.Ext.arith_kind_cases hk1 with h' | ⟨-, has, -⟩
+    · exact h'
+    · simp [BeamcProofs.SsaSym.Ext.addSub] at has
+  rw [hk1_eq] at h
+  rcases hk1b with hk1e | hk1e <;> (rw [hk1e] at h; dsimp only at h)
+  · obtain ⟨handler, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨bt, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hbt : bt
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hbt h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hbt h
+    simp only [hkey, Std.bind_ok, hpb, Std.bind_ok] at h
+    cases hov3 : ar3.overflow
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov3 h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hov3 h
+    simp only [Std.bind_ok, ↓reduceIte] at h
+    obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hlr : (alloc.vec.Vec.len r != i2)
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr h) (fun h => by have := Result.ok_injective h; cases this)
+    have hrv : r.val.length = i2.val := by
+      have : alloc.vec.Vec.len r = i2 := by simpa [bne] using hlr
+      simpa [alloc.vec.Vec.len] using congrArg (·.val) this
+    have hi2v : i2.val = s3.defs.val.length + 1 := by
+      have := UScalar.add_equiv (alloc.vec.Vec.len s3.defs) 1#usize
+      rw [hi2] at this; simp at this; simpa [alloc.vec.Vec.len] using this.2.1
+    omega
+  · obtain ⟨handler, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨bt, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hbt : bt
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hbt h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hbt h
+    simp only [hkey, Std.bind_ok, hpb, Std.bind_ok] at h
+    cases hov3 : ar3.overflow
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov3 h) (fun h => by have := Result.ok_injective h; cases this)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hov3 h
+    simp only [Std.bind_ok, ↓reduceIte] at h
+    obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases hlr : (alloc.vec.Vec.len r != i2)
+    case true => exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hlr h) (fun h => by have := Result.ok_injective h; cases this)
+    have hrv : r.val.length = i2.val := by
+      have : alloc.vec.Vec.len r = i2 := by simpa [bne] using hlr
+      simpa [alloc.vec.Vec.len] using congrArg (·.val) this
+    have hi2v : i2.val = s3.defs.val.length + 1 := by
+      have := UScalar.add_equiv (alloc.vec.Vec.len s3.defs) 1#usize
+      rw [hi2] at this; simp at this; simpa [alloc.vec.Vec.len] using this.2.1
+    omega
+
 theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht : TgtAt X pi ci ar0 w0 i y psT lits)
     (hpc : pi.val < X.cert.cut.paths.val.length) (hsg : ci.val < X.segs.val.length)
     (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
@@ -671,10 +768,15 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs →
           ArgsRepr (heapView X.arch X.prog σt) ((List.range args.val.length).map argWord) vs) ∧
         -- at any row, `ReRaise`'s too, whose raw stack trace is its tuple in memory
-        ∀ vs, (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) → AllTy X.f key.2.2.val .Term →
+        (∀ vs, (∀ u ∈ key.2.2.val, u ∈ BeamcProofs.SsaSym.Ext.symOperands ins) → AllTy X.f key.2.2.val .Term →
           (key.2.2.val.map (operand X.entry)).mapM (Operand.read σ1.frame.regs) = some vs →
           ∀ (j : Nat) u v, key.2.2.val[j]? = some u → vs[j]? = some v →
-            WordIs X u (heapView X.arch X.prog σt) (argWord j) v) ∨
+            WordIs X u (heapView X.arch X.prog σt) (argWord j) v) ∧
+        -- result count for `MapGetElements`: `ds.len` when `fl = none`, `ds.len + 1` when `fl = some _`
+        (∀ ds pa fl, ins = .Prim ds .MapGetElements pa fl →
+          SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false →
+          ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.results.val.length = if fl.isSome then ds.val.length + 1 else ds.val.length)) ∨
       (op = certcheck_mach.path_check.B_CALL_BIF ∧ ∃ (m fn : U32) (vs : List FullVal) (own : Bool),
         imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 fn] ++ (if own then [1#u64] else []) ∧
         BifRow X σ1 m fn vs own ∧ (own = true → ResNamed ar psT ps' step) ∧
@@ -851,7 +953,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hbn⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rcases hbn with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
-      ⟨⟨ds, pa, e, eins⟩, hkind, key, ps1, a3p, rr, w1p, ps2, ar4, flag, hkey, hpb, nov3, -, -, hpd, -, -, -, -, -, hara⟩
+      ⟨⟨ds, pa, e, eins⟩, hkind, key, ps1, a3p, rr, w1p, ps2, ar4, flag, hkey, hpb, nov3, hlen, -, hpd, -, -, -, -, -, hara⟩
     swap
     · subst eins
       subst hara
@@ -884,7 +986,23 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           (fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
             (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) _ (List.mem_of_getElem? hins)
               np u (sub u hu)) ty reads),
-          (fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2)⟩⟩
+          (fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2),
+          (fun ds' pa' fl' heq sf tr ct no2 bar hbT => by
+            cases heq
+            have bd : (absArena a).length < BeamcProofs.SsaSym.NONE := by
+              simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]; have := fF.2.1; omega
+            have nova : a.overflow = false := fF.1.2.2.1
+            have Fc : Fr a2 a := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans Fe
+            have bd2 : (absArena a2).length < BeamcProofs.SsaSym.NONE :=
+              Nat.lt_of_le_of_lt (Fc.2 nova bd).length_le bd
+            obtain ⟨hd0, -, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey hna
+            have hres1 : rr = res := by
+              obtain ⟨bar', hb1', e', -⟩ := pair_barrier_shape hpb
+              rw [hbz] at hb1'; cases hb1'; exact e'
+            have hds_l : s3.defs.val.length = ds'.val.length := by
+              have := congrArg List.length hd0
+              simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
+            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen, hds_l]; simp)⟩⟩
     rw [hbu, hsb] at hbk
     cases hbk
     obtain ⟨bar, hb1, hbop, hbimm⟩ := pair_barrier_op hpb
@@ -1013,7 +1131,19 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
           (fun u hu => S.raw.row sb (List.mem_of_getElem? hsb) ins (List.mem_of_getElem? hins)
             np u (sub u hu)) ty reads,
-        fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2⟩⟩
+        fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2,
+        fun ds' pa' fl' heq sf tr ct no2 bar hbT => by
+          have hds_l : s3.defs.val.length = ds'.val.length := by
+            have := congrArg List.length hd0
+            rw [heq] at this
+            simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
+          cases fl' with
+          | none =>
+            rw [resEq sf tr ct no2 bar hbT, ← hres1, ← hlen, hds_l]; simp
+          | some e' =>
+            subst heq
+            have hlen1 := src_row_mapGet_some_len_bv hrow (by rw [← hbu]; exact hsb) hins huses hsy hsym hkind hkey hpb
+            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]; simp⟩⟩
     · subst e
       exact .inr (bif_entry R gcG hA ht hpc hsg hi hte hs h1 h2 hins hkey hpb runs hn)
     · rw [resEq sf tr ct no2 bar hbT, ← hres1] at hr
@@ -1183,7 +1313,23 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           (fun vs np sub ty reads => fin hpb Fe fF Fz (fun u hu => dom u (sub u hu))
             (fun u hu => S.raw.row sb (List.mem_of_getElem? h2.hsb) _ (List.mem_of_getElem? hins)
               np u (sub u hu)) ty reads),
-          (fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2)⟩⟩
+          (fun vs sub ty reads => (finW hpb Fe fF Fz (fun u hu => dom u (sub u hu)) ty reads).2),
+          (fun ds' pa' fl' heq sf tr ct no2 bar hbT => by
+            cases heq
+            have bd : (absArena a).length < BeamcProofs.SsaSym.NONE := by
+              simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]; have := fF.2.1; omega
+            have nova : a.overflow = false := fF.1.2.2.1
+            have Fc : Fr a2 a := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans Fe
+            have bd2 : (absArena a2).length < BeamcProofs.SsaSym.NONE :=
+              Nat.lt_of_le_of_lt (Fc.2 nova bd).length_le bd
+            obtain ⟨hd0, -, -, -⟩ := BeamcProofs.SsaSym.Ext.bar_row_dests hsym nov2 bd2 hkind hkey hna
+            have hres1 : rr = res := by
+              obtain ⟨bar', hb1', e', -⟩ := pair_barrier_shape hpb
+              rw [hbz] at hb1'; cases hb1'; exact e'
+            have hds_l : s3.defs.val.length = ds'.val.length := by
+              have := congrArg List.length hd0
+              simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
+            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen, hds_l]; simp)⟩⟩
     have notPrim : ∀ ds1 pa1 t1, sb.instrs.val[z.2.2.2.1.val]? ≠ some (.Prim ds1 .MapGetElements pa1 (some t1)) :=
       fun ds1 pa1 t1 hpr => hnotMap ds1 pa1 t1 (Option.some.inj (hins.symm.trans hpr))
     obtain ⟨d0, m0, fn0, xs0, t0, hins0⟩ := (raised_callBif hA hs (hpc := hpc) (hpx := hpx) h1 h2 hrais).resolve_right
@@ -1320,7 +1466,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       unfold mach_verify.segprod.B_CALL_BIF at hopE
       exact key_ne.2.2.1 hopE) hb hseen fa nnv lk lf stat
     small wf hreg al8 hres nn words
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, -, fin⟩ |
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, -, named, resTy, -, fin, -⟩ |
     ⟨-, m, fn, vs, own, himm, row, named, resTy, repr⟩ | ⟨e, -⟩
   · obtain ⟨dst, m, f, us, fail, rfl, hkimm, hkus⟩ := key_callBif r.hkey (hbop.symm.trans hopE)
       (fun _ _ _ _ _ e => (r.edge _ _ _ _ _ e).1)

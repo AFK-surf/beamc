@@ -220,7 +220,7 @@ theorem prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun)
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, -⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
@@ -338,7 +338,10 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ q ∈ bar.results.val, ∀ u,
           ar.nodes.val[q.val]? = some (.Val u) →
             (P.X g).f.val_types.val[u.val]? = some (if code = 8#u32 then .Bool else .Term)) ∧
-        ResNamed ar psT ps' step) := by
+        ResNamed ar psT ps' step) ∧
+      (pop = .MapGetElements → ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
+        ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+        bar.results.val.length = if fl.isSome then ds.val.length + 1 else ds.val.length) := by
   have F := S.fn g hg
   obtain ⟨eA, -⟩ := S.shared g hg
   obtain ⟨ar1, hxw, gr⟩ := B.words
@@ -362,7 +365,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       (argWord := fun j => xWord mabi σt j)
       (fun coh e1 _ => BeamcProofs.CertCheck.SameArgs.resolver_words S.call.xr S.call.hoff hxw hres nn fa.1
         (gr.1.trans pre) (BeamcProofs.CertCheck.LiveWalk.ovf_of_grows gr F.room) fa.2.2.2.1 coh (e1.trans hctx))
-  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin⟩ | ⟨e, -⟩ | ⟨e, -⟩
+  rcases arms with ⟨b, k, sb, ins, key, r, hbop, hbimm, klen, -, resTy, nmd, fin, resLen⟩ | ⟨e, -⟩ | ⟨e, -⟩
   rotate_left
   · exact absurd (e.symm.trans hopE) key_ne_prim.2.1
   · exact absurd (e.symm.trans hopE) (by unfold certcheck_mach.path_check.B_TAIL_APPLY; decide)
@@ -435,8 +438,11 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
       · have ep := cc.2.1 rfl
         rw [ep] at ty
         rw [if_neg (by decide : (11#u32) ≠ 8#u32)]; exact ty.2.2 d hd
-    exact fun tr ct no => ⟨resTy notMapMG (T := if code' = 8#u32 then .Bool else .Term) dty (F.fwd ci hs) tr ct no,
-      nmd notMapMG (F.fwd ci hs) tr ct no⟩
+    exact ⟨fun tr ct no => ⟨resTy notMapMG (T := if code' = 8#u32 then .Bool else .Term) dty (F.fwd ci hs) tr ct no,
+      nmd notMapMG (F.fwd ci hs) tr ct no⟩,
+      fun hpop tr ct no bar hbT => by
+        subst hpop
+        exact resLen ds us fl rfl (F.fwd ci hs) tr ct no bar hbT⟩
 
 /-- **Both sides at an exception primitive's call** (SAME-REQUEST): the barrier's step, and the source at its row of
 the same primitive, with as many operands. -/
