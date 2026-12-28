@@ -1098,6 +1098,25 @@ private theorem prim_key_loop_nil (k : alloc.vec.Vec Std.U64) :
   rw [loop.eq_def]
   simp [encode.prim_key_loop.body, alloc.vec.Vec.len, alloc.vec.Vec.new]
 
+private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) := by
+  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by decide)
+  unfold encode.prim_key encode.serialize_prim
+  simp only [lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new, dif_pos h1, prim_key_loop_nil]
+  exact ⟨_, rfl⟩
+
+private theorem prim_key_ok_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) := by
+  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by decide)
+  unfold encode.prim_key encode.serialize_prim
+  simp only [lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new, dif_pos h1, prim_key_loop_nil]
+  exact ⟨_, rfl⟩
+
+private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) := by
+  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by decide)
+  have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
+  unfold encode.prim_key encode.serialize_prim
+  simp only [hk18, lift, bind_ok, alloc.vec.Vec.push, alloc.vec.Vec.new, dif_pos h1, prim_key_loop_nil]
+  exact ⟨_, rfl⟩
+
 private theorem prim_row_12 :
     mach_verify.linear.table.prim_row 12#u32 =
       ok (some ⟨12#u32, .XRegs 1#u32, true, mach_verify.linear.table.BAR_PRIM⟩) := by
@@ -1524,23 +1543,15 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               · exact h
               · rcases hpop_eq with h' | h' <;> cases h'.symm.trans hp
             rw [hfl_n]
-            have hpk_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) := by
-              unfold encode.prim_key encode.serialize_prim
-              simp only [lift, bind_ok, UScalar.cast_val_eq, prim_key_loop_nil]
-              exact ⟨_, by simp [alloc.vec.Vec.push, alloc.vec.Vec.new]⟩
-            have hpk_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) := by
-              unfold encode.prim_key encode.serialize_prim
-              simp only [lift, bind_ok, UScalar.cast_val_eq, prim_key_loop_nil]
-              exact ⟨_, by simp [alloc.vec.Vec.push, alloc.vec.Vec.new]⟩
             rcases hput with ⟨_, rfl, hd1⟩ | ⟨_, rfl, hd1⟩
-            · obtain ⟨kp, hkp⟩ := hpk_12
+            · obtain ⟨kp, hkp⟩ := prim_key_ok_12
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               refine ⟨_, ?_⟩
               unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
                 certcheck_mach.path_check.prim_query_key
               simp only [hkp, bind_ok]; dsimp only
               simp only [prim_row_12, hlen1, certcheck_mach.path_check.barrier_key_loop0, bind_ok, ite_true]
-            · obtain ⟨kp, hkp⟩ := hpk_13
+            · obtain ⟨kp, hkp⟩ := prim_key_ok_13
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               refine ⟨_, ?_⟩
               unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
@@ -2186,20 +2197,17 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     rw [seenB]
     obtain ⟨-, places⟩ := (prim_places R0 S hg H ha2 B2).2 bar hbar
     refine ⟨_, _, _, _, _, Q.hb, Q.hk, by
-      have hpk_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) := by
-        unfold encode.prim_key encode.serialize_prim
-        have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
-        simp only [hk18, lift, bind_ok, UScalar.cast_val_eq, prim_key_loop_nil]
-        exact ⟨_, by simp [alloc.vec.Vec.push, alloc.vec.Vec.new]⟩
-      obtain ⟨kp18, hkp18⟩ := hpk_18
+      obtain ⟨kp18, hkp18⟩ := prim_key_ok_18
       have hdefs_get : certcheck_mach.path_check.prim_defs_ok ds.deref .GetException us.deref = ok true := by
         unfold certcheck_mach.path_check.prim_defs_ok
         have hlen3 : Slice.len ds.deref = 3#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using d3
-        simp only [hkp18, bind_ok]; dsimp only
+        simp only [hkp18, bind_ok]
+        change (do let o ← mach_verify.linear.table.prim_row 18#u32; _) = ok true
         simp only [prim_row_18, hlen3, bind_ok, ite_true]
       have hqk_get : certcheck_mach.path_check.prim_query_key .GetException = ok none := by
         unfold certcheck_mach.path_check.prim_query_key
-        simp only [hkp18, bind_ok]; dsimp only
+        simp only [hkp18, bind_ok]
+        change (do let o ← mach_verify.linear.table.prim_row 18#u32; _) = ok none
         simp only [prim_row_18, bind_ok]
       unfold certcheck_mach.path_check.barrier_key
       simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get], Q.pc,
