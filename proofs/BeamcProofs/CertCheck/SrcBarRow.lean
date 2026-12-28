@@ -705,6 +705,9 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
               rw [List.getElem?_set_self (by omega)] at hget
               have hvi : v.val = i := Option.some.inj hget
               subst hins'
+              rcases back with ⟨retI, pwVal, sendW⟩ | ⟨vs, L, vals⟩
+              swap
+              · obtain ⟨_, _, _, _, eins, -⟩ := L.exc; cases eins
               obtain ⟨x, hregs, hx⟩ := retI.val dst rfl
               have dom := BeamcProofs.SsaSym.Ext.row_scoped S.pscope at1.reach hsb hins huses msg
                 (by simp [BeamcProofs.SsaSym.Ext.symOperands,
@@ -768,10 +771,11 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
               set r := rr.val[j]
               have hrm : r ∈ rr.val := List.mem_of_getElem? hrj
               have hd_ver : (verifierDestinations ins)[j]? = some d := by rw [← d1]; exact hdj
+              subst e
               have node1 : ar1.nodes.val[r.val]? = some (.Val d) :=
                 BeamcProofs.RouteB.Checker.SrcFrame.node_exc_next hexc novc bdc.1 (dst1 j d r (by rw [d1]; exact hd_ver) hrj)
               obtain ⟨l3, l3n, l3v⟩ := pendR r hrm preZ' d node1
-              subst hr_eq
+              rw [← hr_eq] at hd
               rcases back with ⟨retI, pwVal, sendW⟩ | ⟨vs, L, vals⟩
               · obtain ⟨r0, hr0⟩ : ∃ r0, rr.val = [r0] :=
                   List.length_eq_one_iff.mp (by have := List.length_pos_of_mem hrm; have := d2 retI.one retI.noMap; omega)
