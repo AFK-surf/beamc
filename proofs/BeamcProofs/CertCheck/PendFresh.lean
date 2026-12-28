@@ -2958,7 +2958,7 @@ theorem applyGc_noKid (R : Reads) {x : Nat} {kf : U32}
     | some c =>
       obtain ⟨ggb, hok⟩ := gcBoundary_noKid R hfr hnn nk nst hcsr hroots hgb
       obtain ⟨st2, hst2, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨ie, ve, -, -, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
+      obtain ⟨ie, ve, -, hve, est2⟩ := BeamcProofs.CertCheck.FinishBarrier.new_epoch_eq hst2
       split at h
       · split at h
         · obtain ⟨⟨i1, ar2, st3⟩, hrg, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -2971,17 +2971,18 @@ theorem applyGc_noKid (R : Reads) {x : Nat} {kf : U32}
           have ho1 : ar1.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows hr_g ho2
           obtain ⟨nk1, nst1, hcar⟩ := hok ho1
           have nst2' : ¬ StateNodeF ({ st2 with mem := c, mem_facts := alloc.vec.Vec.len c }) x := by
+            rw [est2]
             intro hs
             rcases hs with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
-            · exact nst1 (.inl (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))
-            · rcases hx with h1 | h2
+            · dsimp only at he; exact nst1 (.inl (.inl ⟨e, he, rfl⟩))
+            · dsimp only at he; rcases hx with h1 | h2
               · exact (hcar c rfl e he).1 h1
               · exact (hcar c rfl e he).2 h2
-            · exact nst1 (.inl (.inr (.inr (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))))
-            · rw [est2] at he; exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
-            · exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, by rw [est2] at ht; exact ht, rfl⟩)))))
-            · rw [est2] at hne; exact hne rfl
-          obtain ⟨_, rrg⟩ := reg_get_noKid (prefix_getElem? ggb.1 hfr) hnn nk1 nst2' hrg
+            · dsimp only at he; exact nst1 (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
+            · dsimp only at he; rw [hve] at he; exact nst1 (.inl (.inl ⟨e, he, rfl⟩))
+            · dsimp only at ht; exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
+            · dsimp only at hne; exact hne rfl
+          obtain ⟨_, rrg⟩ := reg_get_noKid (prefix_getElem? ggb.1 hfr) nk1 nst2' hrg
           exact ⟨(rrg ho2).1, (rrg ho2).2.1⟩
         · have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
@@ -2989,30 +2990,32 @@ theorem applyGc_noKid (R : Reads) {x : Nat} {kf : U32}
           exact ⟨ggb, fun ho1 => by
             obtain ⟨nk1, nst1, hcar⟩ := hok ho1
             refine ⟨nk1, fun hs => ?_⟩
+            rw [est2] at hs
             rcases hs with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
-            · dsimp only at he; exact nst1 (.inl (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))
+            · dsimp only at he; exact nst1 (.inl (.inl ⟨e, he, rfl⟩))
             · dsimp only at he; rcases hx with h1 | h2
               · exact (hcar c rfl e he).1 h1
               · exact (hcar c rfl e he).2 h2
-            · dsimp only at he; exact nst1 (.inl (.inr (.inr (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))))
-            · dsimp only at he; rw [est2] at he; exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
-            · dsimp only at ht; exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, by rw [est2] at ht; exact ht, rfl⟩)))))
-            · dsimp only at hne; rw [est2] at hne; exact hne rfl⟩
+            · dsimp only at he; exact nst1 (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
+            · dsimp only at he; rw [hve] at he; exact nst1 (.inl (.inl ⟨e, he, rfl⟩))
+            · dsimp only at ht; exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
+            · dsimp only at hne; exact hne rfl⟩
       · have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
         obtain ⟨-, rfl, rfl⟩ := e
         exact ⟨ggb, fun ho1 => by
           obtain ⟨nk1, nst1, hcar⟩ := hok ho1
           refine ⟨nk1, fun hs => ?_⟩
+          rw [est2] at hs
           rcases hs with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
-          · dsimp only at he; exact nst1 (.inl (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))
+          · dsimp only at he; exact nst1 (.inl (.inl ⟨e, he, rfl⟩))
           · dsimp only at he; rcases hx with h1 | h2
             · exact (hcar c rfl e he).1 h1
             · exact (hcar c rfl e he).2 h2
-          · dsimp only at he; exact nst1 (.inl (.inr (.inr (.inl ⟨e, by rw [est2] at he; exact he, rfl⟩))))
-          · dsimp only at he; rw [est2] at he; exact nst1 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
-          · dsimp only at ht; exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, by rw [est2] at ht; exact ht, rfl⟩)))))
-          · dsimp only at hne; rw [est2] at hne; exact hne rfl⟩
+          · dsimp only at he; exact nst1 (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
+          · dsimp only at he; rw [hve] at he; exact nst1 (.inl (.inl ⟨e, he, rfl⟩))
+          · dsimp only at ht; exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
+          · dsimp only at hne; exact hne rfl⟩
   · simp at h
 
 /-- **Any walk iteration** (running or stopping with no non-`VALID` `Bad` code) preserves
@@ -3163,7 +3166,15 @@ theorem iter_noKid (R : Reads) (gcG : BeamcProofs.CertCheck.CutWalk.GcGrows) {x 
         obtain ⟨nk1, nst1, -⟩ := hres.2 ho1
         have ss1 := BeamcProofs.CertCheck.CovIter.sstep_resolveAll R hr
         have ba1 : BeamcProofs.CertCheck.SubstState.Below (ar1, st1) := (ss1.2 ba ho1).1
-        exact (applyWrites_noKid R (prefix_getElem? hres.1.1 hfr) hnn ba1 nk1 nst1 hws' hw).2 ho'
+        obtain ⟨nk2, nst2⟩ := (applyWrites_noKid R (prefix_getElem? hres.1.1 hfr) hnn ba1 nk1 nst1 hws' hw).2 ho'
+        refine ⟨nk2, fun hs => ?_⟩
+        rcases hs with ((⟨e, he, rfl⟩ | ⟨e, he, hx⟩ | ⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | ⟨t, ht, rfl⟩) | ⟨hne, rfl⟩)
+        · dsimp only at he; exact nst2 (.inl (.inl ⟨e, he, rfl⟩))
+        · dsimp only at he; exact nst2 (.inl (.inr (.inl ⟨e, he, hx⟩)))
+        · dsimp only at he; exact nst2 (.inl (.inr (.inr (.inl ⟨e, he, rfl⟩))))
+        · dsimp only at he; exact nst2 (.inl (.inr (.inr (.inr (.inl ⟨e, he, rfl⟩)))))
+        · dsimp only at ht; exact nst2 (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
+        · dsimp only at hne; exact hne rfl
       · have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         exact absurd (nobad e.2.2.2.2.symm _ e.2.2.2.1.symm) (by simp [certcheck_mach.CM_ALIAS, certcheck_mach.CM_CHOICE, certcheck_mach.CM_SEGMENT, opt_verify.VALID])
     · obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
