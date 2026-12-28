@@ -151,6 +151,63 @@ theorem srcOff_of_exc (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
       rw [heq]; exact hne⟩
   exact hAn x (by rw [hA']; exact List.mem_append_right _ hx) (UScalar.eq_of_val_eq (hh.trans epv.symm))
 
+/-- **An accepted branch-only `MapGetElements` check that claims the other outcome** (`SrcOff`'s record facts):
+`tk`, whether the source path took the miss edge, disagrees with `flag = 0`. -/
+theorem srcOff_of_prim_branch (R : Reads) {X : CutCtx World} {pi ci : Std.Usize}
+    {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64} {i : Nat}
+    {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
+    {lits : certcheck_word.Lits} (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true)
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) (hpc : pi.val < X.cert.cut.paths.val.length)
+    (hsg : ci.val < X.segs.val.length) {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st st2 : certcheck_mach.MState} {cur cur2 : certcheck_mach.Cursor}
+    {ps' : certcheck_mach.path_check.P} {step op imm args}
+    (hi : BeamcProofs.RouteB.Checker.Walk.Iter X.segs.val[ci.val]
+      (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y
+      (ar, st, cur, .Barrier step op imm args, false))
+    (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
+      (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
+    {npin : Nat → Option (BitVec 64)}
+    {arP arF : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 ps2 : certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {flag : Std.U32} {tk : Bool}
+    {w w' : Std.U64} {ex : Std.U8}
+    (hpd : certcheck_mach.path_check.prim_branch_decide arP ps1 px flag tk w = ok (ex, arF, ps2, w'))
+    (hv : ex = certcheck_mach.path_check.EXC_RAISED ∨ ex = opt_verify.VALID)
+    (hlog : Log ps1 = Log psS0) (hnb : ps1.next_bar.val = psT.bars.val.length + 1)
+    (hfl : ∀ bar, psS0.bars.val[psT.bars.val.length]? = some bar → bar.results.val[0]? = some flag)
+    (pre : arS0.nodes.val <+: arF.nodes.val)
+    (pin : ∀ bar r, ps'.bars.val[psT.bars.val.length]? = some bar → bar.results.val[0]? = some r →
+      ∃ w, npin r.val = some w ∧ tk ≠ decide (w = BitVec.ofNat 64 0)) :
+    SrcOff X pi ci ar0 w0 ps' st2.epoch.val npin := by
+  intro arS0' psS0' wS0' hs'
+  obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs hs'
+  obtain ⟨he2, ⟨l, hl⟩, hle, bar, hb1, hb2, hbe⟩ := barrier_lits R ht hy hs hpc hsg hi hte
+  obtain ⟨nv, lit, ep, stp, ic, A, B, n, bar', hic, hc, hnv, hn, hbar, hep, hA, hAn⟩ :=
+    ExcDecide.prim_branch_decide_lit hpd hv
+  simp only [Prod.mk.injEq] at hlog
+  obtain rfl : n = psT.bars.val.length := by omega
+  rw [hlog.1, hb1] at hbar
+  obtain rfl := Option.some.inj hbar
+  have epv : ep.val = st2.epoch.val := by rw [hep, hbe]; exact epoch_succ_val he2
+  obtain ⟨wr, hw, hne⟩ := pin bar flag hb2 (hfl bar hb1)
+  rw [hlog.2.2.1, hl] at hA
+  obtain ⟨A', hA', hl'⟩ : ∃ A', A = ps'.lit_at.val ++ A' ∧ l = A' ++ (stp, lit, tk, ep) :: B := by
+    rcases List.append_eq_append_iff.mp hA with ⟨a, h1, h2⟩ | ⟨c, h1, h2⟩
+    · exact ⟨a, h1, h2⟩
+    · cases c with
+      | nil => exact ⟨[], by rw [h1]; simp, by simpa using h2.symm⟩
+      | cons x c =>
+        exfalso
+        rw [List.cons_append] at h2
+        have hx := (List.cons.inj h2).1
+        have := hle x (by rw [h1]; simp)
+        rw [← hx] at this
+        simp only at this
+        omega
+  refine ⟨A', B, stp, lit, flag, nv, ep, ic, tk, 0#u64, wr, arF, by rw [hl, hl'],
+    fun x hx hh => ?_, epv, pre, hc, hic, hnv, hw, hne⟩
+  exact hAn x (by rw [hA']; exact List.mem_append_right _ hx) (UScalar.eq_of_val_eq (hh.trans epv.symm))
+
 private def reads0 : Reads := ⟨fun _ => 0, fun _ => 0, none, none, none⟩
 
 /-- **`RaisedOff` holds**: the raised row's check claims a raise. -/

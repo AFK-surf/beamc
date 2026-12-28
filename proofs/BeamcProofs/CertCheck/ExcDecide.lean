@@ -319,4 +319,83 @@ theorem exc_decide_lit {ar ar' : Arena} {ps ps' : certcheck_mach.path_check.P} {
     rw [hr0, e]
   exact ⟨r, nv, _, ep, stp, i, A, B, n, bar, hres, hi, node, nodeV, hn, hbar, hep, hl, hA⟩
 
+/-- **An accepted branch-only `MapGetElements` check** (`prim_branch_decide`): the log's first literal
+of the epoch the call opened is `SetCC(Eq, flag, 0)`, with the polarity the path claims (`takes`). -/
+theorem prim_branch_decide_lit {ar ar' : Arena} {ps ps' : certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {flag : Std.U32} {takes : Bool} {w w' : Std.U64} {ex : Std.U8}
+    (h : certcheck_mach.path_check.prim_branch_decide ar ps px flag takes w = ok (ex, ar', ps', w'))
+    (hv : ex = certcheck_mach.path_check.EXC_RAISED ∨ ex = opt_verify.VALID) :
+    ∃ (nv lit ep stp : Std.U32) (i : Std.U8) (A B : List (Std.U32 × Std.U32 × Bool × Std.U32)) (n : Nat) (bar : _),
+      ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq = ok i ∧
+      ar'.nodes.val[lit.val]? = some (.SetCC i flag nv) ∧
+      ar'.nodes.val[nv.val]? = some (.Imm 0#u64) ∧
+      ps.next_bar.val = n + 1 ∧ ps.bars.val[n]? = some bar ∧ ep = core.num.U32.saturating_add bar.epoch 1#u32 ∧
+      ps.lit_at.val = A ++ (stp, lit, takes, ep) :: B ∧ ∀ x ∈ A, x.2.2.2 ≠ ep := by
+  have bad : ∀ {a : Std.U8} {b : Arena} {p : certcheck_mach.path_check.P} {c : Std.U64},
+      a ≠ certcheck_mach.path_check.EXC_RAISED → a ≠ opt_verify.VALID →
+      ok (a, b, p, c) ≠ ok (ex, ar', ps', w') := by
+    intro a b p c h1 h2 e
+    have e := Result.ok_injective e
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, -⟩ := e
+    rcases hv with h | h
+    · exact h1 h
+    · exact h2 h
+  have d1 : certcheck.CC_DECIDE ≠ certcheck_mach.path_check.EXC_RAISED := by
+    unfold certcheck.CC_DECIDE certcheck_mach.path_check.EXC_RAISED; decide
+  have d2 : certcheck.CC_DECIDE ≠ opt_verify.VALID := by
+    unfold certcheck.CC_DECIDE opt_verify.VALID; decide
+  have s1 : opt_verify.REJECT_SIZE ≠ certcheck_mach.path_check.EXC_RAISED := by
+    unfold opt_verify.REJECT_SIZE certcheck_mach.path_check.EXC_RAISED; decide
+  have s2 : opt_verify.REJECT_SIZE ≠ opt_verify.VALID := by
+    unfold opt_verify.REJECT_SIZE opt_verify.VALID; decide
+  unfold certcheck_mach.path_check.prim_branch_decide at h
+  peel_bind h as ⟨nv, ar1⟩ with hnv
+  peel_bind h as i with hi
+  peel_bind h as ⟨missed, ar2⟩ with hint
+  cases c2 : ar2.overflow
+  case true => exact absurd (iteB_t c2 h) (bad s1 s2)
+  replace h := iteB_f c2 h
+  peel_bind h as ⟨o, ps1⟩ with hnd
+  obtain ⟨nd, rfl⟩ := next_dec_shape hnd
+  rcases o with _ | x
+  · exact absurd h (bad d1 d2)
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases cb : b
+  case false => exact absurd (iteB_f cb h) (bad d1 d2)
+  replace h := iteB_t cb h
+  subst cb
+  peel_bind h as ⟨j, ar3, w1⟩ with hj
+  cases c3 : ar3.overflow
+  case true => exact absurd (iteB_t c3 h) (bad s1 s2)
+  replace h := iteB_f c3 h
+  cases cj : j
+  case false => exact absurd (iteB_f cj h) (bad d1 d2)
+  replace h := iteB_t cj h
+  subst cj
+  have har : ar3 = ar' := by
+    cases ct : takes
+    · have e := Result.ok_injective (iteB_f ct h)
+      simp only [Prod.mk.injEq] at e
+      exact e.2.1
+    · have e := Result.ok_injective (iteB_t ct h)
+      simp only [Prod.mk.injEq] at e
+      exact e.2.1
+  subst har
+  obtain ⟨node, pre, -⟩ := BeamcProofs.CertCheck.AddSound.intern_node hint (List.prefix_refl _) c2
+  have nodeV : ar2.nodes.val[nv.val]? = some (.Imm 0#u64) := by
+    have ov1 : ar1.overflow = false :=
+      (BeamcProofs.CertCheck.AddSound.intern_node hint (List.prefix_refl _) c2).2.2
+    unfold ssa_sym.sym.Arena.imm at hnv
+    exact (BeamcProofs.CertCheck.AddSound.intern_node hnv pre ov1).1
+  obtain ⟨step, rule, first, cnt, lit, pol, ep, rfl, hle, hne, hce, hfl⟩ := checks_last_word hb
+  obtain ⟨rfl, ep', hle'⟩ := justifies_setCC hj node
+  rw [hle] at hle'
+  have e := Result.ok_injective hle'
+  simp only [Option.some.injEq, Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, -⟩ := e
+  obtain ⟨n, bar, hn, hbar, hep⟩ := call_epoch_val hce hne
+  obtain ⟨A, B, stp, hl, hA⟩ := first_lit_split hfl
+  exact ⟨nv, _, ep, stp, i, A, B, n, bar, hi, node, nodeV, hn, hbar, hep, hl, hA⟩
+
 end BeamcProofs.CertCheck.ExcDecide
