@@ -1599,19 +1599,20 @@ private theorem mapGet_branchOnly_noExc {p : mach_verify.segprod.Prod} {mf : Bea
         · cases he
       have i2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize = ok r2 :=
         BeamcProofs.RouteB.Checker.ResolverTgt.index_of (by simpa using h2)
-      have hpbo : abi_names.PRIM_BRANCH_ONLY = ok (1#u64 <<< 32) := by
+      have hpbo : abi_names.PRIM_BRANCH_ONLY = ok 4294967296#u64 := by
         unfold abi_names.PRIM_BRANCH_ONLY
-        exact by simp [lift, UScalar.shiftLeft, UScalar.bv]
-      have hne0 : (raw &&& (1#u64 <<< 32) != 0#u64) = true := by
-        have hv : (raw &&& (1#u64 <<< 32)).val = 2 ^ 32 := by
-          change (raw.bv &&& (1#u64 : U64).bv <<< 32).toNat = 2 ^ 32
+        simp [lift, UScalar.shiftLeft, UScalar.bv]
+        decide
+      have hne0 : (raw &&& 4294967296#u64 != 0#u64) = true := by
+        have hv : (raw &&& 4294967296#u64).val = 2 ^ 32 := by
+          change (raw.bv &&& (4294967296#u64 : U64).bv).toNat = 2 ^ 32
           rw [BitVec.toNat_and]
-          have hmask : ((1#u64 : U64).bv <<< 32).toNat = 2 ^ 32 := by decide
+          have hmask : (4294967296#u64 : U64).bv.toNat = 2 ^ 32 := by decide
           rw [hmask, Nat.and_two_pow]
           have ht : Nat.testBit raw.bv.toNat 32 = true := by
             rw [Nat.testBit_eq_decide_div_mod_eq, show raw.bv.toNat = raw.val from rfl, hbo]; decide
           rw [ht]; simp
-        have : raw &&& (1#u64 <<< 32) ≠ 0#u64 := fun he => by rw [he] at hv; simp at hv
+        have : raw &&& 4294967296#u64 ≠ 0#u64 := fun he => by rw [he] at hv; simp at hv
         simp [this]
       rw [hxt] at h
       simp only [bind_ok, ↓reduceIte, i2, hcnt, hpbo, hne0] at h

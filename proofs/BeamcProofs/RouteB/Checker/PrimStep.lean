@@ -52,7 +52,7 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
       (prow.result = .XRegsTail ∧
         ∃ r2 raw, p.ri.args.val[2]? = some r2 ∧
           mach_verify.segprod.count_before mf q r2 = ok (some raw) ∧
-          raw &&& (1#u64 <<< 32) = 0#u64)) :
+          raw &&& 4294967296#u64 = 0#u64)) :
     mach_verify.segprod.call_exc_value p mf q 0#u64 = ok true := by
   unfold mach_verify.segprod.call_exc_value
   rw [index_of hat]
@@ -76,9 +76,11 @@ theorem excValue_prim {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
       BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, read_discriminant]
   · have i2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args 2#usize = ok r2 :=
       index_of (by simpa using h2)
-    have hpbo : abi_names.PRIM_BRANCH_ONLY = ok (1#u64 <<< 32) := by
+    have hpbo : abi_names.PRIM_BRANCH_ONLY = ok 4294967296#u64 := by
       unfold abi_names.PRIM_BRANCH_ONLY
-      exact by simp [lift, UScalar.shiftLeft, UScalar.bv]
+      exact by
+        simp [lift, UScalar.shiftLeft, UScalar.bv]
+        decide
     have hs : mach_verify.linear.table.prim_fail_sentinel { prow with result := .XRegsTail } = ok (some 0#u64) := by
       unfold mach_verify.linear.table.prim_fail_sentinel; rfl
     rw [hr]
@@ -369,12 +371,12 @@ theorem prim_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne : 
     obtain ⟨l, imm, o1, him, o2, hpb⟩ := excFolds_inv fold
     rw [R.ri] at o1
     rw [prop_block_congr R] at hpb
-    have hand0 : k &&& (1#u64 <<< 32) = 0#u64 := by
+    have hand0 : k &&& 4294967296#u64 = 0#u64 := by
       have : (k.bv.toNat / 2 ^ 32) % 2 = 0 := by simpa using hbit0
       apply UScalar.eq_of_val_eq
-      change (k.bv &&& (1#u64 : U64).bv <<< 32).toNat = 0
+      change (k.bv &&& (4294967296#u64 : U64).bv).toNat = 0
       rw [BitVec.toNat_and]
-      have hmask : ((1#u64 : U64).bv <<< 32).toNat = 2 ^ 32 := by decide
+      have hmask : (4294967296#u64 : U64).bv.toNat = 2 ^ 32 := by decide
       rw [hmask, Nat.and_two_pow]
       have ht : Nat.testBit k.bv.toNat 32 = false := by
         rw [Nat.testBit_eq_decide_div_mod_eq, this]; decide
