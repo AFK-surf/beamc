@@ -373,15 +373,10 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
     have pre : y.1.nodes.val <+: ar.nodes.val :=
       rtg_grow R0 gcG (b := ((ar, st, cur, certcheck_mach.Ev.Barrier step op imm args, false), psT))
         (Relation.ReflTransGen.single (.iter (ps := psT) hi)) (.inr fun _ h => by cases h)
-    have hno_off_exit : ∀ (hM : _), SrcPart X c σ' pi ci ar0 w0 ps' (excVn psT ps' npin vn)
-        (pwOf X RR H ci pi ar0 w0) st2.epoch.val
-        (LeftWord (H (i + 1)) (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))) ∨
-        SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1))) := by
-      intro _
-      by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))
-      · exact .inr hoff
-      refine .inl ?_
-      intro arS0 psS0 wS0 hs
+    by_cases hoff : SrcOff X pi ci ar0 w0 ps' st2.epoch.val (barPin ps' npin fz st2 (RR ar0 w0 (i + 1)))
+    · exact .inr hoff
+    refine .inl ?_
+    intro arS0 psS0 wS0 hs
       obtain ⟨-, -, ⟨-, pre2⟩, hnb0, ⟨resB, hbarB⟩, -⟩ := barrier_epochs R0 gcG ht hy hs hpc hsg hi hte
       obtain ⟨hlen', resB2, hbarS, hbar', pendR⟩ := tgt_bar_pend R0 gcG ht hs hpc hsg sf ct hi hte no2 pre2
       obtain rfl : resB2 = resB := by
@@ -615,7 +610,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         have hins' := hins
         rw [hse, hke, hMk] at hins'
         obtain rfl := Option.some.inj hins'
-        have tkP := tk.resolve_left fun ⟨hnm', -⟩ => hnm' dsM paM tM rfl
+        have tkP := tk.resolve_left fun h => h.1 dsM paM tM rfl
         obtain ⟨-, -, hx, keyP, rP, ar3P, ps1P, w1P, ps2P, hkeyP, hpP, nov3P, ⟨s5P, hs5P, hnmP⟩, ⟨flagP, hflP, hpdP⟩, hclP'⟩ := tkP
         have htt : tM = t' := Option.some.inj ((by
           have := BeamcProofs.SsaSym.Ext.instr_sym_exit_eq hsym
@@ -855,7 +850,6 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           have ok1 := epochOk_at at1.ok hb1 hle' (by omega)
           exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2
             (ok1.extend n01 at1.ok.1 kids1 wf1 typed1 S.envT)
-    exact hno_off_exit hMcase
 
 /-! ## A builtin's call -/
 
