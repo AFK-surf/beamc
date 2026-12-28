@@ -929,7 +929,10 @@ theorem srcPart_barrier (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat}
   have gz : arS.nodes.val <+: z.1.nodes.val := BeamcProofs.SsaSym.Ext.ext_prefix (g.2 nov (by omega))
   obtain ⟨link', vin'⟩ := ValLinkV.grow gz vin link
   have hndZ : DeadIsMapGet z.1 z.2.1 psT vn Es :=
-    deadIsMapGet_of_env gz vin hnd hreadZ (by omega) at1.env
+    deadIsMapGet_of_env gz vin hnd hreadZ (by
+      have hlen : (BeamcProofs.SsaSym.Ext.absArena z.1).length = z.1.nodes.val.length := List.length_map _
+      have hnone : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
+      omega) at1.env
   rcases h5 with ⟨z', hstep, hl, hq⟩ | ⟨hidx, arm, ts, ar', ps1, w', hterm, hst, hnp1⟩ | hrais
   rotate_left 2
   · exact absurd (exc arS0 psS0 wS0 hs hpx x' b' sb bu fr z σ1 tr1 Es h1 h2 hrais hn st1 at1) hoff

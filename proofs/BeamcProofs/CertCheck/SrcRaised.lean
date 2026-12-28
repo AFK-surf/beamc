@@ -807,8 +807,14 @@ theorem srcPart_barrier_raised (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c
       rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl,
     S.envT, S.literals, hnames, ValLinkV.grow n01 vin' link',
     (fun i t v hd hv =>
-      have h0 := deadIsMapGet_of_env n01 vin' (deadIsMapGet_of_env gz vin hnd hreadZ (by omega) at1.env) hreadZ'
-        (by omega) (by rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl) i t v hd hv
+      have h0 := deadIsMapGet_of_env n01 vin' (deadIsMapGet_of_env gz vin hnd hreadZ (by
+        have hlen : (BeamcProofs.SsaSym.Ext.absArena z.1).length = z.1.nodes.val.length := List.length_map _
+        have hnone : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
+        omega) at1.env) hreadZ'
+        (by
+          have hlen : (BeamcProofs.SsaSym.Ext.absArena z'.1).length = z'.1.nodes.val.length := List.length_map _
+          have hnone : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
+          omega) (by rw [hzp]; exact BeamcProofs.SsaSym.Ext.envDenote_keep env' rfl rfl) i t v hd hv
       ⟨by obtain ⟨bar, hb, hop, hi, r, hr, rfl⟩ := h0.1
           exact ⟨bar, by rw [hbars]; exact List.mem_append_left _ hb, hop, hi, r, hr, rfl⟩, h0.2⟩),
     pendZ.of_push n01 hps.1 hps.2, ?_, reach',
