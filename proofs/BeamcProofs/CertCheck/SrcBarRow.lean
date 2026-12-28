@@ -714,7 +714,7 @@ theorem srcPart_barrier_row (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {ci
                   BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands])
               have hne_none : v.val ≠ BeamcProofs.SsaSym.NONE := fun h => ne (UScalar.eq_of_val_eq (by
                 have h' : v.val = BeamcProofs.SsaSym.NONE := h
-                simpa [BeamcProofs.SsaSym.NONE, BeamcCore.Opt.ssa_sym.sym.NONE] using h'))
+                simpa [BeamcProofs.SsaSym.NONE, BeamcCore.CertCheck.ssa_sym.sym.NONE] using h'))
               obtain ⟨-, -, hden⟩ := BeamcProofs.SsaSym.Ext.src_val_regis hv nov1 (by omega)
                 (BeamcProofs.SsaSym.Ext.envDenote_keep (BeamcProofs.SsaSym.Ext.envDenote_prefix at1.env pc3)
                   henv hread) dom hne_none S.raw
