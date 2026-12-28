@@ -1350,7 +1350,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hk_eq : nM = UScalar.cast .U32 kcnt := hkc.2
         rw [d, hk_eq]
         exact (UScalar.cast_val_mod_pow_of_inBounds_eq .U32 kcnt (Nat.lt_of_le_of_lt hkc.1 (by decide))).symm
-      have hbranch : ∃ args, MachEv.xArgsRepr P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) nM.val args ∧
+      have hbranch : nM.val % 2 = 1 ∧
+          ∃ args, MachEv.xArgsRepr P.arch abiReal P.prog (movePc (R.T.st k.1) cl.pos.val) nM.val args ∧
           ((∃ v proc' tr', MachEv.evalMapPrim P.runtime (movePc (R.T.st k.1) cl.pos.val) primOp args =
               .values [v] proc' tr' ∧ (R.T.st k'.1).m.regs P.arch.retReg = 1 ∧
               FullRepr (heapView P.arch P.prog (R.T.st k'.1)) (MachEv.ctxWord abiReal (R.T.st k'.1) (.xReg 0)) v) ∨
@@ -1365,14 +1366,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         · rcases hc1213 with rfl | rfl
           · dsimp only [primOp]; simp only [↓reduceIte]
             dsimp only at hrest; rw [harg2] at hrest
-            exact hrest.2.2.2
+            exact ⟨hrest.2.2.1, hrest.2.2.2⟩
           · rw [isCode] at h; simp [MachEv.primMapPutAssoc] at h
         · rcases hc1213 with rfl | rfl
           · rw [isCode] at h; simp [MachEv.primMapPutExact] at h
           · dsimp only [primOp]; simp only [show (13#u32 = 12#u32) = False by decide, ↓reduceIte]
             dsimp only at hrest; rw [harg2] at hrest
-            exact hrest.2.2.2
-      obtain ⟨args, hargs, hout⟩ := hbranch
+            exact ⟨hrest.2.2.1, hrest.2.2.2⟩
+      obtain ⟨hoddM, args, hargs, hout⟩ := hbranch
       have hvs_eq : vsM = args := by
         have hnotRaw : ∀ (j : Nat) (u : BeamcCore.Opt.ssa.ValId), usM.val[j]? = some u →
             ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f u :=
@@ -1543,6 +1544,19 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               · exact h
               · rcases hpop_eq with h' | h' <;> cases h'.symm.trans hp
             rw [hfl_n]
+            have hrem1 : (Slice.len usM.deref % 2#usize : Result Std.Usize) = ok 1#usize := by
+              have hne : (2#usize : Std.Usize).val ≠ 0 := by decide
+              have h := UScalar.rem_spec (x := Slice.len usM.deref) (y := 2#usize) hne
+              cases hmod : (Slice.len usM.deref % 2#usize : Result Std.Usize) with
+              | ret r =>
+                rw [hmod] at h
+                have hv : r.val = (Slice.len usM.deref).val % 2 := (Aeneas.Std.WP.spec_ok r).mp h
+                have hlv : (Slice.len usM.deref).val = nM.val := by simpa [Slice.length] using hlenM
+                exact congrArg ok (UScalar.eq_of_val_eq (by rw [hv, hlv, hoddM]; rfl))
+              | vis e f => rw [hmod] at h; exact ((Aeneas.Std.WP.spec_vis e f).mp h).elim
+              | div => rw [hmod] at h; exact (Aeneas.Std.WP.spec_div.mp h).elim
+            have hc1 : (1#usize : Std.Usize) = UScalar.cast .Usize 1#u32 := by
+              apply UScalar.eq_of_val_eq; simp
             rcases hput with ⟨_, rfl, hd1⟩ | ⟨_, rfl, hd1⟩
             · obtain ⟨kp, hkp⟩ := prim_key_ok_12
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
@@ -1551,7 +1565,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 simp only [hkp, bind_ok]
                 change (do let o ← mach_verify.linear.table.prim_row 12#u32; _) = ok true
                 simp only [prim_row_12, hlen1, lift, bind_ok, ite_true]
-                rfl
+                rw [ite_eq_left hc1]
+                simp [hrem1]
               have hqk : certcheck_mach.path_check.prim_query_key .MapPutAssoc = ok (some kp) := by
                 unfold certcheck_mach.path_check.prim_query_key
                 simp only [hkp, bind_ok]
@@ -1567,7 +1582,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 simp only [hkp, bind_ok]
                 change (do let o ← mach_verify.linear.table.prim_row 13#u32; _) = ok true
                 simp only [prim_row_13, hlen1, lift, bind_ok, ite_true]
-                rfl
+                rw [ite_eq_left hc1]
+                simp [hrem1]
               have hqk : certcheck_mach.path_check.prim_query_key .MapPutExact = ok (some kp) := by
                 unfold certcheck_mach.path_check.prim_query_key
                 simp only [hkp, bind_ok]
@@ -2222,7 +2238,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         simp only [hkp18, bind_ok]
         change (do let o ← mach_verify.linear.table.prim_row 18#u32; _) = ok true
         simp only [prim_row_18, hlen3, lift, bind_ok, ite_true]
-        rfl
+        rw [ite_eq_left (by apply UScalar.eq_of_val_eq; simp : (3#usize : Std.Usize) = UScalar.cast .Usize 3#u32)]
+        simp
       have hqk_get : certcheck_mach.path_check.prim_query_key .GetException = ok (some kp18) := by
         unfold certcheck_mach.path_check.prim_query_key
         simp only [hkp18, bind_ok]
