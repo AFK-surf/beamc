@@ -146,6 +146,14 @@ s({erlang, 'not'}, [X]) -> R = erlang:'not'(X), id(R);
 s({erlang, split_binary}, [B, P]) -> R = erlang:split_binary(B, P), id(R);
 s({ets, match}, [T, P]) -> R = ets:match(T, P), id(R);
 s({ets, select}, [T, M]) -> R = ets:select(T, M), id(R);
+s({erlang, abs}, [X]) -> R = erlang:abs(X), id(R);
+s({erlang, monotonic_time}, []) -> R = erlang:monotonic_time(), id(R);
+s({ets, info}, [T, K]) -> R = ets:info(T, K), id(R);
+s({erlang, tl}, [L]) -> R = erlang:tl(L), id(R);
+s({erlang, bit_size}, [B]) -> R = erlang:bit_size(B), id(R);
+s({erlang, setelement}, [I, T, V]) -> R = erlang:setelement(I, T, V), id(R);
+s({maps, is_key}, [K, M]) -> R = maps:is_key(K, M), id(R);
+s({maps, update}, [K, V, M]) -> R = maps:update(K, V, M), id(R);
 s({ets, take}, [T, K]) -> R = ets:take(T, K), id(R).
 
 t(get_module_info, [M]) -> erlang:get_module_info(M);
@@ -234,6 +242,14 @@ t({erlang, 'not'}, [X]) -> erlang:'not'(X);
 t({erlang, split_binary}, [B, P]) -> erlang:split_binary(B, P);
 t({ets, match}, [T, P]) -> ets:match(T, P);
 t({ets, select}, [T, M]) -> ets:select(T, M);
+t({erlang, abs}, [X]) -> erlang:abs(X);
+t({erlang, monotonic_time}, []) -> erlang:monotonic_time();
+t({ets, info}, [T, K]) -> ets:info(T, K);
+t({erlang, tl}, [L]) -> erlang:tl(L);
+t({erlang, bit_size}, [B]) -> erlang:bit_size(B);
+t({erlang, setelement}, [I, T, V]) -> erlang:setelement(I, T, V);
+t({maps, is_key}, [K, M]) -> maps:is_key(K, M);
+t({maps, update}, [K, V, M]) -> maps:update(K, V, M);
 t({ets, take}, [T, K]) -> ets:take(T, K).
 
 %% `{r, Result}` or `{Class, Reason}`
@@ -1038,7 +1054,16 @@ batch14_cases() ->
     [record({"ets:select/2", hit, Form}, fun() -> T = ets:new(ow_s14, [set]), true = ets:insert(T, {a, 1}), R = bif({ets, select}, [T, [{{a, '$1'}, [], ['$1']}]], Form), true = ets:delete(T), R end) || Form <- [s, t, a]],
     bifs("ets:select/2", {ets, select}, [{bad, [no_such_table_ow_s14, []]}]),
     [record({"ets:take/2", hit, Form}, fun() -> T = ets:new(ow_t14, [set]), true = ets:insert(T, {a, 1}), R = bif({ets, take}, [T, a], Form), true = ets:delete(T), R end) || Form <- [s, t, a]],
-    bifs("ets:take/2", {ets, take}, [{bad, [no_such_table_ow_t14, a]}]).
+    bifs("ets:take/2", {ets, take}, [{bad, [no_such_table_ow_t14, a]}]),
+    bifs("erlang:abs/1", {erlang, abs}, [{neg, [-3]}, {flt, [-1.5]}, {bad, [ok]}]),
+    [record({"erlang:monotonic_time/0", int, Form}, fun() -> {r, V} = bif({erlang, monotonic_time}, [], Form), {r, is_integer(V)} end) || Form <- [s, t, a]],
+    [record({"ets:info/2", size, Form}, fun() -> T = ets:new(ow_i15, [set]), R = bif({ets, info}, [T, size], Form), true = ets:delete(T), R end) || Form <- [s, t, a]],
+    bifs("ets:info/2", {ets, info}, [{missing, [no_such_table_ow_i15, size]}]),
+    bifs("erlang:tl/1", {erlang, tl}, [{cons, [[1, 2]]}, {empty, [[]]}, {bad, [ok]}]),
+    bifs("erlang:bit_size/1", {erlang, bit_size}, [{bin, [<<"ab">>]}, {bits, [<<1:9>>]}, {bad, [ok]}]),
+    bifs("erlang:setelement/3", {erlang, setelement}, [{mid, [2, {1, 2, 3}, 9]}, {zero, [0, {1}, 9]}, {bad, [1, ok, 9]}]),
+    bifs("maps:is_key/2", {maps, is_key}, [{hit, [a, #{a => 1}]}, {miss, [z, #{a => 1}]}, {bad, [a, []]}]),
+    bifs("maps:update/3", {maps, update}, [{hit, [a, 2, #{a => 1}]}, {miss, [z, 2, #{a => 1}]}, {bad, [a, 2, []]}]).
 
 %% ---- send
 

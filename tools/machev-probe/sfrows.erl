@@ -211,7 +211,7 @@ bif_direct_rows() ->
     MB = try mono_tail(id(not_a_unit)) catch error:R1 -> R1 end,
     MN = is_integer(erlang:monotonic_time(id(millisecond))),
     XT = try exit_tail(id({sf_exit_tail, 1})) catch exit:R2 -> R2 end,
-    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14()}.
+    {bif_direct_rows, MT, MB, MN, XT, bif_direct_rows2(), bif_direct_rows3(), bif_direct_rows4(), bif_direct_rows5(), bif_direct_rows6(), bif_direct_rows7(), bif_direct_rows8(), bif_direct_rows9(), bif_direct_rows10(), bif_direct_rows11(), bif_direct_rows12(), bif_direct_rows13(), bif_direct_rows14(), bif_direct_rows15()}.
 mono_tail(U) -> erlang:monotonic_time(U).
 exit_tail(R) -> erlang:exit(R).
 %% the CALLBIFDIRECT second batch (ets:whereis/1 (no table, a table), ets:safe_fixtable/2 on a named table,
@@ -438,6 +438,20 @@ bif_direct_rows14() ->
     {bif_direct_rows14, AD, ML, NT, SB, ET}.
 
 mul_tail(A, B) -> try A * B catch error:R -> R end.
+
+bif_direct_rows15() ->
+    AB = erlang:abs(id(-3)),
+    MT = is_integer(erlang:monotonic_time()),
+    T = ets:new(sf_b15, [set]),
+    EI = ets:info(T, size),
+    true = ets:delete(T),
+    TL = erlang:tl(id([1, 2])),
+    BS = erlang:bit_size(id(<<"ab">>)),
+    SE = erlang:setelement(id(2), id({1, 2}), id(9)),
+    M0 = id(#{a => 1}),
+    IK = {maps:is_key(id(a), M0), maps:is_key(id(z), M0)},
+    MU = maps:update(id(a), id(2), M0),
+    {bif_direct_rows15, AB, MT, EI, TL, BS, SE, IK, MU}.
 
 rem_tail(A, B) -> A rem B.
 iolist_to_binary_tail(L) -> iolist_to_binary(L).

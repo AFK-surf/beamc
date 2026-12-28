@@ -7867,6 +7867,13 @@ mod tests {
         }
     }
 
+    fn same_clock_int(a: &crate::bif::BifResult, b: &crate::bif::BifResult) -> bool {
+        match (a, b) {
+            (Ok(x), Ok(y)) => x.is_integer() && y.is_integer(),
+            _ => same_answer(a, b),
+        }
+    }
+
     /// `fetch_local_differential` with the comparison of the two answers given.
     fn fetch_local_differential_by(
         idx: usize,
@@ -7987,7 +7994,14 @@ mod tests {
                 ("+" | "*", 2) => vec![Eterm::small(2), Eterm::small(3)],
                 ("not", 1) => vec![Eterm::TRUE],
                 ("split_binary", 2) => vec![Eterm::OK, Eterm::small(0)],
-                ("match" | "select", 2) => vec![crate::atom::atom("not_a_table"), Eterm::NIL],
+                ("abs", 1) => vec![Eterm::small(-3)],
+                ("monotonic_time", 0) => vec![],
+                ("info", 2) => vec![crate::atom::atom("not_a_table"), crate::atom::atom("size")],
+                ("tl", 1) => vec![Eterm::NIL],
+                ("bit_size", 1) => vec![Eterm::OK],
+                ("setelement", 3) => vec![Eterm::small(1), Eterm::OK, Eterm::OK],
+                ("is_key", 2) => vec![Eterm::OK, Eterm::NIL],
+                ("update", 3) => vec![Eterm::OK, Eterm::small(1), Eterm::NIL],
                 ("hd", 1) => vec![Eterm::NIL],
                 ("self", 0) => vec![],
                 _ => panic!("{}:{}/{} has no case here", row.module, row.function, row.arity),
@@ -7995,7 +8009,13 @@ mod tests {
             let idx = crate::bif::lookup(crate::atom::atom(row.module), crate::atom::atom(row.function), row.arity)
                 .unwrap_or_else(|| panic!("{}:{}/{} not in the BIF table", row.module, row.function, row.arity));
             for trap_exit in [true, false] {
-                let same = if ["alias", "make_ref", "new"].contains(&row.function) { same_fresh_ref } else { same_answer };
+                let same = if ["alias", "make_ref", "new"].contains(&row.function) {
+                    same_fresh_ref
+                } else if (row.function, row.arity) == ("monotonic_time", 0) {
+                    same_clock_int
+                } else {
+                    same_answer
+                };
                 if let Err(e) = fetch_local_differential_by(idx, &args, trap_exit, same) {
                     panic!("{}:{}/{} (trap_exit {trap_exit}): {e}", row.module, row.function, row.arity);
                 }
