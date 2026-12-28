@@ -386,7 +386,7 @@ theorem fun_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.
     (callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (atR : AtResolver P s) {σ1 : State World} {vf : FullVal} {vs : List FullVal}
     (X : FunAt P dep g cl s σ1 vf vs) {mode : CallMode} (src : FunStep (P.X g) σ1 vf vs mode)
-    (hn : NoHandlers σ1) (hcal : P.tbl.calleeAt P.prog s.func s.m.pc = some (.rt .ApplyFun)) {tr : Trace}
+    (hn : RaiseLand.StackLand P.code σ1) (hcal : P.tbl.calleeAt P.prog s.func s.m.pc = some (.rt .ApplyFun)) {tr : Trace}
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row (.rt .ApplyFun)) s tr s')
     (hz : s'.m.regs P.arch.retReg = 0) : ResolverSite P abiReal s σ1 := by
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
@@ -422,17 +422,18 @@ theorem fun_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.
     have o := flX.1.builtin σ1.currentModule a f _ flX.2 apart
     have trX := (P.X g).runtime.bifStep_trace_of_outcome o
     rw [hstepX] at o trX
-    obtain ⟨trs, t1, t2⟩ := fun_raised src hn notLegacy (by rw [eU]; exact hu) buX
+    obtain ⟨trs, pr, t1, t2, -⟩ := fun_raised_from src hn.frame notLegacy (by rw [eU]; exact hu) buX
       (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX) o.symm
-    exact ⟨e, trs, ho.symm, (t1.trans (congrArg eraseInternalEvents trX.symm)).trans (by rw [hev]),
-      low_done S.shared hg t2⟩
+    rw [e4, e5] at t2
+    exact ⟨e, trs, _, ho.symm, (t1.trans (congrArg eraseInternalEvents trX.symm)).trans (by rw [hev]), t2⟩
   · -- a name the image does not have
     rintro a f xs evs c hu adm
     obtain ⟨none, notFirst⟩ := zero.2.1 _ _ _ _ _ hu adm
-    obtain ⟨trs, t1, t2⟩ := fun_ends src hn notLegacy (e := ⟨.error, .atom atomUndef, .nil⟩) fun s => by
+    obtain ⟨trs, pr, t1, -, t2⟩ := fun_ends_from src hn.frame notLegacy (e := ⟨.error, .atom atomUndef, .nil⟩) fun s => by
       rw [eU, hu]
       exact run_undefined (by rw [e5]; exact AL.missing a f _ adm none notFirst) s mode
-    exact ⟨none, trs, t1, low_done S.shared hg t2⟩
+    rw [e4, e5] at t2
+    exact ⟨none, trs, _, t1, t2⟩
   · -- a local fun: the image's own has few parameters, so its arity is another one
     rintro fv m index n caps xs evs c hu
     have ne : n ≠ xs.length := by
@@ -445,17 +446,19 @@ theorem fun_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < P.
       have few := (AL.lambda _ _ _ _ _ hlam).1
       have e256 : abiReal.xMax = 256 := by simp [abiReal]
       omega
-    obtain ⟨trs, t1, t2⟩ := fun_ends src hn notLegacy
+    obtain ⟨trs, pr, t1, -, t2⟩ := fun_ends_from src hn.frame notLegacy
       (e := ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩) fun s => by
       rw [eU, hu]
       exact run_badarity ne s mode
-    exact ⟨ne, trs, t1, low_done S.shared hg t2⟩
+    rw [e4, e5] at t2
+    exact ⟨ne, trs, _, t1, t2⟩
   · -- the unwrapping failed
     rintro e evs c hu
-    obtain ⟨trs, t1, t2⟩ := fun_ends src hn notLegacy (e := e) fun s => by
+    obtain ⟨trs, pr, t1, -, t2⟩ := fun_ends_from src hn.frame notLegacy (e := e) fun s => by
       rw [eU, hu]
       rfl
-    exact ⟨trs, t1, low_done S.shared hg t2⟩
+    rw [e4, e5] at t2
+    exact ⟨trs, _, t1, t2⟩
 
 /-- **Both sides at a dynamic fun call of the run** (`FunAt`), whatever the resolver answers. -/
 theorem fun_at (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) {g : Nat} (hg : g < P.nfun)
@@ -610,7 +613,7 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     rw [hsi] at sat
     have hfun := fun_sem_of S K
     obtain ⟨w₁, hh⟩ := fun_holds hfun sat
-    have hn : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+    have hn : RaiseLand.StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
     have src := funRow_step fRow md
     have eU : (P.X g).runtime.isApply = P.prog.isApply := by rw [e4]; exact AL.applies.symm
     have notLegacy : ∀ e caps, vf ≠ .fn (.legacy e) caps := fun e caps hv =>
@@ -995,7 +998,7 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     rw [hsi] at sat
     have hfun := fun_sem_of S K
     obtain ⟨w₁, hh⟩ := fun_holds hfun sat
-    have hn : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+    have hn : RaiseLand.StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
     have src := callFunRow_step cRow X.md
     have eU : (P.X g).runtime.isApply = P.prog.isApply := by rw [e4]; exact AL.applies.symm
     have notLegacy : ∀ e caps, vf ≠ .fn (.legacy e) caps := fun e caps hv =>
@@ -1305,7 +1308,7 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
   unfold ResumeOk
   simp only [chOf_length]
   refine ⟨by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inr hk); rwa [hx.1] at this,
-    leftNone_congr ln same, fun _ _ => trivial, ?_⟩
+    leftNone_congr ln same, fun _ _ => trivial, ?_, fun xh hxh => by simp [applyCont] at hxh⟩
   intro kr hret trav rest ts vals σs' back safe tb rt repr
   have tT : ts = [.Term] := by
     obtain ⟨ds', -, hds, tys⟩ := rt
@@ -1739,9 +1742,9 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
       (by rw [x1, x86]; exact here4.frames.ctx) rfl E.entered
   · rw [x1, x2]
     exact cutHeap_of M.sep M.osep M.omem
-  · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 fun q _ kp => by
+  · exact CalleeRun.stackK_push sk3 rfl rfl resume kept34 site3 (fun q _ kp => by
       rw [x86] at kp ⊢
-      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1
+      exact RunSites.atCall_of_run here3.frames up3 kp.frames kp.lims.1) (by simp [applyCont])
   · exact ahead3.keep rfl rfl rfl (by rw [E.proc]) (by rw [E.proc]) (by rw [E.proc]) le34
   · show RetChain P _ (R.T.st (j + 4)).func
     rw [E.func]
@@ -1751,7 +1754,7 @@ theorem enter_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : R
   · refine ⟨⟨rfl, fun q hq => ?_⟩, BeamcProofs.CertCheck.CaughtPos.Held.of_none rfl (fun q hq => ?_)⟩
     · have hq : q ∈ applyCont σ1 (slot (P.X g).entry dst) :: σ1.stack := hq
       rcases List.mem_cons.mp hq with rfl | hq
-      · exact ⟨rfl, nh3.1⟩
+      · exact ⟨nh3.1, by simp [applyCont]⟩
       · exact nh3.2 q hq
     · have hq : q ∈ applyCont σ1 (slot (P.X g).entry dst) :: σ1.stack := hq
       rcases List.mem_cons.mp hq with rfl | hq

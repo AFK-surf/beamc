@@ -65,9 +65,10 @@ variable (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB : R.B = B 
 include hP hA hRB hE hW cl fr0 hz thunk Sh T hg hhop he run ht hc hcal nres hs hL hops hpc h0 hpend hfr hk hres
 
 /-- **`StepW`'s `.raise` clause.** -/
-theorem raise_arm {e : Exception} {l sf : U32} (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Raise sf))
+theorem raise_arm {e : Exception} {l sf : U32} {g' : State World}
+    (hop : P.prog.opAt s.func s.m.pc = some (.CallRt .Raise sf))
     (hjmp : ops[s.m.pc + 1]? = some (.Jmp l))
-    (hsrc : stepEnds (low P.runtime P.code) σs ([] ++ [.evExit e]) (.exited e))
+    (hsrc : RaiseFrom.RaisesFrom P.runtime P.code σs [] e g')
     (hsem : (P.tbl.row cal).sem = .raise) (hcol : (P.tbl.row cal).collects = false)
     (hbuf : (P.tbl.row cal).TouchesBuf mabi s.m → MachEv.XExtraSep mabi P.prog s)
     (hcls0 : P.arch.arg s.m 1 ≠ 0) (hcls : mabi.excClassOf (P.arch.arg s.m 1) = some e.cls)
@@ -86,8 +87,8 @@ theorem raise_arm {e : Exception} {l sf : U32} (hop : P.prog.opAt s.func s.m.pc 
     exact hcal
   obtain rfl : s = R.T.st i := hs.trans hsi.symm
   obtain ⟨h1, h2⟩ := raise_lands (Stack := Stack) hP hA hRB hE hW cl hin hci hL hops hpc h0 hpend hfr hk hres hop hjmp
-    ⟨_, hsrc⟩ hsem hcol hbuf hcls0 hcls hrea htr land 0
-  exact ⟨(congrArg eraseInternalEvents h1).trans (congrArg eraseInternalEvents (preOf_of hsrc)).symm,
+    ⟨_, _, hsrc⟩ hsem hcol hbuf hcls0 hcls hrea htr land 0
+  exact ⟨(congrArg eraseInternalEvents h1).trans (congrArg eraseInternalEvents (preOf_of_raisesFrom hsrc)).symm,
     depth_row rfl hsi hr (BeamcProofs.Sim.F0.step_call' hci (R.T.step i hin)).2 hres, _, h2⟩
 
 omit hW in
@@ -102,8 +103,8 @@ theorem bif_arm (hj0 : ∀ l, ops[s.m.pc + 1]? ≠ some (.Jcc .Eq l))
       MachEv.ArgsRepr (MachEv.heapView P.arch P.prog s)
         ((List.range arity).map (fun j => P.arch.arg s.m (2 + j))) vals →
       P.runtime.bifStep s.proc.world (P.prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, ev) →
-      ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents (ev : Trace) ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e))
+      ∃ e trs g, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents (ev : Trace) ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs e g)
     (land : UnwStacked P mabi R Stack σs k'.1) :
     eraseInternalEvents (ev : Trace) = eraseInternalEvents (preOf P σs) ∧ wdepthT R k' ≤ wdepthT R k ∧
       ∃ L, (wholeChecked P mabi R Stack).Contract (wc (.unwind L)) σs k' := by

@@ -99,7 +99,7 @@ theorem raise_step (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → FnFa
     (hk : P.kind g p i = .raise) (al8 : ((R.T.st k.1).m.regs P.arch.heapReg).toNat % 8 = 0)
     (site : ∀ ci m (cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms), (P.W g).C ci m = some cl → ∀ n,
       cl.op = .CallRt .Raise n → RaiseSite P mabi g (movePc (R.T.st k.1) cl.pos.val) (R.T.st k'.1))
-    (nh : NoHandlers σs)
+    (nh : RaiseLand.StackLand P.code σs)
     (land : ∀ ci y cl σ1 tr1 cls o x, RaiseAt P g eC pin (R.T.st k.1) ci y cl → k.2 = R.E k.1 →
       BranchRun P R.T.st k.1 →
       ResVia (Quiet (P.X g).f (P.X g).base (P.X g).m) (P.X g).runtime (P.X g).code σs tr1 σ1 →

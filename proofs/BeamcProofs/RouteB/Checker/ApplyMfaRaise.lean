@@ -184,31 +184,29 @@ theorem rowRaises_terms {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiR
     (rf : FullRepr (heapView P.arch P.prog σt) (P.arch.arg σt.m 2) vf) {vs : List FullVal}
     (arity : (P.arch.arg σt.m 3).toNat = vs.length) (small : vs.length < mabi.xMax)
     (repr : ArgsRepr (heapView P.arch P.prog σt) ((List.range vs.length).map fun i => xWord mabi σt i) vs)
-    (bad : (∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) → ∃ trs, eraseInternalEvents trs = [] ∧
-      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit badarg]) (.exited badarg))
+    (bad : (∀ a f, ¬ (vm = .atom a ∧ vf = .atom f)) → ∃ trs g, eraseInternalEvents trs = [] ∧
+      RaiseFrom.RaisesFrom P.runtime P.code σs trs badarg g)
     (builtin : ∀ m₀ f₀, vm = .atom m₀ → vf = .atom f₀ → ∀ a f xs evs c,
       unwrapApplyBy P.prog.isApply m₀ f₀ vs = .call a f xs evs c →
       F0Builtin (P.prog.atomName a) (P.prog.atomName f) xs.length →
       ∀ (outcome : BifOutcome) (w₁ : World) (tr : Trace),
         P.runtime.bifStep σt.proc.world (P.prog.modAtom σt.func) a f xs = (outcome, w₁, tr) →
-        ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents tr ∧
-          stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e))
+        ∃ e trs g, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents tr ∧
+          RaiseFrom.RaisesFrom P.runtime P.code σs trs e g)
     (missing : ∀ m₀ f₀, vm = .atom m₀ → vf = .atom f₀ → ∀ a f xs evs c,
       unwrapApplyBy P.prog.isApply m₀ f₀ vs = .call a f xs evs c →
       ¬ F0Builtin (P.prog.atomName a) (P.prog.atomName f) xs.length →
-      exportOf a f xs.length = none ∧ ∃ trs, eraseInternalEvents trs = [] ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit ⟨.error, .atom atomUndef, .nil⟩])
-          (.exited ⟨.error, .atom atomUndef, .nil⟩))
+      exportOf a f xs.length = none ∧ ∃ trs g, eraseInternalEvents trs = [] ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs ⟨.error, .atom atomUndef, .nil⟩ g)
     (arityOff : ∀ m₀ f₀, vm = .atom m₀ → vf = .atom f₀ → ∀ fv m index n caps xs evs c,
       unwrapApplyBy P.prog.isApply m₀ f₀ vs = .localFun fv m index n caps xs evs c →
-      n ≠ xs.length ∧ ∃ trs, eraseInternalEvents trs = [] ∧
-        stepEnds (low P.runtime P.code) σs
-          (trs ++ [.evExit ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩])
-          (.exited ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩))
+      n ≠ xs.length ∧ ∃ trs g, eraseInternalEvents trs = [] ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs
+          ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩ g)
     (fails : ∀ m₀ f₀, vm = .atom m₀ → vf = .atom f₀ → ∀ e evs c,
       unwrapApplyBy P.prog.isApply m₀ f₀ vs = .raise e evs c →
-      ∃ trs, eraseInternalEvents trs = [] ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) : RowRaises P mabi row σs σt := by
+      ∃ trs g, eraseInternalEvents trs = [] ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs e g) : RowRaises P mabi row σs σt := by
   refine ⟨by rw [hsem]; nofun, fun tr σt' hrs => ?_⟩
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hS, -⟩ := hrs
   rw [hsem] at hS
@@ -222,27 +220,27 @@ theorem rowRaises_terms {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiR
       by_cases hb : F0Builtin (P.prog.atomName a) (P.prog.atomName f) xs.length
       · rw [if_pos (Or.inl hb)] at u
         obtain ⟨outcome, -, hstep, hout⟩ := u
-        obtain ⟨e, trs, rfl, htr, hsrc⟩ := builtin m₀ f₀ rfl rfl _ _ _ _ _ hu hb outcome w₁ tr hstep
-        exact ⟨hout.1, e, trs, htr, hsrc, hout.2⟩
-      · obtain ⟨none, trs, htr, hsrc⟩ := missing m₀ f₀ rfl rfl _ _ _ _ _ hu hb
+        obtain ⟨e, trs, g, rfl, htr, hsrc⟩ := builtin m₀ f₀ rfl rfl _ _ _ _ _ hu hb outcome w₁ tr hstep
+        exact ⟨hout.1, e, trs, g, htr, hsrc, hout.2⟩
+      · obtain ⟨none, trs, g, htr, hsrc⟩ := missing m₀ f₀ rfl rfl _ _ _ _ _ hu hb
         rw [if_neg fun h => hb (h.elim id byName), none] at u
         obtain ⟨rfl, -, hret, hexc, -⟩ := u
-        exact ⟨hret, _, trs, htr, hsrc, hexc⟩
+        exact ⟨hret, _, trs, g, htr, hsrc, hexc⟩
     | localFun fv m index n caps xs evs c =>
-      obtain ⟨ne, trs, htr, hsrc⟩ := arityOff m₀ f₀ rfl rfl _ _ _ _ _ _ _ _ hu
+      obtain ⟨ne, trs, g, htr, hsrc⟩ := arityOff m₀ f₀ rfl rfl _ _ _ _ _ _ _ _ hu
       rw [hu] at u
       have u : MachEv.resolveLocal P.arch mabi P.prog σt tr w₁ σt' fv m index n caps xs := u
       unfold MachEv.resolveLocal at u
       rw [if_neg ne] at u
       obtain ⟨rfl, -, hret, hexc⟩ := u
-      exact ⟨hret, _, trs, htr, hsrc, hexc⟩
+      exact ⟨hret, _, trs, g, htr, hsrc, hexc⟩
     | raise e evs c =>
-      obtain ⟨trs, htr, hsrc⟩ := fails m₀ f₀ rfl rfl _ _ _ hu
+      obtain ⟨trs, g, htr, hsrc⟩ := fails m₀ f₀ rfl rfl _ _ _ hu
       rw [hu] at u
       obtain ⟨rfl, -, hret, hexc⟩ := u
-      exact ⟨hret, e, trs, htr, hsrc, hexc⟩
+      exact ⟨hret, e, trs, g, htr, hsrc, hexc⟩
   · have no : ∀ a f, ¬ (vm = .atom a ∧ vf = .atom f) := fun a f h => atoms ⟨a, f, h⟩
-    obtain ⟨trs, htr, hsrc⟩ := bad no
+    obtain ⟨trs, g, htr, hsrc⟩ := bad no
     simp only [MachEv.RowSem.holds] at hS
     obtain ⟨vm', vf', rm', rf', hS⟩ := hS
     obtain rfl : vm = vm' := FullRepr.functional rm rm'
@@ -250,6 +248,6 @@ theorem rowRaises_terms {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiR
     split at hS
     · exact absurd ⟨rfl, rfl⟩ (no _ _)
     · obtain ⟨rfl, -, hret, hexc⟩ := hS
-      exact ⟨hret, badarg, trs, htr, hsrc, hexc⟩
+      exact ⟨hret, badarg, trs, g, htr, hsrc, hexc⟩
 
 end BeamcProofs.RouteB.Checker.ApplyMfaRaise

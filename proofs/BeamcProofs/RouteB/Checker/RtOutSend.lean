@@ -246,7 +246,8 @@ theorem rowThrows_send {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
     (hd : FullRepr (heapView P.arch P.prog σt) (P.arch.arg σt.m 1) d)
     (hm : FullRepr (heapView P.arch P.prog σt) (P.arch.arg σt.m 2) m)
     (sent : P.runtime.send σt.proc.world σt.proc.pid d m = (.raised e, w))
-    (hsrc : stepEnds (low P.runtime P.code) σs ([] ++ [.evExit e]) (.exited e)) : RowThrows P mabi row σs σt := by
+    (hsrc : ∃ g, BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom P.runtime P.code σs [] e g) :
+    RowThrows P mabi row σs σt := by
   refine ⟨by rw [hsem]; nofun, fun tr σt' hrs => ?_⟩
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hS, -⟩ := hrs
   rw [hsem] at hS
@@ -574,7 +575,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     have hsrc : (P.X g).runtime.send σ1.process.world σ1.process.pid d' m' = (.raised e, wS) := by
       rw [e4]
       exact Prod.ext same rfl
-    have nh1 : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+    have nh1 : RaiseLand.StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
     have hevS : Prim.eval (P.X g).runtime σ1.currentModule σ1.process .send [d', m'] =
         .failed e { σ1.process with world := wS } := by
       have shape : Prim.eval (P.X g).runtime σ1.currentModule σ1.process .send [d', m'] =
@@ -590,7 +591,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     have hrf : BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e
         { σ1 with process := { σ1.process with world := wS } } :=
       BeamcProofs.RouteB.Checker.RaiseFrom.low_of_unwind
-        (by rw [BeamcProofs.Spec.FullSsa.Frame.tprepend_nil]; exact hstep1) nh1.1
+        (by rw [BeamcProofs.Spec.FullSsa.Frame.tprepend_nil]; exact hstep1) nh1.frame
     have stack' : StackR P abiReal R row ks { σ1 with process := { σ1.process with world := wS } } (R.T.st k'.1) :=
       stack_send S x86 cs rfl hereS hereE hcal' next sem sat stack pk free1 rfl rfl hd hm rfl
     have homes : ∀ r ∈ P.arch.csrs, homeCsr P.arch P.prog (R.T.st k.1) r = eC r := by
@@ -611,8 +612,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     · show P.prog.opAt (R.T.st k.1).func cl.pos.val = _
       rw [fk]
       exact hopP
-    · exact rowThrows_send sem hd hm sent
-        (RetArm.low_done S.shared hg (send_ends hstep reads hsrc nh1))
+    · exact rowThrows_send sem hd hm sent ⟨_, hrf⟩
     · show P.prog.funcs[(R.T.st k.1).func]? = some opsC
       rw [fk]
       exact code

@@ -108,8 +108,8 @@ theorem stack_back {row : MachEv.AbiRow} {K : Kont World} {ks : List (Kont World
       call
     exact ⟨_, cts, rfl, ⟨regs, hregs, rfl, rfl⟩, tb, rc.1, res, ⟨⟨tb.2.1.running, noexit⟩, sk',
       ahead.keep sw sm sp world mbox pid view, by rw [tb.1.1]; exact rc.2,
-      ⟨(nh.2 K.cont (by rw [h0]; exact List.mem_cons_self)).2,
-        fun q hq => nh.2 q (by rw [h0]; exact List.mem_cons_of_mem _ hq)⟩,
+      ⟨(nh.below K.cont (by rw [h0]; exact List.mem_cons_self)).1,
+        fun q hq => nh.below q (by rw [h0]; exact List.mem_cons_of_mem _ hq)⟩,
       .of_none (hd.clear K.cont (by rw [h0]; exact List.mem_cons_self))
         fun q hq => hd.clear q (by rw [h0]; exact List.mem_cons_of_mem _ hq)⟩, hent⟩
 

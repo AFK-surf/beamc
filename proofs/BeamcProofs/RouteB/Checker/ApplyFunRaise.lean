@@ -158,24 +158,22 @@ theorem rowRaises_fun {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow
       F0Builtin (P.prog.atomName a) (P.prog.atomName f) xs.length →
       ∀ (outcome : BifOutcome) (w₁ : World) (tr : Trace),
         P.runtime.bifStep σt.proc.world (P.prog.modAtom σt.func) a f xs = (outcome, w₁, tr) →
-        ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents tr ∧
-          stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e))
+        ∃ e trs g, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents tr ∧
+          RaiseFrom.RaisesFrom P.runtime P.code σs trs e g)
     (missing : ∀ a f xs evs c,
       funUnwrap P.prog.isApply vf vs = .call a f xs evs c →
       ¬ F0Builtin (P.prog.atomName a) (P.prog.atomName f) xs.length →
-      exportOf a f xs.length = none ∧ ∃ trs, eraseInternalEvents trs = [] ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit ⟨.error, .atom atomUndef, .nil⟩])
-          (.exited ⟨.error, .atom atomUndef, .nil⟩))
+      exportOf a f xs.length = none ∧ ∃ trs g, eraseInternalEvents trs = [] ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs ⟨.error, .atom atomUndef, .nil⟩ g)
     (arityOff : ∀ fv m index n caps xs evs c,
       funUnwrap P.prog.isApply vf vs = .localFun fv m index n caps xs evs c →
-      n ≠ xs.length ∧ ∃ trs, eraseInternalEvents trs = [] ∧
-        stepEnds (low P.runtime P.code) σs
-          (trs ++ [.evExit ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩])
-          (.exited ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩))
+      n ≠ xs.length ∧ ∃ trs g, eraseInternalEvents trs = [] ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs
+          ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩ g)
     (fails : ∀ e evs c,
       funUnwrap P.prog.isApply vf vs = .raise e evs c →
-      ∃ trs, eraseInternalEvents trs = [] ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) : RowRaises P mabi row σs σt := by
+      ∃ trs g, eraseInternalEvents trs = [] ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs e g) : RowRaises P mabi row σs σt := by
   refine ⟨by rw [hsem]; nofun, fun tr σt' hrs => ?_⟩
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hS, -⟩ := hrs
   rw [hsem] at hS
@@ -187,24 +185,24 @@ theorem rowRaises_fun {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow
     by_cases hb : F0Builtin (P.prog.atomName a) (P.prog.atomName f) xs.length
     · rw [if_pos (Or.inl hb)] at u
       obtain ⟨outcome, -, hstep, hout⟩ := u
-      obtain ⟨e, trs, rfl, htr, hsrc⟩ := builtin _ _ _ _ _ hu hb outcome w₁ tr hstep
-      exact ⟨hout.1, e, trs, htr, hsrc, hout.2⟩
-    · obtain ⟨none, trs, htr, hsrc⟩ := missing _ _ _ _ _ hu hb
+      obtain ⟨e, trs, g, rfl, htr, hsrc⟩ := builtin _ _ _ _ _ hu hb outcome w₁ tr hstep
+      exact ⟨hout.1, e, trs, g, htr, hsrc, hout.2⟩
+    · obtain ⟨none, trs, g, htr, hsrc⟩ := missing _ _ _ _ _ hu hb
       rw [if_neg fun h => hb (h.elim id byName), none] at u
       obtain ⟨rfl, -, hret, hexc, -⟩ := u
-      exact ⟨hret, _, trs, htr, hsrc, hexc⟩
+      exact ⟨hret, _, trs, g, htr, hsrc, hexc⟩
   | localFun fv m index n caps xs evs c =>
-    obtain ⟨ne, trs, htr, hsrc⟩ := arityOff _ _ _ _ _ _ _ _ hu
+    obtain ⟨ne, trs, g, htr, hsrc⟩ := arityOff _ _ _ _ _ _ _ _ hu
     rw [hu] at u
     have u : MachEv.resolveLocal P.arch mabi P.prog σt tr w₁ σt' fv m index n caps xs := u
     unfold MachEv.resolveLocal at u
     rw [if_neg ne] at u
     obtain ⟨rfl, -, hret, hexc⟩ := u
-    exact ⟨hret, _, trs, htr, hsrc, hexc⟩
+    exact ⟨hret, _, trs, g, htr, hsrc, hexc⟩
   | raise e evs c =>
-    obtain ⟨trs, htr, hsrc⟩ := fails _ _ _ hu
+    obtain ⟨trs, g, htr, hsrc⟩ := fails _ _ _ hu
     rw [hu] at u
     obtain ⟨rfl, -, hret, hexc⟩ := u
-    exact ⟨hret, e, trs, htr, hsrc, hexc⟩
+    exact ⟨hret, e, trs, g, htr, hsrc, hexc⟩
 
 end BeamcProofs.RouteB.Checker.ApplyFunRaise

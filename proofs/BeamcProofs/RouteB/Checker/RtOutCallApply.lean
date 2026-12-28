@@ -190,7 +190,7 @@ theorem out_callApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     have sat0 := sat
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hh, -⟩ := sat0
     rw [K.terms] at hh
-    have hn : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+    have hn : RaiseLand.StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
     have src := callApplyRow_step cRow X.md
     have eU : ∀ m f, unwrapApply (P.X g).runtime m f vs = unwrapApplyBy P.prog.isApply m f vs := fun m f => by
       rw [e4]

@@ -34,6 +34,12 @@ structure StackLand (code : Program) (σs : State World) : Prop where
 theorem StackLand.of_noHandlers {σs : State World} (h : CutUnwindEntry.NoHandlers σs) : StackLand code σs :=
   ⟨h.1, fun c hc => ⟨(h.2 c hc).2, fun x hx => by rw [(h.2 c hc).1] at hx; cases hx⟩⟩
 
+/-- It reads the frame's handlers and the stack only. -/
+theorem StackLand.keep {s s' : State World} (h : StackLand code s)
+    (hh : s.frame.handlers = [] → s'.frame.handlers = []) (hs : s'.stack = s.stack) :
+    StackLand code s' :=
+  ⟨hh h.frame, by rw [hs]; exact h.below⟩
+
 /-- The state the machine unwinds to keeps it. -/
 theorem StackLand.pop (h : StackLand code g) {c : Continuation} {rest : List Continuation} (hs : g.stack = c :: rest) :
     StackLand code (⟨c.frame, rest, g.process⟩ : State World) :=

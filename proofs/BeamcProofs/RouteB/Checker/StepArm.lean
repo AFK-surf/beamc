@@ -179,6 +179,6 @@ theorem return_arm {row : MachEv.AbiRow} (nr : ∀ c, (P.tbl.row c).resumes ≠ 
   show WContract P R Stack (wc (.resume K.g K.c K.ch)) σs' (kr, 0)
   simp only [WContract, dec_wc]
   exact ⟨hr.1, K.k0, Callee.homeCsr P.arch P.prog (R.T.st kr), K.pin, ks, h1, h2,
-    hr.2.2.2 kr ret h1 rest ts vs σs' hs safe ht tys hv, ⟨st, ent, pend⟩, hr.2.1⟩
+    hr.2.2.2.1 kr ret h1 rest ts vs σs' hs safe ht tys hv, ⟨st, ent, pend⟩, hr.2.1⟩
 
 end BeamcProofs.RouteB.Checker.StepArm

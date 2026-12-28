@@ -680,6 +680,7 @@ runtime call that raises with no handler anywhere emits its `evBif` on the targe
 def preOf (P : WProg World) (σs : State World) : Trace :=
   match low P.runtime P.code σs with
   | .done tr _ => tr.dropLast
+  | .next tr _ => tr
   | _ => []
 
 /-- **What the source owes while it waits at a tail BIF**: the events of its next step, all of them when that step
@@ -733,6 +734,8 @@ theorem realized_preOf (P : WProg World) (σs : State World) (h : preOf P σs �
   · rename_i tr e hdone
     refine ⟨0, [], σs, .nil σs, .inr ⟨tr, e, EndsUpTo.exact hdone, ?_⟩⟩
     exact (List.dropLast_prefix tr).filter _
+  · rename_i tr σ' hnext
+    exact ⟨1, tr ++ [], σ', .cons hnext (.nil σ'), .inl (by rw [List.append_nil])⟩
   · exact absurd rfl h
 
 /-- **What is owed at a tail BIF is emitted** by the source's next step. -/
@@ -2707,26 +2710,39 @@ def RetChain (P : WProg World) : List (Kont World) → Nat → Prop
   | [], g => (P.X g).f.ret_types.val = [.Term]
   | k :: ks, g => ResTys P k (P.X g).f.ret_types.val ∧ RetChain P ks k.call.func
 
-/-- **CALLPOST for one pending activation** (CUT-P-CALLEE's CALLPOST part, LV): its resume point
-is the program's, and back at the op after its call on both sides with the returned word
-representing the returned value (`RetRepr`: none, or one of its type's lane), the caller's `Inv` holds at the resume
-index. It is asked where the run returns only (`WRun.Returns` from the call step `kc`): `Inv` is at the prophecies of
-the run's traversal from `k0`, which name the machine's memory and result word there; and of a source that is safe, as
-`Inv` says of its state. Its entry words there are the ones at the callee-saved registers' homes (`Callee.homeCsr`):
-the callee may have collected, and they are the entry words at the call too (the checker's `csr_homes_ok`). The call
-is no tail BIF (`LeftNone`: a pushed continuation is a source call that comes back). The exceptional
-return (a raised outcome: the caller's exception arm, or, for a caller without a handler, a source
-that unwinds past it while the target returns frame by frame) is EXC-UNWIND-MULTI, and is not
-covered here. -/
+/-- **The exception-return arm of `ResumeOk`** (`ResumeExc.ResumeExcOk`): if `k`'s pending call
+carries a handler `xh` and the callee unwinds into it with exception `e` (trace erased,
+`THE_NON_VALUE` in the return register, `MachEv.ExcOf` pending at the caller's resume state), then
+the caller's `CutWalk.Inv` holds at `⟨RaiseFrom.landed k.cont xh e, rest, pr⟩` and `R.T.st kr`. -/
+def ResumeExcArm (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (_row : MachEv.AbiRow)
+    (k : Kont World) : Prop :=
+  ∀ xh, k.cont.callHandler = some xh →
+  ∀ kr, R.Returns k.kc kr → R.Trav k.g k.c k.k0 k.ch.length (kr, 0) →
+  ∀ rest e pr,
+    SafeFrom (FullSsa.step P.runtime P.code) ⟨RaiseFrom.landed k.cont xh e, rest, pr⟩ →
+    (R.T.st kr).m.pc = k.call.m.pc + 1 →
+    (R.T.st kr).m.regs P.arch.retReg = MachEv.theNonValue →
+    MachEv.ExcOf P.arch mabi P.prog (R.T.st kr) e →
+    e.stacktrace = .nil →
+    Inv (P.X k.g) (Callee.homeCsr P.arch P.prog (R.T.st kr)) k.pin (P.cm k.g k.k0)
+      (P.ma k.g k.k0) (P.pw k.g k.k0) (P.W k.g) k.c (shiftCh k.ch (fun _ => 0)) k.ch.length
+      ⟨RaiseFrom.landed k.cont xh e, rest, pr⟩ (R.T.st kr)
+
+/-- **What a pending activation promises for its return**: the target's return is in the cut's
+resumes, the caller has waited at no tail BIF (`LeftNone`), its entry words sit at their homes at
+the call, and when both sides return the caller's `Inv` holds at `|ch|`. The 5th conjunct
+(`ResumeExcArm`) covers the exception-return arm when `k.cont.callHandler = some xh` (vacuous
+when `callHandler = none`). -/
 def ResumeOk (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv.AbiRow) (k : Kont World) : Prop :=
   WCut.resume k.g k.c k.ch ∈ resumes P ∧ LeftNone (P.X k.g) k.c (shiftCh k.ch (fun _ => 0)) k.ch.length ∧
   (∀ r ∈ P.arch.csrs, Callee.homeCsr P.arch P.prog k.call r = k.entryCsr r) ∧
-  ∀ kr, R.Returns k.kc kr → R.Trav k.g k.c k.k0 k.ch.length (kr, 0) →
+  (∀ kr, R.Returns k.kc kr → R.Trav k.g k.c k.k0 k.ch.length (kr, 0) →
   ∀ rest ts vs σs', SrcBack k rest vs σs' → SafeFrom (FullSsa.step P.runtime P.code) σs' →
     TgtBack P mabi row k (R.T.st kr) → ResTys P k ts →
     RetRepr (MachEv.heapView P.arch P.prog (R.T.st kr)) ((R.T.st kr).m.regs P.arch.retReg) ts vs →
     Inv (P.X k.g) (Callee.homeCsr P.arch P.prog (R.T.st kr)) k.pin (P.cm k.g k.k0) (P.ma k.g k.k0) (P.pw k.g k.k0)
-      (P.W k.g) k.c (shiftCh k.ch (fun _ => 0)) k.ch.length σs' (R.T.st kr)
+      (P.W k.g) k.c (shiftCh k.ch (fun _ => 0)) k.ch.length σs' (R.T.st kr)) ∧
+  ResumeExcArm P mabi R row k
 
 /-- **The stack relation, frame by frame**: the pending activations `ks` are the target's frames
 (each pushed by its call: the caller's function and the op after the call, the frames below as at

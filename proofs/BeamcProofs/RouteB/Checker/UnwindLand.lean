@@ -64,7 +64,7 @@ include hP hA hRB hE hW cl hin hc hL hops hpc h0 hpend hfr hk hres
 theorem raise_lands {e : Exception} {l sf : U32}
     (hop : P.prog.opAt (R.T.st i).func (R.T.st i).m.pc = some (.CallRt .Raise sf))
     (hjmp : ops[(R.T.st i).m.pc + 1]? = some (.Jmp l))
-    (hsrc : ∃ pre, stepEnds (low P.runtime P.code) σs (pre ++ [.evExit e]) (.exited e))
+    (hsrc : ∃ pre g, RaiseFrom.RaisesFrom P.runtime P.code σs pre e g)
     (hsem : (P.tbl.row c).sem = .raise) (hcol : (P.tbl.row c).collects = false)
     (hbuf : (P.tbl.row c).TouchesBuf mabi (R.T.st i).m → MachEv.XExtraSep mabi P.prog (R.T.st i))
     (hcls0 : P.arch.arg (R.T.st i).m 1 ≠ 0) (hcls : mabi.excClassOf (P.arch.arg (R.T.st i).m 1) = some e.cls)
@@ -100,14 +100,14 @@ theorem bif_lands (nres : ¬ CutWhole.ResolverCallee c) (hj0 : ∀ l, ops[(R.T.s
         ((List.range arity).map (fun j => P.arch.arg (R.T.st i).m (2 + j))) vals →
       P.runtime.bifStep (R.T.st i).proc.world (P.prog.modAtom (R.T.st i).func) modAtom funAtom vals =
         (outcome, w₁, R.T.ev i) →
-      ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents (R.T.ev i : Trace) ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e))
+      ∃ e trs g, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents (R.T.ev i : Trace) ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs e g)
     (land : UnwStacked P mabi R Stack σs (i + 1)) (e' : Nat) :
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
-  obtain ⟨e, trs, he, hs, hnv, hu⟩ := unwW_entry_bif hops hpc h0 hj0 hc0 hpend hfr hsem hres hk hz hrow hraised
-  exact ⟨by rw [preOf_of hs]; exact he.symm,
+  obtain ⟨e, trs, g, he, hs, hnv, hu⟩ := unwW_entry_bif hops hpc h0 hj0 hc0 hpend hfr hsem hres hk hz hrow hraised
+  exact ⟨by rw [preOf_of_raisesFrom hs]; exact he.symm,
     contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, .inl hsem, hnv, remote⟩ hL hu) land⟩
 
 variable (lp : ∀ g ops, P.prog.funcs[g]? = some ops → LP (P.W g).mf (P.W g).p0.label_pos)
@@ -124,9 +124,9 @@ theorem resolver_lands {r : U8} {imm : I32} (hr : AtResolver P (R.T.st i))
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
-  obtain ⟨hz0, e, trs, he, hs, hu⟩ := unwW_entry_applyMfa hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
+  obtain ⟨hz0, e, trs, g, he, hs, hu⟩ := unwW_entry_applyMfa hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
     (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hres hk hz hrow hraised
-  exact ⟨by rw [preOf_of hs]; exact he.symm, contract_unwind hP hL hu
+  exact ⟨by rw [preOf_of_raisesFrom hs]; exact he.symm, contract_unwind hP hL hu
     (unwPos_resolver hP hA hRB hE hW cl lp below hin hr hz0 fold hL hu) land⟩
 
 /-- **A primitive that raised**, at its call: it answers `0` as a resolver does, and `site` says its check is folded. -/
@@ -140,14 +140,14 @@ theorem prim_lands {r : U8} {imm : I32} {sf : U32}
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
-  obtain ⟨-, e, trs, he, hs, hu⟩ := unwW_entry_applyMfa hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
+  obtain ⟨-, e, trs, g, he, hs, hu⟩ := unwW_entry_applyMfa hops hpc h0 (fun l' h => by rw [hcmp] at h; cases h)
     (fun a imm' h => by rw [hcmp] at h; cases h; exact himm) hload hpend hfr hres hk hz hrow hraised
   have hR := hrow.1
   rw [hres] at hR
   obtain ⟨hpc', hfn, -⟩ := hR
   have hcmp' : P.prog.opAt (R.T.st i).func ((R.T.st i).m.pc + 1) = some (.CmpRI r imm) := by
     simp [MachEv.Prog.opAt, hops, hcmp]
-  exact ⟨by rw [preOf_of hs]; exact he.symm, contract_unwind hP hL hu
+  exact ⟨by rw [preOf_of_raisesFrom hs]; exact he.symm, contract_unwind hP hL hu
     (unwPos_prim hP hA hRB hE hW cl lp below hin hop hpc' hfn hcmp' site ns hL hu)
     land⟩
 
@@ -172,8 +172,8 @@ theorem arith_lands (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) (hRB
     eraseInternalEvents (R.T.ev i : Trace) = eraseInternalEvents (preOf P σs) ∧
       (wholeChecked P mabi R Stack).Contract (wc (.unwind pcs.length)) σs (i + 1, e') := by
   obtain ⟨-, hrow⟩ := BeamcProofs.Sim.F0.step_call' hc (R.T.step i hin)
-  obtain ⟨hnv, e, trs, he, hs, hu⟩ := unwW_entry_throws hops hpc h0 hj0 hc0 hpend hfr hres hk hz hrow hraised
-  exact ⟨by rw [preOf_of hs]; exact he.symm,
+  obtain ⟨hnv, e, trs, g, he, hs, hu⟩ := unwW_entry_throws hops hpc h0 hj0 hc0 hpend hfr hres hk hz hrow hraised
+  exact ⟨by rw [preOf_of_raisesFrom hs]; exact he.symm,
     contract_unwind hP hL hu (unwPos_bif hP hA hRB hE ⟨c, hc, nres, .inr at_, hnv, remote⟩ hL hu) land⟩
 
 end BeamcProofs.RouteB.Checker.UnwindLand

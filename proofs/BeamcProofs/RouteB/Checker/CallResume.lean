@@ -384,7 +384,7 @@ theorem resume_ok (R0 : Reads) (gcG : GcGrows) (Sh : P.Shared) {row : MachEv.Abi
   unfold ResumeOk
   simp only [chOf_length]
   refine ⟨by have := mem_resumes hg hp (by omega : i < p.shape.len) (.inl hk); rwa [hx.1] at this,
-    leftNone_congr ln same, homes, ?_⟩
+    leftNone_congr ln same, homes, ?_, fun xh hxh => by simp [callCont] at hxh⟩
   intro kr hret trav rest ts vs σs' back safe tb rt repr
   have tT : ts = [.Term] := by
     obtain ⟨ds', -, hds, tys⟩ := rt

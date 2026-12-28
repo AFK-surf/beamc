@@ -78,8 +78,8 @@ def Starts {World : Type} (X : CutCtx World) (c : Nat) (pi ci : Usize) (ar0 : Be
     ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧ ProcKeep σs σ1 ∧
     Quiet X.f X.base X.m σ1 ∧ ¬ LeftAt X c pi ci ar0 w0 (psT.bars.val.length + 1) ∧
     (BeamcProofs.CertCheck.CaughtPos.CaughtPos X.code σs → σs.frame.caught = none) ∧
-    (∀ e, arithRes o va vb = .error e → NoHandlers σ1 →
-      FullSsa.step X.runtime X.code σ1 = .done [.evExit e] (.exited e)) ∧
+    (∀ e, arithRes o va vb = .error e → σ1.frame.handlers = [] →
+      BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom X.runtime X.code σ1 [] e σ1) ∧
     (∀ v, arithRes o va vb = .ok v → ∃ σ',
       BeamcProofs.Top.resumeStep (FullSsa.step X.runtime X.code) σ1 = .next [] σ' ∧ ProcKeep σ1 σ' ∧
       ∀ (RR : BeamcCore.Opt.ssa_sym.sym.Arena → U64 → Nat → Reads) (H : Nat → HeapView),

@@ -335,9 +335,10 @@ def RetSite (P : WProg World) (g a : Nat) : Prop :=
 def unwW (P : WProg World) (mabi : MachEv.Abi) (L j : Nat) (σs : State World)
     (σt : MachEv.State World) : Prop :=
   ∃ (e : Exception) (ops : List mach.MachOp) (pcs : List Nat) (hj : j < pcs.length),
-    -- the source: its next step ends the run with `e`, after the events `pre` (`preOf`: a raising
-    -- runtime call's `evBif`, which the target has already emitted)
-    (∃ pre, stepEnds (low P.runtime P.code) σs (pre ++ [.evExit e]) (.exited e)) ∧
+    -- the source: its next step unwinds `e` from some frame state `g` (which may land in a
+    -- caller's handler or exit the run), after the events `pre` (`preOf`: a raising runtime
+    -- call's `evBif`, which the target has already emitted)
+    (∃ pre g, RaiseFrom.RaisesFrom P.runtime P.code σs pre e g) ∧
     -- the target's code
     pcs.length = L ∧ P.prog.funcs[σt.func]? = some ops ∧ RunCode P.arch P.prog σt.func ops pcs ∧
     σt.m.pc = pcs[j] ∧ σt.outcome = .running ∧
@@ -555,6 +556,36 @@ theorem strip_of {e₁ e₂ : Exception} (h₁ : e₁.cls = e₂.cls) (h₂ : e�
 
 end Keep
 
+/-- What `FullMachine.unwind` can return: an uncaught exit with `[evExit exc]`, or a silent
+landing at a handler. -/
+theorem unwind_shape {pr : Process World} {exc : Exception} :
+    ∀ (stack : List Continuation) (frame : Frame),
+      unwind pr exc frame stack = .done [.evExit exc] (.exited exc) ∨
+      ∃ s', unwind pr exc frame stack = .next [] s'
+  | [], frame => by
+    cases hf : frame.handlers with
+    | nil => exact .inl (by unfold unwind; simp [hf])
+    | cons _ _ => exact .inr ⟨_, by unfold unwind; simp [hf]; rfl⟩
+  | c :: rest, frame => by
+    cases hf : frame.handlers with
+    | cons _ _ => exact .inr ⟨_, by unfold unwind; simp [hf]; rfl⟩
+    | nil =>
+      cases hc : c.callHandler with
+      | some _ => exact .inr ⟨_, by unfold unwind; simp [hf, hc]; rfl⟩
+      | none =>
+        simpa [unwind, hf, hc] using unwind_shape rest c.frame
+
+/-- What the source owes is the events before the unwinding (`RaisesFrom.step`). -/
+theorem preOf_of_raisesFrom {P : WProg World} {σs g : State World} {pre : Trace} {e : Exception}
+    (h : RaiseFrom.RaisesFrom P.runtime P.code σs pre e g) : preOf P σs = pre := by
+  unfold preOf
+  rw [h.step]
+  rcases unwind_shape g.stack g.frame (pr := g.process) (exc := e) with hdone | ⟨s', hnext⟩
+  · rw [hdone]
+    simp [TracedStep.prepend]
+  · rw [hnext]
+    simp [TracedStep.prepend]
+
 /-- What the source owes is the events of its last step before the exit. -/
 theorem preOf_of {P : WProg World} {σs : State World} {pre : Trace} {e : Exception}
     (h : stepEnds (low P.runtime P.code) σs (pre ++ [.evExit e]) (.exited e)) : preOf P σs = pre := by
@@ -568,7 +599,7 @@ flags if that op is the `Jcc`, and holds what a check ahead reads (`hcar`). -/
 theorem unwW_next {P : WProg World} {mabi : MachEv.Abi} {L j : Nat} {σs : State World}
     {σt σt' : MachEv.State World} {e : Exception} {ops : List mach.MachOp} {pcs : List Nat}
     (hjl : j + 1 < pcs.length)
-    (hsrc : ∃ pre, stepEnds (low P.runtime P.code) σs (pre ++ [.evExit e]) (.exited e))
+    (hsrc : ∃ pre g, RaiseFrom.RaisesFrom P.runtime P.code σs pre e g)
     (hlen : pcs.length = L)
     (hops : P.prog.funcs[σt.func]? = some ops) (hpc : RunCode P.arch P.prog σt.func ops pcs)
     (hrun : σt.outcome = .running) (hpend : σt.proc.pendingExit = none)
@@ -592,10 +623,24 @@ theorem unwW_next {P : WProg World} {mabi : MachEv.Abi} {L j : Nat} {σs : State
 keeps `unwW` with no event and no deeper target; its `Ret` lands in the caller's propagation code
 (`PropSite`, a contract of `unwind L'`, one frame shallower) or, from the last frame, returns the
 non-value with the exception recorded, which ends exactly as the source does up to the stack
-trace (`Exit`, the running bit dropped). -/
-theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
-    (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog) : UnwStepM P mabi := by
-  intro L j σs σt ev σt' _ hj hu hs
+trace (`Exit`, the running bit dropped). `hlast_nil` supplies `g.stack = []` at the last frame
+(from `UnwStacked`). -/
+theorem unwStep_of_gen (P : WProg World) (mabi : MachEv.Abi)
+    (hP : P.unw = unwW P mabi) (hA : UnwArch P.arch P.prog)
+    {L j : Nat} {σs : State World} {σt : MachEv.State World} {ev : List (semM P mabi).Ev}
+    {σt' : MachEv.State World} (hL : L ∈ P.ulens) (hj : j < L) (hu : P.unw L j σs σt)
+    (hs : (semM P mabi).tgtStep σt ev σt')
+    (hlast_nil : j + 1 = L → ∀ pre e g, σt.frames = [] →
+      RaiseFrom.RaisesFrom P.runtime P.code σs pre e g → g.stack = []) :
+    (j + 1 < L → (semM P mabi).erase ev = [] ∧ P.unw L (j + 1) σs σt' ∧ wdepth σt' ≤ wdepth σt) ∧
+    (j + 1 = L → ∃ σs' evs,
+      ((semM P mabi).SrcPlus σs evs σs' ∨ (σs' = σs ∧ evs = [] ∧ wdepth σt' < wdepth σt)) ∧
+      ((ExitM P mabi σs' σt' ∧
+          (semM P mabi).erase (List.append (preOf P σs) ev) =
+            (semM P mabi).erase (List.append evs (preOf P σs'))) ∨
+        (∃ L', σs' = σs ∧ (L' ∈ P.ulens ∧ P.unw L' 0 σs' σt') ∧
+          (semM P mabi).erase (List.append (preOf P σs) ev) =
+            (semM P mabi).erase (List.append evs (preOf P σs'))))) := by
   have hu' := hu
   rw [hP] at hu'
   obtain ⟨e, ops, pcs, hjl, hsrc, hlen, hops, hpc, hpcj, hrun, ⟨hret, hchk⟩, hflg, hpend, hcls, hexc,
@@ -779,7 +824,8 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
         obtain ⟨e', hexc', -⟩ := hexc
         exact ⟨fun h => absurd hret h, fun _ _ => ⟨e', (excOf_congr rfl rfl rfl).2 hexc'⟩⟩
       intro output final hE
-      obtain ⟨pre, hpre⟩ := hsrc
+      obtain ⟨pre, g, hrf⟩ := hsrc
+      have hpre := hrf.ends (hlast_nil hj1 pre e g hfrs hrf)
       obtain ⟨e', hexc', hc₁, hc₂⟩ := hexc
       cases hE with
       | returned hw _ hr' =>
@@ -795,5 +841,71 @@ theorem unwStep_of (P : WProg World) (mabi : MachEv.Abi)
         · simp [Event.strip, hst]
         · simp [Final.strip, hst]
       | nonValueNormal _ _ h0 => exact (hcls h0).elim
+
+/-- **`UnwStepM` at the last frame's `Ret`**: given the exact source exit `hpre` (`RaisesFrom.ends`
+when `g.stack = []`), the target returns the non-value with the exception recorded and ends as the
+source does up to the stack trace (`Exit`). -/
+theorem unwStep_exit (P : WProg World) (mabi : MachEv.Abi)
+    (hP : P.unw = unwW P mabi) {L j : Nat} {σs : State World} {σt : MachEv.State World}
+    {ev : List (semM P mabi).Ev} {σt' : MachEv.State World} {pre : Trace} {e : Exception}
+    (hj : j < L) (hj1 : j + 1 = L) (hu : P.unw L j σs σt) (hs : (semM P mabi).tgtStep σt ev σt')
+    (hfrs : σt.frames = [])
+    (hpre : stepEnds (low P.runtime P.code) σs (pre ++ [.evExit e]) (.exited e)) :
+    ∃ σs' evs,
+      ((semM P mabi).SrcPlus σs evs σs' ∨ (σs' = σs ∧ evs = [] ∧ wdepth σt' < wdepth σt)) ∧
+      ((ExitM P mabi σs' σt' ∧
+          (semM P mabi).erase (List.append (preOf P σs) ev) =
+            (semM P mabi).erase (List.append evs (preOf P σs'))) ∨
+        (∃ L', σs' = σs ∧ (L' ∈ P.ulens ∧ P.unw L' 0 σs' σt') ∧
+          (semM P mabi).erase (List.append (preOf P σs) ev) =
+            (semM P mabi).erase (List.append evs (preOf P σs')))) := by
+  have hu' := hu
+  rw [hP] at hu'
+  obtain ⟨e0, ops, pcs, hjl, ⟨pre0, g0, hsrc0⟩, hlen, hops, hpc, hpcj, hrun, ⟨hret, -⟩, -, -, hcls, hexc, -⟩ := hu'
+  have he0 : e0 = e := by
+    have hlow : low P.runtime P.code σs =
+        (unwind g0.process e0 g0.frame g0.stack).prepend pre0 := hsrc0.step
+    rw [show low P.runtime P.code σs = .done (pre ++ [.evExit e]) (.exited e) from hpre] at hlow
+    rcases unwind_shape g0.stack g0.frame (pr := g0.process) (exc := e0) with hd | ⟨s', hn⟩
+    · rw [hd] at hlow; simp [TracedStep.prepend] at hlow; exact hlow.2.symm
+    · rw [hn] at hlow; simp [TracedStep.prepend] at hlow
+  subst he0
+  obtain ⟨-, -, ⟨last, hlast, hlastOp⟩, -, -⟩ := hpc
+  have hjl' : j = pcs.length - 1 := by omega
+  have hlastEq : pcs[j] = last := by
+    rw [List.getLast?_eq_getElem?, ← hjl', List.getElem?_eq_getElem hjl] at hlast
+    exact Option.some.inj hlast
+  have hretNV : σt.m.regs P.arch.retReg = MachEv.theNonValue := by
+    refine hret.resolve_right fun ⟨m, hm, hle, d, imm, h⟩ => ?_
+    obtain rfl : m = j := by omega
+    rw [hlastEq, hlastOp] at h
+    cases h
+  have hopR : P.prog.opAt σt.func σt.m.pc = some .Ret := by
+    simp [MachEv.Prog.opAt, hops, hpcj, hlastEq, hlastOp]
+  obtain ⟨rfl, hr⟩ := ret_step hs hopR
+  rcases hr with ⟨fr, rest, m', hfrs', -, -⟩ | ⟨-, rfl⟩
+  · rw [hfrs] at hfrs'; cases hfrs'
+  · refine ⟨σs, [], .inr ⟨rfl, rfl, by simp [wdepth, hfrs, hrun]⟩, .inl ⟨⟨by simp, ?_, ?_⟩, erase_append_nil _⟩⟩
+    · intro w hw _
+      simp only at hw
+      cases hw
+      obtain ⟨e', hexc', -⟩ := hexc
+      exact ⟨fun h => absurd hretNV h, fun _ _ => ⟨e', (excOf_congr rfl rfl rfl).2 hexc'⟩⟩
+    intro output final hE
+    obtain ⟨e', hexc', hc₁, hc₂⟩ := hexc
+    cases hE with
+    | returned hw _ hr' =>
+      simp only at hw
+      cases hw
+      rw [hretNV] at hr'
+      exact (FullRepr.not_theNonValue hr').elim
+    | uncaught _ _ _ exc =>
+      obtain ⟨h₁, h₂⟩ := excOf_same exc hexc'
+      have hst := strip_of (h₁.trans hc₁) (h₂.trans hc₂)
+      refine ⟨0, [], σs, pre ++ [.evExit _], .nil σs, ⟨pre ++ [.evExit e0], .exited e0, hpre, ?_, ?_⟩,
+        by rw [preOf_of hpre]; rfl⟩
+      · simp [Event.strip, hst]
+      · simp [Final.strip, hst]
+    | nonValueNormal _ _ h0 => exact (hcls h0).elim
 
 end BeamcProofs.RouteB.Checker.CutUnwind

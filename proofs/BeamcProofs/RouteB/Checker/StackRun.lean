@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.CalleeStep
 import BeamcProofs.RouteB.Checker.MacroEnds
+import BeamcProofs.RouteB.Checker.RaiseLand
 import BeamcProofs.CertCheck.WorldAhead
 import BeamcProofs.CertCheck.CaughtPos
 
@@ -24,7 +25,8 @@ open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.CalleeRun
 open BeamcProofs.RouteB.Checker.Callee (AtCall)
 open BeamcProofs.RouteB.Checker.MacroEnds
-open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers RowKeepsNoExit)
+open BeamcProofs.RouteB.Checker.CutUnwindEntry (RowKeepsNoExit)
+open BeamcProofs.RouteB.Checker.RaiseLand (StackLand)
 
 variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi} {row : MachEv.AbiRow}
 
@@ -35,7 +37,7 @@ def StackR (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachEv
   (σt.outcome = .running ∧ σt.proc.pendingExit = none) ∧
     StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks σs σt ∧
     BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σs σt ∧ RetChain P ks σt.func ∧
-    NoHandlers σs ∧ BeamcProofs.CertCheck.CaughtPos.Held P.arch mabi P.prog P.code σs σt
+    StackLand P.code σs ∧ BeamcProofs.CertCheck.CaughtPos.Held P.arch mabi P.prog P.code σs σt
 
 /-- **A silent run of a function's rows keeps `CaughtPos`**, at the program's code. -/
 theorem pos_quiet (Sh : P.Shared) {g : Nat} (hg : g < P.nfun)
@@ -58,7 +60,7 @@ theorem StackR.step (keep : RowKeepsNoExit P.arch mabi P.prog P.runtime P.tbl)
     (e : MachEvStep P.arch mabi P.prog P.tbl P.runtime σt tr σt') (run : σt'.outcome = .running)
     (k : StackK P mabi R row (SiteOk P.arch mabi P.prog) (AtCall P.arch P.prog) ks' σs' σt')
     (a : BeamcProofs.CertCheck.WorldAhead.Ahead P.runtime P.arch P.prog σs' σt') (rc : RetChain P ks' σt'.func)
-    (nh : NoHandlers σs') (cl : BeamcProofs.CertCheck.CaughtPos.Held P.arch mabi P.prog P.code σs' σt') :
+    (nh : StackLand P.code σs') (cl : BeamcProofs.CertCheck.CaughtPos.Held P.arch mabi P.prog P.code σs' σt') :
     StackR P mabi R row ks' σs' σt' :=
   ⟨⟨run, noPending_step keep noPeek e h.1.2⟩, k, a, rc, nh, cl⟩
 

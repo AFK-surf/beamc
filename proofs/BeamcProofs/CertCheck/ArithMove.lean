@@ -222,13 +222,13 @@ theorem arith_raises (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
     (hp : p ∈ paths) (hext : Extends p c π i) (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true)
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
-    (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb) (nh : NoHandlers σs) {e : Exception}
+    (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb) (nh : σs.frame.handlers = []) {e : Exception}
     (he : arithRes o va vb = .error e) :
     ∃ σ1 tr1, ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
-      ProcKeep σs σ1 ∧ FullSsa.step X.runtime X.code σ1 = .done [.evExit e] (.exited e) := by
+      ProcKeep σs σ1 ∧ BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom X.runtime X.code σ1 [] e σ1 := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, -, -, -, bad, -⟩ :=
     arith_first R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads
-  exact ⟨σ1, tr1, run, er, pk, bad e he (nh.keep pk.handlers pk.stack)⟩
+  exact ⟨σ1, tr1, run, er, pk, bad e he (pk.handlers nh)⟩
 
 /-- **The operation gives a value**: the source moves to the first state past a path's row, by at least one step, and
 every accepted run's event premises hold there. -/
@@ -240,7 +240,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
     (hp : p ∈ paths) (hext : Extends p c π i) (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true)
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
-    (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb) (nh : NoHandlers σs)
+    (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb) (nh : σs.frame.handlers = [])
     (nc : σs.frame.caught = none)
     (hv : arithRes o va vb = .ok v)
     (runs : ArithRuns X entryCsr entryCsr' pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' v ret) :
@@ -269,7 +269,7 @@ theorem arith_move (R0 : Reads) (gcG : GcGrows) (S : CallStat X)
     rw [List.append_nil]
     exact er
   obtain ⟨σs', ⟨tr1, plus, er, pk⟩, common⟩ := next_common (P := Quiet X.f X.base X.m) (runtime := X.runtime)
-    (code := X.code) nh.1 nc (G := G) (fun σ ⟨tr1, r, e, k⟩ => ⟨tr1, r.via, e, k⟩) (by
+    (code := X.code) nh nc (G := G) (fun σ ⟨tr1, r, e, k⟩ => ⟨tr1, r.via, e, k⟩) (by
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, σ1, tr1, run, er, pk, q, -, -, -, good⟩ :=
         arith_first R0 gcG S hreg al8 hP acc hp hext hlt hsrc hI reads
       obtain ⟨σ', next, pk', -⟩ := good v hv
@@ -323,7 +323,7 @@ theorem inv_arith (R0 : Reads) (gcG : GcGrows) (bgc : BarrierGcGrowsP) (S : Call
         pi.val = x ∧ ci'.val = ci ∧ Accepted X pi ci' ar0 w0)
     (hp : p ∈ paths) (hext : Extends p c π i) (hlt : i + 1 < p.shape.len) (hsrc : p.shape.src i = true)
     (hI : Inv X entryCsr pin cm ma pw W c π i σs σt)
-    (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb) (nh : NoHandlers σs)
+    (reads : ArithReads X pin c W (push π i (p.choice i)) i σt o va vb) (nh : σs.frame.handlers = [])
     (nc : σs.frame.caught = none)
     (hv : arithRes o va vb = .ok v)
     (runs : ArithRuns X entryCsr entryCsr' pin c cm ma pw W (push π i (p.choice i)) i σs σt σt' v ret)

@@ -385,8 +385,8 @@ structure BifSite (P : WProg World) (s : MachEv.State World) (ev : Trace) (σ1 :
     P.prog.bifOfKey (P.arch.arg s.m 1).toNat = some (modAtom, funAtom, arity) →
     MachEv.ArgsRepr (MachEv.heapView P.arch P.prog s) ((List.range arity).map (fun j => P.arch.arg s.m (2 + j))) vals →
     P.runtime.bifStep s.proc.world (P.prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, ev) →
-    ∃ e trs, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents ev ∧
-      stepEnds (low P.runtime P.code) σ1 (trs ++ [.evExit e]) (.exited e)
+    ∃ e trs g, outcome = .raised e ∧ eraseInternalEvents trs = eraseInternalEvents ev ∧
+      RaiseFrom.RaisesFrom P.runtime P.code σ1 trs e g
 
 /-- **A resolver at `s` that raised** (RAISE-RESOLVER): the check after it is folded, and the block
 loads the non-value. -/
@@ -439,9 +439,10 @@ inductive ArithOut (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi)
       (stack : σs.frame.caught = none → ∀ σ', ProcKeep σs σ' → Stack ks σ' (R.T.st k'.1))
       (ent : EntryCsr P mabi eC ks (R.T.st k.1) → EntryCsr P mabi eC' ks (R.T.st k'.1))
   | raised (e : Exception) (err : BeamcProofs.CertCheck.ArithStep.arithRes o va vb = .error e)
-      (site : ∀ σ1, FullSsa.step P.runtime P.code σ1 = .done [.evExit e] (.exited e) → ArithSite P mabi s σ1)
-      (land : ∀ σ1, FullSsa.step P.runtime P.code σ1 = .done [.evExit e] (.exited e) →
-        ProcKeep σs σ1 → NoHandlers σ1 → σs.frame.caught = none → UnwStacked P mabi R Stack σ1 k'.1)
+      (site : ∀ σ1, BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 →
+        ArithSite P mabi s σ1)
+      (land : ∀ σ1, BeamcProofs.RouteB.Checker.RaiseFrom.RaisesFrom P.runtime P.code σ1 [] e σ1 →
+        ProcKeep σs σ1 → RaiseLand.StackLand P.code σ1 → σs.frame.caught = none → UnwStacked P mabi R Stack σ1 k'.1)
 
 /-- **What another runtime call did**, the machine at the call in `s`, the source at its row in `σ1`. `land`: where it raised,
 the callers are as the unwinding needs them (`CutWhole.UnwStacked`); after a resolver's row, which the step ends with
@@ -490,7 +491,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     (br : k.2 = R.E k.1 → BranchRun P R.T.st k.1) (running : (R.T.st k.1).outcome = .running)
     {p : CPath} (hp : p ∈ P.paths g) (hx : Extends p c π i) (hk : P.kind g p i = .rtcall) {ks : List (Kont World)}
     (ent : EntryCsr P mabi eC ks (R.T.st k.1)) (nr : ∀ c, (P.tbl.row c).resumes ≠ .restart) (pend : Pend P R ks k.1)
-    (nh : NoHandlers σs)
+    (nh : RaiseLand.StackLand P.code σs)
     (pos : BeamcProofs.CertCheck.CaughtPos.CaughtPos P.code σs)
     (hreg : (P.X g).abi.heap_reg ≠ BeamcCore.Opt.ssa_sym.sym.NONE →
       (P.X g).abi.heap_reg.val = (P.X g).arch.heapReg)
@@ -559,7 +560,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
     · -- it returned: every path's source is past its own row
       have nx := next_of land
       obtain ⟨σs', trs, plus, er, pk, ln, hI'⟩ := inv_arith R0 gcG gcG.2 CS hreg al8 F.paths F.acc hp hx hl hsrc hI
-        reads nh nc val runs (opens k' (.hop trav.1 hop nx.1.1 nx.1.2.1))
+        reads nh.frame nc val runs (opens k' (.hop trav.1 hop nx.1.1 nx.1.2.1))
       rw [e4, e5] at plus
       refine .inl ⟨σs', trs, er.trans silent.symm, ?_, StepArm.resume_arm hg hp hx hk trav hop nx hI'
         ⟨stack nc σs' pk, ent' ent, pend_hop nr hRB hop nx.1.2.1.ge pend⟩ ln⟩
@@ -567,7 +568,7 @@ theorem rtcall_clause (R0 : Reads) (gcG : GcGrows) (fn : ∀ g, g < P.nfun → F
       exact ⟨s1, e1, es, h1, RetArm.srcSteps_of r, rfl⟩
     · -- it raised, and so does the row of a path
       obtain ⟨σ1, tr1, run, er, pk, last⟩ :=
-        arith_raises R0 gcG CS hreg al8 F.paths F.acc hp hx hl hsrc hI reads nh err
+        arith_raises R0 gcG CS hreg al8 F.paths F.acc hp hx hl hsrc hI reads nh.frame err
       rw [e4, e5] at run last
       have site := site σ1 last
       have above := above σ1 last pk (nh.keep pk.handlers pk.stack) nc

@@ -116,7 +116,7 @@ target at step 0 of the propagation code after it, with no event. -/
 theorem unwW_entry_raise {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow}
     {σs : State World} {σt σt' : MachEv.State World} {tr : Trace} {e : Exception}
     {ops : List mach.MachOp} {pcs : List Nat}
-    (hsrc : ∃ pre, stepEnds (low P.runtime P.code) σs (pre ++ [.evExit e]) (.exited e))
+    (hsrc : ∃ pre g, RaiseFrom.RaisesFrom P.runtime P.code σs pre e g)
     (hops : P.prog.funcs[σt.func]? = some ops) (hpc : PropCode P.arch P.prog σt.func ops pcs)
     (h0 : pcs[0]? = some (σt.m.pc + 1)) (hj0 : ∀ l, ops[σt.m.pc + 1]? ≠ some (.Jcc .Eq l))
     (hc0 : ∀ a imm, ops[σt.m.pc + 1]? = some (.CmpRI a imm) → imm.bv.signExtend 64 = MachEv.theNonValue)
@@ -179,10 +179,10 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
         ((List.range arity).map (fun i => P.arch.arg σt.m (2 + i))) vals →
       P.runtime.bifStep σt.proc.world (P.prog.modAtom σt.func) modAtom funAtom vals =
         (outcome, w₁, tr) →
-      ∃ e trs, outcome = .raised e ∧ BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) :
-    ∃ e trs, BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
-      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧
+      ∃ e trs g, outcome = .raised e ∧ BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs e g) :
+    ∃ e trs g, BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
+      RaiseFrom.RaisesFrom P.runtime P.code σs trs e g ∧
       σt'.m.regs P.arch.retReg = MachEv.theNonValue ∧ unwW P mabi pcs.length 0 σs σt' := by
   have hpend' := hk _ _ _ _ hrs (by rw [hsem]; nofun) hpend
   have hpos : 0 < pcs.length := hpc.1
@@ -192,14 +192,14 @@ theorem unwW_entry_bif {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRo
   rw [hsem] at hS
   unfold MachEv.RowSem.holds at hS
   obtain ⟨modAtom, funAtom, arity, vals, outcome, hkey, -, -, hargs, hstep, hout'⟩ := hS
-  obtain ⟨e, trs, rfl, htr, hsrc⟩ := hraised modAtom funAtom arity vals outcome w₁ hkey hargs hstep
+  obtain ⟨e, trs, g, rfl, htr, hsrc⟩ := hraised modAtom funAtom arity vals outcome w₁ hkey hargs hstep
   obtain ⟨hret, hexc⟩ := hout'
   have hp0 := pcs_zero hpos h0
   have hcls : MachEv.ctxWord mabi σt' .excClass ≠ 0 := fun h => by
     have h1 := hexc.1
     rw [h, hz] at h1
     cases h1
-  refine ⟨e, trs, htr, hsrc, hret, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
+  refine ⟨e, trs, g, htr, hsrc, hret, e, ops, pcs, hpos, ⟨trs, g, hsrc⟩, rfl, by rw [hfunc]; exact hops,
     by rw [hfunc]; exact hpc.run, by rw [hpc', hp0], hout,
     ⟨.inl hret, fun r v hc => by
       obtain ⟨rfl, a, imm, h, rfl⟩ := hpc.carries_zero h0 hc
@@ -214,9 +214,9 @@ def RowRaises (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (σs :
     (σt : MachEv.State World) : Prop :=
   row.sem ≠ .recvPeek ∧ ∀ (tr : Trace) (σt' : MachEv.State World),
     MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals row σt tr σt' →
-    σt'.m.regs P.arch.retReg = 0 ∧ ∃ e trs,
+    σt'.m.regs P.arch.retReg = 0 ∧ ∃ e trs g,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
-      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧ MachEv.ExcOf P.arch mabi P.prog σt' e
+      RaiseFrom.RaisesFrom P.runtime P.code σs trs e g ∧ MachEv.ExcOf P.arch mabi P.prog σt' e
 
 /-- **The packed resolver of an F0 builtin** (`hb`, of the producer's `f0_builtin` check) that raises. -/
 theorem rowRaises_packed {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiRow} {σs : State World}
@@ -229,8 +229,8 @@ theorem rowRaises_packed {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
       MachEv.ArgsRepr (MachEv.heapView P.arch P.prog σt)
         ((List.range arity).map (fun i => MachEv.xWord mabi σt i)) vals →
       P.runtime.bifStep σt.proc.world (P.prog.modAtom σt.func) modAtom funAtom vals = (outcome, w₁, tr) →
-      ∃ e trs, outcome = .raised e ∧ BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
-        stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e)) : RowRaises P mabi row σs σt := by
+      ∃ e trs g, outcome = .raised e ∧ BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
+        RaiseFrom.RaisesFrom P.runtime P.code σs trs e g) : RowRaises P mabi row σs σt := by
   refine ⟨by rw [hsem]; nofun, fun tr σt' hrs => ?_⟩
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hS, -⟩ := hrs
   rw [hsem] at hS
@@ -239,8 +239,8 @@ theorem rowRaises_packed {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Abi
   obtain ⟨ha, hf0⟩ := hb _ _ _ hkey
   simp only [ha, ↓reduceIte, MachEv.resolveMfa, hf0, true_or] at hS
   obtain ⟨-, -, vals, outcome, hargs, -, hstep, hout'⟩ := hS
-  obtain ⟨e, trs, rfl, htr, hsrc⟩ := hraised modAtom funAtom arity vals outcome w₁ tr hkey hargs hstep
-  exact ⟨hout'.1, e, trs, htr, hsrc, hout'.2⟩
+  obtain ⟨e, trs, g, rfl, htr, hsrc⟩ := hraised modAtom funAtom arity vals outcome w₁ tr hkey hargs hstep
+  exact ⟨hout'.1, e, trs, g, htr, hsrc, hout'.2⟩
 
 /-- **E-bif through a resolver** (RAISE-RESOLVER): an `ApplyMfa` row that raises (`RowRaises`: the packed thunk's
 builtin, or a dynamic call's) records the exception and returns `0`, not the non-value;
@@ -261,13 +261,13 @@ theorem unwW_entry_applyMfa {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.
     (hz : mabi.excClassOf 0 = none)
     (hrs : MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals row σt tr σt')
     (hraised : RowRaises P mabi row σs σt) :
-    σt'.m.regs P.arch.retReg = 0 ∧ ∃ e trs,
+    σt'.m.regs P.arch.retReg = 0 ∧ ∃ e trs g,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
-      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧
+      RaiseFrom.RaisesFrom P.runtime P.code σs trs e g ∧
       unwW P mabi pcs.length 0 σs σt' := by
   have hpend' := hk _ _ _ _ hrs hraised.1 hpend
   have hpos : 0 < pcs.length := hpc.1
-  obtain ⟨hret, e, trs, htr, hsrc, hexc⟩ := hraised.2 _ _ hrs
+  obtain ⟨hret, e, trs, g, htr, hsrc, hexc⟩ := hraised.2 _ _ hrs
   obtain ⟨hR, hout, -⟩ := hrs
   rw [hres] at hR
   obtain ⟨hpc', hfunc, hfrs, -, -⟩ := hR
@@ -276,7 +276,7 @@ theorem unwW_entry_applyMfa {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.
     have h1 := hexc.1
     rw [h, hz] at h1
     cases h1
-  refine ⟨hret, e, trs, htr, hsrc, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
+  refine ⟨hret, e, trs, g, htr, hsrc, e, ops, pcs, hpos, ⟨trs, g, hsrc⟩, rfl, by rw [hfunc]; exact hops,
     by rw [hfunc]; exact hpc.run, by rw [hpc', hp0], hout,
     ⟨.inr hload, fun r v hc => by
       obtain ⟨rfl, a, imm, h, rfl⟩ := hpc.carries_zero h0 hc
@@ -286,14 +286,14 @@ theorem unwW_entry_applyMfa {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.
   exact absurd hl (hj0 l)
 
 /-- **Whatever a row does from `σt`, it throws**: it answers the non-value with an exception recorded that the source's
-run from `σs` ends with, owing the row's events. -/
+step from `σs` raises, owing the row's events. -/
 def RowThrows (P : WProg World) (mabi : MachEv.Abi) (row : MachEv.AbiRow) (σs : State World)
     (σt : MachEv.State World) : Prop :=
   row.sem ≠ .recvPeek ∧ ∀ (tr : Trace) (σt' : MachEv.State World),
     MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals row σt tr σt' →
     σt'.m.regs P.arch.retReg = MachEv.theNonValue ∧ ∃ e trs,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
-      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧ MachEv.ExcOf P.arch mabi P.prog σt' e
+      (∃ g, RaiseFrom.RaisesFrom P.runtime P.code σs trs e g) ∧ MachEv.ExcOf P.arch mabi P.prog σt' e
 
 /-- **The runtime's addition or subtraction whose operands are no numbers** (`RowSem.arith`): it throws what the source's
 operation raises, with no event. -/
@@ -302,7 +302,7 @@ theorem rowThrows_arith {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.AbiR
     (ha : FullRepr (MachEv.heapView P.arch P.prog σt) (P.arch.arg σt.m 1) va)
     (hb : FullRepr (MachEv.heapView P.arch P.prog σt) (P.arch.arg σt.m 2) vb)
     (hv : arithClass (mixedArithmetic op.floatOp op.eval va vb) = .error e)
-    (hsrc : stepEnds (low P.runtime P.code) σs ([] ++ [.evExit e]) (.exited e)) : RowThrows P mabi row σs σt := by
+    (hsrc : ∃ g, RaiseFrom.RaisesFrom P.runtime P.code σs [] e g) : RowThrows P mabi row σs σt := by
   refine ⟨by rw [hsem]; nofun, fun tr σt' hrs => ?_⟩
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hS, -⟩ := hrs
   rw [hsem] at hS
@@ -328,13 +328,13 @@ theorem unwW_entry_throws {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Ab
     (hz : mabi.excClassOf 0 = none)
     (hrs : MachEv.RowSat P.arch mabi P.prog P.runtime P.tbl.signals row σt tr σt')
     (hraised : RowThrows P mabi row σs σt) :
-    σt'.m.regs P.arch.retReg = MachEv.theNonValue ∧ ∃ e trs,
+    σt'.m.regs P.arch.retReg = MachEv.theNonValue ∧ ∃ e trs g,
       BeamcProofs.Opt.FullPassSound.eraseInternalEvents trs = BeamcProofs.Opt.FullPassSound.eraseInternalEvents tr ∧
-      stepEnds (low P.runtime P.code) σs (trs ++ [.evExit e]) (.exited e) ∧
+      RaiseFrom.RaisesFrom P.runtime P.code σs trs e g ∧
       unwW P mabi pcs.length 0 σs σt' := by
   have hpend' := hk _ _ _ _ hrs hraised.1 hpend
   have hpos : 0 < pcs.length := hpc.pos
-  obtain ⟨hret, e, trs, htr, hsrc, hexc⟩ := hraised.2 _ _ hrs
+  obtain ⟨hret, e, trs, htr, ⟨g, hsrc⟩, hexc⟩ := hraised.2 _ _ hrs
   obtain ⟨hR, hout, -⟩ := hrs
   rw [hres] at hR
   obtain ⟨hpc', hfunc, hfrs, -, -⟩ := hR
@@ -343,7 +343,7 @@ theorem unwW_entry_throws {P : WProg World} {mabi : MachEv.Abi} {row : MachEv.Ab
     have h1 := hexc.1
     rw [h, hz] at h1
     cases h1
-  refine ⟨hret, e, trs, htr, hsrc, e, ops, pcs, hpos, ⟨trs, hsrc⟩, rfl, by rw [hfunc]; exact hops,
+  refine ⟨hret, e, trs, g, htr, hsrc, e, ops, pcs, hpos, ⟨trs, g, hsrc⟩, rfl, by rw [hfunc]; exact hops,
     by rw [hfunc]; exact hpc, by rw [hpc', hp0], hout,
     ⟨.inl hret, fun r v hc => by
       obtain ⟨rfl, rfl⟩ := hc0 r v hc

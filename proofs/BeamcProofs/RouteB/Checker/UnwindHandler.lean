@@ -60,7 +60,7 @@ def StackRL (P : WProg World) (mabi : MachEv.Abi) (R : WRun P mabi) (row : MachE
 /-- Every state under `StackR` satisfies `StackRL`. -/
 theorem StackRL.of_stackR {ks : List (Kont World)} {σs : State World} {σt : MachEv.State World}
     (h : StackR P mabi R row ks σs σt) : StackRL P mabi R row ks σs σt :=
-  ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, .of_noHandlers h.2.2.2.2.1, h.2.2.2.2.2⟩
+  h
 
 /-- A state under `StackRL` is running with no pending exit. -/
 theorem StackRL.running {ks : List (Kont World)} {σs : State World} {σt : MachEv.State World}
@@ -104,7 +104,7 @@ private theorem ret_into_L {σt s' : MachEv.State World} {tr : Trace}
     (back : ∀ r ∈ P.arch.csrs, σt.m.regs r = eC r) :
     tr = [] ∧ RetMach.RetInto P mabi row K σt s' (σt.m.regs P.arch.retReg) := by
   have fr : σt.frames = CalleeRun.frameOf P.arch K.call :: K.call.frames := by
-    cases h.2.1.2 with
+    cases h.2.1.2.1 with
     | cons top _ _ _ => exact top.frames
   have hproc := AheadStay.proc_off e (RetMach.ret_off hop)
   have lims := Callee.stack_step e
@@ -143,17 +143,17 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
     (rf : RaisesFrom P.runtime P.code σs pre e g) (nil : e.stacktrace = .nil)
     (st : StackRL P mabi R row (K :: ks) g (R.T.st n))
     (ent : EntryCsr P mabi eC (K :: ks) (R.T.st n)) (pend : Pend P R (K :: ks) n)
-    (fr : UnwFrame P eC K.call (R.T.st n))
-    (exc : MachEv.ExcOf P.arch mabi P.prog (R.T.st n) e) :
-    (K.cont.callHandler = none → UnwStacked P mabi R (StackRL P mabi R row) σs (n + 1)) ∨
-    ∃ xh rest, K.cont.callHandler = some xh ∧ g.stack = K.cont :: rest ∧
-      CutCompose.low P.runtime P.code σs = .next pre ⟨landed K.cont xh e, rest, g.process⟩ ∧
-      ev = [] ∧ (R.T.st (n + 1)).m.pc = K.call.m.pc + 1 ∧
-      (R.T.st (n + 1)).m.regs P.arch.retReg = (R.T.st n).m.regs P.arch.retReg ∧
-      MachEv.ExcOf P.arch mabi P.prog (R.T.st (n + 1)) e ∧
-      Stacked P mabi R (StackRL P mabi R row) (homeCsr P.arch P.prog (R.T.st (n + 1))) ks
-        ⟨landed K.cont xh e, rest, g.process⟩ (n + 1, 0) ∧
-      ∀ K2 ∈ ks.head?, AtCall P.arch P.prog K2.call (R.T.st (n + 1)) := by
+    (fr : UnwFrame P eC K.call (R.T.st n)) :
+    (K.cont.callHandler = none → UnwStacked P mabi R (StackRL P mabi R row) σs (n + 1)) ∧
+    (∀ xh, K.cont.callHandler = some xh → MachEv.ExcOf P.arch mabi P.prog (R.T.st n) e →
+      ∃ rest, g.stack = K.cont :: rest ∧
+        CutCompose.low P.runtime P.code σs = .next pre ⟨landed K.cont xh e, rest, g.process⟩ ∧
+        ev = [] ∧ (R.T.st (n + 1)).m.pc = K.call.m.pc + 1 ∧
+        (R.T.st (n + 1)).m.regs P.arch.retReg = (R.T.st n).m.regs P.arch.retReg ∧
+        MachEv.ExcOf P.arch mabi P.prog (R.T.st (n + 1)) e ∧
+        Stacked P mabi R (StackRL P mabi R row) (homeCsr P.arch P.prog (R.T.st (n + 1))) ks
+          ⟨landed K.cont xh e, rest, g.process⟩ (n + 1, 0) ∧
+        ∀ K2 ∈ ks.head?, AtCall P.arch P.prog K2.call (R.T.st (n + 1))) := by
   have hin : InLen R.T.len (n + 1) := (WTrace.hop_in hop).2
   have hstep := R.T.step n hin
   have hopR : P.prog.opAt (R.T.st n).func (R.T.st n).m.pc = some .Ret := hr
@@ -163,7 +163,7 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
       simp at this
     · exact h
   have hfr : (R.T.st n).frames = CalleeRun.frameOf P.arch K.call :: K.call.frames := by
-    cases st.2.1.2 with
+    cases st.2.1.2.1 with
     | cons top _ _ _ => exact top.frames
   have back : ∀ r ∈ P.arch.csrs, (R.T.st n).m.regs r = eC r := by
     intro r hrc
@@ -174,7 +174,6 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
   obtain ⟨htr, m⟩ := ret_into_L ab hRB hopR hstep st ent.1 back
   obtain ⟨-, -, -, pend'⟩ := pend_ret ab.nr hRB (k := (n, x)) hop he (congrArg List.length m.frames) pend
   obtain ⟨-, -, -, exc'⟩ := ret_exc ab.rk hopR hstep hfr run'
-  have hexc' := exc' e exc
   obtain ⟨⟨run, np⟩, sk, ahead, rc, sl, hd⟩ := st
   obtain ⟨cts, h0⟩ : ∃ cts, g.stack = K.cont :: cts := by
     have h := sk.1
@@ -196,13 +195,13 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
       simp only [WTrace.evs, htr]
       rfl
   have lims : (R.T.st (n + 1)).stackTop = K.call.stackTop := by
-    cases sk.2 with
+    cases sk.2.1 with
     | cons top _ _ _ => exact m.lims.1.trans top.lims.1
   have atCaller : ∀ K2 ∈ ks.head?, AtCall P.arch P.prog K2.call (R.T.st (n + 1)) := by
     intro K2 hK2
     have htb := (CalleeRun.stackK_pop (σs' := ⟨K.cont.frame, cts, g.process⟩) sk h0 m.lims m.exit m.call).1
     have at2 : AtCall P.arch P.prog K2.call K.call := by
-      cases sk.2 with
+      cases sk.2.1 with
       | cons _ _ at_ _ =>
         refine at_ _ ?_
         cases ks with
@@ -216,11 +215,8 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
       · exact .inr (by rw [htb.2.1.func]; exact h)
     · rw [htb.2.1.sp, htb.2.1.func]
       exact at2.sp
-  cases hch : K.cont.callHandler with
-  | none =>
-    left
-    intro _
-    obtain ⟨tb, -, sk', hent⟩ := CalleeRun.stackK_pop (σs' := ⟨K.cont.frame, cts, g.process⟩) sk h0 m.lims m.exit m.call
+  refine ⟨fun hch => ?_, fun xh hch exc => ?_⟩
+  · obtain ⟨tb, -, sk', hent⟩ := CalleeRun.stackK_pop (σs' := ⟨K.cont.frame, cts, g.process⟩) sk h0 m.lims m.exit m.call
     refine ⟨pre, e, ⟨K.cont.frame, cts, g.process⟩, ks, homeCsr P.arch P.prog (R.T.st (n + 1)),
       rf.pop h0 hch (sl.below _ hmem).1, nil, ⟨⟨⟨run', by rw [m.proc]; exact np⟩, sk', ?_, ?_, sl.pop h0, ?_⟩,
       hent ent.2, pend'⟩, fun K2 hK2 => .inl ⟨atCaller K2 hK2, fun _ _ => rfl⟩⟩
@@ -230,11 +226,10 @@ theorem unw_ret_step {n x x' : Nat} {σs g : State World} {pre : Trace} {e : Exc
       rw [tb.1.1]
       exact rc.2
     · exact .of_none (hd.clear _ hmem) fun q hq => hd.clear q (by rw [h0]; exact List.mem_cons_of_mem _ hq)
-  | some xh =>
-    right
+  · have hexc' := exc' e exc
     obtain ⟨tb, -, sk', hent⟩ :=
       CalleeRun.stackK_pop (σs' := ⟨landed K.cont xh e, cts, g.process⟩) sk h0 m.lims m.exit m.call
-    refine ⟨xh, cts, rfl, h0, rf.lands h0 hch, hev_nil, hpc', m.ret, hexc',
+    refine ⟨cts, h0, rf.lands h0 hch, hev_nil, hpc', m.ret, hexc',
       ⟨⟨⟨run', by rw [m.proc]; exact np⟩, sk', ?_, ?_, sl.lands h0 xh e,
         held_lands sl hd.clear h0 hch hexc' nil⟩, hent ent.2, pend'⟩, atCaller⟩
     · exact ahead.keep rfl rfl rfl (by rw [m.proc]) (by rw [m.proc]) (by rw [m.proc])

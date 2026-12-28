@@ -46,7 +46,7 @@ open BeamcProofs.RouteB.Checker.CallHomes (bar_at homes_bar)
 open BeamcProofs.RouteB.Checker.Callee (homeCsr)
 open BeamcProofs.RouteB.Checker.CalleeRun (Kept SiteOk)
 open BeamcProofs.RouteB.Checker.CutUnwind
-open BeamcProofs.RouteB.Checker.CutUnwindEntry (NoHandlers)
+open BeamcProofs.RouteB.Checker.RaiseLand (StackLand)
 open BeamcProofs.RouteB.Checker.CutWhole
 open BeamcProofs.RouteB.Checker.EmptyWire (trajOf)
 open BeamcProofs.RouteB.Checker.GcBifRun (BifStat)
@@ -291,7 +291,7 @@ decreasing_by
 theorem apply_raised_same {X : CutCtx World} {σ : State World} {σt : MachEv.State World} {mode : CallMode}
     {m₀ f₀ a f c : Nat} {vs xs : List FullVal} {evs : Trace} (src : ApplyStep X σ (.atom m₀) (.atom f₀) vs mode)
     (md : σ.currentModule = X.m) (unwraps : unwrapApply X.runtime m₀ f₀ vs = .call a f xs evs c)
-    (builtin : X.code.exports a f xs.length = .builtin) (hn : NoHandlers σ)
+    (builtin : X.code.exports a f xs.length = .builtin) (hn : CutUnwindEntry.NoHandlers σ)
     (fa : X.runtime.FetchApart σt.proc.pid X.prog.f0Adm) (adm : X.prog.f0Adm a f xs.length) (ahead : Ahead X.runtime X.arch X.prog σ σt)
     (hmod : X.prog.modAtom σt.func = X.m) {ws : List (BitVec 64)}
     (same : ArgsRepr (heapView X.arch X.prog σt) ws xs) {e : Exception} {w₁ : World} {ev : Trace}
@@ -546,7 +546,7 @@ theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < 
     (callers : ∀ fr ∈ s.frames, ∃ L' ∈ P.ulens, PropSite P.arch P.prog L' fr ∧ RetSite P fr.func fr.retOp)
     (atR : AtResolver P s) {σ1 : State World} {vm vf : FullVal} {vs : List FullVal}
     (X : ApplyAt P dep g cl s σ1 vm vf vs) {mode : CallMode} (src : ApplyStep (P.X g) σ1 vm vf vs mode)
-    (hn : NoHandlers σ1) (hcal : P.tbl.calleeAt P.prog s.func s.m.pc = some (.rt .ApplyMfa)) {tr : Trace}
+    (hn : StackLand P.code σ1) (hcal : P.tbl.calleeAt P.prog s.func s.m.pc = some (.rt .ApplyMfa)) {tr : Trace}
     (sat : MachEv.RowSat P.arch abiReal P.prog P.runtime P.tbl.signals (P.tbl.row (.rt .ApplyMfa)) s tr s')
     (hz : s'.m.regs P.arch.retReg = 0) : ResolverSite P abiReal s σ1 := by
   obtain ⟨eA, eP, -, e4, e5, eF⟩ := S.shared g hg
@@ -563,9 +563,9 @@ theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < 
     exact AL.unwraps m f vs
   have shown := fun (m₀ f₀ : Nat) => unwrapped_shown P.prog.isApply m₀ f₀ (shown_of_args X.args)
   refine rowRaises_terms K.terms X.mod X.func X.arity X.small X.args (fun bad => ?_) ?_ ?_ ?_ ?_
-  · obtain ⟨trs, pr, t1, pk', t2⟩ := apply_badarg src hn.1 bad
+  · obtain ⟨trs, pr, t1, pk', t2⟩ := apply_badarg src hn.frame bad
     rw [e4, e5] at t2
-    exact ⟨trs, t1, BifRaise.ends_noHandlers t2 (hn.keep pk'.handlers pk'.stack)⟩
+    exact ⟨trs, _, t1, t2⟩
   · -- a builtin raised
     rintro m₀ f₀ rfl rfl a f xs evs c hu adm outcome w₂ tr' hst
     obtain ⟨e, hstep⟩ := (zero m₀ f₀ rfl rfl).1 _ _ _ _ _ hu adm
@@ -575,18 +575,27 @@ theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < 
     have sh := shown m₀ f₀
     rw [hu] at sh
     obtain ⟨argWord, same⟩ := words_of_shown sh
-    obtain ⟨-, buX, flX, ahX, modX, -, sameX⟩ :=
+    obtain ⟨-, buX, flX, ahX, modX, hmod, sameX⟩ :=
       own_ctx S hg BL hpid (s := s) X.md (fs.trans eF.symm) X.ahead adm rfl same
-    obtain ⟨trs, t1, t2⟩ := apply_raised_same src X.md ((eU _ _).trans hu) buX hn flX.1 flX.2 ahX modX sameX (e := e)
-      (w₁ := w₁) (ev := tr) (by rw [e4, eP]; exact hstep)
-    exact ⟨e, trs, ho.symm, by rw [t1, hev], low_done S.shared hg t2⟩
+    obtain ⟨-, msgs, apart, -⟩ := ahX
+    have hstX : (P.X g).runtime.bifStep s.proc.world σ1.currentModule a f xs = (.raised e, w₁, tr) := by
+      rw [e4, ← hmod]
+      exact hstep
+    have o := flX.1.builtin σ1.currentModule a f _ flX.2 apart
+    have trX := (P.X g).runtime.bifStep_trace_of_outcome o
+    rw [hstX] at o trX
+    obtain ⟨trs, pr, t1, t2, -⟩ := apply_raised_from src hn.frame ((eU _ _).trans hu) buX
+      (BeamcProofs.Sim.F0.argsRepr_no_ctx sameX) (e := e) o.symm
+    rw [e4, e5] at t2
+    exact ⟨e, trs, _, ho.symm, (t1.trans (congrArg eraseInternalEvents trX.symm)).trans (by rw [hev]), t2⟩
   · -- a name the image does not have
     rintro m₀ f₀ rfl rfl a f xs evs c hu adm
     obtain ⟨none, notFirst⟩ := (zero m₀ f₀ rfl rfl).2.1 _ _ _ _ _ hu adm
-    obtain ⟨trs, t1, t2⟩ := apply_ends src hn (e := ⟨.error, .atom atomUndef, .nil⟩) fun s => by
+    obtain ⟨trs, pr, t1, -, t2⟩ := apply_ends_from src hn.frame (e := ⟨.error, .atom atomUndef, .nil⟩) fun s => by
       rw [eU, hu]
       exact run_undefined (by rw [e5]; exact AL.missing a f _ adm none notFirst) s mode
-    exact ⟨none, trs, t1, low_done S.shared hg t2⟩
+    rw [e4, e5] at t2
+    exact ⟨none, trs, _, t1, t2⟩
   · -- a local fun: the image's own has few parameters, so its arity is another one
     rintro m₀ f₀ rfl rfl fv m index n caps xs evs c hu
     have ne : n ≠ xs.length := by
@@ -600,17 +609,19 @@ theorem apply_raised_site (S : ProgStat P abiReal row sigs) {g : Nat} (hg : g < 
       have few := (AL.lambda _ _ _ _ _ hlam).1
       have e256 : abiReal.xMax = 256 := by simp [abiReal]
       omega
-    obtain ⟨trs, t1, t2⟩ := apply_ends src hn
+    obtain ⟨trs, pr, t1, -, t2⟩ := apply_ends_from src hn.frame
       (e := ⟨.error, .tuple [.atom atomBadarity, .tuple [fv, xs.foldr FullVal.cons .nil]], .nil⟩) fun s => by
       rw [eU, hu]
       exact run_badarity ne s mode
-    exact ⟨ne, trs, t1, low_done S.shared hg t2⟩
+    rw [e4, e5] at t2
+    exact ⟨ne, trs, _, t1, t2⟩
   · -- the unwrapping failed
     rintro m₀ f₀ rfl rfl e evs c hu
-    obtain ⟨trs, t1, t2⟩ := apply_ends src hn (e := e) fun s => by
+    obtain ⟨trs, pr, t1, -, t2⟩ := apply_ends_from src hn.frame (e := e) fun s => by
       rw [eU, hu]
       rfl
-    exact ⟨trs, t1, low_done S.shared hg t2⟩
+    rw [e4, e5] at t2
+    exact ⟨trs, _, t1, t2⟩
 
 /-- **Both sides at a dynamic apply's call of the run** (`ApplyAt`), whatever the resolver answers. -/
 theorem apply_at (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) {g : Nat} (hg : g < P.nfun)
@@ -770,7 +781,7 @@ theorem out_tailApply (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunSta
     have sat0 := sat
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, hh, -⟩ := sat0
     rw [K.terms] at hh
-    have hn : NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
+    have hn : StackLand P.code σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
     have src := applyRow_step aRow md
     have eU : ∀ m f, unwrapApply (P.X g).runtime m f vs = unwrapApplyBy P.prog.isApply m f vs := fun m f => by
       rw [e4]

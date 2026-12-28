@@ -140,7 +140,7 @@ theorem unwStacked_raise (S : ProgStat P abiReal row sigs) (r : RunStat R) (x86 
       exact ⟨rfl, rfl, .inl ⟨hh.2.1, rfl⟩⟩
     · rw [fE, ← fk]
       exact rc
-  have rf : RaisesFrom P.runtime P.code σ1 [] ⟨cls, x, .nil⟩ σ1 := raisesFrom_raise at_ read nh1.1
+  have rf : RaisesFrom P.runtime P.code σ1 [] ⟨cls, x, .nil⟩ σ1 := raisesFrom_raise at_ read nh1.frame
   refine RtOutRun.unwStacked_here S x86 cs hereE ?_ rf rfl stackE entE
     (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend)
   rw [fE, pE]
