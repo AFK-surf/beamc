@@ -598,27 +598,22 @@ theorem mapGet_sym_kind {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {s3 : BeamcCore.Opt.ssa_sym.ssa.InstrSym}
     (h : certcheck_mach.path_check.instr_sym ar f (.Prim ds .MapGetElements pa (some t)) args = ok (s3, ar2)) :
     s3.kind = .Effect ∨ s3.kind = .Unsupported := by
+  have his : ssa_sym.ssa.instr_sym ar f (.Prim ds .MapGetElements pa (some t)) args = ok (s3, ar2) →
+      s3.kind = .Effect ∨ s3.kind = .Unsupported := by
+    intro hs
+    unfold ssa_sym.ssa.instr_sym at hs
+    simp only [core.option.Option.is_some, ite_true, Std.bind_ok, ssa_sym.ssa.other] at hs
+    obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
   have hother : ssa_sym.ssa.instr_sym_ext ar f (.Prim ds .MapGetElements pa (some t)) args = ok (s3, ar2) →
       s3.kind = .Effect ∨ s3.kind = .Unsupported := by
     intro hs
     unfold ssa_sym.ssa.instr_sym_ext at hs
     dsimp only at hs
-    unfold ssa_sym.ssa.instr_sym at hs
-    dsimp only at hs
-    simp only [core.option.Option.is_some, ite_true, Std.bind_ok, ssa_sym.ssa.other] at hs
     split at hs
     · split at hs
-      · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
-      · split at hs
-        · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
-        · obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
-          obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
-          obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
-    · split at hs
-      · obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
-      · obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
-        obtain ⟨_, -, hs⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hs
-        obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hs); exact .inr rfl
+      · exact his hs
+      · exact his hs
+    · exact his hs
   unfold certcheck_mach.path_check.instr_sym at h
   dsimp only at h
   simp only [Std.bind_ok, ite_true] at h
