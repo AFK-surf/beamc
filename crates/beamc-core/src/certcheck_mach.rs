@@ -7214,15 +7214,45 @@ mod path_check {
         out
     }
 
+    /// The results of a paired barrier that enter `st.terms`: only those in `term_res` (skipping
+    /// a `Fresh` flag word such as `MapGetElements`'s branch-only `cret`).
+    fn term_subset_paired(res: &[u32], term_res: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < res.len() {
+            if contains_u32(term_res, res[i]) {
+                out.push(res[i]);
+            }
+            i += 1;
+        }
+        out
+    }
+
     /// The results `res` of the barrier at tgt step `step` that enter `st.terms`: none when its src
     /// row gave it no value (`paired_results`' entry has another length: the call raised, and the
-    /// word is `THE_NON_VALUE`), else `term_subset`.
+    /// word is `THE_NON_VALUE`), only `term_res` when its src row paired all `res` (`Fresh` flag
+    /// words such as `MapGetElements`'s branch-only `cret` are not `Term`s), else `term_subset`.
     fn barrier_terms(ar: &Arena, bar_res: &[(u32, Vec<u32>)], step: u32, res: &[u32], term_res: &[u32]) -> Vec<u32> {
         if paired_without_value(bar_res, step, res.len()) {
             Vec::new()
+        } else if paired_with_value(bar_res, step, res.len()) {
+            term_subset_paired(res, term_res)
         } else {
             term_subset(ar, res, term_res)
         }
+    }
+
+    /// Has the barrier at tgt step `step` an entry in `bar_res` that names all its `n` results?
+    fn paired_with_value(bar_res: &[(u32, Vec<u32>)], step: u32, n: usize) -> bool {
+        let mut out = false;
+        let mut j = 0;
+        while j < bar_res.len() {
+            if bar_res[j].0 == step {
+                out = bar_res[j].1.len() == n;
+            }
+            j += 1;
+        }
+        out
     }
 
     /// Has the barrier at tgt step `step` an entry in `bar_res` that names not its `n` results?
