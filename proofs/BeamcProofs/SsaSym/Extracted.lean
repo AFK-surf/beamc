@@ -2540,7 +2540,7 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
   rcases hmap with rfl | rfl | rfl | rfl
   · simp only [Std.bind_ok, ↓reduceIte] at h
     cases hloop : BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize with
-    | ok p =>
+    | ret p =>
       rcases p with ⟨f1, ok1⟩
       rw [hloop] at h
       simp only [Std.bind_ok] at h
@@ -2588,12 +2588,12 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
             cases h
         · simp only [hlen, ↓reduceIte, Result.ok.injEq] at h
           cases h
-    | fail e => rw [hloop] at h; cases h
+    | vis e k => rw [hloop] at h; cases h
     | div => rw [hloop] at h; cases h
   all_goals
     simp only [Std.bind_ok, ↓reduceIte] at h
     cases hloop : BeamcCore.CertCheck.certcheck_mach.path_check.map_prim_args_ok_loop f args true 0#usize with
-    | ok p =>
+    | ret p =>
       rcases p with ⟨f1, ok1⟩
       rw [hloop] at h
       simp only [Std.bind_ok] at h
@@ -2604,7 +2604,7 @@ theorem map_prim_args_ok_sound {f : ssa.SsaFunction} {dsts : Slice ssa.ValId} {o
       | true =>
         exact ⟨(map_prim_args_ok_loop_sound f f1 args true 0#usize hloop (fun _ j hj => by simp at hj)).2,
           fun hc => by cases hc⟩
-    | fail e => rw [hloop] at h; cases h
+    | vis e k => rw [hloop] at h; cases h
     | div => rw [hloop] at h; cases h
 
 /-- The results of an effect row, none with a symbol. -/
