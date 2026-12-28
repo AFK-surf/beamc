@@ -266,13 +266,12 @@ theorem alloc_apart_ctx_prefix {ar arC : Arena} {a : Std.U32} {w : Std.U8}
     (p : ar.nodes.val <+: arC.nodes.val) :
     certcheck_mach.path_check.alloc_apart_ctx arC a w = ok true := by
   obtain ⟨hw8, ba, ka, hbo, hn, hc⟩ := alloc_apart_ctx_sound h
+  subst hw8
   unfold certcheck_mach.path_check.alloc_apart_ctx
   rw [base_off_prefix hbo p, bind_ok]
-  try dsimp only
-  rw [if_pos hw8, get_prefix hn p, bind_ok]
-  try dsimp only
-  rw [bind_ok, if_pos rfl]
-  exact hc
+  show (if (8#u8 : Std.U8) = 8#u8 then _ else _) = ok true
+  rw [if_pos rfl, get_prefix hn p, bind_ok]
+  simpa only [bind_ok, ite_true] using hc
 
 /-- **Another base**: an accepted check puts the write `(a, w)` apart from every word of the object,
 in any `SumVal` extension of the final arena that has not overflowed (using `ctx_ap` where

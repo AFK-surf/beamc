@@ -139,7 +139,7 @@ theorem gt_field_words {depth : Std.U32} (ih : AllocAt (depth.val + 1)) {ps : ce
         omega
 
 set_option maxHeartbeats 3000000 in
-theorem allocAt_step {d : Nat} (hd : d ≤ 8) (ih : AllocAt (d + 1)) : AllocAt d := by
+theorem allocAt_step {d : Nat} (hd : d ≤ 64) (ih : AllocAt (d + 1)) : AllocAt d := by
   intro ar ps v depth work e
   subst e
   have j0 := @gt_field_word depth ih
