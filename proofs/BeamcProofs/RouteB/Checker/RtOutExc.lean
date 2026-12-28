@@ -1833,9 +1833,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rw [hstepM, hwrites_eq, hfl_n, hep_has]
         rcases hout with ⟨vs, proc', tr', heval, hret1⟩ | ⟨e, proc', tr', heval, hret0⟩
         · have heval_s : Prim.eval (P.X g).runtime σ1.currentModule σ1.process .hasMapFields vsM =
-              .values vs proc' tr' := by
+              .values vs σ1.process tr' := by
             rw [(S.shared g hg).2.2.2.1]
             exact evalMapPrim_values (proc := σ1.process) (m := σ1.currentModule) (.inl rfl) heval
+          have htr_nil : tr' = [] := evalMapPrim_trace_nil (.inl rfl) heval
           refine ⟨true, by simpa using hret1, ?_⟩
           have hlen1 : (dsM.val.map (·.val)).length =
               [if boxedM then FullVal.atom BeamcProofs.Spec.atomTrue else FullVal.bool true].length := by simp [hd1]
@@ -1848,14 +1849,14 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
             split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
               FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
-              FullSsa.ExtPrim.eval, heval_s, hd1, hlen1, FullSsa.bindResults,
-              BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, ProcKeep]
+              FullSsa.ExtPrim.eval, heval_s, htr_nil, hd1, hlen1, FullSsa.bindResults,
+              BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, State.atPc, ProcKeep]
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by simp [hpop_eq]⟩,
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
-            by simp [verifierDestinations, hd1], hreg'⟩, hpk'⟩
+            by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations, hd1], hreg'⟩, hpk'⟩
         · have heval_s : Prim.eval (P.X g).runtime σ1.currentModule σ1.process .hasMapFields vsM =
-              .failed e proc' tr' := by
+              .failed e σ1.process tr' := by
             rw [(S.shared g hg).2.2.2.1]
             exact evalMapPrim_failed (proc := σ1.process) (m := σ1.currentModule) (.inl rfl) heval
           refine ⟨false, by simpa using hret0, ?_⟩
@@ -1871,11 +1872,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
               FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
               FullSsa.ExtPrim.eval, heval_s, hd1, hlen1, FullSsa.bindResults,
-              BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, ProcKeep]
+              BeamcProofs.SsaSym.Ext.writesOf, State.advance, State.withRegs, State.atPc, ProcKeep]
           obtain ⟨σ', hs', hmd', hpc', hreg', hpk'⟩ := hexec
           exact ⟨σ', hs', ⟨⟨_, _, _, _, rfl, by simp [hpop_eq]⟩,
             hmd', hpc', safeFrom_next hsafe1 (BeamcProofs.Top.resumeStep_next hs'),
-            by simp [verifierDestinations, hd1], hreg'⟩, hpk'⟩
+            by simp [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations, hd1], hreg'⟩, hpk'⟩
       obtain ⟨σ', hs1, land1, pk1⟩ := hstep_bv
       have fE : (R.T.st k'.1).func = g := cb.func.trans fk
       have land : Landed R g k k' := landed_next r.B r.frames r.pc S.thunk F.table S.shared
@@ -2265,8 +2266,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
     refine ⟨T, fun bar hbar => .inr ?_⟩
     rw [seenB]
     obtain ⟨-, places⟩ := (prim_places R0 S hg H ha2 B2).2 bar hbar
-    refine ⟨_, _, _, _, _, Q.hb, Q.hk, (by
-      obtain ⟨kp18, hkp18⟩ := prim_key_ok_18
+    obtain ⟨kp18, hkp18⟩ := prim_key_ok_18
+    refine ⟨_, _, _, _, (mach_verify.linear.table.BAR_PRIM, kp18, us), Q.hb, Q.hk, (by
       have hdefs_get : certcheck_mach.path_check.prim_defs_ok ds.deref .GetException us.deref = ok true := by
         unfold certcheck_mach.path_check.prim_defs_ok
         have hlen3 : Slice.len ds.deref = 3#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using d3
