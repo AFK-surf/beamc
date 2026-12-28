@@ -379,32 +379,19 @@ theorem paired_results_onlyLeaves {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · ok_inj h; obtain ⟨-, rfl⟩ := h; exact inv
   · ok_inj h; simp at h
 
-/-- In a well-formed arena `ar`, no node has a child `ch ≥ ar.nodes.val.length` (other than `NONE`). -/
-theorem noKid_of_wf {ar : BeamcCore.Opt.ssa_sym.sym.Arena} (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar))
+/-- In a well-formed arena `ar` whose value-node kids are also `< i`, no node has a child `ch ≥ ar.nodes.val.length`
+(other than `NONE`). -/
+theorem noKid_of_wf {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    (wf : ∀ i nd, (wArena ar)[i]? = some nd → ∀ ch ∈ kidsW nd, ch ≠ ssa_sym.sym.NONE → ch.val < i)
     {x : Nat} (hge : ar.nodes.val.length ≤ x) (hnn : x ≠ ssa_sym.sym.NONE.val) :
     NoKid x ar := by
   intro i nd hnd ch hch heq
   have hi : i < ar.nodes.val.length := by
     have h := (List.getElem?_eq_some_iff.mp hnd).1
     simpa [wArena, List.length_map] using h
-  have hwf := wf i nd hnd
-  cases nd with
-  | Add a b | Sub a b | And a b | Or a b | Xor a b | Mul a b | SetCC _ a b | Opaque _ a b =>
-    simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hch
-    rcases hch with rfl | rfl <;> (have := hwf; simp only [BeamcProofs.SsaSym.W.u] at this; omega)
-  | Shift _ a _ | Load a _ | InMem a _ =>
-    simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hch
-    subst hch; simp only [BeamcProofs.SsaSym.W.u] at hwf; omega
-  | Op o a b | Fails o a b =>
-    simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false] at hch
-    rcases hch with rfl | rfl
-    · by_cases hne : ch = ssa_sym.sym.NONE
-      · exact hnn (heq.symm.trans (congrArg UScalar.val hne))
-      · have := hwf.1 hne; omega
-    · by_cases hne : ch = ssa_sym.sym.NONE
-      · exact hnn (heq.symm.trans (congrArg UScalar.val hne))
-      · have := hwf.2.1 hne; omega
-  | _ => simp [kidsW] at hch
+  by_cases hne : ch = ssa_sym.sym.NONE
+  · exact hnn (heq.symm.trans (congrArg UScalar.val hne))
+  · have := wf i nd hnd ch hch hne; omega
 
 /-- If `OnlyLeavesAdded ar ar'`, then `NoKid x ar` lifts to `NoKid x ar'`. -/
 theorem NoKid.of_onlyLeaves {x : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -435,7 +422,7 @@ theorem paired_results_noKid {ar3 ar4 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.opt_verify.cut.PathCert}
     {px : BeamcCore.Opt.certfmt.PathExt} {rd : Slice Bool}
     {out : alloc.vec.Vec (U32 × alloc.vec.Vec U32)}
-    (wf3 : BeamcProofs.SsaSym.W.Arena.WF (wArena ar3))
+    (wf3 : ∀ i nd, (wArena ar3)[i]? = some nd → ∀ ch ∈ kidsW nd, ch ≠ ssa_sym.sym.NONE → ch.val < i)
     (hpr : certcheck_mach.path_check.paired_results ar3 f pc px rd = ok (some out, ar4))
     {x : Nat} (hge : ar3.nodes.val.length ≤ x) (hnn : x ≠ ssa_sym.sym.NONE.val) :
     NoKid x ar4 :=

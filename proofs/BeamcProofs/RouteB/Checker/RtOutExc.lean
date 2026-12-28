@@ -1044,8 +1044,8 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       (st0 := { st2b with flags := ssa_sym.sym.NONE, mem := cm, terms := v, mem_facts := alloc.vec.Vec.len cm })
       hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
     rw [hwsb_val] at held
-    obtain ⟨ra, rb, hm, hra, hrb⟩ := held
-    refine ⟨ra, rb, hm, ?_, hrb⟩
+    obtain ⟨⟨ra, rb⟩, hm, hra, hrb⟩ := held
+    refine ⟨⟨ra, rb⟩, hm, ?_, hrb⟩
     simpa [UScalar.cast_val_eq, Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))] using hra
 
 /-- `call_clobbers` writing `[]` followed by `xreg_results nr` writes only the first `nr` x registers. -/
