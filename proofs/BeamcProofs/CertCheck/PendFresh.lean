@@ -1769,20 +1769,20 @@ theorem applyWrites_loop0_noKid (R : Reads) {x : Nat} {kf : U32} {ar : BeamcCore
         ok_inj hb; subst hb
         have hst : ar3 = ar2 ∧ st3 = st2 := by
           split at hok2
-          · ok_inj hok2; obtain ⟨rfl, rfl, -⟩ := hok2; exact ⟨rfl, rfl⟩
+          · have e := Result.ok_injective hok2; cases e; exact ⟨rfl, rfl⟩
           · split at hok2
-            · ok_inj hok2; obtain ⟨rfl, rfl, -⟩ := hok2; exact ⟨rfl, rfl⟩
+            · have e := Result.ok_injective hok2; cases e; exact ⟨rfl, rfl⟩
             · obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
               obtain ⟨⟨m, b1⟩, hb1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-              ok_inj hok2; obtain ⟨rfl, rfl, -⟩ := hok2
+              have e := Result.ok_injective hok2; cases e
               split at hb1
-              · ok_inj hb1; obtain ⟨rfl, -⟩ := hb1; exact ⟨rfl, rfl⟩
+              · have e1 := Result.ok_injective hb1; cases e1; exact ⟨rfl, rfl⟩
               · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
                 split at hb1
-                · ok_inj hb1; obtain ⟨rfl, -⟩ := hb1; exact ⟨rfl, rfl⟩
+                · have e1 := Result.ok_injective hb1; cases e1; exact ⟨rfl, rfl⟩
                 · obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
                   obtain ⟨_, -, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
-                  ok_inj hb1; obtain ⟨rfl, -⟩ := hb1; exact ⟨rfl, rfl⟩
+                  have e1 := Result.ok_injective hb1; cases e1; exact ⟨rfl, rfl⟩
         obtain ⟨rfl, rfl⟩ := hst
         have hv1' := BeamcProofs.Ssa.push_ok _ _ _ hv1
         have ha1' := BeamcProofs.Ssa.push_ok _ _ _ ha1
@@ -1837,13 +1837,13 @@ theorem applyWrites_loop0_noKid (R : Reads) {x : Nat} {kf : U32} {ar : BeamcCore
                     exact ⟨g12.1.trans g3.1, fun e => g3.2 (g12.2 e)⟩
               | _ => exact (BeamcProofs.CertCheck.SubstState.substS R hv).1.1.1
             · exact (BeamcProofs.CertCheck.SubstState.substS R hv).1.1.1
-        have hg_of_wa : Grows ar1 ar2 := by
+        have hg_of_wa : Grows ar1 ar3 := by
           unfold certcheck_mach.write_addr at ha
           cases hl : ws.val[i.val].loc <;> rw [hl] at ha
           · have e := Result.ok_injective ha; simp only [Prod.mk.injEq] at e; obtain ⟨-, rfl, -⟩ := e; exact BeamcProofs.CertCheck.AddSound.grows_refl _
           · exact (BeamcProofs.CertCheck.SubstState.substS R ha).1.1.1
           · have e := Result.ok_injective ha; simp only [Prod.mk.injEq] at e; obtain ⟨-, rfl, -⟩ := e; exact BeamcProofs.CertCheck.AddSound.grows_refl _
-        have g12 : Grows arC ar2 := ⟨hg_of_wv.1.trans hg_of_wa.1, fun e => hg_of_wa.2 (hg_of_wv.2 e)⟩
+        have g12 : Grows arC ar3 := ⟨hg_of_wv.1.trans hg_of_wa.1, fun e => hg_of_wa.2 (hg_of_wv.2 e)⟩
         refine ⟨⟨hg.1.trans g12.1, fun e => g12.2 (hg.2 e)⟩,
           by show vals1.val.length = i2.val; rw [hv1', hi2v]; simp [hlv],
           by show addrs1.val.length = i2.val; rw [ha1', hi2v]; simp [hla],
@@ -1933,7 +1933,7 @@ theorem applyWrites_noKid (R : Reads) {x : Nat} {kf : U32} {ar ar' : BeamcCore.O
   · rw [e3] at ht; exact nst1 (.inl (.inr (.inr (.inr (.inr ⟨t, ht, rfl⟩)))))
   · rcases hfl with ⟨k, hk, -, hf⟩ | ⟨-, hf⟩
     · exact hvs _ (List.getElem_mem hk) (congrArg UScalar.val hf.symm)
-    · rw [hf] at hne; exact nst1 (.inr ⟨hne, congrArg UScalar.val hf.symm⟩)
+    · rw [hf] at hne; exact nst1 (.inr ⟨hne, congrArg UScalar.val hf⟩)
 
 theorem branchFacts_noKid {x : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st st' : certcheck_mach.MState} {c : U32} {taken : Bool}
@@ -1954,6 +1954,6 @@ theorem branchFacts_noKid {x : Nat} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   · rcases et t ht with ht' | hr
     · exact nst (.inl (.inr (.inr (.inr (.inr ⟨t, ht', rfl⟩)))))
     · exact reaches_ne_of_noKid nk hc hr rfl
-  · rw [ef] at hne; exact nst (.inr ⟨hne, congrArg UScalar.val ef.symm⟩)
+  · rw [ef] at hne; exact nst (.inr ⟨hne, congrArg UScalar.val ef⟩)
 
 end BeamcProofs.CertCheck.PendFresh
