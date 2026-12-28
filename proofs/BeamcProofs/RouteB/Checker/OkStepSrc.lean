@@ -190,7 +190,7 @@ theorem ValSem.grow (g : SrcGrowW a a') {f : BeamcCore.Opt.ssa.SsaFunction}
         exact ⟨b, hb, by rw [BeamcProofs.SsaSym.denoteFails_prefix V g.absPre il']; exact hd⟩
       · rw [same] at e
         rw [BeamcProofs.SsaSym.denote_prefix V g.absPre i il']
-        exact hnf e
+        exact (hnf e).imp_right fun ⟨ht, hw, h⟩ => ⟨ht, hw, by rwa [same]⟩
     · cases hv
   typed := typed
   denoteTyped := dty

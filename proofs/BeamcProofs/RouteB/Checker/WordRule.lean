@@ -76,12 +76,12 @@ theorem W_LIT_SAME_eq : certcheck_word.W_LIT_SAME = 29#u16 := by
   unfold certcheck_word.W_LIT_SAME; rfl
 
 /-- A dummy raw-word entry installed by `ExcVn.excVn` on an unvalued result of a branch-only
-`MapGetElements` miss (either a `.Val u` whose SSA value in `V` is not `.I64`, or a `.Fresh` node):
+`MapGetElements` miss (either a `.Val u` with `V.val u.val = none`, or a `.Fresh` node):
 it lets `PathVal.value` hold for an arbitrary garbage word without claiming a `denote` equality. -/
 def DeadRaw (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (V : BeamcProofs.SsaSym.Env) (i : Nat)
     (t : BeamcCore.Opt.ssa.ValType) (v : BeamcProofs.Spec.FullVal) : Prop :=
   t = .I64 ∧ (∃ w, v = .i64 w) ∧
-    ((∃ u, ar.nodes.val[i]? = some (.Val u) ∧ ∀ x, V.val u.val = some x → BeamcProofs.SsaSym.valLane x ≠ .I64) ∨
+    ((∃ u, ar.nodes.val[i]? = some (.Val u) ∧ V.val u.val = none) ∨
       ∃ k, ar.nodes.val[i]? = some (.Fresh k))
 
 /-- The value-layer meaning of `WEnv.valNode` (P1 12-14 19:00 / 19:37): a value node's `valNode` is
