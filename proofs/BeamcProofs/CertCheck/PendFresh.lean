@@ -1329,7 +1329,13 @@ theorem children_ne_of_noKid {x : Nat} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
            rcases hc with rfl | rfl | rfl <;>
              first
                | (exact .inl rfl)
-               | (right; simp only [ofExtractedLeaf, decodeLeaf, Option.getD_none]; (try split_ifs); all_goals simp [ofExtracted, kidsW]))
+               | (by_cases hcn : c = ssa_sym.sym.NONE
+                  · exact .inl hcn
+                  · right; simp only [ofExtractedLeaf, decodeLeaf, Option.getD_none]
+                    (try split_ifs) <;>
+                      first
+                        | simp [ofExtracted, kidsW]
+                        | (exfalso; apply hcn; apply UScalar.eq_of_val_eq; simp_all [BeamcProofs.CertCheck.Live.none_val])))
   intro c hc
   rcases hmem c hc with rfl | hm
   · exact .inl rfl
