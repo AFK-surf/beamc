@@ -3,6 +3,8 @@ import BeamcProofs.CertCheck.PairedVal
 import BeamcProofs.CertCheck.LiveRebuild
 import BeamcProofs.CertCheck.LiveWalk
 import BeamcProofs.CertCheck.CutInv
+import BeamcProofs.CertCheck.BarResPin
+import BeamcProofs.CertCheck.FinishBarrierCollect
 
 /-! # No arena node references a pending `.Fresh` node as a child
 
@@ -2358,5 +2360,43 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
     split at hc
     · injection hc with heq; subst heq; exact hcar1
     · cases hc
+
+theorem barrierGc_noKid (R : Reads) {x : Nat} {kf : U32}
+    {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {st st1 : certcheck_mach.MState}
+    {kind : opt_verify.seg.StepKind} {ws : Slice opt_verify.seg.Write}
+    {c : alloc.vec.Vec (U32 × U8 × U32)}
+    (hfr : ar.nodes.val[x]? = some (.Fresh kf))
+    (hnn : x ≠ ssa_sym.sym.NONE.val)
+    (nk : NoKid x ar)
+    (nst : ¬ StateNodeF st x)
+    (hcsr : ∀ p ∈ st.csr_homes.val, p.2.val ≠ x)
+    (hroots : ∀ op imm args roots, kind = .Barrier op imm args roots →
+      ∀ a wd, opt_verify.seg.Loc.Mem a wd ∈ roots.val → a.val ≠ x)
+    (h : certcheck_mach.barrier_gc_step ar st kind ws = ok (some c, ar1, st1)) :
+    Grows ar ar1 ∧ (ar1.overflow = false →
+      NoKid x ar1 ∧ ¬ StateNodeF st1 x ∧ ∀ e ∈ c.val, e.2.2.val ≠ x) := by
+  have col : (∀ op imm args roots, kind = .Barrier op imm args roots →
+        certcheck_mach.barrier_collects op = ok true) ∨
+      ∀ op imm args roots, kind = .Barrier op imm args roots →
+        certcheck_mach.barrier_collects op = ok false := by
+    have h' := h
+    unfold certcheck_mach.barrier_gc_step at h'
+    cases kind with
+    | Barrier op imm args roots =>
+      obtain ⟨b, hb, -⟩ := (bind_eq_ok _ _ _).mp h'
+      cases b
+      · exact .inr fun _ _ _ _ e => by cases e; exact hb
+      · exact .inl fun _ _ _ _ e => by cases e; exact hb
+    | _ => exact .inl fun _ _ _ _ e => by cases e
+  rcases col with hc | hc
+  · obtain ⟨op, imm, args, roots, sv, hk, -, hgb⟩ :=
+      BeamcProofs.CertCheck.FinishBarrierCollect.barrierGc_c h hc
+    obtain ⟨hg, hok⟩ := gcBoundary_noKid R hfr hnn nk nst hcsr (hroots op imm args roots hk) hgb
+    exact ⟨hg, fun ho => by
+      obtain ⟨nk1, nst1, hcar⟩ := hok ho
+      exact ⟨nk1, nst1, fun e he => (hcar c rfl e he).2⟩⟩
+  · obtain ⟨hsub, rfl, rfl⟩ := BeamcProofs.CertCheck.BarResPin.barrierGc_nc h hc
+    exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ =>
+      ⟨nk, nst, fun e he => fun heq => nst (.inl (.inr (.inl ⟨e, hsub e he, .inr heq.symm⟩)))⟩⟩
 
 end BeamcProofs.CertCheck.PendFresh
