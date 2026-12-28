@@ -145,7 +145,8 @@ theorem barParts_grow (bgc : CutWalk.BarrierGcGrowsP) {ar ar1 ar2 : Arena}
     {seg : opt_verify.seg.Segment} {st st2 : MState} {ps : certcheck_mach.path_check.P}
     {cur cur2 : certcheck_mach.Cursor} {step : U32} {vals res terms : alloc.vec.Vec U32}
     (bp : BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2) (fa : Facts ar2)
-    (valsVal : ∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k))
+    (valsVal : ∀ t ∈ vals.val, (∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Fresh k))
     (fz : Nat → Option (BitVec 64))
     (fzNew : ∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length) :
     Grow (ar, st) (ar1, st) ∧ Facts ar1 ∧ NoNewVal (wArena ar) (wArena ar1) ∧
@@ -164,8 +165,9 @@ theorem barParts_grow (bgc : CutWalk.BarrierGcGrowsP) {ar ar1 ar2 : Arena}
   have ofRes : ∀ t ∈ res.val, (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) ∨
       ∃ k, ar1.nodes.val[t.val]? = some (.Val k) := fun t hres => by
     rcases mem t hres with hv | hn
-    · obtain ⟨k, hk⟩ := valsVal t hv
-      exact .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩
+    · rcases valsVal t hv with ⟨k, hk⟩ | ⟨k, hk⟩
+      · exact .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩
+      · exact .inl ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩
     · obtain ⟨h1, h2⟩ := hn no1
       obtain ⟨k, hk⟩ := newFresh t.val h1 _ (List.getElem?_eq_getElem h2)
       exact .inl ⟨k, by rw [List.getElem?_eq_getElem h2, hk]⟩
@@ -175,12 +177,7 @@ theorem barParts_grow (bgc : CutWalk.BarrierGcGrowsP) {ar ar1 ar2 : Arena}
   · have hres : t ∈ res.val := by
       have := tsub t ht
       first | exact this | simpa [alloc.vec.Vec.deref] using this
-    rcases mem t hres with hv | hn
-    · obtain ⟨k, hk⟩ := valsVal t hv
-      exact .inr ⟨k, BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hk⟩
-    · obtain ⟨h1, h2⟩ := hn no1
-      obtain ⟨k, hk⟩ := newFresh t.val h1 _ (List.getElem?_eq_getElem h2)
-      exact .inl ⟨k, by rw [List.getElem?_eq_getElem h2, hk]⟩
+    exact ofRes t hres
   · obtain ⟨h1, h2⟩ := fzNew x w hx
     obtain ⟨k, hk⟩ := newFresh x h1 _ (List.getElem?_eq_getElem h2)
     exact ⟨h1, k, by rw [List.getElem?_eq_getElem h2, hk]⟩
@@ -292,8 +289,16 @@ def CPrem (K : Nat → Prop) (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.
     (cur2 : certcheck_mach.Cursor)
     (P P' : WEnv → Prop) : Prop :=
   ∀ vals ar1 res terms, BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2 →
-    (∀ t ∈ vals.val, ∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∧
-    (∀ x w, fz x = some w → ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length) ∧
+    (∀ t ∈ vals.val, (∃ k, ar.nodes.val[t.val]? = some (.Val k)) ∨
+      ∃ k, ar.nodes.val[t.val]? = some (.Fresh k)) ∧
+    (∀ x w, fz x = some w →
+      (ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length) ∨
+      (∃ k, (wArena ar)[x]? = some (.Fresh k) ∧ ¬ BeamcProofs.CertCheck.Live.StateNode st x ∧
+        (∀ i nd, (wArena ar)[i]? = some nd → ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch.val ≠ x) ∧
+        (∀ p ∈ lits.v.val, p.1.val ≠ x) ∧ pin x = none ∧
+        (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.HeapWord b o sz st → b.val ≠ x) ∧
+        (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.TermWord b o sz st → b.val ≠ x) ∧
+        ∀ y w', fz y = some w' → y < ar.nodes.val.length → y = x)) ∧
     (∀ stp, seg.steps.val[step.val]? = some stp → ∀ op imm args roots,
       stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok true) ∧
     FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma (fun x => (pin x).or (fz x)) vn lits seg
@@ -318,9 +323,51 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     (prem : CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2 P P') :
     CohAtP P' Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits (ar2, st2) := by
   obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
-  obtain ⟨valsVal, fzNew, col, gcPrem, pok⟩ := prem vals ar1 res terms bp
-  obtain ⟨g01, fa1, nnv, termsRes, hfz, resNodes⟩ := barParts_grow bgc bp fa valsVal fz fzNew
-  have c1 := FinishBarrierWalk.cohAtP_grow_pin hP R c g01 fa1 nnv fz hfz
+  obtain ⟨valsVal, fzOk, col, gcPrem, pok⟩ := prem vals ar1 res terms bp
+  let fzNew : Nat → Option (BitVec 64) := fun x => if ar.nodes.val.length ≤ x then fz x else none
+  have fzNewOk : ∀ x w, fzNew x = some w → ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length := by
+    intro x w hx
+    by_cases hge : ar.nodes.val.length ≤ x
+    · simp only [fzNew, if_pos hge] at hx
+      rcases fzOk x w hx with h1 | ⟨k, hk, -⟩
+      · exact h1
+      · have := (List.getElem?_eq_some_iff.mp hk).1
+        simp only [wArena, List.length_map] at this; omega
+    · simp only [fzNew, if_neg hge] at hx; cases hx
+  obtain ⟨g01, fa1, nnv, termsRes, hfz, resNodes⟩ := barParts_grow bgc bp fa valsVal fzNew fzNewOk
+  have fa0 : Facts ar := facts_back' (a := (ar, st)) (b := (ar1, st)) g01 fa1
+  have c1 : CohAtP P Zn R hv cm ma vn (fun x => (pin x).or (fz x)) lits (ar1, st) := by
+    by_cases hex : ∃ x w, fz x = some w ∧ x < ar.nodes.val.length
+    · obtain ⟨x0, w0, hx0, hlt0⟩ := hex
+      rcases fzOk x0 w0 hx0 with h1 | ⟨k0, hfr0, hns0, hnoc0, hnl0, hnp0, hnhw0, hntw0, huniq0⟩
+      · omega
+      have c0 := FinishBarrierWalk.cohAtP_repin_fresh hP R c hfr0 fa0.2.1 hns0 hnoc0 hnl0 hnp0 hnhw0 hntw0
+      have cg := FinishBarrierWalk.cohAtP_grow_pin hP R c0 g01 fa1 nnv fzNew hfz
+      have heq : (fun x => (Function.update pin x0 (some w0) x).or (fzNew x)) =
+          (fun x => (pin x).or (fz x)) := by
+        funext x
+        by_cases hge : ar.nodes.val.length ≤ x
+        · have hne : x ≠ x0 := by omega
+          simp [fzNew, hge, hne]
+        · by_cases hxx : x = x0
+          · subst hxx; simp [fzNew, hge, hnp0, hx0]
+          · have hfx : fz x = none := by
+              cases hfx' : fz x with
+              | none => rfl
+              | some wx => exact absurd (huniq0 x wx hfx' (Nat.lt_of_not_ge hge)) hxx
+            simp [fzNew, hge, hxx, hfx]
+      rwa [heq] at cg
+    · have heq : fzNew = fz := by
+        funext x
+        by_cases hge : ar.nodes.val.length ≤ x
+        · simp [fzNew, hge]
+        · have hfx : fz x = none := by
+            cases hfx' : fz x with
+            | none => rfl
+            | some wx => exact absurd ⟨x, wx, hfx', Nat.lt_of_not_ge hge⟩ hex
+          simp [fzNew, hge, hfx]
+      have cg := FinishBarrierWalk.cohAtP_grow_pin hP R c g01 fa1 nnv fzNew hfz
+      rwa [heq] at cg
   have nnv2 : NoNewVal (wArena ar1) (wArena ar2) :=
     nnvR.right (by simpa [wArena] using g01.1.length_le)
   exact BarrierSorted.cohAtP_finishBarrier_c'_keepPend hP hP' R R' bp.2.2.2.1 c1 fa nnv2 sia col
