@@ -217,7 +217,7 @@ theorem alloc_word_heap0 {ar a1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps : certche
     fun h => ne (by have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact e.1.symm)
   intro h3
   unfold certcheck_mach.path_check.alloc_word at run
-  by_cases h1 : d > 8#u32
+  by_cases h1 : d > 64#u32
   · rw [if_pos h1] at run; exact none_of run
   rw [if_neg h1] at run
   by_cases h2 : ps.heap = ssa_sym.sym.NONE
@@ -367,7 +367,7 @@ theorem end_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
       exact regHolds_unique srt.1 hh hold
     obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv'
       (by rw [e4]; exact hep') vs ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩
-      (by rw [e4]; exact al') (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old vle'
+      (by rw [e4]; exact al') (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old ctxE vle'
       memAt' hM src top rcd
     have r := BeamcProofs.CertCheck.MovedWords.movedIsSound_of
       (by rw [e4]; exact mvi M (by rw [← e4, ← ema]; exact hM)) fF.1.2.2.1 bdF fF.1.2.2.2.1 hEw
