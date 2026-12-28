@@ -107,6 +107,14 @@ theorem gt_join_row {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {ps : certc
   unfold certcheck_mach.path_check.join_row
   kcrawl
 
+theorem gt_prim_bo_row {ar : Arena} {ps : certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {defs : Slice (BeamcCore.Opt.ssa.ValId × Std.U32)}
+    {res : Slice Std.U32} {handler : Std.U32} {takes : Bool} {work : Std.U64} :
+    GT ar (certcheck_mach.path_check.prim_bo_row ar ps px defs res handler takes work) (fun x => x.2.1) := by
+  have j1 := @gt_just
+  unfold certcheck_mach.path_check.prim_bo_row
+  kcrawl
+
 set_option maxHeartbeats 2000000 in
 theorem gt_srcTail {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
     {ps : certcheck_mach.path_check.P} {ins : BeamcCore.Opt.ssa.SsaInstr}
@@ -116,6 +124,7 @@ theorem gt_srcTail {ar : Arena} {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcC
   have j1 := @gt_just
   have j2 := @gt_pair_barrier
   have j3 := @gt_exc_decide
+  have j4 := @gt_prim_bo_row
   unfold certcheck_mach.path_check.srcTail
   kcrawl
 

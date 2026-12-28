@@ -123,8 +123,21 @@ theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.
       · -- the row raised: no value is paired
         ok_inj h; subst h; exact grows_refl ar
       peel_bind h as defs
-      peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
-      have g := pair_results_loop_grow hl rfl
+      peel_bind h as b2
+      peel_bind h as ⟨ar1, vs0⟩ with h0
+      have g0 : Grows ar ar1 := by
+        split at h0
+        · peel_bind h0 as ⟨i, ar2⟩ with hf
+          peel_bind h0 as vs1
+          ok_inj h0
+          obtain ⟨rfl, -⟩ := h0
+          obtain ⟨hpre, hov, -⟩ := BeamcProofs.CertCheck.Rebuild.fresh_grow hf
+          exact ⟨hpre, hov⟩
+        · ok_inj h0
+          obtain ⟨rfl, -⟩ := h0
+          exact grows_refl ar
+      peel_bind h as ⟨ar2, seen1, vs, dup⟩ with hl
+      have g := grows_trans' g0 (pair_results_loop_grow hl rfl)
       change (ite _ _ _) = _ at h
       rw [ite_eq_iff] at h
       rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact g)

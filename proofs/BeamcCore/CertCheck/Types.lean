@@ -308,6 +308,7 @@ structure mach_verify.linear.table.AdmittedPrim where
   result : mach_verify.linear.table.PrimResult
   collects : Bool
   barrier : Std.U32
+  branch_only : Bool
 
 /-- [beamc_core::certcheck_mach::path_check::Abi]
     Source: 'crates/beamc-core/src/certcheck_mach.rs'

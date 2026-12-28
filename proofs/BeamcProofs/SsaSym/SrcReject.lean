@@ -79,12 +79,27 @@ macro "nv_crawl" : tactic => `(tactic| (
     | split
     | dsimp only)))
 
+theorem prim_bo_row_nv {ar : ssa_sym.sym.Arena} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {px : BeamcCore.Opt.certfmt.PathExt} {defs : Slice (ssa.ValId × U32)} {res : Slice U32}
+    {handler : U32} {takes : Bool} {work : U64} :
+    Res (BeamcCore.CertCheck.certcheck_mach.path_check.prim_bo_row ar ps px defs res handler takes work)
+      (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.prim_bo_row
+  nv_crawl
+
 theorem srcTail_nv {ar1 : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {ins : ssa.SsaInstr}
     {args : alloc.vec.Vec U32} {takes : Bool} {w : U64} :
     Res (BeamcCore.CertCheck.certcheck_mach.path_check.srcTail ar1 f px ps ins args takes w) (fun x => x.1 ≠ .Bad BeamcCore.CertCheck.opt_verify.VALID) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcTail
-  nv_crawl
+  repeat' (first
+    | nv_leaf
+    | exact prim_bo_row_nv
+    | (with_reducible refine res_ite (fun _ => ?_) (fun _ => ?_))
+    | (with_reducible refine res_uncurry (fun _ _ => ?_))
+    | (with_reducible refine res_bind (fun _ _ => ?_))
+    | split
+    | dsimp only)
 
 /-- **A src row does not fail with `VALID`.** -/
 theorem src_row_nv {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}

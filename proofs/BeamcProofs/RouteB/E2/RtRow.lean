@@ -53,8 +53,8 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
       mach_verify.linear.table.rt_row nt = ok (some r) ∧
       r.barrier ≠ 0#u32 ∧ r.suspends = false ∧ 0 < r.args.val ∧ r.args.val < p.ri.args.val.length ∧
       ((∃ ra k, p.ri.args.val[r.args.val]? = some ra ∧
-        mach_verify.segprod.count_before mf pos ra = ok (some k) ∧ k.val ≤ 65535 ∧
-      ((r.result = .Fresh ∧ p' = p ∧
+        mach_verify.segprod.count_before mf pos ra = ok (some k) ∧
+      ((r.result = .Fresh ∧ p' = p ∧ k.val ≤ 65535 ∧
           ∃ r1 f, p.ri.args.val[1]? = some r1 ∧
             mach_verify.segprod.xentry_before mf pos r1 = ok (some f) ∧
           -- the closure's free count (#1737, T14-MAKEFUN): `args[2]` is `arity_src(f) - n`
@@ -69,10 +69,12 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
             imm.val = [UScalar.cast .U64 f] ∧
             o = .Step (.Barrier r.barrier imm args roots) ws) ∨
        (r.result = .PrimDispatch ∧ p' = p ∧
-          ∃ r1 code key prow, p.ri.args.val[1]? = some r1 ∧
+          ∃ r1 code key prow i3 i4 i5 n_masked, p.ri.args.val[1]? = some r1 ∧
             mach_verify.segprod.prim_desc_before mf pos r1 = ok (some (code, key)) ∧
             mach_verify.linear.table.prim_row code = ok (some prow) ∧
-            mach_verify.segprod.prim_query_call p mf ar pos s prow key (UScalar.cast .U32 k) =
+            abi_names.PRIM_BRANCH_ONLY = ok i3 ∧
+            i4 = k &&& i3 ∧ i5 = ~~~i3 ∧ n_masked = k &&& i5 ∧ n_masked.val ≤ 65535 ∧
+            mach_verify.segprod.prim_query_call p mf ar pos s prow key (UScalar.cast .U32 n_masked) (i4 != 0#u64) =
               ok (.Ok o, ar')))) ∨
        (r.result = .Arith ∧ p' = p ∧
           mach_verify.segprod.arith_call p mf ar pos s r.barrier = ok (.Ok o, ar'))) := by
@@ -198,7 +200,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     subst en ec es e9
     have kle : k.val ≤ 65535 := by
       first | exact hk | exact UScalar.le_equiv.mp hk | (simp at hk; scalar_tac)
-    refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho2, kle, Or.inl ⟨hres, rfl, i1, f,
+    refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho2, Or.inl ⟨hres, rfl, kle, i1, f,
       vidx_some hi1, ho1, ⟨i3, k1, np, x, i7, vidx_some hi3, ho3, hnp, ?_, hk1'⟩,
       args, ar1, hx, ws, ar2, roots, v, hws, hroots, one_val hv, rfl⟩⟩
     first | exact hi7 | (rw [← en]; exact hi7)
@@ -222,8 +224,11 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     | none => have e := Result.ok_injective h; simp at e
     | some k =>
     try dsimp only at h
+    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i5, hi5, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨nm, hnm, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
-    swap
     · have e := Result.ok_injective h; simp at e
     rename_i hk
     obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -231,13 +236,20 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
     have e := Result.ok_injective h
     simp only [Prod.mk.injEq] at e
     obtain ⟨rfl, rfl, rfl⟩ := e
-    have en : UScalar.cast .U32 k = n := by
+    have en : UScalar.cast .U32 nm = n := by
       first | exact Result.ok_injective hn | (simp only [lift] at hn; exact Result.ok_injective hn)
-    subst en
-    have kle : k.val ≤ 65535 := by
-      first | exact hk | exact UScalar.le_equiv.mp hk | (simp at hk; scalar_tac)
-    refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, kle, Or.inr ⟨hres, rfl, i1, code,
-      key, prow, vidx_some hi1, ho1, ho2, hq⟩⟩
+    have e4 : k &&& i3 = i4 := by
+      first | exact Result.ok_injective hi4 | (simp only [lift] at hi4; exact Result.ok_injective hi4)
+    have e5 : ~~~i3 = i5 := by
+      first | exact Result.ok_injective hi5 | (simp only [lift] at hi5; exact Result.ok_injective hi5)
+    have enm : k &&& i5 = nm := by
+      first | exact Result.ok_injective hnm | (simp only [lift] at hnm; exact Result.ok_injective hnm)
+    subst en e4 e5 enm
+    have kle : (k &&& ~~~i3).val ≤ 65535 := by
+      have : ¬ (k &&& ~~~i3) > 65535#u64 := hk
+      scalar_tac
+    refine .inl ⟨i2, k, by rw [← vna]; exact vidx_some hi2, ho3, Or.inr ⟨hres, rfl, i1, code,
+      key, prow, i3, _, _, _, vidx_some hi1, ho1, ho2, hi3, rfl, rfl, rfl, kle, hq⟩⟩
   · -- Arith
     rename_i hres
     obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -343,13 +355,19 @@ Its writes are the call's clobbers (`cret` has no value) and the `nr` results (`
 after the call is folded into the propagation block (`exc_folds`). -/
 theorem prim_query_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64}
-    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n nr : Std.U32}
+    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n nr : Std.U32} {bo : Bool}
     {o : mach_verify.segprod.Op} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} (hr : row.result = .XRegs nr)
-    (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok (.Ok o, ar')) :
-    row.barrier ≠ 0#u32 ∧ mach_verify.segprod.exc_folds p mf pos 0#u64 = ok true ∧
+    (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n bo = ok (.Ok o, ar')) :
+    row.barrier ≠ 0#u32 ∧ (bo = true → row.branch_only = true) ∧
+      (bo = false → mach_verify.segprod.exc_folds p mf pos 0#u64 = ok true) ∧
       ∃ args ar1, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧
-      ∃ ws0 ar2 ws ar3 roots, mach_verify.segprod.call_clobbers p ar1
-          (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2) ∧
+      ∃ ws0 ar2 ws ar3 roots,
+        (if bo then
+          mach_verify.segprod.call_clobbers p ar1
+            (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 p.ri.cret])) = ok (ws0, ar2)
+        else
+          mach_verify.segprod.call_clobbers p ar1
+            (Array.to_slice (Std.Array.empty Std.U32)) = ok (ws0, ar2)) ∧
         mach_verify.segprod.xreg_results ar2 ws0 nr = ok (ws, ar3) ∧
         mach_verify.segprod.call_roots p mf ar3 pos s = ok (roots, ar') ∧
         o = .Step (.Barrier row.barrier key args roots) ws := by
@@ -362,47 +380,93 @@ theorem prim_query_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · have e := Result.ok_injective h; simp at e
-  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  swap
-  · have e := Result.ok_injective h; simp at e
-  rename_i hbt
-  obtain rfl : b = true := hbt
-  obtain ⟨⟨rx, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
-  rcases branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
-  swap
-  · try dsimp only at h
-    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨c', rfl⟩ := residual_err hr1
+  cases bo with
+  | true =>
+    simp only [if_true] at h
+    split at h
+    swap
+    · have e := Result.ok_injective h; simp at e
+    rename_i hbo_row
+    obtain ⟨⟨rx, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+    rcases branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+    swap
+    · try dsimp only at h
+      obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨c', rfl⟩ := residual_err hr1
+      have e := Result.ok_injective h
+      simp at e
+    try dsimp only at h
+    obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ar2, ws0⟩, hcc, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨sl, hsl, hcc⟩ := (bind_eq_ok _ _ _).mp hcc
+    obtain ⟨⟨ws0', ar2'⟩, hws, hcc⟩ := (bind_eq_ok _ _ _).mp hcc
+    have ec_pair := Result.ok_injective hcc
+    simp only [Prod.mk.injEq] at ec_pair
+    obtain ⟨rfl, rfl⟩ := ec_pair
+    try dsimp only at h
+    obtain ⟨⟨ws, ar3⟩, hxr, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨⟨roots, ar4⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
     have e := Result.ok_injective h
-    simp at e
-  try dsimp only at h
-  obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨ws0, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨⟨ws, ar3⟩, hxr, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  obtain ⟨⟨roots, ar4⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
-  try dsimp only at h
-  have e := Result.ok_injective h
-  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
-  obtain ⟨rfl, rfl⟩ := e
-  have es : Array.to_slice (Std.Array.empty Std.U32) = sl := by
-    first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
-  subst es
-  exact ⟨hbar, hb, args, ar1, hx, ws0, ar2, ws, ar3, roots, hws, hxr, hroots, rfl⟩
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    have ec : UScalar.cast .U32 p.ri.cret = c := by
+      first | exact Result.ok_injective hc | (simp only [lift] at hc; exact Result.ok_injective hc)
+    have es : Array.to_slice (Array.make 1#usize [c]) = sl := by
+      first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
+    subst ec es
+    refine ⟨hbar, fun _ => by simpa using hbo_row, by simp, args, ar1, hx, ws0', ar2', ws, ar3, roots, by simpa using hws, hxr, hroots, rfl⟩
+  | false =>
+    simp only [Bool.false_eq_true, ite_false] at h
+    obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · have e := Result.ok_injective h; simp at e
+    rename_i hbt
+    obtain rfl : b = true := hbt
+    obtain ⟨⟨rx, ar1⟩, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+    rcases branch_cases hcf with ⟨args, rfl, rfl⟩ | ⟨c, rfl, rfl⟩
+    swap
+    · try dsimp only at h
+      obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨c', rfl⟩ := residual_err hr1
+      have e := Result.ok_injective h
+      simp at e
+    try dsimp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ar2, ws0⟩, hcc, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨sl, hsl, hcc⟩ := (bind_eq_ok _ _ _).mp hcc
+    obtain ⟨⟨ws0', ar2'⟩, hws, hcc⟩ := (bind_eq_ok _ _ _).mp hcc
+    have ec_pair := Result.ok_injective hcc
+    simp only [Prod.mk.injEq] at ec_pair
+    obtain ⟨rfl, rfl⟩ := ec_pair
+    try dsimp only at h
+    obtain ⟨⟨ws, ar3⟩, hxr, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    obtain ⟨⟨roots, ar4⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    have es : Array.to_slice (Std.Array.empty Std.U32) = sl := by
+      first | exact Result.ok_injective hsl | (simp only [lift] at hsl; exact Result.ok_injective hsl)
+    subst es
+    refine ⟨hbar, by simp, fun _ => hb, args, ar1, hx, ws0', ar2', ws, ar3, roots, by simpa using hws, hxr, hroots, rfl⟩
 
 /-- **A call of an admitted primitive is a `BAR_PRIM` barrier step.** -/
 theorem prim_row_call_bar {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {s : Std.I64} {code : Std.U32}
-    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n : Std.U32}
+    {row : mach_verify.linear.table.AdmittedPrim} {key : alloc.vec.Vec Std.U64} {n : Std.U32} {bo : Bool}
     {o : mach_verify.segprod.Op} (hr : mach_verify.linear.table.prim_row code = ok (some row))
-    (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok (.Ok o, ar')) :
+    (h : mach_verify.segprod.prim_query_call p mf ar pos s row key n bo = ok (.Ok o, ar')) :
     ∃ args roots ws, o = .Step (.Barrier 7#u32 key args roots) ws := by
   obtain ⟨nr, hx⟩ := BeamcProofs.SsaSym.Ext.prim_row_xregs hr
-  obtain ⟨-, -, args, _, -, _, _, ws, _, roots, -, -, -, ho⟩ := prim_query_call_ok hx h
+  obtain ⟨-, -, -, args, _, -, _, _, ws, _, roots, -, -, -, ho⟩ := prim_query_call_ok hx h
   rw [BeamcProofs.SsaSym.Ext.prim_row_bar hr] at ho
   exact ⟨args, roots, ws, ho⟩
 

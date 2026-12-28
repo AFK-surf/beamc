@@ -147,22 +147,19 @@ theorem key_callBif {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    cases o with
-    | some _ => exact absurd (Result.ok_injective h) (by simp)
-    | none =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      swap
-      · exact absurd (Result.ok_injective h) (by simp)
-      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases o1 with
-      | none => exact absurd (Result.ok_injective h) (by simp)
-      | some imm =>
-        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        have e := Option.some.inj (Result.ok_injective h)
-        subst e
-        exact absurd hop key_ne.2.2.2.2.2.1
+    dsimp only at h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · exact absurd (Result.ok_injective h) (by simp)
+    obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o1 with
+    | none => exact absurd (Result.ok_injective h) (by simp)
+    | some imm =>
+      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -315,22 +312,19 @@ theorem key_callApply {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    cases o with
-    | some _ => exact absurd (Result.ok_injective h) (by simp)
-    | none =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      swap
-      · exact absurd (Result.ok_injective h) (by simp)
-      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases o1 with
-      | none => exact absurd (Result.ok_injective h) (by simp)
-      | some imm =>
-        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        have e := Option.some.inj (Result.ok_injective h)
-        subst e
-        exact absurd hop key_ne_apply.2.2.2.2.2.1
+    dsimp only at h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · exact absurd (Result.ok_injective h) (by simp)
+    obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o1 with
+    | none => exact absurd (Result.ok_injective h) (by simp)
+    | some imm =>
+      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_apply.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -377,22 +371,19 @@ theorem key_callFun {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    cases o with
-    | some _ => exact absurd (Result.ok_injective h) (by simp)
-    | none =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      swap
-      · exact absurd (Result.ok_injective h) (by simp)
-      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases o1 with
-      | none => exact absurd (Result.ok_injective h) (by simp)
-      | some imm =>
-        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        have e := Option.some.inj (Result.ok_injective h)
-        subst e
-        exact absurd hop key_ne_callFun.2.2.2.2.2.1
+    dsimp only at h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · exact absurd (Result.ok_injective h) (by simp)
+    obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o1 with
+    | none => exact absurd (Result.ok_injective h) (by simp)
+    | some imm =>
+      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_callFun.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -443,22 +434,19 @@ theorem key_makeFun {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    cases o with
-    | some _ => exact absurd (Result.ok_injective h) (by simp)
-    | none =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      swap
-      · exact absurd (Result.ok_injective h) (by simp)
-      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases o1 with
-      | none => exact absurd (Result.ok_injective h) (by simp)
-      | some imm =>
-        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        have e := Option.some.inj (Result.ok_injective h)
-        subst e
-        exact absurd hop key_ne_makeFun.2.2.2.2.2.1
+    dsimp only at h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · exact absurd (Result.ok_injective h) (by simp)
+    obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o1 with
+    | none => exact absurd (Result.ok_injective h) (by simp)
+    | some imm =>
+      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_makeFun.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
@@ -505,22 +493,19 @@ theorem key_send {ins : BeamcCore.Opt.ssa.SsaInstr}
   all_goals exfalso
   all_goals try exact absurd (Result.ok_injective h) (by simp)
   case Prim ds op args o =>
-    cases o with
-    | some _ => exact absurd (Result.ok_injective h) (by simp)
-    | none =>
-      dsimp only at h
-      obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      swap
-      · exact absurd (Result.ok_injective h) (by simp)
-      obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases o1 with
-      | none => exact absurd (Result.ok_injective h) (by simp)
-      | some imm =>
-        obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
-        have e := Option.some.inj (Result.ok_injective h)
-        subst e
-        exact absurd hop key_ne_send.2.2.2.2.2.1
+    dsimp only at h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    swap
+    · exact absurd (Result.ok_injective h) (by simp)
+    obtain ⟨o1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o1 with
+    | none => exact absurd (Result.ok_injective h) (by simp)
+    | some imm =>
+      obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Option.some.inj (Result.ok_injective h)
+      subst e
+      exact absurd hop key_ne_send.2.2.2.2.2.1
   all_goals
     iterate 6 (try (rw [bind_eq_ok] at h; obtain ⟨_, _, h⟩ := h))
     have e := Option.some.inj (Result.ok_injective h)
