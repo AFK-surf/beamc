@@ -2400,10 +2400,10 @@ theorem barrierGc_noKid (R : Reads) {x : Nat} {kf : U32}
     exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ =>
       ⟨nk, nst, fun e he => fun heq => nst (.inl (.inr (.inl ⟨e, hsub e he, .inr heq⟩)))⟩⟩
 
-theorem noKid_of_eq {x : Nat} {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState}
-    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {st' : certcheck_mach.MState} {α : Type}
-    {u v : α} (h : (ok (u, a.1, a.2) : Result (α × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState)) = ok (v, ar', st')) :
-    ar' = a.1 ∧ st' = a.2 := by
+theorem noKid_of_eq {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {st1 st2 : certcheck_mach.MState} {α : Type}
+    {u v : α} (h : (ok (u, ar1, st1) : Result (α × BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState)) = ok (v, ar2, st2)) :
+    ar2 = ar1 ∧ st2 = st1 := by
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
   exact ⟨e.2.1.symm, e.2.2.symm⟩
@@ -2430,7 +2430,7 @@ theorem resolveEnd_noKid (R : Reads) {x : Nat} {kf : U32}
   case Edge blk args =>
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨g1, r1⟩ := resolveAll_noKid R hfr hnn nk nst he hr
+    obtain ⟨g1, r1⟩ := resolveAll_noKid (xs := alloc.vec.Vec.deref args) R hfr hnn nk nst he hr
     split at h
     · obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g1, fun ho => ⟨(r1 ho).1, (r1 ho).2.1⟩⟩
     · obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -2438,11 +2438,11 @@ theorem resolveEnd_noKid (R : Reads) {x : Nat} {kf : U32}
   case Return vals =>
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨g1, r1⟩ := resolveAll_noKid R hfr hnn nk nst he hr
+    obtain ⟨g1, r1⟩ := resolveAll_noKid (xs := alloc.vec.Vec.deref vals) R hfr hnn nk nst he hr
     split at h <;> (obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact ⟨g1, fun ho => ⟨(r1 ho).1, (r1 ho).2.1⟩⟩)
   case TailCall callee imm args =>
     obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨g1, r1⟩ := resolveAll_noKid R hfr hnn nk nst he.2 hr
+    obtain ⟨g1, r1⟩ := resolveAll_noKid (xs := alloc.vec.Vec.deref args) R hfr hnn nk nst he.2 hr
     obtain ⟨⟨ar2, st2, cl⟩, hm, h⟩ := (bind_eq_ok _ _ _).mp h
     have hm_nk : Grows ar1 ar2 ∧ (ar2.overflow = false → NoKid x ar2 ∧ ¬ StateNodeF st2 x) := by
       split at hm
@@ -2488,7 +2488,8 @@ theorem resolveEnd_noKid (R : Reads) {x : Nat} {kf : U32}
       obtain ⟨nk2, nst2, -⟩ := r2 ho2
       exact ⟨nk2, nst2⟩
     split at h
-    · obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact res
+    · dsimp only at h
+      obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact res
     · by_cases hr : r = ssa_sym.sym.NONE <;>
       · simp [hr] at h
         obtain ⟨-, rfl, rfl⟩ := h
