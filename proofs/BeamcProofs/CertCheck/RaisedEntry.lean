@@ -803,6 +803,75 @@ theorem barrier_bar {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify
     simp only [Prod.mk.injEq] at e
     exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
 
+/-- Variant of `barrier_bar` that also records `terms.val = []` for a `MapGetElements` barrier. -/
+theorem barrier_bar_mapGet {ar ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
+    {st st2 : certcheck_mach.MState} {ps ps1 : certcheck_mach.path_check.P} {cur cur2 : certcheck_mach.Cursor}
+    {step op imm args}
+    (h : certcheck_mach.path_check.tgt_event ar seg st ps cur (.Barrier step op imm args) =
+      ok ((opt_verify.VALID, none), ar2, st2, ps1, cur2))
+    (hop : op = certcheck_mach.path_check.B_PRIM) (hi : imm.val[0]? = some 11#u64) :
+    ∃ vals ar1 res terms, BarParts ar seg st ps cur step vals ar1 res terms ar2 st2 cur2 ∧
+      terms.val = [] ∧
+      ps1.bars.val = ps.bars.val ++ [{ step, op, imm, args, results := res, epoch := st.epoch }] := by
+  unfold certcheck_mach.path_check.tgt_event at h
+  simp only at h
+  peel_bind h as i with hi'
+  peel_bind h as ss with hss
+  peel_bind h as nres with hn
+  peel_bind h as ⟨v, v1, l, v2, vl, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, i8r, v6, v7', v8', v9g, v10a, vmv, vps, vsd,
+    vals⟩ with h0
+  have k := BeamcProofs.CertCheck.WalkRecord.loop0_log h0
+  simp only at k
+  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := k
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨ar1, res⟩ with h1
+  change (Std.bind _ _) = _ at h
+  peel_bind h as prev
+  change (Std.bind _ _) = _ at h
+  peel_bind h as terms with ht
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨b, ar3, st1, cur1⟩ with hf
+  have tsub := BeamcProofs.CertCheck.TgtBarrier.barrierTerms_sub ht
+  have hemp : terms.val = [] :=
+    BeamcProofs.CertCheck.TgtBarrier.barrierTerms_mapGet_empty ht hop (by simpa [alloc.vec.Vec.deref] using hi)
+  have bp : ∀ {a s c}, certcheck_mach.finish_barrier ar1 seg st step (alloc.vec.Vec.deref res)
+      (alloc.vec.Vec.deref terms) cur = ok (true, a, s, c) →
+      BarParts ar seg st ps cur step vals ar1 res terms a s c := fun hf =>
+    ⟨by simpa using BeamcProofs.CertCheck.TgtBarrier.loop0_vals h0 (.inl rfl),
+      BeamcProofs.CertCheck.TgtBarrier.loop1_spec h1 rfl, fun t ht' => tsub t (by
+        first | exact ht' | simpa [alloc.vec.Vec.deref] using ht'), hf,
+      i, ss, nres, _, hi', hss, hn, h0, rfl, h1, _, _, ht⟩
+  change (ite _ _ _) = _ at h
+  rw [ite_eq_iff] at h
+  rcases h with ⟨hb, h⟩ | ⟨-, h⟩
+  · subst hb
+    peel_bind h as L
+    peel_bind h as v13
+    peel_bind h as b1
+    change (ite _ _ _) = _ at h
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · peel_bind h as l1'
+      peel_bind h as v11
+      peel_bind h as now
+      peel_bind h as v12
+      peel_bind h as v16 with h16
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq, true_and] at e
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+      exact ⟨vals, ar1, res, terms, bp hf, hemp, BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+    · peel_bind h as now
+      peel_bind h as now1
+      peel_bind h as v11
+      peel_bind h as v16 with h16
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq, true_and] at e
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+      exact ⟨vals, ar1, res, terms, bp hf, hemp, BeamcProofs.Ssa.push_ok _ _ _ h16⟩
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    exact absurd e.1.1 (by simp [certcheck.CC_SYNC, opt_verify.VALID])
+
 /-- **The path names the call's results**: the barrier's results are the paired values, or the record has an entry for
 the barrier. -/
 def ResNamed (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (psT ps' : certcheck_mach.path_check.P) (step : Std.U32) : Prop :=

@@ -626,10 +626,8 @@ theorem barTgt_at_mapGet (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row s
           ∀ y ∈ bar.results.val, (∃ k, ar.nodes.val[y.val]? = some (.Val k)) ∨ y = flag) ∧
         (∀ p, BeamcProofs.CertCheck.BarPlace.Has (BeamcProofs.RouteB.Checker.MachInv.wArena ar2) st2 p flag.val →
           p = .reg flagReg.val) ∧
-        (∀ vals ar1 res terms,
-          BeamcProofs.CertCheck.EventBarrier.BarParts ar ((P.X g).segs.val[ci.val]'H.hs) st psT cur step
-            vals ar1 res terms ar2 st2 cur2 →
-          ∀ t ∈ (alloc.vec.Vec.deref terms).val, ∀ k, ar1.nodes.val[t.val]? ≠ some (.Fresh k))) :
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64)) :
     CallTgt (P.X g) eC (homeCsr P.arch P.prog σv) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0) (P.W g) σs
       (R.T.st k.1) (R.T.st kr) pi ci ar0 w0 ((P.X g).segs.val[ci.val]'H.hs) y psT ps' ar st cur step ar2 st2 cur2 ∧
     (∃ RR HH, P.pw g k0 pi = pwOf (P.X g) RR HH ci pi ∧

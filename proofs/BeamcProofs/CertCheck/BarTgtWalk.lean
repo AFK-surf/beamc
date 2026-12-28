@@ -493,8 +493,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
           ∀ y ∈ bar.results.val, (∃ k, ar.nodes.val[y.val]? = some (.Val k)) ∨ y = flag) ∧
         (∀ p, Has (wArena ar2) st2 p flag.val → p = .reg flagReg.val) ∧
-        (∀ vals ar1 res terms, BarParts ar X.segs.val[ci.val] st psT cur step vals ar1 res terms ar2 st2 cur2 →
-          ∀ t ∈ (alloc.vec.Vec.deref terms).val, ∀ k, ar1.nodes.val[t.val]? ≠ some (.Fresh k)))
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64))
     (ba0 : Below (y.1, y.2.1)) (pf0 : PendFree psT psT.lits (y.1, y.2.1)) (al0 : AliveIn y.1 psT y.2.1.epoch)
     (vo : ValOf X c σs (heapView X.arch X.prog σt) pi ci ar0 w0 (pwOf X RR H ci pi ar0 w0) y psT vn npin)
     (coh : CohAtP (CutEnvV X eC pin ma Zn npin y psT) Zn R (heapView X.arch X.prog σt) cm ma vn npin psT.lits (ar, st))
@@ -573,9 +573,13 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           · rw [h0] at ht; cases ht
           · exact absurd hj (noF0 e he hes t ht j)
       exact terms_named bp valsVal' (h.imp_left fun hb => hb _ hbar)
-    · intro _ t ht hf
-      obtain ⟨k, hk⟩ := hf
-      exact noFreshT vals ar1 res terms bp t ht k hk
+    · intro _ t ht _
+      have ⟨hop, hi⟩ := noFreshT _ hbar
+      obtain ⟨vals', ar1', res', terms', bp', hemp', -⟩ :=
+        BeamcProofs.CertCheck.RaisedEntry.barrier_bar_mapGet hte hop hi
+      have hts := (barParts_det bp bp').2.2.2
+      rw [← hts] at ht
+      simp [alloc.vec.Vec.deref, hemp'] at ht
   let fz0 : Nat → Option (BitVec 64) := fzOf ar ar1 ar2 st2 pin.ctx R'
   let fz : Nat → Option (BitVec 64) :=
     if hmg : ∃ (flag flagReg : U32),
@@ -583,8 +587,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
           ∀ y ∈ bar.results.val, (∃ k, ar.nodes.val[y.val]? = some (.Val k)) ∨ y = flag) ∧
         (∀ p, Has (wArena ar2) st2 p flag.val → p = .reg flagReg.val) ∧
-        (∀ vals' ar1' res' terms', BarParts ar X.segs.val[ci.val] st psT cur step vals' ar1' res' terms' ar2 st2 cur2 →
-          ∀ t ∈ (alloc.vec.Vec.deref terms').val, ∀ k, ar1'.nodes.val[t.val]? ≠ some (.Fresh k)) then
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64) then
       fun x => if x = hmg.choose.val then some (R'.reg hmg.choose_spec.choose.val) else fz0 x
     else fz0
   have nfE : NodeFacts ar st (excVn psT ps' npin vn) :=
@@ -627,8 +631,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
           ∀ y ∈ bar.results.val, (∃ k, ar.nodes.val[y.val]? = some (.Val k)) ∨ y = flag) ∧
         (∀ p, Has (wArena ar2) st2 p flag.val → p = .reg flagReg.val) ∧
-        (∀ vals' ar1' res' terms', BarParts ar X.segs.val[ci.val] st psT cur step vals' ar1' res' terms' ar2 st2 cur2 →
-          ∀ t ∈ (alloc.vec.Vec.deref terms').val, ∀ k, ar1'.nodes.val[t.val]? ≠ some (.Fresh k))
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64)
     · let flag := hmg.choose
       let flagReg := hmg.choose_spec.choose
       obtain ⟨mgf, -, -, -⟩ := hmg.choose_spec.choose_spec
@@ -715,8 +719,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
           ∀ y ∈ bar.results.val, (∃ k, ar.nodes.val[y.val]? = some (.Val k)) ∨ y = flag) ∧
         (∀ p, Has (wArena ar2) st2 p flag.val → p = .reg flagReg.val) ∧
-        (∀ vals' ar1' res' terms', BarParts ar X.segs.val[ci.val] st psT cur step vals' ar1' res' terms' ar2 st2 cur2 →
-          ∀ t ∈ (alloc.vec.Vec.deref terms').val, ∀ k, ar1'.nodes.val[t.val]? ≠ some (.Fresh k))
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64)
     · let flag := hmg.choose
       obtain ⟨mgf, -, -, -⟩ := hmg.choose_spec.choose_spec
       have efz : fz = fun y => if y = flag.val then some (R'.reg hmg.choose_spec.choose.val) else fz0 y := by
@@ -1274,8 +1278,8 @@ theorem barTgt_places_mapGet (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat �
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
           ∀ y ∈ bar.results.val, (∃ k, ar.nodes.val[y.val]? = some (.Val k)) ∨ y = flag) ∧
         (∀ p, Has (wArena ar2) st2 p flag.val → p = .reg flagReg.val) ∧
-        (∀ vals ar1 res terms, BarParts ar X.segs.val[ci.val] st psT cur step vals ar1 res terms ar2 st2 cur2 →
-          ∀ t ∈ (alloc.vec.Vec.deref terms).val, ∀ k, ar1.nodes.val[t.val]? ≠ some (.Fresh k)))
+        (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
+          bar.op = certcheck_mach.path_check.B_PRIM ∧ bar.imm.val[0]? = some 11#u64))
     (mach : ∀ Zn npin, ZonesIn X.mabi σt Zn → ∃ Zn', BarMach X σt σt' (Reads.ofState (seen X W ci σt y).m)
       (Reads.ofState (seen X W ci σt' (ar2, st2, cur2, certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)).m) eC'
       (CutEnvV X eC pin (ma pi ar0 w0) Zn npin y psT) (alloc.vec.Vec.deref ro) stp ar st st2 Zn Zn') :
