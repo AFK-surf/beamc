@@ -1,7 +1,6 @@
 import BeamcProofs.RouteB.E2.ApplyMfaProd
 import BeamcProofs.CertCheck.BarRetReg
 import BeamcProofs.CertCheck.BifReturn
-import BeamcProofs.CertCheck.CallVals
 import BeamcProofs.CertCheck.EventStep
 import BeamcProofs.CertCheck.SrcRaised
 import BeamcProofs.CertCheck.RaisedOff
@@ -163,6 +162,36 @@ theorem leftWord_of_row {ps' : certcheck_mach.path_check.P}
     LeftWord hv' (barPin ps' npin fz st2 R') r v := by
   obtain ⟨q, hq, hpin⟩ := barPin_held (npin := npin) (fz := fz) (R' := R') np held
   exact ⟨_, hpin, row q hq⟩
+
+private theorem pair_barrier_op_cr {f : BeamcCore.Opt.ssa.SsaFunction} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : certcheck_mach.path_check.P}
+    {key : Std.U32 × alloc.vec.Vec Std.U64 × alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {work work' : Std.U64} {res : alloc.vec.Vec Std.U32}
+    (h : certcheck_mach.path_check.pair_barrier ar f px ps key work = ok (some res, ar', ps', work')) :
+    ∃ bar, ps.bars.val[ps.next_bar.val]? = some bar ∧ bar.op = key.1 ∧ bar.imm.val = key.2.1.val := by
+  obtain ⟨kop, kimm, kvs⟩ := key
+  unfold certcheck_mach.path_check.pair_barrier at h
+  simp only [uncurry_apply_pair] at h
+  split at h
+  · cases Result.ok_injective h
+  split at h
+  · cases Result.ok_injective h
+  obtain ⟨⟨ts, ss⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨bar, hbarIdx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨blt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbarIdx
+  split at h
+  · cases Result.ok_injective h
+  split at h
+  · cases Result.ok_injective h
+  split at h
+  · cases Result.ok_injective h
+  rename_i opEq
+  obtain ⟨bimm, himm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  rename_i immNe
+  exact ⟨_, List.getElem?_eq_getElem blt, UScalar.eq_of_val_eq (by simpa using opEq),
+    BeamcProofs.RouteB.Checker.Rule6Args.imm_eq_of_ne_false himm immNe⟩
 
 private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.sym.Arena}
     {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.certfmt.PathExt}
@@ -564,7 +593,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         rw [hb1] at hbz; cases hbz
         have hmg_evn : excVn psT ps' npin vn = vn := by
           obtain ⟨hkop, hkimm⟩ := BeamcProofs.CertCheck.CutWalk.mapGet_barrier_key hkey
-          obtain ⟨barP, hbP, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
+          obtain ⟨barP, hbP, hbop, hbimm⟩ := pair_barrier_op_cr hpb
           rw [hb1] at hbP; cases hbP
           funext x; unfold excVn
           refine ite_eq_right fun ⟨_, _, _, _, hnm⟩ => ?_
@@ -780,7 +809,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         rw [hb1] at hbz; cases hbz
         have hmg_evn : excVn psT ps' npin vn = vn := by
           obtain ⟨hkop, hkimm⟩ := BeamcProofs.CertCheck.CutWalk.mapGet_barrier_key hMkey
-          obtain ⟨barP, hbP, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpP
+          obtain ⟨barP, hbP, hbop, hbimm⟩ := pair_barrier_op_cr hpP
           rw [hb1] at hbP; cases hbP
           funext x; unfold excVn
           refine ite_eq_right fun ⟨_, _, _, _, hnm⟩ => ?_
