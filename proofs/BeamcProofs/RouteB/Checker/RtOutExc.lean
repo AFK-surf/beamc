@@ -1098,6 +1098,12 @@ private theorem prim_key_loop_nil (k : alloc.vec.Vec Std.U64) :
   rw [loop.eq_def]
   simp [encode.prim_key_loop.body, alloc.vec.Vec.len, alloc.vec.Vec.new]
 
+private theorem prim_key_ok_8 : ∃ k, encode.prim_key .HasMapFields = ok (8#u32, k) := by
+  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
+  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 8#u32] (by scalar_tac), ?_⟩
+  unfold encode.prim_key encode.serialize_prim
+  simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+
 private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 12#u32] (by scalar_tac), ?_⟩
@@ -1136,6 +1142,14 @@ private theorem clone_valId_vec (us : alloc.vec.Vec BeamcCore.Opt.ssa.ValId) :
   cases us
   simp [Slice.val_from]
 
+private theorem prim_row_8 :
+    mach_verify.linear.table.prim_row 8#u32 =
+      ok (some ⟨8#u32, .Query, false, mach_verify.linear.table.BAR_PRIM⟩) := by
+  unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
+  rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
+    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
+    Array.to_slice, Array.index_usize, Slice.len, lift]
+
 private theorem prim_row_12 :
     mach_verify.linear.table.prim_row 12#u32 =
       ok (some ⟨12#u32, .XRegs 1#u32, true, mach_verify.linear.table.BAR_PRIM⟩) := by
@@ -1168,6 +1182,80 @@ private theorem prim_row_18 :
   repeat (rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
     mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
     Array.to_slice, Array.index_usize, Slice.len, lift, ha01, ha12, ha23, ha34])
+
+private theorem pushNone_false_valued {p : mach_verify.segprod.Prod}
+    {ws ws' : alloc.vec.Vec opt_verify.seg.Write} {keep : Slice Std.U32}
+    (h : mach_verify.segprod.push_caller_saved_none p ws keep false = ok ws') :
+    valued ws'.val = valued ws.val := by
+  have valued_adds : ∀ {a b : List opt_verify.seg.Write}, BeamcProofs.CertCheck.BifCmpEff.Adds a b →
+      valued b = valued a := by
+    rintro a b ⟨t, rfl, ht⟩
+    unfold valued
+    rw [List.countP_append]
+    suffices List.countP (fun w => decide (w.val ≠ ssa_sym.sym.NONE)) t = 0 by omega
+    rw [List.countP_eq_zero]
+    intro w hw
+    obtain ⟨_, -, hval⟩ := ht w hw
+    simp [BeamcProofs.CertCheck.SegCheckSound.seg_none_eq, hval]
+  have valued_push_none : ∀ {v v' : alloc.vec.Vec opt_verify.seg.Write} {loc : opt_verify.seg.Loc},
+      alloc.vec.Vec.push v { loc, val := opt_verify.seg.NONE } = ok v' → valued v'.val = valued v.val := by
+    intro v v' loc hp
+    have e := BeamcProofs.CertCheck.BifCmpEff.vec_push_ok hp
+    unfold valued
+    rw [e, List.countP_append, List.countP_singleton]
+    simp [BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]
+  unfold mach_verify.segprod.push_caller_saved_none at h
+  obtain ⟨y, hy, h⟩ := (bind_eq_ok _ _ _).mp h
+  have a0 := BeamcProofs.CertCheck.BifCmpEff.pool_adds hy
+  obtain ⟨v, i, i1, i2, i3, i4, i5, ws1⟩ := y
+  simp only [BeamcProofs.CertCheck.SegprodTrace.uncurry_eq] at h
+  try dsimp only at h a0
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws2, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws3, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws4, h4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws5, h5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws6, h6, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [Bool.false_eq_true, ite_false] at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws7, h7, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have a6 := ((((a0.trans (BeamcProofs.CertCheck.BifCmpEff.unless_adds h2)).trans
+    (BeamcProofs.CertCheck.BifCmpEff.unless_adds h3)).trans
+    (BeamcProofs.CertCheck.BifCmpEff.f_adds h4)).trans
+    (BeamcProofs.CertCheck.BifCmpEff.unless_adds h5)).trans
+    (BeamcProofs.CertCheck.BifCmpEff.unless_adds h6)
+  rw [valued_push_none h, valued_push_none h7, valued_adds a6]
+
+private theorem callClobbers_valued_le {p : mach_verify.segprod.Prod} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {rets : Slice Std.U32} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.call_clobbers p ar rets = ok (ws, ar')) :
+    valued ws.val ≤ rets.val.length := by
+  unfold mach_verify.segprod.call_clobbers at h
+  obtain ⟨⟨ph, ar1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  obtain ⟨ws1, hws1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws2, hws2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨w, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws3, hws3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨e1, -⟩ := Prod.mk.inj (Result.ok_injective h)
+  subst e1
+  have ew : w = { loc := opt_verify.seg.Loc.Flags, val := opt_verify.seg.NONE } := (Result.ok_injective hw).symm
+  rw [BeamcProofs.CertCheck.BifCmpEff.vec_push_ok hws3, ew]
+  unfold valued
+  rw [List.countP_append, List.countP_singleton]
+  simp only [BeamcProofs.CertCheck.SegCheckSound.seg_none_eq, ne_eq, not_true_eq_false, decide_false,
+    Bool.false_eq_true, ite_false, Nat.add_zero]
+  change valued ws2.val ≤ rets.val.length
+  rw [pushNone_false_valued hws2, BeamcProofs.CertCheck.BifCmpEff.rets_loop hws1]
+  exact (List.countP_le_length _).trans (by simp)
 
 section Run
 variable {P : WProg World} {row : MachEv.AbiRow} {sigs : Sigs} {R : WRun P abiReal}
@@ -1988,7 +2076,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               refine .inr (.inr ⟨bv, ?_, nmd, resB⟩)
               simp only [BeamcProofs.CertCheck.RetWord.wordAt, Reads.ofState]
               rw [show (UScalar.cast .U32 (P.W g).p0.ri.cret).val = P.arch.retReg from by
-                simpa [UScalar.cast_val_eq] using S.prod.cret g]
+                rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt]
+                · exact S.prod.cret g
+                · rw [S.prod.cret g, x86]; decide]
               exact hret_bv)
           (by rintro off ⟨q, -, h⟩; cases h)
           (fun bar hb q hq u hu => .inr (resB bar hb q hq u hu))
@@ -2001,49 +2091,72 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           H.noNew coh).1
         have hkey_has : ∃ key, certcheck_mach.path_check.barrier_key (.Prim dsM popM usM flM) = ok (some key) := by
           rw [hfl_n, hpop_eq]
-          have hp8 : mach_verify.linear.table.prim_row 8#u32 =
-              ok (some ⟨8#u32, .Query, false, mach_verify.linear.table.BAR_PRIM⟩) := by
-            unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
-            rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-              mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+          obtain ⟨kp, hkp⟩ := prim_key_ok_8
           have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
-          refine ⟨(mach_verify.linear.table.BAR_PRIM, alloc.vec.Vec.from [UScalar.cast .U64 8#u32] (by scalar_tac), usM), ?_⟩
-          unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
-            certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
-          simp [hp8, hlen1, prim_key_loop_nil, certcheck_mach.path_check.barrier_key_loop0,
-            certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
+          have hdefs : certcheck_mach.path_check.prim_defs_ok dsM.deref .HasMapFields usM.deref = ok true := by
+            unfold certcheck_mach.path_check.prim_defs_ok
+            simp only [hkp, bind_ok]
+            change (do let o ← mach_verify.linear.table.prim_row 8#u32; _) = ok true
+            simp only [prim_row_8, hlen1, lift, bind_ok, ite_true]
+          have hqk : certcheck_mach.path_check.prim_query_key .HasMapFields = ok (some kp) := by
+            unfold certcheck_mach.path_check.prim_query_key
+            simp only [hkp, bind_ok]
+            change (do let o ← mach_verify.linear.table.prim_row 8#u32; _) = ok (some kp)
+            simp only [prim_row_8, bind_ok]
+          refine ⟨(mach_verify.linear.table.BAR_PRIM, kp, usM), ?_⟩
+          unfold certcheck_mach.path_check.barrier_key
+          simp [hdefs, hqk, certcheck_mach.path_check.B_PRIM, mach_verify.linear.table.BAR_PRIM]
           rw [clone_valId_vec, bind_ok]
         obtain ⟨keyHas, hkeyHas⟩ := hkey_has
         refine ⟨_, _, _, _, keyHas, QM.hb, QM.hk, hkeyHas, QM.pc,
           ⟨[if boxedM then FullVal.atom (if bv then BeamcProofs.Spec.atomTrue else BeamcProofs.Spec.atomFalse)
             else FullVal.bool bv], land1, fun j0 d q v0 hd hq hv => ?_⟩,
-          fun ds pa t h => by rw [QM.hk] at h; cases h⟩
+          fun ds pa t h => by injection h with _ epop; cases hpop_eq.symm.trans epop⟩
         have hj0 : j0 = 0 := by have h := (List.getElem?_eq_some_iff.mp hv).1; simp at h; omega
         subst hj0
         obtain rfl := Option.some.inj hv
         have hd' : d ∈ dsM.val := by
           simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using List.mem_of_getElem? hd
         have hbar_len : bar.results.val.length = 1 := by
-          obtain ⟨vals, ar1, res, terms, hv, L1, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
+          obtain ⟨_, _, res, _, _, -, hfin, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish H.event
           have heq : bar = { step, op, imm, args, results := res, epoch := st.epoch } := by
             rw [hbars] at hbar
             exact Option.some.inj (hbar.symm.trans List.getElem?_concat_length)
-          rw [heq]
-          exact by omega
+          obtain ⟨est, -⟩ := barrier_at H.iter
+          have hstp : ((P.X g).segs.val[ci.val]'H.hs).steps.val[step.val]? = some a2 := by
+            rw [← est] at ha2; exact ha2
+          obtain ⟨hlen, -⟩ := BeamcProofs.CertCheck.BarrierSorted.results_at' R0 hfin ba.1 hstp
+          have hle : bar.results.val.length ≤ 1 := by
+            rw [heq]
+            change (alloc.vec.Vec.deref res).val.length ≤ 1
+            rw [hlen, ← hws2]
+            exact (callClobbers_valued_le hcc2).trans (by simp)
+          have hge : 1 ≤ bar.results.val.length := by
+            have := (List.getElem?_eq_some_iff.mp hq).1; omega
+          omega
         have hbar_one : bar.results.val = [q] := by
           obtain ⟨r0, hr0⟩ := List.length_eq_one_iff.mp hbar_len
           simp [hr0] at hq
           rw [hr0, hq]
         have hheld := BeamcProofs.CertCheck.RetWord.result_held H.hs H.hpc H.tgt H.iter H.event H.facts2 ba
-          (fun stp h => by exact onlyR.noMem) hbar hbar_one
+          (fun stp h => by
+            rw [← (barrier_at H.iter).1] at h
+            cases Option.some.inj (ha2.symm.trans h)
+            exact onlyR.noMem) hbar hbar_one
         obtain ⟨qreg, hqreg⟩ := hheld
         have hword := BeamcProofs.CertCheck.CallRet.call_held R0 CutStepGlue.gcGrows H.path.2.2.1 H.tgt H.hpc H.hs
           (F.fwd ci H.hs) H.iter H.event H.facts2 ba
           (pendFree_stop R0 H.iter coh.1 pf)
-          (cret := UScalar.cast .U32 (P.W g).p0.ri.cret) (fun stp h => by exact onlyR)
+          (cret := UScalar.cast .U32 (P.W g).p0.ri.cret)
+          (fun stp h => by
+            rw [← (barrier_at H.iter).1] at h
+            cases Option.some.inj (ha2.symm.trans h)
+            exact onlyR)
           (R' := Reads.ofState (R.T.st k'.1).m) (ret := (R.T.st k'.1).m.regs P.arch.retReg)
           (by rw [show (UScalar.cast .U32 (P.W g).p0.ri.cret).val = P.arch.retReg from by
-                simpa [UScalar.cast_val_eq] using S.prod.cret g])
+                rw [UScalar.cast_val_eq, Nat.mod_eq_of_lt]
+                · exact S.prod.cret g
+                · rw [S.prod.cret g, x86]; decide])
           hbar
           (BeamcProofs.CertCheck.NoFresh.noFresh_of_accepted_notMap R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt
             H.hpc H.hs (F.fwd ci H.hs) H.iter H.event H.facts2 notMap)
