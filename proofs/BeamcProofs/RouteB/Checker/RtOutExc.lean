@@ -1,4 +1,5 @@
 import BeamcProofs.RouteB.Checker.RtOutPrim
+import BeamcProofs.CertCheck.PendFresh
 
 /-!
 # What a primitive's call did, on the run (`StepFacts.out` at `Prim`; EXC-RAW)
@@ -893,7 +894,7 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       exact ⟨(ad, 8#u8, r), mem r (by rw [count j (by omega), deref_val]; exact Nat.add_comm 1 j ▸ hr), ho.mono pre12, rfl⟩
 
 /-- `call_clobbers` writing `[cret]` followed by `xreg_results nr` puts result `0` (the branch-only `flag`) in
-register `cret` and nowhere else (when `flag` is not already in `st` and `res` is `Nodup`). -/
+register `cret` and nowhere else (when `flag` is an old `.Fresh` node not in `st`, `NoKid`, and `res` is `Nodup`). -/
 theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {p : mach_verify.segprod.Prod} {cret : U8} {ar1 ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena}
     {ws0 ws : alloc.vec.Vec opt_verify.seg.Write} {nr : U32} (hnr : nr.val ≤ 16)
@@ -917,7 +918,15 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     (gA : Grows cl.arA (P.W g).arF) :
     ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
       ∀ flag, bar.results.val[0]? = some flag → flag ≠ ssa_sym.sym.NONE →
-        Has (wArena ar2') st2 (.reg cret.val) flag.val := by
+        Has (wArena ar2') st2 (.reg cret.val) flag.val ∧
+        (bar.results.val.Nodup →
+         (∃ kf, ar.nodes.val[flag.val]? = some (.Fresh kf)) →
+         BeamcProofs.CertCheck.PendFresh.NoKid flag.val ar →
+         ¬ BeamcProofs.CertCheck.LiveWalk.StateNodeF st flag.val →
+         (∀ q ∈ st.csr_homes.val, q.2.val ≠ flag.val) →
+         (∀ op' imm' args' roots', a.kind = .Barrier op' imm' args' roots' →
+           ∀ ad wd, opt_verify.seg.Loc.Mem ad wd ∈ roots'.val → ad.val ≠ flag.val) →
+         ∀ pl, Has (wArena ar2') st2 pl flag.val → pl = .reg cret.val) := by
   subst hwa
   have F := S.fn g hg
   have gc := CutStepGlue.gcGrows
@@ -1045,9 +1054,104 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
     rw [hwsb_val] at held
     obtain ⟨⟨ra, rb⟩, hm, hra, hrb⟩ := held
-    exact ⟨⟨ra, rb⟩, hm, hra.trans (by
+    refine ⟨⟨⟨ra, rb⟩, hm, hra.trans (by
       rw [UScalar.cast_val_eq]
-      exact Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))), hrb⟩
+      exact Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))), hrb⟩, ?_⟩
+    intro hnd ⟨kf, hfr⟩ hnk hnst hcsr hroots pl hpl
+    have hnn : flag.val ≠ ssa_sym.sym.NONE.val := fun heq => hflag_ne (UScalar.eq_of_val_eq heq)
+    have hnk1 : BeamcProofs.CertCheck.PendFresh.NoKid flag.val ar1' := by
+      intro idx nd hnd' ch hch
+      by_cases hlt : idx < ar.nodes.val.length
+      · have hlen_w : (wArena ar).length = ar.nodes.val.length := by simp [wArena]
+        have hltw : idx < (wArena ar).length := hlen_w.symm ▸ hlt
+        have hp := BeamcProofs.CertCheck.AddSound.prefix_getElem? (BeamcProofs.CertCheck.Coh.wArena_prefix l1.1)
+          (List.getElem?_eq_getElem hltw)
+        rw [hp] at hnd'; injection hnd' with heq; subst heq
+        exact hnk idx nd (List.getElem?_eq_getElem hltw) ch hch
+      · have hge : ar.nodes.val.length ≤ idx := Nat.le_of_not_lt hlt
+        have hno1 : ar1'.overflow = false :=
+          BeamcProofs.CertCheck.LiveWalk.ovf_of_grows (finishBarrier_grow gc.2 hfin) H.facts2.2.2.1
+        have hlen_w : (wArena ar1').length = ar1'.nodes.val.length := by simp [wArena]
+        have hlt1 : idx < ar1'.nodes.val.length := hlen_w ▸ (List.getElem?_eq_some_iff.mp hnd').1
+        obtain ⟨k', hk'⟩ := l1.2.2 hno1 idx hge ar1'.nodes.val[idx] (List.getElem?_eq_getElem hlt1)
+        have hw' : (wArena ar1')[idx]? = some (.Fresh k') := by
+          rw [BeamcProofs.CertCheck.SegStep.wArena_plain (by rw [List.getElem?_eq_getElem hlt1, hk']) (by simp [decodeLeaf])]
+          rfl
+        rw [hw'] at hnd'; injection hnd' with heq; subst heq
+        simp [BeamcProofs.CertCheck.EvalStable.kidsW] at hch
+    have hfr1 : ar1'.nodes.val[flag.val]? = some (.Fresh kf) :=
+      BeamcProofs.CertCheck.AddSound.prefix_getElem? l1.1 hfr
+    obtain ⟨ggb, rgbs⟩ := BeamcProofs.CertCheck.PendFresh.barrierGc_noKid R0 hfr1 hnn hnk1 hnst hcsr hroots hgb
+    have ho1b : ar1b.overflow = false := by
+      have g2b : BeamcProofs.CertCheck.AddSound.Grows ar1b ar2' := by
+        have wi0 := BeamcProofs.CertCheck.FinishBarrier.loop2_spec rfl hs0 h2
+        exact ⟨wi0.1.1, wi0.1.2.1⟩
+      exact BeamcProofs.CertCheck.LiveWalk.ovf_of_grows g2b H.facts2.2.2.1
+    obtain ⟨-, nst1b, hcb⟩ := rgbs ho1b
+    have hlt1b : flag.val < ar1b.nodes.val.length :=
+      (List.getElem?_eq_some_iff.mp (BeamcProofs.CertCheck.AddSound.prefix_getElem? ggb.1 hfr1)).1
+    have wi := BeamcProofs.CertCheck.FinishBarrier.loop2_spec rfl hs0 h2
+    have hcm_eq := BeamcProofs.CertCheck.FinishBarrier.barrierMem_spec hcm
+    have hidx0 : ∀ j' (hj' : j' < wsb.val.length), wsb.val[j'].val = flag → j' = 0 := by
+      intro j' hj' hvj'
+      by_contra hne0
+      have hpos : 0 < j' := Nat.pos_of_ne_zero hne0
+      have hj'_a : j' < a.writes.val.length := lenb ▸ hj'
+      have hne_a : a.writes.val[j'].val ≠ ssa_sym.sym.NONE := by
+        have := (allb j' hj' hj'_a).2.2
+        intro he; rw [hvj'] at this; exact hflag_ne (by
+          by_contra h; exact absurd he (by
+            have h2' := (allb j' hj' hj'_a).2.1 he
+            rw [hvj'] at h2'; exact absurd h2' hflag_ne))
+      obtain ⟨hwj', hmj', hvalj'⟩ := orderb j' hj'_a hne_a
+      have hval_pos : 0 < BeamcProofs.CertCheck.BarResHeld.valued (a.writes.val.take j') := by
+        unfold BeamcProofs.CertCheck.BarResHeld.valued
+        have htk : a.writes.val.take j' = a.writes.val[0] :: (a.writes.val.drop 1).take (j' - 1) := by
+          cases j' with
+          | zero => omega
+          | succ m => simp [List.take_succ_eq_append_getElem, List.drop_eq_getElem_cons hlen_pos]
+        rw [htk, List.countP_cons, if_pos (by rw [ha0_el]; simpa using hph_ne)]
+        omega
+      have heq_res : res.val[BeamcProofs.CertCheck.BarResHeld.valued (a.writes.val.take j')]'(by simpa [BeamcProofs.Ssa.deref_val] using hmj') =
+          res.val[0]'(by simpa [BeamcProofs.Ssa.deref_val] using hm0b) := by
+        have h1 : res.val[BeamcProofs.CertCheck.BarResHeld.valued (a.writes.val.take j')]'(by simpa [BeamcProofs.Ssa.deref_val] using hmj') = flag := by
+          rw [← hvj']; simpa [BeamcProofs.Ssa.deref_val] using hvalj'.symm
+        have h2' : res.val[0]'(by simpa [BeamcProofs.Ssa.deref_val] using hm0b) = flag := by
+          rw [List.getElem?_eq_getElem (by simpa [BeamcProofs.Ssa.deref_val] using hm0b)] at hflag
+          exact Option.some.inj hflag
+        exact h1.trans h2'.symm
+      have heq_idx := (List.Nodup.getElem_inj_iff hnd).mp heq_res
+      omega
+    cases pl with
+    | reg r =>
+      rcases wi.2.2.2.2 r flag.val hpl with ⟨hr0, -⟩ | ⟨j', -, hj', ⟨_, r', hl', hr'⟩, hv'⟩
+      · exfalso
+        rw [BeamcProofs.CertCheck.FinishBarrier.regHolds_iff] at hr0
+        obtain ⟨e, he, h1, h2'⟩ := hr0
+        have he' : e ∈ st1b.regs.val := by rwa [est2b] at he
+        exact nst1b (.inl (.inl ⟨e, he', h2'⟩))
+      · rcases hv' with ⟨-, hy'⟩ | ⟨-, hy'⟩
+        · have hj0 : j' = 0 := hidx0 j' hj' (UScalar.eq_of_val_eq hy'.symm)
+          subst hj0
+          rw [hwsb_loc] at hl'; injection hl' with hr_eq; subst hr_eq
+          rw [← hr', UScalar.cast_val_eq, Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))]
+        · exfalso
+          rcases hy' with hle | hov
+          · exact Nat.not_lt_of_ge hle hlt1b
+          · rw [ho1b] at hov; cases hov
+    | ctx off =>
+      exfalso
+      obtain ⟨e, he, -, hx⟩ := hpl
+      have he' : e ∈ cm.val := by
+        have em : st3b.mem = cm := congrArg (·.mem) wi.2.1
+        rwa [em] at he
+      rw [hcm_eq] at he'
+      rcases List.mem_append.mp he' with hec | hem
+      · exact hcb e hec hx
+      · obtain ⟨j', hj', hl', hv'⟩ := BeamcProofs.CertCheck.FinishBarrier.mem_memWrites.mp hem
+        have hj0 : j' = 0 := hidx0 j' hj' (hv'.trans (UScalar.eq_of_val_eq hx))
+        subst hj0
+        rw [hwsb_loc] at hl'; cases hl'
 
 /-- `call_clobbers` writing `[]` followed by `xreg_results nr` writes only the first `nr` x registers. -/
 theorem xreg_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
