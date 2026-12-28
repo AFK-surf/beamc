@@ -2197,7 +2197,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             cases (Defines.unique QM.uniq here there).2
         refine ⟨.Bool, .reg qreg, .bool bv, hdt_bool d hd', hqreg, ?_, fun _ => by simp [hres_bool], fun h => absurd h hnotRawD⟩
         show LaneRepr _ .Bool ((R.T.st k'.1).m.regs qreg) (.bool bv)
-        rw [hword q hbar_one qreg hqreg, hret_bv]; cases bv <;> simp [LaneRepr]
+        have hw := hword q hbar_one qreg hqreg
+        dsimp only [Reads.ofState] at hw
+        rw [hw, hret_bv]; cases bv <;> simp [LaneRepr]
       obtain ⟨pi0, ci0, ar00, w00, t0, y0, psT0, ps0, lits0, arA, arB, stA, stB, curA, curB, step0, op0, imm0,
         args0, H0⟩ := bar_here S hg hp hx hl hk hI A ra
       obtain ⟨_, a0, ha0⟩ := barrier_at H0.iter
