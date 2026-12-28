@@ -369,7 +369,7 @@ theorem tailBar_apply (R : BeamcProofs.SsaSym.W.Reads) {c : Nat} {σs : State Wo
   have L := tailBar_left R hA ht hy hbar hop src
   obtain ⟨_, _, arS0, psS0, wS0, _, _, _, _, hs, -⟩ := src_walk_of_accepted hA
   obtain ⟨hpx, bu, sb, arZ, arS, psZ, psS, arm, w, w', rs, r, Es, hsb, ⟨sy, hbif, hne⟩, hst, -, hn, -, pos, -, -, -,
-    -, -, -, -, -, -, -, -, -, -, hpc, -⟩ := srcPart_left hA L hs src
+    -, -, -, -, -, -, -, -, -, -, -, hpc, -⟩ := srcPart_left hA L hs src
   refine ⟨bu.val, sb, hsb, hpc, ?_⟩
   rcases hbif with ⟨m, fn, a, e⟩ | h
   swap
