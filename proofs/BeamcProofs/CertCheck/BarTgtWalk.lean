@@ -379,7 +379,7 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
     finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
     have hval : terms'.slice.list.toList = terms.slice.list.toList := by
-      simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.val] using hteq
+      simpa [BeamcProofs.Ssa.deref_val, alloc.vec.Vec.val, Slice.val] using hteq
     cases terms; cases terms'
     rename_i s1 s2
     cases s1; cases s2
