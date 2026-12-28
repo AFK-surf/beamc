@@ -526,7 +526,8 @@ theorem obj_reads {ρ : Nat → BitVec 64} {ps : certcheck_mach.path_check.P}
       rw [BeamcProofs.RouteB.Checker.AllocAt.sat_add_val, hrk]
       have l8 : (8#i64).val = 8 := by rfl
       rw [l8]; omega
-    have hap := hctx_ap a w hca rk (by omega) (by omega) hsatk
+    have hap := hctx_ap a w hca rk (by change (0#i64).val < ps.room.val; have : (0#i64).val = 0 := rfl; omega)
+      (by change (0#i64).val ≤ rk.val; have : (0#i64).val = 0 := rfl; omega) hsatk
     have hrkbv : rk.bv = rel.bv + BitVec.ofNat 64 (8 * k) := by
       apply BitVec.eq_of_toNat_eq
       rcases BeamcProofs.RouteB.Checker.AllocMem.i64_toNat rk with ⟨_, _, hrkn⟩ | ⟨hn, _, _⟩
@@ -1309,7 +1310,7 @@ region, an accepted `alloc_word` word represents the node's value. -/
 theorem AllocWordSoundThm (C : Ctx f V Ew ρ ar' ps hv M) :
     BeamcProofs.RouteB.Checker.ExitWords.AllocWordSound V Ew ps ρ ar' hv := by
   intro ar a1 v w work work1 run ne fin x dx
-  obtain ⟨r, hl⟩ := aws2_all C 9 0#u32 (by simp) ar a1 v w work work1 run ne fin x dx
+  obtain ⟨r, hl⟩ := aws2_all C 65 0#u32 (by simp) ar a1 v w work work1 run ne fin x dx
   rw [hl]; exact r
 
 end BeamcProofs.RouteB.Checker.AllocWord
