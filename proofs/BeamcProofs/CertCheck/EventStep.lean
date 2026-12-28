@@ -565,7 +565,7 @@ theorem invBody_event_barrier (bgc : BarrierGcGrowsP) {X : CutCtx World} {entryC
       unfold barPin
       by_cases hp : Pend ps' x
       · rw [if_pos hp]
-        cases (npin x).or (fz x) with
+        cases (fz x).or (npin x) with
         | some v => exact ⟨v, rfl⟩
         | none =>
           have hr : ∃ r, RegHolds st2 r x := ⟨r, h⟩
