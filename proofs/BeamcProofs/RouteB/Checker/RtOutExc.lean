@@ -1104,6 +1104,12 @@ private theorem prim_key_ok_8 : ∃ k, encode.prim_key .HasMapFields = ok (8#u32
   unfold encode.prim_key encode.serialize_prim
   simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
+private theorem prim_key_ok_11 : ∃ k, encode.prim_key .MapGetElements = ok (11#u32, k) := by
+  have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
+  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 11#u32] (by scalar_tac), ?_⟩
+  unfold encode.prim_key encode.serialize_prim
+  simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
+
 private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 12#u32] (by scalar_tac), ?_⟩
@@ -1149,6 +1155,15 @@ private theorem prim_row_8 :
   rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
     mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
     Array.to_slice, Array.index_usize, Slice.len, lift]
+
+private theorem prim_row_11 :
+    mach_verify.linear.table.prim_row 11#u32 =
+      ok (some ⟨11#u32, .XRegsTail, false, mach_verify.linear.table.BAR_PRIM⟩) := by
+  have ha01 : (0#usize + 1#usize : Result Std.Usize) = ok 1#usize := usize_add_ok (by decide)
+  unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
+  repeat (rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
+    mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
+    Array.to_slice, Array.index_usize, Slice.len, lift, ha01])
 
 private theorem prim_row_12 :
     mach_verify.linear.table.prim_row 12#u32 =
@@ -2146,7 +2161,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hheld := BeamcProofs.CertCheck.RetWord.result_held H.hs H.hpc H.tgt H.iter H.event H.facts2 ba
           (fun stp h => by
             cases Option.some.inj (hstp_a2.symm.trans h)
-            exact onlyR.noMem) hbar hbar_one
+            exact onlyR.noMem) hbar (by rw [hbar_one]; simp)
         obtain ⟨qreg, hqreg⟩ := hheld
         have hword := BeamcProofs.CertCheck.CallRet.call_held R0 CutStepGlue.gcGrows H.path.2.2.1 H.tgt H.hpc H.hs
           (F.fwd ci H.hs) H.iter H.event H.facts2 ba
