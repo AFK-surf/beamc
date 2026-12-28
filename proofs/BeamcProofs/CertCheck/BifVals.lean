@@ -874,7 +874,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         (∀ ds pa fl, ins = .Prim ds .MapGetElements pa fl →
           SegFwd X.segs.val[ci.val] → ∀ tr, PathTrace X pi ci tr → ar2.overflow = false →
           ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-          bar.results.val.length = if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
+          bar.results.val.length = (if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
+          (fl.isSome = true → ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val)) ∧
         -- the paired source row at this barrier's index is `(b, k)`
         (∀ px ss b0 k0,
           X.cert.paths.val[pi.val]? = some px →
@@ -1106,7 +1107,19 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             have hds_l : s3.defs.val.length = ds.val.length := by
               have := congrArg List.length hd0
               simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
-            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen, hds_l]; simp),
+            have hlen_eq : bar.results.val.length = ds.val.length + 1 := by
+              rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen, hds_l]
+            refine ⟨by simpa using hlen_eq, fun _ => ?_⟩
+            obtain ⟨vals0, ar10, res0, terms0, hvals0, -, -, hb10⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+            have hb20 : ps'.bars.val[psT.bars.val.length]? =
+                some { step, op, imm, args, results := res0, epoch := st.epoch } := by rw [hb10]; simp
+            have ebar0 := Option.some.inj (hbT.symm.trans hb20)
+            have hres_eq : bar.results = res0 := by rw [ebar0]
+            rcases hvals0 with hv0 | ⟨e, he, hst, he2⟩
+            · have hres0_eq : res0 = res := by rw [← hres_eq, resEq sf tr ct no2 bar hbT]
+              rw [resEq sf tr ct no2 bar hbT] at hlen_eq
+              rw [hres0_eq] at hv0; omega
+            · exact ⟨e, he, hst, by rw [he2, ← hres_eq]⟩),
           (fun px ss b0 k0 hpx' hpair hsr => by
             have epx : px = X.cert.paths.val[pi.val] := Option.some.inj (hpx'.symm.trans (List.getElem?_eq_getElem hpx))
             subst epx
@@ -1271,11 +1284,23 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
             simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
           cases fl' with
           | none =>
-            rw [resEq sf tr ct no2 bar hbT, ← hres1, ← hlen, hds_l]; simp
+            refine ⟨by rw [resEq sf tr ct no2 bar hbT, ← hres1, ← hlen, hds_l]; simp, fun h => by cases h⟩
           | some e' =>
             subst heq
             have hlen1 := src_row_mapGet_some_len_bv hrow (by rw [hbu]; exact hsb) hins huses hsy hsym hkind hkey hpb
-            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]; simp,
+            have hlen_eq : bar.results.val.length = ds'.val.length + 1 := by
+              rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]
+            refine ⟨by simpa using hlen_eq, fun _ => ?_⟩
+            obtain ⟨vals0, ar10, res0, terms0, hvals0, -, -, hb10⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+            have hb20 : ps'.bars.val[psT.bars.val.length]? =
+                some { step, op, imm, args, results := res0, epoch := st.epoch } := by rw [hb10]; simp
+            have ebar0 := Option.some.inj (hbT.symm.trans hb20)
+            have hres_eq : bar.results = res0 := by rw [ebar0]
+            rcases hvals0 with hv0 | ⟨e, he, hst, he2⟩
+            · have hres0_eq : res0 = res := by rw [← hres_eq, resEq sf tr ct no2 bar hbT]
+              rw [resEq sf tr ct no2 bar hbT] at hlen_eq
+              rw [hres0_eq] at hv0; omega
+            · exact ⟨e, he, hst, by rw [he2, ← hres_eq]⟩,
         (fun px ss b0 k0 hpx' hpair hsr => by
           have epx : px = X.cert.paths.val[pi.val] := Option.some.inj (hpx'.symm.trans (List.getElem?_eq_getElem hpx))
           subst epx
@@ -1490,7 +1515,19 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
               have := congrArg List.length hd0
               simpa [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations] using this
             have hlen1 := src_row_mapGet_taken_len_bv hrow (by rw [h2.hbu]; exact h2.hsb) hins huses hsy hsym hkind hkey hpb
-            rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]; simp),
+            have hlen_eq : bar.results.val.length = ds0.val.length + 1 := by
+              rw [resEq sf tr ct no2 bar hbT, ← hres1, hlen1, hds_l]
+            refine ⟨by simpa using hlen_eq, fun _ => ?_⟩
+            obtain ⟨vals0, ar10, res0, terms0, hvals0, -, -, hb10⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
+            have hb20 : ps'.bars.val[psT.bars.val.length]? =
+                some { step, op, imm, args, results := res0, epoch := st.epoch } := by rw [hb10]; simp
+            have ebar0 := Option.some.inj (hbT.symm.trans hb20)
+            have hres_eq : bar.results = res0 := by rw [ebar0]
+            rcases hvals0 with hv0 | ⟨e, he, hst, he2⟩
+            · have hres0_eq : res0 = res := by rw [← hres_eq, resEq sf tr ct no2 bar hbT]
+              rw [resEq sf tr ct no2 bar hbT] at hlen_eq
+              rw [hres0_eq] at hv0; omega
+            · exact ⟨e, he, hst, by rw [he2, ← hres_eq]⟩),
           (fun px ss b0 k0 hpx' hpair hsr => by
             have epx : px = X.cert.paths.val[pi.val] := Option.some.inj (hpx'.symm.trans (List.getElem?_eq_getElem hpx))
             subst epx

@@ -341,7 +341,8 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         ResNamed ar psT ps' step) ∧
       (pop = .MapGetElements → ∀ tr, PathTrace (P.X g) pi ci tr → ar2.overflow = false →
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
-        bar.results.val.length = if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
+        bar.results.val.length = (if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
+        (fl.isSome = true → ∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val)) ∧
       (∀ px ss b0 k0,
         (P.X g).cert.paths.val[pi.val]? = some px →
         px.pairs.val[psT.bars.val.length]? = some (step, ss) →
