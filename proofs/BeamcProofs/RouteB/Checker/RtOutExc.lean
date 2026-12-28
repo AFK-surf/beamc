@@ -987,7 +987,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock
           split <;> simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
             FullSsa.execExt, FullSsa.execExtPrimitive, FullSsa.execPrim, hr]
-        exact absurd hbad (hsafe1 0 [] σ1 .zero)
+        exact absurd hbad (hsafe1 0 [] σ1 (.nil σ1))
     -- for code 12/13 (MapPutAssoc/MapPutExact), both sides share a clean proof
     have put_case : (codeM = 12#u32 ∧ popM = .MapPutAssoc ∧ dsM.val.length = 1) ∨
         (codeM = 13#u32 ∧ popM = .MapPutExact ∧ dsM.val.length = 1) →
@@ -1045,7 +1045,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rw [← hm] at d
           have hk_eq : nM = UScalar.cast .U32 kcnt := hkc.2
           rw [d, hk_eq]
-          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by have := hkc.1; scalar_tac)]
+          have := hkc.1
+          simp only [UScalar.val, UScalar.cast]
+          scalar_tac
         rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, hrest⟩
         · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primGetException] at h
         · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primReRaise] at h
@@ -1063,14 +1065,19 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             exact hrest.2.2.2
       obtain ⟨args, hargs, hout⟩ := hbranch
       have hvs_eq : vsM = args := by
+        have hallTy : BeamcProofs.SsaSym.AllTy (P.X g).f usM.val .Term := by
+          have wf : BeamcProofs.SsaSym.PrimTyped (P.X g).f popM dsM.val usM.val :=
+            (F.edge.wf.2 bM sbM QM.hb).1 _ (List.mem_of_getElem? QM.hk)
+          rcases hpop_eq with h | h <;> (rw [h] at wf; exact wf.1)
         have hnotRaw : ∀ (j : Nat) (u : BeamcCore.Opt.ssa.ValId), usM.val[j]? = some u →
             ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f u :=
           fun j u hu => QM.raw.row sbM (List.mem_of_getElem? QM.hb) _ (List.mem_of_getElem? QM.hk)
             (by rintro _ _ _ h; injection h with _ hp _; rcases hmap_op with rfl | rfl | rfl | rfl <;> cases hp)
-            u (by simp [BeamcProofs.SsaSym.symOperands, BeamcProofs.SsaSym.instrOperands, List.mem_of_getElem? hu])
+            u (by simp [BeamcProofs.SsaSym.Ext.symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands,
+              List.mem_of_getElem? hu])
         refine map_args_eq (h := heapView P.arch P.prog (movePc (R.T.st k.1) cl.pos.val))
           (X := P.X g) (σt := movePc (R.T.st k.1) cl.pos.val) (mabi := abiReal)
-          (QM.words vsM hmapOk.1 hreadsM) hnotRaw hreadsM ?_ eA
+          (QM.words vsM hallTy hreadsM) hnotRaw hreadsM ?_ (eA.trans x86)
         rw [hlenM]; exact hargs
       subst hvs_eq
       rcases hout with ⟨v, proc', tr', heval, hret1, hrep0⟩ | ⟨e, proc', tr', heval, hret0, hexc⟩
@@ -1090,7 +1097,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               FullSsa.exec (P.X g).runtime (P.X g).code σ1
                 (BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock (P.X g).f (P.X g).base
                   (.reference primOp) (usM.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand (P.X g).entry))
-                  (dsM.val.map (·.val)) none failM) := by
+                  (dsM.val.map (slot (P.X g).entry)) none failM) := by
             rw [hstepM, hwrites_eq]
             rcases hep_put with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
           refine ⟨rfl, ?_⟩
@@ -1158,7 +1165,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             rcases prim_step (F.table.inv ci H.hs) (F.table.noErr ci H.hs) H.call hcop ha2 with
               ⟨_, _, _, _, _, _, BP2⟩ | h
             · exfalso
-              obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, Q', -, -, -⟩ := prim_pair R0 S hg H hcop al8 ha2 BP2
+              obtain ⟨_, _, _, _, _, _, _, _, -, -, -, Q', -, -, -, -⟩ := prim_pair R0 S hg H hcop al8 ha2 BP2
               obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
                 (Nat.le_of_lt (List.getElem?_eq_some_iff.mp Q'.hk).1) (QM.pc.symm.trans Q'.pc)
               have e := Option.some.inj (QM.hk.symm.trans Q'.hk)
@@ -1190,7 +1197,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           have hpin : pin.ctx = (R.T.st k'.1).m.regs (P.X g).arch.ctxReg := by
             obtain ⟨_, _, _, -, -, ⟨h, -⟩, -⟩ := id H.body
             rw [eA, hctx]; exact h.trans cb.ctxAddr.symm
-          obtain ⟨_, hii2, -, -⟩ := BeamcProofs.CertCheck.SameArgs.iter_args H.iter ha2 B2.kind
+          obtain ⟨_, hii2, -, -⟩ := BeamcProofs.RouteB.Checker.GuardPreRun.iter_args H.iter ha2 B2.kind
           have notMap := map_notMap_of_ne B2 hii2 hne11
           have T := barTgt_at R0 CutStepGlue.gcGrows S r x86 hg G BF hmf frame epo pwo H (.inr ⟨_, hcop⟩) named ha2 BA
             (Nat.le_of_lt hlt) hin' trav' coll cb (by rw [seenB]) rfl rfl onlyR
@@ -1227,7 +1234,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rcases prim_step (F.table.inv ci0 H0.hs) (F.table.noErr ci0 H0.hs) H0.call hcop ha0 with
             ⟨_, _, _, _, _, _, BP0⟩ | h
           · exfalso
-            obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, Q', -, -, -⟩ := prim_pair R0 S hg H0 hcop al8 ha0 BP0
+            obtain ⟨_, _, _, _, _, _, _, _, -, -, -, Q', -, -, -, -⟩ := prim_pair R0 S hg H0 hcop al8 ha0 BP0
             obtain ⟨rfl, rfl⟩ := pos_uniq QM.hb Q'.hb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp QM.hk).1)
               (Nat.le_of_lt (List.getElem?_eq_some_iff.mp Q'.hk).1) (QM.pc.symm.trans Q'.pc)
             have e := Option.some.inj (QM.hk.symm.trans Q'.hk)
@@ -1274,20 +1281,23 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primHasMapFields] at h
           · rw [isCode] at h; rcases hc1213 with rfl | rfl <;> simp [MachEv.primMapGetElements] at h
           · rcases hc1213 with rfl | rfl
-            · obtain ⟨a2, ha2, hres⟩ := hr.2.2.2; exact ⟨a2, ha2, hres.imp (fun ⟨v, p', t', he, h1, _⟩ => ⟨v, p', t', he, h1⟩) id⟩
+            · obtain ⟨a2, ha2, hres⟩ := hr.2.2.2; rw [harg2] at ha2
+              exact ⟨a2, ha2, hres.imp (fun ⟨v, p', t', he, h1, _⟩ => ⟨v, p', t', he, h1⟩) id⟩
             · rw [isCode] at h; simp [MachEv.primMapPutAssoc] at h
           · rcases hc1213 with rfl | rfl
             · rw [isCode] at h; simp [MachEv.primMapPutExact] at h
-            · obtain ⟨a2, ha2, hres⟩ := hr.2.2.2; exact ⟨a2, ha2, hres.imp (fun ⟨v, p', t', he, h1, _⟩ => ⟨v, p', t', he, h1⟩) id⟩
+            · obtain ⟨a2, ha2, hres⟩ := hr.2.2.2; rw [harg2] at ha2
+              exact ⟨a2, ha2, hres.imp (fun ⟨v, p', t', he, h1, _⟩ => ⟨v, p', t', he, h1⟩) id⟩
         obtain ⟨args2, hargs2, hout2⟩ := hbranch2
-        obtain rfl : args2 = vsM := xArgsRepr_eq hargs2 hargs
+        obtain rfl : args2 = args := xArgsRepr_eq hargs2 hargs
         rcases hout2 with ⟨_, _, _, he2, -⟩ | ⟨e2, _, tr2', he2, hret0', hexc2⟩
         · rw [heval] at he2; cases he2
         · rw [heval] at he2
           cases he2
           refine ⟨hret0', e, tr', by simp [htr2], ?_, hexc2⟩
-          have heval_s : primOp.eval (P.X g).runtime σ1.currentModule σ1.process vsM = .failed e σ1.process tr' :=
-            evalMapPrim_failed hprim_map heval
+          have eR : (P.X g).runtime = P.runtime := (S.shared g hg).2.2.2.1
+          have heval_s : primOp.eval (P.X g).runtime σ1.currentModule σ1.process args = .failed e σ1.process tr' :=
+            evalMapPrim_failed hprim_map (eR.symm ▸ heval)
           -- step exits with `e`
           exact .single (by rw [hstepM, hwrites_eq]; rcases hep_put with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
             simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
@@ -1328,7 +1338,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
           rw [← hm] at d
           have hk_eq : nM = UScalar.cast .U32 kcnt := hkc.2
           rw [d, hk_eq]
-          rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by have := hkc.1; scalar_tac)]
+          have := hkc.1
+          simp only [UScalar.val, UScalar.cast]
+          scalar_tac
         rcases hprim_arms with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, hrest⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
         · rw [isCode] at h; simp [MachEv.primGetException] at h
         · rw [isCode] at h; simp [MachEv.primReRaise] at h
@@ -1338,14 +1350,19 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         · rw [isCode] at h; simp [MachEv.primMapPutExact] at h
       obtain ⟨args, hargs, hout⟩ := hbranch
       have hvs_eq : vsM = args := by
+        have hallTy : BeamcProofs.SsaSym.AllTy (P.X g).f usM.val .Term := by
+          have wf : BeamcProofs.SsaSym.PrimTyped (P.X g).f popM dsM.val usM.val :=
+            (F.edge.wf.2 bM sbM QM.hb).1 _ (List.mem_of_getElem? QM.hk)
+          rw [hpop_eq] at wf; exact wf.1
         have hnotRaw : ∀ (j : Nat) (u : BeamcCore.Opt.ssa.ValId), usM.val[j]? = some u →
             ¬ BeamcProofs.SsaSym.Ext.RawId (P.X g).f u :=
           fun j u hu => QM.raw.row sbM (List.mem_of_getElem? QM.hb) _ (List.mem_of_getElem? QM.hk)
             (by rintro _ _ _ h; injection h with _ hp _; rcases hmap_op with rfl | rfl | rfl | rfl <;> cases hp)
-            u (by simp [BeamcProofs.SsaSym.symOperands, BeamcProofs.SsaSym.instrOperands, List.mem_of_getElem? hu])
+            u (by simp [BeamcProofs.SsaSym.Ext.symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands,
+              List.mem_of_getElem? hu])
         refine map_args_eq (h := heapView P.arch P.prog (movePc (R.T.st k.1) cl.pos.val))
           (X := P.X g) (σt := movePc (R.T.st k.1) cl.pos.val) (mabi := abiReal)
-          (QM.words vsM hmapOk.1 hreadsM) hnotRaw hreadsM ?_ eA
+          (QM.words vsM hallTy hreadsM) hnotRaw hreadsM ?_ (eA.trans x86)
         rw [hlenM]; exact hargs
       subst hvs_eq
       obtain ⟨bv, hret_bv, hstep_bv⟩ : ∃ bv : Bool,
