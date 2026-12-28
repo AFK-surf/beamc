@@ -119,7 +119,7 @@ theorem excVn_eq {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Option 
       npin x ≠ some BeamcProofs.Sim.MachEv.theNonValue) : excVn psT ps' npin vn = vn := by
   funext x
   unfold excVn
-  rw [if_neg fun c => h x c.1 c.2.1 c.2.2.1 c.2.2.2]
+  rw [if_neg fun c => h x c.1 c.2.1 c.2.2.1 c.2.2.2.1]
 
 /-- The raw word's lane is its value's. -/
 theorem vnLane_excVn {psT ps' : certcheck_mach.path_check.P} {npin : Nat → Option (BitVec 64)}
