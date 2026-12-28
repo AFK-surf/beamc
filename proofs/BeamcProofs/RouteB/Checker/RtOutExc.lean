@@ -1045,7 +1045,9 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       hs0 uniq_b h2 0 hw0b (UScalar.cast .U32 cret) hwsb_loc hne_flag
     rw [hwsb_val] at held
     obtain ⟨⟨ra, rb⟩, hm, hra, hrb⟩ := held
-    exact ⟨⟨ra, rb⟩, hm, hra.trans (Nat.mod_eq_of_lt (lt_trans cret.hBounds (by decide : 2 ^ 8 < 4294967296))), hrb⟩
+    exact ⟨⟨ra, rb⟩, hm, hra.trans (by
+      rw [UScalar.cast_val_eq]
+      exact Nat.mod_eq_of_lt (lt_trans cret.hBounds (by show 2 ^ 8 < 2 ^ 32; decide))), hrb⟩
 
 /-- `call_clobbers` writing `[]` followed by `xreg_results nr` writes only the first `nr` x registers. -/
 theorem xreg_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
