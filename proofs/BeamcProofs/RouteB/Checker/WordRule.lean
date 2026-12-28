@@ -75,12 +75,6 @@ before any other rule. -/
 theorem W_LIT_SAME_eq : certcheck_word.W_LIT_SAME = 29#u16 := by
   unfold certcheck_word.W_LIT_SAME; rfl
 
-/-- The value-layer meaning of `WEnv.valNode` (P1 12-14 19:00 / 19:37): a value node's `valNode` is
-what the value layer (`denote` / `denoteFails` on `absArena`, environment `V`) gives it, in the lane
-of its shape (`valLane`); the arena is typed (`TypedOps`, P2's operand lanes per code) and the value
-layer respects the static lanes (`denoteTyped`, from P2's `denoteTyped_of_envTyped` under `EnvTyped`). V2 discharges `sem` where it instantiates `WEnv`; P2
-discharges `typed` and `denoteTyped` with rule 8 (`instr_sym` builds every `Op` / `Fails` node of a
-validated function). -/
 /-- A dummy raw-word entry installed by `ExcVn.excVn` on an unvalued result of a branch-only
 `MapGetElements` miss (either a `.Val u` whose SSA value in `V` is not `.I64`, or a `.Fresh` node):
 it lets `PathVal.value` hold for an arbitrary garbage word without claiming a `denote` equality. -/
@@ -90,6 +84,12 @@ def DeadRaw (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (V : BeamcProofs.SsaSym.Env) 
     ((∃ u, ar.nodes.val[i]? = some (.Val u) ∧ ∀ x, V.val u.val = some x → BeamcProofs.SsaSym.valLane x ≠ .I64) ∨
       ∃ k, ar.nodes.val[i]? = some (.Fresh k))
 
+/-- The value-layer meaning of `WEnv.valNode` (P1 12-14 19:00 / 19:37): a value node's `valNode` is
+what the value layer (`denote` / `denoteFails` on `absArena`, environment `V`) gives it, in the lane
+of its shape (`valLane`); the arena is typed (`TypedOps`, P2's operand lanes per code) and the value
+layer respects the static lanes (`denoteTyped`, from P2's `denoteTyped_of_envTyped` under `EnvTyped`). V2 discharges `sem` where it instantiates `WEnv`; P2
+discharges `typed` and `denoteTyped` with rule 8 (`instr_sym` builds every `Op` / `Fails` node of a
+validated function). -/
 structure ValSem (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (E : WEnv) : Prop where
   sem : ∀ i t v, E.valNode i = some (t, v) → t = BeamcProofs.SsaSym.valLane v ∧
@@ -573,7 +573,8 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
   have hget' : ar'.nodes.val[cond.val]? = some (.Op op a b) := prefix_get (p01.trans (h12.trans p2')) hget
   obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
   obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
-  have hden := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
+  have hden := (hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)).resolve_right
+    fun ⟨_, _, h⟩ => by rcases h with ⟨_, e, _⟩ | ⟨_, e⟩ <;> (rw [hget'] at e; cases e)
   obtain ⟨va, hva, hcase⟩ := denote_op_some (absArena_op hget' h14) hden
   have WX := hwx f V E ρ ar' now al ep hov hp hep vs hlits hawf hsP
   rcases hcase with ⟨hbn, he⟩ | ⟨hbn, vb, hvb, he⟩
@@ -912,7 +913,8 @@ theorem rule_sound_W_LIT_SAME {Side : SideT} : RuleSound Side certcheck_word.W_L
     rw [hget] at e
     cases e
     simp [BeamcProofs.SsaSym.Ext.absNode] at hw
-  have hd := (vs.sem _ _ _ hv).2.2 notFails
+  have hd := ((vs.sem _ _ _ hv).2.2 notFails).resolve_right fun ⟨_, _, h⟩ => by
+    rcases h with ⟨_, e, _⟩ | ⟨_, e⟩ <;> (rw [hget] at e; cases e; simp [BeamcProofs.SsaSym.Ext.absNode] at hw)
   unfold BeamcProofs.SsaSym.denote at hd
   simp [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, hget, hw] at hd
 
