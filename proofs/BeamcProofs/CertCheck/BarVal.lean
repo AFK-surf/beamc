@@ -247,7 +247,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
   obtain ⟨hE, es, hlv⟩ := side E hP
   obtain ⟨kids, -⟩ := finPre_of_facts fa _ (List.prefix_refl _)
   obtain ⟨kids', wf'⟩ := finPre_of_facts fF.1 _ (List.prefix_refl _)
-  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', -⟩ :=
+  obtain ⟨E', ρ', pv', hep', vs, es', al', one, old, view', memAt', csr', spE, ctxE, -⟩ :=
     coh_extend_val (q := psT) (ep := st.epoch) (lits := psT.lits) pre kids kids' wf' fF.2.2.1 envT hc.pv hE
       (fun j t v hj hv => link j t v hj (by rw [evn] at hv; exact hv))
       (fun w v hr => termL w v (BeamcProofs.CertCheck.FinishBarrierWalk.laneRepr_mono vw hr)) lt
@@ -262,7 +262,7 @@ theorem bar_val {X : CutCtx World} {Es : Env} {RT : Reads} {hv : BeamcProofs.Sim
     obtain ⟨M, hM, -⟩ := hc.hm.mem
     obtain ⟨Ew, hEw, vw', -⟩ := BeamcProofs.CertCheck.MovedWords.epochAt_of hc srt bm rb fF pv' hep' vs
       ⟨es', by rw [view', memAt', hep', ← hE]; exact es.span⟩ al'
-      (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old (by rw [view']; exact vw) memAt' hM src top rc.of
+      (fun p hp => ⟨(one p hp).1, (one p hp).2.2.2⟩) old ctxE (by rw [view']; exact vw) memAt' hM src top rc.of
     exact BeamcProofs.CertCheck.MovedWords.movedIsSound_of (mvi M (by rw [← ema]; exact hM)) fF.1.2.2.1 bd
       fF.1.2.2.2.1 hEw (by rw [vw']; exact BeamcProofs.Sim.HeapView.Le.refl _)
       (fun x w h => by obtain ⟨h1, h2⟩ := pn x w h; rw [old x h1]; exact h2) rc.moved

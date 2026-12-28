@@ -40,12 +40,17 @@ theorem seedOK_nil {V : Env} {Ew : WEnv} {ρ : Nat → BitVec 64} {a : Arena} : 
 
 /-- The epoch's allocations, if it has any: its writes `mem` over its memory `M`, from `heap0` up to `heap`, are what
 the machine's view `hv` reads there. -/
-def RegionOK (ρ : Nat → BitVec 64) (hv : HeapView) (M : BeamcProofs.Sim.Memory) (mem : List (U32 × U8 × U32))
-    (heap heap0 : U32) (room : I64) : Prop :=
+def RegionOK (a : Arena) (ρ : Nat → BitVec 64) (hv : HeapView) (M : BeamcProofs.Sim.Memory)
+    (mem : List (U32 × U8 × U32)) (heap heap0 : U32) (room : I64) : Prop :=
   heap ≠ ssa_sym.sym.NONE → heap0 ≠ ssa_sym.sym.NONE → 0 < room.val →
     (∀ x ∈ mem, x.2.1 = 8#u8) ∧ room.val < 2 ^ 63 - 1 ∧ (ρ heap0.val).toNat ≤ (ρ heap.val).toNat ∧
-      (ρ heap0.val).toNat % 8 = 0 ∧ ∀ x, (ρ heap0.val).toNat ≤ x → x + 8 ≤ (ρ heap.val).toNat →
-        hv.stable x = BeamcProofs.Sim.Memory.words (applyWrites ρ M mem) x
+      (ρ heap0.val).toNat % 8 = 0 ∧
+      (∀ x, (ρ heap0.val).toNat ≤ x → x + 8 ≤ (ρ heap.val).toNat →
+        hv.stable x = BeamcProofs.Sim.Memory.words (applyWrites ρ M mem) x) ∧
+      (∀ x w, certcheck_mach.path_check.alloc_apart_ctx a x w = ok true →
+        ∀ (rel : I64), room > 0#i64 → rel >= 0#i64 →
+          core.num.I64.saturating_add rel 8#i64 <= room →
+          BeamcProofs.CertCheck.MemReadSem.ByteApart (ρ x.val) w.val (ρ heap0.val + rel.bv) 8)
 
 /-- **What the search uses of epoch `e`** of the record `ps`, at the final arena `a`: a valuation `(Ew, ρ)` of it, the
 view `hv` where the epoch ended and the memory `M` it began with. -/
@@ -67,8 +72,8 @@ structure EpochAt (f : BeamcCore.Opt.ssa.SsaFunction) (V : Env) (a : Arena) (ps 
       (alloc.vec.Vec.deref alv) u y work = ok (w, arW, work1) → w ≠ ssa_sym.sym.NONE →
     arW.nodes.val <+: a.nodes.val → arW.overflow = false →
     ∀ x, denote (absArena a) V u.val = some x → LaneRepr hv (valLane x) (ρ w.val) x
-  now : e = ps.epoch → RegionOK ρ hv M ps.mem.val ps.heap ps.heap0 ps.room
-  past : e ≠ ps.epoch → ∀ p ∈ ps.past.val, p.epoch = e → RegionOK ρ hv M p.mem.val p.heap p.heap0 p.room
+  now : e = ps.epoch → RegionOK a ρ hv M ps.mem.val ps.heap ps.heap0 ps.room
+  past : e ≠ ps.epoch → ∀ p ∈ ps.past.val, p.epoch = e → RegionOK a ρ hv M p.mem.val p.heap p.heap0 p.room
 
 /-! ## The machine's view where it reads the epoch's memory -/
 

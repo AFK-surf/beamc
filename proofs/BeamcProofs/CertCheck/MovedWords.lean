@@ -130,7 +130,7 @@ theorem alloc_word_room {ar a1 : Arena} {q : P} {v d w : U32} {work work1 : U64}
   have none_of : ∀ {b : Arena} {c : U64}, ok (ssa_sym.sym.NONE, b, c) = ok (w, a1, work1) → False :=
     fun h => ne (congrArg Prod.fst (Result.ok_injective h)).symm
   unfold certcheck_mach.path_check.alloc_word at run
-  by_cases h1 : d > 8#u32
+  by_cases h1 : d > 64#u32
   · rw [if_pos h1] at run; exact (none_of run).elim
   rw [if_neg h1] at run
   by_cases h2 : q.heap = ssa_sym.sym.NONE
@@ -178,16 +178,16 @@ theorem alloc_sound (G : Epochs f V a ps ep Ev rv hv Mv) {e : U32} (le : e.val �
     LaneRepr (hv e.val) (valLane x) (rv e.val w.val) x := by
   obtain ⟨n1, n2, pos⟩ := alloc_word_room run ne
   have E := G.all e le
-  have reg : RegionOK (rv e.val) (hv e.val) (Mv e.val) q.mem.val q.heap q.heap0 q.room := by
+  have reg : RegionOK a (rv e.val) (hv e.val) (Mv e.val) q.mem.val q.heap q.heap0 q.room := by
     obtain ⟨l, alv, -, -, -, -, -, -, ⟨he, h1, h2, h3, h4⟩ | ⟨he, h | ⟨p, hp, pe, h1, h2, h3, h4⟩⟩⟩ :=
       epoch_view_spec hq
     · rw [h1, h2, h3, h4]; exact E.now he
     · exact absurd h n2
     · rw [h1, h2, h3, h4]; exact E.past he p hp pe
-  obtain ⟨m8, r63, hle, hal, hst⟩ := reg n1 n2 pos
+  obtain ⟨m8, r63, hle, hal, hst, hctx_ap⟩ := reg n1 n2 pos
   have C : Ctx f V (Ev e.val) (rv e.val) a q (hv e.val) (Mv e.val) :=
     { nov := G.nov, bd := G.bd, pv := E.pv, small := G.small, vsem := E.vsem, wfrom := from_sound G le sd hq
-      vle := E.vle, mem8 := m8, hroom := r63, hle := hle, halign := hal, hreg := hst }
+      vle := E.vle, mem8 := m8, hroom := r63, hle := hle, halign := hal, hreg := hst, ctx_apart := hctx_ap }
   exact AllocWordSoundThm C ar a1 v w work work1 run ne fr x hx
 
 /-! ## One look -/
