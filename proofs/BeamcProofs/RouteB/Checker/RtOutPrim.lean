@@ -411,38 +411,37 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
   · have h := finW vs (fun _ h => by rw [hkus] at h; exact h) (by rw [hkus]; exact ty) (by rw [hkus]; exact reads)
     rw [hkus] at h
     exact h
-  · intro hc81213
-    have notMapMG : ∀ ds' pa' tf',
-        BeamcCore.Opt.ssa.SsaInstr.Prim ds pop us fl ≠ .Prim ds' .MapGetElements pa' (some tf') := by
-      rintro ds' pa' tf' h
-      cases h
-      rcases hc81213 with rfl | rfl | rfl | ⟨rfl, hflN⟩
-      · have ep := cc.1 rfl; cases ep
-      · have ep := cc.2.2.1 rfl; cases ep
-      · have ep := cc.2.2.2.1 rfl; cases ep
-      · cases hflN
-    have hmapOk := r.mapOk ds pop us fl rfl (by rcases hmap with ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ <;> simp [hp])
-    have dty : ∀ d ∈ ds.val,
-        (P.X g).f.val_types.val[d.val]? = some (if code' = 8#u32 then .Bool else .Term) := by
-      intro d hd
-      have ty : BeamcProofs.SsaSym.PrimTyped (P.X g).f pop ds.val us.val :=
-        (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)
-      rcases hc81213 with rfl | rfl | rfl | ⟨rfl, -⟩
-      · rw [if_pos rfl]; exact hmapOk.2.2 (cc.1 rfl) d hd
-      · have ep := cc.2.2.1 rfl
-        rw [ep] at ty
-        rw [if_neg (by decide : (12#u32) ≠ 8#u32)]; exact ty.2.2 d hd
-      · have ep := cc.2.2.2.1 rfl
-        rw [ep] at ty
-        rw [if_neg (by decide : (13#u32) ≠ 8#u32)]; exact ty.2.2 d hd
-      · have ep := cc.2.1 rfl
-        rw [ep] at ty
-        rw [if_neg (by decide : (11#u32) ≠ 8#u32)]; exact ty.2.2 d hd
-    exact ⟨fun tr ct no => ⟨resTy notMapMG (T := if code' = 8#u32 then .Bool else .Term) dty (F.fwd ci hs) tr ct no,
-      nmd notMapMG (F.fwd ci hs) tr ct no⟩,
-      fun hpop tr ct no bar hbT => by
-        subst hpop
-        exact resLen ds us fl rfl (F.fwd ci hs) tr ct no bar hbT⟩
+  · refine ⟨fun hc81213 => ?_, fun hpop tr ct no bar hbT => ?_⟩
+    · have notMapMG : ∀ ds' pa' tf',
+          BeamcCore.Opt.ssa.SsaInstr.Prim ds pop us fl ≠ .Prim ds' .MapGetElements pa' (some tf') := by
+        rintro ds' pa' tf' h
+        cases h
+        rcases hc81213 with rfl | rfl | rfl | ⟨rfl, hflN⟩
+        · have ep := cc.1 rfl; cases ep
+        · have ep := cc.2.2.1 rfl; cases ep
+        · have ep := cc.2.2.2.1 rfl; cases ep
+        · cases hflN
+      have hmapOk := r.mapOk ds pop us fl rfl (by rcases hmap with ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ | ⟨_, hp, _⟩ <;> simp [hp])
+      have dty : ∀ d ∈ ds.val,
+          (P.X g).f.val_types.val[d.val]? = some (if code' = 8#u32 then .Bool else .Term) := by
+        intro d hd
+        have ty : BeamcProofs.SsaSym.PrimTyped (P.X g).f pop ds.val us.val :=
+          (F.edge.wf.2 b sb r.hb).1 _ (List.mem_of_getElem? r.hk)
+        rcases hc81213 with rfl | rfl | rfl | ⟨rfl, -⟩
+        · rw [if_pos rfl]; exact hmapOk.2.2 (cc.1 rfl) d hd
+        · have ep := cc.2.2.1 rfl
+          rw [ep] at ty
+          rw [if_neg (by decide : (12#u32) ≠ 8#u32)]; exact ty.2.2 d hd
+        · have ep := cc.2.2.2.1 rfl
+          rw [ep] at ty
+          rw [if_neg (by decide : (13#u32) ≠ 8#u32)]; exact ty.2.2 d hd
+        · have ep := cc.2.1 rfl
+          rw [ep] at ty
+          rw [if_neg (by decide : (11#u32) ≠ 8#u32)]; exact ty.2.2 d hd
+      exact fun tr ct no => ⟨resTy notMapMG (T := if code' = 8#u32 then .Bool else .Term) dty (F.fwd ci hs) tr ct no,
+        nmd notMapMG (F.fwd ci hs) tr ct no⟩
+    · subst hpop
+      exact resLen ds us fl rfl (F.fwd ci hs) tr ct no bar hbT
 
 /-- **Both sides at an exception primitive's call** (SAME-REQUEST): the barrier's step, and the source at its row of
 the same primitive, with as many operands. -/
