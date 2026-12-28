@@ -163,6 +163,7 @@ theorem exitTyped_of {f : BeamcCore.Opt.ssa.SsaFunction} {px : BeamcCore.Opt.cer
 its block's terminator, the lowered `t`. `arT` is the arena that terminator was read in, `arE` the walk's last. -/
 structure SrcAtEnd (X : CutCtx World) (vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal))
     (px : BeamcCore.Opt.certfmt.PathExt) (arE : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (psE : certcheck_mach.path_check.P)
     (fo : certcheck_mach.path_check.SrcOut) (Es : Env) (arT : BeamcCore.Opt.ssa_sym.sym.Arena) (σs σ1 : State World)
     (tr : BeamcProofs.Spec.Trace) (bu : Std.Usize) (sb : BeamcCore.Opt.ssa.SsaBlock) (t : FullSsa.Term) : Prop where
   envT : EnvTyped X.f Es
@@ -222,7 +223,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
     (hpx : pi.val < X.cert.paths.val.length)
     (hwalk : certcheck_mach.path_check.src_walk arS0 X.f X.cert ci X.cert.paths.val[pi.val]
         X.cert.cut.paths.val[pi.val] psS0 wS0 = ok (fo, arE, psE, wE)) :
-    ∃ Es arT σ1 tr bu sb t, SrcAtEnd X vn X.cert.paths.val[pi.val] arE fo Es arT σs σ1 tr bu sb t := by
+    ∃ Es arT σ1 tr bu sb t, SrcAtEnd X vn X.cert.paths.val[pi.val] arE psE fo Es arT σs σ1 tr bu sb t := by
   rcases src arS0 psS0 wS0 hs with ⟨b, k, arS, psS, Es, sy, hnp, hmod, hpcσ, env, envT, hlit, hnames,
     ⟨link, vin⟩, hnd, -, eps, reach, safe⟩ | hleft
   swap
@@ -230,7 +231,7 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   have S := stat Es envT hlit hnames
   obtain ⟨side, aliveLt⟩ := cutEnv_side lk lf (entryCsr := entryCsr) (pin := pin) (ma := ma pi ar0 w0)
     (Vw := ViewFacts X.f Zn npin y.1 y.2.1) rfl al (List.prefix_refl _) hlit hnames
-  obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, arT, ps', w', hterm, frT⟩, finE, st1, er1, at1, pk1⟩ :=
+  obtain ⟨b', sb, bu, z, σ1, tr, hbu, hsb, ⟨hk, nbif, arm, arT, ps', w', hterm, frT, hpsE'⟩, finE, st1, er1, at1, pk1, hreadSub⟩ :=
     end_ready R gcG hA ht nb nedge hs hpc hpx hwalk hsg hi coh fa termL side aliveLt sy hnp hmod hpcσ env S link eps
       reach safe (typed_of_accepted hA _ _ _ hs _ _ _ _ sy)
   subst hbu
@@ -257,13 +258,24 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
   have frS := src_sync_fr sy hwalk nb
   obtain ⟨linkE, vinE⟩ := ValLinkV.grow
     (BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))) vin link
+  have hps_eq : psE = z.2.1 := by
+    rw [← hpsE']
+    cases fo with
+    | Bad e => exact absurd rfl (nb e)
+    | Edge t a => exact absurd rfl (nedge t a)
+    | Raise c r =>
+      obtain ⟨_, _, _, -, -, -, -, -, -, h⟩ := BeamcProofs.SsaSym.Ext.src_term_raise hterm hsb
+      exact h
+    | Exit ts =>
+      obtain ⟨_, _, -, -, -, -, -, h, -⟩ := BeamcProofs.SsaSym.Ext.src_term_exit hterm hsb nbif
+      exact h
   have hndE : ∀ i u t v, arE.nodes.val[i]? = some (.Val u) → vn i = some (t, v) →
       BeamcProofs.RouteB.Cut.Word.DeadRaw arE Es i t v →
       (BeamcProofs.SsaSym.Ext.envOf psE)[u.val]? ≠ some i ∧ psE.readable.val[u.val]? ≠ some true := by
     intro i u t v hu hv hd
     have hi : i < arS.nodes.val.length := vin i _ hv
+    have pre := BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))
     have hd0 : BeamcProofs.RouteB.Cut.Word.DeadRaw arS Es i t v := by
-      have pre := BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))
       obtain ⟨ht', hw', ⟨u', hu', hnl⟩ | ⟨k', hk', hfn⟩⟩ := hd
       · have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
         rw [hpx'] at hu'
@@ -271,11 +283,34 @@ theorem src_end (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci 
       · have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
         rw [hpx'] at hk'
         exact ⟨ht', hw', .inr ⟨k', Option.some.inj hk' ▸ List.getElem?_eq_getElem hi, hfn⟩⟩
-    exact (hnd i t v hd0 hv).2 u (by
-      have pre := BeamcProofs.SsaSym.Ext.ext_prefix (frS.2 finE.1 (by have := finE.2.1; omega))
+    have h0 := (hnd i t v hd0 hv).2 u (by
       have hpx' := BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (List.getElem?_eq_getElem hi)
       rw [hpx'] at hu
       exact Option.some.inj hu ▸ List.getElem?_eq_getElem hi)
+    rw [hps_eq]
+    refine ⟨fun he => ?_, fun hr => h0.2 (hreadSub u.val hr)⟩
+    have hne : i ≠ BeamcProofs.SsaSym.NONE := by
+      have : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
+      have hle := pre.length_le
+      have hfin := finE.2.1
+      omega
+    have hiz : i < z.1.nodes.val.length := by
+      have h := (env1.1 u i he hne).1
+      simpa [absArena] using h
+    have preTE := BeamcProofs.SsaSym.Ext.ext_prefix (frT.2 finE.1 (by have := finE.2.1; omega))
+    have preZT := BeamcProofs.SsaSym.Ext.ext_prefix ((termFr _ _ _ _ _ _ _ _ _ _ _ hterm).2 finT.1 (by have := finT.2.1; omega))
+    have preZE := preZT.trans preTE
+    have hreg := (env1.1 u i he hne).2
+    obtain ⟨x, hx⟩ := env1.2.2.2.2 u i he hne
+    obtain ⟨y, hy⟩ := BeamcProofs.SsaSym.Ext.RegIs.some hreg hx
+    exact deadRaw_not_denote (by
+      obtain ⟨ht', hw', ⟨u', hu', hnl⟩ | ⟨k', hk', hfn⟩⟩ := hd
+      · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? preZE (List.getElem?_eq_getElem hiz)
+        rw [this] at hu'
+        exact ⟨ht', hw', .inl ⟨u', Option.some.inj hu' ▸ List.getElem?_eq_getElem hiz, hnl⟩⟩
+      · have := BeamcProofs.CertCheck.AddSound.prefix_getElem? preZE (List.getElem?_eq_getElem hiz)
+        rw [this] at hk'
+        exact ⟨ht', hw', .inr ⟨k', Option.some.inj hk' ▸ List.getElem?_eq_getElem hiz, hfn⟩⟩) hy
   exact ⟨Es, arT, σ1, tr, bu, sb, t,
     { envT := envT, lit := hlit, names := hnames, link := linkE, vin := vinE, noDead := hndE, run := st1, er := er1, pk := pk1,
       fr := frT, fin := finE, block := hsb, nbif := nbif, md := at1.md, low := low,
@@ -343,10 +378,11 @@ theorem src_exit (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {pi ci
 /-- **The source at the raise of an accepted path.** Its terminator throws the class the code `cl` names, with the value
 the walk's reason node denotes and no stacktrace. -/
 theorem src_raise {X : CutCtx World} {vn : Nat → Option (BeamcCore.Opt.ssa.ValType × FullVal)}
-    {px : BeamcCore.Opt.certfmt.PathExt} {arE arT : BeamcCore.Opt.ssa_sym.sym.Arena} {cl : Std.U64} {r : Std.U32}
+    {px : BeamcCore.Opt.certfmt.PathExt} {arE arT : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {psE : certcheck_mach.path_check.P} {cl : Std.U64} {r : Std.U32}
     {Es : Env} {σs σ1 : State World} {tr : BeamcProofs.Spec.Trace} {bu : Std.Usize}
     {sb : BeamcCore.Opt.ssa.SsaBlock} {t : FullSsa.Term}
-    (A : SrcAtEnd X vn px arE (.Raise cl r) Es arT σs σ1 tr bu sb t) {sigs : BeamcProofs.SsaSym.Sigs}
+    (A : SrcAtEnd X vn px arE psE (.Raise cl r) Es arT σs σ1 tr bu sb t) {sigs : BeamcProofs.SsaSym.Sigs}
     (wf : BeamcProofs.SsaSym.WfTyped sigs X.f) :
     ∃ (cls : ExcClass) (o : FullSsa.Operand) (x : FullVal),
       BeamcProofs.Opt.Extracted.CoreToFullSsa.exceptionClass cl = some cls ∧
