@@ -2491,8 +2491,8 @@ theorem resolveEnd_noKid (R : Reads) {x : Nat} {kf : U32}
       obtain ⟨nk2, nst2, -⟩ := r2 ho2
       exact ⟨nk2, nst2⟩
     split at h
-    · simp only [ok.injEq, Prod.mk.injEq] at h
-      obtain ⟨-, rfl, rfl⟩ := h; exact res
+    · change ok (none, ar2, st2) = ok (o, ar', st') at h
+      obtain ⟨rfl, rfl⟩ := noKid_of_eq h; exact res
     · by_cases hr : r = ssa_sym.sym.NONE <;>
       · simp [hr] at h
         obtain ⟨-, rfl, rfl⟩ := h
