@@ -230,7 +230,7 @@ theorem coh_extend {q : certcheck_mach.path_check.P} {ep : Std.U32} {E : WEnv} {
         have hd := link i t v il h1'
         refine ⟨lane_of_laneRepr h2 (fun e => termL _ _ (e ▸ h2)), fun ⟨o, x, y, hf⟩ => ?_, fun _ => hd⟩
         exfalso
-        rcases hd with hd | ⟨-, -, ⟨u, hu, -⟩ | ⟨k, hk⟩⟩
+        rcases hd with hd | ⟨-, -, ⟨u, hu, -⟩ | ⟨k, hk, -⟩⟩
         · have hg : (absArena a')[i]? = some (.fails o.val x.val y.val) := by
             simp [absArena, hf, BeamcProofs.SsaSym.Ext.absNode]
           rw [BeamcProofs.SsaSym.Ext.denote_fails_node hg] at hd
