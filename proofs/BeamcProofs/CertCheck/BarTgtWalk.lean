@@ -227,13 +227,13 @@ theorem cPrem_of_parts {K : Nat → Prop} {R R' : Reads} {Zn Zn' : Zones} {hv hv
         (∃ k, (wArena ar)[x]? = some (.Fresh k) ∧ ¬ BeamcProofs.CertCheck.Live.StateNode st x ∧
           (∀ (i : Nat) (nd : WNode), (wArena ar)[i]? = some nd →
             ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch.val ≠ x) ∧
-          (∀ p ∈ lits.v.val, p.1.val ≠ x) ∧ pin x = none ∧
+          (∀ p ∈ lits.v.val, p.1.val ≠ x) ∧
           (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.HeapWord b o sz st → b.val ≠ x) ∧
           (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.TermWord b o sz st → b.val ≠ x) ∧
           ∀ y w', fz y = some w' → y < ar.nodes.val.length → y = x)) ∧
       (∀ stp, seg.steps.val[step.val]? = some stp → ∀ op imm args roots,
         stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok true) ∧
-      BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma (fun x => (pin x).or (fz x)) vn lits
+      BeamcProofs.CertCheck.FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma (fun x => (fz x).or (pin x)) vn lits
         seg step ar1 st (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) ar2 st2 P P' ∧
       BeamcProofs.CertCheck.FinishBarrierCollect.BarPendOK K R lits seg step ar1 st (alloc.vec.Vec.deref res)
         (alloc.vec.Vec.deref terms) ar2 st2) :
@@ -433,7 +433,6 @@ def MapGetFlag (ar : Arena) (st : certcheck_mach.MState) (psT : certcheck_mach.p
   (∀ (i : Nat) (nd : WNode), (wArena ar)[i]? = some nd →
     ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch.val ≠ flag.val) ∧
   (∀ p ∈ lits.v.val, p.1.val ≠ flag.val) ∧
-  pin flag.val = none ∧
   (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.HeapWord b o sz st → b.val ≠ flag.val) ∧
   (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.TermWord b o sz st → b.val ≠ flag.val)
 
@@ -473,7 +472,8 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) ∨
       (∃ b : Bool, wordAt X R' p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
-          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Bool))
+          ar.nodes.val[r.val]? = some (.Val u) → Has (wArena ar2) st2 p r.val →
+            X.f.val_types.val[u.val]? = some .Bool))
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) →
@@ -613,7 +613,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
   have hP : BeamcProofs.CertCheck.Walk.FrameStable (CutEnvV X eC pin ma Zn npin y psT) :=
     BeamcProofs.CertCheck.Walk.frameStable_walkEnvS _ _ _ _ _ _ _ _ _
   have c1 : CohAtP (CutEnvV X eC pin ma Zn npin y psT) Zn R (heapView X.arch X.prog σt) cm ma vn
-      (fun x => (npin x).or (fz x)) psT.lits (ar1, st) := by
+      (fun x => (fz x).or (npin x)) psT.lits (ar1, st) := by
     by_cases hmg : ∃ (flag flagReg : U32),
         MapGetFlag ar st psT step psT.lits npin flag ∧
         (∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar →
@@ -630,10 +630,10 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
         simpa [wArena, List.length_map, flag] using h
       have c0 := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_repin_fresh
         (w := R'.reg flagReg.val) hP R coh hkf fa.2.1 mgf.2.2.1 mgf.2.2.2.1
-        mgf.2.2.2.2.1 mgf.2.2.2.2.2.1 mgf.2.2.2.2.2.2.1 mgf.2.2.2.2.2.2.2
+        mgf.2.2.2.2.1 mgf.2.2.2.2.2.1 mgf.2.2.2.2.2.2
       have cg := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP R c0 g1 fa1 nn1 fz0 hfz
       have heq : (fun x => (Function.update npin flag.val (some (R'.reg flagReg.val)) x).or (fz0 x)) =
-          (fun x => (npin x).or (fz x)) := by
+          (fun x => (fz x).or (npin x)) := by
         funext x
         have efz : fz = fun y => if y = flag.val then some (R'.reg flagReg.val) else fz0 y := by
           dsimp only [fz]
@@ -647,15 +647,35 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
             | some w0 =>
               have hge := (fzNew_of ar ar1 ar2 st2 pin.ctx R' _ _ h0).1
               exact absurd hltf (Nat.not_lt.mpr hge)
-          have hnp : npin flag.val = none := by simpa [flag] using mgf.2.2.2.2.2.1
-          simp [Function.update_self, hf0, hnp]
-        · simp [hx]
+          simp [Function.update_self, hf0]
+        · simp only [Function.update_of_ne hx, ite_eq_right hx]
+          cases h0 : fz0 x with
+          | none => simp
+          | some w0 =>
+            have hge := (fzNew_of ar ar1 ar2 st2 pin.ctx R' _ _ h0).1
+            cases hp0 : npin x with
+            | none => simp
+            | some wp =>
+              have hltp := (coh.2.2.2.2.2.2.2.2.2.2.2.2.1 x wp hp0).1
+              exact absurd hltp (Nat.not_lt.mpr hge)
       rwa [heq] at cg
     · have efz : fz = fz0 := by
         dsimp only [fz]
         rw [dite_eq_right hmg]
       rw [efz]
-      exact BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP R coh g1 fa1 nn1 fz0 hfz
+      have heq : (fun x => (npin x).or (fz0 x)) = (fun x => (fz0 x).or (npin x)) := by
+        funext x
+        cases h0 : fz0 x with
+        | none => simp
+        | some w0 =>
+          have hge := (fzNew_of ar ar1 ar2 st2 pin.ctx R' _ _ h0).1
+          cases hp0 : npin x with
+          | none => simp
+          | some wp =>
+            have hltp := (coh.2.2.2.2.2.2.2.2.2.2.2.2.1 x wp hp0).1
+            exact absurd hltp (Nat.not_lt.mpr hge)
+      have cg := BeamcProofs.CertCheck.FinishBarrierWalk.cohAtP_grow_pin hP R coh g1 fa1 nn1 fz0 hfz
+      rwa [heq] at cg
   have pfd : PendFree psT ps'.lits (ar, st) := ⟨pf.1, fun p hp => pf.2 p (hsub p hp)⟩
   have resHeld := BeamcProofs.CertCheck.BarrierSorted.results_has'' R bp.2.2.2.1 c1 resNodes
   have tnew : ∀ t ∈ (alloc.vec.Vec.deref terms).val, (∃ k, ar1.nodes.val[t.val]? = some (.Fresh k)) →
@@ -675,7 +695,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
       (∃ k, (wArena ar)[x]? = some (.Fresh k) ∧ ¬ BeamcProofs.CertCheck.Live.StateNode st x ∧
         (∀ (i : Nat) (nd : WNode), (wArena ar)[i]? = some nd →
           ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch.val ≠ x) ∧
-        (∀ p ∈ ps'.lits.v.val, p.1.val ≠ x) ∧ npin x = none ∧
+        (∀ p ∈ ps'.lits.v.val, p.1.val ≠ x) ∧
         (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.HeapWord b o sz st → b.val ≠ x) ∧
         (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.TermWord b o sz st → b.val ≠ x) ∧
         ∀ y w', fz y = some w' → y < ar.nodes.val.length → y = x) := by
@@ -689,20 +709,21 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           ∀ t ∈ (alloc.vec.Vec.deref terms').val, ∀ k, ar1'.nodes.val[t.val]? ≠ some (.Fresh k))
     · let flag := hmg.choose
       obtain ⟨mgf, -, -, -⟩ := hmg.choose_spec.choose_spec
-      simp only [fz, dif_pos hmg] at hx
+      have efz : fz = fun y => if y = flag.val then some (R'.reg hmg.choose_spec.choose.val) else fz0 y := by
+        dsimp only [fz]; rw [dite_eq_left hmg]
+      rw [efz] at hx
       by_cases hxf : x = flag.val
       · subst hxf
         obtain ⟨kf, hkf⟩ := mgf.1
         refine .inr ⟨kf, hkf, mgf.2.2.1, mgf.2.2.2.1, fun p hp => mgf.2.2.2.2.1 p (hsub p hp),
-          mgf.2.2.2.2.2.1, mgf.2.2.2.2.2.2.1, mgf.2.2.2.2.2.2.2, fun y w' hy hylt => ?_⟩
+          mgf.2.2.2.2.2.1, mgf.2.2.2.2.2.2, fun y w' hy hylt => ?_⟩
         by_contra hne
-        simp only [fz, dif_pos hmg] at hy
-        rw [if_neg hne] at hy
+        rw [efz, ite_eq_right hne] at hy
         have := (fzNew_of _ _ _ _ _ _ y w' hy).1
         omega
-      · rw [if_neg hxf] at hx
+      · rw [ite_eq_right hxf] at hx
         exact .inl (fzNew_of _ _ _ _ _ _ x w hx)
-    · have efz : fz = fz0 := by simp [fz, dif_neg hmg]
+    · have efz : fz = fz0 := by dsimp only [fz]; rw [dite_eq_right hmg]
       rw [efz] at hx
       exact .inl (fzNew_of _ _ _ _ _ _ x w hx)
   have onlyR2 : ∀ {stp'}, X.segs.val[ci.val].steps.val[step.val]? = some stp' →
@@ -866,7 +887,7 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
           · rw [hnv]
             rfl
         · have htyB : X.f.val_types.val[n]? = some .Bool := by
-            obtain ⟨m, hm1, hm2⟩ := hvx; rw [← hm2]; exact hresB _ hbar y hm m hm1
+            obtain ⟨m, hm1, hm2⟩ := hvx; rw [← hm2]; exact hresB _ hbar y hm m hm1 hhas
           have rep : LaneRepr (H (i + 1)) .Bool (wordAt X (RR ar0 w0 (i + 1)) p) (.bool bv) := by
             rw [hH, hRR, hbv]
             cases bv <;> simp [LaneRepr]
@@ -1100,7 +1121,8 @@ theorem barTgt_places (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVe
         ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) ∨
       (∃ b : Bool, wordAt X (RR ar0 w0 (i + 1)) p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
-          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Bool))
+          ar.nodes.val[r.val]? = some (.Val u) → Has (wArena ar2) st2 p r.val →
+            X.f.val_types.val[u.val]? = some .Bool))
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) →
@@ -1161,7 +1183,8 @@ theorem barTgt_places_mapGet (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat �
         ¬ (op = certcheck_mach.path_check.B_PRIM ∧ imm.val[0]? = some 11#u64)) ∨
       (∃ b : Bool, wordAt X (RR ar0 w0 (i + 1)) p = (if b then 1 else 0) ∧ ResNamed ar psT ps' step ∧
         ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
-          ar.nodes.val[r.val]? = some (.Val u) → X.f.val_types.val[u.val]? = some .Bool))
+          ar.nodes.val[r.val]? = some (.Val u) → Has (wArena ar2) st2 p r.val →
+            X.f.val_types.val[u.val]? = some .Bool))
     (memNamed : ∀ off, Ret (.ctx off) → ResNamed ar psT ps' step)
     (resTy : ∀ bar, ps'.bars.val[psT.bars.val.length]? = some bar → ∀ r ∈ bar.results.val, ∀ u,
       ar.nodes.val[r.val]? = some (.Val u) →

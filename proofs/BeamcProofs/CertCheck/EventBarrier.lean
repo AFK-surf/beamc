@@ -295,13 +295,13 @@ def CPrem (K : Nat → Prop) (R R' : Reads) (Zn' : BeamcProofs.CertCheck.Region.
       (ar.nodes.val.length ≤ x ∧ x < ar1.nodes.val.length) ∨
       (∃ k, (wArena ar)[x]? = some (.Fresh k) ∧ ¬ BeamcProofs.CertCheck.Live.StateNode st x ∧
         (∀ (i : Nat) (nd : WNode), (wArena ar)[i]? = some nd → ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch.val ≠ x) ∧
-        (∀ p ∈ lits.v.val, p.1.val ≠ x) ∧ pin x = none ∧
+        (∀ p ∈ lits.v.val, p.1.val ≠ x) ∧
         (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.HeapWord b o sz st → b.val ≠ x) ∧
         (∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.TermWord b o sz st → b.val ≠ x) ∧
         ∀ y w', fz y = some w' → y < ar.nodes.val.length → y = x)) ∧
     (∀ stp, seg.steps.val[step.val]? = some stp → ∀ op imm args roots,
       stp.kind = .Barrier op imm args roots → certcheck_mach.barrier_collects op = ok true) ∧
-    FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma (fun x => (pin x).or (fz x)) vn lits seg
+    FinishBarrierCollect.BarGcPrem Zn Zn' R R' hv hv' ma (fun x => (fz x).or (pin x)) vn lits seg
       step ar1 st (alloc.vec.Vec.deref res) (alloc.vec.Vec.deref terms) ar2 st2 P P' ∧
     FinishBarrierCollect.BarPendOK K R lits seg step ar1 st (alloc.vec.Vec.deref res)
       (alloc.vec.Vec.deref terms) ar2 st2
@@ -321,7 +321,7 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     (nnvR : NoNewVal (wArena ar) (wArena ar2)) (fz : Nat → Option (BitVec 64))
     (K : Nat → Prop) [DecidablePred K] (pst : WalkGcStep.PendStable P' K)
     (prem : CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2 P P') :
-    CohAtP P' Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits (ar2, st2) := by
+    CohAtP P' Zn' R' hv' cm ma vn (fun x => if K x then (fz x).or (pin x) else none) lits (ar2, st2) := by
   obtain ⟨vals, ar1, res, terms, bp⟩ := barParts_of h
   obtain ⟨valsVal, fzOk, col, gcPrem, pok⟩ := prem vals ar1 res terms bp
   let fzNew : Nat → Option (BitVec 64) := fun x => if ar.nodes.val.length ≤ x then fz x else none
@@ -336,31 +336,41 @@ theorem cohAtP_event_barrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     · simp only [fzNew, if_neg hge] at hx; cases hx
   obtain ⟨g01, fa1, nnv, termsRes, hfz, resNodes⟩ := barParts_grow bgc bp fa valsVal fzNew fzNewOk
   have fa0 : Facts ar := facts_back' (a := (ar, st)) (b := (ar1, st)) g01 fa1
-  have c1 : CohAtP P Zn R hv cm ma vn (fun x => (pin x).or (fz x)) lits (ar1, st) := by
+  have c1 : CohAtP P Zn R hv cm ma vn (fun x => (fz x).or (pin x)) lits (ar1, st) := by
     by_cases hex : ∃ x w, fz x = some w ∧ x < ar.nodes.val.length
     · obtain ⟨x0, w0, hx0, hlt0⟩ := hex
-      rcases fzOk x0 w0 hx0 with h1 | ⟨k0, hfr0, hns0, hnoc0, hnl0, hnp0, hnhw0, hntw0, huniq0⟩
+      rcases fzOk x0 w0 hx0 with h1 | ⟨k0, hfr0, hns0, hnoc0, hnl0, hnhw0, hntw0, huniq0⟩
       · omega
-      have c0 := FinishBarrierWalk.cohAtP_repin_fresh (w := w0) hP R c hfr0 fa0.2.1 hns0 hnoc0 hnl0 hnp0 hnhw0 hntw0
+      have c0 := FinishBarrierWalk.cohAtP_repin_fresh (w := w0) hP R c hfr0 fa0.2.1 hns0 hnoc0 hnl0 hnhw0 hntw0
       have cg := FinishBarrierWalk.cohAtP_grow_pin hP R c0 g01 fa1 nnv fzNew hfz
       have heq : (fun x => (Function.update pin x0 (some w0) x).or (fzNew x)) =
-          (fun x => (pin x).or (fz x)) := by
+          (fun x => (fz x).or (pin x)) := by
         funext x
         by_cases hge : ar.nodes.val.length ≤ x
         · have hne : x ≠ x0 := by omega
           simp [fzNew, hge, hne]
+          cases pin x with
+          | none => rfl
+          | some wp =>
+            have hltp : x < ar.nodes.val.length := (c.2.2.2.2.2.2.2.2.2.2.2.2.1 x wp rfl).1
+            exact absurd hltp (Nat.not_lt.mpr hge)
         · by_cases hxx : x = x0
-          · subst hxx; simp [fzNew, hge, hnp0, hx0]
+          · subst hxx; simp [fzNew, hge, hx0]
           · have hfx : fz x = none := by
               cases hfx' : fz x with
               | none => rfl
               | some wx => exact absurd (huniq0 x wx hfx' (Nat.lt_of_not_ge hge)) hxx
             simp [fzNew, hge, hxx, hfx]
       rwa [heq] at cg
-    · have heq : fzNew = fz := by
+    · have heq : (fun x => (pin x).or (fzNew x)) = (fun x => (fz x).or (pin x)) := by
         funext x
         by_cases hge : ar.nodes.val.length ≤ x
-        · simp [fzNew, hge]
+        · simp only [fzNew, if_pos hge]
+          cases hp : pin x with
+          | none => simp
+          | some wp =>
+            have hltp : x < ar.nodes.val.length := (c.2.2.2.2.2.2.2.2.2.2.2.2.1 x wp hp).1
+            exact absurd hltp (Nat.not_lt.mpr hge)
         · have hfx : fz x = none := by
             cases hfx' : fz x with
             | none => rfl
@@ -389,7 +399,7 @@ theorem cohAtW_event_barrier_c (entryCsr entryCsr' : Nat → BitVec 64) (sp ctx 
     (pst : WalkGcStep.PendStable (WalkEnv entryCsr' sp ctx Y) K)
     (prem : CPrem (Zn := Zn) (hv := hv) K R R' Zn' hv' ma vn pin fz lits ar seg st ps cur step ar2 st2 cur2
       (WalkEnv entryCsr sp ctx Y) (WalkEnv entryCsr' sp ctx Y)) :
-    CohAtW Zn' R' hv' cm ma vn (fun x => if K x then (pin x).or (fz x) else none) lits entryCsr' sp ctx Y
+    CohAtW Zn' R' hv' cm ma vn (fun x => if K x then (fz x).or (pin x) else none) lits entryCsr' sp ctx Y
       (ar2, st2) :=
   cohAtP_event_barrier_c (frameStable_walkEnv entryCsr sp ctx Y)
     (frameStable_walkEnv entryCsr' sp ctx Y) bgc R R' h c fa sia nnvR fz K pst prem

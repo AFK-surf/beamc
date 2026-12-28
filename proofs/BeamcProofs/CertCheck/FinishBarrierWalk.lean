@@ -194,7 +194,6 @@ theorem cohAtP_repin_fresh {P : WEnv → Prop} (hP : FrameStable P) (R : Reads) 
     (hns : ¬ BeamcProofs.CertCheck.Live.StateNode st x)
     (hnoc : ∀ (i : Nat) (nd : WNode), (wArena ar)[i]? = some nd → ∀ ch ∈ BeamcProofs.CertCheck.EvalStable.kidsW nd, ch.val ≠ x)
     (hnl : ∀ p ∈ lits.v.val, p.1.val ≠ x)
-    (hnp : pin x = none)
     (hnhw : ∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.HeapWord b o sz st → b.val ≠ x)
     (hntw : ∀ b o sz, 0 < sz.val → BeamcProofs.CertCheck.Region.TermWord b o sz st → b.val ≠ x) :
     CohAtP P Zn R hv cm ma vn (Function.update pin x (some w)) lits (ar, st) := by
