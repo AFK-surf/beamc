@@ -563,7 +563,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         rw [hb1] at hbz; cases hbz
         have hmg_evn : excVn psT ps' npin vn = vn := by
           obtain ⟨hkop, hkimm⟩ := BeamcProofs.CertCheck.CutWalk.mapGet_barrier_key hkey
-          obtain ⟨barP, hbP, hbop, hbimm⟩ := BeamcProofs.CertCheck.CutWalk.pair_barrier_op hpb
+          obtain ⟨barP, hbP, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpb
           rw [hb1] at hbP; cases hbP
           funext x; unfold excVn
           refine ite_eq_right fun ⟨_, _, _, _, hnm⟩ => ?_
@@ -779,7 +779,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
         rw [hb1] at hbz; cases hbz
         have hmg_evn : excVn psT ps' npin vn = vn := by
           obtain ⟨hkop, hkimm⟩ := BeamcProofs.CertCheck.CutWalk.mapGet_barrier_key hMkey
-          obtain ⟨barP, hbP, hbop, hbimm⟩ := BeamcProofs.CertCheck.CutWalk.pair_barrier_op hpP
+          obtain ⟨barP, hbP, hbop, hbimm⟩ := BeamcProofs.CertCheck.CallVals.pair_barrier_op hpP
           rw [hb1] at hbP; cases hbP
           funext x; unfold excVn
           refine ite_eq_right fun ⟨_, _, _, _, hnm⟩ => ?_
