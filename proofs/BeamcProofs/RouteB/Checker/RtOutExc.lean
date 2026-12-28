@@ -1100,20 +1100,20 @@ private theorem prim_key_loop_nil (k : alloc.vec.Vec Std.U64) :
 
 private theorem prim_key_ok_12 : ∃ k, encode.prim_key .MapPutAssoc = ok (12#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [12#u64] (by scalar_tac), ?_⟩
+  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 12#u32] (by scalar_tac), ?_⟩
   unfold encode.prim_key encode.serialize_prim
   simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem prim_key_ok_13 : ∃ k, encode.prim_key .MapPutExact = ok (13#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
-  refine ⟨alloc.vec.Vec.from [13#u64] (by scalar_tac), ?_⟩
+  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 13#u32] (by scalar_tac), ?_⟩
   unfold encode.prim_key encode.serialize_prim
   simp [lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
 private theorem prim_key_ok_18 : ∃ k, encode.prim_key .GetException = ok (18#u32, k) := by
   have h1 : 1 ≤ Std.U32.max ∨ 1 ≤ Std.Usize.max := .inl (by scalar_tac)
   have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
-  refine ⟨alloc.vec.Vec.from [18#u64] (by scalar_tac), ?_⟩
+  refine ⟨alloc.vec.Vec.from [UScalar.cast .U64 18#u32] (by scalar_tac), ?_⟩
   unfold encode.prim_key encode.serialize_prim
   simp [hk18, lift, alloc.vec.Vec.push, alloc.vec.Vec.new, prim_key_loop_nil, h1]
 
@@ -1550,11 +1550,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 unfold certcheck_mach.path_check.prim_defs_ok
                 simp only [hkp, bind_ok]
                 change (do let o ← mach_verify.linear.table.prim_row 12#u32; _) = ok true
-                simp only [prim_row_12, hlen1, bind_ok, ite_true]
-              have hqk : certcheck_mach.path_check.prim_query_key .MapPutAssoc = ok none := by
+                simp only [prim_row_12, hlen1, lift, bind_ok, ite_true]
+                rfl
+              have hqk : certcheck_mach.path_check.prim_query_key .MapPutAssoc = ok (some kp) := by
                 unfold certcheck_mach.path_check.prim_query_key
                 simp only [hkp, bind_ok]
-                change (do let o ← mach_verify.linear.table.prim_row 12#u32; _) = ok none
+                change (do let o ← mach_verify.linear.table.prim_row 12#u32; _) = ok (some kp)
                 simp only [prim_row_12, bind_ok]
               refine ⟨_, ?_⟩
               unfold certcheck_mach.path_check.barrier_key
@@ -1565,11 +1566,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 unfold certcheck_mach.path_check.prim_defs_ok
                 simp only [hkp, bind_ok]
                 change (do let o ← mach_verify.linear.table.prim_row 13#u32; _) = ok true
-                simp only [prim_row_13, hlen1, bind_ok, ite_true]
-              have hqk : certcheck_mach.path_check.prim_query_key .MapPutExact = ok none := by
+                simp only [prim_row_13, hlen1, lift, bind_ok, ite_true]
+                rfl
+              have hqk : certcheck_mach.path_check.prim_query_key .MapPutExact = ok (some kp) := by
                 unfold certcheck_mach.path_check.prim_query_key
                 simp only [hkp, bind_ok]
-                change (do let o ← mach_verify.linear.table.prim_row 13#u32; _) = ok none
+                change (do let o ← mach_verify.linear.table.prim_row 13#u32; _) = ok (some kp)
                 simp only [prim_row_13, bind_ok]
               refine ⟨_, ?_⟩
               unfold certcheck_mach.path_check.barrier_key
@@ -2219,11 +2221,12 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hlen3 : Slice.len ds.deref = 3#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using d3
         simp only [hkp18, bind_ok]
         change (do let o ← mach_verify.linear.table.prim_row 18#u32; _) = ok true
-        simp only [prim_row_18, hlen3, bind_ok, ite_true]
-      have hqk_get : certcheck_mach.path_check.prim_query_key .GetException = ok none := by
+        simp only [prim_row_18, hlen3, lift, bind_ok, ite_true]
+        rfl
+      have hqk_get : certcheck_mach.path_check.prim_query_key .GetException = ok (some kp18) := by
         unfold certcheck_mach.path_check.prim_query_key
         simp only [hkp18, bind_ok]
-        change (do let o ← mach_verify.linear.table.prim_row 18#u32; _) = ok none
+        change (do let o ← mach_verify.linear.table.prim_row 18#u32; _) = ok (some kp18)
         simp only [prim_row_18, bind_ok]
       unfold certcheck_mach.path_check.barrier_key
       simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get], Q.pc,
