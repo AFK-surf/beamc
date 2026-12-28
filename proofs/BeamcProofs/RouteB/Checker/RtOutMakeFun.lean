@@ -105,8 +105,8 @@ theorem makeFun_step (I : Inv W.mf W.sigs W.atoms W.p0 steps W.arF (W.C ci)) (ne
     exact (Result.ok_injective hnt).symm
   subst hnt'
   obtain ⟨hres, -, hbar, -⟩ := BeamcProofs.RouteB.E2.rt_row_makeFun_row hrow
-  obtain ⟨an, n, -, -, -, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
-  rcases hcase with ⟨-, -, _, f, -, -, -, xs', ar1, hx, ws', ar2, roots', imm', hcc, hcr, -, ho⟩ | ⟨hprim, -⟩
+  obtain ⟨an, n, -, -, hcase⟩ := hrun.resolve_right fun h => by rw [hres] at h; cases h.1
+  rcases hcase with ⟨-, -, -, _, f, -, -, -, xs', ar1, hx, ws', ar2, roots', imm', hcc, hcr, -, ho⟩ | ⟨hprim, -⟩
   swap
   · rw [hres] at hprim
     cases hprim

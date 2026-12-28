@@ -2620,11 +2620,17 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
                 Some(r) => r,
                 None => return Err(ERR_CALLRT),
             };
-            let n = match count_before(mf, pos, p.ri.args[na]) {
-                Some(k) if k <= 0xFFFF => k as u32,
-                _ => return Err(ERR_CALLRT),
+            let raw_n = match count_before(mf, pos, p.ri.args[na]) {
+                Some(k) => k,
+                None => return Err(ERR_CALLRT),
             };
-            prim_query_call(p, mf, ar, pos, s, prow, key, n)
+            let branch_only = (raw_n & crate::abi_names::PRIM_BRANCH_ONLY) != 0;
+            let n_masked = raw_n & !crate::abi_names::PRIM_BRANCH_ONLY;
+            if n_masked > 0xFFFF {
+                return Err(ERR_CALLRT);
+            }
+            let n = n_masked as u32;
+            prim_query_call(p, mf, ar, pos, s, prow, key, n, branch_only)
         }
         RtResult::Own => Err(ERR_CALLRT),
         RtResult::Arith => arith_call(p, mf, ar, pos, s, row.barrier),
@@ -2632,16 +2638,16 @@ fn rt_row_call(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], ar: &mu
 }
 
 /// A `CallRt Prim` running admitted primitive row `row` (descriptor key `key`,
-/// `encode::prim_key`: the opcode and its payload; `n` x-register operands): a `Query` row is
-/// the barrier itself (`BAR_PRIM`, its immediate the key, its operands the x registers, its
-/// result `cret`).
+/// `encode::prim_key`: the opcode and its payload; `n` x-register operands; `branch_only` when
+/// `PRIM_BRANCH_ONLY` is set in the argument count): a `Query` row is the barrier itself
+/// (`BAR_PRIM`, its immediate the key, its operands the x registers, its result `cret`).
 #[allow(clippy::too_many_arguments)]
 fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64,
-        row: crate::mach_verify::linear::table::AdmittedPrim, key: Vec<u64>, n: u32) -> Result<Op, u16> {
+        row: crate::mach_verify::linear::table::AdmittedPrim, key: Vec<u64>, n: u32, branch_only: bool) -> Result<Op, u16> {
     use crate::mach_verify::linear::table::PrimResult;
     match row.result {
         PrimResult::Query => {
-            if row.barrier == 0 {
+            if row.barrier == 0 || branch_only {
                 return Err(ERR_CALLRT);
             }
             let args = xreg_words(ar, n)?;
@@ -2651,12 +2657,27 @@ fn prim_query_call(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, 
             Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
         }
         PrimResult::XRegs(nr) => {
-            // The failure is folded: without the check, `x_regs` would be read after a raise.
-            if row.barrier == 0 || nr as usize > CTX_X_REG_COUNT || !exc_folds(p, mf, pos, 0) {
+            // The failure is folded unless `PRIM_BRANCH_ONLY` is set: in that mode `beamrt`
+            // returns `0` without writing `CTX_EXC`, so the caller branches directly to mismatch
+            // and `cret` is exposed as result 0 before `x_regs[0..nr]`. Only rows marked
+            // `branch_only` may skip `exc_folds` and expose `cret`.
+            if row.barrier == 0 || nr as usize > CTX_X_REG_COUNT {
+                return Err(ERR_CALLRT);
+            }
+            if branch_only {
+                if !row.branch_only {
+                    return Err(ERR_CALLRT);
+                }
+            } else if !exc_folds(p, mf, pos, 0) {
                 return Err(ERR_CALLRT);
             }
             let args = xreg_words(ar, n)?;
-            let ws = call_clobbers(p, ar, &[]);
+            let cret = p.ri.cret as u32;
+            let ws = if branch_only {
+                call_clobbers(p, ar, &[cret])
+            } else {
+                call_clobbers(p, ar, &[])
+            };
             let ws = xreg_results(ar, ws, nr);
             let roots = call_roots(p, mf, ar, pos, s);
             Ok(Op::Step(StepKind::Barrier { op: row.barrier, imm: key, args, roots }, ws))
@@ -5152,7 +5173,7 @@ mod tests {
         use crate::abi_names::native_thunk::NativeThunk;
         // The thunk row has no sentinel of its own; a `Query` primitive has none.
         assert_eq!(rt_row(NativeThunk::Prim).expect("row").fail_sentinel, None);
-        let q = AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM };
+        let q = AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM, branch_only: false };
         assert_eq!(prim_fail_sentinel(q), None);
         let ri = reg_info(Target::LinuxX86_64);
         let m = prim_call(alloc::vec![crate::ssa::PrimOp::IsFunctionArity], 2);
@@ -5213,8 +5234,8 @@ mod tests {
             last_callind: NOPOS,
             exc_branches: Vec::new(),
         };
-        let row = AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM };
-        match prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 2) {
+        let row = AdmittedPrim { code: 2, result: PrimResult::Query, collects: false, barrier: BAR_PRIM, branch_only: false };
+        match prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 2, false) {
             Ok(Op::Step(StepKind::Barrier { op, imm, args, .. }, ws)) => {
                 assert_eq!(op, BAR_PRIM);
                 assert_eq!(imm, one(2u64));
@@ -5224,11 +5245,13 @@ mod tests {
             Ok(_) => panic!("not a barrier step"),
             Err(e) => panic!("refused: {e}"),
         }
+        // A query row with `branch_only` is refused.
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 2, true), Err(ERR_CALLRT)));
         // A row with no barrier is refused.
         let zero = AdmittedPrim { barrier: 0, ..row };
-        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, zero, alloc::vec![2u64], 2), Err(ERR_CALLRT)));
+        assert!(matches!(prim_query_call(&p, &m, &mut ar, 2, 0, zero, alloc::vec![2u64], 2, false), Err(ERR_CALLRT)));
         // More operands than the x registers.
-        assert!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 17).is_err());
+        assert!(prim_query_call(&p, &m, &mut ar, 2, 0, row, alloc::vec![2u64], 17, false).is_err());
         let _ = &mut p;
     }
 

@@ -5550,10 +5550,11 @@ mod path_check {
             defs.push((d, NONE));
             return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
         }
-        if let SsaInstr::Prim { dsts, op, fail: None, .. } = ins {
-            // An admitted primitive with no failure edge (`B_PRIM`): it defines its row's results.
-            if prim_defs_ok(dsts, op) {
-                return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: None };
+        if let SsaInstr::Prim { dsts, op, fail, .. } = ins {
+            // An admitted primitive (`B_PRIM`): it defines its row's results (and may branch to
+            // `fail` in `PRIM_BRANCH_ONLY` mode when `cret == 0` and `row.branch_only`).
+            if prim_defs_ok(dsts, op, fail.is_some()) {
+                return InstrSym { kind: Kind::Effect, defs: unnamed_defs(dsts), fails: NONE, exit: *fail };
             }
         }
         if let SsaInstr::CallBif { dst, exc: Some(h), .. } = ins {
@@ -5577,11 +5578,22 @@ mod path_check {
         out
     }
 
-    /// Is `op` an admitted primitive that defines as many values as `dsts` names?
-    fn prim_defs_ok(dsts: &[ValId], op: &crate::ssa::PrimOp) -> bool {
+    /// Is `op` an admitted primitive that defines as many values as `dsts` names (and allows a
+    /// failure edge when `has_fail`)?
+    fn prim_defs_ok(dsts: &[ValId], op: &crate::ssa::PrimOp, has_fail: bool) -> bool {
         let (code, _) = crate::encode::prim_key(op);
         match crate::mach_verify::linear::table::prim_row(code) {
-            Some(r) => dsts.len() == prim_result_count(r.result),
+            Some(r) => {
+                if has_fail {
+                    if r.branch_only {
+                        dsts.len() == prim_result_count(r.result)
+                    } else {
+                        false
+                    }
+                } else {
+                    dsts.len() == prim_result_count(r.result)
+                }
+            }
             None => false,
         }
     }
@@ -5806,8 +5818,8 @@ mod path_check {
                 imm.push(callee.0 as u64);
                 Some((B_MAKE_FUN, imm, free.clone()))
             }
-            SsaInstr::Prim { dsts, op, args, fail: None } => {
-                if !prim_defs_ok(dsts, op) {
+            SsaInstr::Prim { dsts, op, args, fail } => {
+                if !prim_defs_ok(dsts, op, fail.is_some()) {
                     return None;
                 }
                 match prim_query_key(op) {
@@ -7365,6 +7377,10 @@ mod path_check {
         let mut defs: Vec<ValId> = Vec::new();
         crate::ssa::verify::instr_defs(row, &mut defs);
         let mut vs: Vec<u32> = Vec::new();
+        if matches!(row, SsaInstr::Prim { fail: Some(_), .. }) {
+            // Branch-only `Prim`: `res[0]` is `cret` (0 on miss, non-zero on hit), not a `Val`.
+            vs.push(ar.fresh());
+        }
         let mut dup = false;
         let mut d = 0;
         while d < defs.len() && !dup {
@@ -7448,13 +7464,47 @@ mod path_check {
 
     /// The results `res` of the barrier at tgt step `step` that enter `st.terms`: none when its src
     /// row gave it no value (`paired_results`' entry has another length: the call raised, and the
-    /// word is `THE_NON_VALUE`), else `term_subset`.
+    /// word is `THE_NON_VALUE`), else `term_subset` (skipping a paired branch-only `Prim`'s
+    /// leading `Fresh` flag word `res[0]`).
     fn barrier_terms(ar: &Arena, bar_res: &[(u32, Vec<u32>)], step: u32, res: &[u32], term_res: &[u32]) -> Vec<u32> {
         if paired_without_value(bar_res, step, res.len()) {
             Vec::new()
+        } else if paired_with_flag(ar, bar_res, step) && !res.is_empty() {
+            term_subset(ar, &res[1..], term_res)
         } else {
             term_subset(ar, res, term_res)
         }
+    }
+
+    /// Is `n` a `Node::Fresh(_)`?
+    fn is_fresh_node(n: Node) -> bool {
+        match n {
+            Node::Fresh(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Does `xs` start with a `Node::Fresh(_)`?
+    fn starts_with_fresh(ar: &Arena, xs: &[u32]) -> bool {
+        if xs.is_empty() {
+            false
+        } else {
+            is_fresh_node(ar.get(xs[0]))
+        }
+    }
+
+    /// Is the barrier at tgt step `step` paired with a branch-only `Prim` whose entry starts with
+    /// a `Fresh` flag placeholder (`cret`)?
+    fn paired_with_flag(ar: &Arena, bar_res: &[(u32, Vec<u32>)], step: u32) -> bool {
+        let mut out = false;
+        let mut j = 0;
+        while j < bar_res.len() {
+            if bar_res[j].0 == step {
+                out = starts_with_fresh(ar, &bar_res[j].1);
+            }
+            j += 1;
+        }
+        out
     }
 
     /// Has the barrier at tgt step `step` an entry in `bar_res` that names not its `n` results?
@@ -8912,6 +8962,62 @@ mod path_check {
         takes && handler == NONE
     }
 
+    /// Branch-only `Prim` (`B_PRIM` with a failure handler): `res[0]` is `cret` (`0` = miss),
+    /// `res[1..]` are the row's defined values on the hit path. Kept as a helper so `src_row`'s
+    /// continuation is not duplicated in Aeneas symbolic execution.
+    fn prim_bo_row(
+        ar: &mut Arena,
+        ps: &mut P,
+        px: &crate::certfmt::PathExt,
+        defs: &[(ValId, u32)],
+        res: &[u32],
+        handler: u32,
+        takes: bool,
+        work: &mut u64,
+    ) -> RowOut {
+        if res.len() != defs.len() + 1 {
+            return RowOut::Bad(CC_SYNC);
+        }
+        let zero = ar.imm(0);
+        let raised = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Eq), res[0], zero));
+        if ar.overflow {
+            return RowOut::Bad(REJECT_SIZE);
+        }
+        let dc = match next_dec(ps, px) {
+            Some(x) => x,
+            None => return RowOut::Bad(CC_DECIDE),
+        };
+        if !checks_last_call(ps, dc) {
+            return RowOut::Bad(CC_DECIDE);
+        }
+        let justified = justifies(ar, ps, px, dc, raised, takes, work);
+        if ar.overflow {
+            return RowOut::Bad(REJECT_SIZE);
+        }
+        if !justified {
+            return RowOut::Bad(CC_DECIDE);
+        }
+        if takes {
+            clear_defs(ps, defs);
+            return RowOut::Left(handler, Vec::new());
+        }
+        let mut d = 0;
+        while d < defs.len() {
+            ps.env[defs[d].0 .0 as usize] = res[d + 1];
+            d += 1;
+        }
+        RowOut::Next
+    }
+
+    /// Is a barrier row a branch-only `Prim` (`B_PRIM` with a failure handler)?
+    fn is_prim_branch_only(op: u32, handler: u32) -> bool {
+        if op == B_PRIM {
+            handler != NONE
+        } else {
+            false
+        }
+    }
+
     /// `exc_decide`'s outcome: the call raised and the row leaves for its handler landing.
     const EXC_RAISED: u8 = 255;
 
@@ -9142,6 +9248,10 @@ mod path_check {
                     Some(r) => r,
                     None => return RowOut::Bad(CC_SYNC),
                 };
+                // Branch-only `Prim` (`B_PRIM` with a failure edge) prepends `cret` at `res[0]`.
+                if is_prim_branch_only(key.0, handler) {
+                    return prim_bo_row(ar, ps, px, &s.defs, &res, handler, takes, work);
+                }
                 // Results: the src row's defs take the barrier's shared result nodes.
                 if s.defs.len() != res.len() {
                     return RowOut::Bad(CC_SYNC);

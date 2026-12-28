@@ -103,7 +103,7 @@ theorem arith_row {sym : beamc_core.mach.RtSym} (hs : sym = .BifAdd ∨ sym = .B
   rcases hs with rfl | rfl <;>
   · dsimp only at hnt'
     subst hnt'
-    rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
+    rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 <;>
       simp_all [IsArith, arithOp, mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB,
         mach_verify.linear.table.BAR_ADD, mach_verify.linear.table.BAR_SUB]
 
@@ -299,7 +299,7 @@ theorem arith_step {W : SegCalls} {ci : Usize} {steps : List SymStep} {j : Nat}
       exact (BeamcProofs.RouteB.E2.one_op_callRt_row (sym := _) (by simp [BeamcProofs.RouteB.E2.RowSym]) e).1
   obtain ⟨nt, r, hnt, hrow, -, -, -, -, hrun⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok hrc
   obtain ⟨hres, hia, hopB, -⟩ := arith_row hs hnt hrow
-  rcases hrun with ⟨_, _, _, _, _, ⟨h1, -⟩ | ⟨h1, -⟩⟩ | ⟨-, hp, har⟩
+  rcases hrun with ⟨_, _, _, _, ⟨h1, -⟩ | ⟨h1, -⟩⟩ | ⟨-, hp, har⟩
   · rw [hres] at h1; cases h1
   · rw [hres] at h1; cases h1
   obtain ⟨r1, r2, na, ar1, nb, ar2, ws, ar3, nsp, imm, args, roots, hr1, hreg1, hr2, hreg2, hcc, hsp,
@@ -1320,7 +1320,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
     obtain ⟨hresRow0, -, -, -⟩ := arith_row hsym hnt0 hrow0
     have har0 : mach_verify.segprod.arith_call cl.pB (P.W g).mf cl.arB cl.pos cl.sp rrow0.barrier =
         ok (.Ok (.Step (.Barrier opB0 immB0 xsB0 roB0) wsB0), cl.arA) := by
-      rcases hrun0 with ⟨_, _, _, _, _, ⟨h1, -⟩ | ⟨h1, -⟩⟩ | ⟨-, _, har0⟩
+      rcases hrun0 with ⟨_, _, _, _, ⟨h1, -⟩ | ⟨h1, -⟩⟩ | ⟨-, _, har0⟩
       · rw [hresRow0] at h1; cases h1
       · rw [hresRow0] at h1; cases h1
       · exact har0
@@ -1999,7 +1999,7 @@ theorem out_arith (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R)
       obtain ⟨hresRow, -, -, -⟩ := arith_row hsym hnt hrow
       have har : mach_verify.segprod.arith_call cl.pB (P.W g).mf cl.arB cl.pos cl.sp rrow.barrier =
           ok (.Ok (.Step (.Barrier opB0 immB0 xsB0 roB0) wsB0), cl.arA) := by
-        rcases hrun with ⟨_, _, _, _, _, ⟨h1, -⟩ | ⟨h1, -⟩⟩ | ⟨-, _, har⟩
+        rcases hrun with ⟨_, _, _, _, ⟨h1, -⟩ | ⟨h1, -⟩⟩ | ⟨-, _, har⟩
         · rw [hresRow] at h1; cases h1
         · rw [hresRow] at h1; cases h1
         · exact har

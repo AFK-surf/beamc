@@ -111,8 +111,8 @@ theorem gc_op (S : StepTo W ci s y y' a c) (I : Inv W.mf W.sigs W.atoms W.p0 s.s
       have row : mach_verify.segprod.rt_row_call c.pB W.mf W.sigs c.arB c.pos c.sp sym =
           ok (.Ok (.Step kind ws), c.pA, c.arA) → StayOp c.op := fun h => by
         obtain ⟨_, _, _, _, _, _, _, _, h⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
-        rcases h with ⟨_, _, -, -, -, ⟨-, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
-          ⟨-, -, _, _, _, _, -, -, hp, hq⟩⟩ | ⟨-, -, ha⟩
+        rcases h with ⟨_, _, -, -, ⟨-, -, -, _, _, -, -, -, _, _, -, _, _, _, _, -, -, -, ho⟩ |
+          ⟨-, -, _, _, _, _, _, _, _, _, -, -, hp, -, -, -, -, -, hq⟩⟩ | ⟨-, -, ha⟩
         · cases ho
           exact absurd hl (nb _ _ _ _)
         · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq

@@ -2023,12 +2023,13 @@ theorem listN_id {α : Type} (xs : List α) : (Data.ListN.ListN.fromList xs).toL
 its results in the x registers. -/
 theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify.linear.table.AdmittedPrim}
     (h : BeamcCore.CertCheck.mach_verify.linear.table.prim_row code = ok o) :
-    ∀ r, o = some r → r.code = code ∧ r.barrier = 7#u32 ∧
+    ∀ r, o = some r → r.code = code ∧ r.barrier = 7#u32 ∧ r.branch_only = false ∧
       ((code = 18#u32 ∧ r.result = .XRegs 3#u32) ∨ (code = 22#u32 ∧ r.result = .XRegs 0#u32)) := by
   unfold BeamcCore.CertCheck.mach_verify.linear.table.prim_row
     BeamcCore.CertCheck.mach_verify.linear.table.prim_row_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True) (fun o => ∀ r, o = some r → r.code = code ∧
-    r.barrier = 7#u32 ∧ ((code = 18#u32 ∧ r.result = .XRegs 3#u32) ∨ (code = 22#u32 ∧ r.result = .XRegs 0#u32)))
+    r.barrier = 7#u32 ∧ r.branch_only = false ∧
+      ((code = 18#u32 ∧ r.result = .XRegs 3#u32) ∨ (code = 22#u32 ∧ r.result = .XRegs 0#u32)))
     (fun _ _ _ _ => trivial) ?_ _ _ trivial h
   intro i y _ step
   unfold BeamcCore.CertCheck.mach_verify.linear.table.prim_row_loop.body at step
@@ -2066,8 +2067,8 @@ theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify
         | (simp only [Std.Array.make] at mem; erw [listN_id] at mem)
       simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
       rcases mem with rfl | rfl
-      · exact ⟨hcode, rfl, .inl ⟨hcode.symm, rfl⟩⟩
-      · exact ⟨hcode, rfl, .inr ⟨hcode.symm, rfl⟩⟩
+      · exact ⟨hcode, rfl, rfl, .inl ⟨hcode.symm, rfl⟩⟩
+      · exact ⟨hcode, rfl, rfl, .inr ⟨hcode.symm, rfl⟩⟩
     · obtain ⟨_, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       have e' := Result.ok_injective step
       cases e'
@@ -2075,7 +2076,7 @@ theorem prim_row_ok {code : Std.U32} {o : Option BeamcCore.CertCheck.mach_verify
 /-- An admitted primitive leaves its results in the x registers. -/
 theorem prim_row_xregs {code : Std.U32} {r : BeamcCore.CertCheck.mach_verify.linear.table.AdmittedPrim}
     (h : BeamcCore.CertCheck.mach_verify.linear.table.prim_row code = ok (some r)) : ∃ nr, r.result = .XRegs nr := by
-  obtain ⟨-, -, ⟨-, e⟩ | ⟨-, e⟩⟩ := prim_row_ok h r rfl
+  obtain ⟨-, -, -, ⟨-, e⟩ | ⟨-, e⟩⟩ := prim_row_ok h r rfl
   · exact ⟨_, e⟩
   · exact ⟨_, e⟩
 
@@ -2150,10 +2151,11 @@ theorem prim_key_exc {op : ssa.PrimOp} {code : Std.U32} {key : alloc.vec.Vec Std
   subst e
   exact serialize_prim_exc hs
 
-/-- **What `prim_defs_ok` accepts**: `GetException` with three results, or `ReRaise` with none. -/
-theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.prim_defs_ok dsts op = ok true) :
-    (op = .GetException ∧ dsts.val.length = 3) ∨ (op = .ReRaise ∧ dsts.val.length = 0) := by
+/-- **What `prim_defs_ok` accepts**: `GetException` with three results, or `ReRaise` with none, and no failure edge. -/
+theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp} {has_fail : Bool}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.prim_defs_ok dsts op has_fail = ok true) :
+    has_fail = false ∧
+      ((op = .GetException ∧ dsts.val.length = 3) ∨ (op = .ReRaise ∧ dsts.val.length = 0)) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.prim_defs_ok at h
   obtain ⟨⟨code, key⟩, hkey, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   try dsimp only at h
@@ -2161,20 +2163,27 @@ theorem prim_defs_ok_spec {dsts : Slice ssa.ValId} {op : ssa.PrimOp}
   cases o with
   | none => exact absurd (show false = true from Result.ok_injective h) (by decide)
   | some r =>
-    try dsimp only at h
-    obtain ⟨n, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    have e : Slice.len dsts = n := of_decide_eq_true (Result.ok_injective h)
-    have ev : dsts.val.length = n.val := by rw [← e]; simp [Slice.len_val, Slice.length]
-    obtain ⟨-, -, c⟩ := prim_row_ok ho r rfl
-    have cnt : ∀ {k : Std.U32}, r.result = .XRegs k → n.val = k.val := by
-      intro k hk
-      rw [hk] at hn
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.prim_result_count at hn
-      rw [← Result.ok_injective hn]
-      scalar_tac
-    rcases c with ⟨c, hr⟩ | ⟨c, hr⟩
-    · exact .inl ⟨(prim_key_exc hkey).1 c, by rw [ev, cnt hr]; rfl⟩
-    · exact .inr ⟨(prim_key_exc hkey).2 c, by rw [ev, cnt hr]; rfl⟩
+    obtain ⟨-, -, hbo, c⟩ := prim_row_ok ho r rfl
+    cases has_fail with
+    | true =>
+      dsimp only [if_true] at h
+      rw [hbo] at h
+      exact absurd (show false = true from Result.ok_injective h) (by decide)
+    | false =>
+      dsimp only [Bool.false_eq_true, if_false] at h
+      obtain ⟨n, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      have e : Slice.len dsts = n := of_decide_eq_true (Result.ok_injective h)
+      have ev : dsts.val.length = n.val := by rw [← e]; simp [Slice.length]
+      have cnt : ∀ {k : Std.U32}, r.result = .XRegs k → n.val = k.val := by
+        intro k hk
+        rw [hk] at hn
+        unfold BeamcCore.CertCheck.certcheck_mach.path_check.prim_result_count at hn
+        rw [← Result.ok_injective hn]
+        scalar_tac
+      refine ⟨rfl, ?_⟩
+      rcases c with ⟨c, hr⟩ | ⟨c, hr⟩
+      · exact .inl ⟨(prim_key_exc hkey).1 c, by rw [ev, cnt hr]; rfl⟩
+      · exact .inr ⟨(prim_key_exc hkey).2 c, by rw [ev, cnt hr]; rfl⟩
 
 /-- The results of an effect row, none with a symbol. -/
 theorem unnamed_defs_ok {dsts : Slice ssa.ValId} {out : alloc.vec.Vec (ssa.ValId × U32)}
@@ -2243,7 +2252,7 @@ theorem effect_exit_ok {ar ar' : ssa_sym.sym.Arena} {dst : ssa.ValId} {e : ssa.B
 
 theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U32} (ins : ssa.SsaInstr)
     (h1 : ∀ d m fn xs o, ins ≠ .CallBif d m fn xs o) (h2 : ∀ d a b c, ins ≠ .Send d a b c)
-    (h3 : ∀ d i fr, ins ≠ .MakeFun d i fr) (h4 : ∀ d o a, ins ≠ .Prim d o a none)
+    (h3 : ∀ d i fr, ins ≠ .MakeFun d i fr) (h4 : ∀ d o a fl, ins ≠ .Prim d o a fl)
     (h5 : ∀ d m fn xs, ins ≠ .CallApply d m fn xs none)
     (h6 : ∀ d fn xs, ins ≠ .CallFun d fn xs none) :
     BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args =
@@ -2266,28 +2275,23 @@ theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U3
       unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
       simp only [Std.bind_ok]
       rfl
-  case Prim d o a fl =>
-    cases fl with
-    | none => exact absurd rfl (h4 d o a)
-    | some e =>
-      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
-      simp only [Std.bind_ok]
-      rfl
+  case Prim d o a fl => exact absurd rfl (h4 d o a fl)
   all_goals
     unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
     simp only [Std.bind_ok]
     rfl
 
-/-- `path_check::instr_sym` at a `Prim` with no failure edge: an admitted primitive is an effect that names none of its
+/-- `path_check::instr_sym` at a `Prim`: an admitted primitive (with no failure edge) is an effect that names none of its
 results; any other is `instr_sym_ext`'s row. -/
 theorem wrap_ext_prim {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U32}
-    {d a : alloc.vec.Vec ssa.ValId} {o : ssa.PrimOp} {r : ssa_sym.ssa.InstrSym}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f (.Prim d o a none) args =
+    {d a : alloc.vec.Vec ssa.ValId} {o : ssa.PrimOp} {fl : Option ssa.BlockId} {r : ssa_sym.ssa.InstrSym}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f (.Prim d o a fl) args =
       ok (r, ar')) :
-    (BeamcCore.CertCheck.certcheck_mach.path_check.prim_defs_ok d.deref o = ok true ∧ ar' = ar ∧
+    (BeamcCore.CertCheck.certcheck_mach.path_check.prim_defs_ok d.deref o (core.option.Option.is_some fl) = ok true ∧
+      ar' = ar ∧
       ∃ v, BeamcCore.CertCheck.certcheck_mach.path_check.unnamed_defs d.deref = ok v ∧
-        r = ssa_sym.ssa.InstrSym.mk .Effect v BeamcCore.CertCheck.ssa_sym.sym.NONE none) ∨
-    BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f (.Prim d o a none) args = ok (r, ar') := by
+        r = ssa_sym.ssa.InstrSym.mk .Effect v BeamcCore.CertCheck.ssa_sym.sym.NONE fl) ∨
+    BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f (.Prim d o a fl) args = ok (r, ar') := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
   simp only [Std.bind_ok] at h
   obtain ⟨b, hb, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -2368,20 +2372,22 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
     simp only [Std.bind_ok] at h
     exact effect_ok h
   case Prim dsts op pa fl =>
-    cases fl with
-    | none =>
-      rcases wrap_ext_prim h with ⟨hd, rfl, v, hv, rfl⟩ | h
-      · refine ⟨List.prefix_refl _, .inr ?_⟩
+    rcases wrap_ext_prim h with ⟨hpd, rfl, v, hv, rfl⟩ | h
+    · obtain ⟨hf, hd⟩ := prim_defs_ok_spec hpd
+      clear hpd
+      cases fl with
+      | some e => simp [core.option.Option.is_some] at hf
+      | none =>
+        refine ⟨List.prefix_refl _, .inr ?_⟩
         have ev := unnamed_defs_ok hv
         rw [BeamcProofs.Ssa.deref_val] at ev
         have done_ : RecipeR (absArena ar') (.effect dsts.val) (absArena ar')
             (absInstrSym (ssa_sym.ssa.InstrSym.mk .Effect v BeamcCore.CertCheck.ssa_sym.sym.NONE none)) := by
           refine ⟨rfl, ?_⟩
           simp [absInstrSym, absKind, ev, none_val]
-        rcases prim_defs_ok_spec hd with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ <;> rw [BeamcProofs.Ssa.deref_val] at hl <;>
+        rcases hd with ⟨rfl, hl⟩ | ⟨rfl, hl⟩ <;> rw [BeamcProofs.Ssa.deref_val] at hl <;>
           simpa [recipe, hl] using done_
-      · exact prim_ext_realizes h nov bound
-    | some e => exact prim_ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+    · exact prim_ext_realizes h nov bound
   all_goals exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp) (by intros; simp)).symm.trans h) nov bound
 
 /-! ### Constant rows (`const_node`) -/

@@ -719,26 +719,51 @@ set_option maxHeartbeats 1000000 in
 arena: like `rt_row_call`'s `Fresh` arm, through `xreg_words`, `call_clobbers`, `xreg_results` and `call_roots`. -/
 theorem prim_query_call_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {ar : XA} {pos : Usize} {s : I64} {row : mach_verify.linear.table.AdmittedPrim}
-    {key : alloc.vec.Vec U64} {n : U32}
+    {key : alloc.vec.Vec U64} {n : U32} {bo : Bool}
     {x : core.result.Result mach_verify.segprod.Op U16 × XA}
-    (hx : mach_verify.segprod.prim_query_call p mf ar pos s row key n = ok x) : Grows ar x.2 := by
-  unfold mach_verify.segprod.prim_query_call at hx
-  repeat' (first
-    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
-    | (split at hx)
-    | (simp only [uncurry_eq] at hx))
-  all_goals first
-    | (simp at hx; done)
-    | (cases Result.ok_injective hx
-       try have g1 := xreg_words_grows_x (by assumption)
-       try have g2 := call_clobbers_grows_x (by assumption)
-       try have g3 := call_roots_grows_x (by assumption)
-       try have g4 := xreg_results_grows_x (by assumption)
-       first
-         | exact Grows.refl _
-         | exact g1.trans (g2.trans g3)
-         | exact g1.trans (g2.trans (g4.trans g3))
-         | exact g1)
+    (hx : mach_verify.segprod.prim_query_call p mf ar pos s row key n bo = ok x) : Grows ar x.2 := by
+  obtain ⟨r, ar'⟩ := x
+  cases hres : row.result with
+  | XRegs nr =>
+    cases r with
+    | Ok o =>
+      obtain ⟨-, -, -, args, ar1, hx1, ws0, ar2, ws, ar3, roots, hcc, hxr, hcr, -⟩ :=
+        BeamcProofs.RouteB.E2.prim_query_call_ok hres hx
+      have g1 := xreg_words_grows_x hx1
+      have g2 : Grows ar1 ar2 := by
+        split at hcc <;> exact call_clobbers_grows hcc
+      have g3 := xreg_results_grows_x hxr
+      have g4 := call_roots_grows_x hcr
+      exact g1.trans (g2.trans (g3.trans g4))
+    | Err e =>
+      unfold mach_verify.segprod.prim_query_call at hx
+      rw [hres] at hx; dsimp only at hx
+      repeat' (first
+        | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+        | (split at hx)
+        | (simp only [uncurry_eq] at hx))
+      all_goals first
+        | (simp at hx; done)
+        | (cases Result.ok_injective hx
+           try have g1 := xreg_words_grows_x (by assumption)
+           first | exact Grows.refl _ | exact g1)
+  | Query =>
+    unfold mach_verify.segprod.prim_query_call at hx
+    rw [hres] at hx; dsimp only at hx
+    repeat' (first
+      | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+      | (split at hx)
+      | (simp only [uncurry_eq] at hx))
+    all_goals first
+      | (simp at hx; done)
+      | (cases Result.ok_injective hx
+         try have g1 := xreg_words_grows_x (by assumption)
+         try have g2 := call_clobbers_grows_x (by assumption)
+         try have g3 := call_roots_grows_x (by assumption)
+         first
+           | exact Grows.refl _
+           | exact g1.trans (g2.trans g3)
+           | exact g1)
 
 set_option maxHeartbeats 1000000 in
 /-- **`arith_call`** (the slow path of a term `+` / `-`) only grows the arena: through `reg`,
