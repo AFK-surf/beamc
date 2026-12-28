@@ -660,7 +660,7 @@ private theorem row_loop60_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.pa
     rw [hi1] at hs1; simp at hs1
     obtain ⟨hr, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ ha
     obtain ⟨hd, hvi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbb
-    refine ⟨by simpa using hd, by rw [List.length_drop]; omega, hs1.2.1, ?_, rfl⟩
+    refine ⟨by simpa using hd, by rw [List.length_drop]; dsimp only at *; omega, hs1.2.1, ?_, rfl⟩
     simp only [List.getElem_map, List.getElem_drop]
     rw [← hvi, show 1 + d1.val = i1.val by omega]
     exact envOf_index_mut _ hi2 hm
@@ -690,7 +690,7 @@ private theorem row_loop62_binds {ps ps' : BeamcCore.CertCheck.certcheck_mach.pa
     rw [hi1] at hs1; simp at hs1
     obtain ⟨hr, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ ha
     obtain ⟨hd, hvi⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbb
-    refine ⟨by simpa using hd, by rw [List.length_drop]; omega, hs1.2.1, ?_, rfl⟩
+    refine ⟨by simpa using hd, by rw [List.length_drop]; dsimp only at *; omega, hs1.2.1, ?_, rfl⟩
     simp only [List.getElem_map, List.getElem_drop]
     rw [← hvi, show 1 + d1.val = i1.val by omega]
     exact envOf_index_mut _ hi2 hm
@@ -880,7 +880,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           intro j d x hd hx
           have hsub : s5.val[j]? = some x := by
             have := slice_range_from_val hs5
-            rw [this, List.getElem?_drop, show 1 + j = j + 1 by omega]
+            rw [this, List.getElem?_drop, show (1#usize : Std.Usize).val + j = j + 1 by simp [Nat.add_comm]]
             exact hx
           exact results_are_dsts_at hb5 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd) hsub
         refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inl hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd,
@@ -975,7 +975,7 @@ theorem src_row_barrier {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           intro j d x hd hx
           have hsub : s5.val[j]? = some x := by
             have := slice_range_from_val hs5
-            rw [this, List.getElem?_drop, show 1 + j = j + 1 by omega]
+            rw [this, List.getElem?_drop, show (1#usize : Std.Usize).val + j = j + 1 by simp [Nat.add_comm]]
             exact hx
           exact results_are_dsts_at hb5 j (by rw [BeamcProofs.Ssa.deref_val]; exact hd) hsub
         refine ⟨⟨x0, x2, e, rfl⟩, es.effect (.inr hk), key, ps2, ar3, r, work2, ps1x, ar4, i3, ho, hp, hov3, hlen, h0, hpd,

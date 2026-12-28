@@ -421,7 +421,7 @@ theorem src_taken_keep {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     obtain ⟨n, rfl⟩ := exc_decide_shape hex
     exact .inr ⟨h1, h2, h3⟩
   · have h1 := BeamcProofs.SsaSym.Ext.takenPrim_next tk
-    obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, -, hp, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+    obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, -, hp, -, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
     obtain ⟨h2, h3⟩ := pair_barrier_next_bar hp
     obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
     exact .inr ⟨h1, h2, h3⟩
