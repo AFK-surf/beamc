@@ -1580,7 +1580,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
       resTy (by intro _ _ _ h; cases h) (fun d hd => by
         obtain rfl : d = dst := List.mem_singleton.mp hd
         exact ty.1),
-      fin.1 vs (by intros; simp) (fun _ h => h) ty.2 reads⟩
+      fin vs (by intros; simp) (fun _ h => h) ty.2 reads⟩
   · exact ⟨σ1, tr1, m, fn, vs, own, st1, er1, pk, md, ab, safe, himm, row, named, resTy, repr⟩
   · rw [e] at hopE
     exact absurd hopE (by unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_TAIL_APPLY; decide)
