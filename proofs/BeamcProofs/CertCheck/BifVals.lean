@@ -851,7 +851,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     obtain ⟨blk, ins, uses, argsv, a1, hbk, hins, huses, hsy, -, -, -, s3, a2, hsym, nov2, hbn⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_barrier hrow (fun e => by rw [e] at hq; omega)
     rcases hbn with ⟨hkind, key, psp, a3p, rr, w1p, psq, a3, hkey, hpb, -, hlen, hexc, hbind⟩ |
-      ⟨⟨ds, pa, e, eins⟩, hkind, key, ps1, a3p, rr, w1p, ps2, ar4, flag, hkey, hpb, nov3, -, -, hpd, -, -, hara⟩
+      ⟨⟨ds, pa, e, eins⟩, hkind, key, ps1, a3p, rr, w1p, ps2, ar4, flag, hkey, hpb, nov3, -, -, hpd, -, -, -, -, -, hara⟩
     swap
     · subst eins
       subst hara
@@ -1125,7 +1125,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     simp only [Prod.mk.injEq, certcheck_mach.path_check.RowOut.Left.injEq] at er
     obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := er
     rcases tk with ⟨hnotMap, -, hexit, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, hnm, hex, -⟩ |
-        ⟨⟨ds0, pa0, rfl⟩, hkind, -, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, ⟨flag, -, hpd⟩, -⟩
+        ⟨⟨ds0, pa0, rfl⟩, hkind, -, key, rr, a3, ps3, w3, ps4, hkey, hpb, nov3, -, ⟨flag, -, hpd⟩, -⟩
     swap
     · obtain ⟨tne, tb, htb, hpar⟩ := prim_handler_ok S.struct small h2.hsb hins
       obtain ⟨hkop, hkimm⟩ := mapGet_barrier_key hkey
@@ -1229,8 +1229,8 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
         obtain ⟨bb, hbb, hbv⟩ := Option.map_eq_some_iff.mp h2.blk
         rw [hbl] at harm hbb
         refine .inr ⟨hpc, hpx, _, t0, a', bi1, false, h1.tail hs1, ?_, hnil,
-          ⟨bb, arm, fr, sb, d0, m0, fn0, xs0, t0, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
-            by rw [frv]; exact hins⟩, rfl, rfl⟩
+          ⟨bb, arm, fr, sb, t0, hbb, harm, by rw [hbv]; exact h2.hsb, hfr, frn,
+            .inl ⟨d0, m0, fn0, xs0, by rw [frv]; exact hins⟩⟩, rfl, rfl⟩
         unfold walkBody certcheck_mach.path_check.src_walk_loop1.body
         simp
     have fF := endFacts_sync hA hs sync
@@ -1332,10 +1332,7 @@ theorem bif_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
     subst hkus
     exact ⟨σ1, tr1, m, f, vs, fail.isSome, st1, er1, pk, md, ab, safe, hbimm.trans hkimm,
       .row rfl edge r.code r.hb r.hk r.pc reads ty.1, fun _ => named _ _ _ _ _ rfl,
-      resTy (fun e => by
-        rw [e] at hopE
-        unfold mach_verify.segprod.B_CALL_BIF certcheck_mach.path_check.B_PRIM at hopE
-        exact absurd hopE (by decide)) (fun d hd => by
+      resTy (by intro _ _ _ h; cases h) (fun d hd => by
         obtain rfl : d = dst := List.mem_singleton.mp hd
         exact ty.1),
       fin.1 vs (by intros; simp) (fun _ h => h) ty.2 reads⟩

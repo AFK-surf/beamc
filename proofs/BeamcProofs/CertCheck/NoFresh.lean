@@ -513,7 +513,7 @@ theorem taken_pairedKey {f : BeamcCore.Opt.ssa.SsaFunction} {pc : BeamcCore.Opt.
     obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.exc_decide_shape hex
     exact (pair_barrier_check_map (by rwa [hb]) hins hkey hpb hrow_at
       (congrArg (·.1.1.1) hh) c1 c2 hp).keep rfl rfl rfl
-  · obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
+  · obtain ⟨-, -, -, key, r, ar3, ps1, w1, ps2, hkey, hpb, -, -, ⟨flag, -, hpd⟩, ⟨⟨env, rd, rfl⟩, -⟩⟩ := tk
     have c1 : ps1.next_pair.val = ps.next_pair.val + 1 := BeamcProofs.SsaSym.Ext.pair_barrier_next hpb
     obtain ⟨c2, hh⟩ := BeamcProofs.SsaSym.Ext.pair_barrier_next_bar hpb
     obtain ⟨n, rfl⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
