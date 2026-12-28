@@ -483,7 +483,9 @@ theorem fold2_noKid {x : Nat} {kf : U32} {ar0 out : BeamcCore.Opt.ssa_sym.sym.Ar
         · ok_inj hbr; obtain ⟨rfl, rfl⟩ := hbr; exact ⟨hg, nk, fun _ => .inr hi2⟩
         · rename_i hn
           obtain ⟨⟨acc2, self2⟩, hint, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
-          ok_inj hbr; obtain ⟨rfl, rfl⟩ := hbr
+          have e := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
           have g2 := BeamcProofs.CertCheck.AddSound.intern_grows hint
           refine ⟨⟨hg.1.trans g2.1, fun e => g2.2 (hg.2 e)⟩, ?_, fun ho => .inr ?_⟩
           · intro ho
@@ -507,5 +509,191 @@ theorem fold2_noKid {x : Nat} {kf : U32} {ar0 out : BeamcCore.Opt.ssa_sym.sym.Ar
       obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
       simp at step
     · ok_inj step; subst step; exact ⟨hg, nk, hacc⟩
+
+theorem fold3_noKid {x : Nat} {kf : U32} {ar0 out : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {live : alloc.vec.Vec (U32 × Bool)} {acc0 accOut : U32}
+    (hfr0 : ar0.nodes.val[x]? = some (.Fresh kf))
+    (nk0 : NoKid x ar0)
+    (hm : ∀ t ∈ live.val, t.1.val ≠ x)
+    (h0 : acc0 = ssa_sym.sym.NONE ∨ acc0.val ≠ x)
+    (h : ssa_sym.sym.Arena.rebuild_loop3 ar0 live acc0 0#usize = ok (out, accOut)) :
+    Grows ar0 out ∧ (out.overflow = false → NoKid x out) ∧
+      (out.overflow = false → accOut = ssa_sym.sym.NONE ∨ accOut.val ≠ x) := by
+  unfold ssa_sym.sym.Arena.rebuild_loop3 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (s : BeamcCore.Opt.ssa_sym.sym.Arena × U32 × Usize) =>
+      Grows ar0 s.1 ∧ (s.1.overflow = false → NoKid x s.1) ∧
+        (s.1.overflow = false → s.2.1 = ssa_sym.sym.NONE ∨ s.2.1.val ≠ x))
+    (fun (r : BeamcCore.Opt.ssa_sym.sym.Arena × U32) =>
+      Grows ar0 r.1 ∧ (r.1.overflow = false → NoKid x r.1) ∧
+        (r.1.overflow = false → r.2 = ssa_sym.sym.NONE ∨ r.2.val ≠ x))
+    ?_ ?_ _ _ ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, fun _ => nk0, fun _ => h0⟩ h
+  · rintro ⟨self, acc, i⟩ x' ⟨hg, nk, hacc⟩ step
+    simp only at hg nk hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop3.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      have hi2 : i2.val ≠ x := by
+        obtain ⟨h2b, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+        have := hm _ (List.getElem_mem h2b); rw [← e2] at this; exact this
+      obtain ⟨⟨self1, acc1⟩, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step; subst step
+      split at hbr
+      · obtain ⟨⟨self2, base⟩, hb0, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        obtain ⟨⟨acc2, self3⟩, hint, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        have e := Result.ok_injective hbr
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        have hbase : Grows self self2 ∧ (self2.overflow = false → NoKid x self2) ∧
+            (self2.overflow = false → base.val ≠ x) := by
+          split at hb0
+          · obtain ⟨⟨base1, self4⟩, himm, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
+            have e0 := Result.ok_injective hb0
+            simp only [Prod.mk.injEq] at e0
+            obtain ⟨rfl, rfl⟩ := e0
+            refine ⟨BeamcProofs.CertCheck.AddSound.imm_grows himm, ?_, ?_⟩
+            · intro ho2
+              have ho1 := BeamcProofs.CertCheck.ArenaOk.intern_overflow himm ho2
+              exact imm_noKid himm (nk ho1)
+            · intro ho2
+              exact imm_ne_fresh himm ho2 (prefix_getElem? hg.1 hfr0)
+          · rename_i hn
+            have e0 := Result.ok_injective hb0
+            simp only [Prod.mk.injEq] at e0
+            obtain ⟨rfl, rfl⟩ := e0
+            exact ⟨BeamcProofs.CertCheck.AddSound.grows_refl _, nk, fun ho => (hacc ho).resolve_left hn⟩
+        obtain ⟨g1, nk1, hb1⟩ := hbase
+        have g2 := BeamcProofs.CertCheck.AddSound.intern_grows hint
+        refine ⟨⟨(hg.1.trans g1.1).trans g2.1, fun e => g2.2 (g1.2 (hg.2 e))⟩, ?_, fun ho => .inr ?_⟩
+        · intro ho
+          have hself2 := BeamcProofs.CertCheck.ArenaOk.intern_overflow hint ho
+          exact intern_noKid hint (nk1 hself2) (by
+            intro ch hch
+            simp only [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW, List.mem_cons,
+              List.not_mem_nil, or_false] at hch
+            rcases hch with rfl | rfl
+            · exact hb1 hself2
+            · exact hi2)
+        · exact intern_ne_fresh hint ho (prefix_getElem? (hg.1.trans g1.1) hfr0) (by intro k h; cases h)
+      · have e := Result.ok_injective hbr
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        exact ⟨hg, nk, hacc⟩
+    · simp at step
+  · rintro ⟨self, acc, i⟩ r ⟨hg, nk, hacc⟩ step
+    simp only at hg nk hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop3.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact ⟨hg, nk, hacc⟩
+
+theorem rebuild_noKid {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {terms terms1 : alloc.vec.Vec (U32 × Bool)} {k : U64} {r : U32}
+    (hfr : ar.nodes.val[x]? = some (.Fresh kf))
+    (nk : NoKid x ar)
+    (hp : ∀ t ∈ terms.val, t.1.val ≠ x)
+    (h : ssa_sym.sym.Arena.rebuild ar terms k = ok (r, ar', terms1)) :
+    Grows ar ar' ∧ (ar'.overflow = false → NoKid x ar') ∧ (ar'.overflow = false → r.val ≠ x) := by
+  unfold ssa_sym.sym.Arena.rebuild at h
+  obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨live, hlive, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨self1, acc⟩, hf2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨self2, acc1⟩, hf3, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hm := BeamcProofs.CertCheck.AddReach.sort_allS
+    (BeamcProofs.CertCheck.AddReach.cancel_allP (P := fun u => u.val ≠ x) ht1 hp) hlive
+  obtain ⟨g2, nk2, a2⟩ := fold2_noKid hfr nk hm (.inl rfl) hf2
+  replace h : (if acc1 = ssa_sym.sym.NONE then (do
+        let (acc2, self3) ← ssa_sym.sym.Arena.imm self2 k
+        ok (acc2, self3, t1))
+      else if k = 0#u64 then ok (acc1, self2, t1)
+      else (do
+        let (c, self3) ← ssa_sym.sym.Arena.imm self2 k
+        let (acc2, self4) ← ssa_sym.sym.Arena.intern self3 (BeamcCore.Opt.ssa_sym.sym.Node.Add acc1 c)
+        ok (acc2, self4, t1))) = ok (r, ar', terms1) := h
+  by_cases ho1 : self1.overflow = true
+  · have ho2 : self2.overflow = true := by
+      have g3 := (BeamcProofs.CertCheck.AddReach.fold3_reach
+        (C := fun _ => True) (G := fun _ _ => True)
+        ⟨fun _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial⟩
+        (fun _ _ _ _ _ _ => trivial) (.inl rfl) hf3).1
+      exact g3.2 ho1
+    have ho' : ar'.overflow = true := by
+      split at h
+      · obtain ⟨⟨acc2, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+        ok_inj h; obtain ⟨-, rfl, -⟩ := h
+        exact (BeamcProofs.CertCheck.AddSound.imm_grows himm).2 ho2
+      · split at h
+        · ok_inj h; obtain ⟨-, rfl, -⟩ := h; exact ho2
+        · obtain ⟨⟨c, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨acc2, self4⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+          ok_inj h; obtain ⟨-, rfl, -⟩ := h
+          exact (BeamcProofs.CertCheck.AddSound.intern_grows hint).2
+            ((BeamcProofs.CertCheck.AddSound.imm_grows himm).2 ho2)
+    have g3 := (BeamcProofs.CertCheck.AddReach.fold3_reach
+      (C := fun _ => True) (G := fun _ _ => True)
+      ⟨fun _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ => trivial⟩
+      (fun _ _ _ _ _ _ => trivial) (.inl rfl) hf3).1
+    have gf : Grows self2 ar' := by
+      split at h
+      · obtain ⟨⟨acc2, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+        ok_inj h; obtain ⟨-, rfl, -⟩ := h
+        exact BeamcProofs.CertCheck.AddSound.imm_grows himm
+      · split at h
+        · ok_inj h; obtain ⟨-, rfl, -⟩ := h; exact BeamcProofs.CertCheck.AddSound.grows_refl _
+        · obtain ⟨⟨c, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨acc2, self4⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+          ok_inj h; obtain ⟨-, rfl, -⟩ := h
+          have gi := BeamcProofs.CertCheck.AddSound.imm_grows himm
+          have gn := BeamcProofs.CertCheck.AddSound.intern_grows hint
+          exact ⟨gi.1.trans gn.1, fun e => gn.2 (gi.2 e)⟩
+    exact ⟨⟨(g2.1.trans g3.1).trans gf.1, fun e => gf.2 (g3.2 (g2.2 e))⟩,
+      fun ho => by rw [ho'] at ho; cases ho,
+      fun ho => by rw [ho'] at ho; cases ho⟩
+  · have hno1 : self1.overflow = false := by cases h1 : self1.overflow <;> simp_all
+    obtain ⟨g3, nk3, a3⟩ := fold3_noKid (prefix_getElem? g2.1 hfr) (nk2 hno1) hm (a2 hno1) hf3
+    have g23 : Grows ar self2 := ⟨g2.1.trans g3.1, fun e => g3.2 (g2.2 e)⟩
+    split at h
+    · obtain ⟨⟨acc2, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -⟩ := e
+      have gi := BeamcProofs.CertCheck.AddSound.imm_grows himm
+      refine ⟨⟨g23.1.trans gi.1, fun e => gi.2 (g23.2 e)⟩, ?_, ?_⟩
+      · intro ho
+        exact imm_noKid himm (nk3 (BeamcProofs.CertCheck.ArenaOk.intern_overflow himm ho))
+      · intro ho
+        exact imm_ne_fresh himm ho (prefix_getElem? g23.1 hfr)
+    · rename_i hn
+      split at h
+      · have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -⟩ := e
+        exact ⟨g23, nk3, fun ho => (a3 ho).resolve_left hn⟩
+      · obtain ⟨⟨c, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨acc2, self4⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -⟩ := e
+        have gi := BeamcProofs.CertCheck.AddSound.imm_grows himm
+        have gn := BeamcProofs.CertCheck.AddSound.intern_grows hint
+        refine ⟨⟨(g23.1.trans gi.1).trans gn.1, fun e => gn.2 (gi.2 (g23.2 e))⟩, ?_, ?_⟩
+        · intro ho
+          have hself3 := BeamcProofs.CertCheck.ArenaOk.intern_overflow hint ho
+          have hself2 := BeamcProofs.CertCheck.ArenaOk.intern_overflow himm hself3
+          exact intern_noKid hint (imm_noKid himm (nk3 hself2)) (by
+            intro ch hch
+            simp only [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW, List.mem_cons,
+              List.not_mem_nil, or_false] at hch
+            rcases hch with rfl | rfl
+            · exact (a3 hself2).resolve_left hn
+            · exact imm_ne_fresh himm hself3 (prefix_getElem? g23.1 hfr))
+        · intro ho
+          exact intern_ne_fresh hint ho (prefix_getElem? (g23.1.trans gi.1) hfr) (by intro k h; cases h)
 
 end BeamcProofs.CertCheck.PendFresh
