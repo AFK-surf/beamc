@@ -122,7 +122,8 @@ theorem invBody_event_barrier_c (bgc : BarrierGcGrowsP) {X : CutCtx World}
                   cases a with
                   | Fresh j => exact absurd ha (nF j)
                   | Opaque op a1 a2 =>
-                    simp only [BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
+                    simp only [Option.map_some,
+                      BeamcProofs.RouteB.Checker.MachInv.ofExtractedLeaf,
                       BeamcProofs.RouteB.Checker.MachInv.decodeLeaf,
                       BeamcProofs.SsaSym.W.ofExtracted, Option.some.injEq] at hk
                     split at hk
