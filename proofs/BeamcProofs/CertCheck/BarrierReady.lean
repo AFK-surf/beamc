@@ -234,6 +234,7 @@ theorem deadIsMapGet_of_env {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List Be
   refine ⟨hm, fun u hu => ⟨fun he => ?_, fun hr => (hl u hu).2 (hread u.val hr)⟩⟩
   have hne : i ≠ BeamcProofs.SsaSym.NONE := by
     have : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
+    have hle := pre.length_le
     omega
   have hr := (env.1 u i he hne).2
   obtain ⟨x, hx⟩ := env.2.2.2.2 u i he hne
@@ -257,22 +258,15 @@ theorem src_term_edge_readableSub {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena}
     have heq : f.blocks.val[bu.val]'lt = blk := Option.some.inj ((List.getElem?_eq_getElem lt).symm.trans hb)
     obtain ⟨uses, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ops, arS⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    simp only [] at h
     cases hov : arS.overflow
     case true =>
-      rw [hov] at h
-      simp only [↓reduceIte] at h
-      cases Result.ok_injective h
-    rw [hov] at h
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+      exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hov h) (fun e => by cases Result.ok_injective e)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hov h
     obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     cases hb1 : b1
     case true =>
-      rw [hb1] at h
-      simp only [↓reduceIte] at h
-      cases Result.ok_injective h
-    rw [hb1] at h
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
+      exact absurd (BeamcProofs.SsaSym.Ext.iteB_t hb1 h) (fun e => by cases Result.ok_injective e)
+    replace h := BeamcProofs.SsaSym.Ext.iteB_f hb1 h
     have termCase : ∀ {ts : BeamcCore.Opt.ssa_sym.ssa.TermSym},
         (match ts with
           | .Goto cond edges =>
@@ -327,26 +321,24 @@ theorem sil_readableSub {Ls : Nat → Prop} {f : BeamcCore.Opt.ssa.SsaFunction}
   | row bu kk n _ h np _ _ ih =>
     obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, htn⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_next h np
-    have hread : _ = _ := by
-      rcases htn with ⟨-, -, hps, -⟩ | ⟨-, -, -, _, _, -, -, -, hps, -⟩ | ⟨-, _, _, _, _, -, -, -, -, -, hps, -⟩
-      · exact congrArg certcheck_mach.path_check.P.readable hps
-      · exact hps
-      · exact hps
-    exact ih.trans (ReadableSub.of_eq hread)
+    refine ih.trans (ReadableSub.of_eq ?_)
+    rcases htn with ⟨-, -, hps, -⟩ | ⟨-, -, -, _, _, -, -, -, hps, -⟩ | ⟨-, _, _, _, _, -, -, -, -, -, hps, -⟩
+    · exact congrArg certcheck_mach.path_check.P.readable hps
+    · exact hps
+    · exact hps
   | taken bu kk n _ h np bind _ _ ih =>
     have hbp := (BeamcProofs.SsaSym.Ext.bind_params_spec bind).2.2.2.1
     obtain ⟨_, _, _, _, _, -, -, -, -, -, -, -, _, _, -, -, htk, -⟩ :=
       BeamcProofs.SsaSym.Ext.src_row_taken h
-    have hread : _ = _ := by
-      rcases htk with ht | he | hp
-      · obtain ⟨-, _, _, _, _, hnd, -, -, -, _, _, hps⟩ := ht
-        obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
-        rw [hps]
-        dsimp only
-        rw [hnd_eq]
-      · exact absurd np (BeamcProofs.SsaSym.Ext.takenExc_pairs he)
-      · exact absurd np (BeamcProofs.SsaSym.Ext.takenPrim_pairs hp)
-    exact ih.trans ((ReadableSub.of_eq hbp).trans (ReadableSub.of_eq hread))
+    refine ih.trans ((ReadableSub.of_eq hbp).trans (ReadableSub.of_eq ?_))
+    rcases htk with ht | he | hp
+    · obtain ⟨-, _, _, _, _, hnd, -, -, -, _, _, hps⟩ := ht
+      obtain ⟨_, hnd_eq⟩ := BeamcProofs.SsaSym.Ext.next_dec_shape hnd
+      rw [hps]
+      dsimp only
+      rw [hnd_eq]
+    · exact absurd np (BeamcProofs.SsaSym.Ext.takenExc_pairs he)
+    · exact absurd np (BeamcProofs.SsaSym.Ext.takenPrim_pairs hp)
   | term bu n arm hb ht h bind _ _ ih =>
     have hbp := (BeamcProofs.SsaSym.Ext.bind_params_spec bind).2.2.2.1
     have htr := src_term_edge_readableSub hb ht h
