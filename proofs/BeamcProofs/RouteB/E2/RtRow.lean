@@ -323,28 +323,24 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
           (x &&& 2 ^ 32 = 0 → (x / 2 ^ 32) % 2 = 0) := by
         intro x
         have ht : Nat.testBit x 32 = decide ((x / 2 ^ 32) % 2 = 1) := by
-          simp [Nat.testBit_to_div_mod, Nat.shiftRight_eq_div_pow]
+          rw [Nat.testBit, Nat.shiftRight_eq_div_pow, show (1 : Nat) = 2 ^ 1 - 1 by rfl,
+            Nat.and_two_pow_sub_one_eq_mod]
+          simp [Nat.bne_eq_false_iff_eq]
+          omega
         have ha : (x &&& 2 ^ 32 ≠ 0) ↔ Nat.testBit x 32 = true := by
-          rw [Nat.testBit, Nat.and_comm]
           constructor
           · intro hne
-            have hdiv : (x / 2 ^ 32) % 2 = 1 := by
-              by_contra h0
-              have : (x / 2 ^ 32) % 2 = 0 := by omega
-              have : x &&& 2 ^ 32 = 0 := by
-                rw [Nat.eq_zero_iff_testBit_eq_false]
-                intro j
-                rw [Nat.testBit_and]
-                by_cases hj : j = 32
-                · subst hj; simp [Nat.testBit_to_div_mod, Nat.shiftRight_eq_div_pow, this]
-                · have : (2 ^ 32 : Nat).testBit j = false := by
-                    rw [Nat.testBit_two_pow]; simp [hj]
-                  simp [this]
-              exact hne this
-            simp [Nat.shiftRight_eq_div_pow, hdiv]
+            cases hb : Nat.testBit x 32
+            · exfalso; apply hne
+              apply Nat.eq_of_testBit_eq; intro j
+              rw [Nat.testBit_and, Nat.zero_testBit]
+              by_cases hj : j = 32
+              · subst hj; simp [hb]
+              · simp [Nat.testBit_two_pow, hj]
+            · rfl
           · intro htb h0
             have h1 := congrArg (fun n => Nat.testBit n 32) h0
-            rw [Nat.testBit_and, Nat.testBit_two_pow_self, Bool.and_true] at h1
+            rw [Nat.testBit_and, Nat.testBit_two_pow_self, Bool.and_true, Nat.zero_testBit] at h1
             exact absurd (htb.symm.trans h1) (by decide)
         constructor
         · intro hne; exact of_decide_eq_true (ht.symm.trans (ha.mp hne))
@@ -363,7 +359,7 @@ theorem rt_row_call_ok {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.
             apply UScalar.eq_of_val_eq
             rw [hi5', hi3']
             exact hz
-          exact absurd this hne0
+          simp [this] at hne0
         obtain ⟨⟨r2, ar1⟩, hq, h⟩ := (bind_eq_ok _ _ _).mp h
         have e := Result.ok_injective h
         simp only [Prod.mk.injEq] at e
