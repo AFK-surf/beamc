@@ -2161,7 +2161,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         have hheld := BeamcProofs.CertCheck.RetWord.result_held H.hs H.hpc H.tgt H.iter H.event H.facts2 ba
           (fun stp h => by
             cases Option.some.inj (hstp_a2.symm.trans h)
-            exact onlyR.noMem) hbar (by rw [hbar_one]; simp)
+            exact onlyR.noMem) hbar (r := q) (by rw [hbar_one]; simp)
         obtain ⟨qreg, hqreg⟩ := hheld
         have hword := BeamcProofs.CertCheck.CallRet.call_held R0 CutStepGlue.gcGrows H.path.2.2.1 H.tgt H.hpc H.hs
           (F.fwd ci H.hs) H.iter H.event H.facts2 ba
