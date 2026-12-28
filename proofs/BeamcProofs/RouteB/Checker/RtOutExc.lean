@@ -794,7 +794,7 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       have pre1c : ar1c.nodes.val <+: ar.nodes.val := g_xr.1.trans pre3
       have hn := (BeamcProofs.CertCheck.AddSound.intern_node himm pre1c no1c).1
       intro e; exact BeamcProofs.CertCheck.SegprodSound.ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 cs.2.1 (by rw [e, ← BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
-    simp [Array.to_slice, Array.make, hph_ne, BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]
+    simp [Array.to_slice, Array.make, valued, hph_ne]
   have one : ∀ j (hj : j < new.length), new[j].val ≠ ssa_sym.sym.NONE ∧ ∃ ad : U32, new[j].loc = .Mem ad 8#u8 ∧
       CtxOff (wArena ar) ad.val (BitVec.ofNat 64 (ctxOffXRegs + 8 * j)) ∧
       ∀ r, (alloc.vec.Vec.deref res).val[valued (a.writes.val.take (ws0.val.length + j))]? = some r →
@@ -2563,19 +2563,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 ds0.length = vs0.length →
                 FullSsa.bindResults regs (ds0.map (slot (P.X g).entry)) vs0 =
                 some (BeamcProofs.SsaSym.Ext.writesOf (P.X g).entry ds0 vs0 regs) := by
-              intro ds0
-              induction ds0 with
-              | nil => intro vs0 regs hl; cases vs0 <;> simp [FullSsa.bindResults, BeamcProofs.SsaSym.Ext.writesOf] at hl ⊢
-              | cons d ds ih =>
-                intro vs0 regs hl
-                cases vs0 with
-                | nil => simp at hl
-                | cons v vs0 =>
-                  simp only [List.length_cons] at hl
-                  simp only [List.map_cons, FullSsa.bindResults, BeamcProofs.SsaSym.Ext.writesOf,
-                    List.zip_cons_cons, List.foldl_cons, List.length_cons]
-                  rw [if_pos (by simp; exact Nat.add_right_cancel hl)]
-                  exact ih vs0 _ (Nat.add_right_cancel hl)
+              intro ds0 vs0 regs hl
+              simp only [FullSsa.bindResults, BeamcProofs.SsaSym.Ext.writesOf]
+              rw [if_pos (by simp; exact hl)]
+              congr 1
+              rw [List.zip_map_left, List.foldl_map]
             rw [hbr dsM.val vs σ1.frame.regs hds_vs]
             exact ⟨_, rfl, rfl, rfl, rfl,
               { world := rfl, mailbox := rfl, pid := rfl, stack := rfl, handlers := id, caught := fun _ => id }⟩
@@ -2780,12 +2772,11 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   have hge : (1#usize).val ≤ (Slice.len usM.deref).val := by simp [Slice.len, deref_val]; omega
                   have sp := UScalar.sub_spec (x := Slice.len usM.deref) (y := 1#usize) hge
                   have ⟨i3, hi3⟩ : ∃ i3, Slice.len usM.deref - 1#usize = ok i3 := by
-                    revert sp
-                    generalize Slice.len usM.deref - 1#usize = r
-                    cases r with
-                    | ok i3 => intro _; exact ⟨i3, rfl⟩
-                    | fail _ => intro h; exact absurd h (by simp [WP.spec])
-                    | div => intro h; exact absurd h (by simp [WP.spec])
+                    have h := UScalar.sub_equiv (Slice.len usM.deref) 1#usize
+                    split at h
+                    · exact ⟨_, ‹_›⟩
+                    · exfalso; simp [Slice.len, deref_val] at h; omega
+                    · exfalso; exact absurd h (by simp)
                   rw [hi3, WP.spec_ok] at sp
                   exact ⟨i3, hi3, by simp [Slice.len, deref_val] at sp; omega⟩
                 simp only [hi3, bind_ok, ok.injEq, decide_eq_true_eq]
@@ -2838,8 +2829,10 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                 cases ek; subst eb
                 obtain rfl := Option.some.inj (Qm.hb.symm.trans hb2')
                 have e := Option.some.inj (Qm.hk.symm.trans hk2)
-                injection e with _ epop _
-                cases hpop_eq.symm.trans epop
+                injection e with _ epopM _
+                have eQ := Option.some.inj (QM.hk.symm.trans Qm.hk)
+                injection eQ with _ epopQ _
+                rw [← epopQ, hpop_eq] at epopM; cases epopM
               | param _ _ ht _ hp _ =>
                 have there : Defines (P.X g).f d _ none := ⟨_, ht, List.mem_of_getElem? hp⟩
                 cases (Defines.unique QM.uniq here there).2
@@ -2942,7 +2935,8 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             show BeamcProofs.RouteB.Checker.CutCompose.low P.runtime P.code σ1 = .done (tr' ++ [.evExit e2]) (.exited e2)
             unfold BeamcProofs.RouteB.Checker.CutCompose.low BeamcProofs.Top.resumeStep
             have hnh1 : CutUnwindEntry.NoHandlers σ1 := stack.2.2.2.2.1.keep pk.handlers pk.stack
-            rw [← (S.shared g hg).2.2.2.1, ← (S.shared g hg).2.2.2.2.1, hstepM, hwrites_eq, hep_get, hflM_eq]
+            rw [← (S.shared g hg).2.2.2.1, ← (S.shared g hg).2.2.2.2.1, hstepM, hwrites_eq, hep_get, hflM_eq,
+              hfail_none (by rw [hpop_eq]; intro h; cases h) hflM_eq]
             simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.primitiveBlock,
               BeamcProofs.Opt.Extracted.CoreToFullSsa.lowerPrimitive, FullSsa.exec,
               FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
