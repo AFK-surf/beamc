@@ -473,20 +473,23 @@ theorem gcOut_lanes (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
     termLane_of_out out (BeamcProofs.CertCheck.WalkGcStep.no_back ov fa.2.2.1) fun x hx hv t v hv' =>
       termVal_lane envT typed link lane preS leaf (termVal_back nnv (p01.trans p12) p23 (hterms ▸ hx)) hv'
         (fun hdr => by
-          rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?] at hv
-          obtain ⟨nd, hnd', hval⟩ := (by simpa [Option.any_eq_true, Option.map_eq_some_iff] using hv :
-            ∃ nd, ar3.nodes.val[x.val]? = some nd ∧ isValueNode (ofExtractedLeaf nd) = true)
-          have hlt : x.val < y.1.nodes.val.length := by
-            by_contra hge
-            have h0 := nnv x.val (ofExtractedLeaf nd) (by simpa [wArena] using Nat.le_of_not_lt hge) (by
-              rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hnd']; rfl)
-            rw [hval] at h0; cases h0
-          have hy_nd : y.1.nodes.val[x.val]? = some nd := by
-            have := prefix_getElem? ((p01.trans p12).trans p23) (List.getElem?_eq_getElem hlt)
-            rw [this] at hnd'; exact Option.some.inj hnd' ▸ List.getElem?_eq_getElem hlt
-          cases nd with
-          | Val u => exact hnd x.val t v hdr hv' u (prefix_getElem? preS hy_nd)
-          | _ => simp [ofExtractedLeaf, isValueNode] at hval)
+          rcases hdr.2.2 with ⟨u, hu, -⟩ | ⟨k, hk, -⟩
+          · exact hnd x.val t v hdr hv' u hu
+          · rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?] at hv
+            obtain ⟨nd, hnd', hval⟩ := (by simpa [Option.any_eq_true, Option.map_eq_some_iff] using hv :
+              ∃ nd, ar3.nodes.val[x.val]? = some nd ∧ isValueNode (ofExtractedLeaf nd) = true)
+            have hlt : x.val < y.1.nodes.val.length := by
+              by_contra hge
+              have h0 := nnv x.val (ofExtractedLeaf nd) (by simpa [wArena] using Nat.le_of_not_lt hge)
+                (prefix_getElem? (wArena_prefix p23) (by rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hnd']; rfl))
+              rw [hval] at h0; cases h0
+            have hy_nd : y.1.nodes.val[x.val]? = some nd := by
+              have := prefix_getElem? (p01.trans p12) (List.getElem?_eq_getElem hlt)
+              rw [this] at hnd'; exact Option.some.inj hnd' ▸ List.getElem?_eq_getElem hlt
+            have hS := prefix_getElem? preS hy_nd
+            rw [hS] at hk
+            obtain rfl := Option.some.inj hk
+            simp [ofExtractedLeaf, decodeLeaf, ofExtracted, isValueNode] at hval)
   have ub : ∀ i w, (wArena ar1)[i]? = some w → BeamcProofs.CertCheck.Collect.unbVal (ubS st1) w = true →
       ∀ v, vn i ≠ some (.Term, v) := by
     intro j w hw hu v
