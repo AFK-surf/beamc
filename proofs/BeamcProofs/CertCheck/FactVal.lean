@@ -333,7 +333,7 @@ theorem branchFacts_new {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bo
         subst hi3'
         have hz := size_val hi2 hi4
         rw [hdk] at hlen
-        show i4.val = ((vs.length : Nat) : Int) + 1
+        show i4.val ≤ ((vs.length : Nat) : Int) + 1
         rw [hz, hlen]
       all_goals exact .inl (triv h)
     all_goals exact .inl (triv h)

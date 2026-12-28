@@ -781,8 +781,8 @@ theorem srcStart_zero {X : CutCtx World} {pi ci : Std.Usize} {ar0 : BeamcCore.Op
     {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
     (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0) :
     psS0.step.val = 0 ∧ psS0.next_pair.val = 0 ∧ psS0.next_bar.val = 0 := by
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
-    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, lits, ar4, br, bf, tr, ar5, st3, ps, cur, tend, mem, ar6, st4,
+    heap, st5, heap0, st0, st6, room, al, -, -, -, -, -, -, hloop, -, -, -, -, -, -, rfl⟩ := hs
   obtain ⟨n, stp, e, -, hw⟩ := path_loop1_walk hloop
   have a := WalkRun.srcStep hw
   have b := (WalkRun.keep hw).2.2.1

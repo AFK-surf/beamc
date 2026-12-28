@@ -474,8 +474,8 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
   have gEv : Grow (ar, st) (ar2, st2) := tgt_event_grow (barGrows gcG) H.event
   -- the walk after the event
   have hT1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-    obtain ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, w⟩ := H.tgt
-    exact ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5,
+    obtain ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := H.tgt
+    exact ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6,
       .event (.iter w H.iter) H.event⟩
   have uq2 := (facts_at hA ct hlt hT1 rfl).2
   have sia2 := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R0 gcG hT1 (.inl rfl) H.facts2).1
@@ -509,9 +509,17 @@ theorem barTgt_at (R0 : Reads) (gcG : GcGrows) (S : ProgStat P mabi row sigs) (r
   have up := bar_up x86 F frame H (by rw [← x86]; exact fr)
   obtain ⟨target, hri, hroles⟩ := B.roles
   have sin : SIn (InRoles (P.X g).abi) st := by
-    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, _, w⟩ := id H.tgt
+    obtain ⟨_, _, _, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, hsr, _, _, _, hsm, _, w⟩ := id H.tgt
+    have hst : SIn (InRoles (P.X g).abi) stM0 := by
+      have hfM := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+      unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hfM
+      have hr : stM0.regs = st0.regs := congrArg (·.regs) hfM
+      have hh : stM0.heap_reg = st0.heap_reg := congrArg (·.heap_reg) hfM
+      have h0 : SIn (InRoles (P.X g).abi) st0 := B.start hsr
+      exact ⟨fun r y ⟨e, he, h1, h2⟩ => h0.1 r y ⟨e, by rw [← hr]; exact he, h1, h2⟩,
+        by rw [hh]; exact h0.2⟩
     exact BeamcProofs.CertCheck.RegsIn.regsIn_run _ R0 (w.iter H.iter) (.inr fun _ h => by cases h) (B.writes ci hs) hL
-      (B.start hsr)
+      hst
   have fc86 : Callee.FrameCert Arch.x86 P.prog := by
     rw [← x86]
     exact fc

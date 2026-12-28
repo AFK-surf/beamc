@@ -263,8 +263,8 @@ include hr hT hi hte in
 theorem memOpen_run (R0 : Reads) (epo : EpochOpens R) (ha : R.ATrav k0 (i + 1) k') :
     P.ma g k0 pi ar0 w0 st2.epoch.val = some (R.T.st k'.1).m.mem := by
   have hT1 : TgtAt (P.X g) pi ci ar0 w0 (i + 1) (restart ar2 st2 cur2) ps' lits := by
-    obtain ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, w⟩ := hT
-    exact ⟨a1, b1, c1, w1, ar3, st0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, .event (.iter w hi) hte⟩
+    obtain ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, w⟩ := hT
+    exact ⟨a1, b1, c1, w1, ar3, st0, stM0, env, rd, ar4, br, bf, trs, al, h1, h2, h3, h4, h5, h6, .event (.iter w hi) hte⟩
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   have e := tgt_gc_epoch R0 hy hi hte
   exact epo ha hr.2.1 hT hT1 hy rfl (by show y.2.1.epoch.val < st2.epoch.val; omega)

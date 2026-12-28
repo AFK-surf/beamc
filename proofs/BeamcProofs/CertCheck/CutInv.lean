@@ -85,15 +85,16 @@ def TgtAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym.sy
     (psT : certcheck_mach.path_check.P) (lits : certcheck_word.Lits) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st env rd ar4 br bf tr al,
+  ∃ w1 ar3 st stM env rd ar4 br bf tr al,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
       X.cert.paths.val[pi.val] (alloc.vec.Vec.deref rd) = ok (some br, ar4) ∧
     certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok tr ∧
+    BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
-      (ar4, st, { step := 0#u32, choice := 0#u32 },
+      (ar4, stM, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
       (startP env rd lits bf br tr al) i y psT
 
@@ -107,14 +108,15 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     (wS0 : Std.U64) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length)
     (hs : ci.val < X.segs.val.length),
-  ∃ w1 ar3 st env rd lits ar4 br bf tr ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0 st6 room al,
+  ∃ w1 ar3 st stM env rd lits ar4 br bf tr ar5 st3 ps cur tend mem ar6 st4 heap st5 heap0 st0 st6 room al,
     StartRun X.f X.cert X.abi X.bifs ci.val ar0 w0 w1 ar3 st env rd lits ∧
     AliveRun X.f X.cert X.abi ci.val ar0 al ∧
     certcheck_mach.path_check.paired_results ar3 X.f X.cert.cut.paths.val[pi.val]
       X.cert.paths.val[pi.val] (alloc.vec.Vec.deref rd) = ok (some br, ar4) ∧
     certcheck_mach.path_check.term_results ar4 X.f (alloc.vec.Vec.deref br) = ok tr ∧
+    BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
-    certcheck_mach.path_check.path_loop1 ar4 w1 X.cert.cut.paths.val[pi.val] X.segs.val[ci.val] st
+    certcheck_mach.path_check.path_loop1 ar4 w1 X.cert.cut.paths.val[pi.val] X.segs.val[ci.val] stM
       opt_verify.VALID (startP env rd lits bf br tr al) { step := 0#u32, choice := 0#u32 } none true =
       ok (ar5, wS0, X.cert.cut.paths.val[pi.val], st3, opt_verify.VALID, ps, cur, tend) ∧
     alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U8 × Std.U32)) st3.mem = ok mem ∧

@@ -368,7 +368,7 @@ theorem heapZone_of {Zn' : Zones} {ar1 : Coh.Arena} {st1 st' : Coh.MState} {E : 
     (tagV : ∀ e ∈ st'.tags.val, ((RouteB.Checker.MachInv.wArena ar1)[e.1.val]?.any SsaSym.W.isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st'.sizes.val, ((RouteB.Checker.MachInv.wArena ar1)[e.1.val]?.any SsaSym.W.isValueNode) = true →
-      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
+      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
   intro b k w _ tw sn hvb
   have hbT : b ∈ st'.terms.val := by
@@ -491,7 +491,7 @@ theorem heapZone_of_held {Zn' : Zones} {R R' : Reads} {roots : Slice opt_verify.
     (tagV : ∀ e ∈ st'.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st'.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
+      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
   refine heapZone_of zone (fun b hb sn hval => ?_) tagV sizeV
   obtain ⟨v, hvn, hr, hh⟩ := was b hb sn hval
@@ -528,7 +528,7 @@ theorem heapZone_of_out {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_word.L
     (tagV : ∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
+      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st2 E ρ g := by
   obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -, -, -⟩ := out
   exact heapZone_of_held (fun b hb _ _ => termHeld_core hcar g12 hlen hreg hT s8 slotTree no2 sm2 wf2 hc cv lane b hb)
@@ -564,7 +564,7 @@ theorem heapZone_of_boundary {Zn Zn' : Zones} {R R' : Reads} {lits : certcheck_w
     (tagV : ∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, E.valNode e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
+      ∀ v, E.valNode e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
     SegprodGcSite.HeapZone Zn' ar1 st1 st' E ρ g := by
   obtain ⟨v, T, G, Z, Mv, Pa, rfl, -, -, -, -, hcar, g12, hlen, hreg, hG, hT, hZ, -⟩ := out
   exact heapZone_of_held
@@ -611,7 +611,7 @@ theorem heapZone_collect {abi : Abi} {P : Prog} {runtime : BeamcProofs.Spec.Runt
     (tagV : ∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, vn e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
+      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
     ∀ E ρ φ, Coh Zn R ar1 st1 E ρ φ → PE E → E.valNode = vn →
       BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView Arch.x86 P s) →
       ∀ g : BitVec 64 → BitVec 64, (∀ w, w &&& 3#64 = 3#64 → g w = w) →
@@ -653,7 +653,7 @@ theorem heapZone_keep {arch : Arch} {abi : Abi} {P : Prog} {runtime : BeamcProof
     (tagV : ∀ e ∈ st1.tags.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
       ∀ v, vn e.1.val = some (.Term, v) → ptag v = e.2.val)
     (sizeV : ∀ e ∈ st1.sizes.val, ((wArena ar1)[e.1.val]?.any isValueNode) = true →
-      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val = es.length + 1) :
+      ∀ v, vn e.1.val = some (.Term, v) → ∃ es, v = .tuple es ∧ e.2.val ≤ es.length + 1) :
     ∀ E ρ φ, Coh Zn (Reads.ofState s.m) ar1 st1 E ρ φ → PE E → E.valNode = vn →
       BeamcProofs.CertCheck.LiveWalk.Cov E.live ar1 st1 → E.view.Le (heapView arch P s) →
       SegprodGcSite.HeapZone Zn' ar1 st1 st2 E ρ id := by

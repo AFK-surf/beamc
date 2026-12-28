@@ -408,7 +408,7 @@ theorem termRes_at {World : Type} (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrow
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID) :
     ∀ t ∈ psT.term_res.val, TermLeaf X.f y.1 t := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, hw⟩ := ht
   intro t ht
   rw [walkRun_termRes hw] at ht
   exact (termResults_typed htr t ht).mono (walkRun_grow R gcG (barGrows gcG) hw hy).1

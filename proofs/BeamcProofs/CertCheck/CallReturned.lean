@@ -172,7 +172,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
   have B := back bar0 hbar0
   have resV : ResVal ps' ar2 := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, -, hw⟩ := ht
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, -, -, hpr, -, hsm, -, hw⟩ := ht
     have w2 := (hw.iter hi).event hte
     have no4 : ar4.overflow = false := BeamcProofs.CertCheck.LiveWalk.ovf_of_grows
       (walkRun_grow R0 gcG (barGrows gcG) w2 (.inl rfl)) no2

@@ -89,6 +89,8 @@ structure StepsOwe (R : WRun P mabi) (row : MachEv.AbiRow) : Prop where
 structure RunOwes (row : MachEv.AbiRow) (τ : Traj (edgeW P mabi) s0) : Prop where
   /-- The preamble's reads (START-NODES). -/
   start : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.PendFreeStart.StartReads (P.X g) c
+  /-- Soundness of `src_must_facts` for every cut-entry source state. -/
+  smSound : ∀ g, g < P.nfun → ∀ c : Nat, BeamcProofs.CertCheck.CutWalk.SmSound (P.X g) c
   steps : StepsOwe (selfRun τ) row
   abs : ∀ g, g < P.nfun → ∀ i, InLen τ.len (i + 1) → ¬ MacroBounds.B P τ.st (i + 1) → AbsorbedAt P τ.st g i
   stub : ∀ m, InLen τ.len m → InStub P τ.st m → ∃ op, opOf P (τ.st m) = some op ∧ StubLike op
@@ -140,6 +142,7 @@ theorem obl_self (R0 : Reads) {row : MachEv.AbiRow} {sigs : Sigs}
     (stepW_of R0 (S _ _ _) r h.steps.step) (stepL_of R0 (S _ _ _) r h.steps.left) ulens hne
   intro g eC pin c σs k hg hk hs
   exact startFacts_run (baseRun τ) hs.2.2.1 hs.2.2.2 (((S P.cm P.ma P.pw).fn g hg).sorted c) (h.start g hg c)
+    (h.smSound g hg c)
 
 /-! ## The boot -/
 

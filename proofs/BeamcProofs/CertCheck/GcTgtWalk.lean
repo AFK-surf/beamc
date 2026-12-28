@@ -453,8 +453,10 @@ theorem gcOut_lanes (R : Reads) (gcG : GcGrows) {X : CutCtx World} {c : Nat} {σ
   have nnv := (BeamcProofs.CertCheck.NoNewValue.event_noNew R hA ct hlt ht hpc hsg hi hte).1
   have hub : certcheck_mach.path_check.unboxed_lanes X.f = ok y.2.1.unboxed := by
     unfold TgtAt at ht
-    obtain ⟨_, _, _, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, hsr, _, _, _, _, hw⟩ := ht
-    rw [BeamcProofs.CertCheck.RegsIn.unboxed_run R hw (.inl hr)]
+    obtain ⟨_, _, _, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, hsr, _, _, _, hsm, _, hw⟩ := ht
+    have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+    rw [BeamcProofs.CertCheck.RegsIn.unboxed_run R hw (.inl hr),
+      show stM.unboxed = st0.unboxed by unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf; rw [hmf]]
     exact BeamcProofs.CertCheck.StartUnboxed.startRun_unboxed hsr
   obtain ⟨arS, Es, preS, typed, envT, link⟩ := BranchFactsOf.vals_linked R gcG hA ht hr vo.1
   have lane : VnLane vn := vo.2.2.2.1
@@ -540,8 +542,8 @@ theorem gcTgt_walk (gcG : GcGrows) {X : CutCtx World} {entryCsr entryCsr' : Nat 
   have nnv := (BeamcProofs.CertCheck.NoNewValue.event_noNew R hA ct hlt ht hpc hsg hi hte).1
   have hz : TgtAt X pi ci ar0 w0 (i + 1) (ar, st, cur, .Gc k, false) psT lits := by
     unfold TgtAt at ht ⊢
-    obtain ⟨h1, h2, h3, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, a, b, c, d, f, hw⟩ := ht
-    exact ⟨h1, h2, h3, w1, ar3, st0, env, rd, ar4, br, bf, tr, al, a, b, c, d, f, .iter hw hi⟩
+    obtain ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, hw⟩ := ht
+    exact ⟨h1, h2, h3, w1, ar3, st0, stM, env, rd, ar4, br, bf, tr, al, a, b, c, d, e, f, .iter hw hi⟩
   have sia := (BeamcProofs.CertCheck.InArenaWalk.heapReg_tgtAt R gcG hz (.inr fun _ h => by cases h) fa).1
   obtain ⟨arH, hom⟩ := BeamcProofs.CertCheck.StartGrows.homesInv_tgtAt' R gcG ht (.inl hr)
   obtain ⟨rv, -⟩ := BeamcProofs.CertCheck.PendBarrier.res_at gcG R ht hr fy.2.2.1

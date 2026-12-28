@@ -66,19 +66,20 @@ theorem tgtRun_of_tgtAt {X : CutCtx World} {pi ci : Std.Usize}
       x0 ps0 i ys pss := by
   have h0 := ht 0 (Nat.zero_le _)
   unfold TgtAt at h0
-  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hbf, -⟩ := h0
-  refine ⟨(ar4, st, { step := 0#u32, choice := 0#u32 },
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, hal, hpr, htr, hsm, hbf, -⟩ := h0
+  refine ⟨(ar4, stM, { step := 0#u32, choice := 0#u32 },
     certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true), startP env rd (lits 0) bf br tr al,
     ⟨rfl, fun j hj => ?_, hy⟩⟩
   have hj' := ht j hj
   unfold TgtAt at hj'
-  obtain ⟨_, _, _, w1', ar3', st', env', rd', ar4', br', bf', tr', al', hsr', hal', hpr', htr', hbf', hw⟩ := hj'
+  obtain ⟨_, _, _, w1', ar3', st', stM', env', rd', ar4', br', bf', tr', al', hsr', hal', hpr', htr', hsm', hbf', hw⟩ := hj'
   obtain ⟨rfl, rfl, rfl, rfl, rfl, hl⟩ := startRun_det hsr hsr'
   obtain rfl := AliveRun.det hal hal'
   rw [hpr] at hpr'
   simp only [Result.ok.injEq, Prod.mk.injEq, Option.some.injEq] at hpr'
   obtain ⟨rfl, rfl⟩ := hpr'
   rw [htr] at htr'; obtain rfl := Result.ok_injective htr'
+  rw [hsm] at hsm'; obtain rfl := Result.ok_injective hsm'
   rw [hbf] at hbf'; obtain rfl := Result.ok_injective hbf'
   rw [hl] at hw
   exact hw

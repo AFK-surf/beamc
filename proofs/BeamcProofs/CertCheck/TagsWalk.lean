@@ -907,11 +907,12 @@ theorem tagsBelow_tgtAt (R : BeamcProofs.SsaSym.W.Reads) (gcG : GcGrows) {X : Cu
     (hy : y.2.2.2.2 = true ∨ ∀ k, y.2.2.2.1 = .Bad k → k = opt_verify.VALID)
     (wf : Arena.WF (wArena y.1)) : TagsBelow y.1 y.2.1 := by
   unfold TgtAt at ht
-  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hbf, hw⟩ := ht
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, al, hsr, -, hpr, htr, hsm, hbf, hw⟩ := ht
   refine tagsBelow_run R gcG hw hy wf fun e he => ?_
-  have h0 : e ∈ st.tags.val := he
-  rw [(startRun_facts hsr).1.1] at h0
-  cases h0
+  rcases (BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm).2.1 e he with h0 | ⟨_, hlt⟩
+  · rw [(startRun_facts hsr).1.1] at h0
+    cases h0
+  · exact hlt
 
 end
 

@@ -6733,6 +6733,142 @@ mod path_check {
         }
     }
 
+    /// Look up the entry value id aliased to `v`, or `NONE` if overwritten by an intervening def.
+    fn resolve_alias(aliases: &[(u32, u32)], v: u32) -> u32 {
+        let mut i = aliases.len();
+        while i > 0 {
+            i -= 1;
+            if aliases[i].0 == v {
+                return aliases[i].1;
+            }
+        }
+        v
+    }
+
+    /// Check whether `st.tags` already holds `(w, tag)`.
+    fn has_tag_fact(tags: &[(u32, u64)], w: u32, tag: u64) -> bool {
+        let mut i = 0;
+        while i < tags.len() {
+            if tags[i].0 == w && tags[i].1 == tag {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Find the term node in `st.terms` for entry `Node::Val(orig_v)` and record a primary tag
+    /// (and optional minimum boxed tuple word size `min_sz`) proved by `SafeFrom`.
+    fn record_must_tag(ar: &Arena, st: &mut MState, orig_v: u32, tag: u64, min_sz: i64) {
+        if orig_v == NONE {
+            return;
+        }
+        if (orig_v as usize) < st.raw.len() && st.raw[orig_v as usize] {
+            return;
+        }
+        let mut found: u32 = NONE;
+        let mut i = 0;
+        while i < st.terms.len() {
+            let w = st.terms[i];
+            if let Node::Val(u) = ar.get(w) {
+                if u == orig_v {
+                    found = w;
+                    break;
+                }
+            }
+            i += 1;
+        }
+        if found == NONE {
+            return;
+        }
+        if !has_tag_fact(&st.tags, found, tag) {
+            st.tags.push((found, tag));
+        }
+        if min_sz > 0 && size_of_obj(&st.sizes, found) < min_sz {
+            st.sizes.push((found, min_sz));
+        }
+    }
+
+    /// Derive primary-tag and lower-bound tuple-size facts from source instructions that must
+    /// execute from `start_blk` before any branch, call, throw, or halt (`SafeFrom`).
+    pub(super) fn src_must_facts(ar: &Arena, f: &SsaFunction, st: &mut MState, start_blk: usize) {
+        let mut blk = start_blk;
+        let mut idx = 0usize;
+        let mut aliases: Vec<(u32, u32)> = Vec::new();
+        let mut steps = 0usize;
+        let mut jumps = 0usize;
+        let mut done = false;
+        while !done && blk < f.blocks.len() && steps < 256 && jumps < 64 {
+            let b = &f.blocks[blk];
+            if idx < b.instrs.len() {
+                steps += 1;
+                match &b.instrs[idx] {
+                    SsaInstr::TupleGet { dst, tuple, idx: tidx } => {
+                        let ov = resolve_alias(&aliases, tuple.0);
+                        let min_sz: i64 = (*tidx as i64) + 2;
+                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_BOXED, min_sz);
+                        aliases.push((dst.0, NONE));
+                    }
+                    SsaInstr::ConsHead { dst, list } => {
+                        let ov = resolve_alias(&aliases, list.0);
+                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0);
+                        aliases.push((dst.0, NONE));
+                    }
+                    SsaInstr::ConsTail { dst, list } => {
+                        let ov = resolve_alias(&aliases, list.0);
+                        record_must_tag(ar, st, ov, crate::abi::TAG_PRIMARY_LIST, 0);
+                        aliases.push((dst.0, NONE));
+                    }
+                    SsaInstr::RedsCheck { .. }
+                    | SsaInstr::HeapCheck { .. }
+                    | SsaInstr::Line { .. } => {}
+                    SsaInstr::ConstSmall { dst, .. }
+                    | SsaInstr::ConstAtom { dst, .. }
+                    | SsaInstr::ConstNil { dst }
+                    | SsaInstr::ConstFloatBits { dst, .. }
+                    | SsaInstr::ConstLiteral { dst, .. }
+                    | SsaInstr::BoxI64 { dst, .. }
+                    | SsaInstr::MakeTuple { dst, .. }
+                    | SsaInstr::MakeCons { dst, .. } => {
+                        aliases.push((dst.0, NONE));
+                    }
+                    _ => done = true,
+                }
+                idx += 1;
+            } else {
+                match &b.term {
+                    SsaTerm::Jump { target, args } => {
+                        let tb = target.0 as usize;
+                        if tb >= f.blocks.len() {
+                            done = true;
+                        } else {
+                            let next_params = &f.blocks[tb].params;
+                            if next_params.len() != args.len() {
+                                done = true;
+                            } else {
+                                let mut resolved: Vec<u32> = Vec::new();
+                                let mut i = 0;
+                                while i < next_params.len() {
+                                    resolved.push(resolve_alias(&aliases, args[i].0));
+                                    i += 1;
+                                }
+                                let mut j = 0;
+                                while j < next_params.len() {
+                                    aliases.push((next_params[j].0, resolved[j]));
+                                    j += 1;
+                                }
+                                blk = tb;
+                                idx = 0;
+                                jumps += 1;
+                            }
+                        }
+                    }
+                    _ => done = true,
+                }
+            }
+        }
+    }
+
     fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
         let heap_reg = abi.heap_reg;
         let c = &cert.cut;
@@ -6805,6 +6941,10 @@ mod path_check {
             None => return CC_SYNC,
         }
         ps.term_res = term_results(ar, f, &ps.bar_res);
+        // Must-run source facts at the cut entry (from `SafeFrom` on the source state).
+        if ci < c.cuts.len() {
+            src_must_facts(ar, f, &mut st, c.cuts[ci].1 as usize);
+        }
         // 1. The whole tgt walk: barriers get shared results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
         let mut end: Option<SegEnd> = None;
@@ -13278,5 +13418,86 @@ mod cut_tests {
         assert!(!path_check::cut_labels_match(&[(0, 0), (4, 0)], &[0, 3]));
         assert!(!path_check::cut_labels_match(&[(3, 0), (0, 0)], &[0, 3]));
         assert!(path_check::cut_labels_match(&[], &[]));
+    }
+
+    #[test]
+    fn src_must_facts_derives_tags_and_sizes_soundly() {
+        use alloc::vec;
+        use crate::ssa::{BlockId, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
+        let mut ar = Arena::new();
+        let v0 = ar.intern(Node::Val(0));
+        let v1 = ar.intern(Node::Val(1));
+        let v2 = ar.intern(Node::Val(2));
+        let v3 = ar.intern(Node::Val(3));
+
+        let mut st = MState::new();
+        st.terms.push(v0);
+        st.terms.push(v1);
+        st.terms.push(v2);
+        st.terms.push(v3);
+        st.raw.resize(4, false);
+        st.raw[3] = true; // raw stack trace: no fact may be recorded for it
+
+        let f = SsaFunction {
+            id: crate::ssa::FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 4,
+            conv: crate::ssa::CallConv::Boxed,
+            param_types: vec![ValType::Term; 4],
+            ret_types: vec![ValType::Term],
+            val_types: vec![ValType::Term; 4],
+            blocks: vec![
+                SsaBlock {
+                    id: BlockId(0),
+                    params: vec![ValId(0), ValId(1), ValId(2), ValId(3)],
+                    instrs: vec![
+                        SsaInstr::RedsCheck { cost: 1 },
+                        // Overwrite v2 before jumping: v2 must NOT get a fact in block 1.
+                        SsaInstr::ConstSmall { dst: ValId(2), val: 7 },
+                    ],
+                    term: SsaTerm::Jump {
+                        target: BlockId(1),
+                        args: vec![ValId(0), ValId(1)],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(1),
+                    params: vec![ValId(10), ValId(11)],
+                    instrs: vec![
+                        SsaInstr::TupleGet { dst: ValId(12), tuple: ValId(10), idx: 3 },
+                        SsaInstr::ConsHead { dst: ValId(13), list: ValId(11) },
+                        // v2 was shadowed by ConstSmall in block 0, so no fact for v2.
+                        SsaInstr::TupleGet { dst: ValId(14), tuple: ValId(2), idx: 0 },
+                        // v3 is raw, so no fact for v3.
+                        SsaInstr::TupleGet { dst: ValId(15), tuple: ValId(3), idx: 1 },
+                    ],
+                    term: SsaTerm::Branch {
+                        cond: ValId(12),
+                        then_bb: BlockId(2),
+                        then_args: vec![],
+                        else_bb: BlockId(2),
+                        else_args: vec![],
+                    },
+                },
+                SsaBlock {
+                    id: BlockId(2),
+                    params: vec![],
+                    instrs: vec![SsaInstr::ConsTail { dst: ValId(16), list: ValId(0) }],
+                    term: SsaTerm::Unreachable,
+                },
+            ],
+        };
+
+        path_check::src_must_facts(&ar, &f, &mut st, 0);
+
+        assert_eq!(fact_of(&st.tags, v0), crate::abi::TAG_PRIMARY_BOXED);
+        assert_eq!(size_of_obj(&st.sizes, v0), 5);
+        assert_eq!(fact_of(&st.tags, v1), crate::abi::TAG_PRIMARY_LIST);
+        assert_eq!(size_of_obj(&st.sizes, v1), 1);
+        assert_eq!(fact_of(&st.tags, v2), u64::MAX);
+        assert_eq!(size_of_obj(&st.sizes, v2), 1);
+        assert_eq!(fact_of(&st.tags, v3), u64::MAX);
+        assert_eq!(size_of_obj(&st.sizes, v3), 1);
     }
 }
