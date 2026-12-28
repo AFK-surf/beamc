@@ -1478,12 +1478,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             · have hp12 : mach_verify.linear.table.prim_row 12#u32 =
                   ok (some ⟨12#u32, .XRegs 1#u32, false, mach_verify.linear.table.BAR_PRIM⟩) := by
                 unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
-                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-                  mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-                  mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-                  mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+                repeat (rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
+                  mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
+                  Array.to_slice, Array.index_usize, Slice.len, lift])
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               refine ⟨_, ?_⟩
               unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
@@ -1493,14 +1490,9 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             · have hp13 : mach_verify.linear.table.prim_row 13#u32 =
                   ok (some ⟨13#u32, .XRegs 1#u32, false, mach_verify.linear.table.BAR_PRIM⟩) := by
                 unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
-                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-                  mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-                  mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-                  mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-                rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-                  mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+                repeat (rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
+                  mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
+                  Array.to_slice, Array.index_usize, Slice.len, lift])
               have hlen1 : Slice.len dsM.deref = 1#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using hd1
               refine ⟨_, ?_⟩
               unfold certcheck_mach.path_check.barrier_key certcheck_mach.path_check.prim_defs_ok
@@ -2149,24 +2141,17 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
       have hp18 : mach_verify.linear.table.prim_row 18#u32 =
           ok (some ⟨18#u32, .XRegs 3#u32, true, mach_verify.linear.table.BAR_PRIM⟩) := by
         unfold mach_verify.linear.table.prim_row mach_verify.linear.table.prim_row_loop
-        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
-        rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
-          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS]
+        repeat (rw [loop.eq_def]; simp [mach_verify.linear.table.prim_row_loop.body,
+          mach_verify.linear.table.admitted_prim_at, mach_verify.linear.table.ADMITTED_PRIMS,
+          Array.to_slice, Array.index_usize, Slice.len, lift])
       have hdefs_get : certcheck_mach.path_check.prim_defs_ok ds.deref .GetException us.deref = ok true := by
         unfold certcheck_mach.path_check.prim_defs_ok encode.prim_key encode.serialize_prim
-        have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := rfl
+        have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
         have hlen3 : Slice.len ds.deref = 3#usize := by apply UScalar.eq_of_val_eq; simpa [Slice.length] using d3
         simp [hk18, hp18, hlen3, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body]
       have hqk_get : certcheck_mach.path_check.prim_query_key .GetException = ok none := by
         unfold certcheck_mach.path_check.prim_query_key encode.prim_key encode.serialize_prim
-        have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := rfl
+        have hk18 : encode.PRIM_GET_EXCEPTION = 18#u32 := by simp [encode.PRIM_GET_EXCEPTION]
         simp [hk18, hp18, encode.prim_key_loop, loop.eq_def, encode.prim_key_loop.body]
       unfold certcheck_mach.path_check.barrier_key
       simp [certcheck_mach.path_check.barrier_key_loop0, hdefs_get, hqk_get], Q.pc,
