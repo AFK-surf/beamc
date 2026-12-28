@@ -494,7 +494,7 @@ theorem fold2_noKid {x : Nat} {kf : U32} {ar0 out : BeamcCore.Opt.ssa_sym.sym.Ar
               intro ch hch
               simp only [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW, List.mem_cons,
                 List.not_mem_nil, or_false] at hch
-              rcases hch with h | h <;> rw [h]
+              rcases hch with hc | hc <;> rw [hc]
               · exact (hacc hself).resolve_left hn
               · exact hi2)
           · exact intern_ne_fresh hint ho (prefix_getElem? hg.1 hfr0) (by intro k h; cases h)
@@ -573,7 +573,7 @@ theorem fold3_noKid {x : Nat} {kf : U32} {ar0 out : BeamcCore.Opt.ssa_sym.sym.Ar
             intro ch hch
             simp only [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW, List.mem_cons,
               List.not_mem_nil, or_false] at hch
-            rcases hch with h | h <;> rw [h]
+            rcases hch with hc | hc <;> rw [hc]
             · exact hb1 hself2
             · exact hi2)
         · exact intern_ne_fresh hint ho (prefix_getElem? (hg.1.trans g1.1) hfr0) (by intro k h; cases h)
@@ -606,7 +606,7 @@ theorem rebuild_noKid {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.A
   obtain ⟨⟨self1, acc⟩, hf2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨self2, acc1⟩, hf3, h⟩ := (bind_eq_ok _ _ _).mp h
   have hm := BeamcProofs.CertCheck.AddReach.sort_allS
-    (BeamcProofs.CertCheck.AddReach.cancel_allP (P := fun u => u.val ≠ x) hp ht1) hlive
+    (BeamcProofs.CertCheck.AddReach.cancel_allP (P := fun u => u.val ≠ x) ht1 hp) hlive
   obtain ⟨g2, nk2, a2⟩ := fold2_noKid hfr nk hm (.inl rfl) hf2
   replace h : (if acc1 = ssa_sym.sym.NONE then (do
         let (acc2, self3) ← ssa_sym.sym.Arena.imm self2 k
@@ -682,7 +682,7 @@ theorem rebuild_noKid {x : Nat} {kf : U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.A
             intro ch hch
             simp only [ofExtractedLeaf, decodeLeaf, ofExtracted, kidsW, List.mem_cons,
               List.not_mem_nil, or_false] at hch
-            rcases hch with h | h <;> rw [h]
+            rcases hch with hc | hc <;> rw [hc]
             · exact (a3 hself2).resolve_left hn
             · exact imm_ne_fresh himm hself3 (prefix_getElem? g23.1 hfr))
         · intro ho
