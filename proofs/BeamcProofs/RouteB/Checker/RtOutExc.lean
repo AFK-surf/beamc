@@ -1107,10 +1107,10 @@ theorem xreg_ret_flag_reg {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       have hval_pos : 0 < BeamcProofs.CertCheck.BarResHeld.valued (a.writes.val.take j') := by
         unfold BeamcProofs.CertCheck.BarResHeld.valued
         obtain ⟨rest, htk⟩ : ∃ rest, a.writes.val.take j' = a.writes.val[0] :: rest := by
-          match hw_eq : a.writes.val, j' with
-          | [], _ => exact absurd hlen_pos (by simp)
-          | _, 0 => omega
-          | hd :: tl, m + 1 => exact ⟨tl.take m, by simp⟩
+          obtain ⟨hd, tl, hcons⟩ := List.exists_cons_of_ne_nil (List.ne_nil_of_length_pos hlen_pos)
+          cases j' with
+          | zero => omega
+          | succ m => exact ⟨tl.take m, by simp [hcons]⟩
         rw [htk, List.countP_cons, if_pos (by rw [ha0_el]; simpa using hph_ne)]
         omega
       have hm0b' : 0 < res.val.length := by
