@@ -2033,8 +2033,8 @@ theorem slice_range_from_val {α : Type} {r : alloc.vec.Vec α} {s : Std.Usize} 
   simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeFromUsizeSlice.index] at h
   split at h
   · have e := Result.ok_injective h
-    rw [← e]; rfl
-  · cases h
+    rw [← e]; simp [Slice.drop, alloc.vec.Vec.slice]
+  · simp at h
 
 /-- A `MapGetElements` row with a failure edge `t` whose branch check decided it missed (`EXC_RAISED`). -/
 def TakenPrim (f : ssa.SsaFunction) (px : BeamcCore.Opt.certfmt.PathExt)
