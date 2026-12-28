@@ -386,11 +386,11 @@ theorem barrierTerms_mapGet_empty {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     (h : certcheck_mach.path_check.barrier_terms ar bar_res step op imm res term_res = ok out)
     (hop : op = certcheck_mach.path_check.B_PRIM) (hi : imm.val[0]? = some 11#u64) : out.val = [] := by
   unfold certcheck_mach.path_check.barrier_terms at h
+  subst hop
   obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   · have e := Result.ok_injective h; subst e; rfl
-  · rw [if_pos hop] at h
-    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  · obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
     have hne : b1 = false := by
       unfold core.slice.Slice.is_empty at hb1
       have hlen : 0 < imm.val.length := (List.getElem?_eq_some_iff.mp hi).1
@@ -401,8 +401,7 @@ theorem barrierTerms_mapGet_empty {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
     have h11 : i1 = 11#u64 := by
-      simp only [Slice.index_usize, Slice.getElem?_val] at hi1
-      obtain ⟨hle, heq⟩ := (BeamcProofs.Ssa.vidx_ok _ _ _ hi1)
+      obtain ⟨hle, heq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi1
       rw [List.getElem?_eq_getElem hle] at hi
       exact heq.trans (Option.some.inj hi)
     subst h11
