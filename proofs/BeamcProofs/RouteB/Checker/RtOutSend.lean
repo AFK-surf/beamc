@@ -316,6 +316,10 @@ theorem send_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) 
       (by
         rw [hopE.trans four]
         unfold BeamcProofs.CertCheck.BarrierRow.IsArith mach_verify.segprod.B_ADD mach_verify.segprod.B_SUB
+        decide)
+      (by
+        rw [hopE.trans four]
+        unfold mach_verify.segprod.B_MUL
         decide) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := fun j => P.arch.arg σt.m (1 + j))
@@ -605,7 +609,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
         (fun _ r hr => GcRun.homeCsr_row cs.run (tblFacts_of S) (by have h := S.ret.fc; rwa [x86] at h)
           hereS.frames hereS.extra hcal' (by nofun) next coll (by rw [← x86]; exact sat) hr)
         stack.2.1 ent
-    refine .send ⟨⟨.Send, n0, ?_, .inr (.inr rfl)⟩, ⟨_, hcal', (by rintro (h | h | h) <;> cases h), next, ?_⟩,
+    refine .send ⟨⟨.Send, n0, ?_, .inr (.inr (.inr rfl))⟩, ⟨_, hcal', (by rintro (h | h | h) <;> cases h), next, ?_⟩,
       ⟨opsC, pcsC, len, ?_, ?_, first, noJcc, fun r v hc => ?_⟩, stack.1.2, ?_, ?_⟩
       (RtOutRun.unwStacked_here S x86 cs hereE hup hrf htn (by rw [← e4, ← e5]; exact safe) stack' ent'
         (Pending.pend_hop S.ret.nr r.B hop (Nat.le_of_eq (congrArg List.length cb.frames).symm) pend))
@@ -716,7 +720,7 @@ theorem out_send (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
   have nar : NotArith cl := fun s n h => by
     rw [hcop] at h
     cases h
-    exact ⟨nofun, nofun⟩
+    exact ⟨nofun, nofun, nofun⟩
   exact runs_send R0 S hg hI H nar run stop hb hins pcs ty hs1 land1 val (by rw [eA, eP]; exact hv)
     (stack_send S x86 cs rfl hereS hereE hcal' next sem sat stack pk (scaught.trans free1) sstack shand hd hm src) tgt
 

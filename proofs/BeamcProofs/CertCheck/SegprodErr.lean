@@ -187,8 +187,9 @@ theorem prim_query_call_nz {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunctio
 
 set_option maxHeartbeats 1000000 in
 theorem arith_call_nz {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
-    {pos : Usize} {s : I64} {op : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
-    (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : ErrNZ x.1 := by
+    {pos : Usize} {s : I64} {row : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
+    {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.arith_call p mf ar pos s row = ok x) : ErrNZ x.1 := by
   obtain ⟨r, ar'⟩ := x
   have h := hx
   clear hx
@@ -200,11 +201,47 @@ theorem rt_row_call_nz {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
     {x : core.result.Result mach_verify.segprod.Op U16 × Prod' × XA}
     (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : ErrNZ x.1 := by
-  obtain ⟨r, p', ar'⟩ := x
-  have h := hx
-  clear hx
-  unfold mach_verify.segprod.rt_row_call at h
-  nz_auto
+  unfold mach_verify.segprod.rt_row_call at hx
+  obtain ⟨nt, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨o, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  cases o with
+  | none => cases Result.ok_injective hx; dsimp only; exact errNZ_err (by simp [mach_verify.segprod.ERR_CALLRT])
+  | some r =>
+  dsimp only at hx
+  obtain ⟨na, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  by_cases hbar : r.barrier = 0#u32
+  · rw [if_pos hbar] at hx; cases Result.ok_injective hx; dsimp only; exact errNZ_err (by simp [mach_verify.segprod.ERR_CALLRT])
+  rw [if_neg hbar] at hx
+  by_cases hsus : r.suspends = true
+  · rw [if_pos hsus] at hx
+    obtain ⟨b, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+    by_cases hb : b = true
+    · rw [if_pos hb] at hx; cases Result.ok_injective hx; dsimp only; exact errNZ_err (by simp [mach_verify.segprod.ERR_CALLRT])
+    rw [if_neg hb] at hx
+    by_cases hna0 : na = 0#usize
+    · rw [if_pos hna0] at hx; cases Result.ok_injective hx; dsimp only; exact errNZ_err (by simp [mach_verify.segprod.ERR_CALLRT])
+    rw [if_neg hna0] at hx
+    try dsimp only at hx
+    by_cases hlen : na ≥ alloc.vec.Vec.len p.ri.args
+    · rw [if_pos hlen] at hx; cases Result.ok_injective hx; dsimp only; exact errNZ_err (by simp [mach_verify.segprod.ERR_CALLRT])
+    rw [if_neg hlen] at hx
+    cases hr : r.result with
+    | Own | Resolver =>
+      rw [hr] at hx; cases Result.ok_injective hx; dsimp only; exact errNZ_err (by simp [mach_verify.segprod.ERR_CALLRT])
+    | Fresh | PrimDispatch =>
+      rw [hr] at hx
+      have h := hx
+      clear hx
+      nz_auto
+    | Arith =>
+      rw [hr] at hx
+      obtain ⟨⟨r2, ar1⟩, har, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      cases Result.ok_injective hx
+      exact arith_call_nz har
+  · rw [if_neg hsus] at hx
+    have h := hx
+    clear hx
+    nz_auto
 
 theorem apply_words_nz {p : Prod'} {ar : XA} {lead : Usize} {n : U32} {s : I64}
     {x : core.result.Result (alloc.vec.Vec U32) U16 × XA}

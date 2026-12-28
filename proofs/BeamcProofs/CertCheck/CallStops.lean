@@ -78,7 +78,8 @@ theorem run_stops (R0 : Reads) (gcG : GcGrows) (S : CallStat X) {π' : Nat → N
       (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur (.Barrier step op imm args) =
       ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
-    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op) (fa2 : Facts ar2) :
+    (na : ¬ BeamcProofs.CertCheck.BarrierRow.IsArith op)
+    (nm : op ≠ mach_verify.segprod.B_MUL) (fa2 : Facts ar2) :
     ∃ σ1 tr1, ResVia (Quiet X.f X.base X.m) X.runtime X.code σs tr1 σ1 ∧ eraseInternalEvents tr1 = [] ∧
       AtBarrier X.f X.base σ1 ∧ ProcKeep σs σ1 ∧ (AtTail X σ1 ↔ LeftAt X c pi ci ar0 w0 ps'.bars.val.length) := by
   obtain ⟨Zn, vn, npin, coh, -, -, -, ⟨-, al⟩, src, -⟩ := id hb
@@ -87,7 +88,7 @@ theorem run_stops (R0 : Reads) (gcG : GcGrows) (S : CallStat X) {π' : Nat → N
   have faR : Facts ar := BeamcProofs.CertCheck.Walk.facts_back' (a := (ar, st)) (b := (ar2, st2)) gEv fa2
   obtain ⟨_, _, _, _, -, -, -, hbars⟩ := BeamcProofs.CertCheck.RetWord.barrier_finish hte
   rw [hbars, List.length_append, List.length_singleton]
-  exact barrier_stop R0 gcG hr.2.1 ht hpc hsg hi hte na src coh faR S.lk S.lf al
+  exact barrier_stop R0 gcG hr.2.1 ht hpc hsg hi hte na nm src coh faR S.lk S.lf al
     (BeamcProofs.CertCheck.NoNewValue.event_noNew R0 hr.2.1 hr.2.2.1 hr.2.2.2.1 ht hpc hsg hi hte).1
     (BeamcProofs.CertCheck.BootShape.termLane) S.stat
 
@@ -105,7 +106,8 @@ theorem call_stops (R0 : Reads) (gcG : GcGrows) (S : CallStat X) (hP : PathsOf X
   obtain ⟨pi, ci, ar0, w0, tr, hr, hpc, hsg, y, psT, lits, ar, st, cur, step, op, imm, args, ar2, st2, cur2, ps', ht,
     hb, hi, hte, fa2⟩ := listed_barrier hP acc hp hext hlt hsrc hI
   obtain ⟨σ1, tr1, run, er1, stop, pk, -⟩ := run_stops R0 gcG S hr hpc hsg ht hb hi hte
-    (na _ _ _ _ _ hr hpc hsg _ _ _ _ _ _ _ _ _ _ ht hi) fa2
+    (na _ _ _ _ _ hr hpc hsg _ _ _ _ _ _ _ _ _ _ ht hi).1
+    (na _ _ _ _ _ hr hpc hsg _ _ _ _ _ _ _ _ _ _ ht hi).2 fa2
   refine ⟨σ1, tr1, run, er1, stop, pk, left_call hP hp hext hsrc ?_⟩
   intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur ev ps' ar2 st2 cur2 ht hy fa vu hi hte fa2
   obtain ⟨-, _, _, _, _, rfl⟩ := barrier_of_move hP hp hext hsrc hr hs ht hi
@@ -113,7 +115,8 @@ theorem call_stops (R0 : Reads) (gcG : GcGrows) (S : CallStat X) (hP : PathsOf X
   have hb := hI pi ci ar0 w0 tr hr.1 hr.2.1 hr.2.2.1 (by have := hr.2.2.2.1; omega)
     (fun j hj => (hr.2.2.2.2 j (by omega)).trans (by unfold push; rw [if_neg (by omega)])) y psT lits ht fa vu hy
   obtain ⟨σ2, tr2, run2, -, stop2, -, side⟩ := run_stops R0 gcG S hr hpc hs ht hb hi hte
-    (na _ _ _ _ _ hr hpc hs _ _ _ _ _ _ _ _ _ _ ht hi) fa2
+    (na _ _ _ _ _ hr hpc hs _ _ _ _ _ _ _ _ _ _ ht hi).1
+    (na _ _ _ _ _ hr hpc hs _ _ _ _ _ _ _ _ _ _ ht hi).2 fa2
   obtain ⟨rfl, -⟩ := BeamcProofs.RouteB.Cut.Word.sil_det run2 run stop2 stop
   exact side
 

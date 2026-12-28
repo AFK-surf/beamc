@@ -423,9 +423,9 @@ theorem rt_entry_step_ne_direct {i : Usize} {e : BeamcCore.Verify.mach_verify.li
   unfold mach_verify.segprod.B_CALL_DIRECT
   simp [Array.make] at hm
   rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl <;> simp_all [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp_all [mach_verify.linear.table.BAR_MAKE_FUN, mach_verify.linear.table.BAR_CALL_FUN,
       mach_verify.linear.table.BAR_PRIM, mach_verify.linear.table.BAR_CALL_APPLY, mach_verify.linear.table.BAR_ADD,
-      mach_verify.linear.table.BAR_SUB]
+      mach_verify.linear.table.BAR_SUB, mach_verify.linear.table.BAR_MUL]
 
 theorem rt_row_step_ne_direct {nt : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
     {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry} (h : mach_verify.linear.table.rt_row nt = ok (some r))
@@ -509,7 +509,7 @@ theorem step_direct_rt {sym : beamc_core.mach.RtSym} {k : U32}
     · exact absurd (bar_op_eq ho).symm (rt_row_step_ne_direct hrow (.inl hf))
     · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hp hq
       exact absurd (bar_op_eq ho) (by unfold mach_verify.segprod.B_CALL_DIRECT; decide)
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
+    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
         BeamcProofs.RouteB.E2.arith_call_ok ha
       exact absurd (bar_op_eq ho).symm (rt_row_step_ne_direct hrow (.inr hf))
   cases sym <;> simp [RowSym', BeamcProofs.RouteB.E2.RowSym] at hr

@@ -238,6 +238,7 @@ theorem key_callDirect {ins : BeamcCore.Opt.ssa.SsaInstr}
       | exact absurd hop key_ne.2.2.2.2.2.2.1
       | exact absurd hop key_ne.2.2.2.2.2.2.2
       | exact absurd hop key_ne.2.2.2.2.1
+      | exact absurd hop (by simp [certcheck_mach.path_check.B_MUL])
 
 section Source
 variable {World : Type} {X : CutCtx World} {b k : Nat} {sb : BeamcCore.Opt.ssa.SsaBlock}

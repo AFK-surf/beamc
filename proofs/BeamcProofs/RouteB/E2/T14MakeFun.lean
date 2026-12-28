@@ -146,12 +146,12 @@ theorem rt_row_sound {k : BeamcCore.Mach.abi_names.native_thunk.NativeThunk}
     simp only [ControlFlow.cont.injEq] at e'
     subst e'
     have v2 : i2.val = i.val + 1 := add1_val hi2
-    have hl : i.val < 20 := by
+    have hl : i.val < 21 := by
       have es : Array.to_slice a = s := by
         exact Result.ok_injective hs
       subst es
       have : ¬ i.val ≥ (Slice.len (Array.to_slice a)).val := by intro h'; exact hlt (by scalar_tac)
-      have hlen : (Slice.len (Array.to_slice a)).val = 20 := by
+      have hlen : (Slice.len (Array.to_slice a)).val = 21 := by
         simp [Slice.len, Array.to_slice]
       omega
     exact ⟨by omega, by omega⟩
@@ -167,7 +167,7 @@ theorem rt_row_makeFun_row {r : BeamcCore.Verify.mach_verify.linear.table.RtEntr
   simp [ctx_exc, ctx_stack_limit, ctx_saved_sp, lift] at ha
   subst ha
   simp [Std.Array.make] at hmem
-  rcases hmem with h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0 <;> simp_all
+  rcases hmem with h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0 <;> simp_all
 
 variable {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
   {sigs : Slice (Std.U32 × Std.U32)} {atoms : Slice String}

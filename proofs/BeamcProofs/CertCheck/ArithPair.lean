@@ -106,7 +106,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
       (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms) y (ar, st, cur, .Barrier step op imm args, false))
     (hte : certcheck_mach.path_check.tgt_event ar X.segs.val[ci.val] st psT cur
       (.Barrier step op imm args) = ok ((opt_verify.VALID, none), ar2, st2, ps', cur2))
-    (ia : IsArith op)
+    (ia : IsAnyArith op)
     {entryCsr : Nat → BitVec 64} {pin : EntryPin} {cm : Nat → Nat → Option BeamcProofs.Sim.Memory}
     {ma : BeamcProofs.SsaSym.W.Openings} {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     {pw : BeamcProofs.CertCheck.PendPin.Rets}
@@ -167,19 +167,20 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     · obtain ⟨_, _, _, _, hpb, -⟩ := BeamcProofs.SsaSym.Ext.src_term_bif hst hsb hterm
       have e := hopOf hpb
       rw [e] at ia
-      exact key_notArith.2.1 ia
+      exact key_notAnyArith.2.1 ia
     · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_apply hst (fun _ h => by cases h) hsb hterm
       have e := hopOf hpb
       rw [e] at ia
-      exact key_notArith.2.2.2.2.2.2.2 ia
+      exact key_notAnyArith.2.2.2.2.2.2.2 ia
     · obtain ⟨-, _, _, _, _, _, _, _, -, -, -, hpb, -⟩ :=
         BeamcProofs.SsaSym.Ext.src_term_fun hst (fun _ h => by cases h) hsb hterm
       have e := hopOf hpb
       rw [e] at ia
       exact absurd ia (by
-        unfold IsArith BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_FUN
+        unfold IsAnyArith IsArith BeamcCore.CertCheck.certcheck_mach.path_check.B_TAIL_FUN
           BeamcCore.CertCheck.mach_verify.segprod.B_ADD BeamcCore.CertCheck.mach_verify.segprod.B_SUB
+          BeamcCore.CertCheck.mach_verify.segprod.B_MUL
         simp only
         decide)
   · -- nor a raised builtin's
@@ -190,7 +191,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
     obtain ⟨-, -, key, _, _, _, _, _, hkey, hpb, -⟩ := tk
     have e := hopOf hpb
     rw [e] at ia
-    obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow hkey ia <;> cases h
+    obtain ⟨_, _, _, _, -, ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩⟩ := key_arithRow_any hkey ia <;> cases h
   -- an SSA row
   have r' : RowAt X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val] x' b' sb bu fr z' :=
     ⟨h2.going, h2.blk, h2.hbu, h2.hsb, h2.harm, h2.rows.tail hstep, hl⟩
@@ -222,13 +223,13 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   rw [hbu, hsb] at hbk
   cases hbk
   have hop := hopOf hpb
-  have ia' : IsArith key.1 := hop ▸ ia
+  have ia' : IsAnyArith key.1 := hop ▸ ia
   -- the arenas
   have bd : (absArena a).length < BeamcProofs.SsaSym.NONE := by
     simp only [absArena, List.length_map, BeamcProofs.SsaSym.NONE]
     have := fF.2.1; omega
   have nova : a.overflow = false := fF.1.2.2.1
-  obtain ⟨_, _, _, _, -, hk'⟩ := key_arithRow hkey ia'
+  obtain ⟨_, _, _, _, -, hk'⟩ := key_arithRow_any hkey ia'
   obtain rfl : a = a3 := hbind.arena
   have Fe : Fr a3p a := BeamcProofs.RouteB.Checker.SrcFrame.gt_exc_next hexc
   have Fc : Fr a2 a := (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpb).trans Fe
@@ -237,7 +238,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   have Fz : Fr arz a2 := (BeamcProofs.RouteB.Checker.SrcFrame.gt_syms _ hsy).trans
     (BeamcProofs.RouteB.Checker.SrcFrame.gt_instr_sym _ hsym)
   -- the row
-  obtain ⟨d, l, r, hie, hkv, t1, t2, t3⟩ := arith_ins hsym nov2 bd2 hkind hkey ia'
+  obtain ⟨d, l, r, hie, hkv, t1, t2, t3⟩ := arith_ins_any hsym nov2 bd2 hkind hkey ia'
   rw [← hop] at hie
   subst hie
   have rows := S.rows b' (List.getElem?_eq_some_iff.mp hsb).1
@@ -263,7 +264,7 @@ theorem arith_start (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0)
   obtain ⟨good, bad⟩ := step_arith code reads
   have quiet : Quiet X.f X.base X.m σ1 :=
     ⟨at1.md, b', sb, hsb, .inl ⟨k.val, _, hins, at1.pc, .inr (by
-      rcases hk' with ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] <;> rfl),
+      rcases hk' with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] <;> rfl),
       fun ⟨_, _, _, _, h, _⟩ => by cases ho : arithOp op <;> rw [ho] at h <;> cases h⟩⟩
   refine ⟨σ1, tr1, st1, er1, pk, quiet, nl,
     arithRow_free S.rows (arithRow_at rows hsb at1.md at1.pc hins t1) st1 pk, bad, fun v hv => ?_⟩

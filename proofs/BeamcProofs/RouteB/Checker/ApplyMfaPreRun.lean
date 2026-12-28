@@ -316,6 +316,12 @@ theorem applyMfa_vals (A : CallAbi P mabi) (F : FnFacts P g) (S : FnStat P mabi 
           (simp only [BeamcProofs.CertCheck.BarrierRow.IsArith,
              mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
              mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+           decide))
+      (by
+        rw [hopE]
+        rcases isA with rfl | rfl <;>
+          (simp only [mach_verify.segprod.B_TAIL_APPLY, mach_verify.segprod.B_CALL_APPLY,
+             mach_verify.segprod.B_MUL]
            decide)) hb hseen fa nnv
       S.call.lk S.call.lf S.call.stat S.call.small S.edge.wf S.edge.heap (by rw [arch]; exact al8) hres nn
       (argWord := applyWord P.arch mabi s)

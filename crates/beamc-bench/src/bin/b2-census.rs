@@ -60,8 +60,8 @@ use std::fmt::Write as _;
 /// `NativeThunk` are crate-private). `main` checks each is a native thunk's symbol
 /// (`native_thunk_symbol`), so a rename fails here, not silently; a row admitted there and not
 /// listed here is counted as unmodelled (conservative).
-const MODELED: [&str; 13] =
-    ["beamrt_yield_thunk", "beamrt_gc_alloc_thunk", "beamrt_raise_thunk", "beamrt_call_bif_direct", "beamrt_apply_mfa_packed_thunk", "beamrt_grow_stack_thunk", "beamrt_make_fun_thunk", "beamrt_apply_fun_thunk", "beamrt_apply_mfa_thunk", "beamrt_bif_cmp_thunk", "beamrt_bif_add_thunk", "beamrt_bif_sub_thunk", "beamrt_send_thunk"];
+const MODELED: [&str; 14] =
+    ["beamrt_yield_thunk", "beamrt_gc_alloc_thunk", "beamrt_raise_thunk", "beamrt_call_bif_direct", "beamrt_apply_mfa_packed_thunk", "beamrt_grow_stack_thunk", "beamrt_make_fun_thunk", "beamrt_apply_fun_thunk", "beamrt_apply_mfa_thunk", "beamrt_bif_cmp_thunk", "beamrt_bif_add_thunk", "beamrt_bif_sub_thunk", "beamrt_bif_mul_thunk", "beamrt_send_thunk"];
 
 /// The generic primitive dispatch (`RtSym::Prim`: `sel_prim_staged`, `CallRt Prim(ctx,
 /// PrimDesc, nargs)`), broken down by the `PrimOp`s of the function's descriptor table.

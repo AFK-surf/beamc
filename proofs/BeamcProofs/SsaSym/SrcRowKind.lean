@@ -19,6 +19,7 @@ open BeamcCore.Opt
 def addSub : ssa.SsaInstr → Bool
   | .Add _ _ _ _ => true
   | .Sub _ _ _ _ => true
+  | .Mul _ _ _ _ => true
   | _ => false
 
 theorem is_add_sub_eq (ins : ssa.SsaInstr) :

@@ -2693,6 +2693,8 @@ pub(crate) fn barrier_rt_row(op: u32) -> Option<crate::mach_verify::linear::tabl
         crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifAdd)
     } else if op == crate::mach_verify::segprod::B_SUB {
         crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifSub)
+    } else if op == crate::mach_verify::segprod::B_MUL {
+        crate::mach_verify::linear::table::rt_row(crate::abi_names::native_thunk::NativeThunk::BifMul)
     } else {
         None
     }
@@ -5508,7 +5510,7 @@ mod tests {
 
 pub use path_check::{
     barrier_key, bif_first, check_function_cut, check_mach, check_mach_listed, check_program_cut, csr_slots_of, cut_abi, cut_arg_loc,
-    cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, B_ADD, B_CALL_BIF, B_SUB, CUT_ABI, CUT_CALL_PROP, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_LITERAL_UNLINKED, CUT_MAX_FUNCS, CUT_NO_CERT,
+    cut_args_fit, cut_header, instr_sym as instr_sym_mach, Abi, B_ADD, B_CALL_BIF, B_MUL, B_SUB, CUT_ABI, CUT_CALL_PROP, CUT_EXPORT_ARITY, CUT_HEADER, CUT_LITERAL_LEA, CUT_LITERAL_UNLINKED, CUT_MAX_FUNCS, CUT_NO_CERT,
     CUT_NO_SEGMENTS,
 };
 
@@ -5619,6 +5621,7 @@ mod path_check {
     pub const B_SUB: u32 = 10;
     /// A tail call of a fun (`src_tail_apply`), as `B_TAIL_APPLY`.
     pub const B_TAIL_FUN: u32 = 11;
+    pub const B_MUL: u32 = 12;
 
     /// The pairing key of `op` (`encode::prim_key`: its serialized opcode, then its payload)
     /// when it is an admitted primitive (`mach_verify::linear::table::ADMITTED_PRIMS`):
@@ -5829,6 +5832,7 @@ mod path_check {
             }
             SsaInstr::Add { lhs, rhs, .. } => Some((B_ADD, Vec::new(), two_vals(*lhs, *rhs))),
             SsaInstr::Sub { lhs, rhs, .. } => Some((B_SUB, Vec::new(), two_vals(*lhs, *rhs))),
+            SsaInstr::Mul { lhs, rhs, .. } => Some((B_MUL, Vec::new(), two_vals(*lhs, *rhs))),
             _ => None,
         }
     }
@@ -5857,7 +5861,7 @@ mod path_check {
     }
 
     fn is_add_sub(ins: &SsaInstr) -> bool {
-        matches!(ins, SsaInstr::Add { .. } | SsaInstr::Sub { .. })
+        matches!(ins, SsaInstr::Add { .. } | SsaInstr::Sub { .. } | SsaInstr::Mul { .. })
     }
 
     /// A tgt barrier recorded by the walk: (step, op, imm, args, shared results), and the epoch
@@ -12411,9 +12415,9 @@ mod path_check {
             let mut c = bif_cert();
             c.paths[0].pairs = Vec::new();
             assert_eq!(go(&fun(false), B_ADD, [0, 0], &c), CC_DECIDE);
-            // `*` has no rule.
+            // `div` has no rule.
             let mut m = fun(false);
-            m.blocks[0].instrs[0] = SsaInstr::Mul { dst: ValId(1), lhs: ValId(0), rhs: ValId(0), overflow: None };
+            m.blocks[0].instrs[0] = SsaInstr::IntDiv { dst: ValId(1), lhs: ValId(0), rhs: ValId(0), fail: BlockId(0) };
             assert_eq!(go(&m, B_ADD, [0, 0], &bif_cert()), CC_UNDEF);
         }
 

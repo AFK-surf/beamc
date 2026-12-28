@@ -36,7 +36,7 @@ use beamc_core::certcheck::{
 };
 use beamc_core::certcheck_mach::{
     barrier_is_boundary, barrier_key, check_mach, check_mach_listed, instr_sym_mach, CM_ALIAS, CM_CHOICE, CM_DEPTH,
-    CM_SEGMENT, B_ADD, B_CALL_BIF, B_SUB,
+    CM_SEGMENT, B_ADD, B_CALL_BIF, B_MUL, B_SUB,
 };
 
 use beamc_core::certcheck_word::{
@@ -432,7 +432,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>, want_ops: &
             }
         });
         for slow in 0..1u32 << n {
-            if n > 0 && slow.count_ones() as usize != want_ops.iter().filter(|o| **o == B_ADD || **o == B_SUB).count() {
+            if n > 0 && slow.count_ones() as usize != want_ops.iter().filter(|o| **o == B_ADD || **o == B_SUB || **o == B_MUL).count() {
                 continue;
             }
             let mut q = p.clone();
@@ -462,7 +462,9 @@ fn arith_rows(f: &SsaFunction, b: u32, arm: u32) -> usize {
 
 fn is_term_arith(f: &SsaFunction, ins: &SsaInstr) -> bool {
     match ins {
-        SsaInstr::Add { dst, overflow: None, .. } | SsaInstr::Sub { dst, overflow: None, .. } => {
+        SsaInstr::Add { dst, overflow: None, .. }
+        | SsaInstr::Sub { dst, overflow: None, .. }
+        | SsaInstr::Mul { dst, overflow: None, .. } => {
             f.val_types[dst.0 as usize] == beamc_core::ssa::ValType::Term
         }
         _ => false,

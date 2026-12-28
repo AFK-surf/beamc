@@ -1819,7 +1819,7 @@ pub fn relocs_disjoint(out: &CompiledProgram) -> bool {
 /// `name` is the symbol of a certified runtime callee: a thunk whose row in the runtime-entry
 /// table (`mach_verify::linear::table::RT_ENTRIES`, mirrored by `MachEv.entryOf`) is admitted.
 /// Today that is `Yield`, `GcAlloc`, `Raise`, `CallBifDirect`, `ApplyMfaPacked`, `GrowStack`, `MakeFun`, `Prim`, `ApplyMfa`,
-/// `BifCmp`, `BifAdd`, `BifSub` and `Send`: the
+/// `BifCmp`, `BifAdd`, `BifSub`, `BifMul` and `Send`: the
 /// rows the certified row templates call (`mach_verify::cert`: the reduction check, `raise_row`,
 /// `tail_bif_direct_row`, `tail_mfa_row`, the prologue's stack check and its `cold_grow`),
 /// and nine only the cut route accepts, `GcAlloc`, the slow path of the inline heap check,

@@ -336,8 +336,9 @@ theorem prim_query_call_nb {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunctio
 
 set_option maxHeartbeats 1000000 in
 theorem arith_call_nb {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar : XA}
-    {pos : Usize} {s : I64} {op : U32} {x : core.result.Result mach_verify.segprod.Op U16 × XA}
-    (hx : mach_verify.segprod.arith_call p mf ar pos s op = ok x) : StepNB x.1 := by
+    {pos : Usize} {s : I64} {row : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
+    {x : core.result.Result mach_verify.segprod.Op U16 × XA}
+    (hx : mach_verify.segprod.arith_call p mf ar pos s row = ok x) : StepNB x.1 := by
   obtain ⟨r, ar'⟩ := x
   have h := hx
   clear hx
@@ -349,21 +350,70 @@ theorem rt_row_call_nb {p : Prod'} {mf : BeamcCore.Mach.mach.PhysMachFunction}
     {sigs : Slice (U32 × U32)} {ar : XA} {pos : Usize} {s : I64} {sym : beamc_core.mach.RtSym}
     {x : core.result.Result mach_verify.segprod.Op U16 × Prod' × XA}
     (hx : mach_verify.segprod.rt_row_call p mf sigs ar pos s sym = ok x) : StepNB x.1 := by
+  have nb_err : ∀ e : U16, StepNB (core.result.Result.Err e) := fun _ _ _ h => by cases h
   unfold mach_verify.segprod.rt_row_call at hx
-  repeat' (first
-    | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
-    | (split at hx)
-    | (simp only [uncurry_eq] at hx))
-  all_goals first
-    | (simp at hx; done)
-    | (cases Result.ok_injective hx
-       dsimp only
-       first | exact prim_query_call_nb ‹_› | exact arith_call_nb ‹_›)
-    | (cases Result.ok_injective hx
-       dsimp only
-       exact fun k ws hk => (by first
-         | exact absurd hk (from_residual_ne ‹_› _)
-         | (cases hk <;> trivial)))
+  obtain ⟨nt, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  obtain ⟨o, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  cases o with
+  | none => cases Result.ok_injective hx; exact nb_err _
+  | some r =>
+  dsimp only at hx
+  obtain ⟨na, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+  by_cases hbar : r.barrier = 0#u32
+  · rw [if_pos hbar] at hx; cases Result.ok_injective hx; exact nb_err _
+  rw [if_neg hbar] at hx
+  by_cases hsus : r.suspends = true
+  · rw [if_pos hsus] at hx
+    obtain ⟨b, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+    by_cases hb : b = true
+    · rw [if_pos hb] at hx; cases Result.ok_injective hx; exact nb_err _
+    rw [if_neg hb] at hx
+    by_cases hna0 : na = 0#usize
+    · rw [if_pos hna0] at hx; cases Result.ok_injective hx; exact nb_err _
+    rw [if_neg hna0] at hx
+    try dsimp only at hx
+    by_cases hlen : na ≥ alloc.vec.Vec.len p.ri.args
+    · rw [if_pos hlen] at hx; cases Result.ok_injective hx; exact nb_err _
+    rw [if_neg hlen] at hx
+    cases hr : r.result with
+    | Own | Resolver =>
+      rw [hr] at hx; cases Result.ok_injective hx; exact nb_err _
+    | Fresh | PrimDispatch =>
+      rw [hr] at hx
+      repeat' (first
+        | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+        | (split at hx)
+        | (simp only [uncurry_eq] at hx))
+      all_goals first
+        | (simp at hx; done)
+        | (cases Result.ok_injective hx
+           dsimp only
+           first | exact prim_query_call_nb ‹_› | exact arith_call_nb ‹_›)
+        | (cases Result.ok_injective hx
+           dsimp only
+           exact fun k ws hk => (by first
+             | exact absurd hk (from_residual_ne ‹_› _)
+             | (cases hk <;> trivial)))
+    | Arith =>
+      rw [hr] at hx
+      obtain ⟨⟨r2, ar1⟩, har, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      cases Result.ok_injective hx
+      exact arith_call_nb har
+  · rw [if_neg hsus] at hx
+    repeat' (first
+      | (rw [bind_eq_ok] at hx; obtain ⟨_, _, hx⟩ := hx)
+      | (split at hx)
+      | (simp only [uncurry_eq] at hx))
+    all_goals first
+      | (simp at hx; done)
+      | (cases Result.ok_injective hx
+         dsimp only
+         first | exact prim_query_call_nb ‹_› | exact arith_call_nb ‹_›)
+      | (cases Result.ok_injective hx
+         dsimp only
+         exact fun k ws hk => (by first
+           | exact absurd hk (from_residual_ne ‹_› _)
+           | (cases hk <;> trivial)))
 
 /-- **`apply_call`** (`CallRt ApplyMfa` / `ApplyFun` before a `CallInd`) pushes no step. -/
 theorem apply_mfa_call_new {Q : StepKind → Prop} {p p' : mach_verify.segprod.Prod}

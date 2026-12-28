@@ -247,7 +247,7 @@ theorem arith_back {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.
 theorem inProp_arith {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s0.m.pc = 0) {k : Nat}
     (hin : InLen τ.len k) (run : (τ.st k).outcome = .running) {g : Nat} (T : TableOf P g) (hf : (τ.st k).func = g)
     (hcret : (P.W g).p0.ri.cret.val = P.arch.retReg) {c : Nat} {l : U32} {y : beamc_core.mach.RtSym} {n : U32}
-    (hcall : (P.W g).mf.ops.val[c]? = some (.CallRt y n)) (hy : y = .BifAdd ∨ y = .BifSub)
+    (hcall : (P.W g).mf.ops.val[c]? = some (.CallRt y n)) (hy : y = .BifAdd ∨ y = .BifSub ∨ y = .BifMul)
     (w : ArithWindow (P.W g).mf.ops.val (P.W g).p0.ri.cret c (τ.st k).m.pc l)
     (hb : mach_verify.segprod.prop_block (P.W g).p0 (P.W g).mf l = ok true)
     (hcond : (τ.st k).m.condition .Eq = some true) : InProp P τ.st k := by
@@ -260,9 +260,13 @@ theorem inProp_arith {τ : Traj (edgeW P mabi) s0} (h0 : s0.frames = []) (hz : s
   have hopi : P.prog.opAt (τ.st i).func (τ.st i).m.pc = some (.CallRt y n) := by
     rw [hfi, hpi, at_]
     exact hcall
-  refine .inl ⟨i, by omega, .inr ⟨.rt y, by simp [MachEv.AbiTable.calleeAt, hopi], ?_, .inr ⟨y, n, hopi, hy.imp_right .inl⟩,
+  refine .inl ⟨i, by omega, .inr ⟨.rt y, by simp [MachEv.AbiTable.calleeAt, hopi], ?_, .inr ⟨y, n, hopi, by
+      rcases hy with rfl | rfl | rfl
+      · exact .inl rfl
+      · exact .inr (.inl rfl)
+      · exact .inr (.inr (.inl rfl))⟩,
     by rw [← hcret]; exact hret, ?_⟩, fun m h1 h2 => ?_⟩
-  · rcases hy with rfl | rfl <;> rintro (h | h | h) <;> cases h
+  · rcases hy with rfl | rfl | rfl <;> rintro (h | h | h) <;> cases h
   · rintro ⟨q', l', -, -, hj, hn⟩
     rw [hfi] at hj hn
     rw [hpi] at hj

@@ -18,6 +18,7 @@ import BeamcProofs.RouteB.Checker.RtOutArith
 import BeamcProofs.RouteB.Checker.RtOutMakeFun
 import BeamcProofs.RouteB.Checker.RtOutResolver
 import BeamcProofs.RouteB.Checker.RtOutRun
+import BeamcProofs.RouteB.Checker.RtOutMul
 import BeamcProofs.RouteB.Checker.RtOutSend
 import BeamcProofs.RouteB.Checker.RtcallClause
 import BeamcProofs.RouteB.Checker.SendPreRun
@@ -179,7 +180,7 @@ theorem grow_refused {k : U32} {o : mach_verify.segprod.Op}
     subst ha
     simp [Std.Array.make] at hmem
     rcases hmem with h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 | h0 |
-      h0 | h0 | h0 <;> simp_all
+      h0 | h0 | h0 | h0 <;> simp_all
   rcases ho with ⟨_, _, -, -, ⟨h1, -⟩ | ⟨h1, -⟩⟩ | ⟨h1, -⟩ <;> · rw [own] at h1; cases h1
 
 end Producer
@@ -195,7 +196,7 @@ theorem rt_owed {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     (na : BeamcProofs.RouteB.Checker.CallResume.NotArith cl)
     (ops : ∀ f pc s sp, (P.X g).prog.opAt f pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .Send ∨ s = .ApplyFun)
+        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨ s = .Send ∨ s = .ApplyFun)
     {sym : beamc_core.mach.RtSym} {n : U32} (hop : cl.op = .CallRt sym n) (hY : sym ≠ .Yield)
     (hG : sym ≠ .GcAlloc) : sym = .MakeFun ∨ sym = .Send ∨ sym = .ApplyMfa ∨ sym = .Prim ∨ sym = .ApplyFun := by
   obtain ⟨hs, a, b, imm, args, roots, ha, hk, -, nb⟩ := A.bar
@@ -205,7 +206,7 @@ theorem rt_owed {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
     exact hop ▸ cl.atOp
   have eq := cl.eq
   rw [hop] at eq
-  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hat with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact absurd rfl hY
   · exact absurd rfl hG
   · exfalso
@@ -247,7 +248,8 @@ theorem rt_owed {P : WProg World} {g : Nat} (T : TableOf P g) {pin : EntryPin}
   · exact .inr (.inr (.inl rfl))
   · exact .inr (.inr (.inr (.inl rfl)))
   · exact absurd rfl (na .BifAdd n hop).1
-  · exact absurd rfl (na .BifSub n hop).2
+  · exact absurd rfl (na .BifSub n hop).2.1
+  · exact absurd rfl (na .BifMul n hop).2.2
   · exact .inr (.inl rfl)
   · exact .inr (.inr (.inr (.inr rfl)))
 
@@ -317,7 +319,7 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
     (U : ∀ (g : Nat) (ops : List beamc_core.mach.MachOp) (n : Nat), P.prog.funcs[g]? = some ops → 0 < n → n ≤ 4 * ops.length + 3 → n ∈ P.ulens)
     (ops : ∀ g pc s sp, P.prog.opAt g pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .Send ∨ s = .ApplyFun) :
+        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨ s = .Send ∨ s = .ApplyFun) :
     StepsOwe (selfRun τ) row := by
   have S0 : ProgStat P abiReal row sigs := S P.cm P.ma P.pw
   have S1 : ProgStat (selfProg τ) abiReal row sigs := S _ _ _
@@ -440,10 +442,16 @@ theorem steps_owed (R0 : Reads) (S : ∀ cm ma pw, ProgStat (withProph P cm ma p
             have h1 := hx.2.1
             by_contra h
             exact (lastNoCall_of S1.trace g p hp).2 (by rw [show p.shape.len - 1 = i by omega]; exact hk)
-          exact RtOutArith.out_arith R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
-            (CF g hg).2 (regs g hg) U
-            (epochOpens_self R0 τ) (retsOpen_self τ) init0 here1 callers hop trav ep hI hp hx hl hk arm
-            stack hs.2.1 hs.2.2 A hna he ra
+          by_cases hm : ∃ n, cl.op = .CallRt .BifMul n
+          · obtain ⟨n, hcop⟩ := hm
+            exact RtOutMul.out_arith_mul R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+              (CF g hg).2 (regs g hg) U
+              (epochOpens_self R0 τ) (retsOpen_self τ) here1 callers hop trav ep hI hp hx hl hk arm
+              stack hs.2.1 hs.2.2 A hcop he ra
+          · exact RtOutArith.out_arith R0 S1 rs x86 hg (G1 g hg) (B1 g hg) (H1 g hg).mf (frame g hg) cs
+              (CF g hg).2 (regs g hg) U
+              (epochOpens_self R0 τ) (retsOpen_self τ) init0 here1 callers hop trav ep hI hp hx hl hk arm
+              stack hs.2.1 hs.2.2 A hna (fun n h => hm ⟨n, h⟩) he ra
         out := fun hk ci y cl σ1 tr1 A hna he ra run er1 stop pk => by
           have hl : i + 1 < p.shape.len := by
             have h1 := hx.2.1
@@ -580,7 +588,7 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
     (MF : RtOutMakeFun.MakeFunOk P abiReal) (ML : MakeFunPreRun.MakeFunLinked P) (PO : RtOutPrim.PrimOk P)
     (ops : ∀ f pc s sp, P.prog.opAt f pc = some (.CallRt s sp) →
       s = .Yield ∨ s = .GcAlloc ∨ s = .Raise ∨ s = .GrowStack ∨ s = .BifCmp ∨ s = .MakeFun ∨
-        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .Send ∨ s = .ApplyFun) :
+        s = .ApplyMfa ∨ s = .Prim ∨ s = .BifAdd ∨ s = .BifSub ∨ s = .BifMul ∨ s = .Send ∨ s = .ApplyFun) :
     RtPre P σ0 s0 := by
   intro τ n hin run so H sym nY nG nR _ _ hc
   obtain ⟨k, hop⟩ : ∃ k, P.prog.opAt (τ.st n).func (τ.st n).m.pc = some (.CallRt sym k) := by
@@ -596,7 +604,7 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
       | none => rw [ht] at h; cases h
       | some t => rw [ht] at h; cases h
     · cases h
-  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ops _ _ _ _ hop with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact absurd rfl nY
   · exact absurd rfl nG
   · exact absurd rfl nR
@@ -612,6 +620,8 @@ theorem rtPre_of {P : WProg World} {s0 : BeamcProofs.Sim.MachEv.State World} {σ
   · exact RtOutArith.rtPre_arith b S x86 (.inl rfl) hin run so H hc
   swap
   · exact RtOutArith.rtPre_arith b S x86 (.inr rfl) hin run so H hc
+  swap
+  · exact x86 ▸ RtOutMul.rtPre_mul (BeamcProofs.SsaSym.W.Reads.ofState (τ.st n).m) b S x86 hin run so H hc
   swap
   · exact SendPreRun.rtPre_send b S x86 hin run so H hc
   swap

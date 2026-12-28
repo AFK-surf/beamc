@@ -245,6 +245,12 @@ theorem fun_pair (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nfun) (
           (simp only [BeamcProofs.CertCheck.BarrierRow.IsArith,
              mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_CALL_FUN,
              mach_verify.segprod.B_ADD, mach_verify.segprod.B_SUB]
+           decide))
+      (by
+        rw [hopE]
+        rcases isF with rfl | rfl <;>
+          (simp only [mach_verify.segprod.B_TAIL_FUN, mach_verify.segprod.B_CALL_FUN,
+             mach_verify.segprod.B_MUL]
            decide)) H.body seenA H.facts H.noNew
       F.call.lk F.call.lf F.call.stat F.call.small F.edge.wf F.edge.heap (by rw [eA]; exact al8) hres nn
       (argWord := funWord P.arch mabi σt)
@@ -873,7 +879,7 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
           rw [isXret, S.xret] at at_
           cases at_), tailW_xret S.shared hg hgone exit (hr.trans isXret)⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop hQ (fun R' st2 res held => .inl (callBack_tailBif fRow.hb fRow.pc held gone)) tgt) ent
+      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res held => .inl (callBack_tailBif fRow.hb fRow.pc held gone)) tgt) ent
   · obtain ⟨evs, her, hstep⟩ := funRow_entered fRow md notLegacy (a := (P.X h).m) (pc := (P.X h).base) (ys := ys)
       fun s mode => by
         rw [eU, e4, e5]
@@ -896,7 +902,7 @@ theorem out_tailFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
         · exact effect_of_quiet (pk.trans ⟨c1, c2, c3, rfl, id, fun _ => id⟩) hw₂),
         tailW_entered S.shared hg hstep enter⟩
     exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop hQ (fun R' st2 res _ =>
+      S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res _ =>
         .inl (callBack_left fRow.hb fRow.pc X.safe (.inr ⟨_, _, _, _, hstep⟩))) tgt) ent
 
 set_option maxHeartbeats 1000000 in
@@ -1251,7 +1257,7 @@ theorem out_callFun (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat 
     cases hu.symm.trans hu'
     exact effect_of_call pk called ⟨_, .returned v', b'.len, b'.adm, b'.repr, b'.step⟩ adm hmod b'.repr
   exact .returned land _ (runs_core (Q := Answered P abiReal (P.X g) (StackR P abiReal R row) ks (R.T.st k'.1) ev) R0
-    S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop hQ (fun R' st2 res held => .inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land1
+    S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop hQ (fun R' st2 res held => .inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land1
       lane)) tgt) ent
 
 /-! ## The caller's resume and entry -/
@@ -1302,7 +1308,7 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
     obtain ⟨σ2, tr2, run2, -, stop2, -, -, h⟩ :=
       call_stops R0 CutStepGlue.gcGrows F.call FF.paths FF.acc hp hx hl hsrc hI
         (BeamcProofs.RouteB.Checker.CallResume.noArithAt_of F.table hr0 hn0 A.call
-          (fun s n' h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩))
+          (fun s n' h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩))
     obtain ⟨rfl, -⟩ := sil_det run2 run stop2 stop
     exact h nt
   unfold ResumeOk
@@ -1352,7 +1358,7 @@ theorem resume_fun_function (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : 
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, H⟩ := bar_here S hg hp hx hl hk hI A ra
   have runs : CallRuns (P.X g) eC (homeCsr P.arch P.prog (R.T.st kr)) pin c (P.cm g k0) (P.ma g k0) (P.pw g k0)
       (P.W g) (push π i (p.choice i)) i σs (R.T.st k.1) (R.T.st kr) (fun _ σ' => σ' = σs') := by
-    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun⟩) run stop rfl (fun R' st2 res held =>
+    refine runs_core (ret := (R.T.st kr).m.regs P.arch.retReg) R0 S hg hI H (fun s n h => by rw [hcop] at h; cases h; exact ⟨nofun, nofun, nofun⟩) run stop rfl (fun R' st2 res held =>
       .inl (callBack_row cRow.hb cRow.pc cRow.hk rfl cRow.ty held land
         ⟨v, by rw [hframe]; simp [RegFile.write], by rw [eA, eP]; exact hv⟩)) ?_
     intro pi ci ar0 w0 t y psT ps' lits ar ar2 st st2 cur cur2 step op imm args H

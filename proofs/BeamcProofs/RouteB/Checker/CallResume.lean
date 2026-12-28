@@ -288,7 +288,7 @@ variable {World : Type} {P : WProg World} {mabi : MachEv.Abi} {R : WRun P mabi}
 /-- **The producer's call is not the runtime's addition or subtraction.** -/
 def NotArith {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
     (cl : Call mf sigs atoms) : Prop :=
-  ∀ s n, cl.op = .CallRt s n → s ≠ .BifAdd ∧ s ≠ .BifSub
+  ∀ s n, cl.op = .CallRt s n → s ≠ .BifAdd ∧ s ≠ .BifSub ∧ s ≠ .BifMul
 
 theorem notArith_func {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
     {cl : Call mf sigs atoms} {f n : U32} (h : cl.op = .CallFunc f n) : NotArith cl := by
@@ -302,7 +302,7 @@ theorem noArithAt_of {g : Nat} (T : TableOf P g) {c : Nat} {π' : Nat → Nat} {
     (h0 : RunAt (P.X g) c π' i pi0 ci0 ar1 w1 tr0) {n0 ch0 : Nat} (hn0 : tr0[i]? = some (n0, ch0))
     {cl : Call (P.W g).mf (P.W g).sigs (P.W g).atoms} (hc0 : (P.W g).C ci0 n0 = some cl) (na : NotArith cl) :
     NoArithAt (P.X g) c π' i := by
-  intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ht hi hb
+  intro pi ci ar0 w0 tr hr hpc hs y psT lits ar st cur step op imm args ht hi
   have I := T.inv ci hs
   have hy := BeamcProofs.RouteB.Checker.Walk.iter_running hi
   obtain ⟨stp, imm', args', roots', hstp, hk⟩ := BeamcProofs.CertCheck.CutEndLabel.barrierEv_step hi
@@ -318,13 +318,15 @@ theorem noArithAt_of {g : Nat} (T : TableOf P g) {c : Nat} {π' : Nat → Nat} {
     have := I.cap
     omega)
   obtain ⟨e1, e2⟩ := same_step hr h0 hn hn0
-  obtain ⟨c', s, n, hc', hop, hs', -⟩ := BeamcProofs.CertCheck.SegprodTrace.arith_from I hstp hk
-    (fun c hc cond l hop => BeamcProofs.RouteB.Checker.EmptyArrive.jcc_notBarrier (W := P.W g) I hop hstp hc _ _ _ _ hk)
-    hb
-  rw [e1, e2, hc0] at hc'
-  obtain rfl := Option.some.inj hc'
-  obtain ⟨a, b⟩ := na s n hop
-  exact hs'.elim a b
+  have not_any : ¬ BeamcProofs.CertCheck.ArithStep.IsAnyArith op := fun hb => by
+    obtain ⟨c', s, n, hc', hop, hs', -⟩ := BeamcProofs.CertCheck.SegprodTrace.arith_from_any I hstp hk
+      (fun c hc cond l hop => BeamcProofs.RouteB.Checker.EmptyArrive.jcc_notBarrier (W := P.W g) I hop hstp hc _ _ _ _ hk)
+      hb
+    rw [e1, e2, hc0] at hc'
+    obtain rfl := Option.some.inj hc'
+    obtain ⟨a, b, m⟩ := na s n hop
+    exact hs'.elim a (fun h => h.elim b m)
+  exact ⟨fun h => not_any (.inl h), fun h => not_any (.inr h)⟩
 
 /-- **`ResumeOk` at a call of a compiled function**: once the callee has returned, on both sides, the caller's invariant
 holds at its next step. `σ1` is the source's `CallDirect` row (`CallVals.call_vals`), `hr0` … `hc0` one accepted run of

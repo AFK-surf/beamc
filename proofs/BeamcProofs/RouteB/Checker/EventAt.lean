@@ -68,16 +68,17 @@ theorem packed_linear {f : U32} (h : thunkOfLinear f.val = some .applyMfaPacked)
 
 /-! ## The receive wait -/
 
-/-- The receive wait's entry suspends. -/
+/-- The receive wait's entry suspends and is not an arithmetic row. -/
 theorem rt_row_recvWait {r : BeamcCore.Verify.mach_verify.linear.table.RtEntry}
-    (h : mach_verify.linear.table.rt_row .RecvWait = ok (some r)) : r.suspends = true := by
+    (h : mach_verify.linear.table.rt_row .RecvWait = ok (some r)) :
+    r.suspends = true ∧ r.result ≠ .Arith := by
   obtain ⟨a, ha, hmem, hkey⟩ := BeamcProofs.RouteB.E2.rt_row_sound h
   unfold mach_verify.linear.table.RT_ENTRIES at ha
   simp [BeamcProofs.RouteB.E2.ctx_exc, BeamcProofs.RouteB.E2.ctx_stack_limit, BeamcProofs.RouteB.E2.ctx_saved_sp,
     lift] at ha
   subst ha
   simp [Std.Array.make] at hmem
-  rcases hmem with h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0 <;> simp_all
+  rcases hmem with h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0|h0 <;> simp_all
 
 /-- **The producer refuses a receive wait.** -/
 theorem recvWait_refused {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Slice (U32 × U32)} {atoms : Slice String}
@@ -89,8 +90,10 @@ theorem recvWait_refused {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs : Sli
   obtain ⟨nt, r, h1, h2, -, h3, -⟩ := BeamcProofs.RouteB.E2.rt_row_call_ok h
   unfold abi_names.native_thunk.NativeThunk.from_rt at h1
   cases Result.ok_injective h1
-  rw [rt_row_recvWait h2] at h3
-  cases h3
+  obtain ⟨hs, ha⟩ := rt_row_recvWait h2
+  rcases h3 with h3 | h3
+  · rw [hs] at h3; cases h3
+  · exact ha h3
 
 /-! ## On the run -/
 

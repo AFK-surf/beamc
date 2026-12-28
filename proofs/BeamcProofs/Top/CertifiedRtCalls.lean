@@ -45,7 +45,8 @@ theorem certifiedRtName_fourteen {nm : Str} (h : CertifiedRtName nm) :
         abi_names.native_thunk.NativeThunk.BifCmp, abi_names.native_thunk.NativeThunk.MakeFun,
         abi_names.native_thunk.NativeThunk.ApplyFun, abi_names.native_thunk.NativeThunk.Prim,
         abi_names.native_thunk.NativeThunk.ApplyMfa, abi_names.native_thunk.NativeThunk.BifAdd,
-        abi_names.native_thunk.NativeThunk.BifSub, abi_names.native_thunk.NativeThunk.Send],
+        abi_names.native_thunk.NativeThunk.BifSub, abi_names.native_thunk.NativeThunk.BifMul,
+        abi_names.native_thunk.NativeThunk.Send],
       ∃ (id : Std.U32) (symbol : Str), abi_names.native_thunk.NativeThunk.func_id nt = ok id ∧
         abi_names.native_thunk.NativeThunk.func_symbol id = ok (some symbol) ∧
         symbol.val = nm.val := by
@@ -60,14 +61,14 @@ theorem certifiedRtName_fourteen {nm : Str} (h : CertifiedRtName nm) :
   obtain ⟨c4, -, ha4⟩ := (bind_eq_ok _ _ _).mp ha3
   clear ha3
   obtain rfl := (Result.ok_injective ha4).symm
-  have hlt : i.val < 20 := by
+  have hlt : i.val < 21 := by
     by_contra c
-    have c' : 20 ≤ i.val := by omega
+    have c' : 21 ≤ i.val := by omega
     unfold Array.index_usize at hnt
     simp [Array.make, List.getElem?_eq_none, c'] at hnt
   unfold Array.index_usize at hnt
-  have casesN : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 ∨ i.val = 5 ∨ i.val = 6 ∨ i.val = 7 ∨ i.val = 8 ∨ i.val = 9 ∨ i.val = 10 ∨ i.val = 11 ∨ i.val = 12 ∨ i.val = 13 ∨ i.val = 14 ∨ i.val = 15 ∨ i.val = 16 ∨ i.val = 17 ∨ i.val = 18 ∨ i.val = 19 := by omega
-  rcases casesN with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> simp [Array.make, e] at hnt <;> subst hnt <;>
+  have casesN : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 ∨ i.val = 5 ∨ i.val = 6 ∨ i.val = 7 ∨ i.val = 8 ∨ i.val = 9 ∨ i.val = 10 ∨ i.val = 11 ∨ i.val = 12 ∨ i.val = 13 ∨ i.val = 14 ∨ i.val = 15 ∨ i.val = 16 ∨ i.val = 17 ∨ i.val = 18 ∨ i.val = 19 ∨ i.val = 20 := by omega
+  rcases casesN with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> simp [Array.make, e] at hnt <;> subst hnt <;>
     simp at hadm <;> exact ⟨_, by simp, id, symbol, hid, hsym, hval⟩
 
 /-- **No op of a program whose x86-64 encoding the certified validator accepts is `CallRt rt`**, for a
@@ -186,7 +187,7 @@ theorem recvPeek_not_certified {nm : Str} (h : nm.val = recvPeekBytes) : ¬ Cert
   obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_fourteen cert
   rw [h] at hval
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid
@@ -255,7 +256,7 @@ theorem recvWait_not_certified {nm : Str} (h : nm.val = recvWaitBytes) : ¬ Cert
   obtain ⟨nt, member, id, symbol, hid, hsym, hval⟩ := certifiedRtName_fourteen cert
   rw [h] at hval
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid

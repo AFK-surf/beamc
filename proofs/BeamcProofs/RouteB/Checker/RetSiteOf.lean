@@ -321,7 +321,7 @@ theorem hands_barrier {W : SegCalls} {ci : Usize} {j : Nat} {c : Call W.mf W.sig
       · exact ⟨hp, _, _, _, _, _, ho⟩
       · obtain ⟨_, _, _, ho⟩ := BeamcProofs.RouteB.E2.prim_row_call_bar hr hq
         exact ⟨hp, _, _, _, _, _, ho⟩
-      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, ho⟩ :=
+      · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, ho⟩ :=
           BeamcProofs.RouteB.E2.arith_call_ok ha
         exact ⟨hp, _, _, _, _, _, ho⟩
   · rw [hop] at e
