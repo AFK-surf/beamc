@@ -795,6 +795,7 @@ theorem xreg_ret_onlyPlaces {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
       have hn := (BeamcProofs.CertCheck.AddSound.intern_node himm pre1c no1c).1
       intro e; exact BeamcProofs.CertCheck.SegprodSound.ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 cs.2.1 (by rw [e, ← BeamcProofs.CertCheck.SegCheckSound.seg_none_eq]; exact BeamcProofs.CertCheck.SegprodSound.seg_none_val)
     simp [Array.to_slice, Array.make, valued, hph_ne]
+    exact fun e => hph_ne (UScalar.eq_of_val_eq e)
   have one : ∀ j (hj : j < new.length), new[j].val ≠ ssa_sym.sym.NONE ∧ ∃ ad : U32, new[j].loc = .Mem ad 8#u8 ∧
       CtxOff (wArena ar) ad.val (BitVec.ofNat 64 (ctxOffXRegs + 8 * j)) ∧
       ∀ r, (alloc.vec.Vec.deref res).val[valued (a.writes.val.take (ws0.val.length + j))]? = some r →
@@ -1999,7 +2000,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
               FullSsa.ExtPrim.eval, heval_s, State.raise,
               CutUnwindEntry.unwind_noHandler σ1.stack σ1.frame hnh1.1 hnh1.2,
-              TracedStep.prepend])
+              TracedStep.prepend, htr_nil])
     have has_case : codeM = 8#u32 ∧ popM = .HasMapFields ∧ dsM.val.length = 1 →
         RtOut P abiReal R (StackR P abiReal R row) g c k0 (push π i (p.choice i)) i eC pin ks σs σ1 k ev k'
           (movePc (R.T.st k.1) cl.pos.val) := by
@@ -2568,6 +2569,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               rw [if_pos (by simp; exact hl)]
               congr 1
               rw [List.zip_map_left, List.foldl_map]
+              rfl
             rw [hbr dsM.val vs σ1.frame.regs hds_vs]
             exact ⟨_, rfl, rfl, rfl, rfl,
               { world := rfl, mailbox := rfl, pid := rfl, stack := rfl, handlers := id, caught := fun _ => id }⟩
@@ -2774,7 +2776,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
                   have ⟨i3, hi3⟩ : ∃ i3, Slice.len usM.deref - 1#usize = ok i3 := by
                     have h := UScalar.sub_equiv (Slice.len usM.deref) 1#usize
                     split at h
-                    · exact ⟨_, ‹_›⟩
+                    · exact ⟨_, by simpa [Result.match] using ‹(Slice.len usM.deref - 1#usize).match = _›⟩
                     · exfalso; simp [Slice.len, deref_val] at h; omega
                     · exfalso; exact absurd h (by simp)
                   rw [hi3, WP.spec_ok] at sp
@@ -2942,7 +2944,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               FullSsa.execExtPrimitive, FullSsa.execPrim, hreadsM,
               FullSsa.ExtPrim.eval, heval_s, State.raise,
               CutUnwindEntry.unwind_noHandler σ1.stack σ1.frame hnh1.1 hnh1.2,
-              TracedStep.prepend]
+              TracedStep.prepend, htr_nil]
       | some tf =>
         -- branch-only `MapGetElements`: wired with `CallMapGet` + `BarTgtRun` mixed flag/term helper
         exfalso; exact by trivial
