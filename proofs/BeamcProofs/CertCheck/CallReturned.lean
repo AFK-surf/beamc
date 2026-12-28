@@ -227,7 +227,7 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
     simp only [hbt, Bool.false_eq_true, ↓reduceIte, hkey, Std.bind_ok, hpb, Std.bind_ok] at h
     by_cases hov3 : ar3.overflow
     · simp [hov3] at h
-    simp only [hov3, Bool.false_eq_true, ↓reduceIte, Std.bind_ok] at h
+    simp only [hov3, Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     by_cases hlr : (alloc.vec.Vec.len r != i2) = true
     · simp [hlr] at h
@@ -247,7 +247,7 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
     simp only [hbt, Bool.false_eq_true, ↓reduceIte, hkey, Std.bind_ok, hpb, Std.bind_ok] at h
     by_cases hov3 : ar3.overflow
     · simp [hov3] at h
-    simp only [hov3, Bool.false_eq_true, ↓reduceIte, Std.bind_ok] at h
+    simp only [hov3, Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     by_cases hlr : (alloc.vec.Vec.len r != i2) = true
     · simp [hlr] at h
