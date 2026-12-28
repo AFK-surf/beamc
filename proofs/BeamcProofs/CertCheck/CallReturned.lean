@@ -194,6 +194,7 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   rw [hu, Std.bind_ok] at h
   dsimp only at h
   rw [hsy, Std.bind_ok] at h
+  simp only [Prod.mk.eta] at h
   by_cases hov1 : ara.overflow
   · simp [hov1] at h
   simp only [hov1, Bool.false_eq_true, ↓reduceIte] at h
@@ -205,7 +206,7 @@ private theorem src_row_mapGet_some_len {ar ar' ara arb : BeamcCore.Opt.ssa_sym.
   by_cases hb2t : b2
   · simp [hb2t] at h
   simp only [hb2t, Bool.false_eq_true, ↓reduceIte, hsym, Std.bind_ok] at h
-  dsimp only at h
+  simp only [Prod.mk.eta] at h
   by_cases hov2 : arb.overflow
   · simp [hov2] at h
   simp only [hov2, Bool.false_eq_true, ↓reduceIte] at h
@@ -550,7 +551,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                  have hbz : ps.bars.val[ps.next_bar.val]? = some { step, op, imm, args, results := resB2, epoch := st.epoch } := by
                    rw [show ps.bars = psS0.bars from congrArg (·.1) logZ, curZ, hn]; exact hbarS;
                  rw [hb1] at hbz; cases hbz;
-                 exact pair_notArith hpb1 hkey hb1 (lk.op hsg hi)
+                 exact absurd (pair_notArith hpb1 hkey hb1 (lk.op hsg hi)) (by simp [BeamcProofs.SsaSym.Ext.addSub])
                · cases eins)
         obtain ⟨rfl, rfl⟩ := sil_det run st1 stop (at1.atRow h2.hsb hins hkey_any haddsub)
         obtain ⟨rfl, rfl⟩ := pos_uniq hMb h2.hsb (Nat.le_of_lt (List.getElem?_eq_some_iff.mp hMk).1)
@@ -631,8 +632,8 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             have hy : (pwOf X RR H ci pi ar0 w0).val d.val = some v :=
               pwVal_place hpc hsg ht hi hte fa2 uq ba pfB (regs := fun _ => some v)
                 l3 l3n l3v hh ⟨.Term, v, ht', rfl, rep⟩
-            have hA1 : (absArena ar1)[r.val]? = some (.val d.val) := by
-              simp only [absArena, List.getElem?_map, node1]; rfl
+            have hA1 : (BeamcProofs.SsaSym.Ext.absArena ar1)[r.val]? = some (.val d.val) := by
+              simp only [BeamcProofs.SsaSym.Ext.absArena, List.getElem?_map, node1]; rfl
             have hlt := (List.getElem?_eq_some_iff.mp hA1).1
             have den : denote (absArena ar1) Es r.val = some v := by
               rw [denote.eq_def, hA1]; show Es.val d.val = some v; rw [hEs, hy]
@@ -654,7 +655,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
           have typed1 := typed_of_accepted hA _ _ _ hs _ _ _ _ (by rw [hk1v] at syZ'; exact syZ')
           have hdec1 : ps1.decided = ps.decided := by
             obtain ⟨nd', hsh⟩ := BeamcProofs.SsaSym.Ext.prim_branch_decide_shape hpd
-            rw [hbinds.2, hnd, hsh]; exact hdec
+            rw [hbinds.2]; dsimp only; rw [hsh]; exact hdec
           refine .inl ⟨b', k.val + 1, ar1, { ps1 with step := st1' }, Es, by rw [hk1v] at syZ'; exact syZ',
             by rw [hbars, hq, hn]; simp,
             hmd.trans at1.md, by rw [hpc', at1.pc]; omega, envN, S.envT, S.literals, hnames,
@@ -669,7 +670,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
               certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
           exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2
-            ((epochOk_at at1.ok hb1 hle' (by omega)).extend n01 at1.ok.1 kids1 wf1.1 typed1 S.envT)
+            ((epochOk_at at1.ok hb1 hle' (by simp only; omega)).extend n01 at1.ok.1 kids1 wf1.1 typed1 S.envT)
         · -- Miss (`flag = 0`, `Next`): contradicts `hoff` via `RaisedOff.srcOff_of_prim_branch`!
           exfalso
           apply hoff
@@ -784,13 +785,14 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
                     (BeamcProofs.RouteB.Checker.SrcFrame.gt_pair_barrier _ hpP))
               have F2 : BeamcProofs.RouteB.Checker.ArenaFrame.Fr ar3P z'.1 :=
                 BeamcProofs.RouteB.Checker.SrcFrame.gt_prim_branch_decide _ hpdP
-              obtain ⟨_, _, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalkA, -, -⟩ :=
+              obtain ⟨_, _, arS0', psS0', wS0', fo, arE, psE, wE, hs', hwalkA, hbadA, -⟩ :=
                 src_walk_of_accepted hA
               obtain ⟨rfl, rfl, rfl⟩ := SrcStart.det hs' hs
-              have hno_bd := arOK_down (raised_fr (rtg_to_last h1 chE last) last nb h2 hstep)
-                (fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ (by
-                  have hlast := hwalkA
-                  exact hlast))
+              have nbE : ∀ e', fo ≠ .Bad e' := by
+                intro e' he'; have := hbadA e' he'; subst this; exact src_walk_nv hwalkA he'
+              obtain ⟨biE, gE, chE', last'⟩ := src_walk_trace hwalkA nbE hne
+              have hno_bd := arOK_down (raised_fr (rtg_to_last h1 chE' last') last' nbE h2 hstep)
+                (fin_of_accepted hA _ _ _ hs hpc hpx _ _ _ _ hwalkA)
               have gF : z.1.nodes.val <+: z'.1.nodes.val :=
                 BeamcProofs.SsaSym.Ext.ext_prefix ((F.trans F2).2 hno_bd.1 hno_bd.2.1)
               exact preZ.trans gF) (fun bar r hb hr => ?_)
@@ -841,7 +843,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             hmd.trans at1.md, by rw [← htt, hpc', Nat.add_zero], by
               rw [hzp]
               exact BeamcProofs.SsaSym.Ext.envDenote_keep
-                (by rw [hregs']; exact BeamcProofs.SsaSym.Ext.envDenote_prefix (pz3.trans p3) at1.env) rfl rfl,
+                (by rw [hregs']; exact BeamcProofs.SsaSym.Ext.envDenote_prefix at1.env (pz3.trans p3)) rfl rfl,
             S.envT, S.literals, hnames, ValLinkV.grow n01 vin' link', pendZ', ?_,
             at1.reach.tail ⟨sb, h2.hsb, .inr (.inl ⟨_, tM, by rw [← hse, ← hke] at hMk; exact hMk, rfl, by rw [htt], (List.getElem?_eq_some_iff.mp htb).1⟩)⟩, hsafe'⟩
           have hdec1 : z'.2.1.decided = z.2.1.decided := by
@@ -856,7 +858,7 @@ theorem srcPart_barrier_back (R0 : Reads) (gcG : GcGrows) {X : CutCtx World} {c 
             rw [← hle]
             simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
               certcheck_mach.path_check.lit_ep_of_loop.body, lg.2.2.1]
-          have ok1 := epochOk_at at1.ok hb1 hle' (by omega)
+          have ok1 := epochOk_at at1.ok hb1 hle' (by simp only; omega)
           exact EpochOk.lits lg.2.1 lg.2.2.1 lg.2.2.2.1 lg.2.2.2.2.1 lg.2.2.2.2.2
             (ok1.extend n01 at1.ok.1 kids1 wf1 typed1 S.envT)
 
