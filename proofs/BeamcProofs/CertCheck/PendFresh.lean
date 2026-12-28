@@ -2054,7 +2054,7 @@ theorem gcBoundary_loop0_noKid (R : Reads) {x : Nat} {kf : U32}
         try simp only [bind_ok] at step
         obtain ⟨i2, -, step⟩ := (bind_eq_ok (α := Usize) _ _ _).mp step
         have e0 := Result.ok_injective step
-        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e0
+        simp only [ControlFlow.cont.injEq] at e0
         obtain rfl : z' = (ar2, st2, ok2, c1, i2) := by
           rcases z' with ⟨a', b', c', d', e'⟩
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := e0; rfl
@@ -2194,7 +2194,7 @@ theorem gcBoundary_loop1_noKid (R : Reads) {x : Nat} {kf : U32} {st : certcheck_
       try simp only [bind_ok] at step
       obtain ⟨idx1, -, step⟩ := (bind_eq_ok (α := Usize) _ _ _).mp step
       have e0 := Result.ok_injective step
-      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e0
+      simp only [ControlFlow.cont.injEq] at e0
       obtain rfl : z' = (ar1, c1, idx1) := by
         rcases z' with ⟨a', b', c'⟩; obtain ⟨rfl, rfl, rfl⟩ := e0; rfl
       split at hb
@@ -2217,7 +2217,7 @@ theorem gcBoundary_loop1_noKid (R : Reads) {x : Nat} {kf : U32} {st : certcheck_
         have hoC : arC.overflow = false := by cases h1 : arC.overflow; rfl; rw [g2.2 h1] at ho2; cases ho2
         obtain ⟨nkC, hcarC⟩ := hok hoC
         obtain ⟨_, hnr2, -⟩ := mem_read_noKid (prefix_getElem? hg.1 hfr) hnn nkC nst ha_ne hr
-        have hnk3 := intern_noKid (hnr2 ho2) (by intro ch hch; simp [ofExtracted, kidsW] at hch) hin ho3
+        have hnk3 := intern_noKid hin (hnr2 ho2) (by intro ch hch; simp [ofExtractedLeaf, ofExtracted, decodeLeaf, kidsW] at hch)
         have hcc_ne : cc.val ≠ x := intern_ne_fresh (prefix_getElem? (hg.1.trans g2.1) hfr) (by intro k hk; cases hk) hin ho3
         refine ⟨hnk3, ?_⟩
         split at hv1'
@@ -2290,7 +2290,7 @@ theorem gcBoundary_noKid (R : Reads) {x : Nat} {kf : U32}
   have g1_all := BeamcProofs.CertCheck.ApplyGcMem.loop1_spec R h1
   obtain ⟨g1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ := g1_all
   rw [← hep1] at h2
-  obtain ⟨fg, hlen, hreg⟩ := BeamcProofs.CertCheck.ApplyGcSpec.loop2_spec h2
+  obtain ⟨fg, hlen, hreg⟩ := BeamcProofs.CertCheck.ApplyGc.loop2_spec h2
   have g2 : Grows ar2' ar3 := ⟨fg.1, fg.2.1⟩
   have g01 : Grows ar ar2' := ⟨g0.1.trans g1.1, fun e => g1.2 (g0.2 e)⟩
   have g012 : Grows ar ar3 := ⟨g01.1.trans g2.1, fun e => g2.2 (g01.2 e)⟩
