@@ -227,10 +227,10 @@ private theorem finish_barrier_loop2_terms {ar ar' : Arena} {st st' : certcheck_
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at he
         obtain ⟨_, rfl, _⟩ := he
         have : s3.terms = s1.terms := by
-          cases w.loc with
-          | Reg r => exact regSet_terms h3
-          | Mem _ _ => rw [← Result.ok_injective h3]
-          | Flags => rw [← Result.ok_injective h3]
+          cases hl : w.loc <;> simp only [hl] at h3
+          · exact regSet_terms h3
+          · rw [← Result.ok_injective h3]
+          · rw [← Result.ok_injective h3]
         exact this.trans ht
       · simp at hs
     · simp at hs
@@ -266,7 +266,7 @@ private theorem finish_barrier_terms_det {s : opt_verify.seg.Segment} {ar ar' : 
   obtain rfl : stp' = stp := Result.ok_injective (hstp'.symm.trans hstp)
   obtain ⟨bw, hbw, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
   obtain ⟨bw', hbw', h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
-  obtain rfl : bw' = bw := Result.ok_injective (hbw'.symm.trans hbw)
+  obtain rfl : bw = bw' := Result.ok_injective (hbw.symm.trans hbw')
   cases bw with
   | false => simp at h1
   | true =>
@@ -276,26 +276,26 @@ private theorem finish_barrier_terms_det {s : opt_verify.seg.Segment} {ar ar' : 
   have ew0 := Result.ok_injective (hw0'.symm.trans hw0)
   simp only [Prod.mk.injEq] at ew0
   obtain ⟨rfl, rfl, rfl⟩ := ew0
-  cases ok1 with
+  cases ok1' with
   | false => simp at h1
   | true =>
   simp only [↓reduceIte] at h1 h2
-  by_cases hk : k = results.len
+  by_cases hk : k' = results.len
   · simp only [hk, ↓reduceIte] at h1 h2
     obtain ⟨⟨o, a1, s1⟩, hgc, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
     obtain ⟨⟨o', a1', s1'⟩, hgc', h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
     have egc := Result.ok_injective (hgc'.symm.trans hgc)
     simp only [Prod.mk.injEq] at egc
     obtain ⟨rfl, rfl, rfl⟩ := egc
-    cases o with
+    cases o' with
     | none => simp at h1
     | some c =>
       obtain ⟨s2, hne, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
       obtain ⟨s2', hne', h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
-      obtain rfl : s2' = s2 := Result.ok_injective (hne'.symm.trans hne)
+      obtain rfl : s2 = s2' := Result.ok_injective (hne.symm.trans hne')
       obtain ⟨vm, hm, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
       obtain ⟨vm', hm', h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
-      obtain rfl : vm' = vm := Result.ok_injective (hm'.symm.trans hm)
+      obtain rfl : vm = vm' := Result.ok_injective (hm.symm.trans hm')
       obtain ⟨vt1, hl1, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
       obtain ⟨vt2, hl2, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
       obtain ⟨⟨a2, s3⟩, hlp1, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
@@ -335,8 +335,7 @@ theorem barParts_det {ar : Arena} {seg : opt_verify.seg.Segment} {st st2 : certc
   obtain ⟨rfl, rfl⟩ := el
   have hteq : terms'.val = terms.val := finish_barrier_terms_det hf hf'
   have ht_eq : terms' = terms := by
-    cases terms; cases terms'; simp only [alloc.vec.Vec.mk.injEq]
-    exact hteq
+    cases terms; cases terms'; congr
   exact ⟨ev, rfl, rfl, ht_eq⟩
 
 /-- `CPrem` at the event's own parts is `CPrem`. -/
@@ -1078,7 +1077,11 @@ theorem barPrem_walk (gcG : GcGrows) {X : CutCtx World} {eC eC' : Nat → BitVec
               have hr'' : BeamcProofs.Sim.LaneRepr (H (i + 1)) t' (wordAt X (RR ar0 w0 (i + 1)) p) x :=
                 hrv ▸ hr'
               rw [hH, hRR] at hr''
-              exact ⟨t', x, excVn_some hvn, hr''⟩
+              have hvn' : vn y.val = some (BeamcProofs.SsaSym.valLane x, x) := by
+                simpa only [Option.map_some] using hvn
+              have htl : t' = BeamcProofs.SsaSym.valLane x :=
+                (BeamcProofs.CertCheck.BootShape.laneValue_of_laneRepr hr'').1.symm
+              exact ⟨t', x, htl ▸ excVn_some hvn', hr''⟩
             · cases hrv
       · obtain ⟨lo, hi1⟩ := hnew fa1.2.2.1
         obtain ⟨n, hn⟩ := l1.2.2.1 fa1.2.2.1 _ _ lo (List.getElem?_eq_getElem hi1)
