@@ -275,7 +275,7 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
       Cls arB ar' stB.epoch.val (ubS stB) x.val := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | hs)
     · exact regCls e he
-    · exact (cls_carry preBF homes noB (hcar e he)).2
+    · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).2
     · exact cls_stable preBF wf nfF (BeamcProofs.CertCheck.ApplyGc.Stable.up (wArena_prefix pF) hs)
   have freshCls : ∀ x k, ar'.nodes.val[x]? = some (.Fresh k) → Cls arB ar' stB.epoch.val (ubS stB) x :=
     fun x k hk => .inr ⟨_, wFresh hk, .inr (.inl ⟨k, rfl⟩)⟩
@@ -292,11 +292,11 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
     · exact holdCls e.1.val _ ⟨e, he, rfl, rfl⟩
     · rw [mem'] at he
       rcases List.mem_append.mp he with he | he
-      · exact (cls_carry preBF homes noB (hcar e he)).1
+      · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).1
       · exact .inl (ctxX_stable ((FinishBarrierRun.ctxXNode_of (mr.vals e he).2.1).mono pB))
     · rw [mem'] at he
       rcases List.mem_append.mp he with he | he
-      · exact (cls_carry preBF homes noB (hcar e he)).2
+      · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).2
       · rcases resNodes _ (mr.vals e he).2.2 with ⟨k, hk⟩ | ⟨k, hk⟩
         · exact freshCls _ k (liftF preF _ _ hk)
         · exact valCls _ k (liftF preF _ _ hk)
@@ -307,7 +307,7 @@ theorem cohAtP_finishBarrier_c {P P' : WEnv → Prop} (hP : FrameStable P)
       rcases List.mem_append.mp ht with ht | ht
       · rcases (hT t ht).2 with ⟨-, ⟨e, he, rfl, -⟩ | ⟨e, he, rfl⟩⟩
         · exact regCls e he
-        · exact (cls_carry preBF homes noB (hcar e he)).2
+        · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).2
       · rcases termsRes t ht with ⟨k, hk⟩ | ⟨k, hk⟩
         · exact freshCls _ k (liftF preF _ _ hk)
         · exact valCls _ k (liftF preF _ _ hk)
@@ -498,7 +498,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
       Cls arB ar' stB.epoch.val (ubS stB) x.val := by
     rintro x (⟨e, he, rfl⟩ | ⟨e, he, rfl⟩ | hs)
     · exact regCls e he
-    · exact (cls_carry preBF homes noB (hcar e he)).2
+    · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).2
     · exact cls_stable preBF wf nfF (BeamcProofs.CertCheck.ApplyGc.Stable.up (wArena_prefix pF) hs)
   have freshCls : ∀ x k, ar'.nodes.val[x]? = some (.Fresh k) → Cls arB ar' stB.epoch.val (ubS stB) x :=
     fun x k hk => .inr ⟨_, wFresh hk, .inr (.inl ⟨k, rfl⟩)⟩
@@ -515,11 +515,11 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
     · exact holdCls e.1.val _ ⟨e, he, rfl, rfl⟩
     · rw [mem'] at he
       rcases List.mem_append.mp he with he | he
-      · exact (cls_carry preBF homes noB (hcar e he)).1
+      · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).1
       · exact .inl (ctxX_stable ((FinishBarrierRun.ctxXNode_of (mr.vals e he).2.1).mono pB))
     · rw [mem'] at he
       rcases List.mem_append.mp he with he | he
-      · exact (cls_carry preBF homes noB (hcar e he)).2
+      · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).2
       · rcases resNodes _ (mr.vals e he).2.2 with ⟨k, hk⟩ | ⟨k, hk⟩
         · exact freshCls _ k (liftF preF _ _ hk)
         · exact valCls _ k (liftF preF _ _ hk)
@@ -530,7 +530,7 @@ theorem cohAtP_finishBarrier_c_keepPend {P P' : WEnv → Prop} (hP : FrameStable
       rcases List.mem_append.mp ht with ht | ht
       · rcases (hT t ht).2 with ⟨-, ⟨e, he, rfl, -⟩ | ⟨e, he, rfl⟩⟩
         · exact regCls e he
-        · exact (cls_carry preBF homes noB (hcar e he)).2
+        · exact (cls_carry preBF homes noB no ((hcar e he).mono_ar2 pF fg2.2.1)).2
       · rcases termsRes t ht with ⟨k, hk⟩ | ⟨k, hk⟩
         · exact freshCls _ k (liftF preF _ _ hk)
         · exact valCls _ k (liftF preF _ _ hk)
