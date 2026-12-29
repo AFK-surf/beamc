@@ -1831,10 +1831,10 @@ private theorem step_open_prefix {X : CutCtx World} {b : Nat} {sb : BeamcCore.Op
         have h2 : σs' (m' + 1) = σnext := by simp [σs']
         rw [h1, h2]
         have hpure_c := BeamcProofs.CertCheck.SrcProjSound.row_closes_proj_false_pure hpure
-        cases ins' <;> first | exact False.elim hpure_c | exact hpost
+        cases ins <;> first | exact False.elim hpure_c | exact hpost
       · have hjlt : j < m' := by omega
-        have h1 : σs' j = σs j := by simp [σs', show j ≠ m' + 1 by omega]
-        have h2 : σs' (j + 1) = σs (j + 1) := by simp [σs', show j + 1 ≠ m' + 1 by omega]
+        have h1 : σs' j = σs j := by dsimp only [σs']; exact if_neg (by omega)
+        have h2 : σs' (j + 1) = σs (j + 1) := by dsimp only [σs']; exact if_neg (by omega)
         rw [h1, h2]
         exact hsem j hjlt ins' hins'
 
