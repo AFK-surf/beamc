@@ -2124,6 +2124,11 @@ pub fn gc_boundary(ar: &mut Arena, st: &mut MState, roots: &[Loc], saved: &[Loc]
         }
         h += 1;
     }
+    // A non-collecting stack-growth boundary (`!entered`, `GrowStack`) writes no `ctx` x register
+    // slot, so those slots keep their current words across the boundary.
+    if !entered {
+        carry_ctx_x_slots(ar, st, epoch, &mut carry);
+    }
     let closed = closed_epoch(st);
     let old = st.regs.clone();
     let mut r = 0;
@@ -2972,6 +2977,54 @@ fn slot_carries(ar: &Arena, st: &MState, v: u32) -> bool {
         return false;
     }
     is_term_value(ar, st, v)
+}
+
+/// Whether `a` is a `ctx` x-register slot (`Ctx + CTX_OFF_X_REGS + 8 * i`).
+fn is_ctx_x_slot(ar: &Arena, a: u32) -> bool {
+    let (b, k) = base_off(ar, a);
+    match ar.get(b) {
+        Node::Ctx => ctx_x_reg_offset(k),
+        _ => false,
+    }
+}
+
+/// Whether a word stored in a `ctx` x-register slot may be carried across a non-collecting
+/// stack-growth boundary: a `Term`-lane value node or a GC-stable node.
+fn ctx_x_carry_ok(ar: &Arena, st: &MState, v: u32, epoch: u32) -> bool {
+    if is_value_node(ar, v) {
+        return is_term_value(ar, st, v);
+    }
+    gc_stable(ar, v, epoch, &st.unboxed)
+}
+
+/// Whether `st.mem[idx]` (`(addr, width, _)`) is not shadowed or potentially aliased by a later
+/// entry of `st.mem`.
+fn mem_is_latest(ar: &Arena, st: &MState, idx: usize, addr: u32, width: u8) -> bool {
+    let mut i = st.mem.len();
+    while i > idx + 1 {
+        i -= 1;
+        let (a, w, _) = st.mem[i];
+        if (a == addr || base_off(ar, a) == base_off(ar, addr)) && w == width {
+            return false;
+        }
+        if i >= st.mem_facts && !disjoint_in(ar, st, a, w, addr, width) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Carry the latest 8-byte `ctx` x-register slots across a non-collecting stack-growth boundary
+/// (`!entered`).
+fn carry_ctx_x_slots(ar: &Arena, st: &MState, epoch: u32, carry: &mut Vec<(u32, u8, u32)>) {
+    let mut j = 0;
+    while j < st.mem.len() {
+        let (a, w, v) = st.mem[j];
+        if w == 8 && is_ctx_x_slot(ar, a) && ctx_x_carry_ok(ar, st, v, epoch) && mem_is_latest(ar, st, j, a, 8) {
+            carry.push((a, w, v));
+        }
+        j += 1;
+    }
 }
 
 /// The register `r` when `v` is the entry-word leaf `Csr(r)`, else `NONE`.
@@ -5183,6 +5236,37 @@ mod tests {
         assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, true));
         assert_ne!(reg_get(&mut ar, &mut st, 3), c3);
         assert_eq!(mem_read(&mut ar, &st, slot, 8), c3);
+    }
+
+    #[test]
+    fn stack_growth_keeps_ctx_x_slots_only() {
+        let mut ar = Arena::new();
+        let ctx = ar.intern(Node::Ctx);
+        let x6_off = ar.imm(crate::abi::CTX_OFF_X_REGS as u64 + 6 * 8);
+        let x6_slot = ar.intern(Node::Add(ctx, x6_off));
+        let other_off = ar.imm(crate::abi::CTX_OFF_X_REGS as u64 - 8);
+        let other_slot = ar.intern(Node::Add(ctx, other_off));
+        let v = ar.intern(Node::Val(0));
+        let w = ar.intern(Node::Val(1));
+        let mut st = MState::new();
+        st.terms.push(v);
+        st.mem.push((x6_slot, 8, v));
+        st.mem.push((other_slot, 8, w));
+        // Non-collecting stack growth (`entered = false`) keeps `Term`-lane `ctx` x-register slots.
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 0, false));
+        assert_eq!(mem_read(&mut ar, &st, x6_slot, 8), v);
+        assert_ne!(mem_read(&mut ar, &st, other_slot, 8), w);
+        // A value node not proven to be in the `Term` lane is not carried across stack growth.
+        let mut st_untyped = MState::new();
+        st_untyped.mem.push((x6_slot, 8, v));
+        assert!(apply_gc(&mut ar, &mut st_untyped, &[], &[], 0, false));
+        assert_ne!(mem_read(&mut ar, &st_untyped, x6_slot, 8), v);
+        // A collecting boundary (`entered = true`) does not carry non-root `ctx` x slots.
+        let mut st2 = MState::new();
+        st2.terms.push(v);
+        st2.mem.push((x6_slot, 8, v));
+        assert!(apply_gc(&mut ar, &mut st2, &[], &[], 0, true));
+        assert_ne!(mem_read(&mut ar, &st2, x6_slot, 8), v);
     }
 
     /// Fable's counterexample (#1754 review, P1-1): the save slot overwritten after the save.

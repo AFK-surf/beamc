@@ -165,10 +165,11 @@ theorem addrNoVal_barrier {R : Reads} {lits : certcheck_word.Lits} {ar arA arB :
     ∀ e ∈ c.val, ∀ y w, Reaches (wArena arB) e.1.val y → (wArena arB)[y]? = some w → isValueNode w = false := by
   obtain ⟨v, T, G, Z, Mv, Pa, -, -, -, -, -, hcar, -⟩ := out
   intro e he
-  rcases hcar rfl e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩
+  rcases hcar rfl e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩ | hcx
   · exact BeamcProofs.CertCheck.HomesSp.spTerm_noVal hsp
   · obtain ⟨r', hm⟩ := BeamcProofs.CertCheck.ApplyGc.csr_home_slot_mem hr hne
     exact BeamcProofs.CertCheck.HomesSp.spTerm_noVal (homes r' e.1 hm)
+  · exact hcx.2.2.2.2.2.1
 
 /-- **SLOT-ADDR-NOVAL after a barrier**: an address its writes add is one of a `ctx` x register. -/
 theorem bar_mem_noVal {R : Reads} {lits : certcheck_word.Lits} {s : opt_verify.seg.Segment} {ar1 ar2 arA arB : Arena}

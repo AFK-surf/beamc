@@ -34,9 +34,10 @@ theorem addrNoVal_of_out {R : Reads} {lits : certcheck_word.Lits} {ar : Arena} {
       (wArena ar1)[y]? = some w → isValueNode w = false := by
   obtain ⟨sv, carry, v, ep, er, T, G, Z, Mv, Pa, -, -, rfl, -, -, -, -, hcar, -⟩ := out
   intro e he
-  rcases hcar e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩
+  rcases hcar e he with ⟨⟨-, hsp⟩, -⟩ | ⟨-, -, r, hr, hne, -⟩ | ⟨-, -, -, -, -, hnv, -⟩
   · exact spTerm_noVal hsp
   · obtain ⟨r', hm⟩ := BeamcProofs.CertCheck.ApplyGc.csr_home_slot_mem hr hne
     exact spTerm_noVal (homes r' e.1 hm)
+  · exact hnv
 
 end BeamcProofs.CertCheck.SlotAddrNoVal
