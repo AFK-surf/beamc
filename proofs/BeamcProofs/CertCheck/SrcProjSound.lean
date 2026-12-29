@@ -584,7 +584,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               ok_inj step; subst step
               have hss1v := u32_add_one hss1
               exact ⟨rfl, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
-                outOk_mono (by omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
+                outOk_mono (by show ss.val ≤ ss1.val; omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
             · rename_i hbn
               peel_bind step as i1 with hi1
               peel_bind step as sb with hsb
@@ -603,7 +603,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                     ok_inj step; subst step
                     have hss1v := u32_add_one hss1
                     exact ⟨rfl, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
-                      outOk_mono (by omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
+                      outOk_mono (by show ss.val ≤ ss1.val; omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
                   · rename_i hns
                     have hsf : seen = false := by cases seen with | false => rfl | true => exact absurd rfl hns
                     subst hsf
@@ -613,7 +613,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                       ok_inj step; subst step
                       have hss1v := u32_add_one hss1
                       exact ⟨rfl, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
-                        outOk_mono (by omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
+                        outOk_mono (by show ss.val ≤ ss1.val; omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
                     · peel_bind step as i6 with hi6
                       peel_bind step as sb1 with hsb1
                       peel_bind step as args with hargs
@@ -634,14 +634,14 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                       have hsb' : f.blocks.val[b.val]? = some sb := by rw [← hi1v, hsbget]; exact List.getElem?_eq_getElem hblt
                       have hsb1' : f.blocks.val[b.val]? = some sb1 := by rw [← hi6v, hsb1get]; exact List.getElem?_eq_getElem hblt1
                       have hsb_eq : sb1 = sb := Option.some.inj (hsb1'.symm.trans hsb')
-                      subst hsb_eq
                       have hsb2' : f.blocks.val[t.val]? = some sb2 := by rw [← hi7v, hsb2get]; exact List.getElem?_eq_getElem htlt
                       have hjump : ∃ tgt ag, sb.term = .Jump tgt ag := by
                         cases htm : sb.term with
                         | Jump tgt ag => exact ⟨tgt, ag, rfl⟩
                         | _ => simp [htm] at hb1; rw [hb1] at hb1t; cases hb1t
+                      rw [hsb_eq] at hargs
                       refine ⟨rfl, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
-                        outOk_mono (by omega) ho1', ?_, by dsimp only; omega⟩
+                        outOk_mono (by show ss.val ≤ ss1.val; omega) ho1', ?_, by dsimp only; omega⟩
                       intro _ ha1
                       obtain ⟨hopenB, hfa, hnp⟩ := hop1' hop1t ha1
                       have hopen1 : OpenBefore f pc' ss1.val := fun ss' hlt' hss' => by
@@ -677,7 +677,7 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                   ok_inj step; subst step
                   have hss1v := u32_add_one hss1
                   refine ⟨rfl, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
-                    outOk_mono (by omega) ho1', ?_, by dsimp only; omega⟩
+                    outOk_mono (by show ss.val ≤ ss1.val; omega) ho1', ?_, by dsimp only; omega⟩
                   intro _ ha1
                   obtain ⟨hopenB, hfa, hnp⟩ := hop1' hop1t ha1
                   have hopen1 : OpenBefore f pc' ss1.val := fun ss' hlt' hss' => by
@@ -694,17 +694,20 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
                         | _ => simp [htm] at hb1; rw [hb1] at hb1t; cases hb1t
                       exact ⟨(fun _ _ _ hh => nomatch Result.ok_injective hh), fun _ => ⟨b, sb, hsb', hjump⟩⟩
                     · exact hopenB ss' (by omega) hss'
-                  exact ⟨hopen1, forwardAliases_mono (by omega) (by omega) hfa, fun pr hpr => by have := hnp pr hpr; omega⟩
+                  have hi2v' : i2.val = cur_bi.val + 1 := hi2v
+                  exact ⟨hopen1, forwardAliases_mono (by show ss.val ≤ ss1.val; omega)
+                    (by show cur_bi.val ≤ i2.val; omega) hfa,
+                    fun pr hpr => by have := hnp pr hpr; show ss1.val ≤ pr.2.val; omega⟩
               · peel_bind step as cb1; peel_bind step as ss1 with hss1
                 ok_inj step; subst step
                 have hss1v := u32_add_one hss1
                 exact ⟨rfl, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
-                  outOk_mono (by omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
+                  outOk_mono (by show ss.val ≤ ss1.val; omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
           · peel_bind step as cb1; peel_bind step as ss1 with hss1
             ok_inj step; subst step
             have hss1v := u32_add_one hss1
             exact ⟨rfl, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1,
-              outOk_mono (by omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
+              outOk_mono (by show ss.val ≤ ss1.val; omega) ho1', (fun h => by cases h), by dsimp only; omega⟩
         | some ⟨b, k, left⟩ =>
           dsimp only at step
           peel_bind step as ⟨f2, o2, al2, op2⟩ with hbr
@@ -714,20 +717,25 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
           refine ⟨?_, by rw [hpx_eq, hpxeq], by rw [hpx_eq]; exact hpx1, ?_, ?_, by dsimp only; omega⟩
           · split at hbr
             · ok_inj hbr; exact hbr.1.symm
-            · peel_bind hbr as _; peel_bind hbr as _; peel_bind hbr as _; peel_bind hbr as ⟨_, _⟩
-              peel_bind hbr as _; peel_bind hbr as ⟨_, _⟩; ok_inj hbr; exact hbr.1.symm
+            · peel_bind hbr as _; peel_bind hbr as _; peel_bind hbr as _; peel_bind hbr as mp
+              cases mp with | mk o3 ins1 =>
+              peel_bind hbr as _; peel_bind hbr as bp
+              cases bp with | mk v9 b2 =>
+              ok_inj hbr; exact hbr.1.symm
           · dsimp only
             split at hbr
-            · ok_inj hbr; rw [← hbr.2.1]; exact outOk_mono (by omega) ho1'
+            · ok_inj hbr; rw [← hbr.2.1]; exact outOk_mono (by show ss.val ≤ ss1.val; omega) ho1'
             · rename_i hnf
               have hleft : left = false := by cases left with | false => rfl | true => exact absurd rfl hnf
               subst hleft
               peel_bind hbr as slot_at with hslot
               peel_bind hbr as sb with hsb
               peel_bind hbr as ins with hins
-              peel_bind hbr as ⟨o3, ins1⟩ with hmatch
+              peel_bind hbr as mp with hmatch
+              cases mp with | mk o3 ins1 =>
               peel_bind hbr as b1
-              peel_bind hbr as ⟨v9, b2⟩
+              peel_bind hbr as bp
+              cases bp with | mk v9 b2 =>
               ok_inj hbr; rw [← hbr.2.1]
               obtain ⟨hblt, hsbget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
               obtain ⟨hklt, hinsget⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hins
@@ -841,9 +849,11 @@ theorem src_projs_none_spec {f : ssa.SsaFunction} {pc : opt_verify.cut.PathCert}
               peel_bind hbr as _
               peel_bind hbr as sb with hsb
               peel_bind hbr as ins with hins
-              peel_bind hbr as ⟨o3, ins1⟩ with hmatch
+              peel_bind hbr as mp with hmatch
+              cases mp with | mk o3 ins1 =>
               peel_bind hbr as b1 with hb1
-              peel_bind hbr as ⟨v9, b2⟩ with hb2
+              peel_bind hbr as bp with hb2
+              cases bp with | mk v9 b2 =>
               ok_inj hbr
               have hop2e : op2 = b2 := hbr.2.2.2.symm
               have hkept : b1 = false ∧ v9 = al1 ∧ op1 = true := by
