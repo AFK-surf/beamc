@@ -42,6 +42,22 @@ def OpenBefore (f : ssa.SsaFunction) (pc : opt_verify.cut.PathCert) (ss : Nat) :
         f.blocks.val[b.val]? = some sb ∧
         ∃ tgt args, sb.term = .Jump tgt args)
 
+/-- `row_closes_proj ins = ok false` implies `ins` is one of the pure straight-line instructions
+(no calls, effects, checks, arithmetic, or unboxing). -/
+theorem row_closes_proj_false_pure {ins : ssa.SsaInstr}
+    (h : certcheck_mach.path_check.row_closes_proj ins = ok false) :
+    match ins with
+    | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstFloatBits _ _
+    | .ConstLiteral _ _ | .BoxI64 _ _ | .CmpEq _ _ _ | .CmpLt _ _ _
+    | .MakeTuple _ _ _ | .TupleGet _ _ _ | .MakeCons _ _ _
+    | .ConsHead _ _ | .ConsTail _ _ | .MakeFun _ _ _ | .Line _ => True
+    | _ => False := by
+  unfold certcheck_mach.path_check.row_closes_proj at h
+  peel_bind h as o with ho
+  split at h
+  · ok_inj h; cases h
+  · cases ins <;> simp at h ⊢
+
 /-- Provenance of entries in `out`: either `p.at ≠ NONE` (belongs to some barrier step or is
 deferred), or `p.at = NONE` and comes from an open row `ss' < ss` with no pair at or before `ss'`. -/
 def OutOk (f : ssa.SsaFunction) (pc : opt_verify.cut.PathCert) (px : certfmt.PathExt)
