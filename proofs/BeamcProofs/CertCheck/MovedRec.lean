@@ -142,11 +142,13 @@ theorem finishBarrier_rec (R : Reads) {ar ar' : Arena} {s : opt_verify.seg.Segme
           obtain ⟨-, rfl, rfl, -⟩ := e
           exact g1
         · change (Std.bind _ _) = _ at h
-          peel_bind h as st2 with hne
+          peel_bind h as nc
+          peel_bind h as st2 with hst2
+          peel_bind h as st3 with hne
           peel_bind h as cm
           peel_bind h as v
-          peel_bind h as ⟨ar2, st3⟩ with hl
-          peel_bind h as v1
+          peel_bind h as ⟨ar2, st4⟩ with hl
+          peel_bind h as v2
           have e := Result.ok_injective h
           simp only [Prod.mk.injEq] at e
           obtain ⟨-, rfl, rfl, -⟩ := e
@@ -417,12 +419,14 @@ theorem tgtAt_upTo (R : Reads) {X : CutCtx World} {pi ci : Std.Usize} {ar0 : Are
     {i : Nat} {y : WState} {psT : certcheck_mach.path_check.P} {lits : certcheck_word.Lits}
     (ht : TgtAt X pi ci ar0 w0 i y psT lits) (hy : y.2.2.2.2 = true) : UpTo y.2.1 := by
   unfold TgtAt at ht
-  obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
-    hsr, -, -, -, -, -, hasp, hw⟩ := ht
+  obtain ⟨_, _, _, w1, ar3, st, stM, env, rd, ar4, br, bf, tr, sp, ar4s, st2s, ps0, al,
+    hsr, -, -, -, hsm, -, -, hasp, hw⟩ := ht
   have up0 : UpTo st2s := by
     obtain ⟨-, h1, h2⟩ := BeamcProofs.CertCheck.TagsWalk.startRun_facts hsr
+    have hmf := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_frame hsm
+    unfold BeamcProofs.CertCheck.SrcMustFacts.OnlyFactsChanged at hmf
     obtain ⟨-, -, ⟨_, _, _, hst2s⟩, -⟩ := BeamcProofs.CertCheck.CutWalk.apply_src_projs_fields hasp
-    exact ⟨by rw [hst2s, h1]; simp, by rw [hst2s, h2]; simp⟩
+    exact ⟨by rw [hst2s, hmf, h1]; simp, by rw [hst2s, hmf, h2]; simp⟩
   exact (run_later R (rtg_of_walkRun hw) (.inl hy)).2 up0
 
 /-- **The src walk's record** of the epochs up to that of a state `z` the target walk reaches is `z`'s: it is the record

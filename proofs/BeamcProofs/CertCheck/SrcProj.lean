@@ -156,13 +156,13 @@ theorem tupleGet_denote_of_rowsNext (runtime : Runtime World) (code : Program) (
     (just : JustifiesFails E Ok)
     {Fin : ssa_sym.sym.Arena → Prop} (finPre : ∀ a : ssa_sym.sym.Arena, a.nodes.val <+: ar'.nodes.val → Fin a)
     (okLits : OkLits Ok) (okStep : OkStep E Ok Fin f px b) (ok0 : Ok ar ps)
-    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f) (rf : RawFlow f)
     (hi : (envOf ps')[tuple.val]? = some i) (hne : i ≠ NONE) (hIn0 : i < (absArena ar).length) :
     ∃ es, denote (absArena ar) E i = some (.tuple es) ∧ idx.val < es.length ∧
       ptag (.tuple es) = 2 ∧ idx.val + 2 ≤ es.length + 1 := by
   obtain ⟨-, s', tr, hsteps, -, md', pc', env', -, -, -⟩ :=
     src_rows_sound runtime code names rows run at_ env wf nov bound literals hnames uniq pscope
-      reach just finPre okLits okStep ok0 safe dsafe
+      reach just finPre okLits okStep ok0 safe dsafe rf
   obtain ⟨es, hreg, hlt, htag, hsize⟩ :=
     tupleGet_safe_of_row runtime code names rows hb hk ⟨md', pc'⟩ (safeFrom_resVia hsteps safe)
   have hden' : denote (absArena ar') E i = some (.tuple es) := by
@@ -190,12 +190,12 @@ theorem consHead_denote_of_rowsNext (runtime : Runtime World) (code : Program) (
     (just : JustifiesFails E Ok)
     {Fin : ssa_sym.sym.Arena → Prop} (finPre : ∀ a : ssa_sym.sym.Arena, a.nodes.val <+: ar'.nodes.val → Fin a)
     (okLits : OkLits Ok) (okStep : OkStep E Ok Fin f px b) (ok0 : Ok ar ps)
-    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f) (rf : RawFlow f)
     (hi : (envOf ps')[list.val]? = some i) (hne : i ≠ NONE) (hIn0 : i < (absArena ar).length) :
     ∃ hd tl, denote (absArena ar) E i = some (.cons hd tl) ∧ ptag (.cons hd tl) = 1 := by
   obtain ⟨-, s', tr, hsteps, -, md', pc', env', -, -, -⟩ :=
     src_rows_sound runtime code names rows run at_ env wf nov bound literals hnames uniq pscope
-      reach just finPre okLits okStep ok0 safe dsafe
+      reach just finPre okLits okStep ok0 safe dsafe rf
   obtain ⟨hd, tl, hreg, htag⟩ :=
     consHead_safe_of_row runtime code names rows hb hk ⟨md', pc'⟩ (safeFrom_resVia hsteps safe)
   have hden' : denote (absArena ar') E i = some (.cons hd tl) := by
@@ -223,12 +223,12 @@ theorem consTail_denote_of_rowsNext (runtime : Runtime World) (code : Program) (
     (just : JustifiesFails E Ok)
     {Fin : ssa_sym.sym.Arena → Prop} (finPre : ∀ a : ssa_sym.sym.Arena, a.nodes.val <+: ar'.nodes.val → Fin a)
     (okLits : OkLits Ok) (okStep : OkStep E Ok Fin f px b) (ok0 : Ok ar ps)
-    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f)
+    (safe : BeamcProofs.Top.SafeFrom (FullSsa.step runtime code) s) (dsafe : DstSafe f) (rf : RawFlow f)
     (hi : (envOf ps')[list.val]? = some i) (hne : i ≠ NONE) (hIn0 : i < (absArena ar).length) :
     ∃ hd tl, denote (absArena ar) E i = some (.cons hd tl) ∧ ptag (.cons hd tl) = 1 := by
   obtain ⟨-, s', tr, hsteps, -, md', pc', env', -, -, -⟩ :=
     src_rows_sound runtime code names rows run at_ env wf nov bound literals hnames uniq pscope
-      reach just finPre okLits okStep ok0 safe dsafe
+      reach just finPre okLits okStep ok0 safe dsafe rf
   obtain ⟨hd, tl, hreg, htag⟩ :=
     consTail_safe_of_row runtime code names rows hb hk ⟨md', pc'⟩ (safeFrom_resVia hsteps safe)
   have hden' : denote (absArena ar') E i = some (.cons hd tl) := by

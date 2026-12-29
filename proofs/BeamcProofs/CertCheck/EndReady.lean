@@ -76,7 +76,7 @@ def TgtEndAt (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
     BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM ∧
     alloc.slice.Slice.to_vec (BuiltinClone (Std.U32 × Std.U32 × Std.Usize)) X.bifs = ok bf ∧
     certcheck_mach.path_check.src_projs X.f X.cert.cut.paths.val[pi.val] X.cert.paths.val[pi.val] = ok sp ∧
-    certcheck_mach.path_check.apply_src_projs ar4 st { startP env rd lits bf br tr al with src_projs := sp } ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
+    certcheck_mach.path_check.apply_src_projs ar4 stM { startP env rd lits bf br tr al with src_projs := sp } ssa_sym.sym.NONE = ok (ar4s, st2s, ps0) ∧
     WalkRun X.segs.val[ci.val] (alloc.vec.Vec.deref X.cert.cut.paths.val[pi.val].g_arms)
       (ar4s, st2s, { step := 0#u32, choice := 0#u32 },
         certcheck_mach.Ev.Bad certcheck_mach.CM_SEGMENT, true)
