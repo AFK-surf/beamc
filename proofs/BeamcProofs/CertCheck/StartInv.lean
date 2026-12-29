@@ -1609,10 +1609,10 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
     subst harme
     peel_bind hbr as fr' with hfr'
     have hfre : fr' = fr := Result.ok_injective (hfr'.symm.trans hfr)
-    subst hfre
+    subst fr'
     peel_bind hbr as n' with hn'
     have hne : n' = n := Result.ok_injective (hn'.symm.trans hn)
-    subst hne
+    subst n'
     peel_bind hbr as out2 with hout2
     peel_bind hbr as n32 with hn32
     peel_bind hbr as step2 with hstep2
