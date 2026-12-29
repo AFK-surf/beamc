@@ -2532,6 +2532,7 @@ theorem branch_join_step_join {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   · have e := Result.ok_injective (iteB_t ha h); simp at e
 
 set_option maxHeartbeats 800000 in
+set_option maxHeartbeats 800000 in
 /-- **`src_row` without a taken failure**, decomposed: a `Next` row that consumed no barrier pair
 read its block row, interned its operands and its `instr_sym`, and did what `TailNext` says. -/
 theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -2612,6 +2613,7 @@ theorem src_row_next {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   case Prim x0 x1 x2 x3 =>
     exact srcTail_next (ins := (.Prim x0 x1 x2 x3)) h7 noPair
 
+set_option maxHeartbeats 800000 in
 /-- **`src_row` with a taken failure**, decomposed. -/
 theorem src_row_taken {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.Opt.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b k : Usize} {w w' : U64}
