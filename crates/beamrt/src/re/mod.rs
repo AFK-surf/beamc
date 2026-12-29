@@ -239,9 +239,8 @@ struct Compiled {
     src: Vec<u8>,
     /// Backtracking-engine text of the pattern.
     fancy_text: String,
-    /// `\G(?:pattern)(?!\G)`: PCRE's NOTEMPTY_ATSTART|ANCHORED retry after an empty global
-    /// match, built on first use (`None` when it does not compile).
-    retry: OnceLock<Option<fancy_regex::Regex>>,
+    /// PCRE's NOTEMPTY_ATSTART|ANCHORED retry after an empty global match, built on first use.
+    retry: OnceLock<Retry>,
     held: Held,
 }
 
@@ -1086,7 +1085,7 @@ type Match = Vec<Option<(usize, usize)>>;
 fn next_match(c: &Compiled, subj: &[u8], pos: usize, notempty: bool) -> Option<Match> {
     let m = match &c.engine {
         Engine::Fast(re, _) => next_match_fast(c, re, subj, pos, notempty),
-        Engine::Fancy(re) => next_match_fancy(c, re, subj, pos, notempty),
+        Engine::Fancy(re) => next_match_fancy(c, re, subj, pos, notempty, false),
         Engine::Steps(_) => unreachable!("searched by a Hunt"),
     }?;
     if c.flags.firstline {
@@ -1160,17 +1159,33 @@ fn next_match_fast(
     None
 }
 
+enum Retry {
+    /// The pattern, of whose matches the empty ones do not count.
+    Engine(fancy_regex::Regex),
+    /// Every match of the pattern is empty.
+    Never,
+    /// It does not compile.
+    Unavailable,
+}
+
+impl Retry {
+    fn new(fancy_text: &str) -> Self {
+        use fancy_regex::{CompileError, Error};
+        match fancy_builder(fancy_text).find_not_empty(true).build() {
+            Ok(re) => Self::Engine(re),
+            Err(Error::CompileError(e)) if matches!(*e, CompileError::PatternCanNeverMatch) => Self::Never,
+            Err(_) => Self::Unavailable,
+        }
+    }
+}
+
 /// The match PCRE finds at `pos` with NOTEMPTY_ATSTART|ANCHORED: the most preferred
 /// non-empty match starting there, found by backtracking past the empty one.
 fn retry_nonempty(c: &Compiled, subj: &[u8], pos: usize) -> Option<Match> {
-    let retry = c.retry.get_or_init(|| {
-        fancy_builder(&format!("\\G(?:{})(?!\\G)", c.fancy_text))
-            .build()
-            .ok()
-    });
-    let m = match retry {
-        Some(re) => next_match_fancy(c, re, subj, pos, false).map(|m| pcre_groups(c, m)),
-        None => next_match(c, subj, pos, true),
+    let m = match c.retry.get_or_init(|| Retry::new(&c.fancy_text)) {
+        Retry::Engine(re) => next_match_fancy(c, re, subj, pos, false, true).map(|m| pcre_groups(c, m)),
+        Retry::Never => None,
+        Retry::Unavailable => next_match(c, subj, pos, true),
     }?;
     // The empty match at `pos` already met `firstline`, so a match there does too.
     (m[0].map(|g| g.0) == Some(pos)).then_some(m)
@@ -1182,7 +1197,9 @@ fn next_match_fancy(
     subj: &[u8],
     pos: usize,
     notempty: bool,
+    anchored: bool,
 ) -> Option<Match> {
+    let input = |text, at| fancy_regex::RegexInput::new(text).from_pos(at).anchored(anchored);
     if c.flags.unicode || subj.is_ascii() {
         let text = std::str::from_utf8(subj).ok()?;
         let mut at = pos;
@@ -1190,7 +1207,7 @@ fn next_match_fancy(
             if !text.is_char_boundary(at) {
                 return None;
             }
-            let caps = re.captures_from_pos(text, at).ok()??;
+            let caps = re.captures_input(input(text, at)).ok()??;
             let m = caps.get(0)?;
             if c.flags.anchored && m.start() != pos {
                 return None;
@@ -1231,7 +1248,7 @@ fn next_match_fancy(
 
     let mut at = pos;
     while at <= subj.len() {
-        let caps = re.captures_from_pos(&text, byte_to_utf8[at]).ok()??;
+        let caps = re.captures_input(input(&text, byte_to_utf8[at])).ok()??;
         let m = caps.get(0)?;
         let start = to_byte(m.start())?;
         if c.flags.anchored && start != pos {
@@ -2249,21 +2266,31 @@ mod tests {
 
     /// The match of `src` from each place of `subj` on, by the engines of the root scope and by
     /// those that stop.
-    fn both_ways(src: &[u8], flags: Flags, subj: &[u8], notempty: bool) -> Option<[Vec<Option<Match>>; 2]> {
+    /// With `retry`, the match that is not empty and begins right there, where an empty one does.
+    fn both_ways(src: &[u8], flags: Flags, subj: &[u8], notempty: bool, retry: bool) -> Option<[Vec<Option<Match>>; 2]> {
         let own = compile_src(src, flags).ok()?;
         let parsed = parse_pattern(src, flags).unwrap();
         let emitted = emit_pattern(&parsed).unwrap();
         let steps = Steps::new(&parsed, &emitted).unwrap_or_else(|e| panic!("{}: {}", String::from_utf8_lossy(src), e.0));
-        let places = || (0..=subj.len()).filter(|&at| !own.flags.unicode || at == subj.len() || subj[at] & 0xC0 != 0x80);
+        let places = || {
+            (0..=subj.len())
+                .filter(|&at| !own.flags.unicode || at == subj.len() || subj[at] & 0xC0 != 0x80)
+                .filter(|&at| !retry || next_match(&own, subj, at, false).is_some_and(|m| m[0] == Some((at, at))))
+        };
         let found = |at| {
-            let mut hunt = steps.hunt(&own, subj, at, notempty, false);
+            let mut hunt = steps.hunt(&own, subj, at, notempty, retry);
             loop {
                 if let Some(found) = steps.go_on(&mut hunt, &own, subj, &mut 3) {
-                    return found.expect("not that many choices");
+                    let found = found.expect("not that many choices");
+                    return found.filter(|m| !retry || m[0].is_some_and(|(s, _)| s == at));
                 }
             }
         };
-        Some([places().map(|at| next_match(&own, subj, at, notempty)).collect(), places().map(found).collect()])
+        let from = |at| match retry {
+            true => retry_nonempty(&own, subj, at).filter(|m| m[0].is_some_and(|(s, e)| e > s)),
+            false => next_match(&own, subj, at, notempty),
+        };
+        Some([places().map(from).collect(), places().map(found).collect()])
     }
 
     fn whole(found: Vec<Option<Match>>) -> Vec<Option<Match>> {
@@ -2272,17 +2299,40 @@ mod tests {
 
     fn assert_both_ways(src: &[u8], flags: Flags, subj: &[u8], groups: bool) -> bool {
         let mut compiled = false;
-        for notempty in [false, true] {
-            if let Some(mut found) = both_ways(src, flags, subj, notempty) {
+        for (notempty, retry) in [(false, false), (true, false), (false, true)] {
+            if let Some(mut found) = both_ways(src, flags, subj, notempty, retry) {
                 compiled = true;
                 if !groups {
                     found = found.map(whole);
                 }
                 let [own, steps] = found;
-                assert_eq!(steps, own, "{:?} on {:?}, notempty: {notempty}, {flags:?}", String::from_utf8_lossy(src), String::from_utf8_lossy(subj));
+                assert_eq!(steps, own, "{:?} on {:?}, notempty: {notempty}, retry: {retry}, {flags:?}", String::from_utf8_lossy(src), String::from_utf8_lossy(subj));
             }
         }
         compiled
+    }
+
+    #[test]
+    fn a_global_search_finds_what_otp_finds_after_an_empty_match() {
+        for (src, subj, expected) in [
+            ("|a", "aab", &[(0, 0), (0, 1), (1, 1), (1, 2), (2, 2), (3, 3)][..]),
+            ("a??", "xab", &[(0, 0), (1, 1), (1, 2), (2, 2), (3, 3)]),
+            ("|ab", "aab", &[(0, 0), (1, 1), (1, 3), (3, 3)]),
+            ("a??b?", "aab", &[(0, 0), (0, 1), (1, 1), (1, 3), (3, 3)]),
+            (r"\b|a", "aab", &[(0, 0), (0, 1), (1, 2), (3, 3)]),
+            ("(?=a)|a", "aab", &[(0, 0), (0, 1), (1, 1), (1, 2)]),
+            (r"$|\n", "a\n", &[(1, 1), (1, 2), (2, 2)]),
+            ("(?:|a)(?:|b)", "ab", &[(0, 0), (0, 1), (1, 1), (1, 2), (2, 2)]),
+        ] {
+            let c = compile_src(src.as_bytes(), Flags::default()).unwrap();
+            let subj = Arc::new(subj.as_bytes().to_vec());
+            let mut st = GlobalState { subj, pos: 0, after_empty: false, found: Vec::new(), done: false, hunt: None };
+            while !st.done {
+                global_step(&c, &mut st, false);
+            }
+            let found: Vec<_> = st.found.iter().map(|m| m[0].unwrap()).collect();
+            assert_eq!(found, expected, "{src}");
+        }
     }
 
     #[test]
