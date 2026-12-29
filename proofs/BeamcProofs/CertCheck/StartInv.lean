@@ -1465,7 +1465,7 @@ private theorem src_row_at_loop_bad {f : BeamcCore.Opt.ssa.SsaFunction}
     (fun ⟨st, o, bd, j⟩ res ⟨ho', hbd⟩ step => by
       unfold certcheck_mach.path_check.src_row_at_loop.body at step; dsimp only at step
       split at step
-      · subst ho'; subst hbd; ok_inj step; rfl
+      · subst ho'; subst hbd; simp [core.option.Option.is_none] at step; subst step; rfl
       · ok_inj step; subst step; exact ho')
     _ _ ⟨ho, rfl⟩ h
 
@@ -1569,9 +1569,8 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
     intro u res hu b0 b1 sb arm fr n hb0 hb1 hsb harm hfr hn
     unfold certcheck_mach.path_check.src_row_at at hu
     obtain ⟨⟨r1, bad⟩, hl, hu⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hu
-    dsimp only at hu
     have hres : res = if bad then none else r1 := by
-      split at hu <;> (ok_inj hu; simp [hu])
+      cases bad <;> (simp at hu; subst hu; rfl)
     unfold certcheck_mach.path_check.src_row_at_loop at hl
     rw [loop.eq_1] at hl
     obtain ⟨cf, hbody, hrest⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hl
@@ -1760,7 +1759,7 @@ private theorem src_row_at_open_block0 {f : BeamcCore.Opt.ssa.SsaFunction}
             rw [Option.some.injEq, Prod.mk.injEq, Prod.mk.injEq] at hres
             have hfalse : decide (fr.val = fr.val) = false := hres.2.2.symm
             simp at hfalse
-  · ok_inj hbody; simp at hbody
+  · ok_inj hbody; subst hbody; simp at hrest; subst hrest; cases hrow
 
 /-- `SrcProjsStartOb` at path start (`at = NONE`). -/
 theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
