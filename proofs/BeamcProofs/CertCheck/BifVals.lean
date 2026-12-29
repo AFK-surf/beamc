@@ -1442,7 +1442,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
     {bar} (hbT : ps'.bars.val[psT.bars.val.length]? = some bar)
     (hlen_bar : bar.results.val.length = ds.val.length + 1) :
     ((∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∧
-      ∃ (ss : Std.U32) (b0 k0 : Std.Usize), b0.val = b' ∧ k0.val = z.2.2.2.1.val ∧
+      ∃ (ss : Std.U32) (b0 k0 : Std.Usize),
         (∀ px, X.cert.paths.val[pi.val]? = some px →
           px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
         certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss =
@@ -1656,7 +1656,7 @@ private theorem mapGet_bar_res_of_pair (R : Reads) (gcG : GcGrows)
     have hres_eq_v : res0.val = v.val := by
       rw [heq_len0 (by rw [hlast0 v hv, hv_len, ← hbar_len, hres0_len]), hlast0 v hv]
     exact .inl ⟨⟨e, he, hst, by rw [he2, ← hres_eq_v, ← hres_eq]⟩,
-      z.2.1.step, b'', k'', by rw [eb], by rw [ek],
+      z.2.1.step, b'', k'',
       fun px hpx' => by
         have hpx_eq : px = X.cert.paths.val[pi.val] :=
           Option.some.inj (hpx'.symm.trans (List.getElem?_eq_getElem hpx))
@@ -1721,7 +1721,7 @@ theorem bar_pair (R : Reads) (gcG : GcGrows) (hA : Accepted X pi ci ar0 w0) (ht 
           bar.results.val.length = (if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
           (fl.isSome = true →
             ((∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∧
-              ∃ (ss : Std.U32) (b0 k0 : Std.Usize), b0.val = b ∧ k0.val = k ∧
+              ∃ (ss : Std.U32) (b0 k0 : Std.Usize),
                 (∀ px, X.cert.paths.val[pi.val]? = some px →
                   px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
                 certcheck_mach.path_check.src_row_at X.f X.cert.cut.paths.val[pi.val] ss =

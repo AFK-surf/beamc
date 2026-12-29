@@ -3726,7 +3726,7 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
             · exact S.prod.cret g
             · rw [S.prod.cret g, x86]; decide
           have hbar_pair0 : (∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar0.results.val) ∧
-              ∃ (ss : U32) (b0 k0 : Usize), b0.val = bm ∧ k0.val = km ∧
+              ∃ (ss : U32) (b0 k0 : Usize),
                 (∀ px, (P.X g).cert.paths.val[pi.val]? = some px →
                   px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
                 certcheck_mach.path_check.src_row_at (P.X g).f ((P.X g).cert.cut.paths.val[pi.val]'H.hpc) ss =
@@ -3747,7 +3747,13 @@ theorem out_prim (R0 : Reads) (S : ProgStat P abiReal row sigs) (r : RunStat R) 
               (∀ j d x, dsm.val[j]? = some d → bar0.results.val[j + 1]? = some x →
                 ar.nodes.val[x.val]? = some (.Val d)) := by
             obtain ⟨e, he, hst, he2⟩ := hbar_res0
-            obtain ⟨ss, b0, k0, eb0, ek0, hpair_ss, hsrc_row⟩ := hbar_pair0.2
+            obtain ⟨ss, b0, k0, hpair_ss, hsrc_row⟩ := hbar_pair0.2
+            have hpx_pi : ∃ px, (P.X g).cert.paths.val[pi.val]? = some px := by
+              have hlt : pi.val < (P.X g).cert.paths.val.length :=
+                (BeamcProofs.CertCheck.CutWalk.src_walk_of_accepted H.path.2.1).2.1
+              exact ⟨(P.X g).cert.paths.val[pi.val]'hlt, List.getElem?_eq_getElem hlt⟩
+            obtain ⟨px0, hpx0⟩ := hpx_pi
+            obtain ⟨eb0, ek0⟩ := pairRow px0 ss b0 k0 hpx0 (hpair_ss px0 hpx0) hsrc_row
             have hshape := BeamcProofs.CertCheck.NoFresh.mapGet_shape_of_accepted
               R0 CutStepGlue.gcGrows H.path.2.2.1 H.path.2.1 H.tgt H.hpc H.hs
               (F.fwd ci H.hs) H.iter H.event H.facts2 he hst hpair_ss

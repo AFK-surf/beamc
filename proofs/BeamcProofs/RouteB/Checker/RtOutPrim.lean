@@ -344,7 +344,7 @@ theorem map_prim_core (R0 : Reads) (S : ProgStat P mabi row sigs) (hg : g < P.nf
         bar.results.val.length = (if fl.isSome then ds.val.length + 1 else ds.val.length) ∧
         (fl.isSome = true →
           ((∃ e ∈ psT.bar_res.val, e.1 = step ∧ e.2.val = bar.results.val) ∧
-            ∃ (ss : Std.U32) (b0 k0 : Std.Usize), b0.val = b ∧ k0.val = k ∧
+            ∃ (ss : Std.U32) (b0 k0 : Std.Usize),
               (∀ px, (P.X g).cert.paths.val[pi.val]? = some px →
                 px.pairs.val[psT.bars.val.length]? = some (step, ss)) ∧
               certcheck_mach.path_check.src_row_at (P.X g).f (P.X g).cert.cut.paths.val[pi.val] ss =
