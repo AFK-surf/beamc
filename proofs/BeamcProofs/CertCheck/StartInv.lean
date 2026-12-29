@@ -182,7 +182,9 @@ private theorem nodeFacts_of_start_tags
     {npin' : Nat → Option (BitVec 64)} {view : BeamcProofs.Sim.HeapView}
     (hasp : certcheck_mach.path_check.apply_src_projs ar4 st ps0 ssa_sym.sym.NONE = ok (ar4s, st2s, psT))
     (hov : ar4s.overflow = false)
-    (htags0 : st.tags.val = []) (hsizes0 : st.sizes.val = []) (hpw0 : ps0.src_proj_words.val = [])
+    (hTagsIn : ∀ e ∈ st.tags.val, e.1 ∈ st.terms.val)
+    (hSizesIn : ∀ e ∈ st.sizes.val, e.1 ∈ st.terms.val)
+    (hpw0 : ps0.src_proj_words.val = [])
     (htIn0 : ∀ t ∈ st.terms.val, t.val < ar4.nodes.val.length)
     (hnf : BeamcProofs.CertCheck.FactDefs.NodeFacts ar4s st2s vn)
     (hpw : ∀ (t : Std.U32) (p : Std.U32 × Std.U32), p ∈ psT.src_proj_words.val → p.2 = t →
@@ -203,7 +205,7 @@ private theorem nodeFacts_of_start_tags
   · intro e he het
     subst het
     rcases htg e he with h0 | ⟨_, _, _, _, ⟨ht, _⟩ | ⟨q, hq, _⟩ | ⟨q, hq, _, hqt⟩⟩
-    · rw [htags0] at h0; cases h0
+    · exact (hnf.val e.1 v hv (by rw [← hag e.1 (hTagsIn e h0)]; exact hvn')).1 e he rfl
     · exact (hnf.val e.1 v hv (by rw [← hag e.1 ht]; exact hvn')).1 e he rfl
     · rw [hpw0] at hq; cases hq
     · have hw := (hpw e.1 q hq hqt).1
@@ -212,7 +214,7 @@ private theorem nodeFacts_of_start_tags
   · intro e he het
     subst het
     rcases hsz e he with h0 | ⟨_, _, _, _, _, ⟨ht, _⟩ | ⟨q, hq, _⟩ | ⟨q, hq, _, hqt⟩⟩
-    · rw [hsizes0] at h0; cases h0
+    · exact (hnf.val e.1 v hv (by rw [← hag e.1 (hSizesIn e h0)]; exact hvn')).2 e he rfl
     · exact (hnf.val e.1 v hv (by rw [← hag e.1 ht]; exact hvn')).2 e he rfl
     · rw [hpw0] at hq; cases hq
     · have hw := (hpw e.1 q hq hqt).1
@@ -751,7 +753,10 @@ private theorem srcProjsStartOb_of_valOf {X : CutCtx World} {entryCsr : Nat → 
     {npin : Nat → Option (BitVec 64)} {valOf : Nat → Option BeamcProofs.Spec.FullVal}
     (hasp : certcheck_mach.path_check.apply_src_projs ar4 st ps0 ssa_sym.sym.NONE = ok (ar4s, st2s, psT))
     (hspEq : ps0.src_projs = sp)
-    (htags0 : st.tags.val = []) (hsizes0 : st.sizes.val = []) (hpw0 : ps0.src_proj_words.val = [])
+    (nf0 : BeamcProofs.CertCheck.FactDefs.NodeFacts ar4 st E'.valNode)
+    (hTagsIn : ∀ e ∈ st.tags.val, e.1 ∈ st.terms.val)
+    (hSizesIn : ∀ e ∈ st.sizes.val, e.1 ∈ st.terms.val)
+    (hpw0 : ps0.src_proj_words.val = [])
     (fa4 : BeamcProofs.CertCheck.Walk.Facts ar4) (fa4s : BeamcProofs.CertCheck.Walk.Facts ar4s)
     (hco : BeamcProofs.CertCheck.Walk.CohAtP (fun E'' =>
       BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E'' ∧ E''.view = E'.view)
@@ -798,10 +803,13 @@ private theorem srcProjsStartOb_of_valOf {X : CutCtx World} {entryCsr : Nat → 
     BeamcProofs.CertCheck.ApplySrcProjs.cohAtP_apply_src_projs_start
       (P := fun E'' => BeamcProofs.CertCheck.Walk.WalkEnv entryCsr pin.sp pin.ctx X.syms E'' ∧ E''.view = E'.view)
       (fun E1 E2 a h => ⟨frameStable_walkEnv entryCsr pin.sp pin.ctx X.syms E1 E2 a h.1, a.2.1.trans h.2⟩)
-      hasp hcoV fa4s htags0 hsizes0 hpw0 hzone hMem hHasMem hVal hTermTy hTerms0
+      hasp hcoV fa4s nf0
+      (fun e he => hTerms0 e.1 (hTagsIn e he))
+      (fun e he => hTerms0 e.1 (hSizesIn e he))
+      hpw0 hzone hMem hHasMem hVal hTermTy hTerms0
       (by rwa [hspEq])
   exact ⟨npin', hmono, BeamcProofs.CertCheck.Walk.CohAtP.viewMono hviewLe hco',
-    nodeFacts_of_start_tags hasp fa4s.2.2.1 htags0 hsizes0 hpw0 hTermsIn hnf hpw, hpw⟩
+    nodeFacts_of_start_tags hasp fa4s.2.2.1 hTagsIn hSizesIn hpw0 hTermsIn hnf hpw, hpw⟩
 
 /-- `SrcProjsStartOb` at path start (`at = NONE`). -/
 theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : EntryPin} {c : Nat}
@@ -810,7 +818,18 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
     {σs : State World} {σt : BeamcProofs.Sim.MachEv.State World}
     (hC : CutContract X entryCsr pin c σs σt)
     (stat : ∀ Es : BeamcProofs.SsaSym.Env, BeamcProofs.SsaSym.EnvTyped X.f Es →
-      Es.literal = X.link.literal → X.SrcNames Es → Statics X Es) :
+      Es.literal = X.link.literal → X.SrcNames Es → Statics X Es)
+    (smSound : ∀ ci ar0 w0 w1 ar3 ar4 st stM env rd lits (Es : BeamcProofs.SsaSym.Env),
+      ci.val = c →
+      StartRun X.f X.cert X.abi X.bifs c ar0 w0 w1 ar3 st env rd lits →
+      ar3.overflow = false →
+      ar3.nodes.val <+: ar4.nodes.val →
+      (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
+        BeamcProofs.SsaSym.Ext.EnvDenote (BeamcProofs.SsaSym.Ext.absArena ar3) Es X.f X.entry ps
+          σs.frame.regs (cutBlock X c, 0)) →
+      BeamcProofs.CertCheck.SrcMustFacts.srcMustStep ar4 X.f X.cert ci st = ok stM →
+      BeamcProofs.CertCheck.SrcMustFacts.TagsSound ar4 st (fun ov => Es.val ov.val) stM.tags.val ∧
+      BeamcProofs.CertCheck.SrcMustFacts.SizesSound ar4 st (fun ov => Es.val ov.val) stM.sizes.val) :
     SrcProjsStartOb X entryCsr pin c cm ma σs σt := by
   intro pi ci ar0 w0 y psT lits w1 ar3 st stM env rd ar4 br bf tr sp ar4s st2s ps0 al
     hci hacc ht hpc hpx hsr hal hpr htr hsm hbf hsp hasp hps0 fa4 fa4s Zn E' npin hco
@@ -827,7 +846,7 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
   have g34 := paired_results_grow hpr
   have fa3 : Facts ar3 :=
     BeamcProofs.CertCheck.Walk.facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g34.1, g34.2⟩ fa4
-  obtain ⟨Es, _, hvl⟩ := hEs
+  obtain ⟨Es, hEnvEs, hvl⟩ := hEs
   have hValEs : ∀ w v x, w ∈ st.terms.val → ar4.nodes.val[w.val]? = some (.Val v) →
       E'.valNode w.val = some (.Term, x) → Es.val v.val = some x := by
     intro w v x hwm hw4 hvn
@@ -878,14 +897,45 @@ theorem srcProjsStartOb_of {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pi
   have hValM : ∀ w v x, w ∈ stM.terms.val → ar4.nodes.val[w.val]? = some (.Val v) →
       E'.valNode w.val = some (.Term, x) → valOf v.val = some x := fun w v x hw =>
     hVal w v x (by rwa [← hTermsM])
-  have htagsM : stM.tags.val = [] := by
-    -- `cohAtP_apply_src_projs_start` assumes empty initial `tags`/`sizes`; `stM` may carry
-    -- facts from `src_must_facts` (to be generalized with `cohAtP_apply_src_projs`).
-    sorry
-  have hsizesM : stM.sizes.val = [] := by
-    sorry
+  have hbelow := BeamcProofs.CertCheck.SrcMustFacts.srcMustStep_below hsm
+  have hTagsInM : ∀ e ∈ stM.tags.val, e.1 ∈ stM.terms.val := fun e he => by
+    rw [hTermsM]
+    rcases hbelow.2.1 e he with h | ⟨htm, _⟩
+    · rw [htags0] at h; cases h
+    · exact htm
+  have hSizesInM : ∀ e ∈ stM.sizes.val, e.1 ∈ stM.terms.val := fun e he => by
+    rw [hTermsM]
+    rcases hbelow.2.2 e he with h | ⟨htm, _⟩
+    · rw [hsizes0] at h; cases h
+    · exact htm
+  have ⟨htS, hzS⟩ := smSound ci ar0 w0 w1 ar3 ar4 st stM env rd lits Es hci (hci ▸ hsr) fa3.2.2.1 g34.1
+    (fun ps h1 h2 => by
+      have : ps.env = (BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr al).env := h1
+      have : ps.readable = (BeamcProofs.CertCheck.CutWalk.startP env rd lits bf br tr al).readable := h2
+      obtain ⟨h1', h2'⟩ := hEnvEs
+      exact ⟨fun v i hi hne => h1' v i (by simpa [BeamcProofs.SsaSym.Ext.envOf, h1] using hi) hne,
+        fun v hi hr => h2' v (by simpa [BeamcProofs.SsaSym.Ext.envOf, h1] using hi) (by simpa [h2] using hr)⟩)
+    hsm
+  have nf0 : BeamcProofs.CertCheck.FactDefs.NodeFacts ar4 stM E'.valNode := by
+    refine ⟨fun e he => hTermsIn e (by rw [← hTermsM]; exact hTagsInM e he),
+      fun e he => hTermsIn e (by rw [← hTermsM]; exact hSizesInM e he),
+      fun e he => by
+        rcases hzS e he with h0 | ⟨hpos, _⟩
+        · rw [hsizes0] at h0; cases h0
+        · exact hpos,
+      fun t v hv hvn => ⟨?_, ?_⟩⟩
+    · intro e he het
+      subst het
+      rcases htS e he with h0 | ⟨hm, ov, hn, _, _, hf⟩
+      · rw [htags0] at h0; cases h0
+      · exact hf v (hValEs e.1 ov v hm hn hvn)
+    · intro e he het
+      subst het
+      rcases hzS e he with h0 | ⟨_, hm, ov, hn, _, _, hf⟩
+      · rw [hsizes0] at h0; cases h0
+      · exact hf v (hValEs e.1 ov v hm hn hvn)
   obtain ⟨npin', hmono, hco', hnf, hpw⟩ := srcProjsStartOb_of_valOf (valOf := valOf)
-    hasp (by rw [hps0]) htagsM hsizesM hpw0 fa4 fa4s hco hviewZ
+    hasp (by rw [hps0]) nf0 hTagsInM hSizesInM hpw0 fa4 fa4s hco hviewZ
     (fun a x hx => hfin a x (hviewLe.1 a x hx)) hHasMem
     (fun M a x hM hx => hMem M a x hM (hviewLe.1 a x hx))
     hValM hTermTyM hTerms0M hTermsInM hProj
@@ -931,7 +981,8 @@ theorem inv0_start {X : CutCtx World} {entryCsr : Nat → BitVec 64} {pin : Entr
     Inv X entryCsr pin cm ma pw W c π 0 σs σt :=
   inv0 hC R gcG (fun _ _ _ _ hpc hci hacc b hb => by
     rw [← hci]; exact srcStartBlock_of hpc hacc b hb) sd
-    (startLift_of sd.mem pwAll) tpc reads pwT (srcProjsStartOb_of hC stat)
+    (startLift_of sd.mem pwAll) tpc reads pwT
+    (srcProjsStartOb_of hC stat (smSound σs hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1))
     (smSound σs hC.2.1 hC.2.2.1 hC.2.2.2.2.2.2.1)
 
 /-! ## General soundness of `src_must_facts` from `SafeFrom` and `RowsAt` -/

@@ -1213,7 +1213,10 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
     (h : certcheck_mach.path_check.apply_src_projs ar st ps at_ = ok (ar1, st1, ps1))
     (hc : CohAtP P Zn R hv cm ma vn npin lits (ar, st))
     (fa1 : BeamcProofs.CertCheck.Walk.Facts ar1)
-    (htags0 : st.tags.val = []) (hsizes0 : st.sizes.val = []) (hpw0 : ps.src_proj_words.val = [])
+    (nf0 : NodeFacts ar st vn)
+    (hTags0 : ∀ e ∈ st.tags.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
+    (hSizes0 : ∀ e ∈ st.sizes.val, ((wArena ar)[e.1.val]?.any BeamcProofs.SsaSym.W.isValueNode) = true)
+    (hpw0 : ps.src_proj_words.val = [])
     (zone : ∀ a x, hv.stable a = some x → a + 8 ≤ 2 ^ 64 ∧ Zn.heap a 8)
     (hMem : ∀ M a x, ma st.epoch.val = some M → hv.stable a = some x → M.read64 a = BitVec.ofNat 64 x.toNat)
     (hHasMem : ∃ M, ma st.epoch.val = some M)
@@ -1282,10 +1285,10 @@ theorem cohAtP_apply_src_projs_start {P : WEnv → Prop} (hP : FrameStable P)
     obtain ⟨npin', hmono, hc', nf', hws'⟩ := hloop ps.src_projs.val.length 0#usize ar st ps.src_proj_words
       npin E0 ρ0 φ0 (by simp) (Nat.zero_le _) hl rfl (fun _ _ hw => hw)
       ba0 bm0 rb0 lb0 hco0 opq0 cov0 lt0 lrl0 vw0 ci0 ecm0 ema0 evn0 pn0 hPE0
-      (NodeFacts.nil htags0 hsizes0) hVal hTermTy
+      nf0 hVal hTermTy
       (fun b0 hb0 hnv => by rw [hTerms0 b0 hb0] at hnv; cases hnv)
-      (fun e he => by rw [htags0] at he; cases he)
-      (fun e he => by rw [hsizes0] at he; cases he)
+      (fun e he => .inl (hTags0 e he))
+      (fun e he => .inl (hSizes0 e he))
       (fun q hq => by rw [hpw0] at hq; cases hq)
     exact ⟨npin', hmono, hc', nf', fun t p hp hpt => hpt ▸ hws' p hp⟩
   intro m
