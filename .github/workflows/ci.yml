@@ -67,10 +67,6 @@ on:
       - 'proofs/BeamcProofs/Top/R10/SaveSlotData.lean'
   workflow_dispatch:
 
-concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 permissions:
   contents: read
   actions: read
@@ -78,13 +74,16 @@ permissions:
 
 jobs:
   plan:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request'
+    concurrency:
+      group: ci-plan-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
-      skip_check: ${{ steps.reuse.outputs.skip_check }}
-      skip_check_aarch64: ${{ steps.reuse.outputs.skip_check_aarch64 }}
-      skip_wasm: ${{ steps.reuse.outputs.skip_wasm }}
+      skip_check: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_check || steps.reuse.outputs.skip_check }}
+      skip_check_aarch64: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_check_aarch64 || steps.reuse.outputs.skip_check_aarch64 }}
+      skip_wasm: ${{ github.event_name == 'pull_request' && steps.pr-reuse.outputs.skip_wasm || steps.reuse.outputs.skip_wasm }}
     steps:
       - uses: actions/checkout@v4
         continue-on-error: true
@@ -93,14 +92,17 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/ci-main-reuse.py
+            scripts/ci-pr-reuse.py
             Cargo.lock
           sparse-checkout-cone-mode: false
       - name: Install Rust toolchain (resolve exact cachekey)
         id: rust
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: dtolnay/rust-toolchain@stable
         continue-on-error: true
       - name: Plan same-tree reuse from green PR run
         id: reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         shell: bash
         env:
@@ -111,10 +113,48 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           BEFORE_SHA: ${{ github.event.before }}
         run: python3 scripts/ci-main-reuse.py ci
+      - name: Compute PR reuse tag
+        id: pr-digests
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_DRAFT: ${{ github.event.pull_request.draft && 'true' || 'false' }}
+        run: python3 scripts/ci-pr-reuse.py plan-tag ci --draft "$PR_DRAFT"
+      - name: PR reuse plan (${{ steps.pr-digests.outputs.tag }})
+        if: github.event_name == 'pull_request' && steps.pr-digests.outputs.tag != ''
+        continue-on-error: true
+        run: echo "PR reuse plan (${{ steps.pr-digests.outputs.tag }})"
+      - name: Plan same-PR input-digest reuse
+        id: pr-reuse
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          PR_BRANCH: ${{ github.head_ref }}
+          PR_DRAFT: ${{ github.event.pull_request.draft && 'true' || 'false' }}
+        run: >-
+          python3 scripts/ci-pr-reuse.py plan ci
+          --draft "$PR_DRAFT"
+          --branch "$PR_BRANCH"
+          --run-id "$GITHUB_RUN_ID"
+          --repo "$GITHUB_REPOSITORY"
+          --head-repo "$GITHUB_HEAD_REPO"
+      - name: PR reuse verified (${{ steps.pr-reuse.outputs.reused_tag }})
+        if: github.event_name == 'pull_request' && steps.pr-reuse.outputs.reused_tag != ''
+        continue-on-error: true
+        run: echo "PR reuse verified (${{ steps.pr-reuse.outputs.reused_tag }})"
 
   check:
     needs: [plan]
     if: "!cancelled() && needs.plan.outputs.skip_check != 'true'"
+    concurrency:
+      group: ci-check-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -202,6 +242,14 @@ jobs:
           done < "$changed"
           echo "skip=true" >> "$GITHUB_OUTPUT"
           echo "No changed path is built or run by the Rust checks. Skipping them."
+      - name: Compute PR input digest
+        id: pr-digest
+        if: github.event_name == 'pull_request' && steps.check-paths.outputs.skip != 'true'
+        shell: bash
+        run: python3 scripts/ci-pr-reuse.py digest check
+      - name: Verified inputs digest ${{ steps.pr-digest.outputs.digest }}
+        if: github.event_name == 'pull_request' && steps.check-paths.outputs.skip != 'true' && steps.pr-digest.outputs.digest != ''
+        run: echo "Verified ${{ steps.pr-digest.outputs.digest }}"
       - id: rust
         if: steps.check-paths.outputs.skip != 'true'
         uses: dtolnay/rust-toolchain@stable
@@ -238,7 +286,7 @@ jobs:
           flock 9
           nohup setsid bash > "$RUNNER_TEMP/planner/log" 2>&1 <<'WORK' &
             rc=0
-            CARGO_HOME="$RUNNER_TEMP/planner/home" python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py scripts/test-ci-bench.py < /dev/null 9>&- || rc=$?
+            CARGO_HOME="$RUNNER_TEMP/planner/home" python3 -m unittest -v scripts/test-ci-main-reuse.py scripts/test-ci-pr-reuse.py scripts/test-ci-cargo-mtime.py scripts/test-ci-extract-inputs.py scripts/test-ci-bench.py < /dev/null 9>&- || rc=$?
             echo "$rc" > "$RUNNER_TEMP/planner/status"
           WORK
       - name: Restore Cargo registry and build artifacts
@@ -372,6 +420,9 @@ jobs:
       !cancelled() &&
       needs.plan.outputs.skip_check_aarch64 != 'true' &&
       (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    concurrency:
+      group: ci-check-aarch64-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
@@ -428,6 +479,14 @@ jobs:
           done < "$changed"
           echo "skip=true" >> "$GITHUB_OUTPUT"
           echo "No changed path is built or run by the Rust checks. Skipping them."
+      - name: Compute PR input digest
+        id: pr-digest
+        if: github.event_name == 'pull_request' && steps.check-paths.outputs.skip != 'true'
+        shell: bash
+        run: python3 scripts/ci-pr-reuse.py digest check_aarch64
+      - name: Verified inputs digest ${{ steps.pr-digest.outputs.digest }}
+        if: github.event_name == 'pull_request' && steps.check-paths.outputs.skip != 'true' && steps.pr-digest.outputs.digest != ''
+        run: echo "Verified ${{ steps.pr-digest.outputs.digest }}"
       # Overlap apt with toolchain setup and cache restore. Take the lock before
       # spawning so even a fast cache miss cannot race the background shell.
       - name: Start x86-64 binutils installation
@@ -552,6 +611,9 @@ jobs:
       !cancelled() &&
       needs.plan.outputs.skip_wasm != 'true' &&
       (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    concurrency:
+      group: ci-wasm-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -608,6 +670,14 @@ jobs:
           done < "$changed"
           echo "skip=true" >> "$GITHUB_OUTPUT"
           echo "All changed paths are outside Wasm CI. Skipping build and tests."
+      - name: Compute PR input digest
+        id: pr-digest
+        if: github.event_name == 'pull_request' && steps.wasm-paths.outputs.skip != 'true'
+        shell: bash
+        run: python3 scripts/ci-pr-reuse.py digest wasm
+      - name: Verified inputs digest ${{ steps.pr-digest.outputs.digest }}
+        if: github.event_name == 'pull_request' && steps.wasm-paths.outputs.skip != 'true' && steps.pr-digest.outputs.digest != ''
+        run: echo "Verified ${{ steps.pr-digest.outputs.digest }}"
       - name: Start Playwright image pull and Wasm prerequisites
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
