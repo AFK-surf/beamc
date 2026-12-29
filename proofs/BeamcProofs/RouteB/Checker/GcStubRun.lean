@@ -643,7 +643,7 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
   have Q := gcAt_run S r x86 hg G frame hop hr hpc hs hT hb hi hte fa2 sT hk R0 epo ha
   have F := S.fn g hg
   obtain ⟨eA, eP, -, -, -, eF⟩ := S.shared g hg
-  obtain ⟨_, _, _, -, -, -, -, -, -, tpc⟩ := id hb
+  obtain ⟨_, _, _, -, -, ⟨hctxAddr, -⟩, -, -, -, tpc⟩ := id hb
   have hfk : (R.T.st k.1).func = (P.X g).func := tpc.1
   obtain ⟨m, A, hin⟩ := branch_at S r hg hop he run out hs tpc sT ho hk B.stub
   obtain ⟨_, _, _, Sc⟩ := scanned_of B.stub
@@ -671,7 +671,8 @@ theorem gcTgt_stub (R0 : Reads) (real : mabi = abiReal) {dep : Nat → Nat → B
       rfl rfl (by
         have h := fun j => MachEv.abiTable_noBuffer_except (W := World) (P.X g).arch thunkOf unpack exportOf .grow
           (movePc (R.T.st k.1) q).m j nofun nofun nofun
-        exact MachEv.AbiRow.not_touchesBuf (fun j => (h j).1) (by rw [(h 0).2]; exact Nat.zero_le _)) eC nf prem
+        exact MachEv.AbiRow.not_touchesBuf (fun j => (h j).1) (by rw [(h 0).2]; exact Nat.zero_le _)) eC
+      (fun _ _ => rfl) (fun _ hi => by rw [F.mabi, real]; exact ⟨hi, rfl⟩) hctxAddr nf prem
   · have fc := S.call.fc
     rw [x86] at fc
     have h0 := here k.1 (Nat.le_refl _) (Nat.le_of_lt (Nat.lt_of_le_of_lt A.ge A.lt))

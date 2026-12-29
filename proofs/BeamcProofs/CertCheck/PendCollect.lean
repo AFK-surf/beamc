@@ -94,15 +94,46 @@ theorem cov_gcOut (out : GcOut R lits ar st roots kept room en saved ar1 st1 ar2
     intro e he
     refine ⟨fun T' g no sm wf => ?_, fun T' g no sm wf => ?_⟩ <;>
       (have no1 := ovf_of_grows (grows_trans g2 g) no)
-    · rcases hcar e he with hr | ⟨-, -, r, hr, hne, -⟩
+    · rcases hcar e he with hr | ⟨-, -, r, hr, hne, -⟩ | hcx | ⟨-, ⟨-, hsp⟩, -⟩
       · exact rl_spTerm hr.1.2 T' (grows_trans g2 g) no sm wf
       · obtain ⟨r', hm⟩ := BeamcProofs.CertCheck.ApplyGc.csr_home_slot_mem hr hne
         exact rl_spTerm (homes no1 r' _ hm) T' (grows_trans g2 g) no sm wf
-    · rcases hcar e he with hr | ⟨-, -, r, -, -, hn⟩
+      · have rl_noVal : ∀ {x : Nat},
+            BeamcProofs.CertCheck.Collect.Stable (wArena ar1) st1.epoch.val (BeamcProofs.CertCheck.ApplyGc.ubS st1) x →
+            (∀ y w, BeamcProofs.CertCheck.Live.Reaches (wArena ar1) x y → (wArena ar1)[y]? = some w → isValueNode w = false) →
+            RL L ar2 x := by
+          intro x hst hnv T'' g'' _ _ _ y hy hv
+          have pre : wArena ar1 <+: wArena T'' := wArena_prefix (grows_trans g2 g'').1
+          have lift_get : ∀ {b : Nat} {w}, (wArena ar1)[b]? = some w → (wArena T'')[b]? = some w := by
+            intro b w hw
+            obtain ⟨hbl, hbw⟩ := List.getElem?_eq_some_iff.mp hw
+            rw [List.getElem?_eq_getElem (lt_of_lt_of_le hbl pre.length_le), ← pre.getElem hbl]
+            exact congrArg some hbw
+          have hy1 : BeamcProofs.CertCheck.Live.Reaches (wArena ar1) x y := by
+            clear hv
+            induction hy with
+            | refl => exact .refl
+            | @tail b c _ hbc ih =>
+              obtain ⟨w, hw, -, -, -, -⟩ := hst b ih
+              obtain ⟨w', hw', hvn, hmem⟩ := hbc
+              have heq := lift_get hw
+              rw [heq] at hw'; cases Option.some.inj hw'
+              exact ih.tail ⟨w, hw, hvn, hmem⟩
+          obtain ⟨w, hw, -, -, -, -⟩ := hst y hy1
+          rw [lift_get hw] at hv
+          simp [hnv y w hy1 hw] at hv
+        exact rl_noVal hcx.2.2.2.2.1 hcx.2.2.2.2.2.1 T' g no sm wf
+      · exact rl_spTerm hsp T' (grows_trans g2 g) no sm wf
+    · rcases hcar e he with hr | ⟨-, -, r, -, -, hn⟩ | hcx | ⟨-, -, -, -, hfr⟩
       · obtain ⟨e', he', eq⟩ := hr.2.2.1 no1
         rw [← eq]
         exact c _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))) T' (grows_trans g2 g) no sm wf
       · exact rl_csr (hn no1) T' (grows_trans g2 g) no sm wf
+      · obtain ⟨e', he', eq⟩ := hcx.2.2.2.1 no1
+        rw [← eq]
+        exact c _ (.inl (.inr (.inl ⟨e', he', .inr rfl⟩))) T' (grows_trans g2 g) no sm wf
+      · obtain ⟨-, -, f, hf⟩ := hfr (ovf_of_grows g no)
+        exact rl_fresh hf T' g no sm wf
   have tag : ∀ e ∈ G.val, RL L ar2 e.1.val := fun e he =>
     (c _ (.inl (.inr (.inr (.inl ⟨e, (hG e he).1, rfl⟩))))).mono g2
   have trm : ∀ t ∈ T.val, RL L ar2 t.val := fun t ht =>
